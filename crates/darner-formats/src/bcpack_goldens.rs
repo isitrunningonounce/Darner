@@ -1,5 +1,5 @@
 //! SDK-free regressions from independently verified synthetic BC blocks.
-//! See docs/bcpack.md for provenance and the importer command.
+//! See docs/bcpack.md (on `main`) for provenance and the importer command.
 
 use super::*;
 

@@ -10,7 +10,7 @@
 //! endpoints and indices against them. The models, the index rank tables,
 //! the BC7 control codes and the dictionaries are constants of the format,
 //! kept in `bcpack-tables.bin` beside this file ([`Tables::builtin`]); BC2 constants are in
-//! `bcpack_bc2_tables.rs`. See `docs/bcpack.md` for provenance and checks.
+//! `bcpack_bc2_tables.rs`. See `docs/bcpack.md` (on `main`) for provenance and checks.
 
 use std::fmt;
 
