@@ -15380,13 +15380,47 @@ impl Meter {
 pub fn build_name() -> &'static str {
     match option_env!("DARNER_BUILD") {
         Some(name) if !name.trim().is_empty() => name.trim(),
-        _ => "dev",
+        _ => unnamed_build(),
     }
+}
+
+/// A build made without a name: `dev-YYYY.MM.DD`, the day its exe was
+/// written, so the title bar and the logs do not read the same for every
+/// such build; `dev` where that day is not known.
+fn unnamed_build() -> &'static str {
+    static NAME: OnceLock<String> = OnceLock::new();
+    NAME.get_or_init(|| {
+        let written = std::env::current_exe().and_then(std::fs::metadata).and_then(|m| m.modified()).ok();
+        let secs = written.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
+        secs.map_or_else(|| "dev".to_owned(), |s| format!("dev-{}", civil_day(s / 86_400)))
+    })
+}
+
+/// Days since 1970-01-01 as `YYYY.MM.DD` (UTC).
+fn civil_day(days: u64) -> String {
+    // Howard Hinnant's days-to-civil, for days from the epoch on.
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}.{m:02}.{d:02}")
 }
 
 #[cfg(test)]
 mod headline_tests {
     use super::*;
+
+    #[test]
+    fn days_are_civil_dates() {
+        assert_eq!(super::civil_day(0), "1970.01.01");
+        assert_eq!(super::civil_day(20_797), "2026.12.10");
+        assert_eq!(super::civil_day(11_016), "2000.02.29");
+    }
 
     #[test]
     fn the_build_name_is_never_empty() {

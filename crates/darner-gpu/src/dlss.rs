@@ -1747,11 +1747,24 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
         // The context's share of a feature replaced goes outside the lock.
         drop(old);
         let Some(feature) = feature else {
-            if made_here {
+            // NGX took no feature at these sizes: a plain stretch keeps the
+            // picture moving instead of the output's last frame.
+            // SAFETY: host copies alive through the recording.
+            let fell_back = unsafe {
+                match (ID3D12Resource::from_raw_borrowed(&color), ID3D12Resource::from_raw_borrowed(&out)) {
+                    (Some(c), Some(o)) => crate::upscale_fallback::instead_of_dlss(&list.list, c, render, o, upscale),
+                    _ => false,
+                }
+            };
+            if made_here || fell_back {
                 // A failed creation may have set heaps, a root signature or
-                // a pipeline of NGX's: the title's next draw sets its own.
+                // a pipeline of NGX's, and the stretch sets its own: the
+                // title's next draw sets its own.
                 state.after_foreign(list);
                 crate::cardzones::own(list, crate::cardzones::AFTER_UPSCALER);
+            }
+            if fell_back {
+                code = FFX_OK;
             }
             return;
         };

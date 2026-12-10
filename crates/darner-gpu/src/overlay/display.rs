@@ -332,6 +332,11 @@ struct Boxes {
     /// The notice: its lines, and when it was first shown; done when it went.
     notice: Option<(Vec<String>, Instant)>,
     notice_done: bool,
+    /// Windows almost out of commit ([`low_commit`]): when it was last read, and
+    /// when its notice went up (once a run).
+    commit_read: Option<Instant>,
+    commit_said: Option<Instant>,
+    commit_gone: bool,
     /// The advisor: shown now, the first start's minute, its sample's start.
     advising: bool,
     first: bool,
@@ -380,6 +385,9 @@ pub(crate) fn frame() {
             line: String::new(),
             notice: None,
             notice_done: false,
+            commit_read: None,
+            commit_said: None,
+            commit_gone: false,
             advising: false,
             first: first_start_of_build(),
             first_since: None,
@@ -431,7 +439,11 @@ pub(crate) fn frame() {
             Some(_) => {}
         }
     }
-    let notice = b.notice.is_some() && !b.notice_done;
+    // Windows almost out of commit: said once a run, after the start's notice.
+    if b.notice_done {
+        low_commit::step(b, now);
+    }
+    let notice = (b.notice.is_some() && !b.notice_done) || low_commit::showing(b);
 
     // The frame-rate line, while no performance panel has that corner.
     let tenths = FPS_TENTHS.load(Relaxed);
@@ -567,6 +579,111 @@ mod tests {
             assert_eq!(px.len(), (w * h) as usize);
             let (w, h, px) = paint_advisor(&["60 FPS".to_owned()], height).expect("the advisor");
             assert_eq!(px.len(), (w * h) as usize);
+        }
+    }
+}
+
+/// A notice when Windows is almost out of commit: the memory it can still
+/// promise, counted with what the page files may still grow by
+/// (`crate::memguard::figures_now`).
+///
+/// Why: when commit runs out, allocations fail in the whole process, and
+/// players see a crash with no card error, or a black weapon-wheel
+/// background and a map that does not draw. Read every five seconds; shown
+/// once a run for the notice's 30 seconds. `DARNER_LOW_COMMIT_MB` sets the
+/// floor (2048 by default; 0 turns it off).
+mod low_commit {
+    use super::{Boxes, Duration, Instant, NOTICE_FOR, paint_notice, painted};
+
+    const EVERY: Duration = Duration::from_secs(5);
+    pub(super) const FLOOR_MB: u64 = 2048;
+    pub(super) const LINES: [&str; 4] = [
+        "WINDOWS IS ALMOST OUT OF MEMORY (COMMIT)",
+        "THE GAME MAY CRASH, OR MENUS AND THE MAP BREAK",
+        "MAKE THE PAGE FILE LARGER (48-64 GB) OR",
+        "LOWER TEXTURE QUALITY IN F1",
+    ];
+
+    fn floor() -> u64 {
+        static FLOOR: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        *FLOOR.get_or_init(|| floor_of(std::env::var("DARNER_LOW_COMMIT_MB").ok().as_deref()))
+    }
+
+    /// The floor a switch's value names, in bytes; not a number: the default.
+    pub(super) fn floor_of(mb: Option<&str>) -> u64 {
+        mb.and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(FLOOR_MB).saturating_mul(1 << 20)
+    }
+
+    /// Whether `free_commit` is under `floor` (a floor of 0 is never reached).
+    pub(super) fn low(free_commit: u64, floor: u64) -> bool {
+        floor > 0 && free_commit < floor
+    }
+
+    /// Reads the figures when due, puts the notice up the first time they
+    /// are low, and takes it away after its 30 seconds.
+    pub(super) fn step(b: &mut Boxes, now: Instant) {
+        if let Some(since) = b.commit_said {
+            if !b.commit_gone && now - since > NOTICE_FOR {
+                super::super::take_away(super::super::Place::Notice);
+                b.commit_gone = true;
+            }
+            return;
+        }
+        if b.commit_read.is_some_and(|t| now - t < EVERY) {
+            return;
+        }
+        b.commit_read = Some(now);
+        let floor = floor();
+        if floor == 0 {
+            b.commit_said = Some(now);
+            b.commit_gone = true;
+            return;
+        }
+        if let Some(f) = crate::memguard::figures_now()
+            && low(f.free_commit, floor)
+        {
+            tracing::warn!(
+                free_commit_mb = f.free_commit >> 20,
+                free_physical_mb = f.free_physical >> 20,
+                floor_mb = floor >> 20,
+                "Windows is almost out of commit: allocations may fail and the process end; make the page file larger (DARNER_LOW_COMMIT_MB; 0 off)"
+            );
+            let lines: Vec<String> = LINES.iter().map(|l| (*l).to_owned()).collect();
+            super::super::put_content(
+                super::super::Place::Notice,
+                super::super::Content::Painted(painted(move |h| paint_notice(&lines, h))),
+            );
+            b.commit_said = Some(now);
+        }
+    }
+
+    /// Whether the notice is up now (the advisor then keeps out of the top).
+    pub(super) fn showing(b: &Boxes) -> bool {
+        b.commit_said.is_some() && !b.commit_gone
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{FLOOR_MB, LINES, floor_of, low};
+
+        #[test]
+        fn the_floor_is_the_switch_or_the_default() {
+            assert_eq!(floor_of(None), FLOOR_MB << 20);
+            assert_eq!(floor_of(Some(" 4096 ")), 4096 << 20);
+            assert_eq!(floor_of(Some("lots")), FLOOR_MB << 20);
+            assert_eq!(floor_of(Some("0")), 0);
+        }
+
+        #[test]
+        fn under_the_floor_is_low_and_zero_is_off() {
+            assert!(low(1 << 30, 2 << 30));
+            assert!(!low(3 << 30, 2 << 30));
+            assert!(!low(0, 0));
+        }
+
+        #[test]
+        fn the_lines_fit() {
+            assert!(LINES.iter().all(|l| l.len() <= super::super::NOTICE_COLUMNS));
         }
     }
 }

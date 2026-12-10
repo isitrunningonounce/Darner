@@ -34,6 +34,7 @@ mod sdk_offer;
 mod shader;
 mod subrender;
 mod translate;
+mod update_check;
 mod ziplogs;
 
 use std::path::PathBuf;
@@ -366,6 +367,10 @@ fn start(args: Vec<std::ffi::OsString>) -> Result<()> {
             // The start options chosen in the settings menu, where the
             // environment and the command line leave them.
             let (stream_budget, card_budget) = run::menu_choices(&exe, stream_budget, card_budget);
+            // A newer release out? Asked in the background (the menu's switches are set now).
+            if execute {
+                update_check::start();
+            }
             // Darner's preloader, before the title (the menu's settings are in the environment
             // now, and the preload's process inherits them).
             if execute {
