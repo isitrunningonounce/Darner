@@ -238,6 +238,9 @@ fn explain() {
 /// written for a preload of every pipeline (`--all`, or no list of used ones).
 pub(crate) fn run(exe: Option<&Path>, jobs: Option<usize>, used: bool, all: bool, record: bool) -> Result<()> {
     let began = Instant::now();
+    if let Some(settings) = exe.and_then(crate::run::settings_file) {
+        crate::run::preload_menu_choices(&settings);
+    }
     let dir = crate::run::pipelines_for(exe)?;
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let jobs = jobs.or_else(|| std::env::var("DARNER_PRELOAD_JOBS").ok()?.trim().parse().ok()).filter(|&n| n > 0);

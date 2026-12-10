@@ -184,7 +184,7 @@ enum Command {
     /// Preload shaders: translate every shader earlier runs listed and build their pipelines
     /// ahead of the game, so it loads them instead of making them while it is played.
     Preload {
-        /// The title's executable (its settings may name the pipelines' folder). Without it,
+        /// The title's executable (use its pipeline folder and preload settings). Without it,
         /// `DARNER_PIPELINE_CACHE_DIR`, else the cache's `pipelines`.
         exe: Option<PathBuf>,
         /// Worker threads and processes (default: each step's own; `DARNER_PRELOAD_JOBS`).

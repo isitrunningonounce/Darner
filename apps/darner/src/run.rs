@@ -1024,12 +1024,34 @@ pub(crate) fn settings_file(exe: &Path) -> Option<std::path::PathBuf> {
     Some(storage.with_file_name("settings.ini"))
 }
 
+/// Apply the title settings used by the preload before selecting a device or
+/// computing the translator fingerprint. The pipeline workers inherit them.
+pub(crate) fn preload_menu_choices(settings: &Path) {
+    let value = |key: &str| darner_hle::settings::menu_value(settings, key);
+    darner_hle::settings::lighting_choices(settings);
+    crate::picture::menu_choices(&value);
+    let mut vars = darner_hle::settings::advanced_start_vars(&value);
+    if let Some(count) = value("preload_workers").and_then(|kept| {
+        darner_hle::settings::PRELOAD_WORKERS.iter().map(|(count, _)| *count).find(|count| !count.is_empty() && *count == kept)
+    }) {
+        vars.push(("DARNER_PRELOAD_JOBS", count));
+    }
+    for (var, to) in vars {
+        if std::env::var_os(var).is_some() {
+            continue;
+        }
+        // SAFETY: at the start, before any thread of ours reads the environment.
+        unsafe { std::env::set_var(var, to) };
+        darner_hle::settings::set_by_menu(var);
+        println!("settings       menu: {var}={to}");
+    }
+}
+
 pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Option<u64>, Option<u64>) {
     let Some(settings) = settings_file(exe) else { return (stream, card) };
     let value = |key: &str| darner_hle::settings::menu_value(&settings, key);
-    // F1 > Lighting and Picture > Ray tracing (Darner's rows).
-    darner_hle::settings::lighting_choices(&settings);
-    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 25] = [
+    preload_menu_choices(&settings);
+    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 24] = [
         ("controls", "DARNER_CONTROLS", |v| match v {
             "mnk" => Some("mnk"),
             "pad" => Some("pad"),
@@ -1085,10 +1107,6 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
             _ => None,
         }),
         ("advisor", "DARNER_NO_ADVISOR", |v| (v == "0").then_some("1")),
-        // F1 > Tools > Preload workers: the next preload's (`crate::preload`).
-        ("preload_workers", "DARNER_PRELOAD_JOBS", |v| {
-            darner_hle::settings::PRELOAD_WORKERS.iter().map(|(w, _)| *w).find(|w| !w.is_empty() && *w == v)
-        }),
         ("stretch", "DARNER_STRETCH", |v| (v == "1").then_some("1")),
         ("dlss_preset", "DARNER_DLSS_PRESET", |v| match v {
             "k" => Some("K"),
@@ -1166,16 +1184,6 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
             println!("settings       menu: {var}={to}");
         }
     }
-    // F1 > Advanced (for tests): Darner's switches its working rows ask for.
-    for (var, to) in darner_hle::settings::advanced_start_vars(|key| value(key)) {
-        if std::env::var_os(var).is_some() {
-            continue;
-        }
-        // SAFETY: at the start, before any thread of ours reads the environment.
-        unsafe { std::env::set_var(var, to) };
-        darner_hle::settings::set_by_menu(var);
-        println!("settings       menu: {var}={to}");
-    }
     // F1 > Frame generation and Display and info: Darner's rows the base had not.
     crate::display_rows::apply(&value, &settings);
     controls_choices(&value);
@@ -1208,8 +1216,7 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
         unsafe { std::env::set_var("DARNER_TEXTURE_DETAIL", levels) };
         println!("settings       DARNER_TEXTURE_QUALITY: DARNER_TEXTURE_DETAIL={levels}");
     }
-    // F1 > Picture and Screen effects: Darner's rows (`crate::picture`).
-    crate::picture::menu_choices(&value);
+
     let budget = |key: &str| value(key).and_then(|v| crate::parse_budget_mb(&v).ok());
     // The card's budget: the command line's, else Darner's `DARNER_VRAM_BUDGET_MB`
     // (at least 2048), else F1 > Memory > VRAM limit.
