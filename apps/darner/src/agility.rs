@@ -37,6 +37,7 @@ pub static D3D12SDKVersion: AtomicU32 = AtomicU32::new(620);
 ///   (asking for 620 of a 1.618 or 1.614 file makes Windows refuse
 ///   Direct3D 12 altogether, 0x887E0003).
 pub fn choose() {
+    ensure();
     let off = std::env::var("DARNER_AGILITY").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "system"));
     let core = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("D3D12").join("D3D12Core.dll")));
     let bytes = core.as_ref().and_then(|c| std::fs::read(c).ok());
@@ -214,5 +215,56 @@ mod tests {
         // `va + size` overflows u32: checked arithmetic treats it as no
         // match rather than panicking (debug) or wrapping (release).
         assert_eq!(exported_sdk_version(&synthetic_pe(u32::MAX - 8, 16)), None);
+    }
+}
+
+/// The Agility SDK runtime this program carries (release builds, `build.rs`
+/// `bundle_d3d12`): `None` in a build without it.
+mod bundled {
+    include!(concat!(env!("OUT_DIR"), "/bundled_d3d12.rs"));
+}
+
+/// Writes the carried `D3D12Core.dll` (and its license) to `D3D12\` beside the
+/// program where none is there, before `d3d12.dll` is loaded. Windows' own
+/// runtime on older Windows has no enhanced barriers, which the host needs: a
+/// player with only `darner.exe` then had no device at all (2026-12-10, Windows
+/// build 22000, runtime 5). One that is there, of any version, is left as it is.
+fn ensure() {
+    let Some(core) = bundled::CORE else { return };
+    let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("D3D12"))) else { return };
+    if dir.join("D3D12Core.dll").exists() {
+        return;
+    }
+    match write_runtime(&dir, core, bundled::LICENSE) {
+        Ok(()) => eprintln!("D3D12 runtime: wrote {} (Microsoft's Agility SDK runtime this build carries)", dir.join("D3D12Core.dll").display()),
+        Err(e) => eprintln!("D3D12 runtime: could not write {}: {e}; Windows' own is used", dir.join("D3D12Core.dll").display()),
+    }
+}
+
+/// `core` and `license` into `dir`, each through a temporary name, the runtime last.
+fn write_runtime(dir: &std::path::Path, core: &[u8], license: Option<&[u8]>) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let put = |name: &str, bytes: &[u8]| -> std::io::Result<()> {
+        let temp = dir.join(format!("{name}.{}.tmp", std::process::id()));
+        std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, dir.join(name))).inspect_err(|_| {
+            let _ = std::fs::remove_file(&temp);
+        })
+    };
+    if let Some(license) = license {
+        put("microsoft-d3d12-license.txt", license)?;
+    }
+    put("D3D12Core.dll", core)
+}
+
+#[cfg(test)]
+mod carried_tests {
+    #[test]
+    fn the_runtime_and_its_license_are_written_whole() {
+        let dir = std::env::temp_dir().join(format!("darner-d3d12-write-{}", std::process::id())).join("D3D12");
+        super::write_runtime(&dir, b"core", Some(b"terms")).unwrap();
+        assert_eq!(std::fs::read(dir.join("D3D12Core.dll")).unwrap(), b"core");
+        assert_eq!(std::fs::read(dir.join("microsoft-d3d12-license.txt")).unwrap(), b"terms");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 }
