@@ -460,6 +460,7 @@
         "look.start.neutral_probe.label": "Neutrales Sondenlicht",
         "look.start.neutral_probe.on": "an (0,3)",
         "look.start.not_here": "In diesem Build noch nicht vorhanden: er prüft eine Textur, wenn sich ihr Speicher ändert, nicht nach Zeitplan; diese Zeile ändert nichts.",
+        "look.start.needs_rays_off": "Raytracing ist an (Bild > Raytracing), daher ändert diese Zeile nichts: sie wirkt nur mit Raytracing AUS. Stelle Raytracing auf AUS, dann lässt sie sich sofort ändern; beides gilt ab dem nächsten Start.",
         "look.start.pace.about": "JEDER FRAME WIRD GENAU SO VIELE REFRESHES GEZEIGT, FÜR GLEICHMÄSSIGES PACING OHNE G-SYNC. BEGRENZT DIE FPS. AUTO BEGINNT BEI 30. STANDARD AUS. GILT AB DEM NÄCHSTEN START.",
         "look.start.pace.label": "FRAME PACING",
         "look.start.painted_every.1": "Jedes Bild",

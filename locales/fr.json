@@ -460,6 +460,7 @@
         "look.start.neutral_probe.label": "Lumière de sonde neutre",
         "look.start.neutral_probe.on": "activé (0,3)",
         "look.start.not_here": "Pas encore dans cette version : elle examine une texture quand sa mémoire change, pas selon un intervalle ; cette ligne ne change rien.",
+        "look.start.needs_rays_off": "Le lancer de rayons est activé (Image > Lancer de rayons), cette ligne ne change donc rien : elle n'agit qu'avec le lancer de rayons DÉSACTIVÉ. Réglez-le sur DÉSACTIVÉ et elle se modifie tout de suite ; les deux s'appliquent au prochain démarrage.",
         "look.start.pace.about": "CHAQUE IMAGE S'AFFICHE EXACTEMENT CE NOMBRE DE RAFRAÎCHISSEMENTS, POUR UN RYTHME RÉGULIER SANS G-SYNC. LIMITE LES FPS. AUTO COMMENCE À 30. PAR DÉFAUT NON. S'APPLIQUE AU PROCHAIN LANCEMENT.",
         "look.start.pace.label": "RYTHME DES IMAGES",
         "look.start.painted_every.1": "Chaque image",

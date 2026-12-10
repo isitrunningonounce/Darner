@@ -459,6 +459,7 @@
         "look.start.neutral_probe.label": "中性探針光照",
         "look.start.neutral_probe.on": "開 (0.3)",
         "look.start.not_here": "此版本尚未提供：紋理在其記憶體變更時檢查，而非依排程檢查，因此此列不改變任何內容。",
+        "look.start.needs_rays_off": "光線追蹤已開啟（畫面 > 光線追蹤），因此此項不起作用：它只在光線追蹤為關時生效。將光線追蹤設為關後即可立即更改此項；兩者都在下次啟動時生效。",
         "look.start.pace.about": "每個畫格恰好顯示該次數的螢幕更新，在沒有 G-SYNC 時讓節奏更平均。會限制 FPS。自動模式從 30 開始。預設關閉。下次啟動時生效。",
         "look.start.pace.label": "畫格節奏",
         "look.start.painted_every.1": "每幀",
