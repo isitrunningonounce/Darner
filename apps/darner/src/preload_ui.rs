@@ -700,6 +700,8 @@ mod window {
     /// # Safety
     /// `dc` is a device context to draw into.
     unsafe fn fill(dc: HDC, r: &RECT, colour: Rgb) {
+        // SAFETY: `dc` is valid for the call (the function's contract); the brush is made here, used by FillRect
+        // while alive, and deleted before returning, so no handle leaks or outlives its use. `r` is a live reference.
         unsafe {
             let brush = CreateSolidBrush(col(colour));
             FillRect(dc, r, brush);
@@ -817,6 +819,10 @@ mod window {
     /// `dc` is a device context to draw into.
     #[allow(clippy::too_many_arguments)]
     unsafe fn text(dc: HDC, what: &str, at: [i32; 4], size: i32, bold: bool, colour: Rgb, format: u32, spacing: i32) {
+        // SAFETY: `dc` is valid (the function's contract). `face` (NUL-terminated by `wide`) and `w` (the same)
+        // outlive the CreateFontW and DrawTextW calls that read them; length -1 tells DrawTextW to stop at the NUL.
+        // `r` is a local RECT, writable for DrawTextW. The font is selected out (`old` restored) before DeleteObject,
+        // and the text colour and character extra are reset or left only on the caller's `dc`.
         unsafe {
             let face = face();
             let font = CreateFontW(-scaled(size), 0, 0, 0, if bold { 700 } else { 400 }, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
@@ -869,6 +875,10 @@ mod window {
             step = format!("{step}  -  {}", v.resume);
         }
         let hover = v.hover;
+        // SAFETY: `dc` is valid and the size of `client` (the function's contract), so drawing at `client`'s
+        // coordinates stays inside it. The frame brush is made and deleted here; `client` and every RECT passed on
+        // are live references; the helpers are called with that same `dc`, as their contracts need. The closures only
+        // call helpers on the same `dc` and borrow locals that outlive each `rounded` call.
         unsafe {
             // The menu's ground: dark, a little more violet to the right, a frame, the gradient on top.
             gradient(dc, client, theme().bg, theme().row_hi);
@@ -930,6 +940,13 @@ mod window {
 
     unsafe extern "system" fn proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         let point = || ((lparam & 0xFFFF) as i16 as i32, (lparam >> 16 & 0xFFFF) as i16 as i32);
+        // SAFETY: the system calls this window procedure on the thread that made the window, with the `hwnd` of
+        // that window, which stays valid for the whole call (DestroyWindow's WM_DESTROY comes through here before it
+        // goes). `ps` and `client` are zeroed locals (plain C structs, valid all-zero) that BeginPaint and
+        // GetClientRect fill and that outlive their uses; BeginPaint and EndPaint are paired in WM_PAINT. The memory
+        // DC and bitmap are made from `dc`, the bitmap is selected out again before being deleted, and `mem` is the
+        // client's size, as `paint` requires. Nothing else holds a pointer past its call; null RECT for
+        // InvalidateRect means the whole client area. Unhandled messages go to DefWindowProcW with the original arguments.
         unsafe {
             match message {
                 WM_ERASEBKGND => return 1,
