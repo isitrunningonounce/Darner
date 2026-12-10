@@ -150,6 +150,34 @@ fn next_tick(kind: u32) -> (u64, Duration, Duration) {
         interval,
     )
 }
+/// The last stretch of a wait to a tick that is spun rather than slept: a sleep overshoots by
+/// up to a millisecond or two even at the 1 ms timer resolution (`timeBeginPeriod`), and a
+/// frame let go late by a varying amount stutters at a cap. 1.5 ms holds the overshoot
+/// (0.25 ms was tried elsewhere and stuttered again).
+const SPIN_MARGIN: Duration = Duration::from_micros(1500);
+
+/// The part of `wait` slept and the part spun.
+fn sleep_spin_split(wait: Duration) -> (Duration, Duration) {
+    if wait > SPIN_MARGIN { (wait - SPIN_MARGIN, SPIN_MARGIN) } else { (Duration::ZERO, wait) }
+}
+
+/// Waits `wait`: sleeps all but [`SPIN_MARGIN`], then spins to the deadline.
+fn sleep_then_spin(wait: Duration) {
+    if wait.is_zero() {
+        return;
+    }
+    let Some(deadline) = Instant::now().checked_add(wait) else {
+        return;
+    };
+    let (sleep, _) = sleep_spin_split(wait);
+    if !sleep.is_zero() {
+        std::thread::sleep(sleep);
+    }
+    while Instant::now() < deadline {
+        std::hint::spin_loop();
+    }
+}
+
 /// Device method: blocks until the next tick (or the time-out); an origin
 /// wait then hands out the new frame's token. Other events keep the token
 /// the title passes. Ticks are absolute (start plus whole intervals), so
@@ -187,7 +215,7 @@ pub(crate) extern "system" fn wait(
         std::thread::sleep(limit);
         TIMEOUT
     } else {
-        std::thread::sleep(wait);
+        sleep_then_spin(wait);
         last(kind).fetch_max(tick, Ordering::Relaxed);
         S_OK
     };
@@ -244,6 +272,20 @@ pub(crate) extern "system" fn statistics(
 
 #[cfg(test)]
 mod cap_tests {
+    #[test]
+    fn a_wait_sleeps_all_but_the_margin_and_spins_the_rest() {
+        use std::time::Duration;
+        assert_eq!(super::sleep_spin_split(Duration::ZERO), (Duration::ZERO, Duration::ZERO));
+        assert_eq!(super::sleep_spin_split(Duration::from_micros(800)), (Duration::ZERO, Duration::from_micros(800)));
+        assert_eq!(
+            super::sleep_spin_split(Duration::from_micros(16_667)),
+            (Duration::from_micros(15_167), super::SPIN_MARGIN)
+        );
+        let start = std::time::Instant::now();
+        super::sleep_then_spin(Duration::from_millis(5));
+        assert!(start.elapsed() >= Duration::from_millis(5));
+    }
+
     #[test]
     fn a_cap_above_sixty_paces_the_clock_and_one_below_leaves_the_title() {
         super::set_rate_cap(1000.0);

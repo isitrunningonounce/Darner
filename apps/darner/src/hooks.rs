@@ -43,6 +43,11 @@ struct FenceDesc {
     compare: usize,
 }
 
+/// How long the title's fence wait sleeps on the fence's value before it looks again: only a
+/// safety net, since `darner_gpu::fence::set`, the one writer, wakes address waiters at once.
+/// It was 1 ms: tens of thousands of needless timer wake-ups a session.
+const FENCE_WAIT_TIMEOUT_MS: u32 = 25;
+
 fn fence_reached(observed: u64, expected: u64) -> bool {
     observed.wrapping_sub(expected) & 0x0080_0000_0000_0000 == 0
 }
@@ -96,7 +101,8 @@ extern "system" fn fence_wait_detour(obj: *const c_void, expected: u64, desc: *c
     }
     loop {
         // SAFETY: `addr` is an aligned live fence qword and `observed` is a local u64.
-        let woken = unsafe { darner_hle::wait_on_address(addr as *const c_void, (&raw const observed).cast(), 8, 1) };
+        let woken =
+            unsafe { darner_hle::wait_on_address(addr as *const c_void, (&raw const observed).cast(), 8, FENCE_WAIT_TIMEOUT_MS) };
         observed = value.load(Ordering::Acquire);
         if observed == u64::MAX {
             return fallback();
