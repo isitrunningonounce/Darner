@@ -173,6 +173,9 @@ fn look() -> (Option<Figures>, u64) {
         Figures { budget, system, used }
     });
     l.heaps = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps);
+    if let Some(f) = l.figures {
+        auto_drop_look(f);
+    }
     PLACED_SINCE.store(0, Relaxed);
     (l.frame, l.at) = (frame, Some(Instant::now()));
     add(LOOKS, 1);
@@ -221,7 +224,178 @@ const MOST_TEXTURE_DROP: u32 = 2;
 /// The levels below the title's choice; read at every band the title
 /// chooses.
 pub fn texture_drop() -> u32 {
-    TEXTURE_DROP.load(Relaxed) as u32
+    (TEXTURE_DROP.load(Relaxed) as u32).max(AUTO_DROP.load(Relaxed) as u32)
+}
+
+/// The automatic texture drop's level (0 to [`MOST_TEXTURE_DROP`]); the
+/// player's level wins where it is higher ([`texture_drop`]).
+static AUTO_DROP: AtomicU64 = AtomicU64::new(0);
+
+/// Whether the automatic texture drop is on: `DARNER_AUTO_TEXTURE_DROP=1`,
+/// off by default, read once. While the card's own use stays over the target
+/// the level goes up by one, and it comes down again once there has been
+/// room for a long while. It acts on textures streamed after the change
+/// (the title's next band choices), so a drop eases the use as the world
+/// streams, not at once. The first [`AUTO_GRACE`] of a run is ignored (the
+/// layer cannot tell a load from the world: a load that runs over the target
+/// for longer than that raises the level too).
+fn auto_drop_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DARNER_AUTO_TEXTURE_DROP").as_deref() == Ok("1"))
+}
+
+static AUTO: Mutex<AutoDrop> = Mutex::new(AutoDrop::new());
+static AUTO_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+/// One look's feed of the automatic drop; says each step.
+fn auto_drop_look(f: Figures) {
+    if !auto_drop_on() {
+        return;
+    }
+    let now = AUTO_START.get_or_init(Instant::now).elapsed();
+    let mut a = AUTO.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(level) = a.step(now, f.used, f.target()) {
+        AUTO_DROP.store(u64::from(level), Relaxed);
+        tracing::info!(
+            "card memory: automatic texture drop now {level} (use {} MB, target {} MB, budget {} MB)",
+            f.used >> 20,
+            f.target() >> 20,
+            f.budget >> 20
+        );
+    }
+}
+
+/// Continuously over the target this long: one level more.
+const AUTO_OVER_FOR: Duration = Duration::from_secs(2);
+/// Continuously with room this long: one level less.
+const AUTO_ROOM_FOR: Duration = Duration::from_secs(30);
+/// Room: the use this far under the target.
+const AUTO_ROOM_MARGIN: u64 = 256 << 20;
+/// Nothing is changed this long after the first look.
+const AUTO_GRACE: Duration = Duration::from_secs(60);
+
+/// The automatic drop's state; time is passed in (as the time since the
+/// first look), so it can be tested.
+struct AutoDrop {
+    level: u32,
+    over_since: Option<Duration>,
+    room_since: Option<Duration>,
+}
+
+impl AutoDrop {
+    const fn new() -> Self {
+        Self { level: 0, over_since: None, room_since: None }
+    }
+
+    /// One look at `now` with the card's `used` bytes against `target`:
+    /// `Some(level)` where the level changed. Between over and room (the
+    /// margin) neither timer runs, and every change restarts both, so the
+    /// level cannot flip back and forth within the room time.
+    fn step(&mut self, now: Duration, used: u64, target: u64) -> Option<u32> {
+        if now < AUTO_GRACE {
+            return None;
+        }
+        if used > target {
+            self.room_since = None;
+            let since = *self.over_since.get_or_insert(now);
+            if now - since >= AUTO_OVER_FOR && self.level < MOST_TEXTURE_DROP {
+                self.level += 1;
+                self.over_since = Some(now);
+                return Some(self.level);
+            }
+        } else if used + AUTO_ROOM_MARGIN <= target {
+            self.over_since = None;
+            let since = *self.room_since.get_or_insert(now);
+            if now - since >= AUTO_ROOM_FOR && self.level > 0 {
+                self.level -= 1;
+                self.room_since = Some(now);
+                return Some(self.level);
+            }
+        } else {
+            self.over_since = None;
+            self.room_since = None;
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod auto_tests {
+    use super::*;
+
+    const T: u64 = 4000 << 20;
+    const OVER: u64 = T + (10 << 20);
+    const ROOM: u64 = T - (300 << 20);
+    const G: u64 = 100; // seconds, past the grace
+
+    fn at(s: u64) -> Duration {
+        Duration::from_secs(G + s)
+    }
+
+    #[test]
+    fn grace_ignores_early_over() {
+        let mut a = AutoDrop::new();
+        assert_eq!(a.step(Duration::from_secs(5), OVER, T), None);
+        assert_eq!(a.step(Duration::from_secs(30), OVER, T), None);
+    }
+
+    #[test]
+    fn over_two_seconds_raises() {
+        let mut a = AutoDrop::new();
+        assert_eq!(a.step(at(0), OVER, T), None);
+        assert_eq!(a.step(at(1), OVER, T), None);
+        assert_eq!(a.step(at(2), OVER, T), Some(1));
+    }
+
+    #[test]
+    fn flicker_does_not_raise() {
+        let mut a = AutoDrop::new();
+        for i in 0..20 {
+            assert_eq!(a.step(at(i), if i % 2 == 0 { OVER } else { T }, T), None);
+            // (T itself is not over, and has no room: both timers reset)
+        }
+        assert_eq!(a.level, 0);
+    }
+
+    #[test]
+    fn room_thirty_seconds_lowers() {
+        let mut a = AutoDrop::new();
+        a.step(at(0), OVER, T);
+        assert_eq!(a.step(at(2), OVER, T), Some(1));
+        assert_eq!(a.step(at(3), ROOM, T), None);
+        assert_eq!(a.step(at(32), ROOM, T), None);
+        assert_eq!(a.step(at(33), ROOM, T), Some(0));
+    }
+
+    #[test]
+    fn caps_at_two() {
+        let mut a = AutoDrop::new();
+        let mut last = 0;
+        for i in 0..40 {
+            if let Some(l) = a.step(at(i), OVER, T) {
+                last = l;
+            }
+        }
+        assert_eq!(last, 2);
+        assert_eq!(a.level, 2);
+    }
+
+    #[test]
+    fn off_never_changes_and_player_wins() {
+        // The switch is read once from the environment; unset in tests.
+        assert!(!auto_drop_on());
+        assert_eq!(texture_drop(), 0);
+        auto_drop_look(Figures { budget: T * 2, system: T * 2, used: u64::MAX / 2 });
+        assert_eq!(texture_drop(), 0);
+        // (Same test: the levels are statics, tests run in parallel.)
+        // The player's level wins when higher.
+        AUTO_DROP.store(1, Relaxed);
+        TEXTURE_DROP.store(2, Relaxed);
+        assert_eq!(texture_drop(), 2);
+        TEXTURE_DROP.store(0, Relaxed);
+        assert_eq!(texture_drop(), 1);
+        AUTO_DROP.store(0, Relaxed);
+    }
 }
 
 /// The title's band choice is the layer's: [`ask_texture_drop`] reaches it.
