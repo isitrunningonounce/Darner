@@ -2616,6 +2616,15 @@ fn parse_leave_out(value: Option<&str>) -> (Vec<String>, Vec<String>) {
     (hashes, invalid)
 }
 
+/// Adds `extra` to the user's list, each once; what the user named stays.
+fn add_left_out(hashes: &mut Vec<String>, extra: &[&str]) {
+    for hash in extra {
+        if !hashes.iter().any(|h| h == hash) {
+            hashes.push((*hash).to_owned());
+        }
+    }
+}
+
 /// Shader hashes whose pipelines are skipped via `DARNER_LEAVE_OUT=<hash>[,...]`.
 fn leave_out() -> &'static [String] {
     static HASHES: OnceLock<Vec<String>> = OnceLock::new();
@@ -2624,11 +2633,9 @@ fn leave_out() -> &'static [String] {
         let (mut hashes, invalid) = parse_leave_out(value.as_deref());
         // F1 > Lighting > Distant RT shadows OFF: the four distant passes join the list,
         // whatever the whole-list value says (`crate::lighting_passes`).
-        for hash in crate::lighting_passes::distant_shadows_left_out() {
-            if !hashes.iter().any(|h| h == hash) {
-                hashes.push((*hash).to_owned());
-            }
-        }
+        // DARNER_REFLECT_SKIP=1 adds the reflection programs main leaves out.
+        add_left_out(&mut hashes, crate::lighting_passes::distant_shadows_left_out());
+        add_left_out(&mut hashes, crate::lighting_passes::reflect_skip_left_out());
         if !invalid.is_empty() {
             tracing::warn!(
                 invalid = ?invalid,
@@ -2652,6 +2659,9 @@ fn amd_glass_left_out(shaders: &[Arc<Shader>]) -> bool {
 
 fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
     if !leave_out().is_empty() && shaders.iter().any(|s| leave_out().contains(&s.hash)) {
+        if shaders.iter().any(|s| crate::lighting_passes::reflect_skip_left_out().contains(&s.hash.as_str())) {
+            return Some("reflection program main leaves out (DARNER_REFLECT_SKIP=1)");
+        }
         return Some("named in DARNER_LEAVE_OUT");
     }
     if amd_glass_left_out(shaders) {
@@ -3552,7 +3562,17 @@ mod tests {
 
 #[cfg(test)]
 mod leave_out_tests {
-    use super::parse_leave_out;
+    use super::{add_left_out, parse_leave_out};
+
+    #[test]
+    fn extra_hashes_join_the_users_list_once() {
+        let (mut hashes, _) = parse_leave_out(Some("02384a60fda6f2d0,068786c4b7e04851"));
+        add_left_out(&mut hashes, &crate::lighting_passes::REFLECT_SKIP_PASSES);
+        assert_eq!(&hashes[..2], ["02384a60fda6f2d0", "068786c4b7e04851"]);
+        assert_eq!(hashes.len(), 1 + crate::lighting_passes::REFLECT_SKIP_PASSES.len());
+        add_left_out(&mut hashes, &[]);
+        assert_eq!(hashes.len(), 11);
+    }
 
     #[test]
     fn parses_prefixed_and_unprefixed_hashes_case_insensitively() {
