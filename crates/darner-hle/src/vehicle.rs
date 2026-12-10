@@ -126,6 +126,9 @@ fn should_bypass_auto_center_at(mode: AutoCenterMode, last_move_us: u64, now: u6
 }
 
 fn should_bypass_auto_center() -> bool {
+    if mouse::darner_layout() && !mouse::mnk_enabled() {
+        return false;
+    }
     let mode = AutoCenterMode::from_u8(AUTO_CENTER_MODE.load(Ordering::Relaxed));
     should_bypass_auto_center_at(mode, LAST_MOUSE_MOVE_US.load(Ordering::Relaxed), now_us())
 }
@@ -201,15 +204,15 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     let hook_auto_center = ac_mode != AutoCenterMode::On || crate::mousehook::active();
     let weapon_read = mouse::weapon_read_wanted();
     let flight_keys = mouse::flight_keys_wanted();
-    if !driving && !hook_auto_center && !weapon_read && !flight_keys {
-        return;
-    }
     if !blake3_hex.to_ascii_lowercase().starts_with(BUILD_1_0_2_1) {
-        tracing::warn!(
-            "vehicle controls: not for this build, keyboard driving and the auto-center switch stay off"
-        );
+        if driving || hook_auto_center || weapon_read || flight_keys {
+            tracing::warn!(
+                "vehicle controls: not for this build, keyboard driving and the auto-center switch stay off"
+            );
+        }
         return;
     }
+    // F1 can enable unarmed left-click melee after the title starts.
     BASE.store(base, Ordering::Release);
     AUTO_CENTER_MODE.store(ac_mode as u8, Ordering::Release);
     if driving {

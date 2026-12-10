@@ -193,16 +193,16 @@ const ASYNC_ENUMERATION: u32 = 1;
 /// Gamepad buttons; the title maps each bit to one of its pad buttons.
 const MENU: u32 = 0x1;
 const VIEW: u32 = 0x2;
-const A: u32 = 0x4;
-const B: u32 = 0x8;
+pub(crate) const A: u32 = 0x4;
+pub(crate) const B: u32 = 0x8;
 const X: u32 = 0x10;
 const Y: u32 = 0x20;
-const UP: u32 = 0x40;
-const DOWN: u32 = 0x80;
+pub(crate) const UP: u32 = 0x40;
+pub(crate) const DOWN: u32 = 0x80;
 const LEFT: u32 = 0x100;
 const RIGHT: u32 = 0x200;
-const LEFT_SHOULDER: u32 = 0x400;
-const RIGHT_SHOULDER: u32 = 0x800;
+pub(crate) const LEFT_SHOULDER: u32 = 0x400;
+pub(crate) const RIGHT_SHOULDER: u32 = 0x800;
 const LEFT_STICK: u32 = 0x1000;
 const RIGHT_STICK: u32 = 0x2000;
 
@@ -1301,7 +1301,10 @@ extern "system" fn current_reading(
         _ => None,
     });
     let result = hand(out, found);
-    if result == S_OK && let Some((slot, pad)) = seen { state.taps[slot].read(pad); }
+    if result == S_OK && let Some((slot, pad)) = seen {
+        state.taps[slot].read(pad);
+        if mouse::darner_active() { mouse::darner::note_pad_read(now()); }
+    }
     result
 }
 

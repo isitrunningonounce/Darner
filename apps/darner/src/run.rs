@@ -1000,8 +1000,15 @@ fn controls_choices(value: &dyn Fn(&str) -> Option<String>) {
 /// [`controls_choices`]' variables from the menu's values (`value`): those
 /// that differ from the default.
 fn controls_menu_vars(value: &dyn Fn(&str) -> Option<String>) -> Vec<(&'static str, &'static str, String)> {
-    let rows: [(&str, &'static str, fn(&str) -> Option<String>); 6] = [
+    let rows: [(&str, &'static str, fn(&str) -> Option<String>); 11] = [
         ("mouse_capture", "DARNER_MOUSE_CAPTURE", |v| (v == "0").then(|| "0".to_owned())),
+        ("menu_mouse", "DARNER_MENU_MOUSE", |v| (v == "0").then(|| "0".to_owned())),
+        ("bindings_only", "DARNER_BINDINGS_ONLY", |v| (v == "1").then(|| "1".to_owned())),
+        ("wheel_hold", "DARNER_WHEEL_HOLD", |v| (v == "1").then(|| "1".to_owned())),
+        ("wheel_sensitivity", "DARNER_WHEEL_SENS", |v| v.parse::<f32>().ok()
+            .filter(|f| *f != 0.008 && (0.0005..=0.1).contains(f)).map(|_| v.to_owned())),
+        ("map_drag_sensitivity", "DARNER_MAP_DRAG_SENS", |v| v.parse::<f32>().ok()
+            .filter(|f| *f != 2.5 && (0.05..=50.0).contains(f)).map(|_| v.to_owned())),
         ("native_mouse", "DARNER_NATIVE_MOUSE", |v| (v == "0").then(|| "0".to_owned())),
         ("map_key_speed", "DARNER_KEY_STICK_MENU", |v| {
             darner_hle::settings::MAP_KEY_SPEEDS.iter().map(|(s, _)| *s).find(|s| !s.is_empty() && *s == v).map(str::to_owned)
@@ -1374,6 +1381,11 @@ mod controls_menu_tests {
         assert!(controls_menu_vars(&kept(&[])).is_empty());
         let all = kept(&[
             ("mouse_capture", "0"),
+            ("menu_mouse", "0"),
+            ("bindings_only", "1"),
+            ("wheel_hold", "1"),
+            ("wheel_sensitivity", "0.012"),
+            ("map_drag_sensitivity", "5"),
             ("native_mouse", "0"),
             ("map_key_speed", "0.25"),
             ("english_keyboard", "1"),
@@ -1385,6 +1397,11 @@ mod controls_menu_tests {
             vars,
             [
                 ("DARNER_MOUSE_CAPTURE", "0".to_owned()),
+                ("DARNER_MENU_MOUSE", "0".to_owned()),
+                ("DARNER_BINDINGS_ONLY", "1".to_owned()),
+                ("DARNER_WHEEL_HOLD", "1".to_owned()),
+                ("DARNER_WHEEL_SENS", "0.012".to_owned()),
+                ("DARNER_MAP_DRAG_SENS", "5".to_owned()),
                 ("DARNER_NATIVE_MOUSE", "0".to_owned()),
                 ("DARNER_KEY_STICK_MENU", "0.25".to_owned()),
                 ("DARNER_IME_ENGLISH", "1".to_owned()),
@@ -1393,7 +1410,11 @@ mod controls_menu_tests {
             ]
         );
         // The defaults, and values the rows do not have, set nothing.
-        let defaults = kept(&[("mouse_capture", "1"), ("map_key_speed", "9"), ("english_keyboard", "0"), ("hid_pads", "1")]);
+        let defaults = kept(&[
+            ("mouse_capture", "1"), ("map_key_speed", "9"), ("english_keyboard", "0"), ("hid_pads", "1"),
+            ("menu_mouse", "1"), ("bindings_only", "0"), ("wheel_hold", "0"),
+            ("wheel_sensitivity", "0.008"), ("map_drag_sensitivity", "2.5"),
+        ]);
         assert!(controls_menu_vars(&defaults).is_empty());
     }
 }
