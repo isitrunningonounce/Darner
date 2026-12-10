@@ -1037,14 +1037,30 @@ fn inside_source_tree(path: &std::path::Path) -> bool {
 /// then the way the outside tool did, `WriteProcessMemory`, which reports
 /// memory that is not there or not writable instead of faulting.
 ///
-/// This base has no guarded copy that writes (`crate::safecopy` here reads
-/// only), so every write goes through the kernel: `WriteProcessMemory` asks
-/// it about each page under the process's address-space lock, which
-/// `GetWriteWatch` (crate::watch) takes exclusively. Pins written at every
-/// Present and every 8 ms poll can keep submitting threads waiting there.
+/// Written as the title writes: the guards' blocks there are opened first
+/// (`crate::watch::writing`, as the host's own title copies do), so the
+/// guards see the write, and the bytes then go in place with the guarded
+/// copy instruction (`crate::safecopy::copy_known`) while the runtime
+/// changes no mapping of them (`crate::watch::title_memory_reading_now`).
+///
+/// Through the kernel only when that cannot be done (the range is being
+/// remapped, or the copy faulted): `WriteProcessMemory` asks about each
+/// page under the process's address-space lock, which `GetWriteWatch`
+/// (`crate::watch`) takes exclusively, so it waits behind the guards'
+/// questions. With the in-game route's camera and body written that way at
+/// every Present, the title's present thread waited 55 to 73 ms a frame
+/// there on the bench route (RTX 5070 Ti, 2560x1440), and a write the
+/// kernel puts through a read-only guarded page is one no guard sees.
 fn write_own(address: u64, bytes: &[u8]) -> bool {
     use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let (at, len) = (address as usize, bytes.len());
+    let _written = crate::watch::writing(at, len);
+    if let Some(_mapped) = crate::watch::title_memory_reading_now(at, len)
+        && crate::safecopy::copy_known(bytes.as_ptr(), at as *mut u8, len)
+    {
+        return true;
+    }
     let mut done = 0;
     // SAFETY: the call checks the target itself and fails cleanly; the
     // source is our own slice.
@@ -2153,5 +2169,23 @@ mod tests {
         put32(first.base(), PAD_AT, 0x1234_5678);
         assert_eq!(get32(second.base(), PAD_AT), 0x1234_5678);
         assert_eq!(get32(second.base(), SIZE - 4), 0, "zero-filled by the system");
+    }
+
+    /// The route's writes go in place, and a write that cannot (an address
+    /// with nothing mapped) still fails cleanly through the kernel instead
+    /// of faulting: `store` is false and nothing is written.
+    #[test]
+    fn store_writes_in_place_and_refuses_unmapped_memory() {
+        let mut held = buffer();
+        let at = base(&mut held) as u64 + 0x30;
+        assert!(store(at, &[1, 2, 3, 4, 5, 6, 7]));
+        assert_eq!(&held_bytes(&held)[0x30..0x38], &[1, 2, 3, 4, 5, 6, 7, 0]);
+        // The lowest page is never mapped in a Windows process.
+        assert!(!store(0x10, &[9; 4]));
+    }
+
+    fn held_bytes(held: &[u64]) -> &[u8] {
+        // SAFETY: a u64 slice read as its bytes.
+        unsafe { std::slice::from_raw_parts(held.as_ptr().cast(), held.len() * 8) }
     }
 }
