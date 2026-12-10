@@ -63,10 +63,6 @@ pub struct Entry {
 /// What a translation made of each shader, by its short hash: [`translate`]'s output.
 pub type Made = HashMap<u64, [u8; 16]>;
 
-/// The size of each shader's translation in bytes, by its short hash: [`translate`]'s
-/// output beside [`Made`]. The driver's time to make a pipeline grows with it.
-pub type Sizes = HashMap<u64, usize>;
-
 /// A hash of all a translation gives the host for one shader: its code and what the
 /// host's root signature is made from. Two translators that give the same have
 /// the same pipelines and blobs (`super::blobs::name` hashes the code).
@@ -284,12 +280,11 @@ pub fn drawn_keys() -> HashSet<String> {
 /// `threads` threads: the first step of a preload, so that the children that
 /// make the pipelines find each translation made. `each` is told how many are
 /// done (after each) and how many there are. Returns how many did not translate.
-pub fn translate(dir: &Path, threads: usize, slot: impl Fn(usize, usize) + Sync, each: impl Fn(usize, usize) + Sync) -> io::Result<(usize, Made, Sizes)> {
+pub fn translate(dir: &Path, threads: usize, slot: impl Fn(usize, usize) + Sync, each: impl Fn(usize, usize) + Sync) -> io::Result<(usize, Made)> {
     let index = read_index(dir)?;
     let mut places: Vec<(Place, u64)> = index.shaders.iter().map(|(&short, &place)| (place, short)).collect();
     places.sort_unstable();
     let made = std::sync::Mutex::new(Made::with_capacity(places.len()));
-    let sizes = std::sync::Mutex::new(Sizes::with_capacity(places.len()));
     let total = places.len();
     let threads = threads.clamp(1, total.max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -298,8 +293,7 @@ pub fn translate(dir: &Path, threads: usize, slot: impl Fn(usize, usize) + Sync,
     let path = dir.join(created::SHADERS_FILE);
     std::thread::scope(|s| {
         for t in 0..threads {
-            let (places, next, done, failed, path, slot, each, made, sizes) =
-                (&places, &next, &done, &failed, &path, &slot, &each, &made, &sizes);
+            let (places, next, done, failed, path, slot, each, made) = (&places, &next, &done, &failed, &path, &slot, &each, &made);
             s.spawn(move || {
                 let Ok(mut file) = File::open(path) else { return };
                 loop {
@@ -309,10 +303,7 @@ pub fn translate(dir: &Path, threads: usize, slot: impl Fn(usize, usize) + Sync,
                         // The translation depends on the host's view heap (`probe_view_limit`).
                         crate::descriptor::host::probe_view_limit();
                         crate::shader_cache::host_shader(&container)
-                            .map(|shader| {
-                                sizes.lock().unwrap_or_else(|e| e.into_inner()).insert(short, shader.dxil.len());
-                                made.lock().unwrap_or_else(|e| e.into_inner()).insert(short, made_hash(shader))
-                            })
+                            .map(|shader| made.lock().unwrap_or_else(|e| e.into_inner()).insert(short, made_hash(shader)))
                             .is_ok()
                     });
                     failed.fetch_add(usize::from(!ok), Ordering::Relaxed);
@@ -321,11 +312,7 @@ pub fn translate(dir: &Path, threads: usize, slot: impl Fn(usize, usize) + Sync,
             });
         }
     });
-    Ok((
-        failed.into_inner(),
-        made.into_inner().unwrap_or_else(|e| e.into_inner()),
-        sizes.into_inner().unwrap_or_else(|e| e.into_inner()),
-    ))
+    Ok((failed.into_inner(), made.into_inner().unwrap_or_else(|e| e.into_inner())))
 }
 
 fn read_at(file: &mut File, at: u64, len: u32) -> io::Result<Vec<u8>> {
