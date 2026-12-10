@@ -158,6 +158,7 @@ mod texlevels;
 mod tdr;
 mod texture;
 mod titleviews;
+mod upscale_fallback;
 pub mod planes;
 mod stall;
 pub mod streamed;
