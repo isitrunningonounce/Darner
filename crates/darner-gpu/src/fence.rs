@@ -123,7 +123,9 @@ pub unsafe fn wait_on_address(addr: *const c_void, cmp: *const c_void, size: usi
         // SAFETY: the caller passes live equally sized values.
         unsafe { wait(addr, cmp, size, timeout_ms) != 0 }
     } else {
-        std::thread::sleep(std::time::Duration::from_millis(u64::from(timeout_ms)));
+        // Without address waits nothing wakes a sleeper: poll each millisecond at most, so a
+        // long time-out (the title's fence wait's 25 ms) is not slept through.
+        std::thread::sleep(std::time::Duration::from_millis(u64::from(timeout_ms.min(1))));
         false
     }
 }

@@ -1103,6 +1103,16 @@ pub fn shown_per_frame() -> u32 {
     if live() { FG_PER.load(Relaxed) } else { 1 }
 }
 
+/// Frames shown for each of the title's as asked of DLSS-G (1: it is off): what the overlay
+/// says where DLSS-G does not say what it showed (its count stays 1 on some cards and drivers,
+/// 2026-12-10 an RTX 5070 Ti, and the overlay said frame generation was off while it ran).
+pub fn asked_per_frame() -> u32 {
+    if !live() {
+        return 1;
+    }
+    STATE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|s| s.on).map_or(1, |s| s.generated + 1)
+}
+
 /// For the layer's menu: what Streamline does, or why it does not.
 pub(crate) fn status() -> Option<String> {
     if !backend_streamline() {

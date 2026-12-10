@@ -159,7 +159,7 @@ fn session(t: u32) -> u32 {
 /// then count only the title's).
 pub(super) fn generation() -> (u32, &'static str, bool, bool) {
     if crate::slfg::live() {
-        let n = crate::slfg::shown_per_frame();
+        let n = crate::slfg::shown_per_frame().max(crate::slfg::asked_per_frame());
         return if n > 1 { (n, "DLSS", false, true) } else { (0, "", false, true) };
     }
     match crate::dlssfg::running() {

@@ -591,8 +591,7 @@ fn offer_due(menu_values: &std::collections::BTreeMap<String, String>) -> bool {
 /// our output line by line would show a question without its line's end only later, and the
 /// start would wait unseen for an answer.
 fn can_ask() -> bool {
-    use std::io::IsTerminal;
-    std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+    darner_core::console::can_ask()
 }
 
 /// How long the one-time offer waits for an answer.

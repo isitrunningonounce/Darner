@@ -424,7 +424,7 @@ mod window {
         AdjustWindowRect, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
         GetMessageW, GetSystemMetrics, IDC_ARROW, KillTimer, LoadCursorW, LoadIconW, MSG, PostQuitMessage, RegisterClassExW,
         SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SetForegroundWindow, SetTimer, ShowWindow, TranslateMessage, WM_CLOSE, WM_DESTROY,
-        WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX,
+        WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX,
         WS_SYSMENU,
     };
 
@@ -461,7 +461,6 @@ mod window {
     const DT_NOPREFIX: u32 = 0x800;
     const DT_PATH_ELLIPSIS: u32 = 0x4000;
     const DT_END_ELLIPSIS: u32 = 0x8000;
-    const VK_RETURN: usize = 0x0D;
 
     const fn rgb(r: u32, g: u32, b: u32) -> u32 {
         r | g << 8 | b << 16
@@ -688,11 +687,9 @@ mod window {
                     }
                     return 0;
                 }
-                WM_KEYDOWN if wparam == VK_RETURN => {
-                    CHOICE.store(1, Ordering::Relaxed);
-                    DestroyWindow(hwnd);
-                    return 0;
-                }
+                // No key plays now: the window comes to the front when it opens, and an Enter
+                // meant for another window (2026-12-10: 2.3 min into 83,495 pipelines) skipped
+                // the preload and left them all to the game's loading screen. Play now is a click.
                 WM_CLOSE => {
                     CHOICE.store(2, Ordering::Relaxed);
                     DestroyWindow(hwnd);

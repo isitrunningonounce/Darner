@@ -1805,10 +1805,13 @@ fn progress() {
             } else {
                 empty_since = None;
             }
-            // The panel is the base's preloader's (`DARNER_PORTED_HOLD=1`).
-            if ported_hold() && (hold || of >= SHOWN_FROM) && shown != Some((made, of, loading_cache)) {
+            // Shown whenever pipelines are being made that the preload did not make (it was
+            // stopped early, or a new build or driver needs them): at the load's hold, where
+            // the screen is otherwise black, and for a batch in play. Small, in the middle of
+            // the top, gone when the queue is empty.
+            if (hold || of >= SHOWN_FROM) && shown != Some((made, of, loading_cache)) {
                 shown = Some((made, of, loading_cache));
-                crate::overlay::show_at_top(progress_panel(made, of, loading_cache));
+                crate::overlay::display::show_progress(made, of, loading_cache);
             }
         }
     });
@@ -1817,32 +1820,6 @@ fn progress() {
         note_hold_ended();
         HOLD.store(false, Ordering::Relaxed);
     }
-}
-
-/// The progress panel: the count, and a bar under it, the panel widened
-/// for a title longer than the English one ([`crate::overlay::Panel::fit`]).
-fn progress_panel(made: u64, of: u64, loading_cache: bool) -> crate::overlay::Panel {
-    use crate::overlay::{Band, Panel, Row, Span, Tone};
-    const COLUMNS: u16 = 40;
-    let key = if loading_cache { "overlay.loading_pipelines" } else { "overlay.compiling_pipelines" };
-    let title = darner_core::i18n::text(key);
-    let count = format!("{made} / {of}");
-    let count_w = darner_core::i18n::display_width(&count) as u16;
-    let filled = if of == 0 { u16::MAX } else { (made * u64::from(u16::MAX) / of) as u16 };
-    Panel {
-        columns: COLUMNS,
-        rows: vec![
-            Row {
-                band: Band::Plain,
-                spans: vec![
-                    Span { column: 0, text: title.into(), tone: Tone::Text },
-                    Span { column: COLUMNS.saturating_sub(count_w), text: count, tone: Tone::Value },
-                ],
-            },
-            Row { band: Band::Meter { parts: vec![(filled, [120, 170, 255])], mark: None, thick: 4 }, spans: Vec::new() },
-        ],
-    }
-    .fit(COLUMNS)
 }
 
 /// A pipeline wait of a draw or dispatch thread that ended, for the
