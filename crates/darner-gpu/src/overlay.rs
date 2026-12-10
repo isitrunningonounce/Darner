@@ -148,7 +148,7 @@ impl Panel {
 
 /// A place a panel is drawn at, each with a panel of its own: the middle
 /// of the output (the menu's, [`show`]), its top left corner
-/// ([`show_in_corner`]) and the middle of its top ([`show_at_top`]).
+/// ([`show_in_corner`]) and the middle of its top (`display::show_progress`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Middle = 0,
@@ -241,12 +241,6 @@ pub(crate) fn show_in_corner(panel: Panel) {
 /// Shows no panel in the corner from the next present on.
 pub(crate) fn hide_corner() {
     take_away(Place::Corner);
-}
-
-/// Shows `panel` in the middle of the top from the next present on, in
-/// place of the one shown there.
-pub(crate) fn show_at_top(panel: Panel) {
-    put(Place::Top, panel);
 }
 
 /// Shows no panel at the top from the next present on.
@@ -1029,7 +1023,13 @@ mod copy {
         if let Some((number, picture, inset)) = picture(place, d.number, (width, height), (fx, fy), draw) {
             if let Some(rgba) = picture.rgba.as_ref().filter(|_| super::blend::ready(host, format)) {
                 let pitch = u64::from(picture.width) * 4;
-                let (resource, data) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(picture.height))?;
+                // No upload memory for the new picture this frame (the pool is shared with the
+                // title's streaming): the one drawn before is drawn again, and the new one is
+                // tried at the next present. Returning here left the panel out of that frame,
+                // and F3's panel vanished for a moment at random (2026-12-10).
+                let Some((resource, data)) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(picture.height)) else {
+                    return if d.blend { blended(host, list, back, format, width, height, d, place) } else { copied(list, back, width, height, d, place) };
+                };
                 // SAFETY: the new buffer, mapped, holds the picture's rows; nothing reads it yet.
                 unsafe { std::ptr::copy_nonoverlapping(rgba.as_ptr().cast::<u8>(), data, rgba.len() * 4) };
                 let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
@@ -1051,7 +1051,10 @@ mod copy {
             d.blend = false;
             let pitch = (picture.width as u64 * texel.bytes() as u64)
                 .next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
-            let (resource, data) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(picture.height))?;
+            // As above: no memory for the new picture, the one drawn before again.
+            let Some((resource, data)) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(picture.height)) else {
+                return if d.blend { blended(host, list, back, format, width, height, d, place) } else { copied(list, back, width, height, d, place) };
+            };
             let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
                 Offset: 0,
                 Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
@@ -1072,6 +1075,11 @@ mod copy {
         if d.blend {
             return blended(host, list, back, format, width, height, d, place);
         }
+        copied(list, back, width, height, d, place)
+    }
+
+    /// The picture in `d`, copied onto the back buffer at its place.
+    fn copied(list: &ID3D12GraphicsCommandList, back: &ID3D12Resource, width: u32, height: u32, d: &Drawn, place: Place) -> Option<ID3D12Resource> {
         let (buffer, footprint) = d.buffer.as_ref()?;
         let f = footprint.Footprint;
         let inset = d.inset;
@@ -1121,7 +1129,7 @@ mod copy {
         }
         let at = match place {
             Place::Corner => super::panels::place((f.Width, f.Height), (width, height), (14 * height).div_ceil(941)),
-            Place::Line | Place::Advice | Place::Notice => super::display::at(place, (f.Width, f.Height), (width, height)),
+            Place::Top | Place::Line | Place::Advice | Place::Notice => super::display::at(place, (f.Width, f.Height), (width, height)),
             _ => ((width - f.Width) / 2, (height - f.Height) / 2),
         };
         super::blend::draw(host, list, back, format, (width, height), buffer, f.RowPitch, at, (f.Width, f.Height))
