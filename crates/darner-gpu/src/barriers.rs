@@ -347,6 +347,33 @@ pub(crate) fn around(texture: &ID3D12Resource, sub: [u32; 6], layout: u32, acces
     ]
 }
 
+/// The two barriers around a shader's unordered access write of a whole
+/// texture of the layer's own that rests in the common layout: to the
+/// unordered access layout and back, ordered after and before everything
+/// else (`crate::sharpen::at_present`).
+pub(crate) fn around_write(texture: &ID3D12Resource) -> [Texture; 2] {
+    use windows::core::Interface;
+    let resource = texture.as_raw();
+    [
+        Texture {
+            sync: [SYNC_ALL, SYNC_COMPUTE_SHADING],
+            access: [ACCESS_COMMON, ACCESS_UNORDERED_ACCESS],
+            layout: [LAYOUT_COMMON, LAYOUT_UNORDERED_ACCESS],
+            resource,
+            sub: WHOLE,
+            flags: 0,
+        },
+        Texture {
+            sync: [SYNC_COMPUTE_SHADING, SYNC_ALL],
+            access: [ACCESS_UNORDERED_ACCESS, ACCESS_COMMON],
+            layout: [LAYOUT_UNORDERED_ACCESS, LAYOUT_COMMON],
+            resource,
+            sub: WHOLE,
+            flags: 0,
+        },
+    ]
+}
+
 /// Diagnostics (the pass recorder's and the capture's copies inside a
 /// title list): the two barriers around a copy out of the first
 /// subresource of title texture `texture` where a command of the title's

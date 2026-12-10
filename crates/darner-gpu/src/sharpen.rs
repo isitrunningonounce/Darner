@@ -59,6 +59,33 @@
 //! [0, 1) by `c / (1 + max(c))` and back. Its weight follows the strength
 //! as Darner's does ([`cas_peak`]). Read at the start, changed by the menu
 //! at once ([`set_sharpener`]).
+//!
+//! # Where it runs (`DARNER_SHARPEN_AT`)
+//!
+//! `DARNER_SHARPEN_AT=present|dlss` (read once; unset: [`DEFAULT_AT`], the
+//! present) names the place, [`place`] decides it for each present:
+//! - At the present ([`at_present`], from `crate::host`'s `present`): the
+//!   title presents two planes (Series S: the scene, then the interface), the
+//!   scene plane is 8-bit display colour (R8G8B8A8_UNORM, after the title's
+//!   tone mapping), DLSS evaluated in the last two seconds and no movie is
+//!   shown ([`crate::moviegate`]). The scene as the title handed it, before
+//!   the picture's exposure adjustment and before the interface goes over
+//!   it, is sharpened (NIS in its SDR mode, or CAS with the colour taken as
+//!   gamma 2.0) into a texture of ours of the same size, which takes the
+//!   scene's place for the rest of the present: the planes are laid over it,
+//!   and frame generation (`crate::dlssfg`, which copies the scene and the
+//!   planes; with Streamline's the back buffer) is given it. The pass is
+//!   sent as a flight of its own ahead of the present's list, which reads
+//!   the texture.
+//! - After DLSS ([`record`]) in every other case: one plane (Series X, the
+//!   interface already drawn into it), a scene plane of any other format
+//!   (HDR output, float), `DARNER_SHARPEN_AT=dlss`.
+//!
+//! Never both on one frame: the present says that it sharpens
+//! ([`WANT_PRESENT`]) and [`record`] then leaves DLSS's output alone. The
+//! first present that takes the place over has the frame's pass after DLSS
+//! behind it, and is not sharpened again. FSR's own sharpening is not
+//! touched.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -70,6 +97,81 @@ use windows::core::Interface;
 
 use crate::barriers::{ACCESS_COPY_DEST, ACCESS_COPY_SOURCE, LAYOUT_COMMON, LAYOUT_UNORDERED_ACCESS};
 use crate::host::HostList;
+
+/// Where the sharpening runs (module comment).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// On the scene plane at the present, before the interface goes over it.
+    Present,
+    /// On DLSS's output, in the title's list right after the evaluation.
+    AfterDlss,
+}
+
+/// The place with `DARNER_SHARPEN_AT` unset: one line to make it opt-in
+/// (`Place::AfterDlss`, the switch's `present` then asks for the new place).
+pub(crate) const DEFAULT_AT: Place = Place::Present;
+
+/// `DARNER_SHARPEN_AT=present|dlss`: the place asked for; anything else
+/// (and unset) is [`DEFAULT_AT`].
+pub(crate) const SHARPEN_AT: &str = "DARNER_SHARPEN_AT";
+
+fn parse_at(value: Option<&str>) -> Place {
+    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("present") => Place::Present,
+        Some("dlss") => Place::AfterDlss,
+        _ => DEFAULT_AT,
+    }
+}
+
+/// The place asked for, read once.
+fn asked_at() -> Place {
+    static AT: OnceLock<Place> = OnceLock::new();
+    *AT.get_or_init(|| parse_at(std::env::var(SHARPEN_AT).ok().as_deref()))
+}
+
+/// What [`place`] decides from.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Facts {
+    pub strength: f32,
+    pub asked: Place,
+    /// Planes the title presents (the scene and those laid over it).
+    pub planes: usize,
+    /// The scene plane is 8-bit display colour (R8G8B8A8_UNORM).
+    pub scene_8bit: bool,
+    /// DLSS evaluated in the last two seconds.
+    pub dlss_lately: bool,
+    /// A movie is shown.
+    pub movie: bool,
+}
+
+/// The place the frame is sharpened at, `None` for off. The one decision:
+/// the present for the place asked for, two planes or more, an 8-bit scene,
+/// DLSS lately and no movie; every other case with a strength is after DLSS.
+pub(crate) fn place(f: &Facts) -> Option<Place> {
+    if f.strength.is_nan() || f.strength <= 0.0 {
+        return None;
+    }
+    let at_present = f.asked == Place::Present && f.planes >= 2 && f.scene_8bit && f.dlss_lately && !f.movie;
+    Some(if at_present { Place::Present } else { Place::AfterDlss })
+}
+
+/// Milliseconds since the first call.
+fn now_ms() -> u64 {
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
+/// How long after a DLSS evaluation the scene counts as upscaled.
+const LATELY_MS: u64 = 2000;
+
+/// When DLSS last evaluated ([`now_ms`] + 1; 0: never).
+static LAST_DLSS_MS: AtomicU64 = AtomicU64::new(0);
+/// The last present sharpened (or would have): [`record`] leaves DLSS's output alone.
+static WANT_PRESENT: AtomicBool = AtomicBool::new(false);
+/// [`record`] sharpened DLSS's output since the last present.
+static AFTER_DLSS_DONE: AtomicBool = AtomicBool::new(false);
+/// Presents sharpened.
+static AT_PRESENT: AtomicU64 = AtomicU64::new(0);
 
 /// The strength asked for, 0 (off) to 1, as an `f32`'s bits.
 static ASKED: AtomicU32 = AtomicU32::new(0);
@@ -464,9 +566,11 @@ fn usable(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
 /// set again by its next draw or dispatch.
 pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, output: *mut c_void, hdr: bool) {
     LAST_DLSS.store(crate::frame::current().max(1), Relaxed);
+    LAST_DLSS_MS.store(now_ms() + 1, Relaxed);
     HDR.store(hdr, Relaxed);
     let strength = strength();
-    if strength <= 0.0 || GIVEN_UP.get().is_some() {
+    // The present sharpens the scene instead (`at_present`).
+    if strength <= 0.0 || GIVEN_UP.get().is_some() || WANT_PRESENT.load(Relaxed) {
         return;
     }
     // SAFETY: the host texture of the title's output, alive while the
@@ -546,6 +650,194 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, output: *m
     list.keep(&copy);
     state.after_foreign(list);
     PASSES.fetch_add(1, Relaxed);
+    AFTER_DLSS_DONE.store(true, Relaxed);
+}
+
+/// Our texture the scene plane is sharpened into, and the lists that record
+/// the pass (a list is used again once its flight has finished).
+struct Scene {
+    key: (u64, u32, i32),
+    texture: std::sync::Arc<crate::resource::HostTexture>,
+    lists: Vec<(HostList, u64)>,
+}
+
+// SAFETY: the list's D3D12 objects are free-threaded; the list is used only
+// under the mutex, by the thread that presents, as the present's own are.
+unsafe impl Send for Scene {}
+
+static SCENE: Mutex<Option<Scene>> = Mutex::new(None);
+
+/// At the present of `shown` (the scene plane's host texture) with `planes`
+/// laid over it: the sharpening there, when [`place`] says so. The texture of
+/// ours it was sharpened into, to take the scene's place in the present
+/// (the pass is sent already, ahead of the present's own list), or `None`.
+/// `read_now`: the present's list is waited for, so is this one.
+pub(crate) fn at_present(
+    host: &crate::host::Host,
+    shown: &crate::resource::HostTexture,
+    over: usize,
+    read_now: bool,
+) -> Option<std::sync::Arc<crate::resource::HostTexture>> {
+    let strength = strength();
+    // Whether the pass after DLSS ran for the frame being presented.
+    let done = AFTER_DLSS_DONE.swap(false, Relaxed);
+    if strength <= 0.0 {
+        WANT_PRESENT.store(false, Relaxed);
+        return None;
+    }
+    // SAFETY: a live resource.
+    let desc = unsafe { shown.texture.GetDesc() };
+    let last = LAST_DLSS_MS.load(Relaxed);
+    let facts = Facts {
+        strength,
+        asked: asked_at(),
+        planes: over + 1,
+        scene_8bit: desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM
+            && desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+            && desc.DepthOrArraySize == 1
+            && desc.MipLevels == 1
+            && desc.SampleDesc.Count == 1,
+        dlss_lately: last != 0 && now_ms() + 1 - last <= LATELY_MS,
+        movie: crate::moviegate::held_now(),
+    };
+    let want = place(&facts) == Some(Place::Present) && GIVEN_UP.get().is_none();
+    WANT_PRESENT.store(want, Relaxed);
+    // The frame's pass after DLSS ran already: this present is not sharpened
+    // again; the next ones are, and DLSS's output is left alone.
+    if !want || done {
+        return None;
+    }
+    let pass = pass(&host.device)?;
+    // CAS where it is asked and made, else NIS; both in their SDR modes.
+    let cas_pipeline = if cas() { pass.pipeline(&host.device, true, false) } else { None };
+    let cas = cas_pipeline.is_some();
+    let pipeline = cas_pipeline.or_else(|| pass.pipeline(&host.device, false, false))?;
+    let (width, height) = (desc.Width as u32, desc.Height);
+    let mut slot = SCENE.lock().unwrap_or_else(|e| e.into_inner());
+    let key = (desc.Width, desc.Height, desc.Format.0);
+    if slot.as_ref().is_none_or(|s| s.key != key) {
+        if !usable(&host.device, desc.Format) {
+            give_up(format!("the scene plane's format {} cannot be sampled and stored by shaders on this host", desc.Format.0));
+            return None;
+        }
+        let made_desc = D3D12_RESOURCE_DESC {
+            Alignment: 0,
+            Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            ..desc
+        };
+        let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+        let mut made: Option<ID3D12Resource> = None;
+        // SAFETY: plain creation of a texture, in the common state.
+        let result = unsafe {
+            host.device.CreateCommittedResource(
+                &heap,
+                D3D12_HEAP_FLAG_NONE,
+                &made_desc,
+                D3D12_RESOURCE_STATE_COMMON,
+                None,
+                &mut made,
+            )
+        };
+        let Some(made) = made.filter(|_| result.is_ok()) else {
+            give_up(format!("a texture for the sharpened scene ({width}x{height}: {result:?})"));
+            return None;
+        };
+        crate::hostmem::committed(crate::hostmem::Pool::Sharpen, &heap, &made);
+        crate::residency::set_resource(&host.device, &made, crate::residency::Priority::Critical);
+        MADE.fetch_add(1, Relaxed);
+        tracing::info!(
+            size = format_args!("{width}x{height}"),
+            strength,
+            sharpener = if cas { "CAS" } else { "NIS" },
+            "sharpening: at the present, on the scene plane before the interface goes over it (DARNER_SHARPEN_AT); a texture made for it"
+        );
+        // The lists of the old texture (if any) keep it until their flights have run.
+        let lists = slot.take().map_or_else(Vec::new, |s| s.lists);
+        *slot = Some(Scene { key, texture: std::sync::Arc::new(crate::resource::HostTexture::ours(made)), lists });
+    }
+    let scene = slot.as_mut()?;
+    let finished = crate::host::finished();
+    let index = match scene.lists.iter().position(|(_, flown)| *flown <= finished) {
+        Some(i) => i,
+        None => {
+            let list = host.new_list().ok()?;
+            list.close();
+            scene.lists.push((list, 0));
+            scene.lists.len() - 1
+        }
+    };
+    let list = &scene.lists[index].0;
+    list.reset();
+    list.keep(&shown.texture);
+    list.keep(&scene.texture.texture);
+    let out = &scene.texture.texture;
+    let constants = config(strength, width, height, false);
+    let mut words = [0u32; CONSTANTS as usize];
+    if cas {
+        words[0] = cas_peak(strength).to_bits();
+        words[1] = width;
+        words[2] = height;
+    }
+    let first = pass.next.fetch_add(1, Relaxed) % (VIEWS / 2) * 2;
+    let cpu = |at: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + ((first + at) * pass.step) as usize };
+    let read = D3D12_SHADER_RESOURCE_VIEW_DESC {
+        Format: desc.Format,
+        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+            Texture2D: D3D12_TEX2D_SRV { MostDetailedMip: 0, MipLevels: 1, ..Default::default() },
+        },
+    };
+    let write = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+        Format: desc.Format,
+        ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
+        Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV { MipSlice: 0, PlaneSlice: 0 } },
+    };
+    // The title's texture is read in a layout that holds a shader's read
+    // (taken there and back if it is not in one); ours is written in the
+    // unordered access layout and rests in the common one.
+    let (read_there, read_back) = crate::barriers::bracket(shown, crate::barriers::ACCESS_SHADER_RESOURCE);
+    let [write_there, write_back] = crate::barriers::around_write(out);
+    let l = &list.list;
+    // SAFETY: an open list; slots of our heap; the title's texture, live
+    // (the list keeps it), and our texture; our heap, root signature and
+    // pipeline, live as long as the process; constants of the root
+    // signature's count.
+    unsafe {
+        crate::barriers::record_textures(l, &read_there);
+        crate::barriers::record_textures(l, &[write_there]);
+        host.device.CreateShaderResourceView(&shown.texture, Some(&read), cpu(0));
+        crate::shows::wrote(cpu(0), Some(&shown.texture), "as the sharpening's view of the scene plane");
+        host.device.CreateUnorderedAccessView(out, None::<&ID3D12Resource>, Some(&write), cpu(1));
+        crate::shows::wrote(cpu(1), Some(out), "as the sharpening's view of the sharpened scene");
+        l.SetDescriptorHeaps(&[Some(pass.views.clone())]);
+        l.SetComputeRootSignature(&pass.root);
+        l.SetPipelineState(pipeline);
+        if cas {
+            l.SetComputeRoot32BitConstants(0, CONSTANTS, words.as_ptr().cast(), 0);
+            l.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(first * pass.step) });
+            l.Dispatch(width.div_ceil(CAS_GROUP), height.div_ceil(CAS_GROUP), 1);
+        } else {
+            l.SetComputeRoot32BitConstants(0, CONSTANTS, (&raw const constants).cast(), 0);
+            l.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(first * pass.step) });
+            l.Dispatch(width.div_ceil(BLOCK), height.div_ceil(BLOCK), 1);
+        }
+        crate::barriers::record_textures(l, &[write_back]);
+        crate::barriers::record_textures(l, &read_back);
+    }
+    list.close();
+    let flown = if crate::host::late() && !read_now {
+        host.execute_own(list, [std::ptr::from_ref(shown) as usize])
+    } else {
+        host.execute(&[list]);
+        0
+    };
+    scene.lists[index].1 = flown;
+    if AT_PRESENT.fetch_add(1, Relaxed) == 0 {
+        tracing::info!(strength, "sharpening: first present sharpened at the present");
+    }
+    Some(scene.texture.clone())
 }
 
 /// For the settings menu: which sharpener runs, or why none.
@@ -605,6 +897,41 @@ mod tests {
         assert_eq!(kinds, [0, 1, 2, 3]);
         assert!(cas_source(true).starts_with("#define CAS_HDR 1\n"));
         assert!(cas_source(false).starts_with("#define CAS_HDR 0\n"));
+    }
+
+    fn facts() -> Facts {
+        Facts { strength: 0.5, asked: Place::Present, planes: 2, scene_8bit: true, dlss_lately: true, movie: false }
+    }
+
+    /// Two 8-bit planes with DLSS lately: the present. Every other case with
+    /// a strength: after DLSS. No strength: nothing.
+    #[test]
+    fn the_place_follows_planes_format_switch_and_state() {
+        assert_eq!(place(&facts()), Some(Place::Present));
+        assert_eq!(place(&Facts { planes: 3, ..facts() }), Some(Place::Present));
+        // One plane (Series X).
+        assert_eq!(place(&Facts { planes: 1, ..facts() }), Some(Place::AfterDlss));
+        // DARNER_SHARPEN_AT=dlss.
+        assert_eq!(place(&Facts { asked: Place::AfterDlss, ..facts() }), Some(Place::AfterDlss));
+        // A scene that is not 8-bit display colour (HDR output, float).
+        assert_eq!(place(&Facts { scene_8bit: false, ..facts() }), Some(Place::AfterDlss));
+        // No DLSS evaluation lately, or a movie: not at the present.
+        assert_eq!(place(&Facts { dlss_lately: false, ..facts() }), Some(Place::AfterDlss));
+        assert_eq!(place(&Facts { movie: true, ..facts() }), Some(Place::AfterDlss));
+        // Off.
+        assert_eq!(place(&Facts { strength: 0.0, ..facts() }), None);
+        assert_eq!(place(&Facts { strength: f32::NAN, ..facts() }), None);
+    }
+
+    /// `DARNER_SHARPEN_AT` names `present` or `dlss`; else the default place.
+    #[test]
+    fn the_switch_names_the_place() {
+        assert_eq!(parse_at(Some("dlss")), Place::AfterDlss);
+        assert_eq!(parse_at(Some(" DLSS ")), Place::AfterDlss);
+        assert_eq!(parse_at(Some("present")), Place::Present);
+        assert_eq!(parse_at(None), DEFAULT_AT);
+        assert_eq!(parse_at(Some("x")), DEFAULT_AT);
+        assert_eq!(DEFAULT_AT, Place::Present);
     }
 
     /// The menu's choice is taken at once.

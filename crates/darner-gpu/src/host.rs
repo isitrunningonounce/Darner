@@ -10941,7 +10941,7 @@ impl Host {
     /// them finishes before the present copy runs. The caller keeps the
     /// list and does not reset it before the submission whose number comes
     /// back has finished ([`FINISHED`]).
-    fn execute_own(&self, list: &HostList, textures: impl IntoIterator<Item = usize>) -> u64 {
+    pub(crate) fn execute_own(&self, list: &HostList, textures: impl IntoIterator<Item = usize>) -> u64 {
         late_threads();
         self.sweep(true);
         let active = enter_submit_guard();
@@ -17477,6 +17477,14 @@ impl Host {
         // Held off for a movie (`DARNER_MOVIE_GATE`) or by the idle power saver
         // (`DARNER_PAUSE_IDLE_SECS`): this frame is shown as it is.
         let fg_held = crate::moviegate::take() | crate::pauseidle::active();
+        // `DARNER_SHARPEN` with more than one plane (the scene, then the interface):
+        // the scene as the title handed it (before the exposure adjustment and the
+        // interface) is sharpened into a texture of ours, and everything below,
+        // frame generation's copies too, takes that texture as the scene
+        // (`crate::sharpen::at_present`).
+        let sharp = crate::sharpen::at_present(self, shown, over.len(), read_now);
+        let shown = sharp.as_deref().unwrap_or(shown);
+        let texture = &shown.texture;
         let laid: Vec<crate::dlssfg::Over> = over.iter().map(|plane| (plane.0, plane.1)).collect();
         // Streamline's frame generation (`crate::slfg`): the swap chain is
         // its own and generates at our present; darner's own stays out.
