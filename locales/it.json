@@ -776,6 +776,8 @@
         "preload.play_now": "Gioca ora",
         "preload.play_now_description": "Gioca ora tiene ciò che è stato creato; il resto viene creato quando il gioco ne ha bisogno.",
         "preload.quit": "Esci",
+        "preload.start_when_done": "Avvia il gioco al termine del precaricamento",
+        "preload.done": "Fatto",
         "preload.log": "Log: {0}",
         "preload.progress.count": "{0} di {1} {2}  ({3} %)",
         "preload.progress.counting": "Conteggio",

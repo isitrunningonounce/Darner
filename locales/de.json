@@ -779,6 +779,8 @@
         "preload.play_now": "Jetzt spielen",
         "preload.play_now_description": "Jetzt spielen behält, was erstellt ist; der Rest wird erstellt, wenn das Spiel ihn braucht.",
         "preload.quit": "Beenden",
+        "preload.start_when_done": "Spiel starten, wenn das Vorbereiten fertig ist",
+        "preload.done": "Fertig",
         "preload.log": "Log: {0}",
         "preload.progress.count": "{0} von {1} {2}  ({3} %)",
         "preload.progress.counting": "Wird gezählt",

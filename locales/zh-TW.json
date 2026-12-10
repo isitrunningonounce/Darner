@@ -778,6 +778,8 @@
         "preload.play_now": "立即遊玩",
         "preload.play_now_description": "立即遊玩會保留已產生的內容，其餘部分在遊戲需要時再產生。",
         "preload.quit": "退出",
+        "preload.start_when_done": "預先產生完成後啟動遊戲",
+        "preload.done": "完成",
         "preload.log": "日誌：{0}",
         "preload.progress.count": "{0}／{1} {2}（{3}%）",
         "preload.progress.counting": "正在統計數量",

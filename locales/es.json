@@ -777,6 +777,8 @@
         "preload.play_now": "Jugar ahora",
         "preload.play_now_description": "Jugar ahora conserva lo creado; el resto se crea cuando el juego lo necesita.",
         "preload.quit": "Salir",
+        "preload.start_when_done": "Iniciar el juego cuando termine la precarga",
+        "preload.done": "Listo",
         "preload.log": "Registro: {0}",
         "preload.progress.count": "{0} de {1} {2}  ({3} %)",
         "preload.progress.counting": "Contando",
