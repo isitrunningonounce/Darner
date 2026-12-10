@@ -56,6 +56,46 @@ pub struct Entry {
     pub compute: bool,
     /// Every shader it names is in the store: it can be made.
     pub stored: bool,
+    /// The shaders it names, by their short hash (`created::short_hash`), in order.
+    pub shaders: Vec<u64>,
+}
+
+/// What a translation made of each shader, by its short hash: [`translate`]'s output.
+pub type Made = HashMap<u64, [u8; 16]>;
+
+/// A hash of all a translation gives the host for one shader: its code and what the
+/// host's root signature is made from. Two translators that give the same have
+/// the same pipelines and blobs (`super::blobs::name` hashes the code).
+fn made_hash(shader: darner_shader::emit::HostShader) -> [u8; 16] {
+    let mut h = blake3::Hasher::new();
+    h.update(&(shader.dxil.len() as u64).to_le_bytes());
+    h.update(&shader.dxil);
+    let rest = darner_shader::emit::HostShader { dxil: Vec::new(), ..shader };
+    h.update(format!("{rest:?}").as_bytes());
+    h.finalize().as_bytes()[..16].try_into().expect("16 bytes")
+}
+
+/// The card's side of what a pipeline is made for: the blobs' folder, named by the
+/// card, its driver and the capture mode. Makes the host device.
+pub fn made_for_base() -> String {
+    crate::descriptor::host::probe_view_limit();
+    super::blobs::entries_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// What the pipeline naming `shaders` is made for, as 16 hex digits: the card's side
+/// (`base`, [`made_for_base`]) and what this translation made of each of its shaders
+/// (`made`). A preload marks a pipeline done under it, so that a build whose
+/// translations are the same keeps the marks, and one that changes a shader's
+/// translation remakes only the pipelines that name that shader. `None` when one
+/// of them did not translate.
+pub fn made_for(base: &str, shaders: &[u64], made: &Made) -> Option<String> {
+    let mut h = blake3::Hasher::new();
+    h.update(&(base.len() as u64).to_le_bytes());
+    h.update(base.as_bytes());
+    for short in shaders {
+        h.update(made.get(short)?);
+    }
+    Some(h.finalize().to_hex()[..16].to_owned())
 }
 
 /// Where a record or a container is in its file: offset and length.
@@ -198,6 +238,7 @@ pub fn entries(dir: &Path) -> io::Result<Vec<Entry>> {
                 key: listed.key_cached(&mut states),
                 compute: matches!(shaders, [(stage, _)] if *stage == "compute"),
                 stored: shaders.iter().all(|(_, short)| index.shaders.contains_key(short)),
+                shaders: shaders.iter().map(|(_, short)| *short).collect(),
             })
         })
         .collect();
@@ -239,10 +280,11 @@ pub fn drawn_keys() -> HashSet<String> {
 /// `threads` threads: the first step of a preload, so that the children that
 /// make the pipelines find each translation made. `each` is told how many are
 /// done (after each) and how many there are. Returns how many did not translate.
-pub fn translate(dir: &Path, threads: usize, slot: impl Fn(usize, usize) + Sync, each: impl Fn(usize, usize) + Sync) -> io::Result<usize> {
+pub fn translate(dir: &Path, threads: usize, slot: impl Fn(usize, usize) + Sync, each: impl Fn(usize, usize) + Sync) -> io::Result<(usize, Made)> {
     let index = read_index(dir)?;
-    let mut places: Vec<Place> = index.shaders.values().copied().collect();
+    let mut places: Vec<(Place, u64)> = index.shaders.iter().map(|(&short, &place)| (place, short)).collect();
     places.sort_unstable();
+    let made = std::sync::Mutex::new(Made::with_capacity(places.len()));
     let total = places.len();
     let threads = threads.clamp(1, total.max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -251,16 +293,18 @@ pub fn translate(dir: &Path, threads: usize, slot: impl Fn(usize, usize) + Sync,
     let path = dir.join(created::SHADERS_FILE);
     std::thread::scope(|s| {
         for t in 0..threads {
-            let (places, next, done, failed, path, slot, each) = (&places, &next, &done, &failed, &path, &slot, &each);
+            let (places, next, done, failed, path, slot, each, made) = (&places, &next, &done, &failed, &path, &slot, &each, &made);
             s.spawn(move || {
                 let Ok(mut file) = File::open(path) else { return };
                 loop {
                     slot(t, threads);
-                    let Some(&(at, len)) = places.get(next.fetch_add(1, Ordering::Relaxed)) else { return };
+                    let Some(&((at, len), short)) = places.get(next.fetch_add(1, Ordering::Relaxed)) else { return };
                     let ok = read_at(&mut file, at, len).is_ok_and(|container| {
                         // The translation depends on the host's view heap (`probe_view_limit`).
                         crate::descriptor::host::probe_view_limit();
-                        crate::shader_cache::host_shader(&container).is_ok()
+                        crate::shader_cache::host_shader(&container)
+                            .map(|shader| made.lock().unwrap_or_else(|e| e.into_inner()).insert(short, made_hash(shader)))
+                            .is_ok()
                     });
                     failed.fetch_add(usize::from(!ok), Ordering::Relaxed);
                     each(done.fetch_add(1, Ordering::Relaxed) + 1, total);
@@ -268,7 +312,7 @@ pub fn translate(dir: &Path, threads: usize, slot: impl Fn(usize, usize) + Sync,
             });
         }
     });
-    Ok(failed.into_inner())
+    Ok((failed.into_inner(), made.into_inner().unwrap_or_else(|e| e.into_inner())))
 }
 
 fn read_at(file: &mut File, at: u64, len: u32) -> io::Result<Vec<u8>> {
@@ -366,6 +410,24 @@ pub fn fingerprint() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pipeline_is_made_for_its_shaders_translations_and_the_card() {
+        let made: Made = HashMap::from([(1, [1; 16]), (2, [2; 16]), (3, [3; 16])]);
+        let a = made_for("card", &[1, 2], &made).expect("translated");
+        assert_eq!(a.len(), 16);
+        assert_eq!(made_for("card", &[1, 2], &made), Some(a.clone()));
+        assert_ne!(made_for("card", &[2, 1], &made), Some(a.clone()));
+        assert_ne!(made_for("other card", &[1, 2], &made), Some(a.clone()));
+        // A shader translated otherwise changes it; another shader does not.
+        let mut changed = made.clone();
+        changed.insert(1, [9; 16]);
+        assert_ne!(made_for("card", &[1, 2], &changed), Some(a.clone()));
+        changed.insert(1, [1; 16]);
+        changed.insert(3, [9; 16]);
+        assert_eq!(made_for("card", &[1, 2], &changed), Some(a));
+        assert_eq!(made_for("card", &[1, 4], &made), None);
+    }
 
     fn record(shaders: &[(u8, u64)]) -> Vec<u8> {
         let mut body = vec![shaders.len() as u8];
