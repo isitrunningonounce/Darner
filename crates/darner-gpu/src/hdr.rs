@@ -327,7 +327,9 @@ mod select_tests {
 /// and the back buffer is 10-bit (`DXGI_FORMAT_R10G10B10A2_UNORM`).
 pub(crate) fn apply_swap_chain(swap_chain: &IDXGISwapChain3, format: DXGI_FORMAT) {
     // SAFETY: a plain query on the swap chain.
-    if let Ok(desc) = unsafe { swap_chain.GetDesc() } {
+    if hdr_enabled()
+        && let Ok(desc) = unsafe { swap_chain.GetDesc() }
+    {
         watch(desc.OutputWindow);
     }
     let want_hdr = display_info().is_some() && format == DXGI_FORMAT_R10G10B10A2_UNORM;
