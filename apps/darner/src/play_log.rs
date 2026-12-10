@@ -149,6 +149,11 @@ unsafe fn tee(mut file: std::fs::File) -> bool {
         if started.is_err() {
             return false;
         }
+        if is_console {
+            // The questions at the start (NVIDIA's files, F1's settings for this PC) still reach
+            // the console window: say so before the output is a pipe.
+            darner_core::console::output_was_console();
+        }
         SetStdHandle(STD_OUTPUT_HANDLE, write);
         SetStdHandle(STD_ERROR_HANDLE, write);
         true

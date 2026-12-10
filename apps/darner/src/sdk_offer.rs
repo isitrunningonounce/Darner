@@ -19,7 +19,7 @@
 //! The fetchers are `apps/darner/scripts/get-nvidia-sdks.ps1` and `get-amd-fsr.ps1`, built in
 //! and run by Windows PowerShell.
 
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -161,7 +161,7 @@ fn says_no(answer: &str) -> bool {
 /// print goes straight to one (Darner's `can_ask`: a launcher reading our output line by line
 /// shows a question that ends without a new line only when something else ends the line).
 fn can_ask() -> bool {
-    std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+    darner_core::console::can_ask()
 }
 
 /// The two downloads.
