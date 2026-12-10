@@ -3,8 +3,8 @@
 //! reflect a tree, normal (0.01, -1.00, 0.00) against the wall's (1, 0, 0), roughness 0.58,
 //! specular albedo 0.14 and no hit distance at 0.98 of the pixels, with specular motion equal to
 //! the scene motion.
-//! `CS_TemporalResolveAlpha` (1069ceb574bc92ca) reads the glass layer that `CS_RayPrePass_Alpha`
-//! (d2b169b82f67ec5b) traces from: scene table dword 936, two words a pixel (an octahedral normal
+//! The alpha reflection temporal resolve (`1069ceb574bc92ca`) reads the glass layer that the
+//! alpha ray pre-pass (`d2b169b82f67ec5b`) traces from: scene table dword 936, two words a pixel (an octahedral normal
 //! in 12:12 bits of the first word's three low bytes, the perceptual roughness in its top byte's
 //! low five bits as `n / 31`, the glass depth as the second word), and the glass ray's distance in
 //! its table dword 16 (x; below 0 for a ray that left the scene), at render size with the full

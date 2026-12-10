@@ -4,12 +4,12 @@ use crate::emit::USER_REFLECTION_RESOLVE;
 const OPAQUE_RESOLVE: [u8; 16] = [
     0xcd, 0x20, 0x65, 0xfd, 0xd2, 0x92, 0x7b, 0x7a, 0x24, 0x73, 0xaa, 0x25, 0xd6, 0x88, 0xcf, 0x14,
 ];
-/// `sr_denoising:CS_TemporalResolveWater` (441c0b3940ddfa2d).
+/// Water reflection temporal resolve (`441c0b3940ddfa2d`).
 const WATER_RESOLVE: [u8; 16] = [
     0x5f, 0x1d, 0x2f, 0x31, 0x5d, 0x91, 0xa7, 0x86, 0x18, 0x33, 0x66, 0xa8, 0x09, 0x93, 0xc7, 0x85,
 ];
 
-/// `sr_denoising:CS_TemporalResolveAlpha` (1069ceb574bc92ca).
+/// Alpha reflection temporal resolve (`1069ceb574bc92ca`).
 const ALPHA_RESOLVE: [u8; 16] = [
     0x69, 0xc8, 0xca, 0x4f, 0x25, 0x30, 0xb5, 0x64, 0x81, 0x86, 0x1f, 0x58, 0x57, 0x13, 0xbc, 0xe7,
 ];
@@ -32,7 +32,7 @@ const OPAQUE: Resolve = Resolve { input: 48, outputs: [120, 136], owner: None, f
 /// ray word's bits 24 and 25 as the pixel of a 2x2 block that traced, which the water prepass
 /// leaves 0 on the full grid, so three of four pixels take a random texel within 1.5 texels
 /// instead of their own. With `DARNER_RR=1` each pixel with a ray stores that ray's sample.
-/// A texel with bit 29 keeps the resolve's fill (`CS_TemporalResolveWater` 0x02b8..0x02f4).
+/// A texel with bit 29 keeps the resolve's fill (water reflection temporal resolve 0x02b8..0x02f4).
 const WATER: Resolve = Resolve { input: 72, outputs: [80, 88], owner: Some(40), filled: 1 << 29, extent: crate::emit::WATER_RESOLVE_EXTENT };
 /// The alpha resolve (glass) has the water resolve's table layout. With `DARNER_RR=1`
 /// the budget cull traces every glass ray, so each texel with a ray word holds a sample of its own

@@ -1,4 +1,4 @@
-//! GTA VI material and reflection guides for Streamline.
+//! Title material and reflection guides for Ray Reconstruction.
 //! The conversion reads diffuse albedo through the G-buffer sRGB view, decodes world-space
 //! octahedral normals and gloss, and evaluates specular albedo from F0 and the view ray.
 //! Each evaluation reads the trace distance for the matching primary surface and camera.
@@ -104,7 +104,7 @@ RWTexture2D<float4> specular_out : register(u1);
 RWTexture2D<float4> normals_out : register(u2);
 RWTexture2D<float> hit_out : register(u3);
 
-// GTA VI's G-buffer normal: x in the upper and y in the lower 12 bits of g | b << 8 | a << 16,
+// Title G-buffer normal: x in the upper and y in the lower 12 bits of g | b << 8 | a << 16,
 // each q / 2047.5 - 1, folded as an octahedron (its lighting reads it so).
 float3 oct24(float3 gba) {
     uint3 b = (uint3)round(saturate(gba) * 255.0);
@@ -578,7 +578,7 @@ fn env_brdf_approx2(specular: [f32; 3], alpha: f32, nov: f32) -> [f32; 3] {
     specular.map(|s| s * scale.max(0.0) + bias.max(0.0))
 }
 
-/// GTA VI's G-buffer export of a normal, as its pixel shaders do it (`PS_Cable_Deferred`): the
+/// Title G-buffer export of a normal, as its deferred pixel shaders do it: the
 /// octahedral encoding of `n` packed as `x << 12 | y` in 24 bits, `q = trunc(v * 2047.5 + 2047.5)`,
 /// into the green, blue and alpha bytes; red is `gloss`.
 #[cfg(test)]
@@ -598,7 +598,7 @@ pub(super) fn encode_like_the_title(n: [f32; 3], gloss: u8) -> [u8; 4] {
 mod tests {
     use super::*;
 
-    const GTA: Kinds = Kinds { oct24: true, rough_channel: 0, gloss: true, specular: 2 };
+    const TITLE: Kinds = Kinds { oct24: true, rough_channel: 0, gloss: true, specular: 2 };
 
     /// The camera's axes and scales land where the shader's `Constants` reads them; a camera
     /// without scales is no camera, and `N·V` stays [`NOV`].
@@ -639,7 +639,7 @@ mod tests {
                     }
                     let n = normalized([x, y, z]);
                     let texel = encode_like_the_title(n, 200);
-                    let (decoded, roughness, _) = reference(GTA, texel, texel, [36, 36, 36, 0]);
+                    let (decoded, roughness, _) = reference(TITLE, texel, texel, [36, 36, 36, 0]);
                     let error = (0..3).map(|i| (decoded[i] - n[i]).abs()).fold(0.0, f32::max);
                     worst = worst.max(error);
                     assert!((roughness - (1.0 - 200.0 / 255.0)).abs() < 1e-6);
@@ -655,7 +655,7 @@ mod tests {
     fn stored_f0_decodes_and_becomes_specular_albedo() {
         let x = ((1.0f32 - (1.0f32 - 0.04).sqrt()).sqrt() * 255.0).round() as u8;
         assert_eq!(x, 36, "0.04 is stored as {x} of 255 (0.14)");
-        let only_f0 = Kinds { specular: 2, ..GTA };
+        let only_f0 = Kinds { specular: 2, ..TITLE };
         let f0 = {
             let v = f32::from(x) / 255.0;
             v * v * (2.0 - v * v)
@@ -669,7 +669,7 @@ mod tests {
         let (_, _, metal) = reference(only_f0, [255, 0, 0, 0], [255, 0, 0, 0], [250, 250, 250, 0]);
         assert!(metal.iter().all(|&s| s > 0.9), "{metal:?}");
         // Specular albedo as it is: passed through.
-        let (_, _, plain) = reference(Kinds { specular: 0, ..GTA }, [0; 4], [0; 4], [51, 102, 153, 0]);
+        let (_, _, plain) = reference(Kinds { specular: 0, ..TITLE }, [0; 4], [0; 4], [51, 102, 153, 0]);
         assert_eq!(plain, [0.2, 0.4, 0.6]);
     }
 
@@ -677,7 +677,7 @@ mod tests {
     fn the_shader_gets_the_maps_defines() {
         let map = Map::parse(super::super::BUILT_IN).unwrap();
         let kinds = Kinds::of(&map);
-        assert_eq!(kinds, GTA);
+        assert_eq!(kinds, TITLE);
         assert_eq!(
             kinds.defines(),
             "#define OCT24 1\n#define ROUGH_CHANNEL 0\n#define GLOSS 1\n#define SPECULAR 2\n#define UNWRITTEN 0.5\n"

@@ -7093,7 +7093,7 @@ impl<'a> Lower<'a> {
         let channels = [0, 1, 2, 3u8].map(|k| inst.read(Reg::V(reg + k)).map(source));
         let [Some(a), Some(b), Some(c), Some(d)] = channels else { return None };
         // The word 0xffffffff in every channel: the reflection programs' "no ray" owner word
-        // (`CS_RayPrePass_Opaque` 0x2424, `CS_Tiling_Generate_Opaque` 0x08c8).
+        // (opaque ray pre-pass 0x2424, opaque reflection tile generation 0x08c8).
         let all_ones = |v: Value| {
             writer(v).is_some_and(|w| {
                 let src = match &w.fields {
@@ -13001,7 +13001,7 @@ impl<'a> Lower<'a> {
         } else {
             r
         };
-        // `CS_GenerateMaterialMasks` sets stencil bit 2 (no ray) where its roughness and view
+        // The material mask pass sets stencil bit 2 (no ray) where its roughness and view
         // term is above an interleaved gradient noise. Keep bit 2 only where the term reaches 1.
         let r = if self.reflection_dither && super::REFLECTION_DITHER_TESTS.contains(&inst.machine.offset)
             && inst.name() == "v_cmp_gt_f32"

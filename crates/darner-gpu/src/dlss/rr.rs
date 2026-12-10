@@ -234,7 +234,7 @@ pub(crate) struct Map {
     pub specular_motion: Option<usize>,
 }
 
-/// Built-in G-buffer layout for GTA VI (`game_scarlett_master.exe`):
+/// Built-in G-buffer layout for the title:
 /// slot 0 = sRGB diffuse albedo (f29), slot 1 = gloss + oct24 normal (f28), slot 2 = F0 squared (f28).
 pub(crate) const BUILT_IN: &str =
     "pass:29/28/28/28/28/28,albedo:0,specular:2f0sq,normals:1oct24,roughness:1gloss";

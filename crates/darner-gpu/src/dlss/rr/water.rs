@@ -1,8 +1,8 @@
 //! Guides of the water surface. The title draws its water after the G-buffer pass, so the
 //! G-buffer under the sea describes the bed: on the water-deck save of the Chapter 1 set, RR
 //! received roughness 0.99, diffuse albedo 0.24 and no hit distance at the water, while depth
-//! and motion are those of the waves. `CS_RayPrePass_Water` (049459e0c78e0d50) and
-//! `CS_RayPrePass_Water_SSR` (11276d0c8bbe180a) read the water surface itself: an RGBA8 target
+//! and motion are those of the waves. The water ray pre-pass (`049459e0c78e0d50`) and its
+//! screen-space variant (`11276d0c8bbe180a`) read the water surface itself: an RGBA8 target
 //! at table dword 72 (an octahedral normal in 12:12 bits of red, green and blue; roughness
 //! `(alpha & 63) / 63` plus the frame constant 0x264, as the prepass reads it at 0x052c), the
 //! water depth at dword 24, and they write the reflection ray's distance at dword 120 (x; -1 for

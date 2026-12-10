@@ -138,15 +138,15 @@ pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
 /// The loop limit without an override: 2^20.
 pub const DEFAULT_LOOP_LIMIT: u32 = lower::LOOP_LIMIT;
 
-/// `sr_tracing:CS_RayBudgeting_Cull_RayBinning` (03e3e26783a5799b), dispatched once per layer
+/// Reflection ray budget cull pass (`03e3e26783a5799b`), dispatched once per layer
 /// with the layer in s6: 0 opaque, 1 glass, 2 water. A ray it culls gets bit 29 in its ray word
 /// (0x0b84). With `DARNER_RR=1` every opaque and glass ray is kept.
 pub(crate) const RAY_BUDGET_CULL: [u8; 16] = [
     0x46, 0x5a, 0x92, 0x75, 0xaf, 0x3b, 0xb2, 0xb2, 0xd1, 0x75, 0x0b, 0xf4, 0x5f, 0x96, 0x21, 0xa6,
 ];
 
-/// Where `CS_RayPrePass_Opaque` and its SSR variant form the sample-table texel and read the
-/// title's frame counter (constant byte 0x180).
+/// Where the opaque ray pre-pass and its screen-space variant form the sample-table texel and read
+/// the title's frame counter (constant byte 0x180).
 #[derive(Clone, Copy)]
 pub(crate) struct SampleCycle {
     pub table: usize,
@@ -175,8 +175,9 @@ pub(crate) fn sample_cycle(digest: [u8; 16]) -> Option<SampleCycle> {
     }
 }
 
-/// Offsets in `CS_RayPrePass_Opaque`: `v_cvt_f32_ubyte1` of the table read (phi; `ubyte0`, u1, follows
-/// at +4), the image load that reads the pixel in v[10:11], and the try counter s15 of the GGX loop.
+/// Offsets in the opaque ray pre-pass (`fd8393c7f4e0e3da`): `v_cvt_f32_ubyte1` of the table read
+/// (phi; `ubyte0`, u1, follows at +4), the image load that reads the pixel in v[10:11], and the
+/// try counter s15 of the GGX loop.
 pub(crate) const RAY_NUMBERS_CVT: usize = 0x1ab8;
 pub(crate) const RAY_NUMBERS_PIXEL: usize = 0x0328;
 pub(crate) const RAY_NUMBERS_TRY: usize = 0x1a90;
@@ -187,9 +188,9 @@ pub const WATER_RESOLVE_EXTENT: u32 = 16;
 /// The prepass whose sample-table numbers are replaced by a per-pixel, per-frame hash.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RayPass {
-    /// `CS_RayPrePass_Opaque`, at [`RAY_NUMBERS_CVT`].
+    /// Opaque ray pre-pass (`fd8393c7f4e0e3da`), at [`RAY_NUMBERS_CVT`].
     Opaque,
-    /// `CS_RayPrePass_Water_SSR` (11276d0c8bbe180a) and `CS_RayPrePass_Water` (049459e0c78e0d50):
+    /// Water ray pre-pass (`049459e0c78e0d50`) and its screen-space variant (`11276d0c8bbe180a`):
     /// every `v_cvt_f32_ubyte0`/`ubyte1` of a `buffer_load_format_x` result, which only the GGX
     /// loop's table read is.
     Water,
@@ -210,12 +211,12 @@ pub(crate) fn ray_numbers(digest: [u8; 16]) -> Option<RayPass> {
     }
 }
 
-/// `tiled_lighting:CS_GenerateMaterialMasks` (f0c91b4d2578f5bf).
+/// Material mask generation pass (`f0c91b4d2578f5bf`).
 const MATERIAL_MASKS: [u8; 16] = [0xe0, 0x06, 0xfc, 0x6e, 0x5e, 0x9c, 0xd5, 0xed, 0x60, 0x11, 0x32, 0xd8, 0x1d, 0x76, 0xbf, 0xc2];
 
-/// Offsets in `CS_GenerateMaterialMasks` of `v_cmp_gt_f32 vcc, term, noise`, one per material
+/// Offsets in the material mask pass of `v_cmp_gt_f32 vcc, term, noise`, one per material
 /// branch: a pixel whose term is above the interleaved gradient noise gets stencil bit 2, and
-/// `CS_RayPrePass_Opaque` gives it no ray (`PS_TiledUpscale` fills it from its neighbours).
+/// the opaque ray pre-pass gives it no ray (the tiled reflection upscale fills it from neighbours).
 pub(crate) const REFLECTION_DITHER_TESTS: [usize; 8] = [0x334c, 0x3408, 0x34b8, 0x3730, 0x37dc, 0x3a68, 0x3b14, 0x3bc4];
 
 pub(crate) fn reflection_dither(digest: [u8; 16]) -> bool {

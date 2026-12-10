@@ -1,12 +1,12 @@
 //! Title reflection brightness for Ray Reconstruction's own samples (`DARNER_RR_REFLECTION_ENERGY`).
 //!
-//! The title's opaque reflection chain (`CS_SpatialFilter_Std`,
-//! `CS_TemporalResolve2_Opaque_FrameStatistics`) compresses samples with `x / (1 + s * Y(x))`,
+//! The title's opaque reflection chain (its spatial filter and temporal resolve)
+//! compresses samples with `x / (1 + s * Y(x))`,
 //! averages them, and expands the mean with `/(1 - s * Y)`. That equals the weighted mean
 //! `sum(w * x) / sum(w)` with `w(x) = 1 / (1 + s * Y(x))`: a bright sample counts less, while a
 //! uniform bright surface keeps its level because all weights match.
 //!
-//! Under Ray Reconstruction the title filters are off and `CS_TemporalResolveOpaque_FrameStatistics`
+//! Under Ray Reconstruction the title filters are off and the plain opaque reflection resolve
 //! (`4031c6c05fa7ec48`) stores each pixel's raw traced sample. Without weighting, Ray Reconstruction
 //! converges to the plain mean, which is about twice as bright as stock DLSS Super Resolution on
 //! floors that reflect a bright exterior source.
@@ -300,7 +300,7 @@ pub(crate) fn on() -> bool {
     super::asked()
 }
 
-/// Ray words texture (`DXGI_FORMAT_R32_UINT`) written by `CS_RayPrePass_Opaque` (`fd8393c7f4e0e3da`).
+/// Ray words texture (`DXGI_FORMAT_R32_UINT`) written by the opaque ray pre-pass (`fd8393c7f4e0e3da`).
 static RAYS: AtomicUsize = AtomicUsize::new(0);
 static RAN: AtomicU32 = AtomicU32::new(0);
 

@@ -4519,7 +4519,7 @@ impl State {
         }
     }
 
-    /// The extent of the output of `CS_TemporalResolveWater` or `CS_TemporalResolveAlpha` when its
+    /// The extent of the output of the water or alpha reflection resolve when its
     /// ray grid (current color at table dword 72, ray word at 40) is the output's size and both
     /// outputs (80, 88) are one R32_UINT texture; else none, and the resolve stores its own result.
     fn water_resolve_extent(&self) -> Option<u32> {
@@ -4620,7 +4620,7 @@ impl State {
         Some(src.Width as u32 | src.Height << 16)
     }
 
-    /// Records the opaque ray words texture (`table + 136 * 4`) written by `CS_RayPrePass_Opaque`
+    /// Records the opaque ray words texture (`table + 136 * 4`) written by the opaque ray pre-pass
     /// (`fd8393c7f4e0e3da`) for [`crate::dlss::rr::energy`].
     fn note_reflection_rays(&self, p: &HostPipeline) {
         use crate::dlss::rr::energy;
