@@ -1548,9 +1548,8 @@ pub extern "system" fn query(context: *mut *mut c_void, desc: *mut u8) -> u32 {
 /// pixel areas, rounded up (NVIDIA's DLSS guide 3.7.1 lists 24 for Balanced,
 /// where truncating gave 23).
 fn phase_count(render: u32, display: u32) -> i32 {
-    let ratio = display as f32 / render as f32;
-    // A hair under the product, so 8 * 2^2 = 32 stays 32 in f32.
-    (8.0 * ratio * ratio - 1e-3).ceil() as i32
+    let phases = (8 * u128::from(display).pow(2)).div_ceil(u128::from(render).pow(2));
+    i32::try_from(phases).unwrap_or(i32::MAX)
 }
 
 fn once_unknown(call: &str, kind: u64) {
@@ -2455,6 +2454,10 @@ mod tests {
         assert_eq!(phase_count(853, 2560), 73);
         assert_eq!(phase_count(1280 * 3, 1280 * 9), 72);
         assert_eq!(phase_count(2560, 2560), 8);
+        // Just over an integer: 24.000542... must round up to 25.
+        assert_eq!(phase_count(1478, 2560), 25);
+        assert_eq!(phase_count(1414, 3840), 60);
+        assert_eq!(phase_count(1, u32::MAX), i32::MAX);
     }
 
     #[test]
