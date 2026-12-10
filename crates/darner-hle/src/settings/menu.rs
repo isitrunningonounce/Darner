@@ -1009,7 +1009,7 @@ fn title_row(page: usize) -> Row {
     let mut title = vec![span(1, darner_core::i18n::text("menu.title"), Tone::Heading)];
     let page_names = [
         darner_core::i18n::text("menu.page.picture"),
-        darner_core::i18n::lookup("menu.page.controls").unwrap_or("Controls"),
+        darner_core::i18n::text("look.tab.controls"),
         darner_core::i18n::text("menu.page.untested"),
     ];
     let tabs_width: u16 = page_names
