@@ -9,10 +9,11 @@
 //! of compiling it while it is played or held at its menu (the base's own
 //! preloader, now behind `DARNER_PORTED_HOLD=1`).
 //!
-//! What is done is kept: `warm-done.txt` names the pipelines made under the
-//! fingerprint of what they were made for (`darner_gpu::pipeline::preload::fingerprint`),
-//! so a preload stopped half way goes on from there, and one after an update
-//! that did not change the translator makes nothing again.
+//! What is done is kept: `warm-done.txt` names the pipelines made with what
+//! each was made for (`darner_gpu::pipeline::preload::made_for`: the card, its
+//! driver and the translations of the pipeline's own shaders), so a preload
+//! stopped half way goes on from there, and one after an update makes again
+//! only the pipelines whose shaders it translates otherwise.
 //!
 //! A start's preload (`preload::start`) is shown in Darner's preload window
 //! (`preload_ui`), which reads the progress lines printed here; from a shell the
@@ -100,11 +101,12 @@ fn pause(tries: u32) -> Duration {
     Duration::from_secs((1u64 << tries.clamp(1, 5)).min(30))
 }
 
-/// The keys `warm-done.txt` (`text`) marks done under `fingerprint`: lines
-/// `<fingerprint> <key>`. Lines of another translator, card or driver are
-/// under other fingerprints and count for nothing.
-fn done_keys<'a>(text: &'a str, fingerprint: &str) -> HashSet<&'a str> {
-    text.lines().filter_map(|line| line.split_once(' ').filter(|(of, _)| *of == fingerprint).map(|(_, key)| key.trim())).collect()
+/// The marks of `warm-done.txt` (`text`): lines `<made for> <key>`, where what a
+/// pipeline was made for is `pipelines::made_for` (the card, its driver and its
+/// shaders' translations). A pipeline is done when a mark names it with what it
+/// is made for now; marks of other translations, cards or drivers count for nothing.
+fn done_marks(text: &str) -> HashSet<(&str, &str)> {
+    text.lines().filter_map(|line| line.split_once(' ').map(|(of, key)| (of, key.trim()))).collect()
 }
 
 /// The pipelines of `candidates` (numbers in the list) to make: those whose
@@ -278,7 +280,7 @@ pub(crate) fn run(exe: Option<&Path>, jobs: Option<usize>, used: bool, all: bool
         Progress::new(began, 1, "translating shaders", 0, mark.as_deref()).keep(0, false);
         // (The step's total is known with its first count.)
         let progress = std::sync::OnceLock::new();
-        let failed = pipelines::translate(&dir, threads, crate::preload_gate::wait_turn, |n, of| {
+        let (failed, made) = pipelines::translate(&dir, threads, crate::preload_gate::wait_turn, |n, of| {
             progress.get_or_init(|| Progress::new(began, 1, "translating shaders", of, mark.as_deref())).line(n);
         })
         .with_context(|| format!("translating the shaders listed in {}", dir.display()))?;
@@ -288,7 +290,7 @@ pub(crate) fn run(exe: Option<&Path>, jobs: Option<usize>, used: bool, all: bool
             began.elapsed().as_secs_f64()
         );
         // Step 2: the pipelines, in processes of their own.
-        make_pipelines(&dir, &entries, used, jobs.unwrap_or(cores * 2 / 3).max(1), began, mark.as_deref())?;
+        make_pipelines(&dir, &entries, &made, used, jobs.unwrap_or(cores * 2 / 3).max(1), began, mark.as_deref())?;
     }
     println!("preload done in {:.1} min", began.elapsed().as_secs_f64() / 60.0);
     if let Some(mark) = &mark {
@@ -304,14 +306,27 @@ pub(crate) fn run(exe: Option<&Path>, jobs: Option<usize>, used: bool, all: bool
 /// Step 2: the pipelines of `entries` to make (only those used with `used`),
 /// on `jobs` worker threads, each of which has child processes make
 /// [`AT_ONCE`] at a time, in up to [`ROUNDS`] passes.
-fn make_pipelines(dir: &Path, entries: &[pipelines::Entry], used: bool, jobs: usize, began: Instant, mark: Option<&Path>) -> Result<()> {
+fn make_pipelines(dir: &Path, entries: &[pipelines::Entry], made: &pipelines::Made, used: bool, jobs: usize, began: Instant, mark: Option<&Path>) -> Result<()> {
     let keys: Vec<&str> = entries.iter().map(|e| e.key.as_str()).collect();
     // The host device is made here: the fingerprint names the card and driver.
     let fingerprint = pipelines::fingerprint();
     let done_file = dir.join(DONE_FILE);
     let bad_file = dir.join(BAD_FILE);
     let listed = std::fs::read_to_string(&done_file).unwrap_or_default();
-    let done = done_keys(&listed, &fingerprint);
+    let marks = done_marks(&listed);
+    // What each pipeline is made for now: a build whose translations give the same
+    // keeps the marks of the one before (2026-12-10: an edit of the translator's
+    // sources that changed no translation had every pipeline remade).
+    let base = pipelines::made_for_base();
+    let made_for: Vec<Option<String>> = entries.iter().map(|e| pipelines::made_for(&base, &e.shaders, made)).collect();
+    let done: HashSet<&str> = (0..entries.len())
+        // (Or marked under this translator's whole fingerprint, as preloads before these
+        // marks wrote them: what they made stands.)
+        .filter(|&n| {
+            marks.contains(&(fingerprint.as_str(), keys[n])) || made_for[n].as_deref().is_some_and(|m| marks.contains(&(m, keys[n])))
+        })
+        .map(|n| keys[n])
+        .collect();
     // `DARNER_WARM_BAD=0`: those that ended a process are tried again too.
     let listed_bad = if std::env::var_os("DARNER_WARM_BAD").is_some_and(|v| v == "0") {
         String::new()
@@ -404,13 +419,15 @@ fn make_pipelines(dir: &Path, entries: &[pipelines::Entry], used: bool, jobs: us
                                 // One with no host pipeline (left out, or refused) is not
                                 // done, so that a preload with other switches still makes it.
                                 if there {
-                                    made_keys.push(keys[n]);
+                                    made_keys.push(n);
                                 }
                             });
                             if ended.is_none() {
                                 let mut out = lock(&done_out);
-                                for key in made_keys {
-                                    let _ = writeln!(out, "{fingerprint} {key}");
+                                for n in made_keys {
+                                    if let Some(of) = &made_for[n] {
+                                        let _ = writeln!(out, "{of} {}", keys[n]);
+                                    }
                                 }
                             }
                             rest = &rest[made.min(rest.len())..];
@@ -622,10 +639,12 @@ mod tests {
     }
 
     #[test]
-    fn done_marks_count_only_under_this_fingerprint() {
+    fn done_marks_name_a_key_with_what_it_was_made_for() {
         let text = "aaaaaaaaaaaaaaaa k1\nbbbbbbbbbbbbbbbb k2\naaaaaaaaaaaaaaaa k3 \nnot a mark\n";
-        assert_eq!(done_keys(text, "aaaaaaaaaaaaaaaa"), HashSet::from(["k1", "k3"]));
-        assert_eq!(done_keys(text, "cccccccccccccccc"), HashSet::new());
+        let marks = done_marks(text);
+        assert!(marks.contains(&("aaaaaaaaaaaaaaaa", "k1")) && marks.contains(&("aaaaaaaaaaaaaaaa", "k3")));
+        assert!(marks.contains(&("bbbbbbbbbbbbbbbb", "k2")));
+        assert!(!marks.contains(&("aaaaaaaaaaaaaaaa", "k2")));
     }
 
     #[test]
