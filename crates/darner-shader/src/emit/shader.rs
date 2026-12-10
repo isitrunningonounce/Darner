@@ -220,6 +220,8 @@ pub const USER_QUAD_MASK: u32 = 0x109;
 /// programs of mesh-shader pipelines (objects drawn black or flashing). The
 /// same rows read at an unknown row are always right.
 pub const USER_ZERO: u32 = 0x10a;
+pub const USER_REFLECTION_FRAME: u32 = 0x10b;
+pub const USER_REFLECTION_RESOLVE: u32 = 0x10c;
 
 /// `ShaderFlags` bits (metadata) and their `SFI0` feature bits.
 pub(crate) mod flags {

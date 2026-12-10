@@ -586,8 +586,42 @@ fn dlss(hash: &str, image: &darner_loader::LoadedImage) -> Result<()> {
         for line in darner_hle::dlssfg::prepare() {
             println!("dlss           {line}");
         }
+        apply_rr_patches(hash, image.base());
     }
     Ok(())
+}
+
+/// Applies the title patches for DLSS Ray Reconstruction (`DARNER_RR=1`) when
+/// NGX confirmed Ray Reconstruction support at startup.
+fn apply_rr_patches(hash: &str, base: usize) {
+    use darner_hle::dlss;
+    if !dlss::rr_ready() {
+        return;
+    }
+    let Some(sites) = darner_game::identify(hash)
+        .map(|b| b.rr_patches)
+        .filter(|sites| !sites.is_empty())
+    else {
+        println!("title patch    DARNER_RR=1: Ray Reconstruction patches are not known for this build");
+        return;
+    };
+    let mut applied = 0usize;
+    for p in sites {
+        // SAFETY: the build hash matches `KNOWN_BUILDS`, `darner_loader::patch` verifies
+        // the exact stock bytes before writing, and no title thread has started yet.
+        match unsafe { darner_loader::patch(base + p.rva, p.expect, p.write) } {
+            Ok(()) => applied += 1,
+            Err(e) => {
+                tracing::warn!("title patch    DARNER_RR=1, {} at title+{:#x} not applied: {e}", p.name, p.rva);
+            }
+        }
+    }
+    if applied == sites.len() {
+        dlss::set_reflection_routes(true, true);
+        println!("title patch    DARNER_RR=1: {applied} Ray Reconstruction patches applied");
+    } else {
+        println!("title patch    DARNER_RR=1: only {applied}/{} Ray Reconstruction patches applied; reflection routes kept stock", sites.len());
+    }
 }
 
 /// What to say where neither the `fsr` nor the `dlss` folder is in

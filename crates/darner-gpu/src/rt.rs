@@ -3475,6 +3475,17 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             });
             l4.BuildRaytracingAccelerationStructure(desc, info.as_ref().map(std::slice::from_ref));
         }
+        // (Ray Reconstruction follows the instances of the top level its reflection rays trace.)
+        if crate::dlss::rr::asked() {
+            for (desc, ..) in descs.iter().filter(|d| d.0.Inputs.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL) {
+                crate::dlss::rr::object_motion::built(
+                    l,
+                    desc.DestAccelerationStructureData,
+                    desc.Inputs.Anonymous.InstanceDescs,
+                    desc.Inputs.NumDescs,
+                );
+            }
+        }
         l4.ResourceBarrier(&[uav_barrier()]);
     }
     for (dest, resource, gpu, span, holds) in &tops {
