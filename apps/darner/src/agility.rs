@@ -132,7 +132,7 @@ mod tests {
     use super::*;
 
     /// A file version `1.<sdk>.2.0` as `VS_FIXEDFILEINFO` holds it.
-    fn fixed(major: u32, minor: u32) -> Vec<u8> {
+    pub(super) fn fixed(major: u32, minor: u32) -> Vec<u8> {
         let mut bytes = vec![0u8; 32];
         bytes.extend_from_slice(&0xFEEF_04BD_u32.to_le_bytes());
         bytes.extend_from_slice(&0x0001_0000_u32.to_le_bytes());
@@ -225,20 +225,81 @@ mod bundled {
 }
 
 /// Writes the carried `D3D12Core.dll` (and its license) to `D3D12\` beside the
-/// program where none is there, before `d3d12.dll` is loaded. Windows' own
-/// runtime on older Windows has no enhanced barriers, which the host needs: a
-/// player with only `darner.exe` then had no device at all (2026-12-10, Windows
-/// build 22000, runtime 5). One that is there, of any version, is left as it is.
+/// program, before `d3d12.dll` is loaded, where none is there or the one there is
+/// older. Windows' own runtime on older Windows has no enhanced barriers, which the
+/// host needs: a player with only `darner.exe` then had no device at all (2026-12-10,
+/// Windows build 22000, runtime 5). An older one (1.614, copied from an earlier
+/// Darner folder) made Windows refuse Direct3D 12 (0x887E0003) even asked for its own
+/// version: it and its debug layer are renamed `*.<version>.old` and ours written. A
+/// newer one is left as it is; a file that is no Agility SDK runtime is moved aside too.
 fn ensure() {
     let Some(core) = bundled::CORE else { return };
     let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("D3D12"))) else { return };
-    if dir.join("D3D12Core.dll").exists() {
-        return;
+    let target = dir.join("D3D12Core.dll");
+    match prepare(&dir, core) {
+        Ok(Ready::Keep) => return,
+        Ok(Ready::Missing) => {}
+        Ok(Ready::MovedAside(old)) => eprintln!(
+            "D3D12 runtime: {} was {}: moved aside (renamed .old), this build's 1.{} written in its place",
+            target.display(),
+            old.map_or("no Agility SDK runtime".to_owned(), |v| format!("an older version, 1.{v}")),
+            agility_version(core).unwrap_or(620),
+        ),
+        Err(e) => {
+            eprintln!("D3D12 runtime: could not move aside the older {}: {e}; it is used as it is", target.display());
+            return;
+        }
     }
     match write_runtime(&dir, core, bundled::LICENSE) {
-        Ok(()) => eprintln!("D3D12 runtime: wrote {} (Microsoft's Agility SDK runtime this build carries)", dir.join("D3D12Core.dll").display()),
-        Err(e) => eprintln!("D3D12 runtime: could not write {}: {e}; Windows' own is used", dir.join("D3D12Core.dll").display()),
+        Ok(()) => eprintln!("D3D12 runtime: wrote {} (Microsoft's Agility SDK runtime this build carries)", target.display()),
+        Err(e) => eprintln!("D3D12 runtime: could not write {}: {e}; Windows' own is used", target.display()),
     }
+}
+
+/// What [`prepare`] found in `D3D12\`.
+#[derive(Debug, PartialEq)]
+enum Ready {
+    /// No runtime there: write ours.
+    Missing,
+    /// One as new as ours or newer: keep it.
+    Keep,
+    /// An older one (its version), or no Agility SDK runtime (`None`), renamed: write ours.
+    MovedAside(Option<u32>),
+}
+
+/// Looks at the `D3D12Core.dll` in `dir` against `core` (ours) and renames an older one,
+/// with the debug layer that goes with it, to `<name>.<version>.old`.
+fn prepare(dir: &std::path::Path, core: &[u8]) -> std::io::Result<Ready> {
+    let there = dir.join("D3D12Core.dll");
+    let Ok(bytes) = std::fs::read(&there) else {
+        return Ok(if there.exists() { Ready::Keep } else { Ready::Missing });
+    };
+    if bytes == core {
+        return Ok(Ready::Keep);
+    }
+    let theirs = agility_version(&bytes);
+    let ours = agility_version(core).unwrap_or(620);
+    if theirs.is_some_and(|v| v >= ours) {
+        return Ok(Ready::Keep);
+    }
+    let tag = theirs.map_or("unknown".to_owned(), |v| v.to_string());
+    for name in ["D3D12Core.dll", "d3d12SDKLayers.dll", "D3D12SDKLayers.dll"] {
+        let from = dir.join(name);
+        if !from.exists() {
+            continue;
+        }
+        let mut to = dir.join(format!("{name}.{tag}.old"));
+        if to.exists() {
+            to = dir.join(format!("{name}.{tag}.{}.old", std::process::id()));
+        }
+        match std::fs::rename(&from, &to) {
+            Ok(()) => {}
+            // The layer may be the same file under the other spelling (no case on Windows).
+            Err(_) if name != "D3D12Core.dll" && !from.exists() => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(Ready::MovedAside(theirs))
 }
 
 /// `core` and `license` into `dir`, each through a temporary name, the runtime last.
@@ -258,6 +319,37 @@ fn write_runtime(dir: &std::path::Path, core: &[u8], license: Option<&[u8]>) -> 
 
 #[cfg(test)]
 mod carried_tests {
+    use super::{Ready, prepare};
+
+    fn runtime(minor: u32) -> Vec<u8> {
+        let mut v = b"padding ".to_vec();
+        v.extend(super::tests::fixed(1, minor));
+        v
+    }
+
+    #[test]
+    fn an_older_runtime_is_moved_aside_and_a_newer_one_kept() {
+        let dir = std::env::temp_dir().join(format!("darner-agility-prepare-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ours = runtime(620);
+        assert_eq!(prepare(&dir, &ours).unwrap(), Ready::Missing);
+        std::fs::write(dir.join("D3D12Core.dll"), runtime(614)).unwrap();
+        std::fs::write(dir.join("d3d12SDKLayers.dll"), b"layers").unwrap();
+        assert_eq!(prepare(&dir, &ours).unwrap(), Ready::MovedAside(Some(614)));
+        assert!(!dir.join("D3D12Core.dll").exists());
+        assert!(dir.join("D3D12Core.dll.614.old").exists());
+        assert!(dir.join("d3d12SDKLayers.dll.614.old").exists());
+        std::fs::write(dir.join("D3D12Core.dll"), runtime(700)).unwrap();
+        assert_eq!(prepare(&dir, &ours).unwrap(), Ready::Keep);
+        std::fs::write(dir.join("D3D12Core.dll"), &ours).unwrap();
+        assert_eq!(prepare(&dir, &ours).unwrap(), Ready::Keep);
+        std::fs::write(dir.join("D3D12Core.dll"), b"not a runtime").unwrap();
+        assert_eq!(prepare(&dir, &ours).unwrap(), Ready::MovedAside(None));
+        assert!(dir.join("D3D12Core.dll.unknown.old").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_runtime_and_its_license_are_written_whole() {
         let dir = std::env::temp_dir().join(format!("darner-d3d12-write-{}", std::process::id())).join("D3D12");
