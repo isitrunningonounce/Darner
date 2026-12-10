@@ -208,12 +208,6 @@ pub(super) fn set_value(s: &mut State, key: &str, to: Option<&str>) {
     }
 }
 
-/// Whether the classic panel is shown: only when the menu file asks for it;
-/// Darner's look is F1's own.
-pub(super) fn classic(s: &State) -> bool {
-    value(s, "style").as_deref() == Some("classic")
-}
-
 /// The console chosen for the next start (true: Series S).
 pub(super) fn series_s(s: &State) -> bool {
     match value(s, "console").as_deref() {
@@ -250,12 +244,6 @@ pub(super) fn switch_console(s: &mut State) {
     println!("settings       menu: console at the next start -> {}", if to { "Series S" } else { "Series X" });
 }
 
-/// The other style, kept in its file.
-pub(super) fn switch_style(s: &mut State) {
-    let to = !classic(s);
-    set_value(s, "style", Some(if to { "classic" } else { "new" }));
-}
-
 /// The options of a settings page (`TAB_PICTURE` or `TAB_UNTESTED`), by index.
 fn on_page(s: &State, page: usize) -> Vec<usize> {
     let target = match page {
@@ -266,16 +254,13 @@ fn on_page(s: &State, page: usize) -> Vec<usize> {
     let mut list: Vec<usize> = (0..s.opts.len())
         .filter(|&i| s.opts[i].def.page == target)
         .collect();
-    // The first page ends with the menu's style (the way to the new look) and
-    // the export and import of the settings.
+    // The first page ends with the export and import of the settings.
     if page == TAB_PICTURE {
-        list.extend([STYLE_ROW, EXPORT_ROW, IMPORT_ROW]);
+        list.extend([EXPORT_ROW, IMPORT_ROW]);
     }
     list
 }
 
-/// The menu's style as a row of the classic panel (not one of the options).
-const STYLE_ROW: usize = usize::MAX;
 /// The settings export and import, rows of the classic panel after the style.
 const EXPORT_ROW: usize = usize::MAX - 1;
 const IMPORT_ROW: usize = usize::MAX - 2;
@@ -550,7 +535,7 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         }
     }
     // The mouse on Darner's menu (the new look): clicks and the wheel.
-    if s.menu.open && !classic(s) && super::look::mouse(s) && s.menu.open {
+    if s.menu.open && super::look::mouse(s) {
         show(s);
     }
     true
@@ -591,7 +576,8 @@ fn keep_cursor_in_view(s: &mut State) {
 }
 
 fn act_on(s: &mut State, act: u32) {
-    if !classic(s) {
+    // Darner's look is the menu; the text panel is only what is painted when it cannot be.
+    if true {
         super::look::act_on(s, act);
         super::look::settle_top(s);
         return;
@@ -605,10 +591,6 @@ fn act_on(s: &mut State, act: u32) {
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
     let Some(&o) = list.get(at) else { return };
     s.menu.note = None;
-    if o == STYLE_ROW && act & CONFIRM != 0 {
-        switch_style(s);
-        return;
-    }
     if o == EXPORT_ROW && act & CONFIRM != 0 {
         s.menu.note = Some(share::export(s));
         return;
@@ -1256,7 +1238,7 @@ fn show_controls(s: &State) {
 /// The menu as it stands, shown from the next present: the new look, or
 /// the classic panel if it is chosen or the new look cannot be painted.
 fn show(s: &State) {
-    if !classic(s) && super::look::show(s) {
+    if super::look::show(s) {
         return;
     }
     show_classic(s);
@@ -1295,7 +1277,6 @@ fn show_classic(s: &State) {
         if special(o) {
             let tone = if selected { Tone::Heading } else { Tone::Text };
             let (label, value, when) = match o {
-                STYLE_ROW => ("look.menu_style.label", "look.menu_style.classic", "menu.when.now"),
                 EXPORT_ROW => ("look.share.export.label", "look.share.export.value", "menu.when.now"),
                 _ => ("look.share.import.label", "look.share.import.value", "menu.when.now"),
             };
@@ -1354,7 +1335,6 @@ fn show_classic(s: &State) {
     let selected = list.get(at).filter(|&&o| !special(o)).map(|&o| &s.opts[o]);
     let mut about = match (selected, special_row) {
         (Some(o), _) => wrap(setting_about(o.def), (COLUMNS - 2) as usize),
-        (None, Some(STYLE_ROW)) => wrap(darner_core::i18n::text("look.menu_style.about"), (COLUMNS - 2) as usize),
         (None, Some(EXPORT_ROW)) => wrap(&darner_core::i18n::format("look.share.export.about", &[&share::FILE_NAME]), (COLUMNS - 2) as usize),
         (None, Some(_)) => wrap(darner_core::i18n::text("look.share.import.about"), (COLUMNS - 2) as usize),
         (None, None) => Vec::new(),
