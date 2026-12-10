@@ -6,6 +6,7 @@
 mod advisor;
 mod agility;
 mod bare_start;
+mod bundled_shaders;
 mod census;
 mod copyback;
 mod display_rows;
@@ -294,7 +295,13 @@ fn start(args: Vec<std::ffi::OsString>) -> Result<()> {
     // SAFETY: no other thread yet.
     let folder_lines = if asks_help { Vec::new() } else { unsafe { darner_core::folders::apply() } };
     agility::choose();
+    // The compiled replacement shaders this exe carries, written out where no
+    // `shader-replace` folder is beside it (SAFETY: still no other thread).
+    let bundled = if asks_help { None } else { unsafe { bundled_shaders::ensure() } };
     darner_core::logging::init();
+    if let Some(line) = bundled {
+        println!("shaders        {line}");
+    }
     for line in &folder_lines {
         println!("folders        {line}");
     }

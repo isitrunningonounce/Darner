@@ -91,6 +91,56 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=delayimp.lib");
     }
     replacements();
+    bundle_replacements();
+}
+
+/// Writes `bundled_shaders.rs` into `OUT_DIR`: every compiled replacement in
+/// `target/shader-replace` whose `<hash>.<stage>` has a source in
+/// `shaders/replace` (an output a removed source left behind is not taken),
+/// as `(path under the folder, include_bytes!)`, and `BUNDLE_ID`, a hash of
+/// the paths and bytes. `src/bundled_shaders.rs` writes them out at a start
+/// with no `shader-replace` folder beside the program, so the release is the
+/// exe alone.
+fn bundle_replacements() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let sources = repo.join("shaders").join("replace");
+    let out = repo.join("target").join("shader-replace");
+    fn walk(dir: &Path, base: &Path, sources: &Path, into: &mut Vec<(String, PathBuf)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, base, sources, into);
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+            // `<16 hex>.<stage>.<kind>`: kept when `<16 hex>.<stage>.hlsl` is a source.
+            let mut parts = name.splitn(3, '.');
+            let (Some(hash), Some(stage)) = (parts.next(), parts.next()) else { continue };
+            if !sources.join(format!("{hash}.{stage}.hlsl")).is_file() {
+                continue;
+            }
+            let rel = path.strip_prefix(base).expect("under the folder").to_string_lossy().replace('\\', "/");
+            into.push((rel, path));
+        }
+    }
+    let mut files = Vec::new();
+    walk(&out, &out, &sources, &mut files);
+    files.sort();
+    // FNV-1a over the paths and bytes: the folder a bundle is written to.
+    let mut id: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut text = String::from("pub static FILES: &[(&str, &[u8])] = &[\n");
+    for (rel, path) in &files {
+        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        for b in rel.bytes().chain([0]).chain(bytes.iter().copied()) {
+            id = (id ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+        text.push_str(&format!("    ({rel:?}, include_bytes!({:?})),\n", path.canonicalize().unwrap_or(path.clone())));
+    }
+    text.push_str("];\n");
+    text.push_str(&format!("pub const BUNDLE_ID: &str = \"{id:016x}\";\n"));
+    let dest = Path::new(&std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("bundled_shaders.rs");
+    std::fs::write(&dest, text).unwrap_or_else(|e| panic!("{}: {e}", dest.display()));
 }
 
 /// Writes `darner.ico` as a `.res` (an empty first entry, each picture as RT_ICON, then the
