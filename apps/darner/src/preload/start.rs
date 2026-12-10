@@ -104,6 +104,57 @@ fn has_list(pipelines: &Path) -> bool {
     }
 }
 
+/// The files of a list of the game's pipelines that carry over to another cache: the list,
+/// its shaders, and which of them earlier runs drew (blobs and done marks are the host's and
+/// stay behind).
+const LIST_FILES: [&str; 4] = ["created-pipelines.bin", "created-shaders.bin", "drawn-pipelines.txt", "quad-pipelines.txt"];
+
+/// The newest list of another cache under `home` (`cache`, old Darner's, and any other
+/// `cache*` folder), for a `pipelines` folder that has none.
+fn older_list(home: &Path, pipelines: &Path) -> Option<PathBuf> {
+    let own = std::fs::canonicalize(pipelines).unwrap_or_else(|_| pipelines.to_owned());
+    std::fs::read_dir(home)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("cache") && e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path().join("pipelines"))
+        .filter(|d| std::fs::canonicalize(d).map_or(true, |d| d != own) && has_list(d))
+        .max_by_key(|d| std::fs::metadata(d.join(LIST_FILES[0])).and_then(|m| m.modified()).ok())
+}
+
+/// A `pipelines` folder with no list gets the newest list of an older cache, so that the
+/// first start of a build with a new cache folder preloads what the player's earlier runs
+/// listed instead of making it all behind a black screen at load (2026-12-10: players from
+/// old Darner, whose lists are in `cache`, saw no preload on the new base's first start).
+/// Each file is copied to a temporary name and renamed, the list last. Whether one came.
+fn carry_list(home: &Path, pipelines: &Path) -> bool {
+    if has_list(pipelines) {
+        return false;
+    }
+    let Some(from) = older_list(home, pipelines) else { return false };
+    let copy = |name: &str| -> std::io::Result<()> {
+        let src = from.join(name);
+        if !src.is_file() {
+            return Ok(());
+        }
+        let temp = pipelines.join(format!("{name}.carry-{}", std::process::id()));
+        std::fs::copy(&src, &temp).and_then(|_| std::fs::rename(&temp, pipelines.join(name))).inspect_err(|_| {
+            let _ = std::fs::remove_file(&temp);
+        })
+    };
+    let done = std::fs::create_dir_all(pipelines).and_then(|()| LIST_FILES.iter().rev().try_for_each(|n| copy(n)));
+    match done {
+        Ok(()) => {
+            println!("preload        the game's list of pipelines carried over from {}", from.display());
+            true
+        }
+        Err(e) => {
+            println!("preload        could not carry over the list of pipelines from {}: {e}", from.display());
+            false
+        }
+    }
+}
+
 fn has_blobs(pipelines: &Path) -> bool {
     fn made_in(dir: &Path) -> bool {
         std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
@@ -192,6 +243,9 @@ pub(crate) fn before_run(exe: &Path) {
         println!("{}", i18n::format("preload.clear.failed", &[&format!("{e:#}")]));
     }
     let dir = crate::run::pipelines_for(Some(exe)).ok();
+    if let (Some(dir), Some(home)) = (dir.as_deref(), darner_core::folders::home()) {
+        carry_list(&home, dir);
+    }
     // An automatic preload window cannot do any work until the game records its first pipeline.
     if !explicit && dir.as_deref().is_some_and(|dir| !has_list(dir)) {
         return;
@@ -391,6 +445,37 @@ pub(crate) fn clear_shaders(exe: Option<&Path>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_empty_cache_gets_the_newest_older_list() {
+        use super::{LIST_FILES, carry_list, has_list};
+        let home = std::env::temp_dir().join(format!("darner-carry-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let put = |dir: &str, body: &[u8]| {
+            let d = home.join(dir).join("pipelines");
+            std::fs::create_dir_all(&d).unwrap();
+            for name in LIST_FILES {
+                std::fs::write(d.join(name), body).unwrap();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        };
+        put("cache-f3", b"VICPSOS1 older");
+        put("cache", b"VICPSOS1 newest");
+        std::fs::create_dir_all(home.join("other").join("pipelines")).unwrap();
+        let new = home.join("cache-next").join("pipelines");
+        assert!(!has_list(&new));
+        assert!(carry_list(&home, &new));
+        assert_eq!(std::fs::read(new.join(LIST_FILES[0])).unwrap(), b"VICPSOS1 newest");
+        assert_eq!(std::fs::read(new.join(LIST_FILES[1])).unwrap(), b"VICPSOS1 newest");
+        // A list of its own is kept.
+        std::fs::write(new.join(LIST_FILES[0]), b"VICPSOS1 its own").unwrap();
+        assert!(!carry_list(&home, &new));
+        assert_eq!(std::fs::read(new.join(LIST_FILES[0])).unwrap(), b"VICPSOS1 its own");
+        // No older list: nothing comes.
+        let lone = std::env::temp_dir().join(format!("darner-carry-none-{}", std::process::id()));
+        assert!(!carry_list(&lone, &lone.join("cache-next").join("pipelines")));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     use super::*;
     use crate::preload_resume::{Left, Resume};
 
