@@ -805,7 +805,7 @@
         "preload.step.translate": "Překlad shaderů",
         "preload.step.build": "Sestavování pipeline",
         "preload.activity.building": "Sestavuji pipeline. Jedna složitější pipeline může trvat několik sekund.",
-        "preload.activity.still_working": "Předkompilace pokračuje. Počet hotových položek se nezměnil {0} s. Složitější pipeline trvají déle.",
+        "preload.activity.still_working": "Předkompilace běží. Už {0} s nepřibyla hotová položka. Složitější pipeline trvají déle.",
         "preload.load_max": "Předkompilace využívá všechna vlákna, která má k dispozici.",
         "preload.load_max_button": "Max",
         "preload.load_now": "Předkompilace využívá až {0} % dostupných vláken.",
