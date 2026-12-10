@@ -260,12 +260,14 @@ fn env(s: &Setting) -> Option<(String, f64)> {
                 .map(|c| c.value)
                 .or_else(|| t.parse::<f64>().ok().filter(|v| (0.33..=1.0).contains(v)))
         }
+        // A number, or one of the option's own words (`DARNER_FRAME_RATE=unlimited`).
         Target::Field { .. } => text
             .trim()
             .parse::<u32>()
             .ok()
             .filter(|r| (1..=1000).contains(r))
-            .map(f64::from),
+            .map(f64::from)
+            .or_else(|| s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value)),
         // One of the option's own values, by its text, or its number; off
         // (`off` or `0`) also leaves the title's upscaler unhooked
         // (`darner_gpu::dlss::wanted`).
@@ -380,6 +382,7 @@ fn display_choice(target: Target, text: &str) -> String {
     let key = match text {
         "off" => Some("menu.choice.off"),
         "on" => Some("menu.choice.on"),
+        "unlimited" => Some("menu.choice.unlimited"),
         "low" => Some("menu.choice.low"),
         "medium" => Some("menu.choice.medium"),
         "high" => Some("menu.choice.high"),
@@ -1063,6 +1066,11 @@ pub unsafe fn applying(block: *mut u8) {
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
         };
+        if o.def.key == "frame_rate" {
+            // The title asks for no frame interval under 60's, whatever its cap: above 60 the
+            // host's frame clock paces at the cap (`darner_gpu::frame::set_rate_cap`).
+            darner_gpu::frame::set_rate_cap(o.written().unwrap_or(was));
+        }
         match o.written() {
             None => o.title = Some(was),
             Some(v) => {

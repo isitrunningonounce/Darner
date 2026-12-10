@@ -54,7 +54,29 @@ pub(crate) extern "system" fn set_interval(
         us => Duration::from_micros(u64::from(us)),
     };
     tracing::info!(?interval, "frame interval: asked by the title");
-    // A new interval starts from now, after the last tick handed out.
+    TITLE_US.store(interval.as_micros() as u64, Ordering::Relaxed);
+    restart(paced(interval));
+    S_OK
+}
+
+/// The interval the title asked for last, in microseconds (0: none yet).
+static TITLE_US: AtomicU64 = AtomicU64::new(0);
+/// The frame-rate cap's interval when it is shorter than 60's, in microseconds
+/// (0: the title's interval stands). F1 > Picture > Frame-rate cap above 60
+/// (`DARNER_FRAME_RATE`, `unlimited` = 1000): the title takes the cap for its
+/// game clock but still asks for no interval under a sixtieth of a second.
+static CAP_US: AtomicU64 = AtomicU64::new(0);
+
+/// The interval the clock ticks at: the title's, or the cap's where shorter.
+fn paced(title: Duration) -> Duration {
+    match CAP_US.load(Ordering::Relaxed) {
+        0 => title,
+        us => title.min(Duration::from_micros(us)),
+    }
+}
+
+/// The clock from now at `interval`, after the last tick handed out.
+fn restart(interval: Duration) {
     let first = LAST
         .iter()
         .map(|t| t.load(Ordering::Relaxed))
@@ -65,7 +87,21 @@ pub(crate) extern "system" fn set_interval(
         interval,
         first,
     });
-    S_OK
+}
+
+/// The frame-rate cap the title's settings hold, in frames a second: above 60 the
+/// clock ticks at it (a changed cap takes effect at once); 60 or less leaves the
+/// title's interval.
+pub fn set_rate_cap(fps: f64) {
+    let us = if fps > 60.0 { (1_000_000.0 / fps).round().max(1.0) as u64 } else { 0 };
+    if CAP_US.swap(us, Ordering::Relaxed) == us {
+        return;
+    }
+    tracing::info!(fps, "frame interval: the frame-rate cap paces the clock above 60 frames a second");
+    let title = TITLE_US.load(Ordering::Relaxed);
+    if title != 0 {
+        restart(paced(Duration::from_micros(title)));
+    }
 }
 
 /// Device method: events are scheduled at every tick.
@@ -99,7 +135,7 @@ fn next_tick(kind: u32) -> (u64, Duration, Duration) {
     let mut clock = clock();
     let c = clock.get_or_insert_with(|| Clock {
         start: Instant::now(),
-        interval: SIXTIETH,
+        interval: paced(SIXTIETH),
         first: 0,
     });
     let elapsed = c.start.elapsed().as_nanos();
@@ -204,4 +240,20 @@ pub(crate) extern "system" fn statistics(
         unsafe { count.write(0) };
     }
     S_OK
+}
+
+#[cfg(test)]
+mod cap_tests {
+    #[test]
+    fn a_cap_above_sixty_paces_the_clock_and_one_below_leaves_the_title() {
+        super::set_rate_cap(1000.0);
+        assert_eq!(super::paced(super::SIXTIETH), std::time::Duration::from_micros(1000));
+        super::set_rate_cap(144.0);
+        assert_eq!(super::paced(super::SIXTIETH), std::time::Duration::from_micros(6944));
+        assert_eq!(super::paced(std::time::Duration::from_micros(5000)), std::time::Duration::from_micros(5000));
+        super::set_rate_cap(60.0);
+        assert_eq!(super::paced(super::SIXTIETH), super::SIXTIETH);
+        super::set_rate_cap(30.0);
+        assert_eq!(super::paced(std::time::Duration::from_micros(33_333)), std::time::Duration::from_micros(33_333));
+    }
 }

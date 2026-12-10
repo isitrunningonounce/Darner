@@ -303,7 +303,19 @@ pub const SETTINGS: &[Setting] = &[
         // target interval and the game timer's least step from it at
         // every apply.
         target: field(0x660, Kind::U32),
-        choices: &[c("30", 30.0), c("40", 40.0), c("60", 60.0)],
+        // Above the console's 30, 40 and 60: 120, 144 and 240, and "unlimited", 1000 (a frame
+        // interval of a millisecond, which no frame gets under; the title divides by the
+        // value, so 0 is not one). The game clock's least step follows the cap, so the title
+        // keeps time at any of them.
+        choices: &[
+            c("30", 30.0),
+            c("40", 40.0),
+            c("60", 60.0),
+            c("120", 120.0),
+            c("144", 144.0),
+            c("240", 240.0),
+            c("unlimited", 1000.0),
+        ],
         when: When::Now,
         env: Some("DARNER_FRAME_RATE"),
     },
