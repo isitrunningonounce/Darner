@@ -71,9 +71,19 @@ extern "system" fn try_enable_hdr(_: This, preference: u32, info: *mut c_void) -
         tracing::info!(preference, min, max, max_full, "HDR mode: enabled (HDR10)");
         return 1;
     }
+    if !info.is_null() {
+        // SAFETY: title-provided out struct of 3 f32s.
+        unsafe { info.cast::<[f32; 3]>().write(SDR_RANGE) };
+    }
     tracing::debug!(preference, "HDR mode: disabled (SDR presentation)");
     2
 }
+
+/// An SDR display's range as `[min, max, max_full_frame]` nits, chosen rather
+/// than measured: 0 to 100 nits (zeros would leave a title's tone mapping
+/// dividing by zero). Written to the title's `XDisplayHdrModeInfo` when HDR
+/// is declined, as the old engine did.
+const SDR_RANGE: [f32; 3] = [0.0, 100.0, 100.0];
 
 /// Nothing launches URIs for the title: no store, browser or console app
 /// exists here, and the console's are online services.
@@ -167,3 +177,20 @@ static CAPTURE_VTABLE: Methods<6> = Methods([
     missing::<4> as *const (),    // 0x20 diagnostic clip
     take_screenshot as *const (), // 0x28
 ]);
+
+#[cfg(test)]
+mod sdr_tests {
+    use super::*;
+
+    #[test]
+    fn declined_hdr_writes_the_sdr_range() {
+        if darner_gpu::hdr::display_info().is_some() {
+            return; // DARNER_HDR=1 on an HDR display: the other branch.
+        }
+        let mut out = [-1.0f32; 3];
+        let r = try_enable_hdr(std::ptr::null(), 1, out.as_mut_ptr().cast());
+        assert_eq!(r, 2);
+        assert_eq!(out, [0.0, 100.0, 100.0]);
+        assert_eq!(try_enable_hdr(std::ptr::null(), 1, std::ptr::null_mut()), 2);
+    }
+}
