@@ -423,7 +423,9 @@ pub(crate) fn run(program: &Path, exe: &Path, scope: &str) -> Outcome {
     });
     window::show();
     let choice = CHOICE.load(Ordering::Relaxed);
-    if choice != 0 && !ENDED.load(Ordering::Relaxed) {
+    // Stopping the child closes stdout and sets ENDED too. Keep the state at the decision.
+    let ended = ENDED.load(Ordering::Relaxed);
+    if choice != 0 && !ended {
         // The preload makes pipelines in processes of its own: all of them go.
         let _ = Command::new("taskkill")
             .args(["/PID", &child.id().to_string(), "/T", "/F"])
@@ -443,7 +445,7 @@ pub(crate) fn run(program: &Path, exe: &Path, scope: &str) -> Outcome {
     if let Some(log) = &log {
         let _ = writeln!(std::io::stdout(), "{}", tr_format("preload.log", &[&log.display()]));
     }
-    match resolve(choice, ENDED.load(Ordering::Relaxed)) {
+    match resolve(choice, ended) {
         Resolved::PlayNow => Outcome::PlayNow,
         Resolved::Quit => Outcome::Quit,
         Resolved::Finished => Outcome::Finished(status),
