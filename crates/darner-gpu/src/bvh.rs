@@ -279,22 +279,22 @@ pub(crate) fn report(frames: f64) {
 }
 
 /// The title's programs that walk structures (`image_bvh*`): darner hash,
-/// name.
+/// a label of our own.
 #[cfg(feature = "diagnostics")]
 const WALKERS: [(&str, &str); 13] = [
-    ("0873f80dd84a3c5c", "RaytraceShadows_Mixed"),
-    ("17829ac71aab4e8d", "RTDistantShadowTraceTemporalUpsample4X32_Tiled"),
-    ("32ed072b9f845048", "LaserLightShadowRaytracing"),
-    ("3592426e3e9142d8", "Primary_GatherVBuffer_WithFar"),
-    ("36f04a4ed0ad1d9b", "GatherAlphaVBuffer_WithFar"),
-    ("559d9f0184e15fe3", "TraceShadowRays_Checkerboard"),
-    ("6d7fe7745ab9c6d8", "RaytraceVBuffer_RayBinning_ShaderBinning_Mixed_WithFar"),
-    ("a1b20bc47e3c9597", "RTDistantShadowTrace32_Tiled"),
-    ("afeea48bbb9913ad", "RTDistantShadowTraceLeakPlugTemporalUpsample4X32_Tiled"),
-    ("b58eb3ca6ee46427", "IrradianceCache_GatherVBuffer_WithFar"),
-    ("e8c962358d862e3f", "RTDistantShadowTraceLeakPlug32_Tiled"),
-    ("f22a76fcb967ee59", "ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning_WithFar"),
-    ("f607780aa8e502d0", "IrradianceCache_ShadowTrace_WithFar"),
+    ("0873f80dd84a3c5c", "ray-traced shadows (mixed)"),
+    ("17829ac71aab4e8d", "distant shadows, temporal upsample (tiled)"),
+    ("32ed072b9f845048", "laser light shadows"),
+    ("3592426e3e9142d8", "primary visibility-buffer gather (far field)"),
+    ("36f04a4ed0ad1d9b", "alpha visibility-buffer gather (far field)"),
+    ("559d9f0184e15fe3", "checkerboard shadow rays"),
+    ("6d7fe7745ab9c6d8", "visibility-buffer rays (binned, mixed, far field)"),
+    ("a1b20bc47e3c9597", "distant shadows (tiled)"),
+    ("afeea48bbb9913ad", "distant shadows, leak plug, temporal upsample (tiled)"),
+    ("b58eb3ca6ee46427", "irradiance cache visibility-buffer gather (far field)"),
+    ("e8c962358d862e3f", "distant shadows, leak plug (tiled)"),
+    ("f22a76fcb967ee59", "screen-probe rays (binned, mixed, far field)"),
+    ("f607780aa8e502d0", "irradiance cache shadow trace (far field)"),
 ];
 
 /// In the timing run (`DARNER_GPU_TIMING`): the card's time of each program that walks

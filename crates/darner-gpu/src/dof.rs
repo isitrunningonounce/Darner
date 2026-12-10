@@ -11,10 +11,10 @@
 //! - compute: the lens ([`Role::Focus`], [`Role::Lens`]), 8x8 tiles classed
 //!   ([`Role::Classify`]) into raw buffers (`u9` to `u11`; [`Role::Args`]
 //!   resets the first two), then the prefilter, the blur and the composite
-//!   into `u7`, each also binding `u11`; and the title's own
-//!   `CS_SkipPrefilterColor` and `CS_SkipComposite`, the second binding a
-//!   subset of what `CS_Composite` binds (`b8`, `b9`, `s3`, `t80`, `u7`,
-//!   `u11`);
+//!   into `u7`, each also binding `u11`; and the title's own stand-ins for
+//!   the prefilter and the composite ([`Role::SkipPrefilter`],
+//!   [`Role::SkipComposite`]), the second binding a subset of what the
+//!   composite binds (`b8`, `b9`, `s3`, `t80`, `u7`, `u11`);
 //! - pixel: the same passes as draws ([`Role::Downsample`] first).
 //!
 //! The temporal resolve has variants for a frame with the effect
@@ -28,8 +28,8 @@
 //!   an output the next pass reads: without the composite it keeps an
 //!   earlier frame's content or none. `DARNER_SKIP_PIPELINES` drops exactly
 //!   so, which makes it the check and not the switch;
-//! - whether `CS_SkipComposite` run in `CS_Composite`'s place (its bindings
-//!   fit) gives the unblurred picture: `t80` is read by both and its
+//! - whether the composite stand-in run in the composite's place (its
+//!   bindings fit) gives the unblurred picture: `t80` is read by both and its
 //!   content at the composite is not established.
 //!
 //! The check, in game, at a place with visible blur: a diagnostics build
@@ -64,82 +64,74 @@ pub enum Role {
 }
 
 /// A program of the effect: the first 16 digits of its container's hash
-/// (as the layer prints it), its stage as the layer names it, and the
-/// title's name for it.
+/// (as the layer prints it), its stage as the layer names it, and a label
+/// of our own for what it does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Program {
     pub hash: &'static str,
     pub stage: &'static str,
-    pub name: &'static str,
+    pub label: &'static str,
     pub role: Role,
 }
 
-const fn p(hash: &'static str, name: &'static str, role: Role) -> Program {
-    let stage = match name.as_bytes()[0] {
-        b'C' => "compute",
-        _ => "pixel",
-    };
-    Program { hash, stage, name, role }
+const fn cs(hash: &'static str, label: &'static str, role: Role) -> Program {
+    Program { hash, stage: "compute", label, role }
+}
+
+const fn ps(hash: &'static str, label: &'static str, role: Role) -> Program {
+    Program { hash, stage: "pixel", label, role }
 }
 
 /// The programs of build 1.0.2.1, in the order the title creates them.
 pub const PROGRAMS: &[Program] = &[
-    p("4996d173208d83eb", "CS_AutofocusSceneDepthScanInitialReduction_cac01a67", Role::Focus),
-    p("c3ed1564a33b2649", "CS_AutofocusSceneDepthScanFinalReduction_a00a21f4", Role::Focus),
-    p("2bfdc19dc1f25b3a", "CS_ComputeLensParameters_42442947", Role::Lens),
-    p("317f9d22d946ff2e", "CS_TileClassificationDownsample8x8_3a39267b", Role::Classify),
-    p("291822a279c07067", "CS_DOF2TileClassificationDownsample8x8_3a39267b", Role::Classify),
-    p("6aa0d2e1c65940f3", "CS_TileClassificationDownsample3x3_202d41a7", Role::Classify),
-    p("2b17036bf3a1d615", "CS_TileClassificationNeighborhood3x3_f310e022", Role::Classify),
-    p(
-        "f83f0ca30c60c3ac",
-        "CS_TileClassificationNeighborhood3x3WithLookingGlassMask_f310e022",
-        Role::Classify,
-    ),
-    p("f8a6133bfedc5759", "CS_TileClassificationNeighborhoodBoundary_38d976c4", Role::Classify),
-    p("625d0224090f4914", "CS_PrefilterColor_ff3b9f16", Role::Prefilter),
-    p(
+    cs("4996d173208d83eb", "autofocus depth scan, first reduction", Role::Focus),
+    cs("c3ed1564a33b2649", "autofocus depth scan, final reduction", Role::Focus),
+    cs("2bfdc19dc1f25b3a", "lens parameters", Role::Lens),
+    cs("317f9d22d946ff2e", "tile classes, 8x8 downsample", Role::Classify),
+    cs("291822a279c07067", "tile classes, 8x8 downsample (second form)", Role::Classify),
+    cs("6aa0d2e1c65940f3", "tile classes, 3x3 downsample", Role::Classify),
+    cs("2b17036bf3a1d615", "tile classes, 3x3 neighbourhood", Role::Classify),
+    cs("f83f0ca30c60c3ac", "tile classes, 3x3 neighbourhood with the glass mask", Role::Classify),
+    cs("f8a6133bfedc5759", "tile classes, neighbourhood boundary", Role::Classify),
+    cs("625d0224090f4914", "colour prefilter", Role::Prefilter),
+    cs(
         "445c61b3089eb8f0",
-        "CS_TileClassificationNeighborhoodBoundaryWithLookingGlassMask_38d976c4",
+        "tile classes, neighbourhood boundary with the glass mask",
         Role::Classify,
     ),
-    p("44fdeb707f882b7d", "CS_PrefilterBoundaryColor_2f0c1193", Role::Prefilter),
-    p("eeed5064d5ad1c77", "CS_PrefilterColorFullRes_ff3b9f16", Role::Prefilter),
-    p("2d6aa72e59ad512f", "CS_PrefilterBoundaryColorFullRes_2f0c1193", Role::Prefilter),
-    p("3e899614f7e93280", "CS_SkipPrefilterColor_396b0e7d", Role::SkipPrefilter),
-    p("71a05a51672e23a0", "CS_SimpleMainBlur_84889d4c", Role::Blur),
-    p("03c01507703d7449", "CS_MainBlur_446b3af2", Role::Blur),
-    p("0e0a8a266fe79a4a", "CS_SkipComposite_a818a0ae", Role::SkipComposite),
-    p("e080e6a7cfb63a5b", "CS_ResetIndirectArgsBuffer_6615455a", Role::Args),
-    p("8bdf68156179f2a0", "CS_Composite_19260497", Role::Composite),
-    p("83d6b67393c1aa6d", "CS_SceneColorTemporalResolveDOFAware_ecd3fb1f", Role::AwareResolve),
-    p(
-        "857144d087e8dbcb",
-        "CS_SceneColorTemporalResolveWithLumaDOFAware_ecd3fb1f",
-        Role::AwareResolve,
-    ),
-    p(
+    cs("44fdeb707f882b7d", "boundary colour prefilter", Role::Prefilter),
+    cs("eeed5064d5ad1c77", "colour prefilter, full resolution", Role::Prefilter),
+    cs("2d6aa72e59ad512f", "boundary colour prefilter, full resolution", Role::Prefilter),
+    cs("3e899614f7e93280", "prefilter stand-in", Role::SkipPrefilter),
+    cs("71a05a51672e23a0", "simple blur", Role::Blur),
+    cs("03c01507703d7449", "blur", Role::Blur),
+    cs("0e0a8a266fe79a4a", "composite stand-in", Role::SkipComposite),
+    cs("e080e6a7cfb63a5b", "indirect argument reset", Role::Args),
+    cs("8bdf68156179f2a0", "composite", Role::Composite),
+    cs("83d6b67393c1aa6d", "temporal resolve, depth-of-field aware", Role::AwareResolve),
+    cs("857144d087e8dbcb", "temporal resolve with luma, depth-of-field aware", Role::AwareResolve),
+    cs(
         "c89f7bd38af4f529",
-        "CS_SceneColorTemporalResolveDualOutputDOFAware_ecd3fb1f",
+        "temporal resolve, two outputs, depth-of-field aware",
         Role::AwareResolve,
     ),
-    p(
+    cs(
         "b2b1ea29bc3987db",
-        "CS_SceneColorTemporalResolveDualOutputWithLumaDOFAware_ecd3fb1f",
+        "temporal resolve with luma, two outputs, depth-of-field aware",
         Role::AwareResolve,
     ),
-    p("2d4c9dc7640457e3", "PS_DownsampleDepth_03f5dec9", Role::Downsample),
-    p("121bc9395ebef4c4", "PS_CopyDepth_03f5dec9", Role::Downsample),
-    p("f987c56098b9faff", "PS_DownsampleColorAndCoC_2b2010b8", Role::Downsample),
-    p("4786c6423491f17d", "PS_CopyColorAndCoC_c03c8b08", Role::Downsample),
-    p("1dca253e4b0cc674", "PS_ClassificationTileDownsampleHorizontal_1ee0b30c", Role::Classify),
-    p("6fb761d66618176d", "PS_ClassificationTileDownsampleVertical_48d51892", Role::Classify),
-    p("d3a69677311a5eae", "PS_ClassificationTileNeighborhood_48d51892", Role::Classify),
-    p("517d613c209f134e", "PS_PrefilterColor_dc42531a", Role::Prefilter),
-    p("fa656998b7943391", "PS_PrefilterColorFullRes_dc42531a", Role::Prefilter),
-    p("b8f550455b003db7", "PS_MainBlur_63780026", Role::Blur),
-    p("fc1d3a0b71275bae", "PS_Composite_1c84c9be", Role::Composite),
-    p("456f02b52910aabc", "PS_CompositeIndirectDrawBlend_b2bfd10d", Role::Composite),
+    ps("2d4c9dc7640457e3", "depth downsample", Role::Downsample),
+    ps("121bc9395ebef4c4", "depth copy", Role::Downsample),
+    ps("f987c56098b9faff", "colour and blur size downsample", Role::Downsample),
+    ps("4786c6423491f17d", "colour and blur size copy", Role::Downsample),
+    ps("1dca253e4b0cc674", "tile classes, horizontal downsample", Role::Classify),
+    ps("6fb761d66618176d", "tile classes, vertical downsample", Role::Classify),
+    ps("d3a69677311a5eae", "tile classes, neighbourhood", Role::Classify),
+    ps("517d613c209f134e", "colour prefilter", Role::Prefilter),
+    ps("fa656998b7943391", "colour prefilter, full resolution", Role::Prefilter),
+    ps("b8f550455b003db7", "blur", Role::Blur),
+    ps("fc1d3a0b71275bae", "composite", Role::Composite),
+    ps("456f02b52910aabc", "composite as an indirect blended draw", Role::Composite),
 ];
 
 /// The effect's program with this hash (16 lower-case hex digits), if it
@@ -156,24 +148,19 @@ mod tests {
     fn every_program_is_listed_once_by_a_hash_the_layer_prints() {
         for (i, p) in PROGRAMS.iter().enumerate() {
             let hex = p.hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-            assert!(p.hash.len() == 16 && hex, "{}", p.name);
-            let twice = PROGRAMS[..i].iter().any(|q| q.hash == p.hash || q.name == p.name);
-            assert!(!twice, "{}", p.name);
+            assert!(p.hash.len() == 16 && hex, "{}", p.label);
+            let twice = PROGRAMS[..i]
+                .iter()
+                .any(|q| q.hash == p.hash || (q.stage == p.stage && q.label == p.label));
+            assert!(!twice, "{}", p.label);
             assert_eq!(program(p.hash), Some(p));
         }
     }
 
     #[test]
-    fn the_stage_is_the_one_the_titles_name_begins_with() {
+    fn every_program_is_compute_or_pixel() {
         for p in PROGRAMS {
-            let stage = if p.name.starts_with("CS_") {
-                "compute"
-            } else if p.name.starts_with("PS_") {
-                "pixel"
-            } else {
-                panic!("{}: neither a compute nor a pixel program", p.name)
-            };
-            assert_eq!(p.stage, stage, "{}", p.name);
+            assert!(matches!(p.stage, "compute" | "pixel"), "{}", p.label);
         }
     }
 
@@ -190,14 +177,14 @@ mod tests {
         assert_eq!(of(Role::SkipPrefilter), ["3e899614f7e93280"]);
         for p in PROGRAMS {
             if matches!(p.role, Role::SkipComposite | Role::SkipPrefilter) {
-                assert_eq!(p.stage, "compute", "{}", p.name);
+                assert_eq!(p.stage, "compute", "{}", p.label);
             }
         }
     }
 
-    /// The picture's own composite (`PS_Composite_97148495`, which the layer
-    /// replaces) shares a name with the effect's and is not one of its
-    /// passes; nor is any program the layer replaces.
+    /// The picture's own composite (a pixel program the layer replaces) is
+    /// not one of the effect's passes, though the title names the two
+    /// alike; nor is any program the layer replaces.
     #[test]
     fn other_programs_are_not_the_effects() {
         assert_eq!(program("7c649c422f6208e4"), None);
