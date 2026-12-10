@@ -71,6 +71,34 @@ const BASE_WAY: &[&str] = &["hw_rt_host", "hw_rt_positions", "hw_rt_compact"];
 /// texture's memory instead, `crate::descriptor::stage`).
 const NOT_HERE: &[&str] = &["repainted_textures"];
 
+/// Rows that act only with ray tracing OFF (`crate::rt::rays_found` in `darner-gpu`'s
+/// `ambient` and `mirror`): with rays the title's own traced light is used and these change
+/// nothing, so F1 dims them while the Ray tracing row reads HARDWARE or SOFTWARE. The row's
+/// shown value decides, not the running mode: set ray tracing OFF and they can be changed at
+/// once; like the ray tracing row, they take effect at the next start.
+const RAYS_OFF_ONLY: &[&str] =
+    &["light_estimate", "neutral_probe", "reflection_estimate", "fog_cap", "chroma_scrub", "mirror_light"];
+
+/// Whether `key` is dimmed for `ray_tracing`, the Ray tracing row's value. Light estimate
+/// stays open with `DARNER_AMBIENT_RT` (`band`), which keeps it at work with rays too.
+fn needs_rays_off(key: &str, ray_tracing: &str, band: bool) -> bool {
+    RAYS_OFF_ONLY.contains(&key) && ray_tracing != "off" && !(band && key == "light_estimate")
+}
+
+/// The note of a row that does nothing with the ray tracing the menu shows now, if it is one.
+pub(super) fn rays_note(s: &super::State, key: &str) -> Option<&'static str> {
+    if !RAYS_OFF_ONLY.contains(&key) {
+        return None;
+    }
+    let i = super::extra::start("ray_tracing")?;
+    // Set from outside (`DARNER_MENU_RT`), the row is fixed and the variable is the mode.
+    let fixed = super::extra::fixed(i).then(|| std::env::var("DARNER_MENU_RT").ok()).flatten();
+    let shown = super::extra::STARTS[i].values.get(super::picture::current(s, i))?.0;
+    let value = fixed.as_deref().map_or(shown, str::trim);
+    let band = std::env::var_os("DARNER_AMBIENT_RT").is_some_and(|v| !v.is_empty());
+    needs_rays_off(key, value, band).then_some("look.start.needs_rays_off")
+}
+
 /// Rows that apply at once.
 const LIVE: &[&str] = &["shadow_lift"];
 
@@ -148,6 +176,49 @@ pub fn lighting_choices(settings: &Path) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn setting_ray_tracing_off_opens_the_rows_at_once() {
+        let rt = super::super::extra::start("ray_tracing").expect("ray_tracing");
+        if super::super::extra::fixed(rt) || std::env::var_os("DARNER_AMBIENT_RT").is_some() {
+            return; // set where the tests run
+        }
+        let dir = std::env::temp_dir().join(format!("darner-rays-off-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a scratch folder");
+        let mut s = super::super::State {
+            path: dir.join("settings.ini"),
+            file: super::super::file::File::parse(""),
+            opts: Vec::new(),
+            menu: super::super::menu::Menu::default(),
+            manager: None,
+            live: false,
+            applied: false,
+        };
+        let at = |v: &str| super::RAY_TRACING.iter().position(|(x, _)| *x == v).expect("a value");
+        // The default is hardware: dimmed.
+        assert_eq!(super::rays_note(&s, "fog_cap"), Some("look.start.needs_rays_off"));
+        assert_eq!(super::rays_note(&s, "water_light"), None);
+        super::super::extra::set(&mut s, rt, at("off"));
+        assert_eq!(super::rays_note(&s, "fog_cap"), None);
+        assert_eq!(super::rays_note(&s, "mirror_light"), None);
+        super::super::extra::set(&mut s, rt, at("software"));
+        assert_eq!(super::rays_note(&s, "mirror_light"), Some("look.start.needs_rays_off"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rows_that_need_rays_off_are_dimmed_with_rays_only() {
+        for key in super::RAYS_OFF_ONLY {
+            assert!(super::needs_rays_off(key, "hardware", false), "{key}");
+            assert!(super::needs_rays_off(key, "software", false), "{key}");
+            assert!(!super::needs_rays_off(key, "off", false), "{key}");
+        }
+        for key in ["shadow_lift", "water_light", "distant_rt_shadows", "leave_out", "ray_tracing"] {
+            assert!(!super::needs_rays_off(key, "hardware", false), "{key}");
+        }
+        assert!(!super::needs_rays_off("light_estimate", "hardware", true));
+        assert!(super::needs_rays_off("fog_cap", "hardware", true));
+    }
+
     use super::*;
 
     /// Every row named here is a start option with its variable, and each start option's

@@ -479,11 +479,16 @@ const ACTIONS: &str = "look.section.actions";
 
 /// The note of a `STARTS` row this build cannot act on yet (Darner's feature not in it):
 /// shown dimmed, with the note in place of its help; none for a row that works.
-fn waiting(i: usize) -> Option<&'static str> {
+/// Lighting rows that do nothing with the ray tracing the menu shows are dimmed too, live:
+/// they open as soon as the Ray tracing row is set OFF.
+fn waiting(s: &State, i: usize) -> Option<&'static str> {
     if super::advanced::waiting(i) {
         return Some("look.start.waiting");
     }
-    super::extra::not_in_build(super::extra::STARTS[i].key).or_else(|| super::lighting::locked_note(super::extra::STARTS[i].key))
+    let key = super::extra::STARTS[i].key;
+    super::extra::not_in_build(key)
+        .or_else(|| super::lighting::locked_note(key))
+        .or_else(|| super::lighting::rays_note(s, key))
 }
 
 /// Whether a row is something the menu does rather than a setting: shown as a button.
@@ -558,7 +563,7 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
         }
         // (PRESETS is stepped and applied by its own keys.)
         Item::Start(i) if super::picture::is_preset(i) => None,
-        Item::Start(i) if !super::extra::fixed(i) && waiting(i).is_none() => Some((super::extra::STARTS[i].values.len(), super::picture::current(s, i))),
+        Item::Start(i) if !super::extra::fixed(i) && waiting(s, i).is_none() => Some((super::extra::STARTS[i].values.len(), super::picture::current(s, i))),
         Item::See => Some((menu::SEES.len(), menu::SEES.iter().position(|&v| v == menu::see(s)).unwrap_or(0))),
         Item::Console if !menu::console_fixed() => Some((2, usize::from(menu::series_s(s)))),
         Item::KeyboardDriving => Some((2, usize::from(mouse::keyboard_driving_wanted()))),
@@ -995,8 +1000,8 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 s.menu.note = Some(t("look.start.fixed").to_owned());
             }
             // Darner's rows this build has no feature for yet: shown, not changed.
-            Some(&Item::Start(i)) if waiting(i).is_some() => {
-                s.menu.note = waiting(i).map(|n| t(n).to_owned());
+            Some(&Item::Start(i)) if waiting(s, i).is_some() => {
+                s.menu.note = waiting(s, i).map(|n| t(n).to_owned());
             }
             Some(&Item::Start(i)) => {
                 let n = super::extra::STARTS[i].values.len();
@@ -1341,7 +1346,7 @@ fn view(s: &State) -> View {
                         value: values[at].clone(),
                         control: if off_on { Control::Switch(o.values[at].0 == "1") } else { Control::Choice },
                         values,
-                        dim: fixed || waiting(i).is_some(),
+                        dim: fixed || waiting(s, i).is_some(),
                         pending: false,
                     }
                 }
@@ -1552,7 +1557,7 @@ fn view(s: &State) -> View {
             if o.key == "mouse_capture" && !mouse::live_enabled() {
                 notes.push(t("look.mouse_capture.needs_mnk").to_owned());
             }
-            if let Some(note) = waiting(i) {
+            if let Some(note) = waiting(s, i) {
                 notes = vec![t(note).to_owned()];
             }
             (

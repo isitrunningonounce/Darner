@@ -457,6 +457,7 @@
         "look.start.neutral_probe.label": "Neutral probe light",
         "look.start.neutral_probe.on": "on (0.3)",
         "look.start.not_here": "Not in this build yet: it looks at a texture when its memory changes, not on a schedule, so this row changes nothing.",
+        "look.start.needs_rays_off": "Ray tracing is on (Picture > Ray tracing), so this row changes nothing: it only acts with ray tracing OFF. Set ray tracing OFF and it can be changed now; both take effect at the next start.",
         "look.start.pace.about": "EVERY FRAME IS SHOWN FOR EXACTLY THAT MANY REFRESHES, FOR EVEN PACING WITHOUT G-SYNC. CAPS FPS. AUTO STARTS AT 30. DEFAULT OFF. APPLIES AT THE NEXT START.",
         "look.start.pace.label": "FRAME PACING",
         "look.start.painted_every.1": "Every frame",

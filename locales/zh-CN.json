@@ -460,6 +460,7 @@
         "look.start.neutral_probe.label": "中性探针光照",
         "look.start.neutral_probe.on": "开 (0.3)",
         "look.start.not_here": "此版本尚未提供：纹理在其内存变化时检查，而非按计划检查，因此此行不改变任何内容。",
+        "look.start.needs_rays_off": "光线追踪已开启（画面 > 光线追踪），因此此项不起作用：它只在光线追踪为关时生效。将光线追踪设为关后即可立即更改此项；两者都在下次启动时生效。",
         "look.start.pace.about": "每帧恰好显示该数量的刷新周期，无 G-SYNC 时节奏更均匀。 会限制帧率。自动：从 30 FPS 起调整。 默认关闭。下次启动生效。",
         "look.start.pace.label": "帧节奏",
         "look.start.painted_every.1": "每帧",

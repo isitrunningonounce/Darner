@@ -458,6 +458,7 @@
         "look.start.neutral_probe.label": "Luz de sonda neutra",
         "look.start.neutral_probe.on": "activado (0,3)",
         "look.start.not_here": "Aún no está en esta versión: revisa una textura cuando cambia su memoria, no según un intervalo, así que esta fila no cambia nada.",
+        "look.start.needs_rays_off": "El trazado de rayos está activado (Imagen > Trazado de rayos), así que esta fila no cambia nada: solo actúa con el trazado de rayos en NO. Ponlo en NO y podrás cambiarla ya; ambos se aplican en el próximo inicio.",
         "look.start.pace.about": "CADA FOTOGRAMA SE MUESTRA EXACTAMENTE ESE NÚMERO DE REFRESCOS, PARA UN RITMO UNIFORME SIN G-SYNC. LIMITA LOS FPS. AUTO EMPIEZA EN 30. PREDETERMINADO NO. SE APLICA EN EL PRÓXIMO INICIO.",
         "look.start.pace.label": "RITMO DE FOTOGRAMAS",
         "look.start.painted_every.1": "Cada fotograma",

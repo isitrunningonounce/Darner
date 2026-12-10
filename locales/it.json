@@ -457,6 +457,7 @@
         "look.start.neutral_probe.label": "Luce sonda neutra",
         "look.start.neutral_probe.on": "on (0,3)",
         "look.start.not_here": "Non ancora in questa build: controlla una texture quando cambia la sua memoria, non a intervalli, quindi questa riga non cambia nulla.",
+        "look.start.needs_rays_off": "Il ray tracing è attivo (Immagine > Ray tracing), quindi questa riga non cambia nulla: agisce solo con il ray tracing DISATTIVO. Impostalo su DISATTIVO e potrai cambiarla subito; entrambi valgono dal prossimo avvio.",
         "look.start.pace.about": "OGNI FOTOGRAMMA È MOSTRATO PER ESATTAMENTE QUEL NUMERO DI REFRESH, PER UN RITMO UNIFORME SENZA G-SYNC. LIMITA GLI FPS. AUTO PARTE DA 30. PREDEFINITO OFF. SI APPLICA AL PROSSIMO AVVIO.",
         "look.start.pace.label": "RITMO DEI FOTOGRAMMI",
         "look.start.painted_every.1": "Ogni fotogramma",

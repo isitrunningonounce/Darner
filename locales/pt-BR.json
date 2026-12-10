@@ -456,6 +456,7 @@
         "look.start.neutral_probe.label": "Luz de sonda neutra",
         "look.start.neutral_probe.on": "ligado (0,3)",
         "look.start.not_here": "Ainda não está nesta versão: ela verifica uma textura quando sua memória muda, não em intervalos, então esta linha não muda nada.",
+        "look.start.needs_rays_off": "O ray tracing está ligado (Imagem > Ray tracing), então esta linha não muda nada: só age com o ray tracing DESATIVADO. Deixe-o DESATIVADO e ela pode ser mudada já; ambos valem a partir do próximo início.",
         "look.start.pace.about": "CADA QUADRO É EXIBIDO POR EXATAMENTE ESSE NÚMERO DE ATUALIZAÇÕES, PARA UM RITMO UNIFORME SEM G-SYNC. LIMITA O FPS. AUTO COMEÇA EM 30. PADRÃO DESLIGADO. APLICA NO PRÓXIMO INÍCIO.",
         "look.start.pace.label": "RITMO DE QUADROS",
         "look.start.painted_every.1": "Todo quadro",
