@@ -79,6 +79,11 @@ impl Queue {
     pub fn take(&self) -> Option<Range<usize>> {
         self.chunks.get(self.next.fetch_add(1, Ordering::Relaxed)).cloned()
     }
+
+    /// Whether a chunk is left to take.
+    pub fn has_more(&self) -> bool {
+        self.next.load(Ordering::Relaxed) < self.chunks.len()
+    }
 }
 
 #[cfg(test)]

@@ -43,6 +43,34 @@ pub(crate) mod start;
 /// quarter of a second to start (the host device, the replacements, the
 /// index), as long as 40 pipelines whose blobs are there take to pass.
 const AT_ONCE: usize = 120;
+/// A pipeline with a shader whose translation is this big or bigger is heavy:
+/// the driver takes seconds to make it, on about three logical processors
+/// at once. Nearly all of the ~400 such pipelines of the title are variants
+/// of one family of compute programs, 320 to 470 KB each; the other 88,000
+/// take about a millisecond. ([`heavy_jobs`])
+const HEAVY_BYTES: usize = 256 * 1024;
+/// Heavy pipelines a process makes before another takes its place.
+const HEAVY_AT_ONCE: usize = 8;
+
+/// How many processes make heavy pipelines at once, of `jobs`: a quarter of
+/// the logical processors, at least 2. Each heavy compile keeps about three
+/// busy, so more of them only share the processors: 64 of them took 44 s on
+/// 4 processes and 55 s on 16 (16 logical processors), their compiles 94 s
+/// in all one at a time and 195 s with 16 at once. The other processes make
+/// the light ones meanwhile.
+fn heavy_jobs(jobs: usize, logical: usize) -> usize {
+    (logical / 4).max(2).min(jobs)
+}
+
+/// Gives back a place among the processes making heavy pipelines when dropped.
+struct Release<'a>(&'a AtomicUsize);
+
+impl Drop for Release<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// A pipeline that takes longer is taken for one the compiler hangs on.
 const LONGEST: Duration = Duration::from_secs(180);
 
@@ -282,7 +310,7 @@ pub(crate) fn run(exe: Option<&Path>, jobs: Option<usize>, used: bool, all: bool
         Progress::new(began, 1, "translating shaders", 0, mark.as_deref()).keep(0, false);
         // (The step's total is known with its first count.)
         let progress = std::sync::OnceLock::new();
-        let (failed, made) = pipelines::translate(&dir, threads, crate::preload_gate::wait_turn, |n, of| {
+        let (failed, made, sizes) = pipelines::translate(&dir, threads, crate::preload_gate::wait_turn, |n, of| {
             progress.get_or_init(|| Progress::new(began, 1, "translating shaders", of, mark.as_deref())).line(n);
         })
         .with_context(|| format!("translating the shaders listed in {}", dir.display()))?;
@@ -292,7 +320,7 @@ pub(crate) fn run(exe: Option<&Path>, jobs: Option<usize>, used: bool, all: bool
             began.elapsed().as_secs_f64()
         );
         // Step 2: the pipelines, in processes of their own.
-        make_pipelines(&dir, &entries, &made, used, jobs.unwrap_or(cores).max(1), began, mark.as_deref())?;
+        make_pipelines(&dir, &entries, &made, &sizes, used, jobs.unwrap_or(cores).max(1), began, mark.as_deref())?;
     }
     println!("preload done in {:.1} min", began.elapsed().as_secs_f64() / 60.0);
     if let Some(mark) = &mark {
@@ -308,7 +336,17 @@ pub(crate) fn run(exe: Option<&Path>, jobs: Option<usize>, used: bool, all: bool
 /// Step 2: the pipelines of `entries` to make (only those used with `used`),
 /// on `jobs` worker threads, each of which has child processes make
 /// [`AT_ONCE`] at a time, in up to [`ROUNDS`] passes.
-fn make_pipelines(dir: &Path, entries: &[pipelines::Entry], made: &pipelines::Made, used: bool, jobs: usize, began: Instant, mark: Option<&Path>) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+fn make_pipelines(
+    dir: &Path,
+    entries: &[pipelines::Entry],
+    made: &pipelines::Made,
+    sizes: &pipelines::Sizes,
+    used: bool,
+    jobs: usize,
+    began: Instant,
+    mark: Option<&Path>,
+) -> Result<()> {
     let keys: Vec<&str> = entries.iter().map(|e| e.key.as_str()).collect();
     // The host device is made here: the fingerprint names the card and driver.
     let fingerprint = pipelines::fingerprint();
@@ -362,6 +400,9 @@ fn make_pipelines(dir: &Path, entries: &[pipelines::Entry], made: &pipelines::Ma
         let ms = schedule::recorded_ms(&slow_text);
         known_slow = todo.iter().take_while(|&&n| ms.contains_key(keys[n])).count().min(known_slow);
     }
+    let heavy = |n: usize| entries[n].shaders.iter().any(|s| sizes.get(s).is_some_and(|&b| b >= HEAVY_BYTES));
+    let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let heavy_cap = heavy_jobs(jobs, logical);
     println!(
         "{} pipelines listed, {} to preload ({unstored} without a stored shader); \
          {reused} made before ({fingerprint}), {twins} the same as another, {} bad; {} to make, {jobs} processes",
@@ -371,6 +412,10 @@ fn make_pipelines(dir: &Path, entries: &[pipelines::Entry], made: &pipelines::Ma
         todo.len(),
     );
     let total = todo.len();
+    let heavy_count = todo.iter().filter(|&&n| heavy(n)).count();
+    if heavy_count > 0 {
+        println!("{heavy_count} of them heavy (a shader of {} KB or more): made on {heavy_cap} processes at most, the rest beside them", HEAVY_BYTES / 1024);
+    }
     let progress = Progress::new(began, 2, "making pipelines", total, mark);
     progress.keep(0, false);
     let state = Mutex::new((Vec::<f64>::new(), 0usize, 0usize));
@@ -382,15 +427,43 @@ fn make_pipelines(dir: &Path, entries: &[pipelines::Entry], made: &pipelines::Ma
     // all of them (or never started); those go round again here, until every one is answered
     // (made, refused, or named in warm-bad.txt) or a round answers none.
     for round in 1..=ROUNDS {
-        let chunks = if schedule::on() && round == 1 {
-            schedule::chunks(todo.len(), known_slow, schedule::SLOW_CHUNK, AT_ONCE)
-        } else {
-            schedule::chunks(todo.len(), 0, AT_ONCE, AT_ONCE)
+        // The heavy ones in a queue of their own, taken by at most `heavy_cap` processes at once.
+        todo.sort_by_key(|&n| !heavy(n));
+        let heavy_now = todo.iter().take_while(|&&n| heavy(n)).count();
+        let (heavy_part, light_part) = todo.split_at(heavy_now);
+        let light_known_slow = if schedule::on() && round == 1 { known_slow.min(light_part.len()) } else { 0 };
+        let light_chunk = if light_known_slow > 0 { schedule::SLOW_CHUNK } else { AT_ONCE };
+        let heavy_queue = schedule::Queue::new(
+            schedule::chunks(heavy_part.len(), 0, HEAVY_AT_ONCE, HEAVY_AT_ONCE).into_iter().collect(),
+        );
+        let queue = schedule::Queue::new(
+            schedule::chunks(light_part.len(), light_known_slow, light_chunk, AT_ONCE)
+                .into_iter()
+                .map(|r| r.start + heavy_now..r.end + heavy_now)
+                .collect(),
+        );
+        let heavy_running = AtomicUsize::new(0);
+        let take = || -> Option<(std::ops::Range<usize>, bool)> {
+            loop {
+                if heavy_running.fetch_update(Ordering::AcqRel, Ordering::Acquire, |r| (r < heavy_cap).then_some(r + 1)).is_ok() {
+                    if let Some(r) = heavy_queue.take() {
+                        return Some((r, true));
+                    }
+                    heavy_running.fetch_sub(1, Ordering::AcqRel);
+                }
+                if let Some(r) = queue.take() {
+                    return Some((r, false));
+                }
+                if !heavy_queue.has_more() {
+                    return None;
+                }
+                // Heavy ones are left and their processes are all busy.
+                std::thread::sleep(Duration::from_millis(50));
+            }
         };
-        let queue = schedule::Queue::new(chunks);
         let slots = AtomicUsize::new(0);
         let answered = Mutex::new(HashSet::<usize>::new());
-        let threads = jobs.min(todo.len().div_ceil(AT_ONCE)).max(1);
+        let threads = jobs.min(heavy_part.len().div_ceil(HEAVY_AT_ONCE) + light_part.len().div_ceil(AT_ONCE)).max(1);
         std::thread::scope(|s| {
             for _ in 0..threads {
                 s.spawn(|| {
@@ -398,10 +471,12 @@ fn make_pipelines(dir: &Path, entries: &[pipelines::Entry], made: &pipelines::Ma
                     // Parked here while paused or over the preload's limit (off unless
                     // DARNER_PRELOAD_CONTROLS=1): no chunk is taken and no child started, so
                     // the silent-child watchdog has nothing to time.
-                    'chunks: while let Some(range) = {
+                    'chunks: while let Some((range, is_heavy)) = {
                         crate::preload_gate::wait_turn(slot, threads);
-                        queue.take()
+                        take()
                     } {
+                        // The heavy queue's place is given back when this chunk is over.
+                        let _held = is_heavy.then(|| Release(&heavy_running));
                         let mut rest = &todo[range];
                         let mut failed_starts = 0;
                         while !rest.is_empty() {
@@ -618,6 +693,15 @@ pub(crate) fn child_dir(dir: Option<PathBuf>) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn heavy_pipelines_get_a_quarter_of_the_processors_at_least_two() {
+        assert_eq!(heavy_jobs(16, 16), 4);
+        assert_eq!(heavy_jobs(32, 32), 8);
+        assert_eq!(heavy_jobs(4, 4), 2);
+        assert_eq!(heavy_jobs(1, 16), 1);
+        assert_eq!(heavy_jobs(3, 32), 3);
+    }
 
     #[test]
     fn a_process_that_ended_is_blamed_on_the_pipeline_it_had_begun() {
