@@ -374,11 +374,18 @@ fn flush_limit_s(value: Option<&str>) -> u64 {
     value.and_then(|s| s.trim().parse().ok()).unwrap_or(FLUSH_S)
 }
 
-/// Whether the wait for the writer is over: it has none queued (and had a
-/// moment to be handed the last), or `limit` has passed. With a fixed wait of
-/// 10 s a run of 12 workers left 5,722 of 74,632 blobs unwritten.
+/// Whether the wait for the writer is over: it has none queued, or `limit`
+/// has passed. With a fixed wait of 10 s a run of 12 workers left 5,722 of
+/// 74,632 blobs unwritten.
+///
+/// No moment is given for the last blobs to be queued: [`make`] queues each
+/// on its own thread before it returns (`make_for_preload` makes the
+/// pipeline there, and `blobs::keep` counts its blob before handing it to the
+/// writer). The second it used to wait was most of a process's time: three
+/// processes of 40 pipelines took 1.45 to 1.52 s each, 0.26 to 0.30 s of it
+/// making them.
 fn flushed(queued: u64, waited: Duration, limit: Duration) -> bool {
-    waited >= limit || (queued == 0 && waited >= Duration::from_secs(1).min(limit))
+    waited >= limit || queued == 0
 }
 
 /// The end of a preload's process: waits until every blob it made is written
@@ -537,8 +544,8 @@ mod tests {
         assert!(!flushed(5, s(0), s(120)));
         assert!(!flushed(5, s(119), s(120)));
         assert!(flushed(5, s(120), s(120)));
-        // Not in its first second: the last blobs may not be queued yet.
-        assert!(!flushed(0, Duration::from_millis(500), s(120)));
+        // At once when none is queued: every blob was queued before `make` returned.
+        assert!(flushed(0, s(0), s(120)));
         assert!(flushed(0, s(1), s(120)));
         assert!(flushed(0, s(0), s(0)));
     }

@@ -39,8 +39,10 @@ mod schedule;
 pub(crate) mod start;
 
 /// Pipelines a process makes before another takes its place: the compiler's
-/// and the translations' memory goes with it.
-const AT_ONCE: usize = 40;
+/// and the translations' memory goes with it. Each process costs about a
+/// quarter of a second to start (the host device, the replacements, the
+/// index), as long as 40 pipelines whose blobs are there take to pass.
+const AT_ONCE: usize = 120;
 /// A pipeline that takes longer is taken for one the compiler hangs on.
 const LONGEST: Duration = Duration::from_secs(180);
 
@@ -290,7 +292,7 @@ pub(crate) fn run(exe: Option<&Path>, jobs: Option<usize>, used: bool, all: bool
             began.elapsed().as_secs_f64()
         );
         // Step 2: the pipelines, in processes of their own.
-        make_pipelines(&dir, &entries, &made, used, jobs.unwrap_or(cores * 2 / 3).max(1), began, mark.as_deref())?;
+        make_pipelines(&dir, &entries, &made, used, jobs.unwrap_or(cores).max(1), began, mark.as_deref())?;
     }
     println!("preload done in {:.1} min", began.elapsed().as_secs_f64() / 60.0);
     if let Some(mark) = &mark {
