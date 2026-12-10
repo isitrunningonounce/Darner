@@ -77,6 +77,7 @@ use shader_sources::source_files;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     source_commit();
+    bundle_d3d12();
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         icon();
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKVersion,DATA");
@@ -447,4 +448,25 @@ fn replacements() {
         failed.extend(compile_failed.into_iter().map(|(_, e)| e));
     }
     assert!(failed.is_empty(), "replacement shaders:\n{}", failed.join("\n"));
+}
+
+/// `DARNER_D3D12_DIR=<folder>` (release builds): the folder's `D3D12Core.dll`, Microsoft's
+/// Agility SDK runtime, and its `microsoft-d3d12-license.txt` go into the program, which
+/// writes them to `D3D12\` beside itself where none is (`agility::ensure`). Without the
+/// variable none are carried.
+fn bundle_d3d12() {
+    println!("cargo:rerun-if-env-changed=DARNER_D3D12_DIR");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR")).join("bundled_d3d12.rs");
+    let dir = std::env::var_os("DARNER_D3D12_DIR").map(PathBuf::from).filter(|d| d.join("D3D12Core.dll").is_file());
+    let item = |name: &str, path: Option<PathBuf>| match path {
+        Some(p) => {
+            println!("cargo:rerun-if-changed={}", p.display());
+            format!("pub static {name}: Option<&[u8]> = Some(include_bytes!({:?}));\n", p.to_string_lossy())
+        }
+        None => format!("pub static {name}: Option<&[u8]> = None;\n"),
+    };
+    let core = dir.as_ref().map(|d| d.join("D3D12Core.dll"));
+    let license = dir.as_ref().map(|d| d.join("microsoft-d3d12-license.txt")).filter(|p| p.is_file());
+    let text = item("CORE", core) + &item("LICENSE", license);
+    std::fs::write(&out, text).expect("writing bundled_d3d12.rs");
 }
