@@ -1,6 +1,6 @@
 //! `DARNER_PRELOAD_RESUME=1` (off by default): a preload that stopped early (the console
 //! closed, Ctrl+C, a step that failed) leaves a progress record beside the `warmed/<hash>`
-//! mark, as `warmed/<hash>.partial`, and the next start reads it: the preload starts again
+//! mark, as `warmed/<hash>.partial` (`warmed/shared-<hash>.partial` with `DARNER_WARM_SHARED=1`), and the next start reads it: the preload starts again
 //! saying how much was left, or, when the record says everything was done, the mark is written
 //! and no preload runs.
 //!

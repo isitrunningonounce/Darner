@@ -9,7 +9,7 @@
 //! window (`preload_ui`: its progress, PLAY NOW and QUIT; its lines also go to this console).
 //! The game starts after it whatever came of it, unless QUIT was pressed or the window
 //! closed. A finished preload leaves a mark, `warmed/<hash of darner.exe>` in the cache
-//! folder, so the next start does not preload again; one stopped by PLAY NOW or QUIT leaves
+//! folder (`warmed/shared-<hash of translator, card, driver>` with `DARNER_WARM_SHARED=1`), so the next start does not preload again; one stopped by PLAY NOW or QUIT leaves
 //! where it stood (`DARNER_PRELOAD_RESUME=1`, `preload_resume`).
 
 use std::path::{Path, PathBuf};
@@ -38,10 +38,44 @@ fn take_switch(name: &str) -> bool {
     on
 }
 
+/// `DARNER_WARM_SHARED=1` (off by default; only the value `1`): the mark of a finished preload is
+/// by translator, card and driver ([`shared_mark_in`]), not by this darner.exe's bytes, so a
+/// rebuilt exe with the same translator, card and driver does not preload again. The pipelines
+/// are in the cache's blobs, which any build of that translator reads.
+fn shared_on() -> bool {
+    std::env::var_os("DARNER_WARM_SHARED").is_some_and(|v| v == "1")
+}
+
+/// `<cache>/warmed/shared-<16 hex digits>` of the translator id, the card's name and its driver.
+/// `None`: the driver version is not known (0), so there is nothing to share by.
+fn shared_mark_in(cache: &Path, translator: &str, card: &str, driver: i64) -> Option<PathBuf> {
+    if driver == 0 {
+        return None;
+    }
+    let mut h = blake3::Hasher::new();
+    h.update(b"shared-preload");
+    h.update(translator.as_bytes());
+    h.update(&[0]);
+    h.update(card.as_bytes());
+    h.update(&[0]);
+    h.update(&driver.to_le_bytes());
+    Some(cache.join(MARKS).join(format!("shared-{}", &h.finalize().to_hex().as_str()[..16])))
+}
+
 /// The mark of a finished preload for this darner.exe (its bytes), there or not:
-/// `<cache>/warmed/<16 hex digits>`. `None`: no cache folder, or the exe could not be read.
+/// `<cache>/warmed/<16 hex digits>`; with `DARNER_WARM_SHARED=1`, `warmed/shared-<16 hex digits>`
+/// by translator, card and driver (the card the host device is made on, `DARNER_ADAPTER` too). With
+/// no card or no driver version known the mark is this exe's, as without the switch. `None`: no
+/// cache folder, or the exe could not be read. The resume record (`.partial`) is named after whichever mark this is.
 pub(crate) fn mark() -> Option<PathBuf> {
     let cfg = darner_core::Config::load().ok()?;
+    if shared_on() {
+        if let Some((card, driver)) = darner_gpu::smallcard::card_and_driver()
+            && let Some(shared) = shared_mark_in(&cfg.cache_dir, &darner_gpu::shader_cache::translator_id(), &card, driver)
+        {
+            return Some(shared);
+        }
+    }
     let program = std::env::current_exe().ok()?;
     mark_in(&cfg.cache_dir, &program)
 }
@@ -401,6 +435,36 @@ mod tests {
         assert_eq!(decide(false, Some(false), Some(Resume::Finished), false, false, false), Skip);
         assert!(matches!(decide(false, Some(false), Some(Resume::Open(Some(Left { count: 7, files: false }))), false, false, false), Preload(Some(_))));
         assert_eq!(decide(false, Some(false), Some(Resume::Open(None)), false, false, false), Preload(None));
+    }
+
+    #[test]
+    fn the_shared_mark_is_by_translator_card_and_driver() {
+        let cache = Path::new("c");
+        let a = shared_mark_in(cache, "t1", "card", 7).unwrap();
+        assert_eq!(a, shared_mark_in(cache, "t1", "card", 7).unwrap());
+        assert_ne!(a, shared_mark_in(cache, "t2", "card", 7).unwrap(), "translator");
+        assert_ne!(a, shared_mark_in(cache, "t1", "card2", 7).unwrap(), "card");
+        assert_ne!(a, shared_mark_in(cache, "t1", "card", 8).unwrap(), "driver");
+        let name = a.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("shared-") && name.len() == "shared-".len() + 16);
+        assert!(a.starts_with(Path::new("c").join(MARKS)));
+        assert_eq!(crate::preload_resume::path_for(&a).file_name().unwrap().to_string_lossy(), format!("{name}.partial"));
+    }
+
+    #[test]
+    fn an_unknown_driver_is_not_shared() {
+        assert_eq!(shared_mark_in(Path::new("c"), "t1", "card", 0), None);
+    }
+
+    #[test]
+    fn switching_cards_with_the_first_cards_blobs_present_preloads() {
+        let cache = Path::new("c");
+        let a = shared_mark_in(cache, "t1", "Card A", 7).unwrap();
+        let b = shared_mark_in(cache, "t1", "Card B", 7).unwrap();
+        assert_ne!(a, b);
+        // A has finished (its mark is there); B has no mark and A's blobs are in the cache.
+        assert_eq!(decide(false, Some(true), None, false, false, false), Decision::Skip);
+        assert_eq!(decide(false, Some(false), None, false, false, false), Decision::Preload(None));
     }
 
     #[test]

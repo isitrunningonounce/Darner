@@ -96,7 +96,7 @@ fn build() -> &'static [u8; 32] {
 
 /// This translator with its settings ([`build`]), as hex digits: what the
 /// preload's quarantine of pipelines goes by (`pipeline::preload::fingerprint`).
-pub(crate) fn translator_id() -> String {
+pub fn translator_id() -> String {
     blake3::Hash::from_bytes(*build()).to_hex().to_string()
 }
 

@@ -115,6 +115,56 @@ pub fn card_memory_mb() -> Option<u64> {
     None
 }
 
+/// The first of `names` (the adapters in DXGI's preference order) the host device is made on, as
+/// `crate::host` goes: the card `DARNER_ADAPTER` names first (`crate::adapter::ordered`), no
+/// software adapter, and one `usable` (the host needs enhanced barriers).
+fn pick_adapter(names: &[String], software: &[bool], named: Option<&str>, mut usable: impl FnMut(usize) -> bool) -> Option<usize> {
+    crate::adapter::ordered(names, named).into_iter().find(|&i| !software.get(i).copied().unwrap_or(false) && usable(i))
+}
+
+/// The card the host device will be made on, as `crate::host::create_host_device` picks it
+/// ([`pick_adapter`]: `DARNER_ADAPTER` first, no software adapter, one with enhanced barriers):
+/// its name and its driver package version as the system counts it
+/// (`IDXGIAdapter::CheckInterfaceSupport`; 0: not given, which is no key to share by). `None`
+/// where there is no such adapter. Keys the preload's shared done mark (`DARNER_WARM_SHARED=1`,
+/// `darner::preload::start`).
+pub fn card_and_driver() -> Option<(String, i64)> {
+    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::Win32::Graphics::Dxgi::*;
+    // SAFETY: plain DXGI queries that fill our structures; a device made only to ask its options.
+    unsafe {
+        let factory = CreateDXGIFactory2::<IDXGIFactory6>(DXGI_CREATE_FACTORY_FLAGS(0)).ok()?;
+        let mut found: Vec<IDXGIAdapter1> = Vec::new();
+        while let Ok(adapter) = factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(found.len() as u32, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE) {
+            found.push(adapter);
+        }
+        let descs: Vec<Option<DXGI_ADAPTER_DESC1>> = found.iter().map(|a| a.GetDesc1().ok()).collect();
+        let names: Vec<String> = descs
+            .iter()
+            .map(|d| {
+                d.as_ref().map_or_else(String::new, |d| {
+                    let len = d.Description.iter().position(|&c| c == 0).unwrap_or(d.Description.len());
+                    String::from_utf16_lossy(&d.Description[..len])
+                })
+            })
+            .collect();
+        let software: Vec<bool> = descs.iter().map(|d| d.as_ref().is_some_and(|d| d.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0)).collect();
+        let i = pick_adapter(&names, &software, crate::adapter::named().as_deref(), |i| {
+            let mut dev: Option<ID3D12Device> = None;
+            if D3D12CreateDevice(&found[i], D3D_FEATURE_LEVEL_12_0, &mut dev).is_err() {
+                return false;
+            }
+            let Some(dev) = dev else { return false };
+            let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS12::default();
+            dev.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, (&raw mut options).cast(), size_of_val(&options) as u32).is_ok()
+                && options.EnhancedBarriersSupported.as_bool()
+        })?;
+        let driver = found[i].CheckInterfaceSupport(&<IDXGIDevice as windows::core::Interface>::IID).unwrap_or(0);
+        Some((names[i].clone(), driver))
+    }
+}
+
 /// The console for a start that names none: Series S (`true`) on a card of
 /// 8 GB or less ([`series_s_for`]), and the card's MB for the log.
 pub fn console_for_card() -> (bool, Option<u64>) {
@@ -163,6 +213,20 @@ mod tests {
         assert_eq!(vram_budget_mb(Some("0")), None);
         assert_eq!(vram_budget_mb(Some("1024")), Some(2048));
         assert_eq!(vram_budget_mb(Some(" 6144 ")), Some(6144));
+    }
+
+    #[test]
+    fn the_adapter_is_picked_as_the_host_does() {
+        let names: Vec<String> = ["Card A", "Card B", "Basic Render"].map(String::from).to_vec();
+        let soft = [false, false, true];
+        assert_eq!(pick_adapter(&names, &soft, None, |_| true), Some(0));
+        // DARNER_ADAPTER names B: B is the card, not the first in DXGI's order.
+        assert_eq!(pick_adapter(&names, &soft, Some("card b"), |_| true), Some(1));
+        // A card without enhanced barriers is skipped, a software one never taken.
+        assert_eq!(pick_adapter(&names, &soft, None, |i| i != 0), Some(1));
+        assert_eq!(pick_adapter(&names, &soft, None, |_| false), None);
+        // A name nothing holds: the usual order.
+        assert_eq!(pick_adapter(&names, &soft, Some("none"), |_| true), Some(0));
     }
 
     #[test]
