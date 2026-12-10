@@ -129,9 +129,10 @@ fn control_rows() -> Vec<ControlRow> {
         ControlRow::VehicleAutoCenter,
         ControlRow::KeyboardDriving,
     ];
-    for i in 0..mouse::CONTROLS.len() {
-        rows.push(ControlRow::Bind(i));
-    }
+    let profile = mouse::profile();
+    rows.extend(mouse::CONTROLS.iter().enumerate()
+        .filter(|(_, meta)| mouse::supports_binding(profile, meta.key))
+        .map(|(i, _)| ControlRow::Bind(i)));
     rows.push(ControlRow::ResetDefaults);
     rows
 }
@@ -411,9 +412,10 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
     if s.menu.open
         && let Some(mut rb) = s.menu.rebind
     {
+        let mouse_down = super::look::rebind_mouse_down(s);
         if rb.wait_release {
             let _ = mouse::take_rebind_mouse_vk();
-            if (held & CONFIRM) == 0 && raw_vks.is_empty() {
+            if (held & CONFIRM) == 0 && raw_vks.is_empty() && !mouse_down {
                 rb.wait_release = false;
                 s.menu.rebind = Some(rb);
             }

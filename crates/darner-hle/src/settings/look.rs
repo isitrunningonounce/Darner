@@ -222,10 +222,12 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.input", &["+controls", "*mnk", "+mouse_capture", "+english_keyboard"]),
             (
                 "look.section.mouse",
-                &["+sensitivity", "+native_mouse", "+invert_y", "+wheel_invert", "+map_drag_invert", "+map_key_speed"],
+                &["+sensitivity", "+native_mouse", "+invert_y", "+lmb_melee", "+menu_mouse", "+wheel_invert",
+                    "+wheel_sensitivity", "+map_drag_invert", "+map_drag_sensitivity", "+map_key_speed"],
             ),
             ("look.section.camera", &["first_person", "+vehicle_auto_center"]),
-            ("look.section.vehicle", &["*keyboard_driving"]),
+            ("look.section.vehicle", &["*keyboard_driving", "+wheel_hold"]),
+            ("look.section.binding_options", &["+bindings_only"]),
             (
                 "look.section.pad",
                 &[
@@ -290,10 +292,12 @@ const BINDINGS: &str = "look.section.bindings";
 /// The rows of KEY BINDINGS' section: the key layout (the classic F10
 /// Controls tab's profile), every control the keys and mouse buttons can be
 /// put on, then the action that resets them all (its Reset defaults).
-fn fill_bindings(tabs: &mut [Tab]) {
+fn fill_bindings(tabs: &mut [Tab], profile: mouse::Profile) {
     for section in tabs.iter_mut().flat_map(|t| t.sections.iter_mut()).filter(|s| s.title == BINDINGS) {
         section.items = std::iter::once(Item::Profile)
-            .chain((0..mouse::CONTROLS.len()).map(Item::Bind))
+            .chain(mouse::CONTROLS.iter().enumerate()
+                .filter(|(_, meta)| mouse::supports_binding(profile, meta.key))
+                .map(|(i, _)| Item::Bind(i)))
             .chain(std::iter::once(Item::ResetControls))
             .collect();
     }
@@ -302,6 +306,7 @@ fn fill_bindings(tabs: &mut [Tab]) {
 /// The key layouts' names, in `mouse::Profile::ALL`'s order.
 fn profile_name(p: mouse::Profile) -> &'static str {
     t(match p {
+        mouse::Profile::Darner => "look.profile.darner",
         mouse::Profile::Classic => "look.profile.classic",
         mouse::Profile::Modern => "look.profile.modern",
         mouse::Profile::Custom => "look.profile.custom",
@@ -436,7 +441,7 @@ fn tabs(s: &State) -> Vec<Tab> {
                 .collect(),
         })
         .collect();
-    fill_bindings(&mut tabs);
+    fill_bindings(&mut tabs, mouse::profile());
     // Tested options this layout does not name: under "Other" in the first tab.
     let other: Vec<Item> = (0..s.opts.len())
         .filter(|&o| !placed[o] && s.opts[o].def.page == Page::Picture)
@@ -656,6 +661,7 @@ pub(super) fn mouse(s: &mut State) -> bool {
     let clicked = down && !s.menu.look.mouse_down;
     s.menu.look.mouse_down = down;
     let notches = mouse::take_menu_wheel();
+    if menu::rebinding(s).is_some() { return false; }
     let mut changed = false;
     if notches != 0 {
         if s.menu.look.choosing.is_some() || s.menu.look.ask_reset {
@@ -771,6 +777,12 @@ fn click(s: &mut State, hit: dmenu::Hit) {
 }
 
 /// Whether the left mouse button is down with one of our windows in front.
+pub(super) fn rebind_mouse_down(s: &mut State) -> bool {
+    let down = left_button_down();
+    s.menu.look.mouse_down = down;
+    down
+}
+
 fn left_button_down() -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     // SAFETY: a plain key-state query.
@@ -1006,7 +1018,9 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             Some(&Item::Start(i)) => {
                 let n = super::extra::STARTS[i].values.len();
                 let now = super::extra::current(s, i);
-                let to = if act & RESET != 0 { 0 } else if back { (now + n - 1) % n } else { (now + 1) % n };
+                let default = if super::extra::STARTS[i].key == "vehicle_auto_center"
+                    && mouse::profile() == mouse::Profile::Darner { 2 } else { 0 };
+                let to = if act & RESET != 0 { default } else if back { (now + n - 1) % n } else { (now + 1) % n };
                 super::extra::set(s, i, to);
                 let o = &super::extra::STARTS[i];
                 super::picture::after_set(o.key, o.values[to].0);
@@ -1343,7 +1357,7 @@ fn view(s: &State) -> View {
                     let off_on = o.values.len() == 2 && o.values.iter().all(|v| v.1.starts_with("menu.choice.o"));
                     Line::Row {
                         label: t(&format!("look.start.{}.label", o.key)).to_owned(),
-                        value: values[at].clone(),
+                        value: if o.key == "sensitivity" { format!("{:.2}", mouse::look_sensitivity()) } else { values[at].clone() },
                         control: if off_on { Control::Switch(o.values[at].0 == "1") } else { Control::Choice },
                         values,
                         dim: fixed || waiting(s, i).is_some(),
@@ -1534,6 +1548,7 @@ fn view(s: &State) -> View {
                     | "fps_line"
                     | "what_limits_fps"
                     | "map_key_speed"
+                    | "sensitivity" | "invert_y" | "vehicle_auto_center" | "wheel_invert" | "lmb_melee"
             ) || o.key.starts_with("panel_")
                 || o.key.starts_with("stats_")
                 || super::lighting::live(o.key)
@@ -1965,6 +1980,11 @@ mod tests {
             "+wheel_invert",
             "+map_drag_invert",
             "+map_key_speed",
+            "+menu_mouse",
+            "+bindings_only",
+            "+wheel_sensitivity",
+            "+wheel_hold",
+            "+map_drag_sensitivity",
             "+vehicle_auto_center",
             "+prompts",
             "+dualsense",
@@ -1985,7 +2005,7 @@ mod tests {
     #[test]
     fn key_bindings_list_every_control_with_a_label_in_every_language() {
         let mut tabs = vec![Tab { name: "look.tab.controls", sections: vec![Section { title: BINDINGS, items: Vec::new() }] }];
-        fill_bindings(&mut tabs);
+        fill_bindings(&mut tabs, mouse::Profile::Classic);
         let items = &tabs[0].sections[0].items;
         assert_eq!(items.len(), mouse::CONTROLS.len() + 2);
         assert_eq!(items[0], Item::Profile);

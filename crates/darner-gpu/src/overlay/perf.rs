@@ -63,9 +63,16 @@ pub fn size() -> Size {
 /// Whether F9 is held, as last seen.
 static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+static F9_RESERVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The Darner mouse layout uses F9 for cursor capture.
+pub fn reserve_f9(reserved: bool) {
+    F9_RESERVED.store(reserved, Ordering::Relaxed);
+}
+
 /// F9 seen held or not (by the title's input or by [`poll_key`]): a press shows the next size.
 pub fn key(held: bool) {
-    if HELD.swap(held, Ordering::AcqRel) != held && held {
+    if HELD.swap(held, Ordering::AcqRel) != held && held && !F9_RESERVED.load(Ordering::Relaxed) {
         toggle();
     }
 }

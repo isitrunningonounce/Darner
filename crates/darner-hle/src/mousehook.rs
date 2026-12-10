@@ -27,6 +27,8 @@ use darner_loader::callhook::{self, Regs};
 
 use crate::modules::gameinput::mouse;
 
+pub(crate) mod menumouse;
+
 const PREFERRED: usize = 0x1_4000_0000;
 const LOOK_PULL: usize = 0x00e4_e3d0;
 const LOOK_PULL_PROLOGUE: [u8; 8] = [0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53];
@@ -96,8 +98,7 @@ fn parse_direct_camera(value: Option<&str>) -> bool {
 /// (Darner's name for it) keeps the mouse on the right stick whatever
 /// `DARNER_MOUSE_CAMERA` says.
 static WANTED: LazyLock<bool> = LazyLock::new(|| {
-    mouse::mnk_enabled()
-        && native_mouse_wanted(std::env::var("DARNER_NATIVE_MOUSE").ok().as_deref())
+    native_mouse_wanted(std::env::var("DARNER_NATIVE_MOUSE").ok().as_deref())
         && parse_direct_camera(std::env::var("DARNER_MOUSE_CAMERA").ok().as_deref())
 });
 
@@ -148,6 +149,12 @@ fn bytes(base: usize, rva: usize, n: usize) -> Vec<u8> {
 /// Whether the direct 1:1 mouse camera hook is installed (`DARNER_MOUSE_CAMERA=direct`).
 pub fn active() -> bool {
     BASE.load(Ordering::Acquire) != 0
+}
+
+pub(crate) fn engine_time_ms() -> Option<u32> {
+    let base = IMAGE.load(Ordering::Acquire);
+    // SAFETY: IMAGE is set only when the title layout has been matched.
+    (base != 0).then(|| unsafe { ((base + ENGINE_TIME_MS) as *const u32).read_unaligned() })
 }
 
 /// Refreshes the cached radial-wheel state from the 8 ms input poll thread.
@@ -329,11 +336,11 @@ unsafe fn hud_table(base: usize) -> Option<(u64, usize)> {
 /// Whether the title shows its weapon / equipment / radio wheel
 /// (`hud_quick_select`), and no pause or shop menu.
 pub fn is_radial_wheel_active() -> bool {
-    let base = BASE.load(Ordering::Acquire);
+    let base = IMAGE.load(Ordering::Acquire);
     if base == 0 {
         return false;
     }
-    // SAFETY: `BASE` is set only for the known build; the RVAs lie in its `.data`.
+    // SAFETY: `IMAGE` is set only for the known build; the RVAs lie in its `.data`.
     unsafe {
         if *((base + UI_FRONTEND_ACTIVE) as *const u8) != 0
             || *((base + USER_PAUSE) as *const u8) != 0
@@ -443,6 +450,8 @@ pub unsafe fn install(base: usize) {
         // The known build: its pause and menu flags can be read
         // ([`is_menu_or_paused`]), hook or no hook.
         IMAGE.store(base, Ordering::Release);
+        // SAFETY: the title build matched and its threads have not started.
+        unsafe { menumouse::install(base) };
     }
     if !*WANTED {
         return;

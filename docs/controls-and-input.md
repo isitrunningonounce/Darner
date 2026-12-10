@@ -4,50 +4,39 @@
 
 ## 1. Mouse & Keyboard (`DARNER_CONTROLS=auto|mnk|pad`)
 
-Stock `darner` only supported keyboard-as-gamepad buttons with no mouse input. Our **Enhanced Fork (v2+)** adds Raw Input (`WM_INPUT`) mouse camera look, mouse triggers, scroll-wheel cycling, PC keyboard key-cap prompts, and customizable `controls.ini` keybinds.
+Turn on **Mouse & keyboard** in **F1 → Controls** or use a KBM launcher. Fresh configurations start with the **Darner** layout. Existing `controls.ini` files keep their layout.
 
 ### Capturing & Releasing the Mouse
 - In `auto`, an active physical controller takes priority. Keyboard/mouse mapping returns after the last active pad has been idle for 300 ms, or immediately when it disconnects. `mnk` keeps the configured bindings available regardless of past controller input.
 - While captured, a sampled short button/trigger press remains available to the next current pad reading for up to 100 ms. This does not change key bindings, extend mouse movement or generate repeated presses.
-- **Capture mouse:** Mouse & keyboard is off by default, and the mouse is never captured while it is. Turn it on under **`F10` → Controls → Mouse & keyboard** (or use a KBM launcher, which sets `DARNER_CONTROLS=mnk`); then wait for startup shader compilation to finish and **left-click inside the game window**.
-- **Release mouse:** Press **`F10`** (opens the settings overlay) or **`Alt+Tab`** out of the window.
+- **Capture and release:** Click inside the game window to capture. With Darner’s native mouse aim, returning focus can also restore capture. Press **F1** or **Alt+Tab** to release, or **F9** to toggle capture manually in the Darner layout. **[** and **]** adjust sensitivity.
 
-### Default PC Keyboard & Mouse Bindings
+### Darner layout
 
-| Action | Default Key / Mouse Button | Xbox Equivalent |
-|---|---|---|
-| **Move / Steer** | `W` `A` `S` `D` | Left Stick |
-| **Camera Look / Aim** | **Mouse Movement** | Right Stick |
-| **Shoot / Accelerate (Gas)** | **Left Mouse Button** *(or `X`)* | Right Trigger (`RT`) |
-| **Aim / Brake / Reverse** | **Right Mouse Button** *(or `Z`)* | Left Trigger (`LT`) |
-| **Sprint** | `Shift` | `L3` |
-| **Confirm / Accept** | `Enter` | `A` |
-| **Jump / Handbrake** | `Space` | `A` |
-| **Crouch / Back** | `Ctrl` / `Backspace` | `B` |
-| **Melee** | `B` | `X` |
-| **Interact / Enter or Exit Vehicle** | `F` or `E` | `Y` |
-| **Weapon / Item Wheel** | Hold `Tab` | Left Bumper (`LB`) |
-| **Next Inventory Panel** | Middle click while holding `Tab` | `LB` + `RB` |
-| **Take Cover** | `Q` or middle click | Right Bumper (`RB`) |
-| **Cycle Weapons / D-Pad Left-Right** | **Mouse Scroll Wheel** | D-Pad Left / Right |
-| **Look Behind** | `C` | Right Stick Click (`R3`) |
-| **Focus / Special** | `CapsLock` *(default; configurable as `focus` in `controls.ini`)* | Left + Right Stick Click (`LS+RS`) |
-| **Phone / D-Pad** | `T` for phone, arrow keys for D-pad | D-Pad Up / Down / Left / Right |
-| **Map** | `M` or `V` | View |
-| **Pause** | `Esc` or `P` | Menu |
-| **Darner Settings Menu** | **`F10`** | — |
-| **Darner Performance Overlay** | **`F9`** | — |
-| **Borderless Window Toggle** | **`Alt + Enter`** | — |
+| Xbox control | Shipped binding |
+|---|---|
+| Move / steer | `W`, `A`, `S`, `D` |
+| Camera / radial wheel selection | Mouse movement |
+| RT / LT | Left / right mouse button |
+| A / B / X / Y | `Shift` or `Enter` / `R` or `Backspace` / `Space` / `F` |
+| LB / RB | `Tab` / `Q` |
+| L3 / R3 | `Ctrl` / middle mouse button |
+| View / Menu / D-pad | `V` / `Esc` / arrow keys |
+
+- At the wheel, `W` and `S` control throttle and brake, `Shift` and `Ctrl` lean, and `Space` acts as the handbrake. With the radial wheel closed, right and left click send LB and RB. F8 toggles vehicle camera auto-center.
+- While a radial wheel is open, the mouse selects a sector and the scroll wheel steps through items. In game menus, hover selects an item, left and right click confirm and go back, and the wheel navigates up and down. On the world map, drag with the left or middle button to pan and scroll to zoom around the cursor.
+- Under **F1 → Controls → Key bindings**, select a row and press Enter, then press a key or mouse button. In the Darner layout you can also turn the wheel to bind `WheelUp` or `WheelDown`. Delete clears the assignment. With **Use assigned bindings only** off, unclaimed stock keys such as `I`, `J`, `K`, and `L` can still drive the pad.
 
 ### Controls profiles
-`F10` → Controls starts with a **Controls profile** row. **Classic PC** is the default above and uses the game's **Default** controller scheme. **Modern PC** is the previous built-in layout. Picking a preset replaces the bindings and keeps the mouse options. Editing a binding saves the layout as **Custom**.
 
-Use `profile = classic`, `profile = modern` or `profile = custom` in `controls.ini`. A file with an older or unknown profile name is recognised by its layout: the Classic PC layout loads as Classic PC, anything else as Custom. Existing Classic PC preset files pick up the inventory and puzzle shortcuts automatically. Edited layouts retain their bindings. Some INI names predate the game's Default layout. For example, `sprint` sends Xbox A, `crouch` sends L3, and `reload` sends Xbox B. The table above lists what those buttons do in the game.
+On first use without a `controls.ini`, or when switching to the Darner layout, darner-next reads `bindings.ini` from `DARNER_MNK_BINDINGS` or `%LOCALAPPDATA%\darner\bindings.ini` if present. Edits are saved to `controls.ini`. Darner keeps its name when edited, so its native mouse and driving behavior stay active.
+
+**Classic PC** binds Space, Shift and Ctrl to X, A and L3 on foot, with Space as the driving handbrake. With the controller scheme used for this layout, these are jump, run and crouch. The Classic PC sample also sets unarmed left click to B. **Modern PC** retains its prior bindings. Selecting either replaces the bindings and keeps the mouse options. Editing either makes it **Custom**. Use `profile = darner`, `classic`, `modern`, or `custom` in `controls.ini`.
 
 ### Sharing `F10` settings (export / import)
-`F10` → Picture → **Export settings** writes every `F10` setting to `darner-settings-export.ini` beside `settings.ini` and shows it in Explorer; **Import settings** (same tab; `F10` → Display → Menu in the new look) reads such a file chosen in the Windows file dialog and applies it through the menu's own save. The file has `[darner-settings]` (`format`, `version = 1`), `[settings]` (the `settings.ini` options), `[menu]` (the menu's own options and start options) and `[controls]` (profile, mouse options, keyboard driving and, for a Custom profile, every binding). Unknown keys are ignored; invalid values are skipped, and the result line says how many were applied, skipped and ignored and whether some wait for the next start. Never exported or imported: folders and paths (`pipeline_cache_dir`, anything `*_dir` / path / DLL / device-like), and the memory budgets (`stream_budget`, `card_budget`), which depend on the machine. An option fixed by an environment variable or the command line is skipped.
+`F10` → Picture → **Export settings** writes every `F10` setting to `darner-settings-export.ini` beside `settings.ini` and shows it in Explorer; **Import settings** (same tab; `F10` → Display → Menu in the new look) reads such a file chosen in the Windows file dialog and applies it through the menu's own save. The file has `[darner-settings]` (`format`, `version = 1`), `[settings]` (the `settings.ini` options), `[menu]` (the menu's own options and start options) and `[controls]` (profile, mouse options, keyboard driving and, for a Darner or Custom profile, every binding). Unknown keys are ignored; invalid values are skipped, and the result line says how many were applied, skipped and ignored and whether some wait for the next start. Never exported or imported: folders and paths (`pipeline_cache_dir`, anything `*_dir` / path / DLL / device-like), and the memory budgets (`stream_budget`, `card_budget`), which depend on the machine. An option fixed by an environment variable or the command line is skipped.
 
-### Vehicle Controls
+### Classic PC vehicle controls
 - **Keyboard driving** (on by default in Classic PC, configurable with `keyboard_driving` in `controls.ini`). At the wheel, `W` / `S` are gas / brake, `A` / `D` steer, `Space` is the handbrake, and `Shift` / `Ctrl` lean.
 - **No vehicle camera auto-center** (`vehicle_auto_center = 0`, or `DARNER_VEHICLE_AUTO_CENTER=0`): in a vehicle the camera stays where you left it.
 
@@ -57,7 +46,7 @@ Use `profile = classic`, `profile = modern` or `profile = custom` in `controls.i
 
 These need build 1.0.2.1 (checked at start) and change nothing when left off.
 
-### Puzzle drag (swipe / drag / turn minigames)
+### Classic PC puzzle drag
 When a puzzle shows the **R** stick icon, hold **R** or **Mouse5** and move the mouse in the indicated direction. You can keep the mouse still to hold the angle, or trace a circle to turn the stick. Release the button to center it.
 
 Classic PC uses **Mouse4** for left-stick puzzles. Both drag bindings are editable in F10 or with `left_stick_drag` and `right_stick_drag`. The camera pauses during a drag. `stick_drag_range` (default 400 mouse counts) sets how far you move the mouse to reach the edge of the stick's range.
