@@ -452,11 +452,12 @@ mod window {
     use super::{CHOICE, ENDED, HOVER, LOAD, Ordering, PAUSED, Progress, START_WHEN_DONE, control, lines, preload_gate, progress, stays_open};
     use crate::preload_gate::Control;
     use std::time::Instant;
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, SIZE as SIZE_T, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
         BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen, CreateRoundRectRgn, CreateSolidBrush,
-        DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, FrameRect, GetStockObject, HDC, InvalidateRect, LineTo, MoveToEx,
-        PAINTSTRUCT, RoundRect, SRCCOPY, SelectClipRgn, SelectObject, SetBkMode, SetTextCharacterExtra, SetTextColor,
+        DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, FrameRect, GetDC, GetStockObject, GetTextExtentPoint32W, HDC,
+        InvalidateRect, LineTo, MoveToEx, PAINTSTRUCT, ReleaseDC, RoundRect, SRCCOPY, SelectClipRgn, SelectObject,
+        SetBkMode, SetTextCharacterExtra, SetTextColor,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
@@ -469,32 +470,72 @@ mod window {
     };
 
     /// The client area at 96 dots an inch.
-    const SIZE: (i32, i32) = (600, 336);
+    const SIZE: (i32, i32) = (600, 306);
     const MARGIN: i32 = 26;
-    /// Play now and Quit, at 96 dots an inch: left, top, right, bottom.
-    const PLAY: [i32; 4] = [SIZE.0 - MARGIN - 160, 256, SIZE.0 - MARGIN, 292];
-    const QUIT: [i32; 4] = [SIZE.0 - MARGIN - 160 - 12 - 96, 256, SIZE.0 - MARGIN - 160 - 12, 292];
-    /// "Start the game when the preload is done": its box, and the row it can be clicked in.
-    const CHECK_BOX: [i32; 4] = [MARGIN, 218, MARGIN + 20, 238];
-    const CHECK_ROW: [i32; 4] = [MARGIN, 214, SIZE.0 - MARGIN, 242];
+    /// The row of the buttons (at 96 dots an inch): top and bottom. Play now and Quit sit at its
+    /// right, the "start the game when done" box at its left, all on one vertical centre.
+    const ROW: [i32; 2] = [226, 262];
+    /// The box's side, and the room left and right of a button's label.
+    const BOX: i32 = 20;
+    const PAD: i32 = 22;
+    /// The gap between the buttons, and between the box's row and the first button.
+    const GAP: i32 = 12;
+    /// The font size and letter spacing of the two big buttons' labels ([`pill`]).
+    const BIG: i32 = 14;
+
+    /// The width of `what` as [`text`] draws it, at 96 dots an inch.
+    fn label_width(what: &str, size: i32, bold: bool, spacing: i32) -> i32 {
+        // SAFETY: a screen DC taken and given back here; the font is selected out and deleted.
+        unsafe {
+            let dc = GetDC(std::ptr::null_mut());
+            let font = CreateFontW(-scaled(size), 0, 0, 0, if bold { 700 } else { 400 }, 0, 0, 0, 1, 0, 0, 5, 0, face().as_ptr());
+            let old = SelectObject(dc, font);
+            SetTextCharacterExtra(dc, scaled(spacing));
+            let w = wide(what);
+            let mut extent = SIZE_T { cx: 0, cy: 0 };
+            GetTextExtentPoint32W(dc, w.as_ptr(), w.len() as i32 - 1, &mut extent);
+            SelectObject(dc, old);
+            DeleteObject(font);
+            ReleaseDC(std::ptr::null_mut(), dc);
+            extent.cx * 96 / dpi()
+        }
+    }
+
+    /// Play now's and Quit's places (96 dpi; left, top, right, bottom), each as wide as its label
+    /// and [`PAD`] either side, right-aligned. Lowered by the controls' height when they show.
+    fn buttons() -> ([i32; 4], [i32; 4]) {
+        let wide_of = |key: &str| label_width(&super::tr(key).to_uppercase(), BIG, true, 1) + 2 * PAD;
+        let play_w = wide_of("preload.play_now");
+        let quit_w = wide_of("preload.quit");
+        let right = SIZE.0 - MARGIN;
+        let play = [right - play_w, ROW[0] + extra(), right, ROW[1] + extra()];
+        let quit = [play[0] - GAP - quit_w, play[1], play[0] - GAP, play[3]];
+        (play, quit)
+    }
+
+    /// The "start the game when the preload is done" box and the row it can be clicked in (up to
+    /// the Quit button), vertically centred on the buttons' row.
+    fn check_places() -> ([i32; 4], [i32; 4]) {
+        let (_, quit) = buttons();
+        let mid = (quit[1] + quit[3]) / 2;
+        let boxed = [MARGIN, mid - BOX / 2, MARGIN + BOX, mid + BOX / 2];
+        (boxed, [MARGIN, quit[1], quit[0] - GAP, quit[3]])
+    }
     /// With the controls (`DARNER_PRELOAD_CONTROLS=1`) the window is this much taller: a line
     /// with the load and a row of buttons above Play now and Quit.
     const CONTROLS_HEIGHT: i32 = 52;
     /// The load presets in percent, left to right (the last is "no limit").
     const PRESETS: [usize; 4] = [10, 50, 80, 100];
     /// The pause button, at the right of the preset row.
-    const PAUSE: [i32; 4] = [SIZE.0 - MARGIN - 120, 276, SIZE.0 - MARGIN, 300];
+    const PAUSE: [i32; 4] = [SIZE.0 - MARGIN - 120, 246, SIZE.0 - MARGIN, 270];
     /// Preset `i`'s button.
     fn preset(i: usize) -> [i32; 4] {
         let left = MARGIN + 64 * i as i32;
-        [left, 276, left + 56, 300]
+        [left, 246, left + 56, 270]
     }
     /// What is added to the window's height and to the two buttons' place.
     fn extra() -> i32 {
         if preload_gate::enabled() { CONTROLS_HEIGHT } else { 0 }
-    }
-    fn lowered(at: [i32; 4]) -> [i32; 4] {
-        [at[0], at[1] + extra(), at[2], at[3] + extra()]
     }
     const DT_LEFT: u32 = 0x0;
     const DT_CENTER: u32 = 0x1;
@@ -542,6 +583,11 @@ mod window {
         u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16
     }
 
+    /// The face's name, as a wide string.
+    fn face() -> Vec<u16> {
+        wide(if darner_core::i18n::language().starts_with("zh") { FACE_CJK } else { FACE })
+    }
+
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
     }
@@ -563,11 +609,12 @@ mod window {
     /// presets, 7 pause or resume, 8 the "start the game when done" box, 0 none.
     fn button_at(x: i32, y: i32) -> u8 {
         let inside = |r: RECT| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
-        if inside(rect(lowered(PLAY))) {
+        let (play, quit) = buttons();
+        if inside(rect(play)) {
             1
-        } else if inside(rect(lowered(QUIT))) {
+        } else if inside(rect(quit)) {
             2
-        } else if inside(rect(CHECK_ROW)) {
+        } else if inside(rect(check_places().1)) {
             8
         } else if extra() > 0 {
             if let Some(i) = (0..PRESETS.len()).find(|&i| inside(rect(preset(i)))) {
@@ -619,6 +666,7 @@ mod window {
     /// # Safety
     /// `dc` is a device context to draw into.
     unsafe fn rounded(dc: HDC, r: &RECT, radius: i32, draw: impl FnOnce()) {
+        // SAFETY: the region is made, selected and deleted here; `dc` is the caller's.
         unsafe {
             let region = CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, radius * 2, radius * 2);
             SelectClipRgn(dc, region);
@@ -633,6 +681,7 @@ mod window {
     /// # Safety
     /// `dc` is a device context to draw into.
     unsafe fn outline(dc: HDC, r: &RECT, radius: i32, colour: Rgb, width: i32, ground: Option<Rgb>) {
+        // SAFETY: the pen and brush are made here, selected out again and deleted; `dc` is the caller's.
         unsafe {
             const NULL_BRUSH: i32 = 5;
             let pen = CreatePen(0, width.max(1), col(colour));
@@ -655,6 +704,7 @@ mod window {
     /// # Safety
     /// `dc` is a device context to draw into.
     unsafe fn pill(dc: HDC, at: [i32; 4], label: &str, on: bool, hot: bool, ink: Rgb, size: i32) {
+        // SAFETY: only the drawing helpers above, on the caller's `dc`.
         unsafe {
             let r = rect(at);
             let radius = (r.bottom - r.top) / 2;
@@ -676,8 +726,10 @@ mod window {
     /// # Safety
     /// `dc` is a device context to draw into.
     unsafe fn check(dc: HDC, on: bool, hot: bool) {
+        // SAFETY: GDI calls on the caller's `dc` with pens, brushes and regions made and freed here.
         unsafe {
-            let r = rect(CHECK_BOX);
+            let (box_at, row) = check_places();
+            let r = rect(box_at);
             let radius = scaled(5);
             if on {
                 rounded(dc, &r, radius, || gradient(dc, &r, theme::PINK, theme::CYAN));
@@ -697,8 +749,8 @@ mod window {
             } else {
                 outline(dc, &r, radius, if hot { theme::PINK } else { theme::LABEL }, 2, Some(if hot { theme::ROW_HI } else { theme::BG }));
             }
-            let label = [CHECK_BOX[2] + 12, CHECK_ROW[1], CHECK_ROW[2], CHECK_ROW[3]];
-            text(dc, super::tr("preload.start_when_done"), label, 14, false, if hot || on { theme::TEXT } else { theme::LABEL }, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS, 0);
+            let label = [box_at[2] + 10, row[1], row[2], row[3]];
+            text(dc, super::tr("preload.start_when_done"), label, 13, false, if hot || on { theme::TEXT } else { theme::LABEL }, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS, 0);
         }
     }
 
@@ -707,8 +759,7 @@ mod window {
     #[allow(clippy::too_many_arguments)]
     unsafe fn text(dc: HDC, what: &str, at: [i32; 4], size: i32, bold: bool, colour: Rgb, format: u32, spacing: i32) {
         unsafe {
-            let chinese = darner_core::i18n::language().starts_with("zh");
-            let face = wide(if chinese { FACE_CJK } else { FACE });
+            let face = face();
             let font = CreateFontW(-scaled(size), 0, 0, 0, if bold { 700 } else { 400 }, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
             let old = SelectObject(dc, font);
             SetTextColor(dc, col(colour));
@@ -793,7 +844,7 @@ mod window {
             check(dc, v.start_when_done, hover == 8);
             if !v.log.is_empty() {
                 let shown = super::tr_format("preload.log", &[&v.log]);
-                text(dc, &shown, [MARGIN, 306 + extra(), right, 326 + extra()], 11, false, theme::MUTED, DT_LEFT | DT_PATH_ELLIPSIS, 0);
+                text(dc, &shown, [MARGIN, 276 + extra(), right, 296 + extra()], 11, false, theme::MUTED, DT_LEFT | DT_PATH_ELLIPSIS, 0);
             }
             if extra() > 0 {
                 let (load, paused) = (v.load, v.paused);
@@ -804,7 +855,7 @@ mod window {
                 } else {
                     super::tr_format("preload.load_now", &[&load])
                 };
-                text(dc, &now, [MARGIN, 248, right, 270], 13, false, theme::LABEL, DT_LEFT, 0);
+                text(dc, &now, [MARGIN, 218, right, 240], 13, false, theme::LABEL, DT_LEFT, 0);
                 for (i, p) in PRESETS.iter().enumerate() {
                     let label = if *p >= 100 { super::tr("preload.load_max_button").to_string() } else { format!("{p} %") };
                     pill(dc, preset(i), &label, load == *p, hover as usize == 3 + i, theme::LABEL, 12);
@@ -812,8 +863,9 @@ mod window {
                 let label = super::tr(if paused { "preload.resume_button" } else { "preload.pause" });
                 pill(dc, PAUSE, label, paused, hover == 7, theme::LABEL, 12);
             }
-            pill(dc, lowered(PLAY), super::tr("preload.play_now"), true, hover == 1, theme::BG, 14);
-            pill(dc, lowered(QUIT), super::tr("preload.quit"), false, hover == 2, theme::TEXT, 14);
+            let (play, quit) = buttons();
+            pill(dc, play, super::tr("preload.play_now"), true, hover == 1, theme::BG, BIG);
+            pill(dc, quit, super::tr("preload.quit"), false, hover == 2, theme::TEXT, BIG);
         }
     }
 
