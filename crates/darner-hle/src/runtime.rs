@@ -205,24 +205,91 @@ pub fn title() -> Title {
 /// process opts out. Process-wide, for the whole run.
 pub fn use_console_timers() {
     use windows_sys::Win32::Media::timeBeginPeriod;
+    let efficiency = std::env::var_os("DARNER_EFFICIENCY_MODE").is_some_and(|v| v == "1");
+    if let Err(error) = set_console_power_throttling(efficiency) {
+        tracing::warn!(%error, "ProcessPowerThrottling opt-out failed");
+    }
+    // SAFETY: plain process timer setting.
+    unsafe { timeBeginPeriod(1) };
+    ahead_of_other_programs(std::env::var_os("DARNER_PROCESS_PRIORITY").as_deref());
+}
+
+/// Whether the process opts out of execution-speed throttling (EcoQoS): it
+/// does, unless efficiency mode is asked for (`DARNER_EFFICIENCY_MODE=1`),
+/// which leaves execution speed under the system's control.
+fn execution_speed_opt_out(efficiency: bool) -> bool {
+    !efficiency
+}
+
+/// Whether the process is raised above normal priority: it is, unless
+/// `DARNER_PROCESS_PRIORITY` is `normal` or `0`.
+fn runs_above_normal(value: Option<&std::ffi::OsStr>) -> bool {
+    !value.is_some_and(|v| v == "normal" || v == "0")
+}
+
+fn set_console_power_throttling(efficiency: bool) -> std::io::Result<()> {
+    use windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER;
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
         PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
         ProcessPowerThrottling, SetProcessInformation,
     };
-    let keep = PROCESS_POWER_THROTTLING_STATE {
-        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-        ControlMask: PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
-        StateMask: 0,
+
+    let execution = if execution_speed_opt_out(efficiency) { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 };
+    let set = |mask| {
+        let keep = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: mask,
+            StateMask: 0,
+        };
+        // SAFETY: plain settings for this process; `keep` outlives the call.
+        let ok = unsafe {
+            SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, (&raw const keep).cast(), size_of_val(&keep) as u32)
+        };
+        if ok == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
     };
-    // SAFETY: plain process settings; `keep` outlives the call.
-    unsafe {
-        SetProcessInformation(
-            GetCurrentProcess(),
-            ProcessPowerThrottling,
-            (&raw const keep).cast(),
-            size_of_val(&keep) as u32,
-        );
-        timeBeginPeriod(1);
+    match set(PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION | execution) {
+        // Windows 10 rejects the timer-resolution bit used on Windows 11.
+        Err(error) if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => {
+            if efficiency { Ok(()) } else { set(execution) }
+        }
+        result => result,
+    }
+}
+
+/// The title's streaming thread runs below normal priority (on the console
+/// nobody else wants its core) and does all of the title's loading: a
+/// program that keeps the processors busy at normal priority (a build, a
+/// virus scan) starved it, loading took 40 to 60 s instead of 28 to 33, and
+/// the opening ran without the models that were to be there (main, runs
+/// cpu-1, play-1125-0203). The process runs above normal, as long as it runs.
+/// `DARNER_PROCESS_PRIORITY=normal`: as it was started.
+fn ahead_of_other_programs(value: Option<&std::ffi::OsStr>) {
+    use windows_sys::Win32::System::Threading::{ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass};
+    if !runs_above_normal(value) {
+        return;
+    }
+    // SAFETY: a plain process setting.
+    let set = unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) } != 0;
+    tracing::info!(set, "the process runs above normal priority (DARNER_PROCESS_PRIORITY=normal: not)");
+}
+
+#[cfg(test)]
+mod priority_tests {
+    use super::{execution_speed_opt_out, runs_above_normal};
+    use std::ffi::OsStr;
+
+    #[test]
+    fn the_process_is_raised_unless_normal_is_asked_for() {
+        assert!(runs_above_normal(None));
+        assert!(runs_above_normal(Some(OsStr::new("1"))));
+        assert!(!runs_above_normal(Some(OsStr::new("normal"))));
+        assert!(!runs_above_normal(Some(OsStr::new("0"))));
+    }
+
+    #[test]
+    fn efficiency_mode_keeps_the_throttling_opt_out_off() {
+        assert!(execution_speed_opt_out(false));
+        assert!(!execution_speed_opt_out(true));
     }
 }

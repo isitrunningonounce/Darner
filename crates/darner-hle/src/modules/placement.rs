@@ -533,6 +533,70 @@ pub extern "system" fn SetThreadGroupAffinity(
     }
 }
 
+/// The title's thread priorities, as given to the host (port of main's
+/// `kernel.rs` `title_priority`/`held_at`, 1ce7cc4c4 and a606a442b).
+///
+/// - `DARNER_TITLE_PRIORITIES` (on by default; `0` passes the title's asks
+///   unchanged): the title's "idle" and "lowest" threads (the streaming
+///   pager's among them) run "below normal". On the console they get what the
+///   rest of the title leaves of its cores; on a PC with other programs and
+///   the layer's own workers busy such a thread ran once in four seconds, and
+///   the loading that waits for it with it (loads seen done 1.1 s late on
+///   average, 4.8 s at worst).
+/// - `DARNER_TITLE_PRIORITY_MAX=n` (-1 to 2, off by default): every title
+///   thread held at `n` at most, but for "time critical" (the title's audio
+///   thread), which is kept. Ten of the title's job threads ask for "highest"
+///   and spin while they wait; with `n = 0` a heavy stretch went from 44.7 to
+///   40.8 ms on an RTX 5070 and a 7500X3D (main a606a442b).
+fn title_priority(asked: i32, raise: bool, max: Option<i32>) -> i32 {
+    const IDLE: i32 = -15;
+    const LOWEST: i32 = -2;
+    const BELOW_NORMAL: i32 = -1;
+    const TIME_CRITICAL: i32 = 15;
+    let given = match asked {
+        IDLE..=LOWEST if raise => BELOW_NORMAL,
+        other => other,
+    };
+    match max {
+        Some(max) if given != TIME_CRITICAL => given.min(max),
+        _ => given,
+    }
+}
+
+/// `DARNER_TITLE_PRIORITY_MAX`, clamped to -1..=2.
+fn parse_priority_max(value: Option<&std::ffi::OsStr>) -> Option<i32> {
+    value?.to_str()?.trim().parse::<i32>().ok().map(|n| n.clamp(-1, 2))
+}
+
+fn priority_rules() -> (bool, Option<i32>) {
+    static RULES: OnceLock<(bool, Option<i32>)> = OnceLock::new();
+    *RULES.get_or_init(|| {
+        let raise = !std::env::var_os("DARNER_TITLE_PRIORITIES").is_some_and(|v| v == "0");
+        let max = parse_priority_max(std::env::var_os("DARNER_TITLE_PRIORITY_MAX").as_deref());
+        if let Some(n) = max {
+            tracing::info!(n, "the title's thread priorities are capped (DARNER_TITLE_PRIORITY_MAX), time critical kept");
+        }
+        (raise, max)
+    })
+}
+
+/// The title's thread priority: [`title_priority`]. Each value the title asks
+/// for is logged once.
+pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32 {
+    static ASKED: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+    let (raise, max) = priority_rules();
+    let given = title_priority(priority, raise, max);
+    {
+        let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+        if !asked.contains(&priority) {
+            asked.push(priority);
+            tracing::info!(asked = priority, given, "a title thread asks for this priority (logged once per value)");
+        }
+    }
+    let set = host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32);
+    set(thread, given)
+}
+
 pub(crate) fn module() -> HleModule {
     HleModule {
         name: "placement",
@@ -542,14 +606,42 @@ pub(crate) fn module() -> HleModule {
             "api-ms-win-core-processtopology-*",
             "api-ms-win-core-processthreads-*",
         ],
-        exports: vec![hle_export!(SetThreadGroupAffinity), hle_export!(SetThreadAffinityMask), hle_export!(CreateThread)],
+        exports: vec![hle_export!(SetThreadGroupAffinity), hle_export!(SetThreadAffinityMask), hle_export!(CreateThread), hle_export!(SetThreadPriority)],
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CONSOLE_PROCESSORS, Mode, largest_cache_mask, parse_mode};
+    use super::{CONSOLE_PROCESSORS, Mode, largest_cache_mask, parse_mode, title_priority};
     use std::ffi::OsStr;
+
+    #[test]
+    fn title_priorities_raise_idle_and_lowest_only() {
+        let given: Vec<i32> = [-15, -2, -1, 0, 1, 2, 15].into_iter().map(|p| title_priority(p, true, None)).collect();
+        assert_eq!(given, [-1, -1, -1, 0, 1, 2, 15]);
+        let asked: Vec<i32> = [-15, -2, -1, 0, 1, 2, 15].into_iter().map(|p| title_priority(p, false, None)).collect();
+        assert_eq!(asked, [-15, -2, -1, 0, 1, 2, 15]);
+    }
+
+    #[test]
+    fn priority_max_holds_all_but_time_critical() {
+        let asks = [-15, -2, -1, 0, 1, 2, 15];
+        let held = |max| -> Vec<i32> { asks.iter().map(|&p| title_priority(p, true, max)).collect() };
+        assert_eq!(held(Some(0)), [-1, -1, -1, 0, 0, 0, 15]);
+        assert_eq!(held(Some(1)), [-1, -1, -1, 0, 1, 1, 15]);
+        assert_eq!(held(Some(-1)), [-1, -1, -1, -1, -1, -1, 15]);
+    }
+
+    #[test]
+    fn priority_max_reads_a_clamped_number() {
+        let max = |v: &str| super::parse_priority_max(Some(OsStr::new(v)));
+        assert_eq!(super::parse_priority_max(None), None);
+        assert_eq!(max("0"), Some(0));
+        assert_eq!(max(" 2 "), Some(2));
+        assert_eq!(max("9"), Some(2));
+        assert_eq!(max("-9"), Some(-1));
+        assert_eq!(max("x"), None);
+    }
 
     #[test]
     fn cores_mode_reads_each_word_whatever_its_case() {

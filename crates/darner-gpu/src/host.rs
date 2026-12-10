@@ -621,6 +621,7 @@ impl Spans {
 }
 
 mod copy_stream;
+mod priority;
 pub(crate) mod specs;
 /// The benchmark record's row of every presented frame (`DARNER_BENCH_CSV`, `crate::bench`).
 pub(crate) mod frame_log;
@@ -2484,6 +2485,7 @@ pub fn on_frame_thread(start: fn()) {
 /// threads (pipeline compiles, writers, watchers, the window) do not call
 /// it.
 pub(crate) fn frame_thread() {
+    priority::raise_current();
     if let Some(start) = ON_FRAME_THREAD.get() {
         start();
     }
