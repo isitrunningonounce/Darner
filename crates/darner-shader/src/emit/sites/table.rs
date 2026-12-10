@@ -147,7 +147,7 @@
             },
         ],
     },
-    // LaserLightShadowRaytracing (wave32, 32-bit node tests: the top level walked by the
+    // The laser light shadows (wave32, 32-bit node tests: the top level walked by the
     // whole wave together, the bottom level per lane). Per thread a ray from a light's
     // origin along its normalised direction with t max from the light's record; the output
     // is t + 0.04 where a triangle was committed, else the largest float. Closest hit: a

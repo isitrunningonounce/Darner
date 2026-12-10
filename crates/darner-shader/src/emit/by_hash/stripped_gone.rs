@@ -17,7 +17,7 @@
     // at 0x2e1c / 0x2e20 and the loop 0x2e60-0x2eb4, whose exit test at 0x2e8c lies behind the
     // `s_cbranch_execz` at 0x2e6c; a wave with no lane that walked it could go round to the limit
     // and leave the program before its stores at 0x3814-0x382c.
-    0xe75ab410050ae3e0, // CSVegetationPtFxOBBGpuSpawn (without skips; 4 branches left out)
+    0xe75ab410050ae3e0, // The vegetation particle spawner (without skips; 4 branches left out)
     0x5c6224a6bc3a4066, // The alpha transmission depth tiles (mip form 1) (without early-outs; 3 branches left out)
     0x9bdd33d77fb8ca0f, // The alpha transmission depth tiles (mip form 25) (without early-outs; 3 branches left out)
     0xe24dff38794241ab, // The classified sky ambient map (16 form) (without skips; 5 branches left out)
@@ -84,5 +84,5 @@
     0x55679a0547649d0b, // The tree batch culler (local waves (idiom), without early-outs; 2 branches left out)
     0x369cbe906ea72764, // The visibility pass (wave-wide branches (last resort); 5 branches left out)
     0xb8f3f7979d6bbc50, // The raster classification's results (without skips; 8 branches left out)
-    0xc9da71da40af2e28, // ptfx_CS_PreRenderSprite (without skips; 16 branches left out)
+    0xc9da71da40af2e28, // The particle sprite pre-render (without skips; 16 branches left out)
 ]
