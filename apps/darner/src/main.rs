@@ -22,6 +22,7 @@ mod native_1440p;
 #[cfg(windows)]
 mod nvprofile;
 mod picture;
+mod play_log;
 mod pieces;
 mod preload;
 mod preload_gate;
@@ -294,11 +295,16 @@ fn start(args: Vec<std::ffi::OsString>) -> Result<()> {
     let asks_help = args.iter().skip(1).any(|a| matches!(a.to_str(), Some("-h" | "--help" | "-V" | "--version" | "help" | "zip-logs")));
     // SAFETY: no other thread yet.
     let folder_lines = if asks_help { Vec::new() } else { unsafe { darner_core::folders::apply() } };
+    // A game run's console output also goes to logs\darner-play-*.log (SAFETY: no other thread yet).
+    let play_log = if args.get(1).is_some_and(|a| a == "run") { unsafe { play_log::start() } } else { None };
     agility::choose();
     // The compiled replacement shaders this exe carries, written out where no
     // `shader-replace` folder is beside it (SAFETY: still no other thread).
     let bundled = if asks_help { None } else { unsafe { bundled_shaders::ensure() } };
     darner_core::logging::init();
+    if let Some(log) = &play_log {
+        println!("log            {}", log.display());
+    }
     if let Some(line) = bundled {
         println!("shaders        {line}");
     }

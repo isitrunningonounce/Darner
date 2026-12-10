@@ -1,0 +1,196 @@
+//! The play log: what a game run writes to its console window, kept in
+//! `<home>\logs\darner-play-<date>-<time>-<pid>.log` (the ten newest
+//! kept), where F1's ZIP LOGS and `darner zip-logs` find it.
+//!
+//! The game runs in this process, so the process's standard output and
+//! error are pointed at a pipe, and a thread of ours copies what comes
+//! through it to the console as before and to the file, colour codes left
+//! out of the file. Our `println!` and the tracing lines both go through
+//! Rust's standard streams, which ask Windows for the handle at every
+//! write, so both reach the pipe. `DARNER_PLAY_LOG=0` turns it off.
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+/// The start of the play logs' names (old Darner's name, so zips and
+/// players' habits find them where they did).
+const PREFIX: &str = "darner-play-";
+/// How many play logs are kept.
+const KEEP: usize = 10;
+
+/// Starts the play log; the file's path, for the start's lines.
+///
+/// # Safety
+/// Swaps the standard handles: call before any other thread writes to them.
+pub(crate) unsafe fn start() -> Option<PathBuf> {
+    if std::env::var("DARNER_PLAY_LOG").is_ok_and(|v| v.trim() == "0") {
+        return None;
+    }
+    let logs = darner_core::folders::home()?.join("logs");
+    let path = new_log(&logs).ok()?;
+    let file = std::fs::File::create(&path).ok()?;
+    // SAFETY: the caller's.
+    unsafe { tee(file) }.then_some(path)
+}
+
+/// A new log's path under `logs`, the older ones beyond the newest
+/// [`KEEP`] - 1 removed (the new one makes [`KEEP`]).
+fn new_log(logs: &Path) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(logs)?;
+    let mut old: Vec<PathBuf> = std::fs::read_dir(logs)?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(PREFIX) && n.ends_with(".log")))
+        .collect();
+    // `<date>-<time>` sorts as text.
+    old.sort();
+    let gone = old.len().saturating_sub(KEEP - 1);
+    for p in &old[..gone] {
+        let _ = std::fs::remove_file(p);
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    Ok(logs.join(format!("{PREFIX}{}-{}.log", stamp(now), std::process::id())))
+}
+
+/// `YYYYMMDD-HHMMSS` (UTC) of `seconds` since 1970.
+fn stamp(seconds: u64) -> String {
+    let (days, rest) = (seconds / 86_400, seconds % 86_400);
+    // Howard Hinnant's civil-from-days.
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (day, month) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}{month:02}{day:02}-{:02}{:02}{:02}", rest / 3600, rest % 3600 / 60, rest % 60)
+}
+
+/// `text` without ANSI escape sequences (`ESC [ ... letter`).
+fn plain(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut i = 0;
+    while i < text.len() {
+        if text[i] == 0x1b && text.get(i + 1) == Some(&b'[') {
+            i += 2;
+            while i < text.len() && !text[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            i += 1;
+        } else {
+            out.push(text[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+#[cfg(windows)]
+unsafe fn tee(mut file: std::fs::File) -> bool {
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Console::{
+        GetConsoleMode, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle, WriteConsoleW,
+    };
+    use windows_sys::Win32::System::Pipes::CreatePipe;
+
+    // SAFETY: plain queries and a pipe of ours.
+    unsafe {
+        let console = GetStdHandle(STD_OUTPUT_HANDLE);
+        let (mut read, mut write): (HANDLE, HANDLE) = (std::ptr::null_mut(), std::ptr::null_mut());
+        if CreatePipe(&mut read, &mut write, std::ptr::null(), 1 << 16) == 0 {
+            return false;
+        }
+        let mut mode = 0;
+        let is_console = !console.is_null() && console != INVALID_HANDLE_VALUE && GetConsoleMode(console, &mut mode) != 0;
+        let has_out = !console.is_null() && console != INVALID_HANDLE_VALUE;
+        let console_at = console as usize;
+        let mut pipe = std::fs::File::from_raw_handle(read);
+        let started = std::thread::Builder::new().name("darner-play-log".into()).spawn(move || {
+            let console = console_at as HANDLE;
+            let mut buf = vec![0u8; 1 << 16];
+            // Bytes of a UTF-8 sequence cut at a read's end, for the console.
+            let mut held: Vec<u8> = Vec::new();
+            loop {
+                let n = match pipe.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                let chunk = &buf[..n];
+                let _ = file.write_all(&plain(chunk));
+                let _ = file.flush();
+                if is_console {
+                    held.extend_from_slice(chunk);
+                    let upto = match std::str::from_utf8(&held) {
+                        Ok(_) => held.len(),
+                        Err(e) if e.error_len().is_none() => e.valid_up_to(),
+                        Err(_) => held.len(),
+                    };
+                    let text = String::from_utf8_lossy(&held[..upto]);
+                    let wide: Vec<u16> = text.encode_utf16().collect();
+                    let mut at = 0;
+                    while at < wide.len() {
+                        let mut wrote = 0u32;
+                        let len = (wide.len() - at).min(8192) as u32;
+                        if WriteConsoleW(console, wide[at..].as_ptr().cast(), len, &mut wrote, std::ptr::null()) == 0 || wrote == 0 {
+                            break;
+                        }
+                        at += wrote as usize;
+                    }
+                    held.drain(..upto);
+                } else if has_out {
+                    // A file or a pipe someone redirected the output to: the bytes as they came.
+                    let mut out = std::mem::ManuallyDrop::new(std::fs::File::from_raw_handle(console));
+                    let _ = out.write_all(chunk);
+                }
+            }
+        });
+        if started.is_err() {
+            return false;
+        }
+        SetStdHandle(STD_OUTPUT_HANDLE, write);
+        SetStdHandle(STD_ERROR_HANDLE, write);
+        true
+    }
+}
+
+#[cfg(not(windows))]
+unsafe fn tee(_file: std::fs::File) -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{KEEP, PREFIX, new_log, plain, stamp};
+
+    #[test]
+    fn colour_codes_are_left_out() {
+        assert_eq!(plain(b"\x1b[2m2026\x1b[0m \x1b[32m INFO\x1b[0m darner: x"), b"2026  INFO darner: x");
+        assert_eq!(plain("caf\u{e9} \x1b[1mbold\x1b[22m".as_bytes()), "caf\u{e9} bold".as_bytes());
+    }
+
+    #[test]
+    fn stamps_are_utc_dates_and_times() {
+        assert_eq!(stamp(0), "19700101-000000");
+        assert_eq!(stamp(20_797 * 86_400 + 3_723), "20261210-010203");
+    }
+
+    #[test]
+    fn the_newest_are_kept_and_other_files_left_alone() {
+        let dir = std::env::temp_dir().join(format!("darner-play-log-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for day in 10..25 {
+            std::fs::write(dir.join(format!("{PREFIX}202612{day}-000000-1.log")), "x").unwrap();
+        }
+        std::fs::write(dir.join("darner-preload-20261201-000000-1.log"), "kept").unwrap();
+        let new = new_log(&dir).unwrap();
+        assert!(new.file_name().unwrap().to_string_lossy().starts_with(PREFIX));
+        let left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(left.iter().filter(|n| n.starts_with(PREFIX)).count(), KEEP - 1);
+        assert!(left.contains(&format!("{PREFIX}20261224-000000-1.log")));
+        assert!(!left.contains(&format!("{PREFIX}20261215-000000-1.log")));
+        assert!(left.contains(&"darner-preload-20261201-000000-1.log".to_owned()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
