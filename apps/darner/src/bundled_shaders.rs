@@ -41,7 +41,9 @@ pub(crate) unsafe fn ensure() -> Option<String> {
     if files::FILES.is_empty() {
         return None;
     }
-    let home = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?.join("darner").join("shader-replace");
+    // Under Darner's home (`DARNER_HOME` or F1 > Tools' pick, `folders::apply` before this),
+    // not always `%LOCALAPPDATA%\darner`: a player who moved the home off C: saw C: fill.
+    let home = darner_core::folders::home()?.join("shader-replace");
     let dir = home.join(files::BUNDLE_ID);
     let line = match write_out(&dir) {
         Ok(true) => format!("{} replacement shaders written to {}", files::FILES.len(), dir.display()),
