@@ -46,7 +46,6 @@ pub(super) struct Place {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Item {
     Opt(usize),
-    Style,
     Console,
     See,
     /// The size of the new look's text.
@@ -248,7 +247,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     (
         "look.tab.tools",
         &[
-            ("look.section.menu", &["*style", "*see", "*text", "*export", "*import"]),
+            ("look.section.menu", &["*see", "*text", "*export", "*import"]),
             ("look.section.folders", &["*home_folder", "*cache_folder"]),
             ("look.section.shaders", &["*preload", "+preload_workers", "*clear_shaders"]),
             // Darner's ACTIONS, in its order (the base's restart is its SAVE AND RESTART NOW).
@@ -390,9 +389,6 @@ fn tabs(s: &State) -> Vec<Tab> {
                     items: keys
                         .iter()
                         .filter_map(|&k| {
-                            if k == "*style" {
-                                return Some(Item::Style);
-                            }
                             if k == "*see" {
                                 return Some(Item::See);
                             }
@@ -560,7 +556,6 @@ fn t(key: &str) -> &str {
 fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
     match *item {
         Item::Opt(o) if s.opts[o].env.is_none() => Some((s.opts[o].def.choices.len() + 1, menu::index(s.opts[o].wanted))),
-        Item::Style => Some((2, usize::from(menu::classic(s)))),
         Item::Text => Some((TEXTS.len(), TEXTS.iter().position(|t| t.0 == text_size(s).0).unwrap_or(0))),
         Item::Heap => {
             let now = super::extra::asked().or(super::extra::heap().flatten());
@@ -588,11 +583,6 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         Item::Opt(o) => {
             if menu::index(s.opts[o].wanted) != to {
                 menu::change(s, o, menu::pick(to));
-            }
-        }
-        Item::Style => {
-            if (to == 1) != menu::classic(s) {
-                menu::switch_style(s);
             }
         }
         Item::Text => menu::set_value(s, "text", (to != 0).then_some(TEXTS[to].0)),
@@ -964,11 +954,6 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                     }
                 }
             }
-            Some(Item::Style) => {
-                if act & RESET == 0 || menu::classic(s) {
-                    menu::switch_style(s);
-                }
-            }
             Some(Item::Text) => {
                 let now = TEXTS.iter().position(|t| t.0 == text_size(s).0).unwrap_or(0);
                 let n = TEXTS.len();
@@ -1197,7 +1182,6 @@ fn view(s: &State) -> View {
     let tab = s.menu.look.tab.min(tabs.len() - 1);
     let list = rows(&tabs[tab]);
     let at = s.menu.look.row.get(tab).copied().unwrap_or(0).min(list.len().saturating_sub(1));
-    let style_words = [t("look.menu_style.new").to_owned(), t("look.menu_style.classic").to_owned()];
     let console_words = [console_name(false).to_owned(), console_name(true).to_owned()];
     let mut lines = Vec::new();
     let mut picked = 0;
@@ -1214,14 +1198,6 @@ fn view(s: &State) -> View {
             }
             n += 1;
             let line = match *item {
-                Item::Style => Line::Row {
-                    label: t("look.menu_style.label").to_owned(),
-                    value: style_words[usize::from(menu::classic(s))].clone(),
-                    values: style_words.to_vec(),
-                    control: Control::Choice,
-                    dim: false,
-                    pending: false,
-                },
                 Item::Export => Line::Row {
                     label: t("look.share.export.label").to_owned(),
                     value: t("look.share.export.value").to_owned(),
@@ -1423,12 +1399,6 @@ fn view(s: &State) -> View {
         }
     }
     let (help_title, help_text, options, mut notes) = match list.get(at) {
-        Some(Item::Style) => (
-            t("look.menu_style.label").to_owned(),
-            t("look.menu_style.about").to_owned(),
-            vec![(style_words[0].clone(), !menu::classic(s)), (style_words[1].clone(), menu::classic(s))],
-            Vec::new(),
-        ),
         Some(Item::Export) => (
             t("look.share.export.label").to_owned(),
             darner_core::i18n::format("look.share.export.about", &[&super::share::FILE_NAME]),
@@ -1919,7 +1889,6 @@ mod tests {
     fn actions_are_buttons_and_nothing_else_is() {
         assert!(is_action(&Item::Restart("look.preload")));
         assert!(is_action(&Item::Export));
-        assert!(!is_action(&Item::Style));
         assert!(!is_action(&Item::Start(0)));
     }
 

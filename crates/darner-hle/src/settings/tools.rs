@@ -443,7 +443,6 @@ pub(super) fn zip_logs(s: &mut State) {
         // Shown at once if the menu is open in the new look.
         if let Some(s) = super::state().as_mut()
             && super::menu_open()
-            && !menu::classic(s)
             && let Some(note) = ZIP_DONE.lock().unwrap_or_else(|e| e.into_inner()).take()
         {
             say(s, t(note));
