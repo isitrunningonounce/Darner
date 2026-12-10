@@ -28,8 +28,21 @@ fn wants_dark(mode: Mode, apps_use_light_theme: Option<u32>) -> Option<bool> {
     }
 }
 
+/// Whether a window's own colours (not only its title bar) should be dark: `DARNER_DARK_TITLE=1`
+/// is always dark, otherwise dark exactly when the system's app theme is. `0` only leaves the
+/// title bar alone ([`wants_dark`]); the colours still follow the system.
+pub fn palette_is_dark(setting: Option<&str>, apps_use_light_theme: Option<u32>) -> bool {
+    let mode = match Mode::parse(setting) {
+        Mode::Off => Mode::Auto,
+        mode => mode,
+    };
+    wants_dark(mode, apps_use_light_theme) == Some(true)
+}
+
 #[cfg(windows)]
 pub(crate) use imp::{apply, apply_for_setting};
+#[cfg(windows)]
+pub use imp::{is_setting_change, set_title_dark, system_is_dark};
 
 #[cfg(windows)]
 mod imp {
@@ -57,6 +70,13 @@ mod imp {
         (status == 0).then_some(value)
     }
 
+    /// Whether the window's colours should be dark now ([`palette_is_dark`]), read from
+    /// `DARNER_DARK_TITLE` and the user's `AppsUseLightTheme`.
+    pub fn system_is_dark() -> bool {
+        let setting = std::env::var("DARNER_DARK_TITLE").ok();
+        palette_is_dark(setting.as_deref(), apps_use_light_theme())
+    }
+
     pub(crate) fn apply(hwnd: HWND) {
         let setting = std::env::var("DARNER_DARK_TITLE")
             .or_else(|_| std::env::var("DARNER_DARK_TITLE"))
@@ -64,6 +84,15 @@ mod imp {
         let Some(dark) = wants_dark(Mode::parse(setting.as_deref()), apps_use_light_theme()) else {
             return;
         };
+        // SAFETY: the caller's window.
+        unsafe { set_title_dark(hwnd, dark) };
+    }
+
+    /// Sets `hwnd`'s title bar dark or light and has it redrawn.
+    ///
+    /// # Safety
+    /// `hwnd` is a window of this process.
+    pub unsafe fn set_title_dark(hwnd: HWND, dark: bool) {
         let value = i32::from(dark);
         let ok = unsafe {
             let set = |attribute: u32| {
@@ -92,9 +121,13 @@ mod imp {
         tracing::debug!(dark, "title bar theme applied");
     }
 
-    pub(crate) fn apply_for_setting(hwnd: HWND, lparam: LPARAM) {
+    /// Whether a `WM_SETTINGCHANGE` with this `lparam` is the system's colour theme changing.
+    ///
+    /// # Safety
+    /// `lparam` is the `lParam` of a `WM_SETTINGCHANGE`: 0 or a NUL-ended UTF-16 string.
+    pub unsafe fn is_setting_change(lparam: LPARAM) -> bool {
         if lparam == 0 {
-            return;
+            return false;
         }
         let ptr = lparam as *const u16;
         let mut len = 0usize;
@@ -103,9 +136,31 @@ mod imp {
                 len += 1;
             }
             let slice = std::slice::from_raw_parts(ptr, len);
-            if slice.iter().copied().eq("ImmersiveColorSet".encode_utf16()) {
-                apply(hwnd);
-            }
+            slice.iter().copied().eq("ImmersiveColorSet".encode_utf16())
         }
+    }
+
+    pub(crate) fn apply_for_setting(hwnd: HWND, lparam: LPARAM) {
+        // SAFETY: `lparam` comes from a `WM_SETTINGCHANGE`, as this function's caller says.
+        if unsafe { is_setting_change(lparam) } {
+            apply(hwnd);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_palette_follows_the_system_unless_forced() {
+        assert!(palette_is_dark(None, Some(0)));
+        assert!(!palette_is_dark(None, Some(1)));
+        assert!(!palette_is_dark(Some("auto"), None));
+        assert!(palette_is_dark(Some("1"), Some(1)));
+        // `0` leaves only the title bar alone; the colours still follow the system
+        assert_eq!(wants_dark(Mode::parse(Some("0")), Some(0)), None);
+        assert!(palette_is_dark(Some("0"), Some(0)));
+        assert!(!palette_is_dark(Some("0"), Some(1)));
     }
 }

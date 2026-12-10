@@ -18,7 +18,9 @@
 //!
 //! Drawn by hand with GDI in the colours, face and shapes of the F10 settings menu (`dmenu.rs`),
 //! so it needs no manifest and no common
-//! controls.
+//! controls. It follows Windows' light or dark app theme, as the game window's title bar does
+//! (`darner_hle::modules::theme`): chosen when it opens, changed live when the system changes it.
+//! The F10 menu has only the dark look; the light one keeps the two accents.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -465,7 +467,7 @@ mod window {
         AdjustWindowRect, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
         GetMessageW, GetSystemMetrics, IDC_ARROW, KillTimer, LoadCursorW, LoadIconW, MSG, PostQuitMessage, RegisterClassExW,
         SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SetForegroundWindow, SetTimer, ShowWindow, TranslateMessage, WM_CLOSE, WM_DESTROY,
-        WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX,
+        WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX,
         WS_SYSMENU,
     };
 
@@ -550,25 +552,82 @@ mod window {
     /// A colour (sRGB, 0 to 255 each), as in the settings menu (`darner-gpu` `overlay/dfont.rs`).
     type Rgb = (u8, u8, u8);
 
-    /// The colours of the F10 settings menu, copied from `overlay/dfont.rs` `theme` (that module
-    /// is private to `darner-gpu`): keep the two in step.
-    mod theme {
-        use super::Rgb;
+    /// The colours of the window. Dark is the F10 settings menu's, copied from
+    /// `overlay/dfont.rs` `theme` (that module is private to `darner-gpu`): keep the two in
+    /// step. Light keeps its two accents and turns the ground and the text round; it follows the
+    /// system's app theme (`darner_hle::modules::theme`, as the game window's title bar does).
+    #[derive(Clone, Copy)]
+    pub(super) struct Theme {
         /// The box's background, its border, and the bar behind the row picked.
-        pub const BG: Rgb = (17, 13, 28);
-        pub const BORDER: Rgb = (58, 43, 82);
-        pub const ROW_HI: Rgb = (35, 26, 56);
+        pub(super) bg: Rgb,
+        pub(super) border: Rgb,
+        pub(super) row_hi: Rgb,
         /// The two accents: the bar on top runs from one to the other.
-        pub const PINK: Rgb = (255, 79, 163);
-        pub const CYAN: Rgb = (92, 235, 255);
+        pub(super) pink: Rgb,
+        pub(super) cyan: Rgb,
         /// On and live; notes.
-        pub const MINT: Rgb = (92, 255, 184);
-        pub const AMBER: Rgb = (255, 184, 92);
+        pub(super) mint: Rgb,
+        pub(super) amber: Rgb,
         /// Text, a label beside a value, and what matters less.
-        pub const TEXT: Rgb = (232, 226, 244);
-        pub const LABEL: Rgb = (198, 190, 218);
-        pub const MUTED: Rgb = (146, 136, 172);
+        pub(super) text: Rgb,
+        pub(super) label: Rgb,
+        pub(super) muted: Rgb,
+        /// Text and tick on the accents' gradient.
+        pub(super) on_accent: Rgb,
+        /// What a hovered accent is mixed towards.
+        pub(super) lift: Rgb,
     }
+
+    pub(super) const DARK: Theme = Theme {
+        bg: (17, 13, 28),
+        border: (58, 43, 82),
+        row_hi: (35, 26, 56),
+        pink: (255, 79, 163),
+        cyan: (92, 235, 255),
+        mint: (92, 255, 184),
+        amber: (255, 184, 92),
+        text: (232, 226, 244),
+        label: (198, 190, 218),
+        muted: (146, 136, 172),
+        on_accent: (17, 13, 28),
+        lift: (232, 226, 244),
+    };
+
+    pub(super) const LIGHT: Theme = Theme {
+        bg: (250, 247, 253),
+        border: (190, 178, 214),
+        row_hi: (232, 225, 245),
+        pink: (255, 79, 163),
+        cyan: (92, 235, 255),
+        mint: (0, 112, 70),
+        amber: (146, 80, 0),
+        text: (28, 21, 46),
+        label: (62, 52, 90),
+        muted: (96, 85, 126),
+        on_accent: (17, 13, 28),
+        lift: (255, 255, 255),
+    };
+
+    /// Whether the window is drawn dark; set from the system's theme when it is made and when
+    /// the system changes it.
+    static DARK_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+    /// The colours now.
+    fn theme() -> &'static Theme {
+        if DARK_NOW.load(Ordering::Relaxed) { &DARK } else { &LIGHT }
+    }
+
+    /// Takes the system's theme: the colours, and the title bar's.
+    ///
+    /// # Safety
+    /// `hwnd` is the window's.
+    unsafe fn follow_system(hwnd: HWND) {
+        let dark = darner_hle::modules::theme::system_is_dark();
+        DARK_NOW.store(dark, Ordering::Relaxed);
+        // SAFETY: the caller's window.
+        unsafe { darner_hle::modules::theme::set_title_dark(hwnd, dark) };
+    }
+
     /// The settings menu's face (`overlay/dfont.rs` `UI`); GDI takes another where it is missing.
     const FACE: &str = "Bahnschrift";
     const FACE_CJK: &str = "Microsoft YaHei UI";
@@ -711,12 +770,12 @@ mod window {
             let upper = label.to_uppercase();
             if on {
                 let lift = if hot { 0.22 } else { 0.0 };
-                let (a, b) = (mix(theme::PINK, theme::TEXT, lift), mix(theme::CYAN, theme::TEXT, lift));
+                let (a, b) = (mix(theme().pink, theme().lift, lift), mix(theme().cyan, theme().lift, lift));
                 rounded(dc, &r, radius, || gradient(dc, &r, a, b));
-                text(dc, &upper, at, size, true, theme::BG, DT_CENTER | DT_VCENTER, 1);
+                text(dc, &upper, at, size, true, theme().on_accent, DT_CENTER | DT_VCENTER, 1);
             } else {
-                outline(dc, &r, radius, if hot { theme::TEXT } else { ink }, scaled(2), hot.then_some(theme::ROW_HI));
-                text(dc, &upper, at, size, true, if hot { theme::TEXT } else { ink }, DT_CENTER | DT_VCENTER, 1);
+                outline(dc, &r, radius, if hot { theme().text } else { ink }, scaled(2), hot.then_some(theme().row_hi));
+                text(dc, &upper, at, size, true, if hot { theme().text } else { ink }, DT_CENTER | DT_VCENTER, 1);
             }
         }
     }
@@ -732,9 +791,9 @@ mod window {
             let r = rect(box_at);
             let radius = scaled(5);
             if on {
-                rounded(dc, &r, radius, || gradient(dc, &r, theme::PINK, theme::CYAN));
+                rounded(dc, &r, radius, || gradient(dc, &r, theme().pink, theme().cyan));
                 // The tick, in the ground's colour.
-                let pen = CreatePen(0, scaled(2).max(2), col(theme::BG));
+                let pen = CreatePen(0, scaled(2).max(2), col(theme().on_accent));
                 let old = SelectObject(dc, pen);
                 let (w, h) = (r.right - r.left, r.bottom - r.top);
                 let at = |fx: i32, fy: i32| (r.left + w * fx / 100, r.top + h * fy / 100);
@@ -747,10 +806,10 @@ mod window {
                 SelectObject(dc, old);
                 DeleteObject(pen);
             } else {
-                outline(dc, &r, radius, if hot { theme::PINK } else { theme::LABEL }, 2, Some(if hot { theme::ROW_HI } else { theme::BG }));
+                outline(dc, &r, radius, if hot { theme().pink } else { theme().label }, 2, Some(if hot { theme().row_hi } else { theme().bg }));
             }
             let label = [box_at[2] + 10, row[1], row[2], row[3]];
-            text(dc, super::tr("preload.start_when_done"), label, 13, false, if hot || on { theme::TEXT } else { theme::LABEL }, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS, 0);
+            text(dc, super::tr("preload.start_when_done"), label, 13, false, if hot || on { theme().text } else { theme().label }, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS, 0);
         }
     }
 
@@ -812,39 +871,39 @@ mod window {
         let hover = v.hover;
         unsafe {
             // The menu's ground: dark, a little more violet to the right, a frame, the gradient on top.
-            gradient(dc, client, theme::BG, theme::ROW_HI);
-            let frame = CreateSolidBrush(col(theme::BORDER));
+            gradient(dc, client, theme().bg, theme().row_hi);
+            let frame = CreateSolidBrush(col(theme().border));
             FrameRect(dc, client, frame);
             DeleteObject(frame);
-            gradient(dc, &RECT { left: 0, top: 0, right: client.right, bottom: scaled(4) }, theme::PINK, theme::CYAN);
+            gradient(dc, &RECT { left: 0, top: 0, right: client.right, bottom: scaled(4) }, theme().pink, theme().cyan);
             SetBkMode(dc, 1);
             let right = SIZE.0 - MARGIN;
             // The header, small caps style: capitals, spaced.
-            text(dc, &super::tr("preload.title").to_uppercase(), [MARGIN, 18, right, 50], 21, true, theme::TEXT, DT_LEFT | DT_VCENTER, 2);
-            text(dc, crate::header::build_name(), [MARGIN, 30, right, 50], 13, false, theme::MUTED, DT_RIGHT, 0);
-            gradient(dc, &rect([MARGIN, 54, right, 55]), theme::PINK, theme::CYAN);
-            let step_colour = if p.finished { theme::MINT } else { theme::LABEL };
+            text(dc, &super::tr("preload.title").to_uppercase(), [MARGIN, 18, right, 50], 21, true, theme().text, DT_LEFT | DT_VCENTER, 2);
+            text(dc, crate::header::build_name(), [MARGIN, 30, right, 50], 13, false, theme().muted, DT_RIGHT, 0);
+            gradient(dc, &rect([MARGIN, 54, right, 55]), theme().pink, theme().cyan);
+            let step_colour = if p.finished { theme().mint } else { theme().label };
             text(dc, &step, [MARGIN, 62, right, 84], 15, false, step_colour, DT_LEFT | DT_END_ELLIPSIS, 0);
             // The bar: a rounded track, filled pink to cyan.
             let bar = rect([MARGIN, 94, right, 108]);
             let radius = (bar.bottom - bar.top) / 2;
-            rounded(dc, &bar, radius, || fill(dc, &bar, theme::ROW_HI));
+            rounded(dc, &bar, radius, || fill(dc, &bar, theme().row_hi));
             let full = p.finished && p.total > 0;
             let width = if p.total > 0 && !full { i64::from(bar.right - bar.left) * p.done.min(p.total) as i64 / p.total as i64 } else { 0 };
             let width = if full { bar.right - bar.left } else { width as i32 };
             if width > 0 {
                 let part = RECT { right: bar.left + width, ..bar };
-                rounded(dc, &part, radius, || gradient(dc, &part, theme::PINK, theme::CYAN));
+                rounded(dc, &part, radius, || gradient(dc, &part, theme().pink, theme().cyan));
             }
-            outline(dc, &bar, radius, theme::BORDER, 1, None);
-            text(dc, &count, [MARGIN, 116, right, 138], 15, false, theme::TEXT, DT_LEFT, 0);
-            text(dc, &activity, [MARGIN, 140, right, 160], 13, false, theme::AMBER, DT_LEFT, 0);
-            text(dc, super::tr("preload.description"), [MARGIN, 172, right, 192], 13, false, theme::MUTED, DT_LEFT, 0);
-            text(dc, super::tr("preload.play_now_description"), [MARGIN, 192, right, 212], 13, false, theme::MUTED, DT_LEFT, 0);
+            outline(dc, &bar, radius, theme().border, 1, None);
+            text(dc, &count, [MARGIN, 116, right, 138], 15, false, theme().text, DT_LEFT, 0);
+            text(dc, &activity, [MARGIN, 140, right, 160], 13, false, theme().amber, DT_LEFT, 0);
+            text(dc, super::tr("preload.description"), [MARGIN, 172, right, 192], 13, false, theme().muted, DT_LEFT, 0);
+            text(dc, super::tr("preload.play_now_description"), [MARGIN, 192, right, 212], 13, false, theme().muted, DT_LEFT, 0);
             check(dc, v.start_when_done, hover == 8);
             if !v.log.is_empty() {
                 let shown = super::tr_format("preload.log", &[&v.log]);
-                text(dc, &shown, [MARGIN, 276 + extra(), right, 296 + extra()], 11, false, theme::MUTED, DT_LEFT | DT_PATH_ELLIPSIS, 0);
+                text(dc, &shown, [MARGIN, 276 + extra(), right, 296 + extra()], 11, false, theme().muted, DT_LEFT | DT_PATH_ELLIPSIS, 0);
             }
             if extra() > 0 {
                 let (load, paused) = (v.load, v.paused);
@@ -855,17 +914,17 @@ mod window {
                 } else {
                     super::tr_format("preload.load_now", &[&load])
                 };
-                text(dc, &now, [MARGIN, 218, right, 240], 13, false, theme::LABEL, DT_LEFT, 0);
+                text(dc, &now, [MARGIN, 218, right, 240], 13, false, theme().label, DT_LEFT, 0);
                 for (i, p) in PRESETS.iter().enumerate() {
                     let label = if *p >= 100 { super::tr("preload.load_max_button").to_string() } else { format!("{p} %") };
-                    pill(dc, preset(i), &label, load == *p, hover as usize == 3 + i, theme::LABEL, 12);
+                    pill(dc, preset(i), &label, load == *p, hover as usize == 3 + i, theme().label, 12);
                 }
                 let label = super::tr(if paused { "preload.resume_button" } else { "preload.pause" });
-                pill(dc, PAUSE, label, paused, hover == 7, theme::LABEL, 12);
+                pill(dc, PAUSE, label, paused, hover == 7, theme().label, 12);
             }
             let (play, quit) = buttons();
-            pill(dc, play, super::tr("preload.play_now"), true, hover == 1, theme::BG, BIG);
-            pill(dc, quit, super::tr("preload.quit"), false, hover == 2, theme::TEXT, BIG);
+            pill(dc, play, super::tr("preload.play_now"), true, hover == 1, theme().on_accent, BIG);
+            pill(dc, quit, super::tr("preload.quit"), false, hover == 2, theme().text, BIG);
         }
     }
 
@@ -927,6 +986,12 @@ mod window {
                 WM_KEYDOWN if wparam == VK_RETURN => {
                     CHOICE.store(1, Ordering::Relaxed);
                     DestroyWindow(hwnd);
+                    return 0;
+                }
+                WM_SETTINGCHANGE if darner_hle::modules::theme::is_setting_change(lparam) => {
+                    // The system's theme changed: take it and draw again.
+                    follow_system(hwnd);
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
                     return 0;
                 }
                 WM_CLOSE => {
@@ -992,6 +1057,7 @@ mod window {
                     std::io::Error::last_os_error()
                 );
             } else {
+                follow_system(hwnd);
                 SetTimer(hwnd, 1, 250, None);
                 ShowWindow(hwnd, SW_SHOW);
                 SetForegroundWindow(hwnd);
@@ -1027,6 +1093,46 @@ mod tests {
         assert!(!stays_open(false, true, false));
         // a preload that ended without its last line (it failed) closes the window whatever the box says
         assert!(!stays_open(true, false, false));
+    }
+
+    /// WCAG relative luminance and contrast ratio of two sRGB colours.
+    fn contrast(a: (u8, u8, u8), b: (u8, u8, u8)) -> f64 {
+        let lum = |(r, g, b): (u8, u8, u8)| {
+            let lin = |c: u8| {
+                let c = f64::from(c) / 255.0;
+                if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+        };
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn both_themes_read_at_wcag_aa() {
+        for (name, t) in [("dark", &window::DARK), ("light", &window::LIGHT)] {
+            // every text colour on both grounds it is drawn on (the page's gradient runs bg to
+            // row_hi; the hovered button is row_hi)
+            for (what, ink) in [("text", t.text), ("label", t.label), ("muted", t.muted), ("mint", t.mint), ("amber", t.amber)] {
+                for ground in [t.bg, t.row_hi] {
+                    let c = contrast(ink, ground);
+                    assert!(c >= 4.5, "{name} {what} {ink:?} on {ground:?}: {c:.2}");
+                }
+            }
+            // the buttons' label and the tick on the accents' gradient
+            for accent in [t.pink, t.cyan] {
+                let c = contrast(t.on_accent, accent);
+                assert!(c >= 4.5, "{name} on_accent on {accent:?}: {c:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_light_theme_is_light_and_keeps_the_accents() {
+        let (d, l) = (&window::DARK, &window::LIGHT);
+        assert_eq!((l.pink, l.cyan), (d.pink, d.cyan));
+        assert!(contrast(l.bg, (255, 255, 255)) < contrast(d.bg, (255, 255, 255)));
+        assert!(contrast(l.text, l.bg) > 10.0);
     }
 
     #[test]
