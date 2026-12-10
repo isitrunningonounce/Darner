@@ -290,7 +290,10 @@ pub(crate) fn run(exe: Option<&Path>, jobs: Option<usize>, used: bool, all: bool
     println!("preload done in {:.1} min", began.elapsed().as_secs_f64() / 60.0);
     if let Some(mark) = &mark {
         crate::preload_resume::clear(mark);
-        start::write_mark(mark);
+        // The first play session can supply the list for the next start.
+        if !entries.is_empty() {
+            start::write_mark(mark);
+        }
     }
     Ok(())
 }

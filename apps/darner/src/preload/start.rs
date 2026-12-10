@@ -62,23 +62,26 @@ pub(crate) fn write_mark(mark: &Path) {
     }
 }
 
-/// The game's list of pipelines is in `pipelines` (what a preload makes from) but no
-/// pipeline was made from it (no blob in any of the blobs' folders): deleted by hand, or
-/// cleared. Without a list a preload has nothing to make, and the game keeps one as it plays.
-fn needs_pipelines(pipelines: &Path) -> bool {
+/// No list (or just its eight-byte header) means the game has yet to record a pipeline.
+fn has_list(pipelines: &Path) -> bool {
+    match std::fs::metadata(pipelines.join("created-pipelines.bin")) {
+        Ok(m) => m.len() > 8,
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound, // let the preloader report read errors
+    }
+}
+
+fn has_blobs(pipelines: &Path) -> bool {
     fn made_in(dir: &Path) -> bool {
         std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
             if e.file_type().is_ok_and(|t| t.is_dir()) { made_in(&e.path()) } else { e.metadata().is_ok_and(|m| m.len() > 0) }
         })
     }
-    let listed = std::fs::metadata(pipelines.join("created-pipelines.bin")).is_ok_and(|m| m.len() > 8);
-    let blobs = std::fs::read_dir(pipelines)
+    std::fs::read_dir(pipelines)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().starts_with("blobs-") && e.file_type().is_ok_and(|t| t.is_dir()))
-        .any(|e| made_in(&e.path()));
-    listed && !blobs
+        .any(|e| made_in(&e.path()))
 }
 
 /// Whether this start was made by an earlier process (the title's own relaunch).
@@ -154,6 +157,11 @@ pub(crate) fn before_run(exe: &Path) {
         // Not clearing is said and the start goes on: the game makes what it finds missing.
         println!("{}", i18n::format("preload.clear.failed", &[&format!("{e:#}")]));
     }
+    let dir = crate::run::pipelines_for(Some(exe)).ok();
+    // An automatic preload window cannot do any work until the game records its first pipeline.
+    if !explicit && dir.as_deref().is_some_and(|dir| !has_list(dir)) {
+        return;
+    }
     let mark = mark();
     let resume = mark.as_deref().filter(|m| !m.is_file()).and_then(resumed);
     // What the window says of an earlier preload that stopped.
@@ -161,14 +169,13 @@ pub(crate) fn before_run(exe: &Path) {
         Some(crate::preload_resume::Resume::Open(left)) => Some(*left),
         _ => None,
     };
-    let dir = crate::run::pipelines_for(Some(exe)).ok();
     let decision = decide(
         explicit,
         mark.as_deref().map(Path::is_file),
         resume,
         std::env::var("DARNER_FIRST_START_PRELOAD").is_ok_and(|v| v.trim() == "0"),
         relaunched(),
-        dir.as_deref().is_some_and(needs_pipelines),
+        dir.as_deref().is_some_and(|dir| !has_blobs(dir)),
     );
     let Decision::Preload(why) = decision else { return };
     if let Some(why) = why {
@@ -286,11 +293,26 @@ fn dir_size(dir: &Path) -> u64 {
         .sum()
 }
 
-/// Deletes the translated shaders (`shaders` in `cache`) and the pipelines' entries
+/// Deletes the preload marks and translated shaders in `cache` and the pipelines' entries
 /// ([`is_shader_entry`]) in `pipelines`; returns how many bytes they held. What is not there
 /// is not an error.
 fn clear_shaders_in(cache: &Path, pipelines: &Path) -> std::io::Result<u64> {
     let mut freed = 0;
+    // Invalidate every build's records: they refer to the shaders about to be cleared.
+    let marks = cache.join(MARKS);
+    if marks.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        for entry in std::fs::read_dir(marks)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let stem = name.strip_suffix(".partial").unwrap_or(name);
+            let hash = stem.strip_prefix("shared-").unwrap_or(stem);
+            if hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()) && entry.file_type()?.is_file() {
+                freed += entry.metadata()?.len();
+                std::fs::remove_file(entry.path())?;
+            }
+        }
+    }
     let shaders = cache.join("shaders");
     if shaders.is_dir() {
         freed += dir_size(&shaders);
@@ -405,18 +427,17 @@ mod tests {
     #[test]
     fn a_cache_needs_its_pipelines_when_it_has_the_list_and_no_blob() {
         let dir = scratch("needs");
-        let no_list = needs_pipelines(&dir);
+        assert!(!has_list(&dir));
+        std::fs::write(dir.join("created-pipelines.bin"), b"VICPSOS1").unwrap();
+        assert!(!has_list(&dir));
         std::fs::write(dir.join("created-pipelines.bin"), [0u8; 64]).unwrap();
-        let list_only = needs_pipelines(&dir);
+        assert!(has_list(&dir));
+        assert!(!has_blobs(&dir));
         std::fs::create_dir_all(dir.join("blobs-windows-v1-x").join("ab")).unwrap();
-        let empty_folders = needs_pipelines(&dir);
+        assert!(!has_blobs(&dir));
         std::fs::write(dir.join("blobs-windows-v1-x").join("ab").join("cdef"), [1u8; 40]).unwrap();
-        let with_a_blob = needs_pipelines(&dir);
+        assert!(has_blobs(&dir));
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(!no_list);
-        assert!(list_only);
-        assert!(empty_folders);
-        assert!(!with_a_blob);
     }
 
     #[test]
@@ -425,6 +446,10 @@ mod tests {
         let pipelines = cache.join("pipelines");
         for (path, bytes) in [
             ("shaders/ab/entry", 10usize),
+            ("warmed/0123456789abcdef", 0),
+            ("warmed/0123456789abcdef.partial", 12),
+            ("warmed/shared-fedcba9876543210", 0),
+            ("warmed/other.txt", 3),
             ("pipelines/blobs-windows-v1-x/ab/cd", 20),
             ("pipelines/created-pipelines.bin", 30),
             ("pipelines/created-shaders.bin", 40),
@@ -443,9 +468,13 @@ mod tests {
             .iter()
             .map(|p| cache.join(p).exists())
             .collect();
+        assert!(!cache.join("warmed/0123456789abcdef").exists());
+        assert!(!cache.join("warmed/0123456789abcdef.partial").exists());
+        assert!(!cache.join("warmed/shared-fedcba9876543210").exists());
+        assert!(cache.join("warmed/other.txt").is_file());
         let again = clear_shaders_in(&cache, &cache.join("not-there")).unwrap();
         let _ = std::fs::remove_dir_all(&cache);
-        assert_eq!(freed, 10 + 20 + 30 + 40 + 1 + 2 + 3);
+        assert_eq!(freed, 10 + 12 + 20 + 30 + 40 + 1 + 2 + 3);
         assert_eq!(left, [false, false, false, true, true]);
         assert_eq!(again, 0);
     }
