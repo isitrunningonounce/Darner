@@ -222,8 +222,7 @@ mod tests {
     /// half, over four output pixels: red, blends, green.
     #[test]
     fn the_render_region_is_stretched_over_the_output() {
-        let _one = crate::watch::one_view_test();
-        let Some(host) = crate::host::host_if_initialized() else {
+        let Some(host) = crate::host::host() else {
             eprintln!("skipping: no D3D12 device");
             return;
         };
@@ -262,7 +261,7 @@ mod tests {
         // SAFETY: an open list and textures of ours.
         unsafe {
             cmds.ResourceBarrier(&[crate::host::transition(&source, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET)]);
-            let rtv = host.rtv(Some(&source), None);
+            let rtv = host.rtv(0, Some(&source), None);
             let colors = [[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0]];
             for (i, color) in colors.iter().enumerate() {
                 let rect = windows::Win32::Foundation::RECT { left: i as i32, right: i as i32 + 1, top: 0, bottom: 1 };
