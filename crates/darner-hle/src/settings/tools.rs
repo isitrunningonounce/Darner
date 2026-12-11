@@ -308,7 +308,11 @@ pub(super) fn list_act(s: &mut State, act: u32) {
 pub(super) fn reset_all(s: &mut State) {
     for o in 0..s.opts.len() {
         if s.opts[o].env.is_none() {
-            menu::change(s, o, None);
+            let def = s.opts[o].def;
+            let texts: Vec<&str> = def.choices.iter().map(|c| c.text).collect();
+            if let Some(to) = reset_pick(def.key, &texts) {
+                menu::change(s, o, to);
+            }
         }
     }
     for (i, start) in super::extra::STARTS.iter().enumerate() {
@@ -327,6 +331,34 @@ pub(super) fn reset_all(s: &mut State) {
     menu::set_value(s, rig::OFFERED_KEY, None);
     println!("settings       menu: every setting reset to its default");
     say(s, t("look.reset_all.done"));
+}
+
+/// What RESET ALL makes option `key` (its choices' texts `choices`): `None` keeps the
+/// player's value, `Some(None)` is the file's default. The frame-rate cap is kept, and the
+/// upscaler goes off at native size, not to the default's DLSS at performance size and the
+/// title's 30 cap.
+fn reset_pick(key: &str, choices: &[&str]) -> Option<Option<usize>> {
+    let named = |text: &str| Some(choices.iter().position(|c| *c == text));
+    match key {
+        "frame_rate" => None,
+        "upscaler" => named("off"),
+        "upscaler_mode" => named("native"),
+        _ => Some(None),
+    }
+}
+
+#[cfg(test)]
+mod reset_tests {
+    use super::reset_pick;
+
+    #[test]
+    fn reset_all_keeps_the_frame_rate_and_turns_the_upscaler_off_at_native() {
+        assert_eq!(reset_pick("frame_rate", &["30", "60"]), None);
+        assert_eq!(reset_pick("upscaler", &["off", "dlss", "fsr", "dittosr"]), Some(Some(0)));
+        assert_eq!(reset_pick("upscaler_mode", &["native", "ultra quality", "quality", "performance"]), Some(Some(0)));
+        assert_eq!(reset_pick("upscaler_mode", &["quality", "native"]), Some(Some(1)));
+        assert_eq!(reset_pick("resolution", &["1920x1080"]), Some(None));
+    }
 }
 
 /// The local time as a file name can hold it: `2026-11-27 23-45-10`.
