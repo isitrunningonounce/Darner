@@ -600,9 +600,13 @@ mod player {
                         }
                     }
                 }
+                Ok(None) if super::super::playstation::bluetooth_haptics_pad().is_some() => {
+                    announced = false;
+                    super::bluetooth::play();
+                }
                 Ok(None) if !announced => {
                     tracing::warn!(
-                        "haptics: no 4-channel DualSense audio endpoint (connect it by USB); looking again every few seconds"
+                        "haptics: no DualSense to play on (no 4-channel USB audio endpoint, no DualSense over Bluetooth); looking again every few seconds"
                     );
                     announced = true;
                 }
@@ -818,6 +822,87 @@ mod player {
 /// Hooks the mixer when `DARNER_DS_HAPTICS` is on (default on when a PlayStation
 /// controller is detected; `0` disables), once, in the main image.
 #[cfg(windows)]
+/// The haptics of a DualSense over Bluetooth, which has no audio endpoint there: the
+/// actuators take 3 kHz stereo 8-bit audio in output reports (`playstation::bt_haptics_report`,
+/// 32 frames each), so the mixer's 48 kHz group is averaged down sixteen to one and sent
+/// one report each 10.67 ms on a handle of our own. `DARNER_BT_HAPTICS_FORMAT=u8` sends the
+/// samples unsigned (offset 128) in place of signed.
+mod bluetooth {
+    use super::{BACKLOG, GAIN, STOPPING, lock};
+    use crate::modules::gameinput::playstation::{
+        BT_HAPTICS_PCM, bluetooth_haptics_pad, bt_haptics_report, close_writer, open_writer, write_report,
+    };
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+
+    /// Mixer frames (48 kHz) to one report frame (3 kHz).
+    const DOWN: usize = 16;
+    /// Frames in a report.
+    const FRAMES: usize = BT_HAPTICS_PCM / 2;
+    /// A report's length in time: 32 frames at 3 kHz.
+    const PERIOD: Duration = Duration::from_nanos(1_000_000_000 * FRAMES as u64 / 3000);
+
+    /// The report's samples from `FRAMES * DOWN` mixer frames: each sixteen averaged
+    /// (a box filter in front of the drop to 3 kHz), times `gain`, clamped, to 8 bits,
+    /// left then right.
+    pub(super) fn samples(frames: &[[f32; 2]], gain: f32, unsigned: bool) -> [u8; BT_HAPTICS_PCM] {
+        let mut out = [0u8; BT_HAPTICS_PCM];
+        for (n, chunk) in frames.chunks(DOWN).take(FRAMES).enumerate() {
+            for c in 0..2 {
+                let mean = chunk.iter().map(|f| f[c]).sum::<f32>() / DOWN as f32;
+                let v = (mean * gain * 127.0).round().clamp(-127.0, 127.0) as i8;
+                out[2 * n + c] = if unsigned { (i16::from(v) + 128) as u8 } else { v as u8 };
+            }
+        }
+        out
+    }
+
+    /// Sends the haptics to the DualSense over Bluetooth until it goes away, a write
+    /// fails or haptics stop.
+    pub(super) fn play() {
+        let Some((id, path)) = bluetooth_haptics_pad() else { return };
+        let Some(writer) = open_writer(&path) else {
+            tracing::warn!("haptics: the DualSense over Bluetooth could not be opened for its haptics");
+            std::thread::sleep(Duration::from_secs(3));
+            return;
+        };
+        let unsigned = std::env::var("DARNER_BT_HAPTICS_FORMAT").is_ok_and(|v| v.trim().eq_ignore_ascii_case("u8"));
+        tracing::info!(format = if unsigned { "u8" } else { "s8" }, "haptics: playing on the DualSense over Bluetooth (3 kHz in its output reports)");
+        let mut frames = vec![[0f32; 2]; FRAMES * DOWN];
+        let mut counter = 0u8;
+        let mut next = Instant::now();
+        let mut sent = 0u64;
+        while !STOPPING.load(Ordering::Acquire) && bluetooth_haptics_pad().is_some_and(|(open, _)| open == id) {
+            frames.iter_mut().for_each(|f| *f = [0.0; 2]);
+            // Whole reports only: with less than a report's frames waiting, this one is
+            // silence and they wait for the next (no hole inside a stretch of audio).
+            if let Some(ring) = lock().as_mut() {
+                ring.trim(BACKLOG);
+                if ring.len >= frames.len() {
+                    ring.pop_into(&mut frames);
+                }
+            }
+            let gain = f32::from_bits(GAIN.load(Ordering::Relaxed));
+            let report = bt_haptics_report(counter, &samples(&frames, gain, unsigned));
+            if !write_report(writer, &report) {
+                tracing::warn!(sent, "haptics: a report to the DualSense over Bluetooth did not go out; looking for the controller again");
+                break;
+            }
+            sent += 1;
+            counter = counter.wrapping_add(1);
+            next += PERIOD;
+            let now = Instant::now();
+            if next > now {
+                std::thread::sleep(next - now);
+            } else if now - next > Duration::from_millis(100) {
+                // Far behind (the machine was busy): start the clock again.
+                next = now;
+            }
+        }
+        close_writer(writer);
+    }
+}
+
 pub(super) fn install() {
     static INSTALLED: AtomicBool = AtomicBool::new(false);
     if INSTALLED.swap(true, Ordering::AcqRel) {
@@ -853,6 +938,19 @@ mod tests {
         r.trim(1);
         assert_eq!(r.pop_into(&mut out), 1);
         assert_eq!(out[0], [3.0, 0.0]);
+    }
+
+    #[test]
+    fn bluetooth_samples_average_sixteen_frames_to_eight_bits() {
+        let mut frames = vec![[0.0f32; 2]; 512];
+        frames[..16].iter_mut().for_each(|f| *f = [0.5, -1.0]);
+        frames[16..32].iter_mut().for_each(|f| *f = [2.0, 0.0]);
+        let s = super::bluetooth::samples(&frames, 1.0, false);
+        assert_eq!(s[..4], [64, (-127i8) as u8, 127, 0]);
+        assert!(s[4..].iter().all(|&b| b == 0));
+        let u = super::bluetooth::samples(&frames, 1.0, true);
+        assert_eq!(u[..4], [192, 1, 255, 128]);
+        assert_eq!(u[4], 128);
     }
 
     #[test]
