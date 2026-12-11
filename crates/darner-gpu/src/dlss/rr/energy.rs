@@ -101,6 +101,9 @@ uint packed(float3 colour) {
 void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV_DispatchThreadID) {
     uint width, height;
     lit.GetDimensions(width, height);
+    uint rays_w, rays_h;
+    rays.GetDimensions(rays_w, rays_h);
+    bool half_rays = (rays_w != width || rays_h != height);
     int2 dims = int2(width, height);
     int2 base = int2(gid.xy) * 16 - 8;
 
@@ -135,7 +138,7 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
             float2 yr = float2(0.0, -1.0);
             uint npack = 0u;
             if (inside) {
-                uint word = rays[uint2(coord)];
+                uint word = rays[half_rays ? (uint2(coord) >> 1) : uint2(coord)];
                 if (word != 0xffffffffu && (word & 0x20000000u) == 0u) {
                     float3 c = samples[uint2(coord)].rgb;
                     c = isfinite(c) ? max(c, 0.0) : 0.0;
@@ -214,7 +217,7 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
     float r0 = yr0.y;
     float3 n0;
     if (yr0.y < 0.0) {
-        uint word0 = rays[dtid.xy];
+        uint word0 = rays[half_rays ? (dtid.xy >> 1) : dtid.xy];
         if (word0 == 0xffffffffu || (word0 & 0x20000000u) == 0u)
             return;
         float4 mat0 = material[dtid.xy];
@@ -399,10 +402,13 @@ pub(crate) fn apply(
         [target, samples, rays, material, exposure].map(crate::resource::host_resource) else { return false };
     // SAFETY: live host resources.
     let [to_desc, from_desc, words_desc, mat_desc] = unsafe { [to.GetDesc(), from.GetDesc(), words.GetDesc(), mat.GetDesc()] };
+    let rays_ok = (words_desc.Width, words_desc.Height) == (to_desc.Width, to_desc.Height)
+        || (words_desc.Width, words_desc.Height) == (to_desc.Width.div_ceil(2), to_desc.Height.div_ceil(2));
     if to_desc.Format != DXGI_FORMAT_R32_UINT
         || from_desc.Format != DXGI_FORMAT_R11G11B10_FLOAT
         || words_desc.Format != DXGI_FORMAT_R32_UINT
-        || [from_desc, words_desc, mat_desc].iter().any(|d| (d.Width, d.Height) != (to_desc.Width, to_desc.Height))
+        || !rays_ok
+        || [from_desc, mat_desc].iter().any(|d| (d.Width, d.Height) != (to_desc.Width, to_desc.Height))
     {
         super::once!(
             warn,

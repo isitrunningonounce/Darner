@@ -121,7 +121,10 @@ void main(uint3 id : SV_DispatchThreadID) {
         float3 ray = normalize(ndc.x / scale_x * right + ndc.y / scale_y * up - back);
         n_dot_v = saturate(dot(n, -ray));
     }
-    float distance = water_hit_in[id.xy].x;
+    uint hw, hh;
+    water_hit_in.GetDimensions(hw, hh);
+    uint2 hit_pos = (hw == width && hh == height) ? id.xy : (id.xy >> 1);
+    float distance = water_hit_in[hit_pos].x;
     specular_out[id.xy] = float4(EnvBRDFApprox2(0.02, roughness * roughness, n_dot_v), 1.0);
     normals_out[id.xy] = float4(n, roughness);
     hit_out[id.xy] = distance < 0.0 ? 65504.0 : (distance > 0.0 ? distance : 0.0);
@@ -176,7 +179,7 @@ pub(super) fn apply(
     let name = "water guides";
     let (target, _) = super::prepared_texture(host, noted.target, name, held, render)?;
     let (depth, _) = super::prepared_texture(host, noted.depth, name, held, render)?;
-    let (hit, _) = super::prepared_texture(host, noted.hit, name, held, render)?;
+    let (hit, _) = super::prepared_texture(host, noted.hit, name, held, [render[0] / 2, render[1] / 2])?;
     // SAFETY: live textures.
     let formats = [&target, &depth, &hit].map(|t| unsafe { t.GetDesc() }.Format);
     let [DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R32_TYPELESS | DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R16G16_FLOAT] = formats else {
@@ -238,4 +241,16 @@ pub(super) fn apply(
         }
     }
     Ok(true)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::SOURCE;
+
+    #[test]
+    fn compiles_water_guides_shader() {
+        let bytecode = super::super::compile_cs(SOURCE, "main")
+            .expect("water guides HLSL must compile");
+        assert!(!bytecode.is_empty());
+    }
 }

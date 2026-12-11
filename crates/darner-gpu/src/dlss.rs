@@ -56,6 +56,7 @@ use crate::object::This;
 
 pub(crate) mod rr;
 pub use crate::draw::set_reflection_routes;
+pub use rr::set_reflection_quality;
 
 /// Whether DLSS Ray Reconstruction (`DARNER_RR=1`) is available and DLSS is selected.
 pub fn rr_ready() -> bool {

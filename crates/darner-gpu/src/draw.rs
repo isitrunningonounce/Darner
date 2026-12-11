@@ -3173,8 +3173,8 @@ impl State {
         memory: Option<&crate::memory::Ready>,
     ) -> u32 {
         use darner_shader::emit::{
-            USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK, USER_REFLECTION_FRAME, USER_REFLECTION_RESOLVE,
-            USER_VIEW_ADDRESS, USER_VIEW_BIAS, USER_ZERO, WATER_RESOLVE_EXTENT,
+            REFLECTION_KEEP_MASK, USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK, USER_REFLECTION_FRAME,
+            USER_REFLECTION_RESOLVE, USER_VIEW_ADDRESS, USER_VIEW_BIAS, USER_ZERO, WATER_RESOLVE_EXTENT,
         };
         // Set between the parts of a large dispatch (`group_base`).
         if kind == USER_GROUP_BASE {
@@ -3189,6 +3189,9 @@ impl State {
             return self.quad_bits;
         }
         if kind == USER_REFLECTION_FRAME {
+            if dword == REFLECTION_KEEP_MASK {
+                return crate::dlss::rr::reflection_keep_mask();
+            }
             return crate::dlss::rr::reflection_sample_frame();
         }
         if kind == USER_REFLECTION_RESOLVE {

@@ -115,6 +115,7 @@ enum Stop {
 
 #[derive(Clone, Copy, Default)]
 struct LowerSettings {
+    ray_budget_mask: bool,
     rr_packed_word: bool,
     resolve_store: Option<(usize, reflection_color::Resolve)>,
     sample_cycle: Option<super::SampleCycle>,
@@ -131,6 +132,9 @@ pub(super) fn lower_container(parts: &Parts, digest: [u8; 16]) -> Result<Lowered
         return lower(parts);
     }
     let mut settings = LowerSettings {
+        ray_budget_mask: super::rr_enabled()
+            && digest == super::RAY_BUDGET_CULL
+            && parts.native.stage == HwStage::Cs,
         rr_packed_word: true,
         resolve_store: reflection_color::table(parts, digest),
         sample_cycle: super::sample_cycle(digest).filter(|_| parts.native.stage == HwStage::Cs),
@@ -154,6 +158,7 @@ fn lower_with_settings(parts: &Parts, settings: LowerSettings) -> Result<Lowered
         // The kills are counted for the attempt that stands, not for each one tried.
         LIVE_QUADS.set([0; 2]);
         let mut lower = Lower::new(parts, &fixed, &bad, &ask, &together, &wavewise);
+        lower.ray_budget_mask = settings.ray_budget_mask;
         lower.rr_packed_word = settings.rr_packed_word;
         lower.resolve_store = settings.resolve_store;
         lower.sample_cycle = settings.sample_cycle;
@@ -662,6 +667,7 @@ struct Lower<'a> {
     /// With `exchange`: the wave ORs that only steer a loop over each lane's own bits, which
     /// a host wave takes over its own lanes wherever they stand ([`super::own_bits`]).
     own_bits: super::own_bits::OwnBits,
+    ray_budget_mask: bool,
     rr_packed_word: bool,
     resolve_store: Option<(usize, reflection_color::Resolve)>,
     sample_cycle: Option<super::SampleCycle>,
@@ -3226,6 +3232,7 @@ impl<'a> Lower<'a> {
             ask,
             together,
             wavewise,
+            ray_budget_mask: false,
             rr_packed_word: false,
             resolve_store: None,
             sample_cycle: None,
@@ -12973,6 +12980,32 @@ impl<'a> Lower<'a> {
                 self.s.m.cmp(c, p, a, b)
             }
             _ => return Err(inst.name()),
+        };
+        // With DARNER_RR=1, force-keep layers selected by the live reflection_quality bitmask
+        // (bit 0 opaque, bit 1 glass); cleared bits let the title's adaptive ray budget run.
+        let r = if self.ray_budget_mask
+            && inst.machine.offset == 0x0a4c
+            && inst.name() == "v_cmpx_ne_u32"
+        {
+            let layer = self.x.p.blocks.iter().flat_map(|b| &b.insts)
+                .find(|i| i.machine.offset == 0x0038)
+                .and_then(|i| i.read(Reg::S(6)))
+                .ok_or("reflection layer")?;
+            let layer = self.i32_of(layer)?;
+            let keep_mask = self.host_word(
+                RootType::Other(super::USER_REFLECTION_FRAME),
+                0,
+                super::REFLECTION_KEEP_MASK,
+            );
+            let m = &mut self.s.m;
+            let one = m.i32(1);
+            let zero = m.i32(0);
+            let bit = m.bin(c, Bin::Shl, one, layer);
+            let masked = m.bin(c, Bin::And, keep_mask, bit);
+            let forced = m.cmp(c, pred::NE, masked, zero);
+            m.bin(c, Bin::Or, r, forced)
+        } else {
+            r
         };
         self.lane_bits_for(inst, r);
         Ok(())

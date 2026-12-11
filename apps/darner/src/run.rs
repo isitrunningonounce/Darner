@@ -605,20 +605,37 @@ fn apply_rr_patches(hash: &str, base: usize) {
         println!("title patch    DARNER_RR=1: Ray Reconstruction patches are not known for this build");
         return;
     };
+    let quality = darner_hle::settings::rr_reflection_quality();
+    dlss::set_reflection_quality(quality);
     let mut applied = 0usize;
+    let mut grid_sites = Vec::new();
     for p in sites {
+        let is_grid = p.name == "full-resolution reflection trace";
+        let write = if is_grid && quality == 0 { p.expect } else { p.write };
         // SAFETY: the build hash matches `KNOWN_BUILDS`, `darner_loader::patch` verifies
         // the exact stock bytes before writing, and no title thread has started yet.
-        match unsafe { darner_loader::patch(base + p.rva, p.expect, p.write) } {
-            Ok(()) => applied += 1,
+        match unsafe { darner_loader::patch(base + p.rva, p.expect, write) } {
+            Ok(()) => {
+                applied += 1;
+                if is_grid {
+                    grid_sites.push(base + p.rva);
+                }
+            }
             Err(e) => {
                 tracing::warn!("title patch    DARNER_RR=1, {} at title+{:#x} not applied: {e}", p.name, p.rva);
             }
         }
     }
     if applied == sites.len() {
+        darner_hle::settings::register_rr_grid_sites(&grid_sites);
         dlss::set_reflection_routes(true, true);
-        println!("title patch    DARNER_RR=1: {applied} Ray Reconstruction patches applied");
+        let tier = match quality {
+            0 => "low (half-grid, adaptive budget)",
+            1 => "medium (full-grid, adaptive budget)",
+            2 => "high (full-grid, keep all glass rays)",
+            _ => "ultra (full-grid, keep all opaque and glass rays)",
+        };
+        println!("title patch    DARNER_RR=1: {applied} Ray Reconstruction patches applied; reflection_quality={tier}");
     } else {
         println!("title patch    DARNER_RR=1: only {applied}/{} Ray Reconstruction patches applied; reflection routes kept stock", sites.len());
     }

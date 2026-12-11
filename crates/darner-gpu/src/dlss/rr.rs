@@ -15,7 +15,7 @@ pub(crate) mod water;
 
 use std::collections::VecDeque;
 use std::ffi::CString;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -729,6 +729,32 @@ pub(crate) fn reflection_sample_frame() -> u32 {
     (crate::queue::presented() + 1) as u32
 }
 
+/// Active Ray Reconstruction reflection quality tier:
+/// 0 = low (half-grid, title adaptive ray budget),
+/// 1 = medium (default: full-grid, title adaptive ray budget),
+/// 2 = high (full-grid, keep all glass rays),
+/// 3 = ultra (full-grid, keep all opaque and glass rays).
+static RR_REFLECTION_QUALITY: AtomicU32 = AtomicU32::new(1);
+
+/// Sets the Ray Reconstruction reflection quality tier (`0..=3`, clamped).
+pub fn set_reflection_quality(level: u32) {
+    let clamped = level.min(3);
+    let prev = RR_REFLECTION_QUALITY.swap(clamped, Relaxed);
+    if prev != clamped {
+        tracing::info!(level = clamped, "Ray Reconstruction: reflection quality tier updated");
+    }
+}
+
+/// Per-layer keep bitmask for `03e3e26783a5799b` (`USER_REFLECTION_FRAME` dword 1):
+/// bit 0 keeps opaque rays, bit 1 keeps glass rays.
+pub(crate) fn reflection_keep_mask() -> u32 {
+    match RR_REFLECTION_QUALITY.load(Relaxed) {
+        2 => 1 << 1,
+        3 => (1 << 0) | (1 << 1),
+        _ => 0,
+    }
+}
+
 /// Records the camera constants observed in the velocity pass or reflection prepass.
 pub(crate) fn note_view(constants: &[u8; 480], viewport: Option<[f32; 2]>, depth: usize) {
     if !asked() {
@@ -1254,5 +1280,20 @@ mod tests {
         assert!(sample(105).fits(render, jitter, 104, 42));
         assert!(!sample(97).fits(render, jitter, 104, 42));
         assert!(!sample(100).fits(render, [0.0, 0.0], 104, 42));
+    }
+
+    #[test]
+    fn reflection_keep_mask_matches_quality_tier() {
+        set_reflection_quality(0);
+        assert_eq!(reflection_keep_mask(), 0);
+        set_reflection_quality(1);
+        assert_eq!(reflection_keep_mask(), 0);
+        set_reflection_quality(2);
+        assert_eq!(reflection_keep_mask(), 1 << 1);
+        set_reflection_quality(3);
+        assert_eq!(reflection_keep_mask(), (1 << 0) | (1 << 1));
+        set_reflection_quality(99);
+        assert_eq!(reflection_keep_mask(), (1 << 0) | (1 << 1));
+        set_reflection_quality(1);
     }
 }
