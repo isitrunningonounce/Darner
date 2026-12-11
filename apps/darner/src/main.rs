@@ -280,7 +280,7 @@ fn main() -> Result<()> {
     } else {
         given
     };
-    let result = start(args);
+    let result = start(args, bare);
     if bare && let Err(e) = &result {
         bare_start::say_and_hold(&format!("{e:?}"));
     }
@@ -288,7 +288,7 @@ fn main() -> Result<()> {
 }
 
 /// The program's work for the command line `args` (the program's name first).
-fn start(args: Vec<std::ffi::OsString>) -> Result<()> {
+fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
     // The folders picked in F1 (Tools) into the environment, and their files moved the first
     // start after a pick (`darner_core::folders`), before anything reads them or starts a thread.
     // Not for help, nor for F1's log zip, which runs beside the game and must move nothing.
@@ -402,6 +402,7 @@ fn start(args: Vec<std::ffi::OsString>) -> Result<()> {
                 stream_budget,
                 card_budget,
                 &title_args,
+                bare && play_log.is_some(),
             )
         }
         Command::Config => show_config(),
