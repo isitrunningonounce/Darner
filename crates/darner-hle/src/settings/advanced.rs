@@ -4,6 +4,9 @@
 //! `darner run` before the title starts).
 //!
 //! What each row does in this build:
+//! - Console add-ons owned (`DARNER_DLC_OWNED`): the store answers that the
+//!   player owns the title's add-ons, for players who own them on their console
+//!   (`darner_hle` `xstore.rs`; default off).
 //! - Early depth test (`DARNER_EARLY_DEPTH`): the base's early depth test of
 //!   the translation, `0` takes it away (`darner_shader::emit::early_depth_on`).
 //! - Card compares from (`DARNER_CARD_BUFFERS_MIN_KB`): the least size of a
@@ -40,7 +43,7 @@ pub(super) const WAITING: &[&str] = &[
 
 /// The tab's rows that work, each handed to the next start as its variable.
 pub(super) const WORKING: &[&str] =
-    &["early_depth", "card_buffers_min_kb", "recording_threads", "rain_range", "record_guard", "skip_title_asserts"];
+    &["dlc_owned", "early_depth", "card_buffers_min_kb", "recording_threads", "rain_range", "record_guard", "skip_title_asserts"];
 
 /// Whether the start option `i` is one of [`WAITING`]: shown dimmed, with
 /// the note `look.start.waiting`, and not changed.
@@ -74,6 +77,7 @@ mod tests {
     #[test]
     fn every_row_is_a_kept_start_option_with_its_variable() {
         let vars = [
+            ("dlc_owned", "DARNER_DLC_OWNED"),
             ("early_depth", "DARNER_EARLY_DEPTH"),
             ("relay", "DARNER_RELAY"),
             ("card_steps", "DARNER_CARD_STEPS"),
@@ -107,6 +111,7 @@ mod tests {
     fn the_defaults_are_darners_or_the_bases() {
         let first = |key: &str| STARTS[start(key).unwrap()].values[0].0;
         for (key, default) in [
+            ("dlc_owned", "0"),
             ("early_depth", "1"),
             ("relay", "2"),
             ("card_steps", "2"),
