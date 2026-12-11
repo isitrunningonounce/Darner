@@ -34,6 +34,11 @@ fn manual_preload_uses_the_titles_translation_settings_and_worker_limit() {
         command.env_remove(var);
     }
     let menu = command.output().unwrap();
+    let blank = command
+        .env("DARNER_EARLY_DEPTH", " ")
+        .env("DARNER_PRELOAD_JOBS", " ")
+        .output()
+        .unwrap();
     let explicit = command
         .env("DARNER_EARLY_DEPTH", "1")
         .env("DARNER_PRELOAD_JOBS", "3")
@@ -42,10 +47,13 @@ fn manual_preload_uses_the_titles_translation_settings_and_worker_limit() {
         .unwrap();
     fs::remove_dir_all(&root).unwrap();
 
-    assert!(menu.status.success() && explicit.status.success());
+    assert!(menu.status.success() && blank.status.success() && explicit.status.success());
     let menu = String::from_utf8_lossy(&menu.stdout);
     assert!(menu.contains("menu: DARNER_EARLY_DEPTH=0"), "{menu}");
     assert!(menu.contains("Preloading on 2 threads"), "{menu}");
+    let blank = String::from_utf8_lossy(&blank.stdout);
+    assert!(blank.contains("menu: DARNER_EARLY_DEPTH=0"), "{blank}");
+    assert!(blank.contains("Preloading on 2 threads"), "{blank}");
     let explicit = String::from_utf8_lossy(&explicit.stdout);
     assert!(
         !explicit.contains("menu: DARNER_EARLY_DEPTH="),
