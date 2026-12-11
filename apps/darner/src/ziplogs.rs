@@ -596,11 +596,30 @@ fn add_pipeline_notes(entries: &mut Vec<(String, Vec<u8>)>, dirs: &[PathBuf]) {
     }
 }
 
-fn add_logs(entries: &mut Vec<(String, Vec<u8>)>, root: &Path, bin_dir: &Path) {
-    for (dir, prefix) in [
-        (root.join("logs"), "logs"),
-        (bin_dir.join("logs"), "bin/logs"),
-    ] {
+/// Resolve the log home without applying (or moving) any saved folder choices.
+fn log_home(inherited: Option<PathBuf>, default: Option<PathBuf>, picks: &[(String, String)]) -> Option<PathBuf> {
+    use darner_core::folders::{HOME, MOVE_HOME_FROM, value};
+
+    let saved = |key| value(picks, key).filter(|v| !v.is_empty()).map(PathBuf::from);
+    inherited
+        .or_else(|| saved(MOVE_HOME_FROM).filter(|home| home.is_dir()))
+        .or_else(|| saved(HOME))
+        .or(default)
+}
+
+fn add_logs(entries: &mut Vec<(String, Vec<u8>)>, root: &Path, bin_dir: &Path, home: Option<&Path>) {
+    let mut dirs = vec![(root.join("logs"), "logs"), (bin_dir.join("logs"), "bin/logs")];
+    if let Some(home) = home {
+        dirs.push((home.join("logs"), "home/logs"));
+    }
+    let mut visited = Vec::new();
+    for (dir, prefix) in dirs {
+        // Keep the existing archive names when a portable home aliases the package.
+        let key = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+        if visited.contains(&key) {
+            continue;
+        }
+        visited.push(key);
         if let Ok(rd) = fs::read_dir(&dir) {
             for ent in rd.flatten() {
                 let p = ent.path();
@@ -620,7 +639,10 @@ pub fn run() -> Result<()> {
     let root = bin_dir.parent().unwrap_or(bin_dir);
 
     let mut entries = Vec::new();
-    add_logs(&mut entries, root, bin_dir);
+    use darner_core::folders;
+    let inherited = std::env::var_os(folders::HOME).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let home = log_home(inherited, folders::default_home(), &folders::read());
+    add_logs(&mut entries, root, bin_dir, home.as_deref());
     let mut add_file = |zip_name: String, path: &Path| add_text_file(&mut entries, zip_name, path);
 
     // 2. options.ini & controls.ini, and the package's build note
@@ -929,7 +951,7 @@ mod encoding_tests {
             std::fs::write(dir.join("logs/play.log"), data).unwrap();
         }
         let mut entries = Vec::new();
-        super::add_logs(&mut entries, &root, &bin);
+        super::add_logs(&mut entries, &root, &bin, None);
         std::fs::remove_dir_all(root).unwrap();
         assert_eq!(
             entries,
@@ -1078,7 +1100,7 @@ mod contents_tests {
             std::fs::write(logs.join(name), name).unwrap();
         }
         let mut entries = Vec::new();
-        add_logs(&mut entries, &root, &root.join("bin"));
+        add_logs(&mut entries, &root, &root.join("bin"), None);
         std::fs::remove_dir_all(&root).unwrap();
         let mut names: Vec<_> = entries.into_iter().map(|(name, _)| name).collect();
         names.sort();
