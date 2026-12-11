@@ -253,7 +253,8 @@ fn gradient_muls_on(native: &NativeProgram, insns: &[gfx10::Instruction], v: u32
     Some(out)
 }
 
-/// The local-exposure grid's copy of the screen gradient: the PostFX
+/// The local-exposure grid's copy of the screen gradient, taken out only
+/// with `DARNER_POSTFX_GRID=1` ([`postfx_strips_for`]): the PostFX
 /// composite picks its local exposure out of a bilateral grid by the
 /// brightness of its colour after the gradient, and
 /// the luminance grid program `fd055897` builds that grid
@@ -262,7 +263,9 @@ fn gradient_muls_on(native: &NativeProgram, insns: &[gfx10::Instruction], v: u32
 /// out of the composite alone the brightness looked up is not the one the
 /// grid was built from: blocks of the grid's size, lighter or darker, show
 /// wherever bright and dark meet (the sky at trees, poles, clouds and the
-/// sun; seen 2026-11-30). So it is taken out here too: three
+/// sun; seen 2026-11-30). On 2026-12-11, with every composite's gradient
+/// found, those blocks showed only with the grid's taken out as well, so it
+/// is left in by default. Taken out, it is: three
 /// `v_mul_legacy_f32 a = g * c` (`c` last written by an image sample, `g` by
 /// a one-word `v_fmac_f32` lerp on one register) and three `a' = a * h` (`a`
 /// one of those products, `h` a lerp on another register) in the program,
@@ -439,7 +442,12 @@ pub fn postfx_strips_for(container: &[u8], asked: Strips) -> Strips {
     let none = Strips::default();
     // (cheap tests first: this is asked of every shader while a switch is on)
     let composite = container.len() <= 16_384 && container.windows(9).any(|w| w == b"Composite");
-    let grid = asked.gradient && container.len() <= 65_536 && container.windows(GRID.len()).any(|w| w == GRID);
+    // The grid keeps its copy of the gradient unless `DARNER_POSTFX_GRID=1`:
+    // with every composite's gradient gone, taking the grid's out too
+    // showed the blocks in the sky its doc names (2026-12-11, RTX card,
+    // 1440p), and leaving it in showed none.
+    let grid_too = std::env::var_os("DARNER_POSTFX_GRID").is_some_and(|v| v == "1");
+    let grid = asked.gradient && grid_too && container.len() <= 65_536 && container.windows(GRID.len()).any(|w| w == GRID);
     // (the names of the programs that work out a circle of confusion)
     const DOF: [&[u8]; 5] = [b"CoC", b"DOF", b"Composite", b"TileDownsample", b"Downsample8x8"];
     let dof = asked.dof && container.len() <= 16_384 && DOF.iter().any(|n| container.windows(n.len()).any(|w| w == *n));
