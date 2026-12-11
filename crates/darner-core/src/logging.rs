@@ -40,6 +40,10 @@
 //! - A long report continues on lines indented two spaces; no line much
 //!   past 200 characters.
 
+use std::fs::File;
+use std::io::Write;
+use std::sync::{Arc, Mutex, OnceLock};
+
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
@@ -59,6 +63,23 @@ const DEFAULT: &str = if cfg!(feature = "diagnostics") {
 } else {
     "info"
 };
+
+static PLAY_LOG: OnceLock<Arc<Mutex<File>>> = OnceLock::new();
+
+/// Shares the active play log with immediate startup exit paths.
+pub fn register_play_log(file: Arc<Mutex<File>>) {
+    let _ = PLAY_LOG.set(file);
+}
+
+/// Records a fatal startup reason before the process exits. The pipe reader
+/// can still be waiting for its turn when the process terminates.
+pub fn keep_startup_failure(message: &str) {
+    if let Some(file) = PLAY_LOG.get() {
+        let mut file = file.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = writeln!(file, "ERROR {message}");
+        let _ = file.flush();
+    }
+}
 
 pub fn init() {
     let filter = std::env::var("DARNER_LOG")

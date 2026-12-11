@@ -103,8 +103,9 @@ fn plain(text: &[u8]) -> Vec<u8> {
 }
 
 #[cfg(windows)]
-unsafe fn tee(mut file: std::fs::File) -> bool {
+unsafe fn tee(file: std::fs::File) -> bool {
     use std::os::windows::io::FromRawHandle;
+    use std::sync::{Arc, Mutex};
     use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Console::{
         GetConsoleMode, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle, WriteConsoleW,
@@ -123,6 +124,8 @@ unsafe fn tee(mut file: std::fs::File) -> bool {
         let has_out = !console.is_null() && console != INVALID_HANDLE_VALUE;
         let console_at = console as usize;
         let mut pipe = std::fs::File::from_raw_handle(read);
+        let log = Arc::new(Mutex::new(file));
+        let copy_to = Arc::clone(&log);
         let started = std::thread::Builder::new().name("darner-play-log".into()).spawn(move || {
             let console = console_at as HANDLE;
             let mut buf = vec![0u8; 1 << 16];
@@ -134,8 +137,11 @@ unsafe fn tee(mut file: std::fs::File) -> bool {
                     Ok(n) => n,
                 };
                 let chunk = &buf[..n];
-                let _ = file.write_all(&plain(chunk));
-                let _ = file.flush();
+                {
+                    let mut file = copy_to.lock().unwrap_or_else(|e| e.into_inner());
+                    let _ = file.write_all(&plain(chunk));
+                    let _ = file.flush();
+                }
                 if is_console {
                     held.extend_from_slice(chunk);
                     let upto = match std::str::from_utf8(&held) {
@@ -172,6 +178,7 @@ unsafe fn tee(mut file: std::fs::File) -> bool {
         }
         SetStdHandle(STD_OUTPUT_HANDLE, write);
         SetStdHandle(STD_ERROR_HANDLE, write);
+        darner_core::logging::register_play_log(log);
         true
     }
 }
@@ -184,6 +191,42 @@ unsafe fn tee(_file: std::fs::File) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{KEEP, PREFIX, new_log, plain, stamp};
+
+    #[cfg(windows)]
+    #[test]
+    fn startup_failure_is_in_the_play_log_after_immediate_exit() {
+        const CHILD_LOG: &str = "DARNER_TEST_STARTUP_FAILURE_LOG";
+        const MESSAGE: &str = "host device: synthetic startup refusal";
+        if let Some(path) = std::env::var_os(CHILD_LOG) {
+            let file = std::fs::File::create(path).unwrap();
+            // The test subprocess runs only this fixture.
+            assert!(unsafe { super::tee(file) });
+            darner_core::logging::init();
+            darner_core::logging::keep_startup_failure(MESSAGE);
+            tracing::error!("{MESSAGE}");
+            std::process::exit(78);
+        }
+
+        let exe = std::env::current_exe().unwrap();
+        let mut recorded = 0;
+        for attempt in 0..6 {
+            let path = std::env::temp_dir().join(format!(
+                "darner-refusal-test-{}-{attempt}.log",
+                std::process::id()
+            ));
+            let output = std::process::Command::new(&exe)
+                .args(["--exact", "play_log::tests::startup_failure_is_in_the_play_log_after_immediate_exit", "--nocapture"])
+                .env(CHILD_LOG, &path)
+                .env("DARNER_LOG", "error")
+                .output()
+                .unwrap();
+            let log = std::fs::read_to_string(&path).unwrap();
+            std::fs::remove_file(path).unwrap();
+            assert_eq!(output.status.code(), Some(78), "{output:?}");
+            recorded += usize::from(log.contains(MESSAGE));
+        }
+        assert_eq!(recorded, 6);
+    }
 
     #[test]
     fn colour_codes_are_left_out() {
