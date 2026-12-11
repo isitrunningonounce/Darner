@@ -1581,15 +1581,43 @@ pub(crate) fn rebind_control(control_key: &str, raw_vk: u8) -> Result<(String, P
         .ok_or_else(|| format!("unknown control: {control_key}"))?;
     let vk = normalize_rebind_vk(raw_vk);
     let name = vk_name(vk);
+    // The control's other keys stay: only its first key is replaced (cover's
+    // "Q, MOUSE3" rebound to E is "E, MOUSE3"), and a key it has already changes nothing.
+    let text = rebound_text(binding_text(control_key).as_deref().unwrap_or("none"), &name);
     let path = mutate_and_save(|s| {
         for &alias in meta.aliases {
             s.entries.remove(alias);
         }
-        s.entries.insert(meta.key.to_owned(), name.clone());
-        s.raw_text = upsert_ini_key(&s.raw_text, meta.key, meta.aliases, &name);
+        s.entries.insert(meta.key.to_owned(), text.clone());
+        s.raw_text = upsert_ini_key(&s.raw_text, meta.key, meta.aliases, &text);
         mark_custom(s);
     })?;
-    Ok((name, path))
+    Ok((text, path))
+}
+
+/// A control's key text after a menu rebind to `name`: `current` unchanged when it
+/// has `name` already, else `name` in place of its first key, the others kept.
+fn rebound_text(current: &str, name: &str) -> String {
+    let keys: Vec<&str> = current.split(',').map(str::trim).filter(|k| !k.is_empty() && !k.eq_ignore_ascii_case("none")).collect();
+    if keys.iter().any(|k| k.eq_ignore_ascii_case(name)) {
+        return keys.join(", ");
+    }
+    std::iter::once(name).chain(keys.into_iter().skip(1)).collect::<Vec<_>>().join(", ")
+}
+
+#[cfg(test)]
+mod rebind_tests {
+    use super::rebound_text;
+
+    #[test]
+    fn a_rebind_replaces_one_key_and_keeps_the_others() {
+        assert_eq!(rebound_text("Q, MOUSE3", "E"), "E, MOUSE3");
+        assert_eq!(rebound_text("Q, MOUSE3", "Q"), "Q, MOUSE3");
+        assert_eq!(rebound_text("Q, MOUSE3", "MOUSE3"), "Q, MOUSE3");
+        assert_eq!(rebound_text("C", "V"), "V");
+        assert_eq!(rebound_text("none", "G"), "G");
+        assert_eq!(rebound_text("", "G"), "G");
+    }
 }
 
 pub(crate) fn clear_control(control_key: &str) -> Result<PathBuf, String> {
