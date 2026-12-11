@@ -34,6 +34,12 @@ Darner is free software under the **GNU General Public License, version 3 or lat
   - Wraithstalker90, H-Bole, Magn-coder, SheppardX, Omnicrash, compl3xity1337
 - **AmericasLauncher runner entry:** u/xI_AM_AFRICAx.
 
+## Protocol references
+
+- **DualSense haptics over Bluetooth** (`gameinput/playstation.rs`, `bt_haptics_report`): the
+  output report layout follows SAxense by Sdore (https://apps.sdore.me/SAxense, MPL-2.0). No
+  code was copied; the report is written from its description.
+
 Darner's own contributors are in the git history.
 
 ## Third-party files not in this repository
