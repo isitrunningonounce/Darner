@@ -174,27 +174,35 @@ void main(uint3 id : SV_DispatchThreadID) {
         bool full = all(grid == uint2(width, height));
         float z = depth_scale / (depth_in[id.xy] + depth_bias);
         float best = 32.0;
+        uint limit = 9u;
         [loop]
-        for (uint i = 0; i < (full ? 1u : 9u) && isfinite(z) && z > 0.0; ++i) {
-            int2 sample_pos = full ? int2(id.xy) : int2(id.xy / 2) + offsets[i];
+        for (uint i = 0; i < limit && isfinite(z) && z > 0.0; ++i) {
+            int2 sample_pos = (full ? int2(id.xy) : int2(id.xy / 2)) + offsets[i];
             if (any(sample_pos < 0) || any(sample_pos >= int2(grid))) {
                 continue;
             }
             float distance = hit_in[sample_pos].x;
             uint packed_owner = owner_in[sample_pos];
-            uint2 owner = full ? id.xy : uint2(sample_pos * 2) + ((packed_owner >> uint2(24, 25)) & 1);
-            // Full grid with the title's own owners: a budgeted ray (bit 29) has no current-frame
-            // sample of its own, so leave its distance zero for specular motion to fill from neighbours.
+            uint2 owner = full ? uint2(sample_pos) : uint2(sample_pos * 2) + ((packed_owner >> uint2(24, 25)) & 1);
+            // Full grid with the title's own owners: a traced pixel stops at i == 0, a non-reflective
+            // pixel stops immediately, and a budgeted ray (bit 29) searches its 3x3 neighbours on
+            // the same surface so DLSS RR gets a valid hit distance instead of 0.
+            bool budgeted_full = full && (hit & 2u) != 0
+                && packed_owner != 0xffffffff && (packed_owner & 0xa0000000) == 0xa0000000;
             bool traced = full && (hit & 2u) != 0
                 ? (packed_owner & 0x80000000) != 0 && (packed_owner & 0x20000000) == 0 && packed_owner != 0xffffffff
                 : (packed_owner & 0x20000000) == 0;
+            if (full && i == 0 && !traced && !budgeted_full) {
+                break;
+            }
             // The title stores -1 for a ray that left the scene: the reflection is of the far environment.
-            if (traced && full && (hit & 2u) != 0 && distance < 0.0) {
+            bool far_hit = traced && full && (hit & 2u) != 0 && distance < 0.0;
+            if (far_hit && i == 0) {
                 hit_distance = 65504.0;
                 break;
             }
             if (!traced || any(owner >= uint2(width, height))
-                    || !isfinite(distance) || distance <= 0.0 || distance >= 65504.0) {
+                    || (!far_hit && (!isfinite(distance) || distance <= 0.0 || distance >= 65504.0))) {
                 continue;
             }
             float2 delta = float2(owner) - float2(id.xy);
@@ -212,7 +220,7 @@ void main(uint3 id : SV_DispatchThreadID) {
 #endif
             float owner_length = dot(owner_n, owner_n);
             if (any(owner_texel.rgb) && owner_length > 1e-12 && dot(n, owner_n) > 0.95 * sqrt(owner_length)) {
-                hit_distance = distance;
+                hit_distance = far_hit ? 65504.0 : distance;
                 best = separation;
                 if (i == 0) {
                     break;

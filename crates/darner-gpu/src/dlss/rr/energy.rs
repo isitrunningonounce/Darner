@@ -289,7 +289,7 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
     float w1_0 = 1.0 / (1.0 + s1 * y0);
     float w1_m = w1m_tile[swy][swx];
     float w2_0 = w2_tile[swy][swx];
-    float w2_m = sum_w2 / max(cnt_w2, 1.0);
+    float w2_m = cnt_w2 > 0.0 ? (sum_w2 / cnt_w2) : w2_0;
     float factor = (w1_0 / w1_m) * (w2_0 / w2_m) * out_mul;
     float3 rgb = samples[uint2(int2(dtid.xy) + sample_off)].rgb;
     rgb = isfinite(rgb) ? max(rgb, 0.0) : 0.0;
