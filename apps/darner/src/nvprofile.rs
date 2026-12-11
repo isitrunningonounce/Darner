@@ -328,7 +328,7 @@ impl Drs {
             None
         };
         if !same_profile {
-            eprintln!("{label}: the basename lookup did not identify the same profile. `nv-profile --mb` uses basenames; check the application's path in NVIDIA Profile Inspector instead.");
+            eprintln!("{label}: the driver uses a profile made for this path (often by the NVIDIA app), not the one found by name. Run `darner nv-profile --mb 2048` again from this build: it sets the shader heap in that profile too.");
         }
         Ok((bytes.map(|b| b >> 20), same_profile))
     }
@@ -457,11 +457,13 @@ pub fn install(mb: u32, exes: &[String]) -> Result<()> {
         None => drs.create_profile(PROFILE)?,
     };
     drs.set_heap(ours, bytes)?;
+    let mut set = vec![ours];
     for exe in exes {
         match drs.profile_of(exe)? {
             Some((_, name)) if name == PROFILE => println!("{exe}: already in \"{PROFILE}\""),
             Some((handle, name)) => {
                 drs.set_heap(handle, bytes)?;
+                set.push(handle);
                 println!(
                     "{exe}: is in the profile \"{name}\"; the shader heap is set there (remove will not undo that one)"
                 );
@@ -472,11 +474,34 @@ pub fn install(mb: u32, exes: &[String]) -> Result<()> {
             }
         }
     }
+    // The driver takes an application entry with this executable's full path
+    // over one with its name alone: the NVIDIA app makes such entries. The
+    // heap set above by name is then not the one the game gets (a player's
+    // log: "the basename lookup did not identify the same profile", 512 MiB
+    // after --mb 2048 said it was set), so it is set in that profile too.
+    if let Ok(path) = own_path()
+        && let Some((handle, name)) = path_profile_to_set(&path, &set, |key| drs.profile_of(key))?
+    {
+        drs.set_heap(handle, bytes)?;
+        println!(
+            "{path}: this path is in the profile \"{name}\", which the driver uses for it; the shader heap is set there too (remove will not undo that one)"
+        );
+    }
     drs.save()?;
     println!(
         "shader heap set to {mb} MiB. Start the game again for it to apply; `darner nv-profile --remove` takes it away."
     );
     Ok(())
+}
+
+/// The profile an entry for `path` itself puts the executable in, when the
+/// heap is not set there yet (`set`: the profiles it was set in).
+fn path_profile_to_set<H: PartialEq>(
+    path: &str,
+    set: &[H],
+    profile_of: impl FnOnce(&str) -> Result<Option<(H, String)>>,
+) -> Result<Option<(H, String)>> {
+    Ok(profile_of(path)?.filter(|(handle, _)| !set.contains(handle)))
 }
 
 pub fn remove() -> Result<()> {
@@ -497,6 +522,22 @@ pub fn remove() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_heap_is_set_in_a_profile_the_full_path_puts_the_executable_in() {
+        let path = r"c:\games\game\darner.exe";
+        // The NVIDIA app's entry for the path: another profile than the name's.
+        let found = path_profile_to_set(path, &[1, 2], |key| {
+            assert_eq!(key, path);
+            Ok(Some((7, "c:\\games\\game\\darner.exe".to_owned())))
+        })
+        .unwrap();
+        assert_eq!(found.map(|(h, _)| h), Some(7));
+        // Already set there (the path matched the same profile as the name).
+        assert!(path_profile_to_set(path, &[1, 7], |_| Ok(Some((7, String::new())))).unwrap().is_none());
+        // No entry for the path.
+        assert!(path_profile_to_set(path, &[1], |_| Ok(None::<(i32, String)>)).unwrap().is_none());
+    }
 
     #[test]
     fn status_distinguishes_two_installations_from_the_bare_name() {

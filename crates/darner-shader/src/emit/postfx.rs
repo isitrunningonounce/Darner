@@ -177,12 +177,37 @@ fn find_postfx_gradient_muls(native: &NativeProgram) -> Option<[(usize, u32); 6]
         return None;
     }
     let insns = gfx10::decode(&native.code).ok()?;
+    // The pixel's height and width the lerps are on: v5 and v4 in most
+    // variants, other registers in those with more inputs (seen: six of the
+    // thirteen composites of a run, whose gradient stayed while the grid's
+    // went, and the sky showed the grid's blocks). Those of v5 and v4 first,
+    // then every other pair of registers a one-word `v_fmac_f32` lerps on.
+    let mut on: Vec<u32> = insns
+        .iter()
+        .filter_map(|i| match i.words.as_slice() {
+            &[w] if w >> 25 == 0x2b => Some((w >> 9) & 0xff),
+            _ => None,
+        })
+        .collect();
+    on.sort_unstable();
+    on.dedup();
+    let mut pairs = vec![(5, 4)];
+    pairs.extend(on.iter().flat_map(|&v| on.iter().map(move |&h| (v, h))).filter(|&(v, h)| v != h && (v, h) != (5, 4)));
+    pairs.into_iter().find_map(|(v, h)| gradient_muls_on(native, &insns, v, h))
+}
+
+/// [`find_postfx_gradient_muls`] with the height's lerps on `v` and the
+/// width's on `h`.
+fn gradient_muls_on(native: &NativeProgram, insns: &[gfx10::Instruction], v: u32, h: u32) -> Option<[(usize, u32); 6]> {
     let load16 = |i: &gfx10::Instruction, at: i32| {
         i.name() == Some("s_buffer_load_dwordx16")
             && matches!(i.fields(native.wave64), Fields::Smem { data: Some(Operand::Scalar { dwords: 16, .. }), offset, .. } if offset == at)
     };
-    let start = insns.iter().position(|i| load16(i, 0x290))?;
-    let horizontal = start + insns[start..].iter().position(|i| load16(i, 0x2d0))?;
+    // The two loads in either order (0x2d0 first in a variant seen), the
+    // multiplies after the later one.
+    let top = insns.iter().position(|i| load16(i, 0x290))?;
+    let side = insns.iter().position(|i| load16(i, 0x2d0))?;
+    let (start, horizontal) = (top.min(side), top.max(side));
     let end = horizontal + insns[horizontal..].iter().position(|i| i.name() == Some("s_cbranch_scc1"))?;
     let last_writer = |k: usize, r: u32| (start..k).rev().find(|&j| writes_vgpr(&insns[j], r));
     let lerp_on = |k: usize, r: u32, uv: u32| {
@@ -201,11 +226,11 @@ fn find_postfx_gradient_muls(native: &NativeProgram) -> Option<[(usize, u32); 6]
             continue;
         };
         let pair = [(s0, s1), (s1, s0)];
-        if let Some(&(_, c)) = pair.iter().find(|&&(g, c)| lerp_on(k, g, 5) && !lerp_on(k, c, 5)) {
+        if let Some(&(_, c)) = pair.iter().find(|&&(g, c)| lerp_on(k, g, v) && !lerp_on(k, c, v)) {
             firsts.push((k, d, c));
-        } else if let Some((a, j)) = pair.iter().find_map(|&(a, h)| {
+        } else if let Some((a, j)) = pair.iter().find_map(|&(a, w)| {
             let j = last_writer(k, a)?;
-            (lerp_on(k, h, 4) && firsts.iter().any(|f| f.0 == j)).then_some((a, j))
+            (lerp_on(k, w, h) && firsts.iter().any(|f| f.0 == j)).then_some((a, j))
         }) {
             seconds.push((k, d, a, j));
         }
@@ -228,7 +253,8 @@ fn find_postfx_gradient_muls(native: &NativeProgram) -> Option<[(usize, u32); 6]
     Some(out)
 }
 
-/// The local-exposure grid's copy of the screen gradient: the PostFX
+/// The local-exposure grid's copy of the screen gradient, taken out only
+/// with `DARNER_POSTFX_GRID=1` ([`postfx_strips_for`]): the PostFX
 /// composite picks its local exposure out of a bilateral grid by the
 /// brightness of its colour after the gradient, and
 /// the luminance grid program `fd055897` builds that grid
@@ -237,7 +263,9 @@ fn find_postfx_gradient_muls(native: &NativeProgram) -> Option<[(usize, u32); 6]
 /// out of the composite alone the brightness looked up is not the one the
 /// grid was built from: blocks of the grid's size, lighter or darker, show
 /// wherever bright and dark meet (the sky at trees, poles, clouds and the
-/// sun; seen 2026-11-30). So it is taken out here too: three
+/// sun; seen 2026-11-30). On 2026-12-11, with every composite's gradient
+/// found, those blocks showed only with the grid's taken out as well, so it
+/// is left in by default. Taken out, it is: three
 /// `v_mul_legacy_f32 a = g * c` (`c` last written by an image sample, `g` by
 /// a one-word `v_fmac_f32` lerp on one register) and three `a' = a * h` (`a`
 /// one of those products, `h` a lerp on another register) in the program,
@@ -414,7 +442,12 @@ pub fn postfx_strips_for(container: &[u8], asked: Strips) -> Strips {
     let none = Strips::default();
     // (cheap tests first: this is asked of every shader while a switch is on)
     let composite = container.len() <= 16_384 && container.windows(9).any(|w| w == b"Composite");
-    let grid = asked.gradient && container.len() <= 65_536 && container.windows(GRID.len()).any(|w| w == GRID);
+    // The grid keeps its copy of the gradient unless `DARNER_POSTFX_GRID=1`:
+    // with every composite's gradient gone, taking the grid's out too
+    // showed the blocks in the sky its doc names (2026-12-11, RTX card,
+    // 1440p), and leaving it in showed none.
+    let grid_too = std::env::var_os("DARNER_POSTFX_GRID").is_some_and(|v| v == "1");
+    let grid = asked.gradient && grid_too && container.len() <= 65_536 && container.windows(GRID.len()).any(|w| w == GRID);
     // (the names of the programs that work out a circle of confusion)
     const DOF: [&[u8]; 5] = [b"CoC", b"DOF", b"Composite", b"TileDownsample", b"Downsample8x8"];
     let dof = asked.dof && container.len() <= 16_384 && DOF.iter().any(|n| container.windows(n.len()).any(|w| w == *n));
@@ -502,12 +535,17 @@ mod tests {
     /// The composite's gradient: lerps on v5 into v10..13 and on v4 into
     /// v13..16, the colour v0..3 multiplied by both.
     fn composite() -> NativeProgram {
+        composite_on(5, 4)
+    }
+
+    /// As [`composite`], the height's lerps on `v` and the width's on `h`.
+    fn composite_on(v: u32, h: u32) -> NativeProgram {
         let mut words = load(12, 16, 0x290).to_vec();
         words.extend(load(12, 32, 0x2d0));
         words.push(WAIT);
         for c in 0..3 {
-            words.push(vop2(43, 10 + c, 20, 5));
-            words.push(vop2(43, 13 + c, 21, 4));
+            words.push(vop2(43, 10 + c, 20, v));
+            words.push(vop2(43, 13 + c, 21, h));
         }
         for c in 0..3 {
             words.push(vop2(7, 30 + c, 10 + c, c));
@@ -576,6 +614,22 @@ mod tests {
         }
     }
 
+    /// A composite with more inputs has the pixel's place in other
+    /// registers; its gradient goes too (else the grid's goes alone and the
+    /// sky shows the grid's blocks).
+    #[test]
+    fn the_gradient_is_found_on_any_two_position_registers() {
+        for (v, h) in [(9, 6), (4, 5), (40, 41)] {
+            let p = composite_on(v, h);
+            let found = patches(&p, GRADIENT);
+            assert_eq!(found.len(), 6, "lerps on v{v} and v{h}");
+            let sources: Vec<u32> = found.iter().map(|&(_, w)| (w >> 9) & 0xff).collect();
+            assert_eq!(sources, [0, 1, 2, 30, 31, 32]);
+        }
+        // The same register for both is no gradient.
+        assert!(patches(&composite_on(9, 9), GRADIENT).is_empty());
+    }
+
     #[test]
     fn a_gradient_short_of_three_channels_is_left_alone() {
         let mut p = grid();
@@ -605,5 +659,42 @@ mod tests {
         let all = Strips { vignette: true, overlay: true, gradient: true, dof: true };
         assert_eq!(postfx_strips_for(b"Composite", all), Strips::default());
         assert_eq!(postfx_strips_for(b"ComputeLuminanceBilateralGrid", all), Strips::default());
+    }
+
+    /// `DARNER_POSTFX_SAVED=<folder>` (a run's `DARNER_SHADER_SAVE`): every
+    /// composite there that loses its vignette loses its gradient too.
+    #[test]
+    fn saved_composites_lose_their_gradient() {
+        let Some(dir) = std::env::var_os("DARNER_POSTFX_SAVED") else { return };
+        let (mut both, mut missed) = (0, Vec::new());
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !name.ends_with(".pixel.cdxil") {
+                continue;
+            }
+            let bytes = std::fs::read(e.path()).unwrap();
+            // (a composite with no gradient has neither load)
+            let s = postfx_strips_for(&bytes, Strips { vignette: true, gradient: true, ..Strips::default() });
+            if s.vignette && has_gradient_loads(&bytes) {
+                if s.gradient { both += 1 } else { missed.push(name) }
+            }
+        }
+        eprintln!("composites with both: {both}");
+        assert!(missed.is_empty(), "the gradient not found in {missed:?}");
+    }
+
+    /// Whether the pixel program in `container` loads both of the gradient's
+    /// constant blocks (0x290 and 0x2d0).
+    fn has_gradient_loads(container: &[u8]) -> bool {
+        let Ok(c) = Container::parse(container) else { return false };
+        let Some(part) = c.part(FourCC::DXIL) else { return false };
+        let Ok(programs) = crate::native_programs(part.data) else { return false };
+        programs.iter().filter(|p| p.stage == HwStage::Ps).any(|p| {
+            let Ok(insns) = gfx10::decode(&p.code) else { return false };
+            let at = |o: i32| {
+                insns.iter().any(|i| i.name() == Some("s_buffer_load_dwordx16") && matches!(i.fields(p.wave64), Fields::Smem { offset, .. } if offset == o))
+            };
+            at(0x290) && at(0x2d0)
+        })
     }
 }

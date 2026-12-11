@@ -143,6 +143,20 @@ fn skip_title_asserts_from(value: Option<&std::ffi::OsStr>) -> bool {
     value.is_some_and(|v| v == "1")
 }
 
+/// Title `int3`s stepped over whatever `DARNER_SKIP_TITLE_ASSERTS` says: a break only
+/// for a debugger, after which the title's own code returns as if nothing happened.
+/// `b99f876b74d4a77f+0x2279daa`: when three or more frames in a row were slow and none
+/// of the jobs it lists explains it, the frame-stall watchdog breaks, then jumps to its
+/// normal return (`int3; jmp short`). Low-memory cards stall that way and ended there:
+/// GTX 1660 Ti and RTX 2060 6 GB, RTX 3050 and 4060 8 GB, from .05 to .11.01 (2026-12-11).
+const ALWAYS_STEPPED_OVER: [(&str, &str); 1] = [("darner-image-b99f876b74d4a77f", "+0x2279daa")];
+
+/// Whether `site` (`module+0xoffset`, [`module_of`]) is one of [`ALWAYS_STEPPED_OVER`],
+/// with the short jump after its `int3` (`next`) that makes it only a break.
+fn always_stepped_over(site: &str, next: u8) -> bool {
+    next == 0xeb && ALWAYS_STEPPED_OVER.iter().any(|(image, offset)| site.starts_with(image) && site.ends_with(offset))
+}
+
 /// Whether the byte after a title's `int3` is code it goes on with (see
 /// [`skip_title_asserts`]): not another `int3` (padding between functions).
 fn goes_on_after(next: u8) -> bool {
@@ -168,9 +182,6 @@ fn read_memory(at: u64, buf: &mut [u8]) -> bool {
 /// # Safety
 /// `info` is the exception pointers the system passed to the handler.
 unsafe fn skip_title_assert(info: *mut EXCEPTION_POINTERS) -> bool {
-    if !skip_title_asserts() {
-        return false;
-    }
     // SAFETY: the system passes valid exception pointers.
     let (record, context) = unsafe { (&*(*info).ExceptionRecord, &mut *(*info).ContextRecord) };
     if record.ExceptionCode != EXCEPTION_BREAKPOINT {
@@ -185,11 +196,19 @@ unsafe fn skip_title_assert(info: *mut EXCEPTION_POINTERS) -> bool {
     if !site.starts_with("darner-image-") {
         return false;
     }
+    let known = always_stepped_over(&site, code[1]);
+    if !known && !skip_title_asserts() {
+        return false;
+    }
     static SEEN: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     if !seen.contains(&at) {
         seen.push(at);
-        tracing::warn!(site, "a title assert (int3) was stepped over (DARNER_SKIP_TITLE_ASSERTS=1)");
+        if known {
+            tracing::warn!(site, "the title's frame-stall break (int3) was stepped over, as a debugger would");
+        } else {
+            tracing::warn!(site, "a title assert (int3) was stepped over (DARNER_SKIP_TITLE_ASSERTS=1)");
+        }
     }
     context.Rip = at as u64 + 1;
     true
@@ -1070,6 +1089,16 @@ fn memory_at(address: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_frame_stall_break_is_always_stepped_over() {
+        use super::always_stepped_over;
+        assert!(always_stepped_over("darner-image-b99f876b74d4a77f.dll+0x2279daa", 0xeb));
+        assert!(always_stepped_over("darner-image-b99f876b74d4a77f-p2f9ea84c.dll+0x2279daa", 0xeb));
+        assert!(!always_stepped_over("darner-image-b99f876b74d4a77f.dll+0x2279daa", 0xe8));
+        assert!(!always_stepped_over("darner-image-b99f876b74d4a77f.dll+0x3e42541", 0xeb));
+        assert!(!always_stepped_over("darner-image-0000000000000000.dll+0x2279daa", 0xeb));
+    }
+
     use super::*;
 
     /// Title asserts are stepped over only with `DARNER_SKIP_TITLE_ASSERTS=1`,
