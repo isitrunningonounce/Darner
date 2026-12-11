@@ -296,14 +296,19 @@ fn start(args: Vec<std::ffi::OsString>) -> Result<()> {
     // SAFETY: no other thread yet.
     let folder_lines = if asks_help { Vec::new() } else { unsafe { darner_core::folders::apply() } };
     // A game run's console output also goes to logs\darner-play-*.log (SAFETY: no other thread yet).
-    let play_log = if args.get(1).is_some_and(|a| a == "run") { unsafe { play_log::start() } } else { None };
+    // Every way a game run is asked for: `run` first, or after options (`darner --lang de run ...`).
+    let is_run = args.get(1).is_some_and(|a| a == "run")
+        || Cli::try_parse_from(args.iter()).is_ok_and(|cli| matches!(cli.command, Command::Run { .. }));
+    let play_log = if is_run { Some(unsafe { play_log::start() }) } else { None };
     agility::choose();
     // The compiled replacement shaders this exe carries, written out where no
     // `shader-replace` folder is beside it (SAFETY: still no other thread).
     let bundled = if asks_help { None } else { unsafe { bundled_shaders::ensure() } };
     darner_core::logging::init();
-    if let Some(log) = &play_log {
-        println!("log            {}", log.display());
+    match &play_log {
+        Some(Ok(log)) => println!("log            {}", log.display()),
+        Some(Err(why)) => println!("log            no play log: {why}"),
+        None => {}
     }
     if let Some(line) = bundled {
         println!("shaders        {line}");
