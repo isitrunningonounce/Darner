@@ -9,11 +9,13 @@ Tested on v2026.12.10.05 with an NVIDIA RTX 5080 (driver 620.85), Arch Linux, Pr
 3. **Add it to Steam:** Games > Add a Non-Steam Game to My Library > Browse > that `darner.exe`.
 4. **NVIDIA only, launch options** (Properties > General):
    ```
-   __GL_SHADER_DISK_CACHE_SIZE=4294967295 %command%
+   VKD3D_CONFIG=no_descriptor_heap __GL_SHADER_DISK_CACHE_SIZE=4294967295 %command%
    ```
-   The game's driver shader cache is about 1.2 GB, over the driver's default limit (about 1 GB). Without this the
-   driver can drop it and every start compiles again (CPU at 100% while loading). 4294967295 is the largest value
-   the driver reads.
+   - `VKD3D_CONFIG=no_descriptor_heap`: with vkd3d-proton's descriptor heap (Proton Experimental's default) every
+     start compiled again (game at ~12 cores, driver cache +24 MB in 20 s on v2026.12.10.05); with it off the second
+     start loaded at once (~1.3 cores, +1.3 MB in 30 s).
+   - `__GL_SHADER_DISK_CACHE_SIZE`: the game's driver shader cache is over the driver's default limit (about 1 GB);
+     without this the driver can drop it. 4294967295 is the largest value the driver reads.
 5. **Compatibility** (Properties > Compatibility): tick "Force the use of a specific Steam Play compatibility tool"
    and pick **Proton Experimental**.
 6. **Play.** The first start preloads every shader in its window (about 20 minutes on a fast CPU). Let it finish.
