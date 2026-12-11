@@ -253,8 +253,8 @@ fn gradient_muls_on(native: &NativeProgram, insns: &[gfx10::Instruction], v: u32
     Some(out)
 }
 
-/// The local-exposure grid's copy of the screen gradient, taken out with the
-/// composites' ([`postfx_strips_for`]): the PostFX
+/// The local-exposure grid's copy of the screen gradient, taken out only
+/// with `DARNER_POSTFX_GRID=1` ([`postfx_strips_for`]): the PostFX
 /// composite picks its local exposure out of a bilateral grid by the
 /// brightness of its colour after the gradient, and
 /// the luminance grid program `fd055897` builds that grid
@@ -263,11 +263,9 @@ fn gradient_muls_on(native: &NativeProgram, insns: &[gfx10::Instruction], v: u32
 /// out of the composite alone the brightness looked up is not the one the
 /// grid was built from: blocks of the grid's size, lighter or darker, show
 /// wherever bright and dark meet (the sky at trees, poles, clouds and the
-/// sun; seen 2026-11-30). The grid also carries the composite's screen overlay
-/// ([`find_grid_overlay_branch`]), which was left in it until 2026-12-11: with the
-/// overlay off too, taking the gradient out of the grid alone still left a mismatch
-/// (blocks in the sky), and leaving it in showed blocks at treetops. Both go now
-/// with the composites' (`DARNER_POSTFX_GRID=0` keeps the grid's). Taken out, it is: three
+/// sun; seen 2026-11-30). On 2026-12-11, with every composite's gradient
+/// found, those blocks showed only with the grid's taken out as well, so it
+/// is left in by default. Taken out, it is: three
 /// `v_mul_legacy_f32 a = g * c` (`c` last written by an image sample, `g` by
 /// a one-word `v_fmac_f32` lerp on one register) and three `a' = a * h` (`a`
 /// one of those products, `h` a lerp on another register) in the program,
@@ -335,36 +333,6 @@ fn find_grid_gradient_muls(native: &NativeProgram) -> Option<[(usize, u32); 6]> 
         out[n] = (insns[k].offset, op(d, src));
     }
     Some(out)
-}
-
-/// The local-exposure grid's copy of the screen overlay (`DARNER_NO_SCREEN_OVERLAY=1`):
-/// right after its gradient multiplies ([`find_grid_gradient_muls`]) the grid `fd055897`
-/// blends the same whole-screen texture over the colour as the composite does (its
-/// weight with the same radial falloff, an `image_sample_lz`, three `v_fmac_f32`
-/// lerps toward it), behind an `s_cbranch_vccnz` over the whole blend. The composite
-/// picks its local exposure by the brightness of its colour after the overlay, so with
-/// the overlay taken out of the composite alone, blocks of the grid's size show where
-/// bright meets dark (the sky at treetops; 2026-12-11). Returns the branch's byte offset
-/// and an unconditional `s_branch` to the same place. Anything else is left alone.
-fn find_grid_overlay_branch(native: &NativeProgram) -> Option<(usize, u32)> {
-    let muls = find_grid_gradient_muls(native)?;
-    let last = muls.iter().map(|&(at, _)| at).max()?;
-    let insns = gfx10::decode(&native.code).ok()?;
-    let k = insns.iter().position(|i| i.offset == last)?;
-    let branch = insns.get(k + 1)?;
-    let &[w] = branch.words.as_slice() else { return None };
-    if w >> 16 != 0xbf87 {
-        return None;
-    }
-    let target = branch.offset as i64 + 4 + 4 * i64::from(w as u16 as i16);
-    let over: Vec<&gfx10::Instruction> = insns[k + 2..].iter().take_while(|i| (i.offset as i64) < target).collect();
-    if over.last().is_none_or(|i| i.offset as i64 + 4 * i.words.len() as i64 != target) {
-        return None;
-    }
-    let samples = over.iter().filter(|i| i.name() == Some("image_sample_lz")).count();
-    let lerps = over.iter().filter(|i| i.name() == Some("v_fmac_f32")).count();
-    let exps = over.iter().filter(|i| i.name() == Some("v_exp_f32")).count();
-    (samples == 1 && lerps >= 3 && exps == 2).then(|| (branch.offset, 0xbf82_0000 | (w & 0xffff)))
 }
 
 /// Whether `i` may write VGPR `r` (by encoding; memory loads counted as
@@ -448,7 +416,7 @@ fn patches(native: &NativeProgram, strips: Strips) -> Vec<(usize, u32)> {
         out.extend(vignette_branch(native));
     }
     if strips.overlay {
-        out.extend(find_postfx_overlay_branch(native).or_else(|| find_grid_overlay_branch(native)));
+        out.extend(find_postfx_overlay_branch(native));
     }
     if strips.gradient {
         out.extend(gradient_muls(native).into_iter().flatten());
@@ -474,14 +442,12 @@ pub fn postfx_strips_for(container: &[u8], asked: Strips) -> Strips {
     let none = Strips::default();
     // (cheap tests first: this is asked of every shader while a switch is on)
     let composite = container.len() <= 16_384 && container.windows(9).any(|w| w == b"Composite");
-    // The grid loses what the composites lose (its copies of the gradient and the overlay),
-    // so the brightness the composite looks it up by is the one it was built from;
-    // `DARNER_POSTFX_GRID=0` leaves the grid as it is (a test).
-    let grid_off = std::env::var_os("DARNER_POSTFX_GRID").is_some_and(|v| v == "0");
-    let grid = (asked.gradient || asked.overlay)
-        && !grid_off
-        && container.len() <= 65_536
-        && container.windows(GRID.len()).any(|w| w == GRID);
+    // The grid keeps its copy of the gradient unless `DARNER_POSTFX_GRID=1`:
+    // with every composite's gradient gone, taking the grid's out too
+    // showed the blocks in the sky its doc names (2026-12-11, RTX card,
+    // 1440p), and leaving it in showed none.
+    let grid_too = std::env::var_os("DARNER_POSTFX_GRID").is_some_and(|v| v == "1");
+    let grid = asked.gradient && grid_too && container.len() <= 65_536 && container.windows(GRID.len()).any(|w| w == GRID);
     // (the names of the programs that work out a circle of confusion)
     const DOF: [&[u8]; 5] = [b"CoC", b"DOF", b"Composite", b"TileDownsample", b"Downsample8x8"];
     let dof = asked.dof && container.len() <= 16_384 && DOF.iter().any(|n| container.windows(n.len()).any(|w| w == *n));
@@ -494,8 +460,7 @@ pub fn postfx_strips_for(container: &[u8], asked: Strips) -> Strips {
     let has = |find: &dyn Fn(&NativeProgram) -> bool| programs.iter().any(find);
     Strips {
         vignette: asked.vignette && composite && has(&|p| vignette_branch(p).is_some()),
-        overlay: asked.overlay
-            && has(&|p| composite && find_postfx_overlay_branch(p).is_some() || grid && find_grid_overlay_branch(p).is_some()),
+        overlay: asked.overlay && composite && has(&|p| find_postfx_overlay_branch(p).is_some()),
         gradient: asked.gradient
             && has(&|p| composite && find_postfx_gradient_muls(p).is_some() || grid && find_grid_gradient_muls(p).is_some()),
         dof: dof && has(&|p| !dof_clamps(p).is_empty()),
@@ -716,25 +681,6 @@ mod tests {
         }
         eprintln!("composites with both: {both}");
         assert!(missed.is_empty(), "the gradient not found in {missed:?}");
-    }
-
-    /// The saved local-exposure grid loses both copies the composites lose: its
-    /// gradient's six multiplies and the branch over its overlay blend.
-    #[test]
-    fn the_saved_grid_loses_its_gradient_and_overlay() {
-        let Some(dir) = std::env::var_os("DARNER_POSTFX_SAVED") else { return };
-        let bytes = std::fs::read(std::path::Path::new(&dir).join("fd46520032208bed.compute.cdxil")).unwrap();
-        let all = Strips { vignette: true, overlay: true, gradient: true, dof: false };
-        let s = postfx_strips_for(&bytes, all);
-        assert!(s.gradient && s.overlay && !s.vignette, "{s:?}");
-        let c = Container::parse(&bytes).unwrap();
-        let programs = crate::native_programs(c.part(FourCC::DXIL).unwrap().data).unwrap();
-        let p = programs.iter().find(|p| p.stage == HwStage::Cs).unwrap();
-        let (at, word) = find_grid_overlay_branch(p).unwrap();
-        assert_eq!(word >> 16, 0xbf82);
-        assert_eq!(patches(p, all).len(), 7, "six multiplies and the branch at {at:#x}");
-        // Only the overlay asked: the branch alone.
-        assert_eq!(patches(p, OVERLAY), [(at, word)]);
     }
 
     /// Whether the pixel program in `container` loads both of the gradient's
