@@ -84,6 +84,12 @@ Enhanced `darner.exe` includes **native HID support** over **both USB and Blueto
    - **DualSense USB haptics & gain** (`DARNER_DS_HAPTICS`, `DARNER_HAPTICS_GAIN_DB`): toggle USB actuator haptics and adjust gain (`0` to `+14 dB`, default `+8 dB`) live in `F10 → Controls`
    - `$env:DARNER_DS_TRIGGER_RUMBLE = 'wall'` (use rigid wall instead of 28–80 Hz vibration for scalar trigger rumble fallback)
    - `$env:DARNER_PROMPTS = 'xbox'` (if you prefer Xbox ABXY icons on a PlayStation pad)
+6. **Create and the touchpad**: on PlayStation pads the **touchpad click is Select** (the console's View). **Create** (DualShock 4: Share) no longer acts as Select; it is a modifier for hotkeys. `$env:DARNER_PS_CREATE_SELECT = '1'` brings back Create as Select. Create + Options (or touchpad + Options) still opens the settings menu.
+7. **Controller hotkeys** (`DARNER_PAD_HOTKEYS`): **hold Create and click the touchpad** to switch first-person view (as F7). The buttons of a hotkey are kept from the game while held, so the touchpad click does not also act as Select. Set your own as `action=button+button`, several split by `,` or `;`:
+   - actions: `first_person` (F7), `settings` (F10)
+   - buttons: `a`/`cross`, `b`/`circle`, `x`/`square`, `y`/`triangle`, `lb`/`l1`, `rb`/`r1`, `lt`/`l2`, `rt`/`r2`, `ls`/`l3`, `rs`/`r3`, `view`/`select`, `menu`/`options`, `up`, `down`, `left`, `right`, `create`, `touchpad`
+   - Xbox example: `$env:DARNER_PAD_HOTKEYS = 'first_person=view+rs'` (on Xbox, View stays Select; its press reaches the game before the combination completes)
+   - `none` turns all hotkeys off; a list replaces the default.
 
 ---
 

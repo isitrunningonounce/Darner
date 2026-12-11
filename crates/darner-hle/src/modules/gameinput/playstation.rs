@@ -18,6 +18,7 @@
 //! Linux's `hid-playstation` and `hid-sony` drivers read and write. This
 //! reader opens Sony's pads only; other HID pads are [`super::generic`]'s.
 
+use super::hotkeys::{CREATE, TOUCHPAD};
 use super::{
     A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER,
     RIGHT_STICK, UP, VIEW, X, Y,
@@ -789,11 +790,11 @@ const BUTTONS: [(usize, u8, u32); 11] = [
     (0, 0x80, Y), // triangle
     (1, 0x01, LEFT_SHOULDER),
     (1, 0x02, RIGHT_SHOULDER),
-    (1, 0x10, VIEW), // create
+    (1, 0x10, CREATE), // create: ours, not the title's View (`super::hotkeys`)
     (1, 0x20, MENU), // options
     (1, 0x40, LEFT_STICK),
     (1, 0x80, RIGHT_STICK),
-    (2, 0x02, VIEW), // touchpad click
+    (2, 0x02, VIEW | TOUCHPAD), // touchpad click: Select
 ];
 
 /// Offsets of `(sticks, triggers, buttons)` inside a Sony HID input report.
@@ -825,7 +826,8 @@ fn raw_clicks(pad: Sony, report: &[u8], bluetooth: bool) -> (bool, bool) {
 }
 
 /// Applies a split-click right-half override (`VIEW` -> `MENU`) while keeping
-/// `VIEW` set if Create/Share is held simultaneously.
+/// `VIEW` set if Create/Share is held simultaneously and gives View
+/// (`DARNER_PS_CREATE_SELECT=1`).
 #[cfg(any(windows, test))]
 fn apply_split_click(state: &mut PadState, create_held: bool) {
     if !create_held {
@@ -852,11 +854,15 @@ pub(super) fn parse(pad: Sony, report: &[u8], bluetooth: bool) -> Option<PadStat
     let bytes = &report[buttons..buttons + 3];
     // 0 to 255 with 128 centred; down is positive on the pad, up here.
     let axis = |v: u8| ((f32::from(v) - 127.5) / 127.5).clamp(-1.0, 1.0);
+    let mut pressed = BUTTONS
+        .iter()
+        .filter(|&&(byte, mask, _)| bytes[byte] & mask != 0)
+        .fold(hat(bytes[0]), |all, &(_, _, bit)| all | bit);
+    if pressed & CREATE != 0 && super::hotkeys::create_is_select() {
+        pressed |= VIEW;
+    }
     Some(PadState {
-        buttons: BUTTONS
-            .iter()
-            .filter(|&&(byte, mask, _)| bytes[byte] & mask != 0)
-            .fold(hat(bytes[0]), |all, &(_, _, bit)| all | bit),
+        buttons: pressed,
         left_trigger: f32::from(report[triggers]) / 255.0,
         right_trigger: f32::from(report[triggers + 1]) / 255.0,
         left_x: axis(report[sticks]),
@@ -1849,7 +1855,7 @@ mod host {
                             now,
                         );
                         if out.click_as_menu {
-                            apply_split_click(&mut state, create_held);
+                            apply_split_click(&mut state, create_held && super::super::hotkeys::create_is_select());
                         }
                         if out.map_pan != [0.0, 0.0] {
                             crate::mapmouse::on_touchpad_drag(out.map_pan[0], out.map_pan[1]);
@@ -2204,7 +2210,7 @@ mod tests {
         report[7] = 0x02; // touchpad click
         report[8] = 128; // L2 halfway
         let pad = parse(Sony::DualSense, &report, true).unwrap();
-        assert_eq!(pad.buttons, B | DOWN | VIEW);
+        assert_eq!(pad.buttons, B | DOWN | VIEW | TOUCHPAD);
         assert!((pad.left_trigger - 0.5).abs() < 0.01);
     }
 
@@ -2247,7 +2253,7 @@ mod tests {
         full.resize(78, 0);
         let pad = parse(Sony::DualSense, &full, true).unwrap();
         assert_eq!(pad, parse(Sony::DualSense, &usb, false).unwrap());
-        assert_eq!(pad.buttons, Y | LEFT_STICK | VIEW);
+        assert_eq!(pad.buttons, Y | LEFT_STICK | VIEW | TOUCHPAD);
         assert_eq!(
             (pad.left_x, pad.left_y, pad.right_x, pad.right_y),
             (1.0, -1.0, -1.0, -1.0)
@@ -2271,7 +2277,7 @@ mod tests {
         usb[8] = 0;
         usb[9] = 255;
         let pad = parse(Sony::DualShock4, &usb, false).unwrap();
-        assert_eq!(pad.buttons, B | RIGHT | VIEW | RIGHT_STICK);
+        assert_eq!(pad.buttons, B | RIGHT | VIEW | TOUCHPAD | CREATE | RIGHT_STICK, "share is ours (CREATE), the touchpad Select");
         assert_eq!(
             (pad.right_x, pad.right_y, pad.right_trigger),
             (1.0, 1.0, 1.0)

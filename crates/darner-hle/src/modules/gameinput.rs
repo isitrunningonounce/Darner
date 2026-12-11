@@ -26,6 +26,8 @@ use crate::{HleExport, HleModule};
 
 pub mod mouse;
 mod haptics;
+// Controller hotkeys (`DARNER_PAD_HOTKEYS`): Create + touchpad for first person.
+mod hotkeys;
 mod taps;
 mod playstation;
 mod ps5_trigger;
@@ -610,8 +612,10 @@ fn menu_poll_state(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> (u32, 
         // View + Menu (Back+Start / Create+Options) or LB + RB + View.
         const CHORD_VIEW_MENU: u32 = VIEW | MENU;
         const CHORD_BUMPERS_VIEW: u32 = LEFT_SHOULDER | RIGHT_SHOULDER | VIEW;
-        if (pad.buttons & CHORD_VIEW_MENU) == CHORD_VIEW_MENU
-            || (pad.buttons & CHORD_BUMPERS_VIEW) == CHORD_BUMPERS_VIEW
+        // The PlayStation pad's Create counts as View here, as it did (`hotkeys::CREATE`).
+        let chord = pad.buttons | if pad.buttons & hotkeys::CREATE != 0 { VIEW } else { 0 };
+        if (chord & CHORD_VIEW_MENU) == CHORD_VIEW_MENU
+            || (chord & CHORD_BUMPERS_VIEW) == CHORD_BUMPERS_VIEW
         {
             held |= menu::TOGGLE;
         }
@@ -631,9 +635,10 @@ fn menu_poll_state(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> (u32, 
 /// The settings menu's share of a poll (`crate::settings`): the actions
 /// held on the host's pads and keyboard. While the menu takes the input
 /// the title gets pads at rest and no keys.
-fn menu_input(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> bool {
+fn menu_input(pads: &[Option<PadState>; PADS], keys: &[KeyState], fired: u32) -> bool {
     use crate::settings as menu;
     let (held, pad_buttons, raw_vks) = menu_poll_state(pads, keys);
+    let held = held | fired;
     let pad_pressed = pads.iter().flatten().any(PadState::pressed);
     if pad_pressed || !keys.is_empty() {
         menu::from_pad(pad_pressed && keys.is_empty());
@@ -1034,7 +1039,7 @@ impl Hub {
             // An outside tool's pads (`DARNER_REMOTE`), on this poll thread.
             remote_pads(&mut pads);
             // `DARNER_TRAINER=1`: publish host pad buttons to Z-ROX's shared page and hold menu buttons while open.
-            let all_buttons = pads.iter().flatten().fold(0u32, |b, p| b | p.buttons);
+            let all_buttons = pads.iter().flatten().fold(0u32, |b, p| b | p.buttons) & !hotkeys::OURS;
             let held_by_trainer = menu_share::exchange(all_buttons);
             if held_by_trainer != 0 {
                 for pad in pads.iter_mut().flatten() {
@@ -1049,9 +1054,12 @@ impl Hub {
         #[cfg(feature = "diagnostics")]
         let keys = record_keys(keys);
         let keys = perf_key(keys);
+        // `DARNER_PAD_HOTKEYS`: a fired combination's buttons leave the pads here.
+        let mut pads = pads;
+        let hot = hotkeys::apply(&mut pads);
         // Neutralise mapped mouse buttons as well as host keys/pads while
         // the settings overlay or pipeline prewarm owns input.
-        let blocked = menu_input(&pads, &keys) || darner_gpu::pipeline::holding_input();
+        let blocked = menu_input(&pads, &keys, hot) || darner_gpu::pipeline::holding_input();
         // `DARNER_PAUSE_IDLE_SECS`: the player's input wakes the idle power saver.
         if !keys.is_empty() || pads.iter().flatten().any(PadState::pressed) {
             darner_gpu::pauseidle::note_input();
@@ -1059,7 +1067,10 @@ impl Hub {
         // `DARNER_SKIP_START`: A pressed for the player at the start screen.
         let press = start_press::now(blocked);
         start_press::NOW.store(press, std::sync::atomic::Ordering::Relaxed);
-        let mut pads = pads;
+        // Create and the touchpad bit are ours, never the title's.
+        for pad in pads.iter_mut().flatten() {
+            pad.buttons &= !hotkeys::OURS;
+        }
         if press {
             for pad in pads.iter_mut().flatten() {
                 pad.buttons |= A;
