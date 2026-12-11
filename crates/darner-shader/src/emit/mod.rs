@@ -138,13 +138,6 @@ pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
 /// The loop limit without an override: 2^20.
 pub const DEFAULT_LOOP_LIMIT: u32 = lower::LOOP_LIMIT;
 
-/// Reflection ray budget cull pass (`03e3e26783a5799b`), dispatched once per layer
-/// with the layer in s6: 0 opaque, 1 glass, 2 water. A ray it culls gets bit 29 in its ray word
-/// (0x0b84). With `DARNER_RR=1` every opaque and glass ray is kept.
-pub(crate) const RAY_BUDGET_CULL: [u8; 16] = [
-    0x46, 0x5a, 0x92, 0x75, 0xaf, 0x3b, 0xb2, 0xb2, 0xd1, 0x75, 0x0b, 0xf4, 0x5f, 0x96, 0x21, 0xa6,
-];
-
 /// Where the opaque ray pre-pass and its screen-space variant form the sample-table texel and read
 /// the title's frame counter (constant byte 0x180).
 #[derive(Clone, Copy)]
@@ -209,18 +202,6 @@ pub(crate) fn ray_numbers(digest: [u8; 16]) -> Option<RayPass> {
             Some(RayPass::Opaque)
         }
     }
-}
-
-/// Material mask generation pass (`f0c91b4d2578f5bf`).
-const MATERIAL_MASKS: [u8; 16] = [0xe0, 0x06, 0xfc, 0x6e, 0x5e, 0x9c, 0xd5, 0xed, 0x60, 0x11, 0x32, 0xd8, 0x1d, 0x76, 0xbf, 0xc2];
-
-/// Offsets in the material mask pass of `v_cmp_gt_f32 vcc, term, noise`, one per material
-/// branch: a pixel whose term is above the interleaved gradient noise gets stencil bit 2, and
-/// the opaque ray pre-pass gives it no ray (the tiled reflection upscale fills it from neighbours).
-pub(crate) const REFLECTION_DITHER_TESTS: [usize; 8] = [0x334c, 0x3408, 0x34b8, 0x3730, 0x37dc, 0x3a68, 0x3b14, 0x3bc4];
-
-pub(crate) fn reflection_dither(digest: [u8; 16]) -> bool {
-    digest == MATERIAL_MASKS && rr_enabled()
 }
 
 /// The iteration count after which a translated loop is left, per lane and

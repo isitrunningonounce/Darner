@@ -183,10 +183,11 @@ void main(uint3 id : SV_DispatchThreadID) {
             float distance = hit_in[sample_pos].x;
             uint packed_owner = owner_in[sample_pos];
             uint2 owner = full ? id.xy : uint2(sample_pos * 2) + ((packed_owner >> uint2(24, 25)) & 1);
-            // Full grid with the title's own owners: the pixel's colour is the sample of its own
-            // ray or of the ray it borrows, and the stored distance is that ray's.
+            // Full grid with the title's own owners: a budgeted ray (bit 29) has no current-frame
+            // sample of its own, so leave its distance zero for specular motion to fill from neighbours.
             bool traced = full && (hit & 2u) != 0
-                ? (packed_owner & 0x80000000) != 0 && packed_owner != 0xffffffff : (packed_owner & 0x20000000) == 0;
+                ? (packed_owner & 0x80000000) != 0 && (packed_owner & 0x20000000) == 0 && packed_owner != 0xffffffff
+                : (packed_owner & 0x20000000) == 0;
             // The title stores -1 for a ray that left the scene: the reflection is of the far environment.
             if (traced && full && (hit & 2u) != 0 && distance < 0.0) {
                 hit_distance = 65504.0;
@@ -379,35 +380,27 @@ fn views(
     inputs: &[Input; 4],
     hit: Option<&HitInputs>,
     outputs: &[ID3D12Resource; 4],
-) -> windows::core::Result<ID3D12DescriptorHeap> {
+) -> Result<super::DescriptorSlice, String> {
     let srv = |format: DXGI_FORMAT| D3D12_SHADER_RESOURCE_VIEW_DESC {
         Format: format,
         ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
         Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
         Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() } },
     };
-    // SAFETY: a heap of ours, written before it is used; live textures; formats a view of
-    // them may take (a typeless texture's own family, as the title rendered it).
+    const SRV_COUNT: usize = 9;
+    let slice = super::alloc_descriptors(device, (SRV_COUNT + outputs.len()) as u32)?;
+    // SAFETY: a disjoint slice in our shared ring, written before use; live textures; formats a view
+    // of them may take (a typeless texture's own family, as the title rendered it).
     unsafe {
-        const SRV_COUNT: usize = 9;
-        let heap: ID3D12DescriptorHeap = device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
-            Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            NumDescriptors: (SRV_COUNT + outputs.len()) as u32,
-            Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
-            ..Default::default()
-        })?;
-        let step = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) as usize;
-        let start = heap.GetCPUDescriptorHandleForHeapStart();
-        let at = |i: usize| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: start.ptr + i * step };
         for (i, input) in inputs.iter().enumerate() {
-            device.CreateShaderResourceView(&input.texture, Some(&srv(view_format(input))), at(i));
+            device.CreateShaderResourceView(&input.texture, Some(&srv(view_format(input))), slice.at(i));
         }
         let depth_format = hit.map_or(DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, |h| match h.textures[2].GetDesc().Format {
             DXGI_FORMAT_R32G8X24_TYPELESS => DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS,
             format => format,
         });
         for (i, format) in [DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R32_UINT, depth_format].into_iter().enumerate() {
-            device.CreateShaderResourceView(hit.map(|h| &h.textures[i]), Some(&srv(format)), at(4 + i));
+            device.CreateShaderResourceView(hit.map(|h| &h.textures[i]), Some(&srv(format)), slice.at(4 + i));
         }
         for i in 0..2 {
             let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
@@ -418,7 +411,7 @@ fn views(
                     NumElements: 4, ..Default::default()
                 } },
             };
-            device.CreateShaderResourceView(hit.map(|h| &h.stamp[i]), Some(&desc), at(7 + i));
+            device.CreateShaderResourceView(hit.map(|h| &h.stamp[i]), Some(&desc), slice.at(7 + i));
         }
         for (i, output) in outputs.iter().enumerate() {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
@@ -426,9 +419,9 @@ fn views(
                 ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
                 Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV::default() },
             };
-            device.CreateUnorderedAccessView(output, None, Some(&desc), at(SRV_COUNT + i));
+            device.CreateUnorderedAccessView(output, None, Some(&desc), slice.at(SRV_COUNT + i));
         }
-        Ok(heap)
+        Ok(slice)
     }
 }
 
@@ -458,7 +451,7 @@ fn constants(render: [u32; 2], view: Option<super::View>, hit: bool) -> [u32; 20
 /// # Safety
 /// `list` is open; `heap` holds the views of [`views`] for `outputs`, all alive until the list
 /// has run; the inputs are in a state a compute shader reads.
-unsafe fn encode(list: &ID3D12GraphicsCommandList, made: &Made, heap: &ID3D12DescriptorHeap, outputs: &[ID3D12Resource; 4], constants: &[u32; 20], hit: Option<&HitInputs>) {
+unsafe fn encode(list: &ID3D12GraphicsCommandList, made: &Made, slice: &super::DescriptorSlice, outputs: &[ID3D12Resource; 4], constants: &[u32; 20], hit: Option<&HitInputs>) {
     let rest = D3D12_RESOURCE_STATES(STATE as i32);
     let to = |from, to| outputs.iter().map(|t| crate::host::transition(t, from, to)).collect::<Vec<_>>();
     // SAFETY: as the caller promises.
@@ -469,11 +462,11 @@ unsafe fn encode(list: &ID3D12GraphicsCommandList, made: &Made, heap: &ID3D12Des
             list.ResourceBarrier(&hit.stamp.each_ref().map(|buffer| crate::host::transition(buffer, common, read)));
         }
         list.ResourceBarrier(&to(rest, D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
-        list.SetDescriptorHeaps(&[Some(heap.clone())]);
+        list.SetDescriptorHeaps(&[Some(slice.heap.clone())]);
         list.SetComputeRootSignature(&made.root);
         list.SetPipelineState(&made.pso);
         list.SetComputeRoot32BitConstants(0, constants.len() as u32, constants.as_ptr().cast(), 0);
-        list.SetComputeRootDescriptorTable(1, heap.GetGPUDescriptorHandleForHeapStart());
+        list.SetComputeRootDescriptorTable(1, slice.gpu_handle());
         list.Dispatch(constants[0].div_ceil(GROUP), constants[1].div_ceil(GROUP), 1);
         list.ResourceBarrier(&to(D3D12_RESOURCE_STATE_UNORDERED_ACCESS, rest));
         if let Some(hit) = hit {
@@ -496,21 +489,20 @@ pub(super) fn record(
     let device = &crate::host::host().ok_or("no host device")?.device;
     let made = made(device, kinds)?;
     let outputs = targets(device, render)?;
-    let heap = views(device, inputs, hit, &outputs).map_err(|e| format!("its views were not made: {e}"))?;
+    let slice = views(device, inputs, hit, &outputs).map_err(|e| format!("its views were not made: {e}"))?;
     let mut constants = constants(render, view, hit.is_some());
     if constants[15] != 0 && crate::draw::DIRECT_REFLECTION_OWNERS.load(std::sync::atomic::Ordering::Relaxed) {
         constants[15] |= 2;
     }
     constants[18..20].copy_from_slice(&jitter.map(f32::to_bits));
-    // SAFETY: the list is open (the upscaling records into it); the heap and textures are kept
-    // with it below; `super::gather` moved the inputs to shader-resource state in this list.
-    unsafe { encode(&host.list, made, &heap, &outputs, &constants, hit) };
+    // SAFETY: the list is open (the upscaling records into it); the shared ring lives for the
+    // process and the textures are kept below; `super::gather` moved inputs to shader-resource state.
+    unsafe { encode(&host.list, made, &slice, &outputs, &constants, hit) };
     if let Some(hit) = hit {
         for buffer in &hit.stamp {
             host.keep(buffer);
         }
     }
-    host.keep(&heap);
     for texture in &outputs {
         host.keep(texture);
     }

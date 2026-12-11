@@ -34,9 +34,8 @@ const OPAQUE: Resolve = Resolve { input: 48, outputs: [120, 136], owner: None, f
 /// instead of their own. With `DARNER_RR=1` each pixel with a ray stores that ray's sample.
 /// A texel with bit 29 keeps the resolve's fill (water reflection temporal resolve 0x02b8..0x02f4).
 const WATER: Resolve = Resolve { input: 72, outputs: [80, 88], owner: Some(40), filled: 1 << 29, extent: crate::emit::WATER_RESOLVE_EXTENT };
-/// The alpha resolve (glass) has the water resolve's table layout. With `DARNER_RR=1`
-/// the budget cull traces every glass ray, so each texel with a ray word holds a sample of its own
-/// at dword 72.
+/// The alpha resolve (glass) has the water resolve's table layout. A texel with bit 29 holds a
+/// copy of a traced neighbour's sample at dword 72, which the store takes too (`filled: 0`).
 const ALPHA: Resolve = Resolve { input: 72, outputs: [80, 88], owner: Some(40), filled: 0, extent: crate::emit::WATER_RESOLVE_EXTENT };
 
 pub fn raw_reflection_for(container: &[u8]) -> bool {

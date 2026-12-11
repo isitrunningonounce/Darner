@@ -4719,6 +4719,7 @@ impl State {
             s2_const,
             spatial_taps,
         };
+        crate::cardzones::own(list, "layer: RR reflection energy");
         if energy::apply(list, samples, material, mat_words, exposure, exp_words, lit, inputs) {
             self.after_foreign(list);
         }

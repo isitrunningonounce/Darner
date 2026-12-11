@@ -115,12 +115,10 @@ enum Stop {
 
 #[derive(Clone, Copy, Default)]
 struct LowerSettings {
-    keep_all_rays: bool,
     rr_packed_word: bool,
     resolve_store: Option<(usize, reflection_color::Resolve)>,
     sample_cycle: Option<super::SampleCycle>,
     ray_numbers: Option<super::RayPass>,
-    reflection_dither: bool,
 }
 
 pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
@@ -134,11 +132,9 @@ pub(super) fn lower_container(parts: &Parts, digest: [u8; 16]) -> Result<Lowered
     }
     let mut settings = LowerSettings {
         rr_packed_word: true,
-        keep_all_rays: digest == super::RAY_BUDGET_CULL && parts.native.stage == HwStage::Cs,
         resolve_store: reflection_color::table(parts, digest),
         sample_cycle: super::sample_cycle(digest).filter(|_| parts.native.stage == HwStage::Cs),
         ray_numbers: super::ray_numbers(digest).filter(|_| parts.native.stage == HwStage::Cs),
-        reflection_dither: super::reflection_dither(digest) && parts.native.stage == HwStage::Cs,
     };
     match lower_with_settings(parts, settings) {
         Err(_) if settings.resolve_store.is_some() => {
@@ -158,12 +154,10 @@ fn lower_with_settings(parts: &Parts, settings: LowerSettings) -> Result<Lowered
         // The kills are counted for the attempt that stands, not for each one tried.
         LIVE_QUADS.set([0; 2]);
         let mut lower = Lower::new(parts, &fixed, &bad, &ask, &together, &wavewise);
-        lower.keep_all_rays = settings.keep_all_rays;
         lower.rr_packed_word = settings.rr_packed_word;
         lower.resolve_store = settings.resolve_store;
         lower.sample_cycle = settings.sample_cycle;
         lower.ray_numbers = settings.ray_numbers;
-        lower.reflection_dither = settings.reflection_dither;
         match lower.run() {
             Ok(l) => return Ok(l),
             Err(Stop::Retry(v, why)) => {
@@ -668,12 +662,10 @@ struct Lower<'a> {
     /// With `exchange`: the wave ORs that only steer a loop over each lane's own bits, which
     /// a host wave takes over its own lanes wherever they stand ([`super::own_bits`]).
     own_bits: super::own_bits::OwnBits,
-    keep_all_rays: bool,
     rr_packed_word: bool,
     resolve_store: Option<(usize, reflection_color::Resolve)>,
     sample_cycle: Option<super::SampleCycle>,
     ray_numbers: Option<super::RayPass>,
-    reflection_dither: bool,
     /// The console lane (0..63) of this thread, made in the entry block.
     clane: Option<V>,
     /// The first exchange dword of this thread's console wave ([`Self::exchange_pair`]).
@@ -3234,12 +3226,10 @@ impl<'a> Lower<'a> {
             ask,
             together,
             wavewise,
-            keep_all_rays: false,
             rr_packed_word: false,
             resolve_store: None,
             sample_cycle: None,
             ray_numbers: None,
-            reflection_dither: false,
             gone_slot,
             gone_own: None,
             span: None,
@@ -12983,34 +12973,6 @@ impl<'a> Lower<'a> {
                 self.s.m.cmp(c, p, a, b)
             }
             _ => return Err(inst.name()),
-        };
-        // Keep every opaque and glass reflection ray past the title's budget cull.
-        let r = if self.keep_all_rays
-            && inst.machine.offset == 0x0a4c
-            && inst.name() == "v_cmpx_ne_u32"
-        {
-            let layer = self.x.p.blocks.iter().flat_map(|b| &b.insts)
-                .find(|i| i.machine.offset == 0x0038)
-                .and_then(|i| i.read(Reg::S(6)))
-                .ok_or("reflection layer")?;
-            let layer = self.i32_of(layer)?;
-            let m = &mut self.s.m;
-            let two = m.i32(2);
-            let opaque_or_glass = m.cmp(c, pred::IULT, layer, two);
-            m.bin(c, Bin::Or, r, opaque_or_glass)
-        } else {
-            r
-        };
-        // The material mask pass sets stencil bit 2 (no ray) where its roughness and view
-        // term is above an interleaved gradient noise. Keep bit 2 only where the term reaches 1.
-        let r = if self.reflection_dither && super::REFLECTION_DITHER_TESTS.contains(&inst.machine.offset)
-            && inst.name() == "v_cmp_gt_f32"
-        {
-            let term = self.fsrc(inst, 0)?;
-            let one = self.s.m.f32(1.0f32.to_bits());
-            self.s.m.cmp(self.cur, pred::OGE, term, one)
-        } else {
-            r
         };
         self.lane_bits_for(inst, r);
         Ok(())

@@ -220,21 +220,13 @@ pub(super) fn apply(
         Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
         Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() } },
     };
-    // SAFETY: a heap of ours with views of live textures; the list is open and keeps the heap and
-    // textures; the inputs are in a state a compute shader reads, ours in `convert::STATE`.
+    let slice = super::alloc_descriptors(device, 7).map_err(|e| format!("{name}: {e}"))?;
+    // SAFETY: a disjoint slice in our shared ring with views of live textures; the list is open and
+    // keeps the textures; the inputs are in a state a compute shader reads, ours in `convert::STATE`.
     unsafe {
-        let heap: ID3D12DescriptorHeap = device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
-            Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            NumDescriptors: 7,
-            Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
-            ..Default::default()
-        }).map_err(|e| format!("{name}: {e}"))?;
-        let step = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) as usize;
-        let start = heap.GetCPUDescriptorHandleForHeapStart();
-        let at = |i: usize| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: start.ptr + i * step };
-        device.CreateShaderResourceView(&layer, Some(&srv(DXGI_FORMAT_R32G32_UINT)), at(0));
-        device.CreateShaderResourceView(primary_depth, Some(&srv(DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS)), at(1));
-        device.CreateShaderResourceView(&distance, Some(&srv(DXGI_FORMAT_R16G16_FLOAT)), at(2));
+        device.CreateShaderResourceView(&layer, Some(&srv(DXGI_FORMAT_R32G32_UINT)), slice.at(0));
+        device.CreateShaderResourceView(primary_depth, Some(&srv(DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS)), slice.at(1));
+        device.CreateShaderResourceView(&distance, Some(&srv(DXGI_FORMAT_R16G16_FLOAT)), slice.at(2));
         let targets = [&outputs[1], &outputs[2], &outputs[3], &reflector];
         for (i, (texture, format)) in targets.iter().zip([DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_FLOAT]).enumerate() {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
@@ -242,20 +234,19 @@ pub(super) fn apply(
                 ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
                 Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV::default() },
             };
-            device.CreateUnorderedAccessView(*texture, None, Some(&desc), at(3 + i));
+            device.CreateUnorderedAccessView(*texture, None, Some(&desc), slice.at(3 + i));
         }
         let list = &host.list;
         let rest = D3D12_RESOURCE_STATES(super::convert::STATE as i32);
         let write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
         list.ResourceBarrier(&targets.map(|t| crate::host::transition(t, rest, write)));
-        list.SetDescriptorHeaps(&[Some(heap.clone())]);
+        list.SetDescriptorHeaps(&[Some(slice.heap.clone())]);
         list.SetComputeRootSignature(&made.root);
         list.SetPipelineState(&made.pso);
         list.SetComputeRoot32BitConstants(0, words.len() as u32, words.as_ptr().cast(), 0);
-        list.SetComputeRootDescriptorTable(1, heap.GetGPUDescriptorHandleForHeapStart());
+        list.SetComputeRootDescriptorTable(1, slice.gpu_handle());
         list.Dispatch(render[0].div_ceil(8), render[1].div_ceil(8), 1);
         list.ResourceBarrier(&targets.map(|t| crate::host::transition(t, write, rest)));
-        host.keep(&heap);
         for texture in [&layer, &distance, &reflector] {
             host.keep(texture);
         }

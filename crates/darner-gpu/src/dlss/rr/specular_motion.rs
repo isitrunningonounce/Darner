@@ -125,14 +125,19 @@ float3 reflected_object_motion(uint2 texel, float hardware_depth, float distance
     return seen - 2.0 * normal * dot(normal, seen);
 }
 
+groupshared float sm_d[12][12];
+groupshared float sm_z[12][12];
+groupshared float3 sm_n[12][12];
+
 // The mean distance of the 5x5 neighbours on the same surface (depth within 2 %, normals within
 // 25 degrees), after RTXPT's DenoiseSpecHitT (Rtxpt/ProcessingPasses/DenoisingGuidesBaker.hlsl:61-125):
 // one sampled ray per pixel gives each pixel its own distance, and the vectors made from them
 // differ from pixel to pixel. A pixel without a distance takes the neighbours' mean. The far value
 // wins where most neighbours have it.
-float neighbourhood_distance(int2 texel, float hardware_depth, float3 n, float distance) {
+float neighbourhood_distance(uint2 local, float hardware_depth, float3 n, float distance) {
     float z = depth_scale / (hardware_depth + depth_bias);
-    if (!isfinite(z) || z <= 0.0 || dot(n, n) < 0.5) {
+    float nn = dot(n, n);
+    if (!isfinite(z) || z <= 0.0 || nn < 0.5) {
         return distance;
     }
     float sum = 0.0;
@@ -140,17 +145,15 @@ float neighbourhood_distance(int2 texel, float hardware_depth, float3 n, float d
     uint far = 0;
     for (int dy = -2; dy <= 2; ++dy) {
         for (int dx = -2; dx <= 2; ++dx) {
-            int2 at = texel + int2(dx, dy);
-            if (any(at < 0) || any(at >= int2(size))) {
-                continue;
-            }
-            float d = hit_distance_in.Load(int3(at, 0));
+            uint lx = uint(int(local.x) + dx);
+            uint ly = uint(int(local.y) + dy);
+            float d = sm_d[ly][lx];
             if (!(d > 0.05)) {
                 continue;
             }
-            float zq = depth_scale / (depth_in.Load(int3(at, 0)) + depth_bias);
-            float3 nq = normal_in.Load(int3(at, 0)).xyz;
-            if (!isfinite(zq) || abs(zq - z) > 0.02 * z || dot(n, nq) < 0.9 * sqrt(dot(n, n) * dot(nq, nq))) {
+            float zq = sm_z[ly][lx];
+            float3 nq = sm_n[ly][lx];
+            if (!isfinite(zq) || abs(zq - z) > 0.02 * z || dot(n, nq) < 0.9 * sqrt(nn * dot(nq, nq))) {
                 continue;
             }
             if (d >= 65504.0) {
@@ -169,7 +172,31 @@ float neighbourhood_distance(int2 texel, float hardware_depth, float3 n, float d
 
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 id : SV_DispatchThreadID) {
+    int2 tile_base = int2(gid.xy) * 8 - 2;
+    uint flat = gtid.y * 8u + gtid.x;
+    for (uint idx = flat; idx < 144u; idx += 64u) {
+        uint ty = idx / 12u;
+        uint tx = idx - ty * 12u;
+        int2 at = tile_base + int2(tx, ty);
+        if (at.x >= 0 && at.y >= 0 && at.x < int(size.x) && at.y < int(size.y)) {
+            float d = hit_distance_in.Load(int3(at, 0));
+            sm_d[ty][tx] = d;
+            if (d > 0.05) {
+                sm_z[ty][tx] = depth_scale / (depth_in.Load(int3(at, 0)) + depth_bias);
+                sm_n[ty][tx] = normal_in.Load(int3(at, 0)).xyz;
+            } else {
+                sm_z[ty][tx] = 0.0;
+                sm_n[ty][tx] = 0.0;
+            }
+        } else {
+            sm_d[ty][tx] = 0.0;
+            sm_z[ty][tx] = 0.0;
+            sm_n[ty][tx] = 0.0;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
     if (any(id.xy >= size)) {
         return;
     }
@@ -177,7 +204,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     bool primary_valid = all(isfinite(primary));
     primary = primary_valid ? primary : 0.0;
     float depth = depth_in.Load(int3(id.xy, 0));
-    float distance = hit_distance_in.Load(int3(id.xy, 0));
+    float distance = sm_d[gtid.y + 2u][gtid.x + 2u];
     float4 normal = normal_in.Load(int3(id.xy, 0));
     // Roughness from rough_range.x to rough_range.y moves from the virtual-point motion to the
     // surface motion.
@@ -187,7 +214,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         motion_out[id.xy] = primary;
         return;
     }
-    distance = neighbourhood_distance(int2(id.xy), depth, normal.xyz, distance);
+    distance = neighbourhood_distance(gtid.xy + uint2(2, 2), depth, normal.xyz, distance);
     float3 moved = reflected_object_motion(id.xy, depth, distance, normal.xyz);
     motion_out[id.xy] = lerp(virtual_motion(id.xy, depth, distance, primary, moved), primary, surface);
 }
@@ -326,14 +353,13 @@ fn record_pass(
 ) -> Result<(), String> {
     static PIPELINE: OnceLock<Result<Pipeline, String>> = OnceLock::new();
     let pipeline = PIPELINE.get_or_init(|| Pipeline::new(device)).as_ref().map_err(Clone::clone)?;
-    let heap = encode(&host.list, device, pipeline, EncodePass { render, inputs, outputs, words, object })?;
+    encode(&host.list, device, pipeline, EncodePass { render, inputs, outputs, words, object })?;
     for (input, _) in inputs {
         host.keep(*input);
     }
     for output in outputs {
         host.keep(*output);
     }
-    host.keep(&heap);
     Ok(())
 }
 
@@ -369,19 +395,13 @@ fn encode(
     device: &ID3D12Device,
     pipeline: &Pipeline,
     pass: EncodePass<'_>,
-) -> Result<ID3D12DescriptorHeap, String> {
+) -> Result<(), String> {
     let EncodePass { render, inputs, outputs, words, object } = pass;
-    // SAFETY: the open list reads prepared inputs. The caller keeps the textures and heap alive through execution.
+    let slice = super::alloc_descriptors(device, (inputs.len() + outputs.len()) as u32)
+        .map_err(|e| format!("reflection motion descriptors: {e}"))?;
+    // SAFETY: the open list reads prepared inputs from a disjoint slice in our shared ring.
+    // The caller keeps the textures alive through execution.
     unsafe {
-        let heap: ID3D12DescriptorHeap = device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
-            Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            NumDescriptors: (inputs.len() + outputs.len()) as u32,
-            Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
-            ..Default::default()
-        }).map_err(|e| format!("reflection motion descriptors: {e}"))?;
-        let start = heap.GetCPUDescriptorHandleForHeapStart().ptr;
-        let step = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) as usize;
-        let at = |i| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: start + i * step };
         for (i, &(texture, format)) in inputs.iter().enumerate() {
             let srv = D3D12_SHADER_RESOURCE_VIEW_DESC {
                 Format: format,
@@ -391,19 +411,19 @@ fn encode(
                     MipLevels: 1, ..Default::default()
                 } },
             };
-            device.CreateShaderResourceView(texture, Some(&srv), at(i));
+            device.CreateShaderResourceView(texture, Some(&srv), slice.at(i));
         }
         let rest = D3D12_RESOURCE_STATES(convert::STATE as i32);
         let write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
         for (i, &texture) in outputs.iter().enumerate() {
-            device.CreateUnorderedAccessView(texture, None::<&ID3D12Resource>, None, at(inputs.len() + i));
+            device.CreateUnorderedAccessView(texture, None::<&ID3D12Resource>, None, slice.at(inputs.len() + i));
             list.ResourceBarrier(&[crate::host::transition(texture, rest, write)]);
         }
-        list.SetDescriptorHeaps(&[Some(heap.clone())]);
+        list.SetDescriptorHeaps(&[Some(slice.heap.clone())]);
         list.SetComputeRootSignature(&pipeline.root);
         list.SetPipelineState(&pipeline.state);
         list.SetComputeRoot32BitConstants(0, words.len() as u32, words.as_ptr().cast(), 0);
-        list.SetComputeRootDescriptorTable(1, heap.GetGPUDescriptorHandleForHeapStart());
+        list.SetComputeRootDescriptorTable(1, slice.gpu_handle());
         // (The hit words and the pairs of transforms: `object_motion.rs`.)
         for (i, at) in object.into_iter().flatten().enumerate() {
             list.SetComputeRootUnorderedAccessView(2 + i as u32, at);
@@ -412,7 +432,7 @@ fn encode(
         for &texture in outputs {
             list.ResourceBarrier(&[crate::host::transition(texture, write, rest)]);
         }
-        Ok(heap)
+        Ok(())
     }
 }
 

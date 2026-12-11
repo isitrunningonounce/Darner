@@ -110,6 +110,83 @@ pub(super) fn write_raw_buffer_srv(
     }
 }
 
+/// A contiguous slice in the shared Ray Reconstruction shader-visible descriptor ring.
+pub(super) struct DescriptorSlice {
+    pub heap: &'static ID3D12DescriptorHeap,
+    cpu: usize,
+    gpu: u64,
+    step: usize,
+}
+
+impl DescriptorSlice {
+    pub(super) fn at(&self, index: usize) -> D3D12_CPU_DESCRIPTOR_HANDLE {
+        D3D12_CPU_DESCRIPTOR_HANDLE { ptr: self.cpu + index * self.step }
+    }
+
+    pub(super) fn gpu_handle(&self) -> D3D12_GPU_DESCRIPTOR_HANDLE {
+        D3D12_GPU_DESCRIPTOR_HANDLE { ptr: self.gpu }
+    }
+}
+
+struct DescriptorRing {
+    heap: ID3D12DescriptorHeap,
+    cpu: usize,
+    gpu: u64,
+    step: usize,
+    cursor: Mutex<u32>,
+}
+
+// SAFETY: immutable D3D12 descriptor heap and mutex-guarded cursor; slices are disjoint across in-flight frames.
+unsafe impl Send for DescriptorRing {}
+// SAFETY: as above.
+unsafe impl Sync for DescriptorRing {}
+
+const DESCRIPTOR_RING_CAPACITY: u32 = 4096;
+
+/// Allocates `count` contiguous shader-visible CBV/SRV/UAV descriptors from the shared RR ring.
+pub(super) fn alloc_descriptors(device: &ID3D12Device, count: u32) -> Result<DescriptorSlice, String> {
+    static RING: OnceLock<Result<DescriptorRing, String>> = OnceLock::new();
+    let ring = RING
+        .get_or_init(|| {
+            let kind = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+            // SAFETY: plain shader-visible heap creation and start handle queries.
+            unsafe {
+                let heap: ID3D12DescriptorHeap = device
+                    .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                        Type: kind,
+                        NumDescriptors: DESCRIPTOR_RING_CAPACITY,
+                        Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                        ..Default::default()
+                    })
+                    .map_err(|e| format!("shared descriptor ring: {e}"))?;
+                let cpu = heap.GetCPUDescriptorHandleForHeapStart().ptr;
+                let gpu = heap.GetGPUDescriptorHandleForHeapStart().ptr;
+                let step = device.GetDescriptorHandleIncrementSize(kind) as usize;
+                Ok(DescriptorRing { heap, cpu, gpu, step, cursor: Mutex::new(0) })
+            }
+        })
+        .as_ref()
+        .map_err(Clone::clone)?;
+    if count > DESCRIPTOR_RING_CAPACITY {
+        return Err(format!("shared descriptor ring: {count} exceeds {DESCRIPTOR_RING_CAPACITY}"));
+    }
+    let mut cursor = ring.cursor.lock().unwrap_or_else(|e| e.into_inner());
+    let base = if *cursor + count <= DESCRIPTOR_RING_CAPACITY {
+        let start = *cursor;
+        *cursor = start + count;
+        start
+    } else {
+        *cursor = count;
+        0
+    } as usize;
+    Ok(DescriptorSlice {
+        heap: &ring.heap,
+        cpu: ring.cpu + base * ring.step,
+        gpu: ring.gpu + (base * ring.step) as u64,
+        step: ring.step,
+    })
+}
+
 /// Allocates a default-heap UAV buffer of `bytes` bytes in `COMMON` state.
 pub(super) fn uav_buffer(device: &ID3D12Device, bytes: u64) -> Option<ID3D12Resource> {
     let mut resource: Option<ID3D12Resource> = None;
@@ -902,6 +979,7 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
             }
             specular_motion = Some(texture);
         }
+        crate::cardzones::own(host, "layer: RR convert");
         let made = match convert::record(
             host,
             info.render,
@@ -915,6 +993,7 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
             Err(why) => return fallback(&format!("the conversion pass: {why}")),
         };
         if water::requested() && hit_distance.is_some() {
+            crate::cardzones::own(host, "layer: RR water guides");
             match water::apply(host, info.render, &made, Some(view), info.primary_depth, &mut held, FRESH_FRAMES) {
                 Ok(true) => once!(info, "Ray Reconstruction: guides of the water surface"),
                 Ok(false) => {}
@@ -923,6 +1002,7 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
         }
         let mut reflector_depth = None;
         if glass::requested() && hit_distance.is_some() {
+            crate::cardzones::own(host, "layer: RR glass guides");
             match glass::apply(host, info.render, &made, Some(view), info.primary_depth, &mut held, FRESH_FRAMES) {
                 Ok(Some(depth)) => {
                     once!(info, "Ray Reconstruction: guides of glass");
@@ -1028,9 +1108,11 @@ fn attach_specular_motion(host: &crate::host::HostList, info: &DispatchInfo<'_>,
         if info.mvec_scale[0] == 0.0 { 1.0 } else { info.mvec_scale[0] },
         if info.mvec_scale[1] == 0.0 { 1.0 } else { info.mvec_scale[1] },
     ];
+    crate::cardzones::own(host, "layer: RR object motion");
     let recorded = object_motion::prepare(host, info.render, &guides.view, prior.as_ref(), guides.hit_owners)
         .ok_or_else(|| String::from("no buffers for the reflected objects' transforms"))
         .and_then(|object| {
+            crate::cardzones::own(host, "layer: RR specular motion");
             specular_motion::record(
                 host,
                 info.render,
