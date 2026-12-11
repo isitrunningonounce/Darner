@@ -181,6 +181,13 @@ fn sleep_then_spin(sampled: Instant, wait: Duration) {
     }
 }
 
+/// A zero-timeout poll must not yield to another Windows thread.
+fn sleep_for_timeout(limit: Duration, sleep: impl FnOnce(Duration)) {
+    if !limit.is_zero() {
+        sleep(limit);
+    }
+}
+
 /// Device method: blocks until the next tick (or the time-out); an origin
 /// wait then hands out the new frame's token. Other events keep the token
 /// the title passes. Ticks are absolute (start plus whole intervals), so
@@ -215,7 +222,7 @@ pub(crate) extern "system" fn wait(
     }
     crate::framewaits::slept(wait.min(limit).as_micros() as u64);
     let hr = if wait > limit {
-        std::thread::sleep(limit);
+        sleep_for_timeout(limit, std::thread::sleep);
         TIMEOUT
     } else {
         sleep_then_spin(sampled, wait);
@@ -275,6 +282,17 @@ pub(crate) extern "system" fn statistics(
 
 #[cfg(test)]
 mod cap_tests {
+    #[test]
+    fn zero_timeout_does_not_sleep() {
+        use std::time::Duration;
+
+        super::sleep_for_timeout(Duration::ZERO, |_| panic!("a poll must not sleep"));
+        let limit = Duration::from_millis(5);
+        let mut slept = None;
+        super::sleep_for_timeout(limit, |duration| slept = Some(duration));
+        assert_eq!(slept, Some(limit));
+    }
+
     #[test]
     fn a_wait_sleeps_all_but_the_margin_and_spins_the_rest() {
         use std::time::Duration;
