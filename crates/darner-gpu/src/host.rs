@@ -18037,6 +18037,15 @@ impl Host {
             .is_some_and(|d| d.VendorId == 0x1002)
     }
 
+    /// Whether the host GPU adapter is an AMD RX 6000 card (RDNA2: Navi 21-24, device ids
+    /// 0x73xx and 0x742x/0x743f).
+    pub(crate) fn is_amd_rdna2(&self) -> bool {
+        self.adapter
+            .as_ref()
+            .and_then(|a| unsafe { a.GetDesc1() }.ok())
+            .is_some_and(|d| d.VendorId == 0x1002 && is_rdna2_device(d.DeviceId))
+    }
+
     /// Whether the host GPU adapter is a discrete NVIDIA GPU (`VendorId == 0x10de`).
     pub(crate) fn is_discrete_nvidia(&self) -> bool {
         self.adapter
@@ -19947,4 +19956,10 @@ mod fault_address_tests {
         let va = sign_extended_fault(raw).unwrap_or(raw);
         assert_eq!(fault_in(va, source), " (fault at source +0x40000)");
     }
+}
+
+/// AMD's RDNA2 device ids (RX 6000): Navi 21, 22 and 23 are 0x73xx, Navi 24 0x7420-0x7422
+/// and 0x743f.
+pub(crate) fn is_rdna2_device(id: u32) -> bool {
+    id & 0xFF00 == 0x7300 || matches!(id, 0x7420..=0x7422 | 0x743F)
 }

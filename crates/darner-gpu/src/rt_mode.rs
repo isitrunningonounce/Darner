@@ -38,12 +38,41 @@ fn parse(value: Option<&str>) -> Mode {
     }
 }
 
-/// The mode of this run, read once and said once.
+/// The default where `DARNER_MENU_RT` is unset: off on an AMD RX 6000 card (RDNA2), else
+/// hardware. On .02 every RX 6000 log players sent (6950 XT, 6700 XT, 6800; #1035) lost the
+/// device 12-55 s after the host's ray tracing came on, with the AMD drop of the title's own
+/// walking programs in place and without the replacement shaders as well; none of them had
+/// picked ray tracing (auto-detect picks it off, but no row carried that pick).
+/// `DARNER_MENU_RT=hardware` turns it on there.
+fn default_mode(rdna2: bool) -> Mode {
+    if rdna2 { Mode::Off } else { Mode::Hardware }
+}
+
+/// The mode of this run, read once and said once. Unset, it waits for the host's card to be
+/// known before it keeps an answer ([`default_mode`]); before that it answers hardware.
 pub(crate) fn mode() -> Mode {
     static MODE: OnceLock<Mode> = OnceLock::new();
+    if let Some(mode) = MODE.get() {
+        return *mode;
+    }
+    let value = std::env::var("DARNER_MENU_RT").ok();
+    let default = if value.is_none() {
+        match crate::host::host() {
+            Some(host) => Some(default_mode(host.is_amd_rdna2())),
+            None => return Mode::Hardware,
+        }
+    } else {
+        None
+    };
     *MODE.get_or_init(|| {
-        let value = std::env::var("DARNER_MENU_RT").ok();
-        let mode = parse(value.as_deref());
+        let mode = default.unwrap_or_else(|| parse(value.as_deref()));
+        if value.is_none() && mode == Mode::Off {
+            tracing::info!(
+                "ray tracing: off by default on AMD RX 6000 cards (they lost the device with it on); \
+                 DARNER_MENU_RT=hardware or F1 > Picture > Ray tracing turns it on"
+            );
+            return mode;
+        }
         match mode {
             Mode::Off => tracing::info!(
                 "ray tracing: off (DARNER_MENU_RT=off): no bottom-level structure is built, the title's rays find \
@@ -86,6 +115,19 @@ pub(crate) fn kept(what: Kept) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rx_6000_cards_default_to_off() {
+        for id in [0x73A5, 0x73BF, 0x73DF, 0x73EF, 0x73FF, 0x7422, 0x743F] {
+            assert!(crate::host::is_rdna2_device(id), "{id:#x}");
+        }
+        // RX 7000 (Navi 31/32/33) and RX 9000 keep the default.
+        for id in [0x744C, 0x7480, 0x747E, 0x7550, 0x7590] {
+            assert!(!crate::host::is_rdna2_device(id), "{id:#x}");
+        }
+        assert_eq!(default_mode(true), Mode::Off);
+        assert_eq!(default_mode(false), Mode::Hardware);
+    }
 
     #[test]
     fn the_rows_values() {
