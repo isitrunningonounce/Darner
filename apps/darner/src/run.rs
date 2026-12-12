@@ -118,6 +118,12 @@ pub fn run(
         Console::SeriesS => darner_hle::console::Console::SeriesS,
     });
     println!("console        {}", darner_hle::console::current().name());
+    // No output size chosen: the monitor's, where it is smaller than the title's 3840x2160.
+    darner_hle::settings::fit_resolution_to_monitor(
+        &darner_hle::runtime::title().settings_file(),
+        matches!(console, Console::SeriesS),
+        monitor_size(),
+    );
     darner_hle::cardmem::ask(card_budget.map(|mb| mb << 20));
     let dlls = darner_loader::load_title_dlls(image.info(), title_dir, &images, &wanted)?;
     for (name, dll) in &dlls {
@@ -1298,6 +1304,23 @@ fn memory_rows_set_only_what_differs_from_darners_defaults() {
 
 /// A start that names no console: Darner's Series S profile on a card of 8 GB
 /// or less, else a Series X (`darner_gpu::smallcard`).
+/// The primary monitor's mode, in pixels (not scaled by the DPI).
+#[cfg(windows)]
+fn monitor_size() -> Option<(u32, u32)> {
+    use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
+    // SAFETY: plain data.
+    let mut mode: DEVMODEW = unsafe { std::mem::zeroed() };
+    mode.dmSize = size_of::<DEVMODEW>() as u16;
+    // SAFETY: the primary display (null name) into a sized structure.
+    let ok = unsafe { EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut mode) } != 0;
+    (ok && mode.dmPelsWidth > 0 && mode.dmPelsHeight > 0).then_some((mode.dmPelsWidth, mode.dmPelsHeight))
+}
+
+#[cfg(not(windows))]
+fn monitor_size() -> Option<(u32, u32)> {
+    None
+}
+
 fn console_by_card() -> Console {
     let (series_s, mb) = darner_gpu::smallcard::console_for_card();
     match mb {

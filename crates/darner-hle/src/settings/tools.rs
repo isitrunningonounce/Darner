@@ -769,6 +769,66 @@ fn write_first_start(
     Ok(write)
 }
 
+/// The output size of the title's list that fits a `monitor` of this size: the monitor's own
+/// where the list has it, else the largest 16:9 one inside it. None where the title's default
+/// (3840x2160) already fits.
+pub fn resolution_for_monitor((w, h): (u32, u32)) -> Option<&'static str> {
+    const LIST: [(&str, u32, u32); 7] = [
+        ("3840x2160", 3840, 2160),
+        ("5120x1440", 5120, 1440),
+        ("3440x1440", 3440, 1440),
+        ("2560x1440", 2560, 1440),
+        ("1920x1080", 1920, 1080),
+        ("1664x936", 1664, 936),
+        ("1280x720", 1280, 720),
+    ];
+    if w >= 3840 && h >= 2160 {
+        return None;
+    }
+    if let Some((name, ..)) = LIST.iter().find(|(_, lw, lh)| (*lw, *lh) == (w, h)) {
+        return Some(name);
+    }
+    LIST.iter().filter(|(_, lw, lh)| lw * 9 == lh * 16 && *lw <= w && *lh <= h).map(|(name, ..)| *name).next().or(Some("1280x720"))
+}
+
+/// Where the player never chose an output size, a Series X start on a monitor smaller than
+/// 3840x2160 gets the monitor's (written to the settings file, so F1 shows and changes it).
+/// The title's own default is 3840x2160 whatever the monitor: on a 2560x1440 one every frame
+/// was made at 4K and scaled down, and frame generation's pacing looked wrong (players' .02
+/// reports). The menu's `resolution_fitted` key keeps this to once.
+pub fn fit_resolution_to_monitor(settings: &Path, series_s: bool, monitor: Option<(u32, u32)>) {
+    let Some(monitor) = monitor else { return };
+    if series_s || std::env::var_os("DARNER_RESOLUTION").is_some_and(|v| !v.is_empty()) {
+        return;
+    }
+    let mut values = super::menu_values(settings);
+    if values.contains_key("resolution_fitted") {
+        return;
+    }
+    let text = match super::read_text(settings) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => super::file::default_text(),
+        Err(_) => return,
+    };
+    let mut file = super::file::File::parse(&text);
+    let chosen = file.entries().any(|e| e.key == "resolution" && !e.value.eq_ignore_ascii_case("default"));
+    values.insert("resolution_fitted".to_owned(), "1".to_owned());
+    if !chosen
+        && let Some(fit) = resolution_for_monitor(monitor)
+        && let Some(def) = darner_game::settings::SETTINGS.iter().find(|d| d.key == "resolution")
+    {
+        file.set("resolution", fit, def.page);
+        match super::save(settings, &file.text()) {
+            Ok(()) => println!("settings       resolution {fit}: the monitor is {}x{} (F1 > Picture > Resolution changes it)", monitor.0, monitor.1),
+            Err(e) => {
+                println!("settings       resolution for the {}x{} monitor not written ({e})", monitor.0, monitor.1);
+                return;
+            }
+        }
+    }
+    let _ = write_menu_values(settings, &values);
+}
+
 /// The menu's own file beside `settings` written with `values`.
 fn write_menu_values(settings: &Path, values: &std::collections::BTreeMap<String, String>) -> std::io::Result<()> {
     let text: String = values.iter().map(|(k, x)| format!("{k} = {x}\n")).collect();
@@ -778,6 +838,21 @@ fn write_menu_values(settings: &Path, values: &std::collections::BTreeMap<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_output_size_follows_a_monitor_smaller_than_4k() {
+        assert_eq!(resolution_for_monitor((3840, 2160)), None);
+        assert_eq!(resolution_for_monitor((5120, 2880)), None);
+        assert_eq!(resolution_for_monitor((2560, 1440)), Some("2560x1440"));
+        assert_eq!(resolution_for_monitor((3440, 1440)), Some("3440x1440"));
+        assert_eq!(resolution_for_monitor((1920, 1080)), Some("1920x1080"));
+        // Not in the list: the largest 16:9 size inside it.
+        assert_eq!(resolution_for_monitor((2560, 1600)), Some("2560x1440"));
+        assert_eq!(resolution_for_monitor((1920, 1200)), Some("1920x1080"));
+        assert_eq!(resolution_for_monitor((3840, 1600)), Some("2560x1440"));
+        assert_eq!(resolution_for_monitor((1366, 768)), Some("1280x720"));
+        assert_eq!(resolution_for_monitor((1024, 600)), Some("1280x720"));
+    }
 
     /// The list is one for the process: one test at a time uses it.
     static ONE: Mutex<()> = Mutex::new(());
