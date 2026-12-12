@@ -435,7 +435,12 @@ pub(super) const STARTS: &[Start] = &[
         ],
         first: Some("DARNER_ADAPTER"),
     },
-    Start { key: "sharpener", store: Store::Menu, values: &[("nis", "NIS"), ("cas", "CAS")], first: Some("DARNER_SHARPENER") },
+    Start {
+        key: "sharpener",
+        store: Store::Menu,
+        values: &[("nis", "NIS"), ("cas", "CAS"), ("rcas", "RCAS")],
+        first: Some("DARNER_SHARPENER"),
+    },
     Start { key: "mip_bias", store: Store::Menu, values: MIP_BIASES, first: Some("DARNER_MIP_BIAS") },
     // Darner's Screen effects rows (`darner_loader::title_patch`, `darner_loader::weather`,
     // `darner_shader::emit` postfx).

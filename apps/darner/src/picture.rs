@@ -22,7 +22,7 @@ fn switch_of(key: &str, saved: Option<&str>) -> Option<(&'static str, String)> {
             let card = darner_gpu::adapter::cards().get(n.checked_sub(1)?)?;
             Some(("DARNER_ADAPTER", card.clone()))
         }
-        "sharpener" => (saved == Some("cas")).then(|| ("DARNER_SHARPENER", "cas".to_owned())),
+        "sharpener" => saved.filter(|v| matches!(*v, "cas" | "rcas")).map(|v| ("DARNER_SHARPENER", v.to_owned())),
         "mip_bias" => {
             let v = saved.filter(|v| !v.is_empty() && darner_gpu::mip_bias::parse(v) != darner_gpu::mip_bias::Mode::Off)?;
             Some(("DARNER_MIP_BIAS", v.to_owned()))
@@ -172,6 +172,8 @@ mod tests {
         assert_eq!(switch_of("aspect_ratio", Some("21:9")), Some(("DARNER_ASPECT", "21:9".to_owned())));
         assert_eq!(switch_of("sharpener", Some("nis")), None);
         assert_eq!(switch_of("sharpener", Some("cas")), Some(("DARNER_SHARPENER", "cas".to_owned())));
+        assert_eq!(switch_of("sharpener", Some("rcas")), Some(("DARNER_SHARPENER", "rcas".to_owned())));
+        assert_eq!(switch_of("sharpener", None), None);
         assert_eq!(switch_of("mip_bias", None), None);
         assert_eq!(switch_of("mip_bias", Some("nonsense")), None);
         assert_eq!(switch_of("mip_bias", Some("-1.5")), Some(("DARNER_MIP_BIAS", "-1.5".to_owned())));
