@@ -1,5 +1,6 @@
 //! XStore as an offline console answers it: the game's own licence is
-//! local and active (a full, owned game); the user owns no add-ons; what
+//! local and active (a full, owned game); the user owns no add-ons unless
+//! `DARNER_DLC_OWNED` says they own them on their console; what
 //! needs the store service (catalog, consumables, purchase and update
 //! pages, collection ids, update checks) fails with the documented store
 //! network error.
@@ -138,21 +139,80 @@ extern "system" fn license_for_package_async(
     package: *const c_char,
     block: *mut AsyncBlock,
 ) -> HRESULT {
-    let ours = text(package).is_some_and(|p| p == xpackage::identifier());
-    license_for(ours, block)
+    let package = text(package).unwrap_or_default();
+    let ours = package == xpackage::identifier();
+    if !ours {
+        tracing::info!(package, "store: the title asked for another package's licence");
+    }
+    license_for(ours || *owned_dlc() == OwnedDlc::All, block)
 }
-/// The user owns no durables: their licences are not valid.
+/// `DARNER_DLC_OWNED`: the add-ons the player owns on their console, which an offline
+/// PC cannot ask the store about. `1`/`all` for every add-on the title asks after, or
+/// store ids separated by commas or spaces; unset or `0`, none (the default).
+#[derive(Debug, PartialEq, Eq)]
+enum OwnedDlc {
+    None,
+    All,
+    Ids(Vec<String>),
+}
+
+fn parse_owned_dlc(raw: Option<&str>) -> OwnedDlc {
+    let Some(raw) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return OwnedDlc::None;
+    };
+    match raw.to_ascii_lowercase().as_str() {
+        "0" | "off" | "false" | "no" => OwnedDlc::None,
+        "1" | "on" | "true" | "yes" | "all" => OwnedDlc::All,
+        _ => OwnedDlc::Ids(
+            raw.split(|c: char| c == ',' || c.is_whitespace())
+                .filter(|id| !id.is_empty())
+                .map(str::to_ascii_uppercase)
+                .collect(),
+        ),
+    }
+}
+
+fn owned_dlc() -> &'static OwnedDlc {
+    static OWNED: std::sync::OnceLock<OwnedDlc> = std::sync::OnceLock::new();
+    OWNED.get_or_init(|| {
+        let owned = parse_owned_dlc(std::env::var("DARNER_DLC_OWNED").ok().as_deref());
+        if owned != OwnedDlc::None {
+            tracing::info!(?owned, "store: add-ons owned on the player's console count as owned (DARNER_DLC_OWNED)");
+        }
+        owned
+    })
+}
+
+fn dlc_owned(store_id: &str) -> bool {
+    match owned_dlc() {
+        OwnedDlc::None => false,
+        OwnedDlc::All => true,
+        OwnedDlc::Ids(ids) => ids.iter().any(|id| id.eq_ignore_ascii_case(store_id)),
+    }
+}
+
+/// Each store id the title asks after, once in the log: the ids `DARNER_DLC_OWNED` takes.
+fn note_store_id(store_id: &str, owned: bool) {
+    static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !seen.iter().any(|s| s == store_id) {
+        seen.push(store_id.to_owned());
+        tracing::info!(store_id, owned, "store: the title asked for an add-on's licence");
+    }
+}
+
+/// An add-on's licence: valid when `DARNER_DLC_OWNED` names it (or all); else the user
+/// owns no durables.
 extern "system" fn license_for_durables_async(
     _: This,
     _: Handle,
     store_id: *const c_char,
     block: *mut AsyncBlock,
 ) -> HRESULT {
-    tracing::debug!(
-        store_id = text(store_id).unwrap_or_default(),
-        "store: durable not owned"
-    );
-    license_for(false, block)
+    let id = text(store_id).unwrap_or_default();
+    let owned = dlc_owned(&id);
+    note_store_id(&id, owned);
+    license_for(owned, block)
 }
 extern "system" fn license_result(_: This, block: *mut AsyncBlock, out: *mut Handle) -> HRESULT {
     xasync::result(block, (&raw const LICENSE_CALL).cast(), out)
@@ -410,3 +470,21 @@ static VTABLE: Methods<76> = Methods([
     missing::<74> as *const (),              // 0x250
     product_page_ui_async as *const (),      // 0x258
 ]);
+
+#[cfg(test)]
+mod tests {
+    use super::{OwnedDlc, parse_owned_dlc};
+
+    #[test]
+    fn owned_dlc_setting_reads_off_all_and_store_ids() {
+        assert_eq!(parse_owned_dlc(None), OwnedDlc::None);
+        assert_eq!(parse_owned_dlc(Some(" 0 ")), OwnedDlc::None);
+        assert_eq!(parse_owned_dlc(Some("")), OwnedDlc::None);
+        assert_eq!(parse_owned_dlc(Some("1")), OwnedDlc::All);
+        assert_eq!(parse_owned_dlc(Some("All")), OwnedDlc::All);
+        assert_eq!(
+            parse_owned_dlc(Some("9abc12345678, 9XYZ00000000  9q")),
+            OwnedDlc::Ids(vec!["9ABC12345678".into(), "9XYZ00000000".into(), "9Q".into()])
+        );
+    }
+}

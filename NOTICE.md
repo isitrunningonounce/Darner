@@ -18,6 +18,7 @@ Darner is free software under the **GNU General Public License, version 3 or lat
     - longroad
   - Commits by cool_fox and Bruno Magalhães in VIctory.
   - FoxHound.
+- **Vodka** by skuza, `git.gtahub.st/skuza/vodka` (GPL-3.0-or-later), another fork of the new base on the same game build: the crowd and traffic density hooks and their scaling (`darner_hle::population`); the draw distance that scales object detail distance, grass detail distance and small object cull size together (`darner_game::settings::draw_distance_value`); the heat haze left out on its own, the early composites' and scattering programs' patterns (`darner_shader::emit::postfx`); the RCAS sharpener after DLSS (`darner_gpu::sharpen`).
 - **Behavioural reference:** XCL by ivall and contributors, `github.com/ivall/xcl` (GPL-2.0-only). It was used as a reference for behaviour; no XCL code is included.
 - **Other forks of the base credited upstream:** larp-amd (iceboerg00, Bov3rs), VIda-LARP (Zelbrad), larp-amd-linux (StormicK, MrStuffnStuff).
 
@@ -33,6 +34,12 @@ Darner is free software under the **GNU General Public License, version 3 or lat
   - greedtv92, IndianStalker, Kassadd, 860776819, Logard0, Lynat1k
   - Wraithstalker90, H-Bole, Magn-coder, SheppardX, Omnicrash, compl3xity1337
 - **AmericasLauncher runner entry:** u/xI_AM_AFRICAx.
+
+## Protocol references
+
+- **DualSense haptics over Bluetooth** (`gameinput/playstation.rs`, `bt_haptics_report`): the
+  output report layout follows SAxense by Sdore (https://apps.sdore.me/SAxense, MPL-2.0). No
+  code was copied; the report is written from its description.
 
 Darner's own contributors are in the git history.
 

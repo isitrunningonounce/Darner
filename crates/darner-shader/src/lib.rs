@@ -79,6 +79,7 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("emit/container.rs"),
         include_str!("emit/halves.rs"),
         include_str!("emit/lower.rs"),
+        include_str!("emit/lower/reflection_color.rs"),
         include_str!("emit/made.rs"),
         include_str!("emit/mod.rs"),
         include_str!("emit/sampler.rs"),
@@ -136,6 +137,7 @@ pub const SWITCHES: &[&str] = &[
     "DARNER_EARLY_DEPTH",
     "DARNER_LOOP_REPORT",
     "DARNER_MESH_EDGE_FLAGS",
+    "DARNER_RR",
     "DARNER_SHADER_LOOP_LIMIT",
     "DARNER_SHADER_OPT",
 ];

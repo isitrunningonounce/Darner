@@ -11,6 +11,7 @@ mod census;
 mod copyback;
 mod display_rows;
 mod header;
+mod heap_offer;
 mod heap_events;
 mod hooks;
 mod host_name;
@@ -28,6 +29,7 @@ mod preload;
 mod preload_gate;
 #[cfg(windows)]
 mod preload_ui;
+mod profile_pick;
 mod preload_resume;
 mod preload_scope;
 mod record_guard;
@@ -184,6 +186,10 @@ enum Command {
     Config,
     /// Bundle the latest logs and settings into a ZIP. Review it for personal information before sharing.
     ZipLogs,
+    /// Show the choice of who plays for the profiles of a data folder (`<data>\<title id>`),
+    /// without starting a game: prints the profile chosen. For trying the screen.
+    #[command(hide = true)]
+    Profiles { data: PathBuf },
     /// Preload shaders: translate every shader earlier runs listed and build their pipelines
     /// ahead of the game, so it loads them instead of making them while it is played.
     Preload {
@@ -268,7 +274,7 @@ fn parse_budget_mb(value: &str) -> Result<u64, String> {
 fn main() -> Result<()> {
     // Started with nothing after its name (a double click): the game (`bare_start`).
     let given: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    let bare = given.len() == 1;
+    let bare = starts_bare(&given);
     let args = if bare {
         match bare_start::play_args(&given[0]) {
             Ok(args) => args,
@@ -287,6 +293,18 @@ fn main() -> Result<()> {
     result
 }
 
+/// Whether `given` (the program's name first) is a start with nothing to do but play: nothing
+/// after the name, or only the old builds' `--preload` (kept in Steam shortcuts' launch
+/// options, it otherwise stopped the start with "unexpected argument"; the game makes its
+/// pipelines as it goes, and `preload` is the command that makes them first).
+fn starts_bare(given: &[std::ffi::OsString]) -> bool {
+    match given {
+        [_] => true,
+        [_, only] => only == "--preload",
+        _ => false,
+    }
+}
+
 /// The program's work for the command line `args` (the program's name first).
 fn start(args: Vec<std::ffi::OsString>) -> Result<()> {
     // The folders picked in F1 (Tools) into the environment, and their files moved the first
@@ -296,14 +314,19 @@ fn start(args: Vec<std::ffi::OsString>) -> Result<()> {
     // SAFETY: no other thread yet.
     let folder_lines = if asks_help { Vec::new() } else { unsafe { darner_core::folders::apply() } };
     // A game run's console output also goes to logs\darner-play-*.log (SAFETY: no other thread yet).
-    let play_log = if args.get(1).is_some_and(|a| a == "run") { unsafe { play_log::start() } } else { None };
+    // Every way a game run is asked for: `run` first, or after options (`darner --lang de run ...`).
+    let is_run = args.get(1).is_some_and(|a| a == "run")
+        || Cli::try_parse_from(args.iter()).is_ok_and(|cli| matches!(cli.command, Command::Run { .. }));
+    let play_log = if is_run { Some(unsafe { play_log::start() }) } else { None };
     agility::choose();
     // The compiled replacement shaders this exe carries, written out where no
     // `shader-replace` folder is beside it (SAFETY: still no other thread).
     let bundled = if asks_help { None } else { unsafe { bundled_shaders::ensure() } };
     darner_core::logging::init();
-    if let Some(log) = &play_log {
-        println!("log            {}", log.display());
+    match &play_log {
+        Some(Ok(log)) => println!("log            {}", log.display()),
+        Some(Err(why)) => println!("log            no play log: {why}"),
+        None => {}
     }
     if let Some(line) = bundled {
         println!("shaders        {line}");
@@ -372,6 +395,10 @@ fn start(args: Vec<std::ffi::OsString>) -> Result<()> {
             #[cfg(not(windows))]
             let read: Option<(Option<u32>, bool)> = None;
             darner_hle::settings::shader_heap_is(read.map(|(mb, _)| mb));
+            // NVIDIA's shader heap at the driver's 512 MiB: offered once, raised as administrator.
+            if execute {
+                heap_offer::at_start(read.map(|(mb, _)| mb));
+            }
             // NVIDIA's and AMD's files this start would use and lacks, offered once (Darner's
             // start), before the menu's choices prepare anything from their folders.
             if execute {
@@ -406,6 +433,7 @@ fn start(args: Vec<std::ffi::OsString>) -> Result<()> {
         }
         Command::Config => show_config(),
         Command::ZipLogs => ziplogs::run(),
+        Command::Profiles { data } => profile_pick::preview(&data),
         Command::Preload { exe, jobs, used, all, record, these, dir } => match these {
             Some(these) => preload::child_process(&preload::child_dir(dir)?, &these),
             None => preload::run(exe.as_deref(), jobs.map(std::num::NonZeroUsize::get), used, all, record),
@@ -567,6 +595,11 @@ fn show_config() -> Result<()> {
 #[test]
 fn preload_takes_a_scope_and_hides_its_child_arguments() {
     assert!(Cli::try_parse_from(["darner", "preload"]).is_ok());
+    let os = |a: &[&str]| a.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+    assert!(starts_bare(&os(&["darner"])), "a double click");
+    assert!(starts_bare(&os(&["darner", "--preload"])), "an old Steam shortcut");
+    assert!(!starts_bare(&os(&["darner", "preload"])), "the command");
+    assert!(!starts_bare(&os(&["darner", "--preload", "x"])));
     assert!(Cli::try_parse_from(["darner", "preload", "game.exe", "--all", "--jobs", "4"]).is_ok());
     assert!(Cli::try_parse_from(["darner", "preload", "--used", "--all"]).is_err());
     assert!(Cli::try_parse_from(["darner", "preload", "--jobs", "0"]).is_err());

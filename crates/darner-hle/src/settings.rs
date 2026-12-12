@@ -33,7 +33,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
 use darner_game::hooks::SettingsManager;
-use darner_game::settings::{BLOCK_SIZE, Kind, SETTINGS, Setting, Target, When, size, size_of};
+use darner_game::settings::{
+    BLOCK_SIZE, DRAW_DISTANCE_KEYS, Kind, SETTINGS, Setting, Target, When, draw_distance_value, size, size_of,
+};
 
 pub use menu::{
     BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RESET, RESET_ALL, RIGHT, TOGGLE, UP, from_pad,
@@ -167,7 +169,7 @@ static QUEUED: AtomicBool = AtomicBool::new(false);
 /// made while the title runs takes effect at once, and [`asking`] runs
 /// every frame (the LOD scale's hold rides on it).
 static LIVE: AtomicBool = AtomicBool::new(false);
-/// The world LOD scale the `lod_scale` option asked for, as f32 bits (`0` =
+/// The world LOD scale the `object_detail_distance` option asked for, as f32 bits (`0` =
 /// nothing asked): the title's LOD start-up stores 1.0 over it and a
 /// subsystem init 0.0, and its per-frame consumer divides by it, so
 /// [`lod_scale_once`] puts the asked value back.
@@ -179,6 +181,56 @@ static LOD_SCALE_AT: AtomicUsize = AtomicUsize::new(0);
 static LOD_SAID: AtomicU8 = AtomicU8::new(0);
 /// Whether the F10 settings menu overlay is currently open (lock-free read).
 static MENU_OPEN: AtomicBool = AtomicBool::new(false);
+/// Mapped addresses of the title's three reflection-grid preset words (`0x6b4_d780` etc.)
+/// registered once `DARNER_RR=1` title patches are applied; empty when RR is inactive.
+static RR_GRID_SITES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+/// Ray Reconstruction reflection quality tier from `settings.ini` (`reflection_quality`):
+/// 0 = low (half-grid, adaptive budget), 1 = medium (default: full-grid, adaptive budget),
+/// 2 = high (full-grid, keep all glass rays), 3 = ultra (full-grid, keep all opaque and glass rays).
+pub fn rr_reflection_quality() -> u32 {
+    let guard = state();
+    let Some(s) = guard.as_ref() else { return 1 };
+    s.opts
+        .iter()
+        .find(|o| o.def.key == "reflection_quality")
+        .and_then(|o| o.written())
+        .map_or(1, |v| (v.round() as i32).clamp(0, 3) as u32)
+}
+
+/// Registers the verified reflection-grid addresses so live `reflection_quality` changes
+/// under `DARNER_RR=1` switch between half-grid (`low`) and full-grid (`medium`/`high`/`ultra`).
+pub fn register_rr_grid_sites(sites: &[usize]) {
+    let mut guard = RR_GRID_SITES.lock().unwrap_or_else(|e| e.into_inner());
+    guard.clear();
+    guard.extend_from_slice(sites);
+}
+
+fn update_rr_reflection_quality(tier: u32) {
+    crate::dlss::set_reflection_quality(tier);
+    let sites = RR_GRID_SITES.lock().unwrap_or_else(|e| e.into_inner());
+    if sites.is_empty() {
+        return;
+    }
+    const HALF_GRID: [u8; 12] = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+    const FULL_GRID: [u8; 12] = [0; 12];
+    let bytes = if tier == 0 { &HALF_GRID } else { &FULL_GRID };
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
+        for &at in sites.iter() {
+            let mut old = 0u32;
+            // SAFETY: `register_rr_grid_sites` only records verified 12-byte grid fields inside the
+            // mapped title image after `apply_rr_patches` confirmed the exact stock bytes.
+            unsafe {
+                if VirtualProtect(at as *const _, bytes.len(), PAGE_READWRITE, &mut old) != 0 {
+                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, bytes.len());
+                    VirtualProtect(at as *const _, bytes.len(), old, &mut old);
+                }
+            }
+        }
+    }
+}
 
 pub(super) fn menu_open() -> bool {
     MENU_OPEN.load(Ordering::Relaxed)
@@ -237,6 +289,16 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
         .iter()
         .position(|c| (c.value - n).abs() < 1e-4)
         .map(Some)
+}
+
+/// A share as a variable gives it, `50%` or `0.5`, if it lies in `min..=max`.
+fn parse_share(text: &str, min: f64, max: f64) -> Option<f64> {
+    let t = text.trim();
+    let v = match t.strip_suffix('%') {
+        Some(percent) => percent.trim().parse::<f64>().ok()? / 100.0,
+        None => t.parse::<f64>().ok()?,
+    };
+    (v.is_finite() && (min..=max).contains(&v)).then_some(v)
 }
 
 /// The environment's value for `s`, if a variable fixes it.
@@ -329,6 +391,9 @@ fn env(s: &Setting) -> Option<(String, f64)> {
                     .map(|c| c.value)
             }
         }
+        // A share of the title's own, `50%` or `0.5`.
+        Target::CrowdDensity | Target::TrafficDensity => parse_share(&text, 0.0, 1.5),
+        Target::DrawDistance => parse_share(&text, 0.2, 1.5),
     };
     match value {
         Some(v) => Some((text.trim().to_owned(), v)),
@@ -371,7 +436,10 @@ fn ours(target: Target, value: Option<f64>) {
             };
             darner_core::i18n::set_language(tag);
         }
-        Target::Field { .. } | Target::OutputSize { .. } => {}
+        Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
+        Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
+        // In the settings block, by the title's settings manager ([`applying`], [`asking`]).
+        Target::Field { .. } | Target::OutputSize { .. } | Target::DrawDistance => {}
     }
 }
 
@@ -416,11 +484,17 @@ fn ours_status(target: Target) -> String {
         Target::FrameGenerator => darner_gpu::dlssfg::status(),
         Target::TextureDetail => darner_gpu::cardmem::texture_drop_status(),
         Target::NvapiCvv => darner_gpu::nvapi::status(),
-        Target::Language | Target::FirstPerson | Target::Field { .. } | Target::OutputSize { .. } => String::new(),
+        Target::CrowdDensity => crate::population::crowd_status(),
+        Target::TrafficDensity => crate::population::traffic_status(),
+        Target::Language
+        | Target::FirstPerson
+        | Target::Field { .. }
+        | Target::OutputSize { .. }
+        | Target::DrawDistance => String::new(),
     }
 }
 
-pub use tools::first_start_auto_detect;
+pub use tools::{first_start_auto_detect, fit_resolution_to_monitor};
 pub use lighting::lighting_choices;
 pub use extra::{PRELOAD_WORKERS, restart_to_clear_shaders, restart_to_preload, set_by_menu, shader_heap_is};
 /// F1 > Advanced: the variables its rows ask of the next start (`advanced`).
@@ -792,7 +866,7 @@ pub fn lod_scale_at(at: usize) {
     LOD_SCALE_AT.store(at, Ordering::Relaxed);
 }
 
-/// The value the `lod_scale` option asks this run for, `None` for the
+/// The value the `object_detail_distance` option asks this run for, `None` for the
 /// title's own: as much of it as the hold needs (`0` = nothing asked).
 fn lod_want(want: Option<f64>) {
     LOD_WANT.store(want.map_or(0, |v| (v as f32).to_bits()), Ordering::Relaxed);
@@ -828,7 +902,7 @@ fn lod_say(said: &AtomicU8) -> bool {
     true
 }
 
-/// One hold of the title's world LOD scale: what the `lod_scale` option
+/// One hold of the title's world LOD scale: what the `object_detail_distance` option
 /// asked for is put back whenever the title has replaced it (its LOD
 /// start-up stores 1.0 at +0x1df504d, a subsystem init 0.0 at +0x5c7c855,
 /// and the per-frame consumer divides by it, so 0.0 is worse than 1.0).
@@ -994,7 +1068,10 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FirstPerson
-            | Target::Language => None,
+            | Target::Language
+            | Target::CrowdDensity
+            | Target::TrafficDensity
+            | Target::DrawDistance => None,
         }
     }
 }
@@ -1040,8 +1117,39 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FirstPerson
-            | Target::Language => {}
+            | Target::Language
+            | Target::CrowdDensity
+            | Target::TrafficDensity
+            | Target::DrawDistance => {}
         }
+    }
+}
+
+/// Whether option `key` is one the draw distance scales
+/// (`darner_game::settings::DRAW_DISTANCE_KEYS`).
+fn by_draw_distance(key: &str) -> bool {
+    DRAW_DISTANCE_KEYS.contains(&key)
+}
+
+/// The draw distance this run asks for, if any.
+fn draw_distance(opts: &[Opt]) -> Option<f64> {
+    opts.iter().find(|o| o.def.target == Target::DrawDistance).and_then(Opt::written)
+}
+
+/// Puts the draw distance into `block`: each field it scales, from the
+/// title's own value at `scale` (`darner_game::settings::draw_distance_value`),
+/// or the title's own value again for `None`. A field set in the file or by
+/// its variable keeps that value, and one whose title value is not known yet
+/// is left alone.
+///
+/// # Safety
+/// As [`write`].
+unsafe fn put_draw_distance(block: *mut u8, opts: &[Opt], scale: Option<f64>) {
+    for o in opts.iter().filter(|o| by_draw_distance(o.def.key) && o.written().is_none()) {
+        let Some(base) = o.title else { continue };
+        let v = scale.and_then(|s| draw_distance_value(o.def.key, base, s)).unwrap_or(base);
+        // SAFETY: the caller's block; the option is a field of it (the table).
+        unsafe { put(block, o.def.target, v) };
     }
 }
 
@@ -1057,10 +1165,21 @@ pub unsafe fn applying(block: *mut u8) {
     let Some(s) = guard.as_mut() else { return };
     let first = !s.applied;
     s.applied = true;
+    let draw = draw_distance(&s.opts);
     let mut ours = Vec::new();
     for o in &mut s.opts {
-        if o.def.key == "lod_scale" {
-            lod_want(o.written());
+        // The world LOD scale the title resets after start-up: held at what the option asks,
+        // set itself or scaled by the draw distance (the key was `lod_scale` before its
+        // rename, and the hold looked for that name and never ran).
+        if o.def.key == "object_detail_distance" {
+            lod_want(o.written().or_else(|| {
+                let base = o.title?;
+                draw.and_then(|d| draw_distance_value(o.def.key, base, d))
+            }));
+        }
+        if o.def.key == "reflection_quality" {
+            let tier = o.written().map_or(1u32, |v| (v.round() as i32).clamp(0, 3) as u32);
+            update_rr_reflection_quality(tier);
         }
         // SAFETY: the caller's block.
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
@@ -1072,7 +1191,12 @@ pub unsafe fn applying(block: *mut u8) {
             darner_gpu::frame::set_rate_cap(o.written().unwrap_or(was));
         }
         match o.written() {
-            None => o.title = Some(was),
+            // A field the draw distance scales holds our value after the first apply, not the
+            // title's: its title value stays the one read before.
+            None if first || o.title.is_none() || draw.is_none() || !by_draw_distance(o.def.key) => {
+                o.title = Some(was)
+            }
+            None => {}
             Some(v) => {
                 if first {
                     o.title = Some(was);
@@ -1093,6 +1217,13 @@ pub unsafe fn applying(block: *mut u8) {
                     );
                 }
             }
+        }
+    }
+    if let Some(scale) = draw {
+        // SAFETY: the caller's block, writable.
+        unsafe { put_draw_distance(block, &s.opts, Some(scale)) };
+        if first {
+            ours.push(format!("draw_distance {}%", (scale * 100.0).round()));
         }
     }
     if first {
@@ -1173,18 +1304,29 @@ pub unsafe fn asking(manager: usize) {
         std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE)
     };
     let mut given = Vec::new();
+    // The draw distance changed, or a field it scales went back to default: the fields it
+    // scales are written again.
+    let mut redraw = false;
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {
             continue;
         };
         o.running = pick;
-        if o.def.target.in_block()
+        if o.def.target == Target::DrawDistance {
+            redraw = true;
+            given.push(format!("{}={}", o.def.key, pick.map_or("default", |i| o.def.choices[i].text)));
+        } else if o.def.target.in_block()
             && let Some(v) = pick.map(|i| o.def.choices[i].value).or(o.title)
         {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };
             given.push(format!("{}={}", o.def.key, o.number(v)));
+            redraw |= pick.is_none() && by_draw_distance(o.def.key);
         }
+    }
+    if redraw {
+        // SAFETY: our copy, BLOCK_SIZE bytes.
+        unsafe { put_draw_distance(block, &s.opts, draw_distance(&s.opts)) };
     }
     QUEUED.store(false, Ordering::Release);
     drop(guard);
@@ -1239,7 +1381,7 @@ mod tests {
 
     use super::{
         Opt, Pick, State, applying, env, file, get, legacy_ui_size, lod_hold, lod_say, menu,
-        parse, put, state,
+        parse, put, put_draw_distance, state,
     };
 
     #[test]
@@ -1348,6 +1490,55 @@ mod tests {
         }
     }
 
+    /// The draw distance writes the three fields it scales from the title's
+    /// values; a field set by hand keeps its own, one whose title value is
+    /// not known is left alone, and no draw distance puts the title's back.
+    #[test]
+    fn the_draw_distance_scales_the_titles_values_of_fields_not_set() {
+        let def = |key: &str| SETTINGS.iter().find(|s| s.key == key).expect("setting exists");
+        let opt = |key: &str, running: Pick, title: Option<f64>| Opt {
+            def: def(key),
+            wanted: running,
+            running,
+            queued: None,
+            title,
+            env: None,
+        };
+        let objects = def("object_detail_distance");
+        let one = objects.choices.iter().position(|c| c.value == 1.0);
+        let opts = [
+            opt("object_detail_distance", None, Some(2.0)),
+            opt("grass_lod", None, None),
+            opt("small_cull_threshold", None, Some(0.5)),
+            opt("texture_distance_all", None, Some(1.0)),
+        ];
+        let mut copy = vec![0u128; BLOCK_SIZE.div_ceil(16)];
+        let block = copy.as_mut_ptr().cast::<u8>();
+        let read = |key: &str| unsafe { get(block, def(key).target) };
+        // SAFETY: our copy, BLOCK_SIZE bytes, on this thread only.
+        unsafe {
+            put(block, def("grass_lod").target, 3.0);
+            put(block, def("texture_distance_all").target, 1.0);
+            put_draw_distance(block, &opts, Some(0.5));
+        }
+        assert_eq!(read("object_detail_distance"), Some(1.0));
+        assert_eq!(read("small_cull_threshold"), Some(1.0));
+        assert_eq!(read("grass_lod"), Some(3.0), "no title value known: left alone");
+        assert_eq!(read("texture_distance_all"), Some(1.0), "not scaled");
+        // SAFETY: as above.
+        unsafe { put_draw_distance(block, &opts, None) };
+        assert_eq!(read("object_detail_distance"), Some(2.0));
+        assert_eq!(read("small_cull_threshold"), Some(0.5));
+        // Object detail distance set to 1 by hand: the draw distance leaves it.
+        let set = [opt("object_detail_distance", one, Some(2.0))];
+        // SAFETY: as above.
+        unsafe {
+            put(block, objects.target, 1.0);
+            put_draw_distance(block, &set, Some(1.5));
+        }
+        assert_eq!(read("object_detail_distance"), Some(1.0));
+    }
+
     /// `upscaler_mode` read from a variable of its own, so no other test
     /// or the user's environment can race it.
     fn scale_from_env(value: &str) -> Option<(String, f64)> {
@@ -1366,6 +1557,20 @@ mod tests {
         // SAFETY: as above.
         unsafe { std::env::remove_var(VAR) };
         got
+    }
+
+    /// The densities' variables take a share as `50%` or `0.5`, from none
+    /// to half again the title's own.
+    #[test]
+    fn a_share_is_read_as_a_percentage_or_a_fraction() {
+        assert_eq!(super::parse_share("50%", 0.0, 1.5), Some(0.5));
+        assert_eq!(super::parse_share(" 125 % ", 0.0, 1.5), Some(1.25));
+        assert_eq!(super::parse_share("0.4", 0.0, 1.5), Some(0.4));
+        assert_eq!(super::parse_share("0", 0.0, 1.5), Some(0.0));
+        assert_eq!(super::parse_share("200%", 0.0, 1.5), None);
+        assert_eq!(super::parse_share("50", 0.0, 1.5), None);
+        assert_eq!(super::parse_share("-0.1", 0.0, 1.5), None);
+        assert_eq!(super::parse_share("lots", 0.0, 1.5), None);
     }
 
     #[test]

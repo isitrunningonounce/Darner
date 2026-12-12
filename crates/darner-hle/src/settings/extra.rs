@@ -435,7 +435,12 @@ pub(super) const STARTS: &[Start] = &[
         ],
         first: Some("DARNER_ADAPTER"),
     },
-    Start { key: "sharpener", store: Store::Menu, values: &[("nis", "NIS"), ("cas", "CAS")], first: Some("DARNER_SHARPENER") },
+    Start {
+        key: "sharpener",
+        store: Store::Menu,
+        values: &[("nis", "NIS"), ("cas", "CAS"), ("rcas", "RCAS")],
+        first: Some("DARNER_SHARPENER"),
+    },
     Start { key: "mip_bias", store: Store::Menu, values: MIP_BIASES, first: Some("DARNER_MIP_BIAS") },
     // Darner's Screen effects rows (`darner_loader::title_patch`, `darner_loader::weather`,
     // `darner_shader::emit` postfx).
@@ -445,6 +450,9 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "screen_overlay", store: Store::Menu, values: EFFECT, first: Some("DARNER_NO_SCREEN_OVERLAY") },
     Start { key: "lens_flare", store: Store::Menu, values: EFFECT, first: Some("DARNER_NO_LENS_FLARE") },
     Start { key: "depth_of_field", store: Store::Menu, values: EFFECT, first: Some("DARNER_NO_DOF") },
+    // Shown by default, unlike the rows above: off (`DARNER_NO_HEAT_HAZE=1`) leaves out the
+    // shimmer alone, where the Lighting tab's `leave_out` also skips the heap defrag.
+    Start { key: "heat_haze", store: Store::Menu, values: ON_OFF, first: Some("DARNER_NO_HEAT_HAZE") },
     Start {
         key: "weather",
         store: Store::Menu,
@@ -462,6 +470,8 @@ pub(super) const STARTS: &[Start] = &[
     },
     // Darner's F1 > Advanced (for tests), in its order; `super::advanced` says
     // which work in this build and which wait for their feature (dimmed).
+    // The add-ons the player owns on their console (`xstore`): off by default.
+    Start { key: "dlc_owned", store: Store::Menu, values: OFF_ON, first: Some("DARNER_DLC_OWNED") },
     Start { key: "early_depth", store: Store::Menu, values: ON_OFF, first: Some("DARNER_EARLY_DEPTH") },
     Start { key: "relay", store: Store::Menu, values: STAGES, first: Some("DARNER_RELAY") },
     Start { key: "card_steps", store: Store::Menu, values: STAGES, first: Some("DARNER_CARD_STEPS") },
@@ -816,10 +826,25 @@ pub fn restart_to_clear_shaders() -> bool {
 /// [`restart`], with `switch` set to `1` for the new start. With a switch
 /// the list of the title's pipelines and the blobs still queued are written
 /// first, so that the new start's preload has every pipeline of this run.
+/// F1's SWITCH PROFILE: ends this run and starts darner again without the profile this run
+/// plays as (`DARNER_PROFILE`), so that the start asks who plays (`crate::profiles`). False
+/// if the new run could not be started.
+pub fn restart_to_profiles() -> bool {
+    restart_with(None, Some("DARNER_PROFILE"))
+}
+
 fn restart_then(switch: Option<&str>) -> bool {
+    restart_with(switch, None)
+}
+
+/// [`restart_then`], and with `forget` that variable is not handed to the new start.
+fn restart_with(switch: Option<&str>, forget: Option<&str>) -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
     let mut cmd = std::process::Command::new(exe);
     cmd.args(std::env::args_os().skip(1));
+    if let Some(forget) = forget {
+        cmd.env_remove(forget);
+    }
     for var in SET_BY_MENU.lock().unwrap_or_else(|e| e.into_inner()).iter() {
         cmd.env_remove(var);
     }

@@ -203,6 +203,39 @@ pub(super) fn busy_percent() -> Option<f64> {
     busy.is_finite().then_some(f64::from(busy))
 }
 
+/// What the settings menu's live card shows (F1): presents a second, the card's busy
+/// share in percent, and the card's own memory in use and its budget, in bytes. The rate
+/// is over the time since the last call (a call at most every second or so, as the menu
+/// refreshes); none until there are two calls under three seconds apart.
+pub fn live() -> (Option<f32>, Option<f64>, Option<(u64, u64)>) {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static LAST: Mutex<Option<(Instant, u64, f32)>> = Mutex::new(None);
+    let now = Instant::now();
+    let count = PRESENTS.load(Ordering::Relaxed);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let rate = match *last {
+        // Under a second since the reading: the rate measured then (the menu repaints
+        // on every key, which must not make it a rate over a few frames).
+        Some((at, _, rate)) if now.duration_since(at) < Duration::from_secs(1) => {
+            return (rate.is_finite().then_some(rate), busy_percent(), memory_now());
+        }
+        Some((at, was, _)) if now.duration_since(at) < Duration::from_secs(3) => {
+            count.saturating_sub(was) as f32 / now.duration_since(at).as_secs_f32()
+        }
+        _ => f32::NAN,
+    };
+    *last = Some((now, count, rate));
+    let rate = rate.is_finite().then_some(rate);
+    (rate, busy_percent(), memory_now())
+}
+
+/// The card's own memory in use and its budget, in bytes.
+fn memory_now() -> Option<(u64, u64)> {
+    let [budget, used, ..] = crate::host::host()?.video_memory()?;
+    Some((used, budget))
+}
+
 pub(crate) use sampler::frame;
 
 /// The swap chain's size as the overlay last drew on it (width << 32 |

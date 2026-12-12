@@ -49,7 +49,7 @@ const RECORD: usize = 32;
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, stall and crash diagnostics, and this switch
 /// itself.
-const RUNTIME_ONLY: [&str; 27] = [
+const RUNTIME_ONLY: [&str; 52] = [
     "DARNER_PRELOAD",
     "DARNER_CLEAR_SHADERS",
     "DARNER_FIRST_START_PRELOAD",
@@ -77,6 +77,34 @@ const RUNTIME_ONLY: [&str; 27] = [
     "DARNER_MEMORY_FLOOR_MB",
     "DARNER_COMPILE_MEMORY",
     "DARNER_COMMIT_GROWTH",
+    // The upscaler, frame generation, Reflex and the sharpener: F1's picture rows
+    // run after the title's passes and name no title pipeline, so a DLSS preset
+    // or frame generation changed between the preload and a run keeps every blob.
+    "DARNER_UPSCALER",
+    "DARNER_UPSCALER_SCALE",
+    "DARNER_UPSCALE_FALLBACK",
+    "DARNER_DLSS_PRESET",
+    "DARNER_DLSS_PATH",
+    "DARNER_DLSS_JITTER",
+    "DARNER_DLSS_LOG",
+    "DARNER_FSR_PATH",
+    "DARNER_FSR4_INT8",
+    "DARNER_FSR_PRE_EXPOSURE",
+    "DARNER_FSR_AUTO_EXPOSURE",
+    "DARNER_DITTOSR_PATH",
+    "DARNER_FRAME_GENERATION",
+    "DARNER_FRAME_GENERATOR",
+    "DARNER_FG_BACKEND",
+    "DARNER_FG_PACE_MADE",
+    "DARNER_FG_HUDLESS",
+    "DARNER_MVFG_OFF",
+    "DARNER_STREAMLINE_DIR",
+    "DARNER_STREAMLINE_VERIFY",
+    "DARNER_STREAMLINE_LOG",
+    "DARNER_REFLEX",
+    "DARNER_REFLEX_SLEEP",
+    "DARNER_SHARPENER",
+    "DARNER_SHARPENING",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["DARNER_PRELOAD_", "DARNER_LOG_"];
@@ -732,6 +760,16 @@ mod tests {
         for knob in RUNTIME_ONLY {
             assert!(!affects_blobs(OsStr::new(knob)), "{knob}");
         }
+    }
+
+    /// F1's upscaler, frame generation, Reflex and sharpener rows change no
+    /// blob's name: a DLSS preset changed after a preload keeps it.
+    #[test]
+    fn the_picture_rows_are_runtime_only() {
+        for name in ["DARNER_UPSCALER", "DARNER_DLSS_PRESET", "DARNER_FRAME_GENERATION", "DARNER_FG_BACKEND", "DARNER_REFLEX", "DARNER_SHARPENER"] {
+            assert!(!affects_blobs(OsStr::new(name)), "{name}");
+        }
+        assert!(affects_blobs(OsStr::new("DARNER_RESOLUTION")));
     }
 
     /// The compile memory guard's switches (`crate::memguard`) change no

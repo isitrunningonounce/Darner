@@ -367,8 +367,7 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
     };
     let now = Instant::now();
     s.menu.last_pad_buttons = pad_buttons;
-    s.menu.last_vks.clear();
-    s.menu.last_vks.extend_from_slice(raw_vks);
+    let last_vks = std::mem::replace(&mut s.menu.last_vks, raw_vks.to_vec());
     // The settings import's file dialog ran on a thread of its own: take its
     // result, and give the title and the menu nothing while it is open.
     if let Some(result) = share::take_picked() {
@@ -397,7 +396,7 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
     if s.menu.open
         && let Some(mut rb) = s.menu.rebind
     {
-        let mouse_down = super::look::rebind_mouse_down(s);
+        let mouse_down = super::look::rebind_mouse_down();
         if rb.wait_release {
             let _ = mouse::take_rebind_mouse_vk();
             if (held & CONFIRM) == 0 && raw_vks.is_empty() && !mouse_down {
@@ -480,8 +479,26 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         }
     }
 
-    let pressed = held & !s.menu.held;
+    // The new look's search box: the keys pressed this poll type in it, and while it is
+    // open the letters' own actions (Q/E tabs, Space and F defaults, Esc) are not taken.
+    // The keys held are kept unmasked, so a key still down as the box closes is no press.
+    let mut typing = false;
+    if s.menu.open {
+        let fresh: Vec<u8> = raw_vks.iter().copied().filter(|vk| !last_vks.contains(vk)).collect();
+        typing = super::look::searching(s);
+        if super::look::search_input(s, &fresh) {
+            show(s);
+        }
+        typing |= super::look::searching(s);
+    }
+    let mask = if typing { !(PREV_PAGE | NEXT_PAGE | RESET | RESET_ALL | BACK) } else { !0 };
+    let pressed = held & mask & !s.menu.held;
     s.menu.held = held;
+    // The live card beside the values (fps, the card's memory) is read again every second.
+    if s.menu.open && s.menu.look.live_at.is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1)) {
+        s.menu.look.live_at = Some(now);
+        show(s);
+    }
     if pressed & FIRST_PERSON != 0
         && let Some(o) = s.opts.iter().position(|o| o.def.target == Target::FirstPerson)
     {
@@ -544,12 +561,14 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
 pub(super) fn close(s: &mut State) {
     s.menu.open = false;
     s.menu.look.choosing = None;
+    s.menu.look.editing = false;
     super::set_menu_open(false);
     s.menu.edit = None;
     s.menu.rebind = None;
     s.menu.rebind_swallow = None;
     s.menu.dialog_release = None;
     mouse::set_capturing_rebind(false);
+    mouse::clear_menu_clicks();
     s.menu.repeat = None;
     s.menu.note = None;
     darner_gpu::overlay::dmenu::forget();

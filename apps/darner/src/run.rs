@@ -31,7 +31,7 @@ pub fn run(
         None => println!("build          unknown ({hash})"),
     }
 
-    let title_dir = exe.parent().unwrap_or(Path::new("."));
+    let title_dir = title_dir_of(exe);
     let title = title_of(exe);
     let settings = title_settings(&cfg, &title);
     let keep = darner_hle::settings::layer_value(&settings, "keep_graphics_pipelines");
@@ -76,6 +76,9 @@ pub fn run(
     });
     let wanted = |dll: &str| title_dll(&resolver.host, dll);
     let storage = cfg.data_subdir(&format!("{:08X}/storage", title.id))?;
+    // With more than one player profile, who plays is asked here, before the title's storage
+    // and saves are read (`darner_hle::profiles`): a profile other than the first has its own.
+    let (storage, shared) = crate::profile_pick::storage_for(storage)?;
     println!(
         "title          {:08X}, storage {} ({} MB)",
         title.id,
@@ -93,7 +96,7 @@ pub fn run(
     {
         println!("saves          {line}");
     }
-    darner_hle::runtime::set_title(darner_hle::runtime::Title { storage, ..title });
+    darner_hle::runtime::set_title(darner_hle::runtime::Title { storage, shared, ..title });
     // The first start offers auto-detect's picks for this PC, once (F1 > Tools > AUTO-DETECT
     // runs it again), before the console and the settings are read.
     if console.is_none() {
@@ -115,6 +118,12 @@ pub fn run(
         Console::SeriesS => darner_hle::console::Console::SeriesS,
     });
     println!("console        {}", darner_hle::console::current().name());
+    // No output size chosen: the monitor's, where it is smaller than the title's 3840x2160.
+    darner_hle::settings::fit_resolution_to_monitor(
+        &darner_hle::runtime::title().settings_file(),
+        matches!(console, Console::SeriesS),
+        monitor_size(),
+    );
     darner_hle::cardmem::ask(card_budget.map(|mb| mb << 20));
     let dlls = darner_loader::load_title_dlls(image.info(), title_dir, &images, &wanted)?;
     for (name, dll) in &dlls {
@@ -278,6 +287,7 @@ pub fn run(
     crate::hooks::settings(&hash, image.base());
     crate::hooks::lod_scale(&hash, image.base());
     crate::hooks::first_person(&hash, image.base());
+    crate::hooks::population(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());
     // `DARNER_RECORD_GUARD=0` (on by default; F1 > Advanced): the title's record
     // sets kept from passing their 16-bit capacity (`record_guard`).
@@ -346,7 +356,7 @@ pub fn run(
 /// The title beside `exe`, from its manifest (a missing one leaves id 0 and no
 /// storage quota).
 fn title_of(exe: &Path) -> darner_hle::runtime::Title {
-    let title_dir = exe.parent().unwrap_or(Path::new("."));
+    let title_dir = title_dir_of(exe);
     let manifest = std::fs::read_to_string(title_dir.join("MicrosoftGame.config")).unwrap_or_default();
     darner_hle::runtime::Title::from_manifest(&manifest)
 }
@@ -586,8 +596,59 @@ fn dlss(hash: &str, image: &darner_loader::LoadedImage) -> Result<()> {
         for line in darner_hle::dlssfg::prepare() {
             println!("dlss           {line}");
         }
+        apply_rr_patches(hash, image.base());
     }
     Ok(())
+}
+
+/// Applies the title patches for DLSS Ray Reconstruction (`DARNER_RR=1`) when
+/// NGX confirmed Ray Reconstruction support at startup.
+fn apply_rr_patches(hash: &str, base: usize) {
+    use darner_hle::dlss;
+    if !dlss::rr_ready() {
+        return;
+    }
+    let Some(sites) = darner_game::identify(hash)
+        .map(|b| b.rr_patches)
+        .filter(|sites| !sites.is_empty())
+    else {
+        println!("title patch    DARNER_RR=1: Ray Reconstruction patches are not known for this build");
+        return;
+    };
+    let quality = darner_hle::settings::rr_reflection_quality();
+    dlss::set_reflection_quality(quality);
+    let mut applied = 0usize;
+    let mut grid_sites = Vec::new();
+    for p in sites {
+        let is_grid = p.name == "full-resolution reflection trace";
+        let write = if is_grid && quality == 0 { p.expect } else { p.write };
+        // SAFETY: the build hash matches `KNOWN_BUILDS`, `darner_loader::patch` verifies
+        // the exact stock bytes before writing, and no title thread has started yet.
+        match unsafe { darner_loader::patch(base + p.rva, p.expect, write) } {
+            Ok(()) => {
+                applied += 1;
+                if is_grid {
+                    grid_sites.push(base + p.rva);
+                }
+            }
+            Err(e) => {
+                tracing::warn!("title patch    DARNER_RR=1, {} at title+{:#x} not applied: {e}", p.name, p.rva);
+            }
+        }
+    }
+    if applied == sites.len() {
+        darner_hle::settings::register_rr_grid_sites(&grid_sites);
+        dlss::set_reflection_routes(true, true);
+        let tier = match quality {
+            0 => "low (half-grid, adaptive budget)",
+            1 => "medium (full-grid, adaptive budget)",
+            2 => "high (full-grid, keep all glass rays)",
+            _ => "ultra (full-grid, keep all opaque and glass rays)",
+        };
+        println!("title patch    DARNER_RR=1: {applied} Ray Reconstruction patches applied; reflection_quality={tier}");
+    } else {
+        println!("title patch    DARNER_RR=1: only {applied}/{} Ray Reconstruction patches applied; reflection routes kept stock", sites.len());
+    }
 }
 
 /// What to say where neither the `fsr` nor the `dlss` folder is in
@@ -1024,7 +1085,7 @@ fn controls_menu_vars(value: &dyn Fn(&str) -> Option<String>) -> Vec<(&'static s
 /// whose options the menu writes; `None` without a data folder.
 pub(crate) fn settings_file(exe: &Path) -> Option<std::path::PathBuf> {
     let cfg = darner_core::Config::load().ok()?;
-    let title_dir = exe.parent().unwrap_or(Path::new("."));
+    let title_dir = title_dir_of(exe);
     let manifest = std::fs::read_to_string(title_dir.join("MicrosoftGame.config")).unwrap_or_default();
     let title = darner_hle::runtime::Title::from_manifest(&manifest);
     let storage = cfg.data_subdir(&format!("{:08X}/storage", title.id)).ok()?;
@@ -1295,6 +1356,23 @@ fn memory_rows_set_only_what_differs_from_darners_defaults() {
 
 /// A start that names no console: Darner's Series S profile on a card of 8 GB
 /// or less, else a Series X (`darner_gpu::smallcard`).
+/// The primary monitor's mode, in pixels (not scaled by the DPI).
+#[cfg(windows)]
+fn monitor_size() -> Option<(u32, u32)> {
+    use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
+    // SAFETY: plain data.
+    let mut mode: DEVMODEW = unsafe { std::mem::zeroed() };
+    mode.dmSize = size_of::<DEVMODEW>() as u16;
+    // SAFETY: the primary display (null name) into a sized structure.
+    let ok = unsafe { EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut mode) } != 0;
+    (ok && mode.dmPelsWidth > 0 && mode.dmPelsHeight > 0).then_some((mode.dmPelsWidth, mode.dmPelsHeight))
+}
+
+#[cfg(not(windows))]
+fn monitor_size() -> Option<(u32, u32)> {
+    None
+}
+
 fn console_by_card() -> Console {
     let (series_s, mb) = darner_gpu::smallcard::console_for_card();
     match mb {
@@ -1446,4 +1524,19 @@ mod quiet_title_watchdog_tests {
         });
         assert!(finished.load(Ordering::Acquire));
     }
+}
+
+/// The folder of the title's executable, its drive G:. A bare file name (`darner run
+/// game.exe` typed in the game's folder) has an empty parent, not none: that would map
+/// G: to no folder at all, and the title, missing `G:\\appdata0.rpf`, stops at start.
+fn title_dir_of(exe: &Path) -> &Path {
+    exe.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
+}
+
+#[cfg(test)]
+#[test]
+fn a_bare_exe_name_is_in_the_folder_it_is_started_from() {
+    assert_eq!(title_dir_of(Path::new("game.exe")), Path::new("."));
+    assert_eq!(title_dir_of(Path::new(r"C:\Games\X\game.exe")), Path::new(r"C:\Games\X"));
+    assert_eq!(title_dir_of(Path::new(r".\game.exe")), Path::new("."));
 }

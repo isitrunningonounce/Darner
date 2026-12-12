@@ -308,7 +308,11 @@ pub(super) fn list_act(s: &mut State, act: u32) {
 pub(super) fn reset_all(s: &mut State) {
     for o in 0..s.opts.len() {
         if s.opts[o].env.is_none() {
-            menu::change(s, o, None);
+            let def = s.opts[o].def;
+            let texts: Vec<&str> = def.choices.iter().map(|c| c.text).collect();
+            if let Some(to) = reset_pick(def.key, &texts) {
+                menu::change(s, o, to);
+            }
         }
     }
     for (i, start) in super::extra::STARTS.iter().enumerate() {
@@ -327,6 +331,34 @@ pub(super) fn reset_all(s: &mut State) {
     menu::set_value(s, rig::OFFERED_KEY, None);
     println!("settings       menu: every setting reset to its default");
     say(s, t("look.reset_all.done"));
+}
+
+/// What RESET ALL makes option `key` (its choices' texts `choices`): `None` keeps the
+/// player's value, `Some(None)` is the file's default. The frame-rate cap is kept, and the
+/// upscaler goes off at native size, not to the default's DLSS at performance size and the
+/// title's 30 cap.
+fn reset_pick(key: &str, choices: &[&str]) -> Option<Option<usize>> {
+    let named = |text: &str| Some(choices.iter().position(|c| *c == text));
+    match key {
+        "frame_rate" => None,
+        "upscaler" => named("off"),
+        "upscaler_mode" => named("native"),
+        _ => Some(None),
+    }
+}
+
+#[cfg(test)]
+mod reset_tests {
+    use super::reset_pick;
+
+    #[test]
+    fn reset_all_keeps_the_frame_rate_and_turns_the_upscaler_off_at_native() {
+        assert_eq!(reset_pick("frame_rate", &["30", "60"]), None);
+        assert_eq!(reset_pick("upscaler", &["off", "dlss", "fsr", "dittosr"]), Some(Some(0)));
+        assert_eq!(reset_pick("upscaler_mode", &["native", "ultra quality", "quality", "performance"]), Some(Some(0)));
+        assert_eq!(reset_pick("upscaler_mode", &["quality", "native"]), Some(Some(1)));
+        assert_eq!(reset_pick("resolution", &["1920x1080"]), Some(None));
+    }
 }
 
 /// The local time as a file name can hold it: `2026-11-27 23-45-10`.
@@ -414,6 +446,55 @@ pub(super) fn save_and_quit(s: &mut State) {
 }
 
 /// What the zip thread said, taken into the note when the menu next shows.
+// ---------------------------------------------------------------- player profiles
+
+/// The title's shared data folder, where the profiles' list is.
+fn profiles_data() -> Option<std::path::PathBuf> {
+    crate::profiles::data_folder().or_else(|| {
+        let title = crate::runtime::title();
+        title.shared.clone().or_else(|| title.storage.parent().map(std::path::Path::to_path_buf))
+    })
+}
+
+/// ADD PROFILE: another player with saves of their own (`crate::profiles`). From then on
+/// each start asks who plays.
+pub(super) fn add_player(s: &mut State) {
+    SWITCH_ARMED.store(false, std::sync::atomic::Ordering::Relaxed);
+    let added = profiles_data().map(|data| crate::profiles::add(&data));
+    match added {
+        Some(Ok(Some(profile))) => {
+            println!("settings       menu: profile added: {} ({})", profile.name, profile.id);
+            say(s, t("look.add_player.done").replace("{name}", &profile.name));
+        }
+        Some(Ok(None)) => say(s, t("look.add_player.full")),
+        _ => say(s, t("look.add_player.failed")),
+    }
+}
+
+/// SWITCH PROFILE was pressed once: the next press restarts.
+static SWITCH_ARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// SWITCH PROFILE: starts the game again at the choice of who plays (two presses, as the
+/// restart: progress since the last game save is lost).
+pub(super) fn switch_player(s: &mut State) {
+    use std::sync::atomic::Ordering;
+    let count = profiles_data().map_or(1, |data| crate::profiles::load(&data).len());
+    if count < 2 {
+        SWITCH_ARMED.store(false, Ordering::Relaxed);
+        say(s, t("look.switch_player.one"));
+        return;
+    }
+    if !SWITCH_ARMED.swap(true, Ordering::Relaxed) {
+        let who = crate::profiles::active().map(|p| p.name).unwrap_or_default();
+        say(s, t("look.switch_player.again").replace("{name}", &who));
+        return;
+    }
+    SWITCH_ARMED.store(false, Ordering::Relaxed);
+    if !super::extra::restart_to_profiles() {
+        say(s, t("look.switch_player.failed"));
+    }
+}
+
 static ZIP_DONE: Mutex<Option<&'static str>> = Mutex::new(None);
 
 /// ZIP LOGS FOR A BUG REPORT: this build's `darner zip-logs`, in a process of its own (no
@@ -688,6 +769,66 @@ fn write_first_start(
     Ok(write)
 }
 
+/// The output size of the title's list that fits a `monitor` of this size: the monitor's own
+/// where the list has it, else the largest 16:9 one inside it. None where the title's default
+/// (3840x2160) already fits.
+pub fn resolution_for_monitor((w, h): (u32, u32)) -> Option<&'static str> {
+    const LIST: [(&str, u32, u32); 7] = [
+        ("3840x2160", 3840, 2160),
+        ("5120x1440", 5120, 1440),
+        ("3440x1440", 3440, 1440),
+        ("2560x1440", 2560, 1440),
+        ("1920x1080", 1920, 1080),
+        ("1664x936", 1664, 936),
+        ("1280x720", 1280, 720),
+    ];
+    if w >= 3840 && h >= 2160 {
+        return None;
+    }
+    if let Some((name, ..)) = LIST.iter().find(|(_, lw, lh)| (*lw, *lh) == (w, h)) {
+        return Some(name);
+    }
+    LIST.iter().filter(|(_, lw, lh)| lw * 9 == lh * 16 && *lw <= w && *lh <= h).map(|(name, ..)| *name).next().or(Some("1280x720"))
+}
+
+/// Where the player never chose an output size, a Series X start on a monitor smaller than
+/// 3840x2160 gets the monitor's (written to the settings file, so F1 shows and changes it).
+/// The title's own default is 3840x2160 whatever the monitor: on a 2560x1440 one every frame
+/// was made at 4K and scaled down, and frame generation's pacing looked wrong (players' .02
+/// reports). The menu's `resolution_fitted` key keeps this to once.
+pub fn fit_resolution_to_monitor(settings: &Path, series_s: bool, monitor: Option<(u32, u32)>) {
+    let Some(monitor) = monitor else { return };
+    if series_s || std::env::var_os("DARNER_RESOLUTION").is_some_and(|v| !v.is_empty()) {
+        return;
+    }
+    let mut values = super::menu_values(settings);
+    if values.contains_key("resolution_fitted") {
+        return;
+    }
+    let text = match super::read_text(settings) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => super::file::default_text(),
+        Err(_) => return,
+    };
+    let mut file = super::file::File::parse(&text);
+    let chosen = file.entries().any(|e| e.key == "resolution" && !e.value.eq_ignore_ascii_case("default"));
+    values.insert("resolution_fitted".to_owned(), "1".to_owned());
+    if !chosen
+        && let Some(fit) = resolution_for_monitor(monitor)
+        && let Some(def) = darner_game::settings::SETTINGS.iter().find(|d| d.key == "resolution")
+    {
+        file.set("resolution", fit, def.page);
+        match super::save(settings, &file.text()) {
+            Ok(()) => println!("settings       resolution {fit}: the monitor is {}x{} (F1 > Picture > Resolution changes it)", monitor.0, monitor.1),
+            Err(e) => {
+                println!("settings       resolution for the {}x{} monitor not written ({e})", monitor.0, monitor.1);
+                return;
+            }
+        }
+    }
+    let _ = write_menu_values(settings, &values);
+}
+
 /// The menu's own file beside `settings` written with `values`.
 fn write_menu_values(settings: &Path, values: &std::collections::BTreeMap<String, String>) -> std::io::Result<()> {
     let text: String = values.iter().map(|(k, x)| format!("{k} = {x}\n")).collect();
@@ -697,6 +838,21 @@ fn write_menu_values(settings: &Path, values: &std::collections::BTreeMap<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_output_size_follows_a_monitor_smaller_than_4k() {
+        assert_eq!(resolution_for_monitor((3840, 2160)), None);
+        assert_eq!(resolution_for_monitor((5120, 2880)), None);
+        assert_eq!(resolution_for_monitor((2560, 1440)), Some("2560x1440"));
+        assert_eq!(resolution_for_monitor((3440, 1440)), Some("3440x1440"));
+        assert_eq!(resolution_for_monitor((1920, 1080)), Some("1920x1080"));
+        // Not in the list: the largest 16:9 size inside it.
+        assert_eq!(resolution_for_monitor((2560, 1600)), Some("2560x1440"));
+        assert_eq!(resolution_for_monitor((1920, 1200)), Some("1920x1080"));
+        assert_eq!(resolution_for_monitor((3840, 1600)), Some("2560x1440"));
+        assert_eq!(resolution_for_monitor((1366, 768)), Some("1280x720"));
+        assert_eq!(resolution_for_monitor((1024, 600)), Some("1280x720"));
+    }
 
     /// The list is one for the process: one test at a time uses it.
     static ONE: Mutex<()> = Mutex::new(());

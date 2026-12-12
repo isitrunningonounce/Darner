@@ -18,19 +18,35 @@ const PREFIX: &str = "darner-play-";
 /// How many play logs are kept.
 const KEEP: usize = 10;
 
-/// Starts the play log; the file's path, for the start's lines.
+/// Starts the play log: the file's path, or why there is none, for the start's lines.
+/// Under `<home>\logs`, else in a `logs` folder beside the exe.
 ///
 /// # Safety
 /// Swaps the standard handles: call before any other thread writes to them.
-pub(crate) unsafe fn start() -> Option<PathBuf> {
+pub(crate) unsafe fn start() -> Result<PathBuf, String> {
     if std::env::var("DARNER_PLAY_LOG").is_ok_and(|v| v.trim() == "0") {
-        return None;
+        return Err("off (DARNER_PLAY_LOG=0)".into());
     }
-    let logs = darner_core::folders::home()?.join("logs");
-    let path = new_log(&logs).ok()?;
-    let file = std::fs::File::create(&path).ok()?;
+    let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join("logs")));
+    let places: Vec<PathBuf> = darner_core::folders::home().map(|h| h.join("logs")).into_iter().chain(beside).collect();
+    let (path, file) = open_first(&places)?;
     // SAFETY: the caller's.
-    unsafe { tee(file) }.then_some(path)
+    if unsafe { tee(file) } { Ok(path) } else { Err("the console's output could not be taken".into()) }
+}
+
+/// The first of `places` a new log could be made in: its path and file, or why none could.
+fn open_first(places: &[PathBuf]) -> Result<(PathBuf, std::fs::File), String> {
+    let mut why = Vec::new();
+    for logs in places {
+        match new_log(logs).and_then(|path| std::fs::File::create(&path).map(|f| (path, f))) {
+            Ok(made) => return Ok(made),
+            Err(e) => why.push(format!("{}: {e}", logs.display())),
+        }
+    }
+    if why.is_empty() {
+        return Err("no folder for it (no home folder, no exe path)".into());
+    }
+    Err(format!("could not be made ({})", why.join("; ")))
 }
 
 /// A new log's path under `logs`, the older ones beyond the newest
@@ -197,5 +213,25 @@ mod tests {
         assert!(!left.contains(&format!("{PREFIX}20261215-000000-1.log")));
         assert!(left.contains(&"darner-preload-20261201-000000-1.log".to_owned()));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod start_tests {
+    #[test]
+    fn the_log_goes_to_the_next_place_when_the_first_cannot_be_made() {
+        let root = std::env::temp_dir().join(format!("darner-play-log-places-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // A file where the first folder should be: it cannot be made.
+        let blocked = root.join("blocked");
+        std::fs::write(&blocked, b"x").unwrap();
+        let good = root.join("good");
+        let (path, _file) = super::open_first(&[blocked.clone(), good.clone()]).unwrap();
+        assert!(path.starts_with(&good));
+        let err = super::open_first(&[blocked]).unwrap_err();
+        assert!(err.starts_with("could not be made"), "{err}");
+        assert!(super::open_first(&[]).unwrap_err().starts_with("no folder"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

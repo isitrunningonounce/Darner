@@ -149,7 +149,32 @@ fn postfx_strips(container: &[u8]) -> darner_shader::emit::Strips {
     }
     static SAID: std::sync::Once = std::sync::Once::new();
     SAID.call_once(|| tracing::info!(?asked, "screen effects left out of the translations that have them (F1 > Screen effects)"));
-    darner_shader::emit::postfx_strips_for(container, asked)
+    let strips = darner_shader::emit::postfx_strips_for(container, asked);
+    said_strips(container, strips);
+    strips
+}
+
+/// Says once per program which screen effects it is translated without, and
+/// for the composites and the local-exposure grid (the two halves of the
+/// screen gradient) also when none: a gradient taken out of one half alone
+/// shows as blocks in the sky.
+fn said_strips(container: &[u8], strips: darner_shader::emit::Strips) {
+    let named = |n: &[u8]| container.windows(n.len()).any(|w| w == n);
+    let half = named(b"Composite") || named(b"ComputeLuminanceBilateralGrid");
+    if !strips.any() && !half {
+        return;
+    }
+    static SEEN: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+    let h = blake3::hash(container);
+    let hash = u64::from_be_bytes(h.as_bytes()[..8].try_into().expect("8 bytes"));
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.contains(&hash) {
+        return;
+    }
+    seen.push(hash);
+    drop(seen);
+    let grid = named(b"ComputeLuminanceBilateralGrid");
+    tracing::info!(hash = %format!("{hash:016x}"), grid, ?strips, "screen effects: a program's translation");
 }
 
 /// The cache entry's converter: the build, host wave mode, diagnostics mark,

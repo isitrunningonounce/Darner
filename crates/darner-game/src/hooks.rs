@@ -1427,6 +1427,10 @@ pub struct Hooks {
     pub audio_mix_unlock: Option<AudioMixUnlock>,
     pub spatial_audio_init: Option<SpatialAudioInit>,
     pub first_person: Option<FirstPerson>,
+    /// The population density getters the crowd and traffic density
+    /// options scale (`darner_hle::population`, `apps/darner` `hooks.rs`
+    /// `population`).
+    pub population: Option<Population>,
     /// The record sets' guard (`apps/darner` `record_guard.rs`).
     pub record_set_guard: Option<RecordSetGuard>,
     /// Offsets in the image of `mov r8d, 10h` (`41 B8 10 00 00 00`), the
@@ -2175,6 +2179,30 @@ const HOOKS: &[Hooks] = &[Hooks {
         view_state: 0x507_3C20,
         view_mode_at: 0x98,
     }),
+    population: Some(Population {
+        // sub rsp, 48h; vmovaps [rsp+30h], xmm7.
+        ped_desired_scale: Function {
+            rva: 0x4_0580,
+            entry: &[0x48, 0x83, 0xEC, 0x48, 0xC5, 0xF8, 0x29, 0x7C, 0x24, 0x30],
+            rip_relative: &[],
+        },
+        // vmovss xmm0, [rip+disp32]: a leaf that returns the multiplier in xmm0.
+        ped_density: Function { rva: 0x4ED_4F00, entry: &[0xC5, 0xFA, 0x10, 0x05, 0x78, 0x09, 0xF0, 0x01], rip_relative: &[4] },
+        // The same shape, for scenario people.
+        ped_scenario_density: Function {
+            rva: 0xE_9F40,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x3C, 0xB9, 0xCE, 0x06],
+            rip_relative: &[4],
+        },
+        // The same shape, for vehicles on the roads.
+        vehicle_density: Function { rva: 0x513_F300, entry: &[0xC5, 0xFA, 0x10, 0x05, 0x0C, 0x8A, 0x36, 0x05], rip_relative: &[4] },
+        // The same shape, for parked vehicles.
+        vehicle_parked_density: Function {
+            rva: 0x4F5_66A0,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x78, 0x16, 0x55, 0x05],
+            rip_relative: &[4],
+        },
+    }),
     record_set_guard: Some(RecordSetGuard {
         // push r14, rsi, rdi, rbx; sub rsp, 28h.
         pusher: Function { rva: 0x4E4_E010, entry: &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28], rip_relative: &[] },
@@ -2247,6 +2275,29 @@ pub struct FirstPerson {
     /// that holds the view mode, a u32 at `view_mode_at` in it.
     pub view_state: usize,
     pub view_mode_at: usize,
+}
+
+/// The title's population density getters (the crowd and traffic density
+/// options, `darner_hle::population`). Each returns a multiplier as an
+/// `f32` in `xmm0` that the title's population code spawns people or
+/// vehicles by; the detour (`apps/darner` `hooks.rs` `population`) calls the
+/// getter as it was and multiplies what it returns, so fewer or more people
+/// and vehicles come into the world from then on, while the title runs.
+/// Those already there stay until the title lets them go.
+#[derive(Debug, Clone, Copy)]
+pub struct Population {
+    /// The share of the people pool the title aims to fill (`0..=1`). Scaled
+    /// by the crowd density held at 1 or below, so the pool is never asked
+    /// for more than it holds.
+    pub ped_desired_scale: Function,
+    /// The density of people walking about (a leaf).
+    pub ped_density: Function,
+    /// The density of people at scenario points: benches, stalls, corners (a leaf).
+    pub ped_scenario_density: Function,
+    /// The density of vehicles driving on the roads (a leaf).
+    pub vehicle_density: Function,
+    /// The density of parked vehicles (a leaf).
+    pub vehicle_parked_density: Function,
 }
 
 /// The hooks of the build with this BLAKE3 hash, if we have any for it.

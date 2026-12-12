@@ -119,6 +119,64 @@ pub(crate) fn take_menu_wheel() -> i32 {
     });
     notches
 }
+
+/// Left clicks on the open settings menu, each as the client point it landed on and the client
+/// size then, for the menu to take ([`take_menu_clicks`]). The menu reads the mouse once a
+/// frame, and at the menu's frame rate (13 to 30 fps seen) a quick click goes down and up
+/// between two reads, so a click read from the button's state is lost; its message is not.
+static MENU_CLICKS: Mutex<Vec<MenuClick>> = Mutex::new(Vec::new());
+/// More clicks than this between two menu frames are dropped (oldest kept).
+const MENU_CLICKS_MAX: usize = 8;
+
+/// A click on the settings menu: `(x, y)` in the window's client area of `(width, height)`.
+pub(crate) type MenuClick = ((i32, i32), (i32, i32));
+
+fn push_menu_click(clicks: &mut Vec<MenuClick>, click: MenuClick) {
+    if clicks.len() < MENU_CLICKS_MAX {
+        clicks.push(click);
+    }
+}
+
+/// The clicks on the open settings menu since the last call, oldest first.
+pub(crate) fn take_menu_clicks() -> Vec<MenuClick> {
+    std::mem::take(&mut *MENU_CLICKS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Forgets clicks not taken yet (the menu closed).
+pub(crate) fn clear_menu_clicks() {
+    MENU_CLICKS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+#[cfg(windows)]
+fn queue_menu_click(hwnd: windows_sys::Win32::Foundation::HWND, lparam: isize) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+    let mut rc = RECT::default();
+    // SAFETY: hwnd is the window delivering the message, rc has room for a RECT.
+    if unsafe { GetClientRect(hwnd, &mut rc) } == 0 {
+        return;
+    }
+    let point = (i32::from(lparam as i16), i32::from((lparam >> 16) as i16));
+    let size = (rc.right - rc.left, rc.bottom - rc.top);
+    push_menu_click(&mut MENU_CLICKS.lock().unwrap_or_else(|e| e.into_inner()), (point, size));
+}
+
+#[cfg(test)]
+mod menu_click_tests {
+    use super::{MENU_CLICKS_MAX, push_menu_click};
+
+    #[test]
+    fn clicks_between_two_menu_frames_are_kept_in_order_up_to_the_cap() {
+        let mut clicks = Vec::new();
+        for x in 0..(MENU_CLICKS_MAX as i32 + 3) {
+            push_menu_click(&mut clicks, ((x, 5), (1920, 1080)));
+        }
+        assert_eq!(clicks.len(), MENU_CLICKS_MAX);
+        assert_eq!(clicks[0], ((0, 5), (1920, 1080)));
+        assert_eq!(clicks[MENU_CLICKS_MAX - 1].0, (MENU_CLICKS_MAX as i32 - 1, 5));
+    }
+}
+
 static MOUSE_BUTTONS: AtomicU32 = AtomicU32::new(0);
 static CAPTURED: AtomicBool = AtomicBool::new(false);
 static RAW_INPUT_HWND: Mutex<usize> = Mutex::new(0);
@@ -1581,15 +1639,43 @@ pub(crate) fn rebind_control(control_key: &str, raw_vk: u8) -> Result<(String, P
         .ok_or_else(|| format!("unknown control: {control_key}"))?;
     let vk = normalize_rebind_vk(raw_vk);
     let name = vk_name(vk);
+    // The control's other keys stay: only its first key is replaced (cover's
+    // "Q, MOUSE3" rebound to E is "E, MOUSE3"), and a key it has already changes nothing.
+    let text = rebound_text(binding_text(control_key).as_deref().unwrap_or("none"), &name);
     let path = mutate_and_save(|s| {
         for &alias in meta.aliases {
             s.entries.remove(alias);
         }
-        s.entries.insert(meta.key.to_owned(), name.clone());
-        s.raw_text = upsert_ini_key(&s.raw_text, meta.key, meta.aliases, &name);
+        s.entries.insert(meta.key.to_owned(), text.clone());
+        s.raw_text = upsert_ini_key(&s.raw_text, meta.key, meta.aliases, &text);
         mark_custom(s);
     })?;
-    Ok((name, path))
+    Ok((text, path))
+}
+
+/// A control's key text after a menu rebind to `name`: `current` unchanged when it
+/// has `name` already, else `name` in place of its first key, the others kept.
+fn rebound_text(current: &str, name: &str) -> String {
+    let keys: Vec<&str> = current.split(',').map(str::trim).filter(|k| !k.is_empty() && !k.eq_ignore_ascii_case("none")).collect();
+    if keys.iter().any(|k| k.eq_ignore_ascii_case(name)) {
+        return keys.join(", ");
+    }
+    std::iter::once(name).chain(keys.into_iter().skip(1)).collect::<Vec<_>>().join(", ")
+}
+
+#[cfg(test)]
+mod rebind_tests {
+    use super::rebound_text;
+
+    #[test]
+    fn a_rebind_replaces_one_key_and_keeps_the_others() {
+        assert_eq!(rebound_text("Q, MOUSE3", "E"), "E, MOUSE3");
+        assert_eq!(rebound_text("Q, MOUSE3", "Q"), "Q, MOUSE3");
+        assert_eq!(rebound_text("Q, MOUSE3", "MOUSE3"), "Q, MOUSE3");
+        assert_eq!(rebound_text("C", "V"), "V");
+        assert_eq!(rebound_text("none", "G"), "G");
+        assert_eq!(rebound_text("", "G"), "G");
+    }
 }
 
 pub(crate) fn clear_control(control_key: &str) -> Result<PathBuf, String> {
@@ -2854,6 +2940,16 @@ pub fn handle_window_message(
             REBIND_MOUSE_VK.store(vk, Ordering::Relaxed);
             return true;
         }
+    }
+
+    // A left click on F1 is kept from its message, whatever the input mode (see
+    // `MENU_CLICKS`). The message goes on as before.
+    if message == wm::WM_LBUTTONDOWN
+        && crate::settings::is_open()
+        && !hwnd.is_null()
+        && unsafe { wm::GetForegroundWindow() } == hwnd
+    {
+        queue_menu_click(hwnd, lparam);
     }
 
     // The wheel scrolls F1 whatever the input mode (with mouse and keyboard off the window's

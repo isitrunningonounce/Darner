@@ -28,6 +28,46 @@ pub enum Tone {
     Plain,
 }
 
+/// A tag beside a row's value, in one of the box's accents: good (mint), a warning (amber),
+/// bad (coral), a fact (cyan) or quiet (muted).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Good,
+    Warn,
+    Bad,
+    Info,
+    Quiet,
+}
+
+fn mark_colour(mark: Mark) -> Rgb {
+    match mark {
+        Mark::Good => theme::MINT,
+        Mark::Warn => theme::AMBER,
+        Mark::Bad => theme::CORAL,
+        Mark::Info => theme::CYAN,
+        Mark::Quiet => theme::MUTED,
+    }
+}
+
+/// Beside the values: what the game runs at now (a big figure, a line under it, and how full
+/// the card's memory is, with its line).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Live {
+    pub title: String,
+    pub figure: String,
+    pub line: String,
+    pub memory: Option<f32>,
+    pub memory_line: String,
+}
+
+/// Beside the values: the rows changed that wait for a restart, and how to restart.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Waiting {
+    pub title: String,
+    pub rows: Vec<String>,
+    pub how: String,
+}
+
 /// A line of the list.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuRow {
@@ -45,6 +85,8 @@ pub enum MenuRow {
         place: Option<(usize, usize)>,
         pending: bool,
         dim: bool,
+        /// Tags between the name and the value (untested, restart, a key used twice...).
+        tags: Vec<(String, Mark)>,
     },
     /// Something the menu does (restart, preload, export...): a button under the list, as
     /// Darner draws its actions, on every tab.
@@ -93,6 +135,20 @@ pub struct MenuView {
     pub see: u8,
     /// The text's own scale (1 the reference).
     pub text: f32,
+    /// The QUICK tab: its first `quick` settings drawn as cards, three a line, over the list.
+    pub quick: usize,
+    /// The search box right of the title: the words typed (none: closed, `search_hint` shown).
+    pub search: Option<String>,
+    pub search_hint: String,
+    /// Under the values beside the list.
+    pub live: Option<Live>,
+    pub waiting: Option<Waiting>,
+    /// The keys in the boxes at either end of the tabs ("Q" and "E", "LB" and "RB", "L1" and
+    /// "R1": the device last used).
+    pub prev_key: String,
+    pub next_key: String,
+    /// The picked QUICK card is taken: its value shows its arrows (left and right change it).
+    pub editing: bool,
 }
 
 /// The box in units: its size, the list (its left and right, the first row's top, a row's
@@ -111,6 +167,9 @@ const BUTTONS_TOP: f32 = 548.0;
 const BUTTON_H: f32 = 36.0;
 const ABOUT_LEFT: f32 = 800.0;
 const FOOT_LINE: f32 = 652.0;
+/// The middle of the foot's text, and the room between two buttons (across and down).
+const FOOT_TEXT: f32 = 674.0;
+const BUTTON_GAP: f32 = 10.0;
 const REPO: &str = "git.gtahub.st/trustno1/darner";
 
 /// The scale and size of the box for a picture `height` lines high: pixels a unit (1 at 1080
@@ -183,6 +242,8 @@ struct Hits {
     answers: Vec<(bool, [u32; 4])>,
     /// The list: its tab, first row, rows in all and rows shown ([`painted_list`]).
     list: (usize, usize, usize, usize),
+    /// Which of `rows` are the buttons under the list.
+    buttons: Vec<usize>,
 }
 
 static LAST: Mutex<Option<Hits>> = Mutex::new(None);
@@ -201,6 +262,13 @@ pub fn painted_output() -> Option<(u32, u32)> {
 }
 
 /// What of the box last painted lies at `(x, y)` in the output's pixels.
+/// The button on the line above (or below, `down`) button `row` of the menu last painted,
+/// the one nearest it across: none if `row` is no button or no line of buttons is there.
+pub fn button_line_step(row: usize, down: bool) -> Option<usize> {
+    let last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    last.as_ref()?.button_line_step(row, down)
+}
+
 pub fn hit_at(point: (u32, u32)) -> Option<Hit> {
     LAST.lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -209,6 +277,20 @@ pub fn hit_at(point: (u32, u32)) -> Option<Hit> {
 }
 
 impl Hits {
+    fn button_line_step(&self, row: usize, down: bool) -> Option<usize> {
+        let place = |i: usize| self.rows.iter().find(|(r, ..)| *r == i).map(|(_, rect, _)| *rect);
+        let from = place(row).filter(|_| self.buttons.contains(&row))?;
+        let mid = |r: [u32; 4]| (r[0] + r[2]) / 2;
+        let lines = self.buttons.iter().filter_map(|&b| place(b).map(|r| (b, r)));
+        // The nearest line's top in that direction, then its button nearest across.
+        let line = lines
+            .clone()
+            .map(|(_, r)| r[1])
+            .filter(|&top| if down { top > from[1] } else { top < from[1] })
+            .reduce(|a, b| if down { a.min(b) } else { a.max(b) })?;
+        lines.filter(|(_, r)| r[1] == line).min_by_key(|(_, r)| mid(*r).abs_diff(mid(from))).map(|(b, _)| b)
+    }
+
     fn hit(&self, (x, y): (u32, u32)) -> Option<Hit> {
         let h = self;
         let at = (x.checked_sub(h.at.0)?, y.checked_sub(h.at.1)?);
@@ -299,6 +381,28 @@ thread_local! {
 
 /// `text` as it is when it is at most `room` pixels wide in `face`, else cut short and ended
 /// with "\u{2026}".
+/// `text` split at a space into a first line that fits `room` (as many words as fit) and the
+/// rest; a single word too long is cut where it fills the line.
+fn two_lines(c: &mut Canvas, text: &str, face: Face, room: i32) -> (String, String) {
+    let words: Vec<&str> = text.split(' ').collect();
+    let mut first = String::new();
+    for (n, word) in words.iter().enumerate() {
+        let tried = if first.is_empty() { (*word).to_owned() } else { format!("{first} {word}") };
+        if c.text_size(&tried, face).0 > room {
+            if first.is_empty() {
+                let mut end = word.len();
+                while end > 1 && (!word.is_char_boundary(end) || c.text_size(&word[..end], face).0 > room) {
+                    end -= 1;
+                }
+                return (word[..end].to_owned(), format!("{}{}", &word[end..], words[n + 1..].iter().map(|w| format!(" {w}")).collect::<String>()));
+            }
+            return (first, words[n..].join(" "));
+        }
+        first = tried;
+    }
+    (first, String::new())
+}
+
 fn cut(c: &mut Canvas, text: &str, face: Face, room: i32) -> String {
     if c.text_width(text, face) <= room {
         return text.to_owned();
@@ -319,11 +423,29 @@ fn cut(c: &mut Canvas, text: &str, face: Face, room: i32) -> String {
     }
 }
 
+/// Where the buttons of the action rows `buttons` (rows of `v`) go, in units at scale `k`,
+/// each as its row, left, top and width: along a line under the list, and on the next line
+/// when the line is full. Measured with `c`'s fonts only (any canvas will do).
+fn place_buttons(c: &mut Canvas, v: &MenuView, buttons: &[usize], face: Face, k: f32) -> Vec<(usize, f32, f32, f32)> {
+    let mut placed = Vec::with_capacity(buttons.len());
+    let (mut x, mut y) = (LIST_LEFT + 8.0, BUTTONS_TOP);
+    for &i in buttons {
+        let MenuRow::Action(text) = &v.rows[i] else {
+            continue;
+        };
+        let bw = c.text_size(text, face).0 as f32 / k + 32.0;
+        if x + bw > BOX_W - LIST_LEFT && x > LIST_LEFT + 8.0 {
+            (x, y) = (LIST_LEFT + 8.0, y + BUTTON_H + BUTTON_GAP);
+        }
+        placed.push((i, x, y, bw));
+        x += bw + BUTTON_GAP;
+    }
+    placed
+}
+
 /// The box's picture for a picture `height` lines high: its size and the canvas.
 fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     let (k, width, box_h) = layout(height);
-    let mut c = Canvas::new(width, box_h)?;
-    let mut hits = Hits::default();
     let rect = |x0: f32, y0: f32, x1: f32, y1: f32| {
         [
             (x0 * k).round().max(0.0) as u32,
@@ -340,7 +462,21 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
             bold,
         )
     };
-    let (w, h) = (BOX_W, BOX_H);
+    // The actions' buttons are placed before the box is made: the box is laid out for two
+    // lines of them, and a third (13 buttons, longer words, a larger text) would run over
+    // the foot's line, so the box grows by each line past the second.
+    let buttons: Vec<usize> = (0..v.rows.len())
+        .filter(|&i| matches!(v.rows[i], MenuRow::Action(_)))
+        .collect();
+    let placed = place_buttons(&mut Canvas::new(width, 1)?, v, &buttons, font(15.0, true), k);
+    let last_line = placed.iter().map(|b| b.2).fold(BUTTONS_TOP, f32::max);
+    let extra = (last_line - BUTTONS_TOP - (BUTTON_H + BUTTON_GAP)).max(0.0);
+    let box_h = box_h + (extra * k).round() as u32;
+    let mut c = Canvas::new(width, box_h)?;
+    let mut hits = Hits::default();
+    let (w, h) = (BOX_W, BOX_H + extra);
+    let foot_line = FOOT_LINE + extra;
+    let foot_text = FOOT_TEXT + extra;
     let hair = p(1.0).max(1.0);
     let pct = ui_scale(height.max(1));
 
@@ -359,16 +495,43 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         theme::TEXT,
         false,
     );
-    let hint_room = px(w - 36.0) - px(36.0) - c.text_size(&v.title, font(32.0, true)).0 - px(24.0);
-    let hint = cut(&mut c, &v.hint, font(15.0, false), hint_room);
-    c.text_mid(
-        px(w - 36.0),
-        px(44.0),
-        &hint,
-        font(15.0, false),
-        theme::MUTED,
-        true,
+    // The search box right of the title: what was typed, or how to open it.
+    let title_end = px(36.0) + c.text_size(&v.title, font(32.0, true)).0;
+    let (sx0, sx1) = (title_end + px(24.0), title_end + px(24.0) + px(280.0));
+    let (sy0, sy1) = (px(28.0), px(60.0));
+    let searching = v.search.is_some();
+    c.round_rect(
+        (sx0 as f32, sy0 as f32, sx1 as f32, sy1 as f32),
+        p(5.0),
+        theme::GRAPH_BG,
+        theme::GRAPH_BG,
+        1.0,
+        None,
     );
+    c.round_rect(
+        (sx0 as f32, sy0 as f32, sx1 as f32, sy1 as f32),
+        p(5.0),
+        if searching { theme::PINK } else { theme::BORDER },
+        if searching { theme::CYAN } else { theme::BORDER },
+        1.0,
+        Some(hair),
+    );
+    let search_face = font(15.0, false);
+    let (said, ink) = match &v.search {
+        Some(words) => (format!("{words}|"), theme::TEXT),
+        None => (v.search_hint.clone(), theme::MUTED),
+    };
+    let said = cut(&mut c, &said, search_face, sx1 - sx0 - px(24.0));
+    c.text_mid(sx0 + px(12.0), (sy0 + sy1) / 2, &said, search_face, ink, false);
+    let hint_room = px(w - 36.0) - sx1 - px(24.0);
+    // The keys' line in the room the search box leaves: smaller rather than cut, if it must.
+    let hint_face = [15.0, 13.5, 12.0]
+        .into_iter()
+        .map(|size| font(size, false))
+        .find(|&face| c.text_size(&v.hint, face).0 <= hint_room)
+        .unwrap_or(font(12.0, false));
+    let hint = cut(&mut c, &v.hint, hint_face, hint_room);
+    c.text_mid(px(w - 36.0), px(44.0), &hint, hint_face, theme::MUTED, true);
 
     // The tabs, with Q and E in boxes at either end.
     let (tab_top, tab_bottom) = (78.0, 112.0);
@@ -376,8 +539,8 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     let n = v.tabs.len().max(1);
     let small = font(13.0, true);
     for (x0, key, to) in [
-        (30.0, "Q", (v.tab + n - 1) % n),
-        (w - 60.0, "E", (v.tab + 1) % n),
+        (30.0, v.prev_key.as_str(), (v.tab.min(n - 1) + n - 1) % n),
+        (w - 60.0, v.next_key.as_str(), (v.tab.min(n - 1) + 1) % n),
     ] {
         hits.tabs
             .push((to, rect(x0, tab_top, x0 + 30.0, tab_bottom)));
@@ -469,14 +632,94 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     let listed: Vec<usize> = (0..v.rows.len())
         .filter(|&i| !matches!(v.rows[i], MenuRow::Action(_)))
         .collect();
-    let buttons: Vec<usize> = (0..v.rows.len())
-        .filter(|&i| matches!(v.rows[i], MenuRow::Action(_)))
-        .collect();
     let shown = if buttons.is_empty() {
         ROWS
     } else {
         ROWS_OVER_BUTTONS
     };
+    // The QUICK tab's cards: its first settings, three a line, over the rest of the list.
+    let cards: Vec<usize> = listed
+        .iter()
+        .copied()
+        .filter(|&i| matches!(v.rows[i], MenuRow::Setting { .. }))
+        .take(v.quick)
+        .collect();
+    // The heading over the cards is the cards' own: not a line of the list.
+    let last_card = cards.last().copied();
+    let listed: Vec<usize> = listed
+        .into_iter()
+        .filter(|&i| !cards.contains(&i) && !(last_card.is_some_and(|c| i < c) && matches!(v.rows[i], MenuRow::Heading(_))))
+        .collect();
+    const CARD_H: f32 = 104.0;
+    const CARD_GAP: f32 = 10.0;
+    let card_lines = cards.len().div_ceil(3);
+    let cards_h = card_lines as f32 * (CARD_H + CARD_GAP);
+    let list_top_at = LIST_TOP + cards_h;
+    let shown = if cards.is_empty() {
+        shown
+    } else {
+        shown.saturating_sub((cards_h / ROW_H).ceil() as usize).max(1)
+    };
+    for (n, &i) in cards.iter().enumerate() {
+        let MenuRow::Setting { label, value, tone, toggle, tags, dim, .. } = &v.rows[i] else {
+            continue;
+        };
+        let cw = (LIST_RIGHT - LIST_LEFT - 2.0 * CARD_GAP) / 3.0;
+        let x0 = LIST_LEFT + (n % 3) as f32 * (cw + CARD_GAP);
+        let y0 = LIST_TOP + (n / 3) as f32 * (CARD_H + CARD_GAP);
+        let (x1, y1) = (x0 + cw, y0 + CARD_H);
+        let picked = v.picked == i;
+        c.round_rect((p(x0), p(y0), p(x1), p(y1)), p(5.0), theme::GRAPH_BG, theme::GRAPH_BG, 1.0, None);
+        if picked {
+            c.round_rect((p(x0), p(y0), p(x1), p(y1)), p(5.0), theme::PINK, theme::CYAN, 0.35, None);
+            c.shade((p(x0), p(y0 + 2.0), p(x0 + 4.0), p(y1 - 2.0)), theme::PINK, theme::PINK, 1.0, 1.0);
+        }
+        c.round_rect(
+            (p(x0), p(y0), p(x1), p(y1)),
+            p(5.0),
+            if picked { theme::PINK } else { theme::DIVIDER },
+            if picked { theme::CYAN } else { theme::DIVIDER },
+            1.0,
+            Some(hair),
+        );
+        let small = font(14.0, false);
+        let name = cut(&mut c, label, small, px(cw - 28.0));
+        c.text_mid(px(x0 + 14.0), px(y0 + 20.0), &name, small, if *dim { theme::MUTED } else { theme::LABEL }, false);
+        let colour = if *dim { theme::MUTED } else { tone_colour(*tone) };
+        let shown_value = match toggle {
+            Some(_) => value.clone(),
+            None if picked && v.editing => format!("< {value} >"),
+            None => value.clone(),
+        };
+        // As large as fits on one line; else two lines, smaller (cut only past that).
+        let room = px(cw - 28.0);
+        let one = [22.0, 20.0, 18.5].into_iter().map(|size| font(size, true)).find(|&face| c.text_size(&shown_value, face).0 <= room);
+        match one {
+            Some(face) => {
+                c.text_mid(px(x0 + 14.0), px(y0 + 52.0), &shown_value, face, colour, false);
+            }
+            None => {
+                let face = font(17.0, true);
+                let (first, second) = two_lines(&mut c, &shown_value, face, room);
+                c.text_mid(px(x0 + 14.0), px(y0 + 43.0), &first, face, colour, false);
+                let second = cut(&mut c, &second, face, room);
+                c.text_mid(px(x0 + 14.0), px(y0 + 64.0), &second, face, colour, false);
+            }
+        }
+        let mut tx = px(x0 + 14.0);
+        let tag_face = font(12.0, true);
+        for (word, mark) in tags.iter().take(2) {
+            let tw = c.text_size(word, tag_face).0 + px(14.0);
+            if tx + tw > px(x1 - 10.0) {
+                break;
+            }
+            let (ty0, ty1) = (px(y0 + 74.0), px(y0 + 94.0));
+            c.round_rect((tx as f32, ty0 as f32, (tx + tw) as f32, ty1 as f32), p(3.0), mark_colour(*mark), mark_colour(*mark), 0.9, Some(hair));
+            c.text_mid(tx + px(7.0), (ty0 + ty1) / 2, word, tag_face, mark_colour(*mark), false);
+            tx += tw + px(6.0);
+        }
+        hits.rows.push((i, rect(x0, y0, x1, y1), None));
+    }
     let total = listed.len();
     let picked_at = listed.iter().position(|&i| i == v.picked);
     let top_row = list_top(v.top, picked_at, total, shown);
@@ -488,10 +731,10 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         .take(shown)
         .enumerate()
     {
-        let top = LIST_TOP + slot as f32 * ROW_H;
+        let top = list_top_at + slot as f32 * ROW_H;
         let mid = px(top + ROW_H / 2.0);
         let picked = v.picked == i;
-        let (label, value, tone, toggle, place, pending, dim) = match row {
+        let (label, value, tone, toggle, place, pending, dim, tags) = match row {
             MenuRow::Heading(name) => {
                 // A section: its name small and muted, a hairline under it.
                 let face = font(14.0, true);
@@ -525,7 +768,8 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
                 place,
                 pending,
                 dim,
-            } => (label, value, *tone, *toggle, *place, *pending, *dim),
+                tags,
+            } => (label, value, *tone, *toggle, *place, *pending, *dim, tags),
             MenuRow::Action(_) => continue,
         };
         if picked {
@@ -648,6 +892,21 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
                 end - c.text_mid(end, mid, &shown, face, colour, true)
             }
         };
+        // The tags, right to left before the value.
+        let tag_face = font(12.0, true);
+        let mut value_left = value_left;
+        for (word, mark) in tags.iter().rev() {
+            let tw = c.text_size(word, tag_face).0 + px(14.0);
+            let x1 = value_left - px(10.0);
+            let x0 = x1 - tw;
+            if x0 < label_x + px(160.0) {
+                break;
+            }
+            let (ty0, ty1) = (px(top + ROW_H / 2.0 - 10.0), px(top + ROW_H / 2.0 + 10.0));
+            c.round_rect((x0 as f32, ty0 as f32, x1 as f32, ty1 as f32), p(3.0), mark_colour(*mark), mark_colour(*mark), 0.9, Some(hair));
+            c.text_mid(x0 + px(7.0), mid, word, tag_face, mark_colour(*mark), false);
+            value_left = x0;
+        }
         let room = value_left - px(16.0) - label_x;
         let name = if pending {
             format!("{label} *")
@@ -661,7 +920,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     }
     // A scroll bar when not every row fits.
     if total > shown {
-        let (top, height) = (LIST_TOP, shown as f32 * ROW_H);
+        let (top, height) = (list_top_at, shown as f32 * ROW_H);
         c.round_rect(
             (
                 p(LIST_RIGHT + 6.0),
@@ -692,17 +951,12 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         );
     }
 
-    // The actions, as buttons under the list (a second line if they do not fit in one).
+    // The actions, as buttons under the list, where `place_buttons` put them.
     let face = font(15.0, true);
-    let (mut x, mut y) = (LIST_LEFT + 8.0, BUTTONS_TOP);
-    for &i in &buttons {
+    for &(i, x, y, bw) in &placed {
         let MenuRow::Action(text) = &v.rows[i] else {
             continue;
         };
-        let bw = c.text_size(text, face).0 as f32 / k + 32.0;
-        if x + bw > w - LIST_LEFT && x > LIST_LEFT + 8.0 {
-            (x, y) = (LIST_LEFT + 8.0, y + BUTTON_H + 10.0);
-        }
         let (x0, x1, y0, y1) = (x, x + bw, y, y + BUTTON_H);
         let mid = px(y + BUTTON_H / 2.0);
         if v.picked == i {
@@ -727,18 +981,60 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
             c.text_mid(px(x0 + 16.0), mid, text, face, theme::TEXT, false);
         }
         hits.rows.push((i, rect(x0, y0, x1, y1), None));
-        x = x1 + 10.0;
+        hits.buttons.push(i);
     }
 
     // Beside the list: what the row picked is and does.
     let right = px(w - 36.0);
     let left = px(ABOUT_LEFT);
     // The description stops above the buttons.
-    let floor = if buttons.is_empty() {
-        px(FOOT_LINE - 10.0)
+    let mut floor = if buttons.is_empty() {
+        px(foot_line - 10.0)
     } else {
         px(BUTTONS_TOP - 8.0)
     };
+    // The cards at the foot of the column: what the game runs at, and what waits for a restart.
+    let card_face = font(13.0, true);
+    let line_face = font(14.0, false);
+    if let Some(waiting) = &v.waiting {
+        let lines = waiting.rows.len().min(3) as i32;
+        let height = px(58.0) + lines * px(20.0);
+        let (y0, y1) = (floor - height, floor);
+        c.round_rect((left as f32, y0 as f32, right as f32, y1 as f32), p(5.0), theme::GRAPH_BG, theme::GRAPH_BG, 1.0, None);
+        c.round_rect((left as f32, y0 as f32, right as f32, y1 as f32), p(5.0), theme::AMBER, theme::AMBER, 0.8, Some(hair));
+        c.text_mid(left + px(12.0), y0 + px(16.0), &waiting.title, card_face, theme::AMBER, false);
+        for (n, row) in waiting.rows.iter().take(3).enumerate() {
+            let shown = cut(&mut c, row, line_face, right - left - px(24.0));
+            c.text_mid(left + px(12.0), y0 + px(36.0) + n as i32 * px(20.0), &shown, line_face, theme::TEXT, false);
+        }
+        let how = cut(&mut c, &waiting.how, line_face, right - left - px(24.0));
+        c.text_mid(left + px(12.0), y1 - px(14.0), &how, line_face, theme::LABEL, false);
+        floor = y0 - px(10.0);
+    }
+    if let Some(live) = &v.live {
+        let height = px(if live.memory.is_some() { 96.0 } else { 66.0 });
+        let (y0, y1) = (floor - height, floor);
+        if y0 > px(300.0) {
+            c.round_rect((left as f32, y0 as f32, right as f32, y1 as f32), p(5.0), theme::GRAPH_BG, theme::GRAPH_BG, 1.0, None);
+            c.round_rect((left as f32, y0 as f32, right as f32, y1 as f32), p(5.0), theme::DIVIDER, theme::DIVIDER, 1.0, Some(hair));
+            c.text_mid(left + px(12.0), y0 + px(16.0), &live.title, card_face, theme::MUTED, false);
+            let big = font(28.0, true);
+            let fw = c.text_mid(left + px(12.0), y0 + px(44.0), &live.figure, big, theme::MINT, false);
+            let rest = cut(&mut c, &live.line, line_face, right - left - fw - px(36.0));
+            c.text_mid(left + px(22.0) + fw, y0 + px(46.0), &rest, line_face, theme::LABEL, false);
+            if let Some(full) = live.memory {
+                let (bx0, bx1, by) = (left + px(12.0), right - px(12.0), y0 + px(66.0));
+                c.round_rect((bx0 as f32, by as f32, bx1 as f32, (by + px(6.0)) as f32), p(3.0), theme::DIVIDER, theme::DIVIDER, 1.0, None);
+                let fill = bx0 + ((bx1 - bx0) as f32 * full.clamp(0.0, 1.0)) as i32;
+                if fill > bx0 + px(6.0) {
+                    c.round_rect((bx0 as f32, by as f32, fill as f32, (by + px(6.0)) as f32), p(3.0), theme::PINK, theme::CYAN, 1.0, None);
+                }
+                let memory = cut(&mut c, &live.memory_line, font(13.0, false), right - left - px(24.0));
+                c.text_mid(left + px(12.0), y0 + px(84.0), &memory, font(13.0, false), theme::MUTED, false);
+            }
+            floor = y0 - px(10.0);
+        }
+    }
     let head = font(23.0, true);
     let mut top = px(140.0);
     for line in wrapped(&mut c, &v.about_title, head, right - left) {
@@ -846,29 +1142,29 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     c.shade(
         (
             p(LIST_LEFT),
-            p(FOOT_LINE),
+            p(foot_line),
             p(w - LIST_LEFT),
-            p(FOOT_LINE) + hair,
+            p(foot_line) + hair,
         ),
         theme::BORDER,
         theme::BORDER,
         1.0,
         1.0,
     );
-    let link_w = c.text_mid(px(w - 36.0), px(674.0), REPO, foot, theme::MUTED, true);
+    let link_w = c.text_mid(px(w - 36.0), px(foot_text), REPO, foot, theme::MUTED, true);
     let build = format!("darner {}", v.build);
     let link_w = link_w
         + px(18.0)
         + c.text_mid(
             px(w - 36.0) - link_w - px(18.0),
-            px(674.0),
+            px(foot_text),
             &build,
             foot,
             theme::LABEL,
             true,
         );
     let note = cut(&mut c, &v.note, foot, px(w - 72.0) - link_w - px(24.0));
-    c.text_mid(px(36.0), px(674.0), &note, foot, theme::AMBER, false);
+    c.text_mid(px(36.0), px(foot_text), &note, foot, theme::AMBER, false);
 
     // The reset question over the middle of the box.
     if let Some(q) = &v.question {
@@ -952,16 +1248,27 @@ fn ground(r: u8, g: u8, b: u8) -> bool {
 
 /// The menu painted for an output `width` x `height` as the overlay takes a painted picture:
 /// its size and RGBA pixels, the ground `v.see` percent see-through; none if it does not fit.
+/// Where its parts are is kept for clicks ([`hit_at`]).
 pub fn paint(v: &MenuView, width: u32, height: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
-    paint_scaled(v, (width, height), height)
+    let (picture, hits) = paint_scaled(v, (width, height), height)?;
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(hits);
+    Some(picture)
 }
 
-/// [`paint`], the box laid out as for a picture `scale` lines high.
+/// Whether the menu can be painted for an output `width` x `height` (`darner-hle`'s
+/// `look::show` asks at 1280x720 before it shows the menu). Unlike [`paint`] it leaves the
+/// parts' places as they are: a click is tested against the box on screen, and a trial
+/// at another size in between made the box's rows and tabs jump under the mouse.
+pub fn fits(v: &MenuView, width: u32, height: u32) -> bool {
+    paint_scaled(v, (width, height), height).is_some()
+}
+
+/// [`paint`], the box laid out as for a picture `scale` lines high, with where its parts are.
 fn paint_scaled(
     v: &MenuView,
     (width, height): (u32, u32),
     scale: u32,
-) -> Option<(u32, u32, Vec<[u8; 4]>)> {
+) -> Option<((u32, u32, Vec<[u8; 4]>), Hits)> {
     let (c, mut hits) = render(v, scale)?;
     if c.width > width.max(1) || c.height > height.max(1) {
         // A picture smaller than the box (a small window): the box at the scale it fits.
@@ -984,8 +1291,7 @@ fn paint_scaled(
     // Where the overlay puts it: in the middle of the output.
     hits.output = (width, height);
     hits.at = ((width - c.width) / 2, (height - c.height) / 2);
-    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(hits);
-    Some((c.width, c.height, px))
+    Some(((c.width, c.height, px), hits))
 }
 
 #[cfg(test)]
@@ -1025,6 +1331,7 @@ mod tests {
             place: toggle.is_none().then_some((2, 5)),
             pending: false,
             dim: false,
+            tags: Vec::new(),
         };
         let mut rows = vec![MenuRow::Heading("OUTPUT".into())];
         rows.extend((0..20).map(|i| {
@@ -1053,7 +1360,41 @@ mod tests {
             question: None,
             see: 0,
             text: 1.0,
+            quick: 0,
+            search: None,
+            search_hint: String::new(),
+            live: None,
+            waiting: None,
+            prev_key: "Q".into(),
+            next_key: "E".into(),
+            editing: false,
         }
+    }
+
+    /// F1's thirteen buttons need three lines; the box was laid out for two, so the third ran
+    /// over the foot's line (a grey line through its buttons). The box grows by the line.
+    #[test]
+    fn a_third_line_of_buttons_grows_the_box_and_stays_above_the_foot() {
+        let plain = view();
+        let (c, _) = render(&plain, 1080).expect("painted");
+        let k = c.width as f32 / BOX_W;
+        assert_eq!(c.height, (BOX_H * k).round() as u32, "no buttons: the box as laid out");
+
+        let mut v = view();
+        let first = v.rows.len();
+        for name in [
+            "EXPORT SETTINGS", "IMPORT SETTINGS", "PRELOAD SHADERS", "CLEAR SHADER CACHE",
+            "RESET ALL TO PLAY DEFAULTS", "EXPORT SAVE (TO SAVES IN THE GAME FOLDER)",
+            "IMPORT SAVE (PICK FROM SAVES)", "AUTO-DETECT: RUN AGAIN", "ZIP LOGS FOR A BUG REPORT",
+            "CLOSE", "SAVE AND CLOSE GAME", "SAVE AND RESTART NOW", "SAVE FOR NEXT START",
+        ] {
+            v.rows.push(MenuRow::Action(name.into()));
+        }
+        let (c, h) = render(&v, 1080).expect("painted");
+        let lowest = h.rows.iter().filter(|r| r.0 >= first).map(|r| r.1[3]).max().expect("buttons");
+        let foot = c.height as f32 - (BOX_H - FOOT_LINE) * k;
+        assert!(c.height > (BOX_H * k).round() as u32, "the box grew");
+        assert!((lowest as f32) < foot, "the last button ({lowest}) ends above the foot's line ({foot})");
     }
 
     #[test]
@@ -1098,6 +1439,24 @@ mod tests {
         assert_eq!(list_top(Some((12, false)), None, 30, 10), 12, "a button picked: the list stays");
     }
 
+    /// `look::show`'s trial at 1280x720 lays the box out larger for its output than the
+    /// box on a 3840x2160 screen, so the same place on screen is another part of it: had the
+    /// trial kept its parts' places ([`paint`] does, [`fits`] does not), a click between it
+    /// and the next painting was tested against the wrong box (rows flickered under a still
+    /// mouse, tabs took no click).
+    #[test]
+    fn the_trial_size_puts_the_parts_elsewhere_so_fits_keeps_no_places() {
+        let v = view();
+        let (_, real) = paint_scaled(&v, (3840, 2160), 2160).expect("painted");
+        let (_, trial) = paint_scaled(&v, (1280, 720), 720).expect("painted");
+        let (tab, r) = real.tabs[real.tabs.len() / 2];
+        // The middle of a tab on screen, as a point of each output.
+        let (x, y) = (real.at.0 + (r[0] + r[2]) / 2, real.at.1 + (r[1] + r[3]) / 2);
+        assert_eq!(real.hit((x, y)), Some(Hit::Tab(tab)));
+        assert_ne!(trial.hit((x / 3, y / 3)), Some(Hit::Tab(tab)));
+        assert!(fits(&v, 1280, 720));
+    }
+
     #[test]
     fn clicks_find_the_tab_the_row_its_back_arrow_and_the_buttons() {
         let mut v = view();
@@ -1110,6 +1469,7 @@ mod tests {
             place: Some((1, 3)),
             pending: false,
             dim: false,
+            tags: Vec::new(),
         });
         let button = v.rows.len() - 2;
         let chooser = v.rows.len() - 1;
@@ -1199,42 +1559,96 @@ fn tests_view() -> MenuView {
         place,
         pending: false,
         dim: false,
+        tags: Vec::new(),
     };
-    MenuView {
+    let tagged = |r: MenuRow, tags: &[(&str, Mark)]| match r {
+        MenuRow::Setting { label, value, tone, toggle, place, pending, dim, .. } => MenuRow::Setting {
+            label,
+            value,
+            tone,
+            toggle,
+            place,
+            pending,
+            dim,
+            tags: tags.iter().map(|(w, m)| (w.to_string(), *m)).collect(),
+        },
+        other => other,
+    };
+    let page = std::env::var("DARNER_MENU_PICTURE_PAGE").unwrap_or_default();
+    let mut v = MenuView {
         hover_tab: None,
         top: None,
-        title: "SETTINGS".into(),
-        hint: "F1 closes  Q/E tabs  Enter list  X default".into(),
-        tabs: ["PICTURE", "SCREEN EFFECTS", "LIGHTING", "MEMORY", "FRAME GENERATION", "DISPLAY AND INFO", "STATS PANEL (F3)", "CONTROLS", "TOOLS", "ADVANCED (FOR TESTS)"]
+        title: "DARNER SETTINGS".into(),
+        hint: "ESC BACK   ENTER SELECT   Q/E SWITCH TAB   SPACE DEFAULT   F ALL DEFAULTS".into(),
+        tabs: ["QUICK", "PICTURE", "SCREEN EFFECTS", "LIGHTING", "SHADOWS", "MEMORY", "FRAME GENERATION", "DISPLAY AND INFO", "STATS PANEL (F3)", "CONTROLS", "TOOLS", "ADVANCED (FOR TESTS)"]
             .map(String::from)
             .to_vec(),
         tab: 0,
         rows: vec![
-            MenuRow::Heading("OUTPUT".into()),
-            row("Console", "Xbox Series X", Tone::Choice, None, Some((1, 2))),
-            row("Resolution", "2560x1440", Tone::Choice, None, Some((3, 6))),
-            row("Frame-rate cap", "Unlocked", Tone::Plain, None, Some((22, 22))),
-            row("Reflex", "On", Tone::On, Some(true), None),
-            MenuRow::Heading("UPSCALER".into()),
-            row("Upscaler", "Default", Tone::Off, None, Some((1, 4))),
-            row("Upscaler mode", "DLAA", Tone::Plain, None, Some((2, 6))),
-            row("Sharpening", "Off", Tone::Off, Some(false), None),
-            MenuRow::Action("PRELOAD SHADERS".into()),
-            MenuRow::Action("CLEAR SHADER CACHE".into()),
-            MenuRow::Action("RESTART GAME".into()),
+            MenuRow::Heading("THE SETTINGS THAT MATTER MOST".into()),
+            tagged(row("Preset", "High", Tone::Choice, None, Some((3, 5))), &[("FOR YOUR CARD", Mark::Info)]),
+            tagged(row("Resolution", "2560x1440", Tone::Choice, None, Some((4, 7))), &[("RESTART", Mark::Warn)]),
+            row("DLSS/FSR4", "ULTRA QUALITY · 1920X1080", Tone::Plain, None, Some((2, 6))),
+            row("Frame generation", "2x", Tone::On, None, Some((2, 4))),
+            row("Ray tracing", "On", Tone::On, Some(true), None),
+            row("Input mode", "DUALSENSE (NATIVE)", Tone::Choice, None, Some((3, 4))),
+            MenuRow::Heading("CHANGED THIS SESSION".into()),
+            tagged(row("Soft shadows", "Ultra", Tone::Plain, None, Some((5, 5))), &[("UNTESTED", Mark::Quiet)]),
+            row("Frame-rate cap", "60", Tone::Plain, None, Some((3, 7))),
+            MenuRow::Action("SAVE AND RESTART".into()),
             MenuRow::Action("EXPORT SETTINGS".into()),
-            MenuRow::Action("IMPORT SETTINGS".into()),
         ],
-        picked: 2,
-        about_title: "RESOLUTION".into(),
-        about: "Output size the title renders at: its window, its back buffers and the targets sized from the output.".into(),
-        values: ["Default", "3840x2160", "2560x1440", "1920x1080", "1280x720"].iter().enumerate().map(|(i, s)| (s.to_string(), i == 2)).collect(),
+        picked: 1,
+        about_title: "PRESET".into(),
+        about: "Sets several rows at once for this card. A row changed by hand makes it CUSTOM.".into(),
+        values: ["Low", "Medium", "High", "Ultra", "Custom"].iter().enumerate().map(|(i, s)| (s.to_string(), i == 2)).collect(),
         choosing: None,
-        notes: vec!["Takes effect at the next start\tThis run: 2560x1440".into()],
+        notes: Vec::new(),
         note: String::new(),
-        build: "v2026.12.09.02".into(),
+        build: "v2026.12.12.04".into(),
         question: None,
         see: 0,
         text: 1.0,
+        quick: 6,
+        search: None,
+        search_hint: "/  Search every setting".into(),
+        live: Some(Live {
+            title: "NOW".into(),
+            figure: "58".into(),
+            line: "fps · card 87% busy".into(),
+            memory: Some(0.74),
+            memory_line: "Video memory 11.2 of 15.2 GB · shader heap 2048 MB".into(),
+        }),
+        waiting: Some(Waiting {
+            title: "WAITING FOR A RESTART".into(),
+            rows: vec!["Resolution: 2560x1440".into()],
+            how: "Save and restart applies it".into(),
+        }),
+        prev_key: "Q".into(),
+        next_key: "E".into(),
+        editing: false,
+    };
+    if page == "pad" {
+        // A PlayStation pad: its keys, and the last card taken (left and right change it).
+        v.prev_key = "L1".into();
+        v.next_key = "R1".into();
+        v.hint = "CIRCLE BACK   CROSS SELECT   SQUARE RESET TO DEFAULT   TRIANGLE RESET ALL".into();
+        v.picked = 6;
+        v.editing = true;
     }
+    if page == "search" {
+        v.tab = usize::MAX;
+        v.quick = 0;
+        v.search = Some("shad".into());
+        v.rows = vec![
+            MenuRow::Heading("12 ROWS MATCH \"SHAD\"".into()),
+            tagged(row("Soft shadows", "Ultra", Tone::Plain, None, Some((5, 5))), &[("SHADOWS", Mark::Quiet), ("UNTESTED", Mark::Quiet)]),
+            tagged(row("Ray-traced sun shadows", "High", Tone::Plain, None, Some((3, 4))), &[("SHADOWS", Mark::Quiet)]),
+            tagged(row("Distant RT shadows", "On", Tone::On, Some(true), None), &[("LIGHTING", Mark::Quiet)]),
+            tagged(row("Sun shadow quality", "Default", Tone::Off, None, Some((1, 5))), &[("SHADOWS", Mark::Quiet)]),
+        ];
+        v.picked = 1;
+        v.waiting = None;
+    }
+    v
 }

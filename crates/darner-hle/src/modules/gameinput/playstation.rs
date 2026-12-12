@@ -18,6 +18,7 @@
 //! Linux's `hid-playstation` and `hid-sony` drivers read and write. This
 //! reader opens Sony's pads only; other HID pads are [`super::generic`]'s.
 
+use super::hotkeys::{CREATE, TOUCHPAD};
 use super::{
     A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER,
     RIGHT_STICK, UP, VIEW, X, Y,
@@ -789,11 +790,11 @@ const BUTTONS: [(usize, u8, u32); 11] = [
     (0, 0x80, Y), // triangle
     (1, 0x01, LEFT_SHOULDER),
     (1, 0x02, RIGHT_SHOULDER),
-    (1, 0x10, VIEW), // create
+    (1, 0x10, CREATE), // create: ours, not the title's View (`super::hotkeys`)
     (1, 0x20, MENU), // options
     (1, 0x40, LEFT_STICK),
     (1, 0x80, RIGHT_STICK),
-    (2, 0x02, VIEW), // touchpad click
+    (2, 0x02, VIEW | TOUCHPAD), // touchpad click: Select
 ];
 
 /// Offsets of `(sticks, triggers, buttons)` inside a Sony HID input report.
@@ -825,7 +826,8 @@ fn raw_clicks(pad: Sony, report: &[u8], bluetooth: bool) -> (bool, bool) {
 }
 
 /// Applies a split-click right-half override (`VIEW` -> `MENU`) while keeping
-/// `VIEW` set if Create/Share is held simultaneously.
+/// `VIEW` set if Create/Share is held simultaneously and gives View
+/// (`DARNER_PS_CREATE_SELECT=1`).
 #[cfg(any(windows, test))]
 fn apply_split_click(state: &mut PadState, create_held: bool) {
     if !create_held {
@@ -852,11 +854,15 @@ pub(super) fn parse(pad: Sony, report: &[u8], bluetooth: bool) -> Option<PadStat
     let bytes = &report[buttons..buttons + 3];
     // 0 to 255 with 128 centred; down is positive on the pad, up here.
     let axis = |v: u8| ((f32::from(v) - 127.5) / 127.5).clamp(-1.0, 1.0);
+    let mut pressed = BUTTONS
+        .iter()
+        .filter(|&&(byte, mask, _)| bytes[byte] & mask != 0)
+        .fold(hat(bytes[0]), |all, &(_, _, bit)| all | bit);
+    if pressed & CREATE != 0 && super::hotkeys::create_is_select() {
+        pressed |= VIEW;
+    }
     Some(PadState {
-        buttons: BUTTONS
-            .iter()
-            .filter(|&&(byte, mask, _)| bytes[byte] & mask != 0)
-            .fold(hat(bytes[0]), |all, &(_, _, bit)| all | bit),
+        buttons: pressed,
         left_trigger: f32::from(report[triggers]) / 255.0,
         right_trigger: f32::from(report[triggers + 1]) / 255.0,
         left_x: axis(report[sticks]),
@@ -913,6 +919,34 @@ fn crc32(parts: &[&[u8]]) -> u32 {
         }
     }
     !crc
+}
+
+/// Bytes of a DualSense Bluetooth haptics report (`0x32`): the ID, 137 bytes of packets and
+/// the CRC.
+pub(super) const BT_HAPTICS_LEN: usize = 142;
+/// Audio bytes in one: 32 stereo frames of 8-bit samples at 3 kHz (10.67 ms).
+pub(super) const BT_HAPTICS_PCM: usize = 64;
+
+/// The DualSense's Bluetooth haptics report, which carries the actuators' audio where
+/// a wired pad has its USB audio endpoint: ID `0x32`, a tag byte, then two packets
+/// (each a header byte with the packet id in its low six bits and bit 7 set when a
+/// length follows, then the length): `0x11` of 7 bytes (`FE 00 00 00 00 FF n`, `n` a
+/// counter that goes up each report) and `0x12` of 64 bytes, the samples, stereo
+/// interleaved; the rest zero; the CRC-32 Sony's Bluetooth output reports carry (over
+/// `0xA2` and bytes 0..138) in the last four, little-endian. Layout after a public
+/// proof of concept (see the licence notices).
+pub(super) fn bt_haptics_report(counter: u8, pcm: &[u8; BT_HAPTICS_PCM]) -> [u8; BT_HAPTICS_LEN] {
+    let mut r = [0u8; BT_HAPTICS_LEN];
+    r[0] = 0x32;
+    r[2] = 0x80 | 0x11;
+    r[3] = 7;
+    r[4..11].copy_from_slice(&[0xFE, 0, 0, 0, 0, 0xFF, counter]);
+    r[11] = 0x80 | 0x12;
+    r[12] = BT_HAPTICS_PCM as u8;
+    r[13..13 + BT_HAPTICS_PCM].copy_from_slice(pcm);
+    let crc = crc32(&[&[0xA2], &r[..BT_HAPTICS_LEN - 4]]);
+    r[BT_HAPTICS_LEN - 4..].copy_from_slice(&crc.to_le_bytes());
+    r
 }
 
 /// The output report that sets the motors (`low` the left, heavy one;
@@ -1051,7 +1085,7 @@ pub(super) fn release_report(
 }
 
 #[cfg(windows)]
-pub(super) use host::{hid_paths, pads_into, rumble, stop_rumble};
+pub(super) use host::{bluetooth_haptics_pad, close_writer, hid_paths, open_writer, pads_into, rumble, stop_rumble, write_report};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -1245,6 +1279,60 @@ mod host {
     /// its address: not opened again on every scan (two feature reports
     /// and a log line each time) while that pad stays open.
     static TWINS: Mutex<Vec<(Vec<u16>, [u8; 6])>> = Mutex::new(Vec::new());
+    /// The DualSense open over Bluetooth that haptics go to (its id and path): its
+    /// actuators take their audio in output reports there, not through an audio endpoint.
+    static BT_HAPTICS: Mutex<Option<(u64, Vec<u16>)>> = Mutex::new(None);
+
+    /// The DualSense over Bluetooth haptics can be sent to, if one is open: its id (which
+    /// changes when it reconnects) and HID path.
+    pub(in super::super) fn bluetooth_haptics_pad() -> Option<(u64, Vec<u16>)> {
+        BT_HAPTICS.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// A second handle on the pad at `path` for writing, with its own event, so its
+    /// writes do not wait on the reader's (`close_writer` closes both).
+    pub(in super::super) fn open_writer(path: &[u16]) -> Option<(usize, usize)> {
+        let mut name = path.to_vec();
+        name.push(0);
+        // SAFETY: a terminated path; no security attributes or template.
+        let handle = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_OVERLAPPED,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        // SAFETY: an unnamed auto-reset event.
+        let event = unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) };
+        if event.is_null() {
+            // SAFETY: opened above.
+            unsafe { CloseHandle(handle) };
+            return None;
+        }
+        Some((handle as usize, event as usize))
+    }
+
+    /// One report through a handle from [`open_writer`]; `false` when it did not go out.
+    pub(in super::super) fn write_report(writer: (usize, usize), report: &[u8]) -> bool {
+        write(writer.0 as HANDLE, writer.1 as HANDLE, report)
+    }
+
+    /// Closes a handle from [`open_writer`].
+    pub(in super::super) fn close_writer(writer: (usize, usize)) {
+        // SAFETY: both were made by `open_writer` and are closed once.
+        unsafe {
+            CloseHandle(writer.0 as HANDLE);
+            CloseHandle(writer.1 as HANDLE);
+        }
+    }
+
 
     fn fill_states_at(pads: &[Pad], now: Instant, out: &mut Vec<(u64, PadState)>) {
         out.clear();
@@ -1336,6 +1424,12 @@ mod host {
     /// waiting [`stop_rumble`] call, and deactivates PS5-only hooks when no
     /// PlayStation pad remains connected.
     pub(super) fn on_pad_disconnected(id: u64) {
+        {
+            let mut bt = BT_HAPTICS.lock().unwrap_or_else(PoisonError::into_inner);
+            if bt.as_ref().is_some_and(|(open, _)| *open == id) {
+                *bt = None;
+            }
+        }
         let any_open = {
             let mut pads = lock();
             pads.retain(|pad| pad.id != id);
@@ -1642,6 +1736,9 @@ mod host {
                 continue;
             };
             tracing::info!(path = %lower, pad = name, bluetooth, "PlayStation pad connected");
+            if bluetooth && pad == Sony::DualSense {
+                *BT_HAPTICS.lock().unwrap_or_else(PoisonError::into_inner) = Some((id, path.clone()));
+            }
             let was_connected = CONNECTED_NOW.swap(true, Ordering::AcqRel);
             sync_active_hooks();
             super::super::haptics::on_playstation_connected();
@@ -1849,7 +1946,7 @@ mod host {
                             now,
                         );
                         if out.click_as_menu {
-                            apply_split_click(&mut state, create_held);
+                            apply_split_click(&mut state, create_held && super::super::hotkeys::create_is_select());
                         }
                         if out.map_pan != [0.0, 0.0] {
                             crate::mapmouse::on_touchpad_drag(out.map_pan[0], out.map_pan[1]);
@@ -2204,7 +2301,7 @@ mod tests {
         report[7] = 0x02; // touchpad click
         report[8] = 128; // L2 halfway
         let pad = parse(Sony::DualSense, &report, true).unwrap();
-        assert_eq!(pad.buttons, B | DOWN | VIEW);
+        assert_eq!(pad.buttons, B | DOWN | VIEW | TOUCHPAD);
         assert!((pad.left_trigger - 0.5).abs() < 0.01);
     }
 
@@ -2247,7 +2344,7 @@ mod tests {
         full.resize(78, 0);
         let pad = parse(Sony::DualSense, &full, true).unwrap();
         assert_eq!(pad, parse(Sony::DualSense, &usb, false).unwrap());
-        assert_eq!(pad.buttons, Y | LEFT_STICK | VIEW);
+        assert_eq!(pad.buttons, Y | LEFT_STICK | VIEW | TOUCHPAD);
         assert_eq!(
             (pad.left_x, pad.left_y, pad.right_x, pad.right_y),
             (1.0, -1.0, -1.0, -1.0)
@@ -2271,7 +2368,7 @@ mod tests {
         usb[8] = 0;
         usb[9] = 255;
         let pad = parse(Sony::DualShock4, &usb, false).unwrap();
-        assert_eq!(pad.buttons, B | RIGHT | VIEW | RIGHT_STICK);
+        assert_eq!(pad.buttons, B | RIGHT | VIEW | TOUCHPAD | CREATE | RIGHT_STICK, "share is ours (CREATE), the touchpad Select");
         assert_eq!(
             (pad.right_x, pad.right_y, pad.right_trigger),
             (1.0, 1.0, 1.0)
@@ -2303,6 +2400,25 @@ mod tests {
         assert!(dongle_empty(&report));
         // only the 64-byte USB report says so
         assert!(!dongle_empty(&report[..32]));
+    }
+
+    #[test]
+    fn the_bluetooth_haptics_report_carries_the_samples_and_the_crc() {
+        let pcm: [u8; BT_HAPTICS_PCM] = std::array::from_fn(|i| i as u8);
+        let r = bt_haptics_report(5, &pcm);
+        assert_eq!(r.len(), 142);
+        assert_eq!(r[..13], [0x32, 0, 0x91, 7, 0xFE, 0, 0, 0, 0, 0xFF, 5, 0x92, 64]);
+        assert_eq!(r[13..77], pcm);
+        assert!(r[77..138].iter().all(|&b| b == 0));
+        // The CRC's seed is the register after 0xA2, as the proof of concept writes it.
+        let mut reg = !0xEADA_2D49u32;
+        for &b in &r[..138] {
+            reg ^= u32::from(b);
+            for _ in 0..8 {
+                reg = (reg >> 1) ^ (0xEDB8_8320 & (reg & 1).wrapping_neg());
+            }
+        }
+        assert_eq!(r[138..], (!reg).to_le_bytes());
     }
 
     #[test]

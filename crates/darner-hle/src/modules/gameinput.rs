@@ -26,6 +26,8 @@ use crate::{HleExport, HleModule};
 
 pub mod mouse;
 mod haptics;
+// Controller hotkeys (`DARNER_PAD_HOTKEYS`): Create + touchpad for first person.
+mod hotkeys;
 mod taps;
 mod playstation;
 mod ps5_trigger;
@@ -82,6 +84,78 @@ pub fn xinput_pad_present() -> bool {
 #[cfg(not(windows))]
 pub fn xinput_pad_present() -> bool {
     false
+}
+
+/// What a window of ours shown before the title starts (the profile picker) takes from the
+/// pads: any pad's d-pad or left stick, its bottom face button (A, Cross) to confirm, its right
+/// one (B, Circle) to go back and its top one (Y, Triangle).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MenuPad {
+    pub up: bool,
+    pub down: bool,
+    pub left: bool,
+    pub right: bool,
+    pub confirm: bool,
+    pub back: bool,
+    pub top: bool,
+    /// A PlayStation pad is among them (for the button names shown).
+    pub playstation: bool,
+}
+
+fn menu_pad_from(buttons: u32, x: f32, y: f32, into: &mut MenuPad) {
+    const TILT: f32 = 0.6;
+    into.up |= buttons & UP != 0 || y > TILT;
+    into.down |= buttons & DOWN != 0 || y < -TILT;
+    into.left |= buttons & LEFT != 0 || x < -TILT;
+    into.right |= buttons & RIGHT != 0 || x > TILT;
+    into.confirm |= buttons & A != 0;
+    into.back |= buttons & B != 0;
+    into.top |= buttons & Y != 0;
+}
+
+/// The pads' state for such a window: XInput's four slots (an empty one is asked again only
+/// every two seconds: it is slow to answer), the PlayStation pads and the generic ones, as
+/// the title gets them later. Meant to be called from a thread of the window's, every few
+/// milliseconds.
+#[cfg(windows)]
+pub fn menu_pad() -> MenuPad {
+    use std::sync::Mutex;
+    use std::time::Instant;
+    use windows_sys::Win32::UI::Input::XboxController::{XINPUT_STATE, XInputGetState};
+    static EMPTY_UNTIL: Mutex<[Option<Instant>; 4]> = Mutex::new([None; 4]);
+    let mut pad = MenuPad::default();
+    let now = Instant::now();
+    let mut empty = EMPTY_UNTIL.lock().unwrap_or_else(|e| e.into_inner());
+    for slot in 0..4usize {
+        if empty[slot].is_some_and(|until| now < until) {
+            continue;
+        }
+        let mut state = XINPUT_STATE::default();
+        // SAFETY: room for the state.
+        if unsafe { XInputGetState(slot as u32, &mut state) } != 0 {
+            empty[slot] = Some(now + Duration::from_secs(2));
+            continue;
+        }
+        empty[slot] = None;
+        let g = state.Gamepad;
+        let bit = |mask: u16, ours: u32| if g.wButtons & mask != 0 { ours } else { 0 };
+        let buttons = bit(0x1, UP) | bit(0x2, DOWN) | bit(0x4, LEFT) | bit(0x8, RIGHT) | bit(0x1000, A) | bit(0x2000, B) | bit(0x8000, Y);
+        menu_pad_from(buttons, f32::from(g.sThumbLX) / 32767.0, f32::from(g.sThumbLY) / 32767.0, &mut pad);
+    }
+    drop(empty);
+    let mut others = Vec::new();
+    playstation::pads_into(&mut others);
+    pad.playstation = !others.is_empty();
+    generic::others_into(&mut others);
+    for (_, state) in &others {
+        menu_pad_from(state.buttons, state.left_x, state.left_y, &mut pad);
+    }
+    pad
+}
+
+#[cfg(not(windows))]
+pub fn menu_pad() -> MenuPad {
+    MenuPad::default()
 }
 
 /// Installs the DualSense adaptive-trigger, R2 vehicle notch, PS5 rumble curve,
@@ -610,8 +684,10 @@ fn menu_poll_state(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> (u32, 
         // View + Menu (Back+Start / Create+Options) or LB + RB + View.
         const CHORD_VIEW_MENU: u32 = VIEW | MENU;
         const CHORD_BUMPERS_VIEW: u32 = LEFT_SHOULDER | RIGHT_SHOULDER | VIEW;
-        if (pad.buttons & CHORD_VIEW_MENU) == CHORD_VIEW_MENU
-            || (pad.buttons & CHORD_BUMPERS_VIEW) == CHORD_BUMPERS_VIEW
+        // The PlayStation pad's Create counts as View here, as it did (`hotkeys::CREATE`).
+        let chord = pad.buttons | if pad.buttons & hotkeys::CREATE != 0 { VIEW } else { 0 };
+        if (chord & CHORD_VIEW_MENU) == CHORD_VIEW_MENU
+            || (chord & CHORD_BUMPERS_VIEW) == CHORD_BUMPERS_VIEW
         {
             held |= menu::TOGGLE;
         }
@@ -631,9 +707,10 @@ fn menu_poll_state(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> (u32, 
 /// The settings menu's share of a poll (`crate::settings`): the actions
 /// held on the host's pads and keyboard. While the menu takes the input
 /// the title gets pads at rest and no keys.
-fn menu_input(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> bool {
+fn menu_input(pads: &[Option<PadState>; PADS], keys: &[KeyState], fired: u32) -> bool {
     use crate::settings as menu;
     let (held, pad_buttons, raw_vks) = menu_poll_state(pads, keys);
+    let held = held | fired;
     let pad_pressed = pads.iter().flatten().any(PadState::pressed);
     if pad_pressed || !keys.is_empty() {
         menu::from_pad(pad_pressed && keys.is_empty());
@@ -1034,7 +1111,7 @@ impl Hub {
             // An outside tool's pads (`DARNER_REMOTE`), on this poll thread.
             remote_pads(&mut pads);
             // `DARNER_TRAINER=1`: publish host pad buttons to Z-ROX's shared page and hold menu buttons while open.
-            let all_buttons = pads.iter().flatten().fold(0u32, |b, p| b | p.buttons);
+            let all_buttons = pads.iter().flatten().fold(0u32, |b, p| b | p.buttons) & !hotkeys::OURS;
             let held_by_trainer = menu_share::exchange(all_buttons);
             if held_by_trainer != 0 {
                 for pad in pads.iter_mut().flatten() {
@@ -1049,9 +1126,12 @@ impl Hub {
         #[cfg(feature = "diagnostics")]
         let keys = record_keys(keys);
         let keys = perf_key(keys);
+        // `DARNER_PAD_HOTKEYS`: a fired combination's buttons leave the pads here.
+        let mut pads = pads;
+        let hot = hotkeys::apply(&mut pads);
         // Neutralise mapped mouse buttons as well as host keys/pads while
         // the settings overlay or pipeline prewarm owns input.
-        let blocked = menu_input(&pads, &keys) || darner_gpu::pipeline::holding_input();
+        let blocked = menu_input(&pads, &keys, hot) || darner_gpu::pipeline::holding_input();
         // `DARNER_PAUSE_IDLE_SECS`: the player's input wakes the idle power saver.
         if !keys.is_empty() || pads.iter().flatten().any(PadState::pressed) {
             darner_gpu::pauseidle::note_input();
@@ -1059,7 +1139,10 @@ impl Hub {
         // `DARNER_SKIP_START`: A pressed for the player at the start screen.
         let press = start_press::now(blocked);
         start_press::NOW.store(press, std::sync::atomic::Ordering::Relaxed);
-        let mut pads = pads;
+        // Create and the touchpad bit are ours, never the title's.
+        for pad in pads.iter_mut().flatten() {
+            pad.buttons &= !hotkeys::OURS;
+        }
         if press {
             for pad in pads.iter_mut().flatten() {
                 pad.buttons |= A;

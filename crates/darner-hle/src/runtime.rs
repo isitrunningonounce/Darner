@@ -98,6 +98,9 @@ pub struct Title {
     /// Game saves live beside it ([`Title::saves`]).
     pub storage: PathBuf,
     pub storage_bytes: u64,
+    /// The title's shared data folder when the storage is a player profile's own
+    /// (`crate::profiles`): the layer's settings stay there, shared by every profile.
+    pub shared: Option<PathBuf>,
 }
 
 impl Title {
@@ -118,6 +121,7 @@ impl Title {
             store_id: get("Game/StoreId").unwrap_or_default().to_owned(),
             storage: PathBuf::new(),
             storage_bytes: storage_mb.unwrap_or(0) << 20,
+            shared: None,
         }
     }
 
@@ -130,6 +134,9 @@ impl Title {
     /// The layer's settings file for the title (`crate::settings`): beside
     /// the saves.
     pub fn settings_file(&self) -> PathBuf {
+        if let Some(shared) = &self.shared {
+            return shared.join("settings.ini");
+        }
         self.storage.with_file_name("settings.ini")
     }
 }

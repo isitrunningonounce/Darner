@@ -1,0 +1,518 @@
+//! Title reflection brightness for Ray Reconstruction's own samples (`DARNER_RR_REFLECTION_ENERGY`).
+//!
+//! The title's opaque reflection chain (its spatial filter and temporal resolve)
+//! compresses samples with `x / (1 + s * Y(x))`,
+//! averages them, and expands the mean with `/(1 - s * Y)`. That equals the weighted mean
+//! `sum(w * x) / sum(w)` with `w(x) = 1 / (1 + s * Y(x))`: a bright sample counts less, while a
+//! uniform bright surface keeps its level because all weights match.
+//!
+//! Under Ray Reconstruction the title filters are off and the plain opaque reflection resolve
+//! (`4031c6c05fa7ec48`) stores each pixel's raw traced sample. Without weighting, Ray Reconstruction
+//! converges to the plain mean, which is about twice as bright as stock DLSS Super Resolution on
+//! floors that reflect a bright exterior source.
+//!
+//! This pass runs right after `4031c6c05fa7ec48` and applies the two-stage weight normalisation
+//! directly to each pixel's own sample of the current frame, with no temporal history:
+//!
+//! 1. Stage 1 (spatial kernel, `s1 = cb[0x190] * exposure * in_scale`): over a small hashed group `G`
+//!    of `K` nearby ray pixels with matching normal and roughness, form the weighted luma mean `A`
+//!    and mean weight `mean_G(w1)`.
+//! 2. Stage 2 (temporal resolve, `s2 = cb[0x90] * exposure * in_scale`): evaluate `w2(A)` and its
+//!    mean `mean_W(w2(A))` over a 9x9 window `W` of matching pixels.
+//! 3. Scale the pixel's own sample by `(w1(x) / mean_G(w1)) * (w2(A) / mean_W(w2(A)))`.
+//!
+//! By symmetry across `G`, the mean of the scaled samples matches the two-stage weighted mean
+//! `E[A * w2(A)] / E[w2(A)]` while keeping each pixel's own sample independent of its neighbours.
+
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
+
+use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R32_UINT};
+
+use crate::host::HostList;
+use crate::object::This;
+
+/// Views per dispatch: samples, ray words, material (normal + roughness), exposure, scales, frame, lit target.
+const RUN: u32 = 7;
+const RUNS: u32 = 256;
+
+const SOURCE: &str = r#"
+#define RS "RootConstants(num32BitConstants=8, b0), DescriptorTable(SRV(t0, numDescriptors=6), UAV(u0))"
+cbuffer Set : register(b0) {
+    uint flags;
+    float cpu_in_scale;
+    float cpu_out_scale;
+    float cpu_s1_const;
+    float cpu_s2_const;
+    float cpu_spatial_taps;
+    uint win_radius;
+    float max_rough_diff;
+};
+Texture2D<float4> samples : register(t0);
+Texture2D<uint> rays : register(t1);
+Texture2D<float4> material : register(t2);
+Texture2D<float4> exposure : register(t3);
+ByteAddressBuffer scales_buf : register(t4);
+ByteAddressBuffer frame_buf : register(t5);
+RWTexture2D<uint> lit : register(u0);
+
+static const float3 LUMA = float3(0.2125, 0.7154, 0.0721);
+
+groupshared float2 tile_yr[32][32];
+groupshared uint tile_n[32][32];
+groupshared float w2_tile[24][24];
+groupshared float w1m_tile[24][24];
+
+uint hash_u32(uint x) {
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+
+float3 decode_normal(uint p) {
+    float2 o = float2(p & 0xfffu, (p >> 12) & 0xfffu) * (2.0 / 4095.0) - 1.0;
+    float z = 1.0 - abs(o.x) - abs(o.y);
+    float t = saturate(-z);
+    o.x += (o.x >= 0.0) ? -t : t;
+    o.y += (o.y >= 0.0) ? -t : t;
+    return normalize(float3(o.x, o.y, z));
+}
+
+// R9G9B9E5.
+uint packed(float3 colour) {
+    colour = clamp(colour, 0.0, 65408.0);
+    float top = max(colour.r, max(colour.g, colour.b));
+    int exponent = max(-16, int(floor(log2(max(top, 1e-30))))) + 16;
+    float unit = exp2(float(exponent) - 24.0);
+    if (floor(top / unit + 0.5) >= 512.0) {
+        exponent += 1;
+        unit *= 2.0;
+    }
+    uint3 mantissa = uint3(floor(colour / unit + 0.5));
+    return mantissa.r | (mantissa.g << 9) | (mantissa.b << 18) | (uint(exponent) << 27);
+}
+
+[RootSignature(RS)]
+[numthreads(16, 16, 1)]
+void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV_DispatchThreadID) {
+    uint width, height;
+    lit.GetDimensions(width, height);
+    uint rays_w, rays_h;
+    rays.GetDimensions(rays_w, rays_h);
+    bool half_rays = (rays_w != width || rays_h != height);
+    int2 dims = int2(width, height);
+    int2 base = int2(gid.xy) * 16 - 8;
+
+    float in_scale = (flags & 1u) != 0u ? asfloat(scales_buf.Load(0u)) : cpu_in_scale;
+    float out_scale = (flags & 1u) != 0u ? asfloat(scales_buf.Load(4u)) : cpu_out_scale;
+    float s1_const = (flags & 2u) != 0u ? asfloat(frame_buf.Load(0x190u)) : cpu_s1_const;
+    float s2_const = (flags & 2u) != 0u ? asfloat(frame_buf.Load(0x90u)) : cpu_s2_const;
+    float spatial_taps = (flags & 2u) != 0u ? asfloat(frame_buf.Load(0x74u)) : cpu_spatial_taps;
+
+    float exp_v = exposure[uint2(0, 0)].r;
+    bool valid_params = isfinite(exp_v) && exp_v > 0.0
+        && isfinite(in_scale) && in_scale > 0.0
+        && isfinite(out_scale) && out_scale > 0.0
+        && isfinite(s1_const) && s1_const >= 0.0
+        && isfinite(s2_const) && s2_const > 0.0;
+    float s1 = valid_params ? max(s1_const * in_scale * exp_v, 0.0) : 0.0;
+    float s2 = valid_params ? max(s2_const * in_scale * exp_v, 0.0) : 0.0;
+    float out_mul = valid_params ? (in_scale * out_scale) : 1.0;
+    uint group_size = (isfinite(spatial_taps) && spatial_taps >= 1.0)
+        ? (1u + min(uint(round(spatial_taps)), 24u))
+        : 3u;
+
+    // Step 1: load 32x32 halo of (luma, roughness) and packed octahedral normal into group memory.
+    [unroll]
+    for (uint oy = 0; oy < 32; oy += 16) {
+        [unroll]
+        for (uint ox = 0; ox < 32; ox += 16) {
+            uint lx = gtid.x + ox;
+            uint ly = gtid.y + oy;
+            int2 coord = base + int2(lx, ly);
+            bool inside = coord.x >= 0 && coord.y >= 0 && coord.x < dims.x && coord.y < dims.y;
+            float2 yr = float2(0.0, -1.0);
+            uint npack = 0u;
+            if (inside) {
+                uint word = rays[half_rays ? (uint2(coord) >> 1) : uint2(coord)];
+                if (word != 0xffffffffu && (word & 0x20000000u) == 0u) {
+                    float3 c = samples[uint2(coord)].rgb;
+                    c = isfinite(c) ? max(c, 0.0) : 0.0;
+                    float4 mat = material[uint2(coord)];
+                    uint3 b = uint3(saturate(mat.rgb) * 255.0 + 0.5);
+                    yr = float2(dot(c, LUMA), mat.a);
+                    npack = b.r | (b.g << 8) | (b.b << 16);
+                }
+            }
+            tile_yr[ly][lx] = yr;
+            tile_n[ly][lx] = npack;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // Step 2: compute w2(A) for the 24x24 inner region and mean_G(w1) for the 16x16 output tile.
+    uint tid = gtid.y * 16u + gtid.x;
+    for (uint idx = tid; idx < 576u; idx += 256u) {
+        uint wy = idx / 24u;
+        uint wx = idx - wy * 24u;
+        uint lx = wx + 4u;
+        uint ly = wy + 4u;
+        float2 yr0 = tile_yr[ly][lx];
+        if (yr0.y < 0.0) {
+            w2_tile[wy][wx] = -1.0;
+            continue;
+        }
+        float y0 = yr0.x;
+        float r0 = yr0.y;
+        float3 n0 = decode_normal(tile_n[ly][lx]);
+        float w1_0 = 1.0 / (1.0 + s1 * y0);
+        float sum_wy = w1_0 * y0;
+        float sum_w1 = w1_0;
+        uint cnt = 1u;
+
+        int2 gpos = base + int2(lx, ly);
+        uint h0 = hash_u32(uint(gpos.x) * 1973u ^ uint(gpos.y) * 9277u ^ 17u);
+        uint start = h0 % 81u;
+        uint stride = 11u + 3u * ((h0 >> 8) & 15u);
+
+        for (uint step = 0u; step < 81u && cnt < group_size; ++step) {
+            uint k = (start + step * stride) % 81u;
+            if (k == 40u)
+                continue;
+            int dy = int(k / 9u) - 4;
+            int dx = int(k % 9u) - 4;
+            uint nx = uint(int(lx) + dx);
+            uint ny = uint(int(ly) + dy);
+            float2 yrn = tile_yr[ny][nx];
+            if (yrn.y < 0.0 || abs(yrn.y - r0) > max_rough_diff)
+                continue;
+            if (dot(decode_normal(tile_n[ny][nx]), n0) < 0.9)
+                continue;
+            float w1n = 1.0 / (1.0 + s1 * yrn.x);
+            sum_wy += w1n * yrn.x;
+            sum_w1 += w1n;
+            cnt += 1u;
+        }
+        float a = sum_wy / sum_w1;
+        w2_tile[wy][wx] = 1.0 / (1.0 + s2 * a);
+        w1m_tile[wy][wx] = sum_w1 / float(cnt);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // Step 3: average w2 over the matching window and scale this pixel's own sample.
+    // A budget-culled opaque pixel (bit 29) has no current-frame trace of its own, so it borrows
+    // a current-frame traced neighbour on the same surface and applies that neighbour's weight.
+    if (!valid_params || dtid.x >= width || dtid.y >= height)
+        return;
+    uint lx = gtid.x + 8u;
+    uint ly = gtid.y + 8u;
+    uint wx = gtid.x + 4u;
+    uint wy = gtid.y + 4u;
+    float2 yr0 = tile_yr[ly][lx];
+    int2 sample_off = int2(0, 0);
+    float r0 = yr0.y;
+    float3 n0;
+    if (yr0.y < 0.0) {
+        uint word0 = rays[half_rays ? (dtid.xy >> 1) : dtid.xy];
+        if (word0 == 0xffffffffu || (word0 & 0x20000000u) == 0u)
+            return;
+        float4 mat0 = material[dtid.xy];
+        uint3 b0 = uint3(saturate(mat0.rgb) * 255.0 + 0.5);
+        r0 = mat0.a;
+        n0 = decode_normal(b0.r | (b0.g << 8) | (b0.b << 16));
+        uint frame_seed = flags >> 8;
+        uint h = hash_u32(dtid.x * 1973u ^ dtid.y * 9277u ^ frame_seed * 26699u);
+        static const int2 ring1[8] = {
+            int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1),
+            int2(-1, -1), int2(1, -1), int2(-1, 1), int2(1, 1)
+        };
+        static const int2 ring2[16] = {
+            int2(-2, 0), int2(2, 0), int2(0, -2), int2(0, 2),
+            int2(-2, -1), int2(2, -1), int2(-2, 1), int2(2, 1),
+            int2(-1, -2), int2(1, -2), int2(-1, 2), int2(1, 2),
+            int2(-2, -2), int2(2, -2), int2(-2, 2), int2(2, 2)
+        };
+        bool found = false;
+        for (uint i = 0u; i < 8u && !found; ++i) {
+            int2 d = ring1[(h + i) & 7u];
+            uint nx = uint(int(lx) + d.x);
+            uint ny = uint(int(ly) + d.y);
+            float2 yrn = tile_yr[ny][nx];
+            if (yrn.y >= 0.0 && abs(yrn.y - r0) <= max_rough_diff && dot(decode_normal(tile_n[ny][nx]), n0) >= 0.9) {
+                sample_off = d;
+                found = true;
+            }
+        }
+        for (uint i = 0u; i < 16u && !found; ++i) {
+            int2 d = ring2[((h >> 3) + i) & 15u];
+            uint nx = uint(int(lx) + d.x);
+            uint ny = uint(int(ly) + d.y);
+            float2 yrn = tile_yr[ny][nx];
+            if (yrn.y >= 0.0 && abs(yrn.y - r0) <= max_rough_diff && dot(decode_normal(tile_n[ny][nx]), n0) >= 0.9) {
+                sample_off = d;
+                found = true;
+            }
+        }
+        if (!found) {
+            // Never leave an unnormalised raw sample in `lit` for a budget-culled pixel:
+            // borrow a same-hemisphere ring1 neighbour using only its own w1 firefly-suppressed
+            // weight (never dividing by a mismatched roughness group's w2_m), or write zero.
+            for (uint i = 0u; i < 8u; ++i) {
+                int2 d = ring1[(h + i) & 7u];
+                uint nx = uint(int(lx) + d.x);
+                uint ny = uint(int(ly) + d.y);
+                if (tile_yr[ny][nx].y >= 0.0 && dot(decode_normal(tile_n[ny][nx]), n0) >= 0.7) {
+                    uint fwx = uint(int(wx) + d.x);
+                    uint fwy = uint(int(wy) + d.y);
+                    float fy = tile_yr[ny][nx].x;
+                    float fw1_0 = 1.0 / (1.0 + s1 * fy);
+                    float fw1_m = w1m_tile[fwy][fwx];
+                    float3 frgb = samples[uint2(int2(dtid.xy) + d)].rgb;
+                    frgb = isfinite(frgb) ? max(frgb, 0.0) : 0.0;
+                    lit[dtid.xy] = packed(frgb * (fw1_0 / fw1_m) * out_mul);
+                    return;
+                }
+            }
+            lit[dtid.xy] = 0u;
+            return;
+        }
+    } else {
+        n0 = decode_normal(tile_n[ly][lx]);
+    }
+
+    uint slx = uint(int(lx) + sample_off.x);
+    uint sly = uint(int(ly) + sample_off.y);
+    uint swx = uint(int(wx) + sample_off.x);
+    uint swy = uint(int(wy) + sample_off.y);
+    float y0 = tile_yr[sly][slx].x;
+    int wr = int(min(win_radius, 4u));
+    float sum_w2 = 0.0;
+    float cnt_w2 = 0.0;
+    for (int dy = -wr; dy <= wr; ++dy) {
+        for (int dx = -wr; dx <= wr; ++dx) {
+            float w2n = w2_tile[uint(int(wy) + dy)][uint(int(wx) + dx)];
+            if (w2n <= 0.0)
+                continue;
+            uint nx = uint(int(lx) + dx);
+            uint ny = uint(int(ly) + dy);
+            if (abs(tile_yr[ny][nx].y - r0) > max_rough_diff)
+                continue;
+            if (dot(decode_normal(tile_n[ny][nx]), n0) < 0.9)
+                continue;
+            sum_w2 += w2n;
+            cnt_w2 += 1.0;
+        }
+    }
+    float w1_0 = 1.0 / (1.0 + s1 * y0);
+    float w1_m = w1m_tile[swy][swx];
+    float w2_0 = w2_tile[swy][swx];
+    float w2_m = cnt_w2 > 0.0 ? (sum_w2 / cnt_w2) : w2_0;
+    float factor = (w1_0 / w1_m) * (w2_0 / w2_m) * out_mul;
+    float3 rgb = samples[uint2(int2(dtid.xy) + sample_off)].rgb;
+    rgb = isfinite(rgb) ? max(rgb, 0.0) : 0.0;
+    lit[dtid.xy] = packed(rgb * factor);
+}
+"#;
+
+struct Pass {
+    root: ID3D12RootSignature,
+    stage: ID3D12PipelineState,
+    views: ID3D12DescriptorHeap,
+    cpu: usize,
+    gpu: u64,
+    step: u32,
+    next: AtomicU32,
+}
+
+// SAFETY: immutable, free-threaded D3D12 objects; lists record their uses in the card's order.
+unsafe impl Send for Pass {}
+// SAFETY: as above.
+unsafe impl Sync for Pass {}
+
+fn pass() -> Option<&'static Pass> {
+    static PASS: OnceLock<Option<Pass>> = OnceLock::new();
+    PASS.get_or_init(|| {
+        let host = crate::host::host()?;
+        let code = super::compile_cs(SOURCE, "weight_norm")
+            .inspect_err(|error| tracing::warn!(%error, "Ray Reconstruction: reflection weight pass failed to compile"))
+            .ok()?;
+        let kind = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+        // SAFETY: the bytecode carries its root signature and outlives both calls; plain creations and queries.
+        unsafe {
+            let root = host.device.CreateRootSignature::<ID3D12RootSignature>(0, &code).ok()?;
+            let stage = host.device.CreateComputePipelineState::<ID3D12PipelineState>(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                pRootSignature: std::mem::transmute_copy(&root),
+                CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
+                ..Default::default()
+            }).ok()?;
+            let views: ID3D12DescriptorHeap = host.device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                Type: kind,
+                NumDescriptors: RUN * RUNS,
+                Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                NodeMask: 0,
+            }).ok()?;
+            Some(Pass {
+                root,
+                stage,
+                cpu: views.GetCPUDescriptorHandleForHeapStart().ptr,
+                gpu: views.GetGPUDescriptorHandleForHeapStart().ptr,
+                step: host.device.GetDescriptorHandleIncrementSize(kind),
+                views,
+                next: AtomicU32::new(0),
+            })
+        }
+    }).as_ref()
+}
+
+/// Active whenever Ray Reconstruction is enabled.
+pub(crate) fn on() -> bool {
+    super::asked()
+}
+
+/// Ray words texture (`DXGI_FORMAT_R32_UINT`) written by the opaque ray pre-pass (`fd8393c7f4e0e3da`).
+static RAYS: AtomicUsize = AtomicUsize::new(0);
+static RAN: AtomicU32 = AtomicU32::new(0);
+
+/// Records the ray words texture from the opaque reflection prepass.
+pub(crate) fn note_rays(rays: usize) {
+    RAYS.store(rays, Relaxed);
+}
+
+/// Source of the title's reflection scale and frame constant buffers at `4031c6c05fa7ec48`.
+pub(crate) struct Inputs {
+    pub scales_gpu: Option<super::BufferSlice>,
+    pub frame_gpu: Option<super::BufferSlice>,
+    pub in_scale: f32,
+    pub out_scale: f32,
+    pub s1_const: f32,
+    pub s2_const: f32,
+    pub spatial_taps: f32,
+}
+
+/// Runs the two-stage weight normalisation after `4031c6c05fa7ec48`, updating `lit` in place.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply(
+    list: &HostList,
+    samples: usize,
+    material: usize,
+    material_words: Option<[u32; 10]>,
+    exposure: usize,
+    exposure_words: Option<[u32; 10]>,
+    lit: usize,
+    c: Inputs,
+) -> bool {
+    let rays = RAYS.load(Relaxed);
+    if rays == 0 {
+        return false;
+    }
+    if c.scales_gpu.is_none()
+        && (!c.in_scale.is_finite() || !c.out_scale.is_finite() || c.in_scale <= 0.0 || c.out_scale <= 0.0)
+    {
+        return false;
+    }
+    if c.frame_gpu.is_none() && (!c.s1_const.is_finite() || !c.s2_const.is_finite() || c.s2_const <= 0.0) {
+        return false;
+    }
+    let [samples, rays, material, exposure, target] = [samples, rays, material, exposure, lit].map(|t| t as This);
+    let (Some(pass), Some(host)) = (pass(), crate::host::host()) else { return false };
+    let [Some(to), Some(from), Some(words), Some(mat), Some(light)] =
+        [target, samples, rays, material, exposure].map(crate::resource::host_resource) else { return false };
+    // SAFETY: live host resources.
+    let [to_desc, from_desc, words_desc, mat_desc] = unsafe { [to.GetDesc(), from.GetDesc(), words.GetDesc(), mat.GetDesc()] };
+    let rays_ok = (words_desc.Width, words_desc.Height) == (to_desc.Width, to_desc.Height)
+        || (words_desc.Width, words_desc.Height) == (to_desc.Width.div_ceil(2), to_desc.Height.div_ceil(2));
+    if to_desc.Format != DXGI_FORMAT_R32_UINT
+        || from_desc.Format != DXGI_FORMAT_R11G11B10_FLOAT
+        || words_desc.Format != DXGI_FORMAT_R32_UINT
+        || !rays_ok
+        || [from_desc, mat_desc].iter().any(|d| (d.Width, d.Height) != (to_desc.Width, to_desc.Height))
+    {
+        super::once!(
+            warn,
+            target = ?(to_desc.Width, to_desc.Height, to_desc.Format.0),
+            samples = ?(from_desc.Width, from_desc.Height, from_desc.Format.0),
+            rays = ?(words_desc.Width, words_desc.Height, words_desc.Format.0),
+            material = ?(mat_desc.Width, mat_desc.Height, mat_desc.Format.0),
+            "Ray Reconstruction: reflection weight pass skipped due to mismatched texture size or format"
+        );
+        return false;
+    }
+
+    let win_radius: u32 = 4;
+
+    const READ: u32 = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0 as u32;
+    for this in [samples, rays, material, exposure] {
+        crate::list::uses(list, this, READ);
+    }
+    crate::list::uses(list, target, D3D12_RESOURCE_STATE_UNORDERED_ACCESS.0 as u32);
+
+    let first = pass.next.fetch_add(1, Relaxed) % RUNS * RUN;
+    let cpu = |k: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + ((first + k) * pass.step) as usize };
+    let mat_srv = material_words.map(|w| crate::descriptor::host::srv_desc(&w));
+    let exp_srv = exposure_words.map(|w| crate::descriptor::host::srv_desc(&w));
+    let frame = super::reflection_sample_frame();
+    let flags = u32::from(c.scales_gpu.is_some())
+        | (u32::from(c.frame_gpu.is_some()) << 1)
+        | (frame << 8);
+    let root_constants: [u32; 8] = [
+        flags,
+        c.in_scale.to_bits(),
+        c.out_scale.to_bits(),
+        c.s1_const.to_bits(),
+        c.s2_const.to_bits(),
+        c.spatial_taps.to_bits(),
+        win_radius,
+        0.1f32.to_bits(),
+    ];
+    let l = &list.list;
+    // SAFETY: an open list; slots of our heap; live resources in the states set above.
+    unsafe {
+        host.device.CreateShaderResourceView(from, None, cpu(0));
+        host.device.CreateShaderResourceView(words, None, cpu(1));
+        host.device.CreateShaderResourceView(mat, mat_srv.as_ref().map(|d| d as *const _), cpu(2));
+        host.device.CreateShaderResourceView(light, exp_srv.as_ref().map(|d| d as *const _), cpu(3));
+        super::write_raw_buffer_srv(&host.device, c.scales_gpu.as_ref(), cpu(4));
+        super::write_raw_buffer_srv(&host.device, c.frame_gpu.as_ref(), cpu(5));
+        host.device.CreateUnorderedAccessView(to, None, None, cpu(6));
+        l.ResourceBarrier(&[super::uav_barrier(to)]);
+        l.SetDescriptorHeaps(&[Some(pass.views.clone())]);
+        l.SetComputeRootSignature(&pass.root);
+        l.SetPipelineState(&pass.stage);
+        l.SetComputeRoot32BitConstants(0, root_constants.len() as u32, root_constants.as_ptr().cast(), 0);
+        l.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(first * pass.step) });
+        l.Dispatch((to_desc.Width as u32).div_ceil(16), to_desc.Height.div_ceil(16), 1);
+        l.ResourceBarrier(&[super::uav_barrier(to)]);
+    }
+    if let Some(slice) = &c.scales_gpu {
+        list.keep(&slice.buffer);
+    }
+    if let Some(slice) = &c.frame_gpu {
+        list.keep(&slice.buffer);
+    }
+    if RAN.fetch_add(1, Relaxed) == 0 {
+        tracing::info!(
+            size = ?(to_desc.Width, to_desc.Height),
+            gpu_scales = c.scales_gpu.is_some(),
+            gpu_frame = c.frame_gpu.is_some(),
+            win_radius,
+            "Ray Reconstruction: two-stage reflection weight normalisation active"
+        );
+    }
+    true
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::SOURCE;
+
+    #[test]
+    fn compiles_reflection_energy_shader() {
+        let bytecode = super::super::compile_cs(SOURCE, "weight_norm")
+            .expect("weight_norm HLSL must compile");
+        assert!(!bytecode.is_empty());
+    }
+}

@@ -596,30 +596,45 @@ fn add_pipeline_notes(entries: &mut Vec<(String, Vec<u8>)>, dirs: &[PathBuf]) {
     }
 }
 
-/// Resolve the log home without applying (or moving) any saved folder choices.
-fn log_home(inherited: Option<PathBuf>, default: Option<PathBuf>, picks: &[(String, String)]) -> Option<PathBuf> {
-    use darner_core::folders::{HOME, MOVE_HOME_FROM, value};
-
-    let saved = |key| value(picks, key).filter(|v| !v.is_empty()).map(PathBuf::from);
-    inherited
-        .or_else(|| saved(MOVE_HOME_FROM).filter(|home| home.is_dir()))
-        .or_else(|| saved(HOME))
-        .or(default)
+/// The logs folders to take the logs from, with their names in the zip: the Darner folder's
+/// (`<home>\logs`, where every play log goes first; `home`) as `logs`, then the package's
+/// (`root`) and the one beside darner.exe (`bin_dir`, where a play log goes when home's cannot
+/// be made), each once.
+fn log_dirs(home: Option<&Path>, root: &Path, bin_dir: &Path) -> Vec<(PathBuf, &'static str)> {
+    let mut dirs: Vec<(PathBuf, &'static str)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let candidates = home
+        .map(|h| (h.join("logs"), "logs"))
+        .into_iter()
+        .chain([(root.join("logs"), "logs-beside-darner"), (bin_dir.join("logs"), "bin/logs")]);
+    for (dir, prefix) in candidates {
+        // Resolve aliases without changing which path or ZIP prefix wins.
+        let key = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+        if seen.insert(key) {
+            // (the package's own folder keeps its old name when home's is another)
+            let prefix = if prefix == "logs-beside-darner" && home.is_none() { "logs" } else { prefix };
+            dirs.push((dir, prefix));
+        }
+    }
+    dirs
 }
 
-fn add_logs(entries: &mut Vec<(String, Vec<u8>)>, root: &Path, bin_dir: &Path, home: Option<&Path>) {
-    let mut dirs = vec![(root.join("logs"), "logs"), (bin_dir.join("logs"), "bin/logs")];
-    if let Some(home) = home {
-        dirs.push((home.join("logs"), "home/logs"));
+/// The Darner folder the game runs with: `DARNER_HOME`, else the one picked in F1
+/// (`folders.txt`; zip-logs moves nothing, so it reads the pick without applying it), else
+/// `%LOCALAPPDATA%\darner`.
+fn darner_home() -> Option<PathBuf> {
+    if let Some(home) = std::env::var_os(darner_core::folders::HOME).filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(home));
     }
-    let mut visited = Vec::new();
-    for (dir, prefix) in dirs {
-        // Keep the existing archive names when a portable home aliases the package.
-        let key = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
-        if visited.contains(&key) {
-            continue;
-        }
-        visited.push(key);
+    let lines = darner_core::folders::read();
+    darner_core::folders::value(&lines, darner_core::folders::HOME)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(darner_core::folders::default_home)
+}
+
+fn add_logs(entries: &mut Vec<(String, Vec<u8>)>, home: Option<&Path>, root: &Path, bin_dir: &Path) {
+    for (dir, prefix) in log_dirs(home, root, bin_dir) {
         if let Ok(rd) = fs::read_dir(&dir) {
             for ent in rd.flatten() {
                 let p = ent.path();
@@ -639,10 +654,10 @@ pub fn run() -> Result<()> {
     let root = bin_dir.parent().unwrap_or(bin_dir);
 
     let mut entries = Vec::new();
-    use darner_core::folders;
-    let inherited = std::env::var_os(folders::HOME).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let home = log_home(inherited, folders::default_home(), &folders::read());
-    add_logs(&mut entries, root, bin_dir, home.as_deref());
+    // The play logs are under the Darner folder (`play_log::start`), not beside the exe: without
+    // it the zip had no log at all for a game run from its own folder (2026-12-11).
+    let home = darner_home();
+    add_logs(&mut entries, home.as_deref(), root, bin_dir);
     let mut add_file = |zip_name: String, path: &Path| add_text_file(&mut entries, zip_name, path);
 
     // 2. options.ini & controls.ini, and the package's build note
@@ -704,6 +719,32 @@ pub fn run() -> Result<()> {
     println!("Logs zipped ({kb} KB): {}", zip_path.display());
     println!("Review the ZIP before sharing. File names and other personal information may remain.");
     Ok(())
+}
+
+#[cfg(test)]
+mod log_dir_tests {
+    use super::log_dirs;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn the_darner_folders_logs_come_first_and_each_folder_once() {
+        let home = Path::new(r"C:\Users\u\AppData\Local\darner");
+        let dirs = log_dirs(Some(home), Path::new(r"C:\Games"), Path::new(r"C:\Games\GTA"));
+        assert_eq!(
+            dirs,
+            [
+                (home.join("logs"), "logs"),
+                (PathBuf::from(r"C:\Games\logs"), "logs-beside-darner"),
+                (PathBuf::from(r"C:\Games\GTA\logs"), "bin/logs"),
+            ]
+        );
+        // A package whose root is the Darner folder: its logs once, as `logs`.
+        let dirs = log_dirs(Some(home), home, &home.join("bin"));
+        assert_eq!(dirs, [(home.join("logs"), "logs"), (home.join("bin").join("logs"), "bin/logs")]);
+        // No Darner folder known: the package's as before.
+        let dirs = log_dirs(None, Path::new(r"C:\D"), Path::new(r"C:\D\bin"));
+        assert_eq!(dirs, [(PathBuf::from(r"C:\D\logs"), "logs"), (PathBuf::from(r"C:\D\bin\logs"), "bin/logs")]);
+    }
 }
 
 #[cfg(test)]
@@ -951,7 +992,7 @@ mod encoding_tests {
             std::fs::write(dir.join("logs/play.log"), data).unwrap();
         }
         let mut entries = Vec::new();
-        super::add_logs(&mut entries, &root, &bin, None);
+        super::add_logs(&mut entries, None, &root, &bin);
         std::fs::remove_dir_all(root).unwrap();
         assert_eq!(
             entries,
@@ -1080,6 +1121,24 @@ mod place_tests {
 #[cfg(test)]
 mod contents_tests {
     use super::{PIPELINE_NOTES, add_logs, add_pipeline_notes, pipeline_dirs};
+
+    #[test]
+    fn aliased_log_dirs_only_add_each_log_once() {
+        let root = scratch("log-alias");
+        let bin = root.join("bin");
+        std::fs::create_dir_all(bin.join("logs")).unwrap();
+        std::fs::create_dir_all(root.join("logs")).unwrap();
+        std::fs::write(root.join("logs/play.log"), "synthetic play log").unwrap();
+
+        let mut entries = Vec::new();
+        add_logs(&mut entries, Some(&bin.join("..")), &root, &bin);
+        std::fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(
+            entries,
+            [("logs/play.log".to_owned(), b"synthetic play log".to_vec())]
+        );
+    }
     use std::path::{Path, PathBuf};
 
     fn scratch(name: &str) -> PathBuf {
@@ -1100,7 +1159,7 @@ mod contents_tests {
             std::fs::write(logs.join(name), name).unwrap();
         }
         let mut entries = Vec::new();
-        add_logs(&mut entries, &root, &root.join("bin"), None);
+        add_logs(&mut entries, None, &root, &root.join("bin"));
         std::fs::remove_dir_all(&root).unwrap();
         let mut names: Vec<_> = entries.into_iter().map(|(name, _)| name).collect();
         names.sort();

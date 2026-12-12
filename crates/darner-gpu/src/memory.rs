@@ -538,7 +538,19 @@ impl Memory {
             }
         }
         for page in pages {
-            let _ = self.map(u64::from(page) * PAGE);
+            let address = u64::from(page) * PAGE;
+            if let Err(why) = self.map(address) {
+                // Darner #1032: the warning above, about 50 times a session with
+                // black parts of the scene, could not say whether a page was
+                // touched first or can never get a copy. A refused page is
+                // named once, with the reason.
+                static REFUSED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+                let mut refused = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
+                if refused.len() < 32 && !refused.contains(&page) {
+                    refused.push(page);
+                    tracing::warn!(address = format_args!("{address:#x}"), why, "title memory by address: this page gets no copy, so shaders keep reading 0 there");
+                }
+            }
         }
     }
 

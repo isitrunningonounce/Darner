@@ -195,10 +195,16 @@ unsafe extern "system" fn hook_spatial_init(
         let force_stereo_ptr = FORCE_STEREO_ADDR.load(Ordering::Acquire) as *const u8;
         // SAFETY: the title's own flag byte in its mapped image, or null.
         let force_stereo = (!force_stereo_ptr.is_null()).then(|| unsafe { force_stereo_ptr.read_volatile() });
+        #[cfg(windows)]
+        // SAFETY: the title's live device for this call.
+        let endpoint = unsafe { win_probe::describe(device) };
+        #[cfg(not(windows))]
+        let endpoint = String::from("unknown");
         tracing::info!(
-            headphones,
-            device_changed,
+            headphones = headphones & 0xFF,
+            device_changed = device_changed & 0xFF,
             force_stereo = ?force_stereo,
+            endpoint,
             "audio: the title set up its spatial output on the default endpoint (no fallback)"
         );
         return ret;
@@ -423,6 +429,31 @@ mod win_probe {
     ///
     /// # Safety
     /// Called from `hook_spatial_init` with the title's live arguments.
+    /// The endpoint the title set up on, for the log: its name, form factor
+    /// and mix format (a report of odd sound otherwise cannot say which
+    /// output it went to, or with how many channels).
+    ///
+    /// # Safety
+    /// `device` must be null or a live `IMMDevice*`; its refcount is not changed.
+    pub(super) unsafe fn describe(device: *mut c_void) -> String {
+        if device.is_null() {
+            return "unknown".into();
+        }
+        // SAFETY: a live `IMMDevice*` of the caller's; never released here.
+        let borrowed: ManuallyDrop<IMMDevice> = ManuallyDrop::new(unsafe { IMMDevice::from_raw(device) });
+        // SAFETY: as above.
+        let probe = unsafe { probe_device(&borrowed) };
+        let mix = probe
+            .mix_format
+            .map(|m| format!("{}ch {}Hz {}bit", m.channels, m.sample_rate, m.bits_per_sample))
+            .unwrap_or_else(|| "unavailable".into());
+        format!(
+            "{:?} form_factor={:?} mix={mix}",
+            probe.friendly_name.as_deref().unwrap_or("?"),
+            probe.form_factor
+        )
+    }
+
     pub(super) unsafe fn recover_spatial_init(
         orig: SpatialInitFn,
         this: *mut c_void,
