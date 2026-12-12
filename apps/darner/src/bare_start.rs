@@ -51,7 +51,7 @@ pub(crate) fn console_is_ours() -> bool {
 }
 
 #[cfg(windows)]
-fn running_under_wine() -> bool {
+pub(crate) fn running_under_wine() -> bool {
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 
     // SAFETY: ntdll is already loaded. We only check whether Wine's export exists.
