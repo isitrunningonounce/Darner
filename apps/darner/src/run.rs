@@ -31,7 +31,7 @@ pub fn run(
         None => println!("build          unknown ({hash})"),
     }
 
-    let title_dir = exe.parent().unwrap_or(Path::new("."));
+    let title_dir = title_dir_of(exe);
     let title = title_of(exe);
     let settings = title_settings(&cfg, &title);
     let keep = darner_hle::settings::layer_value(&settings, "keep_graphics_pipelines");
@@ -356,7 +356,7 @@ pub fn run(
 /// The title beside `exe`, from its manifest (a missing one leaves id 0 and no
 /// storage quota).
 fn title_of(exe: &Path) -> darner_hle::runtime::Title {
-    let title_dir = exe.parent().unwrap_or(Path::new("."));
+    let title_dir = title_dir_of(exe);
     let manifest = std::fs::read_to_string(title_dir.join("MicrosoftGame.config")).unwrap_or_default();
     darner_hle::runtime::Title::from_manifest(&manifest)
 }
@@ -1034,7 +1034,7 @@ fn controls_menu_vars(value: &dyn Fn(&str) -> Option<String>) -> Vec<(&'static s
 /// whose options the menu writes; `None` without a data folder.
 pub(crate) fn settings_file(exe: &Path) -> Option<std::path::PathBuf> {
     let cfg = darner_core::Config::load().ok()?;
-    let title_dir = exe.parent().unwrap_or(Path::new("."));
+    let title_dir = title_dir_of(exe);
     let manifest = std::fs::read_to_string(title_dir.join("MicrosoftGame.config")).unwrap_or_default();
     let title = darner_hle::runtime::Title::from_manifest(&manifest);
     let storage = cfg.data_subdir(&format!("{:08X}/storage", title.id)).ok()?;
@@ -1473,4 +1473,19 @@ mod quiet_title_watchdog_tests {
         });
         assert!(finished.load(Ordering::Acquire));
     }
+}
+
+/// The folder of the title's executable, its drive G:. A bare file name (`darner run
+/// game.exe` typed in the game's folder) has an empty parent, not none: that would map
+/// G: to no folder at all, and the title, missing `G:\\appdata0.rpf`, stops at start.
+fn title_dir_of(exe: &Path) -> &Path {
+    exe.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
+}
+
+#[cfg(test)]
+#[test]
+fn a_bare_exe_name_is_in_the_folder_it_is_started_from() {
+    assert_eq!(title_dir_of(Path::new("game.exe")), Path::new("."));
+    assert_eq!(title_dir_of(Path::new(r"C:\Games\X\game.exe")), Path::new(r"C:\Games\X"));
+    assert_eq!(title_dir_of(Path::new(r".\game.exe")), Path::new("."));
 }
