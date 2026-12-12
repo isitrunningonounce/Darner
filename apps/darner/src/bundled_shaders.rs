@@ -35,7 +35,10 @@ pub(crate) unsafe fn ensure() -> Option<String> {
     }
     let exe = std::env::current_exe().ok()?;
     let at = exe.parent()?;
-    if beside(at).iter().any(|d| d.is_dir()) {
+    // A folder beside the exe wins only when it holds replacements: an empty or emptied one
+    // (a player's leftover from an older package) ran every program translated, with ray traced
+    // shadows and reflections missing.
+    if beside(at).iter().any(|d| holds_replacements(d)) {
         return None;
     }
     if files::FILES.is_empty() {
@@ -54,6 +57,13 @@ pub(crate) unsafe fn ensure() -> Option<String> {
     unsafe { std::env::set_var("DARNER_SHADER_REPLACE", &dir) };
     tidy(&home, &dir);
     Some(line)
+}
+
+/// Whether `dir` is a folder with at least one compiled replacement (`<hash>.<stage>.dxil`).
+fn holds_replacements(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("dxil")))
+    })
 }
 
 /// The folders the layer looks in beside the exe (`shader_replace::candidates`).
