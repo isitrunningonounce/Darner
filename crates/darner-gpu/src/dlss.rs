@@ -47,7 +47,8 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 use windows::core::Interface;
@@ -1164,6 +1165,72 @@ impl Drop for Feature {
     }
 }
 
+/// What a context waits for before it makes a feature in place of one that
+/// no longer fits.
+#[derive(Default)]
+struct Remake {
+    /// The feature given up: made anew only once it is gone.
+    old: Option<Weak<Feature>>,
+    /// A feature that outlived [`REMAKE_MAX_WAIT`] and was replaced anyway:
+    /// while it is alive no further feature is made, so at most two
+    /// (the current one and this one) exist at once.
+    survivor: Option<Weak<Feature>>,
+    /// What the title asked last (render and output size, auto exposure),
+    /// and since when.
+    asked: Option<(([u32; 2], [u32; 2], bool), Instant)>,
+    /// When the old feature was given up.
+    gave_up: Option<Instant>,
+    /// When the wait was last said.
+    said: Option<Instant>,
+}
+
+/// `DARNER_DLSS_REMAKE_SETTLE_MS`: how long the title must ask the same
+/// sizes before a feature that no longer fits is replaced (default 1000;
+/// `0` makes the new one at once, once the old one is released). Read once.
+fn remake_settle() -> Duration {
+    static MS: OnceLock<u64> = OnceLock::new();
+    let ms = *MS.get_or_init(|| {
+        std::env::var("DARNER_DLSS_REMAKE_SETTLE_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(1000)
+    });
+    Duration::from_millis(ms)
+}
+
+/// The longest a replacement waits for the old feature's last share to go.
+const REMAKE_MAX_WAIT: Duration = Duration::from_secs(3);
+
+/// What to do with a feature that no longer fits, when one was made before.
+#[derive(Debug, PartialEq, Eq)]
+enum RemakeStep {
+    /// Make the new feature now.
+    Make,
+    /// The title still changes what it asks: it has asked this for `stable`.
+    Settling,
+    /// The old feature is still held by lists in flight.
+    Releasing,
+}
+
+/// The decision, pure: `stable` is how long the title has asked the same,
+/// `old_alive` whether the feature given up still has a share, `waited`
+/// how long since it was given up.
+/// `survivor_alive`: an earlier feature that outlived the timeout still
+/// has a share; with the old one alive too, a new one would be the third, so
+/// the creation is held back without a timeout until one of them retires.
+fn remake_step(
+    stable: Duration,
+    settle: Duration,
+    old_alive: bool,
+    survivor_alive: bool,
+    waited: Duration,
+) -> RemakeStep {
+    if stable < settle {
+        RemakeStep::Settling
+    } else if old_alive && (survivor_alive || waited < REMAKE_MAX_WAIT) {
+        RemakeStep::Releasing
+    } else {
+        RemakeStep::Make
+    }
+}
+
 /// A context the title made.
 struct Context {
     flags: u32,
@@ -1176,6 +1243,10 @@ struct Context {
     /// and output size, auto exposure): not tried again as long as the
     /// title asks the same.
     refused: Mutex<Option<([u32; 2], [u32; 2], bool)>>,
+    /// A feature that no longer fits, given up by the context and waiting
+    /// for the lists that still hold a share to retire; and what is asked
+    /// since when ([`remake_step`]).
+    remake: Mutex<Remake>,
     /// Made for FSR: the runtime's side ([`crate::fsr`]); none, for DLSS.
     fsr: Option<crate::fsr::Context>,
 }
@@ -1306,6 +1377,7 @@ pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8
         feature: Mutex::new(None),
         dispatches: AtomicU64::new(0),
         refused: Mutex::new(None),
+        remake: Mutex::new(Remake::default()),
         fsr,
     };
     tracing::info!(
@@ -1727,21 +1799,84 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             });
             let asked = (wanted_render, upscale, auto_exposure);
             let mut refused = ctx.refused.lock().unwrap_or_else(|e| e.into_inner());
+            let mut remake = ctx.remake.lock().unwrap_or_else(|e| e.into_inner());
+            let now = Instant::now();
             if fits {
+                remake.asked = None;
                 (slot.clone(), None)
             } else if *refused == Some(asked) {
                 (None, slot.take())
             } else {
-                made_here = true;
-                crate::cardzones::own(list, CARD_UPSCALING);
-                let made = {
-                    let _held = lock();
-                    make_feature(ngx, ctx, raw, wanted_render, upscale, auto_exposure)
+                // A feature made before is replaced only when the title has
+                // asked the same for a while and the old one is released:
+                // quick changes of the mode in the menu otherwise made one
+                // feature per step while the earlier ones were still held.
+                let since = match remake.asked {
+                    Some((a, t)) if a == asked => t,
+                    _ => {
+                        remake.asked = Some((asked, now));
+                        now
+                    }
                 };
-                *refused = made.is_none().then_some(asked);
-                let feature = made.map(Arc::new);
-                let old = std::mem::replace(&mut *slot, feature.clone());
-                (feature, old)
+                let mut old = slot.take();
+                if let Some(o) = &old {
+                    remake.old = Some(Arc::downgrade(o));
+                    remake.gave_up = Some(now);
+                }
+                let step = if old.is_some() || remake.old.is_some() {
+                    // With `old` in hand the context's own share is one.
+                    let alive = match &old {
+                        Some(o) => Arc::strong_count(o) > 1,
+                        None => remake.old.as_ref().is_some_and(|w| w.strong_count() > 0),
+                    };
+                    let waited = remake.gave_up.map_or(Duration::ZERO, |t| now - t);
+                    let survivor_alive = remake.survivor.as_ref().is_some_and(|w| w.strong_count() > 0);
+                    if !survivor_alive {
+                        remake.survivor = None;
+                    }
+                    let step = remake_step(now - since, remake_settle(), alive, survivor_alive, waited);
+                    if step == RemakeStep::Make && alive {
+                        // The timeout fires: the old feature stays alive next to the new one.
+                        remake.survivor = remake.old.clone();
+                        tracing::info!(
+                            waited_ms = waited.as_millis() as u64,
+                            "DLSS: the old feature outlived the wait; the new one is made and the old one is watched, no further feature is made until one retires"
+                        );
+                    }
+                    step
+                } else {
+                    RemakeStep::Make
+                };
+                if step != RemakeStep::Make {
+                    if remake.said.is_none_or(|t| now - t >= Duration::from_secs(5)) {
+                        remake.said = Some(now);
+                        let held = step == RemakeStep::Releasing && remake.survivor.is_some();
+                        tracing::info!(
+                            held_back = held,
+                            render = format_args!("{}x{}", wanted_render[0], wanted_render[1]),
+                            upscale = format_args!("{}x{}", upscale[0], upscale[1]),
+                            waiting_for = if step == RemakeStep::Settling { "the title to settle" } else { "the old feature's release" },
+                            "DLSS: a new feature waits (the old one is given up first, so at most one extra is alive)"
+                        );
+                    }
+                    (None, old)
+                } else {
+                    remake.old = None;
+                    remake.gave_up = None;
+                    remake.asked = None;
+                    // The old feature goes first: released now if no list holds it.
+                    drop(old.take());
+                    made_here = true;
+                    crate::cardzones::own(list, CARD_UPSCALING);
+                    let made = {
+                        let _held = lock();
+                        make_feature(ngx, ctx, raw, wanted_render, upscale, auto_exposure)
+                    };
+                    *refused = made.is_none().then_some(asked);
+                    let feature = made.map(Arc::new);
+                    *slot = feature.clone();
+                    (feature, old)
+                }
             }
         };
         // The context's share of a feature replaced goes outside the lock.
@@ -1855,10 +1990,90 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
 
 #[cfg(test)]
 mod tests {
-    use super::{History, parse_negate_jitter, parse_preset};
+    use super::{History, REMAKE_MAX_WAIT, RemakeStep, parse_negate_jitter, parse_preset, remake_step};
+    use std::time::Duration;
 
     const NGX_SUCCESS: u32 = 1;
     const NGX_FAIL: u32 = 0xBAD0_0000;
+
+    #[test]
+    fn a_remake_waits_for_the_title_to_settle_then_for_the_release() {
+        let ms = Duration::from_millis;
+        assert_eq!(remake_step(ms(0), ms(1000), false, false, ms(0)), RemakeStep::Settling);
+        assert_eq!(remake_step(ms(999), ms(1000), true, false, ms(999)), RemakeStep::Settling);
+        assert_eq!(remake_step(ms(1000), ms(1000), true, false, ms(1000)), RemakeStep::Releasing);
+        assert_eq!(remake_step(ms(1000), ms(1000), false, false, ms(1000)), RemakeStep::Make);
+        // Never waits for ever on a share that stays.
+        assert_eq!(remake_step(ms(0), ms(0), true, false, REMAKE_MAX_WAIT), RemakeStep::Make);
+    }
+
+    #[test]
+    fn a_zero_settle_makes_at_once_when_nothing_holds_the_old_feature() {
+        let ms = Duration::from_millis;
+        assert_eq!(remake_step(ms(0), ms(0), false, false, ms(0)), RemakeStep::Make);
+        assert_eq!(remake_step(ms(0), ms(0), true, false, ms(10)), RemakeStep::Releasing);
+    }
+
+    #[test]
+    fn a_survivor_of_the_timeout_holds_back_the_next_creation() {
+        let ms = Duration::from_millis;
+        assert_eq!(remake_step(ms(1000), ms(1000), true, true, REMAKE_MAX_WAIT), RemakeStep::Releasing);
+        assert_eq!(remake_step(ms(1000), ms(1000), false, true, ms(0)), RemakeStep::Make);
+    }
+
+    /// Three size changes in a row, every list keeping its feature alive:
+    /// never more than two features live (the review's repeated timeout).
+    #[test]
+    fn repeated_timeouts_never_leave_more_than_two_features_alive() {
+        use std::sync::{Arc, Weak};
+        let settle = Duration::from_millis(1000);
+        let tick = Duration::from_millis(250);
+        let mut lists: Vec<Arc<u32>> = Vec::new();
+        let mut current: Option<Arc<u32>> = Some(Arc::new(0));
+        lists.push(current.clone().unwrap());
+        let (mut old, mut survivor): (Option<Weak<u32>>, Option<Weak<u32>>) = (None, None);
+        let mut all: Vec<Weak<u32>> = vec![Arc::downgrade(current.as_ref().unwrap())];
+        let mut gave_up = Duration::ZERO;
+        let mut now = Duration::ZERO;
+        let mut peak = 0;
+        for change in 1..=3u32 {
+            // The title asks a new size: the current feature is given up.
+            if let Some(c) = current.take() {
+                old = Some(Arc::downgrade(&c));
+                gave_up = now;
+            }
+            let since = now;
+            let mut made = false;
+            for _ in 0..(12_000 / 250) {
+                now += tick;
+                if made {
+                    break;
+                }
+                let alive = old.as_ref().is_some_and(|w| w.strong_count() > 0);
+                let sv = survivor.as_ref().is_some_and(|w| w.strong_count() > 0);
+                if remake_step(now - since, settle, alive, sv, now - gave_up) == RemakeStep::Make {
+                    if alive {
+                        survivor = old.clone();
+                    }
+                    let f = Arc::new(change);
+                    all.push(Arc::downgrade(&f));
+                    lists.push(f.clone());
+                    current = Some(f);
+                    made = true;
+                }
+                peak = peak.max(all.iter().filter(|w| w.strong_count() > 0).count());
+            }
+            peak = peak.max(all.iter().filter(|w| w.strong_count() > 0).count());
+            // Only the first change is answered: from then on two older features are alive.
+            assert_eq!(made, change == 1, "change {change}");
+        }
+        assert!(peak <= 2, "peak {peak}");
+        // One list retires: the held creation goes ahead, still within two.
+        lists.remove(0);
+        let alive = old.as_ref().is_some_and(|w| w.strong_count() > 0);
+        let sv = survivor.as_ref().is_some_and(|w| w.strong_count() > 0);
+        assert_eq!(remake_step(settle, settle, alive, sv, REMAKE_MAX_WAIT), RemakeStep::Make);
+    }
 
     #[test]
     fn negate_jitter_flag_trims_environment_whitespace() {
