@@ -44,6 +44,9 @@ pub(super) struct Place {
     search_from: usize,
     /// When the live card was last read (it is read again every second while F1 shows).
     pub(super) live_at: Option<std::time::Instant>,
+    /// A QUICK card taken with Enter / A / Cross: left and right change its value until
+    /// Enter or back lets it go (the arrows otherwise move between the cards).
+    pub(super) editing: bool,
 }
 
 /// The rows changed while the game runs, oldest first: QUICK's CHANGED THIS SESSION.
@@ -513,9 +516,18 @@ fn tabs(s: &State) -> Vec<Tab> {
         t.sections.retain(|s| !s.items.is_empty());
     }
     tabs.retain(|t| !t.sections.is_empty());
+    // Every button on QUICK and Tools; on the other tabs only the three that save (so the
+    // foot is one line there, not three).
     if !actions.is_empty() {
         for t in &mut tabs {
-            t.sections.push(Section { title: ACTIONS, items: actions.clone() });
+            let items: Vec<Item> = if t.name == QUICK || t.name == "look.tab.tools" {
+                actions.clone()
+            } else {
+                actions.iter().copied().filter(is_save_button).collect()
+            };
+            if !items.is_empty() {
+                t.sections.push(Section { title: ACTIONS, items });
+            }
         }
     }
     // QUICK's second part: the rows changed this session that are not cards already.
@@ -674,6 +686,11 @@ fn is_action(item: &Item) -> bool {
             | Item::SaveNow
     )
 
+}
+
+/// The buttons that save, shown on every tab (the others are on QUICK and Tools only).
+fn is_save_button(item: &Item) -> bool {
+    matches!(item, Item::SaveQuit | Item::SaveNow | Item::Restart("look.save_restart"))
 }
 
 /// Darner's Tools rows by their `LAYOUT` keys.
@@ -1053,6 +1070,31 @@ pub(super) fn act_on(s: &mut State, act: u32) {
         }
         return;
     }
+    // QUICK's cards are three a line: the arrows move between them, and Enter (A, Cross)
+    // takes one, whose value left and right then change until Enter or back lets it go.
+    let cards = if tabs[tab].name == QUICK && s.menu.look.search.is_none() {
+        tabs[tab].sections.first().map_or(0, |c| c.items.len())
+    } else {
+        0
+    };
+    if at >= cards || act & (PREV_PAGE | NEXT_PAGE) != 0 {
+        s.menu.look.editing = false;
+    }
+    if at < cards {
+        if let Some(to) = card_move(s.menu.look.editing, act, at, cards, list.len()) {
+            s.menu.look.row[tab] = to;
+            return;
+        }
+        if s.menu.look.editing {
+            if act & (CONFIRM | BACK) != 0 {
+                s.menu.look.editing = false;
+                return;
+            }
+        } else if act & CONFIRM != 0 && list.get(at).is_some_and(|i| values_of(s, i).is_some() || matches!(i, Item::Start(_))) {
+            s.menu.look.editing = true;
+            return;
+        }
+    }
     if act & UP != 0 {
         s.menu.look.row[tab] = (at + list.len() - 1) % list.len();
     } else if act & DOWN != 0 {
@@ -1264,6 +1306,37 @@ pub(super) fn act_on(s: &mut State, act: u32) {
     }
 }
 
+/// Where the arrows take the cursor from QUICK's card `at` (of `cards`, three a line, the
+/// tab's `len` rows after them): none when it is not a move (a card taken: only up and down
+/// still move, and left and right change it).
+fn card_move(editing: bool, act: u32, at: usize, cards: usize, len: usize) -> Option<usize> {
+    const LINE: usize = 3;
+    let line_start = at / LINE * LINE;
+    if !editing && act & LEFT != 0 {
+        return Some(if at > line_start { at - 1 } else { at });
+    }
+    if !editing && act & RIGHT != 0 {
+        return Some(if at + 1 < (line_start + LINE).min(cards) { at + 1 } else { at });
+    }
+    if editing && act & (UP | DOWN) != 0 {
+        return Some(at);
+    }
+    if act & UP != 0 {
+        return Some(if at >= LINE { at - LINE } else { len - 1 });
+    }
+    if act & DOWN != 0 {
+        let next_line = line_start + LINE;
+        return Some(if at + LINE < cards {
+            at + LINE
+        } else if next_line < cards {
+            cards - 1
+        } else {
+            cards.min(len - 1)
+        });
+    }
+    None
+}
+
 /// A row's control at the right of the list.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Control {
@@ -1300,6 +1373,10 @@ struct View {
     notes: Vec<String>,
     foot_note: Option<String>,
     pad: bool,
+    /// The pad is a PlayStation one: its buttons' names (Cross, Circle, L1...) are shown.
+    playstation: bool,
+    /// A QUICK card is taken (`Place::editing`).
+    editing: bool,
     ask_reset: bool,
     /// The tab under the mouse (lit).
     hover_tab: Option<usize>,
@@ -1881,6 +1958,8 @@ fn view(s: &State) -> View {
         notes,
         foot_note,
         pad: s.menu.look.pad,
+        playstation: s.menu.look.pad && crate::modules::gameinput::playstation_pad_present(),
+        editing: s.menu.look.editing,
         ask_reset: s.menu.look.ask_reset,
         see: menu::see(s),
         text: text_size(s).2,
@@ -2083,6 +2162,7 @@ pub(super) fn show(s: &State) -> bool {
 /// reset all, reset to default, switch tab, select, back).
 const KEYBOARD_KEYS: [&str; 5] = ["F", "SPACE", "Q/E", "ENTER", "ESC"];
 const PAD_KEYS: [&str; 5] = ["Y", "X", "LB/RB", "A", "B"];
+const PLAYSTATION_KEYS: [&str; 5] = ["TRIANGLE", "SQUARE", "L1/R1", "CROSS", "CIRCLE"];
 
 /// The menu as Darner draws it (`darner_gpu::overlay::dmenu`): the look's view in its terms.
 fn darner_view(v: &View) -> dmenu::MenuView {
@@ -2116,8 +2196,30 @@ fn darner_view(v: &View) -> dmenu::MenuView {
             }
         })
         .collect();
-    let keys = if v.pad { PAD_KEYS } else { KEYBOARD_KEYS };
-    let hint = v.words.buttons.iter().zip(keys).rev().map(|((word, _), key)| format!("{key} {word}")).collect::<Vec<_>>().join("   ");
+    let keys = if v.playstation {
+        PLAYSTATION_KEYS
+    } else if v.pad {
+        PAD_KEYS
+    } else {
+        KEYBOARD_KEYS
+    };
+    // The keys in the boxes at either end of the tabs.
+    let (prev_key, next_key) = match keys[2].split_once('/') {
+        Some((a, b)) => (a.to_owned(), b.to_owned()),
+        None => ("Q".to_owned(), "E".to_owned()),
+    };
+    // The tab keys are in the boxes at either end of the tabs: not repeated in the hint.
+    let hint = v
+        .words
+        .buttons
+        .iter()
+        .zip(keys)
+        .enumerate()
+        .filter(|&(n, _)| n != 2)
+        .rev()
+        .map(|(_, ((word, _), key))| format!("{key} {word}"))
+        .collect::<Vec<_>>()
+        .join("   ");
     let notes = v.notes.clone();
     dmenu::MenuView {
         title: v.title.clone(),
@@ -2139,8 +2241,8 @@ fn darner_view(v: &View) -> dmenu::MenuView {
         question: v.ask_reset.then(|| dmenu::Question {
             title: v.words.reset_title.clone(),
             text: v.words.reset_text.clone(),
-            yes: format!("{}  {}", if v.pad { "A" } else { "ENTER" }, v.words.yes),
-            no: format!("{}  {}", if v.pad { "B" } else { "ESC" }, v.words.no),
+            yes: format!("{}  {}", keys[3], v.words.yes),
+            no: format!("{}  {}", keys[4], v.words.no),
         }),
         see: v.see,
         text: v.text,
@@ -2149,6 +2251,9 @@ fn darner_view(v: &View) -> dmenu::MenuView {
         search_hint: t("look.search.hint").to_owned(),
         live: v.live.clone(),
         waiting: v.waiting.clone(),
+        prev_key,
+        next_key,
+        editing: v.editing,
     }
 }
 
@@ -2216,6 +2321,25 @@ mod tests {
 
     /// QUICK is the first tab, and each of its cards is a copy of a row with a place of its
     /// own in another tab (QUICK is a shortcut, never a row's only home).
+    #[test]
+    fn quick_cards_move_three_a_line_and_a_taken_card_keeps_left_and_right() {
+        // Six cards (two lines), then four list rows: ten rows.
+        assert_eq!(card_move(false, RIGHT, 0, 6, 10), Some(1));
+        assert_eq!(card_move(false, RIGHT, 2, 6, 10), Some(2), "the end of a line");
+        assert_eq!(card_move(false, LEFT, 3, 6, 10), Some(3), "the start of a line");
+        assert_eq!(card_move(false, DOWN, 1, 6, 10), Some(4));
+        assert_eq!(card_move(false, DOWN, 4, 6, 10), Some(6), "into the list under the cards");
+        assert_eq!(card_move(false, UP, 4, 6, 10), Some(1));
+        assert_eq!(card_move(false, UP, 1, 6, 10), Some(9), "round to the last row");
+        // Five cards: down from the top line's end lands on the last card.
+        assert_eq!(card_move(false, DOWN, 2, 5, 9), Some(4));
+        // Taken: left and right are the value's (no move), up and down stay put.
+        assert_eq!(card_move(true, RIGHT, 1, 6, 10), None);
+        assert_eq!(card_move(true, LEFT, 1, 6, 10), None);
+        assert_eq!(card_move(true, DOWN, 1, 6, 10), Some(1));
+        assert_eq!(card_move(false, CONFIRM, 1, 6, 10), None);
+    }
+
     #[test]
     fn quick_is_first_and_its_cards_live_in_other_tabs() {
         let (name, sections) = LAYOUT[0];
@@ -2338,6 +2462,8 @@ mod tests {
             notes: vec!["note\tplain".into()],
             foot_note: Some("pending".into()),
             pad: false,
+            playstation: false,
+            editing: false,
             ask_reset,
             see: 20,
             text: 1.0,

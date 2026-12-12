@@ -561,6 +561,7 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
 pub(super) fn close(s: &mut State) {
     s.menu.open = false;
     s.menu.look.choosing = None;
+    s.menu.look.editing = false;
     super::set_menu_open(false);
     s.menu.edit = None;
     s.menu.rebind = None;

@@ -143,6 +143,12 @@ pub struct MenuView {
     /// Under the values beside the list.
     pub live: Option<Live>,
     pub waiting: Option<Waiting>,
+    /// The keys in the boxes at either end of the tabs ("Q" and "E", "LB" and "RB", "L1" and
+    /// "R1": the device last used).
+    pub prev_key: String,
+    pub next_key: String,
+    /// The picked QUICK card is taken: its value shows its arrows (left and right change it).
+    pub editing: bool,
 }
 
 /// The box in units: its size, the list (its left and right, the first row's top, a row's
@@ -352,6 +358,28 @@ thread_local! {
 
 /// `text` as it is when it is at most `room` pixels wide in `face`, else cut short and ended
 /// with "\u{2026}".
+/// `text` split at a space into a first line that fits `room` (as many words as fit) and the
+/// rest; a single word too long is cut where it fills the line.
+fn two_lines(c: &mut Canvas, text: &str, face: Face, room: i32) -> (String, String) {
+    let words: Vec<&str> = text.split(' ').collect();
+    let mut first = String::new();
+    for (n, word) in words.iter().enumerate() {
+        let tried = if first.is_empty() { (*word).to_owned() } else { format!("{first} {word}") };
+        if c.text_size(&tried, face).0 > room {
+            if first.is_empty() {
+                let mut end = word.len();
+                while end > 1 && (!word.is_char_boundary(end) || c.text_size(&word[..end], face).0 > room) {
+                    end -= 1;
+                }
+                return (word[..end].to_owned(), format!("{}{}", &word[end..], words[n + 1..].iter().map(|w| format!(" {w}")).collect::<String>()));
+            }
+            return (first, words[n..].join(" "));
+        }
+        first = tried;
+    }
+    (first, String::new())
+}
+
 fn cut(c: &mut Canvas, text: &str, face: Face, room: i32) -> String {
     if c.text_width(text, face) <= room {
         return text.to_owned();
@@ -488,8 +516,8 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     let n = v.tabs.len().max(1);
     let small = font(13.0, true);
     for (x0, key, to) in [
-        (30.0, "Q", (v.tab.min(n - 1) + n - 1) % n),
-        (w - 60.0, "E", (v.tab.min(n - 1) + 1) % n),
+        (30.0, v.prev_key.as_str(), (v.tab.min(n - 1) + n - 1) % n),
+        (w - 60.0, v.next_key.as_str(), (v.tab.min(n - 1) + 1) % n),
     ] {
         hits.tabs
             .push((to, rect(x0, tab_top, x0 + 30.0, tab_bottom)));
@@ -634,15 +662,27 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         let small = font(14.0, false);
         let name = cut(&mut c, label, small, px(cw - 28.0));
         c.text_mid(px(x0 + 14.0), px(y0 + 20.0), &name, small, if *dim { theme::MUTED } else { theme::LABEL }, false);
-        let big = font(22.0, true);
         let colour = if *dim { theme::MUTED } else { tone_colour(*tone) };
         let shown_value = match toggle {
             Some(_) => value.clone(),
-            None if picked => format!("< {value} >"),
+            None if picked && v.editing => format!("< {value} >"),
             None => value.clone(),
         };
-        let shown_value = cut(&mut c, &shown_value, big, px(cw - 28.0));
-        c.text_mid(px(x0 + 14.0), px(y0 + 52.0), &shown_value, big, colour, false);
+        // As large as fits on one line; else two lines, smaller (cut only past that).
+        let room = px(cw - 28.0);
+        let one = [22.0, 20.0, 18.5].into_iter().map(|size| font(size, true)).find(|&face| c.text_size(&shown_value, face).0 <= room);
+        match one {
+            Some(face) => {
+                c.text_mid(px(x0 + 14.0), px(y0 + 52.0), &shown_value, face, colour, false);
+            }
+            None => {
+                let face = font(17.0, true);
+                let (first, second) = two_lines(&mut c, &shown_value, face, room);
+                c.text_mid(px(x0 + 14.0), px(y0 + 43.0), &first, face, colour, false);
+                let second = cut(&mut c, &second, face, room);
+                c.text_mid(px(x0 + 14.0), px(y0 + 64.0), &second, face, colour, false);
+            }
+        }
         let mut tx = px(x0 + 14.0);
         let tag_face = font(12.0, true);
         for (word, mark) in tags.iter().take(2) {
@@ -1301,6 +1341,9 @@ mod tests {
             search_hint: String::new(),
             live: None,
             waiting: None,
+            prev_key: "Q".into(),
+            next_key: "E".into(),
+            editing: false,
         }
     }
 
@@ -1521,10 +1564,10 @@ fn tests_view() -> MenuView {
             MenuRow::Heading("THE SETTINGS THAT MATTER MOST".into()),
             tagged(row("Preset", "High", Tone::Choice, None, Some((3, 5))), &[("FOR YOUR CARD", Mark::Info)]),
             tagged(row("Resolution", "2560x1440", Tone::Choice, None, Some((4, 7))), &[("RESTART", Mark::Warn)]),
-            row("Upscaler mode", "Quality", Tone::Plain, None, Some((2, 6))),
+            row("DLSS/FSR4", "ULTRA QUALITY · 1920X1080", Tone::Plain, None, Some((2, 6))),
             row("Frame generation", "2x", Tone::On, None, Some((2, 4))),
             row("Ray tracing", "On", Tone::On, Some(true), None),
-            row("Controls", "DualSense", Tone::Choice, None, Some((3, 4))),
+            row("Input mode", "DUALSENSE (NATIVE)", Tone::Choice, None, Some((3, 4))),
             MenuRow::Heading("CHANGED THIS SESSION".into()),
             tagged(row("Soft shadows", "Ultra", Tone::Plain, None, Some((5, 5))), &[("UNTESTED", Mark::Quiet)]),
             row("Frame-rate cap", "60", Tone::Plain, None, Some((3, 7))),
@@ -1557,7 +1600,18 @@ fn tests_view() -> MenuView {
             rows: vec!["Resolution: 2560x1440".into()],
             how: "Save and restart applies it".into(),
         }),
+        prev_key: "Q".into(),
+        next_key: "E".into(),
+        editing: false,
     };
+    if page == "pad" {
+        // A PlayStation pad: its keys, and the last card taken (left and right change it).
+        v.prev_key = "L1".into();
+        v.next_key = "R1".into();
+        v.hint = "CIRCLE BACK   CROSS SELECT   SQUARE RESET TO DEFAULT   TRIANGLE RESET ALL".into();
+        v.picked = 6;
+        v.editing = true;
+    }
     if page == "search" {
         v.tab = usize::MAX;
         v.quick = 0;
