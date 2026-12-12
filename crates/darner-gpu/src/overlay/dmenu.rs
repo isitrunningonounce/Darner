@@ -242,6 +242,8 @@ struct Hits {
     answers: Vec<(bool, [u32; 4])>,
     /// The list: its tab, first row, rows in all and rows shown ([`painted_list`]).
     list: (usize, usize, usize, usize),
+    /// Which of `rows` are the buttons under the list.
+    buttons: Vec<usize>,
 }
 
 static LAST: Mutex<Option<Hits>> = Mutex::new(None);
@@ -260,6 +262,13 @@ pub fn painted_output() -> Option<(u32, u32)> {
 }
 
 /// What of the box last painted lies at `(x, y)` in the output's pixels.
+/// The button on the line above (or below, `down`) button `row` of the menu last painted,
+/// the one nearest it across: none if `row` is no button or no line of buttons is there.
+pub fn button_line_step(row: usize, down: bool) -> Option<usize> {
+    let last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    last.as_ref()?.button_line_step(row, down)
+}
+
 pub fn hit_at(point: (u32, u32)) -> Option<Hit> {
     LAST.lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -268,6 +277,20 @@ pub fn hit_at(point: (u32, u32)) -> Option<Hit> {
 }
 
 impl Hits {
+    fn button_line_step(&self, row: usize, down: bool) -> Option<usize> {
+        let place = |i: usize| self.rows.iter().find(|(r, ..)| *r == i).map(|(_, rect, _)| *rect);
+        let from = place(row).filter(|_| self.buttons.contains(&row))?;
+        let mid = |r: [u32; 4]| (r[0] + r[2]) / 2;
+        let lines = self.buttons.iter().filter_map(|&b| place(b).map(|r| (b, r)));
+        // The nearest line's top in that direction, then its button nearest across.
+        let line = lines
+            .clone()
+            .map(|(_, r)| r[1])
+            .filter(|&top| if down { top > from[1] } else { top < from[1] })
+            .reduce(|a, b| if down { a.min(b) } else { a.max(b) })?;
+        lines.filter(|(_, r)| r[1] == line).min_by_key(|(_, r)| mid(*r).abs_diff(mid(from))).map(|(b, _)| b)
+    }
+
     fn hit(&self, (x, y): (u32, u32)) -> Option<Hit> {
         let h = self;
         let at = (x.checked_sub(h.at.0)?, y.checked_sub(h.at.1)?);
@@ -958,6 +981,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
             c.text_mid(px(x0 + 16.0), mid, text, face, theme::TEXT, false);
         }
         hits.rows.push((i, rect(x0, y0, x1, y1), None));
+        hits.buttons.push(i);
     }
 
     // Beside the list: what the row picked is and does.

@@ -875,6 +875,22 @@ pub(super) fn mouse(s: &mut State) -> bool {
 
 /// The place among the tab's rows of line `row` of the painted list: the lines before it that
 /// are rows.
+/// The painted line of the tab's row `item` (the inverse of [`row_item`]).
+fn line_of(s: &State, item: usize) -> Option<usize> {
+    let v = view(s);
+    let mut seen = 0;
+    for (n, line) in v.lines.iter().enumerate() {
+        if matches!(line, Line::Heading(_)) {
+            continue;
+        }
+        if seen == item {
+            return Some(n);
+        }
+        seen += 1;
+    }
+    None
+}
+
 fn row_item(s: &State, row: usize) -> usize {
     let v = view(s);
     v.lines[..row.min(v.lines.len())].iter().filter(|l| !matches!(l, Line::Heading(_))).count()
@@ -1094,6 +1110,18 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             s.menu.look.editing = true;
             return;
         }
+    }
+    // The buttons under the list sit in lines: up and down go to the nearest one on the line
+    // above or below (from the top line up to the list, from the bottom line round to the top).
+    if act & (UP | DOWN) != 0 && list.get(at).is_some_and(is_action) {
+        let down = act & DOWN != 0;
+        let stepped = line_of(s, at).and_then(|line| dmenu::button_line_step(line, down)).map(|line| row_item(s, line));
+        s.menu.look.row[tab] = match stepped {
+            Some(to) => to,
+            None if down => 0,
+            None => list.iter().position(is_action).map_or(at, |first| (first + list.len() - 1) % list.len()),
+        };
+        return;
     }
     // The buttons under the list sit side by side: left and right go along them.
     if act & (LEFT | RIGHT) != 0 && list.get(at).is_some_and(is_action) {
