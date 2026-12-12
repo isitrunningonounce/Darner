@@ -142,9 +142,15 @@ pub(crate) fn take_menu_clicks() -> Vec<MenuClick> {
     std::mem::take(&mut *MENU_CLICKS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// Forgets clicks not taken yet (the menu closed).
+/// Forgets clicks not taken yet (the menu closed, or takes no input for now).
 pub(crate) fn clear_menu_clicks() {
     MENU_CLICKS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+/// Queues `click` as its window message would.
+#[cfg(test)]
+pub(crate) fn queue_menu_click_for_test(click: MenuClick) {
+    push_menu_click(&mut MENU_CLICKS.lock().unwrap_or_else(|e| e.into_inner()), click);
 }
 
 #[cfg(windows)]
