@@ -98,8 +98,8 @@ pub fn run(
         println!("saves          {line}");
     }
     darner_hle::runtime::set_title(darner_hle::runtime::Title { storage, shared, ..title });
-    // The first start offers auto-detect's picks for this PC, once (F1 > Tools > AUTO-DETECT
-    // runs it again), before the console and the settings are read.
+    // The first start offers auto-detect's picks for this PC, once (F1 > SETTINGS > AUTO-DETECT:
+    // RUN AGAIN runs it again), before the console and the settings are read.
     if console.is_none() {
         darner_hle::settings::first_start_auto_detect(&darner_hle::runtime::title().settings_file());
     }
