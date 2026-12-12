@@ -120,6 +120,7 @@ struct LowerSettings {
     resolve_store: Option<(usize, reflection_color::Resolve)>,
     sample_cycle: Option<super::SampleCycle>,
     ray_numbers: Option<super::RayPass>,
+    reflection_dither: bool,
 }
 
 pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
@@ -139,6 +140,7 @@ pub(super) fn lower_container(parts: &Parts, digest: [u8; 16]) -> Result<Lowered
         resolve_store: reflection_color::table(parts, digest),
         sample_cycle: super::sample_cycle(digest).filter(|_| parts.native.stage == HwStage::Cs),
         ray_numbers: super::ray_numbers(digest).filter(|_| parts.native.stage == HwStage::Cs),
+        reflection_dither: super::reflection_dither(digest) && parts.native.stage == HwStage::Cs,
     };
     match lower_with_settings(parts, settings) {
         Err(_) if settings.resolve_store.is_some() => {
@@ -163,6 +165,7 @@ fn lower_with_settings(parts: &Parts, settings: LowerSettings) -> Result<Lowered
         lower.resolve_store = settings.resolve_store;
         lower.sample_cycle = settings.sample_cycle;
         lower.ray_numbers = settings.ray_numbers;
+        lower.reflection_dither = settings.reflection_dither;
         match lower.run() {
             Ok(l) => return Ok(l),
             Err(Stop::Retry(v, why)) => {
@@ -672,6 +675,7 @@ struct Lower<'a> {
     resolve_store: Option<(usize, reflection_color::Resolve)>,
     sample_cycle: Option<super::SampleCycle>,
     ray_numbers: Option<super::RayPass>,
+    reflection_dither: bool,
     /// The console lane (0..63) of this thread, made in the entry block.
     clane: Option<V>,
     /// The first exchange dword of this thread's console wave ([`Self::exchange_pair`]).
@@ -3237,6 +3241,7 @@ impl<'a> Lower<'a> {
             resolve_store: None,
             sample_cycle: None,
             ray_numbers: None,
+            reflection_dither: false,
             gone_slot,
             gone_own: None,
             span: None,
@@ -13024,6 +13029,20 @@ impl<'a> Lower<'a> {
             let masked = m.bin(c, Bin::And, keep_mask, bit);
             let forced = m.cmp(c, pred::NE, masked, zero);
             m.bin(c, Bin::Or, r, forced)
+        } else {
+            r
+        };
+        // The material mask pass sets stencil bit 2 (no ray) where its roughness and view
+        // term is above an interleaved gradient noise. With the title's reflection denoiser
+        // disabled under DARNER_RR=1, those dithered holes are not filled by any pass and create
+        // grainy steep-angle floor reflections, so keep bit 2 only where the term reaches 1.
+        let r = if self.reflection_dither
+            && super::REFLECTION_DITHER_TESTS.contains(&inst.machine.offset)
+            && inst.name() == "v_cmp_gt_f32"
+        {
+            let term = self.fsrc(inst, 0)?;
+            let one = self.s.m.f32(1.0f32.to_bits());
+            self.s.m.cmp(self.cur, pred::OGE, term, one)
         } else {
             r
         };

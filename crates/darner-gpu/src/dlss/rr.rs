@@ -464,7 +464,7 @@ pub(crate) fn map() -> &'static Map {
 }
 
 /// Frames within which a G-buffer or camera observation is considered fresh.
-pub(crate) const FRESH_FRAMES: u64 = 6;
+pub(crate) const FRESH_FRAMES: u64 = 12;
 
 /// DXGI typeless formats that need their view format to create a typed SRV.
 pub(crate) fn typeless(format: u32) -> bool {
@@ -711,7 +711,7 @@ impl RecordedView {
     }
 
     fn fits_surface(&self, render: [u32; 2], now: u64, depth_serial: u64) -> bool {
-        (now.saturating_sub(FRESH_FRAMES)..=now.saturating_add(2)).contains(&self.frame)
+        (now.saturating_sub(FRESH_FRAMES)..=now.saturating_add(4)).contains(&self.frame)
             && self.depth == depth_serial
             && (self.viewport[0] - render[0] as f32).abs() < 1.0
             && (self.viewport[1] - render[1] as f32).abs() < 1.0
@@ -909,7 +909,7 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
             gbuffer::pass_key(&map.pass)
         ));
     };
-    if !(now.saturating_sub(FRESH_FRAMES)..=now.saturating_add(2)).contains(&bound.frame) {
+    if !(now.saturating_sub(FRESH_FRAMES)..=now.saturating_add(4)).contains(&bound.frame) {
         return fallback(&format!(
             "the G-buffer pass {} needs a binding within {FRESH_FRAMES} frames of the upscale",
             gbuffer::pass_key(&map.pass)
@@ -982,7 +982,10 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
                 once!(info, "Ray Reconstruction: bound reflection tile hit distance");
                 hit_distance = Some(textures);
             }
-            Err(why) => return fallback(&why),
+            // Wait for the first valid reflection tile at startup, but once RR is active do not
+            // drop to undenoised DLSS SR on a transient mid-run miss (keep RR with hit distance 0).
+            Err(why) if USED.load(Relaxed) == 0 => return fallback(&why),
+            Err(why) => tracing::debug!("Ray Reconstruction: transient {why}; keeping RR active"),
         }
     }
 
@@ -1302,8 +1305,8 @@ mod tests {
             consumed: false,
         };
         assert!(sample(100).fits(render, jitter, 104, 42));
-        assert!(sample(105).fits(render, jitter, 104, 42));
-        assert!(!sample(97).fits(render, jitter, 104, 42));
+        assert!(sample(108).fits(render, jitter, 104, 42));
+        assert!(!sample(91).fits(render, jitter, 104, 42));
         assert!(!sample(100).fits(render, [0.0, 0.0], 104, 42));
         assert!(sample(100).fits_surface(render, 104, 42));
         assert!(!sample(100).fits_surface(render, 104, 99));

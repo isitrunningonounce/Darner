@@ -215,6 +215,18 @@ pub(crate) fn ray_numbers(digest: [u8; 16]) -> Option<RayPass> {
     }
 }
 
+/// Material mask generation pass (`f0c91b4d2578f5bf`).
+const MATERIAL_MASKS: [u8; 16] = [0xe0, 0x06, 0xfc, 0x6e, 0x5e, 0x9c, 0xd5, 0xed, 0x60, 0x11, 0x32, 0xd8, 0x1d, 0x76, 0xbf, 0xc2];
+
+/// Offsets in the material mask pass of `v_cmp_gt_f32 vcc, term, noise`, one per material
+/// branch: a pixel whose term is above the interleaved gradient noise gets stencil bit 2, and
+/// the opaque ray pre-pass gives it no ray (the tiled reflection upscale fills it from neighbours).
+pub(crate) const REFLECTION_DITHER_TESTS: [usize; 8] = [0x334c, 0x3408, 0x34b8, 0x3730, 0x37dc, 0x3a68, 0x3b14, 0x3bc4];
+
+pub(crate) fn reflection_dither(digest: [u8; 16]) -> bool {
+    digest == MATERIAL_MASKS && rr_enabled()
+}
+
 /// The iteration count after which a translated loop is left, per lane and
 /// per entry into the loop: [`DEFAULT_LOOP_LIMIT`].
 ///
