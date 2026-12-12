@@ -453,6 +453,8 @@ pub(super) const STARTS: &[Start] = &[
     // Shown by default, unlike the rows above: off (`DARNER_NO_HEAT_HAZE=1`) leaves out the
     // shimmer alone, where the Lighting tab's `leave_out` also skips the heap defrag.
     Start { key: "heat_haze", store: Store::Menu, values: ON_OFF, first: Some("DARNER_NO_HEAT_HAZE") },
+    // DLSS Ray Reconstruction (`DARNER_RR=1`): off by default, at the next start.
+    Start { key: "ray_reconstruction", store: Store::Menu, values: OFF_ON, first: Some("DARNER_RR") },
     Start {
         key: "weather",
         store: Store::Menu,
