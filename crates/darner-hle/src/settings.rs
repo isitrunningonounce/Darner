@@ -162,6 +162,10 @@ struct State {
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
+/// Held by each test that puts a `State` in [`STATE`], so two such tests run at once do not
+/// take or replace each other's.
+#[cfg(test)]
+pub(crate) static STATE_TESTS: Mutex<()> = Mutex::new(());
 /// A change waits for the manager's update: the one thing the update's
 /// hook reads while none does.
 static QUEUED: AtomicBool = AtomicBool::new(false);
@@ -1414,6 +1418,7 @@ mod tests {
     /// sets [`super::STATE`].
     #[test]
     fn taa_at_default_leaves_the_titles_value_untouched() {
+        let _state = super::STATE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let taa = SETTINGS
             .iter()
             .find(|s| s.key == "taa")

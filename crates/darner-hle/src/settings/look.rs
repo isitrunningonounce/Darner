@@ -864,15 +864,22 @@ pub(super) fn mouse(s: &mut State) -> bool {
     if hover(s, point) {
         changed = true;
     }
-    for (at, size) in clicks {
-        let hit = dmenu::painted_output().and_then(|output| client_to_output(at, size, output)).and_then(dmenu::hit_at);
-        if let Some(hit) = hit {
-            click(s, hit);
-            changed = true;
-        }
+    let hit_of = |(at, size): mouse::MenuClick| dmenu::painted_output().and_then(|output| client_to_output(at, size, output)).and_then(dmenu::hit_at);
+    if let Some(hit) = first_hit(clicks, hit_of) {
+        click(s, hit);
+        changed = true;
     }
     settle_top(s);
     changed
+}
+
+/// The one click a menu frame takes: the first of its clicks that lands on something. The
+/// click places are those of the last painted menu, and a click that lands changes the menu
+/// (another tab, a value list, the question), which is painted again only at the next present.
+/// A second click tested against the old places would hit what was there before, such as a
+/// row of the old tab, and change a setting on the new one. So the rest are dropped.
+fn first_hit(clicks: Vec<mouse::MenuClick>, hit_of: impl Fn(mouse::MenuClick) -> Option<dmenu::Hit>) -> Option<dmenu::Hit> {
+    clicks.into_iter().find_map(hit_of)
 }
 
 /// The place among the tab's rows of line `row` of the painted list: the lines before it that
@@ -2553,5 +2560,22 @@ mod tests {
             ppm.extend_from_slice(&p[..3]);
         }
         std::fs::write(path, ppm).unwrap();
+    }
+
+    /// The reviewer's case on #1038: a click on a tab and a second one in the same menu frame,
+    /// on a spot that is a row of the old tab and empty on the new one. Only the tab is taken;
+    /// tested against the old tab's places, the second click would step a setting of the new
+    /// tab. A click that lands on nothing does not use up the frame's one click.
+    #[test]
+    fn a_menu_frame_takes_one_click_so_a_second_one_cannot_hit_the_old_tab() {
+        let places = |((x, y), _): mouse::MenuClick| match (x, y) {
+            (260, 120) => Some(dmenu::Hit::Tab(1)),
+            (384, 168) => Some(dmenu::Hit::Row { row: 2, back: false }),
+            _ => None,
+        };
+        let size = (1280, 720);
+        assert_eq!(first_hit(vec![((260, 120), size), ((384, 168), size)], places), Some(dmenu::Hit::Tab(1)));
+        assert_eq!(first_hit(vec![((5, 5), size), ((384, 168), size)], places), Some(dmenu::Hit::Row { row: 2, back: false }));
+        assert_eq!(first_hit(vec![], places), None);
     }
 }
