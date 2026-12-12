@@ -2069,7 +2069,8 @@ pub(super) fn show(s: &State) -> bool {
     // A first painting here tells whether GDI paints at all: at 1280x720, the
     // smallest picture Darner's box is laid out for (below 200 lines it is not
     // painted, so a smaller try would always fall back to the classic panel).
-    if paint(&v, PROBE.0, PROBE.1).is_none() {
+    // `fits`, not `paint`: the trial must not move where clicks land.
+    if !dmenu::fits(&darner_view(&v), PROBE.0, PROBE.1) {
         return false;
     }
     darner_gpu::overlay::show_painted(Arc::new(move |w, h| paint(&v, w, h)));

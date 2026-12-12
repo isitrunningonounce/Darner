@@ -1158,16 +1158,27 @@ fn ground(r: u8, g: u8, b: u8) -> bool {
 
 /// The menu painted for an output `width` x `height` as the overlay takes a painted picture:
 /// its size and RGBA pixels, the ground `v.see` percent see-through; none if it does not fit.
+/// Where its parts are is kept for clicks ([`hit_at`]).
 pub fn paint(v: &MenuView, width: u32, height: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
-    paint_scaled(v, (width, height), height)
+    let (picture, hits) = paint_scaled(v, (width, height), height)?;
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(hits);
+    Some(picture)
 }
 
-/// [`paint`], the box laid out as for a picture `scale` lines high.
+/// Whether the menu can be painted for an output `width` x `height` (`darner-hle`'s
+/// `look::show` asks at 1280x720 before it shows the menu). Unlike [`paint`] it leaves the
+/// parts' places as they are: a click is tested against the box on screen, and a trial
+/// at another size in between made the box's rows and tabs jump under the mouse.
+pub fn fits(v: &MenuView, width: u32, height: u32) -> bool {
+    paint_scaled(v, (width, height), height).is_some()
+}
+
+/// [`paint`], the box laid out as for a picture `scale` lines high, with where its parts are.
 fn paint_scaled(
     v: &MenuView,
     (width, height): (u32, u32),
     scale: u32,
-) -> Option<(u32, u32, Vec<[u8; 4]>)> {
+) -> Option<((u32, u32, Vec<[u8; 4]>), Hits)> {
     let (c, mut hits) = render(v, scale)?;
     if c.width > width.max(1) || c.height > height.max(1) {
         // A picture smaller than the box (a small window): the box at the scale it fits.
@@ -1190,8 +1201,7 @@ fn paint_scaled(
     // Where the overlay puts it: in the middle of the output.
     hits.output = (width, height);
     hits.at = ((width - c.width) / 2, (height - c.height) / 2);
-    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(hits);
-    Some((c.width, c.height, px))
+    Some(((c.width, c.height, px), hits))
 }
 
 #[cfg(test)]
@@ -1308,6 +1318,24 @@ mod tests {
         assert_eq!(list_top(Some((12, true)), Some(0), 30, 10), 12, "the wheel's page");
         assert_eq!(list_top(Some((40, true)), Some(0), 30, 10), 20, "never past the end");
         assert_eq!(list_top(Some((12, false)), None, 30, 10), 12, "a button picked: the list stays");
+    }
+
+    /// `look::show`'s trial at 1280x720 lays the box out larger for its output than the
+    /// box on a 3840x2160 screen, so the same place on screen is another part of it: had the
+    /// trial kept its parts' places ([`paint`] does, [`fits`] does not), a click between it
+    /// and the next painting was tested against the wrong box (rows flickered under a still
+    /// mouse, tabs took no click).
+    #[test]
+    fn the_trial_size_puts_the_parts_elsewhere_so_fits_keeps_no_places() {
+        let v = view();
+        let (_, real) = paint_scaled(&v, (3840, 2160), 2160).expect("painted");
+        let (_, trial) = paint_scaled(&v, (1280, 720), 720).expect("painted");
+        let (tab, r) = real.tabs[real.tabs.len() / 2];
+        // The middle of a tab on screen, as a point of each output.
+        let (x, y) = (real.at.0 + (r[0] + r[2]) / 2, real.at.1 + (r[1] + r[3]) / 2);
+        assert_eq!(real.hit((x, y)), Some(Hit::Tab(tab)));
+        assert_ne!(trial.hit((x / 3, y / 3)), Some(Hit::Tab(tab)));
+        assert!(fits(&v, 1280, 720));
     }
 
     #[test]
