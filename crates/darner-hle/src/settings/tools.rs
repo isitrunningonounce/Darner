@@ -1,5 +1,5 @@
 //! Darner's F1 Tools tab (its `host/menu.rs`): the Darner and shader cache folders
-//! (`darner_core::folders`), and its action lines: reset all, export and import the game's save
+//! (`darner_core::folders`), and its actions (on the action bar under every tab, `super::look`): reset all, export and import the game's save
 //! (`crate::save_share`), auto-detect run again with its list of changes and UNDO (`crate::rig`),
 //! zip the logs for a bug report (this build's `darner zip-logs`), close, save and close the game,
 //! save and restart, save. The first start's auto-detect offer is here too
@@ -449,7 +449,7 @@ pub(super) fn save_and_quit(s: &mut State) {
 // ---------------------------------------------------------------- player profiles
 
 /// The title's shared data folder, where the profiles' list is.
-fn profiles_data() -> Option<std::path::PathBuf> {
+pub(super) fn profiles_data() -> Option<std::path::PathBuf> {
     crate::profiles::data_folder().or_else(|| {
         let title = crate::runtime::title();
         title.shared.clone().or_else(|| title.storage.parent().map(std::path::Path::to_path_buf))
@@ -711,7 +711,7 @@ pub fn first_start_auto_detect(settings: &Path) {
     match rx.recv_timeout(OFFER_WAIT) {
         Err(_) => {
             println!();
-            println!("No answer: not applied. F1 > Tools > AUTO-DETECT applies them later.");
+            println!("No answer: not applied. F1 > SETTINGS > AUTO-DETECT: RUN AGAIN applies them later.");
         }
         Ok(answer) if answer.trim().to_ascii_lowercase().starts_with('n') => {
             println!("Not applied. F1 > Tools > AUTO-DETECT applies them later; F1 changes any setting.");

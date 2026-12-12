@@ -9,8 +9,8 @@
 //!
 //! With one profile nothing is asked and nothing changes. With more, `darner run` asks which
 //! one plays before the title reads its storage (`apps/darner` `profile_pick.rs`), unless
-//! `DARNER_PROFILE` names one (a restart from F1 keeps the profile that way). F1 > Tools adds
-//! a profile and switches (`settings::tools`).
+//! `DARNER_PROFILE` names one (a restart from F1 keeps the profile that way). F1's PROFILE menu
+//! adds a profile and switches (`settings::tools`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
