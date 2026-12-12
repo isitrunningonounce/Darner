@@ -28,6 +28,7 @@ mod preload;
 mod preload_gate;
 #[cfg(windows)]
 mod preload_ui;
+mod profile_pick;
 mod preload_resume;
 mod preload_scope;
 mod record_guard;
@@ -184,6 +185,10 @@ enum Command {
     Config,
     /// Bundle the latest logs and settings into a ZIP. Review it for personal information before sharing.
     ZipLogs,
+    /// Show the choice of who plays for the profiles of a data folder (`<data>\<title id>`),
+    /// without starting a game: prints the profile chosen. For trying the screen.
+    #[command(hide = true)]
+    Profiles { data: PathBuf },
     /// Preload shaders: translate every shader earlier runs listed and build their pipelines
     /// ahead of the game, so it loads them instead of making them while it is played.
     Preload {
@@ -411,6 +416,7 @@ fn start(args: Vec<std::ffi::OsString>) -> Result<()> {
         }
         Command::Config => show_config(),
         Command::ZipLogs => ziplogs::run(),
+        Command::Profiles { data } => profile_pick::preview(&data),
         Command::Preload { exe, jobs, used, all, record, these, dir } => match these {
             Some(these) => preload::child_process(&preload::child_dir(dir)?, &these),
             None => preload::run(exe.as_deref(), jobs.map(std::num::NonZeroUsize::get), used, all, record),

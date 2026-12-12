@@ -86,6 +86,78 @@ pub fn xinput_pad_present() -> bool {
     false
 }
 
+/// What a window of ours shown before the title starts (the profile picker) takes from the
+/// pads: any pad's d-pad or left stick, its bottom face button (A, Cross) to confirm, its right
+/// one (B, Circle) to go back and its top one (Y, Triangle).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MenuPad {
+    pub up: bool,
+    pub down: bool,
+    pub left: bool,
+    pub right: bool,
+    pub confirm: bool,
+    pub back: bool,
+    pub top: bool,
+    /// A PlayStation pad is among them (for the button names shown).
+    pub playstation: bool,
+}
+
+fn menu_pad_from(buttons: u32, x: f32, y: f32, into: &mut MenuPad) {
+    const TILT: f32 = 0.6;
+    into.up |= buttons & UP != 0 || y > TILT;
+    into.down |= buttons & DOWN != 0 || y < -TILT;
+    into.left |= buttons & LEFT != 0 || x < -TILT;
+    into.right |= buttons & RIGHT != 0 || x > TILT;
+    into.confirm |= buttons & A != 0;
+    into.back |= buttons & B != 0;
+    into.top |= buttons & Y != 0;
+}
+
+/// The pads' state for such a window: XInput's four slots (an empty one is asked again only
+/// every two seconds: it is slow to answer), the PlayStation pads and the generic ones, as
+/// the title gets them later. Meant to be called from a thread of the window's, every few
+/// milliseconds.
+#[cfg(windows)]
+pub fn menu_pad() -> MenuPad {
+    use std::sync::Mutex;
+    use std::time::Instant;
+    use windows_sys::Win32::UI::Input::XboxController::{XINPUT_STATE, XInputGetState};
+    static EMPTY_UNTIL: Mutex<[Option<Instant>; 4]> = Mutex::new([None; 4]);
+    let mut pad = MenuPad::default();
+    let now = Instant::now();
+    let mut empty = EMPTY_UNTIL.lock().unwrap_or_else(|e| e.into_inner());
+    for slot in 0..4usize {
+        if empty[slot].is_some_and(|until| now < until) {
+            continue;
+        }
+        let mut state = XINPUT_STATE::default();
+        // SAFETY: room for the state.
+        if unsafe { XInputGetState(slot as u32, &mut state) } != 0 {
+            empty[slot] = Some(now + Duration::from_secs(2));
+            continue;
+        }
+        empty[slot] = None;
+        let g = state.Gamepad;
+        let bit = |mask: u16, ours: u32| if g.wButtons & mask != 0 { ours } else { 0 };
+        let buttons = bit(0x1, UP) | bit(0x2, DOWN) | bit(0x4, LEFT) | bit(0x8, RIGHT) | bit(0x1000, A) | bit(0x2000, B) | bit(0x8000, Y);
+        menu_pad_from(buttons, f32::from(g.sThumbLX) / 32767.0, f32::from(g.sThumbLY) / 32767.0, &mut pad);
+    }
+    drop(empty);
+    let mut others = Vec::new();
+    playstation::pads_into(&mut others);
+    pad.playstation = !others.is_empty();
+    generic::others_into(&mut others);
+    for (_, state) in &others {
+        menu_pad_from(state.buttons, state.left_x, state.left_y, &mut pad);
+    }
+    pad
+}
+
+#[cfg(not(windows))]
+pub fn menu_pad() -> MenuPad {
+    MenuPad::default()
+}
+
 /// Installs the DualSense adaptive-trigger, R2 vehicle notch, PS5 rumble curve,
 /// dynamic lightbar, and USB PadHaptics audio hooks, and registers a console
 /// control handler so Ctrl+C / console close releases active triggers cleanly.

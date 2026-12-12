@@ -446,6 +446,55 @@ pub(super) fn save_and_quit(s: &mut State) {
 }
 
 /// What the zip thread said, taken into the note when the menu next shows.
+// ---------------------------------------------------------------- player profiles
+
+/// The title's shared data folder, where the profiles' list is.
+fn profiles_data() -> Option<std::path::PathBuf> {
+    crate::profiles::data_folder().or_else(|| {
+        let title = crate::runtime::title();
+        title.shared.clone().or_else(|| title.storage.parent().map(std::path::Path::to_path_buf))
+    })
+}
+
+/// ADD PROFILE: another player with saves of their own (`crate::profiles`). From then on
+/// each start asks who plays.
+pub(super) fn add_player(s: &mut State) {
+    SWITCH_ARMED.store(false, std::sync::atomic::Ordering::Relaxed);
+    let added = profiles_data().map(|data| crate::profiles::add(&data));
+    match added {
+        Some(Ok(Some(profile))) => {
+            println!("settings       menu: profile added: {} ({})", profile.name, profile.id);
+            say(s, t("look.add_player.done").replace("{name}", &profile.name));
+        }
+        Some(Ok(None)) => say(s, t("look.add_player.full")),
+        _ => say(s, t("look.add_player.failed")),
+    }
+}
+
+/// SWITCH PROFILE was pressed once: the next press restarts.
+static SWITCH_ARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// SWITCH PROFILE: starts the game again at the choice of who plays (two presses, as the
+/// restart: progress since the last game save is lost).
+pub(super) fn switch_player(s: &mut State) {
+    use std::sync::atomic::Ordering;
+    let count = profiles_data().map_or(1, |data| crate::profiles::load(&data).len());
+    if count < 2 {
+        SWITCH_ARMED.store(false, Ordering::Relaxed);
+        say(s, t("look.switch_player.one"));
+        return;
+    }
+    if !SWITCH_ARMED.swap(true, Ordering::Relaxed) {
+        let who = crate::profiles::active().map(|p| p.name).unwrap_or_default();
+        say(s, t("look.switch_player.again").replace("{name}", &who));
+        return;
+    }
+    SWITCH_ARMED.store(false, Ordering::Relaxed);
+    if !super::extra::restart_to_profiles() {
+        say(s, t("look.switch_player.failed"));
+    }
+}
+
 static ZIP_DONE: Mutex<Option<&'static str>> = Mutex::new(None);
 
 /// ZIP LOGS FOR A BUG REPORT: this build's `darner zip-logs`, in a process of its own (no

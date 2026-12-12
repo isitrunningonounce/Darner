@@ -75,6 +75,9 @@ pub(super) enum Item {
     ImportSave,
     AutoDetect,
     ZipLogs,
+    /// Player profiles (`crate::profiles`): add one, and restart to choose who plays.
+    AddPlayer,
+    SwitchPlayer,
     Close,
     SaveQuit,
     SaveNow,
@@ -247,6 +250,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     (
         "look.tab.tools",
         &[
+            ("look.section.players", &["*add_player", "*switch_player"]),
             ("look.section.menu", &["*see", "*text", "*export", "*import"]),
             ("look.section.folders", &["*home_folder", "*cache_folder"]),
             ("look.section.shaders", &["*preload", "+preload_workers", "*clear_shaders"]),
@@ -505,6 +509,8 @@ fn is_action(item: &Item) -> bool {
             | Item::ImportSave
             | Item::AutoDetect
             | Item::ZipLogs
+            | Item::AddPlayer
+            | Item::SwitchPlayer
             | Item::Close
             | Item::SaveQuit
             | Item::SaveNow
@@ -522,6 +528,8 @@ fn tools_item(key: &str) -> Option<Item> {
         "*import_save" => Item::ImportSave,
         "*auto_detect" => Item::AutoDetect,
         "*zip_logs" => Item::ZipLogs,
+        "*add_player" => Item::AddPlayer,
+        "*switch_player" => Item::SwitchPlayer,
         "*close" => Item::Close,
         "*save_quit" => Item::SaveQuit,
         "*save_now" => Item::SaveNow,
@@ -537,6 +545,8 @@ fn tools_action(item: Item) -> Option<&'static str> {
         Item::ImportSave => "look.import_save",
         Item::AutoDetect => "look.auto",
         Item::ZipLogs => "look.zip_logs",
+        Item::AddPlayer => "look.add_player",
+        Item::SwitchPlayer => "look.switch_player",
         Item::Close => "look.close",
         Item::SaveQuit => "look.save_quit",
         Item::SaveNow => "look.save_now",
@@ -624,6 +634,8 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         | Item::ImportSave
         | Item::AutoDetect
         | Item::ZipLogs
+        | Item::AddPlayer
+        | Item::SwitchPlayer
         | Item::Close
         | Item::SaveQuit
         | Item::SaveNow
@@ -941,7 +953,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                     super::tools::set_folder(s, cache, &choices[to].0);
                 }
             }
-            Some(&item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::AutoDetect | Item::ZipLogs | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
+            Some(&item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
                 if act & CONFIRM != 0 {
                     match item {
                         Item::ResetAll => super::tools::reset_all(s),
@@ -949,6 +961,8 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                         Item::ImportSave => super::tools::open_import(s),
                         Item::AutoDetect => super::tools::run_auto(s),
                         Item::ZipLogs => super::tools::zip_logs(s),
+                        Item::AddPlayer => super::tools::add_player(s),
+                        Item::SwitchPlayer => super::tools::switch_player(s),
                         Item::Close => menu::close(s),
                         Item::SaveQuit => super::tools::save_and_quit(s),
                         _ => super::tools::save_now(s),
@@ -1238,7 +1252,7 @@ fn view(s: &State) -> View {
                         pending,
                     }
                 }
-                item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::AutoDetect | Item::ZipLogs | Item::Close | Item::SaveQuit | Item::SaveNow) => {
+                item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow) => {
                     let key = tools_action(item).unwrap_or_default();
                     Line::Row {
                         label: t(&format!("{key}.label")).to_owned(),
@@ -1434,7 +1448,7 @@ fn view(s: &State) -> View {
                 notes,
             )
         }
-        Some(&item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::AutoDetect | Item::ZipLogs | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
+        Some(&item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
             let key = tools_action(item).unwrap_or_default();
             (t(&format!("{key}.label")).to_owned(), t(&format!("{key}.about")).to_owned(), Vec::new(), Vec::new())
         }

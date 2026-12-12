@@ -818,10 +818,25 @@ pub fn restart_to_clear_shaders() -> bool {
 /// [`restart`], with `switch` set to `1` for the new start. With a switch
 /// the list of the title's pipelines and the blobs still queued are written
 /// first, so that the new start's preload has every pipeline of this run.
+/// F1's SWITCH PROFILE: ends this run and starts darner again without the profile this run
+/// plays as (`DARNER_PROFILE`), so that the start asks who plays (`crate::profiles`). False
+/// if the new run could not be started.
+pub fn restart_to_profiles() -> bool {
+    restart_with(None, Some("DARNER_PROFILE"))
+}
+
 fn restart_then(switch: Option<&str>) -> bool {
+    restart_with(switch, None)
+}
+
+/// [`restart_then`], and with `forget` that variable is not handed to the new start.
+fn restart_with(switch: Option<&str>, forget: Option<&str>) -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
     let mut cmd = std::process::Command::new(exe);
     cmd.args(std::env::args_os().skip(1));
+    if let Some(forget) = forget {
+        cmd.env_remove(forget);
+    }
     for var in SET_BY_MENU.lock().unwrap_or_else(|e| e.into_inner()).iter() {
         cmd.env_remove(var);
     }

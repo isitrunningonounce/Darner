@@ -38,6 +38,7 @@ mod registry;
 pub mod rainrange;
 pub mod rig;
 pub mod runtime;
+pub mod profiles;
 pub mod save_share;
 pub mod mapmouse;
 pub mod settings;

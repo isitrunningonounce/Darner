@@ -76,6 +76,9 @@ pub fn run(
     });
     let wanted = |dll: &str| title_dll(&resolver.host, dll);
     let storage = cfg.data_subdir(&format!("{:08X}/storage", title.id))?;
+    // With more than one player profile, who plays is asked here, before the title's storage
+    // and saves are read (`darner_hle::profiles`): a profile other than the first has its own.
+    let (storage, shared) = crate::profile_pick::storage_for(storage)?;
     println!(
         "title          {:08X}, storage {} ({} MB)",
         title.id,
@@ -93,7 +96,7 @@ pub fn run(
     {
         println!("saves          {line}");
     }
-    darner_hle::runtime::set_title(darner_hle::runtime::Title { storage, ..title });
+    darner_hle::runtime::set_title(darner_hle::runtime::Title { storage, shared, ..title });
     // The first start offers auto-detect's picks for this PC, once (F1 > Tools > AUTO-DETECT
     // runs it again), before the console and the settings are read.
     if console.is_none() {
