@@ -733,11 +733,11 @@ pub(crate) fn reflection_sample_frame() -> u32 {
     (crate::queue::presented() + 1) as u32
 }
 
-/// Active Ray Reconstruction reflection quality tier:
-/// 0 = low (half-grid, title adaptive ray budget),
-/// 1 = medium (default: full-grid, title adaptive ray budget),
-/// 2 = high (full-grid, keep all glass rays),
-/// 3 = ultra (full-grid, keep all opaque and glass rays).
+/// Active Ray Reconstruction reflection quality tier (full-grid fixed-rate sub-sampling):
+/// 0 = low (0.25 spp: 1 of 4 pixels per 2x2 block, scaled by 4),
+/// 1 = medium (default: 0.50 spp: 2 of 4 pixels per 2x2 block, scaled by 2),
+/// 2 = high (0.75 spp: 3 of 4 pixels per 2x2 block, scaled by 4/3),
+/// 3 = ultra (1.00 spp: all 4 pixels per 2x2 block, scaled by 1).
 static RR_REFLECTION_QUALITY: AtomicU32 = AtomicU32::new(1);
 
 /// Sets the Ray Reconstruction reflection quality tier (`0..=3`, clamped).
@@ -749,16 +749,24 @@ pub fn set_reflection_quality(level: u32) {
     }
 }
 
-/// Per-layer keep and grid flags for `03e3e26783a5799b` (`USER_REFLECTION_FRAME` dword 1):
-/// bit 0 keeps opaque rays, bit 1 keeps glass rays, bit 2 is water (`layer == 2`), and bit 3
-/// marks full-grid tiers so the adaptive sparse pattern rotates every frame instead of every four.
+/// Number of traced pixels per 2x2 block (`1..=4`) for the active reflection quality tier.
+pub(crate) fn reflection_block_count() -> u32 {
+    RR_REFLECTION_QUALITY.load(Relaxed).min(3) + 1
+}
+
+/// Inverse sampling rate (`4 / count`) applied to traced opaque pixels so unbiased sparse
+/// sub-sampling preserves mean reflection energy with zero on untraced pixels.
+pub(crate) fn reflection_opaque_inv_rate() -> f32 {
+    4.0 / reflection_block_count() as f32
+}
+
+/// Per-layer fixed-rate sub-sampling counts for `03e3e26783a5799b` and `1069ceb574bc92ca`
+/// (`USER_REFLECTION_FRAME` dword 1): bits 0..3 hold the opaque (`layer == 0`) non-mirror count
+/// per 2x2 block (`1..=4`; mirror/clearcoat pixels with bit 27 stay at 1.00 spp), and bits 4..7
+/// hold the glass (`layer == 1`) count (always `4` = 1.00 spp because near-zero-roughness glass
+/// is not spatially blurred by DLSS RR); 0 falls back to the title's budget (water, `layer == 2`).
 pub(crate) fn reflection_keep_mask() -> u32 {
-    match RR_REFLECTION_QUALITY.load(Relaxed) {
-        0 => 0,
-        2 => (1 << 1) | (1 << 3),
-        3 => (1 << 0) | (1 << 1) | (1 << 3),
-        _ => 1 << 3,
-    }
+    reflection_block_count() | (4 << 4)
 }
 
 /// Records the camera constants observed in the velocity pass or reflection prepass.
@@ -1316,15 +1324,75 @@ mod tests {
     #[test]
     fn reflection_keep_mask_matches_quality_tier() {
         set_reflection_quality(0);
-        assert_eq!(reflection_keep_mask(), 0);
+        assert_eq!(reflection_keep_mask(), 0x41);
+        assert_eq!(reflection_opaque_inv_rate(), 4.0);
         set_reflection_quality(1);
-        assert_eq!(reflection_keep_mask(), 1 << 3);
+        assert_eq!(reflection_keep_mask(), 0x42);
+        assert_eq!(reflection_opaque_inv_rate(), 2.0);
         set_reflection_quality(2);
-        assert_eq!(reflection_keep_mask(), (1 << 1) | (1 << 3));
+        assert_eq!(reflection_keep_mask(), 0x43);
+        assert!((reflection_opaque_inv_rate() - 4.0 / 3.0).abs() < 1e-6);
         set_reflection_quality(3);
-        assert_eq!(reflection_keep_mask(), (1 << 0) | (1 << 1) | (1 << 3));
+        assert_eq!(reflection_keep_mask(), 0x44);
+        assert_eq!(reflection_opaque_inv_rate(), 1.0);
         set_reflection_quality(99);
-        assert_eq!(reflection_keep_mask(), (1 << 0) | (1 << 1) | (1 << 3));
+        assert_eq!(reflection_keep_mask(), 0x44);
+        assert_eq!(reflection_opaque_inv_rate(), 1.0);
         set_reflection_quality(1);
+    }
+
+    #[test]
+    fn sobol_2x2_subsampling_is_exact_in_space_and_time() {
+        let trace = |x: u32, y: u32, frame: u32, count: u32| -> bool {
+            let lx = x & 1;
+            let ly = y & 1;
+            let local_idx = ((lx ^ ly) << 1) | ly;
+            let bx = x >> 1;
+            let by = y >> 1;
+            let t = bx.wrapping_mul(0x9e37_79b1) ^ by.wrapping_mul(0x85eb_ca6b);
+            let h = (t ^ (t >> 16)) >> 30;
+            let f_rev = ((frame & 1) << 1) | ((frame >> 1) & 1);
+            let slot = local_idx ^ h ^ f_rev;
+            slot < count
+        };
+        for count in 1..=4 {
+            // Every 2x2 block traces exactly `count` of 4 pixels on every frame.
+            for frame in 0..8 {
+                for by in 0..8 {
+                    for bx in 0..8 {
+                        let mut n = 0;
+                        for dy in 0..2 {
+                            for dx in 0..2 {
+                                if trace(bx * 2 + dx, by * 2 + dy, frame, count) {
+                                    n += 1;
+                                }
+                            }
+                        }
+                        assert_eq!(n, count, "block ({bx},{by}) frame {frame} count {count}");
+                    }
+                }
+            }
+            // Every pixel is traced exactly `count` times in any 4 consecutive frames.
+            for y in 0..8 {
+                for x in 0..8 {
+                    let mut n = 0;
+                    for frame in 0..4 {
+                        if trace(x, y, frame, count) {
+                            n += 1;
+                        }
+                    }
+                    assert_eq!(n, count, "pixel ({x},{y}) count {count}");
+                    if count == 2 {
+                        for frame in 0..8 {
+                            assert_ne!(
+                                trace(x, y, frame, 2),
+                                trace(x, y, frame + 1, 2),
+                                "50% must alternate every frame at ({x},{y}) frame {frame}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }

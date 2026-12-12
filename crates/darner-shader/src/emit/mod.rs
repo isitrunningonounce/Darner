@@ -139,14 +139,15 @@ pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
 pub const DEFAULT_LOOP_LIMIT: u32 = lower::LOOP_LIMIT;
 
 /// Reflection ray budget cull pass (`03e3e26783a5799b`), dispatched once per layer with the
-/// layer in s6: 0 opaque, 1 glass, 2 water. With `DARNER_RR=1`, the host supplies a per-layer
-/// keep bitmask via `USER_REFLECTION_FRAME` dword [`REFLECTION_KEEP_MASK`].
+/// layer in s6: 0 opaque, 1 glass, 2 water. With `DARNER_RR=1`, the host supplies per-layer
+/// 2x2 block sub-sampling counts (`1..=4`, 0 = stock title budget) via `USER_REFLECTION_FRAME`
+/// dword [`REFLECTION_KEEP_MASK`].
 pub(crate) const RAY_BUDGET_CULL: [u8; 16] = [
     0x46, 0x5a, 0x92, 0x75, 0xaf, 0x3b, 0xb2, 0xb2, 0xd1, 0x75, 0x0b, 0xf4, 0x5f, 0x96, 0x21, 0xa6,
 ];
 
-/// `USER_REFLECTION_FRAME` dword of the Ray Reconstruction per-layer keep mask (bit `layer`:
-/// 0 opaque, 1 glass; 0 lets the title's adaptive ray budget run).
+/// `USER_REFLECTION_FRAME` dword holding per-layer 2x2 sub-sampling counts (`1..=4`, 0 = stock):
+/// bits 0..3 opaque (`layer == 0`), bits 4..7 glass (`layer == 1`).
 pub const REFLECTION_KEEP_MASK: u32 = 1;
 
 /// Where the opaque ray pre-pass and its screen-space variant form the sample-table texel and read
