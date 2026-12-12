@@ -18,6 +18,7 @@ Darner is free software under the **GNU General Public License, version 3 or lat
     - longroad
   - Commits by cool_fox and Bruno Magalhães in VIctory.
   - FoxHound.
+- **Vodka** by skuza, `git.gtahub.st/skuza/vodka` (GPL-3.0-or-later), another fork of the new base on the same game build: the crowd and traffic density hooks and their scaling (`darner_hle::population`).
 - **Behavioural reference:** XCL by ivall and contributors, `github.com/ivall/xcl` (GPL-2.0-only). It was used as a reference for behaviour; no XCL code is included.
 - **Other forks of the base credited upstream:** larp-amd (iceboerg00, Bov3rs), VIda-LARP (Zelbrad), larp-amd-linux (StormicK, MrStuffnStuff).
 

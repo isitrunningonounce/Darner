@@ -41,6 +41,7 @@ pub mod runtime;
 pub mod profiles;
 pub mod save_share;
 pub mod mapmouse;
+pub mod population;
 pub mod settings;
 pub mod spatial_fallback;
 pub mod vehicle;

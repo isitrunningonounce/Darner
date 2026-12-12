@@ -3,7 +3,7 @@
 //! what a hook learns goes to the graphics side.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 static FENCE_WAIT_ORIG: AtomicUsize = AtomicUsize::new(0);
 static DEFAULT_COMPARE: AtomicUsize = AtomicUsize::new(0);
@@ -2684,6 +2684,107 @@ pub fn first_person(blake3_hex: &str, base: usize) {
         Ok(()) => tracing::debug!("hook: the camera selector at title+{:#x} (first-person view, F7 or the menu)", f.rva),
         Err(e) => tracing::warn!("hook: the camera selector at title+{:#x} not placed: {e}; the first-person option does nothing", f.rva),
     }
+}
+
+/// The population density getters as they were (`darner_game::hooks::Population`).
+static PED_DESIRED_SCALE: AtomicUsize = AtomicUsize::new(0);
+static PED_DENSITY: AtomicUsize = AtomicUsize::new(0);
+static PED_SCENARIO_DENSITY: AtomicUsize = AtomicUsize::new(0);
+static VEHICLE_DENSITY: AtomicUsize = AtomicUsize::new(0);
+static VEHICLE_PARKED_DENSITY: AtomicUsize = AtomicUsize::new(0);
+
+/// What the density detours multiply by, as `f32` bits: the people pool's
+/// share, people and vehicles. Written by `darner_hle::population` at every
+/// change (it is handed them in [`population`]); here so each detour reads
+/// its scale with one RIP-relative load.
+static CROWD_CAP_SCALE: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+static CROWD_SCALE: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+static TRAFFIC_SCALE: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+
+/// A density detour: in place of a getter that returns its multiplier in
+/// `xmm0`, the getter as it was runs (with the caller's registers, the
+/// stack on 16 bytes and its shadow space), and what it returned is
+/// multiplied by the scale. The flags are kept, as the getter's caller may
+/// not expect a `vmulss` to leave them alone otherwise; no other register
+/// but `xmm0` changes.
+macro_rules! density_detour {
+    ($name:ident, $original:ident, $scale:ident) => {
+        #[unsafe(naked)]
+        extern "C" fn $name() {
+            core::arch::naked_asm!(
+                "pushfq",
+                "sub rsp, 0x20",
+                "call qword ptr [rip + {original}]",
+                "vmulss xmm0, xmm0, dword ptr [rip + {scale}]",
+                "add rsp, 0x20",
+                "popfq",
+                "ret",
+                original = sym $original,
+                scale = sym $scale,
+            )
+        }
+    };
+}
+
+density_detour!(ped_desired_scale, PED_DESIRED_SCALE, CROWD_CAP_SCALE);
+density_detour!(ped_density, PED_DENSITY, CROWD_SCALE);
+density_detour!(ped_scenario_density, PED_SCENARIO_DENSITY, CROWD_SCALE);
+density_detour!(vehicle_density, VEHICLE_DENSITY, TRAFFIC_SCALE);
+density_detour!(vehicle_parked_density, VEHICLE_PARKED_DENSITY, TRAFFIC_SCALE);
+
+/// One group's detours in order, until one is not placed: how many were.
+fn place_group(
+    group: &[(&str, &darner_game::hooks::Function, usize, &AtomicUsize)],
+    mut place: impl FnMut(&str, &darner_game::hooks::Function, usize, &AtomicUsize) -> bool,
+) -> usize {
+    group.iter().take_while(|&&(name, f, hook, original)| place(name, f, hook, original)).count()
+}
+
+/// Detours the title's population density getters in the image at `base`,
+/// if it is a build we have them for: the crowd and traffic density options
+/// then change how many people and vehicles spawn, while the title runs
+/// (`darner_hle::population`). A group (people, vehicles) not placed whole
+/// stays at the title's own density. Call before the title runs.
+pub fn population(blake3_hex: &str, base: usize) {
+    let Some(p) = darner_game::hooks::hooks(blake3_hex).and_then(|h| h.population.as_ref()) else {
+        tracing::warn!("hook: none for this build (population densities): the crowd and traffic densities do nothing");
+        darner_hle::population::mark_hooked(false, false);
+        return;
+    };
+    let place = |name: &str, f: &darner_game::hooks::Function, hook: usize, original: &AtomicUsize| -> bool {
+        // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title
+        // code runs yet; each detour keeps the getter's registers but `xmm0`.
+        match unsafe { darner_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+            Ok(()) => {
+                tracing::debug!("hook: {name} at title+{:#x} (population density)", f.rva);
+                true
+            }
+            Err(e) => {
+                tracing::warn!("hook: {name} at title+{:#x} not placed: {e} (population density)", f.rva);
+                false
+            }
+        }
+    };
+    let people = [
+        ("people pool share", &p.ped_desired_scale, ped_desired_scale as *const () as usize, &PED_DESIRED_SCALE),
+        ("people density", &p.ped_density, ped_density as *const () as usize, &PED_DENSITY),
+        ("scenario people density", &p.ped_scenario_density, ped_scenario_density as *const () as usize, &PED_SCENARIO_DENSITY),
+    ];
+    let vehicles = [
+        ("vehicle density", &p.vehicle_density, vehicle_density as *const () as usize, &VEHICLE_DENSITY),
+        ("parked vehicle density", &p.vehicle_parked_density, vehicle_parked_density as *const () as usize, &VEHICLE_PARKED_DENSITY),
+    ];
+    let people_placed = place_group(&people, place);
+    let vehicles_placed = place_group(&vehicles, place);
+    let (crowd, traffic) = (people_placed == people.len(), vehicles_placed == vehicles.len());
+    if !crowd {
+        tracing::warn!("hook: {people_placed} of {} people density getters placed: the crowd density stays at 100%", people.len());
+    }
+    if !traffic {
+        tracing::warn!("hook: {vehicles_placed} of {} vehicle density getters placed: the traffic density stays at 100%", vehicles.len());
+    }
+    darner_hle::population::set_hook_targets(&CROWD_CAP_SCALE, &CROWD_SCALE, &TRAFFIC_SCALE);
+    darner_hle::population::mark_hooked(crowd, traffic);
 }
 
 /// Mip streaming's decisions as they were, for the diagnostics counts

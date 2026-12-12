@@ -64,6 +64,12 @@ pub enum Target {
     /// `width_at`, the height at `height_at`. Its choices' values are
     /// [`size`]'s.
     OutputSize { width_at: usize, height_at: usize },
+    /// The share of people walking about and at scenario points the title
+    /// spawns (`darner_hle::population`): 0 to 1.5, 1 the title's own.
+    CrowdDensity,
+    /// The share of vehicles on the roads and parked the title spawns
+    /// (`darner_hle::population`): 0 to 1.5, 1 the title's own.
+    TrafficDensity,
 }
 
 impl Target {
@@ -86,6 +92,7 @@ impl Target {
             Target::NvapiCvv => Some("off"),
             Target::Language => Some("auto"),
             Target::FirstPerson => Some("off"),
+            Target::CrowdDensity | Target::TrafficDensity => Some("100%"),
         }
     }
 
@@ -106,7 +113,9 @@ impl Target {
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FirstPerson
-            | Target::Language => false,
+            | Target::Language
+            | Target::CrowdDensity
+            | Target::TrafficDensity => false,
         }
     }
 }
@@ -192,6 +201,21 @@ const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
 /// The title's quality levels (its enum table 0x146D70D18 also has
 /// Custom 4 and Special 5, which are not offered).
 const QUALITY: &[Choice] = &[c("low", 0.0), c("medium", 1.0), c("high", 2.0), c("ultra", 3.0)];
+/// The crowd and traffic densities offered: none at all up to half again
+/// the title's own, finer below 100% where the CPU is saved.
+const DENSITY: &[Choice] = &[
+    c("0%", 0.0),
+    c("10%", 0.10),
+    c("25%", 0.25),
+    c("40%", 0.40),
+    c("50%", 0.50),
+    c("65%", 0.65),
+    c("75%", 0.75),
+    c("85%", 0.85),
+    c("100%", 1.0),
+    c("125%", 1.25),
+    c("150%", 1.50),
+];
 
 const fn field(at: usize, kind: Kind) -> Target {
     Target::Field { at, kind }
@@ -471,6 +495,26 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Now,
         env: Some("DARNER_FIRST_PERSON"),
+    },
+    Setting {
+        key: "crowd_density",
+        page: Page::Picture,
+        label: "Crowd density",
+        about: "How many people walk the streets and sit at benches and stalls, as a share of the title's own (0% to 150%). Fewer people take load off the CPU in busy streets. Applies at once to the people who come next; those already there stay until they leave. Game build 1.0.2.1 only.",
+        target: Target::CrowdDensity,
+        choices: DENSITY,
+        when: When::Now,
+        env: Some("DARNER_CROWD_DENSITY"),
+    },
+    Setting {
+        key: "traffic_density",
+        page: Page::Picture,
+        label: "Traffic density",
+        about: "How many vehicles drive the roads and stand parked, as a share of the title's own (0% to 150%). Fewer vehicles take load off the CPU in busy streets. Applies at once to the vehicles that come next; those already there stay until they leave. Game build 1.0.2.1 only.",
+        target: Target::TrafficDensity,
+        choices: DENSITY,
+        when: When::Now,
+        env: Some("DARNER_TRAFFIC_DENSITY"),
     },
     Setting {
         key: "scaling_mode",

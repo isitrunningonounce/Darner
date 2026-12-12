@@ -287,6 +287,7 @@ pub fn run(
     crate::hooks::settings(&hash, image.base());
     crate::hooks::lod_scale(&hash, image.base());
     crate::hooks::first_person(&hash, image.base());
+    crate::hooks::population(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());
     // `DARNER_RECORD_GUARD=0` (on by default; F1 > Advanced): the title's record
     // sets kept from passing their 16-bit capacity (`record_guard`).

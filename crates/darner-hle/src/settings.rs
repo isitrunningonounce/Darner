@@ -239,6 +239,16 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
         .map(Some)
 }
 
+/// A share as a variable gives it, `50%` or `0.5`, if it lies in `min..=max`.
+fn parse_share(text: &str, min: f64, max: f64) -> Option<f64> {
+    let t = text.trim();
+    let v = match t.strip_suffix('%') {
+        Some(percent) => percent.trim().parse::<f64>().ok()? / 100.0,
+        None => t.parse::<f64>().ok()?,
+    };
+    (v.is_finite() && (min..=max).contains(&v)).then_some(v)
+}
+
 /// The environment's value for `s`, if a variable fixes it.
 fn env(s: &Setting) -> Option<(String, f64)> {
     let var = s.env?;
@@ -329,6 +339,8 @@ fn env(s: &Setting) -> Option<(String, f64)> {
                     .map(|c| c.value)
             }
         }
+        // A share of the title's own, `50%` or `0.5`.
+        Target::CrowdDensity | Target::TrafficDensity => parse_share(&text, 0.0, 1.5),
     };
     match value {
         Some(v) => Some((text.trim().to_owned(), v)),
@@ -371,6 +383,8 @@ fn ours(target: Target, value: Option<f64>) {
             };
             darner_core::i18n::set_language(tag);
         }
+        Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
+        Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
         Target::Field { .. } | Target::OutputSize { .. } => {}
     }
 }
@@ -416,6 +430,8 @@ fn ours_status(target: Target) -> String {
         Target::FrameGenerator => darner_gpu::dlssfg::status(),
         Target::TextureDetail => darner_gpu::cardmem::texture_drop_status(),
         Target::NvapiCvv => darner_gpu::nvapi::status(),
+        Target::CrowdDensity => crate::population::crowd_status(),
+        Target::TrafficDensity => crate::population::traffic_status(),
         Target::Language | Target::FirstPerson | Target::Field { .. } | Target::OutputSize { .. } => String::new(),
     }
 }
@@ -994,7 +1010,9 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FirstPerson
-            | Target::Language => None,
+            | Target::Language
+            | Target::CrowdDensity
+            | Target::TrafficDensity => None,
         }
     }
 }
@@ -1040,7 +1058,9 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FirstPerson
-            | Target::Language => {}
+            | Target::Language
+            | Target::CrowdDensity
+            | Target::TrafficDensity => {}
         }
     }
 }
@@ -1366,6 +1386,20 @@ mod tests {
         // SAFETY: as above.
         unsafe { std::env::remove_var(VAR) };
         got
+    }
+
+    /// The densities' variables take a share as `50%` or `0.5`, from none
+    /// to half again the title's own.
+    #[test]
+    fn a_share_is_read_as_a_percentage_or_a_fraction() {
+        assert_eq!(super::parse_share("50%", 0.0, 1.5), Some(0.5));
+        assert_eq!(super::parse_share(" 125 % ", 0.0, 1.5), Some(1.25));
+        assert_eq!(super::parse_share("0.4", 0.0, 1.5), Some(0.4));
+        assert_eq!(super::parse_share("0", 0.0, 1.5), Some(0.0));
+        assert_eq!(super::parse_share("200%", 0.0, 1.5), None);
+        assert_eq!(super::parse_share("50", 0.0, 1.5), None);
+        assert_eq!(super::parse_share("-0.1", 0.0, 1.5), None);
+        assert_eq!(super::parse_share("lots", 0.0, 1.5), None);
     }
 
     #[test]
