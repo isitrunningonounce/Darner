@@ -1143,14 +1143,16 @@ pub unsafe fn applying(block: *mut u8) {
                 draw.and_then(|d| draw_distance_value(o.def.key, base, d))
             }));
         }
-        if o.def.key == "reflection_quality" {
-            let tier = o.written().map_or(1u32, |v| (v.round() as i32).clamp(0, 3) as u32);
-            update_rr_reflection_quality(tier);
-        }
         // SAFETY: the caller's block.
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
         };
+        if o.def.key == "reflection_quality" {
+            // Ray Reconstruction's sampling follows the setting the title runs with: ours where
+            // F1 set one, else the title's own (its save or graphics preset), not a fixed medium.
+            let tier = (o.written().unwrap_or(was).round() as i32).clamp(0, 3) as u32;
+            update_rr_reflection_quality(tier);
+        }
         if o.def.key == "frame_rate" {
             // The title asks for no frame interval under 60's, whatever its cap: above 60 the
             // host's frame clock paces at the cap (`darner_gpu::frame::set_rate_cap`).
