@@ -22,12 +22,14 @@ fn switch_of(key: &str, saved: Option<&str>) -> Option<(&'static str, String)> {
             let card = darner_gpu::adapter::cards().get(n.checked_sub(1)?)?;
             Some(("DARNER_ADAPTER", card.clone()))
         }
-        "sharpener" => (saved == Some("cas")).then(|| ("DARNER_SHARPENER", "cas".to_owned())),
+        "sharpener" => saved.filter(|v| matches!(*v, "cas" | "rcas")).map(|v| ("DARNER_SHARPENER", v.to_owned())),
         "mip_bias" => {
             let v = saved.filter(|v| !v.is_empty() && darner_gpu::mip_bias::parse(v) != darner_gpu::mip_bias::Mode::Off)?;
             Some(("DARNER_MIP_BIAS", v.to_owned()))
         }
         "weather" => (saved == Some("classic")).then(|| ("DARNER_WEATHER", "classic".to_owned())),
+        // Shown unless the row is off (`0`): the title's own heat haze by default.
+        "heat_haze" => (saved == Some("0")).then(|| ("DARNER_NO_HEAT_HAZE", "1".to_owned())),
         _ => None,
     }
 }
@@ -43,7 +45,7 @@ const EFFECTS: [(&str, &str); 6] = [
 ];
 
 /// The rows [`menu_choices`] reads.
-const ROWS: [&str; 11] = [
+const ROWS: [&str; 12] = [
     "aspect_ratio",
     "adapter",
     "sharpener",
@@ -54,6 +56,7 @@ const ROWS: [&str; 11] = [
     "screen_overlay",
     "lens_flare",
     "depth_of_field",
+    "heat_haze",
     "weather",
 ];
 
@@ -153,6 +156,15 @@ mod tests {
         assert_eq!(switch_of("weather", Some("classic")), Some(("DARNER_WEATHER", "classic".to_owned())));
     }
 
+    /// The heat haze stays unless its row is off.
+    #[test]
+    fn the_heat_haze_is_left_out_only_when_its_row_is_off() {
+        assert_eq!(switch_of("heat_haze", None), None);
+        assert_eq!(switch_of("heat_haze", Some("1")), None);
+        assert_eq!(switch_of("heat_haze", Some("0")), Some(("DARNER_NO_HEAT_HAZE", "1".to_owned())));
+        assert!(ROWS.contains(&"heat_haze"));
+    }
+
     #[test]
     fn the_other_rows_set_their_switch_only_off_their_default() {
         assert_eq!(switch_of("aspect_ratio", None), None);
@@ -160,6 +172,8 @@ mod tests {
         assert_eq!(switch_of("aspect_ratio", Some("21:9")), Some(("DARNER_ASPECT", "21:9".to_owned())));
         assert_eq!(switch_of("sharpener", Some("nis")), None);
         assert_eq!(switch_of("sharpener", Some("cas")), Some(("DARNER_SHARPENER", "cas".to_owned())));
+        assert_eq!(switch_of("sharpener", Some("rcas")), Some(("DARNER_SHARPENER", "rcas".to_owned())));
+        assert_eq!(switch_of("sharpener", None), None);
         assert_eq!(switch_of("mip_bias", None), None);
         assert_eq!(switch_of("mip_bias", Some("nonsense")), None);
         assert_eq!(switch_of("mip_bias", Some("-1.5")), Some(("DARNER_MIP_BIAS", "-1.5".to_owned())));
