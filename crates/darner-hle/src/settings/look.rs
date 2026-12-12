@@ -1095,6 +1095,14 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             return;
         }
     }
+    // The buttons under the list sit side by side: left and right go along them.
+    if act & (LEFT | RIGHT) != 0 && list.get(at).is_some_and(is_action) {
+        let to = if act & LEFT != 0 { at.checked_sub(1) } else { Some(at + 1) };
+        if let Some(to) = to.filter(|&to| list.get(to).is_some_and(is_action)) {
+            s.menu.look.row[tab] = to;
+        }
+        return;
+    }
     if act & UP != 0 {
         s.menu.look.row[tab] = (at + list.len() - 1) % list.len();
     } else if act & DOWN != 0 {
