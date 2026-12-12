@@ -674,22 +674,77 @@ enum Entry {
     Profile { name: String, playing: bool },
 }
 
-/// A bar menu's entries, from the place `from` (`None`: a divider); `profiles` is each
-/// profile's name and whether it plays (only the Profile menu lists them).
-fn entries(from: BarSpot, profiles: &[(String, bool)]) -> Vec<Option<Entry>> {
-    let run = |item| Some(Entry::Run(item));
-    match from {
-        BarSpot::Profile => {
-            let names = profiles.iter().map(|(name, playing)| Some(Entry::Profile { name: name.clone(), playing: *playing }));
-            let divider = (!profiles.is_empty()).then_some(None);
-            names.chain(divider).chain([run(Item::AddPlayer)]).collect()
-        }
-        BarSpot::Settings => vec![run(Item::Import), run(Item::Export), run(Item::AutoDetect), None, run(Item::ResetAll)],
-        BarSpot::SaveData => vec![run(Item::ImportSave), run(Item::ExportSave)],
-        BarSpot::Shaders => vec![run(Item::Restart("look.preload")), run(Item::Restart("look.clear_shaders"))],
-        BarSpot::SaveMore => vec![run(Item::Restart("look.save_restart")), run(Item::SaveQuit)],
-        BarSpot::Zip | BarSpot::Close | BarSpot::Save => Vec::new(),
+/// The bar's menus by name, for the few places one behaves on its own (the Profile menu).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum BarMenuId {
+    Profile,
+    Settings,
+    SaveData,
+    Shaders,
+}
+
+/// A menu of the bar: its trigger's text key, the panel's least width in units (the
+/// design's), and its entries in order (`None`: a divider).
+struct BarMenuRow {
+    id: BarMenuId,
+    label: &'static str,
+    min_width: f32,
+    entries: &'static [Option<Item>],
+}
+
+/// The bar's menus, left to right, each a trigger with its menu. Everything about them (the
+/// triggers' labels, the menus' entries, the description, Left and Right) is read from
+/// here, so a menu is one row (and its label in `locales/`) and an entry is one item of its
+/// row. The Profile menu lists the profiles before its own entries ([`entries`]).
+const BAR_MENUS: &[BarMenuRow] = &[
+    BarMenuRow { id: BarMenuId::Profile, label: "look.bar.profile", min_width: 210.0, entries: &[Some(Item::AddPlayer)] },
+    BarMenuRow {
+        id: BarMenuId::Settings,
+        label: "look.bar.settings",
+        min_width: 250.0,
+        entries: &[Some(Item::Import), Some(Item::Export), Some(Item::AutoDetect), None, Some(Item::ResetAll)],
+    },
+    BarMenuRow { id: BarMenuId::SaveData, label: "look.bar.save_data", min_width: 290.0, entries: &[Some(Item::ImportSave), Some(Item::ExportSave)] },
+    BarMenuRow {
+        id: BarMenuId::Shaders,
+        label: "look.section.shaders",
+        min_width: 210.0,
+        entries: &[Some(Item::Restart("look.preload")), Some(Item::Restart("look.clear_shaders"))],
+    },
+];
+
+/// The save button's chevron menu and its least width: the bar's right group is the
+/// design's fixed one, not a row of [`BAR_MENUS`].
+const SAVE_MORE: &[Option<Item>] = &[Some(Item::Restart("look.save_restart")), Some(Item::SaveQuit)];
+const SAVE_MORE_WIDTH: f32 = 230.0;
+
+/// The row of [`BAR_MENUS`] a bar place triggers (none for the right group).
+fn bar_menu(spot: BarSpot) -> Option<&'static BarMenuRow> {
+    match spot {
+        BarSpot::Menu(i) => BAR_MENUS.get(i),
+        _ => None,
     }
+}
+
+/// Whether a bar place is the Profile menu's trigger.
+fn is_profile(spot: BarSpot) -> bool {
+    bar_menu(spot).is_some_and(|m| m.id == BarMenuId::Profile)
+}
+
+/// A bar menu's entries, from the place `from` (`None`: a divider); `profiles` is each
+/// profile's name and whether it plays (only the Profile menu lists them, then a divider).
+fn entries(from: BarSpot, profiles: &[(String, bool)]) -> Vec<Option<Entry>> {
+    let own = match from {
+        BarSpot::SaveMore => SAVE_MORE,
+        spot => bar_menu(spot).map_or(&[][..], |m| m.entries),
+    };
+    let own = own.iter().map(|e| e.map(Entry::Run));
+    if !is_profile(from) {
+        return own.collect();
+    }
+    let names = profiles.iter().map(|(name, playing)| Some(Entry::Profile { name: name.clone(), playing: *playing }));
+    let divider = (!profiles.is_empty()).then_some(None);
+    names.chain(divider).chain(own).collect()
 }
 
 /// What a place of the bar does at once (none: it opens a menu).
@@ -717,7 +772,7 @@ fn profiles() -> Vec<(String, bool)> {
 
 /// The entries of the menu open from `from` (the profiles read only for the Profile menu).
 fn entries_of(from: BarSpot) -> Vec<Option<Entry>> {
-    entries(from, &if from == BarSpot::Profile { profiles() } else { Vec::new() })
+    entries(from, &if is_profile(from) { profiles() } else { Vec::new() })
 }
 
 /// What the bar's focus stands for, for the description beside the list and a restart's
@@ -731,7 +786,7 @@ fn bar_subject(s: &State) -> Option<Item> {
             Some(Entry::Profile { .. }) => Some(Item::SwitchPlayer),
             None => None,
         },
-        None if spot == BarSpot::Profile => Some(Item::SwitchPlayer),
+        None if is_profile(spot) => Some(Item::SwitchPlayer),
         None => spot_item(spot),
     }
 }
@@ -812,7 +867,7 @@ fn run_action(s: &mut State, item: Item, armed: bool) {
 /// Into the bar from the list: at its first place going down, at the save button going up
 /// (where the old buttons' wrap from the top landed).
 fn enter_bar(s: &mut State, up: bool) {
-    s.menu.look.bar = Some(if up { BarSpot::Save } else { BarSpot::Profile });
+    s.menu.look.bar = Some(if up { BarSpot::Save } else { BarSpot::order(BAR_MENUS.len())[0] });
     s.menu.look.open = None;
     s.menu.look.editing = false;
 }
@@ -834,12 +889,13 @@ fn bar_act(s: &mut State, act: u32, armed: bool, rows: usize, tabs: usize) {
         }
         return;
     }
-    let place = BarSpot::ALL.iter().position(|&b| b == spot).unwrap_or(0);
+    let order = BarSpot::order(BAR_MENUS.len());
+    let place = order.iter().position(|&b| b == spot).unwrap_or(0);
     let tab = s.menu.look.tab;
     if act & LEFT != 0 {
-        s.menu.look.bar = Some(BarSpot::ALL[place.saturating_sub(1)]);
+        s.menu.look.bar = Some(order[place.saturating_sub(1)]);
     } else if act & RIGHT != 0 {
-        s.menu.look.bar = Some(BarSpot::ALL[(place + 1).min(BarSpot::ALL.len() - 1)]);
+        s.menu.look.bar = Some(order[(place + 1).min(order.len() - 1)]);
     } else if act & (UP | DOWN) != 0 {
         s.menu.look.bar = None;
         s.menu.look.row[tab] = if act & UP != 0 { rows.saturating_sub(1) } else { 0 };
@@ -865,7 +921,7 @@ fn action_bar(s: &State, chinese: bool) -> dmenu::ActionBar {
         let list = entries_of(from);
         dmenu::BarMenu {
             from,
-            header: (from == BarSpot::Profile).then(|| upper(t("look.switch_player.label"), chinese)),
+            header: is_profile(from).then(|| upper(t("look.switch_player.label"), chinese)),
             lines: list
                 .iter()
                 .map(|e| match entry_line(e) {
@@ -874,6 +930,7 @@ fn action_bar(s: &State, chinese: bool) -> dmenu::ActionBar {
                 })
                 .collect(),
             focus: Some(focus),
+            min_width: bar_menu(from).map_or(SAVE_MORE_WIDTH, |m| m.min_width),
         }
     });
     // The name of the profile playing (the list is read only when no run said one).
@@ -882,10 +939,14 @@ fn action_bar(s: &State, chinese: bool) -> dmenu::ActionBar {
         .or_else(|| profiles().into_iter().find(|p| p.1).map(|p| p.0))
         .unwrap_or_default();
     dmenu::ActionBar {
-        profile: (upper(t("look.bar.profile"), chinese), upper(&playing, chinese)),
-        settings: upper(t("look.bar.settings"), chinese),
-        save_data: upper(t("look.bar.save_data"), chinese),
-        shaders: upper(t("look.section.shaders"), chinese),
+        // The Profile trigger is its word, then the name playing; the others their label.
+        menus: BAR_MENUS
+            .iter()
+            .map(|m| match m.id {
+                BarMenuId::Profile => dmenu::Trigger { prefix: Some(upper(t(m.label), chinese)), label: upper(&playing, chinese) },
+                _ => dmenu::Trigger { prefix: None, label: upper(t(m.label), chinese) },
+            })
+            .collect(),
         zip: upper(t("look.zip_logs.label"), chinese),
         close: upper(t("look.close.label"), chinese),
         save: upper(t("look.save_now.label"), chinese),
@@ -914,14 +975,10 @@ fn entry_line(entry: &Option<Entry>) -> dmenu::BarLine {
     dmenu::BarLine::Entry { label, hint, look }
 }
 
-/// A bar place's name, for the description while it has the focus.
+/// A bar place's name, for the description while it has the focus (the chevron's is the
+/// save button's).
 fn spot_label(spot: BarSpot) -> String {
-    match spot {
-        BarSpot::Settings => t("look.bar.settings").to_owned(),
-        BarSpot::SaveData => t("look.bar.save_data").to_owned(),
-        BarSpot::Shaders => t("look.section.shaders").to_owned(),
-        _ => t("look.save_now.label").to_owned(),
-    }
+    t(bar_menu(spot).map_or("look.save_now.label", |m| m.label)).to_owned()
 }
 
 fn rows(tab: &Tab) -> Vec<Item> {
@@ -2518,6 +2575,11 @@ mod tests {
         assert_eq!(client_to_output((1, 1), (0, 720), (2560, 1440)), None);
     }
 
+    /// The bar place of a menu of [`BAR_MENUS`].
+    fn spot_of(id: BarMenuId) -> BarSpot {
+        BarSpot::Menu(BAR_MENUS.iter().position(|m| m.id == id).expect("in the table"))
+    }
+
     /// A menu state with every title setting at its default, as `tools`' tests make it.
     fn state() -> State {
         let opts = darner_game::settings::SETTINGS
@@ -2537,12 +2599,17 @@ mod tests {
 
     /// Each of the fifteen old buttons is still reached from the bar: on a place of its own
     /// (zip, close, save) or as an entry of a menu, and no action is left in a tab's rows.
+    /// It walks every place of the bar, so a menu added to [`BAR_MENUS`] is covered too.
     #[test]
     fn every_old_button_is_reached_from_the_bar() {
         let profiles = [("Player 1".to_owned(), true), ("Player 2".to_owned(), false)];
-        let mut reached: Vec<Item> = BarSpot::ALL.iter().filter_map(|&spot| spot_item(spot)).collect();
-        for spot in BarSpot::ALL {
+        let order = BarSpot::order(BAR_MENUS.len());
+        let mut reached: Vec<Item> = order.iter().filter_map(|&spot| spot_item(spot)).collect();
+        for &spot in &order {
             assert_eq!(spot.opens_menu(), spot_item(spot).is_none(), "{spot:?} either acts or opens a menu");
+            if spot.opens_menu() {
+                assert!(!entries(spot, &profiles).is_empty(), "{spot:?} opens an empty menu");
+            }
             for entry in entries(spot, &profiles).into_iter().flatten() {
                 reached.push(match entry {
                     Entry::Run(item) => item,
@@ -2578,12 +2645,15 @@ mod tests {
             }
         }
         // The Profile menu: every profile, the one playing dotted, then ADD PROFILE.
-        let lines: Vec<dmenu::BarLine> = entries(BarSpot::Profile, &profiles).iter().map(entry_line).collect();
+        let lines: Vec<dmenu::BarLine> = entries(spot_of(BarMenuId::Profile), &profiles).iter().map(entry_line).collect();
         assert!(matches!(&lines[0], dmenu::BarLine::Entry { look: dmenu::EntryLook::Radio(true), label, .. } if label == "Player 1"));
         assert!(matches!(&lines[1], dmenu::BarLine::Entry { look: dmenu::EntryLook::Radio(false), .. }));
         assert_eq!(lines[2], dmenu::BarLine::Divider);
         assert!(matches!(&lines[3], dmenu::BarLine::Entry { look: dmenu::EntryLook::UnderRadios, label, .. } if label.ends_with('\u{2026}')));
-        for key in ["look.bar.profile", "look.bar.settings", "look.bar.save_data", "look.bar.import_save", "look.bar.import_save_hint", "look.bar.export_save", "look.bar.export_save_hint"] {
+        for menu in BAR_MENUS {
+            assert!(darner_core::i18n::lookup(menu.label).is_some(), "{} has no text", menu.label);
+        }
+        for key in ["look.bar.import_save", "look.bar.import_save_hint", "look.bar.export_save", "look.bar.export_save_hint"] {
             assert!(darner_core::i18n::lookup(key).is_some(), "{key} has no text");
         }
     }
@@ -2601,9 +2671,9 @@ mod tests {
         let last = rows(&tabs(&s)[tab]).len() - 1;
         s.menu.look.row[tab] = last;
         act_on(&mut s, DOWN);
-        assert_eq!(s.menu.look.bar, Some(BarSpot::Profile), "down from the last row");
+        assert_eq!(s.menu.look.bar, Some(spot_of(BarMenuId::Profile)), "down from the last row");
         act_on(&mut s, RIGHT);
-        assert_eq!(s.menu.look.bar, Some(BarSpot::Settings));
+        assert_eq!(s.menu.look.bar, Some(spot_of(BarMenuId::Settings)));
         for _ in 0..10 {
             act_on(&mut s, RIGHT);
         }
@@ -2618,9 +2688,9 @@ mod tests {
         act_on(&mut s, DOWN);
         assert_eq!((s.menu.look.bar, s.menu.look.row[tab]), (None, 0), "down goes to the first row");
 
-        s.menu.look.bar = Some(BarSpot::Settings);
+        s.menu.look.bar = Some(spot_of(BarMenuId::Settings));
         act_on(&mut s, CONFIRM);
-        assert_eq!(s.menu.look.open, Some((BarSpot::Settings, 0)), "enter opens the menu");
+        assert_eq!(s.menu.look.open, Some((spot_of(BarMenuId::Settings), 0)), "enter opens the menu");
         let mut seen = Vec::new();
         for _ in 0..5 {
             act_on(&mut s, DOWN);
@@ -2629,9 +2699,9 @@ mod tests {
         assert_eq!(seen, [Some(1), Some(2), Some(4), Some(0), Some(1)], "down skips the divider and wraps");
         act_on(&mut s, UP);
         act_on(&mut s, UP);
-        assert_eq!(s.menu.look.open, Some((BarSpot::Settings, 4)), "up wraps to the last entry");
+        assert_eq!(s.menu.look.open, Some((spot_of(BarMenuId::Settings), 4)), "up wraps to the last entry");
         act_on(&mut s, LEFT);
-        assert_eq!(s.menu.look.open, Some((BarSpot::Settings, 4)), "left and right do not leave an open menu");
+        assert_eq!(s.menu.look.open, Some((spot_of(BarMenuId::Settings), 4)), "left and right do not leave an open menu");
     }
 
     /// Esc (the pad's B) with a bar menu open closes the menu only: the bar keeps the focus
@@ -2639,13 +2709,13 @@ mod tests {
     #[test]
     fn back_with_a_menu_open_closes_only_the_menu() {
         let mut s = state();
-        s.menu.look.bar = Some(BarSpot::Settings);
-        s.menu.look.open = Some((BarSpot::Settings, 2));
+        s.menu.look.bar = Some(spot_of(BarMenuId::Settings));
+        s.menu.look.open = Some((spot_of(BarMenuId::Settings), 2));
         // `menu::close` clears this: still set means the settings were not closed.
         s.menu.look.editing = true;
         act_on(&mut s, BACK);
         assert_eq!(s.menu.look.open, None, "the menu closed");
-        assert_eq!(s.menu.look.bar, Some(BarSpot::Settings), "the bar keeps the focus");
+        assert_eq!(s.menu.look.bar, Some(spot_of(BarMenuId::Settings)), "the bar keeps the focus");
         assert!(s.menu.look.editing, "the settings stayed open");
     }
 
@@ -2655,22 +2725,22 @@ mod tests {
     #[test]
     fn clicks_open_and_close_the_menus_and_a_restart_asks_twice() {
         let mut s = state();
-        click(&mut s, dmenu::Hit::Bar(BarSpot::Settings));
-        assert_eq!(s.menu.look.open, Some((BarSpot::Settings, 0)));
-        click(&mut s, dmenu::Hit::Bar(BarSpot::Settings));
+        click(&mut s, dmenu::Hit::Bar(spot_of(BarMenuId::Settings)));
+        assert_eq!(s.menu.look.open, Some((spot_of(BarMenuId::Settings), 0)));
+        click(&mut s, dmenu::Hit::Bar(spot_of(BarMenuId::Settings)));
         assert_eq!(s.menu.look.open, None, "a second click closes it");
-        click(&mut s, dmenu::Hit::Bar(BarSpot::Settings));
-        click(&mut s, dmenu::Hit::Bar(BarSpot::Shaders));
-        assert_eq!(s.menu.look.open, Some((BarSpot::Shaders, 0)), "one menu open at a time");
+        click(&mut s, dmenu::Hit::Bar(spot_of(BarMenuId::Settings)));
+        click(&mut s, dmenu::Hit::Bar(spot_of(BarMenuId::Shaders)));
+        assert_eq!(s.menu.look.open, Some((spot_of(BarMenuId::Shaders), 0)), "one menu open at a time");
         click(&mut s, dmenu::Hit::OffMenu);
         assert_eq!(s.menu.look.open, None, "a click off the menu closes it");
 
-        click(&mut s, dmenu::Hit::Bar(BarSpot::Shaders));
+        click(&mut s, dmenu::Hit::Bar(spot_of(BarMenuId::Shaders)));
         click(&mut s, dmenu::Hit::Entry(1));
         assert_eq!(s.menu.note.as_deref(), Some(t("look.clear_shaders.again")), "a first press only asks");
-        assert_eq!(s.menu.look.open, Some((BarSpot::Shaders, 1)), "the menu stays for the second press");
+        assert_eq!(s.menu.look.open, Some((spot_of(BarMenuId::Shaders), 1)), "the menu stays for the second press");
 
-        s.menu.look.open = Some((BarSpot::Profile, 0));
+        s.menu.look.open = Some((spot_of(BarMenuId::Profile), 0));
         pick(&mut s, Some(Entry::Profile { name: "Player 1".into(), playing: true }), false);
         assert_eq!(s.menu.look.open, None);
     }

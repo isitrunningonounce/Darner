@@ -90,14 +90,12 @@ pub enum MenuRow {
     },
 }
 
-/// A place on the action bar under the list, left to right. Four open a menu upward; the
-/// zip link, CLOSE and the save button's main part act at once.
+/// A place on the action bar under the list. The triggers on the left ([`ActionBar::menus`],
+/// by index) open a menu upward; the right group is the design's fixed one: the zip link,
+/// CLOSE, and the save button's main part act at once, its chevron opens a menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarSpot {
-    Profile,
-    Settings,
-    SaveData,
-    Shaders,
+    Menu(usize),
     Zip,
     Close,
     Save,
@@ -106,21 +104,24 @@ pub enum BarSpot {
 }
 
 impl BarSpot {
-    pub const ALL: [BarSpot; 8] = [
-        BarSpot::Profile,
-        BarSpot::Settings,
-        BarSpot::SaveData,
-        BarSpot::Shaders,
-        BarSpot::Zip,
-        BarSpot::Close,
-        BarSpot::Save,
-        BarSpot::SaveMore,
-    ];
+    /// The places of a bar with `menus` triggers, left to right: the order Left and Right
+    /// move in.
+    pub fn order(menus: usize) -> Vec<BarSpot> {
+        (0..menus).map(BarSpot::Menu).chain([BarSpot::Zip, BarSpot::Close, BarSpot::Save, BarSpot::SaveMore]).collect()
+    }
 
     /// Whether it opens a menu rather than acting.
     pub fn opens_menu(self) -> bool {
-        !matches!(self, BarSpot::Zip | BarSpot::Close | BarSpot::Save)
+        matches!(self, BarSpot::Menu(_) | BarSpot::SaveMore)
     }
+}
+
+/// A trigger on the bar's left: its label in bold, after an optional plain prefix (the
+/// profile trigger's "PROFILE" before the name playing).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trigger {
+    pub prefix: Option<String>,
+    pub label: String,
 }
 
 /// How an entry of a bar menu is drawn.
@@ -151,16 +152,15 @@ pub struct BarMenu {
     pub lines: Vec<BarLine>,
     /// Which of `lines` has the keyboard's (or the mouse's) focus.
     pub focus: Option<usize>,
+    /// The panel's least width in units (wider when an entry needs it).
+    pub min_width: f32,
 }
 
 /// The action bar under the list: its labels, the place with the focus, the menu open.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActionBar {
-    /// The profile trigger: its word ("PROFILE") and the profile playing.
-    pub profile: (String, String),
-    pub settings: String,
-    pub save_data: String,
-    pub shaders: String,
+    /// The triggers on the left, in order ([`BarSpot::Menu`] indexes them).
+    pub menus: Vec<Trigger>,
     pub zip: String,
     pub close: String,
     pub save: String,
@@ -537,7 +537,7 @@ impl BarPlaces {
 }
 
 /// Lays `bar` out on one line under the list, at scale `k` with the text at `text` times its
-/// size: the four triggers from the left, the zip link, CLOSE and the save button from the
+/// size: the triggers from the left, the zip link, CLOSE and the save button from the
 /// right. The bar never wraps (a second line ran into the foot and the NOW card), so a large
 /// text or long words take a smaller face first, as the tabs do, and only past the smallest
 /// is the zip link's label cut. Measured with `c`'s fonts only (any canvas will do).
@@ -550,37 +550,44 @@ fn place_bar(c: &mut Canvas, bar: &ActionBar, text: f32, k: f32) -> BarPlaces {
         let mut wide = |text: &str, face: Face| c.text_width(text, face) as f32 / k;
         // A trigger: 17 left of its label, 15 right of the chevron, 9 between.
         let trigger = |label: f32| 17.0 + label + 9.0 + CHEVRON_W + 15.0;
-        let (word, name) = &bar.profile;
-        let mut widths = [
-            (BarSpot::Profile, trigger(wide(word, plain) + 5.0 + wide(name, bold))),
-            (BarSpot::Settings, trigger(wide(&bar.settings, bold))),
-            (BarSpot::SaveData, trigger(wide(&bar.save_data, bold))),
-            (BarSpot::Shaders, trigger(wide(&bar.shaders, bold))),
+        let mut widths: Vec<(BarSpot, f32)> = Vec::with_capacity(bar.menus.len() + 4);
+        for (i, menu) in bar.menus.iter().enumerate() {
+            let label = match &menu.prefix {
+                Some(prefix) => wide(prefix, plain) + 5.0 + wide(&menu.label, bold),
+                None => wide(&menu.label, bold),
+            };
+            widths.push((BarSpot::Menu(i), trigger(label)));
+        }
+        // The right group starts at the zip link.
+        let zip_at = widths.len();
+        widths.extend([
             (BarSpot::Zip, 12.0 + wide(&bar.zip, plain)),
             (BarSpot::Close, 20.0 + wide(&bar.close, bold)),
             (BarSpot::Save, 34.0 + wide(&bar.save, bold)),
             (BarSpot::SaveMore, 11.0 + CHEVRON_W + 14.0),
-        ];
-        // Six gaps of 10 (the flexible one between the groups at least that) and the split's.
-        let need = widths.iter().map(|w| w.1).sum::<f32>() + 6.0 * BAR_GAP + SPLIT_GAP;
+        ]);
+        // A gap of 10 between each two neighbours (the flexible one between the groups at
+        // least that), but the split's between the save button's two parts.
+        let gaps = (widths.len() - 2) as f32 * BAR_GAP + SPLIT_GAP;
+        let need = widths.iter().map(|w| w.1).sum::<f32>() + gaps;
         if need > room && size > 9.0 {
             size -= 0.5;
             continue;
         }
         let mut zip = bar.zip.clone();
         if need > room {
-            let keep = widths[4].1 - 12.0 - (need - room);
+            let keep = widths[zip_at].1 - 12.0 - (need - room);
             zip = cut(c, &bar.zip, plain, (keep * k) as i32);
-            widths[4].1 = 12.0 + c.text_width(&zip, plain) as f32 / k;
+            widths[zip_at].1 = 12.0 + c.text_width(&zip, plain) as f32 / k;
         }
         let mut spots = Vec::with_capacity(widths.len());
         let mut x = LIST_LEFT;
-        for &(spot, w) in &widths[..4] {
+        for &(spot, w) in &widths[..zip_at] {
             spots.push((spot, x, x + w));
             x += w + BAR_GAP;
         }
         let mut x = BOX_W - LIST_LEFT;
-        for &(spot, w) in widths[4..].iter().rev() {
+        for &(spot, w) in widths[zip_at..].iter().rev() {
             spots.push((spot, x - w, x));
             x -= w + if spot == BarSpot::SaveMore { SPLIT_GAP } else { BAR_GAP };
         }
@@ -626,22 +633,17 @@ fn draw_bar(c: &mut Canvas, bar: &ActionBar, places: &BarPlaces, k: f32, hits: &
         hits.bar.push((spot, [p(x0).round() as u32, p(y0).round() as u32, p(x1).round() as u32, p(y1).round() as u32]));
         let rect = (p(x0), p(y0), p(x1), p(y1));
         match spot {
-            BarSpot::Profile | BarSpot::Settings | BarSpot::SaveData | BarSpot::Shaders => {
+            BarSpot::Menu(i) => {
+                let Some(menu) = bar.menus.get(i) else { continue };
                 if lit(spot) {
                     c.round_rect(rect, p(pill), theme::WHITE, theme::WHITE, 0.14, None);
                 }
                 c.round_rect(rect, p(pill), theme::WHITE, theme::WHITE, 0.8, Some(p(1.5)));
                 let mut x = p(x0 + 17.0).round() as i32;
-                if spot == BarSpot::Profile {
-                    x += c.text_mid(x, mid, &bar.profile.0, places.plain, theme::LABEL, false) + p(5.0).round() as i32;
+                if let Some(prefix) = &menu.prefix {
+                    x += c.text_mid(x, mid, prefix, places.plain, theme::LABEL, false) + p(5.0).round() as i32;
                 }
-                let label = match spot {
-                    BarSpot::Profile => &bar.profile.1,
-                    BarSpot::Settings => &bar.settings,
-                    BarSpot::SaveData => &bar.save_data,
-                    _ => &bar.shaders,
-                };
-                c.text_mid(x, mid, label, places.bold, theme::TEXT, false);
+                c.text_mid(x, mid, &menu.label, places.bold, theme::TEXT, false);
                 let cx = x1 - 15.0 - CHEVRON_W / 2.0;
                 chevron_up(c, (p(cx), p(y0 + BAR_H / 2.0)), (p(CHEVRON_W), p(CHEVRON_H)), theme::TEXT);
             }
@@ -682,16 +684,11 @@ fn draw_bar(c: &mut Canvas, bar: &ActionBar, places: &BarPlaces, k: f32, hits: &
 
 /// The open menu's panel in units (left, top, right, bottom) and where each of its lines
 /// starts: over its trigger, left edges lined up (the save menu's right edge with the save
-/// button's), `MENU_OFFSET` over the bar, as wide as its widest entry and at least the
-/// design's width for it.
+/// button's), `MENU_OFFSET` over the bar, as wide as its widest entry and at least its
+/// `min_width`.
 fn place_menu(c: &mut Canvas, menu: &BarMenu, places: &BarPlaces, faces: (Face, Face, Face), k: f32) -> ((f32, f32, f32, f32), Vec<f32>) {
     let (entry, hint, header) = faces;
-    let least = match menu.from {
-        BarSpot::Settings => 250.0,
-        BarSpot::SaveData => 290.0,
-        BarSpot::SaveMore => 230.0,
-        _ => 210.0,
-    };
+    let least = menu.min_width;
     let mut wide = |text: &str, face: Face| c.text_width(text, face) as f32 / k;
     let mut inner = menu.header.as_deref().map_or(0.0, |h| 2.0 * ENTRY_PAD + wide(h, header));
     for line in &menu.lines {
@@ -1663,13 +1660,19 @@ mod tests {
         }
     }
 
+    fn trigger(prefix: Option<&str>, label: &str) -> Trigger {
+        Trigger { prefix: prefix.map(String::from), label: label.into() }
+    }
+
     /// The bar as F1 shows it in English, a profile with the longest name kept.
     fn bar() -> ActionBar {
         ActionBar {
-            profile: ("PROFILE".into(), "SIXTEEN LETTERS!".into()),
-            settings: "SETTINGS".into(),
-            save_data: "SAVE DATA".into(),
-            shaders: "SHADERS".into(),
+            menus: vec![
+                trigger(Some("PROFILE"), "SIXTEEN LETTERS!"),
+                trigger(None, "SETTINGS"),
+                trigger(None, "SAVE DATA"),
+                trigger(None, "SHADERS"),
+            ],
             zip: "ZIP LOGS FOR A BUG REPORT".into(),
             close: "CLOSE".into(),
             save: "SAVE FOR NEXT START".into(),
@@ -1682,7 +1685,7 @@ mod tests {
     fn settings_menu() -> BarMenu {
         let entry = |label: &str, look| BarLine::Entry { label: label.into(), hint: String::new(), look };
         BarMenu {
-            from: BarSpot::Settings,
+            from: BarSpot::Menu(1),
             header: None,
             lines: vec![
                 entry("IMPORT SETTINGS\u{2026}", EntryLook::Plain),
@@ -1692,6 +1695,7 @@ mod tests {
                 entry("RESET ALL TO PLAY DEFAULTS", EntryLook::Warn),
             ],
             focus: Some(0),
+            min_width: 250.0,
         }
     }
 
@@ -1702,9 +1706,12 @@ mod tests {
     #[test]
     fn the_bar_is_one_line_inside_the_box_at_every_scale_and_text_size() {
         let mut german = bar();
-        german.profile.0 = "PROFIL".into();
-        german.settings = "EINSTELLUNGEN".into();
-        german.save_data = "SPIELSTAND".into();
+        german.menus = vec![
+            trigger(Some("PROFIL"), "SIXTEEN LETTERS!"),
+            trigger(None, "EINSTELLUNGEN"),
+            trigger(None, "SPIELSTAND"),
+            trigger(None, "SHADERS"),
+        ];
         german.zip = "LOGS FÜR EINEN FEHLERBERICHT ZIPPEN".into();
         german.close = "SCHLIESSEN".into();
         german.save = "FÜR DEN NÄCHSTEN START SPEICHERN".into();
@@ -1717,11 +1724,12 @@ mod tests {
                     let (c, h) = render(&v, height).expect("painted");
                     let (k, _, box_h) = layout(height);
                     assert_eq!(c.height, box_h, "the box keeps its height");
-                    assert_eq!(h.bar.len(), BarSpot::ALL.len());
+                    let order = BarSpot::order(4);
+                    assert_eq!(h.bar.len(), order.len());
                     let (top, bottom) = (h.bar[0].1[1], h.bar[0].1[3]);
                     let mut last_right = (LIST_LEFT * k).round() as u32;
                     for (n, (spot, r)) in h.bar.iter().enumerate() {
-                        assert_eq!(*spot, BarSpot::ALL[n], "in order");
+                        assert_eq!(*spot, order[n], "in order");
                         assert_eq!((r[1], r[3]), (top, bottom), "{spot:?} on the bar's line ({height}, {text})");
                         assert!(r[0] >= last_right, "{spot:?} overlaps the one before it ({height}, {text})");
                         last_right = r[2];
@@ -1738,6 +1746,29 @@ mod tests {
     /// padding take a click but do nothing; the trigger still answers; anywhere else (a
     /// tab, a row, outside the box) only closes the menu. With no menu, each place of the bar
     /// is clicked where it is drawn.
+    /// The bar takes any number of menus: with 2, 4 and 6 triggers they stay on the bar's
+    /// line in order, never overlap each other or the right group, and stay inside the box.
+    #[test]
+    fn any_number_of_menus_lays_out_without_overlap() {
+        for count in [2, 4, 6] {
+            let mut b = bar();
+            b.menus = (0..count).map(|i| trigger(None, &format!("MENU NUMBER {i}"))).collect();
+            let mut v = view();
+            v.bar = Some(b);
+            let (_, h) = render(&v, 1080).expect("painted");
+            let order = BarSpot::order(count);
+            let spots: Vec<BarSpot> = h.bar.iter().map(|s| s.0).collect();
+            assert_eq!(spots, order, "{count} menus, then the right group");
+            let mut last_right = LIST_LEFT as u32;
+            for (spot, r) in &h.bar {
+                assert_eq!((r[1], r[3]), (h.bar[0].1[1], h.bar[0].1[3]), "{spot:?} on the bar's line ({count} menus)");
+                assert!(r[0] >= last_right, "{spot:?} overlaps the one before it ({count} menus)");
+                last_right = r[2];
+            }
+            assert!(last_right <= (BOX_W - LIST_LEFT) as u32, "past the box ({count} menus)");
+        }
+    }
+
     #[test]
     fn the_open_menus_entries_take_their_clicks_first() {
         let mut v = view();
@@ -1753,7 +1784,7 @@ mod tests {
         v.bar = Some(b);
         let (_, h) = render(&v, 1080).expect("painted");
         let panel = h.menu.expect("a panel");
-        let trigger = h.bar.iter().find(|s| s.0 == BarSpot::Settings).expect("trigger").1;
+        let trigger = h.bar.iter().find(|s| s.0 == BarSpot::Menu(1)).expect("trigger").1;
         assert_eq!(panel[0], trigger[0], "lined up with its trigger");
         assert!(panel[3] < trigger[1], "over the bar");
         let entries: Vec<usize> = h.entries.iter().map(|e| e.0).collect();
@@ -1764,7 +1795,7 @@ mod tests {
         }
         let divider_y = (h.entries[2].1[3] + h.entries[3].1[1]) / 2;
         assert_eq!(h.hit(((panel[0] + panel[2]) / 2, divider_y)), None);
-        assert_eq!(h.hit(((trigger[0] + trigger[2]) / 2, (trigger[1] + trigger[3]) / 2)), Some(Hit::Bar(BarSpot::Settings)));
+        assert_eq!(h.hit(((trigger[0] + trigger[2]) / 2, (trigger[1] + trigger[3]) / 2)), Some(Hit::Bar(BarSpot::Menu(1))));
         let tab = h.tabs[2].1;
         assert_eq!(h.hit(((tab[0] + tab[2]) / 2, (tab[1] + tab[3]) / 2)), Some(Hit::OffMenu));
         assert_eq!(h.hit((5000, 5000)), Some(Hit::OffMenu));
@@ -1861,7 +1892,7 @@ mod tests {
         assert_eq!(at(45, 95), Some(Hit::Tab(v.tabs.len() - 1)), "Q turns back");
         assert_eq!(at(1135, 95), Some(Hit::Tab(1)), "E turns on");
         assert_eq!(at(130, 95), Some(Hit::Tab(0)));
-        assert_eq!(at(40, 615), Some(Hit::Bar(BarSpot::Profile)), "the bar's first trigger");
+        assert_eq!(at(40, 615), Some(Hit::Bar(BarSpot::Menu(0))), "the bar's first trigger");
         assert_eq!(at(1150, 615), Some(Hit::Bar(BarSpot::SaveMore)), "the save button's chevron");
         // The picked row is the last of the list, shown in the last of ten slots.
         let y = 136 + 9 * 44 + 20;
@@ -2001,10 +2032,10 @@ fn tests_view() -> MenuView {
         next_key: "E".into(),
         editing: false,
         bar: Some(ActionBar {
-            profile: ("PROFILE".into(), "PLAYER 1".into()),
-            settings: "SETTINGS".into(),
-            save_data: "SAVE DATA".into(),
-            shaders: "SHADERS".into(),
+            menus: [(Some("PROFILE"), "PLAYER 1"), (None, "SETTINGS"), (None, "SAVE DATA"), (None, "SHADERS")]
+                .into_iter()
+                .map(|(prefix, label)| Trigger { prefix: prefix.map(String::from), label: label.into() })
+                .collect(),
             zip: "ZIP LOGS FOR A BUG REPORT".into(),
             close: "CLOSE".into(),
             save: "SAVE FOR NEXT START".into(),
@@ -2016,9 +2047,9 @@ fn tests_view() -> MenuView {
         // The Profile menu open from the keyboard, the second profile focused.
         let entry = |label: &str, look| BarLine::Entry { label: label.into(), hint: String::new(), look };
         if let Some(bar) = v.bar.as_mut() {
-            bar.focus = Some(BarSpot::Profile);
+            bar.focus = Some(BarSpot::Menu(0));
             bar.open = Some(BarMenu {
-                from: BarSpot::Profile,
+                from: BarSpot::Menu(0),
                 header: Some("SWITCH PROFILE".into()),
                 lines: vec![
                     entry("PLAYER 1", EntryLook::Radio(true)),
@@ -2027,6 +2058,7 @@ fn tests_view() -> MenuView {
                     entry("ADD PROFILE\u{2026}", EntryLook::UnderRadios),
                 ],
                 focus: Some(1),
+                min_width: 210.0,
             });
         }
     }
