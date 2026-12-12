@@ -31,8 +31,6 @@ pub(super) struct Place {
     pub(super) choosing: Option<usize>,
     /// The last input came from a pad: its buttons are shown at the foot.
     pub(super) pad: bool,
-    /// The left mouse button was down at the last poll (a click is its press).
-    mouse_down: bool,
     /// Where the mouse was at the last poll: hover picks a row only when it moved.
     last_cursor: Option<(u32, u32)>,
     /// The tab under the mouse (lit).
@@ -820,9 +818,10 @@ fn set_mnk(s: &mut State, on: bool) {
 /// does what it does (twice for a restart), on an answer answers; the wheel moves the cursor.
 /// True if anything changed.
 pub(super) fn mouse(s: &mut State) -> bool {
-    let down = left_button_down();
-    let clicked = down && !s.menu.look.mouse_down;
-    s.menu.look.mouse_down = down;
+    // Clicks come from their window messages, each where it landed: the button's state, read
+    // once a frame, misses a quick click at the menu's frame rate (it needed a slow "focused"
+    // click).
+    let clicks = mouse::take_menu_clicks();
     let notches = mouse::take_menu_wheel();
     if menu::rebinding(s).is_some() { return false; }
     let mut changed = false;
@@ -846,9 +845,12 @@ pub(super) fn mouse(s: &mut State) -> bool {
     if hover(s, point) {
         changed = true;
     }
-    if clicked && let Some(hit) = point.and_then(dmenu::hit_at) {
-        click(s, hit);
-        changed = true;
+    for (at, size) in clicks {
+        let hit = dmenu::painted_output().and_then(|output| client_to_output(at, size, output)).and_then(dmenu::hit_at);
+        if let Some(hit) = hit {
+            click(s, hit);
+            changed = true;
+        }
     }
     settle_top(s);
     changed
@@ -940,10 +942,8 @@ fn click(s: &mut State, hit: dmenu::Hit) {
 }
 
 /// Whether the left mouse button is down with one of our windows in front.
-pub(super) fn rebind_mouse_down(s: &mut State) -> bool {
-    let down = left_button_down();
-    s.menu.look.mouse_down = down;
-    down
+pub(super) fn rebind_mouse_down() -> bool {
+    left_button_down()
 }
 
 fn left_button_down() -> bool {

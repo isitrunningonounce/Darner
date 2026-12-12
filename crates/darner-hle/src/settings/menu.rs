@@ -396,7 +396,7 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
     if s.menu.open
         && let Some(mut rb) = s.menu.rebind
     {
-        let mouse_down = super::look::rebind_mouse_down(s);
+        let mouse_down = super::look::rebind_mouse_down();
         if rb.wait_release {
             let _ = mouse::take_rebind_mouse_vk();
             if (held & CONFIRM) == 0 && raw_vks.is_empty() && !mouse_down {
@@ -567,6 +567,7 @@ pub(super) fn close(s: &mut State) {
     s.menu.rebind_swallow = None;
     s.menu.dialog_release = None;
     mouse::set_capturing_rebind(false);
+    mouse::clear_menu_clicks();
     s.menu.repeat = None;
     s.menu.note = None;
     darner_gpu::overlay::dmenu::forget();
