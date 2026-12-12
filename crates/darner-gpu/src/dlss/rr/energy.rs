@@ -223,12 +223,13 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
         }
         return;
     }
-    // Mirror / smooth-clearcoat pixels (bit 27) stay at 1.00 spp when flags bit 2 (`pin_mirror`) is set.
-    // When flags bit 3 (`adaptive`) is set, bits 24..25 of `word0` hold the per-pixel adaptive tier
-    // tag (0..3 -> 16x, 8x, 4x, 2x).
-    bool pin_mirror = (flags & 4u) != 0u;
-    float eff_inv = (flags & 8u) != 0u ? exp2(float(4u - ((word0 >> 24u) & 3u))) : inv_rate;
-    float rate_scale = (pin_mirror && (word0 & 0x08000000u) != 0u) ? 1.0 : eff_inv;
+    // Adaptive tiers pass the 2-bit per-pixel rate tag in `word0` bits 24..25:
+    // - flags bit 2 (`adapt_sub`, codes 5..=6): tag 0..3 -> 16x, 8x, 4x, 2x
+    // - flags bit 3 (`adapt_hi`, code 7): tag 0..3 -> 4x, 2x, 4/3x, 1x
+    uint tag = (word0 >> 24u) & 3u;
+    float rate_scale = (flags & 4u) != 0u
+        ? exp2(float(4u - tag))
+        : ((flags & 8u) != 0u ? (4.0 / float(tag + 1u)) : inv_rate);
     if (!valid_params) {
         if (rate_scale != 1.0) {
             float3 rgb = samples[dtid.xy].rgb;
@@ -406,13 +407,13 @@ pub(crate) fn apply(
     let cpu = |k: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + ((first + k) * pass.step) as usize };
     let mat_srv = material_words.map(|w| crate::descriptor::host::srv_desc(&w));
     let exp_srv = exposure_words.map(|w| crate::descriptor::host::srv_desc(&w));
-    let keep_mask = super::reflection_keep_mask();
-    let pin_mirror = (keep_mask & 0x1000) != 0;
-    let adaptive = (keep_mask & 7) == 5;
+    let opaque_code = super::reflection_keep_mask() & 7;
+    let adapt_sub = matches!(opaque_code, 5 | 6);
+    let adapt_hi = opaque_code == 7;
     let flags = u32::from(c.scales_gpu.is_some())
         | (u32::from(c.frame_gpu.is_some()) << 1)
-        | (u32::from(pin_mirror) << 2)
-        | (u32::from(adaptive) << 3);
+        | (u32::from(adapt_sub) << 2)
+        | (u32::from(adapt_hi) << 3);
     let inv_rate = super::reflection_opaque_inv_rate();
     let root_constants: [u32; 9] = [
         flags,

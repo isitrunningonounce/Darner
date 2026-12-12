@@ -170,6 +170,7 @@ impl Lower<'_> {
             let three_i = m.i32(3);
             let four_i = m.i32(4);
             let five_i = m.i32(5);
+            let six_i = m.i32(6);
             let bit29 = m.i32(0x2000_0000);
             let shifted = m.bin(c, Bin::LShr, mask, shift_v);
             let count = m.bin(c, Bin::And, shifted, seven);
@@ -179,7 +180,10 @@ impl Lower<'_> {
             let is_one = m.cmp(c, pred::EQ, count, one_i);
             let is_two = m.cmp(c, pred::EQ, count, two_i);
             let is_three = m.cmp(c, pred::EQ, count, three_i);
-            let is_adapt = m.cmp(c, pred::EQ, count, five_i);
+            let is_five = m.cmp(c, pred::EQ, count, five_i);
+            let is_six = m.cmp(c, pred::EQ, count, six_i);
+            let is_adapt_sub = m.bin(c, Bin::Or, is_five, is_six);
+            let is_adapt_hi = m.cmp(c, pred::EQ, count, seven);
             let one_f = m.f32(1.0f32.to_bits());
             let zero_f = m.f32(0.0f32.to_bits());
             let s_three = m.f32((4.0f32 / 3.0f32).to_bits());
@@ -190,15 +194,22 @@ impl Lower<'_> {
             let traced_scale = m.select(c, is_three, s_three, one_f);
             let traced_scale = m.select(c, is_two, s_two, traced_scale);
             let traced_scale = m.select(c, is_one, s_one, traced_scale);
-            // Code 5: per-pixel adaptive 2-bit tag in ray_word bits 24..25 -> {16, 8, 4}.
+            // Codes 5..=6 (low/medium adaptive): tag 0..=3 -> {16, 8, 4, 2}.
+            // Code 7 (high adaptive): tag 0..=3 -> {4, 2, 4/3, 1}.
             let twenty_four = m.i32(24);
             let tag_sh = m.bin(c, Bin::LShr, word, twenty_four);
             let tag = m.bin(c, Bin::And, tag_sh, three_i);
             let tag_is_1 = m.cmp(c, pred::EQ, tag, one_i);
             let tag_is_2 = m.cmp(c, pred::EQ, tag, two_i);
-            let adapt_scale = m.select(c, tag_is_1, s_eight, s_sixteen);
-            let adapt_scale = m.select(c, tag_is_2, s_one, adapt_scale);
-            let traced_scale = m.select(c, is_adapt, adapt_scale, traced_scale);
+            let tag_is_3 = m.cmp(c, pred::EQ, tag, three_i);
+            let sub_scale = m.select(c, tag_is_1, s_eight, s_sixteen);
+            let sub_scale = m.select(c, tag_is_2, s_one, sub_scale);
+            let sub_scale = m.select(c, tag_is_3, s_two, sub_scale);
+            let hi_scale = m.select(c, tag_is_1, s_two, s_one);
+            let hi_scale = m.select(c, tag_is_2, s_three, hi_scale);
+            let hi_scale = m.select(c, tag_is_3, one_f, hi_scale);
+            let traced_scale = m.select(c, is_adapt_sub, sub_scale, traced_scale);
+            let traced_scale = m.select(c, is_adapt_hi, hi_scale, traced_scale);
             let culled_bit = m.bin(c, Bin::And, word, bit29);
             let is_culled = m.cmp(c, pred::NE, culled_bit, zero);
             let zero_out = m.bin(c, Bin::And, is_sparse, is_culled);

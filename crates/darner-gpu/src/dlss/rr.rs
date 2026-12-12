@@ -733,11 +733,11 @@ pub(crate) fn reflection_sample_frame() -> u32 {
     (crate::queue::presented() + 1) as u32
 }
 
-/// Active Ray Reconstruction reflection quality tier (full-grid unbiased sub-sampling):
+/// Active Ray Reconstruction reflection quality tier (full-grid unbiased adaptive sub-sampling):
 /// 0 = low (per-pixel adaptive 1/16, 1/8, 1/4 spp across opaque, glass, and water),
-/// 1 = medium (default: 0.50 spp: 2 of 4 pixels per 2x2 block, scaled by 2; mirrors/glass 1.00),
-/// 2 = high (0.75 spp: 3 of 4 pixels per 2x2 block, scaled by 4/3; mirrors/glass 1.00),
-/// 3 = ultra (1.00 spp: all 4 pixels per 2x2 block, scaled by 1).
+/// 1 = medium (default: adaptive 1/8, 1/4, 1/2 spp opaque and water; 1/4 spp glass),
+/// 2 = high (adaptive 1/4, 1/2, 3/4, 1.00 spp opaque and water; 1.00 spp glass),
+/// 3 = ultra (1.00 spp everywhere).
 static RR_REFLECTION_QUALITY: AtomicU32 = AtomicU32::new(1);
 
 /// Sets the Ray Reconstruction reflection quality tier (`0..=3`, clamped).
@@ -755,15 +755,16 @@ pub(crate) fn reflection_block_count() -> u32 {
 }
 
 /// Per-layer full-grid sub-sampling rate codes (`USER_REFLECTION_FRAME` dword 1):
-/// bits 0..=2 opaque, bits 4..=6 glass, bits 8..=10 water (`0` stock, `1..=4` = `1/4..4/4`,
-/// `5` = per-pixel adaptive `1/16` / `1/8` / `1/4` driven by the title's budget tier);
-/// bit 12 (`0x1000`) pins bit-27 smooth/mirror opaque pixels to 1.00 spp.
+/// bits 0..=2 opaque, bits 4..=6 glass, bits 8..=10 water (`0` stock, `1..=4` fixed `1/4..4/4`,
+/// `5` adaptive `1/16..1/4`, `6` adaptive `1/8..1/2`, `7` adaptive `1/4..1.00`).
+/// Glass skips `0.50` and `0.75 spp` (using adaptive `low`, `0.25 spp` on `medium`, and `1.00 spp`
+/// on `high`/`ultra`) because intermediate glass sub-rates leave dark holes in DLSS RR.
 pub(crate) fn reflection_keep_mask() -> u32 {
     match reflection_block_count() {
-        1 => 0x0555,
-        2 => 0x1042,
-        3 => 0x1043,
-        _ => 0x1044,
+        1 => 0x555,
+        2 => 0x616,
+        3 => 0x747,
+        _ => 0x444,
     }
 }
 
@@ -1334,19 +1335,19 @@ mod tests {
     #[test]
     fn reflection_keep_mask_matches_quality_tier() {
         set_reflection_quality(0);
-        assert_eq!(reflection_keep_mask(), 0x0555);
+        assert_eq!(reflection_keep_mask(), 0x555);
         assert_eq!(reflection_opaque_inv_rate(), 1.0);
         set_reflection_quality(1);
-        assert_eq!(reflection_keep_mask(), 0x1042);
-        assert_eq!(reflection_opaque_inv_rate(), 2.0);
+        assert_eq!(reflection_keep_mask(), 0x616);
+        assert_eq!(reflection_opaque_inv_rate(), 1.0);
         set_reflection_quality(2);
-        assert_eq!(reflection_keep_mask(), 0x1043);
-        assert!((reflection_opaque_inv_rate() - 4.0 / 3.0).abs() < 1e-6);
+        assert_eq!(reflection_keep_mask(), 0x747);
+        assert_eq!(reflection_opaque_inv_rate(), 1.0);
         set_reflection_quality(3);
-        assert_eq!(reflection_keep_mask(), 0x1044);
+        assert_eq!(reflection_keep_mask(), 0x444);
         assert_eq!(reflection_opaque_inv_rate(), 1.0);
         set_reflection_quality(99);
-        assert_eq!(reflection_keep_mask(), 0x1044);
+        assert_eq!(reflection_keep_mask(), 0x444);
         assert_eq!(reflection_opaque_inv_rate(), 1.0);
         set_reflection_quality(1);
     }

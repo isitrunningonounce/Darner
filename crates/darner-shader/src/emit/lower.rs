@@ -11492,6 +11492,7 @@ impl<'a> Lower<'a> {
                     let three = m.i32(3);
                     let four = m.i32(4);
                     let five = m.i32(5);
+                    let six = m.i32(6);
                     let seven = m.i32(7);
                     let eight = m.i32(8);
                     let clear_bits = m.i32(!0x0300_0000u32);
@@ -11507,12 +11508,23 @@ impl<'a> Lower<'a> {
                     let count = m.select(c, is_water, water_c, zero);
                     let count = m.select(c, is_glass, glass_c, count);
                     let count = m.select(c, is_opaque, opaque_c, count);
-                    let is_adapt = m.cmp(c, pred::EQ, count, five);
+                    let is_adapt_lo = m.cmp(c, pred::EQ, count, five);
+                    let is_adapt_med = m.cmp(c, pred::EQ, count, six);
+                    let is_adapt_hi = m.cmp(c, pred::EQ, count, seven);
+                    let is_adapt = m.bin(c, Bin::Or, is_adapt_lo, is_adapt_med);
+                    let is_adapt = m.bin(c, Bin::Or, is_adapt, is_adapt_hi);
                     let tier_raw = m.bin(c, Bin::Sub, v21, one);
                     let adapt_tier = m.bin(c, Bin::And, tier_raw, three);
-                    // Map title adaptive priority v12 {0,1,2,3} -> tag {0,1,2,2} ({1/16, 1/8, 1/4, 1/4}).
+                    // Code 5 (low): v12 {0,1,2,3} -> tag {0,1,2,2} ({1/16, 1/8, 1/4, 1/4}).
+                    // Code 6 (medium): v12 {0,1,2,3} -> tag {1,2,3,3} ({1/8, 1/4, 1/2, 1/2}).
+                    // Code 7 (high): v12 {0,1,2,3} -> tag {0,1,2,3} ({1/4, 1/2, 3/4, 1.0}).
                     let cap_lo = m.cmp(c, pred::IUGT, adapt_tier, two);
-                    let tag = m.select(c, cap_lo, two, adapt_tier);
+                    let tag_lo = m.select(c, cap_lo, two, adapt_tier);
+                    let plus1 = m.bin(c, Bin::Add, adapt_tier, one);
+                    let cap_med = m.cmp(c, pred::IUGT, plus1, three);
+                    let tag_med = m.select(c, cap_med, three, plus1);
+                    let tag = m.select(c, is_adapt_med, tag_med, tag_lo);
+                    let tag = m.select(c, is_adapt_hi, adapt_tier, tag);
                     let cleared = m.bin(c, Bin::And, r, clear_bits);
                     let tag_shifted = m.bin(c, Bin::Shl, tag, twenty_four);
                     let tagged = m.bin(c, Bin::Or, cleared, tag_shifted);
@@ -13066,13 +13078,11 @@ impl<'a> Lower<'a> {
             let layer = native(0x0038).and_then(|i| i.read(Reg::S(6))).ok_or("reflection layer")?;
             let px = native(0x019c).and_then(|i| i.read(Reg::V(2))).ok_or("reflection pixel X")?;
             let py = native(0x01a0).and_then(|i| i.read(Reg::V(3))).ok_or("reflection pixel Y")?;
-            let ray_word = native(0x0484).and_then(|i| i.read(Reg::V(4))).ok_or("reflection ray word")?;
             let v21 = native(0x0a3c).and_then(|i| i.read(Reg::V(21))).ok_or("reflection adaptive v21")?;
-            let (layer, px, py, ray_word, v21) = (
+            let (layer, px, py, v21) = (
                 self.i32_of(layer)?,
                 self.i32_of(px)?,
                 self.i32_of(py)?,
-                self.i32_of(ray_word)?,
                 self.i32_of(v21)?,
             );
             let frame = self.host_word(RootType::Other(super::USER_REFLECTION_FRAME), 0, 0);
@@ -13093,8 +13103,6 @@ impl<'a> Lower<'a> {
             let eight = m.i32(8);
             let fifteen = m.i32(15);
             let sixteen = m.i32(16);
-            let mirror_bit = m.i32(0x0800_0000);
-            let pin_mirror_bit = m.i32(0x1000);
             let is_opaque = m.cmp(c, pred::EQ, layer, zero);
             let is_glass = m.cmp(c, pred::EQ, layer, one);
             let is_water = m.cmp(c, pred::EQ, layer, two);
@@ -13107,25 +13115,20 @@ impl<'a> Lower<'a> {
             let count = m.select(c, is_glass, glass_count, count);
             let count = m.select(c, is_opaque, opaque_count, count);
             let override_active = m.cmp(c, pred::NE, count, zero);
-            // Mirror / smooth-clearcoat opaque pixels (bit 27 set by the prepass when roughness^2
-            // is below the mirror threshold) stay at 1.00 spp when bit 12 (`pin_mirror`) is set
-            // (matching energy.rs flags bit 2).
-            let mirror_masked = m.bin(c, Bin::And, ray_word, mirror_bit);
-            let is_mirror = m.cmp(c, pred::NE, mirror_masked, zero);
-            let pin_masked = m.bin(c, Bin::And, keep_mask, pin_mirror_bit);
-            let pin_mirror = m.cmp(c, pred::NE, pin_masked, zero);
-            let keep_mirror = m.bin(c, Bin::And, is_opaque, is_mirror);
-            let keep_mirror = m.bin(c, Bin::And, keep_mirror, pin_mirror);
-            // Isotropic block-stratified sub-sampling:
-            // - codes 1..=4: 2x2 S_4 permutation (0.25/0.50/0.75/1.00 spp, 4-frame cycle).
-            // - code 5: full-grid v12 adaptive S_4 (per-pixel {1/16, 1/8, 1/4, 1/4} over a 16-frame
-            //   cycle, with exact 2-bit tag written to ray_word bits 24..25 at 0x0b94).
-            let is_adapt = m.cmp(c, pred::EQ, count, five);
+            // Isotropic block-stratified sub-sampling (no bit-27 pinning; ultra uses 1.00 spp):
+            // - codes 1..=4: fixed 2x2 S_4 permutation (0.25/0.50/0.75/1.00 spp, 4-frame cycle).
+            // - code 5 (low): v12 adaptive {1/16, 1/8, 1/4, 1/4} over a 16-frame cycle.
+            // - code 6 (medium): v12 adaptive {1/8, 1/4, 1/2, 1/2} over a 16-frame cycle.
+            // - code 7 (high): v12 adaptive {1/4, 1/2, 3/4, 1.00} over a 4-frame cycle.
+            let is_adapt_lo = m.cmp(c, pred::EQ, count, five);
+            let is_adapt_med = m.cmp(c, pred::EQ, count, six);
+            let is_adapt_hi = m.cmp(c, pred::EQ, count, seven);
+            let is_adapt_sub = m.bin(c, Bin::Or, is_adapt_lo, is_adapt_med);
             let bx = m.bin(c, Bin::LShr, px, one);
             let by = m.bin(c, Bin::LShr, py, one);
             let cyc4 = m.bin(c, Bin::LShr, frame, two);
             let cyc16 = m.bin(c, Bin::LShr, frame, four);
-            let cycle = m.select(c, is_adapt, cyc16, cyc4);
+            let cycle = m.select(c, is_adapt_sub, cyc16, cyc4);
             let bx_hi = m.bin(c, Bin::Shl, bx, sixteen);
             let coord = m.bin(c, Bin::Or, bx_hi, by);
             let k_golden = m.i32(0x9e37_79b9);
@@ -13184,13 +13187,16 @@ impl<'a> Lower<'a> {
             };
             let quarter = s4_perm(coord, cycle, k_tag, lx, ly);
             let super_q = s4_perm(scoord, cycle, k_super_tag, slx, sly);
-            // Codes 1..=4: 2x2 block-stratified (0.25..1.00 spp).
-            let f_step = m.bin(c, Bin::Mul, frame, count);
+            let tier_raw = m.bin(c, Bin::Sub, v21, one);
+            let adapt_tier = m.bin(c, Bin::And, tier_raw, three);
+            // Codes 1..=4 (fixed 2x2 S_4) and code 7 (high adaptive: count = adapt_tier + 1).
+            let hi_count = m.bin(c, Bin::Add, adapt_tier, one);
+            let eff_c4 = m.select(c, is_adapt_hi, hi_count, count);
+            let f_step = m.bin(c, Bin::Mul, frame, eff_c4);
             let slot_raw = m.bin(c, Bin::Sub, quarter, f_step);
             let slot = m.bin(c, Bin::And, slot_raw, three);
-            let sub4 = m.cmp(c, pred::IULT, slot, count);
-            // Code 5: per-pixel adaptive S_4 driven by v12 (carried in v21 - 1):
-            // tag 0 -> 1/16 (sub16), tag 1 -> 1/8 (sub8), tag 2 -> 1/4 (sub_q).
+            let sub4 = m.cmp(c, pred::IULT, slot, eff_c4);
+            // Codes 5..=6 (low/medium adaptive S_4): tag 0 -> 1/16, 1 -> 1/8, 2 -> 1/4, 3 -> 1/2.
             let f_par = m.bin(c, Bin::And, frame, one);
             let f_par2 = m.bin(c, Bin::Shl, f_par, one);
             let s8_raw = m.bin(c, Bin::Sub, super_q, f_par2);
@@ -13211,16 +13217,22 @@ impl<'a> Lower<'a> {
             let q4_raw = m.bin(c, Bin::Sub, quarter, frame);
             let q4 = m.bin(c, Bin::And, q4_raw, three);
             let sub_q = m.cmp(c, pred::EQ, q4, zero);
-            let tier_raw = m.bin(c, Bin::Sub, v21, one);
-            let adapt_tier = m.bin(c, Bin::And, tier_raw, three);
+            let f_dbl = m.bin(c, Bin::Shl, frame, one);
+            let h4_raw = m.bin(c, Bin::Sub, quarter, f_dbl);
+            let h4 = m.bin(c, Bin::And, h4_raw, three);
+            let sub_h = m.cmp(c, pred::IULT, h4, two);
             let cap_lo = m.cmp(c, pred::IUGT, adapt_tier, two);
-            let tag = m.select(c, cap_lo, two, adapt_tier);
+            let tag_lo = m.select(c, cap_lo, two, adapt_tier);
+            let cap_med = m.cmp(c, pred::IUGT, hi_count, three);
+            let tag_med = m.select(c, cap_med, three, hi_count);
+            let tag = m.select(c, is_adapt_med, tag_med, tag_lo);
             let tag_is_1 = m.cmp(c, pred::EQ, tag, one);
             let tag_is_2 = m.cmp(c, pred::EQ, tag, two);
+            let tag_is_3 = m.cmp(c, pred::EQ, tag, three);
             let sub_adapt = m.select(c, tag_is_1, sub8, sub16);
             let sub_adapt = m.select(c, tag_is_2, sub_q, sub_adapt);
-            let subsampled = m.select(c, is_adapt, sub_adapt, sub4);
-            let traced = m.bin(c, Bin::Or, subsampled, keep_mirror);
+            let sub_adapt = m.select(c, tag_is_3, sub_h, sub_adapt);
+            let traced = m.select(c, is_adapt_sub, sub_adapt, sub4);
             m.select(c, override_active, traced, r)
         } else {
             r

@@ -147,8 +147,8 @@ pub(crate) const RAY_BUDGET_CULL: [u8; 16] = [
 ];
 
 /// `USER_REFLECTION_FRAME` dword holding per-layer full-grid sub-sampling codes (`0` stock,
-/// `1..=4` fixed 2x2 S_4, `5` per-pixel adaptive 1/16..1/4): bits 0..=2 opaque (`layer == 0`),
-/// bits 4..=6 glass (`layer == 1`), bits 8..=10 water (`layer == 2`), bit 12 pin bit-27 mirrors.
+/// `1..=4` fixed 2x2 S_4, `5` adaptive 1/16..1/4, `6` adaptive 1/8..1/2, `7` adaptive 1/4..1.00):
+/// bits 0..=2 opaque (`layer == 0`), bits 4..=6 glass (`layer == 1`), bits 8..=10 water (`layer == 2`).
 pub const REFLECTION_KEEP_MASK: u32 = 1;
 
 /// Where the opaque ray pre-pass and its screen-space variant form the sample-table texel and read
