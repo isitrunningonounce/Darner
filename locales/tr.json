@@ -438,6 +438,8 @@
         "look.start.haptics_gain.label": "DualSense haptics kazancı",
         "look.start.hdr.about": "Windows HDR açıkken yerel HDR10.",
         "look.start.hdr.label": "HDR (WINDOWS HDR'Yİ AÇ)",
+        "look.start.heat_haze.about": "Kapalı: yolların, ateşin ve egzozların üstünde sıcak hava titremesi yok; gökyüzü ve atmosfer olduğu gibi kalır. Yalnızca sıcak pusu çıkarır (Aydınlatma'daki Yığın birleştirme ve sıcak pusu, birleştirmeyi de atlar). Gölgelendiriciler bir kez yeniden çevrilir. Bir sonraki başlatmada etkili olur.",
+        "look.start.heat_haze.label": "Sıcak pus",
         "look.start.hid_pads.about": "Açık: bir Stadia kumandası (USB veya Bluetooth) okunur.",
         "look.start.hid_pads.label": "Stadia kumandası",
         "look.start.hw_rt_compact.about": "Işın izleme yapıları kurulduktan sonra daha az video belleği için küçültülür: yapımın istediği gibi.",

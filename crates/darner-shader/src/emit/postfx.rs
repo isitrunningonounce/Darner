@@ -1,11 +1,13 @@
 //! The PostFX effects left out on request (F1 > Screen effects), each off
 //! without its switch: the composite's vignette (`DARNER_NO_VIGNETTE=1`),
 //! its whole-screen overlay (`DARNER_NO_SCREEN_OVERLAY=1`), the screen
-//! gradient behind the dark edges (`DARNER_NO_SCREEN_GRADIENT=1`) and depth
+//! gradient behind the dark edges (`DARNER_NO_SCREEN_GRADIENT=1`), depth
 //! of field (`DARNER_NO_DOF=1`: the circle of confusion each depth of field
-//! program works out is made 0). Darner's, from its translator; the vignette
-//! and overlay after a player's custom build, the gradient after a
-//! contributor's PS5 patch ("No Dark Edges").
+//! program works out is made 0) and heat haze (`DARNER_NO_HEAT_HAZE=1`: the
+//! programs that shimmer the picture take their own no-haze path). Darner's,
+//! from its translator; the vignette and overlay after a player's custom
+//! build, the gradient after a contributor's PS5 patch ("No Dark Edges"),
+//! the heat haze after an earlier fork's (NOTICE.md).
 //!
 //! The console code is patched before translation ([`super::translate`]),
 //! and only where a program has exactly the shape looked for; any other is
@@ -28,6 +30,7 @@ pub struct Strips {
     pub overlay: bool,
     pub gradient: bool,
     pub dof: bool,
+    pub heat_haze: bool,
 }
 
 impl Strips {
@@ -38,7 +41,7 @@ impl Strips {
 
 thread_local! {
     /// What this thread's translations leave out.
-    static STRIPS: std::cell::Cell<Strips> = const { std::cell::Cell::new(Strips { vignette: false, overlay: false, gradient: false, dof: false }) };
+    static STRIPS: std::cell::Cell<Strips> = const { std::cell::Cell::new(Strips { vignette: false, overlay: false, gradient: false, dof: false, heat_haze: false }) };
 }
 
 /// `s_cbranch_scc1 +83` and the `s_branch +83` that replaces it.
@@ -54,8 +57,8 @@ pub fn with_postfx_strips<R>(strips: Strips, f: impl FnOnce() -> R) -> R {
 }
 
 /// The effects the switches ask to leave out (`DARNER_NO_VIGNETTE`,
-/// `DARNER_NO_SCREEN_OVERLAY`, `DARNER_NO_SCREEN_GRADIENT`, `DARNER_NO_DOF`:
-/// `1` leaves the effect out), read once.
+/// `DARNER_NO_SCREEN_OVERLAY`, `DARNER_NO_SCREEN_GRADIENT`, `DARNER_NO_DOF`,
+/// `DARNER_NO_HEAT_HAZE`: `1` leaves the effect out), read once.
 pub fn postfx_asked() -> Strips {
     static ASKED: OnceLock<Strips> = OnceLock::new();
     *ASKED.get_or_init(|| {
@@ -65,6 +68,7 @@ pub fn postfx_asked() -> Strips {
             overlay: on("DARNER_NO_SCREEN_OVERLAY"),
             gradient: on("DARNER_NO_SCREEN_GRADIENT"),
             dof: on("DARNER_NO_DOF"),
+            heat_haze: on("DARNER_NO_HEAT_HAZE"),
         }
     })
 }
@@ -81,7 +85,13 @@ pub fn postfx_key(rules: [u8; 32], strips: Strips) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(&rules);
     hasher.update(b"postfx strips");
-    hasher.update(&[u8::from(strips.vignette), u8::from(strips.overlay), u8::from(strips.gradient), u8::from(strips.dof)]);
+    hasher.update(&[
+        u8::from(strips.vignette),
+        u8::from(strips.overlay),
+        u8::from(strips.gradient),
+        u8::from(strips.dof),
+        u8::from(strips.heat_haze),
+    ]);
     hasher.update(&(crate::SCOPED_POSTFX.len() as u64).to_le_bytes());
     hasher.update(crate::SCOPED_POSTFX.as_bytes());
     *hasher.finalize().as_bytes()
@@ -408,6 +418,109 @@ fn dof_clamps(native: &NativeProgram) -> Vec<(usize, u32)> {
     out
 }
 
+/// Heat haze (`DARNER_NO_HEAT_HAZE=1`) in the early composites that shimmer
+/// the picture (`PS_EarlyComposite_HeatHaze_*`: simple, double and their
+/// downsampling forms). Each tests the haze's strength (the two dwords at
+/// 0x118 of its constants), puts the undistorted place of the pixel into the
+/// registers it exports, and guards its whole distortion (eight samples of
+/// spherical noise moving the place) with `s_cbranch_vccnz` over it:
+/// `s_buffer_load_dwordx2 _, _, 0x118` ; `s_waitcnt` ; `s_or_b32` ;
+/// `s_cmp_lg_u32` ; `s_cselect_b32` ; `v_mov_b32` ; `v_cmp_eq_u32` ;
+/// `v_mov_b32` ; `v_mov_b32` ; `s_andn2_b64` ; `s_cbranch_vccnz`. That
+/// branch becomes an `s_branch` to the same place: the program's own path
+/// for a strength of 0, the rest of the early composite as it was.
+fn early_composite_haze_branch(native: &NativeProgram) -> Option<(usize, u32)> {
+    const SHAPE: [&str; 11] = [
+        "s_buffer_load_dwordx2",
+        "s_waitcnt",
+        "s_or_b32",
+        "s_cmp_lg_u32",
+        "s_cselect_b32",
+        "v_mov_b32",
+        "v_cmp_eq_u32",
+        "v_mov_b32",
+        "v_mov_b32",
+        "s_andn2_b64",
+        "s_cbranch_vccnz",
+    ];
+    if native.stage != HwStage::Ps {
+        return None;
+    }
+    let insns = gfx10::decode(&native.code).ok()?;
+    insns.windows(SHAPE.len()).find_map(|w| {
+        if w.iter().zip(SHAPE).any(|(i, name)| i.name() != Some(name)) {
+            return None;
+        }
+        let (load, branch) = (&w[0], &w[10]);
+        let Fields::Smem { data: Some(Operand::Scalar { dwords: 2, .. }), offset: 0x118, .. } = load.fields(native.wave64)
+        else {
+            return None;
+        };
+        let &[word] = branch.words.as_slice() else { return None };
+        // A forward branch (`s_cbranch_vccnz` is 0xbf87).
+        let rel = word & 0xffff;
+        (word >> 16 == 0xbf87 && rel != 0 && rel < 0x8000).then_some((branch.offset, 0xbf82_0000 | rel))
+    })
+}
+
+/// Heat haze (`DARNER_NO_HEAT_HAZE=1`) in the scattering programs that
+/// shimmer the sky (`CS_ApplyDiffusionInScattering_HeatHaze` and its
+/// indirect form). Their lanes split into a no-haze `if` (`v_mov_b32 v<h>,
+/// 0` ; `s_waitcnt`) and a haze `else` (`s_andn2_b64 exec, s[save], exec` ;
+/// `s_cbranch_execz` over six samples of spherical noise, under the haze's
+/// least amplitude, 1e-5, which `v_cmpx_lt_f32` tests), and both go on to
+/// the atmosphere's in-scattering. The guard that sends lanes to the `if`
+/// is made to send every lane there: `s_and_saveexec_b64 s[d:d+1], vcc`
+/// becomes `s_mov_b64 s[d:d+1], exec` (vcc stays as it was), and
+/// `v_cmpx_eq_u32 exec, 0, v<m>` becomes `s_nop` (exec already holds the
+/// saved lanes). The haze is 0, its distortion is skipped, and the sky's
+/// scattering stays.
+fn scattering_haze_guard(native: &NativeProgram) -> Option<(usize, u32)> {
+    const THRESHOLD: u32 = 0x3727_c5ac; // 1e-5
+    const NOP: u32 = 0xbf80_0000;
+    if native.stage != HwStage::Cs {
+        return None;
+    }
+    let insns = gfx10::decode(&native.code).ok()?;
+    if !insns.iter().any(|i| i.name() == Some("v_cmpx_lt_f32") && matches!(i.words.as_slice(), [_, THRESHOLD])) {
+        return None;
+    }
+    insns.windows(6).find_map(|w| {
+        let [guard, skip_if, zero, wait, flip, skip_else] = w else { return None };
+        if skip_if.name() != Some("s_cbranch_execz")
+            || skip_if.words.first().copied() != Some(0xbf88_0002)
+            || zero.name() != Some("v_mov_b32")
+            || !matches!(zero.words.as_slice(), &[z] if z & 0xfe01_ffff == 0x7e00_0280)
+            || wait.name() != Some("s_waitcnt")
+            || flip.name() != Some("s_andn2_b64")
+            || skip_else.name() != Some("s_cbranch_execz")
+        {
+            return None;
+        }
+        // The `else` skips the noise: a long forward branch.
+        let &[else_word] = skip_else.words.as_slice() else { return None };
+        let rel = else_word & 0xffff;
+        if else_word >> 16 != 0xbf88 || !(0x100..0x8000).contains(&rel) {
+            return None;
+        }
+        let &[g] = guard.words.as_slice() else { return None };
+        if guard.name() == Some("s_and_saveexec_b64") && g & 0xff80_ffff == 0xbe80_246a {
+            // s_mov_b64 s[d:d+1], exec
+            return Some((guard.offset, 0xbe80_047e | (((g >> 16) & 0x7f) << 16)));
+        }
+        if guard.name() == Some("v_cmpx_eq_u32") && g & 0xfffe_00ff == 0x7da4_0080 {
+            return Some((guard.offset, NOP));
+        }
+        None
+    })
+}
+
+/// The heat haze's one change in `native`: the early composite's or the
+/// scattering program's.
+fn haze_patch(native: &NativeProgram) -> Option<(usize, u32)> {
+    early_composite_haze_branch(native).or_else(|| scattering_haze_guard(native))
+}
+
 /// Every word `strips` changes in `native`: byte offset and replacement.
 /// All are found in the program as it was.
 fn patches(native: &NativeProgram, strips: Strips) -> Vec<(usize, u32)> {
@@ -423,6 +536,9 @@ fn patches(native: &NativeProgram, strips: Strips) -> Vec<(usize, u32)> {
     }
     if strips.dof {
         out.extend(dof_clamps(native));
+    }
+    if strips.heat_haze {
+        out.extend(haze_patch(native));
     }
     out
 }
@@ -451,7 +567,8 @@ pub fn postfx_strips_for(container: &[u8], asked: Strips) -> Strips {
     // (the names of the programs that work out a circle of confusion)
     const DOF: [&[u8]; 5] = [b"CoC", b"DOF", b"Composite", b"TileDownsample", b"Downsample8x8"];
     let dof = asked.dof && container.len() <= 16_384 && DOF.iter().any(|n| container.windows(n.len()).any(|w| w == *n));
-    if !asked.any() || !composite && !grid && !dof {
+    let haze = asked.heat_haze && container.len() <= 16_384 && container.windows(8).any(|w| w == b"HeatHaze");
+    if !asked.any() || !composite && !grid && !dof && !haze {
         return none;
     }
     let Ok(c) = Container::parse(container) else { return none };
@@ -464,6 +581,7 @@ pub fn postfx_strips_for(container: &[u8], asked: Strips) -> Strips {
         gradient: asked.gradient
             && has(&|p| composite && find_postfx_gradient_muls(p).is_some() || grid && find_grid_gradient_muls(p).is_some()),
         dof: dof && has(&|p| !dof_clamps(p).is_empty()),
+        heat_haze: haze && has(&|p| haze_patch(p).is_some()),
     }
 }
 
@@ -476,10 +594,12 @@ mod tests {
     const NOP: u32 = 0xbf80_0000;
     const WAIT: u32 = 0xbf8c_0000;
     const SCC1: u32 = 0xbf85_0000;
-    const VIGNETTE: Strips = Strips { vignette: true, overlay: false, gradient: false, dof: false };
-    const OVERLAY: Strips = Strips { vignette: false, overlay: true, gradient: false, dof: false };
-    const GRADIENT: Strips = Strips { vignette: false, overlay: false, gradient: true, dof: false };
-    const DOF: Strips = Strips { vignette: false, overlay: false, gradient: false, dof: true };
+    const VIGNETTE: Strips = Strips { vignette: true, overlay: false, gradient: false, dof: false, heat_haze: false };
+    const OVERLAY: Strips = Strips { vignette: false, overlay: true, gradient: false, dof: false, heat_haze: false };
+    const GRADIENT: Strips = Strips { vignette: false, overlay: false, gradient: true, dof: false, heat_haze: false };
+    const DOF: Strips = Strips { vignette: false, overlay: false, gradient: false, dof: true, heat_haze: false };
+    const HEAT_HAZE: Strips = Strips { vignette: false, overlay: false, gradient: false, dof: false, heat_haze: true };
+    const ALL: Strips = Strips { vignette: true, overlay: true, gradient: true, dof: true, heat_haze: true };
 
     #[test]
     fn the_circle_of_confusion_clamps_become_zero() {
@@ -645,7 +765,7 @@ mod tests {
     fn the_key_changes_only_for_a_program_with_strips() {
         let rules = [7u8; 32];
         assert_eq!(postfx_key(rules, Strips::default()), rules);
-        let keys = [VIGNETTE, OVERLAY, GRADIENT, DOF].map(|s| postfx_key(rules, s));
+        let keys = [VIGNETTE, OVERLAY, GRADIENT, DOF, HEAT_HAZE].map(|s| postfx_key(rules, s));
         for (i, a) in keys.iter().enumerate() {
             assert_ne!(*a, rules);
             for b in &keys[i + 1..] {
@@ -656,9 +776,82 @@ mod tests {
 
     #[test]
     fn nothing_is_stripped_from_what_is_no_container() {
-        let all = Strips { vignette: true, overlay: true, gradient: true, dof: true };
-        assert_eq!(postfx_strips_for(b"Composite", all), Strips::default());
-        assert_eq!(postfx_strips_for(b"ComputeLuminanceBilateralGrid", all), Strips::default());
+        assert_eq!(postfx_strips_for(b"Composite", ALL), Strips::default());
+        assert_eq!(postfx_strips_for(b"ComputeLuminanceBilateralGrid", ALL), Strips::default());
+        assert_eq!(postfx_strips_for(b"HeatHaze", ALL), Strips::default());
+    }
+
+    /// `words` and room after them for a branch of `skip` dwords to land in.
+    fn padded(stage: HwStage, words: &[u32], skip: usize) -> NativeProgram {
+        let mut words = words.to_vec();
+        words.resize(words.len() + skip, NOP);
+        words.push(ENDPGM);
+        program(stage, &words)
+    }
+
+    /// The early composite's guard over its distortion becomes an `s_branch`
+    /// to the same place, and only with the heat haze left out.
+    #[test]
+    fn the_early_composite_takes_its_no_haze_path() {
+        let shape = [
+            0xf424_0016, 0xfa00_0118, // s_buffer_load_dwordx2 s[0:1], s[44:47], 0x118
+            WAIT,
+            0x8800_0100, // s_or_b32 s0, s0, s1
+            0xbf07_8000, // s_cmp_lg_u32 s0, 0
+            0x8500_80c1, // s_cselect_b32 s0, -1, 0
+            0x7e0a_0200, // v_mov_b32 v5, s0
+            0x7d84_0ac1, // v_cmp_eq_u32 vcc, -1, v5
+            0x7e0a_0302, // v_mov_b32 v5, v2
+            0x7e0e_0300, // v_mov_b32 v7, v0
+            0x8aea_6a7e, // s_andn2_b64 vcc, exec, vcc
+            0xbf87_012a, // s_cbranch_vccnz +0x12a
+        ];
+        let mut p = padded(HwStage::Ps, &shape, 0x12a);
+        assert!(patches(&p, Strips { heat_haze: false, ..ALL }).is_empty());
+        let found = patches(&p, HEAT_HAZE);
+        assert_eq!(found, [(44, 0xbf82_012a)]);
+        with_postfx_strips(HEAT_HAZE, || apply(&mut p));
+        assert_eq!(names(&p, &found), ["s_branch"]);
+        // Constants elsewhere than 0x118 are some other test.
+        let mut other = shape;
+        other[1] = 0xfa00_0120;
+        assert!(patches(&padded(HwStage::Ps, &other, 0x12a), HEAT_HAZE).is_empty());
+        // The same code in a compute program is no early composite.
+        assert!(patches(&padded(HwStage::Cs, &shape, 0x12a), HEAT_HAZE).is_empty());
+    }
+
+    /// The scattering programs send every lane down their no-haze `if`: the
+    /// direct one by `s_mov_b64 s[d:d+1], exec` in place of its
+    /// `s_and_saveexec_b64`, the indirect one by `s_nop` in place of its
+    /// `v_cmpx_eq_u32`; without the haze's threshold nothing changes.
+    #[test]
+    fn the_scattering_lanes_all_take_the_no_haze_branch() {
+        let tail = [
+            0xbf88_0002, // s_cbranch_execz +2
+            0x7e12_0280, // v_mov_b32 v9, 0
+            0xbf8c_3f70, // s_waitcnt vmcnt(0)
+            0x8afe_7e4a, // s_andn2_b64 exec, s[74:75], exec
+            0xbf88_015e, // s_cbranch_execz +0x15e
+            0x7c22_24ff, 0x3727_c5ac, // v_cmpx_lt_f32 exec, 1e-5, v18
+        ];
+        let with = |guard: u32| [&[guard][..], &tail].concat();
+        // s_and_saveexec_b64 s[74:75], vcc
+        let mut direct = padded(HwStage::Cs, &with(0xbeca_246a), 0x15e);
+        assert!(patches(&direct, Strips { heat_haze: false, ..ALL }).is_empty());
+        let found = patches(&direct, HEAT_HAZE);
+        assert_eq!(found, [(0, 0xbeca_047e)]);
+        with_postfx_strips(HEAT_HAZE, || apply(&mut direct));
+        assert_eq!(names(&direct, &found), ["s_mov_b64"]);
+        // v_cmpx_eq_u32 exec, 0, v8
+        let mut indirect = padded(HwStage::Cs, &with(0x7da4_1080), 0x15e);
+        let found = patches(&indirect, HEAT_HAZE);
+        assert_eq!(found, [(0, NOP)]);
+        with_postfx_strips(HEAT_HAZE, || apply(&mut indirect));
+        assert_eq!(names(&indirect, &found), ["s_nop"]);
+        // No 1e-5 threshold: some other program.
+        let mut words = with(0xbeca_246a);
+        words.truncate(words.len() - 2);
+        assert!(patches(&padded(HwStage::Cs, &words, 0x15e), HEAT_HAZE).is_empty());
     }
 
     /// `DARNER_POSTFX_SAVED=<folder>` (a run's `DARNER_SHADER_SAVE`): every

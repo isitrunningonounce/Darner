@@ -438,6 +438,8 @@
         "look.start.haptics_gain.label": "Guadagno vibrazione DualSense",
         "look.start.hdr.about": "HDR10 nativo quando l'HDR di Windows è attivo.",
         "look.start.hdr.label": "HDR (ATTIVA L'HDR DI WINDOWS)",
+        "look.start.heat_haze.about": "Off: nessun tremolio dell'aria calda su strade, fuochi e scarichi; cielo e atmosfera restano come sono. Toglie solo la foschia di calore (Deframmentazione heap e foschia di calore, in Illuminazione, salta anche la deframmentazione). Gli shader vengono tradotti di nuovo, una volta. Ha effetto al prossimo avvio.",
+        "look.start.heat_haze.label": "Foschia di calore",
         "look.start.hid_pads.about": "Attivo: viene letto un controller Stadia (USB o Bluetooth).",
         "look.start.hid_pads.label": "Controller Stadia",
         "look.start.hw_rt_compact.about": "Le strutture di ray tracing vengono ridotte dopo la costruzione, per meno memoria video: come lo chiede il titolo.",

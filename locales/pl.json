@@ -437,6 +437,8 @@
         "look.start.haptics_gain.label": "Wzmocnienie haptyki DualSense",
         "look.start.hdr.about": "Natywny HDR10, gdy HDR w Windows jest włączony.",
         "look.start.hdr.label": "HDR (WŁĄCZ HDR W WINDOWS)",
+        "look.start.heat_haze.about": "Wył.: bez drgań gorącego powietrza nad drogami, ogniem i wydechami; niebo i atmosfera zostają bez zmian. Pomija tylko drgania powietrza (Defragmentacja sterty i drgania powietrza w Oświetleniu pomija też defragmentację). Shadery są tłumaczone ponownie, raz. Działa od następnego uruchomienia.",
+        "look.start.heat_haze.label": "Drgania powietrza",
         "look.start.hid_pads.about": "Wł.: czytany jest kontroler Stadia (USB lub Bluetooth).",
         "look.start.hid_pads.label": "Kontroler Stadia",
         "look.start.hw_rt_compact.about": "Struktury ray tracingu są zmniejszane po zbudowaniu, dla mniejszego użycia pamięci wideo: tak, jak prosi o to tytuł.",

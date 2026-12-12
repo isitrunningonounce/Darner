@@ -28,6 +28,8 @@ fn switch_of(key: &str, saved: Option<&str>) -> Option<(&'static str, String)> {
             Some(("DARNER_MIP_BIAS", v.to_owned()))
         }
         "weather" => (saved == Some("classic")).then(|| ("DARNER_WEATHER", "classic".to_owned())),
+        // Shown unless the row is off (`0`): the title's own heat haze by default.
+        "heat_haze" => (saved == Some("0")).then(|| ("DARNER_NO_HEAT_HAZE", "1".to_owned())),
         _ => None,
     }
 }
@@ -43,7 +45,7 @@ const EFFECTS: [(&str, &str); 6] = [
 ];
 
 /// The rows [`menu_choices`] reads.
-const ROWS: [&str; 11] = [
+const ROWS: [&str; 12] = [
     "aspect_ratio",
     "adapter",
     "sharpener",
@@ -54,6 +56,7 @@ const ROWS: [&str; 11] = [
     "screen_overlay",
     "lens_flare",
     "depth_of_field",
+    "heat_haze",
     "weather",
 ];
 
@@ -151,6 +154,15 @@ mod tests {
         }
         assert_eq!(switch_of("weather", None), None);
         assert_eq!(switch_of("weather", Some("classic")), Some(("DARNER_WEATHER", "classic".to_owned())));
+    }
+
+    /// The heat haze stays unless its row is off.
+    #[test]
+    fn the_heat_haze_is_left_out_only_when_its_row_is_off() {
+        assert_eq!(switch_of("heat_haze", None), None);
+        assert_eq!(switch_of("heat_haze", Some("1")), None);
+        assert_eq!(switch_of("heat_haze", Some("0")), Some(("DARNER_NO_HEAT_HAZE", "1".to_owned())));
+        assert!(ROWS.contains(&"heat_haze"));
     }
 
     #[test]

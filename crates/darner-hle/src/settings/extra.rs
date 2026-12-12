@@ -445,6 +445,9 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "screen_overlay", store: Store::Menu, values: EFFECT, first: Some("DARNER_NO_SCREEN_OVERLAY") },
     Start { key: "lens_flare", store: Store::Menu, values: EFFECT, first: Some("DARNER_NO_LENS_FLARE") },
     Start { key: "depth_of_field", store: Store::Menu, values: EFFECT, first: Some("DARNER_NO_DOF") },
+    // Shown by default, unlike the rows above: off (`DARNER_NO_HEAT_HAZE=1`) leaves out the
+    // shimmer alone, where the Lighting tab's `leave_out` also skips the heap defrag.
+    Start { key: "heat_haze", store: Store::Menu, values: ON_OFF, first: Some("DARNER_NO_HEAT_HAZE") },
     Start {
         key: "weather",
         store: Store::Menu,

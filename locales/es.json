@@ -439,6 +439,8 @@
         "look.start.haptics_gain.label": "Ganancia háptica DualSense",
         "look.start.hdr.about": "HDR10 nativo cuando el HDR de Windows está activado.",
         "look.start.hdr.label": "HDR (ACTIVA EL HDR DE WINDOWS)",
+        "look.start.heat_haze.about": "Desactivado: sin el temblor del aire caliente sobre carreteras, fuegos y escapes; el cielo y la atmósfera quedan como están. Quita solo la calima (Desfragmentación del montón y calima, en Iluminación, también omite la desfragmentación). Los sombreadores se traducen de nuevo, una vez. Se aplica en el próximo inicio.",
+        "look.start.heat_haze.label": "Calima por calor",
         "look.start.hid_pads.about": "Sí: se lee un mando Stadia (USB o Bluetooth).",
         "look.start.hid_pads.label": "Mando Stadia",
         "look.start.hw_rt_compact.about": "Las estructuras de trazado de rayos se reducen tras construirse, para usar menos memoria de vídeo: como lo pide el título.",

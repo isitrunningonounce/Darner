@@ -438,6 +438,8 @@
         "look.start.haptics_gain.label": "DualSense haptics gain",
         "look.start.hdr.about": "Native HDR10 output when Windows HDR is on.",
         "look.start.hdr.label": "HDR (TURN ON WINDOWS HDR)",
+        "look.start.heat_haze.about": "Off: no shimmer of hot air over roads, fires and exhausts; the sky and the atmosphere stay as they are. Leaves out the heat haze alone (Lighting's Heap defrag and heat haze also skips the defrag). Shaders are translated again, once. Takes effect at the next start.",
+        "look.start.heat_haze.label": "Heat haze",
         "look.start.hid_pads.about": "On: a Stadia controller (USB or Bluetooth) is read.",
         "look.start.hid_pads.label": "Stadia controller",
         "look.start.hw_rt_compact.about": "Ray tracing structures made smaller after their build, for less video memory: as the title asks for it.",

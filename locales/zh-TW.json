@@ -440,6 +440,8 @@
         "look.start.haptics_gain.label": "DualSense 觸覺增益",
         "look.start.hdr.about": "Windows HDR 開啟時使用原生 HDR10。",
         "look.start.hdr.label": "HDR（請開啟 Windows HDR）",
+        "look.start.heat_haze.about": "關閉：道路、火焰和排氣口上方不再有熱空氣的扭曲；天空和大氣保持不變。只去掉熱浪（光照中的「堆積碎片整理與熱浪」還會跳過碎片整理）。著色器會重新翻譯一次。下次啟動時生效。",
+        "look.start.heat_haze.label": "熱浪",
         "look.start.hid_pads.about": "開啟：讀取 Stadia 手把（USB 或藍牙）。",
         "look.start.hid_pads.label": "Stadia 手把",
         "look.start.hw_rt_compact.about": "光線追蹤結構在建構後壓縮以減少顯示記憶體佔用：依作品的要求進行。",

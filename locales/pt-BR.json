@@ -437,6 +437,8 @@
         "look.start.haptics_gain.label": "Ganho háptico DualSense",
         "look.start.hdr.about": "HDR10 nativo quando o HDR do Windows está ligado.",
         "look.start.hdr.label": "HDR (ATIVE O HDR DO WINDOWS)",
+        "look.start.heat_haze.about": "Desligado: sem o tremor do ar quente sobre ruas, fogo e escapamentos; o céu e a atmosfera ficam como estão. Remove só a névoa de calor (Desfragmentação do heap e névoa de calor, em Iluminação, também pula a desfragmentação). Os shaders são traduzidos de novo, uma vez. Vale no próximo início.",
+        "look.start.heat_haze.label": "Névoa de calor",
         "look.start.hid_pads.about": "Ativado: um controle Stadia (USB ou Bluetooth) é lido.",
         "look.start.hid_pads.label": "Controle Stadia",
         "look.start.hw_rt_compact.about": "As estruturas de ray tracing são reduzidas após construídas, para menos memória de vídeo: como o título pede.",

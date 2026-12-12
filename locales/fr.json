@@ -441,6 +441,8 @@
         "look.start.haptics_gain.label": "Gain haptique DualSense",
         "look.start.hdr.about": "HDR10 natif quand le HDR de Windows est activé.",
         "look.start.hdr.label": "HDR (ACTIVEZ LE HDR DE WINDOWS)",
+        "look.start.heat_haze.about": "Désactivé : pas de miroitement de l'air chaud au-dessus des routes, des feux et des pots d'échappement ; le ciel et l'atmosphère restent tels quels. Retire la brume de chaleur seule (Défragmentation du tas et brume de chaleur, dans Éclairage, saute aussi la défragmentation). Les shaders sont retraduits, une fois. Prend effet au prochain démarrage.",
+        "look.start.heat_haze.label": "Brume de chaleur",
         "look.start.hid_pads.about": "Activé : une manette Stadia (USB ou Bluetooth) est lue.",
         "look.start.hid_pads.label": "Manette Stadia",
         "look.start.hw_rt_compact.about": "Les structures de lancer de rayons sont réduites après leur construction, pour moins de mémoire vidéo : comme le titre le demande.",

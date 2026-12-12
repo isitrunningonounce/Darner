@@ -441,6 +441,8 @@
         "look.start.haptics_gain.label": "DualSense-Haptik-Pegel",
         "look.start.hdr.about": "Natives HDR10, wenn HDR in Windows an ist.",
         "look.start.hdr.label": "HDR (WINDOWS-HDR EINSCHALTEN)",
+        "look.start.heat_haze.about": "Aus: kein Flimmern heißer Luft über Straßen, Feuer und Auspuffen; Himmel und Atmosphäre bleiben, wie sie sind. Lässt nur das Hitzeflimmern weg (Heap-Defragmentierung und Hitzeflimmern unter Beleuchtung lässt auch die Defragmentierung weg). Shader werden einmal neu übersetzt. Wirkt beim nächsten Start.",
+        "look.start.heat_haze.label": "Hitzeflimmern",
         "look.start.hid_pads.about": "Ein: ein Stadia-Controller (USB oder Bluetooth) wird gelesen.",
         "look.start.hid_pads.label": "Stadia-Controller",
         "look.start.hw_rt_compact.about": "Raytracing-Strukturen werden nach dem Bau verkleinert, für weniger Grafikspeicher: so, wie der Titel es verlangt.",
