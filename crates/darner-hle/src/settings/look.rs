@@ -40,6 +40,32 @@ pub(super) struct Place {
     /// The list's first row on a tab, as last painted or as the wheel put it, and whether the
     /// picked row may be off it (the wheel moved the page): `dmenu::MenuView::top`.
     top: Option<(usize, usize, bool)>,
+    /// The search box: the words typed while it is open ('/' opens it, Esc closes it), and
+    /// the tab it was opened from (the results are a tab of their own, the last).
+    search: Option<String>,
+    search_from: usize,
+    /// When the live card was last read (it is read again every second while F1 shows).
+    pub(super) live_at: Option<std::time::Instant>,
+}
+
+/// The rows changed while the game runs, oldest first: QUICK's CHANGED THIS SESSION.
+static RECENT: std::sync::Mutex<Vec<Item>> = std::sync::Mutex::new(Vec::new());
+const RECENT_MAX: usize = 6;
+
+/// A row was changed: it joins CHANGED THIS SESSION (where it stays put, so the cursor on
+/// it does not jump).
+fn note_recent(item: Item) {
+    let setting = matches!(
+        item,
+        Item::Opt(_) | Item::Start(_) | Item::Text | Item::Heap | Item::See | Item::Console | Item::KeyboardDriving | Item::Mnk | Item::Profile
+    );
+    let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    if setting && !recent.contains(&item) {
+        recent.push(item);
+        if recent.len() > RECENT_MAX {
+            recent.remove(0);
+        }
+    }
 }
 
 /// A row of a tab: an option (an index into the state's) or the menu's style.
@@ -106,6 +132,12 @@ struct Tab {
 /// The tested options' places: tab, then its sections and their keys. A
 /// key that is not an option is passed over; `*style` is the menu's style.
 const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
+    // QUICK: the rows players change most, drawn as cards (each still in its own tab), then
+    // the rows changed this session (`tabs`).
+    (
+        QUICK,
+        &[("look.section.quick", &["+picture_preset", "resolution", "upscaler_mode", "frame_generation", "+ray_tracing", "+controls"])],
+    ),
     // Darner's F1 order: picture, screen effects, lighting, memory, frame
     // generation, display and info, stats panel, controls, tools.
     (
@@ -150,13 +182,14 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                 "+fog_cap",
                 "+water_light",
                 "+leave_out",
-                "+distant_rt_shadows",
                 "+repainted_textures",
                 "+chroma_scrub",
                 "+mirror_light",
             ],
         )],
     ),
+    // Shadows: the ray-traced ones here, the title's own shadow settings (untested) under them.
+    ("look.tab.shadows", &[("look.section.rt_shadows", &["+distant_rt_shadows"])]),
     (
         "look.tab.memory",
         &[
@@ -358,7 +391,14 @@ const UNTESTED_TABS: [&str; 4] = ["look.tab.quality", "look.tab.shadows", "look.
 /// title's quality settings under Picture, its shadows and water under Lighting, its
 /// textures under Memory (where Darner keeps texture quality), each a section of its own
 /// named by the group.
-const UNTESTED_INTO: [&str; 4] = ["look.tab.picture", "look.tab.lighting", "look.tab.memory", "look.tab.lighting"];
+const UNTESTED_INTO: [&str; 4] = ["look.tab.picture", "look.tab.shadows", "look.tab.memory", "look.tab.lighting"];
+
+/// The QUICK tab, first: its first section's rows drawn as cards.
+const QUICK: &str = "look.tab.quick";
+/// The search's results: a tab after the others, shown while the box is open.
+const SEARCH: &str = "look.tab.search";
+/// The results' section (its heading says how many match).
+const RESULTS: &str = "look.section.results";
 
 fn untested_tab(key: &str) -> usize {
     if key.contains("shadow") || key.starts_with("rt_") {
@@ -448,7 +488,9 @@ fn tabs(s: &State) -> Vec<Tab> {
         .filter(|&o| !placed[o] && s.opts[o].def.page == Page::Picture)
         .map(Item::Opt)
         .collect();
-    tabs[0].sections.push(Section { title: "look.section.other", items: other });
+    if let Some(picture) = tabs.iter_mut().find(|t| t.name == "look.tab.picture") {
+        picture.sections.push(Section { title: "look.section.other", items: other });
+    }
     let mut untested: Vec<Vec<Item>> = vec![Vec::new(); UNTESTED_TABS.len()];
     for (o, opt) in s.opts.iter().enumerate() {
         if opt.def.page == Page::Untested {
@@ -477,7 +519,124 @@ fn tabs(s: &State) -> Vec<Tab> {
             t.sections.push(Section { title: ACTIONS, items: actions.clone() });
         }
     }
+    // QUICK's second part: the rows changed this session that are not cards already.
+    if let Some(quick) = tabs.iter_mut().find(|t| t.name == QUICK) {
+        let cards: Vec<Item> = quick.sections.first().map(|s| s.items.clone()).unwrap_or_default();
+        let recent: Vec<Item> = RECENT.lock().unwrap_or_else(|e| e.into_inner()).iter().copied().filter(|i| !cards.contains(i)).collect();
+        if !recent.is_empty() {
+            quick.sections.insert(1, Section { title: "look.section.recent", items: recent });
+        }
+    }
+    // The search's results: every row whose name has all the words typed, once, in the
+    // order of the tabs (not QUICK's copies, nor the buttons).
+    if let Some(words) = &s.menu.look.search {
+        let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
+        let mut found: Vec<Item> = Vec::new();
+        for t in tabs.iter().filter(|t| t.name != QUICK) {
+            for section in t.sections.iter().filter(|s| s.title != ACTIONS) {
+                for &item in &section.items {
+                    let name = format!("{} {}", label_of(s, item), t_section(section.title)).to_lowercase();
+                    if !words.is_empty() && words.iter().all(|w| name.contains(w.as_str())) && !found.contains(&item) {
+                        found.push(item);
+                    }
+                }
+            }
+        }
+        tabs.push(Tab { name: SEARCH, sections: vec![Section { title: RESULTS, items: found }] });
+    }
     tabs
+}
+
+/// A section's heading in the language shown (the untested groups are named by tab keys).
+fn t_section(title: &'static str) -> &'static str {
+    t(title)
+}
+
+/// A row's name as the list shows it (for the search).
+fn label_of(s: &State, item: Item) -> String {
+    match item {
+        Item::Opt(o) => menu::setting_label(s.opts[o].def).to_owned(),
+        Item::Start(i) => t(&format!("look.start.{}.label", super::extra::STARTS[i].key)).to_owned(),
+        Item::Bind(i) => t(&format!("look.bind.{}", mouse::CONTROLS[i].key)).to_owned(),
+        Item::Text => t("look.text.label").to_owned(),
+        Item::Heap => t("look.heap.label").to_owned(),
+        Item::See => t("look.see.label").to_owned(),
+        Item::Console => t("look.console.label").to_owned(),
+        Item::KeyboardDriving => t("controls.keyboard_driving.label").to_owned(),
+        Item::Mnk => t("look.mnk.label").to_owned(),
+        Item::Profile => t("look.profile.label").to_owned(),
+        Item::ResetControls => t("look.reset_controls.label").to_owned(),
+        Item::Folder(cache) => t(if cache { "look.cache_folder.label" } else { "look.home_folder.label" }).to_owned(),
+        Item::Export => t("look.share.export.label").to_owned(),
+        Item::Import => t("look.share.import.label").to_owned(),
+        Item::Restart(key) => t(&format!("{key}.label")).to_owned(),
+        item => tools_action(item).map(|key| t(&format!("{key}.label")).to_owned()).unwrap_or_default(),
+    }
+}
+
+/// Whether the search box is open (its letters are not the menu's keys then).
+pub(super) fn searching(s: &State) -> bool {
+    s.menu.look.search.is_some()
+}
+
+/// The keys pressed this poll (down now, not at the last), for the search box: '/' opens
+/// it; while open, letters, digits and spaces type, Backspace takes one back and Esc
+/// closes it. Whether the menu is to be painted again.
+pub(super) fn search_input(s: &mut State, pressed: &[u8]) -> bool {
+    if s.menu.look.choosing.is_some() || s.menu.look.ask_reset || super::tools::list_open() {
+        return false;
+    }
+    let Some(mut words) = s.menu.look.search.clone() else {
+        if pressed.iter().any(|&vk| vk == 0xBF || vk == 0x6F) {
+            s.menu.look.search_from = s.menu.look.tab;
+            s.menu.look.search = Some(String::new());
+            s.menu.look.tab = tabs(s).len() - 1;
+            s.menu.look.row.resize(s.menu.look.tab + 1, 0);
+            s.menu.look.row[s.menu.look.tab] = 0;
+            s.menu.look.top = None;
+            return true;
+        }
+        return false;
+    };
+    // A tab clicked while searching: the search is left for it.
+    let results = tabs(s).len() - 1;
+    if s.menu.look.tab != results {
+        s.menu.look.search = None;
+        return true;
+    }
+    let mut changed = false;
+    for &vk in pressed {
+        let typed = match vk {
+            0x1B => {
+                s.menu.look.search = None;
+                s.menu.look.tab = s.menu.look.search_from;
+                s.menu.look.top = None;
+                return true;
+            }
+            0x08 => {
+                changed |= words.pop().is_some();
+                continue;
+            }
+            0x30..=0x39 | 0x41..=0x5A => (vk as char).to_ascii_lowercase(),
+            0x60..=0x69 => (b'0' + (vk - 0x60)) as char,
+            0x20 => ' ',
+            0xBD | 0x6D => '-',
+            _ => continue,
+        };
+        if words.chars().count() < 32 {
+            words.push(typed);
+            changed = true;
+        }
+    }
+    if changed {
+        s.menu.look.search = Some(words);
+        let results = tabs(s).len() - 1;
+        s.menu.look.tab = results;
+        s.menu.look.row.resize(results + 1, 0);
+        s.menu.look.row[results] = 0;
+        s.menu.look.top = None;
+    }
+    changed
 }
 
 /// The section of the actions (drawn as buttons, with no heading).
@@ -886,6 +1045,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             s.menu.look.choosing = Some((k + 1) % n);
         } else if act & CONFIRM != 0 {
             s.menu.look.choosing = None;
+            note_recent(list[at]);
             set_to(s, list[at], k);
         } else if act & BACK != 0 {
             s.menu.look.choosing = None;
@@ -909,6 +1069,9 @@ pub(super) fn act_on(s: &mut State, act: u32) {
         s.menu.look.choosing = Some(now);
     } else if act & (LEFT | RIGHT | CONFIRM | RESET) != 0 {
         let back = act & LEFT != 0;
+        if let Some(&item) = list.get(at) {
+            note_recent(item);
+        }
         match list.get(at) {
             Some(Item::Export) => {
                 if act & CONFIRM != 0 {
@@ -1145,6 +1308,13 @@ struct View {
     /// The text's own scale (letters and button prompts, not the layout).
     text: f32,
     words: Words,
+    /// Per line: the tags beside its value.
+    tags: Vec<Vec<(String, dmenu::Mark)>>,
+    /// QUICK's cards (`dmenu::MenuView::quick`), the search's words, and the cards beside the values.
+    quick: usize,
+    search: Option<String>,
+    live: Option<dmenu::Live>,
+    waiting: Option<dmenu::Waiting>,
 }
 
 /// The look's own words in the language shown.
@@ -1202,9 +1372,14 @@ fn view(s: &State) -> View {
     let mut picked = 0;
     let mut n = 0;
     let mut pending_any = false;
+    let mut line_items: Vec<(usize, Item)> = Vec::new();
     for section in &tabs[tab].sections {
         let buttons = section.title == ACTIONS;
-        if !buttons {
+        if section.title == RESULTS {
+            let words = s.menu.look.search.clone().unwrap_or_default();
+            let found = darner_core::i18n::format("look.search.found", &[&section.items.len(), &words.trim()]);
+            lines.push(Line::Heading(upper(&found, chinese)));
+        } else if !buttons {
             lines.push(Line::Heading(upper(t(section.title), chinese)));
         }
         for item in &section.items {
@@ -1212,6 +1387,9 @@ fn view(s: &State) -> View {
                 picked = lines.len();
             }
             n += 1;
+            if !buttons {
+                line_items.push((lines.len(), *item));
+            }
             let line = match *item {
                 Item::Export => Line::Row {
                     label: t("look.share.export.label").to_owned(),
@@ -1646,7 +1824,47 @@ fn view(s: &State) -> View {
         None if pending_any => Some(t("look.pending_restart").to_owned()),
         None => None,
     };
+    // The tags beside the values: the tab a search result is in, untested, waiting for a
+    // restart, listening for a key, and a key two controls share (that did not by default).
+    let bound: Vec<String> = (0..mouse::CONTROLS.len()).map(binding_shown).collect();
+    let unbound = t("look.bind.none");
+    let mut tags = vec![Vec::new(); lines.len()];
+    for &(line, item) in &line_items {
+        let mut row: Vec<(String, dmenu::Mark)> = Vec::new();
+        if tabs[tab].name == SEARCH
+            && let Some(home) = tabs.iter().find(|t_| {
+                t_.name != QUICK && t_.name != SEARCH && t_.sections.iter().any(|sec| sec.title != ACTIONS && sec.items.contains(&item))
+            })
+        {
+            row.push((upper(t(home.name), chinese), dmenu::Mark::Quiet));
+        }
+        match item {
+            Item::Opt(o) if s.opts[o].def.page == Page::Untested => row.push((upper(t("look.tag.untested"), chinese), dmenu::Mark::Quiet)),
+            Item::Bind(i) if menu::rebinding(s) == Some(i) => row.push((upper(t("look.tag.listening"), chinese), dmenu::Mark::Info)),
+            Item::Bind(i) if bound[i] != unbound => {
+                let clash = (0..bound.len()).find(|&j| {
+                    j != i && bound[j] == bound[i] && mouse::CONTROLS[j].default_text != mouse::CONTROLS[i].default_text
+                });
+                if let Some(j) = clash {
+                    let other = t(&format!("look.bind.{}", mouse::CONTROLS[j].key)).to_owned();
+                    row.push((upper(&darner_core::i18n::format("look.tag.same_key", &[&other]), chinese), dmenu::Mark::Bad));
+                }
+            }
+            _ => {}
+        }
+        if matches!(lines.get(line), Some(Line::Row { pending: true, .. })) {
+            row.push((upper(t("look.tag.restart"), chinese), dmenu::Mark::Warn));
+        }
+        tags[line] = row;
+    }
+    // QUICK's cards: its first section's rows.
+    let quick = if tabs[tab].name == QUICK { tabs[tab].sections.first().map_or(0, |sec| sec.items.len()) } else { 0 };
     let mut view = View {
+        tags,
+        quick,
+        search: s.menu.look.search.clone(),
+        live: live_card(chinese),
+        waiting: waiting_card(s, &tabs, chinese),
         hover_tab: s.menu.look.hover_tab,
         top: s.menu.look.top.filter(|&(t, ..)| t == tab).map(|(_, top, free)| (top, free)),
         chinese,
@@ -1697,8 +1915,77 @@ fn view(s: &State) -> View {
         view.options = Vec::new();
         view.notes = Vec::new();
         view.choosing = None;
+        view.tags = vec![Vec::new(); view.lines.len()];
+        view.quick = 0;
     }
     view
+}
+
+/// What the game runs at now, for the card beside the values.
+fn live_card(chinese: bool) -> Option<dmenu::Live> {
+    let (fps, busy, memory) = darner_gpu::overlay::perf::live();
+    if fps.is_none() && memory.is_none() {
+        return None;
+    }
+    let mut line = vec![t("look.live.fps").to_owned()];
+    if let Some(busy) = busy {
+        line.push(darner_core::i18n::format("look.live.busy", &[&format!("{busy:.0}")]));
+    }
+    let gb = |bytes: u64| format!("{:.1}", bytes as f64 / (1u64 << 30) as f64);
+    let mut memory_line = memory.map_or_else(String::new, |(used, budget)| {
+        darner_core::i18n::format("look.live.memory", &[&gb(used), &gb(budget)])
+    });
+    if let Some(Some(mb)) = super::extra::heap() {
+        if !memory_line.is_empty() {
+            memory_line.push_str(" · ");
+        }
+        memory_line.push_str(&darner_core::i18n::format("look.live.heap", &[&format!("{mb} MiB")]));
+    }
+    Some(dmenu::Live {
+        title: upper(t("look.live.title"), chinese),
+        figure: fps.map_or_else(|| "--".to_owned(), |f| format!("{f:.0}")),
+        line: line.join(" · "),
+        memory: memory.filter(|&(_, budget)| budget > 0).map(|(used, budget)| used as f32 / budget as f32),
+        memory_line,
+    })
+}
+
+/// The rows changed that wait for a restart, in every tab, for the card beside the values.
+fn waiting_card(s: &State, tabs: &[Tab], chinese: bool) -> Option<dmenu::Waiting> {
+    let mut rows: Vec<String> = Vec::new();
+    let mut seen: Vec<Item> = Vec::new();
+    for item in tabs.iter().flat_map(|t_| t_.sections.iter()).flat_map(|sec| sec.items.iter().copied()) {
+        if seen.contains(&item) {
+            continue;
+        }
+        seen.push(item);
+        let pending = match item {
+            Item::Opt(o) => {
+                let opt = &s.opts[o];
+                opt.env.is_none() && opt.wanted != opt.running && matches!(opt.when(s.live), When::Start(_))
+            }
+            Item::Heap => {
+                let read = super::extra::heap();
+                super::extra::asked().is_some_and(|a| Some(Some(a)) != read)
+            }
+            Item::Console => {
+                !menu::console_fixed() && menu::series_s(s) != (crate::console::current() == crate::console::Console::SeriesS)
+            }
+            Item::Folder(cache) => !super::tools::folder_fixed(cache) && super::tools::folder_pending(cache),
+            _ => false,
+        };
+        if pending {
+            rows.push(label_of(s, item));
+        }
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    Some(dmenu::Waiting {
+        title: upper(t("look.waiting.title"), chinese),
+        rows,
+        how: t("look.waiting.how").to_owned(),
+    })
 }
 
 fn opt_of<'a>(s: &'a State, key: &str) -> Option<&'a super::Opt> {
@@ -1801,7 +2088,8 @@ fn darner_view(v: &View) -> dmenu::MenuView {
     let rows = v
         .lines
         .iter()
-        .map(|line| match line {
+        .enumerate()
+        .map(|(n, line)| match line {
             Line::Heading(name) => dmenu::MenuRow::Heading(name.clone()),
             Line::Action(name) => dmenu::MenuRow::Action(name.clone()),
             Line::Row { label, value, values, control, dim, pending } => {
@@ -1821,7 +2109,8 @@ fn darner_view(v: &View) -> dmenu::MenuView {
                     .flatten();
                 let label = if v.chinese { label.clone() } else { label.to_uppercase() };
                 let value = if v.chinese { value.clone() } else { value.to_uppercase() };
-                dmenu::MenuRow::Setting { label, value, tone, toggle, place, pending: *pending, dim: *dim }
+                let tags = v.tags.get(n).cloned().unwrap_or_default();
+                dmenu::MenuRow::Setting { label, value, tone, toggle, place, pending: *pending, dim: *dim, tags }
             }
         })
         .collect();
@@ -1831,7 +2120,8 @@ fn darner_view(v: &View) -> dmenu::MenuView {
     dmenu::MenuView {
         title: v.title.clone(),
         hint,
-        tabs: v.tabs.clone(),
+        // The search's results are a tab of their own, not drawn in the strip.
+        tabs: if v.search.is_some() { v.tabs[..v.tabs.len().saturating_sub(1)].to_vec() } else { v.tabs.clone() },
         tab: v.tab,
         hover_tab: v.hover_tab,
         top: v.top,
@@ -1852,6 +2142,11 @@ fn darner_view(v: &View) -> dmenu::MenuView {
         }),
         see: v.see,
         text: v.text,
+        quick: v.quick,
+        search: v.search.clone(),
+        search_hint: t("look.search.hint").to_owned(),
+        live: v.live.clone(),
+        waiting: v.waiting.clone(),
     }
 }
 
@@ -1915,6 +2210,21 @@ mod tests {
         assert_eq!(untested_tab("texture_distance_hd_models"), 2);
         assert_eq!(untested_tab("object_detail_distance"), 2);
         assert_eq!(untested_tab("lighting_quality"), 0);
+    }
+
+    /// QUICK is the first tab, and each of its cards is a copy of a row with a place of its
+    /// own in another tab (QUICK is a shortcut, never a row's only home).
+    #[test]
+    fn quick_is_first_and_its_cards_live_in_other_tabs() {
+        let (name, sections) = LAYOUT[0];
+        assert_eq!(name, QUICK);
+        let elsewhere: Vec<&str> = LAYOUT[1..].iter().flat_map(|(_, s)| s.iter()).flat_map(|(_, k)| k.iter().copied()).collect();
+        for key in sections.iter().flat_map(|(_, k)| k.iter()) {
+            assert!(elsewhere.contains(key), "{key} only on QUICK");
+        }
+        for key in [QUICK, SEARCH, "look.section.quick", "look.section.recent", "look.section.rt_shadows", "look.search.hint", "look.search.found", "look.waiting.title", "look.live.memory", "look.tag.same_key"] {
+            assert!(darner_core::i18n::lookup(key).is_some(), "{key} has no text");
+        }
     }
 
     /// Darner's Advanced tab is the layout's last, after Tools, and every row
@@ -2036,6 +2346,11 @@ mod tests {
                 yes: "YES".into(),
                 no: "NO".into(),
             },
+            tags: Vec::new(),
+            quick: 0,
+            search: None,
+            live: None,
+            waiting: None,
         }
     }
 

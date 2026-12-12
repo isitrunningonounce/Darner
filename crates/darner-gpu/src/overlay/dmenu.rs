@@ -28,6 +28,46 @@ pub enum Tone {
     Plain,
 }
 
+/// A tag beside a row's value, in one of the box's accents: good (mint), a warning (amber),
+/// bad (coral), a fact (cyan) or quiet (muted).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Good,
+    Warn,
+    Bad,
+    Info,
+    Quiet,
+}
+
+fn mark_colour(mark: Mark) -> Rgb {
+    match mark {
+        Mark::Good => theme::MINT,
+        Mark::Warn => theme::AMBER,
+        Mark::Bad => theme::CORAL,
+        Mark::Info => theme::CYAN,
+        Mark::Quiet => theme::MUTED,
+    }
+}
+
+/// Beside the values: what the game runs at now (a big figure, a line under it, and how full
+/// the card's memory is, with its line).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Live {
+    pub title: String,
+    pub figure: String,
+    pub line: String,
+    pub memory: Option<f32>,
+    pub memory_line: String,
+}
+
+/// Beside the values: the rows changed that wait for a restart, and how to restart.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Waiting {
+    pub title: String,
+    pub rows: Vec<String>,
+    pub how: String,
+}
+
 /// A line of the list.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuRow {
@@ -45,6 +85,8 @@ pub enum MenuRow {
         place: Option<(usize, usize)>,
         pending: bool,
         dim: bool,
+        /// Tags between the name and the value (untested, restart, a key used twice...).
+        tags: Vec<(String, Mark)>,
     },
     /// Something the menu does (restart, preload, export...): a button under the list, as
     /// Darner draws its actions, on every tab.
@@ -93,6 +135,14 @@ pub struct MenuView {
     pub see: u8,
     /// The text's own scale (1 the reference).
     pub text: f32,
+    /// The QUICK tab: its first `quick` settings drawn as cards, three a line, over the list.
+    pub quick: usize,
+    /// The search box right of the title: the words typed (none: closed, `search_hint` shown).
+    pub search: Option<String>,
+    pub search_hint: String,
+    /// Under the values beside the list.
+    pub live: Option<Live>,
+    pub waiting: Option<Waiting>,
 }
 
 /// The box in units: its size, the list (its left and right, the first row's top, a row's
@@ -359,16 +409,43 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         theme::TEXT,
         false,
     );
-    let hint_room = px(w - 36.0) - px(36.0) - c.text_size(&v.title, font(32.0, true)).0 - px(24.0);
-    let hint = cut(&mut c, &v.hint, font(15.0, false), hint_room);
-    c.text_mid(
-        px(w - 36.0),
-        px(44.0),
-        &hint,
-        font(15.0, false),
-        theme::MUTED,
-        true,
+    // The search box right of the title: what was typed, or how to open it.
+    let title_end = px(36.0) + c.text_size(&v.title, font(32.0, true)).0;
+    let (sx0, sx1) = (title_end + px(24.0), title_end + px(24.0) + px(280.0));
+    let (sy0, sy1) = (px(28.0), px(60.0));
+    let searching = v.search.is_some();
+    c.round_rect(
+        (sx0 as f32, sy0 as f32, sx1 as f32, sy1 as f32),
+        p(5.0),
+        theme::GRAPH_BG,
+        theme::GRAPH_BG,
+        1.0,
+        None,
     );
+    c.round_rect(
+        (sx0 as f32, sy0 as f32, sx1 as f32, sy1 as f32),
+        p(5.0),
+        if searching { theme::PINK } else { theme::BORDER },
+        if searching { theme::CYAN } else { theme::BORDER },
+        1.0,
+        Some(hair),
+    );
+    let search_face = font(15.0, false);
+    let (said, ink) = match &v.search {
+        Some(words) => (format!("{words}|"), theme::TEXT),
+        None => (v.search_hint.clone(), theme::MUTED),
+    };
+    let said = cut(&mut c, &said, search_face, sx1 - sx0 - px(24.0));
+    c.text_mid(sx0 + px(12.0), (sy0 + sy1) / 2, &said, search_face, ink, false);
+    let hint_room = px(w - 36.0) - sx1 - px(24.0);
+    // The keys' line in the room the search box leaves: smaller rather than cut, if it must.
+    let hint_face = [15.0, 13.5, 12.0]
+        .into_iter()
+        .map(|size| font(size, false))
+        .find(|&face| c.text_size(&v.hint, face).0 <= hint_room)
+        .unwrap_or(font(12.0, false));
+    let hint = cut(&mut c, &v.hint, hint_face, hint_room);
+    c.text_mid(px(w - 36.0), px(44.0), &hint, hint_face, theme::MUTED, true);
 
     // The tabs, with Q and E in boxes at either end.
     let (tab_top, tab_bottom) = (78.0, 112.0);
@@ -376,8 +453,8 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     let n = v.tabs.len().max(1);
     let small = font(13.0, true);
     for (x0, key, to) in [
-        (30.0, "Q", (v.tab + n - 1) % n),
-        (w - 60.0, "E", (v.tab + 1) % n),
+        (30.0, "Q", (v.tab.min(n - 1) + n - 1) % n),
+        (w - 60.0, "E", (v.tab.min(n - 1) + 1) % n),
     ] {
         hits.tabs
             .push((to, rect(x0, tab_top, x0 + 30.0, tab_bottom)));
@@ -477,6 +554,77 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     } else {
         ROWS_OVER_BUTTONS
     };
+    // The QUICK tab's cards: its first settings, three a line, over the rest of the list.
+    let cards: Vec<usize> = listed
+        .iter()
+        .copied()
+        .filter(|&i| matches!(v.rows[i], MenuRow::Setting { .. }))
+        .take(v.quick)
+        .collect();
+    // The heading over the cards is the cards' own: not a line of the list.
+    let last_card = cards.last().copied();
+    let listed: Vec<usize> = listed
+        .into_iter()
+        .filter(|&i| !cards.contains(&i) && !(last_card.is_some_and(|c| i < c) && matches!(v.rows[i], MenuRow::Heading(_))))
+        .collect();
+    const CARD_H: f32 = 104.0;
+    const CARD_GAP: f32 = 10.0;
+    let card_lines = cards.len().div_ceil(3);
+    let cards_h = card_lines as f32 * (CARD_H + CARD_GAP);
+    let list_top_at = LIST_TOP + cards_h;
+    let shown = if cards.is_empty() {
+        shown
+    } else {
+        shown.saturating_sub((cards_h / ROW_H).ceil() as usize).max(1)
+    };
+    for (n, &i) in cards.iter().enumerate() {
+        let MenuRow::Setting { label, value, tone, toggle, tags, dim, .. } = &v.rows[i] else {
+            continue;
+        };
+        let cw = (LIST_RIGHT - LIST_LEFT - 2.0 * CARD_GAP) / 3.0;
+        let x0 = LIST_LEFT + (n % 3) as f32 * (cw + CARD_GAP);
+        let y0 = LIST_TOP + (n / 3) as f32 * (CARD_H + CARD_GAP);
+        let (x1, y1) = (x0 + cw, y0 + CARD_H);
+        let picked = v.picked == i;
+        c.round_rect((p(x0), p(y0), p(x1), p(y1)), p(5.0), theme::GRAPH_BG, theme::GRAPH_BG, 1.0, None);
+        if picked {
+            c.round_rect((p(x0), p(y0), p(x1), p(y1)), p(5.0), theme::PINK, theme::CYAN, 0.35, None);
+            c.shade((p(x0), p(y0 + 2.0), p(x0 + 4.0), p(y1 - 2.0)), theme::PINK, theme::PINK, 1.0, 1.0);
+        }
+        c.round_rect(
+            (p(x0), p(y0), p(x1), p(y1)),
+            p(5.0),
+            if picked { theme::PINK } else { theme::DIVIDER },
+            if picked { theme::CYAN } else { theme::DIVIDER },
+            1.0,
+            Some(hair),
+        );
+        let small = font(14.0, false);
+        let name = cut(&mut c, label, small, px(cw - 28.0));
+        c.text_mid(px(x0 + 14.0), px(y0 + 20.0), &name, small, if *dim { theme::MUTED } else { theme::LABEL }, false);
+        let big = font(22.0, true);
+        let colour = if *dim { theme::MUTED } else { tone_colour(*tone) };
+        let shown_value = match toggle {
+            Some(_) => value.clone(),
+            None if picked => format!("< {value} >"),
+            None => value.clone(),
+        };
+        let shown_value = cut(&mut c, &shown_value, big, px(cw - 28.0));
+        c.text_mid(px(x0 + 14.0), px(y0 + 52.0), &shown_value, big, colour, false);
+        let mut tx = px(x0 + 14.0);
+        let tag_face = font(12.0, true);
+        for (word, mark) in tags.iter().take(2) {
+            let tw = c.text_size(word, tag_face).0 + px(14.0);
+            if tx + tw > px(x1 - 10.0) {
+                break;
+            }
+            let (ty0, ty1) = (px(y0 + 74.0), px(y0 + 94.0));
+            c.round_rect((tx as f32, ty0 as f32, (tx + tw) as f32, ty1 as f32), p(3.0), mark_colour(*mark), mark_colour(*mark), 0.9, Some(hair));
+            c.text_mid(tx + px(7.0), (ty0 + ty1) / 2, word, tag_face, mark_colour(*mark), false);
+            tx += tw + px(6.0);
+        }
+        hits.rows.push((i, rect(x0, y0, x1, y1), None));
+    }
     let total = listed.len();
     let picked_at = listed.iter().position(|&i| i == v.picked);
     let top_row = list_top(v.top, picked_at, total, shown);
@@ -488,10 +636,10 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         .take(shown)
         .enumerate()
     {
-        let top = LIST_TOP + slot as f32 * ROW_H;
+        let top = list_top_at + slot as f32 * ROW_H;
         let mid = px(top + ROW_H / 2.0);
         let picked = v.picked == i;
-        let (label, value, tone, toggle, place, pending, dim) = match row {
+        let (label, value, tone, toggle, place, pending, dim, tags) = match row {
             MenuRow::Heading(name) => {
                 // A section: its name small and muted, a hairline under it.
                 let face = font(14.0, true);
@@ -525,7 +673,8 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
                 place,
                 pending,
                 dim,
-            } => (label, value, *tone, *toggle, *place, *pending, *dim),
+                tags,
+            } => (label, value, *tone, *toggle, *place, *pending, *dim, tags),
             MenuRow::Action(_) => continue,
         };
         if picked {
@@ -648,6 +797,21 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
                 end - c.text_mid(end, mid, &shown, face, colour, true)
             }
         };
+        // The tags, right to left before the value.
+        let tag_face = font(12.0, true);
+        let mut value_left = value_left;
+        for (word, mark) in tags.iter().rev() {
+            let tw = c.text_size(word, tag_face).0 + px(14.0);
+            let x1 = value_left - px(10.0);
+            let x0 = x1 - tw;
+            if x0 < label_x + px(160.0) {
+                break;
+            }
+            let (ty0, ty1) = (px(top + ROW_H / 2.0 - 10.0), px(top + ROW_H / 2.0 + 10.0));
+            c.round_rect((x0 as f32, ty0 as f32, x1 as f32, ty1 as f32), p(3.0), mark_colour(*mark), mark_colour(*mark), 0.9, Some(hair));
+            c.text_mid(x0 + px(7.0), mid, word, tag_face, mark_colour(*mark), false);
+            value_left = x0;
+        }
         let room = value_left - px(16.0) - label_x;
         let name = if pending {
             format!("{label} *")
@@ -661,7 +825,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     }
     // A scroll bar when not every row fits.
     if total > shown {
-        let (top, height) = (LIST_TOP, shown as f32 * ROW_H);
+        let (top, height) = (list_top_at, shown as f32 * ROW_H);
         c.round_rect(
             (
                 p(LIST_RIGHT + 6.0),
@@ -734,11 +898,53 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     let right = px(w - 36.0);
     let left = px(ABOUT_LEFT);
     // The description stops above the buttons.
-    let floor = if buttons.is_empty() {
+    let mut floor = if buttons.is_empty() {
         px(FOOT_LINE - 10.0)
     } else {
         px(BUTTONS_TOP - 8.0)
     };
+    // The cards at the foot of the column: what the game runs at, and what waits for a restart.
+    let card_face = font(13.0, true);
+    let line_face = font(14.0, false);
+    if let Some(waiting) = &v.waiting {
+        let lines = waiting.rows.len().min(3) as i32;
+        let height = px(58.0) + lines * px(20.0);
+        let (y0, y1) = (floor - height, floor);
+        c.round_rect((left as f32, y0 as f32, right as f32, y1 as f32), p(5.0), theme::GRAPH_BG, theme::GRAPH_BG, 1.0, None);
+        c.round_rect((left as f32, y0 as f32, right as f32, y1 as f32), p(5.0), theme::AMBER, theme::AMBER, 0.8, Some(hair));
+        c.text_mid(left + px(12.0), y0 + px(16.0), &waiting.title, card_face, theme::AMBER, false);
+        for (n, row) in waiting.rows.iter().take(3).enumerate() {
+            let shown = cut(&mut c, row, line_face, right - left - px(24.0));
+            c.text_mid(left + px(12.0), y0 + px(36.0) + n as i32 * px(20.0), &shown, line_face, theme::TEXT, false);
+        }
+        let how = cut(&mut c, &waiting.how, line_face, right - left - px(24.0));
+        c.text_mid(left + px(12.0), y1 - px(14.0), &how, line_face, theme::LABEL, false);
+        floor = y0 - px(10.0);
+    }
+    if let Some(live) = &v.live {
+        let height = px(if live.memory.is_some() { 96.0 } else { 66.0 });
+        let (y0, y1) = (floor - height, floor);
+        if y0 > px(300.0) {
+            c.round_rect((left as f32, y0 as f32, right as f32, y1 as f32), p(5.0), theme::GRAPH_BG, theme::GRAPH_BG, 1.0, None);
+            c.round_rect((left as f32, y0 as f32, right as f32, y1 as f32), p(5.0), theme::DIVIDER, theme::DIVIDER, 1.0, Some(hair));
+            c.text_mid(left + px(12.0), y0 + px(16.0), &live.title, card_face, theme::MUTED, false);
+            let big = font(28.0, true);
+            let fw = c.text_mid(left + px(12.0), y0 + px(44.0), &live.figure, big, theme::MINT, false);
+            let rest = cut(&mut c, &live.line, line_face, right - left - fw - px(36.0));
+            c.text_mid(left + px(22.0) + fw, y0 + px(46.0), &rest, line_face, theme::LABEL, false);
+            if let Some(full) = live.memory {
+                let (bx0, bx1, by) = (left + px(12.0), right - px(12.0), y0 + px(66.0));
+                c.round_rect((bx0 as f32, by as f32, bx1 as f32, (by + px(6.0)) as f32), p(3.0), theme::DIVIDER, theme::DIVIDER, 1.0, None);
+                let fill = bx0 + ((bx1 - bx0) as f32 * full.clamp(0.0, 1.0)) as i32;
+                if fill > bx0 + px(6.0) {
+                    c.round_rect((bx0 as f32, by as f32, fill as f32, (by + px(6.0)) as f32), p(3.0), theme::PINK, theme::CYAN, 1.0, None);
+                }
+                let memory = cut(&mut c, &live.memory_line, font(13.0, false), right - left - px(24.0));
+                c.text_mid(left + px(12.0), y0 + px(84.0), &memory, font(13.0, false), theme::MUTED, false);
+            }
+            floor = y0 - px(10.0);
+        }
+    }
     let head = font(23.0, true);
     let mut top = px(140.0);
     for line in wrapped(&mut c, &v.about_title, head, right - left) {
@@ -1025,6 +1231,7 @@ mod tests {
             place: toggle.is_none().then_some((2, 5)),
             pending: false,
             dim: false,
+            tags: Vec::new(),
         };
         let mut rows = vec![MenuRow::Heading("OUTPUT".into())];
         rows.extend((0..20).map(|i| {
@@ -1053,6 +1260,11 @@ mod tests {
             question: None,
             see: 0,
             text: 1.0,
+            quick: 0,
+            search: None,
+            search_hint: String::new(),
+            live: None,
+            waiting: None,
         }
     }
 
@@ -1110,6 +1322,7 @@ mod tests {
             place: Some((1, 3)),
             pending: false,
             dim: false,
+            tags: Vec::new(),
         });
         let button = v.rows.len() - 2;
         let chooser = v.rows.len() - 1;
@@ -1199,42 +1412,85 @@ fn tests_view() -> MenuView {
         place,
         pending: false,
         dim: false,
+        tags: Vec::new(),
     };
-    MenuView {
+    let tagged = |r: MenuRow, tags: &[(&str, Mark)]| match r {
+        MenuRow::Setting { label, value, tone, toggle, place, pending, dim, .. } => MenuRow::Setting {
+            label,
+            value,
+            tone,
+            toggle,
+            place,
+            pending,
+            dim,
+            tags: tags.iter().map(|(w, m)| (w.to_string(), *m)).collect(),
+        },
+        other => other,
+    };
+    let page = std::env::var("DARNER_MENU_PICTURE_PAGE").unwrap_or_default();
+    let mut v = MenuView {
         hover_tab: None,
         top: None,
-        title: "SETTINGS".into(),
-        hint: "F1 closes  Q/E tabs  Enter list  X default".into(),
-        tabs: ["PICTURE", "SCREEN EFFECTS", "LIGHTING", "MEMORY", "FRAME GENERATION", "DISPLAY AND INFO", "STATS PANEL (F3)", "CONTROLS", "TOOLS", "ADVANCED (FOR TESTS)"]
+        title: "DARNER SETTINGS".into(),
+        hint: "ESC BACK   ENTER SELECT   Q/E SWITCH TAB   SPACE DEFAULT   F ALL DEFAULTS".into(),
+        tabs: ["QUICK", "PICTURE", "SCREEN EFFECTS", "LIGHTING", "SHADOWS", "MEMORY", "FRAME GENERATION", "DISPLAY AND INFO", "STATS PANEL (F3)", "CONTROLS", "TOOLS", "ADVANCED (FOR TESTS)"]
             .map(String::from)
             .to_vec(),
         tab: 0,
         rows: vec![
-            MenuRow::Heading("OUTPUT".into()),
-            row("Console", "Xbox Series X", Tone::Choice, None, Some((1, 2))),
-            row("Resolution", "2560x1440", Tone::Choice, None, Some((3, 6))),
-            row("Frame-rate cap", "Unlocked", Tone::Plain, None, Some((22, 22))),
-            row("Reflex", "On", Tone::On, Some(true), None),
-            MenuRow::Heading("UPSCALER".into()),
-            row("Upscaler", "Default", Tone::Off, None, Some((1, 4))),
-            row("Upscaler mode", "DLAA", Tone::Plain, None, Some((2, 6))),
-            row("Sharpening", "Off", Tone::Off, Some(false), None),
-            MenuRow::Action("PRELOAD SHADERS".into()),
-            MenuRow::Action("CLEAR SHADER CACHE".into()),
-            MenuRow::Action("RESTART GAME".into()),
+            MenuRow::Heading("THE SETTINGS THAT MATTER MOST".into()),
+            tagged(row("Preset", "High", Tone::Choice, None, Some((3, 5))), &[("FOR YOUR CARD", Mark::Info)]),
+            tagged(row("Resolution", "2560x1440", Tone::Choice, None, Some((4, 7))), &[("RESTART", Mark::Warn)]),
+            row("Upscaler mode", "Quality", Tone::Plain, None, Some((2, 6))),
+            row("Frame generation", "2x", Tone::On, None, Some((2, 4))),
+            row("Ray tracing", "On", Tone::On, Some(true), None),
+            row("Controls", "DualSense", Tone::Choice, None, Some((3, 4))),
+            MenuRow::Heading("CHANGED THIS SESSION".into()),
+            tagged(row("Soft shadows", "Ultra", Tone::Plain, None, Some((5, 5))), &[("UNTESTED", Mark::Quiet)]),
+            row("Frame-rate cap", "60", Tone::Plain, None, Some((3, 7))),
+            MenuRow::Action("SAVE AND RESTART".into()),
             MenuRow::Action("EXPORT SETTINGS".into()),
-            MenuRow::Action("IMPORT SETTINGS".into()),
         ],
-        picked: 2,
-        about_title: "RESOLUTION".into(),
-        about: "Output size the title renders at: its window, its back buffers and the targets sized from the output.".into(),
-        values: ["Default", "3840x2160", "2560x1440", "1920x1080", "1280x720"].iter().enumerate().map(|(i, s)| (s.to_string(), i == 2)).collect(),
+        picked: 1,
+        about_title: "PRESET".into(),
+        about: "Sets several rows at once for this card. A row changed by hand makes it CUSTOM.".into(),
+        values: ["Low", "Medium", "High", "Ultra", "Custom"].iter().enumerate().map(|(i, s)| (s.to_string(), i == 2)).collect(),
         choosing: None,
-        notes: vec!["Takes effect at the next start\tThis run: 2560x1440".into()],
+        notes: Vec::new(),
         note: String::new(),
-        build: "v2026.12.09.02".into(),
+        build: "v2026.12.12.04".into(),
         question: None,
         see: 0,
         text: 1.0,
+        quick: 6,
+        search: None,
+        search_hint: "/  Search every setting".into(),
+        live: Some(Live {
+            title: "NOW".into(),
+            figure: "58".into(),
+            line: "fps · card 87% busy".into(),
+            memory: Some(0.74),
+            memory_line: "Video memory 11.2 of 15.2 GB · shader heap 2048 MB".into(),
+        }),
+        waiting: Some(Waiting {
+            title: "WAITING FOR A RESTART".into(),
+            rows: vec!["Resolution: 2560x1440".into()],
+            how: "Save and restart applies it".into(),
+        }),
+    };
+    if page == "search" {
+        v.tab = usize::MAX;
+        v.quick = 0;
+        v.search = Some("shad".into());
+        v.rows = vec![
+            MenuRow::Heading("12 ROWS MATCH \"SHAD\"".into()),
+            tagged(row("Soft shadows", "Ultra", Tone::Plain, None, Some((5, 5))), &[("SHADOWS", Mark::Quiet), ("UNTESTED", Mark::Quiet)]),
+            tagged(row("Ray-traced sun shadows", "High", Tone::Plain, None, Some((3, 4))), &[("SHADOWS", Mark::Quiet)]),
+            tagged(row("Distant RT shadows", "On", Tone::On, Some(true), None), &[("LIGHTING", Mark::Quiet)]),
+            tagged(row("Sun shadow quality", "Default", Tone::Off, None, Some((1, 5))), &[("SHADOWS", Mark::Quiet)]),
+        ];
+        v.picked = 1;
+        v.waiting = None;
     }
+    v
 }
