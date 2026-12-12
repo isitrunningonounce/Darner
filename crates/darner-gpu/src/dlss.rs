@@ -272,6 +272,10 @@ fn taken() -> u64 {
     }
 }
 
+fn should_raise_reset_request(request: usize, taken: u64, asked: u64, phases_ready: bool) -> bool {
+    phases_ready && request != 0 && taken != NOT_TAKEN && taken != asked
+}
+
 /// The title's render thread begins a frame: while what is asked is not
 /// what the title was answered with, its request for the frame reset is
 /// raised, here and on this thread so that the frame's end finds it at its
@@ -280,7 +284,7 @@ fn taken() -> u64 {
 pub fn render_frame_begins() {
     let request = RESET_REQUEST.load(Relaxed);
     let taken = TAKEN.load(Relaxed);
-    if request != 0 && taken != NOT_TAKEN && taken != asked_for() {
+    if should_raise_reset_request(request, taken, asked_for(), crate::pipeline::render_phases_ready()) {
         // SAFETY: the title's global in its mapped image, a byte its own
         // code sets to 1 (`frame_reset_request`) and reads on its update
         // and render threads.
@@ -2440,6 +2444,16 @@ mod tests {
         assert_eq!(parse_preset(Some("99")), Err("99"));
         assert_eq!(parse_preset(Some("-1")), Err("-1"));
         assert_eq!(parse_preset(Some("1.5")), Err("1.5"));
+    }
+
+    #[test]
+    fn reset_request_waits_for_render_phases() {
+        use super::{NOT_TAKEN, should_raise_reset_request};
+        assert!(!should_raise_reset_request(0x1000, 1, 2, false));
+        assert!(!should_raise_reset_request(0, 1, 2, true));
+        assert!(!should_raise_reset_request(0x1000, NOT_TAKEN, 2, true));
+        assert!(!should_raise_reset_request(0x1000, 2, 2, true));
+        assert!(should_raise_reset_request(0x1000, 1, 2, true));
     }
 }
 
