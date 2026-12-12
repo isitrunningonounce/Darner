@@ -484,6 +484,33 @@ impl Canvas {
         }
     }
 
+    /// A soft shadow of a rounded rectangle: `alpha` of `colour` inside, fading out over
+    /// `blur` pixels each side of the edge. Stacked hard rectangles showed as steps over the
+    /// game when the box is see-through; one smooth fall-off has none. A smoothstep over
+    /// twice `blur` follows a Gaussian edge of sigma `blur / 2` (CSS's blur radius) closely.
+    pub(super) fn soft_shadow(&mut self, (x0, y0, x1, y1): (f32, f32, f32, f32), radius: f32, blur: f32, colour: Rgb, alpha: f32) {
+        let (w, h) = (self.width as i32, self.height as i32);
+        let blur = blur.max(1.0);
+        let r = radius.min((x1 - x0) / 2.0).min((y1 - y0) / 2.0).max(0.0);
+        let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        let (hx, hy) = ((x1 - x0) / 2.0 - r, (y1 - y0) / 2.0 - r);
+        let buf = self.pixels_mut();
+        for py in ((y0 - blur).floor() as i32).max(0)..((y1 + blur).ceil() as i32).min(h) {
+            for px in ((x0 - blur).floor() as i32).max(0)..((x1 + blur).ceil() as i32).min(w) {
+                let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
+                let qx = (fx - cx).abs() - hx;
+                let qy = (fy - cy).abs() - hy;
+                let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - r;
+                let t = ((outside + blur) / (2.0 * blur)).clamp(0.0, 1.0);
+                let cover = 1.0 - t * t * (3.0 - 2.0 * t);
+                if cover > 0.0 {
+                    let at = (py * w + px) as usize * 4;
+                    over(&mut buf[at..at + 4], colour, cover * alpha);
+                }
+            }
+        }
+    }
+
     /// How wide and how high `text` is in `face`, in pixels.
     pub(super) fn text_size(&mut self, text: &str, face: Face) -> (i32, i32) {
         let utf16: Vec<u16> = if text.is_empty() { "Hg".encode_utf16().collect() } else { text.encode_utf16().collect() };
@@ -747,6 +774,26 @@ mod tests {
         assert_eq!(px.len(), 6);
         assert_eq!(px[0], [theme::PINK.0, theme::PINK.1, theme::PINK.2, 255]);
         assert_eq!(px[1], [theme::BG.0, theme::BG.1, theme::BG.2, 77]);
+    }
+
+    /// The menu's shadow fades smoothly: going out from the shape, every pixel is no darker
+    /// than the one before and no step is larger than a smooth fall-off gives (the stacked
+    /// rings it replaced jumped by a ring's alpha at each ring's edge).
+    #[test]
+    fn a_soft_shadow_fades_without_steps() {
+        let mut c = Canvas::new(200, 200).expect("a canvas");
+        c.clear(theme::TEXT);
+        c.soft_shadow((60.0, 60.0, 140.0, 140.0), 10.0, 32.0, theme::SHADOW, 0.55);
+        let dark = |x: u32| 255 - c.pixel(x, 100).0;
+        assert!(dark(100) > dark(199), "darker under the shape than far from it");
+        assert_eq!(c.pixel(0, 0), theme::TEXT, "nothing past the blur");
+        let mut last = dark(100);
+        for x in 101..200 {
+            let now = dark(x);
+            assert!(now <= last, "x {x}: {now} after {last}");
+            assert!(last - now <= 6, "x {x}: a step of {}", last - now);
+            last = now;
+        }
     }
 
     /// Text is drawn where it is put, in its colour, and measured as wide as it is drawn:

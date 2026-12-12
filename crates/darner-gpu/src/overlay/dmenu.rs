@@ -726,16 +726,13 @@ fn menu_faces(text: f32, k: f32) -> (Face, Face, Face) {
     (face(13.0), face(12.0), face(11.0))
 }
 
-/// The shadow under the open menu (the design's 0 12 32 at 55 %), in rings that fade out.
+/// The shadow under the open menu: the design's `0 12px 32px` at 55 %, one smooth fade.
 /// Painted before the bar: under the panel it reaches the bar, and over it dimmed the
 /// trigger the menu opened from.
 fn draw_menu_shadow(c: &mut Canvas, menu: &BarMenu, places: &BarPlaces, text: f32, k: f32) {
     let p = |x: f32| x * k;
     let ((x0, y0, x1, y1), _) = place_menu(c, menu, places, menu_faces(text, k), k);
-    for ring in 1..=4 {
-        let spread = ring as f32 * 6.0;
-        c.round_rect((p(x0 - spread), p(y0 + 12.0 - spread), p(x1 + spread), p(y1 + 12.0 + spread)), p(10.0 + spread), theme::SHADOW, theme::SHADOW, 0.14, None);
-    }
+    c.soft_shadow((p(x0), p(y0 + 12.0), p(x1), p(y1 + 12.0)), p(10.0), p(32.0), theme::SHADOW, 0.55);
 }
 
 /// Paints the open menu over everything under it, and keeps where its entries are.
