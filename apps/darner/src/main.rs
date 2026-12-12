@@ -274,7 +274,7 @@ fn parse_budget_mb(value: &str) -> Result<u64, String> {
 fn main() -> Result<()> {
     // Started with nothing after its name (a double click): the game (`bare_start`).
     let given: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    let bare = given.len() == 1;
+    let bare = starts_bare(&given);
     let args = if bare {
         match bare_start::play_args(&given[0]) {
             Ok(args) => args,
@@ -291,6 +291,18 @@ fn main() -> Result<()> {
         bare_start::say_and_hold(&format!("{e:?}"));
     }
     result
+}
+
+/// Whether `given` (the program's name first) is a start with nothing to do but play: nothing
+/// after the name, or only the old builds' `--preload` (kept in Steam shortcuts' launch
+/// options, it otherwise stopped the start with "unexpected argument"; the game makes its
+/// pipelines as it goes, and `preload` is the command that makes them first).
+fn starts_bare(given: &[std::ffi::OsString]) -> bool {
+    match given {
+        [_] => true,
+        [_, only] => only == "--preload",
+        _ => false,
+    }
 }
 
 /// The program's work for the command line `args` (the program's name first).
@@ -583,6 +595,11 @@ fn show_config() -> Result<()> {
 #[test]
 fn preload_takes_a_scope_and_hides_its_child_arguments() {
     assert!(Cli::try_parse_from(["darner", "preload"]).is_ok());
+    let os = |a: &[&str]| a.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+    assert!(starts_bare(&os(&["darner"])), "a double click");
+    assert!(starts_bare(&os(&["darner", "--preload"])), "an old Steam shortcut");
+    assert!(!starts_bare(&os(&["darner", "preload"])), "the command");
+    assert!(!starts_bare(&os(&["darner", "--preload", "x"])));
     assert!(Cli::try_parse_from(["darner", "preload", "game.exe", "--all", "--jobs", "4"]).is_ok());
     assert!(Cli::try_parse_from(["darner", "preload", "--used", "--all"]).is_err());
     assert!(Cli::try_parse_from(["darner", "preload", "--jobs", "0"]).is_err());
