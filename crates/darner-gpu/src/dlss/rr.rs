@@ -1342,22 +1342,39 @@ mod tests {
     }
 
     #[test]
-    fn sobol_2x2_subsampling_is_exact_in_space_and_time() {
+    fn block_stratified_s4_subsampling_is_exact_and_isotropic() {
         let trace = |x: u32, y: u32, frame: u32, count: u32| -> bool {
-            let lx = x & 1;
-            let ly = y & 1;
-            let local_idx = ((lx ^ ly) << 1) | ly;
             let bx = x >> 1;
             let by = y >> 1;
-            let t = bx.wrapping_mul(0x9e37_79b1) ^ by.wrapping_mul(0x85eb_ca6b);
-            let h = (t ^ (t >> 16)) >> 30;
-            let f_rev = ((frame & 1) << 1) | ((frame >> 1) & 1);
-            let slot = local_idx ^ h ^ f_rev;
+            let cycle = frame >> 2;
+            let mut n = ((bx << 16) | by) ^ 0x9e37_79b9;
+            n ^= cycle.wrapping_add(n << 6).wrapping_add(n >> 2);
+            n ^= 0x424c_4b53u32.wrapping_add(n << 6).wrapping_add(n >> 2);
+            n ^= n >> 16;
+            n = n.wrapping_mul(0x21f0_aaad);
+            n ^= n >> 15;
+            n = n.wrapping_mul(0xf35a_2d97);
+            n ^= n >> 15;
+            let pairing = ((n & 0xffff) * 3) >> 16;
+            let lx = x & 1;
+            let ly = y & 1;
+            let hi_raw = match pairing {
+                0 => ly,
+                1 => lx,
+                _ => lx ^ ly,
+            };
+            let lo_raw = if pairing == 0 { lx } else { ly };
+            let hi = hi_raw ^ ((n >> 16) & 1);
+            let flip_lo = if hi == 0 { (n >> 17) & 1 } else { (n >> 18) & 1 };
+            let lo = lo_raw ^ flip_lo;
+            let quarter = (hi << 1) | lo;
+            let slot = quarter.wrapping_sub(frame.wrapping_mul(count)) & 3;
             slot < count
         };
+
         for count in 1..=4 {
             // Every 2x2 block traces exactly `count` of 4 pixels on every frame.
-            for frame in 0..8 {
+            for frame in 0..12 {
                 for by in 0..8 {
                     for bx in 0..8 {
                         let mut n = 0;
@@ -1372,27 +1389,39 @@ mod tests {
                     }
                 }
             }
-            // Every pixel is traced exactly `count` times in any 4 consecutive frames.
-            for y in 0..8 {
-                for x in 0..8 {
-                    let mut n = 0;
-                    for frame in 0..4 {
-                        if trace(x, y, frame, count) {
-                            n += 1;
+            // Every pixel is traced exactly `count` times per 4-frame cycle.
+            for cycle in 0..3 {
+                for y in 0..8 {
+                    for x in 0..8 {
+                        let mut n = 0;
+                        for f in 0..4 {
+                            if trace(x, y, cycle * 4 + f, count) {
+                                n += 1;
+                            }
                         }
-                    }
-                    assert_eq!(n, count, "pixel ({x},{y}) count {count}");
-                    if count == 2 {
-                        for frame in 0..8 {
+                        assert_eq!(n, count, "pixel ({x},{y}) cycle {cycle} count {count}");
+                        if count == 2 {
                             assert_ne!(
-                                trace(x, y, frame, 2),
-                                trace(x, y, frame + 1, 2),
-                                "50% must alternate every frame at ({x},{y}) frame {frame}"
+                                trace(x, y, cycle * 4, 2),
+                                trace(x, y, cycle * 4 + 1, 2),
+                                "50% must alternate within cycle"
                             );
                         }
                     }
                 }
             }
         }
+        // At 50% (count = 2), diagonal neighbors must not be biased toward checkerboard (< 50%).
+        let mut same_d1 = 0u32;
+        let mut tot = 0u32;
+        for y in 0..64 {
+            for x in 0..64 {
+                tot += 1;
+                if trace(x, y, 0, 2) == trace(x + 1, y + 1, 0, 2) {
+                    same_d1 += 1;
+                }
+            }
+        }
+        assert!(same_d1 * 100 < tot * 50, "diagonal correlation too high: {same_d1}/{tot}");
     }
 }

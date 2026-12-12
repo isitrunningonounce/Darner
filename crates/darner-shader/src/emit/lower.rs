@@ -12987,9 +12987,10 @@ impl<'a> Lower<'a> {
             _ => return Err(inst.name()),
         };
         // With DARNER_RR=1, replace the title's irregular adaptive ray budget on opaque (layer 0)
-        // and glass (layer 1) with RTXPT-style fixed-rate Sobol (0,2) 2x2 block sub-sampling
-        // driven by `REFLECTION_KEEP_MASK` (bits 0..3 opaque count 1..=4, bits 4..7 glass count
-        // 1..=4; 0 leaves the title's budget intact, including for water on layer 2).
+        // and glass (layer 1) with isotropic 2x2 block-stratified sub-sampling (uniform S_4
+        // permutation per 2x2 block, refreshed every 4-frame cycle) driven by
+        // `REFLECTION_KEEP_MASK` (bits 0..3 opaque count 1..=4, bits 4..7 glass count 1..=4; 0
+        // leaves the title's budget intact, including for water on layer 2).
         let r = if self.ray_budget_mask
             && inst.machine.offset == 0x0a4c
             && inst.name() == "v_cmpx_ne_u32"
@@ -13016,10 +13017,13 @@ impl<'a> Lower<'a> {
             let m = &mut self.s.m;
             let zero = m.i32(0);
             let one = m.i32(1);
+            let two = m.i32(2);
+            let three = m.i32(3);
             let four = m.i32(4);
+            let six = m.i32(6);
             let seven = m.i32(7);
+            let fifteen = m.i32(15);
             let sixteen = m.i32(16);
-            let thirty = m.i32(30);
             let mirror_bit = m.i32(0x0800_0000);
             let is_opaque = m.cmp(c, pred::EQ, layer, zero);
             let is_glass = m.cmp(c, pred::EQ, layer, one);
@@ -13035,32 +13039,64 @@ impl<'a> Lower<'a> {
             let mirror_masked = m.bin(c, Bin::And, ray_word, mirror_bit);
             let is_mirror = m.cmp(c, pred::NE, mirror_masked, zero);
             let keep_mirror = m.bin(c, Bin::And, is_opaque, is_mirror);
-            // 2x2 Sobol (0,2) local index: (0,0)->0, (1,1)->1, (1,0)->2, (0,1)->3.
+            // Isotropic 2x2 block-stratified sub-sampling: draw a uniform permutation in S_4
+            // (all 24 orderings of the 2x2 pixels, equally split across horizontal, vertical, and
+            // diagonal pairings so 0.50 spp has no checkerboard bias), refreshed every 4-frame
+            // cycle (frame >> 2). Every 2x2 block traces exact `count` pixels per frame (0% 3x3
+            // hit-distance misses) and every pixel is traced exact `count` times per 4 frames.
+            let bx = m.bin(c, Bin::LShr, px, one);
+            let by = m.bin(c, Bin::LShr, py, one);
+            let cycle = m.bin(c, Bin::LShr, frame, two);
+            let bx_hi = m.bin(c, Bin::Shl, bx, sixteen);
+            let coord = m.bin(c, Bin::Or, bx_hi, by);
+            let k_golden = m.i32(0x9e37_79b9);
+            let k_tag = m.i32(0x424c_4b53);
+            let k_mul1 = m.i32(0x21f0_aaad);
+            let k_mul2 = m.i32(0xf35a_2d97);
+            let mask16 = m.i32(0xffff);
+            let seventeen = m.i32(17);
+            let eighteen = m.i32(18);
+            let mut rng = m.bin(c, Bin::Xor, coord, k_golden);
+            for mix in [cycle, k_tag] {
+                let l6 = m.bin(c, Bin::Shl, rng, six);
+                let r2 = m.bin(c, Bin::LShr, rng, two);
+                let sum = m.bin(c, Bin::Add, mix, l6);
+                let sum = m.bin(c, Bin::Add, sum, r2);
+                rng = m.bin(c, Bin::Xor, rng, sum);
+            }
+            let s1 = m.bin(c, Bin::LShr, rng, sixteen);
+            rng = m.bin(c, Bin::Xor, rng, s1);
+            rng = m.bin(c, Bin::Mul, rng, k_mul1);
+            let s2 = m.bin(c, Bin::LShr, rng, fifteen);
+            rng = m.bin(c, Bin::Xor, rng, s2);
+            rng = m.bin(c, Bin::Mul, rng, k_mul2);
+            let s3 = m.bin(c, Bin::LShr, rng, fifteen);
+            let h = m.bin(c, Bin::Xor, rng, s3);
+            let h_lo = m.bin(c, Bin::And, h, mask16);
+            let h_x3 = m.bin(c, Bin::Mul, h_lo, three);
+            let pairing = m.bin(c, Bin::LShr, h_x3, sixteen);
+            let p_is_0 = m.cmp(c, pred::EQ, pairing, zero);
+            let p_is_1 = m.cmp(c, pred::EQ, pairing, one);
             let lx = m.bin(c, Bin::And, px, one);
             let ly = m.bin(c, Bin::And, py, one);
             let diag = m.bin(c, Bin::Xor, lx, ly);
-            let diag_hi = m.bin(c, Bin::Shl, diag, one);
-            let local_idx = m.bin(c, Bin::Or, diag_hi, ly);
-            // Per-2x2-block Owen scramble (2 bits) to avoid screen-wide grid aliasing.
-            let bx = m.bin(c, Bin::LShr, px, one);
-            let by = m.bin(c, Bin::LShr, py, one);
-            let kx = m.i32(0x9e37_79b1);
-            let ky = m.i32(0x85eb_ca6b);
-            let tx = m.bin(c, Bin::Mul, bx, kx);
-            let ty = m.bin(c, Bin::Mul, by, ky);
-            let t = m.bin(c, Bin::Xor, tx, ty);
-            let t_hi = m.bin(c, Bin::LShr, t, sixteen);
-            let t = m.bin(c, Bin::Xor, t, t_hi);
-            let h = m.bin(c, Bin::LShr, t, thirty);
-            // Bit-reversed 2-bit frame counter (0, 2, 1, 3): exact checkerboard alternation at 2/4
-            // and exact 1-of-4 / 3-of-4 coverage over every 4 consecutive frames.
-            let f0 = m.bin(c, Bin::And, frame, one);
-            let f0_hi = m.bin(c, Bin::Shl, f0, one);
-            let f1 = m.bin(c, Bin::LShr, frame, one);
-            let f1 = m.bin(c, Bin::And, f1, one);
-            let f_rev = m.bin(c, Bin::Or, f0_hi, f1);
-            let slot = m.bin(c, Bin::Xor, local_idx, h);
-            let slot = m.bin(c, Bin::Xor, slot, f_rev);
+            let hi_raw = m.select(c, p_is_1, lx, diag);
+            let hi_raw = m.select(c, p_is_0, ly, hi_raw);
+            let lo_raw = m.select(c, p_is_0, lx, ly);
+            let b16 = m.bin(c, Bin::LShr, h, sixteen);
+            let b16 = m.bin(c, Bin::And, b16, one);
+            let hi = m.bin(c, Bin::Xor, hi_raw, b16);
+            let hi_is_0 = m.cmp(c, pred::EQ, hi, zero);
+            let b17 = m.bin(c, Bin::LShr, h, seventeen);
+            let b18 = m.bin(c, Bin::LShr, h, eighteen);
+            let flip_lo = m.select(c, hi_is_0, b17, b18);
+            let flip_lo = m.bin(c, Bin::And, flip_lo, one);
+            let lo = m.bin(c, Bin::Xor, lo_raw, flip_lo);
+            let hi_shl = m.bin(c, Bin::Shl, hi, one);
+            let quarter = m.bin(c, Bin::Or, hi_shl, lo);
+            let f_step = m.bin(c, Bin::Mul, frame, count);
+            let slot_raw = m.bin(c, Bin::Sub, quarter, f_step);
+            let slot = m.bin(c, Bin::And, slot_raw, three);
             let subsampled = m.cmp(c, pred::IULT, slot, count);
             let traced = m.bin(c, Bin::Or, subsampled, keep_mirror);
             m.select(c, override_active, traced, r)
