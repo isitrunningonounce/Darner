@@ -736,7 +736,7 @@ pub(crate) fn reflection_sample_frame() -> u32 {
 /// Active Ray Reconstruction reflection quality tier (full-grid unbiased adaptive sub-sampling):
 /// 0 = low (per-pixel adaptive 1/16, 1/8, 1/4 spp across opaque, glass, and water),
 /// 1 = medium (default: adaptive 1/8, 1/4, 1/2 spp opaque and water; 1/4 spp glass),
-/// 2 = high (adaptive 1/4, 1/2, 3/4, 1.00 spp opaque and water; 1.00 spp glass),
+/// 2 = high (adaptive 1/4, 1/2, 3/4, 1.00 spp across opaque, glass, and water),
 /// 3 = ultra (1.00 spp everywhere).
 static RR_REFLECTION_QUALITY: AtomicU32 = AtomicU32::new(1);
 
@@ -757,13 +757,13 @@ pub(crate) fn reflection_block_count() -> u32 {
 /// Per-layer full-grid sub-sampling rate codes (`USER_REFLECTION_FRAME` dword 1):
 /// bits 0..=2 opaque, bits 4..=6 glass, bits 8..=10 water (`0` stock, `1..=4` fixed `1/4..4/4`,
 /// `5` adaptive `1/16..1/4`, `6` adaptive `1/8..1/2`, `7` adaptive `1/4..1.00`).
-/// Glass skips `0.50` and `0.75 spp` (using adaptive `low`, `0.25 spp` on `medium`, and `1.00 spp`
-/// on `high`/`ultra`) because intermediate glass sub-rates leave dark holes in DLSS RR.
+/// Glass uses adaptive `1/16..1/4` on `low`, fixed `0.25 spp` on `medium`, adaptive `1/4..1.00`
+/// on `high`, and `1.00 spp` on `ultra`.
 pub(crate) fn reflection_keep_mask() -> u32 {
     match reflection_block_count() {
         1 => 0x555,
         2 => 0x616,
-        3 => 0x747,
+        3 => 0x777,
         _ => 0x444,
     }
 }
@@ -1160,6 +1160,15 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
 static LAST_VIEW: Mutex<Option<(u64, View)>> = Mutex::new(None);
 static VIEW_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// Converts NGX pixel-space motion scale (`MV.Scale.X/Y`) into the UV-space scale expected by
+/// `specular_motion.rs` (`motion_out * MV.Scale == prev_px - curr_px`).
+fn specular_mvec_scale(pixel_scale: [f32; 2], render: [u32; 2]) -> [f32; 2] {
+    [0, 1].map(|i| {
+        let scale = if pixel_scale[i] == 0.0 { 1.0 } else { pixel_scale[i] };
+        scale / render[i].max(1) as f32
+    })
+}
+
 /// Builds specular motion vectors from the converted hit distance and reflected-object
 /// transforms, replacing `specular_hit_distance` when successful.
 fn attach_specular_motion(host: &crate::host::HostList, info: &DispatchInfo<'_>, guides: &mut Guides) {
@@ -1177,10 +1186,7 @@ fn attach_specular_motion(host: &crate::host::HostList, info: &DispatchInfo<'_>,
         return;
     };
     let prior = previous.filter(|_| !info.reset && !switching(true));
-    let mvec_scale = [
-        if info.mvec_scale[0] == 0.0 { 1.0 } else { info.mvec_scale[0] },
-        if info.mvec_scale[1] == 0.0 { 1.0 } else { info.mvec_scale[1] },
-    ];
+    let mvec_scale = specular_mvec_scale(info.mvec_scale, info.render);
     crate::cardzones::own(host, "layer: RR object motion");
     let recorded = object_motion::prepare(host, info.render, &guides.view, prior.as_ref(), guides.hit_owners)
         .ok_or_else(|| String::from("no buffers for the reflected objects' transforms"))
@@ -1341,7 +1347,7 @@ mod tests {
         assert_eq!(reflection_keep_mask(), 0x616);
         assert_eq!(reflection_opaque_inv_rate(), 1.0);
         set_reflection_quality(2);
-        assert_eq!(reflection_keep_mask(), 0x747);
+        assert_eq!(reflection_keep_mask(), 0x777);
         assert_eq!(reflection_opaque_inv_rate(), 1.0);
         set_reflection_quality(3);
         assert_eq!(reflection_keep_mask(), 0x444);
@@ -1350,6 +1356,19 @@ mod tests {
         assert_eq!(reflection_keep_mask(), 0x444);
         assert_eq!(reflection_opaque_inv_rate(), 1.0);
         set_reflection_quality(1);
+    }
+
+    #[test]
+    fn specular_motion_scale_converts_pixel_scale_to_uv() {
+        let uv_tex = specular_mvec_scale([-1920.0, -1088.0], [1920, 1088]);
+        assert!((uv_tex[0] + 1.0).abs() < 1e-6);
+        assert!((uv_tex[1] + 1.0).abs() < 1e-6);
+        let px_tex = specular_mvec_scale([1.0, 1.0], [1920, 1088]);
+        assert!((px_tex[0] - 1.0 / 1920.0).abs() < 1e-9);
+        assert!((px_tex[1] - 1.0 / 1088.0).abs() < 1e-9);
+        let zero_fallback = specular_mvec_scale([0.0, 0.0], [1920, 1088]);
+        assert!((zero_fallback[0] - 1.0 / 1920.0).abs() < 1e-9);
+        assert!((zero_fallback[1] - 1.0 / 1088.0).abs() < 1e-9);
     }
 
     #[test]
