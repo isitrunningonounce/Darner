@@ -248,6 +248,21 @@ struct Hits {
 
 static LAST: Mutex<Option<Hits>> = Mutex::new(None);
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread kept click places ([`keep_places`]). A test reads this, not
+    /// [`LAST`], to tell whether a call kept them: the other tests paint at the same time and
+    /// change `LAST` under it.
+    static PLACES_KEPT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Keeps `hits` as the places clicks are tested against ([`hit_at`]).
+fn keep_places(hits: Hits) {
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(hits);
+    #[cfg(test)]
+    PLACES_KEPT.with(|n| n.set(n.get() + 1));
+}
+
 fn inside(r: [u32; 4], (x, y): (u32, u32)) -> bool {
     x >= r[0] && x < r[2] && y >= r[1] && y < r[3]
 }
@@ -1251,7 +1266,7 @@ fn ground(r: u8, g: u8, b: u8) -> bool {
 /// Where its parts are is kept for clicks ([`hit_at`]).
 pub fn paint(v: &MenuView, width: u32, height: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     let (picture, hits) = paint_scaled(v, (width, height), height)?;
-    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(hits);
+    keep_places(hits);
     Some(picture)
 }
 
@@ -1455,6 +1470,20 @@ mod tests {
         assert_eq!(real.hit((x, y)), Some(Hit::Tab(tab)));
         assert_ne!(trial.hit((x / 3, y / 3)), Some(Hit::Tab(tab)));
         assert!(fits(&v, 1280, 720));
+    }
+
+    /// The test above shows why the trial must keep no places, but passes with a `fits` that
+    /// keeps them. This one fails then: the real box is painted, `fits` asks at the trial's
+    /// size, and the places kept are still the real box's.
+    #[test]
+    fn fits_keeps_no_places_after_the_real_paint() {
+        let v = view();
+        let kept = || PLACES_KEPT.with(|n| n.get());
+        let before = kept();
+        assert!(paint(&v, 3840, 2160).is_some());
+        assert_eq!(kept(), before + 1, "paint keeps the box's places");
+        assert!(fits(&v, 1280, 720));
+        assert_eq!(kept(), before + 1, "fits kept the trial's places over the real box's");
     }
 
     #[test]
