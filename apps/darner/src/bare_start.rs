@@ -50,11 +50,23 @@ pub(crate) fn console_is_ours() -> bool {
     false
 }
 
+#[cfg(windows)]
+fn running_under_wine() -> bool {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+
+    // SAFETY: ntdll is already loaded. We only check whether Wine's export exists.
+    unsafe {
+        let ntdll = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
+        !ntdll.is_null() && GetProcAddress(ntdll, c"wine_get_version".as_ptr().cast()).is_some()
+    }
+}
+
 /// Detach only a private no-argument launch console, after the title starts
 /// and only when stdout and stderr are already being copied to the play log.
+/// On Wine (including Proton), detaching can stop the play log mid-session.
 pub(crate) fn close_own_console_after_start(play_log_ready: bool) {
     #[cfg(windows)]
-    if play_log_ready && console_is_ours() {
+    if play_log_ready && !running_under_wine() && console_is_ours() {
         use windows_sys::Win32::System::Console::{
             FreeConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
         };
