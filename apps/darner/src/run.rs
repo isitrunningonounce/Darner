@@ -13,6 +13,7 @@ pub fn run(
     stream_budget: Option<u64>,
     card_budget: Option<u64>,
     title_args: &[String],
+    close_start_console: bool,
 ) -> Result<()> {
     use std::sync::Arc;
     use darner_hle::{HleResolver, HostPolicy};
@@ -345,6 +346,9 @@ pub fn run(
     // SAFETY: imports are bound; from here on we run title code.
     let main =
         unsafe { image.clone().spawn_main(dlls, darner_hle::modules::placement::title_thread)? };
+    // Setup succeeded and no startup prompt is pending. The play log's pipes
+    // are already installed, so a private launcher console can now go away.
+    crate::bare_start::close_own_console_after_start(close_start_console);
     let code = main
         .join()
         .map_err(|_| anyhow::anyhow!("title main thread panicked"))??;
