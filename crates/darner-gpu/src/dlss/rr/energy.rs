@@ -257,8 +257,29 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
                 found = true;
             }
         }
-        if (!found)
+        if (!found) {
+            // Never leave an unnormalised raw sample in `lit` for a budget-culled pixel:
+            // borrow a same-hemisphere ring1 neighbour using only its own w1 firefly-suppressed
+            // weight (never dividing by a mismatched roughness group's w2_m), or write zero.
+            for (uint i = 0u; i < 8u; ++i) {
+                int2 d = ring1[(h + i) & 7u];
+                uint nx = uint(int(lx) + d.x);
+                uint ny = uint(int(ly) + d.y);
+                if (tile_yr[ny][nx].y >= 0.0 && dot(decode_normal(tile_n[ny][nx]), n0) >= 0.7) {
+                    uint fwx = uint(int(wx) + d.x);
+                    uint fwy = uint(int(wy) + d.y);
+                    float fy = tile_yr[ny][nx].x;
+                    float fw1_0 = 1.0 / (1.0 + s1 * fy);
+                    float fw1_m = w1m_tile[fwy][fwx];
+                    float3 frgb = samples[uint2(int2(dtid.xy) + d)].rgb;
+                    frgb = isfinite(frgb) ? max(frgb, 0.0) : 0.0;
+                    lit[dtid.xy] = packed(frgb * (fw1_0 / fw1_m) * out_mul);
+                    return;
+                }
+            }
+            lit[dtid.xy] = 0u;
             return;
+        }
     } else {
         n0 = decode_normal(tile_n[ly][lx]);
     }

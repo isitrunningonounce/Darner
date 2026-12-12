@@ -164,6 +164,15 @@ void main(uint3 id : SV_DispatchThreadID) {
 #endif
     float length_squared = dot(n, n);
     n = length_squared > 1e-12 ? n * rsqrt(length_squared) : float3(0.0, 0.0, 1.0);
+    // N·V: the pixel's view ray from the title's camera (its axes in world space, the view
+    // looking down -z, and the projection's scales), which needs no depth; `nov` without it.
+    float n_dot_v = nov;
+    if (camera != 0) {
+        float2 ndc = float2(((float)id.x + 0.5) / width * 2.0 - 1.0, 1.0 - ((float)id.y + 0.5) / height * 2.0);
+        float3 ray = normalize(ndc.x / scale_x * right + ndc.y / scale_y * up - back);
+        n_dot_v = saturate(dot(n, -ray));
+    }
+    float depth_tol = 0.01 / max(n_dot_v, 0.1);
     float hit_distance = 0.0;
     if (hit != 0 && length_squared > 1e-12 && tile_stamp[1] == 1 && tile_stamp[0] == present_stamp[0]
             && all(abs(float2(asfloat(tile_stamp[2]), asfloat(tile_stamp[3])) - jitter) < 0.015)) {
@@ -209,7 +218,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             float separation = dot(delta, delta);
             float owner_z = depth_scale / (depth_in[owner] + depth_bias);
             if (separation >= best || !isfinite(owner_z) || owner_z <= 0.0
-                    || abs(z - owner_z) > 0.01 * min(z, owner_z)) {
+                    || abs(z - owner_z) > depth_tol * min(z, owner_z)) {
                 continue;
             }
             float4 owner_texel = normals_in[owner];
@@ -237,14 +246,6 @@ void main(uint3 id : SV_DispatchThreadID) {
     float3 x2 = specular * specular;
     specular = x2 * (2.0 - x2);
 #endif
-    // N·V: the pixel's view ray from the title's camera (its axes in world space, the view
-    // looking down -z, and the projection's scales), which needs no depth; `nov` without it.
-    float n_dot_v = nov;
-    if (camera != 0) {
-        float2 ndc = float2(((float)id.x + 0.5) / width * 2.0 - 1.0, 1.0 - ((float)id.y + 0.5) / height * 2.0);
-        float3 ray = normalize(ndc.x / scale_x * right + ndc.y / scale_y * up - back);
-        n_dot_v = saturate(dot(n, -ray));
-    }
 #if SPECULAR != 0
     specular = EnvBRDFApprox2(specular, roughness * roughness, n_dot_v);
 #endif

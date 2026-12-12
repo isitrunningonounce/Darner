@@ -8443,7 +8443,27 @@ impl<'a> Lower<'a> {
             "s_lshl_b32" | "s_lshr_b32" | "s_ashr_i32" => {
                 let (a, b) = (src32(self, 0)?, src32(self, 1)?);
                 let k31 = self.s.m.i32(31);
-                let b = self.s.m.bin(c, Bin::And, b, k31);
+                let mut b = self.s.m.bin(c, Bin::And, b, k31);
+                // On full-grid RR tiers (bit 3 of REFLECTION_KEEP_MASK, clear of layer 0..2 keep
+                // bits), the title's half-grid 4-frame subpixel cycle is absent, so drop the
+                // >>2 / >>3 frame-counter shift in `03e3e26783a5799b` to >>0 / >>1 so the sparse
+                // pattern rotates every frame.
+                if self.ray_budget_mask
+                    && name == "s_lshr_b32"
+                    && matches!(inst.machine.offset, 0x09b4 | 0x09b8)
+                {
+                    let keep_mask = self.host_word(
+                        RootType::Other(super::USER_REFLECTION_FRAME),
+                        0,
+                        super::REFLECTION_KEEP_MASK,
+                    );
+                    let m = &mut self.s.m;
+                    let eight = m.i32(8);
+                    let two = m.i32(2);
+                    let full_bit = m.bin(c, Bin::And, keep_mask, eight);
+                    let sub = m.bin(c, Bin::LShr, full_bit, two);
+                    b = m.bin(c, Bin::Sub, b, sub);
+                }
                 let op = match name {
                     "s_lshl_b32" => Bin::Shl,
                     "s_lshr_b32" => Bin::LShr,

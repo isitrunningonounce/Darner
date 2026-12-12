@@ -134,12 +134,17 @@ groupshared float3 sm_n[12][12];
 // one sampled ray per pixel gives each pixel its own distance, and the vectors made from them
 // differ from pixel to pixel. A pixel without a distance takes the neighbours' mean. The far value
 // wins where most neighbours have it.
-float neighbourhood_distance(uint2 local, float hardware_depth, float3 n, float distance) {
+float neighbourhood_distance(uint2 texel, uint2 local, float hardware_depth, float3 n, float distance) {
     float z = depth_scale / (hardware_depth + depth_bias);
     float nn = dot(n, n);
     if (!isfinite(z) || z <= 0.0 || nn < 0.5) {
         return distance;
     }
+    float3 view_n = mul(n, (float3x3)world_to_view);
+    float2 ndc = ((float2(texel) + 0.5) / size - 0.5) / ndc_to_uv + jitter;
+    float3 view_ray = normalize(float3(ndc * z / projection_scale, -z));
+    float n_dot_v = abs(dot(view_n, view_ray)) * rsqrt(max(dot(view_n, view_n), 1e-6));
+    float depth_tol = (0.02 / max(n_dot_v, 0.15)) * z;
     float sum = 0.0;
     uint count = 0;
     uint far = 0;
@@ -153,7 +158,7 @@ float neighbourhood_distance(uint2 local, float hardware_depth, float3 n, float 
             }
             float zq = sm_z[ly][lx];
             float3 nq = sm_n[ly][lx];
-            if (!isfinite(zq) || abs(zq - z) > 0.02 * z || dot(n, nq) < 0.9 * sqrt(nn * dot(nq, nq))) {
+            if (!isfinite(zq) || abs(zq - z) > depth_tol || dot(n, nq) < 0.9 * sqrt(nn * dot(nq, nq))) {
                 continue;
             }
             if (d >= 65504.0) {
@@ -214,7 +219,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 id : SV_D
         motion_out[id.xy] = primary;
         return;
     }
-    distance = neighbourhood_distance(gtid.xy + uint2(2, 2), depth, normal.xyz, distance);
+    distance = neighbourhood_distance(id.xy, gtid.xy + uint2(2, 2), depth, normal.xyz, distance);
     float3 moved = reflected_object_motion(id.xy, depth, distance, normal.xyz);
     motion_out[id.xy] = lerp(virtual_motion(id.xy, depth, distance, primary, moved), primary, surface);
 }

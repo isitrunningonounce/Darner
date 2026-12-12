@@ -710,11 +710,15 @@ impl RecordedView {
         views.push_back(observation);
     }
 
-    fn fits(&self, render: [u32; 2], jitter: [f32; 2], now: u64, depth_serial: u64) -> bool {
+    fn fits_surface(&self, render: [u32; 2], now: u64, depth_serial: u64) -> bool {
         (now.saturating_sub(FRESH_FRAMES)..=now.saturating_add(2)).contains(&self.frame)
             && self.depth == depth_serial
             && (self.viewport[0] - render[0] as f32).abs() < 1.0
             && (self.viewport[1] - render[1] as f32).abs() < 1.0
+    }
+
+    fn fits(&self, render: [u32; 2], jitter: [f32; 2], now: u64, depth_serial: u64) -> bool {
+        self.fits_surface(render, now, depth_serial)
             && (0..2).all(|axis| {
                 let pixels = self.view.jitter[axis] * render[axis] as f32 * [-0.5, 0.5][axis];
                 (pixels - jitter[axis]).abs() < 0.015
@@ -745,13 +749,15 @@ pub fn set_reflection_quality(level: u32) {
     }
 }
 
-/// Per-layer keep bitmask for `03e3e26783a5799b` (`USER_REFLECTION_FRAME` dword 1):
-/// bit 0 keeps opaque rays, bit 1 keeps glass rays.
+/// Per-layer keep and grid flags for `03e3e26783a5799b` (`USER_REFLECTION_FRAME` dword 1):
+/// bit 0 keeps opaque rays, bit 1 keeps glass rays, bit 2 is water (`layer == 2`), and bit 3
+/// marks full-grid tiers so the adaptive sparse pattern rotates every frame instead of every four.
 pub(crate) fn reflection_keep_mask() -> u32 {
     match RR_REFLECTION_QUALITY.load(Relaxed) {
-        2 => 1 << 1,
-        3 => (1 << 0) | (1 << 1),
-        _ => 0,
+        0 => 0,
+        2 => (1 << 1) | (1 << 3),
+        3 => (1 << 0) | (1 << 1) | (1 << 3),
+        _ => 1 << 3,
     }
 }
 
@@ -780,6 +786,7 @@ pub(crate) fn note_view(constants: &[u8; 480], viewport: Option<[f32; 2]>, depth
     );
 }
 
+/// Matches a recorded camera to the upscale dispatch with an exact jitter match.
 fn associate_view(render: [u32; 2], jitter: [f32; 2], now: u64, depth_serial: u64) -> Option<View> {
     let mut views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
     let idx = views
@@ -788,6 +795,18 @@ fn associate_view(render: [u32; 2], jitter: [f32; 2], now: u64, depth_serial: u6
         .or_else(|| views.iter().rposition(|s| !s.consumed && s.fits(render, jitter, now, depth_serial)))
         .or_else(|| views.iter().rposition(|s| s.fits(render, jitter, now, depth_serial)))?;
     views[idx].consumed = true;
+    Some(views[idx].view)
+}
+
+/// Multi-thread recording race fallback: returns the freshest camera recorded on the same
+/// depth target and render viewport so Ray Reconstruction stays active instead of flashing
+/// an undenoised DLSS SR frame when the velocity/reflection thread records after DLSS.
+fn recent_surface_view(render: [u32; 2], now: u64, depth_serial: u64) -> Option<View> {
+    let views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
+    let idx = views
+        .iter()
+        .rposition(|s| !s.prepass && s.fits_surface(render, now, depth_serial))
+        .or_else(|| views.iter().rposition(|s| s.fits_surface(render, now, depth_serial)))?;
     Some(views[idx].view)
 }
 
@@ -907,10 +926,12 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
     } else {
         None
     };
-    let view = depth_serial
+    let matched_view = depth_serial
         .and_then(|serial| associate_view(info.render, info.jitter, now, serial))
-        .or_else(|| reflection.as_ref().and_then(|h| h.view));
-    let Some(view) = view else {
+        .or_else(|| reflection.as_ref().and_then(|h| h.view))
+        .map(|v| (v, true))
+        .or_else(|| depth_serial.and_then(|serial| recent_surface_view(info.render, now, serial)).map(|v| (v, false)));
+    let Some((view, exact_jitter)) = matched_view else {
         return fallback("the title camera does not match the upscale jitter and viewport");
     };
     let mut held = Vec::new();
@@ -1052,7 +1073,11 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
             packed: true,
             _held: held,
         };
-        attach_specular_motion(host, info, &mut guides);
+        if exact_jitter {
+            attach_specular_motion(host, info, &mut guides);
+        } else {
+            VIEW_SEQ.fetch_add(1, Relaxed);
+        }
         return Some(guides);
     }
 
@@ -1280,6 +1305,9 @@ mod tests {
         assert!(sample(105).fits(render, jitter, 104, 42));
         assert!(!sample(97).fits(render, jitter, 104, 42));
         assert!(!sample(100).fits(render, [0.0, 0.0], 104, 42));
+        assert!(sample(100).fits_surface(render, 104, 42));
+        assert!(!sample(100).fits_surface(render, 104, 99));
+        assert!(!sample(100).fits_surface([1280, 720], 104, 42));
     }
 
     #[test]
@@ -1287,13 +1315,13 @@ mod tests {
         set_reflection_quality(0);
         assert_eq!(reflection_keep_mask(), 0);
         set_reflection_quality(1);
-        assert_eq!(reflection_keep_mask(), 0);
+        assert_eq!(reflection_keep_mask(), 1 << 3);
         set_reflection_quality(2);
-        assert_eq!(reflection_keep_mask(), 1 << 1);
+        assert_eq!(reflection_keep_mask(), (1 << 1) | (1 << 3));
         set_reflection_quality(3);
-        assert_eq!(reflection_keep_mask(), (1 << 0) | (1 << 1));
+        assert_eq!(reflection_keep_mask(), (1 << 0) | (1 << 1) | (1 << 3));
         set_reflection_quality(99);
-        assert_eq!(reflection_keep_mask(), (1 << 0) | (1 << 1));
+        assert_eq!(reflection_keep_mask(), (1 << 0) | (1 << 1) | (1 << 3));
         set_reflection_quality(1);
     }
 }
