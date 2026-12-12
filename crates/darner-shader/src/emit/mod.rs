@@ -126,16 +126,94 @@ use crate::{ShaderError, io, ir, resource, structure};
 pub use postfx::{Strips, postfx_asked, postfx_key, postfx_strips_for, with_postfx_strips};
 pub use sampler::StaticSampler;
 pub use lower::{host_float_bits, host_nvidia, host_uses_wave32, set_host_max_wave, set_host_nvidia};
+pub use lower::reflection_color::raw_reflection_for;
 pub use rect::rect_list_gs;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS, SLOT_STRIDES,
-    SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK, USER_ZERO,
+    SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK, USER_REFLECTION_FRAME, USER_REFLECTION_RESOLVE, USER_ZERO,
     USER_VIEW_ADDRESS, USER_VIEW_BIAS, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit, view_title_limit,
 };
 pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
 
 /// The loop limit without an override: 2^20.
 pub const DEFAULT_LOOP_LIMIT: u32 = lower::LOOP_LIMIT;
+
+/// Reflection ray budget cull pass (`03e3e26783a5799b`), dispatched once per layer with the
+/// layer in s6: 0 opaque, 1 glass, 2 water. With `DARNER_RR=1`, the host supplies a per-layer
+/// keep bitmask via `USER_REFLECTION_FRAME` dword [`REFLECTION_KEEP_MASK`].
+pub(crate) const RAY_BUDGET_CULL: [u8; 16] = [
+    0x46, 0x5a, 0x92, 0x75, 0xaf, 0x3b, 0xb2, 0xb2, 0xd1, 0x75, 0x0b, 0xf4, 0x5f, 0x96, 0x21, 0xa6,
+];
+
+/// `USER_REFLECTION_FRAME` dword of the Ray Reconstruction per-layer keep mask (bit `layer`:
+/// 0 opaque, 1 glass; 0 lets the title's adaptive ray budget run).
+pub const REFLECTION_KEEP_MASK: u32 = 1;
+
+/// Where the opaque ray pre-pass and its screen-space variant form the sample-table texel and read
+/// the title's frame counter (constant byte 0x180).
+#[derive(Clone, Copy)]
+pub(crate) struct SampleCycle {
+    pub table: usize,
+    pub frame_read: usize,
+    pub frame_sgpr: u8,
+}
+
+/// `DARNER_RR=1`: Ray Reconstruction is active.
+pub(crate) fn rr_enabled() -> bool {
+    static RR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *RR.get_or_init(|| std::env::var_os("DARNER_RR").is_some_and(|v| v == "1"))
+}
+
+/// Ray Reconstruction accumulates longer than the title's 8-frame reflection history, so with
+/// `DARNER_RR=1` each pixel's ray sample sequence has the 64-frame period of the frame counter.
+pub(crate) fn sample_cycle(digest: [u8; 16]) -> Option<SampleCycle> {
+    const OPAQUE: [u8; 16] = [0x33, 0xf4, 0xd8, 0x6f, 0x45, 0xf9, 0x18, 0x6a, 0xbc, 0x1f, 0xce, 0x2d, 0x84, 0x3c, 0x01, 0x8b];
+    const OPAQUE_SSR: [u8; 16] = [0xad, 0x9b, 0x96, 0x01, 0xbb, 0x2b, 0x2a, 0x5e, 0x7a, 0x77, 0xfb, 0xdc, 0x6a, 0x44, 0x12, 0x60];
+    if !rr_enabled() {
+        return None;
+    }
+    match digest {
+        OPAQUE => Some(SampleCycle { table: 0x1930, frame_read: 0x19dc, frame_sgpr: 56 }),
+        OPAQUE_SSR => Some(SampleCycle { table: 0x1980, frame_read: 0x1a3c, frame_sgpr: 64 }),
+        _ => None,
+    }
+}
+
+/// Offsets in the opaque ray pre-pass (`fd8393c7f4e0e3da`): `v_cvt_f32_ubyte1` of the table read
+/// (phi; `ubyte0`, u1, follows at +4), the image load that reads the pixel in v[10:11], and the
+/// try counter s15 of the GGX loop.
+pub(crate) const RAY_NUMBERS_CVT: usize = 0x1ab8;
+pub(crate) const RAY_NUMBERS_PIXEL: usize = 0x0328;
+pub(crate) const RAY_NUMBERS_TRY: usize = 0x1a90;
+
+/// `USER_REFLECTION_RESOLVE` dword of the extent of the water or alpha resolve (0: the opaque resolve's).
+pub const WATER_RESOLVE_EXTENT: u32 = 16;
+
+/// The prepass whose sample-table numbers are replaced by a per-pixel, per-frame hash.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RayPass {
+    /// Opaque ray pre-pass (`fd8393c7f4e0e3da`), at [`RAY_NUMBERS_CVT`].
+    Opaque,
+    /// Water ray pre-pass (`049459e0c78e0d50`) and its screen-space variant (`11276d0c8bbe180a`):
+    /// every `v_cvt_f32_ubyte0`/`ubyte1` of a `buffer_load_format_x` result, which only the GGX
+    /// loop's table read is.
+    Water,
+}
+
+pub(crate) fn ray_numbers(digest: [u8; 16]) -> Option<RayPass> {
+    const WATER_SSR: [u8; 16] = [0x05, 0x88, 0xa5, 0x45, 0x32, 0x26, 0xb3, 0xbd, 0x8a, 0x99, 0xd2, 0x58, 0x65, 0x1f, 0xe7, 0x7f];
+    const WATER: [u8; 16] = [0x73, 0x68, 0x2c, 0x7e, 0x5b, 0xb2, 0x57, 0x4b, 0x4e, 0xf8, 0xf1, 0xa0, 0x91, 0xcc, 0x47, 0x32];
+    if !rr_enabled() {
+        return None;
+    }
+    match digest {
+        WATER_SSR | WATER => Some(RayPass::Water),
+        _ => {
+            sample_cycle(digest).filter(|cycle| cycle.table == 0x1930)?;
+            Some(RayPass::Opaque)
+        }
+    }
+}
 
 /// The iteration count after which a translated loop is left, per lane and
 /// per entry into the loop: [`DEFAULT_LOOP_LIMIT`].
@@ -1081,7 +1159,7 @@ fn emit_program(
         prims,
         mesh_stride,
     };
-    let l = lower::with_idle_lds_reads(by_hash::idle_lds_reads(c), || lower::lower(&parts))?;
+    let l = lower::with_idle_lds_reads(by_hash::idle_lds_reads(c), || lower::lower_container(&parts, c.digest))?;
     let wave_size = l.wave_size;
     let shader = HostShader {
         stage: native.stage,

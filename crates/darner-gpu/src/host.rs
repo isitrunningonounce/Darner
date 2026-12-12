@@ -17597,6 +17597,9 @@ impl Host {
             if let Some((before, after)) = to_present {
                 list.ResourceBarrier(&[transition(&back, before, after)]);
             }
+            if crate::dlss::rr::asked() {
+                crate::dlss::rr::hit::present(copy, frame);
+            }
             crate::cardzones::layer_close(list);
             copy.close();
             let flown = match slot {
