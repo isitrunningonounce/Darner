@@ -471,8 +471,14 @@ mod ui_pool_tests {
 /// 2 MiB pages.
 const WC_HEAP: u64 = 0xF000_0000;
 /// The alias pool's pages given to the title in place of the console's
-/// (2 GiB): the title turns the count into bytes in 32 bits.
-const ALIAS_PAGES: u32 = 0x8000;
+/// (3 GiB): the title turns the count into bytes in 32 bits. 2 GiB was too
+/// few at native 3840x2160 with every quality row at its most: the title's
+/// own capacity check (its break at +0x2473e88) asked for 2406 MiB on an
+/// RTX 5090 and stopped every start. The pool is a reserved section that is
+/// committed only where the title places targets, so a larger one costs no
+/// memory until it is used; 0x8000 already set bit 31 of the byte count, so
+/// the title's compares there are unsigned and 0xC000 adds no new case.
+const ALIAS_PAGES: u32 = 0xC000;
 
 /// `xmem_extheap_alloc_vfn` and `xmem_extheap_free_vfn` as they were.
 static WC_HEAP_ALLOC: AtomicUsize = AtomicUsize::new(0);
