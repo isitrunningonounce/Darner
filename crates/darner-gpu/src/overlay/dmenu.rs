@@ -726,15 +726,6 @@ fn menu_faces(text: f32, k: f32) -> (Face, Face, Face) {
     (face(13.0), face(12.0), face(11.0))
 }
 
-/// The shadow under the open menu: the design's `0 12px 32px` at 55 %, one smooth fade.
-/// Painted before the bar: under the panel it reaches the bar, and over it dimmed the
-/// trigger the menu opened from.
-fn draw_menu_shadow(c: &mut Canvas, menu: &BarMenu, places: &BarPlaces, text: f32, k: f32) {
-    let p = |x: f32| x * k;
-    let ((x0, y0, x1, y1), _) = place_menu(c, menu, places, menu_faces(text, k), k);
-    c.soft_shadow((p(x0), p(y0 + 12.0), p(x1), p(y1 + 12.0)), p(10.0), p(32.0), theme::SHADOW, 0.55);
-}
-
 /// Paints the open menu over everything under it, and keeps where its entries are.
 fn draw_menu(c: &mut Canvas, menu: &BarMenu, places: &BarPlaces, text: f32, k: f32, hits: &mut Hits) {
     let p = |x: f32| x * k;
@@ -1460,9 +1451,6 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     // description, painted after them so it is on top.
     if let Some(bar) = &v.bar {
         let places = place_bar(&mut c, bar, v.text, k);
-        if let Some(menu) = &bar.open {
-            draw_menu_shadow(&mut c, menu, &places, v.text, k);
-        }
         draw_bar(&mut c, bar, &places, k, &mut hits);
         if let Some(menu) = &bar.open {
             draw_menu(&mut c, menu, &places, v.text, k, &mut hits);
