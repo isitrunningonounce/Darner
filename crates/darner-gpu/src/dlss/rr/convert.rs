@@ -176,16 +176,26 @@ void main(uint3 id : SV_DispatchThreadID) {
     float hit_distance = 0.0;
     if (hit != 0 && length_squared > 1e-12 && tile_stamp[1] == 1 && tile_stamp[0] == present_stamp[0]
             && all(abs(float2(asfloat(tile_stamp[2]), asfloat(tile_stamp[3])) - jitter) < 0.015)) {
-        const int2 offsets[9] = {int2(0, 0), int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1),
-                                 int2(-1, -1), int2(-1, 1), int2(1, -1), int2(1, 1)};
+        const int2 offsets[25] = {
+            int2(0, 0),
+            int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1),
+            int2(-1, -1), int2(-1, 1), int2(1, -1), int2(1, 1),
+            int2(-2, 0), int2(2, 0), int2(0, -2), int2(0, 2),
+            int2(-2, -1), int2(-2, 1), int2(2, -1), int2(2, 1),
+            int2(-1, -2), int2(1, -2), int2(-1, 2), int2(1, 2),
+            int2(-2, -2), int2(-2, 2), int2(2, -2), int2(2, 2)
+        };
         uint2 grid;
         hit_in.GetDimensions(grid.x, grid.y);
         bool full = all(grid == uint2(width, height));
         float z = depth_scale / (depth_in[id.xy] + depth_bias);
         float best = 32.0;
-        uint limit = 9u;
+        uint limit = full ? 25u : 9u;
         [loop]
         for (uint i = 0; i < limit && isfinite(z) && z > 0.0; ++i) {
+            if (i == 9u && hit_distance > 0.0) {
+                break;
+            }
             int2 sample_pos = (full ? int2(id.xy) : int2(id.xy / 2)) + offsets[i];
             if (any(sample_pos < 0) || any(sample_pos >= int2(grid))) {
                 continue;

@@ -126,13 +126,20 @@ void main(uint3 id : SV_DispatchThreadID) {
     int2 center = int2(min(id.xy * grid / uint2(width, height), grid - 1));
     float distance = distance_in[center].x;
     if (distance == 0.0) {
-        const int2 offsets[8] = {
+        const int2 offsets[24] = {
             int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1),
-            int2(-1, -1), int2(1, -1), int2(-1, 1), int2(1, 1)
+            int2(-1, -1), int2(1, -1), int2(-1, 1), int2(1, 1),
+            int2(-2, 0), int2(2, 0), int2(0, -2), int2(0, 2),
+            int2(-2, -1), int2(-2, 1), int2(2, -1), int2(2, 1),
+            int2(-1, -2), int2(1, -2), int2(-1, 2), int2(1, 2),
+            int2(-2, -2), int2(2, -2), int2(-2, 2), int2(2, 2)
         };
         float best_sep = 16.0;
-        [unroll]
-        for (uint i = 0u; i < 8u; ++i) {
+        [loop]
+        for (uint i = 0u; i < 24u; ++i) {
+            if (i == 8u && distance != 0.0) {
+                break;
+            }
             int2 sp = center + offsets[i];
             if (any(sp < 0) || any(sp >= int2(grid))) {
                 continue;
