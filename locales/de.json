@@ -869,6 +869,8 @@
         "setting.directional_screen_space_shadow_quality.label": "Sonnen-SS-Schatten",
         "setting.directional_shadow_quality.about": "Qualität der Sonnenschatten.",
         "setting.directional_shadow_quality.label": "Sonnenschatten",
+        "setting.draw_distance.about": "Wie weit Objekte und Gras ihre Details behalten, als Anteil des Werts des Spiels (20 % bis 150 %); unter 100 % werden auch kleine Objekte früher nicht mehr gezeichnet, was die CPU entlastet. Skaliert Objekt-Detaildistanz, Gras-Detaildistanz und Kleinobjekt-Ausblendgröße zusammen; ein von Hand gesetzter dieser Werte behält seinen eigenen.",
+        "setting.draw_distance.label": "Sichtweite",
         "setting.exposure.about": "Hellt das Bild vor der Oberfläche auf oder dunkelt es ab (-2 bis +2 EV). +1 ist doppelt so viel Licht. Die eigene Belichtung des Titels bleibt. Wirkt sofort und wird ohne Neustart gespeichert.",
         "setting.exposure.label": "Belichtung",
         "setting.first_person.about": "Sicht aus den Augen der Figur, zu Fuß und im Fahrzeug (im Spiel vorhanden, aber ohne Taste). F7 schaltet sie ebenfalls um. Nur Spielversion 1.0.2.1.",

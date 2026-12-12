@@ -866,6 +866,8 @@
         "setting.directional_screen_space_shadow_quality.label": "Güneş ekran gölgeleri",
         "setting.directional_shadow_quality.about": "Güneş gölgelerinin kalitesi.",
         "setting.directional_shadow_quality.label": "Güneş gölge kalitesi",
+        "setting.draw_distance.about": "Nesnelerin ve çimenin ayrıntısını ne kadar uzağa kadar koruduğu, oyunun kendi değerinin payı olarak (%20 ile %150 arası); %100'ün altında küçük nesneler de daha erken çizilmez olur, bu da işlemcinin yükünü azaltır. Nesne ayrıntı mesafesini, çimen ayrıntı mesafesini ve küçük nesne ayıklama boyutunu birlikte ölçekler; bunlardan elle ayarlanan kendi değerini korur.",
+        "setting.draw_distance.label": "Çizim mesafesi",
         "setting.exposure.about": "Görüntüyü arayüzden önce aydınlatır veya karartır (-2 ile +2 EV). +1 iki kat ışıktır. Yapımın kendi pozlaması kalır. Hemen uygulanır, yeniden başlatmadan kaydedilir.",
         "setting.exposure.label": "Pozlama",
         "setting.first_person.about": "Karakterin gözünden görünüm, yürürken ve sürerken (oyunda var ama hiçbir kontrol açmıyor). F7 de değiştirir. Yalnızca oyun sürümü 1.0.2.1.",

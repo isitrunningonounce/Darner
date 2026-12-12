@@ -866,6 +866,8 @@
         "setting.directional_screen_space_shadow_quality.label": "Sun screen-space shadows",
         "setting.directional_shadow_quality.about": "Quality of the sun's shadows.",
         "setting.directional_shadow_quality.label": "Sun shadow quality",
+        "setting.draw_distance.about": "How far objects and grass keep their detail, as a share of the title's own (20% to 150%); below 100% small objects also stop being drawn sooner, which takes load off the CPU. Scales object detail distance, grass detail distance and small object cull size together; one of those set by hand keeps its own value.",
+        "setting.draw_distance.label": "Draw distance",
         "setting.exposure.about": "Brightens or darkens the picture, before the interface (-2 to +2 EV). +1 is twice the light. The title's own exposure stays. Applies live and saves without restarting.",
         "setting.exposure.label": "Exposure",
         "setting.first_person.about": "The view from the character's eyes, on foot and driving (the title has it, no control of its reaches it). F7 switches it too. Game build 1.0.2.1 only.",

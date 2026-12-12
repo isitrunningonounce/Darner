@@ -866,6 +866,8 @@
         "setting.directional_screen_space_shadow_quality.label": "Ombre screen-space del sole",
         "setting.directional_shadow_quality.about": "Qualità delle ombre del sole.",
         "setting.directional_shadow_quality.label": "Qualità delle ombre del sole",
+        "setting.draw_distance.about": "Fin dove oggetti ed erba mantengono il loro dettaglio, come quota del valore del gioco (da 20% a 150%); sotto il 100% anche gli oggetti piccoli smettono prima di essere disegnati, il che alleggerisce la CPU. Scala insieme la distanza di dettaglio degli oggetti, quella dell'erba e la dimensione di scarto degli oggetti piccoli; uno di questi impostato a mano mantiene il proprio valore.",
+        "setting.draw_distance.label": "Distanza di visualizzazione",
         "setting.exposure.about": "Schiarisce o scurisce l’immagine, prima dell’interfaccia (da -2 a +2 EV). +1 è il doppio della luce. L’esposizione del titolo resta. Si applica subito e si salva senza riavviare.",
         "setting.exposure.label": "Esposizione",
         "setting.first_person.about": "La vista dagli occhi del personaggio, a piedi e in guida (il gioco la ha, ma nessun controllo la raggiunge). Anche F7 la attiva. Solo versione del gioco 1.0.2.1.",

@@ -868,6 +868,8 @@
         "setting.directional_screen_space_shadow_quality.label": "太陽螢幕陰影",
         "setting.directional_shadow_quality.about": "太陽陰影品質。",
         "setting.directional_shadow_quality.label": "太陽陰影品質",
+        "setting.draw_distance.about": "物體和草地保持細節的距離，按遊戲本身數值的比例（20% 到 150%）；低於 100% 時小物體也會更早不再繪製，從而減輕 CPU 負擔。同時縮放物體細節距離、草地細節距離和小物體剔除尺寸；其中手動設定的項目保留自己的值。",
+        "setting.draw_distance.label": "繪製距離",
         "setting.exposure.about": "在介面之前調亮或調暗畫面（-2 到 +2 EV）。+1 為兩倍光量。作品自身的曝光保持不變。立即生效，無需重新啟動即可儲存。",
         "setting.exposure.label": "曝光",
         "setting.first_person.about": "以角色視角觀看，步行和駕駛時皆可（遊戲內建但沒有按鍵可開啟）。也可按 F7 切換。僅限遊戲版本 1.0.2.1。",

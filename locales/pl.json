@@ -865,6 +865,8 @@
         "setting.directional_screen_space_shadow_quality.label": "Cienie słońca (ekranowe)",
         "setting.directional_shadow_quality.about": "Jakość cieni słońca.",
         "setting.directional_shadow_quality.label": "Cienie słońca",
+        "setting.draw_distance.about": "Jak daleko obiekty i trawa zachowują szczegóły, jako część wartości z gry (od 20% do 150%); poniżej 100% małe obiekty też szybciej przestają być rysowane, co odciąża procesor. Skaluje razem dystans szczegółów obiektów, dystans szczegółów trawy i rozmiar odrzucania małych obiektów; ustawiony ręcznie z nich zachowuje własną wartość.",
+        "setting.draw_distance.label": "Zasięg rysowania",
         "setting.exposure.about": "Rozjaśnia lub przyciemnia obraz przed interfejsem (od -2 do +2 EV). +1 to dwa razy więcej światła. Własna ekspozycja tytułu zostaje. Działa od razu i zapisuje się bez restartu.",
         "setting.exposure.label": "Ekspozycja",
         "setting.first_person.about": "Widok oczami postaci, pieszo i w pojeździe (gra go zawiera, ale żadne jej sterowanie go nie włącza). F7 również go przełącza. Tylko wersja gry 1.0.2.1.",
