@@ -455,6 +455,13 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "heat_haze", store: Store::Menu, values: ON_OFF, first: Some("DARNER_NO_HEAT_HAZE") },
     // DLSS Ray Reconstruction (`DARNER_RR=1`): off by default, at the next start.
     Start { key: "ray_reconstruction", store: Store::Menu, values: OFF_ON, first: Some("DARNER_RR") },
+    // Its model (`DARNER_RR_PRESET`): NGX's own pick by default, or the transformer presets D and E.
+    Start {
+        key: "rr_preset",
+        store: Store::Menu,
+        values: &[("", "menu.choice.auto"), ("d", "D"), ("e", "E")],
+        first: Some("DARNER_RR_PRESET"),
+    },
     Start {
         key: "weather",
         store: Store::Menu,

@@ -32,6 +32,8 @@ fn switch_of(key: &str, saved: Option<&str>) -> Option<(&'static str, String)> {
         "heat_haze" => (saved == Some("0")).then(|| ("DARNER_NO_HEAT_HAZE", "1".to_owned())),
         // DLSS Ray Reconstruction, asked only when its row is on (`1`).
         "ray_reconstruction" => (saved == Some("1")).then(|| ("DARNER_RR", "1".to_owned())),
+        // Its preset: NGX's own choice unless D or E is picked.
+        "rr_preset" => saved.filter(|v| matches!(*v, "d" | "e")).map(|v| ("DARNER_RR_PRESET", v.to_ascii_uppercase())),
         _ => None,
     }
 }
@@ -47,7 +49,7 @@ const EFFECTS: [(&str, &str); 6] = [
 ];
 
 /// The rows [`menu_choices`] reads.
-const ROWS: [&str; 13] = [
+const ROWS: [&str; 14] = [
     "aspect_ratio",
     "adapter",
     "sharpener",
@@ -61,6 +63,7 @@ const ROWS: [&str; 13] = [
     "heat_haze",
     "weather",
     "ray_reconstruction",
+    "rr_preset",
 ];
 
 /// Each row's switch from the menu's file (`value`: a key's saved value),
@@ -166,6 +169,11 @@ mod tests {
         assert_eq!(switch_of("ray_reconstruction", Some("0")), None);
         assert_eq!(switch_of("ray_reconstruction", Some("1")), Some(("DARNER_RR", "1".to_owned())));
         assert!(ROWS.contains(&"ray_reconstruction"));
+        assert_eq!(switch_of("rr_preset", None), None);
+        assert_eq!(switch_of("rr_preset", Some("")), None);
+        assert_eq!(switch_of("rr_preset", Some("e")), Some(("DARNER_RR_PRESET", "E".to_owned())));
+        assert_eq!(switch_of("rr_preset", Some("x")), None);
+        assert!(ROWS.contains(&"rr_preset"));
     }
 
     /// The heat haze stays unless its row is off.
