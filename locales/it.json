@@ -323,6 +323,8 @@
         "look.section.start": "Avvio",
         "look.section.texture_memory": "Texture",
         "look.section.title_fixes": "Correzioni del codice del gioco",
+        "heap_offer.text": "Il driver NVIDIA tiene gli shader del gioco nel suo heap predefinito da 512 MiB. Il gioco ne richiede di più, ed è la causa più comune dei crash \"dispositivo rimosso\" (0x887A0005).\n\nAumentarlo a 2048 MiB ora? Windows chiede una volta il permesso di amministratore, poi il gioco si riavvia.\n\n(Se scegli No, non verrà più chiesto. Il comando nv-profile di Darner fa lo stesso in seguito.)",
+        "heap_offer.title": "Heap degli shader NVIDIA",
         "look.section.players": "Profili",
         "look.add_player.label": "Aggiungi profilo",
         "look.add_player.value": "Aggiungi",

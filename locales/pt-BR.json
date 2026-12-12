@@ -322,6 +322,8 @@
         "look.section.start": "Início",
         "look.section.texture_memory": "Texturas",
         "look.section.title_fixes": "Correções do código do jogo",
+        "heap_offer.text": "O driver da NVIDIA guarda os shaders do jogo no heap padrão de 512 MiB. O jogo precisa de mais, e essa é a causa mais comum dos travamentos \"dispositivo removido\" (0x887A0005).\n\nAumentar para 2048 MiB agora? O Windows pede permissão de administrador uma vez e o jogo reinicia.\n\n(Se escolher Não, não será perguntado de novo. O comando nv-profile do Darner faz o mesmo depois.)",
+        "heap_offer.title": "Heap de shaders da NVIDIA",
         "look.section.players": "Perfis",
         "look.add_player.label": "Adicionar perfil",
         "look.add_player.value": "Adicionar",

@@ -325,6 +325,8 @@
         "look.section.start": "啟動",
         "look.section.texture_memory": "紋理",
         "look.section.title_fixes": "遊戲程式碼修正",
+        "heap_offer.text": "你的 NVIDIA 驅動程式把遊戲的著色器放在預設的 512 MiB 堆積中。遊戲需要更多，這是「裝置已移除」當機（0x887A0005）最常見的原因。\n\n現在提高到 2048 MiB 嗎？Windows 會要求一次系統管理員權限，然後遊戲重新啟動。\n\n（選擇「否」後不會再詢問。之後也可以用 Darner 的 nv-profile 指令完成同樣的操作。）",
+        "heap_offer.title": "NVIDIA 著色器堆積",
         "look.section.players": "玩家檔案",
         "look.add_player.label": "新增檔案",
         "look.add_player.value": "新增",

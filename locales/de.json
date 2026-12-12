@@ -326,6 +326,8 @@
         "look.section.start": "Start",
         "look.section.texture_memory": "Texturen",
         "look.section.title_fixes": "Korrekturen am Spielcode",
+        "heap_offer.text": "Dein NVIDIA-Treiber hält die Shader des Spiels im Standard-Heap von 512 MiB. Das Spiel braucht mehr, und das ist die häufigste Ursache für Abstürze mit \"Gerät entfernt\" (0x887A0005).\n\nJetzt auf 2048 MiB erhöhen? Windows fragt einmal nach Administratorrechten, dann startet das Spiel neu.\n\n(Bei Nein wirst du nicht wieder gefragt. Darners Befehl nv-profile macht das später auch.)",
+        "heap_offer.title": "NVIDIA-Shader-Heap",
         "look.section.players": "Profile",
         "look.add_player.label": "Profil hinzufügen",
         "look.add_player.value": "Hinzufügen",

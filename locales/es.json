@@ -324,6 +324,8 @@
         "look.section.start": "Inicio",
         "look.section.texture_memory": "Texturas",
         "look.section.title_fixes": "Arreglos del código del juego",
+        "heap_offer.text": "Tu controlador de NVIDIA guarda los shaders del juego en su heap predeterminado de 512 MiB. El juego necesita más, y es la causa más común de los cierres por \"dispositivo eliminado\" (0x887A0005).\n\n¿Subirlo a 2048 MiB ahora? Windows pedirá permiso de administrador una vez y el juego se reiniciará.\n\n(Si eliges No, no se volverá a preguntar. El comando nv-profile de Darner hace lo mismo más tarde.)",
+        "heap_offer.title": "Heap de shaders de NVIDIA",
         "look.section.players": "Perfiles",
         "look.add_player.label": "Añadir perfil",
         "look.add_player.value": "Añadir",

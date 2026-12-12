@@ -326,6 +326,8 @@
         "look.section.start": "启动",
         "look.section.texture_memory": "纹理",
         "look.section.title_fixes": "游戏代码修复",
+        "heap_offer.text": "你的 NVIDIA 驱动把游戏的着色器放在默认的 512 MiB 堆中。游戏需要更多，这是“设备已移除”崩溃（0x887A0005）最常见的原因。\n\n现在提高到 2048 MiB 吗？Windows 会请求一次管理员权限，然后游戏重新启动。\n\n（选择“否”后不会再询问。之后也可以用 Darner 的 nv-profile 命令完成同样的操作。）",
+        "heap_offer.title": "NVIDIA 着色器堆",
         "look.section.players": "玩家档案",
         "look.add_player.label": "添加档案",
         "look.add_player.value": "添加",

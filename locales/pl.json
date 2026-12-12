@@ -322,6 +322,8 @@
         "look.section.start": "Start",
         "look.section.texture_memory": "Tekstury",
         "look.section.title_fixes": "Poprawki kodu gry",
+        "heap_offer.text": "Sterownik NVIDIA trzyma shadery gry w domyślnej stercie 512 MiB. Gra potrzebuje więcej i to najczęstsza przyczyna awarii \"urządzenie usunięte\" (0x887A0005).\n\nZwiększyć ją teraz do 2048 MiB? Windows raz poprosi o uprawnienia administratora, potem gra uruchomi się ponownie.\n\n(Jeśli wybierzesz Nie, pytanie się nie powtórzy. Polecenie nv-profile Darnera zrobi to samo później.)",
+        "heap_offer.title": "Sterta shaderów NVIDIA",
         "look.section.players": "Profile",
         "look.add_player.label": "Dodaj profil",
         "look.add_player.value": "Dodaj",

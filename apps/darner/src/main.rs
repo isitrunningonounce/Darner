@@ -11,6 +11,7 @@ mod census;
 mod copyback;
 mod display_rows;
 mod header;
+mod heap_offer;
 mod heap_events;
 mod hooks;
 mod host_name;
@@ -382,6 +383,10 @@ fn start(args: Vec<std::ffi::OsString>) -> Result<()> {
             #[cfg(not(windows))]
             let read: Option<(Option<u32>, bool)> = None;
             darner_hle::settings::shader_heap_is(read.map(|(mb, _)| mb));
+            // NVIDIA's shader heap at the driver's 512 MiB: offered once, raised as administrator.
+            if execute {
+                heap_offer::at_start(read.map(|(mb, _)| mb));
+            }
             // NVIDIA's and AMD's files this start would use and lacks, offered once (Darner's
             // start), before the menu's choices prepare anything from their folders.
             if execute {

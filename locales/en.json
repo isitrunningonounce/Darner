@@ -323,6 +323,8 @@
         "look.section.start": "Start",
         "look.section.texture_memory": "Textures",
         "look.section.title_fixes": "Fixes of the game's code",
+        "heap_offer.text": "Your NVIDIA driver keeps the game's shaders in its default 512 MiB heap. The game outgrows it, and that is the most common cause of \"device removed\" crashes (0x887A0005).\n\nRaise it to 2048 MiB now? Windows asks for administrator permission once, then the game starts again.\n\n(If you choose No, you won't be asked again. Darner's nv-profile command does the same later.)",
+        "heap_offer.title": "NVIDIA shader heap",
         "look.section.players": "Profiles",
         "look.add_player.label": "Add profile",
         "look.add_player.value": "Add",

@@ -323,6 +323,8 @@
         "look.section.start": "Başlangıç",
         "look.section.texture_memory": "Dokular",
         "look.section.title_fixes": "Oyun kodu düzeltmeleri",
+        "heap_offer.text": "NVIDIA sürücün oyunun gölgelendiricilerini varsayılan 512 MiB yığında tutuyor. Oyun daha fazlasına ihtiyaç duyuyor ve bu, \"aygıt kaldırıldı\" çökmelerinin (0x887A0005) en yaygın nedeni.\n\nŞimdi 2048 MiB'ye çıkarılsın mı? Windows bir kez yönetici izni ister, ardından oyun yeniden başlar.\n\n(Hayır dersen bir daha sorulmaz. Darner'ın nv-profile komutu bunu daha sonra da yapar.)",
+        "heap_offer.title": "NVIDIA gölgelendirici yığını",
         "look.section.players": "Profiller",
         "look.add_player.label": "Profil ekle",
         "look.add_player.value": "Ekle",

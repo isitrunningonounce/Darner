@@ -326,6 +326,8 @@
         "look.section.start": "Démarrage",
         "look.section.texture_memory": "Textures",
         "look.section.title_fixes": "Corrections du code du jeu",
+        "heap_offer.text": "Ton pilote NVIDIA garde les shaders du jeu dans son tas par défaut de 512 Mio. Le jeu en demande plus, et c'est la cause la plus fréquente des plantages \"périphérique supprimé\" (0x887A0005).\n\nL'augmenter à 2048 Mio maintenant ? Windows demande une fois l'autorisation administrateur, puis le jeu redémarre.\n\n(Si tu choisis Non, la question ne sera plus posée. La commande nv-profile de Darner fait la même chose plus tard.)",
+        "heap_offer.title": "Tas de shaders NVIDIA",
         "look.section.players": "Profils",
         "look.add_player.label": "Ajouter un profil",
         "look.add_player.value": "Ajouter",
