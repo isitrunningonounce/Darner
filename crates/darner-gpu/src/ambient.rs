@@ -1121,19 +1121,25 @@ pub(crate) fn neutral_after(list: &HostList, role: Role, desc: &D3D12_RESOURCE_D
     true
 }
 
-/// `DARNER_AMBIENT_SPECULAR_BOUND=1` (off by default): a dispatch of the miss
-/// program whose tables hold the rays' image and no depth of the picture is
-/// followed all the same, by [`without_depth`].
+/// `DARNER_AMBIENT_SPECULAR_BOUND` (on by default; `0` or `off` disables it): a dispatch of
+/// the miss program whose tables hold the rays' image and no depth of the picture is followed
+/// all the same, by [`without_depth`].
 ///
 /// Why: in the title's first minutes (the office of the opening, sessions
-/// 2026-11-28 00:37 and 00:45) the place of the depth held a 1x1 texture and
-/// no table entry was a depth of twice the image's size, so the stand-in ran
-/// in no frame for about three minutes: 241 to 570 dispatches every ten
-/// seconds left with the sky's light, in a room a hundred times darker. Skin,
-/// glasses and eyes mirrored the sky.
+/// 2026-11-28 00:37 and 00:45) and when undeclared frame-table depth SRVs are omitted for
+/// barrier safety, no table entry holds a picture-sized depth SRV, leaving the miss pass
+/// with raw sky-cubemap light (10.0-30.0 HDR white glow) unless [`without_depth`] clamps it.
+fn parse_bound_asked(value: Option<&std::ffi::OsStr>) -> bool {
+    !value.is_some_and(|v| {
+        let s = v.to_string_lossy();
+        let s = s.trim();
+        s == "0" || s.eq_ignore_ascii_case("off")
+    })
+}
+
 fn bound_asked() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("DARNER_AMBIENT_SPECULAR_BOUND").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| parse_bound_asked(std::env::var_os("DARNER_AMBIENT_SPECULAR_BOUND").as_deref()))
 }
 
 /// `DARNER_AMBIENT_SPECULAR_FILL=1` (off by default; with the reflection stand-in on): every
@@ -1306,7 +1312,7 @@ pub(crate) fn note_miss(note: MissNote) {
         "a stand-in for reflections (DARNER_AMBIENT_SPECULAR={share},{sky}) in the last {:.0} s: \
          {} frames, {} directional passes recorded after the miss program (surfaces: {}); {} of water or the alpha layer \
          and {} without usable views left as the title had them; {} depth-free passes recorded \
-         (DARNER_AMBIENT_SPECULAR_BOUND=1: now {})",
+         (DARNER_AMBIENT_SPECULAR_BOUND: now {})",
         now.duration_since(since).as_secs_f32(),
         s.frames.swap(0, Relaxed),
         s.ran.swap(0, Relaxed),
@@ -1347,7 +1353,7 @@ pub(crate) fn without_depth(list: &HostList, views: &Views) -> bool {
             size = ?views.size,
             share,
             sky,
-            "a stand-in for reflections without the scene's depth (DARNER_AMBIENT_SPECULAR_BOUND=1)"
+            "a stand-in for reflections without the scene's depth (DARNER_AMBIENT_SPECULAR_BOUND)"
         );
     });
     list.keep(&pass.cells);
@@ -1861,6 +1867,18 @@ mod tests {
         assert!(!chroma_scrub_for(Some(s("0"))));
         assert!(!chroma_scrub_for(Some(s("off"))));
         assert!(chroma_scrub_for(Some(s("1"))));
+    }
+
+    #[test]
+    fn bound_asked_defaults_on_and_honors_off() {
+        use std::ffi::OsStr;
+        let s = OsStr::new;
+        assert!(parse_bound_asked(None));
+        assert!(parse_bound_asked(Some(s(""))));
+        assert!(parse_bound_asked(Some(s("1"))));
+        assert!(!parse_bound_asked(Some(s("0"))));
+        assert!(!parse_bound_asked(Some(s("off"))));
+        assert!(!parse_bound_asked(Some(s(" OFF "))));
     }
 
 }

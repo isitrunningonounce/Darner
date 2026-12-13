@@ -48,6 +48,39 @@ fn miss_estimated_asked() -> bool {
     *ON.get_or_init(|| std::env::var("DARNER_RAYMISS_ESTIMATED").is_ok_and(|v| v.trim() == "1"))
 }
 
+fn alpha_specular_asked(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| v.trim() == "0")
+}
+
+/// Whether the alpha miss layer is also handled by the reflection stand-in
+/// (on by default unless `DARNER_AMBIENT_SPECULAR_ALPHA=0`).
+fn alpha_too_asked() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| alpha_specular_asked(std::env::var("DARNER_AMBIENT_SPECULAR_ALPHA").ok().as_deref()))
+}
+
+/// Whether a miss dispatch for `layer` is left out instead of letting raw
+/// sky-cubemap reflections run unguarded with ray tracing off.
+fn layer_miss_left_out(
+    layer: u32,
+    keep: Option<bool>,
+    rays_found: bool,
+    opaque_estimated: impl FnOnce() -> bool,
+    alpha_estimated: impl FnOnce() -> bool,
+) -> bool {
+    if layer == crate::ambient::MISS_OPAQUE {
+        miss_left_out(keep, rays_found, opaque_estimated)
+    } else if layer == crate::ambient::MISS_ALPHA {
+        miss_left_out(keep, rays_found, alpha_estimated)
+    } else {
+        false
+    }
+}
+
+/// Mirror lights recorded and held back because a texture was in another layout.
+static MIRROR_HELD: AtomicU64 = AtomicU64::new(0);
+
+
 /// Whether a pass of ours may use title texture `resource` in `list` now in a way the
 /// layouts `ok` hold: the list's record of its layout says so, or it has no record of it
 /// (a texture of several subresources; as Darner, the title's order is trusted).
@@ -106,27 +139,32 @@ impl State {
             .unwrap_or(u32::MAX)
     }
 
-    /// Whether this dispatch of `p` is the reflections' miss program for opaque surfaces, left
-    /// out when the title's rays find nothing (ray tracing off in F1,
-    /// [`crate::rt::rays_found`]). Then nearly every ray the screen-space march does not
-    /// resolve reaches it, and it gives each the sky's light: on floors seen at a grazing
-    /// angle, a white grain the title's denoiser cannot smooth, and tunnels lit as if open to
-    /// the sky. Left out, those rays keep what the screen-space passes found. Water's are kept.
-    /// With ray tracing on, a ray that reaches it missed for real: it runs.
+    /// Whether this dispatch of `p` is the reflections' miss program for opaque or alpha surfaces,
+    /// left out when the title's rays find nothing (ray tracing off in F1, [`crate::rt::rays_found`])
+    /// and not bounded by the reflection stand-in. Then nearly every ray the screen-space march
+    /// does not resolve reaches it, and it gives each the sky's light: on floors seen at a
+    /// grazing angle or glass/clear-coat surfaces, blown-out white reflections. Left out, those rays
+    /// keep what the screen-space passes found. Water's are kept. With ray tracing on, a ray that
+    /// reaches it missed for real: it runs.
     pub(super) fn sky_miss_left_out(&self, p: &HostPipeline) -> bool {
         static KEEP: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
         let Some(Role::Miss) = p.stages.first().and_then(|s| s.shader.lighting.ambient) else {
             return false;
         };
-        self.miss_layer(p) == crate::ambient::MISS_OPAQUE
-            && miss_left_out(
-                *KEEP.get_or_init(|| std::env::var_os("DARNER_RAYMISS_KEEP").map(|v| v != "0")),
-                crate::rt::rays_found(),
-                || {
-                    (miss_estimated_asked() && crate::ambient::specular_on() || crate::ambient::fill_asked())
-                        && crate::ambient::on(Role::Miss)
-                },
-            )
+        let keep = *KEEP.get_or_init(|| std::env::var_os("DARNER_RAYMISS_KEEP").map(|v| v != "0"));
+        layer_miss_left_out(
+            self.miss_layer(p),
+            keep,
+            crate::rt::rays_found(),
+            || {
+                (miss_estimated_asked() && crate::ambient::specular_on() || crate::ambient::fill_asked())
+                    && crate::ambient::on(Role::Miss)
+            },
+            || {
+                (alpha_too_asked() && crate::ambient::specular_on() || crate::ambient::fill_asked())
+                    && crate::ambient::on(Role::Miss)
+            },
+        )
     }
 
     /// After a dispatch of `p` of `role` (`crate::ambient`): the stand-in's passes, if they
@@ -154,7 +192,7 @@ impl State {
             _ => 0,
         };
         // The alpha layer too unless `DARNER_AMBIENT_SPECULAR_ALPHA=0`.
-        let alpha_too = !std::env::var("DARNER_AMBIENT_SPECULAR_ALPHA").is_ok_and(|v| v.trim() == "0");
+        let alpha_too = alpha_too_asked();
         if role == Role::Miss && !(layer == crate::ambient::MISS_OPAQUE || (alpha_too && layer == crate::ambient::MISS_ALPHA)) {
             crate::ambient::note_miss(MissNote::Water);
             return false;
@@ -459,7 +497,8 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use super::{colour_readable, miss_left_out};
+    use super::{alpha_specular_asked, colour_readable, layer_miss_left_out, miss_left_out};
+    use crate::ambient::{MISS_ALPHA, MISS_OPAQUE};
     use windows::Win32::Graphics::Direct3D12::{
         D3D12_BARRIER_LAYOUT_GENERIC_READ, D3D12_BARRIER_LAYOUT_RENDER_TARGET, D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS,
     };
@@ -500,5 +539,20 @@ mod tests {
         assert!(!miss_left_out(None, true, || panic!("not asked with rays")));
         assert!(miss_left_out(None, false, || false));
         assert!(!miss_left_out(None, false, || true));
+    }
+
+    #[test]
+    fn alpha_miss_also_skips_when_rays_and_stand_in_are_off() {
+        assert!(layer_miss_left_out(MISS_OPAQUE, None, false, || false, || true));
+        assert!(layer_miss_left_out(MISS_ALPHA, None, false, || true, || false));
+        assert!(!layer_miss_left_out(MISS_ALPHA, None, false, || false, || true));
+        assert!(!layer_miss_left_out(MISS_ALPHA, None, true, || false, || panic!("not asked with rays")));
+        assert!(!layer_miss_left_out(MISS_ALPHA, Some(true), false, || false, || false));
+        // Water and unknown layers remain untouched.
+        assert!(!layer_miss_left_out(2, None, false, || false, || false));
+        assert!(!layer_miss_left_out(u32::MAX, None, false, || false, || false));
+        assert!(alpha_specular_asked(None));
+        assert!(!alpha_specular_asked(Some("0")));
+        assert!(!alpha_specular_asked(Some(" 0 ")));
     }
 }
