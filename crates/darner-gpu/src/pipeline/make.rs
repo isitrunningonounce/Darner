@@ -2664,6 +2664,12 @@ fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
     if crate::lighting_passes::water_light_left_out(shaders.iter().map(|s| s.hash.as_str())) {
         return Some("the water's tiled light, left out (DARNER_WATER_LIGHT=0)");
     }
+    if crate::lighting_passes::glass_resolve_left_out(shaders.iter().map(|s| s.hash.as_str())) {
+        return Some(
+            "the see-through layer's temporal resolve, left out while ray tracing is off: glasses glow indoors \
+             (DARNER_GLASS_RESOLVE=1 keeps it)",
+        );
+    }
     None
 }
 
