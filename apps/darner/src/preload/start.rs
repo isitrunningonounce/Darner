@@ -96,10 +96,14 @@ pub(crate) fn write_mark(mark: &Path) {
     }
 }
 
+const PIPELINE_LIST: &str = "created-pipelines.bin";
+const SHADER_STORE: &str = "created-shaders.bin";
+const BOOK_HEADER_BYTES: u64 = 8;
+
 /// No list (or just its eight-byte header) means the game has yet to record a pipeline.
 fn has_list(pipelines: &Path) -> bool {
-    match std::fs::metadata(pipelines.join("created-pipelines.bin")) {
-        Ok(m) => m.len() > 8,
+    match std::fs::metadata(pipelines.join(PIPELINE_LIST)) {
+        Ok(m) => m.len() > BOOK_HEADER_BYTES,
         Err(e) => e.kind() != std::io::ErrorKind::NotFound, // let the preloader report read errors
     }
 }
@@ -107,7 +111,14 @@ fn has_list(pipelines: &Path) -> bool {
 /// The files of a list of the game's pipelines that carry over to another cache: the list,
 /// its shaders, and which of them earlier runs drew (blobs and done marks are the host's and
 /// stay behind).
-const LIST_FILES: [&str; 4] = ["created-pipelines.bin", "created-shaders.bin", "drawn-pipelines.txt", "quad-pipelines.txt"];
+const LIST_FILES: [&str; 4] = [PIPELINE_LIST, SHADER_STORE, "drawn-pipelines.txt", "quad-pipelines.txt"];
+
+/// A migration source needs both the recorded pipelines and their shaders.
+fn has_preload_pair(dir: &Path) -> bool {
+    [PIPELINE_LIST, SHADER_STORE].iter().all(|name| {
+        std::fs::metadata(dir.join(name)).is_ok_and(|m| m.is_file() && m.len() > BOOK_HEADER_BYTES)
+    })
+}
 
 /// The newest list of another cache under `home` (`cache`, old Darner's, and any other
 /// `cache*` folder), for a `pipelines` folder that has none.
@@ -118,7 +129,7 @@ fn older_list(home: &Path, pipelines: &Path) -> Option<PathBuf> {
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().starts_with("cache") && e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.path().join("pipelines"))
-        .filter(|d| std::fs::canonicalize(d).map_or(true, |d| d != own) && has_list(d))
+        .filter(|d| std::fs::canonicalize(d).map_or(true, |d| d != own) && has_preload_pair(d))
         .max_by_key(|d| std::fs::metadata(d.join(LIST_FILES[0])).and_then(|m| m.modified()).ok())
 }
 
@@ -134,13 +145,21 @@ fn carry_list(home: &Path, pipelines: &Path) -> bool {
     let Some(from) = older_list(home, pipelines) else { return false };
     let copy = |name: &str| -> std::io::Result<()> {
         let src = from.join(name);
-        if !src.is_file() {
+        let required = matches!(name, PIPELINE_LIST | SHADER_STORE);
+        if !required && !src.is_file() {
             return Ok(());
         }
         let temp = pipelines.join(format!("{name}.carry-{}", std::process::id()));
-        std::fs::copy(&src, &temp).and_then(|_| std::fs::rename(&temp, pipelines.join(name))).inspect_err(|_| {
-            let _ = std::fs::remove_file(&temp);
-        })
+        std::fs::copy(&src, &temp)
+            .and_then(|bytes| {
+                if required && bytes <= BOOK_HEADER_BYTES {
+                    return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "preload book became empty"));
+                }
+                std::fs::rename(&temp, pipelines.join(name))
+            })
+            .inspect_err(|_| {
+                let _ = std::fs::remove_file(&temp);
+            })
     };
     let done = std::fs::create_dir_all(pipelines).and_then(|()| LIST_FILES.iter().rev().try_for_each(|n| copy(n)));
     match done {
@@ -460,6 +479,12 @@ mod tests {
         };
         put("cache-f3", b"VICPSOS1 older");
         put("cache", b"VICPSOS1 newest");
+        put("cache-incomplete", b"VICPSOS1 no shaders");
+        let incomplete = home.join("cache-incomplete").join("pipelines");
+        std::fs::remove_file(incomplete.join(LIST_FILES[1])).unwrap();
+        put("cache-headers-only", b"VICPSOS1 headers only");
+        let header_only = home.join("cache-headers-only").join("pipelines");
+        std::fs::write(header_only.join(LIST_FILES[1]), b"VICSHDR1").unwrap();
         std::fs::create_dir_all(home.join("other").join("pipelines")).unwrap();
         let new = home.join("cache-next").join("pipelines");
         assert!(!has_list(&new));
