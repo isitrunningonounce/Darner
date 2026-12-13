@@ -30,7 +30,7 @@
 //! Nothing is added while the stand-in for the indirect light is off or has
 //! kept no frame yet, nor while the title's rays run.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::RECT;
@@ -66,6 +66,13 @@ pub(crate) fn part(container: &[u8]) -> Option<Part> {
     part_in(container, &PARTS)
 }
 
+/// Says once for each part the hash of its program, as `DARNER_RECORD` takes
+/// it, so the pass recorder can be pointed at a mirror's draws.
+pub(crate) fn note_program(part: Part, hash: &str) {
+    static SAID: [std::sync::Once; 2] = [const { std::sync::Once::new() }; 2];
+    SAID[part as usize].call_once(|| tracing::info!(?part, program = hash, "mirror light: a mirror view's program"));
+}
+
 fn part_in(container: &[u8], t: &PartTexts) -> Option<Part> {
     if t.sky.is_in(container) {
         Some(Part::Sky)
@@ -89,26 +96,77 @@ fn parse(set: Option<&str>) -> f32 {
     }
 }
 
-/// The title texture that holds the colour of the mirror view's surfaces, as
-/// the last material mask was made from it, and the frame that was in.
-static COLOUR: AtomicUsize = AtomicUsize::new(0);
-static COLOUR_FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
+/// The colour of a mirror view's surfaces as the last material mask was made
+/// from it: the title texture, the frame that was in and the host list
+/// (`HostList::id`) its draw was recorded in. One lock, so a mask drawn on
+/// another thread cannot pair its texture with this one's list.
+#[derive(Clone, Copy)]
+pub(crate) struct Colour {
+    pub(crate) resource: usize,
+    frame: u64,
+    pub(crate) list: u64,
+}
 
-/// The mask's draw reads `resource` as the view's colour.
-pub(crate) fn note_colour(resource: usize) {
-    COLOUR.store(resource, Relaxed);
-    COLOUR_FRAME.store(crate::frame::current(), Relaxed);
+static COLOUR: Mutex<Option<Colour>> = Mutex::new(None);
+
+/// The mask's draw, recorded in host list `list`, reads `resource` as the
+/// view's colour.
+pub(crate) fn note_colour(resource: usize, list: u64) {
+    let noted = Colour { resource, frame: crate::frame::current(), list };
+    *COLOUR.lock().unwrap_or_else(|e| e.into_inner()) = Some(noted);
 }
 
 /// The colour noted in the frame being recorded, if one was (an address
 /// from an earlier frame may be of a texture the title has released).
-pub(crate) fn colour() -> Option<usize> {
-    let colour = COLOUR.load(Relaxed);
-    (colour != 0 && COLOUR_FRAME.load(Relaxed) == crate::frame::current()).then_some(colour)
+pub(crate) fn colour() -> Option<Colour> {
+    let noted = (*COLOUR.lock().unwrap_or_else(|e| e.into_inner()))?;
+    (noted.resource != 0 && noted.frame == crate::frame::current()).then_some(noted)
 }
 
-/// Passes recorded since the start, for the frame-rate line.
-pub(crate) static LIT: AtomicU64 = AtomicU64::new(0);
+/// What became of a mirror view's sky draw, for the line every ten seconds
+/// ([`note`]). Only the first few passes are logged, so without this a log
+/// cannot tell a pass that runs every frame from one that ran three times.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Outcome {
+    /// The light around was added.
+    Lit,
+    /// No mask draw noted a colour in the frame being recorded, or the colour
+    /// is the lit image itself.
+    NoColour,
+    /// The colour may not be readable here (`draw::lighting`'s
+    /// `colour_readable`).
+    Held,
+    /// The pass did not run on these images: the stand-in off, their sizes
+    /// or formats, or no pipeline (said once, [`light`]).
+    Refused,
+}
+
+static OUTCOMES: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// Counts `outcome`; every ten seconds or more, says the counts since the
+/// last line and starts them again.
+pub(crate) fn note(outcome: Outcome) {
+    OUTCOMES[outcome as usize].fetch_add(1, Relaxed);
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let now = std::time::Instant::now();
+    let Some(since) = *last else {
+        *last = Some(now);
+        return;
+    };
+    if now.duration_since(since).as_secs_f32() < 10.0 {
+        return;
+    }
+    *last = Some(now);
+    let counts = OUTCOMES.each_ref().map(|a| a.swap(0, Relaxed));
+    tracing::info!("{}", outcome_line(now.duration_since(since).as_secs_f32(), counts));
+}
+
+fn outcome_line(seconds: f32, [lit, no_colour, held, refused]: [u64; 4]) -> String {
+    format!(
+        "mirror light in the last {seconds:.0} s, mirror sky draws: lit {lit}, no colour this frame {no_colour}, held back (layout) {held}, refused {refused}"
+    )
+}
 
 const VIEWS: u32 = 64;
 
@@ -300,21 +358,32 @@ pub(crate) fn light(list: &HostList, lit: This, colour: This, rect: RECT) -> boo
     };
     // SAFETY: live resources.
     let (to, from) = unsafe { (target.GetDesc(), source.GetDesc()) };
-    if (to.Width, to.Height) != (from.Width, from.Height)
-        || to.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
-        || from.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
-        || to.SampleDesc.Count != 1
-        || from.SampleDesc.Count != 1
-    {
-        return false;
-    }
     // The colour as the title stores it: 8 bits a channel, its curve the
     // sRGB one. A typeless texture is viewed as sRGB; a plain one is decoded
     // in the pass.
-    let (view, decode) = match from.Format.0 {
-        27 | 29 => (29, 0.0f32),
-        28 => (28, 1.0),
-        _ => return false,
+    let colour_view = match from.Format.0 {
+        27 | 29 => Some((29, 0.0f32)),
+        28 => Some((28, 1.0)),
+        _ => None,
+    };
+    let Some((view, decode)) = colour_view.filter(|_| {
+        (to.Width, to.Height) == (from.Width, from.Height)
+            && to.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+            && from.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+            && to.SampleDesc.Count == 1
+            && from.SampleDesc.Count == 1
+    }) else {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            tracing::info!(
+                lit = ?[to.Width, u64::from(to.Height), u64::from(to.SampleDesc.Count)],
+                lit_format = to.Format.0,
+                colour = ?[from.Width, u64::from(from.Height), u64::from(from.SampleDesc.Count)],
+                colour_format = from.Format.0,
+                "mirror light: not added, the lit image and the colour do not match (said once)"
+            )
+        });
+        return false;
     };
     let Some(pipeline) = pass.pipeline(to.Format) else {
         return false;
@@ -362,14 +431,15 @@ pub(crate) fn light(list: &HostList, lit: This, colour: This, rect: RECT) -> boo
         l.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4));
         l.DrawInstanced(3, 1, 0, 0);
     }
-    let n = LIT.fetch_add(1, Relaxed);
-    if n < 3 {
+    static SAID: AtomicU64 = AtomicU64::new(0);
+    if SAID.fetch_add(1, Relaxed) < 3 {
         tracing::info!(
             level,
             constant,
             size = ?[to.Width, u64::from(to.Height)],
             rect = ?[rect.left, rect.top, rect.right, rect.bottom],
             format = to.Format.0,
+            colour_format = from.Format.0,
             "a mirror's view is given the light around (DARNER_MIRROR_AMBIENT)"
         );
     }
@@ -403,6 +473,20 @@ mod tests {
     fn the_pass_builds() {
         crate::host::compile(SOURCE, s!("corner"), s!("vs_5_1")).unwrap();
         crate::host::compile(SOURCE, s!("light"), s!("ps_5_1")).unwrap();
+    }
+
+    /// Each outcome has its own count, and the line names them in that order.
+    #[test]
+    fn the_outcome_line_names_each_count() {
+        let all = [Outcome::Lit, Outcome::NoColour, Outcome::Held, Outcome::Refused];
+        assert_eq!(all.map(|o| o as usize), [0, 1, 2, 3]);
+        assert_eq!(OUTCOMES.len(), all.len());
+        let line = outcome_line(10.2, [3, 540, 7, 1]);
+        assert!(line.contains("last 10 s"), "{line}");
+        assert!(line.contains("lit 3,"), "{line}");
+        assert!(line.contains("no colour this frame 540,"), "{line}");
+        assert!(line.contains("held back (layout) 7,"), "{line}");
+        assert!(line.ends_with("refused 1"), "{line}");
     }
 
     #[test]
