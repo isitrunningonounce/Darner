@@ -5,23 +5,21 @@
 //! smudge_alpha * albedo`) and the RT glass reflection (`specular_rt`) inside the same dual-source
 //! pixel shader, baking the smudges straight into HDR `Color`. In motion, reflected trees move
 //! with the virtual specular motion vectors while the smudges move with the glass pane, so DLSS-RR
-//! blurs the reflected trees wherever faint smudges cover the glass.
+//! blurs the reflected trees wherever smudges cover the glass.
 //!
-//! When `DARNER_RR=1`, this pass matches the exact SSA dataflow of dual-source forward RT glass
+//! When `DARNER_RR=1`, this pass matches two structural families of dual-source forward RT glass
 //! pixel shaders:
-//! - A per-pixel RT-glass branch `v_cmpx_eq_u32 exec_lo, -1, v_rt_flag` guarding the `0x001340`
-//!   alpha reflection texture sample (`image_sample*`).
-//! - Dual-source exports (`mrt0` + `mrt1`), with `mrt0.rgb` fed by:
-//!   `exposure * (fog_t * (fade * (dmul * albedo + spec)) - fog_in)`,
-//!   where `dmul = diffuse_lit * smudge_alpha` shares one `smudge_alpha` across R/G/B and `fade`
-//!   and `exposure` (`s_buffer_load_dword` offset `0x4`) are shared across R/G/B.
+//! 1. Standard forward glass (`v_fma_f32(dmul, albedo, spec)` followed by `v_mul_legacy_f32` fade).
+//! 2. Breakable / crack-capable glass (`v_mul_legacy_f32(dmul, albedo)` accumulated by `v_fmac_f32`,
+//!    followed by `v_fma_mix_f32` half-float fade and an optional broken-glass `v_cndmask_b32` phi).
 //!
-//! When the host supplies a non-zero UAV descriptor word via [`USER_GLASS_SMUDGE_UAV`] and the
-//! pixel's `rt_flag == -1`, the diffuse smudge term is omitted from `mrt0` (leaving pure interior
-//! transmission + pure RT reflection in HDR `Color`) and the exact post-fog, post-exposure HDR
-//! smudge radiance is blended into the host's render-resolution `RWTexture2D<float4>` UAV. When
-//! [`GLASS_SMUDGE_FULL_BIT`] is also set in the host word, `1.0 - smudge_alpha` is removed from
-//! `mrt1` transmittance and `saturate(smudge_alpha * fade)` is written to the UAV alpha channel.
+//! Both families guard the `0x001340` alpha reflection texture sample (`image_sample*`) with
+//! `v_cmpx_eq_u32 exec, -1, v_rt_flag`. When the host supplies a non-zero UAV descriptor word via
+//! [`USER_GLASS_SMUDGE_UAV`] and the pixel's `rt_flag == -1`, the diffuse smudge term is omitted
+//! from `mrt0` and the exact post-fog, post-exposure HDR smudge radiance is blended into the
+//! host's render-resolution `RWTexture2D<float4>` UAV. When [`GLASS_SMUDGE_FULL_BIT`] is set,
+//! `1.0 - smudge_alpha` is removed from `mrt1` transmittance and `saturate(smudge_alpha * fade)`
+//! is written to the UAV alpha channel.
 
 use std::collections::HashMap;
 
@@ -31,23 +29,52 @@ use crate::gfx10::{Fields, Operand};
 use crate::io::Target;
 use crate::ir::{Exit, Inst, Program, Reg, Value};
 
+/// How the smudge-diffuse term is removed from `mrt0`.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum StripSites {
+    /// Standard forward glass: three `v_fma_f32(dmul, albedo, spec)` sites; replace with `spec`.
+    FmaAdd([(usize, usize); 3]),
+    /// Breakable glass: three `v_mul_legacy_f32(dmul, albedo)` sites before `v_fmac_f32`
+    /// accumulation; replace with `0.0`.
+    MulZero([(usize, usize); 3]),
+}
+
+/// How the per-pixel opacity fade multiplier is encoded in the shader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FadeVal {
+    F32(Value),
+    F16Lo(Value),
+    F16Hi(Value),
+}
+
+impl FadeVal {
+    fn value(self) -> Value {
+        match self {
+            FadeVal::F32(v) | FadeVal::F16Lo(v) | FadeVal::F16Hi(v) => v,
+        }
+    }
+}
+
 /// Matched SSA sites and values for splitting glass smudges out of one pixel shader.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Plan {
     /// SSA value tested against `-1` before sampling the RT alpha reflection texture.
     pub rt_flag: Value,
-    /// `(block, inst)` of the three `v_fma_f32(dmul, albedo, spec)` instructions for `[R, G, B]`.
-    pub add_sites: [(usize, usize); 3],
+    /// Sites where the diffuse smudge term is stripped from `mrt0`.
+    pub strip_sites: StripSites,
     /// Optional `(block, inst, op_idx)` of the three `mrt1` `v_fma_f32(trans, 1 - smudge_alpha, -1)`
     /// instructions for `[R, G, B]`, where `op_idx` (`0` or `1`) names the `1 - smudge_alpha` src.
     pub mrt1_trans_sites: Option<[(usize, usize, usize); 3]>,
     /// SSA values needed at `mrt0_site` to compute `dmul * albedo * fade * fog_t * exposure`.
     pub dmul: [Value; 3],
     pub albedo: [Value; 3],
-    pub fade: Value,
+    pub fade: FadeVal,
     pub fog_t: [Value; 3],
     pub exposure: Value,
     pub smudge_alpha: Value,
+    /// When breakable-glass masking is present, skip UAV store on shattered holes (`mrt0 == 0` and
+    /// `mrt1.r == 1.0`).
+    pub broken_hole_check: Option<([Value; 3], Value)>,
     /// `(block, inst)` of `exp mrt0`.
     pub mrt0_site: (usize, usize),
 }
@@ -62,6 +89,10 @@ fn operand_value(inst: &Inst, op: Operand) -> Option<Value> {
 
 fn is_neg_one_int(op: Operand) -> bool {
     matches!(op, Operand::Const(193) | Operand::Literal(0xFFFF_FFFF))
+}
+
+fn is_zero_const(op: Operand) -> bool {
+    matches!(op, Operand::Const(128) | Operand::Literal(0))
 }
 
 fn is_pos_one_f32(op: Operand, neg: bool) -> bool {
@@ -150,6 +181,110 @@ fn is_mul_f32(inst: &Inst) -> Option<(Value, Value)> {
     Some((operand_value(inst, v.src[0])?, operand_value(inst, v.src[1])?))
 }
 
+/// Matches a fade scale multiply: either `v_mul_legacy_f32(a, b)` or
+/// `v_fma_mix_f32(tot, sel_lo/hi(fade_f16), 0)`.
+fn fade_mul_pairs(inst: &Inst) -> Vec<(FadeVal, Value)> {
+    if let Some((a, b)) = is_mul_f32(inst) {
+        return vec![(FadeVal::F32(a), b), (FadeVal::F32(b), a)];
+    }
+    if inst.name() != "v_fma_mix_f32" {
+        return Vec::new();
+    }
+    let Fields::Valu(v) = &inst.fields else {
+        return Vec::new();
+    };
+    if v.src.len() != 3 || v.neg != 0 || v.neg_hi != 0 || v.clamp || v.omod != 0 || !is_zero_const(v.src[2]) {
+        return Vec::new();
+    }
+    let (Some(v0), Some(v1)) = (operand_value(inst, v.src[0]), operand_value(inst, v.src[1])) else {
+        return Vec::new();
+    };
+    let f16_0 = (v.opsel_hi & 1) != 0;
+    let f16_1 = (v.opsel_hi & 2) != 0;
+    let mut out = Vec::new();
+    if !f16_0 {
+        let fade1 = if f16_1 {
+            if (v.opsel & 2) != 0 { FadeVal::F16Hi(v1) } else { FadeVal::F16Lo(v1) }
+        } else {
+            FadeVal::F32(v1)
+        };
+        out.push((fade1, v0));
+    }
+    if !f16_1 {
+        let fade0 = if f16_0 {
+            if (v.opsel & 1) != 0 { FadeVal::F16Hi(v0) } else { FadeVal::F16Lo(v0) }
+        } else {
+            FadeVal::F32(v0)
+        };
+        out.push((fade0, v1));
+    }
+    out
+}
+
+/// Unwraps a breakable-glass `Phi(x, v_cndmask_b32(x, const, cond))` back to `x`.
+/// Returns `(unwrapped, was_unwrapped)`.
+fn unwrap_cndmask_phi(
+    p: &Program,
+    defs: &HashMap<Value, (usize, usize)>,
+    phis: &HashMap<Value, usize>,
+    v: Value,
+) -> (Value, bool) {
+    let Some(&pb) = phis.get(&v) else {
+        return (v, false);
+    };
+    let Some(phi) = p.blocks[pb].phis.iter().find(|ph| ph.value == v) else {
+        return (v, false);
+    };
+    if phi.args.len() != 2 {
+        return (v, false);
+    }
+    for (keep_idx, mask_idx) in [(0, 1), (1, 0)] {
+        let keep = phi.args[keep_idx];
+        let masked = phi.args[mask_idx];
+        let Some(&(mb, mi)) = defs.get(&masked) else {
+            continue;
+        };
+        let inst = &p.blocks[mb].insts[mi];
+        if inst.name() != "v_cndmask_b32" {
+            continue;
+        }
+        let Fields::Valu(fv) = &inst.fields else {
+            continue;
+        };
+        if fv.src.len() >= 2 && operand_value(inst, fv.src[0]) == Some(keep) {
+            return (keep, true);
+        }
+    }
+    (v, false)
+}
+
+/// Walks backwards through `v_fmac_f32` accumulator reads (`dst_in + a * b`) to the initial
+/// `v_mul_legacy_f32` value (used by breakable-glass shaders where `dmul * albedo` is computed
+/// first and refraction + specular are accumulated on top via `v_fmac_f32`).
+fn unwind_fmac_base(p: &Program, defs: &HashMap<Value, (usize, usize)>, mut v: Value) -> Option<(usize, usize)> {
+    let mut steps = 0usize;
+    loop {
+        let &(b, i) = defs.get(&v)?;
+        let inst = &p.blocks[b].insts[i];
+        if inst.name() == "v_fmac_f32" {
+            if steps >= 4 {
+                return None;
+            }
+            let Fields::Valu(fv) = &inst.fields else {
+                return None;
+            };
+            let Operand::Vector { reg, .. } = fv.dst? else {
+                return None;
+            };
+            // `v_fmac_f32` reads the previous accumulator value from its destination VGPR.
+            v = inst.read(Reg::V(reg))?;
+            steps += 1;
+            continue;
+        }
+        return (steps > 0 && is_mul_f32(inst).is_some()).then_some((b, i));
+    }
+}
+
 fn is_exposure_load(inst: &Inst) -> bool {
     inst.name() == "s_buffer_load_dword"
         && matches!(inst.fields, Fields::Smem { offset: 4, .. })
@@ -168,7 +303,7 @@ fn find_rt_flag(p: &Program) -> Option<Value> {
         if !has_rt_desc || !has_sample {
             continue;
         }
-        // Look for `v_cmpx_eq_u32 exec_lo, -1, v_rt_flag` right before the branch.
+        // Look for `v_cmpx_eq_u32 exec[_lo], -1, v_rt_flag` right before the branch.
         for inst in block.insts.iter().rev().take(4) {
             if inst.name() != "v_cmpx_eq_u32" {
                 continue;
@@ -194,6 +329,28 @@ fn find_rt_flag(p: &Program) -> Option<Value> {
         }
     }
     None
+}
+
+/// Checks if `mrt1_fade` matches the `fade` used for `mrt0` (either identical `Value` or
+/// `v_cvt_f32_f16` of the same half-float source).
+fn fade_matches(p: &Program, defs: &HashMap<Value, (usize, usize)>, fade: FadeVal, mrt1_fade: Value) -> bool {
+    if fade == FadeVal::F32(mrt1_fade) {
+        return true;
+    }
+    let Some(&(b, i)) = defs.get(&mrt1_fade) else {
+        return false;
+    };
+    let inst = &p.blocks[b].insts[i];
+    if inst.name() != "v_cvt_f32_f16" {
+        return false;
+    }
+    let Fields::Valu(v) = &inst.fields else {
+        return false;
+    };
+    if v.src.len() != 1 {
+        return false;
+    }
+    operand_value(inst, v.src[0]) == Some(fade.value())
 }
 
 /// Detects a forward dual-source RT glass pixel shader and returns its smudge-split plan.
@@ -225,14 +382,14 @@ pub(super) fn detect(parts: &Parts) -> Option<Plan> {
         }
     }
 
-    // 1. Exposure multiply: `hdr[ch] = exposure * fog_out[ch]` with shared SGPR exposure loaded from offset 4.
+    // 1. Exposure multiply: `hdr[ch] = exposure * maybe_broken[ch]` with shared SGPR exposure at offset 4.
     let mut exp_pairs = [(Value(0), Value(0)); 3];
     for ch in 0..3 {
         let &(b, i) = defs.get(&hdr[ch])?;
         exp_pairs[ch] = is_mul_f32(&p.blocks[b].insts[i])?;
     }
     let mut exposure = None;
-    let mut fog_out = [Value(0); 3];
+    let mut pre_exp = [Value(0); 3];
     for cand in [exp_pairs[0].0, exp_pairs[0].1] {
         let Some(&(eb, ei)) = defs.get(&cand) else {
             continue;
@@ -254,11 +411,20 @@ pub(super) fn detect(parts: &Parts) -> Option<Plan> {
         }
         if ok {
             exposure = Some(cand);
-            fog_out = outs;
+            pre_exp = outs;
             break;
         }
     }
     let exposure = exposure?;
+
+    // Unwrap optional breakable-glass `Phi(fog_out, cndmask(fog_out, 0, broken))`.
+    let mut fog_out = [Value(0); 3];
+    let mut any_broken_phi = false;
+    for ch in 0..3 {
+        let (unwrapped, was) = unwrap_cndmask_phi(p, &defs, &phis, pre_exp[ch]);
+        fog_out[ch] = unwrapped;
+        any_broken_phi |= was;
+    }
 
     // 2. Fog FMA: `fog_out[ch] = c_scaled[ch] * fog_t[ch] - fog_in[ch]`.
     let mut fog_cands: [[(Value, Value); 2]; 3] = [[(Value(0), Value(0)); 2]; 3];
@@ -279,37 +445,29 @@ pub(super) fn detect(parts: &Parts) -> Option<Plan> {
         fog_cands[ch] = [(s0, s1), (s1, s0)];
     }
 
-    // 3. Fade multiply: `c_scaled[ch] = fade * c_tot[ch]` sharing one `fade` across R, G, B.
+    // 3. Fade multiply: `c_scaled[ch] = fade * c_tot[ch]` (either `v_mul_legacy_f32` or `v_fma_mix_f32`).
     let mut matched_fade = None;
     'fade: for o0 in 0..2 {
         let (sc0, ft0) = fog_cands[0][o0];
         let Some(&(b0, i0)) = defs.get(&sc0) else {
             continue;
         };
-        let Some((a0, b0v)) = is_mul_f32(&p.blocks[b0].insts[i0]) else {
-            continue;
-        };
-        for (fade_cand, tot0) in [(a0, b0v), (b0v, a0)] {
+        for (fade_cand, tot0) in fade_mul_pairs(&p.blocks[b0].insts[i0]) {
             let mut tots = [tot0, Value(0), Value(0)];
             let mut fts = [ft0, Value(0), Value(0)];
             let mut ok = true;
             for ch in 1..3 {
                 let mut found_ch = None;
-                for ox in 0..2 {
+                'ch_loop: for ox in 0..2 {
                     let (scx, ftx) = fog_cands[ch][ox];
                     let Some(&(bx, ix)) = defs.get(&scx) else {
                         continue;
                     };
-                    let Some((ax, bxv)) = is_mul_f32(&p.blocks[bx].insts[ix]) else {
-                        continue;
-                    };
-                    if ax == fade_cand {
-                        found_ch = Some((bxv, ftx));
-                        break;
-                    }
-                    if bxv == fade_cand {
-                        found_ch = Some((ax, ftx));
-                        break;
+                    for (fx, totx) in fade_mul_pairs(&p.blocks[bx].insts[ix]) {
+                        if fx == fade_cand {
+                            found_ch = Some((totx, ftx));
+                            break 'ch_loop;
+                        }
                     }
                 }
                 let Some((totx, ftx)) = found_ch else {
@@ -327,82 +485,102 @@ pub(super) fn detect(parts: &Parts) -> Option<Plan> {
     }
     let (fade, c_tot, fog_t) = matched_fade?;
 
-    // 4. Smudge-add FMA: `c_tot[ch] = dmul[ch] * albedo[ch] + spec[ch]` where
-    //    `dmul[ch] = diffuse_lit[ch] * smudge_alpha` sharing one `smudge_alpha` across R, G, B.
-    let mut add_sites = [(0usize, 0usize); 3];
-    let mut add_pairs: [[(Value, Value); 2]; 3] = [[(Value(0), Value(0)); 2]; 3];
-    for ch in 0..3 {
-        let &(b, i) = defs.get(&c_tot[ch])?;
-        let inst = &p.blocks[b].insts[i];
-        if inst.name() != "v_fma_f32" {
-            return None;
-        }
-        let Fields::Valu(v) = &inst.fields else {
-            return None;
-        };
-        if v.src.len() != 3 || v.neg != 0 || v.abs != 0 || v.clamp || v.omod != 0 {
-            return None;
-        }
-        let s0 = operand_value(inst, v.src[0])?;
-        let s1 = operand_value(inst, v.src[1])?;
-        // Ensure `spec[ch]` (src2) is a real register value.
-        let _spec = operand_value(inst, v.src[2])?;
-        add_sites[ch] = (b, i);
-        add_pairs[ch] = [(s0, s1), (s1, s0)];
-    }
-
-    let mut matched_smudge = None;
-    'smudge: for o0 in 0..2 {
-        let (dm0, alb0) = add_pairs[0][o0];
-        let Some(&(b0, i0)) = defs.get(&dm0) else {
-            continue;
-        };
-        let Some((a0, b0v)) = is_mul_f32(&p.blocks[b0].insts[i0]) else {
-            continue;
-        };
-        for alpha_cand in [a0, b0v] {
-            let mut dmuls = [dm0, Value(0), Value(0)];
-            let mut albedos = [alb0, Value(0), Value(0)];
-            let mut ok = true;
-            for ch in 1..3 {
-                let mut found_ch = None;
-                for ox in 0..2 {
-                    let (dmx, albx) = add_pairs[ch][ox];
-                    let Some(&(bx, ix)) = defs.get(&dmx) else {
-                        continue;
-                    };
-                    let Some((ax, bxv)) = is_mul_f32(&p.blocks[bx].insts[ix]) else {
-                        continue;
-                    };
-                    if ax == alpha_cand || bxv == alpha_cand {
-                        found_ch = Some((dmx, albx));
-                        break;
+    // 4. Smudge diffuse term:
+    //    - Family 1 (`FmaAdd`): `c_tot[ch] = v_fma_f32(dmul[ch], albedo[ch], spec[ch])`
+    //    - Family 2 (`MulZero`): `c_tot[ch]` unwinds through `v_fmac_f32` to `v_mul_legacy_f32(dmul[ch], albedo[ch])`
+    let match_shared_alpha = |pairs: [[(Value, Value); 2]; 3]| -> Option<(Value, [Value; 3], [Value; 3])> {
+        for o0 in 0..2 {
+            let (dm0, alb0) = pairs[0][o0];
+            let Some(&(b0, i0)) = defs.get(&dm0) else {
+                continue;
+            };
+            let Some((a0, b0v)) = is_mul_f32(&p.blocks[b0].insts[i0]) else {
+                continue;
+            };
+            for alpha_cand in [a0, b0v] {
+                let mut dmuls = [dm0, Value(0), Value(0)];
+                let mut albedos = [alb0, Value(0), Value(0)];
+                let mut ok = true;
+                for ch in 1..3 {
+                    let mut found_ch = None;
+                    for ox in 0..2 {
+                        let (dmx, albx) = pairs[ch][ox];
+                        let Some(&(bx, ix)) = defs.get(&dmx) else {
+                            continue;
+                        };
+                        let Some((ax, bxv)) = is_mul_f32(&p.blocks[bx].insts[ix]) else {
+                            continue;
+                        };
+                        if ax == alpha_cand || bxv == alpha_cand {
+                            found_ch = Some((dmx, albx));
+                            break;
+                        }
                     }
+                    let Some((dmx, albx)) = found_ch else {
+                        ok = false;
+                        break;
+                    };
+                    dmuls[ch] = dmx;
+                    albedos[ch] = albx;
                 }
-                let Some((dmx, albx)) = found_ch else {
-                    ok = false;
-                    break;
-                };
-                dmuls[ch] = dmx;
-                albedos[ch] = albx;
-            }
-            if ok {
-                matched_smudge = Some((alpha_cand, dmuls, albedos));
-                break 'smudge;
+                if ok {
+                    return Some((alpha_cand, dmuls, albedos));
+                }
             }
         }
-    }
-    let (smudge_alpha, dmul, albedo) = matched_smudge?;
+        None
+    };
+
+    let fma_match = (|| -> Option<(StripSites, Value, [Value; 3], [Value; 3])> {
+        let mut sites = [(0usize, 0usize); 3];
+        let mut pairs: [[(Value, Value); 2]; 3] = [[(Value(0), Value(0)); 2]; 3];
+        for ch in 0..3 {
+            let &(b, i) = defs.get(&c_tot[ch])?;
+            let inst = &p.blocks[b].insts[i];
+            if inst.name() != "v_fma_f32" {
+                return None;
+            }
+            let Fields::Valu(v) = &inst.fields else {
+                return None;
+            };
+            if v.src.len() != 3 || v.neg != 0 || v.abs != 0 || v.clamp || v.omod != 0 {
+                return None;
+            }
+            let s0 = operand_value(inst, v.src[0])?;
+            let s1 = operand_value(inst, v.src[1])?;
+            let _spec = operand_value(inst, v.src[2])?;
+            sites[ch] = (b, i);
+            pairs[ch] = [(s0, s1), (s1, s0)];
+        }
+        let (alpha, dmuls, albs) = match_shared_alpha(pairs)?;
+        Some((StripSites::FmaAdd(sites), alpha, dmuls, albs))
+    })();
+
+    let mul_match = || -> Option<(StripSites, Value, [Value; 3], [Value; 3])> {
+        let mut sites = [(0usize, 0usize); 3];
+        let mut pairs: [[(Value, Value); 2]; 3] = [[(Value(0), Value(0)); 2]; 3];
+        for ch in 0..3 {
+            let (b, i) = unwind_fmac_base(p, &defs, c_tot[ch])?;
+            let (s0, s1) = is_mul_f32(&p.blocks[b].insts[i])?;
+            sites[ch] = (b, i);
+            pairs[ch] = [(s0, s1), (s1, s0)];
+        }
+        let (alpha, dmuls, albs) = match_shared_alpha(pairs)?;
+        Some((StripSites::MulZero(sites), alpha, dmuls, albs))
+    };
+
+    let (strip_sites, smudge_alpha, dmul, albedo) = fma_match.or_else(mul_match)?;
 
     // 5. Optional MRT1 transmittance `(1 - smudge_alpha)` sites for full-opacity mode:
-    //    `mrt1[ch] = m1[ch] * fade + 1.0`, `m1[ch] = trans[ch] * one_minus_a - 1.0`,
-    //    `one_minus_a = 1.0 - smudge_alpha`.
+    //    `mrt1[ch]` (after optional broken-glass Phi) = `m1[ch] * fade_mrt1 + 1.0`,
+    //    `m1[ch] = trans[ch] * one_minus_a - 1.0`, `one_minus_a = 1.0 - smudge_alpha`.
     let mrt1_trans_sites = (|| -> Option<[(usize, usize, usize); 3]> {
         let t_vals = [mrt1.values[0]?, mrt1.values[1]?, mrt1.values[2]?];
         let mut sites = [(0usize, 0usize, 0usize); 3];
         let mut shared_one_minus_a = None;
         for ch in 0..3 {
-            let &(b1, i1) = defs.get(&t_vals[ch])?;
+            let (t_unbroken, _) = unwrap_cndmask_phi(p, &defs, &phis, t_vals[ch]);
+            let &(b1, i1) = defs.get(&t_unbroken)?;
             let inst1 = &p.blocks[b1].insts[i1];
             if inst1.name() != "v_fma_f32" {
                 return None;
@@ -418,9 +596,9 @@ pub(super) fn detect(parts: &Parts) -> Option<Plan> {
             }
             let s0 = operand_value(inst1, v1.src[0])?;
             let s1 = operand_value(inst1, v1.src[1])?;
-            let m1 = if s0 == fade {
+            let m1 = if fade_matches(p, &defs, fade, s0) {
                 s1
-            } else if s1 == fade {
+            } else if fade_matches(p, &defs, fade, s1) {
                 s0
             } else {
                 return None;
@@ -481,7 +659,10 @@ pub(super) fn detect(parts: &Parts) -> Option<Plan> {
 
     // 6. Verify strict SSA dominance for every value read at its rewrite/store site.
     let dom = dominators(p);
-    for &site in &add_sites {
+    let strip_list = match strip_sites {
+        StripSites::FmaAdd(s) | StripSites::MulZero(s) => s,
+    };
+    for &site in &strip_list {
         if !dominates(p, &dom, &defs, &phis, rt_flag, site) {
             return None;
         }
@@ -499,7 +680,7 @@ pub(super) fn detect(parts: &Parts) -> Option<Plan> {
         albedo[0],
         albedo[1],
         albedo[2],
-        fade,
+        fade.value(),
         fog_t[0],
         fog_t[1],
         fog_t[2],
@@ -513,9 +694,18 @@ pub(super) fn detect(parts: &Parts) -> Option<Plan> {
         return None;
     }
 
+    let broken_hole_check = if any_broken_phi
+        && let Some(t0) = mrt1.values[0]
+        && dominates(p, &dom, &defs, &phis, t0, mrt0.site)
+    {
+        Some((pre_exp, t0))
+    } else {
+        None
+    };
+
     Some(Plan {
         rt_flag,
-        add_sites,
+        strip_sites,
         mrt1_trans_sites,
         dmul,
         albedo,
@@ -523,6 +713,7 @@ pub(super) fn detect(parts: &Parts) -> Option<Plan> {
         fog_t,
         exposure,
         smudge_alpha,
+        broken_hole_check,
         mrt0_site: mrt0.site,
     })
 }
@@ -547,12 +738,29 @@ impl Lower<'_> {
         Ok((slot, active, full_mode))
     }
 
+    /// Rewrites `v_mul_legacy_f32` / `v_mul_f32` at a matched breakable-glass smudge multiply site.
+    pub(super) fn glass_smudge_mul(&mut self, b: usize, i: usize, r: V) -> Result<V, Why> {
+        let Some(plan) = self.glass_smudge else {
+            return Ok(r);
+        };
+        if let StripSites::MulZero(sites) = plan.strip_sites
+            && sites.contains(&(b, i))
+        {
+            let (_, active, _) = self.glass_smudge_flags(plan)?;
+            let zero_f = self.s.m.f32(0.0f32.to_bits());
+            return Ok(self.s.m.select(self.cur, active, zero_f, r));
+        }
+        Ok(r)
+    }
+
     /// Rewrites `v_fma_f32` at a matched smudge-add or `mrt1` transmittance site.
     pub(super) fn glass_smudge_fma(&mut self, b: usize, i: usize, a: V, bb: V, cc: V) -> Result<Option<V>, Why> {
         let Some(plan) = self.glass_smudge else {
             return Ok(None);
         };
-        if plan.add_sites.contains(&(b, i)) {
+        if let StripSites::FmaAdd(sites) = plan.strip_sites
+            && sites.contains(&(b, i))
+        {
             let (_, active, _) = self.glass_smudge_flags(plan)?;
             let orig = self.fmad(a, bb, cc);
             return Ok(Some(self.s.m.select(self.cur, active, cc, orig)));
@@ -572,6 +780,23 @@ impl Lower<'_> {
         Ok(None)
     }
 
+    fn glass_smudge_fade(&mut self, fade: FadeVal) -> Result<V, Why> {
+        let c = self.cur;
+        match fade {
+            FadeVal::F32(v) => self.float_of(v),
+            FadeVal::F16Lo(v) => {
+                let x = self.i32_of(v)?;
+                Ok(self.s.op(c, "legacyF16ToF32", Attr::ReadNone, self.s.t.f32, 131, &[x]))
+            }
+            FadeVal::F16Hi(v) => {
+                let x = self.i32_of(v)?;
+                let k16 = self.s.m.i32(16);
+                let hi = self.s.m.bin(c, Bin::LShr, x, k16);
+                Ok(self.s.op(c, "legacyF16ToF32", Attr::ReadNone, self.s.t.f32, 131, &[hi]))
+            }
+        }
+    }
+
     /// Writes the extracted HDR glass smudge radiance (and optional smudge alpha) into the host's
     /// bindless `RWTexture2D<float4>` UAV right after `exp mrt0`.
     pub(super) fn emit_glass_smudge_store(&mut self, b: usize, i: usize, export_guard: Option<V>) -> Result<(), Why> {
@@ -588,7 +813,7 @@ impl Lower<'_> {
         let c = self.cur;
         let zero_f = self.s.m.f32(0.0f32.to_bits());
         let one_f = self.s.m.f32(1.0f32.to_bits());
-        let fade = self.float_of(plan.fade)?;
+        let fade = self.glass_smudge_fade(plan.fade)?;
         let exposure = self.float_of(plan.exposure)?;
         let smudge_alpha = self.float_of(plan.smudge_alpha)?;
         let scale = self.s.m.bin(c, Bin::Mul, fade, exposure);
@@ -620,6 +845,23 @@ impl Lower<'_> {
         let any_ba = self.s.m.bin(c, Bin::Or, pos_b, pos_a);
         let any_pos = self.s.m.bin(c, Bin::Or, any_rg, any_ba);
         let mut guard = self.s.m.bin(c, Bin::And, active, any_pos);
+        if let Some((pre_exp, t0)) = plan.broken_hole_check {
+            // Broken-glass mask sets pre-exposure RGB to 0.0 and mrt1 transmittance to 1.0.
+            let c0 = self.float_of(pre_exp[0])?;
+            let c1 = self.float_of(pre_exp[1])?;
+            let c2 = self.float_of(pre_exp[2])?;
+            let tr = self.float_of(t0)?;
+            let z0 = self.s.m.cmp(c, pred::OEQ, c0, zero_f);
+            let z1 = self.s.m.cmp(c, pred::OEQ, c1, zero_f);
+            let z2 = self.s.m.cmp(c, pred::OEQ, c2, zero_f);
+            let t1 = self.s.m.cmp(c, pred::OEQ, tr, one_f);
+            let z01 = self.s.m.bin(c, Bin::And, z0, z1);
+            let z2t = self.s.m.bin(c, Bin::And, z2, t1);
+            let is_hole = self.s.m.bin(c, Bin::And, z01, z2t);
+            let yes = self.s.m.bool(true);
+            let not_hole = self.s.m.bin(c, Bin::Xor, is_hole, yes);
+            guard = self.s.m.bin(c, Bin::And, guard, not_hole);
+        }
         if let Some(eg) = export_guard {
             guard = self.s.m.bin(c, Bin::And, guard, eg);
         }

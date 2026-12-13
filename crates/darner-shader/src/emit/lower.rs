@@ -10919,8 +10919,16 @@ impl<'a> Lower<'a> {
                     "v_add_f32" => self.s.m.bin(c, Bin::Add, a, bb),
                     "v_sub_f32" => self.s.m.bin(c, Bin::Sub, a, bb),
                     "v_subrev_f32" => self.s.m.bin(c, Bin::Sub, bb, a),
-                    "v_mul_f32" => self.s.m.bin(c, Bin::Mul, a, bb),
-                    "v_mul_legacy_f32" => self.legacy_mul(inst, a, bb),
+                    "v_mul_f32" => {
+                        let m = self.s.m.bin(c, Bin::Mul, a, bb);
+                        let (sb, si) = self.cur_site;
+                        self.glass_smudge_mul(sb, si, m)?
+                    }
+                    "v_mul_legacy_f32" => {
+                        let m = self.legacy_mul(inst, a, bb);
+                        let (sb, si) = self.cur_site;
+                        self.glass_smudge_mul(sb, si, m)?
+                    }
                     "v_max_f32" => self.max_min(true, a, bb),
                     _ => self.max_min(false, a, bb),
                 };
