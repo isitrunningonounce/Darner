@@ -44,6 +44,11 @@ pub(super) mod theme {
     pub const MUTED: Rgb = (146, 136, 172);
     /// The shadow under every text.
     pub const SHADOW: Rgb = (5, 3, 10);
+    /// White, laid over at a part (the settings menu's action bar: its pills' outline, the
+    /// focus' fill, a menu's border and dividers).
+    pub const WHITE: Rgb = (255, 255, 255);
+    /// The ground of a menu opened from the settings menu's action bar.
+    pub const MENU_BG: Rgb = (27, 21, 43);
 }
 
 /// The scale of every box in percent for a picture `height` lines high: 100 at about 920

@@ -2,7 +2,7 @@
 //!
 //! Shown by `darner run` before the title reads its storage, only when there is more than one
 //! profile and `DARNER_PROFILE` does not already name one (a restart from F1 keeps the
-//! profile that way; F1 > Tools > Switch profile comes back here). A dark screen with one
+//! profile that way; F1's PROFILE menu comes back here). A dark screen with one
 //! round picture a profile in a row, the chosen one larger with a ring, its name under it.
 //!
 //! - Pad (any: XInput, PlayStation, generic): d-pad or left stick moves, the bottom face

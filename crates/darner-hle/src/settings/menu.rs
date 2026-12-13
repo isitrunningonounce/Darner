@@ -570,6 +570,8 @@ pub(super) fn close(s: &mut State) {
     s.menu.open = false;
     s.menu.look.choosing = None;
     s.menu.look.editing = false;
+    // A bar menu left open would open again with the settings.
+    s.menu.look.open = None;
     super::set_menu_open(false);
     s.menu.edit = None;
     s.menu.rebind = None;

@@ -13,7 +13,7 @@
 
 use std::sync::Mutex;
 
-use super::dfont::{Canvas, Face, Rgb, border, layout_scale, theme, ui_scale};
+use super::dfont::{Canvas, Face, Rgb, border, layout_scale, mix, theme, ui_scale};
 
 /// What a value is, for its colour (Darner's `value_colour`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,9 +88,84 @@ pub enum MenuRow {
         /// Tags between the name and the value (untested, restart, a key used twice...).
         tags: Vec<(String, Mark)>,
     },
-    /// Something the menu does (restart, preload, export...): a button under the list, as
-    /// Darner draws its actions, on every tab.
-    Action(String),
+}
+
+/// A place on the action bar under the list. The triggers on the left ([`ActionBar::menus`],
+/// by index) open a menu upward; the right group is the design's fixed one: the zip link,
+/// CLOSE, and the save button's main part act at once, its chevron opens a menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarSpot {
+    Menu(usize),
+    Zip,
+    Close,
+    Save,
+    /// The save button's chevron: its menu (restart, close the game).
+    SaveMore,
+}
+
+impl BarSpot {
+    /// The places of a bar with `menus` triggers, left to right: the order Left and Right
+    /// move in.
+    pub fn order(menus: usize) -> Vec<BarSpot> {
+        (0..menus).map(BarSpot::Menu).chain([BarSpot::Zip, BarSpot::Close, BarSpot::Save, BarSpot::SaveMore]).collect()
+    }
+
+    /// Whether it opens a menu rather than acting.
+    pub fn opens_menu(self) -> bool {
+        matches!(self, BarSpot::Menu(_) | BarSpot::SaveMore)
+    }
+}
+
+/// A trigger on the bar's left: its label in bold, after an optional plain prefix (the
+/// profile trigger's "PROFILE" before the name playing).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trigger {
+    pub prefix: Option<String>,
+    pub label: String,
+}
+
+/// How an entry of a bar menu is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryLook {
+    Plain,
+    /// Amber: it undoes the player's choices.
+    Warn,
+    /// A profile: the dot marks the one playing.
+    Radio(bool),
+    /// Lined up with the profiles' names under them (ADD PROFILE).
+    UnderRadios,
+}
+
+/// A line of a bar menu.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BarLine {
+    /// An entry: its label, a hint at its right (may be empty) and its look.
+    Entry { label: String, hint: String, look: EntryLook },
+    Divider,
+}
+
+/// The menu open over the list, from the bar place `from`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BarMenu {
+    pub from: BarSpot,
+    pub header: Option<String>,
+    pub lines: Vec<BarLine>,
+    /// Which of `lines` has the keyboard's (or the mouse's) focus.
+    pub focus: Option<usize>,
+    /// The panel's least width in units (wider when an entry needs it).
+    pub min_width: f32,
+}
+
+/// The action bar under the list: its labels, the place with the focus, the menu open.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActionBar {
+    /// The triggers on the left, in order ([`BarSpot::Menu`] indexes them).
+    pub menus: Vec<Trigger>,
+    pub zip: String,
+    pub close: String,
+    pub save: String,
+    pub focus: Option<BarSpot>,
+    pub open: Option<BarMenu>,
 }
 
 /// The reset question over the box: its title, its text, and the two answers.
@@ -149,6 +224,8 @@ pub struct MenuView {
     pub next_key: String,
     /// The picked QUICK card is taken: its value shows its arrows (left and right change it).
     pub editing: bool,
+    /// The action bar under the list (none: the list runs to the foot).
+    pub bar: Option<ActionBar>,
 }
 
 /// The box in units: its size, the list (its left and right, the first row's top, a row's
@@ -160,17 +237,35 @@ const LIST_RIGHT: f32 = 760.0;
 const LIST_TOP: f32 = 136.0;
 const ROW_H: f32 = 44.0;
 const ROWS: usize = 11;
-/// The rows shown when buttons stand under the list (Darner's nine), the buttons' top and
-/// height.
-const ROWS_OVER_BUTTONS: usize = 9;
-const BUTTONS_TOP: f32 = 548.0;
-const BUTTON_H: f32 = 36.0;
+/// The rows shown over the action bar, and the bar's top: 22 under the tenth row and 20
+/// over the foot's line, as the design puts it (one line always, so the box never grows).
+const ROWS_OVER_BAR: usize = 10;
+const BAR_TOP: f32 = 598.0;
 const ABOUT_LEFT: f32 = 800.0;
 const FOOT_LINE: f32 = 652.0;
-/// The middle of the foot's text, and the room between two buttons (across and down).
+/// The middle of the foot's text.
 const FOOT_TEXT: f32 = 674.0;
-const BUTTON_GAP: f32 = 10.0;
 const REPO: &str = "git.gtahub.st/trustno1/darner";
+
+/// The action bar's measures in units (the design's px on a 1200 px panel, near enough the
+/// box's 1180): its height, the room between its places, between the save button's two
+/// parts, a pill's padding left and right of its label and the chevron (8 by 5) with its gap.
+const BAR_H: f32 = 34.0;
+const BAR_GAP: f32 = 10.0;
+const SPLIT_GAP: f32 = 1.5;
+const CHEVRON_W: f32 = 8.0;
+const CHEVRON_H: f32 = 5.0;
+/// A bar menu: its room over the bar, padding, an entry's height and inner padding, a
+/// divider's height (1 and 5 above and under), the header's, the profiles' dot and the gap
+/// after it.
+const MENU_OFFSET: f32 = 8.0;
+const MENU_PAD: f32 = 6.0;
+const ENTRY_H: f32 = 34.0;
+const ENTRY_PAD: f32 = 12.0;
+const DIVIDER_H: f32 = 11.0;
+const HEADER_H: f32 = 26.0;
+const DOT: f32 = 6.0;
+const DOT_GAP: f32 = 9.0;
 
 /// The scale and size of the box for a picture `height` lines high: pixels a unit (1 at 1080
 /// lines), and the box's width and height.
@@ -193,7 +288,7 @@ fn first_shown(at: usize, total: usize, shown: usize) -> usize {
 /// row, or the wheel, never moves the list), else the least move that shows the picked row.
 pub fn list_top(top: Option<(usize, bool)>, at: Option<usize>, total: usize, shown: usize) -> usize {
     let most = total.saturating_sub(shown);
-    // A button picked (not in the list): the list stays where it is.
+    // The bar has the focus (no row picked): the list stays where it is.
     let Some(at) = at else { return top.map_or(0, |(t, _)| t.min(most)) };
     match top {
         None => first_shown(at, total, shown),
@@ -210,9 +305,9 @@ pub fn list_top(top: Option<(usize, bool)>, at: Option<usize>, total: usize, sho
     }
 }
 
-/// How many list rows a box shows: fewer when buttons sit under the list.
-pub fn rows_shown(has_buttons: bool) -> usize {
-    if has_buttons { ROWS_OVER_BUTTONS } else { ROWS }
+/// How many list rows a box shows: fewer when the action bar sits under the list.
+pub fn rows_shown(has_bar: bool) -> usize {
+    if has_bar { ROWS_OVER_BAR } else { ROWS }
 }
 
 /// The list as last painted: its tab, first row, rows in all and rows shown.
@@ -221,12 +316,17 @@ pub fn painted_list() -> Option<(usize, usize, usize, usize)> {
 }
 
 /// What lies under a point of the box (a click): a tab, a row of [`MenuView::rows`] (and
-/// whether on its arrow that steps back), or an answer to the reset question.
+/// whether on its arrow that steps back), an answer to the reset question, a place on the
+/// action bar, an entry (of [`BarMenu::lines`]) of the menu open, or anything else while a
+/// menu is open (which only closes it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
     Tab(usize),
     Row { row: usize, back: bool },
     Answer(bool),
+    Bar(BarSpot),
+    Entry(usize),
+    OffMenu,
 }
 
 /// Where the parts of the box last painted are, in pixels of the output, and the output's
@@ -242,8 +342,10 @@ struct Hits {
     answers: Vec<(bool, [u32; 4])>,
     /// The list: its tab, first row, rows in all and rows shown ([`painted_list`]).
     list: (usize, usize, usize, usize),
-    /// Which of `rows` are the buttons under the list.
-    buttons: Vec<usize>,
+    /// The action bar's places, the open menu's entries (by line) and the menu's panel.
+    bar: Vec<(BarSpot, [u32; 4])>,
+    entries: Vec<(usize, [u32; 4])>,
+    menu: Option<[u32; 4]>,
 }
 
 static LAST: Mutex<Option<Hits>> = Mutex::new(None);
@@ -277,13 +379,6 @@ pub fn painted_output() -> Option<(u32, u32)> {
 }
 
 /// What of the box last painted lies at `(x, y)` in the output's pixels.
-/// The button on the line above (or below, `down`) button `row` of the menu last painted,
-/// the one nearest it across: none if `row` is no button or no line of buttons is there.
-pub fn button_line_step(row: usize, down: bool) -> Option<usize> {
-    let last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    last.as_ref()?.button_line_step(row, down)
-}
-
 pub fn hit_at(point: (u32, u32)) -> Option<Hit> {
     LAST.lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -292,29 +387,32 @@ pub fn hit_at(point: (u32, u32)) -> Option<Hit> {
 }
 
 impl Hits {
-    fn button_line_step(&self, row: usize, down: bool) -> Option<usize> {
-        let place = |i: usize| self.rows.iter().find(|(r, ..)| *r == i).map(|(_, rect, _)| *rect);
-        let from = place(row).filter(|_| self.buttons.contains(&row))?;
-        let mid = |r: [u32; 4]| (r[0] + r[2]) / 2;
-        let lines = self.buttons.iter().filter_map(|&b| place(b).map(|r| (b, r)));
-        // The nearest line's top in that direction, then its button nearest across.
-        let line = lines
-            .clone()
-            .map(|(_, r)| r[1])
-            .filter(|&top| if down { top > from[1] } else { top < from[1] })
-            .reduce(|a, b| if down { a.min(b) } else { a.max(b) })?;
-        lines.filter(|(_, r)| r[1] == line).min_by_key(|(_, r)| mid(*r).abs_diff(mid(from))).map(|(b, _)| b)
-    }
-
     fn hit(&self, (x, y): (u32, u32)) -> Option<Hit> {
         let h = self;
-        let at = (x.checked_sub(h.at.0)?, y.checked_sub(h.at.1)?);
+        let Some(at) = x.checked_sub(h.at.0).zip(y.checked_sub(h.at.1)) else {
+            return h.menu.map(|_| Hit::OffMenu);
+        };
         if let Some((yes, _)) = h.answers.iter().find(|(_, r)| inside(*r, at)) {
             return Some(Hit::Answer(*yes));
         }
         if !h.answers.is_empty() {
             // The question takes every click while it stands.
             return None;
+        }
+        // An open menu sits over the list and takes its clicks first; its trigger still
+        // answers (a second click closes it, another trigger's opens that one instead), and
+        // anywhere else only closes it.
+        if let Some(menu) = h.menu {
+            if let Some((line, _)) = h.entries.iter().find(|(_, r)| inside(*r, at)) {
+                return Some(Hit::Entry(*line));
+            }
+            if inside(menu, at) {
+                return None;
+            }
+            return Some(h.bar.iter().find(|(_, r)| inside(*r, at)).map_or(Hit::OffMenu, |(spot, _)| Hit::Bar(*spot)));
+        }
+        if let Some((spot, _)) = h.bar.iter().find(|(_, r)| inside(*r, at)) {
+            return Some(Hit::Bar(*spot));
         }
         if let Some((tab, _)) = h.tabs.iter().find(|(_, r)| inside(*r, at)) {
             return Some(Hit::Tab(*tab));
@@ -438,24 +536,256 @@ fn cut(c: &mut Canvas, text: &str, face: Face, room: i32) -> String {
     }
 }
 
-/// Where the buttons of the action rows `buttons` (rows of `v`) go, in units at scale `k`,
-/// each as its row, left, top and width: along a line under the list, and on the next line
-/// when the line is full. Measured with `c`'s fonts only (any canvas will do).
-fn place_buttons(c: &mut Canvas, v: &MenuView, buttons: &[usize], face: Face, k: f32) -> Vec<(usize, f32, f32, f32)> {
-    let mut placed = Vec::with_capacity(buttons.len());
-    let (mut x, mut y) = (LIST_LEFT + 8.0, BUTTONS_TOP);
-    for &i in buttons {
-        let MenuRow::Action(text) = &v.rows[i] else {
+/// The action bar laid out: each place's left and right in units, the faces of its labels,
+/// and the zip link's label as drawn.
+struct BarPlaces {
+    spots: Vec<(BarSpot, f32, f32)>,
+    bold: Face,
+    plain: Face,
+    zip: String,
+}
+
+impl BarPlaces {
+    fn of(&self, spot: BarSpot) -> (f32, f32) {
+        self.spots.iter().find(|s| s.0 == spot).map_or((0.0, 0.0), |s| (s.1, s.2))
+    }
+}
+
+/// Lays `bar` out on one line under the list, at scale `k` with the text at `text` times its
+/// size: the triggers from the left, the zip link, CLOSE and the save button from the
+/// right. The bar never wraps (a second line ran into the foot and the NOW card), so a large
+/// text or long words take a smaller face first, as the tabs do, and only past the smallest
+/// is the zip link's label cut. Measured with `c`'s fonts only (any canvas will do).
+fn place_bar(c: &mut Canvas, bar: &ActionBar, text: f32, k: f32) -> BarPlaces {
+    let room = BOX_W - 2.0 * LIST_LEFT;
+    let mut size = 13.0 * text.clamp(0.8, 1.6);
+    loop {
+        let face = |bold: bool| Face::ui(((size * k).round() as u32).max(8), bold);
+        let (bold, plain) = (face(true), face(false));
+        let mut wide = |text: &str, face: Face| c.text_width(text, face) as f32 / k;
+        // A trigger: 17 left of its label, 15 right of the chevron, 9 between.
+        let trigger = |label: f32| 17.0 + label + 9.0 + CHEVRON_W + 15.0;
+        let mut widths: Vec<(BarSpot, f32)> = Vec::with_capacity(bar.menus.len() + 4);
+        for (i, menu) in bar.menus.iter().enumerate() {
+            let label = match &menu.prefix {
+                Some(prefix) => wide(prefix, plain) + 5.0 + wide(&menu.label, bold),
+                None => wide(&menu.label, bold),
+            };
+            widths.push((BarSpot::Menu(i), trigger(label)));
+        }
+        // The right group starts at the zip link.
+        let zip_at = widths.len();
+        widths.extend([
+            (BarSpot::Zip, 12.0 + wide(&bar.zip, plain)),
+            (BarSpot::Close, 20.0 + wide(&bar.close, bold)),
+            (BarSpot::Save, 34.0 + wide(&bar.save, bold)),
+            (BarSpot::SaveMore, 11.0 + CHEVRON_W + 14.0),
+        ]);
+        // A gap of 10 between each two neighbours (the flexible one between the groups at
+        // least that), but the split's between the save button's two parts.
+        let gaps = (widths.len() - 2) as f32 * BAR_GAP + SPLIT_GAP;
+        let need = widths.iter().map(|w| w.1).sum::<f32>() + gaps;
+        if need > room && size > 9.0 {
+            size -= 0.5;
+            continue;
+        }
+        let mut zip = bar.zip.clone();
+        if need > room {
+            let keep = widths[zip_at].1 - 12.0 - (need - room);
+            zip = cut(c, &bar.zip, plain, (keep * k) as i32);
+            widths[zip_at].1 = 12.0 + c.text_width(&zip, plain) as f32 / k;
+        }
+        let mut spots = Vec::with_capacity(widths.len());
+        let mut x = LIST_LEFT;
+        for &(spot, w) in &widths[..zip_at] {
+            spots.push((spot, x, x + w));
+            x += w + BAR_GAP;
+        }
+        let mut x = BOX_W - LIST_LEFT;
+        for &(spot, w) in widths[zip_at..].iter().rev() {
+            spots.push((spot, x - w, x));
+            x -= w + if spot == BarSpot::SaveMore { SPLIT_GAP } else { BAR_GAP };
+        }
+        spots.sort_by(|a, b| a.1.total_cmp(&b.1));
+        return BarPlaces { spots, bold, plain, zip };
+    }
+}
+
+/// A solid triangle pointing up, `w` wide and `h` high, its middle at `(cx, cy)`; in pixels.
+fn chevron_up(c: &mut Canvas, (cx, cy): (f32, f32), (w, h): (f32, f32), colour: Rgb) {
+    let top = cy - h / 2.0;
+    for py in top.floor() as i32..(top + h).ceil() as i32 {
+        let (y0, y1) = ((py as f32).max(top), ((py + 1) as f32).min(top + h));
+        let half = w / 2.0 * (((y0 + y1) / 2.0 - top) / h).clamp(0.0, 1.0);
+        c.shade((cx - half, y0, cx + half, y1), colour, colour, 1.0, 1.0);
+    }
+}
+
+/// A pill cut in two: rounded at the left end only (`left_end`) or the right only, the
+/// colour running from `from` to `to` across it, over what is there by `alpha`; in pixels.
+fn half_pill(c: &mut Canvas, (x0, y0, x1, y1): (f32, f32, f32, f32), left_end: bool, (from, to): (Rgb, Rgb), alpha: f32) {
+    let r = (y1 - y0) / 2.0;
+    let at = |x: f32| mix(from, to, (x - x0) / (x1 - x0).max(1.0));
+    if left_end {
+        c.round_rect((x0, y0, x0 + 2.0 * r, y1), r, from, at(x0 + 2.0 * r), alpha, None);
+        c.shade((x0 + r, y0, x1, y1), at(x0 + r), to, alpha, alpha);
+    } else {
+        c.round_rect((x1 - 2.0 * r, y0, x1, y1), r, at(x1 - 2.0 * r), to, alpha, None);
+        c.shade((x0, y0, x1 - r, y1), from, at(x1 - r), alpha, alpha);
+    }
+}
+
+/// Paints the action bar where `places` put it, and keeps where its places are.
+fn draw_bar(c: &mut Canvas, bar: &ActionBar, places: &BarPlaces, k: f32, hits: &mut Hits) {
+    let p = |x: f32| x * k;
+    let (y0, y1) = (BAR_TOP, BAR_TOP + BAR_H);
+    let mid = p(y0 + BAR_H / 2.0).round() as i32;
+    let open = bar.open.as_ref().map(|m| m.from);
+    // The focus (or a menu open from it): the design's hover fill, white at 14 %.
+    let lit = |spot: BarSpot| bar.focus == Some(spot) || open == Some(spot);
+    let pill = (y1 - y0) / 2.0;
+    for &(spot, x0, x1) in &places.spots {
+        hits.bar.push((spot, [p(x0).round() as u32, p(y0).round() as u32, p(x1).round() as u32, p(y1).round() as u32]));
+        let rect = (p(x0), p(y0), p(x1), p(y1));
+        match spot {
+            BarSpot::Menu(i) => {
+                let Some(menu) = bar.menus.get(i) else { continue };
+                if lit(spot) {
+                    c.round_rect(rect, p(pill), theme::WHITE, theme::WHITE, 0.14, None);
+                }
+                c.round_rect(rect, p(pill), theme::WHITE, theme::WHITE, 0.8, Some(p(1.5)));
+                let mut x = p(x0 + 17.0).round() as i32;
+                if let Some(prefix) = &menu.prefix {
+                    x += c.text_mid(x, mid, prefix, places.plain, theme::LABEL, false) + p(5.0).round() as i32;
+                }
+                c.text_mid(x, mid, &menu.label, places.bold, theme::TEXT, false);
+                let cx = x1 - 15.0 - CHEVRON_W / 2.0;
+                chevron_up(c, (p(cx), p(y0 + BAR_H / 2.0)), (p(CHEVRON_W), p(CHEVRON_H)), theme::TEXT);
+            }
+            BarSpot::Zip | BarSpot::Close => {
+                let (label, face, pad) = if spot == BarSpot::Zip { (&places.zip, places.plain, 6.0) } else { (&bar.close, places.bold, 10.0) };
+                if lit(spot) {
+                    c.round_rect(rect, p(pill), theme::WHITE, theme::WHITE, 0.14, None);
+                }
+                // The link is underlined always and cyan when it has the focus; CLOSE is
+                // underlined only then (the design's hover).
+                let ink = if spot == BarSpot::Zip && lit(spot) { theme::CYAN } else { theme::TEXT };
+                let w = c.text_mid(p(x0 + pad).round() as i32, mid, label, face, ink, false);
+                if spot == BarSpot::Zip || lit(spot) {
+                    let under = mid as f32 + face.px as f32 * 0.45 + p(2.0);
+                    let left = p(x0 + pad).round();
+                    c.shade((left, under, left + w as f32, under + p(1.0).max(1.0)), ink, ink, 1.0, 1.0);
+                }
+            }
+            BarSpot::Save | BarSpot::SaveMore => {
+                // The app's pink-to-cyan gradient across both parts, through its middle at
+                // the cut, as the design's two halves read as one.
+                let middle = mix(theme::PINK, theme::CYAN, 0.5);
+                let (ends, left_end) = if spot == BarSpot::Save { ((theme::PINK, middle), true) } else { ((middle, theme::CYAN), false) };
+                half_pill(c, rect, left_end, ends, 1.0);
+                if lit(spot) {
+                    half_pill(c, rect, left_end, (theme::WHITE, theme::WHITE), 0.12);
+                }
+                if spot == BarSpot::Save {
+                    c.text_mid(p(x0 + 19.0).round() as i32, mid, &bar.save, places.bold, theme::BG, false);
+                } else {
+                    let cx = x0 + 11.0 + CHEVRON_W / 2.0;
+                    chevron_up(c, (p(cx), p(y0 + BAR_H / 2.0)), (p(CHEVRON_W), p(CHEVRON_H)), theme::BG);
+                }
+            }
+        }
+    }
+}
+
+/// The open menu's panel in units (left, top, right, bottom) and where each of its lines
+/// starts: over its trigger, left edges lined up (the save menu's right edge with the save
+/// button's), `MENU_OFFSET` over the bar, as wide as its widest entry and at least its
+/// `min_width`.
+fn place_menu(c: &mut Canvas, menu: &BarMenu, places: &BarPlaces, faces: (Face, Face, Face), k: f32) -> ((f32, f32, f32, f32), Vec<f32>) {
+    let (entry, hint, header) = faces;
+    let least = menu.min_width;
+    let mut wide = |text: &str, face: Face| c.text_width(text, face) as f32 / k;
+    let mut inner = menu.header.as_deref().map_or(0.0, |h| 2.0 * ENTRY_PAD + wide(h, header));
+    for line in &menu.lines {
+        if let BarLine::Entry { label, hint: said, look } = line {
+            let indent = if matches!(look, EntryLook::Radio(_) | EntryLook::UnderRadios) { DOT + DOT_GAP } else { 0.0 };
+            let right = if said.is_empty() { 0.0 } else { 24.0 + wide(said, hint) };
+            inner = inner.max(2.0 * ENTRY_PAD + indent + wide(label, entry) + right);
+        }
+    }
+    let width = (inner + 2.0 * MENU_PAD).max(least).min(BOX_W - 16.0);
+    let mut tops = Vec::with_capacity(menu.lines.len());
+    let mut y = MENU_PAD + if menu.header.is_some() { HEADER_H } else { 0.0 };
+    for line in &menu.lines {
+        tops.push(y);
+        y += if matches!(line, BarLine::Divider) { DIVIDER_H } else { ENTRY_H };
+    }
+    let height = y + MENU_PAD;
+    let (tx0, tx1) = places.of(menu.from);
+    let x0 = if menu.from == BarSpot::SaveMore { tx1 - width } else { tx0 };
+    let x0 = x0.clamp(8.0, BOX_W - 8.0 - width);
+    let bottom = BAR_TOP - MENU_OFFSET;
+    let top = bottom - height;
+    (
+        (x0, top, x0 + width, bottom),
+        tops.into_iter().map(|t| top + t).collect(),
+    )
+}
+
+/// A bar menu's faces at the text's scale: its entries, their hints and its header.
+fn menu_faces(text: f32, k: f32) -> (Face, Face, Face) {
+    let face = |size: f32| Face::ui(((size * text.clamp(0.8, 1.6) * k).round() as u32).max(8), false);
+    (face(13.0), face(12.0), face(11.0))
+}
+
+/// Paints the open menu over everything under it, and keeps where its entries are.
+fn draw_menu(c: &mut Canvas, menu: &BarMenu, places: &BarPlaces, text: f32, k: f32, hits: &mut Hits) {
+    let p = |x: f32| x * k;
+    let (entry, hint, header) = menu_faces(text, k);
+    let ((x0, y0, x1, y1), tops) = place_menu(c, menu, places, (entry, hint, header), k);
+    let rect = |a: f32, b: f32, cc: f32, d: f32| [p(a).round() as u32, p(b).round() as u32, p(cc).round() as u32, p(d).round() as u32];
+    hits.menu = Some(rect(x0, y0, x1, y1));
+    c.round_rect((p(x0), p(y0), p(x1), p(y1)), p(10.0), theme::MENU_BG, theme::MENU_BG, 1.0, None);
+    c.round_rect((p(x0), p(y0), p(x1), p(y1)), p(10.0), theme::WHITE, theme::WHITE, 0.22, Some(p(1.0).max(1.0)));
+    if let Some(title) = &menu.header {
+        let mid = p(y0 + MENU_PAD + 6.0 + (HEADER_H - 10.0) / 2.0).round() as i32;
+        c.text_mid(p(x0 + MENU_PAD + ENTRY_PAD).round() as i32, mid, title, header, theme::MUTED, false);
+    }
+    let (ex0, ex1) = (x0 + MENU_PAD, x1 - MENU_PAD);
+    for (n, (line, &top)) in menu.lines.iter().zip(&tops).enumerate() {
+        let BarLine::Entry { label, hint: said, look } = line else {
+            let y = p(top + 5.0);
+            c.shade((p(ex0 + 6.0), y, p(ex1 - 6.0), y + p(1.0).max(1.0)), theme::WHITE, theme::WHITE, 0.14, 0.14);
             continue;
         };
-        let bw = c.text_size(text, face).0 as f32 / k + 32.0;
-        if x + bw > BOX_W - LIST_LEFT && x > LIST_LEFT + 8.0 {
-            (x, y) = (LIST_LEFT + 8.0, y + BUTTON_H + BUTTON_GAP);
+        hits.entries.push((n, rect(ex0, top, ex1, top + ENTRY_H)));
+        let mid = p(top + ENTRY_H / 2.0).round() as i32;
+        let warn = *look == EntryLook::Warn;
+        if menu.focus == Some(n) {
+            let r = (p(ex0), p(top), p(ex1), p(top + ENTRY_H));
+            if warn {
+                c.round_rect(r, p(6.0), theme::AMBER, theme::AMBER, 0.18, None);
+            } else {
+                c.round_rect(r, p(6.0), theme::PINK, theme::CYAN, 0.28, None);
+            }
         }
-        placed.push((i, x, y, bw));
-        x += bw + BUTTON_GAP;
+        let mut x = ex0 + ENTRY_PAD;
+        match look {
+            EntryLook::Radio(on) => {
+                if *on {
+                    let cy = top + ENTRY_H / 2.0;
+                    c.round_rect((p(x), p(cy - DOT / 2.0), p(x + DOT), p(cy + DOT / 2.0)), p(DOT / 2.0), theme::CYAN, theme::CYAN, 1.0, None);
+                }
+                x += DOT + DOT_GAP;
+            }
+            EntryLook::UnderRadios => x += DOT + DOT_GAP,
+            EntryLook::Plain | EntryLook::Warn => {}
+        }
+        c.text_mid(p(x).round() as i32, mid, label, entry, if warn { theme::AMBER } else { theme::TEXT }, false);
+        if !said.is_empty() {
+            c.text_mid(p(ex1 - ENTRY_PAD).round() as i32, mid, said, hint, theme::LABEL, true);
+        }
     }
-    placed
 }
 
 /// The box's picture for a picture `height` lines high: its size and the canvas.
@@ -477,21 +807,9 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
             bold,
         )
     };
-    // The actions' buttons are placed before the box is made: the box is laid out for two
-    // lines of them, and a third (13 buttons, longer words, a larger text) would run over
-    // the foot's line, so the box grows by each line past the second.
-    let buttons: Vec<usize> = (0..v.rows.len())
-        .filter(|&i| matches!(v.rows[i], MenuRow::Action(_)))
-        .collect();
-    let placed = place_buttons(&mut Canvas::new(width, 1)?, v, &buttons, font(15.0, true), k);
-    let last_line = placed.iter().map(|b| b.2).fold(BUTTONS_TOP, f32::max);
-    let extra = (last_line - BUTTONS_TOP - (BUTTON_H + BUTTON_GAP)).max(0.0);
-    let box_h = box_h + (extra * k).round() as u32;
     let mut c = Canvas::new(width, box_h)?;
     let mut hits = Hits::default();
-    let (w, h) = (BOX_W, BOX_H + extra);
-    let foot_line = FOOT_LINE + extra;
-    let foot_text = FOOT_TEXT + extra;
+    let (w, h) = (BOX_W, BOX_H);
     let hair = p(1.0).max(1.0);
     let pct = ui_scale(height.max(1));
 
@@ -643,15 +961,9 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         0.8,
     );
 
-    // The list: the rows, without the actions (buttons under it).
-    let listed: Vec<usize> = (0..v.rows.len())
-        .filter(|&i| !matches!(v.rows[i], MenuRow::Action(_)))
-        .collect();
-    let shown = if buttons.is_empty() {
-        ROWS
-    } else {
-        ROWS_OVER_BUTTONS
-    };
+    // The list: the rows, fewer over the action bar.
+    let listed: Vec<usize> = (0..v.rows.len()).collect();
+    let shown = rows_shown(v.bar.is_some());
     // The QUICK tab's cards: its first settings, three a line, over the rest of the list.
     let cards: Vec<usize> = listed
         .iter()
@@ -785,7 +1097,6 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
                 dim,
                 tags,
             } => (label, value, *tone, *toggle, *place, *pending, *dim, tags),
-            MenuRow::Action(_) => continue,
         };
         if picked {
             c.shade(
@@ -966,47 +1277,14 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         );
     }
 
-    // The actions, as buttons under the list, where `place_buttons` put them.
-    let face = font(15.0, true);
-    for &(i, x, y, bw) in &placed {
-        let MenuRow::Action(text) = &v.rows[i] else {
-            continue;
-        };
-        let (x0, x1, y0, y1) = (x, x + bw, y, y + BUTTON_H);
-        let mid = px(y + BUTTON_H / 2.0);
-        if v.picked == i {
-            c.round_rect(
-                (p(x0), p(y0), p(x1), p(y1)),
-                p(BUTTON_H / 2.0),
-                theme::PINK,
-                theme::CYAN,
-                1.0,
-                None,
-            );
-            c.text_mid(px(x0 + 16.0), mid, text, face, theme::BG, false);
-        } else {
-            c.round_rect(
-                (p(x0), p(y0), p(x1), p(y1)),
-                p(BUTTON_H / 2.0),
-                theme::TEXT,
-                theme::TEXT,
-                0.9,
-                Some(p(1.5)),
-            );
-            c.text_mid(px(x0 + 16.0), mid, text, face, theme::TEXT, false);
-        }
-        hits.rows.push((i, rect(x0, y0, x1, y1), None));
-        hits.buttons.push(i);
-    }
-
     // Beside the list: what the row picked is and does.
     let right = px(w - 36.0);
     let left = px(ABOUT_LEFT);
-    // The description stops above the buttons.
-    let mut floor = if buttons.is_empty() {
-        px(foot_line - 10.0)
+    // The description stops above the bar.
+    let mut floor = if v.bar.is_none() {
+        px(FOOT_LINE - 10.0)
     } else {
-        px(BUTTONS_TOP - 8.0)
+        px(BAR_TOP - 12.0)
     };
     // The cards at the foot of the column: what the game runs at, and what waits for a restart.
     let card_face = font(13.0, true);
@@ -1157,29 +1435,39 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     c.shade(
         (
             p(LIST_LEFT),
-            p(foot_line),
+            p(FOOT_LINE),
             p(w - LIST_LEFT),
-            p(foot_line) + hair,
+            p(FOOT_LINE) + hair,
         ),
         theme::BORDER,
         theme::BORDER,
         1.0,
         1.0,
     );
-    let link_w = c.text_mid(px(w - 36.0), px(foot_text), REPO, foot, theme::MUTED, true);
+    let link_w = c.text_mid(px(w - 36.0), px(FOOT_TEXT), REPO, foot, theme::MUTED, true);
     let build = format!("darner {}", v.build);
     let link_w = link_w
         + px(18.0)
         + c.text_mid(
             px(w - 36.0) - link_w - px(18.0),
-            px(foot_text),
+            px(FOOT_TEXT),
             &build,
             foot,
             theme::LABEL,
             true,
         );
     let note = cut(&mut c, &v.note, foot, px(w - 72.0) - link_w - px(24.0));
-    c.text_mid(px(36.0), px(foot_text), &note, foot, theme::AMBER, false);
+    c.text_mid(px(36.0), px(FOOT_TEXT), &note, foot, theme::AMBER, false);
+
+    // The action bar under the list, on one line, and its open menu over the list and the
+    // description, painted after them so it is on top.
+    if let Some(bar) = &v.bar {
+        let places = place_bar(&mut c, bar, v.text, k);
+        draw_bar(&mut c, bar, &places, k, &mut hits);
+        if let Some(menu) = &bar.open {
+            draw_menu(&mut c, menu, &places, v.text, k, &mut hits);
+        }
+    }
 
     // The reset question over the middle of the box.
     if let Some(q) = &v.question {
@@ -1383,33 +1671,157 @@ mod tests {
             prev_key: "Q".into(),
             next_key: "E".into(),
             editing: false,
+            bar: None,
         }
     }
 
-    /// F1's thirteen buttons need three lines; the box was laid out for two, so the third ran
-    /// over the foot's line (a grey line through its buttons). The box grows by the line.
-    #[test]
-    fn a_third_line_of_buttons_grows_the_box_and_stays_above_the_foot() {
-        let plain = view();
-        let (c, _) = render(&plain, 1080).expect("painted");
-        let k = c.width as f32 / BOX_W;
-        assert_eq!(c.height, (BOX_H * k).round() as u32, "no buttons: the box as laid out");
+    fn trigger(prefix: Option<&str>, label: &str) -> Trigger {
+        Trigger { prefix: prefix.map(String::from), label: label.into() }
+    }
 
-        let mut v = view();
-        let first = v.rows.len();
-        for name in [
-            "EXPORT SETTINGS", "IMPORT SETTINGS", "PRELOAD SHADERS", "CLEAR SHADER CACHE",
-            "RESET ALL TO PLAY DEFAULTS", "EXPORT SAVE (TO SAVES IN THE GAME FOLDER)",
-            "IMPORT SAVE (PICK FROM SAVES)", "AUTO-DETECT: RUN AGAIN", "ZIP LOGS FOR A BUG REPORT",
-            "CLOSE", "SAVE AND CLOSE GAME", "SAVE AND RESTART NOW", "SAVE FOR NEXT START",
-        ] {
-            v.rows.push(MenuRow::Action(name.into()));
+    /// The bar as F1 shows it in English, a profile with the longest name kept.
+    fn bar() -> ActionBar {
+        ActionBar {
+            menus: vec![
+                trigger(Some("PROFILE"), "SIXTEEN LETTERS!"),
+                trigger(None, "SETTINGS"),
+                trigger(None, "SAVE DATA"),
+                trigger(None, "SHADERS"),
+            ],
+            zip: "ZIP LOGS FOR A BUG REPORT".into(),
+            close: "CLOSE".into(),
+            save: "SAVE FOR NEXT START".into(),
+            focus: None,
+            open: None,
         }
-        let (c, h) = render(&v, 1080).expect("painted");
-        let lowest = h.rows.iter().filter(|r| r.0 >= first).map(|r| r.1[3]).max().expect("buttons");
-        let foot = c.height as f32 - (BOX_H - FOOT_LINE) * k;
-        assert!(c.height > (BOX_H * k).round() as u32, "the box grew");
-        assert!((lowest as f32) < foot, "the last button ({lowest}) ends above the foot's line ({foot})");
+    }
+
+    /// The Settings menu as F1 opens it: three entries, a divider, the amber reset.
+    fn settings_menu() -> BarMenu {
+        let entry = |label: &str, look| BarLine::Entry { label: label.into(), hint: String::new(), look };
+        BarMenu {
+            from: BarSpot::Menu(1),
+            header: None,
+            lines: vec![
+                entry("IMPORT SETTINGS\u{2026}", EntryLook::Plain),
+                entry("EXPORT SETTINGS", EntryLook::Plain),
+                entry("AUTO-DETECT: RUN AGAIN", EntryLook::Plain),
+                BarLine::Divider,
+                entry("RESET ALL TO PLAY DEFAULTS", EntryLook::Warn),
+            ],
+            focus: Some(0),
+            min_width: 250.0,
+        }
+    }
+
+    /// The old buttons wrapped onto three lines and ran into the NOW card and the foot. The
+    /// bar is one line between the list and the foot's line, inside the box, its places in
+    /// order without overlapping: at the smallest and the largest scale the box has, and
+    /// with the text at its largest (German's longer words too).
+    #[test]
+    fn the_bar_is_one_line_inside_the_box_at_every_scale_and_text_size() {
+        let mut german = bar();
+        german.menus = vec![
+            trigger(Some("PROFIL"), "SIXTEEN LETTERS!"),
+            trigger(None, "EINSTELLUNGEN"),
+            trigger(None, "SPIELSTAND"),
+            trigger(None, "SHADERS"),
+        ];
+        german.zip = "LOGS FÜR EINEN FEHLERBERICHT ZIPPEN".into();
+        german.close = "SCHLIESSEN".into();
+        german.save = "FÜR DEN NÄCHSTEN START SPEICHERN".into();
+        for height in [720, 1080, 2160, 4320] {
+            for text in [0.8, 1.0, 1.6] {
+                for labels in [bar(), german.clone()] {
+                    let mut v = view();
+                    v.text = text;
+                    v.bar = Some(labels);
+                    let (c, h) = render(&v, height).expect("painted");
+                    let (k, _, box_h) = layout(height);
+                    assert_eq!(c.height, box_h, "the box keeps its height");
+                    let order = BarSpot::order(4);
+                    assert_eq!(h.bar.len(), order.len());
+                    let (top, bottom) = (h.bar[0].1[1], h.bar[0].1[3]);
+                    let mut last_right = (LIST_LEFT * k).round() as u32;
+                    for (n, (spot, r)) in h.bar.iter().enumerate() {
+                        assert_eq!(*spot, order[n], "in order");
+                        assert_eq!((r[1], r[3]), (top, bottom), "{spot:?} on the bar's line ({height}, {text})");
+                        assert!(r[0] >= last_right, "{spot:?} overlaps the one before it ({height}, {text})");
+                        last_right = r[2];
+                    }
+                    assert!(last_right <= ((BOX_W - LIST_LEFT) * k).round() as u32, "past the box ({height}, {text})");
+                    let list_bottom = ((LIST_TOP + ROWS_OVER_BAR as f32 * ROW_H) * k).round() as u32;
+                    assert!(top > list_bottom && (bottom as f32) < FOOT_LINE * k, "between the list and the foot");
+                }
+            }
+        }
+    }
+
+    /// Each entry of the open menu is clicked where it is drawn; the divider and the panel's
+    /// padding take a click but do nothing; the trigger still answers; anywhere else (a
+    /// tab, a row, outside the box) only closes the menu. With no menu, each place of the bar
+    /// is clicked where it is drawn.
+    /// The bar takes any number of menus: with 2, 4 and 6 triggers they stay on the bar's
+    /// line in order, never overlap each other or the right group, and stay inside the box.
+    #[test]
+    fn any_number_of_menus_lays_out_without_overlap() {
+        for count in [2, 4, 6] {
+            let mut b = bar();
+            b.menus = (0..count).map(|i| trigger(None, &format!("MENU NUMBER {i}"))).collect();
+            let mut v = view();
+            v.bar = Some(b);
+            let (_, h) = render(&v, 1080).expect("painted");
+            let order = BarSpot::order(count);
+            let spots: Vec<BarSpot> = h.bar.iter().map(|s| s.0).collect();
+            assert_eq!(spots, order, "{count} menus, then the right group");
+            let mut last_right = LIST_LEFT as u32;
+            for (spot, r) in &h.bar {
+                assert_eq!((r[1], r[3]), (h.bar[0].1[1], h.bar[0].1[3]), "{spot:?} on the bar's line ({count} menus)");
+                assert!(r[0] >= last_right, "{spot:?} overlaps the one before it ({count} menus)");
+                last_right = r[2];
+            }
+            assert!(last_right <= (BOX_W - LIST_LEFT) as u32, "past the box ({count} menus)");
+        }
+    }
+
+    #[test]
+    fn the_open_menus_entries_take_their_clicks_first() {
+        let mut v = view();
+        v.bar = Some(bar());
+        let (_, h) = render(&v, 1080).expect("painted");
+        assert!(h.menu.is_none() && h.entries.is_empty());
+        for (spot, r) in &h.bar {
+            assert_eq!(h.hit(((r[0] + r[2]) / 2, (r[1] + r[3]) / 2)), Some(Hit::Bar(*spot)));
+        }
+        let menu = settings_menu();
+        let mut b = bar();
+        b.open = Some(menu.clone());
+        v.bar = Some(b);
+        let (_, h) = render(&v, 1080).expect("painted");
+        let panel = h.menu.expect("a panel");
+        let trigger = h.bar.iter().find(|s| s.0 == BarSpot::Menu(1)).expect("trigger").1;
+        assert_eq!(panel[0], trigger[0], "lined up with its trigger");
+        assert!(panel[3] < trigger[1], "over the bar");
+        let entries: Vec<usize> = h.entries.iter().map(|e| e.0).collect();
+        assert_eq!(entries, [0, 1, 2, 4], "every entry, not the divider");
+        for &(line, r) in &h.entries {
+            assert_eq!(h.hit(((r[0] + r[2]) / 2, (r[1] + r[3]) / 2)), Some(Hit::Entry(line)));
+            assert!(matches!(menu.lines[line], BarLine::Entry { .. }));
+        }
+        let divider_y = (h.entries[2].1[3] + h.entries[3].1[1]) / 2;
+        assert_eq!(h.hit(((panel[0] + panel[2]) / 2, divider_y)), None);
+        assert_eq!(h.hit(((trigger[0] + trigger[2]) / 2, (trigger[1] + trigger[3]) / 2)), Some(Hit::Bar(BarSpot::Menu(1))));
+        let tab = h.tabs[2].1;
+        assert_eq!(h.hit(((tab[0] + tab[2]) / 2, (tab[1] + tab[3]) / 2)), Some(Hit::OffMenu));
+        assert_eq!(h.hit((5000, 5000)), Some(Hit::OffMenu));
+
+        // The save menu sits right, its right edge on the save button's.
+        let mut b = bar();
+        b.open = Some(BarMenu { from: BarSpot::SaveMore, ..settings_menu() });
+        v.bar = Some(b);
+        let (_, h) = render(&v, 1080).expect("painted");
+        let chevron = h.bar.iter().find(|s| s.0 == BarSpot::SaveMore).expect("chevron").1;
+        assert!(h.menu.expect("a panel")[2].abs_diff(chevron[2]) <= 1);
     }
 
     #[test]
@@ -1444,14 +1856,14 @@ mod tests {
         assert_eq!(first_shown(10, 30, ROWS), 1);
         assert_eq!(first_shown(29, 30, ROWS), 19);
         assert_eq!(first_shown(5, 8, ROWS), 0);
-        assert_eq!(first_shown(8, 30, ROWS_OVER_BUTTONS), 1);
+        assert_eq!(first_shown(9, 30, ROWS_OVER_BAR), 1);
         // Left where it was while the picked row is on it; the wheel's page keeps it off.
         assert_eq!(list_top(Some((0, false)), Some(9), 30, 10), 0, "hover on the last row shown");
         assert_eq!(list_top(Some((5, false)), Some(15), 30, 10), 7, "a key past the bottom");
         assert_eq!(list_top(Some((5, false)), Some(3), 30, 10), 3, "a key above the top");
         assert_eq!(list_top(Some((12, true)), Some(0), 30, 10), 12, "the wheel's page");
         assert_eq!(list_top(Some((40, true)), Some(0), 30, 10), 20, "never past the end");
-        assert_eq!(list_top(Some((12, false)), None, 30, 10), 12, "a button picked: the list stays");
+        assert_eq!(list_top(Some((12, false)), None, 30, 10), 12, "the bar has the focus: the list stays");
     }
 
     /// `look::show`'s trial at 1280x720 lays the box out larger for its output than the
@@ -1487,9 +1899,9 @@ mod tests {
     }
 
     #[test]
-    fn clicks_find_the_tab_the_row_its_back_arrow_and_the_buttons() {
+    fn clicks_find_the_tab_the_row_its_back_arrow_and_the_bar() {
         let mut v = view();
-        v.rows.push(MenuRow::Action("Restart now".into()));
+        v.bar = Some(bar());
         v.rows.push(MenuRow::Setting {
             label: "Pick".into(),
             value: "A".into(),
@@ -1500,7 +1912,6 @@ mod tests {
             dim: false,
             tags: Vec::new(),
         });
-        let button = v.rows.len() - 2;
         let chooser = v.rows.len() - 1;
         v.picked = chooser;
         // Units are pixels at 1080 lines (the 1180 x 700 box), the box at (370, 190).
@@ -1510,15 +1921,10 @@ mod tests {
         assert_eq!(at(45, 95), Some(Hit::Tab(v.tabs.len() - 1)), "Q turns back");
         assert_eq!(at(1135, 95), Some(Hit::Tab(1)), "E turns on");
         assert_eq!(at(130, 95), Some(Hit::Tab(0)));
-        assert_eq!(
-            at(60, 560),
-            Some(Hit::Row {
-                row: button,
-                back: false
-            })
-        );
-        // The picked row is the last of the list, shown in the last of nine slots.
-        let y = 136 + 8 * 44 + 20;
+        assert_eq!(at(40, 615), Some(Hit::Bar(BarSpot::Menu(0))), "the bar's first trigger");
+        assert_eq!(at(1150, 615), Some(Hit::Bar(BarSpot::SaveMore)), "the save button's chevron");
+        // The picked row is the last of the list, shown in the last of ten slots.
+        let y = 136 + 9 * 44 + 20;
         assert_eq!(
             at(300, y),
             Some(Hit::Row {
@@ -1624,8 +2030,6 @@ fn tests_view() -> MenuView {
             MenuRow::Heading("CHANGED THIS SESSION".into()),
             tagged(row("Soft shadows", "Ultra", Tone::Plain, None, Some((5, 5))), &[("UNTESTED", Mark::Quiet)]),
             row("Frame-rate cap", "60", Tone::Plain, None, Some((3, 7))),
-            MenuRow::Action("SAVE AND RESTART".into()),
-            MenuRow::Action("EXPORT SETTINGS".into()),
         ],
         picked: 1,
         about_title: "PRESET".into(),
@@ -1656,7 +2060,37 @@ fn tests_view() -> MenuView {
         prev_key: "Q".into(),
         next_key: "E".into(),
         editing: false,
+        bar: Some(ActionBar {
+            menus: [(Some("PROFILE"), "PLAYER 1"), (None, "SETTINGS"), (None, "SAVE DATA"), (None, "SHADERS")]
+                .into_iter()
+                .map(|(prefix, label)| Trigger { prefix: prefix.map(String::from), label: label.into() })
+                .collect(),
+            zip: "ZIP LOGS FOR A BUG REPORT".into(),
+            close: "CLOSE".into(),
+            save: "SAVE FOR NEXT START".into(),
+            focus: None,
+            open: None,
+        }),
     };
+    if page == "menu" {
+        // The Profile menu open from the keyboard, the second profile focused.
+        let entry = |label: &str, look| BarLine::Entry { label: label.into(), hint: String::new(), look };
+        if let Some(bar) = v.bar.as_mut() {
+            bar.focus = Some(BarSpot::Menu(0));
+            bar.open = Some(BarMenu {
+                from: BarSpot::Menu(0),
+                header: Some("SWITCH PROFILE".into()),
+                lines: vec![
+                    entry("PLAYER 1", EntryLook::Radio(true)),
+                    entry("PLAYER 2", EntryLook::Radio(false)),
+                    BarLine::Divider,
+                    entry("ADD PROFILE\u{2026}", EntryLook::UnderRadios),
+                ],
+                focus: Some(1),
+                min_width: 210.0,
+            });
+        }
+    }
     if page == "pad" {
         // A PlayStation pad: its keys, and the last card taken (left and right change it).
         v.prev_key = "L1".into();

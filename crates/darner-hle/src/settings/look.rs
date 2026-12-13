@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use darner_game::settings::{Page, When};
 
-use darner_gpu::overlay::dmenu;
+use darner_gpu::overlay::dmenu::{self, BarSpot};
 
 use crate::modules::gameinput::mouse;
 
@@ -47,6 +47,11 @@ pub(super) struct Place {
     /// A QUICK card taken with Enter / A / Cross: left and right change its value until
     /// Enter or back lets it go (the arrows otherwise move between the cards).
     pub(super) editing: bool,
+    /// The action bar under the list has the focus: the place on it (none: the list).
+    pub(super) bar: Option<BarSpot>,
+    /// The bar's menu that is open (from which place) and its entry with the focus, an
+    /// index into [`entries`].
+    pub(super) open: Option<(BarSpot, usize)>,
 }
 
 /// The rows changed while the game runs, oldest first: QUICK's CHANGED THIS SESSION.
@@ -285,16 +290,12 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     ),
     (
         "look.tab.tools",
+        // What the menu does (profiles, export, preload, save...) is on the action bar under
+        // every tab ([`entries`]), not here.
         &[
-            ("look.section.players", &["*add_player", "*switch_player"]),
-            ("look.section.menu", &["*see", "*text", "*export", "*import"]),
+            ("look.section.menu", &["*see", "*text"]),
             ("look.section.folders", &["*home_folder", "*cache_folder"]),
-            ("look.section.shaders", &["*preload", "+preload_workers", "*clear_shaders"]),
-            // Darner's ACTIONS, in its order (the base's restart is its SAVE AND RESTART NOW).
-            (
-                "look.section.actions",
-                &["*reset_all", "*export_save", "*import_save", "*auto_detect", "*zip_logs", "*close", "*save_quit", "*restart", "*save_now"],
-            ),
+            ("look.section.shaders", &["+preload_workers"]),
         ],
     ),
     // Darner's last tab (`super::advanced`), its rows in Darner's order.
@@ -446,23 +447,8 @@ fn tabs(s: &State) -> Vec<Tab> {
                             if k == "*heap" {
                                 return Some(Item::Heap);
                             }
-                            if k == "*restart" {
-                                return Some(Item::Restart("look.save_restart"));
-                            }
                             if let Some(item) = tools_item(k) {
                                 return Some(item);
-                            }
-                            if k == "*preload" {
-                                return Some(Item::Restart("look.preload"));
-                            }
-                            if k == "*clear_shaders" {
-                                return Some(Item::Restart("look.clear_shaders"));
-                            }
-                            if k == "*export" {
-                                return Some(Item::Export);
-                            }
-                            if k == "*import" {
-                                return Some(Item::Import);
                             }
                             if k == "*keyboard_driving" {
                                 return Some(Item::KeyboardDriving);
@@ -516,31 +502,10 @@ fn tabs(s: &State) -> Vec<Tab> {
             None => tabs.push(Tab { name: title, sections: vec![Section { title, items }] }),
         }
     }
-    // What the menu does (restart, preload, export...): buttons under the list on every tab,
-    // as Darner shows its actions, and in no section of their own.
-    let mut actions = Vec::new();
     for t in &mut tabs {
-        for section in &mut t.sections {
-            actions.extend(section.items.iter().copied().filter(is_action));
-            section.items.retain(|i| !is_action(i));
-        }
         t.sections.retain(|s| !s.items.is_empty());
     }
     tabs.retain(|t| !t.sections.is_empty());
-    // Every button on QUICK and Tools; on the other tabs only the three that save (so the
-    // foot is one line there, not three).
-    if !actions.is_empty() {
-        for t in &mut tabs {
-            let items: Vec<Item> = if t.name == QUICK || t.name == "look.tab.tools" {
-                actions.clone()
-            } else {
-                actions.iter().copied().filter(is_save_button).collect()
-            };
-            if !items.is_empty() {
-                t.sections.push(Section { title: ACTIONS, items });
-            }
-        }
-    }
     // QUICK's second part: the rows changed this session that are not cards already.
     if let Some(quick) = tabs.iter_mut().find(|t| t.name == QUICK) {
         let cards: Vec<Item> = quick.sections.first().map(|s| s.items.clone()).unwrap_or_default();
@@ -550,12 +515,12 @@ fn tabs(s: &State) -> Vec<Tab> {
         }
     }
     // The search's results: every row whose name has all the words typed, once, in the
-    // order of the tabs (not QUICK's copies, nor the buttons).
+    // order of the tabs (not QUICK's copies).
     if let Some(words) = &s.menu.look.search {
         let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
         let mut found: Vec<Item> = Vec::new();
         for t in tabs.iter().filter(|t| t.name != QUICK) {
-            for section in t.sections.iter().filter(|s| s.title != ACTIONS) {
+            for section in &t.sections {
                 for &item in &section.items {
                     let name = format!("{} {}", label_of(s, item), t_section(section.title)).to_lowercase();
                     if !words.is_empty() && words.iter().all(|w| name.contains(w.as_str())) && !found.contains(&item) {
@@ -590,10 +555,7 @@ fn label_of(s: &State, item: Item) -> String {
         Item::Profile => t("look.profile.label").to_owned(),
         Item::ResetControls => t("look.reset_controls.label").to_owned(),
         Item::Folder(cache) => t(if cache { "look.cache_folder.label" } else { "look.home_folder.label" }).to_owned(),
-        Item::Export => t("look.share.export.label").to_owned(),
-        Item::Import => t("look.share.import.label").to_owned(),
-        Item::Restart(key) => t(&format!("{key}.label")).to_owned(),
-        item => tools_action(item).map(|key| t(&format!("{key}.label")).to_owned()).unwrap_or_default(),
+        item => action_key(item).map(|key| t(&format!("{key}.label")).to_owned()).unwrap_or_default(),
     }
 }
 
@@ -662,9 +624,6 @@ pub(super) fn search_input(s: &mut State, pressed: &[u8]) -> bool {
     changed
 }
 
-/// The section of the actions (drawn as buttons, with no heading).
-const ACTIONS: &str = "look.section.actions";
-
 /// The note of a `STARTS` row this build cannot act on yet (Darner's feature not in it):
 /// shown dimmed, with the note in place of its help; none for a row that works.
 /// Lighting rows that do nothing with the ray tracing the menu shows are dimmed too, live:
@@ -679,47 +638,11 @@ fn waiting(s: &State, i: usize) -> Option<&'static str> {
         .or_else(|| super::lighting::rays_note(s, key))
 }
 
-/// Whether a row is something the menu does rather than a setting: shown as a button.
-fn is_action(item: &Item) -> bool {
-    matches!(
-        item,
-        Item::Restart(_)
-            | Item::Export
-            | Item::Import
-            | Item::ResetAll
-            | Item::ExportSave
-            | Item::ImportSave
-            | Item::AutoDetect
-            | Item::ZipLogs
-            | Item::AddPlayer
-            | Item::SwitchPlayer
-            | Item::Close
-            | Item::SaveQuit
-            | Item::SaveNow
-    )
-
-}
-
-/// The buttons that save, shown on every tab (the others are on QUICK and Tools only).
-fn is_save_button(item: &Item) -> bool {
-    matches!(item, Item::SaveQuit | Item::SaveNow | Item::Restart("look.save_restart"))
-}
-
 /// Darner's Tools rows by their `LAYOUT` keys.
 fn tools_item(key: &str) -> Option<Item> {
     Some(match key {
         "*home_folder" => Item::Folder(false),
         "*cache_folder" => Item::Folder(true),
-        "*reset_all" => Item::ResetAll,
-        "*export_save" => Item::ExportSave,
-        "*import_save" => Item::ImportSave,
-        "*auto_detect" => Item::AutoDetect,
-        "*zip_logs" => Item::ZipLogs,
-        "*add_player" => Item::AddPlayer,
-        "*switch_player" => Item::SwitchPlayer,
-        "*close" => Item::Close,
-        "*save_quit" => Item::SaveQuit,
-        "*save_now" => Item::SaveNow,
         _ => return None,
     })
 }
@@ -739,6 +662,333 @@ fn tools_action(item: Item) -> Option<&'static str> {
         Item::SaveNow => "look.save_now",
         _ => return None,
     })
+}
+
+/// The text keys' prefix of anything the menu does (its `.label`, `.value`, `.about`).
+fn action_key(item: Item) -> Option<&'static str> {
+    match item {
+        Item::Export => Some("look.share.export"),
+        Item::Import => Some("look.share.import"),
+        Item::Restart(key) => Some(key),
+        item => tools_action(item),
+    }
+}
+
+// ---------------------------------------------------------------- the action bar
+
+/// What an entry of a bar menu does: an action (the handler its old button called), or a
+/// profile of the list (the one playing, or another to switch to).
+#[derive(Clone, Debug, PartialEq)]
+enum Entry {
+    Run(Item),
+    Profile { name: String, playing: bool },
+}
+
+/// The bar's menus by name, for the few places one behaves on its own (the Profile menu).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum BarMenuId {
+    Profile,
+    Settings,
+    SaveData,
+    Shaders,
+}
+
+/// A menu of the bar: its trigger's text key, the panel's least width in units (the
+/// design's), and its entries in order (`None`: a divider).
+struct BarMenuRow {
+    id: BarMenuId,
+    label: &'static str,
+    min_width: f32,
+    entries: &'static [Option<Item>],
+}
+
+/// The bar's menus, left to right, each a trigger with its menu. Everything about them (the
+/// triggers' labels, the menus' entries, the description, Left and Right) is read from
+/// here, so a menu is one row (and its label in `locales/`) and an entry is one item of its
+/// row. The Profile menu lists the profiles before its own entries ([`entries`]).
+const BAR_MENUS: &[BarMenuRow] = &[
+    BarMenuRow { id: BarMenuId::Profile, label: "look.bar.profile", min_width: 210.0, entries: &[Some(Item::AddPlayer)] },
+    BarMenuRow {
+        id: BarMenuId::Settings,
+        label: "look.bar.settings",
+        min_width: 250.0,
+        entries: &[Some(Item::Import), Some(Item::Export), Some(Item::AutoDetect), None, Some(Item::ResetAll)],
+    },
+    BarMenuRow { id: BarMenuId::SaveData, label: "look.bar.save_data", min_width: 290.0, entries: &[Some(Item::ImportSave), Some(Item::ExportSave)] },
+    BarMenuRow {
+        id: BarMenuId::Shaders,
+        label: "look.section.shaders",
+        min_width: 210.0,
+        entries: &[Some(Item::Restart("look.preload")), Some(Item::Restart("look.clear_shaders"))],
+    },
+];
+
+/// The save button's chevron menu and its least width: the bar's right group is the
+/// design's fixed one, not a row of [`BAR_MENUS`].
+const SAVE_MORE: &[Option<Item>] = &[Some(Item::Restart("look.save_restart")), Some(Item::SaveQuit)];
+const SAVE_MORE_WIDTH: f32 = 230.0;
+
+/// The row of [`BAR_MENUS`] a bar place triggers (none for the right group).
+fn bar_menu(spot: BarSpot) -> Option<&'static BarMenuRow> {
+    match spot {
+        BarSpot::Menu(i) => BAR_MENUS.get(i),
+        _ => None,
+    }
+}
+
+/// Whether a bar place is the Profile menu's trigger.
+fn is_profile(spot: BarSpot) -> bool {
+    bar_menu(spot).is_some_and(|m| m.id == BarMenuId::Profile)
+}
+
+/// A bar menu's entries, from the place `from` (`None`: a divider); `profiles` is each
+/// profile's name and whether it plays (only the Profile menu lists them, then a divider).
+fn entries(from: BarSpot, profiles: &[(String, bool)]) -> Vec<Option<Entry>> {
+    let own = match from {
+        BarSpot::SaveMore => SAVE_MORE,
+        spot => bar_menu(spot).map_or(&[][..], |m| m.entries),
+    };
+    let own = own.iter().map(|e| e.map(Entry::Run));
+    if !is_profile(from) {
+        return own.collect();
+    }
+    let names = profiles.iter().map(|(name, playing)| Some(Entry::Profile { name: name.clone(), playing: *playing }));
+    let divider = (!profiles.is_empty()).then_some(None);
+    names.chain(divider).chain(own).collect()
+}
+
+/// What a place of the bar does at once (none: it opens a menu).
+fn spot_item(spot: BarSpot) -> Option<Item> {
+    match spot {
+        BarSpot::Zip => Some(Item::ZipLogs),
+        BarSpot::Close => Some(Item::Close),
+        BarSpot::Save => Some(Item::SaveNow),
+        _ => None,
+    }
+}
+
+/// The profiles (`crate::profiles`), each one's name and whether it plays: read from the
+/// list's file, so only while the Profile menu is open.
+fn profiles() -> Vec<(String, bool)> {
+    let list = super::tools::profiles_data().map(|data| crate::profiles::load(&data)).unwrap_or_default();
+    let playing = crate::profiles::active().map_or_else(|| crate::profiles::MAIN.to_owned(), |p| p.id);
+    list.into_iter()
+        .map(|p| {
+            let on = p.id == playing;
+            (p.name, on)
+        })
+        .collect()
+}
+
+/// The entries of the menu open from `from` (the profiles read only for the Profile menu).
+fn entries_of(from: BarSpot) -> Vec<Option<Entry>> {
+    entries(from, &if is_profile(from) { profiles() } else { Vec::new() })
+}
+
+/// What the bar's focus stands for, for the description beside the list and a restart's
+/// second press: the entry focused in the open menu, else the place (the Profile trigger is
+/// the old SWITCH PROFILE); none for a trigger with nothing of its own.
+fn bar_subject(s: &State) -> Option<Item> {
+    let spot = s.menu.look.bar?;
+    match s.menu.look.open {
+        Some((from, at)) => match entries_of(from).get(at)? {
+            Some(Entry::Run(item)) => Some(*item),
+            Some(Entry::Profile { .. }) => Some(Item::SwitchPlayer),
+            None => None,
+        },
+        None if is_profile(spot) => Some(Item::SwitchPlayer),
+        None => spot_item(spot),
+    }
+}
+
+/// The next entry of `list` after (or, `!down`, before) `at`, round the ends, past dividers.
+fn step_entry(list: &[Option<Entry>], at: usize, down: bool) -> usize {
+    let n = list.len();
+    (1..=n)
+        .map(|d| if down { (at + d) % n } else { (at + n - d) % n })
+        .find(|&i| list[i].is_some())
+        .unwrap_or(at)
+}
+
+/// Opens the menu of `spot`, its focus on the profile playing (Profile) or the first entry.
+fn open_menu(s: &mut State, spot: BarSpot) {
+    let list = entries_of(spot);
+    let at = list
+        .iter()
+        .position(|e| matches!(e, Some(Entry::Profile { playing: true, .. })))
+        .or_else(|| list.iter().position(Option::is_some))
+        .unwrap_or(0);
+    s.menu.look.bar = Some(spot);
+    s.menu.look.open = Some((spot, at));
+}
+
+/// An entry picked. The menu closes, except where the old button asked for a second press
+/// (a restart, switching profile): it stays open for that press, the note saying so.
+fn pick(s: &mut State, entry: Option<Entry>, armed: bool) {
+    match entry {
+        Some(Entry::Profile { playing: true, .. }) => s.menu.look.open = None,
+        // Another profile: the old SWITCH PROFILE as it was, a restart to the choice of who
+        // plays (Darner has no switch while the game runs).
+        Some(Entry::Profile { .. }) => super::tools::switch_player(s),
+        Some(Entry::Run(item)) => {
+            if !matches!(item, Item::Restart(_)) || armed {
+                s.menu.look.open = None;
+            }
+            run_action(s, item, armed);
+        }
+        None => {}
+    }
+}
+
+/// Does what the action's old button did; `armed`: a restart was pressed once already.
+fn run_action(s: &mut State, item: Item, armed: bool) {
+    match item {
+        Item::Export => s.menu.note = Some(super::share::export(s)),
+        Item::Import => s.menu.note = Some(super::share::start_import(s)),
+        Item::Restart(key) if !armed => s.menu.note = Some(t(&format!("{key}.again")).to_owned()),
+        Item::Restart(key) => {
+            let done = match key {
+                "look.preload" => super::extra::restart_to_preload(),
+                "look.clear_shaders" => super::extra::restart_to_clear_shaders(),
+                "look.save_restart" => {
+                    super::tools::save_now(s);
+                    super::extra::restart()
+                }
+                _ => super::extra::restart(),
+            };
+            if !done {
+                s.menu.note = Some(t(&format!("{key}.failed")).to_owned());
+            }
+        }
+        Item::ResetAll => super::tools::reset_all(s),
+        Item::ExportSave => super::tools::export_save(s),
+        Item::ImportSave => super::tools::open_import(s),
+        Item::AutoDetect => super::tools::run_auto(s),
+        Item::ZipLogs => super::tools::zip_logs(s),
+        Item::AddPlayer => super::tools::add_player(s),
+        Item::SwitchPlayer => super::tools::switch_player(s),
+        Item::Close => menu::close(s),
+        Item::SaveQuit => super::tools::save_and_quit(s),
+        Item::SaveNow => super::tools::save_now(s),
+        _ => {}
+    }
+}
+
+/// Into the bar from the list: at its first place going down, at the save button going up
+/// (where the old buttons' wrap from the top landed).
+fn enter_bar(s: &mut State, up: bool) {
+    s.menu.look.bar = Some(if up { BarSpot::Save } else { BarSpot::order(BAR_MENUS.len())[0] });
+    s.menu.look.open = None;
+    s.menu.look.editing = false;
+}
+
+/// A press while the bar has the focus. Left and Right move along it, Enter opens a menu or
+/// acts, Up goes back to the list's last row and Down to its first (the bar sits between
+/// them, as the old buttons did), back closes the settings. With a menu open, Up and Down
+/// move in it, Enter picks, and back (Esc, the pad's B) closes only the menu.
+fn bar_act(s: &mut State, act: u32, armed: bool, rows: usize, tabs: usize) {
+    let Some(spot) = s.menu.look.bar else { return };
+    if let Some((from, at)) = s.menu.look.open {
+        let list = entries_of(from);
+        if act & BACK != 0 {
+            s.menu.look.open = None;
+        } else if act & (UP | DOWN) != 0 {
+            s.menu.look.open = Some((from, step_entry(&list, at, act & DOWN != 0)));
+        } else if act & CONFIRM != 0 {
+            pick(s, list.get(at).cloned().flatten(), armed);
+        }
+        return;
+    }
+    let order = BarSpot::order(BAR_MENUS.len());
+    let place = order.iter().position(|&b| b == spot).unwrap_or(0);
+    let tab = s.menu.look.tab;
+    if act & LEFT != 0 {
+        s.menu.look.bar = Some(order[place.saturating_sub(1)]);
+    } else if act & RIGHT != 0 {
+        s.menu.look.bar = Some(order[(place + 1).min(order.len() - 1)]);
+    } else if act & (UP | DOWN) != 0 {
+        s.menu.look.bar = None;
+        s.menu.look.row[tab] = if act & UP != 0 { rows.saturating_sub(1) } else { 0 };
+    } else if act & CONFIRM != 0 {
+        match spot_item(spot) {
+            Some(item) => run_action(s, item, armed),
+            None => open_menu(s, spot),
+        }
+    } else if act & PREV_PAGE != 0 {
+        s.menu.look.tab = (tab + tabs - 1) % tabs;
+    } else if act & NEXT_PAGE != 0 {
+        s.menu.look.tab = (tab + 1) % tabs;
+    } else if act & RESET_ALL != 0 {
+        s.menu.look.ask_reset = true;
+    } else if act & BACK != 0 {
+        menu::close(s);
+    }
+}
+
+/// The bar as the painter takes it: its labels in the language shown, the focus, the menu.
+fn action_bar(s: &State, chinese: bool) -> dmenu::ActionBar {
+    let open = s.menu.look.open.map(|(from, focus)| {
+        let list = entries_of(from);
+        dmenu::BarMenu {
+            from,
+            header: is_profile(from).then(|| upper(t("look.switch_player.label"), chinese)),
+            lines: list
+                .iter()
+                .map(|e| match entry_line(e) {
+                    dmenu::BarLine::Entry { label, hint, look } => dmenu::BarLine::Entry { label: upper(&label, chinese), hint: upper(&hint, chinese), look },
+                    divider => divider,
+                })
+                .collect(),
+            focus: Some(focus),
+            min_width: bar_menu(from).map_or(SAVE_MORE_WIDTH, |m| m.min_width),
+        }
+    });
+    // The name of the profile playing (the list is read only when no run said one).
+    let playing = crate::profiles::active()
+        .map(|p| p.name)
+        .or_else(|| profiles().into_iter().find(|p| p.1).map(|p| p.0))
+        .unwrap_or_default();
+    dmenu::ActionBar {
+        // The Profile trigger is its word, then the name playing; the others their label.
+        menus: BAR_MENUS
+            .iter()
+            .map(|m| match m.id {
+                BarMenuId::Profile => dmenu::Trigger { prefix: Some(upper(t(m.label), chinese)), label: upper(&playing, chinese) },
+                _ => dmenu::Trigger { prefix: None, label: upper(t(m.label), chinese) },
+            })
+            .collect(),
+        zip: upper(t("look.zip_logs.label"), chinese),
+        close: upper(t("look.close.label"), chinese),
+        save: upper(t("look.save_now.label"), chinese),
+        focus: s.menu.look.bar,
+        open,
+    }
+}
+
+/// An entry's line, its words as written ("…" after a label that opens a further list).
+fn entry_line(entry: &Option<Entry>) -> dmenu::BarLine {
+    let (label, hint, look) = match entry {
+        None => return dmenu::BarLine::Divider,
+        Some(Entry::Profile { name, playing }) => (name.clone(), String::new(), dmenu::EntryLook::Radio(*playing)),
+        Some(Entry::Run(item)) => {
+            let label = |item| action_key(item).map(|key| t(&format!("{key}.label")).to_owned()).unwrap_or_default();
+            match *item {
+                Item::AddPlayer => (format!("{}\u{2026}", label(Item::AddPlayer)), String::new(), dmenu::EntryLook::UnderRadios),
+                Item::Import => (format!("{}\u{2026}", label(Item::Import)), String::new(), dmenu::EntryLook::Plain),
+                Item::ImportSave => (t("look.bar.import_save").to_owned(), t("look.bar.import_save_hint").to_owned(), dmenu::EntryLook::Plain),
+                Item::ExportSave => (t("look.bar.export_save").to_owned(), t("look.bar.export_save_hint").to_owned(), dmenu::EntryLook::Plain),
+                Item::ResetAll => (label(Item::ResetAll), String::new(), dmenu::EntryLook::Warn),
+                item => (label(item), String::new(), dmenu::EntryLook::Plain),
+            }
+        }
+    };
+    dmenu::BarLine::Entry { label, hint, look }
+}
+
+/// A bar place's name, for the description while it has the focus (the chevron's is the
+/// save button's).
+fn spot_label(spot: BarSpot) -> String {
+    t(bar_menu(spot).map_or("look.save_now.label", |m| m.label)).to_owned()
 }
 
 fn rows(tab: &Tab) -> Vec<Item> {
@@ -851,8 +1101,8 @@ fn set_mnk(s: &mut State, on: bool) {
 }
 
 /// The mouse on the menu, as Darner's menu takes it: a click on a tab turns to it, on Q or E
-/// turns back or on, on a row picks it and steps its value (back on its `<`), on a button
-/// does what it does (twice for a restart), on an answer answers; the wheel moves the cursor.
+/// turns back or on, on a row picks it and steps its value (back on its `<`), on the bar opens
+/// a menu or acts (twice for a restart), on an answer answers; the wheel moves the cursor.
 /// True if anything changed.
 pub(super) fn mouse(s: &mut State) -> bool {
     // Clicks come from their window messages, each where it landed: the button's state, read
@@ -902,29 +1152,14 @@ fn first_hit(clicks: Vec<mouse::MenuClick>, hit_of: impl Fn(mouse::MenuClick) ->
 
 /// The place among the tab's rows of line `row` of the painted list: the lines before it that
 /// are rows.
-/// The painted line of the tab's row `item` (the inverse of [`row_item`]).
-fn line_of(s: &State, item: usize) -> Option<usize> {
-    let v = view(s);
-    let mut seen = 0;
-    for (n, line) in v.lines.iter().enumerate() {
-        if matches!(line, Line::Heading(_)) {
-            continue;
-        }
-        if seen == item {
-            return Some(n);
-        }
-        seen += 1;
-    }
-    None
-}
-
 fn row_item(s: &State, row: usize) -> usize {
     let v = view(s);
     v.lines[..row.min(v.lines.len())].iter().filter(|l| !matches!(l, Line::Heading(_))).count()
 }
 
-/// The mouse moved to `point` (none: off the box): the row under it is picked, its value left
-/// as it is, and the tab under it lit, as Darner's menu does on hover. True if anything changed.
+/// The mouse moved to `point` (none: off the box): the row, bar place or open menu's entry
+/// under it takes the focus (a row's value left as it is), and the tab under it is lit, as
+/// Darner's menu does on hover. True if anything changed.
 fn hover(s: &mut State, point: Option<(u32, u32)>) -> bool {
     let hit = point.and_then(dmenu::hit_at);
     let tab = match hit {
@@ -937,37 +1172,54 @@ fn hover(s: &mut State, point: Option<(u32, u32)>) -> bool {
         return changed;
     }
     s.menu.look.last_cursor = point;
-    if let Some(dmenu::Hit::Row { row, .. }) = hit
-        && s.menu.look.choosing.is_none()
-        && !s.menu.look.ask_reset
-    {
-        let item = row_item(s, row);
-        let tab = s.menu.look.tab;
-        if s.menu.look.row.len() <= tab {
-            s.menu.look.row.resize(tab + 1, 0);
+    if s.menu.look.choosing.is_some() || s.menu.look.ask_reset {
+        return changed;
+    }
+    // A restart's "press again" stands only where it was said: a new focus drops it.
+    match hit {
+        Some(dmenu::Hit::Row { row, .. }) => {
+            let item = row_item(s, row);
+            let tab = s.menu.look.tab;
+            if s.menu.look.row.len() <= tab {
+                s.menu.look.row.resize(tab + 1, 0);
+            }
+            if s.menu.look.row[tab] != item || s.menu.look.bar.is_some() {
+                s.menu.look.row[tab] = item;
+                s.menu.look.bar = None;
+                s.menu.note = None;
+                changed = true;
+            }
         }
-        if s.menu.look.row[tab] != item {
-            s.menu.look.row[tab] = item;
-            // A restart's "press again" stands only on the row that said it.
+        // The bar's places while no menu is open (one open keeps its trigger lit).
+        Some(dmenu::Hit::Bar(spot)) if s.menu.look.open.is_none() && s.menu.look.bar != Some(spot) => {
+            s.menu.look.bar = Some(spot);
             s.menu.note = None;
             changed = true;
         }
+        Some(dmenu::Hit::Entry(line)) => {
+            if let Some((from, at)) = s.menu.look.open
+                && at != line
+            {
+                s.menu.look.open = Some((from, line));
+                s.menu.note = None;
+                changed = true;
+            }
+        }
+        _ => {}
     }
     changed
 }
 
 /// Works out the list's first row for the picked row and keeps it (one rule, `dmenu::list_top`,
-/// the painter's own: the list stays while the picked row is on it or a button is picked, and
-/// the wheel's page stays until a key moves the selection). Returns the tab, the first row,
-/// the rows in all and the rows shown.
+/// the painter's own: the list stays while the picked row is on it or the bar has the focus,
+/// and the wheel's page stays until a key moves the selection). Returns the tab, the first
+/// row, the rows in all and the rows shown.
 pub(super) fn settle_top(s: &mut State) -> (usize, usize, usize, usize) {
     let v = view(s);
     let tab = v.tab;
-    let listed: Vec<usize> = (0..v.lines.len()).filter(|&i| !matches!(v.lines[i], Line::Action(_))).collect();
-    let has_buttons = listed.len() < v.lines.len();
-    let shown = dmenu::rows_shown(has_buttons);
-    let total = listed.len();
-    let at = listed.iter().position(|&i| i == v.picked);
+    let shown = dmenu::rows_shown(v.bar.is_some());
+    let total = v.lines.len();
+    let at = (v.picked < total).then_some(v.picked);
     let kept = s.menu.look.top.filter(|&(t, ..)| t == tab).map(|(_, top, free)| (top, free));
     let top = dmenu::list_top(kept, at, total, shown);
     s.menu.look.top = Some((tab, top, kept.is_some_and(|(_, free)| free)));
@@ -986,18 +1238,42 @@ fn click(s: &mut State, hit: dmenu::Hit) {
         dmenu::Hit::Row { row, back } => {
             let item = row_item(s, row);
             let tab = s.menu.look.tab;
-            let action = tabs(s).get(tab).map(rows).and_then(|r| r.get(item).copied()).is_some_and(|i| is_action(&i));
             if s.menu.look.row.len() <= tab {
                 s.menu.look.row.resize(tab + 1, 0);
             }
             // A restart's "press again" stands only on the row that said it.
-            if s.menu.look.row[tab] != item {
+            if s.menu.look.row[tab] != item || s.menu.look.bar.is_some() {
                 s.menu.note = None;
             }
             s.menu.look.row[tab] = item;
+            s.menu.look.bar = None;
             s.menu.look.choosing = None;
-            act_on(s, if action { CONFIRM } else if back { LEFT } else { RIGHT });
+            act_on(s, if back { LEFT } else { RIGHT });
         }
+        // A trigger opens its menu and closes it again; another place acts at once.
+        dmenu::Hit::Bar(spot) => {
+            if s.menu.look.open.is_some_and(|(from, _)| from == spot) {
+                s.menu.look.open = None;
+                return;
+            }
+            if s.menu.look.bar != Some(spot) {
+                s.menu.note = None;
+            }
+            s.menu.look.open = None;
+            s.menu.look.bar = Some(spot);
+            s.menu.look.choosing = None;
+            act_on(s, CONFIRM);
+        }
+        dmenu::Hit::Entry(line) => {
+            if let Some((from, at)) = s.menu.look.open {
+                if at != line {
+                    s.menu.note = None;
+                }
+                s.menu.look.open = Some((from, line));
+                act_on(s, CONFIRM);
+            }
+        }
+        dmenu::Hit::OffMenu => s.menu.look.open = None,
     }
 }
 
@@ -1066,8 +1342,9 @@ pub(super) fn act_on(s: &mut State, act: u32) {
     let tab = s.menu.look.tab;
     let list = rows(&tabs[tab]);
     let at = s.menu.look.row[tab].min(list.len().saturating_sub(1));
-    // A restart row pressed once: its "press again" note stands.
-    let armed = match list.get(at) {
+    // A restart (on the bar) or the controls' reset pressed once: its "press again" note stands.
+    let subject = if s.menu.look.bar.is_some() { bar_subject(s) } else { list.get(at).copied() };
+    let armed = match subject {
         Some(Item::Restart(key)) => s.menu.note.as_deref() == Some(t(&format!("{key}.again"))),
         Some(Item::ResetControls) => s.menu.note.as_deref() == Some(t("look.reset_controls.again")),
         _ => false,
@@ -1092,6 +1369,10 @@ pub(super) fn act_on(s: &mut State, act: u32) {
         } else if act & BACK != 0 {
             s.menu.look.ask_reset = false;
         }
+        return;
+    }
+    if s.menu.look.bar.is_some() {
+        bar_act(s, act, armed, list.len(), n);
         return;
     }
     // Choosing from the row's list: up and down move, Enter takes, back leaves.
@@ -1125,7 +1406,11 @@ pub(super) fn act_on(s: &mut State, act: u32) {
     }
     if at < cards {
         if let Some(to) = card_move(s.menu.look.editing, act, at, cards, list.len()) {
-            s.menu.look.row[tab] = to;
+            if to < list.len() {
+                s.menu.look.row[tab] = to;
+            } else {
+                enter_bar(s, act & UP != 0);
+            }
             return;
         }
         if s.menu.look.editing {
@@ -1138,30 +1423,20 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             return;
         }
     }
-    // The buttons under the list sit in lines: up and down go to the nearest one on the line
-    // above or below (from the top line up to the list, from the bottom line round to the top).
-    if act & (UP | DOWN) != 0 && list.get(at).is_some_and(is_action) {
-        let down = act & DOWN != 0;
-        let stepped = line_of(s, at).and_then(|line| dmenu::button_line_step(line, down)).map(|line| row_item(s, line));
-        s.menu.look.row[tab] = match stepped {
-            Some(to) => to,
-            None if down => 0,
-            None => list.iter().position(is_action).map_or(at, |first| (first + list.len() - 1) % list.len()),
-        };
-        return;
-    }
-    // The buttons under the list sit side by side: left and right go along them.
-    if act & (LEFT | RIGHT) != 0 && list.get(at).is_some_and(is_action) {
-        let to = if act & LEFT != 0 { at.checked_sub(1) } else { Some(at + 1) };
-        if let Some(to) = to.filter(|&to| list.get(to).is_some_and(is_action)) {
-            s.menu.look.row[tab] = to;
-        }
-        return;
-    }
+    // The bar sits after the last row and before the first: down from the one and up from
+    // the other go to it, where the old buttons' wrap went.
     if act & UP != 0 {
-        s.menu.look.row[tab] = (at + list.len() - 1) % list.len();
+        if at == 0 {
+            enter_bar(s, true);
+        } else {
+            s.menu.look.row[tab] = at - 1;
+        }
     } else if act & DOWN != 0 {
-        s.menu.look.row[tab] = (at + 1) % list.len();
+        if at + 1 >= list.len() {
+            enter_bar(s, false);
+        } else {
+            s.menu.look.row[tab] = at + 1;
+        }
     } else if act & PREV_PAGE != 0 {
         s.menu.look.tab = (tab + n - 1) % n;
     } else if act & NEXT_PAGE != 0 {
@@ -1179,36 +1454,6 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             note_recent(item);
         }
         match list.get(at) {
-            Some(Item::Export) => {
-                if act & CONFIRM != 0 {
-                    s.menu.note = Some(super::share::export(s));
-                }
-            }
-            Some(Item::Import) => {
-                if act & CONFIRM != 0 {
-                    s.menu.note = Some(super::share::start_import(s));
-                }
-            }
-            Some(&Item::Restart(key)) => {
-                if act & CONFIRM != 0 {
-                    if !armed {
-                        s.menu.note = Some(t(&format!("{key}.again")).to_owned());
-                    } else {
-                        let done = match key {
-                            "look.preload" => super::extra::restart_to_preload(),
-                            "look.clear_shaders" => super::extra::restart_to_clear_shaders(),
-                            "look.save_restart" => {
-                                super::tools::save_now(s);
-                                super::extra::restart()
-                            }
-                            _ => super::extra::restart(),
-                        };
-                        if !done {
-                            s.menu.note = Some(t(&format!("{key}.failed")).to_owned());
-                        }
-                    }
-                }
-            }
             Some(&Item::Folder(cache)) => {
                 if super::tools::folder_fixed(cache) {
                     s.menu.note = Some(darner_core::i18n::format(
@@ -1222,20 +1467,11 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                     super::tools::set_folder(s, cache, &choices[to].0);
                 }
             }
-            Some(&item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
+            // The menu's actions are on the bar, not in a tab's rows; one put there would act
+            // as on the bar.
+            Some(&item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
                 if act & CONFIRM != 0 {
-                    match item {
-                        Item::ResetAll => super::tools::reset_all(s),
-                        Item::ExportSave => super::tools::export_save(s),
-                        Item::ImportSave => super::tools::open_import(s),
-                        Item::AutoDetect => super::tools::run_auto(s),
-                        Item::ZipLogs => super::tools::zip_logs(s),
-                        Item::AddPlayer => super::tools::add_player(s),
-                        Item::SwitchPlayer => super::tools::switch_player(s),
-                        Item::Close => menu::close(s),
-                        Item::SaveQuit => super::tools::save_and_quit(s),
-                        _ => super::tools::save_now(s),
-                    }
+                    run_action(s, item, armed);
                 }
             }
             Some(Item::Text) => {
@@ -1377,7 +1613,8 @@ pub(super) fn act_on(s: &mut State, act: u32) {
 
 /// Where the arrows take the cursor from QUICK's card `at` (of `cards`, three a line, the
 /// tab's `len` rows after them): none when it is not a move (a card taken: only up and down
-/// still move, and left and right change it).
+/// still move, and left and right change it); `len` is the action bar, past the last row
+/// and before the first.
 fn card_move(editing: bool, act: u32, at: usize, cards: usize, len: usize) -> Option<usize> {
     const LINE: usize = 3;
     let line_start = at / LINE * LINE;
@@ -1391,7 +1628,7 @@ fn card_move(editing: bool, act: u32, at: usize, cards: usize, len: usize) -> Op
         return Some(at);
     }
     if act & UP != 0 {
-        return Some(if at >= LINE { at - LINE } else { len - 1 });
+        return Some(if at >= LINE { at - LINE } else { len });
     }
     if act & DOWN != 0 {
         let next_line = line_start + LINE;
@@ -1400,7 +1637,7 @@ fn card_move(editing: bool, act: u32, at: usize, cards: usize, len: usize) -> Op
         } else if next_line < cards {
             cards - 1
         } else {
-            cards.min(len - 1)
+            cards
         });
     }
     None
@@ -1419,8 +1656,6 @@ enum Control {
 #[derive(Clone)]
 enum Line {
     Heading(String),
-    /// An action, as a button under the list: its name.
-    Action(String),
     Row { label: String, value: String, values: Vec<String>, control: Control, dim: bool, pending: bool },
 }
 
@@ -1462,6 +1697,8 @@ struct View {
     search: Option<String>,
     live: Option<dmenu::Live>,
     waiting: Option<dmenu::Waiting>,
+    /// The action bar under the list (none while IMPORT SAVE's or AUTO-DETECT's list shows).
+    bar: Option<dmenu::ActionBar>,
 }
 
 /// The look's own words in the language shown.
@@ -1521,12 +1758,11 @@ fn view(s: &State) -> View {
     let mut pending_any = false;
     let mut line_items: Vec<(usize, Item)> = Vec::new();
     for section in &tabs[tab].sections {
-        let buttons = section.title == ACTIONS;
         if section.title == RESULTS {
             let words = s.menu.look.search.clone().unwrap_or_default();
             let found = darner_core::i18n::format("look.search.found", &[&section.items.len(), &words.trim()]);
             lines.push(Line::Heading(upper(&found, chinese)));
-        } else if !buttons {
+        } else {
             lines.push(Line::Heading(upper(t(section.title), chinese)));
         }
         for item in &section.items {
@@ -1534,34 +1770,8 @@ fn view(s: &State) -> View {
                 picked = lines.len();
             }
             n += 1;
-            if !buttons {
-                line_items.push((lines.len(), *item));
-            }
+            line_items.push((lines.len(), *item));
             let line = match *item {
-                Item::Export => Line::Row {
-                    label: t("look.share.export.label").to_owned(),
-                    value: t("look.share.export.value").to_owned(),
-                    values: vec![t("look.share.export.value").to_owned()],
-                    control: Control::Choice,
-                    dim: false,
-                    pending: false,
-                },
-                Item::Import => Line::Row {
-                    label: t("look.share.import.label").to_owned(),
-                    value: t("look.share.import.value").to_owned(),
-                    values: vec![t("look.share.import.value").to_owned()],
-                    control: Control::Choice,
-                    dim: false,
-                    pending: false,
-                },
-                Item::Restart(key) => Line::Row {
-                    label: t(&format!("{key}.label")).to_owned(),
-                    value: t(&format!("{key}.value")).to_owned(),
-                    values: vec![t(&format!("{key}.value")).to_owned()],
-                    control: Control::Choice,
-                    dim: false,
-                    pending: false,
-                },
                 Item::Folder(cache) => {
                     let choices = super::tools::folder_choices(cache);
                     let fixed = super::tools::folder_fixed(cache);
@@ -1577,8 +1787,8 @@ fn view(s: &State) -> View {
                         pending,
                     }
                 }
-                item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow) => {
-                    let key = tools_action(item).unwrap_or_default();
+                item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow) => {
+                    let key = action_key(item).unwrap_or_default();
                     Line::Row {
                         label: t(&format!("{key}.label")).to_owned(),
                         value: t(&format!("{key}.value")).to_owned(),
@@ -1739,13 +1949,12 @@ fn view(s: &State) -> View {
                     }
                 }
             };
-            lines.push(match line {
-                Line::Row { label, .. } if buttons => Line::Action(if chinese { label } else { label.to_uppercase() }),
-                line => line,
-            });
+            lines.push(line);
         }
     }
-    let (help_title, help_text, options, mut notes) = match list.get(at) {
+    // What the description beside the list is about: the bar's focus, else the row picked.
+    let subject = if s.menu.look.bar.is_some() { bar_subject(s) } else { list.get(at).copied() };
+    let (help_title, help_text, options, mut notes) = match subject.as_ref() {
         Some(Item::Export) => (
             t("look.share.export.label").to_owned(),
             darner_core::i18n::format("look.share.export.about", &[&super::share::FILE_NAME]),
@@ -1975,10 +2184,23 @@ fn view(s: &State) -> View {
             }
             (menu::setting_label(opt.def).to_owned(), menu::setting_about(opt.def).to_owned(), options, notes)
         }
-        None => (String::new(), String::new(), Vec::new(), Vec::new()),
+        // A bar trigger with nothing of its own: its name, and what its menu holds.
+        None => match s.menu.look.bar {
+            Some(spot) => {
+                let held: Vec<String> = entries_of(spot)
+                    .iter()
+                    .filter_map(|e| match entry_line(e) {
+                        dmenu::BarLine::Entry { label, .. } => Some(label),
+                        dmenu::BarLine::Divider => None,
+                    })
+                    .collect();
+                (spot_label(spot), held.join(" · "), Vec::new(), Vec::new())
+            }
+            None => (String::new(), String::new(), Vec::new(), Vec::new()),
+        },
     };
     // An untested option of the title's: its effect here is not known.
-    if matches!(list.get(at), Some(&Item::Opt(o)) if s.opts[o].def.page == Page::Untested) {
+    if matches!(subject, Some(Item::Opt(o)) if s.opts[o].def.page == Page::Untested) {
         notes.push(format!("\t{}", t("menu.page_about.untested")));
     }
     let foot_note = match &s.menu.note {
@@ -1995,7 +2217,7 @@ fn view(s: &State) -> View {
         let mut row: Vec<(String, dmenu::Mark)> = Vec::new();
         if tabs[tab].name == SEARCH
             && let Some(home) = tabs.iter().find(|t_| {
-                t_.name != QUICK && t_.name != SEARCH && t_.sections.iter().any(|sec| sec.title != ACTIONS && sec.items.contains(&item))
+                t_.name != QUICK && t_.name != SEARCH && t_.sections.iter().any(|sec| sec.items.contains(&item))
             })
         {
             row.push((upper(t(home.name), chinese), dmenu::Mark::Quiet));
@@ -2027,6 +2249,7 @@ fn view(s: &State) -> View {
         search: s.menu.look.search.clone(),
         live: live_card(chinese),
         waiting: waiting_card(s, &tabs, chinese),
+        bar: Some(action_bar(s, chinese)),
         hover_tab: s.menu.look.hover_tab,
         top: s.menu.look.top.filter(|&(t, ..)| t == tab).map(|(_, top, free)| (top, free)),
         chinese,
@@ -2034,7 +2257,8 @@ fn view(s: &State) -> View {
         tabs: tabs.iter().map(|t_| upper(t(t_.name), chinese)).collect(),
         tab,
         lines,
-        picked,
+        // The bar has the focus: no row is lit.
+        picked: if s.menu.look.bar.is_some() { usize::MAX } else { picked },
         help_title: upper(&help_title, chinese),
         help_text,
         options,
@@ -2081,6 +2305,7 @@ fn view(s: &State) -> View {
         view.choosing = None;
         view.tags = vec![Vec::new(); view.lines.len()];
         view.quick = 0;
+        view.bar = None;
     }
     view
 }
@@ -2267,7 +2492,6 @@ fn darner_view(v: &View) -> dmenu::MenuView {
         .enumerate()
         .map(|(n, line)| match line {
             Line::Heading(name) => dmenu::MenuRow::Heading(name.clone()),
-            Line::Action(name) => dmenu::MenuRow::Action(name.clone()),
             Line::Row { label, value, values, control, dim, pending } => {
                 let toggle = match control {
                     Control::Switch(on) => Some(*on),
@@ -2348,6 +2572,7 @@ fn darner_view(v: &View) -> dmenu::MenuView {
         prev_key,
         next_key,
         editing: v.editing,
+        bar: v.bar.clone(),
     }
 }
 
@@ -2428,11 +2653,174 @@ mod tests {
         assert_eq!(client_to_output((1, 1), (0, 720), (2560, 1440)), None);
     }
 
+    /// The bar place of a menu of [`BAR_MENUS`].
+    fn spot_of(id: BarMenuId) -> BarSpot {
+        BarSpot::Menu(BAR_MENUS.iter().position(|m| m.id == id).expect("in the table"))
+    }
+
+    /// A menu state with every title setting at its default, as `tools`' tests make it.
+    fn state() -> State {
+        let opts = darner_game::settings::SETTINGS
+            .iter()
+            .map(|def| super::super::Opt { def, wanted: None, running: None, queued: None, title: None, env: None })
+            .collect();
+        State {
+            path: std::env::temp_dir().join("darner-look-tests-settings.ini"),
+            file: super::super::file::File::parse(""),
+            opts,
+            menu: super::super::menu::Menu::default(),
+            manager: None,
+            live: false,
+            applied: false,
+        }
+    }
+
+    /// Each of the fifteen old buttons is still reached from the bar: on a place of its own
+    /// (zip, close, save) or as an entry of a menu, and no action is left in a tab's rows.
+    /// It walks every place of the bar, so a menu added to [`BAR_MENUS`] is covered too.
     #[test]
-    fn actions_are_buttons_and_nothing_else_is() {
-        assert!(is_action(&Item::Restart("look.preload")));
-        assert!(is_action(&Item::Export));
-        assert!(!is_action(&Item::Start(0)));
+    fn every_old_button_is_reached_from_the_bar() {
+        let profiles = [("Player 1".to_owned(), true), ("Player 2".to_owned(), false)];
+        let order = BarSpot::order(BAR_MENUS.len());
+        let mut reached: Vec<Item> = order.iter().filter_map(|&spot| spot_item(spot)).collect();
+        for &spot in &order {
+            assert_eq!(spot.opens_menu(), spot_item(spot).is_none(), "{spot:?} either acts or opens a menu");
+            if spot.opens_menu() {
+                assert!(!entries(spot, &profiles).is_empty(), "{spot:?} opens an empty menu");
+            }
+            for entry in entries(spot, &profiles).into_iter().flatten() {
+                reached.push(match entry {
+                    Entry::Run(item) => item,
+                    Entry::Profile { .. } => Item::SwitchPlayer,
+                });
+            }
+        }
+        let old = [
+            Item::AddPlayer,
+            Item::SwitchPlayer,
+            Item::Import,
+            Item::Export,
+            Item::AutoDetect,
+            Item::ResetAll,
+            Item::ImportSave,
+            Item::ExportSave,
+            Item::Restart("look.preload"),
+            Item::Restart("look.clear_shaders"),
+            Item::ZipLogs,
+            Item::Close,
+            Item::SaveNow,
+            Item::Restart("look.save_restart"),
+            Item::SaveQuit,
+        ];
+        for item in old {
+            assert!(reached.contains(&item), "{item:?} is not on the bar");
+            assert!(action_key(item).is_some_and(|key| darner_core::i18n::lookup(&format!("{key}.label")).is_some()), "{item:?} has no label");
+        }
+        let s = state();
+        for tab in tabs(&s) {
+            for item in rows(&tab) {
+                assert!(!old.contains(&item), "{item:?} is still a row of {}", tab.name);
+            }
+        }
+        // The Profile menu: every profile, the one playing dotted, then ADD PROFILE.
+        let lines: Vec<dmenu::BarLine> = entries(spot_of(BarMenuId::Profile), &profiles).iter().map(entry_line).collect();
+        assert!(matches!(&lines[0], dmenu::BarLine::Entry { look: dmenu::EntryLook::Radio(true), label, .. } if label == "Player 1"));
+        assert!(matches!(&lines[1], dmenu::BarLine::Entry { look: dmenu::EntryLook::Radio(false), .. }));
+        assert_eq!(lines[2], dmenu::BarLine::Divider);
+        assert!(matches!(&lines[3], dmenu::BarLine::Entry { look: dmenu::EntryLook::UnderRadios, label, .. } if label.ends_with('\u{2026}')));
+        for menu in BAR_MENUS {
+            assert!(darner_core::i18n::lookup(menu.label).is_some(), "{} has no text", menu.label);
+        }
+        for key in ["look.bar.import_save", "look.bar.import_save_hint", "look.bar.export_save", "look.bar.export_save_hint"] {
+            assert!(darner_core::i18n::lookup(key).is_some(), "{key} has no text");
+        }
+    }
+
+    /// Down from the last row reaches the bar (where the old buttons sat), Up from the first
+    /// wraps to its save button; Left and Right go along it and stop at its ends; Up and Down
+    /// leave it for the list. Enter opens a menu; Up and Down move in it, round its ends and
+    /// past its divider.
+    #[test]
+    fn the_arrows_reach_the_bar_move_along_it_and_through_its_menus() {
+        let mut s = state();
+        s.menu.look.tab = tabs(&s).iter().position(|t| t.name == "look.tab.effects").expect("effects tab");
+        let tab = s.menu.look.tab;
+        s.menu.look.row = vec![0; tabs(&s).len()];
+        let last = rows(&tabs(&s)[tab]).len() - 1;
+        s.menu.look.row[tab] = last;
+        act_on(&mut s, DOWN);
+        assert_eq!(s.menu.look.bar, Some(spot_of(BarMenuId::Profile)), "down from the last row");
+        act_on(&mut s, RIGHT);
+        assert_eq!(s.menu.look.bar, Some(spot_of(BarMenuId::Settings)));
+        for _ in 0..10 {
+            act_on(&mut s, RIGHT);
+        }
+        assert_eq!(s.menu.look.bar, Some(BarSpot::SaveMore), "right stops at the end");
+        act_on(&mut s, LEFT);
+        assert_eq!(s.menu.look.bar, Some(BarSpot::Save));
+        act_on(&mut s, UP);
+        assert_eq!((s.menu.look.bar, s.menu.look.row[tab]), (None, last), "up goes back to the last row");
+        s.menu.look.row[tab] = 0;
+        act_on(&mut s, UP);
+        assert_eq!(s.menu.look.bar, Some(BarSpot::Save), "up from the first row wraps to the bar");
+        act_on(&mut s, DOWN);
+        assert_eq!((s.menu.look.bar, s.menu.look.row[tab]), (None, 0), "down goes to the first row");
+
+        s.menu.look.bar = Some(spot_of(BarMenuId::Settings));
+        act_on(&mut s, CONFIRM);
+        assert_eq!(s.menu.look.open, Some((spot_of(BarMenuId::Settings), 0)), "enter opens the menu");
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            act_on(&mut s, DOWN);
+            seen.push(s.menu.look.open.map(|o| o.1));
+        }
+        assert_eq!(seen, [Some(1), Some(2), Some(4), Some(0), Some(1)], "down skips the divider and wraps");
+        act_on(&mut s, UP);
+        act_on(&mut s, UP);
+        assert_eq!(s.menu.look.open, Some((spot_of(BarMenuId::Settings), 4)), "up wraps to the last entry");
+        act_on(&mut s, LEFT);
+        assert_eq!(s.menu.look.open, Some((spot_of(BarMenuId::Settings), 4)), "left and right do not leave an open menu");
+    }
+
+    /// Esc (the pad's B) with a bar menu open closes the menu only: the bar keeps the focus
+    /// and the settings stay open.
+    #[test]
+    fn back_with_a_menu_open_closes_only_the_menu() {
+        let mut s = state();
+        s.menu.look.bar = Some(spot_of(BarMenuId::Settings));
+        s.menu.look.open = Some((spot_of(BarMenuId::Settings), 2));
+        // `menu::close` clears this: still set means the settings were not closed.
+        s.menu.look.editing = true;
+        act_on(&mut s, BACK);
+        assert_eq!(s.menu.look.open, None, "the menu closed");
+        assert_eq!(s.menu.look.bar, Some(spot_of(BarMenuId::Settings)), "the bar keeps the focus");
+        assert!(s.menu.look.editing, "the settings stayed open");
+    }
+
+    /// A click on a trigger opens its menu and a second closes it; a click off the menu
+    /// closes it. CLEAR SHADER CACHE asks for a second press as its button did, and the menu
+    /// stays open for it; the profile playing picked only closes the menu.
+    #[test]
+    fn clicks_open_and_close_the_menus_and_a_restart_asks_twice() {
+        let mut s = state();
+        click(&mut s, dmenu::Hit::Bar(spot_of(BarMenuId::Settings)));
+        assert_eq!(s.menu.look.open, Some((spot_of(BarMenuId::Settings), 0)));
+        click(&mut s, dmenu::Hit::Bar(spot_of(BarMenuId::Settings)));
+        assert_eq!(s.menu.look.open, None, "a second click closes it");
+        click(&mut s, dmenu::Hit::Bar(spot_of(BarMenuId::Settings)));
+        click(&mut s, dmenu::Hit::Bar(spot_of(BarMenuId::Shaders)));
+        assert_eq!(s.menu.look.open, Some((spot_of(BarMenuId::Shaders), 0)), "one menu open at a time");
+        click(&mut s, dmenu::Hit::OffMenu);
+        assert_eq!(s.menu.look.open, None, "a click off the menu closes it");
+
+        click(&mut s, dmenu::Hit::Bar(spot_of(BarMenuId::Shaders)));
+        click(&mut s, dmenu::Hit::Entry(1));
+        assert_eq!(s.menu.note.as_deref(), Some(t("look.clear_shaders.again")), "a first press only asks");
+        assert_eq!(s.menu.look.open, Some((spot_of(BarMenuId::Shaders), 1)), "the menu stays for the second press");
+
+        s.menu.look.open = Some((spot_of(BarMenuId::Profile), 0));
+        pick(&mut s, Some(Entry::Profile { name: "Player 1".into(), playing: true }), false);
+        assert_eq!(s.menu.look.open, None);
     }
 
     #[test]
@@ -2456,7 +2844,8 @@ mod tests {
         assert_eq!(card_move(false, DOWN, 1, 6, 10), Some(4));
         assert_eq!(card_move(false, DOWN, 4, 6, 10), Some(6), "into the list under the cards");
         assert_eq!(card_move(false, UP, 4, 6, 10), Some(1));
-        assert_eq!(card_move(false, UP, 1, 6, 10), Some(9), "round to the last row");
+        assert_eq!(card_move(false, UP, 1, 6, 10), Some(10), "round to the bar");
+        assert_eq!(card_move(false, DOWN, 4, 6, 6), Some(6), "to the bar when no row follows");
         // Five cards: down from the top line's end lands on the last card.
         assert_eq!(card_move(false, DOWN, 2, 5, 9), Some(4));
         // Taken: left and right are the value's (no move), up and down stay put.
@@ -2617,6 +3006,7 @@ mod tests {
             search: None,
             live: None,
             waiting: None,
+            bar: None,
         }
     }
 
