@@ -23,6 +23,7 @@ pub mod icon;
 pub mod lifecycle;
 pub mod media;
 pub mod net;
+pub mod offline_store;
 pub mod placement;
 pub mod speech;
 pub mod storage;

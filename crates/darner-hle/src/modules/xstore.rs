@@ -1,9 +1,6 @@
-//! XStore as an offline console answers it: the game's own licence is
-//! local and active (a full, owned game); the user owns no add-ons unless
-//! `DARNER_DLC_OWNED` says they own them on their console; what
-//! needs the store service (catalog, consumables, purchase and update
-//! pages, collection ids, update checks) fails with the documented store
-//! network error.
+//! Offline XStore: the title licence is active; durable ownership combines
+//! DARNER_DLC_OWNED with the title/user's purchase ledger. Local Store Unlock
+//! actions persist records; external Store services remain offline.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::{c_char, c_void};
@@ -87,6 +84,14 @@ extern "system" fn associated_products_async(
     _per_page: u32,
     block: *mut AsyncBlock,
 ) -> HRESULT {
+    if super::offline_store::active() {
+        return super::offline_store::begin(
+            block,
+            _kinds,
+            _per_page,
+            (&raw const QUERY_CALL).cast(),
+        );
+    }
     offline(block, "associated products")
 }
 
@@ -98,6 +103,14 @@ extern "system" fn entitled_products_async(
     _per_page: u32,
     block: *mut AsyncBlock,
 ) -> HRESULT {
+    if super::offline_store::active() {
+        return super::offline_store::begin_owned(
+            block,
+            _kinds,
+            _per_page,
+            (&raw const QUERY_CALL).cast(),
+        );
+    }
     xasync::finished_with(
         block,
         (&raw const QUERY_CALL).cast(),
@@ -107,13 +120,16 @@ extern "system" fn entitled_products_async(
 extern "system" fn query_result(_: This, block: *mut AsyncBlock, out: *mut Handle) -> HRESULT {
     xasync::result(block, (&raw const QUERY_CALL).cast(), out)
 }
-/// Empty, so the callback never runs.
+/// Empty by default; the active local catalogue has its own query handles.
 extern "system" fn enumerate_products(
     _: This,
-    _: Handle,
-    _: *mut c_void,
-    _: *const c_void,
+    query: Handle,
+    context: *mut c_void,
+    callback: *const c_void,
 ) -> HRESULT {
+    if let Some(result) = super::offline_store::enumerate(query, context, callback) {
+        return result;
+    }
     S_OK
 }
 extern "system" fn has_more_pages(_: This, _: Handle) -> bool {
@@ -146,6 +162,427 @@ extern "system" fn license_for_package_async(
     }
     license_for(ours || *owned_dlc() == OwnedDlc::All, block)
 }
+/// A title/user-scoped ledger beside saves, shared by all builds using this
+/// data directory. Startup reads records without creating any ownership.
+pub fn configure_ownership(title: &crate::runtime::Title) {
+    let path = title
+        .storage
+        .with_file_name("darner-store")
+        .join(format!("{:016X}", super::xuser::XUID))
+        .join("purchases.json");
+    let result = local_ownership::Ledger::open(path, title.id, super::xuser::XUID);
+    match &result {
+        Ok(ledger) => {
+            tracing::info!(path = %ledger.path.display(), owned = ledger.records.len(), "store: local ownership loaded")
+        }
+        Err(error) => {
+            tracing::error!(%error, "store: local ownership unavailable; purchase writes disabled")
+        }
+    }
+    *LOCAL_OWNERSHIP.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+}
+
+static LOCAL_OWNERSHIP: std::sync::Mutex<Option<Result<local_ownership::Ledger, String>>> =
+    std::sync::Mutex::new(None);
+
+pub(super) fn owns(id: &str) -> bool {
+    owns_with_policy(id, owned_dlc(), |id| {
+        LOCAL_OWNERSHIP
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .is_some_and(|l| l.records.contains_key(&id.to_ascii_uppercase()))
+    })
+}
+
+fn owns_with_policy(id: &str, policy: &OwnedDlc, saved: impl FnOnce(&str) -> bool) -> bool {
+    policy.contains(id) || saved(id)
+}
+
+pub(super) fn local_purchase(id: &str) -> Result<(), String> {
+    // This entry is for our local catalogue's durable products only. Ordinary
+    // XStore purchase APIs remain offline and never call this function.
+    if !super::offline_store::active()
+        || !super::offline_store::products()
+            .iter()
+            .any(|p| p.store_id.to_string_lossy().eq_ignore_ascii_case(id))
+    {
+        return Err("Product is not in the active local catalogue".into());
+    }
+    let mut guard = LOCAL_OWNERSHIP.lock().unwrap_or_else(|e| e.into_inner());
+    match guard.as_mut() {
+        Some(Ok(ledger)) => ledger.buy(id),
+        Some(Err(error)) => Err(error.clone()),
+        None => Err("Local ownership is not initialized".into()),
+    }
+}
+
+mod local_ownership {
+    use serde_json::{Value, json};
+    use std::{
+        collections::BTreeMap,
+        fs::{self, File, OpenOptions},
+        io::Write,
+        path::{Path, PathBuf},
+        sync::atomic::{AtomicU64, Ordering},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    const LIMIT: u64 = 1 << 20;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    pub(super) struct Ledger {
+        pub path: PathBuf,
+        title: u32,
+        user: u64,
+        pub records: BTreeMap<String, Value>,
+    }
+    fn id(s: &str) -> Result<String, String> {
+        if s.is_empty()
+            || s.len() > 64
+            || !s
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_-.:".contains(&c))
+        {
+            return Err("Invalid product ID".into());
+        }
+        Ok(s.to_ascii_uppercase())
+    }
+    impl Ledger {
+        pub fn open(path: PathBuf, title: u32, user: u64) -> Result<Self, String> {
+            let mut ledger = Self {
+                path,
+                title,
+                user,
+                records: BTreeMap::new(),
+            };
+            ledger.records = ledger.read()?;
+            Ok(ledger)
+        }
+        fn read(&self) -> Result<BTreeMap<String, Value>, String> {
+            let file = match File::open(&self.path) {
+                Ok(f) => f,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+                Err(e) => return Err(e.to_string()),
+            };
+            if file.metadata().map_err(|e| e.to_string())?.len() > LIMIT {
+                return Err("Purchase file exceeds size limit".into());
+            }
+            let value: Value =
+                serde_json::from_reader(file).map_err(|e| format!("Invalid purchase JSON: {e}"))?;
+            if value["version"].as_u64() != Some(1)
+                || value["title_id"] != format!("{:08X}", self.title)
+                || value["user_id"] != format!("{:016X}", self.user)
+            {
+                return Err("Purchase file version, title or user does not match".into());
+            }
+            let rows = value["purchases"]
+                .as_array()
+                .ok_or("Missing purchases array")?;
+            if rows.len() > 4096 {
+                return Err("Too many purchase records".into());
+            }
+            let mut records = BTreeMap::new();
+            for row in rows {
+                let key = id(row["store_id"].as_str().ok_or("Missing product ID")?)?;
+                if row["kind"] != "durable"
+                    || row["recorded_at_unix"].as_u64().is_none()
+                    || !matches!(
+                        row["source"].as_str(),
+                        Some("local_purchase" | "legacy_LARP_OWNED")
+                    )
+                    || records.insert(key, row.clone()).is_some()
+                {
+                    return Err("Invalid or duplicate purchase record".into());
+                }
+            }
+            Ok(records)
+        }
+        pub fn buy(&mut self, product: &str) -> Result<(), String> {
+            let key = id(product)?;
+            if self.records.contains_key(&key) {
+                return Ok(());
+            }
+            darner_core::policy::ensure_outside_repo(&self.path).map_err(|e| e.to_string())?;
+            let parent = self.path.parent().ok_or("Missing purchase directory")?;
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            let mut options = OpenOptions::new();
+            options.read(true).write(true).create(true).truncate(false);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                options.share_mode(0);
+            }
+            // An exclusive Windows handle releases on crash; the empty lock
+            // file may remain, but cannot become a stale create_new lock.
+            let _lock = options
+                .open(self.path.with_extension("lock"))
+                .map_err(|e| format!("Purchase file is busy or unavailable: {e}"))?;
+            let mut records = self.read()?; // Merge another process's committed purchases.
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|e| e.to_string())?
+                .as_secs();
+            records.entry(key.clone()).or_insert_with(|| json!({"store_id":key,"name":super::super::offline_store::products().iter().find(|p| p.store_id.to_string_lossy() == key).map(|p|p.title.to_string_lossy().into_owned()).unwrap_or_else(||key.clone()),"kind":"durable","source":"local_purchase","recorded_at_unix":now}));
+            if records.len() > 4096 {
+                return Err("Too many purchase records".into());
+            }
+            let value = json!({"version":1,"title_id":format!("{:08X}",self.title),"user_id":format!("{:016X}",self.user),"purchases":records.values().collect::<Vec<_>>()});
+            let mut bytes = serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?;
+            bytes.push(b'\n');
+            if bytes.len() as u64 > LIMIT {
+                return Err("Purchase file exceeds size limit".into());
+            }
+            let temp = parent.join(format!(
+                "purchases.{}.{}.tmp",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let save = (|| {
+                let mut file = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&temp)?;
+                file.write_all(&bytes)?;
+                file.sync_all()?;
+                drop(file);
+                replace(&temp, &self.path)
+            })();
+            if let Err(error) = save {
+                let _ = fs::remove_file(&temp);
+                return Err(format!("Purchase was not saved: {error}"));
+            }
+            self.records = records; // Ownership changes only after durable replacement.
+            Ok(())
+        }
+    }
+    fn replace(from: &Path, to: &Path) -> std::io::Result<()> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            use windows_sys::Win32::Storage::FileSystem::{
+                MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+            };
+            let from: Vec<u16> = from.as_os_str().encode_wide().chain(Some(0)).collect();
+            let to: Vec<u16> = to.as_os_str().encode_wide().chain(Some(0)).collect();
+            // SAFETY: both paths are live, NUL-terminated native strings.
+            if unsafe {
+                MoveFileExW(
+                    from.as_ptr(),
+                    to.as_ptr(),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+                )
+            } == 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            fs::rename(from, to)
+        }
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use super::super::super::offline_store::{ULTIMATE_STORE_ID, VINTAGE_STORE_ID};
+
+        fn first_id() -> &'static str {
+            ULTIMATE_STORE_ID.to_str().unwrap()
+        }
+        fn second_id() -> &'static str {
+            VINTAGE_STORE_ID.to_str().unwrap()
+        }
+        struct Temp(PathBuf);
+        impl Temp {
+            fn new() -> Self {
+                let path = std::env::temp_dir().join(format!(
+                    "darner-purchases-{}-{}",
+                    std::process::id(),
+                    NEXT.fetch_add(1, Ordering::Relaxed)
+                ));
+                fs::create_dir(&path).unwrap();
+                Self(path)
+            }
+            fn path(&self) -> PathBuf {
+                self.0.join("purchases.json")
+            }
+        }
+        impl Drop for Temp {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        fn open(t: &Temp) -> Ledger {
+            Ledger::open(t.path(), 0x12345678, 9).unwrap()
+        }
+        #[test]
+        fn both_catalogue_purchases_survive_reopening() {
+            let t = Temp::new();
+            let mut ledger = open(&t);
+            ledger.buy(&first_id().to_ascii_lowercase()).unwrap();
+            ledger.buy(&second_id().to_ascii_lowercase()).unwrap();
+            drop(ledger);
+            let restored = open(&t);
+            assert_eq!(restored.records.len(), 2);
+            for id in [first_id(), second_id()] {
+                assert_eq!(restored.records[id]["source"], "local_purchase");
+            }
+        }
+
+        #[test]
+        fn compatible_record_sources_remain_readable_without_importing_ids() {
+            let t = Temp::new();
+            open(&t).buy(first_id()).unwrap();
+            let mut value: Value = serde_json::from_slice(&fs::read(t.path()).unwrap()).unwrap();
+            value["purchases"][0]["source"] = json!("legacy_LARP_OWNED");
+            let bytes = serde_json::to_vec_pretty(&value).unwrap();
+            fs::write(t.path(), &bytes).unwrap();
+            let mut ledger = open(&t);
+            assert_eq!(fs::read(t.path()).unwrap(), bytes);
+            assert_eq!(ledger.records.len(), 1);
+            ledger.buy(second_id()).unwrap();
+            let restored = open(&t);
+            assert_eq!(restored.records.len(), 2);
+            assert_eq!(
+                restored.records[first_id()]["source"],
+                "legacy_LARP_OWNED"
+            );
+            assert_eq!(restored.records[second_id()]["source"], "local_purchase");
+        }
+
+        #[test]
+        fn catalogue_id_can_be_bought_persisted_and_not_unlocked_twice() {
+            let t = Temp::new();
+            let mut l = open(&t);
+            l.buy(first_id()).unwrap();
+            let bytes = fs::read(t.path()).unwrap();
+            l.buy(&first_id().to_ascii_lowercase()).unwrap();
+            assert_eq!(fs::read(t.path()).unwrap(), bytes);
+            assert!(open(&t).records.contains_key(first_id()));
+        }
+        #[test]
+        fn independent_writers_merge_existing_purchases_without_lost_updates() {
+            let t = Temp::new();
+            let mut a = open(&t);
+            let mut b = open(&t);
+            a.buy(first_id()).unwrap();
+            b.buy(second_id()).unwrap();
+            assert_eq!(open(&t).records.len(), 2);
+        }
+        #[test]
+        fn corrupt_future_foreign_and_duplicate_ledgers_are_never_overwritten() {
+            let t = Temp::new();
+            let mut l = open(&t);
+            l.buy(first_id()).unwrap();
+            let good: Value = serde_json::from_slice(&fs::read(t.path()).unwrap()).unwrap();
+            let mut cases = vec![b"{broken".to_vec()];
+            for key in ["version", "title_id", "user_id"] {
+                let mut v = good.clone();
+                v[key] = json!("unsupported");
+                cases.push(serde_json::to_vec(&v).unwrap());
+            }
+            let mut duplicate = good.clone();
+            duplicate["purchases"]
+                .as_array_mut()
+                .unwrap()
+                .push(good["purchases"][0].clone());
+            cases.push(serde_json::to_vec(&duplicate).unwrap());
+            for bytes in cases {
+                fs::write(t.path(), &bytes).unwrap();
+                assert!(Ledger::open(t.path(), 0x12345678, 9).is_err());
+                assert!(l.buy(second_id()).is_err());
+                assert!(!l.records.contains_key(second_id()));
+                assert_eq!(fs::read(t.path()).unwrap(), bytes);
+            }
+        }
+        #[test]
+        fn invalid_ids_and_oversize_ledgers_are_rejected() {
+            let t = Temp::new();
+            let mut l = open(&t);
+            for bad in ["", "../elsewhere", "with space", "\\server", "id/child"] {
+                assert!(l.buy(bad).is_err());
+            }
+            assert!(!t.path().exists());
+            fs::write(t.path(), vec![b' '; LIMIT as usize + 1]).unwrap();
+            assert!(Ledger::open(t.path(), 0x12345678, 9).is_err());
+        }
+        #[cfg(windows)]
+        #[test]
+        fn failed_atomic_replace_preserves_old_disk_and_memory_and_removes_temp_file() {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+            let t = Temp::new();
+            let mut l = open(&t);
+            l.buy(first_id()).unwrap();
+            let before = fs::read(t.path()).unwrap();
+            let held = OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .open(t.path())
+                .unwrap();
+            assert!(l.buy(second_id()).is_err());
+            assert_eq!(fs::read(t.path()).unwrap(), before);
+            assert!(!l.records.contains_key(second_id()));
+            assert!(
+                !fs::read_dir(&t.0).unwrap().any(|e| e
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|x| x == "tmp"))
+            );
+            drop(held);
+            l.buy(second_id()).unwrap();
+            assert_eq!(open(&t).records.len(), 2);
+        }
+        #[cfg(windows)]
+        #[test]
+        fn concurrent_writer_handle_returns_error_without_granting_ownership() {
+            use std::os::windows::fs::OpenOptionsExt;
+            let t = Temp::new();
+            let mut l = open(&t);
+            let held = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .share_mode(0)
+                .open(t.path().with_extension("lock"))
+                .unwrap();
+            assert!(l.buy(first_id()).is_err());
+            assert!(l.records.is_empty());
+            assert!(!t.path().exists());
+            drop(held);
+            l.buy(first_id()).unwrap();
+        }
+        #[test]
+        fn persisted_purchase_drives_the_existing_sdk_license_result_after_reload() {
+            let t = Temp::new();
+            open(&t).buy(first_id()).unwrap();
+            let l = open(&t);
+            let mut block = super::super::AsyncBlock {
+                queue: std::ptr::null(),
+                context: std::ptr::null_mut(),
+                callback: None,
+                internal: [0; 4],
+            };
+            for id in [first_id(), "UNKNOWN"] {
+                let owned = l.records.contains_key(id);
+                assert_eq!(super::super::license_for(owned, &mut block), 0);
+                let mut license = std::ptr::null();
+                assert_eq!(
+                    super::super::license_result(&super::super::OBJECT, &mut block, &mut license),
+                    0
+                );
+                assert_eq!(
+                    super::super::is_license_valid(&super::super::OBJECT, license),
+                    owned
+                );
+            }
+        }
+    }
+}
+
 /// `DARNER_DLC_OWNED`: the add-ons the player owns on their console, which an offline
 /// PC cannot ask the store about. `1`/`all` for every add-on the title asks after, or
 /// store ids separated by commas or spaces; unset or `0`, none (the default).
@@ -183,11 +620,13 @@ fn owned_dlc() -> &'static OwnedDlc {
     })
 }
 
-fn dlc_owned(store_id: &str) -> bool {
-    match owned_dlc() {
-        OwnedDlc::None => false,
-        OwnedDlc::All => true,
-        OwnedDlc::Ids(ids) => ids.iter().any(|id| id.eq_ignore_ascii_case(store_id)),
+impl OwnedDlc {
+    fn contains(&self, store_id: &str) -> bool {
+        match self {
+            Self::None => false,
+            Self::All => true,
+            Self::Ids(ids) => ids.iter().any(|id| id.eq_ignore_ascii_case(store_id)),
+        }
     }
 }
 
@@ -201,8 +640,7 @@ fn note_store_id(store_id: &str, owned: bool) {
     }
 }
 
-/// An add-on's licence: valid when `DARNER_DLC_OWNED` names it (or all); else the user
-/// owns no durables.
+/// Durable licences use the same saved purchases and configured ownership as the catalogue.
 extern "system" fn license_for_durables_async(
     _: This,
     _: Handle,
@@ -210,7 +648,7 @@ extern "system" fn license_for_durables_async(
     block: *mut AsyncBlock,
 ) -> HRESULT {
     let id = text(store_id).unwrap_or_default();
-    let owned = dlc_owned(&id);
+    let owned = owns(&id);
     note_store_id(&id, owned);
     license_for(owned, block)
 }
@@ -473,7 +911,24 @@ static VTABLE: Methods<76> = Methods([
 
 #[cfg(test)]
 mod tests {
-    use super::{OwnedDlc, parse_owned_dlc};
+    use super::*;
+
+    #[test]
+    fn owned_policy_and_saved_unlocks_share_one_effective_view() {
+        use super::super::offline_store::{ULTIMATE_STORE_ID, VINTAGE_STORE_ID};
+        let first = ULTIMATE_STORE_ID.to_str().unwrap();
+        let second = VINTAGE_STORE_ID.to_str().unwrap();
+        let policy = parse_owned_dlc(Some(&first.to_ascii_lowercase()));
+        let saved = |id: &str| id.eq_ignore_ascii_case(second);
+        assert!(owns_with_policy(first, &policy, saved));
+        assert!(owns_with_policy(second, &policy, saved));
+        assert!(owns_with_policy(&second.to_ascii_lowercase(), &OwnedDlc::None, saved));
+        assert!(!owns_with_policy(first, &OwnedDlc::None, saved));
+        assert!(!owns_with_policy("UNKNOWN_PRODUCT", &policy, saved));
+        assert!(owns_with_policy(first, &OwnedDlc::All, |_| panic!("all bypasses the ledger")));
+        assert!(owns_with_policy(first, &policy, |_| panic!("configured IDs bypass the ledger")));
+        assert!(!owns_with_policy(second, &OwnedDlc::None, |_| false));
+    }
 
     #[test]
     fn owned_dlc_setting_reads_off_all_and_store_ids() {
@@ -485,6 +940,169 @@ mod tests {
         assert_eq!(
             parse_owned_dlc(Some("9abc12345678, 9XYZ00000000  9q")),
             OwnedDlc::Ids(vec!["9ABC12345678".into(), "9XYZ00000000".into(), "9Q".into()])
+        );
+    }
+    #[test]
+    fn store_unlocks_persist_without_owned_overrides() {
+        let first = super::super::offline_store::ULTIMATE_STORE_ID;
+        let second = super::super::offline_store::VINTAGE_STORE_ID;
+        // Each child owns the process-wide Store state; parallel tests cannot
+        // inherit its activated catalogue or purchase ledger.
+        if std::env::var_os("STORE_OWNERSHIP_TEST_CHILD").is_none() {
+            let marker = std::env::temp_dir().join(format!("darner-store-child-{}.ok", std::process::id()));
+            let _ = std::fs::remove_file(&marker);
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "modules::xstore::tests::store_unlocks_persist_without_owned_overrides", "--nocapture"])
+                .env("STORE_OWNERSHIP_TEST_CHILD", "1")
+                .env_remove("DARNER_DLC_OWNED")
+                .env("STORE_OWNERSHIP_MARKER", &marker)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(std::fs::read(&marker).unwrap(), b"ownership verified");
+            std::fs::remove_file(marker).unwrap();
+            return;
+        }
+        struct Temp(std::path::PathBuf);
+        impl Drop for Temp {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = Temp(
+            std::env::temp_dir().join(format!("darner-store-only-{}-{unique}", std::process::id())),
+        );
+        std::fs::create_dir(&root.0).unwrap();
+        let mut title = crate::runtime::Title::from_manifest("");
+        title.id = 0x12345678;
+        title.storage = root.0.join("storage");
+        let path = title
+            .storage
+            .with_file_name("darner-store")
+            .join(format!("{:016X}", super::super::xuser::XUID))
+            .join("purchases.json");
+        fn licensed(id: &std::ffi::CStr) -> bool {
+            let mut block = AsyncBlock {
+                queue: std::ptr::null(),
+                context: std::ptr::null_mut(),
+                callback: None,
+                internal: [0; 4],
+            };
+            assert_eq!(
+                license_for_durables_async(&OBJECT, handle(&CONTEXT), id.as_ptr(), &mut block),
+                S_OK
+            );
+            let mut license = std::ptr::null();
+            assert_eq!(license_result(&OBJECT, &mut block, &mut license), S_OK);
+            is_license_valid(&OBJECT, license)
+        }
+        configure_ownership(&title);
+        assert!(!path.exists());
+        assert!(!licensed(first) && !licensed(second));
+        assert!(local_purchase(first.to_str().unwrap()).is_err());
+        super::super::offline_store::installed();
+        super::super::offline_store::arm();
+        assert!(local_purchase("UNKNOWN_PRODUCT").is_err());
+        local_purchase(&first.to_str().unwrap().to_ascii_lowercase()).unwrap();
+        assert!(licensed(first) && !licensed(second));
+        configure_ownership(&title);
+        assert!(licensed(first) && !licensed(second));
+        local_purchase(second.to_str().unwrap()).unwrap();
+        configure_ownership(&title);
+        assert!(licensed(first) && licensed(second));
+        let value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let purchases = value["purchases"].as_array().unwrap();
+        assert_eq!(purchases.len(), 2);
+        assert!(
+            purchases
+                .iter()
+                .all(|row| row["source"] == "local_purchase")
+        );
+        std::fs::remove_file(&path).unwrap();
+        configure_ownership(&title);
+        assert!(!licensed(first) && !licensed(second));
+        assert!(!path.exists());
+        std::fs::write(std::env::var_os("STORE_OWNERSHIP_MARKER").unwrap(), b"ownership verified").unwrap();
+    }
+
+    #[test]
+    fn local_query_does_not_replace_existing_licence_or_entitlement_results() {
+        let mut block = AsyncBlock {
+            queue: std::ptr::null(),
+            context: std::ptr::null_mut(),
+            callback: None,
+            internal: [0; 4],
+        };
+        assert_eq!(
+            super::super::offline_store::begin(&mut block, 2, 25, (&raw const QUERY_CALL).cast()),
+            S_OK
+        );
+        let mut query = std::ptr::null();
+        assert_eq!(query_result(&OBJECT, &mut block, &mut query), S_OK);
+        assert_ne!(query, handle(&QUERY));
+        for owned in [false, true, false] {
+            assert_eq!(license_for(owned, &mut block), S_OK);
+            let mut licence = std::ptr::null();
+            assert_eq!(license_result(&OBJECT, &mut block, &mut licence), S_OK);
+            assert_eq!(is_license_valid(&OBJECT, licence), owned);
+        }
+        assert_eq!(
+            entitled_products_async(&OBJECT, handle(&CONTEXT), 2, 25, &mut block),
+            S_OK
+        );
+        assert_eq!(query_result(&OBJECT, &mut block, &mut query), S_OK);
+        assert_eq!(query, handle(&QUERY));
+    }
+    #[test]
+    fn failed_catalogue_and_empty_entitlements_remain_unchanged() {
+        let mut block = AsyncBlock {
+            queue: std::ptr::null(),
+            context: std::ptr::null_mut(),
+            callback: None,
+            internal: [0; 4],
+        };
+        assert_eq!(
+            associated_products_async(&OBJECT, handle(&CONTEXT), 7, 25, &mut block),
+            S_OK
+        );
+        assert_eq!(status(&OBJECT, &mut block), NETWORK_ERROR);
+        assert_eq!(
+            query_result(&OBJECT, &mut block, std::ptr::null_mut()),
+            NETWORK_ERROR
+        );
+        // The same block can still be reused, after a failed query.
+        assert_eq!(
+            entitled_products_async(&OBJECT, handle(&CONTEXT), 7, 25, &mut block),
+            S_OK
+        );
+        let mut query = std::ptr::null();
+        assert_eq!(query_result(&OBJECT, &mut block, &mut query), S_OK);
+        assert_eq!(query, handle(&QUERY));
+        assert!(!has_more_pages(&OBJECT, query));
+        assert_eq!(
+            enumerate_products(&OBJECT, query, std::ptr::null_mut(), std::ptr::null()),
+            S_OK
+        );
+    }
+    #[test]
+    fn invalid_output_still_returns_invalid_argument() {
+        assert_eq!(
+            create_context(&OBJECT, std::ptr::null(), std::ptr::null_mut()),
+            xasync::E_INVALIDARG
+        );
+        assert_eq!(
+            associated_products_async(&OBJECT, handle(&CONTEXT), 7, 25, std::ptr::null_mut()),
+            xasync::E_INVALIDARG
         );
     }
 }

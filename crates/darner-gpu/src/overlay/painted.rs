@@ -3,7 +3,7 @@
 //! overlay blends over the output. The drawing is the author's own, ported from his panels for
 //! Darner (`painted/*`).
 
-mod canvas;
+pub(super) mod canvas;
 mod paint;
 mod small;
 

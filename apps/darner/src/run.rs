@@ -98,6 +98,7 @@ pub fn run(
         println!("saves          {line}");
     }
     darner_hle::runtime::set_title(darner_hle::runtime::Title { storage, shared, ..title });
+    darner_hle::modules::xstore::configure_ownership(&darner_hle::runtime::title());
     // The first start offers auto-detect's picks for this PC, once (F1 > Tools > AUTO-DETECT
     // runs it again), before the console and the settings are read.
     if console.is_none() {
@@ -287,6 +288,7 @@ pub fn run(
     crate::hooks::stream_band_choice(&hash, image.base());
     crate::hooks::settings(&hash, image.base());
     crate::hooks::lod_scale(&hash, image.base());
+    crate::offline_store::install(&hash, image.base())?;
     crate::hooks::first_person(&hash, image.base());
     crate::hooks::turn_limit(&hash, image.base());
     crate::hooks::population(&hash, image.base());

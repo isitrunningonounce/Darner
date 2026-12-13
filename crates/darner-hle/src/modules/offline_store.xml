@@ -1,0 +1,17 @@
+<RageCommerceData>
+  <Categories>
+    <Category id="offline_addons">
+      <Name>The Collection</Name>
+    </Category>
+  </Categories>
+  <Products>
+    <Product id="local_ultimate_upgrade" platformProductId="{{ULTIMATE_STORE_ID}}" displayVirtual="true">
+      <Name>Ultimate Edition Upgrade</Name>
+      <CatMemberships><CatMembership id="offline_addons"/></CatMemberships>
+    </Product>
+    <Product id="local_vintage_pack" platformProductId="{{VINTAGE_STORE_ID}}" displayVirtual="true">
+      <Name>Vintage Vice City Pack</Name>
+      <CatMemberships><CatMembership id="offline_addons"/></CatMemberships>
+    </Product>
+  </Products>
+</RageCommerceData>
