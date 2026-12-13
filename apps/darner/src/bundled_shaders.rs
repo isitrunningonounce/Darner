@@ -68,8 +68,10 @@ fn holds_replacements(dir: &Path) -> bool {
 
 /// The folders the layer looks in beside the exe (`shader_replace::candidates`).
 fn beside(at: &Path) -> Vec<PathBuf> {
-    let up = at.parent().filter(|d| d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("target")));
-    [Some(at), up, at.parent().and_then(Path::parent)].into_iter().flatten().map(|d| d.join("shader-replace")).collect()
+    let target = |d: &&Path| d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("target"));
+    let up = at.parent().filter(target);
+    let two_up = at.parent().and_then(Path::parent).filter(target);
+    [Some(at), up, two_up].into_iter().flatten().map(|d| d.join("shader-replace")).collect()
 }
 
 /// Writes the files into `dir` unless it is complete already; whether they were written.

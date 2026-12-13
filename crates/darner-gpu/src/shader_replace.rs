@@ -381,8 +381,13 @@ fn folder() -> Result<PathBuf, String> {
 /// `--target` it is `target\<target>`, and a stale `shader-replace` left
 /// there must not win over the real one.
 fn candidates(at: &Path) -> Vec<PathBuf> {
-    let up = at.parent().filter(|d| d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("target")));
-    [Some(at), up, at.parent().and_then(Path::parent)]
+    // Both levels up count only when they are the build tree's `target`: a player's exe two
+    // folders below an older package's `shader-replace` took that set (872 old shaders in
+    // place of the 86 the exe carries; night scenes came out dark).
+    let target = |d: &&Path| d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("target"));
+    let up = at.parent().filter(target);
+    let two_up = at.parent().and_then(Path::parent).filter(target);
+    [Some(at), up, two_up]
         .into_iter()
         .flatten()
         .map(|d| d.join("shader-replace"))
@@ -1291,12 +1296,12 @@ mod tests {
         let plain = target.join("release");
         assert_eq!(
             super::candidates(&plain),
-            vec![
-                plain.join("shader-replace"),
-                target.join("shader-replace"),
-                repo.join("shader-replace"),
-            ]
+            vec![plain.join("shader-replace"), target.join("shader-replace")]
         );
+        // A release exe in a player's folder: only beside it, never a `shader-replace`
+        // further up the drive.
+        let game = Path::new("drive").join("games").join("title");
+        assert_eq!(super::candidates(&game), vec![game.join("shader-replace")]);
         // `--target x86_64-pc-windows-msvc`: target\<target>\release\darner.exe,
         // two levels up, as before, and not target\<target>\shader-replace,
         // which the build never writes.
