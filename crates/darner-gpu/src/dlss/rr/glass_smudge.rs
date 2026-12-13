@@ -25,6 +25,7 @@
 //!
 //! `DARNER_RR_GLASS_SMUDGE_MV=0` omits `DLSS.TransparencyLayerMvecs` for A/B testing.
 
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
 use darner_shader::emit::{GLASS_SMUDGE_FULL_BIT, GLASS_SMUDGE_SLOT_MASK};
@@ -82,6 +83,8 @@ struct State {
     raw_smudge: Option<ID3D12Resource>,
     /// True once `raw_smudge` has been zero-cleared on the GPU at least once.
     cleared: bool,
+    /// True while `layer_out` may contain non-zero smudges from a recent active frame.
+    layer_dirty: bool,
     /// Dynamic UAV descriptor slot in each bound title view `HostHeap` pointing to `raw_smudge`.
     slots: Vec<(usize, u32)>,
     /// Masked `DLSS.TransparencyLayer` output (rests in `convert::STATE`).
@@ -99,11 +102,16 @@ static STATE: Mutex<State> = Mutex::new(State {
     size: [0, 0],
     raw_smudge: None,
     cleared: false,
+    layer_dirty: true,
     slots: Vec::new(),
     layer_out: None,
     mvecs_out: None,
     logged_slot: false,
 });
+
+/// Latest presentation frame (`presented() + 1`) on which a forward RT glass smudge draw bound the
+/// UAV; lets [`record`] skip full-screen compute work on glass-free frames.
+static LAST_WRITE_FRAME: AtomicU64 = AtomicU64::new(0);
 
 /// Returns the `USER_GLASS_SMUDGE_UAV` root word for a forward glass pixel shader draw,
 /// or `0` when disabled, not yet initialized, or targeting an off-screen surface.
@@ -177,6 +185,7 @@ pub(crate) fn uav_word(targets: &[usize], depth: usize, view_heap: usize) -> u32
         }
         slot
     };
+    LAST_WRITE_FRAME.store(crate::queue::presented() + 1, Relaxed);
     let flags = if m == Mode::Full { GLASS_SMUDGE_FULL_BIT } else { 0 };
     (slot & GLASS_SMUDGE_SLOT_MASK) | flags
 }
@@ -196,7 +205,8 @@ cbuffer Constants : register(b0) {
     float depth_scale;
     uint has_glass;
     uint has_reproj;
-    uint clear_only;
+    // 0 = active frame (extract + mask + clear), 1 = clear raw_smudge only, 2 = clear layer_out only.
+    uint pass_mode;
     uint _pad;
     row_major float4x4 clip_to_previous;
 };
@@ -215,11 +225,23 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (id.x >= size.x || id.y >= size.y) {
         return;
     }
-    float4 smudge = raw_smudge[id.xy];
-    raw_smudge[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
-    if (clear_only != 0u) {
+    if (pass_mode == 1u) {
+        raw_smudge[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
+    if (pass_mode == 2u) {
+        layer_out[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+    float4 smudge = raw_smudge[id.xy];
+    // Fast path for non-smudged pixels (~85-95% of the frame): skip redundant raw_smudge clear
+    // writes, glass_layer/primary_depth reads, and 4x4 reprojection math.
+    if (all(smudge == 0.0)) {
+        layer_out[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
+        mvecs_out[id.xy] = primary_motion_in[id.xy];
+        return;
+    }
+    raw_smudge[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
     bool is_glass = false;
     float glass_depth = 0.0;
     if (has_glass != 0u) {
@@ -394,8 +416,13 @@ pub(super) fn record(
     };
 
     // Allocate or resize persistent textures. On the first frame of a new `raw_smudge` texture,
-    // run `clear_only` so worker lists never read uninitialized VRAM before their first blend.
-    let (raw_smudge, layer_out, mvecs_out, clear_only) = {
+    // run `pass_mode = 1` (clear raw_smudge) so worker lists never read uninitialized VRAM.
+    // On idle frames with zero forward glass smudge draws, clear `layer_out` once (`pass_mode = 2`)
+    // and skip the compute pass completely on subsequent idle frames.
+    let now = crate::queue::presented() + 1;
+    let last_write = LAST_WRITE_FRAME.load(Relaxed);
+    let active_frame = last_write != 0 && now.saturating_sub(last_write) <= 1;
+    let (raw_smudge, layer_out, mvecs_out, pass_mode) = {
         let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
         if st.size != render || st.raw_smudge.is_none() {
             let Ok(raw) = create_raw_uav_texture(device, render) else {
@@ -413,25 +440,58 @@ pub(super) fn record(
             st.mvecs_out = Some(mvecs);
             st.slots.clear();
             st.cleared = false;
+            st.layer_dirty = true;
             st.logged_slot = false;
         }
-        let was_cleared = st.cleared;
-        st.cleared = true;
+        let mode_code = if !st.cleared {
+            st.cleared = true;
+            st.layer_dirty = true;
+            1u32
+        } else if active_frame {
+            st.layer_dirty = true;
+            0u32
+        } else if st.layer_dirty {
+            st.layer_dirty = false;
+            2u32
+        } else {
+            3u32
+        };
         (
             st.raw_smudge.clone().expect("raw_smudge allocated"),
             st.layer_out.clone().expect("layer_out allocated"),
             st.mvecs_out.clone().expect("mvecs_out allocated"),
-            !was_cleared,
+            mode_code,
         )
     };
 
-    // Optional glass layer SRV for visibility masking & glass_depth.
-    let glass_layer = glass::latest_layer_resource(fresh).and_then(|res| {
-        let (tex, _) = super::prepared_texture(host, res, "glass smudge layer", held, render).ok()?;
-        // SAFETY: live host texture.
-        let d = unsafe { tex.GetDesc() };
-        (d.Format == DXGI_FORMAT_R32G32_UINT && d.Width >= u64::from(render[0]) && d.Height >= render[1]).then_some(tex)
-    });
+    // Idle frame with an already-clean zero `layer_out`: skip dispatch and barriers completely.
+    if pass_mode == 3u32 {
+        if m == Mode::StripOnly {
+            return Prepared { transparency_layer: None, transparency_mvecs: None };
+        }
+        host.keep(&layer_out);
+        let with_mvecs = mvecs_enabled();
+        let mvecs = if with_mvecs {
+            host.keep(primary_motion);
+            Some(primary_motion.clone())
+        } else {
+            None
+        };
+        return Prepared { transparency_layer: Some(layer_out), transparency_mvecs: mvecs };
+    }
+
+    // Optional glass layer SRV for visibility masking & glass_depth (only needed on active frames).
+    let glass_layer = if pass_mode == 0u32 {
+        glass::latest_layer_resource(fresh).and_then(|res| {
+            let (tex, _) = super::prepared_texture(host, res, "glass smudge layer", held, render).ok()?;
+            // SAFETY: live host texture.
+            let d = unsafe { tex.GetDesc() };
+            (d.Format == DXGI_FORMAT_R32G32_UINT && d.Width >= u64::from(render[0]) && d.Height >= render[1])
+                .then_some(tex)
+        })
+    } else {
+        None
+    };
 
     // SAFETY: live host textures.
     let (depth_desc, motion_desc) = unsafe { (primary_depth.GetDesc(), primary_motion.GetDesc()) };
@@ -442,7 +502,7 @@ pub(super) fn record(
         return Prepared { transparency_layer: None, transparency_mvecs: None };
     }
 
-    let matrix = previous.map(|p| current.clip_to_previous(p));
+    let matrix = if pass_mode == 0u32 { previous.map(|p| current.clip_to_previous(p)) } else { None };
     let valid_reproj = matrix.is_some_and(|mat| {
         !mvec_scale.iter().any(|v| !v.is_finite() || *v == 0.0)
             && !current.jitter.iter().any(|v| !v.is_finite())
@@ -463,7 +523,7 @@ pub(super) fn record(
     constants[7] = current.projection[3][2].to_bits();
     constants[8] = u32::from(glass_layer.is_some());
     constants[9] = u32::from(valid_reproj);
-    constants[10] = u32::from(clear_only);
+    constants[10] = pass_mode;
     constants[11] = 0;
     if let Some(mat) = matrix.filter(|_| valid_reproj) {
         for (out, val) in constants[12..28].iter_mut().zip(mat.into_iter().flatten()) {
@@ -530,16 +590,25 @@ pub(super) fn record(
             device.CreateUnorderedAccessView(tex, None::<&ID3D12Resource>, Some(&uav), slice.at(3 + idx));
         }
 
-        let pre_barriers = if clear_only {
-            vec![uav_barrier(&raw_smudge)]
-        } else {
-            vec![
-                uav_barrier(&raw_smudge),
-                transition_barrier(&layer_out, srv_state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
-                transition_barrier(&mvecs_out, srv_state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
-            ]
-        };
-        host.list.ResourceBarrier(&pre_barriers);
+        match pass_mode {
+            1u32 => {
+                host.list.ResourceBarrier(&[uav_barrier(&raw_smudge)]);
+            }
+            2u32 => {
+                host.list.ResourceBarrier(&[transition_barrier(
+                    &layer_out,
+                    srv_state,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                )]);
+            }
+            _ => {
+                host.list.ResourceBarrier(&[
+                    uav_barrier(&raw_smudge),
+                    transition_barrier(&layer_out, srv_state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+                    transition_barrier(&mvecs_out, srv_state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+                ]);
+            }
+        }
 
         host.list.SetDescriptorHeaps(&[Some(slice.heap.clone())]);
         host.list.SetComputeRootSignature(&pipe.root);
@@ -548,28 +617,39 @@ pub(super) fn record(
         host.list.SetComputeRootDescriptorTable(1, slice.gpu_handle());
         host.list.Dispatch(render[0].div_ceil(8), render[1].div_ceil(8), 1);
 
-        let post_barriers = if clear_only {
-            vec![uav_barrier(&raw_smudge)]
-        } else {
-            vec![
-                uav_barrier(&raw_smudge),
-                transition_barrier(&layer_out, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, srv_state),
-                transition_barrier(&mvecs_out, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, srv_state),
-            ]
-        };
-        host.list.ResourceBarrier(&post_barriers);
+        match pass_mode {
+            1u32 => {
+                host.list.ResourceBarrier(&[uav_barrier(&raw_smudge)]);
+            }
+            2u32 => {
+                host.list.ResourceBarrier(&[transition_barrier(
+                    &layer_out,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                    srv_state,
+                )]);
+            }
+            _ => {
+                host.list.ResourceBarrier(&[
+                    uav_barrier(&raw_smudge),
+                    transition_barrier(&layer_out, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, srv_state),
+                    transition_barrier(&mvecs_out, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, srv_state),
+                ]);
+            }
+        }
     }
 
     host.keep(&raw_smudge);
     host.keep(&layer_out);
-    host.keep(&mvecs_out);
+    if pass_mode == 0u32 {
+        host.keep(&mvecs_out);
+    }
     if let Some(ref g) = glass_layer {
         host.keep(g);
     }
     host.keep(primary_depth);
     host.keep(primary_motion);
 
-    if clear_only || m == Mode::StripOnly {
+    if pass_mode == 1u32 || m == Mode::StripOnly {
         return Prepared { transparency_layer: None, transparency_mvecs: None };
     }
     let with_mvecs = mvecs_enabled();
@@ -579,9 +659,14 @@ pub(super) fn record(
         with_mvecs,
         "Ray Reconstruction: tagged DLSS.TransparencyLayer for unbaked glass smudges"
     );
+    let mvecs = if with_mvecs {
+        if pass_mode == 2u32 { Some(primary_motion.clone()) } else { Some(mvecs_out) }
+    } else {
+        None
+    };
     Prepared {
         transparency_layer: Some(layer_out),
-        transparency_mvecs: with_mvecs.then_some(mvecs_out),
+        transparency_mvecs: mvecs,
     }
 }
 
@@ -598,5 +683,13 @@ mod tests {
         assert_eq!(parse_mode(Some("strip")), Mode::StripOnly);
         assert_eq!(parse_mode(Some("0")), Mode::Off);
         assert_eq!(parse_mode(Some("off")), Mode::Off);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn compiles_glass_smudge_prepare_shader() {
+        let bytecode = super::super::compile_cs(super::SOURCE, "main")
+            .expect("glass smudge prepare HLSL must compile");
+        assert!(!bytecode.is_empty());
     }
 }

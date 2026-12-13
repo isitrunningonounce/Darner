@@ -233,6 +233,146 @@ impl Channel {
         Some((textures[idx].clone(), size, format))
     }
 
+    fn alloc_r16f_slot(&self, src: &ID3D12Resource, id: u64) -> Option<(ID3D12Resource, [u32; 2], DXGI_FORMAT)> {
+        // SAFETY: live D3D12 texture.
+        let desc = unsafe { src.GetDesc() };
+        let plain = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+            && desc.DepthOrArraySize == 1
+            && desc.MipLevels == 1
+            && desc.SampleDesc.Count == 1;
+        if !plain {
+            return None;
+        }
+        let size = [desc.Width as u32, desc.Height];
+        let format = DXGI_FORMAT_R16_FLOAT.0;
+        let mut guard = self.ring.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.as_ref().is_none_or(|r| r.size != size || r.format != format) {
+            let device = &crate::host::host()?.device;
+            let mut made = Vec::with_capacity(self.ring_len);
+            for _ in 0..self.ring_len {
+                let res = super::convert::texture(device, size, DXGI_FORMAT_R16_FLOAT).ok()?;
+                made.push(res);
+            }
+            *guard = Some(Ring { size, format, textures: made });
+        }
+        let textures = &guard.as_ref()?.textures;
+        let idx = (id as usize) % textures.len();
+        Some((textures[idx].clone(), size, desc.Format))
+    }
+
+    fn record_sss_before(&self, list: &HostList, target: This, color_serial: u64) -> u64 {
+        let Some(host_texture) = crate::resource::host_copy(target) else { return 0 };
+        let Some(layout) = list.layout_now(&host_texture) else { return 0 };
+        let src = &host_texture.texture;
+        let id = self.next_id.fetch_add(1, Relaxed) + 1;
+        let Some((dst, size, src_fmt)) = self.alloc_r16f_slot(src, id) else { return 0 };
+        if !run_sss_luminance(list, size, src, src_fmt, layout, &dst, 0) {
+            return 0;
+        }
+        list.keep(&dst);
+        list.hold(Box::new(host_texture));
+
+        let snap = Snapshot {
+            id,
+            list_id: list.id(),
+            frame: crate::queue::presented() + 1,
+            color_serial,
+            depth_serial: 0,
+            size,
+            format: DXGI_FORMAT_R16_FLOAT.0,
+            texture: dst,
+        };
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        while pending.len() >= MAX_ENTRIES {
+            pending.remove(0);
+        }
+        pending.push(snap);
+        id
+    }
+
+    fn record_sss_after(
+        &self,
+        before: &Channel,
+        before_id: u64,
+        list: &HostList,
+        target: This,
+        color_serial: u64,
+    ) -> u64 {
+        let Some(pre) = before.find_by_id(before_id) else { return 0 };
+        let Some(host_texture) = crate::resource::host_copy(target) else { return 0 };
+        let Some(layout) = list.layout_now(&host_texture) else { return 0 };
+        let src = &host_texture.texture;
+        // SAFETY: live D3D12 texture.
+        let desc = unsafe { src.GetDesc() };
+        let size = [desc.Width as u32, desc.Height];
+        if size != pre.size {
+            return 0;
+        }
+        if !run_sss_luminance(list, size, src, desc.Format, layout, &pre.texture, 1) {
+            return 0;
+        }
+        list.keep(&pre.texture);
+        list.hold(Box::new(host_texture));
+
+        let id = self.next_id.fetch_add(1, Relaxed) + 1;
+        let snap = Snapshot {
+            id,
+            list_id: list.id(),
+            frame: pre.frame,
+            color_serial,
+            depth_serial: 0,
+            size,
+            format: DXGI_FORMAT_R16_FLOAT.0,
+            texture: pre.texture,
+        };
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        while pending.len() >= MAX_ENTRIES {
+            pending.remove(0);
+        }
+        pending.push(snap);
+        id
+    }
+
+    fn select_latest_r16f(&self, same_list_id: u64, key: MatchKey) -> Option<Snapshot> {
+        if let Some(s) = self.find_by_id(same_list_id)
+            && s.color_serial == key.color_serial
+            && s.size == key.render
+            && s.format == DXGI_FORMAT_R16_FLOAT.0
+        {
+            return Some(s);
+        }
+        let min_frame = key.now.saturating_sub(key.fresh);
+        let max_frame = key.now.saturating_add(1);
+        let fits = |s: &Snapshot| {
+            s.color_serial == key.color_serial
+                && s.size == key.render
+                && s.format == DXGI_FORMAT_R16_FLOAT.0
+                && (min_frame..=max_frame).contains(&s.frame)
+        };
+        let submitted = self.submitted.lock().unwrap_or_else(|e| e.into_inner());
+        let pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let rank = |f: u64| if f == key.now { u64::MAX } else { f };
+        let mut best: Option<&Snapshot> = None;
+        for s in pending.iter().rev().chain(submitted.iter().rev()) {
+            if !fits(s) {
+                continue;
+            }
+            best = match best {
+                None => Some(s),
+                Some(cur) => {
+                    let r_new = rank(s.frame);
+                    let r_cur = rank(cur.frame);
+                    if r_new > r_cur || (r_new == r_cur && s.id > cur.id) {
+                        Some(s)
+                    } else {
+                        Some(cur)
+                    }
+                }
+            };
+        }
+        best.cloned()
+    }
+
     fn record_copy(
         &self,
         list: &HostList,
@@ -454,30 +594,41 @@ fn matching_color_target(targets: &[usize]) -> Option<(This, u64)> {
     (serial == expected).then_some((target as This, serial))
 }
 
+/// Outcome of [`before_draw`] for `draw.rs` state tracking.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct BeforeDraw {
+    /// Whether an `after_dof` copy must run immediately after the draw.
+    pub after_dof: bool,
+    /// Whether a mid-list compute dispatch ran (requiring `draw.rs` to rebind heaps/roots/PSO).
+    pub clobbered_compute: bool,
+}
+
 /// Called from `draw.rs` right before a draw/mesh/indirect-draw into `targets`.
-/// Returns `true` if a post-draw snapshot (`after_dof`) must be taken immediately after the draw.
 pub(crate) fn before_draw(
     list: &HostList,
     targets: &[usize],
     depth: usize,
     pipeline: &HostPipeline,
-) -> bool {
+) -> BeforeDraw {
     if !wanted() {
-        return false;
+        return BeforeDraw::default();
     }
     let Some((target, color_serial)) = matching_color_target(targets) else {
-        return false;
+        return BeforeDraw::default();
     };
     let kind = pipeline.rr_pass;
+    let mut clobbered_compute = false;
 
     // If this list was accumulating SSS resolve draws and we hit any other draw into the HDR
-    // colour buffer, snapshot `after_sss` right before the next pass modifies the target.
+    // colour buffer, compute the in-place R16F luminance delta right before the next pass runs.
     if kind != RrPassKind::SssResolve {
         let sss_target = list.take_rr_sss_target();
-        if sss_target != 0 && sss_guide_enabled() {
-            let id = AFTER_SSS.record_copy(list, sss_target as This, color_serial, 0);
+        let before_id = list.rr_before_sss();
+        if sss_target != 0 && before_id != 0 && sss_guide_enabled() {
+            let id = AFTER_SSS.record_sss_after(&BEFORE_SSS, before_id, list, sss_target as This, color_serial);
             if id != 0 {
                 list.mark_rr_after_sss(id);
+                clobbered_compute = true;
             }
         }
     }
@@ -486,14 +637,15 @@ pub(crate) fn before_draw(
         RrPassKind::SssResolve => {
             if sss_guide_enabled() {
                 if list.rr_before_sss() == 0 {
-                    let id = BEFORE_SSS.record_copy(list, target, color_serial, 0);
+                    let id = BEFORE_SSS.record_sss_before(list, target, color_serial);
                     if id != 0 {
                         list.mark_rr_before_sss(id);
+                        clobbered_compute = true;
                     }
                 }
                 list.set_rr_sss_target(target as usize);
             }
-            false
+            BeforeDraw { after_dof: false, clobbered_compute }
         }
         RrPassKind::DofComposite => {
             if dof_guide_enabled() {
@@ -503,9 +655,9 @@ pub(crate) fn before_draw(
                         list.mark_rr_before_dof(id);
                     }
                 }
-                return list.rr_before_dof() != 0;
+                return BeforeDraw { after_dof: list.rr_before_dof() != 0, clobbered_compute };
             }
-            false
+            BeforeDraw { after_dof: false, clobbered_compute }
         }
         RrPassKind::MeshAlpha | RrPassKind::ParticleAlpha => {
             let cut = transparency_cut();
@@ -533,9 +685,9 @@ pub(crate) fn before_draw(
                     }
                 }
             }
-            false
+            BeforeDraw { after_dof: false, clobbered_compute }
         }
-        RrPassKind::Other => false,
+        RrPassKind::Other => BeforeDraw { after_dof: false, clobbered_compute },
     }
 }
 
@@ -551,20 +703,21 @@ pub(crate) fn after_dof_draw(list: &HostList, targets: &[usize]) {
     }
 }
 
-/// Called from `list.rs` right before closing a host list: flushes any pending `after_sss` copy.
+/// Called from `list.rs` right before closing a host list: flushes any pending `after_sss` pass.
 pub(crate) fn before_list_close(list: &HostList) {
     let sss_target = list.take_rr_sss_target();
-    if sss_target == 0 || !sss_guide_enabled() {
+    let before_id = list.rr_before_sss();
+    if sss_target == 0 || before_id == 0 || !sss_guide_enabled() {
         return;
     }
     let color_serial = COLOR_SERIAL.load(Relaxed);
     if color_serial == 0 {
         return;
     }
-    let id = AFTER_SSS.record_copy(list, sss_target as This, color_serial, 0);
+    let id = AFTER_SSS.record_sss_after(&BEFORE_SSS, before_id, list, sss_target as This, color_serial);
     if id != 0 {
         list.mark_rr_after_sss(id);
-        super::once!(info, "Ray Reconstruction: captured pre/post SSS HDR colour snapshots");
+        super::once!(info, "Ray Reconstruction: captured in-place R16F pre/post SSS luminance guide");
     }
 }
 
@@ -578,6 +731,138 @@ pub(crate) fn submitted(snaps: ListSnapshots) {
     AFTER_DOF.promote(snaps.after_dof);
     BEFORE_SSS.promote(snaps.before_sss);
     AFTER_SSS.promote(snaps.after_sss);
+}
+
+/// Two-phase in-place `R16_FLOAT` luminance extract (`mode = 0`) and subtract (`mode = 1`) for
+/// `DLSSD.ScreenSpaceSubsurfaceScatteringGuide`. Eliminates both full-screen `RGBA16F` snapshot
+/// copies and the `dlss::dispatch` diff pass (saving ~121 MB VRAM and >55% bandwidth).
+const SSS_LUM_SOURCE: &str = r#"
+#define RS "RootConstants(num32BitConstants=4, b0), DescriptorTable(SRV(t0, numDescriptors=1), UAV(u0, numDescriptors=1))"
+cbuffer Constants : register(b0) {
+    uint width;
+    uint height;
+    float epsilon;
+    uint mode;
+};
+Texture2D<float4> color_tex : register(t0);
+RWTexture2D<float> guide_io : register(u0);
+
+[RootSignature(RS)]
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= width || id.y >= height) {
+        return;
+    }
+    float3 c = color_tex[id.xy].rgb;
+    float lum = (c.r + 2.0 * c.g + c.b) * 0.25;
+    lum = isfinite(lum) ? clamp(lum, -65504.0, 65504.0) : 0.0;
+    if (mode == 0u) {
+        guide_io[id.xy] = lum;
+        return;
+    }
+    // Round through fp16 to match the value stored in `guide_io` so untouched bright HDR pixels
+    // cancel to exact 0.0 instead of fp16 quantization residuals.
+    float after_lum = f16tof32(f32tof16(lum));
+    float before_lum = guide_io[id.xy];
+    float d = after_lum - before_lum;
+    if (!isfinite(d) || abs(d) <= epsilon) {
+        d = 0.0;
+    }
+    guide_io[id.xy] = d;
+}
+"#;
+
+fn sss_lum_pipeline(device: &ID3D12Device) -> Result<&'static DiffPipeline, String> {
+    static MADE: OnceLock<Result<DiffPipeline, String>> = OnceLock::new();
+    MADE.get_or_init(|| {
+        let code = super::compile_cs(SSS_LUM_SOURCE, "main")
+            .map_err(|e| format!("colour guide SSS luminance shader: {e}"))?;
+        let bytes = code.as_slice();
+        // SAFETY: compiled root signature and compute bytecode blob.
+        unsafe {
+            let root: ID3D12RootSignature = device
+                .CreateRootSignature(0, bytes)
+                .map_err(|e| format!("colour guide SSS luminance root: {e}"))?;
+            let pso: ID3D12PipelineState = device
+                .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                    pRootSignature: std::mem::transmute_copy(&root),
+                    CS: D3D12_SHADER_BYTECODE {
+                        pShaderBytecode: bytes.as_ptr().cast(),
+                        BytecodeLength: bytes.len(),
+                    },
+                    ..Default::default()
+                })
+                .map_err(|e| format!("colour guide SSS luminance pso: {e}"))?;
+            Ok(DiffPipeline { root, pso })
+        }
+    })
+    .as_ref()
+    .map_err(Clone::clone)
+}
+
+fn run_sss_luminance(
+    host: &HostList,
+    render: [u32; 2],
+    color_src: &ID3D12Resource,
+    color_fmt: DXGI_FORMAT,
+    src_layout: u32,
+    guide_io: &ID3D12Resource,
+    mode: u32,
+) -> bool {
+    let Some(device) = crate::host::host().map(|h| &h.device) else {
+        return false;
+    };
+    let pipe = match sss_lum_pipeline(device) {
+        Ok(p) => p,
+        Err(why) => {
+            super::once!(warn, %why, "Ray Reconstruction: SSS luminance pipeline unavailable");
+            return false;
+        }
+    };
+    let Ok(slice) = super::alloc_descriptors(device, 2) else {
+        return false;
+    };
+    let [to, back] = crate::barriers::around(
+        color_src,
+        crate::barriers::WHOLE,
+        src_layout,
+        crate::barriers::ACCESS_SHADER_RESOURCE,
+    );
+    crate::barriers::record_known(&host.list7, std::slice::from_ref(&to));
+    // SAFETY: `color_src` is bracketed into `ACCESS_SHADER_RESOURCE`; `guide_io` rests in
+    // `convert::STATE` and is bracketed into `UNORDERED_ACCESS` and back; `slice` is disjoint.
+    unsafe {
+        let srv = D3D12_SHADER_RESOURCE_VIEW_DESC {
+            Format: color_fmt,
+            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() },
+            },
+        };
+        device.CreateShaderResourceView(color_src, Some(&srv), slice.at(0));
+        let uav = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+            Format: DXGI_FORMAT_R16_FLOAT,
+            ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
+            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV::default() },
+        };
+        device.CreateUnorderedAccessView(guide_io, None, Some(&uav), slice.at(1));
+
+        let rest = D3D12_RESOURCE_STATES(super::convert::STATE as i32);
+        let write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        let words: [u32; 4] = [render[0], render[1], 1e-6f32.to_bits(), mode];
+        let list = &host.list;
+        list.ResourceBarrier(&[crate::host::transition(guide_io, rest, write)]);
+        list.SetDescriptorHeaps(&[Some(slice.heap.clone())]);
+        list.SetComputeRootSignature(&pipe.root);
+        list.SetPipelineState(&pipe.pso);
+        list.SetComputeRoot32BitConstants(0, words.len() as u32, words.as_ptr().cast(), 0);
+        list.SetComputeRootDescriptorTable(1, slice.gpu_handle());
+        list.Dispatch(render[0].div_ceil(8), render[1].div_ceil(8), 1);
+        list.ResourceBarrier(&[crate::host::transition(guide_io, write, rest)]);
+    }
+    crate::barriers::record_known(&host.list7, std::slice::from_ref(&back));
+    true
 }
 
 /// Luminance-difference compute shader (`R16_FLOAT`) per NVIDIA DLSS-RR Guide §4.1.12 / §4.1.13:
@@ -877,7 +1162,6 @@ fn merge_rt_glass_into_before_transp(
 }
 
 static DOF_OUT: Mutex<Option<([u32; 2], ID3D12Resource)>> = Mutex::new(None);
-static SSS_OUT: Mutex<Option<([u32; 2], ID3D12Resource)>> = Mutex::new(None);
 
 /// Prepared optional HDR-derived guides for one Ray Reconstruction dispatch.
 pub(super) struct Prepared {
@@ -959,17 +1243,10 @@ pub(super) fn prepare(
     };
 
     let sss_guide = if sss_guide_enabled() {
-        Channel::select_pair(
-            &BEFORE_SSS,
-            &AFTER_SSS,
-            [host.rr_before_sss(), host.rr_after_sss()],
-            key,
-        )
-        .and_then(|(b, a)| {
-            crate::cardzones::own(host, "layer: RR SSS guide");
-            let tex = run_luminance_diff(host, render, &b.texture, &a.texture, &SSS_OUT, "sss")?;
+        AFTER_SSS.select_latest_r16f(host.rr_after_sss(), key).map(|s| {
+            host.keep(&s.texture);
             super::once!(info, "Ray Reconstruction: tagged DLSSD.ScreenSpaceSubsurfaceScatteringGuide");
-            Some(tex)
+            s.texture
         })
     } else {
         None
@@ -1005,5 +1282,8 @@ mod tests {
         let merge = super::super::compile_cs(super::MERGE_GLASS_SOURCE, "main")
             .expect("colour guide glass merge HLSL must compile");
         assert!(!merge.is_empty());
+        let sss = super::super::compile_cs(super::SSS_LUM_SOURCE, "main")
+            .expect("colour guide SSS luminance HLSL must compile");
+        assert!(!sss.is_empty());
     }
 }

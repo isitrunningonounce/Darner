@@ -6984,11 +6984,17 @@ impl State {
 
     /// Ray Reconstruction HDR colour-buffer snapshot hook (`ColorBeforeTransparency`,
     /// pre-DoF, pre/post-SSS). Returns `true` when an `after_dof` copy is needed after the draw.
-    fn before_rr_color_draw(&self, list: &HostList) -> bool {
+    fn before_rr_color_draw(&mut self, list: &HostList) -> bool {
         let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else {
             return false;
         };
-        crate::dlss::rr::color_guides::before_draw(list, &self.targets, self.depth, p)
+        let res = crate::dlss::rr::color_guides::before_draw(list, &self.targets, self.depth, p);
+        if res.clobbered_compute {
+            self.host_heaps = [0; 2];
+            self.host_roots = [0; 2];
+            self.host_pipeline = 0;
+        }
+        res.after_dof
     }
 
     pub(crate) fn draw(
@@ -7564,9 +7570,17 @@ impl State {
             // scratch buffer, or in the host copy itself.
             (bounded, at)
         };
-        let after_dof = kind != DISPATCH
-            && crate::dlss::rr::color_guides::wanted()
-            && crate::dlss::rr::color_guides::before_draw(list, &self.targets, self.depth, p);
+        let after_dof = if kind != DISPATCH && crate::dlss::rr::color_guides::wanted() {
+            let res = crate::dlss::rr::color_guides::before_draw(list, &self.targets, self.depth, p);
+            if res.clobbered_compute {
+                self.host_heaps = [0; 2];
+                self.host_roots = [0; 2];
+                self.host_pipeline = 0;
+            }
+            res.after_dof
+        } else {
+            false
+        };
         let ran = match kind {
             DRAW | INDEXED => self.prepare(list, kind == INDEXED),
             MESH => self.prepare_for(list, false, true),
