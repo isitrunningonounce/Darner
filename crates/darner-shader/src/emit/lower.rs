@@ -35,6 +35,8 @@ mod halves;
 mod perm;
 #[path = "lower/reflection_color.rs"]
 pub(super) mod reflection_color;
+#[path = "lower/glass_smudge.rs"]
+mod glass_smudge;
 
 type Why = &'static str;
 
@@ -121,6 +123,7 @@ struct LowerSettings {
     sample_cycle: Option<super::SampleCycle>,
     ray_numbers: Option<super::RayPass>,
     reflection_dither: bool,
+    glass_smudge: Option<glass_smudge::Plan>,
 }
 
 pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
@@ -141,10 +144,12 @@ pub(super) fn lower_container(parts: &Parts, digest: [u8; 16]) -> Result<Lowered
         sample_cycle: super::sample_cycle(digest).filter(|_| parts.native.stage == HwStage::Cs),
         ray_numbers: super::ray_numbers(digest).filter(|_| parts.native.stage == HwStage::Cs),
         reflection_dither: super::reflection_dither(digest) && parts.native.stage == HwStage::Cs,
+        glass_smudge: glass_smudge::detect(parts),
     };
     match lower_with_settings(parts, settings) {
-        Err(_) if settings.resolve_store.is_some() => {
+        Err(_) if settings.resolve_store.is_some() || settings.glass_smudge.is_some() => {
             settings.resolve_store = None;
+            settings.glass_smudge = None;
             lower_with_settings(parts, settings)
         }
         translated => translated,
@@ -166,6 +171,22 @@ fn lower_with_settings(parts: &Parts, settings: LowerSettings) -> Result<Lowered
         lower.sample_cycle = settings.sample_cycle;
         lower.ray_numbers = settings.ray_numbers;
         lower.reflection_dither = settings.reflection_dither;
+        lower.glass_smudge = settings.glass_smudge;
+        if lower.glass_smudge.is_some() && !lower.s.inputs.iter().any(|e| e.kind == 3) {
+            let row = lower.s.inputs.iter().filter_map(|e| e.row).map(|r| r + 1).max().unwrap_or(0);
+            lower.s.inputs.push(SigElement {
+                name: "SV_Position".into(),
+                index: 0,
+                kind: 3,
+                comp: 9,
+                interp: 4,
+                row: Some(row),
+                col: 0,
+                cols: 4,
+                usage: 0,
+                half: false,
+            });
+        }
         match lower.run() {
             Ok(l) => return Ok(l),
             Err(Stop::Retry(v, why)) => {
@@ -676,6 +697,7 @@ struct Lower<'a> {
     sample_cycle: Option<super::SampleCycle>,
     ray_numbers: Option<super::RayPass>,
     reflection_dither: bool,
+    glass_smudge: Option<glass_smudge::Plan>,
     /// The console lane (0..63) of this thread, made in the entry block.
     clane: Option<V>,
     /// The first exchange dword of this thread's console wave ([`Self::exchange_pair`]).
@@ -3242,6 +3264,7 @@ impl<'a> Lower<'a> {
             sample_cycle: None,
             ray_numbers: None,
             reflection_dither: false,
+            glass_smudge: None,
             gone_slot,
             gone_own: None,
             span: None,
@@ -10896,8 +10919,16 @@ impl<'a> Lower<'a> {
                     "v_add_f32" => self.s.m.bin(c, Bin::Add, a, bb),
                     "v_sub_f32" => self.s.m.bin(c, Bin::Sub, a, bb),
                     "v_subrev_f32" => self.s.m.bin(c, Bin::Sub, bb, a),
-                    "v_mul_f32" => self.s.m.bin(c, Bin::Mul, a, bb),
-                    "v_mul_legacy_f32" => self.legacy_mul(inst, a, bb),
+                    "v_mul_f32" => {
+                        let m = self.s.m.bin(c, Bin::Mul, a, bb);
+                        let (sb, si) = self.cur_site;
+                        self.glass_smudge_mul(sb, si, m)?
+                    }
+                    "v_mul_legacy_f32" => {
+                        let m = self.legacy_mul(inst, a, bb);
+                        let (sb, si) = self.cur_site;
+                        self.glass_smudge_mul(sb, si, m)?
+                    }
                     "v_max_f32" => self.max_min(true, a, bb),
                     _ => self.max_min(false, a, bb),
                 };
@@ -10906,7 +10937,11 @@ impl<'a> Lower<'a> {
             "v_fma_f32" | "v_fmaak_f32" | "v_fmamk_f32" => {
                 // shortcut: DXIL has no fused f32 multiply-add; FMad lets the driver fuse.
                 let (a, bb, cc) = (f(self, 0)?, f(self, 1)?, f(self, 2)?);
-                let r = self.fmad(a, bb, cc);
+                let (sb, si) = self.cur_site;
+                let r = match self.glass_smudge_fma(sb, si, a, bb, cc)? {
+                    Some(rewritten) => rewritten,
+                    None => self.fmad(a, bb, cc),
+                };
                 float(self, r)
             }
             "v_div_scale_f32" => {
@@ -15378,6 +15413,7 @@ impl<'a> Lower<'a> {
             );
         }
         self.end_guarded(at, &[]);
+        self.emit_glass_smudge_store(b, i, guard)?;
         Ok(())
     }
 

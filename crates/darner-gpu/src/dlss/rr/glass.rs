@@ -42,6 +42,26 @@ pub(crate) fn requested() -> bool {
     super::asked()
 }
 
+/// Whether `DiffuseAlbedo` is attenuated on reflective glass (NVIDIA Guide 3.4.1).
+/// `DARNER_RR_GLASS_ALBEDO=0` disables it for A/B comparison.
+fn albedo_attenuation_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        !std::env::var("DARNER_RR_GLASS_ALBEDO")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+    })
+}
+
+/// Returns the latest noted glass layer title resource if recorded within `fresh` frames.
+pub(super) fn latest_layer_resource(fresh: u64) -> Option<usize> {
+    let now = crate::queue::presented() + 1;
+    let noted = (*LATEST.lock().unwrap_or_else(|e| e.into_inner()))?;
+    (now.saturating_sub(fresh)..=now.saturating_add(2))
+        .contains(&noted.frame)
+        .then_some(noted.layer)
+}
+
 /// At an alpha resolve dispatch: its glass layer, the glass ray's distance, and the ray word.
 pub(crate) fn note(layer: usize, distance: usize, owner: Option<usize>) {
     let frame = crate::queue::presented() + 1;
@@ -49,7 +69,7 @@ pub(crate) fn note(layer: usize, distance: usize, owner: Option<usize>) {
 }
 
 const SOURCE: &str = r#"
-#define RS "RootConstants(num32BitConstants=20, b0), DescriptorTable(SRV(t0, numDescriptors=4), UAV(u0, numDescriptors=4))"
+#define RS "RootConstants(num32BitConstants=20, b0), DescriptorTable(SRV(t0, numDescriptors=4), UAV(u0, numDescriptors=5))"
 cbuffer Constants : register(b0) {
     uint width;
     uint height;
@@ -64,7 +84,7 @@ cbuffer Constants : register(b0) {
     uint distance_width;
     uint distance_height;
     uint has_owner;
-    uint pad;
+    uint guide_flags;
 };
 Texture2D<uint2> layer_in : register(t0);
 Texture2D<float> depth_in : register(t1);
@@ -74,6 +94,7 @@ RWTexture2D<float4> specular_out : register(u0);
 RWTexture2D<float4> normals_out : register(u1);
 RWTexture2D<float> hit_out : register(u2);
 RWTexture2D<float> reflector_out : register(u3);
+RWTexture2D<float4> albedo_out : register(u4);
 
 float3 EnvBRDFApprox2(float3 SpecularColor, float alpha, float NoV) {
     NoV = abs(NoV);
@@ -185,10 +206,30 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
     }
     float hit = distance > 0.0 ? distance : (distance == 0.0 ? 0.0 : 65504.0);
-    specular_out[id.xy] = float4(EnvBRDFApprox2(0.04, roughness * roughness, n_dot_v), 1.0);
-    normals_out[id.xy] = float4(n, roughness);
+    float3 spec = EnvBRDFApprox2(0.04, roughness * roughness, n_dot_v);
+    float rr_roughness = roughness;
+    float3 spec_guide = spec;
+    if ((guide_flags & 2u) != 0u) {
+        // When diffuse smudges are unbaked into DLSS.TransparencyLayer, smudge roughness bumps
+        // (<= 0.45) in glass_layer should not widen RR's spatial filter over reflections; preserve
+        // genuinely frosted glass (>= 0.75) and raise the near-normal specular albedo floor so RR
+        // tracks SpecularMvec cleanly on dense low-contrast reflections.
+        float frosted = smoothstep(0.45, 0.75, roughness);
+        rr_roughness = roughness * frosted;
+        spec_guide = max(spec, 0.25 * (1.0 - frosted));
+    }
+    specular_out[id.xy] = float4(spec_guide, 1.0);
+    normals_out[id.xy] = float4(n, rr_roughness);
     hit_out[id.xy] = hit;
     reflector_out[id.xy] = glass_depth;
+    if ((guide_flags & 1u) != 0u) {
+        // NVIDIA DLSS-RR Guide 3.4.1: attenuate background room diffuse albedo on reflective
+        // windows so RR is less likely to reconstruct background edges over the reflection.
+        float fresnel = saturate(max(spec.r, max(spec.g, spec.b)));
+        float keep = saturate(1.0 - saturate(fresnel * 2.5 + 0.35 * (1.0 - roughness)));
+        float4 a = albedo_out[id.xy];
+        albedo_out[id.xy] = float4(a.rgb * keep, a.a);
+    }
 }
 "#;
 
@@ -227,6 +268,7 @@ static REFLECTOR: Mutex<Option<([u32; 2], ID3D12Resource)>> = Mutex::new(None);
 /// Records the pass over `outputs` (albedo, specular albedo, normals with roughness, hit distance in
 /// [`super::convert::STATE`]) when an alpha resolve ran within `fresh` frames. Returns the reflector
 /// depth it wrote (the upscale's depth, the glass depth where the glass is in front), in the same state.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply(
     host: &crate::host::HostList,
     render: [u32; 2],
@@ -235,6 +277,7 @@ pub(super) fn apply(
     primary_depth: &ID3D12Resource,
     held: &mut Vec<crate::resource::Held>,
     fresh: u64,
+    targets_in_uav: bool,
 ) -> Result<Option<ID3D12Resource>, String> {
     let now = crate::queue::presented() + 1;
     let Some(noted) = *LATEST.lock().unwrap_or_else(|e| e.into_inner()) else { return Ok(None) };
@@ -268,11 +311,16 @@ pub(super) fn apply(
             }
         }
     };
+    let mut guide_flags = u32::from(albedo_attenuation_enabled());
+    if super::glass_smudge::mode() != super::glass_smudge::Mode::Off {
+        guide_flags |= 2;
+    }
     let mut words = [0u32; 20];
     words[..2].copy_from_slice(&render);
     words[16] = of_distance.Width as u32;
     words[17] = of_distance.Height;
     words[18] = u32::from(owner.is_some());
+    words[19] = guide_flags;
     if let Some(v) = view.filter(|v| v.scale[0] > 0.0 && v.scale[1] > 0.0 && v.projection[3][2] != 0.0) {
         words[2] = 1;
         words[3] = v.projection[2][2].to_bits();
@@ -287,7 +335,7 @@ pub(super) fn apply(
         Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
         Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() } },
     };
-    let slice = super::alloc_descriptors(device, 8).map_err(|e| format!("{name}: {e}"))?;
+    let slice = super::alloc_descriptors(device, 9).map_err(|e| format!("{name}: {e}"))?;
     // SAFETY: a disjoint slice in our shared ring with views of live textures; the list is open and
     // keeps the textures; the inputs are in a state a compute shader reads, ours in `convert::STATE`.
     unsafe {
@@ -295,8 +343,14 @@ pub(super) fn apply(
         device.CreateShaderResourceView(primary_depth, Some(&srv(DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS)), slice.at(1));
         device.CreateShaderResourceView(&distance, Some(&srv(DXGI_FORMAT_R16G16_FLOAT)), slice.at(2));
         device.CreateShaderResourceView(owner.as_ref(), Some(&srv(DXGI_FORMAT_R32_UINT)), slice.at(3));
-        let targets = [&outputs[1], &outputs[2], &outputs[3], &reflector];
-        for (i, (texture, format)) in targets.iter().zip([DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_FLOAT]).enumerate() {
+        let targets = [&outputs[1], &outputs[2], &outputs[3], &reflector, &outputs[0]];
+        for (i, (texture, format)) in targets.iter().zip([
+            super::convert::ALBEDO_FORMAT,
+            super::convert::NORMALS_FORMAT,
+            super::convert::HIT_FORMAT,
+            DXGI_FORMAT_R32_FLOAT,
+            super::convert::ALBEDO_FORMAT,
+        ]).enumerate() {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
                 Format: format,
                 ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
@@ -307,14 +361,25 @@ pub(super) fn apply(
         let list = &host.list;
         let rest = D3D12_RESOURCE_STATES(super::convert::STATE as i32);
         let write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        list.ResourceBarrier(&targets.map(|t| crate::host::transition(t, rest, write)));
+        if targets_in_uav {
+            list.ResourceBarrier(&[
+                super::convert::uav_barrier(),
+                crate::host::transition(&reflector, rest, write),
+            ]);
+        } else {
+            list.ResourceBarrier(&targets.map(|t| crate::host::transition(t, rest, write)));
+        }
         list.SetDescriptorHeaps(&[Some(slice.heap.clone())]);
         list.SetComputeRootSignature(&made.root);
         list.SetPipelineState(&made.pso);
         list.SetComputeRoot32BitConstants(0, words.len() as u32, words.as_ptr().cast(), 0);
         list.SetComputeRootDescriptorTable(1, slice.gpu_handle());
         list.Dispatch(render[0].div_ceil(8), render[1].div_ceil(8), 1);
-        list.ResourceBarrier(&targets.map(|t| crate::host::transition(t, write, rest)));
+        if targets_in_uav {
+            list.ResourceBarrier(&[crate::host::transition(&reflector, write, rest)]);
+        } else {
+            list.ResourceBarrier(&targets.map(|t| crate::host::transition(t, write, rest)));
+        }
         for texture in [&layer, &distance, &reflector] {
             host.keep(texture);
         }

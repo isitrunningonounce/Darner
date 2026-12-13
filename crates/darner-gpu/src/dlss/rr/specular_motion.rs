@@ -125,6 +125,7 @@ float3 reflected_object_motion(uint2 texel, float hardware_depth, float distance
     return seen - 2.0 * normal * dot(normal, seen);
 }
 
+groupshared uint tile_has_specular;
 groupshared float sm_d[12][12];
 groupshared float sm_z[12][12];
 groupshared float3 sm_n[12][12];
@@ -178,8 +179,45 @@ float neighbourhood_distance(uint2 texel, uint2 local, float hardware_depth, flo
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 id : SV_DispatchThreadID) {
-    int2 tile_base = int2(gid.xy) * 8 - 2;
     uint flat = gtid.y * 8u + gtid.x;
+    if (flat == 0u) {
+        tile_has_specular = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    bool in_bounds = all(id.xy < size);
+    float2 surface_mv = 0.0;
+    float depth = 0.0;
+    float4 normal = 0.0;
+    float surface = 1.0;
+    if (in_bounds) {
+        float2 primary = motion_in.Load(int3(id.xy, 0));
+        primary = all(isfinite(primary)) ? primary : 0.0;
+        depth = depth_in.Load(int3(id.xy, 0));
+        float scene_depth = scene_depth_in.Load(int3(id.xy, 0));
+        bool is_glass = scene_depth != depth;
+        // On glass, `primary` is the room behind the pane; reproject the pane itself as the surface fallback.
+        surface_mv = is_glass ? virtual_motion(id.xy, depth, 1e-4, primary, 0.0) : primary;
+        normal = normal_in.Load(int3(id.xy, 0));
+        // Roughness from rough_range.x to rough_range.y moves from the virtual-point motion to the
+        // surface motion.
+        surface = rough_range.y > rough_range.x
+            ? saturate((normal.w - rough_range.x) / (rough_range.y - rough_range.x)) : (normal.w >= rough_range.x ? 1.0 : 0.0);
+        if (surface < 1.0) {
+            tile_has_specular = 1u;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // Matte and sky 8x8 tiles skip the 12x12 hit-distance/depth/normal halo load completely.
+    if (tile_has_specular == 0u) {
+        if (in_bounds) {
+            motion_out[id.xy] = surface_mv;
+        }
+        return;
+    }
+
+    int2 tile_base = int2(gid.xy) * 8 - 2;
     for (uint idx = flat; idx < 144u; idx += 64u) {
         uint ty = idx / 12u;
         uint tx = idx - ty * 12u;
@@ -202,27 +240,14 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 id : SV_D
     }
     GroupMemoryBarrierWithGroupSync();
 
-    if (any(id.xy >= size)) {
+    if (!in_bounds) {
         return;
     }
-    float2 primary = motion_in.Load(int3(id.xy, 0));
-    bool primary_valid = all(isfinite(primary));
-    primary = primary_valid ? primary : 0.0;
-    float depth = depth_in.Load(int3(id.xy, 0));
-    float scene_depth = scene_depth_in.Load(int3(id.xy, 0));
-    bool is_glass = scene_depth != depth;
-    // On glass, `primary` is the room behind the pane; reproject the pane itself as the surface fallback.
-    float2 surface_mv = is_glass ? virtual_motion(id.xy, depth, 1e-4, primary, 0.0) : primary;
-    float distance = sm_d[gtid.y + 2u][gtid.x + 2u];
-    float4 normal = normal_in.Load(int3(id.xy, 0));
-    // Roughness from rough_range.x to rough_range.y moves from the virtual-point motion to the
-    // surface motion.
-    float surface = rough_range.y > rough_range.x
-        ? saturate((normal.w - rough_range.x) / (rough_range.y - rough_range.x)) : (normal.w >= rough_range.x ? 1.0 : 0.0);
     if (!(surface < 1.0)) {
         motion_out[id.xy] = surface_mv;
         return;
     }
+    float distance = sm_d[gtid.y + 2u][gtid.x + 2u];
     distance = neighbourhood_distance(id.xy, gtid.xy + uint2(2, 2), depth, normal.xyz, distance);
     float3 moved = reflected_object_motion(id.xy, depth, distance, normal.xyz);
     motion_out[id.xy] = lerp(virtual_motion(id.xy, depth, distance, surface_mv, moved), surface_mv, surface);
@@ -346,7 +371,9 @@ fn input_formats<'a>(
         DXGI_FORMAT_R32_FLOAT | DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS | DXGI_FORMAT_R24_UNORM_X8_TYPELESS => depth_format,
         _ => return Err("reflection motion needs a readable hardware depth texture".into()),
     };
-    if !matches!(motion_format, DXGI_FORMAT_R16G16_FLOAT | DXGI_FORMAT_R32G32_FLOAT) || hit_format != DXGI_FORMAT_R32_FLOAT {
+    if !matches!(motion_format, DXGI_FORMAT_R16G16_FLOAT | DXGI_FORMAT_R32G32_FLOAT)
+        || !matches!(hit_format, DXGI_FORMAT_R16_FLOAT | DXGI_FORMAT_R32_FLOAT)
+    {
         return Err("reflection motion needs float motion and hit-distance textures".into());
     }
     Ok([(depth, depth_format), (motion, motion_format), (hit_distance, hit_format)])
