@@ -641,8 +641,10 @@ fn draw_bar(c: &mut Canvas, bar: &ActionBar, places: &BarPlaces, k: f32, hits: &
     let (y0, y1) = (BAR_TOP, BAR_TOP + BAR_H);
     let mid = p(y0 + BAR_H / 2.0).round() as i32;
     let open = bar.open.as_ref().map(|m| m.from);
-    // The focus (or a menu open from it): the design's hover fill, white at 14 %.
+    // The focus (or a menu open from it): the place turns into a solid light pill with dark
+    // ink. A faint white wash (the first design's hover) could not be told from the rest.
     let lit = |spot: BarSpot| bar.focus == Some(spot) || open == Some(spot);
+    let ink = |spot: BarSpot| if lit(spot) { theme::BG } else { theme::TEXT };
     let pill = (y1 - y0) / 2.0;
     for &(spot, x0, x1) in &places.spots {
         hits.bar.push((spot, [p(x0).round() as u32, p(y0).round() as u32, p(x1).round() as u32, p(y1).round() as u32]));
@@ -651,41 +653,40 @@ fn draw_bar(c: &mut Canvas, bar: &ActionBar, places: &BarPlaces, k: f32, hits: &
             BarSpot::Menu(i) => {
                 let Some(menu) = bar.menus.get(i) else { continue };
                 if lit(spot) {
-                    c.round_rect(rect, p(pill), theme::WHITE, theme::WHITE, 0.14, None);
+                    c.round_rect(rect, p(pill), theme::TEXT, theme::TEXT, 1.0, None);
+                } else {
+                    c.round_rect(rect, p(pill), theme::WHITE, theme::WHITE, 0.8, Some(p(1.5)));
                 }
-                c.round_rect(rect, p(pill), theme::WHITE, theme::WHITE, 0.8, Some(p(1.5)));
                 let mut x = p(x0 + 17.0).round() as i32;
                 if let Some(prefix) = &menu.prefix {
-                    x += c.text_mid(x, mid, prefix, places.plain, theme::LABEL, false) + p(5.0).round() as i32;
+                    let prefix_ink = if lit(spot) { theme::BORDER } else { theme::LABEL };
+                    x += c.text_mid(x, mid, prefix, places.plain, prefix_ink, false) + p(5.0).round() as i32;
                 }
-                c.text_mid(x, mid, &menu.label, places.bold, theme::TEXT, false);
+                c.text_mid(x, mid, &menu.label, places.bold, ink(spot), false);
                 let cx = x1 - 15.0 - CHEVRON_W / 2.0;
-                chevron_up(c, (p(cx), p(y0 + BAR_H / 2.0)), (p(CHEVRON_W), p(CHEVRON_H)), theme::TEXT);
+                chevron_up(c, (p(cx), p(y0 + BAR_H / 2.0)), (p(CHEVRON_W), p(CHEVRON_H)), ink(spot));
             }
             BarSpot::Zip | BarSpot::Close => {
                 let (label, face, pad) = if spot == BarSpot::Zip { (&places.zip, places.plain, 6.0) } else { (&bar.close, places.bold, 10.0) };
                 if lit(spot) {
-                    c.round_rect(rect, p(pill), theme::WHITE, theme::WHITE, 0.14, None);
+                    c.round_rect(rect, p(pill), theme::TEXT, theme::TEXT, 1.0, None);
                 }
-                // The link is underlined always and cyan when it has the focus; CLOSE is
-                // underlined only then (the design's hover).
-                let ink = if spot == BarSpot::Zip && lit(spot) { theme::CYAN } else { theme::TEXT };
-                let w = c.text_mid(p(x0 + pad).round() as i32, mid, label, face, ink, false);
-                if spot == BarSpot::Zip || lit(spot) {
+                let w = c.text_mid(p(x0 + pad).round() as i32, mid, label, face, ink(spot), false);
+                // The link is underlined always; CLOSE has no line.
+                if spot == BarSpot::Zip {
                     let under = mid as f32 + face.px as f32 * 0.45 + p(2.0);
                     let left = p(x0 + pad).round();
-                    c.shade((left, under, left + w as f32, under + p(1.0).max(1.0)), ink, ink, 1.0, 1.0);
+                    c.shade((left, under, left + w as f32, under + p(1.0).max(1.0)), ink(spot), ink(spot), 1.0, 1.0);
                 }
             }
             BarSpot::Save | BarSpot::SaveMore => {
                 // The app's pink-to-cyan gradient across both parts, through its middle at
-                // the cut, as the design's two halves read as one.
+                // the cut, as the design's two halves read as one; the part with the focus
+                // is white instead.
                 let middle = mix(theme::PINK, theme::CYAN, 0.5);
                 let (ends, left_end) = if spot == BarSpot::Save { ((theme::PINK, middle), true) } else { ((middle, theme::CYAN), false) };
+                let ends = if lit(spot) { (theme::WHITE, theme::WHITE) } else { ends };
                 half_pill(c, rect, left_end, ends, 1.0);
-                if lit(spot) {
-                    half_pill(c, rect, left_end, (theme::WHITE, theme::WHITE), 0.12);
-                }
                 if spot == BarSpot::Save {
                     c.text_mid(p(x0 + 19.0).round() as i32, mid, &bar.save, places.bold, theme::BG, false);
                 } else {
@@ -1781,6 +1782,34 @@ mod tests {
                 last_right = r[2];
             }
             assert!(last_right <= (BOX_W - LIST_LEFT) as u32, "past the box ({count} menus)");
+        }
+    }
+
+    /// The place with the focus is a light pill on the dark bar: far brighter than the same
+    /// place without it, and than every other place but the save button's gradient.
+    #[test]
+    fn the_bar_place_with_the_focus_stands_out() {
+        let light = |v: &MenuView, r: [u32; 4]| {
+            let (w, _, px) = paint(v, 1920, 1080).expect("painted");
+            let mut sum = 0u64;
+            for y in r[1]..r[3] {
+                for x in r[0]..r[2] {
+                    let p = px[(y * w + x) as usize];
+                    sum += u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2]);
+                }
+            }
+            sum / (3 * u64::from((r[2] - r[0]) * (r[3] - r[1])))
+        };
+        let mut v = view();
+        v.bar = Some(bar());
+        let (_, h) = render(&v, 1080).expect("painted");
+        for &(spot, r) in &h.bar {
+            let plain = light(&v, r);
+            let mut lit = v.clone();
+            lit.bar.as_mut().expect("a bar").focus = Some(spot);
+            let with_focus = light(&lit, r);
+            assert!(with_focus >= 170, "{spot:?} with the focus is a light pill ({with_focus})");
+            assert!(with_focus >= plain + 40, "{spot:?} with the focus ({with_focus}) against without ({plain})");
         }
     }
 

@@ -242,6 +242,7 @@
         "look.bind.look_down": "Look down (right stick)",
         "look.bind.look_left": "Look left (right stick)",
         "look.bind.look_right": "Look right (right stick)",
+        "look.section.actions": "Actions",
         "look.section.binding_options": "Binding options",
         "look.start.menu_mouse.label": "Mouse in game menus",
         "look.start.menu_mouse.about": "Darner layout: hover and click in the game's menus and use the mouse on the world map.",
