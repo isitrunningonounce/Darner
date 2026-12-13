@@ -1103,7 +1103,7 @@ pub(crate) fn preload_menu_choices(settings: &Path) {
         vars.push(("DARNER_PRELOAD_JOBS", count));
     }
     for (var, to) in vars {
-        if std::env::var_os(var).is_some() {
+        if darner_hle::settings::env_chooses(std::env::var_os(var).as_deref()) {
             continue;
         }
         // SAFETY: at the start, before any thread of ours reads the environment.
