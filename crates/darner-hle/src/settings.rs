@@ -186,8 +186,8 @@ static LOD_SAID: AtomicU8 = AtomicU8::new(0);
 /// Whether the F10 settings menu overlay is currently open (lock-free read).
 static MENU_OPEN: AtomicBool = AtomicBool::new(false);
 /// Ray Reconstruction reflection quality tier from `settings.ini` (`reflection_quality`):
-/// 0 = low (full-grid, 0.25 spp), 1 = medium (default: full-grid, 0.50 spp),
-/// 2 = high (full-grid, 0.75 spp), 3 = ultra (full-grid, 1.00 spp).
+/// 0 = low (full-grid, adaptive 1/16-1/4 spp), 1 = medium (default: full-grid, adaptive 1/8-1/2 spp),
+/// 2 = high (full-grid, adaptive 1/4-1.00 spp), 3 = ultra (full-grid, 1.00 spp).
 pub fn rr_reflection_quality() -> u32 {
     let guard = state();
     let Some(s) = guard.as_ref() else { return 1 };

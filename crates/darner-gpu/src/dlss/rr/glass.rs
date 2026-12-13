@@ -33,6 +33,7 @@ struct Noted {
     frame: u64,
     layer: usize,
     distance: usize,
+    owner: Option<usize>,
 }
 
 static LATEST: Mutex<Option<Noted>> = Mutex::new(None);
@@ -41,14 +42,14 @@ pub(crate) fn requested() -> bool {
     super::asked()
 }
 
-/// At an alpha resolve dispatch: its glass layer and the glass ray's distance.
-pub(crate) fn note(layer: usize, distance: usize) {
+/// At an alpha resolve dispatch: its glass layer, the glass ray's distance, and the ray word.
+pub(crate) fn note(layer: usize, distance: usize, owner: Option<usize>) {
     let frame = crate::queue::presented() + 1;
-    *LATEST.lock().unwrap_or_else(|e| e.into_inner()) = Some(Noted { frame, layer, distance });
+    *LATEST.lock().unwrap_or_else(|e| e.into_inner()) = Some(Noted { frame, layer, distance, owner });
 }
 
 const SOURCE: &str = r#"
-#define RS "RootConstants(num32BitConstants=20, b0), DescriptorTable(SRV(t0, numDescriptors=3), UAV(u0, numDescriptors=4))"
+#define RS "RootConstants(num32BitConstants=20, b0), DescriptorTable(SRV(t0, numDescriptors=4), UAV(u0, numDescriptors=4))"
 cbuffer Constants : register(b0) {
     uint width;
     uint height;
@@ -62,11 +63,13 @@ cbuffer Constants : register(b0) {
     float depth_scale;
     uint distance_width;
     uint distance_height;
-    float2 pad;
+    uint has_owner;
+    uint pad;
 };
 Texture2D<uint2> layer_in : register(t0);
 Texture2D<float> depth_in : register(t1);
 Texture2D<float2> distance_in : register(t2);
+Texture2D<uint> owner_in : register(t3);
 RWTexture2D<float4> specular_out : register(u0);
 RWTexture2D<float4> normals_out : register(u1);
 RWTexture2D<float> hit_out : register(u2);
@@ -125,17 +128,34 @@ void main(uint3 id : SV_DispatchThreadID) {
     uint2 grid = uint2(distance_width, distance_height);
     int2 center = int2(min(id.xy * grid / uint2(width, height), grid - 1));
     float distance = distance_in[center].x;
-    if (distance == 0.0) {
-        const int2 offsets[8] = {
+    bool center_traced = has_owner != 0u
+        ? (owner_in[center] != 0xffffffffu && (owner_in[center] & 0xa0000000u) == 0x80000000u)
+        : (distance != 0.0);
+    if (!center_traced || distance == 0.0) {
+        distance = 0.0;
+        const int2 offsets[24] = {
             int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1),
-            int2(-1, -1), int2(1, -1), int2(-1, 1), int2(1, 1)
+            int2(-1, -1), int2(1, -1), int2(-1, 1), int2(1, 1),
+            int2(-2, 0), int2(2, 0), int2(0, -2), int2(0, 2),
+            int2(-2, -1), int2(-2, 1), int2(2, -1), int2(2, 1),
+            int2(-1, -2), int2(1, -2), int2(-1, 2), int2(1, 2),
+            int2(-2, -2), int2(2, -2), int2(-2, 2), int2(2, 2)
         };
         float best_sep = 16.0;
-        [unroll]
-        for (uint i = 0u; i < 8u; ++i) {
+        [loop]
+        for (uint i = 0u; i < 24u; ++i) {
+            if (i == 8u && distance != 0.0) {
+                break;
+            }
             int2 sp = center + offsets[i];
             if (any(sp < 0) || any(sp >= int2(grid))) {
                 continue;
+            }
+            if (has_owner != 0u) {
+                uint ow = owner_in[sp];
+                if (ow == 0xffffffffu || (ow & 0xa0000000u) != 0x80000000u) {
+                    continue;
+                }
             }
             float d = distance_in[sp].x;
             if (d == 0.0 || !isfinite(d)) {
@@ -224,11 +244,17 @@ pub(super) fn apply(
     let name = "glass guides";
     let (layer, _) = super::prepared_texture(host, noted.layer, name, held, render)?;
     let (distance, _) = super::prepared_texture(host, noted.distance, name, held, [render[0] / 2, render[1] / 2])?;
+    let owner = noted.owner.and_then(|o| super::prepared_texture(host, o, name, held, [render[0], render[1]]).ok()).map(|(t, _)| t);
     // SAFETY: live textures.
     let (of_layer, of_distance) = unsafe { (layer.GetDesc(), distance.GetDesc()) };
     let (DXGI_FORMAT_R32G32_UINT | DXGI_FORMAT_R32G32_TYPELESS, DXGI_FORMAT_R16G16_FLOAT) = (of_layer.Format, of_distance.Format) else {
         return Err(format!("{name}: unexpected formats {:?}", (of_layer.Format.0, of_distance.Format.0)));
     };
+    let owner = owner.filter(|t| {
+        // SAFETY: live texture.
+        let d = unsafe { t.GetDesc() };
+        d.Format == DXGI_FORMAT_R32_UINT && d.Width == of_distance.Width && d.Height == of_distance.Height
+    });
     let device = &crate::host::host().ok_or("no host device")?.device;
     let made = made(device)?;
     let reflector = {
@@ -246,6 +272,7 @@ pub(super) fn apply(
     words[..2].copy_from_slice(&render);
     words[16] = of_distance.Width as u32;
     words[17] = of_distance.Height;
+    words[18] = u32::from(owner.is_some());
     if let Some(v) = view.filter(|v| v.scale[0] > 0.0 && v.scale[1] > 0.0 && v.projection[3][2] != 0.0) {
         words[2] = 1;
         words[3] = v.projection[2][2].to_bits();
@@ -260,13 +287,14 @@ pub(super) fn apply(
         Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
         Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() } },
     };
-    let slice = super::alloc_descriptors(device, 7).map_err(|e| format!("{name}: {e}"))?;
+    let slice = super::alloc_descriptors(device, 8).map_err(|e| format!("{name}: {e}"))?;
     // SAFETY: a disjoint slice in our shared ring with views of live textures; the list is open and
     // keeps the textures; the inputs are in a state a compute shader reads, ours in `convert::STATE`.
     unsafe {
         device.CreateShaderResourceView(&layer, Some(&srv(DXGI_FORMAT_R32G32_UINT)), slice.at(0));
         device.CreateShaderResourceView(primary_depth, Some(&srv(DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS)), slice.at(1));
         device.CreateShaderResourceView(&distance, Some(&srv(DXGI_FORMAT_R16G16_FLOAT)), slice.at(2));
+        device.CreateShaderResourceView(owner.as_ref(), Some(&srv(DXGI_FORMAT_R32_UINT)), slice.at(3));
         let targets = [&outputs[1], &outputs[2], &outputs[3], &reflector];
         for (i, (texture, format)) in targets.iter().zip([DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_FLOAT]).enumerate() {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
@@ -274,7 +302,7 @@ pub(super) fn apply(
                 ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
                 Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV::default() },
             };
-            device.CreateUnorderedAccessView(*texture, None, Some(&desc), slice.at(3 + i));
+            device.CreateUnorderedAccessView(*texture, None, Some(&desc), slice.at(4 + i));
         }
         let list = &host.list;
         let rest = D3D12_RESOURCE_STATES(super::convert::STATE as i32);
@@ -290,6 +318,21 @@ pub(super) fn apply(
         for texture in [&layer, &distance, &reflector] {
             host.keep(texture);
         }
+        if let Some(o) = &owner {
+            host.keep(o);
+        }
     }
     Ok(Some(reflector))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::SOURCE;
+
+    #[test]
+    fn compiles_glass_guides_shader() {
+        let bytecode = super::super::compile_cs(SOURCE, "main")
+            .expect("glass guides HLSL must compile");
+        assert!(!bytecode.is_empty());
+    }
 }

@@ -733,11 +733,11 @@ pub(crate) fn reflection_sample_frame() -> u32 {
     (crate::queue::presented() + 1) as u32
 }
 
-/// Active Ray Reconstruction reflection quality tier (full-grid fixed-rate sub-sampling):
-/// 0 = low (0.25 spp: 1 of 4 pixels per 2x2 block, scaled by 4),
-/// 1 = medium (default: 0.50 spp: 2 of 4 pixels per 2x2 block, scaled by 2),
-/// 2 = high (0.75 spp: 3 of 4 pixels per 2x2 block, scaled by 4/3),
-/// 3 = ultra (1.00 spp: all 4 pixels per 2x2 block, scaled by 1).
+/// Active Ray Reconstruction reflection quality tier (full-grid unbiased adaptive sub-sampling):
+/// 0 = low (per-pixel adaptive 1/16, 1/8, 1/4 spp across opaque, glass, and water),
+/// 1 = medium (default: adaptive 1/8, 1/4, 1/2 spp opaque and water; 1/4 spp glass),
+/// 2 = high (adaptive 1/4, 1/2, 3/4, 1.00 spp across opaque, glass, and water),
+/// 3 = ultra (1.00 spp everywhere).
 static RR_REFLECTION_QUALITY: AtomicU32 = AtomicU32::new(1);
 
 /// Sets the Ray Reconstruction reflection quality tier (`0..=3`, clamped).
@@ -754,19 +754,30 @@ pub(crate) fn reflection_block_count() -> u32 {
     RR_REFLECTION_QUALITY.load(Relaxed).min(3) + 1
 }
 
-/// Inverse sampling rate (`4 / count`) applied to traced opaque pixels so unbiased sparse
-/// sub-sampling preserves mean reflection energy with zero on untraced pixels.
-pub(crate) fn reflection_opaque_inv_rate() -> f32 {
-    4.0 / reflection_block_count() as f32
+/// Per-layer full-grid sub-sampling rate codes (`USER_REFLECTION_FRAME` dword 1):
+/// bits 0..=2 opaque, bits 4..=6 glass, bits 8..=10 water (`0` stock, `1..=4` fixed `1/4..4/4`,
+/// `5` adaptive `1/16..1/4`, `6` adaptive `1/8..1/2`, `7` adaptive `1/4..1.00`).
+/// Glass uses adaptive `1/16..1/4` on `low`, fixed `0.25 spp` on `medium`, adaptive `1/4..1.00`
+/// on `high`, and `1.00 spp` on `ultra`.
+pub(crate) fn reflection_keep_mask() -> u32 {
+    match reflection_block_count() {
+        1 => 0x555,
+        2 => 0x616,
+        3 => 0x777,
+        _ => 0x444,
+    }
 }
 
-/// Per-layer fixed-rate sub-sampling counts for `03e3e26783a5799b` and `1069ceb574bc92ca`
-/// (`USER_REFLECTION_FRAME` dword 1): bits 0..3 hold the opaque (`layer == 0`) non-mirror count
-/// per 2x2 block (`1..=4`; mirror/clearcoat pixels with bit 27 stay at 1.00 spp), and bits 4..7
-/// hold the glass (`layer == 1`) count (always `4` = 1.00 spp because near-zero-roughness glass
-/// is not spatially blurred by DLSS RR); 0 falls back to the title's budget (water, `layer == 2`).
-pub(crate) fn reflection_keep_mask() -> u32 {
-    reflection_block_count() | (4 << 4)
+/// Inverse sampling rate applied to traced opaque pixels in `energy.rs` for fixed-rate tiers
+/// (`1..=4`). On adaptive `low` (`5`), `energy.rs` reads the exact per-pixel rate tag from
+/// `ray_word` bits 24..25 instead.
+pub(crate) fn reflection_opaque_inv_rate() -> f32 {
+    match reflection_keep_mask() & 7 {
+        1 => 4.0,
+        2 => 2.0,
+        3 => 4.0 / 3.0,
+        _ => 1.0,
+    }
 }
 
 /// Records the camera constants observed in the velocity pass or reflection prepass.
@@ -1149,6 +1160,15 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
 static LAST_VIEW: Mutex<Option<(u64, View)>> = Mutex::new(None);
 static VIEW_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// Converts NGX pixel-space motion scale (`MV.Scale.X/Y`) into the UV-space scale expected by
+/// `specular_motion.rs` (`motion_out * MV.Scale == prev_px - curr_px`).
+fn specular_mvec_scale(pixel_scale: [f32; 2], render: [u32; 2]) -> [f32; 2] {
+    [0, 1].map(|i| {
+        let scale = if pixel_scale[i] == 0.0 { 1.0 } else { pixel_scale[i] };
+        scale / render[i].max(1) as f32
+    })
+}
+
 /// Builds specular motion vectors from the converted hit distance and reflected-object
 /// transforms, replacing `specular_hit_distance` when successful.
 fn attach_specular_motion(host: &crate::host::HostList, info: &DispatchInfo<'_>, guides: &mut Guides) {
@@ -1166,10 +1186,7 @@ fn attach_specular_motion(host: &crate::host::HostList, info: &DispatchInfo<'_>,
         return;
     };
     let prior = previous.filter(|_| !info.reset && !switching(true));
-    let mvec_scale = [
-        if info.mvec_scale[0] == 0.0 { 1.0 } else { info.mvec_scale[0] },
-        if info.mvec_scale[1] == 0.0 { 1.0 } else { info.mvec_scale[1] },
-    ];
+    let mvec_scale = specular_mvec_scale(info.mvec_scale, info.render);
     crate::cardzones::own(host, "layer: RR object motion");
     let recorded = object_motion::prepare(host, info.render, &guides.view, prior.as_ref(), guides.hit_owners)
         .ok_or_else(|| String::from("no buffers for the reflected objects' transforms"))
@@ -1324,21 +1341,98 @@ mod tests {
     #[test]
     fn reflection_keep_mask_matches_quality_tier() {
         set_reflection_quality(0);
-        assert_eq!(reflection_keep_mask(), 0x41);
-        assert_eq!(reflection_opaque_inv_rate(), 4.0);
+        assert_eq!(reflection_keep_mask(), 0x555);
+        assert_eq!(reflection_opaque_inv_rate(), 1.0);
         set_reflection_quality(1);
-        assert_eq!(reflection_keep_mask(), 0x42);
-        assert_eq!(reflection_opaque_inv_rate(), 2.0);
+        assert_eq!(reflection_keep_mask(), 0x616);
+        assert_eq!(reflection_opaque_inv_rate(), 1.0);
         set_reflection_quality(2);
-        assert_eq!(reflection_keep_mask(), 0x43);
-        assert!((reflection_opaque_inv_rate() - 4.0 / 3.0).abs() < 1e-6);
+        assert_eq!(reflection_keep_mask(), 0x777);
+        assert_eq!(reflection_opaque_inv_rate(), 1.0);
         set_reflection_quality(3);
-        assert_eq!(reflection_keep_mask(), 0x44);
+        assert_eq!(reflection_keep_mask(), 0x444);
         assert_eq!(reflection_opaque_inv_rate(), 1.0);
         set_reflection_quality(99);
-        assert_eq!(reflection_keep_mask(), 0x44);
+        assert_eq!(reflection_keep_mask(), 0x444);
         assert_eq!(reflection_opaque_inv_rate(), 1.0);
         set_reflection_quality(1);
+    }
+
+    #[test]
+    fn specular_motion_scale_converts_pixel_scale_to_uv() {
+        let uv_tex = specular_mvec_scale([-1920.0, -1088.0], [1920, 1088]);
+        assert!((uv_tex[0] + 1.0).abs() < 1e-6);
+        assert!((uv_tex[1] + 1.0).abs() < 1e-6);
+        let px_tex = specular_mvec_scale([1.0, 1.0], [1920, 1088]);
+        assert!((px_tex[0] - 1.0 / 1920.0).abs() < 1e-9);
+        assert!((px_tex[1] - 1.0 / 1088.0).abs() < 1e-9);
+        let zero_fallback = specular_mvec_scale([0.0, 0.0], [1920, 1088]);
+        assert!((zero_fallback[0] - 1.0 / 1920.0).abs() < 1e-9);
+        assert!((zero_fallback[1] - 1.0 / 1088.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn superblock_s4_subsampling_eighth_and_sixteenth_are_exact() {
+        let s4 = |cx: u32, cy: u32, cyc: u32, tag: u32, lx: u32, ly: u32| -> u32 {
+            let mut n = ((cx << 16) | cy) ^ 0x9e37_79b9;
+            n ^= cyc.wrapping_add(n << 6).wrapping_add(n >> 2);
+            n ^= tag.wrapping_add(n << 6).wrapping_add(n >> 2);
+            n ^= n >> 16;
+            n = n.wrapping_mul(0x21f0_aaad);
+            n ^= n >> 15;
+            n = n.wrapping_mul(0xf35a_2d97);
+            n ^= n >> 15;
+            let pairing = ((n & 0xffff) * 3) >> 16;
+            let hi_raw = match pairing {
+                0 => ly,
+                1 => lx,
+                _ => lx ^ ly,
+            };
+            let lo_raw = if pairing == 0 { lx } else { ly };
+            let hi = hi_raw ^ ((n >> 16) & 1);
+            let flip_lo = if hi == 0 { (n >> 17) & 1 } else { (n >> 18) & 1 };
+            (hi << 1) | (lo_raw ^ flip_lo)
+        };
+        let trace_sub = |x: u32, y: u32, frame: u32, code: u32| -> bool {
+            let bx = x >> 1;
+            let by = y >> 1;
+            let cyc = if code == 6 { frame >> 4 } else { frame >> 3 };
+            let q = s4(bx, by, cyc, 0x424c_4b53, x & 1, y & 1);
+            let sq = s4(bx >> 1, by >> 1, cyc, 0x5355_5052, bx & 1, by & 1);
+            if code == 5 {
+                ((sq.wrapping_sub((frame & 1) << 1)) & 3) < 2 && ((q.wrapping_sub(frame >> 1)) & 3) == 0
+            } else {
+                ((sq.wrapping_sub(frame)) & 3) == 0 && ((q.wrapping_sub(frame >> 2)) & 3) == 0
+            }
+        };
+        for &(code, period, per_frame) in &[(5u32, 8u32, 2u32), (6u32, 16u32, 1u32)] {
+            for sby in 0..8u32 {
+                for sbx in 0..8u32 {
+                    for f in 0..period {
+                        let mut c = 0;
+                        for dy in 0..4 {
+                            for dx in 0..4 {
+                                if trace_sub(sbx * 4 + dx, sby * 4 + dy, f, code) {
+                                    c += 1;
+                                }
+                            }
+                        }
+                        assert_eq!(c, per_frame, "code={code} block=({sbx},{sby}) f={f}");
+                    }
+                    for dy in 0..4 {
+                        for dx in 0..4 {
+                            let mut hits = 0;
+                            for f in 0..period {
+                                if trace_sub(sbx * 4 + dx, sby * 4 + dy, f, code) {
+                                    hits += 1;
+                                }
+                            }
+                            assert_eq!(hits, 1, "code={code} px=({},{})", sbx * 4 + dx, sby * 4 + dy);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

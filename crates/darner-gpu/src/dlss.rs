@@ -1710,9 +1710,11 @@ fn make_rr_feature(
     map.set_i32(c"DLSS.Feature.Create.Flags", flags);
     map.set_i32(c"DLSS.Enable.Output.Subrects", 0);
     map.set_i32(c"FreeMemOnReleaseFeature", 1);
-    // `NVSDK_NGX_DLSS_Denoise_Mode_DLUnified = 1`, `NVSDK_NGX_DLSS_Roughness_Mode_Packed = 1` / `Unpacked = 0`.
+    // `NVSDK_NGX_DLSS_Denoise_Mode_DLUnified = 1`, `NVSDK_NGX_DLSS_Roughness_Mode_Packed = 1` / `Unpacked = 0`,
+    // `NVSDK_NGX_DLSS_Depth_Type_HW = 1` (title supplies reversed-Z hardware depth, not linear depth).
     map.set_i32(c"DLSS.Denoise.Mode", 1);
     map.set_u32(c"DLSS.Roughness.Mode", u32::from(roughness_packed));
+    map.set_u32(c"DLSS.Use.HW.Depth", 1);
     // `NVSDK_NGX_RayReconstruction_Hint_Render_Preset_Default = 0`, or the one `DARNER_RR_PRESET` asks.
     // Which model NGX makes it from: the model folder's, else the driver's own (often older).
     match model_folder().map(|f| std::path::Path::new(&f).join(crate::fetched::DLSSD_MODEL)).filter(|p| p.is_file()) {

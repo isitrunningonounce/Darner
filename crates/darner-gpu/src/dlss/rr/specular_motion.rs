@@ -209,6 +209,10 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 id : SV_D
     bool primary_valid = all(isfinite(primary));
     primary = primary_valid ? primary : 0.0;
     float depth = depth_in.Load(int3(id.xy, 0));
+    float scene_depth = scene_depth_in.Load(int3(id.xy, 0));
+    bool is_glass = scene_depth != depth;
+    // On glass, `primary` is the room behind the pane; reproject the pane itself as the surface fallback.
+    float2 surface_mv = is_glass ? virtual_motion(id.xy, depth, 1e-4, primary, 0.0) : primary;
     float distance = sm_d[gtid.y + 2u][gtid.x + 2u];
     float4 normal = normal_in.Load(int3(id.xy, 0));
     // Roughness from rough_range.x to rough_range.y moves from the virtual-point motion to the
@@ -216,12 +220,12 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 id : SV_D
     float surface = rough_range.y > rough_range.x
         ? saturate((normal.w - rough_range.x) / (rough_range.y - rough_range.x)) : (normal.w >= rough_range.x ? 1.0 : 0.0);
     if (!(surface < 1.0)) {
-        motion_out[id.xy] = primary;
+        motion_out[id.xy] = surface_mv;
         return;
     }
     distance = neighbourhood_distance(id.xy, gtid.xy + uint2(2, 2), depth, normal.xyz, distance);
     float3 moved = reflected_object_motion(id.xy, depth, distance, normal.xyz);
-    motion_out[id.xy] = lerp(virtual_motion(id.xy, depth, distance, primary, moved), primary, surface);
+    motion_out[id.xy] = lerp(virtual_motion(id.xy, depth, distance, surface_mv, moved), surface_mv, surface);
 }
 "#;
 
@@ -236,9 +240,10 @@ unsafe impl Send for Pipeline {}
 unsafe impl Sync for Pipeline {}
 
 const WORDS: usize = 28;
-/// Roughness threshold where virtual-point motion gives way to surface motion
-/// (RTXPT `kSpecularRoughnessThreshold`).
-const ROUGH_RANGE: [f32; 2] = [0.25, 0.25];
+/// Perceptual roughness range where virtual-point motion ramps smoothly into surface motion.
+/// Covers glossy clearcoat paint and semi-gloss floors (~0.25..0.45) while keeping matte surfaces
+/// on primary motion.
+const ROUGH_RANGE: [f32; 2] = [0.45, 0.65];
 /// [`WORDS`], then the world-to-view rows, the eye's step and whether reflected objects' motion is read.
 const OBJECT_WORDS: usize = 44;
 

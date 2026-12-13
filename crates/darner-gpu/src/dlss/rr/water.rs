@@ -32,6 +32,7 @@ struct Noted {
 }
 
 static LATEST: Mutex<Option<Noted>> = Mutex::new(None);
+static LATEST_OWNER: Mutex<Option<(u64, usize)>> = Mutex::new(None);
 
 pub(crate) fn requested() -> bool {
     super::asked()
@@ -44,8 +45,14 @@ pub(crate) fn note(target: usize, depth: usize, hit: usize, rough_bias: f32, fra
     *LATEST.lock().unwrap_or_else(|e| e.into_inner()) = Some(Noted { frame, target, depth, hit, rough_bias, frame_gpu });
 }
 
+/// At the water reflection resolve (`441c0b3940ddfa2d`): the ray word texture (`R32_UINT`).
+pub(crate) fn note_owner(owner: usize) {
+    let frame = crate::queue::presented() + 1;
+    *LATEST_OWNER.lock().unwrap_or_else(|e| e.into_inner()) = Some((frame, owner));
+}
+
 const SOURCE: &str = r#"
-#define RS "RootConstants(num32BitConstants=16, b0), DescriptorTable(SRV(t0, numDescriptors=5), UAV(u0, numDescriptors=3))"
+#define RS "RootConstants(num32BitConstants=16, b0), DescriptorTable(SRV(t0, numDescriptors=6), UAV(u0, numDescriptors=3))"
 cbuffer Constants : register(b0) {
     uint width;
     uint height;
@@ -56,13 +63,14 @@ cbuffer Constants : register(b0) {
     float3 up;
     float scale_y;
     float3 back;
-    uint use_gpu_frame;
+    uint flags;
 };
 Texture2D<float4> water_in : register(t0);
 Texture2D<float> water_depth_in : register(t1);
 Texture2D<float> depth_in : register(t2);
 Texture2D<float2> water_hit_in : register(t3);
 ByteAddressBuffer frame_buf : register(t4);
+Texture2D<uint> water_owner_in : register(t5);
 RWTexture2D<float4> specular_out : register(u0);
 RWTexture2D<float4> normals_out : register(u1);
 RWTexture2D<float> hit_out : register(u2);
@@ -110,7 +118,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     n.x -= n.x >= 0.0 ? t : -t;
     n.y -= n.y >= 0.0 ? t : -t;
     n = normalize(n);
-    float bias = use_gpu_frame != 0u ? asfloat(frame_buf.Load(0x264u)) : rough_bias;
+    float bias = (flags & 1u) != 0u ? asfloat(frame_buf.Load(0x264u)) : rough_bias;
     if (!isfinite(bias)) {
         bias = 0.0;
     }
@@ -123,8 +131,60 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     uint hw, hh;
     water_hit_in.GetDimensions(hw, hh);
-    uint2 hit_pos = (hw == width && hh == height) ? id.xy : (id.xy >> 1);
-    float distance = water_hit_in[hit_pos].x;
+    int2 grid = int2(hw, hh);
+    int2 step = (hw == width && hh == height) ? int2(1, 1) : int2(2, 2);
+    int2 center = (hw == width && hh == height) ? int2(id.xy) : int2(id.xy >> 1);
+    float distance = water_hit_in[center].x;
+    bool has_owner = (flags & 2u) != 0u;
+    bool center_traced = has_owner
+        ? (water_owner_in[center] != 0xffffffffu && (water_owner_in[center] & 0xa0000000u) == 0x80000000u)
+        : (distance != 0.0);
+    if (!center_traced || distance == 0.0) {
+        distance = 0.0;
+        const int2 offsets[24] = {
+            int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1),
+            int2(-1, -1), int2(1, -1), int2(-1, 1), int2(1, 1),
+            int2(-2, 0), int2(2, 0), int2(0, -2), int2(0, 2),
+            int2(-2, -1), int2(-2, 1), int2(2, -1), int2(2, 1),
+            int2(-1, -2), int2(1, -2), int2(-1, 2), int2(1, 2),
+            int2(-2, -2), int2(2, -2), int2(-2, 2), int2(2, 2)
+        };
+        float best_sep = 16.0;
+        [loop]
+        for (uint i = 0u; i < 24u; ++i) {
+            if (i == 8u && distance != 0.0) {
+                break;
+            }
+            int2 sp = center + offsets[i];
+            if (any(sp < 0) || any(sp >= grid)) {
+                continue;
+            }
+            if (has_owner) {
+                uint ow = water_owner_in[sp];
+                if (ow == 0xffffffffu || (ow & 0xa0000000u) != 0x80000000u) {
+                    continue;
+                }
+            }
+            float d = water_hit_in[sp].x;
+            if (d == 0.0 || !isfinite(d)) {
+                continue;
+            }
+            int2 wp = int2(id.xy) + offsets[i] * step;
+            if (any(wp < 0) || any(wp >= int2(width, height))) {
+                continue;
+            }
+            float4 nw = water_in[wp];
+            uint nmask = (uint)round(saturate(nw.a) * 255.0) & 63;
+            if (!any(nw.rgb) || nmask == 0) {
+                continue;
+            }
+            float sep = dot(float2(offsets[i]), float2(offsets[i]));
+            if (sep < best_sep) {
+                distance = d;
+                best_sep = sep;
+            }
+        }
+    }
     specular_out[id.xy] = float4(EnvBRDFApprox2(0.02, roughness * roughness, n_dot_v), 1.0);
     normals_out[id.xy] = float4(n, roughness);
     hit_out[id.xy] = distance < 0.0 ? 65504.0 : (distance > 0.0 ? distance : 0.0);
@@ -181,10 +241,22 @@ pub(super) fn apply(
     let (depth, _) = super::prepared_texture(host, noted.depth, name, held, render)?;
     let (hit, _) = super::prepared_texture(host, noted.hit, name, held, [render[0] / 2, render[1] / 2])?;
     // SAFETY: live textures.
-    let formats = [&target, &depth, &hit].map(|t| unsafe { t.GetDesc() }.Format);
+    let (of_target, of_depth, of_hit) = unsafe { (target.GetDesc(), depth.GetDesc(), hit.GetDesc()) };
+    let formats = [of_target.Format, of_depth.Format, of_hit.Format];
     let [DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R32_TYPELESS | DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R16G16_FLOAT] = formats else {
         return Err(format!("{name}: unexpected formats {:?}", formats.map(|f| f.0)));
     };
+    let owner = LATEST_OWNER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .filter(|(frame, _)| (now.saturating_sub(fresh)..=now.saturating_add(2)).contains(frame))
+        .and_then(|(_, o)| super::prepared_texture(host, o, name, held, render).ok())
+        .map(|(t, _)| t)
+        .filter(|t| {
+            // SAFETY: live texture.
+            let d = unsafe { t.GetDesc() };
+            d.Format == DXGI_FORMAT_R32_UINT && d.Width == of_hit.Width && d.Height == of_hit.Height
+        });
     let device = &crate::host::host().ok_or("no host device")?.device;
     let made = made(device)?;
     let mut words = [0u32; 16];
@@ -197,14 +269,14 @@ pub(super) fn apply(
         }
         (words[7], words[11]) = (v.scale[0].to_bits(), v.scale[1].to_bits());
     }
-    words[15] = u32::from(noted.frame_gpu.is_some());
+    words[15] = u32::from(noted.frame_gpu.is_some()) | (u32::from(owner.is_some()) << 1);
     let srv = |format: DXGI_FORMAT| D3D12_SHADER_RESOURCE_VIEW_DESC {
         Format: format,
         ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
         Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
         Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() } },
     };
-    let slice = super::alloc_descriptors(device, 8).map_err(|e| format!("{name}: {e}"))?;
+    let slice = super::alloc_descriptors(device, 9).map_err(|e| format!("{name}: {e}"))?;
     // SAFETY: a disjoint slice in our shared ring with views of live textures; the list is open and
     // keeps the textures; the inputs are in a state a compute shader reads, ours in `convert::STATE`.
     unsafe {
@@ -213,6 +285,7 @@ pub(super) fn apply(
         device.CreateShaderResourceView(primary_depth, Some(&srv(DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS)), slice.at(2));
         device.CreateShaderResourceView(&hit, Some(&srv(DXGI_FORMAT_R16G16_FLOAT)), slice.at(3));
         super::write_raw_buffer_srv(device, noted.frame_gpu.as_ref(), slice.at(4));
+        device.CreateShaderResourceView(owner.as_ref(), Some(&srv(DXGI_FORMAT_R32_UINT)), slice.at(5));
         let targets = [&outputs[1], &outputs[2], &outputs[3]];
         for (i, (texture, format)) in targets.iter().zip([DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32_FLOAT]).enumerate() {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
@@ -220,7 +293,7 @@ pub(super) fn apply(
                 ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
                 Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV::default() },
             };
-            device.CreateUnorderedAccessView(*texture, None, Some(&desc), slice.at(5 + i));
+            device.CreateUnorderedAccessView(*texture, None, Some(&desc), slice.at(6 + i));
         }
         let list = &host.list;
         let rest = D3D12_RESOURCE_STATES(convert::STATE as i32);
@@ -235,6 +308,9 @@ pub(super) fn apply(
         list.ResourceBarrier(&targets.map(|t| crate::host::transition(t, write, rest)));
         for texture in [&target, &depth, &hit] {
             host.keep(texture);
+        }
+        if let Some(o) = &owner {
+            host.keep(o);
         }
         if let Some(slice) = &noted.frame_gpu {
             host.keep(&slice.buffer);

@@ -4504,6 +4504,11 @@ impl State {
             {
                 self.note_water();
             }
+            if crate::dlss::rr::water::requested()
+                && p.stages.first().is_some_and(|stage| stage.shader.hash == "441c0b3940ddfa2d")
+            {
+                self.note_water_owner();
+            }
             if crate::dlss::rr::glass::requested()
                 && p.stages.first().is_some_and(|stage| stage.shader.hash == "1069ceb574bc92ca")
             {
@@ -4730,14 +4735,18 @@ impl State {
         }
     }
 
-    /// At the alpha resolve: the glass layer (scene table dword 936) and the glass ray's distance
-    /// (table dword 16) for [`crate::dlss::rr::glass`].
+    /// At the alpha resolve: the glass layer (scene table dword 936), the glass ray's distance
+    /// (table dword 16), and the glass ray word (table dword 40) for [`crate::dlss::rr::glass`].
     fn note_glass(&self) {
         if let [Root::Table(scene), Root::Table(layer), ..] = self.roots_ref(true).as_slice()
             && let Some(View::Shader(glass, _)) = crate::descriptor::view(scene + 936 * 4)
             && let Some(View::Shader(distance, _)) = crate::descriptor::view(layer + 16 * 4)
         {
-            crate::dlss::rr::glass::note(glass, distance);
+            let owner = match crate::descriptor::view(layer + 40 * 4) {
+                Some(View::Shader(owner, _)) => Some(owner),
+                _ => None,
+            };
+            crate::dlss::rr::glass::note(glass, distance, owner);
         }
     }
 
@@ -4773,6 +4782,16 @@ impl State {
                 }
             }
             crate::dlss::rr::water::note(target, depth, hit, bias, frame_gpu);
+        }
+    }
+
+    /// At the water reflection resolve (`441c0b3940ddfa2d`): the ray word texture (table dword 40)
+    /// so [`crate::dlss::rr::water`] ignores stale hit distances on budgeted (bit-29) texels.
+    fn note_water_owner(&self) {
+        if let [_, Root::Table(layer), ..] = self.roots_ref(true).as_slice()
+            && let Some(View::Shader(owner, _)) = crate::descriptor::view(layer + 40 * 4)
+        {
+            crate::dlss::rr::water::note_owner(owner);
         }
     }
 
@@ -7599,6 +7618,11 @@ impl State {
                     && p.stages.first().is_some_and(|stage| matches!(stage.shader.hash.as_str(), "11276d0c8bbe180a" | "049459e0c78e0d50"))
                 {
                     self.note_water();
+                }
+                if crate::dlss::rr::water::requested()
+                    && p.stages.first().is_some_and(|stage| stage.shader.hash == "441c0b3940ddfa2d")
+                {
+                    self.note_water_owner();
                 }
                 if crate::dlss::rr::glass::requested()
                     && p.stages.first().is_some_and(|stage| stage.shader.hash == "1069ceb574bc92ca")

@@ -36,7 +36,7 @@ const OPAQUE: Resolve = Resolve { input: 48, outputs: [120, 136], owner: None, f
 /// leaves 0 on the full grid, so three of four pixels take a random texel within 1.5 texels
 /// instead of their own. With `DARNER_RR=1` each pixel with a ray stores that ray's sample.
 /// A texel with bit 29 keeps the resolve's fill (water reflection temporal resolve 0x02b8..0x02f4).
-const WATER: Resolve = Resolve { input: 72, outputs: [80, 88], owner: Some(40), filled: 1 << 29, sparse_shift: None, extent: crate::emit::WATER_RESOLVE_EXTENT };
+const WATER: Resolve = Resolve { input: 72, outputs: [80, 88], owner: Some(40), filled: 1 << 29, sparse_shift: Some(8), extent: crate::emit::WATER_RESOLVE_EXTENT };
 /// The alpha resolve (glass) has the water resolve's table layout. With fixed-rate sub-sampling
 /// (`sparse_shift: Some(4)`), bit-29 culled pixels store raw zero instead of a neighbour copy and
 /// traced pixels are scaled by `4 / count` so mean glass reflection energy stays unbiased.
@@ -134,7 +134,17 @@ impl Lower<'_> {
                 let (none, filled) = (m.i32(u32::MAX), m.i32(resolve.filled));
                 let traced = m.cmp(c, pred::NE, word, none);
                 let flag = m.bin(c, Bin::And, word, filled);
-                let own = m.cmp(c, pred::EQ, flag, zero);
+                let not_filled = m.cmp(c, pred::EQ, flag, zero);
+                let own = if let (Some(shift), Some(mask)) = (resolve.sparse_shift, keep_mask) {
+                    let shift_v = m.i32(shift);
+                    let seven = m.i32(7);
+                    let shifted = m.bin(c, Bin::LShr, mask, shift_v);
+                    let count = m.bin(c, Bin::And, shifted, seven);
+                    let has_count = m.cmp(c, pred::NE, count, zero);
+                    m.bin(c, Bin::Or, not_filled, has_count)
+                } else {
+                    not_filled
+                };
                 let own = m.bin(c, Bin::And, traced, own);
                 (m.bin(c, Bin::And, replace, own), Some(word))
             }
@@ -159,23 +169,47 @@ impl Lower<'_> {
             let two_i = m.i32(2);
             let three_i = m.i32(3);
             let four_i = m.i32(4);
+            let five_i = m.i32(5);
+            let six_i = m.i32(6);
             let bit29 = m.i32(0x2000_0000);
             let shifted = m.bin(c, Bin::LShr, mask, shift_v);
             let count = m.bin(c, Bin::And, shifted, seven);
             let has_count = m.cmp(c, pred::NE, count, zero);
-            let sub_four = m.cmp(c, pred::IULT, count, four_i);
-            let is_sparse = m.bin(c, Bin::And, has_count, sub_four);
+            let not_four = m.cmp(c, pred::NE, count, four_i);
+            let is_sparse = m.bin(c, Bin::And, has_count, not_four);
             let is_one = m.cmp(c, pred::EQ, count, one_i);
             let is_two = m.cmp(c, pred::EQ, count, two_i);
             let is_three = m.cmp(c, pred::EQ, count, three_i);
+            let is_five = m.cmp(c, pred::EQ, count, five_i);
+            let is_six = m.cmp(c, pred::EQ, count, six_i);
+            let is_adapt_sub = m.bin(c, Bin::Or, is_five, is_six);
+            let is_adapt_hi = m.cmp(c, pred::EQ, count, seven);
             let one_f = m.f32(1.0f32.to_bits());
             let zero_f = m.f32(0.0f32.to_bits());
             let s_three = m.f32((4.0f32 / 3.0f32).to_bits());
             let s_two = m.f32(2.0f32.to_bits());
             let s_one = m.f32(4.0f32.to_bits());
+            let s_eight = m.f32(8.0f32.to_bits());
+            let s_sixteen = m.f32(16.0f32.to_bits());
             let traced_scale = m.select(c, is_three, s_three, one_f);
             let traced_scale = m.select(c, is_two, s_two, traced_scale);
             let traced_scale = m.select(c, is_one, s_one, traced_scale);
+            // Codes 5..=6 (low/medium adaptive): tag 0..=3 -> {16, 8, 4, 2}.
+            // Code 7 (high adaptive): tag 0..=3 -> {4, 2, 4/3, 1}.
+            let twenty_four = m.i32(24);
+            let tag_sh = m.bin(c, Bin::LShr, word, twenty_four);
+            let tag = m.bin(c, Bin::And, tag_sh, three_i);
+            let tag_is_1 = m.cmp(c, pred::EQ, tag, one_i);
+            let tag_is_2 = m.cmp(c, pred::EQ, tag, two_i);
+            let tag_is_3 = m.cmp(c, pred::EQ, tag, three_i);
+            let sub_scale = m.select(c, tag_is_1, s_eight, s_sixteen);
+            let sub_scale = m.select(c, tag_is_2, s_one, sub_scale);
+            let sub_scale = m.select(c, tag_is_3, s_two, sub_scale);
+            let hi_scale = m.select(c, tag_is_1, s_two, s_one);
+            let hi_scale = m.select(c, tag_is_2, s_three, hi_scale);
+            let hi_scale = m.select(c, tag_is_3, one_f, hi_scale);
+            let traced_scale = m.select(c, is_adapt_sub, sub_scale, traced_scale);
+            let traced_scale = m.select(c, is_adapt_hi, hi_scale, traced_scale);
             let culled_bit = m.bin(c, Bin::And, word, bit29);
             let is_culled = m.cmp(c, pred::NE, culled_bit, zero);
             let zero_out = m.bin(c, Bin::And, is_sparse, is_culled);
