@@ -1,7 +1,7 @@
 name: Bug / Crash Report
 description: Report a crash, device removal, audio bug, input issue, or visual glitch (requires logs and hardware info).
 title: "[Bug]: "
-labels: ["bug", "triage"]
+labels: ["bug"]
 body:
   - type: markdown
     attributes:

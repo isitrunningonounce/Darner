@@ -1,10 +1,10 @@
 ## Summary
-<!-- Briefly explain what this PR fixes or improves and link any related issue(s), e.g. Fixes #123 -->
+<!-- Briefly explain what this PR fixes or improves and link any related issue(s), e.g. Fixes #<n> -->
 
 ## Should This Land? (Required — see `AGENTS.md` §3)
 - **Linked issue & reproduction:** *(Fixes #... / Addresses #... — how did you reproduce the bug or profile the bottleneck on current `main`? Blind "fix X" / "optimize CPU" PRs without a repro or profiler trace will be parked/declined)*
 - **Why this is the simplest fix (no bloat):** *(Why is this needed, and why isn't it overengineered or solvable with a smaller targeted change?)*
-- **Project Goal (`goal:*`):** *(shader-compile-speed / pipeline-caching / stability-crashes / frame-pacing-perf / visual-accuracy / amd-linux-parity / input-audio-ux / security-ci)*
+- **Project Goal:** *(shader-compile-speed / pipeline-caching / stability-crashes / frame-pacing-perf / visual-accuracy / amd-linux-parity / input-audio-ux / security-ci)*
 - **Net cost:** *(approx. lines changed, any new hot-path work, or `unsafe`)*
 - **New `DARNER_*` env vars / settings:** *(None — OR name each new flag and state the plan to make it default or remove it)*
 - **Overlapping open PRs:** *(None — OR list related/competing PR numbers and how this fits/supersedes them)*
@@ -26,12 +26,12 @@
 
 ## Target Track & Risk Scope
 - [ ] Safe for **Windows NVIDIA [Stable]** (`main`)
-- [ ] AMD-specific (vendor-gated or targets `amd-test`)
-- [ ] Linux / Proton-specific (gated behind `on_wine()` or `linux/` scripts)
+- [ ] AMD-specific (gated behind `is_amd()`)
+- [ ] Linux / Proton-specific (gated behind `on_wine()`)
 
 ## Testing & Verification
-<!-- Be honest about what you actually ran — do not check boxes you deferred to CI -->
-- [ ] New regression / unit test added covering the fixed edge case or invariant
+<!-- Be honest about what you actually ran. There is no CI: do not check a box you did not run yourself -->
+- [ ] New regression / unit test added covering the fixed edge case or invariant, and it fails with the fix undone
 - [ ] `cargo test --workspace` passes (`0` failed)
 - [ ] `cargo check --workspace --features diagnostics` passes
 - [ ] `cargo build --release -p darner` succeeds
@@ -41,5 +41,4 @@
 - [ ] Focused on **one** clear fix or feature (no unrelated refactors, mega-PR bundles, or unreviewed AI dumps)
 - [ ] Every changed line reviewed by the author; no duplicate dependencies or broken `locales/*.json`
 - [ ] No binary files (`.exe`, `.dll`, `.pdb`), copyrighted game assets, dumps, or third-party repack links
-- [ ] Any `linux/*.sh` / `linux/*.env` edits use pure **LF** line endings
-- [ ] Preserves native Windows PSO blob scoping in `crates/darner-gpu/src/pipeline/blobs.rs` (PR #376)
+- [ ] Preserves native Windows PSO blob scoping in `crates/darner-gpu/src/pipeline/blobs.rs`
