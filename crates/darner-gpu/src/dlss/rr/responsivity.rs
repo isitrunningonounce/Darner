@@ -1,4 +1,6 @@
-//! `DLSSD.ResponsivityMask` guide for DLSS Ray Reconstruction Preset F (`DARNER_RR_RESPONSIVITY`).
+//! Opt-in `DLSSD.ResponsivityMask` guide for DLSS Ray Reconstruction (`DARNER_RR_RESPONSIVITY`,
+//! off by default because this title passes null FSR reactive/transparency masks and unbaked glass
+//! smudges already live in `DLSS.TransparencyLayer`).
 //!
 //! NVIDIA's August 2026 DLSS-RR Integration Guide (§3.4.14) defines `DLSSD.ResponsivityMask` as a
 //! single-channel `R16_FLOAT` (or `R8_SNORM`) render-resolution mask in `[-1, 1]`, where `0` is
@@ -37,13 +39,13 @@ struct Config {
 
 fn parse_config(value: Option<&str>) -> Config {
     let Some(raw) = value else {
-        return Config { enabled: true, mask_scale: DEFAULT_MASK_SCALE, glass_scale: DEFAULT_GLASS_SCALE };
+        return Config { enabled: false, mask_scale: 0.0, glass_scale: 0.0 };
     };
     let s = raw.trim().to_ascii_lowercase();
-    if matches!(s.as_str(), "0" | "off" | "false" | "no") {
+    if matches!(s.as_str(), "" | "0" | "off" | "false" | "no") {
         return Config { enabled: false, mask_scale: 0.0, glass_scale: 0.0 };
     }
-    if matches!(s.as_str(), "1" | "on" | "true" | "yes" | "") {
+    if matches!(s.as_str(), "1" | "on" | "true" | "yes") {
         return Config { enabled: true, mask_scale: DEFAULT_MASK_SCALE, glass_scale: DEFAULT_GLASS_SCALE };
     }
     if let Ok(scale) = s.parse::<f32>()
@@ -57,7 +59,7 @@ fn parse_config(value: Option<&str>) -> Config {
             glass_scale: (DEFAULT_GLASS_SCALE * scale).min(1.0),
         };
     }
-    Config { enabled: true, mask_scale: DEFAULT_MASK_SCALE, glass_scale: DEFAULT_GLASS_SCALE }
+    Config { enabled: false, mask_scale: 0.0, glass_scale: 0.0 }
 }
 
 fn config() -> Config {
@@ -407,12 +409,13 @@ mod tests {
 
     #[test]
     fn parses_responsivity_config() {
-        assert_eq!(
-            parse_config(None),
-            Config { enabled: true, mask_scale: DEFAULT_MASK_SCALE, glass_scale: DEFAULT_GLASS_SCALE }
-        );
+        assert_eq!(parse_config(None), Config { enabled: false, mask_scale: 0.0, glass_scale: 0.0 });
         assert!(!parse_config(Some("0")).enabled);
         assert!(!parse_config(Some("off")).enabled);
+        assert_eq!(
+            parse_config(Some("1")),
+            Config { enabled: true, mask_scale: DEFAULT_MASK_SCALE, glass_scale: DEFAULT_GLASS_SCALE }
+        );
         let scaled = parse_config(Some("0.5"));
         assert!(scaled.enabled);
         assert!((scaled.mask_scale - DEFAULT_MASK_SCALE * 0.5).abs() < 1e-6);

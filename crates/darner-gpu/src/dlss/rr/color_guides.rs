@@ -1,14 +1,14 @@
 //! HDR scene-colour mid-frame snapshots and delta guides for DLSS Ray Reconstruction:
 //!
-//! 1. `DLSSD.ColorBeforeTransparency` (`DARNER_RR_BEFORE_TRANSPARENCY=non_glass|all|particles|off`):
-//!    same-format (`R16G16B16A16_FLOAT`) snapshot of the upscaler's HDR scene-colour target taken
-//!    right before forward transparency draws. The default `non_glass` mode preserves RT-reflective
-//!    glass pixels from `Color` (via `glass_layer` + a 1-pixel border margin) so DLSS-RR keeps
-//!    denoising sparse RT glass reflections while still isolating particles, fog, and non-RT alpha.
-//! 2. `DLSSD.DepthOfFieldGuide` (`DARNER_RR_DOF_GUIDE=1|0`):
-//!    single-channel `R16_FLOAT` luminance delta `(r + 2g + b) / 4` between the HDR colour before
-//!    and after the render-resolution depth-of-field composite (`crate::dof::Role::Composite`).
-//! 3. `DLSSD.ScreenSpaceSubsurfaceScatteringGuide` (`DARNER_RR_SSS_GUIDE=1|0`):
+//! 1. `DLSSD.ColorBeforeTransparency` (`DARNER_RR_BEFORE_TRANSPARENCY=off|non_glass|all|particles`,
+//!    default `off`): opt-in same-format (`R16G16B16A16_FLOAT`) snapshot of the upscaler's HDR
+//!    scene-colour target taken right before forward transparency draws. `non_glass` preserves
+//!    RT-reflective glass pixels from `Color` (via `glass_layer` + a 1-pixel border margin) so
+//!    DLSS-RR keeps denoising sparse RT glass reflections while isolating non-RT alpha.
+//! 2. `DLSSD.DepthOfFieldGuide` (`DARNER_RR_DOF_GUIDE=0|1`, default `0`):
+//!    opt-in single-channel `R16_FLOAT` luminance delta `(r + 2g + b) / 4` between the HDR colour
+//!    before and after the render-resolution depth-of-field composite (`crate::dof::Role::Composite`).
+//! 3. `DLSSD.ScreenSpaceSubsurfaceScatteringGuide` (`DARNER_RR_SSS_GUIDE=1|0`, default `1`):
 //!    single-channel `R16_FLOAT` luminance delta between the HDR colour before the first
 //!    subsurface-scattering resolve tile draw and after the last resolve draw on that list.
 
@@ -46,10 +46,10 @@ pub(crate) enum TransparencyCut {
 
 fn parse_transparency_cut(value: Option<&str>) -> TransparencyCut {
     let Some(v) = value else {
-        return TransparencyCut::NonGlass;
+        return TransparencyCut::Off;
     };
     match v.trim().to_ascii_lowercase().as_str() {
-        "0" | "off" | "false" | "no" => TransparencyCut::Off,
+        "" | "0" | "off" | "false" | "no" => TransparencyCut::Off,
         "all" | "raw" => TransparencyCut::All,
         "particles" | "ptfx" | "vfx" => TransparencyCut::Particles,
         _ => TransparencyCut::NonGlass,
@@ -71,10 +71,16 @@ fn parse_flag_default_on(name: &str) -> bool {
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
 }
 
+fn parse_flag_default_off(name: &str) -> bool {
+    std::env::var(name)
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+}
+
 pub(crate) fn dof_guide_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        parse_flag_default_on("DARNER_RR_DOF_GUIDE") && !darner_shader::emit::postfx_asked().dof
+        parse_flag_default_off("DARNER_RR_DOF_GUIDE") && !darner_shader::emit::postfx_asked().dof
     })
 }
 
@@ -978,8 +984,10 @@ mod tests {
 
     #[test]
     fn parses_transparency_cut_modes() {
-        assert_eq!(parse_transparency_cut(None), TransparencyCut::NonGlass);
+        assert_eq!(parse_transparency_cut(None), TransparencyCut::Off);
+        assert_eq!(parse_transparency_cut(Some("")), TransparencyCut::Off);
         assert_eq!(parse_transparency_cut(Some("non_glass")), TransparencyCut::NonGlass);
+        assert_eq!(parse_transparency_cut(Some("1")), TransparencyCut::NonGlass);
         assert_eq!(parse_transparency_cut(Some("all")), TransparencyCut::All);
         assert_eq!(parse_transparency_cut(Some("raw")), TransparencyCut::All);
         assert_eq!(parse_transparency_cut(Some("particles")), TransparencyCut::Particles);
