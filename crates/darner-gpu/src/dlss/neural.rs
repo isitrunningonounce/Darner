@@ -139,6 +139,7 @@ fn load_direct_nr(device: &ID3D12Device) -> Option<DirectNr> {
     // log stub to the success path, with edi set to 0x1b0 so internal arch-dependent code
     // treats the card as Blackwell. NVIDIA's on-disk file is not changed.
     patch_nr_arch_gate(module);
+    patch_nr_arch_gate2(module);
     Some(direct)
 }
 
@@ -232,6 +233,82 @@ fn patch_nr_arch_gate(module: *mut std::ffi::c_void) {
         }
     }
     tracing::warn!("DLSS 5 direct: arch gate not found (DLL version changed?)");
+}
+
+/// In-memory patch for the second arch gate in a loaded `nvngx_dlssnr.dll`.
+///
+/// On toggle (feature re-create after release) the feature-creation cache function at
+/// RVA 0x21000 loads the real GPU arch code from a stack parameter into ESI
+/// (`mov esi, [rbp+0x138]`), stores it into the new feature struct, and later passes that
+/// value—e.g. 0x1a0 for Ada—as a pointer to an ntdll sync primitive, causing an access
+/// violation at [0x1af].
+///
+/// Signature (13 bytes, unique in the DLL):
+///   `mov esi, [rbp+138h]`   (8B B5 38 01 00 00)
+///   `mov r14d, [rbp+130h]`  (44 8B B5 30 01 00 00)
+///
+/// Replaces the first 6 bytes with:
+///   `mov esi, 0x1b0`  (BE B0 01 00 00) — Blackwell arch code
+///   `nop`             (90)
+fn patch_nr_arch_gate2(module: *mut std::ffi::c_void) {
+    use windows_sys::Win32::System::Memory::{VirtualProtect, PAGE_EXECUTE_READWRITE};
+    use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    let base = module as usize;
+    if base == 0 { return; }
+    // SAFETY: module is a valid loaded image.
+    let dos_magic = unsafe { *(base as *const u16) };
+    if dos_magic != 0x5A4D { return; }
+    let nt_offset = unsafe { *((base + 0x3C) as *const u32) } as usize;
+    let nt = base + nt_offset;
+    let pe_sig = unsafe { *(nt as *const u32) };
+    if pe_sig != 0x0000_4550 { return; }
+    let machine = unsafe { *((nt + 4) as *const u16) };
+    if machine != 0x8664 { return; }
+    let section_count = unsafe { *((nt + 6) as *const u16) } as usize;
+    let opt_size = unsafe { *((nt + 20) as *const u16) } as usize;
+    let sections_ptr = nt + 24 + opt_size;
+
+    // 13-byte unique signature: mov esi,[rbp+138h] + mov r14d,[rbp+130h]
+    const SIG: [u8; 13] = [
+        0x8B, 0xB5, 0x38, 0x01, 0x00, 0x00, // mov esi, [rbp+0x138]
+        0x44, 0x8B, 0xB5, 0x30, 0x01, 0x00, 0x00, // mov r14d, [rbp+0x130]
+    ];
+    // Already-patched head
+    const PATCHED: [u8; 2] = [0xBE, 0xB0];
+    // Replacement for the first 6 bytes: mov esi, 0x1b0 + nop
+    const PATCH: [u8; 6] = [0xBE, 0xB0, 0x01, 0x00, 0x00, 0x90];
+
+    const IMAGE_SCN_MEM_EXECUTE: u32 = 0x2000_0000;
+    for i in 0..section_count {
+        let sec = sections_ptr + i * 40;
+        let characteristics = unsafe { *((sec + 36) as *const u32) };
+        if (characteristics & IMAGE_SCN_MEM_EXECUTE) == 0 { continue; }
+        let virt_size = unsafe { *((sec + 8) as *const u32) } as usize;
+        let virt_addr = unsafe { *((sec + 12) as *const u32) } as usize;
+        if virt_size < SIG.len() { continue; }
+        let sec_va = base + virt_addr;
+        // SAFETY: virt_size bytes starting at sec_va are readable mapped memory.
+        let sec_bytes = unsafe { std::slice::from_raw_parts(sec_va as *const u8, virt_size) };
+        for j in 0..(sec_bytes.len().saturating_sub(SIG.len())) {
+            if sec_bytes[j..j + SIG.len()] != SIG { continue; }
+            if sec_bytes[j..j + 2] == PATCHED { return; }
+            let patch_va = sec_va + j;
+            let mut old_prot = 0u32;
+            // SAFETY: patch_va is in a valid executable section of a loaded module.
+            if unsafe { VirtualProtect(patch_va as *mut _, 6, PAGE_EXECUTE_READWRITE, &mut old_prot) } == 0 {
+                tracing::warn!("DLSS 5 direct: arch gate 2 found but VirtualProtect failed");
+                return;
+            }
+            unsafe { std::ptr::copy_nonoverlapping(PATCH.as_ptr(), patch_va as *mut u8, 6) };
+            unsafe { VirtualProtect(patch_va as *mut _, 6, old_prot, &mut old_prot) };
+            unsafe { FlushInstructionCache(GetCurrentProcess(), patch_va as *const _, 6) };
+            tracing::info!("DLSS 5 direct: arch gate 2 patched (toggle crash fixed)");
+            return;
+        }
+    }
+    tracing::warn!("DLSS 5 direct: arch gate 2 not found (DLL version changed?)");
 }
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static STATUS: Mutex<String> = Mutex::new(String::new());
