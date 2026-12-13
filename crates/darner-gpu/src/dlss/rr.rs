@@ -4,12 +4,14 @@
 //! pass supplies the camera, and the opaque reflection tiles supply hit distance and
 //! reflected-object motion.
 
+pub(crate) mod color_guides;
 mod convert;
 pub(crate) mod energy;
 pub(crate) mod gbuffer;
 pub(crate) mod glass;
 pub(crate) mod hit;
 pub(crate) mod object_motion;
+pub(crate) mod responsivity;
 pub(super) mod specular_motion;
 pub(crate) mod water;
 
@@ -837,6 +839,10 @@ pub(super) struct Guides {
     pub roughness: Option<ID3D12Resource>,
     pub specular_hit_distance: Option<ID3D12Resource>,
     pub specular_motion: Option<ID3D12Resource>,
+    pub color_before_transparency: Option<ID3D12Resource>,
+    pub dof_guide: Option<ID3D12Resource>,
+    pub sss_guide: Option<ID3D12Resource>,
+    pub responsivity_mask: Option<ID3D12Resource>,
     pub reflector_depth: Option<ID3D12Resource>,
     pub hit_owners: Option<usize>,
     pub view: View,
@@ -894,9 +900,13 @@ pub(super) struct DispatchInfo<'a> {
     pub hdr: bool,
     pub motion_at_output: bool,
     pub reset: bool,
+    pub color_title: crate::object::This,
+    pub primary_color: &'a ID3D12Resource,
     pub depth_title: usize,
     pub primary_depth: &'a ID3D12Resource,
     pub primary_motion: &'a ID3D12Resource,
+    pub reactive_title: crate::object::This,
+    pub transparency_title: crate::object::This,
 }
 
 /// Gathers and converts the Ray Reconstruction guides for one dispatch.
@@ -1081,6 +1091,18 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
                 Err(why) => once!(warn, "Ray Reconstruction: {why}"),
             }
         }
+        let color_guides::Prepared { color_before_transparency, dof_guide, sss_guide } =
+            color_guides::prepare(host, info.color_title, info.primary_color, info.depth_title, info.render, FRESH_FRAMES);
+        crate::cardzones::own(host, "layer: RR responsivity mask");
+        let responsivity_mask = responsivity::record(
+            host,
+            info.render,
+            info.primary_depth,
+            info.reactive_title,
+            info.transparency_title,
+            &mut held,
+            FRESH_FRAMES,
+        );
         let [diffuse_albedo, specular_albedo, normals, hit_tex] = made;
         let mut guides = Guides {
             diffuse_albedo,
@@ -1089,6 +1111,10 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
             roughness: None,
             specular_hit_distance: hit_distance.is_some().then_some(hit_tex),
             specular_motion,
+            color_before_transparency,
+            dof_guide,
+            sss_guide,
+            responsivity_mask,
             reflector_depth,
             hit_owners,
             view,
@@ -1141,6 +1167,17 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
         },
         None => None,
     };
+    let color_guides::Prepared { color_before_transparency, dof_guide, sss_guide } =
+        color_guides::prepare(host, info.color_title, info.primary_color, info.depth_title, info.render, FRESH_FRAMES);
+    let responsivity_mask = responsivity::record(
+        host,
+        info.render,
+        info.primary_depth,
+        info.reactive_title,
+        info.transparency_title,
+        &mut held,
+        FRESH_FRAMES,
+    );
     Some(Guides {
         diffuse_albedo,
         specular_albedo,
@@ -1148,6 +1185,10 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
         roughness,
         specular_hit_distance: None,
         specular_motion,
+        color_before_transparency,
+        dof_guide,
+        sss_guide,
+        responsivity_mask,
         reflector_depth: None,
         hit_owners: None,
         view,

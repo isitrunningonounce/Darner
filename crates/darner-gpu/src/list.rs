@@ -1003,6 +1003,7 @@ extern "system" fn list_type(this: This) -> u32 {
 extern "system" fn close(this: This) -> HRESULT {
     let _zone = darner_tracy::zone!("list: close");
     if let Some(host) = host_list(this) {
+        crate::dlss::rr::color_guides::before_list_close(host);
         crate::descriptor::host::clear_list_memo(std::ptr::from_ref(host) as usize);
         host.close();
     }

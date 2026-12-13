@@ -138,3 +138,28 @@ fn without_a_geometry_stage_a_refusal_is_not_retried() {
     let (made, ..) = run(false, &[Outcome::PassedOver]);
     assert!(matches!(made, Fallback::PassedOver), "{made:?}");
 }
+
+#[test]
+fn classify_rr_pass_separates_mesh_alpha_particles_additive_and_opaque() {
+    use super::{RrPassKind, classify_rr_pass};
+    use windows::Win32::Graphics::Direct3D12::*;
+
+    let blend = |on: bool, src: D3D12_BLEND, dst: D3D12_BLEND| D3D12_RENDER_TARGET_BLEND_DESC {
+        BlendEnable: on.into(),
+        SrcBlend: src,
+        DestBlend: dst,
+        ..Default::default()
+    };
+    let opaque = blend(false, D3D12_BLEND_ONE, D3D12_BLEND_ZERO);
+    let additive = blend(true, D3D12_BLEND_ONE, D3D12_BLEND_ONE);
+    let dual_source = blend(true, D3D12_BLEND_ONE, D3D12_BLEND_SRC1_COLOR);
+    let alpha = blend(true, D3D12_BLEND_SRC_ALPHA, D3D12_BLEND_INV_SRC_ALPHA);
+
+    assert_eq!(classify_rr_pass(false, false, &[], Some(&opaque)), RrPassKind::Other);
+    assert_eq!(classify_rr_pass(false, false, &[], Some(&additive)), RrPassKind::Other);
+    assert_eq!(classify_rr_pass(false, true, &[], Some(&additive)), RrPassKind::Other);
+    assert_eq!(classify_rr_pass(false, true, &[], Some(&dual_source)), RrPassKind::MeshAlpha);
+    assert_eq!(classify_rr_pass(false, true, &[], Some(&alpha)), RrPassKind::MeshAlpha);
+    assert_eq!(classify_rr_pass(false, false, &[], Some(&dual_source)), RrPassKind::ParticleAlpha);
+    assert_eq!(classify_rr_pass(false, false, &[], Some(&alpha)), RrPassKind::ParticleAlpha);
+}

@@ -42,6 +42,26 @@ pub(crate) fn requested() -> bool {
     super::asked()
 }
 
+/// Whether `DiffuseAlbedo` is attenuated on reflective glass (NVIDIA Guide 3.4.1).
+/// `DARNER_RR_GLASS_ALBEDO=0` disables it for A/B comparison.
+fn albedo_attenuation_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        !std::env::var("DARNER_RR_GLASS_ALBEDO")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+    })
+}
+
+/// Returns the latest noted glass layer title resource if recorded within `fresh` frames.
+pub(super) fn latest_layer_resource(fresh: u64) -> Option<usize> {
+    let now = crate::queue::presented() + 1;
+    let noted = (*LATEST.lock().unwrap_or_else(|e| e.into_inner()))?;
+    (now.saturating_sub(fresh)..=now.saturating_add(2))
+        .contains(&noted.frame)
+        .then_some(noted.layer)
+}
+
 /// At an alpha resolve dispatch: its glass layer, the glass ray's distance, and the ray word.
 pub(crate) fn note(layer: usize, distance: usize, owner: Option<usize>) {
     let frame = crate::queue::presented() + 1;
@@ -49,7 +69,7 @@ pub(crate) fn note(layer: usize, distance: usize, owner: Option<usize>) {
 }
 
 const SOURCE: &str = r#"
-#define RS "RootConstants(num32BitConstants=20, b0), DescriptorTable(SRV(t0, numDescriptors=4), UAV(u0, numDescriptors=4))"
+#define RS "RootConstants(num32BitConstants=20, b0), DescriptorTable(SRV(t0, numDescriptors=4), UAV(u0, numDescriptors=5))"
 cbuffer Constants : register(b0) {
     uint width;
     uint height;
@@ -64,7 +84,7 @@ cbuffer Constants : register(b0) {
     uint distance_width;
     uint distance_height;
     uint has_owner;
-    uint pad;
+    uint blend_albedo;
 };
 Texture2D<uint2> layer_in : register(t0);
 Texture2D<float> depth_in : register(t1);
@@ -74,6 +94,7 @@ RWTexture2D<float4> specular_out : register(u0);
 RWTexture2D<float4> normals_out : register(u1);
 RWTexture2D<float> hit_out : register(u2);
 RWTexture2D<float> reflector_out : register(u3);
+RWTexture2D<float4> albedo_out : register(u4);
 
 float3 EnvBRDFApprox2(float3 SpecularColor, float alpha, float NoV) {
     NoV = abs(NoV);
@@ -185,10 +206,19 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
     }
     float hit = distance > 0.0 ? distance : (distance == 0.0 ? 0.0 : 65504.0);
-    specular_out[id.xy] = float4(EnvBRDFApprox2(0.04, roughness * roughness, n_dot_v), 1.0);
+    float3 spec = EnvBRDFApprox2(0.04, roughness * roughness, n_dot_v);
+    specular_out[id.xy] = float4(spec, 1.0);
     normals_out[id.xy] = float4(n, roughness);
     hit_out[id.xy] = hit;
     reflector_out[id.xy] = glass_depth;
+    if (blend_albedo != 0u) {
+        // NVIDIA DLSS-RR Guide 3.4.1: attenuate background room diffuse albedo on reflective
+        // windows so RR is less likely to reconstruct background edges over the reflection.
+        float fresnel = saturate(max(spec.r, max(spec.g, spec.b)));
+        float keep = saturate(1.0 - saturate(fresnel * 2.5 + 0.35 * (1.0 - roughness)));
+        float4 a = albedo_out[id.xy];
+        albedo_out[id.xy] = float4(a.rgb * keep, a.a);
+    }
 }
 "#;
 
@@ -273,6 +303,7 @@ pub(super) fn apply(
     words[16] = of_distance.Width as u32;
     words[17] = of_distance.Height;
     words[18] = u32::from(owner.is_some());
+    words[19] = u32::from(albedo_attenuation_enabled());
     if let Some(v) = view.filter(|v| v.scale[0] > 0.0 && v.scale[1] > 0.0 && v.projection[3][2] != 0.0) {
         words[2] = 1;
         words[3] = v.projection[2][2].to_bits();
@@ -287,7 +318,7 @@ pub(super) fn apply(
         Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
         Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() } },
     };
-    let slice = super::alloc_descriptors(device, 8).map_err(|e| format!("{name}: {e}"))?;
+    let slice = super::alloc_descriptors(device, 9).map_err(|e| format!("{name}: {e}"))?;
     // SAFETY: a disjoint slice in our shared ring with views of live textures; the list is open and
     // keeps the textures; the inputs are in a state a compute shader reads, ours in `convert::STATE`.
     unsafe {
@@ -295,8 +326,14 @@ pub(super) fn apply(
         device.CreateShaderResourceView(primary_depth, Some(&srv(DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS)), slice.at(1));
         device.CreateShaderResourceView(&distance, Some(&srv(DXGI_FORMAT_R16G16_FLOAT)), slice.at(2));
         device.CreateShaderResourceView(owner.as_ref(), Some(&srv(DXGI_FORMAT_R32_UINT)), slice.at(3));
-        let targets = [&outputs[1], &outputs[2], &outputs[3], &reflector];
-        for (i, (texture, format)) in targets.iter().zip([DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_FLOAT]).enumerate() {
+        let targets = [&outputs[1], &outputs[2], &outputs[3], &reflector, &outputs[0]];
+        for (i, (texture, format)) in targets.iter().zip([
+            DXGI_FORMAT_R16G16B16A16_FLOAT,
+            DXGI_FORMAT_R16G16B16A16_FLOAT,
+            DXGI_FORMAT_R32_FLOAT,
+            DXGI_FORMAT_R32_FLOAT,
+            DXGI_FORMAT_R16G16B16A16_FLOAT,
+        ]).enumerate() {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
                 Format: format,
                 ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
