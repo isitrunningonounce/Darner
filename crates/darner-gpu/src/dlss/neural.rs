@@ -46,56 +46,35 @@ fn load_forwarder(folder: &std::path::Path) -> Option<usize> {
 static DIRECT_NR: std::sync::OnceLock<Option<DirectNr>> = std::sync::OnceLock::new();
 
 fn load_direct_nr(device: &ID3D12Device) -> Option<DirectNr> {
-    use windows_sys::Win32::Security::WinTrust::*;
     use windows_sys::Win32::System::LibraryLoader::{
         GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
     };
-    let folder = super::model_folder()?;
-    let path = format!(r"{}\{}", folder.trim_end_matches('\\'), LIBRARY);
-    let w: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
-    // Check the DLL's Authenticode signature before loading it (same as the Streamline path).
-    // DARNER_STREAMLINE_VERIFY=0 opts out (consistent with that variable's meaning).
-    if std::env::var("DARNER_STREAMLINE_VERIFY").is_ok_and(|v| v.trim() == "0") {
-        tracing::warn!("DLSS 5 direct: {LIBRARY} signature not checked (DARNER_STREAMLINE_VERIFY=0)");
-    } else {
-        let mut info = WINTRUST_FILE_INFO {
-            cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
-            pcwszFilePath: w.as_ptr(),
-            hFile: std::ptr::null_mut(),
-            pgKnownSubject: std::ptr::null_mut(),
-        };
-        let mut data = WINTRUST_DATA {
-            cbStruct: size_of::<WINTRUST_DATA>() as u32,
-            dwUIChoice: WTD_UI_NONE,
-            fdwRevocationChecks: WTD_REVOKE_NONE,
-            dwUnionChoice: WTD_CHOICE_FILE,
-            Anonymous: WINTRUST_DATA_0 { pFile: &mut info },
-            dwStateAction: WTD_STATEACTION_VERIFY,
-            dwProvFlags: WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE,
-            ..Default::default()
-        };
-        let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-        // SAFETY: filled structures that live through both calls.
-        let code = unsafe { WinVerifyTrust(std::ptr::null_mut(), &mut action, (&raw mut data).cast()) };
-        data.dwStateAction = WTD_STATEACTION_CLOSE;
-        // SAFETY: closes the state the first call opened.
-        unsafe { WinVerifyTrust(std::ptr::null_mut(), &mut action, (&raw mut data).cast()) };
-        if code != 0 {
-            tracing::info!(
-                "DLSS 5 direct: {LIBRARY} is not validly signed ({:#x}); not loading it",
-                code as u32
-            );
-            return None;
-        }
+    // Only the explicitly installed, pinned compatibility model belongs here.
+    // The signed runtime stays under NGX control even after a refusal.
+    use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt};
+    let folder = std::env::current_exe().ok()?.parent()?.join("dlss5-compat");
+    let path = folder.join(LIBRARY);
+    let mut file = std::fs::OpenOptions::new().read(true).share_mode(1).open(&path).ok()?;
+    if file.metadata().ok()?.len() != 276_162_560 {
+        tracing::warn!("DLSS 5: unexpected compatibility runtime size");
+        return None;
     }
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut file, &mut bytes).ok()?;
+    if !manager_runtime(&bytes) {
+        tracing::warn!("DLSS 5: unrecognized compatibility runtime");
+        return None;
+    }
+    drop(bytes);
+    let w: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     // Load from its own folder and System32 only, never the current folder.
     // SAFETY: a NUL-terminated full path.
     let module = unsafe { LoadLibraryExW(w.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32) };
     if module.is_null() {
-        tracing::info!("DLSS 5 direct: could not load {LIBRARY} from the model folder");
+        tracing::info!("DLSS 5 direct: could not load {LIBRARY} from dlss5-compat");
         return None;
     }
-    let forwarder = load_forwarder(std::path::Path::new(&folder))?;
+    let forwarder = load_forwarder(&folder)?;
     macro_rules! sym {
         ($module:expr, $name:literal) => {{
             let n = concat!($name, "\0");
@@ -132,190 +111,35 @@ fn load_direct_nr(device: &ID3D12Device) -> Option<DirectNr> {
         tracing::info!("DLSS 5 direct: {LIBRARY} init refused ({})", result_text(result));
         return None;
     }
-    tracing::info!("DLSS 5 direct: {LIBRARY} loaded from the model folder");
-    // Patch the architecture gate inside the loaded DLL so non-Blackwell cards can proceed.
-    // The check at CreateFeature reads the GPU architecture from an NGX internal vtable and
-    // returns 0xbad00001 for anything other than 0x1b0 (Blackwell). We redirect the bad-path
-    // log stub to the success path, with edi set to 0x1b0 so internal arch-dependent code
-    // treats the card as Blackwell. NVIDIA's on-disk file is not changed.
-    patch_nr_arch_gate(module);
-    patch_nr_arch_gate2(module);
+    tracing::info!("DLSS 5 direct: {LIBRARY} loaded from dlss5-compat");
     Some(direct)
 }
 
-/// In-memory patch for the Blackwell-only architecture gate in a loaded `nvngx_dlssnr.dll`.
-///
-/// Scans executable sections for the 15-byte signature:
-///   `cmp eax, 0x140`         (3D 40 01 00 00)
-///   `jge short +disp`        (7D ??)
-///   `mov [rsp+28h], 0x1b0`   (C7 44 24 28 B0 01 00 00)
-///
-/// Replaces the `mov [rsp+28h], 0x1b0` with:
-///   `mov edi, 0x1b0`         (BF B0 01 00 00) — spoof: tell the DLL we are Blackwell
-///   `jmp short <success>`    (EB ??)          — skip the error log and 0xbad00001 return
-///   `nop`                    (90)
-///
-/// The displacement for the new jmp is derived from the existing jge displacement so the
-/// patch stays correct even if surrounding code is reordered in a DLL update (the sig scan
-/// finds it regardless of RVA).
-fn patch_nr_arch_gate(module: *mut std::ffi::c_void) {
-    use windows_sys::Win32::System::Memory::{VirtualProtect, PAGE_EXECUTE_READWRITE};
-    use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
-    use windows_sys::Win32::System::Threading::GetCurrentProcess;
-
-    let base = module as usize;
-    // Validate DOS/NT headers.
-    // SAFETY: module is a valid loaded image; every dereference stays inside the mapped range
-    // that the OS guarantees for a successfully loaded DLL (we check each header magic first).
-    if base == 0 { return; }
-    let dos_magic = unsafe { *(base as *const u16) };
-    if dos_magic != 0x5A4D { return; }
-    let nt_offset = unsafe { *((base + 0x3C) as *const u32) } as usize;
-    let nt = base + nt_offset;
-    let pe_sig = unsafe { *(nt as *const u32) };
-    if pe_sig != 0x0000_4550 { return; }
-    let machine = unsafe { *((nt + 4) as *const u16) };
-    if machine != 0x8664 { return; } // AMD64 only
-    let section_count = unsafe { *((nt + 6) as *const u16) } as usize;
-    let opt_size = unsafe { *((nt + 20) as *const u16) } as usize;
-    let sections_ptr = nt + 24 + opt_size;
-
-    // The 7-byte prefix we validate before the patch point.
-    // cmp eax, 0x140 (5) + jge short ?? (2); the jge displacement byte is kept flexible.
-    const PREFIX: [u8; 5] = [0x3D, 0x40, 0x01, 0x00, 0x00];
-    const JGE_OPCODE: u8 = 0x7D;
-    // The 8-byte target we scan for: `mov dword ptr [rsp+28h], 0x1b0`
-    const TARGET: [u8; 8] = [0xC7, 0x44, 0x24, 0x28, 0xB0, 0x01, 0x00, 0x00];
-    // Already-patched head (first 2 bytes of our patch)
-    const PATCHED: [u8; 2] = [0xBF, 0xB0];
-
-    const IMAGE_SCN_MEM_EXECUTE: u32 = 0x2000_0000;
-    for i in 0..section_count {
-        let sec = sections_ptr + i * 40;
-        let characteristics = unsafe { *((sec + 36) as *const u32) };
-        if (characteristics & IMAGE_SCN_MEM_EXECUTE) == 0 { continue; }
-        let virt_size = unsafe { *((sec + 8) as *const u32) } as usize;
-        let virt_addr = unsafe { *((sec + 12) as *const u32) } as usize;
-        if virt_size < TARGET.len() + 7 { continue; }
-        let sec_va = base + virt_addr;
-        // SAFETY: virt_size bytes starting at sec_va are readable mapped memory for a loaded image.
-        let sec_bytes = unsafe { std::slice::from_raw_parts(sec_va as *const u8, virt_size) };
-        // Scan for TARGET; check 7 bytes before it for the prefix + jge.
-        for j in 7..(sec_bytes.len().saturating_sub(TARGET.len())) {
-            if sec_bytes[j..j + TARGET.len()] != TARGET { continue; }
-            // Check already-patched (idempotent).
-            if sec_bytes[j..j + 2] == PATCHED { return; }
-            // Validate prefix: cmp eax, 0x140 at j-7, jge opcode at j-2.
-            if sec_bytes[j - 7..j - 2] != PREFIX { continue; }
-            if sec_bytes[j - 2] != JGE_OPCODE { continue; }
-            // jge displacement byte at j-1; success path VA = (sec_va+j) + disp.
-            let jge_disp = sec_bytes[j - 1] as usize;
-            if jge_disp < 7 { continue; } // sanity
-            // Our jmp short from (patch+5): disp = jge_disp - 7.
-            let jmp_disp = (jge_disp - 7) as u8;
-            let patch: [u8; 8] = [
-                0xBF, 0xB0, 0x01, 0x00, 0x00, // mov edi, 0x1b0  (Blackwell arch code)
-                0xEB, jmp_disp,                 // jmp short <success path>
-                0x90,                           // nop
-            ];
-            let patch_va = sec_va + j;
-            let mut old_prot = 0u32;
-            // SAFETY: patch_va is in a valid executable section of a loaded module.
-            if unsafe { VirtualProtect(patch_va as *mut _, 8, PAGE_EXECUTE_READWRITE, &mut old_prot) } == 0 {
-                tracing::warn!("DLSS 5 direct: arch gate found but VirtualProtect failed");
-                return;
-            }
-            unsafe { std::ptr::copy_nonoverlapping(patch.as_ptr(), patch_va as *mut u8, 8) };
-            unsafe { VirtualProtect(patch_va as *mut _, 8, old_prot, &mut old_prot) };
-            unsafe { FlushInstructionCache(GetCurrentProcess(), patch_va as *const _, 8) };
-            tracing::info!("DLSS 5 direct: arch gate patched (all cards enabled)");
-            return;
-        }
-    }
-    tracing::warn!("DLSS 5 direct: arch gate not found (DLL version changed?)");
+// Pin the exact local DLSS 5 Manager model. Its digest identifies the
+// selected file but does not authenticate its publisher.
+fn manager_runtime(bytes: &[u8]) -> bool {
+    use windows_sys::Win32::Security::Cryptography::CryptHashCertificate2;
+    const EXPECTED: [u8; 32] = [
+        0xcd, 0xfa, 0x6c, 0x1e, 0xc7, 0x84, 0x86, 0x71, 0x82, 0x16, 0x4c, 0x78, 0x36, 0xf3, 0x24, 0xf0,
+        0x87, 0xb5, 0xc9, 0xf3, 0x74, 0xd0, 0xc9, 0xfe, 0x46, 0xf5, 0x49, 0x99, 0xfe, 0xab, 0xf3, 0xed,
+    ];
+    let mut hash = [0u8; 32];
+    let mut size = hash.len() as u32;
+    let Ok(length) = u32::try_from(bytes.len()) else { return false };
+    let algorithm: Vec<u16> = "SHA256".encode_utf16().chain(Some(0)).collect();
+    // SAFETY: the terminated algorithm name and both buffers live through the call.
+    let ok = unsafe {
+        CryptHashCertificate2(algorithm.as_ptr(), 0, std::ptr::null(), bytes.as_ptr(),
+            length, hash.as_mut_ptr(), &mut size)
+    };
+    ok != 0 && size == 32 && hash == EXPECTED
 }
 
-/// In-memory patch for the second arch gate in a loaded `nvngx_dlssnr.dll`.
-///
-/// On toggle (feature re-create after release) the feature-creation cache function at
-/// RVA 0x21000 loads the real GPU arch code from a stack parameter into both ESI and R14D.
-/// ESI is stored into the feature struct; R14D is later loaded into ESI again before being
-/// passed as a pointer to an ntdll sync primitive, causing an access violation at [arch+0xf].
-///
-/// Signature (13 bytes, unique in the DLL):
-///   `mov esi,  [rbp+138h]`  (8B B5 38 01 00 00)
-///   `mov r14d, [rbp+130h]`  (44 8B B5 30 01 00 00)
-///
-/// Replaces all 13 bytes:
-///   `mov esi,  0x1b0`  (BE B0 01 00 00)      — Blackwell arch code
-///   `nop`              (90)                   — pad to 6 bytes
-///   `mov r14d, 0x1b0`  (41 BE B0 01 00 00)   — also force R14D
-///   `nop`              (90)                   — pad to 7 bytes
-fn patch_nr_arch_gate2(module: *mut std::ffi::c_void) {
-    use windows_sys::Win32::System::Memory::{VirtualProtect, PAGE_EXECUTE_READWRITE};
-    use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
-    use windows_sys::Win32::System::Threading::GetCurrentProcess;
-
-    let base = module as usize;
-    if base == 0 { return; }
-    // SAFETY: module is a valid loaded image.
-    let dos_magic = unsafe { *(base as *const u16) };
-    if dos_magic != 0x5A4D { return; }
-    let nt_offset = unsafe { *((base + 0x3C) as *const u32) } as usize;
-    let nt = base + nt_offset;
-    let pe_sig = unsafe { *(nt as *const u32) };
-    if pe_sig != 0x0000_4550 { return; }
-    let machine = unsafe { *((nt + 4) as *const u16) };
-    if machine != 0x8664 { return; }
-    let section_count = unsafe { *((nt + 6) as *const u16) } as usize;
-    let opt_size = unsafe { *((nt + 20) as *const u16) } as usize;
-    let sections_ptr = nt + 24 + opt_size;
-
-    // 13-byte unique signature: mov esi,[rbp+138h] + mov r14d,[rbp+130h]
-    const SIG: [u8; 13] = [
-        0x8B, 0xB5, 0x38, 0x01, 0x00, 0x00, // mov esi, [rbp+0x138]
-        0x44, 0x8B, 0xB5, 0x30, 0x01, 0x00, 0x00, // mov r14d, [rbp+0x130]
-    ];
-    // Already-patched head
-    const PATCHED: [u8; 2] = [0xBE, 0xB0];
-    // All 13 bytes: mov esi,0x1b0 + nop + mov r14d,0x1b0 + nop
-    const PATCH: [u8; 13] = [
-        0xBE, 0xB0, 0x01, 0x00, 0x00, // mov esi, 0x1b0
-        0x90,                           // nop
-        0x41, 0xBE, 0xB0, 0x01, 0x00, 0x00, // mov r14d, 0x1b0
-        0x90,                           // nop
-    ];
-
-    const IMAGE_SCN_MEM_EXECUTE: u32 = 0x2000_0000;
-    for i in 0..section_count {
-        let sec = sections_ptr + i * 40;
-        let characteristics = unsafe { *((sec + 36) as *const u32) };
-        if (characteristics & IMAGE_SCN_MEM_EXECUTE) == 0 { continue; }
-        let virt_size = unsafe { *((sec + 8) as *const u32) } as usize;
-        let virt_addr = unsafe { *((sec + 12) as *const u32) } as usize;
-        if virt_size < SIG.len() { continue; }
-        let sec_va = base + virt_addr;
-        // SAFETY: virt_size bytes starting at sec_va are readable mapped memory.
-        let sec_bytes = unsafe { std::slice::from_raw_parts(sec_va as *const u8, virt_size) };
-        for j in 0..(sec_bytes.len().saturating_sub(SIG.len())) {
-            if sec_bytes[j..j + SIG.len()] != SIG { continue; }
-            if sec_bytes[j..j + 2] == PATCHED { return; }
-            let patch_va = sec_va + j;
-            let mut old_prot = 0u32;
-            // SAFETY: patch_va is in a valid executable section of a loaded module.
-            if unsafe { VirtualProtect(patch_va as *mut _, 13, PAGE_EXECUTE_READWRITE, &mut old_prot) } == 0 {
-                tracing::warn!("DLSS 5 direct: arch gate 2 found but VirtualProtect failed");
-                return;
-            }
-            unsafe { std::ptr::copy_nonoverlapping(PATCH.as_ptr(), patch_va as *mut u8, 13) };
-            unsafe { VirtualProtect(patch_va as *mut _, 13, old_prot, &mut old_prot) };
-            unsafe { FlushInstructionCache(GetCurrentProcess(), patch_va as *const _, 13) };
-            tracing::info!("DLSS 5 direct: arch gate 2 patched (toggle crash fixed)");
-            return;
-        }
-    }
-    tracing::warn!("DLSS 5 direct: arch gate 2 not found (DLL version changed?)");
+#[test]
+fn reject_unrecognized_neural_model() {
+    assert!(!manager_runtime(b"unknown model"));
 }
+
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static STATUS: Mutex<String> = Mutex::new(String::new());
 static EPOCH: AtomicU64 = AtomicU64::new(0);

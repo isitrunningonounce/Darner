@@ -4,10 +4,7 @@ pub(crate) fn install() -> std::io::Result<()> {
     if MODELS.is_empty() {
         return Ok(());
     }
-    let folder = match darner_gpu::dlss::model_folder() {
-        Some(path) => std::path::PathBuf::from(path),
-        None => std::env::current_exe()?.with_file_name("dlss"),
-    };
+    let folder = std::env::current_exe()?.with_file_name("dlss5-compat");
     std::fs::create_dir_all(&folder)?;
     for (name, bytes) in MODELS {
         use std::io::Write;
