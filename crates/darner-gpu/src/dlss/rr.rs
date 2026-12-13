@@ -1048,6 +1048,7 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
             }
             specular_motion = Some(texture);
         }
+        let leave_writable = hit_distance.is_some() && (water::requested() || glass::requested());
         crate::cardzones::own(host, "layer: RR convert");
         let made = match convert::record(
             host,
@@ -1057,13 +1058,14 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
             &inputs,
             hit_distance.as_ref(),
             Some(view),
+            leave_writable,
         ) {
             Ok(made) => made,
             Err(why) => return fallback(&format!("the conversion pass: {why}")),
         };
         if water::requested() && hit_distance.is_some() {
             crate::cardzones::own(host, "layer: RR water guides");
-            match water::apply(host, info.render, &made, Some(view), info.primary_depth, &mut held, FRESH_FRAMES) {
+            match water::apply(host, info.render, &made, Some(view), info.primary_depth, &mut held, FRESH_FRAMES, leave_writable) {
                 Ok(true) => once!(info, "Ray Reconstruction: guides of the water surface"),
                 Ok(false) => {}
                 Err(why) => once!(warn, "Ray Reconstruction: {why}"),
@@ -1072,7 +1074,7 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
         let mut reflector_depth = None;
         if glass::requested() && hit_distance.is_some() {
             crate::cardzones::own(host, "layer: RR glass guides");
-            match glass::apply(host, info.render, &made, Some(view), info.primary_depth, &mut held, FRESH_FRAMES) {
+            match glass::apply(host, info.render, &made, Some(view), info.primary_depth, &mut held, FRESH_FRAMES, leave_writable) {
                 Ok(Some(depth)) => {
                     once!(info, "Ray Reconstruction: guides of glass");
                     reflector_depth = Some(depth);
@@ -1080,6 +1082,9 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
                 Ok(None) => {}
                 Err(why) => once!(warn, "Ray Reconstruction: {why}"),
             }
+        }
+        if leave_writable {
+            convert::finish_writable(host, &made);
         }
         let [diffuse_albedo, specular_albedo, normals, hit_tex] = made;
         let mut guides = Guides {

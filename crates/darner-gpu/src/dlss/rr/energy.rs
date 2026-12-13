@@ -64,6 +64,7 @@ groupshared float2 tile_yr[32][32];
 groupshared uint tile_n[32][32];
 groupshared float w2_tile[24][24];
 groupshared float w1m_tile[16][16];
+groupshared uint tile_has_traced;
 
 uint hash_u32(uint x) {
     x ^= x >> 16;
@@ -82,6 +83,19 @@ float3 decode_normal(uint p) {
     o.y += (o.y >= 0.0) ? -t : t;
     return normalize(float3(o.x, o.y, z));
 }
+
+// Pack unit normal as 3x10-bit signed [-511..511] in one uint so inner loops compare via integer dot.
+uint pack_n10(float3 n) {
+    int3 q = int3(round(clamp(n, -1.0, 1.0) * 511.0));
+    return (uint(q.x) & 1023u) | ((uint(q.y) & 1023u) << 10) | ((uint(q.z) & 1023u) << 20);
+}
+
+int3 unpack_n10(uint p) {
+    return int3(int(p << 22) >> 22, int(p << 12) >> 22, int(p << 2) >> 22);
+}
+
+// 0.9 * 511 * 511 = 235008.9
+static const int NORMAL_DOT_MIN = 235009;
 
 // R9G9B9E5.
 uint packed(float3 colour) {
@@ -127,26 +141,43 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
         ? (1u + min(uint(round(spatial_taps)), 24u))
         : 3u;
 
-    // Step 1: load 32x32 halo of (luma, roughness) and packed octahedral normal into group memory.
+    uint tid = gtid.y * 16u + gtid.x;
+    if (tid == 0u) {
+        tile_has_traced = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // Step 1: load 32x32 halo of (luma, roughness) and pre-decoded 10-bit unit normal into group
+    // memory. Shifting by (8, 8) mod 32 makes (ox=0, oy=0) land on this thread's own output pixel
+    // `dtid.xy`, keeping `own_word` and `own_rgb` in registers for Step 3.
+    uint own_word = 0xffffffffu;
+    float3 own_rgb = 0.0;
     [unroll]
     for (uint oy = 0; oy < 32; oy += 16) {
         [unroll]
         for (uint ox = 0; ox < 32; ox += 16) {
-            uint lx = gtid.x + ox;
-            uint ly = gtid.y + oy;
+            uint lx = (gtid.x + 8u + ox) & 31u;
+            uint ly = (gtid.y + 8u + oy) & 31u;
             int2 coord = base + int2(lx, ly);
             bool inside = coord.x >= 0 && coord.y >= 0 && coord.x < dims.x && coord.y < dims.y;
             float2 yr = float2(0.0, -1.0);
             uint npack = 0u;
             if (inside) {
                 uint word = rays[half_rays ? (uint2(coord) >> 1) : uint2(coord)];
+                if (ox == 0u && oy == 0u) {
+                    own_word = word;
+                }
                 if (word != 0xffffffffu && (word & 0x20000000u) == 0u) {
                     float3 c = samples[uint2(coord)].rgb;
                     c = isfinite(c) ? max(c, 0.0) : 0.0;
+                    if (ox == 0u && oy == 0u) {
+                        own_rgb = c;
+                        tile_has_traced = 1u;
+                    }
                     float4 mat = material[uint2(coord)];
                     uint3 b = uint3(saturate(mat.rgb) * 255.0 + 0.5);
                     yr = float2(dot(c, LUMA), mat.a);
-                    npack = b.r | (b.g << 8) | (b.b << 16);
+                    npack = pack_n10(decode_normal(b.r | (b.g << 8) | (b.b << 16)));
                 }
             }
             tile_yr[ly][lx] = yr;
@@ -155,8 +186,15 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
     }
     GroupMemoryBarrierWithGroupSync();
 
+    // Early out when the 16x16 output tile has no traced reflection pixels (sky/matte tiles).
+    if (tile_has_traced == 0u) {
+        if (dtid.x < width && dtid.y < height && own_word != 0xffffffffu && (own_word & 0x20000000u) != 0u) {
+            lit[dtid.xy] = 0u;
+        }
+        return;
+    }
+
     // Step 2: compute w2(A) for the 24x24 inner region and mean_G(w1) for the 16x16 output tile.
-    uint tid = gtid.y * 16u + gtid.x;
     for (uint idx = tid; idx < 576u; idx += 256u) {
         uint wy = idx / 24u;
         uint wx = idx - wy * 24u;
@@ -169,7 +207,7 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
         }
         float y0 = yr0.x;
         float r0 = yr0.y;
-        float3 n0 = decode_normal(tile_n[ly][lx]);
+        int3 n0 = unpack_n10(tile_n[ly][lx]);
         float w1_0 = 1.0 / (1.0 + s1 * y0);
         float sum_wy = w1_0 * y0;
         float sum_w1 = w1_0;
@@ -191,7 +229,7 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
             float2 yrn = tile_yr[ny][nx];
             if (yrn.y < 0.0 || abs(yrn.y - r0) > max_rough_diff)
                 continue;
-            if (dot(decode_normal(tile_n[ny][nx]), n0) < 0.9)
+            if (dot(unpack_n10(tile_n[ny][nx]), n0) < NORMAL_DOT_MIN)
                 continue;
             float w1n = 1.0 / (1.0 + s1 * yrn.x);
             sum_wy += w1n * yrn.x;
@@ -215,33 +253,30 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
     uint ly = gtid.y + 8u;
     uint wx = gtid.x + 4u;
     uint wy = gtid.y + 4u;
-    uint word0 = rays[half_rays ? (dtid.xy >> 1) : dtid.xy];
     float2 yr0 = tile_yr[ly][lx];
     if (yr0.y < 0.0) {
-        if (word0 != 0xffffffffu && (word0 & 0x20000000u) != 0u) {
+        if (own_word != 0xffffffffu && (own_word & 0x20000000u) != 0u) {
             lit[dtid.xy] = 0u;
         }
         return;
     }
-    // Adaptive tiers pass the 2-bit per-pixel rate tag in `word0` bits 24..25:
+    // Adaptive tiers pass the 2-bit per-pixel rate tag in `own_word` bits 24..25:
     // - flags bit 2 (`adapt_sub`, codes 5..=6): tag 0..3 -> 16x, 8x, 4x, 2x
     // - flags bit 3 (`adapt_hi`, code 7): tag 0..3 -> 4x, 2x, 4/3x, 1x
-    uint tag = (word0 >> 24u) & 3u;
+    uint tag = (own_word >> 24u) & 3u;
     float rate_scale = (flags & 4u) != 0u
         ? exp2(float(4u - tag))
         : ((flags & 8u) != 0u ? (4.0 / float(tag + 1u)) : inv_rate);
     if (!valid_params) {
         if (rate_scale != 1.0) {
-            float3 rgb = samples[dtid.xy].rgb;
-            rgb = isfinite(rgb) ? max(rgb, 0.0) : 0.0;
-            lit[dtid.xy] = packed(rgb * rate_scale);
+            lit[dtid.xy] = packed(own_rgb * rate_scale);
         }
         return;
     }
 
     float y0 = yr0.x;
     float r0 = yr0.y;
-    float3 n0 = decode_normal(tile_n[ly][lx]);
+    int3 n0 = unpack_n10(tile_n[ly][lx]);
     int wr = int(min(win_radius, 4u));
     float sum_w2 = 0.0;
     float cnt_w2 = 0.0;
@@ -254,7 +289,7 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
             uint ny = uint(int(ly) + dy);
             if (abs(tile_yr[ny][nx].y - r0) > max_rough_diff)
                 continue;
-            if (dot(decode_normal(tile_n[ny][nx]), n0) < 0.9)
+            if (dot(unpack_n10(tile_n[ny][nx]), n0) < NORMAL_DOT_MIN)
                 continue;
             sum_w2 += w2n;
             cnt_w2 += 1.0;
@@ -265,9 +300,7 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
     float w2_0 = w2_tile[wy][wx];
     float w2_m = cnt_w2 > 0.0 ? (sum_w2 / cnt_w2) : w2_0;
     float factor = (w1_0 / w1_m) * (w2_0 / w2_m) * out_mul * rate_scale;
-    float3 rgb = samples[dtid.xy].rgb;
-    rgb = isfinite(rgb) ? max(rgb, 0.0) : 0.0;
-    lit[dtid.xy] = packed(rgb * factor);
+    lit[dtid.xy] = packed(own_rgb * factor);
 }
 "#;
 

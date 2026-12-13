@@ -222,6 +222,7 @@ fn made(device: &ID3D12Device) -> Result<&'static Made, String> {
 
 /// Records the pass over `outputs` (albedo, specular albedo, normals with roughness, hit distance in
 /// [`convert::STATE`]) when a water prepass ran within `fresh` frames. Returns whether it recorded.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply(
     host: &crate::host::HostList,
     render: [u32; 2],
@@ -230,6 +231,7 @@ pub(super) fn apply(
     primary_depth: &ID3D12Resource,
     held: &mut Vec<crate::resource::Held>,
     fresh: u64,
+    targets_in_uav: bool,
 ) -> Result<bool, String> {
     let now = crate::queue::presented() + 1;
     let Some(noted) = LATEST.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return Ok(false) };
@@ -287,7 +289,7 @@ pub(super) fn apply(
         super::write_raw_buffer_srv(device, noted.frame_gpu.as_ref(), slice.at(4));
         device.CreateShaderResourceView(owner.as_ref(), Some(&srv(DXGI_FORMAT_R32_UINT)), slice.at(5));
         let targets = [&outputs[1], &outputs[2], &outputs[3]];
-        for (i, (texture, format)) in targets.iter().zip([DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32_FLOAT]).enumerate() {
+        for (i, (texture, format)) in targets.iter().zip([super::convert::ALBEDO_FORMAT, super::convert::NORMALS_FORMAT, super::convert::HIT_FORMAT]).enumerate() {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
                 Format: format,
                 ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
@@ -298,14 +300,20 @@ pub(super) fn apply(
         let list = &host.list;
         let rest = D3D12_RESOURCE_STATES(convert::STATE as i32);
         let write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        list.ResourceBarrier(&targets.map(|t| crate::host::transition(t, rest, write)));
+        if targets_in_uav {
+            list.ResourceBarrier(&[convert::uav_barrier()]);
+        } else {
+            list.ResourceBarrier(&targets.map(|t| crate::host::transition(t, rest, write)));
+        }
         list.SetDescriptorHeaps(&[Some(slice.heap.clone())]);
         list.SetComputeRootSignature(&made.root);
         list.SetPipelineState(&made.pso);
         list.SetComputeRoot32BitConstants(0, words.len() as u32, words.as_ptr().cast(), 0);
         list.SetComputeRootDescriptorTable(1, slice.gpu_handle());
         list.Dispatch(render[0].div_ceil(8), render[1].div_ceil(8), 1);
-        list.ResourceBarrier(&targets.map(|t| crate::host::transition(t, write, rest)));
+        if !targets_in_uav {
+            list.ResourceBarrier(&targets.map(|t| crate::host::transition(t, write, rest)));
+        }
         for texture in [&target, &depth, &hit] {
             host.keep(texture);
         }
