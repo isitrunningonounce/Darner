@@ -288,7 +288,16 @@ pub(super) const STARTS: &[Start] = &[
     Start {
         key: "stream_budget",
         store: Store::Menu,
-        values: &[("", "menu.value.default"), ("2000", "2000 MB"), ("3000", "3000 MB"), ("4000", "4000 MB"), ("5000", "5000 MB"), ("6000", "6000 MB")],
+        values: &[
+            ("", "menu.value.default"),
+            ("2000", "2000 MB"),
+            ("2200", "2200 MB"),
+            ("2500", "2500 MB"),
+            ("3000", "3000 MB"),
+            ("4000", "4000 MB"),
+            ("5000", "5000 MB"),
+            ("6000", "6000 MB"),
+        ],
         first: Some("--stream-budget"),
     },
     Start {
@@ -1058,5 +1067,12 @@ mod tests {
         assert_eq!(STARTS[i].first, Some("DARNER_PRELOAD_JOBS"));
         assert_eq!(STARTS[i].values[0], ("", "menu.choice.auto"));
         assert!(STARTS[i].values[1..].iter().all(|(v, _)| v.parse::<usize>().is_ok_and(|n| n > 0)));
+    }
+
+    #[test]
+    fn stream_budget_offers_mid_6gb_options() {
+        let i = start("stream_budget").expect("stream_budget");
+        let vals: Vec<&str> = STARTS[i].values.iter().map(|&(v, _)| v).collect();
+        assert_eq!(vals, ["", "2000", "2200", "2500", "3000", "4000", "5000", "6000"]);
     }
 }

@@ -165,35 +165,50 @@ pub fn install(title: Title, in_flight: fn(usize, usize) -> bool, budget: Option
     ASKED.store(budget.unwrap_or(0), Relaxed);
 }
 
-/// What the rest of the title and the layer need of a small card's memory beside streamed
-/// memory: [`auto_stream_budget`] leaves this much of the card's budget out.
-const AUTO_RESERVE: u64 = 2560 << 20;
-/// The least pool budget [`auto_stream_budget`] asks for: the setup guide's figure for
-/// small cards.
-const AUTO_FLOOR: u64 = 2500 << 20;
 
 /// The pool budget to lower the title's to: the launch's own where it asked
-/// for one, else, on a card whose dedicated memory is under 10 GiB, the
-/// smaller of that and the process's current card budget less
-/// [`AUTO_RESERVE`], at least [`AUTO_FLOOR`]; else none (the title's stands).
-/// The classification is by the adapter's physical memory, not the process
-/// budget (which moves with other processes and `--card-budget`): a large
-/// card under pressure is not a small card. [`lower_budget`] still only ever
-/// lowers, so where this reaches the title's own (about 3977 MB, an 8 GB
-/// card) the title's stands.
-///
-/// It was a third of the card until 2026-12-11: 1558 MB on a 6 GB RTX 2060,
-/// where the pool sat full with ~57 million refusals a minute while the card
-/// was at 3.9 of 5.1 GB, and cars, animations, the map and the save screens
-/// did not load (the pool holds every streamed asset, not textures alone).
+/// for one, else — on a card whose dedicated memory is under 10 GiB — a
+/// third of the smaller of that and the process's current card budget (with
+/// a 2048 MiB floor on 6 GB+ cards capped at 3/4 of the process budget), else
+/// none (the title's stands). The classification is by the adapter's
+/// physical memory, not the process budget (which moves with other processes
+/// and `--card-budget`): a large card under pressure is not a small card. The
+/// title's budgets are sized for a console's memory and it asks the system
+/// nothing, so on a 6–8 GB card the unasked-for budget streams past what the
+/// card can hold beside the title's other memory and the layer's own heaps;
+/// a third (or 2048 MiB on 6 GB cards where `--card-budget` / headroom leaves
+/// room) avoids starving on-demand menu/map streaming. [`lower_budget`] still
+/// only ever lowers.
 fn auto_stream_budget(asked: u64, process_budget: u64, physical: u64) -> u64 {
     if asked != 0 {
         return asked;
     }
-    if physical == 0 || physical >= (10 << 30) || process_budget == 0 {
+    if process_budget == 0 || physical == 0 || physical >= (10 << 30) {
         return 0;
     }
-    process_budget.min(physical).saturating_sub(AUTO_RESERVE).max(AUTO_FLOOR) & !0xFFFF
+    let third = process_budget.min(physical) / 3;
+    let base = if physical >= (5500 << 20) {
+        third.max(2048 << 20)
+    } else {
+        third
+    };
+    base.min((process_budget * 3) / 4) & !0xFFFF
+}
+
+/// Scales one of the title's ten category budgets (`own_cat`) when lowering
+/// the pool from `own_pool` to `asked`. Small categories (`<= 16 MiB`:
+/// 16, 8, 16, 1 MiB on Series S — 41 MiB in all, covering UI/Scaleform/phone/
+/// menu/script assets) stay unshrunk whenever `asked >= 1024 MiB` so
+/// on-demand menu and map loads are not choked to sub-megabyte caps, while
+/// large world geometry and texture categories scale proportionally.
+fn scale_category_budget(own_cat: u64, asked: u64, own_pool: u64) -> u64 {
+    if own_cat == 0 || own_pool == 0 {
+        return 0;
+    }
+    if own_cat <= (16 << 20) && asked >= (1024 << 20) {
+        return own_cat & !0xFFFF;
+    }
+    ((u128::from(own_cat) * u128::from(asked) / u128::from(own_pool)) as u64) & !0xFFFF
 }
 
 /// Where the title's pool budget came from: [`BUDGET_TITLES`] until
@@ -273,7 +288,7 @@ fn lower_budget() {
         // them before a hand-out.
         unsafe {
             c[0] = at.read_volatile();
-            c[1] = ((u128::from(c[0]) * u128::from(asked) / u128::from(own)) as u64) & !0xFFFF;
+            c[1] = scale_category_budget(c[0], asked, own);
             at.write_volatile(c[1]);
         }
     }
@@ -1358,6 +1373,13 @@ mod tests {
         // gate (pressure, or a low --card-budget) is not a small card.
         assert_eq!(auto_stream_budget(0, 8 << 30, 16 << 30), 0);
         assert_eq!(auto_stream_budget(0, 4 << 30, 16 << 30), 0);
+        // RTX 3060 6 GB gets at least 2048 MiB even when headroom or --card-budget
+        // lowers process_budget below 6 GiB, capped at 3/4 of process_budget.
+        assert_eq!(auto_stream_budget(0, 4714 * MIB, 6003 * MIB), 2048 * MIB);
+        assert_eq!(auto_stream_budget(0, 4096 * MIB, 6003 * MIB), 2048 * MIB);
+        assert_eq!(auto_stream_budget(0, 2048 * MIB, 6003 * MIB), 1536 * MIB);
+        // A 4 GB card keeps a third without forcing a 2048 MiB floor.
+        assert_eq!(auto_stream_budget(0, 3400 * MIB, 4096 * MIB), ((3400 * MIB) / 3) & !0xFFFF);
         // At and above the physical gate, and with either figure unknown,
         // nothing is asked for.
         assert_eq!(auto_stream_budget(0, 10 << 30, 10 << 30), 0);
@@ -1365,6 +1387,30 @@ mod tests {
         assert_eq!(auto_stream_budget(0, 0, 0), 0);
         assert_eq!(auto_stream_budget(0, 8 << 30, 0), 0);
         assert_eq!(auto_stream_budget(0, 0, 6 << 30), 0);
+    }
+
+    #[test]
+    fn scale_category_budget_preserves_small_ui_categories() {
+        const MIB: u64 = 1 << 20;
+        let own_pool = 3991 * MIB;
+        let series_s = [1249, 250, 144, 520, 16, 8, 16, 1, 0, 80];
+
+        // At 2048 MiB, large categories scale down while <= 16 MiB categories stay unshrunk.
+        let scaled: Vec<u64> = series_s
+            .iter()
+            .map(|&m| scale_category_budget(m * MIB, 2048 * MIB, own_pool))
+            .collect();
+        assert!(scaled[0] < 1249 * MIB && scaled[0] > 600 * MIB);
+        assert!(scaled[9] < 80 * MIB && scaled[9] > 40 * MIB);
+        assert_eq!(scaled[4], 16 * MIB);
+        assert_eq!(scaled[5], 8 * MIB);
+        assert_eq!(scaled[6], 16 * MIB);
+        assert_eq!(scaled[7], 1 * MIB);
+        assert_eq!(scaled[8], 0);
+
+        // Below 1024 MiB, even small categories scale down so a tiny pool isn't exceeded.
+        assert!(scale_category_budget(16 * MIB, 768 * MIB, own_pool) < 16 * MIB);
+        assert_eq!(scale_category_budget(16 * MIB, 2048 * MIB, 0), 0);
     }
 
     fn refused(budget: u64, budget_bytes: u64, room: u64, room_bytes: u64) -> Refused {

@@ -282,8 +282,21 @@ fn card_least_of(kib: Option<&str>) -> u64 {
     }
 }
 /// The most bytes of copies in the card's memory (their "before" twins not
-/// counted: a copy shaders write takes its size twice).
+/// counted: a copy shaders write takes its size twice), on 10 GB+ or unknown cards.
 const CARD_MOST: u64 = 1024 << 20;
+
+/// [`CARD_MOST`] scaled to the adapter's physical dedicated memory so
+/// `Pool::Copies` (`Class::Placeable`) cannot consume ~780+ MiB of permanent
+/// dedicated VRAM during early world load on 6–8 GB cards.
+fn card_most_for(physical: u64) -> u64 {
+    if physical == 0 || physical > (8704 << 20) {
+        CARD_MOST
+    } else if physical <= (6656 << 20) {
+        256 << 20
+    } else {
+        512 << 20
+    }
+}
 
 /// Bytes alive of copies' card sides, and of their "before" twins.
 static CARD_BYTES: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
@@ -321,7 +334,7 @@ pub(crate) fn card_hash_bytes(size: u64) -> u64 {
 /// and below 1 GiB (the compare counts in 32 bits), and the
 /// host has what it takes (`Host::card_ready`).
 fn card_for(size: u64) -> Option<ID3D12Resource> {
-    let (least, most) = (card_least(), CARD_MOST);
+    let least = card_least();
     if size < least || size >= 1 << 30 {
         return None;
     }
@@ -335,8 +348,9 @@ fn card_for(size: u64) -> Option<ID3D12Resource> {
     if !crate::host::host_ram_ok() {
         return None;
     }
+    let most = card_most_for(host.adapter_memory());
     // Only while the card has room by the layer's budget
-    // (`crate::cardmem::may_place`), and [`CARD_MOST`] at most.
+    // (`crate::cardmem::may_place`), and `most` ([`card_most_for`]) at most.
     if !crate::cardmem::may_place(size) {
         return None;
     }
@@ -5053,10 +5067,11 @@ fn wc_bar_copy(start: u64, len: u64) -> Option<Shadow> {
         return None;
     }
     let host = host()?;
+    let most = card_most_for(host.adapter_memory());
     if !crate::cardmem::may_place(size) {
         return None;
     }
-    if CARD_BYTES[0].fetch_add(size, Ordering::Relaxed) + size > CARD_MOST {
+    if CARD_BYTES[0].fetch_add(size, Ordering::Relaxed) + size > most {
         CARD_BYTES[0].fetch_sub(size, Ordering::Relaxed);
         return None;
     }
@@ -5694,5 +5709,15 @@ mod grid_start_tests {
     #[test]
     fn no_element_no_grid() {
         assert_eq!(grid_start(100, 0, LEAD), None);
+    }
+
+    #[test]
+    fn card_most_scales_with_physical_vram() {
+        use super::{CARD_MOST, card_most_for};
+        assert_eq!(card_most_for(0), CARD_MOST);
+        assert_eq!(card_most_for(4096 << 20), 256 << 20);
+        assert_eq!(card_most_for(6003 << 20), 256 << 20);
+        assert_eq!(card_most_for(8192 << 20), 512 << 20);
+        assert_eq!(card_most_for(12288 << 20), CARD_MOST);
     }
 }
