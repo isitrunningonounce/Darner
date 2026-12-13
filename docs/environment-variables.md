@@ -149,6 +149,7 @@ The bundled `series-s.cmd` / `series-x.cmd` launchers clear inherited `DARNER_*`
 | `DARNER_NO_AIM_VIGNETTE` | `1` | `1` by the F1 menu | F1 > Screen effects > Aim and speed vignette: `1` patches the title (its 1.0.2.1 executable; another is left alone) so no vignette shows when aiming or moving fast. |
 | `DARNER_NO_SCREEN_GRADIENT` | `1` | `1` by the F1 menu | F1 > Screen effects > Dark screen edges: `1` leaves out the darkening of the top, bottom and sides (shader pattern). |
 | `DARNER_NO_SCREEN_OVERLAY` | `1` | `1` by the F1 menu | F1 > Screen effects > Screen overlay: `1` leaves out the full-screen texture over the picture (shader pattern). |
+| `DARNER_POSTFX_GRID` | `1` | unset | Test: the local-exposure grid also leaves out the dark edges and screen overlay that F1 leaves out of the picture, against square blocks in the sky at treetops with those rows off. |
 | `DARNER_NO_LENS_FLARE` | `1` | `1` by the F1 menu | F1 > Screen effects > Lens flare: `1` patches the title so no lens flare is drawn (1.0.2.1 executable). |
 | `DARNER_NO_DOF` | `1` | `1` by the F1 menu | F1 > Screen effects > Depth of field: `1` leaves out depth-of-field blur (shader pattern). |
 | `DARNER_NO_HEAT_HAZE` | `1` | unset (shown) | F1 > Screen effects > Heat haze, OFF: `1` leaves out the heat shimmer alone; its programs take their own no-haze path, the sky and the atmosphere stay (shader pattern; those programs are translated again once). Unlike `DARNER_LEAVE_OUT` (Lighting > Heap defrag and heat haze), the heap defrag still runs. |
