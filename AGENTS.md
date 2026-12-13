@@ -53,6 +53,8 @@ Keep work focused, verified, and lightweight. All AI agents (Claude Code, Codex,
 - **Before / After evidence required for `perf`, `shader`, and `gpu` PRs:** Include measured numbers (`darner translate --jobs 8 <path>` wall time — pass the same input path for both measurements, or use the same `DARNER_GAME_DIR` when omitting the path — DXIL byte delta, FPS / frame-time p99, or VRAM/RAM delta). For `darner-shader/`, confirm both **wave32 (NVIDIA)** and **wave64 (AMD)** impact. For `darner-gpu/` / RT, check D3D12/Vulkan spec validity (Debug Layer / validation / DRED).
 - **Regression test required (code/bugfix PRs):** Add a unit test covering the fixed edge case or invariant (not required for pure `docs/` or `locales/*.json` PRs).
 - **Honest verification:** Only check build/test/hardware boxes you actually ran.
+- **The test must fail without the fix:** Undo the fix, run the new test, and see it fail before you put the fix back. Say in the PR that you did. A test that still passes with the fix undone does not cover the bug.
+- **Test the sequence, not one event:** When a fix queues, defers or caches input or state (clicks, keys, menu layout, settings), test a second event that arrives after the first one changed that state and before the next update, and input that arrives while it is suppressed (rebind, dialog) and is then let go.
 
 ## 4. Reviewing Pull Requests (Humans & Review Agents)
 - **Step 1 — "Should This Land?" Gate (BEFORE line-by-line code review):**
@@ -65,6 +67,8 @@ Keep work focused, verified, and lightweight. All AI agents (Claude Code, Codex,
 - **Review related PRs together, merge separately:** When multiple open PRs touch the same issue, area, or non-hub files, review the group together, pick the merge order, and park/close duplicates — do **not** squash unrelated PRs into one mega-PR (keep `git bisect` intact).
 - **Always read all existing reviews and comments first** so you never repeat already-raised points or miss fixes pushed in later commits.
 - **Verify against the exact PR head SHA** and real source lines — never guess line numbers or spec rules.
+- **Check that the new test catches the bug:** Undo the fix on the PR head and run the test. If it still passes, say so and say what you changed.
+- **A reproduced bug blocks the merge:** When a review reproduces a bug on the PR head, the author fixes it or answers it on the PR before it merges.
 - **Be concrete and concise:** Cite `file:line`, explain the exact bug/spec rule, and use `COMMENT` (not `APPROVE`) if runtime/hardware checks are still needed.
 - **Build safety:** Building a PR runs its `**/build.rs` and applies its `**/.cargo/` and `**/Cargo.toml` changes on your machine. Read every changed line in those, and in launcher/shell scripts, before you build or run a first-time contributor's PR.
 

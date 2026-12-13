@@ -6,7 +6,7 @@ Thank you for helping improve `darner`! Because this project moves fast across W
 1. **Keep PRs small and focused.** One PR = one bug fix, optimization, or feature. Large multi-feature PRs are hard to bisect and will be asked to split.
 2. **Never break Windows NVIDIA Stable (`main`).** Any AMD-only or Linux/Wine-only workaround must be cleanly vendor-gated (`is_amd()`, `on_wine()`).
 3. **State cache impact honestly.** Any change to `crates/darner-shader/` or `shaders/` invalidates users' compiled shader/pipeline caches — note `NONE`, `PARTIAL`, or `FULL` in the PR template.
-4. **Add tests and report real hardware honestly.** Always run:
+4. **Add tests that fail without the fix, and report real hardware honestly.** Undo the fix and check that the new test fails before you open the PR. Always run:
    ```pwsh
    cargo test --workspace
    cargo check --workspace --features diagnostics
