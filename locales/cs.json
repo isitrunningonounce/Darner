@@ -933,6 +933,7 @@
         "setting.ssro_sample_count.label": "Počet vzorků v prostoru obrazovky",
         "setting.start_reason.no_update_hook": "aktualizace nastavení hry není zachycena",
         "setting.start_reason.no_upscaler_or_reset": "není k dispozici DLSS ani FSR nebo se nepodařilo zachytit reset snímku hry",
+        "setting.start_reason.reset_can_freeze": "změna během hry může s tímto ovladačem způsobit zamrznutí PC",
         "setting.start_reason.resolution": "hra vytváří okno a zadní vyrovnávací paměti v tomto rozlišení pouze při spuštění",
         "setting.subsurface_scatter_quality.about": "Kvalita podpovrchového rozptylu světla, například v kůži.",
         "setting.subsurface_scatter_quality.label": "Podpovrchový rozptyl světla",

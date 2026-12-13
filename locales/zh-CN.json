@@ -998,6 +998,7 @@
         "setting.ssro_sample_count.label": "屏幕空间采样",
         "setting.start_reason.no_update_hook": "未挂钩设置管理器的更新条件",
         "setting.start_reason.no_upscaler_or_reset": "DLSS 和 FSR 均不可用，或未挂钩游戏帧重置",
+        "setting.start_reason.reset_can_freeze": "使用此驱动程序时，在游戏过程中更改可能导致电脑死机",
         "setting.start_reason.resolution": "游戏仅在启动时按此尺寸创建窗口与后台缓冲区",
         "setting.subsurface_scatter_quality.about": "次表面散射品质（皮肤等材质）。",
         "setting.subsurface_scatter_quality.label": "次表面散射",

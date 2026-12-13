@@ -81,6 +81,11 @@ impl Opt {
     /// When a change takes effect in this run. One of the layer's own
     /// options does not go through the title's settings manager.
     fn when(&self, live: bool) -> When {
+        reset_or_start(self.when_made(live), darner_gpu::frame_reset_can_freeze())
+    }
+
+    /// [`Self::when`] before the host's driver is looked at.
+    fn when_made(&self, live: bool) -> When {
         match self.def.when {
             _ if matches!(self.def.target, Target::HudPlacement | Target::HudScale)
                 && darner_gpu::hud_layout::virtual_hud() =>
@@ -147,6 +152,18 @@ impl Opt {
         }
         let t = format!("{v:.3}");
         t.trim_end_matches('0').trim_end_matches('.').to_owned()
+    }
+}
+
+/// Why a change by the title's frame reset waits where the reset can lock up the PC.
+const RESET_CAN_FREEZE: &str = "a change during play can freeze the PC with this driver";
+
+/// A change by the title's frame reset waits for the next start where the reset `can_freeze` the
+/// PC ([`darner_gpu::frame_reset_can_freeze`]); any other keeps its time.
+fn reset_or_start(when: When, can_freeze: bool) -> When {
+    match when {
+        When::Reset if can_freeze => When::Start(RESET_CAN_FREEZE),
+        w => w,
     }
 }
 
@@ -1352,11 +1369,11 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::Ordering;
 
-    use darner_game::settings::{BLOCK_SIZE, SETTINGS, Setting, Target, size_of};
+    use darner_game::settings::{BLOCK_SIZE, SETTINGS, Setting, Target, When, size_of};
 
     use super::{
         Opt, Pick, State, applying, env, file, get, legacy_ui_size, lod_hold, lod_say, menu,
-        parse, put, put_draw_distance, state,
+        parse, put, put_draw_distance, reset_or_start, state,
     };
 
     #[test]
@@ -1379,6 +1396,23 @@ mod tests {
         assert_eq!(parsed_dims("2160p"), Some((3840, 2160)));
         assert_eq!(parse(res, "default"), Some(None));
         assert_eq!(parse(res, "800x600"), None);
+    }
+
+    /// #1016: where the frame reset can lock up the PC, no option asks for one during play; the
+    /// options that need none keep their time, and elsewhere nothing changes.
+    #[test]
+    fn a_frame_reset_that_can_freeze_the_pc_waits_for_the_next_start() {
+        let resets: Vec<_> = SETTINGS.iter().filter(|s| s.when == When::Reset).map(|s| s.key).collect();
+        assert!(resets.contains(&"upscaler") && resets.contains(&"upscaler_mode"), "{resets:?}");
+        for s in SETTINGS {
+            let waits = reset_or_start(s.when, true);
+            assert_ne!(waits, When::Reset, "{}", s.key);
+            if s.when != When::Reset {
+                assert_eq!(waits, s.when, "{}", s.key);
+            }
+            assert_eq!(reset_or_start(s.when, false), s.when, "{}", s.key);
+        }
+        assert!(darner_core::i18n::lookup("setting.start_reason.reset_can_freeze").is_some());
     }
 
     #[test]
