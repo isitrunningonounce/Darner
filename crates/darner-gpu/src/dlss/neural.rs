@@ -133,7 +133,105 @@ fn load_direct_nr(device: &ID3D12Device) -> Option<DirectNr> {
         return None;
     }
     tracing::info!("DLSS 5 direct: {LIBRARY} loaded from the model folder");
+    // Patch the architecture gate inside the loaded DLL so non-Blackwell cards can proceed.
+    // The check at CreateFeature reads the GPU architecture from an NGX internal vtable and
+    // returns 0xbad00001 for anything other than 0x1b0 (Blackwell). We redirect the bad-path
+    // log stub to the success path, with edi set to 0x1b0 so internal arch-dependent code
+    // treats the card as Blackwell. NVIDIA's on-disk file is not changed.
+    patch_nr_arch_gate(module);
     Some(direct)
+}
+
+/// In-memory patch for the Blackwell-only architecture gate in a loaded `nvngx_dlssnr.dll`.
+///
+/// Scans executable sections for the 15-byte signature:
+///   `cmp eax, 0x140`         (3D 40 01 00 00)
+///   `jge short +disp`        (7D ??)
+///   `mov [rsp+28h], 0x1b0`   (C7 44 24 28 B0 01 00 00)
+///
+/// Replaces the `mov [rsp+28h], 0x1b0` with:
+///   `mov edi, 0x1b0`         (BF B0 01 00 00) — spoof: tell the DLL we are Blackwell
+///   `jmp short <success>`    (EB ??)          — skip the error log and 0xbad00001 return
+///   `nop`                    (90)
+///
+/// The displacement for the new jmp is derived from the existing jge displacement so the
+/// patch stays correct even if surrounding code is reordered in a DLL update (the sig scan
+/// finds it regardless of RVA).
+fn patch_nr_arch_gate(module: *mut std::ffi::c_void) {
+    use windows_sys::Win32::System::Memory::{VirtualProtect, PAGE_EXECUTE_READWRITE};
+    use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    let base = module as usize;
+    // Validate DOS/NT headers.
+    // SAFETY: module is a valid loaded image; every dereference stays inside the mapped range
+    // that the OS guarantees for a successfully loaded DLL (we check each header magic first).
+    if base == 0 { return; }
+    let dos_magic = unsafe { *(base as *const u16) };
+    if dos_magic != 0x5A4D { return; }
+    let nt_offset = unsafe { *((base + 0x3C) as *const u32) } as usize;
+    let nt = base + nt_offset;
+    let pe_sig = unsafe { *(nt as *const u32) };
+    if pe_sig != 0x0000_4550 { return; }
+    let machine = unsafe { *((nt + 4) as *const u16) };
+    if machine != 0x8664 { return; } // AMD64 only
+    let section_count = unsafe { *((nt + 6) as *const u16) } as usize;
+    let opt_size = unsafe { *((nt + 20) as *const u16) } as usize;
+    let sections_ptr = nt + 24 + opt_size;
+
+    // The 7-byte prefix we validate before the patch point.
+    // cmp eax, 0x140 (5) + jge short ?? (2); the jge displacement byte is kept flexible.
+    const PREFIX: [u8; 5] = [0x3D, 0x40, 0x01, 0x00, 0x00];
+    const JGE_OPCODE: u8 = 0x7D;
+    // The 8-byte target we scan for: `mov dword ptr [rsp+28h], 0x1b0`
+    const TARGET: [u8; 8] = [0xC7, 0x44, 0x24, 0x28, 0xB0, 0x01, 0x00, 0x00];
+    // Already-patched head (first 2 bytes of our patch)
+    const PATCHED: [u8; 2] = [0xBF, 0xB0];
+
+    const IMAGE_SCN_MEM_EXECUTE: u32 = 0x2000_0000;
+    for i in 0..section_count {
+        let sec = sections_ptr + i * 40;
+        let characteristics = unsafe { *((sec + 36) as *const u32) };
+        if (characteristics & IMAGE_SCN_MEM_EXECUTE) == 0 { continue; }
+        let virt_size = unsafe { *((sec + 8) as *const u32) } as usize;
+        let virt_addr = unsafe { *((sec + 12) as *const u32) } as usize;
+        if virt_size < TARGET.len() + 7 { continue; }
+        let sec_va = base + virt_addr;
+        // SAFETY: virt_size bytes starting at sec_va are readable mapped memory for a loaded image.
+        let sec_bytes = unsafe { std::slice::from_raw_parts(sec_va as *const u8, virt_size) };
+        // Scan for TARGET; check 7 bytes before it for the prefix + jge.
+        for j in 7..(sec_bytes.len().saturating_sub(TARGET.len())) {
+            if sec_bytes[j..j + TARGET.len()] != TARGET { continue; }
+            // Check already-patched (idempotent).
+            if sec_bytes[j..j + 2] == PATCHED { return; }
+            // Validate prefix: cmp eax, 0x140 at j-7, jge opcode at j-2.
+            if sec_bytes[j - 7..j - 2] != PREFIX { continue; }
+            if sec_bytes[j - 2] != JGE_OPCODE { continue; }
+            // jge displacement byte at j-1; success path VA = (sec_va+j) + disp.
+            let jge_disp = sec_bytes[j - 1] as usize;
+            if jge_disp < 7 { continue; } // sanity
+            // Our jmp short from (patch+5): disp = jge_disp - 7.
+            let jmp_disp = (jge_disp - 7) as u8;
+            let patch: [u8; 8] = [
+                0xBF, 0xB0, 0x01, 0x00, 0x00, // mov edi, 0x1b0  (Blackwell arch code)
+                0xEB, jmp_disp,                 // jmp short <success path>
+                0x90,                           // nop
+            ];
+            let patch_va = sec_va + j;
+            let mut old_prot = 0u32;
+            // SAFETY: patch_va is in a valid executable section of a loaded module.
+            if unsafe { VirtualProtect(patch_va as *mut _, 8, PAGE_EXECUTE_READWRITE, &mut old_prot) } == 0 {
+                tracing::warn!("DLSS 5 direct: arch gate found but VirtualProtect failed");
+                return;
+            }
+            unsafe { std::ptr::copy_nonoverlapping(patch.as_ptr(), patch_va as *mut u8, 8) };
+            unsafe { VirtualProtect(patch_va as *mut _, 8, old_prot, &mut old_prot) };
+            unsafe { FlushInstructionCache(GetCurrentProcess(), patch_va as *const _, 8) };
+            tracing::info!("DLSS 5 direct: arch gate patched (all cards enabled)");
+            return;
+        }
+    }
+    tracing::warn!("DLSS 5 direct: arch gate not found (DLL version changed?)");
 }
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static STATUS: Mutex<String> = Mutex::new(String::new());
