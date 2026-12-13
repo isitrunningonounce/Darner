@@ -236,6 +236,87 @@ fn blobs_switch(value: Option<&str>) -> bool {
     !value.map(str::trim).is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("off"))
 }
 
+/// The header of the cached blob of `pso`, a pipeline of our own:
+/// version, vendor and device (12 bytes), then vkd3d-proton's build, its
+/// shader interface key and the driver's cache UUID (32), the checksum of
+/// the contents between them left out. `None` if the blob is not to be had.
+fn blob_header(pso: &ID3D12PipelineState) -> Option<Vec<u8>> {
+    // SAFETY: a live pipeline; the header is copied out before the blob is let go.
+    unsafe { pso.GetCachedBlob() }.ok().and_then(|blob| {
+        // SAFETY: the blob's own bytes, alive until it is released.
+        let bytes = unsafe {
+            std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize())
+        };
+        // Version, vendor, device (12 bytes), a checksum of the
+        // contents (4), then build, interface key and UUID (32).
+        (bytes.len() >= 48).then(|| [&bytes[..12], &bytes[16..48]].concat())
+    })
+}
+
+/// The 8 bytes of `header` at `at`, little-endian.
+fn header_word(header: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(header.get(at..at + 8).and_then(|w| w.try_into().ok()).unwrap_or_default())
+}
+
+/// vkd3d-proton builds (as a blob header has them: the commit's first 15 hex
+/// digits) whose DXIL to SPIR-V translation turns some of the title's compute
+/// shaders into invalid SPIR-V, and the Proton that ships each. They have
+/// dxil-spirv's old structurizer (rewritten from scratch in October 2026);
+/// `spirv-val` refuses 6 to 10 of the compute shaders a start makes ("is
+/// already a merge block for another header", "exits the loop ... but not via
+/// a structured exit"), and NVIDIA's driver crashes in
+/// `vkCreateComputePipelines` on one of them, a few seconds into the start
+/// (exit code 3, #1003). Newer builds translate the same shaders validly.
+const BROKEN_VKD3D: &[(u64, &str)] = &[
+    // vkd3d-1.1-5157-gb5cecb26d (2026-08-25).
+    (0x0b5c_ecb2_6d28_5420, "Proton 11.0-3"),
+];
+
+/// The Proton of a listed vkd3d-proton `build` ([`BROKEN_VKD3D`]) on an
+/// NVIDIA card, whose driver crashes on that build's invalid SPIR-V.
+fn broken_vkd3d(build: u64, nvidia: bool) -> Option<&'static str> {
+    BROKEN_VKD3D.iter().find(|(b, _)| nvidia && *b == build).map(|(_, proton)| *proton)
+}
+
+/// The process' exit code for a vkd3d-proton the title's shaders crash
+/// ([`refuse_broken_vkd3d`]); not 3, `abort()`'s, nor 78, a GPU without ray tracing.
+const EXIT_BROKEN_VKD3D: i32 = 79;
+
+/// Stops the run, with the reason in the play log and in a box, under a
+/// vkd3d-proton on NVIDIA that the title's compute shaders would crash a few
+/// seconds later with nothing said ([`broken_vkd3d`]). Called as the host
+/// device is made (`crate::host::host`): later, the title runs on behind the
+/// box, and its own crash reporter ends it after about 30 s.
+pub(crate) fn refuse_broken_vkd3d(device: &ID3D12Device) {
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    use windows::core::PCWSTR;
+    if !crate::host::on_wine() || !darner_shader::emit::host_nvidia() {
+        return;
+    }
+    let pso = crate::indirect::pipeline_on(device);
+    let Some(header) = pso.as_ref().and_then(blob_header) else { return };
+    let build = header_word(&header, 12);
+    let Some(proton) = broken_vkd3d(build, true) else { return };
+    let message = format!(
+        "this Proton ({proton}, vkd3d-proton {build:x}) translates some of the game's \
+         shaders wrongly, and NVIDIA's driver crashes on them a few seconds into the \
+         start. Use Proton Experimental, or a newer Proton (see #1003)."
+    );
+    darner_core::logging::keep_startup_failure(&format!("host device: {message}"));
+    tracing::error!("host device: {message}");
+    if cfg!(test) {
+        panic!("{message}");
+    }
+    // The console goes with the process: a box is what the player sees of it.
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (text, title) = (wide(&message), wide("Darner"));
+    // SAFETY: both strings are NUL-terminated and outlive the call.
+    unsafe {
+        MessageBoxW(None, PCWSTR(text.as_ptr()), PCWSTR(title.as_ptr()), MB_OK | MB_ICONERROR);
+    }
+    std::process::exit(EXIT_BROKEN_VKD3D);
+}
+
 /// Under vkd3d-proton, what it takes a cached blob by, as 16 hex digits:
 /// a hash of the blob header's version, vendor and device, its build, its
 /// shader interface key and the driver's cache UUID
@@ -259,26 +340,17 @@ fn vkd3d_host() -> Option<&'static str> {
         if !crate::host::on_wine() {
             return None;
         }
-        let Some(pso) = crate::indirect::own_pipeline() else {
+        if crate::indirect::own_pipeline().is_none() {
             tracing::warn!("pipeline blobs: no pipeline of ours to read the host from, the entries are in `blobs`");
             return None;
-        };
-        // SAFETY: a live pipeline; the header is copied out before the blob is let go.
-        let header = unsafe { pso.GetCachedBlob() }.ok().and_then(|blob| {
-            // SAFETY: the blob's own bytes, alive until it is released.
-            let bytes =
-                unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()) };
-            // Version, vendor, device (12 bytes), a checksum of the
-            // contents (4), then build, interface key and UUID (32).
-            (bytes.len() >= 48).then(|| [&bytes[..12], &bytes[16..48]].concat())
-        });
-        let Some(header) = header else {
+        }
+        let Some(header) = crate::indirect::own_pipeline().and_then(blob_header) else {
             tracing::warn!("pipeline blobs: no cached blob of our own pipeline to read the host from, the entries are in `blobs`");
             return None;
         };
         // FNV-1a, 64 bits.
         let hash = header.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
-        let word = |at: usize| u64::from_le_bytes(header[at..at + 8].try_into().unwrap_or_default());
+        let word = |at: usize| header_word(&header, at);
         let host = format!("{hash:016x}");
         tracing::info!(
             folder = %format!("blobs-{host}"),

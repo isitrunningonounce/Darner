@@ -2605,6 +2605,7 @@ pub(crate) fn host() -> Option<&'static Host> {
         Ok(host) => {
             require_shader_caps(&host.device);
             require_ray_queries(&host.device);
+            crate::pipeline::refuse_broken_vkd3d(&host.device);
             Some(host)
         }
         Err(e) => {

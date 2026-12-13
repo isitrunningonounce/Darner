@@ -519,3 +519,25 @@ fn in_play_splits_creations_from_their_blob_and_compiled() {
     driver.assert_calls(&[Call::Accepted(BLOB_A)]);
     assert_eq!(in_play_counts(), (from_blob, compiled));
 }
+
+/// #1003: Proton 11.0-3's vkd3d-proton (b5cecb26) is refused on NVIDIA only,
+/// and other builds (Proton Experimental's 91320c71) are not.
+#[test]
+fn only_a_listed_vkd3d_build_on_nvidia_is_broken() {
+    let stable = 0x0b5c_ecb2_6d28_5420;
+    let experimental = 0x0913_20c7_1a02_fcd8;
+    assert_eq!(broken_vkd3d(stable, true), Some("Proton 11.0-3"));
+    assert_eq!(broken_vkd3d(stable, false), None);
+    assert_eq!(broken_vkd3d(experimental, true), None);
+    assert_eq!(broken_vkd3d(0, true), None);
+}
+
+/// The build is read from a blob header as `vkd3d_host`'s log line prints
+/// it: the 8 bytes after version, vendor and device, little-endian.
+#[test]
+fn the_build_is_read_where_the_header_has_it() {
+    let mut header = vec![0u8; 44];
+    header[12..20].copy_from_slice(&0x0b5c_ecb2_6d28_5420_u64.to_le_bytes());
+    assert_eq!(format!("{:x}", header_word(&header, 12)), "b5cecb26d285420");
+    assert_eq!(header_word(&header[..16], 12), 0, "a short header reads as no build");
+}
