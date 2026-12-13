@@ -58,7 +58,10 @@ fn mfg_asked() -> bool {
 
 /// Where an external MFG Unlocker DLL (`winmm.dll` or `MFGUnlocker.dll`) is
 /// looked for, in order: `DARNER_MFG_UNLOCKER_DLL` alone when set, else the
-/// `mfg` folders, falling back to a `winmm.dll` proxy beside `darner.exe`.
+/// Darner folder's (`DARNER_HOME`, or `%LOCALAPPDATA%\darner`) `mfg` and
+/// `mfg-unlocker`, `<exe dir>\mfg`, `<exe dir>\..\mfg`,
+/// `<exe dir>\..\mfg-unlocker`, then `%LOCALAPPDATA%\darner\mfg` and
+/// `mfg-unlocker`, falling back to a `winmm.dll` proxy beside `darner.exe`.
 fn mfg_candidates() -> Vec<PathBuf> {
     if let Some(explicit) = std::env::var_os("DARNER_MFG_UNLOCKER_DLL")
         .filter(|v| !v.is_empty())
@@ -66,30 +69,45 @@ fn mfg_candidates() -> Vec<PathBuf> {
     {
         return vec![explicit];
     }
-    let mut dirs = Vec::new();
-    let mut bin_winmm = None;
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(bin_dir) = exe.parent() {
-            dirs.push(bin_dir.join("mfg"));
-            if let Some(root) = bin_dir.parent() {
-                dirs.push(root.join("mfg"));
-            }
-            bin_winmm = Some(bin_dir.join("winmm.dll"));
+    let exe = std::env::current_exe().ok();
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    mfg_candidates_in(
+        exe.as_deref().and_then(Path::parent),
+        darner_core::folders::home().as_deref(),
+        local.as_deref(),
+    )
+}
+
+/// [`mfg_candidates`] without the environment: the exe's folder, the Darner
+/// folder and `%LOCALAPPDATA%`. Each folder is listed once, first one wins.
+fn mfg_candidates_in(bin_dir: Option<&Path>, home: Option<&Path>, local: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut add = |dir: PathBuf| {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    };
+    if let Some(home) = home {
+        add(home.join("mfg"));
+        add(home.join("mfg-unlocker"));
+    }
+    if let Some(bin_dir) = bin_dir {
+        add(bin_dir.join("mfg"));
+        if let Some(root) = bin_dir.parent() {
+            add(root.join("mfg"));
+            add(root.join("mfg-unlocker"));
         }
     }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        dirs.push(local.join("darner").join("mfg"));
-        dirs.push(local.join("darner").join("mfg-unlocker"));
-        dirs.push(local.join("darner").join("mfg"));
-        // Darner's packaged layout uses `mfg-unlocker\` (not only `mfg\`).
-        dirs.push(local.join("darner").join("mfg-unlocker"));
+    if let Some(local) = local {
+        add(local.join("darner").join("mfg"));
+        add(local.join("darner").join("mfg-unlocker"));
     }
     let mut candidates: Vec<PathBuf> = dirs
         .into_iter()
         .flat_map(|dir| [dir.join("winmm.dll"), dir.join("MFGUnlocker.dll")])
         .collect();
-    if let Some(beside) = bin_winmm {
-        candidates.push(beside);
+    if let Some(bin_dir) = bin_dir {
+        candidates.push(bin_dir.join("winmm.dll"));
     }
     candidates
 }
@@ -155,7 +173,11 @@ fn fg_warning(missing: Missing, streamline: Option<&darner_hle::slfg::MissingFil
             "MFG Unlocker: its winmm.dll was not found (looked for: {}), so it is not loaded",
             folders(proxy)
         ));
-        lines.push("put it in the mfg folder beside darner.exe, or set DARNER_MFG_UNLOCKER_DLL to the file".to_owned());
+        lines.push(
+            "put it in an mfg or mfg-unlocker folder (in the Darner folder, or beside darner.exe), or set \
+             DARNER_MFG_UNLOCKER_DLL to the file"
+                .to_owned(),
+        );
     }
     if matches!(missing, Missing::Streamline | Missing::Both) {
         let nowhere: &[PathBuf] = &[];
@@ -794,6 +816,35 @@ mod fg_choice_tests {
         assert!(!should_use_builtin_unlocker(false, true, Arch::Ada));
         assert!(!should_use_builtin_unlocker(false, true, Arch::Blackwell));
         assert!(!should_use_builtin_unlocker(true, false, Arch::Ada));
+    }
+
+    #[test]
+    fn mfg_candidates_order_home_first_and_each_folder_once() {
+        let bin = PathBuf::from(r"C:\d\bin");
+        let home = PathBuf::from(r"D:\h");
+        // The default home is the same folder as LOCALAPPDATA's darner: listed once.
+        let local = PathBuf::from(r"C:\l");
+        let c = mfg_candidates_in(Some(&bin), Some(&home), Some(&local));
+        let dirs: Vec<PathBuf> = c.iter().step_by(2).map(|p| p.parent().unwrap().to_path_buf()).collect();
+        let want: Vec<PathBuf> = [
+            r"D:\h\mfg",
+            r"D:\h\mfg-unlocker",
+            r"C:\d\bin\mfg",
+            r"C:\d\mfg",
+            r"C:\d\mfg-unlocker",
+            r"C:\l\darner\mfg",
+            r"C:\l\darner\mfg-unlocker",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        assert_eq!(dirs[..want.len()], want[..]);
+        assert_eq!(c.len(), 2 * want.len() + 1);
+        assert_eq!(c[0], home.join("mfg").join("winmm.dll"));
+        assert_eq!(c[1], home.join("mfg").join("MFGUnlocker.dll"));
+        assert_eq!(c.last(), Some(&bin.join("winmm.dll")));
+        let same = mfg_candidates_in(None, Some(&local.join("darner")), Some(&local));
+        assert_eq!(same.len(), 4, "{same:?}");
     }
 
     #[test]

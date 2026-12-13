@@ -26,7 +26,7 @@ RTX 40 (Ada) and RTX 50 (Blackwell) GPUs use `darner`'s built-in MFG unlocker (`
 
 If you use a third-party `MFGUnlocker.dll` or `winmm.dll` (for example on RTX 20/30 alongside NVIDIA Streamline DLLs in `bin\streamline\`):
 
-1. **Auto-discovery (recommended):** Place `MFGUnlocker.dll` or `winmm.dll` in `Darner\mfg\`, `Darner\bin\mfg\`, or `%LOCALAPPDATA%\darner\mfg-unlocker\`, and enable `DARNER_MFG_UNLOCKER=1` (or `F10` -> **MFG Unlocker**).
+1. **Auto-discovery (recommended):** Place `MFGUnlocker.dll` or `winmm.dll` in `Darner\mfg\`, `Darner\mfg-unlocker\`, `Darner\bin\mfg\`, `<Darner folder>\mfg-unlocker\` (`DARNER_HOME`, else `%LOCALAPPDATA%\darner`), or `%LOCALAPPDATA%\darner\mfg-unlocker\`, and enable `DARNER_MFG_UNLOCKER=1` (or `F10` -> **MFG Unlocker**).
 2. **Custom folder via `DARNER_MFG_UNLOCKER_DLL`:** If you place the DLL at `Darner\bin\mfg-unlocker\MFGUnlocker.dll`, use a launcher-relative path rather than a hardcoded drive letter:
    - In `bin\launch.ps1`:
      ```powershell

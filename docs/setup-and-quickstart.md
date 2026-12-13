@@ -175,12 +175,10 @@ You do not also have to set `DARNER_FG_BACKEND=streamline`. If that variable is 
 On RTX 40 Ada and RTX 50 Blackwell, `DARNER_MFG_UNLOCKER=1` enables darner's built-in unlocker (`2x`–`6x`) when no external DLL is present; no `winmm.dll` is required then.
 
 1. **Unlocker DLL (external).** With `DARNER_MFG_UNLOCKER=1`, darner loads the first of these that exists, before the D3D12 device or Streamline starts. In each folder it looks for `winmm.dll`, then `MFGUnlocker.dll`:
+   - `<Darner folder>\mfg\` and `<Darner folder>\mfg-unlocker\` (`DARNER_HOME`, else `%LOCALAPPDATA%\darner`; the same place Darner's main line kept it)
    - `<exe dir>\mfg\` (for example `Darner\bin\mfg\`)
-   - `<exe dir>\..\mfg\` (for example `Darner\mfg\`)
-   - `%LOCALAPPDATA%\darner\mfg\`
-   - `%LOCALAPPDATA%\darner\mfg-unlocker\`
-   - `%LOCALAPPDATA%\darner\mfg\`
-   - `%LOCALAPPDATA%\darner\mfg-unlocker\`
+   - `<exe dir>\..\mfg\` and `<exe dir>\..\mfg-unlocker\` (for example `Darner\mfg\`)
+   - `%LOCALAPPDATA%\darner\mfg\` and `%LOCALAPPDATA%\darner\mfg-unlocker\`
    - then `<exe dir>\winmm.dll` (beside `darner.exe`)
 
    Or set `DARNER_MFG_UNLOCKER_DLL` to the full path of that DLL (this alone is enough; `DARNER_MFG_UNLOCKER=1` is then not required). A `winmm.dll` beside `darner.exe` is also the delay-loaded proxy; if that file is already loaded, it is reused as the unlocker.
