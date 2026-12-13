@@ -93,6 +93,7 @@ The bundled `series-s.cmd` / `series-x.cmd` launchers clear inherited `DARNER_*`
 | `DARNER_DARK_TITLE` | `auto`, `1`, `0` | `auto` | Applies Windows 10/11 dark title bar (`auto` follows system theme). |
 | `DARNER_SKIP_INTRO` | `0`, `1` | `0` | Skips the intro movie at start (the 3840x2160, 450-frame first movie), straight to the menu. No later movie is skipped. |
 | `DARNER_SKIP_BINK` | `0`, `1`, `all` | `0` | Skips Bink movies: `1` those that play once (logos, intros), `all` the looping ones too (menu backgrounds, which then stay dark). Movies looked up by `GetProcAddress` are not wrapped. |
+| `DARNER_TURN_LIMIT` | `1`, `on`, `true` | unset | Leaves the title's limit on the camera's turn between two frames in place (an escape hatch). Without it the limit is taken out: above about 330 degrees a second the title turned the last frame's camera towards the current one, so the motion vectors of a fast turn were far too short and upscalers and frame generation drew things twice. |
 | `DARNER_EXPOSURE` | `-2.0` .. `+2.0` | `0.0` | Live brightness offset in EV (also adjustable live in the `F10` menu, and as F1 > Lighting > Exposure). The `F10` menu's choices step by `0.25` between `-1.0` and `+1.0` and by `0.5` beyond; the variable takes any value in range, e.g. `0.1`. |
 | `DARNER_HDR` | `0`, `1` | `0` | Enables native HDR10 (`DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`) when Windows HDR is on. |
 | `DARNER_HDR_MAX_NITS` | `200..10000` | EDID | Overrides display peak luminance reported to the title in HDR10 mode. |

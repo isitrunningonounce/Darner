@@ -2686,6 +2686,27 @@ pub fn first_person(blake3_hex: &str, base: usize) {
     }
 }
 
+/// Takes out the title's limit on the camera's turn between two frames,
+/// which made the motion vectors of fast turns far too short
+/// (`darner_game::hooks::Hooks::turn_limit`; `DARNER_TURN_LIMIT=1` leaves it).
+/// Call before the title runs.
+pub fn turn_limit(blake3_hex: &str, base: usize) {
+    let Some(l) = darner_game::hooks::hooks(blake3_hex).and_then(|h| h.turn_limit) else {
+        tracing::warn!("hook: none for this build (turn limit): the motion vectors of fast turns stay short");
+        return;
+    };
+    if darner_core::switch::on("DARNER_TURN_LIMIT") {
+        tracing::info!("hook: the title's limit on the camera's turn between frames is left (DARNER_TURN_LIMIT)");
+        return;
+    }
+    // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title
+    // code runs yet; the bytes are checked before they are changed.
+    match unsafe { darner_loader::patch(base + l.rva, l.old, l.new) } {
+        Ok(()) => tracing::info!("hook: motion vectors follow the camera through fast turns (title+{:#x})", l.rva),
+        Err(e) => tracing::warn!("hook: the turn limit at title+{:#x} not patched: {e}; the motion vectors of fast turns stay short", l.rva),
+    }
+}
+
 /// The population density getters as they were (`darner_game::hooks::Population`).
 static PED_DESIRED_SCALE: AtomicUsize = AtomicUsize::new(0);
 static PED_DENSITY: AtomicUsize = AtomicUsize::new(0);
