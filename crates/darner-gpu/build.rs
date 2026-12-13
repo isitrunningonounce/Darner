@@ -24,4 +24,25 @@ fn main() {
         .file("d3d12ma/shim.cpp")
         .warnings(false)
         .compile("darner_d3d12ma");
+    forwarder();
+}
+
+/// `forward/nvngx.rs` as a DLL in `OUT_DIR`, which `dlss/neural.rs` carries.
+fn forwarder() {
+    println!("cargo:rerun-if-changed=forward/nvngx.rs");
+    let var = |name: &str| std::env::var_os(name).expect("cargo sets it");
+    let out = std::path::PathBuf::from(var("OUT_DIR")).join("darner_nvngx.dll");
+    let status = std::process::Command::new(var("RUSTC"))
+        .args(["--crate-type", "cdylib", "--crate-name", "darner_nvngx", "--edition", "2021"])
+        .args(["-C", "opt-level=2", "-C", "panic=abort", "-C", "strip=symbols", "-C", "target-feature=+crt-static"])
+        // No debug record: it would name this machine's folders in the released program.
+        .args(["-C", "link-arg=/DEBUG:NONE"])
+        .arg("--target")
+        .arg(var("TARGET"))
+        .arg("-o")
+        .arg(&out)
+        .arg("forward/nvngx.rs")
+        .status()
+        .expect("rustc runs");
+    assert!(status.success(), "the DLSS 5 forwarder did not compile");
 }
