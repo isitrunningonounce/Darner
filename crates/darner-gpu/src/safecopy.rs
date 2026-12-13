@@ -34,8 +34,13 @@
 //!   (`crate::titleviews::shown`), asked while the mapping holds still, for
 //!   every reader ([`read`] says why such a view is readable).
 //!
+//! The AVX2 copy path (`darner_read_in_place_avx2`, used only with
+//! `DARNER_SAFECOPY_AVX2=1`; see NOTICE.md) replaces the plain
+//! `rep movsb` for reads of 64 bytes or more. Without the switch the
+//! copy is exactly the original `rep movsb`.
+//!
 //! A vectored handler stays as a backstop: an access violation or in-page
-//! error at the routine's one copy instruction sends the thread to the
+//! error at a copy instruction sends the thread to the
 //! failure return, and the kernel then reads the range. The reads above
 //! expect none; one reader relies on it ([`copy_known`] of memory that
 //! may be gone). Guard pages and stack overflows are not taken.
@@ -59,12 +64,77 @@ std::arch::global_asm!(
     ".globl darner_read_in_place_at",
     "darner_read_in_place_at:",
     "rep movsb",
+    ".globl darner_read_in_place_end",
+    "darner_read_in_place_end:",
     "xor eax, eax",
     "pop rsi",
     "pop rdi",
     "ret",
     ".globl darner_read_in_place_fault",
     "darner_read_in_place_fault:",
+    "mov eax, 1",
+    "pop rsi",
+    "pop rdi",
+    "ret",
+    ".seh_endproc",
+    // AVX2 path (see NOTICE.md).
+    ".p2align 4",
+    ".globl darner_read_in_place_avx2",
+    ".def darner_read_in_place_avx2; .scl 2; .type 32; .endef",
+    ".seh_proc darner_read_in_place_avx2",
+    "darner_read_in_place_avx2:",
+    "push rdi",
+    ".seh_pushreg rdi",
+    "push rsi",
+    ".seh_pushreg rsi",
+    ".seh_endprologue",
+    "mov rdi, rcx",
+    "mov rsi, rdx",
+    "mov rcx, r8",
+    "shr rcx, 7",
+    "jz 3f",
+    ".globl darner_read_in_place_avx2_at",
+    "darner_read_in_place_avx2_at:",
+    "4:",
+    "vmovdqu ymm0, ymmword ptr [rsi]",
+    "vmovdqu ymm1, ymmword ptr [rsi + 32]",
+    "vmovdqu ymm2, ymmword ptr [rsi + 64]",
+    "vmovdqu ymm3, ymmword ptr [rsi + 96]",
+    "vmovdqu ymmword ptr [rdi], ymm0",
+    "vmovdqu ymmword ptr [rdi + 32], ymm1",
+    "vmovdqu ymmword ptr [rdi + 64], ymm2",
+    "vmovdqu ymmword ptr [rdi + 96], ymm3",
+    "add rsi, 128",
+    "add rdi, 128",
+    "dec rcx",
+    "jnz 4b",
+    "3:",
+    "mov rcx, r8",
+    "and rcx, 127",
+    "shr rcx, 5",
+    "jz 5f",
+    "1:",
+    "vmovdqu ymm0, ymmword ptr [rsi]",
+    "vmovdqu ymmword ptr [rdi], ymm0",
+    "add rsi, 32",
+    "add rdi, 32",
+    "dec rcx",
+    "jnz 1b",
+    "5:",
+    "vzeroupper",
+    "2:",
+    "mov rcx, r8",
+    "and rcx, 31",
+    "rep movsb",
+    ".globl darner_read_in_place_avx2_end",
+    "darner_read_in_place_avx2_end:",
+    "xor eax, eax",
+    "pop rsi",
+    "pop rdi",
+    "ret",
+    ".globl darner_read_in_place_avx2_fault",
+    "darner_read_in_place_avx2_fault:",
+    "vzeroupper",
     "mov eax, 1",
     "pop rsi",
     "pop rdi",
@@ -77,9 +147,49 @@ unsafe extern "C" {
     /// Copies `len` bytes from `src` to `dst`; 0 if done, 1 if a page
     /// faulted (part of `dst` may be written).
     fn darner_read_in_place(dst: *mut u8, src: *const u8, len: usize) -> u32;
-    /// The copy instruction, and where a fault in it goes on.
+    fn darner_read_in_place_avx2(dst: *mut u8, src: *const u8, len: usize) -> u32;
+    /// The copy instruction ranges `[at, end)`, and where a fault in each
+    /// goes on.
     static darner_read_in_place_at: u8;
+    static darner_read_in_place_end: u8;
     static darner_read_in_place_fault: u8;
+    static darner_read_in_place_avx2_at: u8;
+    static darner_read_in_place_avx2_end: u8;
+    static darner_read_in_place_avx2_fault: u8;
+}
+
+/// Whether the AVX2 copy path may be used: `DARNER_SAFECOPY_AVX2=1`
+/// (see NOTICE.md; off by default until it
+/// has been A/B-tested on this base), and the processor has AVX2.
+#[cfg(target_arch = "x86_64")]
+fn avx2_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let asked = std::env::var("DARNER_SAFECOPY_AVX2")
+            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+            .unwrap_or(false);
+        let on = asked && std::arch::is_x86_feature_detected!("avx2");
+        if asked {
+            tracing::info!(on, "safecopy AVX2 path (DARNER_SAFECOPY_AVX2): {}", if on { "on" } else { "asked for, but no AVX2 on this processor: off" });
+        }
+        on
+    })
+}
+
+/// Copies `len` bytes from `src` to `dst` in place; 0 if done, 1 if a
+/// page faulted. The AVX2 routine takes reads of 64 bytes or more when
+/// [`avx2_on`]; everything else takes the original `rep movsb` routine.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+unsafe fn read_in_place(dst: *mut u8, src: *const u8, len: usize) -> u32 {
+    // SAFETY: the caller guarantees `dst` is writable for `len` bytes and
+    // the vectored handler is installed; a fault reading `src` goes to
+    // the routine's failure return.
+    if avx2_on() && len >= 64 {
+        unsafe { darner_read_in_place_avx2(dst, src, len) }
+    } else {
+        unsafe { darner_read_in_place(dst, src, len) }
+    }
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -98,13 +208,22 @@ fn install() {
                 return EXCEPTION_CONTINUE_SEARCH;
             }
             let context = &mut *(*info).ContextRecord;
-            if context.Rip as usize != std::ptr::addr_of!(darner_read_in_place_at) as usize {
-                return EXCEPTION_CONTINUE_SEARCH;
-            }
+            let rip = context.Rip as usize;
+            let at = std::ptr::addr_of!(darner_read_in_place_at) as usize;
+            let end = std::ptr::addr_of!(darner_read_in_place_end) as usize;
+            let avx2_at = std::ptr::addr_of!(darner_read_in_place_avx2_at) as usize;
+            let avx2_end = std::ptr::addr_of!(darner_read_in_place_avx2_end) as usize;
             // Not expected (the source is known readable, the destination
             // is ours): the kernel reads the range, as it would have.
-            context.Rip = std::ptr::addr_of!(darner_read_in_place_fault) as u64;
-            EXCEPTION_CONTINUE_EXECUTION
+            if rip >= at && rip < end {
+                context.Rip = std::ptr::addr_of!(darner_read_in_place_fault) as u64;
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
+            if rip >= avx2_at && rip < avx2_end {
+                context.Rip = std::ptr::addr_of!(darner_read_in_place_avx2_fault) as u64;
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
+            EXCEPTION_CONTINUE_SEARCH
         }
     }
     static ONCE: std::sync::Once = std::sync::Once::new();
@@ -276,7 +395,7 @@ pub(crate) fn copy_known(src: *const u8, dst: *mut u8, len: usize) -> bool {
         install();
         // SAFETY: `dst` is the caller's mapped writable memory of `len`
         // bytes; a fault reading the source goes to the failure return.
-        unsafe { darner_read_in_place(dst, src, len) == 0 }
+        unsafe { read_in_place(dst, src, len) == 0 }
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
@@ -321,7 +440,7 @@ pub(crate) fn read(src: *const u8, dst: *mut u8, len: usize) -> bool {
             // bytes; the source is committed readable memory of the
             // title's for the run (a fault goes to the failure return).
             let done = crate::vmcalls::timed(
-                || unsafe { darner_read_in_place(dst, src, len) } == 0,
+                || unsafe { read_in_place(dst, src, len) } == 0,
                 |_| crate::vmcalls::Vm::ReadInPlace,
             );
             step_read(if done { how::HEAPS } else { how::FAULTED });
@@ -356,7 +475,7 @@ pub(crate) fn read(src: *const u8, dst: *mut u8, len: usize) -> bool {
         // hand, or shown by views the runtime mapped committed, and stay
         // committed while `_held` is held.
         let done = crate::vmcalls::timed(
-            || unsafe { darner_read_in_place(dst, src, len) } == 0,
+            || unsafe { read_in_place(dst, src, len) } == 0,
             |_| crate::vmcalls::Vm::ReadInPlace,
         );
         step_read(if done { taken } else { how::FAULTED });
