@@ -1746,8 +1746,21 @@ fn progress() {
         let mut shown: Option<(u64, u64, bool)> = None;
         let mut last_commit_sample = Instant::now();
         let mut commit_warning_active = false;
+        // The title's creations so far, and since when there is no new one.
+        let mut quiet = (0, Instant::now());
         loop {
             std::thread::sleep(Duration::from_millis(250));
+            // With no hold at the menu ([`listed`]), the world-load window opens when the
+            // menu's first batch is over: not at once, which would keep that batch.
+            if keep_world_load() && !ported_hold() && HOLD_ENDED_MS.load(Ordering::Relaxed) == 0 {
+                let created: u64 = CREATED.iter().map(|n| n.load(Ordering::Relaxed)).sum();
+                if created != quiet.0 {
+                    quiet = (created, Instant::now());
+                } else if WAITING.load(Ordering::Relaxed) == 0 && quiet.1.elapsed() >= HOLD_EMPTY {
+                    note_hold_ended();
+                    tracing::info!(created, "pipelines (DARNER_KEEP_WORLD_LOAD): the menu's batch is over, the world's load is watched for");
+                }
+            }
             if (keep_graphics_pipelines() || keep_drawn_pipelines_enabled())
                 && last_commit_sample.elapsed() >= COMMIT_SAMPLE_INTERVAL
             {
