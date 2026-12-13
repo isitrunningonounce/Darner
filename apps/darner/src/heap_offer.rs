@@ -5,12 +5,13 @@
 //! at its default. `darner nv-profile --mb 2048` fixes it, but the driver takes that change
 //! only from an administrator, and players had to be told to open an administrator prompt.
 //!
-//! So at a start of the game on NVIDIA with the heap below 1024 MiB, a box asks once whether
-//! to raise it to 2048 MiB. "Yes" runs `darner nv-profile --mb 2048` elevated (Windows asks
-//! for the administrator's yes), and when that worked starts the game again, since the driver
-//! reads the heap when the game's process starts. "No" leaves a `nv-heap-declined` file in
-//! the Darner folder and the start only warns, as before. `DARNER_NV_HEAP_OFFER=0` never
-//! asks; deleting the file asks again.
+//! So at a start of the game on NVIDIA with the heap below 1024 MiB, the start raises it to
+//! 2048 MiB without a question of its own (it asked in a box until 2026-12-13): it runs
+//! `darner nv-profile --mb 2048` elevated (Windows asks for the administrator's yes), and
+//! when that worked starts the game again, since the driver reads the heap when the game's
+//! process starts. When it did not work (Windows' question answered no), a `nv-heap-declined`
+//! file is left in the Darner folder and later starts only warn. `DARNER_NV_HEAP_OFFER=0`
+//! never tries; deleting the file tries again. A "no" to the earlier box is kept.
 
 use std::path::Path;
 
@@ -25,32 +26,32 @@ fn should_offer(read: Option<Option<u32>>, declined: bool, setting: Option<&str>
 
 #[cfg(windows)]
 pub(crate) fn at_start(read: Option<Option<u32>>) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO, MessageBoxW};
     let Some(home) = darner_core::folders::home() else { return };
     let declined = home.join(DECLINED);
     let setting = std::env::var("DARNER_NV_HEAP_OFFER").ok();
     if !should_offer(read, declined.exists(), setting.as_deref()) {
         return;
     }
-    let tr = darner_core::i18n::text;
-    let text = wide(tr("heap_offer.text"));
-    let title = wide(tr("heap_offer.title"));
-    // SAFETY: two terminated strings, no owner window.
-    let answer = unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) };
-    if answer != IDYES {
-        let _ = std::fs::create_dir_all(&home);
-        let _ = std::fs::write(&declined, "asked once; `darner nv-profile --mb 2048` from an administrator prompt sets it\r\n");
-        println!("nvidia         shader heap offer declined (delete {} to be asked again)", declined.display());
-        return;
-    }
+    // No box of Darner's own (2026-12-13): with the heap at its default the game ends with
+    // the device lost, so the start sets it. Windows still asks for the administrator's yes.
+    println!("nvidia         shader heap below 1024 MiB: setting it to 2048 MiB (Windows asks for an administrator's yes)");
     match run_elevated() {
         Ok(0) => {
             println!("nvidia         shader heap set to 2048 MiB; starting again for the driver to use it");
             restart();
         }
-        Ok(code) => println!("nvidia         the shader heap was not set (nv-profile ended with {code})"),
-        Err(e) => println!("nvidia         the shader heap was not set ({e})"),
+        Ok(code) => not_set(&home, &declined, format!("nv-profile ended with {code}")),
+        Err(e) => not_set(&home, &declined, e.to_string()),
     }
+}
+
+/// The heap was not set (Windows' question answered no, or the driver refused): said, and
+/// not tried at every start after it. Deleting the file tries again.
+#[cfg(windows)]
+fn not_set(home: &Path, declined: &Path, why: String) {
+    let _ = std::fs::create_dir_all(home);
+    let _ = std::fs::write(declined, "tried once; `darner nv-profile --mb 2048` from an administrator prompt sets it\r\n");
+    println!("nvidia         the shader heap was not set ({why}); delete {} to try again at a start", declined.display());
 }
 
 #[cfg(not(windows))]
