@@ -23,12 +23,51 @@ unsafe impl Sync for DirectNr {}
 static DIRECT_NR: std::sync::OnceLock<Option<DirectNr>> = std::sync::OnceLock::new();
 
 fn load_direct_nr(device: &ID3D12Device) -> Option<DirectNr> {
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::Security::WinTrust::*;
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    };
     let folder = super::model_folder()?;
     let path = format!(r"{}\{}", folder.trim_end_matches('\\'), LIBRARY);
     let w: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
-    // SAFETY: a terminated wide path.
-    let module = unsafe { LoadLibraryW(w.as_ptr()) };
+    // Check the DLL's Authenticode signature before loading it (same as the Streamline path).
+    // DARNER_STREAMLINE_VERIFY=0 opts out (consistent with that variable's meaning).
+    if std::env::var("DARNER_STREAMLINE_VERIFY").is_ok_and(|v| v.trim() == "0") {
+        tracing::warn!("DLSS 5 direct: {LIBRARY} signature not checked (DARNER_STREAMLINE_VERIFY=0)");
+    } else {
+        let mut info = WINTRUST_FILE_INFO {
+            cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
+            pcwszFilePath: w.as_ptr(),
+            hFile: std::ptr::null_mut(),
+            pgKnownSubject: std::ptr::null_mut(),
+        };
+        let mut data = WINTRUST_DATA {
+            cbStruct: size_of::<WINTRUST_DATA>() as u32,
+            dwUIChoice: WTD_UI_NONE,
+            fdwRevocationChecks: WTD_REVOKE_NONE,
+            dwUnionChoice: WTD_CHOICE_FILE,
+            Anonymous: WINTRUST_DATA_0 { pFile: &mut info },
+            dwStateAction: WTD_STATEACTION_VERIFY,
+            dwProvFlags: WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE,
+            ..Default::default()
+        };
+        let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+        // SAFETY: filled structures that live through both calls.
+        let code = unsafe { WinVerifyTrust(std::ptr::null_mut(), &mut action, (&raw mut data).cast()) };
+        data.dwStateAction = WTD_STATEACTION_CLOSE;
+        // SAFETY: closes the state the first call opened.
+        unsafe { WinVerifyTrust(std::ptr::null_mut(), &mut action, (&raw mut data).cast()) };
+        if code != 0 {
+            tracing::info!(
+                "DLSS 5 direct: {LIBRARY} is not validly signed ({:#x}); not loading it",
+                code as u32
+            );
+            return None;
+        }
+    }
+    // Load from its own folder and System32 only, never the current folder.
+    // SAFETY: a NUL-terminated full path.
+    let module = unsafe { LoadLibraryExW(w.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32) };
     if module.is_null() {
         tracing::info!("DLSS 5 direct: could not load {LIBRARY} from the model folder");
         return None;
