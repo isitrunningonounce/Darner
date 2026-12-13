@@ -19,7 +19,7 @@ Tested on v2026.12.12.03 with an NVIDIA RTX 5080 (driver 620.85), Arch Linux, Pr
 6. **Play.** The first start preloads every shader in its window (about 20 minutes on a fast CPU). Let it finish.
 
 ## Good to know
-- **Proton 11.0-3 (stable) closes right after the start** (exit code 3) on v2026.12.10.05; use Proton Experimental.
+- **Proton 11.0-3 (stable) closes right after the start** (exit code 3) on releases up to v2026.12.12.03 (#1003); use Proton Experimental.
 - **Changing the shortcut's Target resets its compatibility tool.** Pick Proton Experimental again after editing it.
 - **Quit with darner's own quit, not Steam's Stop.** Stop kills the game while the NVIDIA driver may still be
   writing its shader cache; the driver then throws that cache away and the next start compiles everything again.
