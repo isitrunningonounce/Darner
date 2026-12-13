@@ -414,9 +414,12 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
 /// of the process it replaces.
 const RELAUNCHED_FROM: &str = "DARNER_RELAUNCHED_FROM";
 
-/// Starts `darner` again with `args` (after the title has suspended); the
-/// new process waits until this one has ended.
-pub(crate) fn relaunch(args: Vec<std::ffi::OsString>) {
+/// Set like [`RELAUNCHED_FROM`] by a restart from the layer's menu. Its own name, as the
+/// preload reads `RELAUNCHED_FROM` as "the title relaunched itself".
+const RESTARTED_FROM: &str = "DARNER_RESTARTED_FROM";
+
+/// An inheritable duplicate of our own process handle, for the process that replaces us.
+fn own_handle() -> Option<usize> {
     use windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE};
     let mut me: HANDLE = std::ptr::null_mut();
     // SAFETY: an inheritable duplicate of our own process handle.
@@ -431,11 +434,18 @@ pub(crate) fn relaunch(args: Vec<std::ffi::OsString>) {
             DUPLICATE_SAME_ACCESS,
         )
     } != 0;
+    duplicated.then_some(me as usize)
+}
+
+/// Starts `darner` again with `args` (after the title has suspended); the
+/// new process waits until this one has ended.
+pub(crate) fn relaunch(args: Vec<std::ffi::OsString>) {
+    let me = own_handle();
     let spawned = std::env::current_exe().and_then(|exe| {
         let mut command = std::process::Command::new(exe);
         command.args(&args);
-        if duplicated {
-            command.env(RELAUNCHED_FROM, (me as usize).to_string());
+        if let Some(me) = me {
+            command.env(RELAUNCHED_FROM, me.to_string());
         }
         command.spawn()
     });
@@ -445,19 +455,37 @@ pub(crate) fn relaunch(args: Vec<std::ffi::OsString>) {
     }
 }
 
+/// For a restart from the layer's menu: the new process `command` starts waits until
+/// this one has ended ([`wait_for_previous`]).
+pub(crate) fn wait_for_us(command: &mut std::process::Command) {
+    if let Some(me) = own_handle() {
+        command.env(RESTARTED_FROM, me.to_string());
+    }
+}
+
+/// Ends this process at once, as [`end`] does: no exit handlers run beside the title's
+/// threads, which are still at work.
+pub(crate) fn end_for_restart() -> ! {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    // SAFETY: ends this process.
+    unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+    unreachable!("the process has ended")
+}
+
 /// In a relaunched `darner`: waits (30 s at most) for the process it
 /// replaces to be gone, so the two never share the title's files.
 pub fn wait_for_previous() {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::Threading::WaitForSingleObject;
-    let Some(handle) = std::env::var(RELAUNCHED_FROM)
-        .ok()
-        .and_then(|h| h.parse::<usize>().ok())
+    let Some((var, handle)) = [RELAUNCHED_FROM, RESTARTED_FROM]
+        .into_iter()
+        .find_map(|var| Some((var, std::env::var(var).ok()?.parse::<usize>().ok()?)))
     else {
         return;
     };
     // SAFETY: removing our own variable before any other thread reads it.
-    unsafe { std::env::remove_var(RELAUNCHED_FROM) };
+    unsafe { std::env::remove_var(var) };
     let handle = handle as HANDLE;
     // SAFETY: the inherited process handle the previous process gave us.
     unsafe {

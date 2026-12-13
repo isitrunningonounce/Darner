@@ -876,12 +876,16 @@ fn restart_with(switch: Option<&str>, forget: Option<&str>) -> bool {
         cmd.env(switch, "1");
         darner_gpu::pipeline::save_pipeline_cache();
     }
+    // The new process waits for this one to be gone, and this one ends without running exit
+    // handlers beside the title's threads: `exit` crashed there on some PCs, leaving a crash
+    // window and both games open.
+    crate::modules::lifecycle::wait_for_us(&mut cmd);
     match cmd.spawn() {
         Ok(_) => {
             println!("settings       menu: restarting{}", switch.map(|s| format!(" with {s}=1")).unwrap_or_default());
             crate::modules::gameinput::shutdown();
             darner_gpu::flush_frame_csv_on_exit();
-            std::process::exit(0);
+            crate::modules::lifecycle::end_for_restart();
         }
         Err(e) => {
             println!("settings       menu: restart not started ({e})");
