@@ -27,7 +27,7 @@
 
 use std::cmp::Reverse;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// Signature of the title's spatial audio initializer (`0x1E7_F580` on 1.0.2.1).
 ///
@@ -43,6 +43,28 @@ pub type SpatialInitFn =
 
 static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static FORCE_STEREO_ADDR: AtomicUsize = AtomicUsize::new(0);
+static LAST_DEFAULT_LOG: AtomicU64 = AtomicU64::new(0);
+
+/// Encodes `(headphones & 0xFF, device_changed & 0xFF != 0, force_stereo)` into a
+/// non-zero `u64` key (`0` means not yet logged or reset after a failure).
+fn default_endpoint_log_key(headphones: u32, device_changed: u32, force_stereo: Option<u8>) -> u64 {
+    let headphones_byte = u64::from(headphones & 0xFF);
+    let changed_bit = u64::from((device_changed & 0xFF) != 0);
+    let stereo_bits = match force_stereo {
+        Some(v) => 0x100 | u64::from(v),
+        None => 0,
+    };
+    0x8000_0000_0000_0000 | (changed_bit << 24) | (headphones_byte << 16) | stereo_bits
+}
+
+/// Returns `true` when default-endpoint init should log at `INFO` (first
+/// success, recovery after a failure, `device_changed & 0xFF != 0`, or changed
+/// `headphones & 0xFF` / `force_stereo`); `false` for repeated polling (`DEBUG`).
+fn note_default_endpoint_ok(slot: &AtomicU64, headphones: u32, device_changed: u32, force_stereo: Option<u8>) -> bool {
+    let key = default_endpoint_log_key(headphones, device_changed, force_stereo);
+    let prev = slot.swap(key, Ordering::Relaxed);
+    (device_changed & 0xFF) != 0 || prev != key
+}
 
 /// Installs the detour for [`darner_game::hooks::SpatialAudioInit`] before any
 /// title thread runs.
@@ -189,9 +211,8 @@ unsafe extern "system" fn hook_spatial_init(
     // SAFETY: forwarding the title's exact arguments to the original function.
     let ret = unsafe { orig(this, device, headphones, device_changed, config) };
     if ret & 0xFF != 0 {
-        // Said each time (the start, and each change of playback device): a
-        // report of missing sounds otherwise cannot tell this path from the
-        // fallback below (#3794).
+        // Log at INFO on first success, recovery after failure, or state/device changes;
+        // suppress identical 280 ms polling repeats to DEBUG (#3794).
         let force_stereo_ptr = FORCE_STEREO_ADDR.load(Ordering::Acquire) as *const u8;
         // SAFETY: the title's own flag byte in its mapped image, or null.
         let force_stereo = (!force_stereo_ptr.is_null()).then(|| unsafe { force_stereo_ptr.read_volatile() });
@@ -200,15 +221,26 @@ unsafe extern "system" fn hook_spatial_init(
         let endpoint = unsafe { win_probe::describe(device) };
         #[cfg(not(windows))]
         let endpoint = String::from("unknown");
-        tracing::info!(
-            headphones = headphones & 0xFF,
-            device_changed = device_changed & 0xFF,
-            force_stereo = ?force_stereo,
-            endpoint,
-            "audio: the title set up its spatial output on the default endpoint (no fallback)"
-        );
+        if note_default_endpoint_ok(&LAST_DEFAULT_LOG, headphones, device_changed, force_stereo) {
+            tracing::info!(
+                headphones = headphones & 0xFF,
+                device_changed = device_changed & 0xFF,
+                force_stereo = ?force_stereo,
+                endpoint,
+                "audio: the title set up its spatial output on the default endpoint (no fallback)"
+            );
+        } else {
+            tracing::debug!(
+                headphones = headphones & 0xFF,
+                device_changed = device_changed & 0xFF,
+                force_stereo = ?force_stereo,
+                "audio: the title set up its spatial output on the default endpoint (no fallback)"
+            );
+        }
         return ret;
     }
+
+    LAST_DEFAULT_LOG.store(0, Ordering::Relaxed);
 
     // Failure path: guard against any panic unwinding across the FFI boundary.
     #[cfg(windows)]
@@ -733,5 +765,25 @@ mod tests {
         assert!(step.contains("unavailable"));
         assert!(SpatialStep::PostFormatStage { format_count: 4 }.ready());
         assert!(!SpatialStep::EmptyFormats.ready());
+    }
+
+    #[test]
+    fn default_endpoint_log_deduplicates_polling_and_ignores_upper_register_garbage() {
+        let slot = AtomicU64::new(0);
+        // First call logs INFO; repeat with different upper 24-bit register garbage does not.
+        assert!(note_default_endpoint_ok(&slot, 386093569, 1878630144, Some(0)));
+        assert!(!note_default_endpoint_ok(&slot, 386094849, 1878630144, Some(0)));
+        // Low-byte headphones or force_stereo change logs INFO once.
+        assert!(note_default_endpoint_ok(&slot, 386094848, 1878630144, Some(0)));
+        assert!(!note_default_endpoint_ok(&slot, 0x0000_0100, 0x1234_0000, Some(0)));
+        assert!(note_default_endpoint_ok(&slot, 0x0000_0100, 0x1234_0000, Some(1)));
+        // Non-zero low byte in device_changed always logs INFO.
+        assert!(note_default_endpoint_ok(&slot, 0x0000_0100, 1, Some(1)));
+        assert!(note_default_endpoint_ok(&slot, 0x0000_0100, 1, Some(1)));
+        // Transitioning back logs once, then repeats suppress again until failure reset.
+        assert!(note_default_endpoint_ok(&slot, 386093569, 1878630144, Some(0)));
+        assert!(!note_default_endpoint_ok(&slot, 386094849, 1878630144, Some(0)));
+        slot.store(0, Ordering::Relaxed);
+        assert!(note_default_endpoint_ok(&slot, 386093569, 1878630144, Some(0)));
     }
 }
