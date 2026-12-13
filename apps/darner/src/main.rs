@@ -445,14 +445,19 @@ fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
             if execute {
                 update_check::start();
             }
+            // Load graphics hooks before the preloader can probe the adapter or choose
+            // a cache identity. Its separate coordinator and workers initialize them too.
+            if let Some(host) = host {
+                advisor::check(read.and_then(|(mb, same_profile)| same_profile.then_some(mb)));
+                mods::load_graphics(host);
+            }
             // Darner's preloader, before the title (the menu's settings are in the environment
             // now, and the preload's process inherits them).
             if execute {
                 preload::start::before_run(&exe);
             }
-            if let Some(host) = host {
-                advisor::check(read.and_then(|(mb, same_profile)| same_profile.then_some(mb)));
-                mods::load_all(host);
+            if execute {
+                mods::load_all(host_name::apply());
             }
             run::run(
                 &exe,

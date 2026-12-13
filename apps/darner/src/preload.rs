@@ -236,15 +236,23 @@ fn explain() {
     println!();
 }
 
+/// Apply settings before loading the same graphics hooks as gameplay, and before
+/// any host device or cache fingerprint is created. Workers inherit the settings
+/// but must load the DLLs again in their own process.
+pub(crate) fn prepare_graphics(exe: Option<&Path>) {
+    if let Some(settings) = exe.and_then(crate::run::settings_file) {
+        crate::run::preload_menu_choices(&settings);
+    }
+    crate::mods::load_for_preload();
+}
+
 /// `darner preload [EXE] [--jobs N] [--used | --all]`: the whole preload, for the title at
 /// `exe` (its settings may name the pipelines' folder). `record`: the start asked for it
 /// (`preload::start`), and its mark is written when it ends whole; otherwise the mark is
 /// written for a preload of every pipeline (`--all`, or no list of used ones).
 pub(crate) fn run(exe: Option<&Path>, jobs: Option<usize>, used: bool, all: bool, record: bool) -> Result<()> {
     let began = Instant::now();
-    if let Some(settings) = exe.and_then(crate::run::settings_file) {
-        crate::run::preload_menu_choices(&settings);
-    }
+    prepare_graphics(exe);
     let dir = crate::run::pipelines_for(exe)?;
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let jobs = jobs.or_else(|| std::env::var("DARNER_PRELOAD_JOBS").ok()?.trim().parse().ok()).filter(|&n| n > 0);
@@ -593,6 +601,7 @@ const UNWRITTEN: i32 = 3;
 /// What such a process does: `darner preload --dir <pipelines> --these <n,...>`.
 pub(crate) fn child_process(dir: &Path, these: &str) -> Result<()> {
     let these: Vec<usize> = these.split(',').map(|n| n.trim().parse().context("--these")).collect::<Result<_>>()?;
+    prepare_graphics(None);
     pipelines::begin(dir.to_path_buf());
     let cfg = darner_core::Config::load()?;
     darner_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?, dir.to_path_buf());
