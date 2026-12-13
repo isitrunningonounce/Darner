@@ -2600,7 +2600,35 @@ fn header(at: u64) -> Result<Header, Refusal> {
     if count > 0 && layout != 0 {
         return Err(Refusal::Layout);
     }
-    Ok(Header { top: kind == 0, flags: flags & 0x3F, count, descs })
+    Ok(Header { top: kind == 0, flags: build_flags(kind == 0, flags & 0x3F), count, descs })
+}
+
+/// The D3D12 build flags the host builds a structure with, from the title's.
+///
+/// Each distinct set the title asks for is said once in the log, by level. Every structure
+/// is asked for `PREFER_FAST_TRACE` (4) in place of `PREFER_FAST_BUILD` (8), the owner's
+/// choice of 2026-12-13: the card spends longer on a build and less on each ray. The title
+/// asks fast trace of its static structures itself and fast build (or neither) of those it
+/// rebuilds; one pair of runs on an RTX 5070 showed no difference in frame rate (26.2 and
+/// 26.0 fps) and no structure refused for its size. `DARNER_RT_FAST_TRACE=0` passes the
+/// title's flags as they are. The same answer for a prebuild, its build and its updates, as
+/// D3D12 asks of an update's flags.
+fn build_flags(top: bool, flags: u32) -> u32 {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    static SEEN: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+    static FAST_TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let fast_trace = *FAST_TRACE.get_or_init(|| std::env::var("DARNER_RT_FAST_TRACE").map_or(true, |v| v.trim() != "0"));
+    let out = if fast_trace { (flags & !0x8) | 0x4 } else { flags };
+    let bit = 1u64 << (flags & 0x3F);
+    if SEEN[usize::from(top)].fetch_or(bit, Relaxed) & bit == 0 {
+        tracing::info!(
+            level = if top { "top" } else { "bottom" },
+            title = format_args!("{flags:#x}"),
+            host = format_args!("{out:#x}"),
+            "host ray tracing: a structure build flag set first seen (1 update, 2 compaction, 4 fast trace, 8 fast build, 16 less memory, 32 an update)"
+        );
+    }
+    out
 }
 
 /// A geometry description as the host builds it, from its 56 bytes alone ([`describe`]), and
