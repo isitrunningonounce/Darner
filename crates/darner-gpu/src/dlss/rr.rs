@@ -1092,7 +1092,7 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
             }
         }
         let color_guides::Prepared { color_before_transparency, dof_guide, sss_guide } =
-            color_guides::prepare(host, info.color_title, info.primary_color, info.depth_title, info.render, FRESH_FRAMES);
+            color_guides::prepare(host, info, &mut held, FRESH_FRAMES);
         crate::cardzones::own(host, "layer: RR responsivity mask");
         let responsivity_mask = responsivity::record(
             host,
@@ -1168,7 +1168,7 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
         None => None,
     };
     let color_guides::Prepared { color_before_transparency, dof_guide, sss_guide } =
-        color_guides::prepare(host, info.color_title, info.primary_color, info.depth_title, info.render, FRESH_FRAMES);
+        color_guides::prepare(host, info, &mut held, FRESH_FRAMES);
     let responsivity_mask = responsivity::record(
         host,
         info.render,

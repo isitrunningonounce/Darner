@@ -1,9 +1,10 @@
 //! HDR scene-colour mid-frame snapshots and delta guides for DLSS Ray Reconstruction:
 //!
-//! 1. `DLSSD.ColorBeforeTransparency` (`DARNER_RR_BEFORE_TRANSPARENCY=all|particles|off`):
-//!    bit-exact same-format (`R16G16B16A16_FLOAT`) snapshot of the upscaler's HDR scene-colour
-//!    target taken right before forward transparency draws (all forward alpha/glass/particles in
-//!    `all` mode, or dual-source/particle alpha draws only in `particles` mode).
+//! 1. `DLSSD.ColorBeforeTransparency` (`DARNER_RR_BEFORE_TRANSPARENCY=non_glass|all|particles|off`):
+//!    same-format (`R16G16B16A16_FLOAT`) snapshot of the upscaler's HDR scene-colour target taken
+//!    right before forward transparency draws. The default `non_glass` mode preserves RT-reflective
+//!    glass pixels from `Color` (via `glass_layer` + a 1-pixel border margin) so DLSS-RR keeps
+//!    denoising sparse RT glass reflections while still isolating particles, fog, and non-RT alpha.
 //! 2. `DLSSD.DepthOfFieldGuide` (`DARNER_RR_DOF_GUIDE=1|0`):
 //!    single-channel `R16_FLOAT` luminance delta `(r + 2g + b) / 4` between the HDR colour before
 //!    and after the render-resolution depth-of-field composite (`crate::dof::Role::Composite`).
@@ -16,37 +17,42 @@ use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
-use windows::core::Interface;
 
 use crate::host::HostList;
 use crate::object::This;
 use crate::pipeline::host::{HostPipeline, RrPassKind};
 
-/// Snapshot ring depth per channel (keeps in-flight GPU frames disjoint).
-const RING: usize = 4;
+/// Snapshot ring depth for single-pass channels (SSS, DoF) and multi-list transparency.
+const RING_SINGLE: usize = 4;
+const RING_TRANSP: usize = 8;
 
 /// Maximum entries retained in the pending/submitted tables per channel.
-const MAX_ENTRIES: usize = 16;
+const MAX_ENTRIES: usize = 24;
 
 /// Cut point for `DLSSD.ColorBeforeTransparency`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TransparencyCut {
     /// Disabled (`0`, `off`, `false`, `no`).
     Off,
-    /// Snapshot before all forward alpha draws (glass/alpha meshes and particles).
+    /// Snapshot before forward alpha and merge RT-reflective glass from `Color` so DLSS-RR keeps
+    /// denoising sparse RT glass reflections while still isolating particles/fog/non-RT alpha
+    /// (NVIDIA Guide 3.4.11; default).
+    NonGlass,
+    /// Raw snapshot before all forward alpha draws (excludes RT glass too; diagnostic override).
     All,
-    /// Snapshot after glass/alpha meshes, right before particle / dual-source alpha draws.
+    /// Snapshot at the first particle/dual-source alpha draw (also preserves RT glass from `Color`).
     Particles,
 }
 
 fn parse_transparency_cut(value: Option<&str>) -> TransparencyCut {
     let Some(v) = value else {
-        return TransparencyCut::All;
+        return TransparencyCut::NonGlass;
     };
     match v.trim().to_ascii_lowercase().as_str() {
         "0" | "off" | "false" | "no" => TransparencyCut::Off,
+        "all" | "raw" => TransparencyCut::All,
         "particles" | "ptfx" | "vfx" => TransparencyCut::Particles,
-        _ => TransparencyCut::All,
+        _ => TransparencyCut::NonGlass,
     }
 }
 
@@ -67,7 +73,9 @@ fn parse_flag_default_on(name: &str) -> bool {
 
 pub(crate) fn dof_guide_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| parse_flag_default_on("DARNER_RR_DOF_GUIDE"))
+    *ON.get_or_init(|| {
+        parse_flag_default_on("DARNER_RR_DOF_GUIDE") && !darner_shader::emit::postfx_asked().dof
+    })
 }
 
 pub(crate) fn sss_guide_enabled() -> bool {
@@ -83,15 +91,20 @@ pub(crate) fn wanted() -> bool {
         && (transparency_cut() != TransparencyCut::Off || dof_guide_enabled() || sss_guide_enabled())
 }
 
-/// Host-texture serial of the title's upscaler HDR `Color` target.
+/// Host-texture serial of the title's upscaler HDR `Color` target and primary `Depth` target.
 static COLOR_SERIAL: AtomicU64 = AtomicU64::new(0);
+static PRIMARY_DEPTH_SERIAL: AtomicU64 = AtomicU64::new(0);
 
-/// Records the host-texture serial of the upscaler's HDR `Color` input at `dlss::dispatch`.
-pub(crate) fn note_color(color_title: This) {
+/// Records the host-texture serials of the upscaler's HDR `Color` and `Depth` inputs.
+pub(crate) fn note_targets(color_title: This, depth_title: usize) {
     if let Some(serial) = crate::resource::host_copy_made(color_title).map(|h| h.serial)
         && COLOR_SERIAL.swap(serial, Relaxed) != serial
     {
         tracing::info!(serial, "Ray Reconstruction: tracking HDR colour target for optional guides");
+    }
+    let depth_serial = depth_serial_of(depth_title);
+    if depth_serial != 0 {
+        PRIMARY_DEPTH_SERIAL.store(depth_serial, Relaxed);
     }
 }
 
@@ -132,10 +145,11 @@ struct Snapshot {
 struct Ring {
     size: [u32; 2],
     format: i32,
-    textures: [ID3D12Resource; RING],
+    textures: Vec<ID3D12Resource>,
 }
 
 struct Channel {
+    ring_len: usize,
     next_id: AtomicU64,
     ring: Mutex<Option<Ring>>,
     pending: Mutex<Vec<Snapshot>>,
@@ -154,8 +168,9 @@ struct MatchKey {
 }
 
 impl Channel {
-    const fn new() -> Self {
+    const fn new(ring_len: usize) -> Self {
         Self {
+            ring_len,
             next_id: AtomicU64::new(0),
             ring: Mutex::new(None),
             pending: Mutex::new(Vec::new()),
@@ -183,8 +198,8 @@ impl Channel {
             ours.Alignment = 0;
             let rest = D3D12_RESOURCE_STATES(super::convert::STATE as i32);
             let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
-            let mut made = Vec::with_capacity(RING);
-            for _ in 0..RING {
+            let mut made = Vec::with_capacity(self.ring_len);
+            for _ in 0..self.ring_len {
                 let mut res: Option<ID3D12Resource> = None;
                 // SAFETY: plain committed texture matching source format and dimensions.
                 unsafe {
@@ -194,24 +209,11 @@ impl Channel {
                 }
                 made.push(res?);
             }
-            let textures: [ID3D12Resource; RING] = made.try_into().ok()?;
-            *guard = Some(Ring { size, format, textures });
+            *guard = Some(Ring { size, format, textures: made });
         }
         let textures = &guard.as_ref()?.textures;
-        let pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        let submitted = self.submitted.lock().unwrap_or_else(|e| e.into_inner());
-        let busy = |t: &ID3D12Resource| {
-            let at = t.as_raw() as usize;
-            pending.iter().chain(submitted.iter()).any(|s| s.texture.as_raw() as usize == at)
-        };
-        for offset in 0..RING {
-            let idx = (id as usize + offset) % RING;
-            if !busy(&textures[idx]) {
-                return Some((textures[idx].clone(), size, format));
-            }
-        }
-        // All slots are tracked; recycle the oldest ring slot so we never stall permanently.
-        let idx = (id as usize) % RING;
+        // Strict FIFO slot assignment: keeps the most recent `ring_len` snapshots disjoint.
+        let idx = (id as usize) % textures.len();
         Some((textures[idx].clone(), size, format))
     }
 
@@ -293,11 +295,13 @@ impl Channel {
             .cloned()
     }
 
-    /// Selects the freshest matching snapshot for `key.color_serial`, preferring:
+    /// Selects the earliest matching snapshot for the current frame (`key.now`), preferring:
     /// 1. Same command list (`same_list_id`),
-    /// 2. Exact `(color_serial, depth_serial)` match (when `depth_serial != 0`),
-    /// 3. Latest `color_serial` match within `fresh` frames (submitted preferred over pending).
-    fn select(&self, same_list_id: u64, key: MatchKey) -> Option<Snapshot> {
+    /// 2. Earliest snapshot (lowest `id`) of the latest available frame `<= key.now + 1` matching
+    ///    `(color_serial, depth_serial)` across both `pending` and `submitted` (because the title
+    ///    records `dlss::dispatch` before submitting the frame's command list batch),
+    /// 3. Same fallback without the `depth_serial` filter.
+    fn select_earliest_current(&self, same_list_id: u64, key: MatchKey) -> Option<Snapshot> {
         if let Some(s) = self.find_by_id(same_list_id)
             && s.color_serial == key.color_serial
             && s.size == key.render
@@ -306,7 +310,7 @@ impl Channel {
             return Some(s);
         }
         let min_frame = key.now.saturating_sub(key.fresh);
-        let max_frame = key.now.saturating_add(2);
+        let max_frame = key.now.saturating_add(1);
         let fits = |s: &Snapshot| {
             s.color_serial == key.color_serial
                 && s.size == key.render
@@ -315,23 +319,41 @@ impl Channel {
         };
         let submitted = self.submitted.lock().unwrap_or_else(|e| e.into_inner());
         let pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        if key.depth_serial != 0 {
-            if let Some(s) = submitted.iter().rev().find(|s| fits(s) && s.depth_serial == key.depth_serial) {
-                return Some(s.clone());
+        let pick = |require_depth: bool| -> Option<Snapshot> {
+            let mut best: Option<&Snapshot> = None;
+            for s in submitted.iter().chain(pending.iter()) {
+                if !fits(s) || (require_depth && s.depth_serial != key.depth_serial) {
+                    continue;
+                }
+                best = match best {
+                    None => Some(s),
+                    Some(cur) => {
+                        // Prefer exact current frame (`key.now`), else newest frame; within the
+                        // same frame, pick the earliest snapshot (lowest `id`) so multi-list
+                        // transparency captures before the first alpha list runs.
+                        let rank = |f: u64| if f == key.now { u64::MAX } else { f };
+                        let r_new = rank(s.frame);
+                        let r_cur = rank(cur.frame);
+                        if r_new > r_cur || (r_new == r_cur && s.id < cur.id) {
+                            Some(s)
+                        } else {
+                            Some(cur)
+                        }
+                    }
+                };
             }
-            if let Some(s) = pending.iter().rev().find(|s| fits(s) && s.depth_serial == key.depth_serial) {
-                return Some(s.clone());
-            }
+            best.cloned()
+        };
+        if key.depth_serial != 0
+            && let Some(s) = pick(true)
+        {
+            return Some(s);
         }
-        submitted
-            .iter()
-            .rev()
-            .find(|s| fits(s))
-            .or_else(|| pending.iter().rev().find(|s| fits(s)))
-            .cloned()
+        pick(false)
     }
 
-    /// Selects the latest `(before, after)` pair from the SAME command list.
+    /// Selects the current-frame `(before, after)` pair from the SAME command list across both
+    /// `pending` and `submitted` (preferring `frame == key.now` so guides have zero frame lag).
     fn select_pair(
         before: &Channel,
         after: &Channel,
@@ -349,7 +371,7 @@ impl Channel {
             return Some((b, a));
         }
         let min_frame = key.now.saturating_sub(key.fresh);
-        let max_frame = key.now.saturating_add(2);
+        let max_frame = key.now.saturating_add(1);
         let fits = |s: &Snapshot| {
             s.color_serial == key.color_serial
                 && s.size == key.render
@@ -360,29 +382,41 @@ impl Channel {
         let b_sub = before.submitted.lock().unwrap_or_else(|e| e.into_inner());
         let b_pen = before.pending.lock().unwrap_or_else(|e| e.into_inner());
         let match_before = |a: &Snapshot| {
-            b_sub
+            b_pen
                 .iter()
                 .rev()
-                .chain(b_pen.iter().rev())
+                .chain(b_sub.iter().rev())
                 .find(|b| fits(b) && b.list_id == a.list_id && b.frame == a.frame)
                 .cloned()
         };
-        for a in a_sub.iter().rev().chain(a_pen.iter().rev()) {
-            if fits(a)
-                && let Some(b) = match_before(a)
-            {
-                return Some((b, a.clone()));
+        let rank = |f: u64| if f == key.now { u64::MAX } else { f };
+        let mut best: Option<(Snapshot, Snapshot)> = None;
+        for a in a_pen.iter().rev().chain(a_sub.iter().rev()) {
+            if !fits(a) {
+                continue;
+            }
+            let Some(b) = match_before(a) else { continue };
+            let replace = match &best {
+                None => true,
+                Some((_, cur_a)) => {
+                    let r_new = rank(a.frame);
+                    let r_cur = rank(cur_a.frame);
+                    r_new > r_cur || (r_new == r_cur && a.id > cur_a.id)
+                }
+            };
+            if replace {
+                best = Some((b, a.clone()));
             }
         }
-        None
+        best
     }
 }
 
-static BEFORE_TRANSP: Channel = Channel::new();
-static BEFORE_DOF: Channel = Channel::new();
-static AFTER_DOF: Channel = Channel::new();
-static BEFORE_SSS: Channel = Channel::new();
-static AFTER_SSS: Channel = Channel::new();
+static BEFORE_TRANSP: Channel = Channel::new(RING_TRANSP);
+static BEFORE_DOF: Channel = Channel::new(RING_SINGLE);
+static AFTER_DOF: Channel = Channel::new(RING_SINGLE);
+static BEFORE_SSS: Channel = Channel::new(RING_SINGLE);
+static AFTER_SSS: Channel = Channel::new(RING_SINGLE);
 
 /// Resolves the host-texture serial of a bound depth resource (0 when none).
 fn depth_serial_of(depth: usize) -> u64 {
@@ -447,11 +481,13 @@ pub(crate) fn before_draw(
         }
         RrPassKind::DofComposite => {
             if dof_guide_enabled() {
-                let id = BEFORE_DOF.record_copy(list, target, color_serial, 0);
-                if id != 0 {
-                    list.mark_rr_before_dof(id);
-                    return true;
+                if list.rr_before_dof() == 0 {
+                    let id = BEFORE_DOF.record_copy(list, target, color_serial, 0);
+                    if id != 0 {
+                        list.mark_rr_before_dof(id);
+                    }
                 }
+                return list.rr_before_dof() != 0;
             }
             false
         }
@@ -459,21 +495,26 @@ pub(crate) fn before_draw(
             let cut = transparency_cut();
             let trigger = match cut {
                 TransparencyCut::Off => false,
-                TransparencyCut::All => true,
+                TransparencyCut::NonGlass | TransparencyCut::All => true,
                 TransparencyCut::Particles => kind == RrPassKind::ParticleAlpha,
             };
             if trigger && list.rr_before_transp() == 0 {
                 let depth_serial = depth_serial_of(depth);
-                let id = BEFORE_TRANSP.record_copy(list, target, color_serial, depth_serial);
-                if id != 0 {
-                    list.mark_rr_before_transp(id);
-                    super::once!(
-                        info,
-                        cut = ?cut,
-                        pass = ?kind,
-                        pipeline = %pipeline.name,
-                        "Ray Reconstruction: captured ColorBeforeTransparency snapshot"
-                    );
+                let primary_depth = PRIMARY_DEPTH_SERIAL.load(Relaxed);
+                // Only snapshot lists bound to the primary render depth buffer (skips secondary
+                // depth mid-frame alpha worker lists that execute after glass already drew).
+                if primary_depth == 0 || depth_serial == primary_depth {
+                    let id = BEFORE_TRANSP.record_copy(list, target, color_serial, depth_serial);
+                    if id != 0 {
+                        list.mark_rr_before_transp(id);
+                        super::once!(
+                            info,
+                            cut = ?cut,
+                            pass = ?kind,
+                            pipeline = %pipeline.name,
+                            "Ray Reconstruction: captured ColorBeforeTransparency snapshot"
+                        );
+                    }
                 }
             }
             false
@@ -661,6 +702,164 @@ fn run_luminance_diff(
     Some(output)
 }
 
+/// Exact-format merge pass that copies `Color` into `ColorBeforeTransparency` on RT-reflective
+/// glass pixels (plus a 1-pixel 4-neighbor border margin) so DLSS-RR keeps denoising sparse RT
+/// glass reflections while preserving pre-transparency colour on particles, fog, and non-RT alpha.
+const MERGE_GLASS_SOURCE: &str = r#"
+#define RS "RootConstants(num32BitConstants=4, b0), DescriptorTable(SRV(t0, numDescriptors=4), UAV(u0, numDescriptors=1))"
+cbuffer Constants : register(b0) {
+    uint width;
+    uint height;
+    uint flags;
+    uint pad;
+};
+Texture2D<float4> before_in : register(t0);
+Texture2D<float4> color_in : register(t1);
+Texture2D<uint2> glass_layer_in : register(t2);
+Texture2D<float> depth_in : register(t3);
+RWTexture2D<float4> cbt_out : register(u0);
+
+bool is_glass(int2 p) {
+    if (any(p < 0) || any(p >= int2(width, height))) {
+        return false;
+    }
+    uint2 layer = glass_layer_in[p];
+    float gd = asfloat(layer.y);
+    float d = depth_in[p];
+    return (layer.x & 0xffffffu) != 0u && gd > 0.0 && gd >= d * 0.999;
+}
+
+[RootSignature(RS)]
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= width || id.y >= height) {
+        return;
+    }
+    int2 p = int2(id.xy);
+    bool keep_color = is_glass(p)
+        || is_glass(p + int2(-1, 0))
+        || is_glass(p + int2(1, 0))
+        || is_glass(p + int2(0, -1))
+        || is_glass(p + int2(0, 1));
+    cbt_out[id.xy] = keep_color ? color_in[id.xy] : before_in[id.xy];
+}
+"#;
+
+fn merge_glass_pipeline(device: &ID3D12Device) -> Result<&'static DiffPipeline, String> {
+    static MADE: OnceLock<Result<DiffPipeline, String>> = OnceLock::new();
+    MADE.get_or_init(|| {
+        let code = super::compile_cs(MERGE_GLASS_SOURCE, "main")
+            .map_err(|e| format!("colour guide glass merge shader: {e}"))?;
+        let bytes = code.as_slice();
+        // SAFETY: compiled root signature and compute bytecode blob.
+        unsafe {
+            let root: ID3D12RootSignature = device
+                .CreateRootSignature(0, bytes)
+                .map_err(|e| format!("colour guide glass merge root: {e}"))?;
+            let pso: ID3D12PipelineState = device
+                .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                    pRootSignature: std::mem::transmute_copy(&root),
+                    CS: D3D12_SHADER_BYTECODE {
+                        pShaderBytecode: bytes.as_ptr().cast(),
+                        BytecodeLength: bytes.len(),
+                    },
+                    ..Default::default()
+                })
+                .map_err(|e| format!("colour guide glass merge pso: {e}"))?;
+            Ok(DiffPipeline { root, pso })
+        }
+    })
+    .as_ref()
+    .map_err(Clone::clone)
+}
+
+static CBT_MERGED_OUT: Mutex<Option<([u32; 2], DXGI_FORMAT, ID3D12Resource)>> = Mutex::new(None);
+
+fn merge_rt_glass_into_before_transp(
+    host: &HostList,
+    render: [u32; 2],
+    before: &ID3D12Resource,
+    color: &ID3D12Resource,
+    depth: &ID3D12Resource,
+    held: &mut Vec<crate::resource::Held>,
+    fresh: u64,
+) -> Option<ID3D12Resource> {
+    let glass_res = super::glass::latest_layer_resource(fresh)?;
+    let (glass_layer, _) = super::prepared_texture(host, glass_res, "cbt glass mask", held, render).ok()?;
+    // SAFETY: live textures.
+    let (glass_desc, color_desc, depth_desc) = unsafe {
+        (glass_layer.GetDesc(), color.GetDesc(), depth.GetDesc())
+    };
+    if !matches!(glass_desc.Format, DXGI_FORMAT_R32G32_UINT | DXGI_FORMAT_R32G32_TYPELESS) {
+        return None;
+    }
+    let color_fmt = color_desc.Format;
+    let depth_fmt = match depth_desc.Format {
+        DXGI_FORMAT_R32_TYPELESS | DXGI_FORMAT_D32_FLOAT | DXGI_FORMAT_R32_FLOAT => DXGI_FORMAT_R32_FLOAT,
+        DXGI_FORMAT_R24G8_TYPELESS | DXGI_FORMAT_D24_UNORM_S8_UINT => DXGI_FORMAT_R24_UNORM_X8_TYPELESS,
+        _ => DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS,
+    };
+    let device = &crate::host::host()?.device;
+    let pipe = match merge_glass_pipeline(device) {
+        Ok(p) => p,
+        Err(why) => {
+            super::once!(warn, %why, "Ray Reconstruction: glass merge pipeline unavailable");
+            return None;
+        }
+    };
+    let output = {
+        let mut slot = CBT_MERGED_OUT.lock().unwrap_or_else(|e| e.into_inner());
+        match slot.as_ref() {
+            Some((size, fmt, tex)) if *size == render && *fmt == color_fmt => tex.clone(),
+            _ => {
+                let tex = super::convert::texture(device, render, color_fmt).ok()?;
+                *slot = Some((render, color_fmt, tex.clone()));
+                tex
+            }
+        }
+    };
+    let slice = super::alloc_descriptors(device, 5).ok()?;
+    // SAFETY: `before`, `color`, `glass_layer`, `depth` are readable SRV textures; `output` is our
+    // exact-format UAV texture resting in `convert::STATE`; `slice` holds 5 disjoint descriptors.
+    unsafe {
+        let srv = |format: DXGI_FORMAT| D3D12_SHADER_RESOURCE_VIEW_DESC {
+            Format: format,
+            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() },
+            },
+        };
+        device.CreateShaderResourceView(before, Some(&srv(color_fmt)), slice.at(0));
+        device.CreateShaderResourceView(color, Some(&srv(color_fmt)), slice.at(1));
+        device.CreateShaderResourceView(&glass_layer, Some(&srv(DXGI_FORMAT_R32G32_UINT)), slice.at(2));
+        device.CreateShaderResourceView(depth, Some(&srv(depth_fmt)), slice.at(3));
+        let uav = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+            Format: color_fmt,
+            ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
+            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV::default() },
+        };
+        device.CreateUnorderedAccessView(&output, None, Some(&uav), slice.at(4));
+
+        let rest = D3D12_RESOURCE_STATES(super::convert::STATE as i32);
+        let write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        let words: [u32; 4] = [render[0], render[1], 0, 0];
+        let list = &host.list;
+        list.ResourceBarrier(&[crate::host::transition(&output, rest, write)]);
+        list.SetDescriptorHeaps(&[Some(slice.heap.clone())]);
+        list.SetComputeRootSignature(&pipe.root);
+        list.SetPipelineState(&pipe.pso);
+        list.SetComputeRoot32BitConstants(0, words.len() as u32, words.as_ptr().cast(), 0);
+        list.SetComputeRootDescriptorTable(1, slice.gpu_handle());
+        list.Dispatch(render[0].div_ceil(8), render[1].div_ceil(8), 1);
+        list.ResourceBarrier(&[crate::host::transition(&output, write, rest)]);
+        host.keep(before);
+        host.keep(&glass_layer);
+        host.keep(&output);
+    }
+    Some(output)
+}
+
 static DOF_OUT: Mutex<Option<([u32; 2], ID3D12Resource)>> = Mutex::new(None);
 static SSS_OUT: Mutex<Option<([u32; 2], ID3D12Resource)>> = Mutex::new(None);
 
@@ -672,23 +871,22 @@ pub(super) struct Prepared {
 }
 
 /// Gathers `ColorBeforeTransparency`, `DepthOfFieldGuide`, and `ScreenSpaceSubsurfaceScatteringGuide`
-/// at `dlss::dispatch` time for `color_title` and `depth_title`.
+/// at `dlss::dispatch` time for `info`.
 pub(super) fn prepare(
     host: &HostList,
-    color_title: This,
-    color_host: &ID3D12Resource,
-    depth_title: usize,
-    render: [u32; 2],
+    info: &super::DispatchInfo<'_>,
+    held: &mut Vec<crate::resource::Held>,
     fresh: u64,
 ) -> Prepared {
-    note_color(color_title);
+    let render = info.render;
+    note_targets(info.color_title, info.depth_title);
     let color_serial = COLOR_SERIAL.load(Relaxed);
     if color_serial == 0 {
         return Prepared { color_before_transparency: None, dof_guide: None, sss_guide: None };
     }
     // SAFETY: live D3D12 texture.
-    let color_format = unsafe { color_host.GetDesc().Format.0 };
-    let depth_serial = depth_serial_of(depth_title);
+    let color_format = unsafe { info.primary_color.GetDesc().Format.0 };
+    let depth_serial = depth_serial_of(info.depth_title);
     let now = crate::queue::presented() + 1;
 
     let key = MatchKey {
@@ -700,8 +898,25 @@ pub(super) fn prepare(
         fresh,
     };
 
-    let color_before_transparency = if transparency_cut() != TransparencyCut::Off {
-        BEFORE_TRANSP.select(host.rr_before_transp(), key).map(|s| {
+    let cut = transparency_cut();
+    let color_before_transparency = if cut != TransparencyCut::Off {
+        BEFORE_TRANSP.select_earliest_current(host.rr_before_transp(), key).map(|s| {
+            let preserve_rt_glass = matches!(cut, TransparencyCut::NonGlass | TransparencyCut::Particles);
+            if preserve_rt_glass {
+                crate::cardzones::own(host, "layer: RR CBT glass merge");
+                if let Some(merged) = merge_rt_glass_into_before_transp(
+                    host,
+                    render,
+                    &s.texture,
+                    info.primary_color,
+                    info.primary_depth,
+                    held,
+                    fresh,
+                ) {
+                    super::once!(info, "Ray Reconstruction: tagged DLSSD.ColorBeforeTransparency (RT glass preserved)");
+                    return merged;
+                }
+            }
             host.keep(&s.texture);
             super::once!(info, "Ray Reconstruction: tagged DLSSD.ColorBeforeTransparency");
             s.texture
@@ -753,8 +968,10 @@ mod tests {
 
     #[test]
     fn parses_transparency_cut_modes() {
-        assert_eq!(parse_transparency_cut(None), TransparencyCut::All);
+        assert_eq!(parse_transparency_cut(None), TransparencyCut::NonGlass);
+        assert_eq!(parse_transparency_cut(Some("non_glass")), TransparencyCut::NonGlass);
         assert_eq!(parse_transparency_cut(Some("all")), TransparencyCut::All);
+        assert_eq!(parse_transparency_cut(Some("raw")), TransparencyCut::All);
         assert_eq!(parse_transparency_cut(Some("particles")), TransparencyCut::Particles);
         assert_eq!(parse_transparency_cut(Some("ptfx")), TransparencyCut::Particles);
         assert_eq!(parse_transparency_cut(Some("0")), TransparencyCut::Off);
@@ -763,9 +980,12 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn compiles_luminance_diff_shader() {
-        let bytecode = super::super::compile_cs(super::DIFF_SOURCE, "main")
+    fn compiles_luminance_diff_and_glass_merge_shaders() {
+        let diff = super::super::compile_cs(super::DIFF_SOURCE, "main")
             .expect("colour guide diff HLSL must compile");
-        assert!(!bytecode.is_empty());
+        assert!(!diff.is_empty());
+        let merge = super::super::compile_cs(super::MERGE_GLASS_SOURCE, "main")
+            .expect("colour guide glass merge HLSL must compile");
+        assert!(!merge.is_empty());
     }
 }
