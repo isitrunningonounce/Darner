@@ -12393,6 +12393,16 @@ impl HostList {
         Some(layout)
     }
 
+    /// The host layout this list's own barrier entries leave `copy` in so
+    /// far, the last of them; `None` if none names it. Unlike
+    /// [`HostList::layout_now`] it does not start from the lists submitted
+    /// so far: lists are recorded ahead of their submission, so that start
+    /// can be another frame's.
+    pub(crate) fn layout_stated(&self, copy: &std::sync::Arc<crate::resource::HostTexture>) -> Option<u32> {
+        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries.iter().rev().find(|(held, _, _)| std::sync::Arc::ptr_eq(held, copy)).map(|&(_, _, stated)| stated)
+    }
+
     /// A texture of the layer's own (`crate::resource::HostTexture::rest`)
     /// is about to be used in this list in a way that needs legacy state
     /// `wanted`: moved there from the state the list has it in, its resting

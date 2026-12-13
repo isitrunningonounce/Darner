@@ -9,11 +9,9 @@
 //!   barriers made for that use (`crate::barriers`: the layer changes no title texture's
 //!   layout). Darner's last look for the picture's depth, at places of the frame's table the
 //!   miss program does not read, is not taken: nothing says that texture is readable there;
-//! - a mirror's light is added only where the list's own record says the lit image is a
-//!   render target and the colour readable by shaders, or where it cannot tell
-//!   (`HostList::layout_now` knows textures of one subresource).
-
-use std::sync::atomic::{AtomicU64, Ordering};
+//! - a mirror's light writes only the lit image the title's own sky draw renders into next,
+//!   and reads the colour only where it is still in the layout the mask's draw read it in
+//!   (`colour_readable`).
 
 use darner_shader::{ResourceType, RootType};
 use windows::Win32::Foundation::RECT;
@@ -50,9 +48,6 @@ fn miss_estimated_asked() -> bool {
     *ON.get_or_init(|| std::env::var("DARNER_RAYMISS_ESTIMATED").is_ok_and(|v| v.trim() == "1"))
 }
 
-/// Mirror lights recorded and held back because a texture was in another layout.
-static MIRROR_HELD: AtomicU64 = AtomicU64::new(0);
-
 /// Whether a pass of ours may use title texture `resource` in `list` now in a way the
 /// layouts `ok` hold: the list's record of its layout says so, or it has no record of it
 /// (a texture of several subresources; as Darner, the title's order is trusted).
@@ -61,6 +56,37 @@ fn layout_holds(list: &HostList, resource: usize, ok: &[D3D12_BARRIER_LAYOUT]) -
     match list.layout_now(&copy) {
         Some(layout) => ok.iter().any(|l| l.0 as u32 == layout),
         None => true,
+    }
+}
+
+/// The host layouts in which shaders may read a texture.
+const READABLE: [D3D12_BARRIER_LAYOUT; 6] = [
+    D3D12_BARRIER_LAYOUT_COMMON,
+    D3D12_BARRIER_LAYOUT_GENERIC_READ,
+    D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,
+    D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COMMON,
+    D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ,
+    D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_SHADER_RESOURCE,
+];
+
+/// Whether the mirror light may read the view's colour at the sky's draw.
+///
+/// The mask's draw read it with a shader, so it was in a readable layout there, and only a
+/// barrier of the title's moves it after that. When that draw is in this list, every barrier
+/// since is among this list's own entries: `stated_here`, the last of them, decides, and with
+/// none the layout is still the one the mask read it in. Otherwise `before` decides
+/// (`HostList::layout_now`, as before).
+///
+/// Asking `layout_now` alone held the light back on nearly every frame (first house's
+/// bathroom: lit 1 of 356 sky draws, then 0 of 456). For a texture this list has no entry
+/// of, it starts from the lists submitted so far; the title records up to a present ahead,
+/// so those often leave out the lists before this one and give another frame's layout.
+/// No layout is changed either way.
+fn colour_readable(stated_here: Option<u32>, mask_in_this_list: bool, before: impl FnOnce() -> bool) -> bool {
+    match stated_here {
+        Some(layout) => READABLE.iter().any(|l| l.0 as u32 == layout),
+        None if mask_in_this_list => true,
+        None => before(),
     }
 }
 
@@ -348,12 +374,18 @@ impl State {
     /// mask names the image of its surfaces' colour; right before the sky is drawn into its
     /// lit image the light around is added there.
     pub(super) fn mirror_part(&mut self, list: &HostList, p: &HostPipeline) {
-        let Some(part) = p.stages.iter().find_map(|s| s.shader.lighting.mirror) else { return };
+        let Some((stage, part)) = p.stages.iter().find_map(|s| s.shader.lighting.mirror.map(|m| (s, m))) else {
+            return;
+        };
+        crate::mirror::note_program(part, &stage.shader.hash);
         match part {
-            crate::mirror::Part::Mask => self.mirror_colour(p),
+            crate::mirror::Part::Mask => self.mirror_colour(list, p),
             crate::mirror::Part::Sky => {
-                if self.mirror_light(list) {
-                    self.after_foreign(list);
+                if let Some(outcome) = self.mirror_light(list) {
+                    crate::mirror::note(outcome);
+                    if outcome == crate::mirror::Outcome::Lit {
+                        self.after_foreign(list);
+                    }
                 }
             }
         }
@@ -361,7 +393,7 @@ impl State {
 
     /// The draw that makes a mirror view's material mask: the first 2D 8-bit colour texture
     /// among its stages' views is the view's colour.
-    fn mirror_colour(&self, p: &HostPipeline) {
+    fn mirror_colour(&self, list: &HostList, p: &HostPipeline) {
         for stage in &p.stages {
             let t = stage.translated();
             for u in t.used.iter().filter(|u| u.kind == ResourceType::Srv && u.root == RootType::Table) {
@@ -381,7 +413,7 @@ impl State {
                 // SAFETY: a live resource.
                 let d = unsafe { texture.GetDesc() };
                 if d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && matches!(d.Format.0, 27..=29) {
-                    crate::mirror::note_colour(resource);
+                    crate::mirror::note_colour(resource, list.id());
                     return;
                 }
             }
@@ -389,15 +421,18 @@ impl State {
     }
 
     /// Before the sky is drawn into a mirror view's lit image (this draw's first target): the
-    /// light around, added there within the draw's scissor. True if the pass was recorded (it
-    /// leaves its own state on the host list).
-    fn mirror_light(&self, list: &HostList) -> bool {
-        let (Some(&lit), Some(colour)) = (self.targets.first(), crate::mirror::colour()) else {
-            return false;
-        };
-        if crate::mirror::level() == 0.0 || colour == lit || crate::rt::rays_found() {
-            return false;
+    /// light around, added there within the draw's scissor. `Lit` if the pass was recorded (it
+    /// leaves its own state on the host list); `None` where it is not asked for (off, or the
+    /// title's rays run) or the draw has no target.
+    fn mirror_light(&self, list: &HostList) -> Option<crate::mirror::Outcome> {
+        use crate::mirror::Outcome;
+        let &lit = self.targets.first()?;
+        if crate::mirror::level() == 0.0 || crate::rt::rays_found() {
+            return None;
         }
+        let Some(colour) = crate::mirror::colour().filter(|c| c.resource != lit) else {
+            return Some(Outcome::NoColour);
+        };
         let rect = match (self.scissors.first(), self.viewports.first()) {
             (Some(rect), _) => *rect,
             (None, Some(v)) => RECT {
@@ -406,32 +441,53 @@ impl State {
                 right: (v.TopLeftX + v.Width) as i32,
                 bottom: (v.TopLeftY + v.Height) as i32,
             },
-            (None, None) => return false,
+            (None, None) => return Some(Outcome::Refused),
         };
-        // The title's barriers put the lit image in the render-target layout for the sky's
-        // draw; the colour was read by the mask's draw. Not drawn where the list's record says
-        // otherwise (counted).
-        let readable = [
-            D3D12_BARRIER_LAYOUT_COMMON,
-            D3D12_BARRIER_LAYOUT_GENERIC_READ,
-            D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,
-            D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COMMON,
-            D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ,
-            D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_SHADER_RESOURCE,
-        ];
-        if !layout_holds(list, lit, &[D3D12_BARRIER_LAYOUT_RENDER_TARGET]) || !layout_holds(list, colour, &readable) {
-            if MIRROR_HELD.fetch_add(1, Ordering::Relaxed) == 0 {
-                tracing::info!("mirror light: a texture is in another layout here; held back (counted once)");
-            }
-            return false;
+        // The lit image is not asked about: the title's sky draw, right after this, renders
+        // into it, so the title's barriers have it in a layout that holds that. The colour is
+        // read by our pass only where it is still in the layout the mask read it in
+        // ([`colour_readable`]). No layout is changed (CARRY.md row 4).
+        let stated_here = crate::resource::host_copy(colour.resource as This)
+            .filter(|copy| copy.shape() == [1, 1, 1])
+            .and_then(|copy| list.layout_stated(&copy));
+        if !colour_readable(stated_here, colour.list == list.id(), || layout_holds(list, colour.resource, &READABLE)) {
+            return Some(Outcome::Held);
         }
-        crate::mirror::light(list, lit as This, colour as This, rect)
+        Some(if crate::mirror::light(list, lit as This, colour.resource as This, rect) { Outcome::Lit } else { Outcome::Refused })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::miss_left_out;
+    use super::{colour_readable, miss_left_out};
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_BARRIER_LAYOUT_GENERIC_READ, D3D12_BARRIER_LAYOUT_RENDER_TARGET, D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS,
+    };
+
+    /// The mask's draw in this list and no barrier of the colour in it since: read, without
+    /// asking the lists submitted so far (asked alone, they held the bathroom mirror's light
+    /// back on nearly every frame).
+    #[test]
+    fn a_colour_the_list_did_not_move_since_its_mask_is_read() {
+        assert!(colour_readable(None, true, || panic!("not asked")));
+    }
+
+    #[test]
+    fn a_barrier_of_the_list_decides() {
+        let rt = D3D12_BARRIER_LAYOUT_RENDER_TARGET.0 as u32;
+        let ua = D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS.0 as u32;
+        let read = D3D12_BARRIER_LAYOUT_GENERIC_READ.0 as u32;
+        assert!(!colour_readable(Some(rt), true, || panic!("not asked")));
+        assert!(!colour_readable(Some(ua), false, || panic!("not asked")));
+        assert!(colour_readable(Some(read), false, || panic!("not asked")));
+    }
+
+    /// The mask's draw in another list: as before, the layout from the lists submitted so far.
+    #[test]
+    fn a_mask_in_another_list_asks_as_before() {
+        assert!(!colour_readable(None, false, || false));
+        assert!(colour_readable(None, false, || true));
+    }
 
     #[test]
     fn an_explicit_keep_decides_and_the_estimate_is_not_asked() {
