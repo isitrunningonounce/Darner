@@ -23,6 +23,7 @@ mod extra;
 mod file;
 mod lighting;
 mod look;
+mod neural;
 mod menu;
 mod picture;
 mod share;
@@ -654,6 +655,7 @@ pub fn requested_resolution() -> Option<(u32, u32)> {
 }
 
 pub fn load(path: PathBuf) {
+    neural::load(&path);
     let text = match read_text(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {

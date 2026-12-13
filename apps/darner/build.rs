@@ -75,6 +75,40 @@ mod dxc_path;
 use shader_sources::source_files;
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=DARNER_EMBED_DLSS_DIR");
+    let mut models = String::from("const MODELS: &[(&str, &[u8])] = &[");
+    let windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
+    let release = std::env::var("PROFILE").as_deref() == Ok("release");
+    let provided = std::env::var_os("DARNER_EMBED_DLSS_DIR").map(std::path::PathBuf::from);
+    // The folder named by DARNER_EMBED_DLSS_DIR must hold both runtimes. With none named, a
+    // release build embeds them only where target/NativeDLSS5 holds both: a build from
+    // source without NVIDIA's files still builds, with nothing embedded.
+    let asked = provided.is_some();
+    let dir = provided.unwrap_or_else(|| {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/NativeDLSS5")
+    });
+    let names = ["nvngx_dlss.dll", "nvngx_dlssnr.dll"];
+    let there = names.iter().all(|name| dir.join(name).is_file());
+    if windows && release && !asked && !there {
+        println!("cargo:warning=NVIDIA's DLSS runtimes are not embedded: {} does not hold nvngx_dlss.dll and nvngx_dlssnr.dll (set DARNER_EMBED_DLSS_DIR to embed them)", dir.display());
+    }
+    if windows && (asked || (release && there)) {
+        for name in names {
+            let input = dir.join(name);
+            println!("cargo:rerun-if-changed={}", input.display());
+            let path = input.canonicalize().unwrap_or_else(|error| {
+                panic!(
+                    "Windows releases require NVIDIA's signed DLSS runtimes. Could not open {}: {error}. Set DARNER_EMBED_DLSS_DIR to the folder containing both signed DLLs.",
+                    input.display()
+                )
+            });
+            let path = path.to_str().expect("runtime path must be UTF-8");
+            models.push_str(&format!("({name:?}, include_bytes!({path:?})),"));
+        }
+    }
+    models.push_str("];");
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(out.join("embedded_dlss.rs"), models).expect("write embedded DLSS manifest");
     println!("cargo:rustc-check-cfg=cfg(darner_profile_train)");
     println!("cargo:rerun-if-env-changed=DARNER_PROFILE_TRAIN");
     if std::env::var("DARNER_PROFILE_TRAIN").as_deref() == Ok("1") {

@@ -283,6 +283,9 @@ fn training_snapshot() -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+mod embedded_dlss;
+
 fn main() -> Result<()> {
     #[cfg(darner_profile_train)]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--profile-self-test")) {
@@ -428,6 +431,11 @@ fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
             // NVIDIA's and AMD's files this start would use and lacks, offered once (Darner's
             // start), before the menu's choices prepare anything from their folders.
             if execute {
+
+                #[cfg(windows)]
+                if let Err(error) = embedded_dlss::install() {
+                    eprintln!("Embedded NVIDIA runtime setup failed: {error}");
+                }
                 sdk_offer::at_start(&exe);
             }
             // The start options chosen in the settings menu, where the

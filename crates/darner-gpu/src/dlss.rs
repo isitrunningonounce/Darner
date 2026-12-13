@@ -56,6 +56,7 @@ use windows::core::Interface;
 use crate::object::This;
 
 pub(crate) mod rr;
+pub mod neural;
 pub use crate::draw::set_reflection_routes;
 pub use rr::set_reflection_quality;
 
@@ -914,6 +915,8 @@ unsafe extern "C" fn ngx_log(message: *const u8, _level: u32, _feature: i32) {
     }
     // SAFETY: NGX passes a terminated string, valid for the call.
     let text = unsafe { std::ffi::CStr::from_ptr(message.cast()) };
+    #[cfg(test)]
+    eprintln!("NGX: {}", text.to_string_lossy().trim_end());
     // This callback is registered only when DARNER_DLSS_LOG=1. Keep it at INFO
     // so an opt-in NGX capture is available in ordinary release builds too;
     // the release logging cap intentionally filters DEBUG events.
@@ -1003,6 +1006,10 @@ fn preset_name(preset: u32) -> String {
 pub fn prepare() -> Result<String, String> {
     let _zone = darner_tracy::zone!("upscaler: prepare");
     let host = crate::host::host().ok_or("no host D3D12 device")?;
+    prepare_device(&host.device)
+}
+
+fn prepare_device(device: &windows::Win32::Graphics::Direct3D12::ID3D12Device) -> Result<String, String> {
     let (module, core) = load_core()?;
     let init = export(module, c"NVSDK_NGX_D3D12_Init_ProjectID")?;
     let get_capability = export(module, c"NVSDK_NGX_D3D12_GetCapabilityParameters")?;
@@ -1058,7 +1065,7 @@ pub fn prepare() -> Result<String, String> {
             NGX_ENGINE_CUSTOM,
             c"1.0".as_ptr().cast(),
             data.as_ptr(),
-            host.device.as_raw(),
+            device.as_raw(),
             NGX_VERSION_API,
             info,
         )

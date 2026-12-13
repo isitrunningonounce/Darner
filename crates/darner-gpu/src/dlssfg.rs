@@ -797,11 +797,18 @@ pub(crate) struct Dispatched {
 
 /// Our copies of a frame's depth and motion vectors. Whoever names them in
 /// a list holds a share until the list has run.
-struct InputCopies {
+pub(crate) struct InputCopies {
     depth: ID3D12Resource,
     vectors: ID3D12Resource,
     /// Width, height and format of the title's two textures.
     made_for: [(u64, u32, i32); 2],
+}
+
+impl InputCopies {
+    /// The copies of the depth and the motion vectors, at rest where shaders read them.
+    pub(crate) fn textures(&self) -> (&ID3D12Resource, &ID3D12Resource) {
+        (&self.depth, &self.vectors)
+    }
 }
 
 /// A frame's inputs, from its dispatch to its present.
@@ -830,6 +837,38 @@ static PENDING_ANY: AtomicBool = AtomicBool::new(false);
 
 /// The inputs of the dispatch last submitted, until a present takes them.
 static SUBMITTED: Mutex<Option<Inputs>> = Mutex::new(None);
+/// Counts the inputs that came to [`SUBMITTED`]: a present with the count of the one before
+/// has no frame of its own.
+static SUBMITTED_SERIAL: AtomicU64 = AtomicU64::new(0);
+
+/// A frame's depth and motion vectors for the neural pass at the present
+/// (`crate::dlss::neural`): the copies frame generation takes, not taken from it.
+pub(crate) struct NeuralInputs {
+    pub(crate) copies: Arc<InputCopies>,
+    pub(crate) render: [u32; 2],
+    pub(crate) vectors_size: [u32; 2],
+    pub(crate) vectors_scale: [f32; 2],
+    pub(crate) depth_inverted: bool,
+    pub(crate) reset: bool,
+    /// Which inputs these are ([`SUBMITTED_SERIAL`]).
+    pub(crate) serial: u64,
+}
+
+/// The inputs of the frame the present that comes shows, if any came. Called before
+/// [`present`], which takes them.
+pub(crate) fn neural_inputs() -> Option<NeuralInputs> {
+    let submitted = held(&SUBMITTED);
+    let inputs = submitted.as_ref()?;
+    Some(NeuralInputs {
+        copies: inputs.copies.clone(),
+        render: inputs.render,
+        vectors_size: inputs.vectors_size,
+        vectors_scale: inputs.vectors_scale,
+        depth_inverted: inputs.depth_inverted,
+        reset: inputs.reset,
+        serial: SUBMITTED_SERIAL.load(Relaxed),
+    })
+}
 
 // Since the last report.
 /// By generator ([`Generator::index`]).
@@ -924,7 +963,8 @@ pub(crate) const CARD_INPUTS: &str = "layer: frame generation's copies of depth 
 pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
     crate::moviegate::scene_upscaled();
     // Streamline's frame generation (`crate::slfg`) tags the same copies.
-    if generated_each() == 0 && !(crate::slfg::live() && asked() != 0) {
+    // The neural pass at the present (`crate::dlss::neural`) reads the same copies.
+    if generated_each() == 0 && !(crate::slfg::live() && asked() != 0) && !crate::dlss::neural::enabled() {
         return;
     }
     let _zone = darner_tracy::zone!("frame generation: copy the frame's inputs");
@@ -1010,6 +1050,7 @@ pub(crate) fn submitted(lists: &[This]) {
             // A dispatch no present took: its reset still counts.
             inputs.reset |= submitted.as_ref().is_some_and(|earlier| earlier.reset);
             *submitted = Some(inputs);
+            SUBMITTED_SERIAL.fetch_add(1, Relaxed);
         }
     }
     PENDING_ANY.store(!pending.is_empty(), Relaxed);
@@ -2215,6 +2256,8 @@ pub(crate) fn present(
     // plane of the present ([`crate::hudless`]).
     let hudless = if over.is_empty() { hudless } else { None };
     let ran = p.run(host, CARD_KEPT, |list, zones| {
+        // The neural pass first: the picture kept and generated from is its result.
+        crate::dlss::neural::at_present(host, list, shown, size);
         if feature.is_none() {
             made = Some(make_feature(list, wanted).map(Arc::new));
             feature = made.clone().flatten();

@@ -17535,6 +17535,9 @@ impl Host {
         let streamline = crate::slfg::live();
         // (The benchmark record times the host's Present call.)
         let call_began = crate::bench::get().map(|_| std::time::Instant::now());
+        // The neural pass (`crate::dlss::neural`) takes the frame's depth and motion vectors
+        // before frame generation's present does.
+        crate::dlss::neural::frame_inputs();
         if !streamline
             && crate::dlssfg::present(self, &p.swap_chain, shown, &laid, [own.0, own.1], [width, height], format, read_now || fg_held)
         {
@@ -17583,6 +17586,8 @@ impl Host {
             // Its card time under its own name; it goes with the
             // submission made of it below (`crate::cardzones::layer`).
             crate::cardzones::layer(list, false, "layer: the present's copy");
+            // The neural pass on the picture as shown, before it is copied or drawn.
+            crate::dlss::neural::at_present(self, list, shown, [own.0, own.1]);
             let reads = if whole { crate::barriers::ACCESS_COPY_SOURCE } else { crate::barriers::ACCESS_SHADER_RESOURCE };
             let (mut read, mut unread) = crate::barriers::bracket(shown, reads);
             for plane in &over {

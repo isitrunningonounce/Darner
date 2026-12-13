@@ -815,26 +815,26 @@ mod sampler {
                     g.push(metric(t("perf.output"), format!("{w}X{h}{hdr}"), theme::TEXT));
                 }
                 let (upscaler, on) = match crate::dlss::upscaler() {
-                    crate::dlss::DLSS => ("DLSS".to_owned(), true),
+                    crate::dlss::DLSS => (if crate::dlss::neural::running() { "DLSS 5" } else { "DLSS" }.to_owned(), true),
                     crate::dlss::FSR => ("FSR".to_owned(), true),
                     crate::dlss::DITTO => ("DITTOSR".to_owned(), true),
                     _ => (t("perf.upscaler.own").to_uppercase(), false),
                 };
                 g.push(metric(t("perf.upscaler"), upscaler, if on { theme::CYAN } else { theme::MUTED }));
-                let (each, _, _, _) = super::generation();
-                match crate::dlssfg::running() {
-                    Some(made) => {
-                        let times = crate::dlssfg::generated_each() + 1;
-                        let shown = if each > 1 { format!("  {:.0} FPS", fps * each as f32) } else { String::new() };
-                        g.push(StatRow::Metric {
-                            label: t("perf.frame_gen").to_uppercase(),
-                            value: format!("{} {times}X{shown}", made.name()).to_uppercase(),
-                            color: theme::MINT,
-                            bold: true,
-                            small: false,
-                        });
-                    }
-                    None => g.push(metric(t("perf.frame_gen"), t("perf.off").to_uppercase(), theme::MUTED)),
+                // By `generation`, which knows Streamline's frame generation too: asked of
+                // darner's own alone (`crate::dlssfg::running`), the row said OFF while
+                // Streamline generated (2026-12-13).
+                let (each, name, _, _) = super::generation();
+                if each > 1 {
+                    g.push(StatRow::Metric {
+                        label: t("perf.frame_gen").to_uppercase(),
+                        value: format!("{name} {each}X  {:.0} FPS", fps * each as f32).to_uppercase(),
+                        color: theme::MINT,
+                        bold: true,
+                        small: false,
+                    });
+                } else {
+                    g.push(metric(t("perf.frame_gen"), t("perf.off").to_uppercase(), theme::MUTED));
                 }
                 let (reflex, on) = match crate::reflex::mode_now() {
                     2 => (t("perf.reflex.boost"), true),
@@ -1031,15 +1031,16 @@ mod sampler {
                     rows.push(line(t("perf.output"), format!("{w}x{h}{hdr}"), Tone::Value));
                 }
                 let upscaler = match crate::dlss::upscaler() {
-                    crate::dlss::DLSS => "DLSS".to_owned(),
+                    crate::dlss::DLSS => if crate::dlss::neural::running() { "DLSS 5" } else { "DLSS" }.to_owned(),
                     crate::dlss::FSR => "FSR".to_owned(),
                     crate::dlss::DITTO => "DittoSR".to_owned(),
                     _ => t("perf.upscaler.own").to_owned(),
                 };
                 rows.push(line(t("perf.upscaler"), upscaler, Tone::Value));
-                let generation = match crate::dlssfg::running() {
-                    Some(g) => format!("{} {}x", g.name(), crate::dlssfg::generated_each() + 1),
-                    None => t("perf.off").to_owned(),
+                // (as the painted panel's row: Streamline's frame generation too)
+                let generation = match super::generation() {
+                    (each, name, _, _) if each > 1 => format!("{name} {each}x"),
+                    _ => t("perf.off").to_owned(),
                 };
                 rows.push(line(t("perf.frame_gen"), generation, Tone::Value));
                 let reflex = match crate::reflex::mode_now() {
