@@ -1,3 +1,3 @@
 # Releases
 
-Darner releases are published on [gtahub](https://git.gtahub.st/TrustNo1/Darner/releases). The `base-next` branch has no release yet; until it replaces `main`, play the latest release built from `main`.
+Darner releases are published on [gtahub](https://git.gtahub.st/TrustNo1/Darner/releases).
