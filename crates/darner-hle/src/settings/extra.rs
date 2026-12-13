@@ -592,6 +592,12 @@ pub(super) fn fixed(i: usize) -> bool {
     }
 }
 
+/// Whether a start option's variable, of the value `value`, chooses for it:
+/// set and not blank (cmd keeps the space of `set DARNER_CONTROLS= && ...`).
+pub fn env_chooses(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| !v.to_string_lossy().trim().is_empty())
+}
+
 /// The variables `darner run` set from the menu's file (not fixed by the user).
 static SET_BY_MENU: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 

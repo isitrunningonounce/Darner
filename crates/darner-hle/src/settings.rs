@@ -468,7 +468,7 @@ fn ours_status(target: Target) -> String {
 
 pub use tools::{first_start_auto_detect, fit_resolution_to_monitor};
 pub use lighting::lighting_choices;
-pub use extra::{PRELOAD_WORKERS, restart_to_clear_shaders, restart_to_preload, set_by_menu, shader_heap_is};
+pub use extra::{PRELOAD_WORKERS, env_chooses, restart_to_clear_shaders, restart_to_preload, set_by_menu, shader_heap_is};
 /// F1 > Advanced: the variables its rows ask of the next start (`advanced`).
 pub use advanced::start_vars as advanced_start_vars;
 pub use extra::MAP_KEY_SPEEDS;
