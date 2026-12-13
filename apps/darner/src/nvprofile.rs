@@ -435,15 +435,29 @@ pub fn status(extra: &[String]) -> Result<()> {
 
 /// Effective heap in MiB (unset means driver default), and whether a basename write targets it.
 /// An unavailable driver or failed lookup is unknown, not the 512 MiB default.
+/// So is a start under Wine (Proton): its NvAPI is a stand-in without the Windows driver's
+/// profiles, the heap it reports as unset is not the driver's 512 MiB, and the Linux driver
+/// has no such setting to raise. Unknown, nothing offers or warns about the heap.
 pub fn startup_heap(exe: Result<String>) -> Option<(Option<u32>, bool)> {
-    let drs = Drs::open().ok()?;
-    match exe.and_then(|key| drs.report_heap(&key, Some("nvidia         effective application"))) {
-        Ok(read) => Some(read),
-        Err(error) => {
-            eprintln!("nvidia         effective shader heap unknown: {error}");
-            None
+    heap_unless_wine(crate::bare_start::running_under_wine(), || {
+        let drs = Drs::open().ok()?;
+        match exe.and_then(|key| drs.report_heap(&key, Some("nvidia         effective application"))) {
+            Ok(read) => Some(read),
+            Err(error) => {
+                eprintln!("nvidia         effective shader heap unknown: {error}");
+                None
+            }
         }
+    })
+}
+
+/// `read` unless under Wine, where the heap is unknown and not read at all.
+fn heap_unless_wine(wine: bool, read: impl FnOnce() -> Option<(Option<u32>, bool)>) -> Option<(Option<u32>, bool)> {
+    if wine {
+        eprintln!("nvidia         shader heap not read under Wine (a Windows driver profile setting)");
+        return None;
     }
+    read()
 }
 
 pub fn install(mb: u32, exes: &[String]) -> Result<()> {
@@ -522,6 +536,16 @@ pub fn remove() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn under_wine_the_heap_is_unknown_and_not_read() {
+        // Proton's NvAPI answers "not set" for the heap: under Wine that is no 512 MiB heap.
+        let mut asked = false;
+        assert_eq!(heap_unless_wine(true, || { asked = true; Some((None, true)) }), None);
+        assert!(!asked);
+        assert_eq!(heap_unless_wine(false, || Some((None, true))), Some((None, true)));
+        assert_eq!(heap_unless_wine(false, || Some((Some(2048), false))), Some((Some(2048), false)));
+    }
 
     #[test]
     fn the_heap_is_set_in_a_profile_the_full_path_puts_the_executable_in() {
