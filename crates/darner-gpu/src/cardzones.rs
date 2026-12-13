@@ -1029,7 +1029,47 @@ pub(crate) fn report() {
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
     // Rank actual passes separately from gaps. Times on different queues
     // can overlap, so never sum the two into a frame duration.
+    // `DARNER_CARD_TIMES=all`: 60 of each queue's in place of 8, and each queue's sums by
+    // kind first (every pass, listed or not), so that a frame spread over many small passes
+    // shows where it is.
+    let most = if std::env::var("DARNER_CARD_TIMES").is_ok_and(|v| v.trim() == "all") { 60 } else { 8 };
     for (queue, tag) in ["graphics", "compute"].into_iter().enumerate() {
+        if most > 8 {
+            let mut kinds: [(f64, f64, u32); 4] = [(0.0, 0.0, 0); 4];
+            let mut between = 0.0;
+            for (ms, stretches, _, name) in &all {
+                if name.ends_with(" (compute queue)") != (queue == 1) {
+                    continue;
+                }
+                if name.starts_with(BETWEEN) {
+                    // (the one named just that is all of it; the others are its parts)
+                    if name.strip_suffix(" (compute queue)").unwrap_or(name) == BETWEEN {
+                        between += *ms;
+                    }
+                    continue;
+                }
+                let kind = if name.starts_with("draws") {
+                    0
+                } else if name.starts_with("compute") {
+                    1
+                } else if name.starts_with("layer") {
+                    2
+                } else {
+                    3
+                };
+                kinds[kind].0 += *ms;
+                kinds[kind].1 += *stretches;
+                kinds[kind].2 += 1;
+            }
+            let [d, c, l, o] = kinds;
+            tracing::info!(
+                "card times: {tag} queue sums, ms/frame (stretches/frame, kinds): draws {:.2} ({:.0}, {}), compute {:.2} ({:.0}, {}), \
+                 the layer's {:.2} ({:.0}, {}), other {:.2} ({:.0}, {}); all {:.2}; between lists {:.2}",
+                d.0, d.1, d.2, c.0, c.1, c.2, l.0, l.1, l.2, o.0, o.1, o.2,
+                d.0 + c.0 + l.0 + o.0,
+                between,
+            );
+        }
         let mut rank = 0;
         for (ms, stretches, peak, name) in &all {
             if name.starts_with(BETWEEN) || name.ends_with(" (compute queue)") != (queue == 1) {
@@ -1037,7 +1077,7 @@ pub(crate) fn report() {
             }
             rank += 1;
             tracing::info!("card times: {tag} queue #{rank}: {ms:.3} ms/frame, {stretches:.1} stretches/frame, peak {peak:.3} ms | {name}");
-            if rank == 8 {
+            if rank == most {
                 break;
             }
         }
