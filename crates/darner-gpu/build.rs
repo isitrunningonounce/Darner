@@ -32,6 +32,13 @@ fn forwarder() {
     println!("cargo:rerun-if-changed=forward/nvngx.rs");
     let var = |name: &str| std::env::var_os(name).expect("cargo sets it");
     let out = std::path::PathBuf::from(var("OUT_DIR")).join("darner_nvngx.dll");
+    // A cross build names its linker to cargo (cargo-xwin: lld-link), which hands it to build
+    // scripts as RUSTC_LINKER. Without it rustc looks for MSVC's link.exe, which Linux lacks.
+    let linker = std::env::var_os("RUSTC_LINKER").map(|path| {
+        let mut arg = std::ffi::OsString::from("linker=");
+        arg.push(path);
+        ["-C".into(), arg]
+    });
     let status = std::process::Command::new(var("RUSTC"))
         .args(["--crate-type", "cdylib", "--crate-name", "darner_nvngx", "--edition", "2021"])
         .args(["-C", "opt-level=2", "-C", "panic=abort", "-C", "strip=symbols", "-C", "target-feature=+crt-static"])
@@ -42,6 +49,7 @@ fn forwarder() {
         .arg("-o")
         .arg(&out)
         .arg("forward/nvngx.rs")
+        .args(linker.into_iter().flatten())
         .status()
         .expect("rustc runs");
     assert!(status.success(), "the DLSS 5 forwarder did not compile");
