@@ -337,6 +337,13 @@ fn clamp() -> Option<&'static Clamp> {
         .as_ref()
 }
 
+/// A clamp pipeline made on `device`, before [`host`] is set: for what the
+/// host says of itself in its cached blob while the host device is made
+/// (`crate::pipeline::blobs::refuse_broken_vkd3d`).
+pub(crate) fn pipeline_on(device: &ID3D12Device) -> Option<ID3D12PipelineState> {
+    make_for(device).ok().map(|c| c.pso)
+}
+
 /// The clamp's pipeline: one of our own that any run can make, for what
 /// the host says of itself in a pipeline's cached blob
 /// (`crate::pipeline::blobs`).
