@@ -406,10 +406,8 @@ fn make_pipelines(dir: &Path, entries: &[pipelines::Entry], made: &pipelines::Ma
                     // Parked here while paused or over the preload's limit (off unless
                     // DARNER_PRELOAD_CONTROLS=1): no chunk is taken and no child started, so
                     // the silent-child watchdog has nothing to time.
-                    'chunks: while let Some(range) = {
-                        crate::preload_gate::wait_turn(slot, threads);
-                        queue.take()
-                    } {
+                    'chunks: while crate::preload_gate::wait_turn(slot, threads, &|| queue.has_pending()) {
+                        let Some(range) = queue.take() else { break };
                         let mut rest = &todo[range];
                         let mut failed_starts = 0;
                         while !rest.is_empty() {

@@ -75,6 +75,11 @@ impl Queue {
         Queue { chunks, next: AtomicUsize::new(0) }
     }
 
+    /// Whether a worker can still claim a chunk.
+    pub fn has_pending(&self) -> bool {
+        self.next.load(Ordering::Relaxed) < self.chunks.len()
+    }
+
     /// The next chunk, or none when all are taken.
     pub fn take(&self) -> Option<Range<usize>> {
         self.chunks.get(self.next.fetch_add(1, Ordering::Relaxed)).cloned()

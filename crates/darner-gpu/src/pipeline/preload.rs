@@ -280,7 +280,7 @@ pub fn drawn_keys() -> HashSet<String> {
 /// `threads` threads: the first step of a preload, so that the children that
 /// make the pipelines find each translation made. `each` is told how many are
 /// done (after each) and how many there are. Returns how many did not translate.
-pub fn translate(dir: &Path, threads: usize, slot: impl Fn(usize, usize) + Sync, each: impl Fn(usize, usize) + Sync) -> io::Result<(usize, Made)> {
+pub fn translate(dir: &Path, threads: usize, slot: impl Fn(usize, usize, &dyn Fn() -> bool) -> bool + Sync, each: impl Fn(usize, usize) + Sync) -> io::Result<(usize, Made)> {
     let index = read_index(dir)?;
     let mut places: Vec<(Place, u64)> = index.shaders.iter().map(|(&short, &place)| (place, short)).collect();
     places.sort_unstable();
@@ -296,8 +296,7 @@ pub fn translate(dir: &Path, threads: usize, slot: impl Fn(usize, usize) + Sync,
             let (places, next, done, failed, path, slot, each, made) = (&places, &next, &done, &failed, &path, &slot, &each, &made);
             s.spawn(move || {
                 let Ok(mut file) = File::open(path) else { return };
-                loop {
-                    slot(t, threads);
+                while slot(t, threads, &|| next.load(Ordering::Relaxed) < total) {
                     let Some(&((at, len), short)) = places.get(next.fetch_add(1, Ordering::Relaxed)) else { return };
                     let ok = read_at(&mut file, at, len).is_ok_and(|container| {
                         // The translation depends on the host's view heap (`probe_view_limit`).

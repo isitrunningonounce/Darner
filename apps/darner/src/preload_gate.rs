@@ -105,11 +105,15 @@ impl Gate {
         self.paused.load(Ordering::Relaxed) || slot >= slots(self.percent.load(Ordering::Relaxed), threads)
     }
 
-    /// Returns when thread `slot` of `threads` may take its next piece of work.
-    fn wait(&self, slot: usize, threads: usize) {
+    /// Waits for permission to take work, or returns false when none remains.
+    fn wait(&self, slot: usize, threads: usize, pending: &dyn Fn() -> bool) -> bool {
         while self.parked(slot, threads) {
+            if !pending() {
+                return false;
+            }
             std::thread::sleep(PARKED);
         }
+        true
     }
 }
 
@@ -122,11 +126,9 @@ pub(crate) fn enabled() -> bool {
 }
 
 /// Called by a worker thread (number `slot` from 0, of `threads` in its step) before it
-/// takes its next piece of work. Returns at once when the controls are off.
-pub(crate) fn wait_turn(slot: usize, threads: usize) {
-    if enabled() {
-        GATE.wait(slot, threads);
-    }
+/// takes its next piece of work. When the controls are off, let it take work immediately.
+pub(crate) fn wait_turn(slot: usize, threads: usize, pending: &dyn Fn() -> bool) -> bool {
+    !enabled() || GATE.wait(slot, threads, pending)
 }
 
 /// Reads the control lines from `input` until it ends; each one understood is applied to `gate`.
@@ -211,7 +213,7 @@ mod tests {
         let (done, waiter) = (Arc::new(AtomicBool::new(false)), Arc::clone(&gate));
         let flag = Arc::clone(&done);
         let t = std::thread::spawn(move || {
-            waiter.wait(0, 4);
+            assert!(waiter.wait(0, 4, &|| true));
             flag.store(true, Ordering::SeqCst);
         });
         std::thread::sleep(Duration::from_millis(250));
@@ -219,6 +221,38 @@ mod tests {
         gate.apply(Control::Go);
         t.join().unwrap();
         assert!(done.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_limited_worker_exits_when_other_workers_take_the_last_chunk() {
+        use std::sync::{Arc, mpsc};
+
+        let gate = Arc::new(Gate::new());
+        gate.apply(Control::Limit(50));
+        let work_left = Arc::new(AtomicBool::new(true));
+        let (seen_check, observed) = mpsc::channel();
+        let (finished, result) = mpsc::channel();
+        let worker_gate = Arc::clone(&gate);
+        let pending = Arc::clone(&work_left);
+        let worker = std::thread::spawn(move || {
+            let checked = std::cell::Cell::new(false);
+            let allowed = worker_gate.wait(1, 2, &|| {
+                let more = pending.load(Ordering::Acquire);
+                if !checked.replace(true) {
+                    seen_check.send(()).unwrap();
+                }
+                more
+            });
+            finished.send(allowed).unwrap();
+        });
+        observed.recv_timeout(Duration::from_secs(2)).unwrap();
+        work_left.store(false, Ordering::Release);
+        let after_drain = result.recv_timeout(Duration::from_secs(2));
+
+        // Release the worker independently so a regression cannot hang the test.
+        gate.apply(Control::Limit(100));
+        worker.join().unwrap();
+        assert_eq!(after_drain, Ok(false));
     }
 
     #[test]
@@ -240,7 +274,7 @@ mod tests {
         // The test environment does not set the switch; nothing waits.
         if std::env::var_os("DARNER_PRELOAD_CONTROLS").is_none() {
             assert!(!enabled());
-            wait_turn(5, 1);
+            assert!(wait_turn(5, 1, &|| panic!("controls are off")));
         }
     }
 }
