@@ -211,6 +211,10 @@ mod tests {
         assert_eq!(language_tag("en"), Some("en"));
         assert_eq!(language_tag("en-GB"), Some("en"));
         assert_eq!(language_tag("en_US.UTF-8"), Some("en"));
+        assert_eq!(language_tag("cs"), Some("cs"));
+        assert_eq!(language_tag("cs-CZ"), Some("cs"));
+        assert_eq!(language_tag("cs_CZ.UTF-8"), Some("cs"));
+        assert_eq!(language_name("cs"), Some("Čeština"));
         assert_eq!(language_tag("de-AT"), Some("de"));
         assert_eq!(language_tag("fr-CA"), Some("fr"));
         assert_eq!(language_tag("es-ES"), Some("es"));
@@ -242,6 +246,7 @@ mod tests {
             "zh-CN"
         );
         assert_eq!(tag(select_index(None, Some("SYSTEM"), ["de-DE"])), "de");
+        assert_eq!(tag(select_index(None, None, ["cs-CZ", "en-US"])), "cs");
         // An unknown explicit tag falls back to English rather than picking a different language.
         assert_eq!(tag(select_index(Some("xx-YY"), Some("zh-CN"), ["zh-CN"])), "en");
     }
@@ -283,7 +288,7 @@ mod tests {
     #[test]
     fn every_catalog_is_sorted_unique_complete_and_keeps_english_placeholders() {
         let english = &CATALOGS[ENGLISH];
-        assert_eq!(CATALOGS.len(), 11, "expected 11 bundled languages");
+        assert_eq!(CATALOGS.len(), 12, "expected 12 bundled languages");
         let mut seen_names = Vec::<&str>::new();
         for locale in CATALOGS {
             for id in std::iter::once(locale.tag).chain(locale.aliases.iter().copied()) {
