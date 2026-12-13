@@ -9,6 +9,7 @@ mod convert;
 pub(crate) mod energy;
 pub(crate) mod gbuffer;
 pub(crate) mod glass;
+pub(crate) mod glass_smudge;
 pub(crate) mod hit;
 pub(crate) mod object_motion;
 pub(crate) mod responsivity;
@@ -843,6 +844,8 @@ pub(super) struct Guides {
     pub dof_guide: Option<ID3D12Resource>,
     pub sss_guide: Option<ID3D12Resource>,
     pub responsivity_mask: Option<ID3D12Resource>,
+    pub transparency_layer: Option<ID3D12Resource>,
+    pub transparency_mvecs: Option<ID3D12Resource>,
     pub reflector_depth: Option<ID3D12Resource>,
     pub hit_owners: Option<usize>,
     pub view: View,
@@ -1115,17 +1118,35 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
             dof_guide,
             sss_guide,
             responsivity_mask,
+            transparency_layer: None,
+            transparency_mvecs: None,
             reflector_depth,
             hit_owners,
             view,
             packed: true,
             _held: held,
         };
-        if exact_jitter {
-            attach_specular_motion(host, info, &mut guides);
+        let prior = if exact_jitter {
+            attach_specular_motion(host, info, &mut guides)
         } else {
             VIEW_SEQ.fetch_add(1, Relaxed);
-        }
+            None
+        };
+        let mvec_scale = specular_mvec_scale(info.mvec_scale, info.render);
+        crate::cardzones::own(host, "layer: RR glass smudge");
+        let smudge = glass_smudge::record(
+            host,
+            info.render,
+            info.primary_depth,
+            info.primary_motion,
+            &guides.view,
+            prior.as_ref(),
+            mvec_scale,
+            &mut guides._held,
+            FRESH_FRAMES,
+        );
+        guides.transparency_layer = smudge.transparency_layer;
+        guides.transparency_mvecs = smudge.transparency_mvecs;
         return Some(guides);
     }
 
@@ -1189,6 +1210,8 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
         dof_guide,
         sss_guide,
         responsivity_mask,
+        transparency_layer: None,
+        transparency_mvecs: None,
         reflector_depth: None,
         hit_owners: None,
         view,
@@ -1211,8 +1234,9 @@ fn specular_mvec_scale(pixel_scale: [f32; 2], render: [u32; 2]) -> [f32; 2] {
 }
 
 /// Builds specular motion vectors from the converted hit distance and reflected-object
-/// transforms, replacing `specular_hit_distance` when successful.
-fn attach_specular_motion(host: &crate::host::HostList, info: &DispatchInfo<'_>, guides: &mut Guides) {
+/// transforms, replacing `specular_hit_distance` when successful. Returns the previous frame's
+/// camera view when continuous (for glass-pane reprojection).
+fn attach_specular_motion(host: &crate::host::HostList, info: &DispatchInfo<'_>, guides: &mut Guides) -> Option<View> {
     let seq = VIEW_SEQ.fetch_add(1, Relaxed) + 1;
     let previous = {
         let mut last = LAST_VIEW.lock().unwrap_or_else(|e| e.into_inner());
@@ -1220,13 +1244,13 @@ fn attach_specular_motion(host: &crate::host::HostList, info: &DispatchInfo<'_>,
         *last = Some((seq, guides.view));
         prev
     };
+    let prior = previous.filter(|_| !info.reset && !switching(true));
     if guides.specular_motion.is_some() {
-        return;
+        return prior;
     }
     let Some(hit_tex) = guides.specular_hit_distance.as_ref() else {
-        return;
+        return prior;
     };
-    let prior = previous.filter(|_| !info.reset && !switching(true));
     let mvec_scale = specular_mvec_scale(info.mvec_scale, info.render);
     crate::cardzones::own(host, "layer: RR object motion");
     let recorded = object_motion::prepare(host, info.render, &guides.view, prior.as_ref(), guides.hit_owners)
@@ -1255,6 +1279,7 @@ fn attach_specular_motion(host: &crate::host::HostList, info: &DispatchInfo<'_>,
         }
         Err(why) => once!(warn, "Ray Reconstruction: specular motion unavailable, hit distance tagged: {why}"),
     }
+    prior
 }
 
 fn warn_undenoised_fallback() {

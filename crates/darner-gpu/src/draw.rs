@@ -3173,8 +3173,9 @@ impl State {
         memory: Option<&crate::memory::Ready>,
     ) -> u32 {
         use darner_shader::emit::{
-            REFLECTION_KEEP_MASK, USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK, USER_REFLECTION_FRAME,
-            USER_REFLECTION_RESOLVE, USER_VIEW_ADDRESS, USER_VIEW_BIAS, USER_ZERO, WATER_RESOLVE_EXTENT,
+            REFLECTION_KEEP_MASK, USER_GLASS_SMUDGE_UAV, USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK,
+            USER_REFLECTION_FRAME, USER_REFLECTION_RESOLVE, USER_VIEW_ADDRESS, USER_VIEW_BIAS, USER_ZERO,
+            WATER_RESOLVE_EXTENT,
         };
         // Set between the parts of a large dispatch (`group_base`).
         if kind == USER_GROUP_BASE {
@@ -3199,6 +3200,9 @@ impl State {
                 return self.water_resolve_extent().unwrap_or_default();
             }
             return self.reflection_resolve_extent().unwrap_or_default();
+        }
+        if kind == USER_GLASS_SMUDGE_UAV {
+            return crate::dlss::rr::glass_smudge::uav_word(&self.targets, self.depth, self.heaps[0]);
         }
         if kind == USER_MEMORY_BASE {
             return memory.map_or(0, |m| m.base);

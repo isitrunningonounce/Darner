@@ -95,6 +95,16 @@ pub(crate) fn wanted() -> bool {
 static COLOR_SERIAL: AtomicU64 = AtomicU64::new(0);
 static PRIMARY_DEPTH_SERIAL: AtomicU64 = AtomicU64::new(0);
 
+#[inline]
+pub(super) fn color_serial() -> u64 {
+    COLOR_SERIAL.load(Relaxed)
+}
+
+#[inline]
+pub(super) fn primary_depth_serial() -> u64 {
+    PRIMARY_DEPTH_SERIAL.load(Relaxed)
+}
+
 /// Records the host-texture serials of the upscaler's HDR `Color` and `Depth` inputs.
 pub(crate) fn note_targets(color_title: This, depth_title: usize) {
     if let Some(serial) = crate::resource::host_copy_made(color_title).map(|h| h.serial)

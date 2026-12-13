@@ -2054,6 +2054,14 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                             c"DLSSD.ResponsivityMask",
                             guides.responsivity_mask.as_ref().map_or(std::ptr::null_mut(), ID3D12Resource::as_raw),
                         );
+                        map.set_resource(
+                            c"DLSS.TransparencyLayer",
+                            guides.transparency_layer.as_ref().map_or(std::ptr::null_mut(), ID3D12Resource::as_raw),
+                        );
+                        map.set_resource(
+                            c"DLSS.TransparencyLayerMvecs",
+                            guides.transparency_mvecs.as_ref().map_or(std::ptr::null_mut(), ID3D12Resource::as_raw),
+                        );
                         map.set_u32(c"DLSS.Input.DiffuseAlbedo.Subrect.Base.X", 0);
                         map.set_u32(c"DLSS.Input.DiffuseAlbedo.Subrect.Base.Y", 0);
                         map.set_u32(c"DLSS.Input.SpecularAlbedo.Subrect.Base.X", 0);
@@ -2072,6 +2080,10 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                         map.set_u32(c"DLSSD.ScreenSpaceSubsurfaceScatteringGuide.Subrect.Base.Y", 0);
                         map.set_u32(c"DLSSD.ResponsivityMask.Subrect.Base.X", 0);
                         map.set_u32(c"DLSSD.ResponsivityMask.Subrect.Base.Y", 0);
+                        map.set_u32(c"DLSS.TransparencyLayer.Subrect.Base.X", 0);
+                        map.set_u32(c"DLSS.TransparencyLayer.Subrect.Base.Y", 0);
+                        map.set_u32(c"DLSS.TransparencyLayerMvecs.Subrect.Base.X", 0);
+                        map.set_u32(c"DLSS.TransparencyLayerMvecs.Subrect.Base.Y", 0);
                         map.set_pointer(c"WorldToViewMatrix", world_to_view.as_ptr().cast());
                         map.set_pointer(c"ViewToClipMatrix", view_to_clip.as_ptr().cast());
                         // SAFETY: an open host list, a live RR feature, its map, and stack matrices alive through the call.

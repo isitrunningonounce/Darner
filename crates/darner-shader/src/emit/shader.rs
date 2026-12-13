@@ -222,6 +222,13 @@ pub const USER_QUAD_MASK: u32 = 0x109;
 pub const USER_ZERO: u32 = 0x10a;
 pub const USER_REFLECTION_FRAME: u32 = 0x10b;
 pub const USER_REFLECTION_RESOLVE: u32 = 0x10c;
+/// `RootType::Other` code of a user-data dword the host sets for forward RT glass pixel shaders:
+/// low 24 bits (`GLASS_SMUDGE_SLOT_MASK`) hold the bindless `RWTexture2D<float4>` UAV slot for
+/// extracted HDR smudges (`0` disables the split); bit 31 (`GLASS_SMUDGE_FULL_BIT`) enables full
+/// opacity mode (moving `1 - smudge_alpha` transmittance darkening into UAV alpha as well).
+pub const USER_GLASS_SMUDGE_UAV: u32 = 0x10d;
+pub const GLASS_SMUDGE_SLOT_MASK: u32 = 0x00FF_FFFF;
+pub const GLASS_SMUDGE_FULL_BIT: u32 = 1 << 31;
 
 /// `ShaderFlags` bits (metadata) and their `SFI0` feature bits.
 pub(crate) mod flags {
