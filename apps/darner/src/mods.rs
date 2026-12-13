@@ -423,11 +423,37 @@ pub fn load_mods() {
 /// called before anything else that can load a mod) is dropped, and the main
 /// module's real name back, when they are loaded.
 pub fn load_all(host: crate::host_name::Guard) {
-    load_mfg();
-    load_winmm(host.shown_as());
+    load_graphics_once(host.shown_as());
     load_mods();
     drop(host);
 }
+
+/// The graphics hooks shared by gameplay and each preload process. General mods
+/// must not be loaded in a compiler worker, where no title is running.
+fn load_graphics_once(host_name: Option<&str>) {
+    static GRAPHICS: std::sync::Once = std::sync::Once::new();
+    GRAPHICS.call_once(|| {
+        load_mfg();
+        load_winmm(host_name);
+    });
+}
+
+/// Load only graphics hooks before automatic preloading; keep general game mods
+/// deferred until the preloader has finished. The later `load_all` reuses them.
+pub(crate) fn load_graphics(host: crate::host_name::Guard) {
+    load_graphics_once(host.shown_as());
+    drop(host);
+}
+
+/// Initialize graphics hooks before a preload process probes the adapter. Restore
+/// the real executable name before it hashes itself or starts compiler children.
+pub(crate) fn load_for_preload() {
+    load_graphics(crate::host_name::apply());
+}
+
+#[cfg(all(test, windows))]
+#[path = "mods/graphics_tests.rs"]
+mod graphics_tests;
 
 /// Loads (or finds) `winmm.dll` and says which one it is: the proxy beside
 /// `darner.exe`, loaded by its full path, or Windows' own. Skips loading if
