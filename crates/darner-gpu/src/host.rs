@@ -2747,11 +2747,9 @@ fn require_shader_caps(device: &ID3D12Device) {
             missing_barycentrics,
             missing_mesh_shaders,
         } => {
-            // The log is the process' stderr, so this one line reaches both.
-            tracing::error!(
-                "{}",
-                shader_caps_refusal(missing_barycentrics, missing_mesh_shaders, on_wine())
-            );
+            let message = shader_caps_refusal(missing_barycentrics, missing_mesh_shaders, on_wine());
+            darner_core::logging::keep_startup_failure(&message);
+            tracing::error!("{message}");
             // A test binary on such a box fails that test instead of leaving.
             if cfg!(test) {
                 panic!("host device missing required shader capabilities");
@@ -2965,8 +2963,9 @@ fn require_ray_queries(device: &ID3D12Device) {
              dropped; expect stalls or a crash in 3D scenes"
         ),
         RayQueries::Refused => {
-            // The log is the process' stderr, so this one line reaches both.
-            tracing::error!("{}", ray_queries_refusal(tier.unwrap_or(0), wine));
+            let message = ray_queries_refusal(tier.unwrap_or(0), wine);
+            darner_core::logging::keep_startup_failure(&message);
+            tracing::error!("{message}");
             // A test binary on such a box fails that test instead of leaving.
             if cfg!(test) {
                 panic!("host device below DXR tier 1.0");
