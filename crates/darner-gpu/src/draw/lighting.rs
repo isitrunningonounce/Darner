@@ -13,6 +13,8 @@
 //!   and reads the colour only where it is still in the layout the mask's draw read it in
 //!   (`colour_readable`).
 
+use std::sync::atomic::AtomicU64;
+
 use darner_shader::{ResourceType, RootType};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D12::*;

@@ -238,18 +238,19 @@ fn patch_nr_arch_gate(module: *mut std::ffi::c_void) {
 /// In-memory patch for the second arch gate in a loaded `nvngx_dlssnr.dll`.
 ///
 /// On toggle (feature re-create after release) the feature-creation cache function at
-/// RVA 0x21000 loads the real GPU arch code from a stack parameter into ESI
-/// (`mov esi, [rbp+0x138]`), stores it into the new feature struct, and later passes that
-/// value—e.g. 0x1a0 for Ada—as a pointer to an ntdll sync primitive, causing an access
-/// violation at [0x1af].
+/// RVA 0x21000 loads the real GPU arch code from a stack parameter into both ESI and R14D.
+/// ESI is stored into the feature struct; R14D is later loaded into ESI again before being
+/// passed as a pointer to an ntdll sync primitive, causing an access violation at [arch+0xf].
 ///
 /// Signature (13 bytes, unique in the DLL):
-///   `mov esi, [rbp+138h]`   (8B B5 38 01 00 00)
+///   `mov esi,  [rbp+138h]`  (8B B5 38 01 00 00)
 ///   `mov r14d, [rbp+130h]`  (44 8B B5 30 01 00 00)
 ///
-/// Replaces the first 6 bytes with:
-///   `mov esi, 0x1b0`  (BE B0 01 00 00) — Blackwell arch code
-///   `nop`             (90)
+/// Replaces all 13 bytes:
+///   `mov esi,  0x1b0`  (BE B0 01 00 00)      — Blackwell arch code
+///   `nop`              (90)                   — pad to 6 bytes
+///   `mov r14d, 0x1b0`  (41 BE B0 01 00 00)   — also force R14D
+///   `nop`              (90)                   — pad to 7 bytes
 fn patch_nr_arch_gate2(module: *mut std::ffi::c_void) {
     use windows_sys::Win32::System::Memory::{VirtualProtect, PAGE_EXECUTE_READWRITE};
     use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
@@ -277,8 +278,13 @@ fn patch_nr_arch_gate2(module: *mut std::ffi::c_void) {
     ];
     // Already-patched head
     const PATCHED: [u8; 2] = [0xBE, 0xB0];
-    // Replacement for the first 6 bytes: mov esi, 0x1b0 + nop
-    const PATCH: [u8; 6] = [0xBE, 0xB0, 0x01, 0x00, 0x00, 0x90];
+    // All 13 bytes: mov esi,0x1b0 + nop + mov r14d,0x1b0 + nop
+    const PATCH: [u8; 13] = [
+        0xBE, 0xB0, 0x01, 0x00, 0x00, // mov esi, 0x1b0
+        0x90,                           // nop
+        0x41, 0xBE, 0xB0, 0x01, 0x00, 0x00, // mov r14d, 0x1b0
+        0x90,                           // nop
+    ];
 
     const IMAGE_SCN_MEM_EXECUTE: u32 = 0x2000_0000;
     for i in 0..section_count {
@@ -297,13 +303,13 @@ fn patch_nr_arch_gate2(module: *mut std::ffi::c_void) {
             let patch_va = sec_va + j;
             let mut old_prot = 0u32;
             // SAFETY: patch_va is in a valid executable section of a loaded module.
-            if unsafe { VirtualProtect(patch_va as *mut _, 6, PAGE_EXECUTE_READWRITE, &mut old_prot) } == 0 {
+            if unsafe { VirtualProtect(patch_va as *mut _, 13, PAGE_EXECUTE_READWRITE, &mut old_prot) } == 0 {
                 tracing::warn!("DLSS 5 direct: arch gate 2 found but VirtualProtect failed");
                 return;
             }
-            unsafe { std::ptr::copy_nonoverlapping(PATCH.as_ptr(), patch_va as *mut u8, 6) };
-            unsafe { VirtualProtect(patch_va as *mut _, 6, old_prot, &mut old_prot) };
-            unsafe { FlushInstructionCache(GetCurrentProcess(), patch_va as *const _, 6) };
+            unsafe { std::ptr::copy_nonoverlapping(PATCH.as_ptr(), patch_va as *mut u8, 13) };
+            unsafe { VirtualProtect(patch_va as *mut _, 13, old_prot, &mut old_prot) };
+            unsafe { FlushInstructionCache(GetCurrentProcess(), patch_va as *const _, 13) };
             tracing::info!("DLSS 5 direct: arch gate 2 patched (toggle crash fixed)");
             return;
         }
