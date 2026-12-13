@@ -97,6 +97,71 @@ fn dimensions(map: &Map, [w, h]: [u32; 2], preset: u32) {
     map.set_u32(c"DLSSNR.Hint.Render.Preset", preset);
 }
 
+/// The library's file.
+const LIBRARY: &str = "nvngx_dlssnr.dll";
+
+/// The library where NGX looks for it: a start that wrote it to `dlss\` beside the program
+/// while the model folder was not there yet (its fetch finished later in the same start)
+/// has it in a folder NGX does not search. Copied into the model folder once, before the
+/// feature is first made.
+fn library_in_place() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let Some(folder) = super::model_folder().map(std::path::PathBuf::from) else { return };
+        let there = folder.join(LIBRARY);
+        if there.is_file() {
+            return;
+        }
+        let Some(beside) = crate::fetched::beside_exe("dlss").map(|d| d.join(LIBRARY)).filter(|f| f.is_file()) else {
+            tracing::warn!("DLSS 5: {LIBRARY} is not in the DLSS model folder");
+            return;
+        };
+        match std::fs::copy(&beside, &there) {
+            Ok(_) => tracing::info!("DLSS 5: {LIBRARY} copied into the DLSS model folder"),
+            Err(error) => tracing::warn!(%error, "DLSS 5: {LIBRARY} could not be copied into the DLSS model folder"),
+        }
+    });
+}
+
+/// Why the feature could not be made, as NGX's capabilities say it: an older driver than it
+/// needs, the library's file missing where NGX looks, or a card or driver that does not
+/// offer it. `result` is the creation's.
+fn why_not(ngx: &Ngx, result: String) -> String {
+    let _held = lock();
+    let mut caps = std::ptr::null_mut();
+    // SAFETY: NGX writes its capability map to a live out parameter; the map is the core's.
+    let asked = unsafe { (ngx.capability)(&mut caps) };
+    let map = (succeeded(asked) && !caps.is_null()).then_some(Map { params: caps, layout: ngx.layout });
+    let read = |name: &std::ffi::CStr| map.as_ref().and_then(|m| m.get_i32(name));
+    let needs_driver = read(c"DLSSNR.NeedsUpdatedDriver").unwrap_or(0) != 0;
+    let driver = (
+        map.as_ref().and_then(|m| m.get_u32(c"DLSSNR.MinDriverVersionMajor")).unwrap_or(0),
+        map.as_ref().and_then(|m| m.get_u32(c"DLSSNR.MinDriverVersionMinor")).unwrap_or(0),
+    );
+    let available = read(c"DLSSNR.Available");
+    let init = read(c"DLSSNR.FeatureInitResult");
+    if !caps.is_null() {
+        // SAFETY: a map from the capability call, which its caller destroys.
+        unsafe { (ngx.destroy)(caps) };
+    }
+    let file = super::model_folder().is_some_and(|folder| std::path::Path::new(&folder).join(LIBRARY).is_file());
+    tracing::warn!(?available, ?init, needs_driver, ?driver, file, %result, "DLSS 5: the feature could not be made");
+    if needs_driver {
+        return if driver.0 != 0 {
+            format!("it needs NVIDIA driver {}.{:02} or newer", driver.0, driver.1)
+        } else {
+            "it needs a newer NVIDIA driver".to_owned()
+        };
+    }
+    if !file {
+        return format!("{LIBRARY} is not in the DLSS model folder; start the game again, and if it stays, fetch DLSS again in F1");
+    }
+    if available == Some(0) {
+        return "this card or driver does not offer it".to_owned();
+    }
+    format!("NGX refused it ({result})")
+}
+
 fn create(
     ngx: &Ngx,
     list: &ID3D12GraphicsCommandList,
@@ -363,9 +428,10 @@ pub(crate) fn at_present(
         if let Some(pass) = session.pass.take() {
             crate::host::retire(pass);
         }
+        library_in_place();
         let feature = match create(ngx, list, size, o.preset) {
             Ok(f) => f,
-            Err(e) => return fail(&mut session, e),
+            Err(e) => return fail(&mut session, why_not(ngx, e)),
         };
         let output = match surface(&host.device, size, written_format(desc.Format)) {
             Ok(r) => r,
