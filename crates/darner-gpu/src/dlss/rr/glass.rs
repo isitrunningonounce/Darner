@@ -84,7 +84,7 @@ cbuffer Constants : register(b0) {
     uint distance_width;
     uint distance_height;
     uint has_owner;
-    uint blend_albedo;
+    uint guide_flags;
 };
 Texture2D<uint2> layer_in : register(t0);
 Texture2D<float> depth_in : register(t1);
@@ -207,11 +207,22 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     float hit = distance > 0.0 ? distance : (distance == 0.0 ? 0.0 : 65504.0);
     float3 spec = EnvBRDFApprox2(0.04, roughness * roughness, n_dot_v);
-    specular_out[id.xy] = float4(spec, 1.0);
-    normals_out[id.xy] = float4(n, roughness);
+    float rr_roughness = roughness;
+    float3 spec_guide = spec;
+    if ((guide_flags & 2u) != 0u) {
+        // When diffuse smudges are unbaked into DLSS.TransparencyLayer, smudge roughness bumps
+        // (<= 0.45) in glass_layer should not widen RR's spatial filter over reflections; preserve
+        // genuinely frosted glass (>= 0.75) and raise the near-normal specular albedo floor so RR
+        // tracks SpecularMvec cleanly on dense low-contrast reflections.
+        float frosted = smoothstep(0.45, 0.75, roughness);
+        rr_roughness = roughness * frosted;
+        spec_guide = max(spec, 0.25 * (1.0 - frosted));
+    }
+    specular_out[id.xy] = float4(spec_guide, 1.0);
+    normals_out[id.xy] = float4(n, rr_roughness);
     hit_out[id.xy] = hit;
     reflector_out[id.xy] = glass_depth;
-    if (blend_albedo != 0u) {
+    if ((guide_flags & 1u) != 0u) {
         // NVIDIA DLSS-RR Guide 3.4.1: attenuate background room diffuse albedo on reflective
         // windows so RR is less likely to reconstruct background edges over the reflection.
         float fresnel = saturate(max(spec.r, max(spec.g, spec.b)));
@@ -298,12 +309,16 @@ pub(super) fn apply(
             }
         }
     };
+    let mut guide_flags = u32::from(albedo_attenuation_enabled());
+    if super::glass_smudge::mode() != super::glass_smudge::Mode::Off {
+        guide_flags |= 2;
+    }
     let mut words = [0u32; 20];
     words[..2].copy_from_slice(&render);
     words[16] = of_distance.Width as u32;
     words[17] = of_distance.Height;
     words[18] = u32::from(owner.is_some());
-    words[19] = u32::from(albedo_attenuation_enabled());
+    words[19] = guide_flags;
     if let Some(v) = view.filter(|v| v.scale[0] > 0.0 && v.scale[1] > 0.0 && v.projection[3][2] != 0.0) {
         words[2] = 1;
         words[3] = v.projection[2][2].to_bits();

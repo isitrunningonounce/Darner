@@ -11,8 +11,10 @@
 //!    masks passed to every `ffxDispatch` call (bracketed cleanly from their current enhanced
 //!    layout into `ACCESS_SHADER_RESOURCE` and back, matching `fsr.rs`).
 //! 2. Elevated-roughness (smudged/dirty) glass pixels from the alpha reflection pre-pass layer
-//!    (`glass::latest_layer_resource`), leaving clean mirror glass (`roughness <= 0.08`) at `0` so
-//!    clean glass reflections keep full temporal stability.
+//!    (`glass::latest_layer_resource`) only when glass smudge unbaking (`glass_smudge`) is off,
+//!    leaving clean mirror glass (`roughness <= 0.08`) at `0`. When smudges are unbaked into
+//!    `DLSS.TransparencyLayer`, glass stays neutral so sparse RT reflections retain full temporal
+//!    accumulation.
 
 use std::sync::{Mutex, OnceLock};
 
@@ -118,7 +120,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         if ((layer.x & 0xffffffu) != 0u && glass_depth > 0.0 && glass_depth >= depth * 0.999) {
             float roughness = (float)((layer.x >> 24) & 31u) / 31.0;
             // Keep clean mirror glass (roughness <= 0.08) neutral so tree reflections stay crisp;
-            // boost responsiveness on smudged/dirty glass patches so smudges do not smear in motion.
+            // boost responsiveness on smudged/dirty glass patches when smudges remain baked in Color.
             float smudge = smoothstep(0.08, 0.40, roughness);
             r = max(r, smudge * glass_scale);
         }
@@ -221,13 +223,17 @@ pub(super) fn record(
     }
     let reactive = borrow_title_mask(host, reactive_title);
     let transp = borrow_title_mask(host, transparency_title);
-    let glass_layer = super::glass::latest_layer_resource(fresh).and_then(|res| {
-        let (tex, _) = super::prepared_texture(host, res, "responsivity glass layer", held, render).ok()?;
-        // SAFETY: live texture.
-        let desc = unsafe { tex.GetDesc() };
-        matches!(desc.Format, DXGI_FORMAT_R32G32_UINT | DXGI_FORMAT_R32G32_TYPELESS)
-            .then_some(tex)
-    });
+    let use_glass_fallback = super::glass_smudge::mode() == super::glass_smudge::Mode::Off;
+    let glass_layer = use_glass_fallback
+        .then(|| super::glass::latest_layer_resource(fresh))
+        .flatten()
+        .and_then(|res| {
+            let (tex, _) = super::prepared_texture(host, res, "responsivity glass layer", held, render).ok()?;
+            // SAFETY: live texture.
+            let desc = unsafe { tex.GetDesc() };
+            matches!(desc.Format, DXGI_FORMAT_R32G32_UINT | DXGI_FORMAT_R32G32_TYPELESS)
+                .then_some(tex)
+        });
 
     let reactive_raw_fmt = crate::resource::host_resource(reactive_title).map_or(0, |t| {
         // SAFETY: live host texture.
