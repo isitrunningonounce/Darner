@@ -1,7 +1,7 @@
 # Linux / Proton: running Darner through Steam
 
 Releases ship `darner.exe` alone, and it runs under Proton as it is: no scripts and no extra DLLs.
-Tested on v2026.12.10.05 with an NVIDIA RTX 5080 (driver 620.85), Arch Linux, Proton Experimental.
+Tested on v2026.12.12.03 with an NVIDIA RTX 5080 (driver 620.85), Arch Linux, Proton Experimental.
 
 1. **Install Proton Experimental** in Steam (Library, search "Proton Experimental", Install).
 2. **Put `darner.exe` in your game folder**, next to `game_scarlett_master.exe`. Started with nothing after its name,
