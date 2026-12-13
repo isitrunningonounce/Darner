@@ -338,6 +338,7 @@
         "look.live.title": "Şimdi",
         "look.live.fps": "fps",
         "look.live.busy": "kart %{0} meşgul",
+        "look.live.generated": "FG {0}",
         "look.live.memory": "Video belleği {0} / {1} GB",
         "look.live.heap": "gölgelendirici yığını {0}",
         "look.waiting.title": "Yeniden başlatma bekliyor",

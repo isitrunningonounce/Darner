@@ -340,6 +340,7 @@
         "look.live.title": "目前",
         "look.live.fps": "幀/秒",
         "look.live.busy": "顯示卡使用 {0}%",
+        "look.live.generated": "FG {0}",
         "look.live.memory": "顯示記憶體 {0} / {1} GB",
         "look.live.heap": "著色器堆積 {0}",
         "look.waiting.title": "等待重新啟動",

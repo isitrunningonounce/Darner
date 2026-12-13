@@ -2046,16 +2046,26 @@ fn view(s: &State) -> View {
     view
 }
 
-/// What the game runs at now, for the card beside the values.
-fn live_card(chinese: bool) -> Option<dmenu::Live> {
-    let (fps, busy, memory) = darner_gpu::overlay::perf::live();
-    if fps.is_none() && memory.is_none() {
-        return None;
-    }
+/// The card's line under the big figure: the label, the frame generation rate when it is on
+/// (as the corner panel shows it), and the card's busy share.
+fn live_line(rates: Option<darner_gpu::overlay::display::Rates>, busy: Option<f64>) -> String {
     let mut line = vec![t("look.live.fps").to_owned()];
+    if let Some(generated) = rates.and_then(|r| r.generated) {
+        line.push(darner_core::i18n::format("look.live.generated", &[&format!("{generated:.0}")]));
+    }
     if let Some(busy) = busy {
         line.push(darner_core::i18n::format("look.live.busy", &[&format!("{busy:.0}")]));
     }
+    line.join(" · ")
+}
+
+/// What the game runs at now, for the card beside the values.
+fn live_card(chinese: bool) -> Option<dmenu::Live> {
+    let (rates, busy, memory) = darner_gpu::overlay::perf::live();
+    if rates.is_none() && memory.is_none() {
+        return None;
+    }
+    let line = live_line(rates, busy);
     let gb = |bytes: u64| format!("{:.1}", bytes as f64 / (1u64 << 30) as f64);
     let mut memory_line = memory.map_or_else(String::new, |(used, budget)| {
         darner_core::i18n::format("look.live.memory", &[&gb(used), &gb(budget)])
@@ -2068,8 +2078,8 @@ fn live_card(chinese: bool) -> Option<dmenu::Live> {
     }
     Some(dmenu::Live {
         title: upper(t("look.live.title"), chinese),
-        figure: fps.map_or_else(|| "--".to_owned(), |f| format!("{f:.0}")),
-        line: line.join(" · "),
+        figure: rates.map_or_else(|| "--".to_owned(), |r| format!("{:.0}", r.fps)),
+        line,
         memory: memory.filter(|&(_, budget)| budget > 0).map(|(used, budget)| used as f32 / budget as f32),
         memory_line,
     })
@@ -2406,6 +2416,18 @@ mod tests {
         for key in [QUICK, SEARCH, "look.section.quick", "look.section.recent", "look.section.rt_shadows", "look.search.hint", "look.search.found", "look.waiting.title", "look.live.memory", "look.tag.same_key"] {
             assert!(darner_core::i18n::lookup(key).is_some(), "{key} has no text");
         }
+    }
+
+    /// The NOW card's line shows what the corner panel shows: with frame
+    /// generation its FG figure too, and without it no FG part.
+    #[test]
+    fn the_now_card_line_has_the_panels_fg_figure() {
+        use darner_gpu::overlay::display::Rates;
+        let busy = Some(97.0);
+        let on = live_line(Some(Rates { fps: 40.7, generated: Some(80.6) }), busy);
+        assert_eq!(on, "fps · FG 81 · card 97% busy");
+        let off = live_line(Some(Rates { fps: 40.7, generated: None }), busy);
+        assert_eq!(off, "fps · card 97% busy");
     }
 
     /// Darner's Advanced tab is the layout's last, after Tools, and every row

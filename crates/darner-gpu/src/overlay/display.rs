@@ -52,13 +52,36 @@ pub fn set_advisor(on: bool) {
 
 /// The frame-rate line's text: the frames rendered a second and, while frame
 /// generation shows more of them, those shown.
-fn format_fps_line(tenths: u32, per: u32) -> String {
-    let fps = f64::from(tenths) / 10.0;
+fn format_fps_line(rates: Rates) -> String {
     let label = tr("hud.fps");
-    match per {
-        0 | 1 => format!("{label} {fps:.1}"),
-        per => format!("{label} {fps:.1}  {} {:.1}", tr("hud.frame_generation"), fps * f64::from(per)),
+    match rates.generated {
+        None => format!("{label} {:.1}", rates.fps),
+        Some(shown) => format!("{label} {:.1}  {} {shown:.1}", rates.fps, tr("hud.frame_generation")),
     }
+}
+
+/// The frame rates the frame-rate line shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rates {
+    /// The title's own frames a second.
+    pub fps: f64,
+    /// The frames shown a second with frame generation (the title's times its multiplier), when it is on.
+    pub generated: Option<f64>,
+}
+
+impl Rates {
+    /// `tenths` of the title's frames a second, with frame generation showing `per` frames for each.
+    fn of(tenths: u32, per: u32) -> Self {
+        let fps = f64::from(tenths) / 10.0;
+        Self { fps, generated: (per > 1).then(|| fps * f64::from(per)) }
+    }
+}
+
+/// The frame rates now, from the host's frame meter (none until its first second is counted).
+/// The frame-rate line and the settings menu's NOW card both read this.
+pub fn rates() -> Option<Rates> {
+    let tenths = FPS_TENTHS.load(Relaxed);
+    (tenths > 0).then(|| Rates::of(tenths, super::perf::generation().0))
 }
 
 /// The frame-rate line's picture for an output `height` lines high: a small box as wide as its text.
@@ -508,11 +531,9 @@ pub(crate) fn frame() {
     let notice = (b.notice.is_some() && !b.notice_done) || low_commit::showing(b);
 
     // The frame-rate line, while no performance panel has that corner.
-    let tenths = FPS_TENTHS.load(Relaxed);
-    let line = if fps_line_on().load(Relaxed) && super::perf::size() == super::perf::Size::Off && tenths > 0 {
-        format_fps_line(tenths, super::perf::generation().0)
-    } else {
-        String::new()
+    let line = match rates() {
+        Some(rates) if fps_line_on().load(Relaxed) && super::perf::size() == super::perf::Size::Off => format_fps_line(rates),
+        _ => String::new(),
     };
     if line != b.line {
         if line.is_empty() {
@@ -600,11 +621,28 @@ mod tests {
 
     #[test]
     fn the_fps_line_says_the_shown_frames_with_frame_generation() {
-        let plain = format_fps_line(593, 1);
+        let plain = format_fps_line(Rates::of(593, 1));
         assert!(plain.ends_with(" 59.3"), "{plain}");
-        assert_eq!(format_fps_line(593, 0), plain);
-        let doubled = format_fps_line(593, 2);
+        assert_eq!(format_fps_line(Rates::of(593, 0)), plain);
+        let doubled = format_fps_line(Rates::of(593, 2));
         assert!(doubled.starts_with(&plain) && doubled.ends_with(" 118.6"), "{doubled}");
+    }
+
+    #[test]
+    fn the_rates_are_the_titles_and_with_frame_generation_the_shown() {
+        assert_eq!(Rates::of(407, 1), Rates { fps: 40.7, generated: None });
+        let doubled = Rates::of(407, 2);
+        assert_eq!(doubled.fps, 40.7);
+        assert!((doubled.generated.expect("FG") - 81.4).abs() < 1e-9);
+    }
+
+    /// The NOW card's figures do not depend on a panel being shown (none is, here).
+    #[test]
+    fn the_card_has_an_fps_figure_with_no_panel_shown() {
+        assert_eq!(super::super::perf::size(), super::super::perf::Size::Off);
+        second(40.7);
+        let (rates, _, _) = super::super::perf::live();
+        assert_eq!(rates.map(|r| r.fps), Some(40.7));
     }
 
     #[test]
