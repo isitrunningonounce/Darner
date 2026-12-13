@@ -337,6 +337,7 @@
         "look.live.title": "Teraz",
         "look.live.fps": "kl./s",
         "look.live.busy": "karta zajęta w {0}%",
+        "look.live.generated": "FG {0}",
         "look.live.memory": "Pamięć wideo {0} z {1} GB",
         "look.live.heap": "sterta shaderów {0}",
         "look.waiting.title": "Czeka na restart",

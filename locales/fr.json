@@ -341,6 +341,7 @@
         "look.live.title": "Maintenant",
         "look.live.fps": "i/s",
         "look.live.busy": "carte occupée à {0} %",
+        "look.live.generated": "FG {0}",
         "look.live.memory": "Mémoire vidéo {0} sur {1} Go",
         "look.live.heap": "tas de shaders {0}",
         "look.waiting.title": "En attente d'un redémarrage",

@@ -338,6 +338,7 @@
         "look.live.title": "Ora",
         "look.live.fps": "fps",
         "look.live.busy": "scheda occupata al {0}%",
+        "look.live.generated": "FG {0}",
         "look.live.memory": "Memoria video {0} di {1} GB",
         "look.live.heap": "heap shader {0}",
         "look.waiting.title": "In attesa di un riavvio",
