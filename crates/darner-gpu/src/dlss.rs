@@ -1842,8 +1842,15 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
     let title_list = read::<usize>(desc, 0x10) as This;
     // `FfxApiResource`: the resource first, 0x30 bytes each.
     let resource = |offset: usize| read::<usize>(desc, offset) as This;
-    let (color, depth, vectors, exposure, out) =
-        (resource(0x18), resource(0x48), resource(0x78), resource(0xA8), resource(0x138));
+    let (color, depth, vectors, exposure, reactive, transparency, out) = (
+        resource(0x18),
+        resource(0x48),
+        resource(0x78),
+        resource(0xA8),
+        resource(0xD8),
+        resource(0x108),
+        resource(0x138),
+    );
     let mut jitter: [f32; 2] = [read(desc, 0x168), read(desc, 0x16C)];
     if ctx.fsr.is_none() && NGX.get().is_some_and(|ngx| ngx.negate_jitter) {
         jitter = [-jitter[0], -jitter[1]];
@@ -1904,7 +1911,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
     let dispatch = ctx.dispatches.fetch_add(1, Relaxed).wrapping_add(1);
     let mut code = FFX_ERROR;
     let mut ran = false;
-    let (title_depth, title_vectors) = (depth, vectors);
+    let (title_color, title_depth, title_vectors) = (color, depth, vectors);
     crate::list::with_state(title_list, |list, state| {
         ran = true;
         let found = (
@@ -1952,9 +1959,13 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                     hdr: ctx.flags & FFX_HDR != 0,
                     motion_at_output: ctx.flags & FFX_DISPLAY_RESOLUTION_MV != 0,
                     reset,
+                    color_title: title_color,
+                    primary_color: color_res,
                     depth_title: title_depth as usize,
                     primary_depth: depth_res,
                     primary_motion: vectors_res,
+                    reactive_title: reactive,
+                    transparency_title: transparency,
                 },
             );
             if let Some(guides) = guides {
@@ -2027,6 +2038,30 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                             c"GBuffer.SpecularMvec",
                             guides.specular_motion.as_ref().map_or(std::ptr::null_mut(), ID3D12Resource::as_raw),
                         );
+                        map.set_resource(
+                            c"DLSSD.ColorBeforeTransparency",
+                            guides.color_before_transparency.as_ref().map_or(std::ptr::null_mut(), ID3D12Resource::as_raw),
+                        );
+                        map.set_resource(
+                            c"DLSSD.DepthOfFieldGuide",
+                            guides.dof_guide.as_ref().map_or(std::ptr::null_mut(), ID3D12Resource::as_raw),
+                        );
+                        map.set_resource(
+                            c"DLSSD.ScreenSpaceSubsurfaceScatteringGuide",
+                            guides.sss_guide.as_ref().map_or(std::ptr::null_mut(), ID3D12Resource::as_raw),
+                        );
+                        map.set_resource(
+                            c"DLSSD.ResponsivityMask",
+                            guides.responsivity_mask.as_ref().map_or(std::ptr::null_mut(), ID3D12Resource::as_raw),
+                        );
+                        map.set_resource(
+                            c"DLSS.TransparencyLayer",
+                            guides.transparency_layer.as_ref().map_or(std::ptr::null_mut(), ID3D12Resource::as_raw),
+                        );
+                        map.set_resource(
+                            c"DLSS.TransparencyLayerMvecs",
+                            guides.transparency_mvecs.as_ref().map_or(std::ptr::null_mut(), ID3D12Resource::as_raw),
+                        );
                         map.set_u32(c"DLSS.Input.DiffuseAlbedo.Subrect.Base.X", 0);
                         map.set_u32(c"DLSS.Input.DiffuseAlbedo.Subrect.Base.Y", 0);
                         map.set_u32(c"DLSS.Input.SpecularAlbedo.Subrect.Base.X", 0);
@@ -2037,6 +2072,18 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                         map.set_u32(c"DLSS.Input.Roughness.Subrect.Base.Y", 0);
                         map.set_u32(c"DLSSD.SpecularHitDistance.Subrect.Base.X", 0);
                         map.set_u32(c"DLSSD.SpecularHitDistance.Subrect.Base.Y", 0);
+                        map.set_u32(c"DLSSD.ColorBeforeTransparency.Subrect.Base.X", 0);
+                        map.set_u32(c"DLSSD.ColorBeforeTransparency.Subrect.Base.Y", 0);
+                        map.set_u32(c"DLSSD.DepthOfFieldGuide.Subrect.Base.X", 0);
+                        map.set_u32(c"DLSSD.DepthOfFieldGuide.Subrect.Base.Y", 0);
+                        map.set_u32(c"DLSSD.ScreenSpaceSubsurfaceScatteringGuide.Subrect.Base.X", 0);
+                        map.set_u32(c"DLSSD.ScreenSpaceSubsurfaceScatteringGuide.Subrect.Base.Y", 0);
+                        map.set_u32(c"DLSSD.ResponsivityMask.Subrect.Base.X", 0);
+                        map.set_u32(c"DLSSD.ResponsivityMask.Subrect.Base.Y", 0);
+                        map.set_u32(c"DLSS.TransparencyLayer.Subrect.Base.X", 0);
+                        map.set_u32(c"DLSS.TransparencyLayer.Subrect.Base.Y", 0);
+                        map.set_u32(c"DLSS.TransparencyLayerMvecs.Subrect.Base.X", 0);
+                        map.set_u32(c"DLSS.TransparencyLayerMvecs.Subrect.Base.Y", 0);
                         map.set_pointer(c"WorldToViewMatrix", world_to_view.as_ptr().cast());
                         map.set_pointer(c"ViewToClipMatrix", view_to_clip.as_ptr().cast());
                         // SAFETY: an open host list, a live RR feature, its map, and stack matrices alive through the call.

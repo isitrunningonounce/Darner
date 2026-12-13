@@ -3173,8 +3173,9 @@ impl State {
         memory: Option<&crate::memory::Ready>,
     ) -> u32 {
         use darner_shader::emit::{
-            REFLECTION_KEEP_MASK, USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK, USER_REFLECTION_FRAME,
-            USER_REFLECTION_RESOLVE, USER_VIEW_ADDRESS, USER_VIEW_BIAS, USER_ZERO, WATER_RESOLVE_EXTENT,
+            REFLECTION_KEEP_MASK, USER_GLASS_SMUDGE_UAV, USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK,
+            USER_REFLECTION_FRAME, USER_REFLECTION_RESOLVE, USER_VIEW_ADDRESS, USER_VIEW_BIAS, USER_ZERO,
+            WATER_RESOLVE_EXTENT,
         };
         // Set between the parts of a large dispatch (`group_base`).
         if kind == USER_GROUP_BASE {
@@ -3199,6 +3200,9 @@ impl State {
                 return self.water_resolve_extent().unwrap_or_default();
             }
             return self.reflection_resolve_extent().unwrap_or_default();
+        }
+        if kind == USER_GLASS_SMUDGE_UAV {
+            return crate::dlss::rr::glass_smudge::uav_word(&self.targets, self.depth, self.heaps[0]);
         }
         if kind == USER_MEMORY_BASE {
             return memory.map_or(0, |m| m.base);
@@ -5619,6 +5623,9 @@ impl State {
         };
         #[cfg(feature = "diagnostics")]
         self.trace("mesh", x, 0);
+        if crate::dlss::rr::color_guides::wanted() {
+            self.before_rr_color_draw(list);
+        }
         let ran = self.prepare_for(list, false, true)
             && match list.list.cast::<ID3D12GraphicsCommandList6>() {
                 Ok(l6) => {
@@ -6975,6 +6982,21 @@ impl State {
         crate::hudless::before_target_draw(list, target as This, p, triangle);
     }
 
+    /// Ray Reconstruction HDR colour-buffer snapshot hook (`ColorBeforeTransparency`,
+    /// pre-DoF, pre/post-SSS). Returns `true` when an `after_dof` copy is needed after the draw.
+    fn before_rr_color_draw(&mut self, list: &HostList) -> bool {
+        let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else {
+            return false;
+        };
+        let res = crate::dlss::rr::color_guides::before_draw(list, &self.targets, self.depth, p);
+        if res.clobbered_compute {
+            self.host_heaps = [0; 2];
+            self.host_roots = [0; 2];
+            self.host_pipeline = 0;
+        }
+        res.after_dof
+    }
+
     pub(crate) fn draw(
         &mut self,
         list: &HostList,
@@ -6991,6 +7013,7 @@ impl State {
         if crate::hudless::wanted() {
             self.before_shown_target(list, vertices == 3 && instances == 1);
         }
+        let after_dof = crate::dlss::rr::color_guides::wanted() && self.before_rr_color_draw(list);
         let ready = self.prepare(list, false);
         // A pipeline with the rectangle geometry stage draws the title's
         // vertices as they are; any other gets its rectangles expanded.
@@ -7029,6 +7052,9 @@ impl State {
                 list.list
                     .DrawInstanced(count, instances, from, first_instance)
             };
+            if after_dof {
+                crate::dlss::rr::color_guides::after_dof_draw(list, &self.targets);
+            }
             if hud.is_some() { scissors(list, &self.scissors); }
             if frontend.is_some() {
                 viewports(list, &self.viewports);
@@ -7325,6 +7351,7 @@ impl State {
         if crate::hudless::wanted() {
             self.before_shown_target(list, false);
         }
+        let after_dof = !lost && crate::dlss::rr::color_guides::wanted() && self.before_rr_color_draw(list);
         let ran = !lost && self.prepare(list, true);
         if ran {
             #[cfg(feature = "diagnostics")]
@@ -7349,6 +7376,9 @@ impl State {
                 list.list
                     .DrawIndexedInstanced(indices, instances, first, base, first_instance)
             };
+            if after_dof {
+                crate::dlss::rr::color_guides::after_dof_draw(list, &self.targets);
+            }
             if hud.is_some() {
                 scissors(list, &self.scissors);
                 viewports(list, &self.viewports);
@@ -7540,6 +7570,17 @@ impl State {
             // scratch buffer, or in the host copy itself.
             (bounded, at)
         };
+        let after_dof = if kind != DISPATCH && crate::dlss::rr::color_guides::wanted() {
+            let res = crate::dlss::rr::color_guides::before_draw(list, &self.targets, self.depth, p);
+            if res.clobbered_compute {
+                self.host_heaps = [0; 2];
+                self.host_roots = [0; 2];
+                self.host_pipeline = 0;
+            }
+            res.after_dof
+        } else {
+            false
+        };
         let ran = match kind {
             DRAW | INDEXED => self.prepare(list, kind == INDEXED),
             MESH => self.prepare_for(list, false, true),
@@ -7599,6 +7640,9 @@ impl State {
                 )
             }
         };
+        if after_dof {
+            crate::dlss::rr::color_guides::after_dof_draw(list, &self.targets);
+        }
         #[cfg(feature = "diagnostics")]
         crate::passrec::after(list, recorded);
         #[cfg(feature = "diagnostics")]
