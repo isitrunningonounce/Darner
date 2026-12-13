@@ -21,10 +21,14 @@ pub(super) const NOV: f32 = 0.5;
 /// from here ([`Kinds::defines`]).
 pub(super) const UNWRITTEN: f32 = 0.5;
 
-/// The format of the three textures.
-const FORMAT: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
+/// Diffuse and specular albedo guide format (kept at RGBA16F so NGX avoids an internal conversion pass).
+pub(super) const ALBEDO_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
 
-const HIT_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R32_FLOAT;
+/// World normal + packed roughness guide format.
+pub(super) const NORMALS_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
+
+/// Specular hit distance guide format (matches the 65504.0 far-hit ceiling at half the bandwidth of R32F).
+pub(super) const HIT_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R16_FLOAT;
 
 /// Threads a group takes on each side.
 const GROUP: u32 = 8;
@@ -139,45 +143,155 @@ float3 EnvBRDFApprox2(float3 SpecularColor, float alpha, float NoV) {
     return mad(SpecularColor, max(0, scale), max(0, bias));
 }
 
+groupshared uint tile_need_halo;
+groupshared float sm_hit[12][12];
+groupshared float sm_z[12][12];
+groupshared float3 sm_n[12][12];
+
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
-    if (id.x >= width || id.y >= height) {
+void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 id : SV_DispatchThreadID) {
+    uint flat = gtid.y * 8u + gtid.x;
+    if (flat == 0u) {
+        tile_need_halo = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    bool in_bounds = id.x < width && id.y < height;
+    float4 normal_texel = 0.0;
+    float3 albedo = 0.0;
+    float3 specular = 0.0;
+    bool is_unwritten = false;
+    float3 n = float3(0.0, 0.0, 1.0);
+    float length_squared = 0.0;
+    float n_dot_v = nov;
+    float depth_tol = 0.1;
+    float z = 0.0;
+    float hit_distance = 0.0;
+    bool hit_valid = false;
+    bool full = false;
+    bool need_halo = false;
+    uint2 grid = uint2(0, 0);
+
+    if (in_bounds) {
+        normal_texel = normals_in[id.xy];
+        albedo = albedo_in[id.xy].rgb;
+        specular = specular_in[id.xy].rgb;
+        // A texel no G-buffer shader wrote (the sky; the targets are cleared to zero): the values
+        // NVIDIA asks for there, not what zero decodes to.
+        is_unwritten = !any(normal_texel.rgb) && !any(albedo) && !any(specular);
+        if (!is_unwritten) {
+#if OCT24
+            n = oct24(normal_texel.gba);
+#else
+            n = normal_texel.rgb;
+#endif
+            length_squared = dot(n, n);
+            n = length_squared > 1e-12 ? n * rsqrt(length_squared) : float3(0.0, 0.0, 1.0);
+            // N·V: the pixel's view ray from the title's camera (its axes in world space, the view
+            // looking down -z, and the projection's scales), which needs no depth; `nov` without it.
+            if (camera != 0) {
+                float2 ndc = float2(((float)id.x + 0.5) / width * 2.0 - 1.0, 1.0 - ((float)id.y + 0.5) / height * 2.0);
+                float3 ray = normalize(ndc.x / scale_x * right + ndc.y / scale_y * up - back);
+                n_dot_v = saturate(dot(n, -ray));
+            }
+            depth_tol = 0.01 / max(n_dot_v, 0.1);
+            hit_valid = hit != 0 && length_squared > 1e-12 && tile_stamp[1] == 1 && tile_stamp[0] == present_stamp[0]
+                && all(abs(float2(asfloat(tile_stamp[2]), asfloat(tile_stamp[3])) - jitter) < 0.015);
+            if (hit_valid) {
+                hit_in.GetDimensions(grid.x, grid.y);
+                full = all(grid == uint2(width, height));
+                z = depth_scale / (depth_in[id.xy] + depth_bias);
+                if (full && isfinite(z) && z > 0.0) {
+                    uint packed_owner = owner_in[id.xy];
+                    bool budgeted_full = (hit & 2u) != 0
+                        && packed_owner != 0xffffffff && (packed_owner & 0xa0000000) == 0xa0000000;
+                    bool traced = (hit & 2u) != 0
+                        ? (packed_owner & 0x80000000) != 0 && (packed_owner & 0x20000000) == 0 && packed_owner != 0xffffffff
+                        : (packed_owner & 0x20000000) == 0;
+                    if (traced) {
+                        float distance = hit_in[id.xy].x;
+                        bool far_hit = (hit & 2u) != 0 && distance < 0.0;
+                        if (far_hit) {
+                            hit_distance = 65504.0;
+                        } else if (isfinite(distance) && distance > 0.0 && distance < 65504.0 && any(normal_texel.rgb)) {
+                            hit_distance = distance;
+                        } else {
+                            need_halo = true;
+                        }
+                    } else if (budgeted_full) {
+                        need_halo = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if (need_halo) {
+        tile_need_halo = 1u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // Full-grid tiles with at least one budgeted/unhit reflective pixel cooperatively cache the
+    // 12x12 halo of traced distances, linear depths, and unit normals in groupshared memory.
+    if (tile_need_halo != 0u) {
+        int2 tile_base = int2(gid.xy) * 8 - 2;
+        for (uint idx = flat; idx < 144u; idx += 64u) {
+            uint ty = idx / 12u;
+            uint tx = idx - ty * 12u;
+            int2 at = tile_base + int2(tx, ty);
+            float sh = 0.0;
+            float sz = 0.0;
+            float3 sn = 0.0;
+            if (at.x >= 0 && at.y >= 0 && at.x < int(width) && at.y < int(height)) {
+                uint po = owner_in[at];
+                bool tr = (hit & 2u) != 0
+                    ? (po & 0x80000000) != 0 && (po & 0x20000000) == 0 && po != 0xffffffff
+                    : (po & 0x20000000) == 0;
+                if (tr) {
+                    float d = hit_in[at].x;
+                    bool fh = (hit & 2u) != 0 && d < 0.0;
+                    if (fh || (isfinite(d) && d > 0.0 && d < 65504.0)) {
+                        float oz = depth_scale / (depth_in[at] + depth_bias);
+                        if (isfinite(oz) && oz > 0.0) {
+                            float4 nt = normals_in[at];
+                            if (any(nt.rgb)) {
+#if OCT24
+                                float3 on = oct24(nt.gba);
+#else
+                                float3 on = nt.rgb;
+#endif
+                                float ol = dot(on, on);
+                                if (ol > 1e-12) {
+                                    sh = fh ? 65504.0 : d;
+                                    sz = oz;
+                                    sn = on * rsqrt(ol);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            sm_hit[ty][tx] = sh;
+            sm_z[ty][tx] = sz;
+            sm_n[ty][tx] = sn;
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    if (!in_bounds) {
         return;
     }
-    float4 normal_texel = normals_in[id.xy];
-    float3 albedo = albedo_in[id.xy].rgb;
-    float3 specular = specular_in[id.xy].rgb;
-    // A texel no G-buffer shader wrote (the sky; the targets are cleared to zero): the values
-    // NVIDIA asks for there, not what zero decodes to.
-    if (!any(normal_texel.rgb) && !any(albedo) && !any(specular)) {
+    if (is_unwritten) {
         albedo_out[id.xy] = float4(UNWRITTEN, UNWRITTEN, UNWRITTEN, 1.0);
         specular_out[id.xy] = float4(0.0, 0.0, 0.0, 1.0);
         normals_out[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
         hit_out[id.xy] = 65504.0;
         return;
     }
-#if OCT24
-    float3 n = oct24(normal_texel.gba);
-#else
-    float3 n = normal_texel.rgb;
-#endif
-    float length_squared = dot(n, n);
-    n = length_squared > 1e-12 ? n * rsqrt(length_squared) : float3(0.0, 0.0, 1.0);
-    // N·V: the pixel's view ray from the title's camera (its axes in world space, the view
-    // looking down -z, and the projection's scales), which needs no depth; `nov` without it.
-    float n_dot_v = nov;
-    if (camera != 0) {
-        float2 ndc = float2(((float)id.x + 0.5) / width * 2.0 - 1.0, 1.0 - ((float)id.y + 0.5) / height * 2.0);
-        float3 ray = normalize(ndc.x / scale_x * right + ndc.y / scale_y * up - back);
-        n_dot_v = saturate(dot(n, -ray));
-    }
-    float depth_tol = 0.01 / max(n_dot_v, 0.1);
-    float hit_distance = 0.0;
-    if (hit != 0 && length_squared > 1e-12 && tile_stamp[1] == 1 && tile_stamp[0] == present_stamp[0]
-            && all(abs(float2(asfloat(tile_stamp[2]), asfloat(tile_stamp[3])) - jitter) < 0.015)) {
-        const int2 offsets[25] = {
-            int2(0, 0),
+
+    if (need_halo) {
+        const int2 offsets[24] = {
             int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1),
             int2(-1, -1), int2(-1, 1), int2(1, -1), int2(1, 1),
             int2(-2, 0), int2(2, 0), int2(0, -2), int2(0, 2),
@@ -185,43 +299,48 @@ void main(uint3 id : SV_DispatchThreadID) {
             int2(-1, -2), int2(1, -2), int2(-1, 2), int2(1, 2),
             int2(-2, -2), int2(-2, 2), int2(2, -2), int2(2, 2)
         };
-        uint2 grid;
-        hit_in.GetDimensions(grid.x, grid.y);
-        bool full = all(grid == uint2(width, height));
-        float z = depth_scale / (depth_in[id.xy] + depth_bias);
         float best = 32.0;
-        uint limit = full ? 25u : 9u;
+        int2 local = int2(gtid.xy) + int2(2, 2);
         [loop]
-        for (uint i = 0; i < limit && isfinite(z) && z > 0.0; ++i) {
-            if (i == 9u && hit_distance > 0.0) {
+        for (uint i = 0u; i < 24u; ++i) {
+            if (i == 8u && hit_distance > 0.0) {
                 break;
             }
-            int2 sample_pos = (full ? int2(id.xy) : int2(id.xy / 2)) + offsets[i];
+            int2 at = local + offsets[i];
+            float sh = sm_hit[at.y][at.x];
+            if (!(sh > 0.0)) {
+                continue;
+            }
+            float2 delta = float2(offsets[i]);
+            float separation = dot(delta, delta);
+            float oz = sm_z[at.y][at.x];
+            if (separation >= best || abs(z - oz) > depth_tol * min(z, oz)) {
+                continue;
+            }
+            if (dot(n, sm_n[at.y][at.x]) > 0.95) {
+                hit_distance = sh;
+                best = separation;
+            }
+        }
+    } else if (hit_valid && !full && isfinite(z) && z > 0.0) {
+        const int2 offsets[9] = {
+            int2(0, 0),
+            int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1),
+            int2(-1, -1), int2(-1, 1), int2(1, -1), int2(1, 1)
+        };
+        float best = 32.0;
+        [loop]
+        for (uint i = 0u; i < 9u; ++i) {
+            int2 sample_pos = int2(id.xy / 2) + offsets[i];
             if (any(sample_pos < 0) || any(sample_pos >= int2(grid))) {
                 continue;
             }
             float distance = hit_in[sample_pos].x;
             uint packed_owner = owner_in[sample_pos];
-            uint2 owner = full ? uint2(sample_pos) : uint2(sample_pos * 2) + ((packed_owner >> uint2(24, 25)) & 1);
-            // Full grid with the title's own owners: a traced pixel stops at i == 0, a non-reflective
-            // pixel stops immediately, and a budgeted ray (bit 29) searches its 3x3 neighbours on
-            // the same surface so DLSS RR gets a valid hit distance instead of 0.
-            bool budgeted_full = full && (hit & 2u) != 0
-                && packed_owner != 0xffffffff && (packed_owner & 0xa0000000) == 0xa0000000;
-            bool traced = full && (hit & 2u) != 0
-                ? (packed_owner & 0x80000000) != 0 && (packed_owner & 0x20000000) == 0 && packed_owner != 0xffffffff
-                : (packed_owner & 0x20000000) == 0;
-            if (full && i == 0 && !traced && !budgeted_full) {
-                break;
-            }
-            // The title stores -1 for a ray that left the scene: the reflection is of the far environment.
-            bool far_hit = traced && full && (hit & 2u) != 0 && distance < 0.0;
-            if (far_hit && i == 0) {
-                hit_distance = 65504.0;
-                break;
-            }
+            uint2 owner = uint2(sample_pos * 2) + ((packed_owner >> uint2(24, 25)) & 1);
+            bool traced = (packed_owner & 0x20000000) == 0;
             if (!traced || any(owner >= uint2(width, height))
-                    || (!far_hit && (!isfinite(distance) || distance <= 0.0 || distance >= 65504.0))) {
+                    || !isfinite(distance) || distance <= 0.0 || distance >= 65504.0) {
                 continue;
             }
             float2 delta = float2(owner) - float2(id.xy);
@@ -239,9 +358,9 @@ void main(uint3 id : SV_DispatchThreadID) {
 #endif
             float owner_length = dot(owner_n, owner_n);
             if (any(owner_texel.rgb) && owner_length > 1e-12 && dot(n, owner_n) > 0.95 * sqrt(owner_length)) {
-                hit_distance = far_hit ? 65504.0 : distance;
+                hit_distance = distance;
                 best = separation;
-                if (i == 0) {
+                if (i == 0u) {
                     break;
                 }
             }
@@ -376,14 +495,14 @@ fn targets(device: &ID3D12Device, size: [u32; 2]) -> Result<[ID3D12Resource; 4],
     }
     let made = (|| {
         Ok::<_, windows::core::Error>([
-            texture(device, size, FORMAT)?,
-            texture(device, size, FORMAT)?,
-            texture(device, size, FORMAT)?,
+            texture(device, size, ALBEDO_FORMAT)?,
+            texture(device, size, ALBEDO_FORMAT)?,
+            texture(device, size, NORMALS_FORMAT)?,
             texture(device, size, HIT_FORMAT)?,
         ])
     })()
         .map_err(|e| format!("its {}x{} textures were not made: {e}", size[0], size[1]))?;
-    tracing::info!(?size, "Ray Reconstruction: textures for its guides made (3 x RGBA16F, R32F)");
+    tracing::info!(?size, "Ray Reconstruction: textures for its guides made (3 x RGBA16F, R16F)");
     *targets = Some(Targets { size, textures: made.clone() });
     Ok(made)
 }
@@ -432,9 +551,10 @@ fn views(
             };
             device.CreateShaderResourceView(hit.map(|h| &h.stamp[i]), Some(&desc), slice.at(7 + i));
         }
+        let uav_formats = [ALBEDO_FORMAT, ALBEDO_FORMAT, NORMALS_FORMAT, HIT_FORMAT];
         for (i, output) in outputs.iter().enumerate() {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
-                Format: if i == 3 { HIT_FORMAT } else { FORMAT },
+                Format: uav_formats[i],
                 ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
                 Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV::default() },
             };
@@ -464,13 +584,46 @@ fn constants(render: [u32; 2], view: Option<super::View>, hit: bool) -> [u32; 20
     words
 }
 
+/// A single wildcard UAV barrier between consecutive compute passes that keep outputs in UAV state.
+pub(super) fn uav_barrier() -> D3D12_RESOURCE_BARRIER {
+    D3D12_RESOURCE_BARRIER {
+        Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+        Anonymous: D3D12_RESOURCE_BARRIER_0 {
+            UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER { pResource: std::mem::ManuallyDrop::new(None) }),
+        },
+    }
+}
+
+/// Transitions `outputs[1..=3]` (`specular`, `normals`, `hit`) from UAV back to [`STATE`] after
+/// `water` / `glass` have finished updating them in place.
+pub(super) fn finish_writable(host: &crate::host::HostList, outputs: &[ID3D12Resource; 4]) {
+    let rest = D3D12_RESOURCE_STATES(STATE as i32);
+    let write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    let barriers = [
+        crate::host::transition(&outputs[1], write, rest),
+        crate::host::transition(&outputs[2], write, rest),
+        crate::host::transition(&outputs[3], write, rest),
+    ];
+    // SAFETY: `host.list` is open; `outputs[1..=3]` were left in UAV state by `record(..., true)`.
+    unsafe { host.list.ResourceBarrier(&barriers) };
+}
+
 /// Records the pass into `list`: our textures to unordered access, the dispatch over the size
-/// in `constants`, and back to [`STATE`].
+/// in `constants`, and back to [`STATE`] (or leaving `outputs[1..=3]` in UAV when `leave_writable`).
 ///
 /// # Safety
 /// `list` is open; `heap` holds the views of [`views`] for `outputs`, all alive until the list
 /// has run; the inputs are in a state a compute shader reads.
-unsafe fn encode(list: &ID3D12GraphicsCommandList, made: &Made, slice: &super::DescriptorSlice, outputs: &[ID3D12Resource; 4], constants: &[u32; 20], hit: Option<&HitInputs>) {
+unsafe fn encode(
+    list: &ID3D12GraphicsCommandList,
+    made: &Made,
+    slice: &super::DescriptorSlice,
+    outputs: &[ID3D12Resource; 4],
+    constants: &[u32; 20],
+    hit: Option<&HitInputs>,
+    leave_writable: bool,
+) {
     let rest = D3D12_RESOURCE_STATES(STATE as i32);
     let to = |from, to| outputs.each_ref().map(|t| crate::host::transition(t, from, to));
     // SAFETY: as the caller promises.
@@ -491,19 +644,31 @@ unsafe fn encode(list: &ID3D12GraphicsCommandList, made: &Made, slice: &super::D
         list.SetComputeRoot32BitConstants(0, constants.len() as u32, constants.as_ptr().cast(), 0);
         list.SetComputeRootDescriptorTable(1, slice.gpu_handle());
         list.Dispatch(constants[0].div_ceil(GROUP), constants[1].div_ceil(GROUP), 1);
-        let after = to(D3D12_RESOURCE_STATE_UNORDERED_ACCESS, rest);
-        if let Some(hit) = hit {
-            let [a, b, c, d] = after;
-            let [e, f] = hit.stamp.each_ref().map(|buffer| crate::host::transition(buffer, read, common));
-            list.ResourceBarrier(&[a, b, c, d, e, f]);
+        if leave_writable {
+            let a = crate::host::transition(&outputs[0], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, rest);
+            if let Some(hit) = hit {
+                let [e, f] = hit.stamp.each_ref().map(|buffer| crate::host::transition(buffer, read, common));
+                list.ResourceBarrier(&[a, e, f]);
+            } else {
+                list.ResourceBarrier(&[a]);
+            }
         } else {
-            list.ResourceBarrier(&after);
+            let after = to(D3D12_RESOURCE_STATE_UNORDERED_ACCESS, rest);
+            if let Some(hit) = hit {
+                let [a, b, c, d] = after;
+                let [e, f] = hit.stamp.each_ref().map(|buffer| crate::host::transition(buffer, read, common));
+                list.ResourceBarrier(&[a, b, c, d, e, f]);
+            } else {
+                list.ResourceBarrier(&after);
+            }
         }
     }
 }
 
 /// The pass recorded into `host` for a `render`-sized upscaling: albedo, specular albedo,
-/// normals with roughness and the reflections' hit distance in [`STATE`].
+/// normals with roughness and the reflections' hit distance in [`STATE`] (or `outputs[1..=3]`
+/// left in UAV state when `leave_writable` is true, to be closed by [`finish_writable`]).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn record(
     host: &crate::host::HostList,
     render: [u32; 2],
@@ -512,6 +677,7 @@ pub(super) fn record(
     inputs: &[Input; 4],
     hit: Option<&HitInputs>,
     view: Option<super::View>,
+    leave_writable: bool,
 ) -> Result<[ID3D12Resource; 4], String> {
     let device = &crate::host::host().ok_or("no host device")?.device;
     let made = made(device, kinds)?;
@@ -524,7 +690,7 @@ pub(super) fn record(
     constants[18..20].copy_from_slice(&jitter.map(f32::to_bits));
     // SAFETY: the list is open (the upscaling records into it); the shared ring lives for the
     // process and the textures are kept below; `super::gather` moved inputs to shader-resource state.
-    unsafe { encode(&host.list, made, &slice, &outputs, &constants, hit) };
+    unsafe { encode(&host.list, made, &slice, &outputs, &constants, hit, leave_writable) };
     if let Some(hit) = hit {
         host.keep_resources(&hit.stamp);
     }

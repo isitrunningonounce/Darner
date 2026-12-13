@@ -268,6 +268,7 @@ static REFLECTOR: Mutex<Option<([u32; 2], ID3D12Resource)>> = Mutex::new(None);
 /// Records the pass over `outputs` (albedo, specular albedo, normals with roughness, hit distance in
 /// [`super::convert::STATE`]) when an alpha resolve ran within `fresh` frames. Returns the reflector
 /// depth it wrote (the upscale's depth, the glass depth where the glass is in front), in the same state.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply(
     host: &crate::host::HostList,
     render: [u32; 2],
@@ -276,6 +277,7 @@ pub(super) fn apply(
     primary_depth: &ID3D12Resource,
     held: &mut Vec<crate::resource::Held>,
     fresh: u64,
+    targets_in_uav: bool,
 ) -> Result<Option<ID3D12Resource>, String> {
     let now = crate::queue::presented() + 1;
     let Some(noted) = *LATEST.lock().unwrap_or_else(|e| e.into_inner()) else { return Ok(None) };
@@ -343,11 +345,11 @@ pub(super) fn apply(
         device.CreateShaderResourceView(owner.as_ref(), Some(&srv(DXGI_FORMAT_R32_UINT)), slice.at(3));
         let targets = [&outputs[1], &outputs[2], &outputs[3], &reflector, &outputs[0]];
         for (i, (texture, format)) in targets.iter().zip([
-            DXGI_FORMAT_R16G16B16A16_FLOAT,
-            DXGI_FORMAT_R16G16B16A16_FLOAT,
+            super::convert::ALBEDO_FORMAT,
+            super::convert::NORMALS_FORMAT,
+            super::convert::HIT_FORMAT,
             DXGI_FORMAT_R32_FLOAT,
-            DXGI_FORMAT_R32_FLOAT,
-            DXGI_FORMAT_R16G16B16A16_FLOAT,
+            super::convert::ALBEDO_FORMAT,
         ]).enumerate() {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
                 Format: format,
@@ -359,14 +361,25 @@ pub(super) fn apply(
         let list = &host.list;
         let rest = D3D12_RESOURCE_STATES(super::convert::STATE as i32);
         let write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        list.ResourceBarrier(&targets.map(|t| crate::host::transition(t, rest, write)));
+        if targets_in_uav {
+            list.ResourceBarrier(&[
+                super::convert::uav_barrier(),
+                crate::host::transition(&reflector, rest, write),
+            ]);
+        } else {
+            list.ResourceBarrier(&targets.map(|t| crate::host::transition(t, rest, write)));
+        }
         list.SetDescriptorHeaps(&[Some(slice.heap.clone())]);
         list.SetComputeRootSignature(&made.root);
         list.SetPipelineState(&made.pso);
         list.SetComputeRoot32BitConstants(0, words.len() as u32, words.as_ptr().cast(), 0);
         list.SetComputeRootDescriptorTable(1, slice.gpu_handle());
         list.Dispatch(render[0].div_ceil(8), render[1].div_ceil(8), 1);
-        list.ResourceBarrier(&targets.map(|t| crate::host::transition(t, write, rest)));
+        if targets_in_uav {
+            list.ResourceBarrier(&[crate::host::transition(&reflector, write, rest)]);
+        } else {
+            list.ResourceBarrier(&targets.map(|t| crate::host::transition(t, write, rest)));
+        }
         for texture in [&layer, &distance, &reflector] {
             host.keep(texture);
         }
