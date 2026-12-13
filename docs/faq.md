@@ -25,14 +25,20 @@ Console titles expect a 16 GB **Unified Memory Architecture (UMA)** where CPU an
 
 ### 3. How do I go Fullscreen?
 - Press **`Alt + Enter`** at any time in-game to toggle Borderless Fullscreen.
-- Or, in Darner's `darner.exe`, add `$env:DARNER_DISPLAY_MODE = 'borderless'` inside `Darner\bin\launch.ps1` to start in Borderless Fullscreen automatically every time.
+- Or, set `$env:DARNER_DISPLAY_MODE = 'borderless'` in PowerShell before starting `darner.exe` to start in Borderless Fullscreen automatically every time. With a FULL.zip install, add it inside `Darner\bin\launch.ps1` after the cleanup block.
 
 ---
 
 ### 4. I don't see `series-s.cmd`, `series-x.cmd`, or `configure.cmd`!
-Two possibilities:
-1. **Windows hides file extensions by default:** Look for files simply named **`configure`**, **`series-s`**, and **`series-x`** (with gear/command icons) in your `Darner\` folder.
-2. **You downloaded the GitHub *Source code* ZIP instead of the release FULL ZIP:** Always download the **`...-FULL.zip`** asset from [**Releases**](https://git.gtahub.st/TrustNo1/Darner/releases/latest) (not "Source code (zip)"). The FULL zip contains the complete `Darner\` folder (`configure.cmd`, `series-s.cmd`, `series-x.cmd`, `bin\darner.exe`, `bin\dlss\`, `bin\fsr\`, `bin\D3D12\`, and `bin\shader-replace\`). Use the smaller **`...-UPDATE.zip`** only when updating an existing `Darner\` folder.
+Current releases ship a single `darner.exe` — the `.cmd` files and `launch.ps1` are from older FULL.zip packages and are not included in new releases. You do not need them:
+
+- **Choose Series S or X:** pass `--console series-s` or `--console series-x` to `darner.exe run`, or change it in **F1 → Series** after launch.
+- **Set environment variables:** use `$env:DARNER_... = '...'` in PowerShell before running `darner.exe`, or use the **F1** menu for most settings.
+- **Point to the game folder:** either pass the path to `darner.exe run "<game_exe>" --execute`, or set `$env:DARNER_GAME_DIR` before running.
+
+If you are using an **older FULL.zip install** and the files are simply missing, two possibilities:
+1. **Windows hides file extensions:** look for files named **`configure`**, **`series-s`**, and **`series-x`** (with gear/command icons).
+2. **You downloaded "Source code (zip)" instead of the FULL.zip:** download the **`...-FULL.zip`** asset from [**Releases**](https://git.gtahub.st/TrustNo1/Darner/releases/latest).
 
 ---
 

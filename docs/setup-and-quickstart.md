@@ -6,12 +6,19 @@
 
 ## 1. Prerequisites & Folder Layout
 
+> [!NOTE]
+> **Current releases ship a single `darner.exe`.** Put it in any folder you like — that folder is what this document and older packages call `Darner\bin\`. There are no `.cmd` or `launch.ps1` files in current releases; set `DARNER_*` variables in PowerShell before running `darner.exe`, or change settings in the **F1** menu.
+>
+> Example: `$env:DARNER_DISPLAY_MODE = 'borderless'; & "C:\Games\Darner\darner.exe" run ...`
+>
+> The FULL.zip layout below (with `configure.cmd`, `series-s.cmd`, `series-x.cmd`, and `launch.ps1`) remains valid for older packages; new installs only need the single exe and the files `darner.exe get-dlss` / `get-fsr` fetch.
+
 To run the game, you need **two things**:
 1. **Your unpacked game folder** containing `game_scarlett_master.exe`, the `.rpf` archives (`appdata0.rpf`, `common.rpf`, `levels.rpf`, etc.), and `data\ttdb\graphics\ttdb_graphics.ttpf` (`34,411,776` bytes).
-2. **The full Darner runtime folder** (which includes `configure.cmd`, `series-s.cmd`, `series-x.cmd`, `options.ini`, `bin\dlss\`, `bin\fsr\`, and `bin\shader-replace\`).
+2. **`darner.exe`** (current releases: a single exe; older FULL.zip packages: the full `Darner\` folder with `configure.cmd`, `series-s.cmd`, `series-x.cmd`, `options.ini`, `bin\dlss\`, `bin\fsr\`, and `bin\shader-replace\`).
 
 > [!WARNING]
-> **Download a `...-FULL.zip` release package (not "Source code (zip)")!**
+> **If using an older FULL.zip package, download a `...-FULL.zip` release package (not "Source code (zip)")!**
 > Running `darner.exe` outside a `Darner\bin\` folder without `shader-replace\` will fail immediately with:
 > `Error: no replacement shaders: none of these folders exists: ...\shader-replace`
 > Download the **`...-FULL.zip`** for your channel from [**Releases**](https://git.gtahub.st/TrustNo1/Darner/releases/latest) for a first install, or extract **`...-UPDATE.zip`** over an existing `Darner\` folder to update without losing saves or caches.

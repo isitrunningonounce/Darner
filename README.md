@@ -32,7 +32,7 @@ Requirements: Windows 10/11 x64, Rust (`stable`), Visual Studio 2022 C++ Build T
 $env:RUSTUP_TOOLCHAIN = 'stable'
 cargo test --workspace
 cargo build --release -p darner
-# Then copy target\release\darner.exe into your Darner\bin\ folder!
+# Then copy target\release\darner.exe into the folder you run it from (what docs call Darner\bin\)
 ```
 
 ### Running a source build in place

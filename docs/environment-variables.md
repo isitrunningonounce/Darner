@@ -25,7 +25,7 @@ A start of the game (`darner.exe run ... --execute`, and the double-click start)
 
 ## 2. Environment Variables (`DARNER_*`)
 
-The bundled `series-s.cmd` / `series-x.cmd` launchers clear inherited `DARNER_*` variables in `Darner\bin\launch.ps1`. To override a variable through those launchers, add it **after the cleanup block** in that script. When invoking `darner.exe run` directly, shell variables are inherited.
+Set variables in PowerShell before running `darner.exe`, for example `$env:DARNER_DISPLAY_MODE = 'borderless'`. Most settings are also available in the **F1** menu. With a FULL.zip install, the `series-s.cmd` / `series-x.cmd` launchers clear inherited `DARNER_*` variables in `Darner\bin\launch.ps1`; to override a variable through those launchers, add it **after the cleanup block** in that script.
 
 ### Input, Mouse & DualSense
 | Variable | Values | Default | Description |
