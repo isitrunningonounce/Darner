@@ -15,6 +15,7 @@ pub mod logging;
 pub mod pad;
 pub mod policy;
 pub mod runinfo;
+pub mod supersample;
 pub mod switch;
 
 pub use config::Config;

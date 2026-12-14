@@ -208,6 +208,13 @@ pub extern "system" fn CreateWindowExA(
 /// its proportions, and centred; what it shows is scaled to it (the swap
 /// chain stretches).
 fn fit(parent: HWND, x: i32, y: i32, width: i32, height: i32) -> (i32, i32, i32, i32) {
+    // Supersampling (`darner_core::supersample`): the title sizes its window to
+    // its output, which is above the Resolution asked; the window keeps that.
+    let (width, height) = if parent.is_null() {
+        supersampled_window(width, height, darner_core::supersample::active())
+    } else {
+        (width, height)
+    };
     let mut area = RECT::default();
     // SAFETY: `area` receives the primary monitor's work area.
     let known =
@@ -221,6 +228,22 @@ fn fit(parent: HWND, x: i32, y: i32, width: i32, height: i32) -> (i32, i32, i32,
     let left = area.left + (area.right - area.left - w) / 2;
     let top = area.top + (area.bottom - area.top - h) / 2;
     (left, top, w, h)
+}
+
+/// A top-level window the title asks for at `width` x `height`, with
+/// supersampling `ss` on: one of the output's size (and any frame around
+/// it) gets the window's size (and the same frame). Any other is unchanged.
+fn supersampled_window(width: i32, height: i32, ss: Option<darner_core::supersample::Supersample>) -> (i32, i32) {
+    let Some(s) = ss else { return (width, height) };
+    let (ow, oh) = (s.output.0 as i32, s.output.1 as i32);
+    let (frame_w, frame_h) = (width - ow, height - oh);
+    // A frame of at most 64 pixels each way: the title's own size, or that
+    // size with a window frame added (AdjustWindowRect).
+    if !(0..=64).contains(&frame_w) || !(0..=64).contains(&frame_h) {
+        return (width, height);
+    }
+    tracing::info!(width, height, to = ?s.window, "title window: kept at the Resolution's size (supersampling)");
+    (s.window.0 as i32 + frame_w, s.window.1 as i32 + frame_h)
 }
 
 /// `width` x `height` scaled down to fit `area`, or unchanged if it fits
@@ -633,5 +656,23 @@ mod wndproc_tests {
 
         // SAFETY: unregistering our test class after its window is destroyed.
         unsafe { wm::UnregisterClassA(class_name.as_ptr().cast(), instance) };
+    }
+}
+
+#[cfg(test)]
+mod supersampling_tests {
+    use super::supersampled_window;
+    use darner_core::supersample::Supersample;
+
+    #[test]
+    fn the_title_s_window_keeps_the_resolution_s_size_under_supersampling() {
+        let ss = Some(Supersample { factor: 1.5, window: (2560, 1440), output: (3840, 2160), capped: false });
+        assert_eq!(supersampled_window(3840, 2160, ss), (2560, 1440));
+        // With a frame added around the output: the same frame around the window.
+        assert_eq!(supersampled_window(3856, 2199, ss), (2576, 1479));
+        // Other sizes, and no supersampling, are left as they are.
+        assert_eq!(supersampled_window(1280, 720, ss), (1280, 720));
+        assert_eq!(supersampled_window(5120, 2880, ss), (5120, 2880));
+        assert_eq!(supersampled_window(3840, 2160, None), (3840, 2160));
     }
 }

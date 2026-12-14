@@ -655,7 +655,19 @@ fn save(path: &Path, text: &str) -> std::io::Result<()> {
 /// title runs.
 /// Returns the explicitly requested output resolution `(width, height)` from
 /// `DARNER_RESOLUTION` or `settings.ini`, or `None` when left at default.
+/// With supersampling on (`darner_core::supersample`) it is the title's
+/// output, above the Resolution asked, which stays the window's size
+/// ([`requested_window`]).
 pub fn requested_resolution() -> Option<(u32, u32)> {
+    match darner_core::supersample::active() {
+        Some(s) => Some(s.output),
+        None => requested_window(),
+    }
+}
+
+/// The Resolution asked (`DARNER_RESOLUTION` or `settings.ini`): the window's
+/// size, whatever supersampling makes the title's output.
+pub fn requested_window() -> Option<(u32, u32)> {
     let guard = state();
     let s = guard.as_ref()?;
     for o in &s.opts {
@@ -1048,9 +1060,9 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
     unsafe {
         match target {
             Target::Field { at, kind } => Some(read(block, at, kind)),
-            Target::OutputSize { width_at, height_at } => Some(size(
-                read(block, width_at, Kind::U32) as u32,
-                read(block, height_at, Kind::U32) as u32,
+            Target::OutputSize { width_at, height_at } => Some(size_from_title(
+                (read(block, width_at, Kind::U32) as u32, read(block, height_at, Kind::U32) as u32),
+                darner_core::supersample::active(),
             )),
             Target::UpscalerScale
             | Target::Reflex
@@ -1072,6 +1084,27 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
     }
 }
 
+/// The output the title is given for the Resolution `asked`: with
+/// supersampling on (`darner_core::supersample`) and `asked` its window, the
+/// supersampled output; else `asked`.
+fn size_for_title(asked: (u32, u32), ss: Option<darner_core::supersample::Supersample>) -> (u32, u32) {
+    match ss {
+        Some(s) if s.window == asked => s.output,
+        _ => asked,
+    }
+}
+
+/// The Resolution value for the output the title has (`had`): the window's
+/// size where it is the supersampled output, so the menu and the comparisons
+/// with the asked value see the Resolution row's own value.
+fn size_from_title(had: (u32, u32), ss: Option<darner_core::supersample::Supersample>) -> f64 {
+    let (w, h) = match ss {
+        Some(s) if s.output == had => s.window,
+        _ => had,
+    };
+    size(w, h)
+}
+
 /// Puts an option's value into a settings block; nothing for one of the
 /// layer's own options.
 ///
@@ -1083,7 +1116,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
         match target {
             Target::Field { at, kind } => write(block, at, kind, v),
             Target::OutputSize { width_at, height_at } => {
-                let (w, h) = size_of(v);
+                let (w, h) = size_for_title(size_of(v), darner_core::supersample::active());
                 write(block, width_at, Kind::U32, f64::from(w));
                 write(block, height_at, Kind::U32, f64::from(h));
                 // When rendering below 4K (e.g. 2560x1440 or 1920x1080 on Series X), enable
@@ -1379,8 +1412,23 @@ mod tests {
 
     use super::{
         Opt, Pick, State, applying, env, file, get, legacy_ui_size, lod_hold, lod_say, menu,
-        parse, put, put_draw_distance, reset_or_start, state,
+        parse, put, put_draw_distance, reset_or_start, size_for_title, size_from_title, state,
     };
+
+    /// Supersampling: the title is given the supersampled output for the Resolution asked,
+    /// and the output it has reads back as that Resolution; other sizes pass unchanged.
+    #[test]
+    fn supersampling_gives_the_title_its_output_and_the_menu_the_resolution() {
+        use darner_core::supersample::Supersample;
+        use darner_game::settings::size;
+        let ss = Some(Supersample { factor: 1.5, window: (2560, 1440), output: (3840, 2160), capped: false });
+        assert_eq!(size_for_title((2560, 1440), ss), (3840, 2160));
+        assert_eq!(size_for_title((1920, 1080), ss), (1920, 1080));
+        assert_eq!(size_for_title((2560, 1440), None), (2560, 1440));
+        assert_eq!(size_from_title((3840, 2160), ss), size(2560, 1440));
+        assert_eq!(size_from_title((1920, 1080), ss), size(1920, 1080));
+        assert_eq!(size_from_title((3840, 2160), None), size(3840, 2160));
+    }
 
     #[test]
     fn output_size_parses_exact_and_shorthand_presets() {

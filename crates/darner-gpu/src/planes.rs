@@ -62,8 +62,60 @@ float3 linear_to_pq(float3 nits) {
     float3 p = pow(y, 0.1593017578125);
     return pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), 78.84375);
 }
+// Supersampling's downscale (flags & 4, `darner_core::supersample`): each window pixel is the
+// average of the plane's pixels it covers, each weighted by the part of it covered (an area, or
+// box, filter), in linear light: (flags >> 3) & 3 says how the plane is encoded, 0 linear
+// (scRGB, or a premultiplied interface plane averaged as it is), 1 gamma 2.2 (SDR), 2 PQ (HDR10).
+float3 to_linear(float3 c, uint encoding) {
+    if (encoding == 1u) return pow(max(c, 0.0), 2.2);
+    if (encoding == 2u) return pq_to_linear(c);
+    return c;
+}
+float3 from_linear(float3 c, uint encoding) {
+    if (encoding == 1u) return pow(max(c, 0.0), 1.0 / 2.2);
+    if (encoding == 2u) return linear_to_pq(c);
+    return c;
+}
+float4 area(float2 uv, float2 foot, uint encoding) {
+    uint w, h;
+    plane.GetDimensions(w, h);
+    float2 size = float2(w, h);
+    // The window pixel's footprint on the plane, in the plane's pixels.
+    float2 span = foot * size;
+    float2 lo = uv * size - span * 0.5;
+    float2 hi = lo + span;
+    int2 first = int2(floor(lo));
+    int2 last = int2(ceil(hi)) - 1;
+    float4 sum = 0.0;
+    float weights = 0.0;
+    // At most 6 pixels each way: factors up to 5 (the filter is asked for up to 2).
+    [loop] for (int j = 0; j < 6; j++) {
+        int y = first.y + j;
+        if (y > last.y) break;
+        float wy = min(hi.y, y + 1.0) - max(lo.y, float(y));
+        [loop] for (int i = 0; i < 6; i++) {
+            int x = first.x + i;
+            if (x > last.x) break;
+            float wx = min(hi.x, x + 1.0) - max(lo.x, float(x));
+            float4 t = plane.Load(int3(clamp(int2(x, y), int2(0, 0), int2(size) - 1), 0));
+            t.rgb = to_linear(t.rgb, encoding);
+            sum += t * (wx * wy);
+            weights += wx * wy;
+        }
+    }
+    float4 col = sum / max(weights, 1e-6);
+    col.rgb = from_linear(col.rgb, encoding);
+    return col;
+}
 float4 texel(Corner c) : SV_Target {
-    float4 col = plane.Sample(stretch, c.uv);
+    // The footprint before any branch (derivatives of the full-screen triangle's uv).
+    float2 foot = float2(abs(ddx(c.uv.x)), abs(ddy(c.uv.y)));
+    float4 col;
+    [branch] if ((flags & 4u) != 0u) {
+        col = area(c.uv, foot, (flags >> 3) & 3u);
+    } else {
+        col = plane.Sample(stretch, c.uv);
+    }
     // flags & 2: SDR UI plane over HDR10 PQ back buffer
     if ((flags & 2u) != 0u) {
         float3 lin709 = pow(saturate(col.rgb), 2.2);
@@ -378,6 +430,43 @@ pub(crate) fn aspect_viewport(buf: [u32; 2]) -> Option<D3D12_VIEWPORT> {
     aspect_viewport_for(buf, win)
 }
 
+/// `DARNER_SUPERSAMPLING_FILTER=0`: supersampling's output stretched down by
+/// the sampler, as before (to compare); on by default.
+fn filter_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DARNER_SUPERSAMPLING_FILTER").map_or(true, |v| v.trim() != "0"))
+}
+
+/// The size a plane is drawn at in a `size` back buffer: its viewport's.
+fn window_extent(size: [u32; 2], viewport: Option<D3D12_VIEWPORT>) -> [u32; 2] {
+    match viewport {
+        Some(vp) => [vp.Width.round().max(1.0) as u32, vp.Height.round().max(1.0) as u32],
+        None => size,
+    }
+}
+
+/// How the shader's downscale reads a plane in `viewed` format
+/// (`(flags >> 3) & 3`): 0 linear (scRGB, or an interface plane, whose
+/// premultiplied colours are averaged as they are), 2 PQ (the HDR10 scene),
+/// 1 gamma 2.2 (an SDR scene).
+fn encoding_of(viewed: DXGI_FORMAT, hdr: bool, blend: bool) -> u32 {
+    if blend || viewed == DXGI_FORMAT_R16G16B16A16_FLOAT {
+        0
+    } else if hdr {
+        2
+    } else {
+        1
+    }
+}
+
+/// The shader's downscale flags for a `plane`-sized plane drawn at
+/// `drawn` in the window: on (4, with the encoding in bits 3 and 4) when
+/// supersampling asks for it (`on`) and the plane is larger than where it is
+/// drawn along either axis; else none (the sampler's stretch).
+fn downscale_flags(on: bool, plane: (u32, u32), drawn: [u32; 2], encoding: u32) -> u32 {
+    if on && (plane.0 > drawn[0] || plane.1 > drawn[1]) { 4 | (encoding & 3) << 3 } else { 0 }
+}
+
 pub(crate) fn record(
     host: &crate::host::Host,
     list: &ID3D12GraphicsCommandList,
@@ -421,6 +510,14 @@ pub(crate) fn record(
         } else {
             0
         };
+        // Supersampling: Darner's own downscale of a plane larger than where it is drawn.
+        let source = plane.GetDesc();
+        let flags = flags | downscale_flags(
+            darner_core::supersample::active().is_some() && filter_on(),
+            (source.Width as u32, source.Height),
+            window_extent(size, aspect_viewport(size)),
+            encoding_of(viewed, hdr, blend),
+        );
         let lift = if blend { 0.0f32 } else { shadow_lift() };
         let constants = [exposure_mul.to_bits(), paper_white.to_bits(), flags, lift.to_bits()];
         list.SetGraphicsRoot32BitConstants(1, constants.len() as u32, constants.as_ptr().cast(), 0);
@@ -435,7 +532,6 @@ pub(crate) fn record(
         });
         if blend && !crate::hud_layout::active()
             && darner_core::NATIVE_OUTPUT.get() == Some(&(size[0], size[1])) {
-            let source = plane.GetDesc();
             if source.Height > 0 && source.Width * 9 == u64::from(source.Height) * 16 {
                 let width = vp.Width * (size[1] as f32 * 16.0 / 9.0) / size[0] as f32;
                 vp.TopLeftX += (vp.Width - width) * 0.5;
@@ -457,6 +553,50 @@ pub(crate) fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both programs of the pass compile, the downscale's loops and derivatives with them.
+    #[test]
+    fn the_pass_compiles() {
+        use windows::core::s;
+        crate::host::compile(SOURCE, s!("corner"), s!("vs_5_1")).unwrap();
+        crate::host::compile(SOURCE, s!("texel"), s!("ps_5_1")).unwrap();
+    }
+
+    /// Supersampling's downscale runs only when asked and the plane is larger than where it
+    /// is drawn; Off keeps the sampler's stretch.
+    #[test]
+    fn the_downscale_runs_only_for_a_larger_plane_with_supersampling() {
+        let window = [2560, 1440];
+        assert_eq!(downscale_flags(true, (3840, 2160), window, 1), 4 | 1 << 3);
+        assert_eq!(downscale_flags(true, (3840, 2160), window, 2), 4 | 2 << 3);
+        assert_eq!(downscale_flags(true, (3840, 2160), window, 0), 4);
+        // Not asked (Off, or DARNER_SUPERSAMPLING_FILTER=0): the stretch.
+        assert_eq!(downscale_flags(false, (3840, 2160), window, 1), 0);
+        // A plane of the window's size or smaller (an interface plane at 1440p): the stretch.
+        assert_eq!(downscale_flags(true, (2560, 1440), window, 1), 0);
+        assert_eq!(downscale_flags(true, (1920, 1080), window, 1), 0);
+        // Larger along one axis only (a letterboxed viewport): the filter.
+        assert_eq!(downscale_flags(true, (3840, 2160), [3440, 1440], 1) & 4, 4);
+    }
+
+    /// HDR10 is averaged as light (PQ decoded), SDR through gamma 2.2, scRGB and the
+    /// premultiplied interface as they are.
+    #[test]
+    fn each_plane_is_averaged_in_its_light() {
+        assert_eq!(encoding_of(DXGI_FORMAT_R10G10B10A2_UNORM, true, false), 2);
+        assert_eq!(encoding_of(DXGI_FORMAT_R10G10B10A2_UNORM, false, false), 1);
+        assert_eq!(encoding_of(DXGI_FORMAT_R8G8B8A8_UNORM, false, false), 1);
+        assert_eq!(encoding_of(DXGI_FORMAT_R16G16B16A16_FLOAT, true, false), 0);
+        assert_eq!(encoding_of(DXGI_FORMAT_R8G8B8A8_UNORM, true, true), 0);
+        assert_eq!(encoding_of(DXGI_FORMAT_R8G8B8A8_UNORM, false, true), 0);
+    }
+
+    #[test]
+    fn a_plane_is_drawn_at_its_viewport_s_size() {
+        assert_eq!(window_extent([2560, 1440], None), [2560, 1440]);
+        let vp = D3D12_VIEWPORT { TopLeftX: 440.0, TopLeftY: 0.0, Width: 2560.0, Height: 1440.0, MinDepth: 0.0, MaxDepth: 1.0 };
+        assert_eq!(window_extent([3440, 1440], Some(vp)), [2560, 1440]);
+    }
 
     #[test]
     fn the_lift_is_clamped_and_read_from_its_text() {
