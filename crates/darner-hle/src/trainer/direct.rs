@@ -226,13 +226,20 @@ fn add_cash(amount: u64) -> &'static str {
     if done == none { "trainer.done.wallet_refused" } else { "trainer.done.cash_added" }
 }
 
+/// How far the road may be for a spawned vehicle to be put on it (else it stays in front).
+const ROAD_NEAR: f32 = 60.0;
+
 /// How long the trackers of a vehicle just spawned are tried to be taken off.
 const UNTRACK_FOR: Duration = Duration::from_secs(60);
 
 /// Each update after a spawn: its trackers off, once the player is in it and the tracker
 /// types are known.
 pub(super) fn untrack(t: &mut Thread, now: Instant) {
-    let Some(until) = t.untrack else { return };
+    let Some((until, next)) = t.untrack else { return };
+    if now < next {
+        return;
+    }
+    t.untrack = Some((until, now + Duration::from_millis(500)));
     match super::tracker::remove() {
         super::tracker::Removed::Later | super::tracker::Removed::NoVehicle if now < until => {}
         r => {
@@ -331,8 +338,14 @@ pub(super) fn frame(t: &mut Thread, c: &Ctx, now: Instant) {
         }
         return;
     };
-    // The title's spawn leaves it up in the air, its physics asleep: on the ground, woken,
-    // and nudged down so that it lands at once.
+    // The title's spawn leaves it up in the air, its physics asleep: on the road nearest the
+    // player (when one is near), on its wheels, woken, and nudged down so that it lands.
+    if let Some(home) = super::more::coords(c.ped)
+        && let Some(n) = super::more::road_node(home)
+        && (n[0] - home[0]).hypot(n[1] - home[1]) < ROAD_NEAR
+    {
+        super::put(v, [n[0], n[1], n[2] + 0.5]);
+    }
     ent(N::SetVehicleOnGroundProperly, v, &[0, 0, 0]);
     ent(N::FreezeEntityPosition, v, &[0]);
     let down = super::v3([0.0, 0.0, -1.5]);
@@ -345,7 +358,7 @@ pub(super) fn frame(t: &mut Thread, c: &Ctx, now: Instant) {
         call(N::SetPedIntoVehicle, &[c.ped[0], c.ped[1], v[0], v[1], u64::MAX]);
     }
     t.spawning = None;
-    t.untrack = Some(now + UNTRACK_FOR);
+    t.untrack = Some((now + UNTRACK_FOR, now));
     super::set_spawn_stage(None);
     tracing::info!("trainer: the spawned vehicle is the player's");
     super::note("trainer.done.spawned".to_owned());

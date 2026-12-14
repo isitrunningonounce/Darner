@@ -731,8 +731,9 @@ struct Thread {
     weather_check: Option<Instant>,
     more: more::State,
     spawning: Option<direct::Spawning>,
-    /// Until when the trackers of the vehicle just spawned are tried to be taken off.
-    untrack: Option<Instant>,
+    /// Until when the trackers of the vehicle just spawned are tried to be taken off, and
+    /// when next.
+    untrack: Option<(Instant, Instant)>,
 }
 
 thread_local! {

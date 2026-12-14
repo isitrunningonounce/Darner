@@ -146,11 +146,9 @@ pub(super) fn remove() -> Removed {
         return Removed::NotMatched;
     }
     let Some(vehicle) = player_vehicle() else { return Removed::NoVehicle };
-    if !keys_known() {
-        return Removed::Later;
-    }
     let keys = KEYS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let b = base();
+    let vtables = TYPE_VTABLES.map(|v| b + v);
     let Some(id) = read::<u32>(vehicle + 0x9c) else { return Removed::None };
     // SAFETY: checked by its code bytes; on the script thread, as the title calls it.
     let items_of: extern "system" fn(u32) -> usize = unsafe { std::mem::transmute(b + VEHICLE_ITEMS) };
@@ -160,14 +158,33 @@ pub(super) fn remove() -> Removed {
     }
     let count = read::<u32>(items + ITEM_COUNT_AT).unwrap_or(0).min(0x200) as usize;
     let Some(list) = read::<usize>(items + ITEMS_AT).filter(|&l| plausible(l)) else { return Removed::None };
+    // An item's type: its type object's (at +0x38, one of the two vtables), else by its key
+    // among the tracker keys looked for.
+    let items_list: Vec<usize> = (0..count).filter_map(|i| read::<usize>(list + i * 8).filter(|&it| plausible(it))).collect();
+    let typed = |it: usize| -> Option<u32> {
+        let ty = read::<usize>(it + 0x38).filter(|&t| plausible(t))?;
+        read::<usize>(ty).filter(|v| vtables.contains(v))?;
+        read::<u32>(ty + 0xc)
+    };
+    let with_type = items_list.iter().filter(|&&it| typed(it).is_some()).count();
+    let is_tracker = |it: usize| match typed(it) {
+        Some(ty) => ty == TRACKER_TYPE,
+        None => read::<u32>(it + 0x20).is_some_and(|k| keys.contains(&k)),
+    };
     // The handles first: each removal shifts the list.
-    let handles: Vec<u32> = (0..count)
-        .filter_map(|i| read::<usize>(list + i * 8).filter(|&it| plausible(it)))
-        .filter(|&it| read::<u32>(it + 0x20).is_some_and(|k| keys.contains(&k)))
+    let handles: Vec<u32> = items_list
+        .iter()
+        .copied()
+        .filter(|&it| is_tracker(it))
         .filter_map(|it| read::<usize>(it + 0x10).filter(|&inner| plausible(inner)))
         .filter_map(|inner| read::<u32>(inner + 0xc))
         .collect();
+    tracing::info!(items = items_list.len(), with_type, keys = keys.len(), trackers = handles.len(), "trainer: the vehicle's items read");
     if handles.is_empty() {
+        // Items whose type can't be read, and no tracker keys yet: look for them, try again.
+        if with_type < items_list.len() && !keys_known() {
+            return Removed::Later;
+        }
         return Removed::None;
     }
     // SAFETY: as above.

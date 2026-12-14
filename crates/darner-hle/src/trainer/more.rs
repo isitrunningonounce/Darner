@@ -161,7 +161,7 @@ fn cam_rot() -> Option<[f32; 3]> {
     call(N::GetGameplayCamRot, &[2]).map(|r| to_v3(&r))
 }
 
-fn coords(e: [u64; 2]) -> Option<[f32; 3]> {
+pub(super) fn coords(e: [u64; 2]) -> Option<[f32; 3]> {
     ent(N::GetEntityCoords, e, &[0]).map(|r| to_v3(&r))
 }
 
@@ -778,7 +778,7 @@ fn route_end() -> Option<[f32; 3]> {
 }
 
 /// The road node nearest `p` (within [`ROAD_REACH`]).
-fn road_node(p: [f32; 3]) -> Option<[f32; 3]> {
+pub(super) fn road_node(p: [f32; 3]) -> Option<[f32; 3]> {
     #[repr(C, align(16))]
     struct Query([u8; 0x50]);
     #[repr(C, align(16))]
