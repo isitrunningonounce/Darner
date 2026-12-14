@@ -1,7 +1,8 @@
 //! KEY PRESS STRENGTH (F1 > Controls > Key press strength): how hard the keys
 //! and mouse buttons bound to the triggers press them, as a percentage. LT
 //! (aim, brake, throttle down) and RT (shoot, gas, throttle up) each have their
-//! own; 100 % (the default) is a full press, as before. The two step keys
+//! own, any whole percent from 1 to 100 in the F1 row; 100 % (the default) is a
+//! full press, as before. The two step keys
 //! (`trigger_strength_up` / `trigger_strength_down` in `controls.ini`, unbound by
 //! default) raise or lower both by the step while playing, and a short note at
 //! the top of the screen says the new values.
@@ -15,7 +16,7 @@ use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 /// A full press: today's behaviour.
 pub(crate) const FULL: f32 = 100.0;
 /// The least a strength can be: a key that presses nothing would be unbound.
-pub(crate) const LEAST: f32 = 5.0;
+pub(crate) const LEAST: f32 = 1.0;
 /// The step when the file names none.
 pub(crate) const DEFAULT_STEP: f32 = 5.0;
 
@@ -179,6 +180,8 @@ mod tests {
         assert_eq!(stepped(100.0, 5.0, true), 100.0);
         assert_eq!(stepped(100.0, 12.5, false), 87.5);
         assert_eq!(stepped(10.0, 12.5, false), LEAST);
+        assert_eq!(stepped(5.0, 5.0, false), 1.0);
+        assert_eq!(stepped(1.0, 5.0, true), 6.0);
         let mut n = FULL;
         for _ in 0..7 {
             n = stepped(n, 12.5, false);

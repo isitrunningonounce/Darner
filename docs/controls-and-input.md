@@ -57,9 +57,9 @@ Classic PC uses **Mouse4** for left-stick puzzles. Both drag bindings are editab
 2. Edit any key or sensitivity value and restart the game.
 
 ### Key press strength (`F1 → Controls → Key press strength`)
-Keys and mouse buttons press a trigger fully by default. To press it less, set **Left trigger key strength** (aim, brake, aircraft throttle down) or **Right trigger key strength** (shoot, gas, aircraft throttle up) to a percentage. For example, at LT 60% holding the right mouse button holds the left trigger at 60%. Controllers are not changed, and neither are the world map's clicks.
+Keys and mouse buttons press a trigger fully by default. To press it less, set **Left trigger key strength** (aim, brake, aircraft throttle down) or **Right trigger key strength** (shoot, gas, aircraft throttle up) to any whole percentage from 1% to 100%. For example, at LT 60% holding the right mouse button holds the left trigger at 60%. Controllers are not changed, and neither are the world map's clicks.
 
-To change it while playing, bind **Trigger strength up** and **Trigger strength down** under **Key bindings** (both are unbound by default). Each press moves both triggers by the **Key strength step** (5%, 10%, 12.5% or 25%), between 5% and 100%. A short note at the top of the screen shows the new values. They are kept in `controls.ini`:
+To change it while playing, bind **Trigger strength up** and **Trigger strength down** under **Key bindings** (both are unbound by default). Each press moves both triggers by the **Key strength step** (5% by default; 1%, 2%, 10%, 20% or 25%), between 1% and 100%. The file also takes tenths (`62.5`). A short note at the top of the screen shows the new values. They are kept in `controls.ini`:
 
 ```ini
 lt_strength = 60
