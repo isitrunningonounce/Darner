@@ -30,6 +30,7 @@ macro_rules! assert_layout {
 
 pub mod awake;
 pub mod firstperson;
+pub mod impulse;
 mod host;
 pub mod mousehook;
 pub mod modules;

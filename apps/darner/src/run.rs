@@ -318,6 +318,10 @@ pub fn run(
     // Keyboard driving and the vehicle camera auto-center switch (both opt-in).
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { darner_hle::vehicle::install(&hash, image.base()) };
+    // Xbox impulse triggers: the title's trigger levels and vehicle feedback
+    // (on unless DARNER_IMPULSE_TRIGGERS=0).
+    // SAFETY: the mapped title image; no title thread runs yet.
+    unsafe { darner_hle::impulse::install(&hash, image.base()) };
     let late = LateDlls {
         host: resolver.host.clone(),
         title_dir: title_dir.to_owned(),

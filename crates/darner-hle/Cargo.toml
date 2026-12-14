@@ -21,8 +21,10 @@ libdeflater.workspace = true
 blake3.workspace = true
 tracing.workspace = true
 darner-tracy.workspace = true
-# File dialog (`settings/share.rs`), the card auto-detect reads (`rig.rs`) and DualSense audio/haptics (`gameinput/haptics.rs`).
+# File dialog (`settings/share.rs`), the card auto-detect reads (`rig.rs`), DualSense audio/haptics (`gameinput/haptics.rs`) and Xbox trigger motors (`impulse.rs`).
 windows = { workspace = true, features = [
+    "Foundation_Collections",
+    "Gaming_Input",
     "Win32_Foundation",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Imaging",

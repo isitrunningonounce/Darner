@@ -221,6 +221,7 @@ pub fn shutdown() {
     {
         haptics::stop();
         playstation::stop_rumble();
+        crate::impulse::stop();
         host::stop_xinput_rumble();
     }
 }
@@ -864,9 +865,10 @@ impl Device {
             supported_input: kind(index),
             // Low and high frequency, plus trigger motors when DualSense
             // adaptive triggers are not explicitly disabled (allows late-connected
-            // PlayStation pads to receive trigger rumble fallback too).
+            // PlayStation pads to receive trigger rumble fallback too) or Xbox
+            // impulse triggers are on (`crate::impulse`).
             rumble_motors: if index < PADS {
-                if playstation::hooks_enabled() { 0xF } else { 0x3 }
+                if playstation::hooks_enabled() || crate::impulse::enabled() { 0xF } else { 0x3 }
             } else {
                 0
             },
@@ -1703,9 +1705,9 @@ extern "system" fn device_status(this: *const Device) -> u32 {
         0
     }
 }
-// shortcut: trigger motors are dropped. XInput has none; SDL drives them
-// (`SDL_RumbleGamepadTriggers`) on pads that have them, and is not asked to.
-// The title sends trigger levels in slot 0x50.
+// The title sends trigger levels in slot 0x50. XInput has no trigger motors:
+// they go to DualSense adaptive triggers (`playstation`) and to an Xbox pad's
+// impulse triggers (`crate::impulse`, through Windows.Gaming.Input).
 extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
     // SAFETY: one of our devices.
     let device = unsafe { &*this };
@@ -1721,6 +1723,7 @@ extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
     if playstation::enabled() {
         playstation::set_levels(left_trigger, right_trigger);
     }
+    crate::impulse::title_triggers(device.index, left_trigger, right_trigger);
     let speed = |level: f32| (level.clamp(0.0, 1.0) * f32::from(u16::MAX)) as u16;
     // The call returns at once, as the API's does: the levels are left for
     // the rumble thread, which sets the newest on the host. The title calls
@@ -2038,6 +2041,13 @@ mod host {
                 let ps_id = PS_SLOT_IDS[slot].load(Ordering::Relaxed);
                 if ps_id != u64::MAX {
                     super::playstation::rumble(ps_id, low, high);
+                    return;
+                }
+                if slot == 0 {
+                    crate::impulse::grip(low, high);
+                }
+                if crate::impulse::takes_slot(slot) {
+                    // The impulse output sets all four motors of this pad.
                     return;
                 }
                 let speeds = XINPUT_VIBRATION {
