@@ -727,7 +727,7 @@ struct Bindings {
     flight: FlightBinds,
 }
 
-fn parse_vk(name: &str) -> Option<u8> {
+pub(crate) fn parse_vk(name: &str) -> Option<u8> {
     let s = name.trim().to_ascii_uppercase();
     if s.len() == 1 {
         let b = s.as_bytes()[0];
@@ -815,7 +815,7 @@ fn parse_vk(name: &str) -> Option<u8> {
     }
 }
 
-fn vk_name(vk: u8) -> String {
+pub(crate) fn vk_name(vk: u8) -> String {
     if vk == darner::WHEEL_UP { return "WheelUp".into(); }
     if vk == darner::WHEEL_DOWN { return "WheelDown".into(); }
     if vk.is_ascii_uppercase() || vk.is_ascii_digit() {
@@ -874,7 +874,7 @@ fn vk_name(vk: u8) -> String {
     }
 }
 
-fn normalize_rebind_vk(vk: u8) -> u8 {
+pub(crate) fn normalize_rebind_vk(vk: u8) -> u8 {
     match vk {
         0xA0 | 0xA1 => 0x10, // LShift / RShift -> Shift
         0xA2 | 0xA3 => 0x11, // LCtrl / RCtrl -> Ctrl

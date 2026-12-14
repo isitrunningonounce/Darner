@@ -612,6 +612,17 @@ fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     keys
 }
 
+/// The trainer's bound keys (`crate::trainer`): a press runs its action; the
+/// title is not given the key. Not while the F1 menu is open (it reads them).
+fn trainer_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
+    let down: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
+    let taken = crate::trainer::key_poll(&down, crate::settings::is_open());
+    if !taken.is_empty() {
+        keys.retain(|k| !taken.contains(&k.virtual_key));
+    }
+    keys
+}
+
 /// Diagnostics: F7 captures the next frame with its targets
 /// (`darner_gpu::capture::key`); F8, while the pass recorder is on
 /// (`darner_gpu::passrec`), starts or stops its continuous recording. The
@@ -1128,6 +1139,8 @@ impl Hub {
         #[cfg(feature = "diagnostics")]
         let keys = record_keys(keys);
         let keys = perf_key(keys);
+        // The trainer's keys (F1 > Controls > Key bindings) run its actions, kept from the title.
+        let keys = trainer_keys(keys);
         // `DARNER_PAD_HOTKEYS`: a fired combination's buttons leave the pads here.
         let mut pads = pads;
         let hot = hotkeys::apply(&mut pads);

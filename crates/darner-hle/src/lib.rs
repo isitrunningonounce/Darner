@@ -44,7 +44,9 @@ pub mod save_share;
 pub mod mapmouse;
 pub mod population;
 pub mod settings;
+pub mod scripthook;
 pub mod spatial_fallback;
+pub mod trainer;
 pub mod vehicle;
 mod zip;
 

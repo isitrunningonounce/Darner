@@ -124,6 +124,11 @@ pub(super) enum Item {
     /// An action: every key, the mouse's sensitivity and its switches back to
     /// their defaults (`mouse::reset_defaults`), on a second press.
     ResetControls,
+    /// One of the trainer's options (`super::trainer`, an index into
+    /// `crate::trainer::ACTIONS`): a switch, or an action Enter runs.
+    Trainer(usize),
+    /// The key of one of the trainer's options, in KEY BINDINGS: Enter, then a key.
+    TrainerKey(usize),
 }
 
 struct Section {
@@ -339,6 +344,7 @@ fn fill_bindings(tabs: &mut [Tab], profile: mouse::Profile) {
             .chain(mouse::CONTROLS.iter().enumerate()
                 .filter(|(_, meta)| mouse::supports_binding(profile, meta.key))
                 .map(|(i, _)| Item::Bind(i)))
+            .chain((0..crate::trainer::ACTIONS.len()).map(Item::TrainerKey))
             .chain(std::iter::once(Item::ResetControls))
             .collect();
     }
@@ -396,6 +402,9 @@ const UNTESTED_TABS: [&str; 4] = ["look.tab.quality", "look.tab.shadows", "look.
 /// textures under Memory (where Darner keeps texture quality), each a section of its own
 /// named by the group.
 const UNTESTED_INTO: [&str; 4] = ["look.tab.picture", "look.tab.shadows", "look.tab.memory", "look.tab.lighting"];
+
+/// The trainer's tab (`super::trainer`).
+const TRAINER: &str = "look.tab.trainer";
 
 /// The QUICK tab, first: its first section's rows drawn as cards.
 const QUICK: &str = "look.tab.quick";
@@ -481,6 +490,15 @@ fn tabs(s: &State) -> Vec<Tab> {
             items: neural::rows().map(Item::Neural).collect(),
         }],
     });
+    // The trainer's tab, after Controls (`super::trainer`).
+    let after_controls = tabs.iter().position(|t| t.name == "look.tab.controls").map_or(tabs.len(), |i| i + 1);
+    tabs.insert(after_controls, Tab {
+        name: TRAINER,
+        sections: super::trainer::sections()
+            .into_iter()
+            .map(|(title, items)| Section { title, items: items.into_iter().map(Item::Trainer).collect() })
+            .collect(),
+    });
     fill_bindings(&mut tabs, mouse::profile());
     // Tested options this layout does not name: under "Other" in the first tab.
     let other: Vec<Item> = (0..s.opts.len())
@@ -547,6 +565,8 @@ fn label_of(s: &State, item: Item) -> String {
         Item::Bind(i) => t(&format!("look.bind.{}", mouse::CONTROLS[i].key)).to_owned(),
         Item::Text => t("look.text.label").to_owned(),
         Item::Neural(k) => neural::label(k),
+        Item::Trainer(i) => super::trainer::label(i),
+        Item::TrainerKey(i) => super::trainer::key_label(i),
         Item::Heap => t("look.heap.label").to_owned(),
         Item::See => t("look.see.label").to_owned(),
         Item::Console => t("look.console.label").to_owned(),
@@ -1008,6 +1028,7 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
             let r = neural::row(k);
             Some((r.values.len(), r.at))
         }
+        Item::Trainer(i) if super::trainer::is_toggle(i) => Some((2, usize::from(crate::trainer::is_on(i)))),
         Item::Opt(o) if s.opts[o].env.is_none() => Some((s.opts[o].def.choices.len() + 1, menu::index(s.opts[o].wanted))),
         Item::Text => Some((TEXTS.len(), TEXTS.iter().position(|t| t.0 == text_size(s).0).unwrap_or(0))),
         Item::Heap => {
@@ -1035,6 +1056,11 @@ fn set_to(s: &mut State, item: Item, to: usize) {
     match item {
         Item::Neural(k) => {
             s.menu.note = neural::set(&s.path, k, Some(to)).err();
+        }
+        Item::Trainer(i) => {
+            if let Some(note) = super::trainer::set(&s.path, i, to == 1) {
+                s.menu.note = Some(note);
+            }
         }
         Item::Opt(o) => {
             if menu::index(s.opts[o].wanted) != to {
@@ -1085,6 +1111,7 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         | Item::SaveQuit
         | Item::SaveNow
         | Item::Bind(_)
+        | Item::TrainerKey(_)
         | Item::ResetControls => {}
     }
 }
@@ -1480,6 +1507,22 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 let to = if act & RESET != 0 { 0 } else if back { (now + n - 1) % n } else { (now + 1) % n };
                 menu::set_value(s, "text", (to != 0).then_some(TEXTS[to].0));
             }
+            Some(&Item::Trainer(i)) => {
+                if super::trainer::is_toggle(i) {
+                    let on = if act & RESET != 0 { false } else { !crate::trainer::is_on(i) };
+                    s.menu.note = super::trainer::set(&s.path, i, on);
+                } else if act & CONFIRM != 0 {
+                    s.menu.note = Some(super::trainer::run(i));
+                }
+            }
+            Some(&Item::TrainerKey(i)) => {
+                if act & RESET != 0 {
+                    s.menu.note = Some(super::trainer::clear_key(&s.path, i));
+                } else if act & CONFIRM != 0 {
+                    menu::start_rebind(s, super::trainer::KEY_ROW_BASE + i);
+                    s.menu.note = Some(t("trainer.key.listening").to_owned());
+                }
+            }
             Some(&Item::Neural(k)) => {
                 let r = neural::row(k);
                 let n = r.values.len();
@@ -1861,6 +1904,32 @@ fn view(s: &State) -> View {
                     dim: false,
                     pending: false,
                 },
+                Item::Trainer(i) => {
+                    let (values, at) = super::trainer::values(i);
+                    Line::Row {
+                        label: super::trainer::label(i),
+                        value: values[at].clone(),
+                        values,
+                        control: if super::trainer::is_toggle(i) { Control::Switch(at == 1) } else { Control::Choice },
+                        dim: !crate::trainer::ready(),
+                        pending: false,
+                    }
+                }
+                Item::TrainerKey(i) => {
+                    let value = if menu::rebinding(s) == Some(super::trainer::KEY_ROW_BASE + i) {
+                        t("look.bind.press").to_owned()
+                    } else {
+                        super::trainer::key_shown(i)
+                    };
+                    Line::Row {
+                        label: super::trainer::key_label(i),
+                        values: vec![value.clone()],
+                        value,
+                        control: Control::Choice,
+                        dim: false,
+                        pending: false,
+                    }
+                }
                 Item::Neural(k) => {
                     let r = neural::row(k);
                     Line::Row {
@@ -2045,6 +2114,17 @@ fn view(s: &State) -> View {
             TEXTS.iter().map(|x| (t(x.1).to_owned(), x.0 == text_size(s).0)).collect(),
             Vec::new(),
         ),
+        Some(&Item::Trainer(i)) => {
+            let (values, at) = super::trainer::values(i);
+            let options = if super::trainer::is_toggle(i) { values.into_iter().enumerate().map(|(j, v)| (v, j == at)).collect() } else { Vec::new() };
+            (super::trainer::label(i), super::trainer::about(i), options, super::trainer::notes())
+        }
+        Some(&Item::TrainerKey(i)) => (
+            super::trainer::key_label(i),
+            t("trainer.key.about").to_owned(),
+            Vec::new(),
+            vec![t("trainer.key.saved").to_owned()],
+        ),
         Some(&Item::Neural(k)) => {
             let r = neural::row(k);
             let options = r.values.into_iter().enumerate().map(|(i,v)| (v, i == r.at)).collect();
@@ -2225,6 +2305,9 @@ fn view(s: &State) -> View {
         match item {
             Item::Opt(o) if s.opts[o].def.page == Page::Untested => row.push((upper(t("look.tag.untested"), chinese), dmenu::Mark::Quiet)),
             Item::Bind(i) if menu::rebinding(s) == Some(i) => row.push((upper(t("look.tag.listening"), chinese), dmenu::Mark::Info)),
+            Item::TrainerKey(i) if menu::rebinding(s) == Some(super::trainer::KEY_ROW_BASE + i) => {
+                row.push((upper(t("look.tag.listening"), chinese), dmenu::Mark::Info))
+            }
             Item::Bind(i) if bound[i] != unbound => {
                 let clash = (0..bound.len()).find(|&j| {
                     j != i && bound[j] == bound[i] && mouse::CONTROLS[j].default_text != mouse::CONTROLS[i].default_text
@@ -2950,14 +3033,37 @@ mod tests {
     }
 
     #[test]
+    fn the_trainer_tab_has_every_option_once_with_its_texts() {
+        let sections = super::super::trainer::sections();
+        let all: Vec<usize> = sections.iter().flat_map(|(_, items)| items.iter().copied()).collect();
+        assert_eq!(all, (0..crate::trainer::ACTIONS.len()).collect::<Vec<_>>());
+        for (title, items) in &sections {
+            assert!(darner_core::i18n::lookup(title).is_some(), "{title} has no text");
+            assert!(!items.is_empty(), "{title} is empty");
+        }
+        assert!(darner_core::i18n::lookup(TRAINER).is_some());
+        for d in crate::trainer::ACTIONS {
+            for part in ["label", "about"] {
+                let key = format!("trainer.{}.{part}", d.key);
+                assert!(darner_core::i18n::lookup(&key).is_some(), "{key} has no text");
+            }
+        }
+    }
+
+    #[test]
     fn key_bindings_list_every_control_with_a_label_in_every_language() {
         let mut tabs = vec![Tab { name: "look.tab.controls", sections: vec![Section { title: BINDINGS, items: Vec::new() }] }];
         fill_bindings(&mut tabs, mouse::Profile::Classic);
         let items = &tabs[0].sections[0].items;
-        assert_eq!(items.len(), mouse::CONTROLS.len() + 2);
+        let trainer = crate::trainer::ACTIONS.len();
+        assert_eq!(items.len(), mouse::CONTROLS.len() + trainer + 2);
         assert_eq!(items[0], Item::Profile);
         assert_eq!(items[items.len() - 1], Item::ResetControls);
-        assert!(items[1..items.len() - 1].iter().enumerate().all(|(i, item)| *item == Item::Bind(i)));
+        let controls = &items[1..=mouse::CONTROLS.len()];
+        assert!(controls.iter().enumerate().all(|(i, item)| *item == Item::Bind(i)));
+        // Then a key row per trainer option.
+        let keys = &items[1 + mouse::CONTROLS.len()..items.len() - 1];
+        assert!(keys.iter().enumerate().all(|(i, item)| *item == Item::TrainerKey(i)));
         for control in mouse::CONTROLS {
             let key = format!("look.bind.{}", control.key);
             assert!(darner_core::i18n::lookup(&key).is_some(), "{key} has no text");
