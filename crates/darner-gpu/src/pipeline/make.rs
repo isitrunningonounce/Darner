@@ -2594,6 +2594,39 @@ fn say_drained() {
 /// on AMD GPUs unless `DARNER_AMD_GLASS_PREPASS=1`.
 const AMD_GLASS_PREPASS: &str = "cad3ecfdcdcf2a7d";
 
+/// Compute shaders whose host pipelines crash AMD's `amdxc64` shader compiler
+/// on RX 9060 XT / 9070 XT (RDNA4, Adrenalin 26.11.2): `0xc0000005` at
+/// `amdxc64.dll+0x861b9f` (a read at 0x8), a few seconds into every start.
+/// In the 2026-12 player crash logs that name the pipeline being made on the
+/// crashing thread, it was always one of these three. Each measures a
+/// buffer view picked by a select between the heap view and its own view
+/// (the size less the view's shift) and keeps an array in memory (a
+/// constant table or group-shared words); of the 2682 compute shaders of a
+/// full run only six do both. RDNA2 and RDNA3 cards make them, so only
+/// RDNA4 leaves them out, like the glass prepass.
+const AMD_RDNA4_COMPILER_CRASHES: [&str; 3] = [
+    "a567b9ef845fb680",
+    "878933b499cfa14d",
+    "c1eee35dbc50a9ef",
+];
+
+/// Whether a pipeline of `hashes` is one AMD's compiler crashes on, on an RDNA4 card.
+fn rdna4_compiler_crash<'a>(rdna4: bool, mut hashes: impl Iterator<Item = &'a str>) -> bool {
+    rdna4
+        && hashes.any(|h| {
+            AMD_RDNA4_COMPILER_CRASHES
+                .iter()
+                .any(|c| h.eq_ignore_ascii_case(c))
+        })
+}
+
+fn amd_rdna4_left_out(shaders: &[Arc<Shader>]) -> bool {
+    static IS_RDNA4: OnceLock<bool> = OnceLock::new();
+    let rdna4 =
+        *IS_RDNA4.get_or_init(|| crate::host::host().is_some_and(|h| h.is_amd_rdna4()));
+    rdna4_compiler_crash(rdna4, shaders.iter().map(|s| s.hash.as_str()))
+}
+
 /// Parses `DARNER_LEAVE_OUT` hashes (with an optional `0x` prefix) and invalid entries.
 fn parse_leave_out(value: Option<&str>) -> (Vec<String>, Vec<String>) {
     let mut hashes = Vec::new();
@@ -2661,6 +2694,9 @@ fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
     if amd_glass_left_out(shaders) {
         return Some("AMD amdxc64 breakable-glass prepass crash workaround (DARNER_AMD_GLASS_PREPASS=1 keeps it)");
     }
+    if amd_rdna4_left_out(shaders) {
+        return Some("AMD RX 9000 shader compiler crash workaround (amdxc64.dll+0x861b9f)");
+    }
     if crate::lighting_passes::water_light_left_out(shaders.iter().map(|s| s.hash.as_str())) {
         return Some("the water's tiled light, left out (DARNER_WATER_LIGHT=0)");
     }
@@ -2698,6 +2734,28 @@ pub(super) fn make_for_preload(p: &Pending) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rdna4_leaves_out_the_compute_shaders_amds_compiler_crashes_on() {
+        for crash in ["a567b9ef845fb680", "878933b499cfa14d", "C1EEE35DBC50A9EF"] {
+            assert!(rdna4_compiler_crash(true, ["0123456789abcdef", crash].into_iter()), "{crash}");
+            // RDNA2 and RDNA3 cards make them.
+            assert!(!rdna4_compiler_crash(false, [crash].into_iter()), "{crash}");
+        }
+        // Other shaders, the glass prepass among them, are not this list's.
+        assert!(!rdna4_compiler_crash(true, ["cad3ecfdcdcf2a7d", "291822a279c07067"].into_iter()));
+        assert!(!rdna4_compiler_crash(true, std::iter::empty()));
+    }
+
+    #[test]
+    fn rx_9000_device_ids_are_rdna4_and_older_radeons_are_not() {
+        // RX 9070 XT, RX 9060 XT (the crash reports' cards).
+        assert!(crate::host::is_rdna4_device(0x7550) && crate::host::is_rdna4_device(0x7590));
+        // RX 7900 XTX, 7800 XT, 7600; RX 6800, 6500 XT.
+        for id in [0x744C, 0x747E, 0x7480, 0x73BF, 0x743F] {
+            assert!(!crate::host::is_rdna4_device(id), "{id:#x}");
+        }
+    }
 
     #[test]
     fn the_world_load_marks_at_most_its_cap_and_none_when_commit_is_low() {

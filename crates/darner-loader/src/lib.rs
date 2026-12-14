@@ -46,7 +46,8 @@ pub mod weather;
 mod windows;
 
 pub use crash::{
-    locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
+    locate, log_crash, log_crashes_to, note_crashing_thread, note_title_output, report_crashes,
+    report_unhandled,
 };
 pub use after::call_after;
 pub use detour::{DetourError, call_site, call_stub, detour, near_data, patch, replace};

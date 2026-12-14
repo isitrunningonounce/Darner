@@ -442,6 +442,22 @@ static CALLS: Mutex<Vec<(u32, &'static str, String, u64)>> = Mutex::new(Vec::new
 thread_local! {
     /// The pipeline this thread is making (its shaders), for [`CALLS`].
     static LABEL: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    /// Whether this thread is inside a creation ([`Call`]) now.
+    static IN_CALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The pipeline this thread is creating now ([`label`]), None outside a
+/// creation. For a crash report on this thread: no lock, and nothing if the
+/// label is being written or the thread's locals are gone.
+pub(crate) fn making_on_this_thread() -> Option<String> {
+    if !IN_CALL.try_with(std::cell::Cell::get).unwrap_or(false) {
+        return None;
+    }
+    LABEL
+        .try_with(|l| l.try_borrow().ok().map(|l| l.clone()))
+        .ok()
+        .flatten()
+        .filter(|l| !l.is_empty())
 }
 
 /// Names the pipeline this thread makes next: its shaders.
@@ -469,11 +485,13 @@ fn call(what: &'static str, name: &str) -> Call {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .push((thread, what, format!("{name} {label}"), since));
+    IN_CALL.with(|c| c.set(true));
     Call(thread, since, zone)
 }
 
 impl Drop for Call {
     fn drop(&mut self) {
+        let _ = IN_CALL.try_with(|c| c.set(false));
         CALLS
             .lock()
             .unwrap_or_else(|e| e.into_inner())

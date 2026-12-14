@@ -1006,6 +1006,12 @@ pub(crate) fn removal_note() -> String {
     blobs::removal_note()
 }
 
+/// The pipeline this thread is creating now (its shaders), for a crash
+/// report: None outside a creation.
+pub fn making_on_this_thread() -> Option<String> {
+    blobs::making_on_this_thread()
+}
+
 /// `dump` prints every thread's stack (`darner_loader::dump_stacks`); the
 /// stall observer calls it once a run, at its second report of a stall
 /// (`crate::stall`).

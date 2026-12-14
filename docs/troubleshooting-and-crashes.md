@@ -42,6 +42,7 @@ Use this guide to diagnose any startup error, exit code, or mid-game crash in se
 - **Cause:** AMD's `amdxc64.dll` shader compiler had two null-pointer crashes on RDNA 3/4 drivers:
   1. When a buffer's `getDimensions` size query shared a uniform heap handle with the buffer's loads.
   2. When compiling pixel shader `cad3ecfdcdcf2a7d` (breakable-glass alpha prepass).
+  3. At `amdxc64.dll+0x861b9f` (read 0x8) a few seconds into every start on RX 9000 (Adrenalin 26.11.2), when compiling compute shader `a567b9ef845fb680`, `878933b499cfa14d` or `c1eee35dbc50a9ef`. Darner leaves these three out on RX 9000 cards; the crash report's `this thread was making:` line names the pipeline if another one faults.
 - **Fix:**
   1. On the [Releases page](https://git.gtahub.st/TrustNo1/Darner/releases), choose the newest **AMD Radeon [Test]** pre-release. Extract its Windows AMD **UPDATE** zip over your existing Darner installation, or choose **FULL** for a fresh install. See [release channels](releases.md#channels).
   2. **Delete the entire `Darner\cache` folder** (mandatory — otherwise previously cached DXIL before the translator fix will still be fed to `amdxc64.dll`!).
