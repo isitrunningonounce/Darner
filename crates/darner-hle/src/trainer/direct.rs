@@ -59,6 +59,10 @@ pub(super) struct Spawning {
     key: u64,
     /// The model's load request (the title writes a small handle in it), while it loads.
     request: Option<Box<[u64; 4]>>,
+    /// The vehicle the player was in and the one nearest them when it was made: a vehicle
+    /// other than these that turns up is the new one, whatever its model reads.
+    before: (Option<[u64; 2]>, Option<[u64; 2]>),
+    logged: bool,
     until: Instant,
     next: Instant,
 }
@@ -166,6 +170,7 @@ pub(super) fn spawn(t: &mut Thread, key: u64) -> &'static str {
     if let Some(old) = t.spawning.take() {
         release(sp, old.request);
     }
+    super::set_spawn_stage(None);
     let mut index = NO_INDEX;
     // SAFETY: the functions the title's own spawn calls, found through its checked code,
     // called as it calls them; on the script thread.
@@ -179,8 +184,16 @@ pub(super) fn spawn(t: &mut Thread, key: u64) -> &'static str {
     let ask: extern "system" fn(*mut u64, u32) -> usize = unsafe { std::mem::transmute(sp.request) };
     ask(request.as_mut_ptr(), index);
     let now = Instant::now();
-    t.spawning = Some(Spawning { key, request: Some(request), until: now + LOAD_WAIT, next: now });
+    t.spawning = Some(Spawning { key, request: Some(request), before: (None, None), logged: false, until: now + LOAD_WAIT, next: now });
+    super::set_spawn_stage(Some(super::SpawnStage::Loading));
     "trainer.done.spawning"
+}
+
+/// The vehicle nearest the player (within [`SPAWN_REACH`]).
+fn nearest(c: &Ctx) -> Option<[u64; 2]> {
+    let at = ent(N::GetEntityCoords, c.ped, &[0])?;
+    let r = call(N::GetClosestVehicle, &[at[0], at[1], super::f(SPAWN_REACH), 0, CLOSEST_FLAGS])?;
+    (r[0] != 0).then_some([r[0], r[1]])
 }
 
 fn release(sp: Spawner, request: Option<Box<[u64; 4]>>) {
@@ -241,6 +254,8 @@ pub(super) fn frame(t: &mut Thread, c: &Ctx, now: Instant) {
                 let r = s.request.take();
                 t.spawning = None;
                 release(sp, r);
+                super::set_spawn_stage(None);
+                tracing::info!("trainer: the vehicle's model did not load in time");
                 super::note("trainer.done.no_load".to_owned());
             }
             return;
@@ -248,26 +263,51 @@ pub(super) fn frame(t: &mut Thread, c: &Ctx, now: Instant) {
         // In: the title's own spawn now makes it in front of the player.
         // SAFETY: as in `spawn`.
         let make: extern "system" fn(u64) = unsafe { std::mem::transmute(sp.spawn) };
+        s.before = (c.veh, nearest(c));
         make(s.key);
         let r = s.request.take();
         release(sp, r);
         s.until = now + SPAWN_LOOK;
+        super::set_spawn_stage(Some(super::SpawnStage::Placing));
+        tracing::info!("trainer: the vehicle's model is in; spawned");
         return;
     }
     let model = |v: [u64; 2]| ent(N::GetEntityModel, v, &[]).map_or(0, |r| r[0]);
-    let found = c.veh.filter(|v| model(*v) == s.key).or_else(|| {
-        let at = ent(N::GetEntityCoords, c.ped, &[0])?;
-        let r = call(N::GetClosestVehicle, &[at[0], at[1], super::f(SPAWN_REACH), 0, CLOSEST_FLAGS])?;
-        let v = [r[0], r[1]];
-        (v[0] != 0 && model(v) == s.key).then_some(v)
-    });
+    let near = nearest(c);
+    if !s.logged {
+        s.logged = true;
+        tracing::info!(
+            key = format_args!("{:#x}", s.key),
+            in_model = format_args!("{:#x}", c.veh.map_or(0, model)),
+            near_model = format_args!("{:#x}", near.map_or(0, model)),
+            new_seat = c.veh.is_some() && c.veh != s.before.0,
+            new_near = near.is_some() && near != s.before.1,
+            "trainer: looking for the spawned vehicle"
+        );
+    }
+    // Of its model first; else new since it was made (the vehicle the player is in, then
+    // the nearest).
+    let found = [c.veh, near]
+        .into_iter()
+        .flatten()
+        .find(|v| model(*v) == s.key)
+        .or_else(|| c.veh.filter(|v| Some(*v) != s.before.0))
+        .or_else(|| near.filter(|v| Some(*v) != s.before.1));
     let Some(v) = found else {
         if now >= s.until {
             t.spawning = None;
+            super::set_spawn_stage(None);
+            tracing::info!("trainer: the spawned vehicle was not found near the player");
             super::note("trainer.done.spawn_not_found".to_owned());
         }
         return;
     };
+    // The title's spawn leaves it up in the air, its physics asleep: on the ground, woken,
+    // and nudged down so that it lands at once.
+    ent(N::SetVehicleOnGroundProperly, v, &[0, 0, 0]);
+    ent(N::FreezeEntityPosition, v, &[0]);
+    let down = super::v3([0.0, 0.0, -1.5]);
+    ent(N::SetEntityVelocity, v, &[down[0], down[1]]);
     ent(N::SetVehicleIsStolen, v, &[0]);
     ent(N::SetVehicleHasBeenOwnedByPlayer, v, &[1]);
     ent(N::SetVehicleInfluencesWantedLevel, v, &[0]);
@@ -276,6 +316,8 @@ pub(super) fn frame(t: &mut Thread, c: &Ctx, now: Instant) {
         call(N::SetPedIntoVehicle, &[c.ped[0], c.ped[1], v[0], v[1], u64::MAX]);
     }
     t.spawning = None;
+    super::set_spawn_stage(None);
+    tracing::info!("trainer: the spawned vehicle is the player's");
     super::note("trainer.done.spawned".to_owned());
 }
 

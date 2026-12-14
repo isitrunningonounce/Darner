@@ -274,6 +274,35 @@ static LAST: Mutex<String> = Mutex::new(String::new());
 static LOCKED: AtomicBool = AtomicBool::new(false);
 /// A vehicle asked for (its model key; 0: none), made at the next script update.
 static SPAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The vehicle being spawned (its model key) and how far it got ([`SpawnStage`]).
+static SPAWN_KEY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SPAWN_STAGE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// How far the vehicle asked for got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpawnStage {
+    /// Waiting for the next script update.
+    Asked = 1,
+    /// Its model loading.
+    Loading = 2,
+    /// Made, being put on the ground and given to the player.
+    Placing = 3,
+}
+
+/// The vehicle being spawned (its model key) and how far it got; none when none is.
+pub fn spawn_stage() -> Option<(u64, SpawnStage)> {
+    let stage = match SPAWN_STAGE.load(Ordering::Relaxed) {
+        1 => SpawnStage::Asked,
+        2 => SpawnStage::Loading,
+        3 => SpawnStage::Placing,
+        _ => return None,
+    };
+    Some((SPAWN_KEY.load(Ordering::Relaxed), stage))
+}
+
+pub(crate) fn set_spawn_stage(stage: Option<SpawnStage>) {
+    SPAWN_STAGE.store(stage.map_or(0, |s| s as u8), Ordering::Relaxed);
+}
 
 /// Whether Don't tempt me is on.
 pub fn locked() -> bool {
@@ -293,6 +322,8 @@ pub fn set_locked(on: bool) {
 /// Asks for a vehicle of model `key` (`VEHICLE_CLASSES`) in front of the player.
 pub fn spawn_vehicle(key: u64) {
     if !locked() {
+        SPAWN_KEY.store(key, Ordering::Relaxed);
+        set_spawn_stage(Some(SpawnStage::Asked));
         SPAWN.store(key, Ordering::Relaxed);
     }
 }
@@ -740,7 +771,12 @@ pub(crate) fn tick() {
             }
         }
         if spawn != 0 {
-            note(direct::spawn(&mut t, spawn).to_owned());
+            let said = direct::spawn(&mut t, spawn);
+            tracing::info!(model = format_args!("{spawn:#x}"), said, "trainer: vehicle asked for");
+            if said != "trainer.done.spawning" {
+                set_spawn_stage(None);
+            }
+            note(said.to_owned());
         }
         for (i, d) in ACTIONS.iter().enumerate().filter(|(_, d)| d.toggle) {
             let (want, have) = (on >> i & 1 == 1, t.done >> i & 1 == 1);

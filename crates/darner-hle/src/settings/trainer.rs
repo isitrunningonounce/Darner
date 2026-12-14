@@ -51,6 +51,17 @@ pub(super) fn pick_vehicle(c: usize, at: usize) {
     PICKED[c].store(at as u16, Ordering::Relaxed);
 }
 
+/// The stage's locale key while class `c`'s picked vehicle is being spawned.
+pub(super) fn spawn_stage_of(c: usize) -> Option<&'static str> {
+    let (key, stage) = trainer::spawn_stage()?;
+    let (_, at) = class_values(c);
+    (trainer::VEHICLE_CLASSES[c].vehicles.get(at)?.2 == key).then_some(match stage {
+        trainer::SpawnStage::Asked => "trainer.spawn.asked",
+        trainer::SpawnStage::Loading => "trainer.spawn.loading",
+        trainer::SpawnStage::Placing => "trainer.spawn.placing",
+    })
+}
+
 /// Spawns class `c`'s picked vehicle: the note.
 pub(super) fn spawn_picked(c: usize) -> String {
     if !trainer::ready() {
@@ -58,7 +69,7 @@ pub(super) fn spawn_picked(c: usize) -> String {
     }
     let (names, at) = class_values(c);
     trainer::spawn_vehicle(trainer::VEHICLE_CLASSES[c].vehicles[at].2);
-    darner_core::i18n::format("trainer.asked", &[&names[at]])
+    darner_core::i18n::format("trainer.spawn.note", &[&names[at]])
 }
 
 /// Don't tempt me turned on (asked and answered yes): the trainer stops, the tab goes, and

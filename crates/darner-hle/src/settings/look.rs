@@ -1408,10 +1408,6 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
             Some((r.values.len(), r.at))
         }
         Item::Trainer(i) if super::trainer::is_toggle(i) => Some((2, usize::from(crate::trainer::is_on(i)))),
-        Item::TrainerVehicle(c) => {
-            let (all, at) = super::trainer::class_values(c);
-            Some((all.len(), at))
-        }
         Item::Opt(o) if s.opts[o].env.is_none() => Some((s.opts[o].def.choices.len() + 1, menu::index(s.opts[o].wanted))),
         Item::Text => Some((TEXTS.len(), TEXTS.iter().position(|t| t.0 == text_size(s).0).unwrap_or(0))),
         Item::Heap => {
@@ -1673,8 +1669,10 @@ fn click(s: &mut State, hit: dmenu::Hit) {
                 start_capture(s, i);
                 return;
             }
-            // A trainer section's card, Don't tempt me and a trainer action: as Enter.
+            // A trainer section's card, Don't tempt me, a trainer action and a vehicle (but
+            // its back arrow): as Enter.
             if matches!(list.get(item), Some(Item::TrainerFold(_) | Item::TrainerTempt))
+                || (!back && matches!(list.get(item), Some(Item::TrainerVehicle(_))))
                 || matches!(list.get(item), Some(&Item::Trainer(i)) if !super::trainer::is_toggle(i))
             {
                 act_on(s, CONFIRM);
@@ -1953,11 +1951,16 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                     s.menu.look.row[tab] = 0;
                 }
             }
+            // Left and right pick a vehicle, Enter spawns it.
             Some(&Item::TrainerVehicle(c)) => {
-                let (all, at) = super::trainer::class_values(c);
-                let n = all.len().max(1);
-                let to = if act & RESET != 0 { 0 } else if back { (at + n - 1) % n } else { (at + 1) % n };
-                super::trainer::pick_vehicle(c, to);
+                if act & CONFIRM != 0 {
+                    s.menu.note = Some(super::trainer::spawn_picked(c));
+                } else {
+                    let (all, at) = super::trainer::class_values(c);
+                    let n = all.len().max(1);
+                    let to = if act & RESET != 0 { 0 } else if back { (at + n - 1) % n } else { (at + 1) % n };
+                    super::trainer::pick_vehicle(c, to);
+                }
             }
             Some(Item::TrainerTempt) => {
                 if act & RESET == 0 {
@@ -2850,6 +2853,11 @@ fn view(s: &State) -> View {
                 }
                 h => row.push((h, dmenu::Mark::Quiet)),
             },
+            Item::TrainerVehicle(c) => {
+                if let Some(stage) = super::trainer::spawn_stage_of(c) {
+                    row.push((upper(t(stage), chinese), dmenu::Mark::Info));
+                }
+            }
             Item::PadFind if s.menu.look.finding.is_some() => row.push((upper(t("look.padbind.find.tag"), chinese), dmenu::Mark::Info)),
             Item::Bind(i) if bound[i] != unbound => {
                 let clash = (0..bound.len()).find(|&j| {
