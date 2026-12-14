@@ -1,7 +1,7 @@
 # Linux / Proton: running Darner through Steam
 
 Releases ship `darner.exe` alone, and it runs under Proton as it is: no scripts and no extra DLLs.
-Tested on v2026.12.12.03 with an NVIDIA RTX 5080 (driver 620.85), Arch Linux, Proton Experimental.
+Tested on v2026.12.14.01 with an NVIDIA RTX 5080 (driver 620.85), Arch Linux, Proton Experimental.
 
 1. **Install Proton Experimental** in Steam (Library, search "Proton Experimental", Install).
 2. **Put `darner.exe` in your game folder**, next to `game_scarlett_master.exe`. Started with nothing after its name,
@@ -19,7 +19,7 @@ Tested on v2026.12.12.03 with an NVIDIA RTX 5080 (driver 620.85), Arch Linux, Pr
 6. **Play.** The first start preloads every shader in its window (about 20 minutes on a fast CPU). Let it finish.
 
 ## Good to know
-- **Proton 11.0-3 (stable) closes right after the start** (exit code 3) on releases up to v2026.12.12.03 (#1003); use Proton Experimental.
+- **Proton 11.0-3 (stable) does not run Darner on NVIDIA** (#1003): its vkd3d-proton translates some of the game's shaders wrongly and the driver crashes on them. Up to v2026.12.13.02 the game just closed right after the start (exit code 3); since v2026.12.14.01 it stops with a box saying so (exit code 79). Use Proton Experimental.
 - **Changing the shortcut's Target resets its compatibility tool.** Pick Proton Experimental again after editing it.
 - **Quit with darner's own quit, not Steam's Stop.** Stop kills the game while the NVIDIA driver may still be
   writing its shader cache; the driver then throws that cache away and the next start compiles everything again.
@@ -30,4 +30,4 @@ Tested on v2026.12.12.03 with an NVIDIA RTX 5080 (driver 620.85), Arch Linux, Pr
 - **DLSS:** the start-up download (`darner get-dlss`) runs Windows PowerShell, which Proton does not have, so it
   fails there. Without NVIDIA's files the game runs with its own upscaler.
 - **Microsoft's `d3dcompiler_47.dll` is not needed** on this release with NVIDIA: without it Wine's own compiler
-  builds every helper shader but the menu overlay's blend pass (`overlay: no blend pass, the menu is drawn solid`).
+  builds the helper shaders, since v2026.12.14.01 also the menu overlay's blend pass (before, the F1 menu was drawn solid).
