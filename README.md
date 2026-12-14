@@ -63,4 +63,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for PR rules.
 
 ## Licence and credits
 
-Darner is licensed under **GPL-3.0-or-later** (see [LICENSE](LICENSE)). Its sources, upstream projects and contributors are credited in [NOTICE.md](NOTICE.md).
+Darner is licensed under **GPL-3.0-or-later** (see [LICENSE](LICENSE)). Its sources and upstream projects are credited in [NOTICE.md](NOTICE.md), and everyone who has helped in [CREDITS.md](CREDITS.md).
