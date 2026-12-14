@@ -201,9 +201,15 @@ Darner reads controllers one of two ways, and `play.log` says which (`host pads:
 | DualSense Edge back buttons | — | yes (`paddle_l1`, `paddle_r1`) | yes, where SDL's driver for the pad gives them |
 | DualSense Edge Fn buttons | — | yes (`paddle_l2`, `paddle_r2`) | yes, where SDL's driver for the pad gives them |
 | Other pads' extra buttons (generic HID, Stadia) | — | — | only what SDL maps to guide, misc or a paddle |
+| 8BitDo Ultimate 2 L4 / R4 / PL / PR | XInput mode: no | generic HID reader: with `DARNER_PAD_BUTTONS` (below) | yes, in a mode where it shows as an 8BitDo pad (below) |
 
 - **XInput** reports only the console pad's buttons: an Xbox Elite's paddles reach Darner only as the buttons the Xbox Accessories app maps them to. Bind those buttons, or install `SDL3.dll` (section 3).
 - **Windows.Gaming.Input** and Microsoft's **GameInput** would report the Elite's paddles, but Darner does not read controllers through either (Windows.Gaming.Input is used only for the impulse triggers' output).
 - With **Guide** bound, Windows (Game Bar) may also act on the Xbox button; turn that off in Windows' Game Bar settings if it gets in the way.
 - **On PlayStation pads** the touchpad click also counts as `view` (it is the game's Select): binding `view` binds the touchpad click too. Bind `touchpad` to change only the click.
+- **8BitDo Ultimate 2 (L4, R4 and the PL / PR back buttons):**
+  - In **XInput mode** (X on the mode switch, dongle or cable) Windows sees an Xbox 360 pad: the four extra buttons never arrive, on any path, unless you map them on the pad (or in 8BitDo's Ultimate Software) to a regular button, which you can then bind here.
+  - In **Switch mode** it is a Switch Pro Controller, which has no extra buttons: the same applies.
+  - In a mode where Windows shows it as an **8BitDo pad** (vendor 2DC8, for example product 6012 or 6011), with `SDL3.dll` present SDL's 8BitDo driver reads them: **R4 = `paddle_r1`, L4 = `paddle_l1`, PR = `paddle_r2`, PL = `paddle_l2`**. Update the pad's firmware first. FIND A BUTTON shows which row each one lands on.
+  - Without `SDL3.dll`, the same pad is read by Darner's generic HID reader (OTHER CONTROLLERS on). Open Windows' `joy.cpl` → the pad → Properties, press each button and note its number, then set all twenty numbers: `$env:DARNER_PAD_BUTTONS = 'A,B,X,Y,LB,RB,LT,RT,View,Menu,LS,RS,0,0,0,0,R4,L4,PR,PL'` (each name replaced by its number, `0` for none). The four last numbers become `paddle_r1`, `paddle_l1`, `paddle_r2` and `paddle_l2`.
 - A combination in `DARNER_PAD_HOTKEYS` (section 2) is checked before the bindings; a bound button acts on its own press, so avoid binding a button that is part of a hotkey combination.

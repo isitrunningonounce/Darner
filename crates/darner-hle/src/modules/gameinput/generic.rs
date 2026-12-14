@@ -22,6 +22,7 @@
 //! with `SDL3.dll` SDL reads them itself (`super::sdl`, which leaves them
 //! out with `DARNER_GENERIC_PADS=0` too). F1 > Controls > OTHER CONTROLLERS.
 
+use super::hotkeys::{PADDLE_L1, PADDLE_L2, PADDLE_R1, PADDLE_R2};
 use super::{
     A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER,
     RIGHT_STICK, UP, VIEW, X, Y,
@@ -65,8 +66,11 @@ const AXIS_NAMES: [&str; AXES] = ["X", "Y", "Z", "Rx", "Ry", "Rz"];
 
 /// What each entry of a [`Layout`] presses: A, B, X, Y, the shoulders, the
 /// triggers (as the triggers, fully), View, Menu, the stick clicks, and up,
-/// down, left and right for pads that give their D-pad as buttons.
-const TARGETS: [u32; 16] = [
+/// down, left and right for pads that give their D-pad as buttons, then the
+/// extra buttons some pads have (an 8BitDo Ultimate 2's L4 / R4 and back
+/// buttons): the paddles R1, L1, R2, L2, ours for the controller bindings
+/// (`super::bindings`), never the title's.
+const TARGETS: [u32; 20] = [
     A,
     B,
     X,
@@ -83,6 +87,10 @@ const TARGETS: [u32; 16] = [
     DOWN,
     LEFT,
     RIGHT,
+    PADDLE_R1,
+    PADDLE_L1,
+    PADDLE_R2,
+    PADDLE_L2,
 ];
 const LEFT_TRIGGER: usize = 6;
 const RIGHT_TRIGGER: usize = 7;
@@ -90,25 +98,25 @@ const RIGHT_TRIGGER: usize = 7;
 /// A pad's buttons by HID number (1 the first, 0 none), in the order of
 /// [`TARGETS`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Layout([u16; 16]);
+pub(super) struct Layout([u16; 20]);
 
 impl Layout {
     /// The PlayStation look-alikes most no-name pads are: 1 triangle
     /// (north), 2 circle (east), 3 cross (south), 4 square (west), 5 L1, 6 R1,
     /// 7 L2, 8 R2, 9 select, 10 start, 11 L3, 12 R3.
-    const PLAYSTATION: Layout = Layout([3, 2, 4, 1, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0, 0, 0]);
+    const PLAYSTATION: Layout = Layout([3, 2, 4, 1, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0, 0, 0, 0, 0, 0, 0]);
     /// DirectInput's usual order (Logitech's pads): 1 west, 2 south, 3 east,
     /// 4 north, the rest as above.
-    const DIRECTINPUT: Layout = Layout([2, 3, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0, 0, 0]);
+    const DIRECTINPUT: Layout = Layout([2, 3, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0, 0, 0, 0, 0, 0, 0]);
     /// Nintendo's Switch Pro Controller: 1 south (B), 2 east (A), 3 west
     /// (Y), 4 north (X), then L, R, ZL, ZR, minus, plus and the sticks; by
     /// position, as the console's pad has its buttons.
-    const NINTENDO: Layout = Layout([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0, 0, 0]);
+    const NINTENDO: Layout = Layout([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0, 0, 0, 0, 0, 0, 0]);
     /// Microsoft's Xbox pads over Bluetooth where XInput does not list them
     /// (045E:0B13, Kotoma, 12-03): 1 A, 2 B, 4 X, 5 Y, 7 LB, 8 RB, 11 View,
     /// 12 Menu, 14 and 15 the stick clicks; the triggers are axes
     /// ([`SIMULATION`]).
-    const XBOX: Layout = Layout([1, 2, 4, 5, 7, 8, 0, 0, 11, 12, 14, 15, 0, 0, 0, 0]);
+    const XBOX: Layout = Layout([1, 2, 4, 5, 7, 8, 0, 0, 11, 12, 14, 15, 0, 0, 0, 0, 0, 0, 0, 0]);
 
     /// The layout pads of this vendor have.
     fn for_pad(vendor: u16) -> Layout {
@@ -122,27 +130,31 @@ impl Layout {
 
     /// `DARNER_PAD_BUTTONS`: 12 button numbers, comma-separated, for A, B,
     /// X, Y, LB, RB, LT, RT, View, Menu, LS, RS (0 for none), and 4 more for
-    /// up, down, left and right where the pad gives its D-pad as buttons.
+    /// up, down, left and right where the pad gives its D-pad as buttons, and
+    /// 4 more for the extra buttons: paddle R1, L1, R2, L2 (the controller
+    /// bindings' `paddle_r1`...; an 8BitDo Ultimate 2: R4, L4, PR, PL).
     /// `None` for anything else.
     fn parse(text: &str) -> Option<Layout> {
         let numbers = text
             .split(',')
             .map(|n| n.trim().parse::<u16>().ok())
             .collect::<Option<Vec<u16>>>()?;
-        if numbers.len() != 12 && numbers.len() != 16 {
+        if ![12, 16, 20].contains(&numbers.len()) {
             return None;
         }
-        let mut layout = [0; 16];
+        let mut layout = [0; 20];
         layout[..numbers.len()].copy_from_slice(&numbers);
         Some(Layout(layout))
     }
 
     /// As `DARNER_PAD_BUTTONS` would give it.
     fn text(&self) -> String {
-        let end = if self.0[12..].iter().all(|&n| n == 0) {
-            12
-        } else {
+        let end = if self.0[16..].iter().any(|&n| n != 0) {
+            20
+        } else if self.0[12..].iter().any(|&n| n != 0) {
             16
+        } else {
+            12
         };
         let numbers: Vec<String> = self.0[..end].iter().map(u16::to_string).collect();
         numbers.join(",")
@@ -361,7 +373,7 @@ fn layout(vendor: u16) -> Layout {
         Some((text, None)) => {
             tracing::warn!(
                 text,
-                "DARNER_PAD_BUTTONS: not 12 or 16 button numbers; the pad's own layout is used"
+                "DARNER_PAD_BUTTONS: not 12, 16 or 20 button numbers; the pad's own layout is used"
             );
             Layout::for_pad(vendor)
         }
@@ -1228,6 +1240,12 @@ mod tests {
         // 0 is no button.
         let none = Layout::parse("0,0,0,0,0,0,0,0,0,0,0,0").unwrap();
         assert_eq!(state(&Shape::default(), &raw, &none).buttons, 0);
+        // The extra buttons as paddles (an 8BitDo Ultimate 2's R4, L4, PR, PL).
+        let extra = Layout::parse("3,2,4,1,5,6,7,8,9,10,11,12,0,0,0,0,18,17,20,19").unwrap();
+        assert_eq!(extra.text(), "3,2,4,1,5,6,7,8,9,10,11,12,0,0,0,0,18,17,20,19");
+        let raw = Raw { buttons: vec![3, 17, 20], ..Raw::default() };
+        assert_eq!(state(&Shape::default(), &raw, &extra).buttons, A | PADDLE_L1 | PADDLE_R2);
+        assert_eq!(state(&Shape::default(), &raw, &extra).buttons & !super::super::hotkeys::OURS, A);
     }
 
     #[test]
