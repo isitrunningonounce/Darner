@@ -637,6 +637,20 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
         about: "Pilot seat only: landing gear (sends Left Stick click). Unbound by default (Classic PC profile: G).",
         default_text: "none",
     },
+    ControlMeta {
+        key: "trigger_strength_up",
+        aliases: &[],
+        label: "Trigger strength up",
+        about: "Raises how hard keys and mouse buttons press the triggers (LT and RT) by the step, while playing. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "trigger_strength_down",
+        aliases: &[],
+        label: "Trigger strength down",
+        about: "Lowers how hard keys and mouse buttons press the triggers (LT and RT) by the step, while playing. Unbound by default.",
+        default_text: "none",
+    },
 ];
 
 /// The keys that fly an aircraft from the pilot's seat (`flight_*`,
@@ -725,6 +739,8 @@ struct Bindings {
     right_drag_vks: Vec<u8>,
     /// Pilot-seat keys. None by default.
     flight: FlightBinds,
+    /// Pressed: the triggers' key strength one step up / down (`super::strength`). None by default.
+    strength: [Vec<u8>; 2],
 }
 
 pub(crate) fn parse_vk(name: &str) -> Option<u8> {
@@ -1181,6 +1197,7 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
             fire: optional_keys(&["flight_fire", "flightfire"]),
             gear: optional_keys(&["flight_gear", "flightgear"]),
         },
+        strength: [optional_keys(&["trigger_strength_up"]), optional_keys(&["trigger_strength_down"])],
     }
 }
 
@@ -1245,6 +1262,7 @@ fn sync_atomics(s: &LiveStore) {
     KEYBOARD_DRIVING.store(s.keyboard_driving, Ordering::Relaxed);
     LMB_MELEE.store(s.lmb_melee as u8, Ordering::Relaxed);
     MNK_LIVE_ENABLED.store(s.enabled, Ordering::Relaxed);
+    super::strength::sync(|key| s.entries.get(key).cloned());
     CONFIG_REV.fetch_add(1, Ordering::Release);
     STORE_INIT.store(true, Ordering::Release);
 }
@@ -1571,6 +1589,45 @@ pub(crate) fn set_wheel_invert(on: bool) -> Result<PathBuf, String> {
         s.entries.insert("wheel_invert".to_owned(), val.to_owned());
         s.raw_text = upsert_ini_key(&s.raw_text, "wheel_invert", &[], val);
     })
+}
+
+/// Keeps a key press strength option (`super::strength`: `lt_strength`,
+/// `rt_strength`, `strength_step`) as a percentage; full strengths and the
+/// default step are taken out of the file.
+pub(crate) fn set_strength_option(key: &str, percent: f32) -> Result<PathBuf, String> {
+    use super::strength;
+    let default = if key == strength::STEP_KEY { strength::DEFAULT_STEP } else { strength::FULL };
+    mutate_and_save(|s| {
+        if percent == default {
+            s.entries.remove(key);
+            s.raw_text = remove_ini_keys(&s.raw_text, &[key]);
+        } else {
+            let val = strength::text(percent);
+            s.entries.insert(key.to_owned(), val.clone());
+            s.raw_text = upsert_ini_key(&s.raw_text, key, &[], &val);
+        }
+    })
+}
+
+/// The step keys' poll: on a fresh press both strengths move by the step, the
+/// note goes up, and the new values are kept (off the poll's thread).
+fn step_strength(cfg: &Bindings, keys: &[KeyState], mb: u32) {
+    let [up, down] = &cfg.strength;
+    if up.is_empty() && down.is_empty() {
+        return;
+    }
+    let Some((lt, rt)) = super::strength::poll(any_bound_vk_held(keys, mb, up), any_bound_vk_held(keys, mb, down)) else {
+        return;
+    };
+    darner_gpu::overlay::display::toast(&super::strength::note(lt, rt));
+    tracing::info!(lt, rt, "mouse: trigger key strength stepped");
+    let _ = std::thread::Builder::new().name("darner-strength".into()).spawn(move || {
+        for (key, value) in [(super::strength::LT_KEY, lt), (super::strength::RT_KEY, rt)] {
+            if let Err(e) = set_strength_option(key, value) {
+                tracing::warn!("controls.ini not written ({e})");
+            }
+        }
+    });
 }
 
 pub(crate) fn set_vehicle_auto_center_mode(mode: AutoCenterMode) -> Result<PathBuf, String> {
@@ -2173,7 +2230,7 @@ pub(crate) fn set_profile(p: Profile) -> Result<PathBuf, String> {
 
 pub(crate) fn supports_binding(profile: Profile, key: &str) -> bool {
     profile != Profile::Darner || darner::PRESET.iter().any(|&(name, _)| name == key)
-        || matches!(key, "walk" | "left_stick_drag" | "right_stick_drag")
+        || matches!(key, "walk" | "left_stick_drag" | "right_stick_drag" | "trigger_strength_up" | "trigger_strength_down")
 }
 
 fn default_controls_ini_text(keyboard_driving: bool) -> String {
@@ -3483,6 +3540,7 @@ fn eval_buttons(
             || cfg.walk_vks.contains(&vk)
             || cfg.left_drag_vks.contains(&vk)
             || cfg.right_drag_vks.contains(&vk)
+            || cfg.strength.iter().any(|keys| keys.contains(&vk))
             || (in_vehicle
                 && (cfg.horn_vks.contains(&vk)
                     || radio_override(vk)
@@ -3792,6 +3850,10 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
             (buttons, lt, rt, lx, ly)
         };
     if cfg.darner.is_some() { buttons |= crate::mousehook::menumouse::buttons(); }
+    // Key press strength (F1 > Controls): what keys and mouse buttons press.
+    step_strength(&cfg, keys, mb);
+    left_trigger = super::strength::scaled(left_trigger, super::strength::lt());
+    right_trigger = super::strength::scaled(right_trigger, super::strength::rt());
 
     // The world map's clicks (`crate::mapmouse`): short presses of A, B, X,
     // LB, RB and the triggers.
@@ -3815,7 +3877,8 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     }
 
     buttons |= melee;
-    ARMED_AIMING.store(unarmed == Some(false) && left_trigger > 0.5, Ordering::Relaxed);
+    // Any press aims: keys press 0 or 1, times the key strength (which may be under half).
+    ARMED_AIMING.store(unarmed == Some(false) && left_trigger > 0.0, Ordering::Relaxed);
 
     let dx = RAW_DX.swap(0, Ordering::Relaxed) as f32;
     let dy = RAW_DY.swap(0, Ordering::Relaxed) as f32;
@@ -4187,6 +4250,29 @@ mod tests {
         assert_eq!(eval_buttons(&b, &[ks(b'H')], 0, true, false, false, false), X);
     }
 
+    /// The trigger strength step keys: unbound by default, read from the file,
+    /// offered in every layout, and not passed on as the pad buttons a Darner
+    /// layout gives unclaimed keys.
+    #[test]
+    fn the_strength_step_keys_are_unbound_by_default_and_read_from_the_file() {
+        for key in ["trigger_strength_up", "trigger_strength_down"] {
+            assert!(CONTROLS.iter().any(|m| m.key == key && m.default_text == "none"), "{key}");
+            for p in Profile::ALL {
+                assert!(supports_binding(p, key), "{key} in {p:?}");
+            }
+        }
+        assert_eq!(build_bindings(&HashMap::new()).strength, [Vec::<u8>::new(), Vec::new()]);
+        let file: HashMap<String, String> = [
+            ("trigger_strength_up".to_owned(), "PAGEUP, MOUSE5".to_owned()),
+            ("trigger_strength_down".to_owned(), "R".to_owned()),
+            ("profile".to_owned(), "darner".to_owned()),
+        ]
+        .into_iter()
+        .collect();
+        let b = build_bindings(&file);
+        assert_eq!(b.strength, [vec![0x21, 0x06], vec![b'R']]);
+    }
+
     /// W / S drive only with keyboard_driving on (#2278); their help says so.
     #[test]
     fn the_gas_and_brake_rows_name_the_keyboard_driving_toggle() {
@@ -4383,6 +4469,7 @@ mod tests {
             left_drag_vks: Vec::new(),
             right_drag_vks: Vec::new(),
             flight: FlightBinds::default(),
+            strength: [Vec::new(), Vec::new()],
         }
     }
 

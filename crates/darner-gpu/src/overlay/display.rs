@@ -112,6 +112,29 @@ pub(crate) fn show_progress(made: u64, of: u64, loading: bool) {
     super::put_content(super::Place::Top, super::Content::Painted(painted(move |h| paint_progress(made, of, loading, h))));
 }
 
+/// How long a toast stays up.
+const TOAST_FOR: Duration = Duration::from_millis(1800);
+/// The toast shown now: until when.
+static TOAST_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// A short note in the middle of the top (a value a hotkey just set, such as the triggers' key
+/// strength), drawn as the frame-rate line is, for under two seconds. It shares the top with
+/// the pipelines' progress: whichever came last shows.
+pub fn toast(text: &str) {
+    let text = text.to_owned();
+    super::put_content(super::Place::Top, super::Content::Painted(painted(move |h| paint_pill(&text, h))));
+    *TOAST_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + TOAST_FOR);
+}
+
+/// Takes the toast away once its time is up.
+fn toast_step(now: Instant) {
+    let mut until = TOAST_UNTIL.lock().unwrap_or_else(|e| e.into_inner());
+    if until.is_some_and(|at| now >= at) {
+        *until = None;
+        super::take_away(super::Place::Top);
+    }
+}
+
 /// A count with commas between thousands: 82398 as "82,398".
 fn grouped(n: u64) -> String {
     let digits = n.to_string();
@@ -487,6 +510,7 @@ pub(crate) fn frame() {
         }
     }
     let now = Instant::now();
+    toast_step(now);
     if b.last.is_some_and(|at| now - at < EVERY) {
         return;
     }

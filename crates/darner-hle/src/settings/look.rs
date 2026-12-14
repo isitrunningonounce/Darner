@@ -334,6 +334,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                 ],
             ),
             (PAD_BINDINGS, &[]),
+            ("look.section.key_strength", &["+lt_strength", "+rt_strength", "+strength_step"]),
             (BINDINGS, &[]),
         ],
     ),
@@ -2693,6 +2694,7 @@ fn view(s: &State) -> View {
                     | "fps_line"
                     | "what_limits_fps"
                     | "map_key_speed"
+                    | "lt_strength" | "rt_strength" | "strength_step"
                     | "sensitivity" | "invert_y" | "vehicle_auto_center" | "wheel_invert" | "lmb_melee"
             ) || o.key.starts_with("panel_")
                 || o.key.starts_with("stats_")

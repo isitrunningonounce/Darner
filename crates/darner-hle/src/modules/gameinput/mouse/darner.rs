@@ -84,7 +84,7 @@ fn same_key(bound: u8, fallback: u8) -> bool {
 fn claimed(cfg: &super::Bindings, binds: &Bindings, vk: u8) -> bool {
     cfg.buttons.iter().any(|&(key, _)| same_key(key, vk))
         || [&cfg.move_up, &cfg.move_down, &cfg.move_left, &cfg.move_right, &binds.lt, &binds.rt]
-            .into_iter().chain(&cfg.look).any(|keys| keys.iter().any(|&key| same_key(key, vk)))
+            .into_iter().chain(&cfg.look).chain(&cfg.strength).any(|keys| keys.iter().any(|&key| same_key(key, vk)))
 }
 
 fn axis(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], mb: u32, mapped: &[u8], control: C) -> f32 {
@@ -545,6 +545,19 @@ mod tests {
 
     fn keys(vks: &[u8]) -> Vec<KeyState> {
         vks.iter().map(|&virtual_key| KeyState { virtual_key, ..KeyState::default() }).collect()
+    }
+
+    /// A trigger strength step key is claimed: the layout does not also give it
+    /// the pad button it gives unclaimed keys.
+    #[test]
+    fn a_strength_step_key_is_claimed() {
+        let mut entries = HashMap::new();
+        apply_profile_to(&mut String::new(), &mut entries, Profile::Darner);
+        let free = (0x30..=0x5A).find(|&vk| !claimed(&build_bindings(&entries), build_bindings(&entries).darner.as_ref().unwrap(), vk))
+            .expect("a free key");
+        entries.insert("trigger_strength_up".to_owned(), vk_name(free));
+        let cfg = build_bindings(&entries);
+        assert!(claimed(&cfg, cfg.darner.as_ref().unwrap(), free));
     }
 
     #[test]
