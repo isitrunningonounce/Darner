@@ -454,6 +454,14 @@ pub(super) const STARTS: &[Start] = &[
         ],
         first: Some("DARNER_ASPECT"),
     },
+    // Supersampling (`darner_core::supersample`): the title's output at the Resolution times the
+    // factor, filtered down to the window at the present.
+    Start {
+        key: "supersampling",
+        store: Store::Menu,
+        values: &[("0", "menu.choice.off"), ("1.25", "1.25x"), ("1.5", "1.5x"), ("2", "2x")],
+        first: Some("DARNER_SUPERSAMPLING"),
+    },
     Start {
         key: "adapter",
         store: Store::Menu,

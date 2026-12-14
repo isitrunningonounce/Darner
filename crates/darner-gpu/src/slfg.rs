@@ -85,6 +85,13 @@ pub fn backend_streamline() -> bool {
     })
 }
 
+/// Whether Streamline is the backend as asked so far (the variable, or
+/// [`prefer`] already called), without fixing [`backend_streamline`]'s answer:
+/// for choices made at the start before the device (supersampling).
+pub fn streamline_asked_now() -> bool {
+    asks_streamline(std::env::var_os("DARNER_FG_BACKEND").as_deref()) || PREFERRED.load(Acquire)
+}
+
 /// `DARNER_FG_BACKEND` names Streamline (`streamline` or `sl`), as
 /// [`darner_core::switch::word`] reads it.
 fn asks_streamline(value: Option<&std::ffi::OsStr>) -> bool {

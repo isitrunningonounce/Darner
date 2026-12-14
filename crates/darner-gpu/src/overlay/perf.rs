@@ -258,6 +258,24 @@ pub(crate) use sampler::frame;
 /// height), for the panel's output row.
 pub(crate) static OUTPUT: AtomicU64 = AtomicU64::new(0);
 
+/// The title's output for the panel's Picture rows, from [`OUTPUT`] (the
+/// window's back buffer, `w << 32 | h`), and the run's supersampling: with it
+/// on, the title's output is above the window's size
+/// (`darner_core::supersample`). `(0, 0)` before the first panel.
+fn title_output(out: u64) -> ((u32, u32), Option<darner_core::supersample::Supersample>) {
+    let (w, h) = ((out >> 32) as u32, out as u32);
+    match darner_core::supersample::active() {
+        Some(s) if w > 0 => (s.output, Some(s)),
+        ss => ((w, h), ss.filter(|_| w > 0)),
+    }
+}
+
+/// A factor as the panel says it: `1.5x`, `2x`, `1.25x`.
+fn factor_text(f: f32) -> String {
+    let t = format!("{f:.2}");
+    format!("{}x", t.trim_end_matches('0').trim_end_matches('.'))
+}
+
 /// Frame times (ms) for the 1% low, 0.1% low, and longest frame. Both F9
 /// panels use the mean duration of the slowest fraction of title frames.
 pub(super) fn frame_lows(times: impl ExactSizeIterator<Item = f32>) -> Option<[f32; 3]> {
@@ -273,6 +291,17 @@ pub(super) fn frame_lows(times: impl ExactSizeIterator<Item = f32>) -> Option<[f
     let tail = &mut samples[..one];
     tail.sort_unstable_by(descending);
     Some([tail.iter().sum::<f32>() / one as f32, tail[..tenth].iter().sum::<f32>() / tenth as f32, tail[0]])
+}
+
+#[cfg(test)]
+#[test]
+fn the_panel_says_supersampling_s_factor_shortly() {
+    assert_eq!(factor_text(1.5), "1.5x");
+    assert_eq!(factor_text(2.0), "2x");
+    assert_eq!(factor_text(1.25), "1.25x");
+    // Without supersampling (this test process sets none): the back buffer's size.
+    assert_eq!(title_output(2560 << 32 | 1440), ((2560, 1440), None));
+    assert_eq!(title_output(0), ((0, 0), None));
 }
 
 #[cfg(test)]
@@ -810,8 +839,7 @@ mod sampler {
             }
             if part("PICTURE", true) {
                 let mut g = Vec::new();
-                let out = OUTPUT.load(Ordering::Relaxed);
-                let (w, h) = ((out >> 32) as u32, out as u32);
+                let ((w, h), ss) = super::title_output(OUTPUT.load(Ordering::Relaxed));
                 if w > 0 {
                     if crate::dlss::answers() {
                         let (sw, sh) = crate::dlss::render_size(w as i32, h as i32);
@@ -819,6 +847,11 @@ mod sampler {
                     }
                     let hdr = if crate::hdr::hdr_active() { "  HDR" } else { "" };
                     g.push(metric(t("perf.output"), format!("{w}X{h}{hdr}"), theme::TEXT));
+                    if let Some(s) = ss {
+                        let (ww, wh) = s.window;
+                        g.push(metric(t("perf.window"), format!("{ww}X{wh}"), theme::TEXT));
+                        g.push(metric(t("perf.supersampling"), super::factor_text(s.effective()).to_uppercase(), theme::CYAN));
+                    }
                 }
                 let (upscaler, on) = match crate::dlss::upscaler() {
                     crate::dlss::DLSS => (if crate::dlss::neural::running() { "DLSS 5" } else { "DLSS" }.to_owned(), true),
@@ -1028,13 +1061,16 @@ mod sampler {
             }
             if part("PICTURE", true) {
                 rule(rows);
-                let out = OUTPUT.load(Ordering::Relaxed);
-                let (w, h) = ((out >> 32) as u32, out as u32);
+                let ((w, h), ss) = super::title_output(OUTPUT.load(Ordering::Relaxed));
                 if w > 0 {
                     let (sw, sh) = if crate::dlss::answers() { crate::dlss::render_size(w as i32, h as i32) } else { (w as i32, h as i32) };
                     rows.push(line(t("perf.scene"), format!("{sw}x{sh}"), Tone::Value));
                     let hdr = if crate::hdr::hdr_active() { " HDR" } else { "" };
                     rows.push(line(t("perf.output"), format!("{w}x{h}{hdr}"), Tone::Value));
+                    if let Some(s) = ss {
+                        rows.push(line(t("perf.window"), format!("{}x{}", s.window.0, s.window.1), Tone::Value));
+                        rows.push(line(t("perf.supersampling"), super::factor_text(s.effective()), Tone::Value));
+                    }
                 }
                 let upscaler = match crate::dlss::upscaler() {
                     crate::dlss::DLSS => if crate::dlss::neural::running() { "DLSS 5" } else { "DLSS" }.to_owned(),

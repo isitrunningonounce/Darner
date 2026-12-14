@@ -222,10 +222,17 @@ pub fn run(
     darner_hle::modules::placement::start();
     // The settings file before the hooks that read it.
     darner_hle::settings::load(darner_hle::runtime::title().settings_file());
+    let series_s = matches!(console, Console::SeriesS);
+    // F1 > Picture > Supersampling (`DARNER_SUPERSAMPLING`): the title's output above the
+    // window's size, filtered down to it at the present (`darner_core::supersample`).
+    supersampling(
+        darner_hle::settings::requested_window().map(|res| crate::picture::with_aspect(res, series_s)),
+        series_s,
+    );
     if let Some(res) = darner_hle::settings::requested_resolution() {
-        let series_s = matches!(console, Console::SeriesS);
         // F1 > Picture > Aspect ratio on the Series X 2560x1440 picture (`crate::picture`).
-        let res = crate::picture::with_aspect(res, series_s);
+        // With supersampling on, the request is its output, 16:9 and left as it is.
+        let res = if darner_core::supersample::active().is_some() { res } else { crate::picture::with_aspect(res, series_s) };
         if crate::picture::native_profile(res) {
             let legacy = if darner_hle::modules::d3d12x::virtual_hud() {
                 anyhow::ensure!(!series_s, "experimental virtual HUD requires Series X");
@@ -1103,6 +1110,40 @@ pub(crate) fn settings_file(exe: &Path) -> Option<std::path::PathBuf> {
 
 /// Apply the title settings used by the preload before selecting a device or
 /// computing the translator fingerprint. The pipeline workers inherit them.
+/// F1 > Picture > Supersampling (`DARNER_SUPERSAMPLING`) for this run, from the
+/// Resolution asked (`window`, after F1's aspect ratio): decided and said at the
+/// start, after the settings are read and before the title runs.
+fn supersampling(window: Option<(u32, u32)>, series_s: bool) {
+    let factor = std::env::var("DARNER_SUPERSAMPLING").ok();
+    let max = std::env::var("DARNER_SUPERSAMPLING_MAX").ok();
+    let plan = darner_core::supersample::plan(darner_core::supersample::Asked {
+        factor: factor.as_deref(),
+        window,
+        series_s,
+        max: max.as_deref(),
+        streamline: darner_gpu::slfg::streamline_asked_now(),
+    });
+    match plan {
+        darner_core::supersample::Plan::Off => {}
+        darner_core::supersample::Plan::LeftOut(why) => {
+            println!("supersampling  left out: {why}");
+            tracing::warn!("supersampling: left out: {why}");
+        }
+        darner_core::supersample::Plan::On(s) => {
+            darner_core::supersample::set(s);
+            println!(
+                "supersampling  {}x: the title renders {}x{}, filtered down to the {}x{} window{}",
+                s.factor,
+                s.output.0,
+                s.output.1,
+                s.window.0,
+                s.window.1,
+                if s.capped { format!(" (capped: {:.2}x each way)", s.effective()) } else { String::new() }
+            );
+        }
+    }
+}
+
 pub(crate) fn preload_menu_choices(settings: &Path) {
     let value = |key: &str| darner_hle::settings::menu_value(settings, key);
     darner_hle::settings::lighting_choices(settings);
@@ -1128,7 +1169,7 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
     let Some(settings) = settings_file(exe) else { return (stream, card) };
     let value = |key: &str| darner_hle::settings::menu_value(&settings, key);
     preload_menu_choices(&settings);
-    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 24] = [
+    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 25] = [
         ("controls", "DARNER_CONTROLS", |v| match v {
             "mnk" => Some("mnk"),
             "pad" => Some("pad"),
@@ -1185,6 +1226,13 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
         }),
         ("advisor", "DARNER_NO_ADVISOR", |v| (v == "0").then_some("1")),
         ("stretch", "DARNER_STRETCH", |v| (v == "1").then_some("1")),
+        // F1 > Picture > Supersampling (`darner_core::supersample`).
+        ("supersampling", "DARNER_SUPERSAMPLING", |v| match v {
+            "1.25" => Some("1.25"),
+            "1.5" => Some("1.5"),
+            "2" => Some("2"),
+            _ => None,
+        }),
         ("dlss_preset", "DARNER_DLSS_PRESET", |v| match v {
             "k" => Some("K"),
             "j" => Some("J"),
