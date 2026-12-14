@@ -19,10 +19,18 @@
 //! already taken for a frame still on its way to the screen is not counted, so the warp falls
 //! short of the newest aim rather than past it.
 //!
-//! It stands aside while frame generation runs (NVIDIA's runtime does not take generated
-//! pictures), while the mouse does not turn the camera directly (a pad, the right-stick mouse,
-//! menus), and on a present with no new frame of the title. The interface is in the picture
-//! warped, so it moves with a turn by as much as the warp (a few pixels for a flick).
+//! With Darner's own frame generation every picture shown is warped as frame generation puts
+//! it in the window ([`at_show`], from `crate::dlssfg`): the title's own from its camera, a
+//! generated one from the camera at its step between the two frames it was made from, each with
+//! the depth of the title's last frame, all to the newest aim. NVIDIA's own pairing of the two
+//! is not there; a generated picture's depth is the later frame's, so near things that move
+//! across a step may shift a little. Streamline's frame generation makes and presents its
+//! pictures in its own swap chain, out of reach: the warp stands aside for it.
+//!
+//! It also stands aside while the mouse does not turn the camera directly (a pad, the
+//! right-stick mouse, menus), and on a present with no new frame of the title. The interface,
+//! where it is in the picture, moves with a turn by as much as the warp (a few pixels for a
+//! flick); planes the title lays over its picture are put on after the warp.
 
 use super::*;
 use windows::Win32::Graphics::Direct3D12::*;
@@ -66,9 +74,11 @@ pub fn set_look_source(source: fn() -> Option<[f32; 2]>) {
     let _ = LOOK.set(source);
 }
 
-/// Whether frame generation generates now, which the warp stands aside for.
+/// Whether Streamline's frame generation generates now, which the warp stands aside for: it
+/// makes and presents its pictures inside its own swap chain, out of the layer's reach.
+/// Darner's own frame generation is warped picture by picture ([`at_show`]).
 fn generating() -> bool {
-    crate::dlssfg::generated_each() != 0 || (crate::slfg::live() && crate::dlssfg::asked_count() != 0)
+    crate::slfg::live() && crate::dlssfg::asked_count() != 0
 }
 
 /// Whether the warp is asked for and can run: the frame's depth is then kept for the present
@@ -266,6 +276,186 @@ fn clamped_turn(look: [f32; 2]) -> Option<[f32; 2]> {
     look.iter().all(|v| v.is_finite()).then(|| look.map(|v| v.clamp(-MOST_TURN, MOST_TURN)))
 }
 
+/// The camera a picture was drawn with, and its depth's size and kind.
+#[derive(Clone, Copy)]
+pub(crate) struct Drawn {
+    pub(crate) render: [u32; 2],
+    pub(crate) depth_inverted: bool,
+    /// Camera space to the world, and camera space to clip space (rows are vectors).
+    pub(crate) to_world: [[f64; 4]; 4],
+    pub(crate) to_clip: [[f64; 4]; 4],
+}
+
+/// Records the warp of `color` (of `size`, where shaders read it) into the pass's output, with
+/// `depth` (of `camera.render`, where shaders read it), from `camera` to it turned by `turn`.
+/// NGX's result.
+#[allow(clippy::too_many_arguments)]
+fn evaluate(
+    ngx: &Ngx,
+    list: &ID3D12GraphicsCommandList,
+    pass: &Pass,
+    color: &ID3D12Resource,
+    depth: &ID3D12Resource,
+    size: [u32; 2],
+    camera: &Drawn,
+    turn: [f32; 2],
+    frame: u32,
+) -> u32 {
+    // The two cameras, as the runtime reads them: the one the picture was drawn with and the
+    // one to warp to. Alive through the evaluation, which copies them.
+    let rendered_view = floats(&from_world(&camera.to_world));
+    let target_view = floats(&from_world(&turned_camera(&camera.to_world, turn[0], turn[1])));
+    let clip = floats(&camera.to_clip);
+    let map = Map { params: pass.feature.params as *mut Params, layout: ngx.layout };
+    let _guard = lock();
+    let subrect = |name: &str, [w, h]: [u32; 2]| {
+        for (tail, value) in [(".Subrect.Base.X", 0), (".Subrect.Base.Y", 0), (".Subrect.Width", w), (".Subrect.Height", h)] {
+            let key = std::ffi::CString::new(format!("{name}{tail}")).expect("no NUL in a key");
+            map.set_u32(&key, value);
+        }
+    };
+    map.set_resource(c"Latewarp.HudlessColor", color.as_raw());
+    map.set_resource(c"Depth", depth.as_raw());
+    map.set_resource(c"Output", pass.output.as_raw());
+    map.set_resource(c"MotionVectors", std::ptr::null_mut());
+    // The interface is in the colour: no separate interface layer, no mask.
+    map.set_resource(c"Latewarp.Backbuffer", std::ptr::null_mut());
+    map.set_resource(c"Latewarp.UIColorAlpha", std::ptr::null_mut());
+    map.set_resource(c"Latewarp.NoWarpMask", std::ptr::null_mut());
+    map.set_pointer(c"Latewarp.MatrixBuffer", std::ptr::null());
+    subrect("Latewarp.HudlessColor", size);
+    subrect("Latewarp.Depth", camera.render);
+    subrect("Latewarp.Output", size);
+    subrect("Latewarp.Backbuffer", size);
+    subrect("Latewarp.UIColorAlpha", size);
+    subrect("Latewarp.NoWarpMask", [0, 0]);
+    map.set_pointer(c"Latewarp.WorldToViewMatrix", target_view.as_ptr().cast());
+    map.set_pointer(c"Latewarp.ViewToClipMatrix", clip.as_ptr().cast());
+    map.set_pointer(c"Latewarp.PrevRenderedWorldToViewMatrix", rendered_view.as_ptr().cast());
+    map.set_pointer(c"Latewarp.PrevRenderedViewToClipMatrix", clip.as_ptr().cast());
+    map.set_u32(c"Latewarp.DepthInverted", camera.depth_inverted.into());
+    map.set_u32(c"Latewarp.EvalFlags", 0);
+    map.set_u32(c"Latewarp.UsePremultiplyUIAlpha", 0);
+    map.set_u32(c"Latewarp.IsRenderedFrame", 0);
+    map.set_u32(c"Latewarp.FrameID", frame);
+    // SAFETY: the caller's open list and textures, live until the list has run; the matrices
+    // live through the call.
+    unsafe { (ngx.evaluate)(list.as_raw(), pass.feature.handle as *const c_void, map.params, std::ptr::null()) }
+}
+
+/// The pass of `session` for a picture of `size` and `format`, made anew where it was made
+/// for another; `None` where it could not be made (said) or was refused for this one.
+fn pass_for(
+    session: &mut Session,
+    host: &crate::host::Host,
+    ngx: &Ngx,
+    list: &ID3D12GraphicsCommandList,
+    size: [u32; 2],
+    format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT,
+    keep: impl FnOnce(Arc<Pass>),
+) -> Option<Arc<Pass>> {
+    let key: Key = (size, format.0);
+    if session.refused == Some(key) {
+        return None;
+    }
+    if session.pass.as_ref().is_none_or(|p| p.key != key) {
+        if let Some(pass) = session.pass.take() {
+            keep(pass);
+        }
+        let made = neural::surface(&host.device, size, neural::written_format(format))
+            .and_then(|output| create(ngx, list, size).map(|feature| Pass { feature, output, key }));
+        match made {
+            Ok(pass) => {
+                tracing::info!(?size, format = format.0, "Frame Warp: the pass is made");
+                session.pass = Some(Arc::new(pass));
+                session.refused = None;
+            }
+            Err(reason) => {
+                session.refused = Some(key);
+                RUNNING.store(false, Relaxed);
+                tracing::warn!(%reason, "Frame Warp unavailable, the picture is shown as it is");
+                say(reason);
+                return None;
+            }
+        }
+    }
+    session.pass.clone()
+}
+
+/// The pass for the pictures frame generation shows ([`at_show`]): their own, kept apart from
+/// the present's, whose textures pass through other barriers.
+static SHOW_SESSION: Mutex<Session> = Mutex::new(Session { pass: None, refused: None, frames: 0, serial: 0 });
+
+/// One of the pictures Darner's frame generation shows (the title's own or a generated one),
+/// in `list` (a list of frame generation's that then puts it in the window): `picture` (of
+/// `size` and `format`, in state `rest` before and after) warped from `camera`, the camera it
+/// shows (for a generated picture, between the two frames it was made from), to the newest
+/// aim, with `depth`, the depth of the title's last frame (where shaders read it). The result
+/// is copied back into `picture`. What the list names, to keep until it has run; `None` where
+/// nothing was recorded (the warp off or standing aside).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn at_show(
+    host: &crate::host::Host,
+    list: &ID3D12GraphicsCommandList,
+    picture: &ID3D12Resource,
+    rest: D3D12_RESOURCE_STATES,
+    size: [u32; 2],
+    format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT,
+    depth: &ID3D12Resource,
+    camera: &Drawn,
+) -> Option<Box<dyn std::any::Any + Send>> {
+    if !wanted() {
+        RUNNING.store(false, Relaxed);
+        return None;
+    }
+    let ngx = super::ngx()?;
+    if let Some(why) = runtime_refusal() {
+        RUNNING.store(false, Relaxed);
+        say(why);
+        return None;
+    }
+    let Some(turn) = LOOK.get().and_then(|read| read()).and_then(clamped_turn) else {
+        RUNNING.store(false, Relaxed);
+        say(darner_core::i18n::text("status.frame_warp_no_mouse").to_owned());
+        return None;
+    };
+    let mut session = SHOW_SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    let mut dropped = None;
+    let pass = pass_for(&mut session, host, ngx, list, size, format, |old| dropped = Some(old))?;
+    session.frames = session.frames.wrapping_add(1);
+    let frame = session.frames;
+    let barrier = |resource: &ID3D12Resource, before: D3D12_RESOURCE_STATES, after: D3D12_RESOURCE_STATES| {
+        if before != after {
+            // SAFETY: an open list and a live resource in `before`.
+            unsafe { list.ResourceBarrier(&[crate::host::transition(resource, before, after)]) };
+        }
+    };
+    const READ: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    barrier(picture, rest, READ);
+    let result = evaluate(ngx, list, &pass, picture, depth, size, camera, turn, frame);
+    if !succeeded(result) {
+        barrier(picture, READ, rest);
+        session.refused = Some((size, format.0));
+        let gone = session.pass.take();
+        RUNNING.store(false, Relaxed);
+        let reason = result_text(result);
+        tracing::warn!(%reason, "Frame Warp: the evaluation failed, the picture is shown as it is");
+        say(reason);
+        return Some(Box::new((pass, gone, dropped)));
+    }
+    // The result into the picture, which frame generation then puts in the window.
+    barrier(picture, READ, D3D12_RESOURCE_STATE_COPY_DEST);
+    barrier(&pass.output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    // SAFETY: two live textures of one size and of formats a copy takes one for the other.
+    unsafe { list.CopyResource(picture, &pass.output) };
+    barrier(&pass.output, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    barrier(picture, D3D12_RESOURCE_STATE_COPY_DEST, rest);
+    drop(session);
+    RUNNING.store(true, Relaxed);
+    say(darner_core::i18n::text("status.frame_warp_running").to_owned());
+    Some(Box::new((pass, dropped)))
+}
+
 /// At the present, in `list` (a list of the layer's that runs before the picture is copied to
 /// the window), after the DLSS 5 pass: the warp of `shown`, the title's picture as shown (of
 /// `size`), with the frame's depth and camera (`frame_inputs`), its result copied back into
@@ -314,78 +504,16 @@ pub(crate) fn at_present(
     if inputs.serial == session.serial {
         return;
     }
-    if session.pass.as_ref().is_none_or(|p| p.key != key) {
-        if let Some(pass) = session.pass.take() {
-            crate::host::retire(pass);
-        }
-        let made = neural::surface(&host.device, size, neural::written_format(desc.Format))
-            .and_then(|output| create(ngx, list, size).map(|feature| Pass { feature, output, key }));
-        match made {
-            Ok(pass) => {
-                tracing::info!(?size, format = desc.Format.0, render = ?inputs.render, "Frame Warp: the pass is made for the picture as shown");
-                session.pass = Some(Arc::new(pass));
-                session.refused = None;
-            }
-            Err(reason) => {
-                session.refused = Some(key);
-                RUNNING.store(false, Relaxed);
-                tracing::warn!(%reason, "Frame Warp unavailable, the picture is shown as it is");
-                return say(reason);
-            }
-        }
-    }
-    let Some(pass) = session.pass.clone() else { return };
+    let Some(pass) = pass_for(&mut session, host, ngx, list, size, desc.Format, crate::host::retire) else { return };
     // Held until the list has run.
     crate::host::retire(pass.clone());
     crate::host::retire(inputs.copies.clone());
     session.frames = session.frames.wrapping_add(1);
     let frame = session.frames;
-    // The two cameras, as the runtime reads them: the one the picture was drawn with and the
-    // one to warp to. Alive through the evaluation, which copies them.
-    let rendered_view = floats(&from_world(&inputs.to_world));
-    let target_view = floats(&from_world(&turned_camera(&inputs.to_world, turn[0], turn[1])));
-    let clip = floats(&inputs.to_clip);
-    let map = Map { params: pass.feature.params as *mut Params, layout: ngx.layout };
     let (read, unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_SHADER_RESOURCE);
     crate::barriers::record_known(&list7, &read);
-    let result = {
-        let _guard = lock();
-        let (depth, _) = inputs.copies.textures();
-        let subrect = |name: &str, [w, h]: [u32; 2]| {
-            for (tail, value) in [(".Subrect.Base.X", 0), (".Subrect.Base.Y", 0), (".Subrect.Width", w), (".Subrect.Height", h)] {
-                let key = std::ffi::CString::new(format!("{name}{tail}")).expect("no NUL in a key");
-                map.set_u32(&key, value);
-            }
-        };
-        map.set_resource(c"Latewarp.HudlessColor", shown.texture.as_raw());
-        map.set_resource(c"Depth", depth.as_raw());
-        map.set_resource(c"Output", pass.output.as_raw());
-        map.set_resource(c"MotionVectors", std::ptr::null_mut());
-        // The interface is in the colour: no separate interface layer, no mask.
-        map.set_resource(c"Latewarp.Backbuffer", std::ptr::null_mut());
-        map.set_resource(c"Latewarp.UIColorAlpha", std::ptr::null_mut());
-        map.set_resource(c"Latewarp.NoWarpMask", std::ptr::null_mut());
-        map.set_pointer(c"Latewarp.MatrixBuffer", std::ptr::null());
-        subrect("Latewarp.HudlessColor", size);
-        subrect("Latewarp.Depth", inputs.render);
-        subrect("Latewarp.Output", size);
-        subrect("Latewarp.Backbuffer", size);
-        subrect("Latewarp.UIColorAlpha", size);
-        subrect("Latewarp.NoWarpMask", [0, 0]);
-        map.set_pointer(c"Latewarp.WorldToViewMatrix", target_view.as_ptr().cast());
-        map.set_pointer(c"Latewarp.ViewToClipMatrix", clip.as_ptr().cast());
-        map.set_pointer(c"Latewarp.PrevRenderedWorldToViewMatrix", rendered_view.as_ptr().cast());
-        map.set_pointer(c"Latewarp.PrevRenderedViewToClipMatrix", clip.as_ptr().cast());
-        map.set_u32(c"Latewarp.DepthInverted", inputs.depth_inverted.into());
-        map.set_u32(c"Latewarp.EvalFlags", 0);
-        map.set_u32(c"Latewarp.UsePremultiplyUIAlpha", 0);
-        map.set_u32(c"Latewarp.IsRenderedFrame", 0);
-        map.set_u32(c"Latewarp.FrameID", frame);
-        // SAFETY: the picture in a layout shaders read, frame generation's copy of the depth at
-        // rest (read by shaders), our texture written through unordered access, all live until
-        // the list has run (retired above); the matrices live through the call.
-        unsafe { (ngx.evaluate)(list.as_raw(), pass.feature.handle as *const c_void, map.params, std::ptr::null()) }
-    };
+    let camera = Drawn { render: inputs.render, depth_inverted: inputs.depth_inverted, to_world: inputs.to_world, to_clip: inputs.to_clip };
+    let result = evaluate(ngx, list, &pass, &shown.texture, inputs.copies.textures().0, size, &camera, turn, frame);
     crate::barriers::record_known(&list7, &unread);
     if !succeeded(result) {
         session.refused = Some(key);
