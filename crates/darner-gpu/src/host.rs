@@ -18202,6 +18202,15 @@ impl Host {
             .is_some_and(|d| d.VendorId == 0x1002 && is_rdna2_device(d.DeviceId))
     }
 
+    /// Whether the host GPU adapter is an AMD RX 9000 card (RDNA4: Navi 44 and 48, device ids
+    /// 0x75xx).
+    pub(crate) fn is_amd_rdna4(&self) -> bool {
+        self.adapter
+            .as_ref()
+            .and_then(|a| unsafe { a.GetDesc1() }.ok())
+            .is_some_and(|d| d.VendorId == 0x1002 && is_rdna4_device(d.DeviceId))
+    }
+
     /// Whether the host GPU adapter is a discrete NVIDIA GPU (`VendorId == 0x10de`).
     pub(crate) fn is_discrete_nvidia(&self) -> bool {
         self.adapter
@@ -20124,4 +20133,10 @@ mod fault_address_tests {
 /// and 0x743f.
 pub(crate) fn is_rdna2_device(id: u32) -> bool {
     id & 0xFF00 == 0x7300 || matches!(id, 0x7420..=0x7422 | 0x743F)
+}
+
+/// AMD's RDNA4 device ids (RX 9000): Navi 48 (RX 9070, 9070 XT: 0x7550) and Navi 44
+/// (RX 9060 XT: 0x7590) are 0x75xx; RDNA3 is 0x744x-0x748x, RDNA2 0x73xx.
+pub(crate) fn is_rdna4_device(id: u32) -> bool {
+    id & 0xFF00 == 0x7500
 }

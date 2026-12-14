@@ -541,3 +541,21 @@ fn the_build_is_read_where_the_header_has_it() {
     assert_eq!(format!("{:x}", header_word(&header, 12)), "b5cecb26d285420");
     assert_eq!(header_word(&header[..16], 12), 0, "a short header reads as no build");
 }
+
+/// A crash report names the pipeline its thread is creating, and only while
+/// the creation runs: the label stays set after it for the next trail line.
+#[test]
+fn the_crash_note_names_the_pipeline_only_during_its_creation() {
+    std::thread::spawn(|| {
+        assert_eq!(making_on_this_thread(), None);
+        label("[compute a567b9ef845fb680]".to_owned());
+        assert_eq!(making_on_this_thread(), None, "labelled, nothing created yet");
+        {
+            let _call = call("make", PSO);
+            assert_eq!(making_on_this_thread().as_deref(), Some("[compute a567b9ef845fb680]"));
+        }
+        assert_eq!(making_on_this_thread(), None, "the creation ended");
+    })
+    .join()
+    .unwrap();
+}

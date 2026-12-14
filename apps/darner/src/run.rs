@@ -249,6 +249,8 @@ pub fn run(
     drop(original);
     darner_loader::report_crashes();
     darner_loader::log_crashes_to(temp.with_file_name("crashes.log"));
+    // A crash inside a driver's compiler names the pipeline being made.
+    darner_loader::note_crashing_thread(darner_gpu::pipeline::making_on_this_thread);
     darner_hle::modules::kernel::report_host_aborts();
     darner_hle::runtime::use_console_timers();
     // Every thread's stack when the title stops for good (the stall observer).

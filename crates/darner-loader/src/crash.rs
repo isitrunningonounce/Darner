@@ -49,6 +49,23 @@ pub fn log_crashes_to(file: std::path::PathBuf) {
     }
 }
 
+/// What the faulting thread was doing, asked of the layer at a report
+/// ([`note_crashing_thread`]).
+static THREAD_NOTE: std::sync::OnceLock<fn() -> Option<String>> = std::sync::OnceLock::new();
+
+/// `note` says, on the faulting thread, what that thread was doing (the
+/// pipeline it was making in a driver's compiler, whose frames have no
+/// names); its line follows the frames of every report.
+pub fn note_crashing_thread(note: fn() -> Option<String>) {
+    let _ = THREAD_NOTE.set(note);
+}
+
+/// The report's line of [`note_crashing_thread`]'s note, if there is one.
+fn thread_note_line(note: Option<String>) -> Option<String> {
+    note.filter(|n| !n.is_empty())
+        .map(|n| format!("  this thread was making: {n}"))
+}
+
 /// Appends a failure that is not an exception (the host GPU's) to the crash
 /// log, with the title's last debug output, and prints it.
 pub fn log_crash(text: &str) {
@@ -696,6 +713,9 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
     for (i, pc) in unwind(*context).into_iter().enumerate() {
         line(format!("  #{i:<2} {}", locate(pc as usize)));
     }
+    if let Some(note) = THREAD_NOTE.get().and_then(|note| thread_note_line(note())) {
+        line(note);
+    }
     // A breakpoint is a title assertion. One of them fires on a pointer
     // read from the thread's static block (the texture-request job's lists
     // at +0x188 to +0x1C8): the words
@@ -1089,6 +1109,17 @@ fn memory_at(address: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_crashing_threads_note_is_a_line_only_when_it_says_something() {
+        use super::thread_note_line;
+        assert_eq!(
+            thread_note_line(Some("[compute a567b9ef845fb680]".into())).as_deref(),
+            Some("  this thread was making: [compute a567b9ef845fb680]")
+        );
+        assert_eq!(thread_note_line(Some(String::new())), None);
+        assert_eq!(thread_note_line(None), None);
+    }
+
     #[test]
     fn the_frame_stall_break_is_always_stepped_over() {
         use super::always_stepped_over;
