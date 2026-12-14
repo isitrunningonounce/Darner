@@ -2447,7 +2447,7 @@ fn view(s: &State) -> View {
                 }
                 Item::Start(i) => {
                     let o = &super::extra::STARTS[i];
-                    let at = super::picture::current(s, i);
+                    let at = super::extra::shown(s, i);
                     let fixed = super::extra::fixed(i);
                     let values: Vec<String> = o.values.iter().map(|v| super::picture::value_name(o.key, v.0, v.1)).collect();
                     let off_on = o.values.len() == 2 && o.values.iter().all(|v| v.1.starts_with("menu.choice.o"));
@@ -2683,7 +2683,7 @@ fn view(s: &State) -> View {
         }
         Some(&Item::Start(i)) => {
             let o = &super::extra::STARTS[i];
-            let at = super::picture::current(s, i);
+            let at = super::extra::shown(s, i);
             let mut notes = if super::picture::live(o.key) || matches!(
                 o.key,
                 "display_mode"

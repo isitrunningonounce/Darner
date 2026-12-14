@@ -647,6 +647,27 @@ pub(super) fn fixed(i: usize) -> bool {
     }
 }
 
+/// The index of the value row `i` shows: while its variable fixes it
+/// ([`fixed`]), the variable's value when the row offers it, so that a
+/// launcher's `DARNER_RR=1` reads On whatever the menu's file keeps (it
+/// read Off, the file's value, dimmed); else the kept value
+/// (`super::picture::current`).
+pub(super) fn shown(s: &State, i: usize) -> usize {
+    let kept = super::picture::current(s, i);
+    let o = &STARTS[i];
+    let var = o.first.filter(|first| !first.starts_with("--"));
+    let value = var.filter(|_| fixed(i)).and_then(|var| std::env::var(var).ok());
+    shown_of(o, value.as_deref(), kept)
+}
+
+/// [`shown`] of the variable's `value` (`None` when the row is not fixed by
+/// one) and the row's `kept` value: a value the row does not offer as it
+/// is written (another spelling the variable's reader takes) leaves the
+/// kept one, as before.
+fn shown_of(o: &Start, value: Option<&str>, kept: usize) -> usize {
+    value.and_then(|value| o.values.iter().position(|(v, _)| *v == value.trim())).unwrap_or(kept)
+}
+
 /// Whether a start option's variable, of the value `value`, chooses for it:
 /// set and not blank (cmd keeps the space of `set DARNER_CONTROLS= && ...`).
 pub fn env_chooses(value: Option<&std::ffi::OsStr>) -> bool {
@@ -1028,6 +1049,23 @@ pub(super) fn set_heap(mb: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A launcher's `DARNER_RR=1` fixes the Ray Reconstruction row: it shows
+    /// On whatever the menu's file keeps, `DARNER_RR=0` shows Off, and a
+    /// value the row does not offer as written, or no variable, shows the
+    /// kept value.
+    #[test]
+    fn a_row_fixed_by_its_variable_shows_the_variables_value() {
+        let o = &STARTS[start("ray_reconstruction").expect("the row")];
+        assert_eq!(o.first, Some("DARNER_RR"));
+        let (off, on) = (0, 1);
+        assert_eq!(o.values[on].0, "1");
+        assert_eq!(shown_of(o, Some("1"), off), on, "kept Off, set On by the launcher");
+        assert_eq!(shown_of(o, Some(" 1 "), off), on);
+        assert_eq!(shown_of(o, Some("0"), on), off);
+        assert_eq!(shown_of(o, Some("yes"), off), off, "not a value the row offers");
+        assert_eq!(shown_of(o, None, on), on, "not fixed: the kept value");
+    }
 
     /// KEY PRESS STRENGTH's rows: kept in `controls.ini`, full (and the 5 % step) first,
     /// every value one the file reads back as itself, and the row shows the value
