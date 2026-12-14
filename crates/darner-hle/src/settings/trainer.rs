@@ -1,30 +1,72 @@
-//! F1's Trainer tab (`crate::trainer` does the work): a row per section that
-//! opens and closes, under it a row per option, a switch or an action that
-//! Enter runs, with its hotkeys beside its value (Set hotkey: `super::look`).
+//! F1's Trainer tab (`crate::trainer` does the work): a card per section, and Don't tempt
+//! me under them; Enter on a card opens the section's page, a row per option (a switch or
+//! an action Enter runs, its hotkeys beside its value, Set hotkey: `super::look`), and back
+//! returns to the cards. Spawn's page has a row per class of vehicle instead.
 //! The switches and keys are kept in `trainer.ini` beside `settings.ini`, the
 //! pad combinations in `settings.ini`'s `[controller]`.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
 
 use crate::modules::gameinput::mouse;
 use crate::trainer::{self, ACTIONS, Section};
 
-/// The Trainer tab's sections open, bit per `Section::ALL` index (all closed at the start).
-static OPEN: AtomicU32 = AtomicU32::new(0);
+/// The section whose page is open (a `Section::ALL` index, or [`BOUND`]); none: the cards.
+static PAGE: AtomicU32 = AtomicU32::new(u32::MAX);
 
-pub(super) fn is_open(k: usize) -> bool {
-    OPEN.load(Ordering::Relaxed) >> k & 1 == 1
+/// The page open: none while the cards show.
+pub(super) fn page() -> Option<usize> {
+    let k = PAGE.load(Ordering::Relaxed) as usize;
+    (k <= BOUND).then_some(k)
 }
 
-pub(super) fn set_open(k: usize, open: bool) {
-    if k < 8 {
-        if open {
-            OPEN.fetch_or(1 << k, Ordering::Relaxed);
-        } else {
-            OPEN.fetch_and(!(1 << k), Ordering::Relaxed);
-        }
+pub(super) fn set_page(k: Option<usize>) {
+    PAGE.store(k.filter(|&k| k <= BOUND).map_or(u32::MAX, |k| k as u32), Ordering::Relaxed);
+}
+
+/// Spawn's page: a row per class of vehicle.
+pub(super) fn is_spawn(k: usize) -> bool {
+    Section::ALL.get(k) == Some(&Section::Spawn)
+}
+
+/// The vehicle picked in each class (`crate::trainer::VEHICLE_CLASSES`).
+static PICKED: [AtomicU16; 32] = [const { AtomicU16::new(0) }; 32];
+
+pub(super) fn vehicle_classes() -> usize {
+    trainer::VEHICLE_CLASSES.len().min(PICKED.len())
+}
+
+pub(super) fn class_label(c: usize) -> String {
+    t(&format!("trainer.vehicles.{}", trainer::VEHICLE_CLASSES[c].key))
+}
+
+/// A class's vehicles' names and the one picked.
+pub(super) fn class_values(c: usize) -> (Vec<String>, usize) {
+    let all = trainer::VEHICLE_CLASSES[c].vehicles;
+    let at = (PICKED[c].load(Ordering::Relaxed) as usize).min(all.len().saturating_sub(1));
+    (all.iter().map(|v| v.0.to_owned()).collect(), at)
+}
+
+pub(super) fn pick_vehicle(c: usize, at: usize) {
+    PICKED[c].store(at as u16, Ordering::Relaxed);
+}
+
+/// Spawns class `c`'s picked vehicle: the note.
+pub(super) fn spawn_picked(c: usize) -> String {
+    if !trainer::ready() {
+        return t("trainer.not_ready");
     }
+    let (names, at) = class_values(c);
+    trainer::spawn_vehicle(trainer::VEHICLE_CLASSES[c].vehicles[at].2);
+    darner_core::i18n::format("trainer.asked", &[&names[at]])
+}
+
+/// Don't tempt me turned on (asked and answered yes): the trainer stops, the tab goes, and
+/// `trainer.ini` keeps it until it is set back to off there.
+pub(super) fn lock(settings: &Path) -> Option<String> {
+    trainer::set_locked(true);
+    set_page(None);
+    save(settings).err()
 }
 
 /// The fold after the sections: the options that have a hotkey.
@@ -36,7 +78,7 @@ pub(super) fn has_hotkey(i: usize) -> bool {
     trainer::key(i) != 0 || !bindings::combos_of(Action::Trainer(i)).is_empty()
 }
 
-/// The options under fold `k`: a section's, or [`BOUND`]'s.
+/// The options on page `k`: a section's, or [`BOUND`]'s.
 pub(super) fn fold_items(k: usize) -> Vec<usize> {
     match Section::ALL.get(k) {
         Some(&section) => (0..ACTIONS.len()).filter(|&i| ACTIONS[i].section == section).collect(),
@@ -44,14 +86,22 @@ pub(super) fn fold_items(k: usize) -> Vec<usize> {
     }
 }
 
-/// A section row's name: open or closed, and the section.
-pub(super) fn fold_label(k: usize) -> String {
-    let name = Section::ALL.get(k).map_or_else(|| t("trainer.section.bound"), |s| t(s.locale_key()));
-    format!("{} {name}", if is_open(k) { "-" } else { "+" })
+/// A section's locale key ([`BOUND`]'s too).
+pub(super) fn section_key(k: usize) -> &'static str {
+    Section::ALL.get(k).map_or("trainer.section.bound", |s| s.locale_key())
 }
 
-/// A section row's value: how many options it has, and how many are on.
+/// A section card's name.
+pub(super) fn fold_label(k: usize) -> String {
+    t(section_key(k))
+}
+
+/// A section card's value: how many options it has, and how many are on.
 pub(super) fn fold_value(k: usize) -> String {
+    if is_spawn(k) {
+        let n: usize = trainer::VEHICLE_CLASSES.iter().map(|c| c.vehicles.len()).sum();
+        return darner_core::i18n::format("trainer.fold.vehicles", &[&n]);
+    }
     let Some(&section) = Section::ALL.get(k) else {
         return darner_core::i18n::format("trainer.fold.bound_value", &[&fold_items(k).len()]);
     };
@@ -79,6 +129,7 @@ pub(super) fn load(settings: &Path) {
     if let Ok(text) = std::fs::read_to_string(&path) {
         let (on, keys) = trainer::parse_config(&text, mouse::parse_vk);
         trainer::apply_config(on, &keys);
+        trainer::set_locked(trainer::parse_locked(&text));
     }
 }
 
@@ -89,6 +140,7 @@ fn save(settings: &Path) -> Result<(), String> {
 }
 
 /// The tab's sections: each one's locale key and its options' indices.
+#[cfg(test)]
 pub(super) fn sections() -> Vec<(&'static str, Vec<usize>)> {
     Section::ALL
         .iter()

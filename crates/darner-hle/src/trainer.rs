@@ -29,6 +29,9 @@ use crate::scripthook::{self, Native};
 
 mod direct;
 mod more;
+mod vehicles;
+
+pub(crate) use vehicles::CLASSES as VEHICLE_CLASSES;
 
 /// Where a row is in F1's Trainer tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +101,7 @@ const fn a(key: &'static str, section: Section) -> Def {
 }
 
 use Section::{
-    Camera as K, Character as H, Money as D, Player as P, Police as C, Spawn as Y, Story as S, Teleport as T, Vehicle as V, Weapons as G,
+    Camera as K, Character as H, Money as D, Player as P, Police as C, Story as S, Teleport as T, Vehicle as V, Weapons as G,
     World as W,
 };
 
@@ -187,13 +190,6 @@ pub const ACTIONS: &[Def] = &[
     a("save_position", T),
     a("load_position", T),
     a("reveal_map", T),
-    a("spawn_vehicle_1", Y),
-    a("spawn_vehicle_2", Y),
-    a("spawn_vehicle_3", Y),
-    a("spawn_vehicle_4", Y),
-    a("spawn_vehicle_5", Y),
-    a("spawn_vehicle_6", Y),
-    a("spawn_vehicle_7", Y),
     a("add_cash_10k", D),
     a("add_cash_100k", D),
     a("add_cash_1m", D),
@@ -273,6 +269,33 @@ static KEYS: [AtomicU16; 128] = [const { AtomicU16::new(0) }; 128];
 static WEATHER: AtomicUsize = AtomicUsize::new(0);
 /// What the last action did, for F1.
 static LAST: Mutex<String> = Mutex::new(String::new());
+/// Don't tempt me: the trainer does nothing and F1 has no Trainer tab (`trainer.ini`'s
+/// `dont_tempt_me`, set back to `off` there only).
+static LOCKED: AtomicBool = AtomicBool::new(false);
+/// A vehicle asked for (its model key; 0: none), made at the next script update.
+static SPAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether Don't tempt me is on.
+pub fn locked() -> bool {
+    LOCKED.load(Ordering::Relaxed)
+}
+
+/// Turns Don't tempt me on or off (on: every switch off as well).
+pub fn set_locked(on: bool) {
+    LOCKED.store(on, Ordering::Relaxed);
+    if on {
+        set_switches(0);
+        ASKED.store(0);
+        SPAWN.store(0, Ordering::Relaxed);
+    }
+}
+
+/// Asks for a vehicle of model `key` (`VEHICLE_CLASSES`) in front of the player.
+pub fn spawn_vehicle(key: u64) {
+    if !locked() {
+        SPAWN.store(key, Ordering::Relaxed);
+    }
+}
 /// Keys held at the last poll.
 static KEYS_DOWN: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 /// Script functions that matched, bit per [`N`].
@@ -333,7 +356,7 @@ fn toggle_mask() -> u128 {
 /// Runs option `i`: a switch is flipped, an action asked for (it runs at the
 /// next script update). Safe from any thread; does nothing for an unknown `i`.
 pub fn fire(i: usize) {
-    let Some(d) = ACTIONS.get(i) else { return };
+    let Some(d) = ACTIONS.get(i).filter(|_| !locked()) else { return };
     if d.toggle {
         let was = ON.with(|b| {
             *b ^= 1 << i;
@@ -432,7 +455,7 @@ pub fn set_key(i: usize, vk: u16) {
 pub fn key_poll(down: &[u8], menu_open: bool) -> Vec<u8> {
     let bound: Vec<(usize, u16)> = (0..ACTIONS.len()).map(|i| (i, key(i))).filter(|&(_, k)| k != 0).collect();
     let mut before = KEYS_DOWN.lock().unwrap_or_else(|e| e.into_inner());
-    if menu_open || bound.is_empty() {
+    if menu_open || bound.is_empty() || locked() {
         *before = down.to_vec();
         return Vec::new();
     }
@@ -465,7 +488,10 @@ fn key_edges(bound: &[(usize, u16)], before: &[u8], down: &[u8]) -> (Vec<usize>,
 
 /// `trainer.ini`'s text: each switch's state and each option's key.
 pub fn config_text(switches: u128, keys: &[u16], key_name: impl Fn(u8) -> String) -> String {
-    let mut out = String::from("; Darner's trainer (F1 > Trainer): switches, then the key of each option.\n[switches]\n");
+    let mut out = String::from("; Darner's trainer (F1 > Trainer): Don't tempt me, the switches, then the key of each option.\n");
+    out.push_str("[trainer]\n; on: F1 has no Trainer tab and the trainer does nothing. Set it to off here to have them back.\n");
+    out.push_str(&format!("dont_tempt_me = {}\n", if locked() { "on" } else { "off" }));
+    out.push_str("[switches]\n");
     for (i, d) in ACTIONS.iter().enumerate().filter(|(_, d)| d.toggle) {
         out.push_str(&format!("{} = {}\n", d.key, if switches >> i & 1 == 1 { "on" } else { "off" }));
     }
@@ -486,7 +512,14 @@ pub fn parse_config(text: &str, parse_key: impl Fn(&str) -> Option<u8>) -> (u128
     for line in text.trim_start_matches('\u{FEFF}').lines() {
         let line = line.split([';', '#']).next().unwrap_or("").trim();
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            section = if name.trim().eq_ignore_ascii_case("keys") { "keys" } else { "switches" };
+            section = match name.trim().to_ascii_lowercase().as_str() {
+                "keys" => "keys",
+                "trainer" => "trainer",
+                _ => "switches",
+            };
+            continue;
+        }
+        if section == "trainer" {
             continue;
         }
         let Some((k, v)) = line.split_once('=') else { continue };
@@ -507,6 +540,23 @@ pub fn parse_config(text: &str, parse_key: impl Fn(&str) -> Option<u8>) -> (u128
         }
     }
     (on, keys)
+}
+
+/// Whether `trainer.ini`'s text has Don't tempt me on.
+pub fn parse_locked(text: &str) -> bool {
+    let mut in_trainer = false;
+    for line in text.trim_start_matches('\u{FEFF}').lines() {
+        let line = line.split([';', '#']).next().unwrap_or("").trim();
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            in_trainer = name.trim().eq_ignore_ascii_case("trainer");
+        } else if in_trainer
+            && let Some((k, v)) = line.split_once('=')
+            && k.trim().eq_ignore_ascii_case("dont_tempt_me")
+        {
+            return matches!(v.trim().to_ascii_lowercase().as_str(), "on" | "1" | "true" | "yes");
+        }
+    }
+    false
 }
 
 /// Puts a read `trainer.ini` in place.
@@ -660,11 +710,14 @@ pub(crate) fn tick() {
     if !ready() {
         return;
     }
-    let on = ON.load();
+    // Don't tempt me: the switches' restores still run once, nothing else.
+    let on = if locked() { 0 } else { ON.load() };
     let asked = ASKED.swap(0);
+    let asked = if locked() { 0 } else { asked };
+    let spawn = SPAWN.swap(0, Ordering::Relaxed);
     THREAD.with(|t| {
         let mut t = t.borrow_mut();
-        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() {
+        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() && spawn == 0 {
             return;
         }
         let Some(p) = call(N::PlayerPedId, &[]) else { return };
@@ -685,6 +738,9 @@ pub(crate) fn tick() {
                 let text = run(&mut t, &c, ACTIONS[i].key);
                 note(text.to_owned());
             }
+        }
+        if spawn != 0 {
+            note(direct::spawn(&mut t, spawn).to_owned());
         }
         for (i, d) in ACTIONS.iter().enumerate().filter(|(_, d)| d.toggle) {
             let (want, have) = (on >> i & 1 == 1, t.done >> i & 1 == 1);
@@ -972,7 +1028,7 @@ fn run(t: &mut Thread, c: &Ctx, key: &str) -> &'static str {
             t.back = here;
             "trainer.done.teleported"
         }
-        _ => more::run(t, c, key).or_else(|| direct::run(t, key)).unwrap_or("trainer.done.not_done"),
+        _ => more::run(t, c, key).or_else(|| direct::run(key)).unwrap_or("trainer.done.not_done"),
     }
 }
 
@@ -1515,6 +1571,28 @@ const TABLE: [Native; COUNT] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dont_tempt_me_is_read_from_its_section_only() {
+        assert!(parse_locked("[trainer]\ndont_tempt_me = on\n[switches]\n"));
+        assert!(!parse_locked("[trainer]\ndont_tempt_me = off\n"));
+        assert!(!parse_locked("[switches]\ndont_tempt_me = on\n"), "only under [trainer]");
+        assert!(!parse_locked(""));
+        // The written file reads back the same, and its [trainer] lines are no switch.
+        let text = config_text(0, &[], |_| String::new());
+        assert!(text.contains("[trainer]") && text.contains("dont_tempt_me = off"));
+        assert_eq!(parse_config(&text, |_| None).0, 0);
+    }
+
+    #[test]
+    fn every_vehicle_class_has_vehicles_with_their_keys() {
+        assert!(VEHICLE_CLASSES.len() <= 32, "the menu keeps a pick per class, 32 at most");
+        let all: Vec<_> = VEHICLE_CLASSES.iter().flat_map(|c| c.vehicles.iter()).collect();
+        assert!(all.len() > 300);
+        assert!(all.iter().all(|v| v.2 != 0 && !v.0.is_empty() && !v.1.is_empty()));
+        // A key the title's own cheat table has (its motorbike cheat).
+        assert!(all.iter().any(|v| v.1 == "sanchez" && v.2 == 0x10d3_23d5_55ac_74db));
+    }
 
     #[test]
     fn options_have_unique_keys_and_sections_in_order() {

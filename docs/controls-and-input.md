@@ -178,7 +178,7 @@ Button keys: `a`, `b`, `x`, `y`, `lb`, `rb`, `lt`, `rt`, `ls`, `rs`, `view`, `me
 
 ### Trainer hotkeys
 
-Trainer options get their hotkeys on the **Trainer** tab, not here. Its sections (Player, Weapons, Vehicle, Police, World, Teleport, Spawn, Money, Character, Camera & HUD, Story, and Bound hotkeys) start closed: Enter opens or closes one (right opens, left closes), and each section row says how many of its switches are on. Pick an option and press **Triangle** (PlayStation), **Y** (Xbox), or **F** / **H** on the keyboard: **Set hotkey**. The footer shows it on this tab; Reset all stays on the bar under the list and on the other tabs.
+Trainer options get their hotkeys on the **Trainer** tab, not here. It shows a card per section (Player, Weapons, Vehicle, Police, World, Teleport, Spawn, Money, Character, Camera & HUD, Story, and Bound hotkeys), each saying how many of its switches are on; the arrows move between the cards, Enter opens a section's page, and back returns to the cards. Spawn's page has a row per class of vehicle: left and right pick one by its name, Enter lists them and spawns the one taken. **Don't tempt me**, under the cards, asks first, then takes the Trainer tab away and stops every trainer option and hotkey until `dont_tempt_me = off` is set again in `trainer.ini` (beside `settings.ini`). Pick an option and press **Triangle** (PlayStation), **Y** (Xbox), or **F** / **H** on the keyboard: **Set hotkey**. The footer shows it on this tab; Reset all stays on the bar under the list and on the other tabs.
 
 Then press what you want:
 

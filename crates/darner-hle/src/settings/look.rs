@@ -27,6 +27,8 @@ pub(super) struct Place {
     row: Vec<usize>,
     /// Asking whether to reset the tab's options to their defaults.
     ask_reset: bool,
+    /// Asking whether to turn Don't tempt me on.
+    ask_tempt: bool,
     /// Choosing a value of the row from its list (Enter opened it): the
     /// value the cursor is on.
     pub(super) choosing: Option<usize>,
@@ -156,9 +158,15 @@ pub(super) enum Item {
     /// One of the trainer's options (`super::trainer`, an index into
     /// `crate::trainer::ACTIONS`): a switch, or an action Enter runs.
     Trainer(usize),
-    /// One of the Trainer tab's sections (`crate::trainer::Section::ALL`' index): Enter
-    /// opens or closes it, its options listed under it while open.
+    /// One of the Trainer tab's sections (`crate::trainer::Section::ALL`' index, or Bound
+    /// hotkeys), a card: Enter opens its page, back returns to the cards.
     TrainerFold(usize),
+    /// Spawn's row of a class of vehicle (`crate::trainer::VEHICLE_CLASSES`' index): left and
+    /// right pick one, Enter lists them and spawns the one taken.
+    TrainerVehicle(usize),
+    /// Don't tempt me: on (asked first) takes the Trainer tab away until `trainer.ini` has
+    /// it off again.
+    TrainerTempt,
     /// CONTROLLER BINDINGS: Enter, then a pad button takes the cursor to its row.
     PadFind,
     /// A pad button's binding (`bindings::BUTTONS`' index): what it does, one of
@@ -375,16 +383,21 @@ const BINDINGS: &str = "look.section.bindings";
 /// (`bindings::BUTTONS`), filled in by [`fill_pad_bindings`].
 const PAD_BINDINGS: &str = "look.section.pad_bindings";
 
-/// The Trainer tab's one section: a row per trainer section, its options under it while open.
+/// The Trainer tab's one section: the cards (a section each) and Don't tempt me; or, with a
+/// section's page open, its rows under the section's name.
 const TRAINER_OPTIONS: &str = "trainer.section.options";
 
 fn trainer_rows() -> Vec<Item> {
-    (0..=super::trainer::BOUND)
-        .flat_map(|k| {
-            let items = if super::trainer::is_open(k) { super::trainer::fold_items(k) } else { Vec::new() };
-            std::iter::once(Item::TrainerFold(k)).chain(items.into_iter().map(Item::Trainer))
-        })
-        .collect()
+    match super::trainer::page() {
+        None => (0..=super::trainer::BOUND).map(Item::TrainerFold).chain(std::iter::once(Item::TrainerTempt)).collect(),
+        Some(k) if super::trainer::is_spawn(k) => (0..super::trainer::vehicle_classes()).map(Item::TrainerVehicle).collect(),
+        Some(k) => super::trainer::fold_items(k).into_iter().map(Item::Trainer).collect(),
+    }
+}
+
+/// How many of the Trainer tab's rows are cards (the cards page; none on a section's).
+fn trainer_cards() -> usize {
+    if super::trainer::page().is_none() { super::trainer::BOUND + 1 } else { 0 }
 }
 
 fn fill_pad_bindings(tabs: &mut [Tab]) {
@@ -848,7 +861,11 @@ fn tabs(s: &State) -> Vec<Tab> {
     });
     // The trainer's tab, after Controls (`super::trainer`).
     let after_controls = tabs.iter().position(|t| t.name == "look.tab.controls").map_or(tabs.len(), |i| i + 1);
-    tabs.insert(after_controls, Tab { name: TRAINER, sections: vec![Section { title: TRAINER_OPTIONS, items: trainer_rows() }] });
+    // Don't tempt me: no Trainer tab.
+    if !crate::trainer::locked() {
+        let title = super::trainer::page().map_or(TRAINER_OPTIONS, super::trainer::section_key);
+        tabs.insert(after_controls, Tab { name: TRAINER, sections: vec![Section { title, items: trainer_rows() }] });
+    }
     fill_bindings(&mut tabs, mouse::profile());
     fill_pad_bindings(&mut tabs);
     // Tested options this layout does not name: under "Other" in the first tab.
@@ -898,8 +915,8 @@ fn tabs(s: &State) -> Vec<Tab> {
                 }
             }
         }
-        // The trainer's options too, their section closed or not: by name, section and hotkey.
-        for (i, d) in crate::trainer::ACTIONS.iter().enumerate() {
+        // The trainer's options too, their section's page open or not: by name, section and hotkey.
+        for (i, d) in crate::trainer::ACTIONS.iter().enumerate().filter(|_| !crate::trainer::locked()) {
             let name = format!("{} {} {}", super::trainer::label(i), t(d.section.locale_key()), hotkey_shown(i, false)).to_lowercase();
             if !words.is_empty() && words.iter().all(|w| name.contains(w.as_str())) && !found.contains(&Item::Trainer(i)) {
                 found.push(Item::Trainer(i));
@@ -925,6 +942,8 @@ fn label_of(s: &State, item: Item) -> String {
         Item::Neural(k) => neural::label(k),
         Item::Trainer(i) => super::trainer::label(i),
         Item::TrainerFold(k) => super::trainer::fold_label(k),
+        Item::TrainerVehicle(c) => super::trainer::class_label(c),
+        Item::TrainerTempt => t("trainer.tempt.label").to_owned(),
         Item::Heap => t("look.heap.label").to_owned(),
         Item::See => t("look.see.label").to_owned(),
         Item::Console => t("look.console.label").to_owned(),
@@ -948,7 +967,7 @@ pub(super) fn searching(s: &State) -> bool {
 /// it; while open, letters, digits and spaces type, Backspace takes one back and Esc
 /// closes it. Whether the menu is to be painted again.
 pub(super) fn search_input(s: &mut State, pressed: &[u8]) -> bool {
-    if s.menu.look.choosing.is_some() || s.menu.look.ask_reset || super::tools::list_open() {
+    if s.menu.look.choosing.is_some() || (s.menu.look.ask_reset || s.menu.look.ask_tempt) || super::tools::list_open() {
         return false;
     }
     let Some(mut words) = s.menu.look.search.clone() else {
@@ -1389,6 +1408,10 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
             Some((r.values.len(), r.at))
         }
         Item::Trainer(i) if super::trainer::is_toggle(i) => Some((2, usize::from(crate::trainer::is_on(i)))),
+        Item::TrainerVehicle(c) => {
+            let (all, at) = super::trainer::class_values(c);
+            Some((all.len(), at))
+        }
         Item::Opt(o) if s.opts[o].env.is_none() => Some((s.opts[o].def.choices.len() + 1, menu::index(s.opts[o].wanted))),
         Item::Text => Some((TEXTS.len(), TEXTS.iter().position(|t| t.0 == text_size(s).0).unwrap_or(0))),
         Item::Heap => {
@@ -1417,6 +1440,10 @@ fn set_to(s: &mut State, item: Item, to: usize) {
     match item {
         Item::Neural(k) => {
             s.menu.note = neural::set(&s.path, k, Some(to)).err();
+        }
+        Item::TrainerVehicle(c) => {
+            super::trainer::pick_vehicle(c, to);
+            s.menu.note = Some(super::trainer::spawn_picked(c));
         }
         Item::Trainer(i) => {
             if let Some(note) = super::trainer::set(&s.path, i, to == 1) {
@@ -1475,6 +1502,7 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         | Item::SaveNow
         | Item::Bind(_)
         | Item::TrainerFold(_)
+        | Item::TrainerTempt
         | Item::ResetControls => {}
     }
 }
@@ -1503,7 +1531,7 @@ pub(super) fn mouse(s: &mut State) -> bool {
     if menu::rebinding(s).is_some() { return false; }
     let mut changed = false;
     if notches != 0 {
-        if s.menu.look.choosing.is_some() || s.menu.look.ask_reset {
+        if s.menu.look.choosing.is_some() || (s.menu.look.ask_reset || s.menu.look.ask_tempt) {
             // A value list or the question: the wheel steps through it.
             let act = if notches > 0 { UP } else { DOWN };
             for _ in 0..notches.unsigned_abs().min(8) {
@@ -1562,7 +1590,7 @@ fn hover(s: &mut State, point: Option<(u32, u32)>) -> bool {
         return changed;
     }
     s.menu.look.last_cursor = point;
-    if s.menu.look.choosing.is_some() || s.menu.look.ask_reset {
+    if s.menu.look.choosing.is_some() || (s.menu.look.ask_reset || s.menu.look.ask_tempt) {
         return changed;
     }
     // A restart's "press again" stands only where it was said: a new focus drops it.
@@ -1643,6 +1671,13 @@ fn click(s: &mut State, hit: dmenu::Hit) {
             let list = rows(&tabs[tab.min(tabs.len() - 1)]);
             if tag && let Some(&Item::Trainer(i)) = list.get(item) {
                 start_capture(s, i);
+                return;
+            }
+            // A trainer section's card, Don't tempt me and a trainer action: as Enter.
+            if matches!(list.get(item), Some(Item::TrainerFold(_) | Item::TrainerTempt))
+                || matches!(list.get(item), Some(&Item::Trainer(i)) if !super::trainer::is_toggle(i))
+            {
+                act_on(s, CONFIRM);
                 return;
             }
             act_on(s, if back { LEFT } else { RIGHT });
@@ -1752,6 +1787,17 @@ pub(super) fn act_on(s: &mut State, act: u32) {
         super::tools::list_act(s, act);
         return;
     }
+    // Don't tempt me? Yes or no, nothing else.
+    if s.menu.look.ask_tempt {
+        if act & CONFIRM != 0 {
+            s.menu.look.ask_tempt = false;
+            s.menu.note = super::trainer::lock(&s.path);
+            s.menu.look.tab = tab.saturating_sub(1);
+        } else if act & BACK != 0 {
+            s.menu.look.ask_tempt = false;
+        }
+        return;
+    }
     // Reset the tab? Yes or no, nothing else.
     if s.menu.look.ask_reset {
         if act & CONFIRM != 0 {
@@ -1795,9 +1841,20 @@ pub(super) fn act_on(s: &mut State, act: u32) {
     // takes one, whose value left and right then change until Enter or back lets it go.
     let cards = if tabs[tab].name == QUICK && s.menu.look.search.is_none() {
         tabs[tab].sections.first().map_or(0, |c| c.items.len())
+    } else if tabs[tab].name == TRAINER {
+        trainer_cards()
     } else {
         0
     };
+    // Back on a trainer section's page: to the cards, on its card.
+    if act & BACK != 0
+        && tabs[tab].name == TRAINER
+        && let Some(k) = super::trainer::page()
+    {
+        super::trainer::set_page(None);
+        s.menu.look.row[tab] = k;
+        return;
+    }
     if at >= cards || act & (PREV_PAGE | NEXT_PAGE) != 0 {
         s.menu.look.editing = false;
     }
@@ -1891,12 +1948,20 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 }
             }
             Some(&Item::TrainerFold(k)) => {
-                if act & (RESET | LEFT) != 0 {
-                    super::trainer::set_open(k, false);
-                } else if act & RIGHT != 0 {
-                    super::trainer::set_open(k, true);
-                } else {
-                    super::trainer::set_open(k, !super::trainer::is_open(k));
+                if act & CONFIRM != 0 {
+                    super::trainer::set_page(Some(k));
+                    s.menu.look.row[tab] = 0;
+                }
+            }
+            Some(&Item::TrainerVehicle(c)) => {
+                let (all, at) = super::trainer::class_values(c);
+                let n = all.len().max(1);
+                let to = if act & RESET != 0 { 0 } else if back { (at + n - 1) % n } else { (at + 1) % n };
+                super::trainer::pick_vehicle(c, to);
+            }
+            Some(Item::TrainerTempt) => {
+                if act & RESET == 0 {
+                    s.menu.look.ask_tempt = true;
                 }
             }
             Some(&Item::Neural(k)) => {
@@ -2124,6 +2189,8 @@ struct View {
     words: Words,
     /// Per line: the tags beside its value.
     tags: Vec<Vec<(String, dmenu::Mark)>>,
+    /// Per line: how its row is drawn.
+    kinds: Vec<dmenu::RowKind>,
     /// QUICK's cards (`dmenu::MenuView::quick`), the search's words, and the cards beside the values.
     quick: usize,
     search: Option<String>,
@@ -2323,6 +2390,25 @@ fn view(s: &State) -> View {
                         pending: false,
                     }
                 }
+                Item::TrainerVehicle(c) => {
+                    let (values, at) = super::trainer::class_values(c);
+                    Line::Row {
+                        label: super::trainer::class_label(c),
+                        value: values.get(at).cloned().unwrap_or_default(),
+                        values,
+                        control: Control::Choice,
+                        dim: !crate::trainer::ready(),
+                        pending: false,
+                    }
+                }
+                Item::TrainerTempt => Line::Row {
+                    label: t("trainer.tempt.label").to_owned(),
+                    value: t("menu.choice.off").to_owned(),
+                    values: vec![t("menu.choice.off").to_owned(), t("menu.choice.on").to_owned()],
+                    control: Control::Switch(false),
+                    dim: false,
+                    pending: false,
+                },
                 Item::TrainerFold(k) => {
                     let value = super::trainer::fold_value(k);
                     Line::Row {
@@ -2564,6 +2650,12 @@ fn view(s: &State) -> View {
             Vec::new(),
             vec![t("trainer.hotkey.how").to_owned()],
         ),
+        Some(&Item::TrainerVehicle(c)) => {
+            let mut notes = super::trainer::notes();
+            notes.insert(0, t("trainer.vehicles.how").to_owned());
+            (super::trainer::class_label(c), t("trainer.vehicles.about").to_owned(), Vec::new(), notes)
+        }
+        Some(Item::TrainerTempt) => (t("trainer.tempt.label").to_owned(), t("trainer.tempt.about").to_owned(), Vec::new(), Vec::new()),
         Some(&Item::Neural(k)) => {
             let r = neural::row(k);
             let options = r.values.into_iter().enumerate().map(|(i,v)| (v, i == r.at)).collect();
@@ -2750,7 +2842,12 @@ fn view(s: &State) -> View {
             }
             // Its hotkey slot: what is bound, or SET HOTKEY (a click on it, as Triangle / Y).
             Item::Trainer(i) => match hotkey_shown(i, playstation) {
-                h if h.is_empty() => row.push((upper(t("look.foot.set_hotkey"), chinese), dmenu::Mark::Info)),
+                // SET HOTKEY on the row picked only; a hotkey bound on every row.
+                h if h.is_empty() => {
+                    if line == picked {
+                        row.push((upper(t("look.foot.set_hotkey"), chinese), dmenu::Mark::Info));
+                    }
+                }
                 h => row.push((h, dmenu::Mark::Quiet)),
             },
             Item::PadFind if s.menu.look.finding.is_some() => row.push((upper(t("look.padbind.find.tag"), chinese), dmenu::Mark::Info)),
@@ -2771,8 +2868,24 @@ fn view(s: &State) -> View {
         tags[line] = row;
     }
     // QUICK's cards: its first section's rows.
-    let quick = if tabs[tab].name == QUICK { tabs[tab].sections.first().map_or(0, |sec| sec.items.len()) } else { 0 };
+    let quick = if tabs[tab].name == QUICK {
+        tabs[tab].sections.first().map_or(0, |sec| sec.items.len())
+    } else if tabs[tab].name == TRAINER && s.menu.look.search.is_none() {
+        trainer_cards()
+    } else {
+        0
+    };
+    // Per line: drawn as a button (a trainer action).
+    let mut kinds = vec![dmenu::RowKind::Plain; lines.len()];
+    for &(line, item) in &line_items {
+        if let Item::Trainer(i) = item
+            && !super::trainer::is_toggle(i)
+        {
+            kinds[line] = dmenu::RowKind::Action;
+        }
+    }
     let mut view = View {
+        kinds,
         tags,
         quick,
         search: s.menu.look.search.clone(),
@@ -2797,7 +2910,7 @@ fn view(s: &State) -> View {
         pad: s.menu.look.pad,
         playstation: s.menu.look.pad && crate::modules::gameinput::playstation_pad_present(),
         editing: s.menu.look.editing,
-        ask_reset: s.menu.look.ask_reset,
+        ask_reset: s.menu.look.ask_reset || s.menu.look.ask_tempt,
         see: menu::see(s),
         text: text_size(s).2,
         words: Words {
@@ -2808,8 +2921,8 @@ fn view(s: &State) -> View {
                 (upper(t("look.foot.select"), chinese), 'A'),
                 (upper(t("look.foot.back"), chinese), 'B'),
             ],
-            reset_title: upper(t("look.reset.title"), chinese),
-            reset_text: t("look.reset.text").to_owned(),
+            reset_title: upper(t(if s.menu.look.ask_tempt { "trainer.tempt.ask_title" } else { "look.reset.title" }), chinese),
+            reset_text: t(if s.menu.look.ask_tempt { "trainer.tempt.ask_text" } else { "look.reset.text" }).to_owned(),
             yes: upper(t("look.reset.yes"), chinese),
             no: upper(t("look.reset.no"), chinese),
         },
@@ -2833,6 +2946,7 @@ fn view(s: &State) -> View {
         view.notes = Vec::new();
         view.choosing = None;
         view.tags = vec![Vec::new(); view.lines.len()];
+        view.kinds = vec![dmenu::RowKind::Plain; view.lines.len()];
         view.quick = 0;
         view.bar = None;
     }
@@ -3039,7 +3153,8 @@ fn darner_view(v: &View) -> dmenu::MenuView {
                 let label = if v.chinese { label.clone() } else { label.to_uppercase() };
                 let value = if v.chinese { value.clone() } else { value.to_uppercase() };
                 let tags = v.tags.get(n).cloned().unwrap_or_default();
-                dmenu::MenuRow::Setting { label, value, tone, toggle, place, pending: *pending, dim: *dim, tags }
+                let kind = v.kinds.get(n).copied().unwrap_or_default();
+                dmenu::MenuRow::Setting { label, value, tone, toggle, place, pending: *pending, dim: *dim, tags, kind }
             }
         })
         .collect();
@@ -3485,7 +3600,7 @@ mod tests {
         assert_eq!(all, (0..crate::trainer::ACTIONS.len()).collect::<Vec<_>>());
         for (title, items) in &sections {
             assert!(darner_core::i18n::lookup(title).is_some(), "{title} has no text");
-            assert!(!items.is_empty(), "{title} is empty");
+            assert!(!items.is_empty() || *title == "trainer.section.spawn", "{title} is empty");
         }
         assert!(darner_core::i18n::lookup(TRAINER).is_some());
         for d in crate::trainer::ACTIONS {
@@ -3497,26 +3612,34 @@ mod tests {
     }
 
     #[test]
-    fn the_trainer_tab_folds_its_sections() {
-        let was: Vec<bool> = (0..=crate::trainer::Section::ALL.len()).map(super::super::trainer::is_open).collect();
+    fn the_trainer_tab_is_cards_and_a_page_per_section() {
+        let was = super::super::trainer::page();
         let n = crate::trainer::Section::ALL.len();
-        (0..=n).for_each(|k| super::super::trainer::set_open(k, false));
-        let closed = trainer_rows();
-        assert_eq!(closed, (0..=n).map(Item::TrainerFold).collect::<Vec<_>>(), "then Bound hotkeys");
-        super::super::trainer::set_open(super::super::trainer::BOUND, false);
-        assert_eq!(closed[..n], (0..n).map(Item::TrainerFold).collect::<Vec<_>>()[..], "all closed: a row per section");
-        super::super::trainer::set_open(0, true);
-        let open = trainer_rows();
+        super::super::trainer::set_page(None);
+        let cards = trainer_rows();
+        assert_eq!(cards[..=n], (0..=n).map(Item::TrainerFold).collect::<Vec<_>>()[..], "a card per section, then Bound hotkeys");
+        assert_eq!(cards[n + 1], Item::TrainerTempt, "Don't tempt me under the cards");
+        assert_eq!(trainer_cards(), n + 1);
+        super::super::trainer::set_page(Some(0));
         let player = super::super::trainer::sections()[0].1.clone();
-        assert_eq!(open[0], Item::TrainerFold(0));
-        assert_eq!(open[1..=player.len()], player.iter().map(|&i| Item::Trainer(i)).collect::<Vec<_>>()[..]);
-        assert_eq!(open[player.len() + 1], Item::TrainerFold(1));
-        assert!(super::super::trainer::fold_label(0).starts_with('-'));
-        assert!(super::super::trainer::fold_label(1).starts_with('+'));
-        for (k, w) in was.into_iter().enumerate() {
-            super::super::trainer::set_open(k, w);
+        assert_eq!(trainer_rows(), player.iter().map(|&i| Item::Trainer(i)).collect::<Vec<_>>());
+        assert_eq!(trainer_cards(), 0);
+        let spawn = crate::trainer::Section::ALL.iter().position(|&x| x == crate::trainer::Section::Spawn).unwrap();
+        super::super::trainer::set_page(Some(spawn));
+        let classes = trainer_rows();
+        assert_eq!(classes.len(), crate::trainer::VEHICLE_CLASSES.len());
+        assert!(classes.iter().all(|i| matches!(i, Item::TrainerVehicle(_))));
+        super::super::trainer::set_page(was);
+        for c in crate::trainer::VEHICLE_CLASSES {
+            let key = format!("trainer.vehicles.{}", c.key);
+            assert!(darner_core::i18n::lookup(&key).is_some(), "{key} has no text");
+            assert!(!c.vehicles.is_empty());
         }
-        for key in [TRAINER_OPTIONS, "trainer.fold.about", "trainer.fold.value", "trainer.fold.bound_value", "trainer.section.bound", "look.foot.set_hotkey"] {
+        for key in [
+            TRAINER_OPTIONS, "trainer.fold.about", "trainer.fold.value", "trainer.fold.bound_value", "trainer.fold.vehicles",
+            "trainer.section.bound", "look.foot.set_hotkey", "trainer.tempt.label", "trainer.tempt.about", "trainer.tempt.ask_title",
+            "trainer.tempt.ask_text", "trainer.vehicles.how", "trainer.vehicles.about",
+        ] {
             assert!(darner_core::i18n::lookup(key).is_some(), "{key} has no text");
         }
     }
@@ -3707,6 +3830,7 @@ mod tests {
                 no: "NO".into(),
             },
             tags: Vec::new(),
+            kinds: Vec::new(),
             quick: 0,
             search: None,
             live: None,
