@@ -249,9 +249,9 @@ fn made(device: &ID3D12Device) -> Result<&'static Made, String> {
         let code = super::compile_cs(SOURCE, "main")
             .map_err(|e| format!("glass guides: {e}"))?;
         let bytes = code.as_slice();
-        // SAFETY: the blob's own bytes; its root signature is inside it.
+        // SAFETY: the blob's own bytes, alive through the creations.
         unsafe {
-            let root: ID3D12RootSignature = device.CreateRootSignature(0, bytes).map_err(|e| format!("glass guides: {e}"))?;
+            let root: ID3D12RootSignature = crate::root_text::make(&device, SOURCE, bytes).map_err(|e| format!("glass guides: {e}"))?;
             let pso: ID3D12PipelineState = device.CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
                 pRootSignature: std::mem::transmute_copy(&root),
                 CS: D3D12_SHADER_BYTECODE { pShaderBytecode: bytes.as_ptr().cast(), BytecodeLength: bytes.len() },
@@ -399,5 +399,6 @@ mod tests {
         let bytecode = super::super::compile_cs(SOURCE, "main")
             .expect("glass guides HLSL must compile");
         assert!(!bytecode.is_empty());
+        crate::root_text::check::compute(SOURCE, &[&bytecode]);
     }
 }

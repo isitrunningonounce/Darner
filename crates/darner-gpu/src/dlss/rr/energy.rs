@@ -327,9 +327,9 @@ fn pass() -> Option<&'static Pass> {
             .inspect_err(|error| tracing::warn!(%error, "Ray Reconstruction: reflection weight pass failed to compile"))
             .ok()?;
         let kind = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-        // SAFETY: the bytecode carries its root signature and outlives both calls; plain creations and queries.
+        // SAFETY: the bytecode outlives both calls; plain creations and queries.
         unsafe {
-            let root = host.device.CreateRootSignature::<ID3D12RootSignature>(0, &code).ok()?;
+            let root = crate::root_text::make(&host.device, SOURCE, &code).ok()?;
             let stage = host.device.CreateComputePipelineState::<ID3D12PipelineState>(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
                 pRootSignature: std::mem::transmute_copy(&root),
                 CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
@@ -505,5 +505,6 @@ mod tests {
         let bytecode = super::super::compile_cs(SOURCE, "weight_norm")
             .expect("weight_norm HLSL must compile");
         assert!(!bytecode.is_empty());
+        crate::root_text::check::compute(SOURCE, &[&bytecode]);
     }
 }

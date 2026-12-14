@@ -401,9 +401,9 @@ impl Made {
         let source = format!("{}{SOURCE}", kinds.defines());
         let code = crate::host::compile(&source, windows::core::s!("main"), windows::core::s!("cs_5_1"))?;
         let bytes = code.as_slice();
-        // SAFETY: the blob's own bytes; its root signature is inside it.
+        // SAFETY: the blob's own bytes, alive through the creations.
         unsafe {
-            let root: ID3D12RootSignature = device.CreateRootSignature(0, bytes)?;
+            let root: ID3D12RootSignature = crate::root_text::make(&device, SOURCE, bytes)?;
             let pso: ID3D12PipelineState = device.CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
                 pRootSignature: std::mem::transmute_copy(&root),
                 CS: D3D12_SHADER_BYTECODE { pShaderBytecode: bytes.as_ptr().cast(), BytecodeLength: bytes.len() },
@@ -878,6 +878,7 @@ mod tests {
                     let code = super::super::compile_cs(&source, "main")
                         .unwrap_or_else(|e| panic!("{kinds:?}: {e}"));
                     assert!(!code.is_empty());
+                    crate::root_text::check::compute(SOURCE, &[&code]);
                 }
             }
         }

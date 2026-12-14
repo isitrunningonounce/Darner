@@ -778,10 +778,9 @@ fn sss_lum_pipeline(device: &ID3D12Device) -> Result<&'static DiffPipeline, Stri
         let code = super::compile_cs(SSS_LUM_SOURCE, "main")
             .map_err(|e| format!("colour guide SSS luminance shader: {e}"))?;
         let bytes = code.as_slice();
-        // SAFETY: compiled root signature and compute bytecode blob.
+        // SAFETY: the compiled compute shader, alive through the creations.
         unsafe {
-            let root: ID3D12RootSignature = device
-                .CreateRootSignature(0, bytes)
+            let root: ID3D12RootSignature = crate::root_text::make(&device, SSS_LUM_SOURCE, bytes)
                 .map_err(|e| format!("colour guide SSS luminance root: {e}"))?;
             let pso: ID3D12PipelineState = device
                 .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
@@ -912,10 +911,9 @@ fn diff_pipeline(device: &ID3D12Device) -> Result<&'static DiffPipeline, String>
         let code = super::compile_cs(DIFF_SOURCE, "main")
             .map_err(|e| format!("colour guide diff shader: {e}"))?;
         let bytes = code.as_slice();
-        // SAFETY: compiled root signature and compute bytecode blob.
+        // SAFETY: the compiled compute shader, alive through the creations.
         unsafe {
-            let root: ID3D12RootSignature = device
-                .CreateRootSignature(0, bytes)
+            let root: ID3D12RootSignature = crate::root_text::make(&device, DIFF_SOURCE, bytes)
                 .map_err(|e| format!("colour guide diff root: {e}"))?;
             let pso: ID3D12PipelineState = device
                 .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
@@ -1052,10 +1050,9 @@ fn merge_glass_pipeline(device: &ID3D12Device) -> Result<&'static DiffPipeline, 
         let code = super::compile_cs(MERGE_GLASS_SOURCE, "main")
             .map_err(|e| format!("colour guide glass merge shader: {e}"))?;
         let bytes = code.as_slice();
-        // SAFETY: compiled root signature and compute bytecode blob.
+        // SAFETY: the compiled compute shader, alive through the creations.
         unsafe {
-            let root: ID3D12RootSignature = device
-                .CreateRootSignature(0, bytes)
+            let root: ID3D12RootSignature = crate::root_text::make(&device, MERGE_GLASS_SOURCE, bytes)
                 .map_err(|e| format!("colour guide glass merge root: {e}"))?;
             let pso: ID3D12PipelineState = device
                 .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
@@ -1279,11 +1276,14 @@ mod tests {
         let diff = super::super::compile_cs(super::DIFF_SOURCE, "main")
             .expect("colour guide diff HLSL must compile");
         assert!(!diff.is_empty());
+        crate::root_text::check::compute(super::DIFF_SOURCE, &[&diff]);
         let merge = super::super::compile_cs(super::MERGE_GLASS_SOURCE, "main")
             .expect("colour guide glass merge HLSL must compile");
         assert!(!merge.is_empty());
+        crate::root_text::check::compute(super::MERGE_GLASS_SOURCE, &[&merge]);
         let sss = super::super::compile_cs(super::SSS_LUM_SOURCE, "main")
             .expect("colour guide SSS luminance HLSL must compile");
         assert!(!sss.is_empty());
+        crate::root_text::check::compute(super::SSS_LUM_SOURCE, &[&sss]);
     }
 }

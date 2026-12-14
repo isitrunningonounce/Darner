@@ -119,6 +119,7 @@ mod record_stats;
 pub mod reflex;
 pub mod regions;
 mod residency;
+mod root_text;
 // The driver compile memory guard (Darner's): `memguard` the floors, `compilemem` the gate.
 mod memguard;
 mod compilemem;

@@ -147,10 +147,9 @@ fn made(device: &ID3D12Device) -> Result<&'static Made, String> {
         let code = super::compile_cs(SOURCE, "main")
             .map_err(|e| format!("responsivity mask: {e}"))?;
         let bytes = code.as_slice();
-        // SAFETY: compiled root signature and compute bytecode blob.
+        // SAFETY: the compiled compute shader, alive through the creations.
         unsafe {
-            let root: ID3D12RootSignature = device
-                .CreateRootSignature(0, bytes)
+            let root: ID3D12RootSignature = crate::root_text::make(&device, SOURCE, bytes)
                 .map_err(|e| format!("responsivity mask root: {e}"))?;
             let pso: ID3D12PipelineState = device
                 .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
@@ -428,5 +427,6 @@ mod tests {
         let bytecode = super::super::compile_cs(super::SOURCE, "main")
             .expect("responsivity mask HLSL must compile");
         assert!(!bytecode.is_empty());
+        crate::root_text::check::compute(super::SOURCE, &[&bytecode]);
     }
 }
