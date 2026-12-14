@@ -158,6 +158,7 @@ Any controller button, the extra ones too (back paddles, Guide / PS, Share / mut
 | First / third person | `first_person` | As F7. |
 | Macro 1 to 4 | `macro_1` … `macro_4` | Plays that macro once per press. |
 | Acts as A, B, … | `pad:a`, `pad:lt`, … | Holds that game button while held (a trigger is pulled fully). |
+| Trainer: … | `trainer:heal`, `trainer:invincible`, … | Runs that Trainer tab option once per press (a switch flips on or off). The names are the option keys in `trainer.ini`. |
 
 A bound button never reaches the game while it is held (a bound trigger's pull neither), so the press that opens F1 does not also act in the game. While F1 is open only `menu` bindings act: the menu always keeps its own buttons, whatever you bound.
 
@@ -174,6 +175,18 @@ macro_1 = lb+rs_right 400, lb 100, wait 50, a
 ```
 
 Button keys: `a`, `b`, `x`, `y`, `lb`, `rb`, `lt`, `rt`, `ls`, `rs`, `view`, `menu`, `up`, `down`, `left`, `right`, `create`, `touchpad`, `guide`, `misc`, `paddle_r1`, `paddle_l1`, `paddle_r2`, `paddle_l2` (also `cross`, `circle`, `square`, `triangle`, `l1`…`r3`, `options`, `share`, `ps`, `mute`, `p1`…`p4`).
+
+### Create combinations (PlayStation pads)
+
+F1 > Controls > CREATE COMBINATIONS binds Create held plus another button, in `settings.ini` as `bind_create_<button>` (same values as above):
+
+```ini
+[controller]
+bind_create_x = trainer:heal
+bind_create_triangle = trainer:waypoint
+```
+
+The button must go down while Create is held; it then stays away from the game until you let it go, and its own `bind_<button>` does not act meanwhile. Create + Options (F1 menu), Create + touchpad (first / third person) and Create + View are Darner's own and cannot be bound. Nothing is bound here by default. One more thing: Create + LB + RB also opens F1, so binding Create + LB or Create + RB takes that way away (Create + Options still works).
 
 ### Macros
 
