@@ -28,6 +28,9 @@ pub mod mouse;
 mod haptics;
 // Controller hotkeys (`DARNER_PAD_HOTKEYS`): Create + touchpad for first person.
 mod hotkeys;
+// Controller bindings (F1 > Controls, `[controller]` in settings.ini): a button
+// runs a Darner action, a macro or another title button.
+pub mod bindings;
 mod taps;
 mod playstation;
 mod ps5_trigger;
@@ -43,6 +46,12 @@ mod keymenu;
 pub use keymenu::set_key_stick_menu;
 #[cfg(any(windows, test))]
 mod touchpad;
+
+/// The extra pad buttons' bits in `bindings::BUTTONS` (paddles, Guide, Share /
+/// mute): seen through SDL3 or a PlayStation pad's own reports, not XInput.
+pub fn extra_pad_buttons() -> u32 {
+    hotkeys::EXTRA
+}
 
 /// Whether a PlayStation pad (DualSense, DualSense Edge, or DualShock 4) is connected over HID.
 pub fn playstation_pad_present() -> bool {
@@ -1131,6 +1140,9 @@ impl Hub {
         // `DARNER_PAD_HOTKEYS`: a fired combination's buttons leave the pads here.
         let mut pads = pads;
         let hot = hotkeys::apply(&mut pads);
+        // Controller bindings (F1 > Controls): a bound button leaves the pads
+        // here, and what it stands for (a title button, a macro's step) goes in.
+        let hot = hot | bindings::apply(&mut pads, crate::settings::is_open());
         // Neutralise mapped mouse buttons as well as host keys/pads while
         // the settings overlay or pipeline prewarm owns input.
         let blocked = menu_input(&pads, &keys, hot) || darner_gpu::pipeline::holding_input();
@@ -1141,7 +1153,7 @@ impl Hub {
         // `DARNER_SKIP_START`: A pressed for the player at the start screen.
         let press = start_press::now(blocked);
         start_press::NOW.store(press, std::sync::atomic::Ordering::Relaxed);
-        // Create and the touchpad bit are ours, never the title's.
+        // Create, the touchpad bit and the extra buttons are ours, never the title's.
         for pad in pads.iter_mut().flatten() {
             pad.buttons &= !hotkeys::OURS;
         }

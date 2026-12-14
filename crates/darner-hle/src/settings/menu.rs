@@ -484,6 +484,20 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         return true;
     }
 
+    // F1 waits for a pad button to find its controller binding's row.
+    if s.menu.open
+        && let Some(done) = super::look::find_poll(s, held, raw_vks, now)
+    {
+        if done {
+            // The button that found the row does not also act in the menu.
+            s.menu.rebind_swallow = Some(Swallow::start(held, pad_buttons, raw_vks, now));
+            show(s);
+        }
+        s.menu.held = held;
+        mouse::clear_menu_clicks();
+        return true;
+    }
+
     if s.menu.open
         && let Some(ref sw) = s.menu.rebind_swallow
     {
@@ -580,6 +594,7 @@ pub(super) fn close(s: &mut State) {
     s.menu.open = false;
     s.menu.look.choosing = None;
     s.menu.look.editing = false;
+    super::look::stop_finding(s);
     // A bar menu left open would open again with the settings.
     s.menu.look.open = None;
     super::set_menu_open(false);

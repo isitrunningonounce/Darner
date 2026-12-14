@@ -87,7 +87,8 @@ Enhanced `darner.exe` includes **native HID support** over **both USB and Blueto
 6. **Create and the touchpad**: on PlayStation pads the **touchpad click is Select** (the console's View). **Create** (DualShock 4: Share) no longer acts as Select; it is a modifier for hotkeys. `$env:DARNER_PS_CREATE_SELECT = '1'` brings back Create as Select. Create + Options (or touchpad + Options) still opens the settings menu.
 7. **Controller hotkeys** (`DARNER_PAD_HOTKEYS`): **hold Create and click the touchpad** to switch first-person view (as F7). The buttons of a hotkey are kept from the game while held, so the touchpad click does not also act as Select. Set your own as `action=button+button`, several split by `,` or `;`:
    - actions: `first_person` (F7), `settings` (F10)
-   - buttons: `a`/`cross`, `b`/`circle`, `x`/`square`, `y`/`triangle`, `lb`/`l1`, `rb`/`r1`, `lt`/`l2`, `rt`/`r2`, `ls`/`l3`, `rs`/`r3`, `view`/`select`, `menu`/`options`, `up`, `down`, `left`, `right`, `create`, `touchpad`
+   - buttons: `a`/`cross`, `b`/`circle`, `x`/`square`, `y`/`triangle`, `lb`/`l1`, `rb`/`r1`, `lt`/`l2`, `rt`/`r2`, `ls`/`l3`, `rs`/`r3`, `view`/`select`, `menu`/`options`, `up`, `down`, `left`, `right`, `create`, `touchpad`, and where the pad's input path sees them (section 5) `guide`, `misc`, `paddle_r1`/`p1`, `paddle_l1`/`p3`, `paddle_r2`/`p2`, `paddle_l2`/`p4`
+   - For one button alone, or for macros, use controller bindings instead (section 5).
    - Xbox example: `$env:DARNER_PAD_HOTKEYS = 'first_person=view+rs'` (on Xbox, View stays Select; its press reaches the game before the combination completes)
    - `none` turns all hotkeys off; a list replaces the default.
 
@@ -137,3 +138,72 @@ Enhanced `darner.exe` loads `.dll` and `.asi` mods natively at startup — no `x
    - **ViceHook plugins:** a mods folder with `ViceHook.dll` in it is a ViceHook plugin folder. ViceHook loads **every** `.asi` beside it itself (its plugins, such as ViceMenu or Kerosene), from a copy in `%TEMP%` so that Insert can reload them. ViceHook hooks `GetModuleFileName` so that each copy still reports its path in the mods folder, and a plugin finds the files beside its `.asi` there. If that hook cannot be enabled, ViceHook loads the plugins in place instead. So once ViceHook has loaded, darner leaves those `.asi` files to it instead of loading them a second time. If `ViceHook.dll` fails to load, darner loads them itself, as without ViceHook. To have a standalone `.asi` trainer loaded by darner alone, put it in another mods folder, such as `%LOCALAPPDATA%\darner\mods`.
 3. **Z-ROX Controller Hold (`DARNER_TRAINER=1`):** When `DARNER_TRAINER=1` is set, `darner.exe` maps the shared Z-ROX memory page (`0x5A52_4F58_0000`) so navigating the Z-ROX menu on a gamepad pauses D-Pad / A / B / LB / RB inputs in-game automatically.
 4. Set `$env:DARNER_NO_MODS = '1'` if you want to temporarily boot with all mods disabled.
+
+---
+
+## 5. Controller Bindings (`F1 → Controls → Controller bindings`)
+
+Any controller button, the extra ones too (back paddles, Guide / PS, Share / mute), can do something else than it does now: open the F1 menu, show the F3 panel, switch first / third person, play a macro of pad inputs, act as another of the game's buttons, or nothing.
+
+**In F1:** open `Controls`, scroll to `CONTROLLER BINDINGS`. Each button has a row; left and right (or Enter for the list) pick what it does, X / Space puts it back to `Default`. Not sure which row a paddle is? Pick `FIND A BUTTON`, press Enter, then press the button: the list jumps to its row. A change takes effect at once and is saved to `settings.ini`.
+
+**What a button can do:**
+
+| In F1 | In `settings.ini` | What it does |
+|---|---|---|
+| Default | `default` | What the button did before (an unbound button is left exactly as it was). |
+| Nothing | `none` | Turns the button off. |
+| F1 menu | `menu` | Opens or closes the F1 menu. |
+| F3 panel | `stats_panel` | Shows or hides the F3 stats panel. |
+| First / third person | `first_person` | As F7. |
+| Macro 1 to 4 | `macro_1` … `macro_4` | Plays that macro once per press. |
+| Acts as A, B, … | `pad:a`, `pad:lt`, … | Holds that game button while held (a trigger is pulled fully). |
+
+A bound button never reaches the game while it is held (a bound trigger's pull neither), so the press that opens F1 does not also act in the game. While F1 is open only `menu` bindings act: the menu always keeps its own buttons, whatever you bound.
+
+**In `settings.ini`** (beside your saves; the F1 rows write the same lines):
+
+```ini
+[controller]
+bind_paddle_r1 = menu
+bind_paddle_l1 = stats_panel
+bind_paddle_r2 = macro_1
+bind_paddle_l2 = pad:a
+bind_misc = none
+macro_1 = lb+rs_right 400, lb 100, wait 50, a
+```
+
+Button keys: `a`, `b`, `x`, `y`, `lb`, `rb`, `lt`, `rt`, `ls`, `rs`, `view`, `menu`, `up`, `down`, `left`, `right`, `create`, `touchpad`, `guide`, `misc`, `paddle_r1`, `paddle_l1`, `paddle_r2`, `paddle_l2` (also `cross`, `circle`, `square`, `triangle`, `l1`…`r3`, `options`, `share`, `ps`, `mute`, `p1`…`p4`).
+
+### Macros
+
+A macro is written in `settings.ini` as steps split by commas, played on the controller whose button started it:
+
+- `a` — a tap: down 80 ms, then up 40 ms.
+- `lb 400` — held for 400 ms (`400ms` and `0.4s` work too), then the next step follows at once: `lb 400, lb+a 100` keeps LB down while A is added.
+- `lb+rs_right 300` — buttons joined with `+`. `lt` and `rt` pull a trigger fully; `ls_up`, `ls_down`, `ls_left`, `ls_right`, `rs_up` … push a stick fully.
+- `wait 150` — nothing pressed for 150 ms.
+- `lb hold` — held until you let go of the bound button, then the macro goes on.
+
+At most 64 steps (a tap counts as two), 10 s a step and 30 s in all. Pressing the button again while its macro plays does nothing. A macro presses the game's own buttons, so write it for the game's controls as you have them set (for a quick item use: the buttons and stick moves you would make by hand, with short waits where the game needs to catch up). A line with a mistake is left out and `play.log` says where (`settings: [controller] macro_1: ...`); its button stays bound and does nothing.
+
+### Which buttons each input path sees
+
+Darner reads controllers one of two ways, and `play.log` says which (`host pads: from SDL ...`, or `PlayStation pad connected` for the PlayStation reader):
+
+| Button | XInput (no `SDL3.dll`) | PlayStation reader (no `SDL3.dll`) | SDL3 (`SDL3.dll` present) |
+|---|---|---|---|
+| Console buttons, triggers, sticks | yes | yes | yes |
+| Create / Share, touchpad click | — | yes | yes (PlayStation pads) |
+| Guide / PS button | no (Windows keeps it) | yes (PS button) | yes |
+| Share (Xbox Series) / mute (DualSense) | no | mute: DualSense yes | yes, where SDL's driver for the pad gives it (`misc`) |
+| Xbox Elite paddles P1–P4 | no | — | yes, where SDL's driver for the pad gives them |
+| DualSense Edge back buttons | — | yes (`paddle_l1`, `paddle_r1`) | yes, where SDL's driver for the pad gives them |
+| DualSense Edge Fn buttons | — | yes (`paddle_l2`, `paddle_r2`) | yes, where SDL's driver for the pad gives them |
+| Other pads' extra buttons (generic HID, Stadia) | — | — | only what SDL maps to guide, misc or a paddle |
+
+- **XInput** reports only the console pad's buttons: an Xbox Elite's paddles reach Darner only as the buttons the Xbox Accessories app maps them to. Bind those buttons, or install `SDL3.dll` (section 3).
+- **Windows.Gaming.Input** and Microsoft's **GameInput** would report the Elite's paddles, but Darner does not read controllers through either (Windows.Gaming.Input is used only for the impulse triggers' output).
+- With **Guide** bound, Windows (Game Bar) may also act on the Xbox button; turn that off in Windows' Game Bar settings if it gets in the way.
+- **On PlayStation pads** the touchpad click also counts as `view` (it is the game's Select): binding `view` binds the touchpad click too. Bind `touchpad` to change only the click.
+- A combination in `DARNER_PAD_HOTKEYS` (section 2) is checked before the bindings; a bound button acts on its own press, so avoid binding a button that is part of a hotkey combination.
