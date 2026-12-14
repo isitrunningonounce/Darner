@@ -379,10 +379,17 @@ static START: OnceLock<Instant> = OnceLock::new();
 static WRITTEN: AtomicU64 = AtomicU64::new(0);
 static OVER: AtomicBool = AtomicBool::new(false);
 
+/// Whether `DARNER_MEMORY_LINE=1` asks for the account's line in every log.
+fn line_asked() -> bool {
+    static ASKED: OnceLock<bool> = OnceLock::new();
+    *ASKED.get_or_init(|| std::env::var("DARNER_MEMORY_LINE").is_ok_and(|v| v == "1"))
+}
+
 /// Once a second (the frame line's): with debug logging, writes the account's line every
 /// [`EVERY`], and at once when the card's use first passes its budget. Without it, only
 /// while the card's use is over its budget: at once when it passes, then every
 /// [`EVERY_OVER`], so that a player's log says which pools hold the memory.
+/// `DARNER_MEMORY_LINE=1` writes it every [`EVERY`] whatever the card's use.
 pub(crate) fn second() {
     let debug = tracing::enabled!(tracing::Level::DEBUG);
     let start = *START.get_or_init(Instant::now);
@@ -391,10 +398,11 @@ pub(crate) fn second() {
     let over = groups.is_some_and(|[own, _]| own[1] > own[0]);
     let was_over = OVER.swap(over, Ordering::Relaxed);
     let passed = over && !was_over;
-    if !debug && !over {
+    let asked = line_asked();
+    if !debug && !over && !asked {
         return;
     }
-    let every = if debug { EVERY } else { EVERY_OVER };
+    let every = if debug || asked { EVERY } else { EVERY_OVER };
     if !passed && now < WRITTEN.load(Ordering::Relaxed) + every.as_millis() as u64 {
         return;
     }
