@@ -596,16 +596,16 @@ mod load_folders_tests {
 
     #[test]
     fn asi_beside_a_loaded_vicehook_are_left_to_it_whatever_their_name_sorts_as() {
-        // Kerosene.asi sorts before ViceHook.dll (it failed with 126); ViceMenu.asi,
+        // Overlay.asi sorts before ViceHook.dll (it failed with 126); ViceMenu.asi,
         // which ships with ViceHook, sorts after it (it was loaded twice).
-        let mods = folder(r"C:\Darner\mods", &["ViceMenu.asi", "ViceHook.dll", "Kerosene.asi"]);
+        let mods = folder(r"C:\Darner\mods", &["ViceMenu.asi", "ViceHook.dll", "Overlay.asi"]);
         let (asked, events) = run(vec![mods], &[]);
         assert_eq!(asked, paths(&[r"C:\Darner\mods\ViceHook.dll"]));
         assert_eq!(
             events,
             [
                 loaded(r"C:\Darner\mods\ViceHook.dll"),
-                left(r"C:\Darner\mods\Kerosene.asi", r"C:\Darner\mods\ViceHook.dll"),
+                left(r"C:\Darner\mods\Overlay.asi", r"C:\Darner\mods\ViceHook.dll"),
                 left(r"C:\Darner\mods\ViceMenu.asi", r"C:\Darner\mods\ViceHook.dll"),
             ]
         );
@@ -633,7 +633,7 @@ mod load_folders_tests {
 
     #[test]
     fn the_dlls_of_a_host_folder_still_load_in_name_order() {
-        let mods = folder(r"C:\Darner\mods", &["zeta.dll", "Kerosene.asi", "ViceHook.dll", "alpha.dll"]);
+        let mods = folder(r"C:\Darner\mods", &["zeta.dll", "Overlay.asi", "ViceHook.dll", "alpha.dll"]);
         let (asked, _) = run(vec![mods], &[]);
         // Byte order, as before: upper case sorts before lower case.
         assert_eq!(
@@ -644,29 +644,29 @@ mod load_folders_tests {
 
     #[test]
     fn the_host_is_found_whatever_its_case() {
-        let mods = folder(r"C:\Darner\mods", &["vicehook.DLL", "Kerosene.ASI"]);
+        let mods = folder(r"C:\Darner\mods", &["vicehook.DLL", "Overlay.ASI"]);
         let (_, events) = run(vec![mods], &[]);
         assert_eq!(
             events,
-            [loaded(r"C:\Darner\mods\vicehook.DLL"), left(r"C:\Darner\mods\Kerosene.ASI", r"C:\Darner\mods\vicehook.DLL")]
+            [loaded(r"C:\Darner\mods\vicehook.DLL"), left(r"C:\Darner\mods\Overlay.ASI", r"C:\Darner\mods\vicehook.DLL")]
         );
     }
 
     #[test]
     fn without_a_host_every_dll_and_asi_is_loaded_as_before() {
-        let mods = folder(r"C:\Darner\mods", &["worldsmith.dll", "Trainer.asi"]);
-        let (asked, events) = run(vec![mods], &["worldsmith.dll"]);
-        assert_eq!(asked, paths(&[r"C:\Darner\mods\Trainer.asi", r"C:\Darner\mods\worldsmith.dll"]));
+        let mods = folder(r"C:\Darner\mods", &["menu.dll", "Trainer.asi"]);
+        let (asked, events) = run(vec![mods], &["menu.dll"]);
+        assert_eq!(asked, paths(&[r"C:\Darner\mods\Trainer.asi", r"C:\Darner\mods\menu.dll"]));
         assert_eq!(
             events,
-            [loaded(r"C:\Darner\mods\Trainer.asi"), ModEvent::Failed(PathBuf::from(r"C:\Darner\mods\worldsmith.dll"), 126)]
+            [loaded(r"C:\Darner\mods\Trainer.asi"), ModEvent::Failed(PathBuf::from(r"C:\Darner\mods\menu.dll"), 126)]
         );
     }
 
     #[test]
     fn a_host_leaves_only_the_asi_of_its_own_folder() {
         // ViceHook loads the .asi beside it, not those of the other mods folders.
-        let root = folder(r"C:\Darner\mods", &["ViceHook.dll", "Kerosene.asi", "helper.dll"]);
+        let root = folder(r"C:\Darner\mods", &["ViceHook.dll", "Overlay.asi", "helper.dll"]);
         let local = folder(r"C:\Users\me\AppData\Local\darner\mods", &["Other.asi"]);
         let (_, events) = run(vec![root, local], &[]);
         assert_eq!(
@@ -674,7 +674,7 @@ mod load_folders_tests {
             [
                 loaded(r"C:\Darner\mods\ViceHook.dll"),
                 loaded(r"C:\Darner\mods\helper.dll"),
-                left(r"C:\Darner\mods\Kerosene.asi", r"C:\Darner\mods\ViceHook.dll"),
+                left(r"C:\Darner\mods\Overlay.asi", r"C:\Darner\mods\ViceHook.dll"),
                 loaded(r"C:\Users\me\AppData\Local\darner\mods\Other.asi"),
             ]
         );
@@ -692,15 +692,15 @@ mod load_folders_tests {
 
     #[test]
     fn a_file_name_seen_in_an_earlier_folder_is_skipped() {
-        let root = folder(r"C:\Darner\mods", &["ViceHook.dll", "Kerosene.asi"]);
-        let local = folder(r"C:\Users\me\AppData\Local\darner\mods", &["kerosene.asi", "worldsmith.dll"]);
+        let root = folder(r"C:\Darner\mods", &["ViceHook.dll", "Overlay.asi"]);
+        let local = folder(r"C:\Users\me\AppData\Local\darner\mods", &["overlay.asi", "menu.dll"]);
         let (_, events) = run(vec![root, local], &[]);
         assert_eq!(
             events,
             [
                 loaded(r"C:\Darner\mods\ViceHook.dll"),
-                left(r"C:\Darner\mods\Kerosene.asi", r"C:\Darner\mods\ViceHook.dll"),
-                loaded(r"C:\Users\me\AppData\Local\darner\mods\worldsmith.dll"),
+                left(r"C:\Darner\mods\Overlay.asi", r"C:\Darner\mods\ViceHook.dll"),
+                loaded(r"C:\Users\me\AppData\Local\darner\mods\menu.dll"),
             ]
         );
     }
