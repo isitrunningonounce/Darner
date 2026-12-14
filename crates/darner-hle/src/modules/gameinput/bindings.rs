@@ -572,7 +572,7 @@ pub(super) struct Fired {
     /// The F3 panel to show or hide.
     pub(super) stats: bool,
     /// The Trainer tab's options to run (`crate::trainer::ACTIONS`' bits).
-    pub(super) trainer: u64,
+    pub(super) trainer: u128,
 }
 
 #[derive(Default)]
@@ -607,7 +607,7 @@ fn act(
             }
         }
         Action::Pad(b) => *add = add.join(Press::of(b)),
-        Action::Trainer(i) if pressed && i < 64 => fired.trainer |= 1 << i,
+        Action::Trainer(i) if pressed && i < 128 => fired.trainer |= 1 << i,
         _ => {}
     }
 }
@@ -828,7 +828,7 @@ pub(super) fn apply(pads: &mut [Option<PadState>; PADS], menu_open: bool) -> u32
     if fired.stats {
         darner_gpu::overlay::perf::stats_toggle();
     }
-    for i in (0..64).filter(|i| fired.trainer >> i & 1 == 1) {
+    for i in (0..128).filter(|i| fired.trainer >> i & 1 == 1) {
         crate::trainer::fire(i);
     }
     fired.menu

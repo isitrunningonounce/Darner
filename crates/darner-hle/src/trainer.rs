@@ -22,7 +22,7 @@
 
 use std::cell::RefCell;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::scripthook::{self, Native};
@@ -131,7 +131,7 @@ pub const ACTIONS: &[Def] = &[
     t("thermal_vision", M),
 ];
 
-const _: () = assert!(ACTIONS.len() <= 64, "the switches are bits of a u64");
+const _: () = assert!(ACTIONS.len() <= 128, "the switches are bits of a u128");
 
 /// An option's index by its key.
 pub fn action_index(key: &str) -> Option<usize> {
@@ -156,12 +156,34 @@ const WEATHER_STEPS: usize = 20;
 
 /// The script functions matched and the update hooked.
 static READY: AtomicBool = AtomicBool::new(false);
+/// A bit per [`ACTIONS`] index, shared between threads.
+struct Bits(Mutex<u128>);
+
+impl Bits {
+    const fn new() -> Bits {
+        Bits(Mutex::new(0))
+    }
+    fn with<R>(&self, f: impl FnOnce(&mut u128) -> R) -> R {
+        f(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+    fn load(&self) -> u128 {
+        self.with(|b| *b)
+    }
+    fn store(&self, v: u128) {
+        self.with(|b| *b = v);
+    }
+    /// Sets the bits to `v`, giving what they were.
+    fn swap(&self, v: u128) -> u128 {
+        self.with(|b| std::mem::replace(b, v))
+    }
+}
+
 /// The switches wanted on, bit per [`ACTIONS`] index.
-static ON: AtomicU64 = AtomicU64::new(0);
+static ON: Bits = Bits::new();
 /// The actions asked for and not run yet, bit per index.
-static ASKED: AtomicU64 = AtomicU64::new(0);
+static ASKED: Bits = Bits::new();
 /// The key bound to each option (a Windows virtual key; 0: none).
-static KEYS: [AtomicU16; 64] = [const { AtomicU16::new(0) }; 64];
+static KEYS: [AtomicU16; 128] = [const { AtomicU16::new(0) }; 128];
 /// The weather picked by the weather actions (an index into [`WEATHERS`]).
 static WEATHER: AtomicUsize = AtomicUsize::new(0);
 /// What the last action did, for F1.
@@ -199,31 +221,27 @@ pub fn install() {
 
 /// Whether switch `i` is on.
 pub fn is_on(i: usize) -> bool {
-    ON.load(Ordering::Relaxed) >> i & 1 == 1
+    ON.load() >> i & 1 == 1
 }
 
 /// Turns switch `i` on or off.
 pub fn set_on(i: usize, on: bool) {
     if ACTIONS.get(i).is_some_and(|d| d.toggle) {
-        if on {
-            ON.fetch_or(1 << i, Ordering::Relaxed);
-        } else {
-            ON.fetch_and(!(1 << i), Ordering::Relaxed);
-        }
+        ON.with(|b| if on { *b |= 1 << i } else { *b &= !(1 << i) });
     }
 }
 
 /// The switches on, as bits.
-pub fn switches() -> u64 {
-    ON.load(Ordering::Relaxed)
+pub fn switches() -> u128 {
+    ON.load()
 }
 
 /// Sets every switch from bits (only the switches' bits are kept).
-pub fn set_switches(bits: u64) {
-    ON.store(bits & toggle_mask(), Ordering::Relaxed);
+pub fn set_switches(bits: u128) {
+    ON.store(bits & toggle_mask());
 }
 
-fn toggle_mask() -> u64 {
+fn toggle_mask() -> u128 {
     ACTIONS.iter().enumerate().filter(|(_, d)| d.toggle).fold(0, |m, (i, _)| m | 1 << i)
 }
 
@@ -232,10 +250,13 @@ fn toggle_mask() -> u64 {
 pub fn fire(i: usize) {
     let Some(d) = ACTIONS.get(i) else { return };
     if d.toggle {
-        let was = ON.fetch_xor(1 << i, Ordering::Relaxed) >> i & 1 == 1;
+        let was = ON.with(|b| {
+            *b ^= 1 << i;
+            *b >> i & 1 == 0
+        });
         note(format!("{} {}", d.key, if was { "off" } else { "on" }));
     } else {
-        ASKED.fetch_or(1 << i, Ordering::Relaxed);
+        ASKED.with(|b| *b |= 1 << i);
     }
 }
 
@@ -358,7 +379,7 @@ fn key_edges(bound: &[(usize, u16)], before: &[u8], down: &[u8]) -> (Vec<usize>,
 }
 
 /// `trainer.ini`'s text: each switch's state and each option's key.
-pub fn config_text(switches: u64, keys: &[u16], key_name: impl Fn(u8) -> String) -> String {
+pub fn config_text(switches: u128, keys: &[u16], key_name: impl Fn(u8) -> String) -> String {
     let mut out = String::from("; Darner's trainer (F1 > Trainer): switches, then the key of each option.\n[switches]\n");
     for (i, d) in ACTIONS.iter().enumerate().filter(|(_, d)| d.toggle) {
         out.push_str(&format!("{} = {}\n", d.key, if switches >> i & 1 == 1 { "on" } else { "off" }));
@@ -373,8 +394,8 @@ pub fn config_text(switches: u64, keys: &[u16], key_name: impl Fn(u8) -> String)
 
 /// Reads `trainer.ini`'s text: the switches on and each option's key (unknown
 /// keys and values are passed over; a key given twice stays on the last).
-pub fn parse_config(text: &str, parse_key: impl Fn(&str) -> Option<u8>) -> (u64, Vec<u16>) {
-    let mut on = 0u64;
+pub fn parse_config(text: &str, parse_key: impl Fn(&str) -> Option<u8>) -> (u128, Vec<u16>) {
+    let mut on = 0u128;
     let mut keys = vec![0u16; ACTIONS.len()];
     let mut section = "";
     for line in text.trim_start_matches('\u{FEFF}').lines() {
@@ -404,7 +425,7 @@ pub fn parse_config(text: &str, parse_key: impl Fn(&str) -> Option<u8>) -> (u64,
 }
 
 /// Puts a read `trainer.ini` in place.
-pub fn apply_config(switches: u64, keys: &[u16]) {
+pub fn apply_config(switches: u128, keys: &[u16]) {
     set_switches(switches);
     for (i, k) in KEYS.iter().enumerate() {
         k.store(keys.get(i).copied().unwrap_or(0), Ordering::Relaxed);
@@ -534,7 +555,7 @@ const LANDING_SETTLE: Duration = Duration::from_millis(600);
 #[derive(Default)]
 struct Thread {
     /// The switches put on at the last update.
-    done: u64,
+    done: u128,
     sticky_at: Option<Instant>,
     landing: Option<Landing>,
     back: Option<[f32; 3]>,
@@ -552,8 +573,8 @@ pub(crate) fn tick() {
     if !ready() {
         return;
     }
-    let on = ON.load(Ordering::Relaxed);
-    let asked = ASKED.swap(0, Ordering::Relaxed);
+    let on = ON.load();
+    let asked = ASKED.swap(0);
     THREAD.with(|t| {
         let mut t = t.borrow_mut();
         if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 {
@@ -592,7 +613,7 @@ pub(crate) fn tick() {
     });
 }
 
-fn proofs(on: u64) -> u64 {
+fn proofs(on: u128) -> u64 {
     [("bulletproof", BULLET_PROOF), ("fireproof", FIRE_PROOF), ("explosion_proof", EXPLOSION_PROOF)]
         .iter()
         .filter(|(k, _)| on >> idx(k) & 1 == 1)
@@ -619,7 +640,7 @@ fn clear_sky() {
 }
 
 /// A switch, on: `first` when it was just turned on, `slow` every [`STICKY`].
-fn apply(key: &str, c: &Ctx, first: bool, slow: bool, on: u64) {
+fn apply(key: &str, c: &Ctx, first: bool, slow: bool, on: u128) {
     let sticky = first || slow;
     match key {
         "invincible" if sticky => drop(ent(N::SetEntityInvincible, c.ped, &[1])),
@@ -709,7 +730,7 @@ fn apply(key: &str, c: &Ctx, first: bool, slow: bool, on: u64) {
 }
 
 /// A switch, turned off: what it changed put back.
-fn restore(key: &str, c: &Ctx, on: u64) {
+fn restore(key: &str, c: &Ctx, on: u128) {
     match key {
         "invincible" => drop(ent(N::SetEntityInvincible, c.ped, &[0])),
         "infinite_stamina" => drop(ent(N::SetPedConfigFlag, c.ped, &[INFINITE_STAMINA_FLAG, 0])),
@@ -1328,7 +1349,7 @@ mod tests {
         assert_eq!(is_on(inv), was);
         let heal = idx("heal");
         fire(heal);
-        assert!(ASKED.load(Ordering::Relaxed) >> heal & 1 == 1);
+        assert!(ASKED.load() >> heal & 1 == 1);
         assert!(!is_on(heal));
         fire(usize::MAX);
     }
