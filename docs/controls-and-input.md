@@ -186,7 +186,7 @@ bind_create_x = trainer:heal
 bind_create_triangle = trainer:waypoint
 ```
 
-The button must go down while Create is held; it then stays away from the game until you let it go, and its own `bind_<button>` does not act meanwhile. Create + Options (F1 menu), Create + touchpad (first / third person) and Create + View are Darner's own and cannot be bound. Nothing is bound here by default. One more thing: Create + LB + RB also opens F1, so binding Create + LB or Create + RB takes that way away (Create + Options still works).
+The button must go down while Create is held; it then stays away from the game until you let it go, and its own `bind_<button>` does not act meanwhile. Create + Options (F1 menu), Create + touchpad (first / third person) and Create + View are Darner's own and cannot be bound. Only PlayStation pads (through the PlayStation reader or SDL3) have Create: on an Xbox or other pad these combinations do nothing, since Back reads as View. Nothing is bound here by default. One more thing: Create + LB + RB also opens F1, so binding Create + LB or Create + RB takes that way away (Create + Options still works).
 
 ### Macros
 

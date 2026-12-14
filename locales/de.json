@@ -1283,7 +1283,7 @@
         "look.section.pad_chords": "Create combinations",
         "look.padbind.chord": "Create + {0}",
         "look.padbind.chord_about": "On a PlayStation pad: hold Create, then press this button. Default leaves the combination unbound. Anything else runs while the button is held and keeps it from the game until it is let go; the button's own binding does not act meanwhile. Create + Options (F1 menu), Create + touchpad (first / third person) and Create + View are Darner's own and are not listed.",
-        "look.padbind.chord_note": "Only PlayStation pads have Create. The button must be pressed after Create is down; a button already held does not count.",
+        "look.padbind.chord_note": "Only PlayStation pads have Create (through the PlayStation reader or SDL3); on an Xbox or other pad these combinations do nothing. The button must be pressed after Create is down; a button already held does not count.",
         "look.padbind.action.trainer": "Trainer: {0}"
     }
 }
