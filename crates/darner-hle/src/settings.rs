@@ -222,7 +222,7 @@ fn update_rr_reflection_quality(tier: u32) {
     crate::dlss::set_reflection_quality(tier);
 }
 
-pub(super) fn menu_open() -> bool {
+pub(crate) fn menu_open() -> bool {
     MENU_OPEN.load(Ordering::Relaxed)
 }
 

@@ -22,23 +22,48 @@
 
 use std::cell::RefCell;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::scripthook::{self, Native};
+
+mod direct;
+mod more;
+mod tracker;
+mod vehicles;
+
+pub(crate) use vehicles::CLASSES as VEHICLE_CLASSES;
 
 /// Where a row is in F1's Trainer tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Player,
-    Police,
+    Weapons,
     Vehicle,
+    Police,
     World,
     Teleport,
+    Spawn,
+    Money,
+    Character,
+    Camera,
+    Story,
 }
 
 impl Section {
-    pub const ALL: [Section; 5] = [Section::Player, Section::Police, Section::Vehicle, Section::World, Section::Teleport];
+    pub const ALL: [Section; 11] = [
+        Section::Player,
+        Section::Weapons,
+        Section::Vehicle,
+        Section::Police,
+        Section::World,
+        Section::Teleport,
+        Section::Spawn,
+        Section::Money,
+        Section::Character,
+        Section::Camera,
+        Section::Story,
+    ];
 
     /// The section's locale key.
     pub fn locale_key(self) -> &'static str {
@@ -48,6 +73,12 @@ impl Section {
             Section::Vehicle => "trainer.section.vehicle",
             Section::World => "trainer.section.world",
             Section::Teleport => "trainer.section.teleport",
+            Section::Weapons => "trainer.section.weapons",
+            Section::Spawn => "trainer.section.spawn",
+            Section::Money => "trainer.section.money",
+            Section::Character => "trainer.section.character",
+            Section::Camera => "trainer.section.camera",
+            Section::Story => "trainer.section.story",
         }
     }
 }
@@ -70,14 +101,16 @@ const fn a(key: &'static str, section: Section) -> Def {
     Def { key, section, toggle: false }
 }
 
-use Section::{Player as P, Police as C, Teleport as T, Vehicle as V, World as W};
+use Section::{
+    Camera as K, Character as H, Money as D, Player as P, Police as C, Story as S, Teleport as T, Vehicle as V, Weapons as G,
+    World as W,
+};
 
 /// Every option, in F1's order.
 pub const ACTIONS: &[Def] = &[
     t("invincible", P),
     a("heal", P),
     t("infinite_stamina", P),
-    t("infinite_ammo", P),
     t("no_ragdoll", P),
     t("no_fall_damage", P),
     t("infinite_focus", P),
@@ -87,10 +120,44 @@ pub const ACTIONS: &[Def] = &[
     t("explosion_proof", P),
     t("stagger_proof", P),
     t("never_drown", P),
-    t("see_through", P),
-    t("one_hit_kill", P),
-    t("fire_ammo", P),
-    t("explosive_ammo", P),
+    t("super_strength", P),
+    t("noclip", P),
+    t("fly", P),
+    t("infinite_ammo", G),
+    t("one_hit_kill", G),
+    t("more_damage", G),
+    t("fire_ammo", G),
+    t("explosive_ammo", G),
+    t("no_weapon_wear", G),
+    a("clean_weapon", G),
+    a("give_weapons_heavy", G),
+    a("give_weapons_swat", G),
+    a("give_weapons_police", G),
+    a("give_weapons_basic", G),
+    a("fix_vehicle", V),
+    a("flip", V),
+    a("boost", V),
+    a("stop_vehicle", V),
+    a("refuel", V),
+    a("make_filthy", V),
+    t("invincible_vehicle", V),
+    t("auto_repair", V),
+    t("no_dents", V),
+    t("tyres_never_burst", V),
+    t("always_clean", V),
+    t("infinite_fuel", V),
+    t("unlimited_nitrous", V),
+    a("engine", V),
+    a("lights", V),
+    a("doors", V),
+    a("hazards", V),
+    a("sirens", V),
+    a("lock_vehicle", V),
+    t("neon", V),
+    t("invisible_vehicle", V),
+    t("seatbelt", V),
+    a("radio_next", V),
+    a("remove_tracker", V),
     a("clear_wanted", C),
     a("wanted_up", C),
     a("max_wanted", C),
@@ -98,35 +165,56 @@ pub const ACTIONS: &[Def] = &[
     t("police_ignore", C),
     t("everyone_ignores", C),
     t("no_random_police", C),
-    a("fix_vehicle", V),
-    a("flip", V),
-    a("boost", V),
-    a("refuel", V),
-    a("make_filthy", V),
-    t("invincible_vehicle", V),
-    t("auto_repair", V),
-    t("always_clean", V),
-    t("infinite_fuel", V),
-    t("unlimited_nitrous", V),
+    a("suspect_up", C),
+    a("suspect_down", C),
+    t("lock_suspect_stars", C),
     a("time_forward", W),
     a("time_back", W),
     t("freeze_time", W),
     a("weather_next", W),
     a("weather_prev", W),
     t("no_rain", W),
+    a("lightning", W),
+    a("waves_next", W),
+    a("flood_next", W),
     t("slow_motion", W),
+    t("blackout", W),
     t("keep_area_clear", W),
     t("no_trains", W),
     t("no_boats", W),
-    t("blackout", W),
-    t("thermal_vision", W),
+    a("nuke_waypoint", W),
     a("waypoint", T),
+    a("objective", T),
+    a("nearest_road", T),
     a("forward", T),
     a("up", T),
     a("go_back", T),
+    a("save_position", T),
+    a("load_position", T),
+    a("reveal_map", T),
+    a("add_cash_10k", D),
+    a("add_cash_100k", D),
+    a("add_cash_1m", D),
+    a("switch_character", H),
+    a("jason_profile", H),
+    a("lucia_profile", H),
+    a("wet_all", H),
+    a("wet_skin", H),
+    a("wet_hair", H),
+    a("wet_clothes", H),
+    a("dry_off", H),
+    t("hide_me", H),
+    t("free_camera", K),
+    t("hide_hud", K),
+    t("night_vision", K),
+    t("thermal_vision", K),
+    t("see_through", K),
+    a("screen_look_next", K),
+    t("skip_cutscenes", S),
+    t("auto_skip_fail", S),
 ];
 
-const _: () = assert!(ACTIONS.len() <= 64, "the switches are bits of a u64");
+const _: () = assert!(ACTIONS.len() <= 128, "the switches are bits of a u128");
 
 /// An option's index by its key.
 pub fn action_index(key: &str) -> Option<usize> {
@@ -151,16 +239,96 @@ const WEATHER_STEPS: usize = 20;
 
 /// The script functions matched and the update hooked.
 static READY: AtomicBool = AtomicBool::new(false);
+/// A bit per [`ACTIONS`] index, shared between threads.
+struct Bits(Mutex<u128>);
+
+impl Bits {
+    const fn new() -> Bits {
+        Bits(Mutex::new(0))
+    }
+    fn with<R>(&self, f: impl FnOnce(&mut u128) -> R) -> R {
+        f(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+    fn load(&self) -> u128 {
+        self.with(|b| *b)
+    }
+    fn store(&self, v: u128) {
+        self.with(|b| *b = v);
+    }
+    /// Sets the bits to `v`, giving what they were.
+    fn swap(&self, v: u128) -> u128 {
+        self.with(|b| std::mem::replace(b, v))
+    }
+}
+
 /// The switches wanted on, bit per [`ACTIONS`] index.
-static ON: AtomicU64 = AtomicU64::new(0);
+static ON: Bits = Bits::new();
 /// The actions asked for and not run yet, bit per index.
-static ASKED: AtomicU64 = AtomicU64::new(0);
+static ASKED: Bits = Bits::new();
 /// The key bound to each option (a Windows virtual key; 0: none).
-static KEYS: [AtomicU8; 64] = [const { AtomicU8::new(0) }; 64];
+static KEYS: [AtomicU16; 128] = [const { AtomicU16::new(0) }; 128];
 /// The weather picked by the weather actions (an index into [`WEATHERS`]).
 static WEATHER: AtomicUsize = AtomicUsize::new(0);
 /// What the last action did, for F1.
 static LAST: Mutex<String> = Mutex::new(String::new());
+/// Don't tempt me: the trainer does nothing and F1 has no Trainer tab (`trainer.ini`'s
+/// `dont_tempt_me`, set back to `off` there only).
+static LOCKED: AtomicBool = AtomicBool::new(false);
+/// A vehicle asked for (its model key; 0: none), made at the next script update.
+static SPAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The vehicle being spawned (its model key) and how far it got ([`SpawnStage`]).
+static SPAWN_KEY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SPAWN_STAGE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// How far the vehicle asked for got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpawnStage {
+    /// Waiting for the next script update.
+    Asked = 1,
+    /// Its model loading.
+    Loading = 2,
+    /// Made, being put on the ground and given to the player.
+    Placing = 3,
+}
+
+/// The vehicle being spawned (its model key) and how far it got; none when none is.
+pub fn spawn_stage() -> Option<(u64, SpawnStage)> {
+    let stage = match SPAWN_STAGE.load(Ordering::Relaxed) {
+        1 => SpawnStage::Asked,
+        2 => SpawnStage::Loading,
+        3 => SpawnStage::Placing,
+        _ => return None,
+    };
+    Some((SPAWN_KEY.load(Ordering::Relaxed), stage))
+}
+
+pub(crate) fn set_spawn_stage(stage: Option<SpawnStage>) {
+    SPAWN_STAGE.store(stage.map_or(0, |s| s as u8), Ordering::Relaxed);
+}
+
+/// Whether Don't tempt me is on.
+pub fn locked() -> bool {
+    LOCKED.load(Ordering::Relaxed)
+}
+
+/// Turns Don't tempt me on or off (on: every switch off as well).
+pub fn set_locked(on: bool) {
+    LOCKED.store(on, Ordering::Relaxed);
+    if on {
+        set_switches(0);
+        ASKED.store(0);
+        SPAWN.store(0, Ordering::Relaxed);
+    }
+}
+
+/// Asks for a vehicle of model `key` (`VEHICLE_CLASSES`) in front of the player.
+pub fn spawn_vehicle(key: u64) {
+    if !locked() {
+        SPAWN_KEY.store(key, Ordering::Relaxed);
+        set_spawn_stage(Some(SpawnStage::Asked));
+        SPAWN.store(key, Ordering::Relaxed);
+    }
+}
 /// Keys held at the last poll.
 static KEYS_DOWN: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 /// Script functions that matched, bit per [`N`].
@@ -194,43 +362,42 @@ pub fn install() {
 
 /// Whether switch `i` is on.
 pub fn is_on(i: usize) -> bool {
-    ON.load(Ordering::Relaxed) >> i & 1 == 1
+    ON.load() >> i & 1 == 1
 }
 
 /// Turns switch `i` on or off.
 pub fn set_on(i: usize, on: bool) {
     if ACTIONS.get(i).is_some_and(|d| d.toggle) {
-        if on {
-            ON.fetch_or(1 << i, Ordering::Relaxed);
-        } else {
-            ON.fetch_and(!(1 << i), Ordering::Relaxed);
-        }
+        ON.with(|b| if on { *b |= 1 << i } else { *b &= !(1 << i) });
     }
 }
 
 /// The switches on, as bits.
-pub fn switches() -> u64 {
-    ON.load(Ordering::Relaxed)
+pub fn switches() -> u128 {
+    ON.load()
 }
 
 /// Sets every switch from bits (only the switches' bits are kept).
-pub fn set_switches(bits: u64) {
-    ON.store(bits & toggle_mask(), Ordering::Relaxed);
+pub fn set_switches(bits: u128) {
+    ON.store(bits & toggle_mask());
 }
 
-fn toggle_mask() -> u64 {
+fn toggle_mask() -> u128 {
     ACTIONS.iter().enumerate().filter(|(_, d)| d.toggle).fold(0, |m, (i, _)| m | 1 << i)
 }
 
 /// Runs option `i`: a switch is flipped, an action asked for (it runs at the
 /// next script update). Safe from any thread; does nothing for an unknown `i`.
 pub fn fire(i: usize) {
-    let Some(d) = ACTIONS.get(i) else { return };
+    let Some(d) = ACTIONS.get(i).filter(|_| !locked()) else { return };
     if d.toggle {
-        let was = ON.fetch_xor(1 << i, Ordering::Relaxed) >> i & 1 == 1;
+        let was = ON.with(|b| {
+            *b ^= 1 << i;
+            *b >> i & 1 == 0
+        });
         note(format!("{} {}", d.key, if was { "off" } else { "on" }));
     } else {
-        ASKED.fetch_or(1 << i, Ordering::Relaxed);
+        ASKED.with(|b| *b |= 1 << i);
     }
 }
 
@@ -243,13 +410,65 @@ pub fn last() -> String {
     LAST.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// The key bound to option `i` (0: none).
-pub fn key(i: usize) -> u8 {
+/// A key combination's modifiers, above its virtual key (the low byte).
+pub const CTRL: u16 = 1 << 8;
+pub const SHIFT: u16 = 1 << 9;
+pub const ALT: u16 = 1 << 10;
+
+/// Which modifier a key is (Ctrl, Shift or Alt, either side), or 0.
+pub fn modifier_of(vk: u8) -> u16 {
+    match vk {
+        0x11 | 0xA2 | 0xA3 => CTRL,
+        0x10 | 0xA0 | 0xA1 => SHIFT,
+        0x12 | 0xA4 | 0xA5 => ALT,
+        _ => 0,
+    }
+}
+
+/// The modifiers held in `down`, but `vk`'s own (Shift alone is bound as a key).
+pub fn modifiers_held(down: &[u8], vk: u8) -> u16 {
+    down.iter().fold(0, |m, &k| m | modifier_of(k)) & !modifier_of(vk)
+}
+
+/// A key combination as `trainer.ini` keeps it: `Ctrl+Shift+H`.
+pub fn combo_name(k: u16, key_name: impl Fn(u8) -> String) -> String {
+    let mut out = String::new();
+    for (bit, name) in [(CTRL, "Ctrl+"), (SHIFT, "Shift+"), (ALT, "Alt+")] {
+        if k & bit != 0 {
+            out.push_str(name);
+        }
+    }
+    out + &key_name(k as u8)
+}
+
+/// One written as [`combo_name`] does (any case; a lone `Ctrl` is the key).
+pub fn parse_combo(text: &str, parse_key: impl Fn(&str) -> Option<u8>) -> Option<u16> {
+    let parts: Vec<&str> = text.split('+').map(str::trim).collect();
+    let (last, mods) = parts.split_last()?;
+    let mut k = u16::from(parse_key(last).filter(|&vk| vk != 0)?);
+    for m in mods {
+        k |= match m.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => CTRL,
+            "shift" => SHIFT,
+            "alt" => ALT,
+            _ => return None,
+        };
+    }
+    Some(k)
+}
+
+/// The key combination bound to option `i` (0: none).
+pub fn key(i: usize) -> u16 {
     KEYS.get(i).map_or(0, |k| k.load(Ordering::Relaxed))
 }
 
+/// The option bound to key combination `k`, but `except`.
+pub fn key_owner(k: u16, except: usize) -> Option<usize> {
+    (k != 0).then(|| (0..ACTIONS.len()).find(|&j| j != except && key(j) == k)).flatten()
+}
+
 /// Binds `vk` (0: none) to option `i`; a key bound to another option leaves it.
-pub fn set_key(i: usize, vk: u8) {
+pub fn set_key(i: usize, vk: u16) {
     if i >= ACTIONS.len() {
         return;
     }
@@ -267,9 +486,9 @@ pub fn set_key(i: usize, vk: u8) {
 /// its option. Returns the bound keys held, which the title is not given.
 /// While `menu_open` nothing runs and nothing is taken.
 pub fn key_poll(down: &[u8], menu_open: bool) -> Vec<u8> {
-    let bound: Vec<(usize, u8)> = (0..ACTIONS.len()).map(|i| (i, key(i))).filter(|&(_, k)| k != 0).collect();
+    let bound: Vec<(usize, u16)> = (0..ACTIONS.len()).map(|i| (i, key(i))).filter(|&(_, k)| k != 0).collect();
     let mut before = KEYS_DOWN.lock().unwrap_or_else(|e| e.into_inner());
-    if menu_open || bound.is_empty() {
+    if menu_open || bound.is_empty() || locked() {
         *before = down.to_vec();
         return Vec::new();
     }
@@ -282,44 +501,65 @@ pub fn key_poll(down: &[u8], menu_open: bool) -> Vec<u8> {
     taken
 }
 
-/// The options whose key went down since `before`, and the bound keys held.
-fn key_edges(bound: &[(usize, u8)], before: &[u8], down: &[u8]) -> (Vec<usize>, Vec<u8>) {
-    let fired = bound.iter().filter(|(_, k)| down.contains(k) && !before.contains(k)).map(|&(i, _)| i).collect();
-    let taken = bound.iter().map(|&(_, k)| k).filter(|k| down.contains(k)).collect();
+/// The options whose key went down since `before` with exactly its
+/// modifiers held, and the bound keys held (with their modifiers, or alone).
+fn key_edges(bound: &[(usize, u16)], before: &[u8], down: &[u8]) -> (Vec<usize>, Vec<u8>) {
+    let fits = |k: u16| modifiers_held(down, k as u8) == k & !0xFF;
+    let fired = bound
+        .iter()
+        .filter(|&&(_, k)| down.contains(&(k as u8)) && !before.contains(&(k as u8)) && fits(k))
+        .map(|&(i, _)| i)
+        .collect();
+    let mut taken: Vec<u8> = bound
+        .iter()
+        .filter(|&&(_, k)| down.contains(&(k as u8)) && (k & !0xFF == 0 || fits(k)))
+        .map(|&(_, k)| k as u8)
+        .collect();
+    taken.dedup();
     (fired, taken)
 }
 
 /// `trainer.ini`'s text: each switch's state and each option's key.
-pub fn config_text(switches: u64, keys: &[u8], key_name: impl Fn(u8) -> String) -> String {
-    let mut out = String::from("; Darner's trainer (F1 > Trainer): switches, then the key of each option.\n[switches]\n");
+pub fn config_text(switches: u128, keys: &[u16], key_name: impl Fn(u8) -> String) -> String {
+    let mut out = String::from("; Darner's trainer (F1 > Trainer): Don't tempt me, the switches, then the key of each option.\n");
+    out.push_str("[trainer]\n; on: F1 has no Trainer tab and the trainer does nothing. Set it to off here to have them back.\n");
+    out.push_str(&format!("dont_tempt_me = {}\n", if locked() { "on" } else { "off" }));
+    out.push_str("[switches]\n");
     for (i, d) in ACTIONS.iter().enumerate().filter(|(_, d)| d.toggle) {
         out.push_str(&format!("{} = {}\n", d.key, if switches >> i & 1 == 1 { "on" } else { "off" }));
     }
     out.push_str("[keys]\n");
     for (i, d) in ACTIONS.iter().enumerate() {
         let k = keys.get(i).copied().unwrap_or(0);
-        out.push_str(&format!("{} = {}\n", d.key, if k == 0 { "none".to_owned() } else { key_name(k) }));
+        out.push_str(&format!("{} = {}\n", d.key, if k == 0 { "none".to_owned() } else { combo_name(k, &key_name) }));
     }
     out
 }
 
 /// Reads `trainer.ini`'s text: the switches on and each option's key (unknown
 /// keys and values are passed over; a key given twice stays on the last).
-pub fn parse_config(text: &str, parse_key: impl Fn(&str) -> Option<u8>) -> (u64, Vec<u8>) {
-    let mut on = 0u64;
-    let mut keys = vec![0u8; ACTIONS.len()];
+pub fn parse_config(text: &str, parse_key: impl Fn(&str) -> Option<u8>) -> (u128, Vec<u16>) {
+    let mut on = 0u128;
+    let mut keys = vec![0u16; ACTIONS.len()];
     let mut section = "";
     for line in text.trim_start_matches('\u{FEFF}').lines() {
         let line = line.split([';', '#']).next().unwrap_or("").trim();
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            section = if name.trim().eq_ignore_ascii_case("keys") { "keys" } else { "switches" };
+            section = match name.trim().to_ascii_lowercase().as_str() {
+                "keys" => "keys",
+                "trainer" => "trainer",
+                _ => "switches",
+            };
+            continue;
+        }
+        if section == "trainer" {
             continue;
         }
         let Some((k, v)) = line.split_once('=') else { continue };
         let Some(i) = action_index(k) else { continue };
         let v = v.trim();
         if section == "keys" {
-            let vk = if v.is_empty() || v.eq_ignore_ascii_case("none") { 0 } else { parse_key(v).unwrap_or(0) };
+            let vk = if v.is_empty() || v.eq_ignore_ascii_case("none") { 0 } else { parse_combo(v, &parse_key).unwrap_or(0) };
             if vk != 0 {
                 keys.iter_mut().filter(|x| **x == vk).for_each(|x| *x = 0);
             }
@@ -335,8 +575,25 @@ pub fn parse_config(text: &str, parse_key: impl Fn(&str) -> Option<u8>) -> (u64,
     (on, keys)
 }
 
+/// Whether `trainer.ini`'s text has Don't tempt me on.
+pub fn parse_locked(text: &str) -> bool {
+    let mut in_trainer = false;
+    for line in text.trim_start_matches('\u{FEFF}').lines() {
+        let line = line.split([';', '#']).next().unwrap_or("").trim();
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            in_trainer = name.trim().eq_ignore_ascii_case("trainer");
+        } else if in_trainer
+            && let Some((k, v)) = line.split_once('=')
+            && k.trim().eq_ignore_ascii_case("dont_tempt_me")
+        {
+            return matches!(v.trim().to_ascii_lowercase().as_str(), "on" | "1" | "true" | "yes");
+        }
+    }
+    false
+}
+
 /// Puts a read `trainer.ini` in place.
-pub fn apply_config(switches: u64, keys: &[u8]) {
+pub fn apply_config(switches: u128, keys: &[u16]) {
     set_switches(switches);
     for (i, k) in KEYS.iter().enumerate() {
         k.store(keys.get(i).copied().unwrap_or(0), Ordering::Relaxed);
@@ -466,12 +723,17 @@ const LANDING_SETTLE: Duration = Duration::from_millis(600);
 #[derive(Default)]
 struct Thread {
     /// The switches put on at the last update.
-    done: u64,
+    done: u128,
     sticky_at: Option<Instant>,
     landing: Option<Landing>,
     back: Option<[f32; 3]>,
     weather_seen: u32,
     weather_check: Option<Instant>,
+    more: more::State,
+    spawning: Option<direct::Spawning>,
+    /// Until when the trackers of the vehicle just spawned are tried to be taken off, and
+    /// when next.
+    untrack: Option<(Instant, Instant)>,
 }
 
 thread_local! {
@@ -484,11 +746,14 @@ pub(crate) fn tick() {
     if !ready() {
         return;
     }
-    let on = ON.load(Ordering::Relaxed);
-    let asked = ASKED.swap(0, Ordering::Relaxed);
+    // Don't tempt me: the switches' restores still run once, nothing else.
+    let on = if locked() { 0 } else { ON.load() };
+    let asked = ASKED.swap(0);
+    let asked = if locked() { 0 } else { asked };
+    let spawn = SPAWN.swap(0, Ordering::Relaxed);
     THREAD.with(|t| {
         let mut t = t.borrow_mut();
-        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 {
+        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() && t.untrack.is_none() && spawn == 0 {
             return;
         }
         let Some(p) = call(N::PlayerPedId, &[]) else { return };
@@ -510,21 +775,34 @@ pub(crate) fn tick() {
                 note(text.to_owned());
             }
         }
+        if spawn != 0 {
+            let said = direct::spawn(&mut t, spawn);
+            tracing::info!(model = format_args!("{spawn:#x}"), said, "trainer: vehicle asked for");
+            if said != "trainer.done.spawning" {
+                set_spawn_stage(None);
+            }
+            note(said.to_owned());
+        }
         for (i, d) in ACTIONS.iter().enumerate().filter(|(_, d)| d.toggle) {
             let (want, have) = (on >> i & 1 == 1, t.done >> i & 1 == 1);
             if want {
-                apply(d.key, &c, !have, slow, on);
-            } else if have {
+                if !more::apply(&mut t.more, d.key, &c, !have, slow) {
+                    apply(d.key, &c, !have, slow, on);
+                }
+            } else if have && !more::restore(&mut t.more, d.key, &c) {
                 restore(d.key, &c, on);
             }
         }
         t.done = on;
+        more::frame(&mut t.more, &c, on, now, slow);
+        direct::frame(&mut t, &c, now);
+        direct::untrack(&mut t, now);
         hold_weather(&mut t, now);
         landing_step(&mut t, now);
     });
 }
 
-fn proofs(on: u64) -> u64 {
+fn proofs(on: u128) -> u64 {
     [("bulletproof", BULLET_PROOF), ("fireproof", FIRE_PROOF), ("explosion_proof", EXPLOSION_PROOF)]
         .iter()
         .filter(|(k, _)| on >> idx(k) & 1 == 1)
@@ -551,7 +829,7 @@ fn clear_sky() {
 }
 
 /// A switch, on: `first` when it was just turned on, `slow` every [`STICKY`].
-fn apply(key: &str, c: &Ctx, first: bool, slow: bool, on: u64) {
+fn apply(key: &str, c: &Ctx, first: bool, slow: bool, on: u128) {
     let sticky = first || slow;
     match key {
         "invincible" if sticky => drop(ent(N::SetEntityInvincible, c.ped, &[1])),
@@ -641,7 +919,7 @@ fn apply(key: &str, c: &Ctx, first: bool, slow: bool, on: u64) {
 }
 
 /// A switch, turned off: what it changed put back.
-fn restore(key: &str, c: &Ctx, on: u64) {
+fn restore(key: &str, c: &Ctx, on: u128) {
     match key {
         "invincible" => drop(ent(N::SetEntityInvincible, c.ped, &[0])),
         "infinite_stamina" => drop(ent(N::SetPedConfigFlag, c.ped, &[INFINITE_STAMINA_FLAG, 0])),
@@ -659,7 +937,7 @@ fn restore(key: &str, c: &Ctx, on: u64) {
         }
         "never_drown" => drop(ent(N::SetPedConfigFlag, c.ped, &[DROWNS_IN_WATER_FLAG, 1])),
         "see_through" => drop(ent(N::ResetEntityAlpha, c.ped, &[])),
-        "one_hit_kill" => damage(c.ped, 1.0),
+        "one_hit_kill" => damage(c.ped, if is_on(idx("more_damage")) { 3.0 } else { 1.0 }),
         "fire_ammo" => drop(call(N::SetFireAmmo, &[c.player, 0])),
         "explosive_ammo" => drop(call(N::SetExplosiveAmmo, &[c.player, 0])),
         "never_wanted" => drop(call(N::SetMaxWantedLevel, &[MAX_WANTED])),
@@ -762,16 +1040,10 @@ fn run(t: &mut Thread, c: &Ctx, key: &str) -> &'static str {
                 return "trainer.done.no_waypoint";
             }
             let Some(w) = call(N::GetWaypointCoords, &[]).map(|r| to_v3(&r)) else { return "trainer.done.not_done" };
-            let e = c.carried();
-            let Some(home) = ent(N::GetEntityCoords, e, &[0]).map(|r| to_v3(&r)) else { return "trainer.done.not_done" };
             if !(w[0].is_finite() && w[1].is_finite()) {
                 return "trainer.done.no_waypoint";
             }
-            t.back = Some(home);
-            let now = Instant::now();
-            ent(N::FreezeEntityPosition, e, &[1]);
-            t.landing = Some(Landing { e, car: c.veh.is_some(), x: w[0], y: w[1], home, started: now, step: 0, step_at: now, ground: None });
-            "trainer.done.teleporting"
+            start_landing(t, c, w[0], w[1])
         }
         "forward" | "up" => {
             let e = c.carried();
@@ -798,8 +1070,22 @@ fn run(t: &mut Thread, c: &Ctx, key: &str) -> &'static str {
             t.back = here;
             "trainer.done.teleported"
         }
-        _ => "trainer.done.not_done",
+        _ => more::run(t, c, key).or_else(|| direct::run(key)).unwrap_or("trainer.done.not_done"),
     }
+}
+
+/// Starts a teleport to (x, y) that waits for the ground there to load.
+fn start_landing(t: &mut Thread, c: &Ctx, x: f32, y: f32) -> &'static str {
+    if t.landing.is_some() {
+        return "trainer.done.still_teleporting";
+    }
+    let e = c.carried();
+    let Some(home) = ent(N::GetEntityCoords, e, &[0]).map(|r| to_v3(&r)) else { return "trainer.done.not_done" };
+    t.back = Some(home);
+    let now = Instant::now();
+    ent(N::FreezeEntityPosition, e, &[1]);
+    t.landing = Some(Landing { e, car: c.veh.is_some(), x, y, home, started: now, step: 0, step_at: now, ground: None });
+    "trainer.done.teleporting"
 }
 
 fn put(e: [u64; 2], at: [f32; 3]) {
@@ -1027,9 +1313,108 @@ enum N {
     SetEntityAlpha,
     ResetEntityAlpha,
     SetDamageModifierForDamageType,
+    GetMeleeTargetForPed,
+    GetEntityHealth,
+    HasEntityBeenDamagedByEntity,
+    ApplyForceToEntityCenterOfMass,
+    SetEntityCollision,
+    GetGameplayCamRot,
+    SetEntityHeading,
+    SetEntityCoordsNoOffset,
+    SetPedGravity,
+    GetCurrentPedWeapon,
+    SetWeaponSoot,
+    SetWeaponDirt,
+    SetWeaponRust,
+    SetWeaponNeverDegrade,
+    GetFactionStandingForEntity,
+    SetFactionStandingForEntity,
+    IsPedDeadOrDying,
+    IsPlayerBeingArrested,
+    IsScreenFadedOut,
+    SetControlValueNextFrame,
+    IsCutscenePlaying,
+    SetMeshWetnessLocked,
+    SetPedWetnessHeight,
+    ClearPedWetness,
+    SetPedWetnessFadeTarget,
+    SetPedWetnessAmount,
+    SetPedHairWetness,
+    SetOutfitWetnessLevel,
+    GetTimecycleModifierIndex,
+    SetTimecycleModifier,
+    ClearTimecycleModifier,
+    PhotoModeThisFrame,
+    AddStateRequest,
+    ClearStateRequest,
+    GetCurrentPlayerId,
+    CreateCamera,
+    SetCamActive,
+    RenderScriptCams,
+    SetCamCoord,
+    SetCamRot,
+    SetFocusPosAndVel,
+    GetGameplayCamCoord,
+    AddControlRequest,
+    RemoveControlRequest,
+    GetGameplayCamFov,
+    SetCamFov,
+    DestroyCam,
+    ClearFocus,
+    DoesCamExist,
+    ChangePlayerToPed,
+    GetPartnerCharacterHash,
+    QueryPerscharIndexFromHash,
+    GetPerscharPedIndex,
+    DoesEntityExist,
+    IsPlayerSwitchInProgress,
+    CharacterIsSwitching,
+    HasRouteInGpsSlot,
+    SetVehicleEngineOn,
+    IsVehicleEngineOn,
+    SetVehicleLights,
+    GetVehicleDoorAngleRatio,
+    SetVehicleDoorsShut,
+    SetVehicleDoorOpen,
+    SetVehicleIndicatorLights,
+    IsVehicleSirenOn,
+    SetVehicleSiren,
+    SetEmergencyVehicleSirenState,
+    GetVehicleDoorLockStatus,
+    DoorsLocked,
+    SetVehicleNeonSides,
+    SetVehicleCanBeVisiblyDamaged,
+    SetVehicleHasUnbreakableLights,
+    SetDisableVehicleEngineFires,
+    SetDisableVehiclePetrolTankFires,
+    SetEntityVisible,
+    GetPlayerRadioStationHash,
+    GetCurrentTrackTimeRemaining,
+    SkipRadioStationForward,
+    OverrideOceanBeaufortScale,
+    SetGlobalWaterHeightOffset,
+    ForceLightningFlash,
+    SetMinimapFowRevealCoordinate,
+    SetMinimapFowShouldUpdate,
+    FindClosestVehicleNode,
+    GetVehicleNodePosition,
+    GetLastEndPointOfRouteInGpsSlot,
+    AddExplosion,
+    GetTemperValue,
+    GetTemperCondition,
+    SetTemperCondition,
+    SetTemperValue,
+    GetTemperLevel,
+    GiveWeaponCollectionToPed,
+    GetEntityModel,
+    GetClosestVehicle,
+    SetPedIntoVehicle,
+    SetVehicleIsStolen,
+    SetVehicleHasBeenOwnedByPlayer,
+    SetVehicleInfluencesWantedLevel,
 }
 
-const COUNT: usize = 91;
+const COUNT: usize = 190;
 
 /// Each [`N`]'s RVA in 1.0.2.1 and the hash its guard names, in [`N`]'s order.
 const TABLE: [Native; COUNT] = [
@@ -1124,6 +1509,105 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x3c12e30, hash: 0xe2618458f20896d4 }, // SetEntityAlpha
     Native { rva: 0x3c11d20, hash: 0xb88626548bb4610b }, // ResetEntityAlpha
     Native { rva: 0x4bd5fb0, hash: 0x382010f8e2e729cb }, // SetDamageModifierForDamageType
+    Native { rva: 0x4bcb5b0, hash: 0xed6802c6e75c1611 }, // GetMeleeTargetForPed
+    Native { rva: 0x3c09f50, hash: 0x158c3f087dc97878 }, // GetEntityHealth
+    Native { rva: 0x3c0d1a0, hash: 0xeebc537984918413 }, // HasEntityBeenDamagedByEntity
+    Native { rva: 0x3c057c0, hash: 0xaccb24c8ce258313 }, // ApplyForceToEntityCenterOfMass
+    Native { rva: 0x3c134d0, hash: 0xf6bac47309907df6 }, // SetEntityCollision
+    Native { rva: 0x3cd1fc0, hash: 0xa7d6a859fdad2d4a }, // GetGameplayCamRot
+    Native { rva: 0x3c13b80, hash: 0xba3b9ae430d463f9 }, // SetEntityHeading
+    Native { rva: 0x3c136d0, hash: 0x53e25c7adc65ccae }, // SetEntityCoordsNoOffset
+    Native { rva: 0x4bd8f40, hash: 0x495269f5600bb849 }, // SetPedGravity
+    Native { rva: 0x4a82950, hash: 0x465fe2abc5781bb4 }, // GetCurrentPedWeapon
+    Native { rva: 0x4a96ba0, hash: 0x13271b19192bee83 }, // SetWeaponSoot
+    Native { rva: 0x4a8f5b0, hash: 0x73406ed11f4030b6 }, // SetWeaponDirt
+    Native { rva: 0x4a96b40, hash: 0xd24bf2c8f2e87588 }, // SetWeaponRust
+    Native { rva: 0x4a8f550, hash: 0x778a1eda835e6355 }, // SetWeaponNeverDegrade
+    Native { rva: 0x3c0acb0, hash: 0x1df6322485c715f2 }, // GetFactionStandingForEntity
+    Native { rva: 0x3c15210, hash: 0xbb220f6518a9d70e }, // SetFactionStandingForEntity
+    Native { rva: 0x4bd0030, hash: 0x7736afc7cce82124 }, // IsPedDeadOrDying
+    Native { rva: 0x3e8bb00, hash: 0x9c3a7c8b37e7c516 }, // IsPlayerBeingArrested
+    Native { rva: 0x3cd4910, hash: 0x20d007b80ab8d37f }, // IsScreenFadedOut
+    Native { rva: 0x4bd5e70, hash: 0x045c4fa1175da798 }, // SetControlValueNextFrame
+    Native { rva: 0x4bf56c0, hash: 0x5729033625eda6f2 }, // IsCutscenePlaying
+    Native { rva: 0x3e90c10, hash: 0x1de2344762d1ae35 }, // SetMeshWetnessLocked
+    Native { rva: 0x4bdac40, hash: 0x2da8e55fbb349bb8 }, // SetPedWetnessHeight
+    Native { rva: 0x4bc8650, hash: 0x255bc181638df889 }, // ClearPedWetness
+    Native { rva: 0x4bdabb0, hash: 0xfd9c071918446fc4 }, // SetPedWetnessFadeTarget
+    Native { rva: 0x4bdaac0, hash: 0x8f175d3406300a44 }, // SetPedWetnessAmount
+    Native { rva: 0x4bd9040, hash: 0x10128fd6a87ee4a5 }, // SetPedHairWetness
+    Native { rva: 0x4bd75c0, hash: 0xf035151831499b64 }, // SetOutfitWetnessLevel
+    Native { rva: 0x3c0c9d0, hash: 0x6c1d4c2c58fac6bd }, // GetTimecycleModifierIndex
+    Native { rva: 0x3c16530, hash: 0xdf6b189febc2f881 }, // SetTimecycleModifier
+    Native { rva: 0x3c066f0, hash: 0x29cb6e04f1c0b50d }, // ClearTimecycleModifier
+    Native { rva: 0x3c15ad0, hash: 0x21a3a4042a77f3dc }, // PhotoModeThisFrame
+    Native { rva: 0x4507d60, hash: 0xd9ee36d7a7d55161 }, // AddStateRequest
+    Native { rva: 0x44fd680, hash: 0xccfb5b184d9361ea }, // ClearStateRequest
+    Native { rva: 0x44fefd0, hash: 0x726ffb7950d1eb82 }, // GetCurrentPlayerId
+    Native { rva: 0x3ccfe80, hash: 0x15b993b9a8320786 }, // CreateCamera
+    Native { rva: 0x3cd64a0, hash: 0x9ec7ff3778d6a435 }, // SetCamActive
+    Native { rva: 0x3cd5ee0, hash: 0x1b6bd1b0ccd7ee98 }, // RenderScriptCams
+    Native { rva: 0x3cd6540, hash: 0x611b6219061182be }, // SetCamCoord
+    Native { rva: 0x3cd67e0, hash: 0xf52878e69c20597e }, // SetCamRot
+    Native { rva: 0x446a220, hash: 0x99babf1dda091077 }, // SetFocusPosAndVel
+    Native { rva: 0x3cd1e40, hash: 0xf467a691a6acdfdf }, // GetGameplayCamCoord
+    Native { rva: 0x4bc6130, hash: 0xfcf521abe199e7ef }, // AddControlRequest
+    Native { rva: 0x4bc9180, hash: 0xb02b860c01d73770 }, // RemoveControlRequest
+    Native { rva: 0x3cd1ea0, hash: 0x311391af095691a5 }, // GetGameplayCamFov
+    Native { rva: 0x3cd6640, hash: 0x77262bd6d89991a6 }, // SetCamFov
+    Native { rva: 0x3cd00e0, hash: 0x2802aebab1981f49 }, // DestroyCam
+    Native { rva: 0x445c750, hash: 0x1b6c104179335083 }, // ClearFocus
+    Native { rva: 0x3cd0250, hash: 0x89b028fbeac52ba8 }, // DoesCamExist
+    Native { rva: 0x44fcea0, hash: 0x0ab768c90340657c }, // ChangePlayerToPed
+    Native { rva: 0x45009e0, hash: 0xd619914e19aa62dd }, // GetPartnerCharacterHash
+    Native { rva: 0x4bd3b00, hash: 0xcff4391aeed220a9 }, // QueryPerscharIndexFromHash
+    Native { rva: 0x4bce040, hash: 0x9351e011ce38f58e }, // GetPerscharPedIndex
+    Native { rva: 0x3c07510, hash: 0xd1f0e9882bd42914 }, // DoesEntityExist
+    Native { rva: 0x445fe00, hash: 0xad6886e212df34e0 }, // IsPlayerSwitchInProgress
+    Native { rva: 0x3e86cf0, hash: 0xdddb538e4c474272 }, // CharacterIsSwitching
+    Native { rva: 0x3c0d490, hash: 0xa62271c0366ecba9 }, // HasRouteInGpsSlot
+    Native { rva: 0x4a93160, hash: 0x3465d18749b305eb }, // SetVehicleEngineOn
+    Native { rva: 0x4a839c0, hash: 0xd33613cfe552cf8a }, // IsVehicleEngineOn
+    Native { rva: 0x4a93c10, hash: 0x6ad351829d60f5f1 }, // SetVehicleLights
+    Native { rva: 0x4a86410, hash: 0x098a5d55219febd4 }, // GetVehicleDoorAngleRatio
+    Native { rva: 0x4a93040, hash: 0xa4ee0da55b00329b }, // SetVehicleDoorsShut
+    Native { rva: 0x4a92e20, hash: 0x5b98dbedaaf31c6d }, // SetVehicleDoorOpen
+    Native { rva: 0x4a938a0, hash: 0x1561a233a564614a }, // SetVehicleIndicatorLights
+    Native { rva: 0x4a8a7e0, hash: 0x2bd8340a7e0612f6 }, // IsVehicleSirenOn
+    Native { rva: 0x4a94660, hash: 0xbf8db1700ae93dc1 }, // SetVehicleSiren
+    Native { rva: 0x4a8f360, hash: 0x23e82748bcee97b8 }, // SetEmergencyVehicleSirenState
+    Native { rva: 0x4a86480, hash: 0xb0db962c379802eb }, // GetVehicleDoorLockStatus
+    Native { rva: 0x4a92fe0, hash: 0xf8a2aa2669087595 }, // DoorsLocked
+    Native { rva: 0x4a927b0, hash: 0x10bb3cfc3250a9d5 }, // SetVehicleNeonSides
+    Native { rva: 0x4a92270, hash: 0x17eeabe3b407ece5 }, // SetVehicleCanBeVisiblyDamaged
+    Native { rva: 0x4a93720, hash: 0xfd75fa0d36fc7aa1 }, // SetVehicleHasUnbreakableLights
+    Native { rva: 0x4a80870, hash: 0xd4f946a12eb911a0 }, // SetDisableVehicleEngineFires
+    Native { rva: 0x4a80930, hash: 0xe64fb50048f67954 }, // SetDisableVehiclePetrolTankFires
+    Native { rva: 0x3c14f80, hash: 0x37b27ed0e86b4b03 }, // SetEntityVisible
+    Native { rva: 0x4bf48c0, hash: 0x0329d4db2fc4c2d5 }, // GetPlayerRadioStationHash
+    Native { rva: 0x4bf3d90, hash: 0xc5b48e0fbde625bf }, // GetCurrentTrackTimeRemaining
+    Native { rva: 0x4bf9850, hash: 0x26b0b99597630ca0 }, // SkipRadioStationForward
+    Native { rva: 0x4a8c360, hash: 0x077ec09603f21411 }, // OverrideOceanBeaufortScale
+    Native { rva: 0x4a8faf0, hash: 0x0e6ab09603f21411 }, // SetGlobalWaterHeightOffset
+    Native { rva: 0x3e84720, hash: 0xaef05f7fc9624a4d }, // ForceLightningFlash
+    Native { rva: 0x44c26c0, hash: 0xa99134918ccb7bfd }, // SetMinimapFowRevealCoordinate
+    Native { rva: 0x44c36e0, hash: 0x0815ac2c9cd55ef4 }, // SetMinimapFowShouldUpdate
+    Native { rva: 0x445d730, hash: 0x079672557ddcddd8 }, // FindClosestVehicleNode
+    Native { rva: 0x445f5c0, hash: 0xdb211e0471728d00 }, // GetVehicleNodePosition
+    Native { rva: 0x3c0b660, hash: 0x249a764b1f4692db }, // GetLastEndPointOfRouteInGpsSlot
+    Native { rva: 0x3c04930, hash: 0x6256dacf8290a709 }, // AddExplosion
+    Native { rva: 0x4502060, hash: 0xdbc5fd94e329b1b7 }, // GetTemperValue
+    Native { rva: 0x4501fa0, hash: 0x8e7e5529d775cc9f }, // GetTemperCondition
+    Native { rva: 0x4508c60, hash: 0xb99ba0e3611effbb }, // SetTemperCondition
+    Native { rva: 0x4508d50, hash: 0x4fa3a918d3a62600 }, // SetTemperValue
+    Native { rva: 0x4502000, hash: 0x6fd083ffcf8d1155 }, // GetTemperLevel
+    Native { rva: 0x4a87ea0, hash: 0x338da2fb7665fb50 }, // GiveWeaponCollectionToPed
+    Native { rva: 0x3c0a460, hash: 0x6def2c9a2589560c }, // GetEntityModel
+    Native { rva: 0x4a824c0, hash: 0xc9bae7e4ad0ba2fc }, // GetClosestVehicle
+    Native { rva: 0x4bf8ea0, hash: 0x61e3f9c208a4f29d }, // SetPedIntoVehicle
+    Native { rva: 0x4a93af0, hash: 0x200da36593cd037e }, // SetVehicleIsStolen
+    Native { rva: 0x4a935a0, hash: 0x12c6863a44a5c057 }, // SetVehicleHasBeenOwnedByPlayer
+    Native { rva: 0x4a93970, hash: 0x02afe25d3e7bd0bf }, // SetVehicleInfluencesWantedLevel
 ];
 
 #[cfg(test)]
@@ -1131,10 +1615,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dont_tempt_me_is_read_from_its_section_only() {
+        assert!(parse_locked("[trainer]\ndont_tempt_me = on\n[switches]\n"));
+        assert!(!parse_locked("[trainer]\ndont_tempt_me = off\n"));
+        assert!(!parse_locked("[switches]\ndont_tempt_me = on\n"), "only under [trainer]");
+        assert!(!parse_locked(""));
+        // The written file reads back the same, and its [trainer] lines are no switch.
+        let text = config_text(0, &[], |_| String::new());
+        assert!(text.contains("[trainer]") && text.contains("dont_tempt_me = off"));
+        assert_eq!(parse_config(&text, |_| None).0, 0);
+    }
+
+    #[test]
+    fn every_vehicle_class_has_vehicles_with_their_keys() {
+        assert!(VEHICLE_CLASSES.len() <= 32, "the menu keeps a pick per class, 32 at most");
+        let all: Vec<_> = VEHICLE_CLASSES.iter().flat_map(|c| c.vehicles.iter()).collect();
+        assert!(all.len() > 300);
+        assert!(all.iter().all(|v| v.2 != 0 && !v.0.is_empty() && !v.1.is_empty()));
+        // A key the title's own cheat table has (its motorbike cheat).
+        assert!(all.iter().any(|v| v.1 == "sanchez" && v.2 == 0x10d3_23d5_55ac_74db));
+    }
+
+    #[test]
     fn options_have_unique_keys_and_sections_in_order() {
         for (i, d) in ACTIONS.iter().enumerate() {
             assert_eq!(action_index(d.key), Some(i), "{}", d.key);
-            assert!(d.key.chars().all(|c| c.is_ascii_lowercase() || c == '_'), "{}", d.key);
+            assert!(d.key.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'), "{}", d.key);
         }
         assert_eq!(action_index(" HEAL "), Some(idx("heal")));
         assert_eq!(action_index("nope"), None);
@@ -1146,7 +1652,7 @@ mod tests {
     #[test]
     fn script_functions_are_distinct_and_match_the_impulse_ones() {
         assert_eq!(TABLE.len(), COUNT);
-        assert_eq!(N::SetDamageModifierForDamageType as usize, COUNT - 1);
+        assert_eq!(N::SetVehicleInfluencesWantedLevel as usize, COUNT - 1);
         for (i, a) in TABLE.iter().enumerate() {
             for b in &TABLE[i + 1..] {
                 assert_ne!(a.rva, b.rva);
@@ -1162,9 +1668,9 @@ mod tests {
         let name = |vk: u8| format!("K{vk}");
         let parse = |s: &str| s.strip_prefix('K').and_then(|n| n.parse().ok());
         let on = 1 << idx("invincible") | 1 << idx("freeze_time");
-        let mut keys = vec![0u8; ACTIONS.len()];
+        let mut keys = vec![0u16; ACTIONS.len()];
         keys[idx("heal")] = 0x61;
-        keys[idx("waypoint")] = 0x62;
+        keys[idx("waypoint")] = 0x62 | CTRL | SHIFT;
         let text = config_text(on, &keys, name);
         assert_eq!(parse_config(&text, parse), (on, keys));
     }
@@ -1186,11 +1692,37 @@ mod tests {
 
     #[test]
     fn a_key_runs_on_its_press_and_is_kept_from_the_title_while_held() {
-        let bound = [(3, 0x61u8), (7, 0x62)];
+        let bound = [(3, 0x61u16), (7, 0x62)];
         assert_eq!(key_edges(&bound, &[], &[0x61, 0x41]), (vec![3], vec![0x61]));
         // Held: no second run, still taken.
         assert_eq!(key_edges(&bound, &[0x61], &[0x61, 0x62]), (vec![7], vec![0x61, 0x62]));
         assert_eq!(key_edges(&bound, &[0x61, 0x62], &[]), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_key_combination_runs_only_with_its_modifiers() {
+        let h = 0x48u16;
+        let bound = [(1, h), (2, h | CTRL), (3, 0x10)];
+        // H alone: the plain one.
+        assert_eq!(key_edges(&bound, &[], &[0x48]).0, vec![1]);
+        // Ctrl (either side) + H: the combination, not the plain H.
+        assert_eq!(key_edges(&bound, &[0xA2], &[0xA2, 0x48]), (vec![2], vec![0x48]));
+        // Ctrl + Shift + H is neither.
+        assert_eq!(key_edges(&bound, &[0xA2, 0xA0], &[0xA2, 0xA0, 0x48]).0, Vec::<usize>::new());
+        // Shift bound alone fires on its own press.
+        assert_eq!(key_edges(&bound, &[], &[0x10]).0, vec![3]);
+    }
+
+    #[test]
+    fn key_combinations_print_and_parse() {
+        let parse = |s: &str| crate::modules::gameinput::mouse::parse_vk(s);
+        let name = crate::modules::gameinput::mouse::vk_name;
+        assert_eq!(parse_combo("ctrl+H", parse), Some(0x48 | CTRL));
+        assert_eq!(parse_combo("Ctrl+Shift+Alt+1", parse), Some(0x31 | CTRL | SHIFT | ALT));
+        assert_eq!(parse_combo("Ctrl", parse), Some(0x11));
+        assert_eq!(parse_combo("Hyper+H", parse), None);
+        assert_eq!(combo_name(0x48 | CTRL | ALT, name), "Ctrl+Alt+H");
+        assert_eq!(parse_combo(&combo_name(0x48 | SHIFT, name), parse), Some(0x48 | SHIFT));
     }
 
     #[test]
@@ -1234,7 +1766,7 @@ mod tests {
         assert_eq!(is_on(inv), was);
         let heal = idx("heal");
         fire(heal);
-        assert!(ASKED.load(Ordering::Relaxed) >> heal & 1 == 1);
+        assert!(ASKED.load() >> heal & 1 == 1);
         assert!(!is_on(heal));
         fire(usize::MAX);
     }

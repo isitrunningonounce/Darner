@@ -27,6 +27,8 @@ pub(super) struct Place {
     row: Vec<usize>,
     /// Asking whether to reset the tab's options to their defaults.
     ask_reset: bool,
+    /// Asking whether to turn Don't tempt me on.
+    ask_tempt: bool,
     /// Choosing a value of the row from its list (Enter opened it): the
     /// value the cursor is on.
     pub(super) choosing: Option<usize>,
@@ -56,7 +58,32 @@ pub(super) struct Place {
     /// CONTROLLER BINDINGS' FIND A BUTTON is waiting for a pad button ([`find_poll`]):
     /// whether for everything to be let go first, and since when.
     finding: Option<(bool, std::time::Instant)>,
+    /// The Trainer tab's Set hotkey is waiting for a combination ([`capture_poll`]).
+    capture: Option<Capture>,
 }
+
+/// A trainer option's hotkey: a pad combination or a key combination.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hotkey {
+    Pad(bindings::Combo),
+    Key(u16),
+}
+
+/// Set hotkey, waiting: for which option, since when, whether for everything
+/// to be let go first, what was down at the last poll, and a combination
+/// already in use that a second press of takes over.
+#[derive(Clone, Debug)]
+struct Capture {
+    option: usize,
+    since: std::time::Instant,
+    wait: bool,
+    pad: u32,
+    keys: Vec<u8>,
+    replace: Option<Hotkey>,
+}
+
+/// How long Set hotkey waits.
+const CAPTURE_FOR: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// The rows changed while the game runs, oldest first: QUICK's CHANGED THIS SESSION.
 static RECENT: std::sync::Mutex<Vec<Item>> = std::sync::Mutex::new(Vec::new());
@@ -131,8 +158,15 @@ pub(super) enum Item {
     /// One of the trainer's options (`super::trainer`, an index into
     /// `crate::trainer::ACTIONS`): a switch, or an action Enter runs.
     Trainer(usize),
-    /// The key of one of the trainer's options, in KEY BINDINGS: Enter, then a key.
-    TrainerKey(usize),
+    /// One of the Trainer tab's sections (`crate::trainer::Section::ALL`' index, or Bound
+    /// hotkeys), a card: Enter opens its page, back returns to the cards.
+    TrainerFold(usize),
+    /// Spawn's row of a class of vehicle (`crate::trainer::VEHICLE_CLASSES`' index): left and
+    /// right pick one, Enter lists them and spawns the one taken.
+    TrainerVehicle(usize),
+    /// Don't tempt me: on (asked first) takes the Trainer tab away until `trainer.ini` has
+    /// it off again.
+    TrainerTempt,
     /// CONTROLLER BINDINGS: Enter, then a pad button takes the cursor to its row.
     PadFind,
     /// A pad button's binding (`bindings::BUTTONS`' index): what it does, one of
@@ -300,7 +334,6 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                 ],
             ),
             (PAD_BINDINGS, &[]),
-            (PAD_CHORDS, &[]),
             (BINDINGS, &[]),
         ],
     ),
@@ -350,18 +383,26 @@ const BINDINGS: &str = "look.section.bindings";
 /// (`bindings::BUTTONS`), filled in by [`fill_pad_bindings`].
 const PAD_BINDINGS: &str = "look.section.pad_bindings";
 
-/// CREATE COMBINATIONS: a row per button Create held plus that button can run
-/// (`bindings::CHORDS`, `PadBind` past `bindings::BUTTONS`), filled in by [`fill_pad_bindings`].
-const PAD_CHORDS: &str = "look.section.pad_chords";
+/// The Trainer tab's one section: the cards (a section each) and Don't tempt me; or, with a
+/// section's page open, its rows under the section's name.
+const TRAINER_OPTIONS: &str = "trainer.section.options";
+
+fn trainer_rows() -> Vec<Item> {
+    match super::trainer::page() {
+        None => (0..=super::trainer::BOUND).map(Item::TrainerFold).chain(std::iter::once(Item::TrainerTempt)).collect(),
+        Some(k) if super::trainer::is_spawn(k) => (0..super::trainer::vehicle_classes()).map(Item::TrainerVehicle).collect(),
+        Some(k) => super::trainer::fold_items(k).into_iter().map(Item::Trainer).collect(),
+    }
+}
+
+/// How many of the Trainer tab's rows are cards (the cards page; none on a section's).
+fn trainer_cards() -> usize {
+    if super::trainer::page().is_none() { super::trainer::BOUND + 1 } else { 0 }
+}
 
 fn fill_pad_bindings(tabs: &mut [Tab]) {
-    for section in tabs.iter_mut().flat_map(|t| t.sections.iter_mut()) {
-        if section.title == PAD_BINDINGS {
-            section.items =
-                std::iter::once(Item::PadFind).chain((0..bindings::BUTTONS.len()).map(Item::PadBind)).collect();
-        } else if section.title == PAD_CHORDS {
-            section.items = (bindings::BUTTONS.len()..bindings::rows()).map(Item::PadBind).collect();
-        }
+    for section in tabs.iter_mut().flat_map(|t| t.sections.iter_mut()).filter(|s| s.title == PAD_BINDINGS) {
+        section.items = std::iter::once(Item::PadFind).chain((0..bindings::BUTTONS.len()).map(Item::PadBind)).collect();
     }
 }
 
@@ -369,16 +410,8 @@ fn fill_pad_bindings(tabs: &mut [Tab]) {
 const FIND_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A pad button's name in the language shown.
-fn button_name(b: usize) -> String {
-    t(&format!("look.padbind.button.{}", bindings::BUTTONS[b].key)).to_owned()
-}
-
-/// Row `i`'s name (`bindings::rows`): a button, or Create plus a button.
 fn pad_button_name(i: usize) -> String {
-    match bindings::row_button(i) {
-        (b, false) => button_name(b),
-        (b, true) => darner_core::i18n::format("look.padbind.chord", &[&button_name(b)]),
-    }
+    t(&format!("look.padbind.button.{}", bindings::BUTTONS[i].key)).to_owned()
 }
 
 /// An action's name in the language shown.
@@ -391,7 +424,7 @@ fn pad_action_name(a: Action) -> String {
         Action::FirstPerson => t("look.padbind.action.first_person").to_owned(),
         Action::Macro(m) => darner_core::i18n::format("look.padbind.action.macro", &[&(m + 1)]),
         Action::Pad(bit) => {
-            let name = bindings::BUTTONS.iter().position(|b| b.bit == bit).map(button_name).unwrap_or_default();
+            let name = bindings::BUTTONS.iter().position(|b| b.bit == bit).map(pad_button_name).unwrap_or_default();
             darner_core::i18n::format("look.padbind.action.pad", &[&name])
         }
         Action::Trainer(k) => darner_core::i18n::format("look.padbind.action.trainer", &[&super::trainer::label(k)]),
@@ -423,9 +456,215 @@ fn set_pad_binding(s: &mut State, i: usize, to: usize) {
     }
 }
 
+/// Option `i`'s hotkeys as its row shows them: its pad combinations, then its key.
+fn hotkey_shown(i: usize, playstation: bool) -> String {
+    let pad = bindings::combos_of(Action::Trainer(i)).into_iter().map(|c| c.shown(playstation));
+    let key = Some(crate::trainer::key(i)).filter(|&k| k != 0).map(|k| super::trainer::key_name(k).to_uppercase());
+    pad.chain(key).collect::<Vec<_>>().join("  /  ")
+}
+
+/// What a hotkey is shown as.
+fn hotkey_name(h: Hotkey) -> String {
+    match h {
+        Hotkey::Pad(c) => c.shown(crate::modules::gameinput::playstation_pad_present()),
+        Hotkey::Key(k) => super::trainer::key_name(k),
+    }
+}
+
+/// Darner's own keys: the menus and panels they open, never a trainer key.
+const DARNERS_KEYS: [u8; 6] = [0x1B, 0x70, 0x72, 0x76, 0x79, 0x7A];
+
+/// Who has `h` now, but option `i` (a locale-ready name), or why it cannot be had (`Err`).
+fn hotkey_owner(h: Hotkey, i: usize) -> Result<Option<String>, String> {
+    match h {
+        Hotkey::Pad(c) => {
+            if let Some(why) = bindings::refusal(c) {
+                return Err(t(why).to_owned());
+            }
+            Ok(match bindings::bound_at(c) {
+                Action::Title => None,
+                Action::Trainer(j) if j == i => None,
+                Action::Trainer(j) => Some(super::trainer::label(j)),
+                other => Some(pad_action_name(other)),
+            })
+        }
+        Hotkey::Key(k) if k & 0xFF00 == 0 && DARNERS_KEYS.contains(&(k as u8)) => Err(t("trainer.combo.darner_key").to_owned()),
+        Hotkey::Key(k) => Ok(crate::trainer::key_owner(k, i).map(super::trainer::label)),
+    }
+}
+
+/// The Trainer tab's Set hotkey for option `i` (Triangle / Y, F or H on its row).
+pub(super) fn start_capture(s: &mut State, i: usize) {
+    s.menu.look.capture =
+        Some(Capture { option: i, since: std::time::Instant::now(), wait: true, pad: 0, keys: Vec::new(), replace: None });
+    // The menu's own pad bindings do not act while it listens.
+    bindings::finding(true);
+    s.menu.note = Some(darner_core::i18n::format("trainer.hotkey.prompt", &[&super::trainer::label(i)]));
+}
+
+fn stop_capture(s: &mut State, note: String) {
+    s.menu.look.capture = None;
+    bindings::finding(false);
+    s.menu.note = Some(note);
+}
+
+/// Option `i`'s pad combinations all unbound (in force and in the file).
+fn clear_pad_hotkeys(s: &mut State, i: usize) {
+    for c in bindings::combos_of(Action::Trainer(i)) {
+        bindings::set_combo(c, Action::Title);
+        s.file.set_in(&c.key(), "default", bindings::SECTION);
+    }
+}
+
+/// `h` given to option `i` (its old one of the same kind let go), and saved: the note.
+fn bind_hotkey(s: &mut State, i: usize, h: Hotkey) -> String {
+    match h {
+        Hotkey::Pad(c) => {
+            clear_pad_hotkeys(s, i);
+            let action = Action::Trainer(i);
+            bindings::set_combo(c, action);
+            s.file.set_in(&c.key(), &action.text(), bindings::SECTION);
+            if let Err(e) = super::save(&s.path, &s.file.text()) {
+                return darner_core::i18n::format("look.padbind.not_saved", &[&e]);
+            }
+            println!("settings       trainer: {} = {}", c.key(), action.text());
+        }
+        Hotkey::Key(k) => {
+            if let Err(e) = super::trainer::bind_key(&s.path, i, k) {
+                return e;
+            }
+        }
+    }
+    darner_core::i18n::format("trainer.hotkey.bound", &[&super::trainer::label(i), &hotkey_name(h)])
+}
+
+/// What a poll's newly pressed input asks of Set hotkey.
+#[derive(Debug, PartialEq, Eq)]
+enum Asked {
+    Nothing,
+    Cancel,
+    Clear,
+    /// A lone title button: it needs a modifier.
+    NeedsModifier,
+    Set(Hotkey),
+}
+
+/// Reads one poll for Set hotkey: `pad` and `keys` held now, `pad_before` and
+/// `keys_before` at the last poll (the bits are `bindings::BUTTONS`').
+fn capture_step(pad: u32, pad_before: u32, keys: &[u8], keys_before: &[u8]) -> Asked {
+    use crate::modules::gameinput::bindings::{BUTTONS, MODIFIERS};
+    // A key: Esc cancels, Delete or Backspace clears, any other with the Ctrl, Shift, Alt held.
+    if let Some(&vk) = keys.iter().find(|&&vk| !keys_before.contains(&vk) && crate::trainer::modifier_of(vk) == 0) {
+        return match vk {
+            0x1B => Asked::Cancel,
+            0x2E | 0x08 => Asked::Clear,
+            vk => Asked::Set(Hotkey::Key(u16::from(mouse::normalize_rebind_vk(vk)) | crate::trainer::modifiers_held(keys, vk))),
+        };
+    }
+    let newly = pad & !pad_before;
+    let is_modifier = |b: usize| MODIFIERS.iter().any(|&(m, _)| m == b);
+    // The newest press that is no modifier (the touchpad's click over the View it gives).
+    let Some(button) = (0..BUTTONS.len()).rev().find(|&b| newly & BUTTONS[b].bit != 0 && !is_modifier(b)) else {
+        return Asked::Nothing;
+    };
+    let held_before = pad & !newly;
+    let modifier = MODIFIERS.iter().position(|&(m, _)| held_before & BUTTONS[m].bit != 0);
+    let combo = bindings::Combo { modifier, button };
+    match (modifier, BUTTONS[button].key) {
+        (None, "b") => Asked::Cancel,
+        (None, "x") => Asked::Clear,
+        _ if modifier.is_none() && bindings::refusal(combo).is_some() => Asked::NeedsModifier,
+        _ => Asked::Set(Hotkey::Pad(combo)),
+    }
+}
+
+/// One poll while Set hotkey listens: none when it does not, else whether the
+/// menu is to be drawn again (and the press kept from it).
+pub(super) fn capture_poll(s: &mut State, held: u32, raw_vks: &[u8], now: std::time::Instant) -> Option<bool> {
+    let c = s.menu.look.capture.clone()?;
+    let pad = bindings::raw_held();
+    if now.duration_since(c.since) >= CAPTURE_FOR {
+        stop_capture(s, t("trainer.hotkey.timeout").to_owned());
+        return Some(true);
+    }
+    if c.wait {
+        if pad == 0 && raw_vks.is_empty() && held & (CONFIRM | RESET_ALL) == 0 {
+            s.menu.look.capture = Some(Capture { wait: false, pad: 0, keys: Vec::new(), ..c });
+        }
+        return Some(false);
+    }
+    let asked = capture_step(pad, c.pad, raw_vks, &c.keys);
+    if let Some(live) = s.menu.look.capture.as_mut() {
+        live.pad = pad;
+        live.keys = raw_vks.to_vec();
+    }
+    let i = c.option;
+    match asked {
+        Asked::Nothing => Some(false),
+        Asked::Cancel => {
+            stop_capture(s, t("trainer.hotkey.cancelled").to_owned());
+            Some(true)
+        }
+        Asked::Clear => {
+            clear_pad_hotkeys(s, i);
+            let note = match super::save(&s.path, &s.file.text()).map_err(|e| e.to_string()).and_then(|()| super::trainer::bind_key(&s.path, i, 0)) {
+                Ok(()) => darner_core::i18n::format("trainer.hotkey.cleared", &[&super::trainer::label(i)]),
+                Err(e) => e,
+            };
+            stop_capture(s, note);
+            Some(true)
+        }
+        Asked::NeedsModifier => {
+            s.menu.note = Some(t("trainer.combo.needs_modifier").to_owned());
+            Some(true)
+        }
+        Asked::Set(h) => match hotkey_owner(h, i) {
+            Err(why) => {
+                s.menu.note = Some(darner_core::i18n::format("trainer.hotkey.refused", &[&hotkey_name(h), &why]));
+                Some(true)
+            }
+            Ok(Some(owner)) if c.replace != Some(h) => {
+                if let Some(live) = s.menu.look.capture.as_mut() {
+                    live.replace = Some(h);
+                }
+                s.menu.note = Some(darner_core::i18n::format("trainer.hotkey.taken", &[&hotkey_name(h), &owner]));
+                Some(true)
+            }
+            Ok(_) => {
+                let note = bind_hotkey(s, i, h);
+                stop_capture(s, note);
+                Some(true)
+            }
+        },
+    }
+}
+
+/// H on a trainer option's row: Set hotkey, as Triangle / Y / F.
+pub(super) fn hotkey_key(s: &mut State, fresh: &[u8]) -> bool {
+    if !fresh.contains(&0x48) || s.menu.look.capture.is_some() || s.menu.look.bar.is_some() || s.menu.look.choosing.is_some() {
+        return false;
+    }
+    let tabs = tabs(s);
+    let tab = s.menu.look.tab.min(tabs.len() - 1);
+    if tabs[tab].name != TRAINER {
+        return false;
+    }
+    let list = rows(&tabs[tab]);
+    let at = s.menu.look.row.get(tab).copied().unwrap_or(0).min(list.len().saturating_sub(1));
+    match list.get(at) {
+        Some(&Item::Trainer(i)) => {
+            start_capture(s, i);
+            true
+        }
+        _ => false,
+    }
+}
+
 /// FIND A BUTTON no longer waits (F1 closed, or it found one).
 pub(super) fn stop_finding(s: &mut State) {
     s.menu.look.finding = None;
+    // Set hotkey too (F1 closed): nothing is bound.
+    s.menu.look.capture = None;
     bindings::finding(false);
 }
 
@@ -475,7 +714,6 @@ fn fill_bindings(tabs: &mut [Tab], profile: mouse::Profile) {
             .chain(mouse::CONTROLS.iter().enumerate()
                 .filter(|(_, meta)| mouse::supports_binding(profile, meta.key))
                 .map(|(i, _)| Item::Bind(i)))
-            .chain((0..crate::trainer::ACTIONS.len()).map(Item::TrainerKey))
             .chain(std::iter::once(Item::ResetControls))
             .collect();
     }
@@ -623,13 +861,11 @@ fn tabs(s: &State) -> Vec<Tab> {
     });
     // The trainer's tab, after Controls (`super::trainer`).
     let after_controls = tabs.iter().position(|t| t.name == "look.tab.controls").map_or(tabs.len(), |i| i + 1);
-    tabs.insert(after_controls, Tab {
-        name: TRAINER,
-        sections: super::trainer::sections()
-            .into_iter()
-            .map(|(title, items)| Section { title, items: items.into_iter().map(Item::Trainer).collect() })
-            .collect(),
-    });
+    // Don't tempt me: no Trainer tab.
+    if !crate::trainer::locked() {
+        let title = super::trainer::page().map_or(TRAINER_OPTIONS, super::trainer::section_key);
+        tabs.insert(after_controls, Tab { name: TRAINER, sections: vec![Section { title, items: trainer_rows() }] });
+    }
     fill_bindings(&mut tabs, mouse::profile());
     fill_pad_bindings(&mut tabs);
     // Tested options this layout does not name: under "Other" in the first tab.
@@ -679,6 +915,13 @@ fn tabs(s: &State) -> Vec<Tab> {
                 }
             }
         }
+        // The trainer's options too, their section's page open or not: by name, section and hotkey.
+        for (i, d) in crate::trainer::ACTIONS.iter().enumerate().filter(|_| !crate::trainer::locked()) {
+            let name = format!("{} {} {}", super::trainer::label(i), t(d.section.locale_key()), hotkey_shown(i, false)).to_lowercase();
+            if !words.is_empty() && words.iter().all(|w| name.contains(w.as_str())) && !found.contains(&Item::Trainer(i)) {
+                found.push(Item::Trainer(i));
+            }
+        }
         tabs.push(Tab { name: SEARCH, sections: vec![Section { title: RESULTS, items: found }] });
     }
     tabs
@@ -698,7 +941,9 @@ fn label_of(s: &State, item: Item) -> String {
         Item::Text => t("look.text.label").to_owned(),
         Item::Neural(k) => neural::label(k),
         Item::Trainer(i) => super::trainer::label(i),
-        Item::TrainerKey(i) => super::trainer::key_label(i),
+        Item::TrainerFold(k) => super::trainer::fold_label(k),
+        Item::TrainerVehicle(c) => super::trainer::class_label(c),
+        Item::TrainerTempt => t("trainer.tempt.label").to_owned(),
         Item::Heap => t("look.heap.label").to_owned(),
         Item::See => t("look.see.label").to_owned(),
         Item::Console => t("look.console.label").to_owned(),
@@ -722,7 +967,7 @@ pub(super) fn searching(s: &State) -> bool {
 /// it; while open, letters, digits and spaces type, Backspace takes one back and Esc
 /// closes it. Whether the menu is to be painted again.
 pub(super) fn search_input(s: &mut State, pressed: &[u8]) -> bool {
-    if s.menu.look.choosing.is_some() || s.menu.look.ask_reset || super::tools::list_open() {
+    if s.menu.look.choosing.is_some() || (s.menu.look.ask_reset || s.menu.look.ask_tempt) || super::tools::list_open() {
         return false;
     }
     let Some(mut words) = s.menu.look.search.clone() else {
@@ -1192,6 +1437,10 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         Item::Neural(k) => {
             s.menu.note = neural::set(&s.path, k, Some(to)).err();
         }
+        Item::TrainerVehicle(c) => {
+            super::trainer::pick_vehicle(c, to);
+            s.menu.note = Some(super::trainer::spawn_picked(c));
+        }
         Item::Trainer(i) => {
             if let Some(note) = super::trainer::set(&s.path, i, to == 1) {
                 s.menu.note = Some(note);
@@ -1248,7 +1497,8 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         | Item::SaveQuit
         | Item::SaveNow
         | Item::Bind(_)
-        | Item::TrainerKey(_)
+        | Item::TrainerFold(_)
+        | Item::TrainerTempt
         | Item::ResetControls => {}
     }
 }
@@ -1277,7 +1527,7 @@ pub(super) fn mouse(s: &mut State) -> bool {
     if menu::rebinding(s).is_some() { return false; }
     let mut changed = false;
     if notches != 0 {
-        if s.menu.look.choosing.is_some() || s.menu.look.ask_reset {
+        if s.menu.look.choosing.is_some() || (s.menu.look.ask_reset || s.menu.look.ask_tempt) {
             // A value list or the question: the wheel steps through it.
             let act = if notches > 0 { UP } else { DOWN };
             for _ in 0..notches.unsigned_abs().min(8) {
@@ -1336,7 +1586,7 @@ fn hover(s: &mut State, point: Option<(u32, u32)>) -> bool {
         return changed;
     }
     s.menu.look.last_cursor = point;
-    if s.menu.look.choosing.is_some() || s.menu.look.ask_reset {
+    if s.menu.look.choosing.is_some() || (s.menu.look.ask_reset || s.menu.look.ask_tempt) {
         return changed;
     }
     // A restart's "press again" stands only where it was said: a new focus drops it.
@@ -1399,7 +1649,7 @@ fn click(s: &mut State, hit: dmenu::Hit) {
             s.menu.look.choosing = None;
             s.menu.note = None;
         }
-        dmenu::Hit::Row { row, back } => {
+        dmenu::Hit::Row { row, back, tag } => {
             let item = row_item(s, row);
             let tab = s.menu.look.tab;
             if s.menu.look.row.len() <= tab {
@@ -1412,6 +1662,22 @@ fn click(s: &mut State, hit: dmenu::Hit) {
             s.menu.look.row[tab] = item;
             s.menu.look.bar = None;
             s.menu.look.choosing = None;
+            // A trainer option's hotkey slot: Set hotkey.
+            let tabs = tabs(s);
+            let list = rows(&tabs[tab.min(tabs.len() - 1)]);
+            if tag && let Some(&Item::Trainer(i)) = list.get(item) {
+                start_capture(s, i);
+                return;
+            }
+            // A trainer section's card, Don't tempt me, a trainer action and a vehicle (but
+            // its back arrow): as Enter.
+            if matches!(list.get(item), Some(Item::TrainerFold(_) | Item::TrainerTempt))
+                || (!back && matches!(list.get(item), Some(Item::TrainerVehicle(_))))
+                || matches!(list.get(item), Some(&Item::Trainer(i)) if !super::trainer::is_toggle(i))
+            {
+                act_on(s, CONFIRM);
+                return;
+            }
             act_on(s, if back { LEFT } else { RIGHT });
         }
         // A trigger opens its menu and closes it again; another place acts at once.
@@ -1519,6 +1785,17 @@ pub(super) fn act_on(s: &mut State, act: u32) {
         super::tools::list_act(s, act);
         return;
     }
+    // Don't tempt me? Yes or no, nothing else.
+    if s.menu.look.ask_tempt {
+        if act & CONFIRM != 0 {
+            s.menu.look.ask_tempt = false;
+            s.menu.note = super::trainer::lock(&s.path);
+            s.menu.look.tab = tab.saturating_sub(1);
+        } else if act & BACK != 0 {
+            s.menu.look.ask_tempt = false;
+        }
+        return;
+    }
     // Reset the tab? Yes or no, nothing else.
     if s.menu.look.ask_reset {
         if act & CONFIRM != 0 {
@@ -1562,9 +1839,20 @@ pub(super) fn act_on(s: &mut State, act: u32) {
     // takes one, whose value left and right then change until Enter or back lets it go.
     let cards = if tabs[tab].name == QUICK && s.menu.look.search.is_none() {
         tabs[tab].sections.first().map_or(0, |c| c.items.len())
+    } else if tabs[tab].name == TRAINER {
+        trainer_cards()
     } else {
         0
     };
+    // Back on a trainer section's page: to the cards, on its card.
+    if act & BACK != 0
+        && tabs[tab].name == TRAINER
+        && let Some(k) = super::trainer::page()
+    {
+        super::trainer::set_page(None);
+        s.menu.look.row[tab] = k;
+        return;
+    }
     if at >= cards || act & (PREV_PAGE | NEXT_PAGE) != 0 {
         s.menu.look.editing = false;
     }
@@ -1605,6 +1893,11 @@ pub(super) fn act_on(s: &mut State, act: u32) {
         s.menu.look.tab = (tab + n - 1) % n;
     } else if act & NEXT_PAGE != 0 {
         s.menu.look.tab = (tab + 1) % n;
+    } else if act & RESET_ALL != 0 && tabs[tab].name == TRAINER {
+        match list.get(at) {
+            Some(&Item::Trainer(i)) => start_capture(s, i),
+            _ => s.menu.note = Some(t("trainer.hotkey.pick").to_owned()),
+        }
     } else if act & RESET_ALL != 0 {
         s.menu.look.ask_reset = true;
     } else if act & CONFIRM != 0
@@ -1652,12 +1945,26 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                     s.menu.note = Some(super::trainer::run(i));
                 }
             }
-            Some(&Item::TrainerKey(i)) => {
-                if act & RESET != 0 {
-                    s.menu.note = Some(super::trainer::clear_key(&s.path, i));
-                } else if act & CONFIRM != 0 {
-                    menu::start_rebind(s, super::trainer::KEY_ROW_BASE + i);
-                    s.menu.note = Some(t("trainer.key.listening").to_owned());
+            Some(&Item::TrainerFold(k)) => {
+                if act & CONFIRM != 0 {
+                    super::trainer::set_page(Some(k));
+                    s.menu.look.row[tab] = 0;
+                }
+            }
+            // Left and right pick a vehicle, Enter spawns it.
+            Some(&Item::TrainerVehicle(c)) => {
+                if act & CONFIRM != 0 {
+                    s.menu.note = Some(super::trainer::spawn_picked(c));
+                } else {
+                    let (all, at) = super::trainer::class_values(c);
+                    let n = all.len().max(1);
+                    let to = if act & RESET != 0 { 0 } else if back { (at + n - 1) % n } else { (at + 1) % n };
+                    super::trainer::pick_vehicle(c, to);
+                }
+            }
+            Some(Item::TrainerTempt) => {
+                if act & RESET == 0 {
+                    s.menu.look.ask_tempt = true;
                 }
             }
             Some(&Item::Neural(k)) => {
@@ -1885,6 +2192,8 @@ struct View {
     words: Words,
     /// Per line: the tags beside its value.
     tags: Vec<Vec<(String, dmenu::Mark)>>,
+    /// Per line: how its row is drawn.
+    kinds: Vec<dmenu::RowKind>,
     /// QUICK's cards (`dmenu::MenuView::quick`), the search's words, and the cards beside the values.
     quick: usize,
     search: Option<String>,
@@ -2084,14 +2393,29 @@ fn view(s: &State) -> View {
                         pending: false,
                     }
                 }
-                Item::TrainerKey(i) => {
-                    let value = if menu::rebinding(s) == Some(super::trainer::KEY_ROW_BASE + i) {
-                        t("look.bind.press").to_owned()
-                    } else {
-                        super::trainer::key_shown(i)
-                    };
+                Item::TrainerVehicle(c) => {
+                    let (values, at) = super::trainer::class_values(c);
                     Line::Row {
-                        label: super::trainer::key_label(i),
+                        label: super::trainer::class_label(c),
+                        value: values.get(at).cloned().unwrap_or_default(),
+                        values,
+                        control: Control::Choice,
+                        dim: !crate::trainer::ready(),
+                        pending: false,
+                    }
+                }
+                Item::TrainerTempt => Line::Row {
+                    label: t("trainer.tempt.label").to_owned(),
+                    value: t("menu.choice.off").to_owned(),
+                    values: vec![t("menu.choice.off").to_owned(), t("menu.choice.on").to_owned()],
+                    control: Control::Switch(false),
+                    dim: false,
+                    pending: false,
+                },
+                Item::TrainerFold(k) => {
+                    let value = super::trainer::fold_value(k);
+                    Line::Row {
+                        label: super::trainer::fold_label(k),
                         values: vec![value.clone()],
                         value,
                         control: Control::Choice,
@@ -2281,20 +2605,16 @@ fn view(s: &State) -> View {
                     Some((text, false)) => darner_core::i18n::format("look.padbind.macro_bad", &[&(m + 1), &text]),
                 });
             }
-            let (b, chord) = bindings::row_button(i);
-            if chord {
-                notes.push(t("look.padbind.chord_note").to_owned());
+            if matches!(now, Action::Trainer(_)) {
+                notes.push(t("look.padbind.trainer_note").to_owned());
             }
-            if matches!(now, Action::Trainer(_)) && !crate::trainer::ready() {
-                notes.push(t("trainer.not_ready").to_owned());
-            }
-            if bindings::BUTTONS[b].bit & crate::modules::gameinput::extra_pad_buttons() != 0 {
+            if bindings::BUTTONS[i].bit & crate::modules::gameinput::extra_pad_buttons() != 0 {
                 notes.push(t("look.padbind.extra_note").to_owned());
             }
             notes.push(t("look.padbind.while_menu").to_owned());
             (
                 pad_button_name(i),
-                t(if chord { "look.padbind.chord_about" } else { "look.padbind.about" }).to_owned(),
+                t("look.padbind.about").to_owned(),
                 bindings::ACTIONS.iter().map(|&a| (pad_action_name(a), a == now)).collect(),
                 notes,
             )
@@ -2320,14 +2640,25 @@ fn view(s: &State) -> View {
         Some(&Item::Trainer(i)) => {
             let (values, at) = super::trainer::values(i);
             let options = if super::trainer::is_toggle(i) { values.into_iter().enumerate().map(|(j, v)| (v, j == at)).collect() } else { Vec::new() };
-            (super::trainer::label(i), super::trainer::about(i), options, super::trainer::notes())
+            let mut notes = super::trainer::notes();
+            notes.insert(0, match s.menu.look.capture.as_ref().filter(|c| c.option == i) {
+                Some(_) => darner_core::i18n::format("trainer.hotkey.prompt", &[&super::trainer::label(i)]),
+                None => t("trainer.hotkey.how").to_owned(),
+            });
+            (super::trainer::label(i), super::trainer::about(i), options, notes)
         }
-        Some(&Item::TrainerKey(i)) => (
-            super::trainer::key_label(i),
-            t("trainer.key.about").to_owned(),
+        Some(&Item::TrainerFold(k)) => (
+            super::trainer::fold_label(k),
+            t("trainer.fold.about").to_owned(),
             Vec::new(),
-            vec![t("trainer.key.saved").to_owned()],
+            vec![t("trainer.hotkey.how").to_owned()],
         ),
+        Some(&Item::TrainerVehicle(c)) => {
+            let mut notes = super::trainer::notes();
+            notes.insert(0, t("trainer.vehicles.how").to_owned());
+            (super::trainer::class_label(c), t("trainer.vehicles.about").to_owned(), Vec::new(), notes)
+        }
+        Some(Item::TrainerTempt) => (t("trainer.tempt.label").to_owned(), t("trainer.tempt.about").to_owned(), Vec::new(), Vec::new()),
         Some(&Item::Neural(k)) => {
             let r = neural::row(k);
             let options = r.values.into_iter().enumerate().map(|(i,v)| (v, i == r.at)).collect();
@@ -2495,6 +2826,7 @@ fn view(s: &State) -> View {
     // restart, listening for a key, and a key two controls share (that did not by default).
     let bound: Vec<String> = (0..mouse::CONTROLS.len()).map(binding_shown).collect();
     let unbound = t("look.bind.none");
+    let playstation = crate::modules::gameinput::playstation_pad_present();
     let mut tags = vec![Vec::new(); lines.len()];
     for &(line, item) in &line_items {
         let mut row: Vec<(String, dmenu::Mark)> = Vec::new();
@@ -2508,8 +2840,23 @@ fn view(s: &State) -> View {
         match item {
             Item::Opt(o) if s.opts[o].def.page == Page::Untested => row.push((upper(t("look.tag.untested"), chinese), dmenu::Mark::Quiet)),
             Item::Bind(i) if menu::rebinding(s) == Some(i) => row.push((upper(t("look.tag.listening"), chinese), dmenu::Mark::Info)),
-            Item::TrainerKey(i) if menu::rebinding(s) == Some(super::trainer::KEY_ROW_BASE + i) => {
-                row.push((upper(t("look.tag.listening"), chinese), dmenu::Mark::Info))
+            Item::Trainer(i) if s.menu.look.capture.as_ref().is_some_and(|c| c.option == i) => {
+                row.push((upper(t("trainer.hotkey.tag"), chinese), dmenu::Mark::Info))
+            }
+            // Its hotkey slot: what is bound, or SET HOTKEY (a click on it, as Triangle / Y).
+            Item::Trainer(i) => match hotkey_shown(i, playstation) {
+                // SET HOTKEY on the row picked only; a hotkey bound on every row.
+                h if h.is_empty() => {
+                    if line == picked {
+                        row.push((upper(t("look.foot.set_hotkey"), chinese), dmenu::Mark::Info));
+                    }
+                }
+                h => row.push((h, dmenu::Mark::Quiet)),
+            },
+            Item::TrainerVehicle(c) => {
+                if let Some(stage) = super::trainer::spawn_stage_of(c) {
+                    row.push((upper(t(stage), chinese), dmenu::Mark::Info));
+                }
             }
             Item::PadFind if s.menu.look.finding.is_some() => row.push((upper(t("look.padbind.find.tag"), chinese), dmenu::Mark::Info)),
             Item::Bind(i) if bound[i] != unbound => {
@@ -2529,8 +2876,24 @@ fn view(s: &State) -> View {
         tags[line] = row;
     }
     // QUICK's cards: its first section's rows.
-    let quick = if tabs[tab].name == QUICK { tabs[tab].sections.first().map_or(0, |sec| sec.items.len()) } else { 0 };
+    let quick = if tabs[tab].name == QUICK {
+        tabs[tab].sections.first().map_or(0, |sec| sec.items.len())
+    } else if tabs[tab].name == TRAINER && s.menu.look.search.is_none() {
+        trainer_cards()
+    } else {
+        0
+    };
+    // Per line: drawn as a button (a trainer action).
+    let mut kinds = vec![dmenu::RowKind::Plain; lines.len()];
+    for &(line, item) in &line_items {
+        if let Item::Trainer(i) = item
+            && !super::trainer::is_toggle(i)
+        {
+            kinds[line] = dmenu::RowKind::Action;
+        }
+    }
     let mut view = View {
+        kinds,
         tags,
         quick,
         search: s.menu.look.search.clone(),
@@ -2555,19 +2918,19 @@ fn view(s: &State) -> View {
         pad: s.menu.look.pad,
         playstation: s.menu.look.pad && crate::modules::gameinput::playstation_pad_present(),
         editing: s.menu.look.editing,
-        ask_reset: s.menu.look.ask_reset,
+        ask_reset: s.menu.look.ask_reset || s.menu.look.ask_tempt,
         see: menu::see(s),
         text: text_size(s).2,
         words: Words {
             buttons: [
-                (upper(t("look.foot.reset_all"), chinese), 'Y'),
+                (upper(t(if tabs[tab].name == TRAINER { "look.foot.set_hotkey" } else { "look.foot.reset_all" }), chinese), 'Y'),
                 (upper(t("look.foot.reset_default"), chinese), 'X'),
                 (upper(t("look.foot.switch_tab"), chinese), 'T'),
                 (upper(t("look.foot.select"), chinese), 'A'),
                 (upper(t("look.foot.back"), chinese), 'B'),
             ],
-            reset_title: upper(t("look.reset.title"), chinese),
-            reset_text: t("look.reset.text").to_owned(),
+            reset_title: upper(t(if s.menu.look.ask_tempt { "trainer.tempt.ask_title" } else { "look.reset.title" }), chinese),
+            reset_text: t(if s.menu.look.ask_tempt { "trainer.tempt.ask_text" } else { "look.reset.text" }).to_owned(),
             yes: upper(t("look.reset.yes"), chinese),
             no: upper(t("look.reset.no"), chinese),
         },
@@ -2591,6 +2954,7 @@ fn view(s: &State) -> View {
         view.notes = Vec::new();
         view.choosing = None;
         view.tags = vec![Vec::new(); view.lines.len()];
+        view.kinds = vec![dmenu::RowKind::Plain; view.lines.len()];
         view.quick = 0;
         view.bar = None;
     }
@@ -2797,7 +3161,8 @@ fn darner_view(v: &View) -> dmenu::MenuView {
                 let label = if v.chinese { label.clone() } else { label.to_uppercase() };
                 let value = if v.chinese { value.clone() } else { value.to_uppercase() };
                 let tags = v.tags.get(n).cloned().unwrap_or_default();
-                dmenu::MenuRow::Setting { label, value, tone, toggle, place, pending: *pending, dim: *dim, tags }
+                let kind = v.kinds.get(n).copied().unwrap_or_default();
+                dmenu::MenuRow::Setting { label, value, tone, toggle, place, pending: *pending, dim: *dim, tags, kind }
             }
         })
         .collect();
@@ -3243,7 +3608,7 @@ mod tests {
         assert_eq!(all, (0..crate::trainer::ACTIONS.len()).collect::<Vec<_>>());
         for (title, items) in &sections {
             assert!(darner_core::i18n::lookup(title).is_some(), "{title} has no text");
-            assert!(!items.is_empty(), "{title} is empty");
+            assert!(!items.is_empty() || *title == "trainer.section.spawn", "{title} is empty");
         }
         assert!(darner_core::i18n::lookup(TRAINER).is_some());
         for d in crate::trainer::ACTIONS {
@@ -3255,19 +3620,137 @@ mod tests {
     }
 
     #[test]
+    fn the_trainer_tab_is_cards_and_a_page_per_section() {
+        let was = super::super::trainer::page();
+        let n = crate::trainer::Section::ALL.len();
+        super::super::trainer::set_page(None);
+        let cards = trainer_rows();
+        assert_eq!(cards[..=n], (0..=n).map(Item::TrainerFold).collect::<Vec<_>>()[..], "a card per section, then Bound hotkeys");
+        assert_eq!(cards[n + 1], Item::TrainerTempt, "Don't tempt me under the cards");
+        assert_eq!(trainer_cards(), n + 1);
+        super::super::trainer::set_page(Some(0));
+        let player = super::super::trainer::sections()[0].1.clone();
+        assert_eq!(trainer_rows(), player.iter().map(|&i| Item::Trainer(i)).collect::<Vec<_>>());
+        assert_eq!(trainer_cards(), 0);
+        let spawn = crate::trainer::Section::ALL.iter().position(|&x| x == crate::trainer::Section::Spawn).unwrap();
+        super::super::trainer::set_page(Some(spawn));
+        let classes = trainer_rows();
+        assert_eq!(classes.len(), crate::trainer::VEHICLE_CLASSES.len());
+        assert!(classes.iter().all(|i| matches!(i, Item::TrainerVehicle(_))));
+        super::super::trainer::set_page(was);
+        for c in crate::trainer::VEHICLE_CLASSES {
+            let key = format!("trainer.vehicles.{}", c.key);
+            assert!(darner_core::i18n::lookup(&key).is_some(), "{key} has no text");
+            assert!(!c.vehicles.is_empty());
+        }
+        for key in [
+            TRAINER_OPTIONS, "trainer.fold.about", "trainer.fold.value", "trainer.fold.bound_value", "trainer.fold.vehicles",
+            "trainer.section.bound", "look.foot.set_hotkey", "trainer.tempt.label", "trainer.tempt.about", "trainer.tempt.ask_title",
+            "trainer.tempt.ask_text", "trainer.vehicles.how", "trainer.vehicles.about",
+        ] {
+            assert!(darner_core::i18n::lookup(key).is_some(), "{key} has no text");
+        }
+    }
+
+    #[test]
+    fn set_hotkey_reads_a_combination_from_the_pad_or_the_keys() {
+        let b = |n: &str| bindings::button_index(n).unwrap();
+        let bit = |n: &str| bindings::BUTTONS[b(n)].bit;
+        let (a, circle, view, x) = (bit("a"), bit("b"), bit("view"), bit("x"));
+        let (create, paddle, touchpad) = (bit("create"), bit("paddle_r1"), bit("touchpad"));
+        let pad = |modifier: Option<usize>, button: &str| Asked::Set(Hotkey::Pad(bindings::Combo { modifier, button: b(button) }));
+        // Create held, then Square.
+        assert_eq!(capture_step(create | x, create, &[], &[]), pad(Some(0), "x"));
+        // View held, then B (the Xbox way).
+        assert_eq!(capture_step(view | circle, view, &[], &[]), pad(Some(1), "b"));
+        // Both at once: no modifier was held first, so a lone A, which needs one.
+        assert_eq!(capture_step(create | a, 0, &[], &[]), Asked::NeedsModifier);
+        // A modifier alone waits for the button.
+        assert_eq!(capture_step(create, 0, &[], &[]), Asked::Nothing);
+        // Lone: Circle cancels, Square clears, a paddle binds, Cross needs a modifier.
+        assert_eq!(capture_step(circle, 0, &[], &[]), Asked::Cancel);
+        assert_eq!(capture_step(x, 0, &[], &[]), Asked::Clear);
+        assert_eq!(capture_step(paddle, 0, &[], &[]), pad(None, "paddle_r1"));
+        assert_eq!(capture_step(a, 0, &[], &[]), Asked::NeedsModifier);
+        // The touchpad's click (it gives View too) with Create: read as Create + touchpad (refused later).
+        assert_eq!(capture_step(create | touchpad | view, create, &[], &[]), pad(Some(0), "touchpad"));
+        // Keys: Ctrl + H, Esc, Delete; a modifier alone waits.
+        assert_eq!(capture_step(0, 0, &[0xA2, 0x48], &[0xA2]), Asked::Set(Hotkey::Key(0x48 | crate::trainer::CTRL)));
+        assert_eq!(capture_step(0, 0, &[0x1B], &[]), Asked::Cancel);
+        assert_eq!(capture_step(0, 0, &[0x2E], &[]), Asked::Clear);
+        assert_eq!(capture_step(0, 0, &[0xA0], &[]), Asked::Nothing);
+        // A key held from before is no press.
+        assert_eq!(capture_step(0, 0, &[0x48], &[0x48]), Asked::Nothing);
+    }
+
+    #[test]
+    fn set_hotkey_refuses_darners_own_and_names_who_has_one() {
+        let _one = super::super::STATE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let b = |n: &str| bindings::button_index(n).unwrap();
+        let heal = crate::trainer::action_index("heal").unwrap();
+        let flip = crate::trainer::action_index("flip").unwrap();
+        let combo = |m: usize, n: &str| Hotkey::Pad(bindings::Combo { modifier: Some(m), button: b(n) });
+        assert!(hotkey_owner(combo(0, "menu"), heal).is_err(), "Create + Options is the F1 menu");
+        assert!(hotkey_owner(combo(0, "touchpad"), heal).is_err(), "Create + touchpad is first / third person");
+        assert!(hotkey_owner(combo(1, "menu"), heal).is_err(), "View + Menu is the F1 menu");
+        assert!(hotkey_owner(Hotkey::Key(0x70), heal).is_err(), "F1");
+        assert_eq!(hotkey_owner(Hotkey::Key(0x70 | crate::trainer::CTRL), heal), Ok(None), "Ctrl + F1 is free");
+        // A combination saved by the old Create list keeps working and shows on its row.
+        bindings::load([("bind_create_x", "trainer:heal"), ("bind_view_a", "menu")]);
+        assert_eq!(hotkey_shown(heal, true), "CREATE + SQUARE");
+        assert_eq!(hotkey_shown(heal, false), "CREATE + X");
+        assert_eq!(hotkey_owner(combo(0, "x"), flip), Ok(Some(super::super::trainer::label(heal))));
+        assert_eq!(hotkey_owner(combo(0, "x"), heal), Ok(None), "its own");
+        assert_eq!(hotkey_owner(combo(1, "a"), flip), Ok(Some(pad_action_name(Action::Menu))));
+        bindings::load(std::iter::empty());
+    }
+
+    #[test]
+    fn a_hotkey_set_moves_to_its_new_option_and_is_saved() {
+        let _one = super::super::STATE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("darner-hotkey-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut s = state();
+        s.path = dir.join("settings.ini");
+        s.file = super::super::file::File::parse("[controller]\nbind_create_x = trainer:heal\n");
+        bindings::load([("bind_create_x", "trainer:heal")]);
+        let b = |n: &str| bindings::button_index(n).unwrap();
+        let heal = crate::trainer::action_index("heal").unwrap();
+        let flip = crate::trainer::action_index("flip").unwrap();
+        let create_x = bindings::Combo { modifier: Some(0), button: b("x") };
+        let view_y = bindings::Combo { modifier: Some(1), button: b("y") };
+        // Flip takes Create + Square from heal; then View + Triangle replaces flip's.
+        bind_hotkey(&mut s, flip, Hotkey::Pad(create_x));
+        assert_eq!(bindings::combos_of(Action::Trainer(heal)), vec![]);
+        assert_eq!(bindings::combos_of(Action::Trainer(flip)), vec![create_x]);
+        bind_hotkey(&mut s, flip, Hotkey::Pad(view_y));
+        assert_eq!(bindings::combos_of(Action::Trainer(flip)), vec![view_y]);
+        let text = std::fs::read_to_string(&s.path).unwrap_or_default();
+        // A key combination is kept in trainer.ini, beside it.
+        bind_hotkey(&mut s, heal, Hotkey::Key(0x48 | crate::trainer::CTRL));
+        let shown = hotkey_shown(heal, true);
+        let ini = std::fs::read_to_string(dir.join("trainer.ini")).unwrap_or_default();
+        // Back to how it was, for the other tests.
+        crate::trainer::set_key(heal, 0);
+        bindings::load(std::iter::empty());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(text.contains("bind_create_x = default"), "{text}");
+        assert!(text.contains("bind_view_y = trainer:flip"), "{text}");
+        assert_eq!(shown, "CTRL+H");
+        assert!(ini.contains("heal = Ctrl+H"), "{ini}");
+    }
+
+    #[test]
     fn key_bindings_list_every_control_with_a_label_in_every_language() {
         let mut tabs = vec![Tab { name: "look.tab.controls", sections: vec![Section { title: BINDINGS, items: Vec::new() }] }];
         fill_bindings(&mut tabs, mouse::Profile::Classic);
         let items = &tabs[0].sections[0].items;
-        let trainer = crate::trainer::ACTIONS.len();
-        assert_eq!(items.len(), mouse::CONTROLS.len() + trainer + 2);
+        // The trainer's keys are set on its own tab (Set hotkey), not here.
+        assert_eq!(items.len(), mouse::CONTROLS.len() + 2);
         assert_eq!(items[0], Item::Profile);
         assert_eq!(items[items.len() - 1], Item::ResetControls);
         let controls = &items[1..=mouse::CONTROLS.len()];
         assert!(controls.iter().enumerate().all(|(i, item)| *item == Item::Bind(i)));
-        // Then a key row per trainer option.
-        let keys = &items[1 + mouse::CONTROLS.len()..items.len() - 1];
-        assert!(keys.iter().enumerate().all(|(i, item)| *item == Item::TrainerKey(i)));
         for control in mouse::CONTROLS {
             let key = format!("look.bind.{}", control.key);
             assert!(darner_core::i18n::lookup(&key).is_some(), "{key} has no text");
@@ -3282,16 +3765,7 @@ mod tests {
         assert_eq!(items[0], Item::PadFind);
         assert!(items[1..].iter().enumerate().all(|(i, item)| *item == Item::PadBind(i)));
         assert_eq!(items.len(), bindings::BUTTONS.len() + 1);
-        let mut tabs = vec![Tab { name: "look.tab.controls", sections: vec![Section { title: PAD_CHORDS, items: Vec::new() }] }];
-        fill_pad_bindings(&mut tabs);
-        let chords: Vec<Item> = (bindings::BUTTONS.len()..bindings::rows()).map(Item::PadBind).collect();
-        assert_eq!(tabs[0].sections[0].items, chords);
-        assert!(LAYOUT.iter().any(|(tab, sections)| *tab == "look.tab.controls" && sections.iter().any(|(t, _)| *t == PAD_CHORDS)));
-        for key in ["look.section.pad_chords", "look.padbind.chord", "look.padbind.chord_about", "look.padbind.chord_note", "look.padbind.action.trainer"] {
-            assert!(darner_core::i18n::lookup(key).is_some(), "{key} has no text");
-        }
-        let names: Vec<String> = (0..bindings::rows()).map(pad_button_name).collect();
-        assert!(names.iter().enumerate().all(|(i, n)| !n.is_empty() && !names[..i].contains(n)), "{names:?}");
+        assert!(darner_core::i18n::lookup("look.padbind.action.trainer").is_some());
         assert!(LAYOUT.iter().any(|(tab, sections)| *tab == "look.tab.controls" && sections.iter().any(|(t, _)| *t == PAD_BINDINGS)));
         for b in bindings::BUTTONS {
             let key = format!("look.padbind.button.{}", b.key);
@@ -3364,6 +3838,7 @@ mod tests {
                 no: "NO".into(),
             },
             tags: Vec::new(),
+            kinds: Vec::new(),
             quick: 0,
             search: None,
             live: None,
@@ -3405,12 +3880,12 @@ mod tests {
     fn a_menu_frame_takes_one_click_so_a_second_one_cannot_hit_the_old_tab() {
         let places = |((x, y), _): mouse::MenuClick| match (x, y) {
             (260, 120) => Some(dmenu::Hit::Tab(1)),
-            (384, 168) => Some(dmenu::Hit::Row { row: 2, back: false }),
+            (384, 168) => Some(dmenu::Hit::Row { row: 2, back: false, tag: false }),
             _ => None,
         };
         let size = (1280, 720);
         assert_eq!(first_hit(vec![((260, 120), size), ((384, 168), size)], places), Some(dmenu::Hit::Tab(1)));
-        assert_eq!(first_hit(vec![((5, 5), size), ((384, 168), size)], places), Some(dmenu::Hit::Row { row: 2, back: false }));
+        assert_eq!(first_hit(vec![((5, 5), size), ((384, 168), size)], places), Some(dmenu::Hit::Row { row: 2, back: false, tag: false }));
         assert_eq!(first_hit(vec![], places), None);
     }
 }

@@ -87,7 +87,18 @@ pub enum MenuRow {
         dim: bool,
         /// Tags between the name and the value (untested, restart, a key used twice...).
         tags: Vec<(String, Mark)>,
+        /// How it is drawn: as any setting, or as a button.
+        kind: RowKind,
     },
+}
+
+/// How a [`MenuRow::Setting`] is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RowKind {
+    #[default]
+    Plain,
+    /// Done rather than set: its value is a button.
+    Action,
 }
 
 /// A place on the action bar under the list. The triggers on the left ([`ActionBar::menus`],
@@ -322,7 +333,8 @@ pub fn painted_list() -> Option<(usize, usize, usize, usize)> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
     Tab(usize),
-    Row { row: usize, back: bool },
+    /// A row: `back` on its left arrow, `tag` on the tags before its value.
+    Row { row: usize, back: bool, tag: bool },
     Answer(bool),
     Bar(BarSpot),
     Entry(usize),
@@ -338,7 +350,8 @@ struct Hits {
     /// in the middle.
     at: (u32, u32),
     tabs: Vec<(usize, [u32; 4])>,
-    rows: Vec<(usize, [u32; 4], Option<(u32, u32)>)>,
+    /// Each row: its rect, its left arrow's span and its tags' span (x, from the box's left).
+    rows: Vec<(usize, [u32; 4], Option<(u32, u32)>, Option<(u32, u32)>)>,
     answers: Vec<(bool, [u32; 4])>,
     /// The list: its tab, first row, rows in all and rows shown ([`painted_list`]).
     list: (usize, usize, usize, usize),
@@ -417,10 +430,11 @@ impl Hits {
         if let Some((tab, _)) = h.tabs.iter().find(|(_, r)| inside(*r, at)) {
             return Some(Hit::Tab(*tab));
         }
-        let (row, _, back) = h.rows.iter().find(|(_, r, _)| inside(*r, at))?;
+        let (row, _, back, tag) = h.rows.iter().find(|(_, r, _, _)| inside(*r, at))?;
         Some(Hit::Row {
             row: *row,
             back: back.is_some_and(|(l, r)| at.0 >= l && at.0 < r),
+            tag: tag.is_some_and(|(l, r)| at.0 >= l && at.0 < r),
         })
     }
 }
@@ -978,10 +992,12 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         .into_iter()
         .filter(|&i| !cards.contains(&i) && !(last_card.is_some_and(|c| i < c) && matches!(v.rows[i], MenuRow::Heading(_))))
         .collect();
-    const CARD_H: f32 = 104.0;
+    // More than two lines of cards: shorter ones, so that four lines fit.
+    let compact = cards.len() > 6;
+    let card_h: f32 = if compact { 84.0 } else { 104.0 };
     const CARD_GAP: f32 = 10.0;
     let card_lines = cards.len().div_ceil(3);
-    let cards_h = card_lines as f32 * (CARD_H + CARD_GAP);
+    let cards_h = card_lines as f32 * (card_h + CARD_GAP);
     let list_top_at = LIST_TOP + cards_h;
     let shown = if cards.is_empty() {
         shown
@@ -994,8 +1010,8 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         };
         let cw = (LIST_RIGHT - LIST_LEFT - 2.0 * CARD_GAP) / 3.0;
         let x0 = LIST_LEFT + (n % 3) as f32 * (cw + CARD_GAP);
-        let y0 = LIST_TOP + (n / 3) as f32 * (CARD_H + CARD_GAP);
-        let (x1, y1) = (x0 + cw, y0 + CARD_H);
+        let y0 = LIST_TOP + (n / 3) as f32 * (card_h + CARD_GAP);
+        let (x1, y1) = (x0 + cw, y0 + card_h);
         let picked = v.picked == i;
         c.round_rect((p(x0), p(y0), p(x1), p(y1)), p(5.0), theme::GRAPH_BG, theme::GRAPH_BG, 1.0, None);
         if picked {
@@ -1012,7 +1028,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         );
         let small = font(14.0, false);
         let name = cut(&mut c, label, small, px(cw - 28.0));
-        c.text_mid(px(x0 + 14.0), px(y0 + 20.0), &name, small, if *dim { theme::MUTED } else { theme::LABEL }, false);
+        c.text_mid(px(x0 + 14.0), px(y0 + if compact { 18.0 } else { 20.0 }), &name, small, if *dim { theme::MUTED } else { theme::LABEL }, false);
         let colour = if *dim { theme::MUTED } else { tone_colour(*tone) };
         let shown_value = match toggle {
             Some(_) => value.clone(),
@@ -1024,7 +1040,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         let one = [22.0, 20.0, 18.5].into_iter().map(|size| font(size, true)).find(|&face| c.text_size(&shown_value, face).0 <= room);
         match one {
             Some(face) => {
-                c.text_mid(px(x0 + 14.0), px(y0 + 52.0), &shown_value, face, colour, false);
+                c.text_mid(px(x0 + 14.0), px(y0 + if compact { 48.0 } else { 52.0 }), &shown_value, face, colour, false);
             }
             None => {
                 let face = font(17.0, true);
@@ -1046,7 +1062,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
             c.text_mid(tx + px(7.0), (ty0 + ty1) / 2, word, tag_face, mark_colour(*mark), false);
             tx += tw + px(6.0);
         }
-        hits.rows.push((i, rect(x0, y0, x1, y1), None));
+        hits.rows.push((i, rect(x0, y0, x1, y1), None, None));
     }
     let total = listed.len();
     let picked_at = listed.iter().position(|&i| i == v.picked);
@@ -1062,7 +1078,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         let top = list_top_at + slot as f32 * ROW_H;
         let mid = px(top + ROW_H / 2.0);
         let picked = v.picked == i;
-        let (label, value, tone, toggle, place, pending, dim, tags) = match row {
+        let (label, value, tone, toggle, place, pending, dim, tags, kind) = match row {
             MenuRow::Heading(name) => {
                 // A section: its name small and muted, a hairline under it.
                 let face = font(14.0, true);
@@ -1097,7 +1113,8 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
                 pending,
                 dim,
                 tags,
-            } => (label, value, *tone, *toggle, *place, *pending, *dim, tags),
+                kind,
+            } => (label, value, *tone, *toggle, *place, *pending, *dim, tags, *kind),
         };
         if picked {
             c.shade(
@@ -1199,6 +1216,22 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
                 }
                 px(x0 - 14.0) - c.text_mid(px(x0 - 14.0), mid, value, face, colour, true)
             }
+            None if kind == RowKind::Action => {
+                // A button: the word in a pill, filled while the row is picked.
+                let word_face = font(13.0, true);
+                let tw = c.text_size(value, word_face).0 as f32 / k + 28.0;
+                let (x0, x1) = (right - tw, right);
+                let (t0, t1) = (top + ROW_H / 2.0 - 13.0, top + ROW_H / 2.0 + 13.0);
+                let ink = if dim { theme::MUTED } else if picked { theme::BG } else { theme::CYAN };
+                if picked && !dim {
+                    c.round_rect((p(x0), p(t0), p(x1), p(t1)), p(13.0), theme::PINK, theme::CYAN, 1.0, None);
+                } else {
+                    c.round_rect((p(x0), p(t0), p(x1), p(t1)), p(13.0), theme::CYAN, theme::CYAN, 0.08, None);
+                    c.round_rect((p(x0), p(t0), p(x1), p(t1)), p(13.0), ink, ink, 0.9, Some(p(1.5)));
+                }
+                c.text_mid(px(x1 - 14.0), mid, value, word_face, ink, true);
+                px(x0)
+            }
             None => {
                 c.text_mid(px(right), mid, ">", face, colour, true);
                 c.text_mid(px(right - 26.0), mid, "<", face, colour, true);
@@ -1222,6 +1255,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         // The tags, right to left before the value.
         let tag_face = font(12.0, true);
         let mut value_left = value_left;
+        let mut tag_span: Option<(u32, u32)> = None;
         for (word, mark) in tags.iter().rev() {
             let tw = c.text_size(word, tag_face).0 + px(14.0);
             let x1 = value_left - px(10.0);
@@ -1232,6 +1266,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
             let (ty0, ty1) = (px(top + ROW_H / 2.0 - 10.0), px(top + ROW_H / 2.0 + 10.0));
             c.round_rect((x0 as f32, ty0 as f32, x1 as f32, ty1 as f32), p(3.0), mark_colour(*mark), mark_colour(*mark), 0.9, Some(hair));
             c.text_mid(x0 + px(7.0), mid, word, tag_face, mark_colour(*mark), false);
+            tag_span = Some((x0.max(0) as u32, tag_span.map_or(x1.max(0) as u32, |(_, r)| r)));
             value_left = x0;
         }
         let room = value_left - px(16.0) - label_x;
@@ -1243,7 +1278,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         let name = cut(&mut c, &name, face, room);
         c.text_mid(label_x, mid, &name, face, ink, false);
         hits.rows
-            .push((i, rect(LIST_LEFT, top, LIST_RIGHT, top + ROW_H), back));
+            .push((i, rect(LIST_LEFT, top, LIST_RIGHT, top + ROW_H), back, tag_span));
     }
     // A scroll bar when not every row fits.
     if total > shown {
@@ -1636,6 +1671,7 @@ mod tests {
             pending: false,
             dim: false,
             tags: Vec::new(),
+            kind: RowKind::Plain,
         };
         let mut rows = vec![MenuRow::Heading("OUTPUT".into())];
         rows.extend((0..20).map(|i| {
@@ -1940,6 +1976,7 @@ mod tests {
             pending: false,
             dim: false,
             tags: Vec::new(),
+            kind: RowKind::Plain,
         });
         let chooser = v.rows.len() - 1;
         v.picked = chooser;
@@ -1958,14 +1995,16 @@ mod tests {
             at(300, y),
             Some(Hit::Row {
                 row: chooser,
-                back: false
+                back: false,
+                tag: false
             })
         );
         assert_eq!(
             at(LIST_RIGHT as u32 - 40, y),
             Some(Hit::Row {
                 row: chooser,
-                back: true
+                back: true,
+                tag: false
             })
         );
         assert_eq!(h.hit((1, 1)), None);
@@ -2024,9 +2063,10 @@ fn tests_view() -> MenuView {
         pending: false,
         dim: false,
         tags: Vec::new(),
+        kind: RowKind::Plain,
     };
     let tagged = |r: MenuRow, tags: &[(&str, Mark)]| match r {
-        MenuRow::Setting { label, value, tone, toggle, place, pending, dim, .. } => MenuRow::Setting {
+        MenuRow::Setting { label, value, tone, toggle, place, pending, dim, kind, .. } => MenuRow::Setting {
             label,
             value,
             tone,
@@ -2035,6 +2075,7 @@ fn tests_view() -> MenuView {
             pending,
             dim,
             tags: tags.iter().map(|(w, m)| (w.to_string(), *m)).collect(),
+            kind,
         },
         other => other,
     };
@@ -2141,6 +2182,44 @@ fn tests_view() -> MenuView {
         ];
         v.picked = 1;
         v.waiting = None;
+    }
+    if page.starts_with("trainer") {
+        // The Trainer tab, after Controls, lit.
+        v.tabs.insert(10, "TRAINER".into());
+        v.tab = 10;
+        v.about_title = "SPAWN".into();
+        v.about = "Opens the page of this section. Back returns here.".into();
+        v.values = Vec::new();
+    }
+    if page == "trainer" {
+        // The Trainer tab's cards (a section each), Don't tempt me under them.
+        let names = ["Player", "Weapons", "Vehicle", "Police", "World", "Teleport", "Spawn", "Money", "Character", "Camera & HUD", "Story", "Bound hotkeys"];
+        let counts = ["15 OPTIONS, 2 ON", "11 OPTIONS, 0 ON", "23 OPTIONS, 1 ON", "10 OPTIONS, 0 ON", "15 OPTIONS, 0 ON", "9 OPTIONS, 0 ON", "313 VEHICLES", "3 OPTIONS, 0 ON", "9 OPTIONS, 0 ON", "6 OPTIONS, 0 ON", "2 OPTIONS, 0 ON", "1 OPTIONS"];
+        v.rows = names.iter().zip(counts).map(|(n, c)| row(&n.to_uppercase(), c, Tone::Plain, None, None)).collect();
+        v.rows.push(row("DON'T TEMPT ME", "OFF", Tone::Off, Some(false), None));
+        v.quick = 12;
+        v.picked = 6;
+    }
+    if page == "trainer_page" {
+        // A section's page: switches, and actions as buttons.
+        let action = |label: &str| match row(label, "RUN", Tone::Plain, None, None) {
+            MenuRow::Setting { label, value, tone, toggle, place, pending, dim, tags, .. } => {
+                MenuRow::Setting { label, value, tone, toggle, place, pending, dim, tags, kind: RowKind::Action }
+            }
+            other => other,
+        };
+        v.rows = vec![
+            MenuRow::Heading("PLAYER".into()),
+            row("GOD MODE", "ON", Tone::On, Some(true), None),
+            tagged(row("INFINITE STAMINA", "OFF", Tone::Off, Some(false), None), &[("CTRL+F5", Mark::Quiet)]),
+            action("HEAL AND ARMOR"),
+            tagged(action("CLEAR WANTED LEVEL"), &[("SET HOTKEY", Mark::Info)]),
+            row("SUPER JUMP", "OFF", Tone::Off, Some(false), None),
+            action("SKIP TIME 1 HOUR"),
+            row("NOCLIP", "OFF", Tone::Off, Some(false), None),
+        ];
+        v.quick = 0;
+        v.picked = 4;
     }
     v
 }

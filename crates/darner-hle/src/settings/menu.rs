@@ -439,12 +439,8 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
             mouse::set_capturing_rebind(false);
             s.menu.rebind_swallow = Some(Swallow::start(held, pad_buttons, raw_vks, now));
             s.menu.held = held;
-            // A trainer option's key row (`super::trainer`) or one of `mouse::CONTROLS`.
-            let trainer_row = rb.control_idx.checked_sub(super::trainer::KEY_ROW_BASE);
             let meta = mouse::CONTROLS[rb.control_idx.min(mouse::CONTROLS.len() - 1)];
-            if let Some(i) = trainer_row {
-                s.menu.note = Some(super::trainer::bind_key(&s.path, i, vk));
-            } else if vk == 0x1B {
+            if vk == 0x1B {
                 s.menu.note = Some("Rebind cancelled.".to_owned());
             } else if vk == 0x2E {
                 match mouse::clear_control(meta.key) {
@@ -502,6 +498,20 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         return true;
     }
 
+    // The Trainer tab's Set hotkey waits for a combination (pad or keys).
+    if s.menu.open
+        && let Some(redraw) = super::look::capture_poll(s, held, raw_vks, now)
+    {
+        if redraw {
+            // The press it read does not also act in the menu.
+            s.menu.rebind_swallow = Some(Swallow::start(held, pad_buttons, raw_vks, now));
+            show(s);
+        }
+        s.menu.held = held;
+        mouse::clear_menu_clicks();
+        return true;
+    }
+
     if s.menu.open
         && let Some(ref sw) = s.menu.rebind_swallow
     {
@@ -526,6 +536,12 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
             show(s);
         }
         typing |= super::look::searching(s);
+        // H on a trainer option's row: Set hotkey.
+        if !typing && super::look::hotkey_key(s, &fresh) {
+            s.menu.held = held;
+            show(s);
+            return true;
+        }
     }
     let mask = if typing { !(PREV_PAGE | NEXT_PAGE | RESET | RESET_ALL | BACK) } else { !0 };
     let pressed = held & mask & !s.menu.held;

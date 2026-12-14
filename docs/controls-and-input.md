@@ -158,7 +158,7 @@ Any controller button, the extra ones too (back paddles, Guide / PS, Share / mut
 | First / third person | `first_person` | As F7. |
 | Macro 1 to 4 | `macro_1` … `macro_4` | Plays that macro once per press. |
 | Acts as A, B, … | `pad:a`, `pad:lt`, … | Holds that game button while held (a trigger is pulled fully). |
-| Trainer: … | `trainer:heal`, `trainer:invincible`, … | Runs that Trainer tab option once per press (a switch flips on or off). The names are the option keys in `trainer.ini`. |
+| Trainer: … | `trainer:heal`, `trainer:invincible`, … | Runs that Trainer tab option once per press (a switch flips on or off). Set from the Trainer tab (see Trainer hotkeys); not in this list. |
 
 A bound button never reaches the game while it is held (a bound trigger's pull neither), so the press that opens F1 does not also act in the game. While F1 is open only `menu` bindings act: the menu always keeps its own buttons, whatever you bound.
 
@@ -176,17 +176,35 @@ macro_1 = lb+rs_right 400, lb 100, wait 50, a
 
 Button keys: `a`, `b`, `x`, `y`, `lb`, `rb`, `lt`, `rt`, `ls`, `rs`, `view`, `menu`, `up`, `down`, `left`, `right`, `create`, `touchpad`, `guide`, `misc`, `paddle_r1`, `paddle_l1`, `paddle_r2`, `paddle_l2` (also `cross`, `circle`, `square`, `triangle`, `l1`…`r3`, `options`, `share`, `ps`, `mute`, `p1`…`p4`).
 
-### Create combinations (PlayStation pads)
+### Trainer hotkeys
 
-F1 > Controls > CREATE COMBINATIONS binds Create held plus another button, in `settings.ini` as `bind_create_<button>` (same values as above):
+Trainer options get their hotkeys on the **Trainer** tab, not here. It shows a card per section (Player, Weapons, Vehicle, Police, World, Teleport, Spawn, Money, Character, Camera & HUD, Story, and Bound hotkeys), each saying how many of its switches are on; the arrows move between the cards, Enter opens a section's page, and back returns to the cards. Spawn's page has a row per class of vehicle: left and right pick one by its name, Enter (or a click) spawns it, and the row says how it is going (waiting, loading, placing). The new vehicle is put on the ground and is yours, not stolen, with its tracker taken off (Vehicle's **Remove tracker** does that for any vehicle you're in; its first use looks for the title's trackers in its memory, a few seconds). **Don't tempt me**, under the cards, asks first, then takes the Trainer tab away and stops every trainer option and hotkey until `dont_tempt_me = off` is set again in `trainer.ini` (beside `settings.ini`). Pick an option and press **Triangle** (PlayStation), **Y** (Xbox), or **F** / **H** on the keyboard: **Set hotkey**. The footer shows it on this tab; Reset all stays on the bar under the list and on the other tabs.
+
+Then press what you want:
+
+- **Controller:** hold a modifier, then press a button. The modifiers are **Create** (PlayStation pads), **View** (Xbox; on PlayStation pads that is the touchpad's click), **L3** and **R3**. A paddle, Guide or Share / mute works on its own.
+- **Keyboard:** a key, with Ctrl, Shift or Alt held if you like (`Ctrl+H`).
+- **Circle / B** or **Esc** cancels; **Square / X** or **Delete** clears the option's hotkeys. After 15 seconds without a press, nothing changes.
+
+The hotkey shows on the option's row, beside its value (`CREATE + SQUARE  /  CTRL+H`). Each option has one controller combination and one key; setting a new one replaces the old one. A combination another option already has is named (`… is used by Heal`): press it again to move it to this option. Some combinations are refused: Create or View + Options (the F1 menu), Create or View + touchpad (first / third person), two modifiers together, and Darner's keys Esc, F1, F3, F7, F10 and F11.
+
+Nothing is bound by default. While a combination is held, neither its button nor its modifier reaches the game. A modifier pressed on its own still does: View alone still acts in the game until the second button goes down. Create + LB + RB also opens F1, so binding Create + LB or Create + RB removes that route. Create + Options still works.
+
+Where they are kept:
 
 ```ini
+; settings.ini
 [controller]
-bind_create_x = trainer:heal
-bind_create_triangle = trainer:waypoint
+bind_create_x = trainer:heal      ; Create + Square
+bind_view_y = trainer:waypoint    ; View + Y
+bind_paddle_r1 = trainer:flip     ; a paddle alone
+
+; trainer.ini
+[keys]
+heal = Ctrl+H
 ```
 
-The button must go down while Create is held; it then stays away from the game until you let it go, and its own `bind_<button>` does not act meanwhile. Create + Options (F1 menu), Create + touchpad (first / third person) and Create + View are Darner's own and cannot be bound. Only PlayStation pads (through the PlayStation reader or SDL3) have Create: on an Xbox or other pad these combinations do nothing, since Back reads as View. Nothing is bound here by default. One more thing: Create + LB + RB also opens F1, so binding Create + LB or Create + RB takes that way away (Create + Options still works).
+Lines saved by earlier builds' CREATE COMBINATIONS list (`bind_create_<button> = trainer:…`) keep working as they are, and show up on the Trainer tab.
 
 ### Macros
 
