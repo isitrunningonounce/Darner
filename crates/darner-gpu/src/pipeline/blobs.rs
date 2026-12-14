@@ -14,8 +14,13 @@
 //! the other).
 //!
 //! - An entry's name is split into its first two hex digits and the rest.
-//!   Native Windows uses a directory for the adapter, driver and PIX mode,
-//!   or keeps blobs in process if that identity is unavailable.
+//!   Native Windows uses a directory for the adapter, driver, D3D12 runtime
+//!   and PIX mode, or keeps blobs in process if that identity is unavailable.
+//!   The runtime is named by its files' bytes (`super::manifest::runtime_identity`):
+//!   a release carries the Agility SDK's, a source build uses Windows' own,
+//!   and with one folder for both each replaced the other's blobs. A folder
+//!   of the first version, which did not name the runtime, is taken over by
+//!   the first runtime to start without a folder of its own ([`adopt_v1`]).
 //!   Each file has a header of ours (a tag, the blob's length and a hash
 //!   of it), then the host's blob. A file that is short, of another tag or
 //!   whose hash does not match is counted as damaged and taken as absent.
@@ -76,7 +81,46 @@ pub(crate) fn dir() -> Option<&'static PathBuf> {
 pub(crate) struct WindowsIdentity {
     pub(crate) adapter: [u8; 32],
     pub(crate) driver: u64,
+    /// The D3D12 runtime, by its files' bytes (`super::manifest::runtime_identity`).
+    pub(crate) runtime: [u8; 32],
     pub(crate) pix: bool,
+}
+
+/// The folder of native blobs made under `identity`.
+fn windows_folder(root: &Path, identity: &WindowsIdentity) -> PathBuf {
+    let adapter = blake3::Hash::from_bytes(identity.adapter);
+    let runtime = blake3::Hash::from_bytes(identity.runtime).to_hex();
+    let mode = if identity.pix { "pix" } else { "plain" };
+    root.join(format!(
+        "blobs-windows-v2-{adapter}-{:016x}-{}-{mode}",
+        identity.driver,
+        &runtime[..16]
+    ))
+}
+
+/// The folder the first version kept them in, for the adapter, driver and
+/// PIX mode alone.
+fn windows_folder_v1(root: &Path, identity: &WindowsIdentity) -> PathBuf {
+    let adapter = blake3::Hash::from_bytes(identity.adapter);
+    let mode = if identity.pix { "pix" } else { "plain" };
+    root.join(format!("blobs-windows-v1-{adapter}-{:016x}-{mode}", identity.driver))
+}
+
+/// Renames the first version's folder for `identity`'s adapter, driver and
+/// PIX mode to `identity`'s own, if it has none: the blobs there were made
+/// under one runtime or the other, and one the host refuses is made again
+/// and replaced, as any refused blob is. A player who uses one runtime
+/// keeps their pipelines; the second runtime starts a folder of its own.
+fn adopt_v1(root: &Path, identity: &WindowsIdentity) {
+    let folder = windows_folder(root, identity);
+    let v1 = windows_folder_v1(root, identity);
+    if folder.exists() || !v1.is_dir() {
+        return;
+    }
+    match std::fs::rename(&v1, &folder) {
+        Ok(()) => tracing::info!(folder = %folder.display(), "pipeline blobs: the earlier folder taken over for this D3D12 runtime"),
+        Err(e) => tracing::warn!(error = %e, folder = %v1.display(), "pipeline blobs: the earlier folder cannot be taken over, pipelines are made again"),
+    }
 }
 
 static WINDOWS_IDENTITY: OnceLock<Option<WindowsIdentity>> = OnceLock::new();
@@ -164,11 +208,7 @@ fn retain(map: &mut HashMap<String, Arc<[u8]>>, retained: &mut Retained, name: &
 impl Store {
     fn new(root: &Path, scope: Scope<'_>, retained_cap: u64) -> Self {
         let entries = match scope {
-            Scope::NativeWindows(Some(identity)) => {
-                let adapter = blake3::Hash::from_bytes(identity.adapter);
-                let mode = if identity.pix { "pix" } else { "plain" };
-                Some(root.join(format!("blobs-windows-v1-{adapter}-{:016x}-{mode}", identity.driver)))
-            }
+            Scope::NativeWindows(Some(identity)) => Some(windows_folder(root, &identity)),
             Scope::NativeWindows(None) => None,
             Scope::Wine { pix: true, .. } => Some(root.join("blobs-pix")),
             Scope::Wine { pix: false, vkd3d: Some(host) } => Some(root.join(format!("blobs-{host}"))),
@@ -196,7 +236,12 @@ fn store() -> Option<&'static Store> {
     let native = if crate::host::on_wine() { None } else { Some(WINDOWS_IDENTITY.get()?) };
     Some(STORE.get_or_init(|| {
         let scope = match native {
-            Some(identity) => Scope::NativeWindows(*identity),
+            Some(identity) => {
+                if let Some(identity) = identity {
+                    adopt_v1(dir, identity);
+                }
+                Scope::NativeWindows(*identity)
+            }
             None => {
                 let pix = crate::pix::capturing();
                 let vkd3d = if pix { None } else { vkd3d_host() };
@@ -207,7 +252,7 @@ fn store() -> Option<&'static Store> {
         if let Some(entries) = &store.entries {
             tracing::debug!(folder = %entries.display(), "pipeline blobs: scoped entries");
         } else {
-            tracing::warn!("pipeline blobs: the native adapter or driver identity is unavailable, blobs are kept in this process");
+            tracing::warn!("pipeline blobs: the native adapter, driver or D3D12 runtime identity is unavailable, blobs are kept in this process");
         }
         store
     }))

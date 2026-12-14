@@ -102,7 +102,7 @@ Right after the counter reaches 100%, the title lands on its idle screen, which 
 
 ## 3. Updating GPU Drivers, Moving the Cache, or Updating `darner.exe`
 
-- **Driver updates (v1.1.7+):** Native Windows pipeline caches are automatically scoped by adapter, driver version, and PIX mode (`cache\pipelines\blobs-windows-v1-<adapter>-<driver>-plain`, PR #376), so driver updates safely create a fresh folder without colliding with old blobs. You can delete older driver folders (or the legacy `cache\pipelines\blobs\` folder) to reclaim ~6 GB of disk space.
+- **Driver updates (v1.1.7+):** Native Windows pipeline caches are automatically scoped by adapter, driver version, D3D12 runtime and PIX mode (`cache\pipelines\blobs-windows-v2-<adapter>-<driver>-<runtime>-plain`, PR #376), so driver updates safely create a fresh folder without colliding with old blobs, and a release (which carries Microsoft's Agility SDK runtime) and a source build (Windows' own runtime) keep separate folders instead of replacing each other's pipelines. The first start after this change takes over the older `blobs-windows-v1-...` folder. You can delete older driver folders (or the legacy `cache\pipelines\blobs\` folder) to reclaim ~6 GB of disk space.
 - **Move pipeline cache to another drive (#512):** Set `DARNER_PIPELINE_CACHE_DIR=D:\darner-pipelines` or add `pipeline_cache_dir = D:\darner-pipelines` in `data\7952987A\settings.ini`.
 - **Faster first compilation on Windows:** Optionally run `2b-Optional-Defender-Exclusion-RunAsAdmin.bat` (included in Windows zips) to exclude `cache\pipelines` from real-time antivirus scans.
 - **Deleting `Darner\cache` never touches your saves** — saves always live in `Darner\data\`.

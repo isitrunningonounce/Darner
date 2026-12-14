@@ -986,6 +986,7 @@ static FUNCTIONS: Table<24> = {
 
 mod blobs;
 pub(crate) use blobs::{WindowsIdentity, refuse_broken_vkd3d, set_windows_identity};
+pub(crate) use manifest::runtime_identity;
 mod created;
 pub(crate) mod host;
 mod known;

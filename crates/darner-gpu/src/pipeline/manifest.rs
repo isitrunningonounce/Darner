@@ -544,26 +544,14 @@ fn exe_hash() -> io::Result<[u8; 32]> {
 /// The loaded module `name`: its path and the bytes of its file, or that it
 /// is not loaded.
 fn module(name: &str) -> Vec<u8> {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
-    const ROOM: usize = 32_768;
     let mut out = name.as_bytes().to_vec();
-    let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
-    // SAFETY: a terminated name; no reference is taken.
-    let handle = unsafe { GetModuleHandleW(wide.as_ptr()) };
-    if handle.is_null() {
-        out.extend_from_slice(b": not loaded");
-        return out;
-    }
-    let mut path = vec![0u16; ROOM];
-    // SAFETY: a module's handle and a buffer of the length given.
-    let length = unsafe { GetModuleFileNameW(handle, path.as_mut_ptr(), ROOM as u32) } as usize;
-    // The whole buffer: a path cut short.
-    let Some(path) = path.get(..length).filter(|p| !p.is_empty() && p.len() < ROOM) else {
-        out.extend_from_slice(b": no path");
-        return out;
+    let path = match module_path(name) {
+        Ok(path) => path,
+        Err(why) => {
+            out.extend_from_slice(why);
+            return out;
+        }
     };
-    let path = PathBuf::from(OsString::from_wide(path));
     out.extend_from_slice(b": ");
     out.extend_from_slice(path.as_os_str().as_encoded_bytes());
     match module_bytes(&path) {
@@ -577,6 +565,58 @@ fn module(name: &str) -> Vec<u8> {
         }
     }
     out
+}
+
+/// The file of the loaded module `name`, or why there is none
+/// (`": not loaded"`, `": no path"`).
+fn module_path(name: &str) -> Result<PathBuf, &'static [u8]> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
+    const ROOM: usize = 32_768;
+    let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: a terminated name; no reference is taken.
+    let handle = unsafe { GetModuleHandleW(wide.as_ptr()) };
+    if handle.is_null() {
+        return Err(b": not loaded");
+    }
+    let mut path = vec![0u16; ROOM];
+    // SAFETY: a module's handle and a buffer of the length given.
+    let length = unsafe { GetModuleFileNameW(handle, path.as_mut_ptr(), ROOM as u32) } as usize;
+    // The whole buffer: a path cut short.
+    let Some(path) = path.get(..length).filter(|p| !p.is_empty() && p.len() < ROOM) else {
+        return Err(b": no path");
+    };
+    Ok(PathBuf::from(OsString::from_wide(path)))
+}
+
+/// The host's D3D12 runtime, by the bytes of `d3d12.dll` and `D3D12Core.dll`
+/// and not by where they are: the Agility SDK runtime beside a release and
+/// the same file beside a source build are one runtime, Windows' own is
+/// another. `None` if a loaded one cannot be read. The native blobs' folder
+/// is scoped by it (`super::blobs`): a blob made under one runtime was
+/// refused under the other and made again, and the two replaced each
+/// other's blobs (40,000 to 70,000 pipelines at each switch).
+pub(crate) fn runtime_identity() -> Option<[u8; 32]> {
+    runtime_identity_of(["d3d12.dll", "D3D12Core.dll"].map(|name| match module_path(name) {
+        Ok(path) => module_bytes(&path)
+            .inspect_err(|e| tracing::debug!(module = name, error = %e, "pipeline blobs: the D3D12 runtime cannot be read"))
+            .ok()
+            .map(Some),
+        Err(_) => Some(None),
+    }))
+}
+
+/// [`runtime_identity`] of each module's hash: `Some(None)` for one not
+/// loaded, `None` for one that cannot be read.
+pub(super) fn runtime_identity_of(modules: [Option<Option<[u8; 32]>>; 2]) -> Option<[u8; 32]> {
+    let mut hash = blake3::Hasher::new();
+    for module in modules {
+        match module? {
+            Some(bytes) => hash.update(&[1]).update(&bytes),
+            None => hash.update(&[0]),
+        };
+    }
+    Some(*hash.finalize().as_bytes())
 }
 
 /// The bytes of the file at `path`, hashed: a replaced module changes this
