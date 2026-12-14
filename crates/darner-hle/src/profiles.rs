@@ -10,7 +10,7 @@
 //! With one profile nothing is asked and nothing changes. With more, `darner run` asks which
 //! one plays before the title reads its storage (`apps/darner` `profile_pick.rs`), unless
 //! `DARNER_PROFILE` names one (a restart from F1 keeps the profile that way). F1's PROFILE menu
-//! adds a profile and switches (`settings::tools`).
+//! adds a profile and switches (`settings::tools`). The choice renames and deletes them.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -120,6 +120,56 @@ pub fn rename(data: &Path, id: &str, name: &str) -> std::io::Result<bool> {
     Ok(true)
 }
 
+/// Deletes profile `id`: its folder (saves, storage) goes to the Recycle Bin, so a slip can be
+/// undone there, then it leaves the list. `false` for the first profile (its folder is the data
+/// folder itself, every profile's list included) and for one not in the list.
+///
+/// The folder goes first. A list that still names a profile is put right by deleting again;
+/// a folder left behind would become the saves of the next profile added, which takes the
+/// freed id.
+pub fn remove(data: &Path, id: &str) -> std::io::Result<bool> {
+    let mut profiles = load(data);
+    if id == MAIN || !profiles.iter().any(|p| p.id == id) {
+        return Ok(false);
+    }
+    let own = folder(data, id);
+    if own.exists() {
+        discard(&own)?;
+    }
+    profiles.retain(|p| p.id != id);
+    save(data, &profiles)?;
+    Ok(true)
+}
+
+/// Sends `folder` to the Recycle Bin (deleted outright on a drive without one).
+#[cfg(all(windows, not(test)))]
+fn discard(folder: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::UI::Shell::{FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHFILEOPSTRUCTW, SHFileOperationW};
+    // The shell wants a full path without the `\\?\` prefix, in a list ended by two NULs.
+    let full = std::path::absolute(folder)?;
+    let plain = full.to_str().and_then(|s| s.strip_prefix(r"\\?\")).map_or(full.clone(), PathBuf::from);
+    let from: Vec<u16> = plain.as_os_str().encode_wide().chain([0, 0]).collect();
+    let mut op = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: windows::core::PCWSTR(from.as_ptr()),
+        fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_SILENT.0 | FOF_NOERRORUI.0) as u16,
+        ..Default::default()
+    };
+    // SAFETY: `from` outlives the call and ends in two NULs; no window, no progress title.
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if code != 0 || op.fAnyOperationsAborted.as_bool() || plain.exists() {
+        return Err(std::io::Error::other(format!("not moved to the Recycle Bin (code {code:#x})")));
+    }
+    Ok(())
+}
+
+/// Tests (and other systems) delete outright: no test fills the Recycle Bin.
+#[cfg(any(not(windows), test))]
+fn discard(folder: &Path) -> std::io::Result<()> {
+    std::fs::remove_dir_all(folder)
+}
+
 /// Profile `id`'s folder: `data` itself for the first, `data\profiles\<id>` for the others.
 pub fn folder(data: &Path, id: &str) -> PathBuf {
     if id == MAIN { data.to_path_buf() } else { data.join("profiles").join(id) }
@@ -191,6 +241,31 @@ mod tests {
         assert!(!rename(&data, "p9", "Nobody").unwrap());
         assert!(rename(&data, MAIN, "Jason").unwrap());
         assert_eq!(load(&data)[0].name, "Jason");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn deleting_a_profile_takes_its_folder_and_frees_its_id() {
+        let data = folder_for("remove");
+        add(&data).unwrap();
+        add(&data).unwrap();
+        let saves = folder(&data, "p2").join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("slot0"), b"x").unwrap();
+        assert!(remove(&data, "p2").unwrap());
+        assert!(!folder(&data, "p2").exists());
+        assert_eq!(load(&data).iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), [MAIN, "p3"]);
+        // The next profile takes the id, with none of the old one's saves.
+        let next = add(&data).unwrap().unwrap();
+        assert_eq!((next.id.as_str(), next.name.as_str()), ("p2", "Player 2"));
+        assert!(!folder(&data, "p2").exists());
+        // A profile never started has no folder; it still goes.
+        assert!(remove(&data, "p3").unwrap());
+        // The first profile and unknown ones stay, and so does the data folder.
+        assert!(!remove(&data, MAIN).unwrap());
+        assert!(!remove(&data, "p9").unwrap());
+        assert_eq!(load(&data).len(), 2);
+        assert!(data.exists());
         let _ = std::fs::remove_dir_all(&data);
     }
 
