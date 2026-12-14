@@ -90,7 +90,7 @@ With 16 GB of RAM or less, or a laptop card, it stays at the 8 GB row; RTX 20 / 
 On RX 9060 XT / 9070 / 9070 XT, AMD's shader compiler crashed a few seconds into every start. darner leaves out the few shaders it crashes on, by itself; nothing to set. The log names it as "AMD RX 9000 shader compiler crash workaround".
 
 ### Profiles (several players)
-**F1 > Profile > Add profile** adds a player with their own game saves and game settings (up to 8). With more than one profile, each start asks **Who's playing?**; rename one on that screen (Triangle, Y or F2). **Switch profile** restarts to that screen.
+**F1 > Profile > Add profile** adds a player with their own game saves and game settings (up to 8). With more than one profile, each start asks **Who's playing?**; rename one on that screen (Triangle, Y or F2) or delete one (Square, X or Delete, then again to confirm). A deleted profile's saves go to the Recycle Bin; the first profile cannot be deleted. **Switch profile** restarts to that screen.
 
 ### Controller bindings and the Trainer
 - **F1 > Controls > Controller bindings**: give any pad button (also back paddles, Guide / PS and Share / mute) another job: another button, the F1 menu, the F3 panel, first / third person, a macro, or a Trainer option. **Find a button** jumps to the row of the button you press. Combinations work with a modifier held (**Create** / **View**, L3 or R3) and then a button. Create / View + Options (F1 menu) and + touchpad (first / third person) are fixed.

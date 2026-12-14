@@ -98,7 +98,7 @@ pub fn xinput_pad_present() -> bool {
 
 /// What a window of ours shown before the title starts (the profile picker) takes from the
 /// pads: any pad's d-pad or left stick, its bottom face button (A, Cross) to confirm, its right
-/// one (B, Circle) to go back and its top one (Y, Triangle).
+/// one (B, Circle) to go back, its top one (Y, Triangle) and its left one (X, Square).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MenuPad {
     pub up: bool,
@@ -108,6 +108,7 @@ pub struct MenuPad {
     pub confirm: bool,
     pub back: bool,
     pub top: bool,
+    pub left_face: bool,
     /// A PlayStation pad is among them (for the button names shown).
     pub playstation: bool,
 }
@@ -121,6 +122,7 @@ fn menu_pad_from(buttons: u32, x: f32, y: f32, into: &mut MenuPad) {
     into.confirm |= buttons & A != 0;
     into.back |= buttons & B != 0;
     into.top |= buttons & Y != 0;
+    into.left_face |= buttons & X != 0;
 }
 
 /// The pads' state for such a window: XInput's four slots (an empty one is asked again only
@@ -149,7 +151,7 @@ pub fn menu_pad() -> MenuPad {
         empty[slot] = None;
         let g = state.Gamepad;
         let bit = |mask: u16, ours: u32| if g.wButtons & mask != 0 { ours } else { 0 };
-        let buttons = bit(0x1, UP) | bit(0x2, DOWN) | bit(0x4, LEFT) | bit(0x8, RIGHT) | bit(0x1000, A) | bit(0x2000, B) | bit(0x8000, Y);
+        let buttons = bit(0x1, UP) | bit(0x2, DOWN) | bit(0x4, LEFT) | bit(0x8, RIGHT) | bit(0x1000, A) | bit(0x2000, B) | bit(0x4000, X) | bit(0x8000, Y);
         menu_pad_from(buttons, f32::from(g.sThumbLX) / 32767.0, f32::from(g.sThumbLY) / 32767.0, &mut pad);
     }
     drop(empty);

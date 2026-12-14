@@ -6,11 +6,14 @@
 //! round picture a profile in a row, the chosen one larger with a ring, its name under it.
 //!
 //! - Pad (any: XInput, PlayStation, generic): d-pad or left stick moves, the bottom face
-//!   button (Cross, A) plays, the top one (Triangle, Y) renames.
-//! - Keyboard: Left and Right move, Enter plays, F2 renames, Esc quits.
+//!   button (Cross, A) plays, the top one (Triangle, Y) renames, the left one (Square, X)
+//!   deletes.
+//! - Keyboard: Left and Right move, Enter plays, F2 renames, Delete deletes, Esc quits.
 //! - Mouse: a click on a picture plays as that profile.
 //!
-//! Renaming is typed on the keyboard (Enter keeps the name, Esc leaves it). The picture is
+//! Renaming is typed on the keyboard (Enter keeps the name, Esc leaves it). Deleting asks
+//! first: the same button again deletes (the saves go to the Recycle Bin), any other step
+//! keeps the profile. The first profile cannot be deleted (`profiles::remove`). The picture is
 //! drawn into a bitmap of our own (the background's gradient and the smooth circles), the text
 //! by GDI on top, like the preload's window: no manifest, no library.
 
@@ -71,6 +74,10 @@ struct State {
     selected: usize,
     /// The name being typed while renaming.
     typing: Option<String>,
+    /// Delete was pressed once on the chosen profile: the next press deletes it.
+    deleting: bool,
+    /// A line said under the pictures until the next step (a key of `darner_core::i18n`).
+    note: Option<&'static str>,
     /// A PlayStation pad is connected: its buttons' names are shown.
     playstation: bool,
     chosen: Option<usize>,
@@ -83,6 +90,7 @@ enum Step {
     Right,
     Confirm,
     Rename,
+    Delete,
     Back,
     Char(char),
     Erase,
@@ -117,6 +125,15 @@ impl State {
             }
             return After::Stay;
         }
+        self.note = None;
+        if self.deleting {
+            // Asked once: the same button deletes, anything else keeps the profile.
+            self.deleting = false;
+            if step == Step::Delete {
+                self.delete_chosen();
+            }
+            return After::Stay;
+        }
         let n = self.profiles.len();
         match step {
             Step::Left => self.selected = (self.selected + n - 1) % n,
@@ -126,24 +143,45 @@ impl State {
                 return After::Play;
             }
             Step::Rename => self.typing = Some(self.profiles[self.selected].name.clone()),
+            Step::Delete if self.profiles[self.selected].id == profiles::MAIN => self.note = Some("profiles.delete_first"),
+            Step::Delete => self.deleting = true,
             Step::Back => return After::Quit,
             Step::Char(_) | Step::Erase => {}
         }
         After::Stay
     }
+
+    /// Deletes the chosen profile, and chooses the one now in its place.
+    fn delete_chosen(&mut self) {
+        let profile = self.profiles[self.selected].clone();
+        match profiles::remove(&self.data, &profile.id) {
+            Ok(_) => println!("profile        deleted: {} ({})", profile.name, profile.id),
+            Err(e) => {
+                println!("profile        not deleted: {} ({}): {e}", profile.name, profile.id);
+                self.note = Some("profiles.delete_failed");
+            }
+        }
+        self.profiles = profiles::load(&self.data);
+        self.selected = self.selected.min(self.profiles.len() - 1);
+    }
 }
 
 /// The text of the hint line: the pad's button names when a pad is there, the keys always.
-fn hint(playstation: bool, typing: bool) -> String {
+fn hint(playstation: bool, typing: bool, deleting: bool) -> String {
     let tr = darner_core::i18n::text;
     if typing {
         return format!("Enter  {}      Esc  {}", tr("profiles.keep_name"), tr("profiles.cancel"));
     }
-    let (confirm, rename) = if playstation { ("\u{2715}", "\u{25B3}") } else { ("A", "Y") };
+    let (confirm, rename, delete, back) =
+        if playstation { ("\u{2715}", "\u{25B3}", "\u{25A1}", "\u{25CB}") } else { ("A", "Y", "X", "B") };
+    if deleting {
+        return format!("{delete} / Del  {}      {back} / Esc  {}", tr("profiles.delete"), tr("profiles.cancel"));
+    }
     format!(
-        "{confirm} / Enter  {}      {rename} / F2  {}      Esc  {}",
+        "{confirm} / Enter  {}      {rename} / F2  {}      {delete} / Del  {}      Esc  {}",
         tr("profiles.play"),
         tr("profiles.rename"),
+        tr("profiles.delete"),
         tr("profiles.quit")
     )
 }
@@ -371,12 +409,17 @@ mod window {
                     _ => text(mem, &profile.name, name, if on { 22.0 } else { 19.0 }, if on { 600 } else { 400 }, if on { white } else { soft }),
                 }
             }
+            let note = RECT { left: 0, top: h * 74 / 100, right: w, bottom: h * 74 / 100 + px(30.0) };
             if s.typing.is_some() {
-                let note = RECT { left: 0, top: h * 74 / 100, right: w, bottom: h * 74 / 100 + px(30.0) };
                 text(mem, darner_core::i18n::text("profiles.type_name"), note, 17.0, 400, soft);
+            } else if s.deleting {
+                let ask = darner_core::i18n::text("profiles.delete_ask").replace("{name}", &s.profiles[s.selected].name);
+                text(mem, &ask, note, 19.0, 600, white);
+            } else if let Some(key) = s.note {
+                text(mem, darner_core::i18n::text(key), note, 17.0, 400, soft);
             }
             let foot = RECT { left: 0, top: h - px(86.0), right: w, bottom: h - px(50.0) };
-            text(mem, &hint(s.playstation, s.typing.is_some()), foot, 19.0, 400, soft);
+            text(mem, &hint(s.playstation, s.typing.is_some(), s.deleting), foot, 19.0, 400, soft);
             BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
             SelectObject(mem, old);
             DeleteObject(bitmap);
@@ -428,6 +471,7 @@ mod window {
                         0x0D => Some(Step::Confirm),
                         0x1B => Some(Step::Back),
                         0x71 if !typing => Some(Step::Rename),
+                        0x2E if !typing => Some(Step::Delete),
                         0x08 if typing => Some(Step::Erase),
                         _ => None,
                     };
@@ -444,13 +488,15 @@ mod window {
                 }
                 PAD_STEP => {
                     let typing = state().as_ref().is_some_and(|s| s.typing.is_some());
+                    let deleting = state().as_ref().is_some_and(|s| s.deleting);
                     let step = match wparam {
                         0 => Some(Step::Left),
                         1 => Some(Step::Right),
                         2 => Some(Step::Confirm),
                         3 => Some(Step::Rename),
-                        // The pad's back button leaves a rename; it does not quit Darner.
-                        4 if typing => Some(Step::Back),
+                        // The pad's back button leaves a rename or a delete; it does not quit Darner.
+                        4 if typing || deleting => Some(Step::Back),
+                        6 => Some(Step::Delete),
                         _ => None,
                     };
                     // While a name is typed the pad only keeps or leaves it.
@@ -467,7 +513,7 @@ mod window {
                     let mut client: RECT = std::mem::zeroed();
                     GetClientRect(hwnd, &mut client);
                     let hit = state().as_mut().and_then(|s| {
-                        if s.typing.is_some() {
+                        if s.typing.is_some() || s.deleting {
                             return None;
                         }
                         let places = layout(client.right, client.bottom, scale(), s.profiles.len(), s.selected);
@@ -527,7 +573,7 @@ mod window {
                     held_since = None;
                 }
             }
-            for (step, is, was) in [(2, now.confirm, before.confirm), (3, now.top, before.top), (4, now.back, before.back)] {
+            for (step, is, was) in [(2, now.confirm, before.confirm), (3, now.top, before.top), (4, now.back, before.back), (6, now.left_face, before.left_face)] {
                 if is && !was {
                     send(step);
                 }
@@ -547,7 +593,8 @@ mod window {
     pub(super) fn pick(data: &Path, profiles: Vec<Profile>) -> Option<Profile> {
         let first = profiles[0].clone();
         let playstation = darner_hle::modules::gameinput::playstation_pad_present();
-        *state() = Some(State { data: data.to_path_buf(), profiles, selected: 0, typing: None, playstation, chosen: None });
+        *state() =
+            Some(State { data: data.to_path_buf(), profiles, selected: 0, typing: None, deleting: false, note: None, playstation, chosen: None });
         // SAFETY: a window of our own class on this thread, with its message loop.
         let made = unsafe {
             let instance = GetModuleHandleW(std::ptr::null());
@@ -630,7 +677,7 @@ mod tests {
             profiles::add(&data).unwrap();
         }
         let all = profiles::load(&data);
-        (State { data: data.clone(), profiles: all, selected: 0, typing: None, playstation: false, chosen: None }, data)
+        (State { data: data.clone(), profiles: all, selected: 0, typing: None, deleting: false, note: None, playstation: false, chosen: None }, data)
     }
 
     #[test]
@@ -669,6 +716,37 @@ mod tests {
         assert_eq!(s.profiles[1].name, "Lucia");
         // Back outside a rename quits.
         assert_eq!(s.step(Step::Back), After::Quit);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn deleting_asks_first_and_never_takes_the_first_profile() {
+        let (mut s, data) = state(&["a", "b", "c", "d"]);
+        // The first profile: a note, nothing asked.
+        assert_eq!(s.step(Step::Delete), After::Stay);
+        assert!(!s.deleting);
+        assert_eq!(s.note, Some("profiles.delete_first"));
+        // Asked, then kept by any other step (back does not quit here).
+        s.step(Step::Left);
+        assert_eq!(s.note, None);
+        s.step(Step::Delete);
+        assert!(s.deleting);
+        assert_eq!(s.step(Step::Back), After::Stay);
+        assert!(!s.deleting);
+        s.step(Step::Delete);
+        assert_eq!(s.step(Step::Confirm), After::Stay);
+        assert_eq!(s.chosen, None);
+        assert_eq!(profiles::load(&data).len(), 4);
+        // The same button again deletes the last one and chooses the one now last.
+        s.step(Step::Delete);
+        s.step(Step::Delete);
+        assert_eq!(s.profiles.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), [profiles::MAIN, "p2", "p3"]);
+        assert_eq!(profiles::load(&data).len(), 3);
+        assert_eq!(s.selected, 2);
+        // While a name is typed, Delete is not a step of its own.
+        s.step(Step::Rename);
+        s.step(Step::Delete);
+        assert!(!s.deleting && s.typing.is_some());
         let _ = std::fs::remove_dir_all(&data);
     }
 
