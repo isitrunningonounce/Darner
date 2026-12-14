@@ -13,12 +13,22 @@
 //! bind_paddle_r2 = macro_1
 //! bind_paddle_l2 = pad:a         ; acts as A
 //! bind_misc      = none          ; does nothing
+//! bind_create_x  = trainer:heal  ; Create held, then Square
 //! macro_1 = lb 400, lb+rs_right 300, wait 100, a
 //! ```
 //!
 //! A binding's value ([`Action`]): `default` (the button acts as before),
-//! `none`, `menu`, `stats_panel`, `first_person`, `macro_1` to `macro_4`, or
-//! `pad:<button>` for one of the title's buttons ([`REMAPS`]).
+//! `none`, `menu`, `stats_panel`, `first_person`, `macro_1` to `macro_4`,
+//! `pad:<button>` for one of the title's buttons ([`REMAPS`]), or
+//! `trainer:<option>` for one of the Trainer tab's options (a switch flips,
+//! an action runs; `crate::trainer::ACTIONS`).
+//!
+//! `bind_create_<button>` binds a combination on the PlayStation pads: Create
+//! held, then that button pressed ([`CHORDS`]). The button is kept from the
+//! title until it is let go, and its own binding (`bind_<button>`) does not
+//! act meanwhile. Create + Options (the F1 menu), Create + touchpad (first /
+//! third person) and Create + View (the touchpad's click) are Darner's own
+//! and cannot be bound.
 //!
 //! A macro is steps split by `,`, played on the pad whose button started it
 //! ([`parse_macro`]): `<buttons> [<ms> | hold]`, buttons joined by `+`
@@ -155,6 +165,8 @@ pub enum Action {
     Macro(usize),
     /// Acts as one of the title's buttons ([`REMAPS`], by its bit).
     Pad(u32),
+    /// Runs one of the Trainer tab's options (`crate::trainer::ACTIONS`' index) on its press.
+    Trainer(usize),
 }
 
 impl Action {
@@ -170,6 +182,7 @@ impl Action {
             Action::Pad(bit) => {
                 format!("pad:{}", REMAPS.iter().find(|b| b.bit == bit).map_or("?", |b| b.key))
             }
+            Action::Trainer(i) => format!("trainer:{}", crate::trainer::ACTIONS.get(i).map_or("?", |d| d.key)),
         }
     }
 
@@ -187,6 +200,9 @@ impl Action {
                     let n: usize = n.parse().ok()?;
                     return (1..=MACROS).contains(&n).then_some(Action::Macro(n - 1));
                 }
+                if let Some(key) = t.strip_prefix("trainer:") {
+                    return crate::trainer::action_index(key).map(Action::Trainer);
+                }
                 let name = t.strip_prefix("pad:").or_else(|| t.strip_prefix("pad_"))?;
                 let i = button_index(name)?;
                 return (i < REMAPS.len()).then_some(Action::Pad(BUTTONS[i].bit));
@@ -200,8 +216,31 @@ pub static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     let mut all = vec![Action::Title, Action::Off, Action::Menu, Action::StatsPanel, Action::FirstPerson];
     all.extend((0..MACROS).map(Action::Macro));
     all.extend(REMAPS.iter().map(|b| Action::Pad(b.bit)));
+    all.extend((0..crate::trainer::ACTIONS.len()).map(Action::Trainer));
     all
 });
+
+/// The buttons Create + that button is Darner's own: F1 (Create + Options),
+/// first / third person (Create + touchpad, whose click is also View).
+const RESERVED: [u32; 4] = [CREATE, MENU, TOUCHPAD, VIEW];
+
+/// The buttons a Create combination can be bound on (`bind_create_<key>`),
+/// as [`BUTTONS`]' indexes, in F1's order: every one but [`RESERVED`].
+pub static CHORDS: LazyLock<Vec<usize>> =
+    LazyLock::new(|| (0..BUTTONS.len()).filter(|&i| !RESERVED.contains(&BUTTONS[i].bit)).collect());
+
+/// How many rows F1 has: [`BUTTONS`]' bindings, then the Create combinations ([`CHORDS`]).
+pub fn rows() -> usize {
+    BUTTONS.len() + CHORDS.len()
+}
+
+/// Row `i`'s button ([`BUTTONS`]' index), and whether it is a Create combination.
+pub fn row_button(i: usize) -> (usize, bool) {
+    match i.checked_sub(BUTTONS.len()) {
+        None => (i, false),
+        Some(c) => (CHORDS.get(c).copied().unwrap_or(0), true),
+    }
+}
 
 /// What a step of a macro (or a binding to a title button) presses.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -361,6 +400,8 @@ pub fn parse_macro(text: &str) -> Result<Macro, String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Config {
     binds: [Action; BUTTONS.len()],
+    /// Create held, then the button ([`BUTTONS`]' index; [`RESERVED`] ones stay unbound).
+    chords: [Action; BUTTONS.len()],
     macros: [Option<Macro>; MACROS],
     /// The macros as written (shown in F1), parsed or not.
     macro_text: [String; MACROS],
@@ -368,7 +409,7 @@ pub struct Config {
 
 impl Config {
     fn any(&self) -> bool {
-        self.binds.iter().any(|&a| a != Action::Title)
+        self.binds.iter().chain(&self.chords).any(|&a| a != Action::Title)
     }
 }
 
@@ -378,9 +419,12 @@ pub fn is_key(key: &str) -> bool {
     k.starts_with("bind_") || k.starts_with("macro_")
 }
 
-/// The `settings.ini` key of [`BUTTONS`]' `i`.
+/// The `settings.ini` key of row `i` ([`rows`]): `bind_<button>`, or `bind_create_<button>`.
 pub fn key_of(i: usize) -> String {
-    format!("bind_{}", BUTTONS[i].key)
+    match row_button(i) {
+        (b, false) => format!("bind_{}", BUTTONS[b].key),
+        (b, true) => format!("bind_create_{}", BUTTONS[b].key),
+    }
 }
 
 /// The config in `entries` (`settings.ini`'s `key = value`, the last of a
@@ -390,7 +434,16 @@ pub fn parse_config<'a>(entries: impl IntoIterator<Item = (&'a str, &'a str)>) -
     let mut warnings = Vec::new();
     for (key, value) in entries {
         let k = key.trim().to_ascii_lowercase();
-        if let Some(name) = k.strip_prefix("bind_") {
+        if let Some(name) = k.strip_prefix("bind_create_").or_else(|| k.strip_prefix("bind_create+")) {
+            match (button_index(name), Action::parse(value)) {
+                (Some(i), _) if RESERVED.contains(&BUTTONS[i].bit) => {
+                    warnings.push(format!("{key}: Create + {name} is Darner's own"))
+                }
+                (Some(i), Some(action)) => config.chords[i] = action,
+                (None, _) => warnings.push(format!("{key}: `{name}` is no button")),
+                (_, None) => warnings.push(format!("{key}: `{value}` is no action")),
+            }
+        } else if let Some(name) = k.strip_prefix("bind_") {
             match (button_index(name), Action::parse(value)) {
                 (Some(i), Some(action)) => config.binds[i] = action,
                 (None, _) => warnings.push(format!("{key}: `{name}` is no button")),
@@ -458,6 +511,8 @@ pub(super) struct Fired {
     pub(super) menu: u32,
     /// The F3 panel to show or hide.
     pub(super) stats: bool,
+    /// The Trainer tab's options to run (`crate::trainer::ACTIONS`' bits).
+    pub(super) trainer: u64,
 }
 
 #[derive(Default)]
@@ -465,6 +520,36 @@ struct Router {
     /// Per pad: the buttons held at the last poll.
     before: [u32; PADS],
     playing: [Option<Playing>; PADS],
+    /// Per pad: the buttons of Create combinations pressed and still held.
+    latched: [u32; PADS],
+}
+
+/// What a bound button does at one poll: `pressed` the poll it went down.
+#[allow(clippy::too_many_arguments)]
+fn act(
+    action: Action,
+    bit: u32,
+    pressed: bool,
+    config: &Config,
+    playing: &mut Option<Playing>,
+    now: Instant,
+    fired: &mut Fired,
+    add: &mut Press,
+) {
+    match action {
+        Action::Title | Action::Off => {}
+        Action::Menu if pressed => fired.menu |= menu::TOGGLE,
+        Action::FirstPerson if pressed => fired.menu |= menu::FIRST_PERSON,
+        Action::StatsPanel if pressed => fired.stats = true,
+        Action::Macro(which) if pressed && playing.is_none() => {
+            if config.macros[which].is_some() {
+                *playing = Some(Playing { which, source: bit, step: 0, since: now });
+            }
+        }
+        Action::Pad(b) => *add = add.join(Press::of(b)),
+        Action::Trainer(i) if pressed && i < 64 => fired.trainer |= 1 << i,
+        _ => {}
+    }
 }
 
 impl Router {
@@ -476,6 +561,7 @@ impl Router {
             let Some(pad) = pad else {
                 self.before[slot] = 0;
                 self.playing[slot] = None;
+                self.latched[slot] = 0;
                 continue;
             };
             let held = hotkeys::held(pad);
@@ -484,6 +570,7 @@ impl Router {
             if menu_open {
                 // The menu reads the pads: only its own key acts, and no macro plays on.
                 self.playing[slot] = None;
+                self.latched[slot] = 0;
                 for (b, _) in BUTTONS.iter().zip(&config.binds).filter(|(_, a)| **a == Action::Menu) {
                     if held & b.bit != 0 {
                         take(pad, b.bit);
@@ -495,25 +582,29 @@ impl Router {
                 continue;
             }
             let mut add = Press::default();
-            for (b, &action) in BUTTONS.iter().zip(&config.binds) {
+            // Create combinations: a button pressed while Create is held is the
+            // combination's until it is let go (Create may go first).
+            let create = held & CREATE != 0;
+            let mut chorded = 0;
+            for (b, &action) in BUTTONS.iter().zip(&config.chords) {
                 if action == Action::Title || held & b.bit == 0 {
                     continue;
                 }
-                take(pad, b.bit);
-                let pressed = newly & b.bit != 0;
-                match action {
-                    Action::Title | Action::Off => {}
-                    Action::Menu if pressed => fired.menu |= menu::TOGGLE,
-                    Action::FirstPerson if pressed => fired.menu |= menu::FIRST_PERSON,
-                    Action::StatsPanel if pressed => fired.stats = true,
-                    Action::Macro(which) if pressed && self.playing[slot].is_none() => {
-                        if config.macros[which].is_some() {
-                            self.playing[slot] = Some(Playing { which, source: b.bit, step: 0, since: now });
-                        }
-                    }
-                    Action::Pad(bit) => add = add.join(Press::of(bit)),
-                    _ => {}
+                let pressed = create && newly & b.bit != 0;
+                if !pressed && self.latched[slot] & b.bit == 0 {
+                    continue;
                 }
+                chorded |= b.bit;
+                take(pad, b.bit);
+                act(action, b.bit, pressed, config, &mut self.playing[slot], now, &mut fired, &mut add);
+            }
+            self.latched[slot] = chorded;
+            for (b, &action) in BUTTONS.iter().zip(&config.binds) {
+                if action == Action::Title || held & b.bit == 0 || chorded & b.bit != 0 {
+                    continue;
+                }
+                take(pad, b.bit);
+                act(action, b.bit, newly & b.bit != 0, config, &mut self.playing[slot], now, &mut fired, &mut add);
             }
             if let Some(p) = &mut self.playing[slot] {
                 match config.macros[p.which].as_ref().and_then(|m| p.at(m, held, now)) {
@@ -568,6 +659,13 @@ pub fn load<'a>(entries: impl IntoIterator<Item = (&'a str, &'a str)>) {
         .zip(&c.binds)
         .filter(|(_, a)| **a != Action::Title)
         .map(|(b, a)| format!("{}={}", b.key, a.text()))
+        .chain(
+            BUTTONS
+                .iter()
+                .zip(&c.chords)
+                .filter(|(_, a)| **a != Action::Title)
+                .map(|(b, a)| format!("create+{}={}", b.key, a.text())),
+        )
         .collect();
     if !bound.is_empty() {
         println!("controller     bindings: {}", bound.join(", "));
@@ -575,16 +673,27 @@ pub fn load<'a>(entries: impl IntoIterator<Item = (&'a str, &'a str)>) {
     set_config(c);
 }
 
-/// What [`BUTTONS`]' `i` is bound to.
+/// What row `i` ([`rows`]: a button, then a Create combination) is bound to.
 pub fn binding(i: usize) -> Action {
-    config().binds.get(i).copied().unwrap_or_default()
+    if i >= rows() {
+        return Action::Title;
+    }
+    let c = config();
+    match row_button(i) {
+        (b, false) => c.binds[b],
+        (b, true) => c.chords[b],
+    }
 }
 
-/// Binds [`BUTTONS`]' `i` from now on (the caller keeps it in the file).
+/// Binds row `i` ([`rows`]) from now on (the caller keeps it in the file).
 pub fn set_binding(i: usize, action: Action) {
+    if i >= rows() {
+        return;
+    }
     let mut c = config().clone();
-    if let Some(at) = c.binds.get_mut(i) {
-        *at = action;
+    match row_button(i) {
+        (b, false) => c.binds[b] = action,
+        (b, true) => c.chords[b] = action,
     }
     set_config(c);
 }
@@ -617,6 +726,9 @@ pub(super) fn apply(pads: &mut [Option<PadState>; PADS], menu_open: bool) -> u32
     let fired = super::lock(&ROUTER).step(&config(), pads, menu_open, Instant::now());
     if fired.stats {
         darner_gpu::overlay::perf::stats_toggle();
+    }
+    for i in (0..64).filter(|i| fired.trainer >> i & 1 == 1) {
+        crate::trainer::fire(i);
     }
     fired.menu
 }
@@ -658,7 +770,9 @@ mod tests {
         assert_eq!(Action::parse("macro_5"), None);
         assert_eq!(Action::parse("pad:paddle_r1"), None, "an extra button is no title button");
         assert_eq!(Action::parse("jump"), None);
-        assert_eq!(ACTIONS.len(), 5 + MACROS + REMAPS.len());
+        assert_eq!(Action::parse("trainer:Heal"), crate::trainer::action_index("heal").map(Action::Trainer));
+        assert_eq!(Action::parse("trainer:nope"), None);
+        assert_eq!(ACTIONS.len(), 5 + MACROS + REMAPS.len() + crate::trainer::ACTIONS.len());
     }
 
     #[test]
@@ -752,7 +866,7 @@ mod tests {
         assert_eq!(r.step(&c, &mut p, false, t0 + ms(8)), Fired::default(), "held: no second fire");
         assert_eq!(p[0].unwrap().buttons, A);
         let mut p = buttons(VIEW);
-        assert_eq!(r.step(&c, &mut p, false, t0 + ms(16)), Fired { menu: 0, stats: true });
+        assert_eq!(r.step(&c, &mut p, false, t0 + ms(16)), Fired { menu: 0, stats: true, trainer: 0 });
         assert_eq!(p[0].unwrap().buttons, 0, "View kept from the title");
         let mut p = one(PadState { right_trigger: 0.9, ..Default::default() });
         assert_eq!(r.step(&c, &mut p, false, t0 + ms(24)).menu, menu::FIRST_PERSON);
@@ -894,5 +1008,101 @@ mod tests {
         r.step(&c, &mut p, false, t0);
         assert_eq!(p[0].unwrap().buttons, 0, "the macro plays on the pad that started it");
         assert_eq!(p[1].unwrap().buttons, A);
+    }
+
+    #[test]
+    fn create_combinations_parse_and_refuse_darners_own() {
+        let (c, warnings) = parse_config([
+            ("bind_create_x", "trainer:heal"),
+            ("bind_create_triangle", "trainer:waypoint"),
+            ("bind_create_menu", "trainer:heal"),
+            ("bind_create_touchpad", "menu"),
+            ("bind_create_view", "menu"),
+            ("bind_create_create", "menu"),
+            ("bind_create_nope", "menu"),
+            ("bind_create_a", "trainer:nope"),
+        ]);
+        assert_eq!(warnings.len(), 6, "{warnings:?}");
+        let heal = crate::trainer::action_index("heal").unwrap();
+        assert_eq!(c.chords[button_index("x").unwrap()], Action::Trainer(heal));
+        assert_eq!(c.binds[button_index("x").unwrap()], Action::Title, "the button alone stays as it was");
+        assert_eq!(c.chords[button_index("y").unwrap()], Action::Trainer(crate::trainer::action_index("waypoint").unwrap()));
+        for name in ["menu", "touchpad", "view", "create"] {
+            assert_eq!(c.chords[button_index(name).unwrap()], Action::Title, "{name}");
+        }
+        // Rows: every button, then every combination but Darner's own.
+        assert_eq!(CHORDS.len(), BUTTONS.len() - RESERVED.len());
+        assert_eq!(rows(), BUTTONS.len() + CHORDS.len());
+        let x = BUTTONS.len() + CHORDS.iter().position(|&b| BUTTONS[b].key == "x").unwrap();
+        assert_eq!(key_of(x), "bind_create_x");
+        assert_eq!(key_of(button_index("x").unwrap()), "bind_x");
+        assert_eq!(row_button(x), (button_index("x").unwrap(), true));
+        assert!((0..rows()).all(|i| is_key(&key_of(i))));
+    }
+
+    #[test]
+    fn a_create_combination_runs_its_trainer_option_and_keeps_the_button_from_the_title() {
+        let c = config(&[("bind_create_x", "trainer:heal"), ("bind_x", "stats_panel")]);
+        let heal = crate::trainer::action_index("heal").unwrap();
+        let mut r = Router::default();
+        let t0 = Instant::now();
+        // Create first, then Square: the combination fires once.
+        let mut p = buttons(CREATE);
+        assert_eq!(r.step(&c, &mut p, false, t0), Fired::default());
+        let mut p = buttons(CREATE | X);
+        let f = r.step(&c, &mut p, false, t0 + ms(8));
+        assert_eq!(f.trainer, 1 << heal);
+        assert!(!f.stats, "the button's own binding does not act with Create");
+        assert_eq!(p[0].unwrap().buttons & X, 0, "Square is kept from the title");
+        // Held on: no second run, still kept, even once Create is let go.
+        let mut p = buttons(CREATE | X);
+        assert_eq!(r.step(&c, &mut p, false, t0 + ms(16)).trainer, 0);
+        let mut p = buttons(X);
+        let f = r.step(&c, &mut p, false, t0 + ms(24));
+        assert_eq!(f, Fired::default());
+        assert_eq!(p[0].unwrap().buttons & X, 0);
+        // Let go, then Square alone: its own binding.
+        let mut p = buttons(0);
+        r.step(&c, &mut p, false, t0 + ms(32));
+        let mut p = buttons(X);
+        let f = r.step(&c, &mut p, false, t0 + ms(40));
+        assert!(f.stats);
+        assert_eq!(f.trainer, 0);
+    }
+
+    #[test]
+    fn a_button_held_before_create_is_no_combination() {
+        let c = config(&[("bind_create_a", "trainer:heal")]);
+        let mut r = Router::default();
+        let t0 = Instant::now();
+        let mut p = buttons(A);
+        r.step(&c, &mut p, false, t0);
+        let mut p = buttons(A | CREATE);
+        assert_eq!(r.step(&c, &mut p, false, t0 + ms(8)).trainer, 0);
+        assert_eq!(p[0].unwrap().buttons & A, A, "A held from before still reaches the title");
+    }
+
+    #[test]
+    fn create_combinations_do_not_act_while_the_menu_is_open() {
+        let c = config(&[("bind_create_a", "trainer:heal")]);
+        let mut r = Router::default();
+        let t0 = Instant::now();
+        let mut p = buttons(CREATE);
+        r.step(&c, &mut p, true, t0);
+        let mut p = buttons(CREATE | A);
+        assert_eq!(r.step(&c, &mut p, true, t0 + ms(8)), Fired::default());
+        assert_eq!(p[0].unwrap().buttons & A, A, "the menu reads A");
+    }
+
+    #[test]
+    fn a_trainer_binding_on_a_plain_button_fires_on_its_press() {
+        let c = config(&[("bind_paddle_r1", "trainer:flip")]);
+        let flip = crate::trainer::action_index("flip").unwrap();
+        let mut r = Router::default();
+        let t0 = Instant::now();
+        let mut p = buttons(PADDLE_R1);
+        assert_eq!(r.step(&c, &mut p, false, t0).trainer, 1 << flip);
+        let mut p = buttons(PADDLE_R1);
+        assert_eq!(r.step(&c, &mut p, false, t0 + ms(8)).trainer, 0);
     }
 }

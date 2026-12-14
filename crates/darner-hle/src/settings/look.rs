@@ -300,6 +300,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                 ],
             ),
             (PAD_BINDINGS, &[]),
+            (PAD_CHORDS, &[]),
             (BINDINGS, &[]),
         ],
     ),
@@ -349,9 +350,18 @@ const BINDINGS: &str = "look.section.bindings";
 /// (`bindings::BUTTONS`), filled in by [`fill_pad_bindings`].
 const PAD_BINDINGS: &str = "look.section.pad_bindings";
 
+/// CREATE COMBINATIONS: a row per button Create held plus that button can run
+/// (`bindings::CHORDS`, `PadBind` past `bindings::BUTTONS`), filled in by [`fill_pad_bindings`].
+const PAD_CHORDS: &str = "look.section.pad_chords";
+
 fn fill_pad_bindings(tabs: &mut [Tab]) {
-    for section in tabs.iter_mut().flat_map(|t| t.sections.iter_mut()).filter(|s| s.title == PAD_BINDINGS) {
-        section.items = std::iter::once(Item::PadFind).chain((0..bindings::BUTTONS.len()).map(Item::PadBind)).collect();
+    for section in tabs.iter_mut().flat_map(|t| t.sections.iter_mut()) {
+        if section.title == PAD_BINDINGS {
+            section.items =
+                std::iter::once(Item::PadFind).chain((0..bindings::BUTTONS.len()).map(Item::PadBind)).collect();
+        } else if section.title == PAD_CHORDS {
+            section.items = (bindings::BUTTONS.len()..bindings::rows()).map(Item::PadBind).collect();
+        }
     }
 }
 
@@ -359,8 +369,16 @@ fn fill_pad_bindings(tabs: &mut [Tab]) {
 const FIND_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A pad button's name in the language shown.
+fn button_name(b: usize) -> String {
+    t(&format!("look.padbind.button.{}", bindings::BUTTONS[b].key)).to_owned()
+}
+
+/// Row `i`'s name (`bindings::rows`): a button, or Create plus a button.
 fn pad_button_name(i: usize) -> String {
-    t(&format!("look.padbind.button.{}", bindings::BUTTONS[i].key)).to_owned()
+    match bindings::row_button(i) {
+        (b, false) => button_name(b),
+        (b, true) => darner_core::i18n::format("look.padbind.chord", &[&button_name(b)]),
+    }
 }
 
 /// An action's name in the language shown.
@@ -373,9 +391,10 @@ fn pad_action_name(a: Action) -> String {
         Action::FirstPerson => t("look.padbind.action.first_person").to_owned(),
         Action::Macro(m) => darner_core::i18n::format("look.padbind.action.macro", &[&(m + 1)]),
         Action::Pad(bit) => {
-            let name = bindings::BUTTONS.iter().position(|b| b.bit == bit).map(pad_button_name).unwrap_or_default();
+            let name = bindings::BUTTONS.iter().position(|b| b.bit == bit).map(button_name).unwrap_or_default();
             darner_core::i18n::format("look.padbind.action.pad", &[&name])
         }
+        Action::Trainer(k) => darner_core::i18n::format("look.padbind.action.trainer", &[&super::trainer::label(k)]),
     }
 }
 
@@ -396,7 +415,7 @@ fn set_pad_binding(s: &mut State, i: usize, to: usize) {
     match super::save(&s.path, &s.file.text()) {
         Ok(()) => println!(
             "settings       menu: controller {} -> {} ({})",
-            bindings::BUTTONS[i].key,
+            bindings::key_of(i),
             action.text(),
             s.path.display()
         ),
@@ -2262,13 +2281,20 @@ fn view(s: &State) -> View {
                     Some((text, false)) => darner_core::i18n::format("look.padbind.macro_bad", &[&(m + 1), &text]),
                 });
             }
-            if bindings::BUTTONS[i].bit & crate::modules::gameinput::extra_pad_buttons() != 0 {
+            let (b, chord) = bindings::row_button(i);
+            if chord {
+                notes.push(t("look.padbind.chord_note").to_owned());
+            }
+            if matches!(now, Action::Trainer(_)) && !crate::trainer::ready() {
+                notes.push(t("trainer.not_ready").to_owned());
+            }
+            if bindings::BUTTONS[b].bit & crate::modules::gameinput::extra_pad_buttons() != 0 {
                 notes.push(t("look.padbind.extra_note").to_owned());
             }
             notes.push(t("look.padbind.while_menu").to_owned());
             (
                 pad_button_name(i),
-                t("look.padbind.about").to_owned(),
+                t(if chord { "look.padbind.chord_about" } else { "look.padbind.about" }).to_owned(),
                 bindings::ACTIONS.iter().map(|&a| (pad_action_name(a), a == now)).collect(),
                 notes,
             )
@@ -3256,6 +3282,16 @@ mod tests {
         assert_eq!(items[0], Item::PadFind);
         assert!(items[1..].iter().enumerate().all(|(i, item)| *item == Item::PadBind(i)));
         assert_eq!(items.len(), bindings::BUTTONS.len() + 1);
+        let mut tabs = vec![Tab { name: "look.tab.controls", sections: vec![Section { title: PAD_CHORDS, items: Vec::new() }] }];
+        fill_pad_bindings(&mut tabs);
+        let chords: Vec<Item> = (bindings::BUTTONS.len()..bindings::rows()).map(Item::PadBind).collect();
+        assert_eq!(tabs[0].sections[0].items, chords);
+        assert!(LAYOUT.iter().any(|(tab, sections)| *tab == "look.tab.controls" && sections.iter().any(|(t, _)| *t == PAD_CHORDS)));
+        for key in ["look.section.pad_chords", "look.padbind.chord", "look.padbind.chord_about", "look.padbind.chord_note", "look.padbind.action.trainer"] {
+            assert!(darner_core::i18n::lookup(key).is_some(), "{key} has no text");
+        }
+        let names: Vec<String> = (0..bindings::rows()).map(pad_button_name).collect();
+        assert!(names.iter().enumerate().all(|(i, n)| !n.is_empty() && !names[..i].contains(n)), "{names:?}");
         assert!(LAYOUT.iter().any(|(tab, sections)| *tab == "look.tab.controls" && sections.iter().any(|(t, _)| *t == PAD_BINDINGS)));
         for b in bindings::BUTTONS {
             let key = format!("look.padbind.button.{}", b.key);
