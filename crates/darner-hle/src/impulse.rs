@@ -443,7 +443,9 @@ impl Config {
             launch_max_speed: 22.0,
             drift_min_angle: 8.0,
             drift_gain: 0.55,
-            drift_min_speed: 4.0,
+            // About 29 km/h: below it a slow vehicle that steers by its rear
+            // wheels (a forklift) slides sideways at its centre in every turn.
+            drift_min_speed: 8.0,
             shift_gain: 0.28,
             damage_gain: 0.22,
             impact_gain: 0.60,
@@ -687,6 +689,14 @@ mod tests {
         let last = *run(&s).last().unwrap();
         assert!(last.1 > 0.2, "{last:?}");
         assert_eq!(last.0, 0.0);
+    }
+
+    #[test]
+    fn a_slow_turn_sliding_at_the_centre_is_no_drift() {
+        // A rear-steered forklift turning at 6 m/s: its centre slides sideways
+        // well past the drift angle, with no throttle (the game drives it).
+        let s: Vec<_> = (0..30).map(|i| car(i * 16, 6.0, 4.5, 4.0, 0.0, 0.0)).collect();
+        assert!(run(&s).iter().all(|&m| m == (0.0, 0.0)), "{:?}", run(&s));
     }
 
     #[test]
