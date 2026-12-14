@@ -69,7 +69,7 @@ static const uint BUDGET = 1u << 27;
 static const uint MOST_DRAW = 1u << 23;
 // Groups of one dispatch; more run empty.
 static const uint GROUPS = 1u << 20;
-static const uint SPLIT = 2;
+static const uint SPLIT = 4;
 // Each group charges the budget once: the costs of its records go here,
 // one thread charges their sum, saturating as each record would in lane
 // order, and every thread then reads whether its own record fitted. A
@@ -154,7 +154,7 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
             g = uint3(0, 0, 0);
         }
         // A dispatch in parts is not charged to the list's budget: it is
-        // bounded above (GROUPS, and twice 65,535 in x), and a list with
+        // bounded above (GROUPS, and SPLIT times 65,535 in x), and a list with
         // many of them at a large render size must not run the last empty.
         cost = split ? 0u : g.x * g.y * g.z * 64u;
         groups = g;
@@ -453,8 +453,14 @@ fn validate_layout(
 }
 
 /// The parts [`bound_split`] makes of a dispatch, the most groups of each,
-/// and the bytes between them.
-pub(crate) const SPLIT: u32 = 2;
+/// and the bytes between them. Four: the final gather runs up to eight
+/// groups per 16x16 tile (four in checkerboard mode), 259,200 at a native
+/// 3840x2160 render (261,120 padded to 2176 lines). With two parts
+/// (131,070) a full-rate gather there fell back to one clamped part and
+/// most of the screen kept stale indirect light: a dark overlay at native
+/// 4K, seen in rain. Each extra part costs an ExecuteIndirect even when
+/// empty. Must match `SPLIT` in [`SOURCE`].
+pub(crate) const SPLIT: u32 = 4;
 pub(crate) const PART: u32 = 65_535;
 pub(crate) const PART_BYTES: u64 = 12;
 
@@ -803,7 +809,14 @@ mod clamp_shader_tests {
     use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
     use windows::core::{Interface, PCSTR, s};
 
-    use super::{IN_PARTS, SOURCE, make_for, record_clamp_at};
+    use super::{IN_PARTS, PART, SOURCE, SPLIT, make_for, record_clamp_at};
+
+    #[test]
+    fn four_parts_cover_a_full_rate_final_gather_at_native_4k() {
+        assert!(SOURCE.contains(&format!("static const uint SPLIT = {SPLIT};")), "shader and host agree");
+        // Eight groups per 16x16 tile, padded 3840x2176.
+        assert!((3840 / 16) * (2176 / 16) * 8 <= SPLIT * PART);
+    }
 
     #[test]
     fn clamp_shader_compiles_and_uses_group_aggregated_atomics() {
@@ -1069,7 +1082,8 @@ mod clamp_shader_tests {
             // Verify Case 2 (compute split: 65535 + 49665 = 115200).
             assert_eq!((*split_dst_p.add(0), *split_dst_p.add(1), *split_dst_p.add(2)), (65_535, 1, 1));
             assert_eq!((*split_dst_p.add(3), *split_dst_p.add(4), *split_dst_p.add(5)), (49_665, 1, 1));
-            assert_eq!(*split_budget_p.add(0), 115_200 * 64);
+            assert_eq!((*split_dst_p.add(6), *split_dst_p.add(9)), (0, 0), "parts past the groups run empty");
+            assert_eq!(*split_budget_p.add(0), 0, "a dispatch in parts is not charged to the budget");
             assert_eq!(*split_budget_p.add(5), 0);
             assert_eq!(*split_budget_p.add(6), 1);
 
