@@ -9,6 +9,7 @@ const PSO: &str = "0123456789abcdef0123456789abcdef";
 const A: WindowsIdentity = WindowsIdentity {
     adapter: [0xA1; 32],
     driver: 10,
+    runtime: [0xC3; 32],
     pix: false,
 };
 const BLOB_A: &[u8] = b"driver blob made by A";
@@ -246,6 +247,50 @@ fn driver_change_preserves_both_blob_sets() {
 #[test]
 fn pix_change_preserves_both_blob_sets() {
     a_b_a(WindowsIdentity { pix: true, ..A });
+}
+
+/// A release (the Agility SDK's runtime) and a source build (Windows' own)
+/// on one card and driver: each keeps its blobs, so neither makes again
+/// what the other replaced.
+#[test]
+fn d3d12_runtime_change_preserves_both_blob_sets() {
+    a_b_a(WindowsIdentity { runtime: [0xD4; 32], ..A });
+}
+
+#[test]
+fn the_first_runtime_takes_over_a_v1_folder_and_the_second_starts_its_own() {
+    let scratch = Scratch::new();
+    let v1 = windows_folder_v1(&scratch.0, &A);
+    write(&v1, PSO, BLOB_A, false);
+
+    adopt_v1(&scratch.0, &A);
+    assert!(!v1.exists(), "the v1 folder is renamed, not copied");
+    let a = disk(&scratch.0, A);
+    assert!(a.on_disk(PSO), "the first runtime keeps the v1 folder's pipelines");
+    drop(a);
+
+    let other = WindowsIdentity { runtime: [0xD4; 32], ..A };
+    adopt_v1(&scratch.0, &other);
+    assert!(!disk(&scratch.0, other).on_disk(PSO), "the second runtime starts empty");
+
+    // Another driver's v1 folder is not this identity's.
+    let other_driver = WindowsIdentity { driver: 20, ..A };
+    write(&windows_folder_v1(&scratch.0, &other_driver), PSO, BLOB_B, false);
+    adopt_v1(&scratch.0, &A);
+    assert!(windows_folder_v1(&scratch.0, &other_driver).exists());
+}
+
+#[test]
+fn the_d3d12_runtime_is_named_by_its_bytes_and_an_unreadable_one_names_none() {
+    use super::super::manifest::runtime_identity_of;
+    let agility = runtime_identity_of([Some(Some([1; 32])), Some(Some([2; 32]))]);
+    let windows = runtime_identity_of([Some(Some([1; 32])), Some(Some([3; 32]))]);
+    let no_core = runtime_identity_of([Some(Some([1; 32])), Some(None)]);
+    assert!(agility.is_some() && windows.is_some() && no_core.is_some());
+    assert_ne!(agility, windows);
+    assert_ne!(agility, no_core);
+    assert_eq!(agility, runtime_identity_of([Some(Some([1; 32])), Some(Some([2; 32]))]));
+    assert_eq!(runtime_identity_of([Some(Some([1; 32])), None]), None);
 }
 
 #[test]

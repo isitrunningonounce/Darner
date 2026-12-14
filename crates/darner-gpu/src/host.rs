@@ -3053,7 +3053,9 @@ pub(crate) fn windows_pipeline_identity(adapter: &IDXGIAdapter3, pix: bool) -> O
     let driver = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }
         .inspect_err(|error| tracing::debug!(%error, "host adapter: no driver package version"))
         .ok()? as u64;
-    adapter_identity(&desc, &identity_name, driver, pix)
+    // After the device was made: its runtime is loaded.
+    let runtime = crate::pipeline::runtime_identity()?;
+    adapter_identity(&desc, &identity_name, driver, runtime, pix)
 }
 
 // A display-less adapter still has a stable DXGI description. Prefix it so
@@ -3078,7 +3080,13 @@ fn adapter_identity_name(
     (name, true)
 }
 
-fn adapter_identity(desc: &DXGI_ADAPTER_DESC1, name: &[u16], driver: u64, pix: bool) -> Option<WindowsIdentity> {
+fn adapter_identity(
+    desc: &DXGI_ADAPTER_DESC1,
+    name: &[u16],
+    driver: u64,
+    runtime: [u8; 32],
+    pix: bool,
+) -> Option<WindowsIdentity> {
     if desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 | DXGI_ADAPTER_FLAG_REMOTE.0) as u32 != 0
         || desc.VendorId == 0
         || desc.DeviceId == 0
@@ -3095,25 +3103,25 @@ fn adapter_identity(desc: &DXGI_ADAPTER_DESC1, name: &[u16], driver: u64, pix: b
         let unit = u8::try_from(unit).map_or(unit, |ascii| u16::from(ascii.to_ascii_lowercase()));
         hash.update(&unit.to_le_bytes());
     }
-    Some(WindowsIdentity { adapter: *hash.finalize().as_bytes(), driver, pix })
+    Some(WindowsIdentity { adapter: *hash.finalize().as_bytes(), driver, runtime, pix })
 }
 
 #[cfg(test)]
 #[test]
 fn windows_pipeline_identity_uses_device_instance_across_luid_changes() {
     let mut desc = DXGI_ADAPTER_DESC1 { VendorId: 1, DeviceId: 2, ..Default::default() };
-    let a = adapter_identity(&desc, &[65, 0], 1, false).unwrap();
+    let a = adapter_identity(&desc, &[65, 0], 1, [0; 32], false).unwrap();
     desc.AdapterLuid.LowPart = 3;
     desc.AdapterLuid.HighPart = 4;
-    let restarted = adapter_identity(&desc, &[65, 0], 1, false).unwrap();
-    let recased = adapter_identity(&desc, &[97, 0], 1, false).unwrap();
-    let other_adapter = adapter_identity(&desc, &[66, 0], 1, false).unwrap();
+    let restarted = adapter_identity(&desc, &[65, 0], 1, [0; 32], false).unwrap();
+    let recased = adapter_identity(&desc, &[97, 0], 1, [0; 32], false).unwrap();
+    let other_adapter = adapter_identity(&desc, &[66, 0], 1, [0; 32], false).unwrap();
     assert_eq!(a.adapter, restarted.adapter);
     assert_eq!(a.adapter, recased.adapter);
     assert_ne!(a.adapter, other_adapter.adapter);
-    assert!(adapter_identity(&desc, &[0], 1, false).is_none());
-    assert!(adapter_identity(&desc, &[65], 1, false).is_none());
-    assert!(adapter_identity(&desc, &[65, 0], 0, false).is_none());
+    assert!(adapter_identity(&desc, &[0], 1, [0; 32], false).is_none());
+    assert!(adapter_identity(&desc, &[65], 1, [0; 32], false).is_none());
+    assert!(adapter_identity(&desc, &[65, 0], 0, [0; 32], false).is_none());
 }
 
 #[cfg(test)]
@@ -3141,21 +3149,21 @@ fn headless_adapters_are_named_by_their_description() {
     assert!(!used_description);
     assert_eq!(display_name, path);
 
-    let identity = adapter_identity(&desc, &fallback, 1, false).unwrap();
+    let identity = adapter_identity(&desc, &fallback, 1, [0; 32], false).unwrap();
     desc.AdapterLuid.LowPart = 3;
     desc.AdapterLuid.HighPart = 4;
     let (restarted_name, _) = adapter_identity_name(&desc, None);
-    let restarted = adapter_identity(&desc, &restarted_name, 1, false).unwrap();
+    let restarted = adapter_identity(&desc, &restarted_name, 1, [0; 32], false).unwrap();
     assert_eq!(identity.adapter, restarted.adapter);
 
     desc.Description[0] = 110;
     let (recased_name, _) = adapter_identity_name(&desc, None);
-    let recased = adapter_identity(&desc, &recased_name, 1, false).unwrap();
+    let recased = adapter_identity(&desc, &recased_name, 1, [0; 32], false).unwrap();
     assert_eq!(identity.adapter, recased.adapter);
 
     let other = DXGI_ADAPTER_DESC1 { VendorId: 0x10de, DeviceId: 0x1f02, ..desc };
     let (other_name, _) = adapter_identity_name(&other, None);
-    let other_identity = adapter_identity(&other, &other_name, 1, false).unwrap();
+    let other_identity = adapter_identity(&other, &other_name, 1, [0; 32], false).unwrap();
     assert_ne!(identity.adapter, other_identity.adapter);
 }
 
