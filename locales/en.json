@@ -1051,7 +1051,7 @@
         "setting.tree_quality.label": "Tree quality",
         "setting.tree_tessellation_enabled.about": "Tessellation of trees.",
         "setting.tree_tessellation_enabled.label": "Tree tessellation",
-        "setting.upscaler.about": "What upscales the picture: NVIDIA DLSS, AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1) or DittoSR (its folder dittosr beside darner.exe, or DARNER_DITTOSR_PATH), in place of the title's own (off), which on Series X at an output of 1440 lines renders at the full output size (native 1440p; DARNER_NATIVE_1440P=0 keeps two thirds at 2560x1440, DARNER_RENDER_1080P=1 renders 1080 lines) and elsewhere at two thirds of it.",
+        "setting.upscaler.about": "What upscales the picture: NVIDIA DLSS, AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1) or DittoSR (its folder dittosr beside darner.exe, or DARNER_DITTOSR_PATH). Off: nothing upscales; on Series X the scene is drawn at the full output size up to 3840x2160 with the title's own anti-aliasing (DARNER_NATIVE_1440P=0 keeps the title's two thirds, DARNER_RENDER_1080P=1 renders 1080 lines at a 1440-line output); on Series S the title's two thirds.",
         "setting.upscaler.label": "Upscaler",
         "setting.upscaler_mode.about": "Render size while DLSS, FSR or DittoSR upscales, each side as a part of the output's: native 1 (anti-aliasing alone), ultra quality 0.77, quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, to the nearest multiple of 16 pixels.",
         "setting.upscaler_mode.label": "DLSS/FSR4",

@@ -3,11 +3,12 @@
 //!
 //! On Series X the title draws its scene at two thirds of its output each way
 //! and its own temporal pass scales it up: at a 2560x1440 output that is a
-//! 1707x960 scene, and distant detail is blurred. With the title's own
-//! upscaler (no DLSS, FSR or DittoSR answering it), a 2560x1440 output and
-//! Series X, the temporal pass's scene scale (one `f32` the title multiplies
-//! the output by, `0x28F1E7E`) goes from 2/3 to 1: the scene is drawn at
-//! 2560x1440. `DARNER_RENDER_1080P=1` puts it at 1080 lines instead (3/4 of a
+//! 1707x960 scene, at 3840x2160 a 2560x1440 one, and the picture is soft.
+//! With Upscaler off (no DLSS, FSR or DittoSR answering the title's
+//! upscaler) nothing is to be upscaled: on Series X, at any output up to
+//! 3840x2160, the temporal pass's scene scale (one `f32` the title
+//! multiplies the output by, `0x28F1E7E`) goes from 2/3 to 1, and the scene
+//! is drawn at the output's size, the temporal pass left as anti-aliasing. `DARNER_RENDER_1080P=1` puts it at 1080 lines instead (3/4 of a
 //! 1440-line output, at the output's shape), which the title scales up.
 //! `DARNER_NATIVE_1440P=0` leaves the stock two thirds.
 //!
@@ -34,8 +35,8 @@ const STOCK: f32 = 2.0 / 3.0;
 const PROFILE: f32 = 1.0;
 /// The output Darner's native 1440p is for (the owner's target).
 const OUTPUT_1440P: (u32, u32) = (2560, 1440);
-/// A 4K output: native only when asked by name (`DARNER_NATIVE_1440P=1`), as the title's
-/// buffers are sized on the console for a 2560x1440 scene at most.
+/// The largest output drawn at its own size with Upscaler off (larger ones
+/// keep the title's two thirds).
 const OUTPUT_4K: (u32, u32) = (3840, 2160);
 
 /// What the start knows when the scene's size is chosen.
@@ -94,10 +95,11 @@ fn plan(a: Asked) -> Plan {
         line: None,
     };
     let asked_on = a.render_1080p || a.native == Some(true);
-    let four_k = a.output == Some(OUTPUT_4K) && a.native == Some(true) && !a.render_1080p;
-    let Some(output) = a.output.filter(|o| o.1 == OUTPUT_1440P.1 || four_k) else {
+    // A 1440-line output of any shape, or any output up to 3840x2160.
+    let fits = |o: &(u32, u32)| o.1 == OUTPUT_1440P.1 || (o.0 <= OUTPUT_4K.0 && o.1 <= OUTPUT_4K.1);
+    let Some(output) = a.output.filter(fits) else {
         return if asked_on {
-            say("display        native 1440p left out: it needs a 1440-line output (F10 Resolution 2560x1440 or DARNER_RESOLUTION=2560x1440)".to_owned())
+            say("display        native scene left out: it needs an output the layer sets, up to 3840x2160 (F10 Resolution or DARNER_RESOLUTION)".to_owned())
         } else {
             quiet
         };
@@ -112,7 +114,7 @@ fn plan(a: Asked) -> Plan {
     }
     if a.layer_upscaler {
         return say(format!(
-            "display        {}x{} output, scene sized by the layer's upscaler (F10 Upscaler mode); native 1440p only with Upscaler off",
+            "display        {}x{} output, scene sized by the layer's upscaler (F10 Upscaler mode); the native scene only with Upscaler off",
             output.0, output.1
         ));
     }
@@ -135,7 +137,9 @@ fn plan(a: Asked) -> Plan {
         // The base's native output profile draws the scene at the output's size already.
         return quiet;
     }
-    if output != OUTPUT_1440P && output != OUTPUT_4K {
+    // Other shapes are the profile's: one not in it (it failed the run before
+    // this) is not ours.
+    if u64::from(output.0) * 9 != u64::from(output.1) * 16 {
         return quiet;
     }
     if a.native == Some(false) {
@@ -283,9 +287,14 @@ mod tests {
     }
 
     #[test]
-    fn a_4k_output_is_native_only_when_asked() {
+    fn upscaler_off_draws_every_output_up_to_4k_at_its_own_size() {
+        for output in [OUTPUT_4K, (1920, 1080), (1280, 720), (3200, 1800)] {
+            let p = plan(Asked { output: Some(output), ..asked() });
+            assert_eq!(p.patch.map(|x| (x.to, x.scene)), Some((1.0, output)), "{output:?}");
+        }
         let at_4k = Asked { output: Some(OUTPUT_4K), ..asked() };
-        assert_eq!(plan(at_4k).patch, None);
+        // DARNER_NATIVE_1440P=0 keeps the title's two thirds.
+        assert_eq!(plan(Asked { native: Some(false), ..at_4k }).patch, None);
         let p = plan(Asked { native: Some(true), ..at_4k });
         assert_eq!(p.patch.map(|x| (x.to, x.scene)), Some((1.0, OUTPUT_4K)));
         assert_eq!(plan(Asked { native: Some(true), layer_upscaler: true, ..at_4k }).patch, None);
@@ -294,12 +303,8 @@ mod tests {
 
     #[test]
     fn other_outputs_and_series_s_are_left_alone() {
-        for output in [
-            None,
-            Some((3840, 2160)),
-            Some((1920, 1080)),
-            Some((1280, 720)),
-        ] {
+        // No output the layer sets, or one past 3840x2160.
+        for output in [None, Some((5120, 2880)), Some((7680, 4320))] {
             assert_eq!(
                 plan(Asked { output, ..asked() }),
                 Plan {
