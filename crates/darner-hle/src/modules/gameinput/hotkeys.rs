@@ -11,8 +11,10 @@
 //! Buttons: `a`/`cross`, `b`/`circle`, `x`/`square`, `y`/`triangle`,
 //! `lb`/`l1`, `rb`/`r1`, `lt`/`l2`, `rt`/`r2` (past half way), `ls`/`l3`,
 //! `rs`/`r3`, `view`/`select`/`back`, `menu`/`start`/`options`, `up`,
-//! `down`, `left`, `right`, and on PlayStation pads `create`/`share` and
-//! `touchpad` (its click).
+//! `down`, `left`, `right`, on PlayStation pads `create`/`share` and
+//! `touchpad` (its click), and where the pad and its input path give them
+//! `guide`, `misc`, `paddle_r1`/`p1`, `paddle_l1`/`p3`, `paddle_r2`/`p2`,
+//! `paddle_l2`/`p4` (`super::bindings`, `docs/controller-bindings.md`).
 //!
 //! A combination fires once when its last button goes down while the
 //! others are held. From then until its buttons are let go, they are kept
@@ -36,11 +38,24 @@ pub(crate) const CREATE: u32 = 0x4000_0000;
 /// The PlayStation pad's touchpad click, besides the View (or split-click
 /// Menu) it gives the title.
 pub(crate) const TOUCHPAD: u32 = 0x2000_0000;
-/// The triggers past half way, for combinations only.
-const LT: u32 = 0x1000_0000;
-const RT: u32 = 0x0800_0000;
+/// The triggers past half way, for combinations and bindings only.
+pub(super) const LT: u32 = 0x1000_0000;
+pub(super) const RT: u32 = 0x0800_0000;
+/// The extra buttons some pads have, past the console pad's, as SDL and the
+/// PlayStation pads' own reports give them (`super::bindings`); never the
+/// title's. Guide: Xbox / PS button. Misc: the Xbox Series pads' Share, the
+/// DualSense's mute. The paddles as SDL names them: R1 and L1 the upper (or
+/// only) one under each hand (Xbox Elite P1 and P3, DualSense Edge's back
+/// buttons), R2 and L2 the lower (Elite P2 and P4, the Edge's Fn buttons).
+pub(crate) const GUIDE: u32 = 0x0100_0000;
+pub(crate) const MISC: u32 = 0x0200_0000;
+pub(crate) const PADDLE_R1: u32 = 0x0001_0000;
+pub(crate) const PADDLE_L1: u32 = 0x0002_0000;
+pub(crate) const PADDLE_R2: u32 = 0x0004_0000;
+pub(crate) const PADDLE_L2: u32 = 0x0008_0000;
+pub(crate) const EXTRA: u32 = GUIDE | MISC | PADDLE_R1 | PADDLE_L1 | PADDLE_R2 | PADDLE_L2;
 /// Bits of ours in [`PadState::buttons`], taken off before the title reads it.
-pub(crate) const OURS: u32 = CREATE | TOUCHPAD;
+pub(crate) const OURS: u32 = CREATE | TOUCHPAD | EXTRA;
 
 /// Whether Create also gives the title's View (`DARNER_PS_CREATE_SELECT=1`).
 pub(crate) fn create_is_select() -> bool {
@@ -87,6 +102,12 @@ fn button(name: &str) -> Option<u32> {
         "right" => RIGHT,
         "create" | "share" => CREATE,
         "touchpad" | "touch" => TOUCHPAD,
+        "guide" | "ps" | "home" => GUIDE,
+        "misc" | "mute" => MISC,
+        "paddle_r1" | "p1" => PADDLE_R1,
+        "paddle_l1" | "p3" => PADDLE_L1,
+        "paddle_r2" | "p2" => PADDLE_R2,
+        "paddle_l2" | "p4" => PADDLE_L2,
         _ => return None,
     })
 }
@@ -118,7 +139,7 @@ fn parse(value: Option<&str>) -> Vec<Binding> {
 }
 
 /// A pad's buttons with the triggers as bits.
-fn held(pad: &PadState) -> u32 {
+pub(super) fn held(pad: &PadState) -> u32 {
     pad.buttons | if pad.left_trigger > 0.5 { LT } else { 0 } | if pad.right_trigger > 0.5 { RT } else { 0 }
 }
 

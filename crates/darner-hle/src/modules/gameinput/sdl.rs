@@ -38,7 +38,7 @@ use super::{
     A, B, DOWN, KeyState, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PADS, Packets, PadState, RIGHT,
     RIGHT_SHOULDER, RIGHT_STICK, Rumbler, Source, UP, VIEW, X, Y, host, lock,
 };
-use super::hotkeys::{CREATE, TOUCHPAD};
+use super::hotkeys::{CREATE, GUIDE, MISC, PADDLE_L1, PADDLE_L2, PADDLE_R1, PADDLE_R2, TOUCHPAD};
 
 /// `SDL_GamepadType`s of the PlayStation pads whose Back is Create/Share
 /// (PS4, PS5): ours there (`super::hotkeys::CREATE`), the touchpad is Select.
@@ -89,9 +89,10 @@ const SDL_INIT_GAMEPAD: u32 = 0x2000;
 
 /// `SDL_GamepadButton` by position (south: Xbox A, PlayStation cross), and
 /// our bit for it. Touchpad click (20) maps to `VIEW` alongside Back (4),
-/// matching native PlayStation HID (`super::playstation`). Not given to the
-/// title: guide, paddles, misc.
-const BUTTONS: [(c_int, u32); 13] = [
+/// matching native PlayStation HID (`super::playstation`). Guide, misc and
+/// the four paddles are read as ours (`super::hotkeys::EXTRA`), for the
+/// controller bindings only: never given to the title.
+const BUTTONS: [(c_int, u32); 19] = [
     (0, A), // south
     (1, B), // east
     (2, X), // west
@@ -105,6 +106,14 @@ const BUTTONS: [(c_int, u32); 13] = [
     (12, DOWN),
     (13, LEFT),
     (14, RIGHT),
+    (5, GUIDE),
+    // SDL_GAMEPAD_BUTTON_MISC1: Xbox Series Share, DualSense mute, Switch capture.
+    (15, MISC),
+    // SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, LEFT_PADDLE1, RIGHT_PADDLE2, LEFT_PADDLE2.
+    (16, PADDLE_R1),
+    (17, PADDLE_L1),
+    (18, PADDLE_R2),
+    (19, PADDLE_L2),
 ];
 /// Back (Xbox View, PlayStation Create) and the touchpad click: [`pad_bits`].
 const BACK: c_int = 4;
@@ -671,6 +680,16 @@ mod tests {
     }
 
     #[test]
+    fn guide_misc_and_the_paddles_are_read_as_ours_and_leave_no_xinput_bits() {
+        // SDL_GamepadButton: guide 5, misc1 15, right/left paddle1 16/17, right/left paddle2 18/19.
+        let bits = buttons_from(|b| matches!(b, 5 | 15 | 16 | 17 | 18 | 19));
+        assert_eq!(bits, GUIDE | MISC | PADDLE_R1 | PADDLE_L1 | PADDLE_R2 | PADDLE_L2);
+        assert_eq!(bits & !super::super::hotkeys::OURS, 0, "none reaches the title");
+        let raw = Raw { buttons: bits, axes: [0; AXES] };
+        assert_eq!(raw.down(), 0);
+    }
+
+    #[test]
     fn xbox_back_is_view_playstation_back_is_create_and_the_touchpad_is_select() {
         // Xbox (not Sony): Back is View; the touchpad never comes.
         assert_eq!(pad_bits(0, true, false, false), VIEW);
@@ -692,8 +711,10 @@ mod tests {
 
     #[test]
     fn unmapped_sdl_buttons_do_not_leak_bits() {
-        // Guide (5), Misc1 (15), Paddles (16..=19), Misc2+ (21..=25).
-        assert_eq!(buttons_from(|b| matches!(b, 5 | 15..=19 | 21..=25)), 0);
+        // Misc2+ (21..=25) are not read; Guide (5), Misc1 (15) and the paddles
+        // (16..=19) only as ours (`hotkeys::EXTRA`), never as the title's.
+        assert_eq!(buttons_from(|b| matches!(b, 21..=25)), 0);
+        assert_eq!(buttons_from(|b| matches!(b, 5 | 15..=19)) & !super::super::hotkeys::OURS, 0);
         assert_eq!(buttons_from(|b| b == 0 || b == 6 || b == 4 || b == 20), A | MENU, "Back and the touchpad: pad_bits");
     }
 }

@@ -729,9 +729,13 @@ pub fn load(path: PathBuf) {
             path.display()
         );
     }
+    // The controller bindings (`[controller]`: `bind_*`, `macro_*`), read by the pads' poll.
+    crate::modules::gameinput::bindings::load(
+        file.entries().filter(|e| crate::modules::gameinput::bindings::is_key(e.key)).map(|e| (e.key, e.value)),
+    );
     for e in file.entries() {
         // Read by `darner run` before the title starts.
-        if LAYER_KEYS.contains(&e.key) {
+        if LAYER_KEYS.contains(&e.key) || crate::modules::gameinput::bindings::is_key(e.key) {
             continue;
         }
         let Some(o) = opts.iter_mut().find(|o| o.def.key == e.key) else {

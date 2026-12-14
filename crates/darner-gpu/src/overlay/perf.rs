@@ -112,8 +112,14 @@ static STATS_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// (medium) panel, or hides it when any size is shown.
 pub fn stats_key(held: bool) {
     if STATS_HELD.swap(held, Ordering::AcqRel) != held && held {
-        set_size(if size() == Size::Off { Size::Medium } else { Size::Off });
+        stats_toggle();
     }
+}
+
+/// One press of F3 from elsewhere (a controller binding, F1 > Controls): the
+/// full (medium) panel shown, or hidden when any size is shown.
+pub fn stats_toggle() {
+    set_size(if size() == Size::Off { Size::Medium } else { Size::Off });
 }
 
 /// The time between two readings of F9 by [`poll_key`].
