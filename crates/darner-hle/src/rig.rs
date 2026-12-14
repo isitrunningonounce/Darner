@@ -294,7 +294,8 @@ pub struct Hardware {
     /// The commit limit (memory and page files) and what is left of it now, in MB.
     pub commit_limit_mb: u64,
     pub commit_free_mb: u64,
-    /// Hardware-accelerated GPU scheduling ([`hags`]), which DLSS frame generation needs.
+    /// Hardware-accelerated GPU scheduling ([`hags`]), which DLSS frame generation needs on
+    /// Windows; `None`: unknown (under Wine).
     pub hags: Option<bool>,
     pub monitor: Option<Monitor>,
 }
@@ -578,7 +579,7 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
     let mut extra: Vec<(&'static str, &'static str)> = Vec::new();
     match rtx {
         Some((series, _)) if series >= 40 => {
-            if hw.hags != Some(true) {
+            if hw.hags == Some(false) {
                 extra.push((FRAMEGEN, "0"));
                 reasons.push(format!(
                     "RTX {series} series: frame generation off, GPU scheduling is off (DLSS frame generation needs it)"
@@ -593,7 +594,8 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
                 extra.push((FRAMEGEN, "2"));
                 extra.push((FG_TYPE, "auto"));
                 reasons.push(format!(
-                    "RTX {series} series with GPU scheduling on: DLSS frame generation 2x"
+                    "RTX {series} series with GPU scheduling {}: DLSS frame generation 2x",
+                    if hw.hags.is_some() { "on" } else { "unknown (Wine)" }
                 ));
             }
         }
@@ -1068,8 +1070,15 @@ fn windows_build() -> Option<u32> {
 /// The registry alone said "off" on a Windows 11 PC (build 26300, RTX 4070 Ti, driver 621.01)
 /// that has no `HwSchMode` value and has scheduling on (the kernel: supported 1, enabled 1,
 /// enabled by default 0), and the picks turned frame generation off there.
+///
+/// Under Wine: unknown. Proton sets no `HwSchMode`, so the registry said "off" and the picks
+/// turned frame generation off on every Linux PC, while DLSS frame generation 2x runs there
+/// (Proton Experimental 11.0-20261209, RTX 5080, NVIDIA 620.85.02, 2026-12-14).
 #[cfg(windows)]
 fn hags() -> Option<bool> {
+    if on_wine() {
+        return None;
+    }
     kernel_hags().or_else(registry_hags)
 }
 
@@ -1357,6 +1366,10 @@ mod tests {
         let mut off = pc("NVIDIA GeForce RTX 4080", NVIDIA, 15_280, 1440, 165);
         off.hags = Some(false);
         assert_eq!(recommend(&off).get(FRAMEGEN), Some("0"));
+        // Unknown (Wine): frame generation as with it on.
+        let mut unknown = pc("NVIDIA GeForce RTX 4080", NVIDIA, 15_280, 1440, 165);
+        unknown.hags = None;
+        assert_eq!(recommend(&unknown).get(FRAMEGEN), Some("2"));
     }
 
     #[test]
