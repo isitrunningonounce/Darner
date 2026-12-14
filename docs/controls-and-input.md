@@ -70,6 +70,34 @@ trigger_strength_up = PAGEUP
 trigger_strength_down = PAGEDOWN
 ```
 
+### Vibration (`F1 → Controls → Vibration`)
+Every row applies at once and is kept in `controls.ini`; the defaults (100%, all on) leave vibration as before.
+
+- **Vibration strength** (0% to 100% in 1% steps): how strongly the grips vibrate — the game's rumble on any controller (Xbox, DualShock 4, DualSense) and a DualSense's USB / Bluetooth haptics. 0% turns the grips off.
+- **Trigger vibration strength** (0% to 100%): the trigger motors — an Xbox One / Series controller's impulse triggers (the game's trigger rumble and the vehicle feedback) and the trigger rumble a DualSense gets from the game. The triggers have their own row because they are felt under the fingers, apart from the grips. DualSense trigger resistance (adaptive triggers) is not vibration and keeps **DualSense trigger intensity**.
+- **Game rumble** (on / off): everything the game itself asks for, grips and triggers, and a DualSense's haptics. Off leaves only the vehicle feedback.
+- **Vehicle feedback** switches, one per case Darner's impulse triggers tell apart (Xbox One / Series controllers, build 1.0.2.1; see `DARNER_IMPULSE_TRIGGERS`):
+  - **Braking**: the left trigger's light hum while braking and its ABS pulses under hard braking.
+  - **Wheel spin and drifts**: the right trigger's rumble when the wheels spin at launch and while sliding sideways.
+  - **Gear shifts**: a short right-trigger pulse at each upshift (guessed from the speed).
+  - **Engine damage**: the right trigger shakes under gas with a badly damaged engine.
+  - **Crashes**: a pulse on both triggers when the vehicle suddenly loses speed.
+  - **Landings**: a pulse on both triggers when the vehicle lands after a jump.
+
+The game's own rumble cannot be split by situation: it reaches Darner only as motor levels, with nothing saying what caused them. `DARNER_IMPULSE_TRIGGERS=0` still turns the impulse triggers off entirely.
+
+```ini
+vibration_strength = 40
+trigger_vibration_strength = 0
+vibration_game = 1
+vibration_braking = 1
+vibration_traction = 0
+vibration_shifts = 0
+vibration_damage = 1
+vibration_crashes = 1
+vibration_landings = 1
+```
+
 ### Showing PC Key-Cap Button Prompts In-Game
 With `DARNER_PROMPTS=auto` (the default) key caps are chosen at start when `DARNER_CONTROLS=mnk` is set or no controller is connected. To force them anyway (for example with a pad plugged in), set in `Darner\bin\launch.ps1`:
 ```powershell

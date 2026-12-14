@@ -1263,6 +1263,7 @@ fn sync_atomics(s: &LiveStore) {
     LMB_MELEE.store(s.lmb_melee as u8, Ordering::Relaxed);
     MNK_LIVE_ENABLED.store(s.enabled, Ordering::Relaxed);
     super::strength::sync(|key| s.entries.get(key).cloned());
+    super::vibration::sync(|key| s.entries.get(key).cloned());
     CONFIG_REV.fetch_add(1, Ordering::Release);
     STORE_INIT.store(true, Ordering::Release);
 }
@@ -1607,6 +1608,37 @@ pub(crate) fn set_strength_option(key: &str, percent: f32) -> Result<PathBuf, St
             s.raw_text = upsert_ini_key(&s.raw_text, key, &[], &val);
         }
     })
+}
+
+/// Keeps a VIBRATION option (`super::vibration`): a strength as a percentage
+/// (`vibration_strength`, `trigger_vibration_strength`) or a switch (`0` /
+/// `1`); default values (100 %, on) are taken out of the file.
+pub(crate) fn set_vibration_option(key: &str, value: &str) -> Result<PathBuf, String> {
+    use super::vibration;
+    let kept = if vibration::source_of(key).is_some() {
+        if vibration::parse_switch(value).unwrap_or(true) { None } else { Some("0".to_owned()) }
+    } else {
+        let percent = vibration::parse(value).unwrap_or(vibration::FULL);
+        (percent < vibration::FULL).then(|| vibration::text(percent))
+    };
+    mutate_and_save(|s| match kept {
+        None => {
+            s.entries.remove(key);
+            s.raw_text = remove_ini_keys(&s.raw_text, &[key]);
+        }
+        Some(val) => {
+            s.entries.insert(key.to_owned(), val.clone());
+            s.raw_text = upsert_ini_key(&s.raw_text, key, &[], &val);
+        }
+    })
+}
+
+/// Reads `controls.ini` once, for what the pads' rumble takes from it
+/// (`super::vibration`) when nothing else read it yet.
+pub(crate) fn ensure_loaded() {
+    if !STORE_INIT.load(Ordering::Acquire) {
+        let _ = store();
+    }
 }
 
 /// The step keys' poll: on a fresh press both strengths move by the step, the
