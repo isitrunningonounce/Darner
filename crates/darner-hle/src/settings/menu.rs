@@ -439,8 +439,12 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
             mouse::set_capturing_rebind(false);
             s.menu.rebind_swallow = Some(Swallow::start(held, pad_buttons, raw_vks, now));
             s.menu.held = held;
-            let meta = mouse::CONTROLS[rb.control_idx];
-            if vk == 0x1B {
+            // A trainer option's key row (`super::trainer`) or one of `mouse::CONTROLS`.
+            let trainer_row = rb.control_idx.checked_sub(super::trainer::KEY_ROW_BASE);
+            let meta = mouse::CONTROLS[rb.control_idx.min(mouse::CONTROLS.len() - 1)];
+            if let Some(i) = trainer_row {
+                s.menu.note = Some(super::trainer::bind_key(&s.path, i, vk));
+            } else if vk == 0x1B {
                 s.menu.note = Some("Rebind cancelled.".to_owned());
             } else if vk == 0x2E {
                 match mouse::clear_control(meta.key) {
@@ -480,6 +484,20 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
             }
             show(s);
         }
+        mouse::clear_menu_clicks();
+        return true;
+    }
+
+    // F1 waits for a pad button to find its controller binding's row.
+    if s.menu.open
+        && let Some(done) = super::look::find_poll(s, held, raw_vks, now)
+    {
+        if done {
+            // The button that found the row does not also act in the menu.
+            s.menu.rebind_swallow = Some(Swallow::start(held, pad_buttons, raw_vks, now));
+            show(s);
+        }
+        s.menu.held = held;
         mouse::clear_menu_clicks();
         return true;
     }
@@ -580,6 +598,7 @@ pub(super) fn close(s: &mut State) {
     s.menu.open = false;
     s.menu.look.choosing = None;
     s.menu.look.editing = false;
+    super::look::stop_finding(s);
     // A bar menu left open would open again with the settings.
     s.menu.look.open = None;
     super::set_menu_open(false);

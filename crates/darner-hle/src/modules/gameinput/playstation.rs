@@ -797,6 +797,27 @@ const BUTTONS: [(usize, u8, u32); 11] = [
     (2, 0x02, VIEW | TOUCHPAD), // touchpad click: Select
 ];
 
+/// The extra buttons in the third button byte, ours for the controller
+/// bindings (`super::hotkeys::EXTRA`, never the title's): the PS button on
+/// both pads; on the DualSense's full reports (USB 0x01, Bluetooth 0x31)
+/// also mute and the DualSense Edge's Fn (0x10 left, 0x20 right) and back
+/// buttons (0x40 left, 0x80 right), which a plain DualSense leaves at 0. The
+/// DualShock 4's reports and the DualSense's short Bluetooth one count
+/// frames in the byte's upper six bits: only the PS button is read there.
+fn extra_buttons(pad: Sony, report_id: u8, bluetooth: bool, byte: u8) -> u32 {
+    use super::hotkeys::{GUIDE, MISC, PADDLE_L1, PADDLE_L2, PADDLE_R1, PADDLE_R2};
+    let mut bits = if byte & 0x01 != 0 { GUIDE } else { 0 };
+    let full = matches!((pad, report_id, bluetooth), (Sony::DualSense, 0x01, false) | (Sony::DualSense, 0x31, true));
+    if full {
+        for (mask, bit) in [(0x04, MISC), (0x10, PADDLE_L2), (0x20, PADDLE_R2), (0x40, PADDLE_L1), (0x80, PADDLE_R1)] {
+            if byte & mask != 0 {
+                bits |= bit;
+            }
+        }
+    }
+    bits
+}
+
 /// Offsets of `(sticks, triggers, buttons)` inside a Sony HID input report.
 fn report_offsets(pad: Sony, report_id: u8, bluetooth: bool) -> Option<(usize, usize, usize)> {
     match (pad, report_id, bluetooth) {
@@ -861,6 +882,7 @@ pub(super) fn parse(pad: Sony, report: &[u8], bluetooth: bool) -> Option<PadStat
     if pressed & CREATE != 0 && super::hotkeys::create_is_select() {
         pressed |= VIEW;
     }
+    pressed |= extra_buttons(pad, *report.first()?, bluetooth, bytes[2]);
     Some(PadState {
         buttons: pressed,
         left_trigger: f32::from(report[triggers]) / 255.0,
@@ -2355,6 +2377,29 @@ mod tests {
         let pad = parse(Sony::DualSense, &short, true).unwrap();
         assert_eq!(pad.buttons, X | UP | LEFT_SHOULDER);
         assert_eq!(pad.right_trigger, 1.0);
+    }
+
+    #[test]
+    fn the_dualsense_edges_extra_buttons_mute_and_ps_are_ours() {
+        use super::super::hotkeys::{GUIDE, MISC, PADDLE_L1, PADDLE_L2, PADDLE_R1, PADDLE_R2};
+        // PS, mute, left Fn, right Fn, left back, right back.
+        let r = dualsense_usb([128; 4], [0, 0], [8, 0, 0x01 | 0x04 | 0x10 | 0x20 | 0x40 | 0x80]);
+        let usb = parse(Sony::DualSense, &r, false).unwrap();
+        assert_eq!(usb.buttons, GUIDE | MISC | PADDLE_L2 | PADDLE_R2 | PADDLE_L1 | PADDLE_R1);
+        let mut full = vec![0x31, 0x00];
+        full.extend(&r[1..]);
+        full.resize(78, 0);
+        assert_eq!(parse(Sony::DualSense, &full, true).unwrap().buttons, usb.buttons);
+        // The short Bluetooth report counts frames in that byte: only PS is read.
+        let short = [0x01, 128, 128, 128, 128, 8, 0, 0xFC | 0x01, 0, 0];
+        assert_eq!(parse(Sony::DualSense, &short, true).unwrap().buttons, GUIDE);
+        // So does the DualShock 4's.
+        let mut ds4 = vec![0u8; 64];
+        ds4[0] = 0x01;
+        ds4[1..5].copy_from_slice(&[128; 4]);
+        ds4[5] = 8;
+        ds4[7] = 0xFC;
+        assert_eq!(parse(Sony::DualShock4, &ds4, false).unwrap().buttons, 0);
     }
 
     #[test]

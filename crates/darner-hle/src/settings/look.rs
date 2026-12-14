@@ -13,6 +13,7 @@ use darner_game::settings::{Page, When};
 
 use darner_gpu::overlay::dmenu::{self, BarSpot};
 
+use crate::modules::gameinput::bindings::{self, Action};
 use crate::modules::gameinput::mouse;
 
 use super::{State, neural};
@@ -52,6 +53,9 @@ pub(super) struct Place {
     /// The bar's menu that is open (from which place) and its entry with the focus, an
     /// index into [`entries`].
     pub(super) open: Option<(BarSpot, usize)>,
+    /// CONTROLLER BINDINGS' FIND A BUTTON is waiting for a pad button ([`find_poll`]):
+    /// whether for everything to be let go first, and since when.
+    finding: Option<(bool, std::time::Instant)>,
 }
 
 /// The rows changed while the game runs, oldest first: QUICK's CHANGED THIS SESSION.
@@ -124,6 +128,16 @@ pub(super) enum Item {
     /// An action: every key, the mouse's sensitivity and its switches back to
     /// their defaults (`mouse::reset_defaults`), on a second press.
     ResetControls,
+    /// One of the trainer's options (`super::trainer`, an index into
+    /// `crate::trainer::ACTIONS`): a switch, or an action Enter runs.
+    Trainer(usize),
+    /// The key of one of the trainer's options, in KEY BINDINGS: Enter, then a key.
+    TrainerKey(usize),
+    /// CONTROLLER BINDINGS: Enter, then a pad button takes the cursor to its row.
+    PadFind,
+    /// A pad button's binding (`bindings::BUTTONS`' index): what it does, one of
+    /// `bindings::ACTIONS`, kept in `settings.ini`'s `[controller]`.
+    PadBind(usize),
 }
 
 struct Section {
@@ -285,6 +299,8 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                     "+hid_pads",
                 ],
             ),
+            (PAD_BINDINGS, &[]),
+            (PAD_CHORDS, &[]),
             (BINDINGS, &[]),
         ],
     ),
@@ -330,6 +346,126 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
 /// `mouse::CONTROLS`, filled in by [`fill_bindings`].
 const BINDINGS: &str = "look.section.bindings";
 
+/// CONTROLLER BINDINGS: FIND A BUTTON, then a row per pad button
+/// (`bindings::BUTTONS`), filled in by [`fill_pad_bindings`].
+const PAD_BINDINGS: &str = "look.section.pad_bindings";
+
+/// CREATE COMBINATIONS: a row per button Create held plus that button can run
+/// (`bindings::CHORDS`, `PadBind` past `bindings::BUTTONS`), filled in by [`fill_pad_bindings`].
+const PAD_CHORDS: &str = "look.section.pad_chords";
+
+fn fill_pad_bindings(tabs: &mut [Tab]) {
+    for section in tabs.iter_mut().flat_map(|t| t.sections.iter_mut()) {
+        if section.title == PAD_BINDINGS {
+            section.items =
+                std::iter::once(Item::PadFind).chain((0..bindings::BUTTONS.len()).map(Item::PadBind)).collect();
+        } else if section.title == PAD_CHORDS {
+            section.items = (bindings::BUTTONS.len()..bindings::rows()).map(Item::PadBind).collect();
+        }
+    }
+}
+
+/// How long FIND A BUTTON waits for a press.
+const FIND_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// A pad button's name in the language shown.
+fn button_name(b: usize) -> String {
+    t(&format!("look.padbind.button.{}", bindings::BUTTONS[b].key)).to_owned()
+}
+
+/// Row `i`'s name (`bindings::rows`): a button, or Create plus a button.
+fn pad_button_name(i: usize) -> String {
+    match bindings::row_button(i) {
+        (b, false) => button_name(b),
+        (b, true) => darner_core::i18n::format("look.padbind.chord", &[&button_name(b)]),
+    }
+}
+
+/// An action's name in the language shown.
+fn pad_action_name(a: Action) -> String {
+    match a {
+        Action::Title => t("look.padbind.action.default").to_owned(),
+        Action::Off => t("look.padbind.action.none").to_owned(),
+        Action::Menu => t("look.padbind.action.menu").to_owned(),
+        Action::StatsPanel => t("look.padbind.action.stats_panel").to_owned(),
+        Action::FirstPerson => t("look.padbind.action.first_person").to_owned(),
+        Action::Macro(m) => darner_core::i18n::format("look.padbind.action.macro", &[&(m + 1)]),
+        Action::Pad(bit) => {
+            let name = bindings::BUTTONS.iter().position(|b| b.bit == bit).map(button_name).unwrap_or_default();
+            darner_core::i18n::format("look.padbind.action.pad", &[&name])
+        }
+        Action::Trainer(k) => darner_core::i18n::format("look.padbind.action.trainer", &[&super::trainer::label(k)]),
+    }
+}
+
+/// The index in `bindings::ACTIONS` of what button `i` is bound to.
+fn pad_action_index(i: usize) -> usize {
+    let now = bindings::binding(i);
+    bindings::ACTIONS.iter().position(|&a| a == now).unwrap_or(0)
+}
+
+/// Button `i` bound to `bindings::ACTIONS[to]`: at once, and kept in `settings.ini`.
+fn set_pad_binding(s: &mut State, i: usize, to: usize) {
+    let Some(&action) = bindings::ACTIONS.get(to) else { return };
+    if bindings::binding(i) == action {
+        return;
+    }
+    bindings::set_binding(i, action);
+    s.file.set_in(&bindings::key_of(i), &action.text(), bindings::SECTION);
+    match super::save(&s.path, &s.file.text()) {
+        Ok(()) => println!(
+            "settings       menu: controller {} -> {} ({})",
+            bindings::key_of(i),
+            action.text(),
+            s.path.display()
+        ),
+        Err(e) => s.menu.note = Some(darner_core::i18n::format("look.padbind.not_saved", &[&e])),
+    }
+}
+
+/// FIND A BUTTON no longer waits (F1 closed, or it found one).
+pub(super) fn stop_finding(s: &mut State) {
+    s.menu.look.finding = None;
+    bindings::finding(false);
+}
+
+/// One poll while FIND A BUTTON waits: none when it does not; else whether it is over (a
+/// button found, Esc, or [`FIND_FOR`] passed). It waits for everything to be let go, then
+/// takes the cursor to the row of the next pad button pressed: the most particular of
+/// what is down (the touchpad's click over the View it also gives).
+pub(super) fn find_poll(s: &mut State, held: u32, raw_vks: &[u8], now: std::time::Instant) -> Option<bool> {
+    let (wait, since) = s.menu.look.finding?;
+    let down = bindings::raw_held();
+    if raw_vks.contains(&0x1B) || now.duration_since(since) >= FIND_FOR {
+        stop_finding(s);
+        s.menu.note = Some(t("look.padbind.find.none").to_owned());
+        return Some(true);
+    }
+    if wait {
+        if down == 0 && held & CONFIRM == 0 {
+            s.menu.look.finding = Some((false, since));
+        }
+        return Some(false);
+    }
+    let Some(i) = bindings::BUTTONS.iter().rposition(|b| down & b.bit != 0) else {
+        return Some(false);
+    };
+    stop_finding(s);
+    let tabs = tabs(s);
+    let found = tabs.iter().enumerate().filter(|(_, tab)| tab.name != QUICK && tab.name != SEARCH).find_map(|(ti, tab)| {
+        rows(tab).iter().position(|&item| item == Item::PadBind(i)).map(|ri| (ti, ri))
+    });
+    if let Some((ti, ri)) = found {
+        s.menu.look.tab = ti;
+        s.menu.look.row.resize(tabs.len().max(ti + 1), 0);
+        s.menu.look.row[ti] = ri;
+        s.menu.look.top = None;
+        s.menu.look.bar = None;
+    }
+    s.menu.note = Some(darner_core::i18n::format("look.padbind.find.found", &[&pad_button_name(i)]));
+    Some(true)
+}
+
 /// The rows of KEY BINDINGS' section: the key layout (the classic F10
 /// Controls tab's profile), every control the keys and mouse buttons can be
 /// put on, then the action that resets them all (its Reset defaults).
@@ -339,6 +475,7 @@ fn fill_bindings(tabs: &mut [Tab], profile: mouse::Profile) {
             .chain(mouse::CONTROLS.iter().enumerate()
                 .filter(|(_, meta)| mouse::supports_binding(profile, meta.key))
                 .map(|(i, _)| Item::Bind(i)))
+            .chain((0..crate::trainer::ACTIONS.len()).map(Item::TrainerKey))
             .chain(std::iter::once(Item::ResetControls))
             .collect();
     }
@@ -396,6 +533,9 @@ const UNTESTED_TABS: [&str; 4] = ["look.tab.quality", "look.tab.shadows", "look.
 /// textures under Memory (where Darner keeps texture quality), each a section of its own
 /// named by the group.
 const UNTESTED_INTO: [&str; 4] = ["look.tab.picture", "look.tab.shadows", "look.tab.memory", "look.tab.lighting"];
+
+/// The trainer's tab (`super::trainer`).
+const TRAINER: &str = "look.tab.trainer";
 
 /// The QUICK tab, first: its first section's rows drawn as cards.
 const QUICK: &str = "look.tab.quick";
@@ -481,7 +621,17 @@ fn tabs(s: &State) -> Vec<Tab> {
             items: neural::rows().map(Item::Neural).collect(),
         }],
     });
+    // The trainer's tab, after Controls (`super::trainer`).
+    let after_controls = tabs.iter().position(|t| t.name == "look.tab.controls").map_or(tabs.len(), |i| i + 1);
+    tabs.insert(after_controls, Tab {
+        name: TRAINER,
+        sections: super::trainer::sections()
+            .into_iter()
+            .map(|(title, items)| Section { title, items: items.into_iter().map(Item::Trainer).collect() })
+            .collect(),
+    });
     fill_bindings(&mut tabs, mouse::profile());
+    fill_pad_bindings(&mut tabs);
     // Tested options this layout does not name: under "Other" in the first tab.
     let other: Vec<Item> = (0..s.opts.len())
         .filter(|&o| !placed[o] && s.opts[o].def.page == Page::Picture)
@@ -547,6 +697,8 @@ fn label_of(s: &State, item: Item) -> String {
         Item::Bind(i) => t(&format!("look.bind.{}", mouse::CONTROLS[i].key)).to_owned(),
         Item::Text => t("look.text.label").to_owned(),
         Item::Neural(k) => neural::label(k),
+        Item::Trainer(i) => super::trainer::label(i),
+        Item::TrainerKey(i) => super::trainer::key_label(i),
         Item::Heap => t("look.heap.label").to_owned(),
         Item::See => t("look.see.label").to_owned(),
         Item::Console => t("look.console.label").to_owned(),
@@ -554,6 +706,8 @@ fn label_of(s: &State, item: Item) -> String {
         Item::Mnk => t("look.mnk.label").to_owned(),
         Item::Profile => t("look.profile.label").to_owned(),
         Item::ResetControls => t("look.reset_controls.label").to_owned(),
+        Item::PadFind => t("look.padbind.find.label").to_owned(),
+        Item::PadBind(i) => pad_button_name(i),
         Item::Folder(cache) => t(if cache { "look.cache_folder.label" } else { "look.home_folder.label" }).to_owned(),
         item => action_key(item).map(|key| t(&format!("{key}.label")).to_owned()).unwrap_or_default(),
     }
@@ -1008,6 +1162,7 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
             let r = neural::row(k);
             Some((r.values.len(), r.at))
         }
+        Item::Trainer(i) if super::trainer::is_toggle(i) => Some((2, usize::from(crate::trainer::is_on(i)))),
         Item::Opt(o) if s.opts[o].env.is_none() => Some((s.opts[o].def.choices.len() + 1, menu::index(s.opts[o].wanted))),
         Item::Text => Some((TEXTS.len(), TEXTS.iter().position(|t| t.0 == text_size(s).0).unwrap_or(0))),
         Item::Heap => {
@@ -1026,6 +1181,7 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
         }
         Item::Mnk if mnk_fixed().is_none() => Some((2, usize::from(mouse::live_enabled()))),
         Item::Profile => Some((mouse::Profile::ALL.len(), profile_index())),
+        Item::PadBind(i) => Some((bindings::ACTIONS.len(), pad_action_index(i))),
         _ => None,
     }
 }
@@ -1035,6 +1191,11 @@ fn set_to(s: &mut State, item: Item, to: usize) {
     match item {
         Item::Neural(k) => {
             s.menu.note = neural::set(&s.path, k, Some(to)).err();
+        }
+        Item::Trainer(i) => {
+            if let Some(note) = super::trainer::set(&s.path, i, to == 1) {
+                s.menu.note = Some(note);
+            }
         }
         Item::Opt(o) => {
             if menu::index(s.opts[o].wanted) != to {
@@ -1071,7 +1232,9 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         }
         Item::Mnk => set_mnk(s, to != 0),
         Item::Profile => set_profile(s, to),
-        Item::Restart(_)
+        Item::PadBind(i) => set_pad_binding(s, i, to),
+        Item::PadFind
+        | Item::Restart(_)
         | Item::Export
         | Item::Import
         | Item::ResetAll
@@ -1085,6 +1248,7 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         | Item::SaveQuit
         | Item::SaveNow
         | Item::Bind(_)
+        | Item::TrainerKey(_)
         | Item::ResetControls => {}
     }
 }
@@ -1480,6 +1644,22 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 let to = if act & RESET != 0 { 0 } else if back { (now + n - 1) % n } else { (now + 1) % n };
                 menu::set_value(s, "text", (to != 0).then_some(TEXTS[to].0));
             }
+            Some(&Item::Trainer(i)) => {
+                if super::trainer::is_toggle(i) {
+                    let on = if act & RESET != 0 { false } else { !crate::trainer::is_on(i) };
+                    s.menu.note = super::trainer::set(&s.path, i, on);
+                } else if act & CONFIRM != 0 {
+                    s.menu.note = Some(super::trainer::run(i));
+                }
+            }
+            Some(&Item::TrainerKey(i)) => {
+                if act & RESET != 0 {
+                    s.menu.note = Some(super::trainer::clear_key(&s.path, i));
+                } else if act & CONFIRM != 0 {
+                    menu::start_rebind(s, super::trainer::KEY_ROW_BASE + i);
+                    s.menu.note = Some(t("trainer.key.listening").to_owned());
+                }
+            }
             Some(&Item::Neural(k)) => {
                 let r = neural::row(k);
                 let n = r.values.len();
@@ -1583,6 +1763,19 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                         });
                     }
                 }
+            }
+            Some(Item::PadFind) => {
+                if act & CONFIRM != 0 {
+                    s.menu.look.finding = Some((true, std::time::Instant::now()));
+                    bindings::finding(true);
+                    s.menu.note = Some(t("look.padbind.find.listening").to_owned());
+                }
+            }
+            Some(&Item::PadBind(i)) => {
+                let n = bindings::ACTIONS.len();
+                let now = pad_action_index(i);
+                let to = if act & RESET != 0 { 0 } else if back { (now + n - 1) % n } else { (now + 1) % n };
+                set_pad_binding(s, i, to);
             }
             Some(&Item::Bind(i)) => {
                 if act & CONFIRM != 0 {
@@ -1853,6 +2046,25 @@ fn view(s: &State) -> View {
                         pending: false,
                     }
                 }
+                Item::PadFind => {
+                    let value = t(if s.menu.look.finding.is_some() { "look.padbind.find.press" } else { "look.padbind.find.value" }).to_owned();
+                    Line::Row {
+                        label: t("look.padbind.find.label").to_owned(),
+                        values: vec![value.clone()],
+                        value,
+                        control: Control::Choice,
+                        dim: false,
+                        pending: false,
+                    }
+                }
+                Item::PadBind(i) => Line::Row {
+                    label: pad_button_name(i),
+                    value: pad_action_name(bindings::binding(i)),
+                    values: bindings::ACTIONS.iter().map(|&a| pad_action_name(a)).collect(),
+                    control: Control::Choice,
+                    dim: false,
+                    pending: false,
+                },
                 Item::Text => Line::Row {
                     label: t("look.text.label").to_owned(),
                     value: t(text_size(s).1).to_owned(),
@@ -1861,6 +2073,32 @@ fn view(s: &State) -> View {
                     dim: false,
                     pending: false,
                 },
+                Item::Trainer(i) => {
+                    let (values, at) = super::trainer::values(i);
+                    Line::Row {
+                        label: super::trainer::label(i),
+                        value: values[at].clone(),
+                        values,
+                        control: if super::trainer::is_toggle(i) { Control::Switch(at == 1) } else { Control::Choice },
+                        dim: !crate::trainer::ready(),
+                        pending: false,
+                    }
+                }
+                Item::TrainerKey(i) => {
+                    let value = if menu::rebinding(s) == Some(super::trainer::KEY_ROW_BASE + i) {
+                        t("look.bind.press").to_owned()
+                    } else {
+                        super::trainer::key_shown(i)
+                    };
+                    Line::Row {
+                        label: super::trainer::key_label(i),
+                        values: vec![value.clone()],
+                        value,
+                        control: Control::Choice,
+                        dim: false,
+                        pending: false,
+                    }
+                }
                 Item::Neural(k) => {
                     let r = neural::row(k);
                     Line::Row {
@@ -2027,6 +2265,40 @@ fn view(s: &State) -> View {
             Vec::new(),
             vec![t("look.bind.saved").to_owned()],
         ),
+        Some(Item::PadFind) => (
+            t("look.padbind.find.label").to_owned(),
+            t("look.padbind.find.about").to_owned(),
+            Vec::new(),
+            vec![t("look.padbind.saved").to_owned(), t("look.padbind.extra_note").to_owned()],
+        ),
+        Some(&Item::PadBind(i)) => {
+            let now = bindings::binding(i);
+            let mut notes = vec![t("look.padbind.saved").to_owned()];
+            if let Action::Macro(m) = now {
+                notes.push(match bindings::macro_text(m) {
+                    None => darner_core::i18n::format("look.padbind.macro_empty", &[&(m + 1)]),
+                    Some((text, true)) => darner_core::i18n::format("look.padbind.macro_is", &[&(m + 1), &text]),
+                    Some((text, false)) => darner_core::i18n::format("look.padbind.macro_bad", &[&(m + 1), &text]),
+                });
+            }
+            let (b, chord) = bindings::row_button(i);
+            if chord {
+                notes.push(t("look.padbind.chord_note").to_owned());
+            }
+            if matches!(now, Action::Trainer(_)) && !crate::trainer::ready() {
+                notes.push(t("trainer.not_ready").to_owned());
+            }
+            if bindings::BUTTONS[b].bit & crate::modules::gameinput::extra_pad_buttons() != 0 {
+                notes.push(t("look.padbind.extra_note").to_owned());
+            }
+            notes.push(t("look.padbind.while_menu").to_owned());
+            (
+                pad_button_name(i),
+                t(if chord { "look.padbind.chord_about" } else { "look.padbind.about" }).to_owned(),
+                bindings::ACTIONS.iter().map(|&a| (pad_action_name(a), a == now)).collect(),
+                notes,
+            )
+        }
         Some(&Item::Bind(i)) => {
             let mut notes = vec![t("look.bind.saved").to_owned()];
             if !mouse::live_enabled() {
@@ -2044,6 +2316,17 @@ fn view(s: &State) -> View {
             t("look.text.about").to_owned(),
             TEXTS.iter().map(|x| (t(x.1).to_owned(), x.0 == text_size(s).0)).collect(),
             Vec::new(),
+        ),
+        Some(&Item::Trainer(i)) => {
+            let (values, at) = super::trainer::values(i);
+            let options = if super::trainer::is_toggle(i) { values.into_iter().enumerate().map(|(j, v)| (v, j == at)).collect() } else { Vec::new() };
+            (super::trainer::label(i), super::trainer::about(i), options, super::trainer::notes())
+        }
+        Some(&Item::TrainerKey(i)) => (
+            super::trainer::key_label(i),
+            t("trainer.key.about").to_owned(),
+            Vec::new(),
+            vec![t("trainer.key.saved").to_owned()],
         ),
         Some(&Item::Neural(k)) => {
             let r = neural::row(k);
@@ -2225,6 +2508,10 @@ fn view(s: &State) -> View {
         match item {
             Item::Opt(o) if s.opts[o].def.page == Page::Untested => row.push((upper(t("look.tag.untested"), chinese), dmenu::Mark::Quiet)),
             Item::Bind(i) if menu::rebinding(s) == Some(i) => row.push((upper(t("look.tag.listening"), chinese), dmenu::Mark::Info)),
+            Item::TrainerKey(i) if menu::rebinding(s) == Some(super::trainer::KEY_ROW_BASE + i) => {
+                row.push((upper(t("look.tag.listening"), chinese), dmenu::Mark::Info))
+            }
+            Item::PadFind if s.menu.look.finding.is_some() => row.push((upper(t("look.padbind.find.tag"), chinese), dmenu::Mark::Info)),
             Item::Bind(i) if bound[i] != unbound => {
                 let clash = (0..bound.len()).find(|&j| {
                     j != i && bound[j] == bound[i] && mouse::CONTROLS[j].default_text != mouse::CONTROLS[i].default_text
@@ -2950,18 +3237,93 @@ mod tests {
     }
 
     #[test]
+    fn the_trainer_tab_has_every_option_once_with_its_texts() {
+        let sections = super::super::trainer::sections();
+        let all: Vec<usize> = sections.iter().flat_map(|(_, items)| items.iter().copied()).collect();
+        assert_eq!(all, (0..crate::trainer::ACTIONS.len()).collect::<Vec<_>>());
+        for (title, items) in &sections {
+            assert!(darner_core::i18n::lookup(title).is_some(), "{title} has no text");
+            assert!(!items.is_empty(), "{title} is empty");
+        }
+        assert!(darner_core::i18n::lookup(TRAINER).is_some());
+        for d in crate::trainer::ACTIONS {
+            for part in ["label", "about"] {
+                let key = format!("trainer.{}.{part}", d.key);
+                assert!(darner_core::i18n::lookup(&key).is_some(), "{key} has no text");
+            }
+        }
+    }
+
+    #[test]
     fn key_bindings_list_every_control_with_a_label_in_every_language() {
         let mut tabs = vec![Tab { name: "look.tab.controls", sections: vec![Section { title: BINDINGS, items: Vec::new() }] }];
         fill_bindings(&mut tabs, mouse::Profile::Classic);
         let items = &tabs[0].sections[0].items;
-        assert_eq!(items.len(), mouse::CONTROLS.len() + 2);
+        let trainer = crate::trainer::ACTIONS.len();
+        assert_eq!(items.len(), mouse::CONTROLS.len() + trainer + 2);
         assert_eq!(items[0], Item::Profile);
         assert_eq!(items[items.len() - 1], Item::ResetControls);
-        assert!(items[1..items.len() - 1].iter().enumerate().all(|(i, item)| *item == Item::Bind(i)));
+        let controls = &items[1..=mouse::CONTROLS.len()];
+        assert!(controls.iter().enumerate().all(|(i, item)| *item == Item::Bind(i)));
+        // Then a key row per trainer option.
+        let keys = &items[1 + mouse::CONTROLS.len()..items.len() - 1];
+        assert!(keys.iter().enumerate().all(|(i, item)| *item == Item::TrainerKey(i)));
         for control in mouse::CONTROLS {
             let key = format!("look.bind.{}", control.key);
             assert!(darner_core::i18n::lookup(&key).is_some(), "{key} has no text");
         }
+    }
+
+    #[test]
+    fn controller_bindings_list_find_then_every_button_and_every_text_is_there() {
+        let mut tabs = vec![Tab { name: "look.tab.controls", sections: vec![Section { title: PAD_BINDINGS, items: Vec::new() }] }];
+        fill_pad_bindings(&mut tabs);
+        let items = &tabs[0].sections[0].items;
+        assert_eq!(items[0], Item::PadFind);
+        assert!(items[1..].iter().enumerate().all(|(i, item)| *item == Item::PadBind(i)));
+        assert_eq!(items.len(), bindings::BUTTONS.len() + 1);
+        let mut tabs = vec![Tab { name: "look.tab.controls", sections: vec![Section { title: PAD_CHORDS, items: Vec::new() }] }];
+        fill_pad_bindings(&mut tabs);
+        let chords: Vec<Item> = (bindings::BUTTONS.len()..bindings::rows()).map(Item::PadBind).collect();
+        assert_eq!(tabs[0].sections[0].items, chords);
+        assert!(LAYOUT.iter().any(|(tab, sections)| *tab == "look.tab.controls" && sections.iter().any(|(t, _)| *t == PAD_CHORDS)));
+        for key in ["look.section.pad_chords", "look.padbind.chord", "look.padbind.chord_about", "look.padbind.chord_note", "look.padbind.action.trainer"] {
+            assert!(darner_core::i18n::lookup(key).is_some(), "{key} has no text");
+        }
+        let names: Vec<String> = (0..bindings::rows()).map(pad_button_name).collect();
+        assert!(names.iter().enumerate().all(|(i, n)| !n.is_empty() && !names[..i].contains(n)), "{names:?}");
+        assert!(LAYOUT.iter().any(|(tab, sections)| *tab == "look.tab.controls" && sections.iter().any(|(t, _)| *t == PAD_BINDINGS)));
+        for b in bindings::BUTTONS {
+            let key = format!("look.padbind.button.{}", b.key);
+            assert!(darner_core::i18n::lookup(&key).is_some(), "{key} has no text");
+        }
+        for key in ["default", "none", "menu", "stats_panel", "first_person", "macro", "pad"] {
+            let key = format!("look.padbind.action.{key}");
+            assert!(darner_core::i18n::lookup(&key).is_some(), "{key} has no text");
+        }
+        // Every action has a name of its own.
+        let names: Vec<String> = bindings::ACTIONS.iter().map(|&a| pad_action_name(a)).collect();
+        assert!(names.iter().enumerate().all(|(i, n)| !n.is_empty() && !names[..i].contains(n)), "{names:?}");
+    }
+
+    #[test]
+    fn a_controller_binding_chosen_in_f1_is_kept_under_controller_in_the_file() {
+        let _one = super::super::STATE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = state();
+        s.path = std::env::temp_dir().join(format!("darner-padbind-{}.ini", std::process::id()));
+        s.file = super::super::file::File::parse("[picture]\nresolution = default\n");
+        let i = bindings::button_index("paddle_r1").unwrap();
+        let was = bindings::binding(i);
+        let menu = bindings::ACTIONS.iter().position(|&a| a == Action::Menu).unwrap();
+        set_to(&mut s, Item::PadBind(i), menu);
+        let now = bindings::binding(i);
+        let text = std::fs::read_to_string(&s.path).unwrap_or_default();
+        // Back to how it was, for the other tests.
+        bindings::set_binding(i, was);
+        let _ = std::fs::remove_file(&s.path);
+        assert_eq!(now, Action::Menu);
+        assert_eq!(text, "[picture]\nresolution = default\n\n[controller]\nbind_paddle_r1 = menu\n");
+        assert_eq!(values_of(&s, &Item::PadBind(i)).map(|(n, _)| n), Some(bindings::ACTIONS.len()));
     }
 
     fn sample(ask_reset: bool) -> View {
