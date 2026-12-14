@@ -756,6 +756,7 @@
         "perf.system_cpu": "CPU systému",
         "perf.unnamed_vram": "nepřiřazená paměť",
         "perf.upscaler": "Škálování obrazu",
+        "perf.upscaler.own": "Vlastní škálování hry",
         "perf.vram": "VRAM",
         "pool.alias_pool": "sdílená oblast s aliasy",
         "pool.bind": "dočasná paměť a tabulky vazeb",

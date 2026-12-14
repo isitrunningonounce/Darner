@@ -818,7 +818,7 @@ mod sampler {
                     crate::dlss::DLSS => (if crate::dlss::neural::running() { "DLSS 5" } else { "DLSS" }.to_owned(), true),
                     crate::dlss::FSR => ("FSR".to_owned(), true),
                     crate::dlss::DITTO => ("DITTOSR".to_owned(), true),
-                    _ => (t("perf.off").to_uppercase(), false),
+                    _ => (super::own_upscaler().to_uppercase(), false),
                 };
                 g.push(metric(t("perf.upscaler"), upscaler, if on { theme::CYAN } else { theme::MUTED }));
                 // By `generation`, which knows Streamline's frame generation too: asked of
@@ -1034,7 +1034,7 @@ mod sampler {
                     crate::dlss::DLSS => if crate::dlss::neural::running() { "DLSS 5" } else { "DLSS" }.to_owned(),
                     crate::dlss::FSR => "FSR".to_owned(),
                     crate::dlss::DITTO => "DittoSR".to_owned(),
-                    _ => t("perf.off").to_owned(),
+                    _ => super::own_upscaler().to_owned(),
                 };
                 rows.push(line(t("perf.upscaler"), upscaler, Tone::Value));
                 // (as the painted panel's row: Streamline's frame generation too)
@@ -1291,5 +1291,16 @@ mod sampler {
         let (game, pc) = cpu_percent((0, 0, 0), (10_000_000, 5, 10), 1.0, 8.0);
         assert!((game - 12.5).abs() < 1e-9);
         assert!((pc - 50.0).abs() < 1e-9);
+    }
+}
+
+/// The upscaler row with no upscaler of the layer's: "Off" when the title
+/// draws its scene at the output's size (nothing upscales), else "Title's
+/// own" (its temporal pass scales a smaller scene up).
+fn own_upscaler() -> &'static str {
+    if darner_core::TITLE_SCENE_NATIVE.load(Ordering::Relaxed) {
+        darner_core::i18n::lookup("perf.off").unwrap_or("Off")
+    } else {
+        darner_core::i18n::lookup("perf.upscaler.own").unwrap_or("Title's own")
     }
 }

@@ -812,6 +812,7 @@
     "perf.system_cpu": "CPU ПК",
     "perf.unnamed_vram": "без имени пула",
     "perf.upscaler": "Апскейлер",
+    "perf.upscaler.own": "Встроенный в игру",
     "perf.vram": "VRAM",
     "pool.alias_pool": "алиас-пул, общий",
     "pool.bind": "таблицы биндинга",

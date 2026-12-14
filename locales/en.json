@@ -815,6 +815,7 @@
         "perf.system_cpu": "CPU PC",
         "perf.unnamed_vram": "named by no pool",
         "perf.upscaler": "Upscaler",
+        "perf.upscaler.own": "Title's own",
         "perf.vram": "VRAM",
         "pool.alias_pool": "alias pool, shared",
         "pool.bind": "bind scratch, tables",

@@ -176,6 +176,13 @@ fn rewritten(current: [u8; 4], from: f32, to: f32) -> Result<[u8; 4]> {
 /// `hash`): after the resolution and the upscalers' prepare
 /// (`darner_gpu::dlss::layer_upscaler_chosen`), before the title runs.
 pub fn install(hash: &str, base: usize, series_x: bool) {
+    let scale = scene_scale(hash, base, series_x);
+    darner_core::TITLE_SCENE_NATIVE.store(scale == 1.0, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Sizes the scene ([`install`]) and returns the temporal pass's scale it
+/// is left at.
+fn scene_scale(hash: &str, base: usize, series_x: bool) -> f32 {
     let native = std::env::var_os("DARNER_NATIVE_1440P")
         .map(|_| darner_core::switch::on("DARNER_NATIVE_1440P"));
     let profile = darner_core::NATIVE_OUTPUT.get().copied();
@@ -187,18 +194,20 @@ pub fn install(hash: &str, base: usize, series_x: bool) {
         native,
         render_1080p: darner_core::switch::on("DARNER_RENDER_1080P"),
     });
+    // The scale as the title has it: the profile's 1, else the stock two thirds.
+    let before = if profile.is_some() { PROFILE } else { STOCK };
     let Some(patch) = plan.patch else {
         if let Some(line) = plan.line {
             println!("{line}");
         }
-        return;
+        return before;
     };
     if hash != crate::hooks::RETAIL_BUILD {
         println!(
             "display        native 1440p left out: only known for the retail build {}",
             crate::hooks::RETAIL_BUILD
         );
-        return;
+        return before;
     }
     let at = base + TEMPORAL_SCALE as usize;
     // SAFETY: the mapped retail image (its hash, above); four bytes of its
@@ -213,8 +222,12 @@ pub fn install(hash: &str, base: usize, series_x: bool) {
             if let Some(line) = plan.line {
                 println!("{line}");
             }
+            patch.to
         }
-        Err(e) => println!("display        native 1440p left out: {e:#}"),
+        Err(e) => {
+            println!("display        native 1440p left out: {e:#}");
+            before
+        }
     }
 }
 

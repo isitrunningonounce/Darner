@@ -817,6 +817,7 @@
         "perf.system_cpu": "CPU 整机",
         "perf.unnamed_vram": "未归属显存",
         "perf.upscaler": "超分",
+        "perf.upscaler.own": "游戏自带",
         "perf.vram": "显存",
         "pool.alias_pool": "别名池/共享",
         "pool.bind": "绑定暂存/表",
