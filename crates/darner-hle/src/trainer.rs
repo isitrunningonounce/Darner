@@ -22,7 +22,7 @@
 
 use std::cell::RefCell;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::scripthook::{self, Native};
@@ -156,7 +156,7 @@ static ON: AtomicU64 = AtomicU64::new(0);
 /// The actions asked for and not run yet, bit per index.
 static ASKED: AtomicU64 = AtomicU64::new(0);
 /// The key bound to each option (a Windows virtual key; 0: none).
-static KEYS: [AtomicU8; 64] = [const { AtomicU8::new(0) }; 64];
+static KEYS: [AtomicU16; 64] = [const { AtomicU16::new(0) }; 64];
 /// The weather picked by the weather actions (an index into [`WEATHERS`]).
 static WEATHER: AtomicUsize = AtomicUsize::new(0);
 /// What the last action did, for F1.
@@ -243,13 +243,65 @@ pub fn last() -> String {
     LAST.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// The key bound to option `i` (0: none).
-pub fn key(i: usize) -> u8 {
+/// A key combination's modifiers, above its virtual key (the low byte).
+pub const CTRL: u16 = 1 << 8;
+pub const SHIFT: u16 = 1 << 9;
+pub const ALT: u16 = 1 << 10;
+
+/// Which modifier a key is (Ctrl, Shift or Alt, either side), or 0.
+pub fn modifier_of(vk: u8) -> u16 {
+    match vk {
+        0x11 | 0xA2 | 0xA3 => CTRL,
+        0x10 | 0xA0 | 0xA1 => SHIFT,
+        0x12 | 0xA4 | 0xA5 => ALT,
+        _ => 0,
+    }
+}
+
+/// The modifiers held in `down`, but `vk`'s own (Shift alone is bound as a key).
+pub fn modifiers_held(down: &[u8], vk: u8) -> u16 {
+    down.iter().fold(0, |m, &k| m | modifier_of(k)) & !modifier_of(vk)
+}
+
+/// A key combination as `trainer.ini` keeps it: `Ctrl+Shift+H`.
+pub fn combo_name(k: u16, key_name: impl Fn(u8) -> String) -> String {
+    let mut out = String::new();
+    for (bit, name) in [(CTRL, "Ctrl+"), (SHIFT, "Shift+"), (ALT, "Alt+")] {
+        if k & bit != 0 {
+            out.push_str(name);
+        }
+    }
+    out + &key_name(k as u8)
+}
+
+/// One written as [`combo_name`] does (any case; a lone `Ctrl` is the key).
+pub fn parse_combo(text: &str, parse_key: impl Fn(&str) -> Option<u8>) -> Option<u16> {
+    let parts: Vec<&str> = text.split('+').map(str::trim).collect();
+    let (last, mods) = parts.split_last()?;
+    let mut k = u16::from(parse_key(last).filter(|&vk| vk != 0)?);
+    for m in mods {
+        k |= match m.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => CTRL,
+            "shift" => SHIFT,
+            "alt" => ALT,
+            _ => return None,
+        };
+    }
+    Some(k)
+}
+
+/// The key combination bound to option `i` (0: none).
+pub fn key(i: usize) -> u16 {
     KEYS.get(i).map_or(0, |k| k.load(Ordering::Relaxed))
 }
 
+/// The option bound to key combination `k`, but `except`.
+pub fn key_owner(k: u16, except: usize) -> Option<usize> {
+    (k != 0).then(|| (0..ACTIONS.len()).find(|&j| j != except && key(j) == k)).flatten()
+}
+
 /// Binds `vk` (0: none) to option `i`; a key bound to another option leaves it.
-pub fn set_key(i: usize, vk: u8) {
+pub fn set_key(i: usize, vk: u16) {
     if i >= ACTIONS.len() {
         return;
     }
@@ -267,7 +319,7 @@ pub fn set_key(i: usize, vk: u8) {
 /// its option. Returns the bound keys held, which the title is not given.
 /// While `menu_open` nothing runs and nothing is taken.
 pub fn key_poll(down: &[u8], menu_open: bool) -> Vec<u8> {
-    let bound: Vec<(usize, u8)> = (0..ACTIONS.len()).map(|i| (i, key(i))).filter(|&(_, k)| k != 0).collect();
+    let bound: Vec<(usize, u16)> = (0..ACTIONS.len()).map(|i| (i, key(i))).filter(|&(_, k)| k != 0).collect();
     let mut before = KEYS_DOWN.lock().unwrap_or_else(|e| e.into_inner());
     if menu_open || bound.is_empty() {
         *before = down.to_vec();
@@ -282,15 +334,26 @@ pub fn key_poll(down: &[u8], menu_open: bool) -> Vec<u8> {
     taken
 }
 
-/// The options whose key went down since `before`, and the bound keys held.
-fn key_edges(bound: &[(usize, u8)], before: &[u8], down: &[u8]) -> (Vec<usize>, Vec<u8>) {
-    let fired = bound.iter().filter(|(_, k)| down.contains(k) && !before.contains(k)).map(|&(i, _)| i).collect();
-    let taken = bound.iter().map(|&(_, k)| k).filter(|k| down.contains(k)).collect();
+/// The options whose key went down since `before` with exactly its
+/// modifiers held, and the bound keys held (with their modifiers, or alone).
+fn key_edges(bound: &[(usize, u16)], before: &[u8], down: &[u8]) -> (Vec<usize>, Vec<u8>) {
+    let fits = |k: u16| modifiers_held(down, k as u8) == k & !0xFF;
+    let fired = bound
+        .iter()
+        .filter(|&&(_, k)| down.contains(&(k as u8)) && !before.contains(&(k as u8)) && fits(k))
+        .map(|&(i, _)| i)
+        .collect();
+    let mut taken: Vec<u8> = bound
+        .iter()
+        .filter(|&&(_, k)| down.contains(&(k as u8)) && (k & !0xFF == 0 || fits(k)))
+        .map(|&(_, k)| k as u8)
+        .collect();
+    taken.dedup();
     (fired, taken)
 }
 
 /// `trainer.ini`'s text: each switch's state and each option's key.
-pub fn config_text(switches: u64, keys: &[u8], key_name: impl Fn(u8) -> String) -> String {
+pub fn config_text(switches: u64, keys: &[u16], key_name: impl Fn(u8) -> String) -> String {
     let mut out = String::from("; Darner's trainer (F1 > Trainer): switches, then the key of each option.\n[switches]\n");
     for (i, d) in ACTIONS.iter().enumerate().filter(|(_, d)| d.toggle) {
         out.push_str(&format!("{} = {}\n", d.key, if switches >> i & 1 == 1 { "on" } else { "off" }));
@@ -298,16 +361,16 @@ pub fn config_text(switches: u64, keys: &[u8], key_name: impl Fn(u8) -> String) 
     out.push_str("[keys]\n");
     for (i, d) in ACTIONS.iter().enumerate() {
         let k = keys.get(i).copied().unwrap_or(0);
-        out.push_str(&format!("{} = {}\n", d.key, if k == 0 { "none".to_owned() } else { key_name(k) }));
+        out.push_str(&format!("{} = {}\n", d.key, if k == 0 { "none".to_owned() } else { combo_name(k, &key_name) }));
     }
     out
 }
 
 /// Reads `trainer.ini`'s text: the switches on and each option's key (unknown
 /// keys and values are passed over; a key given twice stays on the last).
-pub fn parse_config(text: &str, parse_key: impl Fn(&str) -> Option<u8>) -> (u64, Vec<u8>) {
+pub fn parse_config(text: &str, parse_key: impl Fn(&str) -> Option<u8>) -> (u64, Vec<u16>) {
     let mut on = 0u64;
-    let mut keys = vec![0u8; ACTIONS.len()];
+    let mut keys = vec![0u16; ACTIONS.len()];
     let mut section = "";
     for line in text.trim_start_matches('\u{FEFF}').lines() {
         let line = line.split([';', '#']).next().unwrap_or("").trim();
@@ -319,7 +382,7 @@ pub fn parse_config(text: &str, parse_key: impl Fn(&str) -> Option<u8>) -> (u64,
         let Some(i) = action_index(k) else { continue };
         let v = v.trim();
         if section == "keys" {
-            let vk = if v.is_empty() || v.eq_ignore_ascii_case("none") { 0 } else { parse_key(v).unwrap_or(0) };
+            let vk = if v.is_empty() || v.eq_ignore_ascii_case("none") { 0 } else { parse_combo(v, &parse_key).unwrap_or(0) };
             if vk != 0 {
                 keys.iter_mut().filter(|x| **x == vk).for_each(|x| *x = 0);
             }
@@ -336,7 +399,7 @@ pub fn parse_config(text: &str, parse_key: impl Fn(&str) -> Option<u8>) -> (u64,
 }
 
 /// Puts a read `trainer.ini` in place.
-pub fn apply_config(switches: u64, keys: &[u8]) {
+pub fn apply_config(switches: u64, keys: &[u16]) {
     set_switches(switches);
     for (i, k) in KEYS.iter().enumerate() {
         k.store(keys.get(i).copied().unwrap_or(0), Ordering::Relaxed);
@@ -1162,9 +1225,9 @@ mod tests {
         let name = |vk: u8| format!("K{vk}");
         let parse = |s: &str| s.strip_prefix('K').and_then(|n| n.parse().ok());
         let on = 1 << idx("invincible") | 1 << idx("freeze_time");
-        let mut keys = vec![0u8; ACTIONS.len()];
+        let mut keys = vec![0u16; ACTIONS.len()];
         keys[idx("heal")] = 0x61;
-        keys[idx("waypoint")] = 0x62;
+        keys[idx("waypoint")] = 0x62 | CTRL | SHIFT;
         let text = config_text(on, &keys, name);
         assert_eq!(parse_config(&text, parse), (on, keys));
     }
@@ -1186,11 +1249,37 @@ mod tests {
 
     #[test]
     fn a_key_runs_on_its_press_and_is_kept_from_the_title_while_held() {
-        let bound = [(3, 0x61u8), (7, 0x62)];
+        let bound = [(3, 0x61u16), (7, 0x62)];
         assert_eq!(key_edges(&bound, &[], &[0x61, 0x41]), (vec![3], vec![0x61]));
         // Held: no second run, still taken.
         assert_eq!(key_edges(&bound, &[0x61], &[0x61, 0x62]), (vec![7], vec![0x61, 0x62]));
         assert_eq!(key_edges(&bound, &[0x61, 0x62], &[]), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_key_combination_runs_only_with_its_modifiers() {
+        let h = 0x48u16;
+        let bound = [(1, h), (2, h | CTRL), (3, 0x10)];
+        // H alone: the plain one.
+        assert_eq!(key_edges(&bound, &[], &[0x48]).0, vec![1]);
+        // Ctrl (either side) + H: the combination, not the plain H.
+        assert_eq!(key_edges(&bound, &[0xA2], &[0xA2, 0x48]), (vec![2], vec![0x48]));
+        // Ctrl + Shift + H is neither.
+        assert_eq!(key_edges(&bound, &[0xA2, 0xA0], &[0xA2, 0xA0, 0x48]).0, Vec::<usize>::new());
+        // Shift bound alone fires on its own press.
+        assert_eq!(key_edges(&bound, &[], &[0x10]).0, vec![3]);
+    }
+
+    #[test]
+    fn key_combinations_print_and_parse() {
+        let parse = |s: &str| crate::modules::gameinput::mouse::parse_vk(s);
+        let name = crate::modules::gameinput::mouse::vk_name;
+        assert_eq!(parse_combo("ctrl+H", parse), Some(0x48 | CTRL));
+        assert_eq!(parse_combo("Ctrl+Shift+Alt+1", parse), Some(0x31 | CTRL | SHIFT | ALT));
+        assert_eq!(parse_combo("Ctrl", parse), Some(0x11));
+        assert_eq!(parse_combo("Hyper+H", parse), None);
+        assert_eq!(combo_name(0x48 | CTRL | ALT, name), "Ctrl+Alt+H");
+        assert_eq!(parse_combo(&combo_name(0x48 | SHIFT, name), parse), Some(0x48 | SHIFT));
     }
 
     #[test]

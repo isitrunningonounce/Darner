@@ -1,16 +1,50 @@
-//! F1's Trainer tab and the trainer's rows in KEY BINDINGS (`crate::trainer`
-//! does the work): a row per option, a switch or an action that Enter runs,
-//! and a key row per option. The switches and keys are kept in
-//! `trainer.ini` beside `settings.ini`.
+//! F1's Trainer tab (`crate::trainer` does the work): a row per section that
+//! opens and closes, under it a row per option, a switch or an action that
+//! Enter runs, with its hotkeys beside its value (Set hotkey: `super::look`).
+//! The switches and keys are kept in `trainer.ini` beside `settings.ini`, the
+//! pad combinations in `settings.ini`'s `[controller]`.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::modules::gameinput::mouse;
 use crate::trainer::{self, ACTIONS, Section};
 
-/// A key row's index as `super::menu`'s rebinding counts it: this plus the
-/// option's index (below it are `mouse::CONTROLS`).
-pub(super) const KEY_ROW_BASE: usize = 10_000;
+/// The Trainer tab's sections open, bit per `Section::ALL` index (all closed at the start).
+static OPEN: AtomicU8 = AtomicU8::new(0);
+
+pub(super) fn is_open(k: usize) -> bool {
+    OPEN.load(Ordering::Relaxed) >> k & 1 == 1
+}
+
+pub(super) fn set_open(k: usize, open: bool) {
+    if k < 8 {
+        if open {
+            OPEN.fetch_or(1 << k, Ordering::Relaxed);
+        } else {
+            OPEN.fetch_and(!(1 << k), Ordering::Relaxed);
+        }
+    }
+}
+
+/// A section row's name: open or closed, and the section.
+pub(super) fn fold_label(k: usize) -> String {
+    let name = Section::ALL.get(k).map(|s| t(s.locale_key())).unwrap_or_default();
+    format!("{} {name}", if is_open(k) { "-" } else { "+" })
+}
+
+/// A section row's value: how many options it has, and how many are on.
+pub(super) fn fold_value(k: usize) -> String {
+    let Some(&section) = Section::ALL.get(k) else { return String::new() };
+    let all: Vec<usize> = (0..ACTIONS.len()).filter(|&i| ACTIONS[i].section == section).collect();
+    let on = all.iter().filter(|&&i| trainer::is_on(i)).count();
+    darner_core::i18n::format("trainer.fold.value", &[&all.len(), &on])
+}
+
+/// A key combination as shown and kept: `Ctrl+H`.
+pub(super) fn key_name(k: u16) -> String {
+    trainer::combo_name(k, mouse::vk_name)
+}
 
 fn file(settings: &Path) -> PathBuf {
     settings.with_file_name("trainer.ini")
@@ -30,7 +64,7 @@ pub(super) fn load(settings: &Path) {
 }
 
 fn save(settings: &Path) -> Result<(), String> {
-    let keys: Vec<u8> = (0..ACTIONS.len()).map(trainer::key).collect();
+    let keys: Vec<u16> = (0..ACTIONS.len()).map(trainer::key).collect();
     let text = trainer::config_text(trainer::switches(), &keys, mouse::vk_name);
     super::save(&file(settings), &text).map_err(|e| darner_core::i18n::format("trainer.not_saved", &[&e.to_string()]))
 }
@@ -96,36 +130,10 @@ pub(super) fn notes() -> Vec<String> {
     notes
 }
 
-/// A key row's name.
-pub(super) fn key_label(i: usize) -> String {
-    darner_core::i18n::format("trainer.key.label", &[&label(i)])
-}
-
-/// A key row's value: its key, or none.
-pub(super) fn key_shown(i: usize) -> String {
-    match trainer::key(i) {
-        0 => t("look.bind.none"),
-        vk => mouse::vk_name(vk),
+/// Option `i`'s key combination set (0: none, taken off another option it was on), and saved.
+pub(super) fn bind_key(settings: &Path, i: usize, k: u16) -> Result<(), String> {
+    if i < ACTIONS.len() {
+        trainer::set_key(i, k);
     }
-}
-
-/// The key pressed for option `i`'s row (Esc cancels, Delete clears): the note.
-pub(super) fn bind_key(settings: &Path, i: usize, vk: u8) -> String {
-    if i >= ACTIONS.len() {
-        return String::new();
-    }
-    match vk {
-        0x1B => return t("trainer.key.cancelled"),
-        0x2E => trainer::set_key(i, 0),
-        vk => trainer::set_key(i, mouse::normalize_rebind_vk(vk)),
-    }
-    match save(settings) {
-        Ok(()) => darner_core::i18n::format("trainer.key.bound", &[&label(i), &key_shown(i)]),
-        Err(e) => e,
-    }
-}
-
-/// Option `i`'s key taken off (and saved): the note.
-pub(super) fn clear_key(settings: &Path, i: usize) -> String {
-    bind_key(settings, i, 0x2E)
+    save(settings)
 }
