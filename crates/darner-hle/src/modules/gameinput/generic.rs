@@ -286,8 +286,17 @@ fn centred(shape: &Shape) -> [bool; AXES] {
 /// first report that has it: a throttle, a pedal or a slider (a flight
 /// stick's, a wheel's) rather than a pad's stick. Such an axis is not read
 /// for that connection, so it cannot hold a stick or a trigger down.
+///
+/// A trigger axis (Rx or Ry beside Z and Rz) rests released, at its lower end;
+/// one first seen pressed by more than a quarter is a joystick's axis resting
+/// at its centre (a keypad's thumbstick shown as a virtual joystick does this),
+/// and is not read either: it would hold both triggers half down for good, and
+/// a pad held down keeps the mouse and keyboard from taking over.
 pub(super) fn off_centre(shape: &Shape, axis: usize, value: i64) -> bool {
-    centred(shape)[axis] && shape.axes[axis].is_some_and(|r| r.stick(value).abs() > 0.5)
+    let Some(range) = shape.axes[axis] else {
+        return false;
+    };
+    if centred(shape)[axis] { range.stick(value).abs() > 0.5 } else { range.trigger(value) > 0.25 }
 }
 
 /// The console pad a generic pad's last reports make. X and Y are the left
@@ -916,8 +925,9 @@ mod host {
                             if off[i] {
                                 tracing::warn!(
                                     axis = AXIS_NAMES[i],
-                                    "generic pad: an axis that should rest at its centre does not \
-                                     (a throttle or a pedal?); it is not read until the pad reconnects"
+                                    "generic pad: an axis is not at its rest in the first report (a throttle, \
+                                     a pedal, or a joystick's axis where a trigger would be?); it is not \
+                                     read until the pad reconnects"
                                 );
                             }
                         }
@@ -1237,6 +1247,9 @@ mod tests {
         };
         assert!(!off_centre(&six, 3, 0) && !off_centre(&six, 4, 0));
         assert!(off_centre(&six, 5, 0));
+        // A joystick's Rx and Ry rest at their centre: half-pressed triggers, not read.
+        assert!(off_centre(&six, 3, 128) && off_centre(&six, 4, 127));
+        assert!(!off_centre(&six, 3, 40));
         // Without Z and Rz, Rx and Ry are the right stick.
         let mut four = six;
         four.axes[2] = None;
