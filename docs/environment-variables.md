@@ -220,6 +220,7 @@ Set variables in PowerShell before running `darner.exe`, for example `$env:DARNE
 | `DARNER_AMBIENT_SPECULAR_ALPHA` | `0` | on | `0` leaves the alpha layer's reflections out of the reflection stand-in. |
 | `DARNER_RAYMISS_KEEP` | `0`, `1` | unset | Unset: the reflections' miss program for opaque surfaces is left out while ray tracing is off (it would give every unresolved ray the sky's light). `1` runs it always, `0` never. |
 | `DARNER_RAYMISS_ESTIMATED` | `1` | off | Runs the miss program with ray tracing off too, while the reflection estimate is on. |
+| `DARNER_RAYMISS_CLEAR` | `0` | on | Where the reflections' miss program for opaque or alpha surfaces is left out (ray tracing off, or `DARNER_RAYMISS_KEEP=0`), its image is cleared to zero instead, so rays that found nothing reflect nothing rather than earlier frames' or other targets' bytes (glitter, coloured blocks on glossy surfaces). One clear of a half-size image per left-out dispatch. |
 | `DARNER_PROBE_NEUTRAL` | `0`..`1` | unset (off) | F1 > Lighting > Neutral probe light (`0.3` from the menu): plain gray light where the light estimate has none. |
 | `DARNER_AMBIENT_CHROMA_SCRUB` | `0`, `1` | `0` | F1 > Lighting > Foliage speck fix: removes green and cyan specks of stale light probes on leaf edges, with ray tracing off. |
 | `DARNER_MIRROR_AMBIENT` | `0`, number | `1` | F1 > Lighting > Mirror light: light for rooms seen in mirrors with ray tracing off; higher is brighter, `0` off. |
