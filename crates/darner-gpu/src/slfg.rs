@@ -5,7 +5,8 @@
 //!
 //! `DARNER_FG_BACKEND` picks the backend of DLSS frame generation:
 //!
-//! - `streamline` (opt-in, never the default): Streamline's `sl.interposer.dll`
+//! - `streamline` (the built-in default when its runtime is complete):
+//!   Streamline's `sl.interposer.dll`
 //!   and its plugins (`sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`,
 //!   `sl.common.dll`, `nvngx_dlssg.dll`) are loaded from a folder
 //!   ([`dir`]) when the host device is made; the direct queue is made through
@@ -16,7 +17,8 @@
 //!   [`crate::dlssfg`] takes at the title's upscaler dispatch, and with
 //!   constants made from the same camera. Reflex's sleep and PCL markers
 //!   ([`crate::reflex`]) go through Streamline (DLSS-G needs them).
-//! - `ngx` (the default, on Windows and under Wine alike): darner's own path, NGX's frame generation
+//! - `ngx` (the default when Streamline is incomplete, on Windows and under
+//!   Wine alike): darner's own path, NGX's frame generation
 //!   evaluated by the layer and paced by its own thread ([`crate::dlssfg`]).
 //!
 //! `DARNER_STREAMLINE_DIR` names the folder; without it the first of
@@ -36,9 +38,10 @@
 //! through only once Streamline has started (`slInit`, `slSetD3DDevice`),
 //! and refuses every creation on the `ngx` path (`0xBAD00001`).
 //!
-//! Without `DARNER_FG_BACKEND=streamline` (or that pick) nothing of this module runs:
-//! [`init`] is not called, nothing is loaded, and every hook in
-//! `crate::host`, `crate::dlssfg` and `crate::reflex` sees it as off.
+//! Without a complete Streamline runtime (or with `DARNER_FG_BACKEND=ngx`)
+//! nothing of this module runs: [`init`] is not called, nothing is loaded,
+//! and every hook in `crate::host`, `crate::dlssfg` and `crate::reflex` sees
+//! it as off.
 
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
@@ -70,18 +73,28 @@ macro_rules! once {
     }};
 }
 
-/// Whether DLSS frame generation goes through Streamline: only with
-/// `DARNER_FG_BACKEND=streamline` (or `sl`), or when `darner run` picked it for
-/// MFG Unlocker ([`prefer`]). Else darner's own NGX path, on Windows and
-/// under Wine alike.
+/// Whether DLSS frame generation goes through Streamline.
+///
+/// Built-in default: when `DARNER_FG_BACKEND` is not set, Streamline is used
+/// if its runtime is complete; otherwise Darner's NGX path. An explicit
+/// `DARNER_FG_BACKEND=ngx` still selects NGX, and a missing Streamline
+/// runtime falls back to NGX instead of leaving frame generation off.
 pub fn backend_streamline() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = asks_streamline(std::env::var_os("DARNER_FG_BACKEND").as_deref());
+        let asked = std::env::var_os("DARNER_FG_BACKEND");
+        let wanted = match asked.as_deref() {
+            Some(value) => asks_streamline(Some(value)),
+            None => true,
+        };
+        let available = find_runtime().is_ok();
+        let on = wanted && available;
         if on {
-            tracing::info!("frame generation: Streamline backend asked for (DARNER_FG_BACKEND=streamline)");
+            tracing::info!("frame generation: Streamline backend (built-in default or DARNER_FG_BACKEND=streamline)");
+        } else if wanted {
+            tracing::warn!("frame generation: Streamline runtime is incomplete; falling back to NGX");
         }
-        on || PREFERRED.load(Acquire)
+        on || (PREFERRED.load(Acquire) && available)
     })
 }
 
