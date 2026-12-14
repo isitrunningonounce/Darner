@@ -165,11 +165,19 @@ pub fn install(title: Title, in_flight: fn(usize, usize) -> bool, budget: Option
     ASKED.store(budget.unwrap_or(0), Relaxed);
 }
 
+/// What is taken off an 8 GB card's memory for everything but streaming.
+const AUTO_RESERVE: u64 = 2560 << 20;
+/// The least an 8 GB card's auto budget is.
+const AUTO_FLOOR: u64 = 2500 << 20;
+/// The largest physical memory taken as a 6 GB card (6.5 GiB, as
+/// `shadow::card_most_for`).
+const SIX_GB_CLASS: u64 = 6656 << 20;
 
 /// The pool budget to lower the title's to: the launch's own where it asked
 /// for one, else — on a card whose dedicated memory is under 10 GiB — a
 /// third of the smaller of that and the process's current card budget (with
-/// a 2048 MiB floor on 6 GB+ cards capped at 3/4 of the process budget), else
+/// a 2048 MiB floor on 6 GB cards capped at 3/4 of the process budget) on a
+/// 6 GB card or smaller, and on an 8 GB card its memory less 2.5 GiB, else
 /// none (the title's stands). The classification is by the adapter's
 /// physical memory, not the process budget (which moves with other processes
 /// and `--card-budget`): a large card under pressure is not a small card. The
@@ -185,6 +193,14 @@ fn auto_stream_budget(asked: u64, process_budget: u64, physical: u64) -> u64 {
     }
     if process_budget == 0 || physical == 0 || physical >= (10 << 30) {
         return 0;
+    }
+    // An 8 GB card: the smaller of process budget and physical memory, less
+    // 2.5 GiB, at least 2500 MB. It lands above the title's own pool (about
+    // 3977 MB), which then stands. The third below is for 6 GB cards and
+    // smaller: on an 8 GB card it lowered the pool to about 2222 MB, and a
+    // player's RTX 4070 Laptop went from 23 to 17 fps with 3 s stalls.
+    if physical > SIX_GB_CLASS {
+        return process_budget.min(physical).saturating_sub(AUTO_RESERVE).max(AUTO_FLOOR) & !0xFFFF;
     }
     let third = process_budget.min(physical) / 3;
     let base = if physical >= (5500 << 20) {
@@ -1361,11 +1377,16 @@ mod tests {
         assert_eq!(auto_stream_budget(2000 * MIB, 8 << 30, 8 << 30), 2000 * MIB);
         assert_eq!(auto_stream_budget(2000 * MIB, 16 << 30, 16 << 30), 2000 * MIB);
         const GIB: u64 = 1 << 30;
-        // No ask: the smaller of process budget and physical memory, less 2.5 GiB,
-        // at least 2500 MB, gated on the physical size being under 10 GiB.
-        assert_eq!(auto_stream_budget(0, 5187 * MIB, 6 * GIB), 2627 * MIB);
-        assert_eq!(auto_stream_budget(0, 4 * GIB, 6 * GIB), 2500 * MIB);
-        assert_eq!(auto_stream_budget(0, 2 * GIB, 4 * GIB), 2500 * MIB);
+        // No ask, 6 GB cards and smaller: a third, at least 2048 MiB from
+        // 5500 MiB of physical memory, at most 3/4 of the process budget.
+        assert_eq!(auto_stream_budget(0, 5187 * MIB, 6 * GIB), 2048 * MIB);
+        assert_eq!(auto_stream_budget(0, 4 * GIB, 6 * GIB), 2048 * MIB);
+        assert_eq!(auto_stream_budget(0, 2 * GIB, 4 * GIB), ((2 * GIB) / 3) & !0xFFFF);
+        // 8 GB cards: the smaller of process budget and physical memory, less
+        // 2.5 GiB, at least 2500 MB. A player's RTX 4070 Laptop (7948 MB, a
+        // budget of 7180 MB) keeps the title's own pool, as before .13.02.
+        assert!(auto_stream_budget(0, 7180 * MIB, 7948 * MIB) > 3977 * MIB);
+        assert_eq!(auto_stream_budget(0, 3 * GIB, 8 * GIB), 2500 * MIB);
         // An 8 GB card lands above the title's own pool (about 3977 MB), which stands.
         assert_eq!(auto_stream_budget(0, 8 * GIB, 8 * GIB), 8 * GIB - 2560 * MIB);
         assert!(auto_stream_budget(0, 7600 * MIB, 8 * GIB) > 3977 * MIB);
