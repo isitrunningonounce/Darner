@@ -379,12 +379,10 @@ const PAD_BINDINGS: &str = "look.section.pad_bindings";
 const TRAINER_OPTIONS: &str = "trainer.section.options";
 
 fn trainer_rows() -> Vec<Item> {
-    super::trainer::sections()
-        .into_iter()
-        .enumerate()
-        .flat_map(|(k, (_, items))| {
-            let open = super::trainer::is_open(k);
-            std::iter::once(Item::TrainerFold(k)).chain(items.into_iter().filter(move |_| open).map(Item::Trainer))
+    (0..=super::trainer::BOUND)
+        .flat_map(|k| {
+            let items = if super::trainer::is_open(k) { super::trainer::fold_items(k) } else { Vec::new() };
+            std::iter::once(Item::TrainerFold(k)).chain(items.into_iter().map(Item::Trainer))
         })
         .collect()
 }
@@ -898,6 +896,13 @@ fn tabs(s: &State) -> Vec<Tab> {
                         found.push(item);
                     }
                 }
+            }
+        }
+        // The trainer's options too, their section closed or not: by name, section and hotkey.
+        for (i, d) in crate::trainer::ACTIONS.iter().enumerate() {
+            let name = format!("{} {} {}", super::trainer::label(i), t(d.section.locale_key()), hotkey_shown(i, false)).to_lowercase();
+            if !words.is_empty() && words.iter().all(|w| name.contains(w.as_str())) && !found.contains(&Item::Trainer(i)) {
+                found.push(Item::Trainer(i));
             }
         }
         tabs.push(Tab { name: SEARCH, sections: vec![Section { title: RESULTS, items: found }] });
@@ -1620,7 +1625,7 @@ fn click(s: &mut State, hit: dmenu::Hit) {
             s.menu.look.choosing = None;
             s.menu.note = None;
         }
-        dmenu::Hit::Row { row, back } => {
+        dmenu::Hit::Row { row, back, tag } => {
             let item = row_item(s, row);
             let tab = s.menu.look.tab;
             if s.menu.look.row.len() <= tab {
@@ -1633,6 +1638,13 @@ fn click(s: &mut State, hit: dmenu::Hit) {
             s.menu.look.row[tab] = item;
             s.menu.look.bar = None;
             s.menu.look.choosing = None;
+            // A trainer option's hotkey slot: Set hotkey.
+            let tabs = tabs(s);
+            let list = rows(&tabs[tab.min(tabs.len() - 1)]);
+            if tag && let Some(&Item::Trainer(i)) = list.get(item) {
+                start_capture(s, i);
+                return;
+            }
             act_on(s, if back { LEFT } else { RIGHT });
         }
         // A trigger opens its menu and closes it again; another place acts at once.
@@ -2736,9 +2748,11 @@ fn view(s: &State) -> View {
             Item::Trainer(i) if s.menu.look.capture.as_ref().is_some_and(|c| c.option == i) => {
                 row.push((upper(t("trainer.hotkey.tag"), chinese), dmenu::Mark::Info))
             }
-            Item::Trainer(i) if !hotkey_shown(i, playstation).is_empty() => {
-                row.push((hotkey_shown(i, playstation), dmenu::Mark::Quiet))
-            }
+            // Its hotkey slot: what is bound, or SET HOTKEY (a click on it, as Triangle / Y).
+            Item::Trainer(i) => match hotkey_shown(i, playstation) {
+                h if h.is_empty() => row.push((upper(t("look.foot.set_hotkey"), chinese), dmenu::Mark::Info)),
+                h => row.push((h, dmenu::Mark::Quiet)),
+            },
             Item::PadFind if s.menu.look.finding.is_some() => row.push((upper(t("look.padbind.find.tag"), chinese), dmenu::Mark::Info)),
             Item::Bind(i) if bound[i] != unbound => {
                 let clash = (0..bound.len()).find(|&j| {
@@ -3484,11 +3498,13 @@ mod tests {
 
     #[test]
     fn the_trainer_tab_folds_its_sections() {
-        let was: Vec<bool> = (0..crate::trainer::Section::ALL.len()).map(super::super::trainer::is_open).collect();
+        let was: Vec<bool> = (0..=crate::trainer::Section::ALL.len()).map(super::super::trainer::is_open).collect();
         let n = crate::trainer::Section::ALL.len();
-        (0..n).for_each(|k| super::super::trainer::set_open(k, false));
+        (0..=n).for_each(|k| super::super::trainer::set_open(k, false));
         let closed = trainer_rows();
-        assert_eq!(closed, (0..n).map(Item::TrainerFold).collect::<Vec<_>>(), "all closed: a row per section");
+        assert_eq!(closed, (0..=n).map(Item::TrainerFold).collect::<Vec<_>>(), "then Bound hotkeys");
+        super::super::trainer::set_open(super::super::trainer::BOUND, false);
+        assert_eq!(closed[..n], (0..n).map(Item::TrainerFold).collect::<Vec<_>>()[..], "all closed: a row per section");
         super::super::trainer::set_open(0, true);
         let open = trainer_rows();
         let player = super::super::trainer::sections()[0].1.clone();
@@ -3500,7 +3516,7 @@ mod tests {
         for (k, w) in was.into_iter().enumerate() {
             super::super::trainer::set_open(k, w);
         }
-        for key in [TRAINER_OPTIONS, "trainer.fold.about", "trainer.fold.value", "look.foot.set_hotkey"] {
+        for key in [TRAINER_OPTIONS, "trainer.fold.about", "trainer.fold.value", "trainer.fold.bound_value", "trainer.section.bound", "look.foot.set_hotkey"] {
             assert!(darner_core::i18n::lookup(key).is_some(), "{key} has no text");
         }
     }
@@ -3732,12 +3748,12 @@ mod tests {
     fn a_menu_frame_takes_one_click_so_a_second_one_cannot_hit_the_old_tab() {
         let places = |((x, y), _): mouse::MenuClick| match (x, y) {
             (260, 120) => Some(dmenu::Hit::Tab(1)),
-            (384, 168) => Some(dmenu::Hit::Row { row: 2, back: false }),
+            (384, 168) => Some(dmenu::Hit::Row { row: 2, back: false, tag: false }),
             _ => None,
         };
         let size = (1280, 720);
         assert_eq!(first_hit(vec![((260, 120), size), ((384, 168), size)], places), Some(dmenu::Hit::Tab(1)));
-        assert_eq!(first_hit(vec![((5, 5), size), ((384, 168), size)], places), Some(dmenu::Hit::Row { row: 2, back: false }));
+        assert_eq!(first_hit(vec![((5, 5), size), ((384, 168), size)], places), Some(dmenu::Hit::Row { row: 2, back: false, tag: false }));
         assert_eq!(first_hit(vec![], places), None);
     }
 }

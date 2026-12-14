@@ -322,7 +322,8 @@ pub fn painted_list() -> Option<(usize, usize, usize, usize)> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
     Tab(usize),
-    Row { row: usize, back: bool },
+    /// A row: `back` on its left arrow, `tag` on the tags before its value.
+    Row { row: usize, back: bool, tag: bool },
     Answer(bool),
     Bar(BarSpot),
     Entry(usize),
@@ -338,7 +339,8 @@ struct Hits {
     /// in the middle.
     at: (u32, u32),
     tabs: Vec<(usize, [u32; 4])>,
-    rows: Vec<(usize, [u32; 4], Option<(u32, u32)>)>,
+    /// Each row: its rect, its left arrow's span and its tags' span (x, from the box's left).
+    rows: Vec<(usize, [u32; 4], Option<(u32, u32)>, Option<(u32, u32)>)>,
     answers: Vec<(bool, [u32; 4])>,
     /// The list: its tab, first row, rows in all and rows shown ([`painted_list`]).
     list: (usize, usize, usize, usize),
@@ -417,10 +419,11 @@ impl Hits {
         if let Some((tab, _)) = h.tabs.iter().find(|(_, r)| inside(*r, at)) {
             return Some(Hit::Tab(*tab));
         }
-        let (row, _, back) = h.rows.iter().find(|(_, r, _)| inside(*r, at))?;
+        let (row, _, back, tag) = h.rows.iter().find(|(_, r, _, _)| inside(*r, at))?;
         Some(Hit::Row {
             row: *row,
             back: back.is_some_and(|(l, r)| at.0 >= l && at.0 < r),
+            tag: tag.is_some_and(|(l, r)| at.0 >= l && at.0 < r),
         })
     }
 }
@@ -1046,7 +1049,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
             c.text_mid(tx + px(7.0), (ty0 + ty1) / 2, word, tag_face, mark_colour(*mark), false);
             tx += tw + px(6.0);
         }
-        hits.rows.push((i, rect(x0, y0, x1, y1), None));
+        hits.rows.push((i, rect(x0, y0, x1, y1), None, None));
     }
     let total = listed.len();
     let picked_at = listed.iter().position(|&i| i == v.picked);
@@ -1222,6 +1225,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         // The tags, right to left before the value.
         let tag_face = font(12.0, true);
         let mut value_left = value_left;
+        let mut tag_span: Option<(u32, u32)> = None;
         for (word, mark) in tags.iter().rev() {
             let tw = c.text_size(word, tag_face).0 + px(14.0);
             let x1 = value_left - px(10.0);
@@ -1232,6 +1236,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
             let (ty0, ty1) = (px(top + ROW_H / 2.0 - 10.0), px(top + ROW_H / 2.0 + 10.0));
             c.round_rect((x0 as f32, ty0 as f32, x1 as f32, ty1 as f32), p(3.0), mark_colour(*mark), mark_colour(*mark), 0.9, Some(hair));
             c.text_mid(x0 + px(7.0), mid, word, tag_face, mark_colour(*mark), false);
+            tag_span = Some((x0.max(0) as u32, tag_span.map_or(x1.max(0) as u32, |(_, r)| r)));
             value_left = x0;
         }
         let room = value_left - px(16.0) - label_x;
@@ -1243,7 +1248,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         let name = cut(&mut c, &name, face, room);
         c.text_mid(label_x, mid, &name, face, ink, false);
         hits.rows
-            .push((i, rect(LIST_LEFT, top, LIST_RIGHT, top + ROW_H), back));
+            .push((i, rect(LIST_LEFT, top, LIST_RIGHT, top + ROW_H), back, tag_span));
     }
     // A scroll bar when not every row fits.
     if total > shown {
@@ -1958,14 +1963,16 @@ mod tests {
             at(300, y),
             Some(Hit::Row {
                 row: chooser,
-                back: false
+                back: false,
+                tag: false
             })
         );
         assert_eq!(
             at(LIST_RIGHT as u32 - 40, y),
             Some(Hit::Row {
                 row: chooser,
-                back: true
+                back: true,
+                tag: false
             })
         );
         assert_eq!(h.hit((1, 1)), None);

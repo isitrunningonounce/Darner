@@ -31,14 +31,17 @@ use crate::scripthook::{self, Native};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Player,
-    Police,
+    Weapons,
     Vehicle,
+    Police,
     World,
     Teleport,
+    Misc,
 }
 
 impl Section {
-    pub const ALL: [Section; 5] = [Section::Player, Section::Police, Section::Vehicle, Section::World, Section::Teleport];
+    pub const ALL: [Section; 7] =
+        [Section::Player, Section::Weapons, Section::Vehicle, Section::Police, Section::World, Section::Teleport, Section::Misc];
 
     /// The section's locale key.
     pub fn locale_key(self) -> &'static str {
@@ -48,6 +51,8 @@ impl Section {
             Section::Vehicle => "trainer.section.vehicle",
             Section::World => "trainer.section.world",
             Section::Teleport => "trainer.section.teleport",
+            Section::Weapons => "trainer.section.weapons",
+            Section::Misc => "trainer.section.misc",
         }
     }
 }
@@ -70,14 +75,13 @@ const fn a(key: &'static str, section: Section) -> Def {
     Def { key, section, toggle: false }
 }
 
-use Section::{Player as P, Police as C, Teleport as T, Vehicle as V, World as W};
+use Section::{Misc as M, Player as P, Police as C, Teleport as T, Vehicle as V, Weapons as G, World as W};
 
 /// Every option, in F1's order.
 pub const ACTIONS: &[Def] = &[
     t("invincible", P),
     a("heal", P),
     t("infinite_stamina", P),
-    t("infinite_ammo", P),
     t("no_ragdoll", P),
     t("no_fall_damage", P),
     t("infinite_focus", P),
@@ -87,17 +91,10 @@ pub const ACTIONS: &[Def] = &[
     t("explosion_proof", P),
     t("stagger_proof", P),
     t("never_drown", P),
-    t("see_through", P),
-    t("one_hit_kill", P),
-    t("fire_ammo", P),
-    t("explosive_ammo", P),
-    a("clear_wanted", C),
-    a("wanted_up", C),
-    a("max_wanted", C),
-    t("never_wanted", C),
-    t("police_ignore", C),
-    t("everyone_ignores", C),
-    t("no_random_police", C),
+    t("infinite_ammo", G),
+    t("one_hit_kill", G),
+    t("fire_ammo", G),
+    t("explosive_ammo", G),
     a("fix_vehicle", V),
     a("flip", V),
     a("boost", V),
@@ -108,6 +105,13 @@ pub const ACTIONS: &[Def] = &[
     t("always_clean", V),
     t("infinite_fuel", V),
     t("unlimited_nitrous", V),
+    a("clear_wanted", C),
+    a("wanted_up", C),
+    a("max_wanted", C),
+    t("never_wanted", C),
+    t("police_ignore", C),
+    t("everyone_ignores", C),
+    t("no_random_police", C),
     a("time_forward", W),
     a("time_back", W),
     t("freeze_time", W),
@@ -118,12 +122,13 @@ pub const ACTIONS: &[Def] = &[
     t("keep_area_clear", W),
     t("no_trains", W),
     t("no_boats", W),
-    t("blackout", W),
-    t("thermal_vision", W),
     a("waypoint", T),
     a("forward", T),
     a("up", T),
     a("go_back", T),
+    t("see_through", M),
+    t("blackout", M),
+    t("thermal_vision", M),
 ];
 
 const _: () = assert!(ACTIONS.len() <= 64, "the switches are bits of a u64");

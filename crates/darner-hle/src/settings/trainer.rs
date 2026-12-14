@@ -27,15 +27,34 @@ pub(super) fn set_open(k: usize, open: bool) {
     }
 }
 
+/// The fold after the sections: the options that have a hotkey.
+pub(super) const BOUND: usize = Section::ALL.len();
+
+/// Whether option `i` has a hotkey (a pad combination or a key).
+pub(super) fn has_hotkey(i: usize) -> bool {
+    use crate::modules::gameinput::bindings::{self, Action};
+    trainer::key(i) != 0 || !bindings::combos_of(Action::Trainer(i)).is_empty()
+}
+
+/// The options under fold `k`: a section's, or [`BOUND`]'s.
+pub(super) fn fold_items(k: usize) -> Vec<usize> {
+    match Section::ALL.get(k) {
+        Some(&section) => (0..ACTIONS.len()).filter(|&i| ACTIONS[i].section == section).collect(),
+        None => (0..ACTIONS.len()).filter(|&i| has_hotkey(i)).collect(),
+    }
+}
+
 /// A section row's name: open or closed, and the section.
 pub(super) fn fold_label(k: usize) -> String {
-    let name = Section::ALL.get(k).map(|s| t(s.locale_key())).unwrap_or_default();
+    let name = Section::ALL.get(k).map_or_else(|| t("trainer.section.bound"), |s| t(s.locale_key()));
     format!("{} {name}", if is_open(k) { "-" } else { "+" })
 }
 
 /// A section row's value: how many options it has, and how many are on.
 pub(super) fn fold_value(k: usize) -> String {
-    let Some(&section) = Section::ALL.get(k) else { return String::new() };
+    let Some(&section) = Section::ALL.get(k) else {
+        return darner_core::i18n::format("trainer.fold.bound_value", &[&fold_items(k).len()]);
+    };
     let all: Vec<usize> = (0..ACTIONS.len()).filter(|&i| ACTIONS[i].section == section).collect();
     let on = all.iter().filter(|&&i| trainer::is_on(i)).count();
     darner_core::i18n::format("trainer.fold.value", &[&all.len(), &on])
