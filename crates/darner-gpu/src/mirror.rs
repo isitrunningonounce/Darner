@@ -250,9 +250,9 @@ fn pass() -> Option<&'static Pass> {
             let vs = crate::host::compile(SOURCE, s!("corner"), s!("vs_5_1"))?;
             let ps = crate::host::compile(SOURCE, s!("light"), s!("ps_5_1"))?;
             let kind = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-            // SAFETY: the root signature is inside the pixel shader; plain creations and queries.
+            // SAFETY: plain creations and queries.
             unsafe {
-                let root: ID3D12RootSignature = host.device.CreateRootSignature(0, &ps[..])?;
+                let root: ID3D12RootSignature = crate::root_text::make(&host.device, SOURCE, &ps[..])?;
                 let views: ID3D12DescriptorHeap = host.device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                     Type: kind,
                     NumDescriptors: VIEWS,
@@ -468,11 +468,12 @@ mod tests {
         assert_eq!(PARTS.mask.len(), 25);
     }
 
-    /// Both programs of the pass compile (the root signature is in each).
+    /// Both programs of the pass compile, and their root signature takes them.
     #[test]
     fn the_pass_builds() {
-        crate::host::compile(SOURCE, s!("corner"), s!("vs_5_1")).unwrap();
-        crate::host::compile(SOURCE, s!("light"), s!("ps_5_1")).unwrap();
+        let vs = crate::host::compile(SOURCE, s!("corner"), s!("vs_5_1")).unwrap();
+        let ps = crate::host::compile(SOURCE, s!("light"), s!("ps_5_1")).unwrap();
+        crate::root_text::check::graphics(SOURCE, &vs, &ps, windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R16G16B16A16_FLOAT);
     }
 
     /// Each outcome has its own count, and the line names them in that order.

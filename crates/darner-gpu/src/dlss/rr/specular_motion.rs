@@ -405,9 +405,9 @@ impl Pipeline {
         let code = super::compile_cs(SOURCE, "main")
             .map_err(|e| format!("reflection motion shader: {e}"))?;
         let bytes = code.as_slice();
-        // SAFETY: bytes holds the compiled shader and its embedded root signature.
+        // SAFETY: bytes holds the compiled shader, alive through the creations.
         unsafe {
-            let root: ID3D12RootSignature = device.CreateRootSignature(0, bytes)
+            let root: ID3D12RootSignature = crate::root_text::make(&device, SOURCE, bytes)
                 .map_err(|e| format!("reflection motion root signature: {e}"))?;
             let state: ID3D12PipelineState = device.CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
                 pRootSignature: std::mem::transmute_copy(&root),
@@ -483,6 +483,7 @@ mod tests {
         let bytecode = super::super::compile_cs(SOURCE, "main")
             .expect("specular_motion HLSL must compile");
         assert!(!bytecode.is_empty());
+        crate::root_text::check::compute(SOURCE, &[&bytecode]);
         let projection = [
             [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
             [0.0, 0.0, 0.0, -1.0], [0.0, 0.0, 1.0, 0.0],

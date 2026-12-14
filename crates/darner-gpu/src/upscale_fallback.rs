@@ -89,7 +89,7 @@ impl Pass {
         // SAFETY: the blob's own bytes, alive through the calls.
         unsafe {
             let bytes = std::slice::from_raw_parts(cs.GetBufferPointer().cast::<u8>(), cs.GetBufferSize());
-            let root: ID3D12RootSignature = host.device.CreateRootSignature(0, bytes)?;
+            let root: ID3D12RootSignature = crate::root_text::make(&host.device, SOURCE, bytes)?;
             let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
                 pRootSignature: std::mem::transmute_copy(&root),
                 CS: D3D12_SHADER_BYTECODE { pShaderBytecode: cs.GetBufferPointer(), BytecodeLength: cs.GetBufferSize() },
@@ -292,5 +292,17 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod builds {
+    /// The pass compiles, and its root signature takes it.
+    #[test]
+    fn the_pass_builds() {
+        let code = super::compile().expect("upscale fallback HLSL must compile");
+        // SAFETY: the blob's own bytes, read while it lives.
+        let bytes = unsafe { std::slice::from_raw_parts(code.GetBufferPointer().cast::<u8>(), code.GetBufferSize()) };
+        crate::root_text::check::compute(super::SOURCE, &[bytes]);
     }
 }

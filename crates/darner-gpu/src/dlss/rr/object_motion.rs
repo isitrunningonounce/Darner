@@ -223,10 +223,10 @@ fn passes(device: &ID3D12Device) -> Option<(ID3D12RootSignature, [ID3D12Pipeline
         let code = super::compile_cs(SOURCE, entry)
             .inspect_err(|error| tracing::warn!(%error, "Ray Reconstruction: reflected object motion has no {entry} pass"))
             .ok()?;
-        // SAFETY: the code carries its root signature and outlives both calls.
+        // SAFETY: the code outlives both calls.
         unsafe {
             if root.is_none() {
-                root = device.CreateRootSignature::<ID3D12RootSignature>(0, &code).ok();
+                root = crate::root_text::make(&device, SOURCE, &code).ok();
             }
             stages.push(device.CreateComputePipelineState::<ID3D12PipelineState>(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
                 pRootSignature: std::mem::transmute_copy(root.as_ref()?),
@@ -390,6 +390,7 @@ mod tests {
             let bytecode = super::super::compile_cs(SOURCE, entry)
                 .unwrap_or_else(|e| panic!("object_motion {entry} HLSL must compile: {e}"));
             assert!(!bytecode.is_empty());
+            crate::root_text::check::compute(SOURCE, &[&bytecode]);
         }
     }
 }

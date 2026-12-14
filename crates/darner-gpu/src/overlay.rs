@@ -816,8 +816,7 @@ float4 shade(float4 at : SV_Position) : SV_Target {
             let made = || -> windows::core::Result<Pass> {
                 let vs = crate::host::compile(SOURCE, s!("corner"), s!("vs_5_1"))?;
                 let ps = crate::host::compile(SOURCE, s!("shade"), s!("ps_5_1"))?;
-                // SAFETY: the root signature is inside the pixel shader.
-                let root: ID3D12RootSignature = unsafe { host.device.CreateRootSignature(0, &ps[..])? };
+                let root: ID3D12RootSignature = crate::root_text::make(&host.device, SOURCE, &ps[..])?;
                 Ok(Pass { root, vs, ps, made: Mutex::default() })
             };
             made().inspect_err(|e| tracing::warn!(error = %e, "overlay: no blend pass, the menu is drawn solid")).ok()
@@ -934,6 +933,19 @@ float4 shade(float4 at : SV_Position) : SV_Target {
             list.ResourceBarrier(&[transition(back, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST)]);
         }
         true
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Both programs of the blend compile, and their root signature takes them.
+        #[test]
+        fn the_blend_builds() {
+            let vs = crate::host::compile(SOURCE, s!("corner"), s!("vs_5_1")).unwrap();
+            let ps = crate::host::compile(SOURCE, s!("shade"), s!("ps_5_1")).unwrap();
+            crate::root_text::check::graphics(SOURCE, &vs, &ps, DXGI_FORMAT_R8G8B8A8_UNORM);
+        }
     }
 }
 
