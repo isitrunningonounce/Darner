@@ -5,13 +5,13 @@
 //! pad combinations in `settings.ini`'s `[controller]`.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::modules::gameinput::mouse;
 use crate::trainer::{self, ACTIONS, Section};
 
 /// The Trainer tab's sections open, bit per `Section::ALL` index (all closed at the start).
-static OPEN: AtomicU8 = AtomicU8::new(0);
+static OPEN: AtomicU32 = AtomicU32::new(0);
 
 pub(super) fn is_open(k: usize) -> bool {
     OPEN.load(Ordering::Relaxed) >> k & 1 == 1

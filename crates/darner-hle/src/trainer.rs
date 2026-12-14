@@ -27,6 +27,8 @@ use std::time::{Duration, Instant};
 
 use crate::scripthook::{self, Native};
 
+mod more;
+
 /// Where a row is in F1's Trainer tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
@@ -36,12 +38,23 @@ pub enum Section {
     Police,
     World,
     Teleport,
-    Misc,
+    Character,
+    Camera,
+    Story,
 }
 
 impl Section {
-    pub const ALL: [Section; 7] =
-        [Section::Player, Section::Weapons, Section::Vehicle, Section::Police, Section::World, Section::Teleport, Section::Misc];
+    pub const ALL: [Section; 9] = [
+        Section::Player,
+        Section::Weapons,
+        Section::Vehicle,
+        Section::Police,
+        Section::World,
+        Section::Teleport,
+        Section::Character,
+        Section::Camera,
+        Section::Story,
+    ];
 
     /// The section's locale key.
     pub fn locale_key(self) -> &'static str {
@@ -52,7 +65,9 @@ impl Section {
             Section::World => "trainer.section.world",
             Section::Teleport => "trainer.section.teleport",
             Section::Weapons => "trainer.section.weapons",
-            Section::Misc => "trainer.section.misc",
+            Section::Character => "trainer.section.character",
+            Section::Camera => "trainer.section.camera",
+            Section::Story => "trainer.section.story",
         }
     }
 }
@@ -75,7 +90,7 @@ const fn a(key: &'static str, section: Section) -> Def {
     Def { key, section, toggle: false }
 }
 
-use Section::{Misc as M, Player as P, Police as C, Teleport as T, Vehicle as V, Weapons as G, World as W};
+use Section::{Camera as K, Character as H, Player as P, Police as C, Story as S, Teleport as T, Vehicle as V, Weapons as G, World as W};
 
 /// Every option, in F1's order.
 pub const ACTIONS: &[Def] = &[
@@ -91,20 +106,43 @@ pub const ACTIONS: &[Def] = &[
     t("explosion_proof", P),
     t("stagger_proof", P),
     t("never_drown", P),
+    t("super_strength", P),
+    t("noclip", P),
+    t("fly", P),
     t("infinite_ammo", G),
     t("one_hit_kill", G),
+    t("more_damage", G),
     t("fire_ammo", G),
     t("explosive_ammo", G),
+    t("no_weapon_wear", G),
+    a("clean_weapon", G),
+    a("give_weapons_heavy", G),
+    a("give_weapons_swat", G),
+    a("give_weapons_police", G),
+    a("give_weapons_basic", G),
     a("fix_vehicle", V),
     a("flip", V),
     a("boost", V),
+    a("stop_vehicle", V),
     a("refuel", V),
     a("make_filthy", V),
     t("invincible_vehicle", V),
     t("auto_repair", V),
+    t("no_dents", V),
+    t("tyres_never_burst", V),
     t("always_clean", V),
     t("infinite_fuel", V),
     t("unlimited_nitrous", V),
+    a("engine", V),
+    a("lights", V),
+    a("doors", V),
+    a("hazards", V),
+    a("sirens", V),
+    a("lock_vehicle", V),
+    t("neon", V),
+    t("invisible_vehicle", V),
+    t("seatbelt", V),
+    a("radio_next", V),
     a("clear_wanted", C),
     a("wanted_up", C),
     a("max_wanted", C),
@@ -112,23 +150,50 @@ pub const ACTIONS: &[Def] = &[
     t("police_ignore", C),
     t("everyone_ignores", C),
     t("no_random_police", C),
+    a("suspect_up", C),
+    a("suspect_down", C),
+    t("lock_suspect_stars", C),
     a("time_forward", W),
     a("time_back", W),
     t("freeze_time", W),
     a("weather_next", W),
     a("weather_prev", W),
     t("no_rain", W),
+    a("lightning", W),
+    a("waves_next", W),
+    a("flood_next", W),
     t("slow_motion", W),
+    t("blackout", W),
     t("keep_area_clear", W),
     t("no_trains", W),
     t("no_boats", W),
+    a("nuke_waypoint", W),
     a("waypoint", T),
+    a("objective", T),
+    a("nearest_road", T),
     a("forward", T),
     a("up", T),
     a("go_back", T),
-    t("see_through", M),
-    t("blackout", M),
-    t("thermal_vision", M),
+    a("save_position", T),
+    a("load_position", T),
+    a("reveal_map", T),
+    a("switch_character", H),
+    a("jason_profile", H),
+    a("lucia_profile", H),
+    a("wet_all", H),
+    a("wet_skin", H),
+    a("wet_hair", H),
+    a("wet_clothes", H),
+    a("dry_off", H),
+    t("hide_me", H),
+    t("free_camera", K),
+    t("hide_hud", K),
+    t("night_vision", K),
+    t("thermal_vision", K),
+    t("see_through", K),
+    a("screen_look_next", K),
+    t("skip_cutscenes", S),
+    t("auto_skip_fail", S),
 ];
 
 const _: () = assert!(ACTIONS.len() <= 128, "the switches are bits of a u128");
@@ -561,6 +626,7 @@ struct Thread {
     back: Option<[f32; 3]>,
     weather_seen: u32,
     weather_check: Option<Instant>,
+    more: more::State,
 }
 
 thread_local! {
@@ -577,7 +643,7 @@ pub(crate) fn tick() {
     let asked = ASKED.swap(0);
     THREAD.with(|t| {
         let mut t = t.borrow_mut();
-        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 {
+        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() {
             return;
         }
         let Some(p) = call(N::PlayerPedId, &[]) else { return };
@@ -602,12 +668,15 @@ pub(crate) fn tick() {
         for (i, d) in ACTIONS.iter().enumerate().filter(|(_, d)| d.toggle) {
             let (want, have) = (on >> i & 1 == 1, t.done >> i & 1 == 1);
             if want {
-                apply(d.key, &c, !have, slow, on);
-            } else if have {
+                if !more::apply(&mut t.more, d.key, &c, !have, slow) {
+                    apply(d.key, &c, !have, slow, on);
+                }
+            } else if have && !more::restore(&mut t.more, d.key, &c) {
                 restore(d.key, &c, on);
             }
         }
         t.done = on;
+        more::frame(&mut t.more, &c, on, now, slow);
         hold_weather(&mut t, now);
         landing_step(&mut t, now);
     });
@@ -748,7 +817,7 @@ fn restore(key: &str, c: &Ctx, on: u128) {
         }
         "never_drown" => drop(ent(N::SetPedConfigFlag, c.ped, &[DROWNS_IN_WATER_FLAG, 1])),
         "see_through" => drop(ent(N::ResetEntityAlpha, c.ped, &[])),
-        "one_hit_kill" => damage(c.ped, 1.0),
+        "one_hit_kill" => damage(c.ped, if is_on(idx("more_damage")) { 3.0 } else { 1.0 }),
         "fire_ammo" => drop(call(N::SetFireAmmo, &[c.player, 0])),
         "explosive_ammo" => drop(call(N::SetExplosiveAmmo, &[c.player, 0])),
         "never_wanted" => drop(call(N::SetMaxWantedLevel, &[MAX_WANTED])),
@@ -851,16 +920,10 @@ fn run(t: &mut Thread, c: &Ctx, key: &str) -> &'static str {
                 return "trainer.done.no_waypoint";
             }
             let Some(w) = call(N::GetWaypointCoords, &[]).map(|r| to_v3(&r)) else { return "trainer.done.not_done" };
-            let e = c.carried();
-            let Some(home) = ent(N::GetEntityCoords, e, &[0]).map(|r| to_v3(&r)) else { return "trainer.done.not_done" };
             if !(w[0].is_finite() && w[1].is_finite()) {
                 return "trainer.done.no_waypoint";
             }
-            t.back = Some(home);
-            let now = Instant::now();
-            ent(N::FreezeEntityPosition, e, &[1]);
-            t.landing = Some(Landing { e, car: c.veh.is_some(), x: w[0], y: w[1], home, started: now, step: 0, step_at: now, ground: None });
-            "trainer.done.teleporting"
+            start_landing(t, c, w[0], w[1])
         }
         "forward" | "up" => {
             let e = c.carried();
@@ -887,8 +950,22 @@ fn run(t: &mut Thread, c: &Ctx, key: &str) -> &'static str {
             t.back = here;
             "trainer.done.teleported"
         }
-        _ => "trainer.done.not_done",
+        _ => more::run(t, c, key).unwrap_or("trainer.done.not_done"),
     }
+}
+
+/// Starts a teleport to (x, y) that waits for the ground there to load.
+fn start_landing(t: &mut Thread, c: &Ctx, x: f32, y: f32) -> &'static str {
+    if t.landing.is_some() {
+        return "trainer.done.still_teleporting";
+    }
+    let e = c.carried();
+    let Some(home) = ent(N::GetEntityCoords, e, &[0]).map(|r| to_v3(&r)) else { return "trainer.done.not_done" };
+    t.back = Some(home);
+    let now = Instant::now();
+    ent(N::FreezeEntityPosition, e, &[1]);
+    t.landing = Some(Landing { e, car: c.veh.is_some(), x, y, home, started: now, step: 0, step_at: now, ground: None });
+    "trainer.done.teleporting"
 }
 
 fn put(e: [u64; 2], at: [f32; 3]) {
@@ -1116,9 +1193,102 @@ enum N {
     SetEntityAlpha,
     ResetEntityAlpha,
     SetDamageModifierForDamageType,
+    GetMeleeTargetForPed,
+    GetEntityHealth,
+    HasEntityBeenDamagedByEntity,
+    ApplyForceToEntityCenterOfMass,
+    SetEntityCollision,
+    GetGameplayCamRot,
+    SetEntityHeading,
+    SetEntityCoordsNoOffset,
+    SetPedGravity,
+    GetCurrentPedWeapon,
+    SetWeaponSoot,
+    SetWeaponDirt,
+    SetWeaponRust,
+    SetWeaponNeverDegrade,
+    GetFactionStandingForEntity,
+    SetFactionStandingForEntity,
+    IsPedDeadOrDying,
+    IsPlayerBeingArrested,
+    IsScreenFadedOut,
+    SetControlValueNextFrame,
+    IsCutscenePlaying,
+    SetMeshWetnessLocked,
+    SetPedWetnessHeight,
+    ClearPedWetness,
+    SetPedWetnessFadeTarget,
+    SetPedWetnessAmount,
+    SetPedHairWetness,
+    SetOutfitWetnessLevel,
+    GetTimecycleModifierIndex,
+    SetTimecycleModifier,
+    ClearTimecycleModifier,
+    PhotoModeThisFrame,
+    AddStateRequest,
+    ClearStateRequest,
+    GetCurrentPlayerId,
+    CreateCamera,
+    SetCamActive,
+    RenderScriptCams,
+    SetCamCoord,
+    SetCamRot,
+    SetFocusPosAndVel,
+    GetGameplayCamCoord,
+    AddControlRequest,
+    RemoveControlRequest,
+    GetGameplayCamFov,
+    SetCamFov,
+    DestroyCam,
+    ClearFocus,
+    DoesCamExist,
+    ChangePlayerToPed,
+    GetPartnerCharacterHash,
+    QueryPerscharIndexFromHash,
+    GetPerscharPedIndex,
+    DoesEntityExist,
+    IsPlayerSwitchInProgress,
+    CharacterIsSwitching,
+    HasRouteInGpsSlot,
+    SetVehicleEngineOn,
+    IsVehicleEngineOn,
+    SetVehicleLights,
+    GetVehicleDoorAngleRatio,
+    SetVehicleDoorsShut,
+    SetVehicleDoorOpen,
+    SetVehicleIndicatorLights,
+    IsVehicleSirenOn,
+    SetVehicleSiren,
+    SetEmergencyVehicleSirenState,
+    GetVehicleDoorLockStatus,
+    DoorsLocked,
+    SetVehicleNeonSides,
+    SetVehicleCanBeVisiblyDamaged,
+    SetVehicleHasUnbreakableLights,
+    SetDisableVehicleEngineFires,
+    SetDisableVehiclePetrolTankFires,
+    SetEntityVisible,
+    GetPlayerRadioStationHash,
+    GetCurrentTrackTimeRemaining,
+    SkipRadioStationForward,
+    OverrideOceanBeaufortScale,
+    SetGlobalWaterHeightOffset,
+    ForceLightningFlash,
+    SetMinimapFowRevealCoordinate,
+    SetMinimapFowShouldUpdate,
+    FindClosestVehicleNode,
+    GetVehicleNodePosition,
+    GetLastEndPointOfRouteInGpsSlot,
+    AddExplosion,
+    GetTemperValue,
+    GetTemperCondition,
+    SetTemperCondition,
+    SetTemperValue,
+    GetTemperLevel,
+    GiveWeaponCollectionToPed,
 }
 
-const COUNT: usize = 91;
+const COUNT: usize = 184;
 
 /// Each [`N`]'s RVA in 1.0.2.1 and the hash its guard names, in [`N`]'s order.
 const TABLE: [Native; COUNT] = [
@@ -1213,6 +1383,99 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x3c12e30, hash: 0xe2618458f20896d4 }, // SetEntityAlpha
     Native { rva: 0x3c11d20, hash: 0xb88626548bb4610b }, // ResetEntityAlpha
     Native { rva: 0x4bd5fb0, hash: 0x382010f8e2e729cb }, // SetDamageModifierForDamageType
+    Native { rva: 0x4bcb5b0, hash: 0xed6802c6e75c1611 }, // GetMeleeTargetForPed
+    Native { rva: 0x3c09f50, hash: 0x158c3f087dc97878 }, // GetEntityHealth
+    Native { rva: 0x3c0d1a0, hash: 0xeebc537984918413 }, // HasEntityBeenDamagedByEntity
+    Native { rva: 0x3c057c0, hash: 0xaccb24c8ce258313 }, // ApplyForceToEntityCenterOfMass
+    Native { rva: 0x3c134d0, hash: 0xf6bac47309907df6 }, // SetEntityCollision
+    Native { rva: 0x3cd1fc0, hash: 0xa7d6a859fdad2d4a }, // GetGameplayCamRot
+    Native { rva: 0x3c13b80, hash: 0xba3b9ae430d463f9 }, // SetEntityHeading
+    Native { rva: 0x3c136d0, hash: 0x53e25c7adc65ccae }, // SetEntityCoordsNoOffset
+    Native { rva: 0x4bd8f40, hash: 0x495269f5600bb849 }, // SetPedGravity
+    Native { rva: 0x4a82950, hash: 0x465fe2abc5781bb4 }, // GetCurrentPedWeapon
+    Native { rva: 0x4a96ba0, hash: 0x13271b19192bee83 }, // SetWeaponSoot
+    Native { rva: 0x4a8f5b0, hash: 0x73406ed11f4030b6 }, // SetWeaponDirt
+    Native { rva: 0x4a96b40, hash: 0xd24bf2c8f2e87588 }, // SetWeaponRust
+    Native { rva: 0x4a8f550, hash: 0x778a1eda835e6355 }, // SetWeaponNeverDegrade
+    Native { rva: 0x3c0acb0, hash: 0x1df6322485c715f2 }, // GetFactionStandingForEntity
+    Native { rva: 0x3c15210, hash: 0xbb220f6518a9d70e }, // SetFactionStandingForEntity
+    Native { rva: 0x4bd0030, hash: 0x7736afc7cce82124 }, // IsPedDeadOrDying
+    Native { rva: 0x3e8bb00, hash: 0x9c3a7c8b37e7c516 }, // IsPlayerBeingArrested
+    Native { rva: 0x3cd4910, hash: 0x20d007b80ab8d37f }, // IsScreenFadedOut
+    Native { rva: 0x4bd5e70, hash: 0x045c4fa1175da798 }, // SetControlValueNextFrame
+    Native { rva: 0x4bf56c0, hash: 0x5729033625eda6f2 }, // IsCutscenePlaying
+    Native { rva: 0x3e90c10, hash: 0x1de2344762d1ae35 }, // SetMeshWetnessLocked
+    Native { rva: 0x4bdac40, hash: 0x2da8e55fbb349bb8 }, // SetPedWetnessHeight
+    Native { rva: 0x4bc8650, hash: 0x255bc181638df889 }, // ClearPedWetness
+    Native { rva: 0x4bdabb0, hash: 0xfd9c071918446fc4 }, // SetPedWetnessFadeTarget
+    Native { rva: 0x4bdaac0, hash: 0x8f175d3406300a44 }, // SetPedWetnessAmount
+    Native { rva: 0x4bd9040, hash: 0x10128fd6a87ee4a5 }, // SetPedHairWetness
+    Native { rva: 0x4bd75c0, hash: 0xf035151831499b64 }, // SetOutfitWetnessLevel
+    Native { rva: 0x3c0c9d0, hash: 0x6c1d4c2c58fac6bd }, // GetTimecycleModifierIndex
+    Native { rva: 0x3c16530, hash: 0xdf6b189febc2f881 }, // SetTimecycleModifier
+    Native { rva: 0x3c066f0, hash: 0x29cb6e04f1c0b50d }, // ClearTimecycleModifier
+    Native { rva: 0x3c15ad0, hash: 0x21a3a4042a77f3dc }, // PhotoModeThisFrame
+    Native { rva: 0x4507d60, hash: 0xd9ee36d7a7d55161 }, // AddStateRequest
+    Native { rva: 0x44fd680, hash: 0xccfb5b184d9361ea }, // ClearStateRequest
+    Native { rva: 0x44fefd0, hash: 0x726ffb7950d1eb82 }, // GetCurrentPlayerId
+    Native { rva: 0x3ccfe80, hash: 0x15b993b9a8320786 }, // CreateCamera
+    Native { rva: 0x3cd64a0, hash: 0x9ec7ff3778d6a435 }, // SetCamActive
+    Native { rva: 0x3cd5ee0, hash: 0x1b6bd1b0ccd7ee98 }, // RenderScriptCams
+    Native { rva: 0x3cd6540, hash: 0x611b6219061182be }, // SetCamCoord
+    Native { rva: 0x3cd67e0, hash: 0xf52878e69c20597e }, // SetCamRot
+    Native { rva: 0x446a220, hash: 0x99babf1dda091077 }, // SetFocusPosAndVel
+    Native { rva: 0x3cd1e40, hash: 0xf467a691a6acdfdf }, // GetGameplayCamCoord
+    Native { rva: 0x4bc6130, hash: 0xfcf521abe199e7ef }, // AddControlRequest
+    Native { rva: 0x4bc9180, hash: 0xb02b860c01d73770 }, // RemoveControlRequest
+    Native { rva: 0x3cd1ea0, hash: 0x311391af095691a5 }, // GetGameplayCamFov
+    Native { rva: 0x3cd6640, hash: 0x77262bd6d89991a6 }, // SetCamFov
+    Native { rva: 0x3cd00e0, hash: 0x2802aebab1981f49 }, // DestroyCam
+    Native { rva: 0x445c750, hash: 0x1b6c104179335083 }, // ClearFocus
+    Native { rva: 0x3cd0250, hash: 0x89b028fbeac52ba8 }, // DoesCamExist
+    Native { rva: 0x44fcea0, hash: 0x0ab768c90340657c }, // ChangePlayerToPed
+    Native { rva: 0x45009e0, hash: 0xd619914e19aa62dd }, // GetPartnerCharacterHash
+    Native { rva: 0x4bd3b00, hash: 0xcff4391aeed220a9 }, // QueryPerscharIndexFromHash
+    Native { rva: 0x4bce040, hash: 0x9351e011ce38f58e }, // GetPerscharPedIndex
+    Native { rva: 0x3c07510, hash: 0xd1f0e9882bd42914 }, // DoesEntityExist
+    Native { rva: 0x445fe00, hash: 0xad6886e212df34e0 }, // IsPlayerSwitchInProgress
+    Native { rva: 0x3e86cf0, hash: 0xdddb538e4c474272 }, // CharacterIsSwitching
+    Native { rva: 0x3c0d490, hash: 0xa62271c0366ecba9 }, // HasRouteInGpsSlot
+    Native { rva: 0x4a93160, hash: 0x3465d18749b305eb }, // SetVehicleEngineOn
+    Native { rva: 0x4a839c0, hash: 0xd33613cfe552cf8a }, // IsVehicleEngineOn
+    Native { rva: 0x4a93c10, hash: 0x6ad351829d60f5f1 }, // SetVehicleLights
+    Native { rva: 0x4a86410, hash: 0x098a5d55219febd4 }, // GetVehicleDoorAngleRatio
+    Native { rva: 0x4a93040, hash: 0xa4ee0da55b00329b }, // SetVehicleDoorsShut
+    Native { rva: 0x4a92e20, hash: 0x5b98dbedaaf31c6d }, // SetVehicleDoorOpen
+    Native { rva: 0x4a938a0, hash: 0x1561a233a564614a }, // SetVehicleIndicatorLights
+    Native { rva: 0x4a8a7e0, hash: 0x2bd8340a7e0612f6 }, // IsVehicleSirenOn
+    Native { rva: 0x4a94660, hash: 0xbf8db1700ae93dc1 }, // SetVehicleSiren
+    Native { rva: 0x4a8f360, hash: 0x23e82748bcee97b8 }, // SetEmergencyVehicleSirenState
+    Native { rva: 0x4a86480, hash: 0xb0db962c379802eb }, // GetVehicleDoorLockStatus
+    Native { rva: 0x4a92fe0, hash: 0xf8a2aa2669087595 }, // DoorsLocked
+    Native { rva: 0x4a927b0, hash: 0x10bb3cfc3250a9d5 }, // SetVehicleNeonSides
+    Native { rva: 0x4a92270, hash: 0x17eeabe3b407ece5 }, // SetVehicleCanBeVisiblyDamaged
+    Native { rva: 0x4a93720, hash: 0xfd75fa0d36fc7aa1 }, // SetVehicleHasUnbreakableLights
+    Native { rva: 0x4a80870, hash: 0xd4f946a12eb911a0 }, // SetDisableVehicleEngineFires
+    Native { rva: 0x4a80930, hash: 0xe64fb50048f67954 }, // SetDisableVehiclePetrolTankFires
+    Native { rva: 0x3c14f80, hash: 0x37b27ed0e86b4b03 }, // SetEntityVisible
+    Native { rva: 0x4bf48c0, hash: 0x0329d4db2fc4c2d5 }, // GetPlayerRadioStationHash
+    Native { rva: 0x4bf3d90, hash: 0xc5b48e0fbde625bf }, // GetCurrentTrackTimeRemaining
+    Native { rva: 0x4bf9850, hash: 0x26b0b99597630ca0 }, // SkipRadioStationForward
+    Native { rva: 0x4a8c360, hash: 0x077ec09603f21411 }, // OverrideOceanBeaufortScale
+    Native { rva: 0x4a8faf0, hash: 0x0e6ab09603f21411 }, // SetGlobalWaterHeightOffset
+    Native { rva: 0x3e84720, hash: 0xaef05f7fc9624a4d }, // ForceLightningFlash
+    Native { rva: 0x44c26c0, hash: 0xa99134918ccb7bfd }, // SetMinimapFowRevealCoordinate
+    Native { rva: 0x44c36e0, hash: 0x0815ac2c9cd55ef4 }, // SetMinimapFowShouldUpdate
+    Native { rva: 0x445d730, hash: 0x079672557ddcddd8 }, // FindClosestVehicleNode
+    Native { rva: 0x445f5c0, hash: 0xdb211e0471728d00 }, // GetVehicleNodePosition
+    Native { rva: 0x3c0b660, hash: 0x249a764b1f4692db }, // GetLastEndPointOfRouteInGpsSlot
+    Native { rva: 0x3c04930, hash: 0x6256dacf8290a709 }, // AddExplosion
+    Native { rva: 0x4502060, hash: 0xdbc5fd94e329b1b7 }, // GetTemperValue
+    Native { rva: 0x4501fa0, hash: 0x8e7e5529d775cc9f }, // GetTemperCondition
+    Native { rva: 0x4508c60, hash: 0xb99ba0e3611effbb }, // SetTemperCondition
+    Native { rva: 0x4508d50, hash: 0x4fa3a918d3a62600 }, // SetTemperValue
+    Native { rva: 0x4502000, hash: 0x6fd083ffcf8d1155 }, // GetTemperLevel
+    Native { rva: 0x4a87ea0, hash: 0x338da2fb7665fb50 }, // GiveWeaponCollectionToPed
 ];
 
 #[cfg(test)]
@@ -1235,7 +1498,7 @@ mod tests {
     #[test]
     fn script_functions_are_distinct_and_match_the_impulse_ones() {
         assert_eq!(TABLE.len(), COUNT);
-        assert_eq!(N::SetDamageModifierForDamageType as usize, COUNT - 1);
+        assert_eq!(N::GiveWeaponCollectionToPed as usize, COUNT - 1);
         for (i, a) in TABLE.iter().enumerate() {
             for b in &TABLE[i + 1..] {
                 assert_ne!(a.rva, b.rva);

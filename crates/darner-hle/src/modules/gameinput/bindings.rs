@@ -812,6 +812,16 @@ pub fn raw_held() -> u32 {
     RAW.load(Ordering::Relaxed)
 }
 
+/// The first pad's left stick (x, y) and triggers (right, left) at the last
+/// poll, before the bindings took anything: what the trainer's flying
+/// switches steer by.
+static AXES: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+
+/// The first pad's left stick and triggers: `[x, y, right, left]`.
+pub fn flight_axes() -> [f32; 4] {
+    AXES.each_ref().map(|a| f32::from_bits(a.load(Ordering::Relaxed)))
+}
+
 /// F1 waits for a button (`true`) or no longer.
 pub fn finding(on: bool) {
     FINDING.store(on, Ordering::Relaxed);
@@ -821,6 +831,10 @@ pub fn finding(on: bool) {
 /// bound buttons are taken out of `pads` and what they stand for put in.
 pub(super) fn apply(pads: &mut [Option<PadState>; PADS], menu_open: bool) -> u32 {
     RAW.store(pads.iter().flatten().fold(0, |all, p| all | hotkeys::held(p)), Ordering::Relaxed);
+    let axes = pads.iter().flatten().next().map_or([0.0; 4], |p| [p.left_x, p.left_y, p.right_trigger, p.left_trigger]);
+    for (a, v) in AXES.iter().zip(axes) {
+        a.store(v.to_bits(), Ordering::Relaxed);
+    }
     if !ANY.load(Ordering::Relaxed) || FINDING.load(Ordering::Relaxed) {
         return 0;
     }

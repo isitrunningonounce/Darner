@@ -178,7 +178,7 @@ Button keys: `a`, `b`, `x`, `y`, `lb`, `rb`, `lt`, `rt`, `ls`, `rs`, `view`, `me
 
 ### Trainer hotkeys
 
-Trainer options get their hotkeys on the **Trainer** tab, not here. Its sections (Player, Police, Vehicle, World, Teleport) start closed: Enter opens or closes one (right opens, left closes), and each section row says how many of its switches are on. Pick an option and press **Triangle** (PlayStation), **Y** (Xbox), or **F** / **H** on the keyboard: **Set hotkey**. The footer shows it on this tab; Reset all stays on the bar under the list and on the other tabs.
+Trainer options get their hotkeys on the **Trainer** tab, not here. Its sections (Player, Weapons, Vehicle, Police, World, Teleport, Character, Camera & HUD, Story, and Bound hotkeys) start closed: Enter opens or closes one (right opens, left closes), and each section row says how many of its switches are on. Pick an option and press **Triangle** (PlayStation), **Y** (Xbox), or **F** / **H** on the keyboard: **Set hotkey**. The footer shows it on this tab; Reset all stays on the bar under the list and on the other tabs.
 
 Then press what you want:
 
