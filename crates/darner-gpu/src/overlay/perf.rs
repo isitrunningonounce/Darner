@@ -881,6 +881,9 @@ mod sampler {
                     _ => (t("perf.off"), false),
                 };
                 g.push(metric(t("perf.reflex"), reflex.to_uppercase(), if on { theme::MINT } else { theme::MUTED }));
+                if let Some((warp, on)) = super::frame_warp_row() {
+                    g.push(metric(t("perf.frame_warp"), warp.to_uppercase(), if on { theme::MINT } else { theme::MUTED }));
+                }
                 let rays = crate::bvh::hooked() && !crate::rt_mode::off();
                 g.push(StatRow::Metric {
                     label: t("perf.ray_tracing").to_uppercase(),
@@ -1091,6 +1094,9 @@ mod sampler {
                     _ => t("perf.off"),
                 };
                 rows.push(line(t("perf.reflex"), reflex, Tone::Value));
+                if let Some((warp, _)) = super::frame_warp_row() {
+                    rows.push(line(t("perf.frame_warp"), warp, Tone::Value));
+                }
                 let rays = if crate::bvh::hooked() && !crate::rt_mode::off() { t("perf.ray_tracing.hardware") } else { t("perf.off") };
                 rows.push(line(t("perf.ray_tracing"), rays, Tone::Value));
             }
@@ -1345,4 +1351,19 @@ fn own_upscaler() -> &'static str {
     } else {
         darner_core::i18n::lookup("perf.upscaler.own").unwrap_or("Title's own")
     }
+}
+
+/// The Frame Warp row (`crate::dlss::framewarp`): its value and whether it runs; none on a
+/// card that does not offer it while it is not asked for.
+fn frame_warp_row() -> Option<(&'static str, bool)> {
+    let t = darner_core::i18n::text;
+    let (asked, running) = (crate::dlss::framewarp::asked(), crate::dlss::framewarp::running());
+    if !asked && !crate::dlss::framewarp::offered() {
+        return None;
+    }
+    Some(match (asked, running) {
+        (_, true) => (t("perf.on"), true),
+        (true, false) => (t("perf.frame_warp.aside"), false),
+        (false, false) => (t("perf.off"), false),
+    })
 }

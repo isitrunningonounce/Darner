@@ -870,6 +870,36 @@ pub(crate) fn neural_inputs() -> Option<NeuralInputs> {
     })
 }
 
+/// A frame's depth and camera for Frame Warp at the present (`crate::dlss::framewarp`): the
+/// copies frame generation takes, and the camera read at the frame's dispatch.
+pub(crate) struct WarpInputs {
+    pub(crate) copies: Arc<InputCopies>,
+    pub(crate) render: [u32; 2],
+    pub(crate) depth_inverted: bool,
+    /// The camera the frame was drawn with: camera space to the world, and camera space
+    /// to clip space (rows are vectors, the matrix to their right).
+    pub(crate) to_world: [[f64; 4]; 4],
+    pub(crate) to_clip: [[f64; 4]; 4],
+    /// Which inputs these are ([`SUBMITTED_SERIAL`]).
+    pub(crate) serial: u64,
+}
+
+/// The inputs of the frame the present that comes shows, with its camera; none where no
+/// frame came or its camera could not be read. Called before [`present`], which takes them.
+pub(crate) fn warp_inputs() -> Option<WarpInputs> {
+    let submitted = held(&SUBMITTED);
+    let inputs = submitted.as_ref()?;
+    let view = View::of(inputs.camera.as_ref()?, inputs)?;
+    Some(WarpInputs {
+        copies: inputs.copies.clone(),
+        render: inputs.render,
+        depth_inverted: inputs.depth_inverted,
+        to_world: view.to_world,
+        to_clip: view.to_clip,
+        serial: SUBMITTED_SERIAL.load(Relaxed),
+    })
+}
+
 // Since the last report.
 /// By generator ([`Generator::index`]).
 static GENERATED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
@@ -963,8 +993,13 @@ pub(crate) const CARD_INPUTS: &str = "layer: frame generation's copies of depth 
 pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
     crate::moviegate::scene_upscaled();
     // Streamline's frame generation (`crate::slfg`) tags the same copies.
-    // The neural pass at the present (`crate::dlss::neural`) reads the same copies.
-    if generated_each() == 0 && !(crate::slfg::live() && asked() != 0) && !crate::dlss::neural::enabled() {
+    // The neural pass at the present (`crate::dlss::neural`) reads the same copies,
+    // and so does Frame Warp (`crate::dlss::framewarp`).
+    if generated_each() == 0
+        && !(crate::slfg::live() && asked() != 0)
+        && !crate::dlss::neural::enabled()
+        && !crate::dlss::framewarp::wanted()
+    {
         return;
     }
     let _zone = darner_tracy::zone!("frame generation: copy the frame's inputs");

@@ -206,7 +206,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.presets", &["+picture_preset", "+graphics_preset"]),
             (
                 "look.section.output",
-                &["resolution", "*console", "+aspect_ratio", "+supersampling", "+stretch", "upscaler", "upscaler_mode", "scaling_mode", "frame_rate", "reflex", "+adapter"],
+                &["resolution", "*console", "+aspect_ratio", "+supersampling", "+stretch", "upscaler", "upscaler_mode", "scaling_mode", "frame_rate", "reflex", "frame_warp", "+adapter"],
             ),
             ("look.section.upscaler", &["+dlss_preset", "upscaler_sharpening", "+sharpener"]),
             ("look.section.detail", &["+mip_bias", "taa", "draw_distance"]),
@@ -845,6 +845,10 @@ fn tabs(s: &State) -> Vec<Tab> {
                             // leaves the untested group).
                             let o = find(k).filter(|&o| matches!(s.opts[o].def.page, Page::Picture | Page::Untested))?;
                             placed[o] = true;
+                            // Frame Warp only where the card offers it (NGX ready).
+                            if k == "frame_warp" && !darner_gpu::dlss::framewarp::offered() {
+                                return None;
+                            }
                             Some(Item::Opt(o))
                         })
                         .collect(),

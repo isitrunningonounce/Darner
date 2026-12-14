@@ -48,6 +48,10 @@ Darner is free software under the **GNU General Public License, version 3 or lat
 - **DualSense haptics over Bluetooth** (`gameinput/playstation.rs`, `bt_haptics_report`): the
   output report layout follows SAxense by Sdore (https://apps.sdore.me/SAxense, MPL-2.0). No
   code was copied; the report is written from its description.
+- **NVIDIA Reflex Frame Warp** (`darner_gpu::dlss::framewarp`): the runtime's NGX feature
+  number, its parameter names and the order of its two cameras follow reflex2-framewarp-reshade
+  by chasmlol (`github.com/chasmlol/reflex2-framewarp-reshade`, MIT, Copyright (c) 2026
+  chasmlol). No code was copied; Darner's pass is its own.
 
 Darner's own contributors are in the git history.
 
@@ -58,5 +62,9 @@ These are redistributable SDK files that a release package supplies; each stays 
 - NVIDIA DLSS and Streamline
 - AMD FidelityFX (FSR)
 - SDL3 (optional)
+
+NVIDIA's Frame Warp runtime (`nvngx_latewarp.dll`) is in no package: it is in no public NVIDIA
+SDK yet, so Darner neither ships nor downloads it. A player who wants Frame Warp supplies their
+own copy.
 
 The repository holds no game files, code or assets.

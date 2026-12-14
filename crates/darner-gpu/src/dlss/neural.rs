@@ -476,7 +476,7 @@ pub(crate) fn frame_inputs() {
     *INPUTS.lock().unwrap_or_else(|e| e.into_inner()) = crate::dlssfg::neural_inputs();
 }
 
-fn surface(device: &ID3D12Device, [w, h]: [u32; 2], format: DXGI_FORMAT) -> Result<ID3D12Resource, String> {
+pub(super) fn surface(device: &ID3D12Device, [w, h]: [u32; 2], format: DXGI_FORMAT) -> Result<ID3D12Resource, String> {
     let desc = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
         Width: w.into(),
@@ -579,7 +579,7 @@ fn upscaled_asked() -> bool {
 /// The format a texture of ours has for a picture of `format`: the same, the plain one of
 /// an sRGB format (one cannot be written through an unordered access view; a copy between
 /// the two is allowed).
-fn written_format(format: DXGI_FORMAT) -> DXGI_FORMAT {
+pub(super) fn written_format(format: DXGI_FORMAT) -> DXGI_FORMAT {
     match format {
         DXGI_FORMAT_R8G8B8A8_UNORM_SRGB => DXGI_FORMAT_R8G8B8A8_UNORM,
         DXGI_FORMAT_B8G8R8A8_UNORM_SRGB => DXGI_FORMAT_B8G8R8A8_UNORM,

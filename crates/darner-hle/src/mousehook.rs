@@ -19,7 +19,7 @@
 //! prologue matches that build's bytes.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
@@ -182,6 +182,31 @@ pub fn add_motion(dx: i32, dy: i32) {
     }
 }
 
+/// The title's zoom scales of the look block last handed motion (`[block + 0x30]`,
+/// `[block + 0x34]`, as f32 bits; 1.0 before the first), for [`pending_look`].
+static LAST_ZOOM: [AtomicU32; 2] = [AtomicU32::new(0x3F80_0000), AtomicU32::new(0x3F80_0000)];
+
+/// The turn the motion not yet handed to the title will make, as (heading, pitch) radians,
+/// as [`look_returned`] reckons it; `None` while the mouse does not turn the camera directly.
+/// Frame Warp (`darner_gpu::dlss::framewarp`) warps the picture by it just before it is shown.
+fn pending_look() -> Option<[f32; 2]> {
+    if !camera_live() || !mouse::mouse_captured() {
+        return None;
+    }
+    let (dx, dy) = (CAM_DX.load(Ordering::Relaxed), CAM_DY.load(Ordering::Relaxed));
+    let zoom = LAST_ZOOM.each_ref().map(|z| f32::from_bits(z.load(Ordering::Relaxed)));
+    Some(look_turn(dx, dy, *CAMERA_SENS * mouse::camera_look_sensitivity(), zoom, mouse::look_invert_y()))
+}
+
+/// The (heading, pitch) radians `dx`, `dy` counts turn the camera at `sens` radians a count
+/// and the title's `zoom` scales. Z up, right handed: the mouse right (+dx) turns clockwise
+/// (-heading), the mouse up (-dy) raises the pitch.
+fn look_turn(dx: i32, dy: i32, sens: f32, zoom: [f32; 2], invert_y: bool) -> [f32; 2] {
+    let dh = -(dx as f32) * sens * zoom[0];
+    let dp = if invert_y { dy as f32 } else { -(dy as f32) } * sens * zoom[1];
+    [dh, dp]
+}
+
 /// Drops motion not yet given to the camera (the mouse was let go).
 pub fn clear_motion() {
     CAM_DX.store(0, Ordering::Relaxed);
@@ -259,10 +284,9 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
             let zoom_y = (block as *const u8).add(0x34).cast::<f32>().read_unaligned();
             let sx = if zoom_x.is_finite() && (0.02..=2.0).contains(&zoom_x) { zoom_x } else { 1.0 };
             let sy = if zoom_y.is_finite() && (0.02..=2.0).contains(&zoom_y) { zoom_y } else { 1.0 };
-            // Z up, right handed: the mouse right (+dx) turns clockwise
-            // (-heading), the mouse up (-dy) raises the pitch.
-            let dh = -(dx as f32) * sens * sx;
-            let dp = if invert_y { dy as f32 } else { -(dy as f32) } * sens * sy;
+            LAST_ZOOM[0].store(sx.to_bits(), Ordering::Relaxed);
+            LAST_ZOOM[1].store(sy.to_bits(), Ordering::Relaxed);
+            let [dh, dp] = look_turn(dx, dy, sens, [sx, sy], invert_y);
             let heading_ptr = (block as *mut u8).cast::<f32>();
             let pitch_ptr = (block as *mut u8).add(0x04).cast::<f32>();
             let cur_h = heading_ptr.read_unaligned();
@@ -472,6 +496,7 @@ pub unsafe fn install(base: usize) {
     };
     AFTER.store(stub, Ordering::Relaxed);
     BASE.store(base, Ordering::Release);
+    darner_gpu::dlss::framewarp::set_look_source(pending_look);
     // SAFETY: the caller's promise; `hook_entry` checks the 8-byte prologue again.
     match unsafe { callhook::hook_entry(base + LOOK_PULL, &LOOK_PULL_PROLOGUE, look_entered) } {
         Ok(()) => tracing::info!(
@@ -488,7 +513,15 @@ pub unsafe fn install(base: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{native_mouse_wanted, parse_direct_camera};
+    use super::{look_turn, native_mouse_wanted, parse_direct_camera};
+
+    #[test]
+    fn frame_warp_turn_matches_the_camera_hook() {
+        // Right turns clockwise (heading down), up raises the pitch; zoom scales each axis.
+        let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-7 && (a[1] - b[1]).abs() < 1e-7;
+        assert!(near(look_turn(10, -4, 0.001, [1.0, 0.5], false), [-0.01, 0.002]));
+        assert!(near(look_turn(0, -4, 0.001, [1.0, 1.0], true), [0.0, -0.004]));
+    }
 
     #[test]
     fn direct_mouse_aim_is_on_unless_0() {

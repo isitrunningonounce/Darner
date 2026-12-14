@@ -4,6 +4,8 @@ Darner is the work of everyone below, who wrote its commits: on the line restart
 first commit on 2026-12-01, and on the new base main moved to on 2026-12-10. The projects Darner
 takes code or findings from, with their licences, are named in [NOTICE.md](NOTICE.md). Thank you.
 
+How NVIDIA's Frame Warp runtime is called was learned from chasmlol's open-source work (named in NOTICE.md).
+
 The graphics-heap twin, the 256-byte constant buffers and the conditional flag stores come from a contributor's performance fork (2026-12-02).
 
 The name Darner was suggested by [u/Virtual_Spare_3037](https://www.reddit.com/user/Virtual_Spare_3037/).
