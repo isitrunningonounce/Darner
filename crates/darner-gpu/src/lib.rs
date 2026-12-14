@@ -190,7 +190,7 @@ mod screenshot;
 pub use screenshot::request as request_screenshot;
 
 /// The build's name (the F1 menu's foot and the F3 panel name it).
-pub use host::build_name;
+pub use host::{build_name, frame_reset_can_freeze};
 pub use host::{
     WindowMessageHandler, alt_enter, dispatch_presenter_message, on_alt_enter, on_every_report,
     on_failure, on_frame_thread, on_presenter_message, on_report, set_borderless,
