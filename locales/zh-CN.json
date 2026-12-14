@@ -943,7 +943,7 @@
         "setting.frame_generator.label": "帧生成类型",
         "setting.frame_rate.about": "游戏目标每秒帧数：决定请求的帧间隔与游戏时钟最小步长。",
         "setting.frame_rate.label": "帧率上限",
-        "setting.frame_warp.about": "在每一帧显示前的一刻，把画面转向摇杆或鼠标此刻瞄准的方向，让转动早一帧显示出来；开启帧生成时作用于每一张显示的画面。需要将 NVIDIA 的 nvngx_latewarp.dll 放入 DLSS 模型文件夹；不支持 Streamline 帧生成。仅限 RTX 显卡。",
+        "setting.frame_warp.about": "警告：效果很差，请勿使用。在每一帧显示前的一刻，把画面转向摇杆或鼠标此刻瞄准的方向，让转动早一帧显示出来；开启帧生成时作用于每一张显示的画面。需要将 NVIDIA 的 nvngx_latewarp.dll 放入 DLSS 模型文件夹；不支持 Streamline 帧生成。仅限 RTX 显卡。",
         "setting.frame_warp.label": "NVIDIA Frame Warp",
         "setting.fur_display_quality.about": "毛发显示品质。",
         "setting.fur_display_quality.label": "毛发显示品质",

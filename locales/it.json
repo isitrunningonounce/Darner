@@ -940,7 +940,7 @@
         "setting.frame_generator.label": "TIPO DI FRAME GEN",
         "setting.frame_rate.about": "Frame al secondo a cui punta il gioco: l'intervallo tra i frame che richiede e il passo minimo del suo orologio di gioco.",
         "setting.frame_rate.label": "Limite di frame rate",
-        "setting.frame_warp.about": "Subito prima di essere mostrato, ogni fotogramma viene ruotato verso dove punta ora la levetta o il mouse, così una rotazione si vede un fotogramma prima; con la generazione dei fotogrammi, ogni immagine mostrata. Richiede nvngx_latewarp.dll di NVIDIA nella cartella dei modelli DLSS; non con la generazione dei fotogrammi di Streamline. Schede RTX.",
+        "setting.frame_warp.about": "Attenzione: pessimo, non usare. Subito prima di essere mostrato, ogni fotogramma viene ruotato verso dove punta ora la levetta o il mouse, così una rotazione si vede un fotogramma prima; con la generazione dei fotogrammi, ogni immagine mostrata. Richiede nvngx_latewarp.dll di NVIDIA nella cartella dei modelli DLSS; non con la generazione dei fotogrammi di Streamline. Schede RTX.",
         "setting.frame_warp.label": "NVIDIA Frame Warp",
         "setting.fur_display_quality.about": "Qualità del pelo.",
         "setting.fur_display_quality.label": "Qualità del pelo",

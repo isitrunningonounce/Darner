@@ -529,7 +529,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_warp",
         page: Page::Picture,
         label: "NVIDIA Frame Warp",
-        about: "Just before each frame is shown, it is turned to where the stick or the mouse aims now, so a turn shows a frame sooner; with frame generation, every picture shown. Needs NVIDIA's nvngx_latewarp.dll in the DLSS model folder; not with Streamline's frame generation. RTX cards.",
+        about: "Warning: very bad, do not use. Just before each frame is shown, it is turned to where the stick or the mouse aims now, so a turn shows a frame sooner; with frame generation, every picture shown. Needs NVIDIA's nvngx_latewarp.dll in the DLSS model folder; not with Streamline's frame generation. RTX cards.",
         target: Target::FrameWarp,
         choices: SWITCH,
         when: When::Now,

@@ -943,7 +943,7 @@
         "setting.frame_generator.label": "FRAME-GEN-TYP",
         "setting.frame_rate.about": "Angestrebte Bilder pro Sekunde: setzt das Frame-Intervall und den kleinsten Spielzeitschritt.",
         "setting.frame_rate.label": "FPS-Limit",
-        "setting.frame_warp.about": "Kurz bevor ein Bild gezeigt wird, wird es dorthin gedreht, wohin Stick oder Maus jetzt zielen, sodass eine Drehung ein Bild früher zu sehen ist; mit Bildgenerierung jedes gezeigte Bild. Braucht NVIDIAs nvngx_latewarp.dll im DLSS-Modellordner; nicht mit Streamlines Bildgenerierung. RTX-Karten.",
+        "setting.frame_warp.about": "Warnung: sehr schlecht, nicht verwenden. Kurz bevor ein Bild gezeigt wird, wird es dorthin gedreht, wohin Stick oder Maus jetzt zielen, sodass eine Drehung ein Bild früher zu sehen ist; mit Bildgenerierung jedes gezeigte Bild. Braucht NVIDIAs nvngx_latewarp.dll im DLSS-Modellordner; nicht mit Streamlines Bildgenerierung. RTX-Karten.",
         "setting.frame_warp.label": "NVIDIA Frame Warp",
         "setting.fur_display_quality.about": "Qualität von Fell.",
         "setting.fur_display_quality.label": "Fellqualität",

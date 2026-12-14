@@ -941,7 +941,7 @@
         "setting.frame_generator.label": "TIPO DE FRAME GEN",
         "setting.frame_rate.about": "Fotogramas por segundo que busca el juego: el intervalo que pide y el paso mínimo de su reloj.",
         "setting.frame_rate.label": "Límite de fotogramas",
-        "setting.frame_warp.about": "Justo antes de mostrarse, cada fotograma se gira hacia donde apunta ahora el stick o el ratón, para que un giro se vea un fotograma antes; con generación de fotogramas, cada imagen mostrada. Necesita nvngx_latewarp.dll de NVIDIA en la carpeta de modelos de DLSS; no con la generación de fotogramas de Streamline. Tarjetas RTX.",
+        "setting.frame_warp.about": "Aviso: muy malo, no usar. Justo antes de mostrarse, cada fotograma se gira hacia donde apunta ahora el stick o el ratón, para que un giro se vea un fotograma antes; con generación de fotogramas, cada imagen mostrada. Necesita nvngx_latewarp.dll de NVIDIA en la carpeta de modelos de DLSS; no con la generación de fotogramas de Streamline. Tarjetas RTX.",
         "setting.frame_warp.label": "NVIDIA Frame Warp",
         "setting.fur_display_quality.about": "Calidad del pelaje.",
         "setting.fur_display_quality.label": "Calidad del pelaje",

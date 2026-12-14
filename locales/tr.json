@@ -940,7 +940,7 @@
         "setting.frame_generator.label": "KARE OLUŞTURMA TÜRÜ",
         "setting.frame_rate.about": "Oyunun hedeflediği saniyedeki kare sayısı: kare aralığını ve saat adımını belirler.",
         "setting.frame_rate.label": "Kare hızı sınırı",
-        "setting.frame_warp.about": "Her kare gösterilmeden hemen önce çubuğun veya farenin şu an nişan aldığı yöne çevrilir, böylece dönüş bir kare önce görünür; kare oluşturmayla gösterilen her görüntü. NVIDIA'nın nvngx_latewarp.dll dosyasının DLSS model klasöründe olması gerekir; Streamline kare oluşturmayla çalışmaz. RTX kartlar.",
+        "setting.frame_warp.about": "Uyarı: çok kötü, kullanmayın. Her kare gösterilmeden hemen önce çubuğun veya farenin şu an nişan aldığı yöne çevrilir, böylece dönüş bir kare önce görünür; kare oluşturmayla gösterilen her görüntü. NVIDIA'nın nvngx_latewarp.dll dosyasının DLSS model klasöründe olması gerekir; Streamline kare oluşturmayla çalışmaz. RTX kartlar.",
         "setting.frame_warp.label": "NVIDIA Frame Warp",
         "setting.fur_display_quality.about": "Kürk görüntü kalitesi.",
         "setting.fur_display_quality.label": "Kürk kalitesi",
