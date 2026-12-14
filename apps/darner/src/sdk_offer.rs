@@ -17,7 +17,10 @@
 //! it), but not after a "no" given with it.
 //!
 //! The fetchers are `apps/darner/scripts/get-nvidia-sdks.ps1` and `get-amd-fsr.ps1`, built in
-//! and run by Windows PowerShell.
+//! and run by Windows PowerShell on native Windows. Under Wine, the Rust fetcher
+//! uses pinned SHA-256 digests and does not start PowerShell.
+
+mod portable_fetch;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -205,8 +208,27 @@ fn run_fetcher(script: &Path, to: &Path) -> std::io::Result<std::process::ExitSt
         .status()
 }
 
+/// Detect Wine without relying on launcher variables (also works outside Steam).
+fn on_wine() -> bool {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+    // SAFETY: ntdll is a loaded module; only look up the export, do not call it.
+    unsafe {
+        let ntdll = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
+        !ntdll.is_null() && GetProcAddress(ntdll, c"wine_get_version".as_ptr().cast()).is_some()
+    }
+}
+
 /// Runs the fetcher of `kind` into `to`; Ok: the folder of the DLLs, every file there.
 fn fetch(kind: Kind, to: &Path) -> Result<PathBuf> {
+    if on_wine() {
+        let bin = portable_fetch::fetch(kind, to)?;
+        let ready = match kind {
+            Kind::Nvidia => fetched::fetched_nvidia(&bin),
+            Kind::Amd => fetched::fetched_amd(&bin),
+        };
+        anyhow::ensure!(ready, "SDK installation did not contain every required file");
+        return Ok(bin);
+    }
     std::fs::create_dir_all(to).with_context(|| format!("creating {}", to.display()))?;
     let (name, text) = match kind {
         Kind::Nvidia => ("get-nvidia-sdks.ps1", FETCH_NVIDIA),
