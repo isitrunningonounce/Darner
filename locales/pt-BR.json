@@ -813,7 +813,6 @@
         "perf.system_cpu": "CPU PC",
         "perf.unnamed_vram": "não nomeada por nenhum pool",
         "perf.upscaler": "Upscaler",
-        "perf.upscaler.own": "O do jogo",
         "perf.vram": "VRAM",
         "pool.alias_pool": "pool alias compart.",
         "pool.bind": "bind scratch/tabelas",

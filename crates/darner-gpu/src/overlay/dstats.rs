@@ -446,7 +446,7 @@ fn panel_picture() {
         metric("Build", "V2026.12.09.01".into(), theme::MUTED),
         StatRow::Divider,
         metric("Output", "2560X1440".into(), theme::TEXT),
-        metric("Upscaler", "THE TITLE'S OWN".into(), theme::MUTED),
+        metric("Upscaler", "OFF".into(), theme::MUTED),
         StatRow::Divider,
         metric("GPU busy", "27.1 MS".into(), theme::TEXT),
         metric("Dropped", "0".into(), theme::MINT),

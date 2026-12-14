@@ -814,7 +814,6 @@
         "perf.system_cpu": "CPU PC",
         "perf.unnamed_vram": "havuzsuz VRAM",
         "perf.upscaler": "Ölçekleyici",
-        "perf.upscaler.own": "Oyunun kendi",
         "perf.vram": "VRAM",
         "pool.alias_pool": "takma ad havuzu",
         "pool.bind": "bağlama tabloları",

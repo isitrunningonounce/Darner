@@ -813,7 +813,6 @@
         "perf.system_cpu": "CPU PC",
         "perf.unnamed_vram": "poza pulami",
         "perf.upscaler": "Skalowanie",
-        "perf.upscaler.own": "Własne gry",
         "perf.vram": "VRAM",
         "pool.alias_pool": "pula aliasów, współdzielona",
         "pool.bind": "wiązania, tabele",

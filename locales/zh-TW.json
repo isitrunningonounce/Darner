@@ -816,7 +816,6 @@
         "perf.system_cpu": "CPU 整機",
         "perf.unnamed_vram": "未歸屬視訊記憶體",
         "perf.upscaler": "超解析",
-        "perf.upscaler.own": "遊戲內建",
         "perf.vram": "顯示記憶體",
         "pool.alias_pool": "別名池/共享",
         "pool.bind": "繫結暫存/表",

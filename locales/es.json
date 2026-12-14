@@ -815,7 +815,6 @@
         "perf.system_cpu": "CPU PC",
         "perf.unnamed_vram": "sin grupo",
         "perf.upscaler": "Escalador",
-        "perf.upscaler.own": "El del juego",
         "perf.vram": "VRAM",
         "pool.alias_pool": "grupo de alias, compartido",
         "pool.bind": "borrador de enlaces, tablas",

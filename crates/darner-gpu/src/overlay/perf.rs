@@ -818,7 +818,7 @@ mod sampler {
                     crate::dlss::DLSS => (if crate::dlss::neural::running() { "DLSS 5" } else { "DLSS" }.to_owned(), true),
                     crate::dlss::FSR => ("FSR".to_owned(), true),
                     crate::dlss::DITTO => ("DITTOSR".to_owned(), true),
-                    _ => (t("perf.upscaler.own").to_uppercase(), false),
+                    _ => (t("perf.off").to_uppercase(), false),
                 };
                 g.push(metric(t("perf.upscaler"), upscaler, if on { theme::CYAN } else { theme::MUTED }));
                 // By `generation`, which knows Streamline's frame generation too: asked of
@@ -1034,7 +1034,7 @@ mod sampler {
                     crate::dlss::DLSS => if crate::dlss::neural::running() { "DLSS 5" } else { "DLSS" }.to_owned(),
                     crate::dlss::FSR => "FSR".to_owned(),
                     crate::dlss::DITTO => "DittoSR".to_owned(),
-                    _ => t("perf.upscaler.own").to_owned(),
+                    _ => t("perf.off").to_owned(),
                 };
                 rows.push(line(t("perf.upscaler"), upscaler, Tone::Value));
                 // (as the painted panel's row: Streamline's frame generation too)
