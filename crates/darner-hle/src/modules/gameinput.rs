@@ -43,6 +43,7 @@ mod generic;
 mod stadia;
 // Darner's MAP KEY SPEED (F1 > Controls, `DARNER_KEY_STICK_MENU`).
 mod keymenu;
+pub(crate) mod strength;
 pub use keymenu::set_key_stick_menu;
 #[cfg(any(windows, test))]
 mod touchpad;

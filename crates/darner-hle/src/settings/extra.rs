@@ -63,6 +63,24 @@ pub const MAP_KEY_SPEEDS: &[(&str, &str)] = &[
     ("1", "look.map_key_speed.full"),
 ];
 
+/// KEY PRESS STRENGTH's values for LT and RT (`gameinput::strength`, percent): every
+/// whole percent, full (100, as before) first.
+const KEY_STRENGTHS: &[(&str, &str)] = &[
+    ("100", "100%"), ("99", "99%"), ("98", "98%"), ("97", "97%"), ("96", "96%"), ("95", "95%"), ("94", "94%"), ("93", "93%"), ("92", "92%"), ("91", "91%"),
+    ("90", "90%"), ("89", "89%"), ("88", "88%"), ("87", "87%"), ("86", "86%"), ("85", "85%"), ("84", "84%"), ("83", "83%"), ("82", "82%"), ("81", "81%"),
+    ("80", "80%"), ("79", "79%"), ("78", "78%"), ("77", "77%"), ("76", "76%"), ("75", "75%"), ("74", "74%"), ("73", "73%"), ("72", "72%"), ("71", "71%"),
+    ("70", "70%"), ("69", "69%"), ("68", "68%"), ("67", "67%"), ("66", "66%"), ("65", "65%"), ("64", "64%"), ("63", "63%"), ("62", "62%"), ("61", "61%"),
+    ("60", "60%"), ("59", "59%"), ("58", "58%"), ("57", "57%"), ("56", "56%"), ("55", "55%"), ("54", "54%"), ("53", "53%"), ("52", "52%"), ("51", "51%"),
+    ("50", "50%"), ("49", "49%"), ("48", "48%"), ("47", "47%"), ("46", "46%"), ("45", "45%"), ("44", "44%"), ("43", "43%"), ("42", "42%"), ("41", "41%"),
+    ("40", "40%"), ("39", "39%"), ("38", "38%"), ("37", "37%"), ("36", "36%"), ("35", "35%"), ("34", "34%"), ("33", "33%"), ("32", "32%"), ("31", "31%"),
+    ("30", "30%"), ("29", "29%"), ("28", "28%"), ("27", "27%"), ("26", "26%"), ("25", "25%"), ("24", "24%"), ("23", "23%"), ("22", "22%"), ("21", "21%"),
+    ("20", "20%"), ("19", "19%"), ("18", "18%"), ("17", "17%"), ("16", "16%"), ("15", "15%"), ("14", "14%"), ("13", "13%"), ("12", "12%"), ("11", "11%"),
+    ("10", "10%"), ("9", "9%"), ("8", "8%"), ("7", "7%"), ("6", "6%"), ("5", "5%"), ("4", "4%"), ("3", "3%"), ("2", "2%"), ("1", "1%"),
+];
+
+/// The step keys' steps: 5 % (the default) first.
+const STRENGTH_STEPS: &[(&str, &str)] = &[("5", "5%"), ("1", "1%"), ("2", "2%"), ("10", "10%"), ("20", "20%"), ("25", "25%")];
+
 /// Darner's PRESETS row (`super::picture`): CUSTOM, then from the most
 /// frames to the best picture.
 const PICTURE_PRESETS: &[(&str, &str)] = &[
@@ -121,6 +139,10 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("DARNER_MOUSE_SENS"),
     },
     Start { key: "invert_y", store: Store::Controls, values: OFF_ON, first: Some("DARNER_MOUSE_INVERT_Y") },
+    // KEY PRESS STRENGTH (live, kept in `controls.ini`): how hard keys press LT and RT.
+    Start { key: "lt_strength", store: Store::Controls, values: KEY_STRENGTHS, first: None },
+    Start { key: "rt_strength", store: Store::Controls, values: KEY_STRENGTHS, first: None },
+    Start { key: "strength_step", store: Store::Controls, values: STRENGTH_STEPS, first: None },
     Start { key: "wheel_invert", store: Store::Controls, values: OFF_ON, first: Some("DARNER_WHEEL_SCROLL_INVERT") },
     Start {
         key: "lmb_melee",
@@ -565,6 +587,7 @@ pub(super) fn current(s: &State, i: usize) -> usize {
                 }).map_or(0, |(idx, _)| idx);
             }
             "invert_y" => return usize::from(mouse::look_invert_y()),
+            "lt_strength" | "rt_strength" | "strength_step" => return nearest(o, strength_now(o.key)),
             "wheel_invert" => return usize::from(mouse::wheel_invert()),
             "lmb_melee" => Some(mouse::lmb_melee().ini_value().to_owned()),
             "vehicle_auto_center" => Some(mouse::vehicle_auto_center_mode().ini_value().to_owned()),
@@ -572,6 +595,29 @@ pub(super) fn current(s: &State, i: usize) -> usize {
         },
     };
     kept.and_then(|k| o.values.iter().position(|(v, _)| *v == k)).unwrap_or_else(|| default_of(o))
+}
+
+/// What a KEY PRESS STRENGTH row has now (percent).
+fn strength_now(key: &str) -> f32 {
+    use crate::modules::gameinput::strength;
+    let _ = mouse::look_sensitivity(); // reads controls.ini the first time
+    match key {
+        "lt_strength" => strength::lt(),
+        "rt_strength" => strength::rt(),
+        _ => strength::step(),
+    }
+}
+
+/// The value of `o` nearest to `now` (a number).
+fn nearest(o: &Start, now: f32) -> usize {
+    o.values
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| {
+            let distance = |v: &str| (now - v.parse::<f32>().unwrap_or(f32::MAX)).abs();
+            distance(a.0).total_cmp(&distance(b.0))
+        })
+        .map_or(0, |(i, _)| i)
 }
 
 /// The value an option has when the file has none: the first, but for the panels' size, whose
@@ -624,6 +670,7 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
                 "sensitivity" => mouse::set_sensitivity(value.parse().unwrap_or(1.0)),
                 "invert_y" => mouse::set_invert_y(value == "1"),
                 "wheel_invert" => mouse::set_wheel_invert(value == "1"),
+                "lt_strength" | "rt_strength" | "strength_step" => mouse::set_strength_option(o.key, value.parse().unwrap_or(100.0)),
                 "lmb_melee" => mouse::set_lmb_melee(mouse::LmbMelee::parse(value).unwrap_or_default()),
                 "vehicle_auto_center" => mouse::set_vehicle_auto_center_mode(
                     mouse::AutoCenterMode::parse(value).unwrap_or(mouse::AutoCenterMode::On)),
@@ -973,6 +1020,40 @@ pub(super) fn set_heap(mb: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// KEY PRESS STRENGTH's rows: kept in `controls.ini`, full (and the 5 % step) first,
+    /// every value one the file reads back as itself, and the row shows the value
+    /// nearest to what the step keys set.
+    #[test]
+    fn the_key_strength_rows_offer_full_first_and_values_the_file_reads_back() {
+        use crate::modules::gameinput::strength;
+        for key in ["lt_strength", "rt_strength", "strength_step"] {
+            let o = STARTS.iter().find(|o| o.key == key).expect("a row");
+            assert_eq!(o.store, Store::Controls, "{key}");
+            assert!(o.first.is_none(), "{key}: no variable");
+            let read: fn(&str) -> Option<f32> = if key == "strength_step" { strength::parse_step } else { strength::parse };
+            for (v, name) in o.values {
+                let n = read(v).unwrap_or_else(|| panic!("{key} = {v}"));
+                assert_eq!(strength::text(n), *v);
+                assert_eq!(strength::shown(n), *name);
+            }
+            for name in ["label", "about"] {
+                let text = format!("look.start.{key}.{name}");
+                assert!(darner_core::i18n::lookup(&text).is_some(), "{text} has no text");
+            }
+        }
+        let lt = STARTS.iter().find(|o| o.key == "lt_strength").unwrap();
+        assert_eq!(lt.values[0].0, "100");
+        assert_eq!(lt.values[nearest(lt, 60.0)].0, "60");
+        assert_eq!(lt.values[nearest(lt, 1.0)].0, "1");
+        assert_eq!(lt.values[nearest(lt, 46.2)].0, "46");
+        assert_eq!(lt.values.len(), 100);
+        let step = STARTS.iter().find(|o| o.key == "strength_step").unwrap();
+        assert_eq!(step.values[0].0, "5");
+        assert_eq!(step.values[nearest(step, 10.0)].0, "10");
+        assert!(darner_core::i18n::lookup("look.section.key_strength").is_some());
+        assert!(darner_core::i18n::format("look.strength.note", &[&"60%", &"75%"]).contains("60%"));
+    }
 
     /// The heap's size reaches the log at the start (#2925), and nothing is
     /// said without an NVIDIA driver.

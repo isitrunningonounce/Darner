@@ -56,6 +56,19 @@ Classic PC uses **Mouse4** for left-stick puzzles. Both drag bindings are editab
 1. Copy [`docs/controls.example.ini`](controls.example.ini) into your main **`Darner\`** folder and rename it to **`controls.ini`** (next to `options.ini`).
 2. Edit any key or sensitivity value and restart the game.
 
+### Key press strength (`F1 → Controls → Key press strength`)
+Keys and mouse buttons press a trigger fully by default. To press it less, set **Left trigger key strength** (aim, brake, aircraft throttle down) or **Right trigger key strength** (shoot, gas, aircraft throttle up) to any whole percentage from 1% to 100%. For example, at LT 60% holding the right mouse button holds the left trigger at 60%. Controllers are not changed, and neither are the world map's clicks.
+
+To change it while playing, bind **Trigger strength up** and **Trigger strength down** under **Key bindings** (both are unbound by default). Each press moves both triggers by the **Key strength step** (5% by default; 1%, 2%, 10%, 20% or 25%), between 1% and 100%. The file also takes tenths (`62.5`). A short note at the top of the screen shows the new values. They are kept in `controls.ini`:
+
+```ini
+lt_strength = 60
+rt_strength = 87.5
+strength_step = 12.5
+trigger_strength_up = PAGEUP
+trigger_strength_down = PAGEDOWN
+```
+
 ### Showing PC Key-Cap Button Prompts In-Game
 With `DARNER_PROMPTS=auto` (the default) key caps are chosen at start when `DARNER_CONTROLS=mnk` is set or no controller is connected. To force them anyway (for example with a pad plugged in), set in `Darner\bin\launch.ps1`:
 ```powershell
