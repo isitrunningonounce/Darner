@@ -132,7 +132,12 @@ fn runtime_refusal() -> Option<String> {
             };
             let there = folder.join(LIBRARY);
             if !there.is_file() {
-                let beside = crate::fetched::beside_exe("dlss").map(|d| d.join(LIBRARY)).filter(|f| f.is_file());
+                // `dlss\` beside the program, or `dlss5-compat\` where a test build that carries
+                // the runtime writes it out (`DARNER_EMBED_LATEWARP`).
+                let beside = ["dlss", "dlss5-compat"]
+                    .into_iter()
+                    .filter_map(|name| crate::fetched::beside_exe(name).map(|d| d.join(LIBRARY)))
+                    .find(|f| f.is_file());
                 match beside.map(|from| std::fs::copy(from, &there)) {
                     Some(Ok(_)) => tracing::info!("Frame Warp: {LIBRARY} copied into the DLSS model folder"),
                     Some(Err(error)) => return Some(format!("{LIBRARY} could not be copied into {}: {error}", folder.display())),
