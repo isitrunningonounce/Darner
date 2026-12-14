@@ -190,12 +190,88 @@ static LAST_ZOOM: [AtomicU32; 2] = [AtomicU32::new(0x3F80_0000), AtomicU32::new(
 /// as [`look_returned`] reckons it; `None` while the mouse does not turn the camera directly.
 /// Frame Warp (`darner_gpu::dlss::framewarp`) warps the picture by it just before it is shown.
 fn pending_look() -> Option<[f32; 2]> {
-    if !camera_live() || !mouse::mouse_captured() {
+    let by_mouse = (camera_live() && mouse::mouse_captured()).then(|| {
+        let (dx, dy) = (CAM_DX.load(Ordering::Relaxed), CAM_DY.load(Ordering::Relaxed));
+        let zoom = LAST_ZOOM.each_ref().map(|z| f32::from_bits(z.load(Ordering::Relaxed)));
+        look_turn(dx, dy, *CAMERA_SENS * mouse::camera_look_sensitivity(), zoom, mouse::look_invert_y())
+    });
+    let by_pad = pad_pending();
+    match (by_mouse, by_pad) {
+        (None, None) => None,
+        (a, b) => {
+            let (a, b) = (a.unwrap_or_default(), b.unwrap_or_default());
+            Some([a[0] + b[0], a[1] + b[1]])
+        }
+    }
+}
+
+/// The right stick as the pads' poll last read it (`gameinput`, every 8 ms), f32 bits.
+static STICK_NOW: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+
+/// The first pad's right stick, from the pads' poll.
+pub(crate) fn note_right_stick(x: f32, y: f32) {
+    STICK_NOW[0].store(x.to_bits(), Ordering::Relaxed);
+    STICK_NOW[1].store(y.to_bits(), Ordering::Relaxed);
+}
+
+/// The turn the title itself made at its last look (the pad's stick): for Frame Warp with a
+/// pad, which has no counts to hand out.
+#[derive(Clone, Copy, Default)]
+struct TitleTurn {
+    block: usize,
+    at_us: u64,
+    /// The time between the last two looks of this block, 0 before the second.
+    interval_us: u64,
+    /// (heading, pitch) radians a second over that time.
+    rate: [f32; 2],
+    /// The right stick as the poll had it at that look.
+    stick: [f32; 2],
+}
+
+static TITLE_TURN: Mutex<TitleTurn> = Mutex::new(TitleTurn { block: 0, at_us: 0, interval_us: 0, rate: [0.0; 2], stick: [0.0; 2] });
+
+/// A look older than this is no look (menus, the map): no turn to carry on.
+const TITLE_TURN_FRESH_US: u64 = 250_000;
+
+/// The title filled `block`'s (heading, pitch) deltas for this tick, before any mouse motion
+/// is added: kept as a turn rate, with the stick as it stood.
+fn note_title_turn(block: usize, delta: [f32; 2]) {
+    let now = now_us();
+    let mut turn = TITLE_TURN.lock().unwrap_or_else(|e| e.into_inner());
+    // The second camera that asks within the blend time repeats the first.
+    if block != turn.block && turn.block != 0 && now.saturating_sub(turn.at_us) < BLEND_US {
+        return;
+    }
+    let interval_us = if turn.at_us != 0 { now.saturating_sub(turn.at_us) } else { 0 };
+    let fresh = interval_us != 0 && interval_us < TITLE_TURN_FRESH_US && delta.iter().all(|v| v.is_finite());
+    let rate = if fresh { delta.map(|d| d / (interval_us as f32 / 1e6)) } else { [0.0; 2] };
+    let stick = STICK_NOW.each_ref().map(|s| f32::from_bits(s.load(Ordering::Relaxed)));
+    *turn = TitleTurn { block, at_us: now, interval_us: if fresh { interval_us } else { 0 }, rate, stick };
+}
+
+/// The turn a held stick makes between the title's last look and now, as (heading, pitch)
+/// radians; `None` while the title does not look (menus) or a wheel is open.
+fn pad_pending() -> Option<[f32; 2]> {
+    if BASE.load(Ordering::Relaxed) == 0 || cached_radial_wheel_active() {
         return None;
     }
-    let (dx, dy) = (CAM_DX.load(Ordering::Relaxed), CAM_DY.load(Ordering::Relaxed));
-    let zoom = LAST_ZOOM.each_ref().map(|z| f32::from_bits(z.load(Ordering::Relaxed)));
-    Some(look_turn(dx, dy, *CAMERA_SENS * mouse::camera_look_sensitivity(), zoom, mouse::look_invert_y()))
+    let turn = *TITLE_TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let age = now_us().saturating_sub(turn.at_us);
+    if turn.at_us == 0 || turn.interval_us == 0 || age >= TITLE_TURN_FRESH_US {
+        return None;
+    }
+    let now = STICK_NOW.each_ref().map(|s| f32::from_bits(s.load(Ordering::Relaxed)));
+    Some(pad_turn(turn.rate, age.min(turn.interval_us) as f32 / 1e6, turn.stick, now))
+}
+
+/// The turn at `rate` radians a second over `seconds`, each axis by how far its stick stands
+/// now against where it stood at the look (`then`): a stick let go turns no further, one
+/// pushed further turns more (at most half again).
+fn pad_turn(rate: [f32; 2], seconds: f32, then: [f32; 2], now: [f32; 2]) -> [f32; 2] {
+    std::array::from_fn(|i| {
+        let share = if then[i].abs() < 0.05 { 1.0 } else { (now[i] / then[i]).clamp(0.0, 1.5) };
+        rate[i] * seconds * share
+    })
 }
 
 /// The (heading, pitch) radians `dx`, `dy` counts turn the camera at `sens` radians a count
@@ -260,6 +336,11 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
     // SAFETY: `after_code`'s return-address slot on the stack.
     unsafe { *slot = ret };
 
+    if ptr_ok(block) {
+        // SAFETY: the live `LookInputBlock` the callee just filled (`+0x00`, `+0x04`).
+        let delta = unsafe { [(block as *const f32).read_unaligned(), (block as *const u8).add(4).cast::<f32>().read_unaligned()] };
+        note_title_turn(block as usize, delta);
+    }
     if !mouse::mouse_captured() {
         clear_motion();
         LAST_LOOK_US.store(now_us(), Ordering::Relaxed);
@@ -513,7 +594,17 @@ pub unsafe fn install(base: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{look_turn, native_mouse_wanted, parse_direct_camera};
+    use super::{look_turn, native_mouse_wanted, pad_turn, parse_direct_camera};
+
+    #[test]
+    fn a_pad_turn_follows_the_stick_as_it_stands_now() {
+        let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6;
+        // Held as it was: the rate over the time.
+        assert!(near(pad_turn([2.0, -1.0], 0.02, [1.0, -0.5], [1.0, -0.5]), [0.04, -0.02]));
+        // Let go: no further; reversed: none; pushed further: at most half again.
+        assert!(near(pad_turn([2.0, -1.0], 0.02, [1.0, -0.5], [0.0, 0.5]), [0.0, 0.0]));
+        assert!(near(pad_turn([2.0, 0.0], 0.02, [0.4, 0.0], [1.0, 0.0]), [0.06, 0.0]));
+    }
 
     #[test]
     fn frame_warp_turn_matches_the_camera_hook() {

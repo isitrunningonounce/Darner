@@ -1157,6 +1157,9 @@ impl Hub {
         // Controller bindings (F1 > Controls): a bound button leaves the pads
         // here, and what it stands for (a title button, a macro's step) goes in.
         let hot = hot | bindings::apply(&mut pads, crate::settings::is_open());
+        // The right stick now, for Frame Warp's turn with a pad (`crate::mousehook`).
+        let (stick_x, stick_y) = pads.iter().flatten().next().map_or((0.0, 0.0), |p| (p.right_x, p.right_y));
+        crate::mousehook::note_right_stick(stick_x, stick_y);
         // Neutralise mapped mouse buttons as well as host keys/pads while
         // the settings overlay or pipeline prewarm owns input.
         let blocked = menu_input(&pads, &keys, hot) || darner_gpu::pipeline::holding_input();

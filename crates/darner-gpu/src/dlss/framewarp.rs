@@ -27,8 +27,11 @@
 //! across a step may shift a little. Streamline's frame generation makes and presents its
 //! pictures in its own swap chain, out of reach: the warp stands aside for it.
 //!
-//! It also stands aside while the mouse does not turn the camera directly (a pad, the
-//! right-stick mouse, menus), and on a present with no new frame of the title. The interface,
+//! With a pad there are no counts: the title's own turn at its last look is carried on for
+//! the time since, by how far the stick stands now against then (`darner-hle` `mousehook`), so
+//! a stick let go turns no further.
+//!
+//! It also stands aside while neither turns the camera (menus, a weapon wheel), and on a present with no new frame of the title. The interface,
 //! where it is in the picture, moves with a turn by as much as the warp (a few pixels for a
 //! flick); planes the title lays over its picture are put on after the warp.
 
