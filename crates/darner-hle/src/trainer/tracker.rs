@@ -34,6 +34,8 @@ static OK: AtomicU8 = AtomicU8::new(0);
 /// The tracker item keys, once found.
 static KEYS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 static LOOKING: AtomicBool = AtomicBool::new(false);
+/// The counts last logged (so that a retry logs only what changed).
+static LAST_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
 
 fn ok() -> bool {
     if OK.load(Ordering::Relaxed) == 0 && base() != 0 {
@@ -63,8 +65,15 @@ pub(super) fn keys_known() -> bool {
     if !LOOKING.swap(true, Ordering::AcqRel) {
         let b = base();
         let _ = std::thread::Builder::new().name("darner-tracker-types".into()).spawn(move || {
-            let keys = find_keys(b);
-            tracing::info!(found = keys.len(), "trainer: tracker item types looked for");
+            let started = std::time::Instant::now();
+            let (keys, scanned, whole) = find_keys(b);
+            tracing::info!(
+                found = keys.len(),
+                mb = scanned >> 20,
+                ms = started.elapsed().as_millis() as u64,
+                whole,
+                "trainer: tracker item types looked for"
+            );
             *KEYS.lock().unwrap_or_else(|e| e.into_inner()) = keys;
             LOOKING.store(false, Ordering::Release);
         });
@@ -72,9 +81,19 @@ pub(super) fn keys_known() -> bool {
     false
 }
 
-/// Every type object in the title's read-write memory that is a tracker's: its key.
-fn find_keys(b: usize) -> Vec<u32> {
-    use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_IMAGE, MEMORY_BASIC_INFORMATION, PAGE_READWRITE, VirtualQuery};
+/// How long a look for the tracker types may take.
+const LOOK_FOR: std::time::Duration = std::time::Duration::from_secs(45);
+
+/// Every type object in the title's read-write memory that is a tracker's: its key; and how
+/// many bytes were read, and whether all of it was (not stopped at [`LOOK_FOR`]). Memory
+/// that is the graphics card's (write-combined or uncached, very slow to read) and guard
+/// pages are left out.
+fn find_keys(b: usize) -> (Vec<u32>, u64, bool) {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_IMAGE, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_NOCACHE, PAGE_READWRITE, PAGE_WRITECOMBINE, VirtualQuery,
+    };
+    let started = std::time::Instant::now();
+    let mut scanned = 0u64;
     let vtables = TYPE_VTABLES.map(|v| (b + v) as u64);
     let mut keys = Vec::new();
     let mut buf = vec![0u64; (1 << 20) / 8 + 2];
@@ -88,13 +107,22 @@ fn find_keys(b: usize) -> Vec<u32> {
             break;
         }
         at = end;
-        if info.State != MEM_COMMIT || info.Type == MEM_IMAGE || info.Protect & 0xff != PAGE_READWRITE || (start..end).contains(&own) {
+        if info.State != MEM_COMMIT
+            || info.Type == MEM_IMAGE
+            || info.Protect & 0xff != PAGE_READWRITE
+            || info.Protect & (PAGE_GUARD | PAGE_NOCACHE | PAGE_WRITECOMBINE) != 0
+            || (start..end).contains(&own)
+        {
             continue;
+        }
+        if started.elapsed() > LOOK_FOR {
+            return (keys, scanned, false);
         }
         let mut from = start;
         while from < end {
             let want = (end - from).min((1 << 20) + 16);
             let got = read_into(from, &mut buf, want);
+            scanned += got as u64;
             let words = got / 8;
             for i in 0..words.min((1 << 20) / 8) {
                 if i + 1 < words && (buf[i] == vtables[0] || buf[i] == vtables[1]) {
@@ -107,7 +135,7 @@ fn find_keys(b: usize) -> Vec<u32> {
             from += 1 << 20;
         }
     }
-    keys
+    (keys, scanned, true)
 }
 
 /// Reads up to `len` bytes at `from` into `buf`: how many were read.
@@ -179,7 +207,10 @@ pub(super) fn remove() -> Removed {
         .filter_map(|it| read::<usize>(it + 0x10).filter(|&inner| plausible(inner)))
         .filter_map(|inner| read::<u32>(inner + 0xc))
         .collect();
-    tracing::info!(items = items_list.len(), with_type, keys = keys.len(), trackers = handles.len(), "trainer: the vehicle's items read");
+    let seen = (items_list.len() as u64) << 40 | (with_type as u64) << 24 | (keys.len() as u64) << 12 | handles.len() as u64;
+    if LAST_SEEN.swap(seen, Ordering::Relaxed) != seen {
+        tracing::info!(items = items_list.len(), with_type, keys = keys.len(), trackers = handles.len(), "trainer: the vehicle's items read");
+    }
     if handles.is_empty() {
         // Items whose type can't be read, and no tracker keys yet: look for them, try again.
         if with_type < items_list.len() && !keys_known() {

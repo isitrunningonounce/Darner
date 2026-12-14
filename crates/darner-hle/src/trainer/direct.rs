@@ -229,12 +229,18 @@ fn add_cash(amount: u64) -> &'static str {
 /// How far the road may be for a spawned vehicle to be put on it (else it stays in front).
 const ROAD_NEAR: f32 = 60.0;
 
+/// Remove tracker asked for while the trackers were still being looked for.
+static UNTRACK_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// How long the trackers of a vehicle just spawned are tried to be taken off.
 const UNTRACK_FOR: Duration = Duration::from_secs(60);
 
 /// Each update after a spawn: its trackers off, once the player is in it and the tracker
 /// types are known.
 pub(super) fn untrack(t: &mut Thread, now: Instant) {
+    if UNTRACK_ASKED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        t.untrack = Some((now + UNTRACK_FOR, now));
+    }
     let Some((until, next)) = t.untrack else { return };
     if now < next {
         return;
@@ -245,7 +251,8 @@ pub(super) fn untrack(t: &mut Thread, now: Instant) {
         r => {
             t.untrack = None;
             if let super::tracker::Removed::Done(n) = r {
-                tracing::info!(n, "trainer: the spawned vehicle's trackers taken off");
+                tracing::info!(n, "trainer: the vehicle's trackers taken off");
+                super::note("trainer.done.tracker_removed".to_owned());
             }
         }
     }
@@ -256,8 +263,12 @@ pub(super) fn run(key: &str) -> Option<&'static str> {
     if key == "remove_tracker" {
         return Some(match super::tracker::remove() {
             super::tracker::Removed::Done(_) => "trainer.done.tracker_removed",
+            // Taken off once the trackers are found (the update keeps trying, as after a spawn).
+            super::tracker::Removed::Later => {
+                UNTRACK_ASKED.store(true, std::sync::atomic::Ordering::Relaxed);
+                "trainer.done.tracker_looking"
+            }
             super::tracker::Removed::None => "trainer.done.no_tracker",
-            super::tracker::Removed::Later => "trainer.done.tracker_looking",
             super::tracker::Removed::NoVehicle => "trainer.done.no_vehicle",
             super::tracker::Removed::NotMatched => "trainer.done.not_matched",
         });
