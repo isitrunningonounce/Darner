@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use crate::scripthook::{self, Native};
 
+mod direct;
 mod more;
 
 /// Where a row is in F1's Trainer tab.
@@ -38,19 +39,23 @@ pub enum Section {
     Police,
     World,
     Teleport,
+    Spawn,
+    Money,
     Character,
     Camera,
     Story,
 }
 
 impl Section {
-    pub const ALL: [Section; 9] = [
+    pub const ALL: [Section; 11] = [
         Section::Player,
         Section::Weapons,
         Section::Vehicle,
         Section::Police,
         Section::World,
         Section::Teleport,
+        Section::Spawn,
+        Section::Money,
         Section::Character,
         Section::Camera,
         Section::Story,
@@ -65,6 +70,8 @@ impl Section {
             Section::World => "trainer.section.world",
             Section::Teleport => "trainer.section.teleport",
             Section::Weapons => "trainer.section.weapons",
+            Section::Spawn => "trainer.section.spawn",
+            Section::Money => "trainer.section.money",
             Section::Character => "trainer.section.character",
             Section::Camera => "trainer.section.camera",
             Section::Story => "trainer.section.story",
@@ -90,7 +97,10 @@ const fn a(key: &'static str, section: Section) -> Def {
     Def { key, section, toggle: false }
 }
 
-use Section::{Camera as K, Character as H, Player as P, Police as C, Story as S, Teleport as T, Vehicle as V, Weapons as G, World as W};
+use Section::{
+    Camera as K, Character as H, Money as D, Player as P, Police as C, Spawn as Y, Story as S, Teleport as T, Vehicle as V, Weapons as G,
+    World as W,
+};
 
 /// Every option, in F1's order.
 pub const ACTIONS: &[Def] = &[
@@ -177,6 +187,16 @@ pub const ACTIONS: &[Def] = &[
     a("save_position", T),
     a("load_position", T),
     a("reveal_map", T),
+    a("spawn_vehicle_1", Y),
+    a("spawn_vehicle_2", Y),
+    a("spawn_vehicle_3", Y),
+    a("spawn_vehicle_4", Y),
+    a("spawn_vehicle_5", Y),
+    a("spawn_vehicle_6", Y),
+    a("spawn_vehicle_7", Y),
+    a("add_cash_10k", D),
+    a("add_cash_100k", D),
+    a("add_cash_1m", D),
     a("switch_character", H),
     a("jason_profile", H),
     a("lucia_profile", H),
@@ -627,6 +647,7 @@ struct Thread {
     weather_seen: u32,
     weather_check: Option<Instant>,
     more: more::State,
+    spawning: Option<direct::Spawning>,
 }
 
 thread_local! {
@@ -643,7 +664,7 @@ pub(crate) fn tick() {
     let asked = ASKED.swap(0);
     THREAD.with(|t| {
         let mut t = t.borrow_mut();
-        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() {
+        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() {
             return;
         }
         let Some(p) = call(N::PlayerPedId, &[]) else { return };
@@ -677,6 +698,7 @@ pub(crate) fn tick() {
         }
         t.done = on;
         more::frame(&mut t.more, &c, on, now, slow);
+        direct::frame(&mut t, &c, now);
         hold_weather(&mut t, now);
         landing_step(&mut t, now);
     });
@@ -950,7 +972,7 @@ fn run(t: &mut Thread, c: &Ctx, key: &str) -> &'static str {
             t.back = here;
             "trainer.done.teleported"
         }
-        _ => more::run(t, c, key).unwrap_or("trainer.done.not_done"),
+        _ => more::run(t, c, key).or_else(|| direct::run(t, key)).unwrap_or("trainer.done.not_done"),
     }
 }
 
@@ -1286,9 +1308,15 @@ enum N {
     SetTemperValue,
     GetTemperLevel,
     GiveWeaponCollectionToPed,
+    GetEntityModel,
+    GetClosestVehicle,
+    SetPedIntoVehicle,
+    SetVehicleIsStolen,
+    SetVehicleHasBeenOwnedByPlayer,
+    SetVehicleInfluencesWantedLevel,
 }
 
-const COUNT: usize = 184;
+const COUNT: usize = 190;
 
 /// Each [`N`]'s RVA in 1.0.2.1 and the hash its guard names, in [`N`]'s order.
 const TABLE: [Native; COUNT] = [
@@ -1476,6 +1504,12 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x4508d50, hash: 0x4fa3a918d3a62600 }, // SetTemperValue
     Native { rva: 0x4502000, hash: 0x6fd083ffcf8d1155 }, // GetTemperLevel
     Native { rva: 0x4a87ea0, hash: 0x338da2fb7665fb50 }, // GiveWeaponCollectionToPed
+    Native { rva: 0x3c0a460, hash: 0x6def2c9a2589560c }, // GetEntityModel
+    Native { rva: 0x4a824c0, hash: 0xc9bae7e4ad0ba2fc }, // GetClosestVehicle
+    Native { rva: 0x4bf8ea0, hash: 0x61e3f9c208a4f29d }, // SetPedIntoVehicle
+    Native { rva: 0x4a93af0, hash: 0x200da36593cd037e }, // SetVehicleIsStolen
+    Native { rva: 0x4a935a0, hash: 0x12c6863a44a5c057 }, // SetVehicleHasBeenOwnedByPlayer
+    Native { rva: 0x4a93970, hash: 0x02afe25d3e7bd0bf }, // SetVehicleInfluencesWantedLevel
 ];
 
 #[cfg(test)]
@@ -1486,7 +1520,7 @@ mod tests {
     fn options_have_unique_keys_and_sections_in_order() {
         for (i, d) in ACTIONS.iter().enumerate() {
             assert_eq!(action_index(d.key), Some(i), "{}", d.key);
-            assert!(d.key.chars().all(|c| c.is_ascii_lowercase() || c == '_'), "{}", d.key);
+            assert!(d.key.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'), "{}", d.key);
         }
         assert_eq!(action_index(" HEAL "), Some(idx("heal")));
         assert_eq!(action_index("nope"), None);
@@ -1498,7 +1532,7 @@ mod tests {
     #[test]
     fn script_functions_are_distinct_and_match_the_impulse_ones() {
         assert_eq!(TABLE.len(), COUNT);
-        assert_eq!(N::GiveWeaponCollectionToPed as usize, COUNT - 1);
+        assert_eq!(N::SetVehicleInfluencesWantedLevel as usize, COUNT - 1);
         for (i, a) in TABLE.iter().enumerate() {
             for b in &TABLE[i + 1..] {
                 assert_ne!(a.rva, b.rva);

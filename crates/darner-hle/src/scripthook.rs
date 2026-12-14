@@ -78,6 +78,11 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     }
 }
 
+/// The title image's base once the update is hooked (else 0).
+pub(crate) fn base() -> usize {
+    if hooked() { BASE.load(Ordering::Acquire) } else { 0 }
+}
+
 /// Whether every one of `natives` is where 1.0.2.1 has it (its guard names
 /// its hash). False when the update is not hooked.
 pub(crate) fn check(natives: &[Native]) -> bool {
