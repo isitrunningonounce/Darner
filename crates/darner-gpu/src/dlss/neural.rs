@@ -569,8 +569,8 @@ fn bind(
     map.set_u32(c"DLSSNR.UICorrection", o.ui.into());
 }
 
-/// Whether `DARNER_DLSS5_UPSCALED=1` asks for the pass through the library's own API below
-/// the output's size too.
+/// Whether `DARNER_DLSS5_UPSCALED=1` asks for the pass through the library's own API without
+/// Streamline's device too.
 fn upscaled_asked() -> bool {
     static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ASKED.get_or_init(|| std::env::var("DARNER_DLSS5_UPSCALED").is_ok_and(|v| v == "1"))
@@ -678,17 +678,19 @@ pub(crate) fn at_present(
         session.frames = 0;
     }
     let Some(pass) = session.pass.clone() else { return };
-    // Through the library's own API the pass loses the device within half a minute where
-    // the title renders below the output's size (depth and motion vectors smaller than the
-    // picture); at the output's size it runs for hours. So there it waits for native mode.
-    // `DARNER_DLSS5_UPSCALED=1` runs it all the same (for work on it).
-    if pass.direct.is_some() && inputs.render != size && !upscaled_asked() {
+    // Through the library's own API the pass loses the device within half a minute unless
+    // the device and swap chain are Streamline's (its frame generation backend): with them
+    // it ran for hours at the output's size and for minutes below it; without them it was
+    // lost below the output's size in every run and at it in one of two. So there it waits
+    // for that backend. `DARNER_DLSS5_UPSCALED=1` runs it all the same (for work on it).
+    if pass.direct.is_some() && !crate::slfg::live() && !upscaled_asked() {
         RUNNING.store(false, Relaxed);
         drop(session);
-        return say(format!(
-            "on this card it needs the upscaler mode native (DLAA): the game renders {}x{} for a picture of {}x{}; left as it is",
-            inputs.render[0], inputs.render[1], size[0], size[1]
-        ));
+        return say(
+            "on this card it needs Streamline to present the frames (F1 > Frame generation pacing: Streamline; its \
+             files come with `darner get-dlss`); left as it is"
+                .into(),
+        );
     }
     // Held until the list has run.
     crate::host::retire(pass.clone());
