@@ -1023,6 +1023,82 @@ fn uav_barrier(list: &ID3D12GraphicsCommandList) {
     unsafe { list.ResourceBarrier(&[barrier]) };
 }
 
+/// Slots of the two heaps [`clear_float`] writes its views into, used in turn.
+const CLEAR_SLOTS: u32 = 64;
+
+/// A heap pair for `ClearUnorderedAccessViewFloat`, which needs a view in a shader-visible heap
+/// (the GPU handle) and the same view in a heap that is not (the CPU handle).
+struct Clearer {
+    visible: ID3D12DescriptorHeap,
+    hidden: ID3D12DescriptorHeap,
+    step: usize,
+    next: AtomicU64,
+}
+
+fn clearer() -> Option<&'static Clearer> {
+    static CLEARER: OnceLock<Option<Clearer>> = OnceLock::new();
+    CLEARER
+        .get_or_init(|| {
+            let host = host()?;
+            let make = |flags| {
+                let desc = D3D12_DESCRIPTOR_HEAP_DESC {
+                    Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                    NumDescriptors: CLEAR_SLOTS,
+                    Flags: flags,
+                    NodeMask: 0,
+                };
+                // SAFETY: a plain creation.
+                unsafe { host.device.CreateDescriptorHeap::<ID3D12DescriptorHeap>(&desc) }
+            };
+            let made = || -> windows::core::Result<Clearer> {
+                Ok(Clearer {
+                    visible: make(D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE)?,
+                    hidden: make(D3D12_DESCRIPTOR_HEAP_FLAG_NONE)?,
+                    // SAFETY: a plain query.
+                    step: unsafe { host.device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) } as usize,
+                    next: AtomicU64::new(0),
+                })
+            };
+            made().inspect_err(|error| tracing::warn!(%error, "no clear for the miss program's image")).ok()
+        })
+        .as_ref()
+}
+
+/// Clears the 2D `format` texture `image` (a title's, in a layout that allows an unordered-access
+/// write) to zero in `list`, and makes the writes visible to what follows. The heaps this sets
+/// replace the list's: the caller sets the title's again. False if it could not be recorded.
+pub(crate) fn clear_to_zero(list: &HostList, image: &ID3D12Resource, format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT) -> bool {
+    let Some(clearer) = clearer() else { return false };
+    let Some(host) = host() else { return false };
+    let slot = clearer.next.fetch_add(1, AtomicOrdering::Relaxed) % u64::from(CLEAR_SLOTS);
+    let view = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+        Format: format,
+        ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
+        Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV { MipSlice: 0, PlaneSlice: 0 } },
+    };
+    let at = |heap: &ID3D12DescriptorHeap| {
+        // SAFETY: a plain query of a live heap.
+        unsafe { heap.GetCPUDescriptorHandleForHeapStart() }.ptr + slot as usize * clearer.step
+    };
+    let (visible, hidden) = (D3D12_CPU_DESCRIPTOR_HANDLE { ptr: at(&clearer.visible) }, D3D12_CPU_DESCRIPTOR_HANDLE { ptr: at(&clearer.hidden) });
+    // SAFETY: a plain query of a live heap.
+    let gpu = D3D12_GPU_DESCRIPTOR_HANDLE {
+        ptr: unsafe { clearer.visible.GetGPUDescriptorHandleForHeapStart() }.ptr + slot * clearer.step as u64,
+    };
+    let l = &list.list;
+    list.keep(image);
+    // SAFETY: an open list; a live resource, which the list keeps; our heaps, live for the
+    // process, and a slot of each.
+    unsafe {
+        host.device.CreateUnorderedAccessView(image, None::<&ID3D12Resource>, Some(&view), visible);
+        host.device.CreateUnorderedAccessView(image, None::<&ID3D12Resource>, Some(&view), hidden);
+        l.SetDescriptorHeaps(&[Some(clearer.visible.clone())]);
+        l.ClearUnorderedAccessViewFloat(gpu, hidden, image, &[0.0; 4], &[]);
+    }
+    uav_barrier(l);
+    true
+}
+
 fn parse_neutral(value: &str) -> Option<f32> {
     value.trim().parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0).map(|v| v.min(2.0))
 }
