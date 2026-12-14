@@ -29,6 +29,7 @@ use crate::scripthook::{self, Native};
 
 mod direct;
 mod more;
+mod tracker;
 mod vehicles;
 
 pub(crate) use vehicles::CLASSES as VEHICLE_CLASSES;
@@ -156,6 +157,7 @@ pub const ACTIONS: &[Def] = &[
     t("invisible_vehicle", V),
     t("seatbelt", V),
     a("radio_next", V),
+    a("remove_tracker", V),
     a("clear_wanted", C),
     a("wanted_up", C),
     a("max_wanted", C),
@@ -729,6 +731,8 @@ struct Thread {
     weather_check: Option<Instant>,
     more: more::State,
     spawning: Option<direct::Spawning>,
+    /// Until when the trackers of the vehicle just spawned are tried to be taken off.
+    untrack: Option<Instant>,
 }
 
 thread_local! {
@@ -748,7 +752,7 @@ pub(crate) fn tick() {
     let spawn = SPAWN.swap(0, Ordering::Relaxed);
     THREAD.with(|t| {
         let mut t = t.borrow_mut();
-        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() && spawn == 0 {
+        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() && t.untrack.is_none() && spawn == 0 {
             return;
         }
         let Some(p) = call(N::PlayerPedId, &[]) else { return };
@@ -791,6 +795,7 @@ pub(crate) fn tick() {
         t.done = on;
         more::frame(&mut t.more, &c, on, now, slow);
         direct::frame(&mut t, &c, now);
+        direct::untrack(&mut t, now);
         hold_weather(&mut t, now);
         landing_step(&mut t, now);
     });

@@ -77,12 +77,12 @@ struct Spawner {
     release: usize,
 }
 
-fn base() -> usize {
+pub(super) fn base() -> usize {
     crate::scripthook::base()
 }
 
 /// Reads `T` from the title's memory; `None` when it can't be read.
-fn read<T: Copy + Default>(at: usize) -> Option<T> {
+pub(super) fn read<T: Copy + Default>(at: usize) -> Option<T> {
     if at < 0x10000 {
         return None;
     }
@@ -101,12 +101,12 @@ fn read<T: Copy + Default>(at: usize) -> Option<T> {
     (ok != 0 && got == size_of::<T>()).then_some(v)
 }
 
-fn plausible(p: usize) -> bool {
+pub(super) fn plausible(p: usize) -> bool {
     (0x10000..0x7fff_ffff_0000).contains(&p) && p.is_multiple_of(8)
 }
 
 /// Whether the image has `pattern` (hex bytes, `??` any) at `rva`.
-fn code_at(rva: usize, pattern: &str) -> bool {
+pub(super) fn code_at(rva: usize, pattern: &str) -> bool {
     let b = base();
     b != 0
         && pattern.split_whitespace().enumerate().all(|(i, t)| {
@@ -171,6 +171,8 @@ pub(super) fn spawn(t: &mut Thread, key: u64) -> &'static str {
         release(sp, old.request);
     }
     super::set_spawn_stage(None);
+    // The tracker types looked for meanwhile, if they aren't known yet.
+    super::tracker::keys_known();
     let mut index = NO_INDEX;
     // SAFETY: the functions the title's own spawn calls, found through its checked code,
     // called as it calls them; on the script thread.
@@ -224,8 +226,35 @@ fn add_cash(amount: u64) -> &'static str {
     if done == none { "trainer.done.wallet_refused" } else { "trainer.done.cash_added" }
 }
 
+/// How long the trackers of a vehicle just spawned are tried to be taken off.
+const UNTRACK_FOR: Duration = Duration::from_secs(60);
+
+/// Each update after a spawn: its trackers off, once the player is in it and the tracker
+/// types are known.
+pub(super) fn untrack(t: &mut Thread, now: Instant) {
+    let Some(until) = t.untrack else { return };
+    match super::tracker::remove() {
+        super::tracker::Removed::Later | super::tracker::Removed::NoVehicle if now < until => {}
+        r => {
+            t.untrack = None;
+            if let super::tracker::Removed::Done(n) = r {
+                tracing::info!(n, "trainer: the spawned vehicle's trackers taken off");
+            }
+        }
+    }
+}
+
 /// An action of this module; `None` when `key` isn't one of them.
 pub(super) fn run(key: &str) -> Option<&'static str> {
+    if key == "remove_tracker" {
+        return Some(match super::tracker::remove() {
+            super::tracker::Removed::Done(_) => "trainer.done.tracker_removed",
+            super::tracker::Removed::None => "trainer.done.no_tracker",
+            super::tracker::Removed::Later => "trainer.done.tracker_looking",
+            super::tracker::Removed::NoVehicle => "trainer.done.no_vehicle",
+            super::tracker::Removed::NotMatched => "trainer.done.not_matched",
+        });
+    }
     if let Some(&(_, amount)) = CASH.iter().find(|(k, _)| *k == key) {
         check();
         return Some(if CASH_OK.load(Ordering::Relaxed) { add_cash(amount) } else { "trainer.done.not_matched" });
@@ -316,6 +345,7 @@ pub(super) fn frame(t: &mut Thread, c: &Ctx, now: Instant) {
         call(N::SetPedIntoVehicle, &[c.ped[0], c.ped[1], v[0], v[1], u64::MAX]);
     }
     t.spawning = None;
+    t.untrack = Some(now + UNTRACK_FOR);
     super::set_spawn_stage(None);
     tracing::info!("trainer: the spawned vehicle is the player's");
     super::note("trainer.done.spawned".to_owned());
