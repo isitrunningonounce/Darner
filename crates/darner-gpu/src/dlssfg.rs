@@ -1598,9 +1598,12 @@ impl Presenting {
             && crate::planes::aspect_viewport(size).is_none();
         // The layer's panel over the picture, if one shows: its buffer.
         let mut panel = None;
-        // Frame Warp's camera for this picture, where it can warp it: a copy into the window
-        // (a stretched draw reads the picture in a format the warp does not write).
-        let warp = self.warp.as_ref().filter(|_| whole).map(|w| (w.copies.clone(), w.camera(shown)));
+        // Frame Warp's camera for this picture (the warp writes its result back into the
+        // picture, so the copy or the draw below takes it either way).
+        let warp = self.warp.as_ref().map(|w| (w.copies.clone(), w.camera(shown)));
+        if warp.is_none() && crate::dlss::framewarp::asked() {
+            crate::dlss::framewarp::not_warped("frame generation has no camera for this frame");
+        }
         let mut warped = None;
         let ran = self.run(host, CARD_SHOWN, |list, _| {
             if let Some((copies, camera)) = &warp {

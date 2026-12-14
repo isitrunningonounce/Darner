@@ -122,6 +122,12 @@ fn say(text: String) {
     }
 }
 
+/// Says why a picture was not warped (in the menu's status and, when it changes, the log).
+pub(crate) fn not_warped(why: &str) {
+    RUNNING.store(false, Relaxed);
+    say(why.to_owned());
+}
+
 /// Before the present hands the frame on: the frame's inputs are read while they are there.
 pub(crate) fn frame_inputs() {
     if !ASKED.load(Relaxed) {
@@ -404,11 +410,18 @@ pub(crate) fn at_show(
     depth: &ID3D12Resource,
     camera: &Drawn,
 ) -> Option<Box<dyn std::any::Any + Send>> {
-    if !wanted() {
+    if !ASKED.load(Relaxed) {
         RUNNING.store(false, Relaxed);
         return None;
     }
-    let ngx = super::ngx()?;
+    let Some(ngx) = super::ngx() else {
+        not_warped(darner_core::i18n::text("status.frame_warp_no_card"));
+        return None;
+    };
+    if generating() {
+        not_warped(darner_core::i18n::text("status.frame_warp_frame_generation"));
+        return None;
+    }
     if let Some(why) = runtime_refusal() {
         RUNNING.store(false, Relaxed);
         say(why);
