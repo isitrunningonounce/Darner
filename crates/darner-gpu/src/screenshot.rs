@@ -116,13 +116,18 @@ pub(crate) fn save(
 ) {
     let f = footprint.Footprint;
     let (width, height, pitch) = (f.Width as usize, f.Height as usize, f.RowPitch as usize);
-    let Some(kind) = Kind::of(f.Format) else {
+    let Some(mut kind) = Kind::of(f.Format) else {
         tracing::warn!(
             format = f.Format.0,
             "screenshot not saved: the frame is not 8- or 10-bit colour"
         );
         return;
     };
+    // An HDR10 frame (PQ, BT.2020) is tone mapped to SDR; read as plain
+    // 10-bit RGB it comes out washed out.
+    if kind == Kind::Rgb10A2 && crate::hdr::hdr_active() {
+        kind = Kind::Hdr10;
+    }
     let mut data = std::ptr::null_mut();
     // SAFETY: the copy has run (the present list was waited for); the
     // mapping spans the footprint's rows.
@@ -135,11 +140,12 @@ pub(crate) fn save(
         buffer.Unmap(0, None);
         rows
     };
+    let white = crate::hdr::paper_white();
     std::thread::spawn(move || {
         let png = encode_png(
             width as u32,
             height as u32,
-            &filtered_rgb(kind, width, height, pitch, &rows),
+            &filtered_rgb(kind, width, height, pitch, &rows, white),
         );
         let written = path
             .parent()
@@ -158,6 +164,8 @@ enum Kind {
     Rgba8,
     Bgra8,
     Rgb10A2,
+    /// 10-bit HDR10 (PQ, BT.2020), tone mapped to sRGB.
+    Hdr10,
 }
 
 impl Kind {
@@ -172,8 +180,17 @@ impl Kind {
 }
 
 /// PNG scanlines of 8-bit RGB (filter byte 0, then the pixels) from rows of
-/// four-byte pixels `pitch` bytes apart.
-fn filtered_rgb(kind: Kind, width: usize, height: usize, pitch: usize, rows: &[u8]) -> Vec<u8> {
+/// four-byte pixels `pitch` bytes apart. `white` is the HDR paper white in
+/// nits (what SDR white is drawn at), for [`Kind::Hdr10`].
+fn filtered_rgb(
+    kind: Kind,
+    width: usize,
+    height: usize,
+    pitch: usize,
+    rows: &[u8],
+    white: f32,
+) -> Vec<u8> {
+    let pq = (kind == Kind::Hdr10).then(|| pq_table(white));
     let mut raw = Vec::with_capacity((width * 3 + 1) * height);
     for y in 0..height {
         raw.push(0);
@@ -185,10 +202,46 @@ fn filtered_rgb(kind: Kind, width: usize, height: usize, pitch: usize, rows: &[u
                     let v = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
                     raw.extend([0, 10, 20].map(|shift| ((v >> shift & 0x3ff) >> 2) as u8));
                 }
+                Kind::Hdr10 => {
+                    let v = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
+                    let table = pq.as_deref().unwrap_or(&[]);
+                    let [r, g, b] = [0, 10, 20].map(|shift| table[(v >> shift & 0x3ff) as usize]);
+                    raw.extend(hdr10_to_srgb([r, g, b]));
+                }
             }
         }
     }
     raw
+}
+
+/// Linear light for each 10-bit PQ code, 1.0 = `white` nits.
+fn pq_table(white: f32) -> Vec<f32> {
+    let white = if white.is_finite() && white > 1.0 { white } else { 150.0 };
+    let (m1, m2) = (2610.0 / 16384.0, 2523.0 / 4096.0 * 128.0);
+    let (c1, c2, c3) = (3424.0 / 4096.0, 2413.0 / 4096.0 * 32.0, 2392.0 / 4096.0 * 32.0);
+    (0..1024)
+        .map(|code| {
+            let e = (code as f64 / 1023.0).powf(1.0 / m2);
+            let nits = 10_000.0 * ((e - c1).max(0.0) / (c2 - c3 * e)).powf(1.0 / m1);
+            (nits / f64::from(white)) as f32
+        })
+        .collect()
+}
+
+/// BT.2020 linear light (1.0 = paper white) to 8-bit sRGB: BT.709
+/// primaries, highlights above 0.8 rolled off towards 1, sRGB encoding.
+fn hdr10_to_srgb([r, g, b]: [f32; 3]) -> [u8; 3] {
+    let rgb = [
+        1.6605 * r - 0.5876 * g - 0.0728 * b,
+        -0.1246 * r + 1.1329 * g - 0.0083 * b,
+        -0.0182 * r - 0.1006 * g + 1.1187 * b,
+    ];
+    rgb.map(|c| {
+        let c = c.max(0.0);
+        let c = if c > 0.8 { 0.8 + 0.2 * (1.0 - (-(c - 0.8) / 0.2).exp()) } else { c };
+        let s = if c <= 0.003_130_8 { 12.92 * c } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+        (s.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+    })
 }
 
 /// A PNG of `w * h` pixels of 8-bit RGB from its scanlines `raw` (each row
@@ -253,20 +306,41 @@ mod tests {
         rows[..8].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
         rows[pitch..pitch + 8].copy_from_slice(&[9, 10, 11, 12, 13, 14, 15, 16]);
         assert_eq!(
-            filtered_rgb(Kind::Rgba8, 2, 2, pitch, &rows),
+            filtered_rgb(Kind::Rgba8, 2, 2, pitch, &rows, 150.0),
             [0, 1, 2, 3, 5, 6, 7, 0, 9, 10, 11, 13, 14, 15]
         );
         assert_eq!(
-            filtered_rgb(Kind::Bgra8, 2, 1, pitch, &rows),
+            filtered_rgb(Kind::Bgra8, 2, 1, pitch, &rows, 150.0),
             [0, 3, 2, 1, 7, 6, 5]
         );
         // 10-bit: red 0x3ff, green 0x200, blue 0.
         let v: u32 = 0x3ff | 0x200 << 10;
         assert_eq!(
-            filtered_rgb(Kind::Rgb10A2, 1, 1, 4, &v.to_le_bytes()),
+            filtered_rgb(Kind::Rgb10A2, 1, 1, 4, &v.to_le_bytes(), 150.0),
             [0, 255, 128, 0]
         );
         assert_eq!(Kind::of(DXGI_FORMAT_R16G16B16A16_FLOAT), None);
+    }
+
+    #[test]
+    fn hdr10_shots_are_tone_mapped_not_washed_out() {
+        let table = pq_table(150.0);
+        // PQ code 0 is black; paper white (150 nits) is near code 565.
+        assert_eq!(table[0], 0.0);
+        assert!((table[565] - 1.0).abs() < 0.05, "{}", table[565]);
+        assert_eq!(hdr10_to_srgb([0.0; 3]), [0, 0, 0]);
+        // Paper white grey stays a neutral near-white, not a raised grey.
+        let [r, g, b] = hdr10_to_srgb([1.0; 3]);
+        assert!(r == g && g == b && r > 235, "{r} {g} {b}");
+        // A mid grey (18% of paper white) is a mid sRGB grey, as on screen.
+        let [m, _, _] = hdr10_to_srgb([0.18; 3]);
+        assert!((110..=125).contains(&m), "{m}");
+        // Bright highlights do not clip below them.
+        assert_eq!(hdr10_to_srgb([50.0; 3])[0], 255);
+        // The read: one pixel of paper white in HDR10.
+        let v = 565u32 | 565 << 10 | 565 << 20;
+        let raw = filtered_rgb(Kind::Hdr10, 1, 1, 4, &v.to_le_bytes(), 150.0);
+        assert!(raw[1] > 235 && raw[1] == raw[2] && raw[2] == raw[3], "{raw:?}");
     }
 
     /// A PNG's structure: signature, IHDR of the size, a CRC that a
