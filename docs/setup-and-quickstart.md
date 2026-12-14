@@ -1,197 +1,146 @@
 # Setup, Quick Start & Save Migration Guide
 
-> **Important:** This repository (**Darner**, `github.com/TrustNo1/Darner`) contains **only** the open-source `darner.exe` compatibility layer (`GPL-3.0-or-later`). It contains **no** game files, assets, or proprietary SDK DLLs.
+> **Important:** This repository (**Darner**, [`git.gtahub.st/TrustNo1/Darner`](https://git.gtahub.st/TrustNo1/Darner)) contains **only** the open-source `darner.exe` compatibility layer (`GPL-3.0-or-later`). It contains **no** game files, assets, or proprietary SDK DLLs.
+
+Playing on Linux through Steam / Proton? See [Linux / Proton](linux-proton.md); this page is for Windows.
 
 ---
 
-## 1. Prerequisites & Folder Layout
+## 1. What you need
 
-> [!NOTE]
-> **Current releases ship a single `darner.exe`.** Put it in any folder you like — that folder is what this document and older packages call `Darner\bin\`. There are no `.cmd` or `launch.ps1` files in current releases; set `DARNER_*` variables in PowerShell before running `darner.exe`, or change settings in the **F1** menu.
->
-> Example: `$env:DARNER_DISPLAY_MODE = 'borderless'; & "C:\Games\Darner\darner.exe" run ...`
->
-> The FULL.zip layout below (with `configure.cmd`, `series-s.cmd`, `series-x.cmd`, and `launch.ps1`) remains valid for older packages; new installs only need the single exe and the files `darner.exe get-dlss` / `get-fsr` fetch.
+1. **Your unpacked game folder** with `game_scarlett_master.exe`, the `.rpf` archives (`appdata0.rpf`, `common.rpf`, `levels.rpf`, ...) and `data\ttdb\graphics\ttdb_graphics.ttpf` (`34,411,776` bytes).
+2. **`darner.exe`**. Releases ship this one file and nothing else: no zip, no `.cmd` or `.ps1` files, no `shader-replace\` folder (the replacement shaders are inside the exe). See [Releases](releases.md) for where to get it.
+3. The [Visual C++ 2015-2022 x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). Without it `darner.exe` does not start.
+4. A graphics card with DirectX ray tracing tier 1.1. On a card without ray tracing, darner stops at the start (exit code 78); see [Troubleshooting](troubleshooting-and-crashes.md).
 
-To run the game, you need **two things**:
-1. **Your unpacked game folder** containing `game_scarlett_master.exe`, the `.rpf` archives (`appdata0.rpf`, `common.rpf`, `levels.rpf`, etc.), and `data\ttdb\graphics\ttdb_graphics.ttpf` (`34,411,776` bytes).
-2. **`darner.exe`** (current releases: a single exe; older FULL.zip packages: the full `Darner\` folder with `configure.cmd`, `series-s.cmd`, `series-x.cmd`, `options.ini`, `bin\dlss\`, `bin\fsr\`, and `bin\shader-replace\`).
+---
 
-> [!WARNING]
-> **If using an older FULL.zip package, download a `...-FULL.zip` release package (not "Source code (zip)")!**
-> Running `darner.exe` outside a `Darner\bin\` folder without `shader-replace\` will fail immediately with:
-> `Error: no replacement shaders: none of these folders exists: ...\shader-replace`
-> Download the **`...-FULL.zip`** for your channel from [**Releases**](https://git.gtahub.st/TrustNo1/Darner/releases/latest) for a first install, or extract **`...-UPDATE.zip`** over an existing `Darner\` folder to update without losing saves or caches.
+## 2. First start
 
-Expected `Darner\` folder layout:
-```text
-Darner\
-├── configure.cmd
-├── series-s.cmd
-├── series-x.cmd
-├── options.ini
-├── controls.ini          (optional — see docs/controls.example.ini)
-├── game-dir.txt          (created by configure.cmd)
-├── mods\                 (optional — drop .dll / .asi trainers here)
-├── mfg\                  (optional — drop external winmm.dll / MFGUnlocker.dll here; also needs bin\streamline\ and DARNER_MFG_UNLOCKER=1)
-└── bin\
-    ├── darner.exe          <-- replace this with the Darner release binary
-    ├── launch.ps1
-    ├── SDL3.dll          (optional — not in the package; for Switch Pro, 8BitDo and generic pads, see docs/controls-and-input.md §3)
-    ├── dlss\               (DLSS; can also hold the Streamline DLLs)
-    ├── streamline\         (optional — NVIDIA Streamline: sl.interposer.dll, sl.common.dll, sl.dlss_g.dll, sl.reflex.dll, sl.pcl.dll; needed by MFG Unlocker, also used when DARNER_FG_BACKEND=streamline)
-    ├── fsr\
-    ├── mfg\                (optional — MFG Unlocker winmm.dll, alternative to Darner\mfg\)
-    └── shader-replace\
+### Step 1: Put `darner.exe` in the game folder
+Copy `darner.exe` into your game folder, beside `game_scarlett_master.exe`, and double-click it. Started with nothing after its name, darner looks for `game_scarlett_master.exe` beside itself (else in the folder `DARNER_GAME_DIR` names) and starts the game. No launcher file is needed.
+
+If the game is not found, the window says so and stays open until you press Enter.
+
+You can also start it from PowerShell, for example to choose the console:
+
+```powershell
+& "C:\Games\TheGame\darner.exe" run "C:\Games\TheGame\game_scarlett_master.exe" --execute --console series-s
 ```
 
----
+`--console` on the command line wins over the F1 menu's **Console** row.
 
-## 2. Step-by-Step First Launch
-
-### Step 1 — Point Darner to your game folder
-Double-click **`configure.cmd`** inside your `Darner\` folder and select your unpacked game directory (the folder containing `game_scarlett_master.exe`). This writes `game-dir.txt`.
-
-### Step 2 — Apply the NVIDIA Shader Heap Fix (NVIDIA GPUs only)
-By default, NVIDIA's D3D12 driver limits the shader heap to **512 MiB**, which causes **`exit -2005270523` (`0x887A0005` Device Removed)** right after the loading screen.
-
-With Darner's `darner.exe`, you **do not** need NVIDIA Profile Inspector. Open **Windows PowerShell as Administrator** and run **one** line (replace the path with your actual `Darner\bin\darner.exe` path):
-
-- **For 12 GB+ VRAM cards** (RTX 3060 12GB, 3080 12GB, 3090, 4070+, 5070+, 5080, 5090):
+### Step 2: Say yes to the questions of the first start
+- **NVIDIA shader heap (NVIDIA cards).** The driver keeps the game's shaders in a 512 MiB heap by default, which leads to `0x887A0005` "device removed" crashes. When the heap is below 1024 MiB, the start sets it to 2048 MiB: Windows asks for administrator permission, and the game then starts again by itself. If you say no, a file `nv-heap-declined` is left in the Darner folder (`%LOCALAPPDATA%\darner`) and later starts only warn; delete it to be asked again. You can also set it yourself from an **Administrator** PowerShell:
   ```powershell
-  & "C:\path\to\Darner\bin\darner.exe" nv-profile --mb 2048
+  & "C:\path\to\darner.exe" nv-profile --mb 2048
   ```
-- **For 8–10 GB VRAM cards** (RTX 3060 Ti, 3070, 3070 Ti, 3080 10GB, 4060, 4060 Ti 8GB):
-  ```powershell
-  & "C:\path\to\Darner\bin\darner.exe" nv-profile --mb 1024
-  ```
+  `darner.exe nv-profile` without `--mb` shows the current value (no admin needed). It is also shown in **F1 > Memory > NVIDIA shader heap**. You do not need NVIDIA Profile Inspector.
+- **DLSS and FSR files.** NVIDIA's DLSS / frame generation files and AMD's FSR files are not part of darner. When the start would use them and they are missing, the console asks once (`[Y/n]`) whether to download them from NVIDIA's and AMD's GitHub (about 70 MB and 85 MB, signatures and checksums checked). A "no" is remembered; `darner.exe get-dlss` and `darner.exe get-fsr` fetch them later.
 
-*(You can check the current setting anytime without admin rights using `& "C:\path\to\Darner\bin\darner.exe" nv-profile`.)*
-
-### Step 3 — Laptop / Dual-GPU Users: Dedicated GPU Selection
-Since **v1.1.8 (#852)**, `darner.exe` automatically prefers high-performance hardware D3D12 adapters that support Enhanced Barriers and skips integrated GPUs that lack it. If your laptop still routes `darner.exe` to an iGPU (e.g., `exit -1073740791` / `WaterTarget`), also set it manually:
+### Step 3: Laptops and PCs with two graphics cards
+darner takes the high-performance card first. To pick another card, use **F1 > Picture > GPU**. If Windows still runs `darner.exe` on the integrated GPU:
 1. Open **Windows Settings > System > Display > Graphics**.
-2. Click **Add desktop app** and select `Darner\bin\darner.exe`.
-3. Set GPU preference to **High Performance** (your dedicated RTX / Radeon GPU).
+2. Click **Add desktop app** and select your `darner.exe`.
+3. Set it to **High performance** (your dedicated GPU).
 
-### Step 4 — Choose `series-s.cmd` or `series-x.cmd` by VRAM
+### Step 4: Shader preparation
+- **A new `darner.exe`'s first start** preloads the shaders that earlier runs used, in a **Preparing shaders** window, before the game starts. It can take a long time, depending mostly on the processor. **Play now** starts the game with what is built so far, **Quit** stops; what is done is kept and the next preload goes on from there.
+- **Your very first run** has no list of shaders yet, so the game makes them as it plays and the first minutes can stutter. The next start of a new build preloads them.
+- **F1 > Shaders** has **Preload shaders** (restart and preload everything) and **Clear shader cache**.
 
-| GPU VRAM | Recommended Launcher | Recommended `options.ini` | Recommended `F10` Menu Settings |
-|---|---|---|---|
-| **16–32 GB** (RTX 4080/4090/5070 Ti/5080/5090, RX 7900/9070 XT) | `series-x.cmd` | `stream_budget = default` | DLSS/FSR Quality, Frame Gen 2x–4x, Reflex On |
-| **12 GB** (RTX 3060 12GB, 4070, 5070, RX 6700 XT / 9060 XT) | `series-s.cmd` *(or `series-x.cmd` w/ budget)* | `stream_budget = 3000` (if Series X) | DLSS/FSR Quality or Balanced, Frame Gen 2x |
-| **8–10 GB** (RTX 3070, 3070 Ti, 3080 10GB, 4060 Ti 8GB) | **`series-s.cmd`** | `stream_budget = 2500` (8 GB cards: auto ≈2500 if unset) | DLSS Quality or Balanced, Frame Gen 2x, Texture Detail Default/-1 |
-| **6 GB** (RTX 2060, 3060 Laptop, 4050 Laptop — *tight!*) | **`series-s.cmd`** | `stream_budget = 1500` | DLSS Performance, Texture Detail -2, close browsers/overlays |
-
-> [!NOTE]
-> **Do I always launch via `series-s.cmd` or `series-x.cmd`?**
-> Yes! Do **not** double-click `darner.exe` directly — `series-s.cmd` and `series-x.cmd` set `DARNER_CACHE_DIR`, `DARNER_DATA_DIR`, `DARNER_DLSS_PATH`, and `DARNER_FSR_PATH`. You can right-click `series-s.cmd` or `series-x.cmd` and click **Send to > Desktop (create shortcut)** for one-click launching.
->
-> **Prefer separate one-click launchers for KB+M, Xbox, and PlayStation gamepads?** See [docs/launchers/README.md](launchers/README.md) for pure-ASCII `.bat` templates with matching on-screen prompts (`keys` / `xbox` / `playstation` + DualSense adaptive triggers).
-
-### Step 5 — Wait for Shader Precompilation at Startup!
-On first launch (or after clearing `Darner\cache`), **all keyboard, mouse, and controller input is intentionally held** until the pipeline compilation counter at the top of the window reaches 100%. Once `play.log` prints:
-```text
-pipelines: every queued one is made, the title gets its input
-```
-your controller, keyboard, and mouse will immediately work!
-
-Right after the counter reaches 100%, the title lands on its idle screen, which can look like a plain grey screen that waits for a **Start** press — that is expected, not a hang. Press **Enter** (keyboard) or **Start**/**A** (controller) to continue to the title menu.
+After the logos, the game's idle screen can look like a plain grey screen waiting for a **Start** press. That is expected, not a hang: press **Enter** (keyboard) or **Start** / **A** (controller).
 
 ---
 
-## 3. Updating GPU Drivers, Moving the Cache, or Updating `darner.exe`
+## 3. Settings: the F1 menu
 
-- **Driver updates (v1.1.7+):** Native Windows pipeline caches are automatically scoped by adapter, driver version, and PIX mode (`cache\pipelines\blobs-windows-v1-<adapter>-<driver>-plain`, PR #376), so driver updates safely create a fresh folder without colliding with old blobs. You can delete older driver folders (or the legacy `cache\pipelines\blobs\` folder) to reclaim ~6 GB of disk space.
-- **Move pipeline cache to another drive (#512):** Set `DARNER_PIPELINE_CACHE_DIR=D:\darner-pipelines` or add `pipeline_cache_dir = D:\darner-pipelines` in `data\7952987A\settings.ini`.
-- **Faster first compilation on Windows:** Optionally run `2b-Optional-Defender-Exclusion-RunAsAdmin.bat` (included in Windows zips) to exclude `cache\pipelines` from real-time antivirus scans.
-- **Deleting `Darner\cache` never touches your saves** — saves always live in `Darner\data\`.
+Press **F1** in game (on a controller: **Create** / **View** + **Options** / **Menu**). Almost everything is set there, and it is saved as you change it. A row's description says whether it applies at once or at the next start; **Save and restart now** (in the **Save** button's menu) restarts with the new settings.
+
+- **Tabs:** Quick, Picture, Screen effects, Lighting, Shadows, Memory, Frame generation, Display and info, Stats panel (F3), Controls, Trainer, Tools, Advanced (for tests). Q / E (LB / RB) switch tabs.
+- **Search:** press **/** and type to search every setting.
+- **Bar under the list:** **Profile** (players), **Settings** (import, export, auto-detect again, reset all), **Save data** (import / export a save), **Shaders** (preload, clear), **Zip logs for a bug report**, **Close**, **Save**.
+
+### What the first start picks
+The first start picks the console, resolution, upscaler mode, frame generation and texture quality from your card's video memory, your RAM and your monitor. It only fills rows you have not set; **F1 > Settings > Auto-detect: run again** applies it again and lists each change, with undo.
+
+| Card's video memory | Picked |
+|---|---|
+| under 6 GB | Series S, 1920x1080, DLSS Ultra performance, textures 2 levels down |
+| 8 GB | Series S, 1920x1080, DLSS Performance, textures 1 level down |
+| 10-12 GB | Series S, 1920x1080, DLSS Quality, textures 1 level down |
+| 16-20 GB | Series X, 2560x1440, DLSS Quality |
+| 24 GB and more | Series X, native (DLAA); 3840x2160 only on a 4K monitor, else 2560x1440 |
+
+With 16 GB of RAM or less, or a laptop card, it stays at the 8 GB row; RTX 20 / 30 cards stay at most at the 10-12 GB row. A card without DLSS (AMD, Intel, GTX) plays Series S, 1920x1080, upscaled from 1280x720. Series X on a 12 GB card is your choice in **F1 > Picture > Console**.
+
+### Picture rows worth knowing
+- **Resolution** (output size): 1280x720 up to 3840x2160, plus 3440x1440 and 5120x1440. Takes effect at the next start.
+- **Upscaler**: DLSS, FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), or **Off**. Off draws the scene at the full output size on Series X (up to 3840x2160, with the game's own anti-aliasing); on Series S the game's own two thirds.
+- **Upscaler mode** (the **DLSS/FSR4** row): **native DLAA** is DLSS at the full output size (anti-aliasing only); quality, balanced, performance and so on render smaller and upscale.
+- **Presets**: Ultra performance up to Max set resolution, console, DLSS, ray tracing and light at once.
+- **Ray tracing**: hardware (default), software, or off for weaker cards. Takes effect at the next start.
+
+### Memory for cards with less video memory
+- 8 GB cards keep the game's own streaming budget. Cards of 6 GB and less get a lower one by themselves.
+- **F1 > Memory > Streaming budget** (2000 to 6000 MB) lowers it by hand; **Video memory limit** caps what the game aims to use; **Texture quality** (Memory tab) takes textures 1 or 2 levels down.
+- The same budgets as command-line options: `--stream-budget <MB>` and `--card-budget <MB>` on `darner.exe run`.
+
+### AMD RX 9000 cards
+On RX 9060 XT / 9070 / 9070 XT, AMD's shader compiler crashed a few seconds into every start. darner leaves out the few shaders it crashes on, by itself; nothing to set. The log names it as "AMD RX 9000 shader compiler crash workaround".
+
+### Profiles (several players)
+**F1 > Profile > Add profile** adds a player with their own game saves and game settings (up to 8). With more than one profile, each start asks **Who's playing?**; rename one on that screen (Triangle, Y or F2). **Switch profile** restarts to that screen.
+
+### Controller bindings and the Trainer
+- **F1 > Controls > Controller bindings**: give any pad button (also back paddles, Guide / PS and Share / mute) another job: another button, the F1 menu, the F3 panel, first / third person, a macro, or a Trainer option. **Find a button** jumps to the row of the button you press. Combinations work with a modifier held (**Create** / **View**, L3 or R3) and then a button. Create / View + Options (F1 menu) and + touchpad (first / third person) are fixed.
+- **Macros** (`macro_1` to `macro_4`) are written in `settings.ini`, section `[controller]`, for example `macro_1 = lb 400, lb+a 100`.
+- **Key bindings** for mouse and keyboard are in the same tab. See [Controls & Input](controls-and-input.md).
+- **F1 > Trainer**: player, vehicle, weapons, world, teleport and more, each option with its own hotkey (**Set hotkey**: Triangle / Y, F or H on its row). **Don't tempt me** takes the tab away until `dont_tempt_me = off` is set in `trainer.ini` (beside `settings.ini`).
+
+### Update notice
+At each start darner asks the repository once (in the background, 5 s at most, nothing downloaded) whether a newer release is out. If one is, the console and a line at the top of the picture say so. `DARNER_UPDATE_CHECK=0` turns it off. Test builds are never told to update.
 
 ---
 
-## 4. Migrating Game Saves
+## 4. Folders
 
-Saves from earlier Darner builds and other ports of the title are compatible because they use the same Xbox save container format — **as long as you copy BOTH `saves` and `storage` into the exact folder level**:
+- **Saves and settings:** `%LOCALAPPDATA%\darner\data\7952987A\` (`saves\`, `storage\`, `settings.ini`). The same place as earlier Darner builds, so saves carry over.
+- **Shader cache:** `%LOCALAPPDATA%\darner\cache-next` (several GB). Deleting it never touches your saves.
+- **Logs:** `%LOCALAPPDATA%\darner\logs` (the ten newest play logs).
+- **Moving them:** **F1 > Tools > Folders** (Darner folder, Shader cache folder); the next start moves the files. `DARNER_HOME`, `DARNER_DATA_DIR`, `DARNER_CACHE_DIR` and `DARNER_PIPELINE_CACHE_DIR` set in Windows win over the menu. `darner.exe config` prints the folders in use.
+- **Driver updates:** the compiled pipelines are kept per card and driver, so a driver update starts a fresh set; you can delete old ones to free disk space.
 
+---
+
+## 5. Migrating Game Saves
+
+Saves from earlier Darner builds and other ports of the title use the same Xbox save container format.
+
+**Through the F1 menu (simplest):**
+1. Put the save into a folder named **`Saves`** in your game folder: a zip made by **Export save**, a zip of the `saves` and `storage` folders, or the save folder itself.
+2. In game: **F1 > Save data > Import save**, pick it, and press Enter twice. The game restarts and puts it in place. Your old save is zipped into `Saves` first, and your game settings are kept.
+
+**By hand:**
 1. **Close the game completely.**
-2. Open your source save directory:
-   - **Earlier Darner builds:** `%LOCALAPPDATA%\darner\data\7952987A\`
-   - **Other ports:** their own `data\7952987A\` folder
-3. Copy **both** the **`saves`** folder and the **`storage`** folder.
-4. Paste both folders into the active data directory's `7952987A` folder:
-   - **Bundled-launcher example** (`series-s.cmd` / `series-x.cmd`): `Darner\data\7952987A\saves\` and `Darner\data\7952987A\storage\`, because those launchers set `DARNER_DATA_DIR` to the package's `data` folder.
-   - **Custom launcher / custom data directory**: `<data_dir>\7952987A\saves\` and `<data_dir>\7952987A\storage\`, where `<data_dir>` is the effective `DARNER_DATA_DIR` value. Run `darner.exe config` in the same environment to see it.
-
-
+2. In the source, open the `7952987A` folder (earlier Darner builds: `%LOCALAPPDATA%\darner\data\7952987A\`; old launcher packages: `<their folder>\data\7952987A\`; other ports: their own `data\7952987A\`).
+3. Copy **both** the **`saves`** and the **`storage`** folders.
+4. Paste both into `%LOCALAPPDATA%\darner\data\7952987A\` (or `<data_dir>\7952987A\` if you moved the data folder; `darner.exe config` shows it). With several profiles, every profile but the first has its own folder, `7952987A\profiles\<id>\`.
 
 > [!IMPORTANT]
-> If you only copy `saves` without `storage`, or accidentally create an extra nested folder (`Darner\data\7952987A\7952987A\saves`), the game will treat the profile as empty, start from scratch, and overwrite it! Always keep a backup copy first.
-
----
-
-## 5. Using `darner` Inside AmericasLauncher (Optional)
-
-Darner does not require an external launcher, but if you want to build and launch Darner from **AmericasLauncher** (credit to `u/xI_AM_AFRICAx`):
-
-1. Close **AmericasLauncher**.
-2. Open `<AmericasLauncher>\Data\runners.json` in Notepad.
-3. Add a comma `,` after the last `}` entry before the closing `]`, and add:
-   ```json
-   {
-     "id": "darner",
-     "name": "Darner",
-     "gitUrl": "https://git.gtahub.st/TrustNo1/Darner.git",
-     "dependencies": [
-       { "name": "Git", "wingetId": "Git.Git", "check": "command:git" },
-       { "name": "Visual Studio Build Tools (C++)", "wingetId": "Microsoft.VisualStudio.2022.BuildTools", "check": "vsbuildtools" },
-       { "name": "Rust (rustup)", "wingetId": "Rustlang.Rustup", "check": "command:rustup" }
-     ],
-     "buildCommands": [
-       "cargo build --release -p darner"
-     ],
-     "exe": "target\\release\\darner.exe",
-     "launchArgs": "run \"{gameExe}\" --execute",
-     "notes": "Darner (git.gtahub.st/TrustNo1/Darner).",
-     "recommended": {}
-   }
-   ```
-4. To skip the intro video as the package's `series-x.cmd` / `series-s.cmd` do, end `launchArgs` with ` -- -skipToIIS`: `"launchArgs": "run \"{gameExe}\" --execute -- -skipToIIS"` (everything after `--` goes to the game). Leave it out to keep the intro.
-5. Note that when launching outside `Darner\bin\`, you must also point `DARNER_SHADER_REPLACE`, `DARNER_DLSS_PATH`, and `DARNER_FSR_PATH` to the folders from the Darner runtime package.
+> If you only copy `saves` without `storage`, or create an extra nested folder (`7952987A\7952987A\saves`), the game treats the profile as empty, starts from scratch, and overwrites it. Do **not** copy `settings.ini` or `temp\` from another port. Keep a backup copy first.
 
 ---
 
 ## 6. MFG Unlocker and Streamline DLSS Frame Generation
 
-Use this when you want DLSS Frame Generation / Multi-Frame Generation through [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker) (typically on RTX 30-series cards), or the built-in unlocker on RTX 40/50. An external unlocker hooks NVIDIA Streamline, not darner's default NGX path. The Streamline backend was merged in #133; from v1.1.7 it is picked automatically for the unlocker when the files are there (#492, #438, #473).
+**F1 > Frame generation > MFG Unlocker** (or `DARNER_MFG_UNLOCKER=1`) turns on darner's built-in multi-frame generation unlocker (2x to 6x) on RTX 40 and RTX 50 cards; no extra DLL is needed there.
 
-Set this in `Darner\bin\launch.ps1` (or in the shell before `darner.exe run`), or turn on **Start → MFG Unlocker** in the `F10` menu:
+On RTX 20 / 30 cards an external unlocker DLL can be used. It hooks NVIDIA Streamline, not darner's default path:
 
-```powershell
-$env:DARNER_MFG_UNLOCKER = '1'
-```
+1. **Unlocker DLL.** darner loads the first `winmm.dll` or `MFGUnlocker.dll` it finds in an `mfg\` or `mfg-unlocker\` folder: in the Darner folder (`DARNER_HOME`, else `%LOCALAPPDATA%\darner`), beside `darner.exe`, or one folder above it; else a `winmm.dll` beside `darner.exe`. Or set `DARNER_MFG_UNLOCKER_DLL` to the DLL's full path.
+2. **Streamline DLLs (NVIDIA-signed):** `sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll` and `nvngx_dlssg.dll` in one folder: `DARNER_STREAMLINE_DIR`, else a `streamline\` or `dlss\` folder beside `darner.exe`, `DARNER_DLSS_PATH`, or the folder `darner.exe get-dlss` filled. darner checks the signature of `sl.interposer.dll` first.
+3. With both there, darner picks the Streamline backend by itself (**F1 > Frame generation > Frame generation pacing**, or `DARNER_FG_BACKEND`, overrides it). If a file is missing, the log names it and the folders searched.
+4. **In game:** set the frame generator to DLSS and turn frame generation on in F1, then pick the multiplier in the unlocker's own menu.
 
-You do not also have to set `DARNER_FG_BACKEND=streamline`. If that variable is unset, and the Streamline DLLs plus an external unlocker DLL are found, darner picks the Streamline backend itself and logs `frame generation: Streamline backend picked for MFG Unlocker`. If a file is missing, the log names it and the folders searched, and the backend stays as it is (the default NGX path, which the unlocker does not hook). When Streamline is missing, the external unlocker DLL is also not loaded, so NGX does not fail with `0xBAD00001`. Setting `DARNER_FG_BACKEND` yourself, including to `ngx`, always wins over that pick.
-
-On RTX 40 Ada and RTX 50 Blackwell, `DARNER_MFG_UNLOCKER=1` enables darner's built-in unlocker (`2x`–`6x`) when no external DLL is present; no `winmm.dll` is required then.
-
-1. **Unlocker DLL (external).** With `DARNER_MFG_UNLOCKER=1`, darner loads the first of these that exists, before the D3D12 device or Streamline starts. In each folder it looks for `winmm.dll`, then `MFGUnlocker.dll`:
-   - `<Darner folder>\mfg\` and `<Darner folder>\mfg-unlocker\` (`DARNER_HOME`, else `%LOCALAPPDATA%\darner`; the same place Darner's main line kept it)
-   - `<exe dir>\mfg\` (for example `Darner\bin\mfg\`)
-   - `<exe dir>\..\mfg\` and `<exe dir>\..\mfg-unlocker\` (for example `Darner\mfg\`)
-   - `%LOCALAPPDATA%\darner\mfg\` and `%LOCALAPPDATA%\darner\mfg-unlocker\`
-   - then `<exe dir>\winmm.dll` (beside `darner.exe`)
-
-   Or set `DARNER_MFG_UNLOCKER_DLL` to the full path of that DLL (this alone is enough; `DARNER_MFG_UNLOCKER=1` is then not required). A `winmm.dll` beside `darner.exe` is also the delay-loaded proxy; if that file is already loaded, it is reused as the unlocker.
-
-2. **Streamline DLLs (NVIDIA-signed).** Put all of these in one folder:
-   `sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, and `nvngx_dlssg.dll`.
-
-   The folder is `DARNER_STREAMLINE_DIR` if that is set; otherwise the first of `<exe dir>\streamline`, `<exe dir>\dlss`, and `DARNER_DLSS_PATH` that holds `sl.interposer.dll`. darner checks the Authenticode signature of `sl.interposer.dll` before loading it (`DARNER_STREAMLINE_VERIFY=0` skips the check). Anything missing: a warning, and darner's plain present stays (the unlocker then typically stays on "Waiting for an active DLSS-G wrapper").
-
-   The DLSS Super Resolution model (`nvngx_dlss.dll`) can stay in the usual `bin\dlss` folder even if Streamline is in `bin\streamline`: Streamline is also given that model folder as a plugin search path (#1080, #1250).
-
-3. **In game.** In the `F10` menu, set the frame generator to DLSS and turn frame generation on. Then choose the multiplier in the **MFG Unlocker menu** (Backspace by default), not only in `F10`.
-
-On some setups an external unlocker stays at 2x even when a higher multiplier is asked for — for example an RTX 30-series card when the title is not on NVIDIA's list. That cap comes from the unlocker / DLSS-G, not from a darner switch. On RTX 20/30, an external unlocker's NGX detours can also make darner's DLSS Super Resolution fail with `0xBAD00004` while Streamline frame generation still works (#818, #1080); a warning is logged.
-
-`DARNER_FG_BACKEND` also accepts `sl` as a synonym of `streamline`.
+On some setups an external unlocker stays at 2x, for example on RTX 30 cards. On RTX 20 / 30 its hooks can also make DLSS upscaling fail (`0xBAD00004`) while Streamline frame generation still works; a warning is logged. All switches are in [Switches](environment-variables.md).

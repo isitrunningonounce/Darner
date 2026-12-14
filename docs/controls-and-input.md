@@ -9,7 +9,8 @@ Turn on **Mouse & keyboard** in **F1 → Controls** or use a KBM launcher. Fresh
 ### Capturing & Releasing the Mouse
 - In `auto`, an active physical controller takes priority. Keyboard/mouse mapping returns after the last active pad has been idle for 300 ms, or immediately when it disconnects. `mnk` keeps the configured bindings available regardless of past controller input.
 - While captured, a sampled short button/trigger press remains available to the next current pad reading for up to 100 ms. This does not change key bindings, extend mouse movement or generate repeated presses.
-- **Capture and release:** Click inside the game window to capture. With Darner’s native mouse aim, returning focus can also restore capture. Press **F1** or **Alt+Tab** to release, or **F9** to toggle capture manually in the Darner layout. **[** and **]** adjust sensitivity.
+- **Capture and release:** Click inside the game window to capture. With Darner’s native mouse aim, returning focus can also restore capture. Press **F1** (or **F10**) or **Alt+Tab** to release; closing the menu captures again. **F6** toggles capture by hand in any layout, and so does **F9** in the Darner layout (with mouse and keyboard on, F9 then no longer cycles the performance panel). **[** and **]** adjust sensitivity while captured.
+- **F5** switches keyboard driving off and back on for the moment: at the wheel the keys act as on foot (for vehicle seats where the game expects on-foot controls).
 
 ### Darner layout
 
@@ -91,13 +92,16 @@ Enhanced `darner.exe` includes **native HID support** over **both USB and Blueto
    - **USB Audio Haptics (`PadHaptics`)** (`DARNER_DS_HAPTICS=1`, default auto): streams the title's `PadHaptics` submix to channels 3–4 (the actuators) of the 4-channel USB DualSense audio endpoint when connected over USB. Channels 1–2 are zeroed, so the **DualSense built-in speaker stays silent**.
    - **Capacitive Touchpad** (`DARNER_DS_TOUCHPAD`, default `auto`/`on`, USB and Bluetooth): on the world map (build `1.0.2.1`), **1-finger drag** pans the map and **2-finger pinch** zooms smoothly around the center reticle; during gameplay, deliberate **4-direction 1-finger swipes** emit D-pad taps (up/down/left/right) with deadzone and duration filtering to ignore accidental thumb brushes. Set `DARNER_DS_TOUCHPAD=map` for map pan/pinch only, `split` to also split right-half clicks to `Menu` (left half stays `View`), or `0`/`off` to disable capacitive gestures (physical click stays `View`).
    - **Not with `SDL3.dll`:** the trigger effects and the light bar are sent by darner's own HID reader, which only runs while pads are read through XInput. If `SDL3.dll` is in `Darner\bin\` (or in the folder `DARNER_SDL_PATH` names) and starts, SDL becomes the pad source and reads the gamepads it recognizes, a DualSense included, and darner's HID reader is not started, so the triggers and light bar get nothing from the game. `play.log` tells which path is active: `host pads: from SDL <version> (<path>)` means SDL, while `PlayStation pad connected` and `PlayStation pad active: ...` mean the HID reader. To get them, remove or rename `SDL3.dll`, or point `$env:DARNER_SDL_PATH` in `launch.ps1` at an empty folder. See #1083 for reading PlayStation pads over HID even with SDL present.
-5. **Optional Customization** (live in **`F1 → Controls → Pad`**, or by setting the variable in PowerShell before launching `darner.exe`; with a FULL.zip install, set it in `Darner\bin\launch.ps1`):
+5. **Optional Customization** (live in **`F1 → Controls → Controller`**, or by setting the variable in PowerShell before launching `darner.exe`; with a FULL.zip install, set it in `Darner\bin\launch.ps1`):
    - **DualSense trigger intensity** (`DARNER_DS_TRIGGER_STRENGTH`): scale adaptive trigger strength live between `Strong` (default), `Medium`, `Weak`, or `Off`
    - **DualSense light bar** (`DARNER_DS_LIGHTBAR`): switch live between `Dynamic (game)`, `Off`, `Blue`, `Red`, `Amber`, `Magenta`, `White` (or set any `#RRGGBB` hex color in env)
-   - **DualSense USB haptics & gain** (`DARNER_DS_HAPTICS`, `DARNER_HAPTICS_GAIN_DB`): toggle USB actuator haptics and adjust gain (`0` to `+14 dB`, default `+8 dB`) live in `F10 → Controls`
+   - **DualSense USB haptics & gain** (`DARNER_DS_HAPTICS`, `DARNER_HAPTICS_GAIN_DB`): toggle USB actuator haptics and adjust gain (`0` to `+14 dB`, default `+8 dB`) live in `F1 → Controls → Controller`
    - `$env:DARNER_DS_TRIGGER_RUMBLE = 'wall'` (use rigid wall instead of 28–80 Hz vibration for scalar trigger rumble fallback)
    - `$env:DARNER_PROMPTS = 'xbox'` (if you prefer Xbox ABXY icons on a PlayStation pad)
-6. **Create and the touchpad**: on PlayStation pads the **touchpad click is Select** (the console's View). **Create** (DualShock 4: Share) no longer acts as Select; it is a modifier for hotkeys. `$env:DARNER_PS_CREATE_SELECT = '1'` brings back Create as Select. Create + Options (or touchpad + Options) still opens the settings menu.
+6. **Create and the touchpad**: on PlayStation pads the **touchpad click is Select** (the console's View). **Create** (DualShock 4: Share) no longer acts as Select; it is a modifier for hotkeys. `$env:DARNER_PS_CREATE_SELECT = '1'` brings back Create as Select.
+   - **Create + Options** (or touchpad + Options) opens and closes the F1 menu, as does **Create + L1 + R1**. On an Xbox pad the same combinations are **View + Menu** and **View + LB + RB**.
+   - **Create + touchpad click** switches first / third person (as F7; the default controller hotkey below).
+   - Xbox pads have no Create button: a Create combination (here, in `DARNER_PAD_HOTKEYS` or on the Trainer tab) does nothing on them. Use View as the modifier there.
 7. **Controller hotkeys** (`DARNER_PAD_HOTKEYS`): **hold Create and click the touchpad** to switch first-person view (as F7). The buttons of a hotkey are kept from the game while held, so the touchpad click does not also act as Select. Set your own as `action=button+button`, several split by `,` or `;`:
    - actions: `first_person` (F7), `settings` (F10)
    - buttons: `a`/`cross`, `b`/`circle`, `x`/`square`, `y`/`triangle`, `lb`/`l1`, `rb`/`r1`, `lt`/`l2`, `rt`/`r2`, `ls`/`l3`, `rs`/`r3`, `view`/`select`, `menu`/`options`, `up`, `down`, `left`, `right`, `create`, `touchpad`, and where the pad's input path sees them (section 5) `guide`, `misc`, `paddle_r1`/`p1`, `paddle_l1`/`p3`, `paddle_r2`/`p2`, `paddle_l2`/`p4`
@@ -189,15 +193,17 @@ macro_1 = lb+rs_right 400, lb 100, wait 50, a
 
 Button keys: `a`, `b`, `x`, `y`, `lb`, `rb`, `lt`, `rt`, `ls`, `rs`, `view`, `menu`, `up`, `down`, `left`, `right`, `create`, `touchpad`, `guide`, `misc`, `paddle_r1`, `paddle_l1`, `paddle_r2`, `paddle_l2` (also `cross`, `circle`, `square`, `triangle`, `l1`…`r3`, `options`, `share`, `ps`, `mute`, `p1`…`p4`).
 
+A combination is written `bind_<modifier>_<button>`, the modifier being `create` (PlayStation pads only), `view`, `ls` or `rs` held while the button is pressed: `bind_view_y = macro_2`. It takes any of the values above; the Trainer tab writes these lines for its hotkeys. Create or View + `menu` (the F1 menu), any modifier + `touchpad` and Create or View + `create` / `view` (first / third person) are Darner's own, and two modifiers cannot be combined: such lines are left out, with a line in `play.log`.
+
 ### Trainer hotkeys
 
-Trainer options get their hotkeys on the **Trainer** tab, not here. It shows a card per section (Player, Weapons, Vehicle, Police, World, Teleport, Spawn, Money, Character, Camera & HUD, Story, and Bound hotkeys), each saying how many of its switches are on; the arrows move between the cards, Enter opens a section's page, and back returns to the cards. Spawn's page has a row per class of vehicle: left and right pick one by its name, Enter (or a click) spawns it, and the row says how it is going (waiting, loading, placing). The new vehicle is put on the ground and is yours, not stolen, with its tracker taken off (Vehicle's **Remove tracker** does that for any vehicle you're in; its first use looks for the title's trackers in its memory, a few seconds). **Don't tempt me**, under the cards, asks first, then takes the Trainer tab away and stops every trainer option and hotkey until `dont_tempt_me = off` is set again in `trainer.ini` (beside `settings.ini`). Pick an option and press **Triangle** (PlayStation), **Y** (Xbox), or **F** / **H** on the keyboard: **Set hotkey**. The footer shows it on this tab; Reset all stays on the bar under the list and on the other tabs.
+Trainer options get their hotkeys on the **Trainer** tab, not here. It shows a card per section (Player, Weapons, Vehicle, Police, World, Teleport, Spawn, Money, Character, Camera & HUD, Story, and Bound hotkeys), each saying how many options it has and how many are on (Spawn: how many vehicles; Bound hotkeys: how many options have one); the arrows move between the cards, Enter opens a section's page, and back returns to the cards. Spawn's page has a row per class of vehicle: left and right pick one by its name, Enter (or a click) spawns it, and the row says how it is going (waiting, loading, placing). The new vehicle is put on the ground and is yours, not stolen, with its tracker taken off (Vehicle's **Remove tracker** does that for any vehicle you're in; its first use looks for the title's trackers in its memory, a few seconds). **Don't tempt me**, under the cards, asks first, then takes the Trainer tab away and stops every trainer option and hotkey until `dont_tempt_me = off` is set again in `trainer.ini` (beside `settings.ini`). Pick an option and press **Triangle** (PlayStation), **Y** (Xbox), or **F** / **H** on the keyboard: **Set hotkey**. The footer shows it on this tab; Reset all stays on the bar under the list and on the other tabs.
 
 Then press what you want:
 
 - **Controller:** hold a modifier, then press a button. The modifiers are **Create** (PlayStation pads), **View** (Xbox; on PlayStation pads that is the touchpad's click), **L3** and **R3**. A paddle, Guide or Share / mute works on its own.
 - **Keyboard:** a key, with Ctrl, Shift or Alt held if you like (`Ctrl+H`).
-- **Circle / B** or **Esc** cancels; **Square / X** or **Delete** clears the option's hotkeys. After 15 seconds without a press, nothing changes.
+- **Circle / B** or **Esc** cancels; **Square / X**, **Delete** or **Backspace** clears the option's hotkeys. After 15 seconds without a press, nothing changes.
 
 The hotkey shows on the option's row, beside its value (`CREATE + SQUARE  /  CTRL+H`). Each option has one controller combination and one key; setting a new one replaces the old one. A combination another option already has is named (`… is used by Heal`): press it again to move it to this option. Some combinations are refused: Create or View + Options (the F1 menu), Create or View + touchpad (first / third person), two modifiers together, and Darner's keys Esc, F1, F3, F7, F10 and F11.
 
@@ -257,3 +263,22 @@ Darner reads controllers one of two ways, and `play.log` says which (`host pads:
   - In a mode where Windows shows it as an **8BitDo pad** (vendor 2DC8, for example product 6012 or 6011), with `SDL3.dll` present SDL's 8BitDo driver reads them: **R4 = `paddle_r1`, L4 = `paddle_l1`, PR = `paddle_r2`, PL = `paddle_l2`**. Update the pad's firmware first. FIND A BUTTON shows which row each one lands on.
   - Without `SDL3.dll`, the same pad is read by Darner's generic HID reader (OTHER CONTROLLERS on). Open Windows' `joy.cpl` → the pad → Properties, press each button and note its number, then set all twenty numbers: `$env:DARNER_PAD_BUTTONS = 'A,B,X,Y,LB,RB,LT,RT,View,Menu,LS,RS,0,0,0,0,R4,L4,PR,PL'` (each name replaced by its number, `0` for none). The four last numbers become `paddle_r1`, `paddle_l1`, `paddle_r2` and `paddle_l2`.
 - A combination in `DARNER_PAD_HOTKEYS` (section 2) is checked before the bindings; a bound button acts on its own press, so avoid binding a button that is part of a hotkey combination.
+
+---
+
+## 6. F-keys and the F1 menu
+
+| Key | What it does |
+|---|---|
+| **F1** or **F10** | Opens and closes the F1 menu (it releases the mouse while open). On a pad: Create / View + Options / Menu, or Create / View + LB + RB (section 2). |
+| **F2** | Shows or hides the box that says what limits the frame rate (F1 > Display and info > What limits FPS). |
+| **F3** | Shows or hides the stats panel (F1 > Stats panel). |
+| **F5** | With mouse and keyboard: keys act as on foot at the wheel, until pressed again (section 1). |
+| **F6** | With mouse and keyboard: captures or releases the mouse. |
+| **F7** | First / third person (also Create + touchpad click). Game build 1.0.2.1 only. |
+| **F8** | With mouse and keyboard: vehicle camera auto-center on or off. |
+| **F9** | Cycles the performance panel: small, medium, off. In the Darner layout with mouse and keyboard on, F9 captures or releases the mouse instead. |
+
+Esc, F1, F3, F7, F10 and F11 are Darner's own: they cannot be given to a trainer option.
+
+**In the F1 menu:** the arrows (or the D-pad and left stick) move, **Enter** / **A** changes or opens, **Esc** / **B** goes back or closes, **Tab**, **Page Up** / **Page Down**, **Q** / **E** or **LB** / **RB** change the tab, **Space** / **X** puts the row back to its default, and **F** / **Y** resets everything (on the Trainer tab, F, H and Y set a hotkey instead). **/** opens a search over every row; Esc closes it.

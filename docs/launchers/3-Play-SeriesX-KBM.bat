@@ -4,13 +4,25 @@ title Darner - Series X (Keyboard + Mouse)
 set "DARNER_ROOT=%~dp0"
 if "%DARNER_ROOT:~-1%"=="\" set "DARNER_ROOT=%DARNER_ROOT:~0,-1%"
 
-if not exist "%DARNER_ROOT%\game-dir.txt" (
-    echo ERROR: game-dir.txt not found!
-    echo Please run 1-Select-Game-Folder.bat first to choose your game folder.
-    pause
-    exit /b 1
-)
+if exist "%DARNER_ROOT%\darner.exe" goto :have_darner
+echo ERROR: darner.exe not found in:
+echo   %DARNER_ROOT%
+echo Put this .bat file in the same folder as darner.exe.
+pause
+exit /b 1
+:have_darner
 
+rem The game beside darner.exe first (darner.exe in the game folder), else the folder in game-dir.txt.
+set "DARNER_GAME_EXE=%DARNER_ROOT%\game_scarlett_master.exe"
+if exist "%DARNER_GAME_EXE%" goto :have_game
+if exist "%DARNER_ROOT%\game-dir.txt" goto :read_game_dir
+echo ERROR: game_scarlett_master.exe is not beside darner.exe, and there is no game-dir.txt.
+echo Put darner.exe and these .bat files into the game folder,
+echo or run 1-Select-Game-Folder.bat to choose the game folder.
+pause
+exit /b 1
+
+:read_game_dir
 rem game-dir.txt is UTF-8 (written by 1-Select-Game-Folder.bat): read it with code page 65001, then restore.
 set "DARNER_OLD_CP="
 for /f "tokens=2 delims=:." %%c in ('chcp') do set /a "DARNER_OLD_CP=%%c"
@@ -20,27 +32,15 @@ if defined DARNER_OLD_CP chcp %DARNER_OLD_CP% >nul
 set "DARNER_GAME_DIR=%DARNER_GAME_DIR:"=%"
 if "%DARNER_GAME_DIR:~-1%"=="\" set "DARNER_GAME_DIR=%DARNER_GAME_DIR:~0,-1%"
 set "DARNER_GAME_EXE=%DARNER_GAME_DIR%\game_scarlett_master.exe"
+if exist "%DARNER_GAME_EXE%" goto :have_game
+echo ERROR: game_scarlett_master.exe not found at:
+echo   %DARNER_GAME_EXE%
+echo Please re-run 1-Select-Game-Folder.bat and pick the correct folder.
+pause
+exit /b 1
 
-if not exist "%DARNER_GAME_EXE%" (
-    echo ERROR: game_scarlett_master.exe not found at:
-    echo   %DARNER_GAME_EXE%
-    echo Please re-run 1-Select-Game-Folder.bat and pick the correct folder.
-    pause
-    exit /b 1
-)
-
-if not exist "%DARNER_ROOT%\cache" mkdir "%DARNER_ROOT%\cache"
-if not exist "%DARNER_ROOT%\data" mkdir "%DARNER_ROOT%\data"
-if not exist "%DARNER_ROOT%\logs" mkdir "%DARNER_ROOT%\logs"
-if not exist "%DARNER_ROOT%\mods" mkdir "%DARNER_ROOT%\mods"
-
-set "DARNER_CACHE_DIR=%DARNER_ROOT%\cache"
-set "DARNER_DATA_DIR=%DARNER_ROOT%\data"
-set "DARNER_DLSS_PATH=%DARNER_ROOT%\bin\dlss"
-set "DARNER_FSR_PATH=%DARNER_ROOT%\bin\fsr"
-set "DARNER_SHADER_REPLACE=%DARNER_ROOT%\bin\shader-replace"
+:have_game
 set "DARNER_CONTROLS=mnk"
-set "DARNER_CONTROLS_INI=%DARNER_ROOT%\controls.ini"
 set "DARNER_PROMPTS=keys"
 set "DARNER_MOUSE_CAMERA=direct"
 set "DARNER_KEYBOARD_DRIVING=1"
@@ -49,22 +49,18 @@ set "DARNER_DISPLAY_MODE=borderless"
 set "DARNER_PRELOAD_THREADS=high"
 
 echo Starting Darner (Series X, Keyboard + Mouse)...
-echo Game:     %DARNER_GAME_DIR%
+echo Game:     %DARNER_GAME_EXE%
 echo Mode:     Keyboard + Mouse (PC key prompts, direct 1:1 mouse, keyboard driving)
-echo Data:     %DARNER_DATA_DIR%
-echo Cache:    %DARNER_CACHE_DIR%
-echo In-game:  F10 = Settings, F9 = Overlay, F7 = 1st-Person, Alt+Enter = Fullscreen
+echo In-game:  F1 = Settings, F3 = Stats panel, F7 = 1st-Person, Alt+Enter = Fullscreen
+echo Settings, saves and logs stay in the Darner folder (darner.exe config shows where).
 echo.
 
-pushd "%DARNER_ROOT%"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$log = Join-Path (Join-Path $env:DARNER_ROOT 'logs') ('darner-seriesx-kbm-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date)); Write-Host ('Log: ' + $log); & (Join-Path $env:DARNER_ROOT 'bin\darner.exe') run $env:DARNER_GAME_EXE --console series-x --execute 2>&1 | Tee-Object -LiteralPath $log; exit $LASTEXITCODE"
+"%DARNER_ROOT%\darner.exe" run "%DARNER_GAME_EXE%" --console series-x --execute
 set "RC=%ERRORLEVEL%"
-popd
-if not "%RC%"=="0" (
-    echo.
-    echo Darner ended with code %RC%. Bundling the logs for a bug report:
-    "%DARNER_ROOT%\bin\darner.exe" zip-logs
-    echo Attach the zip named above to your report. Review it for personal information first.
-    pause
-)
+if "%RC%"=="0" exit /b 0
+echo.
+echo Darner ended with code %RC%. Bundling the logs for a bug report:
+"%DARNER_ROOT%\darner.exe" zip-logs
+echo Attach the zip named above to your report. Review it for personal information first.
+pause
 exit /b %RC%

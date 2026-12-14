@@ -3,7 +3,10 @@ setlocal
 title Darner - Optional: exclude the pipeline cache from Windows Defender (Run as Administrator)
 set "DARNER_ROOT=%~dp0"
 if "%DARNER_ROOT:~-1%"=="\" set "DARNER_ROOT=%DARNER_ROOT:~0,-1%"
-set "PIPELINES=%DARNER_ROOT%\cache\pipelines"
+rem darner's default pipeline cache, unless the environment names another.
+set "PIPELINES=%LOCALAPPDATA%\darner\cache-next\pipelines"
+if not "%DARNER_HOME%"=="" set "PIPELINES=%DARNER_HOME%\cache-next\pipelines"
+if not "%DARNER_CACHE_DIR%"=="" set "PIPELINES=%DARNER_CACHE_DIR%\pipelines"
 if not "%DARNER_PIPELINE_CACHE_DIR%"=="" set "PIPELINES=%DARNER_PIPELINE_CACHE_DIR%"
 
 net session >nul 2>&1
@@ -28,7 +31,8 @@ echo  6-core PC it used about 4.5%% of all processor time during that
 echo  first compilation, so expect a few percent at most.
 echo.
 echo  Only this one folder is excluded. It holds compiled shader data,
-echo  no programs.
+echo  no programs. If you moved the shader cache in F1 ^> Tools ^> Folders,
+echo  this is not the folder in use: cancel, and exclude that folder instead.
 echo.
 echo    [1] Add the exclusion
 echo    [2] Remove the exclusion

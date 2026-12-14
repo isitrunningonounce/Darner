@@ -1,6 +1,10 @@
 # Troubleshooting, Exit Codes & Crash Address Self-Diagnosis
 
-Use this guide to diagnose any startup error, exit code, or mid-game crash in seconds using `Darner\logs\play.log` and `Darner\data\7952987A\crashes.log`.
+Use this guide to diagnose any startup error, exit code, or mid-game crash using the play log and `crashes.log`.
+
+Both are in the Darner folder: `%LOCALAPPDATA%\darner`, unless you picked another one in **F1 > Tools > Darner folder**.
+- Play logs: `logs\darner-play-<date>-<time>-<pid>.log` (the ten newest are kept). This page calls the newest one `play.log`.
+- Crash log: `data\7952987A\crashes.log`. The title's settings are beside it in `settings.ini`.
 
 ---
 
@@ -8,46 +12,48 @@ Use this guide to diagnose any startup error, exit code, or mid-game crash in se
 
 | Exit Code (Decimal) | Hex Code | Meaning | Primary Fix |
 |---|---|---|---|
-| **`-2005270523`** | `0x887A0005` | `DXGI_ERROR_DEVICE_REMOVED` (GPU hung / driver reset) | **NVIDIA:** Run `darner.exe nv-profile --mb 2048` (or `1024`) as Admin.<br>**AMD / Low VRAM:** Use `series-s.cmd`, lower `stream_budget`, delete `Darner\cache`. |
+| **`-2005270523`** | `0x887A0005` | `DXGI_ERROR_DEVICE_REMOVED` (GPU hung / driver reset). darner also ends with this code after any host GPU failure (`darner: host GPU failure: ...` in `crashes.log`). | **NVIDIA:** the shader heap, see section 2A.<br>**AMD / Low VRAM:** **F1 > Picture > Console**: Series S, **F1 > Memory > Streaming budget**, **F1 > Shaders > Clear shader cache**. |
 | **`-2005270522`** | `0x887A0006` | `DXGI_ERROR_DEVICE_HUNG` | See section 2A. Include the removal reason and DRED output from `play.log` when reporting the hang. |
-| **`-1073741819`** | `0xC0000005` | Access violation | If `crashes.log` names `amdxc64.dll` during shader compilation on Windows Radeon, see section 2B for the AMD build. |
+| **`-1073741819`** | `0xC0000005` | Access violation | If `crashes.log` names `amdxc64.dll` during shader compilation on Windows Radeon, see section 2B. |
 | **`-1073740791`** | `0xC0000409` | Abort | Check the last diagnostic in `play.log` or `crashes.log` first. If it says `(WaterTarget): no host copy of the texture; stopping`, follow section 2C. |
-| **`78`** | `0x4E` | darner's own stop: the GPU has no DirectX ray tracing (`host device: unsupported GPU` in `play.log`) | Not supported (see the GTX 10-Series entry in section 4). `DARNER_ALLOW_NO_RT=1` runs anyway, expect a crash in 3D scenes. Under Wine/Proton, check `VKD3D_CONFIG` for `nodxr`. |
-| **`-2147483645`** | `0x80000003` | Engine breakpoint / assertion (`int3`) | Check the `+0x...` offset in `Darner\data\7952987A\crashes.log` against **Section 3** below! (Usually missing `ttdb_graphics.ttpf` or custom `resolution` in `settings.ini`). |
+| **`1`** | `0x1` | The start failed with an error, for example no `game_scarlett_master.exe` beside `darner.exe` | See section 2E. |
+| **`78`** | `0x4E` | darner's own stop: the GPU lacks something the game needs (`host device: unsupported GPU` in `play.log`): DirectX ray tracing, mesh shaders (SM 6.6) or `SV_Barycentrics` | Not supported (see the GTX 10-Series entry in section 4). For a GPU with no DXR only, `DARNER_ALLOW_NO_RT=1` runs anyway; expect a crash in 3D scenes. Under Wine/Proton, check `VKD3D_CONFIG` for `nodxr`. |
+| **`79`** | `0x4F` | darner's own stop under Proton 11.0-3 on NVIDIA: its vkd3d-proton translates some of the game's shaders wrongly and the driver crashes on them (a box says so) | Use Proton Experimental. See [linux-proton.md](linux-proton.md). |
+| **`-2147483645`** | `0x80000003` | Engine breakpoint / assertion (`int3`) | Check the `+0x...` offset in `crashes.log` against **Section 3** below! (Usually a missing `ttdb_graphics.ttpf`.) |
 
 ---
 
 ## 2. Detailed Fixes for Common Errors
 
 ### A. Device removed (`0x887A0005`) or device hung (`0x887A0006`)
-- **On NVIDIA GPUs:** Almost always caused by NVIDIA's default **512 MiB shader heap** filling up once ~2,200+ ray-tracing/compute pipelines are loaded right after the loading screen.
-  - **Fix:** Open **PowerShell as Administrator** and run one command:
+- **On NVIDIA GPUs:** Almost always caused by NVIDIA's default **512 MiB shader heap** filling up.
+  - **Fix:** the start sets it for you. With the heap below 1024 MiB, darner raises it to 2048 MiB (Windows asks for an administrator's yes) and starts again. If you answered no, a `nv-heap-declined` file in the Darner folder stops further tries: delete it, or set **F1 > Memory > NVIDIA shader heap** (it also asks for Administrator rights; takes effect at the next start).
+  - By hand, from **PowerShell as Administrator**:
     ```powershell
-    & "C:\path\to\Darner\bin\darner.exe" nv-profile --mb 2048
+    & "C:\path\to\game\darner.exe" nv-profile --mb 2048
     ```
-    *(Use `--mb 1024` on 8 GB cards.)* Verify it applied by running `& "C:\path\to\Darner\bin\darner.exe" nv-profile`.
+    *(Use `--mb 1024` on 8 GB cards.)* Verify it applied by running `& "C:\path\to\game\darner.exe" nv-profile`. `DARNER_NV_HEAP_OFFER=0` keeps the start from trying.
   - Make sure **Resizable BAR** is enabled in BIOS and Windows **Hardware-Accelerated GPU Scheduling (HAGS)** is on.
-- **NVIDIA, removal minutes into play with the shader heap already set:** the log line `no breadcrumbs (... 0x887A0004)` in older builds is *not* the reason (it only means device-removed data was off); the reason is the `0x887A0005` after it. To find which part of the layer goes with the removal, run one change at a time from a `cmd` window in the `Darner` folder, each until it crashes or clearly outlasts the usual time:
-  1. `set DARNER_D3D12_DRED=1` — no change in behaviour; the log then names the command and faulting address. Attach that `play.log` to the issue. If it says no list was in flight and no page fault, the device was removed outside darner's command lists: check the shader heap above first.
-  2. `set DARNER_BYTE_VIEWS=0` — buffer views by element instead of the 1.620 byte-offset views.
+- **NVIDIA, removal minutes into play with the shader heap already set:** the log line `no breadcrumbs (... 0x887A0004)` is *not* the reason (it only means device-removed data was off); the reason is the `0x887A0005` after it. To find which part of the layer goes with the removal, run one change at a time from a `cmd` window in the game folder (the `set` line, then `darner.exe`), each until it crashes or clearly outlasts the usual time:
+  1. `set DARNER_D3D12_DRED=1` — no change in behaviour; the log then names the command and faulting address. Attach that log zip to the issue. If it says no list was in flight and no page fault, the device was removed outside darner's command lists: check the shader heap above first.
+  2. `set DARNER_BYTE_VIEWS=0` — buffer views by element instead of the byte-offset views.
   3. `set DARNER_SHADER_REPLACE=0` — no replacement shaders (first start rebuilds the affected pipelines).
-  Then `series-s.cmd`. The first switch that makes the removal go away names the suspect. The log also names Windows' TDR settings (`TdrLevel`, `TdrDelay`, `TdrDdiDelay`), and warns when a GPU hang would freeze the PC or blue-screen it instead of ending the run with a device removal.
+  Then **F1 > Picture > Console**: Series S. The first switch that makes the removal go away names the suspect. The log also names Windows' TDR settings (`TdrLevel`, `TdrDelay`, `TdrDdiDelay`), and warns when a GPU hang would freeze the PC or blue-screen it instead of ending the run with a device removal.
 - **On AMD GPUs (e.g., RX 6700 XT / 6900 XT / 7000 / 9000):**
-  - Launch with **`series-s.cmd`** first (Series X mode allocates significantly larger heaps and ray-tracing pools).
-  - Delete `Darner\cache` after updating drivers or `darner.exe`.
-  - In `options.ini`, set `stream_budget = 2500` (for 8–12 GB cards) to prevent VRAM eviction hangs during world entry.
-- **Which D3D12 runtime runs:** darner.exe asks Windows for the Agility SDK runtime in `bin\D3D12\` (1.620). If that `D3D12Core.dll` is missing, or is another version, darner uses Windows' own runtime or the file's version, and says so in the log (`D3D12 runtime: asking Windows for SDK version ...`). To bisect a device removal, `set DARNER_AGILITY=0` runs on Windows' own D3D12 runtime instead (it also turns byte-offset buffer views off).
+  - Set **F1 > Picture > Console** to **Series S** first (Series X mode allocates significantly larger heaps and ray-tracing pools). It is taken at the next start.
+  - Use **F1 > Shaders > Clear shader cache** after updating drivers.
+  - Set **F1 > Memory > Streaming budget** to `2500 MB` (for 8–12 GB cards) to prevent VRAM eviction hangs during world entry. On its default, a card under 10 GiB is sized automatically: an 8 GB card keeps the game's own budget, a 6 GB card or smaller gets about a third of its memory.
+- **Which D3D12 runtime runs:** darner.exe writes the Agility SDK runtime it carries (1.620) into `D3D12\` beside itself and asks Windows for it. If that `D3D12Core.dll` is another version, darner uses that version (or Windows' own runtime), and says so in the log (`D3D12 runtime: asking Windows for SDK version ...`). To bisect a device removal, `set DARNER_AGILITY=0` runs on Windows' own D3D12 runtime instead (it also turns byte-offset buffer views off).
 
 ### B. `exit -1073741819` (`0xC0000005`) on AMD RX 9060 XT / RX 9070 / RX 9070 XT
-- **Cause:** AMD's `amdxc64.dll` shader compiler had two null-pointer crashes on RDNA 3/4 drivers:
+- **Cause:** AMD's `amdxc64.dll` shader compiler had null-pointer crashes on RDNA 3/4 drivers:
   1. When a buffer's `getDimensions` size query shared a uniform heap handle with the buffer's loads.
-  2. When compiling pixel shader `cad3ecfdcdcf2a7d` (breakable-glass alpha prepass).
-  3. At `amdxc64.dll+0x861b9f` (read 0x8) a few seconds into every start on RX 9000 (Adrenalin 26.11.2), when compiling compute shader `a567b9ef845fb680`, `878933b499cfa14d` or `c1eee35dbc50a9ef`. Darner leaves these three out on RX 9000 cards; the crash report's `this thread was making:` line names the pipeline if another one faults.
+  2. When compiling pixel shader `cad3ecfdcdcf2a7d` (breakable-glass alpha prepass). darner leaves it out on every AMD card (`DARNER_AMD_GLASS_PREPASS=1` keeps it).
+  3. At `amdxc64.dll+0x861b9f` (read 0x8) a few seconds into every start on RX 9000 (Adrenalin 26.11.2), when compiling compute shader `a567b9ef845fb680`, `878933b499cfa14d` or `c1eee35dbc50a9ef`. darner leaves these three out on RX 9000 cards (device ids `0x75xx`).
 - **Fix:**
-  1. On the [Releases page](https://git.gtahub.st/TrustNo1/Darner/releases), choose the newest **AMD Radeon [Test]** pre-release. Extract its Windows AMD **UPDATE** zip over your existing Darner installation, or choose **FULL** for a fresh install. See [release channels](releases.md#channels).
-  2. **Delete the entire `Darner\cache` folder** (mandatory — otherwise previously cached DXIL before the translator fix will still be fed to `amdxc64.dll`!).
-  3. Launch `series-s.cmd`.
-  4. If a specific new shader hash still faults on an experimental AMD driver, you can skip it via `$env:DARNER_LEAVE_OUT = '<16-char-hex-hash>'`.
+  1. Use the newest release's `darner.exe` from the [Releases page](https://git.gtahub.st/TrustNo1/Darner/releases). The workarounds above are automatic.
+  2. Use **F1 > Shaders > Clear shader cache** once after updating, so no pipeline cached before the fix is fed to `amdxc64.dll` again.
+  3. If it still crashes, the report in `crashes.log` has a `this thread was making:` line that names the pipeline being compiled (for example `[compute a567b9ef845fb680]`). Attach the log zip. To skip that shader yourself, set `DARNER_LEAVE_OUT=<16-char-hex-hash>` (several separated by commas).
 
 ### C. `exit -1073740791` (`(WaterTarget): no host copy of the texture; stopping`)
 - **First check host-device initialization.** The final `WaterTarget` message means the CPU readback path has no usable host copy; by itself it does **not** prove VRAM exhaustion. Inspect the earlier startup lines in `play.log`:
@@ -55,24 +61,23 @@ Use this guide to diagnose any startup error, exit code, or mid-game crash in se
   - `host device: skipping adapter without enhanced barriers` or `host device: skipping adapter (D3D12CreateDevice failed)` only means that candidate adapter was rejected; check whether `host device: selected high-performance adapter` appears afterward. Note that if all enumerated candidates are skipped and the default-adapter fallback succeeds without logging `selected`, startup continues normally — `host device: no D3D12 device; command lists will not run` is the definitive host-initialization failure line.
 - **If a host device was created successfully**, investigate why the texture/readback copy could not be made:
   - Scroll up above the final `ERROR` in `play.log` for a `WARN` line saying `no host texture`, which includes the creation error, resource description, and layout; include that line in bug reports.
-  - **Laptops & desktop CPUs with an iGPU:** set `Darner\bin\darner.exe` to **High Performance** in **Windows Settings > System > Display > Graphics** so Windows does not route it to integrated graphics.
-  - **Tight VRAM on 6–8 GB GPUs:** use **`series-s.cmd`** (not `series-x.cmd`), keep `stream_budget = default` (on cards with less than 10 GiB of dedicated VRAM, automatic sizing picks one-third of the smaller of dedicated VRAM and the process's current card budget) or set `stream_budget = 2500` for 8–12 GB cards in `Darner\options.ini` (consistent with section 2A; avoid pinning overly low manual values unless testing 6 GB cards), and close VRAM-heavy background apps (web browsers, Wallpaper Engine, hardware-accelerated overlays).
+  - **Laptops & desktop CPUs with an iGPU:** pick the dedicated card in **F1 > Picture > GPU**, or set `darner.exe` to **High Performance** in **Windows Settings > System > Display > Graphics** so Windows does not route it to integrated graphics.
+  - **Tight VRAM on 6–8 GB GPUs:** set **F1 > Picture > Console** to **Series S**, keep **F1 > Memory > Streaming budget** at default (sized for cards under 10 GiB, see section 2A) or set `2500 MB` for 8–12 GB cards (avoid overly low values unless testing 6 GB cards), and close VRAM-heavy background apps (web browsers, animated wallpapers, hardware-accelerated overlays).
   - **Windows commit pressure:** press `Win+R`, run `SystemPropertiesPerformance.exe`, then open **Advanced > Virtual memory** and choose **System managed size** on an SSD with free space.
 
 ### D. `Error: no replacement shaders: none of these folders exists`
-- **Cause:** You ran `darner.exe` outside the Darner runtime folder. (A source build run from `target\release\` finds `target\shader-replace` on its own; with a custom `CARGO_TARGET_DIR`, set `DARNER_SHADER_REPLACE` to the repository's `target\shader-replace`.)
-- **Fix:** Copy `darner.exe` into your full Darner package's **`Darner\bin\`** folder (right beside `shader-replace\`, `dlss\`, and `fsr\`), and start the game via `series-s.cmd` or `series-x.cmd`. To run a source build's `target\release\darner.exe` in place, see [Running a source build in place](../README.md#running-a-source-build-in-place) for the other runtime files.
+- **Cause:** `darner.exe` carries its replacement shaders and writes them once to `shader-replace\` in the Darner folder. This error means that folder could not be used: the start's lines say `the replacement shaders could not be written to ...` with the reason, or `DARNER_SHADER_REPLACE` names a folder that does not exist.
+- **Fix:** make sure the Darner folder can be written (free space, no antivirus block), and remove `DARNER_SHADER_REPLACE` from your environment unless you mean to use your own folder. An empty `shader-replace` folder beside `darner.exe` is passed over. To run a source build's `target\release\darner.exe` in place, see [Running a source build in place](../README.md#running-a-source-build-in-place).
 
-### E. Command Prompt Opens and Closes Immediately
-- **Cause:** Either `configure.cmd` was never run (`no game-dir.txt`), `game-dir.txt` points to the wrong folder (no `game_scarlett_master.exe`), `options.ini` has an invalid value (`frame_rate` only accepts `30`, `40`, or `60`), or you double-clicked `darner.exe` directly.
-- **Fix:** Run `configure.cmd` first, check `Darner\options.ini`, and run `series-s.cmd` from an open Command Prompt window to read any error message printed.
-- **If the error says `options.ini: not an option: game_dir =`:** remove the `game_dir` line from `options.ini`. The launcher does not accept the game path as an `options.ini` setting; select the folder with `configure.cmd` (which writes `game-dir.txt`). When launching `darner.exe` directly, the equivalent runtime setting is the `DARNER_GAME_DIR` environment variable.
+### E. The Window Opens and Closes Immediately
+- **Cause:** usually `darner.exe` is not beside `game_scarlett_master.exe`. Started with nothing after its name, darner looks for the game there (else in the folder `DARNER_GAME_DIR` names).
+- **Fix:** put `darner.exe` into the game's folder, beside `game_scarlett_master.exe`, and start it again. On a double click the window stays open with the error (`No game_scarlett_master.exe beside this program ...`) until you press Enter. To read any other start error, run `darner.exe` from an open Command Prompt window in the game folder.
 
 ---
 
 ## 3. Diagnosing `exit -2147483645` (`0x80000003`) by Exact Crash Offset
 
-Whenever the game exits with **`-2147483645`**, open **`Darner\data\7952987A\crashes.log`** in Notepad and look at `#0` at the end of the file:
+Whenever the game exits with **`-2147483645`**, open **`crashes.log`** in Notepad and look at the last report, at the end of the file:
 ```text
 darner: unhandled exception 0x80000003 at darner-image-b99f876b74d4a77f.dll+0x3e42541
 ```
@@ -81,23 +86,22 @@ Match the **`+0x...`** offset after `dll` to the table below:
 ### `+0x3e42541` — Crashes a Few Seconds After the Title Screen
 - **Registers:** `rcx = 0x1f31873945e`, `rsi = 0xf98c39ca2f0cd62a`, `rdi = 0x29db39a8e9fc1f17`
 - **Exact Cause:** Your game folder is missing **`data\ttdb\graphics\ttdb_graphics.ttpf`** (exact size **`34,411,776` bytes**). Incomplete game dumps sometimes only have `ttdb_peds.ttpf`, `ttdb_props.ttpf`, and `textures_loose.ttpf` inside `data\ttdb\` with no `graphics\` subfolder. When the game looks up a graphics texture database key while entering the world, it hits this exact breakpoint.
-- **Fix:** Check `<game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf`. Restore/recheck that file from a complete game package, and verify `Darner\game-dir.txt` points to the complete game directory.
+- **Fix:** Check `<game folder>\data\ttdb\graphics\ttdb_graphics.ttpf`. Restore/recheck that file from a complete game package, and make sure `darner.exe` is in that complete game folder.
 
 ### `+0x247af2d` — Crashes Immediately at Startup (`System Init, Frame 0`) After Changing Resolution
-- **Exact Cause:** On older builds, changing `resolution` away from the console preset's native output size (`3840x2160` on `series-x.cmd`, `1920x1080` on `series-s.cmd`) asserted the UI render-target pool check at `+0x247af2d`. Current builds automatically patch the retail UI pool (`+0x247AD4A` / `+0x247AD45`) for supported presets (`2560x1440`, `1920x1080`, `1664x936`, `1280x720`, plus `3440x1440` and `5120x1440`), so this error now only triggers on older versions or unsupported custom dimensions.
+- **Exact Cause:** The title's UI render-target pool is sized for the console preset's native output (`3840x2160` on Series X, `1920x1080` on Series S), and it asserts at `+0x247af2d` when another output size does not fit. On the retail game build (1.0.2.1) darner sizes the pool (`+0x247AD4A` / `+0x247AD45`) for the resolution you pick, so this now only triggers on another game build.
 - **Fix:**
-  1. Update to a recent build that supports `2560x1440` / `1440p`, `1920x1080` / `1080p`, `1664x936` / `936p`, and `1280x720` / `720p` on Series X, or delete `resolution = ...` from `Darner\data\7952987A\settings.ini` to reset to console default.
-  2. You can also keep output resolution higher and lower **`Upscaler Scale`** in the `F10` menu (`Quality` / `Balanced` / `Performance`) to reduce internal rendering load.
-  3. For **21:9 / 32:9 Ultrawide**, use `resolution = 3440x1440` or `5120x1440` (or [VI-Ultrawide](https://github.com/outcome/VI-Ultrawide)).
+  1. Set **F1 > Picture > Resolution** back to the console default, or delete `resolution = ...` from `settings.ini`.
+  2. You can also keep output resolution higher and lower **F1 > Picture > DLSS/FSR4** (`quality` / `balanced` / `performance`) to reduce internal rendering load.
 
 ### `+0x2219650` — Crashes During Boot Screens on Series S
 - **Registers:** `rdx = rdi = 0x882000`, `r8 = rsi = 0x10000`
 - **Exact Cause:** Series S mode does not support native `1920x1080` DLAA (`upscaler_mode = native`).
-- **Fix:** Open `Darner\data\7952987A\settings.ini` and change `upscaler_mode` to `quality` or `performance`, or use `series-x.cmd`.
+- **Fix:** Set **F1 > Picture > DLSS/FSR4** to `quality` or `performance` (or change `upscaler_mode` in `settings.ini`), or set **F1 > Picture > Console** to Series X.
 
 ### `+0x2237178` or `+0x2237320` — Crashes Within 1 Second (`System Init, Frame 0`)
 - **Exact Cause:** Package mount failure — `appdata0.rpf` is missing, corrupted, renamed (e.g. `appdata0 (1).rpf`), or `game_scarlett_master.exe` is in a parent folder above the `.rpf` files.
-- **Fix:** Keep `game_scarlett_master.exe` in the exact same directory as `appdata0.rpf` and the other `.rpf` archives, and re-run `configure.cmd`.
+- **Fix:** Keep `game_scarlett_master.exe` (and `darner.exe` beside it) in the exact same directory as `appdata0.rpf` and the other `.rpf` archives.
 
 ### `+0x1ce6e13` or `+0x29defb1` — Crashes During Boot or 1–4 Minutes Into Loading Screen
 - **Exact Cause:** Truncated or zero-filled `.rpf` files (often `pack\story000_restofworld\story000_restofworld.rpf` or `levels.rpf` from an interrupted copy/extraction that still shows the expected file size).
@@ -106,88 +110,90 @@ Match the **`+0x...`** offset after `dll` to the table below:
 ### `+0x4dcbc9d` — Crashes About 15 Seconds After Launch (`Frame: 82`)
 - **Registers:** `rax = 0x17fb0`, `rbx = 0x50`, `rsi = r8 = 0x6c0`
 - **Exact Cause:** The game could not set up your default playback device (it uses Windows spatial audio, `ISpatialAudioClient`, on it) and went on without an audio output. In that mode its audio mix takes the audio stream lock and returns without giving it back (a bug in the game that a console never reaches). The audio thread then waits on that lock forever, nothing empties the effect command buffers the game fills every tick, and the game breaks when one is full.
-- **Fix:** Fixed in darner: the game's early return now goes through its own unlocking exit, so the game keeps running. It has no sound while it has no output, and the log says so (`audio: the title found no audio output it could use`); it may stay silent until the playback device changes or you restart the game. What may help: on the one PC where this was seen, the default playback device had never had its spatial sound set, and setting it once (**Settings → System → Sound → your device → Spatial sound → Windows Sonic for Headphones**, then back to **Off** if you like) made the game's setup succeed from then on. Which step of the setup failed there is not known.
+- **Fix:** Fixed in darner: the game's early return now goes through its own unlocking exit, so the game keeps running, and darner falls back to another spatial render endpoint when the default one fails. If there is still no output, the game has no sound and the log says so (`audio: the title found no audio output it could use`); it may stay silent until the playback device changes or you restart the game. What may help: on the one PC where this was seen, the default playback device had never had its spatial sound set, and setting it once (**Settings → System → Sound → your device → Spatial sound → Windows Sonic for Headphones**, then back to **Off** if you like) made the game's setup succeed from then on. Which step of the setup failed there is not known.
 
 ### `+0x2215c35` or `+0x23cf683` — Freeze for 30 Seconds Followed by Crash
-- **Exact Cause:** The title's 30-second hang watchdog fired because the main loop stalled (usually heavy first-time shader compilation or disk I/O stall).
+- **Exact Cause:** The title's 30-second hang watchdog fired because the main loop stalled (usually heavy first-time shader compilation or disk I/O stall). darner feeds the watchdog while a draw waits for its pipeline, so the stall was somewhere else.
 - **To see what stalled:** `set DARNER_STACKS_AT_KILL=1` prints every thread's stack at the kill. **To ride out a stall:** `set DARNER_TITLE_WATCHDOG=0` tells the watchdog to quit (a real hang then no longer ends by itself).
-- **Fix:** Simply relaunch — already-compiled pipeline blobs in `Darner\cache` are kept, so the next start picks up right where it left off.
+- **Fix:** Simply relaunch — already-compiled pipelines in the shader cache are kept, so the next start picks up right where it left off.
 
 ---
 
 ## 4. Visual, Audio & Input Quirks
 
-- **Controller / Keyboard / Mouse Doesn't Respond at Title Screen:**
-  - Wait for the pipeline compilation counter at the top of the screen to finish! Input is intentionally held until all queued pipelines finish compiling.
-  - If a controller still doesn't respond afterward, close **Steam** (Steam Input hijacks controllers) and **DS4Windows** (not needed — DualSense & DS4 work natively in Enhanced `darner.exe`).
-- **Grey Screen After the Compilation Counter Reaches 100%:**
-  - Expected and not a hang: the title is sitting on its idle screen (IIS), which renders as a plain grey screen until it receives a Start press. Press **Enter** (keyboard) or **Start**/**A** (controller) and the title menu appears. Input is *not* held at this point — the title is simply waiting, with the process mostly idle and no errors in `play.log`.
-  - If the screen stays grey/black for minutes with audio playing but no picture ever appearing (no logos, no menu), that is a different fault — attach `zip-logs` (see How to Report a Bug Properly below) instead of deleting the cache.
-- **1440p Monitor Shows a White Picture When Pressing `Alt+Enter` on `series-x.cmd`:**
+- **First Start Takes Long:**
+  - The first start of each new `darner.exe` preloads shaders in Darner's preload window before the game (progress and time left; **PLAY NOW** starts the game at once, and what was made is kept). Let it finish for the smoothest play. **F1 > Shaders > Preload shaders** runs it again at the next start.
+- **Controller / Keyboard / Mouse Doesn't Respond:**
+  - Close **Steam** (Steam Input takes controllers) and **DS4Windows** (not needed — DualSense & DS4 work natively in `darner.exe`). Check **F1 > Controls > Input mode**.
+- **Grey Screen After Loading:**
+  - Expected and not a hang: the title is sitting on its idle screen (IIS), which renders as a plain grey screen until it receives a Start press. Press **Enter** (keyboard) or **Start**/**A** (controller) and the title menu appears. The process is mostly idle and `play.log` shows no errors.
+  - If the screen stays grey/black for minutes with audio playing but no picture ever appearing (no logos, no menu), that is a different fault — attach the log zip (see section 5) instead of clearing the cache.
+- **1440p Monitor Shows a White Picture When Pressing `Alt+Enter` on Series X:**
   - Known quirk when stretching a `3840x2160` Series X swapchain via `Alt+Enter` on certain `2560x1440` displays (opening the pause menu temporarily restores it).
-  - **Workaround:** Play in the normal window (Windows DWM scales it cleanly without white-out), use a third-party borderless window utility (e.g. Borderless Gaming), or run `series-s.cmd`.
+  - **Workaround:** Play in the normal window (Windows DWM scales it cleanly without white-out), set **F1 > Picture > Resolution** to your display's size, or set **F1 > Picture > Console** to Series S.
+- **Red, Green or Yellow Specks on Glass, Paint and Rims With Ray Tracing Off:**
+  - Fixed in darner: where the reflections' miss pass is left out, its image is cleared, so rays that find nothing reflect nothing. `DARNER_RAYMISS_CLEAR=0` turns the clear off (for comparisons only).
 - **Missing Voices / Audio During Phone Calls:**
-  - **Fixed in [`v2026.12.05-enhanced-v5`](https://git.gtahub.st/TrustNo1/Darner/releases/latest)+** — ported full `DECODE_CONVERT_OPUS` and `CONVERT_PCM` sample-rate conversion (`xapu.dll`) along with XMA2 overlap-buffer carry/resume (`acphal.dll` / `darner-formats`). Replace `Darner\bin\darner.exe` with the latest release.
-  - *(Note: if the caller icon or subtitles shimmer/flicker while FSR Frame Generation is enabled, try toggling **Frame Generation: Off** in `F10`.)*
-- **Windows Defender Flagging `darner.exe` / `darner.zip`:**
+  - darner converts the game's Opus and PCM voice streams itself (`DECODE_CONVERT_OPUS`, `CONVERT_PCM`). Use the newest release; if voices are still missing, attach the log zip.
+  - *(Note: if the caller icon or subtitles shimmer/flicker while Frame Generation is enabled, try **F1 > Frame generation > Frame generation**: off.)*
+- **Windows Defender Flagging `darner.exe`:**
   - False positive: `darner.exe` is an unsigned Rust compatibility layer that maps and patches an Xbox PE executable in memory, which triggers generic heuristic detections. Full GPL-3.0 source is in this repository if you prefer to audit and run `cargo build --release -p darner` yourself.
 - **GTX 10-Series (Pascal, e.g., GTX 1080 Ti) / Older GPUs Without DXR or Mesh Shaders:**
-  - The game heavily uses DirectX 12 Ultimate features (Shader Model 6.6, hardware ray tracing / DXR, tiled resources). Cards without DXR / SM 6.6 (GTX 10-series, GTX 16-series) are not supported by Darner's GPU layer. If `logs/play.log` reports `host GPU has no mesh shaders (or no shader model 6.6)`, the host cannot create the affected translated mesh-shader pipeline; missing geometry or black areas can therefore be a hardware-capability limitation, not damaged game textures. Reinstalling the game or clearing its texture cache cannot add these D3D12 features.
-  - On a card with no DXR at all (tier 0.0, e.g. GTX 1650) darner stops when it makes its GPU device: `play.log` shows `host device: unsupported GPU`, and darner exits with code 78. `DARNER_ALLOW_NO_RT=1` starts the title anyway, without host ray tracing; it is expected to stall or crash once 3D gameplay begins. A tier 1.0 card (e.g. GTX 1660) runs with a `host device: DXR tier 1.0` warning: host ray tracing stays off, so indirectly lit places are dark. Under Wine/Proton the tier comes from vkd3d-proton: make sure `VKD3D_CONFIG` has no `nodxr`.
+  - The game heavily uses DirectX 12 Ultimate features (Shader Model 6.6, hardware ray tracing / DXR, tiled resources). Cards without them (GTX 10-series, GTX 16-series, RX 5000 / RDNA 1, Vega, many integrated GPUs) are not supported by Darner's GPU layer.
+  - A card without mesh shaders (SM 6.6) or `SV_Barycentrics` stops at the start: `play.log` shows `host device: unsupported GPU: it does not support ...`, and darner exits with code 78. Reinstalling the game or clearing its texture cache cannot add these D3D12 features.
+  - On a card with no DXR at all (tier 0.0, e.g. GTX 1650) darner also stops with code 78 (`host device: unsupported GPU: it reports no DirectX ray tracing`). `DARNER_ALLOW_NO_RT=1` starts the title anyway, without host ray tracing; it is expected to stall or crash once 3D gameplay begins. A tier 1.0 card (e.g. GTX 1660) runs with a `host device: DXR tier 1.0` warning: host ray tracing stays off, so indirectly lit places are dark. Under Wine/Proton the tier comes from vkd3d-proton: make sure `VKD3D_CONFIG` has no `nodxr`.
 - **Linux / Proton (`vkd3d-proton`):**
-  - **Setup:** see [linux-proton.md](linux-proton.md) (Steam, Proton Experimental, `darner.exe` in the game folder). Releases ship no Linux zip or `linux/` scripts.
-  - Black world/models but UI fine: install Microsoft's `d3dcompiler_47.dll` into the game's Proton prefix (`winetricks -q d3dcompiler_47`). On v2026.12.12.03 with NVIDIA it is not needed; without it only the menu overlay's blend pass is missing.
-  - **NVIDIA GPUs with 12 GB VRAM running Series X:** if card memory is exhausted while entering the world, try `DARNER_WINE_NO_SPARSE=0` for one run (in the launch options, before `%command%`). This restores reserved/tiled buffers; one RTX 5070 12 GB A/B report measured about 0.2–0.6 GiB less whole-card use ([#897](https://git.gtahub.st/TrustNo1/Darner/issues/897)). Treat this as a per-system workaround, not a new default: `DARNER_WINE_NO_SPARSE=1` remains the NVIDIA Wine default to avoid a known Proton/vkd3d-proton GPU-VA mapping failure (`intermapRegisterDmaMapping`). If that failure appears, switch back to `1`.
-  - **AMD RDNA 2 / RADV warm-cache corruption (`#732`):** set `DARNER_PIPELINE_BLOBS=0` in the launch options (before `%command%`) (skips disk blob deserialization while keeping `created-pipelines.bin` and Mesa's cache).
-  - **AMD RADV copy queue (opt-in, `#498`):** set `DARNER_RADV_TRANSFER_QUEUE=1` (or `RADV_EXPERIMENTAL=transfer_queue`) on Mesa RADV — reported ~2x frame-time improvement on RX 7900 XTX.
+  - **Setup:** see [linux-proton.md](linux-proton.md) (Steam, Proton Experimental, `darner.exe` in the game folder). Releases ship `darner.exe` alone, with no Linux zip or `linux/` scripts.
+  - **Proton 11.0-3 on NVIDIA** stops with a box and exit code 79: use Proton Experimental.
+  - Black world/models but UI fine: install Microsoft's `d3dcompiler_47.dll` into the game's Proton prefix (`winetricks -q d3dcompiler_47`). With NVIDIA it is not needed: since v2026.12.14.01 Wine's own compiler builds the helper shaders, the menu overlay's blend pass included.
+  - **NVIDIA GPUs with 12 GB VRAM running Series X:** if card memory is exhausted while entering the world, try `DARNER_WINE_NO_SPARSE=0` for one run (in the launch options, before `%command%`). This restores reserved/tiled buffers; one RTX 5070 12 GB A/B report measured about 0.2–0.6 GiB less whole-card use ([#897](https://git.gtahub.st/TrustNo1/Darner/issues/897)). Treat this as a per-system workaround, not a new default: no reserved buffers stays the default under Wine, to avoid a known Proton/vkd3d-proton GPU-VA mapping failure on NVIDIA (`intermapRegisterDmaMapping`). If that failure appears, remove the variable again.
+  - **AMD RDNA 2 / RADV warm-cache corruption (`#732`):** set `DARNER_PIPELINE_BLOBS=0` in the launch options (before `%command%`) (skips darner's pipeline blobs on disk while keeping Mesa's cache).
+  - **AMD RADV copy queue (opt-in, `#498`):** Mesa's own `RADV_EXPERIMENTAL=transfer_queue` (darner's old `DARNER_RADV_TRANSFER_QUEUE` is gone) — reported ~2x frame-time improvement on RX 7900 XTX.
   - `Unable to read VR Path Registry ... openvrpaths.vrpath` (`#472`) is harmless on non-VR setups — do not install SteamVR; inspect earlier `play.log` lines for the actual error.
 - **AMD Radeon `0x887A0006` / `0x887A0005` (`-2005270523`) at World Entry:**
-  - Use the **`v1.1.8-amd` (or newer `-amd` pre-release)** build, which adds **`DARNER_NO_LIVE_QUADS`** (`#353`/`#430` live-quads kill-form fix) and raw null UAV views (`#761`/`#762`). If it still occurs, run once with `DARNER_D3D12_DRED=1` and attach `zip-logs`.
+  - Use the newest release, follow the AMD steps in section 2A, and if it still occurs, run once with `DARNER_D3D12_DRED=1` and attach the log zip.
 - **240Hz+ DSC Monitor Shows "No Signal" in Borderless Fullscreen:**
-  - **Fixed in v1.1.8 (`#804`)** — update to `v1.1.8+`.
-- **DualSense R2 Trigger Stuck Stiff / Pressed with `DARNER_DS_TRIGGERS=1`:**
-  - **Fixed in v1.1.8 (`#875`)** — zero-strength mode `0x26` now emits `effect_off()` (`0x05`) and triggers release cleanly on exit.
+  - **Fixed (`#804`)** — use the newest release.
 - **`controls.ini` Seems Ignored / Wrong Keys:**
-  - The log (`logs\play.log`) now tells you exactly: search `controls.ini` — either `loaded custom controls.ini path=... entries=N` or `no controls.ini found (default keybinds in use)` listing every path searched. Put `controls.ini` next to `options.ini` (the `Darner\` folder root), or set `DARNER_CONTROLS_INI` to its full path. In-game, **F10 → Controls** (v1.1.3+) edits and saves it live.
+  - **F1 > Controls** edits the keys and saves them to `controls.ini` beside `darner.exe` (or to the file `DARNER_CONTROLS_INI` names). When a `controls.ini` is read, `play.log` says `loaded custom controls.ini` with its path. `DARNER_CONTROLS_INI` is looked at first; other places include beside `darner.exe` and beside `settings.ini`, and the first file found wins.
 - **Pipelines Compile Again on Every Launch (Same Version):**
-  - Check the release's **Shader/pipeline cache** label first (NONE updates never recompile). If it still recompiles: (1) you are launching from a different folder than last time — `cache\` lives in the `Darner\` folder, so don't alternate between two extracts; (2) something deletes `cache\` (antivirus cleanup, extracting updates over the folder with "delete extra files"); (3) you updated across a FULL-cache release. Copy `cache\` + `data\` + `game-dir.txt` when moving folders.
+  - Each new `darner.exe` preloads once (see First Start above). If the same one still recompiles: (1) the shader cache was moved or deleted — it lives in `%LOCALAPPDATA%\darner\cache-next` (or the folder picked in **F1 > Tools > Shader cache folder**, or `DARNER_CACHE_DIR`), and antivirus cleanup or disk cleaners can delete it; (2) **F1 > Shaders > Clear shader cache** was used. Move the Darner folder or the cache with **F1 > Tools** (the next start moves the files) rather than by hand.
 - **Pipelines That Were Compiled Before Hitch on First Use Again (Suspect Warm Manifest):**
-  - The start skips pipelines whose compiled file is already on disk using `warm-manifest-v1.bin` in `cache\pipelines\blobs-...\` (or under `DARNER_PIPELINE_CACHE_DIR`). It is rebuilt by itself for a new darner build, driver, D3D12 runtime, replacement shaders, translation setting, or any other `DARNER_`/`VKD3D_` setting except runtime-only ones (`DARNER_LOG`, `DARNER_PRELOAD*`, `DARNER_KEEP_*`, `DARNER_QUAD_PREWARM`, ...), and an entry whose file is missing is compiled as usual. If you still suspect it, close darner and delete just `warm-manifest-v1.bin` (the next start translates every listed pipeline once and writes it again), or run once with `DARNER_WARM_MANIFEST=verify` and look for `pipeline warm manifest: an entry names another blob` in `play.log`. `DARNER_WARM_MANIFEST=0` turns it off. Do not delete the rest of `cache\` for this.
+  - The start skips pipelines whose compiled file is already on disk using `warm-manifest-v1.bin` beside the pipeline blobs in the shader cache (or under `DARNER_PIPELINE_CACHE_DIR`). It is rebuilt by itself for a new darner build, driver, D3D12 runtime, replacement shaders, translation setting, or any other `DARNER_`/`VKD3D_` setting except runtime-only ones (`DARNER_LOG`, `DARNER_PRELOAD*`, `DARNER_KEEP_*`, `DARNER_QUAD_PREWARM`, ...), and an entry whose file is missing is compiled as usual. If you still suspect it, close darner and delete just `warm-manifest-v1.bin` (the next start translates every listed pipeline once and writes it again), or run once with `DARNER_WARM_MANIFEST=verify` and look for `pipeline warm manifest: an entry names another blob` in `play.log`. `DARNER_WARM_MANIFEST=0` turns it off. Do not clear the rest of the cache for this.
 - **Stuck in First-Person View After an Update:**
-  - It's a saved setting, not your save file: press **F7** to toggle it back, or set `first_person = off` in `data\7952987A\settings.ini` (F10 → Picture → *First-person view* also shows its state). An accidental F7 press is the usual cause.
+  - It's a saved setting, not your save file: press **F7** to toggle it back, or turn **F1 > Controls > First-person view** off (`first_person = off` in `settings.ini`). An accidental F7 press is the usual cause.
 - **Pixelated / Blocky Shadows (Worse Above 1080p):**
-  - Try in order: in-game RT Local Shadows on **Low**, `series-s.cmd` (its shadow setup differs), and F10 *Texture detail* at full. If the blocks appear only while pipelines are still compiling at launch and clear after a minute, that's pipeline warm-up, not settings. Still blocky afterwards? Attach `zip-logs` — we need the first `refused`/`dropped` lines.
-  - **NVIDIA sun-shadow workaround (e.g. RTX 3080 Ti, Series X & S):** if coarse square shadow blocks persist on sunlit surfaces, set `directional_screen_space_shadow_quality = 0`, `rt_directional_shadows = low`, and `shadow_soft_shadows = low` in `data\7952987A\settings.ini`.
-- **Stutter Every 5 Seconds / Progressive Slowdown & Audio Crackle Over Time:**
-  - **Update to v1.1.8+**, which removes the blocking 5-second GPU `settle()` hitch (`#464`), fixes the progressive host RAM leak (`#795`/`#826`), decouples XMA audio decoding from mixer stalls (`#515`), and adds `DARNER_AUDIO_LOCK=1` (`#860`).
-  - For shader-compile hitches while driving, launch with `DARNER_PIPELINE_WAIT_MS=8`, keep your Windows pagefile on an SSD with room, and check pacing data in the `F9` panel.
+  - Try in order: **F1 > Shadows > Ray-traced local shadows** on **low**, **F1 > Picture > Console**: Series S (its shadow setup differs), and **F1 > Memory > Texture quality** at full. If the blocks appear only while pipelines are still compiling at launch and clear after a minute, that's pipeline warm-up, not settings. Still blocky afterwards? Attach the log zip — we need the first `refused`/`dropped` lines.
+  - **NVIDIA sun-shadow workaround (e.g. RTX 3080 Ti, Series X & S):** if coarse square shadow blocks persist on sunlit surfaces, set in **F1 > Shadows**: *Sun screen-space shadows* `0`, *Ray-traced sun shadows* `low` and *Soft shadows* `low` (`directional_screen_space_shadow_quality`, `rt_directional_shadows`, `shadow_soft_shadows` in `settings.ini`).
+- **Stutter / Progressive Slowdown & Audio Crackle Over Time:**
+  - Use the newest release, and try **F1 > Memory > Keep audio in RAM** (`DARNER_AUDIO_LOCK=1`), which keeps the game's audio memory from being paged out in long sessions.
+  - For shader-compile hitches while driving, launch with `DARNER_PIPELINE_WAIT_MS=8`, keep your Windows pagefile on an SSD with room, and check pacing data in the stats panel (**F3**; **F2** shows what limits fps).
 
 ---
 
-## 5. How to Report a Bug Properly (`darner zip-logs`)
+## 5. How to Report a Bug Properly (ZIP LOGS)
 
-If your issue isn't solved above, bundle your logs with the following steps. The tool masks common Windows and Linux profile paths in text. Review file names and contents for personal information before sharing.
+If your issue isn't solved above, bundle your logs. The zip masks common Windows and Linux profile paths in text. Review file names and contents for personal information before sharing.
 
-1. Open **PowerShell** or **Command Prompt** and run:
-   ```powershell
-   & "C:\path\to\Darner\bin\darner.exe" zip-logs
-   ```
-2. Find the generated `darner-logs-<timestamp>.zip` inside **`Darner\logs\`**.
-3. Open a new issue at **[github.com/TrustNo1/Darner/issues](https://git.gtahub.st/TrustNo1/Darner/issues)** and attach:
+1. In the game, open **F1** and press **ZIP LOGS FOR A BUG REPORT** on the menu's bar. File Explorer opens with the zip.
+   - If the game does not get that far, run from PowerShell or Command Prompt:
+     ```powershell
+     & "C:\path\to\game\darner.exe" zip-logs
+     ```
+     It prints the zip's path (`Logs zipped (... KB): <path>`).
+2. Open a new issue at **[git.gtahub.st/TrustNo1/Darner/issues](https://git.gtahub.st/TrustNo1/Darner/issues)** and attach:
    - The `darner-logs-*.zip` file
-   - Your **GPU model + VRAM**, **driver version**, **CPU**, and **RAM** (builds that print the header below already have them in the log)
-   - Whether you launched **`series-s.cmd`** or **`series-x.cmd`**
+   - Your **GPU model + VRAM**, **driver version**, **CPU**, and **RAM** (the log's first lines already have them, see below)
+   - Which console you run as (**F1 > Picture > Console**: Series X or Series S)
 
-The `.bat` launchers from `docs/launchers` run `zip-logs` by themselves when the game ends with a code other than `0`, and print the zip's path before the window closes.
-
-**What the zip holds:** every `*.log` and `*.txt` in `logs\` and `bin\logs\`, `options.ini`, `BUILD.txt`, `controls.ini`, each title's `crashes.log` and `settings.ini`, and the text files beside the compiled pipelines (`static-samplers.txt`, `quad-pipelines.txt`, `drawn-pipelines.txt`, under `cache/pipelines/` in the zip). Compiled pipelines, saves and Aftermath dumps are not included.
+**What the zip holds:** every `*.log` and `*.txt` in the Darner folder's `logs\` (and in a `logs\` beside or above `darner.exe`, if there is one), `controls.ini`, each title's `crashes.log` and `settings.ini`, and the text files beside the compiled pipelines (`static-samplers.txt`, `quad-pipelines.txt`, `drawn-pipelines.txt`, under `cache/pipelines/` in the zip). Compiled pipelines, saves and Aftermath dumps are not included.
 
 ### What the first lines of `play.log` say
 
 Each run starts its log with which darner it is and what it runs on, so a report can be read without asking:
 
 ```
-darner           build v1.3.0-amd (AMD build), commit 0123456789ab
+darner         build v2026.12.14.02 (release line not named by the build), commit 0123456789ab
 exe            darner.exe 41234432 bytes, SHA-256 <64 hex digits>
 os             Windows 10.0 build 26100
 cpu            AMD Ryzen 7 7800X3D 8-Core Processor, 16 logical processors
