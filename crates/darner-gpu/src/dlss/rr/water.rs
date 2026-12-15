@@ -137,7 +137,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     float distance = water_hit_in[center].x;
     bool has_owner = (flags & 2u) != 0u;
     bool center_traced = has_owner
-        ? (water_owner_in[center] != 0xffffffffu && (water_owner_in[center] & 0xa0000000u) == 0x80000000u)
+        ? (water_owner_in[center] != 0xffffffffu && (water_owner_in[center] & 0x20000000u) == 0u)
         : (distance != 0.0);
     if (!center_traced || distance == 0.0) {
         distance = 0.0;
@@ -161,7 +161,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
             if (has_owner) {
                 uint ow = water_owner_in[sp];
-                if (ow == 0xffffffffu || (ow & 0xa0000000u) != 0x80000000u) {
+                if (ow == 0xffffffffu || (ow & 0x20000000u) != 0u) {
                     continue;
                 }
             }
