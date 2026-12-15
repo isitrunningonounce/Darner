@@ -122,7 +122,6 @@ pub const ACTIONS: &[Def] = &[
     t("never_drown", P),
     t("super_strength", P),
     t("noclip", P),
-    t("fly", P),
     t("infinite_ammo", G),
     t("one_hit_kill", G),
     t("more_damage", G),
@@ -1382,6 +1381,8 @@ enum N {
     GetGameplayCamRot,
     SetEntityHeading,
     SetEntityCoordsNoOffset,
+    // Was Fly's (removed: noclip does it); kept so the table's order stays.
+    #[allow(dead_code)]
     SetPedGravity,
     GetCurrentPedWeapon,
     SetWeaponSoot,

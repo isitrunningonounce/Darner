@@ -1,4 +1,4 @@
-//! The trainer's second set of options: flying, the player's vehicle's
+//! The trainer's second set of options: noclip, the player's vehicle's
 //! controls, suspect stars, the screen, the character and the story. Like
 //! the first set (`super`), each one only calls the title's own script
 //! functions, matched by hash in 1.0.2.1.
@@ -227,7 +227,7 @@ pub(super) fn apply(s: &mut State, key: &str, c: &Ctx, first: bool, slow: bool) 
                 s.hide_player = p;
             }
         }
-        "super_strength" | "noclip" | "fly" | "free_camera" | "hide_hud" | "skip_cutscenes" | "auto_skip_fail" => {}
+        "super_strength" | "noclip" | "free_camera" | "hide_hud" | "skip_cutscenes" | "auto_skip_fail" => {}
         "more_damage" | "no_weapon_wear" | "seatbelt" | "tyres_never_burst" | "no_dents" | "neon" | "invisible_vehicle"
         | "lock_suspect_stars" | "night_vision" | "hide_me" => {}
         _ => return false,
@@ -275,10 +275,6 @@ pub(super) fn restore(s: &mut State, key: &str, c: &Ctx) -> bool {
             }
         }
         "noclip" => land(s),
-        "fly" => {
-            ent(N::SetPedGravity, c.ped, &[1]);
-            ent(N::SetPedCanRagdoll, c.ped, &[u64::from(!is_on(idx("no_ragdoll")))]);
-        }
         "free_camera" => cam_off(s),
         "super_strength" | "hide_hud" | "skip_cutscenes" | "auto_skip_fail" | "lock_suspect_stars" => {}
         _ => return false,
@@ -295,14 +291,11 @@ fn dents(v: [u64; 2], on: bool) {
 }
 
 /// Every script update, for the switches that act each frame.
-pub(super) fn frame(s: &mut State, c: &Ctx, on: u128, now: Instant, slow: bool) {
+pub(super) fn frame(s: &mut State, c: &Ctx, on: u128, now: Instant, _slow: bool) {
     let dt = s.last_frame.replace(now).map_or(0.0, |t| now.duration_since(t).as_secs_f32()).min(0.1);
     let want = |k: &str| on >> idx(k) & 1 == 1;
     if want("noclip") {
         noclip(s, c, dt);
-    }
-    if want("fly") && !want("noclip") && c.veh.is_none() {
-        fly(c, slow);
     }
     if want("free_camera") {
         free_cam(s, c, dt);
@@ -353,21 +346,6 @@ fn land(s: &mut State) {
         put(e, [p[0], p[1], z + 1.0]);
     }
     ent(N::SetVehicleOnGroundProperly, e, &[0, 0, 0]);
-}
-
-fn fly(c: &Ctx, slow: bool) {
-    if slow {
-        ent(N::SetPedGravity, c.ped, &[0]);
-        ent(N::SetPedCanRagdoll, c.ped, &[0]);
-    }
-    let Some(rot) = cam_rot() else { return };
-    let m = steering();
-    let v = step(rot, m, FLY_SPEED);
-    if m[0] != 0.0 {
-        ent(N::SetEntityHeading, c.ped, &[f(rot[2])]);
-    }
-    let v = v3(v);
-    ent(N::SetEntityVelocity, c.ped, &[v[0], v[1]]);
 }
 
 fn free_cam(s: &mut State, c: &Ctx, dt: f32) {

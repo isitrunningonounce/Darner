@@ -1430,8 +1430,6 @@
         "trainer.super_strength.about": "Melee hits throw the person you hit.",
         "trainer.noclip.label": "Noclip",
         "trainer.noclip.about": "Fly through anything, with your vehicle if you are in one: W A S D or the left stick to move, Space / Ctrl or the triggers for up and down, Shift for faster. Turned off, you land on the ground below.",
-        "trainer.fly.label": "Fly",
-        "trainer.fly.about": "No gravity on foot: move along the camera with W A S D or the left stick, Space / Ctrl or the triggers for up and down, Shift for faster.",
         "trainer.more_damage.label": "More damage",
         "trainer.more_damage.about": "Your hits do three times the damage (One-hit kill wins when both are on).",
         "trainer.no_weapon_wear.label": "Weapons stay clean",
