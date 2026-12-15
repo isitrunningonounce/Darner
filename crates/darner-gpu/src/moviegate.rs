@@ -47,6 +47,9 @@ static LEASE: Lease = Lease::new();
 /// Movies open (counted for the log only: the gate goes by the lease).
 static OPEN: AtomicUsize = AtomicUsize::new(0);
 static TAKES: AtomicU64 = AtomicU64::new(0);
+/// Whether the title says a cutscene is playing (`darner-hle`'s trainer asks it
+/// a few times a second while `DARNER_CUTSCENE_GATE` is on).
+static CUTSCENE: AtomicBool = AtomicBool::new(false);
 /// The class of the last present ([`held_now`]).
 static HELD: AtomicBool = AtomicBool::new(false);
 /// When the scene was last upscaled.
@@ -56,6 +59,29 @@ static UPSCALED: Mutex<Option<Instant>> = Mutex::new(None);
 fn now_ms() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// `DARNER_CUTSCENE_GATE=1` (F1 > Frame generation > Frame gen paused in cutscenes):
+/// frame generation is held off while the title's own cutscene check says one plays.
+/// Unlike the movie gate it does not go by the Bink player, which the world works on
+/// nearly every frame, so it pauses only real cutscenes. Needs the trainer's script
+/// functions (build 1.0.2.1).
+pub fn cutscene_gate_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = darner_core::switch::on("DARNER_CUTSCENE_GATE");
+        if on {
+            tracing::info!("frame generation pauses during cutscenes (DARNER_CUTSCENE_GATE=1)");
+        }
+        on
+    })
+}
+
+/// The title's cutscene check, as last asked.
+pub fn set_cutscene(playing: bool) {
+    if CUTSCENE.swap(playing, AcqRel) != playing {
+        tracing::info!(playing, "cutscene gate: frame generation {}", if playing { "paused" } else { "back" });
+    }
 }
 
 /// `DARNER_MOVIE_GATE=1`: frame generation is held off for presents classed as a movie.
@@ -135,8 +161,10 @@ fn scene_upscaled_lately() -> bool {
 /// it. Always `false` without `DARNER_MOVIE_GATE=1`.
 pub(crate) fn take() -> bool {
     let at = PRESENTS.fetch_add(1, AcqRel) + 1;
-    let held = on() && LEASE.movie(at, now_ms()) && !scene_upscaled_lately();
-    if held {
+    let cutscene = CUTSCENE.load(Acquire) && cutscene_gate_on();
+    let movie = on() && LEASE.movie(at, now_ms()) && !scene_upscaled_lately();
+    let held = movie || cutscene;
+    if movie {
         let n = TAKES.fetch_add(1, Relaxed) + 1;
         if n == 1 || n.is_power_of_two() && n >= 1024 {
             tracing::info!(presents = n, open = OPEN.load(Relaxed), "frame generation held off for a movie (DARNER_MOVIE_GATE)");

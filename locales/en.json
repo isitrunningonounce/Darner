@@ -608,6 +608,8 @@
         "look.start.mirror_light.label": "Mirror light",
         "look.start.mouse_capture.about": "On: with mouse and keyboard, a click keeps the mouse in the game window and hides its pointer while you play. Off: the pointer stays free and only the keys play.",
         "look.start.mouse_capture.label": "Mouse capture",
+        "look.start.cutscene_gate.about": "On: frame generation pauses while a cutscene plays and comes back when it ends, so cutscene sound and timing stay right. Gameplay keeps frame generation. Use this instead of Frame gen paused in movies, which pauses nearly all the time in the world. Needs game build 1.0.2.1. Takes effect after a restart. Default: Off.",
+        "look.start.cutscene_gate.label": "Frame gen paused in cutscenes",
         "look.start.movie_gate.about": "ON: FRAME GENERATION PAUSES WHILE THE GAME PLAYS A MOVIE. IN THE WORLD THE GAME WORKS ON A MOVIE NEARLY EVERY FRAME, SO ON MAY LEAVE FRAME GENERATION OFF THE WHOLE TIME.",
         "look.start.movie_gate.label": "FRAME GEN PAUSED IN MOVIES",
         "look.start.narrow_barriers.about": "In Darner: the waits between GPU work cover only what is used. Needs Darner's copies done on the card in place.",

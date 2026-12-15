@@ -670,6 +670,25 @@ fn truthy(r: Option<[u64; 4]>) -> bool {
 }
 
 /// Calls `n` if it matched.
+/// `DARNER_CUTSCENE_GATE`: tells frame generation whether a cutscene plays, four
+/// times a second (on the script thread, as `call` needs).
+fn cutscene_poll() {
+    if !darner_gpu::moviegate::cutscene_gate_on() {
+        return;
+    }
+    static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    let now = Instant::now();
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|at| now.duration_since(at) < Duration::from_millis(250)) {
+            return;
+        }
+        *last = Some(now);
+    }
+    let playing = call(N::IsCutscenePlaying, &[]).is_some_and(|r| r[0] & 0xff != 0);
+    darner_gpu::moviegate::set_cutscene(playing);
+}
+
 fn call(n: N, args: &[u64]) -> Option<[u64; 4]> {
     if !MATCHED[n as usize].load(Ordering::Relaxed) {
         return None;
@@ -746,6 +765,7 @@ pub(crate) fn tick() {
     if !ready() {
         return;
     }
+    cutscene_poll();
     // Don't tempt me: the switches' restores still run once, nothing else.
     let on = if locked() { 0 } else { ON.load() };
     let asked = ASKED.swap(0);
