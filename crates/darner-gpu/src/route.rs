@@ -1,8 +1,15 @@
-//! The in-game route of the city camera bench kit: a benchmark tool, not a
-//! game feature. Nothing of it runs unless `DARNER_BENCH_ROUTE` names a
-//! route file and the remote block is open (`DARNER_REMOTE`,
-//! `crate::remote`); then the block steps it at every pad poll and
-//! Present, and it starts once the kit's tool raises route_go in the block.
+//! The in-game route of the city camera bench kit. Two ways to run it:
+//!
+//! - The kit's: nothing of it runs unless `DARNER_BENCH_ROUTE` names a
+//!   route file and the remote block is open (`DARNER_REMOTE`,
+//!   `crate::remote`, only in a build with `bench-remote`); then the block
+//!   steps it at every pad poll and Present, and it starts once the kit's
+//!   tool raises route_go in the block.
+//! - Driven ([`drive`], every build): F1's settings advisor flies the
+//!   built-in city route ([`CITY`]) in this process for its benchmark. The
+//!   same steps run from the same hooks (`crate::remote::presented` and
+//!   `poll_pads` call [`driven_step`] before they look for a block), and the
+//!   run measures the title Presents inside a window of route seconds.
 //!
 //! Why: the kit flew the player with a tool outside the process that read
 //! the title's memory about 200 times a second and had rows written at every
@@ -248,6 +255,19 @@ impl Route {
             .map_or(0, |i| i as u32 + 1)
     }
 
+    /// The part named `name` as (from, to) route seconds.
+    pub fn part(&self, name: &str) -> Option<(f64, f64)> {
+        self.parts
+            .iter()
+            .find(|(n, _, _)| n == name)
+            .map(|&(_, a, b)| (a, b))
+    }
+
+    /// The named parts in file order.
+    pub fn parts(&self) -> impl Iterator<Item = (&str, f64, f64)> {
+        self.parts.iter().map(|(n, a, b)| (n.as_str(), *a, *b))
+    }
+
     /// The first point.
     pub fn first(&self) -> [f64; 3] {
         self.at(self.keys[0][0]).0
@@ -297,6 +317,41 @@ struct Run {
     seq: u32,
     /// The dev camera: `Some` in camera mode.
     camera: Option<CameraMode>,
+    /// The route second the flight ends at (the route's end, or earlier for
+    /// a flight of a part), and how long the last point is held after it.
+    stop_at: f64,
+    hold_last: f64,
+    /// The route seconds whose title Presents are measured (driven runs).
+    measure: Option<(f64, f64)>,
+    /// Milliseconds between the title Presents inside `measure`.
+    samples: Vec<f32>,
+    /// The last title Present seen.
+    last_present: Option<Instant>,
+}
+
+impl Run {
+    fn new(route: Route, camera: Option<CameraMode>) -> Run {
+        let end = route.end();
+        Run {
+            route,
+            asked: Instant::now(),
+            phase: HOLDING_FIRST,
+            body_since: None,
+            began: None,
+            end_hold: None,
+            checked: 0,
+            with_body: 0,
+            known: (0, 0, 0),
+            heading: 0.0,
+            seq: 0,
+            camera,
+            stop_at: end,
+            hold_last: HOLD_LAST_S,
+            measure: None,
+            samples: Vec::new(),
+            last_present: None,
+        }
+    }
 }
 
 /// The dev camera's state.
@@ -376,29 +431,27 @@ pub fn step(
             NO_ROUTE_FILE.store(true, Ordering::Relaxed);
             return Some((state_word(NO_ROUTE, 0), None));
         };
-        *slot = Some(Run {
-            route,
-            asked: Instant::now(),
-            phase: HOLDING_FIRST,
-            body_since: None,
-            began: None,
-            end_hold: None,
-            checked: 0,
-            with_body: 0,
-            known: (0, 0, 0),
-            heading: 0.0,
-            seq: 0,
-            camera: camera_mode().then(|| CameraMode {
-                char_z: std::env::var("DARNER_BENCH_ROUTE_CHAR_Z")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(90.0),
-                found: None,
-            }),
+        let camera = camera_mode().then(|| CameraMode {
+            char_z: std::env::var("DARNER_BENCH_ROUTE_CHAR_Z")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(90.0),
+            found: None,
         });
+        *slot = Some(Run::new(route, camera));
     }
     let run = slot.as_mut()?;
-    let now = Instant::now();
+    Some(advance(run, image, frame, Instant::now()))
+}
+
+/// One step of `run` at `now` (see [`step`]): the new route_state and the
+/// tags for this Present.
+fn advance(
+    run: &mut Run,
+    image: Option<u64>,
+    frame: Option<u64>,
+    now: Instant,
+) -> (u32, Option<crate::remote::Tags>) {
     let (tgt, vel, t) = match run.phase {
         HOLDING_FIRST => (run.route.first(), [0.0; 3], 0.0),
         FLYING => {
@@ -408,8 +461,8 @@ pub fn step(
             let (p, v) = run.route.at(t);
             (p, v, t)
         }
-        HOLDING_LAST => (run.route.at(run.route.end()).0, [0.0; 3], run.route.end()),
-        _ => return Some((state_word(run.phase, permille(run)), None)),
+        HOLDING_LAST => (run.route.at(run.stop_at).0, [0.0; 3], run.stop_at),
+        _ => return (state_word(run.phase, permille(run)), None),
     };
     let body = match (image, run.camera.as_ref().map(|c| c.char_z)) {
         (None, _) => false,
@@ -424,7 +477,7 @@ pub fn step(
                 tracing::warn!(
                     "bench route: given up, the dev camera's director was not found or not writable"
                 );
-                return Some((state_word(run.phase, permille(run)), None));
+                return (state_word(run.phase, permille(run)), None);
             }
             place(
                 run,
@@ -464,7 +517,17 @@ pub fn step(
                 run.checked += 1;
                 run.with_body += u64::from(body);
             }
-            if t >= run.route.end() {
+            if frame.is_some() {
+                if let (Some((from, to)), Some(last)) = (run.measure, run.last_present)
+                    && t >= from
+                    && t <= to
+                {
+                    run.samples
+                        .push(now.duration_since(last).as_secs_f32() * 1000.0);
+                }
+                run.last_present = Some(now);
+            }
+            if t >= run.stop_at {
                 run.phase = HOLDING_LAST;
                 run.end_hold = Some(now);
             }
@@ -472,7 +535,7 @@ pub fn step(
         HOLDING_LAST => {
             if run
                 .end_hold
-                .is_some_and(|e| now.duration_since(e).as_secs_f64() >= HOLD_LAST_S)
+                .is_some_and(|e| now.duration_since(e).as_secs_f64() >= run.hold_last)
             {
                 release_camera(run);
                 run.phase = DONE;
@@ -514,7 +577,127 @@ pub fn step(
                 f(tgt[2]),
             ]
         });
-    Some((state_word(run.phase, permille(run)), tags))
+    (state_word(run.phase, permille(run)), tags)
+}
+
+// ------------------------------------------------------------ driven runs
+
+/// The city camera route, built into the layer for F1's benchmark
+/// (`darner_hle`'s settings advisor): the kit's `cam-city.txt`.
+pub const CITY: &str = include_str!("../../../tools/bench-kit/routes/cam-city.txt");
+
+/// [`CITY`] read for the dev camera (not raised).
+pub fn city() -> Option<Route> {
+    Route::parse(CITY, 0.0)
+}
+
+/// How a driven run flies its route.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drive {
+    /// The dev camera flies the route and the player is held at
+    /// `char_z` over it (as `DARNER_BENCH_ROUTE_CAMERA=1`); else the player
+    /// flies it.
+    pub camera: bool,
+    pub char_z: f64,
+    /// The route seconds whose title Presents are measured.
+    pub measure: Option<(f64, f64)>,
+    /// The route second the flight ends at (`None`: the route's end).
+    pub stop_at: Option<f64>,
+    /// How long the last point is held after the flight, in seconds.
+    pub hold_last: f64,
+}
+
+/// A driven run that ended: its phase ([`DONE`] or [`GAVE_UP`]), the body's
+/// share of the checked steps in thousandths, and the milliseconds between
+/// the measured title Presents.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flight {
+    pub phase: u32,
+    pub body_permille: u32,
+    pub samples: Vec<f32>,
+}
+
+/// The run started in this process ([`drive`]): stepped at every title
+/// Present and pad poll, in every build (no remote block, no switch).
+static DRIVEN: Mutex<Option<Run>> = Mutex::new(None);
+
+/// Starts flying `route` in this process; false when a driven run is still
+/// there (take or stop it first).
+pub fn drive(route: Route, how: Drive) -> bool {
+    let mut slot = DRIVEN.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.is_some() {
+        return false;
+    }
+    let camera = how.camera.then_some(CameraMode {
+        char_z: how.char_z,
+        found: None,
+    });
+    let mut run = Run::new(route, camera);
+    run.stop_at = how.stop_at.map_or(run.stop_at, |s| s.clamp(0.0, run.stop_at));
+    run.hold_last = how.hold_last.max(0.0);
+    run.measure = how.measure;
+    tracing::info!(
+        seconds = run.stop_at,
+        camera = how.camera,
+        "route: flying the built-in route in this process"
+    );
+    *slot = Some(run);
+    true
+}
+
+/// The driven run's phase and route second; `None` without one.
+pub fn driven() -> Option<(u32, f64)> {
+    let slot = DRIVEN.lock().unwrap_or_else(|e| e.into_inner());
+    let run = slot.as_ref()?;
+    let t = match run.phase {
+        HOLDING_FIRST => 0.0,
+        FLYING => run.began.map_or(0.0, |b| b.elapsed().as_secs_f64()),
+        _ => run.stop_at,
+    };
+    Some((run.phase, t))
+}
+
+/// The driven run once it ended (done or given up), taken out; `None`
+/// without one or while it still flies.
+pub fn take_flight() -> Option<Flight> {
+    let mut slot = DRIVEN.lock().unwrap_or_else(|e| e.into_inner());
+    if !slot.as_ref().is_some_and(|r| matches!(r.phase, DONE | GAVE_UP)) {
+        return None;
+    }
+    let mut run = slot.take()?;
+    release_camera(&mut run);
+    Some(Flight {
+        phase: run.phase,
+        body_permille: permille(&run),
+        samples: std::mem::take(&mut run.samples),
+    })
+}
+
+/// Ends the driven run at once: the title gets its camera back and the
+/// writes stop.
+pub fn stop_driven() {
+    let run = DRIVEN.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(mut run) = run {
+        release_camera(&mut run);
+        tracing::info!("route: the built-in route stopped");
+    }
+}
+
+/// One step of the driven run, at title Present `frame` or a pad poll
+/// (`crate::remote::presented`, `crate::remote::poll_pads`).
+pub(crate) fn driven_step(frame: Option<u64>) {
+    let mut slot = DRIVEN.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(run) = slot.as_mut() else {
+        return;
+    };
+    let image = crate::remote::title_image().map(|(base, _)| base);
+    advance(run, image, frame, Instant::now());
+}
+
+/// Whether pipelines are still queued or being made (the benchmark waits
+/// for none before it measures).
+pub fn pipelines_busy() -> bool {
+    crate::pipeline::driver_busy()
 }
 
 fn permille(run: &Run) -> u32 {
@@ -772,6 +955,51 @@ mod tests {
         // half to even: 16 / 32 = 0.5 -> 0, 48 / 32 = 1.5 -> 2
         let b = cell_row([16.0, 48.0, 0.0]);
         assert_eq!((h(&b, 12), h(&b, 14)), (0, 2));
+    }
+
+    #[test]
+    fn the_built_in_city_route_is_read() {
+        let r = city().expect("the built-in route parses");
+        assert!((r.end() - 172.09).abs() < 1e-9, "length {}", r.end());
+        assert_eq!(r.first(), [-690.0, 300.0, 10.1]);
+        assert_eq!(r.part("fast"), Some((5.0, 74.2)));
+        assert_eq!(r.part("slow"), Some((78.6, 170.1)));
+        assert_eq!(r.parts().count(), 2);
+        // raised for the player, as the kit's DARNER_BENCH_ROUTE_UP
+        assert_eq!(Route::parse(CITY, 50.0).unwrap().first()[2], 60.1);
+    }
+
+    #[test]
+    fn a_driven_run_without_the_title_gives_up_and_is_taken() {
+        let mut run = Run::new(Route::parse(ROUTE, 0.0).unwrap(), None);
+        run.measure = Some((1.0, 3.0));
+        let t0 = Instant::now();
+        let (state, tags) = advance(&mut run, None, Some(1), t0);
+        assert_eq!((state & 0xff, tags), (HOLDING_FIRST, None));
+        let late = t0 + std::time::Duration::from_secs(31);
+        run.asked = t0;
+        let (state, _) = advance(&mut run, None, Some(2), late);
+        assert_eq!(state & 0xff, GAVE_UP);
+        assert!(run.samples.is_empty());
+    }
+
+    #[test]
+    fn a_flight_measures_only_its_window_and_stops_early() {
+        let mut run = Run::new(Route::parse(ROUTE, 0.0).unwrap(), None);
+        run.measure = Some((1.0, 2.0));
+        run.stop_at = 3.0;
+        run.hold_last = 0.0;
+        run.phase = FLYING;
+        let t0 = Instant::now();
+        run.began = Some(t0);
+        let ms = std::time::Duration::from_millis;
+        for i in 0..=40u64 {
+            advance(&mut run, None, Some(i), t0 + ms(i * 100));
+        }
+        // Presents at 1.0 .. 2.0 s fall in the window: 11 intervals of 100 ms.
+        assert_eq!(run.samples.len(), 11, "{:?}", run.samples);
+        assert!(run.samples.iter().all(|&x| (x - 100.0).abs() < 0.5));
+        assert_eq!(run.phase, DONE);
     }
 
     #[test]
