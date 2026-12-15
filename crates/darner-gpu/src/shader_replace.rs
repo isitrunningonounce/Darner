@@ -938,7 +938,7 @@ enum NvidiaShadowPolicy {
     SkipMissingOd,
 }
 
-/// Selects how `191ecaed66eea3b1` (`CS_ShadowRenderTiledCascades`) is loaded:
+/// Selects how `191ecaed66eea3b1` (the tiled shadow rasterizer, cascades) is loaded:
 /// - Only NVIDIA Blackwell (`RTX 50xx`) on `616.00..621.00` triggers `ptxas` OOM
 ///   (#249/#230/#520/#750); it automatically selects the `-Od` sidecar (falling back to
 ///   `SkipMissingOd` if `nvidia-od/` is absent).

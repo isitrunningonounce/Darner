@@ -97,17 +97,16 @@ thread_local! {
     };
 }
 
-/// The pixel shaders of the title's decoration bake (the title:
-/// `PS_BakeDecorations_*`), by the first 16 hex digits of their hash as the
-/// frame listings print it. They draw into a 256x256 corner of 2048x2048
-/// targets and name no texture in a table.
+/// The pixel shaders of the title's decoration bake, by the first 16 hex
+/// digits of their hash as the frame listings print it. They draw into a
+/// 256x256 corner of 2048x2048 targets and name no texture in a table.
 pub(crate) const BAKE_PIXEL_SHADERS: [&str; 12] = [
-    // PS_BakeDecorations_*
+    // The decoration bake
     "c0a7fe77b1862e10",
     "0d1575a396dfe513",
     "b7cfd8dda91ebb6b",
     "280967ad158cee0b",
-    // PS_DecorationBlend_* (one-time character decoration passes, #335)
+    // The decoration blend (one-time character decoration passes, #335)
     "fcee612943c008e0",
     "d126bcae5d5d8d26",
     // One-time env BRDF / area light / hair phase LUT integration (e4d137db, #335):
@@ -8164,7 +8163,7 @@ fn readable(
             let _ = aliased;
             if let Some(copy) = &side.copy {
                 // Read through a view in another format by a command that
-                // also writes it (`CS_ScreenProbes_PrefilterRadianceMips`):
+                // also writes it (the screen probes' radiance mip prefilter):
                 // the command's use of it is the write, as the console
                 // reads the memory as it is.
                 let written_here = side.cast && CAST_USE.with_borrow_mut(|c| c.read(*resource));
