@@ -1875,12 +1875,18 @@ pub(crate) fn set_keyboard_driving(on: bool) -> Result<PathBuf, String> {
 
 pub(crate) fn format_binding(control_key: &str) -> String {
     let guard = store().lock().unwrap_or_else(|e| e.into_inner());
+    shown_binding(&guard.entries, &guard.bindings.walk_vks, control_key)
+}
+
+/// A control's keys as `entries` (a `controls.ini`'s) give them: key names joined
+/// by `, `, `(unbound)`, or `(unknown)` for a key that is not a control.
+fn shown_binding(entries: &HashMap<String, String>, walk_vks: &[u8], control_key: &str) -> String {
     let Some(meta) = CONTROLS.iter().find(|m| m.key == control_key) else {
         return "(unknown)".to_owned();
     };
     let lookup = std::iter::once(meta.key)
         .chain(meta.aliases.iter().copied())
-        .find_map(|k| guard.entries.get(k));
+        .find_map(|k| entries.get(k));
     match lookup {
         Some(raw) => {
             let trimmed = raw.trim();
@@ -1899,7 +1905,7 @@ pub(crate) fn format_binding(control_key: &str) -> String {
             }
         }
         None if meta.key == "walk" => {
-            let names: Vec<String> = guard.bindings.walk_vks.iter().map(|&vk| vk_name(vk)).collect();
+            let names: Vec<String> = walk_vks.iter().map(|&vk| vk_name(vk)).collect();
             if names.is_empty() { "(unbound)".to_owned() } else { names.join(", ") }
         }
         None if meta.default_text == "none" => "(unbound)".to_owned(),
@@ -2098,6 +2104,86 @@ pub(crate) fn import_controls(c: &ControlsImport) -> Result<PathBuf, String> {
             mark_custom(s);
         }
     })
+}
+
+/// A keybind preset's bindings put into a `controls.ini`'s text and entries:
+/// the layout `profile` first (as choosing it in the menu does), then each
+/// control whose keys differ from what that layout gives. When none differ the
+/// layout stays as saved; else it is Custom (Darner stays Darner, as a rebind
+/// keeps it). `binds` are checked key texts (`clean_binding`'s). Returns the
+/// profile the file ends with.
+fn apply_keybind_preset_to(
+    raw_text: &mut String,
+    entries: &mut HashMap<String, String>,
+    profile: Profile,
+    binds: &[(&'static str, String)],
+) -> Profile {
+    // Custom starts from no binding keys at all (Modern's), so the file ends with the
+    // preset's keys and nothing of what it had.
+    apply_profile_to(raw_text, entries, if profile == Profile::Custom { Profile::Modern } else { profile });
+    let walk = walk_keys(entries);
+    let differ: Vec<&(&'static str, String)> = binds
+        .iter()
+        .filter(|(key, text)| {
+            let shown = shown_binding(entries, &walk, key);
+            let now = if shown == "(unbound)" { "none".to_owned() } else { shown };
+            now != *text
+        })
+        .collect();
+    for (key, value) in &differ {
+        let Some(meta) = CONTROLS.iter().find(|m| m.key == *key) else { continue };
+        for &alias in meta.aliases {
+            entries.remove(alias);
+        }
+        entries.insert(meta.key.to_owned(), value.clone());
+        *raw_text = upsert_ini_key(raw_text, meta.key, meta.aliases, value);
+    }
+    let end = if differ.is_empty() || profile == Profile::Darner { profile } else { Profile::Custom };
+    entries.insert("profile".to_owned(), end.as_str().to_owned());
+    *raw_text = upsert_ini_key(raw_text, "profile", &[], end.as_str());
+    end
+}
+
+/// Loads a keybind preset live (F1 > Controls > Key bindings > Keybind presets)
+/// and saves `controls.ini` once; see [`apply_keybind_preset_to`].
+pub(crate) fn apply_keybind_preset(profile: Profile, binds: &[(&'static str, String)]) -> Result<(Profile, PathBuf), String> {
+    let mut end = profile;
+    let path = mutate_and_save(|s| {
+        end = apply_keybind_preset_to(&mut s.raw_text, &mut s.entries, profile, binds);
+        s.profile = end;
+    })?;
+    Ok((end, path))
+}
+
+/// Every control's key text as `entries` give them (`binding_text`'s form), for
+/// a keybind preset made from a `controls.ini` text (the tests).
+#[cfg(test)]
+pub(crate) fn binding_texts_of(text: &str) -> Vec<(&'static str, String)> {
+    let entries = parse_ini_text(text);
+    let walk = walk_keys(&entries);
+    CONTROLS
+        .iter()
+        .map(|m| {
+            let shown = shown_binding(&entries, &walk, m.key);
+            (m.key, if shown == "(unbound)" { "none".to_owned() } else { shown })
+        })
+        .collect()
+}
+
+/// [`apply_keybind_preset_to`] on a `controls.ini` text, for the tests: the
+/// text after and the profile it ends with.
+#[cfg(test)]
+pub(crate) fn keybind_preset_applied(text: &str, profile: Profile, binds: &[(&'static str, String)]) -> (String, Profile) {
+    let mut raw = text.to_owned();
+    let mut entries = parse_ini_text(text);
+    let end = apply_keybind_preset_to(&mut raw, &mut entries, profile, binds);
+    (raw, end)
+}
+
+/// The profile a `controls.ini` text names (`profile = ...`), for the tests.
+#[cfg(test)]
+pub(crate) fn profile_named_in(text: &str) -> Option<Profile> {
+    parse_ini_text(text).get("profile").and_then(|v| Profile::parse(v))
 }
 
 /// A set of key & mouse bindings the F10 Controls tab can switch between.

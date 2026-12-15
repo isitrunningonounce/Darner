@@ -37,6 +37,34 @@ On first use without a `controls.ini`, or when switching to the Darner layout, d
 ### Sharing `F10` settings (export / import)
 `F1` → **SETTINGS** (on the action bar under the list) → **Export settings** writes every `F10` setting to `darner-settings-export.ini` beside `settings.ini` and shows it in Explorer; **Import settings…** (same menu) reads such a file chosen in the Windows file dialog and applies it through the menu's own save. The file has `[darner-settings]` (`format`, `version = 1`), `[settings]` (the `settings.ini` options), `[menu]` (the menu's own options and start options) and `[controls]` (profile, mouse options, keyboard driving and, for a Darner or Custom profile, every binding). Unknown keys are ignored; invalid values are skipped, and the result line says how many were applied, skipped and ignored and whether some wait for the next start. Never exported or imported: folders and paths (`pipeline_cache_dir`, anything `*_dir` / path / DLL / device-like), and the memory budgets (`stream_budget`, `card_budget`), which depend on the machine. An option fixed by an environment variable or the command line is skipped.
 
+### Keybind presets (save, share, import)
+`F1` → **Controls** → **Key bindings** → **Keybind presets** keeps your mouse & keyboard bindings under a name. **Save current keys as a new preset** writes them as `My keys 1`, `My keys 2`… (rename the file to rename the preset). Pick a preset to **Load** it (press twice: it replaces your bindings at once, saved to `controls.ini` like a rebind), **Share** it (the note shows the file's path to send) or **Delete** it (press twice: the file moves to `keybinds\deleted`, it is never erased).
+
+Presets live in `<Darner folder>\keybinds\<name>.ini` (default `%LOCALAPPDATA%\darner\keybinds`). To import one, put the `.ini` someone shared into that folder: it shows up in the list. A preset holds only the bindings and the layout, not sensitivity or the mouse switches (they depend on your mouse):
+
+```ini
+; Darner keybind preset (mouse & keyboard)
+; name: My keys 1
+; author: -
+; darner: v2026.12.15.01
+
+[preset]
+format = darner-keybinds
+version = 1
+name = My keys 1
+author =
+darner = v2026.12.15.01
+
+[bindings]
+profile = custom
+move_up = W
+jump = SPACE
+sprint = LSHIFT, MOUSE4
+walk = none
+```
+
+`profile` is the layout (`darner`, `classic`, `modern`, `custom`); loading a preset whose keys match its layout gives that layout again, otherwise Custom (Darner stays Darner). Shared files are read strictly: at most 64 KB and 512 characters a line, text only, only the control names of `controls.ini` and key names the key parser knows (at most 8 keys a control). Unknown sections, keys and lines are ignored and counted in the note; a file that is not a preset, is too big, has no layout or no usable keys is refused and changes nothing. Names are cleaned before they become file names (no paths, no reserved names).
+
 ### Classic PC vehicle controls
 - **Keyboard driving** (on by default in Classic PC, configurable with `keyboard_driving` in `controls.ini`). At the wheel, `W` / `S` are gas / brake, `A` / `D` steer, `Space` is the handbrake, and `Shift` / `Ctrl` lean.
 - **No vehicle camera auto-center** (`vehicle_auto_center = 0`, or `DARNER_VEHICLE_AUTO_CENTER=0`): in a vehicle the camera stays where you left it.
