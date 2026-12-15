@@ -31,9 +31,11 @@ Tested on v2026.12.14.08 with an NVIDIA RTX 5080 (driver 620.85), Arch Linux, Pr
   DLSS or FSR in F1 later asks again. Without the files the game runs with its own upscaler.
 
 ## Logs for a bug report
-`darner zip-logs` cannot be started from a Steam shortcut (Steam drops arguments after `%command%`). The logs are
-plain files in the prefix:
+`darner zip-logs` cannot be started from a Steam shortcut (Steam drops arguments after `%command%`). By default,
+the play logs are plain files in the prefix:
 `~/.local/share/Steam/steamapps/compatdata/<id>/pfx/drive_c/users/steamuser/AppData/Local/darner/logs/`.
+If you moved the Darner folder in F1 or set `DARNER_HOME`, open the `logs` folder there. If Darner could not
+write to its home, also check the `logs` folder beside `darner.exe`.
 Attach the newest `darner-play-*.log` (the run that showed the problem), zipped if it is large. Paths in it show
 your Linux home folder (`Z:\home\<name>\...`); replace your name if you like.
 
