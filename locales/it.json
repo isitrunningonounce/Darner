@@ -286,6 +286,7 @@
         "look.bind.look_down": "Guarda in basso (levetta destra)",
         "look.bind.look_left": "Guarda a sinistra (levetta destra)",
         "look.bind.look_right": "Guarda a destra (levetta destra)",
+        "look.section.actions": "Azioni",
         "look.section.binding_options": "Opzioni di assegnazione",
         "look.start.menu_mouse.label": "Mouse nei menu di gioco",
         "look.start.menu_mouse.about": "Profilo Darner: passa con il puntatore e fai clic nei menu di gioco e usa il mouse sulla mappa del mondo.",

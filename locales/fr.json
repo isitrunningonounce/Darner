@@ -289,6 +289,7 @@
         "look.bind.look_down": "Regarder vers le bas (stick droit)",
         "look.bind.look_left": "Regarder à gauche (stick droit)",
         "look.bind.look_right": "Regarder à droite (stick droit)",
+        "look.section.actions": "Actions",
         "look.section.binding_options": "Options d’affectation",
         "look.start.menu_mouse.label": "Souris dans les menus du jeu",
         "look.start.menu_mouse.about": "Profil Darner : survolez et cliquez dans les menus du jeu et utilisez la souris sur la carte du monde.",

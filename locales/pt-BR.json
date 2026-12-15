@@ -285,6 +285,7 @@
         "look.bind.look_down": "Olhar para baixo (analógico direito)",
         "look.bind.look_left": "Olhar para a esquerda (analógico direito)",
         "look.bind.look_right": "Olhar para a direita (analógico direito)",
+        "look.section.actions": "Ações",
         "look.section.binding_options": "Opções de atribuição",
         "look.start.menu_mouse.label": "Mouse nos menus do jogo",
         "look.start.menu_mouse.about": "Perfil Darner: aponte e clique nos menus do jogo e use o mouse no mapa do mundo.",

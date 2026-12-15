@@ -286,6 +286,7 @@
         "look.bind.look_down": "Aşağı bak (sağ çubuk)",
         "look.bind.look_left": "Sola bak (sağ çubuk)",
         "look.bind.look_right": "Sağa bak (sağ çubuk)",
+        "look.section.actions": "Eylemler",
         "look.section.binding_options": "Tuş atama seçenekleri",
         "look.start.menu_mouse.label": "Oyun menülerinde fare",
         "look.start.menu_mouse.about": "Darner düzeni: oyun menülerinde fareyle işaretleyip tıklayın ve dünya haritasını fareyle kullanın.",

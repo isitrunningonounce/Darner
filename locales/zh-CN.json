@@ -289,6 +289,7 @@
         "look.bind.look_down": "向下看（右摇杆）",
         "look.bind.look_left": "向左看（右摇杆）",
         "look.bind.look_right": "向右看（右摇杆）",
+        "look.section.actions": "操作",
         "look.section.binding_options": "按键绑定选项",
         "look.start.menu_mouse.label": "在游戏菜单中使用鼠标",
         "look.start.menu_mouse.about": "Darner 布局：用鼠标悬停、点击游戏菜单，并操作世界地图。",

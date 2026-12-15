@@ -289,6 +289,7 @@
         "look.bind.look_down": "Nach unten schauen (rechter Stick)",
         "look.bind.look_left": "Nach links schauen (rechter Stick)",
         "look.bind.look_right": "Nach rechts schauen (rechter Stick)",
+        "look.section.actions": "Aktionen",
         "look.section.binding_options": "Tastenbelegung",
         "look.start.menu_mouse.label": "Maus in Spielmenüs",
         "look.start.menu_mouse.about": "Darner-Belegung: Mit der Maus in den Spielmenüs auswählen und klicken sowie die Weltkarte bedienen.",

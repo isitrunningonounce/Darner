@@ -285,6 +285,7 @@
         "look.bind.look_down": "Spójrz w dół (prawy drążek)",
         "look.bind.look_left": "Spójrz w lewo (prawy drążek)",
         "look.bind.look_right": "Spójrz w prawo (prawy drążek)",
+        "look.section.actions": "Akcje",
         "look.section.binding_options": "Opcje przypisań",
         "look.start.menu_mouse.label": "Mysz w menu gry",
         "look.start.menu_mouse.about": "Układ Darner: wskazuj i klikaj opcje w menu gry oraz korzystaj z myszy na mapie świata.",

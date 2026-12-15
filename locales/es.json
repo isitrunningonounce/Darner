@@ -287,6 +287,7 @@
         "look.bind.look_down": "Mirar abajo (stick derecho)",
         "look.bind.look_left": "Mirar a la izquierda (stick derecho)",
         "look.bind.look_right": "Mirar a la derecha (stick derecho)",
+        "look.section.actions": "Acciones",
         "look.section.binding_options": "Opciones de asignación",
         "look.start.menu_mouse.label": "Ratón en los menús del juego",
         "look.start.menu_mouse.about": "Perfil Darner: señala y haz clic en los menús del juego y usa el ratón en el mapa del mundo.",
