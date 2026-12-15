@@ -185,6 +185,7 @@ pub use world::world_since;
 // without its switch.
 pub mod remote;
 pub mod route;
+pub use route::DevCamera;
 mod bench;
 pub use bench::flush_frame_csv_on_exit;
 mod screenshot;

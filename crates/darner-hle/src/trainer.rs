@@ -15,12 +15,11 @@
 //!
 //! The switches' states and the keys bound to the actions are kept in
 //! `trainer.ini` beside `settings.ini` (`crate::settings`'s trainer rows):
-//! [`config_text`] and [`parse_config`].
+//! [`config_text`] and [`parse_config`]. Every switch starts off at each run.
 //!
 //! Ported (credited in NOTICE.md, GPL-3.0-or-later): the options, the script
 //! functions each one calls and their arguments, the flags and values used.
 
-use std::cell::RefCell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -122,6 +121,7 @@ pub const ACTIONS: &[Def] = &[
     t("never_drown", P),
     t("super_strength", P),
     t("noclip", P),
+    t("fly", P),
     t("infinite_ammo", G),
     t("one_hit_kill", G),
     t("more_damage", G),
@@ -793,9 +793,11 @@ struct Thread {
     untrack: Option<(Instant, Instant)>,
 }
 
-thread_local! {
-    static THREAD: RefCell<Thread> = RefCell::new(Thread::default());
-}
+/// The trainer's state, one for the process: the script update runs on whichever of the
+/// title's worker threads takes it (several a frame), so a state kept per thread saw every
+/// switch as just turned on, and two updates could move the same entity at once. The one
+/// that finds it taken skips its turn.
+static THREAD: Mutex<Option<Thread>> = Mutex::new(None);
 
 /// After each script update (`crate::scripthook`): the switches and the
 /// actions asked for.
@@ -806,13 +808,19 @@ pub(crate) fn tick() {
     cutscene_poll();
     // Keys bound to game actions: input, not a trainer option (Don't tempt me keeps them).
     held_controls_tick();
+    // Another worker thread runs the update now: its turn (asked actions wait for the next).
+    let mut guard = match THREAD.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
     // Don't tempt me: the switches' restores still run once, nothing else.
     let on = if locked() { 0 } else { ON.load() };
     let asked = ASKED.swap(0);
     let asked = if locked() { 0 } else { asked };
     let spawn = SPAWN.swap(0, Ordering::Relaxed);
-    THREAD.with(|t| {
-        let mut t = t.borrow_mut();
+    let t = guard.get_or_insert_with(Thread::default);
+    (|mut t: &mut Thread| {
         if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() && t.untrack.is_none() && spawn == 0 {
             return;
         }
@@ -854,12 +862,12 @@ pub(crate) fn tick() {
             }
         }
         t.done = on;
-        more::frame(&mut t.more, &c, on, now, slow);
+        more::frame(&mut t.more, &c, on, now);
         direct::frame(&mut t, &c, now);
         direct::untrack(&mut t, now);
         hold_weather(&mut t, now);
         landing_step(&mut t, now);
-    });
+    })(t);
 }
 
 fn proofs(on: u128) -> u64 {
@@ -1377,13 +1385,7 @@ enum N {
     GetEntityHealth,
     HasEntityBeenDamagedByEntity,
     ApplyForceToEntityCenterOfMass,
-    SetEntityCollision,
     GetGameplayCamRot,
-    SetEntityHeading,
-    SetEntityCoordsNoOffset,
-    // Was Fly's (removed: noclip does it); kept so the table's order stays.
-    #[allow(dead_code)]
-    SetPedGravity,
     GetCurrentPedWeapon,
     SetWeaponSoot,
     SetWeaponDirt,
@@ -1410,20 +1412,9 @@ enum N {
     AddStateRequest,
     ClearStateRequest,
     GetCurrentPlayerId,
-    CreateCamera,
-    SetCamActive,
-    RenderScriptCams,
-    SetCamCoord,
-    SetCamRot,
     SetFocusPosAndVel,
     GetGameplayCamCoord,
-    AddControlRequest,
-    RemoveControlRequest,
-    GetGameplayCamFov,
-    SetCamFov,
-    DestroyCam,
     ClearFocus,
-    DoesCamExist,
     ChangePlayerToPed,
     GetPartnerCharacterHash,
     QueryPerscharIndexFromHash,
@@ -1476,7 +1467,7 @@ enum N {
     SetVehicleInfluencesWantedLevel,
 }
 
-const COUNT: usize = 190;
+const COUNT: usize = 175;
 
 /// Each [`N`]'s RVA in 1.0.2.1 and the hash its guard names, in [`N`]'s order.
 const TABLE: [Native; COUNT] = [
@@ -1575,11 +1566,7 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x3c09f50, hash: 0x158c3f087dc97878 }, // GetEntityHealth
     Native { rva: 0x3c0d1a0, hash: 0xeebc537984918413 }, // HasEntityBeenDamagedByEntity
     Native { rva: 0x3c057c0, hash: 0xaccb24c8ce258313 }, // ApplyForceToEntityCenterOfMass
-    Native { rva: 0x3c134d0, hash: 0xf6bac47309907df6 }, // SetEntityCollision
     Native { rva: 0x3cd1fc0, hash: 0xa7d6a859fdad2d4a }, // GetGameplayCamRot
-    Native { rva: 0x3c13b80, hash: 0xba3b9ae430d463f9 }, // SetEntityHeading
-    Native { rva: 0x3c136d0, hash: 0x53e25c7adc65ccae }, // SetEntityCoordsNoOffset
-    Native { rva: 0x4bd8f40, hash: 0x495269f5600bb849 }, // SetPedGravity
     Native { rva: 0x4a82950, hash: 0x465fe2abc5781bb4 }, // GetCurrentPedWeapon
     Native { rva: 0x4a96ba0, hash: 0x13271b19192bee83 }, // SetWeaponSoot
     Native { rva: 0x4a8f5b0, hash: 0x73406ed11f4030b6 }, // SetWeaponDirt
@@ -1606,20 +1593,9 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x4507d60, hash: 0xd9ee36d7a7d55161 }, // AddStateRequest
     Native { rva: 0x44fd680, hash: 0xccfb5b184d9361ea }, // ClearStateRequest
     Native { rva: 0x44fefd0, hash: 0x726ffb7950d1eb82 }, // GetCurrentPlayerId
-    Native { rva: 0x3ccfe80, hash: 0x15b993b9a8320786 }, // CreateCamera
-    Native { rva: 0x3cd64a0, hash: 0x9ec7ff3778d6a435 }, // SetCamActive
-    Native { rva: 0x3cd5ee0, hash: 0x1b6bd1b0ccd7ee98 }, // RenderScriptCams
-    Native { rva: 0x3cd6540, hash: 0x611b6219061182be }, // SetCamCoord
-    Native { rva: 0x3cd67e0, hash: 0xf52878e69c20597e }, // SetCamRot
     Native { rva: 0x446a220, hash: 0x99babf1dda091077 }, // SetFocusPosAndVel
     Native { rva: 0x3cd1e40, hash: 0xf467a691a6acdfdf }, // GetGameplayCamCoord
-    Native { rva: 0x4bc6130, hash: 0xfcf521abe199e7ef }, // AddControlRequest
-    Native { rva: 0x4bc9180, hash: 0xb02b860c01d73770 }, // RemoveControlRequest
-    Native { rva: 0x3cd1ea0, hash: 0x311391af095691a5 }, // GetGameplayCamFov
-    Native { rva: 0x3cd6640, hash: 0x77262bd6d89991a6 }, // SetCamFov
-    Native { rva: 0x3cd00e0, hash: 0x2802aebab1981f49 }, // DestroyCam
     Native { rva: 0x445c750, hash: 0x1b6c104179335083 }, // ClearFocus
-    Native { rva: 0x3cd0250, hash: 0x89b028fbeac52ba8 }, // DoesCamExist
     Native { rva: 0x44fcea0, hash: 0x0ab768c90340657c }, // ChangePlayerToPed
     Native { rva: 0x45009e0, hash: 0xd619914e19aa62dd }, // GetPartnerCharacterHash
     Native { rva: 0x4bd3b00, hash: 0xcff4391aeed220a9 }, // QueryPerscharIndexFromHash

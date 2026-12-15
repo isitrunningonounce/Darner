@@ -817,6 +817,33 @@ pub fn raw_held() -> u32 {
 /// switches steer by.
 static AXES: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
 
+/// While on, the title gets no left stick, no triggers and none of [`FLIGHT_KEYS`]: the
+/// trainer's noclip and free camera steer by them ([`flight_axes`] still has them).
+static FLIGHT_HELD: AtomicBool = AtomicBool::new(false);
+
+/// Noclip's keys (W A S D, Space, Ctrl and Shift, either side).
+const FLIGHT_KEYS: [u8; 11] = [0x57, 0x41, 0x53, 0x44, 0x20, 0x11, 0xa2, 0xa3, 0x10, 0xa0, 0xa1];
+
+/// Keeps the steering from the title (`true`) or gives it back.
+pub fn hold_flight(on: bool) {
+    FLIGHT_HELD.store(on, Ordering::Relaxed);
+}
+
+/// Takes the left stick and the triggers out of `pads` while [`hold_flight`] is on.
+pub(super) fn hold_flight_axes(pads: &mut [Option<PadState>; PADS]) {
+    if !FLIGHT_HELD.load(Ordering::Relaxed) {
+        return;
+    }
+    for p in pads.iter_mut().flatten() {
+        (p.left_x, p.left_y, p.left_trigger, p.right_trigger) = (0.0, 0.0, 0.0, 0.0);
+    }
+}
+
+/// Whether the title is kept from `vk` now (the steering has it).
+pub(super) fn flight_holds_key(vk: u8) -> bool {
+    FLIGHT_HELD.load(Ordering::Relaxed) && FLIGHT_KEYS.contains(&vk)
+}
+
 /// The first pad's left stick and triggers: `[x, y, right, left]`.
 pub fn flight_axes() -> [f32; 4] {
     AXES.each_ref().map(|a| f32::from_bits(a.load(Ordering::Relaxed)))
@@ -956,6 +983,27 @@ mod tests {
         assert!(parse_macro("ls_sideways").is_err());
         assert!(parse_macro(&["a"; 33].join(",")).is_err(), "too many steps");
         assert!(parse_macro(&["a 9000"; 4].join(",")).is_err(), "too long");
+    }
+
+    /// While the trainer flies its camera, the left stick, the triggers and noclip's keys
+    /// are kept from the title (buttons and the right stick still reach it); once it lets go,
+    /// the next poll reaches the title whole again.
+    #[test]
+    fn flying_keeps_the_steering_from_the_title_until_it_lets_go() {
+        let state = PadState { buttons: A, left_x: 0.6, left_y: -0.4, right_x: 0.5, left_trigger: 0.3, right_trigger: 0.8, ..Default::default() };
+        hold_flight(true);
+        let mut p = one(state);
+        hold_flight_axes(&mut p);
+        let held = p[0].unwrap();
+        assert_eq!((held.left_x, held.left_y, held.left_trigger, held.right_trigger), (0.0, 0.0, 0.0, 0.0));
+        assert_eq!((held.buttons, held.right_x), (A, 0.5), "buttons and the right stick still reach the title");
+        assert!(flight_holds_key(0x57) && flight_holds_key(0xa0), "W and left Shift kept");
+        assert!(!flight_holds_key(0x45), "E still reaches the title");
+        hold_flight(false);
+        let mut p = one(state);
+        hold_flight_axes(&mut p);
+        assert_eq!(p[0], Some(state), "let go: the next poll reaches the title whole");
+        assert!(!flight_holds_key(0x57));
     }
 
     #[test]
