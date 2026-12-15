@@ -168,36 +168,59 @@ pub fn run(
 
     // Native PlayStation button prompts (Cross / Circle / Square / Triangle / L1-R2 / Touchpad)
     // and PC Keyboard key-cap prompts:
-    //   DARNER_PROMPTS=auto (default), chosen once at start:
-    //     DARNER_CONTROLS=mnk                      -> keyboard key caps
-    //     a DualSense/DS4 pad is connected       -> PlayStation prompts
-    //     DARNER_CONTROLS=pad, or an XInput pad    -> stock Xbox prompts
-    //     no controller at all                   -> keyboard key caps
+    //   DARNER_PROMPTS=auto (default):
+    //     DARNER_CONTROLS=auto: follow the last device used, prompts already on
+    //       screen included (key caps after a key or the mouse; PlayStation
+    //       symbols after a DualSense/DS4; stock Xbox prompts after another
+    //       pad). Until anything is used, as below.
+    //     otherwise, chosen once at start:
+    //       DARNER_CONTROLS=mnk                      -> keyboard key caps
+    //       a DualSense/DS4 pad is connected         -> PlayStation prompts
+    //       DARNER_CONTROLS=pad, or an XInput pad    -> stock Xbox prompts
+    //       no controller at all                     -> keyboard key caps
     //   DARNER_PROMPTS=playstation|ps|dualsense: force PlayStation prompts
     //   DARNER_PROMPTS=keys|keycaps|keyboard|kb: force PC keyboard key-cap prompts
     //   DARNER_PROMPTS=xbox: keep stock Xbox prompts
     {
-        let style = match prompts_asked(std::env::var_os("DARNER_PROMPTS").as_deref()) {
+        use darner_game::prompts::Style;
+        let asked = prompts_asked(std::env::var_os("DARNER_PROMPTS").as_deref());
+        let at_start = match asked {
             PromptsAsked::Auto => auto_prompt_style(),
             PromptsAsked::Xbox => None,
             PromptsAsked::Forced(style) => Some(style),
         };
-        if let Some(style) = style {
-            let label = match style {
-                darner_game::prompts::Style::PlayStation => "PlayStation symbols",
-                darner_game::prompts::Style::KeyCaps => "Keyboard key caps",
-            };
-            
-            if style == darner_game::prompts::Style::KeyCaps
+        let live = asked == PromptsAsked::Auto
+            && darner_hle::modules::gameinput::mouse::controls_mode()
+                == darner_hle::modules::gameinput::mouse::ControlsMode::Auto;
+        let plan: Option<(Vec<Style>, darner_game::prompts::hook::Pick, &str)> = if live {
+            Some((
+                vec![Style::KeyCaps, Style::PlayStation],
+                Box::new(move || {
+                    follow_last_input(darner_hle::modules::gameinput::last_input(), at_start)
+                }),
+                "Following the last device used",
+            ))
+        } else {
+            at_start.map(|style| {
+                let label = match style {
+                    Style::PlayStation => "PlayStation symbols",
+                    Style::KeyCaps => "Keyboard key caps",
+                };
+                let pick: darner_game::prompts::hook::Pick = Box::new(move || Some(style));
+                (vec![style], pick, label)
+            })
+        };
+        if let Some((styles, pick, label)) = plan {
+            if styles.contains(&Style::KeyCaps)
                 && darner_hle::modules::gameinput::mouse::mnk_enabled()
             {
                 darner_game::prompts::use_bound_keys(
                     darner_hle::modules::gameinput::mouse::bound_keys(),
                 );
             }
-            
+
             if let Some(b) = build {
-                match unsafe { darner_game::prompts::hook::install(&image, b.key_prompts, style) } {
+                match unsafe { darner_game::prompts::hook::install(&image, b.key_prompts, styles, pick) } {
                     Ok(()) => println!("prompts        {label}: hook placed"),
                     Err(refused) => println!("prompts        {label}: {refused}"),
                 }
@@ -944,6 +967,26 @@ fn auto_prompt_style() -> Option<darner_game::prompts::Style> {
     style
 }
 
+/// What `DARNER_PROMPTS=auto` shows under `DARNER_CONTROLS=auto` for the last
+/// device used: key caps for the keyboard and mouse, PlayStation symbols for
+/// a native DualSense/DS4, and for another pad (XInput or SDL, which do not
+/// say what it is) PlayStation symbols when a PlayStation pad was there at
+/// start, else the stock Xbox prompts (`None`). `at_start` until anything is
+/// used.
+fn follow_last_input(
+    last: Option<darner_hle::modules::gameinput::LastInput>,
+    at_start: Option<darner_game::prompts::Style>,
+) -> Option<darner_game::prompts::Style> {
+    use darner_game::prompts::Style;
+    use darner_hle::modules::gameinput::LastInput;
+    match last {
+        None => at_start,
+        Some(LastInput::KeyboardMouse) => Some(Style::KeyCaps),
+        Some(LastInput::PlayStationPad) => Some(Style::PlayStation),
+        Some(LastInput::Pad) => (at_start == Some(Style::PlayStation)).then_some(Style::PlayStation),
+    }
+}
+
 /// [`auto_prompt_style`]'s choice; the pad checks are asked only when needed
 /// (an empty XInput slot is slow to answer).
 fn pick_prompt_style(
@@ -966,8 +1009,9 @@ fn pick_prompt_style(
 
 #[cfg(test)]
 mod prompt_style_tests {
-    use super::{PromptsAsked, pick_prompt_style, prompts_asked};
+    use super::{PromptsAsked, follow_last_input, pick_prompt_style, prompts_asked};
     use darner_game::prompts::Style;
+    use darner_hle::modules::gameinput::LastInput;
     use darner_hle::modules::gameinput::mouse::ControlsMode;
     use std::ffi::OsStr;
 
@@ -1008,6 +1052,57 @@ mod prompt_style_tests {
     fn xbox_pad_or_pad_mode_keeps_xbox_prompts() {
         assert_eq!(pick_prompt_style(ControlsMode::Auto, || false, || true), None);
         assert_eq!(pick_prompt_style(ControlsMode::Pad, || false, || false), None);
+    }
+
+    #[test]
+    fn auto_prompts_follow_the_last_device_used() {
+        for at_start in [None, Some(Style::KeyCaps), Some(Style::PlayStation)] {
+            assert_eq!(follow_last_input(None, at_start), at_start, "nothing used yet");
+            assert_eq!(
+                follow_last_input(Some(LastInput::KeyboardMouse), at_start),
+                Some(Style::KeyCaps),
+                "{at_start:?}"
+            );
+            assert_eq!(
+                follow_last_input(Some(LastInput::PlayStationPad), at_start),
+                Some(Style::PlayStation),
+                "{at_start:?}"
+            );
+        }
+        // Started on key caps with no pad, then picked up an Xbox pad.
+        assert_eq!(follow_last_input(Some(LastInput::Pad), Some(Style::KeyCaps)), None);
+        assert_eq!(follow_last_input(Some(LastInput::Pad), None), None);
+        assert_eq!(
+            follow_last_input(Some(LastInput::Pad), Some(Style::PlayStation)),
+            Some(Style::PlayStation)
+        );
+    }
+
+    #[test]
+    fn a_device_sequence_switches_the_style_each_time() {
+        // Started with no controller (key caps), then: a key, an Xbox pad,
+        // a DualSense, the mouse, the Xbox pad again.
+        let at_start = Some(Style::KeyCaps);
+        let shown: Vec<_> = [
+            LastInput::KeyboardMouse,
+            LastInput::Pad,
+            LastInput::PlayStationPad,
+            LastInput::KeyboardMouse,
+            LastInput::Pad,
+        ]
+        .into_iter()
+        .map(|last| follow_last_input(Some(last), at_start))
+        .collect();
+        assert_eq!(
+            shown,
+            [
+                Some(Style::KeyCaps),
+                None,
+                Some(Style::PlayStation),
+                Some(Style::KeyCaps),
+                None,
+            ]
+        );
     }
 
     #[test]
