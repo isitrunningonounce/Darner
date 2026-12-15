@@ -46,6 +46,9 @@ pub(super) struct Studio {
     preview: Option<Snapshot>,
     hidden: bool,
     slot: usize,
+    /// When all six settings slots are in use: the one a benchmark result replaces
+    /// (Left / Right on the armed goal row picks it).
+    replace: usize,
     names: Vec<String>,
     typing: String,
     gpu: String,
@@ -494,6 +497,32 @@ fn pin(s: &mut State) {
     menu::set_value(s, "quick_pins", Some(&text));
     s.menu.note = Some("Quick Settings favorites updated".into());
 }
+/// The six settings slots' names and whether each has a file.
+fn slot_names(s: &State) -> ([Option<String>; 6], [bool; 6]) {
+    (
+        std::array::from_fn(|i| menu::value(s, &format!("profile_name_{i}"))),
+        std::array::from_fn(|i| slot(s, i).is_file()),
+    )
+}
+
+/// Whether goal `goal`'s result would find no slot: all six in use, none named after it.
+fn slots_full(s: &State, goal: usize) -> bool {
+    let (names, used) = slot_names(s);
+    crate::optimise::pick_slot(&names, &used, crate::optimise::GOAL_NAMES[goal]).is_none()
+}
+
+/// The question shown when all six slots are in use.
+fn replace_note(s: &State, goal: usize) -> String {
+    let (names, _) = slot_names(s);
+    let r = ui(s).replace;
+    let name = names[r].clone().unwrap_or_else(|| format!("Profile {}", r + 1));
+    format!(
+        "All six settings slots are in use. Left / Right: the {} result replaces profile {} ({name}). Select again to start the benchmark, Back to cancel.",
+        crate::optimise::GOAL_NAMES[goal],
+        r + 1
+    )
+}
+
 fn confirm(s: &mut State, index: usize) -> bool {
     if ui(s).armed == Some(index) {
         edit(s).armed = None;
@@ -586,6 +615,12 @@ pub(super) fn act(s: &mut State, a: u32) {
         s.menu.note = None;
         return;
     }
+    if a & (LEFT | RIGHT) != 0 && page == PageId::Advisor && ui(s).armed == Some(i) && i < GOALS.len() && slots_full(s, i) {
+        let r = ui(s).replace;
+        edit(s).replace = if a & LEFT != 0 { (r + 5) % 6 } else { (r + 1) % 6 };
+        s.menu.note = Some(replace_note(s, i));
+        return;
+    }
     if a & CONFIRM == 0
         && !(a & (LEFT | RIGHT) != 0
             && (page == PageId::Profiles && i == 0 || page == PageId::Home && i == 8))
@@ -639,14 +674,20 @@ pub(super) fn act(s: &mut State, a: u32) {
         },
         PageId::Advisor if ui(s).armed != Some(i) && i < GOALS.len() => {
             confirm(s, i);
-            s.menu.note = Some(format!(
-                "Select again: the game restarts into Darner's benchmark for {} (a few minutes). Your saves and settings are kept. F1 or Esc cancels.",
-                crate::optimise::GOAL_NAMES[i]
-            ));
+            s.menu.note = Some(if slots_full(s, i) {
+                edit(s).replace = 5;
+                replace_note(s, i)
+            } else {
+                format!(
+                    "Select again: the game restarts into Darner's benchmark for {} (a few minutes). Your saves and settings are kept. F1 or Esc cancels.",
+                    crate::optimise::GOAL_NAMES[i]
+                )
+            });
         }
         PageId::Advisor if confirm(s, i) => {
             if i < GOALS.len() {
-                if let Err(why) = super::super::bench_run::begin(s, i) {
+                let replace = slots_full(s, i).then(|| ui(s).replace);
+                if let Err(why) = super::super::bench_run::begin(s, i, replace) {
                     s.menu.note = Some(why);
                 }
             } else {

@@ -192,6 +192,9 @@ pub struct Job {
     /// The candidate a restart was made for (its settings take effect at a start); a second
     /// restart for it is not made.
     pub restarted_for: Option<usize>,
+    /// The slot the player chose to replace when all six were in use and none had the
+    /// result's name (asked when the run was started).
+    pub replace: Option<usize>,
 }
 
 /// Text in the job file: no line breaks, no separators of ours.
@@ -219,6 +222,7 @@ impl Job {
             index: 0,
             results,
             restarted_for: None,
+            replace: None,
         }
     }
 
@@ -233,6 +237,9 @@ impl Job {
         );
         if let Some(r) = self.restarted_for {
             out += &format!("restarted_for = {r}\n");
+        }
+        if let Some(r) = self.replace {
+            out += &format!("replace = {r}\n");
         }
         for (i, c) in self.candidates.iter().enumerate() {
             let pairs: Vec<String> = c
@@ -264,6 +271,7 @@ impl Job {
         let mut back_to = None;
         let mut index = 0;
         let mut restarted_for = None;
+        let mut replace = None;
         let mut candidates: Vec<(usize, Candidate)> = Vec::new();
         let mut results: Vec<(usize, Outcome)> = Vec::new();
         for line in text.lines() {
@@ -316,6 +324,7 @@ impl Job {
                     "back_to" => back_to = Some(v.to_owned()),
                     "index" => index = v.parse().ok()?,
                     "restarted_for" => restarted_for = v.parse().ok(),
+                    "replace" => replace = v.parse::<usize>().ok().filter(|r| *r < 6),
                     _ => {}
                 }
             }
@@ -337,6 +346,7 @@ impl Job {
             candidates,
             results: out,
             restarted_for,
+            replace,
         })
     }
 
@@ -479,6 +489,12 @@ pub fn pick_slot(names: &[Option<String>; 6], used: &[bool; 6], name: &str) -> O
         .iter()
         .position(same)
         .or_else(|| used.iter().position(|u| !u))
+}
+
+/// [`pick_slot`], else the slot the player chose to replace (`replace`, asked at the start
+/// when all six were in use).
+pub fn slot_for(names: &[Option<String>; 6], used: &[bool; 6], name: &str, replace: Option<usize>) -> Option<usize> {
+    pick_slot(names, used, name).or(replace.filter(|r| *r < 6))
 }
 
 /// The menu's file text with `key = value` set: the line replaced where it is, else added.
@@ -920,6 +936,23 @@ mod tests {
         );
         assert_eq!(winner(4, &[m(20.0, 70.0, 90.0)]), Some(0));
         assert_eq!(winner(1, &[None, Some(Outcome::Failed("x".into()))]), None);
+    }
+
+    #[test]
+    fn a_full_set_of_slots_uses_the_one_the_player_chose_and_the_job_keeps_it() {
+        let names: [Option<String>; 6] = std::array::from_fn(|i| Some(format!("Mine {i}")));
+        assert_eq!(slot_for(&names, &[true; 6], "Best FPS", None), None);
+        assert_eq!(slot_for(&names, &[true; 6], "Best FPS", Some(4)), Some(4));
+        assert_eq!(slot_for(&names, &[true; 6], "Best FPS", Some(9)), None);
+        // A same-named slot or a free one still wins over the choice.
+        let mut named = names.clone();
+        named[2] = Some("Best FPS".into());
+        assert_eq!(slot_for(&named, &[true; 6], "Best FPS", Some(4)), Some(2));
+        let mut job = Job::new(1, "main", vec![Candidate { label: "a".into(), settings: vec![("k".into(), "v".into())] }]);
+        job.replace = Some(3);
+        assert_eq!(Job::parse(&job.render()).unwrap().replace, Some(3));
+        job.replace = None;
+        assert_eq!(Job::parse(&job.render()).unwrap().replace, None);
     }
 
     #[test]

@@ -103,7 +103,7 @@ fn data_of(s: &State) -> Option<PathBuf> {
 
 /// The advisor's "Run benchmark" for `goal`: the settings backed up, the job written, and the
 /// game restarted as the Benchmark profile. `Err` with what to say when it did not start.
-pub(super) fn begin(s: &mut State, goal: usize) -> Result<(), String> {
+pub(super) fn begin(s: &mut State, goal: usize, replace: Option<usize>) -> Result<(), String> {
     if optimise::running_here() {
         return Err("A benchmark is already running.".into());
     }
@@ -120,7 +120,8 @@ pub(super) fn begin(s: &mut State, goal: usize) -> Result<(), String> {
     }
     let back_to =
         crate::profiles::active().map_or_else(|| crate::profiles::MAIN.to_owned(), |p| p.id);
-    let job = Job::new(goal, &back_to, candidates);
+    let mut job = Job::new(goal, &back_to, candidates);
+    job.replace = replace;
     optimise::begin(&data, &job).map_err(|e| format!("Benchmark not started: {e}"))?;
     println!(
         "benchmark      {}: {} candidates; back to profile {back_to} after; restarting as the Benchmark profile",
@@ -467,11 +468,18 @@ fn finish(s: &mut State, live: &mut Live) {
         std::array::from_fn(|i| menu::value(s, &format!("profile_name_{i}")));
     let used: [bool; 6] = std::array::from_fn(|i| studio::slot(s, i).is_file());
     let numbers = format!("{} • {:.1} FPS, p99 {:.0} ms", winner.label, m.fps, m.p99);
-    let (slot, note) = match optimise::pick_slot(&names, &used, name) {
+    let replaced = optimise::pick_slot(&names, &used, name)
+        .is_none()
+        .then(|| job.replace.and_then(|r| names[r].clone()))
+        .flatten();
+    let (slot, note) = match optimise::slot_for(&names, &used, name, job.replace) {
         Some(n) => match studio::write(s, studio::slot(s, n), &text) {
             Ok(()) => (
                 Some(n),
-                format!("{name} saved as profile {}: {numbers}", n + 1),
+                match &replaced {
+                    Some(old) => format!("{name} saved as profile {} (replaced {old}): {numbers}", n + 1),
+                    None => format!("{name} saved as profile {}: {numbers}", n + 1),
+                },
             ),
             Err(e) => (None, format!("{name}: {numbers} • not saved ({e})")),
         },
