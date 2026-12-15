@@ -548,6 +548,8 @@ RWStructuredBuffer<float4> cells : register(u1);
 RWStructuredBuffer<float4> points : register(u2);
 #define POINTS_READY (PX * PY * 3)
 static const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
+// The keep's share of the new frame in a cell's light (the rest is the frame before).
+static const float KEEP_NEW = 0.5;
 // `DARNER_AMBIENT_HOLD` (#305): the slow mean's share of a point's light (0:
 // the old 0.2), and the mean falls four times slower than it rises, so a lamp
 // leaving the view no longer darkens the room at once.
@@ -598,7 +600,11 @@ void keep(uint3 at : SV_DispatchThreadID) {
         // Not the stand-in's own light, reflected (`once=1`).
         sum += once > 0.0 && share.y > 0.0 ? c * saturate(share.x) : c;
     }
-    cells[at.y * CX + at.x] = float4(sum / 25.0, 1.0);
+    // Half of the frame before: a lamp so small that the jitter shows it in one
+    // frame's radiance and not in the next still pumps a little otherwise.
+    float4 was = cells[at.y * CX + at.x];
+    float3 now = sum / 25.0;
+    cells[at.y * CX + at.x] = float4(was.a > 0.0 && all(isfinite(was.rgb)) ? lerp(was.rgb, now, KEEP_NEW) : now, 1.0);
 }
 [RootSignature(RS)]
 [numthreads(1, 1, 1)]
