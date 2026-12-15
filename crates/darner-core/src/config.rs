@@ -44,8 +44,20 @@ impl Config {
 fn subdir(root: &Path, sub: &str) -> Result<PathBuf> {
     let dir = root.join(sub);
     ensure_outside_repo(&dir)?;
-    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    make_dir(&dir).with_context(|| format!("creating {}", dir.display()))?;
     Ok(dir)
+}
+
+/// `create_dir_all`, also content with a folder that is there but does not
+/// say it is one: under Wine a link to a Linux folder (a save folder linked
+/// elsewhere) can read as a reparse point, not a directory, and
+/// `create_dir_all` then fails with "already exists". A path whose entries
+/// can be listed is a folder for this.
+fn make_dir(dir: &Path) -> std::io::Result<()> {
+    match std::fs::create_dir_all(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && std::fs::read_dir(dir).is_ok() => Ok(()),
+        other => other,
+    }
 }
 
 /// What asked for a pipelines folder other than `<cache>/pipelines`.
@@ -92,7 +104,7 @@ fn env_path_value(v: &OsStr) -> Option<PathBuf> {
 pub fn cache_dir_at(dir: &Path) -> Result<PathBuf> {
     let dir = std::path::absolute(dir).with_context(|| format!("resolving {}", dir.display()))?;
     ensure_outside_repo(&dir)?;
-    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    make_dir(&dir).with_context(|| format!("creating {}", dir.display()))?;
     Ok(dir)
 }
 
@@ -235,5 +247,22 @@ mod tests {
         let inside = Path::new(env!("CARGO_MANIFEST_DIR")).join("pipelines-never-made");
         assert!(cache_dir_at(&inside).is_err());
         assert!(!inside.exists());
+    }
+}
+
+#[cfg(test)]
+mod make_dir_tests {
+    use super::make_dir;
+
+    #[test]
+    fn a_folder_is_made_or_kept_and_a_file_is_refused() {
+        let root = std::env::temp_dir().join(format!("darner-make-dir-{}", std::process::id()));
+        let dir = root.join("a").join("storage");
+        make_dir(&dir).unwrap();
+        make_dir(&dir).unwrap();
+        let file = root.join("file");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(make_dir(&file).is_err(), "a file is no folder");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
