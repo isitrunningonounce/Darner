@@ -591,6 +591,11 @@ fn path_of(dir: &Path, name: &str) -> PathBuf {
 const TAG: &[u8; 8] = b"VICBLOB1";
 const HEADER: usize = 8 + 8 + 16;
 
+/// A scoped blob directory, or Wine's plain fallback directory.
+pub fn is_blob_folder_name(name: &str) -> bool {
+    name == "blobs" || name.starts_with("blobs-")
+}
+
 /// A startup probe before the host device is made. Count blob files in the scoped
 /// folders, including Wine's plain `blobs` fallback. Sidecars and temp files do not count.
 pub fn has_saved_blobs(pipelines: &Path) -> bool {
@@ -604,7 +609,7 @@ pub fn has_saved_blobs(pipelines: &Path) -> bool {
     entries(pipelines)
         .filter(|entry| {
             let name = entry.file_name();
-            name.to_str().is_some_and(|s| s == "blobs" || s.starts_with("blobs-"))
+            name.to_str().is_some_and(is_blob_folder_name)
                 && entry.file_type().is_ok_and(|t| t.is_dir())
         })
         .flat_map(|entry| entries(&entry.path()))

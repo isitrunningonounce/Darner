@@ -18,7 +18,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result};
 use darner_core::i18n;
-use darner_gpu::pipeline::preload::has_saved_blobs;
+use darner_gpu::pipeline::preload::{has_saved_blobs, is_blob_folder_name};
 
 /// The folder of the marks, in the cache.
 const MARKS: &str = "warmed";
@@ -355,12 +355,12 @@ fn keep_progress(mark: Option<&Path>) {
     let _ = mark;
 }
 
-/// The pipelines' folder's entries `clear_shaders` deletes: the blobs' folders (`blobs-*`),
+/// The pipelines' folder's entries `clear_shaders` deletes: the blobs' folders,
 /// the game's list of pipelines with its shaders and the lists beside it, and the preload's
 /// own files. Nothing else in a folder the settings may have named is touched.
 fn is_shader_entry(name: &str, dir: bool) -> bool {
     if dir {
-        return name.starts_with("blobs-");
+        return is_blob_folder_name(name);
     }
     matches!(
         name,
@@ -628,6 +628,7 @@ mod tests {
             ("warmed/shared-fedcba9876543210", 0),
             ("warmed/other.txt", 3),
             ("pipelines/blobs-windows-v1-x/ab/cd", 20),
+            ("pipelines/blobs/ab/cd", 11),
             ("pipelines/created-pipelines.bin", 30),
             ("pipelines/created-shaders.bin", 40),
             ("pipelines/drawn-pipelines.txt", 1),
@@ -641,7 +642,7 @@ mod tests {
             std::fs::write(path, vec![0u8; bytes]).unwrap();
         }
         let freed = clear_shaders_in(&cache, &pipelines).unwrap();
-        let left: Vec<bool> = ["shaders", "pipelines/blobs-windows-v1-x", "pipelines/created-pipelines.bin", "pipelines/someone-elses.txt", "images/kept"]
+        let left: Vec<bool> = ["shaders", "pipelines/blobs-windows-v1-x", "pipelines/blobs", "pipelines/created-pipelines.bin", "pipelines/someone-elses.txt", "images/kept"]
             .iter()
             .map(|p| cache.join(p).exists())
             .collect();
@@ -651,8 +652,8 @@ mod tests {
         assert!(cache.join("warmed/other.txt").is_file());
         let again = clear_shaders_in(&cache, &cache.join("not-there")).unwrap();
         let _ = std::fs::remove_dir_all(&cache);
-        assert_eq!(freed, 10 + 12 + 20 + 30 + 40 + 1 + 2 + 3);
-        assert_eq!(left, [false, false, false, true, true]);
+        assert_eq!(freed, 10 + 12 + 20 + 11 + 30 + 40 + 1 + 2 + 3);
+        assert_eq!(left, [false, false, false, false, true, true]);
         assert_eq!(again, 0);
     }
 }

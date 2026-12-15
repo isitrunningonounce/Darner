@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use super::created::{self, GraphicsStates};
 use super::make::Pending;
 
-pub use super::blobs::has_saved_blobs;
+pub use super::blobs::{has_saved_blobs, is_blob_folder_name};
 
 /// The index of the list and of its shaders a preload writes beside them.
 pub const INDEX_FILE: &str = "preload-index.bin";
