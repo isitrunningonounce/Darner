@@ -43,6 +43,29 @@ impl Drop for Scratch {
     }
 }
 
+#[test]
+fn startup_only_counts_files_for_the_current_platform() {
+    let scratch = Scratch::new();
+    let native = windows_folder(&scratch.0, &A);
+    let native_entry = path_of(&native, PSO);
+    fs::create_dir_all(native_entry.parent().unwrap()).unwrap();
+    fs::write(native.join("warm-manifest-v1.bin"), [1; 72]).unwrap();
+    fs::write(native_entry.with_extension("tmp"), [1; HEADER + 8]).unwrap();
+    assert!(!has_saved_blobs_for(&scratch.0, false), "sidecars and temporary writes do not count");
+    fs::write(&native_entry, [1; HEADER + 8]).unwrap();
+    assert!(has_saved_blobs_for(&scratch.0, false));
+    assert!(!has_saved_blobs_for(&scratch.0, true), "Wine cannot use native blobs");
+    fs::remove_file(native_entry).unwrap();
+
+    let wine_entry = path_of(&scratch.0.join("blobs"), PSO);
+    fs::create_dir_all(wine_entry.parent().unwrap()).unwrap();
+    fs::write(&wine_entry, [1; HEADER]).unwrap();
+    assert!(!has_saved_blobs_for(&scratch.0, true), "a header without data is not a blob");
+    fs::write(&wine_entry, [1; HEADER + 8]).unwrap();
+    assert!(has_saved_blobs_for(&scratch.0, true));
+    assert!(!has_saved_blobs_for(&scratch.0, false), "native Windows cannot use plain Wine blobs");
+}
+
 /// Tests run on many threads, and each `Scratch` has to be its own: two
 /// tests that start in the same clock tick must not share (and then delete)
 /// one folder.

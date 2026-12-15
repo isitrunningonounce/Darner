@@ -594,26 +594,6 @@ mod tests {
         std::fs::write(dir.join("created-pipelines.bin"), [0u8; 64]).unwrap();
         assert!(has_list(&dir));
         assert!(!has_saved_blobs(&dir));
-        let scope = dir.join("blobs-windows-v2-fixture");
-        std::fs::create_dir_all(scope.join("ab")).unwrap();
-        std::fs::write(scope.join("warm-manifest-v1.bin"), [1u8; 72]).unwrap();
-        std::fs::write(scope.join("ab").join("c".repeat(30) + ".1.tmp"), [1u8; 40]).unwrap();
-        assert!(!has_saved_blobs(&dir), "sidecars and temporary writes leave the cache empty");
-        std::fs::write(scope.join("ab").join("d".repeat(30)), [1u8; 40]).unwrap();
-        assert!(has_saved_blobs(&dir), "scoped folders still count");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_plain_blob_folder_counts_without_scoped_folders() {
-        let dir = scratch("plain-blobs");
-        let wine = dir.join("blobs").join("ab");
-        std::fs::create_dir_all(&wine).unwrap();
-        let entry = wine.join("c".repeat(30));
-        std::fs::write(&entry, [1u8; 32]).unwrap();
-        assert!(!has_saved_blobs(&dir), "a header without data is not a blob");
-        std::fs::write(&entry, [1u8; 40]).unwrap();
-        assert!(has_saved_blobs(&dir), "Wine can use the plain blobs folder");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

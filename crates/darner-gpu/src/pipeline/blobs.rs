@@ -596,9 +596,13 @@ pub fn is_blob_folder_name(name: &str) -> bool {
     name == "blobs" || name.starts_with("blobs-")
 }
 
-/// A startup probe before the host device is made. Count blob files in the scoped
-/// folders, including Wine's plain `blobs` fallback. Sidecars and temp files do not count.
+/// A startup probe before the host device is made. Count blob files in this
+/// platform's folders. Sidecars and temp files do not count.
 pub fn has_saved_blobs(pipelines: &Path) -> bool {
+    has_saved_blobs_for(pipelines, crate::host::on_wine())
+}
+
+fn has_saved_blobs_for(pipelines: &Path, wine: bool) -> bool {
     fn entries(dir: &Path) -> impl Iterator<Item = std::fs::DirEntry> + use<> {
         std::fs::read_dir(dir).into_iter().flatten().flatten()
     }
@@ -609,7 +613,10 @@ pub fn has_saved_blobs(pipelines: &Path) -> bool {
     entries(pipelines)
         .filter(|entry| {
             let name = entry.file_name();
-            name.to_str().is_some_and(is_blob_folder_name)
+            name.to_str().is_some_and(|name| {
+                let native = name.starts_with("blobs-windows-");
+                if wine { !native && is_blob_folder_name(name) } else { native }
+            })
                 && entry.file_type().is_ok_and(|t| t.is_dir())
         })
         .flat_map(|entry| entries(&entry.path()))
