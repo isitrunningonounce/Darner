@@ -317,7 +317,9 @@ extern "system" fn layout(this: This, out: *mut LayoutOut) -> HRESULT {
             (false, false) => 1,
         };
         plane.size = l.size;
-        plane.slice_size = l.slice_size;
+        // addrlib's slice size is one depth slice of the chain; a thick
+        // layout's slab holds `block[2]` of them.
+        plane.slice_size = l.slice_size / u64::from(l.block[2]);
         plane.offset = p.offset;
         plane.alignment = l.alignment;
         plane.element_bytes = l.desc.element_bytes;
