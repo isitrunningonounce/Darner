@@ -134,9 +134,9 @@ float3 reflected_object_motion(uint2 texel, float hardware_depth, float distance
 }
 
 groupshared uint tile_has_specular;
-groupshared float sm_d[12][12];
-groupshared float sm_z[12][12];
-groupshared float3 sm_n[12][12];
+groupshared float sm_d[144];
+groupshared float sm_z[144];
+groupshared float3 sm_n[144];
 
 // The mean distance of the 5x5 neighbours on the same surface (depth within 2 %, normals within
 // 25 degrees), after RTXPT's DenoiseSpecHitT (Rtxpt/ProcessingPasses/DenoisingGuidesBaker.hlsl:61-125):
@@ -161,12 +161,12 @@ float neighbourhood_distance(uint2 texel, uint2 local, float hardware_depth, flo
         for (int dx = -2; dx <= 2; ++dx) {
             uint lx = uint(int(local.x) + dx);
             uint ly = uint(int(local.y) + dy);
-            float d = sm_d[ly][lx];
+            float d = sm_d[ly * 12u + lx];
             if (!(d > 0.05)) {
                 continue;
             }
-            float zq = sm_z[ly][lx];
-            float3 nq = sm_n[ly][lx];
+            float zq = sm_z[ly * 12u + lx];
+            float3 nq = sm_n[ly * 12u + lx];
             if (!finite(zq) || abs(zq - z) > depth_tol || dot(n, nq) < 0.9 * sqrt(nn * dot(nq, nq))) {
                 continue;
             }
@@ -232,18 +232,18 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 id : SV_D
         int2 at = tile_base + int2(tx, ty);
         if (at.x >= 0 && at.y >= 0 && at.x < int(size.x) && at.y < int(size.y)) {
             float d = hit_distance_in.Load(int3(at, 0));
-            sm_d[ty][tx] = d;
+            sm_d[ty * 12u + tx] = d;
             if (d > 0.05) {
-                sm_z[ty][tx] = depth_scale / (depth_in.Load(int3(at, 0)) + depth_bias);
-                sm_n[ty][tx] = normal_in.Load(int3(at, 0)).xyz;
+                sm_z[ty * 12u + tx] = depth_scale / (depth_in.Load(int3(at, 0)) + depth_bias);
+                sm_n[ty * 12u + tx] = normal_in.Load(int3(at, 0)).xyz;
             } else {
-                sm_z[ty][tx] = 0.0;
-                sm_n[ty][tx] = 0.0;
+                sm_z[ty * 12u + tx] = 0.0;
+                sm_n[ty * 12u + tx] = 0.0;
             }
         } else {
-            sm_d[ty][tx] = 0.0;
-            sm_z[ty][tx] = 0.0;
-            sm_n[ty][tx] = 0.0;
+            sm_d[ty * 12u + tx] = 0.0;
+            sm_z[ty * 12u + tx] = 0.0;
+            sm_n[ty * 12u + tx] = 0.0;
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -255,7 +255,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 id : SV_D
         motion_out[id.xy] = surface_mv;
         return;
     }
-    float distance = sm_d[gtid.y + 2u][gtid.x + 2u];
+    float distance = sm_d[(gtid.y + 2u) * 12u + (gtid.x + 2u)];
     distance = neighbourhood_distance(id.xy, gtid.xy + uint2(2, 2), depth, normal.xyz, distance);
     float3 moved = reflected_object_motion(id.xy, depth, distance, normal.xyz);
     motion_out[id.xy] = lerp(virtual_motion(id.xy, depth, distance, surface_mv, moved), surface_mv, surface);
@@ -488,11 +488,7 @@ mod tests {
 
     #[test]
     fn the_source_avoids_what_wines_compiler_cannot_build() {
-        // vkd3d-shader (Proton's d3dcompiler_47) has no Load on RWByteAddressBuffer and no isfinite
-        // in shader model 5: Ray Reconstruction's motion passes were not made under Proton.
-        let code: String = super::SOURCE.lines().filter(|l| !l.trim_start().starts_with("//")).collect();
-        assert!(!code.contains("RWByteAddressBuffer"));
-        assert!(!code.contains("isfinite("));
+        assert_eq!(super::super::wine_compiler_trap(SOURCE), None);
     }
 
     #[test]

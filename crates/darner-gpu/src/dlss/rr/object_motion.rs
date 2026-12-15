@@ -395,11 +395,7 @@ mod tests {
 
     #[test]
     fn the_source_avoids_what_wines_compiler_cannot_build() {
-        // vkd3d-shader (Proton's d3dcompiler_47) has no Load on RWByteAddressBuffer and no isfinite
-        // in shader model 5: Ray Reconstruction's motion passes were not made under Proton.
-        let code: String = super::SOURCE.lines().filter(|l| !l.trim_start().starts_with("//")).collect();
-        assert!(!code.contains("RWByteAddressBuffer"));
-        assert!(!code.contains("isfinite("));
+        assert_eq!(super::super::wine_compiler_trap(SOURCE), None);
     }
 
     #[test]

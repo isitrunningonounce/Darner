@@ -60,10 +60,10 @@ RWTexture2D<uint> lit : register(u0);
 
 static const float3 LUMA = float3(0.2125, 0.7154, 0.0721);
 
-groupshared float2 tile_yr[32][32];
-groupshared uint tile_n[32][32];
-groupshared float w2_tile[24][24];
-groupshared float w1m_tile[16][16];
+groupshared float2 tile_yr[1024];
+groupshared uint tile_n[1024];
+groupshared float w2_tile[576];
+groupshared float w1m_tile[256];
 groupshared uint tile_has_traced;
 
 uint hash_u32(uint x) {
@@ -180,8 +180,8 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
                     npack = pack_n10(decode_normal(b.r | (b.g << 8) | (b.b << 16)));
                 }
             }
-            tile_yr[ly][lx] = yr;
-            tile_n[ly][lx] = npack;
+            tile_yr[ly * 32u + lx] = yr;
+            tile_n[ly * 32u + lx] = npack;
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -200,14 +200,14 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
         uint wx = idx - wy * 24u;
         uint lx = wx + 4u;
         uint ly = wy + 4u;
-        float2 yr0 = tile_yr[ly][lx];
+        float2 yr0 = tile_yr[ly * 32u + lx];
         if (yr0.y < 0.0) {
-            w2_tile[wy][wx] = -1.0;
+            w2_tile[wy * 24u + wx] = -1.0;
             continue;
         }
         float y0 = yr0.x;
         float r0 = yr0.y;
-        int3 n0 = unpack_n10(tile_n[ly][lx]);
+        int3 n0 = unpack_n10(tile_n[ly * 32u + lx]);
         float w1_0 = 1.0 / (1.0 + s1 * y0);
         float sum_wy = w1_0 * y0;
         float sum_w1 = w1_0;
@@ -226,10 +226,10 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
             int dx = int(k % 9u) - 4;
             uint nx = uint(int(lx) + dx);
             uint ny = uint(int(ly) + dy);
-            float2 yrn = tile_yr[ny][nx];
+            float2 yrn = tile_yr[ny * 32u + nx];
             if (yrn.y < 0.0 || abs(yrn.y - r0) > max_rough_diff)
                 continue;
-            if (dot(unpack_n10(tile_n[ny][nx]), n0) < NORMAL_DOT_MIN)
+            if (dot(unpack_n10(tile_n[ny * 32u + nx]), n0) < NORMAL_DOT_MIN)
                 continue;
             float w1n = 1.0 / (1.0 + s1 * yrn.x);
             sum_wy += w1n * yrn.x;
@@ -237,9 +237,9 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
             cnt += 1u;
         }
         float a = sum_wy / sum_w1;
-        w2_tile[wy][wx] = 1.0 / (1.0 + s2 * a);
+        w2_tile[wy * 24u + wx] = 1.0 / (1.0 + s2 * a);
         if (wx >= 4u && wx < 20u && wy >= 4u && wy < 20u) {
-            w1m_tile[wy - 4u][wx - 4u] = sum_w1 / float(cnt);
+            w1m_tile[(wy - 4u) * 16u + (wx - 4u)] = sum_w1 / float(cnt);
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -253,7 +253,7 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
     uint ly = gtid.y + 8u;
     uint wx = gtid.x + 4u;
     uint wy = gtid.y + 4u;
-    float2 yr0 = tile_yr[ly][lx];
+    float2 yr0 = tile_yr[ly * 32u + lx];
     if (yr0.y < 0.0) {
         if (own_word != 0xffffffffu && (own_word & 0x20000000u) != 0u) {
             lit[dtid.xy] = 0u;
@@ -276,28 +276,28 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
 
     float y0 = yr0.x;
     float r0 = yr0.y;
-    int3 n0 = unpack_n10(tile_n[ly][lx]);
+    int3 n0 = unpack_n10(tile_n[ly * 32u + lx]);
     int wr = int(min(win_radius, 4u));
     float sum_w2 = 0.0;
     float cnt_w2 = 0.0;
     for (int dy = -wr; dy <= wr; ++dy) {
         for (int dx = -wr; dx <= wr; ++dx) {
-            float w2n = w2_tile[uint(int(wy) + dy)][uint(int(wx) + dx)];
+            float w2n = w2_tile[(uint(int(wy) + dy)) * 24u + (uint(int(wx) + dx))];
             if (w2n <= 0.0)
                 continue;
             uint nx = uint(int(lx) + dx);
             uint ny = uint(int(ly) + dy);
-            if (abs(tile_yr[ny][nx].y - r0) > max_rough_diff)
+            if (abs(tile_yr[ny * 32u + nx].y - r0) > max_rough_diff)
                 continue;
-            if (dot(unpack_n10(tile_n[ny][nx]), n0) < NORMAL_DOT_MIN)
+            if (dot(unpack_n10(tile_n[ny * 32u + nx]), n0) < NORMAL_DOT_MIN)
                 continue;
             sum_w2 += w2n;
             cnt_w2 += 1.0;
         }
     }
     float w1_0 = 1.0 / (1.0 + s1 * y0);
-    float w1_m = w1m_tile[gtid.y][gtid.x];
-    float w2_0 = w2_tile[wy][wx];
+    float w1_m = w1m_tile[gtid.y * 16u + gtid.x];
+    float w2_0 = w2_tile[wy * 24u + wx];
     float w2_m = cnt_w2 > 0.0 ? (sum_w2 / cnt_w2) : w2_0;
     float factor = (w1_0 / w1_m) * (w2_0 / w2_m) * out_mul * rate_scale;
     lit[dtid.xy] = packed(own_rgb * factor);
@@ -499,6 +499,11 @@ pub(crate) fn apply(
 #[cfg(all(test, windows))]
 mod tests {
     use super::SOURCE;
+
+    #[test]
+    fn the_source_avoids_what_wines_compiler_cannot_build() {
+        assert_eq!(super::super::wine_compiler_trap(SOURCE), None);
+    }
 
     #[test]
     fn compiles_reflection_energy_shader() {
