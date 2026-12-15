@@ -83,6 +83,7 @@ fn same_key(bound: u8, fallback: u8) -> bool {
 
 fn claimed(cfg: &super::Bindings, binds: &Bindings, vk: u8) -> bool {
     cfg.buttons.iter().any(|&(key, _)| same_key(key, vk))
+        || cfg.focus_vks.iter().any(|&key| same_key(key, vk))
         || [&cfg.move_up, &cfg.move_down, &cfg.move_left, &cfg.move_right, &binds.lt, &binds.rt]
             .into_iter().chain(&cfg.look).chain(&cfg.strength).any(|keys| keys.iter().any(|&key| same_key(key, vk)))
 }
@@ -113,6 +114,10 @@ pub(super) fn pad(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], mb
         && cfg.handbrake_vk != vk);
     let mut buttons = cfg.buttons.iter().filter(|&&(vk, _)| allowed(vk) && held(keys, mb, vk))
         .fold(0, |all, &(_, bit)| all | bit);
+    // Focus (both sticks at once), as the classic layout reads it.
+    if cfg.focus_vks.iter().any(|&vk| held(keys, mb, vk)) {
+        buttons |= LEFT_STICK | RIGHT_STICK;
+    }
     if !binds.only {
         let fallbacks = BUTTONS.iter().map(|&(c, bit)| (fallback_key(c), bit))
             .chain(EXTRA_BUTTONS.iter().copied());
@@ -573,6 +578,22 @@ mod tests {
         let in_vehicle = pad(&cfg, binds, &held, MB_LEFT | MB_RIGHT, true, false);
         assert_eq!(in_vehicle.buttons, A | Y | LEFT_SHOULDER | RIGHT_SHOULDER);
         assert_eq!((in_vehicle.left_y, in_vehicle.right_trigger), (0.0, 1.0));
+    }
+
+    /// The focus key presses both sticks in this layout too.
+    #[test]
+    fn the_focus_key_presses_both_sticks() {
+        let mut entries = HashMap::new();
+        apply_profile_to(&mut String::new(), &mut entries, Profile::Darner);
+        let stock = build_bindings(&entries);
+        let focus = (0x30..=0x5A).find(|&vk| !claimed(&stock, stock.darner.as_ref().unwrap(), vk)).expect("a free key");
+        entries.insert("focus".to_owned(), vk_name(focus));
+        let cfg = build_bindings(&entries);
+        let binds = cfg.darner.as_ref().unwrap();
+        assert!(claimed(&cfg, binds, focus));
+        let both = LEFT_STICK | RIGHT_STICK;
+        assert_eq!(pad(&cfg, binds, &keys(&[focus]), 0, false, false).buttons & both, both);
+        assert_eq!(pad(&cfg, binds, &[], 0, false, false).buttons & both, 0);
     }
 
     #[test]
