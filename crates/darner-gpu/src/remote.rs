@@ -1246,6 +1246,8 @@ fn block() -> Option<&'static Block> {
 /// call may open the block): what each slot is, with the poll counted;
 /// `None` without a block.
 pub fn poll_pads() -> Option<[Slot; PADS]> {
+    // F1's benchmark route (`crate::route::drive`), in every build.
+    crate::route::driven_step(None);
     block().map(Block::poll)
 }
 
@@ -1260,6 +1262,8 @@ pub fn tags(present: u64) -> Option<(u64, Tags)> {
 /// pins, the tags, the patches, then a screenshot request, then drawn,
 /// frame_micros and frames. Nothing without a block.
 pub fn presented(frame: u64) {
+    // F1's benchmark route (`crate::route::drive`), in every build.
+    crate::route::driven_step(Some(frame));
     let Some(block) = block() else {
         return;
     };

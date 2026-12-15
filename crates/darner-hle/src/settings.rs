@@ -19,6 +19,7 @@
 //! (`darner_game::settings::When::Reset`).
 
 mod advanced;
+mod bench_run;
 mod extra;
 mod file;
 mod lighting;

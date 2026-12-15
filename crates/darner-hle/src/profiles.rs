@@ -17,6 +17,16 @@ use std::sync::Mutex;
 
 /// The first profile's id: the data folder itself.
 pub const MAIN: &str = "main";
+/// F1's benchmark profile (`crate::optimise`): a folder of its own like any other profile's
+/// (`<data>\profiles\benchmark`), never in the list, so neither the picker nor F1's PROFILE menu
+/// shows it; only `DARNER_PROFILE=benchmark` with a benchmark job plays as it.
+pub const BENCHMARK: &str = "benchmark";
+
+/// The Benchmark profile as `darner run` plays it.
+pub fn benchmark() -> Profile {
+    Profile { id: BENCHMARK.to_owned(), colour: 0, name: "Benchmark".to_owned() }
+}
+
 /// Names are cut to this many characters.
 pub const NAME_CHARS: usize = 16;
 /// Colours the picker has; a new profile takes the next.

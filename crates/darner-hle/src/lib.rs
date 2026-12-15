@@ -40,6 +40,7 @@ pub mod rainrange;
 pub mod rig;
 pub mod runtime;
 pub mod profiles;
+pub mod optimise;
 pub mod save_share;
 pub mod mapmouse;
 pub mod population;

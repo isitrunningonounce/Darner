@@ -376,9 +376,15 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         return false;
     };
     let now = Instant::now();
-    if !s.menu.open {super::look::studio::finish(s,false);}
     s.menu.last_pad_buttons = pad_buttons;
     let last_vks = std::mem::replace(&mut s.menu.last_vks, raw_vks.to_vec());
+    // F1's benchmark run (`super::bench_run`): its steps, and F1 or Esc cancels it.
+    let fresh_keys: Vec<u8> = raw_vks.iter().copied().filter(|vk| !last_vks.contains(vk)).collect();
+    if super::bench_run::tick(s, &fresh_keys, held & !s.menu.held) {
+        s.menu.held = held;
+        mouse::clear_menu_clicks();
+        return true;
+    }
     // The settings import's file dialog ran on a thread of its own: take its
     // result, and give the title and the menu nothing while it is open.
     // Each return below that gives the menu nothing also drops the clicks
@@ -970,13 +976,6 @@ pub(super) fn change(s: &mut State, o: usize, to: Pick) {
 /// Preview and measurement only. Never write temporary values into the settings file.
 pub(super) fn temporary(s:&mut State,o:usize,to:Pick) {
     change_inner(s,o,to,false);
-}
-pub(super) fn commit_trial(s:&mut State, indexes:&[usize])->std::io::Result<()> {
-    for &i in indexes {
-        let o=&s.opts[i];
-        s.file.set(o.def.key,o.wanted.map_or("default",|j|o.def.choices[j].text),o.def.page);
-    }
-    save(&s.path,&s.file.text())
 }
 fn change_inner(s:&mut State,o:usize,to:Pick,persist:bool) {
     let opt = &mut s.opts[o];
