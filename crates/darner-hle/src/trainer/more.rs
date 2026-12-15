@@ -215,7 +215,7 @@ pub(super) fn apply(s: &mut State, key: &str, c: &Ctx, first: bool, slow: bool) 
                 s.hide_player = p;
             }
         }
-        "super_strength" | "noclip" | "free_camera" | "hide_hud" | "skip_cutscenes" | "auto_skip_fail" => {}
+        "super_strength" | "noclip" | "fly" | "free_camera" | "hide_hud" | "skip_cutscenes" | "auto_skip_fail" => {}
         "more_damage" | "no_weapon_wear" | "seatbelt" | "tyres_never_burst" | "no_dents" | "neon" | "invisible_vehicle"
         | "lock_suspect_stars" | "night_vision" | "hide_me" => {}
         _ => return false,
@@ -263,6 +263,7 @@ pub(super) fn restore(s: &mut State, key: &str, c: &Ctx) -> bool {
             }
         }
         "noclip" => land(s),
+        "fly" => cam_off(s),
         "free_camera" => cam_off(s),
         "super_strength" | "hide_hud" | "skip_cutscenes" | "auto_skip_fail" | "lock_suspect_stars" => {}
         _ => return false,
@@ -279,13 +280,17 @@ fn dents(v: [u64; 2], on: bool) {
 }
 
 /// Every script update, for the switches that act each frame.
-pub(super) fn frame(s: &mut State, c: &Ctx, on: u128, now: Instant, _slow: bool) {
+pub(super) fn frame(s: &mut State, c: &Ctx, on: u128, now: Instant) {
     let dt = s.last_frame.replace(now).map_or(0.0, |t| now.duration_since(t).as_secs_f32()).min(0.1);
     let want = |k: &str| on >> idx(k) & 1 == 1;
     // Noclip flies the free camera (the character held where it is) and puts the character
     // there when it is turned off.
+    // Fly is the same camera at noclip's speed; turned off, the view goes back to the
+    // character where it was.
     if want("noclip") {
         free_cam(s, c, dt, "noclip");
+    } else if want("fly") {
+        free_cam(s, c, dt, "fly");
     } else if want("free_camera") {
         free_cam(s, c, dt, "free_camera");
     }
@@ -325,7 +330,7 @@ fn land(s: &mut State) {
     ent(N::SetVehicleOnGroundProperly, e, &[0, 0, 0]);
 }
 
-/// The free camera, for the switch `key` (`free_camera`, or `noclip` at noclip's speed).
+/// The free camera, for the switch `key` (`free_camera`, or `noclip` / `fly` (Free look) at noclip's speed).
 fn free_cam(s: &mut State, c: &Ctx, dt: f32, key: &str) {
     // The F1 benchmark flies the same camera: it has it while it runs (the switch stays on,
     // and the camera comes back from the gameplay camera afterwards).
@@ -350,7 +355,7 @@ fn free_cam(s: &mut State, c: &Ctx, dt: f32, key: &str) {
     }
     let Some(cam) = s.cam.as_mut() else { return };
     let Some(rot) = cam_rot() else { return };
-    let d = if key == "noclip" { noclip_step(rot, steering(), dt) } else { step(rot, steering(), FLY_SPEED * CAM_SPEED * dt) };
+    let d = if at_noclip_speed(key) { noclip_step(rot, steering(), dt) } else { step(rot, steering(), FLY_SPEED * CAM_SPEED * dt) };
     for i in 0..3 {
         cam.at[i] += d[i];
     }
@@ -359,6 +364,11 @@ fn free_cam(s: &mut State, c: &Ctx, dt: f32, key: &str) {
     // The title loads the world around the camera, not the character held where it was.
     let p = v3(cam.at);
     call(N::SetFocusPosAndVel, &[p[0], p[1], 0, 0]);
+}
+
+/// Noclip and Free look fly at noclip's gradual speed; the free camera at its own.
+fn at_noclip_speed(key: &str) -> bool {
+    key != "free_camera"
 }
 
 /// The debug camera's heading (degrees from +x towards +y) and pitch (degrees up) for the
@@ -814,6 +824,14 @@ mod tests {
         // Up goes straight up.
         let d = step([std::f32::consts::FRAC_PI_4, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], 1.0);
         assert!(d[0].abs() < 1e-5 && d[1].abs() < 1e-5 && (d[2] - 1.0).abs() < 1e-5);
+    }
+
+    /// Free look (the `fly` switch) flies the camera as noclip does; only the free camera
+    /// keeps its slower speed.
+    #[test]
+    fn free_look_flies_at_noclip_speed() {
+        assert!(at_noclip_speed("fly") && at_noclip_speed("noclip"));
+        assert!(!at_noclip_speed("free_camera"));
     }
 
     /// The debug camera faces where the gameplay camera does: north (yaw 0) is 90 degrees
