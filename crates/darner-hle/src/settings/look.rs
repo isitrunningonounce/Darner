@@ -956,7 +956,7 @@ fn tabs(s: &State) -> Vec<Tab> {
                         && !unused(s,&s.opts[o]),
                     Item::Start(n)=>matches!(super::extra::STARTS[n].key,
                         "picture_preset"|"graphics_preset"|"aspect_ratio"|"ray_tracing"|"ray_reconstruction"|"sharpener"|"shadow_lift"),
-                    Item::Neural(k)=>k=="enabled" || neural::row("enabled").at!=0 && matches!(k,"preset"|"style"|"intensity"),
+                    Item::Neural(_)=>true,
                     Item::Heap=>false,
                     _=>true,
                 });
@@ -3604,6 +3604,24 @@ mod tests {
             assert_eq!(rows(&pages[picture+1])[0], Item::Neural("enabled"));
             assert!(!rows(&pages[picture]).contains(&Item::Neural("enabled")));
         }
+    }
+
+    /// The DLSS 5 tab lists every neural row in the Simple view too, with or without the pass on.
+    #[test]
+    fn neural_tab_shows_every_row_by_default() {
+        let mut s = state();
+        assert!(!s.menu.look.expert);
+        let pages = tabs(&s);
+        let page = pages.iter().find(|p| p.name == "DLSS 5").unwrap();
+        let shown = rows(page);
+        for k in neural::rows() {
+            assert!(shown.contains(&Item::Neural(k)), "{k} is hidden");
+            assert!(neural::row(k).help.len() > 80, "{k} has too short a help");
+        }
+        click(&mut s, dmenu::Hit::Expert);
+        let pages = tabs(&s);
+        let page = pages.iter().find(|p| p.name == "DLSS 5").unwrap();
+        assert_eq!(rows(page).len(), neural::rows().count());
     }
 
     /// Every key the layout names, with its `+`/`*` mark taken off.
