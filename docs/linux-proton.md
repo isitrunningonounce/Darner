@@ -27,7 +27,8 @@ Tested on v2026.12.14.01 with an NVIDIA RTX 5080 (driver 620.85), Arch Linux, Pr
   command). Environment variables go before `%command%`; arguments for darner do not work there.
 - **Saves and caches** are in the shortcut's Proton prefix:
   `~/.local/share/Steam/steamapps/compatdata/<id>/pfx/drive_c/users/steamuser/AppData/Local/darner/`.
-- **DLSS:** the start-up download (`darner get-dlss`) runs Windows PowerShell, which Proton does not have, so it
-  fails there. Without NVIDIA's files the game runs with its own upscaler.
+- **DLSS and FSR files:** the first start that would use them asks in a Yes/No box whether to download them
+  (NVIDIA's from github.com/NVIDIA-RTX/Streamline, AMD's from AMD's FidelityFX SDK; once). A "no" is kept; picking
+  DLSS or FSR in F1 later asks again. Without the files the game runs with its own upscaler.
 - **Microsoft's `d3dcompiler_47.dll` is not needed** on this release with NVIDIA: without it Wine's own compiler
   builds the helper shaders, since v2026.12.14.01 also the menu overlay's blend pass (before, the F1 menu was drawn solid).
