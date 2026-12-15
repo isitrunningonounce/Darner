@@ -1046,8 +1046,20 @@ fn restart_then(switch: Option<&str>) -> bool {
     restart_with(switch, None)
 }
 
+/// F1's benchmark (`crate::optimise`): ends this run and starts darner again as profile `id`
+/// (`DARNER_PROFILE`), the Benchmark profile or the player's own to go back to. False if the
+/// new run could not be started.
+pub(super) fn restart_as_profile(id: &str) -> bool {
+    restart_full(None, None, Some(id))
+}
+
 /// [`restart_then`], and with `forget` that variable is not handed to the new start.
 fn restart_with(switch: Option<&str>, forget: Option<&str>) -> bool {
+    restart_full(switch, forget, None)
+}
+
+/// [`restart_with`], and with `profile` the new start plays as that profile.
+fn restart_full(switch: Option<&str>, forget: Option<&str>, profile: Option<&str>) -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
     let mut cmd = std::process::Command::new(exe);
     cmd.args(std::env::args_os().skip(1));
@@ -1056,6 +1068,9 @@ fn restart_with(switch: Option<&str>, forget: Option<&str>) -> bool {
     }
     for var in SET_BY_MENU.lock().unwrap_or_else(|e| e.into_inner()).iter() {
         cmd.env_remove(var);
+    }
+    if let Some(profile) = profile {
+        cmd.env("DARNER_PROFILE", profile);
     }
     if let Some(switch) = switch {
         cmd.env(switch, "1");

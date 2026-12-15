@@ -633,7 +633,9 @@ pub fn drive(route: Route, how: Drive) -> bool {
         found: None,
     });
     let mut run = Run::new(route, camera);
-    run.stop_at = how.stop_at.map_or(run.stop_at, |s| s.clamp(0.0, run.stop_at));
+    run.stop_at = how
+        .stop_at
+        .map_or(run.stop_at, |s| s.clamp(0.0, run.stop_at));
     run.hold_last = how.hold_last.max(0.0);
     run.measure = how.measure;
     tracing::info!(
@@ -661,7 +663,10 @@ pub fn driven() -> Option<(u32, f64)> {
 /// without one or while it still flies.
 pub fn take_flight() -> Option<Flight> {
     let mut slot = DRIVEN.lock().unwrap_or_else(|e| e.into_inner());
-    if !slot.as_ref().is_some_and(|r| matches!(r.phase, DONE | GAVE_UP)) {
+    if !slot
+        .as_ref()
+        .is_some_and(|r| matches!(r.phase, DONE | GAVE_UP))
+    {
         return None;
     }
     let mut run = slot.take()?;

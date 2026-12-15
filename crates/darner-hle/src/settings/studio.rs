@@ -42,7 +42,6 @@ pub(super) struct Studio {
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     pins: Vec<Item>,
-    trial: Option<(usize, Snapshot, Instant)>,
     pub(super) result: String,
     preview: Option<Snapshot>,
     hidden: bool,
@@ -128,7 +127,7 @@ fn push(stack: &mut Vec<Snapshot>, snap: Snapshot) {
     stack.push(snap);
 }
 pub(in crate::settings) fn remember(s: &mut State) {
-    if ui(s).hidden || ui(s).trial.is_some() || ui(s).last.is_empty() {
+    if ui(s).hidden || ui(s).last.is_empty() {
         return;
     }
     let now = snapshot(s);
@@ -163,16 +162,16 @@ fn history(s: &mut State, undo: bool) {
 fn dir(s: &State) -> PathBuf {
     s.path.with_file_name("GraphicsProfiles")
 }
-fn slot(s: &State, n: usize) -> PathBuf {
+pub(in crate::settings) fn slot(s: &State, n: usize) -> PathBuf {
     dir(s).join(format!("profile-{}.ini", n + 1))
 }
-fn write(s: &State, path: PathBuf, text: &str) -> std::io::Result<()> {
+pub(in crate::settings) fn write(s: &State, path: PathBuf, text: &str) -> std::io::Result<()> {
     fs::create_dir_all(dir(s))?;
     let tmp = path.with_extension("ini.new");
     fs::write(&tmp, text)?;
     fs::rename(tmp, path)
 }
-fn profile(s: &State) -> String {
+pub(in crate::settings) fn profile(s: &State) -> String {
     share::render(&share::snapshot(s))
 }
 fn key(s: &State, item: Item) -> String {
@@ -185,9 +184,6 @@ fn key(s: &State, item: Item) -> String {
     }
 }
 pub(in crate::settings) fn opened(s: &mut State) {
-    if ui(s).trial.is_some() {
-        finish(s, true);
-    }
     let snap = snapshot(s);
     if ui(s).initial.is_empty() {
         backup(s);
@@ -232,7 +228,7 @@ pub(in crate::settings) fn tick(s: &mut State) {
         mem.map_or(0., |(a, b)| 100. * a as f32 / b.max(1) as f32),
     ]);
 }
-fn option(s: &State, k: &str, val: &str) -> Option<(Item, usize)> {
+pub(in crate::settings) fn option(s: &State, k: &str, val: &str) -> Option<(Item, usize)> {
     let i = s
         .opts
         .iter()
@@ -244,7 +240,9 @@ fn option(s: &State, k: &str, val: &str) -> Option<(Item, usize)> {
     };
     Some((Item::Opt(i), n))
 }
-fn plan(s: &State, goal: usize, mode: usize) -> Snapshot {
+/// A goal's settings as the settings file's keys and values, with `mode` (of [`MODES`]) as the
+/// upscaler mode for the 30 FPS goal.
+fn plan_pairs(s: &State, goal: usize, mode: usize) -> Vec<(&'static str, &'static str)> {
     let mut pairs = match goal {
         0 => vec![
             ("frame_rate", "30"),
@@ -279,7 +277,10 @@ fn plan(s: &State, goal: usize, mode: usize) -> Snapshot {
     if goal < 4 && !upscaler_on(s) {
         pairs.push(("upscaler", "default"));
     }
-    let mut out: Snapshot = pairs
+    pairs
+}
+fn plan(s: &State, goal: usize, mode: usize) -> Snapshot {
+    let mut out: Snapshot = plan_pairs(s, goal, mode)
         .into_iter()
         .filter_map(|(k, v)| option(s, k, v))
         .collect();
@@ -288,6 +289,38 @@ fn plan(s: &State, goal: usize, mode: usize) -> Snapshot {
     }
     out
 }
+/// The benchmark's candidates for `goal` (`crate::optimise::modes` gives the order): the
+/// goal's settings with each upscaler mode tried in turn (Native: the upscaler off), the frame
+/// rate uncapped for every goal but the 30 FPS one so the numbers say what the card can do,
+/// and only settings this build has and the environment does not fix. Neural rendering (its
+/// own file) is left as it is.
+pub(in crate::settings) fn candidates(s: &State, goal: usize) -> Vec<crate::optimise::Candidate> {
+    crate::optimise::modes(goal)
+        .iter()
+        .map(|&mode| {
+            let mut pairs = plan_pairs(s, goal, mode);
+            if goal != 4 {
+                pairs.retain(|(k, _)| *k != "upscaler_mode");
+                pairs.push(("upscaler_mode", MODES[mode]));
+            }
+            if goal != 0 && !pairs.iter().any(|(k, _)| *k == "frame_rate") {
+                pairs.push(("frame_rate", "unlimited"));
+            }
+            crate::optimise::Candidate {
+                label: if goal == 4 { "native, no upscaler".into() } else { MODES[mode].into() },
+                settings: pairs
+                    .into_iter()
+                    .filter(|(k, v)| option(s, k, v).is_some())
+                    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                    .collect(),
+            }
+        })
+        .collect()
+}
+/// Shows `msg` as the advisor's last result (About page, the next F1 opening).
+pub(in crate::settings) fn set_result(s: &mut State, msg: &str) {
+    edit(s).result = msg.to_owned();
+}
 fn temporary(s: &mut State, settings: &Snapshot) {
     for &(item, n) in settings {
         if let Item::Opt(i) = item {
@@ -295,113 +328,6 @@ fn temporary(s: &mut State, settings: &Snapshot) {
         }
     }
 }
-fn score(mut samples: Vec<f32>) -> (bool, String) {
-    if samples.len() < 2
-        || samples.iter().any(|ms| !ms.is_finite() || *ms <= 0.)
-        || samples.iter().sum::<f32>() < 19_900.
-    {
-        return (false, "Insufficient frame data".into());
-    }
-    let fps = 1000. * samples.len() as f32 / samples.iter().sum::<f32>();
-    samples.sort_unstable_by(f32::total_cmp);
-    let p99 = samples[(samples.len() * 99).div_ceil(100) - 1];
-    let worst = samples[samples.len() - 1];
-    (
-        fps >= 29.7 && p99 <= 36.0 && worst <= 50.0,
-        format!("{fps:.1} FPS, p99 {p99:.1} ms, worst {worst:.1} ms"),
-    )
-}
-fn trial_baseline(s: &State, dest: &Snapshot) -> Snapshot {
-    snapshot(s)
-        .into_iter()
-        .filter(|(item, _)| dest.iter().any(|x| x.0 == *item))
-        .collect()
-}
-fn start(s: &mut State) {
-    let dest = plan(s, 0, 0);
-    if option(s, "upscaler_mode", MODES[0]).is_none()
-        || option(s, "frame_rate", "30").is_none()
-        || option(s, "frame_generation", "off").is_none()
-        || dest.len() < 3
-        || !upscaler_on(s) && dest.len() < 4
-        || dest.iter().any(
-            |&(i, _)| matches!(i,Item::Opt(o) if matches!(s.opts[o].when(s.live),When::Start(_))),
-        )
-    {
-        s.menu.note = Some(
-            "Live cap, frame generation and upscaling controls required. Check locks or restart."
-                .into(),
-        );
-        return;
-    }
-    let before = trial_baseline(s, &dest);
-    if write(s, dir(s).join("before-trial.ini"), &profile(s)).is_err() {
-        s.menu.note = Some("Could not save a recovery profile. No test started.".into());
-        return;
-    }
-    temporary(s, &dest);
-    edit(s).trial = Some((0, before, Instant::now()));
-    edit(s).page = None;
-    menu::close(s);
-    perf::trial_start();
-    display::toast("Stable 30 • Play a demanding scene. F1 cancels and restores.");
-}
-pub(in crate::settings) fn finish(s: &mut State, cancel: bool) {
-    let Some((mode, _, at)) = &ui(s).trial else {
-        return;
-    };
-    let mode = *mode;
-    let cancel = cancel || at.elapsed().as_secs() > 40;
-    let data = perf::trial_take(cancel);
-    if data.is_none() && !cancel {
-        return;
-    }
-    let (_, before, _) = edit(s).trial.take().unwrap();
-    let (pass, report) = data.map(score).unwrap_or_default();
-    let scale_ok=option(s,"upscaler_mode",MODES[mode]).is_some_and(|(item,n)|{
-        matches!(item,Item::Opt(o) if darner_gpu::dlss::active_scale_matches(s.opts[o].def.choices[n-1].value))
-    });
-    let valid=scale_ok && !cancel && !report.is_empty() && perf::live().0.is_some_and(|r|r.generated.is_none())
-        && plan(s,0,mode).iter().all(|&(i,n)| matches!(i,Item::Opt(o) if menu::index(s.opts[o].wanted)==n && s.opts[o].queued.is_none() && !matches!(s.opts[o].when(s.live),When::Start(_))));
-    if valid && !pass && mode + 1 < MODES.len() {
-        temporary(s, &plan(s, 0, mode + 1));
-        edit(s).trial = Some((mode + 1, before, Instant::now()));
-        perf::trial_start();
-        display::toast(&format!("Stable 30 • Testing {}", MODES[mode + 1]));
-        return;
-    }
-    let msg = if valid && pass {
-        let indexes = before
-            .iter()
-            .filter_map(|&(i, _)| if let Item::Opt(o) = i { Some(o) } else { None })
-            .collect::<Vec<_>>();
-        let saved = menu::commit_trial(s, &indexes).is_ok();
-        let mut original = snapshot(s);
-        for old in before {
-            if let Some(x) = original.iter_mut().find(|x| x.0 == old.0) {
-                *x = old;
-            }
-        }
-        push(&mut edit(s).undo, original);
-        edit(s).redo.clear();
-        format!(
-            "30 FPS test passed at {} • {report}{}",
-            MODES[mode],
-            if saved { "" } else { " • Save failed" }
-        )
-    } else {
-        temporary(s, &before);
-        if !valid {
-            "Test interrupted or unavailable. Previous settings restored.".into()
-        } else {
-            format!("No tier held 30. Restored previous settings • {report}")
-        }
-    };
-    edit(s).last = snapshot(s);
-    edit(s).result = msg.clone();
-    display::toast(&msg);
-}
-
 const PAGES: [PageId; 5] = [
     PageId::Home,
     PageId::Advisor,
@@ -509,8 +435,8 @@ fn entries(s: &State, page: PageId) -> Vec<(String, String)> {
         ],
         PageId::Advisor => GOALS
             .iter()
-            .enumerate()
-            .map(|(i, g)| row(g, if i == 0 { "Test in game" } else { "Review" }))
+            .map(|g| row(g, "Run benchmark"))
+            .chain(GOALS.iter().map(|g| row(g, "Apply now")))
             .collect(),
         PageId::Profiles => vec![
             row("Active slot", &u.names[u.slot]),
@@ -708,10 +634,20 @@ pub(super) fn act(s: &mut State, a: u32) {
             10 => leave(s),
             _ => {}
         },
+        PageId::Advisor if ui(s).armed != Some(i) && i < GOALS.len() => {
+            confirm(s, i);
+            s.menu.note = Some(format!(
+                "Select again: the game restarts into Darner's benchmark for {} (a few minutes). Your saves and settings are kept. F1 or Esc cancels.",
+                crate::optimise::GOAL_NAMES[i]
+            ));
+        }
         PageId::Advisor if confirm(s, i) => {
-            if i == 0 {
-                start(s)
+            if i < GOALS.len() {
+                if let Err(why) = super::super::bench_run::begin(s, i) {
+                    s.menu.note = Some(why);
+                }
             } else {
+                let i = i - GOALS.len();
                 let dest = plan(s, i, 0);
                 assign(s, &dest);
                 leave(s);
@@ -783,14 +719,18 @@ pub(super) fn decorate(s: &State, v: &mut View) {
     v.tab = tab;
     v.help_title = data[at].0.clone();
     v.help_text=match page {
-        PageId::Advisor=>format!("{}\n{}",u.gpu,[
-            "Play a demanding scene for 23 seconds per tier. Tests native through ultra performance at your output resolution. Caps at 30 real FPS, disables frame generation. F1 cancels and restores.",
+        PageId::Advisor=>format!("{}\n{}\n{}",u.gpu,[
+            "Caps at 30 real FPS and disables frame generation; the best tier that holds 30 wins.",
             "Lower internal resolution and texture detail for throughput. Removes the FPS limit.",
             "Suggested from graphics memory and output size. Restores default texture detail.",
             "Native render scale and default texture detail. Disables generated frames.",
             "Keep your output resolution. Disable upscaling, neural rendering and generated frames.",
             "Remove the cap and disable generated frames. Reflex requires compatible hardware."
-        ][at]),
+        ][at % GOALS.len()], if at < GOALS.len() {
+            "Run benchmark: the game restarts into a separate Benchmark profile with Darner's own save, flies a busy city route once per setting tier and saves the best as a named settings profile (Profiles page). Your saves and settings are never changed. F1 or Esc cancels."
+        } else {
+            "Apply now: sets this goal's settings without testing. Ctrl + Z undoes."
+        }),
         PageId::Profiles=>"Six settings slots, separate from player saves. Loading imports shareable graphics and controls. Duplicate writes to the next slot. Existing slots require confirmation.".into(),
         PageId::Changes=>"Opening values are shown. Select one to restore it without changing other settings.".into(),
         PageId::Rename=>"Type letters, spaces or numbers. Enter saves. Esc cancels.".into(),
@@ -798,7 +738,7 @@ pub(super) fn decorate(s: &State, v: &mut View) {
         PageId::Home=>format!("{}\nHold V for fullscreen preview. Hold B to compare live graphics with the last edit. Ctrl + Z / Y undoes or redoes graphics changes. T opens these tools.",u.origin.map(|i|label_of(s,i)).unwrap_or_default()),
     };
     v.options = if page == PageId::Advisor {
-        plan(s, at, 0)
+        plan(s, at % GOALS.len(), 0)
             .into_iter()
             .map(|x| (describe(s, x), false))
             .collect()
@@ -928,6 +868,12 @@ fn backup(s: &State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn trial_baseline(s: &State, dest: &Snapshot) -> Snapshot {
+        snapshot(s)
+            .into_iter()
+            .filter(|(item, _)| dest.iter().any(|x| x.0 == *item))
+            .collect()
+    }
     #[test]
     fn trial_remembers_the_original_upscaler_and_does_not_write_previews() {
         let mut s = super::super::tests::state();
@@ -987,16 +933,23 @@ mod tests {
         let _ = fs::remove_dir(root);
     }
     #[test]
-    fn rejects_stalls_and_sustained_drops() {
-        assert!(score(vec![33.333; 600]).0);
-        assert!(!score(vec![35.; 600]).0);
-        let mut spike = vec![33.333; 600];
-        spike[100] = 65.;
-        assert!(!score(spike.clone()).0);
-        spike[0..10].fill(39.);
-        spike[100] = 33.;
-        assert!(!score(spike).0);
-        assert!(!score(vec![]).0);
-        assert!(!score(vec![33.33; 10]).0);
+    fn every_goal_has_benchmark_candidates_in_order() {
+        let s = super::super::tests::state();
+        let stable = candidates(&s, 0);
+        assert_eq!(stable.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), MODES);
+        for c in &stable {
+            assert!(c.settings.contains(&("frame_rate".into(), "30".into())), "{c:?}");
+            assert_eq!(c.settings.iter().filter(|(k, _)| k == "upscaler_mode").count(), 1);
+        }
+        let fps = candidates(&s, 1);
+        assert_eq!(fps[0].label, "ultra performance");
+        assert!(fps[0].settings.contains(&("upscaler_mode".into(), "ultra performance".into())));
+        assert!(fps[0].settings.contains(&("frame_rate".into(), "unlimited".into())));
+        let native = candidates(&s, 4);
+        assert_eq!(native.len(), 1);
+        assert!(native[0].settings.contains(&("upscaler".into(), "off".into())));
+        for goal in 0..GOALS.len() {
+            assert_eq!(candidates(&s, goal).len(), crate::optimise::modes(goal).len());
+        }
     }
 }

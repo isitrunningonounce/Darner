@@ -665,9 +665,10 @@ mod start_press {
     }
 
     /// Whether this poll presses A.
+    /// F1's benchmark run (`crate::optimise`) answers the start screen the same way.
     pub(super) fn now(menu_open: bool) -> bool {
         static START: OnceLock<Instant> = OnceLock::new();
-        asked() && down(START.get_or_init(Instant::now).elapsed(), darner_gpu::world_since().is_some(), menu_open)
+        (asked() || crate::optimise::running_here()) && down(START.get_or_init(Instant::now).elapsed(), darner_gpu::world_since().is_some(), menu_open)
     }
 }
 
@@ -1238,6 +1239,13 @@ impl Hub {
                 pad.buttons |= A;
             }
         }
+        // F1's benchmark: the character, loaded seated, stands up (the left stick forward).
+        let stand = !blocked && crate::optimise::standing_push();
+        if stand {
+            for pad in pads.iter_mut().flatten() {
+                pad.left_y = 1.0;
+            }
+        }
         let events = self.state().poll(&self.devices, pads, keys, blocked);
         stats::polled();
         self.deliver(events);
@@ -1305,7 +1313,12 @@ impl State {
         let typed = if mapped { fallback(&keys) } else { PadState::default() };
         let capture = mapped && mouse::mouse_captured();
         let pressed = !blocked && start_press::NOW.load(std::sync::atomic::Ordering::Relaxed);
-        let fallback = (!any_pad).then(|| PadState { buttons: if pressed { A } else { 0 }, ..PadState::default() });
+        let stand = !blocked && crate::optimise::standing_push();
+        let fallback = (!any_pad).then(|| PadState {
+            buttons: if pressed { A } else { 0 },
+            left_y: if stand { 1.0 } else { 0.0 },
+            ..PadState::default()
+        });
         for (slot, pad) in pads.into_iter().chain([fallback]).enumerate() {
             // The keyboard also presses every connected pad: hosts list
             // pads that press nothing (a keyboard's analog-joystick

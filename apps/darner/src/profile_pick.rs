@@ -29,8 +29,13 @@ pub(crate) fn storage_for(storage: PathBuf) -> Result<(PathBuf, Option<PathBuf>)
     };
     let all = profiles::load(&data);
     let asked = std::env::var("DARNER_PROFILE").ok();
+    // F1's benchmark (`darner_hle::optimise`): the hidden Benchmark profile plays only with a job,
+    // and a job found at any other start is a run that was cut off (the settings go back).
+    let benchmark = darner_hle::optimise::at_start(&data, asked.as_deref());
     let named = asked.as_deref().and_then(|id| all.iter().find(|p| p.id == id.trim()).cloned());
     let profile = match named {
+        _ if benchmark => profiles::benchmark(),
+        None if asked.as_deref().is_some_and(|a| a.trim() == profiles::BENCHMARK) => all[0].clone(),
         Some(profile) => profile,
         None if all.len() > 1 => match window::pick(&data, all) {
             Some(profile) => profile,
@@ -44,7 +49,7 @@ pub(crate) fn storage_for(storage: PathBuf) -> Result<(PathBuf, Option<PathBuf>)
     // A restart from F1 plays on as the same profile.
     // SAFETY: set before the title and its threads start, like the menu's other variables.
     unsafe { std::env::set_var("DARNER_PROFILE", &profile.id) };
-    if profiles::load(&data).len() > 1 {
+    if profiles::load(&data).len() > 1 || benchmark {
         println!("profile        {} ({})", profile.name, profile.id);
     }
     let own = profile.id != profiles::MAIN;
