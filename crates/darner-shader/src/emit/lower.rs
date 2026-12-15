@@ -563,6 +563,7 @@ pub(super) fn computed_with_readers(p: &Program, readers: &Readers, v: Value, de
 }
 
 struct Lower<'a> {
+    darkening: super::postfx::Darkening,
     s: Shader,
     x: &'a Parts<'a>,
     bad: &'a HashMap<Value, Why>,
@@ -3149,6 +3150,7 @@ impl<'a> Lower<'a> {
             _ => Default::default(),
         };
         Lower {
+            darkening: super::postfx::Darkening::for_program(x.native),
             s,
             x,
             bad,
@@ -10926,6 +10928,14 @@ impl<'a> Lower<'a> {
                     }
                     "v_mul_legacy_f32" => {
                         let m = self.legacy_mul(inst, a, bb);
+                        let m = if let Some(first) = self.darkening.color_first(&inst.machine) {
+                            let color = if first { a } else { bb };
+                            let delta = self.s.m.bin(c, Bin::Sub, m, color);
+                            let factor = self.s.m.f32(self.darkening.factor.to_bits());
+                            self.fmad(delta, factor, color)
+                        } else {
+                            m
+                        };
                         let (sb, si) = self.cur_site;
                         self.glass_smudge_mul(sb, si, m)?
                     }
@@ -11107,7 +11117,15 @@ impl<'a> Lower<'a> {
                     }
                 };
                 let r = match name {
-                    "v_fmac_f32" => self.fmad(a, bb, acc),
+                    "v_fmac_f32" => {
+                        let a = if self.darkening.overlay.is_some_and(|rgb| rgb.contains(&inst.machine.offset)) {
+                            let factor = self.s.m.f32(self.darkening.factor.to_bits());
+                            self.s.m.bin(c, Bin::Mul, a, factor)
+                        } else {
+                            a
+                        };
+                        self.fmad(a, bb, acc)
+                    }
                     "v_mac_f32" => {
                         let m = self.s.m.bin(c, Bin::Mul, a, bb);
                         self.s.m.bin(c, Bin::Add, m, acc)

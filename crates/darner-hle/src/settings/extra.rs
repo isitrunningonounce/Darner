@@ -513,6 +513,12 @@ pub(super) const STARTS: &[Start] = &[
     // `darner_shader::emit` postfx).
     Start { key: "vignette", store: Store::Menu, values: EFFECT, first: Some("DARNER_NO_VIGNETTE") },
     Start { key: "aim_vignette", store: Store::Menu, values: EFFECT, first: Some("DARNER_NO_AIM_VIGNETTE") },
+    Start {
+        key: "darkening_strength",
+        store: Store::Menu,
+        values: &[("custom", "look.start.darkening_strength.custom"), ("0", "0%"), ("25", "25%"), ("50", "50%"), ("75", "75%"), ("100", "100%")],
+        first: Some("DARNER_DARKENING_STRENGTH"),
+    },
     Start { key: "screen_gradient", store: Store::Menu, values: EFFECT, first: Some("DARNER_NO_SCREEN_GRADIENT") },
     Start { key: "screen_overlay", store: Store::Menu, values: EFFECT, first: Some("DARNER_NO_SCREEN_OVERLAY") },
     Start { key: "lens_flare", store: Store::Menu, values: EFFECT, first: Some("DARNER_NO_LENS_FLARE") },

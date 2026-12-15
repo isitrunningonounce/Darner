@@ -164,11 +164,11 @@ fn apply(s: &mut State, set: &Set) {
 /// its index in the row's values.
 static PENDING: Mutex<Option<usize>> = Mutex::new(None);
 
-fn pending() -> Option<usize> {
+pub(super) fn pending() -> Option<usize> {
     *PENDING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn set_pending(to: Option<usize>) {
+pub(super) fn set_pending(to: Option<usize>) {
     *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = to;
 }
 

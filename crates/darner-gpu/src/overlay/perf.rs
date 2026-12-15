@@ -254,6 +254,47 @@ fn memory_now() -> Option<(u64, u64)> {
 
 pub(crate) use sampler::frame;
 
+// A trial is explicitly armed by F1. Measure title presents before frame generation.
+static TRIAL_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TRIAL: std::sync::Mutex<Option<Trial>> = std::sync::Mutex::new(None);
+struct Trial {
+    start: std::time::Instant,
+    last: std::time::Instant,
+    intervals: Vec<f32>,
+    done: bool,
+}
+
+pub fn trial_start() {
+    let now = std::time::Instant::now();
+    *TRIAL.lock().unwrap_or_else(|e| e.into_inner()) = Some(Trial {
+        start: now, last: now, intervals: Vec::with_capacity(1024), done: false,
+    });
+    TRIAL_ACTIVE.store(true, std::sync::atomic::Ordering::Release);
+}
+
+fn record_trial() {
+    let mut guard = TRIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(t) = guard.as_mut() else { return };
+    let now = std::time::Instant::now();
+    let ms = now.duration_since(t.last).as_secs_f32() * 1000.0;
+    t.last = now;
+    if t.done || now.duration_since(t.start).as_secs() < 3 { return }
+    t.intervals.push(ms);
+    if now.duration_since(t.start).as_secs() >= 23 {
+        t.done = true;
+        TRIAL_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+pub fn trial_take(cancel: bool) -> Option<Vec<f32>> {
+    if !cancel && TRIAL_ACTIVE.load(std::sync::atomic::Ordering::Acquire) { return None }
+    let mut guard = TRIAL.lock().unwrap_or_else(|e| e.into_inner());
+    if !cancel && !guard.as_ref().is_some_and(|t| t.done) { return None }
+    TRIAL_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
+    guard.take().filter(|t| t.done).map(|t| t.intervals)
+}
+
+
 /// The swap chain's size as the overlay last drew on it (width << 32 |
 /// height), for the panel's output row.
 pub(crate) static OUTPUT: AtomicU64 = AtomicU64::new(0);
@@ -456,6 +497,9 @@ mod sampler {
     /// path).
     pub(crate) fn frame() {
         super::poll_key();
+        if super::TRIAL_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+            super::record_trial();
+        }
         let size = Size::of(toggles());
         if size == Size::Off {
             return;

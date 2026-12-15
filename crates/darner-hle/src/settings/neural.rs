@@ -120,6 +120,7 @@ pub(super) struct Row {
     pub at: usize,
     pub help: String,
 }
+pub(super) fn default_index(key:&str)->usize {get(DEFAULTS,key)}
 pub(super) fn row(key: &str) -> Row {
     let o = *CURRENT.lock().unwrap_or_else(|e| e.into_inner());
     Row {

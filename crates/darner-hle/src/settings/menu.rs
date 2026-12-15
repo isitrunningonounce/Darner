@@ -376,6 +376,7 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         return false;
     };
     let now = Instant::now();
+    if !s.menu.open {super::look::studio::finish(s,false);}
     s.menu.last_pad_buttons = pad_buttons;
     let last_vks = std::mem::replace(&mut s.menu.last_vks, raw_vks.to_vec());
     // The settings import's file dialog ran on a thread of its own: take its
@@ -531,13 +532,17 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
     let mut typing = false;
     if s.menu.open {
         let fresh: Vec<u8> = raw_vks.iter().copied().filter(|vk| !last_vks.contains(vk)).collect();
+        if super::look::studio::shortcuts(s,raw_vks,&fresh){
+            s.menu.held=held;
+            return true
+        }
         typing = super::look::searching(s);
-        if super::look::search_input(s, &fresh) {
+        if !super::look::studio::active(s) && super::look::search_input(s, &fresh) {
             show(s);
         }
         typing |= super::look::searching(s);
         // H on a trainer option's row: Set hotkey.
-        if !typing && super::look::hotkey_key(s, &fresh) {
+        if !typing && !super::look::studio::active(s) && super::look::hotkey_key(s, &fresh) {
             s.menu.held = held;
             show(s);
             return true;
@@ -548,6 +553,7 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
     s.menu.held = held;
     // The live card beside the values (fps, the card's memory) is read again every second.
     if s.menu.open && s.menu.look.live_at.is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1)) {
+        super::look::studio::tick(s);
         s.menu.look.live_at = Some(now);
         show(s);
     }
@@ -564,6 +570,8 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         if s.menu.open {
             close(s);
         } else {
+            if s.menu.values.is_none(){ s.menu.values=Some(super::menu_values(&s.path)); }
+            super::look::studio::opened(s);
             s.menu.open = true;
             super::set_menu_open(true);
             s.menu.swallow = None;
@@ -599,19 +607,24 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
     }
     if act != 0 {
         act_on(s, act);
+        if act&(UP|DOWN|NEXT_PAGE|PREV_PAGE)!=0 {super::look::studio::animate(s,true);}
+        super::look::studio::remember(s);
         if s.menu.open {
             show(s);
         }
     }
     // The mouse on Darner's menu (the new look): clicks and the wheel.
     if s.menu.open && super::look::mouse(s) {
-        show(s);
-    }
+        super::look::studio::animate(s,true);
+        super::look::studio::remember(s);
+        if s.menu.open {show(s);}
+    } else if s.menu.open && super::look::studio::animate(s,false) {show(s);}
     true
 }
 
 pub(super) fn close(s: &mut State) {
     s.menu.open = false;
+    s.menu.look.shortcut = None;
     s.menu.look.choosing = None;
     s.menu.look.editing = false;
     super::look::stop_finding(s);
@@ -951,6 +964,21 @@ fn act_on_controls(s: &mut State, act: u32) {
 /// The file's value of option `o` becomes `to`: written to the file at
 /// once, and given to the title at once or at the next start.
 pub(super) fn change(s: &mut State, o: usize, to: Pick) {
+    change_inner(s,o,to,true);
+}
+
+/// Preview and measurement only. Never write temporary values into the settings file.
+pub(super) fn temporary(s:&mut State,o:usize,to:Pick) {
+    change_inner(s,o,to,false);
+}
+pub(super) fn commit_trial(s:&mut State, indexes:&[usize])->std::io::Result<()> {
+    for &i in indexes {
+        let o=&s.opts[i];
+        s.file.set(o.def.key,o.wanted.map_or("default",|j|o.def.choices[j].text),o.def.page);
+    }
+    save(&s.path,&s.file.text())
+}
+fn change_inner(s:&mut State,o:usize,to:Pick,persist:bool) {
     let opt = &mut s.opts[o];
     if opt.wanted == to {
         return;
@@ -958,10 +986,12 @@ pub(super) fn change(s: &mut State, o: usize, to: Pick) {
     let (was, def) = (opt.text(opt.wanted), opt.def);
     opt.wanted = to;
     let text = to.map_or("default", |i| def.choices[i].text);
-    s.file.set(def.key, text, def.page);
-    let saved = match save(&s.path, &s.file.text()) {
+    let saved = if !persist { "temporary".to_string() } else {
+        s.file.set(def.key, text, def.page);
+        match save(&s.path, &s.file.text()) {
         Ok(()) => format!("written to {}", s.path.display()),
         Err(e) => format!("not written to {} ({e})", s.path.display()),
+        }
     };
     let opt = &mut s.opts[o];
     let when = match opt.when(s.live) {

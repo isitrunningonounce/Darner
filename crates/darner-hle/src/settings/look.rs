@@ -8,6 +8,8 @@
 //! classic panel is shown instead.
 
 use std::sync::Arc;
+#[path = "studio.rs"]
+pub(super) mod studio;
 
 use darner_game::settings::{Page, When};
 
@@ -22,6 +24,12 @@ use super::menu::{self, BACK, CONFIRM, DOWN, LEFT, NEXT_PAGE, PREV_PAGE, RESET, 
 /// Where the cursor is in the new look.
 #[derive(Default)]
 pub(super) struct Place {
+    pub(super) shortcut: Option<dmenu::Hit>,
+    studio: studio::Studio,
+    expert: bool,
+    /// A bar menu (Profile, or the save button's chevron) opened from the simple view's
+    /// footer: it is drawn over the footer, and closing it gives the footer its focus back.
+    footer_menu: bool,
     tab: usize,
     /// Per tab: the row picked (an index into the tab's rows).
     row: Vec<usize>,
@@ -191,7 +199,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     // the rows changed this session (`tabs`).
     (
         QUICK,
-        &[("look.section.quick", &["+picture_preset", "resolution", "upscaler_mode", "frame_generation", "+ray_tracing", "+controls"])],
+        &[("look.section.quick", &["+picture_preset", "resolution", "frame_rate", "upscaler", "upscaler_mode", "frame_generation", "+ray_tracing", "reflex"])],
     ),
     // Darner's F1 order: picture, screen effects, lighting, memory, frame
     // generation, display and info, stats panel, controls, tools.
@@ -219,7 +227,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         &[
             (
                 "look.section.effects",
-                &["+vignette", "+aim_vignette", "+screen_gradient", "+screen_overlay", "+lens_flare", "+depth_of_field", "+heat_haze", "+weather"],
+                &["+vignette", "+aim_vignette", "+darkening_strength", "+screen_gradient", "+screen_overlay", "+lens_flare", "+depth_of_field", "+heat_haze", "+weather"],
             ),
             ("look.section.blur", &["motion_blur", "motion_blur_limit", "motion_blur_scale"]),
         ],
@@ -912,12 +920,59 @@ fn tabs(s: &State) -> Vec<Tab> {
         t.sections.retain(|s| !s.items.is_empty());
     }
     tabs.retain(|t| !t.sections.is_empty());
+    if !s.menu.look.expert {
+        // Preserve each section and its settings, including dynamically populated bindings.
+        let mut pages: Vec<Tab> = Vec::new();
+        for page in tabs {
+            let name = match page.name {
+                "look.tab.effects" | "look.tab.lighting" | "look.tab.shadows"
+                | "look.tab.frames" | "look.tab.memory" => "look.tab.picture",
+                "look.tab.stats" => "look.tab.display",
+                "look.tab.tools" => "look.tab.advanced",
+                other => other,
+            };
+            if let Some(group) = pages.iter_mut().find(|g| g.name == name) {
+                group.sections.extend(page.sections);
+            } else {
+                pages.push(Tab { name, sections: page.sections });
+            }
+        }
+        let order = [QUICK, "look.tab.picture", "DLSS 5", "look.tab.controls", "look.tab.display", "look.tab.advanced", TRAINER];
+        pages.sort_by_key(|p| order.iter().position(|&k| k == p.name).unwrap_or(order.len()));
+        tabs = pages;
+    }
+    // Search keeps the full catalog. Outside search, keep specialized controls in Expert.
+    if !s.menu.look.expert && s.menu.look.search.is_none() {
+        for page in &mut tabs {
+            if !matches!(page.name,"look.tab.picture"|"look.tab.advanced"|"DLSS 5") {continue}
+            for section in &mut page.sections {
+                section.items.retain(|i|match *i {
+                    Item::Opt(o)=>matches!(s.opts[o].def.key,
+                        "resolution"|"frame_rate"|"frame_generation"|"reflex"|"upscaler"|"upscaler_mode"|
+                        "upscaler_sharpening"|"texture_detail"|"motion_blur"|"exposure"|"gamma"|"reflection_quality"|"scaling_mode")
+                        && !unused(s,&s.opts[o]),
+                    Item::Start(n)=>matches!(super::extra::STARTS[n].key,
+                        "picture_preset"|"graphics_preset"|"aspect_ratio"|"ray_tracing"|"ray_reconstruction"|"sharpener"|"shadow_lift"),
+                    Item::Neural(k)=>k=="enabled" || neural::row("enabled").at!=0 && matches!(k,"preset"|"style"|"intensity"),
+                    Item::Heap=>false,
+                    _=>true,
+                });
+            }
+            page.sections.retain(|sec|!sec.items.is_empty());
+            if page.sections.is_empty(){page.sections.push(Section{title:"look.section.presets",items:vec![Item::Text,Item::See]});}
+        }
+    }
     // QUICK's second part: the rows changed this session that are not cards already.
     if let Some(quick) = tabs.iter_mut().find(|t| t.name == QUICK) {
+        if let Some(first) = quick.sections.first_mut() {
+            first.items.insert(6.min(first.items.len()), Item::Neural("enabled"));
+        }
         let cards: Vec<Item> = quick.sections.first().map(|s| s.items.clone()).unwrap_or_default();
-        let recent: Vec<Item> = RECENT.lock().unwrap_or_else(|e| e.into_inner()).iter().copied().filter(|i| !cards.contains(i)).collect();
+        let pinned:Vec<_>=studio::pins(s).iter().copied().filter(|i|!cards.contains(i)).collect();
+        if !pinned.is_empty(){quick.sections.push(Section{title:"look.simple.favorites",items:pinned.clone()});}
+        let recent: Vec<Item> = RECENT.lock().unwrap_or_else(|e| e.into_inner()).iter().copied().filter(|i| !cards.contains(i) && !pinned.contains(i)).collect();
         if !recent.is_empty() {
-            quick.sections.insert(1, Section { title: "look.section.recent", items: recent });
+            quick.sections.push(Section { title: "look.section.recent", items: recent });
         }
     }
     // The search's results: every row whose name has all the words typed, once, in the
@@ -992,6 +1047,7 @@ pub(super) fn search_input(s: &mut State, pressed: &[u8]) -> bool {
     }
     let Some(mut words) = s.menu.look.search.clone() else {
         if pressed.iter().any(|&vk| vk == 0xBF || vk == 0x6F) {
+            s.menu.look.shortcut = None;
             s.menu.look.search_from = s.menu.look.tab;
             s.menu.look.search = Some(String::new());
             s.menu.look.tab = tabs(s).len() - 1;
@@ -1186,6 +1242,37 @@ fn spot_item(spot: BarSpot) -> Option<Item> {
     }
 }
 
+/// The Profile menu's place on the bar.
+fn profile_spot() -> BarSpot {
+    BarSpot::Menu(BAR_MENUS.iter().position(|m| m.id == BarMenuId::Profile).unwrap_or(0))
+}
+
+/// The simple view's footer, left to right: the profile playing (its menu: switch, add),
+/// the tools, Close, Save changes and its chevron (save and restart, save and quit).
+fn footer() -> [dmenu::Hit; 5] {
+    use dmenu::Hit::{Bar, More};
+    [Bar(profile_spot()), More, Bar(BarSpot::Close), Bar(BarSpot::Save), Bar(BarSpot::SaveMore)]
+}
+
+/// Opens a footer menu (Profile, or the save chevron) over the simple view's footer.
+fn open_footer_menu(s: &mut State, spot: BarSpot) {
+    s.menu.look.choosing = None;
+    s.menu.look.shortcut = None;
+    s.menu.look.footer_menu = true;
+    open_menu(s, spot);
+}
+
+/// A footer menu that closed (picked, back, clicked shut): the footer has the focus again
+/// on its trigger, and the full bar stays shut.
+fn settle_footer(s: &mut State) {
+    if s.menu.look.footer_menu && s.menu.look.open.is_none() {
+        s.menu.look.footer_menu = false;
+        if let Some(spot) = s.menu.look.bar.take() {
+            s.menu.look.shortcut = Some(dmenu::Hit::Bar(spot));
+        }
+    }
+}
+
 /// The profiles (`crate::profiles`), each one's name and whether it plays: read from the
 /// list's file, so only while the Profile menu is open.
 fn profiles() -> Vec<(String, bool)> {
@@ -1296,6 +1383,15 @@ fn run_action(s: &mut State, item: Item, armed: bool) {
 /// Into the bar from the list: at its first place going down, at the save button going up
 /// (where the old buttons' wrap from the top landed).
 fn enter_bar(s: &mut State, up: bool) {
+    if !s.menu.look.expert && !searching(s) {
+        s.menu.look.shortcut = Some(if up { dmenu::Hit::Bar(BarSpot::Save) } else { dmenu::Hit::More });
+        s.menu.look.editing = false;
+        return;
+    }
+    enter_full_bar(s, up);
+}
+
+fn enter_full_bar(s: &mut State, up: bool) {
     s.menu.look.bar = Some(if up { BarSpot::Save } else { BarSpot::order(BAR_MENUS.len())[0] });
     s.menu.look.open = None;
     s.menu.look.editing = false;
@@ -1546,6 +1642,10 @@ pub(super) fn mouse(s: &mut State) -> bool {
     let notches = mouse::take_menu_wheel();
     if menu::rebinding(s).is_some() { return false; }
     let mut changed = false;
+    if studio::active(s) && notches != 0 {
+        studio::act(s,if notches>0 { UP } else { DOWN });
+        return true;
+    }
     if notches != 0 {
         if s.menu.look.choosing.is_some() || (s.menu.look.ask_reset || s.menu.look.ask_tempt) {
             // A value list or the question: the wheel steps through it.
@@ -1595,6 +1695,7 @@ fn row_item(s: &State, row: usize) -> usize {
 /// under it takes the focus (a row's value left as it is), and the tab under it is lit, as
 /// Darner's menu does on hover. True if anything changed.
 fn hover(s: &mut State, point: Option<(u32, u32)>) -> bool {
+    if studio::active(s) {return false}
     let hit = point.and_then(dmenu::hit_at);
     let tab = match hit {
         Some(dmenu::Hit::Tab(tab)) => Some(tab),
@@ -1612,6 +1713,7 @@ fn hover(s: &mut State, point: Option<(u32, u32)>) -> bool {
     // A restart's "press again" stands only where it was said: a new focus drops it.
     match hit {
         Some(dmenu::Hit::Row { row, .. }) => {
+            changed |= s.menu.look.shortcut.take().is_some();
             let item = row_item(s, row);
             let tab = s.menu.look.tab;
             if s.menu.look.row.len() <= tab {
@@ -1624,6 +1726,11 @@ fn hover(s: &mut State, point: Option<(u32, u32)>) -> bool {
                 changed = true;
             }
         }
+        Some(target @ (dmenu::Hit::Optimize | dmenu::Hit::More | dmenu::Hit::Bar(BarSpot::Close | BarSpot::Save | BarSpot::SaveMore | BarSpot::Menu(_))))
+            if !s.menu.look.expert && s.menu.look.bar.is_none() && !searching(s) => {
+                changed |= s.menu.look.shortcut != Some(target);
+                s.menu.look.shortcut = Some(target);
+            }
         // The bar's places while no menu is open (one open keeps its trigger lit).
         Some(dmenu::Hit::Bar(spot)) if s.menu.look.open.is_none() && s.menu.look.bar != Some(spot) => {
             s.menu.look.bar = Some(spot);
@@ -1660,9 +1767,70 @@ pub(super) fn settle_top(s: &mut State) -> (usize, usize, usize, usize) {
     (tab, top, total, shown)
 }
 
+// Conservative heuristics for a preview, never an automatic change to the user's settings.
+fn suggested_tier(height: u32, budget: u64) -> &'static str {
+    match budget >> 30 {
+        0..=4 => "low",
+        5..=7 => "medium",
+        12.. if height >= 1440 => "veryhigh",
+        8.. if height > 1080 => "high",
+        _ => "medium",
+    }
+}
+
 /// What a click on `hit` does.
 fn click(s: &mut State, hit: dmenu::Hit) {
+    click_inner(s, hit);
+    settle_footer(s);
+}
+
+fn click_inner(s: &mut State, hit: dmenu::Hit) {
+    s.menu.look.shortcut = None;
+    if studio::active(s){studio::click(s,hit);return}
+    if matches!(hit,dmenu::Hit::More|dmenu::Hit::Optimize) && (super::tools::list_open() || searching(s)) {return}
+    if super::tools::list_open() && matches!(hit, dmenu::Hit::Expert | dmenu::Hit::Search | dmenu::Hit::Preset(_) | dmenu::Hit::Optimize) {
+        return;
+    }
     match hit {
+        dmenu::Hit::Expert => {
+            let place = &mut s.menu.look;
+            place.expert = !place.expert;
+            place.tab = 0;
+            place.row.clear();
+            place.top = None;
+            place.search = None;
+            place.hover_tab = None;
+            place.bar = None;
+            place.choosing = None;
+            place.editing = false;
+            s.menu.note = None;
+        }
+        dmenu::Hit::Search => {
+            if s.menu.look.search.is_none() {
+                s.menu.look.bar = None;
+                s.menu.look.choosing = None;
+                search_input(s, &[0xBF]);
+            }
+        }
+        dmenu::Hit::More => studio::launch(s,false),
+        dmenu::Hit::Optimize => studio::launch(s,true),
+        dmenu::Hit::Preset(index) => {
+            if s.menu.look.tab == 0 && s.menu.look.search.is_none()
+                && let Some(i) = super::extra::start("picture_preset")
+                && index < super::extra::STARTS[i].values.len()
+            {
+                s.menu.look.bar = None;
+                s.menu.look.choosing = None;
+                s.menu.look.row.resize(s.menu.look.row.len().max(1), 0);
+                s.menu.look.row[0] = 0;
+                if super::picture::pending() == Some(index) {
+                    super::picture::apply_preset(s, i, index);
+                } else {
+                    super::picture::set_pending(Some(index));
+                    s.menu.note = Some(t("look.simple.confirm").to_owned());
+                }
+            }
+        }
         dmenu::Hit::Answer(yes) => act_on(s, if yes { CONFIRM } else { BACK }),
         dmenu::Hit::Tab(tab) => {
             s.menu.look.tab = tab;
@@ -1708,6 +1876,19 @@ fn click(s: &mut State, hit: dmenu::Hit) {
             }
             if s.menu.look.bar != Some(spot) {
                 s.menu.note = None;
+            }
+            if !s.menu.look.expert && s.menu.look.bar.is_none() && !searching(s)
+                && matches!(spot, BarSpot::Close | BarSpot::Save)
+            {
+                s.menu.look.choosing = None;
+                run_action(s, spot_item(spot).unwrap(), false);
+                return;
+            }
+            if !s.menu.look.expert && s.menu.look.bar.is_none() && !searching(s)
+                && (spot == BarSpot::SaveMore || is_profile(spot))
+            {
+                open_footer_menu(s, spot);
+                return;
             }
             s.menu.look.open = None;
             s.menu.look.bar = Some(spot);
@@ -1781,6 +1962,12 @@ fn client_to_output((cx, cy): (i32, i32), (cw, ch): (i32, i32), (width, height):
 
 /// The new look's share of a press: `act`, the actions pressed or repeating.
 pub(super) fn act_on(s: &mut State, act: u32) {
+    if studio::active(s){studio::act(s,act);return}
+    if act==RESET_ALL && s.menu.look.pad && s.menu.look.tab==0 && s.menu.look.bar.is_none() &&
+        !s.menu.look.ask_reset && !s.menu.look.ask_tempt && !super::tools::list_open() && s.menu.look.choosing.is_none(){
+        studio::launch(s,false);
+        return
+    }
     // A key (or a click) moves the selection: the list follows it again.
     if let Some((.., free)) = s.menu.look.top.as_mut() {
         *free = false;
@@ -1832,8 +2019,47 @@ pub(super) fn act_on(s: &mut State, act: u32) {
         }
         return;
     }
+    // The header and compact footer use the same action targets as mouse clicks.
+    let quick = tabs[tab].name == QUICK && !searching(s);
+    if let Some(target) = s.menu.look.shortcut.take() {
+        use dmenu::Hit::{Bar, Expert, Optimize};
+        let footer = footer();
+        if act & CONFIRM != 0 {
+            click(s, target);
+            // The switch and the save button keep the focus, so a second press is at hand.
+            if matches!(target, Expert | Bar(BarSpot::Save)) && s.menu.look.bar.is_none() {
+                s.menu.look.shortcut = Some(target);
+            }
+        } else if act & (PREV_PAGE | NEXT_PAGE) != 0 {
+            s.menu.look.tab = if act & PREV_PAGE != 0 { (tab+n-1)%n } else { (tab+1)%n };
+        } else if act & BACK != 0 {
+            // Restore the row that had focus before leaving the list.
+        } else if act & UP != 0 {
+            // Up from the list's head goes to the Expert switch in the header, and up from
+            // the switch to the bar or footer (the old wrap from the top).
+            match target {
+                Optimize => s.menu.look.shortcut = Some(Expert),
+                Expert => enter_bar(s, true),
+                _ => s.menu.look.row[tab] = list.len().saturating_sub(1),
+            }
+        } else if act & DOWN != 0 {
+            s.menu.look.row[tab] = 0;
+            if target != Optimize && quick {
+                s.menu.look.shortcut = Some(Optimize);
+            }
+        } else {
+            let next = footer.iter().position(|&x| x == target).map(|i| {
+                if act & LEFT != 0 { footer[i.saturating_sub(1)] }
+                else if act & RIGHT != 0 { footer[(i+1).min(footer.len() - 1)] }
+                else { target }
+            });
+            s.menu.look.shortcut = Some(next.unwrap_or(target));
+        }
+        return;
+    }
     if s.menu.look.bar.is_some() {
         bar_act(s, act, armed, list.len(), n);
+        settle_footer(s);
         return;
     }
     // Choosing from the row's list: up and down move, Enter takes, back leaves.
@@ -1855,11 +2081,9 @@ pub(super) fn act_on(s: &mut State, act: u32) {
         }
         return;
     }
-    // QUICK's cards are three a line: the arrows move between them, and Enter (A, Cross)
+    // Trainer cards are three a line: the arrows move between them, and Enter (A, Cross)
     // takes one, whose value left and right then change until Enter or back lets it go.
-    let cards = if tabs[tab].name == QUICK && s.menu.look.search.is_none() {
-        tabs[tab].sections.first().map_or(0, |c| c.items.len())
-    } else if tabs[tab].name == TRAINER {
+    let cards = if tabs[tab].name == TRAINER {
         trainer_cards()
     } else {
         0
@@ -1898,7 +2122,14 @@ pub(super) fn act_on(s: &mut State, act: u32) {
     // The bar sits after the last row and before the first: down from the one and up from
     // the other go to it, where the old buttons' wrap went.
     if act & UP != 0 {
-        if at == 0 {
+        if at == 0 && quick {
+            s.menu.look.shortcut = Some(dmenu::Hit::Optimize);
+            s.menu.look.top = None;
+        } else if at == 0 && !searching(s) {
+            // The Expert switch in the header, a pad's only way to it; the bar is one more up.
+            s.menu.look.shortcut = Some(dmenu::Hit::Expert);
+            s.menu.look.top = None;
+        } else if at == 0 {
             enter_bar(s, true);
         } else {
             s.menu.look.row[tab] = at - 1;
@@ -2183,6 +2414,14 @@ enum Line {
 /// painting (at the present) needs nothing of it.
 #[derive(Clone)]
 struct View {
+    shortcut: Option<dmenu::Hit>,
+    phase:u8,
+    preview:bool,
+    graph: Vec<[f32;3]>,
+    scale: u32,
+    compact: bool,
+    expert: bool,
+    presets: Option<(usize, Vec<String>)>,
     chinese: bool,
     title: String,
     tabs: Vec<String>,
@@ -2285,7 +2524,7 @@ fn view(s: &State) -> View {
             let found = darner_core::i18n::format("look.search.found", &[&section.items.len(), &words.trim()]);
             lines.push(Line::Heading(upper(&found, chinese)));
         } else {
-            lines.push(Line::Heading(upper(t(section.title), chinese)));
+            lines.push(Line::Heading(upper(t(section.title), chinese || !s.menu.look.expert)));
         }
         for item in &section.items {
             if n == at {
@@ -2503,7 +2742,7 @@ fn view(s: &State) -> View {
                 }
                 Item::Opt(o) => {
                     let opt = &s.opts[o];
-                    let label = menu::setting_label(opt.def).to_owned();
+                    let label = if !s.menu.look.expert && opt.def.key=="upscaler_mode" {"Upscaling quality".into()} else {menu::setting_label(opt.def).to_owned()};
                     match &opt.env {
                         Some((text, _)) => Line::Row {
                             label,
@@ -2525,7 +2764,16 @@ fn view(s: &State) -> View {
                             let pending = opt.wanted != opt.running && matches!(opt.when(s.live), When::Start(_));
                             pending_any |= pending;
                             let values: Vec<String> = values.into_iter().enumerate().map(|(j, v)| with_size(s, opt, j.checked_sub(1), v)).collect();
-                            let value = with_size(s, opt, opt.wanted, opt.display_text(opt.wanted));
+                            let value = if !s.menu.look.expert && opt.wanted.is_none() {
+                                let name=match opt.def.key {
+                                    "upscaler"|"frame_generator"=>"Automatic".to_owned(),
+                                    _ if opt.def.target.layer_default()==Some("off")=>"Off (Default)".into(),
+                                    _ if opt.def.target.layer_default()==Some("on")=>"On (Default)".into(),
+                                    _ if opt.def.target.layer_default().is_none()=>"Game Default".into(),
+                                    _=>opt.display_text(None),
+                                };
+                                with_size(s,opt,None,name)
+                            } else {with_size(s, opt, opt.wanted, opt.display_text(opt.wanted))};
                             Line::Row { label, value, values, control, dim: unused(s, opt), pending }
                         }
                     }
@@ -2896,12 +3144,23 @@ fn view(s: &State) -> View {
         if matches!(lines.get(line), Some(Line::Row { pending: true, .. })) {
             row.push((upper(t("look.tag.restart"), chinese), dmenu::Mark::Warn));
         }
+        if s.menu.look.studio.initial.iter().find(|(i,_)|*i==item)
+            .is_some_and(|val| !s.menu.look.studio.last.contains(val)) {
+            row.push(("Changed".into(),dmenu::Mark::Info));
+        }
+        if let Item::Opt(o)=item {
+            let impact=match s.opts[o].def.key {
+                "resolution"|"upscaler_mode"|"scaling_mode"|"reflection_quality"=>Some("High"),
+                "texture_detail"|"motion_blur"|"frame_generation"=>Some("Medium"),
+                "exposure"|"gamma"|"upscaler_sharpening"=>Some("Low"),
+                _=>None,
+            };
+            if let Some(cost)=impact {row.push((format!("{cost} cost"),dmenu::Mark::Quiet));}
+        }
         tags[line] = row;
     }
-    // QUICK's cards: its first section's rows.
-    let quick = if tabs[tab].name == QUICK {
-        tabs[tab].sections.first().map_or(0, |sec| sec.items.len())
-    } else if tabs[tab].name == TRAINER && s.menu.look.search.is_none() {
+    // Only the trainer uses a card grid.
+    let quick = if tabs[tab].name == TRAINER && s.menu.look.search.is_none() {
         trainer_cards()
     } else {
         0
@@ -2917,6 +3176,21 @@ fn view(s: &State) -> View {
     }
     let mut view = View {
         kinds,
+        shortcut: s.menu.look.shortcut,
+        phase: s.menu.look.studio.phase,
+        preview: !s.menu.look.expert && !studio::active(s) && !super::tools::list_open()
+            && s.menu.look.choosing.is_none() && matches!(subject,Some(Item::Opt(o)) if matches!(s.opts[o].when(s.live),When::Now|When::Reset)),
+        scale: s.menu.look.studio.scale.max(1),
+        graph: if s.menu.look.expert {s.menu.look.studio.graph.clone()}else{vec![]},
+        compact: !s.menu.look.expert && (s.menu.look.footer_menu || s.menu.look.bar.is_none() && s.menu.look.open.is_none()),
+        expert: s.menu.look.expert,
+        presets: match list.first() {
+            Some(&Item::Start(i)) if tabs[tab].name == QUICK && super::picture::is_preset(i) => {
+                let names = super::extra::STARTS[i].values.iter().map(|&(_, key)| t(key).to_owned()).collect();
+                Some((super::picture::current(s, i), names))
+            }
+            _ => None,
+        },
         tags,
         quick,
         search: s.menu.look.search.clone(),
@@ -2926,13 +3200,27 @@ fn view(s: &State) -> View {
         hover_tab: s.menu.look.hover_tab,
         top: s.menu.look.top.filter(|&(t, ..)| t == tab).map(|(_, top, free)| (top, free)),
         chinese,
-        title: t("look.title").to_owned(),
-        tabs: tabs.iter().map(|t_| upper(t(t_.name), chinese)).collect(),
+        title: "DARNER".to_owned(),
+        tabs: tabs.iter().map(|page| {
+            let key = match page.name {
+                QUICK => "look.section.quick",
+                "look.tab.picture" if !s.menu.look.expert => "look.simple.graphics",
+                "look.tab.display" if !s.menu.look.expert => "look.simple.interface",
+                "look.tab.advanced" if !s.menu.look.expert => "look.simple.advanced",
+                name => name,
+            };
+            t(key).to_owned()
+        }).collect(),
         tab,
         lines,
         // The bar has the focus: no row is lit.
-        picked: if s.menu.look.bar.is_some() { usize::MAX } else { picked },
-        help_title: upper(&help_title, chinese),
+        picked: match s.menu.look.shortcut {
+            Some(dmenu::Hit::Optimize) => 0,
+            Some(_) => usize::MAX,
+            None if s.menu.look.bar.is_some() => usize::MAX,
+            None => picked,
+        },
+        help_title: upper(&help_title, chinese || !s.menu.look.expert),
         help_text,
         options,
         choosing: s.menu.look.choosing,
@@ -2979,8 +3267,26 @@ fn view(s: &State) -> View {
         view.tags = vec![Vec::new(); view.lines.len()];
         view.kinds = vec![dmenu::RowKind::Plain; view.lines.len()];
         view.quick = 0;
+        view.presets = None;
         view.bar = None;
     }
+    if let Some(target) = s.menu.look.shortcut {
+        let (name, help) = match target {
+            dmenu::Hit::Optimize => ("Auto Optimize", "Choose a graphics goal or test which quality setting can hold 30 FPS."),
+            dmenu::Hit::More => ("More actions", "Open the settings advisor, profiles, history and other tools."),
+            dmenu::Hit::Bar(BarSpot::Close) => ("Close", "Return to the game."),
+            dmenu::Hit::Expert => ("Expert", "Show every setting, or only the main ones. Search always finds every setting."),
+            dmenu::Hit::Bar(BarSpot::SaveMore) => ("Save options", "Save and restart the game, or save and close it."),
+            dmenu::Hit::Bar(BarSpot::Menu(_)) => ("Profile", "Switch to another player profile, or add one. Each profile has its own saves and settings."),
+            _ => ("Save changes", "Save current settings. Some changes require a restart."),
+        };
+        view.help_title = name.into();
+        view.help_text = help.into();
+        view.options.clear();
+        view.notes.clear();
+        view.preview = false;
+    }
+    studio::decorate(s,&mut view);
     view
 }
 
@@ -3178,11 +3484,11 @@ fn darner_view(v: &View) -> dmenu::MenuView {
                     None if values.len() >= 2 => dmenu::Tone::Choice,
                     None => dmenu::Tone::Plain,
                 };
-                let place = (toggle.is_none() && values.len() >= 2)
+                let place = (v.expert && toggle.is_none() && values.len() >= 2)
                     .then(|| values.iter().position(|x| x == value).map(|i| (i + 1, values.len())))
                     .flatten();
-                let label = if v.chinese { label.clone() } else { label.to_uppercase() };
-                let value = if v.chinese { value.clone() } else { value.to_uppercase() };
+                let label = if !v.expert || v.chinese { label.clone() } else { label.to_uppercase() };
+                let value = if !v.expert || v.chinese { value.clone() } else { value.to_uppercase() };
                 let tags = v.tags.get(n).cloned().unwrap_or_default();
                 let kind = v.kinds.get(n).copied().unwrap_or_default();
                 dmenu::MenuRow::Setting { label, value, tone, toggle, place, pending: *pending, dim: *dim, tags, kind }
@@ -3213,8 +3519,15 @@ fn darner_view(v: &View) -> dmenu::MenuView {
         .map(|(_, ((word, _), key))| format!("{key} {word}"))
         .collect::<Vec<_>>()
         .join("   ");
+    let hint=if v.pad && v.tab==0 && v.presets.is_some() {format!("{} Tools   {} Select   {} Back",keys[0],keys[3],keys[4])} else {hint};
     let notes = v.notes.clone();
     dmenu::MenuView {
+        shortcut:v.shortcut,phase:v.phase,preview:v.preview,
+        scale: if v.scale<80 {100}else{v.scale},graph:v.graph.clone(),compact:v.compact,
+        expert: v.expert,
+        expert_label: t("look.simple.expert").to_owned(),
+        optimize_label: t("look.simple.optimize").to_owned(),
+        presets: v.presets.clone(),
         title: v.title.clone(),
         hint,
         // The search's results are a tab of their own, not drawn in the strip.
@@ -3334,7 +3647,7 @@ mod tests {
     }
 
     /// A menu state with every title setting at its default, as `tools`' tests make it.
-    fn state() -> State {
+    pub(super) fn state() -> State {
         let opts = darner_game::settings::SETTINGS
             .iter()
             .map(|def| super::super::Opt { def, wanted: None, running: None, queued: None, title: None, env: None })
@@ -3418,6 +3731,7 @@ mod tests {
     #[test]
     fn the_arrows_reach_the_bar_move_along_it_and_through_its_menus() {
         let mut s = state();
+        s.menu.look.expert = true;
         s.menu.look.tab = tabs(&s).iter().position(|t| t.name == "look.tab.effects").expect("effects tab");
         let tab = s.menu.look.tab;
         s.menu.look.row = vec![0; tabs(&s).len()];
@@ -3437,7 +3751,9 @@ mod tests {
         assert_eq!((s.menu.look.bar, s.menu.look.row[tab]), (None, last), "up goes back to the last row");
         s.menu.look.row[tab] = 0;
         act_on(&mut s, UP);
-        assert_eq!(s.menu.look.bar, Some(BarSpot::Save), "up from the first row wraps to the bar");
+        assert_eq!(s.menu.look.shortcut, Some(dmenu::Hit::Expert), "up from the first row reaches the Expert switch");
+        act_on(&mut s, UP);
+        assert_eq!(s.menu.look.bar, Some(BarSpot::Save), "up from the switch wraps to the bar");
         act_on(&mut s, DOWN);
         assert_eq!((s.menu.look.bar, s.menu.look.row[tab]), (None, 0), "down goes to the first row");
 
@@ -3528,6 +3844,160 @@ mod tests {
         assert_eq!(card_move(true, LEFT, 1, 6, 10), None);
         assert_eq!(card_move(true, DOWN, 1, 6, 10), Some(1));
         assert_eq!(card_move(false, CONFIRM, 1, 6, 10), None);
+    }
+
+    #[test]
+    fn pad_reaches_advisor_and_compact_actions_without_opening_the_full_bar() {
+        let mut s = state();
+        s.menu.look.pad = true;
+        act_on(&mut s, UP);
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Optimize));
+        act_on(&mut s, CONFIRM);
+        assert!(studio::active(&s));
+        assert_eq!(view(&s).tab, 1);
+        act_on(&mut s, BACK);
+        let last = rows(&tabs(&s)[0]).len() - 1;
+        s.menu.look.row[0] = last;
+        act_on(&mut s, DOWN);
+        assert!(view(&s).compact);
+        assert!(s.menu.look.bar.is_none());
+        act_on(&mut s, CONFIRM);
+        assert!(studio::active(&s));
+        assert_eq!(view(&s).tab, 0);
+        act_on(&mut s, BACK);
+        act_on(&mut s, DOWN);
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::More));
+        act_on(&mut s, RIGHT);
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Bar(BarSpot::Close)));
+        act_on(&mut s, RIGHT);
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Bar(BarSpot::Save)));
+        assert!(view(&s).compact);
+        let root = std::env::temp_dir().join(format!("darner-pad-save-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        s.path = root.join("settings.ini");
+        act_on(&mut s, CONFIRM);
+        assert!(s.path.is_file());
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Bar(BarSpot::Save)));
+        let _ = std::fs::remove_file(&s.path);
+        let _ = std::fs::remove_file(root.join("menu_style.ini"));
+        let _ = std::fs::remove_dir(root);
+        act_on(&mut s, DOWN);
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Optimize));
+        act_on(&mut s, UP);
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Expert));
+        act_on(&mut s, UP);
+        act_on(&mut s, LEFT);
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Bar(BarSpot::Close)));
+        act_on(&mut s, CONFIRM);
+        assert!(s.menu.look.shortcut.is_none());
+        assert!(s.menu.look.bar.is_none());
+    }
+
+    #[test]
+    fn advisor_preview_and_back_leave_the_configuration_alone() {
+        let mut s=state();
+        let before=s.opts.iter().map(|o|o.wanted).collect::<Vec<_>>();
+        click(&mut s,dmenu::Hit::Optimize);
+        let v=view(&s);
+        assert!(v.help_title.contains("30 FPS"));
+        assert!(v.options.iter().any(|(line,_)|line.contains("30")));
+        act_on(&mut s,CONFIRM);
+        act_on(&mut s,BACK);
+        assert!(!studio::active(&s));
+        assert_eq!(before,s.opts.iter().map(|o|o.wanted).collect::<Vec<_>>());
+        click(&mut s,dmenu::Hit::More);
+        act_on(&mut s,NEXT_PAGE);
+        act_on(&mut s,NEXT_PAGE);
+        assert_eq!(view(&s).tab,2);
+        act_on(&mut s,BACK);
+    }
+
+    #[test]
+    fn optimization_suggests_a_tier_without_forcing_4k() {
+        assert_eq!(suggested_tier(1440, 4 << 30), "low");
+        assert_eq!(suggested_tier(1080, 16 << 30), "medium");
+        assert_eq!(suggested_tier(1440, 10 << 30), "high");
+        assert_eq!(suggested_tier(2160, 16 << 30), "veryhigh");
+    }
+
+    #[test]
+    fn pad_reaches_the_expert_switch_and_back() {
+        let mut s = state();
+        s.menu.look.pad = true;
+        act_on(&mut s, UP);
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Optimize));
+        act_on(&mut s, UP);
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Expert));
+        act_on(&mut s, CONFIRM);
+        assert!(view(&s).expert);
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Expert));
+        // In Expert, up from the list's head reaches the switch again.
+        act_on(&mut s, DOWN);
+        if s.menu.look.shortcut == Some(dmenu::Hit::Optimize) {
+            act_on(&mut s, DOWN);
+        }
+        assert_eq!(s.menu.look.shortcut, None);
+        for _ in 0..2 {
+            if s.menu.look.shortcut != Some(dmenu::Hit::Expert) {
+                act_on(&mut s, UP);
+            }
+        }
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Expert));
+        act_on(&mut s, CONFIRM);
+        assert!(!view(&s).expert);
+        act_on(&mut s, UP);
+        assert!(s.menu.look.shortcut.is_some() || s.menu.look.bar.is_some());
+    }
+
+    #[test]
+    fn footer_opens_profile_and_save_menus_and_gives_the_focus_back() {
+        let mut s = state();
+        s.menu.look.pad = true;
+        s.menu.look.shortcut = Some(dmenu::Hit::More);
+        act_on(&mut s, LEFT);
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Bar(profile_spot())));
+        act_on(&mut s, CONFIRM);
+        assert!(s.menu.look.open.is_some_and(|(from, _)| from == profile_spot()));
+        assert!(view(&s).compact);
+        act_on(&mut s, BACK);
+        assert!(s.menu.look.open.is_none() && s.menu.look.bar.is_none());
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Bar(profile_spot())));
+        for _ in 0..4 {
+            act_on(&mut s, RIGHT);
+        }
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Bar(BarSpot::SaveMore)));
+        act_on(&mut s, CONFIRM);
+        let list = entries_of(BarSpot::SaveMore);
+        assert!(list.contains(&Some(Entry::Run(Item::SaveQuit))));
+        assert!(list.contains(&Some(Entry::Run(Item::Restart("look.save_restart")))));
+        assert!(view(&s).compact);
+        act_on(&mut s, BACK);
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Bar(BarSpot::SaveMore)));
+        assert!(!s.menu.look.footer_menu);
+    }
+
+    #[test]
+    fn simple_and_expert_share_settings_and_search() {
+        let mut s = state();
+        let simple = tabs(&s);
+        assert_eq!(simple[0].name, QUICK);
+        assert!(rows(&simple[0]).contains(&Item::Neural("enabled")));
+        assert!(!simple.iter().any(|p| p.name == "look.tab.effects"));
+        click(&mut s, dmenu::Hit::Expert);
+        let full = tabs(&s);
+        assert!(full.iter().any(|p| p.name == "look.tab.effects"));
+        assert!(full.iter().flat_map(rows).count()>simple.iter().flat_map(rows).count());
+        click(&mut s,dmenu::Hit::Expert);
+        click(&mut s,dmenu::Hit::Search);
+        let visible: Vec<_> = tabs(&s).iter().flat_map(rows).collect();
+        for item in full.iter().flat_map(rows) {
+            assert!(visible.contains(&item), "{item:?}");
+        }
+        click(&mut s, dmenu::Hit::Search);
+        assert!(s.menu.look.search.is_some());
+        click(&mut s, dmenu::Hit::Expert);
+        assert_eq!(s.menu.look.tab, 0);
+        assert!(s.menu.look.search.is_none());
     }
 
     #[test]
@@ -3862,6 +4332,9 @@ mod tests {
             },
             tags: Vec::new(),
             kinds: Vec::new(),
+            shortcut:None,phase:3,preview:false,scale:100,graph:Vec::new(),compact:false,
+            expert: false,
+            presets: None,
             quick: 0,
             search: None,
             live: None,
@@ -3887,7 +4360,10 @@ mod tests {
     #[ignore = "writes a picture; run with DARNER_MENU_SHOT"]
     fn look_picture() {
         let Some(path) = std::env::var_os("DARNER_MENU_SHOT") else { return };
-        let (w, h, px) = paint(&sample(false), 1920, 1080).unwrap();
+        let mut s=state();
+        s.menu.look.studio.phase=3;
+        if std::env::var_os("DARNER_ADVISOR_SHOT").is_some(){studio::launch(&mut s,true);}
+        let (w, h, px) = paint(&view(&s), 2560, 1440).unwrap();
         let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
         for p in px {
             ppm.extend_from_slice(&p[..3]);

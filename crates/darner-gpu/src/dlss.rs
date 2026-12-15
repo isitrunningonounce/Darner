@@ -173,6 +173,14 @@ fn asked_upscaler() -> u32 {
     }
 }
 
+/// A title reset has acknowledged the requested scale and an upscaler is actually selected.
+pub fn active_scale_matches(scale: f64) -> bool {
+    let applied = TAKEN.load(Relaxed);
+    applied != NOT_TAKEN && applied == asked_for() && upscaler_of(applied) != OWN
+        && (f32::from_bits(applied as u32) - scale as f32).abs() < 0.0001
+        && wanted() && NOT_USED.get().is_none()
+}
+
 fn asked_for() -> u64 {
     u64::from(ASKED_SCALE.load(Relaxed)) | u64::from(asked_upscaler()) << UPSCALER_SHIFT
 }

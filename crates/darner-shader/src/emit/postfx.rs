@@ -23,6 +23,12 @@ use crate::dxbc::FourCC;
 use crate::gfx10::{self, Fields, Operand};
 use crate::native::{HwStage, NativeProgram};
 
+fn strength() -> Option<u8> {
+    static SETTING: OnceLock<Option<u8>> = OnceLock::new();
+    *SETTING.get_or_init(|| std::env::var("DARNER_DARKENING_STRENGTH").ok()?.parse().ok()
+        .filter(|v| matches!(v, 0 | 25 | 50 | 75 | 100)))
+}
+
 /// Which effects a translation leaves out.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Strips {
@@ -65,8 +71,8 @@ pub fn postfx_asked() -> Strips {
         let on = |name: &str| std::env::var_os(name).is_some_and(|v| v == "1");
         Strips {
             vignette: on("DARNER_NO_VIGNETTE"),
-            overlay: on("DARNER_NO_SCREEN_OVERLAY"),
-            gradient: on("DARNER_NO_SCREEN_GRADIENT"),
+            overlay: strength().map_or_else(|| on("DARNER_NO_SCREEN_OVERLAY"), |s| s < 100),
+            gradient: strength().map_or_else(|| on("DARNER_NO_SCREEN_GRADIENT"), |s| s < 100),
             dof: on("DARNER_NO_DOF"),
             heat_haze: on("DARNER_NO_HEAT_HAZE"),
         }
@@ -85,6 +91,9 @@ pub fn postfx_key(rules: [u8; 32], strips: Strips) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(&rules);
     hasher.update(b"postfx strips");
+    if strips.overlay || strips.gradient {
+        hasher.update(&[strength().unwrap_or(255)]);
+    }
     hasher.update(&[
         u8::from(strips.vignette),
         u8::from(strips.overlay),
@@ -405,6 +414,63 @@ fn writes_vgpr(i: &gfx10::Instruction, r: u32) -> bool {
     }
 }
 
+/// Original colour operand for each of the six edge multiplies, and
+/// the three RGB accumulates within the overlay branch.
+#[derive(Default)]
+pub(super) struct Darkening {
+    pub factor: f32,
+    pub gradient: Option<[(usize, u32); 6]>,
+    pub overlay: Option<[usize; 3]>,
+}
+
+impl Darkening {
+    pub fn for_program(native: &NativeProgram) -> Self {
+        let strips = STRIPS.get();
+        if !strips.gradient && !strips.overlay {
+            return Self::default();
+        }
+        let Some(percent) = strength() else { return Self::default() };
+        Self {
+            factor: f32::from(percent) / 100.0,
+            gradient: strips.gradient.then(|| gradient_muls(native)).flatten(),
+            overlay: strips.overlay.then(|| overlay_accumulates(native)).flatten(),
+        }
+    }
+
+    pub fn color_first(&self, inst: &gfx10::Instruction) -> Option<bool> {
+        let &(_, neutral) = self.gradient.as_ref()?.iter().find(|(offset, _)| *offset == inst.offset)?;
+        // The existing neutral patch puts the colour in source 1, even
+        // when the compiler swapped the operands in the original program.
+        let color = (neutral >> 9) & 255;
+        let word = inst.words[0];
+        if word & 511 == 256 + color {
+            Some(true)
+        } else if (word >> 9) & 255 == color {
+            Some(false)
+        } else {
+            None
+        }
+    }
+}
+
+fn overlay_accumulates(native: &NativeProgram) -> Option<[usize; 3]> {
+    let (at, branch) = find_postfx_overlay_branch(native).or_else(|| find_grid_overlay_branch(native))?;
+    let end = at + 4 + 4 * usize::try_from(branch as u16 as i16).ok()?;
+    let code = gfx10::decode(&native.code).ok()?;
+    let sample = code.iter().rposition(|i| i.offset > at && i.offset < end &&
+        i.name().is_some_and(|n| n.starts_with("image_sample")))?;
+    let mut rgb = code[sample + 1..].iter().filter(|i| i.offset < end)
+        .filter(|i| i.name() == Some("v_fmac_f32")).rev();
+    let [b, g, r] = [rgb.next()?, rgb.next()?, rgb.next()?];
+    let sources = |i: &gfx10::Instruction| {
+        let w = i.words[0];
+        [w & 511, 256 + ((w >> 9) & 255)]
+    };
+    // Require a shared vector blend weight. Leave unrelated FMAs alone.
+    sources(r).into_iter().any(|v| v >= 256 && sources(g).contains(&v) && sources(b).contains(&v))
+        .then_some([r.offset, g.offset, b.offset])
+}
+
 /// The gradient multiplies [`apply`] makes into multiplies by 1.0
 /// in `native`: the composite's or the grid's.
 fn gradient_muls(native: &NativeProgram) -> Option<[(usize, u32); 6]> {
@@ -578,7 +644,13 @@ fn patches(native: &NativeProgram, strips: Strips) -> Vec<(usize, u32)> {
 
 /// Patches `native` with what [`with_postfx_strips`] asks.
 pub(super) fn apply(native: &mut NativeProgram) {
-    for (at, word) in patches(native, STRIPS.get()) {
+    let mut strips = STRIPS.get();
+    if strength().is_some() {
+        // Keep the original instructions and scale their operands during lowering.
+        strips.gradient = false;
+        strips.overlay = false;
+    }
+    for (at, word) in patches(native, strips) {
         native.code[at..at + 4].copy_from_slice(&word.to_le_bytes());
     }
 }
@@ -595,7 +667,7 @@ pub fn postfx_strips_for(container: &[u8], asked: Strips) -> Strips {
     // the gradient and the overlay), so the brightness the composite looks it up by is the
     // one it was built from. A test until runs agree: one run on 2026-12-11 still showed
     // blocks with both gone, three on #1015 (2026-12-11, RTX 5070 Ti) showed none.
-    let grid_on = std::env::var_os("DARNER_POSTFX_GRID").is_some_and(|v| v == "1");
+    let grid_on = strength().is_some() || std::env::var_os("DARNER_POSTFX_GRID").is_some_and(|v| v == "1");
     let grid = (asked.gradient || asked.overlay)
         && grid_on
         && container.len() <= 65_536
@@ -614,7 +686,13 @@ pub fn postfx_strips_for(container: &[u8], asked: Strips) -> Strips {
     Strips {
         vignette: asked.vignette && composite && has(&|p| vignette_branch(p).is_some()),
         overlay: asked.overlay
-            && has(&|p| composite && find_postfx_overlay_branch(p).is_some() || grid && find_grid_overlay_branch(p).is_some()),
+            && has(&|p| {
+                if strength().is_some() {
+                    return (composite && p.stage == HwStage::Ps || grid && p.stage == HwStage::Cs)
+                        && overlay_accumulates(p).is_some();
+                }
+                composite && find_postfx_overlay_branch(p).is_some() || grid && find_grid_overlay_branch(p).is_some()
+            }),
         gradient: asked.gradient
             && has(&|p| composite && find_postfx_gradient_muls(p).is_some() || grid && find_grid_gradient_muls(p).is_some()),
         dof: dof && has(&|p| !dof_clamps(p).is_empty()),
@@ -726,6 +804,29 @@ mod tests {
         }
         words.push(ENDPGM);
         program(HwStage::Cs, &words)
+    }
+
+    #[test]
+    fn only_scale_overlay_rgb_with_a_shared_weight() {
+        let mut p = guarded(0x480, 6);
+        let words = [0xf080_0708, 0x0000_0008, WAIT, vop2(43, 0, 10, 20), vop2(43, 1, 11, 20), vop2(43, 2, 12, 20)];
+        for (i, word) in words.iter().enumerate() {
+            let at = 20 + 4 * i;
+            p.code[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        assert_eq!(overlay_accumulates(&p), Some([32, 36, 40]));
+        p.code[40..44].copy_from_slice(&vop2(43, 2, 12, 21).to_le_bytes());
+        assert_eq!(overlay_accumulates(&p), None);
+    }
+
+    #[test]
+    fn both_gradient_stages_preserve_the_color_operand() {
+        for native in [composite(), grid()] {
+            let sites = Darkening { factor: 0.5, gradient: gradient_muls(&native), overlay: None };
+            let code = gfx10::decode(&native.code).unwrap();
+            let operands: Vec<_> = code.iter().filter_map(|i| sites.color_first(i)).collect();
+            assert_eq!(operands, [false, true, false, true, false, true]);
+        }
     }
 
     fn names(p: &NativeProgram, at: &[(usize, u32)]) -> Vec<&'static str> {

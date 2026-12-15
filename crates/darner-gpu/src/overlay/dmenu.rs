@@ -191,6 +191,16 @@ pub struct Question {
 /// What the box shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuView {
+    pub scale:u32,
+    pub phase:u8,
+    pub preview:bool,
+    pub graph:Vec<[f32;3]>,
+    pub compact:bool,
+    pub shortcut: Option<Hit>,
+    pub expert: bool,
+    pub expert_label: String,
+    pub optimize_label: String,
+    pub presets: Option<(usize, Vec<String>)>,
     pub title: String,
     /// How the box closes and what the keys do, right of the title.
     pub hint: String,
@@ -256,7 +266,7 @@ const ABOUT_LEFT: f32 = 800.0;
 const FOOT_LINE: f32 = 652.0;
 /// The middle of the foot's text.
 const FOOT_TEXT: f32 = 674.0;
-const REPO: &str = "git.gtahub.st/trustno1/darner";
+
 
 /// The action bar's measures in units (the design's px on a 1200 px panel, near enough the
 /// box's 1180): its height, the room between its places, between the save button's two
@@ -332,6 +342,11 @@ pub fn painted_list() -> Option<(usize, usize, usize, usize)> {
 /// menu is open (which only closes it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
+    More,
+    Optimize,
+    Expert,
+    Search,
+    Preset(usize),
     Tab(usize),
     /// A row: `back` on its left arrow, `tag` on the tags before its value.
     Row { row: usize, back: bool, tag: bool },
@@ -349,6 +364,8 @@ struct Hits {
     /// The box's place in the output (its upper left corner), as the overlay puts a picture
     /// in the middle.
     at: (u32, u32),
+    window:Option<[u32;4]>,
+    shortcuts: Vec<(Hit, [u32; 4])>,
     tabs: Vec<(usize, [u32; 4])>,
     /// Each row: its rect, its left arrow's span and its tags' span (x, from the box's left).
     rows: Vec<(usize, [u32; 4], Option<(u32, u32)>, Option<(u32, u32)>)>,
@@ -422,7 +439,14 @@ impl Hits {
             if inside(menu, at) {
                 return None;
             }
+            // The simple footer's triggers answer like the bar's.
+            if let Some((hit, _)) = h.shortcuts.iter().find(|(hit, r)| matches!(hit, Hit::Bar(_)) && inside(*r, at)) {
+                return Some(*hit);
+            }
             return Some(h.bar.iter().find(|(_, r)| inside(*r, at)).map_or(Hit::OffMenu, |(spot, _)| Hit::Bar(*spot)));
+        }
+        if let Some((hit, _)) = h.shortcuts.iter().find(|(_, r)| inside(*r, at)) {
+            return Some(*hit);
         }
         if let Some((spot, _)) = h.bar.iter().find(|(_, r)| inside(*r, at)) {
             return Some(Hit::Bar(*spot));
@@ -694,12 +718,9 @@ fn draw_bar(c: &mut Canvas, bar: &ActionBar, places: &BarPlaces, k: f32, hits: &
                 }
             }
             BarSpot::Save | BarSpot::SaveMore => {
-                // The app's pink-to-cyan gradient across both parts, through its middle at
-                // the cut, as the design's two halves read as one; the part with the focus
-                // is white instead.
-                let middle = mix(theme::PINK, theme::CYAN, 0.5);
-                let (ends, left_end) = if spot == BarSpot::Save { ((theme::PINK, middle), true) } else { ((middle, theme::CYAN), false) };
-                let ends = if lit(spot) { (theme::WHITE, theme::WHITE) } else { ends };
+                let left_end = spot == BarSpot::Save;
+                let fill = if lit(spot) { theme::WHITE } else { theme::CYAN };
+                let ends = (fill, fill);
                 half_pill(c, rect, left_end, ends, 1.0);
                 if spot == BarSpot::Save {
                     c.text_mid(p(x0 + 19.0).round() as i32, mid, &bar.save, places.bold, theme::BG, false);
@@ -827,6 +848,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     let (w, h) = (BOX_W, BOX_H);
     let hair = p(1.0).max(1.0);
     let pct = ui_scale(height.max(1));
+    let ease = [0.45,0.72,0.90,1.][v.phase.min(3) as usize];
 
     // The ground: dark, a little more violet to the right, a frame and the gradient on top.
     c.clear(theme::BG);
@@ -834,9 +856,23 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     c.stroke_border(border(pct), box_h, theme::BORDER);
     c.shade((0.0, 0.0, p(w), p(4.0)), theme::PINK, theme::CYAN, 1.0, 1.0);
 
-    // The title, and how the box closes.
+    // Draw the four tapered wings in menu units so the logo scales with the text.
+    for (side, ink) in [(-1.0, theme::PINK), (1.0, theme::CYAN)] {
+        for i in 0..22 {
+            let d = i as f32;
+            let x = 48.0 + side * (3.0 + d);
+            let half = (d / 22.0 * std::f32::consts::PI).sin() * 3.5;
+            for y in [40.0 - d * 0.46, 42.0 + d * 0.21] {
+                c.shade((p(x), p(y - half), p(x + 1.2), p(y + half + 0.5)), ink, ink, 1.0, 1.0);
+            }
+        }
+    }
+    for i in 0..6 {
+        let y = 36.0 + i as f32 * 4.8;
+        c.round_rect((p(46.5), p(y), p(50.5), p(y + 4.0)), p(1.5), theme::PINK, theme::CYAN, 1.0, None);
+    }
     c.text_mid(
-        px(36.0),
+        px(84.0),
         px(44.0),
         &v.title,
         font(32.0, true),
@@ -844,7 +880,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         false,
     );
     // The search box right of the title: what was typed, or how to open it.
-    let title_end = px(36.0) + c.text_size(&v.title, font(32.0, true)).0;
+    let title_end = px(84.0) + c.text_size(&v.title, font(32.0, true)).0;
     let (sx0, sx1) = (title_end + px(24.0), title_end + px(24.0) + px(280.0));
     let (sy0, sy1) = (px(28.0), px(60.0));
     let searching = v.search.is_some();
@@ -871,7 +907,23 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     };
     let said = cut(&mut c, &said, search_face, sx1 - sx0 - px(24.0));
     c.text_mid(sx0 + px(12.0), (sy0 + sy1) / 2, &said, search_face, ink, false);
-    let hint_room = px(w - 36.0) - sx1 - px(24.0);
+    hits.shortcuts.push((Hit::Search, [sx0 as u32, sy0 as u32, sx1 as u32, sy1 as u32]));
+    let switch = w - 74.0;
+    let caption = font(15.0, true);
+    let label = cut(&mut c, &v.expert_label, caption, px(135.0));
+    let tw = c.text_mid(px(switch - 10.0), px(44.0), &label, caption, theme::TEXT, true);
+    let track = if v.expert { theme::CYAN } else { theme::BORDER };
+    if v.shortcut == Some(Hit::Expert) {
+        // A pad's focus on the switch: a white ring round its track.
+        c.round_rect((p(switch - 4.0), p(30.0), p(switch + 42.0), p(58.0)), p(14.0), theme::WHITE, theme::WHITE, 1.0, Some(p(2.0).max(1.0)));
+    }
+    c.round_rect((p(switch), p(34.0), p(switch + 38.0), p(54.0)), p(10.0), track, track, 1.0, None);
+    let knob = switch + if v.expert { 21.0 } else { 3.0 };
+    let ink = if v.expert { theme::BG } else { theme::TEXT };
+    c.round_rect((p(knob), p(37.0), p(knob + 14.0), p(51.0)), p(7.0), ink, ink, 1.0, None);
+    let end = px(switch - 34.0) - tw;
+    hits.shortcuts.push((Hit::Expert, rect(end as f32 / k + 20.0, 26.0, w - 26.0, 62.0)));
+    let hint_room = end - sx1 - px(16.0);
     // The keys' line in the room the search box leaves: smaller rather than cut, if it must.
     let hint_face = [15.0, 13.5, 12.0]
         .into_iter()
@@ -879,7 +931,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         .find(|&face| c.text_size(&v.hint, face).0 <= hint_room)
         .unwrap_or(font(12.0, false));
     let hint = cut(&mut c, &v.hint, hint_face, hint_room);
-    c.text_mid(px(w - 36.0), px(44.0), &hint, hint_face, theme::MUTED, true);
+    c.text_mid(end, px(44.0), &hint, hint_face, theme::MUTED, true);
 
     // The tabs, with Q and E in boxes at either end.
     let (tab_top, tab_bottom) = (78.0, 112.0);
@@ -914,11 +966,12 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     // Each tab as wide as its name and a margin, the room left shared out; the
     // face a step smaller while the names do not fit (Darner's ten tabs keep
     // their whole names), and a name cut only at the smallest step.
-    const TAB_MARGIN: f32 = 18.0;
-    let mut size: f32 = if n > 10 { 13.0 } else { 15.0 };
+    let icon = if n <= 7 {22.0} else {0.0};
+    let tab_margin = 18.0 + icon;
+    let mut size: f32 = if n > 10 { 13.0 } else { 18.0 };
     let (face, mut widths) = loop {
         let face = font(size, true);
-        let widths: Vec<f32> = v.tabs.iter().map(|t| c.text_size(t, face).0 as f32 / k + TAB_MARGIN).collect();
+        let widths: Vec<f32> = v.tabs.iter().map(|t| c.text_size(t, face).0 as f32 / k + tab_margin).collect();
         if widths.iter().sum::<f32>() <= last - first || size <= 11.0 {
             break (face, widths);
         }
@@ -936,19 +989,31 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         let (x0, x1) = (x, x + widths[i]);
         x = x1;
         hits.tabs.push((i, rect(x0, tab_top, x1, tab_bottom)));
-        let name = cut(&mut c, name, face, px(x1 - x0 - 8.0));
+        let name = cut(&mut c, name, face, px(x1 - x0 - 8.0 - icon));
         let tw = c.text_size(&name, face).0;
-        let centre = px((x0 + x1) / 2.0) - tw / 2;
+        let centre = px((x0 + x1 + icon) / 2.0) - tw / 2;
+        if icon>0. {
+            let x=centre as f32-p(15.);
+            let y=tab_mid as f32;
+            let ink=if i==v.tab {theme::PINK}else{theme::LABEL};
+            let mut box_at=|dx:f32,dy:f32,w:f32,h:f32,outline:bool|{
+                c.round_rect((x+p(dx-w/2.),y+p(dy-h/2.),x+p(dx+w/2.),y+p(dy+h/2.)),p(1.4),ink,ink,1.,outline.then_some(hair));
+            };
+            match i {
+                0=>for (dx,dy) in [(-3.,-5.),(3.,0.),(-1.,5.)]{box_at(0.,dy,14.,1.5,false);box_at(dx,dy,4.,4.,false);},
+                1=>{box_at(0.,-2.,15.,10.,true);box_at(0.,5.,9.,1.8,false);},
+                2=>for (dx,dy) in [(0.,-5.),(5.,0.),(-5.,0.),(0.,5.)]{box_at(dx,dy,5.,5.,false);},
+                3=>{box_at(0.,0.,16.,11.,true);box_at(-4.,0.,5.,1.5,false);box_at(-4.,0.,1.5,5.,false);box_at(4.,0.,3.,3.,false);},
+                4=>for dx in [-4.,4.]{for dy in [-4.,4.]{box_at(dx,dy,6.,6.,true);}},
+                5=>for (dx,h) in [(-5.,6.),(0.,14.),(5.,10.)]{box_at(dx,6.-h/2.,3.,h,false);},
+                _=>{box_at(0.,0.,13.,13.,true);box_at(0.,0.,6.,6.,false);}
+            }
+        }
         if i == v.tab {
-            c.round_rect(
-                (p(x0 + 2.0), p(tab_top), p(x1 - 2.0), p(tab_bottom)),
-                p(7.0),
-                theme::PINK,
-                theme::CYAN,
-                1.0,
-                None,
-            );
-            c.text_mid(centre, tab_mid, &name, face, theme::BG, false);
+            let inset = 6.0 + (x1-x0)*0.35*(1.-ease);
+            c.shade((p(x0 + inset), p(tab_bottom - 1.0), p(x1 - inset), p(tab_bottom + 3.0)),
+                theme::PINK, theme::PINK, 1.0, 1.0);
+            c.text_mid(centre, tab_mid, &name, face, theme::TEXT, false);
         } else {
             let fill = if v.hover_tab == Some(i) { theme::TEXT } else { theme::LABEL };
             c.text_mid(centre, tab_mid, &name, face, fill, false);
@@ -970,8 +1035,8 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     }
     c.shade(
         (p(LIST_LEFT), p(124.0), p(w - LIST_LEFT), p(124.0) + hair),
-        theme::PINK,
-        theme::CYAN,
+        theme::BORDER,
+        theme::BORDER,
         0.8,
         0.8,
     );
@@ -1081,13 +1146,25 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         let (label, value, tone, toggle, place, pending, dim, tags, kind) = match row {
             MenuRow::Heading(name) => {
                 // A section: its name small and muted, a hairline under it.
-                let face = font(14.0, true);
+                let primary = i == 0 && v.presets.is_some();
+                if primary {
+                    let focused = v.shortcut == Some(Hit::Optimize);
+                    let x = LIST_RIGHT - 160.0;
+                    c.round_rect((p(x), p(top + 3.0), p(LIST_RIGHT), p(top + 37.0)), p(6.0),
+                        theme::CYAN, theme::CYAN, 1.0, (!focused).then_some(hair));
+                    let face = font(15.0, true);
+                    let label = cut(&mut c, &v.optimize_label, face, px(150.0));
+                    let left = px(x + 80.0) - c.text_size(&label, face).0 / 2;
+                    c.text_mid(left, px(top + 20.0), &label, face, if focused {theme::BG} else {theme::CYAN}, false);
+                    hits.shortcuts.push((Hit::Optimize, rect(x, top, LIST_RIGHT, top + ROW_H)));
+                }
+                let face = font(if primary { 22.0 } else { 14.0 }, true);
                 c.text_mid(
                     px(LIST_LEFT + 16.0),
                     px(top + ROW_H / 2.0 + 6.0),
                     name,
                     face,
-                    theme::MUTED,
+                    if primary { theme::TEXT } else { theme::MUTED },
                     false,
                 );
                 c.shade(
@@ -1116,6 +1193,31 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
                 kind,
             } => (label, value, *tone, *toggle, *place, *pending, *dim, tags, *kind),
         };
+        if i == 1 && let Some((selected, names)) = &v.presets && !names.is_empty() {
+            let face = font(14.0, true);
+            let widths: Vec<f32> = names.iter().map(|n| c.text_size(n, face).0 as f32 / k + 24.0).collect();
+            let spare = LIST_RIGHT - LIST_LEFT - widths.iter().sum::<f32>();
+            let mut edge = LIST_LEFT;
+            for (index, name) in names.iter().enumerate() {
+                let unit = if spare < 0.0 { (LIST_RIGHT - LIST_LEFT) / names.len() as f32 }
+                    else { widths[index] + spare / names.len() as f32 };
+                let x = edge;
+                edge += unit;
+                let active = index == *selected;
+                let fill = if active { theme::PINK } else { theme::MENU_BG };
+                let bounds = (p(x + 1.0), p(top + 3.0), p(x + unit - 1.0), p(top + ROW_H - 3.0));
+                c.round_rect(bounds, p(5.0), fill, fill, 1.0, None);
+                let name = cut(&mut c, name, face, px(unit - 8.0));
+                let left = px(x + unit / 2.0) - c.text_size(&name, face).0 / 2;
+                c.text_mid(left, mid, &name, face, if active { theme::BG } else { theme::TEXT }, false);
+                hits.shortcuts.push((Hit::Preset(index), rect(x, top, x + unit, top + ROW_H)));
+            }
+            if picked {
+                c.round_rect((p(LIST_LEFT), p(top), p(LIST_RIGHT), p(top + ROW_H)), p(6.0),
+                    theme::CYAN, theme::CYAN, 1.0, Some(hair));
+            }
+            continue;
+        }
         if picked {
             c.shade(
                 (
@@ -1124,10 +1226,10 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
                     p(LIST_RIGHT),
                     p(top + ROW_H - 1.0),
                 ),
-                theme::PINK,
-                theme::CYAN,
-                0.5,
-                0.06,
+                (71, 37, 101),
+                (53, 27, 77),
+                0.95*ease,
+                0.95*ease,
             );
             c.shade(
                 (
@@ -1136,8 +1238,8 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
                     p(LIST_LEFT + 4.0),
                     p(top + ROW_H - 1.0),
                 ),
-                theme::PINK,
-                theme::PINK,
+                theme::CYAN,
+                theme::CYAN,
                 1.0,
                 1.0,
             );
@@ -1163,7 +1265,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
             theme::LABEL
         };
         let face = font(19.0, picked);
-        let colour = if dim { theme::MUTED } else { tone_colour(tone) };
+        let colour = if dim { theme::MUTED } else if picked && toggle.is_none() { theme::CYAN } else { tone_colour(tone) };
         let label_x = px(LIST_LEFT + 16.0);
         let right = LIST_RIGHT - 16.0;
         let mut back = None;
@@ -1248,7 +1350,7 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
                         true,
                     ) + px(12.0);
                 }
-                let shown = cut(&mut c, value, face, px(330.0));
+                let shown = cut(&mut c, value, face, px(if v.expert { 330.0 } else { 405.0 }));
                 end - c.text_mid(end, mid, &shown, face, colour, true)
             }
         };
@@ -1358,14 +1460,35 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
                 if fill > bx0 + px(6.0) {
                     c.round_rect((bx0 as f32, by as f32, fill as f32, (by + px(6.0)) as f32), p(3.0), theme::PINK, theme::CYAN, 1.0, None);
                 }
-                let memory = cut(&mut c, &live.memory_line, font(13.0, false), right - left - px(24.0));
-                c.text_mid(left + px(12.0), y0 + px(84.0), &memory, font(13.0, false), theme::MUTED, false);
+                let warning=if full>=0.9 {format!("High VRAM • {}",live.memory_line)}else{live.memory_line.clone()};
+                let memory = cut(&mut c, &warning, font(13.0, false), right - left - px(24.0));
+                c.text_mid(left + px(12.0), y0 + px(84.0), &memory, font(13.0, false), if full>=0.9{theme::AMBER}else{theme::MUTED}, false);
             }
             floor = y0 - px(10.0);
         }
     }
+    if !v.graph.is_empty() && floor > px(420.) {
+        let y=floor-px(88.);
+        for (j,(name,ink)) in [("Frame ms",theme::CYAN),("GPU %",theme::PINK),("VRAM %",theme::MINT)].into_iter().enumerate() {
+            let mid=y+px(12.+j as f32*25.);
+            c.text_mid(left,mid,name,font(13.,true),ink,false);
+            let step=(right-left-px(84.)) as f32/48.;
+            for (i,sample) in v.graph.iter().enumerate() {
+                let x=(left+px(84.)) as f32+i as f32*step;
+                let h=p(19.)*(sample[j]/if j==0 {50.}else{100.}).clamp(0.,1.);
+                let base=(mid+px(10.)) as f32;
+                c.shade((x,base-h,x+step*0.8,base),ink,ink,1.,1.);
+            }
+        }
+        floor=y;
+    }
     let head = font(23.0, true);
     let mut top = px(140.0);
+    if v.preview && v.question.is_none() && v.bar.as_ref().is_none_or(|b|b.open.is_none()) && floor>px(440.) {
+        hits.window=Some(rect(ABOUT_LEFT,140.,w-36.,242.));
+        c.text_mid(left,px(256.),"Live scene    •    Hold V for fullscreen",font(14.,true),theme::CYAN,false);
+        top=px(274.);
+    }
     for line in wrapped(&mut c, &v.about_title, head, right - left) {
         let lh = c.text_size(&line, head).1;
         if top + lh > floor {
@@ -1480,24 +1603,74 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         1.0,
         1.0,
     );
-    let link_w = c.text_mid(px(w - 36.0), px(FOOT_TEXT), REPO, foot, theme::MUTED, true);
-    let build = format!("darner {}", v.build);
-    let link_w = link_w
-        + px(18.0)
-        + c.text_mid(
-            px(w - 36.0) - link_w - px(18.0),
-            px(FOOT_TEXT),
-            &build,
-            foot,
-            theme::LABEL,
-            true,
-        );
+    let label = "T   Tools";
+    let link_w = c.text_mid(px(w-36.0),px(FOOT_TEXT),label,font(16.0,true),theme::CYAN,true);
+    hits.shortcuts.push((Hit::More,rect(w-144.0,FOOT_LINE,w-16.0,h)));
     let note = cut(&mut c, &v.note, foot, px(w - 72.0) - link_w - px(24.0));
     c.text_mid(px(36.0), px(FOOT_TEXT), &note, foot, theme::AMBER, false);
 
     // The action bar under the list, on one line, and its open menu over the list and the
     // description, painted after them so it is on top.
-    if let Some(bar) = &v.bar {
+    if v.compact && let Some(bar) = &v.bar {
+        // The simple footer: the profile playing (its menu switches or adds one), the tools,
+        // Close, and Save changes with its chevron (save and restart, save and quit).
+        let profile = bar.menus.iter().position(|m| m.prefix.is_some());
+        let profile_label = profile.map(|i| {
+            let m = &bar.menus[i];
+            format!("{} {}", m.prefix.clone().unwrap_or_default(), m.label)
+        });
+        let mut buttons: Vec<(Hit, f32, f32, String)> = Vec::with_capacity(5);
+        if let (Some(i), Some(label)) = (profile, profile_label) {
+            buttons.push((Hit::Bar(BarSpot::Menu(i)), 28., 300., label));
+        }
+        buttons.push((Hit::More, 310., 480., "More actions".to_owned()));
+        buttons.push((Hit::Bar(BarSpot::Close), 700., 830., "Close".to_owned()));
+        buttons.push((Hit::Bar(BarSpot::Save), 840., 1098., "Save changes".to_owned()));
+        buttons.push((Hit::Bar(BarSpot::SaveMore), 1102., 1152., String::new()));
+        let open_from = bar.open.as_ref().map(|m| m.from);
+        for (target, x0, x1, label) in &buttons {
+            let (x0, x1) = (*x0, *x1);
+            let opened = matches!(target, Hit::Bar(spot) if open_from == Some(*spot));
+            let focused = v.shortcut == Some(*target) || opened;
+            let save_part = matches!(target, Hit::Bar(BarSpot::Save | BarSpot::SaveMore));
+            let primary = focused || (v.shortcut.is_none() && open_from.is_none() && save_part);
+            let ink = if focused { theme::WHITE } else if primary { theme::CYAN } else { theme::BORDER };
+            c.round_rect((p(x0),p(BAR_TOP),p(x1),p(BAR_TOP+BAR_H)),p(7.),ink,ink,1.,if primary{None}else{Some(hair)});
+            let text_ink = if primary { theme::BG } else { theme::TEXT };
+            if label.is_empty() {
+                // The chevron: a small downward triangle in the button's middle.
+                let (cx, cy) = ((x0 + x1) * 0.5, BAR_TOP + BAR_H * 0.5 - 2.0);
+                for i in 0..6 {
+                    let half = 6.0 - i as f32;
+                    let y = cy + i as f32;
+                    c.shade((p(cx - half), p(y), p(cx + half), p(y + 1.0)), text_ink, text_ink, 1.0, 1.0);
+                }
+            } else {
+                let face = font(16., true);
+                let label = cut(&mut c, label, face, px(x1 - x0 - 20.0));
+                let tx = px((x0+x1)*0.5) - c.text_size(&label, face).0/2;
+                c.text_mid(tx, px(BAR_TOP+BAR_H/2.), &label, face, text_ink, false);
+            }
+            hits.shortcuts.push((*target, rect(x0,BAR_TOP,x1,BAR_TOP+BAR_H)));
+        }
+        if let Some(menu) = &bar.open {
+            let mut places = place_bar(&mut c, bar, v.text, k);
+            places.spots = buttons
+                .iter()
+                .filter_map(|(target, x0, x1, _)| match target {
+                    Hit::Bar(spot) => Some((*spot, *x0, *x1)),
+                    _ => None,
+                })
+                .collect();
+            // The chevron's menu opens under the whole save button, as on the full bar.
+            if let Some(save) = places.spots.iter().find(|s| s.0 == BarSpot::Save).map(|s| s.1) {
+                if let Some(more) = places.spots.iter_mut().find(|s| s.0 == BarSpot::SaveMore) {
+                    more.1 = save;
+                }
+            }
+            draw_menu(&mut c, menu, &places, v.text, k, &mut hits);
+        }
+    } else if let Some(bar) = &v.bar {
         let places = place_bar(&mut c, bar, v.text, k);
         draw_bar(&mut c, bar, &places, k, &mut hits);
         if let Some(menu) = &bar.open {
@@ -1589,7 +1762,7 @@ fn ground(r: u8, g: u8, b: u8) -> bool {
 /// its size and RGBA pixels, the ground `v.see` percent see-through; none if it does not fit.
 /// Where its parts are is kept for clicks ([`hit_at`]).
 pub fn paint(v: &MenuView, width: u32, height: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
-    let (picture, hits) = paint_scaled(v, (width, height), height)?;
+    let (picture, hits) = paint_scaled(v, (width, height), height.saturating_mul(v.scale)/100)?;
     keep_places(hits);
     Some(picture)
 }
@@ -1599,7 +1772,7 @@ pub fn paint(v: &MenuView, width: u32, height: u32) -> Option<(u32, u32, Vec<[u8
 /// parts' places as they are: a click is tested against the box on screen, and a trial
 /// at another size in between made the box's rows and tabs jump under the mouse.
 pub fn fits(v: &MenuView, width: u32, height: u32) -> bool {
-    paint_scaled(v, (width, height), height).is_some()
+    paint_scaled(v, (width, height), height.saturating_mul(v.scale)/100).is_some()
 }
 
 /// [`paint`], the box laid out as for a picture `scale` lines high, with where its parts are.
@@ -1624,6 +1797,22 @@ fn paint_scaled(
         for p in &mut px {
             if ground(p[0], p[1], p[2]) {
                 p[3] = ground_alpha;
+            }
+        }
+    }
+    if let Some([x,y,right,bottom])=hits.window {
+        for row in y..bottom.min(c.height){
+            let offset=(row*c.width) as usize;
+            for pixel in &mut px[offset+x as usize..offset+right.min(c.width) as usize]{pixel[3]=0;}
+        }
+    }
+    let r=(c.width/100).min(c.height/2);
+    for y in 0..r {
+        for x in 0..r {
+            if (r-x).pow(2)+(r-y).pow(2)>r*r {
+                for row in [y,c.height-1-y] {
+                    for col in [x,c.width-1-x] {px[(row*c.width+col) as usize][3]=0;}
+                }
             }
         }
     }
@@ -1684,6 +1873,11 @@ mod tests {
         MenuView {
             hover_tab: None,
             top: None,
+            shortcut:None,graph:vec![],scale:100,compact:false,phase:3,preview:false,
+            expert: false,
+            expert_label: "Expert mode".into(),
+            optimize_label: "Auto Optimize".into(),
+            presets: None,
             title: "Settings".into(),
             hint: "F1 closes".into(),
             tabs: ["Picture", "Effects", "Lighting", "Memory", "Frame gen", "Display", "Stats", "Controls", "Tools"].map(String::from).to_vec(),
@@ -1894,7 +2088,16 @@ mod tests {
         let (w, h, px) = paint(&view(), 1920, 1080).expect("painted");
         assert_eq!((w, h), (1180, 700));
         assert_eq!(px.len(), (w * h) as usize);
-        assert!(px.iter().all(|p| p[3] == 255), "solid by default");
+        assert_eq!(px[0][3],0);
+        assert_eq!(px[px.len()-1][3],0);
+        let radius=w/100;
+        for (n,p) in px.iter().enumerate() {
+            let x=n as u32%w;
+            let y=n as u32/w;
+            if (radius..w-radius).contains(&x)||(radius..h-radius).contains(&y) {
+                assert_eq!(p[3],255,"solid interior at {x},{y}");
+            }
+        }
         let (w2, h2, _) = paint(&view(), 2560, 1440).expect("painted");
         assert!(w2 > w && h2 > h);
     }
@@ -1961,6 +2164,20 @@ mod tests {
         assert_eq!(kept(), before + 1, "paint keeps the box's places");
         assert!(fits(&v, 1280, 720));
         assert_eq!(kept(), before + 1, "fits kept the trial's places over the real box's");
+    }
+
+    #[test]
+    fn quick_shortcuts_follow_their_painted_bounds() {
+        let mut v = view();
+        v.presets = Some((1, vec!["Custom".into(), "High".into()]));
+        v.rows[0] = MenuRow::Heading("Quick Settings".into());
+        for height in [720, 1080, 1440] {
+            let (_, h) = render(&v, height).unwrap();
+            for target in [Hit::Expert, Hit::Search, Hit::Optimize, Hit::Preset(0), Hit::Preset(1)] {
+                let (_, r) = h.shortcuts.iter().find(|(hit, _)| *hit == target).unwrap();
+                assert_eq!(h.hit(((r[0] + r[2]) / 2, (r[1] + r[3]) / 2)), Some(target));
+            }
+        }
     }
 
     #[test]
@@ -2083,6 +2300,11 @@ fn tests_view() -> MenuView {
     let mut v = MenuView {
         hover_tab: None,
         top: None,
+        expert: false,
+        expert_label: "Expert mode".into(),
+        optimize_label: "Auto Optimize".into(),
+        presets: None,
+        shortcut:None,graph:vec![],scale:100,compact:false,phase:3,preview:false,
         title: "DARNER SETTINGS".into(),
         hint: "ESC BACK   ENTER SELECT   Q/E SWITCH TAB   SPACE DEFAULT   F ALL DEFAULTS".into(),
         tabs: ["QUICK", "PICTURE", "SCREEN EFFECTS", "LIGHTING", "SHADOWS", "MEMORY", "FRAME GENERATION", "DISPLAY AND INFO", "STATS PANEL (F3)", "CONTROLS", "TOOLS", "ADVANCED (FOR TESTS)"]

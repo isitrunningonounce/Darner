@@ -13,6 +13,8 @@ fn switch_of(key: &str, saved: Option<&str>) -> Option<(&'static str, String)> {
         return (saved != Some("1")).then(|| (var, "1".to_owned()));
     }
     match key {
+        "darkening_strength" => saved.filter(|v| matches!(*v, "0" | "25" | "50" | "75" | "100"))
+            .map(|v| ("DARNER_DARKENING_STRENGTH", v.to_owned())),
         "aspect_ratio" => {
             let v = saved.filter(|v| ASPECTS.iter().any(|(a, _)| a == v))?;
             Some(("DARNER_ASPECT", v.to_owned()))
@@ -49,13 +51,14 @@ const EFFECTS: [(&str, &str); 6] = [
 ];
 
 /// The rows [`menu_choices`] reads.
-const ROWS: [&str; 14] = [
+const ROWS: [&str; 15] = [
     "aspect_ratio",
     "adapter",
     "sharpener",
     "mip_bias",
     "vignette",
     "aim_vignette",
+    "darkening_strength",
     "screen_gradient",
     "screen_overlay",
     "lens_flare",
@@ -150,6 +153,16 @@ pub unsafe fn title_patches(base: usize, size: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn darkening_strength_preserves_legacy_and_accepts_only_menu_steps() {
+        for value in ["0", "25", "50", "75", "100"] {
+            assert_eq!(switch_of("darkening_strength", Some(value)), Some(("DARNER_DARKENING_STRENGTH", value.to_owned())));
+        }
+        for value in [None, Some("custom"), Some("-1"), Some("125")] {
+            assert_eq!(switch_of("darkening_strength", value), None);
+        }
+    }
 
     #[test]
     fn the_effects_are_left_out_unless_shown() {
