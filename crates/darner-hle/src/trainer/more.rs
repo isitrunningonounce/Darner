@@ -327,6 +327,12 @@ fn land(s: &mut State) {
 
 /// The free camera, for the switch `key` (`free_camera`, or `noclip` at noclip's speed).
 fn free_cam(s: &mut State, c: &Ctx, dt: f32, key: &str) {
+    // The F1 benchmark flies the same camera: it has it while it runs (the switch stays on,
+    // and the camera comes back from the gameplay camera afterwards).
+    if darner_gpu::route::camera_busy() {
+        cam_off(s);
+        return;
+    }
     if s.cam.is_none() {
         // The title's own debug camera: a camera made by a script function is refused
         // outside the title's photo modes.

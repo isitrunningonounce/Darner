@@ -807,16 +807,17 @@ pub(crate) fn tick() {
     cutscene_poll();
     // Keys bound to game actions: input, not a trainer option (Don't tempt me keeps them).
     held_controls_tick();
-    // Don't tempt me: the switches' restores still run once, nothing else.
-    let on = if locked() { 0 } else { ON.load() };
-    let asked = ASKED.swap(0);
-    let asked = if locked() { 0 } else { asked };
-    let spawn = SPAWN.swap(0, Ordering::Relaxed);
+    // Another worker thread runs the update now: its turn (asked actions wait for the next).
     let mut guard = match THREAD.try_lock() {
         Ok(g) => g,
         Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
         Err(std::sync::TryLockError::WouldBlock) => return,
     };
+    // Don't tempt me: the switches' restores still run once, nothing else.
+    let on = if locked() { 0 } else { ON.load() };
+    let asked = ASKED.swap(0);
+    let asked = if locked() { 0 } else { asked };
+    let spawn = SPAWN.swap(0, Ordering::Relaxed);
     let t = guard.get_or_insert_with(Thread::default);
     (|mut t: &mut Thread| {
         if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() && t.untrack.is_none() && spawn == 0 {

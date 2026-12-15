@@ -621,6 +621,24 @@ pub struct Flight {
 /// Present and pad poll, in every build (no remote block, no switch).
 static DRIVEN: Mutex<Option<Run>> = Mutex::new(None);
 
+/// The trainer's noclip or free camera holds the debug camera ([`DevCamera`]): a route
+/// waits to find the camera until it lets go.
+static DEV_HELD: AtomicBool = AtomicBool::new(false);
+/// A route flies the debug camera, or waits to (from its first camera step until
+/// [`release_camera`]).
+static ROUTE_CAMERA: AtomicBool = AtomicBool::new(false);
+
+/// Whether a route has the debug camera or is about to (the F1 benchmark's flight): the
+/// trainer's noclip and free camera give it up and wait while this holds.
+pub fn camera_busy() -> bool {
+    ROUTE_CAMERA.load(Ordering::SeqCst)
+        || DRIVEN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|r| r.camera.is_some())
+}
+
 /// Starts flying `route` in this process; false when a driven run is still
 /// there (take or stop it first).
 pub fn drive(route: Route, how: Drive) -> bool {
@@ -797,6 +815,11 @@ fn put_camera(run: &mut Run, image: u64, pos: [f64; 3], heading: f64) -> bool {
     let Some(cam) = run.camera.as_mut() else {
         return false;
     };
+    ROUTE_CAMERA.store(true, Ordering::SeqCst);
+    if cam.found.is_none() && DEV_HELD.load(Ordering::SeqCst) {
+        // The trainer flies it: it lets go at its next update (`camera_busy`).
+        return true;
+    }
     if cam.found.is_none() {
         let d = pointer_at(image + D_PTR);
         if !inside(d) || !usable(d, 0x260) || pointer_at(d).wrapping_sub(image) != D_VTABLE {
@@ -836,7 +859,19 @@ pub struct DevCamera {
 
 impl DevCamera {
     /// The director of the title image at `image`, when it is there.
+    /// `None` too while a route has it or is about to ([`camera_busy`]).
     pub fn take(image: u64) -> Option<Self> {
+        if DEV_HELD.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        let taken = Self::find(image).filter(|_| !camera_busy());
+        if taken.is_none() {
+            DEV_HELD.store(false, Ordering::SeqCst);
+        }
+        taken
+    }
+
+    fn find(image: u64) -> Option<Self> {
         let d = pointer_at(image + D_PTR);
         if !inside(d) || !usable(d, 0x260) || pointer_at(d).wrapping_sub(image) != D_VTABLE {
             return None;
@@ -859,11 +894,13 @@ impl DevCamera {
     /// Gives the title its camera back.
     pub fn release(self) {
         put(self.d + 0x258, &self.st0);
+        DEV_HELD.store(false, Ordering::SeqCst);
     }
 }
 
 /// Gives the title its camera back: D + 0x258's 8 bytes as they were.
 fn release_camera(run: &mut Run) {
+    ROUTE_CAMERA.store(false, Ordering::SeqCst);
     if let Some((d, st0, _)) = run.camera.as_mut().and_then(|c| c.found.take()) {
         put(d + 0x258, &st0);
         tracing::info!("bench route: the dev camera released");
