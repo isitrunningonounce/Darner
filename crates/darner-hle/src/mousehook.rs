@@ -179,99 +179,37 @@ pub fn add_motion(dx: i32, dy: i32) {
     if BASE.load(Ordering::Relaxed) != 0 {
         CAM_DX.fetch_add(dx, Ordering::Relaxed);
         CAM_DY.fetch_add(dy, Ordering::Relaxed);
+        // Frame Warp foretells the turn from the counts as they come.
+        darner_gpu::dlss::framewarp::record_mouse_counts(dx, dy);
     }
 }
 
 /// The title's zoom scales of the look block last handed motion (`[block + 0x30]`,
-/// `[block + 0x34]`, as f32 bits; 1.0 before the first), for [`pending_look`].
+/// `[block + 0x34]`, as f32 bits; 1.0 before the first).
 static LAST_ZOOM: [AtomicU32; 2] = [AtomicU32::new(0x3F80_0000), AtomicU32::new(0x3F80_0000)];
 
-/// The turn the motion not yet handed to the title will make, as (heading, pitch) radians,
-/// as [`look_returned`] reckons it; `None` while the mouse does not turn the camera directly.
-/// Frame Warp (`darner_gpu::dlss::framewarp`) warps the picture by it just before it is shown.
-fn pending_look() -> Option<[f32; 2]> {
-    let by_mouse = (camera_live() && mouse::mouse_captured()).then(|| {
-        let (dx, dy) = (CAM_DX.load(Ordering::Relaxed), CAM_DY.load(Ordering::Relaxed));
-        let zoom = LAST_ZOOM.each_ref().map(|z| f32::from_bits(z.load(Ordering::Relaxed)));
-        look_turn(dx, dy, *CAMERA_SENS * mouse::camera_look_sensitivity(), zoom, mouse::look_invert_y())
-    });
-    let by_pad = pad_pending();
-    match (by_mouse, by_pad) {
-        (None, None) => None,
-        (a, b) => {
-            let (a, b) = (a.unwrap_or_default(), b.unwrap_or_default());
-            Some([a[0] + b[0], a[1] + b[1]])
-        }
+/// Whether the player looks through the camera now, for Frame Warp
+/// (`darner_gpu::dlss::framewarp`): the title asked for the camera lately, and no wheel or
+/// menu of ours is open. Otherwise nothing it learned of the camera carries on.
+fn looks() -> bool {
+    if BASE.load(Ordering::Relaxed) == 0 || cached_radial_wheel_active() || crate::settings::menu_open() {
+        return false;
     }
+    let last = LAST_LOOK_US.load(Ordering::Relaxed);
+    last != 0 && now_us().saturating_sub(last) < LIVE_US
 }
 
-/// The right stick as the pads' poll last read it (`gameinput`, every 8 ms), f32 bits.
-static STICK_NOW: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
-
-/// The first pad's right stick, from the pads' poll.
-pub(crate) fn note_right_stick(x: f32, y: f32) {
-    STICK_NOW[0].store(x.to_bits(), Ordering::Relaxed);
-    STICK_NOW[1].store(y.to_bits(), Ordering::Relaxed);
+/// The radians a count turns the camera at the title's `zoom` scales, as Frame Warp takes
+/// them: right and up positive (the counts' y runs down).
+fn count_scale(sens: f32, zoom: [f32; 2], invert_y: bool) -> [f32; 2] {
+    let [dh, dp] = look_turn(1, 1, sens, zoom, invert_y);
+    [-dh, dp]
 }
 
-/// The turn the title itself made at its last look (the pad's stick): for Frame Warp with a
-/// pad, which has no counts to hand out.
-#[derive(Clone, Copy, Default)]
-struct TitleTurn {
-    block: usize,
-    at_us: u64,
-    /// The time between the last two looks of this block, 0 before the second.
-    interval_us: u64,
-    /// (heading, pitch) radians a second over that time.
-    rate: [f32; 2],
-    /// The right stick as the poll had it at that look.
-    stick: [f32; 2],
-}
-
-static TITLE_TURN: Mutex<TitleTurn> = Mutex::new(TitleTurn { block: 0, at_us: 0, interval_us: 0, rate: [0.0; 2], stick: [0.0; 2] });
-
-/// A look older than this is no look (menus, the map): no turn to carry on.
-const TITLE_TURN_FRESH_US: u64 = 250_000;
-
-/// The title filled `block`'s (heading, pitch) deltas for this tick, before any mouse motion
-/// is added: kept as a turn rate, with the stick as it stood.
-fn note_title_turn(block: usize, delta: [f32; 2]) {
-    let now = now_us();
-    let mut turn = TITLE_TURN.lock().unwrap_or_else(|e| e.into_inner());
-    // The second camera that asks within the blend time repeats the first.
-    if block != turn.block && turn.block != 0 && now.saturating_sub(turn.at_us) < BLEND_US {
-        return;
-    }
-    let interval_us = if turn.at_us != 0 { now.saturating_sub(turn.at_us) } else { 0 };
-    let fresh = interval_us != 0 && interval_us < TITLE_TURN_FRESH_US && delta.iter().all(|v| v.is_finite());
-    let rate = if fresh { delta.map(|d| d / (interval_us as f32 / 1e6)) } else { [0.0; 2] };
-    let stick = STICK_NOW.each_ref().map(|s| f32::from_bits(s.load(Ordering::Relaxed)));
-    *turn = TitleTurn { block, at_us: now, interval_us: if fresh { interval_us } else { 0 }, rate, stick };
-}
-
-/// The turn a held stick makes between the title's last look and now, as (heading, pitch)
-/// radians; `None` while the title does not look (menus) or a wheel is open.
-fn pad_pending() -> Option<[f32; 2]> {
-    if BASE.load(Ordering::Relaxed) == 0 || cached_radial_wheel_active() {
-        return None;
-    }
-    let turn = *TITLE_TURN.lock().unwrap_or_else(|e| e.into_inner());
-    let age = now_us().saturating_sub(turn.at_us);
-    if turn.at_us == 0 || turn.interval_us == 0 || age >= TITLE_TURN_FRESH_US {
-        return None;
-    }
-    let now = STICK_NOW.each_ref().map(|s| f32::from_bits(s.load(Ordering::Relaxed)));
-    Some(pad_turn(turn.rate, age.min(turn.interval_us) as f32 / 1e6, turn.stick, now))
-}
-
-/// The turn at `rate` radians a second over `seconds`, each axis by how far its stick stands
-/// now against where it stood at the look (`then`): a stick let go turns no further, one
-/// pushed further turns more (at most half again).
-fn pad_turn(rate: [f32; 2], seconds: f32, then: [f32; 2], now: [f32; 2]) -> [f32; 2] {
-    std::array::from_fn(|i| {
-        let share = if then[i].abs() < 0.05 { 1.0 } else { (now[i] / then[i]).clamp(0.0, 1.5) };
-        rate[i] * seconds * share
-    })
+/// The title took the motion so far, at the look block's zoom scales.
+fn consumed(zoom: [f32; 2]) {
+    let scale = count_scale(*CAMERA_SENS * mouse::camera_look_sensitivity(), zoom, mouse::look_invert_y());
+    darner_gpu::dlss::framewarp::mark_input_consumed(scale);
 }
 
 /// The (heading, pitch) radians `dx`, `dy` counts turn the camera at `sens` radians a count
@@ -287,6 +225,7 @@ fn look_turn(dx: i32, dy: i32, sens: f32, zoom: [f32; 2], invert_y: bool) -> [f3
 pub fn clear_motion() {
     CAM_DX.store(0, Ordering::Relaxed);
     CAM_DY.store(0, Ordering::Relaxed);
+    darner_gpu::dlss::framewarp::discard_mouse();
 }
 
 /// Whether the mouse turns the camera directly now: the hook is in, the
@@ -336,11 +275,6 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
     // SAFETY: `after_code`'s return-address slot on the stack.
     unsafe { *slot = ret };
 
-    if ptr_ok(block) {
-        // SAFETY: the live `LookInputBlock` the callee just filled (`+0x00`, `+0x04`).
-        let delta = unsafe { [(block as *const f32).read_unaligned(), (block as *const u8).add(4).cast::<f32>().read_unaligned()] };
-        note_title_turn(block as usize, delta);
-    }
     if !mouse::mouse_captured() {
         clear_motion();
         LAST_LOOK_US.store(now_us(), Ordering::Relaxed);
@@ -352,6 +286,7 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
     }
     let (dx, dy) = take_motion(block as usize);
     if dx == 0 && dy == 0 {
+        consumed(LAST_ZOOM.each_ref().map(|z| f32::from_bits(z.load(Ordering::Relaxed))));
         return;
     }
     let _ = std::panic::catch_unwind(|| {
@@ -367,6 +302,7 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
             let sy = if zoom_y.is_finite() && (0.02..=2.0).contains(&zoom_y) { zoom_y } else { 1.0 };
             LAST_ZOOM[0].store(sx.to_bits(), Ordering::Relaxed);
             LAST_ZOOM[1].store(sy.to_bits(), Ordering::Relaxed);
+            consumed([sx, sy]);
             let [dh, dp] = look_turn(dx, dy, sens, [sx, sy], invert_y);
             let heading_ptr = (block as *mut u8).cast::<f32>();
             let pitch_ptr = (block as *mut u8).add(0x04).cast::<f32>();
@@ -577,7 +513,7 @@ pub unsafe fn install(base: usize) {
     };
     AFTER.store(stub, Ordering::Relaxed);
     BASE.store(base, Ordering::Release);
-    darner_gpu::dlss::framewarp::set_look_source(pending_look);
+    darner_gpu::dlss::framewarp::set_look_source(looks);
     // SAFETY: the caller's promise; `hook_entry` checks the 8-byte prologue again.
     match unsafe { callhook::hook_entry(base + LOOK_PULL, &LOOK_PULL_PROLOGUE, look_entered) } {
         Ok(()) => tracing::info!(
@@ -594,24 +530,18 @@ pub unsafe fn install(base: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{look_turn, native_mouse_wanted, pad_turn, parse_direct_camera};
+    use super::{count_scale, look_turn, native_mouse_wanted, parse_direct_camera};
 
     #[test]
-    fn a_pad_turn_follows_the_stick_as_it_stands_now() {
-        let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6;
-        // Held as it was: the rate over the time.
-        assert!(near(pad_turn([2.0, -1.0], 0.02, [1.0, -0.5], [1.0, -0.5]), [0.04, -0.02]));
-        // Let go: no further; reversed: none; pushed further: at most half again.
-        assert!(near(pad_turn([2.0, -1.0], 0.02, [1.0, -0.5], [0.0, 0.5]), [0.0, 0.0]));
-        assert!(near(pad_turn([2.0, 0.0], 0.02, [0.4, 0.0], [1.0, 0.0]), [0.06, 0.0]));
-    }
-
-    #[test]
-    fn frame_warp_turn_matches_the_camera_hook() {
+    fn frame_warp_count_scale_matches_the_camera_hook() {
         // Right turns clockwise (heading down), up raises the pitch; zoom scales each axis.
         let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-7 && (a[1] - b[1]).abs() < 1e-7;
         assert!(near(look_turn(10, -4, 0.001, [1.0, 0.5], false), [-0.01, 0.002]));
         assert!(near(look_turn(0, -4, 0.001, [1.0, 1.0], true), [0.0, -0.004]));
+        // Frame Warp's scale: a count right turns right, a count down (+y) lowers the view
+        // unless inverted.
+        assert!(near(count_scale(0.001, [1.0, 0.5], false), [0.001, -0.0005]));
+        assert!(near(count_scale(0.001, [0.5, 1.0], true), [0.0005, 0.001]));
     }
 
     #[test]

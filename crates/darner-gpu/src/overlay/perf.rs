@@ -1432,14 +1432,5 @@ fn own_upscaler() -> &'static str {
 /// The Frame Warp row (`crate::dlss::framewarp`): its value and whether it runs; none on a
 /// card that does not offer it while it is not asked for.
 fn frame_warp_row() -> Option<(&'static str, bool)> {
-    let t = darner_core::i18n::text;
-    let (asked, running) = (crate::dlss::framewarp::asked(), crate::dlss::framewarp::running());
-    if !asked && !crate::dlss::framewarp::offered() {
-        return None;
-    }
-    Some(match (asked, running) {
-        (_, true) => (t("perf.on"), true),
-        (true, false) => (t("perf.frame_warp.aside"), false),
-        (false, false) => (t("perf.off"), false),
-    })
+    crate::dlss::framewarp::panel()
 }

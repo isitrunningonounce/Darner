@@ -54,8 +54,10 @@ pub enum Target {
     /// Opt-in NVAPI CPU-Visible VRAM (CVV) for NVIDIA GPUs with Resizable BAR /
     /// expanded BAR1 (> 256 MiB) when D3D12 `GPU_UPLOAD` is unavailable: 0 off, 1 on.
     NvapiCvv,
-    /// NVIDIA Reflex Frame Warp (`darner_gpu::dlss::framewarp`): 0 off, 1 on.
+    /// NVIDIA Reflex 2 Frame Warp (`darner_gpu::dlss::framewarp`): 0 off, 1 on.
     FrameWarp,
+    /// The most Frame Warp turns a picture, degrees (`darner_gpu::dlss::framewarp::set_reach`).
+    FrameWarpReach,
     /// The title's first-person view (`darner_hle::firstperson`): 0 off,
     /// 1 on.
     FirstPerson,
@@ -98,6 +100,7 @@ impl Target {
             Target::TextureDetail => Some("full"),
             Target::NvapiCvv => Some("off"),
             Target::FrameWarp => Some("off"),
+            Target::FrameWarpReach => Some("1.9°"),
             Target::Language => Some("auto"),
             Target::FirstPerson => Some("off"),
             Target::CrowdDensity | Target::TrafficDensity | Target::DrawDistance => Some("100%"),
@@ -121,6 +124,7 @@ impl Target {
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FrameWarp
+            | Target::FrameWarpReach
             | Target::FirstPerson
             | Target::Language
             | Target::CrowdDensity
@@ -529,11 +533,21 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_warp",
         page: Page::Picture,
         label: "NVIDIA Frame Warp",
-        about: "Warning: very bad, do not use. Just before each frame is shown, it is turned to where the stick or the mouse aims now, so a turn shows a frame sooner; with frame generation, every picture shown. Needs NVIDIA's nvngx_latewarp.dll in the DLSS model folder; not with Streamline's frame generation. RTX cards.",
+        about: "Just before each frame is shown, it is turned a little to where the mouse or the stick will aim by then, so a turn shows a frame sooner. Needs an RTX card, DLSS available and NVIDIA's nvngx_latewarp.dll (your own copy, in dlss\\ beside darner.exe or the DLSS model folder). With DLSS frame generation the title's frame is turned before the frames between are made; not with FSR, MVFG, DittoSR or Streamline frame generation. The edges a turn brings in show a mirror of the picture's edge.",
         target: Target::FrameWarp,
         choices: SWITCH,
         when: When::Now,
         env: Some("DARNER_FRAME_WARP"),
+    },
+    Setting {
+        key: "frame_warp_reach",
+        page: Page::Picture,
+        label: "Frame Warp reach",
+        about: "The most Frame Warp turns a picture. Up to 1.9° NVIDIA's warp stays clean; more follows fast turns further but can leave holes and grain at the edges of things.",
+        target: Target::FrameWarpReach,
+        choices: &[c("1.0°", 1.0), c("1.5°", 1.5), c("1.9°", 1.9), c("2.5°", 2.5), c("3.0°", 3.0), c("4.0°", 4.0)],
+        when: When::Now,
+        env: Some("DARNER_FRAME_WARP_MAX_DEG"),
     },
     Setting {
         key: "texture_detail",

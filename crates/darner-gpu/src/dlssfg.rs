@@ -826,6 +826,9 @@ struct Inputs {
     vectors_jittered: bool,
     vectors_at_output: bool,
     camera: Option<Camera>,
+    /// What the title had taken of the mouse and the stick when the camera was read, for
+    /// Frame Warp (`crate::dlss::framewarp`).
+    consumed: crate::dlss::framewarp::ConsumedInput,
 }
 
 static COPIES: Mutex<Option<Arc<InputCopies>>> = Mutex::new(None);
@@ -876,10 +879,11 @@ pub(crate) struct WarpInputs {
     pub(crate) copies: Arc<InputCopies>,
     pub(crate) render: [u32; 2],
     pub(crate) depth_inverted: bool,
-    /// The camera the frame was drawn with: camera space to the world, and camera space
-    /// to clip space (rows are vectors, the matrix to their right).
-    pub(crate) to_world: [[f64; 4]; 4],
-    pub(crate) to_clip: [[f64; 4]; 4],
+    pub(crate) reset: bool,
+    /// The camera the frame was drawn with.
+    pub(crate) view: View,
+    /// What the title had taken of the input when the camera was read.
+    pub(crate) consumed: crate::dlss::framewarp::ConsumedInput,
     /// Which inputs these are ([`SUBMITTED_SERIAL`]).
     pub(crate) serial: u64,
 }
@@ -894,8 +898,9 @@ pub(crate) fn warp_inputs() -> Option<WarpInputs> {
         copies: inputs.copies.clone(),
         render: inputs.render,
         depth_inverted: inputs.depth_inverted,
-        to_world: view.to_world,
-        to_clip: view.to_clip,
+        reset: inputs.reset,
+        view,
+        consumed: inputs.consumed,
         serial: SUBMITTED_SERIAL.load(Relaxed),
     })
 }
@@ -1029,6 +1034,14 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
     }
     list.hold(Box::new(copies.clone()));
     COPIED.fetch_add(1, Relaxed);
+    let camera = CAMERA_SOURCE.get().and_then(|read| read());
+    // The input the title had taken beside the camera it drew with; the newest camera is
+    // Frame Warp's at once (a newer frame's turn is not foretold again).
+    let consumed = crate::dlss::framewarp::snapshot_consumed();
+    if crate::dlss::framewarp::asked() {
+        let view = camera.as_ref().and_then(|c| View::of_dispatch(c, d.planes, d.fov, d.depth_inverted)).filter(|_| !d.reset);
+        crate::dlss::framewarp::publish_view(view, consumed);
+    }
     let inputs = Inputs {
         copies,
         render: d.render,
@@ -1041,7 +1054,8 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
         depth_inverted: d.depth_inverted,
         vectors_jittered: d.vectors_jittered,
         vectors_at_output: d.vectors_at_output,
-        camera: CAMERA_SOURCE.get().and_then(|read| read()),
+        camera,
+        consumed,
     };
     let key = title_list as usize;
     let mut pending = held(&PENDING);
@@ -1100,7 +1114,7 @@ fn a_discarded_recording_has_no_inputs_when_its_list_is_reused() {
     assert_eq!(take_pending(&mut pending, 2), Some("another list"));
 }
 
-type M4 = [[f64; 4]; 4];
+pub(crate) type M4 = [[f64; 4]; 4];
 
 fn mul(a: &M4, b: &M4) -> M4 {
     let mut out = [[0.0; 4]; 4];
@@ -1118,19 +1132,19 @@ fn single(m: &M4) -> [[f32; 4]; 4] {
 
 /// A camera as the feature wants it. Vectors are rows and a matrix stands
 /// to their right, as in the title: translation in the fourth row.
-#[derive(Clone, Copy)]
-struct View {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct View {
     /// Camera space to the world, and back.
-    to_world: M4,
-    from_world: M4,
+    pub(crate) to_world: M4,
+    pub(crate) from_world: M4,
     /// Camera space to clip space without jitter, and back.
-    to_clip: M4,
-    from_clip: M4,
-    near: f32,
-    far: f32,
+    pub(crate) to_clip: M4,
+    pub(crate) from_clip: M4,
+    pub(crate) near: f32,
+    pub(crate) far: f32,
     /// Radians.
-    fov: f32,
-    aspect: f32,
+    pub(crate) fov: f32,
+    pub(crate) aspect: f32,
 }
 
 impl View {
@@ -1198,7 +1212,7 @@ impl View {
     }
 
     /// This camera's clip space to `other`'s.
-    fn clip_to_clip_of(&self, other: &View) -> M4 {
+    pub(crate) fn clip_to_clip_of(&self, other: &View) -> M4 {
         mul(&mul(&mul(&self.from_clip, &self.to_world), &other.from_world), &other.to_clip)
     }
 
@@ -1374,75 +1388,11 @@ struct Presenting {
     /// ready long before its time, would otherwise follow it by that much
     /// less than a step (short and long steps in turn).
     anchor: Option<(u64, Instant)>,
-    /// What Frame Warp (`crate::dlss::framewarp`) warps the pictures of the title's last frame
-    /// with, as they are shown.
-    warp: Option<WarpFrame>,
-}
-
-/// A title frame's depth and its two cameras, for Frame Warp at each picture shown of it.
-struct WarpFrame {
-    copies: Arc<InputCopies>,
-    render: [u32; 2],
-    depth_inverted: bool,
-    /// The frame before's camera and this frame's.
-    earlier: View,
-    current: View,
-    /// The pictures generated between them.
-    each: u32,
-}
-
-impl WarpFrame {
-    /// The camera `shown` shows: this frame's for its own picture, and for a generated one the
-    /// camera at its step between the frame before's and this one's.
-    fn camera(&self, shown: Shown) -> crate::dlss::framewarp::Drawn {
-        let to_world = match shown {
-            Shown::Kept => self.current.to_world,
-            Shown::Generated(k) => {
-                blend_camera(&self.earlier.to_world, &self.current.to_world, (k as f64 + 1.0) / (f64::from(self.each) + 1.0))
-            }
-        };
-        crate::dlss::framewarp::Drawn { render: self.render, depth_inverted: self.depth_inverted, to_world, to_clip: self.current.to_clip }
-    }
-}
-
-/// The camera a share `t` of the way from camera `a` to camera `b` (camera-to-world matrices,
-/// rows right, up, back and position): the position between theirs, the axes between theirs
-/// made of length one and at right angles again, the back axis kept.
-fn blend_camera(a: &M4, b: &M4, t: f64) -> M4 {
-    let lerp = |i: usize| -> [f64; 3] { std::array::from_fn(|j| a[i][j] + (b[i][j] - a[i][j]) * t) };
-    let dot = |x: [f64; 3], y: [f64; 3]| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
-    let unit = |x: [f64; 3]| {
-        let l = dot(x, x).sqrt();
-        if l > 1e-9 { x.map(|v| v / l) } else { x }
-    };
-    let back = unit(lerp(2));
-    let r = lerp(0);
-    let right = unit(std::array::from_fn(|j| r[j] - dot(r, back) * back[j]));
-    // Right, up and back as the cameras have them: up = back x right.
-    let up = [
-        back[1] * right[2] - back[2] * right[1],
-        back[2] * right[0] - back[0] * right[2],
-        back[0] * right[1] - back[1] * right[0],
-    ];
-    let at = lerp(3);
-    [[right[0], right[1], right[2], 0.0], [up[0], up[1], up[2], 0.0], [back[0], back[1], back[2], 0.0], [at[0], at[1], at[2], 1.0]]
-}
-
-#[cfg(test)]
-#[test]
-fn a_blended_camera_lies_between_the_two() {
-    // Looking along +Y, then turned a quarter counter-clockwise about Z to look along -X.
-    let a: M4 = [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, -1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
-    let b: M4 = [[0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0], [2.0, 4.0, 0.0, 1.0]];
-    let close = |x: &M4, y: &M4| x.iter().flatten().zip(y.iter().flatten()).all(|(p, q)| (p - q).abs() < 1e-9);
-    assert!(close(&blend_camera(&a, &b, 0.0), &a));
-    assert!(close(&blend_camera(&a, &b, 1.0), &b));
-    let half = blend_camera(&a, &b, 0.5);
-    let h = std::f64::consts::FRAC_1_SQRT_2;
-    // Forward (-back) halfway: between +Y and -X; up stays Z; the position halfway.
-    assert!((-half[2][0] + h).abs() < 1e-9 && (-half[2][1] - h).abs() < 1e-9, "{half:?}");
-    assert!((half[1][2] - 1.0).abs() < 1e-9);
-    assert_eq!(half[3], [1.0, 2.0, 0.0, 1.0]);
+    /// The bidirectional distortion field of Frame Warp's turn of the title's picture
+    /// (`crate::dlss::framewarp::field`), and whether the generation refused one since the
+    /// last resize.
+    warp_field: Option<crate::dlss::framewarp::field::Field>,
+    field_refused: bool,
 }
 
 // SAFETY: host objects that are free-threaded (a swap chain, a fence, lists
@@ -1480,7 +1430,8 @@ impl Presenting {
             step: Duration::from_micros(33_333),
             failures: 0,
             anchor: None,
-            warp: None,
+            warp_field: None,
+            field_refused: false,
         })
     }
 
@@ -1598,19 +1549,7 @@ impl Presenting {
             && crate::planes::aspect_viewport(size).is_none();
         // The layer's panel over the picture, if one shows: its buffer.
         let mut panel = None;
-        // Frame Warp's camera for this picture (the warp writes its result back into the
-        // picture, so the copy or the draw below takes it either way).
-        let warp = self.warp.as_ref().map(|w| (w.copies.clone(), w.camera(shown)));
-        if warp.is_none() && crate::dlss::framewarp::asked() {
-            crate::dlss::framewarp::not_warped("frame generation has no camera for this frame");
-        }
-        let mut warped = None;
         let ran = self.run(host, CARD_SHOWN, |list, _| {
-            if let Some((copies, camera)) = &warp {
-                let size = [pictures.made_for.0, pictures.made_for.1];
-                let format = DXGI_FORMAT(pictures.made_for.2);
-                warped = crate::dlss::framewarp::at_show(host, list, source, PICTURE_REST, size, format, copies.textures().0, camera);
-            }
             let mut state = D3D12_RESOURCE_STATE_PRESENT;
             let to = |state: &mut D3D12_RESOURCE_STATES, next: D3D12_RESOURCE_STATES| {
                 if *state != next {
@@ -1646,12 +1585,6 @@ impl Presenting {
         if let Some(panel) = panel {
             // Until that list has run (or at once, if it did not).
             self.retire(Box::new(panel));
-        }
-        if let Some(warped) = warped {
-            self.retire(warped);
-            if let Some((copies, _)) = warp {
-                self.retire(Box::new(copies));
-            }
         }
         if ran {
             self.present();
@@ -1889,6 +1822,28 @@ struct Evaluation<'a> {
     /// The colour without the interface (`crate::hudless`), read as
     /// `DLSSG.HUDLess`; none: the input stays empty.
     hudless: Option<&'a ID3D12Resource>,
+    /// Frame Warp's distortion field of the title's picture
+    /// (`DLSSG.BidirectionalDistortionField`, `crate::dlss::framewarp::field`).
+    field: Option<&'a ID3D12Resource>,
+}
+
+/// Records Frame Warp's distortion field for a turn of the title's picture from `view` to
+/// `target` in `slot` (made for `size` where it is not); whether it was recorded.
+fn warp_field(
+    slot: &mut Option<crate::dlss::framewarp::field::Field>,
+    host: &Host,
+    list: &ID3D12GraphicsCommandList,
+    size: [u32; 2],
+    view: &View,
+    target: &View,
+) -> bool {
+    match crate::dlss::framewarp::field::Field::ensure(slot, &host.device, size) {
+        Ok(()) => slot.as_ref().is_some_and(|f| f.record(list, view, target, [1.0; 2])),
+        Err(error) => {
+            tracing::warn!(%error, "Frame Warp: no distortion field for DLSS frame generation");
+            false
+        }
+    }
 }
 
 /// Evaluates NGX's generated frame `index` (from 1) on `list`; the result
@@ -1913,7 +1868,10 @@ fn evaluate(list: &ID3D12GraphicsCommandList, e: &Evaluation, index: u32) -> u32
     );
     map.set_resource(c"DLSSG.UI", std::ptr::null_mut());
     map.set_resource(c"DLSSG.UIAlpha", std::ptr::null_mut());
-    map.set_resource(c"DLSSG.BidirectionalDistortionField", std::ptr::null_mut());
+    map.set_resource(
+        c"DLSSG.BidirectionalDistortionField",
+        e.field.map_or(std::ptr::null_mut(), |t| t.as_raw() as *mut c_void),
+    );
     map.set_resource(c"DLSSG.OutputInterpolated", e.pictures.generated[index as usize - 1].as_raw());
     map.set_resource(c"DLSSG.OutputReal", std::ptr::null_mut());
     map.set_resource(c"DLSSG.OutputDisableInterpolation", std::ptr::null_mut());
@@ -2369,14 +2327,21 @@ pub(crate) fn present(
     };
     let reset = p.anew || inputs.reset || p.earlier.is_none();
     let earlier = p.earlier.unwrap_or(view);
-    let warp = WarpFrame {
-        copies: inputs.copies.clone(),
-        render: inputs.render,
-        depth_inverted: inputs.depth_inverted,
-        earlier: if reset { view } else { earlier },
-        current: view,
-        each,
+    // Frame Warp turns the title's picture before Darner's own DLSS generation, with the
+    // turn's distortion field; the other generators take no field and it stands aside.
+    let warp_path = match generator {
+        Generator::Dlss => crate::dlss::framewarp::generation_path(p.field_refused),
+        _ => None,
     };
+    if crate::dlss::framewarp::asked() && warp_path.is_none() {
+        use crate::dlss::framewarp::{WarpState, note};
+        note(if generator == Generator::Dlss && p.field_refused { WarpState::FieldRefused } else { WarpState::BlockedByFg });
+    }
+    let mut field = p.warp_field.take();
+    let mut field_recorded = false;
+    let mut field_failed = false;
+    let mut warped = false;
+    let mut warp_keep: Vec<Box<dyn std::any::Any + Send>> = Vec::new();
     let mut feature = p.feature.clone().filter(|f| f.made_for == wanted);
     let mut made = None;
     // Why the generation failed, if it did.
@@ -2418,6 +2383,36 @@ pub(crate) fn present(
                 D3D12_RESOURCE_STATE_COPY_DEST,
                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
             )]);
+            if let (Some(path), Some(Of::Ngx(_))) = (warp_path, feature.as_ref().map(|f| &f.of)) {
+                use crate::dlss::framewarp::WarpPath;
+                let frame = crate::dlss::framewarp::Frame {
+                    depth: &inputs.copies.depth,
+                    depth_size: inputs.render,
+                    depth_inverted: inputs.depth_inverted,
+                    reset,
+                    view,
+                    consumed: inputs.consumed,
+                };
+                let with_field = path == WarpPath::RotationField;
+                let mut tried = false;
+                let (done, keep) =
+                    crate::dlss::framewarp::for_generation(host, list, &pictures.kept, size, format, &frame, path, |target| {
+                        tried = true;
+                        if !with_field {
+                            return true;
+                        }
+                        field_recorded = warp_field(&mut field, host, list, size, &view, target);
+                        field_failed = !field_recorded;
+                        field_recorded
+                    });
+                warped = done;
+                warp_keep = keep;
+                // Once there is a field, a still frame gets a zero one: never the turn before.
+                if with_field && !tried && field.is_some() {
+                    field_recorded = warp_field(&mut field, host, list, size, &view, &view);
+                    field_failed = !field_recorded;
+                }
+            }
             if let Some(feature) = &feature {
                 let to_write: Vec<_> = pictures
                     .generated
@@ -2446,7 +2441,10 @@ pub(crate) fn present(
                             earlier_to_clip: single(&earlier.clip_to_clip_of(&view)),
                             reset,
                             count: each,
-                            hudless: hudless.as_ref(),
+                            // The colour without the interface is not warped: left out of a
+                            // warped frame.
+                            hudless: hudless.as_ref().filter(|_| !warped),
+                            field: field.as_ref().filter(|_| field_recorded).map(|f| &f.texture),
                         };
                         for index in 1..=each {
                             let result = evaluate(list, &evaluation, index);
@@ -2536,6 +2534,16 @@ pub(crate) fn present(
     });
     // What the list names, until it has run.
     p.retire(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone(), hudless.clone())));
+    if !warp_keep.is_empty() || field_recorded {
+        p.retire(Box::new((warp_keep, field.as_ref().filter(|_| field_recorded).cloned())));
+    }
+    if field_failed {
+        p.field_refused = true;
+        crate::dlss::framewarp::note(crate::dlss::framewarp::WarpState::FieldRefused);
+        tracing::warn!("Frame Warp: no distortion field for DLSS frame generation; no warp under it until the window's size changes");
+    } else {
+        p.warp_field = field;
+    }
     match made {
         Some(Some(new)) => {
             if let Some(old) = p.feature.replace(new) {
@@ -2582,14 +2590,12 @@ pub(crate) fn present(
         // The title's picture is in ours: shown from there, once.
         p.anew = true;
         p.earlier = None;
-        p.warp = Some(warp);
         p.show(host, Shown::Kept);
         return true;
     }
     p.failures = 0;
     p.anew = false;
     p.earlier = Some(view);
-    p.warp = Some(warp);
     RESETS.fetch_add(u64::from(reset), Relaxed);
     // A reset (camera cut, a skipped frame before, the title's own reset):
     // the generator was told to start over and may leave the generated
@@ -2618,6 +2624,7 @@ pub(crate) fn present(
 /// The swap chain's buffers are about to be made again: nothing of ours
 /// waits to be shown, and no list of ours that names a buffer still runs.
 pub(crate) fn before_resize() {
+    crate::dlss::framewarp::before_resize();
     let mut presenting = held(&PRESENTING);
     let Some(p) = presenting.as_mut() else { return };
     DROPPED.fetch_add(p.waiting.len() as u64, Relaxed);
@@ -2625,6 +2632,9 @@ pub(crate) fn before_resize() {
     p.anchor = None;
     p.anew = true;
     p.earlier = None;
+    // A refused distortion field is tried again at the new size.
+    p.warp_field = None;
+    p.field_refused = false;
     p.wait();
 }
 
