@@ -171,6 +171,8 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "vibration_crashes", store: Store::Controls, values: ON_OFF, first: None },
     Start { key: "vibration_landings", store: Store::Controls, values: ON_OFF, first: None },
     Start { key: "wheel_invert", store: Store::Controls, values: OFF_ON, first: Some("DARNER_WHEEL_SCROLL_INVERT") },
+    // No stick acceleration for mouse (live): `crate::mousehook::linearlook`.
+    Start { key: "mouse_linear_look", store: Store::Controls, values: ON_OFF, first: Some("DARNER_MOUSE_LINEAR_LOOK") },
     Start {
         key: "lmb_melee",
         store: Store::Controls,
@@ -635,6 +637,7 @@ pub(super) fn current(s: &State, i: usize) -> usize {
                 return vibration_now(o, key);
             }
             "wheel_invert" => return usize::from(mouse::wheel_invert()),
+            "mouse_linear_look" => return usize::from(!mouse::linear_look()),
             "lmb_melee" => Some(mouse::lmb_melee().ini_value().to_owned()),
             "vehicle_auto_center" => Some(mouse::vehicle_auto_center_mode().ini_value().to_owned()),
             _ => None,
@@ -819,6 +822,7 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
                 "sensitivity" => mouse::set_sensitivity(value.parse().unwrap_or(1.0)),
                 "invert_y" => mouse::set_invert_y(value == "1"),
                 "wheel_invert" => mouse::set_wheel_invert(value == "1"),
+                "mouse_linear_look" => mouse::set_linear_look(value == "1"),
                 "lt_strength" | "rt_strength" | "strength_step" => mouse::set_strength_option(o.key, value.parse().unwrap_or(100.0)),
                 key if key.starts_with("vibration_") || key == "trigger_vibration_strength" => {
                     mouse::set_vibration_option(key, value)

@@ -19,7 +19,7 @@
 //! prologue matches that build's bytes.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
@@ -27,6 +27,7 @@ use darner_loader::callhook::{self, Regs};
 
 use crate::modules::gameinput::mouse;
 
+pub(crate) mod linearlook;
 pub(crate) mod menumouse;
 
 const PREFERRED: usize = 0x1_4000_0000;
@@ -71,8 +72,17 @@ static CAM_DX: AtomicI32 = AtomicI32::new(0);
 static CAM_DY: AtomicI32 = AtomicI32::new(0);
 /// When the title last asked for the camera (µs since [`START`]; 0: never).
 static LAST_LOOK_US: AtomicU64 = AtomicU64::new(0);
-/// `(block, when, dx, dy)` of the last hand-out, for the second camera.
+/// `(block, when, dx, dy)` of the last hand-out, for the second camera
+/// (`DARNER_MOUSE_CAMERA_LATCH=1` only).
 static BLEND_LATCH: Mutex<(usize, u64, i32, i32)> = Mutex::new((0, 0, 0, 0));
+/// Running sums of the mouse counts, never reset: each look block takes the
+/// difference since its own last call ([`Cursor`]).
+static SUM_DX: AtomicI64 = AtomicI64::new(0);
+static SUM_DY: AtomicI64 = AtomicI64::new(0);
+/// Each look block's place in [`SUM_DX`] / [`SUM_DY`].
+static CURSORS: Mutex<Vec<Cursor>> = Mutex::new(Vec::new());
+/// At most this many look blocks are followed (the title has two).
+const MAX_CURSORS: usize = 8;
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 /// The title's image when it is the known build (its look function's
 /// prologue matched), whether or not the camera hook is placed: for
@@ -114,6 +124,72 @@ static CAMERA_SENS: LazyLock<f32> = LazyLock::new(|| {
         .filter(|v| v.is_finite() && (0.00005..=0.05).contains(v))
         .unwrap_or(DEFAULT_CAMERA_SENS)
 });
+
+/// `DARNER_MOUSE_CAMERA_LATCH=1`: the motion goes to the first look block that asks and is
+/// repeated for another asking within [`BLEND_US`] (as before); otherwise (the default) each
+/// look block gets exactly the motion since its own last call, however far apart the title
+/// asks for its two cameras.
+static LATCH: LazyLock<bool> =
+    LazyLock::new(|| std::env::var("DARNER_MOUSE_CAMERA_LATCH").is_ok_and(|v| v.trim() == "1"));
+
+/// `DARNER_MOUSE_CAMERA_SMOOTH_MS` (0 to 50; 0, off, by default): spreads each block's
+/// motion over about this time, so a mouse that reports less often than the title draws
+/// does not turn the camera in steps. Nothing is lost, only delayed.
+static SMOOTH_MS: LazyLock<f32> =
+    LazyLock::new(|| parse_smooth_ms(std::env::var("DARNER_MOUSE_CAMERA_SMOOTH_MS").ok().as_deref()));
+
+fn parse_smooth_ms(value: Option<&str>) -> f32 {
+    value
+        .and_then(|v| v.trim().parse::<f32>().ok())
+        .filter(|v| v.is_finite())
+        .map_or(0.0, |v| v.clamp(0.0, 50.0))
+}
+
+/// A look block's share of the mouse motion.
+#[derive(Clone, Copy, Debug)]
+struct Cursor {
+    block: usize,
+    /// The running sums when it last took its share.
+    sum: (i64, i64),
+    /// When it last asked (µs).
+    last_us: u64,
+    /// Counts taken but not yet handed out (smoothing).
+    pending: [f32; 2],
+}
+
+/// The motion (counts) `block` gets at `now`, the running sums being `sum`: what came since
+/// its last call, or nothing for a block new or not asked for in [`LIVE_US`] (menus, the map:
+/// the view does not jump afterwards). With `smooth_ms`, a share of it now and the rest over
+/// the next calls.
+fn advance(cursors: &mut Vec<Cursor>, block: usize, now: u64, sum: (i64, i64), smooth_ms: f32) -> [f32; 2] {
+    let Some(c) = cursors.iter_mut().find(|c| c.block == block) else {
+        if cursors.len() >= MAX_CURSORS
+            && let Some(oldest) = cursors.iter().enumerate().min_by_key(|(_, c)| c.last_us).map(|(i, _)| i)
+        {
+            cursors.swap_remove(oldest);
+        }
+        cursors.push(Cursor { block, sum, last_us: now, pending: [0.0; 2] });
+        return [0.0; 2];
+    };
+    let elapsed = now.saturating_sub(c.last_us);
+    let (dx, dy) = (sum.0.wrapping_sub(c.sum.0), sum.1.wrapping_sub(c.sum.1));
+    c.sum = sum;
+    c.last_us = now;
+    if elapsed >= LIVE_US {
+        c.pending = [0.0; 2];
+        return [0.0; 2];
+    }
+    c.pending[0] += dx as f32;
+    c.pending[1] += dy as f32;
+    let share = if smooth_ms > 0.0 { 1.0 - (-(elapsed as f32) / (smooth_ms * 1000.0)).exp() } else { 1.0 };
+    let out = [c.pending[0] * share, c.pending[1] * share];
+    c.pending[0] -= out[0];
+    c.pending[1] -= out[1];
+    if c.pending[0].abs() < 0.01 && c.pending[1].abs() < 0.01 {
+        c.pending = [0.0; 2];
+    }
+    out
+}
 
 thread_local! {
     /// Calls of `look_pull` under way on this thread: `(real_ret, block)`.
@@ -179,6 +255,8 @@ pub fn add_motion(dx: i32, dy: i32) {
     if BASE.load(Ordering::Relaxed) != 0 {
         CAM_DX.fetch_add(dx, Ordering::Relaxed);
         CAM_DY.fetch_add(dy, Ordering::Relaxed);
+        SUM_DX.fetch_add(i64::from(dx), Ordering::Relaxed);
+        SUM_DY.fetch_add(i64::from(dy), Ordering::Relaxed);
         // Frame Warp foretells the turn from the counts as they come.
         darner_gpu::dlss::framewarp::record_mouse_counts(dx, dy);
     }
@@ -202,7 +280,7 @@ fn looks() -> bool {
 /// The radians a count turns the camera at the title's `zoom` scales, as Frame Warp takes
 /// them: right and up positive (the counts' y runs down).
 fn count_scale(sens: f32, zoom: [f32; 2], invert_y: bool) -> [f32; 2] {
-    let [dh, dp] = look_turn(1, 1, sens, zoom, invert_y);
+    let [dh, dp] = look_turn(1.0, 1.0, sens, zoom, invert_y);
     [-dh, dp]
 }
 
@@ -215,9 +293,9 @@ fn consumed(zoom: [f32; 2]) {
 /// The (heading, pitch) radians `dx`, `dy` counts turn the camera at `sens` radians a count
 /// and the title's `zoom` scales. Z up, right handed: the mouse right (+dx) turns clockwise
 /// (-heading), the mouse up (-dy) raises the pitch.
-fn look_turn(dx: i32, dy: i32, sens: f32, zoom: [f32; 2], invert_y: bool) -> [f32; 2] {
-    let dh = -(dx as f32) * sens * zoom[0];
-    let dp = if invert_y { dy as f32 } else { -(dy as f32) } * sens * zoom[1];
+fn look_turn(dx: f32, dy: f32, sens: f32, zoom: [f32; 2], invert_y: bool) -> [f32; 2] {
+    let dh = -dx * sens * zoom[0];
+    let dp = if invert_y { dy } else { -dy } * sens * zoom[1];
     [dh, dp]
 }
 
@@ -225,6 +303,11 @@ fn look_turn(dx: i32, dy: i32, sens: f32, zoom: [f32; 2], invert_y: bool) -> [f3
 pub fn clear_motion() {
     CAM_DX.store(0, Ordering::Relaxed);
     CAM_DY.store(0, Ordering::Relaxed);
+    let sum = (SUM_DX.load(Ordering::Relaxed), SUM_DY.load(Ordering::Relaxed));
+    for c in CURSORS.lock().unwrap_or_else(|e| e.into_inner()).iter_mut() {
+        c.sum = sum;
+        c.pending = [0.0; 2];
+    }
     darner_gpu::dlss::framewarp::discard_mouse();
 }
 
@@ -239,10 +322,27 @@ pub fn camera_live() -> bool {
     last != 0 && now_us().saturating_sub(last) < LIVE_US && !cached_radial_wheel_active()
 }
 
+/// The motion (counts) for `block` now: its own share ([`advance`]), or with
+/// `DARNER_MOUSE_CAMERA_LATCH=1` the latch below.
+fn take_motion(block: usize) -> [f32; 2] {
+    if *LATCH {
+        let (dx, dy) = take_motion_latched(block);
+        return [dx as f32, dy as f32];
+    }
+    let now = now_us();
+    LAST_LOOK_US.store(now, Ordering::Relaxed);
+    // `CAM_DX` / `CAM_DY` are only the latch's; emptied so they do not grow.
+    CAM_DX.store(0, Ordering::Relaxed);
+    CAM_DY.store(0, Ordering::Relaxed);
+    let mut cursors = CURSORS.lock().unwrap_or_else(|e| e.into_inner());
+    let sum = (SUM_DX.load(Ordering::Acquire), SUM_DY.load(Ordering::Acquire));
+    advance(&mut cursors, block, now, sum, *SMOOTH_MS)
+}
+
 /// The motion since the last hand-out; repeated for the second camera that
 /// asks within [`BLEND_US`]. Motion gathered while the camera was not asked
 /// for (menus, the map) is dropped, so the view does not jump afterwards.
-fn take_motion(block: usize) -> (i32, i32) {
+fn take_motion_latched(block: usize) -> (i32, i32) {
     let now = now_us();
     let last = LAST_LOOK_US.swap(now, Ordering::Relaxed);
     let mut latch = BLEND_LATCH.lock().unwrap_or_else(|e| e.into_inner());
@@ -284,8 +384,8 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
         clear_motion();
         return;
     }
-    let (dx, dy) = take_motion(block as usize);
-    if dx == 0 && dy == 0 {
+    let [dx, dy] = take_motion(block as usize);
+    if dx == 0.0 && dy == 0.0 {
         consumed(LAST_ZOOM.each_ref().map(|z| f32::from_bits(z.load(Ordering::Relaxed))));
         return;
     }
@@ -493,6 +593,9 @@ pub unsafe fn install(base: usize) {
         IMAGE.store(base, Ordering::Release);
         // SAFETY: the title build matched and its threads have not started.
         unsafe { menumouse::install(base) };
+        // No stick acceleration for mouse: the stick path, so whatever DIRECT MOUSE AIM says.
+        // SAFETY: as above; it checks its own bytes.
+        unsafe { linearlook::install(base, image_size(base)) };
     }
     if !*WANTED {
         return;
@@ -530,14 +633,68 @@ pub unsafe fn install(base: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{count_scale, look_turn, native_mouse_wanted, parse_direct_camera};
+    use super::{LIVE_US, MAX_CURSORS, advance, count_scale, look_turn, native_mouse_wanted, parse_direct_camera, parse_smooth_ms};
+
+    #[test]
+    fn each_look_block_gets_all_motion_since_its_own_last_call() {
+        let mut c = Vec::new();
+        // New blocks start at the running sums: nothing yet.
+        assert_eq!(advance(&mut c, 0xA, 1_000, (0, 0), 0.0), [0.0, 0.0]);
+        assert_eq!(advance(&mut c, 0xB, 1_100, (0, 0), 0.0), [0.0, 0.0]);
+        // Block A asks; block B asks 5 ms later (past the old 1.5 ms latch) with more counts
+        // in: each gets what came since its own last call, nothing lost, nothing twice.
+        assert_eq!(advance(&mut c, 0xA, 17_000, (30, -6), 0.0), [30.0, -6.0]);
+        assert_eq!(advance(&mut c, 0xB, 22_000, (34, -6), 0.0), [34.0, -6.0]);
+        assert_eq!(advance(&mut c, 0xA, 33_000, (40, -6), 0.0), [10.0, 0.0]);
+        assert_eq!(advance(&mut c, 0xB, 38_000, (40, -6), 0.0), [6.0, 0.0]);
+        // A block not asked for in LIVE_US drops what came meanwhile (menus, the map).
+        assert_eq!(advance(&mut c, 0xA, 38_000 + LIVE_US, (500, 0), 0.0), [0.0, 0.0]);
+        assert_eq!(advance(&mut c, 0xA, 54_000 + LIVE_US, (505, 0), 0.0), [5.0, 0.0]);
+    }
+
+    #[test]
+    fn smoothing_spreads_motion_without_losing_it() {
+        let mut c = Vec::new();
+        advance(&mut c, 1, 0, (0, 0), 8.0);
+        // 16 counts in one report, then none: handed out over the next calls.
+        let first = advance(&mut c, 1, 7_000, (16, 0), 8.0)[0];
+        assert!(first > 0.0 && first < 16.0, "{first}");
+        let mut total = first;
+        for i in 2..40 {
+            total += advance(&mut c, 1, 7_000 * i, (16, 0), 8.0)[0];
+        }
+        assert!((total - 16.0).abs() < 0.02, "{total}");
+        // Off: all at once.
+        let mut c = Vec::new();
+        advance(&mut c, 1, 0, (0, 0), 0.0);
+        assert_eq!(advance(&mut c, 1, 7_000, (16, 0), 0.0), [16.0, 0.0]);
+    }
+
+    #[test]
+    fn at_most_max_cursors_blocks_are_followed() {
+        let mut c = Vec::new();
+        for b in 0..(MAX_CURSORS + 3) {
+            advance(&mut c, b + 1, b as u64 * 10, (0, 0), 0.0);
+        }
+        assert_eq!(c.len(), MAX_CURSORS);
+        assert!(c.iter().all(|k| k.block > 3), "the oldest went first");
+    }
+
+    #[test]
+    fn smoothing_time_is_off_by_default_and_kept_in_range() {
+        assert_eq!(parse_smooth_ms(None), 0.0);
+        assert_eq!(parse_smooth_ms(Some("x")), 0.0);
+        assert_eq!(parse_smooth_ms(Some(" 8 ")), 8.0);
+        assert_eq!(parse_smooth_ms(Some("-3")), 0.0);
+        assert_eq!(parse_smooth_ms(Some("500")), 50.0);
+    }
 
     #[test]
     fn frame_warp_count_scale_matches_the_camera_hook() {
         // Right turns clockwise (heading down), up raises the pitch; zoom scales each axis.
         let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-7 && (a[1] - b[1]).abs() < 1e-7;
-        assert!(near(look_turn(10, -4, 0.001, [1.0, 0.5], false), [-0.01, 0.002]));
-        assert!(near(look_turn(0, -4, 0.001, [1.0, 1.0], true), [0.0, -0.004]));
+        assert!(near(look_turn(10.0, -4.0, 0.001, [1.0, 0.5], false), [-0.01, 0.002]));
+        assert!(near(look_turn(0.0, -4.0, 0.001, [1.0, 1.0], true), [0.0, -0.004]));
         // Frame Warp's scale: a count right turns right, a count down (+y) lowers the view
         // unless inverted.
         assert!(near(count_scale(0.001, [1.0, 0.5], false), [0.001, -0.0005]));

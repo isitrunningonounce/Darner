@@ -176,6 +176,8 @@
         "look.section.key_strength": "Key press strength",
         "look.start.lt_strength.about": "How hard the keys and mouse buttons bound to the left trigger press it: aim, brake, aircraft throttle down. 100% is a full press, as before; at 60% holding the key holds the trigger at 60%. Controllers are not changed. Applies at once.",
         "look.start.lt_strength.label": "Left trigger key strength (aim / brake)",
+        "look.start.mouse_linear_look.about": "Solange Maus und Tastatur benutzt werden, dreht sich die Kamera gleichmäßig mit der Maus: kein Anlaufen beim längeren Drehen, keine Ansprechkurve. Controller behalten das Spielgefühl.",
+        "look.start.mouse_linear_look.label": "Keine Stick-Beschleunigung für die Maus",
         "look.start.rt_strength.about": "How hard the keys and mouse buttons bound to the right trigger press it: shoot, gas, aircraft throttle up. 100% is a full press, as before; at 60% holding the key holds the trigger at 60%. Controllers are not changed. Applies at once.",
         "look.start.rt_strength.label": "Right trigger key strength (shoot / gas)",
         "look.start.strength_step.about": "How much Trigger strength up and Trigger strength down (bind them in Key bindings below) change both triggers' key strength while playing. A short note at the top of the screen shows the new values.",

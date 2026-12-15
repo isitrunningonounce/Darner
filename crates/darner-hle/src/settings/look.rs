@@ -325,7 +325,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             (
                 "look.section.mouse",
                 &["+sensitivity", "+native_mouse", "+invert_y", "+lmb_melee", "+menu_mouse", "+wheel_invert",
-                    "+wheel_sensitivity", "+map_drag_invert", "+map_drag_sensitivity", "+map_key_speed"],
+                    "+mouse_linear_look", "+wheel_sensitivity", "+map_drag_invert", "+map_drag_sensitivity", "+map_key_speed"],
             ),
             ("look.section.camera", &["first_person", "+vehicle_auto_center"]),
             ("look.section.vehicle", &["*keyboard_driving", "+wheel_hold"]),
@@ -2971,6 +2971,7 @@ fn view(s: &State) -> View {
                     | "map_key_speed"
                     | "lt_strength" | "rt_strength" | "strength_step"
                     | "sensitivity" | "invert_y" | "vehicle_auto_center" | "wheel_invert" | "lmb_melee"
+                    | "mouse_linear_look"
             ) || o.key.starts_with("panel_")
                 || o.key.starts_with("stats_")
                 || o.key.starts_with("vibration_")
@@ -4106,6 +4107,7 @@ mod tests {
             "+native_mouse",
             "+invert_y",
             "+wheel_invert",
+            "+mouse_linear_look",
             "+map_drag_invert",
             "+map_key_speed",
             "+menu_mouse",
