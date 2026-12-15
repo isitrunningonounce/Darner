@@ -966,12 +966,20 @@ fn preset() -> u32 {
 /// NGX's default (0). A value NGX does not have is said and the default asked.
 fn rr_preset() -> u32 {
     let value = std::env::var("DARNER_RR_PRESET").ok();
-    match value.as_deref().map(str::trim) {
-        None | Some("") => 0,
-        Some(v) => parse_preset(Some(v)).unwrap_or_else(|v| {
-            tracing::warn!("DARNER_RR_PRESET=\"{v}\" is no preset NGX has (A to O, or 0 to 15): its default is asked");
-            0
-        }),
+    rr_preset_of(value.as_deref()).unwrap_or_else(|v| {
+        tracing::warn!("DARNER_RR_PRESET=\"{v}\" is no preset NGX has (A to O, or 0 to 15): its default is asked");
+        0
+    })
+}
+
+/// `DARNER_RR_PRESET`'s value as NGX's preset number: unset or blank is its
+/// default (0), else as [`parse_preset`] reads it. F1's Ray Reconstruction
+/// model row reads a launcher's value through this too, so it shows the
+/// preset the run asks.
+pub fn rr_preset_of(value: Option<&str>) -> Result<u32, &str> {
+    match value.map(str::trim) {
+        None | Some("") => Ok(0),
+        Some(v) => parse_preset(Some(v)),
     }
 }
 

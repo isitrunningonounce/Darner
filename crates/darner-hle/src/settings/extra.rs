@@ -703,11 +703,62 @@ pub(super) fn shown(s: &State, i: usize) -> usize {
 }
 
 /// [`shown`] of the variable's `value` (`None` when the row is not fixed by
-/// one) and the row's `kept` value: a value the row does not offer as it
-/// is written (another spelling the variable's reader takes) leaves the
-/// kept one, as before.
+/// one) and the row's `kept` value: the value is first read the way the
+/// feature reads it ([`token_of`]); one that means no choice the row offers
+/// leaves the kept one.
 fn shown_of(o: &Start, value: Option<&str>, kept: usize) -> usize {
-    value.and_then(|value| o.values.iter().position(|(v, _)| *v == value.trim())).unwrap_or(kept)
+    value
+        .and_then(|value| token_of(o, value))
+        .and_then(|token| o.values.iter().position(|(v, _)| *v == token))
+        .unwrap_or(kept)
+}
+
+/// The row token a launcher's `value` for the row's variable means.
+///
+/// Why not compare the text: several variables are read in ways the row's
+/// tokens do not spell. The screen effect switches are `DARNER_NO_...`, so
+/// `1` leaves the effect out (the row's Off) and the readers (`darner_shader`
+/// postfx, `darner` picture) take nothing else as `1`, not even ` 1 `. The
+/// others go through their own readers, so a spelling the run takes shows
+/// the choice the run makes. `None` when it means no row the menu offers.
+fn token_of(o: &Start, value: &str) -> Option<String> {
+    const NO_SWITCHES: &[&str] = &[
+        "DARNER_NO_VIGNETTE",
+        "DARNER_NO_AIM_VIGNETTE",
+        "DARNER_NO_SCREEN_GRADIENT",
+        "DARNER_NO_SCREEN_OVERLAY",
+        "DARNER_NO_LENS_FLARE",
+        "DARNER_NO_DOF",
+        "DARNER_NO_HEAT_HAZE",
+    ];
+    let var = o.first?;
+    if NO_SWITCHES.contains(&var) {
+        return Some(if value == "1" { "0" } else { "1" }.to_owned());
+    }
+    let v = value.trim();
+    match var {
+        // NGX's default (0) is the row's Auto; an unknown preset also asks the default.
+        "DARNER_RR_PRESET" => match darner_gpu::dlss::rr_preset_of(Some(v)).unwrap_or(0) {
+            0 => Some(String::new()),
+            4 => Some("d".to_owned()),
+            5 => Some("e".to_owned()),
+            _ => None,
+        },
+        // The run takes the first card whose name holds the value, any case;
+        // the row numbers the cards the menu lists.
+        "DARNER_ADAPTER" => darner_gpu::adapter::cards()
+            .iter()
+            .position(|card| darner_gpu::adapter::matches(card, v))
+            .map(|n| format!("#{}", n + 1)),
+        "DARNER_SUPERSAMPLING" => {
+            if darner_core::supersample::is_off(v) {
+                return Some("0".to_owned());
+            }
+            let f = darner_core::supersample::factor_of(v)?;
+            o.values.iter().find(|(t, _)| t.parse::<f32>().ok() == Some(f)).map(|(t, _)| (*t).to_owned())
+        }
+        _ => Some(v.to_owned()),
+    }
 }
 
 /// Whether a start option's variable, of the value `value`, chooses for it:
@@ -1110,6 +1161,71 @@ mod tests {
         assert_eq!(shown_of(o, Some("0"), on), off);
         assert_eq!(shown_of(o, Some("yes"), off), off, "not a value the row offers");
         assert_eq!(shown_of(o, None, on), on, "not fixed: the kept value");
+    }
+
+    /// A launcher's `DARNER_NO_...=1` leaves the effect out, so its row shows
+    /// Off; any other value keeps the effect, so On. Heat haze too, though its
+    /// row lists On first.
+    #[test]
+    fn a_fixed_screen_effect_row_shows_what_its_no_switch_does() {
+        for key in ["vignette", "aim_vignette", "screen_gradient", "screen_overlay", "lens_flare", "depth_of_field", "heat_haze"] {
+            let o = &STARTS[start(key).expect("the row")];
+            assert!(o.first.is_some_and(|v| v.starts_with("DARNER_NO_")), "{key}");
+            let at = |token: &str| o.values.iter().position(|(v, _)| *v == token).expect("a token");
+            let (off, on) = (at("0"), at("1"));
+            assert_eq!(o.values[off].1, "menu.choice.off", "{key}");
+            assert_eq!(shown_of(o, Some("1"), on), off, "{key}=1 leaves it out");
+            assert_eq!(shown_of(o, Some("0"), off), on, "{key}=0 keeps it");
+            assert_eq!(shown_of(o, Some(" 1 "), off), on, "{key}: the readers take only 1");
+        }
+    }
+
+    /// `DARNER_RR_PRESET` in any spelling its reader takes: D and E as letters
+    /// or numbers, in any case, show D and E; 0 or a preset NGX lacks asks
+    /// its default, Auto; one it has but the row lacks leaves the kept value.
+    #[test]
+    fn a_fixed_rr_preset_row_reads_the_value_as_ngx_does() {
+        let o = &STARTS[start("rr_preset").expect("the row")];
+        let at = |token: &str| o.values.iter().position(|(v, _)| *v == token).expect("a token");
+        let (auto, d, e) = (at(""), at("d"), at("e"));
+        for value in ["E", "e", "5", " E "] {
+            assert_eq!(shown_of(o, Some(value), auto), e, "{value:?}");
+        }
+        for value in ["D", "4"] {
+            assert_eq!(shown_of(o, Some(value), auto), d, "{value:?}");
+        }
+        assert_eq!(shown_of(o, Some("0"), e), auto);
+        assert_eq!(shown_of(o, Some("Z"), e), auto, "unknown: NGX's default");
+        assert_eq!(shown_of(o, Some("F"), d), d, "a preset the row lacks");
+    }
+
+    /// `DARNER_SUPERSAMPLING`'s off spellings show Off, and a factor in any
+    /// spelling its reader takes shows that factor.
+    #[test]
+    fn a_fixed_supersampling_row_reads_the_value_as_the_run_does() {
+        let o = &STARTS[start("supersampling").expect("the row")];
+        let at = |token: &str| o.values.iter().position(|(v, _)| *v == token).expect("a token");
+        let (off, x2) = (at("0"), at("2"));
+        for value in ["off", "OFF", "0", "1", "1x"] {
+            assert_eq!(shown_of(o, Some(value), x2), off, "{value:?}");
+        }
+        assert_eq!(shown_of(o, Some("1.5x"), off), at("1.5"));
+        assert_eq!(shown_of(o, Some("2X"), off), x2);
+        assert_eq!(shown_of(o, Some("1.75"), x2), x2, "a factor the row lacks");
+    }
+
+    /// `DARNER_ADAPTER` names a card by part of its name, any case: the row
+    /// shows that card's number, or the kept value when no card matches.
+    #[test]
+    fn a_fixed_adapter_row_shows_the_card_the_name_picks() {
+        let o = &STARTS[start("adapter").expect("the row")];
+        let auto = 0;
+        assert_eq!(shown_of(o, Some("no card is called this"), auto), auto);
+        let cards = darner_gpu::adapter::cards();
+        if let Some(first) = cards.first() {
+            let part = first.to_uppercase();
+            assert_eq!(o.values[shown_of(o, Some(&part), auto)].0, "#1");
+        }
     }
 
     /// KEY PRESS STRENGTH's rows: kept in `controls.ini`, full (and the 5 % step) first,
