@@ -2,3 +2,5 @@
 # Keep cache keys stable across Git checkout settings.
 crates/darner-shader/src/**/*.rs text eol=lf
 crates/darner-gpu/src/shader_cache.rs text eol=lf
+# The benchmark save is the title's own files, built into the executable byte for byte.
+tools/bench-kit/save/bench-base/** -text
