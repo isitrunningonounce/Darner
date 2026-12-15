@@ -136,11 +136,6 @@ unsafe extern "C" fn scale_returned(_rax: u64, slot: *mut u64) {
     });
 }
 
-/// Whether the redirect is in.
-pub fn active() -> bool {
-    BASE.load(Ordering::Acquire) != 0
-}
-
 /// Redirects the turn scales' call when the code around it is build 1.0.2.1's. The switch
 /// itself is read at each call, so the F1 row works at once.
 ///
