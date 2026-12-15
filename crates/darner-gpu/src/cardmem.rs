@@ -173,9 +173,7 @@ fn look() -> (Option<Figures>, u64) {
         Figures { budget, system, used }
     });
     l.heaps = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps);
-    if let Some(f) = l.figures {
-        auto_drop_look(f);
-    }
+    auto_drop_look(l.figures);
     PLACED_SINCE.store(0, Relaxed);
     (l.frame, l.at) = (frame, Some(Instant::now()));
     add(LOOKS, 1);
@@ -248,12 +246,16 @@ static AUTO: Mutex<AutoDrop> = Mutex::new(AutoDrop::new());
 static AUTO_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
 /// One look's feed of the automatic drop; says each step.
-fn auto_drop_look(f: Figures) {
+fn auto_drop_look(f: Option<Figures>) {
     if !auto_drop_on() {
         return;
     }
-    let now = AUTO_START.get_or_init(Instant::now).elapsed();
     let mut a = AUTO.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(f) = f else {
+        a.clear_evidence();
+        return;
+    };
+    let now = AUTO_START.get_or_init(Instant::now).elapsed();
     if let Some(level) = a.step(now, f.used, f.target()) {
         AUTO_DROP.store(u64::from(level), Relaxed);
         tracing::info!(
@@ -278,13 +280,19 @@ const AUTO_GRACE: Duration = Duration::from_secs(60);
 /// first look), so it can be tested.
 struct AutoDrop {
     level: u32,
+    last_sample: Option<Duration>,
     over_since: Option<Duration>,
     room_since: Option<Duration>,
 }
 
 impl AutoDrop {
     const fn new() -> Self {
-        Self { level: 0, over_since: None, room_since: None }
+        Self { level: 0, last_sample: None, over_since: None, room_since: None }
+    }
+
+    fn clear_evidence(&mut self) {
+        self.over_since = None;
+        self.room_since = None;
     }
 
     /// One look at `now` with the card's `used` bytes against `target`:
@@ -294,6 +302,11 @@ impl AutoDrop {
     fn step(&mut self, now: Duration, used: u64, target: u64) -> Option<u32> {
         if now < AUTO_GRACE {
             return None;
+        }
+        // A whole raise window with no samples does not show continuous pressure
+        // or available room, for example after resuming from a stall or pause.
+        if self.last_sample.replace(now).is_some_and(|last| now.saturating_sub(last) >= AUTO_OVER_FOR) {
+            self.clear_evidence();
         }
         if used > target {
             self.room_since = None;
@@ -312,8 +325,7 @@ impl AutoDrop {
                 return Some(self.level);
             }
         } else {
-            self.over_since = None;
-            self.room_since = None;
+            self.clear_evidence();
         }
         None
     }
@@ -348,6 +360,29 @@ mod auto_tests {
     }
 
     #[test]
+    fn a_gap_does_not_count_as_pressure_or_room() {
+        let mut a = AutoDrop::new();
+        assert_eq!(a.step(at(0), OVER, T), None);
+        assert_eq!(a.step(at(10), OVER, T), None);
+        assert_eq!(a.step(at(11), OVER, T), None);
+        assert_eq!(a.step(at(12), OVER, T), Some(1));
+        assert_eq!(a.step(at(13), ROOM, T), None);
+        assert_eq!(a.step(at(43), ROOM, T), None);
+        assert_eq!(a.level, 1);
+    }
+
+    #[test]
+    fn a_failed_query_breaks_a_pressure_streak() {
+        let mut a = AutoDrop::new();
+        assert_eq!(a.step(at(0), OVER, T), None);
+        assert_eq!(a.step(at(1), OVER, T), None);
+        a.clear_evidence();
+        assert_eq!(a.step(at(2), OVER, T), None);
+        assert_eq!(a.step(at(3), OVER, T), None);
+        assert_eq!(a.step(at(4), OVER, T), Some(1));
+    }
+
+    #[test]
     fn flicker_does_not_raise() {
         let mut a = AutoDrop::new();
         for i in 0..20 {
@@ -361,9 +396,11 @@ mod auto_tests {
     fn room_thirty_seconds_lowers() {
         let mut a = AutoDrop::new();
         a.step(at(0), OVER, T);
+        a.step(at(1), OVER, T);
         assert_eq!(a.step(at(2), OVER, T), Some(1));
-        assert_eq!(a.step(at(3), ROOM, T), None);
-        assert_eq!(a.step(at(32), ROOM, T), None);
+        for i in 3..33 {
+            assert_eq!(a.step(at(i), ROOM, T), None);
+        }
         assert_eq!(a.step(at(33), ROOM, T), Some(0));
     }
 
@@ -385,7 +422,7 @@ mod auto_tests {
         // The switch is read once from the environment; unset in tests.
         assert!(!auto_drop_on());
         assert_eq!(texture_drop(), 0);
-        auto_drop_look(Figures { budget: T * 2, system: T * 2, used: u64::MAX / 2 });
+        auto_drop_look(Some(Figures { budget: T * 2, system: T * 2, used: u64::MAX / 2 }));
         assert_eq!(texture_drop(), 0);
         // (Same test: the levels are statics, tests run in parallel.)
         // The player's level wins when higher.
