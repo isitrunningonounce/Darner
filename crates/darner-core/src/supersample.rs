@@ -152,7 +152,7 @@ pub fn plan(a: Asked) -> Plan {
     }
     if a.streamline {
         return Plan::LeftOut(
-            "Streamline's frame generation (DARNER_FG_BACKEND=streamline) generates from the window-sized back buffer while its inputs come at the title's output size; darner's own frame generation supersamples"
+            "Streamline's frame generation (DARNER_FG_BACKEND=streamline) generates from the window-sized back buffer while its inputs come at the title's output size; darner's own frame generation supersamples (DARNER_SUPERSAMPLING_STREAMLINE=1 tries it anyway)"
                 .to_owned(),
         );
     }

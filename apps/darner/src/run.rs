@@ -1121,7 +1121,10 @@ fn supersampling(window: Option<(u32, u32)>, series_s: bool) {
         window,
         series_s,
         max: max.as_deref(),
-        streamline: darner_gpu::slfg::streamline_asked_now(),
+        // `DARNER_SUPERSAMPLING_STREAMLINE=1` tries it with Streamline's frame generation too
+        // (its motion vectors are scaled to their own size, so a larger render may just work).
+        streamline: darner_gpu::slfg::streamline_asked_now()
+            && !std::env::var("DARNER_SUPERSAMPLING_STREAMLINE").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true")),
     });
     match plan {
         darner_core::supersample::Plan::Off => {}
