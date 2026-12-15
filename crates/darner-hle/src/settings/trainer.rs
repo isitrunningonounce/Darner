@@ -134,14 +134,22 @@ fn t(key: &str) -> String {
     darner_core::i18n::text(key).to_owned()
 }
 
-/// Reads `trainer.ini` (none: every switch off, no key bound).
+/// Reads `trainer.ini` (none: no key bound). Every switch starts off, whatever the file
+/// kept from the last run: one left on (noclip, say) does not act before the player is in
+/// the game and has chosen it again.
 pub(super) fn load(settings: &Path) {
     let path = file(settings);
     if let Ok(text) = std::fs::read_to_string(&path) {
-        let (on, keys) = trainer::parse_config(&text, mouse::parse_vk);
+        let (on, keys) = at_start(&text);
         trainer::apply_config(on, &keys);
         trainer::set_locked(trainer::parse_locked(&text));
     }
+}
+
+/// The switches and keys a run starts with, from `trainer.ini`'s text: its keys, no switch on.
+fn at_start(text: &str) -> (u128, Vec<u16>) {
+    let (_, keys) = trainer::parse_config(text, mouse::parse_vk);
+    (0, keys)
 }
 
 fn save(settings: &Path) -> Result<(), String> {
@@ -218,4 +226,23 @@ pub(super) fn bind_key(settings: &Path, i: usize, k: u16) -> Result<(), String> 
         trainer::set_key(i, k);
     }
     save(settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A switch left on when the game closed (noclip) starts off at the next run; the keys
+    /// bound to the options are kept.
+    #[test]
+    fn switches_left_on_start_off_and_keys_are_kept() {
+        let noclip = trainer::action_index("noclip").expect("noclip");
+        let mut keys = vec![0u16; ACTIONS.len()];
+        keys[noclip] = u16::from(b'N');
+        let text = trainer::config_text(1 << noclip, &keys, mouse::vk_name);
+        assert_eq!(trainer::parse_config(&text, mouse::parse_vk).0, 1 << noclip, "the file keeps noclip on");
+        let (on, kept) = at_start(&text);
+        assert_eq!(on, 0, "noclip came back on at the start");
+        assert_eq!(kept[noclip], u16::from(b'N'));
+    }
 }
