@@ -573,18 +573,28 @@ void keep(uint3 at : SV_DispatchThreadID) {
     radiance.GetDimensions(w, h);
     float3 sum = 0;
     for (uint y = 0; y < 5; y++) for (uint x = 0; x < 5; x++) {
-        uint2 p = uint2((float2(at.xy) + (float2(x, y) + 0.5) / 5.0) * float2(w, h) / float2(CX, CY));
-        float3 c = max(radiance[p], 0.0);
-        c = any(isnan(c)) || any(isinf(c)) ? 0.0 : c;
+        // Every texel of the place, not one: a lamp of a texel or two, which the
+        // frame's jitter moves by part of a texel, stays in the sum. A single
+        // sample found it in one frame and missed it in the next, and at night
+        // the cell's light, and the light the estimate gives the street around
+        // it, jumped by ten times and more (`place_span`).
+        uint2 a = (uint2(at.x * 5 + x, at.y * 5 + y) * uint2(w, h)) / uint2(CX * 5, CY * 5);
+        uint2 b = max((uint2(at.x * 5 + x + 1, at.y * 5 + y + 1) * uint2(w, h)) / uint2(CX * 5, CY * 5), a + 1);
         float4 share = cells[SHARES + (at.y * CX + at.x) * 25 + y * 5 + x];
-        // Subtractive feedback removal (`DARNER_AMBIENT_ONCE=subtract`): take
-        // off the stand-in's own added indirect light scaled by fixed `-once`
-        // before clamping bright samples (exact at albedo == -once; darker
-        // surfaces lose some direct light/emission, paler ones keep partial
-        // feedback).
-        if (once < 0.0 && share.w > 0.0) c = max(c - (-once) * share.rgb, 0.0);
-        // Lamps and glints count, but not for everything.
-        c /= max(1.0, dot(c, LUMA) / 20.0);
+        float3 place = 0;
+        for (uint ty = a.y; ty < b.y; ty++) for (uint tx = a.x; tx < b.x; tx++) {
+            float3 t = max(radiance[uint2(tx, ty)], 0.0);
+            t = any(isnan(t)) || any(isinf(t)) ? 0.0 : t;
+            // Subtractive feedback removal (`DARNER_AMBIENT_ONCE=subtract`): take
+            // off the stand-in's own added indirect light scaled by fixed `-once`
+            // before clamping bright samples (exact at albedo == -once; darker
+            // surfaces lose some direct light/emission, paler ones keep partial
+            // feedback).
+            if (once < 0.0 && share.w > 0.0) t = max(t - (-once) * share.rgb, 0.0);
+            // Lamps and glints count, but not for everything.
+            place += t / max(1.0, dot(t, LUMA) / 20.0);
+        }
+        float3 c = place / float((b.x - a.x) * (b.y - a.y));
         // Not the stand-in's own light, reflected (`once=1`).
         sum += once > 0.0 && share.y > 0.0 ? c * saturate(share.x) : c;
     }
@@ -879,7 +889,8 @@ void raise(uint3 at : SV_DispatchThreadID) {
     float3 now = max(was, found * least);
     light[p] = pack(now);
     if (once != 0.0) {
-        // At the places the next keep reads, the share of the light that is
+        // At the middle of each place the next keep reads (it stands for the
+        // whole place, which the keep averages), the share of the light that is
         // the title's own (`once > 0`), or the indirect light the stand-in
         // added (`once < 0`, `w = 1` written).
         float2 gc = (float2(p) + 0.5) / size * float2(CX, CY);
@@ -1608,6 +1619,48 @@ mod tests {
         assert_eq!(hold_of(Some("0"), false), 0.0);
         assert_eq!(hold_of(Some("2"), false), 0.9);
         assert_eq!(hold_of(Some("x"), false), 0.0);
+    }
+
+    /// The texels the keep averages for place `i` of the `n` places across a side of `size`
+    /// texels (5 a cell): the same sum as the shader's `a` and `b`.
+    fn place_span(i: u32, n: u32, size: u32) -> (u32, u32) {
+        let a = i * size / n;
+        (a, ((i + 1) * size / n).max(a + 1))
+    }
+
+    /// The keep reads every texel of the radiance image once (no gaps, no overlap), so a lamp
+    /// a texel wide counts the same wherever the jitter puts it: with one sample a place, as
+    /// before, three texels in four were never read and a lamp's cell jumped from frame to
+    /// frame (street lamps pumping the light around them at night, ray tracing off).
+    #[test]
+    fn the_keep_reads_every_texel_once() {
+        assert!(SOURCE.contains("uint2(CX * 5, CY * 5)"), "the shader's place span changed: update place_span");
+        for (size, n) in [(640u32, 64 * 5), (360, 36 * 5), (1280, 64 * 5), (720, 36 * 5), (1000, 64 * 5), (563, 36 * 5)] {
+            let mut read = vec![0u32; size as usize];
+            for i in 0..n {
+                let (a, b) = place_span(i, n, size);
+                assert!(b <= size, "{size}: place {i} runs past the edge");
+                for t in a..b {
+                    read[t as usize] += 1;
+                }
+            }
+            assert!(read.iter().all(|&r| r == 1), "{size}: every texel once, got {:?}", read.iter().filter(|&&r| r != 1).count());
+        }
+        // A lamp (luma 20, a texel) on a dark street (luma 0.05), moved across one cell of a
+        // 640x360 image: the cell's mean stays the same wherever it is.
+        let cell = |lamp: u32| -> f32 {
+            let mut sum = 0.0;
+            for k in 0..5 {
+                let (a, b) = place_span(k, 64 * 5, 640);
+                let place: f32 = (a..b).map(|t| if t == lamp { 20.0 } else { 0.05 }).sum();
+                sum += place / (b - a) as f32;
+            }
+            sum / 5.0
+        };
+        let first = cell(0);
+        for lamp in 1..10 {
+            assert!((cell(lamp) - first).abs() < 1e-5, "lamp at {lamp}: {} against {first}", cell(lamp));
+        }
     }
 
     /// Every pass compiles: one that did not would take the stand-in away
