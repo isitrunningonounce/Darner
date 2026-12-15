@@ -212,6 +212,9 @@ static DARNER_LAYOUT: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
 static DARNER_WANTS_CAPTURE: AtomicBool = AtomicBool::new(true);
 static WHEEL_INVERT: AtomicBool = AtomicBool::new(false);
+/// No stick acceleration for mouse (`mouse_linear_look`, `DARNER_MOUSE_LINEAR_LOOK`; on by
+/// default): `crate::mousehook::linearlook`.
+static LINEAR_LOOK: AtomicBool = AtomicBool::new(true);
 static LMB_MELEE: AtomicU8 = AtomicU8::new(LmbMelee::Off as u8);
 
 /// The input sent by left click on foot when the player is unarmed.
@@ -1133,6 +1136,7 @@ struct LiveStore {
     sens: f32,
     invert_y: bool,
     wheel_invert: bool,
+    linear_look: bool,
     vehicle_auto_center: AutoCenterMode,
     keyboard_driving: bool,
     lmb_melee: LmbMelee,
@@ -1433,6 +1437,7 @@ fn sync_atomics(s: &LiveStore) {
     SENS_BITS.store(s.sens.to_bits(), Ordering::Relaxed);
     INVERT_Y.store(s.invert_y, Ordering::Relaxed);
     WHEEL_INVERT.store(s.wheel_invert, Ordering::Relaxed);
+    LINEAR_LOOK.store(s.linear_look, Ordering::Relaxed);
     VEHICLE_AUTO_CENTER_MODE.store(s.vehicle_auto_center as u8, Ordering::Relaxed);
     crate::vehicle::set_auto_center_mode(s.vehicle_auto_center);
     KEYBOARD_DRIVING.store(s.keyboard_driving, Ordering::Relaxed);
@@ -1460,6 +1465,7 @@ fn store() -> &'static Mutex<LiveStore> {
         let mut wheel_inv = std::env::var("DARNER_WHEEL_SCROLL_INVERT")
             .or_else(|_| std::env::var("DARNER_WHEEL_SCROLL_INVERT"))
             .is_ok_and(|v| v.trim() == "1");
+        let mut linear_look = linear_look_wanted(std::env::var("DARNER_MOUSE_LINEAR_LOOK").ok().as_deref());
         let mut auto_center = std::env::var("DARNER_VEHICLE_AUTO_CENTER")
             .or_else(|_| std::env::var("DARNER_VEHICLE_AUTO_CENTER"))
             .ok()
@@ -1534,6 +1540,9 @@ fn store() -> &'static Mutex<LiveStore> {
         }
         if let Some(v) = custom.get("wheel_invert") {
             wheel_inv = v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on");
+        }
+        if let Some(v) = custom.get("mouse_linear_look") {
+            linear_look = linear_look_wanted(Some(v));
         }
         if let Some(v) = custom.get("vehicle_auto_center")
             && let Some(mode) = AutoCenterMode::parse(v)
@@ -1636,6 +1645,7 @@ fn store() -> &'static Mutex<LiveStore> {
             sensitivity = sens,
             invert_y,
             wheel_invert = wheel_inv,
+            mouse_linear_look = linear_look,
             binds = bindings.buttons.len(),
             profile = profile.as_str(),
             "mouse & keyboard config ready"
@@ -1649,6 +1659,7 @@ fn store() -> &'static Mutex<LiveStore> {
             sens,
             invert_y,
             wheel_invert: wheel_inv,
+            linear_look,
             vehicle_auto_center: auto_center,
             keyboard_driving,
             lmb_melee,
@@ -1757,6 +1768,32 @@ pub(crate) fn set_invert_y(on: bool) -> Result<PathBuf, String> {
 pub(crate) fn wheel_invert() -> bool {
     let _ = load_config();
     WHEEL_INVERT.load(Ordering::Relaxed)
+}
+
+/// `DARNER_MOUSE_LINEAR_LOOK` / `mouse_linear_look`: on unless `0`, `off`, `false` or `no`.
+fn linear_look_wanted(value: Option<&str>) -> bool {
+    value.is_none_or(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+/// No stick acceleration for mouse (F1 > Controls; `crate::mousehook::linearlook`).
+pub(crate) fn linear_look() -> bool {
+    let _ = load_config();
+    LINEAR_LOOK.load(Ordering::Relaxed)
+}
+
+/// The same switch, without reading `controls.ini` first: for the camera thread, after the
+/// file was read once (the switch stays on, its default, until then).
+pub(crate) fn linear_look_now() -> bool {
+    LINEAR_LOOK.load(Ordering::Relaxed)
+}
+
+pub(crate) fn set_linear_look(on: bool) -> Result<PathBuf, String> {
+    mutate_and_save(|s| {
+        s.linear_look = on;
+        let val = if on { "1" } else { "0" };
+        s.entries.insert("mouse_linear_look".to_owned(), val.to_owned());
+        s.raw_text = upsert_ini_key(&s.raw_text, "mouse_linear_look", &[], val);
+    })
 }
 
 pub(crate) fn set_wheel_invert(on: bool) -> Result<PathBuf, String> {
@@ -2480,6 +2517,7 @@ pub(crate) fn reset_defaults() -> Result<PathBuf, String> {
         s.sens = 1.0;
         s.invert_y = false;
         s.wheel_invert = false;
+        s.linear_look = true;
         s.lmb_melee = LmbMelee::Off;
         s.vehicle_auto_center = AutoCenterMode::Off;
         s.raw_text = upsert_ini_key(&s.raw_text, "vehicle_auto_center", &[], "0");
@@ -4237,6 +4275,17 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linear_look_is_on_unless_turned_off() {
+        assert!(linear_look_wanted(None));
+        assert!(linear_look_wanted(Some("1")));
+        assert!(linear_look_wanted(Some(" on ")));
+        assert!(!linear_look_wanted(Some("0")));
+        assert!(!linear_look_wanted(Some(" OFF ")));
+        assert!(!linear_look_wanted(Some("false")));
+        assert!(!linear_look_wanted(Some("no")));
+    }
 
     #[test]
     fn darner_mnk_switch_is_1_or_0_else_the_file() {
