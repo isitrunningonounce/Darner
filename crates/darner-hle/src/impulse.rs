@@ -25,6 +25,10 @@
 //! Bluetooth pads may not expose their trigger motors to Windows; USB and the
 //! Xbox wireless adapter do.
 //!
+//! F1 > Controls > Vibration (`crate::modules::gameinput::vibration`) has a
+//! switch for each of these cases (braking, traction, shifts, damage,
+//! crashes, landings) and the trigger motors' strength, live.
+//!
 //! `DARNER_IMPULSE_GAIN=<0..2>` scales the vehicle feedback (1);
 //! `DARNER_IMPULSE_TEST=1` cycles the motors every 12 s (left trigger, right
 //! trigger, both, grips, all four, silence); `DARNER_IMPULSE_LOG=1` writes
@@ -38,6 +42,7 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::modules::gameinput::vibration::{self, Source};
 use crate::scripthook::{self, Native};
 
 use scripthook::BUILD_1_0_2_1;
@@ -233,7 +238,11 @@ pub(crate) fn tick() {
         }
     };
     let sample = sample.unwrap_or_default();
-    let (lt, rt) = ENGINE.with(|e| e.borrow_mut().update(&sample, &Config::with_gain(gain())));
+    crate::modules::gameinput::mouse::ensure_loaded();
+    let config = Config::with_gain(gain()).only(vibration::on);
+    let (lt, rt) = ENGINE.with(|e| e.borrow_mut().update(&sample, &config));
+    // VIBRATION (F1): the trigger motors' strength.
+    let (lt, rt) = (vibration::vehicle_trigger(lt), vibration::vehicle_trigger(rt));
     VEHICLE_LT.store(lt.to_bits(), Ordering::Relaxed);
     VEHICLE_RT.store(rt.to_bits(), Ordering::Relaxed);
     if log_wanted() {
@@ -453,6 +462,32 @@ impl Config {
             motor_floor: 0.08,
             max_trigger: 1.0,
         }
+    }
+
+    /// The feedback with the cases switched off in F1 > Controls > Vibration
+    /// (`on` says which are on) left out.
+    fn only(mut self, on: impl Fn(Source) -> bool) -> Self {
+        if !on(Source::Braking) {
+            self.brake_gain = 0.0;
+            self.abs_gain = 0.0;
+        }
+        if !on(Source::Traction) {
+            self.launch_gain = 0.0;
+            self.drift_gain = 0.0;
+        }
+        if !on(Source::Shifts) {
+            self.shift_gain = 0.0;
+        }
+        if !on(Source::Damage) {
+            self.damage_gain = 0.0;
+        }
+        if !on(Source::Crashes) {
+            self.impact_gain = 0.0;
+        }
+        if !on(Source::Landings) {
+            self.landing_gain = 0.0;
+        }
+        self
     }
 }
 
@@ -718,6 +753,58 @@ mod tests {
         assert_eq!(shape(0.01, &c), 0.0);
         assert_eq!(shape(0.03, &c), 0.08, "raised to the floor");
         assert_eq!(shape(2.0, &c), 1.0);
+    }
+
+    fn car_in_air(ms: u64, speed: f32, vertical: f32) -> Sample {
+        Sample { airborne: true, local: [0.0, speed, vertical], ..car(ms, speed, speed, 0.0, 0.0, 0.0) }
+    }
+
+    /// Runs `samples` with only `off` switched off; the peak of each trigger.
+    fn peak_without(off: Option<Source>, samples: &[Sample]) -> (f32, f32) {
+        let mut e = Engine::default();
+        let c = Config::with_gain(1.0).only(|s| Some(s) != off);
+        samples.iter().map(|s| e.update(s, &c)).fold((0.0f32, 0.0f32), |(l, r), (a, b)| (l.max(a), r.max(b)))
+    }
+
+    /// Each case of F1 > Controls > Vibration silences its own feedback and
+    /// no other's.
+    #[test]
+    fn each_vibration_switch_silences_its_own_case_only() {
+        let braking: Vec<_> =
+            (0..40).map(|i| car(i * 16, 30.0 - i as f32 * 0.5, 30.0 - i as f32 * 0.5, 0.0, 0.0, 1.0)).collect();
+        // Full gas from 1.2 m/s, gaining 0.1 m/s per 16 ms reading (and staying
+        // in the first gear the speed gives): wheel spin.
+        let launch: Vec<_> =
+            (0..30).map(|i| car(i * 16, 1.2 + i as f32 * 0.1, 1.2 + i as f32 * 0.1, 0.0, 1.0, 0.0)).collect();
+        let drift: Vec<_> = (0..10).map(|i| car(i * 16, 15.0, 10.0, 8.0, 0.5, 0.0)).collect();
+        // Gear 2 to 3 at 12 m/s, on light gas (below the launch's).
+        let shift: Vec<_> = (0..6).map(|i| car(i * 16, 11.0 + i as f32 * 0.4, 11.0 + i as f32 * 0.4, 0.0, 0.5, 0.0)).collect();
+        let damage: Vec<_> =
+            (0..30).map(|i| Sample { engine_health: 0.1, ..car(i * 16, 10.0, 10.0, 0.0, 0.5, 0.0) }).collect();
+        let mut crash: Vec<_> = (0..5).map(|i| car(i * 16, 25.0, 25.0, 0.0, 0.0, 0.0)).collect();
+        crash.push(car(80, 5.0, 5.0, 0.0, 0.0, 0.0));
+        let mut landing: Vec<_> = (0..5).map(|i| car_in_air(i * 16, 20.0, -12.0)).collect();
+        landing.push(car(80, 20.0, 20.0, 0.0, 0.0, 0.0));
+
+        let cases: [(Source, &[Sample], bool, bool); 7] = [
+            (Source::Braking, &braking, true, false),
+            (Source::Traction, &launch, false, true),
+            (Source::Traction, &drift, false, true),
+            (Source::Shifts, &shift, false, true),
+            (Source::Damage, &damage, false, true),
+            (Source::Crashes, &crash, true, true),
+            (Source::Landings, &landing, true, true),
+        ];
+        for (source, samples, left, right) in cases {
+            let on = peak_without(None, samples);
+            assert_eq!((on.0 > 0.0, on.1 > 0.0), (left, right), "{source:?} with every switch on: {on:?}");
+            assert_eq!(peak_without(Some(source), samples), (0.0, 0.0), "{source:?} switched off");
+            for (other, _) in vibration::SOURCES {
+                if other != source && other != Source::Game {
+                    assert_eq!(peak_without(Some(other), samples), on, "{other:?} off changes {source:?}");
+                }
+            }
+        }
     }
 
     #[test]

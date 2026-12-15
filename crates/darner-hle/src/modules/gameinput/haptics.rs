@@ -782,7 +782,8 @@ mod player {
                 // rather than add latency ahead of the next haptic sound.
                 if got > 0 {
                     let data = render.GetBuffer(got as u32)?;
-                    let gain = f32::from_bits(GAIN.load(Ordering::Relaxed));
+                    // VIBRATION (F1): the grips' strength, none with Game rumble off.
+                    let gain = f32::from_bits(GAIN.load(Ordering::Relaxed)) * crate::modules::gameinput::vibration::haptics_scale();
                     let out = &mut mixed[..got * channels];
                     interleave(&frames[..got], gain, channels, out);
                     if float {
@@ -882,7 +883,8 @@ mod bluetooth {
                     ring.pop_into(&mut frames);
                 }
             }
-            let gain = f32::from_bits(GAIN.load(Ordering::Relaxed));
+            // VIBRATION (F1): the grips' strength, none with Game rumble off.
+            let gain = f32::from_bits(GAIN.load(Ordering::Relaxed)) * crate::modules::gameinput::vibration::haptics_scale();
             let report = bt_haptics_report(counter, &samples(&frames, gain, unsigned));
             if !write_report(writer, &report) {
                 tracing::warn!(sent, "haptics: a report to the DualSense over Bluetooth did not go out; looking for the controller again");

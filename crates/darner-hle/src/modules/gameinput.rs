@@ -44,6 +44,8 @@ mod stadia;
 // Darner's MAP KEY SPEED (F1 > Controls, `DARNER_KEY_STICK_MENU`).
 mod keymenu;
 pub(crate) mod strength;
+// Darner's VIBRATION (F1 > Controls > Vibration): strengths and switches.
+pub(crate) mod vibration;
 pub use keymenu::set_key_stick_menu;
 #[cfg(any(windows, test))]
 mod touchpad;
@@ -1748,6 +1750,9 @@ extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
         // SAFETY: checked non-null; four motor levels.
         unsafe { *params }
     };
+    // VIBRATION (F1): the game's rumble at the rows' strengths, or none.
+    mouse::ensure_loaded();
+    let [low, high, left_trigger, right_trigger] = vibration::game_levels([low, high, left_trigger, right_trigger]);
     if playstation::enabled() {
         playstation::set_levels(left_trigger, right_trigger);
     }

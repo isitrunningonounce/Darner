@@ -333,6 +333,20 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                     "+hid_pads",
                 ],
             ),
+            (
+                "look.section.vibration",
+                &[
+                    "+vibration_strength",
+                    "+trigger_vibration_strength",
+                    "+vibration_game",
+                    "+vibration_braking",
+                    "+vibration_traction",
+                    "+vibration_shifts",
+                    "+vibration_damage",
+                    "+vibration_crashes",
+                    "+vibration_landings",
+                ],
+            ),
             (PAD_BINDINGS, &[]),
             ("look.section.key_strength", &["+lt_strength", "+rt_strength", "+strength_step"]),
             (BINDINGS, &[]),
@@ -2698,6 +2712,8 @@ fn view(s: &State) -> View {
                     | "sensitivity" | "invert_y" | "vehicle_auto_center" | "wheel_invert" | "lmb_melee"
             ) || o.key.starts_with("panel_")
                 || o.key.starts_with("stats_")
+                || o.key.starts_with("vibration_")
+                || o.key == "trigger_vibration_strength"
                 || super::lighting::live(o.key)
                 || super::lighting::locked(o.key)
                 || (o.key == "ds_haptics" && crate::modules::gameinput::dualsense_haptics_live())
