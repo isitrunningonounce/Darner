@@ -1210,12 +1210,17 @@ impl Hub {
         let keys = perf_key(keys);
         // The trainer's keys (F1 > Controls > Key bindings) run its actions, kept from the title.
         let keys = trainer_keys(keys);
+        // The trainer's noclip and free camera steer by these keys, not the character.
+        let mut keys = keys;
+        keys.retain(|k| !bindings::flight_holds_key(k.virtual_key));
         // `DARNER_PAD_HOTKEYS`: a fired combination's buttons leave the pads here.
         let mut pads = pads;
         let hot = hotkeys::apply(&mut pads);
         // Controller bindings (F1 > Controls): a bound button leaves the pads
         // here, and what it stands for (a title button, a macro's step) goes in.
         let hot = hot | bindings::apply(&mut pads, crate::settings::is_open());
+        // The trainer's noclip and free camera: the stick and triggers steer them.
+        bindings::hold_flight_axes(&mut pads);
         // The right stick now, for Frame Warp's turn with a pad (`crate::mousehook`).
         let (stick_x, stick_y) = pads.iter().flatten().next().map_or((0.0, 0.0), |p| (p.right_x, p.right_y));
         crate::mousehook::note_right_stick(stick_x, stick_y);

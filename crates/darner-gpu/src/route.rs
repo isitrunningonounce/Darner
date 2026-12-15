@@ -586,8 +586,13 @@ fn camera_rows(heading: f64, pitch: f64) -> [[f64; 3]; 3] {
 
 /// One camera frame from the template.
 pub fn camera_frame(template: &[u8; FRAME_LEN], pos: [f64; 3], heading: f64) -> [u8; FRAME_LEN] {
+    camera_frame_pitched(template, pos, heading, PITCH)
+}
+
+/// One camera frame from the template, `pitch` degrees up.
+fn camera_frame_pitched(template: &[u8; FRAME_LEN], pos: [f64; 3], heading: f64, pitch: f64) -> [u8; FRAME_LEN] {
     let mut fb = *template;
-    for (k, row) in camera_rows(heading, PITCH).iter().enumerate() {
+    for (k, row) in camera_rows(heading, pitch).iter().enumerate() {
         for (j, x) in row.iter().enumerate() {
             fb[16 * k + 4 * j..16 * k + 4 * j + 4].copy_from_slice(&(*x as f32).to_le_bytes());
         }
@@ -630,6 +635,43 @@ fn put_camera(run: &mut Run, image: u64, pos: [f64; 3], heading: f64) -> bool {
         & put(d + 0x180, &fb)
         & put(d + 0x258, &1i32.to_le_bytes())
         & put(d + 0x25d, &[0, 0])
+}
+
+/// The debug director's free camera taken outside the bench route (the trainer's noclip and
+/// free camera): found as the route finds it, its frames written as the route writes them,
+/// and D + 0x258's 8 bytes put back by [`DevCamera::release`].
+pub struct DevCamera {
+    d: u64,
+    st0: [u8; 8],
+    template: [u8; FRAME_LEN],
+}
+
+impl DevCamera {
+    /// The director of the title image at `image`, when it is there.
+    pub fn take(image: u64) -> Option<Self> {
+        let d = pointer_at(image + D_PTR);
+        if !inside(d) || !usable(d, 0x260) || pointer_at(d).wrapping_sub(image) != D_VTABLE {
+            return None;
+        }
+        let mut st0 = [0u8; 8];
+        let mut template = [0u8; FRAME_LEN];
+        if !crate::remote::load(d + 0x258, &mut st0) || !crate::remote::load(image + FRAME_TEMPLATE, &mut template) {
+            return None;
+        }
+        Some(Self { d, st0, template })
+    }
+
+    /// Shows the title's picture from `pos` (world metres, z up), facing `heading` degrees
+    /// (from +x towards +y) and `pitch` degrees up.
+    pub fn put(&self, pos: [f64; 3], heading: f64, pitch: f64) -> bool {
+        let fb = camera_frame_pitched(&self.template, pos, heading, pitch);
+        put(self.d + 0x20, &fb) & put(self.d + 0x180, &fb) & put(self.d + 0x258, &1i32.to_le_bytes()) & put(self.d + 0x25d, &[0, 0])
+    }
+
+    /// Gives the title its camera back.
+    pub fn release(self) {
+        put(self.d + 0x258, &self.st0);
+    }
 }
 
 /// Gives the title its camera back: D + 0x258's 8 bytes as they were.

@@ -1400,7 +1400,7 @@
         "trainer.super_strength.label": "Super strength",
         "trainer.super_strength.about": "Melee hits throw the person you hit.",
         "trainer.noclip.label": "Noclip",
-        "trainer.noclip.about": "Fly through anything, with your vehicle if you are in one: W A S D or the left stick to move, Space / Ctrl or the triggers for up and down, Shift for faster. Turned off, you land on the ground below.",
+        "trainer.noclip.about": "Your character (or vehicle) stays where it is while the camera flies through anything: W A S D or the left stick to move, Space / Ctrl or the triggers for up and down, Shift for faster. Turned off, your character is put where the camera is, on the ground below.",
         "trainer.fly.label": "Fly",
         "trainer.fly.about": "No gravity on foot: move along the camera with W A S D or the left stick, Space / Ctrl or the triggers for up and down, Shift for faster.",
         "trainer.more_damage.label": "More damage",
