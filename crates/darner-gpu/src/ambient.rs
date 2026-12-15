@@ -317,19 +317,19 @@ fn hold_of(set: Option<&str>, band: bool) -> f32 {
     if share.is_finite() { share.clamp(0.0, 0.9) } else { 0.0 }
 }
 
-fn bounds() -> (f32, f32) {
+fn bounds() -> (f32, f32, bool) {
     match band_now() {
         Some(band) => bounds_of(Some(band), crate::rt::rays_found(), most_without_rays()),
         None => bounds_of(None, false, most_without_rays()),
     }
 }
 
-/// With rays and a band, the band's; else at least the estimate and at most
-/// `most` times it.
-fn bounds_of(band: Option<Band>, builder: bool, most: f32) -> (f32, f32) {
+/// The floor, ceiling and whether the resolve should use only the estimate.
+/// A band with rays keeps the title's light even if its bounds are equal.
+fn bounds_of(band: Option<Band>, builder: bool, most: f32) -> (f32, f32, bool) {
     match band {
-        Some(b) if builder => (b.least, b.most),
-        _ => (1.0, most),
+        Some(b) if builder => (b.least, b.most, false),
+        _ => (1.0, most, most == 1.0),
     }
 }
 
@@ -523,7 +523,7 @@ fn shade() -> [f32; 2] {
 }
 
 const SOURCE: &str = r#"
-#define RS "RootConstants(num32BitConstants=14, b0), DescriptorTable(SRV(t0, flags=DESCRIPTORS_VOLATILE)), DescriptorTable(UAV(u0)), UAV(u1), UAV(u2)"
+#define RS "RootConstants(num32BitConstants=15, b0), DescriptorTable(SRV(t0, flags=DESCRIPTORS_VOLATILE)), DescriptorTable(UAV(u0)), UAV(u1), UAV(u2)"
 #define CX 64
 #define CY 36
 #define CELLS (CX * CY)
@@ -535,6 +535,7 @@ cbuffer Set : register(b0) {
     float follow; float most; float air; float once;
     uint chroma_scrub;
     float least;
+    uint estimate_only;
 };
 Texture2D<float> depth : register(t0);
 // Cells: the light they send out (then, at CELLS, the slow mean), from
@@ -872,7 +873,8 @@ void raise(uint3 at : SV_DispatchThreadID) {
     // outdoors, not the blocks of other memory.
     float top = max(dot(found, LUMA) * most, 1e-6);
     float has = dot(was, LUMA);
-    was *= min(1.0, top / max(has, 1e-6));
+    // A luminance limit followed by a per-channel floor would still keep old chroma.
+    was *= estimate_only != 0 ? 0.0 : min(1.0, top / max(has, 1e-6));
     // Never under `least` times the estimate (1 without rays; the band's with them).
     float3 now = max(was, found * least);
     light[p] = pack(now);
@@ -900,9 +902,10 @@ void raise(uint3 at : SV_DispatchThreadID) {
 
 /// The passes' root constants (the `Set` cbuffer of [`SOURCE`]), and the
 /// places in them of the band's top and floor (`most`, `least`).
-const WORDS: usize = 14;
+const WORDS: usize = 15;
 const MOST: usize = 9;
 const LEAST: usize = 13;
+const ESTIMATE_ONLY: usize = 14;
 
 /// Bytes of the cells' buffer and of the points'.
 const CELLS: u64 = 64 * 36;
@@ -1532,7 +1535,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
     for (to, v) in words.iter_mut().zip(floats) {
         *to = v.to_bits();
     }
-    let (least, most) = bounds();
+    let (least, most, estimate_only) = bounds();
     words[6] = views.depth_size[0];
     words[7] = views.depth_size[1];
     words[8] = 0.04f32.to_bits();
@@ -1541,6 +1544,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
     words[11] = once_word(once()).to_bits();
     words[12] = u32::from(chroma_scrub());
     words[LEAST] = least.to_bits();
+    words[ESTIMATE_ONLY] = u32::from(estimate_only);
     let l = &list.list;
     // SAFETY: an open list with the heap of the views set; the title's
     // program has just used both views, so their textures are in the states
@@ -1734,11 +1738,11 @@ mod tests {
         assert_eq!(parse_band("x,1"), None);
         assert_eq!(parse_band("-1,1"), None);
         let band = parse_band("0.7,1.5");
-        // With rays, the band's; without (or no band), the estimate up to `most`.
-        assert_eq!(bounds_of(band, true, 4.0), (0.7, 1.5));
-        assert_eq!(bounds_of(band, false, 4.0), (1.0, 4.0));
-        assert_eq!(bounds_of(None, true, 1.0), (1.0, 1.0));
-        assert_eq!(bounds_of(None, false, 1.0), (1.0, 1.0));
+        assert_eq!(bounds_of(band, true, 4.0), (0.7, 1.5, false));
+        assert_eq!(bounds_of(parse_band("1,1"), true, 1.0), (1.0, 1.0, false));
+        assert_eq!(bounds_of(band, false, 4.0), (1.0, 4.0, false));
+        assert_eq!(bounds_of(band, false, 1.0), (1.0, 1.0, true));
+        assert_eq!(bounds_of(None, false, 1.0), (1.0, 1.0, true));
     }
 
     /// Without rays every role as before; with them only the diffuse
@@ -1773,7 +1777,7 @@ mod tests {
         let names: Vec<&str> =
             block.split(';').map(str::trim).filter(|d| !d.is_empty()).map(|d| d.rsplit(' ').next().unwrap_or(d)).collect();
         assert_eq!(names.len(), WORDS, "{names:?}");
-        assert_eq!((names[MOST], names[LEAST]), ("most", "least"), "{names:?}");
+        assert_eq!((names[MOST], names[LEAST], names[ESTIMATE_ONLY]), ("most", "least", "estimate_only"), "{names:?}");
     }
 
     #[test]
