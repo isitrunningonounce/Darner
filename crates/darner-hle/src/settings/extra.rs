@@ -396,6 +396,7 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "stats_game", store: Store::Menu, values: SHOWN_HIDDEN, first: Some("DARNER_PANEL_GAME") },
     Start { key: "stats_picture", store: Store::Menu, values: SHOWN_HIDDEN, first: Some("DARNER_PANEL_PICTURE") },
     Start { key: "stats_gpu", store: Store::Menu, values: SHOWN_HIDDEN, first: Some("DARNER_PANEL_GPU") },
+    Start { key: "stats_gpu_temp", store: Store::Menu, values: OFF_ON, first: Some("DARNER_PANEL_GPU_TEMP") },
     Start { key: "stats_memory", store: Store::Menu, values: SHOWN_HIDDEN, first: Some("DARNER_PANEL_MEMORY") },
     Start { key: "stats_cpu", store: Store::Menu, values: SHOWN_HIDDEN, first: Some("DARNER_PANEL_CPU") },
     Start { key: "stats_specs", store: Store::Menu, values: SHOWN_HIDDEN, first: Some("DARNER_PANEL_SPECS") },
