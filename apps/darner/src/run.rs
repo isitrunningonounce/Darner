@@ -175,8 +175,10 @@ pub fn run(
     //       pad). Until anything is used, as below.
     //     otherwise, chosen once at start:
     //       DARNER_CONTROLS=mnk                      -> keyboard key caps
+    //       DARNER_CONTROLS=pad (Gamepad)            -> stock Xbox prompts, always
+    //       DARNER_CONTROLS=dualsense                -> PlayStation prompts, always
     //       a DualSense/DS4 pad is connected         -> PlayStation prompts
-    //       DARNER_CONTROLS=pad, or an XInput pad    -> stock Xbox prompts
+    //       an XInput pad                            -> stock Xbox prompts
     //       no controller at all                     -> keyboard key caps
     //   DARNER_PROMPTS=playstation|ps|dualsense: force PlayStation prompts
     //   DARNER_PROMPTS=keys|keycaps|keyboard|kb: force PC keyboard key-cap prompts
@@ -998,9 +1000,14 @@ fn pick_prompt_style(
     use darner_hle::modules::gameinput::mouse::ControlsMode;
     if mode == ControlsMode::Mnk {
         Some(Style::KeyCaps)
+    } else if mode == ControlsMode::Pad {
+        // A controller picked in F1 > Controls fixes its prompts whatever is
+        // plugged in: Gamepad shows Xbox prompts (DualSense forces
+        // PlayStation ones through `DARNER_PROMPTS=playstation`).
+        None
     } else if playstation_pad() {
         Some(Style::PlayStation)
-    } else if mode == ControlsMode::Pad || xinput_pad() {
+    } else if xinput_pad() {
         None
     } else {
         Some(Style::KeyCaps)
@@ -1045,7 +1052,7 @@ mod prompt_style_tests {
     #[test]
     fn playstation_pad_shows_playstation_symbols() {
         assert_eq!(pick_prompt_style(ControlsMode::Auto, || true, || false), Some(Style::PlayStation));
-        assert_eq!(pick_prompt_style(ControlsMode::Pad, || true, || false), Some(Style::PlayStation));
+        assert_eq!(pick_prompt_style(ControlsMode::Pad, || true, || false), None);
     }
 
     #[test]
