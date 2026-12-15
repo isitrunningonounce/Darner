@@ -262,11 +262,15 @@ fn get(kind: Kind) -> Result<()> {
 }
 
 fn say_ready(kind: Kind, bin: &Path) {
+    println!("{}", ready_text(kind, bin));
+}
+
+fn ready_text(kind: Kind, bin: &Path) -> String {
     let key = match kind {
         Kind::Nvidia => "play.dlss.ready",
         Kind::Amd => "play.fsr.ready",
     };
-    println!("{}", tr_format(key, &[&bin.display()]));
+    tr_format(key, &[&bin.display()])
 }
 
 /// `darner get-dlss`.
@@ -279,6 +283,66 @@ pub(crate) fn get_fsr() -> Result<()> {
     get(Kind::Amd)
 }
 
+/// Where the start-up offer asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AskIn {
+    /// The console window: the question, answered on its line.
+    Console,
+    /// A Yes/No box. Under Wine (Proton) a Steam shortcut starts darner with no console to ask
+    /// in, and Steam drops arguments such as `get-dlss` after `%command%` in a non-Steam
+    /// shortcut, so a player there had no way to fetch the files.
+    Box,
+}
+
+/// Where to ask, with a console to ask in or not, under Wine or not. `None`: nowhere (a
+/// launcher on Windows reads the output and says what is missing itself).
+fn ask_in(console: bool, wine: bool) -> Option<AskIn> {
+    match (console, wine) {
+        (true, _) => Some(AskIn::Console),
+        (false, true) => Some(AskIn::Box),
+        (false, false) => None,
+    }
+}
+
+/// The console's question without its `[Y/n]`, for the box's Yes and No buttons.
+fn box_question(question: &str) -> &str {
+    let question = question.trim_end();
+    question.strip_suffix("[Y/n]").unwrap_or(question).trim_end()
+}
+
+/// Shows `text` in a box titled Darner with `flags`; the button pressed.
+#[cfg(windows)]
+fn message_box(text: &str, flags: u32) -> i32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW};
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (text, title) = (wide(text), wide("Darner"));
+    // SAFETY: both strings end with a nul and live through the call; no owner window.
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), flags | MB_TOPMOST | MB_SETFOREGROUND) }
+}
+
+/// Asks `lines` and the question in a Yes/No box; whether the answer is yes.
+#[cfg(windows)]
+fn box_says_yes(lines: &[String]) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONQUESTION, MB_YESNO};
+    let text = format!("{}\n\n{}", lines.join("\n"), box_question(tr("play.download_multiple")));
+    message_box(&text, MB_YESNO | MB_ICONQUESTION) == IDYES
+}
+
+/// Says how a fetch asked in a box went.
+#[cfg(windows)]
+fn box_says(text: &str, failed: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_ICONINFORMATION, MB_OK};
+    message_box(text, MB_OK | if failed { MB_ICONERROR } else { MB_ICONINFORMATION });
+}
+
+#[cfg(not(windows))]
+fn box_says_yes(_lines: &[String]) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+fn box_says(_text: &str, _failed: bool) {}
+
 /// Asks once whether to fetch `kind`'s files (`picked`: DLSS or FSR was picked; `card`: the
 /// card's name where FSR is taken on it by default), and fetches them on a "yes".
 fn offer(kind: Kind, picked: bool, card: Option<&str>) {
@@ -289,32 +353,41 @@ fn offer(kind: Kind, picked: bool, card: Option<&str>) {
         Kind::Nvidia => "play.dlss.missing",
         Kind::Amd => "play.fsr.missing",
     };
-    if !can_ask() || !should_ask(std::fs::read_to_string(&declined).ok().as_deref(), picked) {
+    let ask = ask_in(can_ask(), on_wine());
+    let Some(ask) = ask.filter(|_| should_ask(std::fs::read_to_string(&declined).ok().as_deref(), picked)) else {
         println!("{}", tr(missing));
         return;
-    }
-    match kind {
-        Kind::Nvidia => {
-            println!("{}", tr("play.dlss.offer"));
-            println!("{}", tr("play.dlss.licence"));
-        }
+    };
+    let lines: Vec<String> = match kind {
+        Kind::Nvidia => vec![tr("play.dlss.offer").to_owned(), tr("play.dlss.licence").to_owned()],
         Kind::Amd => {
-            match card {
-                Some(card) => {
-                    println!("{}", tr_format("play.fsr.instead_of_dlss", &[&card]));
-                    println!("{}", tr("play.fsr.offer_supported"));
-                }
-                None => println!("{}", tr("play.fsr.offer")),
-            }
-            println!("{}", tr("play.fsr.licence"));
-            println!("{}", tr("play.fsr.download_size"));
+            let mut lines = match card {
+                Some(card) => vec![tr_format("play.fsr.instead_of_dlss", &[&card]), tr("play.fsr.offer_supported").to_owned()],
+                None => vec![tr("play.fsr.offer").to_owned()],
+            };
+            lines.push(tr("play.fsr.licence").to_owned());
+            lines.push(tr("play.fsr.download_size").to_owned());
+            lines
         }
+    };
+    for line in &lines {
+        println!("{line}");
     }
-    print!("{}", tr("play.download_multiple"));
-    let _ = std::io::stdout().flush();
-    let mut answer = String::new();
-    let _ = std::io::stdin().read_line(&mut answer);
-    if says_no(&answer) {
+    let yes = match ask {
+        AskIn::Console => {
+            print!("{}", tr("play.download_multiple"));
+            let _ = std::io::stdout().flush();
+            let mut answer = String::new();
+            let _ = std::io::stdin().read_line(&mut answer);
+            !says_no(&answer)
+        }
+        AskIn::Box => {
+            let yes = box_says_yes(&lines);
+            println!("{} {}", box_question(tr("play.download_multiple")), if yes { "yes" } else { "no" });
+            yes
+        }
+    };
+    if !yes {
         let _ = std::fs::create_dir_all(&to);
         let _ = std::fs::write(&declined, declined_text(kind.command(), picked));
         let skipped = match kind {
@@ -326,8 +399,18 @@ fn offer(kind: Kind, picked: bool, card: Option<&str>) {
     }
     let _ = std::fs::remove_file(&declined);
     match fetch(kind, &to) {
-        Ok(bin) => say_ready(kind, &bin),
-        Err(e) => println!("{e:#}"),
+        Ok(bin) => {
+            say_ready(kind, &bin);
+            if ask == AskIn::Box {
+                box_says(&ready_text(kind, &bin), false);
+            }
+        }
+        Err(e) => {
+            println!("{e:#}");
+            if ask == AskIn::Box {
+                box_says(&format!("{e:#}"), true);
+            }
+        }
     }
 }
 
@@ -379,6 +462,25 @@ pub(crate) fn at_start(exe: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_no_console_under_wine_the_offer_asks_in_a_box() {
+        // A Steam shortcut under Proton: no console, so the console question cannot be asked.
+        assert_eq!(ask_in(false, true), Some(AskIn::Box));
+        assert_eq!(ask_in(true, true), Some(AskIn::Console));
+        assert_eq!(ask_in(true, false), Some(AskIn::Console));
+        // A launcher on Windows reads the output: it is told what is missing, nothing asks.
+        assert_eq!(ask_in(false, false), None);
+    }
+
+    #[test]
+    fn the_box_asks_the_consoles_question_without_its_y_n() {
+        assert_eq!(box_question("Download them now? [Y/n] "), "Download them now?");
+        assert_eq!(box_question("现在下载吗？[Y/n]"), "现在下载吗？");
+        assert_eq!(box_question("Download them now?"), "Download them now?");
+        darner_core::i18n::initialize(None);
+        assert!(!box_question(tr("play.download_multiple")).contains("[Y/n]"));
+    }
 
     #[test]
     fn options_are_read_by_their_text_or_their_number() {
