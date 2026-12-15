@@ -1,4 +1,4 @@
-//! DLSS Ray Reconstruction (`DARNER_RR=1`), evaluated directly through NGX
+//! DLSS Ray Reconstruction (`DARNER_RR=1`), evauated directly through NGX
 //! (`NVSDK_NGX_Feature_RayReconstruction = 13`) at the title's FidelityFX dispatch.
 //! The guide pass reads the G-buffer associated with the dispatch depth, the velocity
 //! pass supplies the camera, and the opaque reflection tiles supply hit distance and
@@ -212,6 +212,24 @@ pub(super) fn uav_buffer(device: &ID3D12Device, bytes: u64) -> Option<ID3D12Reso
             .ok()?;
     }
     resource
+}
+
+/// What Wine's own shader compiler (vkd3d-shader, Proton's d3dcompiler_47) cannot build, or
+/// builds wrong without a word, in these compute shaders; `None` when `source` avoids it. What it
+/// refuses in only some shaders (`isfinite` in `specular_motion`) the compile tests find under
+/// Wine. Under Proton there is no Microsoft compiler: `object_motion` and `specular_motion` were
+/// not made, and `energy` read its two-dimensional group memory wrong (reflections blown out to
+/// white).
+#[cfg(test)]
+pub(super) fn wine_compiler_trap(source: &str) -> Option<&'static str> {
+    let code: Vec<&str> = source.lines().filter(|l| !l.trim_start().starts_with("//")).collect();
+    if code.iter().any(|l| l.contains("RWByteAddressBuffer")) {
+        return Some("RWByteAddressBuffer: no Load on it");
+    }
+    if code.iter().any(|l| l.trim_start().starts_with("groupshared") && l.matches('[').count() > 1) {
+        return Some("a two-dimensional groupshared array: indexed wrong");
+    }
+    None
 }
 
 #[cfg(test)]

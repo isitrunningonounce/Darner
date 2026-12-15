@@ -144,9 +144,9 @@ float3 EnvBRDFApprox2(float3 SpecularColor, float alpha, float NoV) {
 }
 
 groupshared uint tile_need_halo;
-groupshared float sm_hit[12][12];
-groupshared float sm_z[12][12];
-groupshared float3 sm_n[12][12];
+groupshared float sm_hit[144];
+groupshared float sm_z[144];
+groupshared float3 sm_n[144];
 
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
@@ -272,9 +272,9 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 id : SV_D
                     }
                 }
             }
-            sm_hit[ty][tx] = sh;
-            sm_z[ty][tx] = sz;
-            sm_n[ty][tx] = sn;
+            sm_hit[ty * 12u + tx] = sh;
+            sm_z[ty * 12u + tx] = sz;
+            sm_n[ty * 12u + tx] = sn;
         }
         GroupMemoryBarrierWithGroupSync();
     }
@@ -307,17 +307,17 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 id : SV_D
                 break;
             }
             int2 at = local + offsets[i];
-            float sh = sm_hit[at.y][at.x];
+            float sh = sm_hit[at.y * 12u + at.x];
             if (!(sh > 0.0)) {
                 continue;
             }
             float2 delta = float2(offsets[i]);
             float separation = dot(delta, delta);
-            float oz = sm_z[at.y][at.x];
+            float oz = sm_z[at.y * 12u + at.x];
             if (separation >= best || abs(z - oz) > depth_tol * min(z, oz)) {
                 continue;
             }
-            if (dot(n, sm_n[at.y][at.x]) > 0.95) {
+            if (dot(n, sm_n[at.y * 12u + at.x]) > 0.95) {
                 hit_distance = sh;
                 best = separation;
             }
@@ -778,6 +778,11 @@ pub(super) fn encode_like_the_title(n: [f32; 3], gloss: u8) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_source_avoids_what_wines_compiler_cannot_build() {
+        assert_eq!(super::super::wine_compiler_trap(SOURCE), None);
+    }
 
     const TITLE: Kinds = Kinds { oct24: true, rough_channel: 0, gloss: true, specular: 2 };
 
