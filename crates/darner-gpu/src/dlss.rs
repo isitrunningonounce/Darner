@@ -1001,6 +1001,11 @@ fn parse_preset(value: Option<&str>) -> Result<u32, &str> {
     }
 }
 
+/// The preset the super-resolution runtime requests from a launcher override.
+pub fn preset_label(value: &str) -> String {
+    preset_name(parse_preset(Some(value)).unwrap_or(PRESET_M))
+}
+
 fn preset_name(preset: u32) -> String {
     match preset {
         1..=15 => char::from(b'A' + (preset - 1) as u8).to_string(),

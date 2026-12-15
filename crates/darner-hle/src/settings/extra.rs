@@ -737,6 +737,7 @@ fn token_of(o: &Start, value: &str) -> Option<String> {
     }
     let v = value.trim();
     match var {
+        "DARNER_DLSS_PRESET" => Some(darner_gpu::dlss::preset_label(v).to_ascii_lowercase()),
         // NGX's default (0) is the row's Auto; an unknown preset also asks the default.
         "DARNER_RR_PRESET" => match darner_gpu::dlss::rr_preset_of(Some(v)).unwrap_or(0) {
             0 => Some(String::new()),
@@ -1178,6 +1179,17 @@ mod tests {
             assert_eq!(shown_of(o, Some("0"), off), on, "{key}=0 keeps it");
             assert_eq!(shown_of(o, Some(" 1 "), off), on, "{key}: the readers take only 1");
         }
+    }
+
+    #[test]
+    fn a_fixed_dlss_preset_shows_the_value_the_runtime_requests() {
+        let o = &STARTS[start("dlss_preset").expect("the row")];
+        let at = |token: &str| o.values.iter().position(|(v, _)| *v == token).expect("a token");
+        let (j, k, m) = (at("j"), at("k"), at("m"));
+        assert_eq!(shown_of(o, Some("10"), m), j);
+        assert_eq!(shown_of(o, Some(" 11 "), j), k);
+        assert_eq!(shown_of(o, Some("unknown"), k), m);
+        assert_eq!(shown_of(o, Some("0"), j), j, "NGX default has no row token");
     }
 
     /// `DARNER_RR_PRESET` in any spelling its reader takes: D and E as letters
