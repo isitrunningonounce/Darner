@@ -96,6 +96,21 @@ enum Step {
     Erase,
 }
 
+fn key_step(key: u32, lparam: isize, typing: bool) -> Option<Step> {
+    match key {
+        0x25 if !typing => Some(Step::Left),
+        0x27 if !typing => Some(Step::Right),
+        0x0D => Some(Step::Confirm),
+        0x1B => Some(Step::Back),
+        0x71 if !typing => Some(Step::Rename),
+        // WM_KEYDOWN sets bit 30 when the key was already down. Confirming a
+        // deletion requires a fresh press, even if Windows repeats the key.
+        0x2E if !typing && lparam & (1 << 30) == 0 => Some(Step::Delete),
+        0x08 if typing => Some(Step::Erase),
+        _ => None,
+    }
+}
+
 /// What the window does after a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum After {
@@ -220,7 +235,7 @@ fn layout(w: i32, h: i32, scale: f32, n: usize, selected: usize) -> Vec<(i32, i3
 
 #[cfg(windows)]
 mod window {
-    use super::{After, COLOURS, State, Step, hint, initial, layout};
+    use super::{After, COLOURS, State, Step, hint, initial, key_step, layout};
     use darner_hle::profiles::Profile;
     use std::path::Path;
     use std::sync::Mutex;
@@ -465,17 +480,7 @@ mod window {
                 }
                 WM_KEYDOWN => {
                     let typing = state().as_ref().is_some_and(|s| s.typing.is_some());
-                    let step = match wparam as u32 {
-                        0x25 if !typing => Some(Step::Left),
-                        0x27 if !typing => Some(Step::Right),
-                        0x0D => Some(Step::Confirm),
-                        0x1B => Some(Step::Back),
-                        0x71 if !typing => Some(Step::Rename),
-                        0x2E if !typing => Some(Step::Delete),
-                        0x08 if typing => Some(Step::Erase),
-                        _ => None,
-                    };
-                    if let Some(step) = step {
+                    if let Some(step) = key_step(wparam as u32, lparam, typing) {
                         take(hwnd, step);
                     }
                     return 0;
@@ -716,6 +721,28 @@ mod tests {
         assert_eq!(s.profiles[1].name, "Lucia");
         // Back outside a rename quits.
         assert_eq!(s.step(Step::Back), After::Quit);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn holding_delete_does_not_confirm_profile_deletion() {
+        let (mut picker, data) = state(&["a", "b", "c", "d", "e"]);
+        picker.step(Step::Right);
+        let fresh = 1;
+        let repeated = (1 << 30) | 1;
+        for flags in [fresh, repeated, repeated] {
+            if let Some(step) = key_step(0x2E, flags, false) {
+                picker.step(step);
+            }
+        }
+        assert!(picker.deleting);
+        assert_eq!(profiles::load(&data).len(), 5);
+        picker.step(key_step(0x2E, fresh, false).unwrap());
+        assert!(!picker.deleting);
+        assert_eq!(profiles::load(&data).len(), 4);
+        assert_eq!(key_step(0x2E, fresh, true), None);
+        assert_eq!(key_step(0x27, repeated, false), Some(Step::Right));
+        assert_eq!(key_step(0x08, repeated, true), Some(Step::Erase));
         let _ = std::fs::remove_dir_all(&data);
     }
 
