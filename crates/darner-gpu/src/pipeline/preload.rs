@@ -388,14 +388,14 @@ fn flushed(queued: u64, waited: Duration, limit: Duration) -> bool {
 }
 
 /// The end of a preload's process: waits until every blob it made is written
-/// (at most `DARNER_PRELOAD_FLUSH_S`). Returns how many were not.
+/// (at most `DARNER_PRELOAD_FLUSH_S`). Returns how many failed or are still queued.
 pub fn finish() -> u64 {
     let limit = Duration::from_secs(flush_limit_s(std::env::var("DARNER_PRELOAD_FLUSH_S").ok().as_deref()));
     let began = Instant::now();
     while !flushed(super::blobs::queued_writes(), began.elapsed(), limit) {
         std::thread::sleep(Duration::from_millis(100));
     }
-    super::blobs::queued_writes()
+    super::blobs::queued_writes() + super::blobs::failed_writes()
 }
 
 /// What the pipelines made here are made for, as 16 hex digits: the

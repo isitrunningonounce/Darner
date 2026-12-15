@@ -143,6 +143,19 @@ fn entry(store: &Store) -> PathBuf {
     path_of(store.entries.as_deref().unwrap(), PSO)
 }
 
+#[test]
+fn preload_reports_a_blob_write_failure_after_the_queue_drains() {
+    let scratch = Scratch::new();
+    let store = disk(&scratch.0, A);
+    fs::create_dir_all(store.entries.as_ref().unwrap()).unwrap();
+    let path = entry(&store);
+    // A regular file where the writer needs a shard directory makes its write fail.
+    fs::write(path.parent().unwrap(), b"blocked").unwrap();
+    write(store.entries.as_ref().unwrap(), PSO, BLOB_A, false);
+    assert_ne!(super::super::preload::finish(), 0);
+    assert!(!path.is_file());
+}
+
 /// How long the writer may take to finish a store's entries before the
 /// test calls it hung. Only a guard against a hang: the writer is one
 /// thread below normal priority behind every test's entries, which a

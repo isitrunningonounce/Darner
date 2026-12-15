@@ -91,6 +91,12 @@ fn after(rest: &[usize], ended: bool, at: Option<usize>) -> After {
     at.and_then(|n| rest.iter().position(|&m| m == n)).map_or(After::Again, After::Blame)
 }
 
+/// A refusal needs no blob. A made pipeline counts only after its worker exits
+/// successfully, including the final disk writes.
+fn confirmed_replies(replies: &[(usize, bool)], worker_succeeded: bool) -> impl Iterator<Item = usize> + '_ {
+    replies.iter().filter_map(move |&(n, made)| (worker_succeeded || !made).then_some(n))
+}
+
 /// Processes in a row that ended without a pipeline made, after one that made `made` and
 /// ended between pipelines (`After::Again`): one that made progress is no failed start, and
 /// the count begins again.
@@ -381,7 +387,7 @@ fn make_pipelines(dir: &Path, entries: &[pipelines::Entry], made: &pipelines::Ma
     let total = todo.len();
     let progress = Progress::new(began, 2, "making pipelines", total, mark);
     progress.keep(0, false);
-    let state = Mutex::new((Vec::<f64>::new(), 0usize, 0usize));
+    let state = Mutex::new((Vec::<f64>::new(), 0usize, 0usize, vec![false; entries.len()]));
     let done_out = Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(&done_file)?);
     let slow_out = Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(dir.join(SLOW_FILE))?);
     let bad_out = Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(&bad_file)?);
@@ -411,29 +417,28 @@ fn make_pipelines(dir: &Path, entries: &[pipelines::Entry], made: &pipelines::Ma
                         let mut rest = &todo[range];
                         let mut failed_starts = 0;
                         while !rest.is_empty() {
-                            // Marked done only once the process ended well: its blobs are written.
-                            let mut made_keys = Vec::new();
+                            let mut replies = Vec::new();
                             let (made, ended, at) = child(&exe, dir, rest, |n, ms, there| {
                                 if ms >= SLOW_MS {
                                     let _ = writeln!(lock(&slow_out), "{} {ms:.0}", keys[n]);
                                 }
-                                lock(&answered).insert(n);
+                                replies.push((n, there));
                                 let mut state = lock(&state);
-                                state.0.push(ms);
-                                state.1 += usize::from(!there);
+                                // Retrying a failed write does not add another pipeline to the progress count.
+                                if !std::mem::replace(&mut state.3[n], true) {
+                                    state.0.push(ms);
+                                    state.1 += usize::from(!there);
+                                }
                                 let count = state.0.len();
                                 drop(state);
                                 progress.line(count);
-                                // One with no host pipeline (left out, or refused) is not
-                                // done, so that a preload with other switches still makes it.
-                                if there {
-                                    made_keys.push(n);
-                                }
                             });
+                            lock(&answered).extend(confirmed_replies(&replies, ended.is_none()));
                             if ended.is_none() {
                                 let mut out = lock(&done_out);
-                                for n in made_keys {
-                                    if let Some(of) = &made_for[n] {
+                                for (n, there) in replies {
+                                    // Refused pipelines stay eligible with other settings.
+                                    if there && let Some(of) = &made_for[n] {
                                         let _ = writeln!(out, "{of} {}", keys[n]);
                                     }
                                 }
@@ -485,9 +490,9 @@ fn make_pipelines(dir: &Path, entries: &[pipelines::Entry], made: &pipelines::Ma
         if todo.len() == before || round == ROUNDS {
             break;
         }
-        println!("{} pipelines were not made (their processes ended early); making them again, round {} of {ROUNDS}", todo.len(), round + 1);
+        println!("{} pipelines were not completed by their workers; trying again, round {} of {ROUNDS}", todo.len(), round + 1);
     }
-    let (mut times, refused, crashed) = state.into_inner().unwrap_or_else(|e| e.into_inner());
+    let (mut times, refused, crashed, _) = state.into_inner().unwrap_or_else(|e| e.into_inner());
     times.sort_by(f64::total_cmp);
     let at = |q: f64| times.get((times.len() as f64 * q) as usize).copied().unwrap_or(0.0);
     println!(
@@ -502,7 +507,7 @@ fn make_pipelines(dir: &Path, entries: &[pipelines::Entry], made: &pipelines::Ma
     );
     anyhow::ensure!(
         todo.is_empty(),
-        "{} pipelines received no worker result; preload is incomplete and the next pass can retry them",
+        "{} pipelines lacked a completed worker result; preload is incomplete and the next pass can retry them",
         todo.len()
     );
     Ok(())
@@ -592,8 +597,7 @@ fn run_child(mut command: Command, count: usize, longest: Duration, mut each: im
     (made, Some(why), at)
 }
 
-/// The exit code of a child whose blobs were not all written in time
-/// (`DARNER_PRELOAD_FLUSH_S`): what it made is not marked done.
+/// The exit code of a child that could not write all its blobs.
 const UNWRITTEN: i32 = 3;
 
 /// What such a process does: `darner preload --dir <pipelines> --these <n,...>`.
@@ -742,6 +746,27 @@ mod tests {
         assert!(why.is_some());
         assert_eq!(at, Some(6));
         assert_eq!(after(&[6], why.is_some(), at), After::Blame(0));
+    }
+
+    #[test]
+    fn a_worker_with_unwritten_blobs_leaves_its_made_pipelines_to_retry() {
+        #[cfg(windows)]
+        let command = {
+            let mut c = Command::new("cmd");
+            c.args(["/d", "/c", "echo made 4 12.5 1& echo made 5 1.0 0& exit 3"]);
+            c
+        };
+        #[cfg(not(windows))]
+        let command = {
+            let mut c = Command::new("sh");
+            c.args(["-c", "echo made 4 12.5 1; echo made 5 1.0 0; exit 3"]);
+            c
+        };
+        let mut replies = Vec::new();
+        let (_, why, _) = run_child(command, 2, Duration::from_secs(5), |n, _, there| replies.push((n, there)));
+        let answered: HashSet<_> = confirmed_replies(&replies, why.is_none()).collect();
+        assert_eq!(answered, HashSet::from([5]), "the refused pipeline is answered but the blob must be retried");
+        assert_eq!(confirmed_replies(&replies, true).collect::<Vec<_>>(), [4, 5]);
     }
 
     #[test]
