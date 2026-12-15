@@ -102,8 +102,10 @@ pub fn streamline_asked_now() -> bool {
     wants_streamline(asked.as_deref(), PREFERRED.load(Acquire)) && find_runtime().is_ok()
 }
 
+/// Unset, Streamline on Windows; under Wine (Proton) Darner's own NGX path stays the default,
+/// as Streamline there is untried.
 fn wants_streamline(value: Option<&std::ffi::OsStr>, preferred: bool) -> bool {
-    value.is_none() || asks_streamline(value) || preferred
+    (value.is_none() && !crate::host::on_wine()) || asks_streamline(value) || preferred
 }
 
 /// `DARNER_FG_BACKEND` names Streamline (`streamline` or `sl`), as
