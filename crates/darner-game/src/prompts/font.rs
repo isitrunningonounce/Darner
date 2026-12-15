@@ -29,11 +29,12 @@ enum Face {
 impl Face {
     /// The faces to ask for, in order. Wine has neither Segoe face; it has
     /// Tahoma, and the Linux fonts it can see often include DejaVu Sans, which
-    /// has both signs. MS Gothic, which Proton ships, has the sign of Enter.
+    /// has both signs, or else Noto Sans Symbols 2, which has the sign of
+    /// Backspace. MS Gothic, which Proton ships, has the sign of Enter.
     fn names(self) -> &'static [&'static str] {
         match self {
             Self::Letters => &["Segoe UI", "Tahoma"],
-            Self::Signs => &["Segoe UI Symbol", "DejaVu Sans", "MS Gothic"],
+            Self::Signs => &["Segoe UI Symbol", "DejaVu Sans", "Noto Sans Symbols 2", "MS Gothic"],
         }
     }
 }
@@ -41,21 +42,23 @@ impl Face {
 /// The faces labels are drawn with, each opened when the host has it.
 pub(super) struct Fonts {
     letters: Option<Font>,
-    signs: Option<Font>,
+    /// Every [`Face::Signs`] face the host has: under Wine no one of them may
+    /// have both signs.
+    signs: Vec<Font>,
 }
 
 impl Fonts {
     pub(super) fn open() -> Self {
         Self {
             letters: Font::open(Face::Letters),
-            signs: Font::open(Face::Signs),
+            signs: Font::open_all(Face::Signs),
         }
     }
 
     /// The character's outline from the first face that has it.
     pub(super) fn glyph(&self, character: char) -> Option<Glyph> {
-        let from = |font: &Option<Font>| font.as_ref()?.glyph(character);
-        from(&self.letters).or_else(|| from(&self.signs))
+        let letters = self.letters.as_ref().and_then(|font| font.glyph(character));
+        letters.or_else(|| self.signs.iter().find_map(|font| font.glyph(character)))
     }
 }
 /// The size outlines are taken at.
@@ -82,6 +85,15 @@ impl Font {
             .iter()
             .find_map(|name| Self::open_named(name).filter(|font| font.is_named(name)))
             .or_else(|| Self::open_named(names[0]))
+    }
+
+    /// Each of the face's names the host has, or the first name alone (as
+    /// [`Font::open`]) when it has none of them.
+    fn open_all(face: Face) -> Vec<Self> {
+        let names = face.names();
+        let found: Vec<Self> =
+            names.iter().filter_map(|name| Self::open_named(name).filter(|font| font.is_named(name))).collect();
+        if found.is_empty() { Self::open_named(names[0]).into_iter().collect() } else { found }
     }
 
     /// Whether GDI gave this font the face `name` asked for.
