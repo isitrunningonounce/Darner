@@ -19140,7 +19140,7 @@ fn switch_borderless(hwnd: HWND) {
         SetWindowLongPtrW(hwnd, GWL_STYLE, style & !frame);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style & !edges);
         let m = monitor.rcMonitor;
-        // Only trim 1px off borderless height when the swap chain exceeds the monitor's
+        // Only make the borderless window a line taller than its monitor when the swap chain exceeds the monitor's
         // dimensions (or opted in via DARNER_NO_TEARING=1 / DARNER_BORDERLESS_COMPOSED=1),
         // keeping full monitor height for normal native-resolution / G-SYNC setups
         // (avoids Windows 11 taskbar auto-hide regressions). Opt out with DARNER_BORDERLESS_EXACT=1.
@@ -19160,14 +19160,11 @@ fn switch_borderless(hwnd: HWND) {
             wine: on_wine(),
         }
         .stays_short();
-        let borderless_h = if short {
-            (m.bottom - m.top).saturating_sub(1)
-        } else {
-            m.bottom - m.top
-        };
-        // When `borderless_h` is 1 px shorter than the monitor to stay in DWM Composed Flip,
-        // Windows Shell does not treat the window as fullscreen and leaves the taskbar on top.
-        // Promote to HWND_TOPMOST while active (cleared on WM_ACTIVATE WA_INACTIVE for Alt+Tab).
+        let borderless_h = borderless_height(m.bottom - m.top, short, env_on("DARNER_BORDERLESS_SHORT"));
+        // A window a line off its monitor's size stays in DWM Composed Flip.
+        // HWND_TOPMOST while active (cleared on WM_ACTIVATE WA_INACTIVE for Alt+Tab) keeps
+        // the taskbar under it. A line taller, not shorter: a window a line short left the
+        // taskbar's last line showing below it, clickable (#1028).
         let z_after = if short { HWND_TOPMOST } else { HWND_TOP };
         let _ = SetWindowPos(
             hwnd,
@@ -19448,9 +19445,30 @@ pub(crate) fn is_nvidia_blackwell_description(description: &str) -> bool {
     upper.contains("RTX 50")
 }
 
+/// The borderless window's height on a monitor `monitor` lines high:
+/// all of it, or, when it must stay a line off the monitor's size
+/// (`off`, [`Borderless::stays_short`]), a line taller, so that it still
+/// covers the taskbar; a line shorter with `DARNER_BORDERLESS_SHORT`
+/// (`shorter`), as before.
+fn borderless_height(monitor: i32, off: bool, shorter: bool) -> i32 {
+    match (off, shorter) {
+        (false, _) => monitor,
+        (true, false) => monitor + 1,
+        (true, true) => monitor.saturating_sub(1),
+    }
+}
+
 #[cfg(test)]
 mod borderless_tests {
-    use super::Borderless;
+    use super::{Borderless, borderless_height};
+
+    #[test]
+    fn an_off_size_window_still_covers_its_monitor() {
+        assert_eq!(borderless_height(1080, false, false), 1080);
+        assert_eq!(borderless_height(1080, true, false), 1081, "a line taller: no taskbar line shows");
+        assert_eq!(borderless_height(1080, true, true), 1079, "DARNER_BORDERLESS_SHORT: as before");
+        assert_eq!(borderless_height(1080, false, true), 1080);
+    }
 
     fn short(exact: bool, composed: bool, wine: bool) -> bool {
         Borderless {
