@@ -166,14 +166,19 @@ uint rt_triangle(uint copy, uint geometry, uint primitive)
     return copy + 4u * (geometries + 2u) + 36u * (first.x + primitive);
 }
 // Adds the active lanes where `lanes` holds to counter `i`, once a wave.
+#ifndef DARNER_RT_DIAGNOSTIC_COUNTS
+#define DARNER_RT_DIAGNOSTIC_COUNTS 0
+#endif
 void rt_count(uint i, bool lanes)
 {
+#if DARNER_RT_DIAGNOSTIC_COUNTS
     uint n = WaveActiveCountBits(lanes);
     if (WaveIsFirstLane() && n != 0u)
     {
         uint was;
         rt_counts.InterlockedAdd(RT_COUNTS_AT + 4u * i, n, was);
     }
+#endif
 }
 
 Buffer<float4> heap_buf(uint i) { Buffer<float4> r = ResourceDescriptorHeap[i]; return r; }
