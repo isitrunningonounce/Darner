@@ -798,6 +798,9 @@ const UNTESTED_INTO: [&str; 4] = ["look.tab.picture", "look.tab.shadows", "look.
 
 /// The trainer's tab (`super::trainer`).
 const TRAINER: &str = "look.tab.trainer";
+/// The trainer tab's credit line: Darner's trainer is a small part of worldsmith's.
+const TRAINER_CREDIT: &str = "Based on worldsmith by worldsmithh (git.gtahub.st/WorldSmith/WorldSmithTrainerVI). \
+    For a full trainer, we recommend using theirs.";
 
 /// The QUICK tab, first: its first section's rows drawn as cards.
 const QUICK: &str = "look.tab.quick";
@@ -3269,6 +3272,14 @@ fn view(s: &State) -> View {
         view.quick = 0;
         view.presets = None;
         view.bar = None;
+    }
+    // The trainer's credit beside every trainer row (its licence asks for visible credit),
+    // and where to go for the whole trainer.
+    if tabs[tab].name == TRAINER && super::tools::list_view(s).is_none() && s.menu.look.shortcut.is_none() {
+        if !view.help_text.is_empty() {
+            view.help_text.push_str("\n\n");
+        }
+        view.help_text.push_str(TRAINER_CREDIT);
     }
     if let Some(target) = s.menu.look.shortcut {
         let (name, help) = match target {
