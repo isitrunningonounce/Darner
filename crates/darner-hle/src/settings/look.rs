@@ -2261,7 +2261,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 }
             }
             Some(&Item::Start(i)) if super::extra::fixed(i) => {
-                s.menu.note = Some(t("look.start.fixed").to_owned());
+                s.menu.note = Some(t(if super::extra::follows_controller(i) { "look.start.follows_controller" } else { "look.start.fixed" }).to_owned());
             }
             // Darner's rows this build has no feature for yet: shown, not changed.
             Some(&Item::Start(i)) if waiting(s, i).is_some() => {
@@ -2978,7 +2978,9 @@ fn view(s: &State) -> View {
             } else {
                 vec![t("look.console.next").to_owned()]
             };
-            if super::extra::fixed(i) {
+            if super::extra::follows_controller(i) {
+                notes.push(t("look.start.follows_controller").to_owned());
+            } else if super::extra::fixed(i) {
                 notes.push(darner_core::i18n::format("look.start.fixed_by", &[&o.first.unwrap_or("")]));
             }
             if o.key == "controls" {

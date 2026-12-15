@@ -564,6 +564,7 @@
         "look.start.fg_backend.label": "Frame generation pacing",
         "look.start.fixed": "Fixed by the environment or the command line: not changed here.",
         "look.start.fixed_by": "Fixed by {0}: the menu’s choice is not used.",
+        "look.start.follows_controller": "Set by Controls: DualSense (native), which always shows PlayStation buttons. To choose the prompts here, set F1 > Controls > Controls to Auto, Keyboard & Mouse or Gamepad, then restart.",
         "look.start.fog_cap.about": "The most light the fog and haze may have, while ray tracing is off. Lower keeps fog from glowing too bright. None: as the title makes it. Takes effect at the next start.",
         "look.start.fog_cap.label": "Fog cap",
         "look.start.fog_cap.none": "none",

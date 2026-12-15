@@ -1171,6 +1171,7 @@ fn controls_choices(value: &dyn Fn(&str) -> Option<String>) {
         for (var, to) in [("DARNER_DUALSENSE", "1"), ("DARNER_PROMPTS", "playstation")] {
             if std::env::var_os(var).is_none() {
                 set(var, to, false);
+                darner_hle::settings::set_by_controller(var);
             }
         }
     }

@@ -788,6 +788,20 @@ pub fn set_by_menu(var: &'static str) {
     SET_BY_MENU.lock().unwrap_or_else(|e| e.into_inner()).push(var);
 }
 
+/// The variables `darner run` set because of the Controls choice (a DualSense picked:
+/// PlayStation prompts), not by the user.
+static SET_BY_CONTROLLER: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+/// Notes that `var` follows the Controls choice.
+pub fn set_by_controller(var: &'static str) {
+    SET_BY_CONTROLLER.lock().unwrap_or_else(|e| e.into_inner()).push(var);
+}
+
+/// Whether row `i` is fixed because of the Controls choice ([`set_by_controller`]).
+pub(super) fn follows_controller(i: usize) -> bool {
+    STARTS[i].first.is_some_and(|v| SET_BY_CONTROLLER.lock().unwrap_or_else(|e| e.into_inner()).contains(&v))
+}
+
 /// A start option set to its value `to` and kept.
 pub(super) fn set(s: &mut State, i: usize, to: usize) {
     let o = &STARTS[i];
@@ -1068,6 +1082,11 @@ fn restart_full(switch: Option<&str>, forget: Option<&str>, profile: Option<&str
         cmd.env_remove(forget);
     }
     for var in SET_BY_MENU.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        cmd.env_remove(var);
+    }
+    // Set because of the Controls choice (a DualSense: PlayStation prompts): the new start
+    // decides again from the menu, so a changed Controls row is not overruled.
+    for var in SET_BY_CONTROLLER.lock().unwrap_or_else(|e| e.into_inner()).iter() {
         cmd.env_remove(var);
     }
     if let Some(profile) = profile {
