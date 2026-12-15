@@ -83,10 +83,7 @@ pub fn backend_streamline() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let asked = std::env::var_os("DARNER_FG_BACKEND");
-        let wanted = match asked.as_deref() {
-            Some(value) => asks_streamline(Some(value)),
-            None => true,
-        };
+        let wanted = wants_streamline(asked.as_deref(), PREFERRED.load(Acquire));
         let available = find_runtime().is_ok();
         let on = wanted && available;
         if on {
@@ -94,15 +91,19 @@ pub fn backend_streamline() -> bool {
         } else if wanted {
             tracing::warn!("frame generation: Streamline runtime is incomplete; falling back to NGX");
         }
-        on || (PREFERRED.load(Acquire) && available)
+        on
     })
 }
 
-/// Whether Streamline is the backend as asked so far (the variable, or
-/// [`prefer`] already called), without fixing [`backend_streamline`]'s answer:
-/// for choices made at the start before the device (supersampling).
+/// Whether the current settings and runtime would select Streamline.
+/// Supersampling checks this before the device, without caching the result.
 pub fn streamline_asked_now() -> bool {
-    asks_streamline(std::env::var_os("DARNER_FG_BACKEND").as_deref()) || PREFERRED.load(Acquire)
+    let asked = std::env::var_os("DARNER_FG_BACKEND");
+    wants_streamline(asked.as_deref(), PREFERRED.load(Acquire)) && find_runtime().is_ok()
+}
+
+fn wants_streamline(value: Option<&std::ffi::OsStr>, preferred: bool) -> bool {
+    value.is_none() || asks_streamline(value) || preferred
 }
 
 /// `DARNER_FG_BACKEND` names Streamline (`streamline` or `sl`), as
