@@ -1,6 +1,6 @@
 //! Opt-in 4x NGX scheduling and swap-chain return intervals.
-//! The deadline fit follows P19 m268 (larpcity/larp 3c9c2d91).
-//! The five-second window follows P19 m266. Present returning S_OK is
+//! The deadline fit fits each generated frame to the time left before
+//! the next real one; the stability report uses a five-second window. Present returning S_OK is
 //! observable here, scanout at the monitor is not.
 use super::{Duration, Generator, Instant, OnceLock, Shown, VecDeque};
 
