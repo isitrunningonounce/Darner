@@ -136,6 +136,8 @@ Match the **`+0x...`** offset after `dll` to the table below:
 - **Missing Voices / Audio During Phone Calls:**
   - darner converts the game's Opus and PCM voice streams itself (`DECODE_CONVERT_OPUS`, `CONVERT_PCM`). Use the newest release; if voices are still missing, attach the log zip.
   - *(Note: if the caller icon or subtitles shimmer/flicker while Frame Generation is enabled, try **F1 > Frame generation > Frame generation**: off.)*
+- **Frame Generation Jumps to 6x (or Only Comes On After Clicking the Window):**
+  - The NVIDIA app's **DLSS Override - Frame Generation** for `darner.exe` overrides the multiplier picked in F1, and the driver applies it only while the window is in front: alt-tabbed shows your pick, back in the game shows the override. In the NVIDIA app, open **Graphics > Program settings > darner.exe** and set that override to off (use the application's setting).
 - **Windows Defender Flagging `darner.exe`:**
   - False positive: `darner.exe` is an unsigned Rust compatibility layer that maps and patches an Xbox PE executable in memory, which triggers generic heuristic detections. Full GPL-3.0 source is in this repository if you prefer to audit and run `cargo build --release -p darner` yourself.
 - **GTX 10-Series (Pascal, e.g., GTX 1080 Ti) / Older GPUs Without DXR or Mesh Shaders:**
