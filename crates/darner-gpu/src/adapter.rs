@@ -37,6 +37,13 @@ pub fn ordered(names: &[String], wanted: Option<&str>) -> Vec<usize> {
     order
 }
 
+/// The adapter the host already selected, without opening a device.
+pub fn active_name() -> Option<&'static str> {
+    static NAME: OnceLock<Option<String>> = OnceLock::new();
+    let host = crate::host::host_if_initialized()?;
+    NAME.get_or_init(|| host.adapter_name()).as_deref()
+}
+
 /// The cards the menu offers (module comment), read once.
 pub fn cards() -> &'static [String] {
     static CARDS: OnceLock<Vec<String>> = OnceLock::new();

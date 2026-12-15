@@ -745,12 +745,7 @@ fn token_of(o: &Start, value: &str) -> Option<String> {
             5 => Some("e".to_owned()),
             _ => None,
         },
-        // The run takes the first card whose name holds the value, any case;
-        // the row numbers the cards the menu lists.
-        "DARNER_ADAPTER" => darner_gpu::adapter::cards()
-            .iter()
-            .position(|card| darner_gpu::adapter::matches(card, v))
-            .map(|n| format!("#{}", n + 1)),
+        "DARNER_ADAPTER" => adapter_token(darner_gpu::adapter::cards(), v, darner_gpu::adapter::active_name()),
         "DARNER_SUPERSAMPLING" => {
             if darner_core::supersample::is_off(v) {
                 return Some("0".to_owned());
@@ -760,6 +755,16 @@ fn token_of(o: &Start, value: &str) -> Option<String> {
         }
         _ => Some(v.to_owned()),
     }
+}
+
+/// The host orders matching cards by GPU preference and may fall back on device
+/// creation failure, while F1 numbers cards in enumeration order.
+fn adapter_token(cards: &[String], requested: &str, active: Option<&str>) -> Option<String> {
+    let card = match active {
+        Some(active) => cards.iter().position(|name| name.eq_ignore_ascii_case(active.trim())),
+        None => cards.iter().position(|name| darner_gpu::adapter::matches(name, requested)),
+    };
+    card.map(|n| format!("#{}", n + 1))
 }
 
 /// Whether a start option's variable, of the value `value`, chooses for it:
@@ -1226,18 +1231,13 @@ mod tests {
         assert_eq!(shown_of(o, Some("1.75"), x2), x2, "a factor the row lacks");
     }
 
-    /// `DARNER_ADAPTER` names a card by part of its name, any case: the row
-    /// shows that card's number, or the kept value when no card matches.
     #[test]
-    fn a_fixed_adapter_row_shows_the_card_the_name_picks() {
-        let o = &STARTS[start("adapter").expect("the row")];
-        let auto = 0;
-        assert_eq!(shown_of(o, Some("no card is called this"), auto), auto);
-        let cards = darner_gpu::adapter::cards();
-        if let Some(first) = cards.first() {
-            let part = first.to_uppercase();
-            assert_eq!(o.values[shown_of(o, Some(&part), auto)].0, "#1");
-        }
+    fn a_fixed_adapter_row_prefers_the_host_card_to_the_first_matching_menu_entry() {
+        let cards = ["NVIDIA RTX 4060", "NVIDIA RTX 5090"].map(str::to_owned);
+        assert_eq!(adapter_token(&cards, "nvidia", None).as_deref(), Some("#1"));
+        assert_eq!(adapter_token(&cards, "nvidia", Some("NVIDIA RTX 5090")).as_deref(), Some("#2"));
+        assert_eq!(adapter_token(&cards, "5090", Some("NVIDIA RTX 4060")).as_deref(), Some("#1"));
+        assert_eq!(adapter_token(&cards, "no card is called this", None), None);
     }
 
     /// KEY PRESS STRENGTH's rows: kept in `controls.ini`, full (and the 5 % step) first,
