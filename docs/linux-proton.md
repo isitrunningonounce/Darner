@@ -11,7 +11,7 @@ Tested on v2026.12.14.08 with an NVIDIA RTX 5080 (driver 620.85), Arch Linux, Pr
    ```
    __GL_SHADER_DISK_CACHE_SIZE=4294967295 %command%
    ```
-   The game's driver shader cache is about 1.2 GB, over the driver's default limit (about 1 GB). Without this the
+   The game's driver shader cache is about 1.7 GB, over the driver's default limit (about 1 GB). Without this the
    driver can drop it and every start compiles again. 4294967295 is the largest value the driver reads.
 5. **Compatibility** (Properties > Compatibility): tick "Force the use of a specific Steam Play compatibility tool"
    and pick **Proton Experimental**.
@@ -31,9 +31,11 @@ Tested on v2026.12.14.08 with an NVIDIA RTX 5080 (driver 620.85), Arch Linux, Pr
   DLSS or FSR in F1 later asks again. Without the files the game runs with its own upscaler.
 
 ## Logs for a bug report
-`darner zip-logs` cannot be started from a Steam shortcut (Steam drops arguments after `%command%`). The logs are
-plain files in the prefix:
+`darner zip-logs` cannot be started from a Steam shortcut (Steam drops arguments after `%command%`). By default,
+the play logs are plain files in the prefix:
 `~/.local/share/Steam/steamapps/compatdata/<id>/pfx/drive_c/users/steamuser/AppData/Local/darner/logs/`.
+If you moved the Darner folder in F1 or set `DARNER_HOME`, open the `logs` folder there. If Darner could not
+write to its home, also check the `logs` folder beside `darner.exe`.
 Attach the newest `darner-play-*.log` (the run that showed the problem), zipped if it is large. Paths in it show
 your Linux home folder (`Z:\home\<name>\...`); replace your name if you like.
 
