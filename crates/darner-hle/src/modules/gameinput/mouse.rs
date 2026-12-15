@@ -547,7 +547,14 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
         key: "horn",
         aliases: &[],
         label: "Horn (in vehicle)",
-        about: "Hold to sound the horn while driving (presses LS; needs keyboard_driving). Replaces that key's on-foot action in a vehicle. Unbound by default.",
+        about: "Hold to sound the horn while driving (presses LS; needs keyboard_driving). The game turns LS into nitrous while you accelerate, so while this key is held the throttle is let go: it always honks, never boosts. Use Nitrous for the boost. Replaces that key's on-foot action in a vehicle. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "nitrous",
+        aliases: &["n2o", "nitro"],
+        label: "Nitrous (in vehicle)",
+        about: "Hold to fire nitrous while driving: presses LS with full throttle, which the game reads as the boost (the horn otherwise shares that button). Replaces that key's on-foot action, and Shift / Ctrl lean, in a vehicle. Unbound by default; Shift leans in Classic PC, so pick a free key.",
         default_text: "none",
     },
     ControlMeta {
@@ -741,6 +748,8 @@ struct Bindings {
     walk_vks: Vec<u8>,
     /// Held while driving (`keyboard_driving`): sounds the horn (presses LS). None by default.
     horn_vks: Vec<u8>,
+    /// Held while driving: nitrous (presses LS with full throttle). None by default.
+    nitrous_vks: Vec<u8>,
     /// Held while driving: radio / vehicle menu (presses D-pad Left). None by default.
     radio_vks: Vec<u8>,
     /// Held while driving: headlights (presses X). None by default.
@@ -1192,6 +1201,7 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
         right_stick_mouse_vk: single_key(&["rightstickmouse", "right_stick_mouse"], 0x12),
         walk_vks: walk_keys(custom),
         horn_vks: optional_keys(&["horn"]),
+        nitrous_vks: optional_keys(&["nitrous", "n2o", "nitro"]),
         radio_vks: optional_keys(&["radio_wheel"]),
         headlights_vks: optional_keys(&["headlights"]),
         left_drag_vks: optional_keys(&["left_stick_drag"]),
@@ -2282,7 +2292,7 @@ pub(crate) fn set_profile(p: Profile) -> Result<PathBuf, String> {
 
 pub(crate) fn supports_binding(profile: Profile, key: &str) -> bool {
     profile != Profile::Darner || darner::PRESET.iter().any(|&(name, _)| name == key)
-        || matches!(key, "walk" | "left_stick_drag" | "right_stick_drag" | "trigger_strength_up" | "trigger_strength_down")
+        || matches!(key, "walk" | "nitrous" | "left_stick_drag" | "right_stick_drag" | "trigger_strength_up" | "trigger_strength_down")
 }
 
 fn default_controls_ini_text(keyboard_driving: bool) -> String {
@@ -3573,6 +3583,7 @@ fn eval_buttons(
                 // Horn / radio keys do that, not their on-foot action, at the wheel.
                 && !(in_vehicle
                     && (cfg.horn_vks.contains(&vk)
+                        || cfg.nitrous_vks.contains(&vk)
                         || radio_override(vk)
                         || cfg.headlights_vks.contains(&vk)))
                 && bound_vk_held(keys, mb, vk)
@@ -3611,6 +3622,7 @@ fn eval_buttons(
             || cfg.strength.iter().any(|keys| keys.contains(&vk))
             || (in_vehicle
                 && (cfg.horn_vks.contains(&vk)
+                    || cfg.nitrous_vks.contains(&vk)
                     || radio_override(vk)
                     || cfg.headlights_vks.contains(&vk)))
     };
@@ -3665,7 +3677,31 @@ fn apply_driving_overrides(
             *buttons |= RIGHT_SHOULDER;
         }
     }
-    *left_y = on(0x10) - on(0x11);
+    // A lean key bound to nitrous boosts instead of leaning.
+    let lean = |vk: u8| if cfg.nitrous_vks.iter().any(|&k| same_lean(k, vk)) { 0.0 } else { on(vk) };
+    *left_y = lean(0x10) - lean(0x11);
+}
+
+/// Whether nitrous key `k` is lean key `vk` (Shift / Ctrl, either side).
+fn same_lean(k: u8, vk: u8) -> bool {
+    match vk {
+        0x10 => matches!(k, 0x10 | 0xA0 | 0xA1),
+        0x11 => matches!(k, 0x11 | 0xA2 | 0xA3),
+        _ => k == vk,
+    }
+}
+
+/// Horn and nitrous at the wheel: both are LS in the game, which boosts when LS
+/// comes with throttle. Nitrous adds full throttle; the horn (without nitrous)
+/// lets the throttle go so it only honks.
+fn horn_and_nitrous(cfg: &Bindings, keys: &[KeyState], mb: u32, buttons: &mut u32, right_trigger: &mut f32) {
+    let nitrous = any_bound_vk_held(keys, mb, &cfg.nitrous_vks);
+    if nitrous {
+        *buttons |= LEFT_STICK;
+        *right_trigger = 1.0;
+    } else if any_bound_vk_held(keys, mb, &cfg.horn_vks) {
+        *right_trigger = 0.0;
+    }
 }
 
 /// The game's stick dead zone, cleared radially for the puzzle drag (as the
@@ -3917,6 +3953,9 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
             }
             (buttons, lt, rt, lx, ly)
         };
+    if driving {
+        horn_and_nitrous(&cfg, keys, mb, &mut buttons, &mut right_trigger);
+    }
     if cfg.darner.is_some() { buttons |= crate::mousehook::menumouse::buttons(); }
     // Key press strength (F1 > Controls): what keys and mouse buttons press.
     step_strength(&cfg, keys, mb);
@@ -4299,6 +4338,33 @@ mod tests {
     }
 
     #[test]
+    fn nitrous_boosts_and_the_horn_only_honks() {
+        let mut b = default_bindings();
+        b.horn_vks = vec![b'G'];
+        b.nitrous_vks = vec![b'N'];
+        // Nitrous: LS with full throttle; on foot N does nothing.
+        let (mut buttons, mut rt) = (0, 0.0);
+        horn_and_nitrous(&b, &[ks(b'N')], 0, &mut buttons, &mut rt);
+        assert_eq!((buttons, rt), (LEFT_STICK, 1.0));
+        assert_eq!(eval_buttons(&b, &[ks(b'N')], 0, false, false, false, false), 0);
+        assert_eq!(eval_buttons(&b, &[ks(b'N')], 0, true, false, false, false), 0);
+        // The horn while accelerating: LS (from eval_buttons) with the throttle let go.
+        let (mut buttons, mut rt) = (LEFT_STICK, 1.0);
+        horn_and_nitrous(&b, &[ks(b'G')], 0, &mut buttons, &mut rt);
+        assert_eq!((buttons, rt), (LEFT_STICK, 0.0));
+        // Neither held: nothing changes.
+        let (mut buttons, mut rt) = (0, 0.7);
+        horn_and_nitrous(&b, &[ks(b'W')], 0, &mut buttons, &mut rt);
+        assert_eq!((buttons, rt), (0, 0.7));
+        // Shift bound to nitrous does not lean.
+        b.nitrous_vks = vec![0xA0];
+        let (mut bt, mut lt, mut rt, mut ly) = (0, 0.0, 0.0, 0.0);
+        apply_driving_overrides(&b, &[ks(0x10), ks(0xA0)], 0, false, false, &mut bt, &mut lt, &mut rt, &mut ly);
+        assert_eq!(ly, 0.0);
+        assert!(supports_binding(Profile::Darner, "nitrous") && supports_binding(Profile::Classic, "nitrous"));
+    }
+
+    #[test]
     fn horn_and_radio_keys_act_only_in_a_vehicle() {
         let mut b = default_bindings();
         b.horn_vks = vec![b'G'];
@@ -4541,6 +4607,7 @@ mod tests {
             right_stick_mouse_vk: 0x12,
             walk_vks: Vec::new(),
             horn_vks: Vec::new(),
+            nitrous_vks: Vec::new(),
             radio_vks: Vec::new(),
             headlights_vks: Vec::new(),
             left_drag_vks: Vec::new(),

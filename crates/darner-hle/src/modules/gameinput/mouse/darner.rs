@@ -85,7 +85,7 @@ fn claimed(cfg: &super::Bindings, binds: &Bindings, vk: u8) -> bool {
     cfg.buttons.iter().any(|&(key, _)| same_key(key, vk))
         || cfg.focus_vks.iter().any(|&key| same_key(key, vk))
         || [&cfg.move_up, &cfg.move_down, &cfg.move_left, &cfg.move_right, &binds.lt, &binds.rt]
-            .into_iter().chain(&cfg.look).chain(&cfg.strength).any(|keys| keys.iter().any(|&key| same_key(key, vk)))
+            .into_iter().chain(&cfg.look).chain(&cfg.strength).chain([&cfg.nitrous_vks]).any(|keys| keys.iter().any(|&key| same_key(key, vk)))
 }
 
 fn axis(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], mb: u32, mapped: &[u8], control: C) -> f32 {
