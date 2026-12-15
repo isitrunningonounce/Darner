@@ -6,7 +6,6 @@ Darner is free software under the **GNU General Public License, version 3 or lat
 
 - **The original base:** the `larp` source by CNF, commit `1c2a608` (GPL-3.0-or-later).
 - **The new base (branch `base-next`):** LarpCity, `github.com/larpcity/larp`, branch `main` at commit `0fb659f67` (GPL-3.0-or-later), which was built on the original base. Darner renamed it (crates, program, folders and `DARNER_*` switches) and carries its own changes on top.
-- **The opt-in 4x DLSS frame generation deadline fit** (`darner_gpu::dlssfg::spacing`, `DARNER_FG_DEADLINE`): follows the new base's commit `3c9c2d91` (LarpCity, GPL-3.0-or-later), ported by GCSC666 in Darner pull request 1112.
 - **Earlier Darner:** the Darner `main` line on git.gtahub.st/TrustNo1/Darner (GPL-3.0-or-later). Its features are ported onto the new base as listed in [CARRY.md](CARRY.md).
 - **Earlier forks named by commit in code comments:**
   - VIctory by Marvisak and contributors, `github.com/Marvisak/VIctory` (GPL-3.0-or-later), and these forks of it:
