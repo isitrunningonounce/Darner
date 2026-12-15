@@ -185,6 +185,7 @@ pub const ACTIONS: &[Def] = &[
     a("waypoint", T),
     a("objective", T),
     a("nearest_road", T),
+    a("forward_5", T),
     a("forward", T),
     a("up", T),
     a("go_back", T),
@@ -648,6 +649,8 @@ const EXPLOSION_PROOF: u64 = 4;
 const MAX_WANTED: u64 = 6;
 const BOOST_SPEED: f32 = 45.0;
 const FORWARD_METRES: f32 = 50.0;
+/// The short step forward: past a door or a fence without landing on the next street.
+const FORWARD_SHORT_METRES: f32 = 5.0;
 const UP_METRES: f32 = 20.0;
 /// How often a switch that the title may undo is put on again.
 const STICKY: Duration = Duration::from_secs(2);
@@ -1113,19 +1116,19 @@ fn run(t: &mut Thread, c: &Ctx, key: &str) -> &'static str {
             }
             start_landing(t, c, w[0], w[1])
         }
-        "forward" | "up" => {
+        "forward" | "forward_5" | "up" => {
             let e = c.carried();
             let Some(here) = ent(N::GetEntityCoords, e, &[0]).map(|r| to_v3(&r)) else { return "trainer.done.not_done" };
             let to = if key == "up" {
                 [here[0], here[1], here[2] + UP_METRES]
             } else {
-                let ahead = v3([0.0, FORWARD_METRES, 0.0]);
+                let ahead = v3([0.0, forward_metres(key), 0.0]);
                 let Some(p) = ent(N::GetOffsetFromEntityInWorldCoords, e, &ahead).map(|r| to_v3(&r)) else { return "trainer.done.not_done" };
                 [p[0], p[1], here[2]]
             };
             t.back = Some(here);
             put(e, to);
-            if key == "forward" && c.veh.is_some() {
+            if key != "up" && c.veh.is_some() {
                 ent(N::SetVehicleOnGroundProperly, e, &[0, 0, 0]);
             }
             "trainer.done.teleported"
@@ -1648,9 +1651,23 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x4a93970, hash: 0x02afe25d3e7bd0bf }, // SetVehicleInfluencesWantedLevel
 ];
 
+/// How far a "forward" action moves you: 5 m or 50 m.
+fn forward_metres(key: &str) -> f32 {
+    if key == "forward_5" { FORWARD_SHORT_METRES } else { FORWARD_METRES }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The short teleport goes 5 m ahead and sits just before the 50 m one in the Teleport
+    /// list; the 50 m one is unchanged.
+    #[test]
+    fn a_short_teleport_forward_goes_5_metres() {
+        assert_eq!(forward_metres("forward_5"), 5.0);
+        assert_eq!(forward_metres("forward"), 50.0);
+        assert_eq!(idx("forward_5") + 1, idx("forward"));
+    }
 
     #[test]
     fn held_controls_drop_once_the_poll_stops() {
