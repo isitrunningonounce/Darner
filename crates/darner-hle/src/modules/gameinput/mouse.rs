@@ -26,6 +26,7 @@ use std::sync::atomic::{
 use std::time::Instant;
 
 pub(super) mod darner;
+mod actions;
 pub(crate) use darner::{WHEEL_UP, Wheel};
 
 use super::{
@@ -547,14 +548,14 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
         key: "horn",
         aliases: &[],
         label: "Horn (in vehicle)",
-        about: "Hold to sound the horn while driving (presses LS; needs keyboard_driving). The game turns LS into nitrous while you accelerate, so while this key is held the throttle is let go: it always honks, never boosts. Use Nitrous for the boost. Replaces that key's on-foot action in a vehicle. Unbound by default.",
+        about: "Hold to sound the horn in a vehicle: works the game's own horn action (VEH_HORN) through the script hook (build 1.0.2.1), so it never boosts, whatever the throttle does. Without the hook it presses LS at the wheel (keyboard_driving) and lets the throttle go. Replaces that key's on-foot action in a vehicle. Unbound by default.",
         default_text: "none",
     },
     ControlMeta {
         key: "nitrous",
         aliases: &["n2o", "nitro"],
         label: "Nitrous (in vehicle)",
-        about: "Hold to fire nitrous while driving: presses LS with full throttle, which the game reads as the boost (the horn otherwise shares that button). Replaces that key's on-foot action, and Shift / Ctrl lean, in a vehicle. Unbound by default; Shift leans in Classic PC, so pick a free key.",
+        about: "Hold to fire nitrous in a vehicle: works the game's own boost action (VEH_CAR_BOOST) through the script hook (build 1.0.2.1); the pad shares LS with the horn. Without the hook it presses LS with full throttle at the wheel (keyboard_driving). Replaces that key's on-foot action, and Shift / Ctrl lean, in a vehicle. Unbound by default; Shift leans in Classic PC, so pick a free key.",
         default_text: "none",
     },
     ControlMeta {
@@ -568,7 +569,156 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
         key: "headlights",
         aliases: &[],
         label: "Headlights (in vehicle)",
-        about: "While driving (keyboard_driving): toggles headlights (presses X; also duck if held). Replaces that key's on-foot action in a vehicle. Unbound by default.",
+        about: "In a vehicle: switches the headlights with the game's own headlight action (VEH_HEADLIGHT) through the script hook (build 1.0.2.1), so holding it never ducks (Duck has its own key). Without the hook it presses X at the wheel (keyboard_driving), which ducks when held. Replaces that key's on-foot action in a vehicle. Unbound by default.",
+        default_text: "none",
+    },
+    // Keys that work one game action each (`actions::GAME_ACTIONS`), through
+    // the script hook: their pad button does several things.
+    ControlMeta {
+        key: "headlight_mode",
+        aliases: &[],
+        label: "Headlights: next mode (in vehicle)",
+        about: "In a vehicle: the game's next-headlight-mode action (VEH_HEADLIGHT_NEXT), for example full beam. Needs build 1.0.2.1 (script hook). Replaces that key's on-foot action in a vehicle. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "vehicle_duck",
+        aliases: &[],
+        label: "Duck (in vehicle)",
+        about: "Hold in a vehicle to duck (VEH_DUCK); on the pad this is X held, which also switches the headlights. Needs build 1.0.2.1 (script hook). Replaces that key's on-foot action in a vehicle. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "auto_drive",
+        aliases: &[],
+        label: "Auto drive on / off (in vehicle)",
+        about: "In a vehicle: turns auto drive on or off (VEH_AUTODRIVE_TOGGLE); on the pad it shares X with the headlights and needs the cinematic camera. Needs build 1.0.2.1 (script hook). Replaces that key's on-foot action in a vehicle. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "cinematic_camera",
+        aliases: &[],
+        label: "Cinematic camera (in vehicle)",
+        about: "In a vehicle: the game's cinematic camera action (CINEMATIC_CAM). Needs build 1.0.2.1 (script hook). Replaces that key's on-foot action in a vehicle. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "indicator_left",
+        aliases: &[],
+        label: "Indicator left (in vehicle)",
+        about: "In a vehicle: the left indicator (VEH_INDICATOR_LEFT), which the pad reaches through the D-pad Left vehicle menu. Needs build 1.0.2.1 (script hook). Replaces that key's on-foot action in a vehicle. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "indicator_right",
+        aliases: &[],
+        label: "Indicator right (in vehicle)",
+        about: "In a vehicle: the right indicator (VEH_INDICATOR_RIGHT), which the pad reaches through the D-pad Left vehicle menu. Needs build 1.0.2.1 (script hook). Replaces that key's on-foot action in a vehicle. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "radio_next",
+        aliases: &[],
+        label: "Next radio station (in vehicle)",
+        about: "In a vehicle: the next radio station (VEH_NEXT_RADIO), without the D-pad Left wheel. Needs build 1.0.2.1 (script hook). Replaces that key's on-foot action in a vehicle. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "radio_previous",
+        aliases: &[],
+        label: "Previous radio station (in vehicle)",
+        about: "In a vehicle: the previous radio station (VEH_PREV_RADIO), without the D-pad Left wheel. Needs build 1.0.2.1 (script hook). Replaces that key's on-foot action in a vehicle. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "radio_off",
+        aliases: &[],
+        label: "Radio on / off (in vehicle)",
+        about: "In a vehicle: turns the radio on or off (VEH_RADIO_ON_OFF). Needs build 1.0.2.1 (script hook). Replaces that key's on-foot action in a vehicle. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "exit_vehicle",
+        aliases: &[],
+        label: "Exit vehicle",
+        about: "In a vehicle: get out (VEH_EXIT); on the pad Y also enters and hijacks on foot. Needs build 1.0.2.1 (script hook). Replaces that key's on-foot action in a vehicle. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "holster",
+        aliases: &[],
+        label: "Holster / draw weapon",
+        about: "On foot or in a vehicle: puts the weapon away or draws it (TOGGLE_HOLSTER / VEH_TOGGLE_HOLSTER), without the weapon wheel that LB opens when held. Needs build 1.0.2.1 (script hook). The key does nothing else on foot or in a vehicle. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "sprint_on_foot",
+        aliases: &[],
+        label: "Sprint (on foot)",
+        about: "On foot: sprint (SPRINT); on the pad LS, which is the horn and nitrous in a vehicle. Needs build 1.0.2.1 (script hook). In a vehicle the key keeps its other bindings. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "jump_on_foot",
+        aliases: &[],
+        label: "Jump (on foot)",
+        about: "On foot: jump (JUMP); on the pad A, which is also the handbrake and confirm. Needs build 1.0.2.1 (script hook). In a vehicle the key keeps its other bindings. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "crouch_on_foot",
+        aliases: &[],
+        label: "Crouch (on foot)",
+        about: "On foot: crouch (DUCK); on the pad B, which is also back in menus. Needs build 1.0.2.1 (script hook). In a vehicle the key keeps its other bindings. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "take_cover",
+        aliases: &[],
+        label: "Take cover (on foot)",
+        about: "On foot: take cover (COVER); on the pad RB, which also switches wheel panels and fires from vehicles. Needs build 1.0.2.1 (script hook). In a vehicle the key keeps its other bindings. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "phone",
+        aliases: &[],
+        label: "Phone (on foot)",
+        about: "On foot: takes out the phone (PHONE); on the pad D-pad Up, which also moves up in menus. Needs build 1.0.2.1 (script hook). In a vehicle the key keeps its other bindings. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "switch_character",
+        aliases: &[],
+        label: "Switch character (on foot)",
+        about: "On foot: switches to the other character at once (SWITCH_CHARACTER); on the pad D-pad Down, whose hold opens the character wheel. Needs build 1.0.2.1 (script hook). In a vehicle the key keeps its other bindings. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "character_wheel",
+        aliases: &[],
+        label: "Character wheel (on foot)",
+        about: "On foot: hold for the character wheel (CHARACTER_WHEEL); on the pad D-pad Down held. Needs build 1.0.2.1 (script hook). In a vehicle the key keeps its other bindings. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "special_ability",
+        aliases: &[],
+        label: "Special ability (on foot)",
+        about: "On foot: the special ability (SPECIAL_ABILITY); on the pad LS and RS together (Focus / Special). Needs build 1.0.2.1 (script hook). In a vehicle the key keeps its other bindings. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "map_key",
+        aliases: &[],
+        label: "Map",
+        about: "Opens the map (MAP) anywhere, without the pause menu. Needs build 1.0.2.1 (script hook). The key does nothing else. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "skip_cutscene",
+        aliases: &[],
+        label: "Skip cutscene",
+        about: "Hold to skip a cutscene (SKIP_CUTSCENE), which the pad shares with A. Needs build 1.0.2.1 (script hook). The key does nothing else. Unbound by default.",
         default_text: "none",
     },
     ControlMeta {
@@ -761,6 +911,8 @@ struct Bindings {
     flight: FlightBinds,
     /// Pressed: the triggers' key strength one step up / down (`super::strength`). None by default.
     strength: [Vec<u8>; 2],
+    /// The keys of each game action (`actions::GAME_ACTIONS`, same order). None by default.
+    actions: Vec<Vec<u8>>,
 }
 
 pub(crate) fn parse_vk(name: &str) -> Option<u8> {
@@ -1219,6 +1371,9 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
             gear: optional_keys(&["flight_gear", "flightgear"]),
         },
         strength: [optional_keys(&["trigger_strength_up"]), optional_keys(&["trigger_strength_down"])],
+        actions: actions::GAME_ACTIONS.iter()
+            .map(|a| optional_keys(&std::iter::once(a.key).chain(a.aliases.iter().copied()).collect::<Vec<_>>()))
+            .collect(),
     }
 }
 
@@ -2292,7 +2447,8 @@ pub(crate) fn set_profile(p: Profile) -> Result<PathBuf, String> {
 
 pub(crate) fn supports_binding(profile: Profile, key: &str) -> bool {
     profile != Profile::Darner || darner::PRESET.iter().any(|&(name, _)| name == key)
-        || matches!(key, "walk" | "nitrous" | "left_stick_drag" | "right_stick_drag" | "trigger_strength_up" | "trigger_strength_down")
+        || matches!(key, "walk" | "left_stick_drag" | "right_stick_drag" | "trigger_strength_up" | "trigger_strength_down")
+        || actions::GAME_ACTIONS.iter().any(|a| a.key == key)
 }
 
 fn default_controls_ini_text(keyboard_driving: bool) -> String {
@@ -3884,6 +4040,22 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         darner::end_radial();
         if captured { mb |= darner::wheel_button(); }
     }
+    let key_factor = if keys.is_empty() { 1.0 } else { super::keymenu::now() };
+    // Keys bound to game actions (`actions`): held ones hold their control through
+    // the script hook, and in their context no pad binding sees them.
+    let hook = actions::any_bound(&cfg) && crate::trainer::controls_ready();
+    let place = if hook { actions::Place::of(crate::vehicle::seat()) } else { actions::Place::OnFoot };
+    let held = actions::poll(&cfg, keys, mb, place, hook);
+    crate::trainer::hold_controls(&held.controls);
+    let free_keys;
+    let keys: &[KeyState] = if held.claimed.is_empty() {
+        keys
+    } else {
+        let (k, m) = actions::without(&held.claimed, keys, mb);
+        free_keys = k;
+        mb = m;
+        &free_keys
+    };
     let click_mode = lmb_melee();
     let weapon_read = ads_multiplier() != 1.0 || (click_mode != LmbMelee::Off && mb & MB_LEFT != 0);
     let unarmed = if weapon_read && !map_open && !wheel_open
@@ -3928,7 +4100,6 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         crate::mousehook::clear_motion();
     }
 
-    let key_factor = if keys.is_empty() { 1.0 } else { super::keymenu::now() };
     let (mut buttons, mut left_trigger, mut right_trigger, mut left_x, mut left_y) =
         if let Some(bindings) = &cfg.darner {
             let pad = darner::pad(&cfg, bindings, keys, mb, driving, darner_radial);
@@ -4365,6 +4536,141 @@ mod tests {
     }
 
     #[test]
+    fn game_action_controls_are_the_hashes_of_their_names() {
+        use actions::control as c;
+        for (name, id) in [
+            ("INPUT_VEH_HORN", c::VEH_HORN), ("INPUT_VEH_CAR_BOOST", c::VEH_CAR_BOOST),
+            ("INPUT_VEH_HEADLIGHT", c::VEH_HEADLIGHT), ("INPUT_VEH_HEADLIGHT_NEXT", c::VEH_HEADLIGHT_NEXT),
+            ("INPUT_VEH_DUCK", c::VEH_DUCK), ("INPUT_VEH_AUTODRIVE_TOGGLE", c::VEH_AUTODRIVE_TOGGLE),
+            ("INPUT_CINEMATIC_CAM", c::CINEMATIC_CAM), ("INPUT_VEH_INDICATOR_LEFT", c::VEH_INDICATOR_LEFT),
+            ("INPUT_VEH_INDICATOR_RIGHT", c::VEH_INDICATOR_RIGHT), ("INPUT_VEH_NEXT_RADIO", c::VEH_NEXT_RADIO),
+            ("INPUT_VEH_PREV_RADIO", c::VEH_PREV_RADIO), ("INPUT_VEH_RADIO_ON_OFF", c::VEH_RADIO_ON_OFF),
+            ("INPUT_VEH_EXIT", c::VEH_EXIT), ("INPUT_TOGGLE_HOLSTER", c::TOGGLE_HOLSTER),
+            ("INPUT_VEH_TOGGLE_HOLSTER", c::VEH_TOGGLE_HOLSTER), ("INPUT_PHONE", c::PHONE),
+            ("INPUT_SWITCH_CHARACTER", c::SWITCH_CHARACTER), ("INPUT_CHARACTER_WHEEL", c::CHARACTER_WHEEL),
+            ("INPUT_SPECIAL_ABILITY", c::SPECIAL_ABILITY), ("INPUT_SPRINT", c::SPRINT), ("INPUT_DUCK", c::DUCK),
+            ("INPUT_JUMP", c::JUMP), ("INPUT_COVER", c::COVER), ("INPUT_MAP", c::MAP),
+            ("INPUT_SKIP_CUTSCENE", c::SKIP_CUTSCENE),
+        ] {
+            assert_eq!(crate::trainer::joaat(name), id, "{name}");
+        }
+    }
+
+    #[test]
+    fn every_game_action_is_a_bindable_row_in_every_layout() {
+        for a in actions::GAME_ACTIONS {
+            let meta = CONTROLS.iter().find(|m| m.key == a.key).unwrap_or_else(|| panic!("{} has no row", a.key));
+            assert_eq!(meta.aliases, a.aliases, "{}", a.key);
+            assert_eq!(meta.default_text, "none", "{} is unbound by default", a.key);
+            assert!(meta.about.contains("1.0.2.1"), "{} says it needs the script hook", a.key);
+            for p in Profile::ALL {
+                assert!(supports_binding(p, a.key), "{} in {p:?}", a.key);
+            }
+        }
+        // Only Classic PC binds any: its horn (G) and headlights (H).
+        for p in [Profile::Darner, Profile::Classic, Profile::Modern] {
+            let b = build_bindings(&preset_entries(p));
+            for (a, vks) in actions::GAME_ACTIONS.iter().zip(&b.actions) {
+                let want: &[u8] = match (p, a.key) {
+                    (Profile::Classic, "horn") => b"G",
+                    (Profile::Classic, "headlights") => b"H",
+                    _ => &[],
+                };
+                assert_eq!(vks.as_slice(), want, "{p:?} {}", a.key);
+            }
+        }
+        let keys: Vec<_> = actions::GAME_ACTIONS.iter().map(|a| a.key).collect();
+        assert!(["horn", "nitrous", "headlights"].iter().all(|k| keys.contains(k) && actions::has_pad_fallback(k)));
+    }
+
+    fn with_action(mut b: Bindings, key: &str, vks: &[u8]) -> Bindings {
+        let i = actions::GAME_ACTIONS.iter().position(|a| a.key == key).unwrap();
+        b.actions[i] = vks.to_vec();
+        b
+    }
+
+    #[test]
+    fn a_vehicle_action_holds_its_control_only_in_a_vehicle() {
+        use actions::{Place, control as c, poll};
+        let b = with_action(default_bindings(), "vehicle_duck", &[b'N']);
+        let held = poll(&b, &[ks(b'N')], 0, Place::Vehicle, true);
+        assert_eq!(held.controls, vec![c::VEH_DUCK]);
+        assert_eq!(held.claimed, vec![b'N']);
+        // Bound but not held: still claimed, nothing held.
+        let idle = poll(&b, &[], 0, Place::Vehicle, true);
+        assert!(idle.controls.is_empty() && idle.claimed == vec![b'N']);
+        // On foot and in the pilot's seat the key is free and holds nothing.
+        for place in [Place::OnFoot, Place::Pilot] {
+            assert_eq!(poll(&b, &[ks(b'N')], 0, place, true), actions::Held::default());
+        }
+        // No script hook: nothing at all.
+        assert_eq!(poll(&b, &[ks(b'N')], 0, Place::Vehicle, false), actions::Held::default());
+    }
+
+    #[test]
+    fn on_foot_and_anywhere_actions_follow_their_place() {
+        use actions::{Place, control as c, poll};
+        let b = with_action(with_action(with_action(default_bindings(), "sprint_on_foot", &[0x11]), "map_key", &[b'M']), "holster", &[0x05]);
+        let keys = [ks(0xA2), ks(b'M')];
+        let foot = poll(&b, &keys, MB_X1, Place::OnFoot, true);
+        assert_eq!(foot.controls, vec![c::TOGGLE_HOLSTER, c::SPRINT, c::MAP]);
+        let car = poll(&b, &keys, MB_X1, Place::Vehicle, true);
+        assert_eq!(car.controls, vec![c::VEH_TOGGLE_HOLSTER, c::MAP]);
+        assert!(!car.claimed.contains(&0x11), "Ctrl leans at the wheel");
+        let pilot = poll(&b, &keys, MB_X1, Place::Pilot, true);
+        assert_eq!(pilot.controls, vec![c::MAP]);
+    }
+
+    #[test]
+    fn claimed_keys_press_no_pad_button() {
+        use actions::{Place, poll, without};
+        // Classic PC: Tab is LB, Ctrl LS, Mouse4 the left-stick drag (no pad bit).
+        let b = with_action(with_action(build_bindings(&preset_entries(Profile::Classic)), "holster", &[0x09]), "sprint_on_foot", &[0x11]);
+        let keys = [ks(0x09), ks(0xA2)];
+        assert_eq!(eval_buttons(&b, &keys, 0, false, false, false, false), LEFT_SHOULDER | LEFT_STICK);
+        let held = poll(&b, &keys, 0, Place::OnFoot, true);
+        let (free, mb) = without(&held.claimed, &keys, 0);
+        assert!(free.is_empty());
+        assert_eq!(eval_buttons(&b, &free, mb, false, false, false, false), 0);
+        // A claimed mouse button is gone too (Mouse4 would otherwise be LB).
+        let d = with_action(default_bindings(), "phone", &[0x05]);
+        let held = poll(&d, &[], MB_X1, Place::OnFoot, true);
+        let (_, mb) = without(&held.claimed, &[], MB_X1);
+        assert_eq!(mb, 0);
+        assert_eq!(eval_buttons(&d, &[], MB_X1, false, false, false, false), LEFT_SHOULDER);
+        assert_eq!(eval_buttons(&d, &[], mb, false, false, false, false), 0);
+        // The Darner layout's stock keys do not see a claimed key either (Space = A).
+        let mut entries = preset_entries(Profile::Darner);
+        entries.insert("profile".to_owned(), "darner".to_owned());
+        let dl = with_action(build_bindings(&entries), "jump_on_foot", &[0x20]);
+        let held = poll(&dl, &[ks(0x20)], 0, Place::OnFoot, true);
+        let (free, mb) = without(&held.claimed, &[ks(0x20)], 0);
+        let pad = darner::pad(&dl, dl.darner.as_ref().unwrap(), &free, mb, false, false);
+        assert_eq!(pad.buttons & (A | X), 0);
+    }
+
+    #[test]
+    fn with_the_script_hook_horn_and_nitrous_press_no_pad_button_and_leave_the_throttle() {
+        use actions::{Place, control as c, poll, without};
+        let mut b = with_action(with_action(default_bindings(), "horn", &[b'G']), "nitrous", &[b'N']);
+        b.horn_vks = vec![b'G'];
+        b.nitrous_vks = vec![b'N'];
+        for (key, control) in [(b'G', c::VEH_HORN), (b'N', c::VEH_CAR_BOOST)] {
+            let keys = [ks(key), ks(b'W')];
+            let held = poll(&b, &keys, 0, Place::Vehicle, true);
+            assert_eq!(held.controls, vec![control]);
+            let (free, mb) = without(&held.claimed, &keys, 0);
+            assert_eq!(eval_buttons(&b, &free, mb, true, false, false, false), 0);
+            let (mut buttons, mut rt) = (0, 1.0);
+            horn_and_nitrous(&b, &free, mb, &mut buttons, &mut rt);
+            assert_eq!((buttons, rt), (0, 1.0), "W keeps the throttle");
+        }
+        // Without the hook the old pad method stays.
+        assert!(poll(&b, &[ks(b'G')], 0, Place::Vehicle, false).claimed.is_empty());
+        assert_eq!(eval_buttons(&b, &[ks(b'G')], 0, true, false, false, false), LEFT_STICK);
+    }
+
+    #[test]
     fn horn_and_radio_keys_act_only_in_a_vehicle() {
         let mut b = default_bindings();
         b.horn_vks = vec![b'G'];
@@ -4614,6 +4920,7 @@ mod tests {
             right_drag_vks: Vec::new(),
             flight: FlightBinds::default(),
             strength: [Vec::new(), Vec::new()],
+            actions: vec![Vec::new(); actions::GAME_ACTIONS.len()],
         }
     }
 
