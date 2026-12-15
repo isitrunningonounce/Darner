@@ -800,7 +800,7 @@ pub(crate) fn tick() {
             }
         }
         t.done = on;
-        more::frame(&mut t.more, &c, on, now, slow);
+        more::frame(&mut t.more, &c, on, now);
         direct::frame(&mut t, &c, now);
         direct::untrack(&mut t, now);
         hold_weather(&mut t, now);
@@ -1324,8 +1324,6 @@ enum N {
     HasEntityBeenDamagedByEntity,
     ApplyForceToEntityCenterOfMass,
     GetGameplayCamRot,
-    SetEntityHeading,
-    SetPedGravity,
     GetCurrentPedWeapon,
     SetWeaponSoot,
     SetWeaponDirt,
@@ -1407,7 +1405,7 @@ enum N {
     SetVehicleInfluencesWantedLevel,
 }
 
-const COUNT: usize = 177;
+const COUNT: usize = 175;
 
 /// Each [`N`]'s RVA in 1.0.2.1 and the hash its guard names, in [`N`]'s order.
 const TABLE: [Native; COUNT] = [
@@ -1507,8 +1505,6 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x3c0d1a0, hash: 0xeebc537984918413 }, // HasEntityBeenDamagedByEntity
     Native { rva: 0x3c057c0, hash: 0xaccb24c8ce258313 }, // ApplyForceToEntityCenterOfMass
     Native { rva: 0x3cd1fc0, hash: 0xa7d6a859fdad2d4a }, // GetGameplayCamRot
-    Native { rva: 0x3c13b80, hash: 0xba3b9ae430d463f9 }, // SetEntityHeading
-    Native { rva: 0x4bd8f40, hash: 0x495269f5600bb849 }, // SetPedGravity
     Native { rva: 0x4a82950, hash: 0x465fe2abc5781bb4 }, // GetCurrentPedWeapon
     Native { rva: 0x4a96ba0, hash: 0x13271b19192bee83 }, // SetWeaponSoot
     Native { rva: 0x4a8f5b0, hash: 0x73406ed11f4030b6 }, // SetWeaponDirt
