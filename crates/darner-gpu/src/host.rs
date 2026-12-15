@@ -17637,6 +17637,7 @@ impl Host {
         // The neural pass (`crate::dlss::neural`) takes the frame's depth and motion vectors
         // before frame generation's present does.
         crate::dlss::neural::frame_inputs();
+        crate::dlss::framewarp::frame_inputs();
         if !streamline
             && crate::dlssfg::present(self, &p.swap_chain, shown, &laid, [own.0, own.1], [width, height], format, read_now || fg_held)
         {
@@ -17687,6 +17688,8 @@ impl Host {
             crate::cardzones::layer(list, false, "layer: the present's copy");
             // The neural pass on the picture as shown, before it is copied or drawn.
             crate::dlss::neural::at_present(self, list, shown, [own.0, own.1]);
+            // Frame Warp on the picture as shown, after the neural pass.
+            crate::dlss::framewarp::at_present(self, list, shown, [own.0, own.1]);
             let reads = if whole { crate::barriers::ACCESS_COPY_SOURCE } else { crate::barriers::ACCESS_SHADER_RESOURCE };
             let (mut read, mut unread) = crate::barriers::bracket(shown, reads);
             for plane in &over {

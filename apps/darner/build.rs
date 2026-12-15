@@ -99,6 +99,18 @@ fn main() {
             println!("cargo:warning=DLSS 5 compatibility model missing at {}", input.display());
         }
     }
+    // NVIDIA's Frame Warp runtime, only where a build names the file (private test builds:
+    // the runtime may not be handed out, so no release takes it from a folder by default).
+    // Written out beside the program with the other models (`embedded_dlss`), where
+    // `darner_gpu::dlss::framewarp` looks for it.
+    println!("cargo:rerun-if-env-changed=DARNER_EMBED_LATEWARP");
+    if let Some(input) = std::env::var_os("DARNER_EMBED_LATEWARP").filter(|v| !v.is_empty()) {
+        let input = std::path::PathBuf::from(input);
+        println!("cargo:rerun-if-changed={}", input.display());
+        let path = input.canonicalize().unwrap_or_else(|error| panic!("Frame Warp runtime {}: {error}", input.display()));
+        let path = path.to_str().expect("runtime path must be UTF-8");
+        models.push_str(&format!("(\"nvngx_latewarp.dll\", include_bytes!({path:?})),"));
+    }
     models.push_str("];");
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     std::fs::write(out.join("embedded_dlss.rs"), models).expect("write embedded DLSS manifest");

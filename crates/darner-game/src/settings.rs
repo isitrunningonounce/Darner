@@ -54,6 +54,8 @@ pub enum Target {
     /// Opt-in NVAPI CPU-Visible VRAM (CVV) for NVIDIA GPUs with Resizable BAR /
     /// expanded BAR1 (> 256 MiB) when D3D12 `GPU_UPLOAD` is unavailable: 0 off, 1 on.
     NvapiCvv,
+    /// NVIDIA Reflex Frame Warp (`darner_gpu::dlss::framewarp`): 0 off, 1 on.
+    FrameWarp,
     /// The title's first-person view (`darner_hle::firstperson`): 0 off,
     /// 1 on.
     FirstPerson,
@@ -95,6 +97,7 @@ impl Target {
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
             Target::TextureDetail => Some("full"),
             Target::NvapiCvv => Some("off"),
+            Target::FrameWarp => Some("off"),
             Target::Language => Some("auto"),
             Target::FirstPerson => Some("off"),
             Target::CrowdDensity | Target::TrafficDensity | Target::DrawDistance => Some("100%"),
@@ -117,6 +120,7 @@ impl Target {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::NvapiCvv
+            | Target::FrameWarp
             | Target::FirstPerson
             | Target::Language
             | Target::CrowdDensity
@@ -520,6 +524,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("off", 0.0), c("on", 1.0), c("boost", 2.0)],
         when: When::Now,
         env: Some("DARNER_REFLEX"),
+    },
+    Setting {
+        key: "frame_warp",
+        page: Page::Picture,
+        label: "NVIDIA Frame Warp",
+        about: "Warning: very bad, do not use. Just before each frame is shown, it is turned to where the stick or the mouse aims now, so a turn shows a frame sooner; with frame generation, every picture shown. Needs NVIDIA's nvngx_latewarp.dll in the DLSS model folder; not with Streamline's frame generation. RTX cards.",
+        target: Target::FrameWarp,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("DARNER_FRAME_WARP"),
     },
     Setting {
         key: "texture_detail",

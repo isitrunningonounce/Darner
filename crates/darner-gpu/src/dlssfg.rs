@@ -870,6 +870,36 @@ pub(crate) fn neural_inputs() -> Option<NeuralInputs> {
     })
 }
 
+/// A frame's depth and camera for Frame Warp at the present (`crate::dlss::framewarp`): the
+/// copies frame generation takes, and the camera read at the frame's dispatch.
+pub(crate) struct WarpInputs {
+    pub(crate) copies: Arc<InputCopies>,
+    pub(crate) render: [u32; 2],
+    pub(crate) depth_inverted: bool,
+    /// The camera the frame was drawn with: camera space to the world, and camera space
+    /// to clip space (rows are vectors, the matrix to their right).
+    pub(crate) to_world: [[f64; 4]; 4],
+    pub(crate) to_clip: [[f64; 4]; 4],
+    /// Which inputs these are ([`SUBMITTED_SERIAL`]).
+    pub(crate) serial: u64,
+}
+
+/// The inputs of the frame the present that comes shows, with its camera; none where no
+/// frame came or its camera could not be read. Called before [`present`], which takes them.
+pub(crate) fn warp_inputs() -> Option<WarpInputs> {
+    let submitted = held(&SUBMITTED);
+    let inputs = submitted.as_ref()?;
+    let view = View::of(inputs.camera.as_ref()?, inputs)?;
+    Some(WarpInputs {
+        copies: inputs.copies.clone(),
+        render: inputs.render,
+        depth_inverted: inputs.depth_inverted,
+        to_world: view.to_world,
+        to_clip: view.to_clip,
+        serial: SUBMITTED_SERIAL.load(Relaxed),
+    })
+}
+
 // Since the last report.
 /// By generator ([`Generator::index`]).
 static GENERATED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
@@ -963,8 +993,13 @@ pub(crate) const CARD_INPUTS: &str = "layer: frame generation's copies of depth 
 pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
     crate::moviegate::scene_upscaled();
     // Streamline's frame generation (`crate::slfg`) tags the same copies.
-    // The neural pass at the present (`crate::dlss::neural`) reads the same copies.
-    if generated_each() == 0 && !(crate::slfg::live() && asked() != 0) && !crate::dlss::neural::enabled() {
+    // The neural pass at the present (`crate::dlss::neural`) reads the same copies,
+    // and so does Frame Warp (`crate::dlss::framewarp`).
+    if generated_each() == 0
+        && !(crate::slfg::live() && asked() != 0)
+        && !crate::dlss::neural::enabled()
+        && !crate::dlss::framewarp::wanted()
+    {
         return;
     }
     let _zone = darner_tracy::zone!("frame generation: copy the frame's inputs");
@@ -1339,6 +1374,75 @@ struct Presenting {
     /// ready long before its time, would otherwise follow it by that much
     /// less than a step (short and long steps in turn).
     anchor: Option<(u64, Instant)>,
+    /// What Frame Warp (`crate::dlss::framewarp`) warps the pictures of the title's last frame
+    /// with, as they are shown.
+    warp: Option<WarpFrame>,
+}
+
+/// A title frame's depth and its two cameras, for Frame Warp at each picture shown of it.
+struct WarpFrame {
+    copies: Arc<InputCopies>,
+    render: [u32; 2],
+    depth_inverted: bool,
+    /// The frame before's camera and this frame's.
+    earlier: View,
+    current: View,
+    /// The pictures generated between them.
+    each: u32,
+}
+
+impl WarpFrame {
+    /// The camera `shown` shows: this frame's for its own picture, and for a generated one the
+    /// camera at its step between the frame before's and this one's.
+    fn camera(&self, shown: Shown) -> crate::dlss::framewarp::Drawn {
+        let to_world = match shown {
+            Shown::Kept => self.current.to_world,
+            Shown::Generated(k) => {
+                blend_camera(&self.earlier.to_world, &self.current.to_world, (k as f64 + 1.0) / (f64::from(self.each) + 1.0))
+            }
+        };
+        crate::dlss::framewarp::Drawn { render: self.render, depth_inverted: self.depth_inverted, to_world, to_clip: self.current.to_clip }
+    }
+}
+
+/// The camera a share `t` of the way from camera `a` to camera `b` (camera-to-world matrices,
+/// rows right, up, back and position): the position between theirs, the axes between theirs
+/// made of length one and at right angles again, the back axis kept.
+fn blend_camera(a: &M4, b: &M4, t: f64) -> M4 {
+    let lerp = |i: usize| -> [f64; 3] { std::array::from_fn(|j| a[i][j] + (b[i][j] - a[i][j]) * t) };
+    let dot = |x: [f64; 3], y: [f64; 3]| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+    let unit = |x: [f64; 3]| {
+        let l = dot(x, x).sqrt();
+        if l > 1e-9 { x.map(|v| v / l) } else { x }
+    };
+    let back = unit(lerp(2));
+    let r = lerp(0);
+    let right = unit(std::array::from_fn(|j| r[j] - dot(r, back) * back[j]));
+    // Right, up and back as the cameras have them: up = back x right.
+    let up = [
+        back[1] * right[2] - back[2] * right[1],
+        back[2] * right[0] - back[0] * right[2],
+        back[0] * right[1] - back[1] * right[0],
+    ];
+    let at = lerp(3);
+    [[right[0], right[1], right[2], 0.0], [up[0], up[1], up[2], 0.0], [back[0], back[1], back[2], 0.0], [at[0], at[1], at[2], 1.0]]
+}
+
+#[cfg(test)]
+#[test]
+fn a_blended_camera_lies_between_the_two() {
+    // Looking along +Y, then turned a quarter counter-clockwise about Z to look along -X.
+    let a: M4 = [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, -1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+    let b: M4 = [[0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0], [2.0, 4.0, 0.0, 1.0]];
+    let close = |x: &M4, y: &M4| x.iter().flatten().zip(y.iter().flatten()).all(|(p, q)| (p - q).abs() < 1e-9);
+    assert!(close(&blend_camera(&a, &b, 0.0), &a));
+    assert!(close(&blend_camera(&a, &b, 1.0), &b));
+    let half = blend_camera(&a, &b, 0.5);
+    let h = std::f64::consts::FRAC_1_SQRT_2;
+    // Forward (-back) halfway: between +Y and -X; up stays Z; the position halfway.
+    assert!((-half[2][0] + h).abs() < 1e-9 && (-half[2][1] - h).abs() < 1e-9, "{half:?}");
+    assert!((half[1][2] - 1.0).abs() < 1e-9);
+    assert_eq!(half[3], [1.0, 2.0, 0.0, 1.0]);
 }
 
 // SAFETY: host objects that are free-threaded (a swap chain, a fence, lists
@@ -1376,6 +1480,7 @@ impl Presenting {
             step: Duration::from_micros(33_333),
             failures: 0,
             anchor: None,
+            warp: None,
         })
     }
 
@@ -1493,7 +1598,19 @@ impl Presenting {
             && crate::planes::aspect_viewport(size).is_none();
         // The layer's panel over the picture, if one shows: its buffer.
         let mut panel = None;
+        // Frame Warp's camera for this picture (the warp writes its result back into the
+        // picture, so the copy or the draw below takes it either way).
+        let warp = self.warp.as_ref().map(|w| (w.copies.clone(), w.camera(shown)));
+        if warp.is_none() && crate::dlss::framewarp::asked() {
+            crate::dlss::framewarp::not_warped("frame generation has no camera for this frame");
+        }
+        let mut warped = None;
         let ran = self.run(host, CARD_SHOWN, |list, _| {
+            if let Some((copies, camera)) = &warp {
+                let size = [pictures.made_for.0, pictures.made_for.1];
+                let format = DXGI_FORMAT(pictures.made_for.2);
+                warped = crate::dlss::framewarp::at_show(host, list, source, PICTURE_REST, size, format, copies.textures().0, camera);
+            }
             let mut state = D3D12_RESOURCE_STATE_PRESENT;
             let to = |state: &mut D3D12_RESOURCE_STATES, next: D3D12_RESOURCE_STATES| {
                 if *state != next {
@@ -1529,6 +1646,12 @@ impl Presenting {
         if let Some(panel) = panel {
             // Until that list has run (or at once, if it did not).
             self.retire(Box::new(panel));
+        }
+        if let Some(warped) = warped {
+            self.retire(warped);
+            if let Some((copies, _)) = warp {
+                self.retire(Box::new(copies));
+            }
         }
         if ran {
             self.present();
@@ -2246,6 +2369,14 @@ pub(crate) fn present(
     };
     let reset = p.anew || inputs.reset || p.earlier.is_none();
     let earlier = p.earlier.unwrap_or(view);
+    let warp = WarpFrame {
+        copies: inputs.copies.clone(),
+        render: inputs.render,
+        depth_inverted: inputs.depth_inverted,
+        earlier: if reset { view } else { earlier },
+        current: view,
+        each,
+    };
     let mut feature = p.feature.clone().filter(|f| f.made_for == wanted);
     let mut made = None;
     // Why the generation failed, if it did.
@@ -2451,12 +2582,14 @@ pub(crate) fn present(
         // The title's picture is in ours: shown from there, once.
         p.anew = true;
         p.earlier = None;
+        p.warp = Some(warp);
         p.show(host, Shown::Kept);
         return true;
     }
     p.failures = 0;
     p.anew = false;
     p.earlier = Some(view);
+    p.warp = Some(warp);
     RESETS.fetch_add(u64::from(reset), Relaxed);
     GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
     crate::host::frames_generated();

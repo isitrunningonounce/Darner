@@ -57,6 +57,7 @@ use crate::object::This;
 
 pub(crate) mod rr;
 pub mod neural;
+pub mod framewarp;
 pub use crate::draw::set_reflection_routes;
 pub use rr::set_reflection_quality;
 
