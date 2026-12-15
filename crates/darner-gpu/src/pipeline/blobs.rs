@@ -565,6 +565,9 @@ pub(crate) fn removal_note() -> String {
     text
 }
 
+const NAME_HEX: usize = 32;
+const SHARD_HEX: usize = 2;
+
 /// A pipeline's name on disk: the hash of what its host
 /// description holds.
 pub(crate) fn name(kind: &str, root: &[u8], code: &[&[u8]], state: &str) -> String {
@@ -573,13 +576,13 @@ pub(crate) fn name(kind: &str, root: &[u8], code: &[&[u8]], state: &str) -> Stri
         h.update(&(part.len() as u64).to_le_bytes());
         h.update(part);
     }
-    h.finalize().to_hex()[..32].to_owned()
+    h.finalize().to_hex()[..NAME_HEX].to_owned()
 }
 
 /// The entry's file for the pipeline named `name` ([`name`], 32 hex
 /// digits).
 fn path_of(dir: &Path, name: &str) -> PathBuf {
-    let split = name.len().min(2);
+    let split = name.len().min(SHARD_HEX);
     dir.join(&name[..split]).join(&name[split..])
 }
 
@@ -587,6 +590,31 @@ fn path_of(dir: &Path, name: &str) -> PathBuf {
 /// the first 16 bytes of its blake3 hash; the blob follows.
 const TAG: &[u8; 8] = b"VICBLOB1";
 const HEADER: usize = 8 + 8 + 16;
+
+/// A startup probe before the host device is made. Count blob files in the scoped
+/// folders, including Wine's plain `blobs` fallback. Sidecars and temp files do not count.
+pub fn has_saved_blobs(pipelines: &Path) -> bool {
+    fn entries(dir: &Path) -> impl Iterator<Item = std::fs::DirEntry> + use<> {
+        std::fs::read_dir(dir).into_iter().flatten().flatten()
+    }
+    fn hex_name(entry: &std::fs::DirEntry, digits: usize) -> bool {
+        entry.file_name().to_str().is_some_and(|s| s.len() == digits && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    }
+
+    entries(pipelines)
+        .filter(|entry| {
+            let name = entry.file_name();
+            name.to_str().is_some_and(|s| s == "blobs" || s.starts_with("blobs-"))
+                && entry.file_type().is_ok_and(|t| t.is_dir())
+        })
+        .flat_map(|entry| entries(&entry.path()))
+        .filter(|entry| hex_name(entry, SHARD_HEX) && entry.file_type().is_ok_and(|t| t.is_dir()))
+        .flat_map(|entry| entries(&entry.path()))
+        .any(|entry| {
+            hex_name(&entry, NAME_HEX - SHARD_HEX)
+                && entry.metadata().is_ok_and(|m| m.is_file() && m.len() > HEADER as u64)
+        })
+}
 
 fn header(blob: &[u8]) -> [u8; HEADER] {
     let mut header = [0u8; HEADER];

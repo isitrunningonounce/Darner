@@ -18,6 +18,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result};
 use darner_core::i18n;
+use darner_gpu::pipeline::preload::has_saved_blobs;
 
 /// The folder of the marks, in the cache.
 const MARKS: &str = "warmed";
@@ -174,20 +175,6 @@ fn carry_list(home: &Path, pipelines: &Path) -> bool {
     }
 }
 
-fn has_blobs(pipelines: &Path) -> bool {
-    fn made_in(dir: &Path) -> bool {
-        std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
-            if e.file_type().is_ok_and(|t| t.is_dir()) { made_in(&e.path()) } else { e.metadata().is_ok_and(|m| m.len() > 0) }
-        })
-    }
-    std::fs::read_dir(pipelines)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with("blobs-") && e.file_type().is_ok_and(|t| t.is_dir()))
-        .any(|e| made_in(&e.path()))
-}
-
 /// Whether this start was made by an earlier process (the title's own relaunch).
 fn relaunched() -> bool {
     std::env::var_os("DARNER_RELAUNCHED_FROM").is_some()
@@ -282,7 +269,7 @@ pub(crate) fn before_run(exe: &Path) {
         resume,
         std::env::var("DARNER_FIRST_START_PRELOAD").is_ok_and(|v| v.trim() == "0"),
         relaunched(),
-        dir.as_deref().is_some_and(|dir| !has_blobs(dir)),
+        dir.as_deref().is_some_and(|dir| !has_saved_blobs(dir)),
     );
     let Decision::Preload(why) = decision else { return };
     if let Some(why) = why {
@@ -606,11 +593,27 @@ mod tests {
         assert!(!has_list(&dir));
         std::fs::write(dir.join("created-pipelines.bin"), [0u8; 64]).unwrap();
         assert!(has_list(&dir));
-        assert!(!has_blobs(&dir));
-        std::fs::create_dir_all(dir.join("blobs-windows-v1-x").join("ab")).unwrap();
-        assert!(!has_blobs(&dir));
-        std::fs::write(dir.join("blobs-windows-v1-x").join("ab").join("cdef"), [1u8; 40]).unwrap();
-        assert!(has_blobs(&dir));
+        assert!(!has_saved_blobs(&dir));
+        let scope = dir.join("blobs-windows-v2-fixture");
+        std::fs::create_dir_all(scope.join("ab")).unwrap();
+        std::fs::write(scope.join("warm-manifest-v1.bin"), [1u8; 72]).unwrap();
+        std::fs::write(scope.join("ab").join("c".repeat(30) + ".1.tmp"), [1u8; 40]).unwrap();
+        assert!(!has_saved_blobs(&dir), "sidecars and temporary writes leave the cache empty");
+        std::fs::write(scope.join("ab").join("d".repeat(30)), [1u8; 40]).unwrap();
+        assert!(has_saved_blobs(&dir), "scoped folders still count");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_plain_blob_folder_counts_without_scoped_folders() {
+        let dir = scratch("plain-blobs");
+        let wine = dir.join("blobs").join("ab");
+        std::fs::create_dir_all(&wine).unwrap();
+        let entry = wine.join("c".repeat(30));
+        std::fs::write(&entry, [1u8; 32]).unwrap();
+        assert!(!has_saved_blobs(&dir), "a header without data is not a blob");
+        std::fs::write(&entry, [1u8; 40]).unwrap();
+        assert!(has_saved_blobs(&dir), "Wine can use the plain blobs folder");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
