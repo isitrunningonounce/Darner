@@ -2510,7 +2510,23 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
             // submitting thread does. Collect DRED here too, or that first
             // failure loses the fault address and command-list breadcrumbs.
             if dred_on() && !has_dred_report(&text) {
-                text.push_str(&host.removal_data(&[]));
+                // The lists still in the line are the ones the GPU may have
+                // stopped in: hand them over, so the breadcrumbs map to our
+                // lists and the markers (the program each draw or dispatch
+                // ran) are said, as on the submitting path. The line is let
+                // go before `log_removal_context` takes it again.
+                let line = match LINE.try_lock() {
+                    Ok(line) => Some(line),
+                    Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+                    Err(std::sync::TryLockError::WouldBlock) => None,
+                };
+                let runs: Vec<&HostList> = line
+                    .as_deref()
+                    .map(|l| flights_of(l).into_iter().flat_map(|f| f.lists.iter().map(|d| d.host())).collect())
+                    .unwrap_or_default();
+                text.push_str(&host.removal_data(&runs));
+                drop(runs);
+                drop(line);
             }
             log_removal_context();
         }
