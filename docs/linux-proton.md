@@ -1,7 +1,7 @@
 # Linux / Proton: running Darner through Steam
 
 Releases ship `darner.exe` alone, and it runs under Proton as it is: no scripts and no extra DLLs.
-Tested on v2026.12.14.01 with an NVIDIA RTX 5080 (driver 620.85), Arch Linux, Proton Experimental.
+Tested on v2026.12.14.08 with an NVIDIA RTX 5080 (driver 620.85), Arch Linux, Proton Experimental.
 
 1. **Install Proton Experimental** in Steam (Library, search "Proton Experimental", Install).
 2. **Put `darner.exe` in your game folder**, next to `game_scarlett_master.exe`. Started with nothing after its name,
@@ -12,8 +12,7 @@ Tested on v2026.12.14.01 with an NVIDIA RTX 5080 (driver 620.85), Arch Linux, Pr
    __GL_SHADER_DISK_CACHE_SIZE=4294967295 %command%
    ```
    The game's driver shader cache is about 1.2 GB, over the driver's default limit (about 1 GB). Without this the
-   driver can drop it and every start compiles again (CPU at 100% while loading). 4294967295 is the largest value
-   the driver reads.
+   driver can drop it and every start compiles again. 4294967295 is the largest value the driver reads.
 5. **Compatibility** (Properties > Compatibility): tick "Force the use of a specific Steam Play compatibility tool"
    and pick **Proton Experimental**.
 6. **Play.** The first start preloads every shader in its window (about 20 minutes on a fast CPU). Let it finish.
@@ -30,5 +29,21 @@ Tested on v2026.12.14.01 with an NVIDIA RTX 5080 (driver 620.85), Arch Linux, Pr
 - **DLSS and FSR files:** the first start that would use them asks in a Yes/No box whether to download them
   (NVIDIA's from github.com/NVIDIA-RTX/Streamline, AMD's from AMD's FidelityFX SDK; once). A "no" is kept; picking
   DLSS or FSR in F1 later asks again. Without the files the game runs with its own upscaler.
-- **Microsoft's `d3dcompiler_47.dll` is not needed** on this release with NVIDIA: without it Wine's own compiler
-  builds the helper shaders, since v2026.12.14.01 also the menu overlay's blend pass (before, the F1 menu was drawn solid).
+
+## Logs for a bug report
+`darner zip-logs` cannot be started from a Steam shortcut (Steam drops arguments after `%command%`). The logs are
+plain files in the prefix:
+`~/.local/share/Steam/steamapps/compatdata/<id>/pfx/drive_c/users/steamuser/AppData/Local/darner/logs/`.
+Attach the newest `darner-play-*.log` (the run that showed the problem), zipped if it is large. Paths in it show
+your Linux home folder (`Z:\home\<name>\...`); replace your name if you like.
+
+To find the `<id>`: `ls -d ~/.local/share/Steam/steamapps/compatdata/*/pfx/drive_c/users/steamuser/AppData/Local/darner`.
+
+## Other graphics cards
+Only NVIDIA is tested here. Darner checks at start that the card has mesh shaders (shader model 6.6) and
+`SV_Barycentrics`, and stops (the log says which is missing) when it has not. Under Proton these come from the Vulkan driver
+through vkd3d-proton:
+- **AMD (RADV, Mesa):** RDNA2 and newer (RX 6000 and up) have mesh shaders. RDNA1 (RX 5000) has none (#630).
+  No report on the current release yet; one is welcome.
+- **Steam Deck:** RDNA2, so the check should pass; untested (memory and speed are another question).
+- **Intel Arc:** reports were from an older release (#980, #1029).
