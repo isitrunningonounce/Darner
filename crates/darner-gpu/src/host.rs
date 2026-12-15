@@ -3248,6 +3248,8 @@ fn create() -> windows::core::Result<Host> {
                 tracing::warn!("device-removed data asked (DARNER_D3D12_DRED) but this D3D12 gave no settings for it");
             }
         }
+        // The indirect clamp's diagnostic switches, read (and named) once.
+        let _ = crate::indirect::clamp_switches();
         // Streamline, only on explicit opt-in (`DARNER_FG_BACKEND=streamline`):
         // loaded before the device. Unset, nothing of it is loaded or run; nor
         // in a preload's process, which presents nothing (`pipeline::preload`).
