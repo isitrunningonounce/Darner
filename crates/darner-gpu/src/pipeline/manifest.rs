@@ -49,7 +49,7 @@ const RECORD: usize = 32;
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, stall and crash diagnostics, and this switch
 /// itself.
-const RUNTIME_ONLY: [&str; 54] = [
+const RUNTIME_ONLY: [&str; 52] = [
     "DARNER_PRELOAD",
     "DARNER_CLEAR_SHADERS",
     "DARNER_FIRST_START_PRELOAD",
@@ -96,8 +96,6 @@ const RUNTIME_ONLY: [&str; 54] = [
     "DARNER_FRAME_GENERATOR",
     "DARNER_FG_BACKEND",
     "DARNER_FG_PACE_MADE",
-    "DARNER_FG_DEADLINE",
-    "DARNER_FG_STABILITY",
     "DARNER_FG_HUDLESS",
     "DARNER_MVFG_OFF",
     "DARNER_STREAMLINE_DIR",
@@ -808,9 +806,6 @@ mod tests {
     /// blob's name: a DLSS preset changed after a preload keeps it.
     #[test]
     fn the_picture_rows_are_runtime_only() {
-        for name in ["DARNER_FG_DEADLINE", "DARNER_FG_STABILITY"] {
-            assert!(!affects_blobs(OsStr::new(name)), "{name}");
-        }
         for name in ["DARNER_UPSCALER", "DARNER_DLSS_PRESET", "DARNER_FRAME_GENERATION", "DARNER_FG_BACKEND", "DARNER_REFLEX", "DARNER_SHARPENER"] {
             assert!(!affects_blobs(OsStr::new(name)), "{name}");
         }

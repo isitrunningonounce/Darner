@@ -166,20 +166,14 @@ uint rt_triangle(uint copy, uint geometry, uint primitive)
     return copy + 4u * (geometries + 2u) + 36u * (first.x + primitive);
 }
 // Adds the active lanes where `lanes` holds to counter `i`, once a wave.
-#ifndef DARNER_P9_NO_POSITION_COUNTS
-#define DARNER_P9_NO_POSITION_COUNTS 1
-#endif
 void rt_count(uint i, bool lanes)
 {
-    // T5: omit diagnostic position counters only. Keep the tracing and material bins.
-#if !defined(DARNER_P9_NO_POSITION_COUNTS) || !DARNER_P9_NO_POSITION_COUNTS
     uint n = WaveActiveCountBits(lanes);
     if (WaveIsFirstLane() && n != 0u)
     {
         uint was;
         rt_counts.InterlockedAdd(RT_COUNTS_AT + 4u * i, n, was);
     }
-#endif
 }
 
 Buffer<float4> heap_buf(uint i) { Buffer<float4> r = ResourceDescriptorHeap[i]; return r; }
@@ -11980,37 +11974,6 @@ void comp_main()
         _29450 = 65535u;
         _29451 = 65535u;
     }
-#ifndef DARNER_P9_WAVE_MATCH
-#define DARNER_P9_WAVE_MATCH 1
-#endif
-#if DARNER_P9_WAVE_MATCH
-    {
-        uint4 _29466 = WaveMatch(_29451);
-        uint _29469 = countbits(_29466.x);
-        if ((65535u != _29451) && (firstbitlow(_29466.x) == WaveGetLaneIndex()))
-        {
-            uint _29492;
-            uint tl_171_352 = _50.Load<uint>(((((_171 + 352u) >> 5u) << 2u) >> 2u) * 4 + 0);
-            uint s_171_352 = min(tl_171_352, NULL_SLOT);
-            RWByteAddressBuffer h_uav_raw_171_352 = heap_uav_raw(s_171_352);
-            uint sh_171_352 = view_shifts.Load<uint>(min(s_171_352, 2097151u) * 4);
-            h_uav_raw_171_352.InterlockedAdd(shifted_by(sh_171_352, (min((_29451 * 4u), 2147483584u) >> 2u) * 4 + 0), _29469, _29492);
-        }
-    }
-    {
-        uint4 _29516 = WaveMatch(_29450);
-        uint _29519 = countbits(_29516.x);
-        if ((65535u != _29450) && (firstbitlow(_29516.x) == WaveGetLaneIndex()))
-        {
-            uint _29542;
-            uint tl_171_480 = _50.Load<uint>(((((_171 + 480u) >> 5u) << 2u) >> 2u) * 4 + 0);
-            uint s_171_480 = min(tl_171_480, NULL_SLOT);
-            RWByteAddressBuffer h_uav_raw_171_480 = heap_uav_raw(s_171_480);
-            uint sh_171_480 = view_shifts.Load<uint>(min(s_171_480, 2097151u) * 4);
-            h_uav_raw_171_480.InterlockedAdd(shifted_by(sh_171_480, (min((_29450 * 4u), 2147483584u) >> 2u) * 4 + 0), _29519, _29542);
-        }
-    }
-#else
     uint _29460;
     uint _29457 = 0u;
     uint _29459 = 1u;
@@ -12099,7 +12062,6 @@ void comp_main()
             break;
         }
     }
-#endif
 }
 
 [WaveSize(32)]
