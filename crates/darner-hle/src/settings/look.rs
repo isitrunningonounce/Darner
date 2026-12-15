@@ -2973,6 +2973,7 @@ fn view(s: &State) -> View {
                 || super::lighting::live(o.key)
                 || super::lighting::locked(o.key)
                 || (o.key == "ds_haptics" && crate::modules::gameinput::dualsense_haptics_live())
+                || super::extra::live_row(o.key)
             {
                 Vec::new()
             } else {

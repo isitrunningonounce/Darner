@@ -6,11 +6,13 @@
 //!   game-derived data into the source tree.
 //! * [`logging`]: one tracing setup for all binaries.
 //! * [`runinfo`]: facts about the run that the log's summaries repeat.
+//! * [`live`]: start variables F1 changes while the title runs.
 
 pub mod config;
 pub mod console;
 pub mod folders;
 pub mod i18n;
+pub mod live;
 pub mod logging;
 pub mod pad;
 pub mod policy;

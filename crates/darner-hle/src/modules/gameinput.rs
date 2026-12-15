@@ -61,12 +61,6 @@ pub fn playstation_pad_present() -> bool {
     playstation::present()
 }
 
-/// Whether PlayStation capacitive touchpad world-map navigation should keep
-/// the `mapmouse` camera hooks installed even under `DARNER_CONTROLS=pad`.
-pub(crate) fn playstation_touchpad_map_enabled() -> bool {
-    playstation::touchpad_map_enabled()
-}
-
 /// Stops rumble and releases DualSense adaptive trigger resistance on all open
 /// PlayStation pads before process exit (#875).
 pub fn stop_playstation_rumble() -> bool {
@@ -184,6 +178,25 @@ pub fn install_dualsense_triggers() {
     }
 }
 
+/// F1 changed DUALSENSE, CONTROLS or the adaptive trigger row
+/// (`darner_core::live`): the PlayStation pads, their trigger hooks and
+/// haptics follow at once. Returns whether the trigger hooks are in (without
+/// them the trigger row waits for the next start).
+pub fn dualsense_settings_changed() -> bool {
+    #[cfg(windows)]
+    {
+        playstation::settings_changed();
+        let asked = std::env::var("DARNER_DS_HAPTICS").unwrap_or_default();
+        let asked = asked.trim();
+        let _ = haptics::set_live_mode(if asked.is_empty() { "auto" } else { asked });
+        playstation::hooks_placed()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// Updates the DualSense LED light bar colour live from the F10 menu
 /// (`None` or `"dynamic"` returns control to the title's live light bar).
 pub fn set_dualsense_lightbar(spec: Option<&str>) {
@@ -200,6 +213,19 @@ pub fn set_dualsense_haptics(mode: &str) -> bool {
     #[cfg(not(windows))]
     {
         let _ = mode;
+        false
+    }
+}
+
+/// Whether the adaptive trigger hooks are in, so that F1's trigger row works at
+/// run time.
+pub fn dualsense_triggers_live() -> bool {
+    #[cfg(windows)]
+    {
+        playstation::hooks_placed()
+    }
+    #[cfg(not(windows))]
+    {
         false
     }
 }

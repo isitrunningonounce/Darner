@@ -461,16 +461,16 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
         MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualProtect,
     };
     let setting = parse_haptics_setting(std::env::var("DARNER_DS_HAPTICS").ok().as_deref());
-    match setting {
-        HapticsSetting::Off => {
+    // Off from F1 (`darner run` set it from the menu's file): the hook goes in
+    // switched off, so that the row can turn it on at run time. Off set by the
+    // user leaves the title's code alone. DUALSENSE off leaves it in standby,
+    // as no PlayStation pad is read until the row turns them on.
+    if setting == HapticsSetting::Off {
+        if !crate::settings::by_menu("DARNER_DS_HAPTICS") {
             tracing::debug!("haptics: disabled by DARNER_DS_HAPTICS=0");
             return;
         }
-        HapticsSetting::Auto if super::playstation::mode() == super::playstation::Mode::Off => {
-            tracing::debug!("haptics: skipped because DARNER_DUALSENSE=0");
-            return;
-        }
-        HapticsSetting::Auto | HapticsSetting::ForceOn => {}
+        LIVE_DISABLED.store(true, Ordering::Release);
     }
     LOG.store(super::playstation::env_flag("DARNER_HAPTICS_LOG"), Ordering::Relaxed);
     if OUTPUT_STEP + OUTPUT_PROLOGUE.len() > size {
@@ -537,7 +537,9 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
         VirtualProtect(at as *const _, patch.len(), old, &mut old);
     }
     HOOKED.store(true, Ordering::Release);
-    if setting == HapticsSetting::ForceOn || super::playstation::present() {
+    if setting == HapticsSetting::Off {
+        tracing::info!("haptics: mixer hook in, switched off in F1 (the row turns it on at once)");
+    } else if setting == HapticsSetting::ForceOn || super::playstation::present() {
         start_player();
     } else {
         tracing::info!(

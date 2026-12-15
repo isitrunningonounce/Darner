@@ -35,6 +35,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::Instant;
 
+use darner_core::live::Live;
 use darner_loader::callhook::{self, Regs};
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
@@ -141,8 +142,10 @@ pub(crate) fn wheel_only() -> bool {
     mouse_on() && *MODE == MapMouse::Wheel
 }
 static WHEEL_INVERT: LazyLock<bool> = LazyLock::new(|| var_is("DARNER_MAP_WHEEL_INVERT", "1"));
-static DRAG_INVERT: LazyLock<bool> = LazyLock::new(|| var_is("DARNER_MAP_DRAG_INVERT", "1"));
-static DRAG_SENS: LazyLock<f32> = LazyLock::new(|| {
+// F1 > Controls > MAP DRAG INVERT and MAP DRAG SENSITIVITY, read again when
+// F1 changes them (`darner_core::live`).
+static DRAG_INVERT: Live<bool> = Live::new(|| var_is("DARNER_MAP_DRAG_INVERT", "1"));
+static DRAG_SENS: Live<f32> = Live::new(|| {
     std::env::var("DARNER_MAP_DRAG_SENS")
         .ok()
         .and_then(|v| v.trim().parse::<f32>().ok())
@@ -150,7 +153,6 @@ static DRAG_SENS: LazyLock<f32> = LazyLock::new(|| {
         .unwrap_or(DEFAULT_MAP_DRAG_SENS)
         .clamp(MIN_MAP_DRAG_SENS, MAX_MAP_DRAG_SENS)
 });
-
 /// The image, once the map hooks are in (0: not hooked).
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static MAP_CAM_AFTER: AtomicUsize = AtomicUsize::new(0);
@@ -622,7 +624,7 @@ unsafe extern "C" fn map_cam_returned(rax: u64, slot: *mut u64) {
             if let Some(drag) = drag_step {
                 ensure_map_cursor_ready(base, handler);
                 cancel_map_pan_lerp(rax);
-                let (sens, invert) = (*DRAG_SENS, *DRAG_INVERT);
+                let (sens, invert) = (DRAG_SENS.get(), DRAG_INVERT.get());
                 let world = raycast_map_drag_world_delta(base, rax, drag.prev_norm, drag.cur_norm, sens, invert)
                     .unwrap_or_else(|| {
                         let heading = ((rax + 0x238) as *const f32).read_unaligned();
@@ -1036,10 +1038,9 @@ pub(crate) fn pad() -> MapPad {
 /// hook's prologue is checked inside the image first, so another build
 /// gets no hook.
 pub unsafe fn install(base: usize) {
-    if *MODE == MapMouse::Off
-        || (crate::modules::gameinput::mouse::controls_mode() == crate::modules::gameinput::mouse::ControlsMode::Pad
-            && !crate::modules::gameinput::playstation_touchpad_map_enabled())
-    {
+    // Placed whatever CONTROLS says at the start: it can change at run time
+    // (`mouse_on` asks mouse and keyboard at each use).
+    if *MODE == MapMouse::Off {
         return;
     }
     if !bytes_match(base, MAP_UPDATE_ENTRY, &MAP_UPDATE_PROLOGUE)
@@ -1124,7 +1125,7 @@ pub unsafe fn install(base: usize) {
         raycast_ok,
         helpers_ok,
         cursor_kept,
-        drag_sens = *DRAG_SENS,
+        drag_sens = DRAG_SENS.get(),
         "mouse and keyboard: map mouse hooks installed (click = A, drag pans, wheel zooms, right click = B)"
     );
 }

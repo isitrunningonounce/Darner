@@ -41,22 +41,24 @@ pub enum ControlsMode {
     Pad,
 }
 
+/// `DARNER_CONTROLS` (F1 > Controls > CONTROLS), read again when F1 changes it
+/// (`darner_core::live`).
 pub fn controls_mode() -> ControlsMode {
-    static MODE: OnceLock<ControlsMode> = OnceLock::new();
-    *MODE.get_or_init(|| {
-        let v = std::env::var("DARNER_CONTROLS")
-            .or_else(|_| std::env::var("DARNER_CONTROLS"))
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase();
-        match v.as_str() {
-            "mnk" | "kbm" | "kb" | "mouse" | "keyboard" => ControlsMode::Mnk,
-            // Darner's DUALSENSE (NATIVE) is pads only too; `darner run`
-            // turns the PlayStation pads and prompts on for it.
-            "pad" | "controller" | "gamepad" | "dualsense" => ControlsMode::Pad,
-            _ => ControlsMode::Auto,
-        }
-    })
+    static MODE: darner_core::live::Live<ControlsMode> = darner_core::live::Live::new(|| {
+        controls_mode_of(std::env::var("DARNER_CONTROLS").ok().as_deref())
+    });
+    MODE.get()
+}
+
+/// [`controls_mode`] of the variable's `value`.
+fn controls_mode_of(value: Option<&str>) -> ControlsMode {
+    match value.unwrap_or_default().trim().to_ascii_lowercase().as_str() {
+        "mnk" | "kbm" | "kb" | "mouse" | "keyboard" => ControlsMode::Mnk,
+        // Darner's DUALSENSE (NATIVE) is pads only too; it turns the
+        // PlayStation pads and prompts on for it.
+        "pad" | "controller" | "gamepad" | "dualsense" => ControlsMode::Pad,
+        _ => ControlsMode::Auto,
+    }
 }
 
 /// `DARNER_MNK` (Darner's MOUSE AND KEYBOARD, F1 > Controls): `1` on, `0`
@@ -71,8 +73,9 @@ fn mnk_switch(value: Option<&str>) -> Option<bool> {
 
 /// `DARNER_MOUSE_CAPTURE` (F1 > Controls > MOUSE CAPTURE): on unless `0`.
 fn mouse_capture_wanted() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DARNER_MOUSE_CAPTURE").map_or(true, |v| v.trim() != "0"))
+    static ON: darner_core::live::Live<bool> =
+        darner_core::live::Live::new(|| std::env::var("DARNER_MOUSE_CAPTURE").map_or(true, |v| v.trim() != "0"));
+    ON.get()
 }
 
 /// Whether a click may capture the cursor: only with mouse & keyboard on
@@ -94,13 +97,31 @@ pub(crate) fn darner_menu_controls() -> bool {
 }
 
 pub fn mnk_enabled() -> bool {
-    if controls_mode() == ControlsMode::Pad {
-        return false;
-    }
     if !STORE_INIT.load(Ordering::Acquire) {
         let _ = store();
     }
-    MNK_LIVE_ENABLED.load(Ordering::Relaxed)
+    mnk_under(controls_mode(), MNK_LIVE_ENABLED.load(Ordering::Relaxed))
+}
+
+/// Whether mouse and keyboard is on under CONTROLS' `mode`, with MOUSE AND
+/// KEYBOARD (`enabled` in `controls.ini`, `DARNER_MNK`) at `switch`: Gamepad
+/// and DualSense keep it off, Mouse and keyboard on, Auto leaves it to the
+/// switch. Read at each use, so CONTROLS changes it at once.
+fn mnk_under(mode: ControlsMode, switch: bool) -> bool {
+    match mode {
+        ControlsMode::Pad => false,
+        ControlsMode::Mnk => true,
+        ControlsMode::Auto => switch,
+    }
+}
+
+/// F1 changed CONTROLS (`DARNER_CONTROLS`): what follows it at once.
+pub(crate) fn controls_changed() {
+    let profile_darner = darner_layout();
+    darner_gpu::overlay::perf::reserve_f9(profile_darner && mnk_enabled());
+    // (The window's messages let go of a captured mouse once mouse and
+    // keyboard is off, and the open menu has let go of it already.)
+    CONFIG_REV.fetch_add(1, Ordering::Release);
 }
 
 /// The fewest counts one raw mouse packet moves for the mouse to count as
@@ -1429,7 +1450,7 @@ fn save_atomic(path: &Path, text: &str) -> std::io::Result<()> {
 
 fn sync_atomics(s: &LiveStore) {
     DARNER_LAYOUT.store(s.profile == Profile::Darner, Ordering::Relaxed);
-    darner_gpu::overlay::perf::reserve_f9(s.profile == Profile::Darner && s.enabled && controls_mode() != ControlsMode::Pad);
+    darner_gpu::overlay::perf::reserve_f9(s.profile == Profile::Darner && mnk_under(controls_mode(), s.enabled));
     SENS_BITS.store(s.sens.to_bits(), Ordering::Relaxed);
     INVERT_Y.store(s.invert_y, Ordering::Relaxed);
     WHEEL_INVERT.store(s.wheel_invert, Ordering::Relaxed);
@@ -1465,8 +1486,10 @@ fn store() -> &'static Mutex<LiveStore> {
             .ok()
             .and_then(|v| AutoCenterMode::parse(&v))
             .unwrap_or(AutoCenterMode::On);
-        // Off unless asked for: with it off the cursor is never captured.
-        let mut enabled = controls_mode() == ControlsMode::Mnk;
+        // Off unless asked for: with it off the cursor is never captured. This is
+        // the switch CONTROLS' Auto follows; Mouse and keyboard and the pads decide
+        // over it at each use (`mnk_under`), so CONTROLS can change at run time.
+        let mut enabled = false;
 
         let mut custom: HashMap<String, String> = HashMap::new();
         let mut raw_text = String::new();
@@ -1540,15 +1563,11 @@ fn store() -> &'static Mutex<LiveStore> {
         {
             auto_center = mode;
         }
-        if controls_mode() == ControlsMode::Auto
-            && let Some(v) = custom.get("enabled")
-        {
+        if let Some(v) = custom.get("enabled") {
             enabled = !(v == "0" || v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("off"));
         }
         // Darner's MOUSE AND KEYBOARD switch (`DARNER_MNK`): before the file.
-        if controls_mode() == ControlsMode::Auto
-            && let Some(on) = mnk_switch(std::env::var("DARNER_MNK").ok().as_deref())
-        {
+        if let Some(on) = mnk_switch(std::env::var("DARNER_MNK").ok().as_deref()) {
             enabled = on;
         }
         let profile = load_profile(&mut raw_text, &mut custom);
@@ -4245,6 +4264,22 @@ mod tests {
         assert_eq!(mnk_switch(Some("")), None);
         assert_eq!(mnk_switch(Some("yes")), None);
         assert_eq!(mnk_switch(None), None);
+    }
+
+    /// CONTROLS decides over MOUSE AND KEYBOARD at each use, so that it changes
+    /// at run time: the pads keep it off, Keyboard & Mouse on, Auto follows the switch.
+    #[test]
+    fn controls_decide_over_the_mouse_and_keyboard_switch_at_each_use() {
+        for switch in [false, true] {
+            assert!(!mnk_under(ControlsMode::Pad, switch));
+            assert!(mnk_under(ControlsMode::Mnk, switch));
+            assert_eq!(mnk_under(ControlsMode::Auto, switch), switch);
+        }
+        assert!(controls_mode_of(Some(" MNK ")) == ControlsMode::Mnk);
+        assert!(controls_mode_of(Some("dualsense")) == ControlsMode::Pad);
+        assert!(controls_mode_of(Some("pad")) == ControlsMode::Pad);
+        assert!(controls_mode_of(Some("auto")) == ControlsMode::Auto);
+        assert!(controls_mode_of(None) == ControlsMode::Auto);
     }
 
     #[test]

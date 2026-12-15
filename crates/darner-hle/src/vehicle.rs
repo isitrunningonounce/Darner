@@ -201,7 +201,7 @@ pub fn keyboard_driving() -> bool {
 pub unsafe fn install(blake3_hex: &str, base: usize) {
     let driving = mouse::keyboard_driving_wanted();
     let ac_mode = mouse::vehicle_auto_center_mode();
-    let hook_auto_center = ac_mode != AutoCenterMode::On || crate::mousehook::active();
+    let hook_auto_center = ac_mode != AutoCenterMode::On || crate::mousehook::hooked();
     let weapon_read = mouse::weapon_read_wanted();
     let flight_keys = mouse::flight_keys_wanted();
     if !blake3_hex.to_ascii_lowercase().starts_with(BUILD_1_0_2_1) {

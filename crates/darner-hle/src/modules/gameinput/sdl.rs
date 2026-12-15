@@ -453,6 +453,9 @@ struct Thread<'a> {
     changes: [u32; PADS],
     /// Pads SDL did not open, not tried again while it lists them.
     refused: Vec<u32>,
+    /// The `darner_core::live` generation `refused` was decided at: F1's
+    /// OTHER CONTROLLERS and STADIA CONTROLLER decide again when it moves.
+    decided_at: u64,
     /// SDL refused a rumble (said once).
     rumble_refused: bool,
 }
@@ -473,6 +476,7 @@ fn run(ready: SyncSender<Result<String, String>>, shared: &Shared) {
         pads: [const { None }; PADS],
         changes: [0; PADS],
         refused: Vec::new(),
+        decided_at: darner_core::live::generation(),
         rumble_refused: false,
     };
     // The first poll sees the pads there are.
@@ -502,15 +506,42 @@ impl Thread<'_> {
         let Some(listed) = self.api.gamepads() else {
             return;
         };
+        let now = darner_core::live::generation();
+        let redecide = now != self.decided_at;
+        if redecide {
+            self.decided_at = now;
+            self.refused.clear();
+        }
         for slot in 0..PADS {
             let Some(pad) = &self.pads[slot] else {
                 continue;
             };
             // SAFETY: an open gamepad.
-            if listed.contains(&pad.id) && unsafe { (self.api.gamepad_connected)(pad.gamepad) } {
+            let connected = listed.contains(&pad.id) && unsafe { (self.api.gamepad_connected)(pad.gamepad) };
+            let dropped = if redecide && connected {
+                let id = pad.id;
+                // SAFETY: an id SDL listed; plain queries.
+                let (kind, vendor, product) = unsafe {
+                    (
+                        (self.api.get_gamepad_type_for_id)(id),
+                        (self.api.get_gamepad_vendor_for_id)(id),
+                        (self.api.get_gamepad_product_for_id)(id),
+                    )
+                };
+                left_out(kind, vendor, product, super::generic::enabled(), super::stadia::wanted())
+            } else {
+                None
+            };
+            if connected && dropped.is_none() {
                 continue;
             }
-            tracing::info!(slot, "host pads: disconnected: {}", pad.name);
+            match dropped {
+                Some(why) => {
+                    tracing::info!(slot, "host pads: let go ({why}): {}", pad.name);
+                    self.refused.push(pad.id);
+                }
+                None => tracing::info!(slot, "host pads: disconnected: {}", pad.name),
+            }
             // SAFETY: an open gamepad, closed once.
             unsafe { (self.api.close_gamepad)(pad.gamepad) };
             self.pads[slot] = None;

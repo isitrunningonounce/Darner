@@ -4,6 +4,8 @@ use super::*;
 use darner_core::pad::{PadControl as C, fallback_key, letter_position};
 use std::sync::LazyLock;
 
+use darner_core::live::Live;
+
 pub(super) const PRESET: &[(&str, &str)] = &[
     ("move_up", "W"), ("move_down", "S"), ("move_left", "A"), ("move_right", "D"),
     ("look_up", "none"), ("look_down", "none"), ("look_left", "none"), ("look_right", "none"),
@@ -16,9 +18,23 @@ pub(super) const PRESET: &[(&str, &str)] = &[
     ("confirm", "none"), ("cancel", "none"), ("interact", "none"), ("map", "none"), ("pause", "none"),
 ];
 
+/// `DARNER_NATIVE_MOUSE` (F1 > Controls > DIRECT MOUSE AIM): on unless `0`,
+/// read again when F1 changes it (`darner_core::live`).
 pub(super) fn native_mouse() -> bool {
-    static ON: LazyLock<bool> = LazyLock::new(|| std::env::var("DARNER_NATIVE_MOUSE").map_or(true, |v| v.trim() != "0"));
-    *ON
+    static ON: Live<bool> = Live::new(|| std::env::var("DARNER_NATIVE_MOUSE").map_or(true, |v| v.trim() != "0"));
+    ON.get()
+}
+
+/// `DARNER_BINDINGS_ONLY` (F1 > Controls > BINDINGS ONLY): on when `1`.
+fn bindings_only() -> bool {
+    static ONLY: Live<bool> = Live::new(|| std::env::var_os("DARNER_BINDINGS_ONLY").is_some_and(|v| v == "1"));
+    ONLY.get()
+}
+
+/// `DARNER_WHEEL_HOLD` (F1 > Controls > WHEEL HOLD): on when `1`.
+fn wheel_hold() -> bool {
+    static HOLD: Live<bool> = Live::new(|| std::env::var_os("DARNER_WHEEL_HOLD").is_some_and(|v| v == "1"));
+    HOLD.get()
 }
 
 pub(super) fn read_legacy() -> Option<String> {
@@ -51,13 +67,19 @@ pub(super) fn legacy_sensitivity(text: &str) -> Option<f32> {
 pub(super) struct Bindings {
     lt: Vec<u8>,
     rt: Vec<u8>,
+    /// Only the bound keys whatever F1 says (the tests'); see [`Bindings::only`].
     only: bool,
 }
 
 impl Bindings {
     pub(super) fn new(lt: Vec<u8>, rt: Vec<u8>) -> Self {
-        static ONLY: LazyLock<bool> = LazyLock::new(|| std::env::var_os("DARNER_BINDINGS_ONLY").is_some_and(|v| v == "1"));
-        Self { lt, rt, only: *ONLY || !native_mouse() }
+        Self { lt, rt, only: false }
+    }
+
+    /// Whether only the bound keys press (BINDINGS ONLY, or DIRECT MOUSE AIM
+    /// off), as F1 has them now.
+    fn only(&self) -> bool {
+        self.only || bindings_only() || !native_mouse()
     }
 }
 
@@ -91,7 +113,7 @@ fn claimed(cfg: &super::Bindings, binds: &Bindings, vk: u8) -> bool {
 fn axis(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], mb: u32, mapped: &[u8], control: C) -> f32 {
     let vk = fallback_key(control);
     f32::from(mapped.iter().any(|&vk| held(keys, mb, vk))
-        || (!binds.only && held(keys, mb, vk) && !claimed(cfg, binds, vk)))
+        || (!binds.only() && held(keys, mb, vk) && !claimed(cfg, binds, vk)))
 }
 
 pub(super) fn look(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], mb: u32) -> (f32, f32) {
@@ -118,7 +140,7 @@ pub(super) fn pad(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], mb
     if cfg.focus_vks.iter().any(|&vk| held(keys, mb, vk)) {
         buttons |= LEFT_STICK | RIGHT_STICK;
     }
-    if !binds.only {
+    if !binds.only() {
         let fallbacks = BUTTONS.iter().map(|&(c, bit)| (fallback_key(c), bit))
             .chain(EXTRA_BUTTONS.iter().copied());
         for (vk, bit) in fallbacks {
@@ -134,8 +156,7 @@ pub(super) fn pad(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], mb
         if cfg.handbrake_vk != 0 && held(keys, mb, cfg.handbrake_vk) {
             buttons |= A;
         }
-        static WHEEL_HOLD: LazyLock<bool> = LazyLock::new(|| std::env::var_os("DARNER_WHEEL_HOLD").is_some_and(|v| v == "1"));
-        if (!radial || *WHEEL_HOLD) && mb & MB_RIGHT != 0 { buttons |= LEFT_SHOULDER; }
+        if (!radial || wheel_hold()) && mb & MB_RIGHT != 0 { buttons |= LEFT_SHOULDER; }
         if !radial && mb & MB_LEFT != 0 { buttons |= RIGHT_SHOULDER; }
     }
     let lt = triggers(&binds.lt, C::LeftTrigger);
@@ -155,7 +176,7 @@ pub(super) fn bound_keys(
 ) -> Vec<(C, Vec<u8>)> {
     let with_fallback = |control, mut keys: Vec<u8>| {
         let vk = fallback_key(control);
-        if !binds.only && !claimed(cfg, binds, vk) { keys.push(vk); }
+        if !binds.only() && !claimed(cfg, binds, vk) { keys.push(vk); }
         (control, keys)
     };
     BUTTONS.iter().map(|&(c, bit)| with_fallback(c, keys(bit))).chain(
@@ -529,7 +550,7 @@ pub(super) fn queue_wheel(delta: i32, radial: bool) {
 }
 
 pub(super) fn radial(dx: f32, dy: f32, lt: f32, rt: f32) -> (f32, f32, f32, f32) {
-    static SENS: LazyLock<f32> = LazyLock::new(|| std::env::var("DARNER_WHEEL_SENS").ok()
+    static SENS: Live<f32> = Live::new(|| std::env::var("DARNER_WHEEL_SENS").ok()
         .and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite())
         .unwrap_or(0.008).clamp(0.0005, 0.1));
     let ctx = WheelStepCtx {
@@ -540,7 +561,7 @@ pub(super) fn radial(dx: f32, dy: f32, lt: f32, rt: f32) -> (f32, f32, f32, f32)
         base_rt: rt,
     };
     let mut state = RADIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let out = step_radial_wheel(&mut state, true, dx as i32, dy as i32, *SENS, ctx);
+    let out = step_radial_wheel(&mut state, true, dx as i32, dy as i32, SENS.get(), ctx);
     (out.right_x, out.right_y, out.lt_override.unwrap_or(lt), out.rt_override.unwrap_or(rt))
 }
 
