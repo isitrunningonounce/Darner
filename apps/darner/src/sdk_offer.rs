@@ -320,12 +320,23 @@ fn message_box(text: &str, flags: u32) -> i32 {
     unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), flags | MB_TOPMOST | MB_SETFOREGROUND) }
 }
 
-/// Asks `lines` and the question in a Yes/No box; whether the answer is yes.
+/// A failed dialog supplies no answer and must not be recorded as a choice.
 #[cfg(windows)]
-fn box_says_yes(lines: &[String]) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONQUESTION, MB_YESNO};
+fn box_answer(result: i32) -> Option<bool> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IDNO, IDYES};
+    match result {
+        IDYES => Some(true),
+        IDNO => Some(false),
+        _ => None,
+    }
+}
+
+/// Asks `lines` and the question in a Yes/No box.
+#[cfg(windows)]
+fn ask_in_box(lines: &[String]) -> Option<bool> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONQUESTION, MB_YESNO};
     let text = format!("{}\n\n{}", lines.join("\n"), box_question(tr("play.download_multiple")));
-    message_box(&text, MB_YESNO | MB_ICONQUESTION) == IDYES
+    box_answer(message_box(&text, MB_YESNO | MB_ICONQUESTION))
 }
 
 /// Says how a fetch asked in a box went.
@@ -336,8 +347,8 @@ fn box_says(text: &str, failed: bool) {
 }
 
 #[cfg(not(windows))]
-fn box_says_yes(_lines: &[String]) -> bool {
-    false
+fn ask_in_box(_lines: &[String]) -> Option<bool> {
+    None
 }
 
 #[cfg(not(windows))]
@@ -382,7 +393,10 @@ fn offer(kind: Kind, picked: bool, card: Option<&str>) {
             !says_no(&answer)
         }
         AskIn::Box => {
-            let yes = box_says_yes(&lines);
+            let Some(yes) = ask_in_box(&lines) else {
+                println!("{}", tr(missing));
+                return;
+            };
             println!("{} {}", box_question(tr("play.download_multiple")), if yes { "yes" } else { "no" });
             yes
         }
@@ -471,6 +485,15 @@ mod tests {
         assert_eq!(ask_in(true, false), Some(AskIn::Console));
         // A launcher on Windows reads the output: it is told what is missing, nothing asks.
         assert_eq!(ask_in(false, false), None);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_failed_download_dialog_does_not_count_as_declined() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IDNO, IDYES};
+        assert_eq!(box_answer(0), None);
+        assert_eq!(box_answer(IDNO), Some(false));
+        assert_eq!(box_answer(IDYES), Some(true));
     }
 
     #[test]
