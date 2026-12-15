@@ -1625,6 +1625,10 @@ pub(crate) fn set_strength_option(key: &str, percent: f32) -> Result<PathBuf, St
 /// (`vibration_strength`, `trigger_vibration_strength`) or a switch (`0` /
 /// `1`); default values (100 %, on) are taken out of the file.
 pub(crate) fn set_vibration_option(key: &str, value: &str) -> Result<PathBuf, String> {
+    mutate_and_save(|s| keep_vibration_option(s, key, value))
+}
+
+fn keep_vibration_option(s: &mut LiveStore, key: &str, value: &str) {
     use super::vibration;
     let kept = if vibration::source_of(key).is_some() {
         if vibration::parse_switch(value).unwrap_or(true) { None } else { Some("0".to_owned()) }
@@ -1632,7 +1636,7 @@ pub(crate) fn set_vibration_option(key: &str, value: &str) -> Result<PathBuf, St
         let percent = vibration::parse(value).unwrap_or(vibration::FULL);
         (percent < vibration::FULL).then(|| vibration::text(percent))
     };
-    mutate_and_save(|s| match kept {
+    match kept {
         None => {
             s.entries.remove(key);
             s.raw_text = remove_ini_keys(&s.raw_text, &[key]);
@@ -1641,7 +1645,7 @@ pub(crate) fn set_vibration_option(key: &str, value: &str) -> Result<PathBuf, St
             s.entries.insert(key.to_owned(), val.clone());
             s.raw_text = upsert_ini_key(&s.raw_text, key, &[], &val);
         }
-    })
+    }
 }
 
 /// Reads `controls.ini` once, for what the pads' rumble takes from it
@@ -1833,6 +1837,7 @@ pub(crate) struct ControlsImport {
     pub(crate) vehicle_auto_center: Option<AutoCenterMode>,
     pub(crate) keyboard_driving: Option<bool>,
     pub(crate) lmb_melee: Option<LmbMelee>,
+    pub(crate) vibration: Vec<(&'static str, String)>,
     /// Control key (`CONTROLS`) and its key text (`clean_binding`'s).
     pub(crate) binds: Vec<(&'static str, String)>,
 }
@@ -1854,6 +1859,7 @@ impl ControlsImport {
         .filter(|&b| b)
         .count()
             + self.binds.len()
+            + self.vibration.len()
     }
 }
 
@@ -1911,6 +1917,9 @@ pub(crate) fn import_controls(c: &ControlsImport) -> Result<PathBuf, String> {
             let value = mode.ini_value();
             s.entries.insert("lmb_melee".to_owned(), value.to_owned());
             s.raw_text = upsert_ini_key(&s.raw_text, "lmb_melee", &[], value);
+        }
+        for (key, value) in &c.vibration {
+            keep_vibration_option(s, key, value);
         }
         for (key, value) in &c.binds {
             let Some(meta) = CONTROLS.iter().find(|m| m.key == *key) else { continue };
