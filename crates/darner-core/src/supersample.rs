@@ -116,7 +116,8 @@ pub struct Asked<'a> {
     pub series_s: bool,
     /// `DARNER_SUPERSAMPLING_MAX`'s text, if set.
     pub max: Option<&'a str>,
-    /// Streamline generates the frames (`DARNER_FG_BACKEND=streamline`).
+    /// Streamline generates the frames (`DARNER_FG_BACKEND=streamline`) and
+    /// `DARNER_SUPERSAMPLING_STREAMLINE=0` leaves supersampling out with it.
     pub streamline: bool,
 }
 
@@ -157,7 +158,7 @@ pub fn plan(a: Asked) -> Plan {
     }
     if a.streamline {
         return Plan::LeftOut(
-            "Streamline's frame generation (DARNER_FG_BACKEND=streamline) generates from the window-sized back buffer while its inputs come at the title's output size; darner's own frame generation supersamples (DARNER_SUPERSAMPLING_STREAMLINE=1 tries it anyway)"
+            "left out with Streamline's frame generation (DARNER_FG_BACKEND=streamline), as DARNER_SUPERSAMPLING_STREAMLINE=0 asks"
                 .to_owned(),
         );
     }
