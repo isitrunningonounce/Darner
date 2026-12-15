@@ -3478,6 +3478,7 @@ unsafe fn create_host_device() -> windows::core::Result<ID3D12Device> {
                             vram_mb,
                             "host device: selected high-performance adapter"
                         );
+                        nv_cache_notice(vendor);
                         return Ok(dev);
                     }
                     Err(e) => {
@@ -14530,6 +14531,68 @@ unsafe extern "system" {
         size: usize,
         written: *mut usize,
     ) -> i32;
+}
+
+/// The least `__GL_SHADER_DISK_CACHE_SIZE` (bytes) that holds the title's NVIDIA driver cache
+/// (1.74 GB after a full preload in December 2026, more as the title grows) under Proton, with room
+/// to spare; the driver's own limit (about 1 GB) does not.
+const NV_CACHE_ENOUGH: u64 = 3_000_000_000;
+
+/// Whether NVIDIA's driver cache limit is too low for the title: under Wine (Proton) with an
+/// NVIDIA card, `__GL_SHADER_DISK_CACHE_SIZE` (`size`) unset, unreadable or under
+/// [`NV_CACHE_ENOUGH`]. The driver then drops its cache and the next start compiles every
+/// pipeline again. Darner cannot set it: the driver reads it from the Linux side.
+fn nv_cache_too_small(wine: bool, vendor: u32, size: Option<&str>) -> bool {
+    wine && vendor == 0x10de && size.and_then(|s| s.trim().parse::<u64>().ok()).is_none_or(|b| b < NV_CACHE_ENOUGH)
+}
+
+/// Says so in the log and the start's notice when [`nv_cache_too_small`].
+fn nv_cache_notice(vendor: u32) {
+    let size = std::env::var("__GL_SHADER_DISK_CACHE_SIZE").ok();
+    if !nv_cache_too_small(on_wine(), vendor, size.as_deref()) {
+        return;
+    }
+    tracing::warn!(
+        size = size.as_deref().unwrap_or("unset"),
+        "NVIDIA driver cache limit too low under Proton: the driver can drop the title's cache and every start \
+         compiles again. Steam launch options: __GL_SHADER_DISK_CACHE_SIZE=4294967295 %command% (docs/linux-proton.md)"
+    );
+    crate::start_notice::add(&NV_CACHE_NOTICE);
+}
+
+/// [`nv_cache_notice`]'s lines (the notice shows them in capitals).
+const NV_CACHE_NOTICE: [&str; 3] = [
+    "NVIDIA driver cache limit too low: slow starts.",
+    "Steam launch options (lower case, see the log):",
+    "__GL_SHADER_DISK_CACHE_SIZE=4294967295 %command%",
+];
+
+#[cfg(test)]
+mod nv_cache_tests {
+    use super::{NV_CACHE_NOTICE, nv_cache_too_small};
+
+    #[test]
+    fn the_cache_notice_comes_under_wine_on_nvidia_when_the_limit_is_low() {
+        assert!(nv_cache_too_small(true, 0x10de, None));
+        assert!(nv_cache_too_small(true, 0x10de, Some("1073741824")));
+        assert!(nv_cache_too_small(true, 0x10de, Some("big")));
+        assert!(!nv_cache_too_small(true, 0x10de, Some("4294967295")));
+        assert!(nv_cache_too_small(true, 0x10de, Some("1999999999")));
+        assert!(!nv_cache_too_small(true, 0x10de, Some(" 3221225472 ")));
+        // Windows reads the driver's own setting; other cards have no such limit.
+        assert!(!nv_cache_too_small(false, 0x10de, None));
+        assert!(!nv_cache_too_small(true, 0x1002, None));
+    }
+
+    /// The start's notice is 52 columns of the dot letters, in capitals.
+    #[test]
+    fn the_cache_notice_fits_the_start_notice() {
+        for line in NV_CACHE_NOTICE {
+            assert!(line.chars().count() <= 52, "{line}");
+            let drawn = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ./%-><*:_=()+,!? ";
+            assert!(line.to_ascii_uppercase().chars().all(|c| drawn.contains(c)), "{line}");
+        }
+    }
 }
 
 /// Whether we run under Wine (ntdll exports `wine_get_version`).
