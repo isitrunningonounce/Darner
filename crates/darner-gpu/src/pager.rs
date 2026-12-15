@@ -354,7 +354,7 @@ pub fn open(base: usize, len: usize) {
     ARENA[1].store(pages as usize * PAGE, Relaxed);
     *state() = Some(State::new(base, pages));
     lower_budget();
-    tracing::debug!(
+    tracing::info!(
         base = format_args!("{base:#x}"),
         len = format_args!("{:#x}", pages as usize * PAGE),
         "streamed memory: the layer's allocator serves the pager's hand-outs from this arena (both of the pager's \

@@ -153,7 +153,7 @@ pub fn open(base: usize, len: usize) {
     RANGE[0].store(base as u64, Relaxed);
     RANGE[1].store(slots * LARGE, Relaxed);
     *SHADOWS.write().unwrap_or_else(|e| e.into_inner()) = vec![None; slots as usize];
-    tracing::debug!(
+    tracing::info!(
         base = format_args!("{base:#x}"),
         len = format_args!("{:#x}", slots * LARGE),
         slots,
