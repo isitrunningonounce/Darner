@@ -22,6 +22,7 @@ use std::sync::Mutex;
 use darner_game::settings::{SETTINGS, When};
 
 use crate::modules::gameinput::mouse::{self, AutoCenterMode, ControlsImport, Profile};
+use crate::modules::gameinput::vibration;
 
 use super::extra::{self, STARTS, Store};
 use super::{LAYER_KEYS, Pick, State, look, menu, parse as parse_choice, save};
@@ -108,6 +109,11 @@ pub(super) fn snapshot(s: &State) -> Vec<Entry> {
     out.push(entry(CONTROLS_SECTION, "lmb_melee", mouse::lmb_melee().ini_value()));
     out.push(entry(CONTROLS_SECTION, "vehicle_auto_center", mouse::vehicle_auto_center_mode().ini_value()));
     out.push(entry(CONTROLS_SECTION, "keyboard_driving", if mouse::keyboard_driving_wanted() { "1" } else { "0" }));
+    out.push(entry(CONTROLS_SECTION, vibration::STRENGTH_KEY, vibration::text(vibration::strength())));
+    out.push(entry(CONTROLS_SECTION, vibration::TRIGGER_KEY, vibration::text(vibration::trigger_strength())));
+    for (source, key) in vibration::SOURCES {
+        out.push(entry(CONTROLS_SECTION, key, if vibration::on(source) { "1" } else { "0" }));
+    }
     // The Darner layout remains editable and exports the keys it uses.
     if matches!(profile, Profile::Custom | Profile::Darner) {
         for m in mouse::CONTROLS {
@@ -315,13 +321,32 @@ pub(super) fn plan(lines: &[Line]) -> Plan {
                     Some(m) => plan.controls.vehicle_auto_center = Some(m),
                     None => bad(&mut plan),
                 },
-                key => match mouse::CONTROLS.iter().find(|m| m.key == key) {
-                    None => plan.ignored.push(name),
-                    Some(m) => match mouse::clean_binding(&l.value) {
-                        Some(text) => plan.controls.binds.push((m.key, text)),
+                key @ (vibration::STRENGTH_KEY | vibration::TRIGGER_KEY) => {
+                    let key = if key == vibration::STRENGTH_KEY { vibration::STRENGTH_KEY } else { vibration::TRIGGER_KEY };
+                    match vibration::parse(&l.value) {
+                        Some(percent) => plan.controls.vibration.push((key, vibration::text(percent))),
                         None => bad(&mut plan),
-                    },
-                },
+                    }
+                }
+                key => {
+                    if let Some(source) = vibration::source_of(key) {
+                        match vibration::parse_switch(&l.value) {
+                            Some(on) => {
+                                let token = if on { "1" } else { "0" };
+                                plan.controls.vibration.push((vibration::key_of(source), token.to_owned()));
+                            }
+                            None => bad(&mut plan),
+                        }
+                    } else {
+                        match mouse::CONTROLS.iter().find(|m| m.key == key) {
+                            None => plan.ignored.push(name),
+                            Some(m) => match mouse::clean_binding(&l.value) {
+                                Some(text) => plan.controls.binds.push((m.key, text)),
+                                None => bad(&mut plan),
+                            },
+                        }
+                    }
+                }
             },
             _ => plan.ignored.push(name),
         }
@@ -929,6 +954,29 @@ mod tests {
         let later = plan(&parse(text).unwrap());
         assert!(later.menu.is_empty());
         assert_eq!(later.skipped.len(), 1);
+    }
+
+    #[test]
+    fn imports_controller_vibration_without_touching_unspecified_values() {
+        let text = "[darner-settings]\nversion = 1\n[controls]\n\
+                    vibration_strength = 42%\ntrigger_vibration_strength = 100\n\
+                    vibration_crashes = off\nvibration_shifts = unknown\n";
+        let result = plan(&parse(text).unwrap());
+        assert_eq!(result.controls.count(), 3);
+        assert_eq!(
+            result.controls.vibration,
+            [
+                (vibration::STRENGTH_KEY, "42".to_owned()),
+                (vibration::TRIGGER_KEY, "100".to_owned()),
+                ("vibration_crashes", "0".to_owned()),
+            ]
+        );
+        assert!(result.ignored.is_empty());
+        assert_eq!(result.skipped.len(), 1);
+
+        let older = plan(&parse("[darner-settings]\nversion = 1\n[controls]\nsensitivity = 2").unwrap());
+        assert_eq!(older.controls.count(), 1);
+        assert!(older.controls.vibration.is_empty());
     }
 
     #[test]
