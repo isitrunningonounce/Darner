@@ -263,10 +263,13 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
     // Adaptive tiers pass the 2-bit per-pixel rate tag in `own_word` bits 24..25:
     // - flags bit 2 (`adapt_sub`, codes 5..=6): tag 0..3 -> 16x, 8x, 4x, 2x
     // - flags bit 3 (`adapt_hi`, code 7): tag 0..3 -> 4x, 2x, 4/3x, 1x
+    // Only hardware-RT pixels (bit 31 set) are sub-sampled by the ray budget cull pass;
+    // non-RT SSR/fallback pixels (bit 31 clear) stay at 1.0x.
     uint tag = (own_word >> 24u) & 3u;
-    float rate_scale = (flags & 4u) != 0u
+    float rt_scale = (flags & 4u) != 0u
         ? exp2(float(4u - tag))
         : ((flags & 8u) != 0u ? (4.0 / float(tag + 1u)) : inv_rate);
+    float rate_scale = (own_word & 0x80000000u) != 0u ? rt_scale : 1.0;
     if (!valid_params) {
         if (rate_scale != 1.0) {
             lit[dtid.xy] = packed(own_rgb * rate_scale);

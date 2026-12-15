@@ -172,6 +172,7 @@ impl Lower<'_> {
             let five_i = m.i32(5);
             let six_i = m.i32(6);
             let bit29 = m.i32(0x2000_0000);
+            let bit31 = m.i32(0x8000_0000);
             let shifted = m.bin(c, Bin::LShr, mask, shift_v);
             let count = m.bin(c, Bin::And, shifted, seven);
             let has_count = m.cmp(c, pred::NE, count, zero);
@@ -210,9 +211,16 @@ impl Lower<'_> {
             let hi_scale = m.select(c, tag_is_3, one_f, hi_scale);
             let traced_scale = m.select(c, is_adapt_sub, sub_scale, traced_scale);
             let traced_scale = m.select(c, is_adapt_hi, hi_scale, traced_scale);
+            // Only hardware-RT pixels (ray word bit 31 = 1) pass through the ray budget cull
+            // pass (`03e3e26783a5799b`). SSR hits (`bits 31..30 = 0b00`) and distance/cubemap
+            // fallbacks (`0b01`) are never culled or tagged and keep 1.0x radiance.
+            let rt_bit = m.bin(c, Bin::And, word, bit31);
+            let is_rt = m.cmp(c, pred::NE, rt_bit, zero);
+            let traced_scale = m.select(c, is_rt, traced_scale, one_f);
             let culled_bit = m.bin(c, Bin::And, word, bit29);
             let is_culled = m.cmp(c, pred::NE, culled_bit, zero);
             let zero_out = m.bin(c, Bin::And, is_sparse, is_culled);
+            let zero_out = m.bin(c, Bin::And, zero_out, is_rt);
             let scale = m.select(c, zero_out, zero_f, traced_scale);
             channels = channels.map(|ch| m.bin(c, Bin::Mul, ch, scale));
         }
@@ -281,5 +289,79 @@ impl Lower<'_> {
         let rg = m.bin(c, Bin::Or, mantissas[0], green);
         let rgb = m.bin(c, Bin::Or, rg, blue);
         m.bin(c, Bin::Or, rgb, exponent)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Reference implementation of the emitted sparse reflection scale in
+    /// `Lower::current_reflection_store`: non-RT pixels (`bit 31 == 0`) are never sub-sampled
+    /// by `03e3e26783a5799b` and must keep 1.0x radiance regardless of tier or tag bits.
+    fn sparse_scale(word: u32, count: u32) -> f32 {
+        let count = count & 7;
+        let is_sparse = count != 0 && count != 4;
+        let mut traced_scale = match count {
+            1 => 4.0,
+            2 => 2.0,
+            3 => 4.0 / 3.0,
+            _ => 1.0,
+        };
+        let tag = (word >> 24) & 3;
+        if count == 5 || count == 6 {
+            traced_scale = match tag {
+                1 => 8.0,
+                2 => 4.0,
+                3 => 2.0,
+                _ => 16.0,
+            };
+        } else if count == 7 {
+            traced_scale = match tag {
+                1 => 2.0,
+                2 => 4.0 / 3.0,
+                3 => 1.0,
+                _ => 4.0,
+            };
+        }
+        let is_rt = (word & 0x8000_0000) != 0;
+        let traced_scale = if is_rt { traced_scale } else { 1.0 };
+        let is_culled = (word & 0x2000_0000) != 0;
+        if is_sparse && is_culled && is_rt { 0.0 } else { traced_scale }
+    }
+
+    #[test]
+    fn non_rt_pixels_keep_unit_scale_across_all_tiers() {
+        for count in 0..=7 {
+            // SSR hit (bits 31..30 = 0b00) and distance/cubemap fallback (0b01), tag 0..=3.
+            for top in [0x0000_0000u32, 0x4000_0000u32] {
+                for tag in 0..=3u32 {
+                    let word = top | (tag << 24);
+                    assert_eq!(sparse_scale(word, count), 1.0, "count={count} word={word:#x}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rt_pixels_apply_unbiased_subsampling_scales_and_cull() {
+        // Medium/low adaptive (codes 5..=6): tag 0..=3 -> 16, 8, 4, 2; bit 29 -> 0.
+        for count in [5u32, 6u32] {
+            for (tag, expected) in [(0, 16.0), (1, 8.0), (2, 4.0), (3, 2.0)] {
+                let traced = 0x8000_0000u32 | (tag << 24);
+                let culled = traced | 0x2000_0000u32;
+                assert_eq!(sparse_scale(traced, count), expected);
+                assert_eq!(sparse_scale(culled, count), 0.0);
+            }
+        }
+        // High adaptive (code 7): tag 0..=3 -> 4, 2, 4/3, 1.
+        for (tag, expected) in [(0, 4.0), (1, 2.0), (2, 4.0 / 3.0), (3, 1.0)] {
+            let traced = 0x8000_0000u32 | (tag << 24);
+            let culled = traced | 0x2000_0000u32;
+            assert!((sparse_scale(traced, 7) - expected).abs() < 1e-6);
+            assert_eq!(sparse_scale(culled, 7), 0.0);
+        }
+        // Fixed 1/4 (glass on medium, code 1) and ultra (code 4).
+        assert_eq!(sparse_scale(0x8000_0000, 1), 4.0);
+        assert_eq!(sparse_scale(0xa000_0000, 1), 0.0);
+        assert_eq!(sparse_scale(0x8000_0000, 4), 1.0);
     }
 }
