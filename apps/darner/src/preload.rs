@@ -802,8 +802,12 @@ mod tests {
     fn a_silent_child_is_killed_by_the_watchdog() {
         #[cfg(windows)]
         let command = {
-            let mut c = Command::new("powershell");
-            c.args(["-NoProfile", "-Command", "Start-Sleep -Seconds 20"]);
+            // This test binary, running only `silent_child_for_the_watchdog`:
+            // one process that stays silent, here and under Wine, whose
+            // powershell.exe is a stub that ends at once.
+            let mut c = Command::new(std::env::current_exe().unwrap());
+            c.args(["preload::tests::silent_child_for_the_watchdog", "--exact", "--ignored", "--test-threads=1"]);
+            c.env(SILENT_CHILD, "1");
             c
         };
         #[cfg(not(windows))]
@@ -817,5 +821,19 @@ mod tests {
         assert!(began.elapsed() < Duration::from_secs(15));
         assert_eq!((made, at), (0, None));
         assert_eq!(why.as_deref(), Some("hung for 2 s"));
+    }
+
+    /// Set for the child of `a_silent_child_is_killed_by_the_watchdog`.
+    #[cfg(windows)]
+    const SILENT_CHILD: &str = "DARNER_TEST_SILENT_CHILD";
+
+    /// That test's child: silent for 20 s when started by it, else done at once.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "the child of a_silent_child_is_killed_by_the_watchdog"]
+    fn silent_child_for_the_watchdog() {
+        if std::env::var_os(SILENT_CHILD).is_some() {
+            std::thread::sleep(Duration::from_secs(20));
+        }
     }
 }
