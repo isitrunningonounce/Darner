@@ -47,7 +47,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, Ordering::{Acquire, Relaxed, Release}};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -991,13 +991,19 @@ fn keep(store: &Store, name: &str, blob: Arc<[u8]>, replace: bool) {
         replace,
     }) {
         pending.remove(name);
-        COUNTS.queue.fetch_sub(1, Relaxed);
+        COUNTS.write_failed.fetch_add(1, Relaxed);
+        COUNTS.queue.fetch_sub(1, Release);
     }
 }
 
 /// The entries given to the writer and not written yet.
 pub(crate) fn queued_writes() -> u64 {
-    COUNTS.queue.load(Relaxed)
+    COUNTS.queue.load(Acquire)
+}
+
+/// Entries that could not be written. Read after the queue size at preload exit.
+pub(crate) fn failed_writes() -> u64 {
+    COUNTS.write_failed.load(Relaxed)
 }
 
 /// The most entries given to the writer and not written yet at once, since
@@ -1012,7 +1018,8 @@ fn forget(pending: &Pending, name: &str, blob: &Arc<[u8]>) {
     if pending.get(name).is_some_and(|entry| Arc::ptr_eq(entry, blob)) {
         pending.remove(name);
     }
-    COUNTS.queue.fetch_sub(1, Relaxed);
+    // Publish the write result before reporting that this job left the queue.
+    COUNTS.queue.fetch_sub(1, Release);
 }
 
 /// Sends `job` to the writer, started on first use; whether it went.
