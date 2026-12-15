@@ -675,14 +675,15 @@ mod start_press {
     pub(super) static NOW: AtomicBool = AtomicBool::new(false);
 
     fn asked() -> bool {
-        static ON: OnceLock<bool> = OnceLock::new();
-        *ON.get_or_init(|| {
+        // Read again when F1 changes it (`darner_core::live`).
+        static ON: darner_core::live::Live<bool> = darner_core::live::Live::new(|| {
             let on = std::env::var_os("DARNER_SKIP_START").is_some_and(|v| v == "1");
             if on {
                 tracing::info!("the start screen is answered for the player: A every 2 s until the world is shown (DARNER_SKIP_START=1)");
             }
             on
-        })
+        });
+        ON.get()
     }
 
     /// Whether A is down `since` the first poll. Pure, for testing.

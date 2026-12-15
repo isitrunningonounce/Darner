@@ -2964,6 +2964,7 @@ fn view(s: &State) -> View {
                     | "fps_line"
                     | "what_limits_fps"
                     | "map_key_speed"
+                    | "perf_overlay"
                     | "lt_strength" | "rt_strength" | "strength_step"
                     | "sensitivity" | "invert_y" | "vehicle_auto_center" | "wheel_invert" | "lmb_melee"
             ) || o.key.starts_with("panel_")

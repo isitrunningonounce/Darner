@@ -823,6 +823,16 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     "english_keyboard",
     "generic_pads",
     "hid_pads",
+    // Display and info, audio, Memory: read per frame, per present or per poll.
+    "stretch",
+    "pace",
+    "pause_idle",
+    "skip_start",
+    "keep_awake",
+    "dark_title",
+    "dsp_gain",
+    "texture_no_wait",
+    "ram_trim",
 ];
 
 /// Whether row `key` changes at once (see [`LIVE_ROWS`]); the trigger row only
@@ -881,6 +891,9 @@ fn set_live_row(s: &State, o: &Start, to: usize) {
             crate::modules::gameinput::dualsense_settings_changed();
         }
         "english_keyboard" => crate::modules::ime::changed(),
+        "keep_awake" => crate::awake::set_live(),
+        #[cfg(windows)]
+        "dark_title" => crate::modules::theme::reapply(),
         _ => {}
     }
 }
@@ -968,6 +981,12 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
         // Also at once, as Alt+Enter does.
         let now = darner_gpu::set_borderless(value == "borderless");
         println!("settings       menu: display_mode -> {}{}", name(o.values[to].1), if now { "" } else { " at the next start" });
+        return;
+    }
+    if o.key == "perf_overlay" {
+        // At once, as PANEL SHOWN and F9 do, and kept for the next start.
+        darner_gpu::overlay::perf::set_size(darner_gpu::overlay::perf::Size::of(to as u32));
+        println!("settings       menu: perf_overlay -> {}", name(o.values[to].1));
         return;
     }
     if live_row(o.key) {

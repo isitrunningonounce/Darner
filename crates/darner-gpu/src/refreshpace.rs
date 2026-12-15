@@ -33,8 +33,8 @@ use windows::core::Interface;
 
 /// What `DARNER_PACE` asks: a count of refreshes (0: off), or -1 for `auto`.
 fn asked() -> i32 {
-    static PACE: OnceLock<i32> = OnceLock::new();
-    *PACE.get_or_init(|| parse(std::env::var("DARNER_PACE").ok().as_deref()))
+    static PACE: darner_core::live::Live<i32> = darner_core::live::Live::new(|| parse(std::env::var("DARNER_PACE").ok().as_deref()));
+    PACE.get()
 }
 
 fn parse(value: Option<&str>) -> i32 {

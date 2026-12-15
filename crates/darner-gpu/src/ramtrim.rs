@@ -164,8 +164,8 @@ pub(crate) fn class_runs(mode: Mode, class: Class) -> bool {
 }
 
 pub(crate) fn mode() -> Mode {
-    static MODE: OnceLock<Mode> = OnceLock::new();
-    *MODE.get_or_init(|| mode_of(std::env::var("DARNER_RAM_TRIM").ok().as_deref()))
+    static MODE: darner_core::live::Live<Mode> = darner_core::live::Live::new(|| mode_of(std::env::var("DARNER_RAM_TRIM").ok().as_deref()));
+    MODE.get()
 }
 
 /// The two lines of a PC of `total` bytes: free memory under which it is

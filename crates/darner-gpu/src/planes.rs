@@ -422,8 +422,8 @@ fn aspect_viewport_for(buf: [u32; 2], win: [u32; 2]) -> Option<D3D12_VIEWPORT> {
 }
 
 pub(crate) fn aspect_viewport(buf: [u32; 2]) -> Option<D3D12_VIEWPORT> {
-    static STRETCH: OnceLock<bool> = OnceLock::new();
-    if *STRETCH.get_or_init(|| std::env::var("DARNER_STRETCH").is_ok_and(|v| v.trim() == "1")) {
+    static STRETCH: darner_core::live::Live<bool> = darner_core::live::Live::new(|| std::env::var("DARNER_STRETCH").is_ok_and(|v| v.trim() == "1"));
+    if STRETCH.get() {
         return None;
     }
     let win = crate::host::shown_client_size()?;

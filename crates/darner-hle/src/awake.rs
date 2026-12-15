@@ -80,6 +80,32 @@ pub fn hold() -> Option<Awake> {
     None
 }
 
+// SAFETY: a power request handle is not tied to the thread that made it.
+#[cfg(windows)]
+unsafe impl Send for Awake {}
+
+/// The request held for the run, once `darner run` hands it over ([`keep`]):
+/// F1's KEEP SCREEN ON takes or lets go of it at once ([`set_live`]).
+static KEPT: std::sync::Mutex<Option<Awake>> = std::sync::Mutex::new(None);
+
+/// Keeps `held` (the run's request, if any) for [`set_live`] to let go of.
+pub fn keep(held: Option<Awake>) {
+    *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = held;
+}
+
+/// F1 changed KEEP SCREEN ON (`DARNER_KEEP_AWAKE`): the request is taken or
+/// let go now, as the variable asks.
+pub fn set_live() {
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if asked() {
+        if kept.is_none() {
+            *kept = hold();
+        }
+    } else {
+        kept.take();
+    }
+}
+
 #[cfg(windows)]
 impl Drop for Awake {
     fn drop(&mut self) {

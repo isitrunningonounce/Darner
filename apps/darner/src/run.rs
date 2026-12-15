@@ -358,7 +358,8 @@ pub fn run(
     // The screen stays on while the title runs (`DARNER_KEEP_AWAKE=0`: the power
     // plan's own timeout): the pad's input reaches the title through GameInput's
     // synthetic pad, which the system's activity timer never counts.
-    let _awake = if darner_hle::awake::asked() {
+    // Kept by the layer, so that F1 can take or let go of it at run time.
+    darner_hle::awake::keep(if darner_hle::awake::asked() {
         let held = darner_hle::awake::hold();
         println!(
             "display        {}",
@@ -368,7 +369,7 @@ pub fn run(
     } else {
         println!("display        the power plan's own screen timeout (DARNER_KEEP_AWAKE=0)");
         None
-    };
+    });
     // SAFETY: imports are bound; from here on we run title code.
     let main =
         unsafe { image.clone().spawn_main(dlls, darner_hle::modules::placement::title_thread)? };
