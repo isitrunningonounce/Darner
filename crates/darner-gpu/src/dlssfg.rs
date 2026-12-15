@@ -76,6 +76,8 @@
 //! for the same picture, render size and flags; it steps aside meanwhile,
 //! and the other does not take over.
 
+mod spacing;
+
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -1374,6 +1376,8 @@ struct Presenting {
     /// ready long before its time, would otherwise follow it by that much
     /// less than a step (short and long steps in turn).
     anchor: Option<(u64, Instant)>,
+    fit_deadline: bool,
+    spacing: Option<spacing::Window>,
     /// What Frame Warp (`crate::dlss::framewarp`) warps the pictures of the title's last frame
     /// with, as they are shown.
     warp: Option<WarpFrame>,
@@ -1480,6 +1484,8 @@ impl Presenting {
             step: Duration::from_micros(33_333),
             failures: 0,
             anchor: None,
+            fit_deadline: false,
+            spacing: None,
             warp: None,
         })
     }
@@ -1654,14 +1660,18 @@ impl Presenting {
             }
         }
         if ran {
-            self.present();
+            self.present(shown);
         }
     }
 
-    fn present(&self) {
+    fn present(&mut self, shown: Shown) {
         let _zone = darner_tracy::zone!("frame generation: swap chain Present");
         // SAFETY: our swap chain, whose current buffer a list on the queue writes.
-        crate::host::presented(unsafe { self.swap_chain.Present(0, crate::host::present_flags()) });
+        let result = unsafe { self.swap_chain.Present(0, crate::host::present_flags()) };
+        if let Some(window) = &mut self.spacing {
+            window.returned(shown, result.0, Instant::now());
+        }
+        crate::host::presented(result);
         PRESENTED.fetch_add(1, Relaxed);
     }
 
@@ -1673,9 +1683,15 @@ impl Presenting {
         for (_, shown) in waiting {
             match shown {
                 Shown::Generated(_) => {
+                    if let Some(window) = &mut self.spacing {
+                        window.skipped(1);
+                    }
                     DROPPED.fetch_add(1, Relaxed);
                 }
                 Shown::Kept => {
+                    if let Some(window) = &mut self.spacing {
+                        window.caught_up();
+                    }
                     LATE.fetch_add(1, Relaxed);
                     self.show(host, Shown::Kept);
                 }
@@ -2285,12 +2301,16 @@ pub(crate) fn present(
     let generator = target.0;
     let Some(p) = presenting.as_mut() else { return false };
     if p.swap_chain != *swap_chain {
+        p.spacing = None;
         p.swap_chain = swap_chain.clone();
     }
     // (A frame that steps aside below records no list of ours.)
     p.land();
     // What still waits is shown in the window as it was when it was made.
     p.catch_up(host);
+    if p.window != (window, format) || generator != Generator::Dlss || each != 3 {
+        p.spacing = None;
+    }
     p.window = (window, format);
     TITLE_FRAMES.fetch_add(1, Relaxed);
     let now = Instant::now();
@@ -2304,6 +2324,7 @@ pub(crate) fn present(
     let inputs = held(&SUBMITTED).take();
     // Why this frame is presented as it is, if it is.
     let aside = |p: &mut Presenting, counter: &AtomicU64| {
+        p.spacing = None;
         counter.fetch_add(1, Relaxed);
         p.anew = true;
         p.earlier = None;
@@ -2582,6 +2603,7 @@ pub(crate) fn present(
         // The title's picture is in ours: shown from there, once.
         p.anew = true;
         p.earlier = None;
+        p.spacing = None;
         p.warp = Some(warp);
         p.show(host, Shown::Kept);
         return true;
@@ -2595,6 +2617,7 @@ pub(crate) fn present(
     // the generator was told to start over and may leave the generated
     // pictures as they were, which hold an older frame. Show the title's own.
     if reset && reset_shows_kept() {
+        p.spacing = None;
         p.show(host, Shown::Kept);
         return true;
     }
@@ -2602,9 +2625,15 @@ pub(crate) fn present(
     crate::host::frames_generated();
     // The first generated frame now; the others and the title's own at
     // even steps of its frame time.
+    let anchored = pace_from_made();
+    let (fit, report) = spacing::enabled(generator, each, anchored);
+    p.fit_deadline = fit;
+    if report {
+        p.spacing.get_or_insert_with(|| spacing::Window::new(now)).begin(now, fit);
+    }
     p.show(host, Shown::Generated(0));
     // The steps start when the card has made that picture (`pacer`).
-    p.anchor = pace_from_made().then_some((p.sent, now));
+    p.anchor = anchored.then_some((p.sent, now));
     let step = p.interval / (each + 1);
     for k in 1..each {
         p.waiting.push_back((now + step * k, Shown::Generated(k as usize)));
@@ -2622,6 +2651,7 @@ pub(crate) fn before_resize() {
     let Some(p) = presenting.as_mut() else { return };
     DROPPED.fetch_add(p.waiting.len() as u64, Relaxed);
     p.waiting.clear();
+    p.spacing = None;
     p.anchor = None;
     p.anew = true;
     p.earlier = None;
@@ -2687,9 +2717,7 @@ fn pacer() {
             if made || took >= most {
                 p.anchor = None;
                 let shift = took.min(most);
-                for (at, _) in p.waiting.iter_mut() {
-                    *at += shift;
-                }
+                spacing::adjust(&mut p.waiting, since, shift, p.fit_deadline);
             } else {
                 presenting = WAITING
                     .wait_timeout(presenting, Duration::from_micros(500))
@@ -2709,7 +2737,12 @@ fn pacer() {
                     if let Some(p) = presenting.as_mut()
                         && let Some((shown, skipped)) = take_due(&mut p.waiting, now)
                     {
-                        if skipped != 0 { DROPPED.fetch_add(skipped, Relaxed); }
+                        if skipped != 0 {
+                            if let Some(window) = &mut p.spacing {
+                                window.skipped(skipped);
+                            }
+                            DROPPED.fetch_add(skipped, Relaxed);
+                        }
                         let _zone = darner_tracy::zone!("frame generation: show a waiting picture");
                         p.show(host, shown);
                     }
