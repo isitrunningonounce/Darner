@@ -290,6 +290,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                     "+stats_game",
                     "+stats_picture",
                     "+stats_gpu",
+                    "+stats_gpu_temp",
                     "+stats_memory",
                     "+stats_cpu",
                     "+stats_specs",

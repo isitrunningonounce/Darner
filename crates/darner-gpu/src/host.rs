@@ -625,6 +625,8 @@ impl Spans {
 mod copy_stream;
 mod priority;
 pub(crate) mod specs;
+/// The card's temperature for the stats panel (`DARNER_PANEL_GPU_TEMP`).
+pub(crate) mod temps;
 /// The benchmark record's row of every presented frame (`DARNER_BENCH_CSV`, `crate::bench`).
 pub(crate) mod frame_log;
 

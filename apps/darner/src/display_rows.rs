@@ -41,6 +41,7 @@ const ROWS: &[(&str, &str, fn(&str) -> Option<&'static str>)] = &[
     ("stats_game", "DARNER_PANEL_GAME", |v| (v == "0").then_some("0")),
     ("stats_picture", "DARNER_PANEL_PICTURE", |v| (v == "0").then_some("0")),
     ("stats_gpu", "DARNER_PANEL_GPU", |v| (v == "0").then_some("0")),
+    ("stats_gpu_temp", "DARNER_PANEL_GPU_TEMP", |v| (v == "1").then_some("1")),
     ("stats_memory", "DARNER_PANEL_MEMORY", |v| (v == "0").then_some("0")),
     ("stats_cpu", "DARNER_PANEL_CPU", |v| (v == "0").then_some("0")),
     ("stats_specs", "DARNER_PANEL_SPECS", |v| (v == "0").then_some("0")),

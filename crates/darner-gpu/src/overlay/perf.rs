@@ -328,6 +328,7 @@ mod sampler {
     use super::super::dfont::{Rgb, theme};
     use super::super::dstats::{self, Piece, StatRow, Unit, detail, largest_first, metric};
     use super::super::{Band, Panel, Row, Span, Tone};
+    use crate::host::temps;
     use crate::hostmem::{Place, Pool};
     use crate::submitzones::{PLACES, SLOTS, Place as Stage, spent_now};
     use super::{BUSY, COPIED, OUTPUT, Ordering, PRESENTS, Size, TOGGLES, session, toggles};
@@ -892,8 +893,8 @@ mod sampler {
                 groups.push(g);
             }
             let pc = self.pc;
+            let mut g = Vec::new();
             if part("GPU", true) {
-                let mut g = Vec::new();
                 if pc.read {
                     if crate::host::card_clock_watched() {
                         g.push(metric(t("perf.gpu_busy"), format!("{:.1} MS", (f64::from(frame_ms) - pc.idle_ms).max(0.0)), theme::TEXT));
@@ -909,9 +910,19 @@ mod sampler {
                     let busy = if busy.is_nan() { "-".to_owned() } else { format!("{busy:.0}%") };
                     g.push(small(t("perf.gpu"), format!("{busy}  {copied:.0} MB/FRAME")));
                 }
-                if !g.is_empty() {
-                    groups.push(g);
-                }
+            }
+            // The card's temperature, off by default; in the GPU part, or a part of its own
+            // when that is hidden (no row on a card without a source).
+            if let Some((value, heat)) = gpu_temp(&part, true) {
+                let colour = match heat {
+                    temps::Heat::Waiting => theme::MUTED,
+                    temps::Heat::Normal => theme::TEXT,
+                    temps::Heat::Hot => theme::AMBER,
+                };
+                g.push(metric(t("perf.gpu_temp"), value, colour));
+            }
+            if !g.is_empty() {
+                groups.push(g);
             }
             let groups_vram = crate::overlay::perf::panel_vram();
             if part("MEMORY", true) {
@@ -1095,14 +1106,25 @@ mod sampler {
                 rows.push(line(t("perf.ray_tracing"), rays, Tone::Value));
             }
             let pc = self.pc;
-            if part("GPU", true) && pc.read {
+            let temp = gpu_temp(&part, false);
+            if (part("GPU", true) && pc.read) || temp.is_some() {
                 rule(rows);
+            }
+            if part("GPU", true) && pc.read {
                 if crate::host::card_clock_watched() {
                     rows.push(line(t("perf.gpu_busy"), format!("{:.1} ms", (f64::from(frame_ms) - pc.idle_ms).max(0.0)), Tone::Value));
                 }
                 rows.push(line(t("perf.gpu_wait"), format!("{:.1} ms", pc.gpu_wait_ms), Tone::Value));
                 rows.push(line(t("perf.draws"), format!("{:.0}", pc.draws), Tone::Value));
                 rows.push(line(t("perf.dropped"), format!("{:.0}", pc.dropped), if pc.dropped >= 1.0 { Tone::Fixed } else { Tone::Value }));
+            }
+            if let Some((value, heat)) = temp {
+                let tone = match heat {
+                    temps::Heat::Waiting => Tone::Dim,
+                    temps::Heat::Normal => Tone::Value,
+                    temps::Heat::Hot => Tone::Fixed,
+                };
+                rows.push(line(t("perf.gpu_temp"), value, tone));
             }
             if part("MEMORY", true) {
                 rule(rows);
@@ -1272,6 +1294,16 @@ mod sampler {
             self.darner_rows(&mut rows, frame_ms, part);
             Panel { columns: COLUMNS, rows }
         }
+    }
+
+    /// The GPU temperature row's value under its switch (`DARNER_PANEL_GPU_TEMP`, off by
+    /// default; none too with `DARNER_PANEL_READINGS=0`), with the degree sign when `degree`
+    /// (the painted panel's font has it, the text panel's has not); none for no row.
+    fn gpu_temp(part: &impl Fn(&str, bool) -> bool, degree: bool) -> Option<(String, temps::Heat)> {
+        if !part("GPU_TEMP", false) || super::panel_readings_off() {
+            return None;
+        }
+        temps::row(temps::gpu(), degree)
     }
 
     /// What the panel says of the PC, from the last reading.
