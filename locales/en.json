@@ -1098,7 +1098,7 @@
         "setting.taa.label": "Temporal anti-aliasing",
         "setting.tessellation.about": "Tessellation level.",
         "setting.tessellation.label": "Tessellation",
-        "setting.texture_detail.about": "Streamed textures one or two levels coarser than the title asks for, at every distance: each level down takes about three quarters off the nearest textures' memory on the card. For a card whose memory fills (the VRAM row of the panel, F9).",
+        "setting.texture_detail.about": "Streamed textures one or two levels coarser than the title asks for, at every distance (textures the title loads whole with their object, often close-up props and characters, keep every level): each level down takes about three quarters off the nearest textures' memory on the card. For a card whose memory fills (the VRAM row of the panel, F9).",
         "setting.texture_detail.label": "Texture quality",
         "setting.texture_distance_all.about": "Texture detail distance scale, all textures.",
         "setting.texture_distance_all.label": "Texture distance, all",
