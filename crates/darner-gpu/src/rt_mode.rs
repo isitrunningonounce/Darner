@@ -43,9 +43,12 @@ fn parse(value: Option<&str>) -> Mode {
 /// device 12-55 s after the host's ray tracing came on, with the AMD drop of the title's own
 /// walking programs in place and without the replacement shaders as well; none of them had
 /// picked ray tracing (auto-detect picks it off, but no row carried that pick).
-/// `DARNER_MENU_RT=hardware` turns it on there.
-fn default_mode(rdna2: bool) -> Mode {
-    if rdna2 { Mode::Off } else { Mode::Hardware }
+/// Off as well on a card of 8 GB or less of its own memory (the Series S cards,
+/// `crate::smallcard::series_s_for`): an RTX 3050 6 GB whose saved choice was lost
+/// went from 29 fps with it off to 3 with it on, over its budget. The player's
+/// choice still wins: `DARNER_MENU_RT=hardware` turns it on there.
+fn default_mode(rdna2: bool, small: bool) -> Mode {
+    if rdna2 || small { Mode::Off } else { Mode::Hardware }
 }
 
 /// The mode of this run, read once and said once. Unset, it waits for the host's card to be
@@ -58,7 +61,10 @@ pub(crate) fn mode() -> Mode {
     let value = std::env::var("DARNER_MENU_RT").ok();
     let default = if value.is_none() {
         match crate::host::host() {
-            Some(host) => Some(default_mode(host.is_amd_rdna2())),
+            Some(host) => Some(default_mode(
+                host.is_amd_rdna2(),
+                crate::smallcard::series_s_for(crate::smallcard::card_memory_mb()),
+            )),
             None => return Mode::Hardware,
         }
     } else {
@@ -68,7 +74,8 @@ pub(crate) fn mode() -> Mode {
         let mode = default.unwrap_or_else(|| parse(value.as_deref()));
         if value.is_none() && mode == Mode::Off {
             tracing::info!(
-                "ray tracing: off by default on AMD RX 6000 cards (they lost the device with it on); \
+                "ray tracing: off by default on AMD RX 6000 cards (they lost the device with it on) and cards of \
+                 8 GB or less (over their memory with it on); \
                  DARNER_MENU_RT=hardware or F1 > Picture > Ray tracing turns it on"
             );
             return mode;
@@ -125,8 +132,9 @@ mod tests {
         for id in [0x744C, 0x7480, 0x747E, 0x7550, 0x7590] {
             assert!(!crate::host::is_rdna2_device(id), "{id:#x}");
         }
-        assert_eq!(default_mode(true), Mode::Off);
-        assert_eq!(default_mode(false), Mode::Hardware);
+        assert_eq!(default_mode(true, false), Mode::Off);
+        assert_eq!(default_mode(false, true), Mode::Off);
+        assert_eq!(default_mode(false, false), Mode::Hardware);
     }
 
     #[test]
