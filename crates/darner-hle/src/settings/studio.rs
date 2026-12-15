@@ -56,11 +56,14 @@ pub(super) struct Studio {
     pub(super) graph: Vec<[f32; 3]>,
     pub(super) scale: u32,
 }
+/// The selection's ease-in (the tab underline growing, the row's highlight fading in) is
+/// off: each of its steps painted the whole box again, three extra paints on every move,
+/// which cost frames while scrolling (owner, 2026-12-15). The box is drawn finished at once.
 pub(in crate::settings) fn animate(s: &mut State, begin: bool) -> bool {
     let u = edit(s);
     if begin {
-        u.motion = Some(Instant::now());
-        u.phase = 0;
+        u.motion = None;
+        u.phase = 3;
         return false;
     }
     if u.hidden {
