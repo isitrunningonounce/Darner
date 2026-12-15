@@ -330,6 +330,8 @@ pub(crate) struct Shader {
     pub samplers: u32,
     /// Bit n: immediate sampler n is a comparison sampler.
     pub cmp_samplers: u64,
+    /// Cached immediate sampler handles emitted once in the entry block: `(slot, is_cmp, handle)`.
+    sampler_handles: Vec<(u32, bool, V)>,
     /// Root CBVs read, by root parameter index, with their handles.
     pub root_cbvs: Vec<(u8, V)>,
     /// Root SRVs (raw buffers) read, likewise.
@@ -423,6 +425,7 @@ impl Shader {
             user_data: 0,
             samplers: 0,
             cmp_samplers: 0,
+            sampler_handles: Vec::new(),
             root_cbvs: Vec::new(),
             root_srvs: Vec::new(),
             root_uavs: Vec::new(),
@@ -666,8 +669,17 @@ impl Shader {
     }
 
     /// The handle of immediate sampler `n` (a comparison sampler when its
-    /// bit in `cmp_samplers` is set).
-    pub fn sampler_handle(&mut self, block: usize, n: u32) -> V {
+    /// bit in `cmp_samplers` is set), emitted once in the entry block and
+    /// reused across blocks.
+    pub fn sampler_handle(&mut self, _block: usize, n: u32) -> V {
+        let is_cmp = n < u64::BITS && self.cmp_samplers >> n & 1 != 0;
+        if let Some(&(_, _, h)) = self
+            .sampler_handles
+            .iter()
+            .find(|&&(slot, c, _)| slot == n && c == is_cmp)
+        {
+            return h;
+        }
         let bind = [
             self.m.i32(n),
             self.m.i32(n),
@@ -676,6 +688,7 @@ impl Shader {
         ];
         let bind = self.m.aggregate(self.t.bind, &bind);
         let (i, f) = (self.m.i32(n), self.m.bool(false));
+        let block = self.entry;
         let h = self.op(
             block,
             "createHandleFromBinding",
@@ -684,12 +697,10 @@ impl Shader {
             217,
             &[bind, i, f],
         );
-        let cmp = if self.cmp_samplers >> n & 1 != 0 {
-            0x8000
-        } else {
-            0
-        };
-        self.annotate(block, h, 14 | cmp, 0)
+        let cmp = if is_cmp { 0x8000 } else { 0 };
+        let h = self.annotate(block, h, 14 | cmp, 0);
+        self.sampler_handles.push((n, is_cmp, h));
+        h
     }
 
     pub fn annotate(&mut self, block: usize, h: V, props0: u32, props1: u32) -> V {
@@ -1346,6 +1357,22 @@ mod tests {
     #[test]
     fn shader_op_fast_path_matches_slow_path_bit_exact() {
         assert_eq!(build_shader(true), build_shader(false));
+    }
+
+    #[test]
+    fn sampler_handle_is_cached_in_entry_block() {
+        let mut s = Shader::new(true);
+        let b1 = s.m.new_block();
+        let b2 = s.m.new_block();
+        let h1 = s.sampler_handle(b1, 2);
+        let h2 = s.sampler_handle(b2, 2);
+        assert_eq!(h1, h2);
+        assert_eq!(s.sampler_handles.len(), 1);
+        // Comparison flag distinguishes handles for the same slot.
+        s.cmp_samplers = 1 << 2;
+        let h_cmp = s.sampler_handle(b1, 2);
+        assert_ne!(h_cmp, h1);
+        assert_eq!(s.sampler_handles.len(), 2);
     }
 }
 
