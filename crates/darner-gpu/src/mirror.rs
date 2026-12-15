@@ -85,8 +85,8 @@ fn part_in(container: &[u8], t: &PartTexts) -> Option<Part> {
 
 /// The multiple of the light around a mirror's view is given; 0: none.
 pub(crate) fn level() -> f32 {
-    static LEVEL: OnceLock<f32> = OnceLock::new();
-    *LEVEL.get_or_init(|| parse(std::env::var("DARNER_MIRROR_AMBIENT").ok().as_deref()))
+    static LEVEL: darner_core::live::Live<f32> = darner_core::live::Live::new(|| parse(std::env::var("DARNER_MIRROR_AMBIENT").ok().as_deref()));
+    LEVEL.get()
 }
 
 fn parse(set: Option<&str>) -> f32 {

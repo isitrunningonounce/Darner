@@ -75,7 +75,7 @@ const NOT_HERE: &[&str] = &["repainted_textures"];
 /// `ambient` and `mirror`): with rays the title's own traced light is used and these change
 /// nothing, so F1 dims them while the Ray tracing row reads HARDWARE or SOFTWARE. The row's
 /// shown value decides, not the running mode: set ray tracing OFF and they can be changed at
-/// once; like the ray tracing row, they take effect at the next start.
+/// once; they apply at once, but act only once ray tracing is off, which takes a start.
 const RAYS_OFF_ONLY: &[&str] =
     &["light_estimate", "neutral_probe", "reflection_estimate", "fog_cap", "chroma_scrub", "mirror_light"];
 
@@ -99,8 +99,11 @@ pub(super) fn rays_note(s: &super::State, key: &str) -> Option<&'static str> {
     needs_rays_off(key, value, band).then_some("look.start.needs_rays_off")
 }
 
-/// Rows that apply at once.
-const LIVE: &[&str] = &["shadow_lift"];
+/// Rows that apply at once: the gray shadow lift (`planes`), and the rows whose
+/// readers in `darner-gpu` read their variable again when F1 sets it
+/// (`darner_core::live`: root constants and per-draw levels, no pipeline).
+const LIVE: &[&str] =
+    &["shadow_lift", "light_estimate", "neutral_probe", "reflection_estimate", "fog_cap", "chroma_scrub", "mirror_light"];
 
 /// Whether the row's value cannot be changed here ([`BASE_WAY`], [`NOT_HERE`]).
 pub(super) fn locked(key: &str) -> bool {
@@ -128,6 +131,15 @@ pub(super) fn set_live(key: &str, value: &str) -> bool {
     match key {
         "shadow_lift" => {
             darner_gpu::planes::set_shadow_lift(value);
+            true
+        }
+        _ if LIVE.contains(&key) => {
+            // The row's value as `darner run` hands it over ([`lighting_choices`]).
+            let Some((var, value)) = variable_for(key, value) else { return false };
+            darner_core::live::set(var, Some(value));
+            if !super::by_menu(var) {
+                super::set_by_menu(var);
+            }
             true
         }
         _ => false,
@@ -262,6 +274,13 @@ mod tests {
         assert_eq!(LEAVE_OUT[0].0, "");
         assert_eq!(MIRROR_LIGHT[0].0, "");
         assert_eq!(RAY_TRACING[0].0, "hardware");
-        assert!(live("shadow_lift") && !live("light_estimate"));
+        assert!(live("shadow_lift") && live("light_estimate") && live("mirror_light"));
+        // Decided when pipelines are made, or when the title builds its structures.
+        assert!(!live("water_light") && !live("leave_out") && !live("ray_tracing"));
+        // Each live row but the lift hands its value over as `darner run` does.
+        for key in LIVE.iter().filter(|k| **k != "shadow_lift") {
+            let start = &super::super::extra::STARTS[super::super::extra::start(key).unwrap()];
+            assert!(variable_for(key, start.values[0].0).is_some(), "{key}");
+        }
     }
 }

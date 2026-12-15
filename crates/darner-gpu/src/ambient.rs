@@ -212,8 +212,8 @@ const DEFAULT_SHARE: &str = "0.8";
 const DEFAULT_AIR: &str = "1";
 
 fn set() -> Set {
-    static SET: OnceLock<Set> = OnceLock::new();
-    *SET.get_or_init(|| parse(&std::env::var("DARNER_AMBIENT").unwrap_or_else(|_| DEFAULT_SHARE.to_owned())))
+    static SET: darner_core::live::Live<Set> = darner_core::live::Live::new(|| parse(&std::env::var("DARNER_AMBIENT").unwrap_or_else(|_| DEFAULT_SHARE.to_owned())));
+    SET.get()
 }
 
 /// Whether the stand-in runs after the title's program of `role`: set, and
@@ -381,8 +381,8 @@ pub(crate) fn specular_on() -> bool {
 }
 
 fn specular() -> Option<Specular> {
-    static SET: OnceLock<Option<Specular>> = OnceLock::new();
-    *SET.get_or_init(|| parse_specular(&std::env::var("DARNER_AMBIENT_SPECULAR").unwrap_or_default()))
+    static SET: darner_core::live::Live<Option<Specular>> = darner_core::live::Live::new(|| parse_specular(&std::env::var("DARNER_AMBIENT_SPECULAR").unwrap_or_default()));
+    SET.get()
 }
 
 /// `DARNER_AMBIENT_ONCE`: one bounce of the light the title's own lighting put
@@ -466,11 +466,11 @@ fn once() -> OnceMode {
 /// The most the air scatters, as a multiple of the light around
 /// (`DARNER_AMBIENT_AIR=<multiple>`; unset: 1; 0: what the title has).
 fn air() -> f32 {
-    static SET: OnceLock<f32> = OnceLock::new();
-    *SET.get_or_init(|| {
+    static SET: darner_core::live::Live<f32> = darner_core::live::Live::new(|| {
         let set = std::env::var("DARNER_AMBIENT_AIR").unwrap_or_else(|_| DEFAULT_AIR.to_owned());
         set.trim().parse().ok().filter(|v: &f32| v.is_finite() && *v > 0.0).unwrap_or(0.0)
-    })
+    });
+    SET.get()
 }
 
 /// The most light transparent surfaces and particles get from their volume,
@@ -499,8 +499,8 @@ fn alpha_from(set: &str) -> f32 {
 /// blue sky, coastal/deep water tones, warm lighting, and natural foliage
 /// bounce.
 fn chroma_scrub() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| chroma_scrub_for(std::env::var_os("DARNER_AMBIENT_CHROMA_SCRUB").as_deref()))
+    static ON: darner_core::live::Live<bool> = darner_core::live::Live::new(|| chroma_scrub_for(std::env::var_os("DARNER_AMBIENT_CHROMA_SCRUB").as_deref()));
+    ON.get()
 }
 
 fn chroma_scrub_for(env: Option<&std::ffi::OsStr>) -> bool {
@@ -1142,8 +1142,8 @@ fn parse_neutral(value: &str) -> Option<f32> {
 }
 
 pub(crate) fn neutral_level() -> Option<f32> {
-    static LEVEL: OnceLock<Option<f32>> = OnceLock::new();
-    *LEVEL.get_or_init(|| parse_neutral(&std::env::var("DARNER_PROBE_NEUTRAL").unwrap_or_default()))
+    static LEVEL: darner_core::live::Live<Option<f32>> = darner_core::live::Live::new(|| parse_neutral(&std::env::var("DARNER_PROBE_NEUTRAL").unwrap_or_default()));
+    LEVEL.get()
 }
 
 fn neutral_image(role: Role, desc: &D3D12_RESOURCE_DESC) -> bool {
