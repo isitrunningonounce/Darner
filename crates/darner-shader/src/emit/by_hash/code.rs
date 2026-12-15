@@ -2,8 +2,8 @@
 // an entry means); not part of the translator's identity (`crate::sources`): each
 // program's cache key takes what applies to it (`crate::emit::rules_for`).
 {
-// PS_PedTexturedCutOutTint_Zero's entry into its ordered section with no earlier wave to
-// wait for: the stretch of the entries of its ten builds below, from the first read of
+// The tinted cut-out character pixel program's entry into its ordered section with no earlier wave
+// to wait for: the stretch of the entries of its ten builds below, from the first read of
 // s18 (+0x00) to the last read of the exiting wave's id (+0x88). The words are those of
 // the title's code but the nine marked.
 const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
@@ -44,7 +44,7 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
     0x8100_0481, // +0x88 s_add_i32 s0, 1, s4 (src_pops_exiting_wave_id for the 1)
 ];
 &[
-    // CS_DefragHeap_ComputeRelocations: thread groups of 128, two console waves, LDS.
+    // The heap defragmenter's relocations: thread groups of 128, two console waves, LDS.
     //
     // What the program does, between its `s_barrier`s (LDS offsets in bytes):
     //   0x000-0x0b0  thread 0 zeroes LDS[0], [4], [8] and copies six constants to [12]..[32].
@@ -133,7 +133,7 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
         every_host: false,
         words: DEFRAG_SCAN,
     },
-    // CalcChunkOffsets (the tessellation's compute pass): the mesh dispatch record it writes.
+    // The tessellation's chunk-offset compute pass: the mesh dispatch record it writes.
     //
     // A mesh dispatch of the console has one dimension. Its indirect signature is a single
     // mesh argument of 12 bytes (the title's descriptor at 0x1424794E8), its direct call is
@@ -142,7 +142,7 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
     // dwords hold. On the host the same 12 bytes are the three counts of `DispatchMesh`, and
     // the dispatch runs x * y * z groups. The host reads the record itself, so the rule
     // "x groups" can be kept only where a record is written. Every writer of mesh records
-    // stores (x, 1, 1) (the batch cull's InitArgs; the frame heap's defaults, the title's
+    // stores (x, 1, 1) (the batch cull's argument set-up; the frame heap's defaults, the title's
     // constant at 0x14615D5E0) but this program: at 0x24c it stores v[4:7] = (the groups of
     // the three chunk sizes summed at 0x224, 0, 0, 0), the record
     // `pass_meshlet_tess_draw_groups_q` 0x14325B330 executes, which on the host is a dispatch
@@ -164,14 +164,14 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
             0x7E0C_0281, // 1c8 v_mov_b32 v6, 1
         ],
     },
-    // PS_PedTexturedCutOutTint_Zero, ten builds: the console's lowering of rasterizer-ordered
-    // views (primitive-ordered pixel shading). Their stage word SPI_SHADER_PGM_RSRC2_PS (stage
-    // data +0x128) has LOAD_COLLISION_WAVEID (bit 25) set, the only ten of the title's pixel
-    // programs with it, so the hardware loads the collision wave id into s18, the register
-    // after the user registers. The stretch (`POPS_NOTHING_TO_WAIT_FOR`, at 0x2d3c in the
-    // builds of 12,544 bytes of code and at 0x2f94 in those of 13,120; the same words in all
-    // ten) decodes it: bits 28-29 the packer, written to HW_REG_POPS_PACKER (+0x50); bits 0-9
-    // the wave's own id; bits 16-25 the newest earlier wave that covers a pixel of this one;
+    // The tinted cut-out character pixel program, ten builds: the console's lowering of
+    // rasterizer-ordered views (primitive-ordered pixel shading). Their stage word
+    // SPI_SHADER_PGM_RSRC2_PS (stage data +0x128) has LOAD_COLLISION_WAVEID (bit 25) set, the only
+    // ten of the title's pixel programs with it, so the hardware loads the collision wave id into
+    // s18, the register after the user registers. The stretch (`POPS_NOTHING_TO_WAIT_FOR`, at
+    // 0x2d3c in the builds of 12,544 bytes of code and at 0x2f94 in those of 13,120; the same words
+    // in all ten) decodes it: bits 28-29 the packer, written to HW_REG_POPS_PACKER (+0x50); bits
+    // 0-9 the wave's own id; bits 16-25 the newest earlier wave that covers a pixel of this one;
     // bit 31 whether there is one. With bit 31 clear, s[0:1] = EXEC (+0x54) and the branch at
     // +0x80 skips the wait; else, unless the newest overlapped wave has already gone, the wave
     // sleeps at +0x84 and reads src_pops_exiting_wave_id (operand 239) until it has. Behind
@@ -283,11 +283,11 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
         every_host: true,
         words: POPS_NOTHING_TO_WAIT_FOR,
     },
-    // PS_VoxelizeVisiblity: v56 is a park for scalars, lanes 0-4 (`v_writelane_b32` /
-    // `v_readlane_b32`, and no other instruction names v56). The lane mask s[34:35] is parked
-    // in lanes 3 and 4 at 0xa18/0xa38 and taken back at 0xe44/0xe4c; later, in the block
-    // 0x2dac-0x31f0, which only the fall-through enters and leaves (no branch from outside
-    // lands in 0x2dfc-0x3188 and none inside leaves it), s59 alone is parked in lane 3
+    // The visibility voxelizing pixel program: v56 is a park for scalars, lanes 0-4
+    // (`v_writelane_b32` / `v_readlane_b32`, and no other instruction names v56). The lane mask
+    // s[34:35] is parked in lanes 3 and 4 at 0xa18/0xa38 and taken back at 0xe44/0xe4c; later, in
+    // the block 0x2dac-0x31f0, which only the fall-through enters and leaves (no branch from
+    // outside lands in 0x2dfc-0x3188 and none inside leaves it), s59 alone is parked in lane 3
     // (0x2df8) and taken back (0x3184). Where the two ways meet behind that block (0x3378),
     // the translator holds lane 3 as a mask on one edge and an opaque scalar on the other, and
     // refuses the program at 0x1020 ("an opaque lane mask"), though nothing reads lane 3 after
@@ -540,9 +540,9 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
                 0x0001_0B38, // 3188
         ],
     },
-    // CS_TV_Tiled (transmission volumetrics for water): thread groups of 8x8, one console
-    // wave; v0, v1 the thread's x and y in the tile. The lanes taken out of EXEC on the way in
-    // (outside the image at 0x94; the dry pixels at 0x128, by the test of the two gathers at
+    // The tiled water transmission pass (transmission volumetrics for water): thread groups of 8x8,
+    // one console wave; v0, v1 the thread's x and y in the tile. The lanes taken out of EXEC on the
+    // way in (outside the image at 0x94; the dry pixels at 0x128, by the test of the two gathers at
     // 0x118 with s6, which store nothing; and at 0x1f0 the lanes whose four texels picked at
     // 0x130-0x148 are all zero, which have stored their defaults at 0x1d4-0x1e4) are never put
     // back but for the wave sums of 0x570-0x6f0, which touch no LDS; each of those
@@ -578,10 +578,10 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
             0xBF80_0000, // 224 s_nop 0 (v_cmpx_eq_u32 exec, 0, v19 in the title's code)
         ],
     },
-    // TV_Tiled_LocalLights 6f225b641c5b0708: the same tile and the same words as
-    // CS_TV_Tiled 5dc3b25986622949 above. EXEC holds the water lanes from 0x200
-    // (`s_andn2_b64 exec`; the lanes taken out on the way in are put back only for the wave
-    // sums of 0x580-0x700, which touch no LDS, and their `s_cbranch_execz` go to the
+    // The tiled water transmission pass with local lights 6f225b641c5b0708: the same tile and the
+    // same words as The tiled water transmission pass 5dc3b25986622949 above. EXEC holds the water
+    // lanes from 0x200 (`s_andn2_b64 exec`; the lanes taken out on the way in are put back only for
+    // the wave sums of 0x580-0x700, which touch no LDS, and their `s_cbranch_execz` go to the
     // `s_endpgm` at 0x5794); thread 0 alone (`v_cmpx_eq_u32 exec, 0, v19` at 0x238, EXEC put
     // back at 0x24c) writes LDS[0] = 0 and LDS[4] = -1 (0x244); `ds_min_u32` at 0x41c,
     // `ds_max_u32` at 0x454, `ds_read2_b32` at 0x4e4, the lanes picked by the coordinate bytes
@@ -597,10 +597,10 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
             0xBF80_0000, // 238 s_nop 0 (v_cmpx_eq_u32 exec, 0, v19 in the title's code)
         ],
     },
-    // TV_Tiled_LocalLights 6f225b641c5b0708 again (a second stretch of the same code): the loop
-    // over the light bits of one word, 0x3038-0x48bc, inside the loop over the words
-    // 0x2f50-0x48c4 ([`WHOLE`]). On entry s0 is the word's bits in range (0x301c: the
-    // exchanged first-lane read at 0x3018 ANDed with the wave OR at 0x2fe4), and the compiler
+    // The tiled water transmission pass with local lights 6f225b641c5b0708 again (a second stretch
+    // of the same code): the loop over the light bits of one word, 0x3038-0x48bc, inside the loop
+    // over the words 0x2f50-0x48c4 ([`WHOLE`]). On entry s0 is the word's bits in range (0x301c:
+    // the exchanged first-lane read at 0x3018 ANDed with the wave OR at 0x2fe4), and the compiler
     // carries the bits still to visit through a VGPR: `v_mov_b32 v105, s0` (0x3030) or
     // `v_mov_b32 v105, s6` (0x3038, s6 = s89 ^ s88 from 0x48b4) and back with
     // `v_readfirstlane_b32 s88, v105` (0x3040). The loop ends when one bit is left
@@ -630,19 +630,19 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
             // 303c s_nop 0; 3040 s_nop 0 (v_readfirstlane_b32 s88, v105)
         ],
     },
-    // CS_TransmissionVolumetrics 6871d6e4b3ac9a10, the transmission volumetrics for water
+    // The volumetric transmission pass 6871d6e4b3ac9a10, the transmission volumetrics for water
     // run over the whole half-size image (8x8 groups, one console wave, group ids x and y
-    // from s7 and s8), where CS_TV_Tiled 5dc3b25986622949 runs over a tile list: the title
-    // dispatches it directly at ceil(W/8) x ceil(H/8) of the half-size image (140x79 at a
-    // render size of 2227x1252). Each lane gathers two depths at 0xc0
+    // from s7 and s8), where the tiled water transmission pass 5dc3b25986622949 runs over a tile
+    // list: the title dispatches it directly at ceil(W/8) x ceil(H/8) of the half-size image
+    // (140x79 at a render size of 2227x1252). Each lane gathers two depths at 0xc0
     // and 0xc8: table +0x160 (the water depth) and +0x100 (a 1x1 fallback texture in the
     // runs looked at). At 0x100 the lanes whose first gather is all zero branch to 0x108; of them those
     // whose second is all zero too store their defaults at 0x178-0x180 and leave, the rest
     // run the first copy of the body (0x194 to 0x587c); the other lanes, those with water,
     // run the second copy (from 0x5880, EXEC from `s_andn2_b64 exec, s[80:81]`). The two
-    // copies are the same code. Each begins as CS_TV_Tiled's tile does: thread 0 alone
-    // (`v_or_b32 v20, v1, v0`, `v_cmpx_eq_u32 exec, 0, v20`, EXEC put back from s[14:15]
-    // after the store) writes LDS[0] = 0 and LDS[4] = -1 (`ds_write2_b32`, 0x1cc and
+    // copies are the same code. Each begins as the tiled water transmission pass's tile does:
+    // thread 0 alone (`v_or_b32 v20, v1, v0`, `v_cmpx_eq_u32 exec, 0, v20`, EXEC put back from
+    // s[14:15] after the store) writes LDS[0] = 0 and LDS[4] = -1 (`ds_write2_b32`, 0x1cc and
     // 0x58c4), the identities of the `ds_min_u32` into LDS[4] (0x3c0, 0x5ac0) and the
     // `ds_max_u32` into LDS[0] (0x414, 0x5b18), and the `ds_read2_b32` (0x4b4, 0x5ba8)
     // reads both back to pick the group's min and max lanes. Nothing else touches LDS.
@@ -650,11 +650,11 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
     // A group whose thread 0 is a dry pixel and whose other lanes are water runs the second
     // copy with nothing having written the two words: the min, the max and the lanes picked
     // come from undefined memory, and the group's texels of the transmission data are
-    // wrong (CS_Transmission cad2edef5ecea3ba then finds no weight at its taps and writes
+    // wrong (the transmission pass cad2edef5ecea3ba then finds no weight at its taps and writes
     // black 16x16 blocks of render pixels along the waterline). The replacement is each
-    // `v_cmpx`, as for CS_TV_Tiled: every lane of the copy writes the same two constants
-    // to the same two dwords before its `ds_min`/`ds_max`, since EXEC at those is a part of
-    // EXEC at the store. The first copy has no lanes where the second gather reads a zero
+    // `v_cmpx`, as for the tiled water transmission pass: every lane of the copy writes the same
+    // two constants to the same two dwords before its `ds_min`/`ds_max`, since EXEC at those is a
+    // part of EXEC at the store. The first copy has no lanes where the second gather reads a zero
     // texture, so no group runs both copies and inherits words from the other; where thread
     // 0 runs the copy the words are those it wrote before. v19 and v20 are written again
     // before any read (0x1d8 and 0x1e0; 0x5934 and 0x5a88), the `v_cmpx` writes no other
@@ -669,7 +669,7 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
             0xBF80_0000, // 1c0 s_nop 0 (v_cmpx_eq_u32 exec, 0, v20 in the title's code)
         ],
     },
-    // CS_TransmissionVolumetrics 6871d6e4b3ac9a10 again: the second copy's thread 0 store.
+    // The volumetric transmission pass 6871d6e4b3ac9a10 again: the second copy's thread 0 store.
     Code {
         len: 44800,
         fnv: 0x19f9_5310_bb6c_3a94,
@@ -680,7 +680,7 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
             0xBF80_0000, // 58b8 s_nop 0 (v_cmpx_eq_u32 exec, 0, v20 in the title's code)
         ],
     },
-    // CS_TransmissionVolumetrics_VolumePortalsOnly a10179ab7eda0dc3: the same program with
+    // The volumetric transmission pass (portals only) a10179ab7eda0dc3: the same program with
     // the same two copies and the same words (first copy `v_cmpx_eq_u32 exec, 0, v19` at
     // 0x1c0 before the `ds_write2_b32` at 0x1cc, v19 and v20 written again at 0x1e0 and
     // 0x1e8; second copy from 0x5714, the `v_cmpx` at 0x5728 before the store at 0x5734, v19
@@ -706,20 +706,20 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
             0xBF80_0000, // 5728 s_nop 0 (v_cmpx_eq_u32 exec, 0, v19 in the title's code)
         ],
     },
-    // VS_WaterResolveTiled_Variant 24abbd85477b8da6, the vertex program of the four water surface
-    // draws (PS_ResolveDeferred_0..3): six vertices for each 128x128 block of the screen, the
-    // block the vertex number / 6, two triangles that cover it. The corner comes from bits 1
-    // and 0 of the vertex number, after `v_cndmask_b32 v0, v0, v7, vcc` at 0x1d8 adds 2 to it
-    // (v7 = v0 + 2 at 0x1a4) for the vertices whose place in the block, v3 = v0 - 6 * block at
-    // 0x1c8, is above 2 (`v_cmp_lt_u32 vcc, 2, v3` at 0x1cc): places 0..5 take the corners of
-    // vertex numbers 0, 1, 2, 5, 6, 7 of the block's start, and the two triangles cover the
-    // block. The translation rebuilds vcc at 0x1cc from the mask tests whose results vcc held
-    // before (a chain of i1 selects over the block masks' bits and the user data flags, which
-    // reduces to the compare wherever a lane reaches it), and the host runs it as if the compare
-    // were false: in PIX's vertex outputs of a capture (frame at 2304x1296, the first of the four
-    // draws, 1188 vertices) places 3..5 take the corners of numbers 3, 4, 5, the second triangle
-    // of each block crosses the first, and half-blocks along a diagonal are never covered: the
-    // water's stencil and colour have diamond and rectangle holes there.
+    // The tiled water resolve vertex program 24abbd85477b8da6, the vertex program of the four water
+    // surface draws (the four deferred lighting resolve pixel programs): six vertices for each
+    // 128x128 block of the screen, the block the vertex number / 6, two triangles that cover it.
+    // The corner comes from bits 1 and 0 of the vertex number, after `v_cndmask_b32 v0, v0, v7,
+    // vcc` at 0x1d8 adds 2 to it (v7 = v0 + 2 at 0x1a4) for the vertices whose place in the block,
+    // v3 = v0 - 6 * block at 0x1c8, is above 2 (`v_cmp_lt_u32 vcc, 2, v3` at 0x1cc): places 0..5
+    // take the corners of vertex numbers 0, 1, 2, 5, 6, 7 of the block's start, and the two
+    // triangles cover the block. The translation rebuilds vcc at 0x1cc from the mask tests whose
+    // results vcc held before (a chain of i1 selects over the block masks' bits and the user data
+    // flags, which reduces to the compare wherever a lane reaches it), and the host runs it as if
+    // the compare were false: in PIX's vertex outputs of a capture (frame at 2304x1296, the first
+    // of the four draws, 1188 vertices) places 3..5 take the corners of numbers 3, 4, 5, the second
+    // triangle of each block crosses the first, and half-blocks along a diagonal are never covered:
+    // the water's stencil and colour have diamond and rectangle holes there.
     //
     // The replacement computes the same number without vcc: v3 = ((place + 1) >> 1) & 2 (2 for
     // places 3, 4, 5, 0 for 0, 1, 2) added to v0, with 6 * block as one `v_mul_u32_u24` (the

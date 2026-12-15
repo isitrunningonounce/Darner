@@ -2,8 +2,8 @@
 // an entry means); not part of the translator's identity (`crate::sources`): each
 // program's cache key takes what applies to it (`crate::emit::rules_for`).
 &[
-    // IrradianceCache_ShadowTrace_WithFar (wave32, 64-bit node test). Per thread a shadow
-    // ray from the probe's position towards the light (direction the negated constant
+    // The irradiance cache's shadow trace with far field (wave32, 64-bit node test). Per thread a
+    // shadow ray from the probe's position towards the light (direction the negated constant
     // vector at +0x110 of the constant buffer, t max the constant at +0x44): a near query,
     // then, when it missed and the far distance is past the near one, a far query against
     // the second structure from the moved origin with what is left of t max. Each walk
@@ -60,8 +60,8 @@
             },
         ],
     },
-    // CS_RaytraceShadows_Mixed (wave32, 64-bit node test). Per thread a shadow ray from the
-    // pixel's position, moved along its normal by a distance h the pixel's record holds,
+    // The ray-traced shadows (mixed form) (wave32, 64-bit node test). Per thread a shadow ray from
+    // the pixel's position, moved along its normal by a distance h the pixel's record holds,
     // towards the light (direction the negated constant vector at +0x110 of the constant
     // buffer at table +0, the same in every lane; t max a root constant; t min a hundredth
     // of h, in v7, which no walk writes). By a uniform root constant either the first
@@ -147,7 +147,7 @@
             },
         ],
     },
-    // LaserLightShadowRaytracing (wave32, 32-bit node tests: the top level walked by the
+    // The laser light shadows (wave32, 32-bit node tests: the top level walked by the
     // whole wave together, the bottom level per lane). Per thread a ray from a light's
     // origin along its normalised direction with t max from the light's record; the output
     // is t + 0.04 where a triangle was committed, else the largest float. Closest hit: a
@@ -186,10 +186,10 @@
             },
         ],
     },
-    // CS_GatherAlphaVBuffer_WithFar (wave32, 64-bit node tests). Per thread a ray from a cell
-    // of the view's grid along one of 16 directions, t max a constant (10000 when negative).
-    // Lanes outside a sphere trace the first structure alone (site 1); the others trace the
-    // second (site 2) and, where that commits nothing, the first again from where the ray
+    // The alpha visibility-buffer gather with far field (wave32, 64-bit node tests). Per thread a
+    // ray from a cell of the view's grid along one of 16 directions, t max a constant (10000 when
+    // negative). Lanes outside a sphere trace the first structure alone (site 1); the others trace
+    // the second (site 2) and, where that commits nothing, the first again from where the ray
     // leaves the sphere with what is left of t max (site 3); then every lane traces the
     // second structure straight up (site 4). Four copies of one walk, each a closest-hit
     // search with a candidate body: for each candidate the body reads a record of a title
@@ -410,24 +410,24 @@
             },
         ],
     },
-    // CS_Primary_GatherVBuffer_WithFar (wave32, 64-bit node tests). A wave is one probe, a lane one
-    // ray from the probe's position along one of the probe's directions. Eight copies of one walk
-    // against three structure views (table +0x80, the near structure; +0x40, the far one; +0xc0),
-    // each a closest-hit search whose opacity bits are the constant 2 (force non-opaque) with no
-    // culling and t min 0. A first phase traces, by a uniform word of the probe and whether the
-    // origin lies outside a sphere: the near structure alone (site 1), the far one alone (site 2), or
-    // the near one (site 5) and then, where it committed nothing, the far one from where the ray
-    // leaves the sphere with what is left of t max (site 8). A second phase, on the lanes the first
-    // left with no hit and no back face, traces again from a moved origin: the far structure alone
-    // (site 3), or the near one (site 4) and then the far one (site 6) as before. Last, some lanes
-    // trace the third view (site 7). Sites 1 to 6 and 8 run a candidate body: it reads a record of a
-    // title buffer at the candidate instance's contribution plus its geometry index and decides by
-    // its flag bits and the face whether to commit; it keeps the nearest t of some rejected classes
-    // (some with the instance's ID, or a word of the record index and primitive index) in registers
-    // of its own, which the code after X reads. A commit sets the committed registers from the
-    // candidate's and shortens t max; the walk goes on. After sites 1 to 6 and 8 the code reads
-    // the committed instance's contribution and index and the triangle's geometry and primitive
-    // (by the pointer's kind) through the committed pointers.
+    // The primary visibility-buffer gather with far field (wave32, 64-bit node tests). A wave is
+    // one probe, a lane one ray from the probe's position along one of the probe's directions.
+    // Eight copies of one walk against three structure views (table +0x80, the near structure;
+    // +0x40, the far one; +0xc0), each a closest-hit search whose opacity bits are the constant 2
+    // (force non-opaque) with no culling and t min 0. A first phase traces, by a uniform word of
+    // the probe and whether the origin lies outside a sphere: the near structure alone (site 1),
+    // the far one alone (site 2), or the near one (site 5) and then, where it committed nothing,
+    // the far one from where the ray leaves the sphere with what is left of t max (site 8). A
+    // second phase, on the lanes the first left with no hit and no back face, traces again from a
+    // moved origin: the far structure alone (site 3), or the near one (site 4) and then the far one
+    // (site 6) as before. Last, some lanes trace the third view (site 7). Sites 1 to 6 and 8 run a
+    // candidate body: it reads a record of a title buffer at the candidate instance's contribution
+    // plus its geometry index and decides by its flag bits and the face whether to commit; it keeps
+    // the nearest t of some rejected classes (some with the instance's ID, or a word of the record
+    // index and primitive index) in registers of its own, which the code after X reads. A commit
+    // sets the committed registers from the candidate's and shortens t max; the walk goes on. After
+    // sites 1 to 6 and 8 the code reads the committed instance's contribution and index and the
+    // triangle's geometry and primitive (by the pointer's kind) through the committed pointers.
     Entry {
         hash: 0x3592_426e_3e91_42d8,
         sites: &[
@@ -1330,7 +1330,7 @@
             },
         ],
     },
-    // CS_ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning_WithFar (wave32, 64-bit node
+    // The screen-probe ray tracer (binned, mixed form, far field) (wave32, 64-bit node
     // tests). A lane is one ray of a screen probe: its origin the probe's position, its direction
     // decoded from the ray's word, t max from a cascade search (10000 when negative). Lanes outside
     // a sphere trace the structure at s5-table +0x20 alone (site 1); the others trace the one at

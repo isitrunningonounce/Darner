@@ -30,17 +30,17 @@ const STRIPPED_GONE: &[u64] = include!("../src/emit/by_hash/stripped_gone.rs");
 #[test]
 fn tiled_shadows_without_cross_lane_code_are_lane_pairs() {
     let programs: [(u64, &str); 11] = [
-        (0x804b342cb4b9d1e9, "CS_ShadowRenderTiledMiscCB"),
-        (0x65de113e23fa4fdd, "CS_ShadowRenderTiledMisc"),
-        (0x466ec41d3f9d24c0, "CS_ShadowRenderTiledMiscPPPC"),
-        (0x56f3bf2d9388e5a7, "CS_ShadowRenderTiledMiscCBPPPC"),
-        (0x31d703207b51549a, "CS_ShadowRenderTiledMiscAlpha"),
-        (0x240cb516c1af0bc3, "CS_ShadowRenderTiledMiscHair"),
-        (0x1d44a723bdebbf27, "CS_ShadowRenderTiledMiscHairAlpha"),
-        (0xb4b0427232707598, "CS_ShadowRenderTiledMiscHairPPPC"),
-        (0xabd7a22106898c66, "CS_ShadowRenderTiledMiscHairAlphaPPPC"),
-        (0xab5455fc6abb804f, "CS_ShadowRenderTiledCascadesAlpha"),
-        (0xd7db57731ada919b, "CS_ShadowRenderTiledCascadesAlphaPPPC"),
+        (0x804b342cb4b9d1e9, "tiled shadows (misc, c)"),
+        (0x65de113e23fa4fdd, "tiled shadows (misc)"),
+        (0x466ec41d3f9d24c0, "tiled shadows (misc, p)"),
+        (0x56f3bf2d9388e5a7, "tiled shadows (misc, c, p)"),
+        (0x31d703207b51549a, "tiled shadows (misc, alpha)"),
+        (0x240cb516c1af0bc3, "tiled shadows (misc, hair)"),
+        (0x1d44a723bdebbf27, "tiled shadows (misc, alpha, hair)"),
+        (0xb4b0427232707598, "tiled shadows (misc, hair, p)"),
+        (0xabd7a22106898c66, "tiled shadows (misc, alpha, hair, p)"),
+        (0xab5455fc6abb804f, "tiled shadows (cascades, alpha)"),
+        (0xd7db57731ada919b, "tiled shadows (cascades, alpha, p)"),
     ];
     for (hash, name) in programs {
         let rule = WHOLE.iter().find(|e| e.0 == hash).map(|e| e.1);
