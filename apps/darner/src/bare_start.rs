@@ -61,28 +61,61 @@ pub(crate) fn running_under_wine() -> bool {
     }
 }
 
-/// Detach only a private no-argument launch console, after the title starts
-/// and only when stdout and stderr are already being copied to the play log.
-/// On Wine (including Proton), detaching can stop the play log mid-session.
+/// What becomes of the start's console once the title runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConsoleEnd {
+    /// Detached (`FreeConsole`): its window closes.
+    Detach,
+    /// Its window hidden, the console kept: under Wine (Proton) detaching can stop the play
+    /// log mid-session, so the window stayed open beside the game for the whole session.
+    Hide,
+}
+
+/// What to do with the console: only a private no-argument launch console (`ours`), and only
+/// once stdout and stderr are copied to the play log (`play_log_ready`).
+fn console_end(play_log_ready: bool, ours: bool, wine: bool) -> Option<ConsoleEnd> {
+    match (play_log_ready && ours, wine) {
+        (false, _) => None,
+        (true, false) => Some(ConsoleEnd::Detach),
+        (true, true) => Some(ConsoleEnd::Hide),
+    }
+}
+
+/// Closes a private no-argument launch console after the title starts and stdout and stderr
+/// are copied to the play log: detached on Windows, its window hidden under Wine.
 pub(crate) fn close_own_console_after_start(play_log_ready: bool) {
     #[cfg(windows)]
-    if play_log_ready && !running_under_wine() && console_is_ours() {
-        use windows_sys::Win32::System::Console::{
-            FreeConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
-        };
-        // SAFETY: this is our own console. The standard handles point to
-        // process-owned log pipes, not to the console being detached.
-        unsafe {
-            let out = GetStdHandle(STD_OUTPUT_HANDLE);
-            let err = GetStdHandle(STD_ERROR_HANDLE);
-            if FreeConsole() != 0 {
-                SetStdHandle(STD_OUTPUT_HANDLE, out);
-                SetStdHandle(STD_ERROR_HANDLE, err);
+    match console_end(play_log_ready, console_is_ours(), running_under_wine()) {
+        None => {}
+        Some(ConsoleEnd::Detach) => {
+            use windows_sys::Win32::System::Console::{
+                FreeConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
+            };
+            // SAFETY: this is our own console. The standard handles point to
+            // process-owned log pipes, not to the console being detached.
+            unsafe {
+                let out = GetStdHandle(STD_OUTPUT_HANDLE);
+                let err = GetStdHandle(STD_ERROR_HANDLE);
+                if FreeConsole() != 0 {
+                    SetStdHandle(STD_OUTPUT_HANDLE, out);
+                    SetStdHandle(STD_ERROR_HANDLE, err);
+                }
+            }
+        }
+        Some(ConsoleEnd::Hide) => {
+            use windows_sys::Win32::System::Console::GetConsoleWindow;
+            use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+            // SAFETY: a query, then hiding our own console's window; the console stays.
+            unsafe {
+                let window = GetConsoleWindow();
+                if !window.is_null() {
+                    ShowWindow(window, SW_HIDE);
+                }
             }
         }
     }
     #[cfg(not(windows))]
-    let _ = play_log_ready;
+    let _ = (play_log_ready, console_end);
 }
 
 /// Says `text` and, in a console of its own, waits for Enter before the window closes.
@@ -97,6 +130,18 @@ pub(crate) fn say_and_hold(text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_start_console_is_hidden_under_wine_and_detached_on_windows() {
+        // Under Proton the console's window stays beside the game unless it is hidden.
+        assert_eq!(console_end(true, true, true), Some(ConsoleEnd::Hide));
+        assert_eq!(console_end(true, true, false), Some(ConsoleEnd::Detach));
+        // Not ours (a shell's) or the play log not yet copying: left alone.
+        for wine in [false, true] {
+            assert_eq!(console_end(false, true, wine), None);
+            assert_eq!(console_end(true, false, wine), None);
+        }
+    }
 
     #[test]
     fn the_game_is_found_beside_the_program_first_then_in_the_named_folder() {
