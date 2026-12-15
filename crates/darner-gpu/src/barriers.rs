@@ -82,7 +82,8 @@
 
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_BARRIER_GROUP, D3D12_BARRIER_GROUP_0, D3D12_BARRIER_TYPE_GLOBAL, D3D12_BARRIER_TYPE_TEXTURE,
-    D3D12_GLOBAL_BARRIER, D3D12_TEXTURE_BARRIER, ID3D12GraphicsCommandList, ID3D12GraphicsCommandList7, ID3D12Resource,
+    D3D12_GLOBAL_BARRIER, D3D12_RESOURCE_BARRIER, D3D12_RESOURCE_BARRIER_TYPE_UAV, D3D12_TEXTURE_BARRIER,
+    ID3D12GraphicsCommandList, ID3D12GraphicsCommandList7, ID3D12Resource,
 };
 use windows::core::Interface;
 
@@ -912,6 +913,10 @@ pub(crate) fn describe(count: u32, groups: *const u8, read: &Read, recorded: &st
 /// A wait of the layer's own: what follows it, and why.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Wait {
+    /// Before the clamp's dispatch, with `DARNER_CLAMP_DRAIN=1` only
+    /// (`crate::indirect::clamp_drain`): everything earlier in the list
+    /// finishes first. Diagnostic: a hang that moves here is earlier work's.
+    ClampBefore,
     /// After the clamp's dispatch, before the executions read its scratch
     /// (`crate::indirect`).
     ClampAfter,
@@ -943,6 +948,11 @@ impl Wait {
     /// it), so such a wait names what follows by its sync.
     fn global(self) -> Global {
         match self {
+            // Access before any (COMMON), so any after; named by its sync.
+            Wait::ClampBefore => Global {
+                sync: [SYNC_ALL, SYNC_COMPUTE_SHADING],
+                access: [ACCESS_COMMON, ACCESS_COMMON],
+            },
             Wait::ClampAfter => Global {
                 sync: [SYNC_COMPUTE_SHADING, SYNC_EXECUTE_INDIRECT],
                 access: [ACCESS_UNORDERED_ACCESS, ACCESS_INDIRECT_ARGUMENT],
@@ -958,6 +968,7 @@ impl Wait {
     #[cfg(feature = "diagnostics")]
     fn name(self) -> &'static str {
         match self {
+            Wait::ClampBefore => "before a clamp (DARNER_CLAMP_DRAIN)",
             Wait::ClampAfter => "after a clamp",
             Wait::CopyBefore => "before a copy on the card",
             Wait::CopyBetween => "between the copies through a list buffer",
@@ -969,7 +980,8 @@ impl Wait {
     #[cfg(feature = "diagnostics")]
     fn site(self) -> usize {
         match self {
-            Wait::ClampAfter => stats::SITE_CLAMP_AFTER,
+            // (Counted with the wait after it.)
+            Wait::ClampBefore | Wait::ClampAfter => stats::SITE_CLAMP_AFTER,
             Wait::CopyBefore => stats::SITE_COPY_BEFORE,
             Wait::CopyBetween => stats::SITE_COPY_BETWEEN,
             Wait::CopyAfter => stats::SITE_COPY_AFTER,
@@ -978,13 +990,32 @@ impl Wait {
     }
 }
 
+impl Wait {
+    /// Whether it is recorded as a legacy UAV barrier of no resource
+    /// instead of its global barrier: the clamp's waits with
+    /// `DARNER_CLAMP_LEGACY=1` (`legacy`, `crate::indirect::clamp_legacy`).
+    /// The scratch the clamp writes is named by no barrier of either kind,
+    /// so the two kinds meet on no resource in the list.
+    fn legacy_uav(self, legacy: bool) -> bool {
+        legacy && matches!(self, Wait::ClampBefore | Wait::ClampAfter)
+    }
+}
+
 /// Records the wait `wait` of the layer's own into `list`: its global
-/// barrier ([`Wait::global`]).
+/// barrier ([`Wait::global`]), or a legacy UAV barrier of no resource
+/// ([`Wait::legacy_uav`]).
 pub(crate) fn wait(list: &HostList, wait: Wait) {
     list.noted_barrier();
+    let legacy = wait.legacy_uav(crate::indirect::clamp_legacy());
     #[cfg(feature = "diagnostics")]
     {
-        let line = || format!("wait (ours, {}): global {}", wait.name(), wait.global().text());
+        let line = || {
+            if legacy {
+                format!("wait (ours, {}): legacy UAV barrier, no resource (DARNER_CLAMP_LEGACY)", wait.name())
+            } else {
+                format!("wait (ours, {}): global {}", wait.name(), wait.global().text())
+            }
+        };
         if wait == Wait::Dump {
             // (Not the dump's draw's number for what follows.)
             crate::capture::keep_last_op(|| list.note_op(line));
@@ -995,7 +1026,15 @@ pub(crate) fn wait(list: &HostList, wait: Wait) {
     }
     #[cfg(feature = "diagnostics")]
     crate::passes::by(wait.site());
-    record(&list.list7, &[wait.global()], &[]);
+    if legacy {
+        // A UAV barrier of no resource: every unordered-access write before
+        // it ends before any access after it.
+        let barrier = D3D12_RESOURCE_BARRIER { Type: D3D12_RESOURCE_BARRIER_TYPE_UAV, ..Default::default() };
+        // SAFETY: an open list; the barrier names no resource.
+        unsafe { list.list.ResourceBarrier(&[barrier]) };
+    } else {
+        record(&list.list7, &[wait.global()], &[]);
+    }
 }
 
 /// One `Barrier` call of the global barriers `globals` and the texture
@@ -1663,5 +1702,32 @@ mod tests {
             false,
         );
         assert_eq!(sync, SYNC_ALL);
+    }
+
+    #[test]
+    fn the_wait_before_a_clamp_drains_everything_and_is_a_legal_global() {
+        let g = Wait::ClampBefore.global();
+        assert_eq!(g, Global { sync: [SYNC_ALL, SYNC_COMPUTE_SHADING], access: [ACCESS_COMMON, ACCESS_COMMON] });
+        // D3D12: no sync NONE with an access; access before COMMON wants
+        // access after COMMON.
+        for w in [Wait::ClampBefore, Wait::ClampAfter, Wait::CopyBefore, Wait::CopyBetween, Wait::CopyAfter] {
+            let g = w.global();
+            assert!(g.sync[0] != SYNC_NONE && g.sync[1] != SYNC_NONE);
+            if g.access[0] == ACCESS_COMMON {
+                assert_eq!(g.access[1], ACCESS_COMMON);
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_clamp_waits_go_legacy_and_only_when_asked() {
+        for w in [Wait::ClampBefore, Wait::ClampAfter] {
+            assert!(w.legacy_uav(true));
+            assert!(!w.legacy_uav(false));
+        }
+        for w in [Wait::CopyBefore, Wait::CopyBetween, Wait::CopyAfter] {
+            assert!(!w.legacy_uav(true));
+            assert!(!w.legacy_uav(false));
+        }
     }
 }
