@@ -2591,6 +2591,13 @@ pub(crate) fn present(
     p.earlier = Some(view);
     p.warp = Some(warp);
     RESETS.fetch_add(u64::from(reset), Relaxed);
+    // A reset (camera cut, a skipped frame before, the title's own reset):
+    // the generator was told to start over and may leave the generated
+    // pictures as they were, which hold an older frame. Show the title's own.
+    if reset && reset_shows_kept() {
+        p.show(host, Shown::Kept);
+        return true;
+    }
     GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
     crate::host::frames_generated();
     // The first generated frame now; the others and the title's own at
@@ -2619,6 +2626,13 @@ pub(crate) fn before_resize() {
     p.anew = true;
     p.earlier = None;
     p.wait();
+}
+
+/// `DARNER_FG_RESET_KEPT` (on by default; `0` turns it off): a reset frame
+/// shows the title's own picture, not the generated ones.
+fn reset_shows_kept() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DARNER_FG_RESET_KEPT").map_or(true, |v| v.trim() != "0"))
 }
 
 /// Whether the steps between shown pictures start when the card has made
