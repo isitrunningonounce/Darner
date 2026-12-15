@@ -320,12 +320,11 @@ fn hook(hwnd: HWND) {
 /// Sogou, etc.) never pop up candidate boxes or intercept WASD/Shift keys
 /// during gameplay. Opt out with `DARNER_IME_DETACH=0`.
 fn detach_ime(hwnd: HWND) {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let enabled = *ENABLED.get_or_init(|| {
-        std::env::var("DARNER_IME_DETACH").ok().as_deref().map(str::trim) != Some("0")
-            // Darner's ENGLISH KEYBOARD detaches it in any case.
-            || super::ime::wanted()
-    });
+    // Read at each focus (rare): ENGLISH KEYBOARD changes at run time.
+    static DETACH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let enabled = *DETACH.get_or_init(|| std::env::var("DARNER_IME_DETACH").ok().as_deref().map(str::trim) != Some("0"))
+        // Darner's ENGLISH KEYBOARD detaches it in any case.
+        || super::ime::wanted();
     if !enabled || hwnd.is_null() {
         return;
     }

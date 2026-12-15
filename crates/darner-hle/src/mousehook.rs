@@ -102,19 +102,29 @@ fn parse_direct_camera(value: Option<&str>) -> bool {
 }
 
 /// Direct 1:1 mouse camera is on by default when mouse and keyboard are active,
-/// unless opted out via `DARNER_MOUSE_CAMERA=stick|0|off|false|emulated`.
-///
+/// unless opted out via `DARNER_MOUSE_CAMERA=stick|0|off|false|emulated` (read
+/// at the start: the hook is placed then or never).
+static CAMERA_ALLOWED: LazyLock<bool> =
+    LazyLock::new(|| parse_direct_camera(std::env::var("DARNER_MOUSE_CAMERA").ok().as_deref()));
+
 /// F1 > Controls > DIRECT MOUSE AIM is this switch too: `DARNER_NATIVE_MOUSE=0`
-/// (Darner's name for it) keeps the mouse on the right stick whatever
-/// `DARNER_MOUSE_CAMERA` says.
-static WANTED: LazyLock<bool> = LazyLock::new(|| {
-    native_mouse_wanted(std::env::var("DARNER_NATIVE_MOUSE").ok().as_deref())
-        && parse_direct_camera(std::env::var("DARNER_MOUSE_CAMERA").ok().as_deref())
-});
+/// (Darner's name for it) keeps the mouse on the right stick. Read again when
+/// F1 changes it (`darner_core::live`): the hook stays in and lets the motion
+/// through only while it is on.
+fn native_mouse_now() -> bool {
+    static ON: darner_core::live::Live<bool> =
+        darner_core::live::Live::new(|| native_mouse_wanted(std::env::var("DARNER_NATIVE_MOUSE").ok().as_deref()));
+    ON.get()
+}
 
 /// `DARNER_NATIVE_MOUSE`: on unless `0` (Darner's DIRECT MOUSE AIM, on by default).
 fn native_mouse_wanted(value: Option<&str>) -> bool {
     value.is_none_or(|v| v.trim() != "0")
+}
+
+/// Whether the camera hook is in and DIRECT MOUSE AIM is on now.
+fn on() -> bool {
+    BASE.load(Ordering::Relaxed) != 0 && native_mouse_now()
 }
 /// Radians per count at `sensitivity = 1.0` (`DARNER_MOUSE_CAMERA_SENS`).
 static CAMERA_SENS: LazyLock<f32> = LazyLock::new(|| {
@@ -222,8 +232,15 @@ fn bytes(base: usize, rva: usize, n: usize) -> Vec<u8> {
     unsafe { std::slice::from_raw_parts((base + rva) as *const u8, n) }.to_vec()
 }
 
-/// Whether the direct 1:1 mouse camera hook is installed (`DARNER_MOUSE_CAMERA=direct`).
+/// Whether the direct 1:1 mouse camera turns the camera: its hook is installed
+/// (`DARNER_MOUSE_CAMERA=direct`) and DIRECT MOUSE AIM is on now.
 pub fn active() -> bool {
+    BASE.load(Ordering::Acquire) != 0 && native_mouse_now()
+}
+
+/// Whether the direct 1:1 mouse camera hook is installed, whatever DIRECT
+/// MOUSE AIM says now (it can be turned on at run time).
+pub fn hooked() -> bool {
     BASE.load(Ordering::Acquire) != 0
 }
 
@@ -252,7 +269,7 @@ fn cached_radial_wheel_active() -> bool {
 
 /// Raw mouse motion (counts), from `WM_INPUT` while the mouse is captured.
 pub fn add_motion(dx: i32, dy: i32) {
-    if BASE.load(Ordering::Relaxed) != 0 {
+    if on() {
         CAM_DX.fetch_add(dx, Ordering::Relaxed);
         CAM_DY.fetch_add(dy, Ordering::Relaxed);
         SUM_DX.fetch_add(i64::from(dx), Ordering::Relaxed);
@@ -270,7 +287,7 @@ static LAST_ZOOM: [AtomicU32; 2] = [AtomicU32::new(0x3F80_0000), AtomicU32::new(
 /// (`darner_gpu::dlss::framewarp`): the title asked for the camera lately, and no wheel or
 /// menu of ours is open. Otherwise nothing it learned of the camera carries on.
 fn looks() -> bool {
-    if BASE.load(Ordering::Relaxed) == 0 || cached_radial_wheel_active() || crate::settings::menu_open() {
+    if !on() || cached_radial_wheel_active() || crate::settings::menu_open() {
         return false;
     }
     let last = LAST_LOOK_US.load(Ordering::Relaxed);
@@ -315,7 +332,7 @@ pub fn clear_motion() {
 /// title asked for the camera lately, and no weapon / radio wheel is open.
 /// Otherwise the mouse goes to the right stick.
 pub fn camera_live() -> bool {
-    if BASE.load(Ordering::Relaxed) == 0 || mouse::right_stick_mouse_active() {
+    if !on() || mouse::right_stick_mouse_active() {
         return false;
     }
     let last = LAST_LOOK_US.load(Ordering::Relaxed);
@@ -375,7 +392,7 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
     // SAFETY: `after_code`'s return-address slot on the stack.
     unsafe { *slot = ret };
 
-    if !mouse::mouse_captured() {
+    if !mouse::mouse_captured() || !native_mouse_now() {
         clear_motion();
         LAST_LOOK_US.store(now_us(), Ordering::Relaxed);
         return;
@@ -597,7 +614,7 @@ pub unsafe fn install(base: usize) {
         // SAFETY: as above; it checks its own bytes.
         unsafe { linearlook::install(base, image_size(base)) };
     }
-    if !*WANTED {
+    if !*CAMERA_ALLOWED {
         return;
     }
     if found != LOOK_PULL_PROLOGUE {

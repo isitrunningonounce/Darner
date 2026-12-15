@@ -29,7 +29,7 @@ fn wants_dark(mode: Mode, apps_use_light_theme: Option<u32>) -> Option<bool> {
 }
 
 #[cfg(windows)]
-pub(crate) use imp::{apply, apply_for_setting};
+pub(crate) use imp::{apply, apply_for_setting, reapply};
 
 #[cfg(windows)]
 mod imp {
@@ -64,6 +64,27 @@ mod imp {
         let Some(dark) = wants_dark(Mode::parse(setting.as_deref()), apps_use_light_theme()) else {
             return;
         };
+        set_dark(hwnd, dark);
+    }
+
+    /// F1 changed DARK TITLE BAR: the game window's title bar follows at once
+    /// (Off gives it back the light one Windows draws).
+    pub(crate) fn reapply() {
+        use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+        let setting = std::env::var("DARNER_DARK_TITLE").ok();
+        let dark = wants_dark(Mode::parse(setting.as_deref()), apps_use_light_theme()).unwrap_or(false);
+        // SAFETY: plain queries; the menu is open in the game's window, which is in front.
+        unsafe {
+            let hwnd = wm::GetForegroundWindow();
+            let mut pid = 0u32;
+            wm::GetWindowThreadProcessId(hwnd, &mut pid);
+            if !hwnd.is_null() && pid == GetCurrentProcessId() {
+                set_dark(hwnd, dark);
+            }
+        }
+    }
+
+    fn set_dark(hwnd: HWND, dark: bool) {
         let value = i32::from(dark);
         let ok = unsafe {
             let set = |attribute: u32| {

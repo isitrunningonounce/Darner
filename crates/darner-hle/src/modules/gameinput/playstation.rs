@@ -146,11 +146,12 @@ fn parse_trigger_setting(raw: Option<&str>) -> TriggerSetting {
     }
 }
 
+/// `DARNER_DS_TRIGGERS`, read again when F1 changes it (`darner_core::live`).
 fn trigger_setting() -> TriggerSetting {
-    static SETTING: std::sync::LazyLock<TriggerSetting> = std::sync::LazyLock::new(|| {
+    static SETTING: darner_core::live::Live<TriggerSetting> = darner_core::live::Live::new(|| {
         parse_trigger_setting(std::env::var("DARNER_DS_TRIGGERS").ok().as_deref())
     });
-    *SETTING
+    SETTING.get()
 }
 
 /// Trimmed boolean flag parser (`1`/`on`/`true`/`yes`).
@@ -178,23 +179,11 @@ static RELEASING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 
 /// Whether the startup trigger/notch/rumble hooks should be placed (active
 /// immediately if a pad is present or forced on, otherwise in standby until a
-/// PlayStation pad connects). `false` when `DARNER_DS_TRIGGERS=0`, or in auto
-/// mode when `DARNER_DUALSENSE=0`.
+/// PlayStation pad connects, or until F1 turns the triggers or the PlayStation
+/// pads on). `false` only when the user set `DARNER_DS_TRIGGERS=0` themselves:
+/// Off from F1 places them switched off, so that the row works at run time.
 pub(super) fn hooks_enabled() -> bool {
-    match trigger_setting() {
-        TriggerSetting::Off => false,
-        TriggerSetting::ForceOn | TriggerSetting::Test | TriggerSetting::Demo => true,
-        TriggerSetting::Auto => {
-            #[cfg(windows)]
-            {
-                mode() != Mode::Off
-            }
-            #[cfg(not(windows))]
-            {
-                false
-            }
-        }
-    }
+    trigger_setting() != TriggerSetting::Off || crate::settings::by_menu("DARNER_DS_TRIGGERS")
 }
 
 /// `DARNER_DS_TRIGGERS=0`: disable adaptive triggers, title light bar, R2 notch and PS5 rumble curve.
@@ -647,6 +636,12 @@ pub(super) fn install_hook() {
 
 #[cfg(windows)]
 static ORIGINAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether the trigger hooks are in (F1's trigger row then works at run time).
+#[cfg(windows)]
+pub(super) fn hooks_placed() -> bool {
+    ORIGINAL.load(std::sync::atomic::Ordering::Acquire) != 0
+}
 
 #[cfg(windows)]
 unsafe extern "system" fn apply_hook(
@@ -1135,26 +1130,26 @@ fn parse_dualsense_mode(raw: Option<&str>) -> Mode {
 
 /// `DARNER_DUALSENSE`, named before the DualShock 4 was read and kept for
 /// both: 0 reads no PlayStation pad, 1 reads them beside XInput's pads, and
-/// anything else only while XInput lists none.
+/// anything else only while XInput lists none. Read again when F1 changes it
+/// (`darner_core::live`).
 #[cfg(windows)]
 pub(super) fn mode() -> Mode {
-    static MODE: std::sync::LazyLock<Mode> = std::sync::LazyLock::new(|| {
+    static MODE: darner_core::live::Live<Mode> = darner_core::live::Live::new(|| {
         parse_dualsense_mode(std::env::var("DARNER_DUALSENSE").ok().as_deref())
     });
-    *MODE
+    MODE.get()
 }
 
-/// Whether PlayStation capacitive touchpad world-map navigation should keep
-/// the `mapmouse` map camera hooks installed even under `DARNER_CONTROLS=pad`.
-pub(crate) fn touchpad_map_enabled() -> bool {
-    #[cfg(windows)]
-    {
-        mode() != Mode::Off && super::touchpad::mode().map_enabled()
+/// F1 changed DUALSENSE, CONTROLS or the trigger row: the trigger hooks
+/// follow at once, and the pad seen connected is looked for again.
+#[cfg(windows)]
+pub(super) fn settings_changed() {
+    use std::sync::atomic::Ordering;
+    CONNECTED_NOW.store(present(), Ordering::Release);
+    if !enabled() {
+        clear_effects();
     }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    sync_active_hooks();
 }
 
 /// Whether a PlayStation pad (DualSense, DualSense Edge or DualShock 4) is

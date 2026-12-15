@@ -694,7 +694,9 @@ pub(super) fn fixed(i: usize) -> bool {
     }
     match STARTS[i].first {
         Some(first) if first.starts_with("--") => std::env::args().any(|a| a == first || a.starts_with(&format!("{first}="))),
-        Some(var) => std::env::var_os(var).is_some_and(|v| !v.is_empty()) && !SET_BY_MENU.lock().unwrap_or_else(|e| e.into_inner()).contains(&var),
+        // Set by the user, or because of the Controls choice (a DualSense picked
+        // fixes its pads and prompts), not from the menu's own row.
+        Some(var) => std::env::var_os(var).is_some_and(|v| !v.is_empty()) && (!by_menu(var) || follows_var(var)),
         None => false,
     }
 }
@@ -800,6 +802,110 @@ pub fn set_by_controller(var: &'static str) {
     SET_BY_CONTROLLER.lock().unwrap_or_else(|e| e.into_inner()).push(var);
 }
 
+/// Whether `var` was set from the menu (its file at the start, or a row since),
+/// not by the user.
+pub fn by_menu(var: &str) -> bool {
+    SET_BY_MENU.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|v| *v == var)
+}
+
+/// Rows whose feature reads its variable again when F1 sets it
+/// (`darner_core::live`): they change at once ([`set_live_row`]).
+pub(super) const LIVE_ROWS: &[&str] = &[
+    "controls",
+    "prompts",
+    "dualsense",
+    "ds_triggers",
+    "mouse_capture",
+    "menu_mouse",
+    "bindings_only",
+    "wheel_hold",
+    "wheel_sensitivity",
+    "map_drag_invert",
+    "map_drag_sensitivity",
+    "native_mouse",
+    "english_keyboard",
+    "generic_pads",
+    "hid_pads",
+    // Display and info, audio, Memory: read per frame, per present or per poll.
+    "stretch",
+    "pace",
+    "pause_idle",
+    "skip_start",
+    "keep_awake",
+    "dark_title",
+    "dsp_gain",
+    "texture_no_wait",
+    "ram_trim",
+];
+
+/// Whether row `key` changes at once (see [`LIVE_ROWS`]); the trigger row only
+/// once its hooks are in.
+pub(super) fn live_row(key: &str) -> bool {
+    LIVE_ROWS.contains(&key) && (key != "ds_triggers" || crate::modules::gameinput::dualsense_triggers_live())
+}
+
+/// The variable's value for row `o` at its value `to`, as `darner run` sets it
+/// at the start: none for the row's default (the feature's own default).
+fn live_value(o: &Start, to: usize) -> Option<&'static str> {
+    let value = o.values[to].0;
+    (to != default_of(o) && !value.is_empty()).then_some(value)
+}
+
+/// Sets `var` from the menu at once (`darner_core::live`).
+fn set_live_var(var: &'static str, value: Option<&str>) {
+    darner_core::live::set(var, value);
+    if !by_menu(var) {
+        set_by_menu(var);
+    }
+}
+
+/// Row `o` (one of [`LIVE_ROWS`], not fixed by the user's variable) set to its
+/// value `to`: its variable at once, and what follows it.
+fn set_live_row(s: &State, o: &Start, to: usize) {
+    let Some(var) = o.first else { return };
+    set_live_var(var, live_value(o, to));
+    match o.key {
+        "controls" => {
+            // A DualSense picked shows PlayStation prompts and reads the
+            // PlayStation pads; another choice gives both rows back to the
+            // menu. Variables the user set stay as they are.
+            let dualsense = o.values[to].0 == "dualsense";
+            for (row, forced) in [("dualsense", "1"), ("prompts", "playstation")] {
+                let Some(r) = start(row) else { continue };
+                let var = STARTS[r].first.unwrap_or_default();
+                let user_set = std::env::var_os(var).is_some() && !by_menu(var) && !follows_var(var);
+                if user_set {
+                    continue;
+                }
+                if dualsense {
+                    darner_core::live::set(var, Some(forced));
+                    if !follows_var(var) {
+                        set_by_controller(var);
+                    }
+                } else {
+                    SET_BY_CONTROLLER.lock().unwrap_or_else(|e| e.into_inner()).retain(|v| *v != var);
+                    set_live_var(var, live_value(&STARTS[r], current(s, r)));
+                }
+            }
+            crate::modules::gameinput::mouse::controls_changed();
+            crate::modules::gameinput::dualsense_settings_changed();
+        }
+        "dualsense" | "ds_triggers" => {
+            crate::modules::gameinput::dualsense_settings_changed();
+        }
+        "english_keyboard" => crate::modules::ime::changed(),
+        "keep_awake" => crate::awake::set_live(),
+        #[cfg(windows)]
+        "dark_title" => crate::modules::theme::reapply(),
+        _ => {}
+    }
+}
+
+/// Whether `var` was set because of the Controls choice.
+fn follows_var(var: &str) -> bool {
+    SET_BY_CONTROLLER.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|v| *v == var)
+}
+
 /// Whether row `i` is fixed because of the Controls choice ([`set_by_controller`]).
 pub(super) fn follows_controller(i: usize) -> bool {
     STARTS[i].first.is_some_and(|v| SET_BY_CONTROLLER.lock().unwrap_or_else(|e| e.into_inner()).contains(&v))
@@ -879,6 +985,17 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
         // Also at once, as Alt+Enter does.
         let now = darner_gpu::set_borderless(value == "borderless");
         println!("settings       menu: display_mode -> {}{}", name(o.values[to].1), if now { "" } else { " at the next start" });
+        return;
+    }
+    if o.key == "perf_overlay" {
+        // At once, as PANEL SHOWN and F9 do, and kept for the next start.
+        darner_gpu::overlay::perf::set_size(darner_gpu::overlay::perf::Size::of(to as u32));
+        println!("settings       menu: perf_overlay -> {}", name(o.values[to].1));
+        return;
+    }
+    if live_row(o.key) {
+        set_live_row(s, o, to);
+        println!("settings       menu: {} -> {}", o.key, name(o.values[to].1));
         return;
     }
     if o.key == "ds_trigger_strength" {
@@ -1283,6 +1400,24 @@ mod tests {
         assert_eq!(adapter_token(&cards, "nvidia", Some("NVIDIA RTX 5090")).as_deref(), Some("#2"));
         assert_eq!(adapter_token(&cards, "5090", Some("NVIDIA RTX 4060")).as_deref(), Some("#1"));
         assert_eq!(adapter_token(&cards, "no card is called this", None), None);
+    }
+
+    /// The rows that change at once: each a menu row with its variable, whose
+    /// default leaves the variable unset as `darner run` does at the start, and
+    /// whose other values are the variable's words.
+    #[test]
+    fn live_rows_set_their_variable_as_the_start_does() {
+        for key in LIVE_ROWS {
+            let i = start(key).unwrap_or_else(|| panic!("{key} is a start row"));
+            let o = &STARTS[i];
+            assert_eq!(o.store, Store::Menu, "{key}");
+            assert!(o.first.is_some_and(|v| v.starts_with("DARNER_")), "{key}");
+            assert_eq!(live_value(o, default_of(o)), None, "{key}");
+            for to in (0..o.values.len()).filter(|&to| to != default_of(o)) {
+                assert_eq!(live_value(o, to), Some(o.values[to].0), "{key}");
+            }
+        }
+        assert_eq!(live_value(&STARTS[start("controls").unwrap()], 3), Some("dualsense"));
     }
 
     /// KEY PRESS STRENGTH's rows: kept in `controls.ini`, full (and the 5 % step) first,

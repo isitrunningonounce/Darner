@@ -541,9 +541,10 @@ struct Ui {
 static UI: Mutex<Ui> = Mutex::new(Ui { cursor: None, buttons: Vec::new(), wheel: None });
 
 pub(crate) fn enabled() -> bool {
-    static WANTED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(||
+    // F1 > Controls > MENU MOUSE, read again when F1 changes it (`darner_core::live`).
+    static WANTED: darner_core::live::Live<bool> = darner_core::live::Live::new(||
         std::env::var_os("DARNER_MENU_MOUSE").is_none_or(|v| v != "0"));
-    *WANTED && mouse::darner_menu_controls()
+    WANTED.get() && mouse::darner_menu_controls()
 }
 
 fn take_cursor() -> Option<[f32; 2]> {

@@ -30,14 +30,14 @@ const WAIT_MOST: Duration = Duration::from_millis(100);
 /// Whether reads go on without waiting for a remap: on unless
 /// `DARNER_TEXTURE_NO_WAIT=0`.
 pub(crate) fn on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
+    static ON: darner_core::live::Live<bool> = darner_core::live::Live::new(|| {
         let on = on_from(std::env::var("DARNER_TEXTURE_NO_WAIT").ok().as_deref());
         if !on {
             tracing::info!("reads of title memory wait for a remap to end (DARNER_TEXTURE_NO_WAIT=0)");
         }
         on
-    })
+    });
+    ON.get()
 }
 
 fn on_from(value: Option<&str>) -> bool {

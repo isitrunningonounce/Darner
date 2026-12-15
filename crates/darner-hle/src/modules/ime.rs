@@ -13,10 +13,55 @@ use std::sync::OnceLock;
 /// The English (US) layout's handle: language 0x0409, layout 0x0409.
 const ENGLISH_US: usize = 0x0409_0409;
 
-/// `DARNER_IME_ENGLISH`: on only when `1`.
+/// `DARNER_IME_ENGLISH`: on only when `1`; read again when F1 changes it
+/// (`darner_core::live`).
 pub(crate) fn wanted() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| is_on(std::env::var("DARNER_IME_ENGLISH").ok().as_deref()))
+    static ON: darner_core::live::Live<bool> =
+        darner_core::live::Live::new(|| is_on(std::env::var("DARNER_IME_ENGLISH").ok().as_deref()));
+    ON.get()
+}
+
+/// The layout the window had before English (US) replaced it, to go back to
+/// when F1 turns ENGLISH KEYBOARD off (0: none replaced).
+static BEFORE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// F1 changed ENGLISH KEYBOARD: the whole process takes English (US) at once,
+/// or the layout it had before goes back.
+pub(crate) fn changed() {
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::Ordering;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse as kb;
+        let to = if wanted() { english() } else { BEFORE.swap(0, Ordering::Relaxed) };
+        if to != 0 {
+            // SAFETY: an installed layout's handle; for the whole process, so any
+            // thread may ask it.
+            unsafe { kb::ActivateKeyboardLayout(to as kb::HKL, kb::KLF_SETFORPROCESS) };
+        }
+    }
+}
+
+/// The installed English (US) layout's handle (0: none installed).
+#[cfg(windows)]
+fn english() -> usize {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse as kb;
+    static ENGLISH: OnceLock<usize> = OnceLock::new();
+    *ENGLISH.get_or_init(|| {
+        // SAFETY: a count query, then the list read into room for it.
+        unsafe {
+            let n = kb::GetKeyboardLayoutList(0, std::ptr::null_mut()).max(0) as usize;
+            let mut list = vec![std::ptr::null_mut(); n];
+            let got = kb::GetKeyboardLayoutList(list.len() as i32, list.as_mut_ptr()).max(0) as usize;
+            let handles: Vec<usize> = list.iter().take(got).map(|&h| h as usize).collect();
+            match english_of(&handles) {
+                Some(h) => h,
+                None => {
+                    tracing::warn!("english keyboard: no English (US) layout is installed, the layout is left as it is");
+                    0
+                }
+            }
+        }
+    })
 }
 
 fn is_on(value: Option<&str>) -> bool {
@@ -37,24 +82,13 @@ pub(crate) fn english_layout(hwnd: *mut c_void) {
         return;
     }
     use windows_sys::Win32::UI::Input::KeyboardAndMouse as kb;
-    static ENGLISH: OnceLock<usize> = OnceLock::new();
-    let layout = *ENGLISH.get_or_init(|| {
-        // SAFETY: a count query, then the list read into room for it.
-        unsafe {
-            let n = kb::GetKeyboardLayoutList(0, std::ptr::null_mut()).max(0) as usize;
-            let mut list = vec![std::ptr::null_mut(); n];
-            let got = kb::GetKeyboardLayoutList(list.len() as i32, list.as_mut_ptr()).max(0) as usize;
-            let handles: Vec<usize> = list.iter().take(got).map(|&h| h as usize).collect();
-            match english_of(&handles) {
-                Some(h) => h,
-                None => {
-                    tracing::warn!("english keyboard: no English (US) layout is installed, the layout is left as it is");
-                    0
-                }
-            }
-        }
-    });
+    let layout = english();
     if layout != 0 {
+        // SAFETY: the calling thread's own layout, then an installed layout's handle.
+        let before = unsafe { kb::GetKeyboardLayout(0) } as usize;
+        if before != layout {
+            BEFORE.store(before, std::sync::atomic::Ordering::Relaxed);
+        }
         // SAFETY: an installed layout's handle.
         unsafe { kb::ActivateKeyboardLayout(layout as kb::HKL, 0) };
     }

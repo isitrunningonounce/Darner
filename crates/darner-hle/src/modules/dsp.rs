@@ -62,8 +62,8 @@ fn gain_of(value: Option<&str>) -> f32 {
 }
 
 fn gain() -> f32 {
-    static GAIN_SET: OnceLock<f32> = OnceLock::new();
-    *GAIN_SET.get_or_init(|| gain_of(std::env::var("DARNER_DSP_GAIN").ok().as_deref()))
+    static GAIN_SET: darner_core::live::Live<f32> = darner_core::live::Live::new(|| gain_of(std::env::var("DARNER_DSP_GAIN").ok().as_deref()));
+    GAIN_SET.get()
 }
 
 fn reverb_enabled() -> bool {

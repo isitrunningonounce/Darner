@@ -173,7 +173,7 @@ pub fn run(
     //       screen included (key caps after a key or the mouse; PlayStation
     //       symbols after a DualSense/DS4; stock Xbox prompts after another
     //       pad). Until anything is used, as below.
-    //     otherwise, chosen once at start:
+    //     otherwise (each read again when F1 changes it):
     //       DARNER_CONTROLS=mnk                      -> keyboard key caps
     //       DARNER_CONTROLS=pad (Gamepad)            -> stock Xbox prompts, always
     //       DARNER_CONTROLS=dualsense                -> PlayStation prompts, always
@@ -185,47 +185,27 @@ pub fn run(
     //   DARNER_PROMPTS=xbox: keep stock Xbox prompts
     {
         use darner_game::prompts::Style;
-        let asked = prompts_asked(std::env::var_os("DARNER_PROMPTS").as_deref());
-        let at_start = match asked {
-            PromptsAsked::Auto => auto_prompt_style(),
-            PromptsAsked::Xbox => None,
-            PromptsAsked::Forced(style) => Some(style),
-        };
-        let live = asked == PromptsAsked::Auto
-            && darner_hle::modules::gameinput::mouse::controls_mode()
-                == darner_hle::modules::gameinput::mouse::ControlsMode::Auto;
-        let plan: Option<(Vec<Style>, darner_game::prompts::hook::Pick, &str)> = if live {
-            Some((
-                vec![Style::KeyCaps, Style::PlayStation],
-                Box::new(move || {
-                    follow_last_input(darner_hle::modules::gameinput::last_input(), at_start)
-                }),
-                "Following the last device used",
-            ))
-        } else {
-            at_start.map(|style| {
-                let label = match style {
-                    Style::PlayStation => "PlayStation symbols",
-                    Style::KeyCaps => "Keyboard key caps",
-                };
-                let pick: darner_game::prompts::hook::Pick = Box::new(move || Some(style));
-                (vec![style], pick, label)
-            })
-        };
-        if let Some((styles, pick, label)) = plan {
-            if styles.contains(&Style::KeyCaps)
-                && darner_hle::modules::gameinput::mouse::mnk_enabled()
-            {
-                darner_game::prompts::use_bound_keys(
-                    darner_hle::modules::gameinput::mouse::bound_keys(),
-                );
-            }
-
-            if let Some(b) = build {
-                match unsafe { darner_game::prompts::hook::install(&image, b.key_prompts, styles, pick) } {
-                    Ok(()) => println!("prompts        {label}: hook placed"),
-                    Err(refused) => println!("prompts        {label}: {refused}"),
-                }
+        use darner_hle::modules::gameinput::mouse::{self, ControlsMode};
+        // F1 changes BUTTON PROMPTS and CONTROLS at run time (`darner_core::live`):
+        // the icon movie carries every look and each load (and each icon on
+        // screen) asks [`live_prompt_style`] which one shows.
+        if prompts_asked(std::env::var_os("DARNER_PROMPTS").as_deref()) == PromptsAsked::Auto
+            && mouse::controls_mode() == ControlsMode::Auto
+        {
+            // Asked now, as before the title runs: an empty XInput slot is slow
+            // to answer.
+            let _ = AUTO_AT_START.set(auto_prompt_style());
+        }
+        let styles = vec![Style::KeyCaps, Style::PlayStation];
+        let pick: darner_game::prompts::hook::Pick = Box::new(live_prompt_style);
+        if mouse::mnk_enabled() {
+            darner_game::prompts::use_bound_keys(mouse::bound_keys());
+        }
+        if let Some(b) = build {
+            let label = "Following F1 and the last device used";
+            match unsafe { darner_game::prompts::hook::install(&image, b.key_prompts, styles, pick) } {
+                Ok(()) => println!("prompts        {label}: hook placed"),
+                Err(refused) => println!("prompts        {label}: {refused}"),
             }
         }
         darner_hle::modules::gameinput::install_dualsense_triggers();
@@ -378,7 +358,8 @@ pub fn run(
     // The screen stays on while the title runs (`DARNER_KEEP_AWAKE=0`: the power
     // plan's own timeout): the pad's input reaches the title through GameInput's
     // synthetic pad, which the system's activity timer never counts.
-    let _awake = if darner_hle::awake::asked() {
+    // Kept by the layer, so that F1 can take or let go of it at run time.
+    darner_hle::awake::keep(if darner_hle::awake::asked() {
         let held = darner_hle::awake::hold();
         println!(
             "display        {}",
@@ -388,7 +369,7 @@ pub fn run(
     } else {
         println!("display        the power plan's own screen timeout (DARNER_KEEP_AWAKE=0)");
         None
-    };
+    });
     // SAFETY: imports are bound; from here on we run title code.
     let main =
         unsafe { image.clone().spawn_main(dlls, darner_hle::modules::placement::title_thread)? };
@@ -941,6 +922,47 @@ fn prompts_asked(value: Option<&std::ffi::OsStr>) -> PromptsAsked {
     }
 }
 
+/// What a pad at the start says under BUTTON PROMPTS: Auto and CONTROLS: Auto
+/// ([`auto_prompt_style`]), asked at the start or when first needed.
+static AUTO_AT_START: std::sync::OnceLock<Option<darner_game::prompts::Style>> = std::sync::OnceLock::new();
+
+/// The prompts one load of the icon movie shows now, as F1 has BUTTON PROMPTS
+/// (`DARNER_PROMPTS`) and CONTROLS (`DARNER_CONTROLS`; DualSense sets
+/// `DARNER_PROMPTS=playstation`) now: Xbox, PlayStation or key caps when
+/// asked for; under Auto key caps for Keyboard & Mouse, the stock Xbox
+/// prompts for Gamepad, else the last device used.
+fn live_prompt_style() -> Option<darner_game::prompts::Style> {
+    use darner_hle::modules::gameinput;
+    static ASKED: darner_core::live::Live<PromptsAsked> =
+        darner_core::live::Live::new(|| prompts_asked(std::env::var_os("DARNER_PROMPTS").as_deref()));
+    live_style_of(ASKED.get(), gameinput::mouse::controls_mode(), || {
+        follow_last_input(gameinput::last_input(), *AUTO_AT_START.get_or_init(auto_prompt_style))
+    })
+}
+
+/// [`live_prompt_style`] of what is `asked`, the controls `mode` and, under
+/// Auto, what the last device used `follows`.
+fn live_style_of(
+    asked: PromptsAsked,
+    mode: darner_hle::modules::gameinput::mouse::ControlsMode,
+    follows: impl FnOnce() -> Option<darner_game::prompts::Style>,
+) -> Option<darner_game::prompts::Style> {
+    use darner_game::prompts::Style;
+    use darner_hle::modules::gameinput::mouse::ControlsMode;
+    match asked {
+        PromptsAsked::Xbox => None,
+        PromptsAsked::Forced(style) => Some(style),
+        PromptsAsked::Auto => match mode {
+            ControlsMode::Mnk => Some(Style::KeyCaps),
+            // A controller picked in F1 > Controls fixes its prompts: Gamepad
+            // shows Xbox ones (DualSense forces PlayStation ones through
+            // `DARNER_PROMPTS=playstation`).
+            ControlsMode::Pad => None,
+            ControlsMode::Auto => follows(),
+        },
+    }
+}
+
 /// The prompt style `DARNER_PROMPTS=auto` picks, once at start: key caps when
 /// mouse & keyboard is asked for (`DARNER_CONTROLS=mnk`) or no controller is
 /// connected, PlayStation symbols for a DualSense/DS4, else the stock Xbox
@@ -1021,6 +1043,26 @@ mod prompt_style_tests {
     use darner_hle::modules::gameinput::LastInput;
     use darner_hle::modules::gameinput::mouse::ControlsMode;
     use std::ffi::OsStr;
+
+    /// F1's BUTTON PROMPTS and CONTROLS, as they are now, pick each load's look.
+    #[test]
+    fn the_prompts_follow_f1_as_it_is_now() {
+        use super::live_style_of;
+        let never = || -> Option<Style> { panic!("the last device is asked only under Auto") };
+        assert_eq!(live_style_of(PromptsAsked::Xbox, ControlsMode::Mnk, never), None);
+        assert_eq!(
+            live_style_of(PromptsAsked::Forced(Style::PlayStation), ControlsMode::Auto, never),
+            Some(Style::PlayStation)
+        );
+        assert_eq!(live_style_of(PromptsAsked::Auto, ControlsMode::Mnk, never), Some(Style::KeyCaps));
+        assert_eq!(live_style_of(PromptsAsked::Auto, ControlsMode::Pad, never), None);
+        assert_eq!(live_style_of(PromptsAsked::Auto, ControlsMode::Auto, || Some(Style::PlayStation)), Some(Style::PlayStation));
+        // Controls: DualSense sets `DARNER_PROMPTS=playstation`, read as asked.
+        assert_eq!(
+            live_style_of(prompts_asked(Some(OsStr::new("playstation"))), ControlsMode::Pad, never),
+            Some(Style::PlayStation)
+        );
+    }
 
     #[test]
     fn prompts_variable_maps_each_word_to_its_style() {

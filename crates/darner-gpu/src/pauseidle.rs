@@ -35,8 +35,7 @@ fn parse_config(secs: Option<&str>, fps: Option<&str>) -> Option<Config> {
 }
 
 fn config() -> Option<Config> {
-    static CFG: OnceLock<Option<Config>> = OnceLock::new();
-    *CFG.get_or_init(|| {
+    static CFG: darner_core::live::Live<Option<Config>> = darner_core::live::Live::new(|| {
         let secs = std::env::var("DARNER_PAUSE_IDLE_SECS").ok();
         let fps = std::env::var("DARNER_PAUSE_IDLE_FPS").ok();
         let cfg = parse_config(secs.as_deref(), fps.as_deref());
@@ -48,7 +47,8 @@ fn config() -> Option<Config> {
             );
         }
         cfg
-    })
+    });
+    CFG.get()
 }
 
 #[derive(Default)]

@@ -84,9 +84,11 @@ pub(super) fn is_stadia_ids(vendor: u16, product: u16) -> bool {
 }
 
 /// Whether HID pads are looked for (`DARNER_HID_PADS=0`: not).
+/// Read again when F1 changes it (`darner_core::live`).
 pub(super) fn wanted() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("DARNER_HID_PADS").is_none_or(|v| v != "0"))
+    static ON: darner_core::live::Live<bool> =
+        darner_core::live::Live::new(|| std::env::var_os("DARNER_HID_PADS").is_none_or(|v| v != "0"));
+    ON.get()
 }
 
 /// The pad's newest state, starting the reader on first use.
@@ -131,7 +133,9 @@ impl Drop for Pad {
 
 fn reader() {
     loop {
-        if let Some(pad) = open_pad() {
+        if wanted()
+            && let Some(pad) = open_pad()
+        {
             read_reports(&pad, None);
         }
         *READING.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -148,7 +152,8 @@ fn read_reports(pad: &Pad, until: Option<std::time::Instant>) {
     let mut last: Option<Reading> = None;
     let mut last_usages: Vec<u16> = Vec::new();
     loop {
-        if until.is_some_and(|t| std::time::Instant::now() > t) {
+        // F1 turned STADIA CONTROLLER off: the pad is let go at its next report.
+        if until.is_some_and(|t| std::time::Instant::now() > t) || (until.is_none() && !wanted()) {
             return;
         }
         let mut read = 0u32;

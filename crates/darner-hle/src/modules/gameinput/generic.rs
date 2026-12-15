@@ -514,6 +514,9 @@ mod host {
         raw: Raw,
         /// `None` until the first report.
         state: Option<PadState>,
+        /// The Stadia controller's ids: the Stadia reader's once STADIA
+        /// CONTROLLER is on (`DARNER_HID_PADS`).
+        stadia: bool,
     }
 
     /// The open pads, in the order they were found.
@@ -799,6 +802,17 @@ mod host {
 
     /// Opens the pads not open yet, each with a reader thread.
     fn scan() {
+        // F1 changed a variable (`darner_core::live`): the devices left to
+        // the other readers are looked at again, and a Stadia controller read
+        // here goes to its own reader once STADIA CONTROLLER is on.
+        static SEEN: AtomicU64 = AtomicU64::new(0);
+        let now = darner_core::live::generation();
+        if SEEN.swap(now, Ordering::Relaxed) != now {
+            others().clear();
+            if super::super::stadia::wanted() {
+                lock().retain(|pad| !pad.stadia);
+            }
+        }
         let paths = hid_paths();
         others().retain(|path| paths.contains(path));
         // A pad whose device is gone is forgotten, so it holds nothing down:
@@ -862,6 +876,7 @@ mod host {
                 layout,
                 raw: Raw::default(),
                 state: None,
+                stadia: super::super::stadia::is_stadia_ids(vendor, product),
             });
             let reader = Reader {
                 id,
