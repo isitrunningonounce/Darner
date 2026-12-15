@@ -966,6 +966,8 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
         options.num_back_buffers = buffers();
         options.color_width = size[0];
         options.color_height = size[1];
+        // Ask for the estimate of the memory DLSS-G will take (logged once; nothing else changes).
+        options.flags = abi::DLSSG_REQUEST_VRAM_ESTIMATE;
         let mut s = abi::DlssgState::default();
         // SAFETY: a structure to fill, options informing the estimate.
         let code = functions.dlssg_get_state.map_or(-1, |get| unsafe { get(&viewport, &mut s, &options) });
@@ -974,6 +976,12 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
         state.native_most = native_most;
         state.most = crate::mfg::effective_max_generated(native_most).clamp(1, 5);
         tracing::info!(most = state.most, native_most, code, "Streamline: DLSS Frame Generation: most frames generated to each on this card");
+        tracing::info!(
+            estimated_vram_mb = s.estimated_vram_usage_in_bytes >> 20,
+            width = size[0],
+            height = size[1],
+            "Streamline: DLSS Frame Generation: memory estimate (0 when the runtime gave none)"
+        );
     } else if on && state.native_most != 0 && !state.stepped_down {
         let refreshed = crate::mfg::effective_max_generated(state.native_most).clamp(1, 5);
         if refreshed != state.most {
