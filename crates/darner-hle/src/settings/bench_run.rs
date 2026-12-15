@@ -75,6 +75,27 @@ static LIVE: Mutex<Option<Live>> = Mutex::new(None);
 /// The player's profile has looked for a result to show.
 static NOTE_LOOKED: AtomicBool = AtomicBool::new(false);
 
+/// The trainer's Invincible switch as the player had it before the run turned it on
+/// (`None`: the run has not touched it in this process).
+static GOD_BEFORE: Mutex<Option<bool>> = Mutex::new(None);
+
+/// Keeps the character alive for the whole run (each flight ends with a fall that killed
+/// him): the trainer's Invincible switch on, in memory only, so `trainer.ini` is never
+/// written. `false` puts the player's own choice back.
+fn god_mode(on: bool) {
+    let Some(i) = crate::trainer::action_index("invincible") else { return };
+    let mut before = GOD_BEFORE.lock().unwrap_or_else(|e| e.into_inner());
+    if on {
+        if before.is_none() {
+            *before = Some(crate::trainer::is_on(i));
+            println!("benchmark      trainer Invincible on for the run (trainer ready: {})", crate::trainer::ready());
+        }
+        crate::trainer::set_on(i, true);
+    } else if let Some(was) = before.take() {
+        crate::trainer::set_on(i, was);
+    }
+}
+
 /// The shared data folder: the settings file's.
 fn data_of(s: &State) -> Option<PathBuf> {
     s.path.parent().map(std::path::Path::to_path_buf)
@@ -182,6 +203,7 @@ fn advance(s: &mut State, live: &mut Live, now: Instant) {
     match live.step {
         Step::Boot => {
             if let Some(world) = darner_gpu::world_since() {
+                god_mode(true);
                 let at = (live.first + STAND_AFTER_START).max(world + STAND_AFTER_WORLD);
                 live.step = Step::Stand { at };
                 display::toast("Benchmark • World loaded, standing up");
@@ -465,6 +487,7 @@ fn finish(s: &mut State, live: &mut Live) {
 fn conclude(s: &mut State, live: &mut Live, slot: Option<(usize, &str)>, note: &str) {
     route::stop_driven();
     optimise::set_standing_push(false);
+    god_mode(false);
     live.step = Step::Over;
     match optimise::end(&live.data, slot, note) {
         Ok(()) => println!("benchmark      ended: {note}; the settings file was put back"),
@@ -481,5 +504,24 @@ fn conclude(s: &mut State, live: &mut Live, slot: Option<(usize, &str)>, note: &
         display::toast(&format!(
             "{note} • Restart the game to return to your profile."
         ));
+    }
+}
+
+#[cfg(test)]
+mod god_tests {
+    #[test]
+    fn god_mode_turns_invincible_on_and_puts_the_players_choice_back() {
+        let i = crate::trainer::action_index("invincible").expect("the trainer has Invincible");
+        crate::trainer::set_on(i, false);
+        super::god_mode(true);
+        assert!(crate::trainer::is_on(i));
+        super::god_mode(true);
+        super::god_mode(false);
+        assert!(!crate::trainer::is_on(i), "the player had it off");
+        crate::trainer::set_on(i, true);
+        super::god_mode(true);
+        super::god_mode(false);
+        assert!(crate::trainer::is_on(i), "the player had it on");
+        crate::trainer::set_on(i, false);
     }
 }
