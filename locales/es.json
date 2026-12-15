@@ -95,6 +95,7 @@
         "look.bind.handbrake": "Freno de mano al conducir (A)",
         "look.bind.headlights": "Faros (en vehículo)",
         "look.bind.horn": "Claxon (en vehículo)",
+        "look.bind.nitrous": "Nitro (en vehículo)",
         "look.bind.interact": "Interactuar (cruceta derecha)",
         "look.bind.jump": "Cuerpo a cuerpo (X)",
         "look.bind.left_stick_drag": "Arrastre de puzle: stick izquierdo (mantener)",

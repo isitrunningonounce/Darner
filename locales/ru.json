@@ -91,6 +91,7 @@
     "look.bind.handbrake": "Ручной тормоз за рулём (A)",
     "look.bind.headlights": "Фары (в машине)",
     "look.bind.horn": "Гудок (в машине)",
+    "look.bind.nitrous": "Закись азота (в машине)",
     "look.bind.interact": "Взаимодействие (крестовина вправо)",
     "look.bind.jump": "Ближний бой (X)",
     "look.bind.left_stick_drag": "Головоломка: левый стик (удерживать)",

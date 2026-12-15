@@ -97,6 +97,7 @@
         "look.bind.handbrake": "Handbremse beim Fahren (A)",
         "look.bind.headlights": "Scheinwerfer (im Fahrzeug)",
         "look.bind.horn": "Hupe (im Fahrzeug)",
+        "look.bind.nitrous": "Lachgas (im Fahrzeug)",
         "look.bind.interact": "Interagieren (Steuerkreuz rechts)",
         "look.bind.jump": "Nahkampf (X)",
         "look.bind.left_stick_drag": "Rätsel ziehen: linker Stick (halten)",

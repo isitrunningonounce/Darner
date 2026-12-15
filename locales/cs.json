@@ -86,6 +86,7 @@
         "look.bind.handbrake": "Ruční brzda (A)",
         "look.bind.headlights": "Světlomety (ve vozidle)",
         "look.bind.horn": "Klakson (ve vozidle)",
+        "look.bind.nitrous": "Nitro (ve vozidle)",
         "look.bind.interact": "Interakce (směrový kříž doprava)",
         "look.bind.jump": "Útok zblízka (X)",
         "look.bind.left_stick_drag": "Posun v hádance: levá páčka (podržet)",

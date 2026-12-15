@@ -97,6 +97,7 @@
         "look.bind.handbrake": "Frein à main en conduite (A)",
         "look.bind.headlights": "Phares (en véhicule)",
         "look.bind.horn": "Klaxon (en véhicule)",
+        "look.bind.nitrous": "Nitro (en véhicule)",
         "look.bind.interact": "Interagir (croix droite)",
         "look.bind.jump": "Corps à corps (X)",
         "look.bind.left_stick_drag": "Glisser d’énigme : stick gauche (maintenir)",

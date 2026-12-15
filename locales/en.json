@@ -94,6 +94,7 @@
         "look.bind.handbrake": "Driving handbrake (A)",
         "look.bind.headlights": "Headlights (in vehicle)",
         "look.bind.horn": "Horn (in vehicle)",
+        "look.bind.nitrous": "Nitrous (in vehicle)",
         "look.bind.interact": "Interact (D-pad Right)",
         "look.bind.jump": "Melee (X)",
         "look.bind.left_stick_drag": "Puzzle drag: left stick (hold)",

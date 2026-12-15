@@ -97,6 +97,7 @@
         "look.bind.handbrake": "驾驶手刹 (A)",
         "look.bind.headlights": "车灯（车内）",
         "look.bind.horn": "喇叭（车内）",
+        "look.bind.nitrous": "氮气加速（车内）",
         "look.bind.interact": "互动（方向键右）",
         "look.bind.jump": "近战 (X)",
         "look.bind.left_stick_drag": "谜题拖动：左摇杆（按住）",
