@@ -170,15 +170,34 @@ pub fn status() -> String {
     }
 }
 
-/// The calls while the mode is on. A change of what is asked for is given
-/// to the driver first.
-/// The mode asked for; at least on while Streamline generates frames,
-/// which needs Reflex.
+/// The mode asked for; at least on while DLSS frame generation runs: Streamline's needs
+/// Reflex, and Darner's own (through NGX) holds frames back as long as its generated ones
+/// are shown, which Reflex's sleep keeps from adding to the input's wait.
 fn wanted_now() -> u8 {
-    let wanted = WANTED.load(Relaxed);
-    if wanted == Mode::Off as u8 && crate::slfg::live() && crate::dlssfg::asked_count() != 0 { Mode::On as u8 } else { wanted }
+    promoted(WANTED.load(Relaxed), dlss_generating())
 }
 
+/// Whether DLSS frame generation runs now: Streamline's, or Darner's own with DLSS.
+fn dlss_generating() -> bool {
+    (crate::slfg::live() && crate::dlssfg::asked_count() != 0)
+        || (crate::dlssfg::generated_each() != 0 && crate::dlssfg::running() == Some(crate::dlssfg::Generator::Dlss))
+}
+
+/// `wanted`, at least on while DLSS frame generation runs; Boost stays Boost.
+fn promoted(wanted: u8, dlss_generating: bool) -> u8 {
+    if wanted == Mode::Off as u8 && dlss_generating {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::info!("Reflex: on while DLSS frame generation runs, though asked off (said once)");
+        }
+        Mode::On as u8
+    } else {
+        wanted
+    }
+}
+
+/// The calls while the mode is on. A change of what is asked for is given
+/// to the driver first.
 fn api() -> Option<&'static Api> {
     let wanted = wanted_now();
     if GIVEN.load(Relaxed) != wanted {
@@ -259,6 +278,11 @@ fn load() -> Result<Api, String> {
         }
         tracing::info!("Reflex: through Streamline (its frame generation needs Streamline's Reflex and PCL markers)");
         return Ok(Api { streamline: true, device: 0, set_sleep_mode: unused_mode, sleep: unused_sleep, marker: unused_marker });
+    }
+    // NVAPI is NVIDIA's: on another card (an NVIDIA driver installed beside it, a second
+    // adapter) its sleep would wait on a device that is not the one presenting.
+    if !darner_shader::emit::host_nvidia() {
+        return Err("Reflex needs an NVIDIA card; this one is not".into());
     }
     let name: Vec<u16> = "nvapi64.dll\0".encode_utf16().collect();
     // SAFETY: a terminated name.
@@ -494,6 +518,8 @@ pub(crate) fn presenting() -> u64 {
 
 /// The present [`present_begin`] opened has been made.
 pub(crate) fn present_end(frame: u64) {
+    // A later present outside the title's (frame generation's own) carries no frame of it.
+    PRESENTING.store(0, Relaxed);
     if frame != 0
         && let Some(api) = api()
     {
@@ -572,6 +598,15 @@ pub(crate) mod testing {
 #[cfg(test)]
 mod tests {
     use super::parse_sleep_enabled;
+
+    #[test]
+    fn reflex_is_on_while_dlss_frame_generation_runs() {
+        use super::{Mode, promoted};
+        assert_eq!(promoted(Mode::Off as u8, true), Mode::On as u8);
+        assert_eq!(promoted(Mode::Off as u8, false), Mode::Off as u8);
+        assert_eq!(promoted(Mode::Boost as u8, true), Mode::Boost as u8);
+        assert_eq!(promoted(Mode::On as u8, false), Mode::On as u8);
+    }
 
     #[test]
     fn reflex_sleep_defaults_on_and_honors_disable_values() {
