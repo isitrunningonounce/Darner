@@ -205,6 +205,8 @@ pub(super) fn install_with(
 }
 
 pub(super) fn fetch(kind: Kind, to: &Path) -> Result<PathBuf> {
+    // The TLS crypto is ring (`Cargo.toml`); already installed by an earlier call is fine.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .https_only(true)
         .max_redirects(5)
