@@ -14,6 +14,9 @@ const NORMAL_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
 
 const SOURCE: &str = r#"
 #define RS "RootConstants(num32BitConstants=44, b0), DescriptorTable(SRV(t0, numDescriptors=5), UAV(u0)), UAV(u1), UAV(u2)"
+// isfinite by its bits (exponent all ones: infinite or NaN), for vectors too: Wine's own compiler
+// (vkd3d-shader) has no isfinite in shader model 5.
+#define finite(x) ((asuint(x) & 0x7f800000u) != 0x7f800000u)
 cbuffer Constants : register(b0) {
     uint2 size;
     float2 motion_scale;
@@ -41,12 +44,12 @@ float2 virtual_motion(uint2 texel, float hardware_depth, float distance, float2 
     // The inverse projection maps this clip point to a direction with world w = 0.
     float4 clip = float4(ndc, -depth_bias, 1.0);
     if (distance != 65504.0 && distance != asfloat(0x7f7fffff)) {
-        if (!isfinite(distance) || distance <= 0.0 || distance >= 65504.0
-                || !isfinite(hardware_depth) || hardware_depth < 0.0 || hardware_depth > 1.0) {
+        if (!finite(distance) || distance <= 0.0 || distance >= 65504.0
+                || !finite(hardware_depth) || hardware_depth < 0.0 || hardware_depth > 1.0) {
             return primary;
         }
         float primary_z = depth_scale / (hardware_depth + depth_bias);
-        if (!isfinite(primary_z) || primary_z <= 0.0) {
+        if (!finite(primary_z) || primary_z <= 0.0) {
             return primary;
         }
         float ray_length = length(float3(ndc / projection_scale, 1.0));
@@ -55,19 +58,24 @@ float2 virtual_motion(uint2 texel, float hardware_depth, float distance, float2 
             + float4(moved.xy * projection_scale, moved.z * depth_bias, -moved.z);
     }
     float4 previous = mul(clip, clip_to_previous);
-    if (!all(isfinite(previous)) || previous.w <= 1e-6) {
+    if (!all(finite(previous)) || previous.w <= 1e-6) {
         return primary;
     }
     float2 delta = previous.xy / previous.w - ndc;
     float2 motion = delta * ndc_to_uv / motion_scale;
-    return all(isfinite(motion)) ? motion : primary;
+    return all(finite(motion)) ? motion : primary;
 }
 
 Texture2D<float> scene_depth_in : register(t4);
 // Three words a texel of the reflection trace's hits (read only).
-RWByteAddressBuffer hit_words : register(u1);
+RWStructuredBuffer<uint> hit_words : register(u1);
 // `object_motion.rs`: the count, then each instance's transform now and at the upscaling before.
-RWByteAddressBuffer instance_pairs : register(u2);
+RWStructuredBuffer<uint> instance_pairs : register(u2);
+// Dwords at byte addresses (multiples of 4), as `object_motion.rs` keeps them: Wine's own compiler
+// (vkd3d-shader) has no Load on RWByteAddressBuffer. The same root UAVs take either.
+#define LD(b, a) b[(a) >> 2]
+#define LD3(b, a) uint3(b[(a) >> 2], b[((a) >> 2) + 1], b[((a) >> 2) + 2])
+#define LD4(b, a) uint4(b[(a) >> 2], b[((a) >> 2) + 1], b[((a) >> 2) + 2], b[((a) >> 2) + 3])
 
 // The step of the mirror image of the point the texel's reflection ray hit, back to the upscaling
 // before, in view axes: the hit instance's own motion, mirrored at the reflecting surface (after
@@ -80,16 +88,16 @@ float3 reflected_object_motion(uint2 texel, float hardware_depth, float distance
     }
     // (Each read lies inside its buffer whatever the compiler does with the tests around it: the
     // pairs hold 32768 instances.)
-    uint3 hit = hit_words.Load3(12 * min(texel.y * size.x + texel.x, max(hit_texels, 1) - 1));
+    uint3 hit = LD3(hit_words, 12 * min(texel.y * size.x + texel.x, max(hit_texels, 1) - 1));
     uint instance = hit.y >> 17;
-    if ((hit.z & 0xa0000000) != 0x80000000 || instance >= instance_pairs.Load(0)) {
+    if ((hit.z & 0xa0000000) != 0x80000000 || instance >= LD(instance_pairs, 0)) {
         return 0.0;
     }
     float z = depth_scale / (hardware_depth + depth_bias);
     float3x3 to_view = (float3x3)world_to_view;
     float3 normal = mul(world_normal, to_view);
     float squared = dot(normal, normal);
-    if (!isfinite(z) || z <= 0.0 || !(squared > 0.5)) {
+    if (!finite(z) || z <= 0.0 || !(squared > 0.5)) {
         return 0.0;
     }
     normal /= sqrt(squared);
@@ -104,8 +112,8 @@ float3 reflected_object_motion(uint2 texel, float hardware_depth, float distance
     uint pair = 16 + 96 * instance;
     float4 now[3], before[3];
     for (uint r = 0; r < 3; ++r) {
-        now[r] = asfloat(instance_pairs.Load4(pair + 16 * r));
-        before[r] = asfloat(instance_pairs.Load4(pair + 48 + 16 * r));
+        now[r] = asfloat(LD4(instance_pairs, pair + 16 * r));
+        before[r] = asfloat(LD4(instance_pairs, pair + 48 + 16 * r));
     }
     float3 offset = at - float3(now[0].w, now[1].w, now[2].w);
     float3 c0 = cross(now[1].xyz, now[2].xyz);
@@ -138,7 +146,7 @@ groupshared float3 sm_n[12][12];
 float neighbourhood_distance(uint2 texel, uint2 local, float hardware_depth, float3 n, float distance) {
     float z = depth_scale / (hardware_depth + depth_bias);
     float nn = dot(n, n);
-    if (!isfinite(z) || z <= 0.0 || nn < 0.5) {
+    if (!finite(z) || z <= 0.0 || nn < 0.5) {
         return distance;
     }
     float3 view_n = mul(n, (float3x3)world_to_view);
@@ -159,7 +167,7 @@ float neighbourhood_distance(uint2 texel, uint2 local, float hardware_depth, flo
             }
             float zq = sm_z[ly][lx];
             float3 nq = sm_n[ly][lx];
-            if (!isfinite(zq) || abs(zq - z) > depth_tol || dot(n, nq) < 0.9 * sqrt(nn * dot(nq, nq))) {
+            if (!finite(zq) || abs(zq - z) > depth_tol || dot(n, nq) < 0.9 * sqrt(nn * dot(nq, nq))) {
                 continue;
             }
             if (d >= 65504.0) {
@@ -192,7 +200,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 id : SV_D
     float surface = 1.0;
     if (in_bounds) {
         float2 primary = motion_in.Load(int3(id.xy, 0));
-        primary = all(isfinite(primary)) ? primary : 0.0;
+        primary = all(finite(primary)) ? primary : 0.0;
         depth = depth_in.Load(int3(id.xy, 0));
         float scene_depth = scene_depth_in.Load(int3(id.xy, 0));
         bool is_glass = scene_depth != depth;
@@ -477,6 +485,15 @@ fn encode(
 mod tests {
     use super::*;
     use super::super::{IDENTITY, invert};
+
+    #[test]
+    fn the_source_avoids_what_wines_compiler_cannot_build() {
+        // vkd3d-shader (Proton's d3dcompiler_47) has no Load on RWByteAddressBuffer and no isfinite
+        // in shader model 5: Ray Reconstruction's motion passes were not made under Proton.
+        let code: String = super::SOURCE.lines().filter(|l| !l.trim_start().starts_with("//")).collect();
+        assert!(!code.contains("RWByteAddressBuffer"));
+        assert!(!code.contains("isfinite("));
+    }
 
     #[test]
     fn compiles_virtual_reflection_motion_shader_and_checks_scale() {
