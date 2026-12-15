@@ -1223,11 +1223,15 @@ mod tests {
         for patched in [false, true] {
             // A real executable caller preserving Windows nonvolatile RSI/RDI.
             // The relative layout matches the native success/error block.
+            // From the top of the address space, as an image would be: Wine
+            // hands out the lowest free address, right below its heap's 1 GiB
+            // reservation, with no page free within `rel32` reach for the stub.
+            const MEM_TOP_DOWN: u32 = 0x0010_0000;
             let page = unsafe {
                 VirtualAlloc(
                     std::ptr::null(),
                     4096,
-                    MEM_COMMIT | MEM_RESERVE,
+                    MEM_COMMIT | MEM_RESERVE | MEM_TOP_DOWN,
                     PAGE_READWRITE,
                 )
             };
@@ -1825,10 +1829,13 @@ mod tests {
         // alignment/shadow space, and whole CALL instruction at +6. No other
         // thread executes this allocation; it is freed after both calls finish.
         unsafe {
+            // From the top, as in the test above: under Wine the lowest free
+            // page has no room for the relay within `rel32` reach.
+            const MEM_TOP_DOWN: u32 = 0x0010_0000;
             let page = Page(VirtualAlloc(
                 std::ptr::null(),
                 4096,
-                MEM_COMMIT | MEM_RESERVE,
+                MEM_COMMIT | MEM_RESERVE | MEM_TOP_DOWN,
                 PAGE_READWRITE,
             ));
             assert!(!page.0.is_null());
