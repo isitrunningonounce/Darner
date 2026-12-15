@@ -342,7 +342,7 @@
         "look.bind.look_down": "向下看（右搖桿）",
         "look.bind.look_left": "向左看（右搖桿）",
         "look.bind.look_right": "向右看（右搖桿）",
-        "look.section.actions": "動作",
+        "look.section.actions": "操作",
         "look.section.binding_options": "按鍵綁定選項",
         "look.start.menu_mouse.label": "在遊戲選單中使用滑鼠",
         "look.start.menu_mouse.about": "Darner 配置：用滑鼠指向、點選遊戲選單，並操作世界地圖。",
