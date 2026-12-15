@@ -27,6 +27,8 @@ const NV_ENTRIES: &[&str] = &[
     "bin/x64/sl.pcl.dll",
     "bin/x64/nvngx_dlss.dll",
     "bin/x64/nvngx_dlssg.dll",
+    // Ray Reconstruction's model: `get-nvidia-sdks.ps1` takes it too.
+    "bin/x64/nvngx_dlssd.dll",
     "bin/x64/nvngx_dlss.license.txt",
     "bin/x64/reflex.license.txt",
 ];
@@ -224,6 +226,18 @@ mod tests {
     use super::*;
     use std::io::Write as _;
     use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn the_wine_fetch_takes_every_dll_the_powershell_fetch_takes() {
+        // `$dlls = 'sl.interposer.dll', ...`: Ray Reconstruction's nvngx_dlssd.dll was left out
+        // under Wine, so Ray Reconstruction never found its model there.
+        let line = super::super::FETCH_NVIDIA.lines().find(|l| l.starts_with("$dlls = ")).expect("$dlls line");
+        let dlls: Vec<&str> = line.split('\'').skip(1).step_by(2).collect();
+        assert!(dlls.contains(&"nvngx_dlssd.dll"), "{dlls:?}");
+        for dll in dlls {
+            assert!(NV_ENTRIES.contains(&format!("bin/x64/{dll}").as_str()), "{dll} is not fetched under Wine");
+        }
+    }
 
     #[test]
     fn only_listed_zip_entries_are_extracted() -> Result<()> {
