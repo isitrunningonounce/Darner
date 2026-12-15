@@ -142,6 +142,8 @@ pub(super) enum List {
     /// The saves in `Saves`, then BACK; Enter twice on one imports it.
     Import { names: Vec<String>, at: usize, armed: bool },
     Auto(AutoDone),
+    /// KEYBIND PRESETS (`super::keybinds`).
+    Keybinds(super::keybinds::Page),
 }
 
 /// What "AUTO-DETECT: RUN AGAIN" did: UNDO, one line per change (old -> new, and whether the
@@ -236,6 +238,7 @@ pub(super) fn list_view(s: &State) -> Option<ListView> {
                 about: t("look.auto.list_about").to_owned(),
             })
         }
+        List::Keybinds(page) => Some(super::keybinds::view(page)),
     }
 }
 
@@ -253,11 +256,19 @@ pub(super) fn list_act(s: &mut State, act: u32) {
             at
         }
     };
+    // KEYBIND PRESETS: back from a preset's page goes to the list, not out.
+    if let List::Keybinds(page) = open {
+        if !super::keybinds::act(s, page, act) {
+            *guard = None;
+        }
+        return;
+    }
     if act & BACK != 0 {
         *guard = None;
         return;
     }
     match open {
+        List::Keybinds(_) => {}
         List::Import { names, at, armed } => {
             let n = names.len() + 1;
             if names.is_empty() {
@@ -392,6 +403,11 @@ pub(super) fn open_import(s: &mut State) {
         return;
     };
     *list() = Some(List::Import { names: crate::save_share::exports(&share), at: 0, armed: false });
+}
+
+/// KEYBIND PRESETS: the list of the presets in `<Darner folder>\keybinds`.
+pub(super) fn open_keybinds() {
+    *list() = Some(List::Keybinds(super::keybinds::Page::open()));
 }
 
 /// Stages the save `name` to be put in place at the next start, and starts the game again.

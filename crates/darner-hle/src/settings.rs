@@ -27,6 +27,7 @@ mod look;
 mod neural;
 mod menu;
 mod picture;
+mod keybinds;
 mod share;
 mod tools;
 mod trainer;

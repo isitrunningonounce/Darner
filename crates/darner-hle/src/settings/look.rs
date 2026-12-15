@@ -160,6 +160,8 @@ pub(super) enum Item {
     Bind(usize),
     /// The key layout (`mouse::Profile`: classic, modern, custom), at once.
     Profile,
+    /// KEYBIND PRESETS: Enter lists the saved and shared presets (`super::keybinds`).
+    KeybindPresets,
     /// An action: every key, the mouse's sensitivity and its switches back to
     /// their defaults (`mouse::reset_defaults`), on a second press.
     ResetControls,
@@ -734,7 +736,7 @@ pub(super) fn find_poll(s: &mut State, held: u32, raw_vks: &[u8], now: std::time
 /// put on, then the action that resets them all (its Reset defaults).
 fn fill_bindings(tabs: &mut [Tab], profile: mouse::Profile) {
     for section in tabs.iter_mut().flat_map(|t| t.sections.iter_mut()).filter(|s| s.title == BINDINGS) {
-        section.items = std::iter::once(Item::Profile)
+        section.items = [Item::Profile, Item::KeybindPresets].into_iter()
             .chain(mouse::CONTROLS.iter().enumerate()
                 .filter(|(_, meta)| mouse::supports_binding(profile, meta.key))
                 .map(|(i, _)| Item::Bind(i)))
@@ -1131,6 +1133,7 @@ fn tools_action(item: Item) -> Option<&'static str> {
         Item::ResetAll => "look.reset_all",
         Item::ExportSave => "look.export_save",
         Item::ImportSave => "look.import_save",
+        Item::KeybindPresets => "look.keybinds",
         Item::AutoDetect => "look.auto",
         Item::ZipLogs => "look.zip_logs",
         Item::AddPlayer => "look.add_player",
@@ -1372,6 +1375,7 @@ fn run_action(s: &mut State, item: Item, armed: bool) {
         Item::ResetAll => super::tools::reset_all(s),
         Item::ExportSave => super::tools::export_save(s),
         Item::ImportSave => super::tools::open_import(s),
+        Item::KeybindPresets => super::tools::open_keybinds(),
         Item::AutoDetect => super::tools::run_auto(s),
         Item::ZipLogs => super::tools::zip_logs(s),
         Item::AddPlayer => super::tools::add_player(s),
@@ -1608,6 +1612,7 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         | Item::ResetAll
         | Item::ExportSave
         | Item::ImportSave
+        | Item::KeybindPresets
         | Item::AutoDetect
         | Item::ZipLogs
         | Item::AddPlayer
@@ -2180,7 +2185,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             }
             // The menu's actions are on the bar, not in a tab's rows; one put there would act
             // as on the bar.
-            Some(&item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
+            Some(&item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
                 if act & CONFIRM != 0 {
                     run_action(s, item, armed);
                 }
@@ -2551,7 +2556,7 @@ fn view(s: &State) -> View {
                         pending,
                     }
                 }
-                item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow) => {
+                item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow) => {
                     let key = action_key(item).unwrap_or_default();
                     Line::Row {
                         label: t(&format!("{key}.label")).to_owned(),
@@ -2822,7 +2827,7 @@ fn view(s: &State) -> View {
                 notes,
             )
         }
-        Some(&item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
+        Some(&item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
             let key = tools_action(item).unwrap_or_default();
             (t(&format!("{key}.label")).to_owned(), t(&format!("{key}.about")).to_owned(), Vec::new(), Vec::new())
         }
@@ -4270,13 +4275,18 @@ mod tests {
         fill_bindings(&mut tabs, mouse::Profile::Classic);
         let items = &tabs[0].sections[0].items;
         // The trainer's keys are set on its own tab (Set hotkey), not here.
-        assert_eq!(items.len(), mouse::CONTROLS.len() + 2);
+        assert_eq!(items.len(), mouse::CONTROLS.len() + 3);
         assert_eq!(items[0], Item::Profile);
+        assert_eq!(items[1], Item::KeybindPresets);
         assert_eq!(items[items.len() - 1], Item::ResetControls);
-        let controls = &items[1..=mouse::CONTROLS.len()];
+        let controls = &items[2..=mouse::CONTROLS.len() + 1];
         assert!(controls.iter().enumerate().all(|(i, item)| *item == Item::Bind(i)));
         for control in mouse::CONTROLS {
             let key = format!("look.bind.{}", control.key);
+            assert!(darner_core::i18n::lookup(&key).is_some(), "{key} has no text");
+        }
+        for key in ["label", "value", "about", "title", "save_current", "load", "share", "delete"] {
+            let key = format!("look.keybinds.{key}");
             assert!(darner_core::i18n::lookup(&key).is_some(), "{key} has no text");
         }
     }
