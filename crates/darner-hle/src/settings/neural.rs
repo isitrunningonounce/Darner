@@ -8,47 +8,47 @@ const ROWS: &[(&str, &str, &str)] = &[
     (
         "enabled",
         "Enable DLSS 5",
-        "Experimental. Applies only when DLSS is the active upscaler. If NVIDIA declines neural rendering, standard DLSS continues.",
+        "Turns on NVIDIA's DLSS 5 neural rendering. After DLSS has upscaled the frame, an AI model works on the finished picture and adjusts its tone and fine detail; the rows below set how much. It costs extra GPU time, so expect fewer frames per second. It works only while DLSS is the upscaler. If NVIDIA's library refuses (card, driver or model too old), the game keeps using plain DLSS and the status line says why. Experimental. Default: Off.",
     ),
     (
         "preset",
         "NR Preset",
-        "Neural rendering preset. Changing it recreates the NGX feature.",
+        "Which of NVIDIA's four neural models (0 to 3) does the work. Darner passes the number straight through and has no names for them, so try each in the same spot and keep the one you like. Changing it reloads the model, so expect a short hitch. If the picture looks wrong, go back to 0. Default: 0.",
     ),
     (
         "style",
         "NR Style",
-        "Style index passed to NVIDIA neural rendering.",
+        "The look variant (0 to 3) NVIDIA's model applies. Preset picks the model, Style picks how its result looks, and Intensity decides how much of it you get. Darner has no names for the four; compare them standing still in a bright scene and keep the one you like. Default: 1.",
     ),
     (
         "intensity",
         "NR Intensity",
-        "Strength of the neural effect.",
+        "How strongly the neural result is blended into the picture, 0% to 100%. 100% is the full effect. Lower it if the picture looks over-processed or too different from normal DLSS. At 0% nothing visible changes but the pass still costs performance; to get rid of it, turn Enable DLSS 5 off. Default: 100%.",
     ),
     (
         "tone",
         "NR Local Tone",
-        "Influence of neural tone adjustments.",
+        "How much the model may lighten or darken parts of the picture area by area to balance contrast, for example a face in shadow next to a bright window. Higher gives more even, punchier lighting; lower keeps the game's own lighting. At 0% no local tone changes are made. Default: 100%.",
     ),
     (
         "structure",
         "NR Local Structure",
-        "Strength of local structure changes.",
+        "How much the model may restore and sharpen fine detail such as textures, edges, hair and fabric. Higher is crisper; too high can look crunchy or over-sharpened. Lower is softer and closer to plain DLSS. At 0% no detail changes are made. Skin has its own row below. Default: 100%.",
     ),
     (
         "skin",
         "NR Skin Structure",
-        "Separate skin structure strength. Auto uses the runtime default.",
+        "The same detail control as Local Structure, but only for skin. Auto lets NVIDIA's model choose its own value, which suits most people. Pick a percentage if skin looks too smooth and waxy (raise it) or too grainy and overdone (lower it). Default: Auto.",
     ),
     (
         "mask",
         "NR Automatic Mask",
-        "Ask neural rendering to generate a mask.",
+        "Asks the model to work out for itself where its effect belongs in the picture, instead of treating every pixel the same. Try it if parts of the picture look processed that should not be. If you see odd patches or edges that flicker, turn it off. Default: Off.",
     ),
     (
         "ui",
         "NR UI Correction",
-        "Request correction for interface content in the scene.",
+        "Tells the model the picture contains interface (HUD, menus, subtitles) so it tries to keep that from being altered. Turn it on if text or icons look warped, smeared or shimmering with DLSS 5 on. Default: Off.",
     ),
 ];
 pub(super) fn rows() -> impl Iterator<Item = &'static str> {
