@@ -485,16 +485,23 @@ fn force_temper(s: &mut State, who: usize, k: usize) {
     let mut v = s.temper_target[k];
     for _ in 0..60 {
         call(N::SetTemperValue, &[ch, f(v)]);
-        match TEMPER_LEVELS.iter().position(|&l| l == temper_level(ch)) {
-            Some(r) if r == k => {
+        // Compare levels, not places in the list: the title has levels
+        // between the profiles' (3, 6), and stopping there left the value
+        // stuck short of the profile asked for.
+        match temper_step(temper_level(ch), TEMPER_LEVELS[k]) {
+            0 => {
                 s.temper_target[k] = v;
                 break;
             }
-            Some(r) if r > k => v -= 10.0,
-            Some(_) => v += 10.0,
-            None => break,
+            d => v += d as f32 * 10.0,
         }
     }
+}
+
+/// Which way to move the temper value to go from `level` to `want`: the
+/// level rises as the value does.
+fn temper_step(level: i32, want: i32) -> i32 {
+    (want - level).signum()
 }
 
 fn hold_temper(s: &mut State, now: Instant) {
@@ -847,5 +854,18 @@ mod tests {
     #[test]
     fn the_cycles_start_at_the_titles_own() {
         assert_eq!((LIGHTS[0], WAVES[0], FLOOD[0], LOOKS[0], CRIME_TIERS[0]), (0, -1, 0.0, 0, 0));
+    }
+}
+
+#[cfg(test)]
+mod temper_tests {
+    use super::{TEMPER_LEVELS, temper_step};
+
+    #[test]
+    fn a_level_between_two_profiles_still_moves_toward_the_one_asked_for() {
+        // Violent (4) to Hardened (5) passing a level the list lacks.
+        assert_eq!(temper_step(3, TEMPER_LEVELS[2]), 1);
+        assert_eq!(temper_step(6, TEMPER_LEVELS[2]), -1);
+        assert_eq!(temper_step(5, TEMPER_LEVELS[2]), 0);
     }
 }
