@@ -164,6 +164,20 @@ pub fn plan(a: Asked) -> Plan {
     }
     let cap = cap(a.series_s, a.max);
     match output_for(window, factor, cap) {
+        // The title stops at its start (a breakpoint of its own) with an output between the
+        // window and its largest: 3200x1800, 2400x1350 and 2880x1620 all did, 3840x2160 never.
+        // Such a factor is left out instead of ending the game at every start, where F1 can
+        // no longer be reached to change it. `DARNER_SUPERSAMPLING_MAX` set: as asked.
+        Some((output, _)) if output != cap && a.max.is_none() => Plan::LeftOut(format!(
+            "{factor}x of {}x{} is {}x{}, a size the title does not start at: only a factor that gives its largest output, {}x{}, runs (here {:.2}x)",
+            window.0,
+            window.1,
+            output.0,
+            output.1,
+            cap.0,
+            cap.1,
+            f64::from(cap.0) / f64::from(window.0)
+        )),
         Some((output, capped)) => Plan::On(Supersample { factor, window, output, capped }),
         None => Plan::LeftOut(format!(
             "{}x{} is already at the cap of {}x{}{}",
@@ -263,6 +277,10 @@ mod tests {
         assert!(matches!(plan(Asked { window: None, ..asked("1.5", (0, 0)) }), Plan::LeftOut(why) if why.contains("Resolution")));
         assert!(matches!(plan(asked("1.5", (3440, 1440))), Plan::LeftOut(why) if why.contains("16:9")));
         assert!(matches!(plan(asked("1.25", (3840, 2160))), Plan::LeftOut(why) if why.contains("cap")));
+        // A size between the window and the title's largest output: left out, not run.
+        assert!(matches!(plan(asked("1.25", (2560, 1440))), Plan::LeftOut(why) if why.contains("3200x1800")));
+        assert!(matches!(plan(asked("1.5", (1920, 1080))), Plan::LeftOut(why) if why.contains("2880x1620")));
+        assert!(matches!(plan(asked("2", (1920, 1080))), Plan::On(s) if s.output == (3840, 2160)));
         assert!(matches!(plan(Asked { streamline: true, ..asked("1.5", (2560, 1440)) }), Plan::LeftOut(why) if why.contains("Streamline")));
         assert!(matches!(plan(Asked { series_s: true, ..asked("1.5", (2560, 1440)) }), Plan::LeftOut(why) if why.contains("Series S")));
         assert_eq!(
