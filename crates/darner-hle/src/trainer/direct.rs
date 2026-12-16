@@ -194,8 +194,69 @@ pub(super) fn spawn(t: &mut Thread, key: u64) -> &'static str {
 /// The vehicle nearest the player (within [`SPAWN_REACH`]).
 fn nearest(c: &Ctx) -> Option<[u64; 2]> {
     let at = ent(N::GetEntityCoords, c.ped, &[0])?;
-    let r = call(N::GetClosestVehicle, &[at[0], at[1], super::f(SPAWN_REACH), 0, CLOSEST_FLAGS])?;
+    guard_closest_filter();
+    IN_CLOSEST.with(|f| f.set(true));
+    let r = call(N::GetClosestVehicle, &[at[0], at[1], super::f(SPAWN_REACH), 0, CLOSEST_FLAGS]);
+    IN_CLOSEST.with(|f| f.set(false));
+    let r = r?;
     (r[0] != 0).then_some([r[0], r[1]])
+}
+
+/// GET_CLOSEST_VEHICLE's per-vehicle filter (1.0.2.1) reads a vehicle's
+/// model info through a lookup by its id with no null check
+/// (`mov rax, [rax + 0x650]` right after the call). A vehicle whose id no
+/// longer resolves (one being taken away) faulted there, and with it the
+/// game, as the trainer looked for the vehicle nearest the player before a
+/// spawn (2026-12-16, a player's log: read of 0x650). Only while
+/// [`nearest`] runs on this thread, a fault at that instruction ends the
+/// filter at its own "not this vehicle" exit instead.
+const CLOSEST_FAULT: usize = 0x4beb_b60;
+/// The faulting instruction and the next one: `mov rax, [rax+0x650]`, `movsxd rcx, [rax+0x10]`.
+const CLOSEST_FAULT_CODE: &str = "48 8B 80 50 06 00 00 48 63 48 10";
+/// The filter's "no" exit (`xor edi, edi; mov eax, edi; add rsp, 0x28; pop ...`),
+/// in the same frame as the fault.
+const CLOSEST_REJECT: usize = 0x4beb_bb1;
+const CLOSEST_REJECT_CODE: &str = "31 FF 89 F8 48 83 C4 28 5B 5D 5F 5E C3";
+
+thread_local! {
+    static IN_CLOSEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn guard_closest_filter() {
+    use windows_sys::Win32::Foundation::{EXCEPTION_ACCESS_VIOLATION, NTSTATUS};
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS,
+    };
+    unsafe extern "system" fn skip_vehicle(info: *mut EXCEPTION_POINTERS) -> i32 {
+        // SAFETY: the system passes the exception being dispatched and its context.
+        let (r, ctx) = unsafe { (&*(*info).ExceptionRecord, &mut *(*info).ContextRecord) };
+        let b = base();
+        if b == 0
+            || r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION as NTSTATUS
+            || r.ExceptionAddress as usize != b + CLOSEST_FAULT
+            || ctx.Rax != 0
+            || !IN_CLOSEST.try_with(|f| f.get()).unwrap_or(false)
+        {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+        let n = SKIPPED.fetch_add(1, Ordering::Relaxed) + 1;
+        if n <= 4 {
+            tracing::warn!(n, "trainer: a vehicle near the player has no model info; left out of the nearest-vehicle search");
+        }
+        ctx.Rip = (b + CLOSEST_REJECT) as u64;
+        EXCEPTION_CONTINUE_EXECUTION
+    }
+    static SKIPPED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if !code_at(CLOSEST_FAULT, CLOSEST_FAULT_CODE) || !code_at(CLOSEST_REJECT, CLOSEST_REJECT_CODE) {
+        return;
+    }
+    // SAFETY: a handler that only acts on a fault at the checked instruction,
+    // during the trainer's own call on this thread, and resumes at the same
+    // function's exit with the frame as it is there.
+    ONCE.call_once(|| unsafe {
+        AddVectoredExceptionHandler(1, Some(skip_vehicle));
+    });
 }
 
 fn release(sp: Spawner, request: Option<Box<[u64; 4]>>) {
