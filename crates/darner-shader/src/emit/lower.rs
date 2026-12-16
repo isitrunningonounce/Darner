@@ -37,6 +37,9 @@ mod perm;
 pub(super) mod reflection_color;
 #[path = "lower/glass_smudge.rs"]
 mod glass_smudge;
+#[cfg(test)]
+#[path = "fastfp_tests.rs"]
+mod fastfp_tests;
 
 type Why = &'static str;
 
@@ -396,6 +399,9 @@ struct Fixed<'a> {
     left: Vec<crate::ir::Left>,
     half_outputs: HashMap<u8, (bool, Option<u8>)>,
     writes_uavs: bool,
+    /// With `DARNER_FAST_FP`: the program tests a float's class (`v_cmp_class_*`), so its
+    /// legacy multiplies keep their rule ([`Lower::legacy_mul`]).
+    has_class_check: bool,
 }
 
 impl<'a> Fixed<'a> {
@@ -462,6 +468,13 @@ impl<'a> Fixed<'a> {
                 matches!(i.fields, Fields::Image { .. } | Fields::Buffer { .. })
                     && (i.name().contains("store") || i.name().contains("atomic"))
             }),
+            has_class_check: super::fast_fp()
+                && p.blocks.iter().flat_map(|b| &b.insts).any(|i| {
+                    matches!(
+                        i.name(),
+                        "v_cmp_class_f32" | "v_cmp_class_f16" | "v_cmpx_class_f32" | "v_cmpx_class_f16"
+                    )
+                }),
         }
     }
 
@@ -635,6 +648,9 @@ struct Lower<'a> {
     tail: Vec<Option<usize>>,
     /// The program writes UAVs: barriers fence them too.
     writes_uavs: bool,
+    /// The program tests a float's class (`v_cmp_class_*`): with `DARNER_FAST_FP` its
+    /// legacy multiplies keep their rule ([`Self::legacy_mul`]).
+    has_class_check: bool,
     /// src0 of the current instruction as DPP fetched it.
     src0: Option<V>,
     /// Compute code that reads other lanes: thread ids follow the host
@@ -3196,6 +3212,7 @@ impl<'a> Lower<'a> {
             rpo: vec![usize::MAX; p.blocks.len()],
             tail: vec![None; p.blocks.len()],
             writes_uavs: fixed.writes_uavs,
+            has_class_check: fixed.has_class_check,
             src0: None,
             console_lanes,
             split_lds,
@@ -5215,7 +5232,8 @@ impl<'a> Lower<'a> {
         let c = self.cur;
         let r = self.binary(if max { 35 } else { 36 }, a, b);
         // NVIDIA native FMax/FMin (ported from earlier forks 630bdb4 / 7ef45ba4).
-        if host_float_bits() & 1 != 0 {
+        // (`DARNER_FAST_FP`: of two zeros, whichever the host gives.)
+        if super::fast_fp() || host_float_bits() & 1 != 0 {
             return r;
         }
         let (ia, ib) = (self.as_int(a), self.as_int(b));
@@ -5375,6 +5393,9 @@ impl<'a> Lower<'a> {
     /// to a zero either way); an overflow is infinity to nearest, the largest half toward
     /// zero; a NaN keeps the top of its payload, quieted (as RDNA2 converts).
     fn f16_bits(&mut self, f: V, rtz: bool) -> V {
+        if super::fast_fp() {
+            return self.f16_legacy(f);
+        }
         let c = self.cur;
         let x = self.as_int(f);
         let k = |l: &mut Self, v: u32| l.s.m.i32(v);
@@ -5481,6 +5502,14 @@ impl<'a> Lower<'a> {
         self.s.m.select(c, keep, r, t)
     }
 
+    /// `DARNER_FAST_FP`: [`Self::f16_bits`] as one `legacyF32ToF16` (`f32tof16`), rounded
+    /// as the host likes (toward zero on NVIDIA, also where the console rounds to nearest
+    /// even), its own NaN and denormals.
+    fn f16_legacy(&mut self, f: V) -> V {
+        let c = self.cur;
+        self.s.op(c, "legacyF32ToF16", Attr::ReadNone, self.s.t.i32, 130, &[f])
+    }
+
     /// Whether an f32 value is NaN, tested in integer arithmetic so host
     /// drivers (such as NVIDIA) do not fold `fcmp uno` away under fast-math.
     fn is_nan_f32(&mut self, f: V) -> V {
@@ -5496,6 +5525,9 @@ impl<'a> Lower<'a> {
     /// minimum of the three instead (the host's minimum skips NaNs, so that
     /// is the smallest number among them).
     fn med3(&mut self, a: V, b: V, third: V) -> V {
+        if super::fast_fp() {
+            return self.med3_fast(a, b, third);
+        }
         let c = self.cur;
         // Native clamp for med3(x, lo_const, hi_const) (ported from longroad 630bdb4 / Darner).
         if host_float_bits() & 4 != 0 {
@@ -5528,6 +5560,30 @@ impl<'a> Lower<'a> {
         self.s.m.select(c, nan, least, median)
     }
 
+    /// `DARNER_FAST_FP`: [`Self::med3`] without the NaN test; with two finite constants a
+    /// clamp of the third (`saturate` for 0 and 1).
+    fn med3_fast(&mut self, a: V, b: V, third: V) -> V {
+        let k = |l: &Self, v: V| l.s.m.float_k(v).filter(|x| x.is_finite());
+        let clamp = match (k(self, a), k(self, b), k(self, third)) {
+            (Some(x), Some(y), _) => Some((third, (a, x), (b, y))),
+            (Some(x), _, Some(y)) => Some((b, (a, x), (third, y))),
+            (_, Some(x), Some(y)) => Some((a, (b, x), (third, y))),
+            _ => None,
+        };
+        if let Some((v, (v0, f0), (v1, f1))) = clamp {
+            let ((lo, lo_f), (hi, hi_f)) = if f0 <= f1 { ((v0, f0), (v1, f1)) } else { ((v1, f1), (v0, f0)) };
+            if lo_f == 0.0 && hi_f == 1.0 {
+                return self.unary(7, v);
+            }
+            let raised = self.binary(35, v, lo);
+            return self.binary(36, raised, hi);
+        }
+        let lo = self.binary(36, a, b);
+        let hi = self.binary(35, a, b);
+        let t = self.binary(36, hi, third);
+        self.binary(35, lo, t)
+    }
+
     /// `a - floor(a)`, which on the hardware never reaches 1.0: where it
     /// would round to it (a tiny negative `a`), the result is `below_one`,
     /// the largest value under 1.0 in the operation's width. Hosts differ
@@ -5554,6 +5610,15 @@ impl<'a> Lower<'a> {
     /// different constant than 2π (a last-place difference).
     fn trig_turns(&mut self, x: V, cosine: bool) -> V {
         let c = self.cur;
+        if super::fast_fp() {
+            // (`DARNER_FAST_FP`: no zero passed through, no exact zero at a half or quarter
+            // turn.)
+            let whole = self.unary(26, x);
+            let part = self.s.m.bin(c, Bin::Sub, x, whole);
+            let k = self.s.m.f32(TWO_PI.to_bits());
+            let angle = self.s.m.bin(c, Bin::Mul, part, k);
+            return self.unary(if cosine { 12 } else { 13 }, angle);
+        }
         let zero = self.s.m.f32(0);
         let whole = self.unary(26, x);
         let part = self.s.m.bin(c, Bin::Sub, x, whole);
@@ -5595,6 +5660,16 @@ impl<'a> Lower<'a> {
         let c = self.cur;
         if self.same_fsrc(inst, 0, 1) {
             return self.s.m.bin(c, Bin::Mul, a, a);
+        }
+        // `DARNER_FAST_FP`: a plain product where the program tests no float class and
+        // neither factor is made by an operation that gives infinities (0 times an
+        // infinity must stay 0: the water foam's `log2(0)` path); elsewhere as below.
+        if super::fast_fp()
+            && !self.has_class_check
+            && !self.s.m.may_be_non_finite(a, 3)
+            && !self.s.m.may_be_non_finite(b, 3)
+        {
+            return self.s.m.bin(c, Bin::Mul, a, b);
         }
         let m = self.s.m.bin(c, Bin::Mul, a, b);
         let zero = self.s.m.f32(0);

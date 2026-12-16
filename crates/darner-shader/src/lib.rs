@@ -74,6 +74,7 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("dxbc.rs"),
         include_str!("dxil.rs"),
         include_str!("emit/bitcode.rs"),
+        include_str!("emit/bitcode/fastfp.rs"),
         include_str!("emit/bitcode/opt.rs"),
         include_str!("emit/by_hash.rs"),
         include_str!("emit/container.rs"),
@@ -125,6 +126,7 @@ pub fn scoped_sources() -> &'static [&'static str] {
 pub fn aux_sources() -> &'static [&'static str] {
     &[
         include_str!("emit/buffer_tests.rs"),
+        include_str!("emit/fastfp_tests.rs"),
         include_str!("emit/host.rs"),
         include_str!("emit/rect.rs"),
         include_str!("emit/validator.rs"),
@@ -136,6 +138,7 @@ pub fn aux_sources() -> &'static [&'static str] {
 /// what a kept translation was made with.
 pub const SWITCHES: &[&str] = &[
     "DARNER_EARLY_DEPTH",
+    "DARNER_FAST_FP",
     "DARNER_LOOP_REPORT",
     "DARNER_MESH_EDGE_FLAGS",
     "DARNER_RR",

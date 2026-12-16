@@ -806,16 +806,20 @@ mod gpu {
     mod host_float_tests {
         use super::*;
 
-        struct ResetFloatBits(Option<u32>);
+        struct ResetFloatBits(Option<u32>, Option<bool>);
         impl Drop for ResetFloatBits {
             fn drop(&mut self) {
                 crate::emit::lower::set_test_host_float_bits(self.0);
+                crate::emit::TEST_FAST_FP.set(self.1);
             }
         }
 
+        /// The host float bits alone: `DARNER_FAST_FP` (on by default) takes the place of
+        /// each of these lowerings, so it is off here.
         fn with_float_bits<R>(bits: u32, f: impl FnOnce() -> R) -> R {
             let prev = crate::emit::lower::set_test_host_float_bits(Some(bits));
-            let _guard = ResetFloatBits(prev);
+            let was_fast = crate::emit::TEST_FAST_FP.replace(Some(false));
+            let _guard = ResetFloatBits(prev, was_fast);
             f()
         }
 

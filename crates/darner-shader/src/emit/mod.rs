@@ -282,6 +282,50 @@ pub fn early_depth_on() -> bool {
     *ON.get_or_init(|| early_depth_from(std::env::var("DARNER_EARLY_DEPTH").ok().as_deref()))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// For tests on this thread: [`fast_fp`] as if `DARNER_FAST_FP` were unset or `1`
+    /// (`Some(true)`) or `0` (`Some(false)`), whatever the environment says.
+    pub(crate) static TEST_FAST_FP: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// `DARNER_FAST_FP` (on; `0` or `off` turns it off, [`on_by_default`]): the fast float
+/// lowering. LLVM `fast` flags on 32-bit float sums, differences, products and quotients
+/// outside the strict cone (`bitcode/fastfp.rs`: position, depth, layer and viewport
+/// index, clip and cull outputs, NaN and infinity tests, quotients, values that may be
+/// infinite); a 16-bit narrowing as the host's one conversion; float `max`/`min` without
+/// the test that orders -0 below +0; `med3` as a clamp or a median without the NaN rule;
+/// sine and cosine without the exact zeros; a legacy multiply as a plain product where the
+/// program tests no float class and no factor may be infinite (`lower.rs`). With `0`,
+/// every translation is as it was before the switch. Part of the translation: the shader
+/// cache keys on it ([`crate::SWITCHES`]).
+pub(crate) fn fast_fp() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_FAST_FP.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| on_by_default(std::env::var("DARNER_FAST_FP").ok().as_deref()))
+}
+
+/// A translation switch's value where the switch is on by default: off with `0`, `off`,
+/// `false`, `no` or an empty value (trimmed, any case), else on; unset is on.
+fn on_by_default(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "" | "0" | "off" | "false" | "no"))
+}
+
+#[cfg(test)]
+#[test]
+fn on_by_default_is_on_unless_turned_off() {
+    assert!(on_by_default(None));
+    for on in ["1", " 1 ", "on", "ON", "true", "yes"] {
+        assert!(on_by_default(Some(on)), "{on:?}");
+    }
+    for off in ["0", " 0 ", "0\r", "off", " OFF ", "false", "no", ""] {
+        assert!(!on_by_default(Some(off)), "{off:?}");
+    }
+}
+
 /// `DARNER_SHADER_NONUNIFORM_HELPER` (#1118): whether a pixel program's heap handle whose
 /// descriptor address comes from a first-lane read that helper lanes take their own value of
 /// (`lower::Lower::helper_reads_own`) is made with `NonUniformResourceIndex`. On unless `0`.
