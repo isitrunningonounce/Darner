@@ -499,7 +499,7 @@ impl Layout {
         };
         let padded_depth = d.depth.next_multiple_of(block[2]);
         let slices = padded_depth / block[2];
-        // Each thick slab repeats the whole chain (VODKA v0.7.1, #991).
+        // Each thick slab repeats the whole chain (#991).
         // Thin layouts have one depth slice per slab.
         let slab_depth = u64::from(block[2]);
         let three_d = d.dimension == Dimension::Tex3d;
@@ -1642,7 +1642,7 @@ mod tests {
 
     #[test]
     fn thick_3d_full_chain_matches_gfx10_slab_addresses() {
-        // larpcity/larp#3845. Per 16-slice slab, addrlib places one 64 KiB
+        // Per 16-slice slab, addrlib places one 64 KiB
         // tail block, one block of mip 1 and four blocks of mip 0.
         let l = thick_rgba8(64, 64, 32, 0);
         assert_eq!(l.block, [32, 32, 16]);
@@ -1684,7 +1684,7 @@ mod tests {
 
     #[test]
     fn thick_3d_bc_blocks_match_gfx10_at_the_far_corner() {
-        // Altroo's compiled addrlib case on larpcity/larp#4123. Coordinates
+        // A compiled addrlib case (credited in NOTICE.md). Coordinates
         // are in 16-byte blocks, including the partial blocks at both edges.
         let d = desc(
             Dimension::Tex3d,
