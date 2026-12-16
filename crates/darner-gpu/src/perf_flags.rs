@@ -113,6 +113,35 @@ pub(crate) fn buffer_ahead() -> bool {
     env_bool(&ON, "DARNER_BUFFER_AHEAD", "buffer view copies made ahead of the draw on a worker thread")
 }
 
+/// A mip handle's host texture made where its storage read lands and is
+/// detiled (`crate::mips::landed`, on the storage worker), before its upload
+/// is queued, instead of at the first submission that drains the upload
+/// (`Host::mips_send`, under the submission's lock). `DARNER_TEX_AHEAD=0`
+/// leaves the making to the drain (or the first slot) as before.
+#[inline]
+pub(crate) fn tex_ahead() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "DARNER_TEX_AHEAD", "mip handles' textures made on the storage worker ahead of the submission")
+}
+
+/// The next 128 MiB heap of placed buffers made on a worker before a take
+/// runs short of room (`crate::heaps`, "Made ahead"). `DARNER_HEAP_AHEAD=0`
+/// makes every heap on demand as before.
+#[inline]
+pub(crate) fn heap_ahead() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "DARNER_HEAP_AHEAD", "heaps of placed buffers made ahead on a worker thread")
+}
+
+/// Empty card heaps of placed buffers given back near the card's budget
+/// (`crate::heaps`, "Given back near the card's budget").
+/// `DARNER_HEAPS_GIVE_BACK=0` keeps them as before.
+#[inline]
+pub(crate) fn heaps_give_back() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "DARNER_HEAPS_GIVE_BACK", "empty card heaps given back near the card's budget")
+}
+
 #[cfg(test)]
 mod tests {
     use super::flag_on;

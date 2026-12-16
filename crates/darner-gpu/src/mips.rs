@@ -1082,6 +1082,15 @@ pub fn landed(into: Destination, ok: bool) {
         Work::Change { id, shape, hosted, new, cpu, image, origin } => {
             let image = shifted_image(image);
             let d = detile(&shape, &hosted, new, b.offset, bytes, cpu, image.as_ref(), DETILED_BYTES, kept_check());
+            // `DARNER_TEX_AHEAD` (on unless `=0`): the texture its upload
+            // goes into is made here, on the storage worker, with no lock
+            // held, before the upload is queued, so the submission's drain
+            // finds it made. The same texture, made once by whoever comes
+            // first (`Hosted::texture`); one the host has no memory for is
+            // refused here as it would be at the drain.
+            if d.upload.is_some() && crate::perf_flags::tex_ahead() {
+                let _ = hosted.texture(crate::texevents::Maker::Thread);
+            }
             (id, d, shape, new, origin)
         }
     };
