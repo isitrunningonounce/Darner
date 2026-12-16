@@ -7514,7 +7514,7 @@ impl State {
         // too: at a render size of 2560x1440 (DLAA) some record passes what
         // the host runs in one dimension and its tiles stay black (issue
         // 666). If its record cannot be clamped it runs as the title made it.
-        let unread = matches!(exempt, Some(crate::indirect::Bound::Unread));
+        let unread = matches!(exempt, Some(crate::indirect::Bound::Unread)) && crate::indirect::unread_in_parts();
         let exempt = exempt.filter(|_| !unread);
         let mut parts = based
             .filter(|_| exempt.is_none())

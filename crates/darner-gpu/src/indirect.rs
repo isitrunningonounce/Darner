@@ -515,19 +515,29 @@ pub(crate) enum Bound {
 /// The programs whose indirect dispatches are executed in parts
 /// ([`bound_split`]): by their writer's arithmetic the record can pass
 /// [`PART`] groups in x at a render size the layer gives.
+/// The six marked "with the screen" are the reflection and screen-probe passes whose
+/// records grow with the render size; no bound of theirs was read, and they run a few
+/// times a frame, so their parts cost little. Every other program without a read bound
+/// runs as the title made it ([`unread_in_parts`]).
 /// By hash, in order.
 const OVER: &[&str] = &[
+    "03e3e26783a5799b", // The ray budget cull (binned): with the screen at full-rate reflections
     "0ea6fac38d096770", // The shadow mask denoiser (packed LDS form): by content
     "1f1fbd86759b3da2", // The decal classification reducer (scalar form): 129,600 at 2160p
     "2dc364df5d3278b8", // The final gather (form 0110): 115,200 at 1440p
     "34992f2b65a789a5", // The alpha temporal resolve: 129,600 at 2160p
     "559d9f0184e15fe3", // The checkerboard shadow-ray tracer: by content
+    "6d7fe7745ab9c6d8", // The visibility-buffer rays (binned, mixed, far field): with the screen
+    "7168dd781ca7efb9", // The opaque ray pre-pass: with the screen
     "71883e40620a567a", // The opaque temporal resolve with frame statistics: 129,600 at 2160p
     "940c2635dc1312f4", // The final gather (form 1110): 115,200 at 1440p
     "b96880482a17f632", // The decal classification reducer (vector form)
     "c4183d3cbee28e8e", // The projected-decal resolve (vector form)
     "cad2edef5ecea3ba", // The transmission pass: 129,600 at 2160p
+    "d2b169b82f67ec5b", // The alpha ray pre-pass: with the screen
+    "dd411d22d78b3625", // The ray bin builder: with the screen
     "e4a9f58e3acfcf7b", // The projected-decal resolve (scalar form)
+    "f22a76fcb967ee59", // The screen-probe rays (binned, mixed, far field): with the screen
 ];
 
 /// The programs whose record's bound is read ([`Bound`]), by hash, in
@@ -617,6 +627,21 @@ const BOUNDED: &[(&str, Bound)] = &[
     ("fc5e66f8f873d3bb", Bound::Cpu), // The meshlet batch culler (last frame)
     ("ff6fdf23ce0b9048", Bound::Screen), // The spatial filter
 ];
+
+/// `DARNER_UNREAD_PARTS=1` (off by default): an indirect dispatch of a program whose record's
+/// bound nothing read ([`Bound::Unread`]) is executed in parts, as from PR 704 until now.
+/// Each such dispatch then costs a clamp pass, a barrier and [`SPLIT`] executions, and the
+/// title makes hundreds a frame (the particle update, the draw batch builder): measured at
+/// about 5 ms of the card's time a frame at 2560x1440. Off, they run as the title made them;
+/// the programs known to pass [`PART`] groups ([`OVER`]) are still split.
+pub(crate) fn unread_in_parts() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("DARNER_UNREAD_PARTS").is_ok_and(|v| matches!(v.trim(), "1" | "on"));
+        tracing::info!(on, "indirect dispatches of programs without a read bound run in parts (DARNER_UNREAD_PARTS=1)");
+        on
+    })
+}
 
 /// Whether an indirect dispatch of program `hash` is executed as the title
 /// made it, and why: every program but those of [`OVER`].
