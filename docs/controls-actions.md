@@ -20,7 +20,7 @@ pad buttons (LS, LS with full throttle, X at the wheel, as before).
 ## Keyboard rows work actions, not pad buttons
 
 In every layout, the rows named after a pad button
-(`Jump / Confirm (A)`, `Crouch / Back (B)`, `Enter / Hijack (Y)`, …) also work
+(`Jump (A)`, `Crouch (B)`, `Enter vehicle (Y)`, …) also work
 the game's own action, not the button (`mouse::direct`). While the key is held,
 Darner holds the row's action for where the player is (A: `JUMP` on foot;
 B: `DUCK` on foot; Y: `ENTER` / `VEH_EXIT`; LS: `SPRINT` on foot; RB: `COVER`; RS: `LOOK_BEHIND`; LS+RS: `SPECIAL_ABILITY`;
@@ -28,8 +28,10 @@ View: `NEXT_CAMERA`; Menu: `FRONTEND_PAUSE`; Map: `MAP`; D-pad Up: `PHONE`;
 D-pad Right and Interact: `CONTEXT`; the handbrake row `VEH_HANDBRAKE`; the
 pilot's yaw and fire `VEH_FLY_YAW_*` / `VEH_FLY_ATTACK`) together with its
 button's menu actions (`FRONTEND_*` and `SCRIPT_*`, which prompts, minigames and
-scripted screens read). **Confirm** and **Cancel** work only the menu actions:
-Backspace backs out and never crouches.
+scripted screens read). Jump and Crouch hold no menu action and press nothing in menus;
+**Confirm** and **Cancel** accept and back out, and never jump or crouch. In
+the weapon and radio wheels the mouse picks a slot and holds it, and the
+scroll wheel steps through them, in every layout.
 
 Still on the pad button: the sticks and triggers (movement, look, aim, shoot,
 throttle), the weapon wheel (LB), the radio wheel, melee (X, its control is not

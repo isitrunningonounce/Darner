@@ -113,18 +113,19 @@ pub(crate) const ROWS: &[Row] = &[
     row(&["pause"], b'P', c::FRONTEND_PAUSE, c::FRONTEND_PAUSE, c::FRONTEND_PAUSE, &[]),
     row(&["view", "back", "select"], b'V', c::NEXT_CAMERA, c::NEXT_CAMERA, c::NEXT_CAMERA, &[c::FRONTEND_SELECT, c::SCRIPT_SELECT]),
     row(&["map"], b'M', c::MAP, c::MAP, c::MAP, &[]),
-    // "Jump / Confirm (A)"
+    // "Jump (A)": jumps only; Confirm accepts (A and B keep their menu
+    // presses off these rows, see `world_only`).
     // At the wheel Shift and Ctrl lean a bike and the handbrake and horn have
     // rows of their own, so A and LS keep the driving keys' handling there.
-    row(&["a", "sprint"], 0x10, c::JUMP, 0, 0, A),
+    row(&["a", "sprint"], 0x10, c::JUMP, 0, 0, &[]),
     row(&["confirm"], 0x0D, MENU_ONLY, MENU_ONLY, MENU_ONLY, A),
     // "Melee (X)": which melee control the pad press maps to is not known
     // (docs/controls-actions.md), so on foot it stays X; menus get their X.
     row(&["x", "jump"], 0x20, 0, 0, 0, &[c::FRONTEND_X, c::SCRIPT_RLEFT]),
-    // "Crouch / Back (B)"
-    row(&["b", "reload"], b'R', c::DUCK, 0, 0, B),
+    // "Crouch (B)": crouches only; Cancel backs out.
+    row(&["b", "reload"], b'R', c::DUCK, 0, 0, &[]),
     row(&["cancel"], 0x08, MENU_ONLY, MENU_ONLY, MENU_ONLY, B),
-    // "Enter / Hijack (Y)"
+    // "Enter vehicle (Y)" (entering and hijacking are one game action)
     row(&["y", "enter_vehicle"], b'F', c::ENTER, c::VEH_EXIT, c::VEH_EXIT, &[c::FRONTEND_Y, c::SCRIPT_RUP]),
     // "Interact (D-pad Right)"
     row(&["interact"], b'E', c::CONTEXT, 0, 0, &[c::FRONTEND_RIGHT, c::SCRIPT_PAD_RIGHT]),
@@ -157,14 +158,31 @@ pub(crate) struct Held {
     pub(crate) claimed: Vec<u8>,
 }
 
+/// Rows whose button means something else in menus (A accept, B back):
+/// their keys press nothing there, Confirm and Cancel do that.
+fn world_only(row: &Row) -> bool {
+    matches!(row.names[0], "a" | "b")
+}
+
 /// The rows' keys (`keys`, in [`ROWS`]' order) at `place`: every key of a row
 /// with an action there is claimed, held or not, so a key half-way through a
 /// press never reaches the pad; a held one holds the row's action and its
-/// button's menu actions. Nothing when `on` is false (no script hook, the
-/// Darner layout, a game menu, the map or the phone up).
-pub(crate) fn poll(rows_keys: &[Vec<u8>], keys: &[KeyState], mb: u32, place: Place, on: bool) -> Held {
+/// button's menu actions. When `on` is false (no script hook, a game menu,
+/// the map, the wheel or the phone up) nothing is held; with `menus` (the
+/// hook is up and a menu is) the Jump and Crouch keys are still claimed, so
+/// they do not accept or back out.
+pub(crate) fn poll(rows_keys: &[Vec<u8>], keys: &[KeyState], mb: u32, place: Place, on: bool, menus: bool) -> Held {
     let mut held = Held::default();
     if !on {
+        if menus {
+            for (_, vks) in ROWS.iter().zip(rows_keys).filter(|(r, _)| world_only(r)) {
+                for &vk in vks {
+                    if !held.claimed.contains(&vk) {
+                        held.claimed.push(vk);
+                    }
+                }
+            }
+        }
         return held;
     }
     for (row, vks) in ROWS.iter().zip(rows_keys) {
@@ -264,20 +282,25 @@ mod tests {
     }
 
     #[test]
-    fn the_crouch_back_row_crouches_on_foot_without_pressing_b() {
+    fn the_crouch_row_only_crouches() {
         let rows = keys_of(&["reload"], &[0x08]);
-        let held = poll(&rows, &[key(0x08)], 0, Place::OnFoot, true);
+        let held = poll(&rows, &[key(0x08)], 0, Place::OnFoot, true, false);
         assert_eq!(held.claimed, vec![0x08]);
-        assert_eq!(held.controls, vec![c::DUCK, c::FRONTEND_CANCEL, c::SCRIPT_RRIGHT, c::CELLPHONE_CANCEL]);
+        assert_eq!(held.controls, vec![c::DUCK]);
+        // In a menu the key is still taken, so it does not back out.
+        let menu = poll(&rows, &[key(0x08)], 0, Place::OnFoot, false, true);
+        assert!(menu.controls.is_empty() && menu.claimed == vec![0x08]);
+        // Cancel is not taken in a menu: it presses B there.
+        assert_eq!(poll(&keys_of(&["cancel"], &[0x08]), &[key(0x08)], 0, Place::OnFoot, false, true), Held::default());
         // In a vehicle B has no single action: the key stays on the pad button.
-        assert_eq!(poll(&rows, &[key(0x08)], 0, Place::Vehicle, true), Held::default());
+        assert_eq!(poll(&rows, &[key(0x08)], 0, Place::Vehicle, true, false), Held::default());
     }
 
     #[test]
     fn cancel_only_backs_out_and_never_crouches() {
         let rows = keys_of(&["cancel"], &[0x08]);
         for place in [Place::OnFoot, Place::Vehicle, Place::Pilot] {
-            let held = poll(&rows, &[key(0x08)], 0, place, true);
+            let held = poll(&rows, &[key(0x08)], 0, place, true, false);
             assert_eq!(held.claimed, vec![0x08]);
             assert!(!held.controls.contains(&c::DUCK));
             assert_eq!(held.controls, vec![c::FRONTEND_CANCEL, c::SCRIPT_RRIGHT, c::CELLPHONE_CANCEL]);
@@ -287,19 +310,19 @@ mod tests {
     #[test]
     fn rows_follow_the_place_and_go_quiet_when_off() {
         let rows = keys_of(&["enter_vehicle"], b"F");
-        assert_eq!(poll(&rows, &[key(b'F')], 0, Place::OnFoot, true).controls[0], c::ENTER);
-        assert_eq!(poll(&rows, &[key(b'F')], 0, Place::Vehicle, true).controls[0], c::VEH_EXIT);
+        assert_eq!(poll(&rows, &[key(b'F')], 0, Place::OnFoot, true, false).controls[0], c::ENTER);
+        assert_eq!(poll(&rows, &[key(b'F')], 0, Place::Vehicle, true, false).controls[0], c::VEH_EXIT);
         // Bound, not held: claimed, nothing held.
-        let idle = poll(&rows, &[], 0, Place::OnFoot, true);
+        let idle = poll(&rows, &[], 0, Place::OnFoot, true, false);
         assert!(idle.controls.is_empty() && idle.claimed == b"F");
         // Off (no hook, a menu, the phone): the pad buttons as before.
-        assert_eq!(poll(&rows, &[key(b'F')], 0, Place::OnFoot, false), Held::default());
+        assert_eq!(poll(&rows, &[key(b'F')], 0, Place::OnFoot, false, false), Held::default());
     }
 
     #[test]
     fn rows_without_a_verified_action_keep_their_button() {
         let rows = keys_of(&["jump", "dpad_down", "dpad_left"], b"K");
-        assert!(poll(&rows, &[key(b'K')], 0, Place::OnFoot, true).claimed.is_empty());
+        assert!(poll(&rows, &[key(b'K')], 0, Place::OnFoot, true, false).claimed.is_empty());
     }
 
     #[test]

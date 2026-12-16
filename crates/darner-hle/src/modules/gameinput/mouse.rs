@@ -3753,8 +3753,10 @@ pub fn handle_window_message(
                 } else {
                     i32::from(delta)
                 };
-                if darner {
-                    darner::queue_wheel(signed, darner::native_mouse() && crate::mousehook::is_radial_wheel_active());
+                // In the weapon or radio wheel the notches step it, in every layout.
+                let radial = darner::native_mouse() && crate::mousehook::is_radial_wheel_active();
+                if darner || radial {
+                    darner::queue_wheel(signed, radial);
                 } else if wheel_turn_bound(signed) {
                     // A wheel turn bound to a key row presses that row (one press a notch).
                     darner::queue_wheel(signed, false);
@@ -4299,8 +4301,10 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     let mut mb = if captured { MOUSE_BUTTONS.load(Ordering::Relaxed) } else { 0 };
 
     let wheel = WHEEL_ACCUM.swap(0, Ordering::Relaxed);
-    let darner_radial = cfg.darner.is_some() && darner::native_mouse() && wheel_open;
-    if cfg.darner.is_some() && !darner_radial {
+    // The weapon and radio wheels: the mouse picks a slot and holds it there,
+    // the scroll wheel steps it (`darner::radial`), in every layout.
+    let darner_radial = darner::native_mouse() && wheel_open;
+    if !darner_radial {
         darner::end_radial();
         if captured { mb |= darner::wheel_button(); }
     } else if cfg.darner.is_none() && captured && WHEEL_BOUND.load(Ordering::Relaxed) != 0 {
@@ -4319,7 +4323,8 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     let direct_on = direct::active(&cfg, crate::trainer::controls_ready(), ui_up);
     let direct_place = if direct_on { actions::Place::of(crate::vehicle::seat()) } else { actions::Place::OnFoot };
     darner::IN_PLAY.store(direct_on && cfg.darner.is_some(), Ordering::Relaxed);
-    let rows = direct::poll(&cfg.direct, keys, mb, direct_place, direct_on);
+    let menus = !direct_on && ui_up && crate::trainer::controls_ready();
+    let rows = direct::poll(&cfg.direct, keys, mb, direct_place, direct_on, menus);
     for c in rows.controls {
         if !held.controls.contains(&c) {
             held.controls.push(c);
