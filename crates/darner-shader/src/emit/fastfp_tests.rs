@@ -104,8 +104,12 @@ fn lowered(body: &[u32], fast: bool) -> (Vec<u8>, Vec<String>) {
         prims: Vec::new(),
         mesh_stride: 0,
     };
+    // The default clean-up passes (the extra ones, on by default, off), so that off is the
+    // translation as it was and on differs by this switch alone.
     let was = TEST_FAST_FP.replace(Some(fast));
+    let was_passes = crate::emit::TEST_SHADER_OPT.replace(Some(crate::emit::bitcode::opt::DEFAULT));
     let (out, ops): (Lowered, _) = crate::emit::shader::recording(|| lower(&parts).expect("lower"));
+    crate::emit::TEST_SHADER_OPT.set(was_passes);
     TEST_FAST_FP.set(was);
     (out.dxil, ops)
 }
@@ -291,4 +295,18 @@ fn legacy_multiply_is_a_plain_product_unless_guarded() {
     // So in a program that tests a float's class.
     let class = vopc(CMP_CLASS, V1, 2);
     assert!(!plain(&[class, vop2(MUL_LEGACY, 1, V1, 2)], &[class, vop2(MUL, 1, V1, 2)]));
+}
+
+/// Every program, with the switch on, is DXIL the validator takes (where `dxil.dll` is
+/// found: `DARNER_DXIL`, or the Windows SDK's).
+#[test]
+fn the_validator_takes_the_fast_flags() {
+    let Ok(mut v) = crate::emit::validator::Validator::load(crate::emit::validator::Validator::default_path().as_deref()) else {
+        eprintln!("no dxil.dll: not validated");
+        return;
+    };
+    for body in programs() {
+        let (mut on, _) = lowered(&body, true);
+        v.validate(&mut on).unwrap_or_else(|e| panic!("{body:x?}: DXIL validation failed: {e}"));
+    }
 }

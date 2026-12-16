@@ -1,0 +1,1354 @@
+//! The extra clean-up passes (`DARNER_OPT_MORE`): an interpreter over random programs for
+//! every bit, each pass's own forms and the forms it must leave alone, DXIL that `dxil.dll`
+//! takes with every pass on, and the default passes' output with them off.
+
+use super::super::super::{Attr, Bin, Cast, Const, Module, Op, Term, V, pred};
+use super::super::{
+    ALL, BARRIERS, CFG, DEAD, DEFAULT, DIAMONDS, FOLD, HEAP_HOIST, LINEAR, LOADS, MORE, NARROW, REUSE, SCAN, SELECT_TREES,
+    WATERFALL, WAVE_UNIFORM, WIDE, mask, signed,
+};
+use crate::emit::shader::Shader;
+
+/// Every bit of [`MORE`], one by one.
+const BITS: [u32; 11] =
+    [WATERFALL, WIDE, SCAN, HEAP_HOIST, WAVE_UNIFORM, NARROW, CFG, DIAMONDS, LINEAR, SELECT_TREES, BARRIERS];
+
+#[test]
+fn the_bits_are_the_extra_passes_and_none_is_in_the_default() {
+    assert_eq!(BITS.iter().fold(0, |a, b| a | b), MORE);
+    assert_eq!(DEFAULT & MORE, 0);
+    assert_eq!(DEFAULT, 0x7F);
+    assert_eq!(ALL & MORE, MORE);
+    assert_eq!(MORE & 0xFFF, 0);
+    for (n, a) in BITS.iter().enumerate() {
+        assert_eq!(a.count_ones(), 1);
+        assert!(BITS[n + 1..].iter().all(|b| a & b == 0));
+    }
+}
+
+/// `main` with one block and a function of each kind of effect.
+struct Kit {
+    m: Module,
+    b: usize,
+    pure: V,
+    reads: V,
+    writes: V,
+}
+
+fn kit() -> Kit {
+    let mut m = Module::default();
+    let i32t = m.int(32);
+    let void = m.void();
+    let fty = m.func_ty(i32t, vec![i32t, i32t]);
+    m.ptr(fty);
+    let pure = m.function("dx.op.binary.i32", fty, Some(Attr::ReadNone), false);
+    let reads = m.function("dx.op.bufferLoad.i32", fty, Some(Attr::ReadOnly), false);
+    let writes = m.function("dx.op.bufferStore.i32", fty, Some(Attr::NoUnwind), false);
+    let main_ty = m.func_ty(void, vec![]);
+    m.ptr(main_ty);
+    m.function("main", main_ty, None, true);
+    let b = m.new_block();
+    Kit { m, b, pure, reads, writes }
+}
+
+/// The calls of `name` in block `b`.
+fn calls(m: &Module, b: usize, name: &str) -> usize {
+    m.blocks[b]
+        .body
+        .iter()
+        .filter(|&&id| matches!(&m.insts[id as usize].op, Op::Call(f, _) if m.funcs[*f as usize].name == name))
+        .count()
+}
+
+/// The calls of `name` in the blocks reached.
+fn calls_reached(m: &Module, name: &str) -> usize {
+    let reached = m.reached();
+    (0..m.blocks.len()).filter(|&b| reached[b]).map(|b| calls(m, b, name)).sum()
+}
+
+// ---- an interpreter over random programs ----
+
+/// Runs `m` on `inputs`: the stores it makes, in order (and how it ended). Reads a value
+/// before its definition ran: a panic.
+fn run(m: &Module, inputs: &[u32]) -> Vec<(String, Vec<u64>)> {
+    let mut vals: Vec<Option<u64>> = vec![None; m.insts.len()];
+    let mut memory = [0u64; 16];
+    let mut trace = Vec::new();
+    let eval = |vals: &[Option<u64>], v: V| -> u64 {
+        match v {
+            V::Inst(i) => vals[i as usize].expect("a value defined before its use"),
+            V::Const(c) => match (&m.consts[c as usize].1, m.int_bits(m.consts[c as usize].0)) {
+                (Const::Int(x), Some(bits)) => *x as u64 & mask(bits),
+                (Const::Float(bits), _) => u64::from(*bits),
+                _ => 0,
+            },
+            _ => panic!("a global or function as a value"),
+        }
+    };
+    let (mut b, mut from) = (0usize, usize::MAX);
+    for _ in 0..4000 {
+        let blk = &m.blocks[b];
+        // Joins take their values together, before any is assigned.
+        let joined: Vec<(u32, u64)> = blk
+            .phis
+            .iter()
+            .map(|&p| {
+                let Op::Phi(incoming) = &m.insts[p as usize].op else { panic!("a join") };
+                let v = incoming.iter().find(|x| x.1 == from).expect("a value for the edge taken");
+                (p, eval(&vals, v.0))
+            })
+            .collect();
+        for (p, x) in joined {
+            vals[p as usize] = Some(x);
+        }
+        for &i in &blk.body {
+            let inst = &m.insts[i as usize];
+            let bits = m.int_bits(inst.ty);
+            let float = |x: u64| f32::from_bits(x as u32);
+            let r = match &inst.op {
+                Op::Bin(op, x, y) => {
+                    let (x, y) = (eval(&vals, *x), eval(&vals, *y));
+                    match bits {
+                        Some(bits) => {
+                            let r = match op {
+                                Bin::Add => x.wrapping_add(y),
+                                Bin::Sub => x.wrapping_sub(y),
+                                Bin::Mul => x.wrapping_mul(y),
+                                Bin::And => x & y,
+                                Bin::Or => x | y,
+                                Bin::Xor => x ^ y,
+                                Bin::Shl => x << y,
+                                Bin::LShr => x >> y,
+                                Bin::AShr => (signed(bits, x) >> y) as u64,
+                                _ => panic!("no divisions here"),
+                            };
+                            r & mask(bits)
+                        }
+                        None => {
+                            let (x, y) = (float(x), float(y));
+                            let r = match op {
+                                Bin::Add => x + y,
+                                Bin::Sub => x - y,
+                                _ => x * y,
+                            };
+                            u64::from(r.to_bits())
+                        }
+                    }
+                }
+                Op::Cmp(p, x, y) => {
+                    let wide = m.int_bits(m.type_of(*x));
+                    let (x, y) = (eval(&vals, *x), eval(&vals, *y));
+                    let holds = match wide {
+                        Some(bits) => {
+                            let (sx, sy) = (signed(bits, x), signed(bits, y));
+                            match *p {
+                                pred::EQ => x == y,
+                                pred::NE => x != y,
+                                pred::IUGT => x > y,
+                                pred::IUGE => x >= y,
+                                pred::IULT => x < y,
+                                pred::IULE => x <= y,
+                                pred::SGT => sx > sy,
+                                pred::SGE => sx >= sy,
+                                pred::SLT => sx < sy,
+                                _ => sx <= sy,
+                            }
+                        }
+                        None => {
+                            let (x, y) = (float(x), float(y));
+                            if x.is_nan() || y.is_nan() {
+                                p & 8 != 0
+                            } else {
+                                (p & 1 != 0 && x == y) || (p & 2 != 0 && x > y) || (p & 4 != 0 && x < y)
+                            }
+                        }
+                    };
+                    u64::from(holds)
+                }
+                Op::Select(c, t, f) => {
+                    if eval(&vals, *c) != 0 {
+                        eval(&vals, *t)
+                    } else {
+                        eval(&vals, *f)
+                    }
+                }
+                Op::Cast(op, x) => {
+                    let from_bits = m.int_bits(m.type_of(*x));
+                    let x = eval(&vals, *x);
+                    match (op, from_bits, bits) {
+                        (Cast::Bitcast, _, _) | (Cast::ZExt, _, _) => x,
+                        (Cast::SExt, Some(f), Some(t)) => signed(f, x) as u64 & mask(t),
+                        (Cast::Trunc, _, Some(t)) => x & mask(t),
+                        _ => panic!("a cast the generator does not make"),
+                    }
+                }
+                Op::Call(f, args) => {
+                    let a: Vec<u64> = args.iter().map(|&v| eval(&vals, v)).collect();
+                    let name = m.funcs[*f as usize].name.as_str();
+                    match name {
+                        "dx.op.loadInput.i32" => u64::from(inputs[(a[0] ^ a[1]) as usize % inputs.len()]),
+                        "dx.op.binary.i32" => a[0].min(a[1]),
+                        "dx.op.cbufferLoadLegacy.i32" => {
+                            u64::from(inputs[a[0] as usize % inputs.len()].rotate_left(a[1] as u32 & 31))
+                        }
+                        "dx.op.bufferLoad.i32" => memory[(a[0] ^ a[1]) as usize % 16],
+                        "dx.op.waveReadLaneFirst.i32" => a[0] ^ a[1],
+                        _ => {
+                            memory[a[0] as usize % 16] = a[1];
+                            trace.push((name.to_owned(), a));
+                            0
+                        }
+                    }
+                }
+                _ => panic!("an instruction the generator does not make"),
+            };
+            vals[i as usize] = Some(r);
+        }
+        from = b;
+        b = match blk.term.expect("a terminator") {
+            Term::Ret => {
+                trace.push(("ret".into(), Vec::new()));
+                return trace;
+            }
+            Term::Br(t) => t,
+            Term::CondBr(c, t, f) => {
+                if eval(&vals, c) != 0 {
+                    t
+                } else {
+                    f
+                }
+            }
+        };
+    }
+    trace.push(("still running".into(), Vec::new()));
+    trace
+}
+
+/// A random structured program over a few registers, as the lowering makes them: every
+/// register joined at every join, conditions tested again behind their branch, values
+/// computed again.
+struct Gen {
+    k: Kit,
+    rng: u64,
+    regs: Vec<V>,
+    conds: Vec<V>,
+    cur: usize,
+    input: V,
+    table: V,
+    wave: V,
+    /// The operands of the block's last read (to read the place again, and to store to it).
+    last: Option<(V, V)>,
+}
+
+impl Gen {
+    fn next(&mut self, n: u64) -> u64 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        (self.rng >> 11) % n
+    }
+
+    fn reg(&mut self) -> V {
+        let n = self.next(self.regs.len() as u64) as usize;
+        self.regs[n]
+    }
+
+    /// A register or a small constant.
+    fn value(&mut self) -> V {
+        match self.next(4) {
+            0 => {
+                let k = [0u32, 1, 2, 31, u32::MAX, 0x8000_0000, 7][self.next(7) as usize];
+                self.k.m.i32(k)
+            }
+            _ => self.reg(),
+        }
+    }
+
+    fn cond(&mut self) -> V {
+        let c = self.cur;
+        let made = match self.next(6) {
+            0 if !self.conds.is_empty() => {
+                let n = self.next(self.conds.len() as u64) as usize;
+                return self.conds[n];
+            }
+            1 if self.conds.len() > 1 => {
+                let (a, b) = (self.next(self.conds.len() as u64), self.next(self.conds.len() as u64));
+                let op = [Bin::And, Bin::Or, Bin::Xor][self.next(3) as usize];
+                self.k.m.bin(c, op, self.conds[a as usize], self.conds[b as usize])
+            }
+            2 if !self.conds.is_empty() => {
+                let n = self.next(self.conds.len() as u64) as usize;
+                let t = self.k.m.bool(true);
+                self.k.m.bin(c, Bin::Xor, self.conds[n], t)
+            }
+            _ => {
+                let p = pred::EQ + self.next(10) as u8;
+                let (x, y) = (self.reg(), self.value());
+                self.k.m.cmp(c, p, x, y)
+            }
+        };
+        self.conds.push(made);
+        made
+    }
+
+    fn statement(&mut self) {
+        let c = self.cur;
+        let d = self.next(self.regs.len() as u64) as usize;
+        let i32t = self.k.m.int(32);
+        let f32t = self.k.m.float();
+        let r = match self.next(14) {
+            0..=3 => {
+                let op = [Bin::Add, Bin::Sub, Bin::Mul, Bin::And, Bin::Or, Bin::Xor][self.next(6) as usize];
+                let (x, y) = (self.value(), self.value());
+                self.k.m.bin(c, op, x, y)
+            }
+            4 => {
+                let op = [Bin::Shl, Bin::LShr, Bin::AShr][self.next(3) as usize];
+                let x = self.value();
+                let by = self.next(32) as u32;
+                let by = self.k.m.i32(by);
+                self.k.m.bin(c, op, x, by)
+            }
+            5 | 6 => {
+                // A guarded write: the old value where the guard fails.
+                let g = self.cond();
+                let x = self.value();
+                self.k.m.select(self.cur, g, x, self.regs[d])
+            }
+            7 => {
+                let (x, y) = (self.value(), self.value());
+                let f = [self.k.pure, self.input, self.table, self.wave][self.next(4) as usize];
+                self.k.m.call(c, f, vec![x, y])
+            }
+            8 | 9 => {
+                let again = self.next(2) == 0;
+                let (x, y) = match self.last {
+                    Some(last) if again => last,
+                    _ => (self.value(), self.value()),
+                };
+                self.last = Some((x, y));
+                self.k.m.call(c, self.k.reads, vec![x, y])
+            }
+            10 => {
+                // A store, half the time to the place read last.
+                let (mut x, y) = (self.value(), self.value());
+                let there = self.next(2) == 0;
+                if let Some((a, b)) = self.last
+                    && there
+                {
+                    x = self.k.m.bin(c, Bin::Xor, a, b);
+                }
+                self.k.m.call(c, self.k.writes, vec![x, y]);
+                return;
+            }
+            11 => {
+                // Float arithmetic, read back as bits.
+                let (x, y) = (self.value(), self.value());
+                let (x, y) = (self.k.m.cast(c, Cast::Bitcast, x, f32t), self.k.m.cast(c, Cast::Bitcast, y, f32t));
+                let op = [Bin::Add, Bin::Sub, Bin::Mul][self.next(3) as usize];
+                let f = self.k.m.bin(c, op, x, y);
+                if self.next(2) == 0 {
+                    let p = self.next(16) as u8;
+                    let t = self.k.m.cmp(c, p, f, y);
+                    self.conds.push(t);
+                }
+                self.k.m.cast(c, Cast::Bitcast, f, i32t)
+            }
+            12 => {
+                let g = self.cond();
+                self.k.m.cast(self.cur, Cast::ZExt, g, i32t)
+            }
+            _ => {
+                let x = self.value();
+                let f = self.k.m.cast(c, Cast::Bitcast, x, f32t);
+                self.k.m.cast(c, Cast::Bitcast, f, i32t)
+            }
+        };
+        self.regs[d] = r;
+    }
+
+    fn code(&mut self, depth: u32) {
+        for _ in 0..1 + self.next(6) {
+            match self.next(8) {
+                0 | 1 if depth > 0 => self.branch(depth - 1),
+                2 if depth > 0 => self.repeat(depth - 1),
+                _ => self.statement(),
+            }
+        }
+    }
+
+    /// if / else, every register joined.
+    fn branch(&mut self, depth: u32) {
+        let c = self.cond();
+        let i32t = self.k.m.int(32);
+        let (then, other, join) = (self.k.m.new_block(), self.k.m.new_block(), self.k.m.new_block());
+        self.k.m.terminate(self.cur, Term::CondBr(c, then, other));
+        let (before, known) = (self.regs.clone(), self.conds.len());
+        self.cur = then;
+        self.last = None;
+        self.code(depth);
+        let (then_regs, then_end) = (std::mem::replace(&mut self.regs, before), self.cur);
+        self.k.m.terminate(then_end, Term::Br(join));
+        self.conds.truncate(known);
+        self.cur = other;
+        self.last = None;
+        if self.next(3) != 0 {
+            self.code(depth);
+        }
+        let other_end = self.cur;
+        self.k.m.terminate(other_end, Term::Br(join));
+        self.conds.truncate(known);
+        for (r, &t) in then_regs.iter().enumerate() {
+            let p = self.k.m.phi(join, i32t);
+            self.k.m.set_phi(p, vec![(t, then_end), (self.regs[r], other_end)]);
+            self.regs[r] = p;
+        }
+        self.cur = join;
+        self.last = None;
+    }
+
+    /// A loop that runs at most a few times, every register joined at its head.
+    fn repeat(&mut self, depth: u32) {
+        let i32t = self.k.m.int(32);
+        let (head, exit) = (self.k.m.new_block(), self.k.m.new_block());
+        let before = self.cur;
+        self.k.m.terminate(before, Term::Br(head));
+        let entering = self.regs.clone();
+        let joins: Vec<V> = (0..self.regs.len()).map(|_| self.k.m.phi(head, i32t)).collect();
+        let count = self.k.m.phi(head, i32t);
+        self.regs = joins.clone();
+        let known = self.conds.len();
+        self.cur = head;
+        self.last = None;
+        self.code(depth);
+        let one = self.k.m.i32(1);
+        let next = self.k.m.bin(self.cur, Bin::Add, count, one);
+        let limit = 1 + self.next(3) as u32;
+        let limit = self.k.m.i32(limit);
+        let mut more = self.k.m.cmp(self.cur, pred::IULT, next, limit);
+        if self.next(2) == 0 {
+            let c = self.cond();
+            more = self.k.m.bin(self.cur, Bin::And, more, c);
+        }
+        let latch = self.cur;
+        self.k.m.terminate(latch, Term::CondBr(more, head, exit));
+        for (r, &p) in joins.iter().enumerate() {
+            self.k.m.set_phi(p, vec![(entering[r], before), (self.regs[r], latch)]);
+        }
+        let zero = self.k.m.i32(0);
+        self.k.m.set_phi(count, vec![(zero, before), (next, latch)]);
+        self.conds.truncate(known);
+        self.cur = exit;
+        self.last = None;
+    }
+}
+
+fn random_program(seed: u64) -> Module {
+    let mut k = kit();
+    let i32t = k.m.int(32);
+    let fty = k.m.func_ty(i32t, vec![i32t, i32t]);
+    let input = k.m.function("dx.op.loadInput.i32", fty, Some(Attr::ReadNone), false);
+    let table = k.m.function("dx.op.cbufferLoadLegacy.i32", fty, Some(Attr::ReadOnly), false);
+    let wave = k.m.function("dx.op.waveReadLaneFirst.i32", fty, Some(Attr::NoUnwind), false);
+    let b = k.b;
+    let mut g = Gen {
+        k,
+        rng: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
+        regs: Vec::new(),
+        conds: Vec::new(),
+        cur: b,
+        input,
+        table,
+        wave,
+        last: None,
+    };
+    for r in 0..5 {
+        let (x, y) = (g.k.m.i32(r), g.k.m.i32(r * 3));
+        let v = g.k.m.call(b, input, vec![x, y]);
+        g.regs.push(v);
+    }
+    g.code(3);
+    g.code(2);
+    // Every register is read at the end.
+    for r in 0..g.regs.len() {
+        let at = g.k.m.i32(r as u32);
+        g.k.m.call(g.cur, g.k.writes, vec![at, g.regs[r]]);
+    }
+    g.k.m.terminate(g.cur, Term::Ret);
+    g.k.m
+}
+
+/// The interpreter test, over the extra bits: each alone, each with the default passes, all
+/// of them, and every pass; also written (`single_latches`, `write`) after.
+#[test]
+fn every_extra_pass_leaves_what_random_programs_store() {
+    let mut sets: Vec<u32> = BITS.to_vec();
+    sets.extend(BITS.iter().map(|b| b | DEFAULT));
+    sets.extend([MORE, DEFAULT | MORE, ALL, FOLD | CFG | DIAMONDS | LINEAR, REUSE | SELECT_TREES | DEAD]);
+    let mut changed = 0;
+    for seed in 1..=300u64 {
+        let plain = random_program(seed);
+        let inputs: Vec<Vec<u32>> = (0..6u32)
+            .map(|n| {
+                (0..7u32)
+                    .map(|i| match n {
+                        0 => 0,
+                        1 => i,
+                        2 => u32::MAX - i,
+                        _ => (seed as u32 ^ n).wrapping_mul(0x9E37_79B9).rotate_left(i * 5) ^ (i << 28),
+                    })
+                    .collect()
+            })
+            .collect();
+        let expected: Vec<_> = inputs.iter().map(|i| run(&plain, i)).collect();
+        for &passes in &sets {
+            let mut m = random_program(seed);
+            m.optimise_in(passes, true);
+            for (i, want) in inputs.iter().zip(&expected) {
+                assert_eq!(&run(&m, i), want, "seed {seed}, passes {passes:#x}");
+            }
+            m.single_latches();
+            let bytes = m.write();
+            assert!(bytes.starts_with(b"BC\xC0\xDE"));
+            if passes == DEFAULT | MORE {
+                let mut d = random_program(seed);
+                d.optimise(DEFAULT);
+                d.single_latches();
+                changed += usize::from(d.write() != bytes);
+            }
+        }
+    }
+    // The select and block passes find work in some of these programs (the default passes
+    // do the control-flow work already).
+    assert!(changed > 0, "{changed} programs changed by the extra passes");
+}
+
+// ---- each pass ----
+
+#[test]
+fn redundant_barriers_collapse_unless_separated_by_memory_ops() {
+    let build = || {
+        let mut k = kit();
+        let i32t = k.m.int(32);
+        let void = k.m.void();
+        let fty = k.m.func_ty(void, vec![i32t, i32t]);
+        k.m.ptr(fty);
+        let barrier = k.m.function("dx.op.barrier", fty, Some(Attr::NoDuplicate), false);
+        let (op80, m9, m1, zero) = (k.m.i32(80), k.m.i32(9), k.m.i32(1), k.m.i32(0));
+        k.m.call(k.b, barrier, vec![op80, m1]);
+        k.m.call(k.b, barrier, vec![op80, m9]);
+        k.m.call(k.b, barrier, vec![op80, m9]);
+        k.m.call(k.b, k.writes, vec![zero, zero]);
+        k.m.call(k.b, barrier, vec![op80, m9]);
+        k.m.terminate(k.b, Term::Ret);
+        k.m
+    };
+    let mut off = build();
+    off.optimise(DEAD);
+    assert_eq!(calls(&off, 0, "dx.op.barrier"), 4, "kept without the bit");
+    let mut m = build();
+    m.optimise(DEAD | BARRIERS);
+    let barriers: Vec<u32> = m.blocks[0].body.iter().filter_map(|&idx| m.barrier_mode(idx)).collect();
+    assert_eq!(barriers, vec![9, 9]);
+    m.write();
+}
+
+#[test]
+fn linear_block_merging_preserves_store_order_and_loop_phi_edges() {
+    let mut m = Module::default();
+    let i32t = m.int(32);
+    let (entry, preheader, header, latch, exit) = (m.new_block(), m.new_block(), m.new_block(), m.new_block(), m.new_block());
+    let ptr = m.global("memory", i32t, 3);
+    let one = m.i32(1);
+    let three = m.i32(3);
+    let input = m.load(entry, ptr);
+    m.store(entry, ptr, one);
+    let first = V::Inst(*m.blocks[entry].body.last().unwrap());
+    m.terminate(entry, Term::Br(preheader));
+    let seed = m.phi(preheader, i32t);
+    m.set_phi(seed, vec![(input, entry)]);
+    m.store(preheader, ptr, seed);
+    let second = V::Inst(*m.blocks[preheader].body.last().unwrap());
+    m.terminate(preheader, Term::Br(header));
+    let p = m.phi(header, i32t);
+    let c = m.cmp(header, pred::NE, p, three);
+    m.terminate(header, Term::CondBr(c, latch, exit));
+    let next = m.bin(latch, Bin::Add, p, one);
+    m.set_phi(p, vec![(seed, preheader), (next, latch)]);
+    m.terminate(latch, Term::Br(header));
+    m.terminate(exit, Term::Ret);
+
+    m.merge_linear_blocks();
+
+    assert_eq!(m.reached(), [true, false, true, true, true]);
+    assert_eq!(m.blocks[entry].body.iter().copied().map(V::Inst).collect::<Vec<_>>(), [input, first, second]);
+    let op = |v: V| {
+        let V::Inst(i) = v else { panic!() };
+        m.insts[i as usize].op.clone()
+    };
+    assert!(matches!(op(second), Op::Store(_, v) if v == input));
+    assert!(matches!(op(p), Op::Phi(incoming) if incoming == [(input, entry), (next, latch)]));
+    assert!(matches!(m.blocks[entry].term, Some(Term::Br(to)) if to == header));
+    assert!(matches!(m.blocks[header].term, Some(Term::CondBr(_, a, b)) if (a, b) == (latch, exit)));
+}
+
+#[test]
+fn select_trees_collapse_and_factor_common_guards() {
+    let build = || {
+        let mut m = Module::default();
+        let b = m.new_block();
+        let i1t = m.int(1);
+        let ptr = m.global("in", i1t, 3);
+        let [c1, c2, c3, d, x, y] = std::array::from_fn(|_| m.load(b, ptr));
+        let fls = m.bool(false);
+        let a1 = m.select(b, c1, fls, x);
+        let a2 = m.select(b, c2, a1, x);
+        let a3 = m.select(b, c3, a2, x);
+        let b1 = m.select(b, c1, fls, y);
+        let b2 = m.select(b, c2, b1, y);
+        let b3 = m.select(b, c3, b2, y);
+        let out = m.select(b, d, a3, b3);
+        m.store(b, ptr, out);
+        m.terminate(b, Term::Ret);
+        m
+    };
+    let selects = |m: &Module| m.blocks[0].body.iter().filter(|&&id| matches!(m.insts[id as usize].op, Op::Select(..))).count();
+    let mut off = build();
+    off.optimise(DEAD | FOLD | REUSE);
+    assert_eq!(selects(&off), 7);
+    let mut on = build();
+    on.optimise(DEAD | FOLD | REUSE | SELECT_TREES);
+    // `select(c3 & c2 & c1, false, select(d, x, y))`
+    assert_eq!(selects(&on), 2, "7 nested duplicated selects should collapse to 2");
+}
+
+#[test]
+fn raw_load_mask_narrows_trailing_lanes_and_keeps_leading_ones() {
+    let mut s = Shader::new(false);
+    let b = s.entry;
+    let h = s.root_srv_handle(3);
+    let undef = s.m.undef(s.t.i32);
+    let (k4, k32, k64, m15) = (s.m.i32(4), s.m.i32(32), s.m.i32(64), s.m.i8(15));
+    let res_ret = s.t.res_ret;
+    // mask 15, lane 0 taken: mask 1. mask 15, lane 2 taken: mask 7, at 64 still.
+    let l0 = s.m.call_dx(b, "rawBufferLoad.f32", Attr::ReadOnly, res_ret, 139, &[h, k32, undef, m15, k4]);
+    let e0 = s.m.extract(b, l0, 0);
+    let l1 = s.m.call_dx(b, "rawBufferLoad.f32", Attr::ReadOnly, res_ret, 139, &[h, k64, undef, m15, k4]);
+    let e1 = s.m.extract(b, l1, 2);
+    let ptr = s.m.global("out", s.t.f32, 3);
+    s.m.store(b, ptr, e0);
+    s.m.store(b, ptr, e1);
+    s.m.terminate(b, Term::Ret);
+    s.m.optimise(DEAD | FOLD | LOADS | NARROW);
+    let args = |v: V| {
+        let V::Inst(i) = v else { panic!() };
+        let Op::Call(_, a) = &s.m.insts[i as usize].op else { panic!() };
+        a.clone()
+    };
+    assert_eq!(s.m.int_k(args(l0)[4]), Some((8, 1)));
+    assert_eq!(s.m.int_k(args(l1)[2]), Some((32, 64)));
+    assert_eq!(s.m.int_k(args(l1)[4]), Some((8, 7)));
+}
+
+impl Module {
+    /// A call of `dx.op.<suffix>` (tests): [`Module::emit_dx_op`].
+    fn call_dx(&mut self, block: usize, suffix: &str, attr: Attr, ret: super::super::super::Ty, opcode: u32, args: &[V]) -> V {
+        self.emit_dx_op(block, suffix, attr, ret, opcode, args)
+    }
+}
+
+/// Raw reads of a read-only view at `base + offset`, each one dword, stored.
+fn raw_reads(bounded: bool) -> (Module, usize, V) {
+    let Kit { mut m, b, writes, reads, .. } = kit();
+    let i1t = m.int(1);
+    let i8t = m.int(8);
+    let i32t = m.int(32);
+    let f32t = m.float();
+    let bind_ty = m.named_struct("dx.types.ResBind", vec![i32t, i32t, i32t, i8t]);
+    let props_ty = m.named_struct("dx.types.ResourceProperties", vec![i32t, i32t]);
+    let ret_ty = m.named_struct("dx.types.ResRet.f32", vec![f32t, f32t, f32t, f32t, i32t]);
+    let create_ty = m.func_ty(i32t, vec![i32t, bind_ty, i32t, i1t]);
+    let create = m.function("dx.op.createHandleFromBinding", create_ty, Some(Attr::ReadNone), false);
+    let ann_ty = m.func_ty(i32t, vec![i32t, i32t, props_ty]);
+    let annotate = m.function("dx.op.annotateHandle", ann_ty, Some(Attr::ReadNone), false);
+    let load_ty = m.func_ty(ret_ty, vec![i32t, i32t, i32t, i32t, i8t, i32t]);
+    let load = m.function("dx.op.rawBufferLoad.f32", load_ty, Some(Attr::ReadOnly), false);
+    let zero = m.i32(0);
+    let srv_kind = m.i8(0);
+    let bind = m.aggregate(bind_ty, &[zero, zero, zero, srv_kind]);
+    let eleven = m.i32(11);
+    let props = m.aggregate(props_ty, &[eleven, zero]);
+    let (op_create, op_ann, op_load) = (m.i32(217), m.i32(216), m.i32(139));
+    let undef = m.undef(i32t);
+    let (mask1, align4) = (m.i8(1), m.i32(4));
+    let non_unif = m.bool(false);
+    let raw_h = m.call(b, create, vec![op_create, bind, zero, non_unif]);
+    let h = m.call(b, annotate, vec![op_ann, raw_h, props]);
+    let one = m.i32(1);
+    let x = m.call(b, reads, vec![one, one]);
+    // `x & 0xFFFF` cannot wrap with 12 more; `x` itself can.
+    let base = if bounded {
+        let k = m.i32(0xFFFF);
+        m.bin(b, Bin::And, x, k)
+    } else {
+        x
+    };
+    // Out of order: base + 12, base + 0, base + 8, base + 4.
+    let mut vals = Vec::new();
+    for off in [12u32, 0, 8, 4] {
+        let at = if off == 0 {
+            base
+        } else {
+            let o = m.i32(off);
+            m.bin(b, Bin::Add, base, o)
+        };
+        let l = m.call(b, load, vec![op_load, h, at, undef, mask1, align4]);
+        let e = m.extract(b, l, 0);
+        vals.push(m.cast(b, Cast::Bitcast, e, i32t));
+    }
+    m.call(b, writes, vec![vals[1], vals[3]]);
+    m.call(b, writes, vec![vals[2], vals[0]]);
+    // Constant places with a write between them: two reads still.
+    let (c0, c4) = (m.i32(64), m.i32(68));
+    let lc0 = m.call(b, load, vec![op_load, h, c0, undef, mask1, align4]);
+    m.call(b, writes, vec![x, x]);
+    let lc4 = m.call(b, load, vec![op_load, h, c4, undef, mask1, align4]);
+    let (ec0, ec4) = (m.extract(b, lc0, 0), m.extract(b, lc4, 0));
+    let (vc0, vc4) = (m.cast(b, Cast::Bitcast, ec0, i32t), m.cast(b, Cast::Bitcast, ec4, i32t));
+    m.call(b, writes, vec![vc0, vc4]);
+    m.terminate(b, Term::Ret);
+    (m, b, base)
+}
+
+/// The block's raw reads: (address, mask).
+fn raw_masks(m: &Module, b: usize) -> Vec<(V, u64)> {
+    m.blocks[b]
+        .body
+        .iter()
+        .filter_map(|&id| match &m.insts[id as usize].op {
+            Op::Call(f, args) if m.funcs[*f as usize].name == "dx.op.rawBufferLoad.f32" => Some((args[2], m.int_k(args[4]).unwrap().1)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn contiguous_raw_reads_coalesce_unless_a_write_or_a_wrap_stands_between() {
+    let (mut m, b, base) = raw_reads(true);
+    m.optimise(WIDE | DEAD | FOLD | REUSE);
+    let reads = raw_masks(&m, b);
+    assert_eq!(reads.len(), 3, "{reads:?}");
+    assert_eq!(reads[0], (base, 15));
+    assert_eq!(&reads[1..], &[(m.i32(64), 1), (m.i32(68), 1)]);
+    // Each value from its own dword of the wide read.
+    let lanes: Vec<u32> = m.blocks[b]
+        .body
+        .iter()
+        .filter_map(|&id| match m.insts[id as usize].op {
+            Op::Extract(V::Inst(_), lane) => Some(lane),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lanes, vec![3, 0, 2, 1, 0, 0]);
+    m.write();
+
+    // `x + 12` is not 12 past `x` for any `x`: where `x + 12` wraps it is not.
+    let (mut m, b, _) = raw_reads(false);
+    m.optimise(WIDE | DEAD | FOLD | REUSE);
+    assert_eq!(raw_masks(&m, b).len(), 6);
+    // Without the bit, nothing joins.
+    let (mut m, b, _) = raw_reads(true);
+    m.optimise(DEAD | FOLD | REUSE);
+    assert_eq!(raw_masks(&m, b).len(), 6);
+}
+
+#[test]
+fn uniform_wave_read_lane_first_folds() {
+    let build = || {
+        let Kit { mut m, b: entry, writes, .. } = kit();
+        let i32t = m.int(32);
+        let (k0, k5) = (m.i32(0), m.i32(5));
+        let gid = m.emit_dx_op(entry, "groupId.i32", Attr::ReadNone, i32t, 94, &[k0]);
+        let scaled = m.bin(entry, Bin::Shl, gid, k5);
+        let rd = m.emit_dx_op(entry, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[scaled]);
+        m.call(entry, writes, vec![rd, k0]);
+        m.terminate(entry, Term::Ret);
+        m
+    };
+    let mut off = build();
+    off.optimise(DEFAULT);
+    assert_eq!(calls(&off, 0, "dx.op.waveReadLaneFirst.i32"), 1);
+    let mut on = build();
+    on.optimise(DEFAULT | WAVE_UNIFORM);
+    assert_eq!(calls(&on, 0, "dx.op.waveReadLaneFirst.i32"), 0, "uniform waveReadLaneFirst should fold away");
+}
+
+#[test]
+fn divergent_cbuffer_load_keeps_wave_read_lane_first() {
+    let Kit { mut m, b: entry, writes, .. } = kit();
+    let i32t = m.int(32);
+    let cbuf_ty = m.named_struct("dx.types.CBufRet.i32", vec![i32t; 4]);
+    let h_ty = m.named_struct("dx.types.Handle", vec![i32t]);
+    let k0 = m.i32(0);
+    let bfalse = m.bool(false);
+    let tid = m.emit_dx_op(entry, "threadId.i32", Attr::ReadNone, i32t, 93, &[k0]);
+    let h = m.emit_dx_op(entry, "createHandleFromHeap", Attr::ReadNone, h_ty, 218, &[k0, bfalse, bfalse]);
+    let cb = m.emit_dx_op(entry, "cbufferLoadLegacy.i32", Attr::ReadOnly, cbuf_ty, 59, &[h, tid]);
+    let w0 = m.extract(entry, cb, 0);
+    let rlf = m.emit_dx_op(entry, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[w0]);
+    m.call(entry, writes, vec![rlf, k0]);
+    m.terminate(entry, Term::Ret);
+    m.optimise(DEFAULT | MORE);
+    assert_eq!(calls(&m, entry, "dx.op.waveReadLaneFirst.i32"), 1, "a row each lane picks is not alike");
+}
+
+/// `x = waveReadLaneFirst(...)` in a loop each lane leaves when the first lane's value is its
+/// own; after the loop each lane holds its own `x`, so a first-lane read of `x` there is not
+/// `x` (although `x` was alike in each round).
+#[test]
+fn a_value_alike_in_each_round_of_a_loop_lanes_leave_apart_is_not_alike_after_it() {
+    let Kit { mut m, b: entry, writes, .. } = kit();
+    let i32t = m.int(32);
+    let k0 = m.i32(0);
+    let tid = m.emit_dx_op(entry, "threadId.i32", Attr::ReadNone, i32t, 93, &[k0]);
+    let hdr = m.new_block();
+    let exit = m.new_block();
+    m.terminate(entry, Term::Br(hdr));
+    let x = m.emit_dx_op(hdr, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[tid]);
+    let mine = m.cmp(hdr, pred::EQ, x, tid);
+    m.terminate(hdr, Term::CondBr(mine, exit, hdr));
+    let again = m.emit_dx_op(exit, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[x]);
+    m.call(exit, writes, vec![again, k0]);
+    m.terminate(exit, Term::Ret);
+    m.optimise(DEFAULT | WAVE_UNIFORM);
+    assert_eq!(calls(&m, exit, "dx.op.waveReadLaneFirst.i32"), 1, "the read after the loop stays");
+    let uni = m.wave_uniform_set();
+    let V::Inst(xi) = x else { panic!() };
+    assert!(uni[xi as usize], "alike in its own round");
+}
+
+/// Two copies of one heap handle chain in the arms of a branch, the index `x`.
+fn heap_diamond(x_alike: bool) -> (Module, [usize; 3]) {
+    let Kit { mut m, b: entry, pure, writes, .. } = kit();
+    let i1t = m.int(1);
+    let i32t = m.int(32);
+    let k0 = m.i32(0);
+    let (base, c) = if x_alike {
+        let gid = m.emit_dx_op(entry, "groupId.i32", Attr::ReadNone, i32t, 94, &[k0]);
+        let tid = m.emit_dx_op(entry, "threadId.i32", Attr::ReadNone, i32t, 93, &[k0]);
+        (gid, m.cmp(entry, pred::EQ, tid, k0))
+    } else {
+        let tid = m.emit_dx_op(entry, "threadId.i32", Attr::ReadNone, i32t, 93, &[k0]);
+        (tid, m.cmp(entry, pred::EQ, tid, k0))
+    };
+    let (left, right, join) = (m.new_block(), m.new_block(), m.new_block());
+    m.terminate(entry, Term::CondBr(c, left, right));
+    m.terminate(left, Term::Br(join));
+    m.terminate(right, Term::Br(join));
+    m.terminate(join, Term::Ret);
+    let props_ty = m.named_struct("dx.types.ResourceProperties", vec![i32t, i32t]);
+    let heap_ty = m.func_ty(i32t, vec![i32t, i32t, i1t, i1t]);
+    let heap = m.function("dx.op.createHandleFromHeap", heap_ty, Some(Attr::ReadNone), false);
+    let ann_ty = m.func_ty(i32t, vec![i32t, i32t, props_ty]);
+    let ann = m.function("dx.op.annotateHandle", ann_ty, Some(Attr::ReadNone), false);
+    let (k11, k448, k5, k40, k999999, k218, k216) =
+        (m.i32(11), m.i32(448), m.i32(5), m.i32(40), m.i32(999999), m.i32(218), m.i32(216));
+    let f_false = m.bool(false);
+    let props = m.aggregate(props_ty, &[k11, k0]);
+    for b in [left, right] {
+        let sum = m.bin(b, Bin::Add, base, k448);
+        let idx = m.bin(b, Bin::LShr, sum, k5);
+        let clamped = m.call(b, pure, vec![k40, idx, k999999]);
+        let h = m.call(b, heap, vec![k218, clamped, f_false, f_false]);
+        let ah = m.call(b, ann, vec![k216, h, props]);
+        let bk = m.i32(b as u32);
+        m.call(b, writes, vec![ah, bk]);
+    }
+    (m, [entry, left, right])
+}
+
+#[test]
+fn shared_sibling_heap_handles_hoist_to_lca() {
+    let (mut m, [entry, left, right]) = heap_diamond(true);
+    m.optimise(DEFAULT | HEAP_HOIST);
+    assert_eq!(calls(&m, entry, "dx.op.createHandleFromHeap"), 1);
+    assert_eq!(calls(&m, entry, "dx.op.annotateHandle"), 1);
+    assert_eq!(calls(&m, left, "dx.op.createHandleFromHeap"), 0);
+    assert_eq!(calls(&m, right, "dx.op.createHandleFromHeap"), 0);
+    m.write();
+}
+
+/// A handle marked uniform whose index the lanes of each branch agree on
+/// but the lanes above it may not stays where it is.
+#[test]
+fn a_heap_handle_on_an_index_lanes_may_not_agree_on_stays_in_its_branch() {
+    let (mut m, [entry, left, right]) = heap_diamond(false);
+    m.optimise(DEFAULT | HEAP_HOIST);
+    assert_eq!(calls(&m, entry, "dx.op.createHandleFromHeap"), 0);
+    assert_eq!(calls(&m, left, "dx.op.createHandleFromHeap"), 1);
+    assert_eq!(calls(&m, right, "dx.op.createHandleFromHeap"), 1);
+}
+
+/// The waterfall: a loop over the first lane's copy of a two-word key, sampling with
+/// handles made before it.
+fn waterfall() -> (Module, usize) {
+    let Kit { mut m, b: entry, writes, .. } = kit();
+    let i32t = m.int(32);
+    let i64t = m.int(64);
+    let f32t = m.float();
+    let (bfalse, btrue) = (m.bool(false), m.bool(true));
+    let (k0, k1) = (m.i32(0), m.i32(1));
+    let k32 = m.k(i64t, 64, 32);
+    let k256 = m.i32(256);
+    let h_ty = m.named_struct("dx.types.Handle", vec![i32t]);
+    let res_ty = m.named_struct("dx.types.ResRet.f32", vec![f32t, f32t, f32t, f32t, i32t]);
+    let coord = m.emit_dx_op(entry, "loadInput.f32", Attr::ReadNone, f32t, 4, &[k0, k0]);
+    let d0 = m.emit_dx_op(entry, "loadInput.i32", Attr::ReadNone, i32t, 4, &[k1, k0]);
+    let d1 = m.emit_dx_op(entry, "loadInput.i32", Attr::ReadNone, i32t, 4, &[k1, k1]);
+    let d2 = m.emit_dx_op(entry, "loadInput.i32", Attr::ReadNone, i32t, 4, &[k0, k1]);
+    let d3 = m.emit_dx_op(entry, "loadInput.i32", Attr::ReadNone, i32t, 4, &[k0, k0]);
+    let srv = m.emit_dx_op(entry, "createHandleFromHeap", Attr::ReadOnly, h_ty, 218, &[k0, k0, bfalse, bfalse]);
+    let smp = m.emit_dx_op(entry, "createHandleFromHeap", Attr::ReadOnly, h_ty, 218, &[k1, btrue, bfalse, bfalse]);
+    let z0 = m.cast(entry, Cast::ZExt, d0, i64t);
+    let z1 = m.cast(entry, Cast::ZExt, d1, i64t);
+    let s1 = m.bin(entry, Bin::Shl, z1, k32);
+    let p0 = m.bin(entry, Bin::Or, z0, s1);
+    let z2 = m.cast(entry, Cast::ZExt, d2, i64t);
+    let z3 = m.cast(entry, Cast::ZExt, d3, i64t);
+    let s3 = m.bin(entry, Bin::Shl, z3, k32);
+    let p1 = m.bin(entry, Bin::Or, z2, s3);
+    let hdr = m.new_block();
+    let exit = m.new_block();
+    m.terminate(entry, Term::Br(hdr));
+    let i_phi = m.phi(hdr, i32t);
+    let acc0 = m.phi(hdr, i32t);
+    let acc1 = m.phi(hdr, i32t);
+    let r0 = m.emit_dx_op(hdr, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[d0]);
+    let r1 = m.emit_dx_op(hdr, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[d1]);
+    let r2 = m.emit_dx_op(hdr, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[d2]);
+    let r3 = m.emit_dx_op(hdr, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[d3]);
+    let rz0 = m.cast(hdr, Cast::ZExt, r0, i64t);
+    let rz1 = m.cast(hdr, Cast::ZExt, r1, i64t);
+    let rs1 = m.bin(hdr, Bin::Shl, rz1, k32);
+    let rp0 = m.bin(hdr, Bin::Or, rz0, rs1);
+    let eq0 = m.cmp(hdr, pred::EQ, rp0, p0);
+    let rz2 = m.cast(hdr, Cast::ZExt, r2, i64t);
+    let rz3 = m.cast(hdr, Cast::ZExt, r3, i64t);
+    let rs3 = m.bin(hdr, Bin::Shl, rz3, k32);
+    let rp1 = m.bin(hdr, Bin::Or, rz2, rs3);
+    let eq1 = m.cmp(hdr, pred::EQ, rp1, p1);
+    let mcond = m.bin(hdr, Bin::And, eq0, eq1);
+    let samp = m.emit_dx_op(hdr, "sampleLevel.f32", Attr::ReadOnly, res_ty, 62, &[srv, smp, coord, coord, coord, coord, k0, k0, k0, coord]);
+    let ex0 = m.extract(hdr, samp, 0);
+    let ex1 = m.extract(hdr, samp, 1);
+    let b0 = m.cast(hdr, Cast::Bitcast, ex0, i32t);
+    let b1 = m.cast(hdr, Cast::Bitcast, ex1, i32t);
+    let upd0 = m.select(hdr, mcond, b0, acc0);
+    let upd1 = m.select(hdr, mcond, b1, acc1);
+    let neg1 = m.bin(hdr, Bin::Xor, eq1, btrue);
+    let nomatch = m.select(hdr, eq0, neg1, btrue);
+    let i_next = m.bin(hdr, Bin::Add, i_phi, k1);
+    let bound = m.cmp(hdr, pred::IULT, i_next, k256);
+    let cont = m.bin(hdr, Bin::And, nomatch, bound);
+    m.terminate(hdr, Term::CondBr(cont, hdr, exit));
+    m.set_phi(i_phi, vec![(k0, entry), (i_next, hdr)]);
+    m.set_phi(acc0, vec![(k0, entry), (upd0, hdr)]);
+    m.set_phi(acc1, vec![(k1, entry), (upd1, hdr)]);
+    let sum = m.bin(exit, Bin::Add, upd0, upd1);
+    m.call(exit, writes, vec![sum, k0]);
+    m.terminate(exit, Term::Ret);
+    (m, hdr)
+}
+
+#[test]
+fn invariant_wave_waterfall_loop_collapses() {
+    let (mut off, hdr) = waterfall();
+    off.optimise(DEFAULT);
+    assert!(off.reached()[hdr], "kept without the bit");
+    let (mut m, hdr) = waterfall();
+    m.optimise(DEFAULT | WATERFALL);
+    assert!(!m.reached()[hdr], "waterfall loop header should be bypassed");
+    assert_eq!(calls_reached(&m, "dx.op.waveReadLaneFirst.i32"), 0, "collapsed waterfall should leave no waveReadLaneFirst");
+    m.write();
+}
+
+#[test]
+fn a_waterfall_bounded_below_64_rounds_stays() {
+    // A bound of 32 rounds: a wave of 64 lanes might not all match.
+    let (mut m, hdr) = waterfall();
+    let k32 = m.i32(32);
+    for &id in &m.blocks[hdr].body.clone() {
+        if let Op::Cmp(pred::IULT, a, _) = m.insts[id as usize].op {
+            m.insts[id as usize].op = Op::Cmp(pred::IULT, a, k32);
+        }
+    }
+    m.optimise(DEFAULT | WATERFALL);
+    assert!(m.reached()[hdr]);
+}
+
+#[test]
+fn empty_wave_waterfall_spinloop_collapses() {
+    let Kit { mut m, b: entry, writes, .. } = kit();
+    let i32t = m.int(32);
+    let (k0, k1, k4096) = (m.i32(0), m.i32(1), m.i32(4096));
+    let idx = m.emit_dx_op(entry, "loadInput.i32", Attr::ReadNone, i32t, 4, &[k0, k0]);
+    let hdr = m.new_block();
+    let exit = m.new_block();
+    m.terminate(entry, Term::Br(hdr));
+    let i_phi = m.phi(hdr, i32t);
+    let rlf = m.emit_dx_op(hdr, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[idx]);
+    let eq = m.cmp(hdr, pred::EQ, rlf, idx);
+    let i_next = m.bin(hdr, Bin::Add, i_phi, k1);
+    let bound = m.cmp(hdr, pred::IUGE, i_next, k4096);
+    let exit_cond = m.bin(hdr, Bin::Or, eq, bound);
+    m.terminate(hdr, Term::CondBr(exit_cond, exit, hdr));
+    m.set_phi(i_phi, vec![(k0, entry), (i_next, hdr)]);
+    m.call(exit, writes, vec![idx, k0]);
+    m.terminate(exit, Term::Ret);
+    m.optimise(DEFAULT | WATERFALL);
+    assert!(!m.reached()[hdr], "empty waterfall spinloop should collapse");
+}
+
+/// The interval lookup: records of 176 bytes from `base` 4, `count` from a constant
+/// buffer, a round cap of 4096; `guarded`: the loop behind a branch on the thread's number.
+fn interval_scan(guarded: bool) -> (Module, usize) {
+    let Kit { mut m, b: entry, writes, .. } = kit();
+    let i32t = m.int(32);
+    let i8t = m.int(8);
+    let f32t = m.float();
+    let (k0, k1, k4, k5, k64, k176, k4096) = (m.i32(0), m.i32(1), m.i32(4), m.i32(5), m.i32(64), m.i32(176), m.i32(4096));
+    let kneg1 = m.i32(u32::MAX);
+    let bfalse = m.bool(false);
+    let undef32 = m.undef(i32t);
+    let k3_i8 = m.k(i8t, 8, 3);
+    let res_ty = m.named_struct("dx.types.ResRet.f32", vec![f32t, f32t, f32t, f32t, i32t]);
+    let handle = m.emit_dx_op(entry, "createHandleFromHeap", Attr::ReadOnly, i32t, 218, &[k0, k0, bfalse, bfalse]);
+    let gid = m.emit_dx_op(entry, "groupId.i32", Attr::ReadNone, i32t, 94, &[k0]);
+    let lid = m.emit_dx_op(entry, "threadIdInGroup.i32", Attr::ReadNone, i32t, 95, &[k0]);
+    let gbase = m.bin(entry, Bin::Shl, gid, k5);
+    let tid = m.bin(entry, Bin::Add, gbase, lid);
+    let base = k4;
+    let cbuf_ty = m.named_struct("dx.types.CBufRet.i32", vec![i32t; 4]);
+    let cbuf = m.emit_dx_op(entry, "cbufferLoadLegacy.i32", Attr::ReadOnly, cbuf_ty, 59, &[handle, k0]);
+    let count = m.extract(entry, cbuf, 0);
+    let pre = m.new_block();
+    let hdr = m.new_block();
+    let latch = m.new_block();
+    let found = m.new_block();
+    let miss = m.new_block();
+    let join = m.new_block();
+    if guarded {
+        let skip = m.new_block();
+        let some = m.cmp(entry, pred::IULT, lid, k5);
+        m.terminate(entry, Term::CondBr(some, pre, skip));
+        m.terminate(skip, Term::Ret);
+    } else {
+        m.terminate(entry, Term::Br(pre));
+    }
+    m.terminate(pre, Term::Br(hdr));
+    let k_phi = m.phi(hdr, i32t);
+    let i_phi = m.phi(hdr, i32t);
+    let idx = m.bin(hdr, Bin::Add, i_phi, base);
+    let off_mul = m.bin(hdr, Bin::Mul, idx, k176);
+    let byte_off = m.bin(hdr, Bin::Add, off_mul, k64);
+    let raw = m.emit_dx_op(hdr, "rawBufferLoad.f32", Attr::ReadOnly, res_ty, 139, &[handle, byte_off, undef32, k3_i8, k4]);
+    let fs = m.extract(hdr, raw, 0);
+    let start = m.cast(hdr, Cast::Bitcast, fs, i32t);
+    let fl = m.extract(hdr, raw, 1);
+    let len = m.cast(hdr, Cast::Bitcast, fl, i32t);
+    let end = m.bin(hdr, Bin::Add, start, len);
+    let c1 = m.cmp(hdr, pred::IULE, start, tid);
+    let c2 = m.cmp(hdr, pred::IUGT, end, tid);
+    let hit = m.bin(hdr, Bin::And, c1, c2);
+    m.terminate(hdr, Term::CondBr(hit, found, latch));
+    let next_i = m.bin(latch, Bin::Add, i_phi, k1);
+    let dc = m.cmp(latch, pred::IUGE, next_i, count);
+    let next_k = m.bin(latch, Bin::Add, k_phi, k1);
+    let dl = m.cmp(latch, pred::IUGE, next_k, k4096);
+    let exit = m.bin(latch, Bin::Or, dc, dl);
+    m.terminate(latch, Term::CondBr(exit, miss, hdr));
+    m.terminate(found, Term::Br(join));
+    m.terminate(miss, Term::Br(join));
+    let res = m.phi(join, i32t);
+    m.set_phi(k_phi, vec![(k0, pre), (next_k, latch)]);
+    m.set_phi(i_phi, vec![(k0, pre), (next_i, latch)]);
+    m.set_phi(res, vec![(idx, found), (kneg1, miss)]);
+    m.call(join, writes, vec![res, k0]);
+    m.terminate(join, Term::Ret);
+    (m, hdr)
+}
+
+#[test]
+fn wave32_cooperative_interval_scan_rewrites_176b_lookup() {
+    let (mut m, hdr) = interval_scan(false);
+    m.optimise_in(DEFAULT | SCAN, true);
+    assert!(!m.reached()[hdr]);
+    assert_eq!(calls_reached(&m, "dx.op.waveActiveBallot"), 2, "the lanes that run, and the records' ballot");
+    m.write();
+    // Not in a program that does not require waves of 32, nor without the bit.
+    let (mut m, hdr) = interval_scan(false);
+    m.optimise_in(DEFAULT | SCAN, false);
+    assert!(m.reached()[hdr]);
+    let (mut m, hdr) = interval_scan(false);
+    m.optimise_in(DEFAULT, true);
+    assert!(m.reached()[hdr]);
+}
+
+#[test]
+fn divergent_guarded_interval_scan_is_not_rewritten() {
+    let (mut m, hdr) = interval_scan(true);
+    m.optimise_in(DEFAULT | SCAN, true);
+    assert!(m.reached()[hdr]);
+}
+
+/// The scan's rounds, run lane by lane, give the loop's record for every lane, for
+/// every set of lanes that run (a wave of 32 simulated: ballots, lane reads, any-true).
+#[test]
+fn the_shared_scan_finds_the_records_the_loop_did() {
+    // records (start, length); the loop's answer for thread `t`: the first `i` below
+    // `max(min(count, cap), 1)` whose record holds `t`, as `base + i`, else -1.
+    let records: Vec<(u32, u32)> = (0..80u32)
+        .map(|i| match i % 7 {
+            0 => (i * 3, 0),
+            1 => (u32::MAX - 2, 5),
+            _ => (i * 2, 1 + i % 5),
+        })
+        .collect();
+    let base = 4u32;
+    let loop_answer = |t: u32, count: u32, cap: u32| -> u32 {
+        let rounds = count.min(cap).max(1);
+        for i in 0..rounds {
+            let (s, l) = records[i as usize];
+            if s <= t && t < s.wrapping_add(l) {
+                return base + i;
+            }
+        }
+        u32::MAX
+    };
+    // The rewrite's form, lane by lane, with `running` the lanes that run.
+    let shared = |tids: &[u32; 32], running: u32, count: u32, cap: u32| -> [u32; 32] {
+        let eff = count.min(cap).max(1);
+        let lanes: Vec<usize> = (0..32).filter(|l| running >> l & 1 != 0).collect();
+        let rank = |l: usize| (running & ((1u32 << l) - 1)).count_ones();
+        let stride = running.count_ones();
+        let lo = lanes.iter().map(|&l| tids[l]).min().unwrap();
+        let hi = lanes.iter().map(|&l| tids[l]).max().unwrap();
+        let mut answer = [u32::MAX; 32];
+        let mut k = 0u32;
+        loop {
+            let my_i = |l: usize| k + rank(l);
+            let rec = |l: usize| {
+                let i = my_i(l);
+                records[if i < eff { i } else { 0 } as usize]
+            };
+            let mut ballot = 0u32;
+            for &l in &lanes {
+                let (s, len) = rec(l);
+                let e = s.wrapping_add(len);
+                if my_i(l) < eff && len != 0 && s <= hi && e > lo {
+                    ballot |= 1 << l;
+                }
+            }
+            let mut mask = ballot;
+            while mask != 0 {
+                let b = mask.trailing_zeros() as usize;
+                let (s, len) = rec(b);
+                let e = s.wrapping_add(len);
+                for &l in &lanes {
+                    if answer[l] == u32::MAX && s <= tids[l] && e > tids[l] {
+                        answer[l] = my_i(b) + base;
+                    }
+                }
+                mask ^= 1 << b;
+                if !lanes.iter().any(|&l| answer[l] == u32::MAX) {
+                    break;
+                }
+            }
+            k += stride;
+            if !(k < eff && lanes.iter().any(|&l| answer[l] == u32::MAX)) {
+                break;
+            }
+        }
+        answer
+    };
+    let mut rng = 0x1234_5678_9ABC_DEF1u64;
+    let mut next = || {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng
+    };
+    for _ in 0..3000 {
+        let running = (next() as u32) | 1 << (next() % 32);
+        let tids: [u32; 32] = std::array::from_fn(|_| (next() % 160) as u32);
+        let count = (next() % 72) as u32;
+        let cap = if next() % 3 == 0 { (next() % 80) as u32 + 1 } else { u32::MAX };
+        let got = shared(&tids, running, count, cap);
+        for l in (0..32).filter(|l| running >> l & 1 != 0) {
+            assert_eq!(got[l], loop_answer(tids[l], count, cap), "lane {l}, count {count}, cap {cap}");
+        }
+    }
+}
+
+// ---- DXIL the validator takes ----
+
+/// A compute program of waves of 32 with something for each pass: raw reads of a root view
+/// one dword at a time, a heap handle made in both arms of a branch, barriers in a row, a
+/// first-lane read of a group number, a first-lane loop, the interval lookup.
+fn every_pass_shader() -> Shader {
+    let mut s = Shader::new(false);
+    s.threads = Some([64, 1, 1]);
+    s.wave_size = Some(32);
+    s.flags |= crate::emit::shader::flags::WAVE_OPS;
+    let b = s.entry;
+    let i32t = s.t.i32;
+    let res_ret = s.t.res_ret;
+    let void = s.t.void;
+    let srv = s.root_srv_handle(0);
+    let uav = s.root_uav_handle(1);
+    let undef = s.m.undef(i32t);
+    let (k0, k1, k4, m1, m3, m15) = (s.m.i32(0), s.m.i32(1), s.m.i32(4), s.m.i8(1), s.m.i8(3), s.m.i8(15));
+    let gid = s.op(b, "groupId.i32", Attr::ReadNone, i32t, 94, &[k0]);
+    let tid = s.op(b, "flattenedThreadIdInGroup.i32", Attr::ReadNone, i32t, 96, &[]);
+    // reads of dwords 0, 4, 8 one by one
+    let mut acc = k0;
+    for off in [8u32, 0, 4] {
+        let at = s.m.i32(off);
+        let r = s.op(b, "rawBufferLoad.f32", Attr::ReadOnly, res_ret, 139, &[srv, at, undef, m1, k4]);
+        let x = s.m.extract(b, r, 0);
+        let x = s.m.cast(b, Cast::Bitcast, x, i32t);
+        acc = s.m.bin(b, Bin::Xor, acc, x);
+    }
+    // a read of 4 dwords whose first 2 are used
+    let k16 = s.m.i32(16);
+    let r = s.op(b, "rawBufferLoad.f32", Attr::ReadOnly, res_ret, 139, &[srv, k16, undef, m15, k4]);
+    for n in 0..2 {
+        let x = s.m.extract(b, r, n);
+        let x = s.m.cast(b, Cast::Bitcast, x, i32t);
+        acc = s.m.bin(b, Bin::Xor, acc, x);
+    }
+    // a first-lane read of the group's number
+    let g = s.op(b, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[gid]);
+    acc = s.m.bin(b, Bin::Add, acc, g);
+    // barriers in a row
+    let k3 = s.m.i32(3);
+    s.op(b, "barrier", Attr::NoDuplicate, void, 80, &[k3]);
+    s.op(b, "barrier", Attr::NoDuplicate, void, 80, &[k3]);
+    // a heap handle in both arms
+    let c = s.m.cmp(b, pred::EQ, tid, k0);
+    let (left, right, join) = (s.m.new_block(), s.m.new_block(), s.m.new_block());
+    s.m.terminate(b, Term::CondBr(c, left, right));
+    let mut arms = Vec::new();
+    for arm in [left, right] {
+        let h = s.heap_handle(arm, gid, false, false, (11, 0));
+        let r = s.op(arm, "rawBufferLoad.f32", Attr::ReadOnly, res_ret, 139, &[h, k0, undef, m1, k4]);
+        let x = s.m.extract(arm, r, 0);
+        let x = s.m.cast(arm, Cast::Bitcast, x, i32t);
+        s.m.terminate(arm, Term::Br(join));
+        arms.push(x);
+    }
+    let picked = s.m.phi(join, i32t);
+    s.m.set_phi(picked, vec![(arms[0], left), (arms[1], right)]);
+    acc = s.m.bin(join, Bin::Add, acc, picked);
+    // a first-lane loop over the lane's own number
+    let hdr = s.m.new_block();
+    let after = s.m.new_block();
+    s.m.terminate(join, Term::Br(hdr));
+    let i_phi = s.m.phi(hdr, i32t);
+    let acc_phi = s.m.phi(hdr, i32t);
+    let first = s.op(hdr, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[tid]);
+    let mine = s.m.cmp(hdr, pred::EQ, first, tid);
+    let k3 = s.m.i32(3);
+    let payload = s.m.bin(hdr, Bin::Mul, tid, k3);
+    let upd = s.m.select(hdr, mine, payload, acc_phi);
+    let i_next = s.m.bin(hdr, Bin::Add, i_phi, k1);
+    let k64 = s.m.i32(64);
+    let bound = s.m.cmp(hdr, pred::IUGE, i_next, k64);
+    let done = s.m.bin(hdr, Bin::Or, mine, bound);
+    s.m.terminate(hdr, Term::CondBr(done, after, hdr));
+    s.m.set_phi(i_phi, vec![(k0, join), (i_next, hdr)]);
+    s.m.set_phi(acc_phi, vec![(k0, join), (upd, hdr)]);
+    acc = s.m.bin(after, Bin::Add, acc, upd);
+    // the interval lookup: records of 176 bytes, start and length at 64
+    let count_r = s.op(after, "rawBufferLoad.f32", Attr::ReadOnly, res_ret, 139, &[srv, k64, undef, m1, k4]);
+    let count = s.m.extract(after, count_r, 0);
+    let count = s.m.cast(after, Cast::Bitcast, count, i32t);
+    let (shdr, slatch, found, miss, sjoin) = (s.m.new_block(), s.m.new_block(), s.m.new_block(), s.m.new_block(), s.m.new_block());
+    s.m.terminate(after, Term::Br(shdr));
+    let si = s.m.phi(shdr, i32t);
+    let idx = s.m.bin(shdr, Bin::Add, si, k4);
+    let k176 = s.m.i32(176);
+    let scaled = s.m.bin(shdr, Bin::Mul, idx, k176);
+    let at = s.m.bin(shdr, Bin::Add, scaled, k64);
+    let f32_ret = s.t.res_ret;
+    let rec = s.op(shdr, "rawBufferLoad.f32", Attr::ReadOnly, f32_ret, 139, &[srv, at, undef, m3, k4]);
+    let fs = s.m.extract(shdr, rec, 0);
+    let start = s.m.cast(shdr, Cast::Bitcast, fs, i32t);
+    let fl = s.m.extract(shdr, rec, 1);
+    let len = s.m.cast(shdr, Cast::Bitcast, fl, i32t);
+    let end = s.m.bin(shdr, Bin::Add, start, len);
+    let c1 = s.m.cmp(shdr, pred::IULE, start, tid);
+    let c2 = s.m.cmp(shdr, pred::IUGT, end, tid);
+    let hit = s.m.bin(shdr, Bin::And, c1, c2);
+    s.m.terminate(shdr, Term::CondBr(hit, found, slatch));
+    let snext = s.m.bin(slatch, Bin::Add, si, k1);
+    let out = s.m.cmp(slatch, pred::IUGE, snext, count);
+    s.m.terminate(slatch, Term::CondBr(out, miss, shdr));
+    s.m.set_phi(si, vec![(k0, after), (snext, slatch)]);
+    s.m.terminate(found, Term::Br(sjoin));
+    s.m.terminate(miss, Term::Br(sjoin));
+    let res = s.m.phi(sjoin, i32t);
+    let kneg1 = s.m.i32(u32::MAX);
+    s.m.set_phi(res, vec![(idx, found), (kneg1, miss)]);
+    acc = s.m.bin(sjoin, Bin::Add, acc, res);
+    s.op(sjoin, "rawBufferStore.i32", Attr::NoUnwind, void, 140, &[uav, tid, undef, acc, acc, acc, acc, m15, k4]);
+    s.m.terminate(sjoin, Term::Ret);
+    s
+}
+
+fn finished(passes: u32) -> Vec<u8> {
+    let was = crate::emit::TEST_SHADER_OPT.replace(Some(passes));
+    let dxil = every_pass_shader().finish();
+    crate::emit::TEST_SHADER_OPT.set(was);
+    dxil
+}
+
+#[test]
+fn every_pass_on_writes_dxil_the_validator_takes() {
+    let off = finished(DEFAULT);
+    let on = finished(DEFAULT | MORE);
+    assert_ne!(off, on, "the passes changed the program");
+    let mut each = Vec::new();
+    for bit in BITS {
+        each.push((bit, finished(DEFAULT | bit)));
+    }
+    let Ok(mut v) = crate::emit::validator::Validator::load(crate::emit::validator::Validator::default_path().as_deref()) else {
+        eprintln!("no dxil.dll: not validated");
+        return;
+    };
+    for (what, dxil) in [("off", &off), ("every pass", &on)] {
+        let mut copy = dxil.clone();
+        v.validate(&mut copy).unwrap_or_else(|e| panic!("{what}: DXIL validation failed: {e}"));
+    }
+    for (bit, dxil) in &each {
+        let mut copy = dxil.clone();
+        v.validate(&mut copy).unwrap_or_else(|e| panic!("pass {bit:#x}: DXIL validation failed: {e}"));
+    }
+}
+
+// ---- the switches ----
+
+/// Unset, the switches add the extra passes to the default ones; the default passes alone
+/// write something else for a program the extra passes find work in.
+#[test]
+fn unset_gives_the_default_passes_and_the_extra_ones() {
+    let default = finished(DEFAULT);
+    let was = crate::emit::TEST_SHADER_OPT.replace(None);
+    let unset = every_pass_shader().finish();
+    crate::emit::TEST_SHADER_OPT.set(was);
+    if std::env::var_os("DARNER_SHADER_OPT").is_some() || std::env::var_os("DARNER_OPT_MORE").is_some() {
+        return;
+    }
+    assert_eq!(finished(DEFAULT | MORE), unset, "the switches unset give the default passes and the extra ones");
+    assert_ne!(default, unset);
+}

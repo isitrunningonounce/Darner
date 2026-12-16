@@ -842,7 +842,9 @@ impl Shader {
         // validator compares the flags with what the code uses).
         let passes = super::shader_opt() & super::bitcode::opt::MODULE;
         if passes != 0 {
-            self.m.optimise(passes);
+            // (`SCAN` asks for a compute program that requires waves of 32.)
+            let wave32 = self.threads.is_some() && self.mesh.is_none() && self.wave_size == Some(32);
+            self.m.optimise_in(passes, wave32);
             let used = self.m.usage();
             for (flag, used) in [
                 (flags::WAVE_OPS, used.wave_ops),

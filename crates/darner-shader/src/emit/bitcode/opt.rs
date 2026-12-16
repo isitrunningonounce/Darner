@@ -66,10 +66,64 @@ pub const FIXED: u32 = 64;
 /// half has a lane where every lane is in EXEC (`lower.rs`,
 /// `v_readfirstlane_b32`).
 pub const FIRST: u32 = 32;
+/// A loop of one block that reads one lane's values at a time (`waveReadLaneFirst`) until
+/// its own match, the payload made of what the lane had before the loop, is that payload
+/// made once before it ([`more`]). Not in [`DEFAULT`].
+pub const WATERFALL: u32 = 1 << 12;
+/// Reads of consecutive dwords of one read-only raw buffer in one block, with no write
+/// between them, are one read of up to 4 dwords. Not in [`DEFAULT`].
+pub const WIDE: u32 = 1 << 13;
+/// A loop that looks up the 176-byte record whose `[start, start + length)` holds the
+/// thread's number, one record at a time, in a compute program of waves of 32, is the same
+/// lookup with the records shared out over the wave's lanes. Not in [`DEFAULT`].
+pub const SCAN: u32 = 1 << 14;
+/// One heap handle made the same way in two blocks beside each other is made once in the
+/// block above both. Not in [`DEFAULT`].
+pub const HEAP_HOIST: u32 = 1 << 15;
+/// A first-lane read of a value every lane holds alike is the value; a heap handle whose
+/// index every lane holds alike is not marked non-uniform. Not in [`DEFAULT`].
+pub const WAVE_UNIFORM: u32 = 1 << 16;
+/// A raw buffer read of more dwords than are used reads those up to the last used one. Not
+/// in [`DEFAULT`].
+pub const NARROW: u32 = 1 << 17;
+/// Kept for the number alone: a branch to one block both ways as a jump, blocks reached by
+/// one jump joined, jumps through empty blocks. [`FOLD`]'s own `simplify_cfg` does this in
+/// every round; the bit runs nothing more.
+pub const CFG: u32 = 1 << 18;
+/// A two-armed branch whose arms hold a few instructions without an effect is the arms run
+/// in the block above, and selects at the join. Not in [`DEFAULT`].
+pub const DIAMONDS: u32 = 1 << 19;
+/// A block reached by one jump alone joins the block before it (after [`DIAMONDS`]). Not in
+/// [`DEFAULT`].
+pub const LINEAR: u32 = 1 << 20;
+/// Selects of selects under two conditions are one select under both; equal operations on
+/// both sides of a select are one operation of the select. Not in [`DEFAULT`].
+pub const SELECT_TREES: u32 = 1 << 21;
+/// A barrier right after one that covers it, with no memory access between, is left out.
+/// Not in [`DEFAULT`].
+pub const BARRIERS: u32 = 1 << 22;
+/// The extra passes ([`more`]): `DARNER_OPT_MORE`, on unless `0`, adds them all to what
+/// `DARNER_SHADER_OPT` gives.
+pub const MORE: u32 = WATERFALL
+    | WIDE
+    | SCAN
+    | HEAP_HOIST
+    | WAVE_UNIFORM
+    | NARROW
+    | CFG
+    | DIAMONDS
+    | LINEAR
+    | SELECT_TREES
+    | BARRIERS;
 /// The passes over the module.
-pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED;
+pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | MORE;
 /// Every pass.
 pub const ALL: u32 = MODULE | FIRST;
+/// The passes when `DARNER_SHADER_OPT` is unset: all but [`MORE`]'s, which
+/// `DARNER_OPT_MORE` adds.
+pub const DEFAULT: u32 = ALL & !MORE;
+
+mod more;
 
 /// What the instructions a module writes use, of the features a shader
 /// declares by flag (the validator's "flags must match usage").
@@ -330,6 +384,10 @@ struct Tree {
     children: Vec<Vec<usize>>,
     /// Per block: the reached blocks that branch to it, once per edge.
     preds: Vec<Vec<usize>>,
+    /// Per block: its immediate dominator (the entry its own; `usize::MAX` not reached).
+    idom: Vec<usize>,
+    /// Per block: its depth in the tree (the entry 0).
+    depth: Vec<usize>,
 }
 
 /// The comparison that holds exactly when `p` does not (floats 0-15,
@@ -456,7 +514,17 @@ pub(super) fn effect(f: &Func) -> Effect {
 
 impl Module {
     /// Runs the clean-up passes named in `passes` ([`ALL`]: every one).
+    #[cfg(test)]
     pub(crate) fn optimise(&mut self, passes: u32) {
+        self.optimise_in(passes, false);
+    }
+
+    /// [`Self::optimise`] of a program: a compute program that requires waves of 32 lanes
+    /// (`wave32`), which [`SCAN`] asks for.
+    pub(crate) fn optimise_in(&mut self, passes: u32, wave32: bool) {
+        if passes & MORE != 0 {
+            return self.optimise_more(passes, wave32);
+        }
         let effects = (passes & (FOLD | REUSE | FACTS | LOADS | FIXED | DEAD) != 0)
             .then(|| self.effects());
         let mut dead_clean = false;
@@ -501,6 +569,70 @@ impl Module {
             }
             self.drop_unused_functions();
             self.drop_unused_tables();
+        }
+    }
+
+    /// [`Self::optimise_in`] with any of [`MORE`]'s passes: the rounds as there, with the
+    /// extra passes that join them after each ([`SELECT_TREES`], [`WIDE`], [`HEAP_HOIST`],
+    /// [`WAVE_UNIFORM`], [`WATERFALL`], [`SCAN`]); then [`DIAMONDS`] and [`LINEAR`]; then
+    /// dead code; then [`NARROW`] and [`BARRIERS`]. (A function of its own, so that without
+    /// those bits the passes run exactly as they did.)
+    fn optimise_more(&mut self, passes: u32, wave32: bool) {
+        let in_rounds = passes & (SELECT_TREES | WIDE | HEAP_HOIST | WAVE_UNIFORM | WATERFALL | SCAN);
+        let mut dead_clean = false;
+        if passes & (FOLD | REUSE | FACTS | LOADS | FIXED) != 0 || in_rounds != 0 {
+            for _ in 0..4 {
+                // (per round: a pass may have declared a function)
+                let effects = self.effects();
+                let mut changed = self.merge(passes, &effects);
+                let mut reached = None;
+                if passes & FOLD != 0 {
+                    changed |= self.retype_float_phis();
+                    let pruned = self.prune();
+                    changed |= pruned;
+                    if changed {
+                        dead_clean = false;
+                    }
+                    if passes & DEAD != 0 && !dead_clean {
+                        reached = Some(self.drop_dead_insts(&effects));
+                        dead_clean = true;
+                    }
+                    let simplified = self.simplify_cfg(reached);
+                    if simplified {
+                        dead_clean = false;
+                    }
+                    changed |= simplified;
+                } else if changed {
+                    dead_clean = false;
+                }
+                if in_rounds != 0 && self.more_round(in_rounds, wave32) {
+                    changed = true;
+                    dead_clean = false;
+                }
+                if !changed {
+                    break;
+                }
+            }
+        }
+        if passes & (DIAMONDS | LINEAR) != 0 {
+            self.more_blocks(passes);
+            dead_clean = false;
+        }
+        if passes & DEAD != 0 {
+            if !dead_clean {
+                let effects = self.effects();
+                self.drop_dead_insts(&effects);
+            }
+            self.drop_unused_functions();
+            self.drop_unused_tables();
+        }
+        if passes & (NARROW | BARRIERS) != 0 {
+            self.more_last(passes);
+        }
+        // An extra pass can take the last call of a function away; its declaration, left,
+        // is refused by the validator.
+        if passes & DEAD == 0 {
+            self.drop_unused_functions();
         }
     }
 
@@ -597,13 +729,17 @@ impl Module {
             }
         }
         let mut children = vec![Vec::new(); n];
+        let mut depth = vec![0; n];
         for &b in &order[1..] {
             children[idom[b]].push(b);
+            depth[b] = depth[idom[b]] + 1;
         }
         Tree {
             order,
             children,
             preds,
+            idom,
+            depth,
         }
     }
 
@@ -3231,13 +3367,15 @@ mod tests {
 
     #[test]
     fn optimise_is_idempotent_with_cfg_simplification() {
+        // The default passes: the extra ones ([`MORE`]) run once after the rounds, and what
+        // they leave the rounds of a second run may fold further.
         for seed in 0..30u64 {
             let mut m = build_random_module(seed);
-            m.optimise(ALL);
+            m.optimise(DEFAULT);
             let b1 = m.write();
-            m.optimise(ALL);
+            m.optimise(DEFAULT);
             let b2 = m.write();
-            assert_eq!(b1, b2, "optimise(ALL) not idempotent on seed {seed}");
+            assert_eq!(b1, b2, "optimise(DEFAULT) not idempotent on seed {seed}");
         }
     }
 
