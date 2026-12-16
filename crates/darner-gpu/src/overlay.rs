@@ -604,11 +604,19 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
             ((c + 0.055) / 1.055).powf(2.4)
         }
     };
+    let rgba = picture.rgba.as_deref();
+    let width = picture.width as usize;
     for y in 0..picture.height as usize {
-        let row = &picture.pixels[y * picture.width as usize..(y + 1) * picture.width as usize];
         // SAFETY: inside the caller's rows.
         let out = unsafe { to.add(y * pitch) };
-        for (x, &[r, g, b]) in row.iter().enumerate() {
+        for x in 0..width {
+            let [r, g, b] = match rgba {
+                Some(rgba) => {
+                    let p = rgba[y * width + x];
+                    [p[0], p[1], p[2]]
+                }
+                None => picture.pixels[y * width + x],
+            };
             // SAFETY: as above; `x` is below the width.
             unsafe {
                 match texel {
@@ -664,8 +672,9 @@ fn picture(
             if width == 0 || height == 0 || pixels.len() != (width * height) as usize {
                 return None;
             }
-            let rgb = pixels.iter().map(|&[r, g, b, _]| [r, g, b]).collect();
-            let picture = Picture { width, height, pixels: rgb, rgba: Some(pixels) };
+            // The blend pass and `encode` read the alpha picture; the RGB
+            // copy is only made when there is no alpha picture to resample.
+            let picture = Picture { width, height, pixels: Vec::new(), rgba: Some(pixels) };
             Some((number, squeeze(picture, squeeze_by.0, squeeze_by.1), 0))
         }
     }
@@ -729,7 +738,7 @@ fn squeeze(picture: Picture, fx: f32, fy: f32) -> Picture {
     }
     let rgba = picture.rgba.as_deref().map(|p| resample(p, (w, h), (nw, nh)));
     let pixels = match &rgba {
-        Some(rgba) => rgba.iter().map(|&[r, g, b, _]| [r, g, b]).collect(),
+        Some(_) => Vec::new(),
         None => resample(&picture.pixels, (w, h), (nw, nh)),
     };
     Picture { width: nw as u32, height: nh as u32, pixels, rgba }
@@ -965,6 +974,14 @@ mod copy {
     struct Drawn {
         output: (u32, u32, i32, (u32, u32)),
         buffer: Option<(ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)>,
+        /// A device-local copy of `buffer` for the blend pass. The blend
+        /// shader used to read the picture straight from the upload heap;
+        /// at 4K the F1 menu is ~2360x1400 pixels, and that system-memory
+        /// read cost ~95 ms of GPU time on every frame while it was open.
+        card: Option<ID3D12Resource>,
+        card_size: u64,
+        /// The card copy has been filled and left in `PIXEL_SHADER_RESOURCE`.
+        card_ready: bool,
         number: u64,
         /// How far the picture stands in from the output's edges (the
         /// corner's panel).
@@ -1020,6 +1037,7 @@ mod copy {
             .iter()
             .filter(|&&place| SLOTS[place as usize].shown.load(std::sync::atomic::Ordering::Acquire))
             .filter_map(|&place| record_one(host, list, back, format, texel, width, height, place))
+            .flatten()
             .collect();
         (!buffers.is_empty()).then_some(buffers)
     }
@@ -1035,14 +1053,14 @@ mod copy {
         width: u32,
         height: u32,
         place: Place,
-    ) -> Option<ID3D12Resource> {
+    ) -> Option<Vec<ID3D12Resource>> {
         let mut drawn = DRAWN[place as usize].lock().unwrap_or_else(|e| e.into_inner());
         let sq = squeeze_of(width, height);
         let output = (width, height, format.0, sq);
         if drawn.as_ref().is_some_and(|d| d.output != output) {
             *drawn = None;
         }
-        let d = drawn.get_or_insert_with(|| Drawn { output, buffer: None, number: 0, inset: 0, blend: false });
+        let d = drawn.get_or_insert_with(|| Drawn { output, buffer: None, card: None, card_size: 0, card_ready: false, number: 0, inset: 0, blend: false });
         let (fx, fy) = (sq.0 as f32 / 4096.0, sq.1 as f32 / 4096.0);
         let draw = |panel: &Panel| {
             let (picture, inset) = match place {
@@ -1067,8 +1085,9 @@ mod copy {
                 // title's streaming): the one drawn before is drawn again, and the new one is
                 // tried at the next present. Returning here left the panel out of that frame,
                 // and F3's panel vanished for a moment at random (2026-12-10).
-                let Some((resource, data)) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(picture.height)) else {
-                    return if d.blend { blended(host, list, back, format, width, height, d, place) } else { copied(list, back, width, height, d, place) };
+                let bytes = pitch * u64::from(picture.height);
+                let Some((resource, data)) = host.upload_buffer(crate::hostmem::Pool::Upload, bytes) else {
+                    return if d.blend { blended(host, list, back, format, width, height, d, place) } else { copied(list, back, width, height, d, place).map(|b| vec![b]) };
                 };
                 // SAFETY: the new buffer, mapped, holds the picture's rows; nothing reads it yet.
                 unsafe { std::ptr::copy_nonoverlapping(rgba.as_ptr().cast::<u8>(), data, rgba.len() * 4) };
@@ -1082,11 +1101,58 @@ mod copy {
                         RowPitch: pitch as u32,
                     },
                 };
+                let mut old_card = None;
+                if d.card.as_ref().is_none_or(|_| d.card_size < bytes) {
+                    let Some(card) = host.uav_buffer(crate::hostmem::Pool::Bind, bytes) else {
+                        return if d.blend { blended(host, list, back, format, width, height, d, place) } else { copied(list, back, width, height, d, place).map(|b| vec![b]) };
+                    };
+                    old_card = d.card.replace(card);
+                    d.card_size = bytes;
+                    d.card_ready = false;
+                }
+                let Some(card) = d.card.as_ref() else {
+                    return if d.blend { blended(host, list, back, format, width, height, d, place) } else { copied(list, back, width, height, d, place).map(|b| vec![b]) };
+                };
+                // The blend pass reads this device-local copy; the upload
+                // buffer stays only long enough for this copy to run.
+                // SAFETY: an open list; the card buffer is big enough and
+                // the upload buffer holds `bytes` written above.
+                let before = if d.card_ready {
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
+                } else {
+                    D3D12_RESOURCE_STATE_COMMON
+                };
+                // SAFETY: an open list; the card buffer is big enough and the upload
+                // buffer holds `bytes` written above.
+                unsafe {
+                    list.ResourceBarrier(&[crate::host::transition(card, before, D3D12_RESOURCE_STATE_COPY_DEST)]);
+                    list.CopyBufferRegion(card, 0, &resource, 0, bytes);
+                    list.ResourceBarrier(&[crate::host::transition(
+                        card,
+                        D3D12_RESOURCE_STATE_COPY_DEST,
+                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    )]);
+                }
+                d.card_ready = true;
                 d.buffer = Some((resource, footprint));
                 d.number = number;
                 d.inset = 0;
                 d.blend = true;
-                return blended(host, list, back, format, width, height, d, place);
+                let kept = blended(host, list, back, format, width, height, d, place);
+                return match kept {
+                    Some(mut kept) => {
+                        if let Some(old) = old_card {
+                            kept.push(old);
+                        }
+                        Some(kept)
+                    }
+                    None => {
+                        if let Some(old) = old_card {
+                            crate::host::retire(old);
+                        }
+                        None
+                    }
+                }
             }
             // Catalogue decoration surrounds native controls and requires alpha.
             if place == Place::Catalogue {
@@ -1099,7 +1165,7 @@ mod copy {
                 .next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
             // As above: no memory for the new picture, the one drawn before again.
             let Some((resource, data)) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(picture.height)) else {
-                return if d.blend { blended(host, list, back, format, width, height, d, place) } else { copied(list, back, width, height, d, place) };
+                return if d.blend { blended(host, list, back, format, width, height, d, place) } else { copied(list, back, width, height, d, place).map(|b| vec![b]) };
             };
             let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
                 Offset: 0,
@@ -1121,7 +1187,7 @@ mod copy {
         if d.blend {
             return blended(host, list, back, format, width, height, d, place);
         }
-        copied(list, back, width, height, d, place)
+        copied(list, back, width, height, d, place).map(|b| vec![b])
     }
 
     /// The picture in `d`, copied onto the back buffer at its place.
@@ -1167,8 +1233,9 @@ mod copy {
         height: u32,
         d: &Drawn,
         place: Place,
-    ) -> Option<ID3D12Resource> {
+    ) -> Option<Vec<ID3D12Resource>> {
         let (buffer, footprint) = d.buffer.as_ref()?;
+        let card = d.card.as_ref()?;
         let f = footprint.Footprint;
         if f.Width > width || f.Height > height {
             return None;
@@ -1178,8 +1245,8 @@ mod copy {
             Place::Top | Place::Line | Place::Advice | Place::Notice => super::display::at(place, (f.Width, f.Height), (width, height)),
             _ => ((width - f.Width) / 2, (height - f.Height) / 2),
         };
-        super::blend::draw(host, list, back, format, (width, height), buffer, f.RowPitch, at, (f.Width, f.Height))
-            .then(|| buffer.clone())
+        super::blend::draw(host, list, back, format, (width, height), card, f.RowPitch, at, (f.Width, f.Height))
+            .then(|| vec![card.clone(), buffer.clone()])
     }
 
 }
@@ -1277,5 +1344,28 @@ mod tests {
         };
         let panel = Panel { columns: 29, rows: vec![head] }.fit(0);
         assert_eq!(panel.columns, 29);
+    }
+
+    #[test]
+    fn squeeze_keeps_no_rgb_copy_for_an_alpha_picture() {
+        let picture = super::Picture { width: 4, height: 4, pixels: Vec::new(), rgba: Some(vec![[255; 4]; 16]) };
+        let squeezed = super::squeeze(picture, 0.5, 0.5);
+        assert_eq!((squeezed.width, squeezed.height), (2, 2));
+        assert!(squeezed.pixels.is_empty(), "an alpha picture must not allocate an unused RGB copy");
+        assert_eq!(squeezed.rgba.as_ref().map(Vec::len), Some(4));
+    }
+
+    #[test]
+    fn encode_reads_the_alpha_picture_when_there_is_no_rgb_copy() {
+        let picture = super::Picture {
+            width: 2,
+            height: 1,
+            pixels: Vec::new(),
+            rgba: Some(vec![[10, 20, 30, 255], [40, 50, 60, 255]]),
+        };
+        let mut out = [0u8; 8];
+        // SAFETY: `out` holds one 2-pixel row at the given pitch, as required by `encode`.
+        unsafe { super::encode(&picture, super::Texel::Rgba8, out.as_mut_ptr(), 8) };
+        assert_eq!(out, [10, 20, 30, 255, 40, 50, 60, 255]);
     }
 }
