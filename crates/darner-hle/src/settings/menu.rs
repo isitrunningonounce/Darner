@@ -171,7 +171,8 @@ pub(super) struct Menu {
     /// View pressed alone in the open menu, not yet let go: a tap of it
     /// opens Tools (as T does) when it is let go with no other button.
     view_tap: bool,
-    /// The saved menu position has been read (`menu_position`).
+    /// The saved menu position and Expert mode have been read (`menu_position`,
+    /// `expert_mode`).
     position_read: bool,
     /// Raw keyboard virtual keys from the current poll (for targeted close swallow).
     last_vks: Vec<u8>,
@@ -474,6 +475,10 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         s.menu.position_read = true;
         if let Some((x, y)) = value(s, "menu_position").as_deref().and_then(parse_position) {
             darner_gpu::overlay::set_menu_position(x, y);
+        }
+        // Expert mode stays as it was left, across restarts.
+        if value(s, "expert_mode").is_some_and(|v| v.trim() == "1") {
+            s.menu.look.expert = true;
         }
     }
     s.menu.last_pad_buttons = pad_buttons;

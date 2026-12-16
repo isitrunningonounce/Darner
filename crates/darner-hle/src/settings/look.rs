@@ -26,7 +26,7 @@ use super::menu::{self, BACK, CONFIRM, DOWN, LEFT, NEXT_PAGE, PREV_PAGE, RESET, 
 pub(super) struct Place {
     pub(super) shortcut: Option<dmenu::Hit>,
     studio: studio::Studio,
-    expert: bool,
+    pub(super) expert: bool,
     /// A bar menu (Profile, or the save button's chevron) opened from the simple view's
     /// footer: it is drawn over the footer, and closing it gives the footer its focus back.
     footer_menu: bool,
@@ -1803,6 +1803,7 @@ fn click_inner(s: &mut State, hit: dmenu::Hit) {
         dmenu::Hit::Expert => {
             let place = &mut s.menu.look;
             place.expert = !place.expert;
+            let expert = place.expert;
             place.tab = 0;
             place.row.clear();
             place.top = None;
@@ -1812,6 +1813,8 @@ fn click_inner(s: &mut State, hit: dmenu::Hit) {
             place.choosing = None;
             place.editing = false;
             s.menu.note = None;
+            // Kept for the next start (read back in `menu::input_with_state`).
+            super::menu::set_value(s, "expert_mode", expert.then_some("1"));
         }
         dmenu::Hit::Search => {
             if s.menu.look.search.is_none() {
