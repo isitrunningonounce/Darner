@@ -432,7 +432,7 @@ fn hardware_create_neural_feature() {
 }
 
 /// How the HDR10 bridge reads and writes the title's picture (ported from
-/// VODKA's DLSS5 neural rendering path).
+/// another DLSS 5 neural rendering path; credited in NOTICE.md).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Picture {
     /// HDR10: PQ over BT.2020.
@@ -911,7 +911,7 @@ pub(crate) fn at_present(
         tracing::warn!(%reason, "DLSS 5 unavailable, the picture is shown as it is");
         *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = format!("DLSS 5 unavailable: {reason}");
     };
-    // HDR10 uses the VODKA bridge: encode the PQ/BT.2020 picture into an 8-bit proxy,
+    // HDR10 uses the bridge: encode the PQ/BT.2020 picture into an 8-bit proxy,
     // run the model on that proxy, then resolve the model's colour change back into
     // the title's HDR10 texture. SDR keeps the original direct path.
     let hdr_kind = if hdr {
