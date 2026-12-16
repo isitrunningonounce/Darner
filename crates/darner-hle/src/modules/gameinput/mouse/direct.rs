@@ -210,8 +210,23 @@ pub(crate) fn poll(rows_keys: &[Vec<u8>], keys: &[KeyState], mb: u32, place: Pla
 
 /// The rows' keys as `build_bindings` reads them (`key_for`: the first name
 /// set, else the built-in key; `0` is none).
+/// Enter on the Jump row and Backspace on the Crouch row (saved by older
+/// layouts, where those rows also accepted and backed out) count as Confirm
+/// and Cancel keys: they accept and back out and never jump or crouch.
 pub(crate) fn rows_keys(key_for: impl Fn(&[&str], u8) -> Vec<u8>) -> Vec<Vec<u8>> {
-    ROWS.iter().map(|r| key_for(r.names, r.default).into_iter().filter(|&vk| vk != 0).collect()).collect()
+    let mut keys: Vec<Vec<u8>> =
+        ROWS.iter().map(|r| key_for(r.names, r.default).into_iter().filter(|&vk| vk != 0).collect()).collect();
+    let at = |name: &str| ROWS.iter().position(|r| r.names[0] == name);
+    for (from, to, vk) in [("a", "confirm", 0x0D), ("b", "cancel", 0x08)] {
+        let (Some(from), Some(to)) = (at(from), at(to)) else { continue };
+        if keys[from].contains(&vk) {
+            keys[from].retain(|&k| k != vk);
+            if !keys[to].contains(&vk) {
+                keys[to].push(vk);
+            }
+        }
+    }
+    keys
 }
 
 /// Whether the rows work game actions now (any layout).
@@ -323,6 +338,26 @@ mod tests {
     fn rows_without_a_verified_action_keep_their_button() {
         let rows = keys_of(&["jump", "dpad_down", "dpad_left"], b"K");
         assert!(poll(&rows, &[key(b'K')], 0, Place::OnFoot, true, false).claimed.is_empty());
+    }
+
+    #[test]
+    fn saved_enter_and_backspace_on_jump_and_crouch_are_menu_keys() {
+        // An older Darner layout: sprint = Shift, Enter; reload = R, Backspace; confirm / cancel none.
+        let keys = rows_keys(|names, _| match names[0] {
+            "a" => vec![0x10, 0x0D],
+            "b" => vec![b'R', 0x08],
+            _ => Vec::new(),
+        });
+        let row = |n: &str| &keys[ROWS.iter().position(|r| r.names[0] == n).unwrap()];
+        assert_eq!(row("a"), &vec![0x10]);
+        assert_eq!(row("b"), &vec![b'R']);
+        assert_eq!(row("confirm"), &vec![0x0D]);
+        assert_eq!(row("cancel"), &vec![0x08]);
+        // In a menu Enter and Backspace stay free, so they press A and B there.
+        assert!(poll(&keys, &[key(0x0D), key(0x08)], 0, Place::OnFoot, false, true).claimed == vec![0x10, b'R']);
+        // In play they accept / back out and do not jump or crouch.
+        let play = poll(&keys, &[key(0x0D)], 0, Place::OnFoot, true, false);
+        assert!(!play.controls.contains(&c::JUMP) && play.controls.contains(&c::FRONTEND_ACCEPT));
     }
 
     #[test]
