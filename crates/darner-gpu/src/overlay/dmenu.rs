@@ -191,6 +191,8 @@ pub struct Question {
 /// What the box shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuView {
+    /// The key or pad button the foot's Tools link names (T, View, Create).
+    pub tools_key: &'static str,
     pub scale:u32,
     pub phase:u8,
     pub preview:bool,
@@ -1633,8 +1635,8 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
         1.0,
         1.0,
     );
-    let label = "T   Tools";
-    let link_w = c.text_mid(px(w-36.0),px(FOOT_TEXT),label,font(16.0,true),theme::CYAN,true);
+    let label = format!("{}   Tools", v.tools_key);
+    let link_w = c.text_mid(px(w-36.0),px(FOOT_TEXT),&label,font(16.0,true),theme::CYAN,true);
     hits.shortcuts.push((Hit::More,rect(w-144.0,FOOT_LINE,w-16.0,h)));
     let note = cut(&mut c, &v.note, foot, px(w - 72.0) - link_w - px(24.0));
     c.text_mid(px(36.0), px(FOOT_TEXT), &note, foot, theme::AMBER, false);
@@ -1846,9 +1848,9 @@ fn paint_scaled(
             }
         }
     }
-    // Where the overlay puts it: in the middle of the output.
+    // Where the overlay puts it: the menu's place (the middle unless moved, `super::middle_at`).
     hits.output = (width, height);
-    hits.at = ((width - c.width) / 2, (height - c.height) / 2);
+    hits.at = super::middle_at((c.width, c.height), (width, height));
     Some(((c.width, c.height, px), hits))
 }
 
@@ -1901,6 +1903,7 @@ mod tests {
             )
         }));
         MenuView {
+            tools_key: "T",
             hover_tab: None,
             top: None,
             shortcut:None,graph:vec![],scale:100,compact:false,phase:3,preview:false,
@@ -2358,6 +2361,7 @@ fn tests_view() -> MenuView {
     };
     let page = std::env::var("DARNER_MENU_PICTURE_PAGE").unwrap_or_default();
     let mut v = MenuView {
+        tools_key: "T",
         hover_tab: None,
         top: None,
         expert: false,

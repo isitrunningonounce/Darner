@@ -213,6 +213,28 @@ fn take_away(place: Place) {
     SHOWN.store(SLOTS.iter().any(|s| s.shown.load(Ordering::Acquire)), Ordering::Release);
 }
 
+/// Where the F1 menu sits: across and down the free space, in percent (50, 50 the middle).
+static MENU_AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(50 | (50 << 8));
+
+/// Puts the F1 menu (the middle place) at `x`, `y` percent of the free space across and
+/// down (0 the left / top edge, 100 the right / bottom one), from the next present on.
+pub fn set_menu_position(x: u8, y: u8) {
+    MENU_AT.store(u32::from(x.min(100)) | (u32::from(y.min(100)) << 8), Ordering::Relaxed);
+}
+
+/// The F1 menu's place set by [`set_menu_position`].
+pub fn menu_position() -> (u8, u8) {
+    let v = MENU_AT.load(Ordering::Relaxed);
+    ((v & 0xff) as u8, ((v >> 8) & 0xff) as u8)
+}
+
+/// Where a picture of `size` in the middle place starts on an output of `output`.
+pub(crate) fn middle_at(size: (u32, u32), output: (u32, u32)) -> (u32, u32) {
+    let (x, y) = menu_position();
+    let free = (output.0.saturating_sub(size.0), output.1.saturating_sub(size.1));
+    (free.0 * u32::from(x) / 100, free.1 * u32::from(y) / 100)
+}
+
 /// Shows `panel` in the middle from the next present on, in place of the
 /// one shown there.
 pub fn show(panel: Panel) {
@@ -1197,7 +1219,8 @@ mod copy {
             return None;
         }
         let (x, y) = match place {
-            Place::Middle | Place::Modal | Place::Catalogue => ((width - f.Width) / 2, (height - f.Height) / 2),
+            Place::Middle => super::middle_at((f.Width, f.Height), (width, height)),
+            Place::Modal | Place::Catalogue => ((width - f.Width) / 2, (height - f.Height) / 2),
             Place::Corner => super::panels::place((f.Width, f.Height), (width, height), inset),
             Place::Top => ((width - f.Width) / 2, inset),
             Place::Line | Place::Advice | Place::Notice => super::display::at(place, (f.Width, f.Height), (width, height)),
@@ -1241,6 +1264,7 @@ mod copy {
         let at = match place {
             Place::Corner => super::panels::place((f.Width, f.Height), (width, height), (14 * height).div_ceil(941)),
             Place::Top | Place::Line | Place::Advice | Place::Notice => super::display::at(place, (f.Width, f.Height), (width, height)),
+            Place::Middle => super::middle_at((f.Width, f.Height), (width, height)),
             _ => ((width - f.Width) / 2, (height - f.Height) / 2),
         };
         super::blend::draw(host, list, back, format, (width, height), card, f.RowPitch, at, (f.Width, f.Height))

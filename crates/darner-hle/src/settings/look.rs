@@ -3561,6 +3561,7 @@ fn darner_view(v: &View) -> dmenu::MenuView {
     let hint=if v.pad && v.tab==0 && v.presets.is_some() {format!("{} Tools   {} Select   {} Back",keys[0],keys[3],keys[4])} else {hint};
     let notes = v.notes.clone();
     dmenu::MenuView {
+        tools_key: if v.playstation { "Create" } else if v.pad { "View" } else { "T" },
         shortcut:v.shortcut,phase:v.phase,preview:v.preview,
         scale: if v.scale<80 {100}else{v.scale},graph:v.graph.clone(),compact:v.compact,
         expert: v.expert,

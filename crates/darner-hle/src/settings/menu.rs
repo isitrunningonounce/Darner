@@ -168,6 +168,11 @@ pub(super) struct Menu {
     held: u32,
     /// Digital gamepad button bitmask from the current poll (for targeted close swallow).
     last_pad_buttons: u32,
+    /// View pressed alone in the open menu, not yet let go: a tap of it
+    /// opens Tools (as T does) when it is let go with no other button.
+    view_tap: bool,
+    /// The saved menu position has been read (`menu_position`).
+    position_read: bool,
     /// Raw keyboard virtual keys from the current poll (for targeted close swallow).
     last_vks: Vec<u8>,
     /// The direction repeating and when it repeats next.
@@ -358,6 +363,91 @@ fn post_close_step(
     (false, expired_while_held)
 }
 
+/// `menu_position` in settings: `x,y`, percent of the free space across and down.
+fn parse_position(v: &str) -> Option<(u8, u8)> {
+    let (x, y) = v.split_once(',')?;
+    Some((x.trim().parse::<u8>().ok()?.min(100), y.trim().parse::<u8>().ok()?.min(100)))
+}
+
+/// How far one press moves the window, in percent of the free space.
+const MOVE_STEP: i16 = 5;
+
+/// The step `(across, down)` this poll's presses ask for, or the middle (`None` inside):
+/// Ctrl + an arrow or Ctrl + Home on the keyboard, View + the d-pad on a pad.
+fn position_step(keys: &[u8], fresh: &[u8], pad: u32, before_pad: u32) -> Option<Option<(i16, i16)>> {
+    let ctrl = keys.iter().any(|k| matches!(k, 0x11 | 0xA2 | 0xA3));
+    if ctrl && fresh.contains(&0x24) {
+        return Some(None);
+    }
+    let mut step = (0i16, 0i16);
+    if ctrl {
+        for (vk, d) in [(0x25u8, (-1, 0)), (0x27, (1, 0)), (0x26, (0, -1)), (0x28, (0, 1))] {
+            if fresh.contains(&vk) {
+                step = (step.0 + d.0, step.1 + d.1);
+            }
+        }
+    }
+    if pad & PAD_VIEW != 0 {
+        let pressed = pad & !before_pad;
+        for (bit, d) in [(0x100u32, (-1, 0)), (0x200, (1, 0)), (0x40, (0, -1)), (0x80, (0, 1))] {
+            if pressed & bit != 0 {
+                step = (step.0 + d.0, step.1 + d.1);
+            }
+        }
+    }
+    (step != (0, 0)).then_some(Some(step))
+}
+
+/// Moves the F1 window for this poll's presses and keeps its place; true when it moved.
+fn move_menu(s: &mut State, keys: &[u8], fresh: &[u8], pad: u32, before_pad: u32) -> bool {
+    let held_ctrl_arrow = keys.iter().any(|k| matches!(k, 0x11 | 0xA2 | 0xA3)) && keys.iter().any(|k| matches!(k, 0x24..=0x28));
+    let Some(step) = position_step(keys, fresh, pad, before_pad) else {
+        // Ctrl + an arrow held on: no list movement either.
+        return held_ctrl_arrow || (pad & PAD_VIEW != 0 && pad & 0x3c0 != 0);
+    };
+    let (x, y) = match step {
+        None => (50, 50),
+        Some((dx, dy)) => {
+            let (x, y) = darner_gpu::overlay::menu_position();
+            let at = |v: u8, d: i16| (i16::from(v) + d * MOVE_STEP).clamp(0, 100) as u8;
+            (at(x, dx), at(y, dy))
+        }
+    };
+    darner_gpu::overlay::set_menu_position(x, y);
+    set_value(s, "menu_position", Some(&format!("{x},{y}")));
+    s.menu.note = Some(if (x, y) == (50, 50) {
+        "Menu in the middle. Ctrl + arrows (pad: View + d-pad) move it.".to_owned()
+    } else {
+        format!("Menu moved ({x}% across, {y}% down). Ctrl + Home puts it back in the middle.")
+    });
+    true
+}
+
+/// Pad bits (`modules::gameinput`): View, and every other button (the PlayStation pad's
+/// Create counts as View there).
+const PAD_VIEW: u32 = 0x2 | 0x4000_0000;
+const PAD_OTHERS: u32 = 0x3fff & !0x2;
+
+/// A tap of View alone in the open menu: true on the poll it is let go, when nothing else
+/// was pressed with it (View + Menu closes the menu; LB + RB + View too).
+fn view_tap(armed: &mut bool, before: u32, now: u32, open: bool) -> bool {
+    let view = now & PAD_VIEW != 0;
+    let was = before & PAD_VIEW != 0;
+    if !open || now & PAD_OTHERS != 0 {
+        *armed = false;
+        return false;
+    }
+    if view && !was && before & PAD_OTHERS == 0 {
+        *armed = true;
+        return false;
+    }
+    if !view && was && *armed {
+        *armed = false;
+        return true;
+    }
+    false
+}
+
 /// The menu's share of a poll of the input: `held` menu actions, `pad_buttons`
 /// (OR of digital button bitmasks across connected pads, excluding analog
 /// stick/trigger drift), and `raw_vks` (currently held keyboard virtual keys).
@@ -378,6 +468,14 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         return false;
     };
     let now = Instant::now();
+    let before_pad = s.menu.last_pad_buttons;
+    let view_tapped = view_tap(&mut s.menu.view_tap, before_pad, pad_buttons, s.menu.open);
+    if !s.menu.position_read {
+        s.menu.position_read = true;
+        if let Some((x, y)) = value(s, "menu_position").as_deref().and_then(parse_position) {
+            darner_gpu::overlay::set_menu_position(x, y);
+        }
+    }
     s.menu.last_pad_buttons = pad_buttons;
     let last_vks = std::mem::replace(&mut s.menu.last_vks, raw_vks.to_vec());
     // F1's benchmark run (`super::bench_run`): its steps, and F1 or Esc cancels it.
@@ -543,7 +641,18 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
     // The keys held are kept unmasked, so a key still down as the box closes is no press.
     let mut typing = false;
     if s.menu.open {
-        let fresh: Vec<u8> = raw_vks.iter().copied().filter(|vk| !last_vks.contains(vk)).collect();
+        let mut fresh: Vec<u8> = raw_vks.iter().copied().filter(|vk| !last_vks.contains(vk)).collect();
+        // Ctrl + arrows (pad: View + d-pad) move the window, Ctrl + Home puts it back
+        // in the middle; the menu takes nothing else from those presses.
+        if move_menu(s, raw_vks, &fresh, pad_buttons, before_pad) {
+            s.menu.held = held;
+            show(s);
+            return true;
+        }
+        // A View tap on a pad is Tools, as T is.
+        if view_tapped && !fresh.contains(&0x54) {
+            fresh.push(0x54);
+        }
         if super::look::studio::shortcuts(s,raw_vks,&fresh){
             s.menu.held=held;
             return true
@@ -1695,5 +1804,57 @@ mod dialog_cap_tests {
             take_state();
             assert!(mouse::take_menu_clicks().is_empty(), "{case}: the click was kept");
         }
+    }
+}
+
+#[cfg(test)]
+mod view_tap_tests {
+    use super::{parse_position, position_step, view_tap};
+
+    #[test]
+    fn ctrl_arrows_and_view_dpad_step_the_window() {
+        assert_eq!(position_step(&[0x11, 0x25], &[0x25], 0, 0), Some(Some((-1, 0))));
+        assert_eq!(position_step(&[0xA2, 0x28], &[0x28], 0, 0), Some(Some((0, 1))));
+        assert_eq!(position_step(&[0x11, 0x24], &[0x24], 0, 0), Some(None));
+        // An arrow alone moves the list, not the window.
+        assert_eq!(position_step(&[0x25], &[0x25], 0, 0), None);
+        // View + d-pad right, pressed this poll; held from before does not repeat.
+        assert_eq!(position_step(&[], &[], 0x2 | 0x200, 0x2), Some(Some((1, 0))));
+        assert_eq!(position_step(&[], &[], 0x2 | 0x200, 0x2 | 0x200), None);
+        // The d-pad without View is the list's.
+        assert_eq!(position_step(&[], &[], 0x200, 0), None);
+    }
+
+    #[test]
+    fn the_saved_position_reads_back() {
+        assert_eq!(parse_position("20, 80"), Some((20, 80)));
+        assert_eq!(parse_position("150,0"), Some((100, 0)));
+        assert_eq!(parse_position("x"), None);
+    }
+
+    #[test]
+    fn a_view_tap_alone_opens_tools_on_release() {
+        let mut armed = false;
+        assert!(!view_tap(&mut armed, 0, 0x2, true));
+        assert!(!view_tap(&mut armed, 0x2, 0x2, true));
+        assert!(view_tap(&mut armed, 0x2, 0, true));
+        // The PlayStation pad's Create counts as View.
+        assert!(!view_tap(&mut armed, 0, 0x4000_0000, true));
+        assert!(view_tap(&mut armed, 0x4000_0000, 0, true));
+    }
+
+    #[test]
+    fn view_with_another_button_or_left_from_opening_is_no_tap() {
+        let mut armed = false;
+        // View + Menu (closing the menu).
+        assert!(!view_tap(&mut armed, 0, 0x2, true));
+        assert!(!view_tap(&mut armed, 0x2, 0x3, true));
+        assert!(!view_tap(&mut armed, 0x3, 0, true));
+        // Still held from the View + Menu that opened it: Menu let go first, then View.
+        assert!(!view_tap(&mut armed, 0x3, 0x2, true));
+        assert!(!view_tap(&mut armed, 0x2, 0, true));
+        // Menu closed: never.
+        assert!(!view_tap(&mut armed, 0, 0x2, false));
+        assert!(!view_tap(&mut armed, 0x2, 0, false));
     }
 }
