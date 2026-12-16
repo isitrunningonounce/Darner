@@ -82,21 +82,28 @@ pub fn postfx_asked() -> Strips {
 /// The F1 screen effects a hand-written replacement leaves out, packed in
 /// [`crate::emit::USER_POSTFX_STRIPS`]: bit 0 the screen gradient, bit 1 the
 /// screen overlay, bit 2 the vignette. With `DARNER_DARKENING_STRENGTH` set
-/// the gradient and the overlay are scaled during lowering instead, which
-/// the replacement does not do: their bits stay clear, as the replacement
-/// has always left them on then.
-fn strip_flags(asked: Strips, scaled: bool) -> u32 {
+/// (`scaled`: its percent) the gradient and the overlay are scaled during
+/// lowering instead: their bits stay clear and bits 3..10 hold the percent
+/// plus one, so the replacement scales them by the same amount. Without it
+/// the composite kept them whole while the translated composites and the
+/// exposure grid scaled theirs, and the grid's lookup no longer matched:
+/// square patches on shaded surfaces against a low sun.
+fn strip_flags(asked: Strips, scaled: Option<u8>) -> u32 {
     let mut flags = 0;
-    if !scaled {
-        flags |= u32::from(asked.gradient);
-        flags |= u32::from(asked.overlay) << 1;
+    match scaled {
+        None => {
+            flags |= u32::from(asked.gradient);
+            flags |= u32::from(asked.overlay) << 1;
+        }
+        Some(percent) if asked.gradient || asked.overlay => flags |= (u32::from(percent) + 1) << 3,
+        Some(_) => {}
     }
     flags |= u32::from(asked.vignette) << 2;
     flags
 }
 
 pub fn postfx_strip_flags() -> u32 {
-    strip_flags(postfx_asked(), strength().is_some())
+    strip_flags(postfx_asked(), strength())
 }
 
 /// The rules digest of a program translated without some of its effects
@@ -741,11 +748,14 @@ mod tests {
 
     #[test]
     fn replacement_flags_follow_the_f1_switches() {
-        assert_eq!(strip_flags(ALL, false), 0b111);
-        assert_eq!(strip_flags(VIGNETTE, false), 0b100);
-        assert_eq!(strip_flags(OVERLAY, false), 0b010);
-        assert_eq!(strip_flags(GRADIENT, false), 0b001);
-        assert_eq!(strip_flags(ALL, true), 0b100, "scaled gradient/overlay stay on in the replacement");
+        assert_eq!(strip_flags(ALL, None), 0b111);
+        assert_eq!(strip_flags(VIGNETTE, None), 0b100);
+        assert_eq!(strip_flags(OVERLAY, None), 0b010);
+        assert_eq!(strip_flags(GRADIENT, None), 0b001);
+        // Scaled: the percent plus one in bits 3..10, the strip bits clear.
+        assert_eq!(strip_flags(ALL, Some(0)), 0b100 | (1 << 3));
+        assert_eq!(strip_flags(ALL, Some(50)), 0b100 | (51 << 3));
+        assert_eq!(strip_flags(VIGNETTE, Some(100)), 0b100, "at 100 nothing is scaled");
     }
 
     #[test]

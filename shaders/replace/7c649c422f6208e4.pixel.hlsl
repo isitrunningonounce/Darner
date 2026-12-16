@@ -25,7 +25,8 @@
 //
 // The interface is the translation's (README "The one rule"): user data b0 space0, 12 dwords (8: table A, 9:
 // table B; 10 (ud[2].z): `USER_POSTFX_STRIPS`, Darner's F1 > Screen effects left out: bit 0 screen gradient,
-// bit 1 screen overlay, bit 2 vignette; 0 shows all three as the console does); t252 and t253 space1; the immediate samplers s0..s2; views from the heap typed as the
+// bit 1 screen overlay, bit 2 vignette; bits 3..10 F1's darkening strength plus one, 0 when unset: the
+// gradient and the overlay scaled by that percent, as the translation scales them; 0 shows all three as the console does); t252 and t253 space1; the immediate samplers s0..s2; views from the heap typed as the
 // translation's handles. The signature is the translation's, part for part (ISG1, OSG1, the interpolation
 // modes): SV_Position (register 0, xyzw, x and y read, noperspective), TEXCOORD0 (register 1, xyzw, xyz read,
 // linear), TEXCOORD1 (register 2, x, linear); SV_Target0 (register 0, xyzw). The vertex program's outputs are
@@ -163,6 +164,11 @@ void frag_main()
     // F1 > Screen effects the host leaves out (`USER_POSTFX_STRIPS`, dword 10):
     // bit 0 the screen gradient, bit 1 the screen overlay, bit 2 the vignette.
     uint _postfx_strips = _498.z;
+    // F1's darkening strength (bits 3..10, the percent plus one): the gradient eased toward 1 and the
+    // overlay's amount scaled by it, as the translated composites and the exposure grid do.
+    uint _darken_code = (_postfx_strips >> 3u) & 255u;
+    bool _darken_scaled = _darken_code != 0u;
+    float _darken = float(_darken_code - 1u) * 0.01f;
     uint _499 = _498.y;
     uint _502 = ((_499 >> 5u) << 2u);
     uint _515 = _498.x;
@@ -380,6 +386,16 @@ void frag_main()
         _1142 = 1.0f;
         _1143 = 1.0f;
         _1144 = 1.0f;
+    }
+    else if (_darken_scaled)
+    {
+        // As the translation's scaled multiplies: colour + (colour * g - colour) * strength.
+        _964 = mad(_964 - 1.0f, _darken, 1.0f);
+        _970 = mad(_970 - 1.0f, _darken, 1.0f);
+        _971 = mad(_971 - 1.0f, _darken, 1.0f);
+        _1142 = mad(_1142 - 1.0f, _darken, 1.0f);
+        _1143 = mad(_1143 - 1.0f, _darken, 1.0f);
+        _1144 = mad(_1144 - 1.0f, _darken, 1.0f);
     }
     precise float _72 = _970 * _761;
     float _1148 = ((_970 == 0.0f) || (_761 == 0.0f)) ? 0.0f : _72;
@@ -1270,7 +1286,7 @@ void frag_main()
     float _3833 = asfloat(_3782);
     float4 _3852 = CB4(1152);
     float _3855 = _3852.z;
-    float _3856 = _3852.w;
+    float _3856 = _darken_scaled ? (_3852.w * _darken) : _3852.w;
     float _3858 = asfloat(_3783);
     float _3859 = mad(0.1606999933719635009765625f, _3858, mad(0.324400007724761962890625f, _3833, _278));
     float _3861 = mad(0.06419999897480010986328125f, _3858, mad(0.67040002346038818359375f, _3833, _279));
