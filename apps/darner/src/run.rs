@@ -1171,16 +1171,17 @@ mod prompt_style_tests {
 }
 
 /// Whether F1's ReBAR row, saved as `saved` (none: never chosen), keeps
-/// ReBAR off: anything but `1`, as Darner ships it.
+/// ReBAR off: only a saved `0` (on by default since 2026-12-16).
 fn rebar_off(saved: Option<&str>) -> bool {
-    saved.map(str::trim) != Some("1")
+    saved.map(str::trim) == Some("0")
 }
 
 #[cfg(test)]
 #[test]
-fn rebar_is_off_until_the_player_turns_it_on() {
-    assert!(rebar_off(None));
+fn rebar_is_on_until_the_player_turns_it_off() {
+    assert!(!rebar_off(None));
     assert!(rebar_off(Some("0")));
+    assert!(rebar_off(Some(" 0 ")));
     assert!(!rebar_off(Some("1")));
     assert!(!rebar_off(Some(" 1 ")));
 }
@@ -1461,7 +1462,7 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
     // F1 > Frame generation and Display and info: Darner's rows the base had not.
     crate::display_rows::apply(&value, &settings);
     controls_choices(&value);
-    // F1 ReBAR (Darner's default: off until the player turns it on). Off, the
+    // F1 ReBAR (on by default; off only when the player turns it off). Off, the
     // layer makes no card memory the CPU maps (`DARNER_GPU_UPLOAD=0`).
     if std::env::var_os("DARNER_GPU_UPLOAD").is_none() && rebar_off(value("rebar").as_deref()) {
         // SAFETY: at the start, before any thread of ours reads the environment.
