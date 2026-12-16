@@ -980,7 +980,7 @@ mod copy {
         /// read cost ~95 ms of GPU time on every frame while it was open.
         card: Option<ID3D12Resource>,
         card_size: u64,
-        /// The card copy has been filled and left in `PIXEL_SHADER_RESOURCE`.
+        /// The card copy has been filled (it decays to `COMMON` between submits).
         card_ready: bool,
         number: u64,
         /// How far the picture stands in from the output's edges (the
@@ -1117,11 +1117,9 @@ mod copy {
                 // buffer stays only long enough for this copy to run.
                 // SAFETY: an open list; the card buffer is big enough and
                 // the upload buffer holds `bytes` written above.
-                let before = if d.card_ready {
-                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
-                } else {
-                    D3D12_RESOURCE_STATE_COMMON
-                };
+                // A buffer decays to COMMON when the submit that used it
+                // finishes, and the card is written at most once per list.
+                let before = D3D12_RESOURCE_STATE_COMMON;
                 // SAFETY: an open list; the card buffer is big enough and the upload
                 // buffer holds `bytes` written above.
                 unsafe {
