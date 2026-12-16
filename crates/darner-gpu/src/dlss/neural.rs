@@ -308,9 +308,34 @@ fn why_not(ngx: &Ngx, result: String) -> String {
         return format!("{LIBRARY} is not in the DLSS model folder; start the game again, and if it stays, fetch DLSS again in F1");
     }
     if available == Some(0) {
+        // On Windows' own D3D12 runtime NGX refuses it the same way (issue #1136).
+        if !agility_runtime() {
+            return "it needs the D3D12 folder from the release beside darner.exe (Windows' own D3D12 runtime is in use)".to_owned();
+        }
         return "this card or driver does not support it".to_owned();
     }
     format!("NGX refused it ({result})")
+}
+
+/// Whether the loaded D3D12 core is the Agility runtime (from beside the exe), not
+/// Windows' own from the system folder.
+fn agility_runtime() -> bool {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
+    let name: Vec<u16> = "D3D12Core.dll".encode_utf16().chain(Some(0)).collect();
+    // SAFETY: a terminated name.
+    let module = unsafe { GetModuleHandleW(name.as_ptr()) };
+    if module.is_null() {
+        return true;
+    }
+    let mut path = [0u16; 1024];
+    // SAFETY: a module's handle and a buffer of the length given.
+    let length = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32) } as usize;
+    let Some(path) = path.get(..length).filter(|p| !p.is_empty() && p.len() < 1024) else {
+        return true;
+    };
+    let path = std::ffi::OsString::from_wide(path).to_string_lossy().to_ascii_lowercase();
+    !path.contains("\\system32\\") && !path.contains("\\syswow64\\")
 }
 
 fn create(
