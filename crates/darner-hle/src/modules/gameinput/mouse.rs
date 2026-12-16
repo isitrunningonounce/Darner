@@ -3852,6 +3852,27 @@ fn normalize_unit_circle(x: f32, y: f32) -> (f32, f32) {
     if len > 1.0 { (x / len, y / len) } else { (x, y) }
 }
 
+/// A radio key that shares its key with Cover / Next (RB) and was held while
+/// the wheel was still shut: it keeps holding D-pad Left after the wheel opens,
+/// until it is let go, so the game sees a hold and not a tap.
+static RADIO_HOLD: AtomicBool = AtomicBool::new(false);
+
+/// Whether a shared radio key goes back to RB at this poll (the wheel is open
+/// and the key was not already holding the wheel). `latched`: the hold above.
+fn radio_key_navigates(cfg: &Bindings, keys: &[KeyState], mb: u32, driving: bool, wheel_open: bool, latched: &mut bool) -> bool {
+    let shared_held = driving
+        && cfg
+            .radio_vks
+            .iter()
+            .any(|&vk| cfg.buttons.contains(&(vk, RIGHT_SHOULDER)) && bound_vk_held(keys, mb, vk));
+    if !shared_held {
+        *latched = false;
+    } else if !wheel_open {
+        *latched = true;
+    }
+    wheel_open && !*latched
+}
+
 fn eval_buttons(
     cfg: &Bindings,
     keys: &[KeyState],
@@ -4252,7 +4273,10 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
             let mut buttons = if flying {
                 eval_flight_buttons(&cfg, keys, mb, direct_active)
             } else {
-                eval_buttons(&cfg, keys, mb, driving, cinematic, direct_active, wheel_open)
+                let mut latched = RADIO_HOLD.load(Ordering::Relaxed);
+                let navigates = radio_key_navigates(&cfg, keys, mb, driving, wheel_open, &mut latched);
+                RADIO_HOLD.store(latched, Ordering::Relaxed);
+                eval_buttons(&cfg, keys, mb, driving, cinematic, direct_active, navigates)
             };
             if wheel > 0 { buttons |= LEFT; }
             if wheel < 0 { buttons |= RIGHT; }
@@ -4854,6 +4878,18 @@ mod tests {
         assert_eq!(eval_buttons(&b, &[ks(b'Q')], 0, true, false, false, true), RIGHT_SHOULDER);
         b.radio_vks.push(b'N');
         assert_eq!(eval_buttons(&b, &[ks(b'N')], 0, true, false, false, true), LEFT);
+        // Q held before the wheel opens keeps holding D-pad Left once it is open;
+        // let go and pressed again with the wheel open, it is RB (Next) again.
+        let mut latched = false;
+        let nav = |keys: &[KeyState], open: bool, latched: &mut bool| {
+            let n = radio_key_navigates(&b, keys, 0, true, open, latched);
+            eval_buttons(&b, keys, 0, true, false, false, n)
+        };
+        assert_eq!(nav(&[ks(b'Q')], false, &mut latched), LEFT);
+        assert_eq!(nav(&[ks(b'Q')], true, &mut latched), LEFT);
+        assert_eq!(nav(&[ks(b'Q')], true, &mut latched), LEFT);
+        assert_eq!(nav(&[], true, &mut latched), 0);
+        assert_eq!(nav(&[ks(b'Q')], true, &mut latched), RIGHT_SHOULDER);
         b.headlights_vks = vec![b'H'];
         // On foot H does nothing; driving, H is headlights (X).
         assert_eq!(eval_buttons(&b, &[ks(b'H')], 0, false, false, false, false), 0);
