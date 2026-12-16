@@ -37,6 +37,8 @@ use crate::tablefill::Described;
 
 // Darner's stand-ins for traced light: the draws' and dispatches' share (F1 > Lighting).
 mod lighting;
+// The heap buffer pass's watched ranges, looked up by an index (`DARNER_WATCH_INDEX`).
+mod watches;
 
 /// A root argument as the title set it.
 #[derive(Debug, Clone, Default)]
@@ -1734,8 +1736,8 @@ struct Picks<T = crate::shadow::Shadow> {
     slots: crate::host::FastMap<u32, Picked<T>>,
     /// (entry, slot) of the slots whose record names a table entry.
     by_entry: std::collections::BTreeSet<(u32, u32)>,
-    /// The slots of each watched range.
-    by_watch: crate::host::FastMap<(u64, u64), std::collections::BTreeSet<u32>>,
+    /// The slots of each watched range (`DARNER_WATCH_INDEX`: also in order).
+    by_watch: watches::Watches,
     /// Per host copy that slots' views read (by the copy's address): what
     /// they read of it ([`Span`]). Kept as slots are taken and put: a pass
     /// refreshes each copy over the span its views cover, and working the
@@ -1860,12 +1862,7 @@ impl<T> Picks<T> {
                 self.views -= 1;
             }
         }
-        if let Some(at) = self.by_watch.get_mut(&was.watch) {
-            at.remove(&slot);
-            if at.is_empty() {
-                self.by_watch.remove(&was.watch);
-            }
-        }
+        self.by_watch.remove(was.watch, slot);
         Some(was)
     }
 
@@ -1899,7 +1896,7 @@ impl<T> Picks<T> {
             }
             self.views += 1;
         }
-        self.by_watch.entry(picked.watch).or_default().insert(slot);
+        self.by_watch.insert(picked.watch, slot);
         self.slots.insert(slot, picked);
     }
 
@@ -4089,11 +4086,7 @@ impl State {
                 let released = slots.len();
                 if !changes.is_empty() {
                     let changes = joined(changes);
-                    for (watch, at) in &picks.by_watch {
-                        if meets(&changes, *watch) {
-                            slots.extend(at.iter().copied());
-                        }
-                    }
+                    picks.by_watch.meeting(&changes, &mut slots);
                 }
                 why[0] = written as u64;
                 why[1] = (released - written) as u64;

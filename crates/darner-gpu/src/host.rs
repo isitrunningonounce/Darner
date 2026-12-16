@@ -629,6 +629,8 @@ pub(crate) mod specs;
 pub(crate) mod temps;
 /// The benchmark record's row of every presented frame (`DARNER_BENCH_CSV`, `crate::bench`).
 pub(crate) mod frame_log;
+/// The texture events' graphics lists sent in one call (`DARNER_WDDM_BATCH`).
+pub(crate) mod preludes;
 
 /// The copies `copies` in the order they were taken, as the copy
 /// queue's runs: indices into `copies`, in order. The same bytes are the
@@ -8776,9 +8778,15 @@ impl Host {
         let _zone = darner_tracy::zone!("texture_send");
         // The mip handles' first: a handle's slots are made again after its
         // texture's copies, under the same holds.
-        self.mips_send(number);
+        let mut held = preludes::Preludes::default();
+        self.mips_send(number, &mut held);
         if let Some(drained) = crate::texevents::take() {
-            self.texture_drain(number, drained);
+            self.texture_drain(number, drained, &mut held);
+        }
+        // (`DARNER_WDDM_BATCH`: both in one call)
+        // SAFETY: closed lists of ours for the graphics queue.
+        if crate::submitzones::host(|| unsafe { held.flush(&self.queues[crate::queues::GRAPHICS]) }) {
+            self.card_sent(crate::queues::GRAPHICS);
         }
         let due = crate::texevents::due();
         if !due.is_empty() {
@@ -8808,7 +8816,7 @@ impl Host {
     }
 
     /// [`Host::texture_send`]'s drain of what the events queued.
-    fn texture_drain(&self, number: u64, drained: crate::texevents::Drained) {
+    fn texture_drain(&self, number: u64, drained: crate::texevents::Drained, held: &mut preludes::Preludes) {
         // Slots showing a texture whose memory was released keep it for
         // the lists that may still read them (`crate::texevents::linger`).
         for (handle, hosted) in drained.unbind {
@@ -8847,7 +8855,7 @@ impl Host {
             // upload buffers (retired below, held by the drain until then),
             // footprints inside them.
             let sent = unsafe {
-                (|| -> windows::core::Result<()> {
+                (|| -> windows::core::Result<bool> {
                     if !to_copy.is_empty() {
                         list.ResourceBarrier(&to_copy);
                     }
@@ -8875,22 +8883,20 @@ impl Host {
                         list.ResourceBarrier(&to_read);
                     }
                     crate::cardzones::layer_close(&list);
-                    crate::submitzones::host(|| -> windows::core::Result<()> {
+                    crate::submitzones::host(|| -> windows::core::Result<bool> {
                         list.Close()?;
-                        self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
-                        Ok(())
-                    })?;
-                    Ok(())
+                        Ok(held.send(&self.queues[crate::queues::GRAPHICS], list.cast()?))
+                    })
                 })()
             };
-            if let Err(e) = sent {
-                fail(format_args!("the texture events' uploads could not be sent ({e})"));
-            }
+            let now = sent.unwrap_or_else(|e| fail(format_args!("the texture events' uploads could not be sent ({e})")));
             for (h, _) in &textures {
                 h.set_sent(number);
             }
             keep_small(number, (lease, list), Vec::new());
-            self.card_sent(crate::queues::GRAPHICS);
+            if now {
+                self.card_sent(crate::queues::GRAPHICS);
+            }
         }
         // Until this submission has finished (it is counted started).
         for upload in drained.uploads {
@@ -8917,7 +8923,7 @@ impl Host {
     /// showing the handle are made again ([`crate::texevents::hold`] keeps
     /// each on its old texture until the new one's copies run before every
     /// list that can read it).
-    fn mips_send(&self, number: u64) {
+    fn mips_send(&self, number: u64, held: &mut preludes::Preludes) {
         use crate::mips::Op;
         use crate::texevents::Hosted;
         // The kept textures' look at the card's memory, once a submission.
@@ -8960,7 +8966,7 @@ impl Host {
         // upload buffers (retired below, held until then), footprints and
         // subresources inside them.
         let sent = unsafe {
-            (|| -> windows::core::Result<()> {
+            (|| -> windows::core::Result<bool> {
                 let mut barriers = Vec::new();
                 for op in &ops {
                     match op {
@@ -9022,17 +9028,13 @@ impl Host {
                     list.ResourceBarrier(&barriers);
                 }
                 crate::cardzones::layer_close(&list);
-                crate::submitzones::host(|| -> windows::core::Result<()> {
+                crate::submitzones::host(|| -> windows::core::Result<bool> {
                     list.Close()?;
-                    self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
-                    Ok(())
-                })?;
-                Ok(())
+                    Ok(held.send(&self.queues[crate::queues::GRAPHICS], list.cast()?))
+                })
             })()
         };
-        if let Err(e) = sent {
-            fail(format_args!("the mip handles' copies could not be sent ({e})"));
-        }
+        let now = sent.unwrap_or_else(|e| fail(format_args!("the mip handles' copies could not be sent ({e})")));
         for s in &seen {
             s.hosted.drained();
         }
@@ -9047,7 +9049,9 @@ impl Host {
             crate::mips::sent(*handle);
         }
         keep_small(number, (lease, list), Vec::new());
-        self.card_sent(crate::queues::GRAPHICS);
+        if now {
+            self.card_sent(crate::queues::GRAPHICS);
+        }
         // Until this submission has finished (it is counted started).
         for buffer in buffers {
             retire(buffer);
@@ -11026,6 +11030,9 @@ impl Host {
         let was_working = working(true);
         submitting(1, 1);
         let number = active.advance_started();
+        // Past the last take of the fed heap's copies (none here; the next title
+        // submission takes them): its writes in place are numbered from this one on.
+        crate::heapfeed::cut(number);
         crate::queues::submitted(crate::queues::GRAPHICS);
         self.object_send(number);
         let from = submitted[crate::queues::GRAPHICS];
@@ -11502,6 +11509,9 @@ impl Host {
                 crate::heapfeed::send(self, this_submission);
             }
         }
+        // `DARNER_HEAP_DIRECT`: past the last take of the fed heap's copies, the
+        // cut its writes in place are numbered by (nothing with it off).
+        crate::heapfeed::cut(this_submission);
         // Signal the copy fence immediately after all copy uploads for this
         // submission are sent so the copy queue completes and signals
         // concurrently with sparse/card_before/Touch::of prep work.
@@ -15357,6 +15367,7 @@ impl Meter {
         crate::overlay::perf::second(busy, copy_mb);
         crate::hostmem::second();
         crate::heapfeed::line(frames);
+        crate::shadow::object_direct_line(frames);
         copy_line(frames);
         presents_ahead_line();
         crate::shadow::back_line(frames);
@@ -18812,6 +18823,80 @@ impl Host {
         let buffer = self.uav_buffer_from(&heap, lead, size)?;
         note_buffer("unordered access, over a heap of its own", &buffer, size);
         Some((buffer, heap))
+    }
+
+    /// [`Host::uav_buffer_in_heap`] in card memory the CPU maps
+    /// (`D3D12_HEAP_TYPE_GPU_UPLOAD`), the buffer mapped: what the CPU writes
+    /// there the card reads in place, with no copy (`DARNER_HEAP_DIRECT`,
+    /// `crate::heapfeed`). `None` where the host has no such heaps (no large
+    /// BAR, a runtime without them, ReBAR off with `DARNER_GPU_UPLOAD=0`),
+    /// the budget of `DARNER_GPU_UPLOAD_MB` is spent, or the heap could not
+    /// be made that big or mapped: the caller then makes the default one and
+    /// feeds it through the copy queue.
+    pub(crate) fn uav_buffer_in_mapped_heap(
+        &self,
+        pool: Pool,
+        size: u64,
+        lead: u64,
+    ) -> Option<(ID3D12Resource, ID3D12Heap, *mut u8)> {
+        static HAS: OnceLock<bool> = OnceLock::new();
+        let has = *HAS.get_or_init(|| {
+            if crate::barcap::forced_off() {
+                return false;
+            }
+            let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
+            // SAFETY: a plain query into a struct of its size.
+            let asked = unsafe {
+                self.device.CheckFeatureSupport(
+                    D3D12_FEATURE_D3D12_OPTIONS16,
+                    (&raw mut options).cast(),
+                    size_of_val(&options) as u32,
+                )
+            };
+            asked.is_ok() && options.GPUUploadHeapSupported.as_bool()
+        });
+        if !has {
+            tracing::info!(size, "host buffers: no GPU upload heaps, the buffer goes in the card's own memory");
+            return None;
+        }
+        let bytes = lead.saturating_add(size).max(1);
+        if !crate::barcap::take(bytes) {
+            return None;
+        }
+        let desc = D3D12_HEAP_DESC {
+            SizeInBytes: bytes,
+            Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_GPU_UPLOAD, ..Default::default() },
+            Alignment: 0,
+            Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
+        };
+        let mut heap: Option<ID3D12Heap> = None;
+        // SAFETY: plain creation.
+        let made = unsafe { self.device.CreateHeap(&desc, &mut heap) };
+        let Some(heap) = made.ok().and(heap) else {
+            crate::barcap::give_back(bytes);
+            tracing::warn!(size, "host buffers: no heap that big in card memory the CPU maps, the buffer goes in the card's own memory");
+            return None;
+        };
+        let Some(buffer) = self.uav_buffer_from(&heap, lead, size) else {
+            crate::barcap::give_back(bytes);
+            return None;
+        };
+        let read = D3D12_RANGE::default();
+        let mut data: *mut std::ffi::c_void = std::ptr::null_mut();
+        // SAFETY: a live buffer in a CPU-visible heap; nothing read back.
+        if unsafe { buffer.Map(0, Some(&raw const read), Some(&mut data)) }.is_err() || data.is_null() {
+            crate::barcap::give_back(bytes);
+            tracing::warn!(size, "host buffers: a buffer in card memory the CPU maps could not be mapped");
+            return None;
+        }
+        crate::made::at("card buffer", size);
+        MADE[4].fetch_add(1, Ordering::Relaxed);
+        MADE[5].fetch_add(size, Ordering::Relaxed);
+        crate::hostmem::heap(pool, &heap);
+        crate::residency::set_heap(&self.device, &heap, crate::residency::Priority::Elevated);
+        crate::barcap::hang(&heap, bytes);
+        note_buffer("unordered access, over a heap of its own the CPU maps", &buffer, size);
+        Some((buffer, heap, data.cast()))
     }
 
     /// A buffer as [`Host::uav_buffer`]'s of `size` bytes placed at byte

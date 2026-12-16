@@ -60,6 +60,42 @@ use crate::host::{CopyClass, CopyRef};
 use crate::shadow::Shadow;
 use crate::staging::{Made, Piece, Staging, Want};
 
+/// `DARNER_HEAP_DIRECT` (on unless `=0`): announcements written in place.
+mod direct;
+
+/// `Host::submit` (and every other numbered host submission), under the
+/// submission lock, right after its last take of the queued copies
+/// ([`take_for_send`], [`send`]): host submission `number` is cut, and a
+/// write in place decided from here on is first seen by the next one; waits
+/// for the bytes of those decided before ([`direct`]). Also after the take
+/// of the buffer objects' uploads (`crate::shadow::owned_sends`), which
+/// comes first. Two loads with `DARNER_HEAP_DIRECT` and
+/// `DARNER_OBJECT_DIRECT` both off.
+pub(crate) fn cut(number: u64) {
+    if direct::in_use() {
+        let epoch = {
+            let _feed = feed();
+            direct::cut_locked(number)
+        };
+        direct::wait_written(epoch);
+    } else if crate::perf_flags::object_direct() {
+        direct::cut_locked(number);
+    }
+}
+
+/// The newest host submission past its cut ([`cut`]): a write in place now
+/// is first seen by the next one.
+pub(crate) fn direct_cut() -> u64 {
+    direct::cut_now()
+}
+
+/// The rule of a write in place ([`direct`]), for the buffer objects'
+/// (`crate::shadow`, `DARNER_OBJECT_DIRECT`): marks `copy` and `direct`
+/// against the submissions finished and cut.
+pub(crate) fn direct_may_write(copy: u64, direct: u64, finished: u64, cut: u64) -> bool {
+    direct::may_write(copy, direct, finished, cut)
+}
+
 /// What the title's announcement was (for the counts only).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -219,6 +255,9 @@ struct Feed {
     heap: Option<Heap>,
     queued: Vec<Queued>,
     staging: Staging,
+    /// `DARNER_HEAP_DIRECT`: where the CPU maps the card buffer, when
+    /// announcements are written in place ([`direct`]); 0 otherwise.
+    direct: usize,
     /// The ranges the card alone writes, `[from, to)`, sorted and apart
     /// ([`cards_own`]).
     cards_own: Vec<(usize, usize)>,
@@ -239,6 +278,7 @@ static FEED: Mutex<Feed> = Mutex::new(Feed {
     heap: None,
     queued: Vec::new(),
     staging: Staging::new("upload memory of the fed graphics heap", uploads_made),
+    direct: 0,
     cards_own: Vec::new(),
     #[cfg(feature = "diagnostics")]
     regions: Vec::new(),
@@ -388,6 +428,9 @@ impl Feed {
     fn queue(&mut self, start: usize, from: usize, to: usize, made: &mut Option<Made>) -> Result<(), Want> {
         let len = (to - from) as u64;
         let Piece { buffer, offset, data, arena } = self.staging.cut_from(len, made)?;
+        if self.direct != 0 {
+            direct::queued(from - start, to - start);
+        }
         // With the check: taken into the model, and from there into the
         // upload memory (write-combined: not read back).
         #[cfg(feature = "diagnostics")]
@@ -403,6 +446,37 @@ impl Feed {
         take(from, data, to - from);
         self.push_queued(buffer, offset, arena, (from - start) as u64, len);
         Ok(())
+    }
+
+    /// `DARNER_HEAP_DIRECT`: title bytes `[from, to)` of the heap to be written
+    /// in place into the card buffer, where [`direct::may`] allows it. The
+    /// decision and the stripes' marks are made in this section of the
+    /// feed's lock, so in order with the copies queued around it; the bytes
+    /// themselves are written by the caller once the lock is let go
+    /// (`later`, counted in [`direct::writing`] so a cut waits for them):
+    /// writes into card memory go over the bus, and under the one lock they
+    /// would hold every recording thread up. With the check they are written
+    /// here, through the model. False: not taken (always, with the switch
+    /// off); the caller queues the range.
+    fn put_direct(&mut self, start: usize, from: usize, to: usize, later: &mut Vec<(usize, *mut u8, usize)>) -> bool {
+        if self.direct == 0 || !direct::may(from - start, to - start) {
+            return false;
+        }
+        let dst = (self.direct + (from - start)) as *mut u8;
+        direct::wrote(from - start, to - start);
+        // With the check: taken into the model, and from there into the card
+        // buffer (write-combined: not read back).
+        #[cfg(feature = "diagnostics")]
+        if let Some(model) = &mut self.model {
+            let beside = &mut model[from - start..to - start];
+            take(from, beside.as_mut_ptr(), to - from);
+            // SAFETY: `dst` maps `to - from` bytes of the card buffer (the
+            // heap's range lies in it), apart from the model.
+            unsafe { std::ptr::copy_nonoverlapping(beside.as_ptr(), dst, to - from) };
+            return true;
+        }
+        later.push((from, dst, to - from));
+        true
     }
 }
 
@@ -462,16 +536,30 @@ pub(crate) fn fill(shadow: &Arc<Shadow>) -> bool {
             );
         }
         feed.heap = Some(Heap { start, end, shadow: shadow.clone() });
+        // `DARNER_HEAP_DIRECT`: announcements written in place, once this
+        // fill's copy has run ([`direct`]).
+        let in_place = shadow.fed_mapping().inspect(|&mapped| {
+            feed.direct = mapped as usize;
+            direct::start(end - start);
+        });
         // (Before the range: a caller that finds the range finds the copy.)
         let _ = FED.set(shadow.clone());
         RANGE[0].store(start as u64, Ordering::Release);
         RANGE[1].store(end as u64, Ordering::Release);
         drop(feed);
         drop(made);
-        tracing::info!(
-            "the title's graphics heap {start:#x}+{len:#x}: one buffer in the card's memory, fed from title memory at the \
-             title's announcements through the copy queue; nothing compared, nothing fetched back, no guards"
-        );
+        if in_place.is_some() {
+            tracing::info!(
+                "the title's graphics heap {start:#x}+{len:#x}: one buffer in card memory the CPU maps, fed from title memory \
+                 at the title's announcements, written in place where no copy into the stripe is pending and no submission \
+                 in flight saw it, else through the copy queue (DARNER_HEAP_DIRECT, =0 turns it off)"
+            );
+        } else {
+            tracing::info!(
+                "the title's graphics heap {start:#x}+{len:#x}: one buffer in the card's memory, fed from title memory at the \
+                 title's announcements through the copy queue; nothing compared, nothing fetched back, no guards"
+            );
+        }
         return true;
     }
 }
@@ -647,6 +735,8 @@ pub fn written(address: usize, len: usize, event: Event) {
     let mut made: Option<Made> = None;
     // Whether this announcement is counted among those refused in part.
     let mut refused = false;
+    // `DARNER_HEAP_DIRECT`: ranges taken for writing in place, written once the lock is let go.
+    let mut in_place: Vec<(usize, *mut u8, usize)> = Vec::new();
     loop {
         let mut feed = feed();
         let held = std::time::Instant::now();
@@ -664,7 +754,9 @@ pub fn written(address: usize, len: usize, event: Event) {
             let pieces = outside(from, to, &feed.cards_own);
             let mut kept = 0;
             for (a, b) in pieces {
-                match feed.queue(start, a, b, &mut made) {
+                let done =
+                    if feed.put_direct(start, a, b, &mut in_place) { Ok(()) } else { feed.queue(start, a, b, &mut made) };
+                match done {
                     Ok(()) => {
                         kept += b - a;
                         count(2 * event as usize, 1);
@@ -691,8 +783,17 @@ pub fn written(address: usize, len: usize, event: Event) {
                 count(REFUSED + 1, (passed - kept) as u64);
             }
         }
+        let direct_epoch = (!in_place.is_empty()).then(|| direct::writing(in_place.len()));
         drop(feed);
         count(HELD_US, held.elapsed().as_micros() as u64);
+        // `DARNER_HEAP_DIRECT`: the bytes taken in place, with no lock held.
+        if let Some(direct_epoch) = direct_epoch {
+            for &(from, dst, len) in &in_place {
+                take(from, dst, len);
+            }
+            direct::written(direct_epoch, in_place.len());
+            in_place.clear();
+        }
         // Made for a range that came out otherwise: dropped unlocked.
         drop(made.take());
         let Some((want, a)) = wanted else { return };
@@ -1676,6 +1777,7 @@ pub(crate) fn line(frames: f64) {
         n(c[HELD_US]),
         n(c[FAULTED]),
     );
+    direct::line(frames);
     lie_line(frames);
 }
 
@@ -1778,6 +1880,7 @@ pub(crate) fn take_for_send(number: u64) -> Option<(Vec<Queued>, ID3D12Resource)
         }
         let queued = std::mem::take(&mut feed.queued);
         take_queued_pieces(&queued, |q| (q.arena, q.pieces), |arena| feed.staging.taken(arena, number));
+        direct::sent(&queued, number);
         let heap = feed.heap.as_ref()?;
         (queued, heap.shadow.buffer.clone())
     };
@@ -1800,6 +1903,7 @@ pub(crate) fn send(host: &crate::host::Host, number: u64) {
         }
         let queued = std::mem::take(&mut feed.queued);
         take_queued_pieces(&queued, |q| (q.arena, q.pieces), |arena| feed.staging.taken(arena, number));
+        direct::sent(&queued, number);
         let Some(heap) = &feed.heap else { return };
         (queued, heap.shadow.buffer.clone())
     };
@@ -1832,6 +1936,28 @@ pub(crate) fn send(host: &crate::host::Host, number: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `DARNER_HEAP_DIRECT=0`, or a heap not in card memory the CPU maps: no
+    /// range is taken for writing in place, and the marks are never made.
+    #[cfg(not(feature = "diagnostics"))]
+    #[test]
+    fn without_a_mapped_heap_nothing_is_written_in_place() {
+        let mut feed = Feed {
+            heap: None,
+            queued: Vec::new(),
+            staging: Staging::new("test", uploads_made),
+            direct: 0,
+            cards_own: Vec::new(),
+        };
+        let mut later = Vec::new();
+        assert!(!feed.put_direct(0x1000, 0x1000, 0x2000, &mut later));
+        assert!(!feed.put_direct(0x1000, 0x1800, 0x1801, &mut later));
+        assert!(later.is_empty());
+        assert!(!direct::in_use());
+        // A cut with nothing in place waits for nothing.
+        cut(7);
+        assert!(!direct::in_use());
+    }
 
     fn old_outside(from: usize, to: usize, skip: &[(usize, usize)]) -> Vec<(usize, usize)> {
         let mut out = Vec::new();

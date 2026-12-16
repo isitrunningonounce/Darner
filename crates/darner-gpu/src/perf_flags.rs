@@ -73,6 +73,37 @@ pub(crate) fn opt_skip_untouched_lists() -> bool {
     )
 }
 
+/// The heap buffer pass finds the watched ranges a copy change meets in an
+/// index ordered by where they begin, not by asking every range
+/// (`draw::watches`). `DARNER_WATCH_INDEX=0` asks every range again.
+#[inline]
+pub(crate) fn watch_index() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "DARNER_WATCH_INDEX", "watched ranges of the heap buffer pass looked up in an index")
+}
+
+/// The fed graphics heap in card memory the CPU maps, announcements written
+/// there in place where no queued copy or submission in flight is in the way
+/// (`crate::heapfeed`'s `direct`). Only where the host has `GPU_UPLOAD`
+/// heaps; elsewhere the copy queue, whatever this says.
+/// `DARNER_HEAP_DIRECT=0` feeds the heap through the copy queue as before.
+#[inline]
+pub(crate) fn heap_direct() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "DARNER_HEAP_DIRECT", "the fed graphics heap written in place in card memory the CPU maps")
+}
+
+/// Buffer objects' copies in card memory the CPU maps, written there in
+/// place at a write lock's close where no queued upload or submission in
+/// flight is in the way (`crate::shadow`'s `objdirect`). Only where the host
+/// has such memory; elsewhere the copy queue, whatever this says.
+/// `DARNER_OBJECT_DIRECT=0` sends every close through the copy queue as before.
+#[inline]
+pub(crate) fn object_direct() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "DARNER_OBJECT_DIRECT", "buffer objects written in place in card memory the CPU maps")
+}
+
 #[cfg(test)]
 mod tests {
     use super::flag_on;
