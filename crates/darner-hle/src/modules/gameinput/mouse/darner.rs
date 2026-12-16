@@ -10,12 +10,12 @@ pub(super) const PRESET: &[(&str, &str)] = &[
     ("move_up", "W"), ("move_down", "S"), ("move_left", "A"), ("move_right", "D"),
     ("look_up", "none"), ("look_down", "none"), ("look_left", "none"), ("look_right", "none"),
     ("shoot_key", "Mouse1"), ("aim_key", "Mouse2"),
-    ("sprint", "Shift, Enter"), ("reload", "R, Backspace"), ("jump", "Space"),
+    ("sprint", "Shift"), ("reload", "R"), ("jump", "Space"),
     ("enter_vehicle", "F"), ("weapon_wheel", "Tab"), ("cover", "Q"),
     ("crouch", "Ctrl"), ("look_behind", "Mouse3"), ("view", "V"), ("menu", "Esc"),
     ("dpad_up", "Up"), ("dpad_down", "Down"), ("dpad_left", "Left"), ("dpad_right", "Right"),
     ("handbrake", "Space"), ("focus", "none"), ("right_stick_mouse", "none"),
-    ("confirm", "none"), ("cancel", "none"), ("interact", "none"), ("map", "none"), ("pause", "none"),
+    ("confirm", "Enter"), ("cancel", "Backspace"), ("interact", "none"), ("map", "none"), ("pause", "none"),
 ];
 
 /// `DARNER_NATIVE_MOUSE` (F1 > Controls > DIRECT MOUSE AIM): on unless `0`,
@@ -24,6 +24,12 @@ pub(super) fn native_mouse() -> bool {
     static ON: Live<bool> = Live::new(|| std::env::var("DARNER_NATIVE_MOUSE").map_or(true, |v| v.trim() != "0"));
     ON.get()
 }
+
+/// Whether the key rows work the game's own actions now (`super::direct`:
+/// the script hook is up and no menu, map, wheel or phone is). The stand-in
+/// keys (Q for LB, Tab for View, E for RB, …) then press nothing: in play a
+/// key does only what its own row says.
+pub(super) static IN_PLAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// `DARNER_BINDINGS_ONLY` (F1 > Controls > BINDINGS ONLY): on when `1`.
 fn bindings_only() -> bool {
@@ -140,7 +146,7 @@ pub(super) fn pad(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], mb
     if cfg.focus_vks.iter().any(|&vk| held(keys, mb, vk)) {
         buttons |= LEFT_STICK | RIGHT_STICK;
     }
-    if !binds.only() {
+    if !binds.only() && !IN_PLAY.load(std::sync::atomic::Ordering::Relaxed) {
         let fallbacks = BUTTONS.iter().map(|&(c, bit)| (fallback_key(c), bit))
             .chain(EXTRA_BUTTONS.iter().copied());
         for (vk, bit) in fallbacks {

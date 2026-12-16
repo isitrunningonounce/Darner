@@ -4314,10 +4314,11 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     let mut held = actions::poll(&cfg, keys, mb, place, hook);
     // Keyboard rows work the game's own actions (`direct`), except under the
     // game's menus, the map and the phone, whose screens read the pad.
-    let phone_open = cfg.darner.is_none() && crate::mousehook::is_phone_open();
+    let phone_open = crate::mousehook::is_phone_open();
     let ui_up = map_open || wheel_open || phone_open || crate::mousehook::is_menu_or_paused();
     let direct_on = direct::active(&cfg, crate::trainer::controls_ready(), ui_up);
     let direct_place = if direct_on { actions::Place::of(crate::vehicle::seat()) } else { actions::Place::OnFoot };
+    darner::IN_PLAY.store(direct_on && cfg.darner.is_some(), Ordering::Relaxed);
     let rows = direct::poll(&cfg.direct, keys, mb, direct_place, direct_on);
     for c in rows.controls {
         if !held.controls.contains(&c) {

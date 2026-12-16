@@ -19,12 +19,11 @@ pad buttons (LS, LS with full throttle, X at the wheel, as before).
 
 ## Keyboard rows work actions, not pad buttons
 
-In the Classic PC and Custom layouts, the rows named after a pad button
+In every layout, the rows named after a pad button
 (`Jump / Confirm (A)`, `Crouch / Back (B)`, `Enter / Hijack (Y)`, …) also work
 the game's own action, not the button (`mouse::direct`). While the key is held,
-Darner holds the row's action for where the player is (A: `JUMP` on foot,
-`VEH_HANDBRAKE` in a vehicle; B: `DUCK` on foot; Y: `ENTER` / `VEH_EXIT`; LS:
-`SPRINT` / `VEH_HORN`; RB: `COVER`; RS: `LOOK_BEHIND`; LS+RS: `SPECIAL_ABILITY`;
+Darner holds the row's action for where the player is (A: `JUMP` on foot;
+B: `DUCK` on foot; Y: `ENTER` / `VEH_EXIT`; LS: `SPRINT` on foot; RB: `COVER`; RS: `LOOK_BEHIND`; LS+RS: `SPECIAL_ABILITY`;
 View: `NEXT_CAMERA`; Menu: `FRONTEND_PAUSE`; Map: `MAP`; D-pad Up: `PHONE`;
 D-pad Right and Interact: `CONTEXT`; the handbrake row `VEH_HANDBRAKE`; the
 pilot's yaw and fire `VEH_FLY_YAW_*` / `VEH_FLY_ATTACK`) together with its
@@ -37,8 +36,12 @@ throttle), the weapon wheel (LB), the radio wheel, melee (X, its control is not
 verified), D-pad Down and Left (tap and hold differ), a row where it has no
 action (B in a vehicle), and every key while the game's pause or other menus,
 the map, the weapon wheel or the phone are up. On the phone the left mouse
-button selects (A) and the right one goes back (B). The Darner layout keeps its
-own mapping. Without the script hook every row presses its pad button as before.
+button selects (A) and the right one goes back (B). In the Darner layout the
+stand-in keys for unbound pad buttons (Q, E, Tab, F, H, …) press nothing in
+play, only in menus, and its Confirm and Cancel are Enter and Backspace (no
+longer on the A and B rows). At the wheel A and LS keep the driving keys'
+handling (lean, handbrake and horn rows). Without the script hook every row
+presses its pad button as before.
 
 Contexts: **on foot** (no seat), **vehicle** (driver or passenger of a car, bike
 or boat), **pilot** (aircraft pilot's seat), **anywhere**.
@@ -64,10 +67,10 @@ unknown (about 530 of 858).
 | Landing gear | pilot | LS | context | none / G / none (**Aircraft: landing gear**) | `VEH_FLY_UNDERCARRIAGE` unverified | separate already (pad L3) |
 | Jump | on foot | A | context | Shift / Shift / Shift (A); **Jump (on foot)**: none | `JUMP` | made separate here |
 | Handbrake | vehicle | A | context | Space (**Driving handbrake**) | `VEH_HANDBRAKE` | separate already (pad A) |
-| Confirm | menus | A | context | Shift, Enter / Shift, Enter / Shift, Enter | `FRONTEND_ACCEPT` | separate already (Confirm key) |
+| Confirm | menus | A | context | Enter / Enter / Enter | `FRONTEND_ACCEPT` | separate already (Confirm key) |
 | Skip cutscene | cutscene | A (hold) | context, hold | **Skip cutscene**: none | `SKIP_CUTSCENE` | made separate here |
 | Crouch | on foot | B | context | R / Backspace / R (B); **Crouch (on foot)**: none | `DUCK` | made separate here |
-| Back | menus | B | context | R, Backspace / Backspace / Backspace | `FRONTEND_CANCEL` | separate already (Cancel key) |
+| Back | menus | B | context | Backspace / Backspace / Backspace | `FRONTEND_CANCEL` | separate already (Cancel key) |
 | Melee | on foot | X | context | Space / Space, B / Space (X) | `MELEE_ATTACK` (meaning unverified) | not separated: which melee control the pad press maps to is not known |
 | Headlights | vehicle | X (tap) | context, tap | — / H / none (**Headlights**) | `VEH_HEADLIGHT` | made separate here (control; pad fallback) |
 | Duck in vehicle | vehicle | X (hold) | context, hold | **Duck (in vehicle)**: none | `VEH_DUCK` | made separate here |

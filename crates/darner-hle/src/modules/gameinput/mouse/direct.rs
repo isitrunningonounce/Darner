@@ -1,5 +1,6 @@
-//! Keyboard rows that drive the game's own actions (Classic PC and Custom
-//! layouts). Each row of F1 > Key bindings named after a pad button (its
+//! Keyboard rows that drive the game's own actions (every layout; in the
+//! Darner layout the stand-in keys of unbound pad buttons also press nothing
+//! in play). Each row of F1 > Key bindings named after a pad button (its
 //! label says what that button does on foot) works the game action itself
 //! through the script hook, never the pad button: Backspace on Cancel backs
 //! out of a menu and does not crouch, a key on "Crouch / Back (B)" crouches
@@ -30,7 +31,6 @@ pub(crate) mod control {
     pub(crate) const ENTER: u32 = 0xcefd_9220;
     pub(crate) const VEH_EXIT: u32 = 0xfefa_b9b4;
     pub(crate) const SPRINT: u32 = 0x8ffc_75d6;
-    pub(crate) const VEH_HORN: u32 = 0x63a0_d258;
     pub(crate) const LOOK_BEHIND: u32 = 0x9959_a6f0;
     pub(crate) const COVER: u32 = 0xde79_4e3e;
     pub(crate) const FRONTEND_PAUSE: u32 = 0xd82e_0bd2;
@@ -114,7 +114,9 @@ pub(crate) const ROWS: &[Row] = &[
     row(&["view", "back", "select"], b'V', c::NEXT_CAMERA, c::NEXT_CAMERA, c::NEXT_CAMERA, &[c::FRONTEND_SELECT, c::SCRIPT_SELECT]),
     row(&["map"], b'M', c::MAP, c::MAP, c::MAP, &[]),
     // "Jump / Confirm (A)"
-    row(&["a", "sprint"], 0x10, c::JUMP, c::VEH_HANDBRAKE, 0, A),
+    // At the wheel Shift and Ctrl lean a bike and the handbrake and horn have
+    // rows of their own, so A and LS keep the driving keys' handling there.
+    row(&["a", "sprint"], 0x10, c::JUMP, 0, 0, A),
     row(&["confirm"], 0x0D, MENU_ONLY, MENU_ONLY, MENU_ONLY, A),
     // "Melee (X)": which melee control the pad press maps to is not known
     // (docs/controls-actions.md), so on foot it stays X; menus get their X.
@@ -129,7 +131,7 @@ pub(crate) const ROWS: &[Row] = &[
     // "Cover / Next inventory (RB)"
     row(&["rb", "cover"], b'Q', c::COVER, 0, 0, &[c::FRONTEND_RB, c::SCRIPT_RB]),
     // "Sprint / Horn (LS)"
-    row(&["ls", "crouch"], 0x11, c::SPRINT, c::VEH_HORN, 0, &[c::FRONTEND_LS, c::SCRIPT_LS]),
+    row(&["ls", "crouch"], 0x11, c::SPRINT, 0, 0, &[c::FRONTEND_LS, c::SCRIPT_LS]),
     // "Look behind (RS)"
     row(&["rs", "look_behind"], b'C', c::LOOK_BEHIND, 0, 0, &[c::FRONTEND_RS, c::SCRIPT_RS]),
     // "Focus / Special (LS+RS)"
@@ -194,9 +196,9 @@ pub(crate) fn rows_keys(key_for: impl Fn(&[&str], u8) -> Vec<u8>) -> Vec<Vec<u8>
     ROWS.iter().map(|r| key_for(r.names, r.default).into_iter().filter(|&vk| vk != 0).collect()).collect()
 }
 
-/// Whether the rows work game actions for `cfg` now.
-pub(crate) fn active(cfg: &Bindings, hook: bool, ui_up: bool) -> bool {
-    cfg.darner.is_none() && hook && !ui_up
+/// Whether the rows work game actions now (any layout).
+pub(crate) fn active(_cfg: &Bindings, hook: bool, ui_up: bool) -> bool {
+    hook && !ui_up
 }
 
 #[cfg(test)]
@@ -219,7 +221,6 @@ mod tests {
             ("INPUT_ENTER", c::ENTER),
             ("INPUT_VEH_EXIT", c::VEH_EXIT),
             ("INPUT_SPRINT", c::SPRINT),
-            ("INPUT_VEH_HORN", c::VEH_HORN),
             ("INPUT_LOOK_BEHIND", c::LOOK_BEHIND),
             ("INPUT_COVER", c::COVER),
             ("INPUT_FRONTEND_PAUSE", c::FRONTEND_PAUSE),
