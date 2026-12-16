@@ -229,7 +229,7 @@ pub(crate) fn rows_keys(key_for: impl Fn(&[&str], u8) -> Vec<u8>) -> Vec<Vec<u8>
 }
 
 /// Whether the rows work game actions for `cfg` now: Classic PC and Custom only. In the
-/// Darner layout (v2026.12.16.02 had them there too) its keys press their pad buttons again:
+/// Darner layout (the previous release had them there too) its keys press their pad buttons again:
 /// with the rows Shift forced a jump instead of A's sprint, and its stand-in keys (Q, E, F,
 /// ...) pressed nothing in play, which broke prompts, interactions and apps that read the
 /// pad (three players' reports on 2026-12-16).

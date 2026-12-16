@@ -118,7 +118,7 @@ const GUIDE_CONSOLE: u32 = 1 << 11;
 /// On unless `DARNER_POSTFX_GUIDE=0` (2026-12-16): with F1's screen gradient or overlay
 /// off or scaled, the local-exposure grid is built as on the console and the composite's
 /// lookup keeps the console's gradient; only the drawn colour changes. With both left out of
-/// the grid and the lookup (v2026.12.16.02) players still saw grid-sized blocks in the sky and
+/// the grid and the lookup (the previous release) players still saw grid-sized blocks in the sky and
 /// on trunks against the sun, gone at 100% with both on.
 pub fn guide_console() -> bool {
     std::env::var_os("DARNER_POSTFX_GUIDE").is_none_or(|v| v != "0")
