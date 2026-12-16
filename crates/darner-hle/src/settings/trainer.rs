@@ -181,7 +181,9 @@ pub(super) fn is_toggle(i: usize) -> bool {
 
 /// A row's values and the one it has: a switch's off and on, an action's run.
 pub(super) fn values(i: usize) -> (Vec<String>, usize) {
-    if is_toggle(i) {
+    if trainer::is_weather(i) {
+        trainer::weather_names(i)
+    } else if is_toggle(i) {
         (vec![t("menu.choice.off"), t("menu.choice.on")], usize::from(trainer::is_on(i)))
     } else {
         (vec![t("trainer.run")], 0)
@@ -214,7 +216,7 @@ pub(super) fn notes() -> Vec<String> {
     }
     let last = trainer::last();
     if last.starts_with("trainer.") {
-        notes.push(darner_core::i18n::format("trainer.last", &[&t(&last)]));
+        notes.push(darner_core::i18n::format("trainer.last", &[&trainer::last_text(&last, trainer::weather())]));
     }
     notes.push(t("trainer.untested"));
     notes
