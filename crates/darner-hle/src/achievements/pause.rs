@@ -975,27 +975,74 @@ fn focused_row(base: usize, scene: &Scene) -> Option<usize> {
     selected
 }
 
+/// Whether the landing page's list still holds its focus group, once (the page
+/// is still up: the enter and exit callbacks only bracket a short part of its life).
+fn group_still_owned(base: usize, scene: &Scene) -> bool {
+    if ptr(scene.panel, 0) != Some(base + LIST) || word(scene.panel, 0x134) != Some(PANEL_ID) || ptr(scene.group, 0) != Some(base + GROUP) {
+        return false;
+    }
+    let Some(set) = ptr(scene.panel, 0x78) else { return false };
+    let Some(array) = ptr(set, 0) else { return false };
+    let Some(n) = half(set, 8) else { return false };
+    if n == 0 || n > 64 {
+        return false;
+    }
+    let mut unique = 0;
+    for i in 0..n as usize {
+        let Some(p) = ptr(array, i * 8) else { return false };
+        if p == scene.group {
+            unique += 1;
+        }
+    }
+    unique == 1 && ptr(scene.panel, 0x78) == Some(set) && ptr(set, 0) == Some(array)
+}
+
+/// Which of our entries is selected on the landing page that is up now, or why none is.
+fn selected_entry() -> Result<Entry, &'static str> {
+    if !ENABLED.load(O) {
+        return Err("entries off");
+    }
+    let base = BASE.load(O);
+    let scene = SCENE.try_lock().map_err(|_| "page busy")?.as_ref().ok_or("no page read")?.clone();
+    if word(scene.host, 0x188) != Some(LANDING) {
+        return Err("not the landing page");
+    }
+    if !group_still_owned(base, &scene) {
+        return Err("page gone");
+    }
+    let id = selected_id(base, &scene).ok_or("selection unreadable")?;
+    let row = scene.rows.iter().find(|r| word(r.node, 0x134) == Some(id)).ok_or("selected row not found")?;
+    let entry = [Entry::Achievements, Entry::DarnerMenu].into_iter().find(|e| e.label() == row.label).ok_or("not our row")?;
+    if scene.rows.iter().filter(|r| word(r.node, 0x134) == Some(id)).count() != 1 {
+        return Err("row id not unique");
+    }
+    if !row_is_live(base, &scene, row) {
+        return Err("row not live");
+    }
+    if focused_row(base, &scene) != Some(row.index) {
+        return Err("focus differs");
+    }
+    if selected_id(base, &scene) != Some(id) {
+        return Err("selection moved");
+    }
+    Ok(entry)
+}
+
 /// Which of our entries, if any, is selected on the landing page that is open now.
 /// For the input path, on a fresh confirm press: `Some` means the press is ours.
 pub fn confirm() -> Option<Entry> {
-    if !ENABLED.load(O) {
-        return None;
+    static SAID: AtomicUsize = AtomicUsize::new(0);
+    match selected_entry() {
+        Ok(entry) => {
+            tracing::info!(?entry, "pause menu entries: confirmed");
+            Some(entry)
+        }
+        Err(why) => {
+            // Presses elsewhere are common; say why only while the pause page is known.
+            if why != "entries off" && why != "no page read" && SAID.fetch_add(1, O) < 24 {
+                tracing::info!(why, "pause menu entries: press not taken");
+            }
+            None
+        }
     }
-    let base = BASE.load(O);
-    let scene = SCENE.try_lock().ok()?.as_ref()?.clone();
-    if ACTIVE.load(O) != scene.host || word(scene.host, 0x188) != Some(LANDING) {
-        return None;
-    }
-    let id = selected_id(base, &scene)?;
-    let row = scene.rows.iter().find(|r| word(r.node, 0x134) == Some(id))?;
-    let entry = [Entry::Achievements, Entry::DarnerMenu].into_iter().find(|e| e.label() == row.label)?;
-    if scene.rows.iter().filter(|r| word(r.node, 0x134) == Some(id)).count() != 1
-        || !row_is_live(base, &scene, row)
-        || focused_row(base, &scene) != Some(row.index)
-        || selected_id(base, &scene) != Some(id)
-    {
-        return None;
-    }
-    tracing::info!(?entry, "pause menu entries: confirmed");
-    Some(entry)
 }
