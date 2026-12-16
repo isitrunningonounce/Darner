@@ -1532,7 +1532,7 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
         }
         Item::Trainer(i) if super::trainer::is_toggle(i) => Some((2, usize::from(crate::trainer::is_on(i)))),
         Item::Opt(o) if s.opts[o].env.is_none() => Some((s.opts[o].def.choices.len() + 1, menu::index(s.opts[o].wanted))),
-        Item::Text => Some((TEXTS.len(), TEXTS.iter().position(|t| t.0 == text_size(s).0).unwrap_or(0))),
+        Item::Text => Some((TEXTS.len(), TEXTS.iter().position(|t| t.0 == text_size(s).0).unwrap_or(TEXT_DEFAULT))),
         Item::Heap => {
             let now = super::extra::asked().or(super::extra::heap().flatten());
             Some((super::extra::HEAPS.len(), super::extra::HEAPS.iter().position(|&mb| Some(mb) == now).unwrap_or(0)))
@@ -1574,7 +1574,7 @@ fn set_to(s: &mut State, item: Item, to: usize) {
                 menu::change(s, o, menu::pick(to));
             }
         }
-        Item::Text => menu::set_value(s, "text", (to != 0).then_some(TEXTS[to].0)),
+        Item::Text => menu::set_value(s, "text", (to != TEXT_DEFAULT).then_some(TEXTS[to].0)),
         Item::Heap => {
             let mb = super::extra::HEAPS[to];
             let now = super::extra::asked().or(super::extra::heap().flatten());
@@ -2191,10 +2191,10 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 }
             }
             Some(Item::Text) => {
-                let now = TEXTS.iter().position(|t| t.0 == text_size(s).0).unwrap_or(0);
+                let now = TEXTS.iter().position(|t| t.0 == text_size(s).0).unwrap_or(TEXT_DEFAULT);
                 let n = TEXTS.len();
-                let to = if act & RESET != 0 { 0 } else if back { (now + n - 1) % n } else { (now + 1) % n };
-                menu::set_value(s, "text", (to != 0).then_some(TEXTS[to].0));
+                let to = if act & RESET != 0 { TEXT_DEFAULT } else if back { (now + n - 1) % n } else { (now + 1) % n };
+                menu::set_value(s, "text", (to != TEXT_DEFAULT).then_some(TEXTS[to].0));
             }
             Some(&Item::Trainer(i)) => {
                 if super::trainer::is_toggle(i) {
@@ -2484,13 +2484,21 @@ fn upper(text: &str, chinese: bool) -> String {
     if chinese { text.to_owned() } else { text.to_uppercase() }
 }
 
-/// The sizes of the new look's text: kept value, message key, scale (as Darner's).
-const TEXTS: [(&str, &str, f32); 4] =
-    [("small", "look.text.small", 1.0), ("medium", "look.text.medium", 1.12), ("large", "look.text.large", 1.25), ("xlarge", "look.text.xlarge", 1.4)];
+/// The sizes of the new look's text, smallest first: kept value, message key, scale (as
+/// Darner's). Extra small (12-16, for long row descriptions) comes before the default, Small.
+const TEXTS: [(&str, &str, f32); 5] = [
+    ("xsmall", "look.text.xsmall", 0.88),
+    ("small", "look.text.small", 1.0),
+    ("medium", "look.text.medium", 1.12),
+    ("large", "look.text.large", 1.25),
+    ("xlarge", "look.text.xlarge", 1.4),
+];
+/// The default text size (Small): kept as no value.
+const TEXT_DEFAULT: usize = 1;
 
 fn text_size(s: &State) -> (&'static str, &'static str, f32) {
     let kept = menu::value(s, "text");
-    TEXTS.iter().copied().find(|t| Some(t.0) == kept.as_deref()).unwrap_or(TEXTS[0])
+    TEXTS.iter().copied().find(|t| Some(t.0) == kept.as_deref()).unwrap_or(TEXTS[TEXT_DEFAULT])
 }
 
 /// The text size kept in the menu's file, by its name (`small` when none).
@@ -2500,7 +2508,9 @@ pub(super) fn text_name(s: &State) -> &'static str {
 
 /// The names of the text sizes, the default first.
 pub(super) fn text_names() -> Vec<&'static str> {
-    TEXTS.iter().map(|t| t.0).collect()
+    let mut names = vec![TEXTS[TEXT_DEFAULT].0];
+    names.extend(TEXTS.iter().enumerate().filter(|&(i, _)| i != TEXT_DEFAULT).map(|(_, t)| t.0));
+    names
 }
 
 fn heap_name(mb: Option<u32>) -> String {

@@ -1427,34 +1427,34 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     // The cards at the foot of the column: what the game runs at, and what waits for a restart.
     let card_face = font(13.0, true);
     let line_face = font(14.0, false);
+    // Two lines each, so the row's text and values keep the room (F1 feedback, 12-16).
     if let Some(waiting) = &v.waiting {
-        let lines = waiting.rows.len().min(3) as i32;
-        let height = px(58.0) + lines * px(20.0);
+        let height = px(46.0);
         let (y0, y1) = (floor - height, floor);
         c.round_rect((left as f32, y0 as f32, right as f32, y1 as f32), p(5.0), theme::GRAPH_BG, theme::GRAPH_BG, 1.0, None);
         c.round_rect((left as f32, y0 as f32, right as f32, y1 as f32), p(5.0), theme::AMBER, theme::AMBER, 0.8, Some(hair));
-        c.text_mid(left + px(12.0), y0 + px(16.0), &waiting.title, card_face, theme::AMBER, false);
-        for (n, row) in waiting.rows.iter().take(3).enumerate() {
-            let shown = cut(&mut c, row, line_face, right - left - px(24.0));
-            c.text_mid(left + px(12.0), y0 + px(36.0) + n as i32 * px(20.0), &shown, line_face, theme::TEXT, false);
-        }
-        let how = cut(&mut c, &waiting.how, line_face, right - left - px(24.0));
-        c.text_mid(left + px(12.0), y1 - px(14.0), &how, line_face, theme::LABEL, false);
-        floor = y0 - px(10.0);
+        let title = format!("{} ({})", waiting.title, waiting.rows.len());
+        let tw = c.text_mid(left + px(12.0), y0 + px(14.0), &title, card_face, theme::AMBER, false);
+        let how = cut(&mut c, &waiting.how, line_face, right - left - tw - px(36.0));
+        c.text_mid(left + px(24.0) + tw, y0 + px(14.0), &how, line_face, theme::LABEL, false);
+        let rows = cut(&mut c, &waiting.rows.join(", "), line_face, right - left - px(24.0));
+        c.text_mid(left + px(12.0), y0 + px(33.0), &rows, line_face, theme::TEXT, false);
+        floor = y0 - px(8.0);
     }
     if let Some(live) = &v.live {
-        let height = px(if live.memory.is_some() { 96.0 } else { 66.0 });
+        let height = px(if live.memory.is_some() { 58.0 } else { 34.0 });
         let (y0, y1) = (floor - height, floor);
         if y0 > px(300.0) {
             c.round_rect((left as f32, y0 as f32, right as f32, y1 as f32), p(5.0), theme::GRAPH_BG, theme::GRAPH_BG, 1.0, None);
             c.round_rect((left as f32, y0 as f32, right as f32, y1 as f32), p(5.0), theme::DIVIDER, theme::DIVIDER, 1.0, Some(hair));
-            c.text_mid(left + px(12.0), y0 + px(16.0), &live.title, card_face, theme::MUTED, false);
-            let big = font(28.0, true);
-            let fw = c.text_mid(left + px(12.0), y0 + px(44.0), &live.figure, big, theme::MINT, false);
-            let rest = cut(&mut c, &live.line, line_face, right - left - fw - px(36.0));
-            c.text_mid(left + px(22.0) + fw, y0 + px(46.0), &rest, line_face, theme::LABEL, false);
+            // One line: the title, the figure and what it is; the memory under it.
+            let tw = c.text_mid(left + px(12.0), y0 + px(17.0), &live.title, card_face, theme::MUTED, false);
+            let big = font(20.0, true);
+            let fw = c.text_mid(left + px(22.0) + tw, y0 + px(17.0), &live.figure, big, theme::MINT, false);
+            let rest = cut(&mut c, &live.line, line_face, right - left - tw - fw - px(46.0));
+            c.text_mid(left + px(32.0) + tw + fw, y0 + px(17.0), &rest, line_face, theme::LABEL, false);
             if let Some(full) = live.memory {
-                let (bx0, bx1, by) = (left + px(12.0), right - px(12.0), y0 + px(66.0));
+                let (bx0, bx1, by) = (left + px(12.0), right - px(12.0), y0 + px(31.0));
                 c.round_rect((bx0 as f32, by as f32, bx1 as f32, (by + px(6.0)) as f32), p(3.0), theme::DIVIDER, theme::DIVIDER, 1.0, None);
                 let fill = bx0 + ((bx1 - bx0) as f32 * full.clamp(0.0, 1.0)) as i32;
                 if fill > bx0 + px(6.0) {
@@ -1462,9 +1462,9 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
                 }
                 let warning=if full>=0.9 {format!("High VRAM • {}",live.memory_line)}else{live.memory_line.clone()};
                 let memory = cut(&mut c, &warning, font(13.0, false), right - left - px(24.0));
-                c.text_mid(left + px(12.0), y0 + px(84.0), &memory, font(13.0, false), if full>=0.9{theme::AMBER}else{theme::MUTED}, false);
+                c.text_mid(left + px(12.0), y0 + px(47.0), &memory, font(13.0, false), if full>=0.9{theme::AMBER}else{theme::MUTED}, false);
             }
-            floor = y0 - px(10.0);
+            floor = y0 - px(8.0);
         }
     }
     if !v.graph.is_empty() && floor > px(420.) {
@@ -1507,26 +1507,56 @@ fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
     );
     top += px(14.0);
     let body = font(17.0, false);
-    let say = |c: &mut Canvas, top: &mut i32, text: &str, face: Face, colour: Rgb, gap: i32| {
-        for line in wrapped(c, text, face, right - left) {
-            let lh = c.text_size(&line, face).1;
-            if *top + lh > floor {
-                return;
-            }
-            c.text_mid(left, *top + lh / 2, &line, face, colour, false);
-            *top += lh + px(2.0);
-        }
-        *top += gap;
-    };
-    say(&mut c, &mut top, &v.about, body, theme::LABEL, px(10.0));
-    // The notes: the pink part, and after a tab plain help in the label's colour.
+    // The row's values keep their room (up to five lines, the marked one among them): a long
+    // description used to push them out of the panel (F1 feedback, 12-16).
+    let value_rows = if v.values.len() >= 2 { v.values.len().min(5) as i32 } else { 0 };
+    let value_room = if value_rows > 0 { value_rows * (c.text_size("0", body).1 + px(2.0)) + px(8.0) } else { 0 };
+    let text_floor = (floor - value_room).max(top);
+    // The parts of the description, in order: text, colour, gap after.
+    let mut parts: Vec<(&str, Rgb, i32)> = vec![(v.about.as_str(), theme::LABEL, px(10.0))];
     for note in &v.notes {
+        // The notes: the pink part, and after a tab plain help in the label's colour.
         let (lead, plain) = note.split_once('\t').unwrap_or((note, ""));
         if !lead.trim().is_empty() {
-            say(&mut c, &mut top, lead, body, theme::AMBER, px(2.0));
+            parts.push((lead, theme::AMBER, px(2.0)));
         }
         if !plain.trim().is_empty() {
-            say(&mut c, &mut top, plain, body, theme::CYAN, px(2.0));
+            parts.push((plain, theme::CYAN, px(2.0)));
+        }
+    }
+    let height_of = |c: &mut Canvas, face: Face| -> i32 {
+        parts
+            .iter()
+            .map(|&(text, _, gap)| {
+                wrapped(c, text, face, right - left).iter().map(|l| c.text_size(l, face).1 + px(2.0)).sum::<i32>() + gap
+            })
+            .sum()
+    };
+    // The largest face it fits in, down to 13 points; else the smallest, cut with an ellipsis.
+    let text_face = [17.0, 15.5, 14.0, 13.0]
+        .into_iter()
+        .map(|size| font(size, false))
+        .find(|&face| top + height_of(&mut c, face) <= text_floor)
+        .unwrap_or_else(|| font(13.0, false));
+    // Every line with its colour and the gap after it (the last line of a part has its gap).
+    let mut lines: Vec<(String, Rgb, i32)> = Vec::new();
+    for &(text, colour, gap) in &parts {
+        let wrapped = wrapped(&mut c, text, text_face, right - left);
+        let last = wrapped.len().saturating_sub(1);
+        lines.extend(wrapped.into_iter().enumerate().map(|(n, line)| (line, colour, if n == last { gap } else { 0 })));
+    }
+    for (n, (line, colour, gap)) in lines.iter().enumerate() {
+        let lh = c.text_size(line, text_face).1;
+        if top + lh > text_floor {
+            break;
+        }
+        // The last line there is room for, with more after it: it ends with an ellipsis.
+        let more = n + 1 < lines.len() && top + 2 * (lh + px(2.0)) + gap > text_floor;
+        let shown = if more { cut(&mut c, &format!("{line} \u{2026}"), text_face, right - left) } else { line.clone() };
+        c.text_mid(left, top + lh / 2, &shown, text_face, *colour, false);
+        top += lh + px(2.0) + gap;
+        if more {
+            break;
         }
     }
     top += px(8.0);
@@ -2259,6 +2289,36 @@ fn menu_picture() {
     };
     let mut v = tests_view();
     v.note = "Saved".into();
+    let (w, h, px) = paint(&v, 1920, 1080).expect("painted");
+    let mut bytes = format!("P6\n{w} {h}\n255\n").into_bytes();
+    bytes.extend(px.iter().flat_map(|p| [p[0], p[1], p[2]]));
+    std::fs::write(out, bytes).expect("written");
+}
+
+/// `DARNER_MENU_PICTURE_OUT=<file.ppm> cargo test -- --ignored menu_picture_long`: a row
+/// whose description is longer than the panel, with the Now and Waiting cards.
+#[cfg(test)]
+#[test]
+#[ignore]
+fn menu_picture_long() {
+    let Ok(out) = std::env::var("DARNER_MENU_PICTURE_OUT") else {
+        return;
+    };
+    let mut v = tests_view();
+    v.about = "A long description. ".repeat(40);
+    v.notes = vec!["Applies at the next start.\tSave and restart to use it.".into(); 3];
+    v.live = Some(Live {
+        title: "Now".into(),
+        figure: "62 fps".into(),
+        line: "16.1 ms a frame, card 94 %".into(),
+        memory: Some(0.93),
+        memory_line: "7.2 of 7.8 GB".into(),
+    });
+    v.waiting = Some(Waiting {
+        title: "Waiting for a restart".into(),
+        rows: vec!["Ray tracing".into(), "Shadow quality".into(), "Texture budget".into()],
+        how: "Save and restart applies them".into(),
+    });
     let (w, h, px) = paint(&v, 1920, 1080).expect("painted");
     let mut bytes = format!("P6\n{w} {h}\n255\n").into_bytes();
     bytes.extend(px.iter().flat_map(|p| [p[0], p[1], p[2]]));

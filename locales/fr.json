@@ -811,6 +811,7 @@
         "look.text.label": "Taille du texte de l’interface",
         "look.text.large": "Grand",
         "look.text.medium": "Moyen",
+        "look.text.xsmall": "Très petit",
         "look.text.small": "Petit",
         "look.text.xlarge": "Très grand",
         "look.title": "DARNER PARAMÈTRES",
