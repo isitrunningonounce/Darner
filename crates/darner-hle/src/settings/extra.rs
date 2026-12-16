@@ -315,8 +315,8 @@ pub(super) const STARTS: &[Start] = &[
     },
     Start { key: "hdr", store: Store::Menu, values: OFF_ON, first: Some("DARNER_HDR") },
     // ReBAR: card memory the CPU writes straight into (`GPU_UPLOAD` heaps or
-    // NVAPI CPU-visible memory). Off by default, as Darner ships it.
-    Start { key: "rebar", store: Store::Menu, values: OFF_ON, first: Some("DARNER_GPU_UPLOAD") },
+    // NVAPI CPU-visible memory). On by default (owner 2026-12-16).
+    Start { key: "rebar", store: Store::Menu, values: ON_OFF, first: Some("DARNER_GPU_UPLOAD") },
     Start {
         key: "skip_intro",
         store: Store::Menu,
