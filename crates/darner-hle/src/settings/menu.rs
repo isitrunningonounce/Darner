@@ -634,6 +634,21 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
     true
 }
 
+/// Opens the menu as F1 does (the benchmark's results screen opens it when the player's
+/// profile is back).
+pub(super) fn open_now(s: &mut State) {
+    if s.menu.open {
+        return;
+    }
+    if s.menu.values.is_none() {
+        s.menu.values = Some(super::menu_values(&s.path));
+    }
+    super::look::studio::opened(s);
+    s.menu.open = true;
+    super::set_menu_open(true);
+    s.menu.swallow = None;
+}
+
 pub(super) fn close(s: &mut State) {
     s.menu.open = false;
     s.menu.look.shortcut = None;

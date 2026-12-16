@@ -3958,7 +3958,11 @@ mod tests {
         let v=view(&s);
         assert!(v.help_title.contains("30 FPS"));
         assert!(v.options.iter().any(|(line,_)|line.contains("30")));
+        // Run benchmark opens the plan; Back goes back to the advisor, Back again leaves.
         act_on(&mut s,CONFIRM);
+        assert!(studio::active(&s));
+        act_on(&mut s,BACK);
+        assert!(studio::active(&s));
         act_on(&mut s,BACK);
         assert!(!studio::active(&s));
         assert_eq!(before,s.opts.iter().map(|o|o.wanted).collect::<Vec<_>>());

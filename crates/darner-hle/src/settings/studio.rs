@@ -29,6 +29,10 @@ enum PageId {
     Changes,
     About,
     Rename,
+    /// The benchmark's plan for a goal: console profile, steps, time; Start.
+    Plan,
+    /// The last benchmark's results.
+    Results,
 }
 #[derive(Default)]
 pub(super) struct Studio {
@@ -47,8 +51,14 @@ pub(super) struct Studio {
     hidden: bool,
     slot: usize,
     /// When all six settings slots are in use: the one a benchmark result replaces
-    /// (Left / Right on the armed goal row picks it).
+    /// (Left / Right on the plan page's Replaces row picks it).
     replace: usize,
+    /// The plan page's goal and console profile (Series S: true).
+    plan_goal: usize,
+    plan_s: bool,
+    /// The results page's rows and the slot the result was saved to.
+    results: Vec<(String, String)>,
+    results_slot: Option<usize>,
     names: Vec<String>,
     typing: String,
     gpu: String,
@@ -295,33 +305,314 @@ fn plan(s: &State, goal: usize, mode: usize) -> Snapshot {
     }
     out
 }
-/// The benchmark's candidates for `goal` (`crate::optimise::modes` gives the order): the
-/// goal's settings with each upscaler mode tried in turn (Native: the upscaler off), the frame
-/// rate uncapped for every goal but the 30 FPS one so the numbers say what the card can do,
-/// and only settings this build has and the environment does not fix. Neural rendering (its
-/// own file) is left as it is.
-pub(in crate::settings) fn candidates(s: &State, goal: usize) -> Vec<crate::optimise::Candidate> {
-    crate::optimise::modes(goal)
+fn tr(key: &str) -> &str {
+    darner_core::i18n::text(key)
+}
+fn fmt(key: &str, args: &[&dyn std::fmt::Display]) -> String {
+    darner_core::i18n::format(key, args)
+}
+/// Whole minutes, at least one.
+fn mins(secs: f32) -> u32 {
+    ((secs.max(0.0) / 60.0).ceil() as u32).max(1)
+}
+/// A step over a setting of the title's (or the layer's) with `values` from the best down;
+/// only values this build offers and the environment does not fix; none with fewer than two.
+fn opt_step(s: &State, key: &str, weight: f32, values: &[&str]) -> Option<crate::optimise::Step> {
+    let (Item::Opt(o), _) = option(s, key, values[0])? else { return None };
+    let values: Vec<crate::optimise::Candidate> = values
         .iter()
-        .map(|&mode| {
-            let mut pairs = plan_pairs(s, goal, mode);
-            if goal != 4 {
-                pairs.retain(|(k, _)| *k != "upscaler_mode");
-                pairs.push(("upscaler_mode", MODES[mode]));
+        .filter_map(|v| {
+            let (_, n) = option(s, key, v)?;
+            Some(crate::optimise::Candidate {
+                label: s.opts[o].display_text(menu::pick(n)),
+                settings: vec![(key.to_owned(), (*v).to_owned())],
+            })
+        })
+        .collect();
+    (values.len() >= 2).then(|| crate::optimise::Step {
+        key: key.to_owned(),
+        label: menu::setting_label(s.opts[o].def).to_owned(),
+        weight,
+        values,
+    })
+}
+/// A step over a row of the menu's own file taken at a start: none when the environment or
+/// the command line fixes it, or the row is locked in this build.
+fn start_step(key: &str, weight: f32, values: &[&str]) -> Option<crate::optimise::Step> {
+    let i = extra::start(key)?;
+    if extra::fixed(i) || crate::settings::lighting::locked(key) {
+        return None;
+    }
+    let row = &extra::STARTS[i];
+    let values: Vec<crate::optimise::Candidate> = values
+        .iter()
+        .filter_map(|v| {
+            let (token, name) = row.values.iter().find(|(x, _)| x == v)?;
+            Some(crate::optimise::Candidate {
+                label: extra::name(name).to_owned(),
+                settings: vec![(format!("+{key}"), (*token).to_owned())],
+            })
+        })
+        .collect();
+    (values.len() >= 2).then(|| crate::optimise::Step {
+        key: key.to_owned(),
+        label: t(&format!("look.start.{key}.label")).to_owned(),
+        weight,
+        values,
+    })
+}
+/// Whether the run leaves ray tracing out: the player kept no choice and the card's default
+/// is off (AMD RX 6000 and 8 GB cards), so hardware rays are not forced on it.
+fn rays_left_out(s: &State) -> bool {
+    menu::value(s, "ray_tracing").is_none() && darner_gpu::ray_tracing_off()
+}
+/// The benchmark's steps for `goal`, those measured without a restart first: upscaler mode
+/// (not for Native), texture detail, draw distance, crowd and traffic; then ray tracing and
+/// distant ray-traced shadows (a restart per value). Each step's values go from the best
+/// picture down; the weight is what a step down costs the picture in the pick.
+pub(in crate::settings) fn bench_steps(s: &State, goal: usize) -> Vec<crate::optimise::Step> {
+    let mut steps = Vec::new();
+    if goal != 4 {
+        let modes: &[&str] = if goal == 3 {
+            &["native", "quality", "balanced", "performance"]
+        } else {
+            &["quality", "balanced", "performance", "ultra performance"]
+        };
+        steps.extend(opt_step(s, "upscaler_mode", 1.0, modes));
+    }
+    steps.extend(opt_step(s, "texture_detail", 0.8, &["full", "1 level down", "2 levels down"]));
+    steps.extend(opt_step(s, "draw_distance", 0.7, &["100%", "80%", "60%"]));
+    // Crowd and traffic as one step: both take load off the CPU in the same streets.
+    let crowd = opt_step(s, "crowd_density", 0.6, &["100%", "65%", "40%"]);
+    let traffic = opt_step(s, "traffic_density", 0.6, &["100%", "65%", "40%"]);
+    match (crowd, traffic) {
+        (Some(mut people), Some(cars)) if people.values.len() == cars.values.len() => {
+            for (a, b) in people.values.iter_mut().zip(cars.values) {
+                a.settings.extend(b.settings);
             }
-            if goal != 0 && !pairs.iter().any(|(k, _)| *k == "frame_rate") {
-                pairs.push(("frame_rate", "unlimited"));
+            people.key = "density".into();
+            people.label = tr("bench.step.density").to_owned();
+            steps.push(people);
+        }
+        (people, cars) => steps.extend(people.or(cars)),
+    }
+    if !rays_left_out(s)
+        && let Some(rt) = start_step("ray_tracing", 1.5, &["hardware", "software", "off"])
+    {
+        steps.push(rt);
+        steps.extend(start_step("distant_rt_shadows", 0.5, &["1", "0"]));
+    }
+    steps
+}
+/// Settings every flight of `goal` has: the frame rate uncapped and no generated frames (the
+/// numbers say what the card renders); Low latency with Reflex; Native with the upscaler off
+/// at the full render size; the others with an upscaler for the upscaler step.
+fn bench_fixed(s: &State, goal: usize) -> Vec<(String, String)> {
+    let mut pairs = vec![("frame_rate", "unlimited"), ("frame_generation", "off")];
+    match goal {
+        5 => pairs.push(("reflex", "on")),
+        4 => pairs.extend([("upscaler", "off"), ("scaling_mode", "1/1")]),
+        _ if !upscaler_on(s) => pairs.push(("upscaler", "default")),
+        _ => {}
+    }
+    known(s, pairs)
+}
+/// Settings the saved profile of `goal` gets on top of the run's picks (the goal's own).
+fn bench_keep(s: &State, goal: usize) -> Vec<(String, String)> {
+    let mut pairs = match goal {
+        0 => vec![("frame_rate", "30"), ("frame_generation", "off")],
+        1 => vec![("frame_rate", "unlimited")],
+        3 => vec![("frame_generation", "off")],
+        4 => vec![("upscaler", "off"), ("frame_generation", "off"), ("scaling_mode", "1/1")],
+        5 => vec![("frame_generation", "off"), ("frame_rate", "unlimited"), ("reflex", "on")],
+        _ => vec![],
+    };
+    if goal < 4 && !upscaler_on(s) {
+        pairs.push(("upscaler", "default"));
+    }
+    known(s, pairs)
+}
+fn known(s: &State, pairs: Vec<(&str, &str)>) -> Vec<(String, String)> {
+    pairs
+        .into_iter()
+        .filter(|(k, v)| option(s, k, v).is_some())
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect()
+}
+/// The benchmark job for `goal` on a console profile, as the plan page shows it and Start
+/// writes it (its estimate counts the first start).
+pub(in crate::settings) fn bench_job(s: &State, goal: usize, series_s: bool, back_to: &str) -> crate::optimise::Job {
+    let mut job = crate::optimise::Job::new(
+        goal,
+        series_s,
+        back_to,
+        bench_fixed(s, goal),
+        bench_keep(s, goal),
+        bench_steps(s, goal),
+    );
+    job.restart_began = Some(0);
+    job
+}
+/// The results screen with `rows` (`label<TAB>value` lines, a first `#slot N`), kept as the
+/// last results (`GraphicsProfiles\last-benchmark.txt`) and shown with the menu opened.
+pub(in crate::settings) fn show_results(s: &mut State, rows: &str) {
+    if let Err(e) = write(s, dir(s).join("last-benchmark.txt"), rows) {
+        tracing::warn!("benchmark results not kept: {e}");
+    }
+    read_results(s, rows);
+    menu::open_now(s);
+    open(s, PageId::Results);
+    super::show(s);
+}
+fn read_results(s: &mut State, rows: &str) {
+    let mut slot = None;
+    let mut list = Vec::new();
+    for line in rows.lines() {
+        if let Some(n) = line.strip_prefix("#slot ") {
+            slot = n.trim().parse::<usize>().ok().filter(|n| *n < 6);
+        } else if let Some((a, b)) = line.split_once('\t') {
+            list.push((a.to_owned(), b.to_owned()));
+        }
+    }
+    let u = edit(s);
+    u.results = list;
+    u.results_slot = slot;
+}
+/// The plan page's rows.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum PlanRow {
+    Goal,
+    Console,
+    Base,
+    Step(usize),
+    Check,
+    Total,
+    Replace,
+    Name,
+    Start,
+    Back,
+}
+fn plan_job(s: &State) -> crate::optimise::Job {
+    bench_job(s, ui(s).plan_goal, ui(s).plan_s, crate::profiles::MAIN)
+}
+fn plan_rows(s: &State, job: &crate::optimise::Job) -> Vec<PlanRow> {
+    let mut rows = vec![PlanRow::Goal, PlanRow::Console, PlanRow::Base];
+    rows.extend((0..job.steps.len()).map(PlanRow::Step));
+    rows.extend([PlanRow::Check, PlanRow::Total]);
+    if slots_full(s, ui(s).plan_goal) {
+        rows.push(PlanRow::Replace);
+    }
+    rows.extend([PlanRow::Name, PlanRow::Start, PlanRow::Back]);
+    rows
+}
+/// A step's values, best first.
+fn chain(step: &crate::optimise::Step) -> String {
+    step.values.iter().map(|v| v.label.as_str()).collect::<Vec<_>>().join(" → ")
+}
+fn plan_entries(s: &State) -> Vec<(String, String)> {
+    let job = plan_job(s);
+    let u = ui(s);
+    let n = job.steps.len();
+    plan_rows(s, &job)
+        .into_iter()
+        .map(|r| match r {
+            PlanRow::Goal => (tr("bench.plan.goal").to_owned(), GOALS[u.plan_goal].to_owned()),
+            PlanRow::Console => {
+                let mut v = console_name(u.plan_s).to_owned();
+                if menu::console_fixed() {
+                    v = format!("{v} ({})", tr("bench.plan.console_fixed"));
+                }
+                (tr("bench.plan.console").to_owned(), v)
             }
-            crate::optimise::Candidate {
-                label: if goal == 4 { "native, no upscaler".into() } else { MODES[mode].into() },
-                settings: pairs
-                    .into_iter()
-                    .filter(|(k, v)| option(s, k, v).is_some())
-                    .map(|(k, v)| (k.to_owned(), v.to_owned()))
-                    .collect(),
+            PlanRow::Base => (
+                format!("1. {}", tr("bench.trial.base")),
+                fmt("bench.plan.base_value", &[&mins(job.restart_secs)]),
+            ),
+            PlanRow::Step(i) => {
+                let step = &job.steps[i];
+                let more = step.values.len() - 1;
+                let value = if step.restarts() {
+                    fmt("bench.plan.restarts", &[&more, &mins(more as f32 * job.restart_secs)])
+                } else {
+                    fmt("bench.plan.flights", &[&more, &mins(more as f32 * job.live_secs)])
+                };
+                (format!("{}. {}", i + 2, step.label), value)
             }
+            PlanRow::Check => (
+                format!("{}. {}", n + 2, tr("bench.plan.check")),
+                fmt("bench.plan.minutes", &[&mins(job.live_secs + crate::optimise::CHECK_EXTRA_SECS)]),
+            ),
+            PlanRow::Total => (
+                tr("bench.plan.total").to_owned(),
+                fmt("bench.plan.about", &[&mins(job.estimate_secs())]),
+            ),
+            PlanRow::Replace => {
+                let (names, _) = slot_names(s);
+                let r = u.replace;
+                let name = names[r].clone().unwrap_or_else(|| format!("Profile {}", r + 1));
+                (tr("bench.plan.replace").to_owned(), fmt("bench.results.slot", &[&(r + 1), &name]))
+            }
+            PlanRow::Name => (
+                tr("bench.results.saved_as").to_owned(),
+                crate::optimise::slot_name(u.plan_goal, u.plan_s),
+            ),
+            PlanRow::Start => (tr("bench.plan.start").to_owned(), tr("bench.plan.start_value").to_owned()),
+            PlanRow::Back => (tr("bench.plan.back").to_owned(), String::new()),
         })
         .collect()
+}
+/// The plan page's help for row `at`.
+fn plan_help(s: &State, at: usize) -> String {
+    let job = plan_job(s);
+    let row = plan_rows(s, &job).get(at).copied().unwrap_or(PlanRow::Start);
+    let mut text = match row {
+        PlanRow::Console => tr("bench.plan.console_help").to_owned(),
+        PlanRow::Base => tr("bench.plan.base_help").to_owned(),
+        PlanRow::Step(i) => {
+            let step = &job.steps[i];
+            let mut x = fmt("bench.plan.step_help", &[&chain(step)]);
+            if step.restarts() {
+                x = format!("{x} {}", tr("bench.plan.restart_help"));
+            }
+            x
+        }
+        PlanRow::Check => tr("bench.plan.check_help").to_owned(),
+        PlanRow::Total => tr("bench.plan.total_help").to_owned(),
+        PlanRow::Replace => tr("bench.plan.replace_help").to_owned(),
+        _ => tr("bench.plan.help").to_owned(),
+    };
+    if rays_left_out(s) {
+        text = format!("{text}\n{}", tr("bench.plan.no_rt"));
+    }
+    text
+}
+fn plan_act(s: &mut State, a: u32, i: usize) {
+    let job = plan_job(s);
+    let Some(row) = plan_rows(s, &job).get(i).copied() else { return };
+    let turn = a & (LEFT | RIGHT | CONFIRM) != 0;
+    match row {
+        PlanRow::Console if turn => {
+            if menu::console_fixed() {
+                s.menu.note = Some(t("look.console.cli").to_owned());
+            } else {
+                let u = edit(s);
+                u.plan_s = !u.plan_s;
+            }
+        }
+        PlanRow::Replace if turn => {
+            let r = ui(s).replace;
+            edit(s).replace = if a & LEFT != 0 { (r + 5) % 6 } else { (r + 1) % 6 };
+        }
+        PlanRow::Start if a & CONFIRM != 0 => {
+            let goal = ui(s).plan_goal;
+            let replace = slots_full(s, goal).then(|| ui(s).replace);
+            if let Err(why) = super::super::bench_run::begin(s, goal, ui(s).plan_s, replace) {
+                s.menu.note = Some(why);
+            }
+        }
+        PlanRow::Back if a & CONFIRM != 0 => open(s, PageId::Advisor),
+        _ => {}
+    }
 }
 /// Shows `msg` as the advisor's last result (About page, the next F1 opening).
 pub(in crate::settings) fn set_result(s: &mut State, msg: &str) {
@@ -379,6 +670,10 @@ fn open(s: &mut State, page: PageId) {
         edit(s).gpu = gpu
             .map(|g| format!("{} • {} MB", g.name, mb))
             .unwrap_or("GPU unknown".into());
+    }
+    if page == PageId::Results && ui(s).results.is_empty() {
+        let rows = fs::read_to_string(dir(s).join("last-benchmark.txt")).unwrap_or_default();
+        read_results(s, &rows);
     }
     if page == PageId::Profiles {
         edit(s).names = (0..6)
@@ -443,7 +738,20 @@ fn entries(s: &State, page: PageId) -> Vec<(String, String)> {
             .iter()
             .map(|g| row(g, "Run benchmark"))
             .chain(GOALS.iter().map(|g| row(g, "Apply now")))
+            .chain(std::iter::once(row(tr("bench.results.open"), tr("bench.results.open_value"))))
             .collect(),
+        PageId::Plan => plan_entries(s),
+        PageId::Results => {
+            let mut list = u.results.clone();
+            if list.is_empty() {
+                list.push(row(tr("bench.results.none"), ""));
+            }
+            if u.results_slot.is_some() {
+                list.push(row(tr("bench.results.load"), tr("bench.results.load_value")));
+            }
+            list.push(row(tr("bench.plan.back"), ""));
+            list
+        }
         PageId::Profiles => vec![
             row("Active slot", &u.names[u.slot]),
             row("Save current settings", "Save"),
@@ -505,22 +813,11 @@ fn slot_names(s: &State) -> ([Option<String>; 6], [bool; 6]) {
     )
 }
 
-/// Whether goal `goal`'s result would find no slot: all six in use, none named after it.
+/// Whether goal `goal`'s result on the plan's console profile would find no slot: all six
+/// in use, none named after it.
 fn slots_full(s: &State, goal: usize) -> bool {
     let (names, used) = slot_names(s);
-    crate::optimise::pick_slot(&names, &used, crate::optimise::GOAL_NAMES[goal]).is_none()
-}
-
-/// The question shown when all six slots are in use.
-fn replace_note(s: &State, goal: usize) -> String {
-    let (names, _) = slot_names(s);
-    let r = ui(s).replace;
-    let name = names[r].clone().unwrap_or_else(|| format!("Profile {}", r + 1));
-    format!(
-        "All six settings slots are in use. Left / Right: the {} result replaces profile {} ({name}). Select again to start the benchmark, Back to cancel.",
-        crate::optimise::GOAL_NAMES[goal],
-        r + 1
-    )
+    crate::optimise::pick_slot(&names, &used, &crate::optimise::slot_name(goal, ui(s).plan_s)).is_none()
 }
 
 fn confirm(s: &mut State, index: usize) -> bool {
@@ -587,10 +884,10 @@ fn profile_action(s: &mut State, i: usize, back: bool) {
 pub(super) fn act(s: &mut State, a: u32) {
     let Some(page) = ui(s).page else { return };
     if a & BACK != 0 {
-        if page == PageId::Rename {
-            open(s, PageId::Profiles)
-        } else {
-            leave(s)
+        match page {
+            PageId::Rename => open(s, PageId::Profiles),
+            PageId::Plan | PageId::Results => open(s, PageId::Advisor),
+            _ => leave(s),
         }
         return;
     }
@@ -615,10 +912,8 @@ pub(super) fn act(s: &mut State, a: u32) {
         s.menu.note = None;
         return;
     }
-    if a & (LEFT | RIGHT) != 0 && page == PageId::Advisor && ui(s).armed == Some(i) && i < GOALS.len() && slots_full(s, i) {
-        let r = ui(s).replace;
-        edit(s).replace = if a & LEFT != 0 { (r + 5) % 6 } else { (r + 1) % 6 };
-        s.menu.note = Some(replace_note(s, i));
+    if page == PageId::Plan {
+        plan_act(s, a, i);
         return;
     }
     if a & CONFIRM == 0
@@ -672,34 +967,25 @@ pub(super) fn act(s: &mut State, a: u32) {
             10 => leave(s),
             _ => {}
         },
-        PageId::Advisor if ui(s).armed != Some(i) && i < GOALS.len() => {
-            confirm(s, i);
-            s.menu.note = Some(if slots_full(s, i) {
-                edit(s).replace = 5;
-                replace_note(s, i)
-            } else {
-                format!(
-                    "Select again: the game restarts into Darner's benchmark for {} (a few minutes). Your saves and settings are kept. F1 or Esc cancels.",
-                    crate::optimise::GOAL_NAMES[i]
-                )
-            });
+        PageId::Advisor if i < GOALS.len() => {
+            // The plan first: what the run tests, on which console profile, how long.
+            let series_s = menu::series_s(s);
+            let u = edit(s);
+            u.plan_goal = i;
+            u.plan_s = series_s;
+            u.replace = 5;
+            open(s, PageId::Plan);
         }
+        PageId::Advisor if i == 2 * GOALS.len() => open(s, PageId::Results),
         PageId::Advisor if confirm(s, i) => {
-            if i < GOALS.len() {
-                let replace = slots_full(s, i).then(|| ui(s).replace);
-                if let Err(why) = super::super::bench_run::begin(s, i, replace) {
-                    s.menu.note = Some(why);
-                }
-            } else {
-                let i = i - GOALS.len();
-                let dest = plan(s, i, 0);
-                assign(s, &dest);
-                leave(s);
-                s.menu.note = Some(format!(
-                    "{} applied • Check restart indicators • Ctrl + Z to undo",
-                    GOALS[i]
-                ));
-            }
+            let i = i - GOALS.len();
+            let dest = plan(s, i, 0);
+            assign(s, &dest);
+            leave(s);
+            s.menu.note = Some(format!(
+                "{} applied • Check restart indicators • Ctrl + Z to undo",
+                GOALS[i]
+            ));
         }
         PageId::Profiles => profile_action(s, i, a & LEFT != 0),
         PageId::Changes => {
@@ -711,6 +997,14 @@ pub(super) fn act(s: &mut State, a: u32) {
             }
         }
         PageId::About => leave(s),
+        PageId::Results => {
+            let n = ui(s).results.len().max(1);
+            match (ui(s).results_slot, i.checked_sub(n)) {
+                (Some(slot_n), Some(0)) => restore_file(s, slot(s, slot_n)),
+                (_, Some(_)) => open(s, PageId::Advisor),
+                _ => {}
+            }
+        }
         _ => {}
     }
 }
@@ -758,7 +1052,10 @@ pub(super) fn decorate(s: &State, v: &mut View) {
     v.graph.clear();
     let data = entries(s, page);
     let at = u.cursor.min(data.len() - 1);
-    let tab = PAGES.iter().position(|p| *p == page).unwrap_or(2);
+    let tab = match page {
+        PageId::Plan | PageId::Results => 1,
+        _ => PAGES.iter().position(|p| *p == page).unwrap_or(2),
+    };
     v.tabs = TITLES.iter().map(|t| t.to_string()).collect();
     v.tab = tab;
     v.help_title = data[at].0.clone();
@@ -771,25 +1068,43 @@ pub(super) fn decorate(s: &State, v: &mut View) {
             "Keep your output resolution. Disable upscaling, neural rendering and generated frames.",
             "Remove the cap and disable generated frames. Reflex requires compatible hardware."
         ][at % GOALS.len()], if at < GOALS.len() {
-            "Run benchmark: the game restarts into a separate Benchmark profile with Darner's own save, flies a busy city route once per setting tier and saves the best as a named settings profile (Profiles page). Your saves and settings are never changed. F1 or Esc cancels."
+            tr("bench.advisor.run_help")
+        } else if at == 2 * GOALS.len() {
+            tr("bench.results.help")
         } else {
             "Apply now: sets this goal's settings without testing. Ctrl + Z undoes."
         }),
+        PageId::Plan=>plan_help(s, at),
+        PageId::Results=>tr("bench.results.help").to_owned(),
         PageId::Profiles=>"Six settings slots, separate from player saves. Loading imports shareable graphics and controls. Duplicate writes to the next slot. Existing slots require confirmation.".into(),
         PageId::Changes=>"Opening values are shown. Select one to restore it without changing other settings.".into(),
         PageId::Rename=>"Type letters, spaces or numbers. Enter saves. Esc cancels.".into(),
         PageId::About=>format!("{}\nUse F1 to return to the game. F3 displays performance statistics.",u.result),
         PageId::Home=>format!("{}\nHold V for fullscreen preview. Hold B to compare live graphics with the last edit. Ctrl + Z / Y undoes or redoes graphics changes. T opens these tools.",u.origin.map(|i|label_of(s,i)).unwrap_or_default()),
     };
-    v.options = if page == PageId::Advisor {
-        plan(s, at % GOALS.len(), 0)
+    v.options = match page {
+        PageId::Advisor if at < 2 * GOALS.len() => plan(s, at % GOALS.len(), 0)
             .into_iter()
             .map(|x| (describe(s, x), false))
-            .collect()
-    } else {
-        vec![]
+            .collect(),
+        // What the run tests: every step with its values, best first.
+        PageId::Plan => {
+            let job = plan_job(s);
+            let now = plan_rows(s, &job).get(at).copied();
+            job.steps
+                .iter()
+                .enumerate()
+                .map(|(i, st)| (format!("{}: {}", st.label, chain(st)), now == Some(PlanRow::Step(i))))
+                .collect()
+        }
+        _ => vec![],
     };
-    v.lines = vec![Line::Heading(TITLES[tab].into())];
+    let heading = match page {
+        PageId::Plan => tr("bench.plan.title").to_owned(),
+        PageId::Results => tr("bench.results.title").to_owned(),
+        _ => TITLES[tab].into(),
+    };
+    v.lines = vec![Line::Heading(heading)];
     for (label, value) in data {
         v.lines.push(Line::Row {
             label,
@@ -977,23 +1292,67 @@ mod tests {
         let _ = fs::remove_dir(root);
     }
     #[test]
-    fn every_goal_has_benchmark_candidates_in_order() {
+    fn every_goal_tunes_many_settings_from_the_best_down() {
         let s = super::super::tests::state();
-        let stable = candidates(&s, 0);
-        assert_eq!(stable.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), MODES);
-        for c in &stable {
-            assert!(c.settings.contains(&("frame_rate".into(), "30".into())), "{c:?}");
-            assert_eq!(c.settings.iter().filter(|(k, _)| k == "upscaler_mode").count(), 1);
-        }
-        let fps = candidates(&s, 1);
-        assert_eq!(fps[0].label, "ultra performance");
-        assert!(fps[0].settings.contains(&("upscaler_mode".into(), "ultra performance".into())));
-        assert!(fps[0].settings.contains(&("frame_rate".into(), "unlimited".into())));
-        let native = candidates(&s, 4);
-        assert_eq!(native.len(), 1);
-        assert!(native[0].settings.contains(&("upscaler".into(), "off".into())));
         for goal in 0..GOALS.len() {
-            assert_eq!(candidates(&s, goal).len(), crate::optimise::modes(goal).len());
+            let job = bench_job(&s, goal, false, "main");
+            let keys: Vec<&str> = job.steps.iter().map(|st| st.key.as_str()).collect();
+            for want in ["texture_detail", "draw_distance", "density"] {
+                assert!(keys.contains(&want), "goal {goal}: {keys:?}");
+            }
+            assert_eq!(keys.contains(&"upscaler_mode"), goal != 4, "goal {goal}: {keys:?}");
+            // measured uncapped, without generated frames
+            assert!(job.fixed.contains(&("frame_rate".into(), "unlimited".into())));
+            assert!(job.fixed.contains(&("frame_generation".into(), "off".into())));
+            for st in &job.steps {
+                assert!(st.values.len() >= 2, "{st:?}");
+                // the steps without a restart come first
+                if !st.restarts() {
+                    assert!(job.steps.iter().take_while(|x| x.key != st.key).all(|x| !x.restarts()));
+                }
+            }
+            assert!(job.estimate_secs() > crate::optimise::RESTART_SECS, "the first start counts");
         }
+        let stable = bench_job(&s, 0, true, "main");
+        assert!(stable.keep.contains(&("frame_rate".into(), "30".into())));
+        assert!(stable.series_s);
+        let density = stable.steps.iter().find(|st| st.key == "density").unwrap();
+        assert_eq!(density.values[2].settings.len(), 2, "crowd and traffic together");
+        let quality = bench_job(&s, 3, false, "main");
+        assert_eq!(quality.steps[0].values[0].settings[0].1, "native");
+        let native = bench_job(&s, 4, false, "main");
+        assert!(native.fixed.contains(&("upscaler".into(), "off".into())));
+    }
+    #[test]
+    fn run_benchmark_shows_the_plan_and_the_console_switches_there() {
+        let mut s = super::super::tests::state();
+        open(&mut s, PageId::Advisor);
+        act(&mut s, CONFIRM);
+        assert!(ui(&s).page == Some(PageId::Plan));
+        assert_eq!(ui(&s).plan_goal, 0);
+        let rows = entries(&s, PageId::Plan);
+        let job = plan_job(&s);
+        assert_eq!(rows.len(), plan_rows(&s, &job).len());
+        assert!(rows.iter().any(|(_, v)| v.contains(&mins(job.estimate_secs()).to_string())));
+        assert!(rows.iter().any(|(_, v)| v.contains("Stable 30 - Series")), "{rows:?}");
+        let before = ui(&s).plan_s;
+        edit(&mut s).cursor = 1;
+        if !menu::console_fixed() {
+            act(&mut s, RIGHT);
+            assert_eq!(ui(&s).plan_s, !before);
+        }
+        act(&mut s, BACK);
+        assert!(ui(&s).page == Some(PageId::Advisor));
+    }
+    #[test]
+    fn the_results_page_reads_its_rows_and_offers_the_slot() {
+        let mut s = super::super::tests::state();
+        read_results(&mut s, "#slot 2\nGoal\tBalanced - Series S\nUpscaler mode\tbalanced (+18% FPS)\n");
+        assert_eq!(ui(&s).results_slot, Some(2));
+        let rows = entries(&s, PageId::Results);
+        assert_eq!(rows.len(), 4, "two rows, Load, Back");
+        assert_eq!(rows[1].1, "balanced (+18% FPS)");
+        read_results(&mut s, "");
+        assert_eq!(entries(&s, PageId::Results).len(), 2, "none yet, Back");
     }
 }

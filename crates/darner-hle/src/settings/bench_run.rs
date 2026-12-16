@@ -1,6 +1,6 @@
-//! F1's benchmark run (`crate::optimise` has the job, the save and the scoring): started from
-//! the settings advisor in the player's profile ([`begin`]), stepped at every pad poll in the
-//! Benchmark profile ([`tick`], from `menu::input_with_state`).
+//! F1's benchmark run (`crate::optimise` has the job, the save, the pick and the scoring):
+//! started from the advisor's plan page in the player's profile ([`begin`]), stepped at every
+//! pad poll in the Benchmark profile ([`tick`], from `menu::input_with_state`).
 //!
 //! In the Benchmark profile, one step after another:
 //! 1. Boot: the start screen is answered (`gameinput`'s start press, on while
@@ -10,15 +10,18 @@
 //!    2 s at 46 s after the first poll (the kit's live stand-up time) but never sooner than 10 s
 //!    after the world is shown, and once more 6 s later.
 //! 3. Settle: no pipeline queued or being made for 5 s (2 minutes at most).
-//! 4. Candidate: its settings are given live (`menu::temporary`, the file untouched); one that
-//!    only takes effect at a start is written to the settings file and the game restarts into
-//!    the Benchmark profile, where the job resumes at the same candidate.
-//! 5. Fly: the built-in city route with the dev camera (`darner_gpu::route::drive`), up to the
-//!    end of its "fast" part; the title Presents inside that part are measured. The first
-//!    flight of each start is a warm-up, not measured (pipelines along the route).
-//! 6. The result goes into the job; the next candidate, or the end: the winner saved as a
-//!    named settings slot, the settings file put back, and the game back in the player's
-//!    profile.
+//! 4. Flight: the job's next flight ([`optimise::Job::next`]) gets its settings live
+//!    (`menu::temporary`, the file untouched). One whose rows only take effect at a start (ray
+//!    tracing, a setting of the title's taken at a start) writes them and the game restarts
+//!    into the Benchmark profile, where the job resumes at the same flight.
+//! 5. Fly: the built-in city route with the dev camera (`darner_gpu::route::drive`). A step's
+//!    flight measures [`STEP_SECS`] of the route's "fast" part, the final check all of it. The
+//!    first flight of each start is a warm-up over the same stretch, not measured (pipelines
+//!    along the route).
+//! 6. The result goes into the job, with the flight's time for the estimate; the next flight,
+//!    or the end: the winner saved as a named settings slot, the results screen's rows kept,
+//!    the settings files put back, and the game back in the player's profile, which opens the
+//!    results screen.
 //!
 //! F1 or Esc (or the pad's menu chord, or Back) during the run cancels it: the player's
 //! settings go back and the game returns to the player's profile.
@@ -26,14 +29,14 @@
 use super::look::Item;
 use super::look::studio;
 use super::{State, extra, menu};
-use crate::optimise::{self, Job, Outcome};
+use crate::optimise::{self, Job, Measure, Outcome, Trial};
 use darner_game::settings::When;
 use darner_gpu::overlay::display;
 use darner_gpu::route;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const WORLD_WAIT: Duration = Duration::from_secs(300);
 const STAND_AFTER_START: Duration = Duration::from_secs(46);
@@ -44,6 +47,16 @@ const FLIGHT_MOST: Duration = Duration::from_secs(300);
 const TOAST_EVERY: Duration = Duration::from_secs(4);
 /// The player is held this far over the dev camera (the kit's cam-hover height).
 const CHAR_Z: f64 = 90.0;
+/// Route seconds a step's flight measures, from the start of the fast part.
+pub(super) const STEP_SECS: f64 = 25.0;
+
+fn tr(key: &str) -> &str {
+    darner_core::i18n::text(key)
+}
+
+fn fmt(key: &str, args: &[&dyn std::fmt::Display]) -> String {
+    darner_core::i18n::format(key, args)
+}
 
 enum Step {
     Boot,
@@ -67,7 +80,12 @@ struct Live {
     step: Step,
     first: Instant,
     warmed: bool,
+    /// The whole fast part has been flown in this start (the check needs all of it warm).
+    warmed_full: bool,
     toast_at: Option<Instant>,
+    /// The flight under way, and when its settle began (its time, for the estimate).
+    trial: Option<Trial>,
+    trial_from: Instant,
 }
 
 static LIVE: Mutex<Option<Live>> = Mutex::new(None);
@@ -96,44 +114,90 @@ fn god_mode(on: bool) {
     }
 }
 
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
 /// The shared data folder: the settings file's.
 fn data_of(s: &State) -> Option<PathBuf> {
     s.path.parent().map(std::path::Path::to_path_buf)
 }
 
-/// The advisor's "Run benchmark" for `goal`: the settings backed up, the job written, and the
-/// game restarted as the Benchmark profile. `Err` with what to say when it did not start.
-pub(super) fn begin(s: &mut State, goal: usize, replace: Option<usize>) -> Result<(), String> {
-    if optimise::running_here() {
-        return Err("A benchmark is already running.".into());
+/// A start row's index and its value's, for a job's `+key` and value.
+fn start_row(key: &str, value: &str) -> Option<(usize, usize)> {
+    let i = extra::start(key)?;
+    let n = extra::STARTS[i].values.iter().position(|(v, _)| *v == value)?;
+    Some((i, n))
+}
+
+/// The job's pairs as settings of this build: options with their picks and start rows with
+/// their values; those this build does not have are left out (and said so).
+fn resolve(s: &State, pairs: &[(String, String)]) -> (Vec<(usize, super::Pick)>, Vec<(usize, usize)>) {
+    let (mut opts, mut starts) = (Vec::new(), Vec::new());
+    for (k, v) in pairs {
+        if let Some(key) = k.strip_prefix('+') {
+            match start_row(key, v) {
+                Some(x) => starts.push(x),
+                None => println!("benchmark      {key} = {v}: not a row of this build, left out"),
+            }
+        } else {
+            match studio::option(s, k, v) {
+                Some((Item::Opt(o), n)) => opts.push((o, menu::pick(n))),
+                _ => println!("benchmark      {k} = {v}: not a setting of this build, left out"),
+            }
+        }
     }
-    let data = data_of(s).ok_or("No settings folder: no benchmark.")?;
+    (opts, starts)
+}
+
+/// The plan page's Start for `goal` on the console profile `series_s`: the settings backed
+/// up, the job written, the console profile and the baseline's start rows put into the menu's
+/// file, and the game restarted as the Benchmark profile. `Err` with what to say when it did
+/// not start.
+pub(super) fn begin(s: &mut State, goal: usize, series_s: bool, replace: Option<usize>) -> Result<(), String> {
+    if optimise::running_here() {
+        return Err(tr("bench.err.running").into());
+    }
+    let data = data_of(s).ok_or_else(|| tr("bench.err.no_folder").to_owned())?;
     if !optimise::settings_file(&data).is_file() || s.path != optimise::settings_file(&data) {
-        return Err("The settings file is not in the title's data folder: no benchmark.".into());
+        return Err(tr("bench.err.no_folder").into());
     }
     if route::city().is_none() {
-        return Err("The benchmark route is missing from this build.".into());
-    }
-    let candidates = studio::candidates(s, goal);
-    if candidates.iter().all(|c| c.settings.is_empty()) {
-        return Err("This build has none of the settings this goal tests (check locks).".into());
+        return Err(tr("bench.err.no_route").into());
     }
     let back_to =
         crate::profiles::active().map_or_else(|| crate::profiles::MAIN.to_owned(), |p| p.id);
-    let mut job = Job::new(goal, &back_to, candidates);
+    let mut job = studio::bench_job(s, goal, series_s, &back_to);
+    if job.steps.is_empty() {
+        return Err(tr("bench.err.no_settings").into());
+    }
     job.replace = replace;
-    optimise::begin(&data, &job).map_err(|e| format!("Benchmark not started: {e}"))?;
+    job.restart_began = Some(unix_now());
+    optimise::begin(&data, &job).map_err(|e| fmt("bench.err.not_started", &[&e]))?;
+    // The menu's file is backed up: the first start runs with the baseline's rows and the
+    // console profile chosen; `optimise::end` puts the file back.
+    let (_, starts) = resolve(s, &job.started);
+    for (i, n) in starts {
+        extra::set(s, i, n);
+    }
+    if !menu::console_fixed() {
+        menu::set_value(s, "console", Some(if series_s { "series-s" } else { "series-x" }));
+    }
     println!(
-        "benchmark      {}: {} candidates; back to profile {back_to} after; restarting as the Benchmark profile",
+        "benchmark      {} on {}: {} steps, about {:.0} min; back to profile {back_to} after; restarting as the Benchmark profile",
         optimise::GOAL_NAMES[goal],
-        job.candidates.len()
+        if series_s { "Series S" } else { "Series X" },
+        job.steps.len(),
+        job.estimate_secs() / 60.0
     );
     menu::close(s);
-    display::toast("Benchmark • Restarting into the Benchmark profile");
+    display::toast(tr("bench.run.restarting"));
     if !extra::restart_as_profile(crate::profiles::BENCHMARK) {
-        let _ = optimise::end(&data, None, "");
+        let _ = optimise::end(&data, None, "", "");
         let _ = optimise::take_note(&data);
-        return Err("Benchmark not started: the game could not restart.".into());
+        return Err(tr("bench.err.no_restart").into());
     }
     Ok(())
 }
@@ -151,20 +215,24 @@ pub(super) fn tick(s: &mut State, fresh_keys: &[u8], fresh_actions: u32) -> bool
             return false;
         };
         println!(
-            "benchmark      {}: candidate {} of {}",
-            optimise::GOAL_NAMES[job.goal],
-            job.index + 1,
-            job.candidates.len()
+            "benchmark      {}: flight {} of about {}",
+            optimise::slot_name(job.goal, job.series_s),
+            job.done.len() + 1,
+            job.total()
         );
+        let now = Instant::now();
         *guard = Some(Live {
             data,
             job,
             step: Step::Boot,
-            first: Instant::now(),
+            first: now,
             warmed: false,
+            warmed_full: false,
             toast_at: None,
+            trial: None,
+            trial_from: now,
         });
-        display::toast("Benchmark • Loading the benchmark save. F1 or Esc cancels.");
+        display::toast(tr("bench.run.loading"));
     }
     let Some(live) = guard.as_mut() else {
         return false;
@@ -176,27 +244,29 @@ pub(super) fn tick(s: &mut State, fresh_keys: &[u8], fresh_actions: u32) -> bool
         || fresh_actions & (menu::TOGGLE | menu::BACK) != 0;
     if cancel {
         println!("benchmark      cancelled by the player");
-        conclude(
-            s,
-            live,
-            None,
-            "Benchmark cancelled • your settings were restored",
-        );
+        conclude(s, live, None, tr("bench.run.cancelled"), "");
         return true;
     }
     advance(s, live, Instant::now());
     false
 }
 
-/// In the player's profile, once the world is shown: the last run's result, if any.
+/// In the player's profile, once the world is shown: the last run's result, if any, with the
+/// results screen opened.
 fn player_note(s: &mut State) {
     if darner_gpu::world_since().is_none() || NOTE_LOOKED.swap(true, Ordering::Relaxed) {
         return;
     }
-    if let Some(note) = data_of(s).and_then(|d| optimise::take_note(&d)) {
+    let Some(data) = data_of(s) else { return };
+    let results = optimise::take_results(&data);
+    if let Some(note) = optimise::take_note(&data) {
         println!("benchmark      {note}");
         studio::set_result(s, &note);
         display::toast(&note);
+    }
+    if let Some(rows) = results {
+        studio::show_results(s, &rows);
+        display::toast(tr("bench.results.ready"));
     }
 }
 
@@ -207,15 +277,10 @@ fn advance(s: &mut State, live: &mut Live, now: Instant) {
                 god_mode(true);
                 let at = (live.first + STAND_AFTER_START).max(world + STAND_AFTER_WORLD);
                 live.step = Step::Stand { at };
-                display::toast("Benchmark • World loaded, standing up");
+                display::toast(tr("bench.run.world"));
             } else if now.duration_since(live.first) > WORLD_WAIT {
                 println!("benchmark      the world was not shown within 5 minutes");
-                conclude(
-                    s,
-                    live,
-                    None,
-                    "Benchmark stopped: the benchmark save did not load. Your settings were restored.",
-                );
+                conclude(s, live, None, tr("bench.run.no_world"), "");
             }
         }
         Step::Stand { at } => {
@@ -230,7 +295,7 @@ fn advance(s: &mut State, live: &mut Live, now: Instant) {
                     from: now,
                     quiet: None,
                 };
-                display::toast("Benchmark • Waiting for shaders to settle");
+                display::toast(tr("bench.run.settle"));
             }
         }
         Step::Settle { from, quiet } => {
@@ -243,7 +308,7 @@ fn advance(s: &mut State, live: &mut Live, now: Instant) {
             if quiet.is_some_and(|q| now.duration_since(q) >= QUIET)
                 || now.duration_since(from) >= SETTLE_MOST
             {
-                next_candidate(s, live, now);
+                next_flight(s, live, now);
             }
         }
         Step::Fly { warm, since } => {
@@ -253,14 +318,29 @@ fn advance(s: &mut State, live: &mut Live, now: Instant) {
             } else if now.duration_since(since) > FLIGHT_MOST {
                 route::stop_driven();
                 println!("benchmark      the flight did not end in 5 minutes");
-                live.job
-                    .record(Outcome::Failed("the flight did not end".into()));
-                saved(live);
+                record(live, now, Outcome::Failed("the flight did not end".into()));
                 after_result(s, live, now);
             }
         }
         Step::Over => {}
     }
+}
+
+/// A flight's name for the toasts and the log.
+fn trial_label(job: &Job, t: &Trial) -> String {
+    match t {
+        Trial::Base => tr("bench.trial.base").to_owned(),
+        Trial::Step(s, v) => {
+            let step = &job.steps[*s];
+            format!("{}: {}", step.label, step.values[*v].label)
+        }
+        Trial::Check(_) => tr("bench.trial.check").to_owned(),
+    }
+}
+
+/// Whole minutes left, at least one.
+fn minutes(secs: f32) -> u32 {
+    ((secs.max(0.0) / 60.0).ceil() as u32).max(1)
 }
 
 fn progress(live: &mut Live, now: Instant, warm: bool) {
@@ -272,17 +352,21 @@ fn progress(live: &mut Live, now: Instant, warm: bool) {
     }
     live.toast_at = Some(now);
     let job = &live.job;
-    let label = job
-        .candidates
-        .get(job.index)
-        .map_or("", |c| c.label.as_str());
-    display::toast(&format!(
-        "Benchmark {}/{} • {} • Testing {label}{}",
-        job.index + 1,
-        job.candidates.len(),
-        optimise::GOAL_NAMES[job.goal],
-        if warm { " • warming up" } else { "" }
-    ));
+    let Some(t) = &live.trial else { return };
+    // A flight right after a restart counts from the restart (its boot is in the estimate).
+    let spent = match job.restart_began {
+        Some(began) => unix_now().saturating_sub(began) as f32,
+        None => now.duration_since(live.trial_from).as_secs_f32(),
+    };
+    let left = job.estimate_secs() - spent;
+    let mut text = fmt(
+        "bench.run.progress",
+        &[&(job.done.len() + 1), &job.total(), &trial_label(job, t), &minutes(left)],
+    );
+    if warm {
+        text = format!("{text} • {}", tr("bench.run.warming"));
+    }
+    display::toast(&text);
 }
 
 fn saved(live: &Live) {
@@ -291,77 +375,86 @@ fn saved(live: &Live) {
     }
 }
 
-/// Gives the title the next candidate's settings and starts its flight, or ends the run.
-fn next_candidate(s: &mut State, live: &mut Live, now: Instant) {
-    if live.job.finished() {
+/// The flight under way gets `outcome`, its time goes into the estimate, the job is written.
+fn record(live: &mut Live, now: Instant, outcome: Outcome) {
+    let Some(t) = live.trial.take() else { return };
+    let check = matches!(t, Trial::Check(_));
+    match live.job.restart_began.take() {
+        // The first result after a restart: the boot and the warm-up count.
+        Some(began) => live.job.timed(true, unix_now().saturating_sub(began) as f32),
+        None if !check => live.job.timed(false, now.duration_since(live.trial_from).as_secs_f32()),
+        None => {}
+    }
+    live.job.record(t, outcome);
+    saved(live);
+}
+
+/// Gives the title the next flight's settings and starts it, or ends the run.
+fn next_flight(s: &mut State, live: &mut Live, now: Instant) {
+    let Some(t) = live.job.next() else {
         finish(s, live);
         return;
-    }
-    let index = live.job.index;
-    let candidate = live.job.candidates[index].clone();
-    let mut picks: Vec<(usize, Option<usize>)> = Vec::new();
-    for (k, v) in &candidate.settings {
-        match studio::option(s, k, v) {
-            Some((Item::Opt(o), n)) => picks.push((o, menu::pick(n))),
-            _ => println!("benchmark      {k} = {v}: not a setting of this build, left out"),
-        }
-    }
-    let needs_start = picks.iter().any(|&(o, pick)| {
-        matches!(s.opts[o].when(s.live), When::Start(_)) && s.opts[o].running != pick
-    });
+    };
+    live.trial = Some(t.clone());
+    live.trial_from = now;
+    let label = trial_label(&live.job, &t);
+    let pairs = live.job.settings_for(&live.job.picks_of(&t));
+    let (opts, starts) = resolve(s, &pairs);
+    let rows = optimise::start_rows(&pairs);
+    let needs_start = rows != live.job.started
+        || opts.iter().any(|&(o, pick)| {
+            matches!(s.opts[o].when(s.live), When::Start(_)) && s.opts[o].running != pick
+        });
     if needs_start {
-        if live.job.restarted_for == Some(index) {
-            println!(
-                "benchmark      {}: its settings did not take effect after a restart",
-                candidate.label
-            );
-            live.job.record(Outcome::Failed(
-                "its settings did not take effect after a restart".into(),
-            ));
-            saved(live);
+        if live.job.restarted_for == Some(live.job.done.len()) {
+            println!("benchmark      {label}: its settings did not take effect after a restart");
+            record(live, now, Outcome::Failed("its settings did not take effect after a restart".into()));
             after_result(s, live, now);
             return;
         }
-        for &(o, pick) in &picks {
+        for &(o, pick) in &opts {
             menu::change(s, o, pick);
         }
-        live.job.restarted_for = Some(index);
+        for &(i, n) in &starts {
+            extra::set(s, i, n);
+        }
+        live.job.started = rows;
+        live.job.restarted_for = Some(live.job.done.len());
+        live.job.restart_began = Some(unix_now());
         saved(live);
-        println!(
-            "benchmark      {} takes effect at a start: restarting",
-            candidate.label
-        );
-        display::toast(&format!("Benchmark • Restarting for {}", candidate.label));
+        println!("benchmark      {label} takes effect at a start: restarting");
+        display::toast(&fmt(
+            "bench.run.restart_for",
+            &[&label, &minutes(live.job.estimate_secs())],
+        ));
         live.step = Step::Over;
         if !extra::restart_as_profile(crate::profiles::BENCHMARK) {
-            conclude(
-                s,
-                live,
-                None,
-                "Benchmark stopped: the game could not restart. Your settings were restored.",
-            );
+            conclude(s, live, None, tr("bench.run.no_restart"), "");
         }
         return;
     }
-    for &(o, pick) in &picks {
+    for &(o, pick) in &opts {
         menu::temporary(s, o, pick);
     }
-    let warm = !live.warmed;
+    println!("benchmark      flying {label}");
+    let warm = if matches!(t, Trial::Check(_)) { !live.warmed_full } else { !live.warmed };
     fly(s, live, now, warm);
 }
 
-/// Starts the route: a warm-up flight or the measured one.
+/// Starts the route: a warm-up flight (not measured) or the measured one, over the stretch the
+/// flight measures (a step: the fast part's first [`STEP_SECS`]; the check: all of it).
 fn fly(s: &mut State, live: &mut Live, now: Instant, warm: bool) {
     let Some(city) = route::city() else {
-        conclude(
-            s,
-            live,
-            None,
-            "Benchmark stopped: no route in this build. Your settings were restored.",
-        );
+        conclude(s, live, None, tr("bench.run.no_route"), "");
         return;
     };
-    let window = city.part("fast").unwrap_or((5.0, city.end()));
+    let fast = city.part("fast").unwrap_or((5.0, city.end()));
+    let check = matches!(live.trial, Some(Trial::Check(_)));
+    let window = if check {
+        fast
+    } else {
+        (fast.0, (fast.0 + STEP_SECS).min(fast.1))
+    };
     let how = route::Drive {
         camera: true,
         char_z: CHAR_Z,
@@ -382,20 +475,17 @@ fn landed(s: &mut State, live: &mut Live, now: Instant, warm: bool, flight: rout
         println!(
             "benchmark      the route could not be flown (the dev camera or the player was not found)"
         );
-        conclude(
-            s,
-            live,
-            None,
-            "Benchmark stopped: the route could not be flown here. Your settings were restored.",
-        );
+        conclude(s, live, None, tr("bench.run.route_failed"), "");
         return;
     }
+    let check = matches!(live.trial, Some(Trial::Check(_)));
+    live.warmed = true;
+    live.warmed_full |= check;
     if warm {
-        live.warmed = true;
         fly(s, live, now, false);
         return;
     }
-    let label = live.job.candidates[live.job.index].label.clone();
+    let label = live.trial.as_ref().map(|t| trial_label(&live.job, t)).unwrap_or_default();
     let outcome = match optimise::measure(flight.samples) {
         Some(m) => {
             println!(
@@ -409,8 +499,7 @@ fn landed(s: &mut State, live: &mut Live, now: Instant, warm: bool, flight: rout
             Outcome::Failed("too few frames".into())
         }
     };
-    live.job.record(outcome);
-    saved(live);
+    record(live, now, outcome);
     after_result(s, live, now);
 }
 
@@ -425,79 +514,136 @@ fn after_result(s: &mut State, live: &mut Live, now: Instant) {
     }
 }
 
+/// A measure as the results screen shows it.
+fn numbers(m: &Measure) -> String {
+    fmt(
+        "bench.results.numbers",
+        &[&format!("{:.1}", m.fps), &format!("{:.1}", m.p99), &format!("{:.1}", m.worst)],
+    )
+}
+
+/// The results screen's rows (`label<TAB>value` lines; a first `#slot N` line names the slot
+/// saved to): the goal and console, where it was saved, the check's and the baseline's numbers,
+/// then each step's pick with what it gained.
+fn results_text(job: &Job, picks: &[usize], m: &Measure, slot: Option<usize>, saved_as: &str) -> String {
+    let mut rows = Vec::new();
+    if let Some(n) = slot {
+        rows.push(format!("#slot {n}"));
+    }
+    rows.push(format!("{}\t{}", tr("bench.results.goal"), optimise::slot_name(job.goal, job.series_s)));
+    rows.push(format!("{}\t{saved_as}", tr("bench.results.saved_as")));
+    rows.push(format!("{}\t{}", tr("bench.results.measured"), numbers(m)));
+    if let Some(b) = job.base() {
+        rows.push(format!(
+            "{}\t{}",
+            tr("bench.results.baseline"),
+            fmt("bench.results.baseline_value", &[&format!("{:.1}", b.fps)])
+        ));
+    }
+    for (i, (step, &p)) in job.steps.iter().zip(picks).enumerate() {
+        let value = &step.values[p].label;
+        let text = if p == 0 {
+            fmt("bench.results.best", &[value])
+        } else {
+            match job.ratio(i, p) {
+                Some((f, _, _)) => fmt(
+                    "bench.results.gain",
+                    &[value, &format!("{:+.0}%", (f - 1.0) * 100.0)],
+                ),
+                None => value.clone(),
+            }
+        };
+        rows.push(format!("{}\t{text}", step.label));
+    }
+    rows.join("\n") + "\n"
+}
+
 /// The run's end: the winner as a named slot, then [`conclude`].
 fn finish(s: &mut State, live: &mut Live) {
     let job = live.job.clone();
-    let name = optimise::GOAL_NAMES[job.goal];
-    let Some(w) = optimise::winner(job.goal, &job.results) else {
-        let best = job
-            .results
-            .iter()
-            .filter_map(|r| match r {
-                Some(Outcome::Measured(m)) => Some(m.fps),
-                _ => None,
-            })
-            .fold(None, |a: Option<f32>, f| Some(a.map_or(f, |a| a.max(f))));
-        let note = match (job.goal, best) {
-            (0, Some(fps)) => {
-                format!("Stable 30: no tier held 30 FPS (best {fps:.1} FPS) • nothing saved")
-            }
-            _ => format!("{name}: no result from the benchmark • nothing saved"),
+    let name = optimise::slot_name(job.goal, job.series_s);
+    let Some((picks, m)) = job.winner() else {
+        let note = match (job.goal, job.best_fps()) {
+            (0, Some(fps)) => fmt("bench.results.stable_fail", &[&format!("{fps:.1}")]),
+            _ => fmt("bench.results.no_result", &[&name]),
         };
-        conclude(s, live, None, &note);
+        conclude(s, live, None, &note, "");
         return;
     };
-    let winner = &job.candidates[w];
-    let Some(Outcome::Measured(m)) = job.results[w].clone() else {
-        conclude(
-            s,
-            live,
-            None,
-            &format!("{name}: no result from the benchmark • nothing saved"),
-        );
-        return;
-    };
-    // The slot gets the player's settings with the winner's on top.
-    for (k, v) in &winner.settings {
-        if let Some((Item::Opt(o), n)) = studio::option(s, k, v) {
-            menu::temporary(s, o, menu::pick(n));
+    // The slot gets the player's settings with the run's picks and the goal's own on top: a
+    // setting fixed for measuring only (the uncapped frame rate) gets the player's value back.
+    let mut pairs = job.settings_for(&picks);
+    for (k, _) in &job.fixed {
+        let in_step = job
+            .steps
+            .iter()
+            .any(|st| st.values.iter().any(|v| v.settings.iter().any(|x| x.0 == *k)));
+        if !in_step
+            && !k.starts_with('+')
+            && let Some(x) = pairs.iter_mut().find(|x| x.0 == *k)
+        {
+            x.1 = optimise::backup_value(&live.data, k);
         }
+    }
+    for (k, v) in &job.keep {
+        match pairs.iter_mut().find(|x| x.0 == *k) {
+            Some(x) => x.1 = v.clone(),
+            None => pairs.push((k.clone(), v.clone())),
+        }
+    }
+    let (opts, starts) = resolve(s, &pairs);
+    for (o, pick) in opts {
+        menu::temporary(s, o, pick);
+    }
+    for (i, n) in starts {
+        extra::set(s, i, n);
+    }
+    if !menu::console_fixed() {
+        menu::set_value(s, "console", Some(if job.series_s { "series-s" } else { "series-x" }));
     }
     let text = studio::profile(s);
     let names: [Option<String>; 6] =
         std::array::from_fn(|i| menu::value(s, &format!("profile_name_{i}")));
     let used: [bool; 6] = std::array::from_fn(|i| studio::slot(s, i).is_file());
-    let numbers = format!("{} • {:.1} FPS, p99 {:.0} ms", winner.label, m.fps, m.p99);
-    let replaced = optimise::pick_slot(&names, &used, name)
+    let summary = fmt("bench.results.fps", &[&format!("{:.1}", m.fps), &format!("{:.0}", m.p99)]);
+    let replaced = optimise::pick_slot(&names, &used, &name)
         .is_none()
         .then(|| job.replace.and_then(|r| names[r].clone()))
         .flatten();
-    let (slot, note) = match optimise::slot_for(&names, &used, name, job.replace) {
+    let (slot, note, saved_as) = match optimise::slot_for(&names, &used, &name, job.replace) {
         Some(n) => match studio::write(s, studio::slot(s, n), &text) {
             Ok(()) => (
                 Some(n),
                 match &replaced {
-                    Some(old) => format!("{name} saved as profile {} (replaced {old}): {numbers}", n + 1),
-                    None => format!("{name} saved as profile {}: {numbers}", n + 1),
+                    Some(old) => fmt("bench.results.replaced", &[&name, &(n + 1), old, &summary]),
+                    None => fmt("bench.results.saved", &[&name, &(n + 1), &summary]),
                 },
+                fmt("bench.results.slot", &[&(n + 1), &name]),
             ),
-            Err(e) => (None, format!("{name}: {numbers} • not saved ({e})")),
+            Err(e) => (
+                None,
+                fmt("bench.results.not_saved", &[&name, &summary, &e]),
+                fmt("bench.results.not_saved_short", &[&e]),
+            ),
         },
         None => (
             None,
-            format!("{name}: {numbers} • not saved: all six settings slots are in use"),
+            fmt("bench.results.full", &[&name, &summary]),
+            tr("bench.results.full_short").to_owned(),
         ),
     };
-    conclude(s, live, slot.map(|n| (n, name)), &note);
+    let rows = results_text(&job, &picks, &m, slot, &saved_as);
+    conclude(s, live, slot.map(|n| (n, name.as_str())), &note, &rows);
 }
 
-/// Puts the player's settings back, keeps `note` for the player's profile and restarts into it.
-fn conclude(s: &mut State, live: &mut Live, slot: Option<(usize, &str)>, note: &str) {
+/// Puts the player's settings back, keeps `note` and the results screen's `rows` for the
+/// player's profile and restarts into it.
+fn conclude(s: &mut State, live: &mut Live, slot: Option<(usize, &str)>, note: &str, rows: &str) {
     route::stop_driven();
     optimise::set_standing_push(false);
     god_mode(false);
     live.step = Step::Over;
-    match optimise::end(&live.data, slot, note) {
+    match optimise::end(&live.data, slot, note, rows) {
         Ok(()) => println!("benchmark      ended: {note}; the settings file was put back"),
         Err(e) => println!(
             "benchmark      ended: {note}; the settings file was NOT put back ({e}): the next start tries again"
@@ -506,12 +652,9 @@ fn conclude(s: &mut State, live: &mut Live, slot: Option<(usize, &str)>, note: &
     display::toast(note);
     let back = live.job.back_to.clone();
     if !extra::restart_as_profile(&back) {
-        s.menu.note = Some(format!(
-            "{note} • Restart the game to return to your profile."
-        ));
-        display::toast(&format!(
-            "{note} • Restart the game to return to your profile."
-        ));
+        let more = format!("{note} • {}", tr("bench.run.restart_yourself"));
+        s.menu.note = Some(more.clone());
+        display::toast(&more);
     }
 }
 
@@ -531,5 +674,31 @@ mod god_tests {
         super::god_mode(false);
         assert!(crate::trainer::is_on(i), "the player had it on");
         crate::trainer::set_on(i, false);
+    }
+
+    #[test]
+    fn the_results_screen_lists_each_pick_with_its_gain() {
+        use crate::optimise::{Candidate, Job, Measure, Outcome, Step, Trial};
+        let step = |key: &str, values: &[&str]| Step {
+            key: key.into(),
+            label: key.into(),
+            weight: 1.0,
+            values: values
+                .iter()
+                .map(|v| Candidate { label: (*v).into(), settings: vec![(key.into(), (*v).into())] })
+                .collect(),
+        };
+        let mut job = Job::new(1, true, "main", vec![], vec![], vec![step("a", &["hi", "lo"]), step("b", &["hi", "lo"])]);
+        let m = |fps: f32| Outcome::Measured(Measure { fps, p99: 20.0, worst: 30.0, frames: 900 });
+        job.record(Trial::Base, m(40.0));
+        job.record(Trial::Step(0, 1), m(50.0));
+        let check = Measure { fps: 49.5, p99: 21.0, worst: 30.0, frames: 2000 };
+        let text = super::results_text(&job, &[1, 0], &check, Some(2), "Profile 3");
+        let rows: Vec<&str> = text.lines().collect();
+        assert_eq!(rows[0], "#slot 2");
+        assert!(rows[1].ends_with("\tBest FPS - Series S"), "{text}");
+        assert!(rows.iter().any(|r| r.starts_with("a\t") && r.contains("lo") && r.contains("+25%")), "{text}");
+        assert!(rows.iter().any(|r| r.starts_with("b\t") && r.contains("hi")), "{text}");
+        assert!(text.contains("49.5"));
     }
 }
