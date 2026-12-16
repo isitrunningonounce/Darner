@@ -1197,10 +1197,11 @@ unsafe fn record_pool_empty(pool: usize) -> bool {
 /// the index it returns (passed back).
 ///
 /// When the 48-byte record pool is empty, the title's allocator returns 0 and
-/// the function writes the new record at address 0 (`+0x4f3fc13`, larp#6419).
+/// the function writes the new record at address 0 (`+0x4f3fc13`).
 /// Then the set keeps its record for now: its rebuild word stays negative, so
-/// a later call rebuilds it once a record is freed. This follows LinkoArts
-/// `e0d4488` (and Jaxe PR #88).
+/// a later call rebuilds it once a record is freed. (The old record's free is
+/// queued by the title, `0x1400b4480`, so the pool can be empty while records
+/// wait to come back.) Credited in NOTICE.md.
 extern "system" fn record_rebuilt(set: usize) -> u64 {
     // SAFETY: the function as it was.
     let original: extern "system" fn(usize) -> u64 = unsafe { original(RECORD_REBUILD) };
@@ -1215,7 +1216,7 @@ extern "system" fn record_rebuilt(set: usize) -> u64 {
         let kept = RECORDS_KEPT.fetch_add(1, Ordering::Relaxed);
         if kept == 0 || kept.is_power_of_two() {
             tracing::warn!(
-                "graphics records: the title's 48-byte record pool is empty; a rebuild waits for a freed record instead of a write at address 0 (larp#6419; {} so far)",
+                "graphics records: the title's 48-byte record pool is empty; a rebuild waits for a freed record instead of a write at address 0 ({} so far)",
                 kept + 1
             );
         }
