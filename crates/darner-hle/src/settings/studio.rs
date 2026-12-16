@@ -56,6 +56,14 @@ pub(super) struct Studio {
     /// The plan page's goal and console profile (Series S: true).
     plan_goal: usize,
     plan_s: bool,
+    /// The plan page's ray tracing choice (on: hardware).
+    plan_rt: bool,
+    /// The plan page's Ray Reconstruction choice (with ray tracing on).
+    plan_rr: bool,
+    /// The plan page's resolution (of the setting's choices; `None`: as it is set now).
+    plan_res: Option<usize>,
+    /// The plan page's DLSS 5 choice.
+    plan_nr: bool,
     /// The results page's rows and the slot the result was saved to.
     results: Vec<(String, String)>,
     results_slot: Option<usize>,
@@ -361,16 +369,61 @@ fn start_step(key: &str, weight: f32, values: &[&str]) -> Option<crate::optimise
         values,
     })
 }
-/// Whether the run leaves ray tracing out: the player kept no choice and the card's default
-/// is off (AMD RX 6000 and 8 GB cards), so hardware rays are not forced on it.
-fn rays_left_out(s: &State) -> bool {
-    menu::value(s, "ray_tracing").is_none() && darner_gpu::ray_tracing_off()
+/// What the player chose on the plan page besides the goal and the console profile, each
+/// `None` where the run leaves it as it is (not choosable here). These are never tuned: every
+/// flight runs with them and the saved profile keeps them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(in crate::settings) struct Choices {
+    pub rays: Option<bool>,
+    pub rr: Option<bool>,
+    pub resolution: Option<&'static str>,
+    pub dlss5: Option<bool>,
+}
+impl Choices {
+    /// Whether the run needs DLSS as the upscaler (DLSS 5 or Ray Reconstruction on).
+    fn dlss(&self) -> bool {
+        self.dlss5 == Some(true) || (self.rr == Some(true) && self.rays != Some(false))
+    }
+}
+/// Whether the player can choose start row `key` for the run: the row is in this build and
+/// neither the environment nor the command line fixes it.
+fn start_choosable(key: &str) -> bool {
+    extra::start(key).is_some_and(|i| !extra::fixed(i) && !crate::settings::lighting::locked(key))
+}
+fn rays_choosable() -> bool {
+    start_choosable("ray_tracing")
+}
+/// DLSS 5 needs DLSS as the upscaler, which the run must be able to set.
+fn dlss5_choosable(s: &State) -> bool {
+    option(s, "upscaler", "dlss").is_some()
+}
+/// The resolution setting's choices, where the run can set it (no variable fixes it).
+fn resolutions(s: &State) -> Option<(usize, Vec<&'static str>)> {
+    let Some((Item::Opt(i), _)) = option(s, "resolution", "default") else { return None };
+    Some((i, s.opts[i].def.choices.iter().map(|c| c.text).collect()))
+}
+/// The plan's choices to begin with: what the player runs now.
+fn choices_now(s: &State) -> (bool, bool, Option<usize>, bool) {
+    let rr = menu::value(s, "ray_reconstruction").is_some_and(|v| v == "1");
+    let res = resolutions(s).and_then(|(i, _)| s.opts[i].wanted);
+    let nr = super::super::neural::row("enabled").at == 1;
+    (rays_now(s), rr, res, nr)
+}
+/// The plan's ray tracing to begin with: what the player runs now (the row's kept value, else
+/// the card's default: off on AMD RX 6000 and 8 GB cards).
+fn rays_now(s: &State) -> bool {
+    match menu::value(s, "ray_tracing").as_deref() {
+        Some(v) => v != "off",
+        None => !darner_gpu::ray_tracing_off(),
+    }
 }
 /// The benchmark's steps for `goal`, those measured without a restart first: upscaler mode
-/// (not for Native), texture detail, draw distance, crowd and traffic; then ray tracing and
-/// distant ray-traced shadows (a restart per value). Each step's values go from the best
-/// picture down; the weight is what a step down costs the picture in the pick.
-pub(in crate::settings) fn bench_steps(s: &State, goal: usize) -> Vec<crate::optimise::Step> {
+/// (not for Native), texture detail, draw distance, crowd and traffic; then, with ray tracing
+/// on (`rays`, the player's choice, never tuned), distant ray-traced shadows (a restart per
+/// value). Each step's values go from the best picture down; the weight is what a step down
+/// costs the picture in the pick.
+pub(in crate::settings) fn bench_steps(s: &State, goal: usize, c: &Choices) -> Vec<crate::optimise::Step> {
+    let rays = c.rays;
     let mut steps = Vec::new();
     if goal != 4 {
         let modes: &[&str] = if goal == 3 {
@@ -396,39 +449,68 @@ pub(in crate::settings) fn bench_steps(s: &State, goal: usize) -> Vec<crate::opt
         }
         (people, cars) => steps.extend(people.or(cars)),
     }
-    if !rays_left_out(s)
-        && let Some(rt) = start_step("ray_tracing", 1.5, &["hardware", "software", "off"])
-    {
-        steps.push(rt);
+    if rays != Some(false) && (rays.is_some() || rays_now(s)) {
         steps.extend(start_step("distant_rt_shadows", 0.5, &["1", "0"]));
     }
     steps
 }
 /// Settings every flight of `goal` has: the frame rate uncapped and no generated frames (the
 /// numbers say what the card renders); Low latency with Reflex; Native with the upscaler off
-/// at the full render size; the others with an upscaler for the upscaler step.
-fn bench_fixed(s: &State, goal: usize) -> Vec<(String, String)> {
+/// at the full render size; the others with an upscaler for the upscaler step. Ray tracing
+/// and the plan's other choices (`c`) as the player made them, for every flight.
+fn bench_fixed(s: &State, goal: usize, c: &Choices) -> Vec<(String, String)> {
     let mut pairs = vec![("frame_rate", "unlimited"), ("frame_generation", "off")];
-    match goal {
-        5 => pairs.push(("reflex", "on")),
-        4 => pairs.extend([("upscaler", "off"), ("scaling_mode", "1/1")]),
-        _ if !upscaler_on(s) => pairs.push(("upscaler", "default")),
-        _ => {}
+    if goal == 5 {
+        pairs.push(("reflex", "on"));
     }
-    known(s, pairs)
+    pairs.extend(upscaler_pairs(s, goal, c));
+    let mut out = known(s, pairs);
+    out.extend(chosen(c));
+    out
 }
-/// Settings the saved profile of `goal` gets on top of the run's picks (the goal's own).
-fn bench_keep(s: &State, goal: usize) -> Vec<(String, String)> {
+/// The upscaler a run of `goal` measures and saves with: Native with none at the full render
+/// size (DLAA where DLSS 5 or Ray Reconstruction needs DLSS); the others with DLSS where those
+/// need it, else an upscaler where the player runs none.
+fn upscaler_pairs(s: &State, goal: usize, c: &Choices) -> Vec<(&'static str, &'static str)> {
+    match (goal, c.dlss()) {
+        (4, true) => vec![("upscaler", "dlss"), ("upscaler_mode", "native")],
+        (4, false) => vec![("upscaler", "off"), ("scaling_mode", "1/1")],
+        (_, true) => vec![("upscaler", "dlss")],
+        _ if !upscaler_on(s) => vec![("upscaler", "default")],
+        _ => vec![],
+    }
+}
+/// The plan's choices as the job's settings: the resolution, the start rows and DLSS 5's key.
+fn chosen(c: &Choices) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if let Some(size) = c.resolution {
+        out.push(("resolution".to_owned(), size.to_owned()));
+    }
+    if let Some(on) = c.rays {
+        out.push(("+ray_tracing".into(), if on { "hardware" } else { "off" }.into()));
+    }
+    if let Some(on) = c.rr {
+        out.push(("+ray_reconstruction".into(), if on { "1" } else { "0" }.into()));
+    }
+    if let Some(on) = c.dlss5 {
+        out.push((crate::optimise::DLSS5_KEY.into(), if on { "on" } else { "off" }.into()));
+    }
+    out
+}
+/// Settings the saved profile of `goal` gets on top of the run's picks: the goal's own, the
+/// upscaler it measured with and the resolution chosen (the start rows and DLSS 5 the run set
+/// are in the profile already).
+fn bench_keep(s: &State, goal: usize, c: &Choices) -> Vec<(String, String)> {
     let mut pairs = match goal {
         0 => vec![("frame_rate", "30"), ("frame_generation", "off")],
         1 => vec![("frame_rate", "unlimited")],
-        3 => vec![("frame_generation", "off")],
-        4 => vec![("upscaler", "off"), ("frame_generation", "off"), ("scaling_mode", "1/1")],
+        3 | 4 => vec![("frame_generation", "off")],
         5 => vec![("frame_generation", "off"), ("frame_rate", "unlimited"), ("reflex", "on")],
         _ => vec![],
     };
-    if goal < 4 && !upscaler_on(s) {
-        pairs.push(("upscaler", "default"));
+    pairs.extend(upscaler_pairs(s, goal, c));
+    if let Some(size) = c.resolution {
+        pairs.push(("resolution", size));
     }
     known(s, pairs)
 }
@@ -439,16 +521,33 @@ fn known(s: &State, pairs: Vec<(&str, &str)>) -> Vec<(String, String)> {
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect()
 }
-/// The benchmark job for `goal` on a console profile, as the plan page shows it and Start
-/// writes it (its estimate counts the first start).
-pub(in crate::settings) fn bench_job(s: &State, goal: usize, series_s: bool, back_to: &str) -> crate::optimise::Job {
+/// The benchmark job for `goal` on a console profile with the plan's other choices (`c`; each
+/// taken only where the player can choose it), as the plan page shows it and Start writes it
+/// (its estimate counts the first start).
+pub(in crate::settings) fn bench_job(
+    s: &State,
+    goal: usize,
+    series_s: bool,
+    c: &Choices,
+    back_to: &str,
+) -> crate::optimise::Job {
+    let rays = c.rays.filter(|_| rays_choosable());
+    let rays_on = rays.unwrap_or_else(|| rays_now(s));
+    let c = Choices {
+        rays,
+        rr: c.rr.filter(|_| rays_on && start_choosable("ray_reconstruction")),
+        resolution: c
+            .resolution
+            .filter(|v| resolutions(s).is_some_and(|(_, all)| all.contains(v))),
+        dlss5: c.dlss5.filter(|_| dlss5_choosable(s)),
+    };
     let mut job = crate::optimise::Job::new(
         goal,
         series_s,
         back_to,
-        bench_fixed(s, goal),
-        bench_keep(s, goal),
-        bench_steps(s, goal),
+        bench_fixed(s, goal, &c),
+        bench_keep(s, goal, &c),
+        bench_steps(s, goal, &c),
     );
     job.restart_began = Some(0);
     job
@@ -483,6 +582,10 @@ fn read_results(s: &mut State, rows: &str) {
 enum PlanRow {
     Goal,
     Console,
+    Resolution,
+    Rays,
+    Rr,
+    Dlss5,
     Base,
     Step(usize),
     Check,
@@ -492,11 +595,40 @@ enum PlanRow {
     Start,
     Back,
 }
+fn on_off(on: bool) -> String {
+    t(if on { "menu.choice.on" } else { "menu.choice.off" }).to_owned()
+}
+/// The plan's choices, where the player can make them.
+fn plan_choices(s: &State) -> Choices {
+    let u = ui(s);
+    let rays = rays_choosable().then_some(u.plan_rt);
+    Choices {
+        rays,
+        rr: (rays.unwrap_or_else(|| rays_now(s)) && start_choosable("ray_reconstruction"))
+            .then_some(u.plan_rr),
+        resolution: u.plan_res.and_then(|n| resolutions(s).and_then(|(_, all)| all.get(n).copied())),
+        dlss5: dlss5_choosable(s).then_some(u.plan_nr),
+    }
+}
 fn plan_job(s: &State) -> crate::optimise::Job {
-    bench_job(s, ui(s).plan_goal, ui(s).plan_s, crate::profiles::MAIN)
+    bench_job(s, ui(s).plan_goal, ui(s).plan_s, &plan_choices(s), crate::profiles::MAIN)
 }
 fn plan_rows(s: &State, job: &crate::optimise::Job) -> Vec<PlanRow> {
-    let mut rows = vec![PlanRow::Goal, PlanRow::Console, PlanRow::Base];
+    let mut rows = vec![PlanRow::Goal, PlanRow::Console];
+    let c = plan_choices(s);
+    if resolutions(s).is_some() {
+        rows.push(PlanRow::Resolution);
+    }
+    if c.rays.is_some() {
+        rows.push(PlanRow::Rays);
+    }
+    if c.rr.is_some() {
+        rows.push(PlanRow::Rr);
+    }
+    if c.dlss5.is_some() {
+        rows.push(PlanRow::Dlss5);
+    }
+    rows.push(PlanRow::Base);
     rows.extend((0..job.steps.len()).map(PlanRow::Step));
     rows.extend([PlanRow::Check, PlanRow::Total]);
     if slots_full(s, ui(s).plan_goal) {
@@ -524,6 +656,16 @@ fn plan_entries(s: &State) -> Vec<(String, String)> {
                 }
                 (tr("bench.plan.console").to_owned(), v)
             }
+            PlanRow::Resolution => (
+                t("setting.resolution.label").to_owned(),
+                match u.plan_res.and_then(|n| resolutions(s).and_then(|(_, all)| all.get(n).copied())) {
+                    Some(size) => size.to_owned(),
+                    None => tr("bench.plan.as_now").to_owned(),
+                },
+            ),
+            PlanRow::Rays => (t("look.start.ray_tracing.label").to_owned(), on_off(u.plan_rt)),
+            PlanRow::Rr => (t("look.start.ray_reconstruction.label").to_owned(), on_off(u.plan_rr)),
+            PlanRow::Dlss5 => (tr("bench.plan.dlss5").to_owned(), on_off(u.plan_nr)),
             PlanRow::Base => (
                 format!("1. {}", tr("bench.trial.base")),
                 fmt("bench.plan.base_value", &[&mins(job.restart_secs)]),
@@ -552,10 +694,7 @@ fn plan_entries(s: &State) -> Vec<(String, String)> {
                 let name = names[r].clone().unwrap_or_else(|| format!("Profile {}", r + 1));
                 (tr("bench.plan.replace").to_owned(), fmt("bench.results.slot", &[&(r + 1), &name]))
             }
-            PlanRow::Name => (
-                tr("bench.results.saved_as").to_owned(),
-                crate::optimise::slot_name(u.plan_goal, u.plan_s),
-            ),
+            PlanRow::Name => (tr("bench.results.saved_as").to_owned(), job.name()),
             PlanRow::Start => (tr("bench.plan.start").to_owned(), tr("bench.plan.start_value").to_owned()),
             PlanRow::Back => (tr("bench.plan.back").to_owned(), String::new()),
         })
@@ -565,8 +704,12 @@ fn plan_entries(s: &State) -> Vec<(String, String)> {
 fn plan_help(s: &State, at: usize) -> String {
     let job = plan_job(s);
     let row = plan_rows(s, &job).get(at).copied().unwrap_or(PlanRow::Start);
-    let mut text = match row {
+    match row {
         PlanRow::Console => tr("bench.plan.console_help").to_owned(),
+        PlanRow::Rays => tr("bench.plan.rays_help").to_owned(),
+        PlanRow::Rr => tr("bench.plan.rr_help").to_owned(),
+        PlanRow::Resolution => tr("bench.plan.resolution_help").to_owned(),
+        PlanRow::Dlss5 => tr("bench.plan.dlss5_help").to_owned(),
         PlanRow::Base => tr("bench.plan.base_help").to_owned(),
         PlanRow::Step(i) => {
             let step = &job.steps[i];
@@ -580,11 +723,7 @@ fn plan_help(s: &State, at: usize) -> String {
         PlanRow::Total => tr("bench.plan.total_help").to_owned(),
         PlanRow::Replace => tr("bench.plan.replace_help").to_owned(),
         _ => tr("bench.plan.help").to_owned(),
-    };
-    if rays_left_out(s) {
-        text = format!("{text}\n{}", tr("bench.plan.no_rt"));
     }
-    text
 }
 fn plan_act(s: &mut State, a: u32, i: usize) {
     let job = plan_job(s);
@@ -599,6 +738,25 @@ fn plan_act(s: &mut State, a: u32, i: usize) {
                 u.plan_s = !u.plan_s;
             }
         }
+        PlanRow::Rays if turn => {
+            let u = edit(s);
+            u.plan_rt = !u.plan_rt;
+        }
+        PlanRow::Rr if turn => {
+            let u = edit(s);
+            u.plan_rr = !u.plan_rr;
+        }
+        PlanRow::Dlss5 if turn => {
+            let u = edit(s);
+            u.plan_nr = !u.plan_nr;
+        }
+        PlanRow::Resolution if turn => {
+            // As now, then each size of the setting's list, round and round.
+            let n = resolutions(s).map_or(0, |(_, all)| all.len());
+            let at = ui(s).plan_res.map_or(0, |i| i + 1);
+            let next = if a & LEFT != 0 { (at + n) % (n + 1) } else { (at + 1) % (n + 1) };
+            edit(s).plan_res = next.checked_sub(1);
+        }
         PlanRow::Replace if turn => {
             let r = ui(s).replace;
             edit(s).replace = if a & LEFT != 0 { (r + 5) % 6 } else { (r + 1) % 6 };
@@ -606,7 +764,8 @@ fn plan_act(s: &mut State, a: u32, i: usize) {
         PlanRow::Start if a & CONFIRM != 0 => {
             let goal = ui(s).plan_goal;
             let replace = slots_full(s, goal).then(|| ui(s).replace);
-            if let Err(why) = super::super::bench_run::begin(s, goal, ui(s).plan_s, replace) {
+            let c = plan_choices(s);
+            if let Err(why) = super::super::bench_run::begin(s, goal, ui(s).plan_s, &c, replace) {
                 s.menu.note = Some(why);
             }
         }
@@ -813,11 +972,13 @@ fn slot_names(s: &State) -> ([Option<String>; 6], [bool; 6]) {
     )
 }
 
-/// Whether goal `goal`'s result on the plan's console profile would find no slot: all six
-/// in use, none named after it.
+/// Whether goal `goal`'s result with the plan's console profile and ray tracing would find
+/// no slot: all six in use, none named after it.
 fn slots_full(s: &State, goal: usize) -> bool {
     let (names, used) = slot_names(s);
-    crate::optimise::pick_slot(&names, &used, &crate::optimise::slot_name(goal, ui(s).plan_s)).is_none()
+    let c = plan_choices(s);
+    let name = crate::optimise::slot_name(goal, ui(s).plan_s, c.resolution, c.rays);
+    crate::optimise::pick_slot(&names, &used, &name).is_none()
 }
 
 fn confirm(s: &mut State, index: usize) -> bool {
@@ -970,9 +1131,14 @@ pub(super) fn act(s: &mut State, a: u32) {
         PageId::Advisor if i < GOALS.len() => {
             // The plan first: what the run tests, on which console profile, how long.
             let series_s = menu::series_s(s);
+            let (rays, rr, res, nr) = choices_now(s);
             let u = edit(s);
             u.plan_goal = i;
             u.plan_s = series_s;
+            u.plan_rt = rays;
+            u.plan_rr = rr;
+            u.plan_res = res;
+            u.plan_nr = nr;
             u.replace = 5;
             open(s, PageId::Plan);
         }
@@ -1295,7 +1461,7 @@ mod tests {
     fn every_goal_tunes_many_settings_from_the_best_down() {
         let s = super::super::tests::state();
         for goal in 0..GOALS.len() {
-            let job = bench_job(&s, goal, false, "main");
+            let job = bench_job(&s, goal, false, &Choices::default(), "main");
             let keys: Vec<&str> = job.steps.iter().map(|st| st.key.as_str()).collect();
             for want in ["texture_detail", "draw_distance", "density"] {
                 assert!(keys.contains(&want), "goal {goal}: {keys:?}");
@@ -1313,15 +1479,54 @@ mod tests {
             }
             assert!(job.estimate_secs() > crate::optimise::RESTART_SECS, "the first start counts");
         }
-        let stable = bench_job(&s, 0, true, "main");
+        let stable = bench_job(&s, 0, true, &Choices::default(), "main");
         assert!(stable.keep.contains(&("frame_rate".into(), "30".into())));
         assert!(stable.series_s);
         let density = stable.steps.iter().find(|st| st.key == "density").unwrap();
         assert_eq!(density.values[2].settings.len(), 2, "crowd and traffic together");
-        let quality = bench_job(&s, 3, false, "main");
+        let quality = bench_job(&s, 3, false, &Choices::default(), "main");
         assert_eq!(quality.steps[0].values[0].settings[0].1, "native");
-        let native = bench_job(&s, 4, false, "main");
+        let native = bench_job(&s, 4, false, &Choices::default(), "main");
         assert!(native.fixed.contains(&("upscaler".into(), "off".into())));
+    }
+    /// Ray tracing, Ray Reconstruction, the resolution and DLSS 5 are the player's choices:
+    /// never tuned, set for every flight, kept in the saved profile and its name.
+    #[test]
+    fn the_plan_choices_are_kept_never_tuned() {
+        let s = super::super::tests::state();
+        let mut c = Choices { rays: Some(true), rr: Some(true), resolution: Some("1920x1080"), dlss5: Some(true) };
+        let job = bench_job(&s, 2, false, &c, "main");
+        let keys: Vec<&str> = job.steps.iter().map(|st| st.key.as_str()).collect();
+        assert!(!keys.contains(&"ray_tracing"), "{keys:?}");
+        let has = |list: &[(String, String)], k: &str, v: &str| list.contains(&(k.into(), v.into()));
+        if rays_choosable() {
+            assert!(has(&job.fixed, "+ray_tracing", "hardware"));
+            assert!(keys.contains(&"distant_rt_shadows"), "RT on: its shadows are a step");
+            assert_eq!(job.name(), "Balanced - Series X - 1920x1080 - RT on");
+        }
+        if start_choosable("ray_reconstruction") {
+            assert!(has(&job.fixed, "+ray_reconstruction", "1"));
+        }
+        assert!(has(&job.fixed, "resolution", "1920x1080") && has(&job.keep, "resolution", "1920x1080"));
+        assert!(has(&job.fixed, crate::optimise::DLSS5_KEY, "on"));
+        assert!(has(&job.fixed, "upscaler", "dlss") && has(&job.keep, "upscaler", "dlss"), "DLSS 5 needs DLSS");
+        // Native with DLSS 5: DLAA, the full render size through DLSS
+        let native = bench_job(&s, 4, false, &c, "main");
+        assert!(has(&native.keep, "upscaler_mode", "native") && !has(&native.keep, "upscaler", "off"));
+        // RT off: no Ray Reconstruction, no RT shadows step
+        c.rays = Some(false);
+        c.dlss5 = Some(false);
+        let off = bench_job(&s, 2, true, &c, "main");
+        if rays_choosable() {
+            assert!(has(&off.fixed, "+ray_tracing", "off"));
+            assert!(!off.fixed.iter().any(|x| x.0 == "+ray_reconstruction"));
+            assert!(!off.steps.iter().any(|st| st.key == "distant_rt_shadows"));
+            assert_eq!(off.name(), "Balanced - Series S - 1920x1080 - RT off");
+        }
+        assert!(!has(&off.fixed, "upscaler", "dlss"));
+        // a size not in the list is left out
+        c.resolution = Some("1x1");
+        assert_eq!(bench_job(&s, 2, true, &c, "main").resolution(), None);
     }
     #[test]
     fn run_benchmark_shows_the_plan_and_the_console_switches_there() {
@@ -1340,6 +1545,24 @@ mod tests {
         if !menu::console_fixed() {
             act(&mut s, RIGHT);
             assert_eq!(ui(&s).plan_s, !before);
+        }
+        // the resolution row goes round: as now, each size, as now again
+        let rows = plan_rows(&s, &job);
+        if let Some(at) = rows.iter().position(|r| *r == PlanRow::Resolution) {
+            edit(&mut s).plan_res = None;
+            edit(&mut s).cursor = at;
+            act(&mut s, RIGHT);
+            assert_eq!(ui(&s).plan_res, Some(0));
+            assert!(plan_job(&s).resolution().is_some());
+            act(&mut s, LEFT);
+            act(&mut s, LEFT);
+            assert_eq!(ui(&s).plan_res, Some(resolutions(&s).unwrap().1.len() - 1));
+        }
+        if let Some(at) = rows.iter().position(|r| *r == PlanRow::Dlss5) {
+            let before = ui(&s).plan_nr;
+            edit(&mut s).cursor = at;
+            act(&mut s, RIGHT);
+            assert_eq!(plan_job(&s).dlss5(), Some(!before));
         }
         act(&mut s, BACK);
         assert!(ui(&s).page == Some(PageId::Advisor));

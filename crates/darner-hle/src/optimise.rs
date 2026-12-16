@@ -89,8 +89,8 @@ pub const SAVE_FILES: &[(&str, &[u8])] = &[
 ];
 
 
-/// The goals as the advisor lists them (`studio::GOALS`); with the console profile they name
-/// the settings slot the result is saved as ([`slot_name`]).
+/// The goals as the advisor lists them (`studio::GOALS`); with the console profile and the
+/// ray tracing choice they name the settings slot the result is saved as ([`slot_name`]).
 pub const GOAL_NAMES: [&str; 6] = [
     "Stable 30",
     "Best FPS",
@@ -100,14 +100,23 @@ pub const GOAL_NAMES: [&str; 6] = [
     "Low latency",
 ];
 
-/// The name a run's result is saved as: the goal and the console profile it was tuned for,
-/// so a Series S result never replaces a Series X one.
-pub fn slot_name(goal: usize, series_s: bool) -> String {
-    format!(
+/// The name a run's result is saved as: the goal, the console profile, the resolution and the
+/// ray tracing chosen (`None`: the run did not set it) it was tuned for, so a Series S result
+/// never replaces a Series X one, nor a 1080p or RT off result a 1440p or RT on one.
+pub fn slot_name(goal: usize, series_s: bool, resolution: Option<&str>, rays: Option<bool>) -> String {
+    let mut name = format!(
         "{} - {}",
         GOAL_NAMES[goal.min(GOAL_NAMES.len() - 1)],
         if series_s { "Series S" } else { "Series X" }
-    )
+    );
+    if let Some(size) = resolution {
+        name += " - ";
+        name += size;
+    }
+    if let Some(on) = rays {
+        name += if on { " - RT on" } else { " - RT off" };
+    }
+    name
 }
 
 /// How a goal judges a set of settings.
@@ -161,6 +170,20 @@ pub fn settings_file(data: &Path) -> PathBuf {
 pub fn menu_file(data: &Path) -> PathBuf {
     data.join("menu_style.ini")
 }
+/// The DLSS 5 rows' own file, beside the settings file.
+pub fn dlss5_file(data: &Path) -> PathBuf {
+    data.join("dlss5.ini")
+}
+fn dlss5_backup(data: &Path) -> PathBuf {
+    dir(data).join("dlss5.ini.bak")
+}
+/// Marks a run begun with no DLSS 5 file: the end removes the one the run wrote.
+fn dlss5_none(data: &Path) -> PathBuf {
+    dir(data).join("dlss5.ini.none")
+}
+/// The fixed key of a run's DLSS 5 choice (`on` / `off`): neither a setting of the settings
+/// file nor a start row, but DLSS 5's own file ([`dlss5_file`]), backed up like the others.
+pub const DLSS5_KEY: &str = "~dlss5";
 
 /// One value of a step: a label for the screens and the settings it gives, as the settings
 /// file's `key = value`s; a key starting with `+` is a row of the menu's own file that only
@@ -375,6 +398,30 @@ impl Job {
         };
         job.started = start_rows(&job.settings_for(&job.picks_of(&Trial::Base)));
         job
+    }
+
+    /// The ray tracing the player chose for the run (a fixed `+ray_tracing` row; `None`:
+    /// the run leaves it as it is).
+    pub fn rays(&self) -> Option<bool> {
+        self.fixed
+            .iter()
+            .find(|(k, _)| k == "+ray_tracing")
+            .map(|(_, v)| v != "off")
+    }
+
+    /// The resolution the player chose for the run (a fixed `resolution`).
+    pub fn resolution(&self) -> Option<&str> {
+        self.fixed.iter().find(|(k, _)| k == "resolution").map(|(_, v)| v.as_str())
+    }
+
+    /// DLSS 5 as the player chose it for the run (a fixed [`DLSS5_KEY`]).
+    pub fn dlss5(&self) -> Option<bool> {
+        self.fixed.iter().find(|(k, _)| k == DLSS5_KEY).map(|(_, v)| v == "on")
+    }
+
+    /// The name the result is saved as ([`slot_name`]).
+    pub fn name(&self) -> String {
+        slot_name(self.goal, self.series_s, self.resolution(), self.rays())
     }
 
     /// Each step's value index for flight `t`.
@@ -984,8 +1031,8 @@ pub fn write_save(data: &Path) -> std::io::Result<PathBuf> {
     Ok(saves)
 }
 
-/// Starts a run from the player's profile: the settings file and the menu's file backed up,
-/// the job written. The caller restarts as the Benchmark profile.
+/// Starts a run from the player's profile: the settings file, the menu's file and DLSS 5's
+/// file backed up, the job written. The caller restarts as the Benchmark profile.
 pub fn begin(data: &Path, job: &Job) -> std::io::Result<()> {
     let settings = std::fs::read(settings_file(data))?;
     std::fs::create_dir_all(dir(data))?;
@@ -994,6 +1041,15 @@ pub fn begin(data: &Path, job: &Job) -> std::io::Result<()> {
         Ok(menu) => write_whole(&menu_backup(data), &menu)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let _ = std::fs::remove_file(menu_backup(data));
+        }
+        Err(e) => return Err(e),
+    }
+    let _ = std::fs::remove_file(dlss5_none(data));
+    match std::fs::read(dlss5_file(data)) {
+        Ok(bytes) => write_whole(&dlss5_backup(data), &bytes)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let _ = std::fs::remove_file(dlss5_backup(data));
+            write_whole(&dlss5_none(data), b"")?;
         }
         Err(e) => return Err(e),
     }
@@ -1045,13 +1101,20 @@ pub fn end(data: &Path, slot_name: Option<(usize, &str)>, note: &str, results: &
         }
         (None, None) => {}
     }
+    match std::fs::read(dlss5_backup(data)) {
+        Ok(bytes) => write_whole(&dlss5_file(data), &bytes)?,
+        Err(_) if dlss5_none(data).is_file() => {
+            let _ = std::fs::remove_file(dlss5_file(data));
+        }
+        Err(_) => {}
+    }
     write_whole(&note_file(data), note.as_bytes())?;
     if results.trim().is_empty() {
         let _ = std::fs::remove_file(results_file(data));
     } else {
         write_whole(&results_file(data), results.as_bytes())?;
     }
-    for file in [job_file(data), settings_backup(data), menu_backup(data)] {
+    for file in [job_file(data), settings_backup(data), menu_backup(data), dlss5_backup(data), dlss5_none(data)] {
         let _ = std::fs::remove_file(file);
     }
     Ok(())
@@ -1362,8 +1425,19 @@ mod tests {
             ]
             .map(|(a, b)| (a.to_owned(), b.to_owned()))
         );
-        assert_eq!(slot_name(2, true), "Balanced - Series S");
-        assert_eq!(slot_name(0, false), "Stable 30 - Series X");
+        assert_eq!(slot_name(2, true, None, None), "Balanced - Series S");
+        assert_eq!(slot_name(0, false, None, Some(true)), "Stable 30 - Series X - RT on");
+        assert_eq!(
+            slot_name(1, true, Some("1920x1080"), Some(false)),
+            "Best FPS - Series S - 1920x1080 - RT off"
+        );
+        let mut chosen = balanced();
+        assert_eq!((chosen.rays(), chosen.resolution(), chosen.dlss5()), (None, None, None));
+        chosen.fixed.push(("+ray_tracing".into(), "off".into()));
+        chosen.fixed.push(("resolution".into(), "2560x1440".into()));
+        chosen.fixed.push((DLSS5_KEY.into(), "on".into()));
+        assert_eq!(chosen.name(), "Balanced - Series S - 2560x1440 - RT off");
+        assert_eq!(chosen.dlss5(), Some(true));
         assert_eq!(value_in("[s]\n; c\nframe_rate = 60\n", "frame_rate"), "60");
         assert_eq!(value_in("a = 1\n", "frame_rate"), "default");
         assert_eq!(aim(4), Aim::Reach(3));
@@ -1498,10 +1572,13 @@ mod tests {
         begin(&data, &job).unwrap();
         assert!(at_start(&data, Some(BENCHMARK)), "the benchmark plays");
         assert!(running_here());
-        // the run changes the settings file (a candidate that needs a start)
+        // the run changes the settings file (a candidate that needs a start) and writes a
+        // DLSS 5 file the player had none of
         std::fs::write(settings_file(&data), "frame_rate = unlimited\n").unwrap();
+        std::fs::write(dlss5_file(&data), "enabled = On\n").unwrap();
         end(&data, Some((3, "Best FPS")), "Best FPS saved as profile 4", "Goal\tBest FPS\n").unwrap();
         assert_eq!(std::fs::read(settings_file(&data)).unwrap(), original);
+        assert!(!dlss5_file(&data).exists(), "the DLSS 5 file the run wrote is gone");
         assert_eq!(
             std::fs::read_to_string(menu_file(&data)).unwrap(),
             "menu_scale = 100\nprofile_name_0 = Mine\nprofile_name_3 = Best FPS\n"
@@ -1514,11 +1591,15 @@ mod tests {
             Some("Best FPS saved as profile 4")
         );
         assert_eq!(take_note(&data), None, "shown once");
-        // a run cut off: the next start as the player's profile puts the settings back
+        // a run cut off: the next start as the player's profile puts the settings back, the
+        // player's own DLSS 5 file too
+        std::fs::write(dlss5_file(&data), "enabled = Off\n").unwrap();
         begin(&data, &job).unwrap();
         std::fs::write(settings_file(&data), "frame_rate = 30\n").unwrap();
+        std::fs::write(dlss5_file(&data), "enabled = On\n").unwrap();
         assert!(!at_start(&data, Some("main")));
         assert_eq!(std::fs::read(settings_file(&data)).unwrap(), original);
+        assert_eq!(std::fs::read_to_string(dlss5_file(&data)).unwrap(), "enabled = Off\n");
         assert_eq!(
             std::fs::read_to_string(menu_file(&data)).unwrap(),
             "menu_scale = 100\nprofile_name_0 = Mine\nprofile_name_3 = Best FPS\n"

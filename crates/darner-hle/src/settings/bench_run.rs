@@ -11,8 +11,8 @@
 //!    after the world is shown, and once more 6 s later.
 //! 3. Settle: no pipeline queued or being made for 5 s (2 minutes at most).
 //! 4. Flight: the job's next flight ([`optimise::Job::next`]) gets its settings live
-//!    (`menu::temporary`, the file untouched). One whose rows only take effect at a start (ray
-//!    tracing, a setting of the title's taken at a start) writes them and the game restarts
+//!    (`menu::temporary`, the file untouched). One whose rows only take effect at a start
+//!    (distant RT shadows, a setting of the title's taken at a start) writes them and the game restarts
 //!    into the Benchmark profile, where the job resumes at the same flight.
 //! 5. Fly: the built-in city route with the dev camera (`darner_gpu::route::drive`). A step's
 //!    flight measures [`STEP_SECS`] of the route's "fast" part, the final check all of it. The
@@ -137,7 +137,9 @@ fn start_row(key: &str, value: &str) -> Option<(usize, usize)> {
 fn resolve(s: &State, pairs: &[(String, String)]) -> (Vec<(usize, super::Pick)>, Vec<(usize, usize)>) {
     let (mut opts, mut starts) = (Vec::new(), Vec::new());
     for (k, v) in pairs {
-        if let Some(key) = k.strip_prefix('+') {
+        if k.starts_with('~') {
+            // DLSS 5's own file, set once at the start (`begin`).
+        } else if let Some(key) = k.strip_prefix('+') {
             match start_row(key, v) {
                 Some(x) => starts.push(x),
                 None => println!("benchmark      {key} = {v}: not a row of this build, left out"),
@@ -152,11 +154,18 @@ fn resolve(s: &State, pairs: &[(String, String)]) -> (Vec<(usize, super::Pick)>,
     (opts, starts)
 }
 
-/// The plan page's Start for `goal` on the console profile `series_s`: the settings backed
-/// up, the job written, the console profile and the baseline's start rows put into the menu's
-/// file, and the game restarted as the Benchmark profile. `Err` with what to say when it did
-/// not start.
-pub(super) fn begin(s: &mut State, goal: usize, series_s: bool, replace: Option<usize>) -> Result<(), String> {
+/// The plan page's Start for `goal` on the console profile `series_s` with the player's other
+/// choices (`c`: resolution, ray tracing, Ray Reconstruction, DLSS 5): the settings backed up,
+/// the job written, the console profile, the baseline's start rows and start-time settings
+/// (the resolution) and DLSS 5 put into their files, and the game restarted as the Benchmark
+/// profile. `Err` with what to say when it did not start.
+pub(super) fn begin(
+    s: &mut State,
+    goal: usize,
+    series_s: bool,
+    c: &studio::Choices,
+    replace: Option<usize>,
+) -> Result<(), String> {
     if optimise::running_here() {
         return Err(tr("bench.err.running").into());
     }
@@ -169,7 +178,7 @@ pub(super) fn begin(s: &mut State, goal: usize, series_s: bool, replace: Option<
     }
     let back_to =
         crate::profiles::active().map_or_else(|| crate::profiles::MAIN.to_owned(), |p| p.id);
-    let mut job = studio::bench_job(s, goal, series_s, &back_to);
+    let mut job = studio::bench_job(s, goal, series_s, c, &back_to);
     if job.steps.is_empty() {
         return Err(tr("bench.err.no_settings").into());
     }
@@ -182,13 +191,23 @@ pub(super) fn begin(s: &mut State, goal: usize, series_s: bool, replace: Option<
     for (i, n) in starts {
         extra::set(s, i, n);
     }
+    let (opts, _) = resolve(s, &job.settings_for(&job.picks_of(&Trial::Base)));
+    for (o, pick) in opts {
+        if matches!(s.opts[o].when(s.live), When::Start(_)) {
+            menu::change(s, o, pick);
+        }
+    }
+    if let Some(on) = job.dlss5()
+        && let Err(e) = super::neural::set(&s.path, "enabled", Some(on as usize))
+    {
+        println!("benchmark      DLSS 5 not set: {e}");
+    }
     if !menu::console_fixed() {
         menu::set_value(s, "console", Some(if series_s { "series-s" } else { "series-x" }));
     }
     println!(
-        "benchmark      {} on {}: {} steps, about {:.0} min; back to profile {back_to} after; restarting as the Benchmark profile",
-        optimise::GOAL_NAMES[goal],
-        if series_s { "Series S" } else { "Series X" },
+        "benchmark      {}: {} steps, about {:.0} min; back to profile {back_to} after; restarting as the Benchmark profile",
+        job.name(),
         job.steps.len(),
         job.estimate_secs() / 60.0
     );
@@ -216,7 +235,7 @@ pub(super) fn tick(s: &mut State, fresh_keys: &[u8], fresh_actions: u32) -> bool
         };
         println!(
             "benchmark      {}: flight {} of about {}",
-            optimise::slot_name(job.goal, job.series_s),
+            job.name(),
             job.done.len() + 1,
             job.total()
         );
@@ -530,7 +549,7 @@ fn results_text(job: &Job, picks: &[usize], m: &Measure, slot: Option<usize>, sa
     if let Some(n) = slot {
         rows.push(format!("#slot {n}"));
     }
-    rows.push(format!("{}\t{}", tr("bench.results.goal"), optimise::slot_name(job.goal, job.series_s)));
+    rows.push(format!("{}\t{}", tr("bench.results.goal"), job.name()));
     rows.push(format!("{}\t{saved_as}", tr("bench.results.saved_as")));
     rows.push(format!("{}\t{}", tr("bench.results.measured"), numbers(m)));
     if let Some(b) = job.base() {
@@ -561,7 +580,7 @@ fn results_text(job: &Job, picks: &[usize], m: &Measure, slot: Option<usize>, sa
 /// The run's end: the winner as a named slot, then [`conclude`].
 fn finish(s: &mut State, live: &mut Live) {
     let job = live.job.clone();
-    let name = optimise::slot_name(job.goal, job.series_s);
+    let name = job.name();
     let Some((picks, m)) = job.winner() else {
         let note = match (job.goal, job.best_fps()) {
             (0, Some(fps)) => fmt("bench.results.stable_fail", &[&format!("{fps:.1}")]),
@@ -579,7 +598,8 @@ fn finish(s: &mut State, live: &mut Live) {
             .iter()
             .any(|st| st.values.iter().any(|v| v.settings.iter().any(|x| x.0 == *k)));
         if !in_step
-            && !k.starts_with('+')
+            && !k.starts_with(['+', '~'])
+            && !job.keep.iter().any(|x| x.0 == *k)
             && let Some(x) = pairs.iter_mut().find(|x| x.0 == *k)
         {
             x.1 = optimise::backup_value(&live.data, k);
