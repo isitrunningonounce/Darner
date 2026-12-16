@@ -49,7 +49,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use darner_shader::emit::sites::{RTAS_VIEWS, SLOT_RT_COUNTS, SLOT_RTAS, USER_RTAS, is_rtas_slot};
 use darner_shader::emit::{
     HostShader, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES, StaticSampler, USER_DATA_SPACE,
-    USER_GROUP_BASE, UserData,
+    USER_GROUP_BASE, USER_POSTFX_STRIPS, UserData,
 };
 use darner_shader::{Container, DxilProgram, FourCC, HwStage, NativeProgram, ResourceType, RootType, ShaderKind};
 
@@ -1078,6 +1078,17 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
     }
     *host = with;
     host.dxil = file.bytes.clone();
+    // The hand-written final composite reads the F1 screen effects left out in
+    // its otherwise unused user-data dword 10 (`USER_POSTFX_STRIPS`), as bits
+    // of the same switches the translated composites get patched for.
+    if stage == "pixel" && hash == "7c649c422f6208e4" {
+        let flags = UserData { index: 10, slot: 0, root: RootType::Other(USER_POSTFX_STRIPS), dword: 0 };
+        if let Some(u) = host.user_data.iter_mut().find(|u| u.index == 10) {
+            *u = flags;
+        } else {
+            host.user_data.push(flags);
+        }
+    }
     // The replacement's own code says how it reads its views: no place is
     // shown an unsigned twin for it (`crate::halves`).
     host.half_views.clear();

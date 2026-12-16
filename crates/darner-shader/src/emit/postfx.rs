@@ -79,6 +79,26 @@ pub fn postfx_asked() -> Strips {
     })
 }
 
+/// The F1 screen effects a hand-written replacement leaves out, packed in
+/// [`crate::emit::USER_POSTFX_STRIPS`]: bit 0 the screen gradient, bit 1 the
+/// screen overlay, bit 2 the vignette. With `DARNER_DARKENING_STRENGTH` set
+/// the gradient and the overlay are scaled during lowering instead, which
+/// the replacement does not do: their bits stay clear, as the replacement
+/// has always left them on then.
+fn strip_flags(asked: Strips, scaled: bool) -> u32 {
+    let mut flags = 0;
+    if !scaled {
+        flags |= u32::from(asked.gradient);
+        flags |= u32::from(asked.overlay) << 1;
+    }
+    flags |= u32::from(asked.vignette) << 2;
+    flags
+}
+
+pub fn postfx_strip_flags() -> u32 {
+    strip_flags(postfx_asked(), strength().is_some())
+}
+
 /// The rules digest of a program translated without some of its effects
 /// (`rules`: [`super::rules_for`]'s): apart from the plain one, which stays
 /// as it was, and with this file's source in it (a scoped source,
@@ -718,6 +738,15 @@ mod tests {
     const DOF: Strips = Strips { vignette: false, overlay: false, gradient: false, dof: true, heat_haze: false };
     const HEAT_HAZE: Strips = Strips { vignette: false, overlay: false, gradient: false, dof: false, heat_haze: true };
     const ALL: Strips = Strips { vignette: true, overlay: true, gradient: true, dof: true, heat_haze: true };
+
+    #[test]
+    fn replacement_flags_follow_the_f1_switches() {
+        assert_eq!(strip_flags(ALL, false), 0b111);
+        assert_eq!(strip_flags(VIGNETTE, false), 0b100);
+        assert_eq!(strip_flags(OVERLAY, false), 0b010);
+        assert_eq!(strip_flags(GRADIENT, false), 0b001);
+        assert_eq!(strip_flags(ALL, true), 0b100, "scaled gradient/overlay stay on in the replacement");
+    }
 
     #[test]
     fn the_circle_of_confusion_clamps_become_zero() {

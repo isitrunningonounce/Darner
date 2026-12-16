@@ -24,7 +24,8 @@
 // of the texture at that byte of table B.
 //
 // The interface is the translation's (README "The one rule"): user data b0 space0, 12 dwords (8: table A, 9:
-// table B); t252 and t253 space1; the immediate samplers s0..s2; views from the heap typed as the
+// table B; 10 (ud[2].z): `USER_POSTFX_STRIPS`, Darner's F1 > Screen effects left out: bit 0 screen gradient,
+// bit 1 screen overlay, bit 2 vignette; 0 shows all three as the console does); t252 and t253 space1; the immediate samplers s0..s2; views from the heap typed as the
 // translation's handles. The signature is the translation's, part for part (ISG1, OSG1, the interpolation
 // modes): SV_Position (register 0, xyzw, x and y read, noperspective), TEXCOORD0 (register 1, xyzw, xyz read,
 // linear), TEXCOORD1 (register 2, x, linear); SV_Target0 (register 0, xyzw). The vertex program's outputs are
@@ -159,6 +160,9 @@ struct SPIRV_Cross_Output
 void frag_main()
 {
     uint4 _498 = ud[2];
+    // F1 > Screen effects the host leaves out (`USER_POSTFX_STRIPS`, dword 10):
+    // bit 0 the screen gradient, bit 1 the screen overlay, bit 2 the vignette.
+    uint _postfx_strips = _498.z;
     uint _499 = _498.y;
     uint _502 = ((_499 >> 5u) << 2u);
     uint _515 = _498.x;
@@ -367,6 +371,16 @@ void frag_main()
     float _1142 = mad(_69, TEXCOORD.x, _1136);
     float _1143 = mad(_70, TEXCOORD.x, _1138);
     float _1144 = mad(_71, TEXCOORD.x, _1132);
+    if ((_postfx_strips & 1u) != 0u)
+    {
+        // As the translation's patched multiplies by 1.0: the screen gradient is left out.
+        _964 = 1.0f;
+        _970 = 1.0f;
+        _971 = 1.0f;
+        _1142 = 1.0f;
+        _1143 = 1.0f;
+        _1144 = 1.0f;
+    }
     precise float _72 = _970 * _761;
     float _1148 = ((_970 == 0.0f) || (_761 == 0.0f)) ? 0.0f : _72;
     precise float _73 = _971 * _762;
@@ -1104,7 +1118,7 @@ void frag_main()
     uint _3690;
     uint _3691;
     uint _3692;
-    if (asuint(_3449) == 0u)
+    if (((_postfx_strips & 4u) != 0u) || (asuint(_3449) == 0u))
     {
         _3690 = _3412;
         _3691 = _3413;
@@ -1279,7 +1293,7 @@ void frag_main()
     uint _3972;
     uint _3973;
     uint _3974;
-    if (asuint(_3856) == 0u)
+    if (((_postfx_strips & 2u) != 0u) || (asuint(_3856) == 0u))
     {
         _3972 = asuint(_3896);
         _3973 = asuint(_3898);
