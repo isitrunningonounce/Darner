@@ -729,6 +729,46 @@ fn random_weather(now: usize) -> usize {
     }
 }
 
+/// The title's wind as its effects, hair, cloth, plants, debris and water read it: a vector the
+/// weather sets each update, speed then two gust strengths after the direction. A hurricane
+/// brings them to about 30.7, 32.1 and 50.1; sunny weather to about 1.9, 0.8 and 16.
+const WIND_VECTOR_SPEED: usize = 0x9fe_ffcc;
+const WIND_GUST: usize = 0x9fe_ffd4;
+const WIND_GUST_WIDE: usize = 0x9fe_ffd8;
+/// The full Wind step's gust strengths: the hurricane's.
+const GUST_TOP: (f32, f32) = (32.1, 50.1);
+/// Where the weather writes the speed (`vmovss [WIND_VECTOR_SPEED], xmm6`), one reader reads it
+/// (`vbroadcastss xmm0, [WIND_VECTOR_SPEED]`), and the weather eases the two gusts
+/// (`vmovss [WIND_GUST], xmm0`, `vmovss [WIND_GUST_WIDE], xmm0`).
+const WIND_VECTOR_CODE: [(usize, &str); 4] = [
+    (0x6e_78ce, "C5 FA 11 35 F6 86 90 09"),
+    (0x4f2_296f, "C4 E2 79 18 05 54 D6 0C 05"),
+    (0x546_e352, "C5 FA 11 05 7A 1C B8 04"),
+    (0x546_e3a2, "C5 FA 11 05 2E 1C B8 04"),
+];
+
+/// What the Wind step holds the vector at, at least: speed, gust, wide gust.
+fn wind_vector_for(want: usize) -> [f32; 3] {
+    let share = want as f32 / (WINDS.len() - 1) as f32;
+    [WINDS[want], GUST_TOP.0 * share, GUST_TOP.1 * share]
+}
+
+/// Holds the wind vector at least at the Wind picked, each update; the weather's own stronger
+/// wind is kept.
+fn hold_wind_vector(want: usize) {
+    if want == 0 || !WIND_VECTOR_CODE.iter().all(|&(rva, code)| direct::code_at(rva, code)) {
+        return;
+    }
+    let base = direct::base();
+    for (rva, value) in [WIND_VECTOR_SPEED, WIND_GUST, WIND_GUST_WIDE].into_iter().zip(wind_vector_for(want)) {
+        let at = base + rva;
+        if direct::read::<f32>(at).is_some_and(|now| now < value) {
+            // SAFETY: the title's own wind floats, read and written as such by the code checked above.
+            unsafe { (at as *mut f32).write_volatile(value) };
+        }
+    }
+}
+
 /// Holds the wind picked and runs the weather cycle, on the script thread each update.
 fn hold_wind() {
     let want = WIND_PICK.load(Ordering::Relaxed) % WINDS.len();
@@ -739,6 +779,7 @@ fn hold_wind() {
             WIND_SET.store(want, Ordering::Relaxed);
         }
     }
+    hold_wind_vector(want);
     let minutes = CYCLES[CYCLE_PICK.load(Ordering::Relaxed) % CYCLES.len()];
     let mut at = CYCLE_AT.lock().unwrap_or_else(|e| e.into_inner());
     if minutes == 0 {
@@ -2164,6 +2205,16 @@ mod tests {
     /// Wind and Weather change are left-and-right rows whose first pick leaves the
     /// title its own; Weather change steps round its list both ways, the Wind slider stops at
     /// its ends.
+    #[test]
+    fn wind_steps_hold_gusts_up_to_a_hurricanes() {
+        assert_eq!(wind_vector_for(0), [0.0, 0.0, 0.0]);
+        assert_eq!(wind_vector_for(WINDS.len() - 1), [WINDS[WINDS.len() - 1], GUST_TOP.0, GUST_TOP.1]);
+        for w in 1..WINDS.len() {
+            let (a, b) = (wind_vector_for(w - 1), wind_vector_for(w));
+            assert!(a.iter().zip(b).all(|(x, y)| *x < y), "step {w} must blow harder than step {}", w - 1);
+        }
+    }
+
     #[test]
     fn the_wind_and_change_rows_step_both_ways() {
         for key in ["wind", "weather_cycle"] {
