@@ -1412,8 +1412,6 @@
         "trainer.waypoint.about": "Takes you (and the vehicle you are in) to the waypoint set on the map, once the ground there has loaded.",
         "trainer.forward_5.label": "5 m forward",
         "trainer.forward_5.about": "Takes you 5 m ahead.",
-        "trainer.forward.label": "50 m forward",
-        "trainer.forward.about": "Takes you 50 m ahead.",
         "trainer.up.label": "20 m up",
         "trainer.up.about": "Takes you 20 m up.",
         "trainer.go_back.label": "Go back",
