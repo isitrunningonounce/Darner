@@ -138,6 +138,11 @@ mod mirror;
 mod lighting_passes;
 mod program_text;
 mod rt_mode;
+/// Whether this run's ray tracing is off (F1 > Picture > Ray tracing, or the card's default
+/// where the row keeps no value: off on AMD RX 6000 and on cards of 8 GB or less).
+pub fn ray_tracing_off() -> bool {
+    rt_mode::off()
+}
 /// F1 > Picture > GPU (`DARNER_ADAPTER`, Darner's).
 pub mod adapter;
 /// F1 > Picture > Texture LOD bias (`DARNER_MIP_BIAS`, Darner's).

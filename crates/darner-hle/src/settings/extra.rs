@@ -621,6 +621,12 @@ pub(super) fn current(s: &State, i: usize) -> usize {
         // (What shows now: F9 changes it too.)
         return darner_gpu::overlay::perf::size() as usize;
     }
+    if o.key == "ray_tracing" && menu::value(s, o.key).is_none() {
+        // Kept nothing: the card's default is what runs (off on AMD RX 6000 and on
+        // 8 GB cards), so the row shows that and not "hardware".
+        let run = if darner_gpu::ray_tracing_off() { "off" } else { "hardware" };
+        return o.values.iter().position(|(v, _)| *v == run).unwrap_or(0);
+    }
     let kept = match o.store {
         Store::Menu => menu::value(s, o.key),
         Store::Controls => match o.key {
@@ -922,7 +928,14 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
         return;
     }
     match o.store {
-        Store::Menu => menu::set_value(s, o.key, (to != default_of(o) && !value.is_empty()).then_some(value)),
+        // Ray tracing keeps every pick, its first one too: where it keeps none the card's
+        // default runs, which is off on AMD RX 6000 and on 8 GB cards, so "hardware"
+        // picked there was lost at the next start.
+        Store::Menu => menu::set_value(
+            s,
+            o.key,
+            ((to != default_of(o) || o.key == "ray_tracing") && !value.is_empty()).then_some(value),
+        ),
         Store::Controls => {
             let saved = match o.key {
                 "sensitivity" => mouse::set_sensitivity(value.parse().unwrap_or(1.0)),
