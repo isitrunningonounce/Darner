@@ -7,6 +7,11 @@ pub(super) enum Cue {
     Select,
 }
 const RATE: usize = 24000;
+/// Samples in each buffer handed to the device (20 ms), and buffers queued: 160 ms in all,
+/// enough to ride out a late wake-up (Windows' timer steps are about 15 ms; three 15 ms
+/// buffers ran dry and the sound broke up), short enough for the cues to feel at once.
+const CHUNK: usize = RATE / 50;
+const BUFFERS: usize = 8;
 #[derive(Default)]
 pub(super) struct Mix {
     frame: usize,
@@ -32,15 +37,16 @@ impl Mix {
         }
     }
     pub fn sample(&mut self) -> i16 {
-        let t = self.frame as f32 / RATE as f32;
+        // The chord's time in f64: in f32 the phase grew coarse after a few minutes.
+        let t = self.frame as f64 / RATE as f64;
         self.frame += 1;
-        let phase = TAU * t;
+        let phase = std::f64::consts::TAU * t;
         let swell = (phase * 0.072).sin();
-        let mut v = (0.024 * (phase * 110.).sin()
+        let mut v = ((0.024 * (phase * 110.).sin()
             + 0.017 * (phase * 164.81 + 0.75 * swell).sin()
             + 0.012 * (phase * 220.13).sin()
             + 0.009 * (phase * 277.18).sin() * (0.5 + swell * 0.5))
-            * (t * 1.5).min(1.)
+            * (t * 1.5).min(1.)) as f32
             * if self.selected { 0.55 } else { 1. };
         for (age, hz, gain) in &mut self.notes {
             if *age >= 0. {
@@ -90,13 +96,13 @@ fn play(rx: mpsc::Receiver<Cue>) {
             return;
         }
         let mut queue = std::collections::VecDeque::new();
-        let mut slots: Vec<_> = (0..3)
-            .map(|_| Box::new((WAVEHDR::default(), [0i16; 360])))
+        let mut slots: Vec<_> = (0..BUFFERS)
+            .map(|_| Box::new((WAVEHDR::default(), [0i16; CHUNK])))
             .collect();
         for slot in &mut slots {
             let header = std::ptr::addr_of_mut!(slot.0);
             (*header).lpData = slot.1.as_mut_ptr().cast();
-            (*header).dwBufferLength = 720;
+            (*header).dwBufferLength = (CHUNK * 2) as u32;
             if waveOutPrepareHeader(device, header, size) == 0 {
                 queue.push_back((header, false));
             }
@@ -122,7 +128,7 @@ fn play(rx: mpsc::Receiver<Cue>) {
                     }
                 }
             }
-            for sample in std::slice::from_raw_parts_mut((*header).lpData.cast::<i16>(), 360) {
+            for sample in std::slice::from_raw_parts_mut((*header).lpData.cast::<i16>(), CHUNK) {
                 if stopping {
                     volume = (volume - 1. / 3600.).max(0.);
                 }
