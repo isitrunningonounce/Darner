@@ -484,6 +484,12 @@ pub fn is_key(key: &str) -> bool {
     k.starts_with("bind_") || k.starts_with("macro_")
 }
 
+/// Whether `key = value` is one entry the bindings take as it stands (a known button, chord or
+/// macro and a value it reads): what F1's settings export carries and its import takes.
+pub fn entry_ok(key: &str, value: &str) -> bool {
+    is_key(key) && parse_config([(key, value)]).1.is_empty()
+}
+
 /// The `settings.ini` key of [`BUTTONS`]' `i`.
 pub fn key_of(i: usize) -> String {
     format!("bind_{}", BUTTONS[i].key)

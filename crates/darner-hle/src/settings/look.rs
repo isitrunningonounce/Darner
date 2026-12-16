@@ -130,6 +130,10 @@ pub(super) enum Item {
     Export,
     /// Reads such a file, chosen in a dialog, and applies it.
     Import,
+    /// Writes only the key bindings and the controller's bindings and macros (`super::share`).
+    ExportControls,
+    /// Reads such a file (or a whole settings export) and applies only those.
+    ImportControls,
     /// Starts the game again (two presses): at once (`look.restart`), after
     /// preloading the shaders (`look.preload`) or after clearing them
     /// (`look.clear_shaders`); the text keys' prefix.
@@ -321,6 +325,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             // ENGLISH KEYBOARD; the mouse's rows with DIRECT MOUSE AIM and MAP KEY
             // SPEED; the pads' with OTHER CONTROLLERS and STADIA CONTROLLER; and
             // KEY BINDINGS' list (`fill_bindings`).
+            (SHARE_CONTROLS, &[]),
             ("look.section.input", &["+controls", "*mnk", "+mouse_capture", "+english_keyboard"]),
             (
                 "look.section.mouse",
@@ -408,6 +413,15 @@ const BINDINGS: &str = "look.section.bindings";
 /// CONTROLLER BINDINGS: FIND A BUTTON, then a row per pad button
 /// (`bindings::BUTTONS`), filled in by [`fill_pad_bindings`].
 const PAD_BINDINGS: &str = "look.section.pad_bindings";
+/// The Controls page's first section: Import controls and Export controls (key bindings and
+/// the controller's bindings and macros only), filled in by [`fill_share_controls`].
+const SHARE_CONTROLS: &str = "look.section.share_controls";
+
+fn fill_share_controls(tabs: &mut [Tab]) {
+    for section in tabs.iter_mut().flat_map(|t| t.sections.iter_mut()).filter(|s| s.title == SHARE_CONTROLS) {
+        section.items = vec![Item::ImportControls, Item::ExportControls];
+    }
+}
 
 /// The Trainer tab's one section: the cards (a section each) and Don't tempt me; or, with a
 /// section's page open, its rows under the section's name.
@@ -901,6 +915,7 @@ fn tabs(s: &State) -> Vec<Tab> {
     }
     fill_bindings(&mut tabs, mouse::profile());
     fill_pad_bindings(&mut tabs);
+    fill_share_controls(&mut tabs);
     // Tested options this layout does not name: under "Other" in the first tab.
     let other: Vec<Item> = (0..s.opts.len())
         .filter(|&o| !placed[o] && s.opts[o].def.page == Page::Picture)
@@ -1133,6 +1148,8 @@ fn tools_action(item: Item) -> Option<&'static str> {
         Item::ResetAll => "look.reset_all",
         Item::ExportSave => "look.export_save",
         Item::ImportSave => "look.import_save",
+        Item::ExportControls => "look.share.export_controls",
+        Item::ImportControls => "look.share.import_controls",
         Item::KeybindPresets => "look.keybinds",
         Item::AutoDetect => "look.auto",
         Item::ZipLogs => "look.zip_logs",
@@ -1193,7 +1210,15 @@ const BAR_MENUS: &[BarMenuRow] = &[
         id: BarMenuId::Settings,
         label: "look.bar.settings",
         min_width: 250.0,
-        entries: &[Some(Item::Import), Some(Item::Export), Some(Item::AutoDetect), None, Some(Item::ResetAll)],
+        entries: &[
+            Some(Item::Import),
+            Some(Item::Export),
+            Some(Item::ImportControls),
+            Some(Item::ExportControls),
+            Some(Item::AutoDetect),
+            None,
+            Some(Item::ResetAll),
+        ],
     },
     BarMenuRow { id: BarMenuId::SaveData, label: "look.bar.save_data", min_width: 290.0, entries: &[Some(Item::ImportSave), Some(Item::ExportSave)] },
     BarMenuRow {
@@ -1357,6 +1382,8 @@ fn run_action(s: &mut State, item: Item, armed: bool) {
     match item {
         Item::Export => s.menu.note = Some(super::share::export(s)),
         Item::Import => s.menu.note = Some(super::share::start_import(s)),
+        Item::ExportControls => s.menu.note = Some(super::share::export_controls(s)),
+        Item::ImportControls => s.menu.note = Some(super::share::start_import_controls(s)),
         Item::Restart(key) if !armed => s.menu.note = Some(t(&format!("{key}.again")).to_owned()),
         Item::Restart(key) => {
             let done = match key {
@@ -1611,6 +1638,8 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         | Item::Import
         | Item::ResetAll
         | Item::ExportSave
+        | Item::ExportControls
+        | Item::ImportControls
         | Item::ImportSave
         | Item::KeybindPresets
         | Item::AutoDetect
@@ -2189,7 +2218,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             }
             // The menu's actions are on the bar, not in a tab's rows; one put there would act
             // as on the bar.
-            Some(&item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
+            Some(&item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
                 if act & CONFIRM != 0 {
                     run_action(s, item, armed);
                 }
@@ -2577,7 +2606,7 @@ fn view(s: &State) -> View {
                         pending,
                     }
                 }
-                item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow) => {
+                item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow) => {
                     let key = action_key(item).unwrap_or_default();
                     Line::Row {
                         label: t(&format!("{key}.label")).to_owned(),
@@ -2848,7 +2877,7 @@ fn view(s: &State) -> View {
                 notes,
             )
         }
-        Some(&item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
+        Some(&item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
             let key = tools_action(item).unwrap_or_default();
             (t(&format!("{key}.label")).to_owned(), t(&format!("{key}.about")).to_owned(), Vec::new(), Vec::new())
         }
@@ -3773,7 +3802,14 @@ mod tests {
             assert!(reached.contains(&item), "{item:?} is not on the bar");
             assert!(action_key(item).is_some_and(|key| darner_core::i18n::lookup(&format!("{key}.label")).is_some()), "{item:?} has no label");
         }
+        // Import and Export controls are on the bar and, on purpose, at the top of Controls too.
+        for item in [Item::ImportControls, Item::ExportControls] {
+            assert!(reached.contains(&item), "{item:?} is not on the bar");
+            assert!(action_key(item).is_some_and(|key| darner_core::i18n::lookup(&format!("{key}.label")).is_some()), "{item:?} has no label");
+        }
         let s = state();
+        let controls = tabs(&s).into_iter().find(|t| t.name == "look.tab.controls").expect("controls tab");
+        assert_eq!(rows(&controls)[..2], [Item::ImportControls, Item::ExportControls], "first on the Controls page");
         for tab in tabs(&s) {
             for item in rows(&tab) {
                 assert!(!old.contains(&item), "{item:?} is still a row of {}", tab.name);
@@ -3830,16 +3866,16 @@ mod tests {
         act_on(&mut s, CONFIRM);
         assert_eq!(s.menu.look.open, Some((spot_of(BarMenuId::Settings), 0)), "enter opens the menu");
         let mut seen = Vec::new();
-        for _ in 0..5 {
+        for _ in 0..7 {
             act_on(&mut s, DOWN);
             seen.push(s.menu.look.open.map(|o| o.1));
         }
-        assert_eq!(seen, [Some(1), Some(2), Some(4), Some(0), Some(1)], "down skips the divider and wraps");
+        assert_eq!(seen, [Some(1), Some(2), Some(3), Some(4), Some(6), Some(0), Some(1)], "down skips the divider and wraps");
         act_on(&mut s, UP);
         act_on(&mut s, UP);
-        assert_eq!(s.menu.look.open, Some((spot_of(BarMenuId::Settings), 4)), "up wraps to the last entry");
+        assert_eq!(s.menu.look.open, Some((spot_of(BarMenuId::Settings), 6)), "up wraps to the last entry");
         act_on(&mut s, LEFT);
-        assert_eq!(s.menu.look.open, Some((spot_of(BarMenuId::Settings), 4)), "left and right do not leave an open menu");
+        assert_eq!(s.menu.look.open, Some((spot_of(BarMenuId::Settings), 6)), "left and right do not leave an open menu");
     }
 
     /// Esc (the pad's B) with a bar menu open closes the menu only: the bar keeps the focus

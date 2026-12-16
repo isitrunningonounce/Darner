@@ -2,8 +2,9 @@
 //!
 //! The file names every setting the menu has by its stable key, in three
 //! sections: `[settings]` (the options of `settings.ini`), `[menu]` (the
-//! menu's own file and the start options) and `[controls]` (the Controls tab:
-//! `controls.ini`). It is self-describing: `[darner-settings]` has a `format`
+//! menu's own file and the start options), `[controls]` (the Controls tab:
+//! `controls.ini`) and `[controller]` (the controller's button bindings, chords
+//! and macros: `settings.ini`'s own `[controller]`). It is self-describing: `[darner-settings]` has a `format`
 //! and a `version`.
 //!
 //! Nothing machine-specific goes in: no folder (the pipeline cache), no
@@ -22,7 +23,7 @@ use std::sync::Mutex;
 use darner_game::settings::{SETTINGS, When};
 
 use crate::modules::gameinput::mouse::{self, AutoCenterMode, ControlsImport, Profile};
-use crate::modules::gameinput::vibration;
+use crate::modules::gameinput::{bindings, vibration};
 
 use super::extra::{self, STARTS, Store};
 use super::{LAYER_KEYS, Pick, State, look, menu, parse as parse_choice, save};
@@ -32,6 +33,30 @@ const NOTE_COLUMNS: usize = 74;
 
 /// The file the export writes, beside `settings.ini`.
 pub(super) const FILE_NAME: &str = "darner-settings-export.ini";
+/// The file of F1 > Settings > Export controls: key bindings and controller bindings only.
+pub(super) const CONTROLS_FILE_NAME: &str = "darner-controls-export.ini";
+
+/// The next import (its dialog) applies only key bindings and controller bindings.
+static CONTROLS_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether an entry is one of the custom bindings: the key layout and its keys of
+/// `[controls]`, or anything of `[controller]`.
+fn is_binding(e: &Entry) -> bool {
+    e.section == CONTROLLER_SECTION
+        || e.section == CONTROLS_SECTION && (e.key == "profile" || mouse::CONTROLS.iter().any(|m| m.key == e.key))
+}
+
+impl Plan {
+    /// Only the bindings: the key layout and its keys, and the controller's bindings and macros.
+    fn bindings_only(mut self) -> Plan {
+        self.settings.clear();
+        self.menu.clear();
+        self.starts.clear();
+        let controls = std::mem::take(&mut self.controls);
+        self.controls = ControlsImport { profile: controls.profile, binds: controls.binds, ..ControlsImport::default() };
+        self
+    }
+}
 /// The format's name and version, in `[darner-settings]`.
 const FORMAT: &str = "darner-settings";
 const VERSION: u32 = 1;
@@ -42,6 +67,7 @@ const HEADER: &str = "darner-settings";
 const SETTINGS_SECTION: &str = "settings";
 const MENU_SECTION: &str = "menu";
 const CONTROLS_SECTION: &str = "controls";
+const CONTROLLER_SECTION: &str = bindings::SECTION;
 
 /// Keys that are never exported and never imported besides the layer's own
 /// (`LAYER_KEYS`: folders): the memory budgets, which depend on the machine's
@@ -122,6 +148,12 @@ pub(super) fn snapshot(s: &State) -> Vec<Entry> {
             }
         }
     }
+    // The controller's bindings, chords and macros, as `settings.ini` keeps them.
+    for e in s.file.entries() {
+        if bindings::entry_ok(e.key, e.value) {
+            out.push(entry(CONTROLLER_SECTION, e.key, e.value));
+        }
+    }
     out.retain(|e| !excluded(&e.key));
     out
 }
@@ -135,7 +167,7 @@ pub(super) fn render(entries: &[Entry]) -> String {
          ; memory budgets. Unknown keys are ignored and invalid values skipped.\n\n",
     );
     out.push_str(&format!("[{HEADER}]\nformat = {FORMAT}\nversion = {VERSION}\n"));
-    for section in [SETTINGS_SECTION, MENU_SECTION, CONTROLS_SECTION] {
+    for section in [SETTINGS_SECTION, MENU_SECTION, CONTROLS_SECTION, CONTROLLER_SECTION] {
         let mut any = false;
         for e in entries.iter().filter(|e| e.section == section) {
             if !any {
@@ -203,6 +235,8 @@ pub(super) struct Plan {
     /// A start option of `STARTS` (its index) and the index of its value.
     pub(super) starts: Vec<(usize, usize)>,
     pub(super) controls: ControlsImport,
+    /// `[controller]` entries (`bind_*`, `macro_*`), each checked by [`bindings::entry_ok`].
+    pub(super) controller: Vec<(String, String)>,
     /// Keys skipped and why.
     pub(super) skipped: Vec<(String, String)>,
     /// Keys the layer does not know (not a failure: a newer file's, say).
@@ -213,7 +247,7 @@ impl Plan {
     /// How many values the plan sets.
     #[cfg(test)]
     pub(super) fn count(&self) -> usize {
-        self.settings.len() + self.menu.len() + self.starts.len() + self.controls.count()
+        self.settings.len() + self.menu.len() + self.starts.len() + self.controls.count() + self.controller.len()
     }
 }
 
@@ -348,6 +382,15 @@ pub(super) fn plan(lines: &[Line]) -> Plan {
                     }
                 }
             },
+            CONTROLLER_SECTION => {
+                if bindings::entry_ok(&l.key, &l.value) {
+                    plan.controller.push((l.key.clone(), l.value.clone()));
+                } else if bindings::is_key(&l.key) {
+                    bad(&mut plan);
+                } else {
+                    plan.ignored.push(name);
+                }
+            }
             _ => plan.ignored.push(name),
         }
     }
@@ -465,6 +508,26 @@ pub(super) fn apply(s: &mut State, mut plan: Plan) -> Outcome {
             Err(e) => plan.skipped.push((format!("{CONTROLS_SECTION}.*"), format!("controls.ini not saved ({e})"))),
         }
     }
+    let controller = std::mem::take(&mut plan.controller);
+    if !controller.is_empty() {
+        for (key, value) in &controller {
+            s.file.set_in(key, value, bindings::SECTION);
+        }
+        match super::save(&s.path, &s.file.text()) {
+            Ok(()) => {
+                applied += controller.len();
+                let kept: Vec<(String, String)> = s
+                    .file
+                    .entries()
+                    .filter(|e| bindings::is_key(e.key))
+                    .map(|e| (e.key.to_owned(), e.value.to_owned()))
+                    .collect();
+                bindings::load(kept.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+                println!("settings       import: {} controller bindings saved to {}", controller.len(), s.path.display());
+            }
+            Err(e) => plan.skipped.push((format!("{CONTROLLER_SECTION}.*"), format!("settings.ini not saved ({e})"))),
+        }
+    }
     for (key, why) in &plan.skipped {
         println!("settings       import: skipped {key}: {why}");
     }
@@ -483,7 +546,9 @@ pub(super) fn import_file(s: &mut State, path: &Path) -> String {
         }
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         let lines = parse(&mouse::decode_controls(&bytes))?;
-        Ok(apply(s, plan(&lines)))
+        let plan = plan(&lines);
+        let only = CONTROLS_ONLY.swap(false, std::sync::atomic::Ordering::Relaxed);
+        Ok(apply(s, if only { plan.bindings_only() } else { plan }))
     })();
     match result {
         Ok(outcome) => {
@@ -542,8 +607,17 @@ pub(super) fn export_path(s: &State) -> PathBuf {
 
 /// Writes the export and shows it in Explorer; the note says where.
 pub(super) fn export(s: &State) -> String {
-    let entries = snapshot(s);
-    let path = export_path(s);
+    write_export(snapshot(s), export_path(s))
+}
+
+/// F1 > Settings > Export controls: only the key layout, its keys and the controller's
+/// bindings and macros, in [`CONTROLS_FILE_NAME`] beside `settings.ini`.
+pub(super) fn export_controls(s: &State) -> String {
+    let entries = snapshot(s).into_iter().filter(is_binding).collect();
+    write_export(entries, s.path.with_file_name(CONTROLS_FILE_NAME))
+}
+
+fn write_export(entries: Vec<Entry>, path: PathBuf) -> String {
     match save(&path, &render(&entries)) {
         Ok(()) => {
             let full = absolute_clean(&path);
@@ -734,6 +808,18 @@ pub(super) fn finish_pick(s: &mut State, result: Result<Option<PathBuf>, String>
 
 /// Starts the import's dialog; the note says what to do or why not.
 pub(super) fn start_import(s: &State) -> String {
+    CONTROLS_ONLY.store(false, std::sync::atomic::Ordering::Relaxed);
+    open_import_dialog(s)
+}
+
+/// F1 > Settings > Import controls: the same dialog; only the bindings of the file chosen
+/// (a controls export or a whole settings export) are applied.
+pub(super) fn start_import_controls(s: &State) -> String {
+    CONTROLS_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
+    open_import_dialog(s)
+}
+
+fn open_import_dialog(s: &State) -> String {
     // The dialog's start folder must be absolute (`SHCreateItemFromParsingName`);
     // a bare `settings.ini` has the working folder.
     let start = Some(absolute_clean(s.path.parent().unwrap_or(Path::new(""))));
@@ -1035,4 +1121,30 @@ mod tests {
         assert_eq!(s.chars().count(), 30);
         assert!(s.starts_with("...") && s.ends_with("darner-settings-export.ini"), "{s}");
     }
+
+    #[test]
+    fn controller_bindings_go_both_ways() {
+        let text = "[darner-settings]\nformat = darner-settings\nversion = 1\n\n[controller]\nbind_view_a = menu\nbind_nothing = menu\nbind_create_x = not-an-action\nmacro_1 = \nunknown = 1\n";
+        let plan = plan(&parse(text).unwrap());
+        assert_eq!(plan.controller, vec![("bind_view_a".to_owned(), "menu".to_owned()), ("macro_1".to_owned(), String::new())]);
+        assert_eq!(plan.skipped.len(), 2, "an unknown button and a value that is no action");
+        assert_eq!(plan.ignored, vec!["controller.unknown".to_owned()]);
+        let out = render(&[entry(CONTROLLER_SECTION, "bind_view_a", "menu")]);
+        assert!(out.contains("\n[controller]\nbind_view_a = menu\n"), "{out}");
+    }
+
+
+    #[test]
+    fn controls_export_and_import_keep_only_the_bindings() {
+        let mut all = entries();
+        all.push(entry(CONTROLLER_SECTION, "bind_view_a", "menu"));
+        let kept: Vec<&str> = all.iter().filter(|e| is_binding(e)).map(|e| e.key.as_str()).collect();
+        assert_eq!(kept, ["profile", "move_up", "enter_vehicle", "jump", "bind_view_a"]);
+        let plan = plan(&parse(&render(&all)).unwrap()).bindings_only();
+        assert!(plan.settings.is_empty() && plan.menu.is_empty() && plan.starts.is_empty());
+        assert!(plan.controls.profile.is_some() && plan.controls.sensitivity.is_none() && plan.controls.keyboard_driving.is_none());
+        assert_eq!(plan.controls.binds.len(), 3);
+        assert_eq!(plan.controller.len(), 1);
+    }
+
 }
