@@ -24,7 +24,6 @@ pub(super) struct State {
     hide_player: u64,
     lights: usize,
     hazards: bool,
-    waves: usize,
     flood: usize,
     suspect: usize,
     cutscene_since: Option<Instant>,
@@ -72,8 +71,6 @@ const SKIP_WINDOW: Duration = Duration::from_secs(30);
 const CRIME_TIERS: [u32; 7] = [0, 0xdce6_e966, 0xb846_a9f9, 0x7989_9614, 0x622e_eb4e, 0x5d81_effb, 0x9326_a70c];
 /// Car lights: the title's own, on, off.
 const LIGHTS: [u64; 3] = [0, 2, 1];
-/// Ocean waves on the Beaufort scale (-1: the weather's own).
-const WAVES: [i32; 6] = [-1, 0, 3, 6, 9, 12];
 /// Water raised by this many metres.
 const FLOOD: [f32; 5] = [0.0, 2.0, 5.0, 10.0, 25.0];
 /// Screen looks: the title's timecycle modifiers (0: none).
@@ -622,12 +619,6 @@ pub(super) fn run(t: &mut Thread, c: &Ctx, key: &str) -> Option<&'static str> {
             call(N::ForceLightningFlash, &[]);
             "trainer.done.lightning"
         }
-        "waves_next" => {
-            s.waves = (s.waves + 1) % WAVES.len();
-            let b = WAVES[s.waves];
-            call(N::OverrideOceanBeaufortScale, &[b as u32 as u64, u64::from(b >= 0)]);
-            "trainer.done.waves"
-        }
         "flood_next" => {
             s.flood = (s.flood + 1) % FLOOD.len();
             call(N::SetGlobalWaterHeightOffset, &[f(FLOOD[s.flood])]);
@@ -853,7 +844,7 @@ mod tests {
 
     #[test]
     fn the_cycles_start_at_the_titles_own() {
-        assert_eq!((LIGHTS[0], WAVES[0], FLOOD[0], LOOKS[0], CRIME_TIERS[0]), (0, -1, 0.0, 0, 0));
+        assert_eq!((LIGHTS[0], FLOOD[0], LOOKS[0], CRIME_TIERS[0]), (0, 0.0, 0, 0));
     }
 }
 
