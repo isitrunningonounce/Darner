@@ -169,6 +169,7 @@ pub const ACTIONS: &[Def] = &[
     t("lock_suspect_stars", C),
     a("time_of_day", W),
     t("freeze_time", W),
+    t("sync_clock", W),
     a("weather", W),
     a("weather_rain", W),
     a("wind", W),
@@ -915,6 +916,14 @@ static TIME_PICKED: AtomicBool = AtomicBool::new(false);
 /// When the clock was last read.
 static TIME_READ: Mutex<Option<Instant>> = Mutex::new(None);
 
+/// The PC's local time: hour, minute, second.
+fn pc_clock() -> (u64, u64, u64) {
+    let mut now = windows_sys::Win32::Foundation::SYSTEMTIME::default();
+    // SAFETY: fills the struct it is given.
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut now) };
+    (u64::from(now.wHour), u64::from(now.wMinute), u64::from(now.wSecond))
+}
+
 /// The Time of day step an hour is in.
 fn time_step(hour: i32) -> usize {
     (hour.rem_euclid(24) / 3) as usize
@@ -1299,6 +1308,11 @@ fn apply(key: &str, c: &Ctx, first: bool, slow: bool, on: u128) {
             }
         }
         "freeze_time" if first => drop(call(N::PauseClock, &[1, 0])),
+        // Every update: the title's clock runs far faster than the PC's.
+        "sync_clock" => {
+            let (h, m, s) = pc_clock();
+            call(N::SetClockTime, &[h, m, s, 0]);
+        }
         "no_rain" if first => clear_sky(),
         "no_rain" if slow && call(N::GetRainLevel, &[]).is_some_and(|r| f32::from_bits(r[0] as u32) > 0.01) => clear_sky(),
         "keep_area_clear" => {
@@ -2360,6 +2374,9 @@ mod tests {
         assert!(TIME_PICKED.swap(false, Ordering::Relaxed), "a step is set on the next update");
         TIME_PICK.store(before, Ordering::Relaxed);
         assert!(!ACTIONS.iter().any(|d| ["time_forward", "time_back", "waves_next"].contains(&d.key)));
+        let (h, m, s) = pc_clock();
+        assert!(h < 24 && m < 60 && s < 61);
+        assert!(ACTIONS[idx("sync_clock")].toggle);
         assert_eq!((waves_name(0).as_str(), waves_name(1).as_str(), waves_name(13).as_str()), ("the weather's own", "0 calm", "12 hurricane"));
         assert_eq!(weather_names(idx("waves")).0.len(), 14);
         assert_eq!(WEATHERS[0], 0);
