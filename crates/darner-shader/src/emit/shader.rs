@@ -227,6 +227,12 @@ pub const USER_REFLECTION_RESOLVE: u32 = 0x10c;
 /// extracted HDR smudges (`0` disables the split); bit 31 (`GLASS_SMUDGE_FULL_BIT`) enables full
 /// opacity mode (moving `1 - smudge_alpha` transmittance darkening into UAV alpha as well).
 pub const USER_GLASS_SMUDGE_UAV: u32 = 0x10d;
+/// `RootType::Other` code of a user-data dword the host sets for the
+/// hand-written final composite replacement (`7c649c422f6208e4`): the F1 >
+/// Screen effects it leaves out (`postfx_strip_flags`), bit 0 the screen
+/// gradient, bit 1 the screen overlay, bit 2 the vignette. The replacement
+/// reads it in its otherwise unused user-data dword 10 (`ud[2].z`).
+pub const USER_POSTFX_STRIPS: u32 = 0x10f;
 pub const GLASS_SMUDGE_SLOT_MASK: u32 = 0x00FF_FFFF;
 pub const GLASS_SMUDGE_FULL_BIT: u32 = 1 << 31;
 

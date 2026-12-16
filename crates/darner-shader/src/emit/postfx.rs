@@ -79,6 +79,26 @@ pub fn postfx_asked() -> Strips {
     })
 }
 
+/// The F1 screen effects a hand-written replacement leaves out, packed in
+/// [`crate::emit::USER_POSTFX_STRIPS`]: bit 0 the screen gradient, bit 1 the
+/// screen overlay, bit 2 the vignette. With `DARNER_DARKENING_STRENGTH` set
+/// the gradient and the overlay are scaled during lowering instead, which
+/// the replacement does not do: their bits stay clear, as the replacement
+/// has always left them on then.
+fn strip_flags(asked: Strips, scaled: bool) -> u32 {
+    let mut flags = 0;
+    if !scaled {
+        flags |= u32::from(asked.gradient);
+        flags |= u32::from(asked.overlay) << 1;
+    }
+    flags |= u32::from(asked.vignette) << 2;
+    flags
+}
+
+pub fn postfx_strip_flags() -> u32 {
+    strip_flags(postfx_asked(), strength().is_some())
+}
+
 /// The rules digest of a program translated without some of its effects
 /// (`rules`: [`super::rules_for`]'s): apart from the plain one, which stays
 /// as it was, and with this file's source in it (a scoped source,
@@ -286,8 +306,9 @@ fn gradient_muls_on(native: &NativeProgram, insns: &[gfx10::Instruction], v: u32
 /// ([`find_grid_overlay_branch`]), which was left in it until 2026-12-11: with the
 /// overlay off too, taking the gradient out of the grid alone still left a mismatch
 /// (blocks in the sky), and leaving it in showed blocks at treetops. Both go now
-/// with the composites' when `DARNER_POSTFX_GRID=1` (a test: a run on 2026-12-11 still
-/// showed blocks with both gone, three runs on #1015 showed none). Taken out, it is: three
+/// with the composites' so the brightness the composite looks up is the one the
+/// grid was built from (the old grid translation stays available with
+/// `DARNER_POSTFX_GRID=0` for A/B). Taken out, it is: three
 /// `v_mul_legacy_f32 a = g * c` (`c` last written by an image sample, `g` by
 /// a one-word `v_fmac_f32` lerp on one register) and three `a' = a * h` (`a`
 /// one of those products, `h` a lerp on another register) in the program,
@@ -663,11 +684,13 @@ pub fn postfx_strips_for(container: &[u8], asked: Strips) -> Strips {
     let none = Strips::default();
     // (cheap tests first: this is asked of every shader while a switch is on)
     let composite = container.len() <= 16_384 && container.windows(9).any(|w| w == b"Composite");
-    // With `DARNER_POSTFX_GRID=1` the grid loses what the composites lose (its copies of
-    // the gradient and the overlay), so the brightness the composite looks it up by is the
-    // one it was built from. A test until runs agree: one run on 2026-12-11 still showed
-    // blocks with both gone, three on #1015 (2026-12-11, RTX 5070 Ti) showed none.
-    let grid_on = strength().is_some() || std::env::var_os("DARNER_POSTFX_GRID").is_some_and(|v| v == "1");
+    // The grid loses what the composites lose (its copies of the gradient and the overlay),
+    // so the brightness the composite looks it up by is the one it was built from. Without
+    // this, turning off F1's dark screen edges and screen overlay leaves square grid-sized
+    // blocks in the sky around treetops and birds. `DARNER_POSTFX_GRID=0` keeps the old
+    // grid translation for A/B.
+    let grid_on =
+        strength().is_some() || std::env::var_os("DARNER_POSTFX_GRID").is_none_or(|v| v != "0");
     let grid = (asked.gradient || asked.overlay)
         && grid_on
         && container.len() <= 65_536
@@ -715,6 +738,15 @@ mod tests {
     const DOF: Strips = Strips { vignette: false, overlay: false, gradient: false, dof: true, heat_haze: false };
     const HEAT_HAZE: Strips = Strips { vignette: false, overlay: false, gradient: false, dof: false, heat_haze: true };
     const ALL: Strips = Strips { vignette: true, overlay: true, gradient: true, dof: true, heat_haze: true };
+
+    #[test]
+    fn replacement_flags_follow_the_f1_switches() {
+        assert_eq!(strip_flags(ALL, false), 0b111);
+        assert_eq!(strip_flags(VIGNETTE, false), 0b100);
+        assert_eq!(strip_flags(OVERLAY, false), 0b010);
+        assert_eq!(strip_flags(GRADIENT, false), 0b001);
+        assert_eq!(strip_flags(ALL, true), 0b100, "scaled gradient/overlay stay on in the replacement");
+    }
 
     #[test]
     fn the_circle_of_confusion_clamps_become_zero() {
@@ -1019,8 +1051,8 @@ mod tests {
     #[test]
     fn the_saved_grid_loses_its_gradient_and_overlay() {
         let Some(dir) = std::env::var_os("DARNER_POSTFX_SAVED") else { return };
-        // (the grid loses them only with `DARNER_POSTFX_GRID=1`)
-        if std::env::var_os("DARNER_POSTFX_GRID").is_none_or(|v| v != "1") {
+        // (`DARNER_POSTFX_GRID=0` keeps the old grid translation; default strips it)
+        if std::env::var_os("DARNER_POSTFX_GRID").is_some_and(|v| v == "0") {
             return;
         }
         let bytes = std::fs::read(std::path::Path::new(&dir).join("fd46520032208bed.compute.cdxil")).unwrap();
