@@ -1,6 +1,7 @@
 //! Optional NGX neural rendering. The regular DLSS paths retain their original
 //! inputs unless a separate NR evaluation completes successfully.
 use super::*;
+use crate::host::transition;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
@@ -138,6 +139,21 @@ fn manager_runtime(bytes: &[u8]) -> bool {
 #[test]
 fn reject_unrecognized_neural_model() {
     assert!(!manager_runtime(b"unknown model"));
+}
+
+#[test]
+fn hdr_picture_requires_10_bits() {
+    let hdr = picture(DXGI_FORMAT_R10G10B10A2_TYPELESS, true).expect("a 10-bit HDR10 picture");
+    assert_eq!((hdr.view, hdr.store, hdr.hdr), (DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM, true));
+    assert_eq!(picture(DXGI_FORMAT_R8G8B8A8_UNORM, true), None);
+    let sdr = picture(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, false).expect("an SDR sRGB picture");
+    assert_eq!((sdr.view, sdr.store, sdr.srgb_view), (DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R8G8B8A8_UNORM, true));
+}
+
+#[test]
+fn neural_bridge_shader_compiles() {
+    crate::host::compile(SHADER, windows::core::s!("main"), windows::core::s!("cs_5_1"))
+        .expect("neural HDR bridge shader must compile");
 }
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -415,10 +431,249 @@ fn hardware_create_neural_feature() {
     }
 }
 
+/// How the HDR10 bridge reads and writes the title's picture (ported from
+/// VODKA's DLSS5 neural rendering path).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Picture {
+    /// HDR10: PQ over BT.2020.
+    hdr: bool,
+    /// The format our passes view the picture in.
+    view: DXGI_FORMAT,
+    /// That view decodes sRGB itself.
+    srgb_view: bool,
+    /// The resolved picture's format: the view's without sRGB (an
+    /// unordered access view cannot be sRGB), and one a copy takes to the picture.
+    store: DXGI_FORMAT,
+}
+
+/// The picture's resource format as our passes take it: 8- or 10-bit channels,
+/// and HDR10 (`hdr`, the swap chain's colour space) only in 10 bits.
+fn picture(resource: DXGI_FORMAT, hdr: bool) -> Option<Picture> {
+    let (view, srgb_view) = match resource.0 {
+        27 | 28 => (28, false),
+        29 => (29, true),
+        87 | 90 => (87, false),
+        91 => (91, true),
+        23 | 24 => (24, false),
+        _ => return None,
+    };
+    if hdr && view != 24 {
+        return None;
+    }
+    let store = match view {
+        29 => 28,
+        91 => 87,
+        v => v,
+    };
+    Some(Picture {
+        hdr,
+        view: DXGI_FORMAT(view),
+        srgb_view,
+        store: DXGI_FORMAT(store),
+    })
+}
+
+const PROXY_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
+/// HDR10: the most a pixel's light is raised by the model's change.
+const MAX_RATIO: f32 = 2.0;
+
+const SHADER: &str = include_str!("neural.hlsl");
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct BridgeConstants {
+    mode: u32,
+    hdr: u32,
+    src_srgb: u32,
+    same_size: u32,
+    src: [u32; 2],
+    work: [u32; 2],
+    white: f32,
+    max_ratio: f32,
+    pad: [f32; 2],
+}
+const CONSTANT_WORDS: u32 = (size_of::<BridgeConstants>() / 4) as u32;
+const _: () = assert!(CONSTANT_WORDS == 12);
+
+/// Descriptors a frame takes: three SRVs and one UAV for each of the two passes.
+const VIEWS_PER_FRAME: u32 = 8;
+/// Frames whose descriptors are kept before they are written again.
+const VIEW_RING: u32 = 32;
+
+/// The encode/resolve compute pipeline and its descriptor ring for the HDR10 bridge.
+struct Bridge {
+    device: ID3D12Device,
+    root: ID3D12RootSignature,
+    pipeline: ID3D12PipelineState,
+    views: ID3D12DescriptorHeap,
+    cpu: usize,
+    gpu: u64,
+    step: u32,
+    next: AtomicU32,
+}
+
+// SAFETY: D3D12 objects are free-threaded; `next` is atomic.
+unsafe impl Send for Bridge {}
+// SAFETY: as above.
+unsafe impl Sync for Bridge {}
+
+fn bridge(device: &ID3D12Device) -> Result<&'static Bridge, String> {
+    static BRIDGE: OnceLock<Result<Bridge, String>> = OnceLock::new();
+    BRIDGE.get_or_init(|| Bridge::new(device)).as_ref().map_err(Clone::clone)
+}
+
+impl Bridge {
+    fn new(device: &ID3D12Device) -> Result<Bridge, String> {
+        let ranges = [
+            D3D12_DESCRIPTOR_RANGE {
+                RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+                NumDescriptors: 3,
+                BaseShaderRegister: 0,
+                RegisterSpace: 0,
+                OffsetInDescriptorsFromTableStart: 0,
+            },
+            D3D12_DESCRIPTOR_RANGE {
+                RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
+                NumDescriptors: 1,
+                BaseShaderRegister: 0,
+                RegisterSpace: 0,
+                OffsetInDescriptorsFromTableStart: 3,
+            },
+        ];
+        let params = [
+            crate::host::root_param_constants(0, CONSTANT_WORDS),
+            D3D12_ROOT_PARAMETER {
+                ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+                Anonymous: D3D12_ROOT_PARAMETER_0 {
+                    DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE {
+                        NumDescriptorRanges: ranges.len() as u32,
+                        pDescriptorRanges: ranges.as_ptr(),
+                    },
+                },
+                ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+            },
+        ];
+        let sampler = D3D12_STATIC_SAMPLER_DESC {
+            Filter: D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+            AddressU: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            AddressV: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            AddressW: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            ComparisonFunc: D3D12_COMPARISON_FUNC_NEVER,
+            MaxLOD: f32::MAX,
+            ShaderRegister: 0,
+            RegisterSpace: 0,
+            ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+            ..Default::default()
+        };
+        let desc = D3D12_ROOT_SIGNATURE_DESC {
+            NumParameters: params.len() as u32,
+            pParameters: params.as_ptr(),
+            NumStaticSamplers: 1,
+            pStaticSamplers: &sampler,
+            Flags: D3D12_ROOT_SIGNATURE_FLAG_NONE,
+        };
+        let code = crate::host::compile(SHADER, windows::core::s!("main"), windows::core::s!("cs_5_1"))
+            .map_err(|e| format!("neural HDR bridge shader did not compile ({e})"))?;
+        let kind = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+        // SAFETY: the descriptions point at live parameters, ranges, sampler and code;
+        // the root blob's bytes are used before it is dropped.
+        unsafe {
+            let mut blob: Option<windows::Win32::Graphics::Direct3D::ID3DBlob> = None;
+            D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &mut blob, None)
+                .map_err(|e| format!("neural HDR bridge root signature was refused ({e})"))?;
+            let blob = blob.ok_or("no neural HDR bridge root signature blob")?;
+            let bytes = std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
+            let root: ID3D12RootSignature = device
+                .CreateRootSignature(0, bytes)
+                .map_err(|e| format!("neural HDR bridge root signature was not made ({e})"))?;
+            let pipeline: ID3D12PipelineState = device
+                .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                    pRootSignature: std::mem::transmute_copy(&root),
+                    CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
+                    ..Default::default()
+                })
+                .map_err(|e| format!("neural HDR bridge pipeline was not made ({e})"))?;
+            let views: ID3D12DescriptorHeap = device
+                .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                    Type: kind,
+                    NumDescriptors: VIEWS_PER_FRAME * VIEW_RING,
+                    Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                    NodeMask: 0,
+                })
+                .map_err(|e| format!("neural HDR bridge descriptor heap was not made ({e})"))?;
+            Ok(Bridge {
+                device: device.clone(),
+                cpu: views.GetCPUDescriptorHandleForHeapStart().ptr,
+                gpu: views.GetGPUDescriptorHandleForHeapStart().ptr,
+                step: device.GetDescriptorHandleIncrementSize(kind),
+                root,
+                pipeline,
+                views,
+                next: AtomicU32::new(0),
+            })
+        }
+    }
+
+    /// Records one bridge dispatch into `list`: `read` as t0..t2, `target` as u0.
+    /// `slot` is the first descriptor slot of this dispatch's 4-slot group.
+    ///
+    /// SAFETY: an open list; resources are live and in the states the views ask for.
+    unsafe fn dispatch(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        slot: u32,
+        read: [Option<(&ID3D12Resource, DXGI_FORMAT)>; 3],
+        target: (&ID3D12Resource, DXGI_FORMAT),
+        constants: &BridgeConstants,
+        groups_of: [u32; 2],
+    ) {
+        // SAFETY: the caller guarantees an open list and live resources in the
+        // states these views and commands require.
+        unsafe {
+            let cpu = |at: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: self.cpu + ((slot + at) * self.step) as usize };
+            let srv = |format: DXGI_FORMAT| D3D12_SHADER_RESOURCE_VIEW_DESC {
+                Format: format,
+                ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+                Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+                Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                    Texture2D: D3D12_TEX2D_SRV { MostDetailedMip: 0, MipLevels: 1, ..Default::default() },
+                },
+            };
+            for (at, view) in read.iter().enumerate() {
+                let at = cpu(at as u32);
+                match view {
+                    Some((resource, format)) => self.device.CreateShaderResourceView(*resource, Some(&srv(*format)), at),
+                    None => self.device.CreateShaderResourceView(None::<&ID3D12Resource>, Some(&srv(PROXY_FORMAT)), at),
+                }
+            }
+            let uav = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+                Format: target.1,
+                ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
+                Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
+                    Texture2D: D3D12_TEX2D_UAV { MipSlice: 0, PlaneSlice: 0 },
+                },
+            };
+            self.device.CreateUnorderedAccessView(target.0, None::<&ID3D12Resource>, Some(&uav), cpu(3));
+            list.SetDescriptorHeaps(&[Some(self.views.clone())]);
+            list.SetComputeRootSignature(&self.root);
+            list.SetPipelineState(&self.pipeline);
+            list.SetComputeRoot32BitConstants(0, CONSTANT_WORDS, (constants as *const BridgeConstants).cast(), 0);
+            list.SetComputeRootDescriptorTable(
+                1,
+                D3D12_GPU_DESCRIPTOR_HANDLE { ptr: self.gpu + u64::from(slot * self.step) },
+            );
+            list.Dispatch(groups_of[0].div_ceil(8), groups_of[1].div_ceil(8), 1);
+        }
+    }
+}
+
 /// The pass as made for one picture: the feature and the texture it writes.
 struct Pass {
     feature: std::mem::ManuallyDrop<Feature>,
     output: ID3D12Resource,
+    /// HDR10 bridge: the 8-bit proxy shown to the model and its 8-bit output.
+    proxy: Option<ID3D12Resource>,
+    model: Option<ID3D12Resource>,
     key: Key,
     /// Set when the feature was created through the direct DLL path (not the NGX core).
     direct: Option<&'static DirectNr>,
@@ -446,8 +701,9 @@ impl Drop for Pass {
         }
     }
 }
-/// What a pass is made for: the switch's epoch, the picture's size and format, the preset.
-type Key = (u64, [u32; 2], i32, u32);
+/// What a pass is made for: the switch's epoch, the picture's size and format, the preset,
+/// and whether the HDR10 bridge is in use.
+type Key = (u64, [u32; 2], i32, u32, bool);
 #[derive(Default)]
 struct Session {
     pass: Option<Arc<Pass>>,
@@ -476,7 +732,12 @@ pub(crate) fn frame_inputs() {
     *INPUTS.lock().unwrap_or_else(|e| e.into_inner()) = crate::dlssfg::neural_inputs();
 }
 
-pub(super) fn surface(device: &ID3D12Device, [w, h]: [u32; 2], format: DXGI_FORMAT) -> Result<ID3D12Resource, String> {
+fn surface_with_state(
+    device: &ID3D12Device,
+    [w, h]: [u32; 2],
+    format: DXGI_FORMAT,
+    state: D3D12_RESOURCE_STATES,
+) -> Result<ID3D12Resource, String> {
     let desc = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
         Width: w.into(),
@@ -503,7 +764,7 @@ pub(super) fn surface(device: &ID3D12Device, [w, h]: [u32; 2], format: DXGI_FORM
             &heap,
             D3D12_HEAP_FLAG_NONE,
             &desc,
-            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            state,
             None,
             &mut result,
         )
@@ -512,6 +773,10 @@ pub(super) fn surface(device: &ID3D12Device, [w, h]: [u32; 2], format: DXGI_FORM
     let result = result.ok_or("no neural output")?;
     crate::hostmem::committed(crate::hostmem::Pool::Textures, &heap, &result);
     Ok(result)
+}
+
+pub(super) fn surface(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> Result<ID3D12Resource, String> {
+    surface_with_state(device, size, format, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
 }
 
 /// The evaluation's inputs: the picture as shown (`resources[0]`, of `size`) as the colour
@@ -627,7 +892,8 @@ pub(crate) fn at_present(
         return say(format!("the picture is {}x{}, not the output's {}x{}; left as it is", desc.Width, desc.Height, size[0], size[1]));
     }
     let o = *OPTIONS.lock().unwrap_or_else(|e| e.into_inner());
-    let key: Key = (EPOCH.load(Relaxed), size, desc.Format.0, o.preset);
+    let hdr = crate::hdr::hdr_active();
+    let key: Key = (EPOCH.load(Relaxed), size, desc.Format.0, o.preset, hdr);
     let mut session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
     if session.refused == Some(key) {
         return;
@@ -645,15 +911,56 @@ pub(crate) fn at_present(
         tracing::warn!(%reason, "DLSS 5 unavailable, the picture is shown as it is");
         *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = format!("DLSS 5 unavailable: {reason}");
     };
+    // HDR10 uses the VODKA bridge: encode the PQ/BT.2020 picture into an 8-bit proxy,
+    // run the model on that proxy, then resolve the model's colour change back into
+    // the title's HDR10 texture. SDR keeps the original direct path.
+    let hdr_kind = if hdr {
+        match picture(desc.Format, true) {
+            Some(kind) if kind.hdr => Some(kind),
+            _ => {
+                return fail(
+                    &mut session,
+                    format!("HDR10 picture format {} is not 10-bit R10G10B10A2; left as it is", desc.Format.0),
+                );
+            }
+        }
+    } else {
+        None
+    };
+    let hdr_pass = hdr_kind.is_some();
     if session.pass.as_ref().is_none_or(|p| p.key != key) {
         if let Some(pass) = session.pass.take() {
             crate::host::retire(pass);
         }
         library_in_place();
+        if hdr_pass {
+            if let Err(e) = bridge(&host.device) {
+                return fail(&mut session, e);
+            }
+        }
         // Before the feature: a failure after it would have to know who made it.
-        let output = match surface(&host.device, size, written_format(desc.Format)) {
+        let output_format = hdr_kind.map_or_else(|| written_format(desc.Format), |kind| kind.store);
+        let output = match surface(&host.device, size, output_format) {
             Ok(r) => r,
             Err(e) => return fail(&mut session, e),
+        };
+        let (proxy, model) = if hdr_pass {
+            let proxy = match surface_with_state(
+                &host.device,
+                size,
+                PROXY_FORMAT,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+            ) {
+                Ok(r) => r,
+                Err(e) => return fail(&mut session, e),
+            };
+            let model = match surface(&host.device, size, PROXY_FORMAT) {
+                Ok(r) => r,
+                Err(e) => return fail(&mut session, e),
+            };
+            (Some(proxy), Some(model))
+        } else {
+            (None, None)
         };
         // The NGX core first. Where it refuses, the library's own API.
         let (feature, direct) = match create(ngx, list, size, o.preset) {
@@ -672,12 +979,31 @@ pub(crate) fn at_present(
             }
         };
         let via = if direct.is_some() { "direct DLL" } else { "NGX core" };
-        tracing::info!(?size, format = desc.Format.0, render = ?inputs.render, %via, "DLSS 5: the pass is made for the picture as shown");
-        session.pass = Some(Arc::new(Pass { feature: std::mem::ManuallyDrop::new(feature), output, key, direct }));
+        tracing::info!(
+            ?size,
+            format = desc.Format.0,
+            render = ?inputs.render,
+            hdr10 = hdr_pass,
+            %via,
+            "DLSS 5: the pass is made for the picture as shown"
+        );
+        session.pass = Some(Arc::new(Pass {
+            feature: std::mem::ManuallyDrop::new(feature),
+            output,
+            proxy,
+            model,
+            key,
+            direct,
+        }));
         session.refused = None;
         session.frames = 0;
     }
     let Some(pass) = session.pass.clone() else { return };
+    let bridge_state = match (hdr_kind, pass.proxy.as_ref(), pass.model.as_ref()) {
+        (Some(kind), Some(proxy), Some(model)) => Some((kind, proxy, model)),
+        (None, None, None) => None,
+        _ => return fail(&mut session, "HDR10 bridge resources are incomplete".into()),
+    };
     // Through the library's own API the pass loses the device within half a minute unless
     // the device and swap chain are Streamline's (its frame generation backend): with them
     // it ran for hours at the output's size and for minutes below it; without them it was
@@ -702,12 +1028,62 @@ pub(crate) fn at_present(
     // The picture where a shader of the library's reads it.
     let (read, unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_SHADER_RESOURCE);
     crate::barriers::record_known(&list7, &read);
+    let bridge_slot = if let Some((kind, proxy, _)) = bridge_state {
+        let bridge = match bridge(&host.device) {
+            Ok(bridge) => bridge,
+            Err(e) => {
+                crate::barriers::record_known(&list7, &unread);
+                return fail(&mut session, e);
+            }
+        };
+        let slot = (bridge.next.fetch_add(1, Relaxed) % VIEW_RING) * VIEWS_PER_FRAME;
+        let constants = BridgeConstants {
+            mode: 0,
+            hdr: 1,
+            src_srgb: u32::from(kind.srgb_view),
+            same_size: 1,
+            src: size,
+            work: size,
+            white: crate::hdr::paper_white(),
+            max_ratio: MAX_RATIO,
+            pad: [0.0; 2],
+        };
+        // SAFETY: shown is bracketed for shader reads, proxy is live and at its rest
+        // state, and all three resources live until the list has run.
+        unsafe {
+            list.ResourceBarrier(&[transition(
+                proxy,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            )]);
+            bridge.dispatch(
+                list,
+                slot,
+                [Some((&shown.texture, kind.view)), None, None],
+                (proxy, PROXY_FORMAT),
+                &constants,
+                size,
+            );
+            list.ResourceBarrier(&[transition(
+                proxy,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+            )]);
+        }
+        Some((bridge, slot, constants))
+    } else {
+        None
+    };
     let result = {
         let _guard = lock();
         let (depth, vectors) = inputs.copies.textures();
+        let (color, output) = match (&pass.proxy, &pass.model) {
+            (Some(proxy), Some(model)) => (proxy, model),
+            _ => (&shown.texture, &pass.output),
+        };
         bind(
             &map,
-            [&shown.texture, &pass.output, depth, vectors],
+            [color, output, depth, vectors],
             size,
             inputs.render,
             inputs.vectors_size,
@@ -729,11 +1105,41 @@ pub(crate) fn at_present(
         f.history.evaluated(frame, r);
         r
     };
-    crate::barriers::record_known(&list7, &unread);
     if !succeeded(result) {
+        crate::barriers::record_known(&list7, &unread);
         return fail(&mut session, result_text(result));
     }
     session.serial = inputs.serial;
+    if let (Some((bridge, slot, constants)), Some((kind, proxy, model))) = (bridge_slot, bridge_state) {
+        // SAFETY: model is in its UAV rest state after NGX writes it; all resources
+        // live until the list has run. The resolve pass reads shown/proxy/model and
+        // writes pass.output, which rest in unordered-access state between frames.
+        unsafe {
+            list.ResourceBarrier(&[transition(
+                model,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+            )]);
+            bridge.dispatch(
+                list,
+                slot + 4,
+                [
+                    Some((&shown.texture, kind.view)),
+                    Some((proxy, PROXY_FORMAT)),
+                    Some((model, PROXY_FORMAT)),
+                ],
+                (&pass.output, kind.store),
+                &BridgeConstants { mode: 1, ..constants },
+                size,
+            );
+            list.ResourceBarrier(&[transition(
+                model,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            )]);
+        }
+    }
+    crate::barriers::record_known(&list7, &unread);
     // The result into the picture, so that the present's copy, the planes over it and
     // frame generation all take it.
     let (write, unwrite) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_DEST);
@@ -751,5 +1157,9 @@ pub(crate) fn at_present(
     crate::barriers::record_known(&list7, &unwrite);
     drop(session);
     RUNNING.store(true, Relaxed);
-    say("running on the picture as shown".into());
+    say(if hdr_pass {
+        "running on the picture as shown (HDR10 bridge)".into()
+    } else {
+        "running on the picture as shown".into()
+    });
 }
