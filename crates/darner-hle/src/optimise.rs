@@ -738,6 +738,26 @@ impl Job {
         }
     }
 
+    /// The best check (by FPS), else the best flight, for the note when nothing is kept.
+    pub fn best_measure(&self) -> Option<Measure> {
+        let best = |check: bool| {
+            self.done
+                .iter()
+                .filter(|(t, _)| matches!(t, Trial::Check(_)) == check)
+                .filter_map(|(_, o)| match o {
+                    Outcome::Measured(m) => Some(*m),
+                    Outcome::Failed(_) => None,
+                })
+                .max_by(|a, b| a.fps.total_cmp(&b.fps))
+        };
+        best(true).or_else(|| best(false))
+    }
+
+    /// Whether the run ended without a baseline: it could not be flown (twice).
+    pub fn base_failed(&self) -> bool {
+        self.base().is_none() && self.done.iter().any(|(t, _)| *t == Trial::Base)
+    }
+
     /// The best FPS any flight measured (for the note when nothing is kept).
     pub fn best_fps(&self) -> Option<f32> {
         self.done
@@ -937,10 +957,24 @@ pub fn measure(mut samples: Vec<f32>) -> Option<Measure> {
     })
 }
 
-/// Whether a flight meets its goal:
+/// What every goal's limit allows on top: 2% (a flight that measures 29.8 FPS for a 30 FPS
+/// goal is noise, not a miss).
+pub const SLACK: f32 = 1.02;
+
+/// A goal's limits before [`SLACK`]: least FPS, most p99 and most worst frame time (ms).
+pub fn limits(goal: usize) -> Option<(f32, f32, f32)> {
+    match goal {
+        0 => Some((30.0, 36.0, 50.0)),
+        2 => Some((45.0, 33.4, f32::INFINITY)),
+        3 => Some((30.0, 50.0, f32::INFINITY)),
+        _ => None,
+    }
+}
+
+/// Whether a flight meets its goal, each limit with [`SLACK`]:
 ///
-/// - Stable 30: 29.7 FPS or more, p99 at most 36 ms, worst at most 50 ms (the advisor's live
-///   test as it was).
+/// - Stable 30: 30 FPS or more, p99 at most 36 ms, worst at most 50 ms (the advisor's live
+///   test).
 /// - Best FPS and Low latency: p99 at most 2x (Best FPS) or 1.5x (Low latency) the average
 ///   frame time: no stutter hidden behind a high average.
 /// - Balanced: 45 FPS or more with p99 at most 33.4 ms (never below 30 in the slow frames).
@@ -948,13 +982,13 @@ pub fn measure(mut samples: Vec<f32>) -> Option<Measure> {
 /// - Native: any measured flight.
 pub fn passes(goal: usize, m: &Measure) -> bool {
     let mean = 1000.0 / m.fps.max(0.001);
+    if let Some((fps, p99, worst)) = limits(goal) {
+        return m.fps * SLACK >= fps && m.p99 <= p99 * SLACK && m.worst <= worst * SLACK;
+    }
     match goal {
-        0 => m.fps >= 29.7 && m.p99 <= 36.0 && m.worst <= 50.0,
-        1 => m.p99 <= 2.0 * mean,
-        2 => m.fps >= 45.0 && m.p99 <= 33.4,
-        3 => m.fps >= 30.0 && m.p99 <= 50.0,
+        1 => m.p99 <= 2.0 * SLACK * mean,
         4 => true,
-        _ => m.p99 <= 1.5 * mean,
+        _ => m.p99 <= 1.5 * SLACK * mean,
     }
 }
 
@@ -1390,6 +1424,7 @@ mod tests {
         job.record(Trial::Base, Outcome::Failed("x".into()));
         assert_eq!(job.next(), None);
         assert_eq!(job.winner(), None);
+        assert!(job.base_failed() && !balanced().base_failed());
     }
 
     #[test]
@@ -1450,6 +1485,12 @@ mod tests {
         let mut spike = vec![33.333; 600];
         spike[100] = 65.0;
         assert!(!passes(0, &measure(spike).unwrap()));
+        // 2% slack: 29.8 FPS holds a 30 FPS goal, 29 does not
+        let at = |fps: f32, p99: f32, worst: f32| Measure { fps, p99, worst, frames: 2000 };
+        assert!(passes(0, &at(29.8, 36.5, 50.9)));
+        assert!(!passes(0, &at(29.0, 34.0, 40.0)));
+        assert!(!passes(0, &at(29.8, 38.6, 104.4)), "the slow frames still count");
+        assert!(passes(2, &at(44.2, 34.0, 90.0)) && !passes(2, &at(43.9, 30.0, 40.0)));
         assert_eq!(measure(vec![]), None);
         assert_eq!(measure(vec![33.3; 10]), None, "too short");
         assert_eq!(measure(vec![f32::NAN; 1000]), None);

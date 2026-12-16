@@ -45,6 +45,9 @@ const QUIET: Duration = Duration::from_secs(5);
 const SETTLE_MOST: Duration = Duration::from_secs(120);
 const FLIGHT_MOST: Duration = Duration::from_secs(300);
 const TOAST_EVERY: Duration = Duration::from_secs(4);
+/// How long the last toast (the result, and that the game now restarts into the player's
+/// profile) shows before that restart, so it is not taken for a crash.
+const LEAVE_AFTER: Duration = Duration::from_secs(5);
 /// The player is held this far over the dev camera (the kit's cam-hover height).
 const CHAR_Z: f64 = 90.0;
 /// Route seconds a step's flight measures, from the start of the fast part.
@@ -92,6 +95,8 @@ static LIVE: Mutex<Option<Live>> = Mutex::new(None);
 
 /// The player's profile has looked for a result to show.
 static NOTE_LOOKED: AtomicBool = AtomicBool::new(false);
+/// The run is over: when to restart into which profile ([`conclude`], then [`tick`]).
+static LEAVING: Mutex<Option<(Instant, String, String)>> = Mutex::new(None);
 
 /// The trainer's Invincible switch as the player had it before the run turned it on
 /// (`None`: the run has not touched it in this process).
@@ -223,6 +228,9 @@ pub(super) fn begin(
 
 /// One pad poll. True when the poll's input was taken (the run was cancelled).
 pub(super) fn tick(s: &mut State, fresh_keys: &[u8], fresh_actions: u32) -> bool {
+    if leave(s) {
+        return false;
+    }
     if !optimise::running_here() {
         player_note(s);
         return false;
@@ -491,10 +499,13 @@ fn fly(s: &mut State, live: &mut Live, now: Instant, warm: bool) {
 
 fn landed(s: &mut State, live: &mut Live, now: Instant, warm: bool, flight: route::Flight) {
     if flight.phase == route::GAVE_UP {
-        println!(
-            "benchmark      the route could not be flown (the dev camera or the player was not found)"
-        );
-        conclude(s, live, None, tr("bench.run.route_failed"), "");
+        // Mostly a game too slow at these settings for the character to hold the route's
+        // first point (2 FPS at 4K over the card's memory): this flight fails, the run goes
+        // on (the baseline gets one more try, a lower value may fly).
+        let label = live.trial.as_ref().map(|t| trial_label(&live.job, t)).unwrap_or_default();
+        println!("benchmark      {label}: the route could not start (the character never held its first point)");
+        record(live, now, Outcome::Failed("the route could not start".into()));
+        after_result(s, live, now);
         return;
     }
     let check = matches!(live.trial, Some(Trial::Check(_)));
@@ -582,8 +593,12 @@ fn finish(s: &mut State, live: &mut Live) {
     let job = live.job.clone();
     let name = job.name();
     let Some((picks, m)) = job.winner() else {
-        let note = match (job.goal, job.best_fps()) {
-            (0, Some(fps)) => fmt("bench.results.stable_fail", &[&format!("{fps:.1}")]),
+        let note = match (job.goal, job.best_measure()) {
+            _ if job.base_failed() => fmt("bench.results.too_slow", &[&name]),
+            (0, Some(m)) => fmt(
+                "bench.results.stable_fail",
+                &[&format!("{:.1}", m.fps), &format!("{:.1}", m.p99), &format!("{:.1}", m.worst)],
+            ),
             _ => fmt("bench.results.no_result", &[&name]),
         };
         conclude(s, live, None, &note, "");
@@ -669,13 +684,27 @@ fn conclude(s: &mut State, live: &mut Live, slot: Option<(usize, &str)>, note: &
             "benchmark      ended: {note}; the settings file was NOT put back ({e}): the next start tries again"
         ),
     }
-    display::toast(note);
-    let back = live.job.back_to.clone();
-    if !extra::restart_as_profile(&back) {
+    // The restart back is announced and waits a moment: players took it for a crash.
+    display::toast(&format!("{note} • {}", tr("bench.run.restarting_back")));
+    *LEAVING.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((Instant::now() + LEAVE_AFTER, live.job.back_to.clone(), note.to_owned()));
+}
+
+/// Once the run is over ([`LEAVING`]): true until the game restarts into the player's
+/// profile ([`LEAVE_AFTER`] after the last toast), so nothing else runs meanwhile.
+fn leave(s: &mut State) -> bool {
+    let mut guard = LEAVING.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((at, back, note)) = guard.as_ref() else { return false };
+    if Instant::now() < *at {
+        return true;
+    }
+    if !extra::restart_as_profile(back) {
         let more = format!("{note} • {}", tr("bench.run.restart_yourself"));
         s.menu.note = Some(more.clone());
         display::toast(&more);
     }
+    *guard = None;
+    true
 }
 
 #[cfg(test)]

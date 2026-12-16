@@ -700,11 +700,18 @@ fn plan_entries(s: &State) -> Vec<(String, String)> {
         })
         .collect()
 }
+/// The variable that fixes the frame-rate cap, if one does: the flights cannot run uncapped.
+fn capped_by(s: &State) -> Option<&'static str> {
+    s.opts
+        .iter()
+        .find(|o| o.def.key == "frame_rate" && o.env.is_some())
+        .and_then(|o| o.def.env)
+}
 /// The plan page's help for row `at`.
 fn plan_help(s: &State, at: usize) -> String {
     let job = plan_job(s);
     let row = plan_rows(s, &job).get(at).copied().unwrap_or(PlanRow::Start);
-    match row {
+    let text = match row {
         PlanRow::Console => tr("bench.plan.console_help").to_owned(),
         PlanRow::Rays => tr("bench.plan.rays_help").to_owned(),
         PlanRow::Rr => tr("bench.plan.rr_help").to_owned(),
@@ -723,6 +730,13 @@ fn plan_help(s: &State, at: usize) -> String {
         PlanRow::Total => tr("bench.plan.total_help").to_owned(),
         PlanRow::Replace => tr("bench.plan.replace_help").to_owned(),
         _ => tr("bench.plan.help").to_owned(),
+    };
+    // Flights run uncapped unless a variable fixes the cap: then the numbers stop at it.
+    match (row, capped_by(s)) {
+        (PlanRow::Base | PlanRow::Start | PlanRow::Goal, Some(var)) => {
+            format!("{text}\n{}", fmt("bench.plan.capped", &[var]))
+        }
+        _ => text,
     }
 }
 fn plan_act(s: &mut State, a: u32, i: usize) {

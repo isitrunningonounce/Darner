@@ -73,9 +73,15 @@ full render size.
    the goal, one more step down is checked, twice at most. If the baseline already meets the
    goal, the run skips the steps and only checks it.
 
-Goals: Stable 30 needs 29.7 FPS with p99 ≤ 36 ms and no frame over 50 ms. Balanced needs
-45 FPS with p99 ≤ 33.4 ms. Max quality and Native need 30 FPS with p99 ≤ 50 ms. If Stable 30
-never holds, nothing is saved. Any other goal saves its best check.
+Goals: Stable 30 needs 30 FPS with p99 ≤ 36 ms and no frame over 50 ms. Balanced needs
+45 FPS with p99 ≤ 33.4 ms. Max quality and Native need 30 FPS with p99 ≤ 50 ms. Every limit has
+2% slack, so 29.8 FPS counts as 30 (Stable 30 at least 29.4 FPS, p99 36.7 ms, worst 51 ms). If
+Stable 30 never holds, nothing is saved and the note shows the best check's FPS, p99 and worst
+frame, so you can see which limit missed. Any other goal saves its best check.
+
+Every flight runs uncapped, even when your own frame-rate cap is 30. Only an environment variable
+(`DARNER_FRAME_RATE`) can keep the cap. The plan page then warns that the FPS numbers stop at
+the cap.
 
 ## 4. How long it takes
 
@@ -103,10 +109,17 @@ toast: `Benchmark 5/14 • Texture detail: 1 level down • about 15 min left`. 
 returns to your profile. If the run is cut off by a crash or by closing the game, the next start
 puts your settings back as well.
 
+If the route cannot start, that flight counts as failed and the run goes on. This happens when
+the character never holds the route's first point, mostly because the game runs at a few FPS at
+those settings, for example native 4K over the card's memory. The baseline gets one more try. If
+it still cannot fly, nothing is saved and the note asks for a lower resolution or ray tracing off
+on the plan page. A lower step value that cannot fly is simply never picked.
+
 ## 6. Results
 
-At the end the game restarts into your profile and opens **F1** on the **Benchmark results**
-page:
+At the end the last toast says the game now restarts into your profile and that this is normal.
+The plan page's help says it too. Five seconds later the game restarts, once, and opens **F1**
+on the **Benchmark results** page:
 
 - the goal and console profile, and the slot the result was saved to;
 - the final check's numbers (FPS, p99, worst frame time);
