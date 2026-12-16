@@ -15240,6 +15240,7 @@ impl Meter {
     fn frame_at(&mut self, hwnd: HWND, now: std::time::Instant) {
         if let Some(before) = self.presented.replace(now) {
             self.intervals.push((now - before).as_micros().min(u128::from(u32::MAX)) as u32);
+            crate::heartbeat::presented(now, now.saturating_duration_since(before));
         }
         #[cfg(feature = "diagnostics")]
         tracing::trace!(target: "darner_gpu::frame", token = crate::frame::current(), "present: counted");

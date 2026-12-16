@@ -101,6 +101,7 @@ pub mod cardzones;
 mod fillclose;
 mod formatviews;
 mod halves;
+mod heartbeat;
 pub mod hdr;
 pub(crate) mod hudless;
 mod host;
