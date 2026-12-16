@@ -449,7 +449,8 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
             s.menu.rebind_swallow = Some(Swallow::start(held, pad_buttons, raw_vks, now));
             s.menu.held = held;
             let meta = mouse::CONTROLS[rb.control_idx.min(mouse::CONTROLS.len() - 1)];
-            if vk == 0x1B {
+            // Esc cancels, except on the Menu and Pause rows, where it is the key asked for.
+            if vk == 0x1B && !matches!(meta.key, "menu" | "pause") {
                 s.menu.note = Some("Rebind cancelled.".to_owned());
             } else if vk == 0x2E {
                 match mouse::clear_control(meta.key) {
