@@ -3478,6 +3478,14 @@ fn with_size(s: &State, opt: &super::Opt, pick: Option<usize>, text: String) -> 
 /// The size [`show`] first paints the menu at, to learn whether it can be painted.
 const PROBE: (u32, u32) = (1280, 720);
 
+/// Opens the menu where it was (the pause menu's Darner menu entry,
+/// `crate::achievements::pause`).
+pub(super) fn open_from_pause(s: &mut State) {
+    menu::open_now(s);
+    settle_top(s);
+    show(s);
+}
+
 pub(super) fn show(s: &State) -> bool {
     if s.opts.is_empty() {
         return false;

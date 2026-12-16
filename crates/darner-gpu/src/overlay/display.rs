@@ -126,6 +126,37 @@ pub fn toast(text: &str) {
     *TOAST_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + TOAST_FOR);
 }
 
+/// How long a [`notice`] stays up.
+const NOTICE_SHOWN_FOR: Duration = Duration::from_secs(5);
+/// The notices waiting to show, and until when the one shown now stays.
+static NOTICES: Mutex<(std::collections::VecDeque<Vec<String>>, Option<Instant>)> =
+    Mutex::new((std::collections::VecDeque::new(), None));
+
+/// A boxed note at the top in the middle for five seconds: its first line as a
+/// heading (an achievement unlocked). Notices given while one shows wait their turn.
+pub fn notice(lines: Vec<String>) {
+    NOTICES.lock().unwrap_or_else(|e| e.into_inner()).0.push_back(lines);
+}
+
+/// Shows the next notice once the one shown is done.
+fn notice_step(now: Instant) {
+    let mut n = NOTICES.lock().unwrap_or_else(|e| e.into_inner());
+    if n.1.is_some_and(|until| now < until) {
+        return;
+    }
+    match n.0.pop_front() {
+        Some(lines) => {
+            super::put_content(super::Place::Top, super::Content::Painted(painted(move |h| paint_notice(&lines, h))));
+            n.1 = Some(now + NOTICE_SHOWN_FOR);
+        }
+        None if n.1.is_some() => {
+            n.1 = None;
+            super::take_away(super::Place::Top);
+        }
+        None => {}
+    }
+}
+
 /// Takes the toast away once its time is up.
 fn toast_step(now: Instant) {
     let mut until = TOAST_UNTIL.lock().unwrap_or_else(|e| e.into_inner());
@@ -511,6 +542,7 @@ pub(crate) fn frame() {
     }
     let now = Instant::now();
     toast_step(now);
+    notice_step(now);
     if b.last.is_some_and(|at| now - at < EVERY) {
         return;
     }

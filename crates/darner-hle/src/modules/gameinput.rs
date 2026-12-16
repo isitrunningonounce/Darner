@@ -699,6 +699,69 @@ mod start_press {
     }
 }
 
+/// The achievements hub's navigation from the pads and keys held now
+/// (`crate::achievements::hub`): the d-pad, left stick or arrows move, LB/RB or
+/// Q/E change tab, A or Enter pins, B, Esc or Backspace go back.
+fn hub_nav(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> crate::achievements::hub::Nav {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    static PAD_LAST: AtomicBool = AtomicBool::new(false);
+    let b = pads.iter().flatten().fold(0u32, |b, p| b | p.buttons);
+    let stick = pads.iter().flatten().fold(0.0f32, |y, p| if p.left_y.abs() > y.abs() { p.left_y } else { y });
+    let key = |vk: u8| keys.iter().any(|k| k.virtual_key == vk);
+    if b & !hotkeys::OURS != 0 || stick.abs() > 0.5 {
+        PAD_LAST.store(true, Relaxed);
+    } else if !keys.is_empty() {
+        PAD_LAST.store(false, Relaxed);
+    }
+    crate::achievements::hub::Nav {
+        up: b & UP != 0 || stick > 0.5 || key(0x26),
+        down: b & DOWN != 0 || stick < -0.5 || key(0x28),
+        left: b & LEFT != 0 || key(0x25),
+        right: b & RIGHT != 0 || key(0x27),
+        prev_tab: b & LEFT_SHOULDER != 0 || key(0x51),
+        next_tab: b & RIGHT_SHOULDER != 0 || key(0x45),
+        select: b & A != 0 || key(0x0D),
+        back: b & B != 0 || key(0x1B) || key(0x08),
+        pad: PAD_LAST.load(Relaxed),
+    }
+}
+
+/// A fresh confirm (pad A or Enter) while one of the pause menu's own entries
+/// is selected (`crate::achievements::pause::confirm`) opens F1 there, and the
+/// press is kept from the title (it would open its Settings) until it is let go.
+fn pause_entries(pads: &mut [Option<PadState>; PADS], keys: &mut Vec<KeyState>, blocked: bool) {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    const ENTER: u8 = 0x0D;
+    static WAS_DOWN: AtomicBool = AtomicBool::new(false);
+    static TAKEN: AtomicBool = AtomicBool::new(false);
+    let down = pads.iter().flatten().any(|p| p.buttons & A != 0) || keys.iter().any(|k| k.virtual_key == ENTER);
+    let fresh = down && !WAS_DOWN.swap(down, Relaxed);
+    let mut take = TAKEN.load(Relaxed);
+    if take && !down {
+        TAKEN.store(false, Relaxed);
+        take = false;
+    }
+    #[cfg(windows)]
+    if fresh && !take && !blocked {
+        if let Some(entry) = crate::achievements::pause::confirm() {
+            TAKEN.store(true, Relaxed);
+            take = true;
+            match entry {
+                crate::achievements::pause::Entry::Achievements => crate::achievements::hub::open(),
+                crate::achievements::pause::Entry::DarnerMenu => crate::settings::open_from_pause(),
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (fresh, blocked);
+    if take {
+        for pad in pads.iter_mut().flatten() {
+            pad.buttons &= !A;
+        }
+        keys.retain(|k| k.virtual_key != ENTER);
+    }
+}
+
 fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     const F9: u8 = 0x78;
     const F3: u8 = 0x72;
@@ -1258,7 +1321,11 @@ impl Hub {
         }
         // Neutralise mapped mouse buttons as well as host keys/pads while
         // the settings overlay or pipeline prewarm owns input.
-        let blocked = menu_input(&pads, &keys, hot) || darner_gpu::pipeline::holding_input();
+        // The achievements hub (the pause menu's Achievements entry) takes all input while open.
+        let hub = crate::achievements::hub::input(hub_nav(&pads, &keys));
+        let blocked = hub || menu_input(&pads, &keys, hot) || darner_gpu::pipeline::holding_input();
+        // The pause menu's Achievements and Darner menu entries: a confirm on one opens it.
+        pause_entries(&mut pads, &mut keys, blocked);
         // `DARNER_PAUSE_IDLE_SECS`: the player's input wakes the idle power saver.
         if !keys.is_empty() || pads.iter().flatten().any(PadState::pressed) {
             darner_gpu::pauseidle::note_input();

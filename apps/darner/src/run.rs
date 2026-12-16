@@ -144,6 +144,8 @@ pub fn run(
     // The title's Bink exports go through the movie skipper when
     // DARNER_SKIP_BINK / DARNER_SKIP_INTRO ask for it (bound as before otherwise).
     let with_dlls = darner_hle::modules::bink::SkipMovies { inner: &with_dlls };
+    // The title's achievement updates are read on their way to its HTTP library.
+    let with_dlls = darner_hle::achievements::capture::ReadUpdates { inner: &with_dlls };
     let show = |name: &str, report: BindReport| {
         println!(
             "bound          {name}: {} hle, {} host, {} title, {} missing",
@@ -337,6 +339,10 @@ pub fn run(
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { darner_hle::scripthook::install(&hash, image.base()) };
     darner_hle::trainer::install();
+    // The pause menu's Achievements and Darner menu entries (build 1.0.2.1).
+    // SAFETY: the mapped title image; no title thread runs yet.
+    #[cfg(windows)]
+    unsafe { darner_hle::achievements::pause::install(&hash, image.base()) };
     // Xbox impulse triggers: the title's trigger levels and vehicle feedback
     // (on unless DARNER_IMPULSE_TRIGGERS=0).
     // SAFETY: the mapped title image; no title thread runs yet.
@@ -758,6 +764,7 @@ impl LateDlls {
                 };
                 // As at startup: Bink imports of DLLs loaded later too.
                 let resolver = darner_hle::modules::bink::SkipMovies { inner: &resolver };
+                let resolver = darner_hle::achievements::capture::ReadUpdates { inner: &resolver };
                 for (name, dll) in &new {
                     println!(
                         "title dll      {name} at {:#x} (loaded by the title)",

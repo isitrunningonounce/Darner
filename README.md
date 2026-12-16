@@ -16,6 +16,7 @@ Darner runs an Xbox Series title natively on Windows from files you supply: the 
 | [Setup and save migration](docs/setup-and-quickstart.md) | Folder layout, `nv-profile`, `series-s` / `series-x`, laptop GPU choice, save transfers |
 | [Troubleshooting](docs/troubleshooting-and-crashes.md) | Exit codes and crash offsets |
 | [Controls and input](docs/controls-and-input.md) | Mouse and keyboard, DualSense, `controls.ini`, `mods\` |
+| [Achievements](docs/achievements.md) | Unlock notices, the pause menu's Achievements and Darner menu entries, saved progress |
 | [FAQ](docs/faq.md) | Common questions |
 | [Switches](docs/environment-variables.md) | Every `darner.exe` command and `DARNER_*` switch |
 

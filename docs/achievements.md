@@ -1,0 +1,64 @@
+# Achievements
+
+Darner keeps the title's 54 achievements (1000 gamerscore) on your PC. It shows
+them on a page of their own, which you open from the title's pause menu.
+
+## How they unlock
+
+The title reports its achievement progress the way it does on the console, as
+a progress update sent to its online service. Darner reads those updates on
+their way to the title's HTTP library. It reads nothing from the title's memory
+for this, and it changes nothing in what the title sends.
+
+A first unlock shows a notice at the top of the screen for five seconds. The
+notice has the achievement's name and gamerscore. Progress on locked ones (when
+the title reports a percentage) is kept as well.
+
+Progress is saved to `%LOCALAPPDATA%\darner\Achievements\progress.txt`, one
+line per achievement: `id percent unlock-time` (Unix seconds, 0 while locked).
+Delete the file to start again. A damaged line is skipped, not the whole file.
+
+## The pause menu
+
+On build 1.0.2.1 the title's pause menu gets two more entries, next to its own
+Settings entry:
+
+- **Achievements** opens the achievements page.
+- **Darner menu** opens Darner's F1 menu.
+
+Both entries are copies of the title's own Settings entry, made with the title's
+own menu code. Darner checks the code bytes at each address it uses before it
+adds them. On any other build, or if a check fails, the pause menu is left as it
+is. The log then says why (`pause menu entries: not added`). Achievements
+still unlock and show their notice either way.
+
+## The achievements page
+
+The page covers the whole screen:
+
+- Filter tabs at the top: **All**, **Unlocked**, **Locked** and **Pinned**.
+- A list on the left, eight a page.
+- The selected achievement on the right: its name, what to do, its gamerscore,
+  and the unlock date or the percent reached.
+- Under it: overall progress, your gamerscore and how many are unlocked.
+
+| Action | Controller | Keyboard |
+|---|---|---|
+| Move | D-pad or left stick | Up / Down |
+| Page | D-pad left / right | Left / Right |
+| Filter tab | LB / RB | Q / E |
+| Pin or unpin | A | Enter |
+| Back to the pause menu | B | Esc or Backspace |
+
+While the page is open, the title gets no input. Pins are kept in
+`%LOCALAPPDATA%\darner\Achievements\pinned-achievements.txt`.
+
+The page uses no art from the title. Its background is a plain gradient in the
+pause menu's colours, and each achievement has a simple mark instead of its
+picture.
+
+## Translations
+
+Names and descriptions are in all of Darner's languages (`achievements.NN.name`
+and `achievements.NN.desc` in `locales/*.json`). The page follows Darner's
+language setting.

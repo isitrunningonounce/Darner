@@ -224,6 +224,14 @@ fn update_rr_reflection_quality(tier: u32) {
     crate::dlss::set_reflection_quality(tier);
 }
 
+/// Opens the F1 menu from the title's pause menu (its Darner menu entry,
+/// `crate::achievements::pause`).
+pub(crate) fn open_from_pause() {
+    let mut guard = state();
+    let Some(s) = guard.as_mut() else { return };
+    look::open_from_pause(s);
+}
+
 pub(crate) fn menu_open() -> bool {
     MENU_OPEN.load(Ordering::Relaxed)
 }

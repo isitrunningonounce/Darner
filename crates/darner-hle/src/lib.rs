@@ -28,6 +28,7 @@ macro_rules! assert_layout {
     }};
 }
 
+pub mod achievements;
 pub mod awake;
 pub mod firstperson;
 pub mod impulse;
