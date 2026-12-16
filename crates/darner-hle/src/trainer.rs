@@ -168,14 +168,11 @@ pub const ACTIONS: &[Def] = &[
     a("suspect_down", C),
     t("lock_suspect_stars", C),
     a("time_of_day", W),
-    t("freeze_time", W),
     t("sync_clock", W),
     a("weather", W),
     a("weather_rain", W),
     a("wind", W),
     a("weather_cycle", W),
-    t("no_rain", W),
-    a("lightning", W),
     a("waves", W),
     a("flood_next", W),
     t("blackout", W),
@@ -865,8 +862,6 @@ fn set_weather(t: &mut Thread, to: usize) -> &'static str {
         call(N::SetWeatherTypeFrozen, &[0]);
         call(N::ClearWeatherTypePersist, &[]);
         call(N::ClearOverrideWeather, &[]);
-    } else {
-        set_on(idx("no_rain"), false);
     }
     "trainer.done.weather"
 }
@@ -1232,11 +1227,6 @@ const PED_DENSITY: [N; 3] = [N::SetPedDensityMultiplierThisFrame, N::SetAmbientP
 const TRAFFIC_DENSITY: [N; 3] = [N::SetVehicleDensityMultiplierThisFrame, N::SetRandomVehicleDensityMultiplierThisFrame, N::SetVehicleDensityMultiplierOnRoadsThisFrame];
 const DIRT: [N; 4] = [N::SetVehicleDirtLevel, N::SetVehicleMudLevel, N::SetInteriorDirtLevel, N::SetVehicleWetLevel];
 
-fn clear_sky() {
-    call(N::SetWeatherType, &[u64::from(joaat("am_clear")), 1, 1, 0, f(0.0), 0, 1]);
-    call(N::SetWeatherTypeFrozen, &[1]);
-}
-
 /// A switch, on: `first` when it was just turned on, `slow` every [`STICKY`].
 fn apply(key: &str, c: &Ctx, first: bool, slow: bool, on: u128) {
     let sticky = first || slow;
@@ -1307,14 +1297,11 @@ fn apply(key: &str, c: &Ctx, first: bool, slow: bool, on: u128) {
                 ent(N::SetNitrousLevel, v, &[f(1.0)]);
             }
         }
-        "freeze_time" if first => drop(call(N::PauseClock, &[1, 0])),
         // Every update: the title's clock runs far faster than the PC's.
         "sync_clock" => {
             let (h, m, s) = pc_clock();
             call(N::SetClockTime, &[h, m, s, 0]);
         }
-        "no_rain" if first => clear_sky(),
-        "no_rain" if slow && call(N::GetRainLevel, &[]).is_some_and(|r| f32::from_bits(r[0] as u32) > 0.01) => clear_sky(),
         "keep_area_clear" => {
             for n in PED_DENSITY.into_iter().chain(TRAFFIC_DENSITY) {
                 call(n, &[f(0.0)]);
@@ -1365,8 +1352,6 @@ fn restore(key: &str, c: &Ctx, on: u128) {
                 ent(N::SetVehicleTyresCanBurst, v, &[1]);
             }
         }
-        "freeze_time" => drop(call(N::PauseClock, &[0, 0])),
-        "no_rain" => drop(call(N::SetWeatherTypeFrozen, &[0])),
         "blackout" => {
             call(N::DisableLodlights, &[0]);
             call(N::DisableVehicleDistantlights, &[0]);
@@ -1778,7 +1763,6 @@ enum N {
     HasNitrous,
     AddVehicleCustomItem,
     SetNitrousLevel,
-    PauseClock,
     SetClockTime,
     GetClockHours,
     SetWeatherType,
@@ -1786,7 +1770,6 @@ enum N {
     ClearWeatherTypePersist,
     ClearOverrideWeather,
     WeatherNow,
-    GetRainLevel,
     SetWindAtLeast,
     DisableLodlights,
     DisableVehicleDistantlights,
@@ -1884,7 +1867,6 @@ enum N {
     SkipRadioStationForward,
     OverrideOceanBeaufortScale,
     SetGlobalWaterHeightOffset,
-    ForceLightningFlash,
     SetMinimapFowRevealCoordinate,
     SetMinimapFowShouldUpdate,
     FindClosestVehicleNode,
@@ -1905,7 +1887,7 @@ enum N {
     SetVehicleInfluencesWantedLevel,
 }
 
-const COUNT: usize = 173;
+const COUNT: usize = 170;
 
 /// Each [`N`]'s RVA in 1.0.2.1 and the hash its guard names, in [`N`]'s order.
 const TABLE: [Native; COUNT] = [
@@ -1957,7 +1939,6 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x4a88170, hash: 0xcac43a3df62352dd }, // HasNitrous
     Native { rva: 0x4a7e390, hash: 0xf8d9720ab9633c40 }, // AddVehicleCustomItem
     Native { rva: 0x4a907b0, hash: 0xf8608bd96bb7a1e7 }, // SetNitrousLevel
-    Native { rva: 0x3cd53c0, hash: 0x6d40c881b2e5a6f3 }, // PauseClock
     Native { rva: 0x3cd69a0, hash: 0x04d21127c5ad3a60 }, // SetClockTime
     Native { rva: 0x3cd0e10, hash: 0x3d4e6e6637d30df7 }, // GetClockHours
     Native { rva: 0x3e920d0, hash: 0x01f6a4a5a6e8b0e5 }, // SetWeatherType
@@ -1965,7 +1946,6 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x3e83470, hash: 0xece1b51627a201a3 }, // ClearWeatherTypePersist
     Native { rva: 0x3e830b0, hash: 0x9001c33c7f5c670e }, // ClearOverrideWeather
     Native { rva: 0x3e86810, hash: 0x09d5557caefde2c9 }, // WeatherNow
-    Native { rva: 0x3e87050, hash: 0x3ecfddb46ce4a0b3 }, // GetRainLevel
     Native { rva: 0x3e921a0, hash: 0x23fb56602ff3d27d }, // SetWindAtLeast
     Native { rva: 0x3c07380, hash: 0x953d811632d7b1d0 }, // DisableLodlights
     Native { rva: 0x3c07470, hash: 0x2e0e737be23808c2 }, // DisableVehicleDistantlights
@@ -2063,7 +2043,6 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x4bf9850, hash: 0x26b0b99597630ca0 }, // SkipRadioStationForward
     Native { rva: 0x4a8c360, hash: 0x077ec09603f21411 }, // OverrideOceanBeaufortScale
     Native { rva: 0x4a8faf0, hash: 0x0e6ab09603f21411 }, // SetGlobalWaterHeightOffset
-    Native { rva: 0x3e84720, hash: 0xaef05f7fc9624a4d }, // ForceLightningFlash
     Native { rva: 0x44c26c0, hash: 0xa99134918ccb7bfd }, // SetMinimapFowRevealCoordinate
     Native { rva: 0x44c36e0, hash: 0x0815ac2c9cd55ef4 }, // SetMinimapFowShouldUpdate
     Native { rva: 0x445d730, hash: 0x079672557ddcddd8 }, // FindClosestVehicleNode
@@ -2305,7 +2284,7 @@ mod tests {
     fn config_round_trips() {
         let name = |vk: u8| format!("K{vk}");
         let parse = |s: &str| s.strip_prefix('K').and_then(|n| n.parse().ok());
-        let on = 1 << idx("invincible") | 1 << idx("freeze_time");
+        let on = 1 << idx("invincible") | 1 << idx("sync_clock");
         let mut keys = vec![0u16; ACTIONS.len()];
         keys[idx("heal")] = 0x61;
         keys[idx("waypoint")] = 0x62 | CTRL | SHIFT;
@@ -2377,6 +2356,9 @@ mod tests {
         let (h, m, s) = pc_clock();
         assert!(h < 24 && m < 60 && s < 61);
         assert!(ACTIONS[idx("sync_clock")].toggle);
+        for gone in ["freeze_time", "no_rain", "lightning"] {
+            assert!(!ACTIONS.iter().any(|d| d.key == gone), "{gone}");
+        }
         assert_eq!((waves_name(0).as_str(), waves_name(1).as_str(), waves_name(13).as_str()), ("the weather's own", "0 calm", "12 hurricane"));
         assert_eq!(weather_names(idx("waves")).0.len(), 14);
         assert_eq!(WEATHERS[0], 0);

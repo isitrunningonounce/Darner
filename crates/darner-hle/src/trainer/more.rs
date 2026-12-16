@@ -615,10 +615,6 @@ pub(super) fn run(t: &mut Thread, c: &Ctx, key: &str) -> Option<&'static str> {
             s.suspect = n;
             "trainer.done.suspect_stars"
         }
-        "lightning" => {
-            call(N::ForceLightningFlash, &[]);
-            "trainer.done.lightning"
-        }
         "flood_next" => {
             s.flood = (s.flood + 1) % FLOOD.len();
             call(N::SetGlobalWaterHeightOffset, &[f(FLOOD[s.flood])]);
