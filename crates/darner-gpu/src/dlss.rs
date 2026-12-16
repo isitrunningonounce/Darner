@@ -970,6 +970,17 @@ fn preset() -> u32 {
     })
 }
 
+/// NGX's preset K.
+const PRESET_K: u32 = 11;
+
+/// The preset for DLAA (the render size is the output's): the one `DARNER_DLSS_PRESET` asks,
+/// else K. M is made for the smaller render sizes and cost 2.5 ms more of the card's time a
+/// frame than K at 2560x1440 on an RTX 5070 (3.6 against 1.1 ms).
+fn dlaa_preset(asked_or_m: u32) -> u32 {
+    let asked = std::env::var("DARNER_DLSS_PRESET").is_ok_and(|v| !v.trim().is_empty());
+    if asked { asked_or_m } else { PRESET_K }
+}
+
 /// The Ray Reconstruction preset asked (`DARNER_RR_PRESET`: a letter or the number), else
 /// NGX's default (0). A value NGX does not have is said and the default asked.
 fn rr_preset() -> u32 {
@@ -1652,7 +1663,7 @@ fn make_feature(
         c"DLSS.Hint.Render.Preset.UltraPerformance",
         c"DLSS.Hint.Render.Preset.UltraQuality",
     ] {
-        map.set_u32(hint, ngx.preset);
+        map.set_u32(hint, if hint == c"DLSS.Hint.Render.Preset.DLAA" { dlaa_preset(ngx.preset) } else { ngx.preset });
     }
     let mut handle = std::ptr::null_mut();
     // (What the feature takes of the card is in no pool of the account:
