@@ -167,20 +167,15 @@ pub const ACTIONS: &[Def] = &[
     a("suspect_up", C),
     a("suspect_down", C),
     t("lock_suspect_stars", C),
-    a("time_forward", W),
-    a("time_back", W),
-    t("freeze_time", W),
-    a("weather_next", W),
-    a("weather_prev", W),
-    t("no_rain", W),
-    a("lightning", W),
-    a("waves_next", W),
-    a("flood_next", W),
-    t("slow_motion", W),
-    t("blackout", W),
+    a("time_of_day", W),
+    t("sync_clock", W),
+    a("weather", W),
+    a("weather_rain", W),
+    a("wind", W),
+    a("weather_cycle", W),
+    a("waves", W),
+    a("sea_level", W),
     t("keep_area_clear", W),
-    t("no_trains", W),
-    t("no_boats", W),
     a("nuke_waypoint", W),
     a("waypoint", T),
     a("objective", T),
@@ -225,14 +220,41 @@ fn idx(key: &str) -> usize {
     action_index(key).expect("a trainer option")
 }
 
-/// The weathers the weather actions step through: the title's own first.
-pub const WEATHERS: [&str; 21] = [
-    "", "am_sunny", "am_clear", "am_clouds", "am_overcast_light", "am_overcast", "am_misty", "am_fog", "am_drizzle",
-    "am_rain", "am_heavyrain", "am_hail", "am_thunder", "thunderstorm", "am_hurricane", "sandstorm", "sleet",
-    "snowlight", "snow", "blizzard", "am_clear",
+/// The weathers the weather actions step through, by the title's type hash: the title's own
+/// first (0). Picked from the title's 168 types by what each does in game (1.0.2.1): the
+/// rain rows are the types that make rain at full strength, several have no known name.
+/// They are set without the title's aliases ([`without_weather_aliases`]), which turn
+/// "rain", "drizzle" and "thunder" into dry backgrounds.
+pub const WEATHERS: [u32; 13] = [
+    0,
+    0x614a_1f91, // sunny
+    0x7447_68b7, // am_clouds
+    0xcd48_9a71, // am_overcast_light
+    0xbb89_8d2d, // overcast
+    0x600e_b461, // am_misty
+    0xd61b_de01, // fog
+    0x1fe6_d881, // am_haze
+    0x1a53_7e25, // am_drizzle
+    0x2392_c7ac, // type 148: wind and rain
+    0x4827_7893, // type 118: rain with thunder and lightning
+    0x0365_3f47, // am_hurricane
+    0xb17f_6111, // sandstorm
 ];
-/// How many of [`WEATHERS`] are stepped through (the last is "no rain"'s).
-const WEATHER_STEPS: usize = 20;
+/// How many of [`WEATHERS`] are stepped through.
+const WEATHER_STEPS: usize = WEATHERS.len();
+/// What the weather rows and the note after a step call each of the [`WEATHERS`].
+const WEATHER_NAMES: [&str; WEATHER_STEPS] = [
+    "the game's own", "Sunny", "Clouds", "Light overcast", "Overcast", "Misty", "Fog", "Haze", "Rain", "Heavy rain", "Thunderstorm", "Hurricane", "Sandstorm",
+];
+/// The Weather row's list (indices into [`WEATHERS`]): the title's own, then fair weather to
+/// storms.
+const WEATHER_GROUPS: [&[usize]; 1] = [&[0, 1, 2, 3, 4, 7, 5, 6, 8, 9, 10, 11, 12]];
+/// How much rain each of [`WEATHERS`] makes fall at once ([`rain_override`]; 0: none of the
+/// trainer's, the weather's own). The title's rain otherwise builds up over minutes, and some
+/// of its rainy types never start it.
+const WEATHER_RAIN: [f32; WEATHER_STEPS] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 0.0];
+/// A weather picked on a weather row, for the script thread to set (`usize::MAX`: none).
+static WEATHER_PICK: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 // --- State shared with the input and menu threads ---
 
@@ -407,6 +429,20 @@ fn note(text: String) {
 /// What the last action did (its locale key, or a switch's key and state).
 pub fn last() -> String {
     LAST.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The text of the last action's result `last` (a locale key): a weather step names the
+/// weather it picked, `weather` (an index into [`WEATHERS`]).
+pub fn last_text(last: &str, weather: usize) -> String {
+    if last == "trainer.done.weather" {
+        darner_core::i18n::format(last, &[&WEATHER_NAMES[weather % WEATHER_STEPS]])
+    } else if last == "trainer.done.rain" {
+        darner_core::i18n::format(last, &[&rain_name(RAIN_STRENGTH.load(Ordering::Relaxed))])
+    } else if let Some(row) = ROWS.iter().find(|r| r.done == last) {
+        darner_core::i18n::format(last, &[&(row.name)(row.pick.load(Ordering::Relaxed) % row.steps)])
+    } else {
+        darner_core::i18n::text(last).to_owned()
+    }
 }
 
 /// A key combination's modifiers, above its virtual key (the low byte).
@@ -604,16 +640,366 @@ pub fn weather() -> usize {
     WEATHER.load(Ordering::Relaxed)
 }
 
-/// The weather `steps` from `from` (backwards when `back`), among the ones
-/// stepped through.
-fn step_weather(from: usize, back: bool) -> usize {
-    let from = from % WEATHER_STEPS;
-    if back { (from + WEATHER_STEPS - 1) % WEATHER_STEPS } else { (from + 1) % WEATHER_STEPS }
+/// Whether option `i` is a weather row: Fair weather, Rain, fog and storms, Rain strength.
+pub fn is_weather(i: usize) -> bool {
+    matches!(ACTIONS.get(i).map(|d| d.key), Some("weather" | "weather_rain")) || row_of(i).is_some()
 }
 
-/// The hour after (or before) `hour`.
-fn step_hour(hour: i32, back: bool) -> i32 {
-    (hour + if back { 23 } else { 1 }).rem_euclid(24)
+/// A weather menu row picked with left and right: its action, how many picks, the pick,
+/// what each is called, and the note's locale key.
+struct Row {
+    key: &'static str,
+    steps: usize,
+    pick: &'static AtomicUsize,
+    name: fn(usize) -> String,
+    done: &'static str,
+}
+
+static WIND_PICK: AtomicUsize = AtomicUsize::new(0);
+static CYCLE_PICK: AtomicUsize = AtomicUsize::new(0);
+
+const ROWS: [Row; 5] = [
+    Row { key: "sea_level", steps: SEA_LEVELS.len(), pick: &SEA_PICK, name: sea_name, done: "trainer.done.sea" },
+    Row { key: "waves", steps: SEAS.len() + 1, pick: &WAVES_PICK, name: waves_name, done: "trainer.done.waves" },
+    Row { key: "time_of_day", steps: TIMES.len() + 1, pick: &TIME_PICK, name: time_name, done: "trainer.done.time" },
+    Row { key: "wind", steps: WINDS.len(), pick: &WIND_PICK, name: wind_name, done: "trainer.done.wind" },
+    Row { key: "weather_cycle", steps: CYCLES.len(), pick: &CYCLE_PICK, name: cycle_name, done: "trainer.done.weather_cycle" },
+];
+
+/// Option `i`'s left-and-right row, if it is one.
+fn row_of(i: usize) -> Option<&'static Row> {
+    let key = ACTIONS.get(i)?.key;
+    ROWS.iter().find(|r| r.key == key)
+}
+
+/// The Wind slider's steps: the first leaves the weather its own wind; then the wind at
+/// least this strong, in m/s (the title's own wind when it blows harder), a breeze to a storm.
+const WINDS: [f32; 11] = [0.0, 2.5, 5.0, 7.5, 10.0, 12.5, 15.0, 17.5, 20.0, 22.5, 25.0];
+
+/// A slider of `steps` with `at` picked: `[O---------]` the first (the title's own), the `O`
+/// moving right.
+fn slider(steps: usize, at: usize) -> String {
+    let bar: String = (0..steps).map(|i| if i == at { 'O' } else { '-' }).collect();
+    format!("[{bar}]")
+}
+
+fn wind_name(s: usize) -> String {
+    slider(WINDS.len(), s)
+}
+
+/// How often the weather changes by itself to one picked at random, in minutes: the first
+/// leaves it as picked.
+const CYCLES: [u64; 6] = [0, 1, 2, 5, 10, 30];
+
+fn cycle_name(s: usize) -> String {
+    match CYCLES.get(s).copied().unwrap_or(0) {
+        0 => "off".to_owned(),
+        1 => "every minute".to_owned(),
+        m => format!("every {m} minutes"),
+    }
+}
+
+/// The wind pick as last set, so it is set once per change.
+static WIND_SET: AtomicUsize = AtomicUsize::new(0);
+/// When the weather cycle last changed the weather.
+static CYCLE_AT: Mutex<Option<Instant>> = Mutex::new(None);
+/// The random picks' state.
+static SEED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A number below `n`, picked at random.
+fn random_below(n: usize) -> usize {
+    let mut x = SEED.load(Ordering::Relaxed);
+    if x == 0 {
+        x = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) | 1;
+    }
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    SEED.store(x, Ordering::Relaxed);
+    (x % n.max(1) as u64) as usize
+}
+
+/// A weather other than the title's own and other than `now`, picked at random.
+fn random_weather(now: usize) -> usize {
+    loop {
+        let w = 1 + random_below(WEATHER_STEPS - 1);
+        if w != now % WEATHER_STEPS {
+            return w;
+        }
+    }
+}
+
+/// The title's wind as its effects, hair, cloth, plants, debris and water read it: a vector the
+/// weather sets each update, speed then two gust strengths after the direction. A hurricane
+/// brings them to about 30.7, 32.1 and 50.1; sunny weather to about 1.9, 0.8 and 16.
+const WIND_VECTOR_SPEED: usize = 0x9fe_ffcc;
+const WIND_GUST: usize = 0x9fe_ffd4;
+const WIND_GUST_WIDE: usize = 0x9fe_ffd8;
+/// The full Wind step's gust strengths: the hurricane's.
+const GUST_TOP: (f32, f32) = (32.1, 50.1);
+/// Where the weather writes the speed (`vmovss [WIND_VECTOR_SPEED], xmm6`), one reader reads it
+/// (`vbroadcastss xmm0, [WIND_VECTOR_SPEED]`), and the weather eases the two gusts
+/// (`vmovss [WIND_GUST], xmm0`, `vmovss [WIND_GUST_WIDE], xmm0`).
+const WIND_VECTOR_CODE: [(usize, &str); 4] = [
+    (0x6e_78ce, "C5 FA 11 35 F6 86 90 09"),
+    (0x4f2_296f, "C4 E2 79 18 05 54 D6 0C 05"),
+    (0x546_e352, "C5 FA 11 05 7A 1C B8 04"),
+    (0x546_e3a2, "C5 FA 11 05 2E 1C B8 04"),
+];
+
+/// What the Wind step holds the vector at, at least: speed, gust, wide gust.
+fn wind_vector_for(want: usize) -> [f32; 3] {
+    let share = want as f32 / (WINDS.len() - 1) as f32;
+    [WINDS[want], GUST_TOP.0 * share, GUST_TOP.1 * share]
+}
+
+/// Holds the wind vector at least at the Wind picked, each update; the weather's own stronger
+/// wind is kept.
+fn hold_wind_vector(want: usize) {
+    if want == 0 || !WIND_VECTOR_CODE.iter().all(|&(rva, code)| direct::code_at(rva, code)) {
+        return;
+    }
+    let base = direct::base();
+    for (rva, value) in [WIND_VECTOR_SPEED, WIND_GUST, WIND_GUST_WIDE].into_iter().zip(wind_vector_for(want)) {
+        let at = base + rva;
+        if direct::read::<f32>(at).is_some_and(|now| now < value) {
+            // SAFETY: the title's own wind floats, read and written as such by the code checked above.
+            unsafe { (at as *mut f32).write_volatile(value) };
+        }
+    }
+}
+
+/// Holds the wind picked and runs the weather cycle, on the script thread each update.
+fn hold_wind() {
+    let want = WIND_PICK.load(Ordering::Relaxed) % WINDS.len();
+    if want != WIND_SET.load(Ordering::Relaxed) {
+        // Below 0 lets the title's own wind back.
+        let speed = if want == 0 { -1.0 } else { WINDS[want] };
+        if call(N::SetWindAtLeast, &[f(speed)]).is_some() {
+            WIND_SET.store(want, Ordering::Relaxed);
+        }
+    }
+    hold_wind_vector(want);
+    let minutes = CYCLES[CYCLE_PICK.load(Ordering::Relaxed) % CYCLES.len()];
+    let mut at = CYCLE_AT.lock().unwrap_or_else(|e| e.into_inner());
+    if minutes == 0 {
+        *at = None;
+        return;
+    }
+    let started = *at.get_or_insert_with(Instant::now);
+    if started.elapsed() >= Duration::from_secs(minutes * 60) {
+        *at = Some(Instant::now());
+        WEATHER_PICK.store(random_weather(weather()), Ordering::Relaxed);
+    }
+}
+
+
+/// The Rain strength row's pick: 0 the weather's own rain, else that many tenths of full rain,
+/// whatever the weather.
+static RAIN_STRENGTH: AtomicUsize = AtomicUsize::new(0);
+/// How many picks the Rain strength row has: the weather's own, then 10% to 100%.
+const RAIN_STEPS: usize = 11;
+
+/// What the Rain strength row calls pick `s`.
+fn rain_name(s: usize) -> String {
+    if s == 0 { "the weather's own".to_owned() } else { format!("{}%", s * 10) }
+}
+
+/// The rain the trainer makes fall at once for rain strength `s` and weather `w` (an index
+/// into [`WEATHERS`]): the strength picked, else the weather's ([`WEATHER_RAIN`]); `None`
+/// leaves the title its own rain.
+fn rain_amount(s: usize, w: usize) -> Option<f32> {
+    if s > 0 {
+        return Some(s.min(RAIN_STEPS - 1) as f32 / 10.0);
+    }
+    let rain = WEATHER_RAIN.get(w).copied().unwrap_or(0.0);
+    (rain > 0.0).then_some(rain)
+}
+
+/// Holds the rain [`rain_amount`] asks for, on the script thread each update: also when
+/// nothing else of the trainer's is on, so a rain strength picked alone falls, and one
+/// put back to the weather's own stops.
+fn hold_rain() {
+    let rain = rain_amount(RAIN_STRENGTH.load(Ordering::Relaxed), weather());
+    rain_override(rain);
+    if rain.is_some() {
+        full_rain();
+    }
+}
+
+/// Option `i`'s weather list, for Fair weather and Rain, fog and storms.
+pub fn weather_group(i: usize) -> Option<usize> {
+    match ACTIONS.get(i).map(|d| d.key) {
+        Some("weather") => Some(0),
+        _ => None,
+    }
+}
+
+/// Weather row `i`'s names, and the one picked (its list's first, the title's own, when
+/// the weather picked is on the other list).
+pub fn weather_names(i: usize) -> (Vec<String>, usize) {
+    if let Some(row) = row_of(i) {
+        return ((0..row.steps).map(row.name).collect(), row.pick.load(Ordering::Relaxed) % row.steps);
+    }
+    if ACTIONS.get(i).map(|d| d.key) == Some("weather_rain") {
+        return ((0..RAIN_STEPS).map(rain_name).collect(), RAIN_STRENGTH.load(Ordering::Relaxed) % RAIN_STEPS);
+    }
+    let now = weather() % WEATHER_STEPS;
+    let g = weather_group(i).unwrap_or(0);
+    (
+        WEATHER_GROUPS[g].iter().map(|&w| WEATHER_NAMES[w].to_owned()).collect(),
+        WEATHER_GROUPS[g].iter().position(|&w| w == now).unwrap_or(0),
+    )
+}
+
+/// The weather one step on (back when `back`) in list `g` from `from`.
+fn step_group(g: usize, from: usize, back: bool) -> usize {
+    let list = WEATHER_GROUPS[g];
+    let at = list.iter().position(|&w| w == from % WEATHER_STEPS).unwrap_or(0);
+    let n = list.len();
+    list[if back { (at + n - 1) % n } else { (at + 1) % n }]
+}
+
+/// Weather row `i` steps (back when `back`): the weather goes to the script thread.
+pub fn step_weather_row(i: usize, back: bool) {
+    if let Some(row) = row_of(i) {
+        let s = row.pick.load(Ordering::Relaxed) % row.steps;
+        let to = if matches!(row.key, "wind" | "sea_level") {
+            // A slider: it stops at the ends.
+            if back { s.saturating_sub(1) } else { (s + 1).min(row.steps - 1) }
+        } else if back {
+            (s + row.steps - 1) % row.steps
+        } else {
+            (s + 1) % row.steps
+        };
+        row.pick.store(to, Ordering::Relaxed);
+        if row.key == "time_of_day" {
+            TIME_PICKED.store(true, Ordering::Relaxed);
+        }
+        if row.key == "weather_cycle" {
+            *CYCLE_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        return;
+    }
+    if ACTIONS.get(i).map(|d| d.key) == Some("weather_rain") {
+        let s = RAIN_STRENGTH.load(Ordering::Relaxed) % RAIN_STEPS;
+        RAIN_STRENGTH.store(if back { (s + RAIN_STEPS - 1) % RAIN_STEPS } else { (s + 1) % RAIN_STEPS }, Ordering::Relaxed);
+        return;
+    }
+    if let Some(g) = weather_group(i) {
+        // From a pick the script thread has yet to set, so quick presses all count.
+        let pending = WEATHER_PICK.load(Ordering::Relaxed);
+        let from = if pending < WEATHER_STEPS { pending } else { weather() };
+        WEATHER_PICK.store(step_group(g, from, back), Ordering::Relaxed);
+    }
+}
+
+/// Sets weather `to` (an index into [`WEATHERS`]; 0 lets the title's own back): the note.
+fn set_weather(t: &mut Thread, to: usize) -> &'static str {
+    WEATHER.store(to, Ordering::Relaxed);
+    t.weather_seen = 0;
+    t.weather_check = None;
+    if to == 0 {
+        call(N::SetWeatherTypeFrozen, &[0]);
+        call(N::ClearWeatherTypePersist, &[]);
+        call(N::ClearOverrideWeather, &[]);
+    }
+    "trainer.done.weather"
+}
+
+/// The sea states on the Beaufort scale, 0 to 12, the Ocean waves row's after the weather's own.
+const SEAS: [&str; 13] = [
+    "calm", "light air", "light breeze", "gentle breeze", "moderate breeze", "fresh breeze", "strong breeze",
+    "near gale", "gale", "strong gale", "storm", "violent storm", "hurricane",
+];
+
+fn waves_name(s: usize) -> String {
+    match s.checked_sub(1).and_then(|b| SEAS.get(b).map(|n| (b, n))) {
+        Some((b, name)) => format!("{b} {name}"),
+        None => "the weather's own".to_owned(),
+    }
+}
+
+/// The Ocean waves pick (0 the weather's own, else 1 + the Beaufort number), and the one last
+/// set.
+static WAVES_PICK: AtomicUsize = AtomicUsize::new(0);
+static WAVES_SET: AtomicUsize = AtomicUsize::new(0);
+
+/// Sets the waves picked, once per change, on the script thread.
+fn hold_waves() {
+    let want = WAVES_PICK.load(Ordering::Relaxed) % (SEAS.len() + 1);
+    if want != WAVES_SET.load(Ordering::Relaxed) {
+        // -1 with the override off gives the weather its own waves back.
+        let b = want as i32 - 1;
+        if call(N::OverrideOceanBeaufortScale, &[b as u32 as u64, u64::from(b >= 0)]).is_some() {
+            WAVES_SET.store(want, Ordering::Relaxed);
+        }
+    }
+}
+
+/// The Sea level slider's levels, in metres from the title's own: drained in 5 m steps down to
+/// 100 m; flooded in half-metre steps up to 2 m, the most the title still draws the sea's
+/// surface at (from 3 m it floats boats and swims on water it no longer draws).
+const SEA_LEVELS: [f32; 25] = {
+    let mut levels = [0.0; 25];
+    let mut i = 0;
+    while i < levels.len() {
+        levels[i] = if i <= SEA_NORMAL { -100.0 + 5.0 * i as f32 } else { 0.5 * (i - SEA_NORMAL) as f32 };
+        i += 1;
+    }
+    levels
+};
+/// The title's own sea level among [`SEA_LEVELS`].
+const SEA_NORMAL: usize = 20;
+/// The sea level picked, and the one the script thread last set.
+static SEA_PICK: AtomicUsize = AtomicUsize::new(SEA_NORMAL);
+static SEA_SET: AtomicUsize = AtomicUsize::new(SEA_NORMAL);
+
+/// The Sea level slider: drained on the left, flooded on the right, `|` the title's own level.
+fn sea_name(i: usize) -> String {
+    let bar: String = (0..SEA_LEVELS.len()).map(|at| if at == i { 'O' } else if at == SEA_NORMAL { '|' } else { '-' }).collect();
+    format!("[{bar}]")
+}
+
+/// Sets the sea level picked, once per change, on the script thread.
+fn hold_sea() {
+    let pick = SEA_PICK.load(Ordering::Relaxed) % SEA_LEVELS.len();
+    if pick != SEA_SET.load(Ordering::Relaxed) && call(N::SetGlobalWaterHeightOffset, &[f(SEA_LEVELS[pick])]).is_some() {
+        SEA_SET.store(pick, Ordering::Relaxed);
+    }
+}
+
+/// The PC's local time: hour, minute, second.
+fn pc_clock() -> (u64, u64, u64) {
+    let mut now = windows_sys::Win32::Foundation::SYSTEMTIME::default();
+    // SAFETY: fills the struct it is given.
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut now) };
+    (u64::from(now.wHour), u64::from(now.wMinute), u64::from(now.wSecond))
+}
+
+/// The Time of day row's steps after the first (the game's own clock), three hours apart from
+/// midnight.
+const TIMES: [&str; 8] = ["Midnight", "Night", "Dawn", "Morning", "Noon", "Afternoon", "Evening", "Late evening"];
+
+fn time_name(s: usize) -> String {
+    match s.checked_sub(1).and_then(|i| TIMES.get(i).map(|n| (i, n))) {
+        Some((i, name)) => format!("{:02}:00 {name}", i * 3),
+        None => "the game's own".to_owned(),
+    }
+}
+
+/// The Time of day row's pick: 0 leaves the game's clock alone, else 1 + the step to set.
+static TIME_PICK: AtomicUsize = AtomicUsize::new(0);
+/// Whether [`TIME_PICK`] was picked and is yet to be set.
+static TIME_PICKED: AtomicBool = AtomicBool::new(false);
+
+/// Sets the time picked, once per pick, on the script thread; the clock runs on from there.
+fn hold_time() {
+    if TIME_PICKED.swap(false, Ordering::Relaxed) {
+        if let Some(step) = (TIME_PICK.load(Ordering::Relaxed) % (TIMES.len() + 1)).checked_sub(1) {
+            call(N::SetClockTime, &[(step * 3) as u64, 0, 0, 0]);
+        }
+    }
 }
 
 /// The title's 32-bit name hash.
@@ -636,7 +1022,6 @@ const DROWNS_IN_WATER_FLAG: u64 = 211;
 const FALL_DAMAGE_TYPE: u64 = 10;
 const FALL_SCALE_DEFAULT: f32 = 15.0;
 const REGEN_MULT: f32 = 8.0;
-const SLOWMO_SCALE: f32 = 0.4;
 const ALL_RAGDOLL_BLOCKS: u64 = 0x2_f7f7;
 const NITROUS_KIT: u64 = 0x587b_20f4;
 const SEE_THROUGH_ALPHA: u64 = 110;
@@ -820,9 +1205,15 @@ pub(crate) fn tick() {
     let asked = ASKED.swap(0);
     let asked = if locked() { 0 } else { asked };
     let spawn = SPAWN.swap(0, Ordering::Relaxed);
+    let pick = WEATHER_PICK.swap(usize::MAX, Ordering::Relaxed);
+    hold_rain();
+    hold_wind();
+    hold_time();
+    hold_waves();
+    hold_sea();
     let t = guard.get_or_insert_with(Thread::default);
     (|mut t: &mut Thread| {
-        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() && t.untrack.is_none() && spawn == 0 {
+        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() && t.untrack.is_none() && spawn == 0 && pick == usize::MAX {
             return;
         }
         let Some(p) = call(N::PlayerPedId, &[]) else { return };
@@ -866,6 +1257,10 @@ pub(crate) fn tick() {
         more::frame(&mut t.more, &c, on, now);
         direct::frame(&mut t, &c, now);
         direct::untrack(&mut t, now);
+        if pick < WEATHER_STEPS {
+            // A weather picked with left or right on a weather row.
+            set_weather(&mut t, pick);
+        }
         hold_weather(&mut t, now);
         landing_step(&mut t, now);
     })(t);
@@ -891,11 +1286,6 @@ fn damage(ped: [u64; 2], x: f32) {
 const PED_DENSITY: [N; 3] = [N::SetPedDensityMultiplierThisFrame, N::SetAmbientPedDensityMultiplierThisFrame, N::SetScenarioPedDensityMultiplierThisFrame];
 const TRAFFIC_DENSITY: [N; 3] = [N::SetVehicleDensityMultiplierThisFrame, N::SetRandomVehicleDensityMultiplierThisFrame, N::SetVehicleDensityMultiplierOnRoadsThisFrame];
 const DIRT: [N; 4] = [N::SetVehicleDirtLevel, N::SetVehicleMudLevel, N::SetInteriorDirtLevel, N::SetVehicleWetLevel];
-
-fn clear_sky() {
-    call(N::SetWeatherType, &[u64::from(joaat("am_clear")), 1, 1, 0, f(0.0), 0, 1]);
-    call(N::SetWeatherTypeFrozen, &[1]);
-}
 
 /// A switch, on: `first` when it was just turned on, `slow` every [`STICKY`].
 fn apply(key: &str, c: &Ctx, first: bool, slow: bool, on: u128) {
@@ -967,20 +1357,15 @@ fn apply(key: &str, c: &Ctx, first: bool, slow: bool, on: u128) {
                 ent(N::SetNitrousLevel, v, &[f(1.0)]);
             }
         }
-        "freeze_time" if first => drop(call(N::PauseClock, &[1, 0])),
-        "no_rain" if first => clear_sky(),
-        "no_rain" if slow && call(N::GetRainLevel, &[]).is_some_and(|r| f32::from_bits(r[0] as u32) > 0.01) => clear_sky(),
-        "slow_motion" => drop(call(N::SetTimeScale, &[f(SLOWMO_SCALE)])),
+        // Every update: the title's clock runs far faster than the PC's.
+        "sync_clock" => {
+            let (h, m, s) = pc_clock();
+            call(N::SetClockTime, &[h, m, s, 0]);
+        }
         "keep_area_clear" => {
             for n in PED_DENSITY.into_iter().chain(TRAFFIC_DENSITY) {
                 call(n, &[f(0.0)]);
             }
-        }
-        "no_trains" if sticky => drop(call(N::SetRandomTrains, &[0])),
-        "no_boats" if sticky => drop(call(N::SetRandomBoats, &[0])),
-        "blackout" if sticky => {
-            call(N::DisableLodlights, &[1]);
-            call(N::DisableVehicleDistantlights, &[1]);
         }
         "thermal_vision" if sticky => drop(call(N::SetThermalVisionActive, &[1])),
         _ => {}
@@ -1022,15 +1407,6 @@ fn restore(key: &str, c: &Ctx, on: u128) {
                 ent(N::SetVehicleStrong, v, &[0]);
                 ent(N::SetVehicleTyresCanBurst, v, &[1]);
             }
-        }
-        "freeze_time" => drop(call(N::PauseClock, &[0, 0])),
-        "no_rain" => drop(call(N::SetWeatherTypeFrozen, &[0])),
-        "slow_motion" => drop(call(N::SetTimeScale, &[f(1.0)])),
-        "no_trains" => drop(call(N::SetRandomTrains, &[1])),
-        "no_boats" => drop(call(N::SetRandomBoats, &[1])),
-        "blackout" => {
-            call(N::DisableLodlights, &[0]);
-            call(N::DisableVehicleDistantlights, &[0]);
         }
         "thermal_vision" => drop(call(N::SetThermalVisionActive, &[0])),
         _ => {}
@@ -1082,26 +1458,27 @@ fn run(t: &mut Thread, c: &Ctx, key: &str) -> &'static str {
             }
             "trainer.done.vehicle"
         }
-        "time_forward" | "time_back" => {
-            let hour = call(N::GetClockHours, &[]).map_or(12, |r| r[0] as u32 as i32);
-            call(N::SetClockTime, &[step_hour(hour, key == "time_back") as u32 as u64, 0, 0, 0]);
+        "time_of_day" => {
+            step_weather_row(idx(key), false);
             "trainer.done.time"
         }
-        "weather_next" | "weather_prev" => {
-            let to = step_weather(WEATHER.load(Ordering::Relaxed), key == "weather_prev");
-            WEATHER.store(to, Ordering::Relaxed);
-            t.weather_seen = 0;
-            t.weather_check = None;
-            if to == 0 {
-                call(N::SetWeatherTypeFrozen, &[0]);
-                call(N::ClearWeatherTypePersist, &[]);
-                call(N::ClearOverrideWeather, &[]);
-            } else {
-                set_on(idx("no_rain"), false);
-            }
-            "trainer.done.weather"
+        "weather" => set_weather(t, step_group(0, weather(), false)),
+        "weather_rain" => {
+            step_weather_row(idx("weather_rain"), false);
+            "trainer.done.rain"
+        }
+        "wind" | "weather_cycle" | "waves" => {
+            step_weather_row(idx(key), false);
+            row_of(idx(key)).map_or("trainer.done.weather", |r| r.done)
+        }
+        // Enter steps up, and back to normal from the top.
+        "sea_level" => {
+            let s = SEA_PICK.load(Ordering::Relaxed) % SEA_LEVELS.len();
+            SEA_PICK.store(if s + 1 < SEA_LEVELS.len() { s + 1 } else { SEA_NORMAL }, Ordering::Relaxed);
+            "trainer.done.sea"
         }
         "waypoint" => {
+
             if t.landing.is_some() {
                 return "trainer.done.still_teleporting";
             }
@@ -1203,10 +1580,115 @@ fn hold_weather(t: &mut Thread, now: Instant) {
     t.weather_check = Some(now);
     let seen = call(N::WeatherNow, &[]).map_or(0, |r| r[0] as u32);
     if t.weather_seen == 0 || seen != t.weather_seen {
-        call(N::SetWeatherType, &[u64::from(joaat(WEATHERS[i])), 1, 1, 0, f(0.0), 0, 1]);
+        // The sixth value asks the title to bring the weather in at once (rain included) on
+        // its next frame, as a cut does, instead of building it up.
+        let at_once = u64::from(t.weather_seen == 0);
+        without_weather_aliases(|| {
+            call(N::SetWeatherType, &[u64::from(WEATHERS[i]), 1, 1, 0, f(0.0), at_once, 1]);
+        });
         call(N::SetWeatherTypeFrozen, &[1]);
         t.weather_seen = call(N::WeatherNow, &[]).map_or(0, |r| r[0] as u32);
     }
+}
+
+/// The title's rain overrides (1.0.2.1), each off while below 0: the rain falling (`RAIN_SET`,
+/// a pair read each frame in place of the weather's own rain when set) and the ground's
+/// wetness (`WET_SET`, `PUDDLES_SET`, set at once in place of building up under the rain).
+const RAIN_SET: usize = 0x9e6_ffd0;
+const WET_SET: usize = 0xab4_6410;
+const PUDDLES_SET: usize = 0xab4_6414;
+/// What the trainer's rain sets: both halves of the rain pair, then the wetness. The rain each
+/// frame is the mean of what the pair's two halves drive (the falling rain and the rain's
+/// second part), so with the first half alone full rain came to half.
+const RAIN_AT: [usize; 4] = [RAIN_SET, RAIN_SET + 4, WET_SET, PUDDLES_SET];
+/// Where the title reads them: `vmovaps xmm9, [RAIN_SET]`, `vmovss xmm7, [WET_SET]`,
+/// `vmovss xmm0, [PUDDLES_SET]`.
+const RAIN_SET_READS: [(usize, &str); 3] = [
+    (0xe5_f923, "C5 78 28 0D A5 06 01 09"),
+    (0xd7_4c1b, "C5 FA 10 3D ED 17 DD 09"),
+    (0xd7_4d76, "C5 FA 10 05 96 16 DD 09"),
+];
+/// The overrides as the title had them before the trainer's rain, put back when it stops.
+static RAIN_BEFORE: Mutex<Option<[f32; 4]>> = Mutex::new(None);
+
+/// Makes `rain` fall at once, the ground as wet, or (`None`) gives the title its own rain back.
+fn rain_override(rain: Option<f32>) {
+    let mut before = RAIN_BEFORE.lock().unwrap_or_else(|e| e.into_inner());
+    if rain.is_none() && before.is_none() {
+        return;
+    }
+    if !RAIN_SET_READS.iter().all(|&(rva, code)| direct::code_at(rva, code)) {
+        return;
+    }
+    let b = direct::base();
+    let at = RAIN_AT.map(|rva| b + rva);
+    let values = match rain {
+        Some(rain) => {
+            if before.is_none() {
+                let mut was = [0.0; 4];
+                for (w, &a) in was.iter_mut().zip(&at) {
+                    let Some(v) = direct::read::<f32>(a) else { return };
+                    *w = v;
+                }
+                *before = Some(was);
+            }
+            [rain; 4]
+        }
+        None => before.take().unwrap_or([-1.0; 4]),
+    };
+    for (&a, v) in at.iter().zip(values) {
+        // SAFETY: the title's own override floats, read as such by the code checked above;
+        // the script thread is the one the title updates them from.
+        unsafe { std::ptr::write_volatile(a as *mut f32, v) };
+    }
+}
+
+/// The title's rain (1.0.2.1): a pointer to the rain under way, whose strength (+4) times its
+/// build-up (+8) is the rain's amount each frame (`RAIN_READ`), the build-up climbing from
+/// next to nothing to 1 over a long time.
+const RAIN_NOW: usize = 0x9e6_fe70;
+const RAIN_READ: usize = 0xe5_fb30;
+/// `vmovss xmm0, [rax+4]; vmulss xmm0, xmm0, [rax+8]`.
+const RAIN_READ_CODE: &str = "C5 FA 10 40 04 C5 FA 59 40 08";
+
+/// A rain the trainer's weather makes starts at full strength, as a cut does, instead of
+/// building up over minutes.
+fn full_rain() {
+    if !direct::code_at(RAIN_READ, RAIN_READ_CODE) {
+        return;
+    }
+    let Some(rain) = direct::read::<usize>(direct::base() + RAIN_NOW).filter(|&p| direct::plausible(p)) else {
+        return;
+    };
+    let Some([strength, build_up]) = direct::read::<[f32; 2]>(rain + 4) else { return };
+    if strength > 0.0 && build_up < 1.0 {
+        // SAFETY: the title's rain, found through its own pointer and read just above;
+        // the script thread is the one that updates it.
+        unsafe { std::ptr::write_volatile((rain + 8) as *mut f32, 1.0) };
+    }
+}
+
+/// The title's weather alias count (1.0.2.1): the name lookup at `WEATHER_LOOKUP` turns a
+/// name into another first, through this many pairs.
+const WEATHER_ALIASES: usize = 0xab4_5ed4;
+const WEATHER_LOOKUP: usize = 0x1cd_5210;
+/// The lookup's first instruction: `mov eax, [rip + 0x8e70cbe]` (the alias count).
+const WEATHER_LOOKUP_CODE: &str = "8B 05 BE 0C E7 08";
+
+/// Runs `f` (a weather script function, on the script thread) with the title's weather
+/// aliases left out, so a name picks its own type: "rain" rains instead of being the dry
+/// "am_rain". The count is put back at once; nothing else reads it in between.
+fn without_weather_aliases(f: impl FnOnce()) {
+    let at = direct::base() + WEATHER_ALIASES;
+    let saved = direct::code_at(WEATHER_LOOKUP, WEATHER_LOOKUP_CODE).then(|| direct::read::<u32>(at)).flatten();
+    let Some(saved) = saved else {
+        return f();
+    };
+    // SAFETY: the title's own count, in its writable data, checked by the lookup's code
+    // above; set and put back on the script thread, which is the one that reads it.
+    unsafe { std::ptr::write_volatile(at as *mut u32, 0) };
+    f();
+    unsafe { std::ptr::write_volatile(at as *mut u32, saved) };
 }
 
 /// The ground under (x, y) once loaded.
@@ -1316,8 +1798,6 @@ enum N {
     SetWantedLevelForPed,
     GetPlayerWantedLevel,
     SetCreateRandomCops,
-    SetRandomTrains,
-    SetRandomBoats,
     SetPedDensityMultiplierThisFrame,
     SetAmbientPedDensityMultiplierThisFrame,
     SetScenarioPedDensityMultiplierThisFrame,
@@ -1341,18 +1821,13 @@ enum N {
     HasNitrous,
     AddVehicleCustomItem,
     SetNitrousLevel,
-    SetTimeScale,
-    PauseClock,
     SetClockTime,
-    GetClockHours,
     SetWeatherType,
     SetWeatherTypeFrozen,
     ClearWeatherTypePersist,
     ClearOverrideWeather,
     WeatherNow,
-    GetRainLevel,
-    DisableLodlights,
-    DisableVehicleDistantlights,
+    SetWindAtLeast,
     SetThermalVisionActive,
     SetFireAmmo,
     SetExplosiveAmmo,
@@ -1447,7 +1922,6 @@ enum N {
     SkipRadioStationForward,
     OverrideOceanBeaufortScale,
     SetGlobalWaterHeightOffset,
-    ForceLightningFlash,
     SetMinimapFowRevealCoordinate,
     SetMinimapFowShouldUpdate,
     FindClosestVehicleNode,
@@ -1468,7 +1942,7 @@ enum N {
     SetVehicleInfluencesWantedLevel,
 }
 
-const COUNT: usize = 175;
+const COUNT: usize = 167;
 
 /// Each [`N`]'s RVA in 1.0.2.1 and the hash its guard names, in [`N`]'s order.
 const TABLE: [Native; COUNT] = [
@@ -1497,8 +1971,6 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x3e91db0, hash: 0x88c97e5e37d82c5f }, // SetWantedLevelForPed
     Native { rva: 0x3e885a0, hash: 0xf6740262543acd06 }, // GetPlayerWantedLevel
     Native { rva: 0x4bd5f60, hash: 0xfdb2ac92efd1974d }, // SetCreateRandomCops
-    Native { rva: 0x4a90f80, hash: 0x817d5675eea93911 }, // SetRandomTrains
-    Native { rva: 0x4a90f30, hash: 0xb1c924780bb2bb92 }, // SetRandomBoats
     Native { rva: 0x4bd8960, hash: 0x20e10293d13add21 }, // SetPedDensityMultiplierThisFrame
     Native { rva: 0x4bdbd40, hash: 0x1df591da54f2aac0 }, // SetAmbientPedDensityMultiplierThisFrame
     Native { rva: 0x4bdb5e0, hash: 0x5e3fc76785aa9ebc }, // SetScenarioPedDensityMultiplierThisFrame
@@ -1522,18 +1994,13 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x4a88170, hash: 0xcac43a3df62352dd }, // HasNitrous
     Native { rva: 0x4a7e390, hash: 0xf8d9720ab9633c40 }, // AddVehicleCustomItem
     Native { rva: 0x4a907b0, hash: 0xf8608bd96bb7a1e7 }, // SetNitrousLevel
-    Native { rva: 0x3e91720, hash: 0xaf7ab7a9697d509f }, // SetTimeScale
-    Native { rva: 0x3cd53c0, hash: 0x6d40c881b2e5a6f3 }, // PauseClock
     Native { rva: 0x3cd69a0, hash: 0x04d21127c5ad3a60 }, // SetClockTime
-    Native { rva: 0x3cd0e10, hash: 0x3d4e6e6637d30df7 }, // GetClockHours
     Native { rva: 0x3e920d0, hash: 0x01f6a4a5a6e8b0e5 }, // SetWeatherType
     Native { rva: 0x3e91fc0, hash: 0x247eeb5028b53208 }, // SetWeatherTypeFrozen
     Native { rva: 0x3e83470, hash: 0xece1b51627a201a3 }, // ClearWeatherTypePersist
     Native { rva: 0x3e830b0, hash: 0x9001c33c7f5c670e }, // ClearOverrideWeather
     Native { rva: 0x3e86810, hash: 0x09d5557caefde2c9 }, // WeatherNow
-    Native { rva: 0x3e87050, hash: 0x3ecfddb46ce4a0b3 }, // GetRainLevel
-    Native { rva: 0x3c07380, hash: 0x953d811632d7b1d0 }, // DisableLodlights
-    Native { rva: 0x3c07470, hash: 0x2e0e737be23808c2 }, // DisableVehicleDistantlights
+    Native { rva: 0x3e921a0, hash: 0x23fb56602ff3d27d }, // SetWindAtLeast
     Native { rva: 0x3c164e0, hash: 0xc9a1158e603136a2 }, // SetThermalVisionActive
     Native { rva: 0x3e905e0, hash: 0x080ffe81eda3499e }, // SetFireAmmo
     Native { rva: 0x3e90510, hash: 0xfc2fb742a0e6a6f3 }, // SetExplosiveAmmo
@@ -1628,7 +2095,6 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x4bf9850, hash: 0x26b0b99597630ca0 }, // SkipRadioStationForward
     Native { rva: 0x4a8c360, hash: 0x077ec09603f21411 }, // OverrideOceanBeaufortScale
     Native { rva: 0x4a8faf0, hash: 0x0e6ab09603f21411 }, // SetGlobalWaterHeightOffset
-    Native { rva: 0x3e84720, hash: 0xaef05f7fc9624a4d }, // ForceLightningFlash
     Native { rva: 0x44c26c0, hash: 0xa99134918ccb7bfd }, // SetMinimapFowRevealCoordinate
     Native { rva: 0x44c36e0, hash: 0x0815ac2c9cd55ef4 }, // SetMinimapFowShouldUpdate
     Native { rva: 0x445d730, hash: 0x079672557ddcddd8 }, // FindClosestVehicleNode
@@ -1649,6 +2115,7 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x4a93970, hash: 0x02afe25d3e7bd0bf }, // SetVehicleInfluencesWantedLevel
 ];
 
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1668,6 +2135,162 @@ mod tests {
         assert_eq!(controls_to_hold(&held, now + Duration::from_millis(20)), &[0x63a0_d258]);
         assert!(controls_to_hold(&held, now + HELD_CONTROLS_STALE).is_empty());
         assert!(controls_to_hold(&(vec![1], None), now).is_empty());
+    }
+
+    /// After a weather pick, the note says which weather it is now, the game's own included;
+    /// other results keep their text.
+    #[test]
+    fn a_weather_step_names_the_weather() {
+        assert!(last_text("trainer.done.weather", 0).contains("the game's own"));
+        assert!(last_text("trainer.done.weather", 8).contains("Rain"));
+        assert!(last_text("trainer.done.weather", 11).contains("Hurricane"));
+        assert!(last_text("trainer.done.weather", WEATHER_STEPS - 1).contains("Sandstorm"));
+        assert_eq!(last_text("trainer.done.healed", 10), darner_core::i18n::text("trainer.done.healed"));
+    }
+
+    /// The rain rows are the title's types that made rain in game (a scan of all 168 types,
+    /// 1.0.2.1), not "rain" and the like, which its aliases turn into dry backgrounds.
+    #[test]
+    fn the_rain_rows_are_types_that_rain() {
+        const RAINED: [u32; 4] = [0x1a53_7e25, 0x4827_7893, 0x2392_c7ac, 0x0365_3f47];
+        for ((name, hash), rain) in WEATHER_NAMES.iter().zip(WEATHERS).zip(WEATHER_RAIN) {
+            let rainy = ["Rain", "Heavy rain", "Thunderstorm", "Hurricane"].contains(name);
+            assert_eq!(rain > 0.0, rainy, "{name}: rain {rain}");
+            if rainy {
+                assert!(RAINED.contains(&hash), "{name} is {hash:#010x}, which did not rain");
+            }
+        }
+        for dry in ["rain", "drizzle", "thunder", "thunderstorm"] {
+            assert!(!WEATHERS.contains(&joaat(dry)), "{dry} is turned into a dry background");
+        }
+    }
+
+    /// The Weather row lists every weather once, the title's own first, fair before wet.
+    #[test]
+    fn the_weather_row_lists_every_weather() {
+        let mut seen: Vec<usize> = WEATHER_GROUPS[0].to_vec();
+        assert_eq!(seen[0], 0);
+        seen.sort_unstable();
+        assert_eq!(seen, (0..WEATHER_STEPS).collect::<Vec<_>>());
+        assert_eq!(weather_group(idx("weather")), Some(0));
+        assert_eq!(weather_group(idx("weather_rain")), None);
+        let (names, _) = weather_names(idx("weather"));
+        assert_eq!(names[..3], ["the game's own", "Sunny", "Clouds"]);
+        assert_eq!(names[names.len() - 1], "Sandstorm");
+        for gone in ["weather_fair", "weather_wet"] {
+            assert!(!ACTIONS.iter().any(|d| d.key == gone), "{gone}");
+        }
+    }
+
+    /// A step walks the list from the weather given, wrapping both ways, and two steps
+    /// before the script thread sets the first go two places on.
+    #[test]
+    fn a_weather_row_steps_through_its_list() {
+        let sunny = WEATHER_NAMES.iter().position(|&n| n == "Sunny").unwrap();
+        let clouds = WEATHER_NAMES.iter().position(|&n| n == "Clouds").unwrap();
+        let sandstorm = WEATHER_NAMES.iter().position(|&n| n == "Sandstorm").unwrap();
+        assert_eq!(step_group(0, 0, false), sunny);
+        assert_eq!(step_group(0, sunny, false), clouds);
+        assert_eq!(step_group(0, 0, true), sandstorm);
+        assert_eq!(step_group(0, sandstorm, false), 0);
+        let before = WEATHER.load(Ordering::Relaxed);
+        WEATHER_PICK.store(usize::MAX, Ordering::Relaxed);
+        WEATHER.store(0, Ordering::Relaxed);
+        step_weather_row(idx("weather"), false);
+        step_weather_row(idx("weather"), false);
+        assert_eq!(WEATHER_PICK.swap(usize::MAX, Ordering::Relaxed), clouds);
+        WEATHER.store(before, Ordering::Relaxed);
+    }
+
+    /// Wind and Weather change are left-and-right rows whose first pick leaves the
+    /// title its own; Weather change steps round its list both ways, the Wind slider stops at
+    /// its ends.
+    #[test]
+    fn wind_steps_hold_gusts_up_to_a_hurricanes() {
+        assert_eq!(wind_vector_for(0), [0.0, 0.0, 0.0]);
+        assert_eq!(wind_vector_for(WINDS.len() - 1), [WINDS[WINDS.len() - 1], GUST_TOP.0, GUST_TOP.1]);
+        for w in 1..WINDS.len() {
+            let (a, b) = (wind_vector_for(w - 1), wind_vector_for(w));
+            assert!(a.iter().zip(b).all(|(x, y)| *x < y), "step {w} must blow harder than step {}", w - 1);
+        }
+    }
+
+    #[test]
+    fn the_wind_and_change_rows_step_both_ways() {
+        for key in ["wind", "weather_cycle"] {
+            let i = idx(key);
+            assert!(is_weather(i), "{key}");
+            let row = row_of(i).unwrap();
+            let (names, at) = weather_names(i);
+            assert_eq!((names.len(), at), (row.steps, row.pick.load(Ordering::Relaxed) % row.steps), "{key}");
+            assert!(names[0] == slider(WINDS.len(), 0) || names[0] == "off", "{key}");
+            step_weather_row(i, true);
+            let back_from_first = if key == "wind" { 0 } else { row.steps - 1 };
+            assert_eq!(weather_names(i).1, back_from_first, "{key} back from the first");
+            step_weather_row(i, false);
+            assert_eq!(weather_names(i).1, if key == "wind" { 1 } else { 0 }, "{key}");
+            if key == "wind" {
+                step_weather_row(i, true);
+            }
+        }
+        assert_eq!(wind_name(0), format!("[O{}]", "-".repeat(10)));
+        assert_eq!(wind_name(10), format!("[{}O]", "-".repeat(10)));
+        assert!(WINDS.windows(2).all(|w| w[0] < w[1]) && WINDS[0] == 0.0);
+        for gone in ["wind_from", "weather_random", "no_trains", "no_boats", "slow_motion"] {
+            assert!(!ACTIONS.iter().any(|d| d.key == gone), "{gone}");
+        }
+        assert_eq!(cycle_name(1), "every minute");
+        assert_eq!(cycle_name(3), "every 5 minutes");
+    }
+
+    /// A random weather is never the title's own nor the weather it is now.
+    #[test]
+    fn a_random_weather_is_a_new_one() {
+        for now in 0..WEATHER_STEPS {
+            for _ in 0..50 {
+                let w = random_weather(now);
+                assert!(w != 0 && w != now && w < WEATHER_STEPS);
+            }
+        }
+    }
+
+    /// The trainer's rain sets both halves of the title's rain pair (the rain each frame is
+    /// their mean) and the wetness, and nothing else.
+    #[test]
+    fn rain_sets_both_halves_of_the_rain_pair() {
+        assert_eq!(RAIN_AT[..2], [RAIN_SET, RAIN_SET + 4]);
+        assert!(RAIN_AT.contains(&WET_SET) && RAIN_AT.contains(&PUDDLES_SET));
+        assert_eq!(RAIN_AT.len(), 4);
+    }
+
+    /// Rain strength: the weather's own first (only rain rows rain then), then tenths of full
+    /// rain whatever the weather, the game's own included.
+    #[test]
+    fn rain_strength_is_the_weathers_own_or_tenths() {
+        let (names, _) = weather_names(idx("weather_rain"));
+        assert_eq!(names.len(), RAIN_STEPS);
+        assert_eq!((names[0].as_str(), names[1].as_str(), names[10].as_str()), ("the weather's own", "10%", "100%"));
+        assert!(is_weather(idx("weather_rain")));
+        let rain = WEATHER_NAMES.iter().position(|&n| n == "Rain").unwrap();
+        let sunny = WEATHER_NAMES.iter().position(|&n| n == "Sunny").unwrap();
+        assert_eq!(rain_amount(0, 0), None);
+        assert_eq!(rain_amount(0, sunny), None);
+        assert_eq!(rain_amount(0, rain), Some(0.5));
+        assert_eq!(rain_amount(3, 0), Some(0.3));
+        assert_eq!(rain_amount(10, sunny), Some(1.0));
+        assert_eq!(rain_amount(2, rain), Some(0.2));
+    }
+
+    /// The weather rows (Weather, Rain strength, Wind, Weather change) step through their
+    /// lists; others do not.
+    #[test]
+    fn the_weather_rows_list_the_weathers() {
+        assert!(["weather", "weather_rain", "wind", "weather_cycle"].iter().all(|k| is_weather(idx(k))));
+        assert!(!is_weather(idx("forward_5")));
+        assert!(!ACTIONS.iter().any(|d| d.key == "weather_next" || d.key == "weather_prev"));
+        let (fair, at) = weather_names(idx("weather"));
+        assert_eq!(fair[..2], ["the game's own", "Sunny"]);
+        assert!(at < fair.len());
     }
 
     #[test]
@@ -1723,7 +2346,7 @@ mod tests {
     fn config_round_trips() {
         let name = |vk: u8| format!("K{vk}");
         let parse = |s: &str| s.strip_prefix('K').and_then(|n| n.parse().ok());
-        let on = 1 << idx("invincible") | 1 << idx("freeze_time");
+        let on = 1 << idx("invincible") | 1 << idx("sync_clock");
         let mut keys = vec![0u16; ACTIONS.len()];
         keys[idx("heal")] = 0x61;
         keys[idx("waypoint")] = 0x62 | CTRL | SHIFT;
@@ -1783,11 +2406,34 @@ mod tests {
 
     #[test]
     fn steps_wrap() {
-        assert_eq!(step_hour(23, false), 0);
-        assert_eq!(step_hour(0, true), 23);
-        assert_eq!(step_weather(0, true), WEATHER_STEPS - 1);
-        assert_eq!(step_weather(WEATHER_STEPS - 1, false), 0);
-        assert_eq!(WEATHERS[WEATHER_STEPS], "am_clear");
+        assert_eq!((time_name(0).as_str(), time_name(1).as_str(), time_name(5).as_str(), time_name(8).as_str()), ("the game's own", "00:00 Midnight", "12:00 Noon", "21:00 Late evening"));
+        assert_eq!(TIME_PICK.load(Ordering::Relaxed), 0, "the game's own clock first, by default");
+        step_weather_row(idx("time_of_day"), true);
+        assert_eq!(TIME_PICK.load(Ordering::Relaxed), 8, "back from the game's own is 21:00");
+        assert!(TIME_PICKED.swap(false, Ordering::Relaxed), "a step is set on the next update");
+        TIME_PICK.store(0, Ordering::Relaxed);
+        assert!(!ACTIONS.iter().any(|d| ["time_forward", "time_back", "waves_next"].contains(&d.key)));
+        let (h, m, s) = pc_clock();
+        assert!(h < 24 && m < 60 && s < 61);
+        assert!(ACTIONS[idx("sync_clock")].toggle);
+        // Sea level: a slider that stops at its ends, `|` at the title's own level.
+        let sea = idx("sea_level");
+        assert_eq!(weather_names(sea).0[SEA_NORMAL], format!("[{}O{}]", "-".repeat(20), "-".repeat(4)));
+        assert_eq!((SEA_LEVELS[0], SEA_LEVELS[SEA_NORMAL - 1], SEA_LEVELS[SEA_NORMAL], SEA_LEVELS[SEA_NORMAL + 1], SEA_LEVELS[24]), (-100.0, -5.0, 0.0, 0.5, 2.0));
+        let before = SEA_PICK.load(Ordering::Relaxed);
+        SEA_PICK.store(0, Ordering::Relaxed);
+        step_weather_row(sea, true);
+        assert_eq!(SEA_PICK.load(Ordering::Relaxed), 0);
+        SEA_PICK.store(SEA_LEVELS.len() - 1, Ordering::Relaxed);
+        step_weather_row(sea, false);
+        assert_eq!(SEA_PICK.load(Ordering::Relaxed), SEA_LEVELS.len() - 1);
+        SEA_PICK.store(before, Ordering::Relaxed);
+        for gone in ["freeze_time", "no_rain", "lightning", "flood_next", "blackout"] {
+            assert!(!ACTIONS.iter().any(|d| d.key == gone), "{gone}");
+        }
+        assert_eq!((waves_name(0).as_str(), waves_name(1).as_str(), waves_name(13).as_str()), ("the weather's own", "0 calm", "12 hurricane"));
+        assert_eq!(weather_names(idx("waves")).0.len(), 14);
+        assert_eq!(WEATHERS[0], 0);
     }
 
     #[test]

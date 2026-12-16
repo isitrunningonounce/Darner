@@ -1865,11 +1865,12 @@ fn click_inner(s: &mut State, hit: dmenu::Hit) {
                 start_capture(s, i);
                 return;
             }
-            // A trainer section's card, Don't tempt me, a trainer action and a vehicle (but
-            // its back arrow): as Enter.
+            // A trainer section's card, Don't tempt me, a trainer action and a vehicle or a
+            // weather (but their back arrow): as Enter.
             if matches!(list.get(item), Some(Item::TrainerFold(_) | Item::TrainerTempt))
                 || (!back && matches!(list.get(item), Some(Item::TrainerVehicle(_))))
-                || matches!(list.get(item), Some(&Item::Trainer(i)) if !super::trainer::is_toggle(i))
+                || matches!(list.get(item), Some(&Item::Trainer(i))
+                    if !super::trainer::is_toggle(i) && !(back && crate::trainer::is_weather(i)))
             {
                 act_on(s, CONFIRM);
                 return;
@@ -2202,6 +2203,10 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                     s.menu.note = super::trainer::set(&s.path, i, on);
                 } else if act & CONFIRM != 0 {
                     s.menu.note = Some(super::trainer::run(i));
+                } else if act & RESET == 0 && crate::trainer::is_weather(i) {
+                    // Left and right step through the weathers the row lists.
+                    crate::trainer::step_weather_row(i, back);
+                    s.menu.note = Some(super::trainer::label(i));
                 }
             }
             Some(&Item::TrainerFold(k)) => {
