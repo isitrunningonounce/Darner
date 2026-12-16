@@ -4909,6 +4909,8 @@ fn lookup(address: u64, len: u64, end: u64) -> Option<Arc<Shadow>> {
             (key, Seen::of(entry), plan)
         };
         let bytes = seen.end - key.0;
+        // `DARNER_BUFFER_AHEAD`: this fetch makes a copy.
+        crate::bufahead::creating();
         // Made with no lock held.
         let copy = match plan {
             Plan::Uploaded(object) => Arc::new(Shadow::uploaded_copy(object)?),
@@ -5354,6 +5356,8 @@ fn loose(address: u64, end: u64, unsized_ask: bool) -> Option<Arc<Shadow>> {
         note(shadow);
         return Some(shadow.clone());
     }
+    // `DARNER_BUFFER_AHEAD`: this fetch makes a copy.
+    crate::bufahead::creating();
     // Memory the GPU owns: a window of its own in the card's memory, kept
     // for the run. Outside buffers there it shows bytes no buffer's copy
     // shares (said once: no such ask is expected, the title's pool holds
