@@ -174,12 +174,49 @@ fn look() -> (Option<Figures>, u64) {
     });
     l.heaps = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps);
     PLACED_SINCE.store(0, Relaxed);
+    note_pressure(l.figures);
     (l.frame, l.at) = (frame, Some(Instant::now()));
     add(LOOKS, 1);
     if l.figures.is_some_and(|f| f.used > f.target()) {
         add(LOOKS_OVER, 1);
     }
     (l.figures, l.heaps)
+}
+
+/// The share of the budget, percent, from which the card counts as near
+/// it ([`near_budget`]).
+pub(crate) const NEAR_PCT: u64 = 90;
+
+/// Whether the card's use is near or over its budget: at [`NEAR_PCT`] of
+/// it, or past the target (which lies under that on a small budget).
+pub(crate) fn near_budget(f: &Figures) -> bool {
+    f.used >= f.budget / 100 * NEAR_PCT || f.used > f.target()
+}
+
+/// [`near_budget`] at the last look, and the use and the budget then
+/// (bytes; 0 before figures): read by the heaps of placed buffers
+/// (`crate::heaps`, `DARNER_HEAPS_GIVE_BACK`) with no lock and no call.
+static NEAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static NEAR_USED: AtomicU64 = AtomicU64::new(0);
+static NEAR_BUDGET: AtomicU64 = AtomicU64::new(0);
+
+fn note_pressure(figures: Option<Figures>) {
+    NEAR.store(figures.as_ref().is_some_and(near_budget), Relaxed);
+    if let Some(f) = figures {
+        NEAR_USED.store(f.used, Relaxed);
+        NEAR_BUDGET.store(f.budget, Relaxed);
+    }
+}
+
+/// Whether the card was near or over its budget at the last look
+/// ([`near_budget`]); false with no figures. One atomic load.
+pub(crate) fn pressed() -> bool {
+    NEAR.load(Relaxed)
+}
+
+/// The use and the budget at the last look, bytes (0 before figures).
+pub(crate) fn pressure_figures() -> (u64, u64) {
+    (NEAR_USED.load(Relaxed), NEAR_BUDGET.load(Relaxed))
 }
 
 /// The card's memory as the layer goes by it this frame; `None`: the
