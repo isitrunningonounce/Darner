@@ -174,7 +174,7 @@ pub const ACTIONS: &[Def] = &[
     a("wind", W),
     a("weather_cycle", W),
     a("waves", W),
-    a("flood_next", W),
+    a("sea_level", W),
     t("blackout", W),
     t("keep_area_clear", W),
     a("nuke_waypoint", W),
@@ -659,7 +659,8 @@ struct Row {
 static WIND_PICK: AtomicUsize = AtomicUsize::new(0);
 static CYCLE_PICK: AtomicUsize = AtomicUsize::new(0);
 
-const ROWS: [Row; 4] = [
+const ROWS: [Row; 5] = [
+    Row { key: "sea_level", steps: SEA_LEVELS.len(), pick: &SEA_PICK, name: sea_name, done: "trainer.done.sea" },
     Row { key: "waves", steps: SEAS.len() + 1, pick: &WAVES_PICK, name: waves_name, done: "trainer.done.waves" },
     Row { key: "time_of_day", steps: TIMES.len(), pick: &TIME_PICK, name: time_name, done: "trainer.done.time" },
     Row { key: "wind", steps: WINDS.len(), pick: &WIND_PICK, name: wind_name, done: "trainer.done.wind" },
@@ -823,7 +824,7 @@ fn step_group(g: usize, from: usize, back: bool) -> usize {
 pub fn step_weather_row(i: usize, back: bool) {
     if let Some(row) = row_of(i) {
         let s = row.pick.load(Ordering::Relaxed) % row.steps;
-        let to = if row.key == "wind" {
+        let to = if matches!(row.key, "wind" | "sea_level") {
             // A slider: it stops at the ends.
             if back { s.saturating_sub(1) } else { (s + 1).min(row.steps - 1) }
         } else if back {
@@ -893,6 +894,38 @@ fn hold_waves() {
         if call(N::OverrideOceanBeaufortScale, &[b as u32 as u64, u64::from(b >= 0)]).is_some() {
             WAVES_SET.store(want, Ordering::Relaxed);
         }
+    }
+}
+
+/// The Sea level slider's levels, in metres from the title's own: drained in 5 m steps down to
+/// 100 m; flooded in half-metre steps up to 2 m, the most the title still draws the sea's
+/// surface at (from 3 m it floats boats and swims on water it no longer draws).
+const SEA_LEVELS: [f32; 25] = {
+    let mut levels = [0.0; 25];
+    let mut i = 0;
+    while i < levels.len() {
+        levels[i] = if i <= SEA_NORMAL { -100.0 + 5.0 * i as f32 } else { 0.5 * (i - SEA_NORMAL) as f32 };
+        i += 1;
+    }
+    levels
+};
+/// The title's own sea level among [`SEA_LEVELS`].
+const SEA_NORMAL: usize = 20;
+/// The sea level picked, and the one the script thread last set.
+static SEA_PICK: AtomicUsize = AtomicUsize::new(SEA_NORMAL);
+static SEA_SET: AtomicUsize = AtomicUsize::new(SEA_NORMAL);
+
+/// The Sea level slider: drained on the left, flooded on the right, `|` the title's own level.
+fn sea_name(i: usize) -> String {
+    let bar: String = (0..SEA_LEVELS.len()).map(|at| if at == i { 'O' } else if at == SEA_NORMAL { '|' } else { '-' }).collect();
+    format!("[{bar}]")
+}
+
+/// Sets the sea level picked, once per change, on the script thread.
+fn hold_sea() {
+    let pick = SEA_PICK.load(Ordering::Relaxed) % SEA_LEVELS.len();
+    if pick != SEA_SET.load(Ordering::Relaxed) && call(N::SetGlobalWaterHeightOffset, &[f(SEA_LEVELS[pick])]).is_some() {
+        SEA_SET.store(pick, Ordering::Relaxed);
     }
 }
 
@@ -1151,6 +1184,7 @@ pub(crate) fn tick() {
     hold_wind();
     hold_time();
     hold_waves();
+    hold_sea();
     let t = guard.get_or_insert_with(Thread::default);
     (|mut t: &mut Thread| {
         if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() && t.untrack.is_none() && spawn == 0 && pick == usize::MAX {
@@ -1418,6 +1452,12 @@ fn run(t: &mut Thread, c: &Ctx, key: &str) -> &'static str {
         "wind" | "weather_cycle" | "waves" => {
             step_weather_row(idx(key), false);
             row_of(idx(key)).map_or("trainer.done.weather", |r| r.done)
+        }
+        // Enter steps up, and back to normal from the top.
+        "sea_level" => {
+            let s = SEA_PICK.load(Ordering::Relaxed) % SEA_LEVELS.len();
+            SEA_PICK.store(if s + 1 < SEA_LEVELS.len() { s + 1 } else { SEA_NORMAL }, Ordering::Relaxed);
+            "trainer.done.sea"
         }
         "waypoint" => {
 
@@ -2356,7 +2396,19 @@ mod tests {
         let (h, m, s) = pc_clock();
         assert!(h < 24 && m < 60 && s < 61);
         assert!(ACTIONS[idx("sync_clock")].toggle);
-        for gone in ["freeze_time", "no_rain", "lightning"] {
+        // Sea level: a slider that stops at its ends, `|` at the title's own level.
+        let sea = idx("sea_level");
+        assert_eq!(weather_names(sea).0[SEA_NORMAL], format!("[{}O{}]", "-".repeat(20), "-".repeat(4)));
+        assert_eq!((SEA_LEVELS[0], SEA_LEVELS[SEA_NORMAL - 1], SEA_LEVELS[SEA_NORMAL], SEA_LEVELS[SEA_NORMAL + 1], SEA_LEVELS[24]), (-100.0, -5.0, 0.0, 0.5, 2.0));
+        let before = SEA_PICK.load(Ordering::Relaxed);
+        SEA_PICK.store(0, Ordering::Relaxed);
+        step_weather_row(sea, true);
+        assert_eq!(SEA_PICK.load(Ordering::Relaxed), 0);
+        SEA_PICK.store(SEA_LEVELS.len() - 1, Ordering::Relaxed);
+        step_weather_row(sea, false);
+        assert_eq!(SEA_PICK.load(Ordering::Relaxed), SEA_LEVELS.len() - 1);
+        SEA_PICK.store(before, Ordering::Relaxed);
+        for gone in ["freeze_time", "no_rain", "lightning", "flood_next"] {
             assert!(!ACTIONS.iter().any(|d| d.key == gone), "{gone}");
         }
         assert_eq!((waves_name(0).as_str(), waves_name(1).as_str(), waves_name(13).as_str()), ("the weather's own", "0 calm", "12 hurricane"));

@@ -24,7 +24,6 @@ pub(super) struct State {
     hide_player: u64,
     lights: usize,
     hazards: bool,
-    flood: usize,
     suspect: usize,
     cutscene_since: Option<Instant>,
     fail: Option<(Instant, bool)>,
@@ -71,8 +70,6 @@ const SKIP_WINDOW: Duration = Duration::from_secs(30);
 const CRIME_TIERS: [u32; 7] = [0, 0xdce6_e966, 0xb846_a9f9, 0x7989_9614, 0x622e_eb4e, 0x5d81_effb, 0x9326_a70c];
 /// Car lights: the title's own, on, off.
 const LIGHTS: [u64; 3] = [0, 2, 1];
-/// Water raised by this many metres.
-const FLOOD: [f32; 5] = [0.0, 2.0, 5.0, 10.0, 25.0];
 /// Screen looks: the title's timecycle modifiers (0: none).
 const LOOKS: [u32; 15] = [
     0, 0x35e3_b679, 0x00ab_9944, 0x3975_0ada, 0x654f_85d1, 0xdc7b_d633, 0x4de3_5220, 0xd554_bce7, 0x41fe_5d25,
@@ -615,11 +612,6 @@ pub(super) fn run(t: &mut Thread, c: &Ctx, key: &str) -> Option<&'static str> {
             s.suspect = n;
             "trainer.done.suspect_stars"
         }
-        "flood_next" => {
-            s.flood = (s.flood + 1) % FLOOD.len();
-            call(N::SetGlobalWaterHeightOffset, &[f(FLOOD[s.flood])]);
-            "trainer.done.flood"
-        }
         "screen_look_next" => {
             clear_look(s);
             s.look = (s.look + 1) % LOOKS.len();
@@ -840,7 +832,7 @@ mod tests {
 
     #[test]
     fn the_cycles_start_at_the_titles_own() {
-        assert_eq!((LIGHTS[0], FLOOD[0], LOOKS[0], CRIME_TIERS[0]), (0, 0.0, 0, 0));
+        assert_eq!((LIGHTS[0], LOOKS[0], CRIME_TIERS[0]), (0, 0, 0));
     }
 }
 
