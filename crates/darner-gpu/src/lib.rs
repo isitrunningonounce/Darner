@@ -31,6 +31,8 @@ pub mod rebar_pool;
 pub mod framewaits;
 #[cfg(feature = "aftermath")]
 mod aftermath;
+// `DARNER_D3D_BG_IDLE`: the D3D12 runtime's background compile threads at idle priority.
+mod bgidle;
 mod allocators;
 mod askwhy;
 mod texheap;

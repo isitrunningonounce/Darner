@@ -63,6 +63,10 @@ use std::sync::{Mutex, OnceLock};
 use crate::modules::files::host;
 use crate::{HleModule, hle_export};
 
+// `DARNER_RECORD_SIDE`: the render and recording threads' priority.
+#[path = "recordside.rs"]
+mod recordside;
+
 /// `GROUP_AFFINITY`.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -268,6 +272,17 @@ pub fn start() {
         #[cfg(feature = "diagnostics")]
         darner_gpu::on_report(report);
     }
+    recordside::start(held_level());
+    tracing::info!(
+        "priority boost (DARNER_PRIORITY_BOOST={}): {}; the process's wake boost is {} now",
+        if keep_boost() { "keep" } else { "0" },
+        if keep_boost() {
+            "the title's calls asking the wake boost off are answered done and not passed on"
+        } else {
+            "the title's calls are passed on as asked"
+        },
+        boost_now_text()
+    );
 }
 
 /// The processors the title's threads and the layer's frame threads are
@@ -342,9 +357,79 @@ fn current_thread() -> *mut c_void {
 }
 
 /// Binds the calling thread, one that runs title code, where the title's
-/// threads run (the module's text). Called first by such a thread.
+/// threads run (the module's text), and gives it the console's floating
+/// point mode ([`console_float_mode`]). Called first by such a thread.
 pub fn title_thread() {
+    console_float_mode();
     bind(current_thread(), Side::Title);
+}
+
+/// Whether a switch that is on by default stays on: unset, or anything but
+/// `0` / `off` (trimmed, any case).
+fn default_on(value: Option<&std::ffi::OsStr>) -> bool {
+    value
+        .and_then(|v| v.to_str())
+        .map(str::trim)
+        .is_none_or(|v| v != "0" && !v.eq_ignore_ascii_case("off"))
+}
+
+/// MXCSR's flush-to-zero (results) and denormals-are-zero (inputs) bits.
+const FTZ_DAZ: u32 = 0x8000 | 0x0040;
+
+/// Whether title threads get [`FTZ_DAZ`] (`DARNER_DENORMALS`, on by
+/// default; `0` leaves the host's mode).
+fn flush_denormals() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = default_on(std::env::var_os("DARNER_DENORMALS").as_deref());
+        tracing::info!(
+            on,
+            "title threads: denormal floats flushed to zero as on the console (DARNER_DENORMALS; 0 turns it off)"
+        );
+        on
+    })
+}
+
+/// Sets flush-to-zero and denormals-are-zero on the calling thread, as the
+/// console runs title code. A Windows thread starts with both off; title
+/// code that decays values towards zero (audio tails and filters, physics
+/// and animation blends) then works on denormal floats, which the processor
+/// handles 10 to 100 times slower.
+pub fn console_float_mode() {
+    if flush_denormals() {
+        set_ftz_daz();
+    }
+}
+
+/// [`FTZ_DAZ`] on for the calling thread.
+fn set_ftz_daz() {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut csr = 0u32;
+        // SAFETY: reads and writes this thread's SSE control word; only the
+        // two denormal bits change.
+        unsafe {
+            std::arch::asm!("stmxcsr [{}]", in(reg) &raw mut csr, options(nostack));
+            csr |= FTZ_DAZ;
+            std::arch::asm!("ldmxcsr [{}]", in(reg) &raw const csr, options(nostack));
+        }
+    }
+}
+
+/// A title thread's start routine and its parameter, for [`title_start`].
+struct Start {
+    start: extern "system" fn(*mut c_void) -> u32,
+    parameter: *mut c_void,
+}
+
+/// Where a title image's new thread starts: the console's floating point
+/// mode first, then the title's own start routine.
+extern "system" fn title_start(start: *mut c_void) -> u32 {
+    // SAFETY: made by `CreateThread` below with `Box::into_raw`, for this
+    // thread alone.
+    let Start { start, parameter } = *unsafe { Box::from_raw(start.cast::<Start>()) };
+    console_float_mode();
+    start(parameter)
 }
 
 /// [`title_thread`] for a thread of the layer's that does a frame's work
@@ -387,12 +472,38 @@ pub extern "system" fn CreateThread(
     id: *mut u32,
 ) -> *mut c_void {
     let create = host!("kernel32.dll", "CreateThread": extern "system" fn(*const c_void, usize, *const c_void, *mut c_void, u32, *mut u32) -> *mut c_void);
-    if bound_to().is_none() {
-        return create(attributes, stack, start, parameter, flags, id);
+    let original = (start as usize, parameter as usize);
+    // The title's start routine behind ours, which sets the console's
+    // floating point mode first ([`title_start`]).
+    let (start, parameter, wrapped) = if !start.is_null() && flush_denormals() {
+        // SAFETY: the title passes a thread start routine.
+        let routine = unsafe { std::mem::transmute::<*const c_void, extern "system" fn(*mut c_void) -> u32>(start) };
+        let wrapped = Box::into_raw(Box::new(Start { start: routine, parameter }));
+        (title_start as *const c_void, wrapped.cast::<c_void>(), Some(wrapped))
+    } else {
+        (start, parameter, None)
+    };
+    let free_if_not_made = |thread: *mut c_void| {
+        if thread.is_null()
+            && let Some(wrapped) = wrapped
+        {
+            // SAFETY: no thread was made to take it.
+            drop(unsafe { Box::from_raw(wrapped) });
+        }
+        thread
+    };
+    // (By the title's own start and parameter, not ours.)
+    let class = if recordside::on() { recordside::title_class(original.0, original.1) } else { None };
+    if bound_to().is_none() && !recordside::on() {
+        return free_if_not_made(create(attributes, stack, start, parameter, flags, id));
     }
-    let thread = create(attributes, stack, start, parameter, flags | CREATE_SUSPENDED, id);
+    let thread = free_if_not_made(create(attributes, stack, start, parameter, flags | CREATE_SUSPENDED, id));
     if thread.is_null() {
         return thread;
+    }
+    if recordside::on() {
+        // (Before it runs.)
+        recordside::created(thread, class, held_level());
     }
     bind(thread, Side::Title);
     if flags & CREATE_SUSPENDED == 0 {
@@ -580,11 +691,25 @@ fn priority_rules() -> (bool, Option<i32>) {
     })
 }
 
-/// The title's thread priority: [`title_priority`]. Each value the title asks
-/// for is logged once.
+/// The level `DARNER_RECORD_SIDE` holds the render and recording threads
+/// at: the job pools' (highest), through [`title_priority`]'s rules as the
+/// job pools' own asks are.
+fn held_level() -> i32 {
+    let (raise, max) = priority_rules();
+    title_priority(recordside::HIGHEST, raise, max)
+}
+
+/// The title's thread priority: [`title_priority`], or the held level for a
+/// thread `DARNER_RECORD_SIDE` holds. Each value the title asks for is
+/// logged once.
 pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32 {
     static ASKED: Mutex<Vec<i32>> = Mutex::new(Vec::new());
     let (raise, max) = priority_rules();
+    if recordside::on()
+        && let Some(done) = recordside::title_priority(thread, priority, held_level())
+    {
+        return done;
+    }
     let given = title_priority(priority, raise, max);
     {
         let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
@@ -597,6 +722,72 @@ pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> 
     set(thread, given)
 }
 
+/// Whether the title's calls asking the host's wake boost off are answered
+/// done and not passed on (`DARNER_PRIORITY_BOOST`, on by default; `0`
+/// passes them on as asked). The title turns the boost off for its whole
+/// process at its start, so the layer's threads lose it too: a thread woken
+/// from a wait (a fence, an event the title or the layer signals) then waits
+/// for its turn at its base priority instead of running at once. A call
+/// asking the boost on is passed on either way.
+fn keep_boost() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| default_on(std::env::var_os("DARNER_PRIORITY_BOOST").as_deref()))
+}
+
+/// The title's boost calls (process, thread): all, those not passed on.
+static BOOST_CALLS: [[AtomicU64; 2]; 2] = [const { [const { AtomicU64::new(0) }; 2] }; 2];
+
+/// This process's wake boost now: "on", "off" or "not told".
+fn boost_now_text() -> &'static str {
+    let process = host!("kernel32.dll", "GetCurrentProcess": extern "system" fn() -> *mut c_void)();
+    let get = host!("kernel32.dll", "GetProcessPriorityBoost": extern "system" fn(*mut c_void, *mut i32) -> i32);
+    let mut disabled = 0i32;
+    match get(process, &mut disabled) {
+        0 => "not told",
+        _ if disabled != 0 => "off",
+        _ => "on",
+    }
+}
+
+/// Counts a title boost call of `kind` (0 process, 1 thread), and whether
+/// it is held (answered done, not passed on); says the first few.
+fn boost_call(kind: usize, disable: i32) -> bool {
+    let held = disable != 0 && keep_boost();
+    let n = BOOST_CALLS[kind][0].fetch_add(1, Relaxed);
+    if held {
+        BOOST_CALLS[kind][1].fetch_add(1, Relaxed);
+    }
+    if n < 4 {
+        tracing::info!(
+            disable,
+            held,
+            calls = n + 1,
+            boost_now = boost_now_text(),
+            "priority boost (DARNER_PRIORITY_BOOST={}): the title's {}{}",
+            if keep_boost() { "keep" } else { "0" },
+            ["SetProcessPriorityBoost", "SetThreadPriorityBoost"][kind],
+            if held { " asks the wake boost off; answered done, not passed on" } else { ", passed on as asked" }
+        );
+    }
+    held
+}
+
+/// The title's `SetProcessPriorityBoost` ([`keep_boost`]).
+pub extern "system" fn SetProcessPriorityBoost(process: *mut c_void, disable: i32) -> i32 {
+    if boost_call(0, disable) {
+        return 1;
+    }
+    host!("kernel32.dll", "SetProcessPriorityBoost": extern "system" fn(*mut c_void, i32) -> i32)(process, disable)
+}
+
+/// The title's `SetThreadPriorityBoost` ([`keep_boost`]).
+pub extern "system" fn SetThreadPriorityBoost(thread: *mut c_void, disable: i32) -> i32 {
+    if boost_call(1, disable) {
+        return 1;
+    }
+    host!("kernel32.dll", "SetThreadPriorityBoost": extern "system" fn(*mut c_void, i32) -> i32)(thread, disable)
+}
+
 pub(crate) fn module() -> HleModule {
     HleModule {
         name: "placement",
@@ -606,7 +797,14 @@ pub(crate) fn module() -> HleModule {
             "api-ms-win-core-processtopology-*",
             "api-ms-win-core-processthreads-*",
         ],
-        exports: vec![hle_export!(SetThreadGroupAffinity), hle_export!(SetThreadAffinityMask), hle_export!(CreateThread), hle_export!(SetThreadPriority)],
+        exports: vec![
+            hle_export!(SetThreadGroupAffinity),
+            hle_export!(SetThreadAffinityMask),
+            hle_export!(CreateThread),
+            hle_export!(SetThreadPriority),
+            hle_export!(SetProcessPriorityBoost),
+            hle_export!(SetThreadPriorityBoost),
+        ],
     }
 }
 
@@ -614,6 +812,17 @@ pub(crate) fn module() -> HleModule {
 mod tests {
     use super::{CONSOLE_PROCESSORS, Mode, largest_cache_mask, parse_mode, title_priority};
     use std::ffi::OsStr;
+
+    #[test]
+    fn default_on_switches_turn_off_only_for_zero_or_off() {
+        assert!(super::default_on(None));
+        for v in ["1", "on", "", "flush"] {
+            assert!(super::default_on(Some(OsStr::new(v))), "{v:?}");
+        }
+        for v in ["0", " 0 ", "off", "OFF", "0\r"] {
+            assert!(!super::default_on(Some(OsStr::new(v))), "{v:?}");
+        }
+    }
 
     #[test]
     fn title_priorities_raise_idle_and_lowest_only() {
@@ -738,5 +947,79 @@ mod tests {
     #[test]
     fn no_l3_cache_data_returns_an_empty_mask() {
         assert_eq!(largest_cache_mask(&[], u64::MAX), 0);
+    }
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+mod float_mode_tests {
+    use super::*;
+
+    fn mxcsr() -> u32 {
+        let mut csr = 0u32;
+        // SAFETY: reads this thread's SSE control word.
+        unsafe { std::arch::asm!("stmxcsr [{}]", in(reg) &raw mut csr, options(nostack)) };
+        csr
+    }
+
+    extern "system" fn report(out: *mut c_void) -> u32 {
+        // A denormal times one: kept with the bits off, zero with them on.
+        let tiny = std::hint::black_box(f32::from_bits(1));
+        // SAFETY: the test passes a `[u32; 2]` that outlives the thread.
+        unsafe { out.cast::<[u32; 2]>().write([mxcsr(), (tiny * std::hint::black_box(1.0f32)).to_bits()]) };
+        7
+    }
+
+    /// With the switch on (unset in tests), the title's call asking the
+    /// process's wake boost off is answered done and the boost stays as it was.
+    #[test]
+    fn a_boost_off_call_is_answered_and_not_passed_on() {
+        let process = host!("kernel32.dll", "GetCurrentProcess": extern "system" fn() -> *mut c_void)();
+        let get = host!("kernel32.dll", "GetProcessPriorityBoost": extern "system" fn(*mut c_void, *mut i32) -> i32);
+        let mut before = 0i32;
+        assert!(get(process, &mut before) != 0);
+        assert_eq!(SetProcessPriorityBoost(process, 1), 1);
+        let mut after = 0i32;
+        assert!(get(process, &mut after) != 0);
+        if keep_boost() {
+            assert_eq!(after, before, "the boost was changed");
+        }
+        assert_eq!(SetThreadPriorityBoost(current_thread(), 1), 1);
+        if !keep_boost() {
+            SetProcessPriorityBoost(process, before);
+        }
+    }
+
+    /// The float mode flushes denormals on the thread that sets it.
+    #[test]
+    fn ftz_daz_flushes_denormals() {
+        let seen = std::thread::spawn(|| {
+            set_ftz_daz();
+            let mut seen = [0u32; 2];
+            report((&raw mut seen).cast());
+            seen
+        })
+        .join()
+        .unwrap();
+        assert_eq!(seen[0] & FTZ_DAZ, FTZ_DAZ, "mxcsr {:#x}", seen[0]);
+        assert_eq!(seen[1], 0, "the denormal was kept");
+    }
+
+    /// A title thread's own routine gets its parameter and gives its exit
+    /// code (wrapped or not, by `DARNER_DENORMALS`), flushed when the switch is on.
+    #[test]
+    fn title_threads_start_as_asked() {
+        let mut seen = [0u32; 2];
+        let thread = CreateThread(std::ptr::null(), 0, report as *const c_void, (&raw mut seen).cast(), 0, std::ptr::null_mut());
+        assert!(!thread.is_null());
+        let wait = host!("kernel32.dll", "WaitForSingleObject": extern "system" fn(*mut c_void, u32) -> u32);
+        let code = host!("kernel32.dll", "GetExitCodeThread": extern "system" fn(*mut c_void, *mut u32) -> i32);
+        assert_eq!(wait(thread, 10_000), 0);
+        let mut exit = 0;
+        assert!(code(thread, &mut exit) != 0);
+        assert_eq!(exit, 7);
+        if flush_denormals() {
+            assert_eq!(seen[0] & FTZ_DAZ, FTZ_DAZ, "mxcsr {:#x}", seen[0]);
+        }
+        host!("kernel32.dll", "CloseHandle": extern "system" fn(*mut c_void) -> i32)(thread);
     }
 }
