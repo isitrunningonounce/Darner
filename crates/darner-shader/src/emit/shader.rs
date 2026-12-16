@@ -825,12 +825,26 @@ impl Shader {
     pub fn finish(mut self) -> Vec<u8> {
         let ud_size = (self.user_data * 4).next_multiple_of(16);
         self.fix_user_data_size(ud_size);
+        // `DARNER_FAST_FP` (`super::fast_fp`): `fast` where the writer may, the
+        // position, depth, clip and cull outputs' cones kept strict (`bitcode::fastfp`).
+        if super::fast_fp() {
+            self.m.set_fast_fp(true);
+            let strict = self
+                .outputs
+                .iter()
+                .enumerate()
+                .filter(|(_, o)| super::bitcode::strict_kind(u32::from(o.kind)))
+                .map(|(id, _)| id as u32);
+            self.m.set_strict_outputs(strict.collect());
+        }
         // The clean-up, before anything is declared about the code: a
         // feature whose last use it removed must not be declared (the
         // validator compares the flags with what the code uses).
         let passes = super::shader_opt() & super::bitcode::opt::MODULE;
         if passes != 0 {
-            self.m.optimise(passes);
+            // (`SCAN` asks for a compute program that requires waves of 32.)
+            let wave32 = self.threads.is_some() && self.mesh.is_none() && self.wave_size == Some(32);
+            self.m.optimise_in(passes, wave32);
             let used = self.m.usage();
             for (flag, used) in [
                 (flags::WAVE_OPS, used.wave_ops),

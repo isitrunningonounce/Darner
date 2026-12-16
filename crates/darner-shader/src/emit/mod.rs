@@ -282,6 +282,72 @@ pub fn early_depth_on() -> bool {
     *ON.get_or_init(|| early_depth_from(std::env::var("DARNER_EARLY_DEPTH").ok().as_deref()))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// For tests on this thread: [`fast_fp`] as if `DARNER_FAST_FP` were unset or `1`
+    /// (`Some(true)`) or `0` (`Some(false)`), whatever the environment says.
+    pub(crate) static TEST_FAST_FP: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// `DARNER_FAST_FP` (on; `0` or `off` turns it off, [`on_by_default`]): the fast float
+/// lowering. LLVM `fast` flags on 32-bit float sums, differences, products and quotients
+/// outside the strict cone (`bitcode/fastfp.rs`: position, depth, layer and viewport
+/// index, clip and cull outputs, NaN and infinity tests, quotients, values that may be
+/// infinite); a 16-bit narrowing as the host's one conversion; float `max`/`min` without
+/// the test that orders -0 below +0; `med3` as a clamp or a median without the NaN rule;
+/// sine and cosine without the exact zeros; a legacy multiply as a plain product where the
+/// program tests no float class and no factor may be infinite (`lower.rs`). With `0`,
+/// every translation is as it was before the switch. Part of the translation: the shader
+/// cache keys on it ([`crate::SWITCHES`]).
+pub(crate) fn fast_fp() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_FAST_FP.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| on_by_default(std::env::var("DARNER_FAST_FP").ok().as_deref()))
+}
+
+/// A translation switch's value where the switch is on by default: off with `0`, `off`,
+/// `false`, `no` or an empty value (trimmed, any case), else on; unset is on.
+fn on_by_default(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "" | "0" | "off" | "false" | "no"))
+}
+
+#[cfg(test)]
+#[test]
+fn on_by_default_is_on_unless_turned_off() {
+    assert!(on_by_default(None));
+    for on in ["1", " 1 ", "on", "ON", "true", "yes"] {
+        assert!(on_by_default(Some(on)), "{on:?}");
+    }
+    for off in ["0", " 0 ", "0\r", "off", " OFF ", "false", "no", ""] {
+        assert!(!on_by_default(Some(off)), "{off:?}");
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// For tests on this thread: [`smem_vec`], whatever the environment says.
+    pub(crate) static TEST_SMEM_VEC: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// `DARNER_SMEM_VEC` (on; `0` turns it off): multi-dword `s_buffer_load_dwordx2/x4/x8/x16`
+/// (SRV, heap-picked buffer, dynamic table constants) and `global_load_dwordx2/x3/x4` emit
+/// vectorized `rawBufferLoad` calls (up to 4 dwords, `mask = (1 << len) - 1, align = 4`)
+/// instead of one 1-dword load (plus offset add, `shifted` wrap check, and `UMin` clamp) per
+/// dword. Matches `buffer_load`'s and `constants_row`'s existing multi-dword `rawBufferLoad`
+/// lowering. Exact: D3D12 `rawBufferLoad` bounds-checks per 32-bit component. Part of the
+/// translation: the shader cache keys on it ([`crate::SWITCHES`]).
+pub fn smem_vec() -> bool {
+    #[cfg(test)]
+    if let Some(v) = TEST_SMEM_VEC.get() {
+        return v;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DARNER_SMEM_VEC").map_or(true, |v| v.trim() != "0"))
+}
+
 /// `DARNER_SHADER_NONUNIFORM_HELPER` (#1118): whether a pixel program's heap handle whose
 /// descriptor address comes from a first-lane read that helper lanes take their own value of
 /// (`lower::Lower::helper_reads_own`) is made with `NonUniformResourceIndex`. On unless `0`.
@@ -318,7 +384,7 @@ fn early_depth_is_on_unless_0() {
 /// is exact, so the switch is for telling a translator fault from a
 /// clean-up fault, and for measuring what the clean-up is worth.
 /// `DARNER_SHADER_OPT`:
-/// - unset: every pass.
+/// - unset: the default passes (127).
 /// - `0`: none (the module as the lowering made it).
 /// - a number (decimal or `0x` hex): those passes; 1 dead code, 2 constants
 ///   and identities, 4 one instruction for one value, 8 what a branch taken
@@ -328,14 +394,78 @@ fn early_depth_is_on_unless_0() {
 ///   64 one read for one place of a buffer the program cannot change,
 ///   over the blocks above it.
 ///
+/// The extra passes (`bitcode::opt::MORE`: all of them by `DARNER_OPT_MORE`, on unless
+/// `0`, added to whatever `DARNER_SHADER_OPT` gives; or by number with
+/// `DARNER_OPT_MORE=0`): 4096 a first-lane loop whose payload the loop does not make, 8192
+/// reads of consecutive dwords as one, 16384 a lookup loop shared out over the lanes
+/// (compute programs of waves of 32), 32768 heap handles made once above the blocks that
+/// make them, 65536 first-lane reads of values every lane holds alike, 131072 raw reads
+/// of the dwords used, 524288 small two-armed branches as selects, 1048576 blocks reached
+/// by one jump joined, 2097152 selects of selects, 4194304 barriers in a row. (262144 runs
+/// nothing: pass 2 does its work.)
+///
 /// Part of the translation: the shader cache keys on it (`darner-gpu`'s
 /// does).
 pub fn shader_opt() -> u32 {
+    #[cfg(test)]
+    if let Some(passes) = TEST_SHADER_OPT.get() {
+        return passes;
+    }
     static PASSES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *PASSES.get_or_init(|| parse_shader_opt(std::env::var("DARNER_SHADER_OPT").ok().as_deref()))
+    let all = *PASSES.get_or_init(|| {
+        let asked = parse_shader_opt(std::env::var("DARNER_SHADER_OPT").ok().as_deref());
+        if opt_more_on(std::env::var("DARNER_OPT_MORE").ok().as_deref()) {
+            asked | bitcode::opt::MORE
+        } else {
+            asked
+        }
+    });
+    // The programs of [`OPT_MORE_HELD`] keep the passes they had.
+    if OPT_MORE_HELD.contains(&by_hash::current_hash()) { all & !bitcode::opt::MORE } else { all }
 }
 
-/// `DARNER_SHADER_OPT`'s value; every pass when it is unset or
+/// Programs the extra passes (`bitcode::opt::MORE`) leave alone: the deferred lighting
+/// pass (flat 8 x 4-pixel blocks in its output were reported with clean-up passes on it)
+/// and a particle compute pass (a buffer's size query and its loads on one view-heap index
+/// fault AMD's compiler while it makes the pipeline; passes that merge values can make one
+/// index of the two the lowering gives them).
+const OPT_MORE_HELD: [u64; 2] = [0xf0c9_1b4d_2578_f5bf, 0xc1ee_e35d_bc50_a9ef];
+
+#[cfg(test)]
+thread_local! {
+    /// The passes [`shader_opt`] gives on this thread, over the switches (tests).
+    pub(crate) static TEST_SHADER_OPT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// `DARNER_OPT_MORE` (on; `0` or `off` turns it off, [`on_by_default`]): [`shader_opt`]
+/// adds every extra pass (`bitcode::opt::MORE`) to what `DARNER_SHADER_OPT` gives. With
+/// `0`, the passes are the default ones (or the number's). Part of the translation: in
+/// [`crate::SWITCHES`].
+fn opt_more_on(value: Option<&str>) -> bool {
+    on_by_default(value)
+}
+
+#[cfg(test)]
+#[test]
+fn the_extra_passes_are_on_unless_turned_off() {
+    assert!(opt_more_on(None));
+    assert!(opt_more_on(Some(" 1 ")));
+    assert!(opt_more_on(Some("on")));
+    assert!(!opt_more_on(Some("0")));
+    assert!(!opt_more_on(Some(" 0 ")));
+    assert!(!opt_more_on(Some("off")));
+    // Not in the passes an unset `DARNER_SHADER_OPT` gives: [`shader_opt`] adds them from
+    // `DARNER_OPT_MORE`, not from `DEFAULT`.
+    assert_eq!(parse_shader_opt(None) & bitcode::opt::MORE, 0);
+    assert_eq!(bitcode::opt::DEFAULT, 0x7F);
+    assert_eq!(parse_shader_opt(None), 0x7F);
+    // By number: each of them alone.
+    assert_eq!(parse_shader_opt(Some("4096")), bitcode::opt::WATERFALL);
+    assert_eq!(parse_shader_opt(Some("0x400000")), bitcode::opt::BARRIERS);
+    assert_eq!(bitcode::opt::MORE & 0x0FFF, 0);
+}
+
+/// `DARNER_SHADER_OPT`'s value; the default passes when it is unset or
 /// unreadable.
 fn parse_shader_opt(value: Option<&str>) -> u32 {
     let parsed = value
@@ -344,7 +474,7 @@ fn parse_shader_opt(value: Option<&str>) -> u32 {
             Some(hex) => u32::from_str_radix(hex, 16).ok(),
             None => v.parse().ok(),
         });
-    parsed.map_or(bitcode::opt::ALL, |n| n & bitcode::opt::ALL)
+    parsed.map_or(bitcode::opt::DEFAULT, |n| n & bitcode::opt::ALL)
 }
 
 /// `DARNER_SHADER_LOOP_LIMIT`'s value; the default when it is unset,
