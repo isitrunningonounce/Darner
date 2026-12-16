@@ -286,8 +286,9 @@ fn gradient_muls_on(native: &NativeProgram, insns: &[gfx10::Instruction], v: u32
 /// ([`find_grid_overlay_branch`]), which was left in it until 2026-12-11: with the
 /// overlay off too, taking the gradient out of the grid alone still left a mismatch
 /// (blocks in the sky), and leaving it in showed blocks at treetops. Both go now
-/// with the composites' when `DARNER_POSTFX_GRID=1` (a test: a run on 2026-12-11 still
-/// showed blocks with both gone, three runs on #1015 showed none). Taken out, it is: three
+/// with the composites' so the brightness the composite looks up is the one the
+/// grid was built from (the old grid translation stays available with
+/// `DARNER_POSTFX_GRID=0` for A/B). Taken out, it is: three
 /// `v_mul_legacy_f32 a = g * c` (`c` last written by an image sample, `g` by
 /// a one-word `v_fmac_f32` lerp on one register) and three `a' = a * h` (`a`
 /// one of those products, `h` a lerp on another register) in the program,
@@ -663,11 +664,13 @@ pub fn postfx_strips_for(container: &[u8], asked: Strips) -> Strips {
     let none = Strips::default();
     // (cheap tests first: this is asked of every shader while a switch is on)
     let composite = container.len() <= 16_384 && container.windows(9).any(|w| w == b"Composite");
-    // With `DARNER_POSTFX_GRID=1` the grid loses what the composites lose (its copies of
-    // the gradient and the overlay), so the brightness the composite looks it up by is the
-    // one it was built from. A test until runs agree: one run on 2026-12-11 still showed
-    // blocks with both gone, three on #1015 (2026-12-11, RTX 5070 Ti) showed none.
-    let grid_on = strength().is_some() || std::env::var_os("DARNER_POSTFX_GRID").is_some_and(|v| v == "1");
+    // The grid loses what the composites lose (its copies of the gradient and the overlay),
+    // so the brightness the composite looks it up by is the one it was built from. Without
+    // this, turning off F1's dark screen edges and screen overlay leaves square grid-sized
+    // blocks in the sky around treetops and birds. `DARNER_POSTFX_GRID=0` keeps the old
+    // grid translation for A/B.
+    let grid_on =
+        strength().is_some() || std::env::var_os("DARNER_POSTFX_GRID").is_none_or(|v| v != "0");
     let grid = (asked.gradient || asked.overlay)
         && grid_on
         && container.len() <= 65_536
@@ -1019,8 +1022,8 @@ mod tests {
     #[test]
     fn the_saved_grid_loses_its_gradient_and_overlay() {
         let Some(dir) = std::env::var_os("DARNER_POSTFX_SAVED") else { return };
-        // (the grid loses them only with `DARNER_POSTFX_GRID=1`)
-        if std::env::var_os("DARNER_POSTFX_GRID").is_none_or(|v| v != "1") {
+        // (`DARNER_POSTFX_GRID=0` keeps the old grid translation; default strips it)
+        if std::env::var_os("DARNER_POSTFX_GRID").is_some_and(|v| v == "0") {
             return;
         }
         let bytes = std::fs::read(std::path::Path::new(&dir).join("fd46520032208bed.compute.cdxil")).unwrap();
