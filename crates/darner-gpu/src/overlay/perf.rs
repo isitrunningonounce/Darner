@@ -181,6 +181,9 @@ pub(super) fn generation() -> (u32, &'static str, bool, bool) {
 
 /// Swap chain presents so far, on either path (the title's frames, and
 /// frame generation's own with them).
+/// The startup surface waits for a successful swap, excluding occluded presents.
+pub static STARTUP_PRESENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 static PRESENTS: AtomicU64 = AtomicU64::new(0);
 
 /// A swap chain present was made.

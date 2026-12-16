@@ -32,12 +32,19 @@ pub(crate) fn storage_for(storage: PathBuf) -> Result<(PathBuf, Option<PathBuf>)
     // F1's benchmark (`darner_hle::optimise`): the hidden Benchmark profile plays only with a job,
     // and a job found at any other start is a run that was cut off (the settings go back).
     let benchmark = darner_hle::optimise::at_start(&data, asked.as_deref());
-    let named = asked.as_deref().and_then(|id| all.iter().find(|p| p.id == id.trim()).cloned());
+    let named = asked
+        .as_deref()
+        .and_then(|id| all.iter().find(|p| p.id == id.trim()).cloned());
     let profile = match named {
         _ if benchmark => profiles::benchmark(),
-        None if asked.as_deref().is_some_and(|a| a.trim() == profiles::BENCHMARK) => all[0].clone(),
+        None if asked
+            .as_deref()
+            .is_some_and(|a| a.trim() == profiles::BENCHMARK) =>
+        {
+            all[0].clone()
+        }
         Some(profile) => profile,
-        None if all.len() > 1 => match window::pick(&data, all) {
+        None if all.len() > 1 => match window::launch(&data, all) {
             Some(profile) => profile,
             None => {
                 println!("profile        none chosen: quitting");
@@ -128,7 +135,9 @@ impl State {
     fn step(&mut self, step: Step) -> After {
         if let Some(name) = &mut self.typing {
             match step {
-                Step::Char(c) if !c.is_control() && name.chars().count() < profiles::NAME_CHARS => name.push(c),
+                Step::Char(c) if !c.is_control() && name.chars().count() < profiles::NAME_CHARS => {
+                    name.push(c)
+                }
                 Step::Erase => {
                     name.pop();
                 }
@@ -163,7 +172,9 @@ impl State {
                 return After::Play;
             }
             Step::Rename => self.typing = Some(self.profiles[self.selected].name.clone()),
-            Step::Delete if self.profiles[self.selected].id == profiles::MAIN => self.note = Some("profiles.delete_first"),
+            Step::Delete if self.profiles[self.selected].id == profiles::MAIN => {
+                self.note = Some("profiles.delete_first")
+            }
             Step::Delete => self.deleting = true,
             Step::Back => return After::Quit,
             Step::Char(_) | Step::Erase => {}
@@ -177,7 +188,10 @@ impl State {
         match profiles::remove(&self.data, &profile.id) {
             Ok(_) => println!("profile        deleted: {} ({})", profile.name, profile.id),
             Err(e) => {
-                println!("profile        not deleted: {} ({}): {e}", profile.name, profile.id);
+                println!(
+                    "profile        not deleted: {} ({}): {e}",
+                    profile.name, profile.id
+                );
                 self.note = Some("profiles.delete_failed");
             }
         }
@@ -190,12 +204,23 @@ impl State {
 fn hint(playstation: bool, typing: bool, deleting: bool) -> String {
     let tr = darner_core::i18n::text;
     if typing {
-        return format!("Enter  {}      Esc  {}", tr("profiles.keep_name"), tr("profiles.cancel"));
+        return format!(
+            "Enter  {}      Esc  {}",
+            tr("profiles.keep_name"),
+            tr("profiles.cancel")
+        );
     }
-    let (confirm, rename, delete, back) =
-        if playstation { ("\u{2715}", "\u{25B3}", "\u{25A1}", "\u{25CB}") } else { ("A", "Y", "X", "B") };
+    let (confirm, rename, delete, back) = if playstation {
+        ("\u{2715}", "\u{25B3}", "\u{25A1}", "\u{25CB}")
+    } else {
+        ("A", "Y", "X", "B")
+    };
     if deleting {
-        return format!("{delete} / Del  {}      {back} / Esc  {}", tr("profiles.delete"), tr("profiles.cancel"));
+        return format!(
+            "{delete} / Del  {}      {back} / Esc  {}",
+            tr("profiles.delete"),
+            tr("profiles.cancel")
+        );
     }
     format!(
         "{confirm} / Enter  {}      {rename} / F2  {}      {delete} / Del  {}      Esc  {}",
@@ -208,7 +233,10 @@ fn hint(playstation: bool, typing: bool, deleting: bool) -> String {
 
 /// The first letter of a name, upper case, for its picture.
 fn initial(name: &str) -> String {
-    name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into())
+    name.chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_else(|| "?".into())
 }
 
 /// The pictures' colours (`Profile::colour`), red, green, blue.
@@ -226,10 +254,10 @@ const COLOURS: [(u8, u8, u8); profiles::COLOURS as usize] = [
 /// Where the pictures are in a client area of `w` by `h` pixels at `scale` (pixels a unit of
 /// 96 dots an inch): each one's centre and radius, the chosen one larger.
 fn layout(w: i32, h: i32, scale: f32, n: usize, selected: usize) -> Vec<(i32, i32, i32)> {
-    let gap = ((230.0 * scale) as i32).min((w - (60.0 * scale) as i32) / n.max(1) as i32);
+    let gap = ((452.0 * scale) as i32).min((w - (60.0 * scale) as i32) / n.max(1) as i32);
     let small = (gap as f32 * 0.30) as i32;
-    let large = (gap as f32 * 0.39) as i32;
-    let y = h * 48 / 100;
+    let large = (gap as f32 * 0.42) as i32;
+    let y = h / 2;
     (0..n)
         .map(|i| {
             let x = w / 2 + (2 * i as i32 - (n as i32 - 1)) * gap / 2;
@@ -239,25 +267,45 @@ fn layout(w: i32, h: i32, scale: f32, n: usize, selected: usize) -> Vec<(i32, i3
 }
 
 #[cfg(windows)]
+mod avatar;
+#[cfg(windows)]
+mod scene;
+#[cfg(windows)]
+mod sound;
+#[cfg(windows)]
+pub(crate) struct LaunchGuard;
+#[cfg(windows)]
+impl Drop for LaunchGuard {
+    fn drop(&mut self) {
+        window::close();
+    }
+}
+
+#[cfg(windows)]
 mod window {
-    use super::{After, COLOURS, State, Step, hint, initial, key_step, layout};
+    use super::sound::{self, Cue};
+    use super::{After, State, Step, avatar, hint, initial, key_step, scene};
+    use darner_gpu::overlay::perf::STARTUP_PRESENT;
     use darner_hle::profiles::Profile;
+    use std::cell::RefCell;
     use std::path::Path;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+    use std::sync::mpsc;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, CreateFontW,
-        DIB_RGB_COLORS, DeleteDC, DeleteObject, DrawTextW, EndPaint, HDC, InvalidateRect, PAINTSTRUCT, SRCCOPY, SelectObject,
-        SetBkMode, SetTextColor,
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CreateCompatibleDC,
+        CreateDIBSection, CreateFontW, DIB_RGB_COLORS, DeleteDC, DeleteObject, DrawTextW, EndPaint,
+        GdiFlush, HDC, InvalidateRect, PAINTSTRUCT, SRCCOPY, SelectObject, SetBkMode, SetTextColor,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
-        GetSystemMetrics, IDC_ARROW, KillTimer, LoadCursorW, LoadIconW, MSG, PostMessageW, PostQuitMessage, RegisterClassExW,
-        SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SetForegroundWindow, SetTimer, ShowWindow, TranslateMessage, WM_APP, WM_CHAR,
-        WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONUP, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_POPUP,
+        CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+        GetClientRect, GetMessageW, GetSystemMetrics, IDC_ARROW, KillTimer, LoadCursorW, LoadIconW,
+        MSG, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW,
+        SetForegroundWindow, SetTimer, ShowWindow, TranslateMessage, WM_APP, WM_CHAR, WM_CLOSE,
+        WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_TIMER,
+        WNDCLASSEXW, WS_POPUP,
     };
 
     const DT_CENTER: u32 = 0x1;
@@ -282,72 +330,70 @@ mod window {
         text.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    /// Pixels a unit: the screen's scaling, and no less than the screen's height over 1080,
-    /// so that the choice is as large on a television across the room.
-    fn scale() -> f32 {
-        // SAFETY: plain queries.
-        let (dpi, height) = unsafe { (GetDpiForSystem() as f32, GetSystemMetrics(SM_CYSCREEN) as f32) };
-        (dpi.max(96.0) / 96.0).max(height / 1080.0)
+    thread_local! {
+        static CHOICE: RefCell<Option<mpsc::Sender<Option<Profile>>>> = const { RefCell::new(None) };
+        static SOUND: RefCell<Option<mpsc::Sender<Cue>>> = const { RefCell::new(None) };
+        static SCENE: RefCell<scene::Scene> = RefCell::new(scene::Scene::default());
+    }
+    fn cue(c: Cue) {
+        SOUND.with_borrow(|tx| {
+            if let Some(tx) = tx {
+                let _ = tx.send(c);
+            }
+        });
+    }
+
+    pub(super) fn close() {
+        let hwnd = WINDOW.load(Ordering::Acquire);
+        if hwnd != 0 {
+            // SAFETY: the picker thread owns the window and processes its close message.
+            unsafe {
+                PostMessageW(hwnd as HWND, WM_CLOSE, 0, 0);
+            }
+        }
+    }
+
+    pub(super) fn launch(data: &Path, profiles: Vec<Profile>) -> Option<Profile> {
+        let data = data.to_owned();
+        let (tx, rx) = mpsc::channel();
+        STARTUP_PRESENT.store(false, Ordering::Release);
+        std::thread::Builder::new()
+            .name("profile launch".into())
+            .spawn(move || {
+                CHOICE.replace(Some(tx.clone()));
+                let result = pick(&data, profiles);
+                let _ = tx.send(result);
+            })
+            .ok()?;
+        rx.recv().ok().flatten()
+    }
+
+    static DIALOG: AtomicBool = AtomicBool::new(false);
+
+    fn choose_picture(hwnd: HWND) {
+        let Some((data, id)) = state()
+            .as_ref()
+            .filter(|s| s.typing.is_none() && !s.deleting)
+            .map(|s| (s.data.clone(), s.profiles[s.selected].id.clone()))
+        else {
+            return;
+        };
+        if DIALOG.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        // Never hold the state lock across a native dialog's nested message loop.
+        let result = avatar::choose(hwnd, &data, &id);
+        if result == Ok(true) {
+            SCENE.with_borrow_mut(|scene| scene.clear_images());
+        }
+        if let Some(s) = state().as_mut() {
+            s.note = result.err().map(|_| "profiles.picture_failed");
+        }
+        DIALOG.store(false, Ordering::Release);
     }
 
     const fn colour(r: u32, g: u32, b: u32) -> u32 {
         r | g << 8 | b << 16
-    }
-
-    /// One pixel of the bitmap (`0x00RRGGBB`) with `over` laid on it by `cover` (0 to 1).
-    fn blend(under: u32, over: (f32, f32, f32), cover: f32) -> u32 {
-        let mix = |shift: u32, c: f32| {
-            let u = (under >> shift & 0xFF) as f32;
-            ((u + (c - u) * cover).round().clamp(0.0, 255.0) as u32) << shift
-        };
-        mix(16, over.0) | mix(8, over.1) | mix(0, over.2)
-    }
-
-    /// The background: a dark blue that fades to near black downwards, lighter in the middle.
-    fn background(pixels: &mut [u32], w: usize, h: usize) {
-        for y in 0..h {
-            let t = y as f32 / h.max(1) as f32;
-            let row = &mut pixels[y * w..(y + 1) * w];
-            for (x, pixel) in row.iter_mut().enumerate() {
-                let s = (x as f32 / w.max(1) as f32 - 0.5).abs() * 2.0;
-                let glow = (1.0 - s * s).max(0.0) * (1.0 - (t - 0.45).abs() * 1.6).max(0.0);
-                let r = 6.0 + 10.0 * glow;
-                let g = 12.0 + 26.0 * glow + 8.0 * (1.0 - t);
-                let b = 28.0 + 62.0 * glow + 26.0 * (1.0 - t);
-                *pixel = (r as u32) << 16 | (g as u32) << 8 | b as u32;
-            }
-        }
-    }
-
-    /// A smooth disc of `rgb` (lighter at its top) at (`cx`, `cy`), and for the chosen one a
-    /// white ring around it.
-    fn disc(pixels: &mut [u32], w: usize, h: usize, (cx, cy, radius): (i32, i32, i32), rgb: (u8, u8, u8), ring: bool, dim: bool) {
-        let s = scale();
-        let (gap, thick) = (5.0 * s, 3.5 * s);
-        let reach = radius as f32 + gap + thick + 2.0;
-        let (x0, x1) = ((cx as f32 - reach).max(0.0) as usize, ((cx as f32 + reach) as usize).min(w.saturating_sub(1)));
-        let (y0, y1) = ((cy as f32 - reach).max(0.0) as usize, ((cy as f32 + reach) as usize).min(h.saturating_sub(1)));
-        let fade = if dim { 0.62 } else { 1.0 };
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                let (dx, dy) = (x as f32 - cx as f32, y as f32 - cy as f32);
-                let d = (dx * dx + dy * dy).sqrt();
-                let at = y * w + x;
-                let inside = (radius as f32 + 0.5 - d).clamp(0.0, 1.0);
-                if inside > 0.0 {
-                    let light = (1.12 - 0.34 * (dy / radius as f32 + 1.0) / 2.0) * fade;
-                    let c = (f32::from(rgb.0) * light, f32::from(rgb.1) * light, f32::from(rgb.2) * light);
-                    pixels[at] = blend(pixels[at], c, inside);
-                }
-                if ring {
-                    let inner = radius as f32 + gap;
-                    let cover = (d - inner + 0.5).clamp(0.0, 1.0) * (inner + thick + 0.5 - d).clamp(0.0, 1.0);
-                    if cover > 0.0 {
-                        pixels[at] = blend(pixels[at], (255.0, 255.0, 255.0), cover);
-                    }
-                }
-            }
-        }
     }
 
     /// # Safety
@@ -355,13 +401,38 @@ mod window {
     unsafe fn text(dc: HDC, what: &str, r: RECT, size: f32, weight: i32, colour: u32) {
         unsafe {
             let chinese = darner_core::i18n::language().starts_with("zh");
-            let face = wide(if chinese { "Microsoft YaHei UI" } else { "Segoe UI" });
-            let font = CreateFontW(-((size * scale()) as i32), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
+            let face = wide(if chinese {
+                "Microsoft YaHei UI"
+            } else {
+                "Segoe UI"
+            });
+            let font = CreateFontW(
+                -((size) as i32),
+                0,
+                0,
+                0,
+                weight,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                5,
+                0,
+                face.as_ptr(),
+            );
             let old = SelectObject(dc, font);
             SetTextColor(dc, colour);
             let mut r = r;
             let w = wide(what);
-            DrawTextW(dc, w.as_ptr(), -1, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            DrawTextW(
+                dc,
+                w.as_ptr(),
+                -1,
+                &mut r,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+            );
             SelectObject(dc, old);
             DeleteObject(font);
         }
@@ -370,6 +441,19 @@ mod window {
     /// # Safety
     /// `dc` is the window's device context, `client` its client area.
     unsafe fn paint(dc: HDC, client: &RECT) {
+        SCENE.with_borrow_mut(|scene| unsafe {
+            let t = scene.time();
+            render(dc, client, scene, t, None);
+        });
+    }
+
+    unsafe fn render(
+        dc: HDC,
+        client: &RECT,
+        scene: &mut scene::Scene,
+        t: f32,
+        capture: Option<&mut Vec<u32>>,
+    ) {
         let (w, h) = (client.right.max(1), client.bottom.max(1));
         let guard = state();
         let Some(s) = guard.as_ref() else { return };
@@ -387,7 +471,14 @@ mod window {
             };
             let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
             let mem = CreateCompatibleDC(dc);
-            let bitmap = CreateDIBSection(mem, &info, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+            let bitmap = CreateDIBSection(
+                mem,
+                &info,
+                DIB_RGB_COLORS,
+                &mut bits,
+                std::ptr::null_mut(),
+                0,
+            );
             if bitmap.is_null() || bits.is_null() {
                 DeleteDC(mem);
                 return;
@@ -395,77 +486,387 @@ mod window {
             let old = SelectObject(mem, bitmap);
             // SAFETY: the bitmap's own `w * h` pixels of 32 bits, ours until it is deleted.
             let pixels = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (w * h) as usize);
-            background(pixels, w as usize, h as usize);
-            let places = layout(w, h, scale(), s.profiles.len(), s.selected);
-            for (i, (profile, &place)) in s.profiles.iter().zip(&places).enumerate() {
-                let rgb = COLOURS[profile.colour as usize % COLOURS.len()];
-                disc(pixels, w as usize, h as usize, place, rgb, i == s.selected, i != s.selected);
-            }
+            let intro = scene.draw(pixels, w as usize, h as usize, s, t);
+            let places = &scene.places;
             SetBkMode(mem, 1);
-            let sc = scale();
-            let px = |v: f32| (v * sc) as i32;
+            let sc = scene::scale(w, h);
+            let px = |v: f32| (v * sc).round() as i32;
+            let draw = |what: &str, r: RECT, size: f32, weight: i32, col: u32| {
+                text(mem, what, r, size * sc, weight, col)
+            };
             let white = colour(255, 255, 255);
             let soft = colour(168, 180, 204);
-            let head = RECT { left: 0, top: h * 17 / 100, right: w, bottom: h * 17 / 100 + px(64.0) };
-            text(mem, darner_core::i18n::text("profiles.title"), head, 40.0, 300, white);
-            for (i, (profile, &(x, y, radius))) in s.profiles.iter().zip(&places).enumerate() {
-                let on = i == s.selected;
-                let letter = RECT { left: x - radius, top: y - radius, right: x + radius, bottom: y + radius };
-                text(mem, &initial(&profile.name), letter, radius as f32 / sc * 0.9, 600, if on { white } else { colour(214, 220, 232) });
-                let half = px(108.0);
-                let top = y + places.iter().map(|p| p.2).max().unwrap_or(radius) + px(26.0);
-                let name = RECT { left: x - half, top, right: x + half, bottom: top + px(36.0) };
-                match (&s.typing, on) {
-                    (Some(typed), true) => {
-                        let caret = if CARET.load(Ordering::Relaxed) { "|" } else { " " };
-                        text(mem, &format!("{typed}{caret}"), name, 22.0, 600, white);
-                        let line = RECT { left: name.left, top: name.bottom + px(2.0), right: name.right, bottom: name.bottom + px(4.0) };
-                        for yy in line.top.max(0)..line.bottom.min(h) {
-                            for xx in line.left.max(0)..line.right.min(w) {
-                                pixels[(yy * w + xx) as usize] = 0x00FF_FFFF;
+            let line = |cy: i32, height: i32| RECT {
+                left: 0,
+                top: cy - height / 2,
+                right: w,
+                bottom: cy + height / 2,
+            };
+            if let Some(start) = scene.launch {
+                let (x, y, r) = places[s.selected];
+                let name = &s.profiles[s.selected].name;
+                if !scene.photo(s.selected) {
+                    draw(
+                        &initial(name),
+                        RECT {
+                            left: x - r,
+                            top: y - r,
+                            right: x + r,
+                            bottom: y + r,
+                        },
+                        r as f32 / sc * 0.93,
+                        300,
+                        white,
+                    );
+                }
+                let shift = px(36. * (1. - (t - start) / 0.52).max(0.));
+                draw(
+                    name,
+                    line(y + r + px(68.) + shift, px(62.)),
+                    36.,
+                    400,
+                    white,
+                );
+                draw(
+                    darner_core::i18n::text("profiles.launching"),
+                    line(y + r + px(128.) + shift, px(50.)),
+                    28.,
+                    300,
+                    soft,
+                );
+            } else {
+                let shift = px((1. - intro) * 18.);
+                draw(
+                    darner_core::i18n::text("profiles.welcome"),
+                    line(h / 10 + shift, px(48.)),
+                    31.,
+                    300,
+                    white,
+                );
+                draw(
+                    darner_core::i18n::text("profiles.title"),
+                    line(h * 17 / 100 + shift, px(94.)),
+                    70.,
+                    300,
+                    white,
+                );
+                let gap = places.get(1).map_or(w / 2, |p| p.0 - places[0].0);
+                for (i, (profile, &(x, y, radius))) in s.profiles.iter().zip(places).enumerate() {
+                    let on = i == s.selected;
+                    let focus = scene.focus(i);
+                    if !scene.photo(i) {
+                        let letter = RECT {
+                            left: x - radius,
+                            top: y - radius,
+                            right: x + radius,
+                            bottom: y + radius,
+                        };
+                        draw(
+                            &initial(&profile.name),
+                            letter,
+                            radius as f32 / sc * 0.93,
+                            300,
+                            white,
+                        );
+                    }
+                    let half = (gap / 2 - px(10.)).max(1);
+                    let top = y + radius + px(17.);
+                    let name = RECT {
+                        left: x - half,
+                        top,
+                        right: x + half,
+                        bottom: top + px(60.),
+                    };
+                    match (&s.typing, on) {
+                        (Some(typed), true) => {
+                            let caret = if CARET.load(Ordering::Relaxed) {
+                                "|"
+                            } else {
+                                " "
+                            };
+                            draw(&format!("{typed}{caret}"), name, 30., 400, white);
+                            GdiFlush();
+                            let line = RECT {
+                                left: name.left,
+                                top: name.bottom + px(2.0),
+                                right: name.right,
+                                bottom: name.bottom + px(4.0),
+                            };
+                            for yy in line.top.max(0)..line.bottom.min(h) {
+                                for xx in line.left.max(0)..line.right.min(w) {
+                                    pixels[(yy * w + xx) as usize] = 0x00FF_FFFF;
+                                }
                             }
                         }
+                        _ => draw(
+                            &profile.name,
+                            name,
+                            (35. + 14. * focus).min(gap as f32 / sc * 0.19),
+                            300,
+                            if on { white } else { soft },
+                        ),
                     }
-                    _ => text(mem, &profile.name, name, if on { 22.0 } else { 19.0 }, if on { 600 } else { 400 }, if on { white } else { soft }),
+                }
+                let note = line(h * 81 / 100, px(44.));
+                if s.typing.is_some() {
+                    draw(
+                        darner_core::i18n::text("profiles.type_name"),
+                        note,
+                        22.,
+                        400,
+                        soft,
+                    );
+                } else if s.deleting {
+                    let ask = darner_core::i18n::text("profiles.delete_ask")
+                        .replace("{name}", &s.profiles[s.selected].name);
+                    draw(&ask, note, 24., 500, white);
+                } else if let Some(key) = s.note {
+                    draw(darner_core::i18n::text(key), note, 22., 400, soft);
+                }
+                if s.typing.is_none() && !s.deleting {
+                    draw(
+                        &format!("↑ / F3    {}", darner_core::i18n::text("profiles.picture")),
+                        line(h * 87 / 100, px(38.)),
+                        21.,
+                        400,
+                        soft,
+                    );
+                }
+                draw(
+                    &hint(s.playstation, s.typing.is_some(), s.deleting),
+                    line(h * 93 / 100, px(50.)),
+                    25.,
+                    400,
+                    white,
+                );
+            }
+            GdiFlush();
+            if intro < 1. {
+                let opacity = (intro * 256.) as u32;
+                for p in pixels.iter_mut() {
+                    *p = (((*p & 0xff00ff) * opacity >> 8) & 0xff00ff)
+                        | (((*p & 0xff00) * opacity >> 8) & 0xff00);
                 }
             }
-            let note = RECT { left: 0, top: h * 74 / 100, right: w, bottom: h * 74 / 100 + px(30.0) };
-            if s.typing.is_some() {
-                text(mem, darner_core::i18n::text("profiles.type_name"), note, 17.0, 400, soft);
-            } else if s.deleting {
-                let ask = darner_core::i18n::text("profiles.delete_ask").replace("{name}", &s.profiles[s.selected].name);
-                text(mem, &ask, note, 19.0, 600, white);
-            } else if let Some(key) = s.note {
-                text(mem, darner_core::i18n::text(key), note, 17.0, 400, soft);
+            if let Some(out) = capture {
+                out.extend_from_slice(pixels);
             }
-            let foot = RECT { left: 0, top: h - px(86.0), right: w, bottom: h - px(50.0) };
-            text(mem, &hint(s.playstation, s.typing.is_some(), s.deleting), foot, 19.0, 400, soft);
-            BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+            if !dc.is_null() {
+                BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+            }
             SelectObject(mem, old);
             DeleteObject(bitmap);
             DeleteDC(mem);
         }
     }
 
+    #[cfg(test)]
+    static TEST_WINDOW: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn controller_messages_launch_once_and_wait_for_present() {
+        let _lock = TEST_WINDOW.lock().unwrap();
+        let profiles = ["One", "Two"].map(|name| Profile {
+            id: name.into(),
+            name: name.into(),
+            colour: 0,
+        });
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(launch(&std::env::temp_dir(), profiles.to_vec()));
+        });
+        let wait = |open: bool| {
+            let start = std::time::Instant::now();
+            while (WINDOW.load(Ordering::Acquire) != 0) != open {
+                assert!(start.elapsed().as_secs() < 5);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        wait(true);
+        let hwnd = WINDOW.load(Ordering::Acquire) as HWND;
+        for step in [1, 2, 0, 2] {
+            // SAFETY: the hidden test window receives the same messages as the polling thread.
+            assert_ne!(unsafe { PostMessageW(hwnd, PAD_STEP, step, 0) }, 0);
+        }
+        let chosen = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert_eq!(chosen.name, "Two");
+        std::thread::sleep(std::time::Duration::from_millis(650));
+        assert_eq!(state().as_ref().unwrap().selected, 1);
+        STARTUP_PRESENT.store(true, Ordering::Release);
+        wait(false);
+        STARTUP_PRESENT.store(false, Ordering::Release);
+    }
+
+    #[test]
+    fn animated_picker_frames() {
+        let _lock = TEST_WINDOW.lock().unwrap();
+        use std::io::Write;
+        let data = std::env::temp_dir().join(format!("darner-picker-scene-{}", std::process::id()));
+        let profiles = [
+            ("main", "Player 1", 3),
+            ("p2", "Player 2", 0),
+            ("p3", "Player 3", 4),
+            ("p4", "Player 4", 1),
+        ]
+        .into_iter()
+        .map(|(id, name, colour)| Profile {
+            id: id.into(),
+            name: name.into(),
+            colour,
+        })
+        .collect();
+        *state() = Some(State {
+            data,
+            profiles,
+            selected: 1,
+            typing: None,
+            deleting: false,
+            note: None,
+            playstation: true,
+            chosen: None,
+        });
+        let mut scene = scene::Scene::default();
+        let mut output = std::env::var_os("DARNER_PICKER_FRAMES")
+            .map(|p| std::io::BufWriter::new(std::fs::File::create(p).unwrap()));
+        let client = RECT {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        let mut frame = Vec::new();
+        let mut first = 0;
+        let mut audio = std::env::var_os("DARNER_PICKER_FRAMES").map(|p| {
+            std::io::BufWriter::new(
+                std::fs::File::create(std::path::PathBuf::from(p).with_extension("pcm")).unwrap(),
+            )
+        });
+        let mut mix = sound::Mix::default();
+        for i in 0..if output.is_some() { 225 } else { 6 } {
+            let time = if output.is_some() {
+                i as f32 / 30.
+            } else {
+                [0., 0.8, 0.84, 1.5, 2., 3.][i]
+            };
+            if i == if output.is_some() { 47 } else { 2 } {
+                state().as_mut().unwrap().selected = 2;
+            }
+            if i == 86 {
+                state().as_mut().unwrap().selected = 0;
+            }
+            if i == 119 {
+                state().as_mut().unwrap().selected = 1;
+            }
+            if matches!(i, 47 | 86 | 119) {
+                mix.cue(Cue::Move);
+            }
+            if i == if output.is_some() { 146 } else { 4 } {
+                scene.launch = Some(time);
+                mix.cue(Cue::Select);
+            }
+            for j in 0..800 {
+                let sample = mix.sample();
+                assert!(sample.unsigned_abs() < 32767);
+                if let Some(f) = audio.as_mut() {
+                    let fade = ((225 * 800 - i * 800 - j) as f32 / 3600.).min(1.);
+                    f.write_all(&((sample as f32 * fade) as i16).to_le_bytes())
+                        .unwrap();
+                }
+            }
+            frame.clear();
+            unsafe {
+                render(
+                    std::ptr::null_mut(),
+                    &client,
+                    &mut scene,
+                    time,
+                    Some(&mut frame),
+                );
+            }
+            assert_eq!(frame.len(), 1280 * 720);
+            if let Some(f) = output.as_mut() {
+                // SAFETY: contiguous initialized BGRA data, only read during write_all.
+                f.write_all(unsafe {
+                    std::slice::from_raw_parts(frame.as_ptr().cast(), frame.len() * 4)
+                })
+                .unwrap();
+            } else {
+                if i == 0 {
+                    assert!(frame.iter().all(|&p| p == 0));
+                }
+                if i == 1 {
+                    first = scene.places[1].2;
+                    assert!(first > scene.places[2].2);
+                }
+                if i == 2 {
+                    assert!(scene.places[1].2 < first && scene.focus(1) > 0.);
+                }
+                if i == 5 {
+                    assert_eq!(scene.places[2].0, 640);
+                    assert_eq!(scene.places[1].2, 0);
+                }
+                if i == 3 {
+                    assert!(scene.places[2].2 > scene.places[1].2);
+                }
+            }
+        }
+        state().take();
+    }
+
     /// Takes a step and does what follows: draws again, plays or quits.
     unsafe fn take(hwnd: HWND, step: Step) {
-        let after = state().as_mut().map_or(After::Quit, |s| s.step(step));
+        let after = state().as_mut().map_or(After::Quit, |s| {
+            let old = s.selected;
+            let after = s.step(step);
+            if old != s.selected {
+                cue(Cue::Move);
+            }
+            after
+        });
         CARET.store(true, Ordering::Relaxed);
         unsafe {
             match after {
                 After::Stay => {
                     InvalidateRect(hwnd, std::ptr::null(), 0);
                 }
-                After::Play | After::Quit => {
+                After::Play => {
+                    cue(Cue::Select);
+                    OPEN.store(false, Ordering::Release);
+                    if let Some(tx) = CHOICE.take() {
+                        SCENE.with_borrow_mut(|sc| sc.launch = Some(sc.time()));
+                        let selected = state().as_ref().map(|s| s.profiles[s.selected].clone());
+                        if tx.send(selected).is_ok() {
+                            return;
+                        }
+                    }
+                    DestroyWindow(hwnd);
+                }
+                After::Quit => {
                     DestroyWindow(hwnd);
                 }
             }
         }
     }
 
-    unsafe extern "system" fn proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe extern "system" fn proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
         unsafe {
             match message {
+                WM_KEYDOWN | WM_CHAR | WM_LBUTTONUP | WM_RBUTTONUP | PAD_STEP
+                    if SCENE.with_borrow(|s| s.launch.is_some()) =>
+                {
+                    if message == WM_KEYDOWN && wparam == 27 {
+                        DestroyWindow(hwnd);
+                    }
+                    return 0;
+                }
                 WM_ERASEBKGND => return 1,
                 WM_PAINT => {
                     let mut ps: PAINTSTRUCT = std::mem::zeroed();
@@ -476,11 +877,55 @@ mod window {
                     EndPaint(hwnd, &ps);
                     return 0;
                 }
+                WM_TIMER if wparam == 2 => {
+                    if let Some(elapsed) =
+                        SCENE.with_borrow(|sc| sc.launch.map(|start| sc.time() - start))
+                    {
+                        if elapsed > 0.55 && STARTUP_PRESENT.load(Ordering::Acquire) {
+                            DestroyWindow(hwnd);
+                            return 0;
+                        }
+                        // Cover the game's empty window without obscuring setup dialogs or other apps.
+                        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+                        let fg = GetForegroundWindow();
+                        if !fg.is_null() && fg != hwnd {
+                            let mut pid = 0;
+                            GetWindowThreadProcessId(fg, &mut pid);
+                            let mut class = [0u16; 32];
+                            let len = GetClassNameW(fg, class.as_mut_ptr(), 32);
+                            if pid == std::process::id()
+                                && class[..len as usize]
+                                    .iter()
+                                    .copied()
+                                    .eq("darner".encode_utf16())
+                                && GetWindow(fg, GW_HWNDPREV) != hwnd
+                            {
+                                SetWindowPos(
+                                    hwnd,
+                                    HWND_TOP,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                                );
+                            }
+                        }
+                    }
+                    if !DIALOG.load(Ordering::Acquire) {
+                        InvalidateRect(hwnd, std::ptr::null(), 0);
+                    }
+                    return 0;
+                }
                 WM_TIMER => {
                     if state().as_ref().is_some_and(|s| s.typing.is_some()) {
                         CARET.fetch_xor(true, Ordering::Relaxed);
                         InvalidateRect(hwnd, std::ptr::null(), 0);
                     }
+                    return 0;
+                }
+                WM_KEYDOWN if wparam == 0x72 && lparam & (1 << 30) == 0 => {
+                    choose_picture(hwnd);
                     return 0;
                 }
                 WM_KEYDOWN => {
@@ -494,6 +939,11 @@ mod window {
                     if let Some(c) = char::from_u32(wparam as u32).filter(|c| !c.is_control()) {
                         take(hwnd, Step::Char(c));
                     }
+                    return 0;
+                }
+                PAD_STEP if DIALOG.load(Ordering::Acquire) => return 0,
+                PAD_STEP if wparam == 7 => {
+                    choose_picture(hwnd);
                     return 0;
                 }
                 PAD_STEP => {
@@ -510,7 +960,9 @@ mod window {
                         _ => None,
                     };
                     // While a name is typed the pad only keeps or leaves it.
-                    if let Some(step) = step.filter(|s| !typing || matches!(s, Step::Confirm | Step::Back)) {
+                    if let Some(step) =
+                        step.filter(|s| !typing || matches!(s, Step::Confirm | Step::Back))
+                    {
                         take(hwnd, step);
                     } else if wparam == 5 {
                         // The pads changed (a PlayStation pad came or went): the hint's names.
@@ -518,21 +970,37 @@ mod window {
                     }
                     return 0;
                 }
-                WM_LBUTTONUP => {
-                    let (x, y) = ((lparam & 0xFFFF) as i16 as i32, (lparam >> 16 & 0xFFFF) as i16 as i32);
+                WM_LBUTTONUP | WM_RBUTTONUP => {
+                    let (x, y) = (
+                        (lparam & 0xFFFF) as i16 as i32,
+                        (lparam >> 16 & 0xFFFF) as i16 as i32,
+                    );
                     let mut client: RECT = std::mem::zeroed();
                     GetClientRect(hwnd, &mut client);
+                    let sc = scene::scale(client.right, client.bottom);
+                    if (x - client.right / 2).abs() < (170. * sc) as i32
+                        && (y - client.bottom * 87 / 100).abs() < (20. * sc) as i32
+                    {
+                        choose_picture(hwnd);
+                        return 0;
+                    }
                     let hit = state().as_mut().and_then(|s| {
                         if s.typing.is_some() || s.deleting {
                             return None;
                         }
-                        let places = layout(client.right, client.bottom, scale(), s.profiles.len(), s.selected);
-                        let at = places.iter().position(|&(cx, cy, r)| (x - cx).pow(2) + (y - cy).pow(2) <= r * r)?;
+                        let places = SCENE.with_borrow(|scene| scene.places.clone());
+                        let at = places
+                            .iter()
+                            .position(|&(cx, cy, r)| (x - cx).pow(2) + (y - cy).pow(2) <= r * r)?;
                         s.selected = at;
                         Some(at)
                     });
                     if hit.is_some() {
-                        take(hwnd, Step::Confirm);
+                        if message == WM_RBUTTONUP {
+                            choose_picture(hwnd);
+                        } else {
+                            take(hwnd, Step::Confirm);
+                        }
                     }
                     return 0;
                 }
@@ -542,6 +1010,7 @@ mod window {
                 }
                 WM_DESTROY => {
                     KillTimer(hwnd, 1);
+                    KillTimer(hwnd, 2);
                     OPEN.store(false, Ordering::Release);
                     PostQuitMessage(0);
                     return 0;
@@ -556,7 +1025,7 @@ mod window {
     /// held left or right again after 400 ms and then every 160 ms.
     fn pads() {
         use std::time::{Duration, Instant};
-        let mut before = darner_hle::modules::gameinput::menu_pad();
+        let mut before = darner_hle::modules::gameinput::picker_pad();
         // What is held when the window opens (the button that started Darner) does not count.
         let mut held_since: Option<(usize, Instant, Instant)> = None;
         let send = |step: usize| {
@@ -568,13 +1037,18 @@ mod window {
         };
         while OPEN.load(Ordering::Acquire) {
             std::thread::sleep(Duration::from_millis(8));
-            let now = darner_hle::modules::gameinput::menu_pad();
+            let now = darner_hle::modules::gameinput::picker_pad();
             let time = Instant::now();
-            for (step, (is, was)) in [(now.left, before.left), (now.right, before.right)].into_iter().enumerate() {
+            for (step, (is, was)) in [(now.left, before.left), (now.right, before.right)]
+                .into_iter()
+                .enumerate()
+            {
                 if is && !was {
                     send(step);
                     held_since = Some((step, time, time + Duration::from_millis(400)));
-                } else if is && let Some((held, _, again)) = held_since.as_mut().filter(|h| h.0 == step) {
+                } else if is
+                    && let Some((held, _, again)) = held_since.as_mut().filter(|h| h.0 == step)
+                {
                     if time >= *again {
                         send(*held);
                         *again = time + Duration::from_millis(160);
@@ -583,7 +1057,13 @@ mod window {
                     held_since = None;
                 }
             }
-            for (step, is, was) in [(2, now.confirm, before.confirm), (3, now.top, before.top), (4, now.back, before.back), (6, now.left_face, before.left_face)] {
+            for (step, is, was) in [
+                (2, now.confirm, before.confirm),
+                (3, now.top, before.top),
+                (4, now.back, before.back),
+                (6, now.left_face, before.left_face),
+                (7, now.up, before.up),
+            ] {
                 if is && !was {
                     send(step);
                 }
@@ -602,9 +1082,17 @@ mod window {
     /// could not be shown and so nothing was chosen... in which case the first profile plays.
     pub(super) fn pick(data: &Path, profiles: Vec<Profile>) -> Option<Profile> {
         let first = profiles[0].clone();
-        let playstation = darner_hle::modules::gameinput::playstation_pad_present();
-        *state() =
-            Some(State { data: data.to_path_buf(), profiles, selected: 0, typing: None, deleting: false, note: None, playstation, chosen: None });
+        let playstation = !cfg!(test) && darner_hle::modules::gameinput::playstation_pad_present();
+        *state() = Some(State {
+            data: data.to_path_buf(),
+            profiles,
+            selected: 0,
+            typing: None,
+            deleting: false,
+            note: None,
+            playstation,
+            chosen: None,
+        });
         // SAFETY: a window of our own class on this thread, with its message loop.
         let made = unsafe {
             let instance = GetModuleHandleW(std::ptr::null());
@@ -638,26 +1126,45 @@ mod window {
             if !hwnd.is_null() {
                 WINDOW.store(hwnd as isize, Ordering::Release);
                 OPEN.store(true, Ordering::Release);
-                let pads = std::thread::Builder::new().name("profile picker pads".into()).spawn(pads);
+                if !cfg!(test) {
+                    SOUND.replace(sound::start());
+                }
+                let pads = std::thread::Builder::new()
+                    .name("profile picker pads".into())
+                    .spawn(|| {
+                        if !cfg!(test) {
+                            pads()
+                        }
+                    });
+                SCENE.with_borrow_mut(|scene| *scene = scene::Scene::default());
                 SetTimer(hwnd, 1, 500, None);
-                ShowWindow(hwnd, SW_SHOW);
-                SetForegroundWindow(hwnd);
+                SetTimer(hwnd, 2, 16, None);
+                if !cfg!(test) {
+                    ShowWindow(hwnd, SW_SHOW);
+                    SetForegroundWindow(hwnd);
+                }
                 let mut msg: MSG = std::mem::zeroed();
                 while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
                 OPEN.store(false, Ordering::Release);
-                WINDOW.store(0, Ordering::Release);
+                SOUND.take();
+
                 if let Ok(pads) = pads {
                     let _ = pads.join();
                 }
             }
             !hwnd.is_null()
         };
+        SCENE.with_borrow_mut(|scene| *scene = scene::Scene::default());
         let ended = state().take();
+        WINDOW.store(0, Ordering::Release);
         if !made {
-            println!("profile        the choice could not be shown ({}): the first profile plays", std::io::Error::last_os_error());
+            println!(
+                "profile        the choice could not be shown ({}): the first profile plays",
+                std::io::Error::last_os_error()
+            );
             return Some(first);
         }
         let ended = ended?;
@@ -670,6 +1177,7 @@ mod window {
     use darner_hle::profiles::Profile;
     use std::path::Path;
 
+    pub(super) use pick as launch;
     pub(super) fn pick(_data: &Path, profiles: Vec<Profile>) -> Option<Profile> {
         profiles.into_iter().next()
     }
@@ -680,14 +1188,30 @@ mod tests {
     use super::*;
 
     fn state(names: &[&str]) -> (State, PathBuf) {
-        let data = std::env::temp_dir().join(format!("darner-profile-pick-{}-{}", names.len(), std::process::id()));
+        let data = std::env::temp_dir().join(format!(
+            "darner-profile-pick-{}-{}",
+            names.len(),
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&data);
         std::fs::create_dir_all(&data).unwrap();
         for _ in 1..names.len() {
             profiles::add(&data).unwrap();
         }
         let all = profiles::load(&data);
-        (State { data: data.clone(), profiles: all, selected: 0, typing: None, deleting: false, note: None, playstation: false, chosen: None }, data)
+        (
+            State {
+                data: data.clone(),
+                profiles: all,
+                selected: 0,
+                typing: None,
+                deleting: false,
+                note: None,
+                playstation: false,
+                chosen: None,
+            },
+            data,
+        )
     }
 
     #[test]
@@ -772,7 +1296,10 @@ mod tests {
         // The same button again deletes the last one and chooses the one now last.
         s.step(Step::Delete);
         s.step(Step::Delete);
-        assert_eq!(s.profiles.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), [profiles::MAIN, "p2", "p3"]);
+        assert_eq!(
+            s.profiles.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            [profiles::MAIN, "p2", "p3"]
+        );
         assert_eq!(profiles::load(&data).len(), 3);
         assert_eq!(s.selected, 2);
         // While a name is typed, Delete is not a step of its own.
@@ -785,7 +1312,10 @@ mod tests {
     #[test]
     fn the_pictures_are_centred_in_a_row_with_the_chosen_one_larger() {
         let places = layout(1920, 1080, 1.0, 3, 1);
-        assert_eq!(places.iter().map(|p| p.0).collect::<Vec<_>>(), [730, 960, 1190]);
+        assert_eq!(
+            places.iter().map(|p| p.0).collect::<Vec<_>>(),
+            [508, 960, 1412]
+        );
         assert!(places[1].2 > places[0].2 && places[0].2 == places[2].2);
         // Eight still fit a narrow screen.
         let places = layout(1280, 720, 1.0, 8, 0);

@@ -18189,6 +18189,7 @@ pub(crate) fn shown_dpi() -> Option<(u32, u32)> {
 pub(crate) fn presented(result: windows::core::HRESULT) {
     crate::overlay::perf::presented();
     if result.0 == 0 {
+        crate::overlay::perf::STARTUP_PRESENT.store(true, std::sync::atomic::Ordering::Release);
         return;
     }
     static SAID: Mutex<Vec<i32>> = Mutex::new(Vec::new());

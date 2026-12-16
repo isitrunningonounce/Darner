@@ -79,6 +79,8 @@ pub fn run(
     let storage = cfg.data_subdir(&format!("{:08X}/storage", title.id))?;
     // With more than one player profile, who plays is asked here, before the title's storage
     // and saves are read (`darner_hle::profiles`): a profile other than the first has its own.
+    #[cfg(windows)]
+    let _launch_guard = crate::profile_pick::LaunchGuard;
     let (storage, shared) = crate::profile_pick::storage_for(storage)?;
     println!(
         "title          {:08X}, storage {} ({} MB)",

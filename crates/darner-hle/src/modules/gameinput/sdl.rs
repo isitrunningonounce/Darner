@@ -311,6 +311,17 @@ impl Source for Sdl {
 /// Starts SDL on a thread of its own and, once its gamepads run and the pads
 /// there are open, the source over them; why not, when it does not start.
 pub(super) fn start() -> Result<Box<dyn Source>, String> {
+    Ok(Box::new(Sdl { shared: shared_pads()?, packets: Packets::default() }))
+}
+
+// The startup picker and title must never run competing SDL event pumps.
+fn shared_pads() -> Result<Arc<Shared>, String> {
+    static SHARED: std::sync::OnceLock<Arc<Shared>> = std::sync::OnceLock::new();
+    static START: Mutex<()> = Mutex::new(());
+    let _guard = lock(&START);
+    if let Some(shared) = SHARED.get() {
+        return Ok(shared.clone());
+    }
     let shared = Arc::new(Shared {
         pads: Mutex::new([None; PADS]),
         rumble: Mutex::new([None; PADS]),
@@ -326,10 +337,8 @@ pub(super) fn start() -> Result<Box<dyn Source>, String> {
     match started.recv_timeout(START_WAIT) {
         Ok(Ok(what)) => {
             tracing::info!("host pads: from {what}");
-            Ok(Box::new(Sdl {
-                shared,
-                packets: Packets::default(),
-            }))
+            let _ = SHARED.set(shared.clone());
+            Ok(shared)
         }
         Ok(Err(why)) => Err(why),
         Err(RecvTimeoutError::Timeout) => Err(format!(

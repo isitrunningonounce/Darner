@@ -121,6 +121,38 @@ fn menu_pad_from(buttons: u32, x: f32, y: f32, into: &mut MenuPad) {
     into.left_face |= buttons & X != 0;
 }
 
+/// Add SDL mappings for pads that Windows does not expose through XInput.
+/// Start asynchronously so device discovery never blocks the picker's input.
+#[cfg(windows)]
+pub fn picker_pad() -> MenuPad {
+    static SDL: std::sync::OnceLock<Option<std::sync::Mutex<Box<dyn Source>>>> = std::sync::OnceLock::new();
+    static START: std::sync::Once = std::sync::Once::new();
+    START.call_once(|| {
+        let _ = std::thread::Builder::new().name("picker SDL".into()).spawn(|| {
+            let _ = SDL.set(sdl::start().ok().map(std::sync::Mutex::new));
+        });
+    });
+    let mut pad = menu_pad();
+    // WinRT uses the same GamepadButtons bit layout as our PadState. This
+    // also works in single-exe installations without SDL3.dll.
+    if let Ok(devices) = windows::Gaming::Input::Gamepad::Gamepads() {
+        for index in 0..devices.Size().unwrap_or(0) {
+            if let Ok(r) = devices.GetAt(index).and_then(|d| d.GetCurrentReading()) {
+                menu_pad_from(r.Buttons.0, r.LeftThumbstickX as f32, r.LeftThumbstickY as f32, &mut pad);
+            }
+        }
+    }
+    if let Some(Some(source)) = SDL.get() {
+        let mut source = source.lock().unwrap_or_else(|e| e.into_inner());
+        for slot in 0..PADS {
+            if let Some(state) = source.pad(slot) {
+                menu_pad_from(state.buttons, state.left_x, state.left_y, &mut pad);
+            }
+        }
+    }
+    pad
+}
+
 /// The pads' state for such a window: XInput's four slots (an empty one is asked again only
 /// every two seconds: it is slow to answer), the PlayStation pads and the generic ones, as
 /// the title gets them later. Meant to be called from a thread of the window's, every few
