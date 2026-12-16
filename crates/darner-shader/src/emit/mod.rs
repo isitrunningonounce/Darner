@@ -282,6 +282,22 @@ pub fn early_depth_on() -> bool {
     *ON.get_or_init(|| early_depth_from(std::env::var("DARNER_EARLY_DEPTH").ok().as_deref()))
 }
 
+/// `DARNER_SHADER_NONUNIFORM_HELPER` (#1118): whether a pixel program's heap handle whose
+/// descriptor address comes from a first-lane read that helper lanes take their own value of
+/// (`lower::Lower::helper_reads_own`) is made with `NonUniformResourceIndex`. On unless `0`.
+/// Off, such a handle is uniform although a helper lane's index may differ from the other
+/// lanes': AMD's compilers then take one lane's descriptor for the whole wave (RX 9070 XT
+/// device removals in `35dff73759428365`). Part of the translation: the shader cache keys on
+/// it ([`crate::SWITCHES`]).
+pub fn nonuniform_helper_on() -> bool {
+    #[cfg(test)]
+    if let Some(on) = lower::TEST_NONUNIFORM_HELPER.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| early_depth_from(std::env::var("DARNER_SHADER_NONUNIFORM_HELPER").ok().as_deref()))
+}
+
 /// [`early_depth_on`] for the variable's value: on unless it is `0`.
 fn early_depth_from(value: Option<&str>) -> bool {
     value.map(str::trim) != Some("0")
