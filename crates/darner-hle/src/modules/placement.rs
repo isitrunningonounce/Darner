@@ -268,6 +268,16 @@ pub fn start() {
         #[cfg(feature = "diagnostics")]
         darner_gpu::on_report(report);
     }
+    tracing::info!(
+        "priority boost (DARNER_PRIORITY_BOOST={}): {}; the process's wake boost is {} now",
+        if keep_boost() { "keep" } else { "0" },
+        if keep_boost() {
+            "the title's calls asking the wake boost off are answered done and not passed on"
+        } else {
+            "the title's calls are passed on as asked"
+        },
+        boost_now_text()
+    );
 }
 
 /// The processors the title's threads and the layer's frame threads are
@@ -686,6 +696,72 @@ pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> 
     set(thread, given)
 }
 
+/// Whether the title's calls asking the host's wake boost off are answered
+/// done and not passed on (`DARNER_PRIORITY_BOOST`, on by default; `0`
+/// passes them on as asked). The title turns the boost off for its whole
+/// process at its start, so the layer's threads lose it too: a thread woken
+/// from a wait (a fence, an event the title or the layer signals) then waits
+/// for its turn at its base priority instead of running at once. A call
+/// asking the boost on is passed on either way.
+fn keep_boost() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| default_on(std::env::var_os("DARNER_PRIORITY_BOOST").as_deref()))
+}
+
+/// The title's boost calls (process, thread): all, those not passed on.
+static BOOST_CALLS: [[AtomicU64; 2]; 2] = [const { [const { AtomicU64::new(0) }; 2] }; 2];
+
+/// This process's wake boost now: "on", "off" or "not told".
+fn boost_now_text() -> &'static str {
+    let process = host!("kernel32.dll", "GetCurrentProcess": extern "system" fn() -> *mut c_void)();
+    let get = host!("kernel32.dll", "GetProcessPriorityBoost": extern "system" fn(*mut c_void, *mut i32) -> i32);
+    let mut disabled = 0i32;
+    match get(process, &mut disabled) {
+        0 => "not told",
+        _ if disabled != 0 => "off",
+        _ => "on",
+    }
+}
+
+/// Counts a title boost call of `kind` (0 process, 1 thread), and whether
+/// it is held (answered done, not passed on); says the first few.
+fn boost_call(kind: usize, disable: i32) -> bool {
+    let held = disable != 0 && keep_boost();
+    let n = BOOST_CALLS[kind][0].fetch_add(1, Relaxed);
+    if held {
+        BOOST_CALLS[kind][1].fetch_add(1, Relaxed);
+    }
+    if n < 4 {
+        tracing::info!(
+            disable,
+            held,
+            calls = n + 1,
+            boost_now = boost_now_text(),
+            "priority boost (DARNER_PRIORITY_BOOST={}): the title's {}{}",
+            if keep_boost() { "keep" } else { "0" },
+            ["SetProcessPriorityBoost", "SetThreadPriorityBoost"][kind],
+            if held { " asks the wake boost off; answered done, not passed on" } else { ", passed on as asked" }
+        );
+    }
+    held
+}
+
+/// The title's `SetProcessPriorityBoost` ([`keep_boost`]).
+pub extern "system" fn SetProcessPriorityBoost(process: *mut c_void, disable: i32) -> i32 {
+    if boost_call(0, disable) {
+        return 1;
+    }
+    host!("kernel32.dll", "SetProcessPriorityBoost": extern "system" fn(*mut c_void, i32) -> i32)(process, disable)
+}
+
+/// The title's `SetThreadPriorityBoost` ([`keep_boost`]).
+pub extern "system" fn SetThreadPriorityBoost(thread: *mut c_void, disable: i32) -> i32 {
+    if boost_call(1, disable) {
+        return 1;
+    }
+    host!("kernel32.dll", "SetThreadPriorityBoost": extern "system" fn(*mut c_void, i32) -> i32)(thread, disable)
+}
+
 pub(crate) fn module() -> HleModule {
     HleModule {
         name: "placement",
@@ -695,7 +771,14 @@ pub(crate) fn module() -> HleModule {
             "api-ms-win-core-processtopology-*",
             "api-ms-win-core-processthreads-*",
         ],
-        exports: vec![hle_export!(SetThreadGroupAffinity), hle_export!(SetThreadAffinityMask), hle_export!(CreateThread), hle_export!(SetThreadPriority)],
+        exports: vec![
+            hle_export!(SetThreadGroupAffinity),
+            hle_export!(SetThreadAffinityMask),
+            hle_export!(CreateThread),
+            hle_export!(SetThreadPriority),
+            hle_export!(SetProcessPriorityBoost),
+            hle_export!(SetThreadPriorityBoost),
+        ],
     }
 }
 
@@ -858,6 +941,26 @@ mod float_mode_tests {
         // SAFETY: the test passes a `[u32; 2]` that outlives the thread.
         unsafe { out.cast::<[u32; 2]>().write([mxcsr(), (tiny * std::hint::black_box(1.0f32)).to_bits()]) };
         7
+    }
+
+    /// With the switch on (unset in tests), the title's call asking the
+    /// process's wake boost off is answered done and the boost stays as it was.
+    #[test]
+    fn a_boost_off_call_is_answered_and_not_passed_on() {
+        let process = host!("kernel32.dll", "GetCurrentProcess": extern "system" fn() -> *mut c_void)();
+        let get = host!("kernel32.dll", "GetProcessPriorityBoost": extern "system" fn(*mut c_void, *mut i32) -> i32);
+        let mut before = 0i32;
+        assert!(get(process, &mut before) != 0);
+        assert_eq!(SetProcessPriorityBoost(process, 1), 1);
+        let mut after = 0i32;
+        assert!(get(process, &mut after) != 0);
+        if keep_boost() {
+            assert_eq!(after, before, "the boost was changed");
+        }
+        assert_eq!(SetThreadPriorityBoost(current_thread(), 1), 1);
+        if !keep_boost() {
+            SetProcessPriorityBoost(process, before);
+        }
     }
 
     /// The float mode flushes denormals on the thread that sets it.
