@@ -170,8 +170,9 @@ pub const ACTIONS: &[Def] = &[
     a("time_forward", W),
     a("time_back", W),
     t("freeze_time", W),
-    a("weather_next", W),
-    a("weather_prev", W),
+    a("weather_fair", W),
+    a("weather_wet", W),
+    a("weather_rain", W),
     t("no_rain", W),
     a("lightning", W),
     a("waves_next", W),
@@ -225,14 +226,41 @@ fn idx(key: &str) -> usize {
     action_index(key).expect("a trainer option")
 }
 
-/// The weathers the weather actions step through: the title's own first.
-pub const WEATHERS: [&str; 21] = [
-    "", "am_sunny", "am_clear", "am_clouds", "am_overcast_light", "am_overcast", "am_misty", "am_fog", "am_drizzle",
-    "am_rain", "am_heavyrain", "am_hail", "am_thunder", "thunderstorm", "am_hurricane", "sandstorm", "sleet",
-    "snowlight", "snow", "blizzard", "am_clear",
+/// The weathers the weather actions step through, by the title's type hash: the title's own
+/// first (0). Picked from the title's 168 types by what each does in game (1.0.2.1): the
+/// rain rows are the types that make rain at full strength, several have no known name.
+/// They are set without the title's aliases ([`without_weather_aliases`]), which turn
+/// "rain", "drizzle" and "thunder" into dry backgrounds.
+pub const WEATHERS: [u32; 13] = [
+    0,
+    0x614a_1f91, // sunny
+    0x7447_68b7, // am_clouds
+    0xcd48_9a71, // am_overcast_light
+    0xbb89_8d2d, // overcast
+    0x600e_b461, // am_misty
+    0xd61b_de01, // fog
+    0x1fe6_d881, // am_haze
+    0x1a53_7e25, // am_drizzle
+    0x2392_c7ac, // type 148: wind and rain
+    0x4827_7893, // type 118: rain with thunder and lightning
+    0x0365_3f47, // am_hurricane
+    0xb17f_6111, // sandstorm
 ];
-/// How many of [`WEATHERS`] are stepped through (the last is "no rain"'s).
-const WEATHER_STEPS: usize = 20;
+/// How many of [`WEATHERS`] are stepped through.
+const WEATHER_STEPS: usize = WEATHERS.len();
+/// What the weather rows and the note after a step call each of the [`WEATHERS`].
+const WEATHER_NAMES: [&str; WEATHER_STEPS] = [
+    "the game's own", "Sunny", "Clouds", "Light overcast", "Overcast", "Misty", "Fog", "Haze", "Rain", "Heavy rain", "Thunderstorm", "Hurricane", "Sandstorm",
+];
+/// The weather rows' lists (indices into [`WEATHERS`]): fair weather, and rain, fog and
+/// storms; each starts with the title's own.
+const WEATHER_GROUPS: [&[usize]; 2] = [&[0, 1, 2, 3, 4, 5, 7], &[0, 6, 8, 9, 10, 11, 12]];
+/// How much rain each of [`WEATHERS`] makes fall at once ([`rain_override`]; 0: none of the
+/// trainer's, the weather's own). The title's rain otherwise builds up over minutes, and some
+/// of its rainy types never start it.
+const WEATHER_RAIN: [f32; WEATHER_STEPS] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 0.0];
+/// A weather picked on a weather row, for the script thread to set (`usize::MAX`: none).
+static WEATHER_PICK: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 // --- State shared with the input and menu threads ---
 
@@ -407,6 +435,18 @@ fn note(text: String) {
 /// What the last action did (its locale key, or a switch's key and state).
 pub fn last() -> String {
     LAST.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The text of the last action's result `last` (a locale key): a weather step names the
+/// weather it picked, `weather` (an index into [`WEATHERS`]).
+pub fn last_text(last: &str, weather: usize) -> String {
+    if last == "trainer.done.weather" {
+        darner_core::i18n::format(last, &[&WEATHER_NAMES[weather % WEATHER_STEPS]])
+    } else if last == "trainer.done.rain" {
+        darner_core::i18n::format(last, &[&rain_name(RAIN_STRENGTH.load(Ordering::Relaxed))])
+    } else {
+        darner_core::i18n::text(last).to_owned()
+    }
 }
 
 /// A key combination's modifiers, above its virtual key (the low byte).
@@ -604,11 +644,104 @@ pub fn weather() -> usize {
     WEATHER.load(Ordering::Relaxed)
 }
 
-/// The weather `steps` from `from` (backwards when `back`), among the ones
-/// stepped through.
-fn step_weather(from: usize, back: bool) -> usize {
-    let from = from % WEATHER_STEPS;
-    if back { (from + WEATHER_STEPS - 1) % WEATHER_STEPS } else { (from + 1) % WEATHER_STEPS }
+/// Whether option `i` is a weather row: Fair weather, Rain, fog and storms, Rain strength.
+pub fn is_weather(i: usize) -> bool {
+    matches!(ACTIONS.get(i).map(|d| d.key), Some("weather_fair" | "weather_wet" | "weather_rain"))
+}
+
+
+/// The Rain strength row's pick: 0 the weather's own rain, else that many tenths of full rain,
+/// whatever the weather.
+static RAIN_STRENGTH: AtomicUsize = AtomicUsize::new(0);
+/// How many picks the Rain strength row has: the weather's own, then 10% to 100%.
+const RAIN_STEPS: usize = 11;
+
+/// What the Rain strength row calls pick `s`.
+fn rain_name(s: usize) -> String {
+    if s == 0 { "the weather's own".to_owned() } else { format!("{}%", s * 10) }
+}
+
+/// The rain the trainer makes fall at once for rain strength `s` and weather `w` (an index
+/// into [`WEATHERS`]): the strength picked, else the weather's ([`WEATHER_RAIN`]); `None`
+/// leaves the title its own rain.
+fn rain_amount(s: usize, w: usize) -> Option<f32> {
+    if s > 0 {
+        return Some(s.min(RAIN_STEPS - 1) as f32 / 10.0);
+    }
+    let rain = WEATHER_RAIN.get(w).copied().unwrap_or(0.0);
+    (rain > 0.0).then_some(rain)
+}
+
+/// Holds the rain [`rain_amount`] asks for, on the script thread each update: also when
+/// nothing else of the trainer's is on, so a rain strength picked alone falls, and one
+/// put back to the weather's own stops.
+fn hold_rain() {
+    let rain = rain_amount(RAIN_STRENGTH.load(Ordering::Relaxed), weather());
+    rain_override(rain);
+    if rain.is_some() {
+        full_rain();
+    }
+}
+
+/// Option `i`'s weather list, for Fair weather and Rain, fog and storms.
+pub fn weather_group(i: usize) -> Option<usize> {
+    match ACTIONS.get(i).map(|d| d.key) {
+        Some("weather_fair") => Some(0),
+        Some("weather_wet") => Some(1),
+        _ => None,
+    }
+}
+
+/// Weather row `i`'s names, and the one picked (its list's first, the title's own, when
+/// the weather picked is on the other list).
+pub fn weather_names(i: usize) -> (Vec<String>, usize) {
+    if ACTIONS.get(i).map(|d| d.key) == Some("weather_rain") {
+        return ((0..RAIN_STEPS).map(rain_name).collect(), RAIN_STRENGTH.load(Ordering::Relaxed) % RAIN_STEPS);
+    }
+    let now = weather() % WEATHER_STEPS;
+    let g = weather_group(i).unwrap_or(0);
+    (
+        WEATHER_GROUPS[g].iter().map(|&w| WEATHER_NAMES[w].to_owned()).collect(),
+        WEATHER_GROUPS[g].iter().position(|&w| w == now).unwrap_or(0),
+    )
+}
+
+/// The weather one step on (back when `back`) in list `g` from `from`.
+fn step_group(g: usize, from: usize, back: bool) -> usize {
+    let list = WEATHER_GROUPS[g];
+    let at = list.iter().position(|&w| w == from % WEATHER_STEPS).unwrap_or(0);
+    let n = list.len();
+    list[if back { (at + n - 1) % n } else { (at + 1) % n }]
+}
+
+/// Weather row `i` steps (back when `back`): the weather goes to the script thread.
+pub fn step_weather_row(i: usize, back: bool) {
+    if ACTIONS.get(i).map(|d| d.key) == Some("weather_rain") {
+        let s = RAIN_STRENGTH.load(Ordering::Relaxed) % RAIN_STEPS;
+        RAIN_STRENGTH.store(if back { (s + RAIN_STEPS - 1) % RAIN_STEPS } else { (s + 1) % RAIN_STEPS }, Ordering::Relaxed);
+        return;
+    }
+    if let Some(g) = weather_group(i) {
+        // From a pick the script thread has yet to set, so quick presses all count.
+        let pending = WEATHER_PICK.load(Ordering::Relaxed);
+        let from = if pending < WEATHER_STEPS { pending } else { weather() };
+        WEATHER_PICK.store(step_group(g, from, back), Ordering::Relaxed);
+    }
+}
+
+/// Sets weather `to` (an index into [`WEATHERS`]; 0 lets the title's own back): the note.
+fn set_weather(t: &mut Thread, to: usize) -> &'static str {
+    WEATHER.store(to, Ordering::Relaxed);
+    t.weather_seen = 0;
+    t.weather_check = None;
+    if to == 0 {
+        call(N::SetWeatherTypeFrozen, &[0]);
+        call(N::ClearWeatherTypePersist, &[]);
+        call(N::ClearOverrideWeather, &[]);
+    } else {
+        set_on(idx("no_rain"), false);
+    }
+    "trainer.done.weather"
 }
 
 /// The hour after (or before) `hour`.
@@ -820,9 +953,11 @@ pub(crate) fn tick() {
     let asked = ASKED.swap(0);
     let asked = if locked() { 0 } else { asked };
     let spawn = SPAWN.swap(0, Ordering::Relaxed);
+    let pick = WEATHER_PICK.swap(usize::MAX, Ordering::Relaxed);
+    hold_rain();
     let t = guard.get_or_insert_with(Thread::default);
     (|mut t: &mut Thread| {
-        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() && t.untrack.is_none() && spawn == 0 {
+        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() && t.untrack.is_none() && spawn == 0 && pick == usize::MAX {
             return;
         }
         let Some(p) = call(N::PlayerPedId, &[]) else { return };
@@ -866,6 +1001,10 @@ pub(crate) fn tick() {
         more::frame(&mut t.more, &c, on, now);
         direct::frame(&mut t, &c, now);
         direct::untrack(&mut t, now);
+        if pick < WEATHER_STEPS {
+            // A weather picked with left or right on a weather row.
+            set_weather(&mut t, pick);
+        }
         hold_weather(&mut t, now);
         landing_step(&mut t, now);
     })(t);
@@ -1087,21 +1226,14 @@ fn run(t: &mut Thread, c: &Ctx, key: &str) -> &'static str {
             call(N::SetClockTime, &[step_hour(hour, key == "time_back") as u32 as u64, 0, 0, 0]);
             "trainer.done.time"
         }
-        "weather_next" | "weather_prev" => {
-            let to = step_weather(WEATHER.load(Ordering::Relaxed), key == "weather_prev");
-            WEATHER.store(to, Ordering::Relaxed);
-            t.weather_seen = 0;
-            t.weather_check = None;
-            if to == 0 {
-                call(N::SetWeatherTypeFrozen, &[0]);
-                call(N::ClearWeatherTypePersist, &[]);
-                call(N::ClearOverrideWeather, &[]);
-            } else {
-                set_on(idx("no_rain"), false);
-            }
-            "trainer.done.weather"
+        "weather_fair" => set_weather(t, step_group(0, weather(), false)),
+        "weather_wet" => set_weather(t, step_group(1, weather(), false)),
+        "weather_rain" => {
+            step_weather_row(idx("weather_rain"), false);
+            "trainer.done.rain"
         }
         "waypoint" => {
+
             if t.landing.is_some() {
                 return "trainer.done.still_teleporting";
             }
@@ -1203,10 +1335,111 @@ fn hold_weather(t: &mut Thread, now: Instant) {
     t.weather_check = Some(now);
     let seen = call(N::WeatherNow, &[]).map_or(0, |r| r[0] as u32);
     if t.weather_seen == 0 || seen != t.weather_seen {
-        call(N::SetWeatherType, &[u64::from(joaat(WEATHERS[i])), 1, 1, 0, f(0.0), 0, 1]);
+        // The sixth value asks the title to bring the weather in at once (rain included) on
+        // its next frame, as a cut does, instead of building it up.
+        let at_once = u64::from(t.weather_seen == 0);
+        without_weather_aliases(|| {
+            call(N::SetWeatherType, &[u64::from(WEATHERS[i]), 1, 1, 0, f(0.0), at_once, 1]);
+        });
         call(N::SetWeatherTypeFrozen, &[1]);
         t.weather_seen = call(N::WeatherNow, &[]).map_or(0, |r| r[0] as u32);
     }
+}
+
+/// The title's rain overrides (1.0.2.1), each off while below 0: the rain falling (`RAIN_SET`,
+/// read each frame in place of the weather's own rain when set) and the ground's wetness
+/// (`WET_SET`, `PUDDLES_SET`, set at once in place of building up under the rain).
+const RAIN_SET: usize = 0x9e6_ffd0;
+const WET_SET: usize = 0xab4_6410;
+const PUDDLES_SET: usize = 0xab4_6414;
+/// Where the title reads them: `vmovaps xmm9, [RAIN_SET]`, `vmovss xmm7, [WET_SET]`,
+/// `vmovss xmm0, [PUDDLES_SET]`.
+const RAIN_SET_READS: [(usize, &str); 3] = [
+    (0xe5_f923, "C5 78 28 0D A5 06 01 09"),
+    (0xd7_4c1b, "C5 FA 10 3D ED 17 DD 09"),
+    (0xd7_4d76, "C5 FA 10 05 96 16 DD 09"),
+];
+/// The overrides as the title had them before the trainer's rain, put back when it stops.
+static RAIN_BEFORE: Mutex<Option<[f32; 3]>> = Mutex::new(None);
+
+/// Makes `rain` fall at once, the ground as wet, or (`None`) gives the title its own rain back.
+fn rain_override(rain: Option<f32>) {
+    let mut before = RAIN_BEFORE.lock().unwrap_or_else(|e| e.into_inner());
+    if rain.is_none() && before.is_none() {
+        return;
+    }
+    if !RAIN_SET_READS.iter().all(|&(rva, code)| direct::code_at(rva, code)) {
+        return;
+    }
+    let b = direct::base();
+    let at = [b + RAIN_SET, b + WET_SET, b + PUDDLES_SET];
+    let values = match rain {
+        Some(rain) => {
+            if before.is_none() {
+                let mut was = [0.0; 3];
+                for (w, &a) in was.iter_mut().zip(&at) {
+                    let Some(v) = direct::read::<f32>(a) else { return };
+                    *w = v;
+                }
+                *before = Some(was);
+            }
+            [rain; 3]
+        }
+        None => before.take().unwrap_or([-1.0; 3]),
+    };
+    for (&a, v) in at.iter().zip(values) {
+        // SAFETY: the title's own override floats, read as such by the code checked above;
+        // the script thread is the one the title updates them from.
+        unsafe { std::ptr::write_volatile(a as *mut f32, v) };
+    }
+}
+
+/// The title's rain (1.0.2.1): a pointer to the rain under way, whose strength (+4) times its
+/// build-up (+8) is the rain's amount each frame (`RAIN_READ`), the build-up climbing from
+/// next to nothing to 1 over a long time.
+const RAIN_NOW: usize = 0x9e6_fe70;
+const RAIN_READ: usize = 0xe5_fb30;
+/// `vmovss xmm0, [rax+4]; vmulss xmm0, xmm0, [rax+8]`.
+const RAIN_READ_CODE: &str = "C5 FA 10 40 04 C5 FA 59 40 08";
+
+/// A rain the trainer's weather makes starts at full strength, as a cut does, instead of
+/// building up over minutes.
+fn full_rain() {
+    if !direct::code_at(RAIN_READ, RAIN_READ_CODE) {
+        return;
+    }
+    let Some(rain) = direct::read::<usize>(direct::base() + RAIN_NOW).filter(|&p| direct::plausible(p)) else {
+        return;
+    };
+    let Some([strength, build_up]) = direct::read::<[f32; 2]>(rain + 4) else { return };
+    if strength > 0.0 && build_up < 1.0 {
+        // SAFETY: the title's rain, found through its own pointer and read just above;
+        // the script thread is the one that updates it.
+        unsafe { std::ptr::write_volatile((rain + 8) as *mut f32, 1.0) };
+    }
+}
+
+/// The title's weather alias count (1.0.2.1): the name lookup at `WEATHER_LOOKUP` turns a
+/// name into another first, through this many pairs.
+const WEATHER_ALIASES: usize = 0xab4_5ed4;
+const WEATHER_LOOKUP: usize = 0x1cd_5210;
+/// The lookup's first instruction: `mov eax, [rip + 0x8e70cbe]` (the alias count).
+const WEATHER_LOOKUP_CODE: &str = "8B 05 BE 0C E7 08";
+
+/// Runs `f` (a weather script function, on the script thread) with the title's weather
+/// aliases left out, so a name picks its own type: "rain" rains instead of being the dry
+/// "am_rain". The count is put back at once; nothing else reads it in between.
+fn without_weather_aliases(f: impl FnOnce()) {
+    let at = direct::base() + WEATHER_ALIASES;
+    let saved = direct::code_at(WEATHER_LOOKUP, WEATHER_LOOKUP_CODE).then(|| direct::read::<u32>(at)).flatten();
+    let Some(saved) = saved else {
+        return f();
+    };
+    // SAFETY: the title's own count, in its writable data, checked by the lookup's code
+    // above; set and put back on the script thread, which is the one that reads it.
+    unsafe { std::ptr::write_volatile(at as *mut u32, 0) };
+    f();
+    unsafe { std::ptr::write_volatile(at as *mut u32, saved) };
 }
 
 /// The ground under (x, y) once loaded.
@@ -1649,6 +1882,7 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x4a93970, hash: 0x02afe25d3e7bd0bf }, // SetVehicleInfluencesWantedLevel
 ];
 
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1668,6 +1902,101 @@ mod tests {
         assert_eq!(controls_to_hold(&held, now + Duration::from_millis(20)), &[0x63a0_d258]);
         assert!(controls_to_hold(&held, now + HELD_CONTROLS_STALE).is_empty());
         assert!(controls_to_hold(&(vec![1], None), now).is_empty());
+    }
+
+    /// After a weather pick, the note says which weather it is now, the game's own included;
+    /// other results keep their text.
+    #[test]
+    fn a_weather_step_names_the_weather() {
+        assert!(last_text("trainer.done.weather", 0).contains("the game's own"));
+        assert!(last_text("trainer.done.weather", 8).contains("Rain"));
+        assert!(last_text("trainer.done.weather", 11).contains("Hurricane"));
+        assert!(last_text("trainer.done.weather", WEATHER_STEPS - 1).contains("Sandstorm"));
+        assert_eq!(last_text("trainer.done.healed", 10), darner_core::i18n::text("trainer.done.healed"));
+    }
+
+    /// The rain rows are the title's types that made rain in game (a scan of all 168 types,
+    /// 1.0.2.1), not "rain" and the like, which its aliases turn into dry backgrounds.
+    #[test]
+    fn the_rain_rows_are_types_that_rain() {
+        const RAINED: [u32; 4] = [0x1a53_7e25, 0x4827_7893, 0x2392_c7ac, 0x0365_3f47];
+        for ((name, hash), rain) in WEATHER_NAMES.iter().zip(WEATHERS).zip(WEATHER_RAIN) {
+            let rainy = ["Rain", "Heavy rain", "Thunderstorm", "Hurricane"].contains(name);
+            assert_eq!(rain > 0.0, rainy, "{name}: rain {rain}");
+            if rainy {
+                assert!(RAINED.contains(&hash), "{name} is {hash:#010x}, which did not rain");
+            }
+        }
+        for dry in ["rain", "drizzle", "thunder", "thunderstorm"] {
+            assert!(!WEATHERS.contains(&joaat(dry)), "{dry} is turned into a dry background");
+        }
+    }
+
+    /// The two lists hold every weather once between them (the title's own heads both), and a
+    /// step walks its own list.
+    #[test]
+    fn the_fair_and_wet_rows_split_the_weathers() {
+        let mut seen: Vec<usize> = WEATHER_GROUPS.iter().flat_map(|g| g[1..].iter().copied()).collect();
+        seen.sort_unstable();
+        assert_eq!(seen, (1..WEATHER_STEPS).collect::<Vec<_>>());
+        assert!(WEATHER_GROUPS.iter().all(|g| g[0] == 0));
+        assert_eq!(weather_group(idx("weather_fair")), Some(0));
+        assert_eq!(weather_group(idx("weather_wet")), Some(1));
+        assert_eq!(weather_group(idx("weather_rain")), None);
+        let (wet, _) = weather_names(idx("weather_wet"));
+        assert_eq!(wet[..3], ["the game's own", "Fog", "Rain"]);
+    }
+
+    /// A step walks its row's list from the weather given, wrapping both ways, and two steps
+    /// before the script thread sets the first go two places on.
+    #[test]
+    fn a_weather_row_steps_through_its_list() {
+        let fog = WEATHER_NAMES.iter().position(|&n| n == "Fog").unwrap();
+        let rain = WEATHER_NAMES.iter().position(|&n| n == "Rain").unwrap();
+        let sandstorm = WEATHER_NAMES.iter().position(|&n| n == "Sandstorm").unwrap();
+        assert_eq!(step_group(1, 0, false), fog);
+        assert_eq!(step_group(1, fog, false), rain);
+        assert_eq!(step_group(1, 0, true), sandstorm);
+        assert_eq!(step_group(1, sandstorm, false), 0);
+        // A fair weather picked: the wet row starts from its first.
+        assert_eq!(step_group(1, 1, false), fog);
+        let before = WEATHER.load(Ordering::Relaxed);
+        WEATHER_PICK.store(usize::MAX, Ordering::Relaxed);
+        WEATHER.store(0, Ordering::Relaxed);
+        step_weather_row(idx("weather_wet"), false);
+        step_weather_row(idx("weather_wet"), false);
+        assert_eq!(WEATHER_PICK.swap(usize::MAX, Ordering::Relaxed), rain);
+        WEATHER.store(before, Ordering::Relaxed);
+    }
+
+    /// Rain strength: the weather's own first (only rain rows rain then), then tenths of full
+    /// rain whatever the weather, the game's own included.
+    #[test]
+    fn rain_strength_is_the_weathers_own_or_tenths() {
+        let (names, _) = weather_names(idx("weather_rain"));
+        assert_eq!(names.len(), RAIN_STEPS);
+        assert_eq!((names[0].as_str(), names[1].as_str(), names[10].as_str()), ("the weather's own", "10%", "100%"));
+        assert!(is_weather(idx("weather_rain")));
+        let rain = WEATHER_NAMES.iter().position(|&n| n == "Rain").unwrap();
+        let sunny = WEATHER_NAMES.iter().position(|&n| n == "Sunny").unwrap();
+        assert_eq!(rain_amount(0, 0), None);
+        assert_eq!(rain_amount(0, sunny), None);
+        assert_eq!(rain_amount(0, rain), Some(0.5));
+        assert_eq!(rain_amount(3, 0), Some(0.3));
+        assert_eq!(rain_amount(10, sunny), Some(1.0));
+        assert_eq!(rain_amount(2, rain), Some(0.2));
+    }
+
+    /// The weather rows are Fair weather, Rain, fog and storms and Rain strength, and only
+    /// they step through their lists.
+    #[test]
+    fn the_weather_rows_list_the_weathers() {
+        assert!(is_weather(idx("weather_fair")) && is_weather(idx("weather_wet")) && is_weather(idx("weather_rain")));
+        assert!(!is_weather(idx("forward_5")));
+        assert!(!ACTIONS.iter().any(|d| d.key == "weather_next" || d.key == "weather_prev"));
+        let (fair, at) = weather_names(idx("weather_fair"));
+        assert_eq!(fair[..2], ["the game's own", "Sunny"]);
+        assert!(at < fair.len());
     }
 
     #[test]
@@ -1785,9 +2114,7 @@ mod tests {
     fn steps_wrap() {
         assert_eq!(step_hour(23, false), 0);
         assert_eq!(step_hour(0, true), 23);
-        assert_eq!(step_weather(0, true), WEATHER_STEPS - 1);
-        assert_eq!(step_weather(WEATHER_STEPS - 1, false), 0);
-        assert_eq!(WEATHERS[WEATHER_STEPS], "am_clear");
+        assert_eq!(WEATHERS[0], 0);
     }
 
     #[test]
