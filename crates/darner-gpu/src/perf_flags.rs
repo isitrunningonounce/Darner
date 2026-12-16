@@ -73,6 +73,15 @@ pub(crate) fn opt_skip_untouched_lists() -> bool {
     )
 }
 
+/// The heap buffer pass finds the watched ranges a copy change meets in an
+/// index ordered by where they begin, not by asking every range
+/// (`draw::watches`). `DARNER_WATCH_INDEX=0` asks every range again.
+#[inline]
+pub(crate) fn watch_index() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "DARNER_WATCH_INDEX", "watched ranges of the heap buffer pass looked up in an index")
+}
+
 #[cfg(test)]
 mod tests {
     use super::flag_on;
