@@ -27,6 +27,7 @@ use std::time::Instant;
 
 pub(super) mod darner;
 mod actions;
+mod direct;
 pub(crate) use darner::{WHEEL_UP, Wheel};
 
 use super::{
@@ -964,6 +965,8 @@ struct Bindings {
     strength: [Vec<u8>; 2],
     /// The keys of each game action (`actions::GAME_ACTIONS`, same order). None by default.
     actions: Vec<Vec<u8>>,
+    /// The keys of each row that works game actions directly (`direct::ROWS`, same order).
+    direct: Vec<Vec<u8>>,
 }
 
 pub(crate) fn parse_vk(name: &str) -> Option<u8> {
@@ -1426,6 +1429,7 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
         actions: actions::GAME_ACTIONS.iter()
             .map(|a| optional_keys(&std::iter::once(a.key).chain(a.aliases.iter().copied()).collect::<Vec<_>>()))
             .collect(),
+        direct: direct::rows_keys(|names, default| key_for(names, default)),
     }
 }
 
@@ -4307,7 +4311,24 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     // the script hook, and in their context no pad binding sees them.
     let hook = actions::any_bound(&cfg) && crate::trainer::controls_ready();
     let place = if hook { actions::Place::of(crate::vehicle::seat()) } else { actions::Place::OnFoot };
-    let held = actions::poll(&cfg, keys, mb, place, hook);
+    let mut held = actions::poll(&cfg, keys, mb, place, hook);
+    // Keyboard rows work the game's own actions (`direct`), except under the
+    // game's menus, the map and the phone, whose screens read the pad.
+    let phone_open = cfg.darner.is_none() && crate::mousehook::is_phone_open();
+    let ui_up = map_open || wheel_open || phone_open || crate::mousehook::is_menu_or_paused();
+    let direct_on = direct::active(&cfg, crate::trainer::controls_ready(), ui_up);
+    let direct_place = if direct_on { actions::Place::of(crate::vehicle::seat()) } else { actions::Place::OnFoot };
+    let rows = direct::poll(&cfg.direct, keys, mb, direct_place, direct_on);
+    for c in rows.controls {
+        if !held.controls.contains(&c) {
+            held.controls.push(c);
+        }
+    }
+    for vk in rows.claimed {
+        if !held.claimed.contains(&vk) {
+            held.claimed.push(vk);
+        }
+    }
     crate::trainer::hold_controls(&held.controls);
     let free_keys;
     let keys: &[KeyState] = if held.claimed.is_empty() {
@@ -4318,6 +4339,9 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         mb = m;
         &free_keys
     };
+    // On the phone the left mouse button selects (A) and the right one goes back (B).
+    let phone_clicks = if phone_open && captured { mb & (MB_LEFT | MB_RIGHT) } else { 0 };
+    mb &= !phone_clicks;
     let click_mode = lmb_melee();
     let weapon_read = ads_multiplier() != 1.0 || (click_mode != LmbMelee::Off && mb & MB_LEFT != 0);
     let unarmed = if weapon_read && !map_open && !wheel_open
@@ -4389,6 +4413,12 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
             }
             (buttons, lt, rt, lx, ly)
         };
+    if phone_clicks & MB_LEFT != 0 {
+        buttons |= A;
+    }
+    if phone_clicks & MB_RIGHT != 0 {
+        buttons |= B;
+    }
     if driving {
         horn_and_nitrous(&cfg, keys, mb, &mut buttons, &mut right_trigger);
     }
@@ -5225,6 +5255,7 @@ mod tests {
             flight: FlightBinds::default(),
             strength: [Vec::new(), Vec::new()],
             actions: vec![Vec::new(); actions::GAME_ACTIONS.len()],
+            direct: vec![Vec::new(); direct::ROWS.len()],
         }
     }
 

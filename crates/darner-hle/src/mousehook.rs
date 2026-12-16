@@ -593,6 +593,36 @@ pub fn is_menu_or_paused() -> bool {
     }
 }
 
+const HUD_CELLPHONE: u32 = 0xc44a_10d7; // joaat("cellphone")
+const HUD_PHONE: u32 = 0x515f_8e76; // joaat("phone")
+
+/// Whether the phone is up: the HUD's "cellphone" or "phone" component
+/// shows (both names are in build 1.0.2.1's HUD table; which one the phone
+/// uses is logged once each time it changes, for checking). False on an
+/// unknown build.
+pub fn is_phone_open() -> bool {
+    static LAST: AtomicUsize = AtomicUsize::new(0);
+    let base = IMAGE.load(Ordering::Acquire);
+    if base == 0 {
+        return false;
+    }
+    // SAFETY: as `is_menu_or_paused`: the known build's `.data`, pointers checked.
+    let (cell, phone) = unsafe {
+        match hud_table(base) {
+            Some((entries, count)) => (
+                hud_comp_visible(base, entries, count, HUD_CELLPHONE),
+                hud_comp_visible(base, entries, count, HUD_PHONE),
+            ),
+            None => (false, false),
+        }
+    };
+    let now = usize::from(cell) | usize::from(phone) << 1;
+    if LAST.swap(now, Ordering::Relaxed) != now {
+        tracing::info!(cellphone = cell, phone, "phone HUD components shown");
+    }
+    cell || phone
+}
+
 /// Places the look hook when `DARNER_MOUSE_CAMERA=direct` and the image is
 /// build 1.0.2.1 (its hook's prologue matches).
 ///

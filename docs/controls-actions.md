@@ -17,6 +17,29 @@ vehicle). This needs build 1.0.2.1 (the script hook). Without the hook these
 keys are free again; only Horn, Nitrous and Headlights then fall back to their
 pad buttons (LS, LS with full throttle, X at the wheel, as before).
 
+## Keyboard rows work actions, not pad buttons
+
+In the Classic PC and Custom layouts, the rows named after a pad button
+(`Jump / Confirm (A)`, `Crouch / Back (B)`, `Enter / Hijack (Y)`, …) also work
+the game's own action, not the button (`mouse::direct`). While the key is held,
+Darner holds the row's action for where the player is (A: `JUMP` on foot,
+`VEH_HANDBRAKE` in a vehicle; B: `DUCK` on foot; Y: `ENTER` / `VEH_EXIT`; LS:
+`SPRINT` / `VEH_HORN`; RB: `COVER`; RS: `LOOK_BEHIND`; LS+RS: `SPECIAL_ABILITY`;
+View: `NEXT_CAMERA`; Menu: `FRONTEND_PAUSE`; Map: `MAP`; D-pad Up: `PHONE`;
+D-pad Right and Interact: `CONTEXT`; the handbrake row `VEH_HANDBRAKE`; the
+pilot's yaw and fire `VEH_FLY_YAW_*` / `VEH_FLY_ATTACK`) together with its
+button's menu actions (`FRONTEND_*` and `SCRIPT_*`, which prompts, minigames and
+scripted screens read). **Confirm** and **Cancel** work only the menu actions:
+Backspace backs out and never crouches.
+
+Still on the pad button: the sticks and triggers (movement, look, aim, shoot,
+throttle), the weapon wheel (LB), the radio wheel, melee (X, its control is not
+verified), D-pad Down and Left (tap and hold differ), a row where it has no
+action (B in a vehicle), and every key while the game's pause or other menus,
+the map, the weapon wheel or the phone are up. On the phone the left mouse
+button selects (A) and the right one goes back (B). The Darner layout keeps its
+own mapping. Without the script hook every row presses its pad button as before.
+
 Contexts: **on foot** (no seat), **vehicle** (driver or passenger of a car, bike
 or boat), **pilot** (aircraft pilot's seat), **anywhere**.
 

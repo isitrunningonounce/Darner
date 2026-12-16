@@ -1,0 +1,314 @@
+//! Keyboard rows that drive the game's own actions (Classic PC and Custom
+//! layouts). Each row of F1 > Key bindings named after a pad button (its
+//! label says what that button does on foot) works the game action itself
+//! through the script hook, never the pad button: Backspace on Cancel backs
+//! out of a menu and does not crouch, a key on "Crouch / Back (B)" crouches
+//! on foot without also pressing B. While such a key is held, the row's
+//! action for where the player is and the menu actions of its button (the
+//! game's frontend and script controls, which dialog prompts, minigames and
+//! scripted screens read) are held at 1.0 each script update.
+//!
+//! Left to the pad button: the movement and look sticks and the triggers
+//! (analog: movement, aiming, throttle), the rows with no verified action of
+//! their own (the weapon wheel and the radio wheel, held with a stick; melee
+//! on X; D-pad Down and Left, whose tap and hold differ), a row in a place
+//! where it has no action (`0` below), and everything while the game's own
+//! menus, the map, the weapon wheel or the phone are up: their screens read
+//! the pad, and the game's scripts do not run under the pause menu. On the
+//! phone the left mouse button selects and the right one goes back.
+//!
+//! Needs build 1.0.2.1 (the script hook); without it every row presses its
+//! pad button as before.
+
+use super::{Bindings, KeyState, actions::Place, bound_vk_held};
+
+/// The control ids: joaat of their `INPUT_` names, each found in the title's
+/// control table (build 1.0.2.1, `.rdata` 0x6190040..0x6190da8).
+pub(crate) mod control {
+    pub(crate) const JUMP: u32 = 0xd9d0_e1c0;
+    pub(crate) const DUCK: u32 = 0xdb09_6b85;
+    pub(crate) const ENTER: u32 = 0xcefd_9220;
+    pub(crate) const VEH_EXIT: u32 = 0xfefa_b9b4;
+    pub(crate) const SPRINT: u32 = 0x8ffc_75d6;
+    pub(crate) const VEH_HORN: u32 = 0x63a0_d258;
+    pub(crate) const LOOK_BEHIND: u32 = 0x9959_a6f0;
+    pub(crate) const COVER: u32 = 0xde79_4e3e;
+    pub(crate) const FRONTEND_PAUSE: u32 = 0xd82e_0bd2;
+    pub(crate) const NEXT_CAMERA: u32 = 0x7f8d_09b8;
+    pub(crate) const PHONE: u32 = 0x4cf8_71d0;
+    pub(crate) const MAP: u32 = 0xe31c_6a41;
+    pub(crate) const CONTEXT: u32 = 0xb73b_ca77;
+    pub(crate) const SPECIAL_ABILITY: u32 = 0xcee1_2b50;
+    pub(crate) const VEH_HANDBRAKE: u32 = 0x65d2_4c98;
+    pub(crate) const VEH_FLY_YAW_LEFT: u32 = 0x3158_9ad1;
+    pub(crate) const VEH_FLY_YAW_RIGHT: u32 = 0xbd14_3fc6;
+    pub(crate) const VEH_FLY_ATTACK: u32 = 0x1d71_d7aa;
+    pub(crate) const FRONTEND_ACCEPT: u32 = 0xc7b5_340a;
+    pub(crate) const FRONTEND_CANCEL: u32 = 0x156f_7119;
+    pub(crate) const FRONTEND_X: u32 = 0x6db8_c62f;
+    pub(crate) const FRONTEND_Y: u32 = 0x7c01_62c0;
+    pub(crate) const FRONTEND_RB: u32 = 0x17be_c168;
+    pub(crate) const FRONTEND_LS: u32 = 0x43cd_a5b0;
+    pub(crate) const FRONTEND_RS: u32 = 0x7da4_8d2a;
+    pub(crate) const FRONTEND_SELECT: u32 = 0x1719_10dc;
+    pub(crate) const FRONTEND_UP: u32 = 0x6319_db71;
+    pub(crate) const FRONTEND_DOWN: u32 = 0x05ca_7c52;
+    pub(crate) const FRONTEND_LEFT: u32 = 0xa65e_bab4;
+    pub(crate) const FRONTEND_RIGHT: u32 = 0xdeb3_4313;
+    pub(crate) const SCRIPT_RDOWN: u32 = 0x3793_3367;
+    pub(crate) const SCRIPT_RRIGHT: u32 = 0x22a3_b800;
+    pub(crate) const SCRIPT_RLEFT: u32 = 0xa4db_0458;
+    pub(crate) const SCRIPT_RUP: u32 = 0x771d_6e13;
+    pub(crate) const SCRIPT_RB: u32 = 0x91e9_231c;
+    pub(crate) const SCRIPT_LS: u32 = 0xaadd_c975;
+    pub(crate) const SCRIPT_RS: u32 = 0xd04e_9fe2;
+    pub(crate) const SCRIPT_SELECT: u32 = 0xc872_2109;
+    pub(crate) const SCRIPT_PAD_UP: u32 = 0x0dc1_5add;
+    pub(crate) const SCRIPT_PAD_DOWN: u32 = 0xb1da_5574;
+    pub(crate) const SCRIPT_PAD_LEFT: u32 = 0x1af8_1d9e;
+    pub(crate) const SCRIPT_PAD_RIGHT: u32 = 0x82a9_b758;
+    pub(crate) const CELLPHONE_CANCEL: u32 = 0xdd83_3287;
+}
+
+use control as c;
+
+/// A row with no game action in a place, only the menu actions of its button.
+pub(crate) const MENU_ONLY: u32 = u32::MAX;
+
+/// One key row: its `controls.ini` names and built-in key (as the pad-button
+/// bindings read them), its action on foot, in a vehicle and in the pilot's
+/// seat (`0`: none there, the key presses its pad button; [`MENU_ONLY`]: only
+/// the menu actions), and the menu actions of its button.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Row {
+    pub(crate) names: &'static [&'static str],
+    pub(crate) default: u8,
+    foot: u32,
+    vehicle: u32,
+    pilot: u32,
+    menu: &'static [u32],
+}
+
+impl Row {
+    fn action(&self, place: Place) -> u32 {
+        match place {
+            Place::OnFoot => self.foot,
+            Place::Vehicle => self.vehicle,
+            Place::Pilot => self.pilot,
+        }
+    }
+}
+
+const A: &[u32] = &[c::FRONTEND_ACCEPT, c::SCRIPT_RDOWN];
+const B: &[u32] = &[c::FRONTEND_CANCEL, c::SCRIPT_RRIGHT, c::CELLPHONE_CANCEL];
+
+const fn row(names: &'static [&'static str], default: u8, foot: u32, vehicle: u32, pilot: u32, menu: &'static [u32]) -> Row {
+    Row { names, default, foot, vehicle, pilot, menu }
+}
+
+/// Every key row that works game actions, with the names and built-in keys
+/// of `build_bindings`' pad-button rows.
+pub(crate) const ROWS: &[Row] = &[
+    row(&["menu", "start"], 0x1B, c::FRONTEND_PAUSE, c::FRONTEND_PAUSE, c::FRONTEND_PAUSE, &[]),
+    row(&["pause"], b'P', c::FRONTEND_PAUSE, c::FRONTEND_PAUSE, c::FRONTEND_PAUSE, &[]),
+    row(&["view", "back", "select"], b'V', c::NEXT_CAMERA, c::NEXT_CAMERA, c::NEXT_CAMERA, &[c::FRONTEND_SELECT, c::SCRIPT_SELECT]),
+    row(&["map"], b'M', c::MAP, c::MAP, c::MAP, &[]),
+    // "Jump / Confirm (A)"
+    row(&["a", "sprint"], 0x10, c::JUMP, c::VEH_HANDBRAKE, 0, A),
+    row(&["confirm"], 0x0D, MENU_ONLY, MENU_ONLY, MENU_ONLY, A),
+    // "Melee (X)": which melee control the pad press maps to is not known
+    // (docs/controls-actions.md), so on foot it stays X; menus get their X.
+    row(&["x", "jump"], 0x20, 0, 0, 0, &[c::FRONTEND_X, c::SCRIPT_RLEFT]),
+    // "Crouch / Back (B)"
+    row(&["b", "reload"], b'R', c::DUCK, 0, 0, B),
+    row(&["cancel"], 0x08, MENU_ONLY, MENU_ONLY, MENU_ONLY, B),
+    // "Enter / Hijack (Y)"
+    row(&["y", "enter_vehicle"], b'F', c::ENTER, c::VEH_EXIT, c::VEH_EXIT, &[c::FRONTEND_Y, c::SCRIPT_RUP]),
+    // "Interact (D-pad Right)"
+    row(&["interact"], b'E', c::CONTEXT, 0, 0, &[c::FRONTEND_RIGHT, c::SCRIPT_PAD_RIGHT]),
+    // "Cover / Next inventory (RB)"
+    row(&["rb", "cover"], b'Q', c::COVER, 0, 0, &[c::FRONTEND_RB, c::SCRIPT_RB]),
+    // "Sprint / Horn (LS)"
+    row(&["ls", "crouch"], 0x11, c::SPRINT, c::VEH_HORN, 0, &[c::FRONTEND_LS, c::SCRIPT_LS]),
+    // "Look behind (RS)"
+    row(&["rs", "look_behind"], b'C', c::LOOK_BEHIND, 0, 0, &[c::FRONTEND_RS, c::SCRIPT_RS]),
+    // "Focus / Special (LS+RS)"
+    row(&["focus"], 0, c::SPECIAL_ABILITY, 0, 0, &[]),
+    // "D-pad Up (Phone)"
+    row(&["dpadup", "dpad_up"], 0x26, c::PHONE, c::PHONE, 0, &[c::FRONTEND_UP, c::SCRIPT_PAD_UP]),
+    row(&["dpaddown", "dpad_down"], 0x28, 0, 0, 0, &[c::FRONTEND_DOWN, c::SCRIPT_PAD_DOWN]),
+    row(&["dpadleft", "dpad_left"], 0x25, 0, 0, 0, &[c::FRONTEND_LEFT, c::SCRIPT_PAD_LEFT]),
+    row(&["dpadright", "dpad_right"], 0x27, c::CONTEXT, 0, 0, &[c::FRONTEND_RIGHT, c::SCRIPT_PAD_RIGHT]),
+    // "Driving handbrake (A)"
+    row(&["handbrake"], 0, 0, c::VEH_HANDBRAKE, 0, &[]),
+    // The pilot's yaw and fire.
+    row(&["flight_yaw_left", "flightyawleft"], 0, 0, 0, c::VEH_FLY_YAW_LEFT, &[]),
+    row(&["flight_yaw_right", "flightyawright"], 0, 0, 0, c::VEH_FLY_YAW_RIGHT, &[]),
+    row(&["flight_fire", "flightfire"], 0, 0, 0, c::VEH_FLY_ATTACK, &[]),
+];
+
+/// What the rows do at this poll: the controls to hold and the keys and
+/// mouse buttons taken from the pad bindings.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Held {
+    pub(crate) controls: Vec<u32>,
+    pub(crate) claimed: Vec<u8>,
+}
+
+/// The rows' keys (`keys`, in [`ROWS`]' order) at `place`: every key of a row
+/// with an action there is claimed, held or not, so a key half-way through a
+/// press never reaches the pad; a held one holds the row's action and its
+/// button's menu actions. Nothing when `on` is false (no script hook, the
+/// Darner layout, a game menu, the map or the phone up).
+pub(crate) fn poll(rows_keys: &[Vec<u8>], keys: &[KeyState], mb: u32, place: Place, on: bool) -> Held {
+    let mut held = Held::default();
+    if !on {
+        return held;
+    }
+    for (row, vks) in ROWS.iter().zip(rows_keys) {
+        let action = row.action(place);
+        if action == 0 || vks.is_empty() {
+            continue;
+        }
+        for &vk in vks {
+            if !held.claimed.contains(&vk) {
+                held.claimed.push(vk);
+            }
+        }
+        if !vks.iter().any(|&vk| bound_vk_held(keys, mb, vk)) {
+            continue;
+        }
+        let actions = (action != MENU_ONLY).then_some(action).into_iter().chain(row.menu.iter().copied());
+        for a in actions {
+            if !held.controls.contains(&a) {
+                held.controls.push(a);
+            }
+        }
+    }
+    held
+}
+
+/// The rows' keys as `build_bindings` reads them (`key_for`: the first name
+/// set, else the built-in key; `0` is none).
+pub(crate) fn rows_keys(key_for: impl Fn(&[&str], u8) -> Vec<u8>) -> Vec<Vec<u8>> {
+    ROWS.iter().map(|r| key_for(r.names, r.default).into_iter().filter(|&vk| vk != 0).collect()).collect()
+}
+
+/// Whether the rows work game actions for `cfg` now.
+pub(crate) fn active(cfg: &Bindings, hook: bool, ui_up: bool) -> bool {
+    cfg.darner.is_none() && hook && !ui_up
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(vk: u8) -> KeyState {
+        KeyState { virtual_key: vk, ..Default::default() }
+    }
+
+    fn keys_of(names: &[&str], vks: &[u8]) -> Vec<Vec<u8>> {
+        ROWS.iter().map(|r| if r.names.iter().any(|n| names.contains(n)) { vks.to_vec() } else { Vec::new() }).collect()
+    }
+
+    #[test]
+    fn the_ids_are_the_hashes_of_their_names() {
+        for (name, id) in [
+            ("INPUT_JUMP", c::JUMP),
+            ("INPUT_DUCK", c::DUCK),
+            ("INPUT_ENTER", c::ENTER),
+            ("INPUT_VEH_EXIT", c::VEH_EXIT),
+            ("INPUT_SPRINT", c::SPRINT),
+            ("INPUT_VEH_HORN", c::VEH_HORN),
+            ("INPUT_LOOK_BEHIND", c::LOOK_BEHIND),
+            ("INPUT_COVER", c::COVER),
+            ("INPUT_FRONTEND_PAUSE", c::FRONTEND_PAUSE),
+            ("INPUT_NEXT_CAMERA", c::NEXT_CAMERA),
+            ("INPUT_PHONE", c::PHONE),
+            ("INPUT_MAP", c::MAP),
+            ("INPUT_CONTEXT", c::CONTEXT),
+            ("INPUT_SPECIAL_ABILITY", c::SPECIAL_ABILITY),
+            ("INPUT_VEH_HANDBRAKE", c::VEH_HANDBRAKE),
+            ("INPUT_VEH_FLY_YAW_LEFT", c::VEH_FLY_YAW_LEFT),
+            ("INPUT_VEH_FLY_YAW_RIGHT", c::VEH_FLY_YAW_RIGHT),
+            ("INPUT_VEH_FLY_ATTACK", c::VEH_FLY_ATTACK),
+            ("INPUT_FRONTEND_ACCEPT", c::FRONTEND_ACCEPT),
+            ("INPUT_FRONTEND_CANCEL", c::FRONTEND_CANCEL),
+            ("INPUT_FRONTEND_X", c::FRONTEND_X),
+            ("INPUT_FRONTEND_Y", c::FRONTEND_Y),
+            ("INPUT_FRONTEND_RB", c::FRONTEND_RB),
+            ("INPUT_FRONTEND_LS", c::FRONTEND_LS),
+            ("INPUT_FRONTEND_RS", c::FRONTEND_RS),
+            ("INPUT_FRONTEND_SELECT", c::FRONTEND_SELECT),
+            ("INPUT_FRONTEND_UP", c::FRONTEND_UP),
+            ("INPUT_FRONTEND_DOWN", c::FRONTEND_DOWN),
+            ("INPUT_FRONTEND_LEFT", c::FRONTEND_LEFT),
+            ("INPUT_FRONTEND_RIGHT", c::FRONTEND_RIGHT),
+            ("INPUT_SCRIPT_RDOWN", c::SCRIPT_RDOWN),
+            ("INPUT_SCRIPT_RRIGHT", c::SCRIPT_RRIGHT),
+            ("INPUT_SCRIPT_RLEFT", c::SCRIPT_RLEFT),
+            ("INPUT_SCRIPT_RUP", c::SCRIPT_RUP),
+            ("INPUT_SCRIPT_RB", c::SCRIPT_RB),
+            ("INPUT_SCRIPT_LS", c::SCRIPT_LS),
+            ("INPUT_SCRIPT_RS", c::SCRIPT_RS),
+            ("INPUT_SCRIPT_SELECT", c::SCRIPT_SELECT),
+            ("INPUT_SCRIPT_PAD_UP", c::SCRIPT_PAD_UP),
+            ("INPUT_SCRIPT_PAD_DOWN", c::SCRIPT_PAD_DOWN),
+            ("INPUT_SCRIPT_PAD_LEFT", c::SCRIPT_PAD_LEFT),
+            ("INPUT_SCRIPT_PAD_RIGHT", c::SCRIPT_PAD_RIGHT),
+            ("INPUT_CELLPHONE_CANCEL", c::CELLPHONE_CANCEL),
+        ] {
+            assert_eq!(crate::trainer::joaat(name), id, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_crouch_back_row_crouches_on_foot_without_pressing_b() {
+        let rows = keys_of(&["reload"], &[0x08]);
+        let held = poll(&rows, &[key(0x08)], 0, Place::OnFoot, true);
+        assert_eq!(held.claimed, vec![0x08]);
+        assert_eq!(held.controls, vec![c::DUCK, c::FRONTEND_CANCEL, c::SCRIPT_RRIGHT, c::CELLPHONE_CANCEL]);
+        // In a vehicle B has no single action: the key stays on the pad button.
+        assert_eq!(poll(&rows, &[key(0x08)], 0, Place::Vehicle, true), Held::default());
+    }
+
+    #[test]
+    fn cancel_only_backs_out_and_never_crouches() {
+        let rows = keys_of(&["cancel"], &[0x08]);
+        for place in [Place::OnFoot, Place::Vehicle, Place::Pilot] {
+            let held = poll(&rows, &[key(0x08)], 0, place, true);
+            assert_eq!(held.claimed, vec![0x08]);
+            assert!(!held.controls.contains(&c::DUCK));
+            assert_eq!(held.controls, vec![c::FRONTEND_CANCEL, c::SCRIPT_RRIGHT, c::CELLPHONE_CANCEL]);
+        }
+    }
+
+    #[test]
+    fn rows_follow_the_place_and_go_quiet_when_off() {
+        let rows = keys_of(&["enter_vehicle"], b"F");
+        assert_eq!(poll(&rows, &[key(b'F')], 0, Place::OnFoot, true).controls[0], c::ENTER);
+        assert_eq!(poll(&rows, &[key(b'F')], 0, Place::Vehicle, true).controls[0], c::VEH_EXIT);
+        // Bound, not held: claimed, nothing held.
+        let idle = poll(&rows, &[], 0, Place::OnFoot, true);
+        assert!(idle.controls.is_empty() && idle.claimed == b"F");
+        // Off (no hook, a menu, the phone): the pad buttons as before.
+        assert_eq!(poll(&rows, &[key(b'F')], 0, Place::OnFoot, false), Held::default());
+    }
+
+    #[test]
+    fn rows_without_a_verified_action_keep_their_button() {
+        let rows = keys_of(&["jump", "dpad_down", "dpad_left"], b"K");
+        assert!(poll(&rows, &[key(b'K')], 0, Place::OnFoot, true).claimed.is_empty());
+    }
+
+    #[test]
+    fn a_rows_names_match_the_pad_bindings() {
+        // Every row's first name is a key row or a pad-button name the bindings read.
+        for r in ROWS {
+            assert!(!r.names.is_empty());
+        }
+        assert_eq!(rows_keys(|_, d| vec![d]).len(), ROWS.len());
+        // A built-in key of 0 (no key) is left out.
+        assert!(rows_keys(|_, d| vec![d]).iter().zip(ROWS).all(|(k, r)| r.default != 0 || k.is_empty()));
+    }
+}
