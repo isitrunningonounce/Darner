@@ -1402,8 +1402,6 @@
         "trainer.weather_cycle.about": "Changes the weather by itself to one picked at random, as often as picked; off leaves it as picked.",
         "trainer.keep_area_clear.label": "Keep area clear",
         "trainer.keep_area_clear.about": "No people and no traffic around you.",
-        "trainer.blackout.label": "Blackout",
-        "trainer.blackout.about": "Distant city and vehicle lights off.",
         "trainer.thermal_vision.label": "Thermal vision",
         "trainer.thermal_vision.about": "The thermal camera look.",
         "trainer.waypoint.label": "To map waypoint",

@@ -175,7 +175,6 @@ pub const ACTIONS: &[Def] = &[
     a("weather_cycle", W),
     a("waves", W),
     a("sea_level", W),
-    t("blackout", W),
     t("keep_area_clear", W),
     a("nuke_waypoint", W),
     a("waypoint", T),
@@ -1327,10 +1326,6 @@ fn apply(key: &str, c: &Ctx, first: bool, slow: bool, on: u128) {
                 call(n, &[f(0.0)]);
             }
         }
-        "blackout" if sticky => {
-            call(N::DisableLodlights, &[1]);
-            call(N::DisableVehicleDistantlights, &[1]);
-        }
         "thermal_vision" if sticky => drop(call(N::SetThermalVisionActive, &[1])),
         _ => {}
     }
@@ -1371,10 +1366,6 @@ fn restore(key: &str, c: &Ctx, on: u128) {
                 ent(N::SetVehicleStrong, v, &[0]);
                 ent(N::SetVehicleTyresCanBurst, v, &[1]);
             }
-        }
-        "blackout" => {
-            call(N::DisableLodlights, &[0]);
-            call(N::DisableVehicleDistantlights, &[0]);
         }
         "thermal_vision" => drop(call(N::SetThermalVisionActive, &[0])),
         _ => {}
@@ -1796,8 +1787,6 @@ enum N {
     ClearOverrideWeather,
     WeatherNow,
     SetWindAtLeast,
-    DisableLodlights,
-    DisableVehicleDistantlights,
     SetThermalVisionActive,
     SetFireAmmo,
     SetExplosiveAmmo,
@@ -1912,7 +1901,7 @@ enum N {
     SetVehicleInfluencesWantedLevel,
 }
 
-const COUNT: usize = 169;
+const COUNT: usize = 167;
 
 /// Each [`N`]'s RVA in 1.0.2.1 and the hash its guard names, in [`N`]'s order.
 const TABLE: [Native; COUNT] = [
@@ -1971,8 +1960,6 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x3e830b0, hash: 0x9001c33c7f5c670e }, // ClearOverrideWeather
     Native { rva: 0x3e86810, hash: 0x09d5557caefde2c9 }, // WeatherNow
     Native { rva: 0x3e921a0, hash: 0x23fb56602ff3d27d }, // SetWindAtLeast
-    Native { rva: 0x3c07380, hash: 0x953d811632d7b1d0 }, // DisableLodlights
-    Native { rva: 0x3c07470, hash: 0x2e0e737be23808c2 }, // DisableVehicleDistantlights
     Native { rva: 0x3c164e0, hash: 0xc9a1158e603136a2 }, // SetThermalVisionActive
     Native { rva: 0x3e905e0, hash: 0x080ffe81eda3499e }, // SetFireAmmo
     Native { rva: 0x3e90510, hash: 0xfc2fb742a0e6a6f3 }, // SetExplosiveAmmo
@@ -2390,7 +2377,7 @@ mod tests {
         step_weather_row(sea, false);
         assert_eq!(SEA_PICK.load(Ordering::Relaxed), SEA_LEVELS.len() - 1);
         SEA_PICK.store(before, Ordering::Relaxed);
-        for gone in ["freeze_time", "no_rain", "lightning", "flood_next"] {
+        for gone in ["freeze_time", "no_rain", "lightning", "flood_next", "blackout"] {
             assert!(!ACTIONS.iter().any(|d| d.key == gone), "{gone}");
         }
         assert_eq!((waves_name(0).as_str(), waves_name(1).as_str(), waves_name(13).as_str()), ("the weather's own", "0 calm", "12 hurricane"));
