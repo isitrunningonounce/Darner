@@ -24,7 +24,7 @@ On build 1.0.2.1 the title's pause menu gets two more entries, next to its own
 Settings entry:
 
 - **Achievements** opens the achievements page.
-- **Darner menu** opens Darner's F1 menu.
+- **Darner menu** closes the pause menu (back to the game) and opens Darner's F1 menu.
 
 Both entries are copies of the title's own Settings entry, made with the title's
 own menu code. Darner checks the code bytes at each address it uses before it
@@ -53,9 +53,22 @@ The page covers the whole screen:
 While the page is open, the title gets no input. Pins are kept in
 `%LOCALAPPDATA%\darner\Achievements\pinned-achievements.txt`.
 
-The page uses no art from the title. Its background is a plain gradient in the
-pause menu's colours, and each achievement has a simple mark instead of its
-picture.
+Its background is a plain gradient in the pause menu's colours.
+
+## Pictures
+
+Each achievement shows its picture, greyed while locked. The pictures are not in
+this repository (it holds no binary files): `NOTICE.md` (Achievements) links to
+where to get them, `1.png` to `54.png`. Darner finds them:
+
+- **Built into the program:** put the files in a folder and name it in
+  `DARNER_EMBED_ACH_ICONS_DIR` when building, or put them in
+  `achievement-icons` inside `DARNER_EMBED_DLSS_DIR` (by default
+  `target\CompatInputs\achievement-icons`). Release builds carry them this way.
+- **Beside the progress:** a program built without them reads
+  `%LOCALAPPDATA%\darner\Achievements\icons\1.png` to `54.png`.
+
+A missing picture is drawn as a simple mark.
 
 ## Translations
 

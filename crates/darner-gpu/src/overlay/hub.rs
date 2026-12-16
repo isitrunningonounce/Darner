@@ -6,13 +6,15 @@
 //! overall progress and gamerscore under it, the button prompts at the bottom.
 //! The background is a plain gradient in the pause menu's colours (no game art).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::dfont::{Canvas, Face, Rgb, mix};
 
 /// One row of the list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HubRow {
+    /// The achievement's index (id - 1), for its picture.
+    pub index: usize,
     pub name: String,
     pub points: u32,
     pub unlocked: bool,
@@ -22,6 +24,8 @@ pub struct HubRow {
 /// The selected achievement, on the right.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HubDetail {
+    /// The achievement's index (id - 1), for its picture.
+    pub index: usize,
     pub name: String,
     pub description: String,
     /// "Unlocked" or "Locked".
@@ -65,6 +69,20 @@ pub struct HubView {
     pub controller: bool,
     /// A line under the list (a save failure), may be empty.
     pub note: String,
+}
+
+/// The pictures, by index: `ICON_SIDE` square straight-alpha BGRA, set once read.
+static ICONS: Mutex<Option<Arc<Vec<Option<Vec<u8>>>>>> = Mutex::new(None);
+/// The pictures' side in pixels.
+pub const ICON_SIDE: u32 = 128;
+
+/// Sets the achievements' pictures (index = id - 1; `None` draws a mark instead).
+pub fn set_icons(icons: Vec<Option<Vec<u8>>>) {
+    *ICONS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(icons));
+}
+
+fn icons() -> Option<Arc<Vec<Option<Vec<u8>>>>> {
+    ICONS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 const GRID: (f32, f32) = (1920.0, 1080.0);
@@ -126,6 +144,14 @@ impl Paint {
 
     /// Text in a box: left, centred or right; shrunk (then cut) to fit its width; centred
     /// in the box's height.
+    /// The picture of achievement `index` in a square box, or `false` when there is none.
+    fn picture(&mut self, icons: Option<&[Option<Vec<u8>>]>, index: usize, x: f32, y: f32, size: f32, radius: f32, dim: bool) -> bool {
+        let Some(Some(bgra)) = icons.and_then(|i| i.get(index)) else { return false };
+        let (x0, y0, x1, _) = self.f.rect(x, y, size, size);
+        self.c.image(bgra, ICON_SIDE, (x0, y0, x1 - x0), self.f.px(radius), dim);
+        true
+    }
+
     fn text(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, size: f32, col: Rgb, bold: bool, align: Align) {
         if s.is_empty() {
             return;
@@ -226,6 +252,8 @@ pub fn paint(v: &HubView, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     let mut p = Paint { c: Canvas::new(w, h)?, f };
     p.c.clear(CORNERS[2]);
     background(&mut p);
+    let icons = icons();
+    let icons = icons.as_deref().map(Vec::as_slice);
     let (prev, next, select, back) = if v.controller { ("LB", "RB", "A", "B") } else { ("Q", "E", "Enter", "Esc") };
 
     // Title and tabs.
@@ -261,7 +289,9 @@ pub fn paint(v: &HubView, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
         // The mark where the art would be: filled when unlocked.
         let mark = if row.unlocked { ACCENT } else { muted };
         p.rect(59.0, y + 13.0, 52.0, 52.0, 6.0, if selected { (0xC4, 0xAE, 0xCB) } else { (0x4C, 0x31, 0x58) }, 1.0);
-        p.rect(71.0, y + 25.0, 28.0, 28.0, 14.0, mark, if row.unlocked { 1.0 } else { 0.45 });
+        if !p.picture(icons, row.index, 59.0, y + 13.0, 52.0, 6.0, !row.unlocked) {
+            p.rect(71.0, y + 25.0, 28.0, 28.0, 14.0, mark, if row.unlocked { 1.0 } else { 0.45 });
+        }
         p.text(&row.name, 126.0, y, 527.0, 78.0, 25.0, fg, true, Align::Left);
         if row.pinned {
             p.rect(663.0, y + 33.0, 12.0, 12.0, 6.0, muted, 1.0);
@@ -284,10 +314,12 @@ pub fn paint(v: &HubView, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     if let Some(d) = &v.detail {
         p.rect(1254.0, 224.0, 260.0, 260.0, 9.0, (0x04, 0x00, 0x0E), 0.3);
         p.rect(1266.0, 230.0, 236.0, 236.0, 6.0, (0x4C, 0x31, 0x58), 1.0);
-        let mark = if d.unlocked { ACCENT } else { MUTED };
-        p.rect(1324.0, 288.0, 120.0, 120.0, 60.0, mark, if d.unlocked { 1.0 } else { 0.35 });
-        p.text(&format!("{}", d.points), 1324.0, 318.0, 120.0, 40.0, 38.0, if d.unlocked { INK } else { FG }, true, Align::Centre);
-        p.text("G", 1324.0, 356.0, 120.0, 26.0, 20.0, if d.unlocked { INK } else { FG }, true, Align::Centre);
+        if !p.picture(icons, d.index, 1266.0, 230.0, 236.0, 6.0, !d.unlocked) {
+            let mark = if d.unlocked { ACCENT } else { MUTED };
+            p.rect(1324.0, 288.0, 120.0, 120.0, 60.0, mark, if d.unlocked { 1.0 } else { 0.35 });
+            p.text(&format!("{}", d.points), 1324.0, 318.0, 120.0, 40.0, 38.0, if d.unlocked { INK } else { FG }, true, Align::Centre);
+            p.text("G", 1324.0, 356.0, 120.0, 26.0, 20.0, if d.unlocked { INK } else { FG }, true, Align::Centre);
+        }
         p.text(&d.name.to_uppercase(), 909.0, 486.0, 950.0, 60.0, 36.0, (0xFF, 0xF1, 0xFD), true, Align::Centre);
         p.wrapped(&d.description, 915.0, 548.0, 938.0, 31.0, 2, 23.0, (0xE0, 0xCE, 0xE4));
         let status = format!("{} {}    {} G", if d.unlocked { "✓" } else { "•" }, d.status, d.points);

@@ -633,6 +633,58 @@ impl Canvas {
 
     /// The picture as RGBA pixels for the overlay (`super::Painter`): every pixel solid but
     /// those of the box's ground (`ground`), which are `ground_alpha` solid.
+    /// A square straight-alpha BGRA picture `side` pixels a side, scaled into
+    /// `(x0, y0)`..`(x0 + size, y0 + size)` with corners rounded by `radius`; greyed and
+    /// dimmed when `dim`.
+    pub(super) fn image(&mut self, bgra: &[u8], side: u32, (x0, y0, size): (f32, f32, f32), radius: f32, dim: bool) {
+        if side == 0 || bgra.len() < (side * side * 4) as usize || size < 1.0 {
+            return;
+        }
+        let (w, h) = (self.width as i32, self.height as i32);
+        let (left, top) = (x0.floor().max(0.0) as i32, y0.floor().max(0.0) as i32);
+        let (right, bottom) = (((x0 + size).ceil() as i32).min(w), ((y0 + size).ceil() as i32).min(h));
+        let width = self.width as usize;
+        let px = self.pixels_mut();
+        let scale = side as f32 / size;
+        for y in top..bottom {
+            for x in left..right {
+                let (cx, cy) = (x as f32 + 0.5 - x0, y as f32 + 0.5 - y0);
+                if cx < 0.0 || cy < 0.0 || cx >= size || cy >= size {
+                    continue;
+                }
+                // Rounded corners: coverage by the distance to the corner's circle.
+                let dx = (radius - cx).max(cx - (size - radius)).max(0.0);
+                let dy = (radius - cy).max(cy - (size - radius)).max(0.0);
+                let edge = (radius + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+                // Bilinear sample.
+                let (u, v) = ((cx * scale - 0.5).max(0.0), (cy * scale - 0.5).max(0.0));
+                let (u0, v0) = ((u as u32).min(side - 1), (v as u32).min(side - 1));
+                let (u1, v1) = ((u0 + 1).min(side - 1), (v0 + 1).min(side - 1));
+                let (fu, fv) = (u - u0 as f32, v - v0 as f32);
+                let at = |uu: u32, vv: u32, c: usize| f32::from(bgra[((vv * side + uu) * 4) as usize + c]);
+                let mut c = [0f32; 4];
+                for (k, ck) in c.iter_mut().enumerate() {
+                    let top = at(u0, v0, k) * (1.0 - fu) + at(u1, v0, k) * fu;
+                    let low = at(u0, v1, k) * (1.0 - fu) + at(u1, v1, k) * fu;
+                    *ck = top * (1.0 - fv) + low * fv;
+                }
+                let (mut b, mut g, mut r) = (c[0], c[1], c[2]);
+                if dim {
+                    let grey = 0.299 * r + 0.587 * g + 0.114 * b;
+                    (r, g, b) = (grey * 0.55, grey * 0.55, grey * 0.55);
+                }
+                let alpha = c[3] / 255.0 * edge;
+                if alpha <= 0.0 {
+                    continue;
+                }
+                let i = (y as usize * width + x as usize) * 4;
+                for (k, value) in [b, g, r].into_iter().enumerate() {
+                    px[i + k] = (f32::from(px[i + k]) * (1.0 - alpha) + value * alpha).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
+
     pub(super) fn rgba(&self, ground: Rgb, ground_alpha: u8) -> Vec<[u8; 4]> {
         self.pixels()
             .chunks_exact(4)

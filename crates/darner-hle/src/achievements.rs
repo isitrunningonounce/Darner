@@ -16,6 +16,7 @@
 
 pub mod capture;
 pub mod hub;
+pub mod icons;
 mod parse;
 #[cfg(windows)]
 pub mod pause;

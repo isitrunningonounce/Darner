@@ -118,6 +118,18 @@ pub fn open() {
         h.pins_read = true;
         h.pins = pins_file().and_then(|f| std::fs::read_to_string(f).ok()).map(|t| read_pins(&t)).unwrap_or_default();
     }
+    // The pictures, read once on a thread of their own; the page shows them when read.
+    static PICTURES: std::sync::Once = std::sync::Once::new();
+    PICTURES.call_once(|| {
+        let _ = std::thread::Builder::new().name("achievement pictures".into()).spawn(|| {
+            darner_gpu::overlay::hub::set_icons(super::icons::load());
+            let mut h = HUB.lock().unwrap_or_else(|e| e.into_inner());
+            if h.open {
+                h.shown = None;
+                refresh(&mut h);
+            }
+        });
+    });
     h.open = true;
     h.draining = true;
     h.shown = None;
@@ -246,7 +258,7 @@ fn view(h: &mut Hub, p: &Progress) -> HubView {
         .iter()
         .skip(page * ROWS)
         .take(ROWS)
-        .map(|&i| HubRow { name: name(i), points: LIST[i].0, unlocked: p.items[i].unlocked(), pinned: h.pins.contains(&i) })
+        .map(|&i| HubRow { index: i, name: name(i), points: LIST[i].0, unlocked: p.items[i].unlocked(), pinned: h.pins.contains(&i) })
         .collect();
     let detail = list.get(h.at).map(|&i| {
         let e = p.items[i];
@@ -262,6 +274,7 @@ fn view(h: &mut Hub, p: &Progress) -> HubView {
             String::new()
         };
         HubDetail {
+            index: i,
             name: name(i),
             description,
             status: t(if e.unlocked() { "achievements.hub.unlocked_one" } else { "achievements.hub.locked_one" }).to_owned(),

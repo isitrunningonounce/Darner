@@ -750,7 +750,8 @@ fn pause_entries(pads: &mut [Option<PadState>; PADS], keys: &mut Vec<KeyState>, 
             take = true;
             match entry {
                 crate::achievements::pause::Entry::Achievements => crate::achievements::hub::open(),
-                crate::achievements::pause::Entry::DarnerMenu => crate::settings::open_from_pause(),
+                // F1 opens once the title has left its pause menu ([`resume_then_menu`]).
+                crate::achievements::pause::Entry::DarnerMenu => *lock(&RESUME) = Some(Resume::WaitRelease),
             }
         }
     }
@@ -762,6 +763,51 @@ fn pause_entries(pads: &mut [Option<PadState>; PADS], keys: &mut Vec<KeyState>, 
         }
         keys.retain(|k| k.virtual_key != ENTER);
     }
+    resume_then_menu(pads, keys, down);
+}
+
+/// The steps after the pause menu's Darner menu entry: wait for the confirm to be
+/// let go, press Menu (Esc without a pad) for the title so it leaves its pause
+/// menu, give it a moment to close, then open F1.
+#[derive(Clone, Copy)]
+enum Resume {
+    WaitRelease,
+    Press(Instant),
+    Settle(Instant),
+}
+
+static RESUME: Mutex<Option<Resume>> = Mutex::new(None);
+
+/// How long Menu is held for the title, and how long it gets to close the pause menu.
+const RESUME_PRESS: Duration = Duration::from_millis(120);
+const RESUME_SETTLE: Duration = Duration::from_millis(400);
+
+fn resume_then_menu(pads: &mut [Option<PadState>; PADS], keys: &mut Vec<KeyState>, confirm_down: bool) {
+    let mut resume = lock(&RESUME);
+    let Some(step) = *resume else { return };
+    let now = Instant::now();
+    *resume = match step {
+        Resume::WaitRelease if confirm_down => Some(step),
+        Resume::WaitRelease => Some(Resume::Press(now + RESUME_PRESS)),
+        Resume::Press(until) if now < until => {
+            let mut pressed = false;
+            for pad in pads.iter_mut().flatten() {
+                pad.buttons |= MENU;
+                pressed = true;
+            }
+            if !pressed {
+                keys.push(KeyState { scan_code: 0x01, code_point: 0x1B, virtual_key: 0x1B, dead_key: false });
+            }
+            Some(step)
+        }
+        Resume::Press(_) => Some(Resume::Settle(now + RESUME_SETTLE)),
+        Resume::Settle(until) if now < until => Some(step),
+        Resume::Settle(_) => {
+            tracing::info!("pause menu entries: left the pause menu, opening the Darner menu");
+            crate::settings::open_from_pause();
+            None
+        }
+    };
 }
 
 fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
