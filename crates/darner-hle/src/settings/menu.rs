@@ -142,6 +142,8 @@ struct Rebind {
     control_idx: usize,
     /// Wait for the Enter/A press that started rebinding to be released first.
     wait_release: bool,
+    /// Add the key to the row's keys (Right) instead of replacing its first (Enter).
+    add: bool,
 }
 
 #[derive(Default)]
@@ -282,9 +284,9 @@ pub(super) fn pick(index: usize) -> Pick {
 /// Starts listening for the key or mouse button to put on the control
 /// `control_idx` (of `mouse::CONTROLS`), as Enter on its row in the classic
 /// Controls tab does: the new look's KEY BINDINGS rows (Darner's).
-pub(super) fn start_rebind(s: &mut State, control_idx: usize) {
+pub(super) fn start_rebind(s: &mut State, control_idx: usize, add: bool) {
     mouse::set_capturing_rebind(true);
-    s.menu.rebind = Some(Rebind { control_idx, wait_release: true });
+    s.menu.rebind = Some(Rebind { control_idx, wait_release: true, add });
 }
 
 /// The control whose key is being listened for, if one is.
@@ -421,7 +423,7 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         let mouse_down = super::look::rebind_mouse_down();
         if rb.wait_release {
             let _ = mouse::take_rebind_mouse_vk();
-            if (held & CONFIRM) == 0 && raw_vks.is_empty() && !mouse_down {
+            if (held & (CONFIRM | RIGHT)) == 0 && raw_vks.is_empty() && !mouse_down {
                 rb.wait_release = false;
                 s.menu.rebind = Some(rb);
             }
@@ -463,7 +465,10 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
                     }
                 }
             } else {
-                match mouse::rebind_control(meta.key, vk) {
+                let bound = if rb.add { mouse::add_control_key(meta.key, vk) } else { mouse::rebind_control(meta.key, vk) };
+                let shared = mouse::rows_sharing_key(meta.key, vk);
+                let also = if shared.is_empty() { String::new() } else { format!(" Also on: {}.", shared.join(", ")) };
+                match bound {
                     Ok((name, path)) => {
                         println!(
                             "controls       rebound {} -> {} (written to {})",
@@ -472,7 +477,7 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
                             path.display()
                         );
                         s.menu.note = Some(format!(
-                            "Bound {} -> {name} (saved to {}).",
+                            "Bound {} -> {name} (saved to {}).{also}",
                             meta.label,
                             path.file_name().unwrap_or_default().to_string_lossy()
                         ));
@@ -951,6 +956,7 @@ fn act_on_controls(s: &mut State, act: u32) {
                 s.menu.rebind = Some(Rebind {
                     control_idx,
                     wait_release: true,
+                    add: false,
                 });
                 s.menu.note = Some(
                     "Press any keyboard key or Mouse3/4/5 (Esc cancels, Del clears).".to_owned(),
@@ -1660,7 +1666,7 @@ mod dialog_cap_tests {
         let now = Instant::now();
         let mut dialog = Menu::default();
         dialog.dialog_release = Some((now, now + DIALOG_RELEASE));
-        let rebind = |wait_release| Rebind { control_idx: 0, wait_release };
+        let rebind = |wait_release| Rebind { control_idx: 0, wait_release, add: false };
         let mut releasing = Menu { open: true, ..Menu::default() };
         releasing.rebind = Some(rebind(true));
         let mut listening = Menu { open: true, ..Menu::default() };

@@ -2344,10 +2344,13 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 set_pad_binding(s, i, to);
             }
             Some(&Item::Bind(i)) => {
-                if act & CONFIRM != 0 {
+                // Enter replaces the row's first key; Right adds one more.
+                let add = act & RIGHT != 0;
+                if act & CONFIRM != 0 || add {
                     if mouse::live_enabled() {
-                        menu::start_rebind(s, i);
-                        s.menu.note = Some(t("look.bind.listening").to_owned());
+                        menu::start_rebind(s, i, add);
+                        let hint = if add { "look.bind.listening_add" } else { "look.bind.listening" };
+                        s.menu.note = Some(t(hint).to_owned());
                     } else {
                         s.menu.note = Some(t("look.bind.needs_mnk").to_owned());
                     }

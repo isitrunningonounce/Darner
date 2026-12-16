@@ -218,6 +218,33 @@ mod menu_click_tests {
 
 static MOUSE_BUTTONS: AtomicU32 = AtomicU32::new(0);
 static CAPTURED: AtomicBool = AtomicBool::new(false);
+/// Which wheel turns are bound to a key row (bit 0 up, bit 1 down), outside
+/// the Darner layout: those turns press the row, the others keep cycling.
+static WHEEL_BOUND: AtomicU8 = AtomicU8::new(0);
+
+/// The wheel turns some binding names (`WheelUp` / `WheelDown`) in `entries`.
+fn wheel_bound_bits(entries: &HashMap<String, String>) -> u8 {
+    let mut bits = 0;
+    for (key, value) in entries {
+        if key.starts_with("wheel_") {
+            continue;
+        }
+        for k in value.split(',').map(str::trim) {
+            if k.eq_ignore_ascii_case("wheelup") {
+                bits |= 1;
+            } else if k.eq_ignore_ascii_case("wheeldown") {
+                bits |= 2;
+            }
+        }
+    }
+    bits
+}
+
+/// Whether the turn `signed` (positive: up) is bound to a key row.
+fn wheel_turn_bound(signed: i32) -> bool {
+    let bits = WHEEL_BOUND.load(Ordering::Relaxed);
+    if signed > 0 { bits & 1 != 0 } else { bits & 2 != 0 }
+}
 static RAW_INPUT_HWND: Mutex<usize> = Mutex::new(0);
 static CAPTURE_HWND: AtomicUsize = AtomicUsize::new(0);
 #[cfg(windows)]
@@ -1454,6 +1481,7 @@ fn save_atomic(path: &Path, text: &str) -> std::io::Result<()> {
 
 fn sync_atomics(s: &LiveStore) {
     DARNER_LAYOUT.store(s.profile == Profile::Darner, Ordering::Relaxed);
+    WHEEL_BOUND.store(wheel_bound_bits(&s.entries), Ordering::Relaxed);
     darner_gpu::overlay::perf::reserve_f9(s.profile == Profile::Darner && mnk_under(controls_mode(), s.enabled));
     SENS_BITS.store(s.sens.to_bits(), Ordering::Relaxed);
     INVERT_Y.store(s.invert_y, Ordering::Relaxed);
@@ -1990,6 +2018,52 @@ pub(crate) fn rebind_control(control_key: &str, raw_vk: u8) -> Result<(String, P
     Ok((text, path))
 }
 
+/// Adds `raw_vk` to the keys of `control_key` (F1's Right on a key row): the
+/// row keeps every key it had, and a key it has already changes nothing.
+pub(crate) fn add_control_key(control_key: &str, raw_vk: u8) -> Result<(String, PathBuf), String> {
+    let meta = CONTROLS
+        .iter()
+        .find(|m| m.key == control_key)
+        .ok_or_else(|| format!("unknown control: {control_key}"))?;
+    let name = vk_name(normalize_rebind_vk(raw_vk));
+    let text = added_text(binding_text(control_key).as_deref().unwrap_or("none"), &name);
+    let path = mutate_and_save(|s| {
+        for &alias in meta.aliases {
+            s.entries.remove(alias);
+        }
+        s.entries.insert(meta.key.to_owned(), text.clone());
+        s.raw_text = upsert_ini_key(&s.raw_text, meta.key, meta.aliases, &text);
+        mark_custom(s);
+    })?;
+    Ok((text, path))
+}
+
+/// A control's key text with `name` added at the end (unchanged when it has it).
+fn added_text(current: &str, name: &str) -> String {
+    let mut keys: Vec<&str> =
+        current.split(',').map(str::trim).filter(|k| !k.is_empty() && !k.eq_ignore_ascii_case("none")).collect();
+    if !keys.iter().any(|k| k.eq_ignore_ascii_case(name)) {
+        keys.push(name);
+    }
+    keys.join(", ")
+}
+
+/// The labels of the other key rows that have `raw_vk` too, so F1 can say
+/// where else the key works (a key on a game-action row is that row's alone
+/// where the action applies).
+pub(crate) fn rows_sharing_key(control_key: &str, raw_vk: u8) -> Vec<&'static str> {
+    let name = vk_name(normalize_rebind_vk(raw_vk));
+    CONTROLS
+        .iter()
+        .filter(|m| m.key != control_key)
+        .filter(|m| {
+            binding_text(m.key)
+                .is_some_and(|t| t.split(',').map(str::trim).any(|k| k.eq_ignore_ascii_case(&name)))
+        })
+        .map(|m| m.label)
+        .collect()
+}
+
 /// A control's key text after a menu rebind to `name`: `current` unchanged when it
 /// has `name` already, else `name` in place of its first key, the others kept.
 fn rebound_text(current: &str, name: &str) -> String {
@@ -2002,7 +2076,8 @@ fn rebound_text(current: &str, name: &str) -> String {
 
 #[cfg(test)]
 mod rebind_tests {
-    use super::rebound_text;
+    use super::{added_text, rebound_text, wheel_bound_bits};
+    use std::collections::HashMap;
 
     #[test]
     fn a_rebind_replaces_one_key_and_keeps_the_others() {
@@ -2012,6 +2087,24 @@ mod rebind_tests {
         assert_eq!(rebound_text("C", "V"), "V");
         assert_eq!(rebound_text("none", "G"), "G");
         assert_eq!(rebound_text("", "G"), "G");
+    }
+
+    #[test]
+    fn adding_a_key_keeps_every_key_the_row_has() {
+        assert_eq!(added_text("Space", "Enter"), "Space, Enter");
+        assert_eq!(added_text("Space, Enter", "ENTER"), "Space, Enter");
+        assert_eq!(added_text("none", "G"), "G");
+        assert_eq!(added_text("", "G"), "G");
+    }
+
+    #[test]
+    fn wheel_turns_count_only_on_key_rows() {
+        let entries = |pairs: &[(&str, &str)]| -> HashMap<String, String> {
+            pairs.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect()
+        };
+        assert_eq!(wheel_bound_bits(&entries(&[("reload", "R, WheelUp")])), 1);
+        assert_eq!(wheel_bound_bits(&entries(&[("jump", "wheeldown"), ("sprint", "WHEELUP")])), 3);
+        assert_eq!(wheel_bound_bits(&entries(&[("wheel_invert", "WheelUp"), ("jump", "Space")])), 0);
     }
 }
 
@@ -3355,7 +3448,7 @@ pub fn handle_window_message(
             wm::WM_MBUTTONDOWN => 0x04,
             wm::WM_XBUTTONDOWN if wparam >> 16 == 1 => 0x05,
             wm::WM_XBUTTONDOWN if wparam >> 16 == 2 => 0x06,
-            wm::WM_MOUSEWHEEL if DARNER_LAYOUT.load(Ordering::Relaxed) => {
+            wm::WM_MOUSEWHEEL => {
                 if ((wparam >> 16) as i16) > 0 { darner::WHEEL_UP } else { darner::WHEEL_DOWN }
             }
             _ => 0,
@@ -3658,6 +3751,9 @@ pub fn handle_window_message(
                 };
                 if darner {
                     darner::queue_wheel(signed, darner::native_mouse() && crate::mousehook::is_radial_wheel_active());
+                } else if wheel_turn_bound(signed) {
+                    // A wheel turn bound to a key row presses that row (one press a notch).
+                    darner::queue_wheel(signed, false);
                 } else {
                     WHEEL_ACCUM.fetch_add(signed, Ordering::Relaxed);
                 }
@@ -4203,6 +4299,8 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     if cfg.darner.is_some() && !darner_radial {
         darner::end_radial();
         if captured { mb |= darner::wheel_button(); }
+    } else if cfg.darner.is_none() && captured && WHEEL_BOUND.load(Ordering::Relaxed) != 0 {
+        mb |= darner::wheel_button();
     }
     let key_factor = if keys.is_empty() { 1.0 } else { super::keymenu::now() };
     // Keys bound to game actions (`actions`): held ones hold their control through
