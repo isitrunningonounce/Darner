@@ -56,6 +56,24 @@ const BUTTON_PAGE: u16 = 0x09;
 /// The top-level collections of pads: joystick and gamepad (on the Generic
 /// Desktop page). Not the multi-axis controller (0x08), which 3D mice are.
 const PAD_USAGES: [u16; 2] = [0x04, 0x05];
+/// Controls only flight sticks, throttles and pedals have: the Simulation
+/// page's aileron, elevator, rudder and throttle, and the Generic Desktop
+/// slider and dial. A device with one is left out: its throttle or rudder
+/// rests away from the centre, and read as a stick it turns the camera or
+/// steers without letting go.
+const FLIGHT_USAGES: [(u16, u16); 6] = [
+    (SIMULATION, 0xB0),
+    (SIMULATION, 0xB8),
+    (SIMULATION, 0xBA),
+    (SIMULATION, 0xBB),
+    (GENERIC_DESKTOP, 0x36),
+    (GENERIC_DESKTOP, 0x37),
+];
+
+/// A flight stick's, throttle's or pedals' control ([`FLIGHT_USAGES`]).
+fn flight_usage(page: u16, usage: u16) -> bool {
+    FLIGHT_USAGES.contains(&(page, usage))
+}
 
 /// The connection ids of generic pads have this bit; those of Sony's pads
 /// do not.
@@ -222,6 +240,8 @@ pub(super) struct Shape {
     hat: Option<Range>,
     /// The left and right trigger as Brake and Accelerator ([`SIMULATION`]).
     pedals: [Option<Range>; 2],
+    /// It has a flight stick's, throttle's or pedals' control ([`flight_usage`]).
+    flight: bool,
 }
 
 impl Shape {
@@ -493,8 +513,8 @@ mod host {
     use super::super::playstation::{Sony, hid_paths};
     use super::{
         AXES, AXIS_NAMES, BUTTON_PAGE, GENERIC_DESKTOP, ID, Layout, PAD_USAGES, PEDAL_USAGES,
-        PadState, Range, Raw, SIMULATION, Shape, USAGE_HAT, USAGE_X, layout, line, off_centre,
-        state,
+        PadState, Range, Raw, SIMULATION, Shape, USAGE_HAT, USAGE_X, flight_usage, layout, line,
+        off_centre, state,
     };
 
     /// How often to look for newly connected pads.
@@ -679,6 +699,17 @@ mod host {
                 return shape;
             }
             values.truncate(usize::from(count));
+            shape.flight = values.iter().any(|cap| {
+                // SAFETY: `IsRange` says which of the two the union holds.
+                let (first, last) = unsafe {
+                    if cap.IsRange {
+                        (cap.Anonymous.Range.UsageMin, cap.Anonymous.Range.UsageMax)
+                    } else {
+                        (cap.Anonymous.NotRange.Usage, cap.Anonymous.NotRange.Usage)
+                    }
+                };
+                (first..=last).any(|usage| flight_usage(cap.UsagePage, usage))
+            });
             for cap in values
                 .iter()
                 .filter(|cap| cap.UsagePage == GENERIC_DESKTOP || cap.UsagePage == SIMULATION)
@@ -786,6 +817,14 @@ mod host {
             String::new()
         };
         let shape = parser.shape(&caps);
+        if shape.flight {
+            tracing::info!(
+                name = %name,
+                id = %format!("{vendor:04X}:{product:04X}"),
+                "a flight stick, throttle or pedals: not read as a controller"
+            );
+            return Found::Other;
+        }
         let Some(handle) = Handle::open(path, GENERIC_READ) else {
             return Found::Unknown;
         };
@@ -1077,6 +1116,7 @@ mod tests {
             axes: [Some(byte), Some(byte), Some(byte), None, None, Some(byte)],
             hat: Some(range(0, 7, 4)),
             pedals: [None; 2],
+            flight: false,
         }
     }
 
@@ -1087,6 +1127,18 @@ mod tests {
             pedals: [None; 2],
             ..Raw::default()
         }
+    }
+
+    #[test]
+    fn flight_controls_are_told_from_a_pads() {
+        // A HOTAS throttle's Throttle and Rudder, a stick's slider: left out.
+        assert!(flight_usage(SIMULATION, 0xBB) && flight_usage(SIMULATION, 0xBA));
+        assert!(flight_usage(GENERIC_DESKTOP, 0x36));
+        // A pad's sticks, hat and an Xbox pad's Brake and Accelerator: kept.
+        for usage in [USAGE_X, USAGE_X + 1, USAGE_X + 2, USAGE_X + 5, USAGE_HAT] {
+            assert!(!flight_usage(GENERIC_DESKTOP, usage));
+        }
+        assert!(!PEDAL_USAGES.iter().any(|&u| flight_usage(SIMULATION, u)));
     }
 
     #[test]
@@ -1116,6 +1168,7 @@ mod tests {
             axes: [Some(word), Some(word), Some(word), None, None, Some(word)],
             hat: Some(range(1, 8, 4)),
             pedals: [Some(range(0, 1023, 10)), Some(range(0, 1023, 10))],
+            flight: false,
         };
         assert_eq!(shape.describe(), "X Y Z Rz hat LT RT");
         let layout = Layout::for_pad(0x045E);
@@ -1141,6 +1194,7 @@ mod tests {
             axes: [Some(word), Some(word), None, Some(word), Some(word), None],
             hat: Some(range(0, 7, 4)),
             pedals: [None; 2],
+            flight: false,
         };
         let raw = Raw {
             axes: [Some(32768), Some(32768), None, Some(0), Some(65535), None],
@@ -1169,6 +1223,7 @@ mod tests {
             ],
             hat: None,
             pedals: [None; 2],
+            flight: false,
         };
         let mut raw = Raw {
             axes: [Some(0), Some(0), Some(32767), Some(0), Some(0), None],
@@ -1185,6 +1240,7 @@ mod tests {
             axes: [Some(byte); AXES],
             hat: None,
             pedals: [None; 2],
+            flight: false,
         };
         let raw = Raw {
             axes: [Some(128), Some(128), Some(255), Some(255), Some(0), Some(0)],
@@ -1277,6 +1333,7 @@ mod tests {
             axes: [Some(byte); AXES],
             hat: None,
             pedals: [None; 2],
+            flight: false,
         };
         assert!(!off_centre(&six, 3, 0) && !off_centre(&six, 4, 0));
         assert!(off_centre(&six, 5, 0));
