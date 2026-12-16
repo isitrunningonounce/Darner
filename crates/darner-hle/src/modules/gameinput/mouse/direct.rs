@@ -1,6 +1,5 @@
-//! Keyboard rows that drive the game's own actions (every layout; in the
-//! Darner layout the stand-in keys of unbound pad buttons also press nothing
-//! in play). Each row of F1 > Key bindings named after a pad button (its
+//! Keyboard rows that drive the game's own actions (Classic PC and Custom
+//! layouts; the Darner layout's keys press their pad buttons). Each row of F1 > Key bindings named after a pad button (its
 //! label says what that button does on foot) works the game action itself
 //! through the script hook, never the pad button: Backspace on Cancel backs
 //! out of a menu and does not crouch, a key on "Crouch / Back (B)" crouches
@@ -229,9 +228,13 @@ pub(crate) fn rows_keys(key_for: impl Fn(&[&str], u8) -> Vec<u8>) -> Vec<Vec<u8>
     keys
 }
 
-/// Whether the rows work game actions now (any layout).
-pub(crate) fn active(_cfg: &Bindings, hook: bool, ui_up: bool) -> bool {
-    hook && !ui_up
+/// Whether the rows work game actions for `cfg` now: Classic PC and Custom only. In the
+/// Darner layout (v2026.12.16.02 had them there too) its keys press their pad buttons again:
+/// with the rows Shift forced a jump instead of A's sprint, and its stand-in keys (Q, E, F,
+/// ...) pressed nothing in play, which broke prompts, interactions and apps that read the
+/// pad (three players' reports on 2026-12-16).
+pub(crate) fn active(cfg: &Bindings, hook: bool, ui_up: bool) -> bool {
+    cfg.darner.is_none() && hook && !ui_up
 }
 
 #[cfg(test)]

@@ -19,7 +19,7 @@ pad buttons (LS, LS with full throttle, X at the wheel, as before).
 
 ## Keyboard rows work actions, not pad buttons
 
-In every layout, the rows named after a pad button
+In the Classic PC and Custom layouts, the rows named after a pad button
 (`Jump (A)`, `Crouch (B)`, `Enter vehicle (Y)`, …) also work
 the game's own action, not the button (`mouse::direct`). While the key is held,
 Darner holds the row's action for where the player is (A: `JUMP` on foot;
@@ -38,10 +38,11 @@ throttle), the weapon wheel (LB), the radio wheel, melee (X, its control is not
 verified), D-pad Down and Left (tap and hold differ), a row where it has no
 action (B in a vehicle), and every key while the game's pause or other menus,
 the map, the weapon wheel or the phone are up. On the phone the left mouse
-button selects (A) and the right one goes back (B). In the Darner layout the
-stand-in keys for unbound pad buttons (Q, E, Tab, F, H, …) press nothing in
-play, only in menus, and its Confirm and Cancel are Enter and Backspace (no
-longer on the A and B rows). At the wheel A and LS keep the driving keys'
+button selects (A) and the right one goes back (B). The Darner layout's keys press
+their pad buttons, its stand-in keys for unbound pad buttons (Q, E, Tab, F, H,
+…) too (v2026.12.16.02 had them work actions there as well: Shift forced a jump
+and the stand-in keys did nothing in play); its Confirm and Cancel are Enter
+and Backspace. At the wheel A and LS keep the driving keys'
 handling (lean, handbrake and horn rows). Without the script hook every row
 presses its pad button as before.
 

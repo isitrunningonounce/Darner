@@ -25,10 +25,9 @@ pub(super) fn native_mouse() -> bool {
     ON.get()
 }
 
-/// Whether the key rows work the game's own actions now (`super::direct`:
-/// the script hook is up and no menu, map, wheel or phone is). The stand-in
-/// keys (Q for LB, Tab for View, E for RB, …) then press nothing: in play a
-/// key does only what its own row says.
+/// Whether the key rows work the game's own actions now (`super::direct`), which they never
+/// do in this layout: its stand-in keys (Q for LB, Tab for View, E for RB, …) press their pad
+/// buttons in play too.
 pub(super) static IN_PLAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// `DARNER_BINDINGS_ONLY` (F1 > Controls > BINDINGS ONLY): on when `1`.
