@@ -82,6 +82,17 @@ pub(crate) fn watch_index() -> bool {
     env_bool(&ON, "DARNER_WATCH_INDEX", "watched ranges of the heap buffer pass looked up in an index")
 }
 
+/// The fed graphics heap in card memory the CPU maps, announcements written
+/// there in place where no queued copy or submission in flight is in the way
+/// (`crate::heapfeed`'s `direct`). Only where the host has `GPU_UPLOAD`
+/// heaps; elsewhere the copy queue, whatever this says.
+/// `DARNER_HEAP_DIRECT=0` feeds the heap through the copy queue as before.
+#[inline]
+pub(crate) fn heap_direct() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "DARNER_HEAP_DIRECT", "the fed graphics heap written in place in card memory the CPU maps")
+}
+
 #[cfg(test)]
 mod tests {
     use super::flag_on;
