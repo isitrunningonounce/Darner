@@ -734,7 +734,7 @@ fn plan_help(s: &State, at: usize) -> String {
     // Flights run uncapped unless a variable fixes the cap: then the numbers stop at it.
     match (row, capped_by(s)) {
         (PlanRow::Base | PlanRow::Start | PlanRow::Goal, Some(var)) => {
-            format!("{text}\n{}", fmt("bench.plan.capped", &[var]))
+            format!("{text}\n{}", fmt("bench.plan.capped", &[&var]))
         }
         _ => text,
     }
