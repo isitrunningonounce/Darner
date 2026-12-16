@@ -1038,8 +1038,8 @@ pub fn confirm() -> Option<Entry> {
             Some(entry)
         }
         Err(why) => {
-            // Presses elsewhere are common; say why only while the pause page is known.
-            if why != "entries off" && why != "no page read" && SAID.fetch_add(1, O) < 24 {
+            // The first presses of a run, wherever they are, say why they were not ours.
+            if SAID.fetch_add(1, O) < 24 {
                 tracing::info!(why, "pause menu entries: press not taken");
             }
             None

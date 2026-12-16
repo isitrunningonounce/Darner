@@ -735,7 +735,9 @@ fn pause_entries(pads: &mut [Option<PadState>; PADS], keys: &mut Vec<KeyState>, 
     static WAS_DOWN: AtomicBool = AtomicBool::new(false);
     static TAKEN: AtomicBool = AtomicBool::new(false);
     let down = pads.iter().flatten().any(|p| p.buttons & A != 0) || keys.iter().any(|k| k.virtual_key == ENTER);
-    let fresh = down && !WAS_DOWN.swap(down, Relaxed);
+    // (The swap runs every poll, so a release is remembered.)
+    let was_down = WAS_DOWN.swap(down, Relaxed);
+    let fresh = down && !was_down;
     let mut take = TAKEN.load(Relaxed);
     if take && !down {
         TAKEN.store(false, Relaxed);
