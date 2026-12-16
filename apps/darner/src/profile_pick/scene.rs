@@ -115,27 +115,7 @@ impl Scene {
             self.sky = backdrop(w, h);
             self.size = (w, h);
         }
-        pixels.copy_from_slice(&self.sky);
         let k = scale(w as i32, h as i32);
-        for m in &self.dust {
-            let phase = time * m.speed + m.phase;
-            let x = m.x * w as f32 + k * (phase.sin() * 17. + 4.);
-            let y = m.y * h as f32 + k * ((phase * 0.72).cos() * 22. + 3.);
-            let r = m.r * k;
-            let strength = (0.58 + 0.35 * (phase * 1.8).sin()) * (1. - m.r * 0.052);
-            let shade = if m.x > 0.48 {
-                [149., 181., 242.]
-            } else {
-                [255., 199., 128.]
-            };
-            for yy in ((y - r - 1.).max(0.) as usize)..((y + r + 1.) as usize).min(h) {
-                for xx in ((x - r - 1.).max(0.) as usize)..((x + r + 1.) as usize).min(w) {
-                    let d = ((xx as f32 - x).powi(2) + (yy as f32 - y).powi(2)) / (r * r);
-                    let p = &mut pixels[yy * w + xx];
-                    *p = mix(*p, shade, strength * (1. - smooth(d)));
-                }
-            }
-        }
         if !self
             .faces
             .iter()
@@ -160,6 +140,7 @@ impl Scene {
         let progress = self
             .launch
             .map_or(0., |start| smooth((time - start) / 0.48));
+        let mut shapes = Vec::with_capacity(self.faces.len());
         for (i, face) in self.faces.iter_mut().enumerate() {
             let target = if i == s.selected { 1. } else { 0. };
             face.focus += (target - face.focus) * follow;
@@ -192,16 +173,88 @@ impl Scene {
                 continue;
             }
             let rgb = COLOURS[s.profiles[i].colour as usize % COLOURS.len()];
-            let rr = radius as f32;
-            let reach = radius + (k * 75.) as i32;
-            let pulse = 0.85 + 0.15 * (time * 2.).sin();
-            let a = face.focus;
-            for yy in (center - reach).max(0)..(center + reach).min(h as i32) {
+            shapes.push((i, x, center, radius, rgb, face.focus));
+        }
+        let discs: Vec<Disc<'_>> = shapes
+            .into_iter()
+            .map(|(i, x, center, radius, rgb, a)| Disc { x, center, radius, rgb, a, image: self.faces[i].image.as_deref() })
+            .collect();
+        let pulse = 0.85 + 0.15 * (time * 2.).sin();
+        // The picture is painted in bands of rows on several threads: on one, a 4K frame took
+        // 35 ms (1440p 16 ms) on an idle PC, and the screen and its sound stuttered while the
+        // game loaded beside it.
+        let sky = &self.sky;
+        let dust = &self.dust;
+        let bands = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
+        let rows_each = h.div_ceil(bands).max(1);
+        std::thread::scope(|scope| {
+            for (band, rows) in pixels.chunks_mut(rows_each * w).enumerate() {
+                let discs = &discs;
+                scope.spawn(move || {
+                    let y0 = band * rows_each;
+                    paint_band(rows, y0, w, h, sky, dust, discs, k, time, progress, pulse);
+                });
+            }
+        });
+        intro
+    }
+}
+
+/// A profile's disc as this frame draws it (`Scene::draw`).
+struct Disc<'a> {
+    x: i32,
+    center: i32,
+    radius: i32,
+    rgb: (u8, u8, u8),
+    a: f32,
+    image: Option<&'a [u8]>,
+}
+
+/// Paints rows `y0..y0 + rows.len() / w` of the frame: the backdrop, the dust and the discs.
+#[allow(clippy::too_many_arguments)]
+fn paint_band(
+    rows: &mut [u32],
+    y0: usize,
+    w: usize,
+    h: usize,
+    sky: &[u32],
+    dust: &[Mote],
+    discs: &[Disc<'_>],
+    k: f32,
+    time: f32,
+    progress: f32,
+    pulse: f32,
+) {
+    let y1 = y0 + rows.len() / w;
+    rows.copy_from_slice(&sky[y0 * w..y1 * w]);
+    for m in dust {
+        let phase = time * m.speed + m.phase;
+        let x = m.x * w as f32 + k * (phase.sin() * 17. + 4.);
+        let y = m.y * h as f32 + k * ((phase * 0.72).cos() * 22. + 3.);
+        let r = m.r * k;
+        let strength = (0.58 + 0.35 * (phase * 1.8).sin()) * (1. - m.r * 0.052);
+        let shade = if m.x > 0.48 { [149., 181., 242.] } else { [255., 199., 128.] };
+        let top = ((y - r - 1.).max(0.) as usize).max(y0);
+        let bottom = ((y + r + 1.) as usize).min(h).min(y1);
+        for yy in top..bottom {
+            for xx in ((x - r - 1.).max(0.) as usize)..((x + r + 1.) as usize).min(w) {
+                let d = ((xx as f32 - x).powi(2) + (yy as f32 - y).powi(2)) / (r * r);
+                let p = &mut rows[(yy - y0) * w + xx];
+                *p = mix(*p, shade, strength * (1. - smooth(d)));
+            }
+        }
+    }
+    for disc in discs {
+        let Disc { x, center, radius, rgb, a, image } = *disc;
+        let rr = radius as f32;
+        let reach = radius + (k * 75.) as i32;
+        {
+            for yy in (center - reach).max(y0 as i32)..(center + reach).min(h as i32).min(y1 as i32) {
                 let dy = (yy - center) as f32;
                 for xx in (x - reach).max(0)..(x + reach).min(w as i32) {
                     let dx = (xx - x) as f32;
                     let d = (dx * dx + dy * dy).sqrt();
-                    let p = &mut pixels[yy as usize * w + xx as usize];
+                    let p = &mut rows[(yy as usize - y0) * w + xx as usize];
                     if d < rr + 0.5 {
                         let light = (0.83 - 0.28 * dy / rr) * (0.76 + a * 0.24);
                         let mut c = [
@@ -209,7 +262,7 @@ impl Scene {
                             rgb.1 as f32 * light,
                             rgb.2 as f32 * light,
                         ];
-                        if let Some(img) = &face.image {
+                        if let Some(img) = image {
                             let coord = |z: f32| {
                                 (((z / rr + 1.) * 0.5 * avatar::SIDE as f32) as usize)
                                     .min(avatar::SIDE - 1)
@@ -243,6 +296,5 @@ impl Scene {
                 }
             }
         }
-        intro
     }
 }

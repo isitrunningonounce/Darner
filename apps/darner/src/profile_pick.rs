@@ -700,6 +700,45 @@ mod window {
         STARTUP_PRESENT.store(false, Ordering::Release);
     }
 
+    /// How long a frame takes to draw at big window sizes (`--ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn picker_frame_time() {
+        let _lock = TEST_WINDOW.lock().unwrap();
+        let data = std::env::temp_dir().join(format!("darner-picker-time-{}", std::process::id()));
+        let profiles = ["main", "p2", "p3", "p4"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, id)| Profile { id: id.into(), name: format!("Player {}", i + 1), colour: i as u8 })
+            .collect();
+        *state() = Some(State {
+            data,
+            profiles,
+            selected: 1,
+            typing: None,
+            deleting: false,
+            note: None,
+            playstation: true,
+            chosen: None,
+        });
+        for (w, h) in [(1920, 1080), (2560, 1440), (3840, 2160)] {
+            let mut scene = scene::Scene::default();
+            let client = RECT { left: 0, top: 0, right: w, bottom: h };
+            let mut draw_only = std::time::Duration::ZERO;
+            let start = std::time::Instant::now();
+            for i in 0..40 {
+                let t = 1. + i as f32 / 60.;
+                let d = std::time::Instant::now();
+                let mut px = vec![0u32; (w * h) as usize];
+                scene.draw(&mut px, w as usize, h as usize, state().as_ref().unwrap(), t);
+                draw_only += d.elapsed();
+                unsafe { render(std::ptr::null_mut(), &client, &mut scene, t, None) };
+            }
+            let whole = start.elapsed() - draw_only;
+            println!("{w}x{h}: whole frame {:.1} ms, scene draw {:.1} ms", whole.as_secs_f64() * 25.0, draw_only.as_secs_f64() * 25.0);
+        }
+    }
+
     #[test]
     fn animated_picker_frames() {
         let _lock = TEST_WINDOW.lock().unwrap();
