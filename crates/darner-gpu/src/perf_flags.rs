@@ -104,6 +104,15 @@ pub(crate) fn object_direct() -> bool {
     env_bool(&ON, "DARNER_OBJECT_DIRECT", "buffer objects written in place in card memory the CPU maps")
 }
 
+/// Buffer views' host copies made on a worker thread ahead of the draw, at
+/// the title's write of the view's record (`crate::bufahead`).
+/// `DARNER_BUFFER_AHEAD=0` makes every copy at its first fetch as before.
+#[inline]
+pub(crate) fn buffer_ahead() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "DARNER_BUFFER_AHEAD", "buffer view copies made ahead of the draw on a worker thread")
+}
+
 #[cfg(test)]
 mod tests {
     use super::flag_on;
