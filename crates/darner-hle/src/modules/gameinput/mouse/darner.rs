@@ -130,7 +130,8 @@ pub(super) fn look(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], m
 }
 
 pub(super) fn pad(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], mb: u32, driving: bool, radial: bool) -> PadState {
-    let driving = driving && native_mouse();
+    // Keyboard driving (W / S gas and brake) whatever DIRECT MOUSE AIM says: with it off
+    // W / S went to the stick and the mouse buttons stayed gas / brake (a player, 2026-12-16).
     let on = |mapped: &[u8], c| axis(cfg, binds, keys, mb, mapped, c);
     let forward = on(&cfg.move_up, C::LeftStickUp);
     let backward = on(&cfg.move_down, C::LeftStickDown);
