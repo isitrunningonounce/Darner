@@ -35,7 +35,7 @@ fn fps_line_on() -> &'static AtomicBool {
     ON.get_or_init(|| AtomicBool::new(std::env::var_os("DARNER_FPS_LINE").is_none_or(|v| v != "0")))
 }
 
-/// Shows or hides the frame-rate line (F1 > Display and info > FPS line), at once.
+/// Shows or hides the frame-rate line (F1 > Display and info > FPS line, or F4), at once.
 pub fn set_fps_line(on: bool) {
     fps_line_on().store(on, Relaxed);
 }
@@ -481,12 +481,23 @@ static BOXES: Mutex<Option<Boxes>> = Mutex::new(None);
 
 /// F2 pressed since the last call, with our window in front.
 fn f2_pressed() -> bool {
+    static DOWN: AtomicBool = AtomicBool::new(false);
+    key_pressed(0x71, &DOWN)
+}
+
+/// F4 (show or hide the FPS line) pressed since the last call, with our window in front.
+fn f4_pressed() -> bool {
+    static DOWN: AtomicBool = AtomicBool::new(false);
+    key_pressed(0x73, &DOWN)
+}
+
+/// Key `vk` pressed since the last call (`down` keeps its state), with our window in front.
+fn key_pressed(vk: i32, down_before: &AtomicBool) -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
-    static DOWN: AtomicBool = AtomicBool::new(false);
     // SAFETY: a plain query.
-    let down = unsafe { GetAsyncKeyState(0x71) } as u16 & 0x8000 != 0;
-    if DOWN.swap(down, Relaxed) || !down {
+    let down = unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000 != 0;
+    if down_before.swap(down, Relaxed) || !down {
         return false;
     }
     let mut pid = 0u32;
@@ -537,6 +548,12 @@ pub(crate) fn frame() {
             let on = !(advisor_on().load(Relaxed) || b.first);
             advisor_on().store(on, Relaxed);
             b.first = false;
+            b.last = None;
+        }
+        // F4 shows or hides the FPS line at the top, until the next start (F1 keeps its default).
+        if f4_pressed() {
+            let line = fps_line_on();
+            line.store(!line.load(Relaxed), Relaxed);
             b.last = None;
         }
     }
