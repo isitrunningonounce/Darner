@@ -377,6 +377,15 @@ void frag_main()
     float _1142 = mad(_69, TEXCOORD.x, _1136);
     float _1143 = mad(_70, TEXCOORD.x, _1138);
     float _1144 = mad(_71, TEXCOORD.x, _1132);
+    // Bit 11 (set unless `DARNER_POSTFX_GUIDE=0`): the local-exposure lookup below keeps the console's gradient (the
+    // grid is then built with it too) and only the drawn colour loses or scales it.
+    bool _guide_console = (_postfx_strips & 2048u) != 0u;
+    float _g964 = _964;
+    float _g970 = _970;
+    float _g971 = _971;
+    float _g1142 = _1142;
+    float _g1143 = _1143;
+    float _g1144 = _1144;
     if ((_postfx_strips & 1u) != 0u)
     {
         // As the translation's patched multiplies by 1.0: the screen gradient is left out.
@@ -409,6 +418,28 @@ void frag_main()
     float _1166 = ((_964 == 0.0f) || (_763 == 0.0f)) ? 0.0f : _76;
     precise float _77 = _1166 * _1142;
     float _1170 = ((_1166 == 0.0f) || (_1142 == 0.0f)) ? 0.0f : _77;
+    if (!_guide_console)
+    {
+        _g964 = _964;
+        _g970 = _970;
+        _g971 = _971;
+        _g1142 = _1142;
+        _g1143 = _1143;
+        _g1144 = _1144;
+    }
+    // The same colour with the guide's gradient (the drawn one's unless bit 11).
+    precise float _gm72 = _g970 * _761;
+    float _gc1148 = ((_g970 == 0.0f) || (_761 == 0.0f)) ? 0.0f : _gm72;
+    precise float _gm73 = _g971 * _762;
+    float _gc1152 = ((_g971 == 0.0f) || (_762 == 0.0f)) ? 0.0f : _gm73;
+    precise float _gm74 = _gc1148 * _g1144;
+    float _gc1156 = ((_gc1148 == 0.0f) || (_g1144 == 0.0f)) ? 0.0f : _gm74;
+    precise float _gm75 = _gc1152 * _g1143;
+    float _gc1161 = ((_gc1152 == 0.0f) || (_g1143 == 0.0f)) ? 0.0f : _gm75;
+    precise float _gm76 = _g964 * _763;
+    float _gc1166 = ((_g964 == 0.0f) || (_763 == 0.0f)) ? 0.0f : _gm76;
+    precise float _gm77 = _gc1166 * _g1142;
+    float _gc1170 = ((_gc1166 == 0.0f) || (_g1142 == 0.0f)) ? 0.0f : _gm77;
     // Row 0x260 (.w 0x26c: console 0x40c, 0x8d8) and the falloff from rows 0x250, 0x270 and 0x280 that the
     // console computes twice with the same operands (0x424-0x4b0 and 0x8f8-0x984): once, here, where 0x26c is
     // not 0 (both uses test it). The console's two arms under EXEC (0x470 v_cmpx_gt_f32 1.0, 0x484 the other
@@ -463,11 +494,17 @@ void frag_main()
     uint _1370;
     uint _1371;
     uint _1372;
+    float _gc1370;
+    float _gc1371;
+    float _gc1372;
     if (asuint(_1095) == 0u)
     {
         _1370 = asuint(_1156);
         _1371 = asuint(_1170);
         _1372 = asuint(_1161);
+        _gc1370 = _gc1156;
+        _gc1371 = _gc1170;
+        _gc1372 = _gc1161;
     }
     else
     {
@@ -480,6 +517,12 @@ void frag_main()
         _1370 = asuint(mad(_93, _1356, _1156));
         _1371 = asuint(mad(_95, _1356, _1170));
         _1372 = asuint(mad(_94, _1356, _1161));
+        precise float _g93 = _1359.x - _gc1156;
+        precise float _g94 = _1359.y - _gc1161;
+        precise float _g95 = _1359.z - _gc1170;
+        _gc1370 = mad(_g93, _1356, _gc1156);
+        _gc1371 = mad(_g95, _1356, _gc1170);
+        _gc1372 = mad(_g94, _1356, _gc1161);
     }
     uint _1377 = _9.Load(((_515 + 128u) >> 5u) << 2u);
     uint _1378 = min(_1377, NULL_SLOT);
@@ -494,8 +537,15 @@ void frag_main()
     float _1404 = asfloat(_1371);
     precise float _98 = _1392 * _1404;
     float _1407 = (_1394 || (_1404 == 0.0f)) ? 0.0f : _98;
-    precise float _99 = 0.7153999805450439453125f * _1397;
-    float _1412 = mad(0.07209999859333038330078125f, _1407, mad(0.2125000059604644775390625f, _1402, _99));
+    // The brightness the local exposure is looked up by: the guide's colour (the drawn one unless bit 11).
+    precise float _g96 = _1392 * _gc1372;
+    float _gc1397 = (_1394 || (_gc1372 == 0.0f)) ? 0.0f : _g96;
+    precise float _g97 = _1392 * _gc1370;
+    float _gc1402 = (_1394 || (_gc1370 == 0.0f)) ? 0.0f : _g97;
+    precise float _g98 = _1392 * _gc1371;
+    float _gc1407 = (_1394 || (_gc1371 == 0.0f)) ? 0.0f : _g98;
+    precise float _99 = 0.7153999805450439453125f * _gc1397;
+    float _1412 = mad(0.07209999859333038330078125f, _gc1407, mad(0.2125000059604644775390625f, _gc1402, _99));
     precise float _100 = 0.039999999105930328369140625f + _1412;
     precise float _101 = 1.0f / _100;
     precise float _102 = 0.039999999105930328369140625f * _101;

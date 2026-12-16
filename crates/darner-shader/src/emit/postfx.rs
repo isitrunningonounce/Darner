@@ -103,7 +103,25 @@ fn strip_flags(asked: Strips, scaled: Option<u8>) -> u32 {
 }
 
 pub fn postfx_strip_flags() -> u32 {
-    strip_flags(postfx_asked(), strength())
+    let asked = postfx_asked();
+    let mut flags = strip_flags(asked, strength());
+    if guide_console() && (asked.gradient || asked.overlay) {
+        flags |= GUIDE_CONSOLE;
+    }
+    flags
+}
+
+/// Bit 11 of [`crate::emit::USER_POSTFX_STRIPS`]: the hand-written composite looks its local
+/// exposure up by the console's colour (gradient kept) and only the drawn colour loses it.
+const GUIDE_CONSOLE: u32 = 1 << 11;
+
+/// On unless `DARNER_POSTFX_GUIDE=0` (2026-12-16): with F1's screen gradient or overlay
+/// off or scaled, the local-exposure grid is built as on the console and the composite's
+/// lookup keeps the console's gradient; only the drawn colour changes. With both left out of
+/// the grid and the lookup (v2026.12.16.02) players still saw grid-sized blocks in the sky and
+/// on trunks against the sun, gone at 100% with both on.
+pub fn guide_console() -> bool {
+    std::env::var_os("DARNER_POSTFX_GUIDE").is_none_or(|v| v != "0")
 }
 
 /// The rules digest of a program translated without some of its effects
@@ -700,6 +718,7 @@ pub fn postfx_strips_for(container: &[u8], asked: Strips) -> Strips {
         strength().is_some() || std::env::var_os("DARNER_POSTFX_GRID").is_none_or(|v| v != "0");
     let grid = (asked.gradient || asked.overlay)
         && grid_on
+        && !guide_console()
         && container.len() <= 65_536
         && container.windows(GRID.len()).any(|w| w == GRID);
     // (the names of the programs that work out a circle of confusion)
