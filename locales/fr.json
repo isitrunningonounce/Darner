@@ -120,6 +120,8 @@
         "look.bind.map_key": "Carte",
         "look.bind.skip_cutscene": "Passer la cinématique",
         "look.bind.interact": "Interagir (croix droite)",
+        "look.bind.confirm": "Valider (menus)",
+        "look.bind.cancel": "Retour (menus)",
         "look.bind.jump": "Corps à corps (X)",
         "look.bind.left_stick_drag": "Glisser d’énigme : stick gauche (maintenir)",
         "look.bind.listening": "Appuyez sur une touche ou un bouton de la souris (Échap annule, Suppr efface).",

@@ -135,7 +135,19 @@ pub(crate) struct Held {
     pub(crate) controls: Vec<u32>,
     /// The keys and mouse buttons taken from the pad bindings.
     pub(crate) claimed: Vec<u8>,
+    /// Pad buttons pressed besides the controls, for actions whose control alone the
+    /// game was seen to ignore (`PAD_TOO`).
+    pub(crate) buttons: u32,
 }
+
+/// Actions whose control, held through the script hook, did nothing in game (a tester
+/// on 2026-12-16: Switch character, Character wheel, Special ability): they press their
+/// pad button(s) as well. D-pad Down tapped switches, held opens the wheel.
+const PAD_TOO: &[(&str, u32)] = &[
+    ("switch_character", super::DOWN),
+    ("character_wheel", super::DOWN),
+    ("special_ability", super::LEFT_STICK | super::RIGHT_STICK),
+];
 
 /// The game actions' keys at `place`: every key bound to an action that has a
 /// control there is claimed (held or not, so a key half-way through a press
@@ -156,8 +168,15 @@ pub(crate) fn poll(cfg: &Bindings, keys: &[KeyState], mb: u32, place: Place, hoo
                 held.claimed.push(vk);
             }
         }
-        if vks.iter().any(|&vk| bound_vk_held(keys, mb, vk)) && !held.controls.contains(&c) {
-            held.controls.push(c);
+        if vks.iter().any(|&vk| bound_vk_held(keys, mb, vk)) {
+            if !held.controls.contains(&c) {
+                held.controls.push(c);
+            }
+            if let Some(&(_, bits)) = PAD_TOO.iter().find(|(key, _)| *key == action.key)
+                && place == Place::OnFoot
+            {
+                held.buttons |= bits;
+            }
         }
     }
     held

@@ -119,6 +119,8 @@
         "look.bind.map_key": "地圖",
         "look.bind.skip_cutscene": "跳過過場動畫",
         "look.bind.interact": "互動（方向鍵右）",
+        "look.bind.confirm": "確認（選單）",
+        "look.bind.cancel": "返回（選單）",
         "look.bind.jump": "近戰 (X)",
         "look.bind.left_stick_drag": "謎題拖曳：左搖桿（按住）",
         "look.bind.listening": "請按一個鍵或滑鼠按鈕（Esc 取消，Delete 清除）。",

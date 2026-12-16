@@ -120,6 +120,8 @@
         "look.bind.map_key": "地图",
         "look.bind.skip_cutscene": "跳过过场动画",
         "look.bind.interact": "互动（方向键右）",
+        "look.bind.confirm": "确认（菜单）",
+        "look.bind.cancel": "返回（菜单）",
         "look.bind.jump": "近战 (X)",
         "look.bind.left_stick_drag": "谜题拖动：左摇杆（按住）",
         "look.bind.listening": "请按一个键或鼠标按钮（Esc 取消，Delete 清除）。",

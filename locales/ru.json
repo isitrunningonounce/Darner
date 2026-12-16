@@ -114,6 +114,8 @@
     "look.bind.map_key": "Карта",
     "look.bind.skip_cutscene": "Пропустить ролик",
     "look.bind.interact": "Взаимодействие (крестовина вправо)",
+    "look.bind.confirm": "Подтвердить (меню)",
+    "look.bind.cancel": "Назад (меню)",
     "look.bind.jump": "Ближний бой (X)",
     "look.bind.left_stick_drag": "Головоломка: левый стик (удерживать)",
     "look.bind.listening": "Нажмите клавишу или кнопку мыши (Esc отменяет, Delete очищает).",

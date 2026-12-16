@@ -116,6 +116,8 @@
         "look.bind.map_key": "Mapa",
         "look.bind.skip_cutscene": "Pular cena",
         "look.bind.interact": "Interagir (direcional direita)",
+        "look.bind.confirm": "Confirmar (menus)",
+        "look.bind.cancel": "Voltar (menus)",
         "look.bind.jump": "Corpo a corpo (X)",
         "look.bind.left_stick_drag": "Arrastar no quebra-cabeça: analógico esquerdo (segurar)",
         "look.bind.listening": "Pressione uma tecla ou um botão do mouse (Esc cancela, Delete limpa).",

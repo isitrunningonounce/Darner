@@ -118,6 +118,8 @@
         "look.bind.map_key": "Mapa",
         "look.bind.skip_cutscene": "Saltar escena",
         "look.bind.interact": "Interactuar (cruceta derecha)",
+        "look.bind.confirm": "Confirmar (menús)",
+        "look.bind.cancel": "Atrás (menús)",
         "look.bind.jump": "Cuerpo a cuerpo (X)",
         "look.bind.left_stick_drag": "Arrastre de puzle: stick izquierdo (mantener)",
         "look.bind.listening": "Pulsa una tecla o un botón del ratón (Esc cancela, Supr borra).",

@@ -120,6 +120,8 @@
         "look.bind.map_key": "Karte",
         "look.bind.skip_cutscene": "Zwischensequenz überspringen",
         "look.bind.interact": "Interagieren (Steuerkreuz rechts)",
+        "look.bind.confirm": "Bestätigen (Menüs)",
+        "look.bind.cancel": "Zurück (Menüs)",
         "look.bind.jump": "Nahkampf (X)",
         "look.bind.left_stick_drag": "Rätsel ziehen: linker Stick (halten)",
         "look.bind.listening": "Eine Taste oder Maustaste drücken (Esc bricht ab, Entf löscht).",

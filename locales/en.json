@@ -117,6 +117,8 @@
         "look.bind.map_key": "Map",
         "look.bind.skip_cutscene": "Skip cutscene",
         "look.bind.interact": "Interact (D-pad Right)",
+        "look.bind.confirm": "Confirm (menus)",
+        "look.bind.cancel": "Back (menus)",
         "look.bind.jump": "Melee (X)",
         "look.bind.left_stick_drag": "Puzzle drag: left stick (hold)",
         "look.bind.listening": "Press a key or mouse button (Esc cancels, Delete clears).",

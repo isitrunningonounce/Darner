@@ -117,6 +117,8 @@
         "look.bind.map_key": "Harita",
         "look.bind.skip_cutscene": "Ara sahneyi atla",
         "look.bind.interact": "Etkileşim (yön tuşu sağ)",
+        "look.bind.confirm": "Onayla (menüler)",
+        "look.bind.cancel": "Geri (menüler)",
         "look.bind.jump": "Yakın dövüş (X)",
         "look.bind.left_stick_drag": "Bulmaca sürükleme: sol çubuk (basılı tut)",
         "look.bind.listening": "Bir tuşa veya fare düğmesine basın (Esc iptal, Delete temizler).",

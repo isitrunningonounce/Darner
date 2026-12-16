@@ -117,6 +117,8 @@
         "look.bind.map_key": "Mappa",
         "look.bind.skip_cutscene": "Salta filmato",
         "look.bind.interact": "Interagisci (croce destra)",
+        "look.bind.confirm": "Conferma (menu)",
+        "look.bind.cancel": "Indietro (menu)",
         "look.bind.jump": "Corpo a corpo (X)",
         "look.bind.left_stick_drag": "Trascina enigma: levetta sinistra (tieni premuto)",
         "look.bind.listening": "Premi un tasto o un pulsante del mouse (Esc annulla, Canc cancella).",

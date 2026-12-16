@@ -485,6 +485,20 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
         default_text: "E",
     },
     ControlMeta {
+        key: "confirm",
+        aliases: &[],
+        label: "Confirm (menus)",
+        about: "Accepts in menus, prompts and on the phone (A there); never jumps.",
+        default_text: "Enter",
+    },
+    ControlMeta {
+        key: "cancel",
+        aliases: &[],
+        label: "Back (menus)",
+        about: "Goes back in menus, prompts and on the phone (B there); never crouches.",
+        default_text: "Backspace",
+    },
+    ControlMeta {
         key: "weapon_wheel",
         aliases: &["lb"],
         label: "Weapon wheel (LB)",
@@ -3753,10 +3767,11 @@ pub fn handle_window_message(
                 } else {
                     i32::from(delta)
                 };
-                // In the weapon or radio wheel the notches step it, in every layout.
-                let radial = darner::native_mouse() && crate::mousehook::is_radial_wheel_active();
-                if darner || radial {
-                    darner::queue_wheel(signed, radial);
+                if crate::mousehook::is_phone_open() {
+                    // On the phone the wheel steps its list (`poll`: d-pad up / down).
+                    WHEEL_ACCUM.fetch_add(signed, Ordering::Relaxed);
+                } else if darner {
+                    darner::queue_wheel(signed, darner::native_mouse() && crate::mousehook::is_radial_wheel_active());
                 } else if wheel_turn_bound(signed) {
                     // A wheel turn bound to a key row presses that row (one press a notch).
                     darner::queue_wheel(signed, false);
@@ -4301,10 +4316,11 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     let mut mb = if captured { MOUSE_BUTTONS.load(Ordering::Relaxed) } else { 0 };
 
     let wheel = WHEEL_ACCUM.swap(0, Ordering::Relaxed);
-    // The weapon and radio wheels: the mouse picks a slot and holds it there,
-    // the scroll wheel steps it (`darner::radial`), in every layout.
-    let darner_radial = darner::native_mouse() && wheel_open;
-    if !darner_radial {
+    // The Darner layout's weapon and radio wheels: the mouse picks a slot and holds it
+    // there, the scroll wheel steps it (`darner::radial`). Not in the other layouts: the
+    // radio wheel scrolled on and on with the mouse's held place (a tester, 2026-12-16).
+    let darner_radial = cfg.darner.is_some() && darner::native_mouse() && wheel_open;
+    if cfg.darner.is_some() && !darner_radial {
         darner::end_radial();
         if captured { mb |= darner::wheel_button(); }
     } else if cfg.darner.is_none() && captured && WHEEL_BOUND.load(Ordering::Relaxed) != 0 {
@@ -4406,8 +4422,9 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
                 RADIO_HOLD.store(latched, Ordering::Relaxed);
                 eval_buttons(&cfg, keys, mb, driving, cinematic, direct_active, navigates)
             };
-            if wheel > 0 { buttons |= LEFT; }
-            if wheel < 0 { buttons |= RIGHT; }
+            // The wheel steps the phone's list up and down, else the d-pad left / right.
+            if wheel > 0 { buttons |= if phone_open { UP } else { LEFT }; }
+            if wheel < 0 { buttons |= if phone_open { DOWN } else { RIGHT }; }
             let mut lt = trigger_for_seat(keys, mb, cfg.left_trigger_vk, MB_RIGHT, 0x02, flying, &cfg.flight);
             let mut rt = trigger_for_seat(keys, mb, cfg.right_trigger_vk, MB_LEFT, 0x01, flying, &cfg.flight);
             let mut lx = (on_any(&cfg.move_right) - on_any(&cfg.move_left)) * key_factor;
@@ -4425,6 +4442,7 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     if phone_clicks & MB_RIGHT != 0 {
         buttons |= B;
     }
+    buttons |= held.buttons;
     if driving {
         horn_and_nitrous(&cfg, keys, mb, &mut buttons, &mut right_trigger);
     }

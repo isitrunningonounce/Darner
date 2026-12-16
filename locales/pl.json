@@ -116,6 +116,8 @@
         "look.bind.map_key": "Mapa",
         "look.bind.skip_cutscene": "Pomiń przerywnik",
         "look.bind.interact": "Interakcja (krzyżak w prawo)",
+        "look.bind.confirm": "Zatwierdź (menu)",
+        "look.bind.cancel": "Wstecz (menu)",
         "look.bind.jump": "Walka wręcz (X)",
         "look.bind.left_stick_drag": "Przeciąganie w zagadce: lewa gałka (przytrzymaj)",
         "look.bind.listening": "Naciśnij klawisz lub przycisk myszy (Esc anuluje, Delete czyści).",
