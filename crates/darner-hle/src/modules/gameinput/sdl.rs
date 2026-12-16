@@ -266,6 +266,7 @@ unsafe fn text(s: *const c_char) -> String {
 /// A slot's pad as the poll reads it.
 #[derive(Clone, Copy)]
 struct Snapshot {
+    sony: bool,
     state: PadState,
     /// What is down, in [`Packets`]' layout.
     down: u32,
@@ -315,6 +316,24 @@ pub(super) fn start() -> Result<Box<dyn Source>, String> {
 }
 
 // The startup picker and title must never run competing SDL event pumps.
+#[cfg(windows)]
+pub(super) fn picker_input(pad: &mut super::MenuPad) {
+    static SDL: std::sync::OnceLock<Option<Arc<Shared>>> = std::sync::OnceLock::new();
+    static START: std::sync::Once = std::sync::Once::new();
+    START.call_once(|| {
+        let _ = std::thread::Builder::new().name("picker SDL".into()).spawn(|| {
+            let _ = SDL.set(shared_pads().ok());
+        });
+    });
+    if let Some(Some(shared)) = SDL.get() {
+        for snapshot in lock(&shared.pads).iter().flatten() {
+            pad.playstation |= snapshot.sony;
+            let state = snapshot.state;
+            super::menu_pad_from(state.buttons, state.left_x, state.left_y, pad);
+        }
+    }
+}
+
 fn shared_pads() -> Result<Arc<Shared>, String> {
     static SHARED: std::sync::OnceLock<Arc<Shared>> = std::sync::OnceLock::new();
     static START: Mutex<()> = Mutex::new(());
@@ -603,6 +622,7 @@ impl Thread<'_> {
             });
             self.changes[slot] = self.changes[slot].wrapping_add(1);
             lock(&self.shared.pads)[slot] = Some(Snapshot {
+                sony,
                 state: raw.state(),
                 down: raw.down(),
                 changes: self.changes[slot],
@@ -622,6 +642,7 @@ impl Thread<'_> {
                 pad.raw = raw;
                 self.changes[slot] = self.changes[slot].wrapping_add(1);
                 changed[slot] = Some(Snapshot {
+                    sony: pad.sony,
                     state: raw.state(),
                     down: raw.down(),
                     changes: self.changes[slot],

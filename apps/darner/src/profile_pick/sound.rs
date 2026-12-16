@@ -5,6 +5,8 @@ use windows_sys::Win32::Media::Audio::*;
 pub(super) enum Cue {
     Move,
     Select,
+    XboxMove,
+    XboxSelect,
 }
 const RATE: usize = 24000;
 /// Samples in each buffer handed to the device (20 ms), and buffers queued: 160 ms in all,
@@ -20,11 +22,16 @@ pub(super) struct Mix {
 }
 impl Mix {
     pub fn cue(&mut self, cue: Cue) {
-        self.selected = matches!(cue, Cue::Select);
+        self.selected = matches!(cue, Cue::Select | Cue::XboxSelect);
         if self.notes.len() > 20 {
             self.notes.drain(..4);
         }
-        if self.selected {
+        if matches!(cue, Cue::XboxMove) {
+            self.notes.extend([(0., 329.63, 0.10), (-0.015, 659.25, 0.065)]);
+        } else if matches!(cue, Cue::XboxSelect) {
+            self.notes.extend([(0., 164.81, 0.10), (-0.04, 246.94, 0.075),
+                (-0.09, 329.63, 0.085), (-0.17, 493.88, 0.06)]);
+        } else if self.selected {
             self.notes.extend([
                 (0., 440., 0.10),
                 (-0.065, 659.25, 0.09),
