@@ -693,7 +693,7 @@
         "look.start.ray_tracing.hardware": "sprzętowo",
         "look.start.ray_tracing.label": "Ray tracing",
         "look.start.ray_tracing.software": "programowo",
-        "look.start.rebar.about": "Pamięć karty, do której procesor pisze bezpośrednio (Resizable BAR). Domyślnie wyłączone; wymaga ReBAR w BIOS. Działa od następnego uruchomienia.",
+        "look.start.rebar.about": "Pamięć karty, do której procesor pisze bezpośrednio (Resizable BAR). Domyślnie włączone; działa, gdy ReBAR jest włączony w BIOS. Działa od następnego uruchomienia.",
         "look.start.rebar.label": "ReBAR",
         "look.start.record_guard.about": "Wł.: zbiory rekordów gry nie przepełniają się, co psuje pamięć i później powoduje awarię (poprawka kodu gry). Domyślnie wł. Działa od następnego uruchomienia.",
         "look.start.record_guard.label": "Ochrona zbiorów rekordów",

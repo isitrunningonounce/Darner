@@ -695,7 +695,7 @@
         "look.start.ray_tracing.hardware": "hardware",
         "look.start.ray_tracing.label": "Trazado de rayos",
         "look.start.ray_tracing.software": "software",
-        "look.start.rebar.about": "Memoria de la tarjeta en la que el procesador escribe directamente (Resizable BAR). Desactivado por defecto; requiere ReBAR en la BIOS. Se aplica en el próximo inicio.",
+        "look.start.rebar.about": "Memoria de la tarjeta en la que el procesador escribe directamente (Resizable BAR). Activado por defecto; funciona con ReBAR activado en la BIOS. Se aplica en el próximo inicio.",
         "look.start.rebar.label": "ReBAR",
         "look.start.record_guard.about": "Sí: los conjuntos de registros del juego no se desbordan, lo que daña la memoria y cuelga el juego más tarde (un arreglo del código del juego). Por defecto sí. Se aplica en el próximo inicio.",
         "look.start.record_guard.label": "Protección de conjuntos de registros",

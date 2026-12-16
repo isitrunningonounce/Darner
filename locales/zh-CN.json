@@ -697,7 +697,7 @@
         "look.start.ray_tracing.hardware": "硬件",
         "look.start.ray_tracing.label": "光线追踪",
         "look.start.ray_tracing.software": "软件",
-        "look.start.rebar.about": "处理器直接写入的显卡内存（Resizable BAR）。默认关闭；需要在 BIOS 中开启 ReBAR。下次启动时生效。",
+        "look.start.rebar.about": "处理器直接写入的显卡内存（Resizable BAR）。默认开启；在 BIOS 中开启 ReBAR 时生效。下次启动时生效。",
         "look.start.rebar.label": "ReBAR",
         "look.start.record_guard.about": "开：防止游戏的记录集溢出，溢出会破坏内存并在之后导致崩溃（游戏代码修复）。默认开启。下次启动时生效。",
         "look.start.record_guard.label": "记录集保护",

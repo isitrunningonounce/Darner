@@ -693,7 +693,7 @@
         "look.start.ray_tracing.hardware": "hardwarový",
         "look.start.ray_tracing.label": "Ray tracing",
         "look.start.ray_tracing.software": "softwarový",
-        "look.start.rebar.about": "Videopaměť, do které procesor může zapisovat přímo (Resizable BAR). Ve výchozím stavu je vypnutá a vyžaduje povolený ReBAR v BIOSu. Projeví se při příštím spuštění.",
+        "look.start.rebar.about": "Videopaměť, do které procesor může zapisovat přímo (Resizable BAR). Ve výchozím stavu je zapnutá; funguje, když je ReBAR povolený v BIOSu. Projeví se při příštím spuštění.",
         "look.start.rebar.label": "PAMĚŤ REBAR",
         "look.start.record_guard.about": "Zapnuto: brání přeplnění sad záznamů hry, které může poškodit paměť a způsobit pozdější pád. Jde o opravu kódu hry. Výchozí stav je zapnuto. Projeví se při příštím spuštění.",
         "look.start.record_guard.label": "Ochrana sad záznamů",

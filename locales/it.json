@@ -694,7 +694,7 @@
         "look.start.ray_tracing.hardware": "hardware",
         "look.start.ray_tracing.label": "Ray tracing",
         "look.start.ray_tracing.software": "software",
-        "look.start.rebar.about": "Memoria della scheda in cui il processore scrive direttamente (Resizable BAR). Disattivato di default; richiede ReBAR nel BIOS. Ha effetto al prossimo avvio.",
+        "look.start.rebar.about": "Memoria della scheda in cui il processore scrive direttamente (Resizable BAR). Attivato di default; funziona con ReBAR attivo nel BIOS. Ha effetto al prossimo avvio.",
         "look.start.rebar.label": "ReBAR",
         "look.start.record_guard.about": "Attivo: gli insiemi di record del gioco non traboccano, cosa che corrompe la memoria e fa crashare più tardi (una correzione del codice del gioco). Predefinito attivo. Ha effetto al prossimo avvio.",
         "look.start.record_guard.label": "Protezione insiemi di record",

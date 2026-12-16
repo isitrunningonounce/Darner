@@ -697,7 +697,7 @@
         "look.start.ray_tracing.hardware": "Hardware",
         "look.start.ray_tracing.label": "Raytracing",
         "look.start.ray_tracing.software": "Software",
-        "look.start.rebar.about": "Grafikspeicher, in den der Prozessor direkt schreibt (Resizable BAR). Standardmäßig aus; braucht ReBAR im BIOS. Wirkt beim nächsten Start.",
+        "look.start.rebar.about": "Grafikspeicher, in den der Prozessor direkt schreibt (Resizable BAR). Standardmäßig an; wirkt, wenn ReBAR im BIOS an ist. Wirkt beim nächsten Start.",
         "look.start.rebar.label": "ReBAR",
         "look.start.record_guard.about": "An: Die Eintragslisten des Spiels laufen nicht über, was Speicher beschädigt und später abstürzt (eine Korrektur am Spielcode). Standard an. Gilt ab dem nächsten Start.",
         "look.start.record_guard.label": "Schutz der Eintragslisten",

@@ -691,7 +691,7 @@
     "look.start.ray_tracing.hardware": "аппаратная",
     "look.start.ray_tracing.label": "Трассировка лучей",
     "look.start.ray_tracing.software": "программная",
-    "look.start.rebar.about": "Память видеокарты, в которую процессор пишет напрямую (Resizable BAR). По умолчанию выключено; нужен ReBAR в BIOS. Действует со следующего запуска.",
+    "look.start.rebar.about": "Память видеокарты, в которую процессор пишет напрямую (Resizable BAR). По умолчанию включено; работает, когда включён ReBAR в BIOS. Действует со следующего запуска.",
     "look.start.rebar.label": "ReBAR",
     "look.start.record_guard.about": "Вкл: наборы записей игры не переполняются, что портит память и позже приводит к вылету (исправление кода игры). По умолчанию вкл. Применяется при следующем запуске.",
     "look.start.record_guard.label": "Защита наборов записей",

@@ -727,7 +727,7 @@
         "look.start.ray_tracing.hardware": "hardware",
         "look.start.ray_tracing.label": "Ray tracing",
         "look.start.ray_tracing.software": "software",
-        "look.start.rebar.about": "Card memory the processor writes straight into (Resizable BAR). Off by default; needs ReBAR on in the BIOS. Takes effect at the next start.",
+        "look.start.rebar.about": "Card memory the processor writes straight into (Resizable BAR). On by default; works when ReBAR is on in the BIOS. Takes effect at the next start.",
         "look.start.rebar.label": "REBAR MEMORY",
         "look.start.record_guard.about": "On: the game's record sets are kept from overflowing, which corrupts memory and crashes later (a fix of the game's code). Default on. Takes effect at the next start.",
         "look.start.record_guard.label": "Record set guard",

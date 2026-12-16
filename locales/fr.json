@@ -697,7 +697,7 @@
         "look.start.ray_tracing.hardware": "matériel",
         "look.start.ray_tracing.label": "Lancer de rayons",
         "look.start.ray_tracing.software": "logiciel",
-        "look.start.rebar.about": "Mémoire de la carte où le processeur écrit directement (Resizable BAR). Désactivé par défaut ; nécessite ReBAR dans le BIOS. Pris en compte au prochain démarrage.",
+        "look.start.rebar.about": "Mémoire de la carte où le processeur écrit directement (Resizable BAR). Activé par défaut ; fonctionne quand ReBAR est activé dans le BIOS. Pris en compte au prochain démarrage.",
         "look.start.rebar.label": "ReBAR",
         "look.start.record_guard.about": "Activé : les ensembles d'enregistrements du jeu ne débordent plus, ce qui corrompt la mémoire et plante plus tard (une correction du code du jeu). Activé par défaut. Pris en compte au prochain démarrage.",
         "look.start.record_guard.label": "Garde des ensembles d'enregistrements",

@@ -694,7 +694,7 @@
         "look.start.ray_tracing.hardware": "donanım",
         "look.start.ray_tracing.label": "Işın izleme",
         "look.start.ray_tracing.software": "yazılım",
-        "look.start.rebar.about": "İşlemcinin doğrudan yazdığı kart belleği (Resizable BAR). Varsayılan olarak kapalı; BIOS'ta ReBAR gerekir. Bir sonraki başlatmada etkili olur.",
+        "look.start.rebar.about": "İşlemcinin doğrudan yazdığı kart belleği (Resizable BAR). Varsayılan olarak açık; BIOS'ta ReBAR açıkken çalışır. Bir sonraki başlatmada etkili olur.",
         "look.start.rebar.label": "ReBAR",
         "look.start.record_guard.about": "Açık: oyunun kayıt kümeleri taşmaz; taşma belleği bozar ve sonra çökmeye yol açar (oyun kodu düzeltmesi). Varsayılan açık. Bir sonraki başlatmada uygulanır.",
         "look.start.record_guard.label": "Kayıt kümesi koruması",

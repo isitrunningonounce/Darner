@@ -696,7 +696,7 @@
         "look.start.ray_tracing.hardware": "硬體",
         "look.start.ray_tracing.label": "光線追蹤",
         "look.start.ray_tracing.software": "軟體",
-        "look.start.rebar.about": "處理器直接寫入的顯示卡記憶體（Resizable BAR）。預設關閉；需要在 BIOS 中開啟 ReBAR。下次啟動時生效。",
+        "look.start.rebar.about": "處理器直接寫入的顯示卡記憶體（Resizable BAR）。預設開啟；在 BIOS 中開啟 ReBAR 時生效。下次啟動時生效。",
         "look.start.rebar.label": "ReBAR",
         "look.start.record_guard.about": "開：防止遊戲的記錄集溢位，溢位會破壞記憶體並在之後導致當機（遊戲程式碼修正）。預設開啟。下次啟動時生效。",
         "look.start.record_guard.label": "記錄集保護",
