@@ -113,6 +113,17 @@ pub(crate) fn buffer_ahead() -> bool {
     env_bool(&ON, "DARNER_BUFFER_AHEAD", "buffer view copies made ahead of the draw on a worker thread")
 }
 
+/// A mip handle's host texture made where its storage read lands and is
+/// detiled (`crate::mips::landed`, on the storage worker), before its upload
+/// is queued, instead of at the first submission that drains the upload
+/// (`Host::mips_send`, under the submission's lock). `DARNER_TEX_AHEAD=0`
+/// leaves the making to the drain (or the first slot) as before.
+#[inline]
+pub(crate) fn tex_ahead() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "DARNER_TEX_AHEAD", "mip handles' textures made on the storage worker ahead of the submission")
+}
+
 #[cfg(test)]
 mod tests {
     use super::flag_on;
