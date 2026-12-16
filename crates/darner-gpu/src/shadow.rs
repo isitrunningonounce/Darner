@@ -52,6 +52,14 @@ use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 use crate::host::{HostList, host};
 use crate::watch::PAGE;
 
+/// `DARNER_OBJECT_DIRECT` (on unless `=0`): buffer objects' closes written in place.
+mod objdirect;
+
+/// `DARNER_OBJECT_DIRECT`'s part of the frame line.
+pub(crate) fn object_direct_line(frames: f64) {
+    objdirect::line(frames);
+}
+
 /// A title buffer's host copy.
 pub(crate) struct Shadow {
     pub(crate) buffer: ID3D12Resource,
@@ -132,6 +140,9 @@ pub(crate) struct Shadow {
     /// but its truth is title memory, whose bytes go up to it at its first
     /// use and at each close of a write lock on it.
     uploaded: Option<Arc<crate::bufobj::Object>>,
+    /// `DARNER_OBJECT_DIRECT`: a buffer object's copy in card memory the CPU
+    /// maps, written in place at closes ([`objdirect`]); `None` otherwise.
+    object_direct: Option<Box<objdirect::Direct>>,
     /// Of a taken buffer's copy: a readback object (`crate::copyback`),
     /// whose ranges the lists declare written are copied back into title
     /// memory behind their submission.
@@ -2195,6 +2206,7 @@ impl Shadow {
             fed: false,
             lines: None,
             uploaded: None,
+            object_direct: None,
             readback: None,
             held: Default::default(),
             slab: None,
@@ -2489,10 +2501,23 @@ impl Shadow {
     /// [`Shadow::owned_copy`]'s, a buffer in the card's memory of the
     /// object's size on 64 KiB, made zeroed, that no CPU maps; counted
     /// apart from the copies of memory the GPU owns.
+    ///
+    /// `DARNER_OBJECT_DIRECT` (on unless `=0`): in card memory the CPU maps
+    /// where the host has it, written in place at closes ([`objdirect`]);
+    /// else, or where it cannot be made, as before.
     fn uploaded_copy(object: Arc<crate::bufobj::Object>) -> Option<Shadow> {
         let (start, len) = (object.start as u64, object.len as u64);
         let size = len.next_multiple_of(1 << 16);
-        let buffer = host()?.uav_buffer(crate::hostmem::Pool::Copies, size)?;
+        let host = host()?;
+        let direct = if crate::perf_flags::object_direct() {
+            host.card_mapped_buffer_as(crate::hostmem::Pool::Copies, size, true)
+        } else {
+            None
+        };
+        let (buffer, object_direct) = match direct {
+            Some((buffer, map)) => (buffer, Some(Box::new(objdirect::Direct::new(map)))),
+            None => (host.uav_buffer(crate::hostmem::Pool::Copies, size)?, None),
+        };
         crate::host::name(&buffer, || format!("buffer object {start:#x}+{len:#x}, uploaded"));
         // SAFETY: a live buffer.
         let gpu = unsafe { buffer.GetGPUVirtualAddress() };
@@ -2500,6 +2525,7 @@ impl Shadow {
         *shadow.watched.get_mut() = NOT_WATCHED;
         shadow.owned = true;
         shadow.uploaded = Some(object);
+        shadow.object_direct = object_direct;
         UPLOADED_LIVE[0].fetch_add(1, Ordering::Relaxed);
         UPLOADED_LIVE[1].fetch_add(size, Ordering::Relaxed);
         Some(shadow)
@@ -4211,6 +4237,11 @@ fn first_sends(
 /// bytes, whichever threads make them. Upload memory is made with the lock
 /// let go (`crate::staging`): the submitting thread waits for this lock.
 fn owned_upload(shadow: &Arc<Shadow>, why: Upload) {
+    // `DARNER_OBJECT_DIRECT`: a close's bytes written in place where the marks
+    // allow it; else queued as before.
+    if matches!(why, Upload::Written) && shadow.object_direct.is_some() && objdirect::written(shadow) {
+        return;
+    }
     let mut made: Option<crate::staging::Made> = None;
     loop {
         let mut sends = OWNED_SENDS.lock().unwrap_or_else(|e| e.into_inner());
@@ -4310,6 +4341,7 @@ fn owned_upload_held(
         }
     }
     sends.sends.push(OwnedSend { copy: shadow.clone(), upload, offset, len, arena });
+    objdirect::queued(shadow);
     OWNED_WAITING.store(true, Ordering::Release);
 }
 
@@ -4330,6 +4362,7 @@ pub(crate) fn owned_sends(number: u64) -> Vec<OwnedSend> {
     let sends = std::mem::take(&mut s.sends);
     for send in &sends {
         s.staging.taken(send.arena, number);
+        objdirect::taken(&send.copy, number);
     }
     sends
 }

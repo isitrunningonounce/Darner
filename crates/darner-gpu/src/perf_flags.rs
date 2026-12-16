@@ -93,6 +93,17 @@ pub(crate) fn heap_direct() -> bool {
     env_bool(&ON, "DARNER_HEAP_DIRECT", "the fed graphics heap written in place in card memory the CPU maps")
 }
 
+/// Buffer objects' copies in card memory the CPU maps, written there in
+/// place at a write lock's close where no queued upload or submission in
+/// flight is in the way (`crate::shadow`'s `objdirect`). Only where the host
+/// has such memory; elsewhere the copy queue, whatever this says.
+/// `DARNER_OBJECT_DIRECT=0` sends every close through the copy queue as before.
+#[inline]
+pub(crate) fn object_direct() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "DARNER_OBJECT_DIRECT", "buffer objects written in place in card memory the CPU maps")
+}
+
 #[cfg(test)]
 mod tests {
     use super::flag_on;

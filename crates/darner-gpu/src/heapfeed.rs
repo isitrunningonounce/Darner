@@ -67,8 +67,10 @@ mod direct;
 /// submission lock, right after its last take of the queued copies
 /// ([`take_for_send`], [`send`]): host submission `number` is cut, and a
 /// write in place decided from here on is first seen by the next one; waits
-/// for the bytes of those decided before ([`direct`]). One load with
-/// `DARNER_HEAP_DIRECT` off or the heap not in card memory the CPU maps.
+/// for the bytes of those decided before ([`direct`]). Also after the take
+/// of the buffer objects' uploads (`crate::shadow::owned_sends`), which
+/// comes first. Two loads with `DARNER_HEAP_DIRECT` and
+/// `DARNER_OBJECT_DIRECT` both off.
 pub(crate) fn cut(number: u64) {
     if direct::in_use() {
         let epoch = {
@@ -76,7 +78,22 @@ pub(crate) fn cut(number: u64) {
             direct::cut_locked(number)
         };
         direct::wait_written(epoch);
+    } else if crate::perf_flags::object_direct() {
+        direct::cut_locked(number);
     }
+}
+
+/// The newest host submission past its cut ([`cut`]): a write in place now
+/// is first seen by the next one.
+pub(crate) fn direct_cut() -> u64 {
+    direct::cut_now()
+}
+
+/// The rule of a write in place ([`direct`]), for the buffer objects'
+/// (`crate::shadow`, `DARNER_OBJECT_DIRECT`): marks `copy` and `direct`
+/// against the submissions finished and cut.
+pub(crate) fn direct_may_write(copy: u64, direct: u64, finished: u64, cut: u64) -> bool {
+    direct::may_write(copy, direct, finished, cut)
 }
 
 /// What the title's announcement was (for the counts only).

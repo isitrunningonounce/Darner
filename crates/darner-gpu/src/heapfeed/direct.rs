@@ -236,6 +236,11 @@ pub(super) fn cut_locked(number: u64) -> u64 {
     EPOCH.fetch_add(1, Relaxed)
 }
 
+/// The newest host submission past its cut ([`cut_locked`]).
+pub(super) fn cut_now() -> u64 {
+    CUT.load(Relaxed)
+}
+
 /// Waits until the writes in place of `epoch` (decided before its cut) have
 /// their bytes in the card buffer: a short spin, then yields. The feed's
 /// lock is not held.
