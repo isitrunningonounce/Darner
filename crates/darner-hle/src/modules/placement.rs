@@ -63,6 +63,10 @@ use std::sync::{Mutex, OnceLock};
 use crate::modules::files::host;
 use crate::{HleModule, hle_export};
 
+// `DARNER_RECORD_SIDE`: the render and recording threads' priority.
+#[path = "recordside.rs"]
+mod recordside;
+
 /// `GROUP_AFFINITY`.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -268,6 +272,7 @@ pub fn start() {
         #[cfg(feature = "diagnostics")]
         darner_gpu::on_report(report);
     }
+    recordside::start(held_level());
     tracing::info!(
         "priority boost (DARNER_PRIORITY_BOOST={}): {}; the process's wake boost is {} now",
         if keep_boost() { "keep" } else { "0" },
@@ -467,6 +472,7 @@ pub extern "system" fn CreateThread(
     id: *mut u32,
 ) -> *mut c_void {
     let create = host!("kernel32.dll", "CreateThread": extern "system" fn(*const c_void, usize, *const c_void, *mut c_void, u32, *mut u32) -> *mut c_void);
+    let original = (start as usize, parameter as usize);
     // The title's start routine behind ours, which sets the console's
     // floating point mode first ([`title_start`]).
     let (start, parameter, wrapped) = if !start.is_null() && flush_denormals() {
@@ -486,12 +492,18 @@ pub extern "system" fn CreateThread(
         }
         thread
     };
-    if bound_to().is_none() {
+    // (By the title's own start and parameter, not ours.)
+    let class = if recordside::on() { recordside::title_class(original.0, original.1) } else { None };
+    if bound_to().is_none() && !recordside::on() {
         return free_if_not_made(create(attributes, stack, start, parameter, flags, id));
     }
     let thread = free_if_not_made(create(attributes, stack, start, parameter, flags | CREATE_SUSPENDED, id));
     if thread.is_null() {
         return thread;
+    }
+    if recordside::on() {
+        // (Before it runs.)
+        recordside::created(thread, class, held_level());
     }
     bind(thread, Side::Title);
     if flags & CREATE_SUSPENDED == 0 {
@@ -679,11 +691,25 @@ fn priority_rules() -> (bool, Option<i32>) {
     })
 }
 
-/// The title's thread priority: [`title_priority`]. Each value the title asks
-/// for is logged once.
+/// The level `DARNER_RECORD_SIDE` holds the render and recording threads
+/// at: the job pools' (highest), through [`title_priority`]'s rules as the
+/// job pools' own asks are.
+fn held_level() -> i32 {
+    let (raise, max) = priority_rules();
+    title_priority(recordside::HIGHEST, raise, max)
+}
+
+/// The title's thread priority: [`title_priority`], or the held level for a
+/// thread `DARNER_RECORD_SIDE` holds. Each value the title asks for is
+/// logged once.
 pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32 {
     static ASKED: Mutex<Vec<i32>> = Mutex::new(Vec::new());
     let (raise, max) = priority_rules();
+    if recordside::on()
+        && let Some(done) = recordside::title_priority(thread, priority, held_level())
+    {
+        return done;
+    }
     let given = title_priority(priority, raise, max);
     {
         let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
