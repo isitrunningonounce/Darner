@@ -1387,7 +1387,7 @@
         "trainer.unlimited_nitrous.label": "Unlimited nitrous",
         "trainer.unlimited_nitrous.about": "Fits nitrous to the vehicle you are in and keeps it full.",
         "trainer.time_of_day.label": "Time of day",
-        "trainer.time_of_day.about": "The clock in three-hour steps, from midnight to late evening, picked with left and right.",
+        "trainer.time_of_day.about": "The clock in three-hour steps, from midnight to late evening, picked with left and right; the first leaves the game's clock as it is.",
         "trainer.sync_clock.label": "Sync time with PC",
         "trainer.sync_clock.about": "While on, the game's clock follows the PC's clock, to the second.",
         "trainer.weather.label": "Weather",

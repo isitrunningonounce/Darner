@@ -662,7 +662,7 @@ static CYCLE_PICK: AtomicUsize = AtomicUsize::new(0);
 const ROWS: [Row; 5] = [
     Row { key: "sea_level", steps: SEA_LEVELS.len(), pick: &SEA_PICK, name: sea_name, done: "trainer.done.sea" },
     Row { key: "waves", steps: SEAS.len() + 1, pick: &WAVES_PICK, name: waves_name, done: "trainer.done.waves" },
-    Row { key: "time_of_day", steps: TIMES.len(), pick: &TIME_PICK, name: time_name, done: "trainer.done.time" },
+    Row { key: "time_of_day", steps: TIMES.len() + 1, pick: &TIME_PICK, name: time_name, done: "trainer.done.time" },
     Row { key: "wind", steps: WINDS.len(), pick: &WIND_PICK, name: wind_name, done: "trainer.done.wind" },
     Row { key: "weather_cycle", steps: CYCLES.len(), pick: &CYCLE_PICK, name: cycle_name, done: "trainer.done.weather_cycle" },
 ];
@@ -929,21 +929,6 @@ fn hold_sea() {
     }
 }
 
-/// The Time of day row's steps, three hours apart from midnight.
-const TIMES: [&str; 8] = ["Midnight", "Night", "Dawn", "Morning", "Noon", "Afternoon", "Evening", "Late evening"];
-
-fn time_name(s: usize) -> String {
-    format!("{:02}:00 {}", s * 3, TIMES.get(s).copied().unwrap_or(""))
-}
-
-/// The Time of day row's pick: the step the title's clock is in (read each second), or the
-/// one picked for the script thread to set.
-static TIME_PICK: AtomicUsize = AtomicUsize::new(4);
-/// Whether [`TIME_PICK`] was picked and is yet to be set.
-static TIME_PICKED: AtomicBool = AtomicBool::new(false);
-/// When the clock was last read.
-static TIME_READ: Mutex<Option<Instant>> = Mutex::new(None);
-
 /// The PC's local time: hour, minute, second.
 fn pc_clock() -> (u64, u64, u64) {
     let mut now = windows_sys::Win32::Foundation::SYSTEMTIME::default();
@@ -952,27 +937,28 @@ fn pc_clock() -> (u64, u64, u64) {
     (u64::from(now.wHour), u64::from(now.wMinute), u64::from(now.wSecond))
 }
 
-/// The Time of day step an hour is in.
-fn time_step(hour: i32) -> usize {
-    (hour.rem_euclid(24) / 3) as usize
+/// The Time of day row's steps after the first (the game's own clock), three hours apart from
+/// midnight.
+const TIMES: [&str; 8] = ["Midnight", "Night", "Dawn", "Morning", "Noon", "Afternoon", "Evening", "Late evening"];
+
+fn time_name(s: usize) -> String {
+    match s.checked_sub(1).and_then(|i| TIMES.get(i).map(|n| (i, n))) {
+        Some((i, name)) => format!("{:02}:00 {name}", i * 3),
+        None => "the game's own".to_owned(),
+    }
 }
 
-/// Sets the time picked, else follows the title's clock, on the script thread each update.
+/// The Time of day row's pick: 0 leaves the game's clock alone, else 1 + the step to set.
+static TIME_PICK: AtomicUsize = AtomicUsize::new(0);
+/// Whether [`TIME_PICK`] was picked and is yet to be set.
+static TIME_PICKED: AtomicBool = AtomicBool::new(false);
+
+/// Sets the time picked, once per pick, on the script thread; the clock runs on from there.
 fn hold_time() {
     if TIME_PICKED.swap(false, Ordering::Relaxed) {
-        let hour = TIME_PICK.load(Ordering::Relaxed) % TIMES.len() * 3;
-        call(N::SetClockTime, &[hour as u64, 0, 0, 0]);
-        *TIME_READ.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
-        return;
-    }
-    let mut read = TIME_READ.lock().unwrap_or_else(|e| e.into_inner());
-    if read.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
-        return;
-    }
-    *read = Some(Instant::now());
-    // A pick made meanwhile wins (it is set next update).
-    if let Some(r) = call(N::GetClockHours, &[]).filter(|_| !TIME_PICKED.load(Ordering::Relaxed)) {
-        TIME_PICK.store(time_step(r[0] as u32 as i32), Ordering::Relaxed);
+        if let Some(step) = (TIME_PICK.load(Ordering::Relaxed) % (TIMES.len() + 1)).checked_sub(1) {
+            call(N::SetClockTime, &[(step * 3) as u64, 0, 0, 0]);
+        }
     }
 }
 
@@ -1804,7 +1790,6 @@ enum N {
     AddVehicleCustomItem,
     SetNitrousLevel,
     SetClockTime,
-    GetClockHours,
     SetWeatherType,
     SetWeatherTypeFrozen,
     ClearWeatherTypePersist,
@@ -1927,7 +1912,7 @@ enum N {
     SetVehicleInfluencesWantedLevel,
 }
 
-const COUNT: usize = 170;
+const COUNT: usize = 169;
 
 /// Each [`N`]'s RVA in 1.0.2.1 and the hash its guard names, in [`N`]'s order.
 const TABLE: [Native; COUNT] = [
@@ -1980,7 +1965,6 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x4a7e390, hash: 0xf8d9720ab9633c40 }, // AddVehicleCustomItem
     Native { rva: 0x4a907b0, hash: 0xf8608bd96bb7a1e7 }, // SetNitrousLevel
     Native { rva: 0x3cd69a0, hash: 0x04d21127c5ad3a60 }, // SetClockTime
-    Native { rva: 0x3cd0e10, hash: 0x3d4e6e6637d30df7 }, // GetClockHours
     Native { rva: 0x3e920d0, hash: 0x01f6a4a5a6e8b0e5 }, // SetWeatherType
     Native { rva: 0x3e91fc0, hash: 0x247eeb5028b53208 }, // SetWeatherTypeFrozen
     Native { rva: 0x3e83470, hash: 0xece1b51627a201a3 }, // ClearWeatherTypePersist
@@ -2384,14 +2368,12 @@ mod tests {
 
     #[test]
     fn steps_wrap() {
-        assert_eq!((time_step(23), time_step(0), time_step(12), time_step(-1)), (7, 0, 4, 7));
-        assert_eq!((time_name(0).as_str(), time_name(4).as_str(), time_name(7).as_str()), ("00:00 Midnight", "12:00 Noon", "21:00 Late evening"));
-        let before = TIME_PICK.load(Ordering::Relaxed);
-        TIME_PICK.store(0, Ordering::Relaxed);
+        assert_eq!((time_name(0).as_str(), time_name(1).as_str(), time_name(5).as_str(), time_name(8).as_str()), ("the game's own", "00:00 Midnight", "12:00 Noon", "21:00 Late evening"));
+        assert_eq!(TIME_PICK.load(Ordering::Relaxed), 0, "the game's own clock first, by default");
         step_weather_row(idx("time_of_day"), true);
-        assert_eq!(TIME_PICK.load(Ordering::Relaxed), 7, "back from midnight is 21:00");
+        assert_eq!(TIME_PICK.load(Ordering::Relaxed), 8, "back from the game's own is 21:00");
         assert!(TIME_PICKED.swap(false, Ordering::Relaxed), "a step is set on the next update");
-        TIME_PICK.store(before, Ordering::Relaxed);
+        TIME_PICK.store(0, Ordering::Relaxed);
         assert!(!ACTIONS.iter().any(|d| ["time_forward", "time_back", "waves_next"].contains(&d.key)));
         let (h, m, s) = pc_clock();
         assert!(h < 24 && m < 60 && s < 61);
