@@ -326,6 +326,28 @@ fn on_by_default_is_on_unless_turned_off() {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// For tests on this thread: [`smem_vec`], whatever the environment says.
+    pub(crate) static TEST_SMEM_VEC: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// `DARNER_SMEM_VEC` (on; `0` turns it off): multi-dword `s_buffer_load_dwordx2/x4/x8/x16`
+/// (SRV, heap-picked buffer, dynamic table constants) and `global_load_dwordx2/x3/x4` emit
+/// vectorized `rawBufferLoad` calls (up to 4 dwords, `mask = (1 << len) - 1, align = 4`)
+/// instead of one 1-dword load (plus offset add, `shifted` wrap check, and `UMin` clamp) per
+/// dword. Matches `buffer_load`'s and `constants_row`'s existing multi-dword `rawBufferLoad`
+/// lowering. Exact: D3D12 `rawBufferLoad` bounds-checks per 32-bit component. Part of the
+/// translation: the shader cache keys on it ([`crate::SWITCHES`]).
+pub fn smem_vec() -> bool {
+    #[cfg(test)]
+    if let Some(v) = TEST_SMEM_VEC.get() {
+        return v;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DARNER_SMEM_VEC").map_or(true, |v| v.trim() != "0"))
+}
+
 /// `DARNER_SHADER_NONUNIFORM_HELPER` (#1118): whether a pixel program's heap handle whose
 /// descriptor address comes from a first-lane read that helper lanes take their own value of
 /// (`lower::Lower::helper_reads_own`) is made with `NonUniformResourceIndex`. On unless `0`.
