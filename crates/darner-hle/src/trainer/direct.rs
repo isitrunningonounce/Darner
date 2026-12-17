@@ -194,9 +194,20 @@ pub(super) fn spawn(t: &mut Thread, key: u64) -> &'static str {
 /// The vehicle nearest the player (within [`SPAWN_REACH`]).
 fn nearest(c: &Ctx) -> Option<[u64; 2]> {
     let at = ent(N::GetEntityCoords, c.ped, &[0])?;
+    closest_to([at[0], at[1]], SPAWN_REACH)
+}
+
+/// Where the title's spawn may have put a vehicle, as offsets from the player (right,
+/// forward, up): searched when the vehicle nearest the player is one that was there before.
+const AROUND: [[f32; 3]; 6] = [[0.0, 5.0, 0.0], [0.0, 10.0, 0.0], [4.0, 4.0, 0.0], [-4.0, 4.0, 0.0], [0.0, -5.0, 0.0], [0.0, 5.0, 4.0]];
+/// The reach of each [`AROUND`] search.
+const AROUND_REACH: f32 = 6.0;
+
+/// The vehicle nearest a point (a packed vector, as GET_ENTITY_COORDS gives it).
+fn closest_to(at: [u64; 2], reach: f32) -> Option<[u64; 2]> {
     guard_closest_filter();
     IN_CLOSEST.with(|f| f.set(true));
-    let r = call(N::GetClosestVehicle, &[at[0], at[1], super::f(SPAWN_REACH), 0, CLOSEST_FLAGS]);
+    let r = call(N::GetClosestVehicle, &[at[0], at[1], super::f(reach), 0, CLOSEST_FLAGS]);
     IN_CLOSEST.with(|f| f.set(false));
     let r = r?;
     (r[0] != 0).then_some([r[0], r[1]])
@@ -402,6 +413,14 @@ pub(super) fn frame(t: &mut Thread, c: &Ctx, now: Instant) {
         .into_iter()
         .flatten()
         .find(|v| model(*v) == s.key && !old(v))
+        // The nearest is one that was there before (a saved car of the same model, driven
+        // just before): search around the player for a new one of the model.
+        .or_else(|| {
+            AROUND.iter().find_map(|o| {
+                let at = ent(N::GetOffsetFromEntityInWorldCoords, c.ped, &super::v3(*o))?;
+                closest_to([at[0], at[1]], AROUND_REACH).filter(|v| model(*v) == s.key && !old(v))
+            })
+        })
         .or_else(|| c.veh.filter(|v| Some(*v) != s.before.0))
         .or_else(|| near.filter(|v| Some(*v) != s.before.1));
     let Some(v) = found else {
