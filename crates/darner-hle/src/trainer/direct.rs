@@ -394,11 +394,14 @@ pub(super) fn frame(t: &mut Thread, c: &Ctx, now: Instant) {
         );
     }
     // Of its model first; else new since it was made (the vehicle the player is in, then
-    // the nearest).
+    // the nearest). Never one that was there before the spawn: a saved car of the same
+    // model parked nearest was taken for the new one, moved under the player, and the new
+    // one left in the air (a player, 2026-12-17).
+    let old = |v: &[u64; 2]| Some(*v) == s.before.0 || Some(*v) == s.before.1;
     let found = [c.veh, near]
         .into_iter()
         .flatten()
-        .find(|v| model(*v) == s.key)
+        .find(|v| model(*v) == s.key && !old(v))
         .or_else(|| c.veh.filter(|v| Some(*v) != s.before.0))
         .or_else(|| near.filter(|v| Some(*v) != s.before.1));
     let Some(v) = found else {
