@@ -178,6 +178,8 @@ pub(super) struct Menu {
     last_vks: Vec<u8>,
     /// The direction repeating and when it repeats next.
     repeat: Option<(u32, Instant)>,
+    /// How many times the held direction has repeated (a long hold steps further).
+    repeats: u32,
     /// Closed, and the title ignores everything held at close until released (bounded by `SWALLOW_MAX`).
     swallow: Option<Swallow>,
     /// A line for the next panel (a confirmation or refused change).
@@ -431,6 +433,15 @@ const PAD_VIEW: u32 = 0x2 | 0x4000_0000;
 const PAD_L3: u32 = 0x1000;
 const PAD_R3: u32 = 0x2000;
 const PAD_OTHERS: u32 = 0x3fff & !0x2;
+
+/// Rows stepped per repeat of a held up or down: one at first, then three, then six.
+fn hold_steps(repeats: u32) -> u32 {
+    match repeats {
+        0..=8 => 1,
+        9..=20 => 3,
+        _ => 6,
+    }
+}
 
 /// A tap of View alone in the open menu: true on the poll it is let go, when nothing else
 /// was pressed with it (View + Menu closes the menu; LB + RB + View too).
@@ -763,15 +774,23 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         _ if pressed & DIRECTIONS != 0 => {
             let d = pressed & DIRECTIONS;
             s.menu.repeat = Some((d & d.wrapping_neg(), now + REPEAT_AFTER));
+            s.menu.repeats = 0;
         }
         Some((d, _)) if held & d == 0 => s.menu.repeat = None,
         Some((d, at)) if now >= at => {
             act |= d;
             s.menu.repeat = Some((d, now + REPEAT_EVERY));
+            s.menu.repeats = s.menu.repeats.saturating_add(1);
         }
         _ => {}
     }
     if act != 0 {
+        // Up or down held long steps several rows a repeat, so a long list is crossed
+        // in a few seconds whatever the frame rate (anth_iv, 12-17).
+        let steps = if act & (UP | DOWN) != 0 && act & !(UP | DOWN) == 0 { hold_steps(s.menu.repeats) } else { 1 };
+        for _ in 1..steps {
+            act_on(s, act);
+        }
         act_on(s, act);
         if act&(UP|DOWN|NEXT_PAGE|PREV_PAGE)!=0 {super::look::studio::animate(s,true);}
         super::look::studio::remember(s);
@@ -1875,6 +1894,13 @@ mod view_tap_tests {
         assert_eq!(parse_position("20, 80"), Some((20, 80)));
         assert_eq!(parse_position("150,0"), Some((100, 0)));
         assert_eq!(parse_position("x"), None);
+    }
+
+    #[test]
+    fn a_long_hold_steps_further() {
+        assert_eq!(super::hold_steps(0), 1);
+        assert_eq!(super::hold_steps(12), 3);
+        assert_eq!(super::hold_steps(40), 6);
     }
 
     #[test]

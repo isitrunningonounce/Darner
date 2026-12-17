@@ -1078,6 +1078,13 @@ fn tabs(s: &State) -> Vec<Tab> {
     }
     fill_bindings(&mut tabs, mouse::profile());
     fill_pad_bindings(&mut tabs);
+    // A pad in hand: the keyboard's and mouse's sections leave Controls, which was a mile
+    // long; the keyboard brings them back, and search finds them (anth_iv, 12-17).
+    if s.menu.look.pad && s.menu.look.search.is_none() {
+        if let Some(controls) = tabs.iter_mut().find(|t| t.name == "look.tab.controls") {
+            controls.sections.retain(|sec| !matches!(sec.title, BINDINGS | "look.section.mouse" | "look.section.key_strength" | "look.section.binding_options"));
+        }
+    }
     fill_share_controls(&mut tabs);
     // Tested options this layout does not name: under "Other" in the first tab.
     let other: Vec<Item> = (0..s.opts.len())
@@ -4344,6 +4351,20 @@ mod tests {
             }
             assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Expert), "tab {tab} ({})", tabs(&s)[tab].name);
         }
+    }
+
+    /// With a pad in hand Controls leaves out the keyboard's and mouse's sections.
+    #[test]
+    fn a_pad_hides_the_keyboard_and_mouse_sections() {
+        let mut s = state();
+        s.menu.look.expert = true;
+        let has = |s: &State, title: &str| tabs(s).iter().any(|t| t.name == "look.tab.controls" && t.sections.iter().any(|x| x.title == title));
+        s.menu.look.pad = false;
+        assert!(has(&s, BINDINGS));
+        s.menu.look.pad = true;
+        assert!(!has(&s, BINDINGS));
+        assert!(!has(&s, "look.section.mouse"));
+        assert!(has(&s, PAD_BINDINGS));
     }
 
     /// A pad's View tap flips Expert mode and back.
