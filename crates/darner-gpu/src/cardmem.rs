@@ -303,6 +303,10 @@ pub(crate) fn may_place(bytes: u64) -> bool {
 /// title's resources share pages (`crate::poolheap`): on a card whose
 /// budget is under [`SHARE_UNDER`]. Sharing saves memory and nothing else,
 /// so a card with room keeps a host copy of its own for each resource.
+/// Not with ray tracing off (`crate::rt_mode`): there no scene structures take
+/// the memory, and with the stand-ins for traced light at work a GTX 1660
+/// Super's phone screen went black and red and green blocks came up
+/// (2026-12-17; `DARNER_ALIAS_SHARE=0` cleared both).
 /// `DARNER_ALIAS_SHARE=1` or `0` says it for the run, whatever the card.
 pub(crate) fn share_pool() -> bool {
     static ASKED: std::sync::LazyLock<Option<bool>> =
@@ -316,7 +320,7 @@ pub(crate) fn share_pool() -> bool {
     static BY_BUDGET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     ASKED.unwrap_or_else(|| match BY_BUDGET.get() {
         Some(&share) => share,
-        None => figures().is_some_and(|f| *BY_BUDGET.get_or_init(|| f.budget < SHARE_UNDER)),
+        None => figures().is_some_and(|f| *BY_BUDGET.get_or_init(|| f.budget < SHARE_UNDER && !crate::rt_mode::off())),
     })
 }
 
