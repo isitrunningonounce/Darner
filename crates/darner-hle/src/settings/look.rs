@@ -407,7 +407,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         // What the menu does (profiles, export, preload, save...) is on the action bar under
         // every tab ([`entries`]), not here.
         &[
-            ("look.section.menu", &["*see", "*text"]),
+            ("look.section.menu", &["*see", "*text", "+menu_layout"]),
             ("look.section.folders", &["*home_folder", "*cache_folder"]),
             ("look.section.shaders", &["+preload_workers"]),
         ],
@@ -2671,6 +2671,8 @@ struct View {
     /// The list's first row (`dmenu::MenuView::top`).
     top: Option<(usize, bool)>,
     see: u8,
+    /// The box as a column down the left edge (`dmenu::MenuView::dock`).
+    dock: bool,
     /// The text's own scale (letters and button prompts, not the layout).
     text: f32,
     words: Words,
@@ -3500,6 +3502,7 @@ fn view(s: &State) -> View {
         editing: s.menu.look.editing,
         ask_reset: s.menu.look.ask_reset || s.menu.look.ask_tempt,
         see: menu::see(s),
+        dock: menu::value(s, "menu_layout").map_or_else(|| std::env::var("DARNER_MENU_LAYOUT").is_ok_and(|v| v == "left"), |v| v == "left"),
         text: text_size(s).2,
         words: Words {
             buttons: [
@@ -3809,7 +3812,7 @@ fn darner_view(v: &View) -> dmenu::MenuView {
     dmenu::MenuView {
         tools_key: if v.playstation { "Create" } else if v.pad { "View" } else { "T" },
         shortcut:v.shortcut,phase:v.phase,preview:v.preview,
-        scale: if v.scale<80 {100}else{v.scale},graph:v.graph.clone(),compact:v.compact,
+        scale: if v.scale<80 {100}else{v.scale},graph:v.graph.clone(),compact:v.compact,dock:v.dock,
         expert: v.expert,
         expert_label: t("look.simple.expert").to_owned(),
         optimize_label: t("look.simple.optimize").to_owned(),
@@ -4688,6 +4691,7 @@ mod tests {
             editing: false,
             ask_reset,
             see: 20,
+            dock: false,
             text: 1.0,
             words: Words {
                 buttons: [('Y', "RESET ALL"), ('X', "RESET"), ('T', "TAB"), ('A', "SELECT"), ('B', "BACK")].map(|(k, w)| (w.to_owned(), k)),

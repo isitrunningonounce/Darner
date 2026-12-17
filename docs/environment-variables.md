@@ -37,6 +37,7 @@ Set variables in PowerShell before running `darner.exe`, for example `$env:DARNE
 | `DARNER_MNK` | `0`, `1` | unset (`enabled` in `controls.ini`, off by default) | Darner's MOUSE AND KEYBOARD (F1 > Controls > Mouse and keyboard, which writes `enabled` in `controls.ini` and applies at once): `1` on, `0` off; wins over the file. Only with `DARNER_CONTROLS=auto`. Off, the mouse is never captured. |
 | `DARNER_MNK_BINDINGS` | File path | `%LOCALAPPDATA%\darner\bindings.ini` | Read Darner bindings for a fresh configuration or when choosing the Darner layout. F1 saves changes to `controls.ini`. |
 | `DARNER_BINDINGS_ONLY` | `0`, `1` | `0` | Darner layout: `1` uses only assigned bindings and turns off the unclaimed stock keyboard mappings. |
+| `DARNER_MENU_LAYOUT` | `middle`, `left` | `middle` | The F1 menu as a movable box in the middle, or a narrow full-height column down the left edge of the screen (F1 > Tools > Menu > Menu layout). |
 | `DARNER_MENU_MOUSE` | `0`, `1` | `1` | Darner layout: mouse hover, click, and scroll in the game's menus and use of the mouse on the world map. |
 | `DARNER_WHEEL_SENS` | `0.0005` .. `0.1` | `0.008` | Darner layout: how much mouse motion changes the selection in radial wheels. |
 | `DARNER_WHEEL_HOLD` | `0`, `1` | `0` | Darner layout: keep the radio wheel open while holding right click in the driver seat. |

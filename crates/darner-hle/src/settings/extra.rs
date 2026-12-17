@@ -486,6 +486,8 @@ pub(super) const STARTS: &[Start] = &[
     // CONTROLLER. `darner run` hands each to the next start as its variable.
     Start { key: "mouse_capture", store: Store::Menu, values: ON_OFF, first: Some("DARNER_MOUSE_CAPTURE") },
     Start { key: "menu_mouse", store: Store::Menu, values: ON_OFF, first: Some("DARNER_MENU_MOUSE") },
+    // F1 as a box in the middle, or a column down the left edge (anth_iv, 12-17).
+    Start { key: "menu_layout", store: Store::Menu, values: &[("middle", "look.menu_layout.middle"), ("left", "look.menu_layout.left")], first: Some("DARNER_MENU_LAYOUT") },
     Start { key: "bindings_only", store: Store::Menu, values: OFF_ON, first: Some("DARNER_BINDINGS_ONLY") },
     Start { key: "wheel_hold", store: Store::Menu, values: OFF_ON, first: Some("DARNER_WHEEL_HOLD") },
     Start { key: "wheel_sensitivity", store: Store::Menu,
@@ -846,6 +848,7 @@ pub fn by_menu(var: &str) -> bool {
 /// (`darner_core::live`): they change at once ([`set_live_row`]).
 pub(super) const LIVE_ROWS: &[&str] = &[
     "controls",
+    "menu_layout",
     "prompts",
     "dualsense",
     "ds_triggers",
