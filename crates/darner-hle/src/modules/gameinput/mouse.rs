@@ -2750,7 +2750,22 @@ pub(crate) fn reset_defaults() -> Result<PathBuf, String> {
 /// the mouse and are left out, so their prompts keep the stick's picture.
 pub fn bound_keys() -> Vec<(darner_core::pad::PadControl, Vec<u8>)> {
     let cfg = load_config();
-    menu_keys_first(bound_keys_of(&cfg))
+    let bound = bound_keys_of(&cfg);
+    let bound = if cfg.darner.is_some() { everywhere_keys_first(bound, cfg.handbrake_vk) } else { bound };
+    menu_keys_first(bound)
+}
+
+/// The Darner layout's keys that work in vehicles too, first: driving, it reads Shift and
+/// Ctrl as gas and brake and the handbrake key (Space) as A, so a prompt naming them in a
+/// vehicle (a boat's DOCK, which is X) named a key that did nothing there. They go after a
+/// control's other keys (the stand-ins keep working); a control with only them keeps them.
+fn everywhere_keys_first(mut bound: Vec<(darner_core::pad::PadControl, Vec<u8>)>, handbrake: u8) -> Vec<(darner_core::pad::PadControl, Vec<u8>)> {
+    let driving_only_not = |vk: u8| matches!(vk, 0x10 | 0x11 | 0xa0..=0xa3) || (handbrake != 0 && vk == handbrake);
+    for (_, keys) in &mut bound {
+        let (late, early): (Vec<u8>, Vec<u8>) = keys.iter().partition(|&&k| driving_only_not(k));
+        *keys = early.into_iter().chain(late).collect();
+    }
+    bound
 }
 
 /// A and B as the menus read them: Enter and Backspace (Confirm and Back) shown first when
@@ -5345,6 +5360,11 @@ mod tests {
         let darner = menu_keys_first(vec![(C::A, vec![0x10, 0x0D]), (C::B, vec![b'R', 0x08]), (C::X, vec![0x20])]);
         assert_eq!(keys_of(&darner, C::A), vec![0x0D, 0x10]);
         assert_eq!(keys_of(&darner, C::B), vec![0x08, b'R']);
+        // Driving reads Space as the handbrake (A) and Shift / Ctrl as gas and brake: X shows
+        // its stand-in X, a key that works on foot and in a boat (DOCK).
+        let driving = everywhere_keys_first(vec![(C::X, vec![0x20, b'X']), (C::LeftStick, vec![0x11])], 0x20);
+        assert_eq!(keys_of(&driving, C::X), vec![b'X', 0x20]);
+        assert_eq!(keys_of(&driving, C::LeftStick), vec![0x11], "only Ctrl: kept");
         // Back cleared: B keeps R.
         assert_eq!(keys_of(&menu_keys_first(vec![(C::B, vec![b'R'])]), C::B), vec![b'R']);
     }
