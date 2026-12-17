@@ -527,7 +527,7 @@ pub(super) fn others_into(out: &mut Vec<(u64, PadState)>) {
 }
 
 #[cfg(windows)]
-pub(super) use host::{count, held, pads};
+pub(super) use host::{any_hat, count, held, pads};
 #[cfg(not(windows))]
 pub(super) fn held() -> Vec<u16> {
     Vec::new()
@@ -535,6 +535,10 @@ pub(super) fn held() -> Vec<u16> {
 #[cfg(not(windows))]
 pub(super) fn count() -> usize {
     0
+}
+#[cfg(not(windows))]
+pub(super) fn any_hat() -> bool {
+    false
 }
 #[cfg(all(windows, test))]
 use host::monitor;
@@ -611,6 +615,11 @@ mod host {
     /// How many generic pads are open.
     pub(in super::super) fn count() -> usize {
         lock().len()
+    }
+
+    /// Whether an open generic pad has a hat (its D-pad, read as the D-pad already).
+    pub(in super::super) fn any_hat() -> bool {
+        lock().iter().any(|pad| pad.shape.hat.is_some())
     }
 
     /// The open pads' latest states with their connection ids, oldest

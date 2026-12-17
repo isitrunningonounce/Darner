@@ -67,6 +67,11 @@ pub fn generic_count() -> usize {
     generic::count()
 }
 
+/// Whether an open generic HID pad has a hat (its D-pad needs no mapping).
+pub fn generic_has_hat() -> bool {
+    generic::any_hat()
+}
+
 /// The generic pad buttons F1 mapped, as `DARNER_PAD_BUTTONS` would give them.
 pub fn generic_mapped() -> Option<String> {
     generic::mapped_text()

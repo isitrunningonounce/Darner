@@ -81,7 +81,12 @@ pub(super) struct Mapping {
     taken: [u16; 20],
     wait: bool,
     since: std::time::Instant,
+    /// The pad's D-pad is a hat (read as the D-pad already): its four steps are left out.
+    skip_dpad: bool,
 }
+
+/// MAP_STEPS' D-pad steps.
+const MAP_DPAD: std::ops::Range<usize> = 12..16;
 
 /// What MAP CONTROLLER BUTTONS asks for, in `DARNER_PAD_BUTTONS`' order.
 const MAP_STEPS: [&str; 20] = [
@@ -740,7 +745,8 @@ fn start_mapping(s: &mut State) {
         s.menu.note = Some(t("look.padmap.no_pad").to_owned());
         return;
     }
-    s.menu.look.mapping = Some(Mapping { step: 0, taken: [0; 20], wait: true, since: std::time::Instant::now() });
+    let skip_dpad = crate::modules::gameinput::generic_has_hat();
+    s.menu.look.mapping = Some(Mapping { step: 0, taken: [0; 20], wait: true, since: std::time::Instant::now(), skip_dpad });
     bindings::finding(true);
     s.menu.note = Some(map_prompt(0));
 }
@@ -835,6 +841,9 @@ fn map_step(m: &mut Mapping, pad: &[u16], keys: &[u8], now: std::time::Instant) 
     };
     m.taken[m.step] = number;
     m.step += 1;
+    if m.skip_dpad && MAP_DPAD.contains(&m.step) {
+        m.step = MAP_DPAD.end;
+    }
     m.wait = true;
     m.since = now;
     if m.step >= MAP_STEPS.len() { MapStep::Done } else { MapStep::Next }
@@ -3839,7 +3848,7 @@ mod map_tests {
     #[test]
     fn map_steps_take_buttons_skip_refuse_twice_and_end() {
         let t0 = std::time::Instant::now();
-        let mut m = Mapping { step: 0, taken: [0; 20], wait: true, since: t0 };
+        let mut m = Mapping { step: 0, taken: [0; 20], wait: true, since: t0, skip_dpad: false };
         // Enter that started it is still held: wait.
         assert_eq!(map_step(&mut m, &[], &[0x0D], t0), MapStep::Waiting);
         assert_eq!(map_step(&mut m, &[], &[], t0), MapStep::Waiting);
@@ -3860,6 +3869,16 @@ mod map_tests {
         assert_eq!(map_step(&mut m, &[], &[], t0 + MAP_SKIP_AFTER), MapStep::Waiting);
         assert_eq!(map_step(&mut m, &[], &[0x0D], t0 + MAP_SKIP_AFTER), MapStep::Done);
         assert_eq!(map_step(&mut m, &[], &[0x1B], t0), MapStep::Cancel);
+    }
+
+    #[test]
+    fn a_hat_d_pad_is_not_asked_for() {
+        let t0 = std::time::Instant::now();
+        let mut m = Mapping { step: 11, taken: [0; 20], wait: false, since: t0, skip_dpad: true };
+        // RS taken: the next step is the first extra button, not D-pad up.
+        assert_eq!(map_step(&mut m, &[15], &[], t0), MapStep::Next);
+        assert_eq!(m.step, 16);
+        assert_eq!(&m.taken[12..16], &[0, 0, 0, 0]);
     }
 }
 

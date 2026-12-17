@@ -409,7 +409,7 @@
         "look.section.share_controls": "Share controls",
         "look.padbind.find.label": "Find a button",
         "look.padmap.label": "Map controller buttons",
-        "look.padmap.about": "For a controller Darner reads as a generic HID pad (one Windows does not list as an Xbox controller, such as an 8BitDo in Bluetooth or DirectInput mode) whose buttons come out wrong. After Enter, press each button it asks for: A, B, X, Y, LB, RB, LT, RT, View, Menu, the stick clicks, the D-pad and up to four extra buttons. Backspace, or waiting 8 seconds, leaves one out (do that for the triggers and D-pad when they already work). Enter keeps what you mapped and stops; Esc cancels. Space (X on a pad) on this row goes back to the controller's own layout.",
+        "look.padmap.about": "For a controller Darner reads as a generic HID pad (one Windows does not list as an Xbox controller, such as an 8BitDo in Bluetooth or DirectInput mode) whose buttons come out wrong. After Enter, press each button it asks for: A, B, X, Y, LB, RB, LT, RT, View, Menu, the stick clicks, the D-pad (left out when the controller's D-pad already works as one) and up to four extra buttons. Backspace, or waiting 8 seconds, leaves one out (do that for the triggers and D-pad when they already work). Enter keeps what you mapped and stops; Esc cancels. Space (X on a pad) on this row goes back to the controller's own layout.",
         "look.padmap.default": "Controller's own",
         "look.padmap.mapped": "Mapped",
         "look.padmap.press": "Press {0} ({1}/20)",
