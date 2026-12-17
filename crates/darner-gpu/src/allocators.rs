@@ -254,18 +254,32 @@ fn take(kind: usize, taken: bool) -> windows::core::Result<Arc<Pooled>> {
 /// Opens the closed list `list`, of `kind`, for recording on one of this
 /// thread's allocators: the lease it holds until its recording is done
 /// with. The list's earlier submission need not have finished.
+/// With device-removed data on, the list is named after the code that opened it
+/// (`crate::host::dred_name`), so a removal report says whose list stopped.
+#[track_caller]
 pub(crate) fn open(kind: usize, list: &ID3D12GraphicsCommandList) -> windows::core::Result<Lease> {
+    let at = std::panic::Location::caller();
     // SAFETY: a closed list of ours, onto an allocator of its type no other
     // list is recording on.
-    open_with(kind, |allocator| unsafe { list.Reset(allocator, None) }).map(|(lease, ())| lease)
+    let lease = open_with(kind, |allocator| unsafe { list.Reset(allocator, None) }).map(|(lease, ())| lease)?;
+    if crate::host::dred_on() {
+        crate::host::dred_name(list, &format!("darner {}:{}", at.file().rsplit(['/', '\\']).next().unwrap_or(""), at.line()));
+    }
+    Ok(lease)
 }
 
 /// A new list of `kind`, open for recording on one of this thread's
 /// allocators, and its lease.
+#[track_caller]
 pub(crate) fn create(kind: usize, device: &ID3D12Device) -> windows::core::Result<(Lease, ID3D12GraphicsCommandList)> {
+    let at = std::panic::Location::caller();
     // SAFETY: plain object creation, on an allocator of its type no other
     // list is recording on.
-    open_with(kind, |allocator| unsafe { device.CreateCommandList(0, KINDS[kind], allocator, None) })
+    let made = open_with(kind, |allocator| unsafe { device.CreateCommandList(0, KINDS[kind], allocator, None) })?;
+    if crate::host::dred_on() {
+        crate::host::dred_name(&made.1, &format!("darner {}:{}", at.file().rsplit(['/', '\\']).next().unwrap_or(""), at.line()));
+    }
+    Ok(made)
 }
 
 /// A new list of `kind`, closed, on no allocator ([`open`] opens it).

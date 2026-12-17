@@ -4239,6 +4239,16 @@ pub(crate) fn dred_on() -> bool {
     *ON.get_or_init(|| darner_core::switch::on("DARNER_D3D12_DRED"))
 }
 
+/// With device-removed data on, `list` named `name`: the removal report gives a list that
+/// stopped its name, so one of our own (not a title list's run) says what it is (an RX 6700 XT
+/// stopped in an unnamed one, 2026-12-17).
+pub(crate) fn dred_name(list: &ID3D12GraphicsCommandList, name: &str) {
+    if dred_on() {
+        // SAFETY: a live list and a terminated name the call copies.
+        let _ = unsafe { list.SetName(&windows::core::HSTRING::from(name)) };
+    }
+}
+
 /// Indirect mesh dispatches since the last frame line: the largest group
 /// count a record asked for, and the groups asked in all (from the lists'
 /// budget buffers, a run late).
@@ -8076,6 +8086,7 @@ impl Host {
                 let list: ID3D12GraphicsCommandList =
                     self.device
                         .CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
+                dred_name(&list, "darner prelude");
                 list.Close()?;
                 Ok((allocator, list))
             })()
@@ -11949,6 +11960,13 @@ impl Host {
                         "; a list stopped at command {done} of {} (op {})",
                         p.BreadcrumbCount, history[done as usize].0
                     ));
+                    let name = |w: windows::core::PCWSTR| if w.is_null() { None } else { w.to_string().ok() };
+                    if let Some(list_name) = name(p.pCommandListDebugNameW) {
+                        text.push_str(&format!(", list \"{list_name}\""));
+                    }
+                    if let Some(queue_name) = name(p.pCommandQueueDebugNameW) {
+                        text.push_str(&format!(" on queue \"{queue_name}\""));
+                    }
                     let list = p.pCommandList.as_ref().map(|l| l.as_raw());
                     let run = runs.iter().find(|r| Some(r.list.as_raw()) == list);
                     // The k-th marker command is the k-th note.
