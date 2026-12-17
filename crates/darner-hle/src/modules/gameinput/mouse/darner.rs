@@ -30,6 +30,24 @@ pub(super) fn native_mouse() -> bool {
 /// buttons in play too.
 pub(super) static IN_PLAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether a screen that reads the pad is up (the game's menus, the map, the phone): a key
+/// also on Confirm or Back then presses only A or B (`pad_with`).
+pub(super) static SCREENS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The button a key on Confirm (A) or Back (B) presses on those screens; `None` for a key on
+/// neither.
+fn menu_bit(cfg: &super::Bindings, vk: u8) -> Option<u32> {
+    let row = |name: &str| super::direct::ROWS.iter().position(|r| r.names[0] == name).and_then(|i| cfg.direct.get(i));
+    let on = |name: &str| row(name).is_some_and(|keys| keys.iter().any(|&k| same_key(k, vk)));
+    if on("confirm") {
+        Some(A)
+    } else if on("cancel") {
+        Some(B)
+    } else {
+        None
+    }
+}
+
 /// `DARNER_BINDINGS_ONLY` (F1 > Controls > BINDINGS ONLY): on when `1`.
 fn bindings_only() -> bool {
     static ONLY: Live<bool> = Live::new(|| std::env::var_os("DARNER_BINDINGS_ONLY").is_some_and(|v| v == "1"));
@@ -129,6 +147,13 @@ pub(super) fn look(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], m
 }
 
 pub(super) fn pad(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], mb: u32, driving: bool, radial: bool) -> PadState {
+    pad_with(cfg, binds, keys, mb, driving, radial, SCREENS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// [`pad`] with `screens`: a menu, the map or the phone is up. There a key the player also
+/// put on Confirm or Back presses only A or B: Space on Confirm pressed A and Jump's X at once
+/// and Ctrl on Back B and Crouch's LS, and the phone took neither (a player, 2026-12-17).
+fn pad_with(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], mb: u32, driving: bool, radial: bool, screens: bool) -> PadState {
     // Keyboard driving (W / S gas and brake) whatever DIRECT MOUSE AIM says: with it off
     // W / S went to the stick and the mouse buttons stayed gas / brake (a player, 2026-12-16).
     let on = |mapped: &[u8], c| axis(cfg, binds, keys, mb, mapped, c);
@@ -140,7 +165,8 @@ pub(super) fn pad(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], mb
     };
     let allowed = |vk| !driving || (!matches!(vk, 0x10 | 0x11 | 0xa0..=0xa3)
         && cfg.handbrake_vk != vk);
-    let mut buttons = cfg.buttons.iter().filter(|&&(vk, _)| allowed(vk) && held(keys, mb, vk))
+    let mut buttons = cfg.buttons.iter()
+        .filter(|&&(vk, bit)| allowed(vk) && held(keys, mb, vk) && (!screens || menu_bit(cfg, vk).is_none_or(|m| m == bit)))
         .fold(0, |all, &(_, bit)| all | bit);
     // Focus (both sticks at once), as the classic layout reads it.
     if cfg.focus_vks.iter().any(|&vk| held(keys, mb, vk)) {
@@ -605,6 +631,24 @@ mod tests {
         let in_vehicle = pad(&cfg, binds, &held, MB_LEFT | MB_RIGHT, true, false);
         assert_eq!(in_vehicle.buttons, A | Y | LEFT_SHOULDER | RIGHT_SHOULDER);
         assert_eq!((in_vehicle.left_y, in_vehicle.right_trigger), (0.0, 1.0));
+    }
+
+    /// On a screen that reads the pad, Space on Confirm and Ctrl on Back press only A and B;
+    /// in play they keep Jump's X and Crouch's LS as well.
+    #[test]
+    fn confirm_and_back_keys_press_only_a_and_b_on_screens() {
+        let mut entries = HashMap::new();
+        apply_profile_to(&mut String::new(), &mut entries, Profile::Darner);
+        entries.insert("confirm".to_owned(), "Space".to_owned());
+        entries.insert("cancel".to_owned(), "Ctrl".to_owned());
+        let cfg = build_bindings(&entries);
+        let binds = cfg.darner.as_ref().unwrap();
+        assert_eq!(pad_with(&cfg, binds, &keys(b" "), 0, false, false, true).buttons, A);
+        assert_eq!(pad_with(&cfg, binds, &keys(&[0x11]), 0, false, false, true).buttons, B);
+        let play = pad_with(&cfg, binds, &keys(b" "), 0, false, false, false).buttons;
+        assert_eq!(play, A | X);
+        // A key on neither row is untouched on screens.
+        assert_eq!(pad_with(&cfg, binds, &keys(b"F"), 0, false, false, true).buttons, Y);
     }
 
     /// The focus key presses both sticks in this layout too.

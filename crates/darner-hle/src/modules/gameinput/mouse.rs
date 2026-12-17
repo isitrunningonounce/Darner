@@ -4375,6 +4375,7 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     let direct_on = direct::active(&cfg, crate::trainer::controls_ready(), ui_up);
     let direct_place = if direct_on { actions::Place::of(crate::vehicle::seat()) } else { actions::Place::OnFoot };
     darner::IN_PLAY.store(direct_on && cfg.darner.is_some(), Ordering::Relaxed);
+    darner::SCREENS.store(cfg.darner.is_some() && (map_open || phone_open || crate::mousehook::is_menu_or_paused()), Ordering::Relaxed);
     let menus = !direct_on && ui_up && crate::trainer::controls_ready();
     let rows = direct::poll(&cfg.direct, keys, mb, direct_place, direct_on, menus);
     for c in rows.controls {
