@@ -6978,6 +6978,14 @@ impl State {
         crate::hudless::before_target_draw(list, target as This, p, triangle);
     }
 
+    /// Whether this draw is the title's interface composite (`crate::hudless`): one colour
+    /// target, no depth, the composite's shaders, one triangle (`triangle`).
+    fn is_interface_composite(&self, triangle: bool) -> bool {
+        self.depth == 0
+            && self.targets.len() == 1
+            && crate::pipeline::host_pipeline(self.pipeline as This).is_some_and(|p| !p.compute && !p.mesh && crate::hudless::is_interface_composite(p, triangle))
+    }
+
     /// Ray Reconstruction HDR colour-buffer snapshot hook (`ColorBeforeTransparency`,
     /// pre-DoF, pre/post-SSS). Returns `true` when an `after_dof` copy is needed after the draw.
     fn before_rr_color_draw(&mut self, list: &HostList) -> bool {
@@ -7001,7 +7009,7 @@ impl State {
         first: u32,
         first_instance: u32,
     ) {
-        if self.masked_out() {
+        if self.masked_out() || (crate::hudless::interface_hidden() && self.is_interface_composite(vertices == 3 && instances == 1)) {
             return;
         }
         #[cfg(feature = "diagnostics")]

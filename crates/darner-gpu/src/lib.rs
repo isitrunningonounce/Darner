@@ -194,6 +194,7 @@ pub use world::world_since;
 // without its switch.
 pub mod remote;
 pub mod route;
+pub use hudless::set_interface_hidden;
 pub use route::DevCamera;
 mod bench;
 pub use bench::flush_frame_csv_on_exit;

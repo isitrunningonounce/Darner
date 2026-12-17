@@ -477,6 +477,10 @@ pub(crate) fn record(
     viewed: DXGI_FORMAT,
     blend: bool,
 ) -> bool {
+    // The trainer's Hide HUD: a plane laid over the base is the title's interface.
+    if blend && crate::hudless::interface_hidden() {
+        return true;
+    }
     let Some(pass) = pass(&host.device) else { return false };
     let Some(pipeline) = pass.pipeline(&host.device, format, blend) else { return false };
     let slot = pass.next.fetch_add(1, Ordering::Relaxed) % VIEWS;

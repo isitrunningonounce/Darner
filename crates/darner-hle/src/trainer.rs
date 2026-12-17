@@ -30,8 +30,10 @@ mod direct;
 mod more;
 mod tracker;
 mod vehicles;
+mod weapons;
 
 pub(crate) use vehicles::CLASSES as VEHICLE_CLASSES;
+pub(crate) use weapons::{CLASSES as WEAPON_CLASSES, LOADOUTS, WeaponClass};
 
 /// Where a row is in F1's Trainer tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,33 +112,37 @@ pub const ACTIONS: &[Def] = &[
     t("invincible", P),
     a("heal", P),
     t("infinite_stamina", P),
+    a("ragdoll", P),
     t("no_ragdoll", P),
     t("no_fall_damage", P),
     t("infinite_focus", P),
     t("fast_regen", P),
+    a("proofs", P),
     t("bulletproof", P),
     t("fireproof", P),
     t("explosion_proof", P),
     t("stagger_proof", P),
     t("never_drown", P),
     t("super_strength", P),
+    a("visibility", P),
+    t("see_through", P),
+    t("invisible", P),
     t("noclip", P),
     t("fly", P),
     t("infinite_ammo", G),
+    a("damage", G),
     t("one_hit_kill", G),
     t("more_damage", G),
     t("fire_ammo", G),
     t("explosive_ammo", G),
     t("no_weapon_wear", G),
     a("clean_weapon", G),
-    a("give_weapons_heavy", G),
-    a("give_weapons_swat", G),
-    a("give_weapons_police", G),
-    a("give_weapons_basic", G),
     a("fix_vehicle", V),
     a("flip", V),
+    t("auto_flip", V),
     a("boost", V),
     a("stop_vehicle", V),
+    t("freeze_vehicle", V),
     a("refuel", V),
     a("make_filthy", V),
     t("invincible_vehicle", V),
@@ -158,12 +164,14 @@ pub const ACTIONS: &[Def] = &[
     a("radio_next", V),
     a("remove_tracker", V),
     a("clear_wanted", C),
+    a("wanted", C),
     a("wanted_up", C),
     a("max_wanted", C),
     t("never_wanted", C),
     t("police_ignore", C),
     t("everyone_ignores", C),
     t("no_random_police", C),
+    a("suspect", C),
     a("suspect_up", C),
     a("suspect_down", C),
     t("lock_suspect_stars", C),
@@ -175,40 +183,133 @@ pub const ACTIONS: &[Def] = &[
     a("weather_cycle", W),
     a("waves", W),
     a("sea_level", W),
+    a("area_clear", W),
+    t("no_people", W),
+    t("no_traffic", W),
     t("keep_area_clear", W),
+    a("reveal_map", W),
     a("nuke_waypoint", W),
     a("waypoint", T),
+    t("auto_waypoint", T),
     a("objective", T),
     a("nearest_road", T),
+    a("nearest_vehicle", T),
     a("forward_5", T),
-    a("up", T),
     a("go_back", T),
     a("save_position", T),
     a("load_position", T),
-    a("reveal_map", T),
+    a("add_cash", D),
     a("add_cash_10k", D),
     a("add_cash_100k", D),
     a("add_cash_1m", D),
     a("switch_character", H),
     a("jason_profile", H),
     a("lucia_profile", H),
+    a("wetness", H),
     a("wet_all", H),
     a("wet_skin", H),
     a("wet_hair", H),
     a("wet_clothes", H),
     a("dry_off", H),
     t("hide_me", H),
+    a("fly_camera", K),
     t("free_camera", K),
     t("hide_hud", K),
     t("night_vision", K),
-    t("thermal_vision", K),
-    t("see_through", K),
     a("screen_look_next", K),
     t("skip_cutscenes", S),
     t("auto_skip_fail", S),
 ];
 
 const _: () = assert!(ACTIONS.len() <= 128, "the switches are bits of a u128");
+
+/// A row that puts several options on one, picked with left and right (Menyoo's way): the
+/// options under it keep their names, so `trainer.ini`'s switches and keys bound to them
+/// still work, but F1 lists only the row.
+pub struct Group {
+    /// The row's option.
+    pub key: &'static str,
+    /// Held: each pick is a set of switches, on while picked (the first, none, is off).
+    /// Otherwise each pick is an action Enter runs.
+    pub held: bool,
+    pub picks: &'static [&'static [&'static str]],
+}
+
+pub const GROUPS: &[Group] = &[
+    Group { key: "ragdoll", held: true, picks: &[&[], &["no_ragdoll", "stagger_proof"]] },
+    Group { key: "proofs", held: true, picks: &[&[], &["bulletproof"], &["fireproof"], &["explosion_proof"], &["bulletproof", "fireproof", "explosion_proof"]] },
+    Group { key: "visibility", held: true, picks: &[&[], &["see_through"], &["invisible"]] },
+    Group { key: "damage", held: true, picks: &[&[], &["more_damage"], &["one_hit_kill"]] },
+    Group { key: "area_clear", held: true, picks: &[&[], &["no_people"], &["no_traffic"], &["keep_area_clear"]] },
+    Group { key: "fly_camera", held: true, picks: &[&[], &["free_camera"], &["fly"]] },
+    Group { key: "add_cash", held: false, picks: &[&["add_cash_10k"], &["add_cash_100k"], &["add_cash_1m"]] },
+    Group { key: "wetness", held: false, picks: &[&["wet_all"], &["wet_skin"], &["wet_hair"], &["wet_clothes"], &["dry_off"]] },
+    Group { key: "wanted", held: false, picks: &[&["wanted_up"], &["max_wanted"]] },
+    Group { key: "suspect", held: false, picks: &[&["suspect_up"], &["suspect_down"]] },
+];
+
+/// The pick of each row of [`GROUPS`] that runs an action (a held row's pick is its switches).
+static GROUP_PICK: [AtomicUsize; 16] = [const { AtomicUsize::new(0) }; 16];
+
+/// Option `i`'s row of [`GROUPS`], if it is one.
+pub fn group_of(i: usize) -> Option<usize> {
+    let key = ACTIONS.get(i)?.key;
+    GROUPS.iter().position(|g| g.key == key)
+}
+
+/// Whether option `i` is under a row of [`GROUPS`] (F1 lists the row, not it).
+pub fn in_group(i: usize) -> bool {
+    let Some(key) = ACTIONS.get(i).map(|d| d.key) else { return false };
+    GROUPS.iter().any(|g| g.picks.iter().any(|p| p.contains(&key)))
+}
+
+/// Switch bits of `keys`.
+fn bits_of(keys: &[&str]) -> u128 {
+    keys.iter().fold(0, |m, k| m | 1 << idx(k))
+}
+
+/// Row `g`'s pick: a held row's from the switches on (`on`), the first set they match
+/// exactly, else the last (all) when any is on.
+fn group_pick(g: usize, on: u128) -> usize {
+    let row = &GROUPS[g];
+    if !row.held {
+        return GROUP_PICK[g].load(Ordering::Relaxed) % row.picks.len();
+    }
+    let mine = on & row.picks.iter().fold(0, |m, p| m | bits_of(p));
+    row.picks.iter().position(|p| bits_of(p) == mine).unwrap_or(if mine == 0 { 0 } else { row.picks.len() - 1 })
+}
+
+/// Row `g` set to pick `to`: a held row's switches turned to that set's.
+fn set_group(g: usize, to: usize) {
+    let row = &GROUPS[g];
+    let to = to % row.picks.len();
+    if row.held {
+        ON.with(|b| *b = group_bits(g, to, *b));
+    } else {
+        GROUP_PICK[g].store(to, Ordering::Relaxed);
+    }
+}
+
+/// Switches `on` with held row `g`'s set to pick `to`'s (the others' left as they are).
+fn group_bits(g: usize, to: usize, on: u128) -> u128 {
+    let row = &GROUPS[g];
+    let all = row.picks.iter().fold(0, |m, p| m | bits_of(p));
+    (on & !all) | bits_of(row.picks[to % row.picks.len()])
+}
+
+/// Row `g`'s picks' names.
+fn group_names(g: usize) -> Vec<String> {
+    let row = &GROUPS[g];
+    (0..row.picks.len())
+        .map(|k| {
+            if row.held && k == 0 {
+                darner_core::i18n::text("menu.choice.off").to_owned()
+            } else {
+                darner_core::i18n::text(&format!("trainer.{}.pick{k}", row.key)).to_owned()
+            }
+        })
+        .collect()
+}
 
 /// An option's index by its key.
 pub fn action_index(key: &str) -> Option<usize> {
@@ -297,6 +398,11 @@ static LAST: Mutex<String> = Mutex::new(String::new());
 static LOCKED: AtomicBool = AtomicBool::new(false);
 /// A vehicle asked for (its model key; 0: none), made at the next script update.
 static SPAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The weapon asked for (`WEAPON_CLASSES`' id), 0 when none is.
+static GIVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// The loadout being given (`LOADOUTS`' index), its next weapon, and whether any was taken;
+/// one weapon a script update, as the title commits each add a tick or two later.
+static LOADOUT: Mutex<Option<(usize, usize, bool)>> = Mutex::new(None);
 /// The vehicle being spawned (its model key) and how far it got ([`SpawnStage`]).
 static SPAWN_KEY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static SPAWN_STAGE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -348,6 +454,40 @@ pub fn spawn_vehicle(key: u64) {
         SPAWN_KEY.store(key, Ordering::Relaxed);
         set_spawn_stage(Some(SpawnStage::Asked));
         SPAWN.store(key, Ordering::Relaxed);
+    }
+}
+
+/// Asks for weapon `id` (`WEAPON_CLASSES`) to be given to the player.
+pub fn give_weapon(id: u32) {
+    if !locked() {
+        GIVE.store(id, Ordering::Relaxed);
+    }
+}
+
+/// Asks for loadout `set` (`LOADOUTS`) to be given to the player, weapon by weapon.
+pub fn give_loadout(set: usize) {
+    if !locked() && set < LOADOUTS.len() {
+        *LOADOUT.lock().unwrap_or_else(|e| e.into_inner()) = Some((set, 0, false));
+    }
+}
+
+/// Gives the loadout's next weapon; when it was the last (or the give can't be made), the note.
+fn give_loadout_step() {
+    let mut l = LOADOUT.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((set, next, any)) = *l else { return };
+    let weapons = LOADOUTS[set].weapons;
+    let said = direct::give_weapon(weapons[next]);
+    if said != "trainer.done.weapon_given" && said != "trainer.done.weapon_refused" {
+        *l = None;
+        note(said.to_owned());
+        return;
+    }
+    let any = any || said == "trainer.done.weapon_given";
+    if next + 1 < weapons.len() {
+        *l = Some((set, next + 1, any));
+    } else {
+        *l = None;
+        note(if any { "trainer.done.loadout_given" } else { "trainer.done.loadout_refused" }.to_owned());
     }
 }
 /// Keys held at the last poll.
@@ -411,6 +551,18 @@ fn toggle_mask() -> u128 {
 /// next script update). Safe from any thread; does nothing for an unknown `i`.
 pub fn fire(i: usize) {
     let Some(d) = ACTIONS.get(i).filter(|_| !locked()) else { return };
+    if let Some(g) = group_of(i) {
+        // A held row steps to its next pick; another runs the action picked.
+        let row = &GROUPS[g];
+        let at = group_pick(g, ON.load());
+        if row.held {
+            set_group(g, at + 1);
+            note(format!("{} {}", d.key, (at + 1) % row.picks.len()));
+        } else if let Some(&key) = row.picks[at].first() {
+            ASKED.with(|b| *b |= 1 << idx(key));
+        }
+        return;
+    }
     if d.toggle {
         let was = ON.with(|b| {
             *b ^= 1 << i;
@@ -640,9 +792,19 @@ pub fn weather() -> usize {
     WEATHER.load(Ordering::Relaxed)
 }
 
-/// Whether option `i` is a weather row: Fair weather, Rain, fog and storms, Rain strength.
-pub fn is_weather(i: usize) -> bool {
-    matches!(ACTIONS.get(i).map(|d| d.key), Some("weather" | "weather_rain")) || row_of(i).is_some()
+/// Whether option `i` is picked with left and right: a weather row or a row of [`GROUPS`].
+pub fn is_list(i: usize) -> bool {
+    matches!(ACTIONS.get(i).map(|d| d.key), Some("weather" | "weather_rain")) || row_of(i).is_some() || group_of(i).is_some()
+}
+
+/// Whether option `i` is a held row of [`GROUPS`] with a pick on.
+pub fn group_is_on(i: usize) -> bool {
+    group_of(i).is_some_and(|g| GROUPS[g].held && group_pick(g, ON.load()) != 0)
+}
+
+/// Whether option `i` is a row of [`GROUPS`] whose pick is switches (saved with them).
+pub fn is_held_group(i: usize) -> bool {
+    group_of(i).is_some_and(|g| GROUPS[g].held)
 }
 
 /// A weather menu row picked with left and right: its action, how many picks, the pick,
@@ -658,7 +820,22 @@ struct Row {
 static WIND_PICK: AtomicUsize = AtomicUsize::new(0);
 static CYCLE_PICK: AtomicUsize = AtomicUsize::new(0);
 
-const ROWS: [Row; 5] = [
+/// The criminal profile rows' picks: 0 the title's own, else 1 + the level ([`PROFILE_NAMES`]).
+static PROFILE_PICKS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+const PROFILE_NAMES: [&str; 4] = ["Psycho", "Violent", "Hardened", "Professional"];
+
+fn profile_name(s: usize) -> String {
+    s.checked_sub(1).and_then(|i| PROFILE_NAMES.get(i)).map_or_else(|| "the game's own".to_owned(), |n| (*n).to_owned())
+}
+
+/// The profile picked on Jason's (`who` 0) or Lucia's (1) row: 0 the title's own, else 1 + the level.
+pub(crate) fn profile_pick(who: usize) -> usize {
+    PROFILE_PICKS[who].load(Ordering::Relaxed) % (PROFILE_NAMES.len() + 1)
+}
+
+const ROWS: [Row; 7] = [
+    Row { key: "jason_profile", steps: PROFILE_NAMES.len() + 1, pick: &PROFILE_PICKS[0], name: profile_name, done: "trainer.done.profile" },
+    Row { key: "lucia_profile", steps: PROFILE_NAMES.len() + 1, pick: &PROFILE_PICKS[1], name: profile_name, done: "trainer.done.profile" },
     Row { key: "sea_level", steps: SEA_LEVELS.len(), pick: &SEA_PICK, name: sea_name, done: "trainer.done.sea" },
     Row { key: "waves", steps: SEAS.len() + 1, pick: &WAVES_PICK, name: waves_name, done: "trainer.done.waves" },
     Row { key: "time_of_day", steps: TIMES.len() + 1, pick: &TIME_PICK, name: time_name, done: "trainer.done.time" },
@@ -837,7 +1014,10 @@ pub fn weather_group(i: usize) -> Option<usize> {
 
 /// Weather row `i`'s names, and the one picked (its list's first, the title's own, when
 /// the weather picked is on the other list).
-pub fn weather_names(i: usize) -> (Vec<String>, usize) {
+pub fn list_names(i: usize) -> (Vec<String>, usize) {
+    if let Some(g) = group_of(i) {
+        return (group_names(g), group_pick(g, ON.load()));
+    }
     if let Some(row) = row_of(i) {
         return ((0..row.steps).map(row.name).collect(), row.pick.load(Ordering::Relaxed) % row.steps);
     }
@@ -861,7 +1041,13 @@ fn step_group(g: usize, from: usize, back: bool) -> usize {
 }
 
 /// Weather row `i` steps (back when `back`): the weather goes to the script thread.
-pub fn step_weather_row(i: usize, back: bool) {
+pub fn step_list(i: usize, back: bool) {
+    if let Some(g) = group_of(i) {
+        let n = GROUPS[g].picks.len();
+        let at = group_pick(g, ON.load());
+        set_group(g, if back { at + n - 1 } else { at + 1 });
+        return;
+    }
     if let Some(row) = row_of(i) {
         let s = row.pick.load(Ordering::Relaxed) % row.steps;
         let to = if matches!(row.key, "wind" | "sea_level") {
@@ -1034,7 +1220,6 @@ const MAX_WANTED: u64 = 6;
 const BOOST_SPEED: f32 = 45.0;
 /// The short step forward: past a door or a fence without landing on the next street.
 const FORWARD_SHORT_METRES: f32 = 5.0;
-const UP_METRES: f32 = 20.0;
 /// How often a switch that the title may undo is put on again.
 const STICKY: Duration = Duration::from_secs(2);
 
@@ -1177,6 +1362,9 @@ struct Thread {
     /// Until when the trackers of the vehicle just spawned are tried to be taken off, and
     /// when next.
     untrack: Option<(Instant, Instant)>,
+    /// Auto-teleport to waypoint: the waypoint last seen (none: none set), so only a new one
+    /// is gone to; `None` until the switch is first put on.
+    waypoint_seen: Option<Option<[f32; 2]>>,
 }
 
 /// The trainer's state, one for the process: the script update runs on whichever of the
@@ -1205,6 +1393,8 @@ pub(crate) fn tick() {
     let asked = ASKED.swap(0);
     let asked = if locked() { 0 } else { asked };
     let spawn = SPAWN.swap(0, Ordering::Relaxed);
+    let give = GIVE.swap(0, Ordering::Relaxed);
+    let loadout = LOADOUT.lock().unwrap_or_else(|e| e.into_inner()).is_some();
     let pick = WEATHER_PICK.swap(usize::MAX, Ordering::Relaxed);
     hold_rain();
     hold_wind();
@@ -1213,7 +1403,7 @@ pub(crate) fn tick() {
     hold_sea();
     let t = guard.get_or_insert_with(Thread::default);
     (|mut t: &mut Thread| {
-        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() && t.untrack.is_none() && spawn == 0 && pick == usize::MAX {
+        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() && t.untrack.is_none() && spawn == 0 && give == 0 && !loadout && pick == usize::MAX {
             return;
         }
         let Some(p) = call(N::PlayerPedId, &[]) else { return };
@@ -1243,6 +1433,12 @@ pub(crate) fn tick() {
             }
             note(said.to_owned());
         }
+        if give != 0 {
+            note(direct::give_weapon(give).to_owned());
+        }
+        if loadout {
+            give_loadout_step();
+        }
         for (i, d) in ACTIONS.iter().enumerate().filter(|(_, d)| d.toggle) {
             let (want, have) = (on >> i & 1 == 1, t.done >> i & 1 == 1);
             if want {
@@ -1252,6 +1448,11 @@ pub(crate) fn tick() {
             } else if have && !more::restore(&mut t.more, d.key, &c) {
                 restore(d.key, &c, on);
             }
+        }
+        if on >> idx("auto_waypoint") & 1 == 1 {
+            auto_waypoint(&mut t, &c);
+        } else {
+            t.waypoint_seen = None;
         }
         t.done = on;
         more::frame(&mut t.more, &c, on, now);
@@ -1367,7 +1568,17 @@ fn apply(key: &str, c: &Ctx, first: bool, slow: bool, on: u128) {
                 call(n, &[f(0.0)]);
             }
         }
-        "thermal_vision" if sticky => drop(call(N::SetThermalVisionActive, &[1])),
+        "no_people" => {
+            for n in PED_DENSITY {
+                call(n, &[f(0.0)]);
+            }
+        }
+        "no_traffic" => {
+            for n in TRAFFIC_DENSITY {
+                call(n, &[f(0.0)]);
+            }
+        }
+        "invisible" if sticky => drop(ent(N::SetEntityVisible, c.ped, &[0])),
         _ => {}
     }
 }
@@ -1391,6 +1602,7 @@ fn restore(key: &str, c: &Ctx, on: u128) {
         }
         "never_drown" => drop(ent(N::SetPedConfigFlag, c.ped, &[DROWNS_IN_WATER_FLAG, 1])),
         "see_through" => drop(ent(N::ResetEntityAlpha, c.ped, &[])),
+        "invisible" => drop(ent(N::SetEntityVisible, c.ped, &[1])),
         "one_hit_kill" => damage(c.ped, if is_on(idx("more_damage")) { 3.0 } else { 1.0 }),
         "fire_ammo" => drop(call(N::SetFireAmmo, &[c.player, 0])),
         "explosive_ammo" => drop(call(N::SetExplosiveAmmo, &[c.player, 0])),
@@ -1408,7 +1620,6 @@ fn restore(key: &str, c: &Ctx, on: u128) {
                 ent(N::SetVehicleTyresCanBurst, v, &[1]);
             }
         }
-        "thermal_vision" => drop(call(N::SetThermalVisionActive, &[0])),
         _ => {}
     }
 }
@@ -1459,16 +1670,16 @@ fn run(t: &mut Thread, c: &Ctx, key: &str) -> &'static str {
             "trainer.done.vehicle"
         }
         "time_of_day" => {
-            step_weather_row(idx(key), false);
+            step_list(idx(key), false);
             "trainer.done.time"
         }
         "weather" => set_weather(t, step_group(0, weather(), false)),
         "weather_rain" => {
-            step_weather_row(idx("weather_rain"), false);
+            step_list(idx("weather_rain"), false);
             "trainer.done.rain"
         }
         "wind" | "weather_cycle" | "waves" => {
-            step_weather_row(idx(key), false);
+            step_list(idx(key), false);
             row_of(idx(key)).map_or("trainer.done.weather", |r| r.done)
         }
         // Enter steps up, and back to normal from the top.
@@ -1491,22 +1702,27 @@ fn run(t: &mut Thread, c: &Ctx, key: &str) -> &'static str {
             }
             start_landing(t, c, w[0], w[1])
         }
-        "forward_5" | "up" => {
+        "forward_5" => {
             let e = c.carried();
             let Some(here) = ent(N::GetEntityCoords, e, &[0]).map(|r| to_v3(&r)) else { return "trainer.done.not_done" };
-            let to = if key == "up" {
-                [here[0], here[1], here[2] + UP_METRES]
-            } else {
-                let ahead = v3([0.0, FORWARD_SHORT_METRES, 0.0]);
-                let Some(p) = ent(N::GetOffsetFromEntityInWorldCoords, e, &ahead).map(|r| to_v3(&r)) else { return "trainer.done.not_done" };
-                [p[0], p[1], here[2]]
-            };
+            let ahead = v3([0.0, FORWARD_SHORT_METRES, 0.0]);
+            let Some(p) = ent(N::GetOffsetFromEntityInWorldCoords, e, &ahead).map(|r| to_v3(&r)) else { return "trainer.done.not_done" };
+            let to = [p[0], p[1], here[2]];
             t.back = Some(here);
             put(e, to);
-            if key != "up" && c.veh.is_some() {
+            if c.veh.is_some() {
                 ent(N::SetVehicleOnGroundProperly, e, &[0, 0, 0]);
             }
             "trainer.done.teleported"
+        }
+        "nearest_vehicle" => {
+            if c.veh.is_some() {
+                return "trainer.done.in_vehicle";
+            }
+            let Some(v) = direct::nearest(c) else { return "trainer.done.no_vehicle_near" };
+            t.back = ent(N::GetEntityCoords, c.ped, &[0]).map(|r| to_v3(&r));
+            call(N::SetPedIntoVehicle, &[c.ped[0], c.ped[1], v[0], v[1], u64::MAX]);
+            "trainer.done.into_vehicle"
         }
         "go_back" => {
             let Some(to) = t.back else { return "trainer.done.no_back" };
@@ -1517,6 +1733,41 @@ fn run(t: &mut Thread, c: &Ctx, key: &str) -> &'static str {
             "trainer.done.teleported"
         }
         _ => more::run(t, c, key).or_else(|| direct::run(key)).unwrap_or("trainer.done.not_done"),
+    }
+}
+
+/// Auto-teleport to waypoint, each update while on: a waypoint set since it was put on (or
+/// moved more than [`WAYPOINT_MOVED`]) is gone to as To map waypoint goes. One already set when
+/// it is put on is not.
+fn auto_waypoint(t: &mut Thread, c: &Ctx) {
+    let now = truthy(call(N::IsWaypointActive, &[]))
+        .then(|| call(N::GetWaypointCoords, &[]).map(|r| to_v3(&r)))
+        .flatten()
+        .filter(|w| w[0].is_finite() && w[1].is_finite())
+        .map(|w| [w[0], w[1]]);
+    let Some(seen) = t.waypoint_seen else {
+        t.waypoint_seen = Some(now);
+        return;
+    };
+    if waypoint_is_new(seen, now) && t.landing.is_none() {
+        t.waypoint_seen = Some(now);
+        if let Some(w) = now {
+            note(start_landing(t, c, w[0], w[1]).to_owned());
+        }
+    } else if now.is_none() {
+        t.waypoint_seen = Some(None);
+    }
+}
+
+/// How far a waypoint must move to count as a new one, in metres.
+const WAYPOINT_MOVED: f32 = 5.0;
+
+/// Whether waypoint `now` is one to go to, `seen` the last one gone to or seen.
+fn waypoint_is_new(seen: Option<[f32; 2]>, now: Option<[f32; 2]>) -> bool {
+    match (seen, now) {
+        (_, None) => false,
+        (None, Some(_)) => true,
+        (Some(a), Some(b)) => (a[0] - b[0]).hypot(a[1] - b[1]) > WAYPOINT_MOVED,
     }
 }
 
@@ -1828,7 +2079,6 @@ enum N {
     ClearOverrideWeather,
     WeatherNow,
     SetWindAtLeast,
-    SetThermalVisionActive,
     SetFireAmmo,
     SetExplosiveAmmo,
     IsWaypointActive,
@@ -1884,7 +2134,6 @@ enum N {
     GetTimecycleModifierIndex,
     SetTimecycleModifier,
     ClearTimecycleModifier,
-    PhotoModeThisFrame,
     AddStateRequest,
     ClearStateRequest,
     GetCurrentPlayerId,
@@ -1933,7 +2182,6 @@ enum N {
     SetTemperCondition,
     SetTemperValue,
     GetTemperLevel,
-    GiveWeaponCollectionToPed,
     GetEntityModel,
     GetClosestVehicle,
     SetPedIntoVehicle,
@@ -1942,7 +2190,7 @@ enum N {
     SetVehicleInfluencesWantedLevel,
 }
 
-const COUNT: usize = 167;
+const COUNT: usize = 164;
 
 /// Each [`N`]'s RVA in 1.0.2.1 and the hash its guard names, in [`N`]'s order.
 const TABLE: [Native; COUNT] = [
@@ -2001,7 +2249,6 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x3e830b0, hash: 0x9001c33c7f5c670e }, // ClearOverrideWeather
     Native { rva: 0x3e86810, hash: 0x09d5557caefde2c9 }, // WeatherNow
     Native { rva: 0x3e921a0, hash: 0x23fb56602ff3d27d }, // SetWindAtLeast
-    Native { rva: 0x3c164e0, hash: 0xc9a1158e603136a2 }, // SetThermalVisionActive
     Native { rva: 0x3e905e0, hash: 0x080ffe81eda3499e }, // SetFireAmmo
     Native { rva: 0x3e90510, hash: 0xfc2fb742a0e6a6f3 }, // SetExplosiveAmmo
     Native { rva: 0x44c0de0, hash: 0x3954a11bdfd4e440 }, // IsWaypointActive
@@ -2057,7 +2304,6 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x3c0c9d0, hash: 0x6c1d4c2c58fac6bd }, // GetTimecycleModifierIndex
     Native { rva: 0x3c16530, hash: 0xdf6b189febc2f881 }, // SetTimecycleModifier
     Native { rva: 0x3c066f0, hash: 0x29cb6e04f1c0b50d }, // ClearTimecycleModifier
-    Native { rva: 0x3c15ad0, hash: 0x21a3a4042a77f3dc }, // PhotoModeThisFrame
     Native { rva: 0x4507d60, hash: 0xd9ee36d7a7d55161 }, // AddStateRequest
     Native { rva: 0x44fd680, hash: 0xccfb5b184d9361ea }, // ClearStateRequest
     Native { rva: 0x44fefd0, hash: 0x726ffb7950d1eb82 }, // GetCurrentPlayerId
@@ -2106,7 +2352,6 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x4508c60, hash: 0xb99ba0e3611effbb }, // SetTemperCondition
     Native { rva: 0x4508d50, hash: 0x4fa3a918d3a62600 }, // SetTemperValue
     Native { rva: 0x4502000, hash: 0x6fd083ffcf8d1155 }, // GetTemperLevel
-    Native { rva: 0x4a87ea0, hash: 0x338da2fb7665fb50 }, // GiveWeaponCollectionToPed
     Native { rva: 0x3c0a460, hash: 0x6def2c9a2589560c }, // GetEntityModel
     Native { rva: 0x4a824c0, hash: 0xc9bae7e4ad0ba2fc }, // GetClosestVehicle
     Native { rva: 0x4bf8ea0, hash: 0x61e3f9c208a4f29d }, // SetPedIntoVehicle
@@ -2118,6 +2363,67 @@ const TABLE: [Native; COUNT] = [
 
 #[cfg(test)]
 mod tests {
+
+    /// Each merged row: held rows' picks are switches, other rows' actions; none is under
+    /// two rows, and every pick has its name in English.
+    #[test]
+    fn merged_rows_are_rows_of_options_that_exist() {
+        let mut seen = std::collections::HashSet::new();
+        for (g, row) in GROUPS.iter().enumerate() {
+            let i = idx(row.key);
+            assert!(!ACTIONS[i].toggle && group_of(i) == Some(g) && !in_group(i), "{}", row.key);
+            assert!(row.picks.len() >= 2 && row.picks.len() <= 8, "{}", row.key);
+            for (k, pick) in row.picks.iter().enumerate() {
+                assert_eq!(pick.is_empty(), row.held && k == 0, "{} pick {k}", row.key);
+                for key in pick.iter() {
+                    assert_eq!(ACTIONS[idx(key)].toggle, row.held, "{key} under {}", row.key);
+                    assert!(in_group(idx(key)), "{key}");
+                }
+                if !(row.held && k == 0) {
+                    let name = format!("trainer.{}.pick{k}", row.key);
+                    assert!(darner_core::i18n::lookup(&name).is_some(), "{name} has no English text");
+                }
+            }
+            for key in row.picks.iter().flat_map(|p| p.iter()).collect::<std::collections::HashSet<_>>() {
+                assert!(seen.insert(*key), "{key} is under two rows");
+            }
+        }
+        assert!(GROUPS.len() <= GROUP_PICK.len());
+        // Every row F1 lists has its name and help.
+        for (i, d) in ACTIONS.iter().enumerate().filter(|&(i, _)| !in_group(i)) {
+            for part in ["label", "about"] {
+                let key = format!("trainer.{}.{part}", d.key);
+                assert!(darner_core::i18n::lookup(&key).is_some(), "{key} ({i}) has no English text");
+            }
+        }
+    }
+
+    /// A held row set to each pick reads back as that pick, and leaves every other switch as
+    /// it was (the bug this guards: a set that cleared switches outside the row).
+    #[test]
+    fn a_held_row_reads_back_the_pick_it_was_set_to() {
+        let other = 1 << idx("invincible") | 1 << idx("sync_clock");
+        for (g, row) in GROUPS.iter().enumerate().filter(|(_, r)| r.held) {
+            for k in 0..row.picks.len() {
+                let on = group_bits(g, k, other);
+                assert_eq!(group_pick(g, on), k, "{} pick {k}", row.key);
+                assert_eq!(on & other, other, "{} pick {k} turned another switch off", row.key);
+            }
+        }
+        // Switches saved before the merge in a mix no pick has read as the row's last (all).
+        let g = GROUPS.iter().position(|r| r.key == "proofs").unwrap();
+        assert_eq!(group_pick(g, 1 << idx("bulletproof") | 1 << idx("fireproof")), 4);
+        assert_eq!(group_pick(g, 1 << idx("fireproof")), 2);
+    }
+
+    #[test]
+    fn only_a_new_waypoint_is_gone_to() {
+        assert!(!waypoint_is_new(None, None));
+        assert!(waypoint_is_new(None, Some([10.0, 10.0])));
+        assert!(!waypoint_is_new(Some([10.0, 10.0]), Some([12.0, 11.0])), "a few metres off is the same waypoint");
+        assert!(waypoint_is_new(Some([10.0, 10.0]), Some([200.0, 10.0])));
+        assert!(!waypoint_is_new(Some([10.0, 10.0]), None));
+    }
     use super::*;
 
     /// Only the short forward teleport is offered: the 50 m one is gone.
@@ -2174,7 +2480,7 @@ mod tests {
         assert_eq!(seen, (0..WEATHER_STEPS).collect::<Vec<_>>());
         assert_eq!(weather_group(idx("weather")), Some(0));
         assert_eq!(weather_group(idx("weather_rain")), None);
-        let (names, _) = weather_names(idx("weather"));
+        let (names, _) = list_names(idx("weather"));
         assert_eq!(names[..3], ["the game's own", "Sunny", "Clouds"]);
         assert_eq!(names[names.len() - 1], "Sandstorm");
         for gone in ["weather_fair", "weather_wet"] {
@@ -2196,8 +2502,8 @@ mod tests {
         let before = WEATHER.load(Ordering::Relaxed);
         WEATHER_PICK.store(usize::MAX, Ordering::Relaxed);
         WEATHER.store(0, Ordering::Relaxed);
-        step_weather_row(idx("weather"), false);
-        step_weather_row(idx("weather"), false);
+        step_list(idx("weather"), false);
+        step_list(idx("weather"), false);
         assert_eq!(WEATHER_PICK.swap(usize::MAX, Ordering::Relaxed), clouds);
         WEATHER.store(before, Ordering::Relaxed);
     }
@@ -2219,18 +2525,18 @@ mod tests {
     fn the_wind_and_change_rows_step_both_ways() {
         for key in ["wind", "weather_cycle"] {
             let i = idx(key);
-            assert!(is_weather(i), "{key}");
+            assert!(is_list(i), "{key}");
             let row = row_of(i).unwrap();
-            let (names, at) = weather_names(i);
+            let (names, at) = list_names(i);
             assert_eq!((names.len(), at), (row.steps, row.pick.load(Ordering::Relaxed) % row.steps), "{key}");
             assert!(names[0] == slider(WINDS.len(), 0) || names[0] == "off", "{key}");
-            step_weather_row(i, true);
+            step_list(i, true);
             let back_from_first = if key == "wind" { 0 } else { row.steps - 1 };
-            assert_eq!(weather_names(i).1, back_from_first, "{key} back from the first");
-            step_weather_row(i, false);
-            assert_eq!(weather_names(i).1, if key == "wind" { 1 } else { 0 }, "{key}");
+            assert_eq!(list_names(i).1, back_from_first, "{key} back from the first");
+            step_list(i, false);
+            assert_eq!(list_names(i).1, if key == "wind" { 1 } else { 0 }, "{key}");
             if key == "wind" {
-                step_weather_row(i, true);
+                step_list(i, true);
             }
         }
         assert_eq!(wind_name(0), format!("[O{}]", "-".repeat(10)));
@@ -2267,10 +2573,10 @@ mod tests {
     /// rain whatever the weather, the game's own included.
     #[test]
     fn rain_strength_is_the_weathers_own_or_tenths() {
-        let (names, _) = weather_names(idx("weather_rain"));
+        let (names, _) = list_names(idx("weather_rain"));
         assert_eq!(names.len(), RAIN_STEPS);
         assert_eq!((names[0].as_str(), names[1].as_str(), names[10].as_str()), ("the weather's own", "10%", "100%"));
-        assert!(is_weather(idx("weather_rain")));
+        assert!(is_list(idx("weather_rain")));
         let rain = WEATHER_NAMES.iter().position(|&n| n == "Rain").unwrap();
         let sunny = WEATHER_NAMES.iter().position(|&n| n == "Sunny").unwrap();
         assert_eq!(rain_amount(0, 0), None);
@@ -2285,10 +2591,10 @@ mod tests {
     /// lists; others do not.
     #[test]
     fn the_weather_rows_list_the_weathers() {
-        assert!(["weather", "weather_rain", "wind", "weather_cycle"].iter().all(|k| is_weather(idx(k))));
-        assert!(!is_weather(idx("forward_5")));
+        assert!(["weather", "weather_rain", "wind", "weather_cycle"].iter().all(|k| is_list(idx(k))));
+        assert!(!is_list(idx("forward_5")));
         assert!(!ACTIONS.iter().any(|d| d.key == "weather_next" || d.key == "weather_prev"));
-        let (fair, at) = weather_names(idx("weather"));
+        let (fair, at) = list_names(idx("weather"));
         assert_eq!(fair[..2], ["the game's own", "Sunny"]);
         assert!(at < fair.len());
     }
@@ -2358,7 +2664,7 @@ mod tests {
     fn config_reading_passes_over_what_it_does_not_know() {
         let parse = |s: &str| crate::modules::gameinput::mouse::parse_vk(s);
         let text = "\u{FEFF}[switches]\ninvincible = on ; comment\nheal = on\nbogus = on\nno_rain = maybe\n\
-                    [keys]\nheal = NUM1\nwaypoint = NUM1\nflip = none\nup = ???\n";
+                    [keys]\nheal = NUM1\nwaypoint = NUM1\nflip = none\nforward_5 = ???\n";
         let (on, keys) = parse_config(text, parse);
         // `heal` is an action, not a switch.
         assert_eq!(on, 1 << idx("invincible"));
@@ -2366,7 +2672,7 @@ mod tests {
         assert_eq!(keys[idx("heal")], 0);
         assert_eq!(keys[idx("waypoint")], 0x61);
         assert_eq!(keys[idx("flip")], 0);
-        assert_eq!(keys[idx("up")], 0);
+        assert_eq!(keys[idx("forward_5")], 0);
     }
 
     #[test]
@@ -2408,7 +2714,7 @@ mod tests {
     fn steps_wrap() {
         assert_eq!((time_name(0).as_str(), time_name(1).as_str(), time_name(5).as_str(), time_name(8).as_str()), ("the game's own", "00:00 Midnight", "12:00 Noon", "21:00 Late evening"));
         assert_eq!(TIME_PICK.load(Ordering::Relaxed), 0, "the game's own clock first, by default");
-        step_weather_row(idx("time_of_day"), true);
+        step_list(idx("time_of_day"), true);
         assert_eq!(TIME_PICK.load(Ordering::Relaxed), 8, "back from the game's own is 21:00");
         assert!(TIME_PICKED.swap(false, Ordering::Relaxed), "a step is set on the next update");
         TIME_PICK.store(0, Ordering::Relaxed);
@@ -2418,21 +2724,21 @@ mod tests {
         assert!(ACTIONS[idx("sync_clock")].toggle);
         // Sea level: a slider that stops at its ends, `|` at the title's own level.
         let sea = idx("sea_level");
-        assert_eq!(weather_names(sea).0[SEA_NORMAL], format!("[{}O{}]", "-".repeat(20), "-".repeat(4)));
+        assert_eq!(list_names(sea).0[SEA_NORMAL], format!("[{}O{}]", "-".repeat(20), "-".repeat(4)));
         assert_eq!((SEA_LEVELS[0], SEA_LEVELS[SEA_NORMAL - 1], SEA_LEVELS[SEA_NORMAL], SEA_LEVELS[SEA_NORMAL + 1], SEA_LEVELS[24]), (-100.0, -5.0, 0.0, 0.5, 2.0));
         let before = SEA_PICK.load(Ordering::Relaxed);
         SEA_PICK.store(0, Ordering::Relaxed);
-        step_weather_row(sea, true);
+        step_list(sea, true);
         assert_eq!(SEA_PICK.load(Ordering::Relaxed), 0);
         SEA_PICK.store(SEA_LEVELS.len() - 1, Ordering::Relaxed);
-        step_weather_row(sea, false);
+        step_list(sea, false);
         assert_eq!(SEA_PICK.load(Ordering::Relaxed), SEA_LEVELS.len() - 1);
         SEA_PICK.store(before, Ordering::Relaxed);
         for gone in ["freeze_time", "no_rain", "lightning", "flood_next", "blackout"] {
             assert!(!ACTIONS.iter().any(|d| d.key == gone), "{gone}");
         }
         assert_eq!((waves_name(0).as_str(), waves_name(1).as_str(), waves_name(13).as_str()), ("the weather's own", "0 calm", "12 hurricane"));
-        assert_eq!(weather_names(idx("waves")).0.len(), 14);
+        assert_eq!(list_names(idx("waves")).0.len(), 14);
         assert_eq!(WEATHERS[0], 0);
     }
 

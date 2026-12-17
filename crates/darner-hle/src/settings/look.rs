@@ -464,6 +464,11 @@ fn trainer_rows() -> Vec<Item> {
     match super::trainer::page() {
         None => (0..=super::trainer::BOUND).map(Item::TrainerFold).chain(std::iter::once(Item::TrainerTempt)).collect(),
         Some(k) if super::trainer::is_spawn(k) => (0..super::trainer::vehicle_classes()).map(Item::TrainerVehicle).collect(),
+        Some(k) if super::trainer::is_weapons(k) => super::trainer::weapon_classes()
+            .chain(std::iter::once(super::trainer::loadout_row()))
+            .map(Item::TrainerVehicle)
+            .chain(super::trainer::fold_items(k).into_iter().map(Item::Trainer))
+            .collect(),
         Some(k) => super::trainer::fold_items(k).into_iter().map(Item::Trainer).collect(),
     }
 }
@@ -1168,7 +1173,7 @@ fn tabs(s: &State) -> Vec<Tab> {
             }
         }
         // The trainer's options too, their section's page open or not: by name, section and hotkey.
-        for (i, d) in crate::trainer::ACTIONS.iter().enumerate().filter(|_| !crate::trainer::locked()) {
+        for (i, d) in crate::trainer::ACTIONS.iter().enumerate().filter(|&(i, _)| !crate::trainer::locked() && !crate::trainer::in_group(i)) {
             let name = format!("{} {} {}", super::trainer::label(i), t(d.section.locale_key()), hotkey_shown(i, false)).to_lowercase();
             if !words.is_empty() && words.iter().all(|w| name.contains(w.as_str())) && !found.contains(&Item::Trainer(i)) {
                 found.push(Item::Trainer(i));
@@ -2061,7 +2066,7 @@ fn click_inner(s: &mut State, hit: dmenu::Hit) {
             if matches!(list.get(item), Some(Item::TrainerFold(_) | Item::TrainerTempt))
                 || (!back && matches!(list.get(item), Some(Item::TrainerVehicle(_))))
                 || matches!(list.get(item), Some(&Item::Trainer(i))
-                    if !super::trainer::is_toggle(i) && !(back && crate::trainer::is_weather(i)))
+                    if !super::trainer::is_toggle(i) && !(back && crate::trainer::is_list(i)))
             {
                 act_on(s, CONFIRM);
                 return;
@@ -2392,12 +2397,14 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 if super::trainer::is_toggle(i) {
                     let on = if act & RESET != 0 { false } else { !crate::trainer::is_on(i) };
                     s.menu.note = super::trainer::set(&s.path, i, on);
+                } else if act & CONFIRM != 0 && crate::trainer::is_held_group(i) {
+                    // Enter steps a row of switches on, as right does (and saves it).
+                    s.menu.note = Some(super::trainer::step(&s.path, i, false));
                 } else if act & CONFIRM != 0 {
                     s.menu.note = Some(super::trainer::run(i));
-                } else if act & RESET == 0 && crate::trainer::is_weather(i) {
-                    // Left and right step through the weathers the row lists.
-                    crate::trainer::step_weather_row(i, back);
-                    s.menu.note = Some(super::trainer::label(i));
+                } else if act & RESET == 0 && crate::trainer::is_list(i) {
+                    // Left and right step through the picks the row lists.
+                    s.menu.note = Some(super::trainer::step(&s.path, i, back));
                 }
             }
             Some(&Item::TrainerFold(k)) => {
@@ -3174,8 +3181,13 @@ fn view(s: &State) -> View {
         ),
         Some(&Item::TrainerVehicle(c)) => {
             let mut notes = super::trainer::notes();
-            notes.insert(0, t("trainer.vehicles.how").to_owned());
-            (super::trainer::class_label(c), t("trainer.vehicles.about").to_owned(), Vec::new(), notes)
+            if super::trainer::gives_weapons(c) {
+                // A weapon is given by a direct call, not the script functions that note is about.
+                notes.retain(|n| n != t("trainer.untested"));
+            }
+            let (about, how) = super::trainer::class_about(c);
+            notes.insert(0, t(how).to_owned());
+            (super::trainer::class_label(c), t(about).to_owned(), Vec::new(), notes)
         }
         Some(Item::TrainerTempt) => (t("trainer.tempt.label").to_owned(), t("trainer.tempt.about").to_owned(), Vec::new(), Vec::new()),
         Some(&Item::Neural(k)) => {
@@ -4445,7 +4457,8 @@ mod tests {
     fn the_trainer_tab_has_every_option_once_with_its_texts() {
         let sections = super::super::trainer::sections();
         let all: Vec<usize> = sections.iter().flat_map(|(_, items)| items.iter().copied()).collect();
-        assert_eq!(all, (0..crate::trainer::ACTIONS.len()).collect::<Vec<_>>());
+        // Every option but those a merged row lists in its place.
+        assert_eq!(all, (0..crate::trainer::ACTIONS.len()).filter(|&i| !crate::trainer::in_group(i)).collect::<Vec<_>>());
         for (title, items) in &sections {
             assert!(darner_core::i18n::lookup(title).is_some(), "{title} has no text");
             assert!(!items.is_empty() || *title == "trainer.section.spawn", "{title} is empty");

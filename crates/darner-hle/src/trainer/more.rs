@@ -21,6 +21,10 @@ pub(super) struct State {
     look_index: Option<u32>,
     look_check: Option<Instant>,
     hidden_car: Option<[u64; 2]>,
+    /// The vehicle Freeze vehicle holds still.
+    frozen_car: Option<[u64; 2]>,
+    /// Auto-flip: whether the vehicle was found on its roof or side at the last check.
+    tipped: bool,
     hide_player: u64,
     lights: usize,
     hazards: bool,
@@ -89,13 +93,6 @@ const LEADS: [u32; 2] = [0x257e_5bac, 0x2fe5_af54];
 /// The temper level each profile has: Psycho, Violent, Hardened, Professional.
 const TEMPER_LEVELS: [i32; 4] = [2, 4, 5, 7];
 const TEMPER_TARGETS: [f32; 4] = [-86.0, -56.0, -26.0, 4.0];
-/// Weapon loadouts the title gives, by name.
-const LOADOUTS: [(&str, &str); 4] = [
-    ("give_weapons_heavy", "LOADOUT_CHEAT_HEAVY_WEAPONS"),
-    ("give_weapons_swat", "LO_SWAT"),
-    ("give_weapons_police", "LO_POLICE_OFFICER"),
-    ("give_weapons_basic", "LOADOUT_CHEAT_BASIC_WEAPONS"),
-];
 
 fn yes(n: N, args: &[u64]) -> bool {
     truthy(call(n, args))
@@ -190,6 +187,33 @@ pub(super) fn apply(s: &mut State, key: &str, c: &Ctx, first: bool, slow: bool) 
                 ent(N::SetEntityVisible, v, &[0]);
             }
         }
+        "freeze_vehicle" if sticky => {
+            if s.frozen_car != c.veh {
+                if let Some(old) = s.frozen_car.take().filter(|o| yes(N::DoesEntityExist, o)) {
+                    ent(N::FreezeEntityPosition, old, &[0]);
+                }
+                s.frozen_car = c.veh;
+            }
+            if let Some(v) = c.veh {
+                ent(N::FreezeEntityPosition, v, &[1]);
+            }
+        }
+        // Checked every two seconds: a vehicle found tipped at two checks running is put back
+        // on its wheels, so a roll that rights itself is left alone.
+        "auto_flip" if slow => {
+            let rot = c.veh.and_then(|v| ent(N::GetEntityRotation, v, &[2]));
+            let tipped = rot.is_some_and(|r| is_tipped(to_v3(&r)));
+            if tipped
+                && s.tipped
+                && let (Some(v), Some(r)) = (c.veh, rot)
+            {
+                ent(N::SetEntityRotation, v, &[0, r[1] & 0xffff_ffff, 2, 1]);
+                ent(N::SetVehicleOnGroundProperly, v, &[0, 0, 0]);
+                s.tipped = false;
+            } else {
+                s.tipped = tipped;
+            }
+        }
         "lock_suspect_stars" if sticky => {
             if first {
                 s.suspect = suspect_tier(c.ped);
@@ -211,7 +235,7 @@ pub(super) fn apply(s: &mut State, key: &str, c: &Ctx, first: bool, slow: bool) 
         }
         "super_strength" | "noclip" | "fly" | "free_camera" | "hide_hud" | "skip_cutscenes" | "auto_skip_fail" => {}
         "more_damage" | "no_weapon_wear" | "seatbelt" | "tyres_never_burst" | "no_dents" | "neon" | "invisible_vehicle"
-        | "lock_suspect_stars" | "night_vision" | "hide_me" => {}
+        | "lock_suspect_stars" | "night_vision" | "hide_me" | "freeze_vehicle" | "auto_flip" => {}
         _ => return false,
     }
     true
@@ -256,6 +280,12 @@ pub(super) fn restore(s: &mut State, key: &str, c: &Ctx) -> bool {
                 s.hide_player = 0;
             }
         }
+        "freeze_vehicle" => {
+            if let Some(v) = s.frozen_car.take().filter(|v| yes(N::DoesEntityExist, v)) {
+                ent(N::FreezeEntityPosition, v, &[0]);
+            }
+        }
+        "auto_flip" => s.tipped = false,
         "noclip" => land(s),
         "fly" => cam_off(s),
         "free_camera" => cam_off(s),
@@ -264,6 +294,14 @@ pub(super) fn restore(s: &mut State, key: &str, c: &Ctx) -> bool {
     }
     true
 }
+
+/// Whether a vehicle at rotation `r` (pitch, roll, yaw in degrees) is on its roof or side.
+fn is_tipped(r: [f32; 3]) -> bool {
+    r[0].abs() > TIPPED || r[1].abs() > TIPPED
+}
+
+/// Past this pitch or roll, in degrees, a vehicle is on its side or roof.
+const TIPPED: f32 = 70.0;
 
 fn dents(v: [u64; 2], on: bool) {
     ent(N::SetVehicleStrong, v, &[u64::from(on)]);
@@ -291,9 +329,8 @@ pub(super) fn frame(s: &mut State, c: &Ctx, on: u128, now: Instant) {
     if want("super_strength") {
         strength(s, c);
     }
-    if want("hide_hud") {
-        call(N::PhotoModeThisFrame, &[]);
-    }
+    // Hide HUD: the title's interface composite is left out of the frame (`darner_gpu`).
+    darner_gpu::set_interface_hidden(want("hide_hud"));
     if want("skip_cutscenes") {
         skip_cutscene(s, now);
     }
@@ -547,11 +584,6 @@ pub(super) fn run(t: &mut Thread, c: &Ctx, key: &str) -> Option<&'static str> {
             }
             "trainer.done.weapon_cleaned"
         }
-        k if LOADOUTS.iter().any(|(key, _)| *key == k) => {
-            let (_, name) = LOADOUTS.iter().find(|(key, _)| *key == k)?;
-            ent(N::GiveWeaponCollectionToPed, c.ped, &[u64::from(joaat(name)), u64::from(joaat("LoadOut"))]);
-            "trainer.done.weapons_given"
-        }
         "engine" | "lights" | "doors" | "hazards" | "sirens" | "stop_vehicle" | "lock_vehicle" => {
             let Some(v) = car else { return Some("trainer.done.no_vehicle") };
             match key {
@@ -688,7 +720,8 @@ pub(super) fn run(t: &mut Thread, c: &Ctx, key: &str) -> Option<&'static str> {
         "jason_profile" | "lucia_profile" => {
             let who = usize::from(key == "lucia_profile");
             let ch = u64::from(LEADS[who]);
-            let k = (s.temper[who] + 1) % (TEMPER_LEVELS.len() + 1);
+            // The level picked on the row (left and right), 0 the title's own.
+            let k = super::profile_pick(who);
             if k == 0 {
                 if let Some((v, cond)) = s.temper_was[who].take() {
                     call(N::SetTemperValue, &[ch, f(v)]);
