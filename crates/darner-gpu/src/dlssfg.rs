@@ -1358,15 +1358,21 @@ struct Presenting {
     /// The size and format of the swap chain's buffers.
     window: ([u32; 2], DXGI_FORMAT),
     fence: ID3D12Fence,
-    /// The value last signalled behind a list of ours.
+    /// The value last signalled behind a generation list of ours on `GRAPHICS`.
     sent: u64,
     lists: Vec<OwnList>,
+    /// Fence signalled behind each `show` list on the dedicated present queue
+    /// (or `GRAPHICS` when no dedicated present queue was created).
+    show_fence: ID3D12Fence,
+    show_sent: u64,
+    show_lists: Vec<OwnList>,
     pictures: Option<Arc<Pictures>>,
     feature: Option<Arc<Feature>>,
     /// What a feature that could not be made was asked for: not asked again.
     refused: Option<Made>,
-    /// Things lists of ours name, each until our fence passes its value.
-    retiring: Vec<(u64, Box<dyn std::any::Any + Send>)>,
+    /// Things lists of ours name, each until both `fence >= gen_val` and
+    /// `show_fence >= show_val`.
+    retiring: Vec<(u64, u64, Box<dyn std::any::Any + Send>)>,
     /// The pictures still to show of the title's last frame, with their times.
     waiting: VecDeque<(Instant, Shown)>,
     /// The title's last present, and the time between its presents.
@@ -1412,12 +1418,16 @@ impl Presenting {
     fn new(host: &Host, swap_chain: &IDXGISwapChain3, window: ([u32; 2], DXGI_FORMAT)) -> Option<Presenting> {
         // SAFETY: plain object creation.
         let fence = unsafe { host.device.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE) }.ok()?;
+        let show_fence = unsafe { host.device.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE) }.ok()?;
         Some(Presenting {
             swap_chain: swap_chain.clone(),
             window,
             fence,
             sent: 0,
             lists: Vec::new(),
+            show_fence,
+            show_sent: 0,
+            show_lists: Vec::new(),
             pictures: None,
             feature: None,
             refused: None,
@@ -1442,11 +1452,25 @@ impl Presenting {
         if !crate::cardzones::times() {
             return;
         }
-        // SAFETY: our fence.
+        // SAFETY: our fences.
         let finished = unsafe { self.fence.GetCompletedValue() };
         for place in ran_in_order(self.lists.iter().map(|l| l.sent), finished) {
             self.lists[place].zones.landed();
         }
+        let show_finished = unsafe { self.show_fence.GetCompletedValue() };
+        for place in ran_in_order(self.show_lists.iter().map(|l| l.sent), show_finished) {
+            self.show_lists[place].zones.landed();
+        }
+    }
+
+    /// Reclaims retired objects once both their generation and show lists have
+    /// completed on the GPU.
+    fn reclaim(&mut self) -> (u64, u64) {
+        // SAFETY: our fences.
+        let gen_done = unsafe { self.fence.GetCompletedValue() };
+        let show_done = unsafe { self.show_fence.GetCompletedValue() };
+        self.retiring.retain(|(gv, sv, _)| *gv > gen_done || *sv > show_done);
+        (gen_done, show_done)
     }
 
     /// Records with `record` into a list of ours whose last run has
@@ -1460,9 +1484,7 @@ impl Presenting {
         name: &'static str,
         record: impl FnOnce(&ID3D12GraphicsCommandList, &crate::cardzones::OwnerLanded),
     ) -> bool {
-        // SAFETY: our fence.
-        let finished = unsafe { self.fence.GetCompletedValue() };
-        self.retiring.retain(|(value, _)| *value > finished);
+        let (finished, _) = self.reclaim();
         // (Behind the fence's reading: the list taken below has landed.)
         self.land();
         let index = match self.lists.iter().position(|l| l.sent <= finished) {
@@ -1523,9 +1545,85 @@ impl Presenting {
         }
     }
 
-    /// Keeps `thing` until the list of ours run last has finished.
+    /// Records a presentation list and runs it on the dedicated present queue
+    /// (falling back to the graphics queue when none was created), waiting on
+    /// `wait_gen` if given and signalling `self.show_fence`.
+    fn run_show(
+        &mut self,
+        host: &Host,
+        name: &'static str,
+        wait_gen: Option<u64>,
+        record: impl FnOnce(&ID3D12GraphicsCommandList, &crate::cardzones::OwnerLanded),
+    ) -> bool {
+        let (_, show_finished) = self.reclaim();
+        self.land();
+        let index = match self.show_lists.iter().position(|l| l.sent <= show_finished) {
+            Some(i) => i,
+            None => {
+                // SAFETY: plain object creation.
+                let made = unsafe {
+                    (|| -> windows::core::Result<OwnList> {
+                        let allocator: ID3D12CommandAllocator = host.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+                        let list: ID3D12GraphicsCommandList =
+                            host.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
+                        list.Close()?;
+                        Ok(OwnList {
+                            allocator,
+                            list,
+                            sent: 0,
+                            zones: Default::default(),
+                        })
+                    })()
+                };
+                match made {
+                    Ok(list) => {
+                        self.show_lists.push(list);
+                        self.show_lists.len() - 1
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "frame generation: no host show list");
+                        return false;
+                    }
+                }
+            }
+        };
+        let own = &mut self.show_lists[index];
+        // SAFETY: the list's last run has finished; `record` records into
+        // an open list; the list is closed before it runs.
+        let ran = unsafe {
+            (|| -> windows::core::Result<()> {
+                own.allocator.Reset()?;
+                own.list.Reset(&own.allocator, None)?;
+                own.zones.begin(&own.list, name);
+                record(&own.list, &own.zones);
+                own.zones.close(host, &own.list);
+                own.list.Close()?;
+                host.run_present(
+                    &own.list,
+                    wait_gen.map(|v| (&self.fence, v)),
+                    &self.show_fence,
+                    self.show_sent + 1,
+                )
+            })()
+        };
+        match ran {
+            Ok(()) => {
+                self.show_sent += 1;
+                own.sent = self.show_sent;
+                true
+            }
+            Err(e) => {
+                own.zones.not_sent();
+                tracing::warn!(error = %e, "frame generation: a show list of ours did not run");
+                false
+            }
+        }
+    }
+
+    /// Keeps `thing` until both the last generation list and last show list
+    /// have finished on the GPU.
     fn retire(&mut self, thing: Box<dyn std::any::Any + Send>) {
-        self.retiring.push((self.sent, thing));
+        self.retiring.push((self.sent, self.show_sent, thing));
     }
 
     /// Shows one of our pictures: put into the swap chain's buffer on a
@@ -1549,7 +1647,8 @@ impl Presenting {
             && crate::planes::aspect_viewport(size).is_none();
         // The layer's panel over the picture, if one shows: its buffer.
         let mut panel = None;
-        let ran = self.run(host, CARD_SHOWN, |list, _| {
+        let wait_gen = (self.sent > 0).then_some(self.sent);
+        let ran = self.run_show(host, CARD_SHOWN, wait_gen, |list, _| {
             let mut state = D3D12_RESOURCE_STATE_PRESENT;
             let to = |state: &mut D3D12_RESOURCE_STATES, next: D3D12_RESOURCE_STATES| {
                 if *state != next {
@@ -1616,12 +1715,15 @@ impl Presenting {
         }
     }
 
-    /// Waits until every list of ours has run (bounded: a removed device
-    /// never signals).
+    /// Waits until every generation and show list of ours has run (bounded: a
+    /// removed device never signals).
     fn wait(&self) {
         let until = Instant::now() + Duration::from_secs(2);
-        // SAFETY: our fence.
-        while unsafe { self.fence.GetCompletedValue() } < self.sent && Instant::now() < until {
+        // SAFETY: our fences.
+        while (unsafe { self.fence.GetCompletedValue() } < self.sent
+            || unsafe { self.show_fence.GetCompletedValue() } < self.show_sent)
+            && Instant::now() < until
+        {
             std::thread::sleep(Duration::from_micros(200));
         }
     }
@@ -2609,8 +2711,8 @@ pub(crate) fn present(
     // The first generated frame now; the others and the title's own at
     // even steps of its frame time.
     p.show(host, Shown::Generated(0));
-    // The steps start when the card has made that picture (`pacer`).
-    p.anchor = pace_from_made().then_some((p.sent, now));
+    // The steps start when the card has made and shown that picture (`pacer`).
+    p.anchor = pace_from_made().then_some((p.show_sent, now));
     let step = p.interval / (each + 1);
     for k in 1..each {
         p.waiting.push_back((now + step * k, Shown::Generated(k as usize)));
@@ -2689,8 +2791,8 @@ fn pacer() {
         if let Some(p) = presenting.as_mut()
             && let Some((value, since)) = p.anchor
         {
-            // SAFETY: our fence.
-            let made = unsafe { p.fence.GetCompletedValue() } >= value;
+            // SAFETY: our show fence.
+            let made = unsafe { p.show_fence.GetCompletedValue() } >= value;
             let took = since.elapsed();
             let each = (p.waiting.len() as u32).max(generated_each()).max(1);
             let most = anchor_wait_cap(p.interval, each);
@@ -2789,6 +2891,34 @@ pub(crate) fn report(frames: f64) {
 /// itself what the card gives.
 pub(crate) fn asked_count() -> u32 {
     asked()
+}
+
+/// Pure predicate for [`wants_present_queue`]: dedicated present queue and
+/// triple buffering are strictly gated to NVIDIA + non-Streamline + active
+/// startup FG + NGX generator (default `0` or explicit DLSS `1`).
+fn present_queue_allowed(nvidia: bool, slfg_ready: bool, asked_count: u32, asked_generator: u32) -> bool {
+    nvidia && !slfg_ready && asked_count > 0 && matches!(asked_generator, 0 | 1)
+}
+
+/// Whether Darner's own NGX frame generation is requested at startup (non-
+/// Streamline path) and should own a dedicated high-priority present queue
+/// with triple buffering. Returns `false` when Streamline is active, when FG
+/// is off at startup, on non-NVIDIA cards, or when a non-NGX generator
+/// (FSR / MVFG / DittoSR) is explicitly requested.
+pub(crate) fn wants_present_queue(nvidia: bool) -> bool {
+    present_queue_allowed(nvidia, crate::slfg::ready(), asked_count(), ASKED_GENERATOR.load(Relaxed))
+}
+
+#[test]
+fn present_queue_gating_only_matches_nvidia_non_streamline_ngx_fg() {
+    assert!(present_queue_allowed(true, false, 1, 0)); // default generator on NVIDIA
+    assert!(present_queue_allowed(true, false, 3, 1)); // explicit DLSS/NGX
+    assert!(!present_queue_allowed(true, true, 1, 0)); // Streamline owns swap chain
+    assert!(!present_queue_allowed(true, false, 0, 0)); // FG off at startup
+    assert!(!present_queue_allowed(false, false, 1, 0)); // non-NVIDIA GPU
+    assert!(!present_queue_allowed(true, false, 1, 2)); // explicit FSR
+    assert!(!present_queue_allowed(true, false, 1, 3)); // explicit MVFG
+    assert!(!present_queue_allowed(true, false, 1, 4)); // explicit DittoSR
 }
 
 /// A frame's inputs for Streamline's frame generation: the copies of its

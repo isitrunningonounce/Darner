@@ -110,6 +110,14 @@ pub(crate) struct Host {
     tiles_fence: ID3D12Fence,
     tiles_sent: std::sync::atomic::AtomicU64,
     tiles_waited: std::sync::atomic::AtomicU64,
+    /// Dedicated high-priority direct queue for Darner's own NGX frame
+    /// generation presentation (strictly gated off when Streamline owns the
+    /// swap chain, when FG is off at startup, on non-NVIDIA cards, or for
+    /// non-NGX generators), plus its fence and last signalled value for
+    /// ordering against the graphics queue on plain presents and resizes.
+    present_queue: Option<ID3D12CommandQueue>,
+    present_fence: ID3D12Fence,
+    present_sent: std::sync::atomic::AtomicU64,
     /// Waited on under the submission lock, for `fences[GRAPHICS]`.
     event: HANDLE,
     /// The size of a render target descriptor, for the slots of the
@@ -3327,6 +3335,31 @@ fn create() -> windows::core::Result<Host> {
             .and_then(|a| a.GetDesc1().ok())
             .is_some_and(|d| d.VendorId == 0x10de);
         darner_shader::emit::set_host_nvidia(nvidia);
+        // Dedicated high-priority direct queue for Darner's own NGX frame
+        // generation path (non-Streamline). Left as `None` when Streamline owns
+        // the swap chain, when frame generation is off at startup, on non-NVIDIA
+        // cards, or when a non-NGX generator is requested, so those paths stay
+        // unchanged.
+        let present_queue: Option<ID3D12CommandQueue> =
+            if crate::dlssfg::wants_present_queue(nvidia) {
+                match device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+                    Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
+                    Priority: D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0,
+                    ..Default::default()
+                }) {
+                    Ok(q) => {
+                        tracing::info!("host device: dedicated high-priority present queue created (NGX FG)");
+                        Some(q)
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "host device: no dedicated present queue; falling back to graphics queue");
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+        let present_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         if nvidia && darner_shader::emit::host_float_bits() != 0 {
             tracing::info!(
                 bits = darner_shader::emit::host_float_bits(),
@@ -3356,6 +3389,9 @@ fn create() -> windows::core::Result<Host> {
             tiles_fence,
             tiles_sent: std::sync::atomic::AtomicU64::new(0),
             tiles_waited: std::sync::atomic::AtomicU64::new(0),
+            present_queue,
+            present_fence,
+            present_sent: std::sync::atomic::AtomicU64::new(0),
             event,
             rtv_size,
             messages,
@@ -11019,6 +11055,7 @@ impl Host {
     /// own, and writes those and the swap chain's buffer: nothing a flight
     /// lands, so it is no flight and nothing settles for it.
     pub(crate) fn run_own(&self, list: &ID3D12GraphicsCommandList, fence: &ID3D12Fence, value: u64) -> windows::core::Result<()> {
+        self.wait_graphics_for_present_queue();
         // SAFETY: a closed list, our queue and the caller's fence.
         unsafe {
             self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
@@ -11026,6 +11063,101 @@ impl Host {
         }
         self.card_sent(crate::queues::GRAPHICS);
         Ok(())
+    }
+
+    /// Runs `list`, a closed list that copies/overlays a ready picture into the
+    /// swap chain's back buffer (`crate::dlssfg`), on the dedicated present
+    /// queue (falling back to the graphics queue if none was created). If
+    /// `wait_fence` is given and not yet completed on the GPU, the present
+    /// queue waits for it first. Signals `fence` with `value` and tracks the
+    /// submission on `self.present_fence`.
+    pub(crate) fn run_present(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        wait_fence: Option<(&ID3D12Fence, u64)>,
+        fence: &ID3D12Fence,
+        value: u64,
+    ) -> windows::core::Result<()> {
+        let queue = self.present_queue.as_ref().unwrap_or(&self.queues[crate::queues::GRAPHICS]);
+        // SAFETY: a closed list, our queue and fences.
+        unsafe {
+            if let Some((wf, wv)) = wait_fence
+                && self.present_queue.is_some()
+                && wf.GetCompletedValue() < wv
+            {
+                queue.Wait(wf, wv)?;
+            }
+            queue.ExecuteCommandLists(&[Some(list.cast()?)]);
+            queue.Signal(fence, value)?;
+            if self.present_queue.is_some() {
+                let pv = self.present_sent.fetch_add(1, Ordering::AcqRel) + 1;
+                queue.Signal(&self.present_fence, pv)?;
+            }
+        }
+        if self.present_queue.is_none() {
+            self.card_sent(crate::queues::GRAPHICS);
+        }
+        Ok(())
+    }
+
+    /// Orders `queues[GRAPHICS]` behind any in-flight `present_queue` work
+    /// before writing into shared FG pictures or a swap-chain back buffer.
+    fn wait_graphics_for_present_queue(&self) {
+        if self.present_queue.is_none() {
+            return;
+        }
+        let target = self.present_sent.load(Ordering::Acquire);
+        if target == 0 {
+            return;
+        }
+        // SAFETY: our fence.
+        if unsafe { self.present_fence.GetCompletedValue() } >= target {
+            return;
+        }
+        let _submitted = self.submitted.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: our graphics queue and present fence.
+        let _ = unsafe { self.queues[crate::queues::GRAPHICS].Wait(&self.present_fence, target) };
+    }
+
+    /// Orders `present_queue` behind `queues[GRAPHICS]` before the plain
+    /// present path calls `swap_chain.Present()`.
+    fn wait_present_queue_for_graphics(&self) {
+        let Some(pq) = &self.present_queue else { return };
+        let target = self.signalled[crate::queues::GRAPHICS].load(Ordering::Acquire);
+        if target == 0 {
+            return;
+        }
+        // SAFETY: our fence and present queue.
+        unsafe {
+            if self.fences[crate::queues::GRAPHICS].GetCompletedValue() < target {
+                let _ = pq.Wait(&self.fences[crate::queues::GRAPHICS], target);
+            }
+        }
+    }
+
+    /// Signals `present_fence` on `present_queue` behind a plain `Present()`.
+    fn signal_present_queue(&self) {
+        let Some(pq) = &self.present_queue else { return };
+        let pv = self.present_sent.fetch_add(1, Ordering::AcqRel) + 1;
+        // SAFETY: our present queue and fence.
+        let _ = unsafe { pq.Signal(&self.present_fence, pv) };
+    }
+
+    /// Waits (bounded) until all work submitted to `present_queue` has finished
+    /// on the GPU; called before swap-chain resize or teardown.
+    fn drain_present_queue(&self) {
+        if self.present_queue.is_none() {
+            return;
+        }
+        let target = self.present_sent.load(Ordering::Acquire);
+        if target == 0 {
+            return;
+        }
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        // SAFETY: our fence.
+        while unsafe { self.present_fence.GetCompletedValue() } < target && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
     }
 
     /// Sends `list`, a closed list of ours (the present's copy), as a
@@ -14872,10 +15004,17 @@ pub(crate) fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
 
 const BUFFERS: u32 = 2;
 
-/// The swap chain's back buffers: [`BUFFERS`], or more where Streamline's
-/// frame generation owns it (`crate::slfg::buffers`).
-fn buffers() -> u32 {
-    if crate::slfg::ready() { crate::slfg::buffers() } else { BUFFERS }
+/// The swap chain's back buffers: [`BUFFERS`], 3 when the dedicated NGX FG
+/// present queue owns the swap chain (to avoid back-buffer acquire stalls), or
+/// [`crate::slfg::buffers`] where Streamline owns it.
+fn buffers(has_present_queue: bool) -> u32 {
+    if crate::slfg::ready() {
+        crate::slfg::buffers()
+    } else if has_present_queue {
+        3
+    } else {
+        BUFFERS
+    }
 }
 
 /// Whether the swap chain was made to present without waiting for the
@@ -17684,6 +17823,7 @@ impl Host {
             // As before a resize: nothing of ours still holds a back buffer.
             settle_now(WHY_SYNC);
             crate::dlssfg::before_resize();
+            self.drain_present_queue();
             crate::slfg::resizing();
             // Not the window shown in any more: until a swap chain is made
             // for another, the helpers that read it find none.
@@ -17704,11 +17844,12 @@ impl Host {
             // Presents sent ahead hold back buffers until they have run.
             settle_now(WHY_SYNC);
             crate::dlssfg::before_resize();
+            self.drain_present_queue();
             crate::slfg::resizing();
             // SAFETY: no back buffer is held; every submission was waited for.
             let resized = unsafe {
                 p.swap_chain
-                    .ResizeBuffers(buffers(), width, height, format, swap_chain_flags())
+                    .ResizeBuffers(buffers(self.present_queue.is_some()), width, height, format, swap_chain_flags())
             };
             match resized {
                 Ok(()) => {
@@ -17883,6 +18024,7 @@ impl Host {
             }
             crate::cardzones::layer_close(list);
             copy.close();
+            self.wait_graphics_for_present_queue();
             let flown = match slot {
                 Some(i) => {
                     let textures = std::iter::once(std::ptr::from_ref(shown) as usize)
@@ -17921,7 +18063,13 @@ impl Host {
                 // follows it here (Streamline's after-present hook), not the
                 // pacing wait before it.
                 let call_began = call_began.map(|_| std::time::Instant::now());
+                if !streamline {
+                    self.wait_present_queue_for_graphics();
+                }
                 let result = p.swap_chain.Present(0, if paced { DXGI_PRESENT(0) } else { present_flags() });
+                if !streamline {
+                    self.signal_present_queue();
+                }
                 presented(result);
                 if paced {
                     crate::refreshpace::presented();
@@ -18026,7 +18174,7 @@ impl Host {
                     Quality: 0,
                 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: buffers(),
+                BufferCount: buffers(self.present_queue.is_some()),
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 Flags: swap_chain_flags().0 as u32,
                 ..Default::default()
@@ -18036,6 +18184,7 @@ impl Host {
             let proxied = crate::slfg::swap_chain_factory(&factory).map(|(proxy, queue)| {
                 proxy.CreateSwapChainForHwnd(&queue, hwnd, &desc, None, None).and_then(|s| s.cast::<IDXGISwapChain3>())
             });
+            let swap_queue = self.present_queue.as_ref().unwrap_or(&self.queues[crate::queues::GRAPHICS]);
             let swap_chain = match proxied {
                 Some(Ok(swap_chain)) => {
                     crate::slfg::swap_chain_made(true, None);
@@ -18044,11 +18193,11 @@ impl Host {
                 Some(Err(e)) => {
                     crate::slfg::swap_chain_made(false, Some(&e));
                     factory
-                        .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
+                        .CreateSwapChainForHwnd(swap_queue, hwnd, &desc, None, None)?
                         .cast::<IDXGISwapChain3>()?
                 }
                 None => factory
-                    .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
+                    .CreateSwapChainForHwnd(swap_queue, hwnd, &desc, None, None)?
                     .cast::<IDXGISwapChain3>()?,
             };
             crate::hdr::apply_swap_chain(&swap_chain, format);
