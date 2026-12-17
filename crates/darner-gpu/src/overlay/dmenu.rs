@@ -1093,9 +1093,10 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
     let only = g.dock.then(|| v.tab.min(n - 1));
     let slots: Vec<usize> = match only {
         Some(at) => {
-            let face = font(14.0, true);
+            // Three neighbours at most, so that their titles stay large (anth_iv, 12-17).
+            let face = font(16.0, true);
             let mut need = |i: usize| c.text_size(&v.tabs[i], face).0 as f32 / k + 18.0;
-            (1..=n.min(4))
+            (1..=n.min(3))
                 .rev()
                 .map(|count| {
                     let start = at.saturating_sub(if count >= 3 { 1 } else { 0 }).min(n - count);
@@ -1112,7 +1113,7 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
     // their whole names), and a name cut only at the smallest step.
     let icon = if n <= 7 && only.is_none() {22.0} else {0.0};
     let tab_margin = 18.0 + icon;
-    let mut size: f32 = if n > 10 { 13.0 } else { 18.0 };
+    let mut size: f32 = if only.is_some() { 20.0 } else if n > 10 { 13.0 } else { 18.0 };
     let (face, mut widths) = loop {
         let face = font(size, true);
         let widths: Vec<f32> = v.tabs.iter().enumerate()

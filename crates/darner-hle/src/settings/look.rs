@@ -3853,7 +3853,11 @@ fn darner_view(v: &View) -> dmenu::MenuView {
         title: v.title.clone(),
         hint,
         // The search's results are a tab of their own, not drawn in the strip.
-        tabs: if v.search.is_some() { v.tabs[..v.tabs.len().saturating_sub(1)].to_vec() } else { v.tabs.clone() },
+        tabs: {
+            let names = if v.search.is_some() { v.tabs[..v.tabs.len().saturating_sub(1)].to_vec() } else { v.tabs.clone() };
+            // The column's tab titles in capitals, easier to read at a glance (anth_iv, 12-17).
+            if v.dock { names.iter().map(|n| n.to_uppercase()).collect() } else { names }
+        },
         tab: v.tab,
         hover_tab: v.hover_tab,
         top: v.top,
