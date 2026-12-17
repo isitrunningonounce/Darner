@@ -864,6 +864,23 @@ fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     keys
 }
 
+/// The screenshot key (`controls.ini`'s `screenshot`, F12 by default): a press saves a
+/// screenshot (`crate::modules::display::take_now`); the title is not given the key. Not while
+/// the F1 menu is open (it may be taking a key for a binding).
+fn screenshot_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
+    static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let bound = mouse::screenshot_keys();
+    if bound.is_empty() {
+        return keys;
+    }
+    let held = keys.iter().any(|k| bound.contains(&k.virtual_key));
+    if !HELD.swap(held, Ordering::Relaxed) && held && !crate::settings::is_open() {
+        crate::modules::display::take_now();
+    }
+    keys.retain(|k| !bound.contains(&k.virtual_key));
+    keys
+}
+
 /// The trainer's bound keys (`crate::trainer`): a press runs its action; the
 /// title is not given the key. Not while the F1 menu is open (it reads them).
 fn trainer_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
@@ -1391,6 +1408,7 @@ impl Hub {
         #[cfg(feature = "diagnostics")]
         let keys = record_keys(keys);
         let keys = perf_key(keys);
+        let keys = screenshot_key(keys);
         // The trainer's keys (F1 > Controls > Key bindings) run its actions, kept from the title.
         let keys = trainer_keys(keys);
         // The trainer's noclip and free camera steer by these keys, not the character.

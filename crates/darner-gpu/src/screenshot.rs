@@ -152,7 +152,11 @@ pub(crate) fn save(
             .map_or(Ok(()), std::fs::create_dir_all)
             .and_then(|()| std::fs::write(&path, png));
         match written {
-            Ok(()) => tracing::info!(path = %path.display(), width, height, "screenshot saved"),
+            Ok(()) => {
+                tracing::info!(path = %path.display(), width, height, "screenshot saved");
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                crate::overlay::display::toast(&darner_core::i18n::format("screenshot.saved", &[&name]));
+            }
             Err(e) => tracing::warn!(error = %e, path = %path.display(), "screenshot not saved"),
         }
     });

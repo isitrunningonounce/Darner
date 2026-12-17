@@ -163,6 +163,8 @@ pub enum Action {
     StatsPanel,
     /// First / third person (as F7).
     FirstPerson,
+    /// Saves a screenshot (`crate::modules::display::take_now`), as the screenshot key.
+    Screenshot,
     /// Plays a macro (0 to [`MACROS`] - 1) on its press.
     Macro(usize),
     /// Acts as one of the title's buttons ([`REMAPS`], by its bit).
@@ -180,6 +182,7 @@ impl Action {
             Action::Menu => "menu".to_owned(),
             Action::StatsPanel => "stats_panel".to_owned(),
             Action::FirstPerson => "first_person".to_owned(),
+            Action::Screenshot => "screenshot".to_owned(),
             Action::Macro(m) => format!("macro_{}", m + 1),
             Action::Pad(bit) => {
                 format!("pad:{}", REMAPS.iter().find(|b| b.bit == bit).map_or("?", |b| b.key))
@@ -197,6 +200,7 @@ impl Action {
             "menu" | "f1" | "settings" => Action::Menu,
             "stats_panel" | "stats" | "panel" | "f3" => Action::StatsPanel,
             "first_person" | "firstperson" | "f7" => Action::FirstPerson,
+            "screenshot" | "screen_shot" | "photo" => Action::Screenshot,
             _ => {
                 if let Some(n) = t.strip_prefix("macro_").or_else(|| t.strip_prefix("macro")) {
                     let n: usize = n.parse().ok()?;
@@ -215,7 +219,7 @@ impl Action {
 
 /// Every action F1 offers for a button, in its order.
 pub static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
-    let mut all = vec![Action::Title, Action::Off, Action::Menu, Action::StatsPanel, Action::FirstPerson];
+    let mut all = vec![Action::Title, Action::Off, Action::Menu, Action::StatsPanel, Action::FirstPerson, Action::Screenshot];
     all.extend((0..MACROS).map(Action::Macro));
     all.extend(REMAPS.iter().map(|b| Action::Pad(b.bit)));
     // The trainer's options are bound from the Trainer tab (Set hotkey), not from this list.
@@ -577,6 +581,8 @@ pub(super) struct Fired {
     pub(super) menu: u32,
     /// The F3 panel to show or hide.
     pub(super) stats: bool,
+    /// A screenshot to take.
+    pub(super) screenshot: bool,
     /// The Trainer tab's options to run (`crate::trainer::ACTIONS`' bits).
     pub(super) trainer: u128,
 }
@@ -607,6 +613,7 @@ fn act(
         Action::Menu if pressed => fired.menu |= menu::TOGGLE,
         Action::FirstPerson if pressed => fired.menu |= menu::FIRST_PERSON,
         Action::StatsPanel if pressed => fired.stats = true,
+        Action::Screenshot if pressed => fired.screenshot = true,
         Action::Macro(which) if pressed && playing.is_none() => {
             if config.macros[which].is_some() {
                 *playing = Some(Playing { which, source: bit, step: 0, since: now });
@@ -875,6 +882,9 @@ pub(super) fn apply(pads: &mut [Option<PadState>; PADS], menu_open: bool) -> u32
     if fired.stats {
         darner_gpu::overlay::perf::stats_toggle();
     }
+    if fired.screenshot {
+        crate::modules::display::take_now();
+    }
     for i in (0..128).filter(|i| fired.trainer >> i & 1 == 1) {
         crate::trainer::fire(i);
     }
@@ -911,6 +921,9 @@ mod tests {
             assert_eq!(Action::parse(&a.text()), Some(a), "{a:?}");
         }
         assert_eq!(Action::parse(" Stats-Panel "), Some(Action::StatsPanel));
+        assert_eq!(Action::parse("screenshot"), Some(Action::Screenshot));
+        assert_eq!(Action::Screenshot.text(), "screenshot");
+        assert!(ACTIONS.contains(&Action::Screenshot));
         assert_eq!(Action::parse("F1"), Some(Action::Menu));
         assert_eq!(Action::parse("macro2"), Some(Action::Macro(1)));
         assert_eq!(Action::parse("pad:cross"), Some(Action::Pad(A)));
@@ -920,7 +933,7 @@ mod tests {
         assert_eq!(Action::parse("jump"), None);
         assert_eq!(Action::parse("trainer:Heal"), crate::trainer::action_index("heal").map(Action::Trainer));
         assert_eq!(Action::parse("trainer:nope"), None);
-        assert_eq!(ACTIONS.len(), 5 + MACROS + REMAPS.len(), "the trainer's options are bound from the Trainer tab");
+        assert_eq!(ACTIONS.len(), 6 + MACROS + REMAPS.len(), "the trainer's options are bound from the Trainer tab");
     }
 
     #[test]
@@ -1035,7 +1048,7 @@ mod tests {
         assert_eq!(r.step(&c, &mut p, false, t0 + ms(8)), Fired::default(), "held: no second fire");
         assert_eq!(p[0].unwrap().buttons, A);
         let mut p = buttons(VIEW);
-        assert_eq!(r.step(&c, &mut p, false, t0 + ms(16)), Fired { menu: 0, stats: true, trainer: 0 });
+        assert_eq!(r.step(&c, &mut p, false, t0 + ms(16)), Fired { menu: 0, stats: true, screenshot: false, trainer: 0 });
         assert_eq!(p[0].unwrap().buttons, 0, "View kept from the title");
         let mut p = one(PadState { right_trigger: 0.9, ..Default::default() });
         assert_eq!(r.step(&c, &mut p, false, t0 + ms(24)).menu, menu::FIRST_PERSON);

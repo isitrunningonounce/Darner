@@ -495,6 +495,7 @@ fn pad_action_name(a: Action) -> String {
         Action::Menu => t("look.padbind.action.menu").to_owned(),
         Action::StatsPanel => t("look.padbind.action.stats_panel").to_owned(),
         Action::FirstPerson => t("look.padbind.action.first_person").to_owned(),
+        Action::Screenshot => t("look.padbind.action.screenshot").to_owned(),
         Action::Macro(m) => darner_core::i18n::format("look.padbind.action.macro", &[&(m + 1)]),
         Action::Pad(bit) => {
             let name = bindings::BUTTONS.iter().position(|b| b.bit == bit).map(pad_button_name).unwrap_or_default();

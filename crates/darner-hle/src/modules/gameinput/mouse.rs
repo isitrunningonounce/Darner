@@ -632,6 +632,13 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
         default_text: "none",
     },
     ControlMeta {
+        key: "screenshot",
+        aliases: &["screen_shot"],
+        label: "Screenshot",
+        about: "Saves a screenshot as a PNG in the screenshots folder inside the Darner folder (HDR is turned into SDR). Works with mouse and keyboard on or off. F12 by default.",
+        default_text: "F12",
+    },
+    ControlMeta {
         key: "headlights",
         aliases: &[],
         label: "Headlights (in vehicle)",
@@ -970,6 +977,8 @@ struct Bindings {
     radio_vks: Vec<u8>,
     /// Held while driving: headlights (presses X). None by default.
     headlights_vks: Vec<u8>,
+    /// The screenshot key (`screenshot`, F12 by default), read by `super::screenshot_key`.
+    screenshot_vks: Vec<u8>,
     /// Held: the mouse places the left / right stick (puzzle drag). None by default.
     left_drag_vks: Vec<u8>,
     right_drag_vks: Vec<u8>,
@@ -1425,6 +1434,7 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
         nitrous_vks: optional_keys(&["nitrous", "n2o", "nitro"]),
         radio_vks: optional_keys(&["radio_wheel"]),
         headlights_vks: optional_keys(&["headlights"]),
+        screenshot_vks: key_for(&["screenshot", "screen_shot"], 0x7B).into_iter().filter(|&vk| vk != 0).collect(),
         left_drag_vks: optional_keys(&["left_stick_drag"]),
         right_drag_vks: optional_keys(&["right_stick_drag"]),
         flight: FlightBinds {
@@ -1939,6 +1949,11 @@ fn keep_vibration_option(s: &mut LiveStore, key: &str, value: &str) {
             s.raw_text = upsert_ini_key(&s.raw_text, key, &[], &val);
         }
     }
+}
+
+/// The screenshot key(s) bound in `controls.ini` (`screenshot`, F12 by default).
+pub(crate) fn screenshot_keys() -> Vec<u8> {
+    load_config().screenshot_vks.clone()
 }
 
 /// Reads `controls.ini` once, for what the pads' rumble takes from it
@@ -2726,7 +2741,7 @@ pub(crate) fn set_profile(p: Profile) -> Result<PathBuf, String> {
 
 pub(crate) fn supports_binding(profile: Profile, key: &str) -> bool {
     profile != Profile::Darner || darner::PRESET.iter().any(|&(name, _)| name == key)
-        || matches!(key, "walk" | "left_stick_drag" | "right_stick_drag" | "trigger_strength_up" | "trigger_strength_down")
+        || matches!(key, "walk" | "left_stick_drag" | "right_stick_drag" | "trigger_strength_up" | "trigger_strength_down" | "screenshot")
         || actions::GAME_ACTIONS.iter().any(|a| a.key == key)
 }
 
@@ -5344,6 +5359,7 @@ mod tests {
             nitrous_vks: Vec::new(),
             radio_vks: Vec::new(),
             headlights_vks: Vec::new(),
+            screenshot_vks: Vec::new(),
             left_drag_vks: Vec::new(),
             right_drag_vks: Vec::new(),
             flight: FlightBinds::default(),

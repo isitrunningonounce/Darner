@@ -150,26 +150,36 @@ fn shot_name(seconds: u64, n: u32) -> String {
     format!("darner-{seconds}-{n}.png")
 }
 
-/// The title's screenshot (its photo studio's save): the next frame the host presents is saved as
-/// a PNG in [`shot_folder`] (`darner_gpu::request_screenshot`), and the call succeeds with the
-/// file's name as the shot's local id. The title asks nothing more of the shot through this
-/// interface (no stream of its bytes).
-/// shortcut: the frame after the call, as `darner_gpu`'s screenshot notes, and an SDR PNG only.
-extern "system" fn take_screenshot(_: This, _user: *const c_void, result: *mut c_void) -> HRESULT {
+/// A screenshot now (the title's photo studio, or the screenshot key / pad action): the next frame
+/// the host presents is saved as a PNG in [`shot_folder`] (an HDR frame tone mapped to SDR, as
+/// `darner_gpu`'s screenshot does); the file's name, or `None` when there is no folder for it.
+pub fn take_now() -> Option<String> {
     static TAKEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let Some(folder) = shot_folder() else {
         tracing::warn!("screenshot: not taken, no Darner folder");
-        return NOT_SUPPORTED;
+        return None;
     };
     if let Err(e) = std::fs::create_dir_all(&folder) {
         tracing::warn!(folder = %folder.display(), error = %e, "screenshot: not taken, its folder could not be made");
-        return NOT_SUPPORTED;
+        return None;
     }
     let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let name = shot_name(seconds, TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let path = folder.join(&name);
     tracing::info!(path = %path.display(), "screenshot: the next frame is saved");
     darner_gpu::request_screenshot(path);
+    Some(name)
+}
+
+/// The title's screenshot (its photo studio's save): the next frame the host presents is saved as
+/// a PNG in [`shot_folder`] (`darner_gpu::request_screenshot`), and the call succeeds with the
+/// file's name as the shot's local id. The title asks nothing more of the shot through this
+/// interface (no stream of its bytes).
+/// shortcut: the frame after the call, as `darner_gpu`'s screenshot notes, and an SDR PNG only.
+extern "system" fn take_screenshot(_: This, _user: *const c_void, result: *mut c_void) -> HRESULT {
+    let Some(name) = take_now() else {
+        return NOT_SUPPORTED;
+    };
     if !result.is_null() {
         let mut out = ShotResult { local_id: [0; 250], formats: 1 };
         for (to, from) in out.local_id.iter_mut().zip(name.bytes().take(249)) {
