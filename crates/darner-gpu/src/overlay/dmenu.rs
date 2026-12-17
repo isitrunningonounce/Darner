@@ -195,6 +195,8 @@ pub struct Question {
 pub struct MenuView {
     /// The key or pad button the foot's Tools link names (T, View, Create).
     pub tools_key: &'static str,
+    /// What that key does there: Tools (T), or Expert mode (a pad's View).
+    pub tools_label: &'static str,
     pub scale:u32,
     pub phase:u8,
     pub preview:bool,
@@ -1641,7 +1643,8 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
     let mut top = stack.map_or(px(g.about_top), |t| t + px(10.0));
     if v.preview && !g.dock && v.question.is_none() && v.bar.as_ref().is_none_or(|b|b.open.is_none()) && floor>px(440.) {
         hits.window=Some(rect(g.about_left,140.,w-36.,242.));
-        c.text_mid(left,px(256.),"Live scene    •    Hold V for fullscreen",font(14.,true),theme::CYAN,false);
+        let hold = if v.tools_key == "T" { "Hold V for fullscreen" } else { "Hold L3 for fullscreen" };
+        c.text_mid(left,px(256.),&format!("Live scene    •    {hold}"),font(14.,true),theme::CYAN,false);
         top=px(274.);
     }
     for line in wrapped(&mut c, &v.about_title, head, right - left) {
@@ -1792,9 +1795,11 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
         1.0,
         1.0,
     );
-    let label = format!("{}   Tools", v.tools_key);
+    let label = format!("{}   {}", v.tools_key, v.tools_label);
     let link_w = c.text_mid(px(w-36.0),px(g.foot_text),&label,font(16.0,true),theme::CYAN,true);
-    hits.shortcuts.push((Hit::More,rect(w-144.0,g.foot_line,w-16.0,h)));
+    // On a pad the link is View's: Expert mode.
+    let link_hit = if v.tools_label == "Tools" { Hit::More } else { Hit::Expert };
+    hits.shortcuts.push((link_hit,rect(w-144.0,g.foot_line,w-16.0,h)));
     let note = cut(&mut c, &v.note, foot, px(w - 72.0) - link_w - px(24.0));
     c.text_mid(px(36.0), px(g.foot_text), &note, foot, theme::AMBER, false);
     }
@@ -1879,12 +1884,13 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
         if g.dock {
             // The Tools link left of the lower line's buttons, where it fits.
             let face = font(15.0, true);
-            let label = format!("{}   Tools", v.tools_key);
+            let label = format!("{}   {}", v.tools_key, v.tools_label);
             let lw = c.text_size(&label, face).0 as f32 / k;
             let room = places.spots.iter().filter(|s| s.3 == g.bar_top).map(|s| s.1).fold(w, f32::min) - BAR_GAP;
             if LIST_LEFT + lw <= room {
                 c.text_mid(px(LIST_LEFT + 4.0), px(g.bar_top + BAR_H / 2.0), &label, face, theme::CYAN, false);
-                hits.shortcuts.push((Hit::More, rect(LIST_LEFT, g.bar_top, LIST_LEFT + lw + 8.0, g.bar_top + BAR_H)));
+                let link_hit = if v.tools_label == "Tools" { Hit::More } else { Hit::Expert };
+                hits.shortcuts.push((link_hit, rect(LIST_LEFT, g.bar_top, LIST_LEFT + lw + 8.0, g.bar_top + BAR_H)));
             }
         }
         if let Some(menu) = &bar.open {
@@ -2088,7 +2094,7 @@ mod tests {
             )
         }));
         MenuView {
-            tools_key: "T",
+            tools_key: "T", tools_label: "Tools",
             hover_tab: None,
             top: None,
             shortcut:None,graph:vec![],scale:100,compact:false,dock:false,dock_right:false,phase:3,preview:false,
@@ -2587,7 +2593,7 @@ fn tests_view() -> MenuView {
     };
     let page = std::env::var("DARNER_MENU_PICTURE_PAGE").unwrap_or_default();
     let mut v = MenuView {
-        tools_key: "T",
+        tools_key: "T", tools_label: "Tools",
         hover_tab: None,
         top: None,
         expert: false,

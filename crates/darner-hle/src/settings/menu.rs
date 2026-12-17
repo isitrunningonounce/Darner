@@ -427,6 +427,9 @@ fn move_menu(s: &mut State, keys: &[u8], fresh: &[u8], pad: u32, before_pad: u32
 /// Pad bits (`modules::gameinput`): View, and every other button (the PlayStation pad's
 /// Create counts as View there).
 const PAD_VIEW: u32 = 0x2 | 0x4000_0000;
+/// The left and right stick clicks (GameInput's gamepad buttons).
+const PAD_L3: u32 = 0x1000;
+const PAD_R3: u32 = 0x2000;
 const PAD_OTHERS: u32 = 0x3fff & !0x2;
 
 /// A tap of View alone in the open menu: true on the poll it is let go, when nothing else
@@ -670,11 +673,32 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
             show(s);
             return true;
         }
-        // A View tap on a pad is Tools, as T is.
-        if view_tapped && !fresh.contains(&0x54) {
-            fresh.push(0x54);
+        // A View tap on a pad flips Expert mode (a pad player's one-press way to it;
+        // anth_iv, 12-17); on the tools page it goes back, as T does.
+        if view_tapped {
+            if super::look::studio::active(s) {
+                if !fresh.contains(&0x54) {
+                    fresh.push(0x54);
+                }
+            } else {
+                super::look::toggle_expert(s);
+                s.menu.held = held;
+                show(s);
+                return true;
+            }
         }
-        if super::look::studio::shortcuts(s,raw_vks,&fresh){
+        // A pad's stick clicks are the tools' hold keys: L3 is V (the live scene full
+        // screen), R3 is B (compare with the last edit) (anth_iv, 12-17).
+        let mut keys = raw_vks.to_vec();
+        for (bit, vk) in [(PAD_L3, 0x56u8), (PAD_R3, 0x42u8)] {
+            if pad_buttons & bit != 0 && !keys.contains(&vk) {
+                keys.push(vk);
+                if before_pad & bit == 0 && !fresh.contains(&vk) {
+                    fresh.push(vk);
+                }
+            }
+        }
+        if super::look::studio::shortcuts(s,&keys,&fresh){
             s.menu.held=held;
             return true
         }

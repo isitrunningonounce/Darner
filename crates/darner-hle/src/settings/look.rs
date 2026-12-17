@@ -1988,6 +1988,11 @@ fn suggested_tier(height: u32, budget: u64) -> &'static str {
 }
 
 /// What a click on `hit` does.
+/// Flips Expert mode as the header's switch does (a pad's View tap).
+pub(super) fn toggle_expert(s: &mut State) {
+    click(s, dmenu::Hit::Expert);
+}
+
 fn click(s: &mut State, hit: dmenu::Hit) {
     click_inner(s, hit);
     settle_footer(s);
@@ -2317,6 +2322,10 @@ pub(super) fn act_on(s: &mut State, act: u32) {
         if let Some(to) = card_move(s.menu.look.editing, act, at, cards, list.len()) {
             if to < list.len() {
                 s.menu.look.row[tab] = to;
+            } else if act & UP != 0 && !searching(s) {
+                // Up from the top line of cards: the Expert switch, as from a list's head.
+                s.menu.look.shortcut = Some(dmenu::Hit::Expert);
+                s.menu.look.top = None;
             } else {
                 enter_bar(s, act & UP != 0);
             }
@@ -3826,6 +3835,7 @@ fn darner_view(v: &View) -> dmenu::MenuView {
     let notes = v.notes.clone();
     dmenu::MenuView {
         tools_key: if v.playstation { "Create" } else if v.pad { "View" } else { "T" },
+        tools_label: if v.pad { "Expert mode" } else { "Tools" },
         shortcut:v.shortcut,phase:v.phase,preview:v.preview,
         scale: if v.scale<80 {100}else{v.scale},graph:v.graph.clone(),compact:v.compact,dock:v.dock,dock_right:v.dock_right,
         expert: v.expert,
@@ -4297,6 +4307,43 @@ mod tests {
         assert_eq!(suggested_tier(1080, 16 << 30), "medium");
         assert_eq!(suggested_tier(1440, 10 << 30), "high");
         assert_eq!(suggested_tier(2160, 16 << 30), "veryhigh");
+    }
+
+    /// A pad reaches the Expert switch from the head of every tab's list, in Expert too.
+    #[test]
+    fn pad_reaches_the_expert_switch_from_every_tab() {
+        let mut s = state();
+        s.menu.look.pad = true;
+        s.menu.look.expert = true;
+        let n = tabs(&s).len();
+        for tab in 0..n {
+            s.menu.look.tab = tab;
+            s.menu.look.shortcut = None;
+            s.menu.look.bar = None;
+            s.menu.look.open = None;
+            if let Some(r) = s.menu.look.row.get_mut(tab) {
+                *r = 0;
+            }
+            for _ in 0..3 {
+                if view(&s).shortcut == Some(dmenu::Hit::Expert) {
+                    break;
+                }
+                act_on(&mut s, UP);
+            }
+            assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Expert), "tab {tab} ({})", tabs(&s)[tab].name);
+        }
+    }
+
+    /// A pad's View tap flips Expert mode and back.
+    #[test]
+    fn view_tap_flips_expert() {
+        let mut s = state();
+        s.menu.look.pad = true;
+        let was = view(&s).expert;
+        toggle_expert(&mut s);
+        assert_eq!(view(&s).expert, !was);
+        toggle_expert(&mut s);
+        assert_eq!(view(&s).expert, was);
     }
 
     #[test]

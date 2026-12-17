@@ -1229,6 +1229,9 @@ pub(super) fn decorate(s: &State, v: &mut View) {
     }
     let Some(page) = u.page else { return };
     v.expert = false;
+    // The tools are a page of their own, not the simple view: its title says so (Expert
+    // stays as it was underneath; anth_iv, 12-17).
+    v.title = "DARNER TOOLS".to_owned();
     v.graph.clear();
     let data = entries(s, page);
     let at = u.cursor.min(data.len() - 1);
@@ -1260,6 +1263,7 @@ pub(super) fn decorate(s: &State, v: &mut View) {
         PageId::Changes=>"Opening values are shown. Select one to restore it without changing other settings.".into(),
         PageId::Rename=>"Type letters, spaces or numbers. Enter saves. Esc cancels.".into(),
         PageId::About=>format!("{}\nUse F1 to return to the game. F3 displays performance statistics.",u.result),
+        PageId::Home if s.menu.look.pad => format!("{}\nHold L3 (left stick click) for fullscreen preview. Hold R3 (right stick click) to compare live graphics with the last edit. View goes back from these tools.",u.origin.map(|i|label_of(s,i)).unwrap_or_default()),
         PageId::Home=>format!("{}\nHold V for fullscreen preview. Hold B to compare live graphics with the last edit. Ctrl + Z / Y undoes or redoes graphics changes. T opens these tools.",u.origin.map(|i|label_of(s,i)).unwrap_or_default()),
     };
     v.options = match page {
