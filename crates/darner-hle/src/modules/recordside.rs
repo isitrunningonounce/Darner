@@ -1,5 +1,4 @@
-//! `DARNER_RECORD_SIDE` (on by default; `0` or `off`: the title's priorities
-//! as before): the title's render thread and recording threads run at its
+//! `DARNER_RECORD_SIDE` (off by default; `1` or `on` turns it on): the title's render thread and recording threads run at its
 //! job pools' level, highest, and are held there. A child of `placement`,
 //! whose `CreateThread` and `SetThreadPriority` call this.
 //!
@@ -28,10 +27,18 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::modules::files::host;
 
-/// Whether the switch is on (read once).
+/// Whether the switch is on (read once). Off unless asked (`1`/`on`): held at
+/// highest, the render and recording threads took the processors from the
+/// title's sound threads in busy scenes, and a player heard crackling from
+/// the release that turned it on, gone with it off (2026-12-17).
 pub(super) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| super::default_on(std::env::var_os("DARNER_RECORD_SIDE").as_deref()))
+    *ON.get_or_init(|| asked(std::env::var_os("DARNER_RECORD_SIDE").as_deref()))
+}
+
+/// Whether a value of the switch asks it on: `1` or `on`, nothing else.
+fn asked(value: Option<&std::ffi::OsStr>) -> bool {
+    value.and_then(|v| v.to_str()).map(str::trim).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("on"))
 }
 
 /// A thread the switch holds.
@@ -213,7 +220,7 @@ pub(super) fn title_priority(thread: *mut c_void, asked: i32, level: i32) -> Opt
 /// `placement::start`, before title code runs.
 pub(super) fn start(level: i32) {
     if !on() {
-        tracing::info!("record side (DARNER_RECORD_SIDE=0): the title's thread priorities as it asks");
+        tracing::info!("record side off (the default; DARNER_RECORD_SIDE=1 holds render and recording threads at highest): the title's thread priorities as it asks");
         return;
     }
     tracing::info!(
@@ -248,6 +255,18 @@ mod tests {
 
     fn class_of(start: usize, entry: Option<usize>, known: bool) -> Option<Class> {
         classify(BASE, start, 0x1000, |_| known, |at| if at == 0x1000 { entry } else { None })
+    }
+
+    #[test]
+    fn off_unless_asked_on() {
+        use std::ffi::OsStr;
+        assert!(!super::asked(None));
+        for v in ["0", "off", "", "yes"] {
+            assert!(!super::asked(Some(OsStr::new(v))), "{v:?}");
+        }
+        for v in ["1", " on ", "ON"] {
+            assert!(super::asked(Some(OsStr::new(v))), "{v:?}");
+        }
     }
 
     #[test]
