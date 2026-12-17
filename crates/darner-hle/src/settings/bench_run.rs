@@ -89,7 +89,14 @@ struct Live {
     /// The flight under way, and when its settle began (its time, for the estimate).
     trial: Option<Trial>,
     trial_from: Instant,
+    /// The flight under way was flown again after the character left the route ([`HELD_MIN`]).
+    reflown: bool,
 }
+
+/// The least share of a measured flight (thousandths) the character must hold the route for
+/// its numbers to count: off the route the title draws far less (a reading of 23 FPS became
+/// 210 at 375‰), so such a flight is flown once more, then fails.
+const HELD_MIN: u32 = 900;
 
 static LIVE: Mutex<Option<Live>> = Mutex::new(None);
 
@@ -258,6 +265,7 @@ pub(super) fn tick(s: &mut State, fresh_keys: &[u8], fresh_actions: u32) -> bool
             toast_at: None,
             trial: None,
             trial_from: now,
+            reflown: false,
         });
         display::toast(tr("bench.run.loading"));
     }
@@ -424,6 +432,7 @@ fn next_flight(s: &mut State, live: &mut Live, now: Instant) {
     };
     live.trial = Some(t.clone());
     live.trial_from = now;
+    live.reflown = false;
     let label = trial_label(&live.job, &t);
     let pairs = live.job.settings_for(&live.job.picks_of(&t));
     let (opts, starts) = resolve(s, &pairs);
@@ -516,6 +525,18 @@ fn landed(s: &mut State, live: &mut Live, now: Instant, warm: bool, flight: rout
         return;
     }
     let label = live.trial.as_ref().map(|t| trial_label(&live.job, t)).unwrap_or_default();
+    if flight.body_permille < HELD_MIN {
+        if !live.reflown {
+            live.reflown = true;
+            println!("benchmark      {label}: the character held the route only {}‰ of the flight, flying it again", flight.body_permille);
+            fly(s, live, now, true);
+            return;
+        }
+        println!("benchmark      {label}: the character held the route only {}‰ of the flight again, not counted", flight.body_permille);
+        record(live, now, Outcome::Failed("the character left the route".into()));
+        after_result(s, live, now);
+        return;
+    }
     let outcome = match optimise::measure(flight.samples) {
         Some(m) => {
             println!(
