@@ -298,7 +298,8 @@ impl Context {
     pub(crate) fn generate(&self, list: &ID3D12GraphicsCommandList, f: &Frame) -> Result<(), String> {
         let api = ffx::api(self.library).ok_or("no FidelityFX runtime")?;
         let frame = self.next.fetch_add(1, Relaxed);
-        let rect = [0, 0, f.size[0] as i32, f.size[1] as i32];
+        // The picture's rectangle when `DARNER_FG_RECT` names one (letterbox bars), else the whole frame.
+        let rect = crate::fgrect::generation_rect(f.size);
         let mut handle = self.handle;
         let configure = Configure {
             header: Header::new(ffx::CONFIGURE_FRAMEGENERATION),
