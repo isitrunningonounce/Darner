@@ -60,6 +60,7 @@ Press **F1** in game (on a controller: **Create** / **View** + **Options** / **M
 - **Tabs:** Quick, Picture, Screen effects, Lighting, Shadows, Memory, Frame generation, Display and info, Stats panel (F3), Controls, Trainer, Tools, Advanced (for tests). Q / E (LB / RB) switch tabs.
 - **Search:** press **/** and type to search every setting.
 - **Bar under the list:** **Profile** (players), **Settings** (import, export, auto-detect again, reset all), **Save data** (import / export a save), **Shaders** (preload, clear), **Zip logs for a bug report**, **Close**, **Save**.
+- **Quitting to Windows:** open the **Save** button's menu (the arrow beside it) and pick **Save and close game**. Use this rather than ending the process: a killed game can lose the shader cache the driver was still writing, and the next start compiles again.
 
 ### What the first start picks
 The first start picks the console, resolution, upscaler mode, frame generation and texture quality from your card's video memory, your RAM and your monitor. It only fills rows you have not set; **F1 > Settings > Auto-detect: run again** applies it again and lists each change, with undo.

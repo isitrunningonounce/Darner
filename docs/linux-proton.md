@@ -20,7 +20,7 @@ Tested on v2026.12.14.08 with an NVIDIA RTX 5080 (driver 620.85), Arch Linux, Pr
 ## Good to know
 - **Proton 11.0-3 (stable) does not run Darner on NVIDIA** (#1003): its vkd3d-proton translates some of the game's shaders wrongly and the driver crashes on them. Up to v2026.12.13.02 the game just closed right after the start (exit code 3); since v2026.12.14.01 it stops with a box saying so (exit code 79). Use Proton Experimental.
 - **Changing the shortcut's Target resets its compatibility tool.** Pick Proton Experimental again after editing it.
-- **Quit with darner's own quit, not Steam's Stop.** Stop kills the game while the NVIDIA driver may still be
+- **Quit with darner's own quit (F1 > the arrow beside Save > Save and close game), not Steam's Stop.** Stop kills the game while the NVIDIA driver may still be
   writing its shader cache; the driver then throws that cache away and the next start compiles everything again.
 - **Steam drops text after `%command%`** in a non-Steam shortcut's launch options (it ends up in front of the
   command). Environment variables go before `%command%`; arguments for darner do not work there.
