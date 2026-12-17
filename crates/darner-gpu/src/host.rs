@@ -632,6 +632,7 @@ impl Spans {
 }
 
 mod copy_stream;
+mod long_frame;
 mod priority;
 mod retirement;
 pub(crate) mod specs;
@@ -15397,6 +15398,7 @@ impl Meter {
         if let Some(before) = self.presented.replace(now) {
             self.intervals.push((now - before).as_micros().min(u128::from(u32::MAX)) as u32);
             crate::heartbeat::presented(now, now.saturating_duration_since(before));
+            long_frame::frame(now.saturating_duration_since(before).as_secs_f32() * 1e3);
         }
         #[cfg(feature = "diagnostics")]
         tracing::trace!(target: "darner_gpu::frame", token = crate::frame::current(), "present: counted");
@@ -15434,6 +15436,7 @@ impl Meter {
         });
         let dropped = crate::draw::take_dropped() as f64 / frames;
         self.plots.taken(&TAKEN_EACH_SECOND);
+        long_frame::taken();
         let indirect = crate::list::take_indirect() as f64 / frames;
         let mesh_largest = MESH_GROUPS[0].swap(0, Ordering::Relaxed);
         let mesh_groups = MESH_GROUPS[1].swap(0, Ordering::Relaxed) as f64 / frames;
