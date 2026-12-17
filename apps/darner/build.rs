@@ -68,6 +68,21 @@ fn source_commit() {
     println!("cargo:rustc-env=DARNER_COMMIT_BUILT={commit}");
 }
 
+/// `src` deflated (best compression) into `OUT_DIR/packed/<name>`, its path: the program
+/// carries files this way and inflates them where it writes them out (`packed`), which keeps
+/// darner.exe under the 50 MB a chat upload takes.
+fn pack(src: &Path, name: &str) -> PathBuf {
+    use std::io::Write;
+    let dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR")).join("packed");
+    std::fs::create_dir_all(&dir).expect("packed folder");
+    let bytes = std::fs::read(src).unwrap_or_else(|e| panic!("{}: {e}", src.display()));
+    let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+    z.write_all(&bytes).expect("deflate");
+    let out = dir.join(name);
+    std::fs::write(&out, z.finish().expect("deflate")).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
+    out
+}
+
 #[path = "build_support/shader_sources.rs"]
 mod shader_sources;
 #[path = "build_support/dxc_path.rs"]
@@ -177,13 +192,15 @@ fn bundle_replacements() {
     files.sort();
     // FNV-1a over the paths and bytes: the folder a bundle is written to.
     let mut id: u64 = 0xcbf2_9ce4_8422_2325;
+    // Each file deflated (`packed::inflate` when written out).
     let mut text = String::from("pub static FILES: &[(&str, &[u8])] = &[\n");
-    for (rel, path) in &files {
+    for (i, (rel, path)) in files.iter().enumerate() {
         let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         for b in rel.bytes().chain([0]).chain(bytes.iter().copied()) {
             id = (id ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
         }
-        text.push_str(&format!("    ({rel:?}, include_bytes!({:?})),\n", path.canonicalize().unwrap_or(path.clone())));
+        let packed = pack(path, &format!("shader-{i}.z"));
+        text.push_str(&format!("    ({rel:?}, include_bytes!({:?})),\n", packed));
     }
     text.push_str("];\n");
     text.push_str(&format!("pub const BUNDLE_ID: &str = \"{id:016x}\";\n"));
@@ -508,7 +525,9 @@ fn bundle_d3d12() {
     let item = |name: &str, path: Option<PathBuf>| match path {
         Some(p) => {
             println!("cargo:rerun-if-changed={}", p.display());
-            format!("pub static {name}: Option<&[u8]> = Some(include_bytes!({:?}));\n", p.to_string_lossy())
+            // Deflated (`packed::inflate` before use).
+            let packed = pack(&p, &format!("{}.z", name.to_ascii_lowercase()));
+            format!("pub static {name}: Option<&[u8]> = Some(include_bytes!({:?}));\n", packed.to_string_lossy())
         }
         None => format!("pub static {name}: Option<&[u8]> = None;\n"),
     };

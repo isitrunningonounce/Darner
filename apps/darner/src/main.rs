@@ -7,6 +7,7 @@ mod advisor;
 mod agility;
 mod bare_start;
 mod bundled_shaders;
+mod packed;
 mod census;
 mod copyback;
 mod display_rows;

@@ -248,6 +248,7 @@ dependencies = [
  "darner-pe",
  "darner-shader",
  "darner-tracy",
+ "flate2",
  "iced-x86",
  "memchr",
  "mimalloc",

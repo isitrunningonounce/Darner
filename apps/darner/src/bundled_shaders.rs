@@ -90,7 +90,7 @@ fn write_out(dir: &Path) -> std::io::Result<bool> {
         if let Some(p) = path.parent() {
             std::fs::create_dir_all(p)?;
         }
-        std::fs::write(&path, bytes)?;
+        std::fs::write(&path, crate::packed::inflate(bytes)?)?;
     }
     let _ = std::fs::remove_dir_all(dir);
     match std::fs::rename(&partial, dir) {
@@ -142,7 +142,7 @@ mod tests {
         assert!(std::fs::read_dir(&dir).unwrap().flatten().all(|e| e.file_name() != "complete"), "nothing but shaders inside");
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2, "the set and its mark, no partial folder");
         let (rel, bytes) = files::FILES[0];
-        assert_eq!(&std::fs::read(dir.join(rel)).unwrap()[..], bytes);
+        assert_eq!(std::fs::read(dir.join(rel)).unwrap(), crate::packed::inflate(bytes).unwrap());
         assert!(!write_out(&dir).unwrap(), "a complete set is not written again");
         std::fs::remove_dir_all(&root).unwrap();
     }

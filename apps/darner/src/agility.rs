@@ -233,7 +233,16 @@ mod bundled {
 /// version: it and its debug layer are renamed `*.<version>.old` and ours written. A
 /// newer one is left as it is; a file that is no Agility SDK runtime is moved aside too.
 fn ensure() {
-    let Some(core) = bundled::CORE else { return };
+    let Some(packed) = bundled::CORE else { return };
+    let core = match crate::packed::inflate(packed) {
+        Ok(core) => core,
+        Err(e) => {
+            eprintln!("D3D12 runtime: the carried runtime could not be unpacked ({e}); Windows' own is used");
+            return;
+        }
+    };
+    let core = core.as_slice();
+    let license = bundled::LICENSE.and_then(|l| crate::packed::inflate(l).ok());
     let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("D3D12"))) else { return };
     let target = dir.join("D3D12Core.dll");
     match prepare(&dir, core) {
@@ -250,7 +259,7 @@ fn ensure() {
             return;
         }
     }
-    match write_runtime(&dir, core, bundled::LICENSE) {
+    match write_runtime(&dir, core, license.as_deref()) {
         Ok(()) => eprintln!("D3D12 runtime: wrote {} (Microsoft's Agility SDK runtime this build carries)", target.display()),
         Err(e) => eprintln!("D3D12 runtime: could not write {}: {e}; Windows' own is used", target.display()),
     }
