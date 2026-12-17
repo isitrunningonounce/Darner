@@ -53,10 +53,13 @@ fn load_direct_nr(device: &ID3D12Device) -> Option<DirectNr> {
     // Only the explicitly installed, pinned compatibility model belongs here.
     // The signed runtime stays under NGX control even after a refusal.
     use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt};
-    let folder = std::env::current_exe().ok()?.parent()?.join("dlss5-compat");
-    let path = folder.join(LIBRARY);
+    let Some(path) = compat_runtime() else {
+        tracing::info!("DLSS 5 direct: no {LIBRARY} of {COMPAT_SIZE} bytes beside darner.exe or in dlss5-compat");
+        return None;
+    };
+    let folder = path.parent()?.to_path_buf();
     let mut file = std::fs::OpenOptions::new().read(true).share_mode(1).open(&path).ok()?;
-    if file.metadata().ok()?.len() != 276_162_560 {
+    if file.metadata().ok()?.len() != COMPAT_SIZE {
         tracing::warn!("DLSS 5: unexpected compatibility runtime size");
         return None;
     }
@@ -72,7 +75,7 @@ fn load_direct_nr(device: &ID3D12Device) -> Option<DirectNr> {
     // SAFETY: a NUL-terminated full path.
     let module = unsafe { LoadLibraryExW(w.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32) };
     if module.is_null() {
-        tracing::info!("DLSS 5 direct: could not load {LIBRARY} from dlss5-compat");
+        tracing::info!(path = %path.display(), "DLSS 5 direct: could not load {LIBRARY}");
         return None;
     }
     let forwarder = load_forwarder(&folder)?;
@@ -112,7 +115,7 @@ fn load_direct_nr(device: &ID3D12Device) -> Option<DirectNr> {
         tracing::info!("DLSS 5 direct: {LIBRARY} init refused ({})", result_text(result));
         return None;
     }
-    tracing::info!("DLSS 5 direct: {LIBRARY} loaded from dlss5-compat");
+    tracing::info!(path = %path.display(), "DLSS 5 direct: {LIBRARY} loaded");
     Some(direct)
 }
 
@@ -251,6 +254,20 @@ fn dimensions(map: &Map, [w, h]: [u32; 2], preset: u32) {
 /// The library's file.
 const LIBRARY: &str = "nvngx_dlssnr.dll";
 
+/// The compatibility runtime's size (its digest is pinned in `manager_runtime`).
+const COMPAT_SIZE: u64 = 276_162_560;
+
+/// The DLSS 5 compatibility runtime, handed out beside darner.exe since it left the
+/// executable: there first, then `dlss5-compat\` (where earlier releases wrote it out).
+/// Only a file of its size counts (NVIDIA's own runtime has the same name).
+fn compat_runtime() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    [dir.join(LIBRARY), dir.join("dlss5-compat").join(LIBRARY)]
+        .into_iter()
+        .find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == COMPAT_SIZE))
+}
+
 /// The library where NGX looks for it: a start that wrote it to `dlss\` beside the program
 /// while the model folder was not there yet (its fetch finished later in the same start)
 /// has it in a folder NGX does not search. Copied into the model folder once, before the
@@ -303,6 +320,9 @@ fn why_not(ngx: &Ngx, result: String) -> String {
         } else {
             "it needs a newer NVIDIA driver".to_owned()
         };
+    }
+    if compat_runtime().is_none() {
+        return format!("the DLSS 5 file {LIBRARY} from the release page is not beside darner.exe; put it there and start the game again");
     }
     if !file {
         return format!("{LIBRARY} is not in the DLSS model folder; start the game again, and if it stays, fetch DLSS again in F1");

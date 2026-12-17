@@ -76,13 +76,16 @@ use shader_sources::source_files;
 
 fn main() {
     println!("cargo:rerun-if-env-changed=DARNER_EMBED_DLSS_DIR");
+    println!("cargo:rerun-if-env-changed=DARNER_EMBED_DLSS5");
     let mut models = String::from("const MODELS: &[(&str, &[u8])] = &[");
     let windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
     let release = std::env::var("PROFILE").as_deref() == Ok("release");
     let provided = std::env::var_os("DARNER_EMBED_DLSS_DIR").map(std::path::PathBuf::from);
-    // Only the compatibility runtime travels with the executable. Standard
+    // The DLSS 5 compatibility runtime (276 MB) is handed out beside the executable, not in
+    // it: only a build that asks (`DARNER_EMBED_DLSS5=1`) still carries it. Standard
     // upscaling continues to use the existing NVIDIA SDK installer.
-    if windows && (release || provided.is_some()) {
+    let embed = std::env::var("DARNER_EMBED_DLSS5").as_deref() == Ok("1");
+    if windows && embed && (release || provided.is_some()) {
         let asked = provided.is_some();
         let dir = provided.unwrap_or_else(|| {
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/CompatInputs")
