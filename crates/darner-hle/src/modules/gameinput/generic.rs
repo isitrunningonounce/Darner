@@ -135,13 +135,14 @@ impl Layout {
     /// 12 Menu, 14 and 15 the stick clicks; the triggers are axes
     /// ([`SIMULATION`]).
     const XBOX: Layout = Layout([1, 2, 4, 5, 7, 8, 0, 0, 11, 12, 14, 15, 0, 0, 0, 0, 0, 0, 0, 0]);
-    /// 8BitDo's pads in their DirectInput / Bluetooth mode (vendor 2DC8), by
-    /// the numbering SDL's controller list gives them: 1 A, 2 B, 4 X, 5 Y,
-    /// 7 LB, 8 RB, 9 LT, 10 RT, 11 View, 12 Menu, 14 and 15 the stick clicks,
-    /// then the Ultimate 2's extra buttons R4, L4, PR, PL as 18, 17, 20, 19.
-    /// Not checked on every model: F1 > Controls > MAP CONTROLLER BUTTONS
-    /// sets the pad's own.
-    const EIGHTBITDO: Layout = Layout([1, 2, 4, 5, 7, 8, 9, 10, 11, 12, 14, 15, 0, 0, 0, 0, 18, 17, 20, 19]);
+    /// 8BitDo's pads in their Bluetooth / DirectInput mode (vendor 2DC8), as
+    /// an Ultimate 2C over Bluetooth (2DC8:301B, 16 buttons, a hat) sends
+    /// them: 1 A, 2 B, 4 X, 5 Y, 7 LB, 8 RB, 9 LT, 10 RT (with the analog
+    /// triggers), 11 View, 12 Menu, 13 Home, 14 and 15 the stick clicks, and
+    /// the back buttons R4 6 and L4 3 (as paddles R1 and L1); the D-pad is
+    /// the hat. Other models may differ: F1 > Controls > Map controller
+    /// buttons sets the pad's own.
+    const EIGHTBITDO: Layout = Layout([1, 2, 4, 5, 7, 8, 9, 10, 11, 12, 14, 15, 0, 0, 0, 0, 6, 3, 0, 0]);
 
     /// The layout pads of this vendor have.
     fn for_pad(vendor: u16) -> Layout {
@@ -1429,7 +1430,10 @@ mod tests {
         assert_eq!(Layout::for_pad(0x046D), Layout::DIRECTINPUT);
         assert_eq!(Layout::for_pad(0x057E), Layout::NINTENDO);
         assert_eq!(Layout::for_pad(0x2DC8), Layout::EIGHTBITDO);
-        assert_eq!(Layout::EIGHTBITDO.text(), "1,2,4,5,7,8,9,10,11,12,14,15,0,0,0,0,18,17,20,19");
+        assert_eq!(Layout::EIGHTBITDO.text(), "1,2,4,5,7,8,9,10,11,12,14,15,0,0,0,0,6,3,0,0");
+        // An Ultimate 2C's R4 (6) and L4 (3) are paddles, not face buttons.
+        let raw = Raw { buttons: vec![6, 3], ..Raw::default() };
+        assert_eq!(state(&Shape::default(), &raw, &Layout::EIGHTBITDO).buttons, PADDLE_R1 | PADDLE_L1);
     }
 
     #[test]
@@ -1462,6 +1466,6 @@ mod tests {
     #[ignore]
     #[cfg(windows)]
     fn shows_what_generic_pads_send() {
-        monitor(30);
+        monitor(std::env::var("DARNER_MONITOR_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(30));
     }
 }
