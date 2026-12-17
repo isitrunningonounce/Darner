@@ -385,10 +385,14 @@ fn face(rle: &[u8]) -> u8 {
     level as u8 * 17
 }
 
-/// A grey level with the picture's face taken to white and its letter (0x22) to black.
+/// A grey level with the picture's face taken to white and its letter (0x22) to black. The
+/// letter's edge greys lean to the face (a square root), so the letter keeps its regular weight
+/// when the picture is drawn small: taken straight, its edges went dark and it looked bold next
+/// to the title's own prompts (a player, 2026-12-17).
 fn stretch(grey: u8, face: u8) -> u8 {
-    let face = i32::from(face.max(0x44));
-    ((i32::from(grey) - 0x22) * 255 / (face - 0x22)).clamp(0, 255) as u8
+    let face = f32::from(face.max(0x44));
+    let t = ((f32::from(grey) - 34.0) / (face - 34.0)).clamp(0.0, 1.0);
+    (t.sqrt() * 255.0).round() as u8
 }
 
 /// A picture as 48x48 straight-alpha BGRA pixels: a white face and a black
@@ -421,5 +425,14 @@ mod tests {
             assert!(super::decode(rle).chunks_exact(4).any(|p| p[3] == 0xFF && p[0] == 0xFF));
             assert!(super::decode(rle).chunks_exact(4).any(|p| p[3] == 0xFF && p[0] == 0));
         }
+    }
+
+    /// The letter's edges lean to the face, so it is not drawn bold.
+    #[test]
+    fn the_letter_edges_lean_to_the_face() {
+        assert_eq!(super::stretch(0x22, 0xDD), 0);
+        assert_eq!(super::stretch(0xDD, 0xDD), 255);
+        let middle = super::stretch(0x22 + (0xDD - 0x22) / 2, 0xDD);
+        assert!(middle > 160, "{middle}");
     }
 }
