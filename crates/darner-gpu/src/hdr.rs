@@ -36,6 +36,15 @@ fn asked_on(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn paper_white_is_read_and_kept_in_range() {
+        assert_eq!(super::parse_paper_white(None), 150.0);
+        assert_eq!(super::parse_paper_white(Some(" 250 ")), 250.0);
+        assert_eq!(super::parse_paper_white(Some("20")), 80.0);
+        assert_eq!(super::parse_paper_white(Some("9000")), 500.0);
+        assert_eq!(super::parse_paper_white(Some("x")), 150.0);
+    }
+
     use super::asked_on;
 
     #[test]
@@ -56,17 +65,16 @@ pub fn hdr_active() -> bool {
 }
 
 /// SDR UI paper white brightness in nits on an HDR10 output (`DARNER_HDR_PAPER_WHITE`, 80..=500, default 150).
+/// Read again when F1 changes it (`darner_core::live`): Darner composites with it every frame.
 pub fn paper_white() -> f32 {
-    static NITS: OnceLock<f32> = OnceLock::new();
-    *NITS.get_or_init(|| {
-        std::env::var("DARNER_HDR_PAPER_WHITE")
-            .or_else(|_| std::env::var("DARNER_HDR_PAPER_WHITE"))
-            .ok()
-            .and_then(|s| s.trim().parse::<f32>().ok())
-            .filter(|v| v.is_finite())
-            .unwrap_or(150.0)
-            .clamp(80.0, 500.0)
-    })
+    static NITS: darner_core::live::Live<f32> = darner_core::live::Live::new(|| {
+        parse_paper_white(std::env::var("DARNER_HDR_PAPER_WHITE").ok().as_deref())
+    });
+    NITS.get()
+}
+
+fn parse_paper_white(text: Option<&str>) -> f32 {
+    text.and_then(|s| s.trim().parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(150.0).clamp(80.0, 500.0)
 }
 
 fn output_desc() -> Option<DXGI_OUTPUT_DESC1> {

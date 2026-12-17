@@ -23,6 +23,11 @@ pub fn request(path: PathBuf) {
     PENDING.lock().unwrap_or_else(|e| e.into_inner()).push(path);
 }
 
+/// Whether a screenshot asked for is still to be saved at `path`.
+pub fn pending(path: &std::path::Path) -> bool {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p == path)
+}
+
 /// Where the frame being presented now is to be saved, if a screenshot is
 /// asked for (one per frame).
 pub(crate) fn take() -> Option<PathBuf> {
@@ -154,8 +159,7 @@ pub(crate) fn save(
         match written {
             Ok(()) => {
                 tracing::info!(path = %path.display(), width, height, "screenshot saved");
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                crate::overlay::display::toast(&darner_core::i18n::format("screenshot.saved", &[&name]));
+                crate::overlay::display::toast(&darner_core::i18n::format("screenshot.saved", &[&path.display()]));
             }
             Err(e) => tracing::warn!(error = %e, path = %path.display(), "screenshot not saved"),
         }

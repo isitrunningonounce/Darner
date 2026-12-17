@@ -1329,6 +1329,15 @@ pub(crate) fn preload_menu_choices(settings: &Path) {
 pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Option<u64>, Option<u64>) {
     let Some(settings) = settings_file(exe) else { return (stream, card) };
     let value = |key: &str| darner_hle::settings::menu_value(&settings, key);
+    // `DARNER_*` lines written in the menu's own file (menu_style.ini): set as if given at
+    // launch (a launch option goes first), so a player needs no PowerShell for them.
+    for (var, to) in darner_hle::settings::menu_vars(&settings) {
+        if std::env::var_os(&var).is_none() {
+            // SAFETY: at the start, before any thread of ours reads the environment.
+            unsafe { std::env::set_var(&var, &to) };
+            println!("settings       menu_style.ini: {var}={to}");
+        }
+    }
     preload_menu_choices(&settings);
     let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 25] = [
         ("controls", "DARNER_CONTROLS", |v| match v {

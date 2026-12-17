@@ -956,7 +956,8 @@ mod tests {
             assert!(!excluded(def.key), "{} would never be exported", def.key);
         }
         for st in STARTS {
-            assert_eq!(excluded(st.key), matches!(st.key, "stream_budget" | "card_budget"), "{}", st.key);
+            // The screenshot folder can be a path on this PC: never exported.
+            assert_eq!(excluded(st.key), matches!(st.key, "stream_budget" | "card_budget" | "screenshot_folder"), "{}", st.key);
         }
         for m in mouse::CONTROLS {
             assert!(!excluded(m.key), "{} would never be exported", m.key);

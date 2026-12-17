@@ -655,7 +655,8 @@ impl Canvas {
                 // Rounded corners: coverage by the distance to the corner's circle.
                 let dx = (radius - cx).max(cx - (size - radius)).max(0.0);
                 let dy = (radius - cy).max(cy - (size - radius)).max(0.0);
-                let edge = (radius + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+                // Square corners (radius 0) cover every pixel fully; the formula alone gave 0.5.
+                let edge = if radius <= 0.0 { 1.0 } else { (radius + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0) };
                 // Bilinear sample.
                 let (u, v) = ((cx * scale - 0.5).max(0.0), (cy * scale - 0.5).max(0.0));
                 let (u0, v0) = ((u as u32).min(side - 1), (v as u32).min(side - 1));
@@ -811,6 +812,21 @@ mod tests {
         assert_eq!(px.len(), 6);
         assert_eq!(px[0], [theme::PINK.0, theme::PINK.1, theme::PINK.2, 255]);
         assert_eq!(px[1], [theme::BG.0, theme::BG.1, theme::BG.2, 77]);
+    }
+
+    /// A solid picture with square corners covers its pixels fully (it was drawn half see-through).
+    #[test]
+    fn a_square_picture_is_drawn_solid() {
+        let mut c = Canvas::new(8, 8).expect("a canvas");
+        c.clear((0, 0, 0));
+        let white = [0xFFu8; 4 * 4 * 4];
+        c.image(&white, 4, (0.0, 0.0, 8.0), 0.0, false);
+        assert_eq!(c.pixel(4, 4), (255, 255, 255));
+        assert_eq!(c.pixel(0, 0), (255, 255, 255));
+        c.clear((0, 0, 0));
+        c.image(&white, 4, (0.0, 0.0, 8.0), 3.0, false);
+        assert_eq!(c.pixel(4, 4), (255, 255, 255));
+        assert_ne!(c.pixel(0, 0), (255, 255, 255), "a rounded corner stays clear");
     }
 
     /// Text is drawn where it is put, in its colour, and measured as wide as it is drawn:

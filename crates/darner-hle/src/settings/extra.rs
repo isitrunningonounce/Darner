@@ -454,9 +454,20 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("DARNER_PACE"),
     },
     Start { key: "keep_awake", store: Store::Menu, values: ON_OFF, first: Some("DARNER_KEEP_AWAKE") },
+    // F1 > Display and info > Power: the render and recording threads held at highest
+    // priority (`crate::modules::recordside`); off by default (it can starve the sound threads).
+    Start { key: "record_side", store: Store::Menu, values: OFF_ON, first: Some("DARNER_RECORD_SIDE") },
     // F1 > Display and info > Achievements: off, none are kept or shown and the
     // pause menu has no Achievements entry (`crate::achievements::enabled`), from the next start.
     Start { key: "achievements", store: Store::Menu, values: ON_OFF, first: Some("DARNER_ACHIEVEMENTS") },
+    // F1 > Display and info > Screenshots: where the screenshot key saves
+    // (`crate::modules::display`, read at each shot).
+    Start {
+        key: "screenshot_folder",
+        store: Store::Menu,
+        values: &[("darner", "look.shot_folder.darner"), ("pictures", "look.shot_folder.pictures"), ("captures", "look.shot_folder.captures")],
+        first: Some("DARNER_SCREENSHOT_DIR"),
+    },
     Start {
         key: "pause_idle",
         store: Store::Menu,
@@ -852,6 +863,8 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     // Display and info, audio, Memory: read per frame, per present or per poll.
     "stretch",
     "pace",
+    "hdr_paper_white",
+    "screenshot_folder",
     "pause_idle",
     "skip_start",
     "keep_awake",

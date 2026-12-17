@@ -140,21 +140,42 @@ struct ShotResult {
     formats: u16,
 }
 
-/// The folder screenshots go to: `screenshots` in the Darner folder.
+/// The folder screenshots go to (`DARNER_SCREENSHOT_DIR`, F1 > Display and info >
+/// Screenshots, read at each shot): `screenshots` in the Darner folder by default,
+/// `pictures` the user's Pictures\Darner, `captures` Videos\Captures (where Game Bar
+/// keeps its own), or any other value as a folder.
 fn shot_folder() -> Option<std::path::PathBuf> {
-    darner_core::folders::home().map(|home| home.join("screenshots"))
+    folder_for(
+        std::env::var("DARNER_SCREENSHOT_DIR").ok().as_deref(),
+        std::env::var_os("USERPROFILE").map(std::path::PathBuf::from),
+        darner_core::folders::home(),
+    )
 }
 
-/// A file name for a shot taken now: `darner-<unix seconds>-<n>.png`, `n` counting this run's shots.
-fn shot_name(seconds: u64, n: u32) -> String {
-    format!("darner-{seconds}-{n}.png")
+fn folder_for(
+    set: Option<&str>,
+    profile: Option<std::path::PathBuf>,
+    home: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    match set.map(str::trim).unwrap_or_default() {
+        "" | "darner" => home.map(|h| h.join("screenshots")),
+        "pictures" => profile.map(|p| p.join("Pictures").join("Darner")),
+        "captures" => profile.map(|p| p.join("Videos").join("Captures")),
+        path => Some(std::path::PathBuf::from(path)),
+    }
+}
+
+/// A file name for a shot taken at local time `stamp` (`2026-12-17 16-35-12`):
+/// `Darner_2026-12-17_16-35-12.png`, with `_<n>` after it for a second shot in the same second.
+fn shot_name(stamp: &str, n: u32) -> String {
+    let stamp = stamp.replace(' ', "_");
+    if n == 0 { format!("Darner_{stamp}.png") } else { format!("Darner_{stamp}_{n}.png") }
 }
 
 /// A screenshot now (the title's photo studio, or the screenshot key / pad action): the next frame
 /// the host presents is saved as a PNG in [`shot_folder`] (an HDR frame tone mapped to SDR, as
 /// `darner_gpu`'s screenshot does); the file's name, or `None` when there is no folder for it.
 pub fn take_now() -> Option<String> {
-    static TAKEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let Some(folder) = shot_folder() else {
         tracing::warn!("screenshot: not taken, no Darner folder");
         return None;
@@ -163,9 +184,14 @@ pub fn take_now() -> Option<String> {
         tracing::warn!(folder = %folder.display(), error = %e, "screenshot: not taken, its folder could not be made");
         return None;
     }
-    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let name = shot_name(seconds, TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    let path = folder.join(&name);
+    let stamp = crate::save_share::stamp();
+    let (name, path) = (0..1000)
+        .map(|n| shot_name(&stamp, n))
+        .map(|name| {
+            let path = folder.join(&name);
+            (name, path)
+        })
+        .find(|(_, path)| !path.exists() && !darner_gpu::screenshot_pending(path))?;
     tracing::info!(path = %path.display(), "screenshot: the next frame is saved");
     darner_gpu::request_screenshot(path);
     Some(name)
@@ -226,6 +252,12 @@ mod tests {
         // `char localId[250]` then a `uint16_t` format flag at 250.
         assert_eq!(std::mem::size_of::<ShotResult>(), 252);
         assert_eq!(std::mem::offset_of!(ShotResult, formats), 250);
-        assert_eq!(shot_name(1_765_555_200, 3), "darner-1765555200-3.png");
+        assert_eq!(shot_name("2026-12-17 16-35-12", 0), "Darner_2026-12-17_16-35-12.png");
+        assert_eq!(shot_name("2026-12-17 16-35-12", 2), "Darner_2026-12-17_16-35-12_2.png");
+        let (p, h) = (Some("C:\\Users\\x".into()), Some(std::path::PathBuf::from("D:\\darner")));
+        assert_eq!(folder_for(None, p.clone(), h.clone()), Some("D:\\darner\\screenshots".into()));
+        assert_eq!(folder_for(Some("pictures"), p.clone(), h.clone()), Some("C:\\Users\\x\\Pictures\\Darner".into()));
+        assert_eq!(folder_for(Some("captures"), p.clone(), h.clone()), Some("C:\\Users\\x\\Videos\\Captures".into()));
+        assert_eq!(folder_for(Some(" E:\\shots "), p, h), Some("E:\\shots".into()));
     }
 }

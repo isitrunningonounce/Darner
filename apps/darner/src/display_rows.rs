@@ -42,7 +42,13 @@ const ROWS: &[(&str, &str, fn(&str) -> Option<&'static str>)] = &[
         "4000" => Some("4000"),
         _ => None,
     }),
+    ("record_side", "DARNER_RECORD_SIDE", |v| (v == "1").then_some("1")),
     ("keep_awake", "DARNER_KEEP_AWAKE", |v| (v == "0").then_some("0")),
+    ("screenshot_folder", "DARNER_SCREENSHOT_DIR", |v| match v {
+        "pictures" => Some("pictures"),
+        "captures" => Some("captures"),
+        _ => None,
+    }),
     ("achievements", "DARNER_ACHIEVEMENTS", |v| (v == "0").then_some("0")),
     ("pause_idle", "DARNER_PAUSE_IDLE_SECS", |v| match v {
         "60" => Some("60"),

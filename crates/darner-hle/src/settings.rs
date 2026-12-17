@@ -543,6 +543,17 @@ fn menu_values(settings: &Path) -> std::collections::BTreeMap<String, String> {
         .collect()
 }
 
+/// The `DARNER_*` lines of the menu's own file beside `settings` (`DARNER_RECORD_SIDE = 0`):
+/// variables a player sets without a launch option; `darner run` sets each one the
+/// environment does not have, as if given at launch.
+pub fn menu_vars(settings: &Path) -> Vec<(String, String)> {
+    menu_values(settings).into_iter().filter(|(k, _)| is_var_name(k)).collect()
+}
+
+fn is_var_name(key: &str) -> bool {
+    key.len() > 7 && key.starts_with("DARNER_") && key.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
 /// A value of the menu's own file beside `settings`.
 pub fn menu_value(settings: &Path, key: &str) -> Option<String> {
     menu_values(settings).remove(key)
@@ -1677,5 +1688,19 @@ mod tests {
         assert_eq!(scale_from_env("0.75"), Some(("0.75".to_owned(), 0.75)));
         assert_eq!(scale_from_env("0.2"), None);
         assert_eq!(scale_from_env("junk"), None);
+    }
+}
+
+#[cfg(test)]
+mod menu_var_tests {
+    #[test]
+    fn only_darner_variable_names_count() {
+        assert!(super::is_var_name("DARNER_RECORD_SIDE"));
+        assert!(super::is_var_name("DARNER_HDR_MAX_NITS"));
+        assert!(!super::is_var_name("DARNER_"));
+        assert!(!super::is_var_name("darner_record_side"));
+        assert!(!super::is_var_name("record_side"));
+        assert!(!super::is_var_name("PATH"));
+        assert!(!super::is_var_name("DARNER_X Y"));
     }
 }

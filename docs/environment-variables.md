@@ -25,6 +25,9 @@ A start of the game (`darner.exe run ... --execute`, and the double-click start)
 
 ## 2. Environment Variables (`DARNER_*`)
 
+Any variable here can also be written as a line in `menu_style.ini` (beside the title's `settings.ini`, the file F1 keeps its own choices in), for example `DARNER_RECORD_SIDE = 0`: `darner run` sets it at the start as if it were a launch option. A launch option goes first.
+
+
 Set variables in PowerShell before running `darner.exe`, for example `$env:DARNER_DISPLAY_MODE = 'borderless'`. Most settings are also available in the **F1** menu. With a FULL.zip install, the `series-s.cmd` / `series-x.cmd` launchers clear inherited `DARNER_*` variables in `Darner\bin\launch.ps1`; to override a variable through those launchers, add it **after the cleanup block** in that script.
 
 ### Input, Mouse & DualSense
@@ -101,6 +104,7 @@ Set variables in PowerShell before running `darner.exe`, for example `$env:DARNE
 | `DARNER_PANEL_GPU_TEMP` | `1` | unset (off) | F1 > Stats panel (F3) > GPU temperature: the card's temperature in °C in the F3 panel's GPU part, read about once a second on a thread of its own. NVIDIA cards only, from the driver's NVML (`nvml.dll`, no admin rights); on other cards and under Wine there is no row. No CPU temperature: Windows has no reading of it without admin rights or a kernel driver. Changes at once in F1. |
 | `DARNER_PANEL_COST` | `1` | unset (off) | F1 > Stats panel (F3) > What the panel costs: shows how many microseconds the panel itself takes a frame. For testing. |
 | `DARNER_ACHIEVEMENTS` | `0`, `1` | `1` | F1 > Display and info > Achievements. `0`: the title's achievement updates are not read, nothing is kept or shown (no unlock notices, no achievements page) and the pause menu has no Achievements entry (its Darner menu entry stays). Read at the start. |
+| `DARNER_SCREENSHOT_DIR` | `darner`, `pictures`, `captures`, or a folder | `darner` | Where the screenshot key saves: the Darner folder's `screenshots`, Pictures\Darner, Videos\Captures, or the folder given. Files are named `Darner_<date>_<time>.png`. Also F1 > Display and info > Screenshots. |
 | `DARNER_ACH_TROPHY` | `0` | unset (on) | The pause menu's Achievements entry shows a trophy (two textures the title's own factory makes once, in a dictionary of Darner's). `0`: it keeps the copied Settings icon. If anything about the title's texture code differs from build 1.0.2.1, the icon is left as it is anyway. |
 | `DARNER_ADVISOR` | `0`, `1` | `0` | F1 > Display and info > What limits FPS (F2). A box at the top says what holds the frame rate back and what may help; F2 shows or hides it. Not the base's `DARNER_NO_ADVISOR` (the log's start checks). |
 | `DARNER_ADVISOR_FIRST` | `0` | unset (on) | The advisor shows by itself for a minute on the first start of each build (a mark under `%LOCALAPPDATA%\darner\advisor-shown\`, or `DARNER_HOME`); `0`: never by itself. |
