@@ -23,6 +23,27 @@ const ADD_CASH_CODE: &str = "4D 85 C9 0F 8F ?? ?? ?? ?? 8B 05 41 04 94 09 89 02 
 const NO_TRANSACTION: usize = 0xab3_cd80;
 const CASH_KIND: u32 = 0x7c40_7083;
 const CASH_REASON: u32 = 0xbc94_03c8;
+/// The weapon inventory's add (`(weapons, &transaction, &desc, &callbacks)`; the weapons are
+/// the inventory's at +0x190). The desc: 1 at +0x28 and +0x2c, the weapon id at +0x64, the
+/// inventory it goes to at +0x6c (0: where the title puts it, which is on the character,
+/// on the wheel, with its ammo), the reason at +0x70, the slot hash at +0x78 and 2 at +0x7c.
+const WEAPON_ADD: usize = 0x2ee_4c60;
+const WEAPON_ADD_CODE: &str = "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC D8 00 00 00";
+/// Its ammo add: `(weapons, &transaction, weapon id, amount i64, reason)`, the ammo the weapon
+/// takes; the title caps the amount at what the weapon can carry.
+const AMMO_ADD: usize = 0x2ee_4ff0;
+const AMMO_ADD_CODE: &str = "41 56 56 57 53 48 83 EC 38 48 89 CB 44 89 C1 4C 89 CE";
+/// The ammo given with a weapon: more than any carries, so each is filled.
+const AMMO: i64 = 999;
+/// The reason the title's loadouts give with (`joaat("LoadOut")`).
+const LOADOUT_REASON: u32 = 0x0665_32dd;
+/// A character's inventory from its id (`[ped + 0x9c]`), as the title's own give finds it.
+const INVENTORY_OF: usize = 0x4dd_470;
+const INVENTORY_OF_CODE: &str = "48 83 EC 28 E8 17 00 00 00 48 85 C0 74 09 48 8B 40 18 48 83 C4 28 C3";
+const WEAPONS_AT: usize = 0x190;
+/// The reason the title adds a weapon with, and its slot hash.
+const WEAPON_REASON: u32 = 0xbc94_03c8;
+const WEAPON_SLOT: u32 = 0xa121_2100;
 /// The cheat dispatcher; its handler table is found from it (`lea rcx, [table]`
 /// 27 bytes in).
 const CHEAT_DISPATCH: usize = 0x301_35f0;
@@ -51,6 +72,7 @@ pub(super) const CASH: [(&str, u64); 3] = [("add_cash_10k", 10_000), ("add_cash_
 
 static CHECKED: AtomicBool = AtomicBool::new(false);
 static CASH_OK: AtomicBool = AtomicBool::new(false);
+static WEAPONS_OK: AtomicBool = AtomicBool::new(false);
 static CHEATS_OK: AtomicBool = AtomicBool::new(false);
 
 /// A vehicle asked for: its model held until it is in, then looked for until it shows up
@@ -121,6 +143,10 @@ fn check() {
     }
     CHECKED.store(true, Ordering::Relaxed);
     CASH_OK.store(code_at(ADD_CASH, ADD_CASH_CODE) && code_at(INVENTORY_OWNER, INVENTORY_OWNER_CODE), Ordering::Relaxed);
+    WEAPONS_OK.store(
+        code_at(WEAPON_ADD, WEAPON_ADD_CODE) && code_at(AMMO_ADD, AMMO_ADD_CODE) && code_at(INVENTORY_OF, INVENTORY_OF_CODE),
+        Ordering::Relaxed,
+    );
     CHEATS_OK.store(code_at(CHEAT_DISPATCH, CHEAT_DISPATCH_CODE) && spawner().is_some(), Ordering::Relaxed);
     tracing::info!(cash = CASH_OK.load(Ordering::Relaxed), vehicles = CHEATS_OK.load(Ordering::Relaxed), "trainer: direct options");
 }
@@ -192,7 +218,7 @@ pub(super) fn spawn(t: &mut Thread, key: u64) -> &'static str {
 }
 
 /// The vehicle nearest the player (within [`SPAWN_REACH`]).
-fn nearest(c: &Ctx) -> Option<[u64; 2]> {
+pub(super) fn nearest(c: &Ctx) -> Option<[u64; 2]> {
     let at = ent(N::GetEntityCoords, c.ped, &[0])?;
     closest_to([at[0], at[1]], SPAWN_REACH)
 }
@@ -296,6 +322,59 @@ fn add_cash(amount: u64) -> &'static str {
     let add: extern "system" fn(usize, *mut u32, u32, u64, u32, *mut u8) = unsafe { std::mem::transmute(b + ADD_CASH) };
     add(wallet, &mut done, CASH_KIND, amount, CASH_REASON, &mut flag);
     if done == none { "trainer.done.wallet_refused" } else { "trainer.done.cash_added" }
+}
+
+/// Gives weapon `id` (one of `super::weapons::CLASSES`) to the played character, with its
+/// ammo: added to their weapon inventory as the title adds one.
+pub(super) fn give_weapon(id: u32) -> &'static str {
+    check();
+    if !WEAPONS_OK.load(Ordering::Relaxed) {
+        return "trainer.done.not_matched";
+    }
+    match add_weapon(id) {
+        Some(true) => "trainer.done.weapon_given",
+        Some(false) => "trainer.done.weapon_refused",
+        None => "trainer.done.not_done",
+    }
+}
+
+/// Adds weapon `id` to the player's weapon inventory; `None` when there is no player or
+/// inventory to add it to, else whether the title took it.
+fn add_weapon(id: u32) -> Option<bool> {
+    let b = base();
+    let ped = read::<usize>(b + PLAYER_PED).filter(|&p| plausible(p))?;
+    let pid = read::<u32>(ped + 0x9c).filter(|id| id & 0x1ffff != 0x1ffff)?;
+    let none = read::<u32>(b + NO_TRANSACTION)?;
+    // SAFETY: checked by its code bytes; the title's own give calls it with the ped's id.
+    let inventory_of: extern "system" fn(u32) -> usize = unsafe { std::mem::transmute(b + INVENTORY_OF) };
+    let inventory = inventory_of(pid);
+    if !plausible(inventory) {
+        return None;
+    }
+    #[repr(C, align(16))]
+    struct Desc([u8; 0x90]);
+    #[repr(C, align(16))]
+    struct Callbacks([u8; 0x110]);
+    let mut desc = Desc([0; 0x90]);
+    for (at, v) in [(0x28, 1), (0x2c, 1), (0x64, id), (0x70, WEAPON_REASON), (0x78, WEAPON_SLOT), (0x7c, 2)] {
+        desc.0[at..at + 4].copy_from_slice(&u32::to_le_bytes(v));
+    }
+    // Empty callbacks: none is called.
+    let callbacks = Callbacks([0; 0x110]);
+    let mut transaction = none;
+    // SAFETY: checked by its code bytes; on the script thread, with the arguments the title's
+    // own callers pass.
+    let add: extern "system" fn(usize, *mut u32, *const Desc, *const Callbacks) = unsafe { std::mem::transmute(b + WEAPON_ADD) };
+    add(inventory + WEAPONS_AT, &mut transaction, &desc, &callbacks);
+    let given = transaction != none;
+    // Its ammo, filled (a full weapon takes none).
+    // SAFETY: checked by its code bytes; on the script thread, on the same weapons.
+    let add_ammo: extern "system" fn(usize, *mut u32, u32, i64, u32) = unsafe { std::mem::transmute(b + AMMO_ADD) };
+    let mut transaction = none;
+    add_ammo(inventory + WEAPONS_AT, &mut transaction, id, AMMO, LOADOUT_REASON);
+    let ammo = transaction != none;
+    tracing::info!(weapon = format_args!("{id:#x}"), given, ammo, "trainer: weapon given");
+    Some(given || ammo)
 }
 
 /// How far the road may be for a spawned vehicle to be put on it (else it stays in front).

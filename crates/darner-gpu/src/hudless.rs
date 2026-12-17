@@ -37,6 +37,27 @@ use crate::pipeline::host::HostPipeline;
 /// blake3's first 16 hex digits), as an earlier fork names the same draw.
 pub(crate) const INTERFACE_COMPOSITE: [&str; 2] = ["0602c2384acbb3b2", "a78d088fa55aa495"];
 
+/// The trainer's Hide HUD (`set_interface_hidden`): the title's interface composite is not drawn,
+/// so the frame is presented without the interface (Darner's own overlay is drawn after it).
+static HIDE_INTERFACE: AtomicBool = AtomicBool::new(false);
+
+/// Hides the title's interface (its HUD, map and menus) or shows it again.
+pub fn set_interface_hidden(on: bool) {
+    HIDE_INTERFACE.store(on, Ordering::Relaxed);
+}
+
+/// Whether the title's interface is hidden ([`set_interface_hidden`]).
+#[inline]
+pub(crate) fn interface_hidden() -> bool {
+    HIDE_INTERFACE.load(Ordering::Relaxed)
+}
+
+/// Whether a draw with `pipeline` is the title's interface composite: one triangle (`triangle`)
+/// drawn with both of [`INTERFACE_COMPOSITE`]'s shaders.
+pub(crate) fn is_interface_composite(pipeline: &HostPipeline, triangle: bool) -> bool {
+    triangle && INTERFACE_COMPOSITE.iter().all(|hash| pipeline.stages.iter().any(|s| s.shader.hash == *hash))
+}
+
 /// Whether draws are looked at for the colour without the interface:
 /// frame generation is on (`crate::dlssfg`), and the capture has not been
 /// switched off with `DARNER_FG_HUDLESS=0` (the escape hatch if the composite
@@ -126,8 +147,7 @@ pub(crate) fn before_target_draw(list: &HostList, target: This, pipeline: &HostP
     if !SHOWN.iter().any(|s| s.load(Ordering::Relaxed) == shown) {
         return;
     }
-    let composite =
-        triangle && INTERFACE_COMPOSITE.iter().all(|hash| pipeline.stages.iter().any(|s| s.shader.hash == *hash));
+    let composite = is_interface_composite(pipeline, triangle);
     if !composite {
         HUD_COUNTS[HUD_OTHERS].fetch_add(1, Ordering::Relaxed);
         static SEEN: Mutex<Vec<usize>> = Mutex::new(Vec::new());

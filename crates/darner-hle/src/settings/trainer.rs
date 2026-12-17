@@ -29,22 +29,68 @@ pub(super) fn is_spawn(k: usize) -> bool {
     Section::ALL.get(k) == Some(&Section::Spawn)
 }
 
-/// The vehicle picked in each class (`crate::trainer::VEHICLE_CLASSES`).
-static PICKED: [AtomicU16; 32] = [const { AtomicU16::new(0) }; 32];
+/// Weapons' page: a row per class of weapon, then its options.
+pub(super) fn is_weapons(k: usize) -> bool {
+    Section::ALL.get(k) == Some(&Section::Weapons)
+}
+
+/// The one picked in each class: the vehicle classes (`crate::trainer::VEHICLE_CLASSES`),
+/// then the weapon classes (`crate::trainer::WEAPON_CLASSES`).
+static PICKED: [AtomicU16; 48] = [const { AtomicU16::new(0) }; 48];
 
 pub(super) fn vehicle_classes() -> usize {
     trainer::VEHICLE_CLASSES.len().min(PICKED.len())
 }
 
-pub(super) fn class_label(c: usize) -> String {
-    t(&format!("trainer.vehicles.{}", trainer::VEHICLE_CLASSES[c].key))
+/// The weapon classes' rows: they follow the vehicle classes in [`PICKED`].
+pub(super) fn weapon_classes() -> std::ops::Range<usize> {
+    let start = vehicle_classes();
+    start..(start + trainer::WEAPON_CLASSES.len()).min(PICKED.len())
 }
 
-/// A class's vehicles' names and the one picked.
+/// The loadouts' row (`crate::trainer::LOADOUTS`): it follows the weapon classes.
+pub(super) fn loadout_row() -> usize {
+    weapon_classes().end
+}
+
+/// Whether class `c` gives weapons (a weapon class or the loadouts) rather than spawning.
+pub(super) fn gives_weapons(c: usize) -> bool {
+    weapon_class(c).is_some() || c == loadout_row()
+}
+
+/// Class `c`'s weapon class, when it is one.
+pub(super) fn weapon_class(c: usize) -> Option<&'static trainer::WeaponClass> {
+    c.checked_sub(vehicle_classes()).and_then(|w| trainer::WEAPON_CLASSES.get(w))
+}
+
+pub(super) fn class_label(c: usize) -> String {
+    if c == loadout_row() {
+        return t("trainer.loadouts");
+    }
+    match weapon_class(c) {
+        Some(w) => t(&format!("trainer.weapons.{}", w.key)),
+        None => t(&format!("trainer.vehicles.{}", trainer::VEHICLE_CLASSES[c].key)),
+    }
+}
+
+/// A class's row's about and how-to: a weapon's or a vehicle's.
+pub(super) fn class_about(c: usize) -> (&'static str, &'static str) {
+    if c == loadout_row() {
+        ("trainer.loadouts.about", "trainer.loadouts.how")
+    } else if weapon_class(c).is_some() {
+        ("trainer.weapons.about", "trainer.weapons.how")
+    } else { ("trainer.vehicles.about", "trainer.vehicles.how") }
+}
+
+/// A class's names and the one picked.
 pub(super) fn class_values(c: usize) -> (Vec<String>, usize) {
-    let all = trainer::VEHICLE_CLASSES[c].vehicles;
-    let at = (PICKED[c].load(Ordering::Relaxed) as usize).min(all.len().saturating_sub(1));
-    (all.iter().map(|v| v.0.to_owned()).collect(), at)
+    let names: Vec<String> = match weapon_class(c) {
+        None if c == loadout_row() => trainer::LOADOUTS.iter().map(|l| t(&format!("trainer.loadouts.{}", l.key))).collect(),
+        Some(w) => w.weapons.iter().map(|v| v.0.to_owned()).collect(),
+        None => trainer::VEHICLE_CLASSES[c].vehicles.iter().map(|v| v.0.to_owned()).collect(),
+    };
+    let at = (PICKED[c].load(Ordering::Relaxed) as usize).min(names.len().saturating_sub(1));
+    (names, at)
 }
 
 pub(super) fn pick_vehicle(c: usize, at: usize) {
@@ -53,6 +99,9 @@ pub(super) fn pick_vehicle(c: usize, at: usize) {
 
 /// The stage's locale key while class `c`'s picked vehicle is being spawned.
 pub(super) fn spawn_stage_of(c: usize) -> Option<&'static str> {
+    if gives_weapons(c) {
+        return None;
+    }
     let (key, stage) = trainer::spawn_stage()?;
     let (_, at) = class_values(c);
     (trainer::VEHICLE_CLASSES[c].vehicles.get(at)?.2 == key).then_some(match stage {
@@ -68,6 +117,14 @@ pub(super) fn spawn_picked(c: usize) -> String {
         return t("trainer.not_ready");
     }
     let (names, at) = class_values(c);
+    if c == loadout_row() {
+        trainer::give_loadout(at);
+        return darner_core::i18n::format("trainer.loadouts.note", &[&names[at]]);
+    }
+    if let Some(w) = weapon_class(c) {
+        trainer::give_weapon(w.weapons[at].1);
+        return darner_core::i18n::format("trainer.weapons.note", &[&names[at]]);
+    }
     trainer::spawn_vehicle(trainer::VEHICLE_CLASSES[c].vehicles[at].2);
     darner_core::i18n::format("trainer.spawn.note", &[&names[at]])
 }
@@ -92,7 +149,7 @@ pub(super) fn has_hotkey(i: usize) -> bool {
 /// The options on page `k`: a section's, or [`BOUND`]'s.
 pub(super) fn fold_items(k: usize) -> Vec<usize> {
     match Section::ALL.get(k) {
-        Some(&section) => (0..ACTIONS.len()).filter(|&i| ACTIONS[i].section == section).collect(),
+        Some(&section) => (0..ACTIONS.len()).filter(|&i| ACTIONS[i].section == section && !trainer::in_group(i)).collect(),
         None => (0..ACTIONS.len()).filter(|&i| has_hotkey(i)).collect(),
     }
 }
@@ -116,8 +173,12 @@ pub(super) fn fold_value(k: usize) -> String {
     let Some(&section) = Section::ALL.get(k) else {
         return darner_core::i18n::format("trainer.fold.bound_value", &[&fold_items(k).len()]);
     };
-    let all: Vec<usize> = (0..ACTIONS.len()).filter(|&i| ACTIONS[i].section == section).collect();
-    let on = all.iter().filter(|&&i| trainer::is_on(i)).count();
+    let all: Vec<usize> = (0..ACTIONS.len()).filter(|&i| ACTIONS[i].section == section && !trainer::in_group(i)).collect();
+    let on = all.iter().filter(|&&i| trainer::is_on(i) || trainer::group_is_on(i)).count();
+    if is_weapons(k) {
+        let n: usize = trainer::WEAPON_CLASSES.iter().map(|c| c.weapons.len()).sum();
+        return darner_core::i18n::format("trainer.fold.weapons", &[&n, &all.len()]);
+    }
     darner_core::i18n::format("trainer.fold.value", &[&all.len(), &on])
 }
 
@@ -163,7 +224,7 @@ fn save(settings: &Path) -> Result<(), String> {
 pub(super) fn sections() -> Vec<(&'static str, Vec<usize>)> {
     Section::ALL
         .iter()
-        .map(|&s| (s.locale_key(), (0..ACTIONS.len()).filter(|&i| ACTIONS[i].section == s).collect()))
+        .map(|&s| (s.locale_key(), (0..ACTIONS.len()).filter(|&i| ACTIONS[i].section == s && !trainer::in_group(i)).collect()))
         .collect()
 }
 
@@ -181,8 +242,8 @@ pub(super) fn is_toggle(i: usize) -> bool {
 
 /// A row's values and the one it has: a switch's off and on, an action's run.
 pub(super) fn values(i: usize) -> (Vec<String>, usize) {
-    if trainer::is_weather(i) {
-        trainer::weather_names(i)
+    if trainer::is_list(i) {
+        trainer::list_names(i)
     } else if is_toggle(i) {
         (vec![t("menu.choice.off"), t("menu.choice.on")], usize::from(trainer::is_on(i)))
     } else {
@@ -206,6 +267,15 @@ pub(super) fn run(i: usize) -> String {
     }
     trainer::fire(i);
     darner_core::i18n::format("trainer.asked", &[&label(i)])
+}
+
+/// A list row stepped with left or right (back when `back`): the note. A row of switches is saved.
+pub(super) fn step(settings: &Path, i: usize, back: bool) -> String {
+    trainer::step_list(i, back);
+    if trainer::is_held_group(i) && let Err(e) = save(settings) {
+        return e;
+    }
+    label(i)
 }
 
 /// The notes under a row: the result of the last action and whether the trainer runs.
