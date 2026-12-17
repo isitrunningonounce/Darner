@@ -49,8 +49,6 @@ const DOCUMENTED_NOT_IN_SOURCE: &[(&str, &str)] = &[];
 /// a name, write its row in `docs/environment-variables.md` from what its reader does.
 /// Sorted.
 const NOT_YET_DOCUMENTED: &[&str] = &[
-    "DARNER_DUALSENSE",
-    "DARNER_GPU_UPLOAD",
     "DARNER_MENU_CONSOLE",
     "DARNER_MENU_DLSS",
     "DARNER_MENU_FG_TYPE",
