@@ -2750,7 +2750,28 @@ pub(crate) fn reset_defaults() -> Result<PathBuf, String> {
 /// the mouse and are left out, so their prompts keep the stick's picture.
 pub fn bound_keys() -> Vec<(darner_core::pad::PadControl, Vec<u8>)> {
     let cfg = load_config();
-    bound_keys_of(&cfg)
+    menu_keys_first(bound_keys_of(&cfg))
+}
+
+/// A and B as the menus read them: Enter and Backspace (Confirm and Back) shown first when
+/// they are bound. The prompts are drawn once, and A and B are mostly SELECT and BACK in
+/// menus; in play their first keys (Shift, R in the Darner layout) still work.
+fn menu_keys_first(mut bound: Vec<(darner_core::pad::PadControl, Vec<u8>)>) -> Vec<(darner_core::pad::PadControl, Vec<u8>)> {
+    use darner_core::pad::PadControl as C;
+    const VK_BACK: u8 = 0x08;
+    const VK_RETURN: u8 = 0x0D;
+    for (control, keys) in &mut bound {
+        let menu = match control {
+            C::A => VK_RETURN,
+            C::B => VK_BACK,
+            _ => continue,
+        };
+        if let Some(at) = keys.iter().position(|&k| k == menu) {
+            let k = keys.remove(at);
+            keys.insert(0, k);
+        }
+    }
+    bound
 }
 
 fn bound_keys_of(cfg: &Bindings) -> Vec<(darner_core::pad::PadControl, Vec<u8>)> {
@@ -5312,6 +5333,20 @@ mod tests {
         assert_eq!(keys_of(&bound, C::LeftStickUp), vec![b'W']);
         // The mouse is the right stick: no keys, so its prompts stay a stick.
         assert!(keys_of(&bound, C::RightStickUp).is_empty());
+    }
+
+    #[test]
+    fn prompts_show_enter_and_backspace_for_a_and_b() {
+        use darner_core::pad::PadControl as C;
+        let bound = menu_keys_first(bound_keys_of(&default_bindings()));
+        assert_eq!(keys_of(&bound, C::A), vec![0x0D, 0x10]);
+        assert_eq!(keys_of(&bound, C::Y), vec![b'F'], "other controls keep their order");
+        // The Darner layout's lists: the stand-in keys first, Confirm/Back after.
+        let darner = menu_keys_first(vec![(C::A, vec![0x10, 0x0D]), (C::B, vec![b'R', 0x08]), (C::X, vec![0x20])]);
+        assert_eq!(keys_of(&darner, C::A), vec![0x0D, 0x10]);
+        assert_eq!(keys_of(&darner, C::B), vec![0x08, b'R']);
+        // Back cleared: B keeps R.
+        assert_eq!(keys_of(&menu_keys_first(vec![(C::B, vec![b'R'])]), C::B), vec![b'R']);
     }
 
     #[test]
