@@ -124,8 +124,10 @@ pub(crate) const ROWS: &[Row] = &[
     // "Crouch (B)": crouches only; Cancel backs out.
     row(&["b", "reload"], b'R', c::DUCK, 0, 0, &[]),
     row(&["cancel"], 0x08, MENU_ONLY, MENU_ONLY, MENU_ONLY, B),
-    // "Enter vehicle (Y)" (entering and hijacking are one game action)
-    row(&["y", "enter_vehicle"], b'F', c::ENTER, c::VEH_EXIT, c::VEH_EXIT, &[c::FRONTEND_Y, c::SCRIPT_RUP]),
+    // "Enter vehicle (Y)": on foot the pad's Y itself, which enters and hijacks and also
+    // works the prompts that read Y there (the trunk: the ENTER action alone left it shut
+    // on Classic PC and Custom, 2026-12-17); in a vehicle the exit action.
+    row(&["y", "enter_vehicle"], b'F', 0, c::VEH_EXIT, c::VEH_EXIT, &[c::FRONTEND_Y, c::SCRIPT_RUP]),
     // "Interact (D-pad Right)"
     row(&["interact"], b'E', c::CONTEXT, 0, 0, &[c::FRONTEND_RIGHT, c::SCRIPT_PAD_RIGHT]),
     // "Cover / Next inventory (RB)"
@@ -350,10 +352,11 @@ mod tests {
     #[test]
     fn rows_follow_the_place_and_go_quiet_when_off() {
         let rows = keys_of(&["enter_vehicle"], b"F");
-        assert_eq!(poll(&rows, &[key(b'F')], 0, Place::OnFoot, true, false).controls[0], c::ENTER);
+        // On foot F presses the pad's Y (the trunk and other Y prompts read it): not claimed.
+        assert_eq!(poll(&rows, &[key(b'F')], 0, Place::OnFoot, true, false), Held::default());
         assert_eq!(poll(&rows, &[key(b'F')], 0, Place::Vehicle, true, false).controls[0], c::VEH_EXIT);
         // Bound, not held: claimed, nothing held.
-        let idle = poll(&rows, &[], 0, Place::OnFoot, true, false);
+        let idle = poll(&rows, &[], 0, Place::Vehicle, true, false);
         assert!(idle.controls.is_empty() && idle.claimed == b"F");
         // Off (no hook, a menu, the phone): the pad buttons as before.
         assert_eq!(poll(&rows, &[key(b'F')], 0, Place::OnFoot, false, false), Held::default());

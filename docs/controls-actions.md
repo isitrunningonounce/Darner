@@ -23,7 +23,7 @@ In the Classic PC and Custom layouts, the rows named after a pad button
 (`Jump (A)`, `Crouch (B)`, `Enter vehicle (Y)`, …) also work
 the game's own action, not the button (`mouse::direct`). While the key is held,
 Darner holds the row's action for where the player is (A: `JUMP` on foot;
-B: `DUCK` on foot; Y: `ENTER` / `VEH_EXIT`; LS: `SPRINT` on foot; RB: `COVER`; RS: `LOOK_BEHIND`; LS+RS: `SPECIAL_ABILITY`;
+B: `DUCK` on foot; Y: the pad's Y on foot (the trunk and other Y prompts read it; `ENTER` alone left the trunk shut) / `VEH_EXIT`; LS: `SPRINT` on foot; RB: `COVER`; RS: `LOOK_BEHIND`; LS+RS: `SPECIAL_ABILITY`;
 View: `NEXT_CAMERA`; Menu: `FRONTEND_PAUSE`; Map: `MAP`; D-pad Up: `PHONE`;
 D-pad Right and Interact: `CONTEXT`; the handbrake row `VEH_HANDBRAKE`; the
 pilot's yaw and fire `VEH_FLY_YAW_*` / `VEH_FLY_ATTACK`) together with its
