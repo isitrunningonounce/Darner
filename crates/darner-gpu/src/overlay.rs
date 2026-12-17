@@ -702,7 +702,7 @@ fn picture(
             Some((number, picture, inset))
         }
         Content::Painted(paint) => {
-            let (width, height, pixels) = paint(output.0, output.1)?;
+            let (width, height, pixels) = painted(place, number, output, paint)?;
             if width == 0 || height == 0 || pixels.len() != (width * height) as usize {
                 return None;
             }
@@ -712,6 +712,44 @@ fn picture(
             Some((number, squeeze(picture, squeeze_by.0, squeeze_by.1), 0))
         }
     }
+}
+
+/// A painting under way off the present's thread: the panel's number, the output, and the
+/// thread painting it.
+struct Painting {
+    number: u64,
+    output: (u32, u32),
+    job: std::thread::JoinHandle<Option<(u32, u32, Vec<[u8; 4]>)>>,
+}
+
+static PAINTING: [Mutex<Option<Painting>>; 8] = [const { Mutex::new(None) }; 8];
+
+/// The picture `paint` paints for panel `number` on `output`, painted on a thread of its
+/// own: a menu at 4K takes 60 to 80 ms to paint, and painted on the present's thread every
+/// step through the menu held a frame that long (anth_iv, 12-17). None while it paints; the
+/// place keeps showing what it showed. `DARNER_PAINT_SYNC=1` paints on the present's thread.
+fn painted(place: Place, number: u64, output: (u32, u32), paint: Painter) -> Option<(u32, u32, Vec<[u8; 4]>)> {
+    static SYNC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *SYNC.get_or_init(|| std::env::var("DARNER_PAINT_SYNC").is_ok_and(|v| v.trim() == "1")) {
+        return paint(output.0, output.1);
+    }
+    let mut slot = PAINTING[place as usize].lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(p) = slot.as_ref() {
+        if !p.job.is_finished() {
+            return None;
+        }
+        let p = slot.take().expect("a painting");
+        let done = p.job.join().ok().flatten();
+        if p.number == number && p.output == output {
+            return done;
+        }
+    }
+    let job = std::thread::Builder::new()
+        .name("darner-paint".into())
+        .spawn(move || paint(output.0, output.1))
+        .ok()?;
+    *slot = Some(Painting { number, output, job });
+    None
 }
 
 /// `picture` made `fx` as wide and `fy` as high, each pixel the mean of what it covers:

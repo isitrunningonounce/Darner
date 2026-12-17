@@ -2543,6 +2543,23 @@ fn the_column_is_narrow_and_full_height() {
     assert!(c.0 > 1920 / 2);
 }
 
+/// `cargo test -- --ignored --nocapture paint_time_box_and_column`: how long one paint takes at 4K.
+#[cfg(test)]
+#[test]
+#[ignore]
+fn paint_time_box_and_column() {
+    for dock in [false, true] {
+        let mut v = tests_view();
+        v.dock = dock;
+        let _ = paint_scaled(&v, (3840, 2160), 2160);
+        let t = std::time::Instant::now();
+        for _ in 0..10 {
+            let _ = paint_scaled(&v, (3840, 2160), 2160);
+        }
+        println!("PAINT dock={dock}: {:.1} ms a paint", t.elapsed().as_secs_f64() * 100.0);
+    }
+}
+
 /// `DARNER_MENU_PICTURE_OUT=<file.ppm> cargo test -- --ignored menu_picture_long`: a row
 /// whose description is longer than the panel, with the Now and Waiting cards.
 #[cfg(test)]
