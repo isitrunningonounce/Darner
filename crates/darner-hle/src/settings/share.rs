@@ -174,7 +174,12 @@ pub(super) fn render(entries: &[Entry]) -> String {
                 out.push_str(&format!("\n[{section}]\n"));
                 any = true;
             }
-            out.push_str(&format!("{} = {}\n", e.key, e.value));
+            // A key row's label beside it: the file's names are the layout's old ones
+            // (`sprint` is "Jump / Confirm (A)", `crouch` "Sprint / Horn (LS)").
+            match mouse::CONTROLS.iter().find(|m| section == CONTROLS_SECTION && m.key == e.key) {
+                Some(m) => out.push_str(&format!("{} = {}  ; {}\n", e.key, e.value, m.label)),
+                None => out.push_str(&format!("{} = {}\n", e.key, e.value)),
+            }
         }
     }
     out
@@ -1145,6 +1150,16 @@ mod tests {
         assert!(plan.controls.profile.is_some() && plan.controls.sensitivity.is_none() && plan.controls.keyboard_driving.is_none());
         assert_eq!(plan.controls.binds.len(), 3);
         assert_eq!(plan.controller.len(), 1);
+    }
+
+
+    #[test]
+    fn key_rows_carry_their_labels_and_still_import() {
+        let text = render(&[entry(CONTROLS_SECTION, "sprint", "Space"), entry(CONTROLS_SECTION, "crouch", "Shift")]);
+        assert!(text.contains("sprint = Space  ; Jump / Confirm (A)\n"), "{text}");
+        assert!(text.contains("crouch = Shift  ; Sprint / Horn (LS)\n"), "{text}");
+        let plan = plan(&parse(&text).unwrap());
+        assert_eq!(plan.controls.binds, vec![("sprint", "Space".to_owned()), ("crouch", "Shift".to_owned())]);
     }
 
 }
