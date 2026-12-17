@@ -407,7 +407,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         // What the menu does (profiles, export, preload, save...) is on the action bar under
         // every tab ([`entries`]), not here.
         &[
-            ("look.section.menu", &["*see", "*text", "+menu_layout"]),
+            ("look.section.menu", &["*see", "*text", "+menu_layout", "+menu_graphs"]),
             ("look.section.folders", &["*home_folder", "*cache_folder"]),
             ("look.section.shaders", &["+preload_workers"]),
         ],
@@ -1138,7 +1138,7 @@ fn tabs(s: &State) -> Vec<Tab> {
                         "picture_preset"|"graphics_preset"|"aspect_ratio"|"ray_tracing"|"ray_reconstruction"|"sharpener"|"shadow_lift"
                         // The menu's own layout: never only in Expert, or a column with its
                         // switch out of reach leaves no way back (anth_iv, 12-17).
-                        |"menu_layout"),
+                        |"menu_layout"|"menu_graphs"),
                     Item::Neural(_)=>true,
                     Item::Heap=>false,
                     _=>true,
@@ -2721,6 +2721,11 @@ struct Words {
 
 /// The menu's layout: `middle`, `left` or `right` (the menu's file, else
 /// `DARNER_MENU_LAYOUT`).
+/// Whether the Frame ms / GPU % / VRAM % graphs are drawn (Menu > Graphs; anth_iv, 12-17).
+fn menu_graphs(s: &State) -> bool {
+    menu::value(s, "menu_graphs").or_else(|| std::env::var("DARNER_MENU_GRAPHS").ok()).is_none_or(|v| v.trim() != "0")
+}
+
 fn menu_layout(s: &State) -> String {
     menu::value(s, "menu_layout").or_else(|| std::env::var("DARNER_MENU_LAYOUT").ok()).unwrap_or_default()
 }
@@ -3478,7 +3483,7 @@ fn view(s: &State) -> View {
         preview: !s.menu.look.expert && !studio::active(s) && !super::tools::list_open()
             && s.menu.look.choosing.is_none() && matches!(subject,Some(Item::Opt(o)) if matches!(s.opts[o].when(s.live),When::Now|When::Reset)),
         scale: s.menu.look.studio.scale.max(1),
-        graph: if s.menu.look.expert {s.menu.look.studio.graph.clone()}else{vec![]},
+        graph: if s.menu.look.expert && menu_graphs(s) {s.menu.look.studio.graph.clone()}else{vec![]},
         compact: !s.menu.look.expert && (s.menu.look.footer_menu || s.menu.look.bar.is_none() && s.menu.look.open.is_none()),
         expert: s.menu.look.expert,
         presets: match list.first() {

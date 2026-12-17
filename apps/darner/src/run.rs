@@ -1234,10 +1234,11 @@ fn controls_choices(value: &dyn Fn(&str) -> Option<String>) {
 /// [`controls_choices`]' variables from the menu's values (`value`): those
 /// that differ from the default.
 fn controls_menu_vars(value: &dyn Fn(&str) -> Option<String>) -> Vec<(&'static str, &'static str, String)> {
-    let rows: [(&str, &'static str, fn(&str) -> Option<String>); 12] = [
+    let rows: [(&str, &'static str, fn(&str) -> Option<String>); 13] = [
         ("mouse_capture", "DARNER_MOUSE_CAPTURE", |v| (v == "0").then(|| "0".to_owned())),
         ("menu_mouse", "DARNER_MENU_MOUSE", |v| (v == "0").then(|| "0".to_owned())),
         ("menu_layout", "DARNER_MENU_LAYOUT", |v| (v == "left" || v == "right").then(|| v.to_owned())),
+        ("menu_graphs", "DARNER_MENU_GRAPHS", |v| (v == "0").then(|| "0".to_owned())),
         ("bindings_only", "DARNER_BINDINGS_ONLY", |v| (v == "1").then(|| "1".to_owned())),
         ("wheel_hold", "DARNER_WHEEL_HOLD", |v| (v == "1").then(|| "1".to_owned())),
         ("wheel_sensitivity", "DARNER_WHEEL_SENS", |v| v.parse::<f32>().ok()
