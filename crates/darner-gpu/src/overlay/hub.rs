@@ -4,11 +4,15 @@
 //! (credited in NOTICE.md): the title and filter tabs at the top, eight rows a
 //! page on the left with a scroll bar, the selected achievement on the right,
 //! overall progress and gamerscore under it, the button prompts at the bottom.
-//! The background is a plain gradient in the pause menu's colours (no game art).
+//! The background is the source's picture when it is built in or set
+//! ([`set_background`]), else a gradient in the pause menu's colours. Pad
+//! prompts are the source's Xbox or PlayStation button pictures
+//! (`hub_glyphs`), keys are key caps.
 
 use std::sync::{Arc, Mutex};
 
 use super::dfont::{Canvas, Face, Rgb, mix};
+use super::hub_glyphs as glyphs;
 
 /// One row of the list.
 #[derive(Clone, Debug, PartialEq)]
@@ -65,10 +69,110 @@ pub struct HubView {
     /// The footer: the primary action's caption (pin/unpin) and Back's.
     pub primary: Option<String>,
     pub back: String,
-    /// Pad prompts (LB, RB, A, B) or keys (Q, E, Enter, Esc).
-    pub controller: bool,
+    /// Pad prompts (LB, RB, A, B) as Xbox or PlayStation buttons, or keys (Q, E, Enter, Esc).
+    pub prompts: Prompts,
     /// A line under the list (a save failure), may be empty.
     pub note: String,
+}
+
+/// What the prompts show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Prompts {
+    #[default]
+    Keys,
+    Xbox,
+    PlayStation,
+}
+
+/// The four prompts the page uses.
+#[derive(Clone, Copy)]
+enum Button {
+    Prev,
+    Next,
+    Select,
+    Back,
+}
+
+impl Prompts {
+    fn key(self, b: Button) -> &'static str {
+        match b {
+            Button::Prev => "Q",
+            Button::Next => "E",
+            Button::Select => "Enter",
+            Button::Back => "Esc",
+        }
+    }
+
+    /// The button's picture, straight-alpha BGRA `glyphs::SIDE` square; none for keys.
+    fn glyph(self, b: Button) -> Option<&'static [u8]> {
+        static DECODED: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
+        let all = DECODED.get_or_init(|| {
+            [glyphs::XB_LB, glyphs::XB_RB, glyphs::XB_A, glyphs::XB_B, glyphs::PS_LB, glyphs::PS_RB, glyphs::PS_A, glyphs::PS_B]
+                .iter()
+                .map(|rle| glyphs::decode(rle))
+                .collect()
+        });
+        let set = match self {
+            Prompts::Keys => return None,
+            Prompts::Xbox => 0,
+            Prompts::PlayStation => 4,
+        };
+        all.get(set + b as usize).map(Vec::as_slice)
+    }
+}
+
+/// The background picture: width, height and BGR pixels.
+type Picture = (u32, u32, Arc<Vec<u8>>);
+
+static BACKGROUND: Mutex<Option<Picture>> = Mutex::new(None);
+/// The background scaled to the last output size painted.
+static SCALED: Mutex<Option<((u32, u32), Arc<Vec<u8>>)>> = Mutex::new(None);
+
+/// Sets the page's background picture (`w` x `h` BGR).
+pub fn set_background(w: u32, h: u32, bgr: Vec<u8>) {
+    if w == 0 || h == 0 || bgr.len() != (w * h * 3) as usize {
+        return;
+    }
+    *BACKGROUND.lock().unwrap_or_else(|e| e.into_inner()) = Some((w, h, Arc::new(bgr)));
+    *SCALED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// The background scaled to cover `w` x `h` (cut at the sides or top and bottom), once a size.
+fn background_for(w: u32, h: u32) -> Option<Arc<Vec<u8>>> {
+    let (sw, sh, src) = BACKGROUND.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    let mut scaled = SCALED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((size, px)) = scaled.as_ref()
+        && *size == (w, h)
+    {
+        return Some(px.clone());
+    }
+    let px = Arc::new(cover(&src, sw, sh, w, h));
+    *scaled = Some(((w, h), px.clone()));
+    Some(px)
+}
+
+/// `src` (`sw` x `sh` BGR) scaled, bilinear, to cover `w` x `h`, centred.
+fn cover(src: &[u8], sw: u32, sh: u32, w: u32, h: u32) -> Vec<u8> {
+    let s = (w as f32 / sw as f32).max(h as f32 / sh as f32);
+    let (ox, oy) = ((sw as f32 * s - w as f32) / 2.0, (sh as f32 * s - h as f32) / 2.0);
+    let mut out = vec![0u8; (w * h * 3) as usize];
+    for y in 0..h {
+        let v = ((y as f32 + 0.5 + oy) / s - 0.5).clamp(0.0, (sh - 1) as f32);
+        let (v0, fv) = (v as u32, v.fract());
+        let v1 = (v0 + 1).min(sh - 1);
+        for x in 0..w {
+            let u = ((x as f32 + 0.5 + ox) / s - 0.5).clamp(0.0, (sw - 1) as f32);
+            let (u0, fu) = (u as u32, u.fract());
+            let u1 = (u0 + 1).min(sw - 1);
+            let at = |uu: u32, vv: u32, c: u32| f32::from(src[((vv * sw + uu) * 3 + c) as usize]);
+            for c in 0..3 {
+                let top = at(u0, v0, c) * (1.0 - fu) + at(u1, v0, c) * fu;
+                let low = at(u0, v1, c) * (1.0 - fu) + at(u1, v1, c) * fu;
+                out[((y * w + x) * 3 + c) as usize] = (top * (1.0 - fv) + low * fv).round() as u8;
+            }
+        }
+    }
+    out
 }
 
 /// The pictures, by index: `ICON_SIDE` square straight-alpha BGRA, set once read.
@@ -202,7 +306,21 @@ impl Paint {
         }
     }
 
-    /// A button prompt: a light key cap with its name.
+    /// Prompt `b` with its left edge at `x`, centred on `mid`: the pad's button
+    /// picture `pad` high, or a key cap `key_h` high. Returns its width.
+    fn prompt(&mut self, prompts: Prompts, b: Button, x: f32, mid: f32, pad: f32, key_h: f32) -> f32 {
+        if let Some(bgra) = prompts.glyph(b) {
+            let (x0, y0, x1, _) = self.f.rect(x, mid - pad / 2.0, pad, pad);
+            self.c.image(bgra, glyphs::SIDE, (x0, y0, x1 - x0), 0.0, false);
+            return pad;
+        }
+        let key = prompts.key(b);
+        let w = if key.chars().count() > 2 { 48.0 } else { 31.0 };
+        self.badge(x, mid - key_h / 2.0, w, key_h, key);
+        w
+    }
+
+    /// A key cap with its name.
     fn badge(&mut self, x: f32, y: f32, w: f32, h: f32, key: &str) {
         self.rect(x, y, w, h, 5.0, INK, 1.0);
         self.rect(x + 1.5, y + 1.5, w - 3.0, h - 3.0, 3.7, PAPER, 1.0);
@@ -232,6 +350,10 @@ fn tab_boxes(n: usize) -> Vec<(f32, f32)> {
 
 fn background(p: &mut Paint) {
     let (w, h) = (p.c.width, p.c.height);
+    if let Some(bgr) = background_for(w, h) {
+        p.c.fill_bgr(&bgr);
+        return;
+    }
     let band = 6u32;
     let mut y = 0;
     while y < h {
@@ -254,11 +376,10 @@ pub fn paint(v: &HubView, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     background(&mut p);
     let icons = icons();
     let icons = icons.as_deref().map(Vec::as_slice);
-    let (prev, next, select, back) = if v.controller { ("LB", "RB", "A", "B") } else { ("Q", "E", "Enter", "Esc") };
 
     // Title and tabs.
     p.text(&v.title.to_uppercase(), 46.0, 25.0, 1000.0, 54.0, 36.0, (0xF8, 0xEF, 0xF8), true, Align::Left);
-    p.badge(47.0, 105.0, 31.0, 23.0, prev);
+    p.prompt(v.prompts, Button::Prev, 45.0, 116.5, 38.0, 23.0);
     let boxes = tab_boxes(v.tabs.len());
     for (i, (label, &(x, tw))) in v.tabs.iter().zip(&boxes).enumerate() {
         let active = i == v.tab;
@@ -271,7 +392,7 @@ pub fn paint(v: &HubView, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
         p.text(&label.to_uppercase(), x + 11.0, 98.0, tw - 22.0, 37.0, 21.0, col, true, Align::Centre);
     }
     let after = boxes.last().map_or(92.0, |&(x, tw)| x + tw + 12.0);
-    p.badge(after, 105.0, 31.0, 23.0, next);
+    p.prompt(v.prompts, Button::Next, after, 116.5, 38.0, 23.0);
 
     // The list.
     p.text(&v.count_left, 47.0, 172.0, 460.0, 34.0, 21.0, FG, true, Align::Left);
@@ -344,18 +465,18 @@ pub fn paint(v: &HubView, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
 
     // The footer, right-aligned: [primary] [badge]   [back] [badge].
     let mut right = 1866.0;
-    let mut item = |p: &mut Paint, caption: &str, key: &str| {
-        let bw = if v.controller { 29.0 } else { 48.0 };
+    let mut item = |p: &mut Paint, caption: &str, b: Button| {
+        let bw = if v.prompts == Prompts::Keys { if v.prompts.key(b).chars().count() > 2 { 48.0 } else { 31.0 } } else { 42.0 };
         let face = p.f.face(24.0, true);
         let tw = (p.c.text_width(caption, face) as f32 / p.f.s).ceil().clamp(1.0, 480.0) + 4.0;
         let bx = right - bw;
-        p.badge(bx, 1036.0 - 14.5, bw, 29.0, key);
+        p.prompt(v.prompts, b, bx, 1036.0, 42.0, 29.0);
         p.text(caption, bx - 11.0 - tw, 1036.0 - 22.5, tw, 42.0, 24.0, (0xFF, 0xF9, 0xFD), true, Align::Right);
         right = bx - 11.0 - tw - 20.0;
     };
-    item(&mut p, &v.back, back);
+    item(&mut p, &v.back, Button::Back);
     if let Some(primary) = &v.primary {
-        item(&mut p, primary, select);
+        item(&mut p, primary, Button::Select);
     }
     Some((p.c.width, p.c.height, p.c.rgba(CORNERS[2], 0xFF)))
 }
@@ -379,6 +500,32 @@ mod tests {
         let wide = super::Fit::new(3440, 1440);
         assert!((wide.s - 4.0 / 3.0).abs() < 1e-5);
         assert!((wide.x - (3440.0 - 2560.0) / 2.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_background_covers_the_output_and_keeps_its_middle() {
+        // 4 x 2, left half black, right half white, onto 2 x 2: cut at the sides.
+        let mut src = vec![0u8; 4 * 2 * 3];
+        for y in 0..2 {
+            for x in 2..4 {
+                for c in 0..3 {
+                    src[(y * 4 + x) * 3 + c] = 255;
+                }
+            }
+        }
+        let out = super::cover(&src, 4, 2, 2, 2);
+        assert_eq!(out.len(), 2 * 2 * 3);
+        assert!(out[0] < 128 && out[3] > 128, "{out:?}");
+    }
+
+    #[test]
+    fn pad_prompts_have_pictures_and_keys_none() {
+        use super::{Button, Prompts};
+        for b in [Button::Prev, Button::Next, Button::Select, Button::Back] {
+            assert!(Prompts::Xbox.glyph(b).is_some() && Prompts::PlayStation.glyph(b).is_some());
+            assert!(Prompts::Keys.glyph(b).is_none());
+        }
+        assert_ne!(Prompts::Xbox.glyph(Button::Select), Prompts::PlayStation.glyph(Button::Select));
     }
 
     #[test]

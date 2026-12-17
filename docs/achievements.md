@@ -53,7 +53,19 @@ The page covers the whole screen:
 While the page is open, the title gets no input. Pins are kept in
 `%LOCALAPPDATA%\darner\Achievements\pinned-achievements.txt`.
 
-Its background is a plain gradient in the pause menu's colours.
+The prompts show the pad's buttons once a pad is used on the page: PlayStation
+symbols where the game shows them (or after a DualSense or DualShock 4 is used),
+otherwise Xbox buttons. After a key, they show key caps.
+
+Its background is the source's picture (`background.png`, below), or a plain
+gradient in the pause menu's colours without it.
+
+## Turning them off
+
+F1 > Display and info > Achievements (`DARNER_ACHIEVEMENTS=0`) turns the whole
+feature off from the next start: the game's updates are not read, nothing is
+kept or shown, and the pause menu has no Achievements entry (its Darner menu
+entry stays). What was kept before stays in the progress file.
 
 ## Pictures
 
@@ -69,6 +81,10 @@ where to get them, `1.png` to `54.png`. Darner finds them:
   `%LOCALAPPDATA%\darner\Achievements\icons\1.png` to `54.png`.
 
 A missing picture is drawn as a simple mark.
+
+The page's background, `background.png` (1920 x 1080, the source's
+`pause-hub-background.rgb` saved as a PNG), is found the same way: in that
+folder when building, or `%LOCALAPPDATA%\darner\Achievements\background.png`.
 
 ## Translations
 

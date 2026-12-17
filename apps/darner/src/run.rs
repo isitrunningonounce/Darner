@@ -201,6 +201,8 @@ pub fn run(
             let _ = AUTO_AT_START.set(auto_prompt_style());
         }
         let styles = vec![Style::KeyCaps, Style::PlayStation];
+        // The achievements page's pad buttons follow the same choice.
+        darner_hle::achievements::hub::set_prompt_style(live_prompt_style);
         let pick: darner_game::prompts::hook::Pick = Box::new(live_prompt_style);
         if mouse::mnk_enabled() {
             darner_game::prompts::use_bound_keys(mouse::bound_keys());

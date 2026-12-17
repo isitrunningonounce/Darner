@@ -59,7 +59,7 @@ unsafe extern "system" fn set_body_string(call: *mut c_void, body: *const c_char
 /// The wrapper for `dll!name` at `address`, or `address` for any other import.
 /// A second, different address for the same function keeps the import as it was.
 fn wrap(dll: &str, name: &str, address: usize) -> usize {
-    if !dll.eq_ignore_ascii_case(LIBRARY) || address == 0 {
+    if !dll.eq_ignore_ascii_case(LIBRARY) || address == 0 || !super::enabled() {
         return address;
     }
     let (slot, hook) = match name {

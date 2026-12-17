@@ -18,6 +18,7 @@ mod dfont;
 pub mod display;
 pub mod dmenu;
 pub mod hub;
+mod hub_glyphs;
 mod dstats;
 mod font;
 pub mod perf;

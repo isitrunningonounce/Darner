@@ -1,7 +1,7 @@
 //! The achievements page's pictures (`src/achievements/icons.rs`), built into the
 //! program from a folder outside the repository: `DARNER_EMBED_ACH_ICONS_DIR`, else
 //! `achievement-icons` in `DARNER_EMBED_DLSS_DIR`, else in `target/CompatInputs`.
-//! The folder holds `1.png` to `54.png`; a missing one, or no folder, is left out
+//! The folder holds `1.png` to `54.png` and the page's `background.png`; a missing one, or no folder, is left out
 //! (the page then reads `%LOCALAPPDATA%\darner\Achievements\icons`, or draws a mark).
 
 fn main() {
@@ -35,6 +35,15 @@ fn main() {
         }
     }
     out.push_str("];\n");
+    let background = dir.join("background.png");
+    println!("cargo:rerun-if-changed={}", background.display());
+    match background.canonicalize().ok().filter(|p| p.is_file()) {
+        Some(path) => {
+            let path = path.to_str().expect("background path must be UTF-8");
+            out.push_str(&format!("pub(super) const EMBEDDED_BACKGROUND: Option<&[u8]> = Some(include_bytes!({path:?}));\n"));
+        }
+        None => out.push_str("pub(super) const EMBEDDED_BACKGROUND: Option<&[u8]> = None;\n"),
+    }
     if asked.is_some() && found == 0 {
         panic!("DARNER_EMBED_ACH_ICONS_DIR {} holds none of 1.png to 54.png", dir.display());
     }

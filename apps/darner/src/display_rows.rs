@@ -23,6 +23,7 @@ const ROWS: &[(&str, &str, fn(&str) -> Option<&'static str>)] = &[
         _ => None,
     }),
     ("keep_awake", "DARNER_KEEP_AWAKE", |v| (v == "0").then_some("0")),
+    ("achievements", "DARNER_ACHIEVEMENTS", |v| (v == "0").then_some("0")),
     ("pause_idle", "DARNER_PAUSE_IDLE_SECS", |v| match v {
         "60" => Some("60"),
         "300" => Some("300"),

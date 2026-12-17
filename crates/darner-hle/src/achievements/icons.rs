@@ -2,6 +2,8 @@
 //! (`build.rs`, from a folder outside the repository) or read from
 //! `%LOCALAPPDATA%\darner\Achievements\icons\<id>.png`, decoded by Windows' own
 //! imaging component into `SIZE` square straight-alpha BGRA. Credited in NOTICE.md.
+//! The page's background picture the same way: built in (`background.png` in
+//! that folder) or `%LOCALAPPDATA%\darner\Achievements\background.png`.
 
 use std::path::Path;
 
@@ -28,13 +30,38 @@ pub fn load() -> Vec<Option<Vec<u8>>> {
     icons
 }
 
+/// The page's background, as width, height and BGR pixels: built in first, then the file.
+pub fn background() -> Option<(u32, u32, Vec<u8>)> {
+    let picture = EMBEDDED_BACKGROUND.and_then(|bytes| decode_sized(Source::Bytes(bytes), None).ok()).or_else(|| {
+        let path = super::file()?.with_file_name("background.png");
+        path.is_file().then(|| decode_sized(Source::File(&path), None).ok()).flatten()
+    });
+    let Some((w, h, bgra)) = picture else {
+        tracing::info!("achievements: no background picture (a gradient instead)");
+        return None;
+    };
+    tracing::info!(w, h, built_in = EMBEDDED_BACKGROUND.is_some(), "achievements: background read");
+    Some((w, h, bgra.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect()))
+}
+
 enum Source<'a> {
     Bytes(&'a [u8]),
     File(&'a Path),
 }
 
+fn decode(source: Source<'_>) -> Result<Vec<u8>, DecodeError> {
+    decode_sized(source, Some(SIZE)).map(|(_, _, px)| px)
+}
+
 #[cfg(windows)]
-fn decode(source: Source<'_>) -> windows::core::Result<Vec<u8>> {
+type DecodeError = windows::core::Error;
+#[cfg(not(windows))]
+type DecodeError = ();
+
+/// Straight-alpha BGRA, scaled to `side` square when given, else at its own size
+/// (at most 4096 a side).
+#[cfg(windows)]
+fn decode_sized(source: Source<'_>, side: Option<u32>) -> windows::core::Result<(u32, u32, Vec<u8>)> {
     use windows::Win32::Foundation::GENERIC_READ;
     use windows::Win32::Graphics::Imaging::{
         CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, GUID_WICPixelFormat32bppPBGRA, IWICBitmapSource,
@@ -65,19 +92,25 @@ fn decode(source: Source<'_>) -> windows::core::Result<Vec<u8>> {
         // Scaled premultiplied, so edges do not pick up the colour behind clear pixels.
         let to_pre = factory.CreateFormatConverter()?;
         to_pre.Initialize(&frame, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None::<&IWICPalette>, 0.0, WICBitmapPaletteTypeCustom)?;
+        let (mut w, mut h) = (0u32, 0u32);
+        frame.GetSize(&mut w, &mut h)?;
+        let (w, h) = side.map_or((w, h), |s| (s, s));
+        if w == 0 || h == 0 || w > 4096 || h > 4096 {
+            return Err(windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG));
+        }
         let scaler = factory.CreateBitmapScaler()?;
-        scaler.Initialize(&to_pre, SIZE, SIZE, WICBitmapInterpolationModeFant)?;
+        scaler.Initialize(&to_pre, w, h, WICBitmapInterpolationModeFant)?;
         let to_straight = factory.CreateFormatConverter()?;
         to_straight.Initialize(&scaler, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None::<&IWICPalette>, 0.0, WICBitmapPaletteTypeCustom)?;
         let source: IWICBitmapSource = to_straight.cast()?;
-        let mut pixels = vec![0u8; (SIZE * SIZE * 4) as usize];
-        source.CopyPixels(std::ptr::null(), SIZE * 4, &mut pixels)?;
-        Ok(pixels)
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        source.CopyPixels(std::ptr::null(), w * 4, &mut pixels)?;
+        Ok((w, h, pixels))
     }
 }
 
 #[cfg(not(windows))]
-fn decode(_: Source<'_>) -> Result<Vec<u8>, ()> {
+fn decode_sized(_: Source<'_>, _: Option<u32>) -> Result<(u32, u32, Vec<u8>), ()> {
     Err(())
 }
 

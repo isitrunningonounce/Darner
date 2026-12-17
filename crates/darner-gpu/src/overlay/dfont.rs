@@ -685,6 +685,18 @@ impl Canvas {
         }
     }
 
+    /// Fills the whole canvas from `bgr` (3 bytes a pixel, the canvas's size).
+    pub(super) fn fill_bgr(&mut self, bgr: &[u8]) {
+        let n = (self.width * self.height) as usize;
+        if bgr.len() != n * 3 {
+            return;
+        }
+        let px = self.pixels_mut();
+        for (d, s) in px.chunks_exact_mut(4).zip(bgr.chunks_exact(3)) {
+            d[..3].copy_from_slice(s);
+        }
+    }
+
     pub(super) fn rgba(&self, ground: Rgb, ground_alpha: u8) -> Vec<[u8; 4]> {
         self.pixels()
             .chunks_exact(4)

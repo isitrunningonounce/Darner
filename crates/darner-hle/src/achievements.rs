@@ -240,9 +240,25 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// Whether achievements are on: F1 > Display and info > Achievements, kept as
+/// `DARNER_ACHIEVEMENTS` (`0` = off; read once, at the start). Off, the title's
+/// updates are not read, nothing is kept or shown and the pause menu has no
+/// Achievements entry.
+pub fn enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| on_by(std::env::var("DARNER_ACHIEVEMENTS").ok().as_deref()))
+}
+
+fn on_by(value: Option<&str>) -> bool {
+    !matches!(value.map(str::trim), Some("0" | "off" | "false"))
+}
+
 /// Takes the title's reports: keeps them, saves when anything changed, and
 /// shows a notice for each first unlock.
 pub(crate) fn record(events: &[(u32, u32)]) {
+    if !enabled() {
+        return;
+    }
     let unlocked: Vec<usize> = with(|p| {
         let before = p.clone();
         let t = now();
@@ -295,6 +311,12 @@ fn notice(index: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_off_value_turns_them_off() {
+        assert!(on_by(None) && on_by(Some("1")) && on_by(Some("")));
+        assert!(!on_by(Some("0")) && !on_by(Some(" off ")) && !on_by(Some("false")));
+    }
 
     #[test]
     fn dates() {

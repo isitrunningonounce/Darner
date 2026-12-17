@@ -440,6 +440,9 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("DARNER_PACE"),
     },
     Start { key: "keep_awake", store: Store::Menu, values: ON_OFF, first: Some("DARNER_KEEP_AWAKE") },
+    // F1 > Display and info > Achievements: off, none are kept or shown and the
+    // pause menu has no Achievements entry (`crate::achievements::enabled`), from the next start.
+    Start { key: "achievements", store: Store::Menu, values: ON_OFF, first: Some("DARNER_ACHIEVEMENTS") },
     Start {
         key: "pause_idle",
         store: Store::Menu,

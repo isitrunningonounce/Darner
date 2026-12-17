@@ -11,7 +11,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use darner_gpu::overlay::hub::{HubDetail, HubRow, HubView};
+use darner_gpu::overlay::hub::{HubDetail, HubRow, HubView, Prompts};
 
 use super::{COUNT, LIST, Progress};
 
@@ -113,6 +113,9 @@ fn listed(tab: usize, p: &Progress, pins: &[usize]) -> Vec<usize> {
 
 /// Opens the hub (the pause menu's Achievements entry).
 pub fn open() {
+    if !super::enabled() {
+        return;
+    }
     let mut h = HUB.lock().unwrap_or_else(|e| e.into_inner());
     if !h.pins_read {
         h.pins_read = true;
@@ -123,6 +126,9 @@ pub fn open() {
     PICTURES.call_once(|| {
         let _ = std::thread::Builder::new().name("achievement pictures".into()).spawn(|| {
             darner_gpu::overlay::hub::set_icons(super::icons::load());
+            if let Some((w, h, bgr)) = super::icons::background() {
+                darner_gpu::overlay::hub::set_background(w, h, bgr);
+            }
             let mut h = HUB.lock().unwrap_or_else(|e| e.into_inner());
             if h.open {
                 h.shown = None;
@@ -306,8 +312,41 @@ fn view(h: &mut Hub, p: &Progress) -> HubView {
         earned_label: t("achievements.hub.unlocked").to_owned(),
         primary: list.get(h.at).map(|_| t(if pinned { "achievements.hub.unpin" } else { "achievements.hub.pin" }).to_owned()),
         back: t("achievements.hub.back").to_owned(),
-        controller: h.pad,
+        prompts: if h.pad { pad_prompts() } else { Prompts::Keys },
         note: if h.save_failed { t("achievements.hub.pins_not_saved").to_owned() } else { String::new() },
+    }
+}
+
+/// The button style the title's own prompts show now (`darner run`'s choice:
+/// `None` Xbox, else key caps or PlayStation), set once at the start.
+static STYLE: std::sync::OnceLock<fn() -> Option<darner_game::prompts::Style>> = std::sync::OnceLock::new();
+
+/// Gives the page the title's prompt style, so its pad buttons match the game's.
+pub fn set_prompt_style(style: fn() -> Option<darner_game::prompts::Style>) {
+    let _ = STYLE.set(style);
+}
+
+/// The pad buttons shown: PlayStation where the title shows PlayStation
+/// symbols, or shows key caps while a PlayStation pad was used last; else Xbox.
+fn pad_prompts() -> Prompts {
+    use crate::modules::gameinput::{LastInput, last_input};
+    let playstation_last = last_input() == Some(LastInput::PlayStationPad);
+    let style = STYLE.get().map(|f| f());
+    pad_prompts_of(style, playstation_last)
+}
+
+fn pad_prompts_of(style: Option<Option<darner_game::prompts::Style>>, playstation_last: bool) -> Prompts {
+    use darner_game::prompts::Style;
+    match style {
+        Some(Some(Style::PlayStation)) => Prompts::PlayStation,
+        Some(None) => Prompts::Xbox,
+        Some(Some(Style::KeyCaps)) | None => {
+            if playstation_last {
+                Prompts::PlayStation
+            } else {
+                Prompts::Xbox
+            }
+        }
     }
 }
 
@@ -322,6 +361,16 @@ pub(super) fn changed() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pad_buttons_follow_the_titles_prompts() {
+        use darner_game::prompts::Style;
+        assert_eq!(pad_prompts_of(Some(Some(Style::PlayStation)), false), Prompts::PlayStation);
+        assert_eq!(pad_prompts_of(Some(None), true), Prompts::Xbox, "Xbox asked stays Xbox");
+        assert_eq!(pad_prompts_of(Some(Some(Style::KeyCaps)), true), Prompts::PlayStation);
+        assert_eq!(pad_prompts_of(Some(Some(Style::KeyCaps)), false), Prompts::Xbox);
+        assert_eq!(pad_prompts_of(None, false), Prompts::Xbox);
+    }
 
     #[test]
     fn pins_read_back_and_skip_bad_lines() {

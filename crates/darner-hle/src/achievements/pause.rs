@@ -1,6 +1,6 @@
 //! Two entries in the title's pause menu, before its Settings row:
-//! **Achievements** (opens F1 on the Achievements tab) and **Darner menu**
-//! (opens F1).
+//! **Achievements** (opens the achievements page; left out when they are off
+//! in F1, [`super::enabled`]) and **Darner menu** (opens F1).
 //!
 //! Build 1.0.2.1 only. Each entry is a copy the title's own widget code makes
 //! of the stock Settings row (its clone, init and insert functions), with the
@@ -19,10 +19,13 @@
 //! row that is not known to be safe to clear, a widget or behaviour class not
 //! audited), leaves the menu as it is for the rest of the run. Pointers read
 //! out of the title's memory go through `ReadProcessMemory`, so a bad one only
-//! fails. Ported (credited in NOTICE.md), with a second entry, no icon
-//! change, and the confirm checked at the press rather than polled.
+//! fails. Ported (credited in NOTICE.md), with a second entry, the
+//! Achievements entry's trophy made by [`trophy`], and the confirm checked at
+//! the press rather than polled.
 
 use std::collections::HashSet;
+
+mod trophy;
 use std::ffi::{CString, c_char, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -544,7 +547,9 @@ unsafe fn inspect_page(host: usize) {
             return;
         }
     };
-    for label in [ACH_LABEL, MENU_LABEL] {
+    // With achievements off (F1), only the Darner menu entry.
+    let wanted: &[u32] = if super::enabled() { &[ACH_LABEL, MENU_LABEL] } else { &[MENU_LABEL] };
+    for &label in wanted {
         if scene.rows.iter().any(|r| r.label == label) || CLONE_DISABLED.load(O) {
             continue;
         }
@@ -871,6 +876,10 @@ unsafe fn add_entry(base: usize, scene: &Scene, label: u32) -> Result<(), String
         let pre = walk(base, c, 128, 8).ok_or("copy unreadable")?;
         if pre.iter().any(|&(p, _)| stock_tree.identities.contains(&p)) {
             return Err("copy shares a widget before init".into());
+        }
+        // The Achievements entry shows a trophy, not the gear ([`trophy`]).
+        if label == ACH_LABEL {
+            trophy::retarget(base, &pre, &stock_tree.identities);
         }
         init(clone);
         let copy_tree = inventory(base, c)?;
