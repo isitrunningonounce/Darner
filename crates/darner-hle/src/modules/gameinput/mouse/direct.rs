@@ -174,9 +174,16 @@ pub(crate) fn poll(rows_keys: &[Vec<u8>], keys: &[KeyState], mb: u32, place: Pla
     let mut held = Held::default();
     if !on {
         if menus {
+            // A key the player also put on Confirm or Cancel stays free: it accepts or backs out.
+            let menu_keys: Vec<u8> = ROWS
+                .iter()
+                .zip(rows_keys)
+                .filter(|(r, _)| matches!(r.names[0], "confirm" | "cancel"))
+                .flat_map(|(_, vks)| vks.iter().copied())
+                .collect();
             for (_, vks) in ROWS.iter().zip(rows_keys).filter(|(r, _)| world_only(r)) {
                 for &vk in vks {
-                    if !held.claimed.contains(&vk) {
+                    if !menu_keys.contains(&vk) && !held.claimed.contains(&vk) {
                         held.claimed.push(vk);
                     }
                 }
@@ -312,6 +319,21 @@ mod tests {
         assert_eq!(poll(&keys_of(&["cancel"], &[0x08]), &[key(0x08)], 0, Place::OnFoot, false, true), Held::default());
         // In a vehicle B has no single action: the key stays on the pad button.
         assert_eq!(poll(&rows, &[key(0x08)], 0, Place::Vehicle, true, false), Held::default());
+    }
+
+    #[test]
+    fn a_crouch_key_also_on_cancel_backs_out_in_menus() {
+        // Issue #1139: reload = R and cancel = Backspace, R: R backs out in menus.
+        let keys = rows_keys(|names, _| match names[0] {
+            "b" => vec![b'R'],
+            "cancel" => vec![0x08, b'R'],
+            _ => Vec::new(),
+        });
+        let menu = poll(&keys, &[key(b'R')], 0, Place::OnFoot, false, true);
+        assert!(!menu.claimed.contains(&b'R'), "{:?}", menu.claimed);
+        // In play it still crouches, and backs out too (Cancel's menu actions).
+        let play = poll(&keys, &[key(b'R')], 0, Place::OnFoot, true, false);
+        assert!(play.controls.contains(&c::DUCK) && play.controls.contains(&c::FRONTEND_CANCEL));
     }
 
     #[test]
