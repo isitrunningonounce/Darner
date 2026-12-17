@@ -704,6 +704,8 @@ void clear_air(uint3 at : SV_DispatchThreadID) {
 
 #ifdef REFLECT
 RWTexture2D<float3> reflected : register(u0);
+// Metres from the eye within which a surface is one held in the hand.
+static const float HELD = 0.6;
 // Each texel of the reflections' image (half the picture's size): the light
 // the points around send along the reflected direction, as `raise` takes it
 // along the normal; `level` is the share, `constant` the share of the
@@ -720,6 +722,10 @@ void reflect_light(uint3 at : SV_DispatchThreadID) {
     float3 c = seen(p, size);
     // Nothing is reflected by the sky.
     if (c.z >= 999.0) return;
+    // Nor by what is held up to the eye: the phone's screen took the estimate (the room's
+    // dim light) in place of the title's sky and went black with rays off (a player's
+    // GTX 1660 Super, 2026-12-17); it keeps the title's reflection, as with the row off.
+    if (c.z < HELD) return;
     float3 l = seen(p + int2(-1, 0), size), r = seen(p + int2(1, 0), size);
     float3 u = seen(p + int2(0, -1), size), d = seen(p + int2(0, 1), size);
     float3 dx = abs(l.z - c.z) < abs(r.z - c.z) ? c - l : r - c;
