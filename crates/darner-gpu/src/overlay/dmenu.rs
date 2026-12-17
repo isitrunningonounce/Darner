@@ -2524,6 +2524,18 @@ fn the_column_is_narrow_and_full_height() {
         }
         assert!(!hits.rows.is_empty(), "rows shown ({width}x{height})");
     }
+    // The Expert switch and the search box answer clicks in the column, both sides.
+    for right in [false, true] {
+        let mut v = tests_view();
+        v.dock = true;
+        v.dock_right = right;
+        let (_, hits) = paint_scaled(&v, (1920, 1080), 1080).expect("painted");
+        for target in [Hit::Expert, Hit::Search] {
+            let (_, r) = hits.shortcuts.iter().find(|(hit, _)| *hit == target).expect("drawn");
+            let at = (hits.at.0 + (r[0] + r[2]) / 2, hits.at.1 + (r[1] + r[3]) / 2);
+            assert_eq!(hits.hit(at), Some(target), "{target:?} right={right}");
+        }
+    }
     // The middle box is as it was.
     let v = tests_view();
     let (c, _) = paint_scaled(&v, (1920, 1080), 1080).expect("painted");
