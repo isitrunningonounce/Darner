@@ -1078,11 +1078,22 @@ fn tabs(s: &State) -> Vec<Tab> {
     }
     fill_bindings(&mut tabs, mouse::profile());
     fill_pad_bindings(&mut tabs);
-    // A pad in hand: the keyboard's and mouse's sections leave Controls, which was a mile
-    // long; the keyboard brings them back, and search finds them (anth_iv, 12-17).
-    if s.menu.look.pad && s.menu.look.search.is_none() {
+    // Controls was a mile long: Input mode Controller leaves out the keyboard's and mouse's
+    // sections, Keyboard and mouse the controller's; Auto leaves out the keyboard's while a
+    // pad is in hand. Search finds them all (anth_iv, 12-17).
+    if s.menu.look.search.is_none() {
+        let mode = menu::value(s, "controls").or_else(|| std::env::var("DARNER_CONTROLS").ok()).unwrap_or_default();
+        let (no_keys, no_pad) = match mode.trim() {
+            "pad" | "dualsense" => (true, false),
+            "mnk" => (false, true),
+            _ => (s.menu.look.pad, false),
+        };
         if let Some(controls) = tabs.iter_mut().find(|t| t.name == "look.tab.controls") {
-            controls.sections.retain(|sec| !matches!(sec.title, BINDINGS | "look.section.mouse" | "look.section.key_strength" | "look.section.binding_options"));
+            controls.sections.retain(|sec| {
+                let keys = matches!(sec.title, BINDINGS | "look.section.mouse" | "look.section.key_strength" | "look.section.binding_options");
+                let pad = matches!(sec.title, PAD_BINDINGS | "look.section.pad" | "look.section.vibration");
+                !(keys && no_keys || pad && no_pad)
+            });
         }
     }
     fill_share_controls(&mut tabs);
@@ -4358,12 +4369,31 @@ mod tests {
     fn a_pad_hides_the_keyboard_and_mouse_sections() {
         let mut s = state();
         s.menu.look.expert = true;
+        // Input mode set in memory only: the tests' settings file is shared.
+        let mode = |s: &mut State, to: Option<&str>| {
+            let mut v = menu::values(s);
+            match to {
+                Some(to) => v.insert("controls".to_owned(), to.to_owned()),
+                None => v.remove("controls"),
+            };
+            s.menu.values = Some(v);
+        };
+        mode(&mut s, None);
         let has = |s: &State, title: &str| tabs(s).iter().any(|t| t.name == "look.tab.controls" && t.sections.iter().any(|x| x.title == title));
         s.menu.look.pad = false;
         assert!(has(&s, BINDINGS));
         s.menu.look.pad = true;
         assert!(!has(&s, BINDINGS));
         assert!(!has(&s, "look.section.mouse"));
+        assert!(has(&s, PAD_BINDINGS));
+        // Input mode decides over the last press.
+        mode(&mut s, Some("mnk"));
+        assert!(has(&s, BINDINGS));
+        assert!(!has(&s, PAD_BINDINGS));
+        assert!(!has(&s, "look.section.vibration"));
+        mode(&mut s, Some("pad"));
+        s.menu.look.pad = false;
+        assert!(!has(&s, BINDINGS));
         assert!(has(&s, PAD_BINDINGS));
     }
 
