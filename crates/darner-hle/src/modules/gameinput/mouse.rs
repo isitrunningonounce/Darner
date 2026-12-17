@@ -2741,6 +2741,8 @@ pub(crate) fn set_profile(p: Profile) -> Result<PathBuf, String> {
 
 pub(crate) fn supports_binding(profile: Profile, key: &str) -> bool {
     profile != Profile::Darner || darner::PRESET.iter().any(|&(name, _)| name == key)
+        // The pilot seat's keys: Darner's layout flies with them too (`apply_flight_overrides`).
+        || key.starts_with("flight_")
         || matches!(key, "walk" | "left_stick_drag" | "right_stick_drag" | "trigger_strength_up" | "trigger_strength_down" | "screenshot")
         || actions::GAME_ACTIONS.iter().any(|a| a.key == key)
 }
@@ -4488,8 +4490,22 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
 
     let (mut buttons, mut left_trigger, mut right_trigger, mut left_x, mut left_y) =
         if let Some(bindings) = &cfg.darner {
-            let pad = darner::pad(&cfg, bindings, keys, mb, driving, darner_radial);
-            (pad.buttons, pad.left_trigger, pad.right_trigger, pad.left_x * key_factor, pad.left_y * key_factor)
+            // In the pilot's seat, keys bound to flying do that only (as `eval_flight_buttons`
+            // does for the other layouts): Darner's layout never sees them, then they fly.
+            let free: Vec<KeyState>;
+            let keys_for_layout = if flying {
+                free = keys.iter().copied().filter(|k| !cfg.flight.claims(k.virtual_key)).collect();
+                &free[..]
+            } else {
+                keys
+            };
+            let pad = darner::pad(&cfg, bindings, keys_for_layout, mb, driving, darner_radial);
+            let (mut buttons, mut lt, mut rt) = (pad.buttons, pad.left_trigger, pad.right_trigger);
+            let (mut lx, mut ly) = (pad.left_x * key_factor, pad.left_y * key_factor);
+            if flying {
+                apply_flight_overrides(&cfg, keys, mb, &mut buttons, &mut lt, &mut rt, &mut lx, &mut ly);
+            }
+            (buttons, lt, rt, lx, ly)
         } else {
             let cinematic = driving && crate::vehicle::is_cinematic_camera_active();
             let mut buttons = if flying {
@@ -5741,6 +5757,15 @@ mod tests {
         let mut ly = 0.0;
         apply_flight_overrides(b, keys, mb, &mut buttons, &mut lt, &mut rt, &mut lx, &mut ly);
         (buttons, lt, rt, lx, ly)
+    }
+
+    /// F1 shows the pilot seat's keys on Darner's layout too (a player's Num4 roll did nothing
+    /// there and F1 had no Aircraft rows to bind it, 2026-12-17).
+    #[test]
+    fn darner_layout_offers_the_pilot_seat_keys() {
+        for m in CONTROLS.iter().filter(|m| m.key.starts_with("flight_")) {
+            assert!(supports_binding(Profile::Darner, m.key), "{}", m.key);
+        }
     }
 
     #[test]
