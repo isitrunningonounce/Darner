@@ -101,6 +101,8 @@ trigger_strength_up = PAGEUP
 trigger_strength_down = PAGEDOWN
 ```
 
+**Minigames that want a half-pressed trigger** (the safe drill, for one) cannot be passed with a full press: set the trigger the minigame uses to about 50-60% (or bind **Trigger strength up/down** and step it there during the minigame), then put it back to 100% afterwards.
+
 ### Vibration (`F1 → Controls → Vibration`)
 Every row applies at once and is kept in `controls.ini`; the defaults (100%, all on) leave vibration as before.
 
