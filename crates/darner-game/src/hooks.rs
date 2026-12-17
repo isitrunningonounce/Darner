@@ -1140,6 +1140,48 @@ pub struct MaterialInstances {
     pub no_root_constant: u8,
 }
 
+/// The 48-byte record pool's storage layout and the allocator's hand-out site
+/// (`apps/darner` `record_room.rs`).
+///
+/// The title makes the pool once behind the frame heaps, inside a region it
+/// reserves and commits as a whole. The globals below hold the region's base
+/// and size and the pool's base and byte size when the layout function
+/// returns; the pool's free list and the cards' view of it are made from the
+/// pool's byte size after that. When the free list is empty the allocator
+/// returns null and `gpupool_record48_rebuild_q` writes the new record at
+/// null+0x10.
+#[derive(Debug, Clone, Copy)]
+pub struct RecordRoom {
+    /// The call of the function that lays the frame heaps out. Our hook runs
+    /// right after it returns, before the pool is made from its byte size.
+    pub laid_out: CallSite,
+    /// Image offset of the global holding the pool's base address (u64).
+    pub records: usize,
+    /// Image offset of the global holding the pool's size in bytes (u32).
+    pub bytes: usize,
+    /// Image offset of the global holding the reserved region's base address
+    /// (u64).
+    pub region: usize,
+    /// Image offset of the global holding the reserved region's size in bytes
+    /// (u64).
+    pub region_size: usize,
+    /// Reserved-region sizes (bytes) whose tail behind the pool was observed
+    /// unused. Other layouts are left alone.
+    pub seen: &'static [usize],
+    /// One record's size in bytes.
+    pub record: usize,
+    /// Most records the title's code can hold without overrunning: the list
+    /// of records returned in a frame has this many slots and checks no bounds.
+    pub most: usize,
+    /// The allocator's return sequence (`mov [rsi],eax; mov rax,rdi`): `rsi`
+    /// points to the caller's index out word and `rdi` is the record address,
+    /// or null when the pool is full.
+    pub taken: Function,
+    /// Image offset of the u32 global holding the index of the title's
+    /// permanent "none" record, which a set is created with.
+    pub none: usize,
+}
+
 /// The record pool (R3) as `gpupool_record48_rebuild_q` writes it.
 #[derive(Debug, Clone, Copy)]
 pub struct RecordPool {
@@ -1442,6 +1484,9 @@ pub struct Hooks {
     pub population: Option<Population>,
     /// The record sets' guard (`apps/darner` `record_guard.rs`).
     pub record_set_guard: Option<RecordSetGuard>,
+    /// The record pool's room and full-pool allocator fallback (`apps/darner`
+    /// `record_room.rs`).
+    pub record_room: Option<RecordRoom>,
     /// Offsets in the image of `mov r8d, 10h` (`41 B8 10 00 00 00`), the
     /// alignment each function that uploads a constant buffer passes to
     /// the transient pool's allocator for it: the deferred uploads
@@ -2250,6 +2295,18 @@ const HOOKS: &[Hooks] = &[Hooks {
         record_size_at: 0xE,
         record_type_at: 0xF,
     }),
+    record_room: Some(RecordRoom {
+        laid_out: CallSite { rva: 0xCB_A720, bytes: [0xE8, 0x4B, 0xDA, 0x00, 0x00] },
+        records: 0x77A_E2F8,
+        bytes: 0x77A_E300,
+        region: 0x77A_EB08,
+        region_size: 0x77A_EB18,
+        seen: &[49_283_072],
+        record: 48,
+        most: 40_000,
+        taken: Function { rva: 0x4F3_FC06, entry: &[0x89, 0x06, 0x48, 0x89, 0xF8], rip_relative: &[] },
+        none: 0x6BA_7C30,
+    }),
     // ja +326h becomes nops.
     turn_limit: Some(Load { rva: 0x87_52D4, old: &[0x0F, 0x87, 0x26, 0x03, 0, 0], new: &[0x90; 6] }),
 }];
@@ -2339,6 +2396,29 @@ mod tests {
             .and_then(|h| h.audio_mix_unlock)
             .expect("the build's entry");
         assert_eq!(p.patched(), Some([0x0F, 0x84, 0x32, 0x05, 0x00, 0x00]));
+    }
+
+    /// The record pool's places hang together: the layout call targets the
+    /// layout function, the return sequence is the expected one, and both
+    /// 20,000 and the 40,000 ceiling fit in the observed reserved region.
+    #[test]
+    fn record_room_layout_and_pool_sites_hang_together() {
+        let room = hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
+            .and_then(|h| h.record_room)
+            .expect("1.0.2.1 record room entry");
+        let [op, rel @ ..] = room.laid_out.bytes;
+        assert_eq!(op, 0xE8);
+        assert_eq!((room.laid_out.rva + 5).checked_add_signed(i32::from_le_bytes(rel) as isize), Some(0xCC_8170));
+        assert_eq!(room.record, 48);
+        assert_eq!(room.most, 40_000);
+        assert_eq!(room.taken.entry, &[0x89, 0x06, 0x48, 0x89, 0xF8]);
+        assert!((5..=19).contains(&room.taken.entry.len()));
+        assert_eq!(room.seen, &[49_283_072]);
+        let region = 0x4EBD_0000usize..=0x4EBD_0000usize + 49_283_072;
+        let pool = 0x50FD_0000usize;
+        assert!(region.contains(&pool));
+        assert!(pool + 20_000 * room.record <= *region.end());
+        assert!(pool + room.most * room.record <= *region.end());
     }
 
     /// The record guard's places hang together: the one call site calls the

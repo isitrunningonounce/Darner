@@ -35,6 +35,7 @@ mod profile_pick;
 mod preload_resume;
 mod preload_scope;
 mod record_guard;
+mod record_room;
 mod run;
 mod sdk_offer;
 mod shader;

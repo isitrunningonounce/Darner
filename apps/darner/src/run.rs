@@ -330,6 +330,9 @@ pub fn run(
     crate::hooks::speech(&hash, image.base());
     crate::hooks::video_planes(&hash, image.base());
     crate::heap_events::heap_events(&hash, image.base());
+    // More room in the title's 48-byte record pool and a checked allocator
+    // return when it is full (`record_room`), before the title runs.
+    crate::record_room::install(&hash, image.base());
     // Direct 1:1 mouse camera (`DARNER_MOUSE_CAMERA=direct`), before the title runs.
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { darner_hle::mousehook::install(image.base()) };
