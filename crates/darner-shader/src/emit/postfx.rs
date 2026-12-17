@@ -732,18 +732,25 @@ pub fn postfx_strips_for(container: &[u8], asked: Strips) -> Strips {
     let Some(dxil) = c.part(FourCC::DXIL) else { return none };
     let Ok(programs) = crate::native_programs(dxil.data) else { return none };
     let has = |find: &dyn Fn(&NativeProgram) -> bool| programs.iter().any(find);
+    // With the guide (`guide_console`) the grid keeps the console's gradient and overlay, and
+    // only the hand-written composite (`shaders/replace/7c649c422f6208e4`) looks its exposure
+    // up by that colour while drawing its own without them. A translated composite cannot
+    // split the two: losing (or scaling) them there looked the exposure up by another colour
+    // than the grid's and brought the sky's blocks back around wires and treetops (#1140).
+    // Translated composites keep both, as the grid does.
+    let composite_colour = composite && !guide_console();
     Strips {
         vignette: asked.vignette && composite && has(&|p| vignette_branch(p).is_some()),
         overlay: asked.overlay
             && has(&|p| {
                 if strength().is_some() {
-                    return (composite && p.stage == HwStage::Ps || grid && p.stage == HwStage::Cs)
+                    return (composite_colour && p.stage == HwStage::Ps || grid && p.stage == HwStage::Cs)
                         && overlay_accumulates(p).is_some();
                 }
-                composite && find_postfx_overlay_branch(p).is_some() || grid && find_grid_overlay_branch(p).is_some()
+                composite_colour && find_postfx_overlay_branch(p).is_some() || grid && find_grid_overlay_branch(p).is_some()
             }),
         gradient: asked.gradient
-            && has(&|p| composite && find_postfx_gradient_muls(p).is_some() || grid && find_grid_gradient_muls(p).is_some()),
+            && has(&|p| composite_colour && find_postfx_gradient_muls(p).is_some() || grid && find_grid_gradient_muls(p).is_some()),
         dof: dof && has(&|p| !dof_clamps(p).is_empty()),
         heat_haze: haze && has(&|p| haze_patch(p).is_some()),
     }
@@ -1058,6 +1065,10 @@ mod tests {
     #[test]
     fn saved_composites_lose_their_gradient() {
         let Some(dir) = std::env::var_os("DARNER_POSTFX_SAVED") else { return };
+        // (with the guide, on by default, translated composites keep their gradient: #1140)
+        if guide_console() {
+            return;
+        }
         let (mut both, mut missed) = (0, Vec::new());
         for e in std::fs::read_dir(dir).unwrap().flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
@@ -1081,7 +1092,7 @@ mod tests {
     fn the_saved_grid_loses_its_gradient_and_overlay() {
         let Some(dir) = std::env::var_os("DARNER_POSTFX_SAVED") else { return };
         // (`DARNER_POSTFX_GRID=0` keeps the old grid translation; default strips it)
-        if std::env::var_os("DARNER_POSTFX_GRID").is_some_and(|v| v == "0") {
+        if std::env::var_os("DARNER_POSTFX_GRID").is_some_and(|v| v == "0") || guide_console() {
             return;
         }
         let bytes = std::fs::read(std::path::Path::new(&dir).join("fd46520032208bed.compute.cdxil")).unwrap();
