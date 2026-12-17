@@ -374,13 +374,33 @@ pub(super) const PS_RB: &[u8] = &[
     1, 190, 20, 191, 1, 190, 1, 188, 1, 185, 1, 181, 1, 161, 255, 0, 138, 0
 ];
 
-/// A picture as straight-alpha BGRA, `SIDE` square (fully clear pixels take
-/// the picture's light grey, so scaling does not darken the edges).
+/// The face of a picture: its most common solid grey level (0xDD on the Xbox
+/// pictures, 0xBB on the PlayStation ones).
+fn face(rle: &[u8]) -> u8 {
+    let mut count = [0u32; 16];
+    for pair in rle.chunks_exact(2).filter(|p| p[1] & 15 == 15) {
+        count[usize::from(pair[1] >> 4)] += u32::from(pair[0]);
+    }
+    let level = (0..16).max_by_key(|&l| count[l]).unwrap_or(13);
+    level as u8 * 17
+}
+
+/// A grey level with the picture's face taken to white and its letter (0x22) to black.
+fn stretch(grey: u8, face: u8) -> u8 {
+    let face = i32::from(face.max(0x44));
+    ((i32::from(grey) - 0x22) * 255 / (face - 0x22)).clamp(0, 255) as u8
+}
+
+/// A picture as 48x48 straight-alpha BGRA pixels: a white face and a black
+/// letter, as the controller's own buttons look (the pictures keep a light
+/// grey face and a dark grey letter). Fully clear pixels take white, so
+/// scaling does not darken the edges.
 pub(super) fn decode(rle: &[u8]) -> Vec<u8> {
+    let face = face(rle);
     let mut px = Vec::with_capacity((SIDE * SIDE * 4) as usize);
     for pair in rle.chunks_exact(2) {
         let alpha = (pair[1] & 15) * 17;
-        let grey = if alpha == 0 { 0xDD } else { (pair[1] >> 4) * 17 };
+        let grey = if alpha == 0 { 0xFF } else { stretch((pair[1] >> 4) * 17, face) };
         for _ in 0..pair[0] {
             px.extend_from_slice(&[grey, grey, grey, alpha]);
         }
@@ -397,6 +417,9 @@ mod tests {
             let count: usize = rle.chunks_exact(2).map(|p| usize::from(p[0])).sum();
             assert_eq!(count, (super::SIDE * super::SIDE) as usize);
             assert!(super::decode(rle).chunks_exact(4).any(|p| p[3] == 0xFF));
+            // A white face and a black letter.
+            assert!(super::decode(rle).chunks_exact(4).any(|p| p[3] == 0xFF && p[0] == 0xFF));
+            assert!(super::decode(rle).chunks_exact(4).any(|p| p[3] == 0xFF && p[0] == 0));
         }
     }
 }

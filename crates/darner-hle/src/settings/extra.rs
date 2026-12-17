@@ -314,6 +314,20 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("DARNER_DLSS_PRESET"),
     },
     Start { key: "hdr", store: Store::Menu, values: OFF_ON, first: Some("DARNER_HDR") },
+    // F1 > Display and info > Output: HDR's paper white (menus and HUD) and peak brightness,
+    // `DARNER_HDR_PAPER_WHITE` / `DARNER_HDR_MAX_NITS` (`darner_gpu::hdr`), from the next start.
+    Start {
+        key: "hdr_paper_white",
+        store: Store::Menu,
+        values: &[("150", "look.nits.150"), ("80", "look.nits.80"), ("100", "look.nits.100"), ("200", "look.nits.200"), ("250", "look.nits.250"), ("300", "look.nits.300"), ("400", "look.nits.400"), ("500", "look.nits.500")],
+        first: Some("DARNER_HDR_PAPER_WHITE"),
+    },
+    Start {
+        key: "hdr_max_nits",
+        store: Store::Menu,
+        values: &[("auto", "menu.choice.auto"), ("400", "look.nits.400"), ("600", "look.nits.600"), ("800", "look.nits.800"), ("1000", "look.nits.1000"), ("1500", "look.nits.1500"), ("2000", "look.nits.2000"), ("4000", "look.nits.4000")],
+        first: Some("DARNER_HDR_MAX_NITS"),
+    },
     // ReBAR: card memory the CPU writes straight into (`GPU_UPLOAD` heaps or
     // NVAPI CPU-visible memory). On by default (owner 2026-12-16).
     Start { key: "rebar", store: Store::Menu, values: ON_OFF, first: Some("DARNER_GPU_UPLOAD") },
