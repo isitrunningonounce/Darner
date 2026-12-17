@@ -366,6 +366,7 @@
         "look.start.menu_layout.about": "Centro: o menu como uma janela que pode ser movida (Ctrl + setas). Coluna esquerda: uma coluna estreita na borda esquerda da tela, com o jogo visível ao lado.",
         "look.menu_layout.middle": "Centro",
         "look.menu_layout.left": "Coluna esquerda",
+        "look.menu_layout.right": "Coluna direita",
         "look.start.bindings_only.label": "Usar apenas os comandos atribuídos",
         "look.start.bindings_only.about": "Perfil Darner: usa apenas os comandos atribuídos. Quando desativado, também usa as teclas livres do controle emulado original.",
         "look.start.supersampling.about": "Renders the title's output above the window's size, then Darner scales it down to the window with its own filter (each window pixel is the average of the pixels it covers), for a sharper and calmer picture. 1.5x at a 2560x1440 Resolution renders 3840x2160; 2x at 1920x1080 renders 3840x2160. It costs about as much as running at that larger output. Needs a 16:9 Resolution (and Aspect ratio 16:9). Capped at 3840x2160, the title's largest output (2560x1440 with Series S, the profile of 8 GB cards): 2x at 2560x1440 gives 3840x2160. Works with DLSS and DLAA (they work at the larger output), with Upscaler off, with HDR and with darner's frame generation; left out with Streamline's frame generation. F3 shows the output and window sizes. Takes effect at the next start.",

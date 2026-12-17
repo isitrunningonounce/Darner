@@ -370,6 +370,7 @@
         "look.start.menu_layout.about": "Mitte: das Menü als verschiebbares Fenster (Strg + Pfeiltasten). Linke Spalte: eine schmale Spalte am linken Bildschirmrand, das Spiel daneben sichtbar.",
         "look.menu_layout.middle": "Mitte",
         "look.menu_layout.left": "Linke Spalte",
+        "look.menu_layout.right": "Rechte Spalte",
         "look.start.bindings_only.label": "Nur zugewiesene Tasten verwenden",
         "look.start.bindings_only.about": "Darner-Belegung: Nur die zugewiesenen Tasten verwenden. Ist die Option aus, gelten zusätzlich freie Tasten der ursprünglichen Gamepad-Belegung.",
         "look.start.supersampling.about": "Renders the title's output above the window's size, then Darner scales it down to the window with its own filter (each window pixel is the average of the pixels it covers), for a sharper and calmer picture. 1.5x at a 2560x1440 Resolution renders 3840x2160; 2x at 1920x1080 renders 3840x2160. It costs about as much as running at that larger output. Needs a 16:9 Resolution (and Aspect ratio 16:9). Capped at 3840x2160, the title's largest output (2560x1440 with Series S, the profile of 8 GB cards): 2x at 2560x1440 gives 3840x2160. Works with DLSS and DLAA (they work at the larger output), with Upscaler off, with HDR and with darner's frame generation; left out with Streamline's frame generation. F3 shows the output and window sizes. Takes effect at the next start.",

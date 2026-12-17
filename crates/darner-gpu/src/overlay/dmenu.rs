@@ -177,6 +177,8 @@ pub struct ActionBar {
     pub save: String,
     pub focus: Option<BarSpot>,
     pub open: Option<BarMenu>,
+    /// The Save data menu among [`ActionBar::menus`]: a button of the simple footer too.
+    pub save_data: Option<usize>,
 }
 
 /// The reset question over the box: its title, its text, and the two answers.
@@ -201,6 +203,8 @@ pub struct MenuView {
     /// The box as a column down the left edge (F1 > Display and info > Menu > Menu layout):
     /// narrow and the output's full height, the description under the list.
     pub dock: bool,
+    /// The column against the right edge instead.
+    pub dock_right: bool,
     pub shortcut: Option<Hit>,
     pub expert: bool,
     pub expert_label: String,
@@ -350,8 +354,10 @@ impl Geo {
     /// the description, the bar on two lines over the foot.
     fn docked(out_h: f32) -> Self {
         let h = out_h.max(BOX_H);
-        let foot_line = h - 48.0;
-        let bar_top = foot_line - 54.0;
+        // No foot line: the note sits over the buttons, the Tools link beside the
+        // lower line's buttons, so the foot is two lines (anth_iv, 12-17).
+        let foot_line = h;
+        let bar_top = h - 52.0;
         let menus_top = bar_top - 44.0;
         let list_top = LIST_TOP + DOCK_SEARCH;
         // The list takes a little over half of what is between the tabs and the bar.
@@ -1080,8 +1086,25 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
         );
     }
     let (first, last) = (70.0, w - 70.0);
-    // The column has no room for every tab: the one shown, between Q and E, and where it is.
+    // The column has no room for every tab: a run of up to four neighbours in the
+    // strip's own style, the one shown among them (anth_iv, 12-17), between Q and E.
     let only = g.dock.then(|| v.tab.min(n - 1));
+    let slots: Vec<usize> = match only {
+        Some(at) => {
+            let face = font(14.0, true);
+            let mut need = |i: usize| c.text_size(&v.tabs[i], face).0 as f32 / k + 18.0;
+            (1..=n.min(4))
+                .rev()
+                .map(|count| {
+                    let start = at.saturating_sub(if count >= 3 { 1 } else { 0 }).min(n - count);
+                    (start..start + count).collect::<Vec<usize>>()
+                })
+                .find(|run| run.iter().map(|&i| need(i)).sum::<f32>() <= last - first)
+                .unwrap_or_else(|| vec![at])
+        }
+        None => Vec::new(),
+    };
+    let slot_of = |i: usize| slots.iter().position(|&s| s == i);
     // Each tab as wide as its name and a margin, the room left shared out; the
     // face a step smaller while the names do not fit (Darner's ten tabs keep
     // their whole names), and a name cut only at the smallest step.
@@ -1091,7 +1114,7 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
     let (face, mut widths) = loop {
         let face = font(size, true);
         let widths: Vec<f32> = v.tabs.iter().enumerate()
-            .map(|(i, t)| if only.is_some_and(|o| o != i) { 0.0 } else { c.text_size(t, face).0 as f32 / k + tab_margin })
+            .map(|(i, t)| if only.is_some() && slot_of(i).is_none() { 0.0 } else { c.text_size(t, face).0 as f32 / k + tab_margin })
             .collect();
         if widths.iter().sum::<f32>() <= last - first || size <= 11.0 {
             break (face, widths);
@@ -1099,11 +1122,10 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
         size -= 1.0;
     };
     let total: f32 = widths.iter().sum();
-    if let Some(o) = only {
-        widths.iter_mut().enumerate().for_each(|(i, w)| *w = if i == o { last - first } else { 0.0 });
-    } else if total <= last - first {
-        let more = (last - first - total) / n as f32;
-        widths.iter_mut().for_each(|w| *w += more);
+    if total <= last - first {
+        let shown = if only.is_some() { slots.len().max(1) } else { n };
+        let more = (last - first - total) / shown as f32;
+        widths.iter_mut().filter(|w| **w > 0.0).for_each(|w| *w += more);
     } else {
         widths.iter_mut().for_each(|w| *w *= (last - first) / total);
     }
@@ -1111,7 +1133,7 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
     for (i, name) in v.tabs.iter().enumerate() {
         let (x0, x1) = (x, x + widths[i]);
         x = x1;
-        if only.is_some_and(|o| o != i) {
+        if only.is_some() && slot_of(i).is_none() {
             continue;
         }
         hits.tabs.push((i, rect(x0, tab_top, x1, tab_bottom)));
@@ -1143,7 +1165,7 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
         } else {
             let fill = if v.hover_tab == Some(i) { theme::TEXT } else { theme::LABEL };
             c.text_mid(centre, tab_mid, &name, face, fill, false);
-            if i + 1 < n && i + 1 != v.tab && only.is_none() {
+            if i + 1 < n && i + 1 != v.tab && (only.is_none() || slot_of(i + 1).is_some()) {
                 c.shade(
                     (
                         p(x1) - hair / 2.0,
@@ -1545,18 +1567,24 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
     let right = px(w - 36.0);
     let left = px(g.about_left);
     // The description stops above the bar.
-    let mut floor = if v.bar.is_none() {
+    let mut floor = if g.dock {
+        // The column: over the note's line above the buttons.
+        px(g.menus_top - 30.0)
+    } else if v.bar.is_none() {
         px(g.foot_line - 10.0)
     } else {
         px(g.menus_top - 12.0)
     };
+    // The column stacks the cards under the list, the description under them; no gap
+    // between the description and the cards at the foot (anth_iv, 12-17).
+    let mut stack = g.dock.then(|| px(g.about_top));
     // The cards at the foot of the column: what the game runs at, and what waits for a restart.
     let card_face = font(13.0, true);
     let line_face = font(14.0, false);
     // Two lines each, so the row's text and values keep the room (F1 feedback, 12-16).
     if let Some(waiting) = &v.waiting {
         let height = px(46.0);
-        let (y0, y1) = (floor - height, floor);
+        let (y0, y1) = match stack { Some(t) => (t, t + height), None => (floor - height, floor) };
         c.round_rect((left as f32, y0 as f32, right as f32, y1 as f32), p(5.0), theme::GRAPH_BG, theme::GRAPH_BG, 1.0, None);
         c.round_rect((left as f32, y0 as f32, right as f32, y1 as f32), p(5.0), theme::AMBER, theme::AMBER, 0.8, Some(hair));
         let title = format!("{} ({})", waiting.title, waiting.rows.len());
@@ -1565,12 +1593,12 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
         c.text_mid(left + px(24.0) + tw, y0 + px(14.0), &how, line_face, theme::LABEL, false);
         let rows = cut(&mut c, &waiting.rows.join(", "), line_face, right - left - px(24.0));
         c.text_mid(left + px(12.0), y0 + px(33.0), &rows, line_face, theme::TEXT, false);
-        floor = y0 - px(8.0);
+        match stack.as_mut() { Some(t) => *t = y1 + px(8.0), None => floor = y0 - px(8.0) }
     }
     if let Some(live) = &v.live {
         let height = px(if live.memory.is_some() { 58.0 } else { 34.0 });
-        let (y0, y1) = (floor - height, floor);
-        if y0 > px(g.about_top + 160.0) {
+        let (y0, y1) = match stack { Some(t) => (t, t + height), None => (floor - height, floor) };
+        if g.dock || y0 > px(g.about_top + 160.0) {
             c.round_rect((left as f32, y0 as f32, right as f32, y1 as f32), p(5.0), theme::GRAPH_BG, theme::GRAPH_BG, 1.0, None);
             c.round_rect((left as f32, y0 as f32, right as f32, y1 as f32), p(5.0), theme::DIVIDER, theme::DIVIDER, 1.0, Some(hair));
             // One line: the title, the figure and what it is; the memory under it.
@@ -1590,11 +1618,12 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
                 let memory = cut(&mut c, &warning, font(13.0, false), right - left - px(24.0));
                 c.text_mid(left + px(12.0), y0 + px(47.0), &memory, font(13.0, false), if full>=0.9{theme::AMBER}else{theme::MUTED}, false);
             }
-            floor = y0 - px(8.0);
+            match stack.as_mut() { Some(t) => *t = y1 + px(8.0), None => floor = y0 - px(8.0) }
         }
     }
-    if !v.graph.is_empty() && floor > px(g.about_top + 280.) {
-        let y=floor-px(88.);
+    let graph_room = match stack { Some(t) => floor - t > px(260.), None => floor > px(g.about_top + 280.) };
+    if !v.graph.is_empty() && graph_room {
+        let y = stack.unwrap_or(floor - px(88.));
         for (j,(name,ink)) in [("Frame ms",theme::CYAN),("GPU %",theme::PINK),("VRAM %",theme::MINT)].into_iter().enumerate() {
             let mid=y+px(12.+j as f32*25.);
             c.text_mid(left,mid,name,font(13.,true),ink,false);
@@ -1606,10 +1635,10 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
                 c.shade((x,base-h,x+step*0.8,base),ink,ink,1.,1.);
             }
         }
-        floor=y;
+        match stack.as_mut() { Some(t) => *t = y + px(96.), None => floor = y }
     }
     let head = font(23.0, true);
-    let mut top = px(g.about_top);
+    let mut top = stack.map_or(px(g.about_top), |t| t + px(10.0));
     if v.preview && !g.dock && v.question.is_none() && v.bar.as_ref().is_none_or(|b|b.open.is_none()) && floor>px(440.) {
         hits.window=Some(rect(g.about_left,140.,w-36.,242.));
         c.text_mid(left,px(256.),"Live scene    •    Hold V for fullscreen",font(14.,true),theme::CYAN,false);
@@ -1747,6 +1776,10 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
 
     // The note, and where this build comes from.
     let foot = font(14.0, false);
+    if g.dock {
+        let note = cut(&mut c, &v.note, foot, px(w - 2.0 * LIST_LEFT));
+        c.text_mid(px(LIST_LEFT), px(g.menus_top - 14.0), &note, foot, theme::AMBER, false);
+    } else {
     c.shade(
         (
             p(LIST_LEFT),
@@ -1764,6 +1797,7 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
     hits.shortcuts.push((Hit::More,rect(w-144.0,g.foot_line,w-16.0,h)));
     let note = cut(&mut c, &v.note, foot, px(w - 72.0) - link_w - px(24.0));
     c.text_mid(px(36.0), px(g.foot_text), &note, foot, theme::AMBER, false);
+    }
 
     // The action bar under the list, on one line, and its open menu over the list and the
     // description, painted after them so it is on top.
@@ -1780,10 +1814,15 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
         let (t1, t2) = (g.menus_top, g.bar_top);
         let at = |x0: f32, x1: f32, dx0: f32, dx1: f32| if g.dock { (dx0, dx1) } else { (x0, x1) };
         if let (Some(i), Some(label)) = (profile, profile_label) {
-            let (x0, x1) = at(28., 300., 24., 300.);
+            let (x0, x1) = at(28., 300., 24., 206.);
             buttons.push((Hit::Bar(BarSpot::Menu(i)), x0, x1, label, t1));
         }
-        let (x0, x1) = at(310., 480., 310., w - 24.);
+        // Save data (import, export) as a button of its own (Albagon, 12-17).
+        if let Some(i) = bar.save_data.filter(|&i| i < bar.menus.len()) {
+            let (x0, x1) = at(310., 480., 214., 372.);
+            buttons.push((Hit::Bar(BarSpot::Menu(i)), x0, x1, bar.menus[i].label.clone(), t1));
+        }
+        let (x0, x1) = at(490., 680., 380., w - 24.);
         buttons.push((Hit::More, x0, x1, "More actions".to_owned(), t1));
         let (x0, x1) = at(700., 830., 24., 160.);
         buttons.push((Hit::Bar(BarSpot::Close), x0, x1, "Close".to_owned(), t2));
@@ -1837,6 +1876,17 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
     } else if let Some(bar) = &v.bar {
         let places = place_bar(&mut c, bar, v.text, k, &g);
         draw_bar(&mut c, bar, &places, k, &mut hits);
+        if g.dock {
+            // The Tools link left of the lower line's buttons, where it fits.
+            let face = font(15.0, true);
+            let label = format!("{}   Tools", v.tools_key);
+            let lw = c.text_size(&label, face).0 as f32 / k;
+            let room = places.spots.iter().filter(|s| s.3 == g.bar_top).map(|s| s.1).fold(w, f32::min) - BAR_GAP;
+            if LIST_LEFT + lw <= room {
+                c.text_mid(px(LIST_LEFT + 4.0), px(g.bar_top + BAR_H / 2.0), &label, face, theme::CYAN, false);
+                hits.shortcuts.push((Hit::More, rect(LIST_LEFT, g.bar_top, LIST_LEFT + lw + 8.0, g.bar_top + BAR_H)));
+            }
+        }
         if let Some(menu) = &bar.open {
             draw_menu(&mut c, menu, &places, v.text, k, &mut hits);
         }
@@ -1927,7 +1977,8 @@ fn ground(r: u8, g: u8, b: u8) -> bool {
 /// its size and RGBA pixels, the ground `v.see` percent see-through; none if it does not fit.
 /// Where its parts are is kept for clicks ([`hit_at`]).
 pub fn paint(v: &MenuView, width: u32, height: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
-    super::MENU_DOCK.store(v.dock, std::sync::atomic::Ordering::Relaxed);
+    let side = if !v.dock { 0 } else if v.dock_right { 2 } else { 1 };
+    super::MENU_DOCK.store(side, std::sync::atomic::Ordering::Relaxed);
     let (picture, hits) = paint_scaled(v, (width, height), height.saturating_mul(v.scale)/100)?;
     keep_places(hits);
     Some(picture)
@@ -2040,7 +2091,7 @@ mod tests {
             tools_key: "T",
             hover_tab: None,
             top: None,
-            shortcut:None,graph:vec![],scale:100,compact:false,dock:false,phase:3,preview:false,
+            shortcut:None,graph:vec![],scale:100,compact:false,dock:false,dock_right:false,phase:3,preview:false,
             expert: false,
             expert_label: "Expert mode".into(),
             optimize_label: "Auto Optimize".into(),
@@ -2089,6 +2140,7 @@ mod tests {
             zip: "ZIP LOGS FOR A BUG REPORT".into(),
             close: "CLOSE".into(),
             save: "SAVE FOR NEXT START".into(),
+            save_data: Some(2),
             focus: None,
             open: None,
         }
@@ -2542,7 +2594,7 @@ fn tests_view() -> MenuView {
         expert_label: "Expert mode".into(),
         optimize_label: "Auto Optimize".into(),
         presets: None,
-        shortcut:None,graph:vec![],scale:100,compact:false,dock:false,phase:3,preview:false,
+        shortcut:None,graph:vec![],scale:100,compact:false,dock:false,dock_right:false,phase:3,preview:false,
         title: "DARNER SETTINGS".into(),
         hint: "ESC BACK   ENTER SELECT   Q/E SWITCH TAB   SPACE DEFAULT   F ALL DEFAULTS".into(),
         tabs: ["QUICK", "PICTURE", "SCREEN EFFECTS", "LIGHTING", "SHADOWS", "MEMORY", "FRAME GENERATION", "DISPLAY AND INFO", "STATS PANEL (F3)", "CONTROLS", "TOOLS", "ADVANCED (FOR TESTS)"]
@@ -2598,6 +2650,7 @@ fn tests_view() -> MenuView {
             zip: "ZIP LOGS FOR A BUG REPORT".into(),
             close: "CLOSE".into(),
             save: "SAVE FOR NEXT START".into(),
+            save_data: Some(2),
             focus: None,
             open: None,
         }),

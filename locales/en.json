@@ -337,6 +337,7 @@
         "look.start.menu_layout.about": "Middle: the menu as a box you can move (Ctrl + arrows). Left column: a narrow column down the left edge of the screen, the game visible beside it.",
         "look.menu_layout.middle": "Middle",
         "look.menu_layout.left": "Left column",
+        "look.menu_layout.right": "Right column",
         "look.start.bindings_only.label": "Use assigned bindings only",
         "look.start.bindings_only.about": "Darner layout: use only the assigned keys. Off also uses the original stand-in gamepad keys where no binding claims them.",
         "look.start.supersampling.about": "Renders the title's output above the window's size, then Darner scales it down to the window with its own filter (each window pixel is the average of the pixels it covers), for a sharper and calmer picture. 1.5x at a 2560x1440 Resolution renders 3840x2160; 2x at 1920x1080 renders 3840x2160. It costs about as much as running at that larger output. Needs a 16:9 Resolution (and Aspect ratio 16:9). Capped at 3840x2160, the title's largest output (2560x1440 with Series S, the profile of 8 GB cards): 2x at 2560x1440 gives 3840x2160. Works with DLSS and DLAA (they work at the larger output), with Upscaler off, with HDR and with frame generation (Darner's and Streamline's). F3 shows the output and window sizes. Takes effect at the next start.",

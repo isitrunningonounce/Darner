@@ -218,8 +218,9 @@ fn take_away(place: Place) {
 /// Where the F1 menu sits: across and down the free space, in percent (50, 50 the middle).
 static MENU_AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(50 | (50 << 8));
 
-/// Whether the F1 menu is the column down the left edge (set as it is painted).
-pub(crate) static MENU_DOCK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether the F1 menu is a column: 0 the box, 1 down the left edge, 2 the right
+/// (set as it is painted).
+pub(crate) static MENU_DOCK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Puts the F1 menu (the middle place) at `x`, `y` percent of the free space across and
 /// down (0 the left / top edge, 100 the right / bottom one), from the next present on.
@@ -235,9 +236,11 @@ pub fn menu_position() -> (u8, u8) {
 
 /// Where a picture of `size` in the middle place starts on an output of `output`.
 pub(crate) fn middle_at(size: (u32, u32), output: (u32, u32)) -> (u32, u32) {
-    // The F1 column sits against the left edge, its top at the output's.
-    if MENU_DOCK.load(Ordering::Relaxed) {
-        return (0, 0);
+    // The F1 column sits against the left or right edge, its top at the output's.
+    match MENU_DOCK.load(Ordering::Relaxed) {
+        1 => return (0, 0),
+        2 => return (output.0.saturating_sub(size.0), 0),
+        _ => {}
     }
     let (x, y) = menu_position();
     let free = (output.0.saturating_sub(size.0), output.1.saturating_sub(size.1));

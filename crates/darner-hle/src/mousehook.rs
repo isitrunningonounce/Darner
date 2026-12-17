@@ -550,6 +550,29 @@ pub fn is_pause_menu_open() -> bool {
     false
 }
 
+/// Whether the title shows its own full-screen pause menu or world map (not
+/// Darner's settings menu): a wide output then puts black bars beside the
+/// menu's 16:9 picture ([`darner_gpu::planes::set_pause_probe`]).
+pub fn is_title_pause_screen() -> bool {
+    if crate::mapmouse::is_map_active() {
+        return true;
+    }
+    let base = READ_BASE.load(Ordering::Acquire);
+    if base == 0 {
+        return false;
+    }
+    // SAFETY: `READ_BASE` is set only for the known build; the RVAs lie in its `.data`.
+    unsafe {
+        if ((base + LOCAL_PLAYER) as *const u64).read_unaligned() == 0 {
+            return false;
+        }
+        if let Some((entries, count)) = hud_table(base) {
+            return hud_comp_visible(base, entries, count, HUD_PAUSE_MENU);
+        }
+    }
+    false
+}
+
 /// Whether a menu, the world map, the pause screen or a dialog is up, or the
 /// settings menu is open, so keys that push a stick move a selection, not the
 /// player (Darner's MAP KEY SPEED, `crate::modules::gameinput::keymenu`).
@@ -635,6 +658,7 @@ pub unsafe fn install(base: usize) {
         // title sits on a pause menu.
         READ_BASE.store(base, Ordering::Release);
         darner_gpu::pauseidle::set_probe(is_pause_menu_open);
+        darner_gpu::planes::set_pause_probe(is_title_pause_screen);
         // The known build: its pause and menu flags can be read
         // ([`is_menu_or_paused`]), hook or no hook.
         IMAGE.store(base, Ordering::Release);

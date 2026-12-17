@@ -421,6 +421,36 @@ fn aspect_viewport_for(buf: [u32; 2], win: [u32; 2]) -> Option<D3D12_VIEWPORT> {
     })
 }
 
+/// Whether the title's full-screen pause menu or map is up (`darner-hle` sets it
+/// for the known build).
+static PAUSE_PROBE: OnceLock<fn() -> bool> = OnceLock::new();
+
+/// Sets the check [`pause_bars`] asks.
+pub fn set_pause_probe(probe: fn() -> bool) {
+    let _ = PAUSE_PROBE.set(probe);
+}
+
+/// Black bars beside the menus' 16:9 picture on a wide output while the title's
+/// pause menu or map shows: the world went on showing in the strips beside the
+/// map (ultrawide feedback, 12-17). `DARNER_PAUSE_BARS=0` leaves the world there.
+fn pause_bars() -> bool {
+    static ON: darner_core::live::Live<bool> = darner_core::live::Live::new(|| std::env::var("DARNER_PAUSE_BARS").map_or(true, |v| v.trim() != "0"));
+    ON.get() && PAUSE_PROBE.get().is_some_and(|probe| probe())
+}
+
+/// The strips left and right of a `width` wide picture centred in `vp`, in whole
+/// pixels; none narrower than a pixel.
+fn side_strips(vp: &D3D12_VIEWPORT, width: f32) -> Vec<RECT> {
+    let (top, bottom) = (vp.TopLeftY.round() as i32, (vp.TopLeftY + vp.Height).round() as i32);
+    let left = (vp.TopLeftX + (vp.Width - width) * 0.5).floor() as i32;
+    let right = (vp.TopLeftX + (vp.Width + width) * 0.5).ceil() as i32;
+    let (x0, x1) = (vp.TopLeftX.round() as i32, (vp.TopLeftX + vp.Width).round() as i32);
+    [RECT { left: x0, top, right: left, bottom }, RECT { left: right, top, right: x1, bottom }]
+        .into_iter()
+        .filter(|r| r.right > r.left && r.bottom > r.top)
+        .collect()
+}
+
 pub(crate) fn aspect_viewport(buf: [u32; 2]) -> Option<D3D12_VIEWPORT> {
     static STRETCH: darner_core::live::Live<bool> = darner_core::live::Live::new(|| std::env::var("DARNER_STRETCH").is_ok_and(|v| v.trim() == "1"));
     if STRETCH.get() {
@@ -538,6 +568,12 @@ pub(crate) fn record(
             && darner_core::NATIVE_OUTPUT.get() == Some(&(size[0], size[1])) {
             if source.Height > 0 && source.Width * 9 == u64::from(source.Height) * 16 {
                 let width = vp.Width * (size[1] as f32 * 16.0 / 9.0) / size[0] as f32;
+                if pause_bars() {
+                    let strips = side_strips(&vp, width);
+                    if !strips.is_empty() {
+                        list.ClearRenderTargetView(target, &[0.0, 0.0, 0.0, 1.0], Some(&strips));
+                    }
+                }
                 vp.TopLeftX += (vp.Width - width) * 0.5;
                 vp.Width = width;
             }
@@ -630,6 +666,18 @@ mod tests {
         });
         set_shadow_lift("0");
         assert_eq!(shadow_lift(), 0.0);
+    }
+
+    #[test]
+    fn the_pause_bars_cover_what_the_menus_leave_at_21_9() {
+        let vp = D3D12_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: 3440.0, Height: 1440.0, MinDepth: 0.0, MaxDepth: 1.0 };
+        let strips = side_strips(&vp, 2560.0);
+        assert_eq!(strips.len(), 2);
+        assert_eq!((strips[0].left, strips[0].right, strips[0].bottom), (0, 440, 1440));
+        assert_eq!((strips[1].left, strips[1].right), (3000, 3440));
+        // A 16:9 output: nothing beside the menus.
+        let vp = D3D12_VIEWPORT { Width: 2560.0, ..vp };
+        assert!(side_strips(&vp, 2560.0).is_empty());
     }
 
     #[test]

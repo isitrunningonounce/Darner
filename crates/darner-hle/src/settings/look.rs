@@ -1444,9 +1444,15 @@ fn profile_spot() -> BarSpot {
 
 /// The simple view's footer, left to right: the profile playing (its menu: switch, add),
 /// the tools, Close, Save changes and its chevron (save and restart, save and quit).
-fn footer() -> [dmenu::Hit; 5] {
+fn footer() -> [dmenu::Hit; 6] {
     use dmenu::Hit::{Bar, More};
-    [Bar(profile_spot()), More, Bar(BarSpot::Close), Bar(BarSpot::Save), Bar(BarSpot::SaveMore)]
+    [Bar(profile_spot()), Bar(save_data_spot()), More, Bar(BarSpot::Close), Bar(BarSpot::Save), Bar(BarSpot::SaveMore)]
+}
+
+/// The Save data menu's place: in the simple footer too, so importing a save is found
+/// without the full bar (Albagon, 12-17).
+fn save_data_spot() -> BarSpot {
+    BarSpot::Menu(BAR_MENUS.iter().position(|m| m.id == BarMenuId::SaveData).unwrap_or(0))
 }
 
 /// Opens a footer menu (Profile, or the save chevron) over the simple view's footer.
@@ -1675,6 +1681,7 @@ fn action_bar(s: &State, chinese: bool) -> dmenu::ActionBar {
         save: upper(t("look.save_now.label"), chinese),
         focus: s.menu.look.bar,
         open,
+        save_data: BAR_MENUS.iter().position(|m| m.id == BarMenuId::SaveData),
     }
 }
 
@@ -2091,7 +2098,7 @@ fn click_inner(s: &mut State, hit: dmenu::Hit) {
                 return;
             }
             if !s.menu.look.expert && s.menu.look.bar.is_none() && !searching(s)
-                && (spot == BarSpot::SaveMore || is_profile(spot))
+                && (spot == BarSpot::SaveMore || is_profile(spot) || spot == save_data_spot())
             {
                 open_footer_menu(s, spot);
                 return;
@@ -2671,8 +2678,9 @@ struct View {
     /// The list's first row (`dmenu::MenuView::top`).
     top: Option<(usize, bool)>,
     see: u8,
-    /// The box as a column down the left edge (`dmenu::MenuView::dock`).
+    /// The box as a column down the left edge (`dmenu::MenuView::dock`), or the right.
     dock: bool,
+    dock_right: bool,
     /// The text's own scale (letters and button prompts, not the layout).
     text: f32,
     words: Words,
@@ -2697,6 +2705,12 @@ struct Words {
     reset_text: String,
     yes: String,
     no: String,
+}
+
+/// The menu's layout: `middle`, `left` or `right` (the menu's file, else
+/// `DARNER_MENU_LAYOUT`).
+fn menu_layout(s: &State) -> String {
+    menu::value(s, "menu_layout").or_else(|| std::env::var("DARNER_MENU_LAYOUT").ok()).unwrap_or_default()
 }
 
 fn upper(text: &str, chinese: bool) -> String {
@@ -3502,7 +3516,8 @@ fn view(s: &State) -> View {
         editing: s.menu.look.editing,
         ask_reset: s.menu.look.ask_reset || s.menu.look.ask_tempt,
         see: menu::see(s),
-        dock: menu::value(s, "menu_layout").map_or_else(|| std::env::var("DARNER_MENU_LAYOUT").is_ok_and(|v| v == "left"), |v| v == "left"),
+        dock: matches!(menu_layout(s).as_str(), "left" | "right"),
+        dock_right: menu_layout(s) == "right",
         text: text_size(s).2,
         words: Words {
             buttons: [
@@ -3812,7 +3827,7 @@ fn darner_view(v: &View) -> dmenu::MenuView {
     dmenu::MenuView {
         tools_key: if v.playstation { "Create" } else if v.pad { "View" } else { "T" },
         shortcut:v.shortcut,phase:v.phase,preview:v.preview,
-        scale: if v.scale<80 {100}else{v.scale},graph:v.graph.clone(),compact:v.compact,dock:v.dock,
+        scale: if v.scale<80 {100}else{v.scale},graph:v.graph.clone(),compact:v.compact,dock:v.dock,dock_right:v.dock_right,
         expert: v.expert,
         expert_label: t("look.simple.expert").to_owned(),
         optimize_label: t("look.simple.optimize").to_owned(),
@@ -4222,6 +4237,11 @@ mod tests {
         act_on(&mut s, BACK);
         act_on(&mut s, DOWN);
         assert_eq!(view(&s).shortcut, Some(dmenu::Hit::More));
+        // Save data is in the simple footer too, left of More.
+        act_on(&mut s, LEFT);
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Bar(save_data_spot())));
+        act_on(&mut s, RIGHT);
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::More));
         act_on(&mut s, RIGHT);
         assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Bar(BarSpot::Close)));
         act_on(&mut s, RIGHT);
@@ -4314,6 +4334,15 @@ mod tests {
         s.menu.look.pad = true;
         s.menu.look.shortcut = Some(dmenu::Hit::More);
         act_on(&mut s, LEFT);
+        // Save data opens its menu (import, export) over the simple footer too.
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Bar(save_data_spot())));
+        act_on(&mut s, CONFIRM);
+        assert!(s.menu.look.open.is_some_and(|(from, _)| from == save_data_spot()));
+        assert!(entries_of(save_data_spot()).contains(&Some(Entry::Run(Item::ImportSave))));
+        assert!(view(&s).compact);
+        act_on(&mut s, BACK);
+        assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Bar(save_data_spot())));
+        act_on(&mut s, LEFT);
         assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Bar(profile_spot())));
         act_on(&mut s, CONFIRM);
         assert!(s.menu.look.open.is_some_and(|(from, _)| from == profile_spot()));
@@ -4321,7 +4350,7 @@ mod tests {
         act_on(&mut s, BACK);
         assert!(s.menu.look.open.is_none() && s.menu.look.bar.is_none());
         assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Bar(profile_spot())));
-        for _ in 0..4 {
+        for _ in 0..5 {
             act_on(&mut s, RIGHT);
         }
         assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Bar(BarSpot::SaveMore)));
@@ -4692,6 +4721,7 @@ mod tests {
             ask_reset,
             see: 20,
             dock: false,
+            dock_right: false,
             text: 1.0,
             words: Words {
                 buttons: [('Y', "RESET ALL"), ('X', "RESET"), ('T', "TAB"), ('A', "SELECT"), ('B', "BACK")].map(|(k, w)| (w.to_owned(), k)),
