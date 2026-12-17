@@ -817,6 +817,8 @@ const TRAINER: &str = "look.tab.trainer";
 /// The trainer tab's credit line: Darner's trainer is a small part of worldsmith's.
 const TRAINER_CREDIT: &str = "Based on worldsmith by worldsmithh (git.gtahub.st/WorldSmith/WorldSmithTrainerVI). \
     For a full trainer, we recommend using theirs.";
+/// The same credit line in Chinese, keeping the attribution name and link.
+const TRAINER_CREDIT_ZH: &str = "基于 worldsmith by worldsmithh（git.gtahub.st/WorldSmith/WorldSmithTrainerVI）制作。完整版修改器推荐使用他们的作品。";
 
 /// The QUICK tab, first: its first section's rows drawn as cards.
 const QUICK: &str = "look.tab.quick";
@@ -3339,7 +3341,7 @@ fn view(s: &State) -> View {
         if !view.help_text.is_empty() {
             view.help_text.push_str("\n\n");
         }
-        view.help_text.push_str(TRAINER_CREDIT);
+        view.help_text.push_str(if chinese { TRAINER_CREDIT_ZH } else { TRAINER_CREDIT });
     }
     if let Some(target) = s.menu.look.shortcut {
         let (name, help) = match target {
