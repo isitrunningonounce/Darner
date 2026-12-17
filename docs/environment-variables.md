@@ -397,6 +397,110 @@ Set variables in PowerShell before running `darner.exe`, for example `$env:DARNE
 | `DARNER_TEXTURE_AT_CACHE` | `1`, `on`, `true`, `yes` to enable | `0` (off) | Caches up to 16,384 canonicalized `(address, desc)` lookups per thread in `resource::texture_at`. Repeated hits avoid the `PLACED_TEXTURES` mutex at a cost of up to ~1 MiB per recording thread. Tested on RTX 5090 under Linux (Proton / vkd3d-proton) and native Windows D3D12. The Windows run showed no consistent 1% low improvement in a GPU-bound scene. |
 | `DARNER_COPY_MEMO` | `1`, `on`, `true`, `yes` to enable | `0` (off) | Opt-in per-list 64-slot thread-local weak memo (`Weak<Shadow>`) for repeated `shadow::find` lookups within a command list's `draw::State::bind` scope (invalidated on list close/reset, stage sequence, or frame change, without pinning idle streaming windows above `Arc::strong_count == 1`). Tested only on Linux (Proton / vkd3d-proton) with NVIDIA GeForce RTX 5090; native Windows D3D12, AMD, and Intel are not yet validated. |
 
+### Stats panel (F3; F1 Stats rows, from Darner)
+Each is also kept in the menu's own file and handed to the next start, unless the environment already sets it (`apps/darner/src/run.rs`, `display_rows.rs`).
+
+| Variable | Values | Default | Description |
+|---|---|---|---|
+| `DARNER_PANEL_FPS`, `DARNER_PANEL_GAME`, `DARNER_PANEL_PICTURE`, `DARNER_PANEL_GPU`, `DARNER_PANEL_MEMORY`, `DARNER_PANEL_CPU`, `DARNER_PANEL_SPECS`, `DARNER_PANEL_GRAPHS` | `0`, `1` | `1` (shown) | One part of the F3 stats panel each: `0` hides it, `1` shows it. |
+| `DARNER_PANEL_COST` | `0`, `1` | `0` (hidden) | `1` adds the panel's cost part: the frame's time bar with a line for each of its parts and the card's memory bar with a line for each pool. |
+| `DARNER_PANEL_SEE` | percent, `0` to `100` | unset (the panel's ground is solid) | How much of the picture shows through the panel's ground (the transparency of the box). |
+| `DARNER_PANEL_SCALE` | percent, `50` to `200` (the menu offers `50` to `150`) | `100` | The panels' size and their letters' size. |
+| `DARNER_PANEL_CORNER` | `top-left`, `top-right`, `bottom-left`, `bottom-right` | `top-left` | The corner the panels sit in; `right` is read as `top-right`. When unset, `DARNER_HUD_SIDE` is read instead. |
+| `DARNER_PANEL_OPACITY` | percent, `0` to `100` | `50` | The strength of the shade behind the panels. |
+| `DARNER_PANEL_COLOR` | `black`, `plum`, `graphite`, `navy`, `petrol`, `forest`, `wine`, `violet`, `brown`, `midnight` | `black` | The panels' background colour; any other value reads as `black`. |
+| `DARNER_PANEL_SMALL_DETAIL` | `0`, `1` | `1` (shown) | `0` hides the panel's small-detail part (`Part::SmallDetail` in `overlay/panels.rs`). |
+
+### Other switches (diagnostics, tuning and tests)
+Each row is read from the code named in its description; most are for investigation, not for players. A new switch gets its row here, in this table's alphabetical place, or in the table of its area.
+
+| Variable | Values | Default | Description |
+|---|---|---|---|
+| `DARNER_AFTERMATH` | folder | unset (off) | Turns on NVIDIA Aftermath GPU crash dumps and sets the folder they are written to (created if missing). Not under Wine (then off, with a warning). |
+| `DARNER_AFTERMATH_PATH` | folder | unset (the DLL is searched for by name) | The folder the Aftermath DLL is loaded from. Only with `DARNER_AFTERMATH`. |
+| `DARNER_ALIAS_POOL_DUMP` | `1` | unset | Diagnostic: the alias pool's report also lists the physical pages it holds, by numbers of that dump's own. |
+| `DARNER_ALIAS_SHARE` | `0`, `1` | unset (by the card: shared when the card's budget is under a fixed limit) | `1` makes the host copies of the title's alias pool share memory as the title's resources share pages; `0` gives each resource its own copy. Saves memory and nothing else. |
+| `DARNER_AMBIENT_AIR_ROOM` | `1` | unset (off) | The air pass holds the air near the camera to the lesser of the room's light and the light of the surface seen in that direction, instead of the room's light alone (the milky veil in dark interiors). Read once, when the passes are made. |
+| `DARNER_AMBIENT_ALPHA` | multiple above `0` | `1` | The most light transparent surfaces and particles get from their volume, as a multiple of the light around. `0` leaves what the title has. |
+| `DARNER_AMBIENT_ASIDE` | `1` | unset (off) | Makes the ambient passes on a thread of the layer's own and leaves them out until they exist, so the list threads do not wait for the driver's pipeline creations (tens of seconds with an empty cache). |
+| `DARNER_AMBIENT_HOLD` | share, `0` to `0.9` | `0` (off) | How much of a point's light comes from the room's slow mean instead of what is on screen now; the mean falls four times slower than it rises. For rooms that go dark when their lamp leaves the view. |
+| `DARNER_AMBIENT_ONCE` | `1` | unset (off) | One bounce of the title's own light, without the stand-in's light coming back into it. |
+| `DARNER_AMBIENT_RT` | `<least>,<most>` | unset (off) | Keeps the diffuse stand-in on with ray tracing too, and keeps the traced light between `least` and `most` times the estimate. Needs `DARNER_AMBIENT=<share>` (an estimate, not a constant); otherwise no band. |
+| `DARNER_AMBIENT_SHADE` | `<strength>,<radius in metres>` | `1,0.6` | The strength and radius of the creases the stand-in shades. A part that does not parse keeps its default. |
+| `DARNER_AMBIENT_SPECULAR_BOUND` | `1` | unset (off) | A dispatch of the reflections' miss program whose tables hold the rays' image but no depth of the picture is followed by the stand-in all the same (it otherwise did not run in some early scenes). |
+| `DARNER_ASK_WHY` | `1` | unset (off) | Diagnostic: keeps a table that classifies every refresh of a host copy by who asked for it, its declared bytes and the title's events over them. |
+| `DARNER_BCPACK_OLD_BC7` | `1` | unset (off) | Reads the BC7 dictionary's indices as before the fix, for an A/B; that reading differs from the console's decoder. |
+| `DARNER_BENCH_CSV` | file path | unset (off) | The benchmark record, read once: one CSV row for every title frame presented, written by a thread of its own. An empty value is off; the file is never overwritten (an existing one is refused with a warning). |
+| `DARNER_BENCH_ROUTE` | route file path | unset (off) | Bench kit, in a `bench-remote` build with `DARNER_REMOTE` open: the layer flies the player along that route file when the tool raises route_go. A file that cannot be read or is not a route is logged. Format and phases: `crates/darner-gpu/src/route.rs`. |
+| `DARNER_BENCH_ROUTE_CAMERA` | `1` | unset (off) | With `DARNER_BENCH_ROUTE`: the dev camera flies the route (not raised) and the player is held at the camera's x, y and `DARNER_BENCH_ROUTE_CHAR_Z`. Only the value `1`. |
+| `DARNER_BENCH_ROUTE_CHAR_Z` | metres | `90` | With `DARNER_BENCH_ROUTE_CAMERA=1`: the height the player is held at. An unparsable value reads as `90`. |
+| `DARNER_BENCH_ROUTE_UP` | metres | `50` | With `DARNER_BENCH_ROUTE`: every route point is raised by this much (not used with `DARNER_BENCH_ROUTE_CAMERA=1`). An unparsable value reads as `50`. |
+| `DARNER_BORDERLESS_COMPOSED` | `1`, `on`, `true` | unset (off) | The borderless window stays a pixel short of its monitor (and topmost) so that DWM keeps it in Composed Flip, as it does when the swap chain is bigger than the monitor or `DARNER_NO_TEARING` is set. Never under Wine. |
+| `DARNER_BORDERLESS_EXACT` | `1`, `on`, `true` | unset (off) | The borderless window always covers the whole monitor, even where it would otherwise stay a pixel short. |
+| `DARNER_CAPTURE` | folder | unset (off) | Saves every presented frame whose number is a power of two as `frame-<n>.png` at half size into the folder. |
+| `DARNER_CAPTURE_FRAMES` | number of frames, or a list of frame numbers separated by commas | `1` (on demand), empty list | The frames captured by number, and, for an on-demand capture (F7 in diagnostics builds, or a file named `now` in the folder), how many frames in a row it takes. |
+| `DARNER_CAPTURE_WORLD_EVERY` | frames above `0` | `8` | With `DARNER_CAPTURE` and the world capture, every nth frame after the first cutscene is saved. |
+| `DARNER_CARD_TIMES` | any value but empty or `0` | unset (off) | Sums the card's time by what ran. |
+| `DARNER_CORES` | `fast`, `title`, `free` | `fast` | Thread placement: `fast` binds threads to chosen processors, `title` leaves the title's own placement, `free` binds nothing. |
+| `DARNER_D3D12_GBV` | `1` | unset (off) | GPU-based validation; acts only with the D3D12 debug layer on. Read once per run. |
+| `DARNER_DLSS_JITTER` | `negate` | unset | `negate` flips the sign of the jitter handed to DLSS. |
+| `DARNER_DSTORAGE_CACHE_CHECK` | `1` | unset (off) | Diagnostics builds only: a hit in the DirectStorage decode cache is decoded as well and the two are compared. |
+| `DARNER_DSTORAGE_CACHE_GB` | whole GB | `256` | The most the DirectStorage decode cache keeps on disk across runs; a value that does not parse gives `256`. |
+| `DARNER_DUMP_DRAW_BYTES` | `<hash>[:<follow>...][,...]` (grammar in `crates/darner-gpu/src/capture.rs`) | unset (off) | Diagnostics builds only: for draws of the named shaders, dumps the bytes of the views a follow names; a malformed follow is left out with a warning. |
+| `DARNER_EMIT_DUMP` | folder | unset (off) | The offline translator (`darner translate --list`) writes every emitted shader into the folder as a file. |
+| `DARNER_EXPERIMENTAL_VIRTUAL_HUD` | `1` | unset (off) | The experimental virtual HUD, read once for the run. |
+| `DARNER_GPU_UPLOAD_MB` | MiB | unset (no budget) | For testing: holds the card memory the CPU maps to a budget of that many MiB; requests over it are refused and counted. |
+| `DARNER_HEAP_CHECK` | `1` | unset (off) | Diagnostics builds only: checks what went up to the heap feed against title memory at each flip and at each list's submission. |
+| `DARNER_HOST_MAX_WAVE` | wave size (for example `32`) | unset (the real host's) | The offline translator translates as for a host whose waves have at most that many lanes. |
+| `DARNER_ICON` | unset or `game`, `0`, a `.ico` or `.png` path | unset (`game`) | The window and taskbar icon, read once at the first top-level window: unset, empty or `game` takes the title's logo from the user's own install (its manifest's `ShellVisuals` names); `0` leaves the window as the system makes it; a path uses that file. A failure is logged once and leaves the window as it is. |
+| `DARNER_IME_DETACH` | `0` | unset (on) | `0` keeps the Windows IME attached to the game window; by default it is detached so CJK input methods do not intercept keys (the ENGLISH KEYBOARD row detaches it anyway). |
+| `DARNER_INPUT_SCRIPT` | file path | unset (off) | Plays the named input script on pad slot 0 on top of the host's input; an unreadable file or a bad line leaves the host's input alone. |
+| `DARNER_KEPT_CHECK` | `1` | unset (off) | Diagnostics builds only: checks the hashes of texture levels a card copy kept against the found texture. |
+| `DARNER_MAP_DRAG_INVERT` | `1` | unset (off) | Inverts the drag on the world map. Also set by the F1 row of the same name. |
+| `DARNER_MAP_DRAG_SENS` | number, `0.05` to `50` | `2.5` | The sensitivity of dragging the world map with the mouse. |
+| `DARNER_MAP_WHEEL_INVERT` | `1` | unset (off) | Inverts the mouse wheel's zoom on the world map. |
+| `DARNER_MOUSE_CAMERA_SENS` | radians per count, `0.00005` to `0.05` | `0.0015` | The camera's turn per mouse count at sensitivity `1.0` in Direct mouse aim. |
+| `DARNER_MVFG_OFF` | `nogap`, `noedge`, `noshade`, `nocore`, `noboth`, `nofringe`, `mvflip`, comma separated | unset | Turns single frame-generation rules off for comparing; `mvflip` is for motion vectors that point the other way. |
+| `DARNER_NOTE_BUFFERS` | `1` | unset (off) | Logs every host buffer or texture of 1 MiB or more as it is made and as it goes. |
+| `DARNER_ONE_QUEUE` | `1` | unset (off) | The title's compute queues' submissions run on the graphics host queue (one host queue). |
+| `DARNER_OPT_SKIP_UNTOUCHED_LISTS` | `0`, `off` to disable | on | Skips submitting the title's command lists that touch nothing. Logged at start. |
+| `DARNER_PAD_LOG` | any value but `0` | unset (off) | Logs a line when the usages pressed on the Stadia pad change. |
+| `DARNER_PRELOAD_CPU` | as `DARNER_PRELOAD_THREADS` | unset | The older name of `DARNER_PRELOAD_THREADS` (`low`, `medium`, `high`, `max` or a number), read when that is unset. |
+| `DARNER_RAM_CHECK` | `0` | unset (on) | `0` never says that the memory runs below its rating. |
+| `DARNER_REBAR_POOLS` | `1` | unset (off) | The title's write-combined heap as card memory the CPU maps, with ReBAR on. Read once. |
+| `DARNER_REBAR_READ_HIGH` | `1` | unset (off) | The copy queues that read a ReBAR pool through the card run at high priority, so the copy engine serves them ahead of streaming uploads. |
+| `DARNER_RECORD` | list of 8 or 16 hex digits of program hashes, each with an optional `:c`, comma separated | unset (off) | The pass recorder: for the named programs, saves what an execution reads and writes (textures before and after, constants). `:c` records constants only. F8 starts and stops continuous recording. Diagnostics. |
+| `DARNER_RECORD_BACKLOG_MB`, `DARNER_RECORD_CHUNK_MB`, `DARNER_RECORD_POOL_MB`, `DARNER_RECORD_RING_MB` | MiB (at least `1`) | `1536`, `128`, `1024`, `2048` | The pass recorder's sizes: the writer's backlog, one chunk of the toggle pool, the toggle pool, and the ring. |
+| `DARNER_RECORD_CONSTANTS`, `DARNER_RECORD_COPIES` | counts | `512`, `64` | The most constant ranges and texture copies the recorder takes a frame. |
+| `DARNER_RECORD_CROP` | `x,y,w,h` as fractions `0` to `1` | unset (textures copied whole) | Copies only that part of each texture; a value out of range is ignored with a warning. |
+| `DARNER_RECORD_DEPTH` | `0` to leave depth textures out | `1` | Whether the recorder copies depth textures. |
+| `DARNER_RECORD_FIRST` | count (at least `1`) | `4` | The first executions of each watched program in a frame that are recorded in full. |
+| `DARNER_RECORD_FLASH` | `1` | unset (off) | Ring mode: reads the ring back and saves it when a flash shows in the presented picture. |
+| `DARNER_RECORD_TOGGLE_GB` | GiB (at least `1`) | `40` | The most one F8 recording session may write. |
+| `DARNER_RELAUNCHED_FROM` | handle | unset | Set by the layer in the environment of a relaunched `darner`: an inherited handle of the process it replaces, which the new one waits for. Not for players. |
+| `DARNER_REMOTE` | a name | unset (off) | Only in a build with the `bench-remote` cargo feature (otherwise never read): opens the remote block, a 0x2000-byte page-file mapping of that name through which a bench tool outside the process drives a test run (pins, screenshots, pads, tags for the benchmark record). A mapping that cannot be made is logged and ignored. Layout: `crates/darner-gpu/src/remote.rs`. |
+| `DARNER_REMOTE_PATCH` | `1` | unset (off) | With `DARNER_REMOTE`: lets the tool's code patches go in (read once, only the value `1`), and lets pins reach the title's image. Read directly, not through `DARNER_AB`. |
+| `DARNER_RT_POSITIONS_MB` | MiB, `1` to `4095` | the build's pool size (`POOL_MB` in `rt.rs`) | The size of the ray-tracing positions pool. |
+| `DARNER_SHADER_NAMES` | file path | unset | Diagnostics: a file of lines `hash<TAB>name` read once, used to label programs in the card's time sums. |
+| `DARNER_SHADER_SAVE` | folder | unset (off) | Saves each shader as the title gave it (`.cdxil`) and as translated (`.dxil`), named by the hash crash reports use. |
+| `DARNER_SKIP_PIPELINES` | 16-hex-digit shader hashes, comma separated | unset | A pipeline that uses a named shader is skipped (its draws and dispatches are dropped). A malformed hash is ignored with a warning. |
+| `DARNER_STACKS` | list of seconds | unset (off) | Prints every thread's stack at each listed time (seconds from the start). |
+| `DARNER_STREAMED_FINAL_CHECK`, `DARNER_WCHEAP_FINAL_CHECK` | `1` | unset (off) | Checksum each final range of the streamed chunks (the write-combined heap) at its first copy and again once a frame, and report a change. |
+| `DARNER_SUBRENDER_WORKERS` | `6` up to the most the build allows | unset | The base's name for `DARNER_RECORDING_THREADS` (the number of recording threads), read only when that is unset or empty; a value out of range keeps the title's five with a warning. |
+| `DARNER_TRACY_FINE` | `1` | unset (off) | Tracy builds: also records the fine-grained zones. |
+| `DARNER_TRACY_WAIT` | seconds | unset (no wait) | Tracy builds: waits up to that long for a profiler to connect before the run goes on, so a short program is recorded. |
+| `DARNER_UI_PCT` | percent, `50` or more (capped at `400`) | unset (about `100` at 920 lines of output height, between `95` and `275`) | The scale of every box the layer draws (menus, panels) in percent; a value under `50` is ignored. |
+| `DARNER_VIEW_LIMIT` | null slot number | unset | The offline translator translates as on a host whose view heap is capped at that slot. |
+| `DARNER_VOICE_LOG` | milliseconds above `0` | unset (off) | Diagnostics builds only: logs the state of the active XMA voices and Opus streams, at most once per that many milliseconds. |
+| `DARNER_WARP` | `1` | unset (the default adapter) | The offline translator's host takes the WARP adapter. |
+| `DARNER_WATCH_PICKS` | `<hash>:u<n>:s<slot>+<dword>:<offset>[,...]` (grammar in `crates/darner-gpu/src/pickwatch.rs`) | unset (off) | Diagnostics: for the named program, each draw reads the slot indices the program picks textures by and logs what the view-heap slots hold, the first time and whenever one changes. |
+| `DARNER_WC_BAR` | a mode word; `0` or empty is off | unset (off) | Write-combined buffers' copies are made in card memory the CPU maps, while the card has room by the layer's budget. |
+| `DARNER_WINDOWS_BAR_MB` | MiB | by the card's budget and the host's RAM (logged at start) | The most windows (streaming windows) the layer makes in card memory the CPU maps. |
+| `DARNER_WINDOWS_BAR_PERCENT` | `50` to `97` | unset (the layer's four fifths) | A window is made in card memory the CPU maps while the card's use stays under that share of its budget. |
+| `DARNER_WRITERS` | `1` | unset (off) | Diagnostic: view memory's blocks are read-only so that every write to them is seen and its writer named; costs a fault per write, so frame time is no result with it. |
+| `DARNER_XMA_DUMP` | folder | unset (off) | Diagnostics builds only: saves the context words (`<n>-<index>.ctx`) and input buffer 0 (`.xma`) of the first 32 XMA voices enabled, to test the decoder outside the title. |
+| `DARNER_XMA_PRIORITY` | `-2` to `2` | `1` | The thread priority of the XMA decoder thread (`0` leaves it at normal); values outside are clamped. |
+
 ### F1 > Advanced (for tests)
 Darner's switches of its last F1 tab. Each is kept in the menu's own file (`menu_style.ini`) and handed to the next start as the variable below, unless the environment already sets it.
 

@@ -4,7 +4,7 @@ This lists the earlier Darner (`main`) features that the new base lacks. Each on
 
 Every port PR does three things:
 - puts Darner's code in its own files, joined to the base by one-line hooks;
-- lists its switches in the switch registry;
+- lists its switches in `docs/environment-variables.md`, the switch registry (`crates/darner-core/tests/switch_registry.rs` fails on a name read in code and missing there, or documented and never read);
 - includes an A/B from the bench kit on more than one card when it changes a default for every player.
 
 | Order | Feature | Earlier switches (kept as they are) | Status |
