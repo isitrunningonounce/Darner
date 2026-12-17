@@ -165,11 +165,12 @@ fn folder_for(
     }
 }
 
-/// A file name for a shot taken at local time `stamp` (`2026-12-17 16-35-12`):
-/// `Darner_2026-12-17_16-35-12.png`, with `_<n>` after it for a second shot in the same second.
-fn shot_name(stamp: &str, n: u32) -> String {
+/// A file name for a shot of `title` (the title's own name, else `Darner`) taken at local time
+/// `stamp` (`2026-12-17 16-35-12`): `<title>_2026-12-17_16-35-12.png`, with `_<n>` after it for
+/// a second shot in the same second.
+fn shot_name(title: &str, stamp: &str, n: u32) -> String {
     let stamp = stamp.replace(' ', "_");
-    if n == 0 { format!("Darner_{stamp}.png") } else { format!("Darner_{stamp}_{n}.png") }
+    if n == 0 { format!("{title}_{stamp}.png") } else { format!("{title}_{stamp}_{n}.png") }
 }
 
 /// A screenshot now (the title's photo studio, or the screenshot key / pad action): the next frame
@@ -185,8 +186,9 @@ pub fn take_now() -> Option<String> {
         return None;
     }
     let stamp = crate::save_share::stamp();
+    let title = crate::modules::icon::title_display_name().unwrap_or_else(|| "Darner".to_owned());
     let (name, path) = (0..1000)
-        .map(|n| shot_name(&stamp, n))
+        .map(|n| shot_name(&title, &stamp, n))
         .map(|name| {
             let path = folder.join(&name);
             (name, path)
@@ -252,8 +254,8 @@ mod tests {
         // `char localId[250]` then a `uint16_t` format flag at 250.
         assert_eq!(std::mem::size_of::<ShotResult>(), 252);
         assert_eq!(std::mem::offset_of!(ShotResult, formats), 250);
-        assert_eq!(shot_name("2026-12-17 16-35-12", 0), "Darner_2026-12-17_16-35-12.png");
-        assert_eq!(shot_name("2026-12-17 16-35-12", 2), "Darner_2026-12-17_16-35-12_2.png");
+        assert_eq!(shot_name("Darner", "2026-12-17 16-35-12", 0), "Darner_2026-12-17_16-35-12.png");
+        assert_eq!(shot_name("Darner", "2026-12-17 16-35-12", 2), "Darner_2026-12-17_16-35-12_2.png");
         let (p, h) = (Some("C:\\Users\\x".into()), Some(std::path::PathBuf::from("D:\\darner")));
         assert_eq!(folder_for(None, p.clone(), h.clone()), Some("D:\\darner\\screenshots".into()));
         assert_eq!(folder_for(Some("pictures"), p.clone(), h.clone()), Some("C:\\Users\\x\\Pictures\\Darner".into()));

@@ -115,6 +115,35 @@ fn pick_source(sizes: &[u32], want: u32) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
+/// The title's own name from its manifest (`ShellVisuals`' `DefaultDisplayName`), made safe for a
+/// file name; none for a resource reference or an empty name.
+fn display_name_in(xml: &str) -> Option<String> {
+    let (_, name) = element_attributes(xml, "ShellVisuals").into_iter().find(|(k, _)| k == "DefaultDisplayName")?;
+    if name.trim_start().to_ascii_lowercase().starts_with("ms-resource:") {
+        return None;
+    }
+    let safe: String = name
+        .chars()
+        .map(|c| if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') { ' ' } else { c })
+        .collect();
+    let safe = safe.split_whitespace().collect::<Vec<_>>().join(" ");
+    let safe = safe.trim_end_matches(['.', ' ']).to_owned();
+    (!safe.is_empty()).then_some(safe)
+}
+
+/// The running title's own name ([`display_name_in`] of the manifest beside its executable),
+/// read once; none without a manifest or a usable name.
+pub fn title_display_name() -> Option<String> {
+    static NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        let base = crate::runtime::main_image()?;
+        let dir = crate::runtime::image_path(base)?.parent()?.to_path_buf();
+        let bytes = std::fs::read(find_manifest(&dir)?).ok()?;
+        display_name_in(String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}'))
+    })
+    .clone()
+}
+
 /// The manifest in `dir`, whatever the case of its name.
 fn find_manifest(dir: &Path) -> Option<PathBuf> {
     std::fs::read_dir(dir).ok()?.flatten().find_map(|e| {
@@ -353,6 +382,14 @@ mod tests {
      Square150x150Logo='Assets\mid.png' Square480x480Logo="big.png"
      StoreLogo="store.png" SplashScreenImage="splash.png"/>
 </Game>"#;
+
+    #[test]
+    fn the_title_name_is_made_safe_for_a_file_name() {
+        assert_eq!(display_name_in(XML).as_deref(), Some("A B"));
+        assert_eq!(display_name_in(r#"<ShellVisuals DefaultDisplayName="ms-resource:Name"/>"#), None);
+        assert_eq!(display_name_in(r#"<ShellVisuals DefaultDisplayName=" Some: Title? "/>"#).as_deref(), Some("Some Title"));
+        assert_eq!(display_name_in(r#"<ShellVisuals DefaultDisplayName="..."/>"#), None);
+    }
 
     #[test]
     fn reads_shell_visuals_attributes() {

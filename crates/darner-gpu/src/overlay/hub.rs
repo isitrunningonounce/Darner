@@ -379,7 +379,7 @@ pub fn paint(v: &HubView, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
 
     // Title and tabs.
     p.text(&v.title.to_uppercase(), 46.0, 25.0, 1000.0, 54.0, 36.0, (0xF8, 0xEF, 0xF8), true, Align::Left);
-    p.prompt(v.prompts, Button::Prev, 45.0, 116.5, 38.0, 23.0);
+    p.prompt(v.prompts, Button::Prev, 45.0, 116.5, TAB_PAD, 23.0);
     let boxes = tab_boxes(v.tabs.len());
     for (i, (label, &(x, tw))) in v.tabs.iter().zip(&boxes).enumerate() {
         let active = i == v.tab;
@@ -392,7 +392,7 @@ pub fn paint(v: &HubView, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
         p.text(&label.to_uppercase(), x + 11.0, 98.0, tw - 22.0, 37.0, 21.0, col, true, Align::Centre);
     }
     let after = boxes.last().map_or(92.0, |&(x, tw)| x + tw + 12.0);
-    p.prompt(v.prompts, Button::Next, after, 116.5, 38.0, 23.0);
+    p.prompt(v.prompts, Button::Next, after, 116.5, TAB_PAD, 23.0);
 
     // The list.
     p.text(&v.count_left, 47.0, 172.0, 460.0, 34.0, 21.0, FG, true, Align::Left);
@@ -470,7 +470,7 @@ pub fn paint(v: &HubView, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
         let face = p.f.face(24.0, true);
         let tw = (p.c.text_width(caption, face) as f32 / p.f.s).ceil().clamp(1.0, 480.0) + 4.0;
         let bx = right - bw;
-        p.prompt(v.prompts, b, bx, 1036.0, 42.0, 29.0);
+        p.prompt(v.prompts, b, bx, 1036.0, FOOT_PAD, 29.0);
         p.text(caption, bx - 11.0 - tw, 1036.0 - 22.5, tw, 42.0, 24.0, (0xFF, 0xF9, 0xFD), true, Align::Right);
         right = bx - 11.0 - tw - 20.0;
     };
@@ -535,3 +535,9 @@ mod tests {
         assert!(b[3].0 + b[3].1 < 900.0);
     }
 }
+
+/// The pad's button pictures in units: beside the tabs and in the foot. A player found them a
+/// quarter to a half larger than the title's own prompts at 38 and 42 (2026-12-17), so about
+/// 30% smaller, near the key caps' 23 and 29.
+const TAB_PAD: f32 = 27.0;
+const FOOT_PAD: f32 = 30.0;
