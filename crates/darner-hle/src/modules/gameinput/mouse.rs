@@ -4554,13 +4554,20 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
 
     // Keyboard arrow-style fallback for right stick (I/J/K/L) normalized to unit circle
     // so diagonal minigame sweeps stay circular instead of sqrt(2) corners.
-    if !darner_radial {
+    // On the Darner layout's wheels a held look key points the wheel instead of the
+    // mouse's held slot: the wheel's prompt shows those keys, and they did nothing
+    // there (a player, 2026-12-17).
+    {
         let (kx, ky) = if let Some(bindings) = &cfg.darner {
             darner::look(&cfg, bindings, keys, mb)
         } else {
             bound_look(&cfg, keys, mb, flying)
         };
-        if cfg.darner.is_some() {
+        if darner_radial {
+            if kx != 0.0 || ky != 0.0 {
+                (rx, ry) = (kx, ky);
+            }
+        } else if cfg.darner.is_some() {
             rx = stronger(kx * key_factor, rx);
             ry = stronger(ky * key_factor, ry);
         } else if rx == 0.0 && ry == 0.0 {
