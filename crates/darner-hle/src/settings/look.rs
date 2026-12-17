@@ -68,7 +68,30 @@ pub(super) struct Place {
     finding: Option<(bool, std::time::Instant)>,
     /// The Trainer tab's Set hotkey is waiting for a combination ([`capture_poll`]).
     capture: Option<Capture>,
+    /// MAP CONTROLLER BUTTONS is asking for a generic pad's buttons one by one ([`map_poll`]).
+    mapping: Option<Mapping>,
 }
+
+/// MAP CONTROLLER BUTTONS under way: the step (an index into [`MAP_STEPS`]), the
+/// button numbers taken so far (0 none), whether it waits for everything to be let
+/// go, and since when the step waits for a press.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Mapping {
+    step: usize,
+    taken: [u16; 20],
+    wait: bool,
+    since: std::time::Instant,
+}
+
+/// What MAP CONTROLLER BUTTONS asks for, in `DARNER_PAD_BUTTONS`' order.
+const MAP_STEPS: [&str; 20] = [
+    "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View / Back / Select", "Menu / Start", "LS (left stick click)",
+    "RS (right stick click)", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "R4 / right back paddle",
+    "L4 / left back paddle", "PR / second right paddle", "PL / second left paddle",
+];
+
+/// How long a step waits for a press before it is left empty.
+const MAP_SKIP_AFTER: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// A trainer option's hotkey: a pad combination or a key combination.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,6 +206,9 @@ pub(super) enum Item {
     TrainerTempt,
     /// CONTROLLER BINDINGS: Enter, then a pad button takes the cursor to its row.
     PadFind,
+    /// OTHER CONTROLLERS' MAP CONTROLLER BUTTONS: Enter asks for a generic pad's buttons
+    /// one by one (kept in `controls.ini`); reset goes back to the pad's own layout.
+    PadMap,
     /// A pad button's binding (`bindings::BUTTONS`' index): what it does, one of
     /// `bindings::ACTIONS`, kept in `settings.ini`'s `[controller]`.
     PadBind(usize),
@@ -347,6 +373,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                     "+ds_haptics",
                     "+haptics_gain",
                     "+generic_pads",
+                    "*pad_map",
                     "+hid_pads",
                 ],
             ),
@@ -701,9 +728,123 @@ pub(super) fn hotkey_key(s: &mut State, fresh: &[u8]) -> bool {
     }
 }
 
+/// Whether MAP CONTROLLER BUTTONS is asking.
+pub(super) fn mapping_now(s: &State) -> bool {
+    s.menu.look.mapping.is_some()
+}
+
+/// MAP CONTROLLER BUTTONS starts: with a generic pad open, it asks for A first.
+fn start_mapping(s: &mut State) {
+    use crate::modules::gameinput::generic_count;
+    if generic_count() == 0 {
+        s.menu.note = Some(t("look.padmap.no_pad").to_owned());
+        return;
+    }
+    s.menu.look.mapping = Some(Mapping { step: 0, taken: [0; 20], wait: true, since: std::time::Instant::now() });
+    bindings::finding(true);
+    s.menu.note = Some(map_prompt(0));
+}
+
+fn map_prompt(step: usize) -> String {
+    darner_core::i18n::format("look.padmap.prompt", &[&MAP_STEPS[step], &(step + 1)])
+}
+
+/// The map's end: kept when anything was taken (`save`), the note given.
+fn finish_mapping(s: &mut State, taken: [u16; 20], save: bool) {
+    s.menu.look.mapping = None;
+    bindings::finding(false);
+    if !save || taken.iter().all(|&n| n == 0) {
+        s.menu.note = Some(t("look.padmap.cancelled").to_owned());
+        return;
+    }
+    let text = crate::modules::gameinput::generic_text_of(&taken);
+    println!("controls       generic pad buttons mapped: {text}");
+    s.menu.note = Some(match mouse::set_pad_buttons(Some(&text)) {
+        Ok(_) if std::env::var_os("DARNER_PAD_BUTTONS").is_some() => darner_core::i18n::format("look.padmap.env_wins", &[&text]),
+        Ok(_) => darner_core::i18n::format("look.padmap.done", &[&text]),
+        Err(e) => darner_core::i18n::format("look.padmap.not_saved", &[&e]),
+    });
+}
+
+/// One poll while MAP CONTROLLER BUTTONS asks: none when it does not; else whether the
+/// menu needs drawing again. Each step waits for everything to be let go, then takes
+/// the next generic pad button pressed (one already taken is refused); Backspace, or
+/// [`MAP_SKIP_AFTER`] without a press, leaves the step empty; Enter keeps what was
+/// taken and ends; Esc ends without keeping anything.
+pub(super) fn map_poll(s: &mut State, raw_vks: &[u8], now: std::time::Instant) -> Option<bool> {
+    let mut m = s.menu.look.mapping?;
+    let pad = crate::modules::gameinput::generic_held();
+    let step = map_step(&mut m, &pad, raw_vks, now);
+    s.menu.look.mapping = Some(m);
+    match step {
+        MapStep::Waiting => Some(false),
+        MapStep::Cancel => {
+            finish_mapping(s, m.taken, false);
+            Some(true)
+        }
+        MapStep::Done => {
+            finish_mapping(s, m.taken, true);
+            Some(true)
+        }
+        MapStep::Taken(other) => {
+            s.menu.note = Some(darner_core::i18n::format("look.padmap.taken", &[&MAP_STEPS[other], &MAP_STEPS[m.step]]));
+            Some(true)
+        }
+        MapStep::Next => {
+            s.menu.note = Some(map_prompt(m.step));
+            Some(true)
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum MapStep {
+    Waiting,
+    Cancel,
+    Done,
+    /// The button pressed is already the one for that step.
+    Taken(usize),
+    Next,
+}
+
+/// [`map_poll`]'s steps on their own: `pad` the generic buttons held, `keys` the keys.
+fn map_step(m: &mut Mapping, pad: &[u16], keys: &[u8], now: std::time::Instant) -> MapStep {
+    if keys.contains(&0x1B) {
+        return MapStep::Cancel;
+    }
+    if m.wait {
+        if pad.is_empty() && keys.is_empty() {
+            m.wait = false;
+            m.since = now;
+        }
+        return MapStep::Waiting;
+    }
+    if keys.contains(&0x0D) {
+        return MapStep::Done;
+    }
+    let number = if keys.contains(&0x08) || now.duration_since(m.since) >= MAP_SKIP_AFTER {
+        0
+    } else if let Some(&b) = pad.first() {
+        if let Some(other) = m.taken.iter().position(|&n| n == b) {
+            m.wait = true;
+            return MapStep::Taken(other);
+        }
+        b
+    } else {
+        return MapStep::Waiting;
+    };
+    m.taken[m.step] = number;
+    m.step += 1;
+    m.wait = true;
+    m.since = now;
+    if m.step >= MAP_STEPS.len() { MapStep::Done } else { MapStep::Next }
+}
+
 /// FIND A BUTTON no longer waits (F1 closed, or it found one).
 pub(super) fn stop_finding(s: &mut State) {
     s.menu.look.finding = None;
+    // MAP CONTROLLER BUTTONS too (F1 closed): nothing is kept.
+    s.menu.look.mapping = None;
     // Set hotkey too (F1 closed): nothing is bound.
     s.menu.look.capture = None;
     bindings::finding(false);
@@ -880,6 +1021,9 @@ fn tabs(s: &State) -> Vec<Tab> {
                             if k == "*mnk" {
                                 return Some(Item::Mnk);
                             }
+                            if k == "*pad_map" {
+                                return Some(Item::PadMap);
+                            }
                             if let Some(key) = k.strip_prefix('+') {
                                 return super::extra::start(key).map(Item::Start);
                             }
@@ -1050,6 +1194,7 @@ fn label_of(s: &State, item: Item) -> String {
         Item::Profile => t("look.profile.label").to_owned(),
         Item::ResetControls => t("look.reset_controls.label").to_owned(),
         Item::PadFind => t("look.padbind.find.label").to_owned(),
+        Item::PadMap => t("look.padmap.label").to_owned(),
         Item::PadBind(i) => pad_button_name(i),
         Item::Folder(cache) => t(if cache { "look.cache_folder.label" } else { "look.home_folder.label" }).to_owned(),
         item => action_key(item).map(|key| t(&format!("{key}.label")).to_owned()).unwrap_or_default(),
@@ -1636,6 +1781,7 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         Item::Profile => set_profile(s, to),
         Item::PadBind(i) => set_pad_binding(s, i, to),
         Item::PadFind
+        | Item::PadMap
         | Item::Restart(_)
         | Item::Export
         | Item::Import
@@ -2370,6 +2516,16 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                     }
                 }
             }
+            Some(Item::PadMap) => {
+                if act & CONFIRM != 0 {
+                    start_mapping(s);
+                } else if act & RESET != 0 {
+                    s.menu.note = Some(match mouse::set_pad_buttons(None) {
+                        Ok(_) => t("look.padmap.reset").to_owned(),
+                        Err(e) => darner_core::i18n::format("look.padmap.not_saved", &[&e]),
+                    });
+                }
+            }
             Some(Item::PadFind) => {
                 if act & CONFIRM != 0 {
                     s.menu.look.finding = Some((true, std::time::Instant::now()));
@@ -2675,6 +2831,21 @@ fn view(s: &State) -> View {
                         pending: false,
                     }
                 }
+                Item::PadMap => {
+                    let value = match s.menu.look.mapping {
+                        Some(m) => darner_core::i18n::format("look.padmap.press", &[&MAP_STEPS[m.step.min(19)], &(m.step + 1)]),
+                        None if crate::modules::gameinput::generic_mapped().is_some() => t("look.padmap.mapped").to_owned(),
+                        None => t("look.padmap.default").to_owned(),
+                    };
+                    Line::Row {
+                        label: t("look.padmap.label").to_owned(),
+                        values: vec![value.clone()],
+                        value,
+                        control: Control::Choice,
+                        dim: false,
+                        pending: false,
+                    }
+                }
                 Item::PadFind => {
                     let value = t(if s.menu.look.finding.is_some() { "look.padbind.find.press" } else { "look.padbind.find.value" }).to_owned();
                     Line::Row {
@@ -2917,6 +3088,15 @@ fn view(s: &State) -> View {
             t("look.reset_controls.about").to_owned(),
             Vec::new(),
             vec![t("look.bind.saved").to_owned()],
+        ),
+        Some(Item::PadMap) => (
+            t("look.padmap.label").to_owned(),
+            t("look.padmap.about").to_owned(),
+            Vec::new(),
+            match crate::modules::gameinput::generic_mapped() {
+                Some(now) => vec![t("look.padmap.saved").to_owned(), darner_core::i18n::format("look.padmap.now", &[&now])],
+                None => vec![t("look.padmap.saved").to_owned()],
+            },
         ),
         Some(Item::PadFind) => (
             t("look.padbind.find.label").to_owned(),
@@ -3650,6 +3830,37 @@ fn darner_view(v: &View) -> dmenu::MenuView {
 /// The menu's picture for an output `w` x `h`, as Darner draws it.
 fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     dmenu::paint(&darner_view(v), w, h)
+}
+
+#[cfg(test)]
+mod map_tests {
+    use super::{MAP_SKIP_AFTER, MapStep, Mapping, map_step};
+
+    #[test]
+    fn map_steps_take_buttons_skip_refuse_twice_and_end() {
+        let t0 = std::time::Instant::now();
+        let mut m = Mapping { step: 0, taken: [0; 20], wait: true, since: t0 };
+        // Enter that started it is still held: wait.
+        assert_eq!(map_step(&mut m, &[], &[0x0D], t0), MapStep::Waiting);
+        assert_eq!(map_step(&mut m, &[], &[], t0), MapStep::Waiting);
+        assert!(!m.wait);
+        assert_eq!(map_step(&mut m, &[3], &[], t0), MapStep::Next);
+        assert_eq!((m.step, m.taken[0]), (1, 3));
+        // Still held: wait for the release.
+        assert_eq!(map_step(&mut m, &[3], &[], t0), MapStep::Waiting);
+        assert_eq!(map_step(&mut m, &[], &[], t0), MapStep::Waiting);
+        // The same button again is refused.
+        assert_eq!(map_step(&mut m, &[3], &[], t0), MapStep::Taken(0));
+        assert_eq!(map_step(&mut m, &[], &[], t0), MapStep::Waiting);
+        // Backspace leaves B empty; no press for a while leaves X empty.
+        assert_eq!(map_step(&mut m, &[], &[0x08], t0), MapStep::Next);
+        assert_eq!(map_step(&mut m, &[], &[], t0), MapStep::Waiting);
+        assert_eq!(map_step(&mut m, &[], &[], t0 + MAP_SKIP_AFTER), MapStep::Next);
+        assert_eq!(&m.taken[..3], &[3, 0, 0]);
+        assert_eq!(map_step(&mut m, &[], &[], t0 + MAP_SKIP_AFTER), MapStep::Waiting);
+        assert_eq!(map_step(&mut m, &[], &[0x0D], t0 + MAP_SKIP_AFTER), MapStep::Done);
+        assert_eq!(map_step(&mut m, &[], &[0x1B], t0), MapStep::Cancel);
+    }
 }
 
 #[cfg(test)]

@@ -1512,6 +1512,8 @@ fn sync_atomics(s: &LiveStore) {
     MNK_LIVE_ENABLED.store(s.enabled, Ordering::Relaxed);
     super::strength::sync(|key| s.entries.get(key).cloned());
     super::vibration::sync(|key| s.entries.get(key).cloned());
+    // F1 > Controls > MAP CONTROLLER BUTTONS: a generic pad's buttons (`super::generic`).
+    super::generic::set_mapped(s.entries.get(PAD_BUTTONS_KEY).map(String::as_str));
     CONFIG_REV.fetch_add(1, Ordering::Release);
     STORE_INIT.store(true, Ordering::Release);
 }
@@ -1867,6 +1869,30 @@ pub(crate) fn set_wheel_invert(on: bool) -> Result<PathBuf, String> {
         let val = if on { "1" } else { "0" };
         s.entries.insert("wheel_invert".to_owned(), val.to_owned());
         s.raw_text = upsert_ini_key(&s.raw_text, "wheel_invert", &[], val);
+    })
+}
+
+/// `controls.ini`'s key for a generic pad's buttons mapped in F1, in the
+/// order of `DARNER_PAD_BUTTONS`.
+pub(crate) const PAD_BUTTONS_KEY: &str = "pad_buttons";
+
+/// Reads `controls.ini` if it has not been yet.
+pub(super) fn load_store() {
+    let _ = store();
+}
+
+/// Keeps (or with `None` takes out) the generic pad buttons mapped in F1;
+/// they apply to the next report.
+pub(crate) fn set_pad_buttons(text: Option<&str>) -> Result<PathBuf, String> {
+    mutate_and_save(|s| match text {
+        Some(val) => {
+            s.entries.insert(PAD_BUTTONS_KEY.to_owned(), val.to_owned());
+            s.raw_text = upsert_ini_key(&s.raw_text, PAD_BUTTONS_KEY, &[], val);
+        }
+        None => {
+            s.entries.remove(PAD_BUTTONS_KEY);
+            s.raw_text = remove_ini_keys(&s.raw_text, &[PAD_BUTTONS_KEY]);
+        }
     })
 }
 

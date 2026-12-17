@@ -56,6 +56,27 @@ pub fn extra_pad_buttons() -> u32 {
     hotkeys::EXTRA
 }
 
+/// The button numbers held on any generic HID pad now (F1 > Controls > MAP
+/// CONTROLLER BUTTONS).
+pub fn generic_held() -> Vec<u16> {
+    generic::held()
+}
+
+/// How many generic HID pads are open.
+pub fn generic_count() -> usize {
+    generic::count()
+}
+
+/// The generic pad buttons F1 mapped, as `DARNER_PAD_BUTTONS` would give them.
+pub fn generic_mapped() -> Option<String> {
+    generic::mapped_text()
+}
+
+/// Twenty button numbers in `DARNER_PAD_BUTTONS`'s order as its text.
+pub fn generic_text_of(numbers: &[u16; 20]) -> String {
+    generic::text_of(numbers)
+}
+
 /// Whether a PlayStation pad (DualSense, DualSense Edge, or DualShock 4) is connected over HID.
 pub fn playstation_pad_present() -> bool {
     playstation::present()

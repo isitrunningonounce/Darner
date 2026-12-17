@@ -135,6 +135,13 @@ impl Layout {
     /// 12 Menu, 14 and 15 the stick clicks; the triggers are axes
     /// ([`SIMULATION`]).
     const XBOX: Layout = Layout([1, 2, 4, 5, 7, 8, 0, 0, 11, 12, 14, 15, 0, 0, 0, 0, 0, 0, 0, 0]);
+    /// 8BitDo's pads in their DirectInput / Bluetooth mode (vendor 2DC8), by
+    /// the numbering SDL's controller list gives them: 1 A, 2 B, 4 X, 5 Y,
+    /// 7 LB, 8 RB, 9 LT, 10 RT, 11 View, 12 Menu, 14 and 15 the stick clicks,
+    /// then the Ultimate 2's extra buttons R4, L4, PR, PL as 18, 17, 20, 19.
+    /// Not checked on every model: F1 > Controls > MAP CONTROLLER BUTTONS
+    /// sets the pad's own.
+    const EIGHTBITDO: Layout = Layout([1, 2, 4, 5, 7, 8, 9, 10, 11, 12, 14, 15, 0, 0, 0, 0, 18, 17, 20, 19]);
 
     /// The layout pads of this vendor have.
     fn for_pad(vendor: u16) -> Layout {
@@ -142,6 +149,7 @@ impl Layout {
             0x046D => Layout::DIRECTINPUT,
             0x057E => Layout::NINTENDO,
             0x045E => Layout::XBOX,
+            0x2DC8 => Layout::EIGHTBITDO,
             _ => Layout::PLAYSTATION,
         }
     }
@@ -382,23 +390,52 @@ pub(super) fn enabled() -> bool {
     std::env::var_os("DARNER_GENERIC_PADS").is_none_or(|v| v != "0")
 }
 
-/// The layout for a pad of this vendor: `DARNER_PAD_BUTTONS`'s when set
-/// (and readable), else the vendor's.
-fn layout(vendor: u16) -> Layout {
-    let set = std::env::var("DARNER_PAD_BUTTONS")
-        .ok()
-        .filter(|t| !t.trim().is_empty());
-    match set.as_deref().map(|t| (t, Layout::parse(t))) {
-        Some((_, Some(layout))) => layout,
-        Some((text, None)) => {
+/// The buttons mapped in F1 > Controls > MAP CONTROLLER BUTTONS (kept in
+/// `controls.ini` as `pad_buttons`, the order of `DARNER_PAD_BUTTONS`).
+static MAPPED: std::sync::RwLock<Option<Layout>> = std::sync::RwLock::new(None);
+
+/// Sets the F1 map (`None` or unreadable: none); read by every pad's next report.
+pub(super) fn set_mapped(text: Option<&str>) {
+    let layout = text.filter(|t| !t.trim().is_empty()).and_then(Layout::parse);
+    *MAPPED.write().unwrap_or_else(std::sync::PoisonError::into_inner) = layout;
+}
+
+/// The F1 map as `DARNER_PAD_BUTTONS` would give it, if there is one.
+pub(super) fn mapped_text() -> Option<String> {
+    MAPPED.read().unwrap_or_else(std::sync::PoisonError::into_inner).map(|l| l.text())
+}
+
+/// Twenty button numbers (0 none) in the order of `DARNER_PAD_BUTTONS`, as its text.
+pub(super) fn text_of(numbers: &[u16; 20]) -> String {
+    Layout(*numbers).text()
+}
+
+/// `DARNER_PAD_BUTTONS` as the environment gives it at the start: the layout,
+/// or `None` when unset; unreadable is warned about once and left out.
+fn from_env() -> Option<Layout> {
+    static SET: std::sync::OnceLock<Option<Layout>> = std::sync::OnceLock::new();
+    *SET.get_or_init(|| {
+        let text = std::env::var("DARNER_PAD_BUTTONS").ok().filter(|t| !t.trim().is_empty())?;
+        let layout = Layout::parse(&text);
+        if layout.is_none() {
             tracing::warn!(
                 text,
                 "DARNER_PAD_BUTTONS: not 12, 16 or 20 button numbers; the pad's own layout is used"
             );
-            Layout::for_pad(vendor)
         }
-        None => Layout::for_pad(vendor),
-    }
+        layout
+    })
+}
+
+/// The layout for a pad of this vendor: `DARNER_PAD_BUTTONS`'s when set
+/// (and readable), else F1's map, else the vendor's.
+fn layout(vendor: u16) -> Layout {
+    static STORE: std::sync::Once = std::sync::Once::new();
+    // `controls.ini` (and with it F1's map) is read before the first pad's layout.
+    STORE.call_once(super::mouse::load_store);
+    from_env()
+        .or_else(|| *MAPPED.read().unwrap_or_else(std::sync::PoisonError::into_inner))
+        .unwrap_or_else(|| Layout::for_pad(vendor))
 }
 
 /// The console pad's buttons and triggers held, by name ("A LB LT").
@@ -489,7 +526,15 @@ pub(super) fn others_into(out: &mut Vec<(u64, PadState)>) {
 }
 
 #[cfg(windows)]
-pub(super) use host::pads;
+pub(super) use host::{count, held, pads};
+#[cfg(not(windows))]
+pub(super) fn held() -> Vec<u16> {
+    Vec::new()
+}
+#[cfg(not(windows))]
+pub(super) fn count() -> usize {
+    0
+}
 #[cfg(all(windows, test))]
 use host::monitor;
 
@@ -552,6 +597,19 @@ mod host {
 
     fn others() -> std::sync::MutexGuard<'static, Vec<Vec<u16>>> {
         OTHERS.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The button numbers held on any generic pad now (for F1's map).
+    pub(in super::super) fn held() -> Vec<u16> {
+        let mut all: Vec<u16> = lock().iter().flat_map(|pad| pad.raw.buttons.iter().copied()).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
+    /// How many generic pads are open.
+    pub(in super::super) fn count() -> usize {
+        lock().len()
     }
 
     /// The open pads' latest states with their connection ids, oldest
@@ -923,7 +981,7 @@ mod host {
                 parser,
                 input,
                 shape,
-                layout,
+                vendor,
             };
             if let Err(error) = std::thread::Builder::new()
                 .name("generic pad reader".into())
@@ -942,7 +1000,8 @@ mod host {
         parser: Parser,
         input: usize,
         shape: Shape,
-        layout: Layout,
+        /// The layout is looked up on each report ([`layout`]), so F1's map applies at once.
+        vendor: u16,
     }
 
     impl Reader {
@@ -1023,7 +1082,7 @@ mod host {
                         *value = None;
                     }
                 }
-                let state = state(&self.shape, &read, &self.layout);
+                let state = state(&self.shape, &read, &layout(self.vendor));
                 let mut pads = lock();
                 let Some(pad) = pads.iter_mut().find(|pad| pad.id == self.id) else {
                     break "forgotten";
@@ -1350,10 +1409,27 @@ mod tests {
     }
 
     #[test]
+    fn the_f1_map_comes_before_the_vendors_and_can_be_taken_away() {
+        let mut n = [0u16; 20];
+        n[..12].copy_from_slice(&[2, 3, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+        let text = text_of(&n);
+        assert_eq!(text, "2,3,1,4,5,6,7,8,9,10,11,12");
+        set_mapped(Some(&text));
+        assert_eq!(mapped_text().as_deref(), Some(text.as_str()));
+        assert_eq!(*MAPPED.read().unwrap(), Some(Layout::DIRECTINPUT));
+        set_mapped(Some("nonsense"));
+        assert_eq!(mapped_text(), None);
+        set_mapped(None);
+        assert_eq!(mapped_text(), None);
+    }
+
+    #[test]
     fn layouts_by_vendor() {
         assert_eq!(Layout::for_pad(0x0079), Layout::PLAYSTATION);
         assert_eq!(Layout::for_pad(0x046D), Layout::DIRECTINPUT);
         assert_eq!(Layout::for_pad(0x057E), Layout::NINTENDO);
+        assert_eq!(Layout::for_pad(0x2DC8), Layout::EIGHTBITDO);
+        assert_eq!(Layout::EIGHTBITDO.text(), "1,2,4,5,7,8,9,10,11,12,14,15,0,0,0,0,18,17,20,19");
     }
 
     #[test]

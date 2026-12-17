@@ -562,8 +562,15 @@ unsafe fn register(base: usize, objects: [usize; 2], before: &Stock) -> Result<u
     if at != manager || i >= SLOTS_MAX || i == STOCK_SLOT || bits[i / 8] & (1 << (i % 8)) != 0 {
         return Err("no fresh slot");
     }
-    if registry(manager, BANK) != Some(Some(handle)) || root_at(manager, handle) != Some(root) || stock(base).as_ref() != Some(before) {
-        return Err("store after registering");
+    // The registry keeps the slot with bits of its own above it: the slot is what must match.
+    if !registry(manager, BANK).flatten().is_some_and(|h| h & MASK == handle & MASK) {
+        return Err("our name not found after registering");
+    }
+    if root_at(manager, handle) != Some(root) {
+        return Err("our slot holds another dictionary");
+    }
+    if stock(base).as_ref() != Some(before) {
+        return Err("stock changed by registering");
     }
     Ok(root)
 }

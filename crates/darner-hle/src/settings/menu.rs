@@ -600,6 +600,22 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         return true;
     }
 
+    // F1 asks for a generic pad's buttons one by one (MAP CONTROLLER BUTTONS).
+    if s.menu.open
+        && let Some(redraw) = super::look::map_poll(s, raw_vks, now)
+    {
+        if redraw {
+            if !super::look::mapping_now(s) {
+                // The key that ended it does not also act in the menu.
+                s.menu.rebind_swallow = Some(Swallow::start(held, pad_buttons, raw_vks, now));
+            }
+            show(s);
+        }
+        s.menu.held = held;
+        mouse::clear_menu_clicks();
+        return true;
+    }
+
     // F1 waits for a pad button to find its controller binding's row.
     if s.menu.open
         && let Some(done) = super::look::find_poll(s, held, raw_vks, now)
