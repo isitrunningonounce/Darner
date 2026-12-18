@@ -4073,6 +4073,23 @@ fn radio_key_navigates(cfg: &Bindings, keys: &[KeyState], mb: u32, driving: bool
     wheel_open && !*latched
 }
 
+/// Whether the keys keep their driving meanings (Shift / Ctrl lean, the handbrake key
+/// is A, horn, radio, headlights) in `eval_buttons`: at the wheel, but not while the
+/// phone or a menu is up, whose screens read the pad. Ctrl (Back) and the confirm key
+/// reached neither the phone nor the pause menu in a car (a tester, 12-18). Gas and
+/// brake stay on W / S ([`apply_driving_overrides`]).
+fn wheel_keys(driving: bool, phone_open: bool, menu: bool) -> bool {
+    driving && !phone_open && !menu
+}
+
+#[test]
+fn the_phone_and_menus_take_ctrl_and_the_handbrake_key_back_from_the_wheel() {
+    assert!(wheel_keys(true, false, false));
+    assert!(!wheel_keys(true, true, false));
+    assert!(!wheel_keys(true, false, true));
+    assert!(!wheel_keys(false, false, false));
+}
+
 fn eval_buttons(
     cfg: &Bindings,
     keys: &[KeyState],
@@ -4520,7 +4537,7 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
                 let mut latched = RADIO_HOLD.load(Ordering::Relaxed);
                 let navigates = radio_key_navigates(&cfg, keys, mb, driving, wheel_open, &mut latched);
                 RADIO_HOLD.store(latched, Ordering::Relaxed);
-                eval_buttons(&cfg, keys, mb, driving, cinematic, direct_active, navigates)
+                eval_buttons(&cfg, keys, mb, wheel_keys(driving, phone_open, crate::mousehook::is_menu_or_paused()), cinematic, direct_active, navigates)
             };
             // The wheel steps the phone's list up and down, else the d-pad left / right.
             if wheel > 0 { buttons |= if phone_open { UP } else { LEFT }; }
