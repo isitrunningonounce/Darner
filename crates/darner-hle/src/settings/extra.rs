@@ -306,6 +306,9 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("DARNER_DISPLAY_MODE"),
     },
     Start { key: "stretch", store: Store::Menu, values: OFF_ON, first: Some("DARNER_STRETCH") },
+    // F1 > Display and info > Output: the black bars beside the pause menu and map on a wide
+    // output (`darner_gpu::planes`), at once.
+    Start { key: "pause_bars", store: Store::Menu, values: ON_OFF, first: Some("DARNER_PAUSE_BARS") },
     // Darner F1 rows whose code the base already has.
     Start {
         key: "dlss_preset",
@@ -867,6 +870,7 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     "hid_pads",
     // Display and info, audio, Memory: read per frame, per present or per poll.
     "stretch",
+    "pause_bars",
     "pace",
     "hdr_paper_white",
     "screenshot_folder",
