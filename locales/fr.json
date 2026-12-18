@@ -690,6 +690,8 @@
         "look.start.map_key_speed.label": "Vitesse des touches sur la carte",
         "look.start.mfg_unlocker.about": "Charge le déblocage de génération multi-images (winmm.dll dans le dossier mfg), pour les cartes sans génération multi-images DLSS. Nécessite les fichiers NVIDIA Streamline (sl.interposer.dll et ses plugins) dans le dossier streamline.",
         "look.start.mfg_unlocker.label": "MFG UNLOCKER (MOD, RTX 20/30)",
+        "look.start.aniso.about": "Garde les textures nettes vues sous un angle rasant (routes, autocollants, sols). Désactivé garde le filtrage du jeu ; de 2x à 16x fixe la force minimale. Coûte un peu de GPU à 16x. S'applique aussitôt aux échantillonneurs créés ensuite.",
+        "look.start.aniso.label": "Filtrage anisotrope",
         "look.start.mip_bias.about": "Le niveau de texture que lisent les échantillonneurs du titre : sous 0 plus net (et plus de scintillement), au-dessus plus doux. Auto (DLSS) suit le conseil de NVIDIA pour l'échelle de rendu, Auto doux la moitié ; Désactivé garde celui du titre. Immédiat pour les échantillonneurs créés ensuite.",
         "look.start.mip_bias.auto": "Auto (DLSS)",
         "look.start.mip_bias.auto_soft": "Auto doux",

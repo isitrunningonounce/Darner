@@ -687,6 +687,8 @@
         "look.start.map_key_speed.label": "Haritada tuş hızı",
         "look.start.mfg_unlocker.about": "Çoklu kare üretimi kilit açıcıyı yükler (mfg klasöründeki winmm.dll); DLSS çoklu kare üretimi olmayan kartlar için. streamline klasöründe NVIDIA Streamline dosyaları (sl.interposer.dll ve eklentileri) gerekir.",
         "look.start.mfg_unlocker.label": "MFG UNLOCKER (MOD, RTX 20/30)",
+        "look.start.aniso.about": "Dar açıdan bakılan dokuları net tutar (yollar, çıkartmalar, zeminler). Kapalı oyunun kendi filtrelemesini korur; 2x ile 16x en düşük gücü belirler. 16x'te biraz GPU harcar. O andan sonra oluşturulan örnekleyicilere hemen uygulanır.",
+        "look.start.aniso.label": "Anizotropik filtreleme",
         "look.start.mip_bias.about": "Oyunun örnekleyicilerinin hangi doku seviyesini okuduğu: 0'ın altı daha keskin (ve daha çok titreme), üstü daha yumuşak. Otomatik (DLSS) işleme ölçeği için NVIDIA'nın önerisini, Otomatik yumuşak onun yarısını izler; Kapalı oyununkini bırakır. Sonradan yapılan örnekleyiciler için hemen etkili.",
         "look.start.mip_bias.auto": "Otomatik (DLSS)",
         "look.start.mip_bias.auto_soft": "Otomatik yumuşak",

@@ -687,6 +687,8 @@
         "look.start.map_key_speed.label": "Velocità dei tasti sulla mappa",
         "look.start.mfg_unlocker.about": "Attiva lo sblocco integrato della generazione multi-frame (da 2x a 6x su RTX 40/50) e carica una DLL mfg\\ esterna se presente (RTX 30/20, richiede i file di NVIDIA Streamline nella cartella streamline).",
         "look.start.mfg_unlocker.label": "MFG UNLOCKER (MOD, RTX 20/30)",
+        "look.start.aniso.about": "Mantiene nitide le texture viste da angolazioni strette (strade, decalcomanie, pavimenti). Disattivato lascia il filtro del gioco; da 2x a 16x imposta la forza minima. A 16x costa un po' di GPU. Vale subito per i sampler creati da allora.",
+        "look.start.aniso.label": "Filtro anisotropico",
         "look.start.mip_bias.about": "Quale livello di texture leggono i campionatori del titolo: sotto 0 più nitido (e più sfarfallio), sopra 0 più morbido. Auto (DLSS) segue il consiglio di NVIDIA per la scala di rendering, Auto morbido la metà; Off lascia quello del titolo. Subito per i campionatori creati da allora.",
         "look.start.mip_bias.auto": "Auto (DLSS)",
         "look.start.mip_bias.auto_soft": "Auto morbido",

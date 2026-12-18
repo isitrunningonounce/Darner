@@ -546,6 +546,12 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("DARNER_SHARPENER"),
     },
     Start { key: "mip_bias", store: Store::Menu, values: MIP_BIASES, first: Some("DARNER_MIP_BIAS") },
+    Start {
+        key: "aniso",
+        store: Store::Menu,
+        values: &[("", "menu.choice.off"), ("2", "2x"), ("4", "4x"), ("8", "8x"), ("16", "16x")],
+        first: Some("DARNER_ANISO"),
+    },
     // Darner's Screen effects rows (`darner_loader::title_patch`, `darner_loader::weather`,
     // `darner_shader::emit` postfx).
     Start { key: "vignette", store: Store::Menu, values: EFFECT, first: Some("DARNER_NO_VIGNETTE") },

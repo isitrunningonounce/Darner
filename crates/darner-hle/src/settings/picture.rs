@@ -230,13 +230,14 @@ pub(super) fn after_set(key: &str, value: &str) {
     match key {
         "sharpener" => darner_gpu::sharpen::set_sharpener(value),
         "mip_bias" => darner_gpu::mip_bias::set(value),
+        "aniso" => darner_gpu::aniso::set(value),
         _ => {}
     }
 }
 
 /// Whether start row `key` acts at once (no "at the next start" note).
 pub(super) fn live(key: &str) -> bool {
-    matches!(key, "sharpener" | "mip_bias" | "picture_preset")
+    matches!(key, "sharpener" | "mip_bias" | "aniso" | "picture_preset")
 }
 
 /// The name a start row's value is shown by: for the GPU row's cards, the

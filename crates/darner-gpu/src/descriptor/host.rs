@@ -3739,7 +3739,8 @@ pub(super) fn make(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<(Kept
         }
         View::ConsoleSampler(words) => {
             // With F1's texture LOD bias on it (`crate::mip_bias`; off: as it came).
-            let desc = crate::mip_bias::adjust(crate::sampler::console(words));
+            // and its anisotropic filtering (`crate::aniso`; off: as it came).
+            let desc = crate::aniso::adjust(crate::mip_bias::adjust(crate::sampler::console(words)));
             // SAFETY: a slot of our sampler heap.
             unsafe { device.CreateSampler(&desc, at) };
             Some((None, 0))

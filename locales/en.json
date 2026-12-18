@@ -723,6 +723,8 @@
         "look.start.map_key_speed.label": "Map key speed",
         "look.start.mfg_unlocker.about": "Enables the built-in multi-frame generation unlocker (2x to 6x on RTX 40/50) and loads an external mfg\\ DLL if present (RTX 30/20, needs NVIDIA Streamline's files in the streamline folder).",
         "look.start.mfg_unlocker.label": "MFG UNLOCKER (MOD, RTX 20/30)",
+        "look.start.aniso.about": "Keeps textures sharp when seen at a steep angle (roads, decals, floors). Off keeps the title's own filtering; 2x to 16x set the least strength used. Costs a little GPU time at 16x. Takes effect at once for the samplers made from then on.",
+        "look.start.aniso.label": "Anisotropic filtering",
         "look.start.mip_bias.about": "Which texture level the title's samplers read: below 0 sharper (and more shimmer), above 0 softer. Auto (DLSS) follows NVIDIA's advice for the render scale, Auto soft half of it; Off keeps the title's own. Takes effect at once for the samplers made from then on.",
         "look.start.mip_bias.auto": "Auto (DLSS)",
         "look.start.mip_bias.auto_soft": "Auto soft",

@@ -686,6 +686,8 @@
         "look.start.map_key_speed.label": "Szybkość klawiszy na mapie",
         "look.start.mfg_unlocker.about": "Włącza wbudowane odblokowanie generowania wielu klatek (2x do 6x na RTX 40/50) i wczytuje zewnętrzną bibliotekę DLL z folderu mfg\\, jeśli istnieje (RTX 30/20, wymaga plików NVIDIA Streamline w folderze streamline).",
         "look.start.mfg_unlocker.label": "MFG UNLOCKER (MOD, RTX 20/30)",
+        "look.start.aniso.about": "Utrzymuje ostrość tekstur oglądanych pod ostrym kątem (drogi, naklejki, podłogi). Wyłączone zostawia filtrowanie gry; od 2x do 16x ustawia najmniejszą siłę. Przy 16x kosztuje trochę GPU. Działa od razu dla samplerów tworzonych od tej chwili.",
+        "look.start.aniso.label": "Filtrowanie anizotropowe",
         "look.start.mip_bias.about": "Który poziom tekstur czytają samplery tytułu: poniżej 0 ostrzej (i więcej migotania), powyżej 0 łagodniej. Auto (DLSS) idzie za radą NVIDIA dla skali renderowania, Auto łagodne za jej połową; Wył. zostawia ustawienie tytułu. Działa od razu dla samplerów tworzonych potem.",
         "look.start.mip_bias.auto": "Auto (DLSS)",
         "look.start.mip_bias.auto_soft": "Auto łagodne",
