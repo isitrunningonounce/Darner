@@ -4546,8 +4546,14 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
             let mut rt = trigger_for_seat(keys, mb, cfg.right_trigger_vk, MB_LEFT, 0x01, flying, &cfg.flight);
             let mut lx = (on_any(&cfg.move_right) - on_any(&cfg.move_left)) * key_factor;
             let mut ly = (on_any(&cfg.move_up) - on_any(&cfg.move_down)) * key_factor;
-            if driving && wheel_keys(driving, phone_open, crate::mousehook::is_menu_or_paused()) {
+            let menu = crate::mousehook::is_menu_or_paused();
+            if driving && !menu {
                 apply_driving_overrides(&cfg, keys, mb, wheel_open, cinematic, &mut buttons, &mut lt, &mut rt, &mut ly);
+                // With the phone up the car still drives (W / S gas and brake), but Ctrl is the
+                // phone's Back, not a lean.
+                if phone_open {
+                    ly = 0.0;
+                }
             } else if driving {
                 // A shop's or the pause menu's screen in a car reads the pad as menus do:
                 // W / S move up and down, and Ctrl (Back) leans nothing. Its lean pushed the
