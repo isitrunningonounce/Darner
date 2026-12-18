@@ -205,6 +205,30 @@ fn map_stage_to_output(point: [f32; 2], stage: (u32, u32), output: (u32, u32)) -
     ]
 }
 
+/// The Windows cursor (a share of the output) as a share of the map's authored 16:9 stage,
+/// centred in a wider or taller output: the inverse of [`map_stage_to_output`]'s placement.
+/// On a 16:9 output it is the same share; on an ultrawide one the map's cursor no longer
+/// drifts from the mouse toward the edges, and the bars beside the stage hold it at its edge.
+fn output_norm_to_stage(norm: [f32; 2], stage: (u32, u32)) -> [f32; 2] {
+    let (sw, sh) = (stage.0 as f32, stage.1 as f32);
+    if sw <= 0.0 || sh <= 0.0 {
+        return norm;
+    }
+    let (w, h) = (sw.min(sh * 16.0 / 9.0), sh.min(sw * 9.0 / 16.0));
+    let (ox, oy) = ((sw - w) * 0.5, (sh - h) * 0.5);
+    [((norm[0] * sw - ox) / w).clamp(0.0, 1.0), ((norm[1] * sh - oy) / h).clamp(0.0, 1.0)]
+}
+
+/// `DARNER_MAP_CURSOR_STAGE=0`: the map's cursor takes the mouse's share of the whole output,
+/// as before (on ultrawide it drifts toward the edges).
+static STAGE_CURSOR: LazyLock<bool> = LazyLock::new(|| !var_is("DARNER_MAP_CURSOR_STAGE", "0"));
+
+/// The stage the map is laid out on, as the hover conversion takes it.
+fn map_stage() -> Option<(u32, u32)> {
+    let &output = darner_core::NATIVE_OUTPUT.get()?;
+    darner_gpu::hud_layout::active_virtual_size().or_else(|| crate::modules::d3d12x::selected_virtual_size(output))
+}
+
 unsafe extern "C" fn map_hover_coordinates(regs: *mut Regs) {
     // The title passes a temporary stack copy in r8, leaving the cursor's
     // stored coordinates and its drawing unchanged.
@@ -406,7 +430,10 @@ unsafe extern "C" fn map_center_cursor_before(regs: *mut Regs) {
     if base == 0 || !ptr_ok(regs.rcx) || !ptr_ok(regs.rdx) {
         return;
     }
-    let norm = cursor_norm();
+    let norm = match map_stage() {
+        Some(stage) if *STAGE_CURSOR => output_norm_to_stage(cursor_norm(), stage),
+        _ => cursor_norm(),
+    };
     // SAFETY: `rdx` points to the call's `[f32; 4]` cursor buffer on the stack.
     unsafe {
         (regs.rdx as *mut [f32; 2]).write_unaligned(norm);
@@ -1132,6 +1159,28 @@ pub unsafe fn install(base: usize) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_map_cursor_follows_the_mouse_on_ultrawide() {
+        // 16:9: the same share.
+        assert_eq!(output_norm_to_stage([0.25, 0.75], (3840, 2160)), [0.25, 0.75]);
+        // 21:9 (3440x1440): the 16:9 stage is 2560 wide, centred (440 each side).
+        let st = (3440, 1440);
+        assert_eq!(output_norm_to_stage([0.5, 0.5], st), [0.5, 0.5]);
+        let right = output_norm_to_stage([(440.0 + 2560.0) / 3440.0, 0.5], st);
+        assert!((right[0] - 1.0).abs() < 1e-5, "{right:?}");
+        let quarter = output_norm_to_stage([(440.0 + 640.0) / 3440.0, 0.5], st);
+        assert!((quarter[0] - 0.25).abs() < 1e-5, "{quarter:?}");
+        // In the bars it stays at the stage's edge.
+        assert_eq!(output_norm_to_stage([0.02, 0.5], st)[0], 0.0);
+        // Taller than 16:9: the bars are above and below.
+        let tall = output_norm_to_stage([0.5, 0.1], (1600, 1200));
+        assert_eq!(tall[1], 0.0);
+        // the round trip with the hover conversion
+        let out = map_stage_to_output([960.0, 540.0], st, st);
+        let back = output_norm_to_stage([out[0] / 3440.0, out[1] / 1440.0], st);
+        assert!((back[0] - 0.25).abs() < 1e-5 && (back[1] - 0.25).abs() < 1e-5, "{back:?}");
+    }
+
     use super::*;
 
     #[test]
