@@ -3531,6 +3531,27 @@ fn menu_arrow(message: u32, lparam: isize, menu_open: bool) -> bool {
     menu_open && message == wm::WM_SETCURSOR && (lparam as u16) == wm::HTCLIENT as u16
 }
 
+/// Whether the pointer over the client area is set to the arrow outright: with mouse and
+/// keyboard on and the mouse let go (the game's menus, the map's free pointer). Left to the
+/// window class, Windows sometimes kept its "starting" pointer (the blue circle) there until
+/// F1 was opened and closed, which sets the arrow ([`menu_arrow`]; a tester, 12-18).
+#[cfg(windows)]
+fn free_pointer_arrow(message: u32, lparam: isize, mnk: bool, captured: bool) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+    mnk && !captured && message == wm::WM_SETCURSOR && (lparam as u16) == wm::HTCLIENT as u16
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn the_let_go_pointer_is_the_arrow_over_the_picture_only() {
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+    let client = wm::HTCLIENT as isize;
+    assert!(free_pointer_arrow(wm::WM_SETCURSOR, client, true, false));
+    assert!(!free_pointer_arrow(wm::WM_SETCURSOR, client, true, true));
+    assert!(!free_pointer_arrow(wm::WM_SETCURSOR, client, false, false));
+    assert!(!free_pointer_arrow(wm::WM_SETCURSOR, wm::HTLEFT as isize, true, false));
+}
+
 #[cfg(windows)]
 pub fn handle_window_message(
     hwnd: windows_sys::Win32::Foundation::HWND,
@@ -3587,6 +3608,11 @@ pub fn handle_window_message(
     }
 
     let target = hwnd as usize;
+    if free_pointer_arrow(message, lparam, mnk_enabled(), owns_capture(target)) {
+        // SAFETY: the system's own arrow; setting the pointer for this window's message.
+        unsafe { wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW)) };
+        return true;
+    }
     let cleared_raw_target = if matches!(message, wm::WM_DESTROY | wm::WM_NCDESTROY) {
         clear_raw_input_hwnd(target)
     } else {
