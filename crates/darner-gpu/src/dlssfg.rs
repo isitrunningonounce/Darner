@@ -2905,8 +2905,28 @@ fn present_queue_allowed(nvidia: bool, slfg_ready: bool, asked_count: u32, asked
 /// with triple buffering. Returns `false` when Streamline is active, when FG
 /// is off at startup, on non-NVIDIA cards, or when a non-NGX generator
 /// (FSR / MVFG / DittoSR) is explicitly requested.
+///
+/// Opt-in (`DARNER_FG_PRESENT_QUEUE=1`) since v2026.12.17.01: on players' cards the swap chain
+/// made on this queue was removed at the first present (0x887A002B, access denied), with
+/// NGX frame generation (RTX 4070 Laptop, Optimus) and with FSR's picked through the upscaler
+/// (GTX 1660 Ti), where the generator asked still read as the default.
 pub(crate) fn wants_present_queue(nvidia: bool) -> bool {
-    present_queue_allowed(nvidia, crate::slfg::ready(), asked_count(), ASKED_GENERATOR.load(Relaxed))
+    present_queue_opted_in(std::env::var("DARNER_FG_PRESENT_QUEUE").ok().as_deref())
+        && present_queue_allowed(nvidia, crate::slfg::ready(), asked_count(), ASKED_GENERATOR.load(Relaxed))
+}
+
+/// `DARNER_FG_PRESENT_QUEUE`: only `1` (or `on`, `true`) makes the dedicated present queue.
+fn present_queue_opted_in(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
+}
+
+#[test]
+fn the_dedicated_present_queue_is_opt_in() {
+    assert!(!present_queue_opted_in(None));
+    assert!(!present_queue_opted_in(Some("0")));
+    assert!(!present_queue_opted_in(Some("")));
+    assert!(present_queue_opted_in(Some("1")));
+    assert!(present_queue_opted_in(Some(" On ")));
 }
 
 #[test]
