@@ -112,11 +112,13 @@ pub(crate) const ROWS: &[Row] = &[
     row(&["pause"], b'P', c::FRONTEND_PAUSE, c::FRONTEND_PAUSE, c::FRONTEND_PAUSE, &[]),
     row(&["view", "back", "select"], b'V', c::NEXT_CAMERA, c::NEXT_CAMERA, c::NEXT_CAMERA, &[c::FRONTEND_SELECT, c::SCRIPT_SELECT]),
     row(&["map"], b'M', c::MAP, c::MAP, c::MAP, &[]),
-    // "Jump (A)": jumps only; Confirm accepts (A and B keep their menu
-    // presses off these rows, see `world_only`).
+    // "Jump (A)": on foot the pad's A itself, which jumps and also answers the prompts
+    // that read A there (greeting a character jumped instead on Classic PC and Custom with
+    // the JUMP action alone, #1153); in menus it is held back and Confirm accepts (A and B
+    // keep their menu presses off these rows, see `world_only`).
     // At the wheel Shift and Ctrl lean a bike and the handbrake and horn have
     // rows of their own, so A and LS keep the driving keys' handling there.
-    row(&["a", "sprint"], 0x10, c::JUMP, 0, 0, &[]),
+    row(&["a", "sprint"], 0x10, 0, 0, 0, &[]),
     row(&["confirm"], 0x0D, MENU_ONLY, MENU_ONLY, MENU_ONLY, A),
     // "Melee (X)": which melee control the pad press maps to is not known
     // (docs/controls-actions.md), so on foot it stays X; menus get their X.
@@ -193,12 +195,22 @@ pub(crate) fn poll(rows_keys: &[Vec<u8>], keys: &[KeyState], mb: u32, place: Pla
         }
         return held;
     }
+    // Keys of the Jump row on foot, where it presses the pad's A: Confirm (the same button) leaves
+    // them to it, so a key on both answers A's prompts there (#1153).
+    let pad_a: Vec<u8> = ROWS
+        .iter()
+        .zip(rows_keys)
+        .filter(|(r, _)| place == Place::OnFoot && r.names[0] == "a" && r.action(place) == 0)
+        .flat_map(|(_, vks)| vks.iter().copied())
+        .collect();
     for (row, vks) in ROWS.iter().zip(rows_keys) {
         let action = row.action(place);
         if action == 0 || vks.is_empty() {
             continue;
         }
-        for &vk in vks {
+        let shared = |vk: &u8| row.names[0] == "confirm" && pad_a.contains(vk);
+        let vks: Vec<u8> = vks.iter().copied().filter(|vk| !shared(vk)).collect();
+        for &vk in &vks {
             if !held.claimed.contains(&vk) {
                 held.claimed.push(vk);
             }
@@ -347,6 +359,24 @@ mod tests {
             assert!(!held.controls.contains(&c::DUCK));
             assert_eq!(held.controls, vec![c::FRONTEND_CANCEL, c::SCRIPT_RRIGHT, c::CELLPHONE_CANCEL]);
         }
+    }
+
+    #[test]
+    fn the_jump_key_on_foot_is_the_pads_a() {
+        // #1153: greeting a character reads the pad's A (the prompt shows the Jump key);
+        // on foot the key is not claimed, so it presses A.
+        let rows = keys_of(&["a"], &[0x20]);
+        assert_eq!(poll(&rows, &[key(0x20)], 0, Place::OnFoot, true, false), Held::default());
+        // In menus it is still held back (Confirm accepts there).
+        assert!(poll(&rows, &[key(0x20)], 0, Place::OnFoot, false, true).claimed.contains(&0x20));
+        // The reporter's rows: Space on Jump (A) and on Confirm. On foot it presses A;
+        // in a vehicle Confirm still has it (accepts only, A there is the handbrake).
+        let both = keys_of(&["a", "confirm"], &[0x20]);
+        assert_eq!(poll(&both, &[key(0x20)], 0, Place::OnFoot, true, false), Held::default());
+        let drive = poll(&both, &[key(0x20)], 0, Place::Vehicle, true, false);
+        assert!(drive.claimed.contains(&0x20) && drive.controls.contains(&c::FRONTEND_ACCEPT));
+        // In menus Space accepts (it is a Confirm key): not held back.
+        assert!(!poll(&both, &[key(0x20)], 0, Place::OnFoot, false, true).claimed.contains(&0x20));
     }
 
     #[test]

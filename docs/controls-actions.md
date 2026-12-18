@@ -22,7 +22,7 @@ pad buttons (LS, LS with full throttle, X at the wheel, as before).
 In the Classic PC and Custom layouts, the rows named after a pad button
 (`Jump (A)`, `Crouch (B)`, `Enter vehicle (Y)`, …) also work
 the game's own action, not the button (`mouse::direct`). While the key is held,
-Darner holds the row's action for where the player is (A: `JUMP` on foot;
+Darner holds the row's action for where the player is (A: the pad's A on foot (it jumps, and greeting a character reads it; `JUMP` alone jumped instead);
 B: `DUCK` on foot; Y: the pad's Y on foot (the trunk and other Y prompts read it; `ENTER` alone left the trunk shut) / `VEH_EXIT`; LS: `SPRINT` on foot; RB: `COVER`; RS: `LOOK_BEHIND`; LS+RS: `SPECIAL_ABILITY`;
 View: `NEXT_CAMERA`; Menu: `FRONTEND_PAUSE`; Map: `MAP`; D-pad Up: `PHONE`;
 D-pad Right and Interact: `CONTEXT`; the handbrake row `VEH_HANDBRAKE`; the
