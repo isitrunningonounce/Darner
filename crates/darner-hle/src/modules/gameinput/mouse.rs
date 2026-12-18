@@ -4546,8 +4546,13 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
             let mut rt = trigger_for_seat(keys, mb, cfg.right_trigger_vk, MB_LEFT, 0x01, flying, &cfg.flight);
             let mut lx = (on_any(&cfg.move_right) - on_any(&cfg.move_left)) * key_factor;
             let mut ly = (on_any(&cfg.move_up) - on_any(&cfg.move_down)) * key_factor;
-            if driving {
+            if driving && wheel_keys(driving, phone_open, crate::mousehook::is_menu_or_paused()) {
                 apply_driving_overrides(&cfg, keys, mb, wheel_open, cinematic, &mut buttons, &mut lt, &mut rt, &mut ly);
+            } else if driving {
+                // A shop's or the pause menu's screen in a car reads the pad as menus do:
+                // W / S move up and down, and Ctrl (Back) leans nothing. Its lean pushed the
+                // stick down, so in a respray shop one press of Back also stepped to the next
+                // option (a tester, 12-18).
             } else if flying {
                 apply_flight_overrides(&cfg, keys, mb, &mut buttons, &mut lt, &mut rt, &mut lx, &mut ly);
             }
