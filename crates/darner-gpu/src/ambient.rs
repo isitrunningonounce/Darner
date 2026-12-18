@@ -543,6 +543,9 @@ Texture2D<float> depth : register(t0);
 // each of the 25 places of a cell the keep reads (once > 0: x share, y valid;
 // once < 0: rgb indirect light added by raise, w valid).
 #define SHARES (2 * CELLS + 1)
+// From LIT on, seven elements a cell: how bright each of its 25 places is
+// (the keep writes it), by which `place` finds where the cell's light is.
+#define LIT (SHARES + 25 * CELLS)
 RWStructuredBuffer<float4> cells : register(u1);
 // Three a point: red, green and blue, each a mean and a direction.
 RWStructuredBuffer<float4> points : register(u2);
@@ -574,6 +577,7 @@ void keep(uint3 at : SV_DispatchThreadID) {
     uint w, h;
     radiance.GetDimensions(w, h);
     float3 sum = 0;
+    float4 lit[7] = { (float4)0, (float4)0, (float4)0, (float4)0, (float4)0, (float4)0, (float4)0 };
     for (uint y = 0; y < 5; y++) for (uint x = 0; x < 5; x++) {
         // Every texel of the place, not one: a lamp of a texel or two, which the
         // frame's jitter moves by part of a texel, stays in the sum. A single
@@ -598,13 +602,22 @@ void keep(uint3 at : SV_DispatchThreadID) {
         }
         float3 c = place / float((b.x - a.x) * (b.y - a.y));
         // Not the stand-in's own light, reflected (`once=1`).
-        sum += once > 0.0 && share.y > 0.0 ? c * saturate(share.x) : c;
+        c = once > 0.0 && share.y > 0.0 ? c * saturate(share.x) : c;
+        sum += c;
+        uint k = y * 5 + x;
+        lit[k >> 2][k & 3] = dot(c, LUMA);
     }
     // Half of the frame before: a lamp so small that the jitter shows it in one
     // frame's radiance and not in the next still pumps a little otherwise.
     float4 was = cells[at.y * CX + at.x];
     float3 now = sum / 25.0;
     cells[at.y * CX + at.x] = float4(was.a > 0.0 && all(isfinite(was.rgb)) ? lerp(was.rgb, now, KEEP_NEW) : now, 1.0);
+    // The places' brightness follows at the same rate as the cell's light.
+    for (uint i = 0; i < 7; i++) {
+        uint slot = LIT + (at.y * CX + at.x) * 7 + i;
+        float4 before = cells[slot];
+        cells[slot] = was.a > 0.0 && all(isfinite(before)) ? lerp(before, lit[i], KEEP_NEW) : lit[i];
+    }
 }
 [RootSignature(RS)]
 [numthreads(1, 1, 1)]
@@ -623,8 +636,24 @@ void mean() {
 [numthreads(8, 4, 1)]
 void place(uint3 at : SV_DispatchThreadID) {
     float2 size = float2(width, height);
-    float3 p = seen(int2((float2(at.xy) + 0.5) * size / float2(CX, CY)), size);
-    cells[CELLS + 1 + at.y * CX + at.x] = float4(p, p.z * p.z);
+    // Where the cell's light comes from, not what its middle texel shows: a lamp
+    // in front of the sky had its light placed up to 1000 m away or on the lamp,
+    // as the camera moved the middle texel off and on it. Each place counts by
+    // its brightness, and by 1/z, so that the sky behind a lamp does not pull it
+    // away.
+    uint cell = at.y * CX + at.x;
+    float3 slope = 0;
+    float inverse = 0;
+    for (uint k = 0; k < 25; k++) {
+        float2 in_cell = (float2(k % 5, k / 5) + 0.5) / 5.0;
+        float3 v = seen(int2((float2(at.xy) + in_cell) * size / float2(CX, CY)), size);
+        // The small part is for a cell without any light.
+        float w = max(cells[LIT + cell * 7 + (k >> 2)][k & 3], 0.0) + 1e-6;
+        slope += w * (v / v.z);
+        inverse += w / v.z;
+    }
+    float3 p = slope / max(inverse, 1e-9);
+    cells[CELLS + 1 + cell] = float4(p, p.z * p.z);
 }
 #endif
 
@@ -926,7 +955,8 @@ const ESTIMATE_ONLY: usize = 14;
 
 /// Bytes of the cells' buffer and of the points'.
 const CELLS: u64 = 64 * 36;
-const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS) * 16;
+// The last part: the brightness of a cell's 25 places, four an element (LIT in the shaders).
+const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS + 7 * CELLS) * 16;
 // Includes the readiness element at POINTS_READY in the shaders.
 const POINT_BYTES: u64 = (160 * 90 * 3 + 1) * 16;
 
