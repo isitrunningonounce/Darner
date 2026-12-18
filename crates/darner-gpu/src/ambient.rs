@@ -552,10 +552,11 @@ RWStructuredBuffer<float4> cells : register(u1);
 // Three a point: red, green and blue, each a mean and a direction.
 RWStructuredBuffer<float4> points : register(u2);
 #define POINTS_READY (PX * PY * 3)
-// From OTHERS on, three a point again: the light at the other surface in the point's tile,
-// where there is one; from OTHER_Z on, one a point: how far that surface is (0: none).
+// From OTHERS on, three a point twice more: the light at the nearest and at the farthest
+// surface in the point's tile, where they are not the point's own; from OTHER_Z on, one a
+// point: how far those two are (0: none).
 #define OTHERS (POINTS_READY + 1)
-#define OTHER_Z (OTHERS + PX * PY * 3)
+#define OTHER_Z (OTHERS + PX * PY * 6)
 static const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
 // The keep's share of the new frame in a cell's light (the rest is the frame before).
 static const float KEEP_NEW = 0.5;
@@ -705,21 +706,21 @@ void gather(uint3 at : SV_DispatchThreadID) {
     uint point_at = at.y * PX + at.x;
     float3 p = seen(int2((float2(at.xy) + 0.5) * size / float2(PX, PY)), size);
     light_at(p, point_at * 3);
-    // A point shows one surface, its tile may hold two: the bar of a door or a trunk and what
+    // A point shows one surface, its tile may hold more: the bar of a door or a trunk and what
     // is behind. Seen by the point in one frame and missed in the next, a bar took the light
-    // of the room behind it, beside the lamps, and flashed as the camera moved. The surface
-    // farthest from the point's own in depth gets its light too.
-    float3 other = p;
-    float apart = 1.1;
+    // of the room behind it, beside the lamps, and flashed as the camera moved. The nearest
+    // and the farthest surface of the tile get their light too.
+    float3 nearest = p, farthest = p;
     for (uint i = 0; i < 36; i++) {
         float2 in_tile = (float2(i % 6, i / 6) + 0.5) / 6.0;
         float3 o = seen(int2((float2(at.xy) + in_tile) * size / float2(PX, PY)), size);
-        float by = max(o.z / p.z, p.z / o.z);
-        if (by > apart) { apart = by; other = o; }
+        if (o.z < nearest.z) nearest = o;
+        if (o.z > farthest.z) farthest = o;
     }
-    bool two = apart > 1.1;
-    if (two) light_at(other, OTHERS + point_at * 3);
-    points[OTHER_Z + point_at] = float4(two ? other.z : 0.0, 0, 0, 0);
+    float2 others = float2(nearest.z * 1.1 < p.z ? nearest.z : 0.0, farthest.z > p.z * 1.1 ? farthest.z : 0.0);
+    if (others.x > 0.0) light_at(nearest, OTHERS + point_at * 3);
+    if (others.y > 0.0) light_at(farthest, OTHERS + (PX * PY + point_at) * 3);
+    points[OTHER_Z + point_at] = float4(others, 0, 0);
     // The UAV barrier after this dispatch makes the points and flag visible together.
     if (point_at == 0) points[POINTS_READY] = float4(1, 0, 0, 0);
 }
@@ -920,13 +921,15 @@ void raise(uint3 at : SV_DispatchThreadID) {
         sg += w * points[at0 + 1];
         sb += w * points[at0 + 2];
         sum += w;
-        // The other surface of the point's tile, where it has one.
-        float other = points[OTHER_Z + q.y * PX + q.x].x;
-        if (other > 0.0) {
-            w = (b.x * b.y + 1e-3) / (0.02 + abs(other - c.z) / c.z);
-            sr += w * points[OTHERS + at0];
-            sg += w * points[OTHERS + at0 + 1];
-            sb += w * points[OTHERS + at0 + 2];
+        // The other surfaces of the point's tile, where it has them.
+        float2 others = points[OTHER_Z + q.y * PX + q.x].xy;
+        for (uint j = 0; j < 2; j++) {
+            if (others[j] <= 0.0) continue;
+            uint at1 = OTHERS + j * PX * PY * 3 + at0;
+            w = (b.x * b.y + 1e-3) / (0.02 + abs(others[j] - c.z) / c.z);
+            sr += w * points[at1];
+            sg += w * points[at1 + 1];
+            sb += w * points[at1 + 2];
             sum += w;
         }
     }
@@ -999,8 +1002,8 @@ const CELLS: u64 = 64 * 36;
 // DEPTHS in the shaders).
 const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS + CELLS + 57 * CELLS) * 16;
 // Includes the readiness element at POINTS_READY in the shaders, then each point's other
-// surface (OTHERS and OTHER_Z there).
-const POINT_BYTES: u64 = (160 * 90 * 3 + 1 + 160 * 90 * 4) * 16;
+// surfaces (OTHERS and OTHER_Z there).
+const POINT_BYTES: u64 = (160 * 90 * 3 + 1 + 160 * 90 * 7) * 16;
 
 /// `DARNER_AMBIENT_AIR_ROOM=1` (off by default; read once, when the passes are made): the air
 /// pass (`clear_air`, after the title's local-light inscattering volume) holds the air near the
@@ -1987,26 +1990,34 @@ mod tests {
         const W: u32 = 1920;
         const H: u32 = 1080;
         let of = |x: u32, y: u32| (y * W + x) as usize;
-        let mut found = Vec::new();
-        for moved in 0..12 {
-            let mut depth = vec![0.1f32 / 6.0; (W * H) as usize];
-            let mut light = vec![[0.05f32, 0.05, 0.05, 1.0]; (W * H) as usize];
-            for (x, y) in (500..560).flat_map(|y| (900..1040).map(move |x| (x, y))) {
-                depth[of(x, y)] = 0.1 / 5.0;
-                light[of(x, y)] = [20.0, 20.0, 20.0, 1.0];
+        // Behind the bar the lamp and the wall, then with gaps in them that show a wall at 12 m:
+        // three surfaces in a point's tile.
+        for gaps in [false, true] {
+            let mut found = Vec::new();
+            for moved in 0..12 {
+                let mut depth = vec![0.1f32 / 6.0; (W * H) as usize];
+                let mut light = vec![[0.05f32, 0.05, 0.05, 1.0]; (W * H) as usize];
+                for (x, y) in (500..560).flat_map(|y| (900..1040).map(move |x| (x, y))) {
+                    depth[of(x, y)] = 0.1 / 5.0;
+                    light[of(x, y)] = [20.0, 20.0, 20.0, 1.0];
+                }
+                for (x, y) in (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).filter(|(x, _)| gaps && x % 12 < 3) {
+                    depth[of(x, y)] = 0.1 / 12.0;
+                    light[of(x, y)] = [0.05, 0.05, 0.05, 1.0];
+                }
+                let bar = 960 + moved..968 + moved;
+                for (x, y) in (0..H).flat_map(|y| bar.clone().map(move |x| (x, y))) {
+                    depth[of(x, y)] = 0.1 / 4.0;
+                    light[of(x, y)] = [0.05, 0.05, 0.05, 1.0];
+                }
+                let Some((_, lit)) = two_frames((W, H), &depth, &light, &depth) else { return };
+                // In the middle of the bar before the lamp, over the rows of two points.
+                found.push((516..540).map(|y| lit[of(964 + moved, y)][1]).sum::<f32>() / 24.0);
             }
-            let bar = 960 + moved..968 + moved;
-            for (x, y) in (0..H).flat_map(|y| bar.clone().map(move |x| (x, y))) {
-                depth[of(x, y)] = 0.1 / 4.0;
-                light[of(x, y)] = [0.05, 0.05, 0.05, 1.0];
-            }
-            let Some((_, lit)) = two_frames((W, H), &depth, &light, &depth) else { return };
-            // In the middle of the bar before the lamp, over the rows of two points.
-            found.push((516..540).map(|y| lit[of(964 + moved, y)][1]).sum::<f32>() / 24.0);
+            let (least, most) = found.iter().fold((f32::MAX, 0f32), |(a, b), &v| (a.min(v), b.max(v)));
+            eprintln!("gaps {gaps}: the bar's light as it moves by a texel each: {found:?}");
+            assert!(least > 0.0 && most < 1.25 * least, "gaps {gaps}: the bar's light goes from {least} to {most} as it moves: {found:?}");
         }
-        let (least, most) = found.iter().fold((f32::MAX, 0f32), |(a, b), &v| (a.min(v), b.max(v)));
-        eprintln!("the bar's light as it moves by a texel each: {found:?}");
-        assert!(least > 0.0 && most < 1.25 * least, "the bar's light goes from {least} to {most} as it moves: {found:?}");
     }
 
     /// Every pass compiles: one that did not would take the stand-in away
