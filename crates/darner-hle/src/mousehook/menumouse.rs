@@ -544,7 +544,7 @@ pub(crate) fn enabled() -> bool {
     // F1 > Controls > MENU MOUSE, read again when F1 changes it (`darner_core::live`).
     static WANTED: darner_core::live::Live<bool> = darner_core::live::Live::new(||
         std::env::var_os("DARNER_MENU_MOUSE").is_none_or(|v| v != "0"));
-    WANTED.get() && mouse::darner_menu_controls()
+    WANTED.get() && mouse::mnk_enabled() && mouse::menu_mouse_aim()
 }
 
 fn take_cursor() -> Option<[f32; 2]> {

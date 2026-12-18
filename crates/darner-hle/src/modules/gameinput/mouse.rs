@@ -93,8 +93,9 @@ pub(crate) fn darner_active() -> bool {
     mnk_enabled() && darner_layout()
 }
 
-pub(crate) fn darner_menu_controls() -> bool {
-    darner_active() && darner::native_mouse()
+/// Direct mouse aim (F1 > Controls), which the game's menus need to take the mouse.
+pub(crate) fn menu_mouse_aim() -> bool {
+    darner::native_mouse()
 }
 
 pub fn mnk_enabled() -> bool {
@@ -3666,7 +3667,11 @@ pub fn handle_window_message(
         }
     }
     let darner = DARNER_LAYOUT.load(Ordering::Relaxed);
-    let title_ui = !menu_open && !on_map && darner && darner::native_mouse() && crate::mousehook::is_menu_or_paused();
+    // The game's menus take the mouse in every layout (Classic and Custom too, a player's
+    // request 12-18), with Menu mouse and Direct mouse aim on: the pointer is let go there.
+    let title_ui = !menu_open && !on_map
+        && ((darner && darner::native_mouse()) || crate::mousehook::menumouse::enabled())
+        && crate::mousehook::is_menu_or_paused();
     let darner_focus_capture = darner && darner::native_mouse() && !menu_open && !on_map && !title_ui
         && !darner_gpu::pipeline::holding_input()
         && DARNER_WANTS_CAPTURE.load(Ordering::Relaxed);
@@ -4600,7 +4605,7 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     if driving {
         horn_and_nitrous(&cfg, keys, mb, &mut buttons, &mut right_trigger);
     }
-    if cfg.darner.is_some() { buttons |= crate::mousehook::menumouse::buttons(); }
+    buttons |= crate::mousehook::menumouse::buttons();
     // Key press strength (F1 > Controls): what keys and mouse buttons press.
     step_strength(&cfg, keys, mb);
     left_trigger = super::strength::scaled(left_trigger, super::strength::lt());
