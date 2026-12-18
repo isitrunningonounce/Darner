@@ -544,19 +544,28 @@ Texture2D<float> depth : register(t0);
 // once < 0: rgb indirect light added by raise, w valid).
 #define SHARES (2 * CELLS + 1)
 // From WHERE on, one a cell: the light-weighted sums its place is made of. From
-// DEPTHS on, 57 elements a cell: the depth at 15x15 spots of it, as `place` saw it
-// in the frame whose light the next keep reads.
+// DEPTHS on, 75 elements a cell: 1/z at 15x15 spots of it, three in an element, as
+// `place` saw them in the frame whose light the next keep reads.
 #define WHERE (SHARES + 25 * CELLS)
 #define DEPTHS (WHERE + CELLS)
 RWStructuredBuffer<float4> cells : register(u1);
 // Three a point: red, green and blue, each a mean and a direction.
+#ifdef GATHER
+// Written as bytes there, for the count of the list at MORE.
+RWByteAddressBuffer points : register(u2);
+void put(uint at, float4 v) { points.Store4(at * 16, asuint(v)); }
+#else
 RWStructuredBuffer<float4> points : register(u2);
+#endif
 #define POINTS_READY (PX * PY * 3)
 // From OTHERS on, three a point twice more: the light at the nearest and at the farthest
 // surface in the point's tile, where they are not the point's own; from OTHER_Z on, one a
-// point: how far those two are (0: none).
+// point: how far its own surface and those two are (0: none).
 #define OTHERS (POINTS_READY + 1)
 #define OTHER_Z (OTHERS + PX * PY * 6)
+// The list of those surfaces, for `gather_more`: how many, then for each where it is and
+// where its light goes.
+#define MORE (OTHER_Z + PX * PY)
 static const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
 // The keep's share of the new frame in a cell's light (the rest is the frame before).
 static const float KEEP_NEW = 0.5;
@@ -578,25 +587,36 @@ float3 seen(int2 p, float2 size) {
 
 #ifdef KEEP
 RWTexture2D<float3> radiance : register(u0);
+// One group a cell, one thread for each of its 25 places: a thread for the whole cell waited
+// for some 900 texels one after the other.
+groupshared float3 part_light[25];
+groupshared float4 part_place[25];
 [RootSignature(RS)]
-[numthreads(8, 4, 1)]
-void keep(uint3 at : SV_DispatchThreadID) {
+[numthreads(5, 5, 1)]
+void keep(uint3 at : SV_GroupID, uint3 part : SV_GroupThreadID, uint one : SV_GroupIndex) {
     uint w, h;
     radiance.GetDimensions(w, h);
-    float3 sum = 0;
     uint cell = at.y * CX + at.x;
     float4 place_sum = 0;
-    for (uint y = 0; y < 5; y++) for (uint x = 0; x < 5; x++) {
-        // Every texel of the place, not one: a lamp of a texel or two, which the
-        // frame's jitter moves by part of a texel, stays in the sum. A single
-        // sample found it in one frame and missed it in the next, and at night
-        // the cell's light, and the light the estimate gives the street around
-        // it, jumped by ten times and more (`place_span`).
-        uint2 a = (uint2(at.x * 5 + x, at.y * 5 + y) * uint2(w, h)) / uint2(CX * 5, CY * 5);
-        uint2 b = max((uint2(at.x * 5 + x + 1, at.y * 5 + y + 1) * uint2(w, h)) / uint2(CX * 5, CY * 5), a + 1);
-        float4 share = cells[SHARES + (at.y * CX + at.x) * 25 + y * 5 + x];
-        float3 place = 0;
-        for (uint ty = a.y; ty < b.y; ty++) for (uint tx = a.x; tx < b.x; tx++) {
+    float2 spots = float2(CX, CY) * 15.0 / float2(w, h);
+    uint x = part.x, y = part.y;
+    // Every texel of the place, not one: a lamp of a texel or two, which the
+    // frame's jitter moves by part of a texel, stays in the sum. A single
+    // sample found it in one frame and missed it in the next, and at night
+    // the cell's light, and the light the estimate gives the street around
+    // it, jumped by ten times and more (`place_span`).
+    uint2 a = (uint2(at.x * 5 + x, at.y * 5 + y) * uint2(w, h)) / uint2(CX * 5, CY * 5);
+    uint2 b = max((uint2(at.x * 5 + x + 1, at.y * 5 + y + 1) * uint2(w, h)) / uint2(CX * 5, CY * 5), a + 1);
+    float4 share = cells[SHARES + (at.y * CX + at.x) * 25 + y * 5 + x];
+    float own = once > 0.0 && share.y > 0.0 ? saturate(share.x) : 1.0;
+    float2 first = float2(at.x * 5 + x, at.y * 5 + y) * 3.0;
+    uint from = DEPTHS + cell * 75 + (y * 5 + x) * 3;
+    float3x3 away = float3x3(cells[from].xyz, cells[from + 1].xyz, cells[from + 2].xyz);
+    float3 place = 0;
+    for (uint ty = a.y; ty < b.y; ty++) {
+        float down = (float(ty) + 0.5) * spots.y - first.y;
+        float3 row = down < 1.0 ? away[0] : down < 2.0 ? away[1] : away[2];
+        for (uint tx = a.x; tx < b.x; tx++) {
             float3 t = max(radiance[uint2(tx, ty)], 0.0);
             t = any(isnan(t)) || any(isinf(t)) ? 0.0 : t;
             // Subtractive feedback removal (`DARNER_AMBIENT_ONCE=subtract`): take
@@ -611,23 +631,31 @@ void keep(uint3 at : SV_DispatchThreadID) {
             // Where this light is: by the depth of its own texel and its own frame.
             // Each texel counts by its light, and by 1/z, so that the sky behind a
             // lamp does not pull it away. The small part is for a cell without light.
-            float2 uv = (float2(tx, ty) + 0.5) / float2(w, h);
-            uint2 spot = min(uint2(max(uv * float2(CX, CY) - float2(at.xy), 0.0) * 15.0), 14);
-            uint k = spot.y * 15 + spot.x;
-            float z = min(near / max(cells[DEPTHS + cell * 57 + (k >> 2)][k & 3], 1e-7), 1000.0);
-            float2 ndc = uv * 2.0 - 1.0;
-            float lit = dot(t, LUMA) * (once > 0.0 && share.y > 0.0 ? saturate(share.x) : 1.0) + 1e-6;
-            place_sum += lit * float4(ndc.x * tan_y * float(w) / float(h), -ndc.y * tan_y, 1.0, 1.0 / z);
+            float across = (float(tx) + 0.5) * spots.x - first.x;
+            float lit = dot(t, LUMA) * own + 1e-6;
+            place_sum += lit * float4(tx, ty, 1.0, across < 1.0 ? row.x : across < 2.0 ? row.y : row.z);
         }
-        float3 c = place / float((b.x - a.x) * (b.y - a.y));
-        // Not the stand-in's own light, reflected (`once=1`).
-        sum += once > 0.0 && share.y > 0.0 ? c * saturate(share.x) : c;
+    }
+    float3 c = place / float((b.x - a.x) * (b.y - a.y));
+    // Not the stand-in's own light, reflected (`once=1`).
+    part_light[one] = c * own;
+    part_place[one] = place_sum;
+    GroupMemoryBarrierWithGroupSync();
+    if (one != 0) return;
+    float3 sum = 0;
+    place_sum = 0;
+    for (uint i = 0; i < 25; i++) {
+        sum += part_light[i];
+        place_sum += part_place[i];
     }
     // Half of the frame before: a lamp so small that the jitter shows it in one
     // frame's radiance and not in the next still pumps a little otherwise.
     float4 was = cells[at.y * CX + at.x];
     float3 now = sum / 25.0;
     cells[at.y * CX + at.x] = float4(was.a > 0.0 && all(isfinite(was.rgb)) ? lerp(was.rgb, now, KEEP_NEW) : now, 1.0);
+    // From the texels' sums to the directions'.
+    float2 ndc = (place_sum.xy + 0.5 * place_sum.z) * 2.0 / float2(w, h) - place_sum.z;
+    place_sum.xy = float2(ndc.x * tan_y * float(w) / float(h), -ndc.y * tan_y);
     // The place follows at the same rate as the light.
     float4 before = cells[WHERE + cell];
     if (was.a > 0.0 && before.w > 0.0 && all(isfinite(before))) place_sum = lerp(before, place_sum, KEEP_NEW);
@@ -651,21 +679,25 @@ void mean() {
 [RootSignature(RS)]
 [numthreads(8, 4, 1)]
 void place(uint3 at : SV_DispatchThreadID) {
+    // The gather that follows starts its list anew.
+    if (all(at.xy == 0)) points[MORE] = 0;
     float2 size = float2(width, height);
     // The depth now, for the keep that comes later in the frame: it reads the light of
     // this frame, which the gather only uses in the next. Put at the next frame's depth,
     // a lamp's light was on the tree, the grass or the sky that had come to its texel
     // as the camera turned, and jumped between them.
     uint cell = at.y * CX + at.x;
-    for (uint i = 0; i < 57; i++) {
-        float4 d = 0;
-        for (uint j = 0; j < 4; j++) {
-            uint k = i * 4 + j;
-            float2 in_cell = (float2(k % 15, k / 15) + 0.5) / 15.0;
+    for (uint i = 0; i < 75; i++) {
+        // Three spots in a row of one of the 5x5 places the keep goes through.
+        uint2 first = uint2(i / 3 % 5 * 3, i / 15 * 3 + i % 3);
+        float3 d;
+        for (uint j = 0; j < 3; j++) {
+            float2 in_cell = (float2(first.x + j, first.y) + 0.5) / 15.0;
             int2 q = int2((float2(at.xy) + in_cell) * size / float2(CX, CY));
-            d[j] = k < 225 ? depth.Load(int3(clamp(q, int2(0, 0), int2(size) - 1), 0)) : 0.0;
+            d[j] = depth.Load(int3(clamp(q, int2(0, 0), int2(size) - 1), 0));
         }
-        cells[DEPTHS + cell * 57 + i] = d;
+        // As 1/z, which is what the keep adds up.
+        cells[DEPTHS + cell * 75 + i] = float4(max(max(d, 1e-7) / near, 0.001), 0.0);
     }
 }
 #endif
@@ -693,12 +725,12 @@ void light_at(float3 p, uint at0) {
     whole = max(whole, 1e-6);
     light /= whole;
     toward /= whole;
-    points[at0] = float4(red / whole - light.r * toward, light.r);
-    points[at0 + 1] = float4(green / whole - light.g * toward, light.g);
-    points[at0 + 2] = float4(blue / whole - light.b * toward, light.b);
+    put(at0, float4(red / whole - light.r * toward, light.r));
+    put(at0 + 1, float4(green / whole - light.g * toward, light.g));
+    put(at0 + 2, float4(blue / whole - light.b * toward, light.b));
 }
 [RootSignature(RS)]
-[numthreads(8, 2, 1)]
+[numthreads(32, 1, 1)]
 void gather(uint3 at : SV_DispatchThreadID) {
     // The CPU can record a keep ahead of a gather that executes first.
     if (cells[CELLS].a == 0.0) return;
@@ -706,10 +738,10 @@ void gather(uint3 at : SV_DispatchThreadID) {
     uint point_at = at.y * PX + at.x;
     float3 p = seen(int2((float2(at.xy) + 0.5) * size / float2(PX, PY)), size);
     light_at(p, point_at * 3);
-    // A point shows one surface, its tile may hold more: the bar of a door or a trunk and what
-    // is behind. Seen by the point in one frame and missed in the next, a bar took the light
-    // of the room behind it, beside the lamps, and flashed as the camera moved. The nearest
-    // and the farthest surface of the tile get their light too.
+    // A point shows one surface, its tile may hold more: the bar of a door or a trunk and
+    // what is behind. Seen by the point in one frame and missed in the next, a bar took the
+    // light of the room behind it, beside the lamps, and flashed as the camera moved. The
+    // nearest and the farthest surface of the tile get their light too.
     float3 nearest = p, farthest = p;
     for (uint i = 0; i < 36; i++) {
         float2 in_tile = (float2(i % 6, i / 6) + 0.5) / 6.0;
@@ -718,11 +750,29 @@ void gather(uint3 at : SV_DispatchThreadID) {
         if (o.z > farthest.z) farthest = o;
     }
     float2 others = float2(nearest.z * 1.1 < p.z ? nearest.z : 0.0, farthest.z > p.z * 1.1 ? farthest.z : 0.0);
-    if (others.x > 0.0) light_at(nearest, OTHERS + point_at * 3);
-    if (others.y > 0.0) light_at(farthest, OTHERS + (PX * PY + point_at) * 3);
-    points[OTHER_Z + point_at] = float4(others, 0, 0);
+    uint slot;
+    if (others.x > 0.0) {
+        points.InterlockedAdd(MORE * 16, 1, slot);
+        points.Store4((MORE + 1 + slot) * 16, uint4(asuint(nearest), OTHERS + point_at * 3));
+    }
+    if (others.y > 0.0) {
+        points.InterlockedAdd(MORE * 16, 1, slot);
+        points.Store4((MORE + 1 + slot) * 16, uint4(asuint(farthest), OTHERS + (PX * PY + point_at) * 3));
+    }
+    put(OTHER_Z + point_at, float4(p.z, others, 0));
     // The UAV barrier after this dispatch makes the points and flag visible together.
-    if (point_at == 0) points[POINTS_READY] = float4(1, 0, 0, 0);
+    if (point_at == 0) put(POINTS_READY, float4(1, 0, 0, 0));
+}
+// The listed surfaces' light, shared out evenly: done in the gather by the thread that found
+// it, one bar made all the threads that run together wait for a second walk over the cells.
+[RootSignature(RS)]
+[numthreads(32, 1, 1)]
+void gather_more(uint3 at : SV_DispatchThreadID) {
+    uint count = points.Load(MORE * 16);
+    for (uint i = at.x; i < count; i += PX * PY) {
+        uint4 one = points.Load4((MORE + 1 + i) * 16);
+        light_at(asfloat(one.xyz), one.w);
+    }
 }
 #endif
 
@@ -866,6 +916,13 @@ uint pack(float3 c) {
     uint3 m = min(uint3(c * scale + 0.5), 511u);
     return m.r | (m.g << 9) | (m.b << 18) | (uint(e) << 27);
 }
+// How much a surface counts for a texel by how far off in depth it is: a tenth of the way off
+// half of what it would by 1 / off, farther off next to nothing. A thin bar beside a lamp took
+// some of the light of the room behind it, and changed as it moved among the points.
+float at_depth(float z, float at) {
+    float off = abs(z - at) / at;
+    return 1.0 / ((0.02 + off) * (1.0 + 100.0 * off * off));
+}
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void raise(uint3 at : SV_DispatchThreadID) {
@@ -913,20 +970,20 @@ void raise(uint3 at : SV_DispatchThreadID) {
     float sum = 0;
     for (int k = 0; k < 4; k++) {
         int2 q = clamp(g0 + int2(k & 1, k >> 1), int2(0, 0), int2(PX, PY) - 1);
-        float z = seen(int2((float2(q) + 0.5) * size / float2(PX, PY)), size).z;
+        float3 zs = points[OTHER_Z + q.y * PX + q.x].xyz;
         float2 b = float2(k & 1 ? f.x : 1 - f.x, k >> 1 ? f.y : 1 - f.y);
-        float w = (b.x * b.y + 1e-3) / (0.02 + abs(z - c.z) / c.z);
+        float w = (b.x * b.y + 1e-3) * at_depth(zs.x, c.z);
         uint at0 = (q.y * PX + q.x) * 3;
         sr += w * points[at0];
         sg += w * points[at0 + 1];
         sb += w * points[at0 + 2];
         sum += w;
         // The other surfaces of the point's tile, where it has them.
-        float2 others = points[OTHER_Z + q.y * PX + q.x].xy;
+        float2 others = zs.yz;
         for (uint j = 0; j < 2; j++) {
             if (others[j] <= 0.0) continue;
             uint at1 = OTHERS + j * PX * PY * 3 + at0;
-            w = (b.x * b.y + 1e-3) / (0.02 + abs(others[j] - c.z) / c.z);
+            w = (b.x * b.y + 1e-3) * at_depth(others[j], c.z);
             sr += w * points[at1];
             sg += w * points[at1 + 1];
             sb += w * points[at1 + 2];
@@ -1000,10 +1057,10 @@ const ESTIMATE_ONLY: usize = 14;
 const CELLS: u64 = 64 * 36;
 // The last parts: where the light of a cell is, and the depths it is found by (WHERE and
 // DEPTHS in the shaders).
-const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS + CELLS + 57 * CELLS) * 16;
+const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS + CELLS + 75 * CELLS) * 16;
 // Includes the readiness element at POINTS_READY in the shaders, then each point's other
-// surfaces (OTHERS and OTHER_Z there).
-const POINT_BYTES: u64 = (160 * 90 * 3 + 1 + 160 * 90 * 7) * 16;
+// surfaces (OTHERS and OTHER_Z there) and the list of them (MORE).
+const POINT_BYTES: u64 = (160 * 90 * 3 + 1 + 160 * 90 * 7 + 1 + 160 * 90 * 2) * 16;
 
 /// `DARNER_AMBIENT_AIR_ROOM=1` (off by default; read once, when the passes are made): the air
 /// pass (`clear_air`, after the title's local-light inscattering volume) holds the air near the
@@ -1029,6 +1086,7 @@ struct Pass {
     mean: ID3D12PipelineState,
     place: ID3D12PipelineState,
     gather: ID3D12PipelineState,
+    gather_more: ID3D12PipelineState,
     raise: ID3D12PipelineState,
     air: ID3D12PipelineState,
     reflect: ID3D12PipelineState,
@@ -1063,6 +1121,7 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
     let mean = pipeline("KEEP", s!("mean"))?;
     let place = pipeline("PLACE", s!("place"))?;
     let gather = pipeline("GATHER", s!("gather"))?;
+    let gather_more = pipeline("GATHER", s!("gather_more"))?;
     let raise = pipeline("RAISE", s!("raise"))?;
     let air = pipeline(if air_room_asked() { "AIR\n#define AIR_ROOM" } else { "AIR" }, s!("clear_air"))?;
     let reflect = pipeline("REFLECT", s!("reflect_light"))?;
@@ -1076,6 +1135,7 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
         mean,
         place,
         gather,
+        gather_more,
         raise,
         air,
         reflect,
@@ -1656,7 +1716,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
         };
         match role {
             Role::Radiance => {
-                run(&pass.keep, 8, 9, 1);
+                run(&pass.keep, 64, 36, 1);
                 run(&pass.mean, 1, 1, 1);
             }
             Role::Air | Role::Alpha => {
@@ -1665,7 +1725,8 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
             Role::Resolve => {
                 if constant == 0.0 {
                     run(&pass.place, 8, 9, 1);
-                    run(&pass.gather, 20, 45, 1);
+                    run(&pass.gather, 5, 90, 1);
+                    run(&pass.gather_more, 450, 1, 1);
                 }
                 run(&pass.raise, views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
             }
@@ -1673,7 +1734,8 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
                 // The points afresh, from this frame's depth: the diffuse
                 // stand-in makes them later in the frame.
                 run(&pass.place, 8, 9, 1);
-                run(&pass.gather, 20, 45, 1);
+                run(&pass.gather, 5, 90, 1);
+                run(&pass.gather_more, 450, 1, 1);
                 run(&pass.reflect, views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
             }
         }
@@ -1900,10 +1962,11 @@ mod tests {
                 list.SetComputeRootUnorderedAccessView(4, pass.points.GetGPUVirtualAddress());
                 for (pso, x, y, next) in [
                     (&pass.place, 8, 9, false),
-                    (&pass.keep, 8, 9, false),
+                    (&pass.keep, 64, 36, false),
                     (&pass.mean, 1, 1, false),
                     (&pass.place, 8, 9, true),
-                    (&pass.gather, 20, 45, true),
+                    (&pass.gather, 5, 90, true),
+                    (&pass.gather_more, 450, 1, true),
                     (&pass.raise, w.div_ceil(8), h.div_ceil(8), true),
                 ] {
                     if next {
@@ -2016,7 +2079,7 @@ mod tests {
             }
             let (least, most) = found.iter().fold((f32::MAX, 0f32), |(a, b), &v| (a.min(v), b.max(v)));
             eprintln!("gaps {gaps}: the bar's light as it moves by a texel each: {found:?}");
-            assert!(least > 0.0 && most < 1.25 * least, "gaps {gaps}: the bar's light goes from {least} to {most} as it moves: {found:?}");
+            assert!(least > 0.0 && most < 1.1 * least, "gaps {gaps}: the bar's light goes from {least} to {most} as it moves: {found:?}");
         }
     }
 
@@ -2029,6 +2092,7 @@ mod tests {
             ("KEEP", s!("mean")),
             ("PLACE", s!("place")),
             ("GATHER", s!("gather")),
+            ("GATHER", s!("gather_more")),
             ("RAISE", s!("raise")),
             ("AIR", s!("clear_air")),
             ("AIR\n#define AIR_ROOM", s!("clear_air")),
