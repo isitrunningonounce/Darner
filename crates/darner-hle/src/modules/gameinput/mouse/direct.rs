@@ -222,11 +222,12 @@ pub(crate) fn poll(rows_keys: &[Vec<u8>], keys: &[KeyState], mb: u32, place: Pla
         .flat_map(|(_, vks)| vks.iter().copied())
         .collect();
     // The same for the Crouch (B) row and Cancel: a key on both presses the pad's B on foot,
-    // which crouches and backs out (#1139's R on both).
+    // which crouches and backs out (#1139's R on both), and at the wheel, where a gas station's
+    // Services menu (no menu Darner knows) backs out on B (a tester's log, 12-18).
     let pad_b: Vec<u8> = ROWS
         .iter()
         .zip(rows_keys)
-        .filter(|(r, _)| place == Place::OnFoot && r.names[0] == "b" && r.action(place) == 0)
+        .filter(|(r, _)| matches!(place, Place::OnFoot | Place::Vehicle) && r.names[0] == "b" && r.action(place) == 0)
         .flat_map(|(_, vks)| vks.iter().copied())
         .collect();
     for (row, vks) in ROWS.iter().zip(rows_keys) {
@@ -422,6 +423,13 @@ mod tests {
             if names.contains(&"confirm") { vec![0x20] } else if default != 0 { vec![default] } else { Vec::new() }
         });
         assert!(!poll(&keys, &[key(0x20)], 0, Place::Vehicle, true, false).claimed.contains(&0x20));
+    }
+
+    #[test]
+    fn cancel_leaves_the_b_rows_key_to_the_pads_b_at_the_wheel() {
+        // A tester's rows: R on Crouch / Back (B) and on Cancel; the Services menu reads B.
+        let both = keys_of(&["b", "cancel"], &[b'R']);
+        assert!(!poll(&both, &[key(b'R')], 0, Place::Vehicle, true, false).claimed.contains(&b'R'));
     }
 
     #[test]
