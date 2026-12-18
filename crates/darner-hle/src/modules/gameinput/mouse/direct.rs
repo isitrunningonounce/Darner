@@ -145,8 +145,11 @@ pub(crate) const ROWS: &[Row] = &[
     row(&["dpaddown", "dpad_down"], 0x28, 0, 0, 0, &[c::FRONTEND_DOWN, c::SCRIPT_PAD_DOWN]),
     row(&["dpadleft", "dpad_left"], 0x25, 0, 0, 0, &[c::FRONTEND_LEFT, c::SCRIPT_PAD_LEFT]),
     row(&["dpadright", "dpad_right"], 0x27, c::CONTEXT, 0, 0, &[c::FRONTEND_RIGHT, c::SCRIPT_PAD_RIGHT]),
-    // "Driving handbrake (A)"
-    row(&["handbrake"], 0, 0, c::VEH_HANDBRAKE, 0, &[]),
+    // "Driving handbrake (A)": at the wheel the pad's A itself (`eval_buttons`), which is the
+    // handbrake and also answers the prompts that read A there. The HANDBRAKE action alone
+    // left a gas station's services prompt (A) unanswered (a tester, 12-18), as JUMP did
+    // greeting on foot (#1153).
+    row(&["handbrake"], 0, 0, 0, 0, &[]),
     // The pilot's yaw and fire.
     row(&["flight_yaw_left", "flightyawleft"], 0, 0, 0, c::VEH_FLY_YAW_LEFT, &[]),
     row(&["flight_yaw_right", "flightyawright"], 0, 0, 0, c::VEH_FLY_YAW_RIGHT, &[]),
