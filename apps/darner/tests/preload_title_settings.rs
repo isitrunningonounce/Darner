@@ -5,8 +5,8 @@ fn manual_preload_uses_the_titles_translation_settings_and_worker_limit() {
     let root = std::env::temp_dir().join(format!("darner-preload-settings-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let data = root.join("data");
-    // No manifest: the synthetic title has id zero.
-    let title = data.join("00000000");
+    // No manifest: the title's own id stands in.
+    let title = data.join("7952987A");
     fs::create_dir_all(&title).unwrap();
     fs::write(
         title.join("menu_style.ini"),
