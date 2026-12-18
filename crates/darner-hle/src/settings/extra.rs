@@ -487,6 +487,7 @@ pub(super) const STARTS: &[Start] = &[
     // F1 > Display and info > Achievements: off, none are kept or shown and the
     // pause menu has no Achievements entry (`crate::achievements::enabled`), from the next start.
     Start { key: "achievements", store: Store::Menu, values: ON_OFF, first: Some("DARNER_ACHIEVEMENTS") },
+    Start { key: "pause_entries", store: Store::Menu, values: ON_OFF, first: Some("DARNER_PAUSE_ENTRIES") },
     // F1 > Display and info > Screenshots: where the screenshot key saves
     // (`crate::modules::display`, read at each shot).
     Start {

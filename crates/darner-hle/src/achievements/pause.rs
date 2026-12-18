@@ -280,6 +280,10 @@ fn swap_slot(at: usize, old: usize, new: usize) -> bool {
 /// # Safety
 /// `base` is the mapped title image and no title thread runs yet.
 pub unsafe fn install(blake3_hex: &str, base: usize) {
+    if !entries_on(std::env::var("DARNER_PAUSE_ENTRIES").ok().as_deref()) {
+        tracing::info!("pause menu entries: not added (DARNER_PAUSE_ENTRIES=0, F1 Pause menu entries)");
+        return;
+    }
     if !blake3_hex.to_ascii_lowercase().starts_with(crate::scripthook::BUILD_1_0_2_1) {
         tracing::info!("pause menu entries: not added (known for build 1.0.2.1)");
         return;
@@ -1054,4 +1058,19 @@ pub fn confirm() -> Option<Entry> {
             None
         }
     }
+}
+
+/// Whether the pause menu gets Darner's entries (Achievements, Darner menu): on unless
+/// `DARNER_PAUSE_ENTRIES` is `0`, `off` or `false` (F1 > Display and info > Pause menu entries).
+fn entries_on(value: Option<&str>) -> bool {
+    !matches!(value.map(str::trim), Some("0" | "off" | "false"))
+}
+
+#[cfg(test)]
+#[test]
+fn the_pause_menu_entries_are_on_unless_switched_off() {
+    assert!(entries_on(None));
+    assert!(entries_on(Some("1")));
+    assert!(!entries_on(Some(" 0 ")));
+    assert!(!entries_on(Some("off")));
 }

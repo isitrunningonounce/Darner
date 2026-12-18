@@ -675,6 +675,8 @@
         "look.start.keep_awake.label": "EKRAN ZAWSZE WŁĄCZONY",
         "look.start.achievements.about": "WŁ.: OSIĄGNIĘCIA GRY SĄ ZAPISYWANE NA TYM PC, ODBLOKOWANIE POKAZUJE POWIADOMIENIE, A MENU PAUZY MA POZYCJĘ OSIĄGNIĘCIA. WYŁ.: NIC NIE JEST ZAPISYWANE ANI POKAZYWANE, POZYCJA ZNIKA. DZIAŁA OD NASTĘPNEGO URUCHOMIENIA. DOMYŚLNIE WŁ.",
         "look.start.achievements.label": "OSIĄGNIĘCIA",
+        "look.start.pause_entries.about": "WŁ.: MENU PAUZY MA POZYCJE OSIĄGNIĘCIA I MENU DARNER. WYŁ.: MENU PAUZY JAK W GRZE (F1 ZOSTAJE POD SWOIM KLAWISZEM I PRZYCISKAMI PADA). ZMIANA PRZY NASTĘPNYM URUCHOMIENIU. DOMYŚLNIE WŁ.",
+        "look.start.pause_entries.label": "POZYCJE MENU PAUZY",
         "look.start.leave_out.about": "Uruchom: tytuł robi oba. Pominięte: defragmentacja sterty trójkątów i drgania powietrza są pomijane, nieco szybciej, jak w ultra wydajności. Działa od następnego uruchomienia.",
         "look.start.leave_out.label": "Defragmentacja sterty i drgania powietrza",
         "look.start.leave_out.left_out": "pominięte",

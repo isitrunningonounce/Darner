@@ -679,6 +679,8 @@
         "look.start.keep_awake.label": "GARDER L'ÉCRAN ALLUMÉ",
         "look.start.achievements.about": "OUI : LES SUCCÈS DU JEU SONT GARDÉS SUR CE PC, UN DÉBLOCAGE AFFICHE UNE NOTIFICATION ET LE MENU PAUSE A UNE ENTRÉE SUCCÈS. NON : RIEN N'EST GARDÉ NI AFFICHÉ ET L'ENTRÉE DISPARAÎT. PRIS EN COMPTE AU PROCHAIN LANCEMENT. PAR DÉFAUT OUI.",
         "look.start.achievements.label": "SUCCÈS",
+        "look.start.pause_entries.about": "OUI : LE MENU PAUSE A LES ENTRÉES SUCCÈS ET MENU DARNER. NON : LE MENU PAUSE COMME DANS LE JEU (F1 RESTE SUR SA TOUCHE ET LES BOUTONS DE LA MANETTE). CHANGE AU PROCHAIN LANCEMENT. PAR DÉFAUT OUI.",
+        "look.start.pause_entries.label": "ENTRÉES DU MENU PAUSE",
         "look.start.leave_out.about": "Exécuter : le titre fait les deux. Omis : la défragmentation de son tas de triangles et la brume de chaleur sont sautées, un peu plus rapide, comme en ultra performance. Prend effet au prochain démarrage.",
         "look.start.leave_out.label": "Défragmentation du tas et brume de chaleur",
         "look.start.leave_out.left_out": "omis",

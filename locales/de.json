@@ -679,6 +679,8 @@
         "look.start.keep_awake.label": "BILDSCHIRM AN LASSEN",
         "look.start.achievements.about": "AN: DIE ERFOLGE DES SPIELS WERDEN AUF DIESEM PC GESPEICHERT, EINE FREISCHALTUNG ZEIGT EINEN HINWEIS UND DAS PAUSENMENÜ HAT EINEN EINTRAG ERFOLGE. AUS: NICHTS WIRD GESPEICHERT ODER GEZEIGT, DER EINTRAG FEHLT. GILT AB DEM NÄCHSTEN START. STANDARD AN.",
         "look.start.achievements.label": "ERFOLGE",
+        "look.start.pause_entries.about": "AN: DAS PAUSENMENÜ HAT DARNERS EINTRÄGE ERFOLGE UND DARNER-MENÜ. AUS: DAS PAUSENMENÜ WIE IM SPIEL (F1 BLEIBT AUF SEINER TASTE UND DEN PAD-TASTEN). WIRKT BEIM NÄCHSTEN START. STANDARD AN.",
+        "look.start.pause_entries.label": "PAUSENMENÜ-EINTRÄGE",
         "look.start.leave_out.about": "Ausführen: der Titel macht beides. Ausgelassen: die Defragmentierung seines Dreiecks-Heaps und das Hitzeflimmern entfallen, etwas schneller, wie bei Ultra-Leistung. Wirkt ab dem nächsten Start.",
         "look.start.leave_out.label": "Heap-Defragmentierung und Hitzeflimmern",
         "look.start.leave_out.left_out": "ausgelassen",
