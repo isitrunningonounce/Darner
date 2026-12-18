@@ -149,9 +149,10 @@ pub(crate) const ROWS: &[Row] = &[
     // "Focus / Special (LS+RS)"
     row(&["focus"], 0, c::SPECIAL_ABILITY, 0, 0, &[]),
     // "D-pad Up (Phone)"
-    // On foot the pad's D-pad Up itself: tapped it takes the phone out, held it opens an
-    // app (the PHONE action alone only ever tapped, a tester 12-18).
-    row(&["dpadup", "dpad_up"], 0x26, 0, c::PHONE, 0, &[c::FRONTEND_UP, c::SCRIPT_PAD_UP]),
+    // On foot and in a vehicle the pad's D-pad Up itself: tapped it takes the phone out, held
+    // it opens an app (the PHONE action alone only ever tapped, a tester 12-18), and a gas
+    // station's Services menu in a car, which reads the pad, steps up (a tester 12-18).
+    row(&["dpadup", "dpad_up"], 0x26, 0, 0, 0, &[c::FRONTEND_UP, c::SCRIPT_PAD_UP]),
     row(&["dpaddown", "dpad_down"], 0x28, 0, 0, 0, &[c::FRONTEND_DOWN, c::SCRIPT_PAD_DOWN]),
     row(&["dpadleft", "dpad_left"], 0x25, 0, 0, 0, &[c::FRONTEND_LEFT, c::SCRIPT_PAD_LEFT]),
     row(&["dpadright", "dpad_right"], 0x27, 0, 0, 0, &[c::FRONTEND_RIGHT, c::SCRIPT_PAD_RIGHT]),
