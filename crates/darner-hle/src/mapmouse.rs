@@ -223,6 +223,16 @@ fn output_norm_to_stage(norm: [f32; 2], stage: (u32, u32)) -> [f32; 2] {
 /// as before (on ultrawide it drifts toward the edges).
 static STAGE_CURSOR: LazyLock<bool> = LazyLock::new(|| !var_is("DARNER_MAP_CURSOR_STAGE", "0"));
 
+/// Where the map's cursor goes: the Windows cursor as a share of the map's stage
+/// ([`output_norm_to_stage`]), or of the whole output with `DARNER_MAP_CURSOR_STAGE=0`.
+/// Both the centring call and the cursor set every frame take it.
+fn map_cursor_norm() -> [f32; 2] {
+    match map_stage() {
+        Some(stage) if *STAGE_CURSOR => output_norm_to_stage(cursor_norm(), stage),
+        _ => cursor_norm(),
+    }
+}
+
 /// The stage the map is laid out on, as the hover conversion takes it.
 fn map_stage() -> Option<(u32, u32)> {
     let &output = darner_core::NATIVE_OUTPUT.get()?;
@@ -430,10 +440,7 @@ unsafe extern "C" fn map_center_cursor_before(regs: *mut Regs) {
     if base == 0 || !ptr_ok(regs.rcx) || !ptr_ok(regs.rdx) {
         return;
     }
-    let norm = match map_stage() {
-        Some(stage) if *STAGE_CURSOR => output_norm_to_stage(cursor_norm(), stage),
-        _ => cursor_norm(),
-    };
+    let norm = map_cursor_norm();
     // SAFETY: `rdx` points to the call's `[f32; 4]` cursor buffer on the stack.
     unsafe {
         (regs.rdx as *mut [f32; 2]).write_unaligned(norm);
@@ -639,7 +646,7 @@ unsafe extern "C" fn map_cam_returned(rax: u64, slot: *mut u64) {
                 ensure_map_cursor_ready(base, handler);
                 // Keeps the cursor from locking onto a blip or pulling the map toward it.
                 ((rax + 0x48b) as *mut u8).write(2);
-                let norm = cursor_norm();
+                let norm = map_cursor_norm();
                 type SetCursorNormFn = unsafe extern "C" fn(u64, *const [f32; 2]);
                 type SetCursorActiveFn = unsafe extern "C" fn(u64, u8);
                 let set_norm: SetCursorNormFn = std::mem::transmute(base + MAP_SET_CURSOR_NORM);
