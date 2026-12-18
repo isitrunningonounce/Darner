@@ -543,10 +543,29 @@ Texture2D<float> depth : register(t0);
 // each of the 25 places of a cell the keep reads (once > 0: x share, y valid;
 // once < 0: rgb indirect light added by raise, w valid).
 #define SHARES (2 * CELLS + 1)
+// From WHERE on, one a cell: the light-weighted sums its place is made of. From
+// DEPTHS on, 75 elements a cell: 1/z at 15x15 spots of it, three in an element, as
+// `place` saw them in the frame whose light the next keep reads.
+#define WHERE (SHARES + 25 * CELLS)
+#define DEPTHS (WHERE + CELLS)
 RWStructuredBuffer<float4> cells : register(u1);
 // Three a point: red, green and blue, each a mean and a direction.
+#ifdef GATHER
+// Written as bytes there, for the count of the list at MORE.
+RWByteAddressBuffer points : register(u2);
+void put(uint at, float4 v) { points.Store4(at * 16, asuint(v)); }
+#else
 RWStructuredBuffer<float4> points : register(u2);
+#endif
 #define POINTS_READY (PX * PY * 3)
+// From OTHERS on, three a point twice more: the light at the nearest and at the farthest
+// surface in the point's tile, where they are not the point's own; from OTHER_Z on, one a
+// point: how far its own surface and those two are (0: none).
+#define OTHERS (POINTS_READY + 1)
+#define OTHER_Z (OTHERS + PX * PY * 6)
+// The list of those surfaces, for `gather_more`: how many, then for each where it is and
+// where its light goes.
+#define MORE (OTHER_Z + PX * PY)
 static const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
 // The keep's share of the new frame in a cell's light (the rest is the frame before).
 static const float KEEP_NEW = 0.5;
@@ -568,23 +587,36 @@ float3 seen(int2 p, float2 size) {
 
 #ifdef KEEP
 RWTexture2D<float3> radiance : register(u0);
+// One group a cell, one thread for each of its 25 places: a thread for the whole cell waited
+// for some 900 texels one after the other.
+groupshared float3 part_light[25];
+groupshared float4 part_place[25];
 [RootSignature(RS)]
-[numthreads(8, 4, 1)]
-void keep(uint3 at : SV_DispatchThreadID) {
+[numthreads(5, 5, 1)]
+void keep(uint3 at : SV_GroupID, uint3 part : SV_GroupThreadID, uint one : SV_GroupIndex) {
     uint w, h;
     radiance.GetDimensions(w, h);
-    float3 sum = 0;
-    for (uint y = 0; y < 5; y++) for (uint x = 0; x < 5; x++) {
-        // Every texel of the place, not one: a lamp of a texel or two, which the
-        // frame's jitter moves by part of a texel, stays in the sum. A single
-        // sample found it in one frame and missed it in the next, and at night
-        // the cell's light, and the light the estimate gives the street around
-        // it, jumped by ten times and more (`place_span`).
-        uint2 a = (uint2(at.x * 5 + x, at.y * 5 + y) * uint2(w, h)) / uint2(CX * 5, CY * 5);
-        uint2 b = max((uint2(at.x * 5 + x + 1, at.y * 5 + y + 1) * uint2(w, h)) / uint2(CX * 5, CY * 5), a + 1);
-        float4 share = cells[SHARES + (at.y * CX + at.x) * 25 + y * 5 + x];
-        float3 place = 0;
-        for (uint ty = a.y; ty < b.y; ty++) for (uint tx = a.x; tx < b.x; tx++) {
+    uint cell = at.y * CX + at.x;
+    float4 place_sum = 0;
+    float2 spots = float2(CX, CY) * 15.0 / float2(w, h);
+    uint x = part.x, y = part.y;
+    // Every texel of the place, not one: a lamp of a texel or two, which the
+    // frame's jitter moves by part of a texel, stays in the sum. A single
+    // sample found it in one frame and missed it in the next, and at night
+    // the cell's light, and the light the estimate gives the street around
+    // it, jumped by ten times and more (`place_span`).
+    uint2 a = (uint2(at.x * 5 + x, at.y * 5 + y) * uint2(w, h)) / uint2(CX * 5, CY * 5);
+    uint2 b = max((uint2(at.x * 5 + x + 1, at.y * 5 + y + 1) * uint2(w, h)) / uint2(CX * 5, CY * 5), a + 1);
+    float4 share = cells[SHARES + (at.y * CX + at.x) * 25 + y * 5 + x];
+    float own = once > 0.0 && share.y > 0.0 ? saturate(share.x) : 1.0;
+    float2 first = float2(at.x * 5 + x, at.y * 5 + y) * 3.0;
+    uint from = DEPTHS + cell * 75 + (y * 5 + x) * 3;
+    float3x3 away = float3x3(cells[from].xyz, cells[from + 1].xyz, cells[from + 2].xyz);
+    float3 place = 0;
+    for (uint ty = a.y; ty < b.y; ty++) {
+        float down = (float(ty) + 0.5) * spots.y - first.y;
+        float3 row = down < 1.0 ? away[0] : down < 2.0 ? away[1] : away[2];
+        for (uint tx = a.x; tx < b.x; tx++) {
             float3 t = max(radiance[uint2(tx, ty)], 0.0);
             t = any(isnan(t)) || any(isinf(t)) ? 0.0 : t;
             // Subtractive feedback removal (`DARNER_AMBIENT_ONCE=subtract`): take
@@ -594,17 +626,42 @@ void keep(uint3 at : SV_DispatchThreadID) {
             // feedback).
             if (once < 0.0 && share.w > 0.0) t = max(t - (-once) * share.rgb, 0.0);
             // Lamps and glints count, but not for everything.
-            place += t / max(1.0, dot(t, LUMA) / 20.0);
+            t /= max(1.0, dot(t, LUMA) / 20.0);
+            place += t;
+            // Where this light is: by the depth of its own texel and its own frame.
+            // Each texel counts by its light, and by 1/z, so that the sky behind a
+            // lamp does not pull it away. The small part is for a cell without light.
+            float across = (float(tx) + 0.5) * spots.x - first.x;
+            float lit = dot(t, LUMA) * own + 1e-6;
+            place_sum += lit * float4(tx, ty, 1.0, across < 1.0 ? row.x : across < 2.0 ? row.y : row.z);
         }
-        float3 c = place / float((b.x - a.x) * (b.y - a.y));
-        // Not the stand-in's own light, reflected (`once=1`).
-        sum += once > 0.0 && share.y > 0.0 ? c * saturate(share.x) : c;
+    }
+    float3 c = place / float((b.x - a.x) * (b.y - a.y));
+    // Not the stand-in's own light, reflected (`once=1`).
+    part_light[one] = c * own;
+    part_place[one] = place_sum;
+    GroupMemoryBarrierWithGroupSync();
+    if (one != 0) return;
+    float3 sum = 0;
+    place_sum = 0;
+    for (uint i = 0; i < 25; i++) {
+        sum += part_light[i];
+        place_sum += part_place[i];
     }
     // Half of the frame before: a lamp so small that the jitter shows it in one
     // frame's radiance and not in the next still pumps a little otherwise.
     float4 was = cells[at.y * CX + at.x];
     float3 now = sum / 25.0;
     cells[at.y * CX + at.x] = float4(was.a > 0.0 && all(isfinite(was.rgb)) ? lerp(was.rgb, now, KEEP_NEW) : now, 1.0);
+    // From the texels' sums to the directions'.
+    float2 ndc = (place_sum.xy + 0.5 * place_sum.z) * 2.0 / float2(w, h) - place_sum.z;
+    place_sum.xy = float2(ndc.x * tan_y * float(w) / float(h), -ndc.y * tan_y);
+    // The place follows at the same rate as the light.
+    float4 before = cells[WHERE + cell];
+    if (was.a > 0.0 && before.w > 0.0 && all(isfinite(before))) place_sum = lerp(before, place_sum, KEEP_NEW);
+    cells[WHERE + cell] = place_sum;
+    float3 p = place_sum.xyz / max(place_sum.w, 1e-12);
+    cells[CELLS + 1 + cell] = float4(p, p.z * p.z);
 }
 [RootSignature(RS)]
 [numthreads(1, 1, 1)]
@@ -622,20 +679,32 @@ void mean() {
 [RootSignature(RS)]
 [numthreads(8, 4, 1)]
 void place(uint3 at : SV_DispatchThreadID) {
+    // The gather that follows starts its list anew.
+    if (all(at.xy == 0)) points[MORE] = 0;
     float2 size = float2(width, height);
-    float3 p = seen(int2((float2(at.xy) + 0.5) * size / float2(CX, CY)), size);
-    cells[CELLS + 1 + at.y * CX + at.x] = float4(p, p.z * p.z);
+    // The depth now, for the keep that comes later in the frame: it reads the light of
+    // this frame, which the gather only uses in the next. Put at the next frame's depth,
+    // a lamp's light was on the tree, the grass or the sky that had come to its texel
+    // as the camera turned, and jumped between them.
+    uint cell = at.y * CX + at.x;
+    for (uint i = 0; i < 75; i++) {
+        // Three spots in a row of one of the 5x5 places the keep goes through.
+        uint2 first = uint2(i / 3 % 5 * 3, i / 15 * 3 + i % 3);
+        float3 d;
+        for (uint j = 0; j < 3; j++) {
+            float2 in_cell = (float2(first.x + j, first.y) + 0.5) / 15.0;
+            int2 q = int2((float2(at.xy) + in_cell) * size / float2(CX, CY));
+            d[j] = depth.Load(int3(clamp(q, int2(0, 0), int2(size) - 1), 0));
+        }
+        // As 1/z, which is what the keep adds up.
+        cells[DEPTHS + cell * 75 + i] = float4(max(max(d, 1e-7) / near, 0.001), 0.0);
+    }
 }
 #endif
 
 #ifdef GATHER
-[RootSignature(RS)]
-[numthreads(8, 2, 1)]
-void gather(uint3 at : SV_DispatchThreadID) {
-    // The CPU can record a keep ahead of a gather that executes first.
-    if (cells[CELLS].a == 0.0) return;
-    float2 size = float2(width, height);
-    float3 p = seen(int2((float2(at.xy) + 0.5) * size / float2(PX, PY)), size);
+// The cells' light at a place, put at `at0`.
+void light_at(float3 p, uint at0) {
     float r2 = 0.25 + 0.0025 * p.z * p.z;
     float whole = 0;
     float3 toward = 0, light = 0, red = 0, green = 0, blue = 0;
@@ -656,12 +725,63 @@ void gather(uint3 at : SV_DispatchThreadID) {
     whole = max(whole, 1e-6);
     light /= whole;
     toward /= whole;
-    uint at0 = (at.y * PX + at.x) * 3;
-    points[at0] = float4(red / whole - light.r * toward, light.r);
-    points[at0 + 1] = float4(green / whole - light.g * toward, light.g);
-    points[at0 + 2] = float4(blue / whole - light.b * toward, light.b);
+    put(at0, float4(red / whole - light.r * toward, light.r));
+    put(at0 + 1, float4(green / whole - light.g * toward, light.g));
+    put(at0 + 2, float4(blue / whole - light.b * toward, light.b));
+}
+[RootSignature(RS)]
+[numthreads(32, 1, 1)]
+void gather(uint3 at : SV_DispatchThreadID) {
+    // The CPU can record a keep ahead of a gather that executes first.
+    if (cells[CELLS].a == 0.0) return;
+    float2 size = float2(width, height);
+    uint point_at = at.y * PX + at.x;
+    float3 p = seen(int2((float2(at.xy) + 0.5) * size / float2(PX, PY)), size);
+    light_at(p, point_at * 3);
+    // A point shows one surface, its tile may hold more: the bar of a door or a trunk and
+    // what is behind. Seen by the point in one frame and missed in the next, a bar took the
+    // light of the room behind it, beside the lamps, and flashed as the camera moved. The
+    // nearest and the farthest surface of the tile get their light too.
+    float3 nearest = p, farthest = p;
+    float bend = 0.0;
+    float before[18];
+    for (uint i = 0; i < 36; i++) {
+        float2 in_tile = (float2(i % 6, i / 6) + 0.5) / 6.0;
+        float3 o = seen(int2((float2(at.xy) + in_tile) * size / float2(PX, PY)), size);
+        if (o.z < nearest.z) nearest = o;
+        if (o.z > farthest.z) farthest = o;
+        // 1/z is even across a flat surface however it leans: two spots on opposite sides of
+        // the point then make twice the point's. Where they do not, an edge runs through.
+        float d = p.z / o.z;
+        if (i < 18) before[i] = d;
+        else bend = max(bend, abs(before[35 - i] + d - 2.0));
+    }
+    // With an edge in the tile, a desk close behind a door's bar is a surface of its own too.
+    float apart = bend > 0.03 ? 1.02 : 1.1;
+    float2 others = float2(nearest.z * apart < p.z ? nearest.z : 0.0, farthest.z > p.z * apart ? farthest.z : 0.0);
+    uint slot;
+    if (others.x > 0.0) {
+        points.InterlockedAdd(MORE * 16, 1, slot);
+        points.Store4((MORE + 1 + slot) * 16, uint4(asuint(nearest), OTHERS + point_at * 3));
+    }
+    if (others.y > 0.0) {
+        points.InterlockedAdd(MORE * 16, 1, slot);
+        points.Store4((MORE + 1 + slot) * 16, uint4(asuint(farthest), OTHERS + (PX * PY + point_at) * 3));
+    }
+    put(OTHER_Z + point_at, float4(p.z, others, 0));
     // The UAV barrier after this dispatch makes the points and flag visible together.
-    if (at0 == 0) points[POINTS_READY] = float4(1, 0, 0, 0);
+    if (point_at == 0) put(POINTS_READY, float4(1, 0, 0, 0));
+}
+// The listed surfaces' light, shared out evenly: done in the gather by the thread that found
+// it, one bar made all the threads that run together wait for a second walk over the cells.
+[RootSignature(RS)]
+[numthreads(32, 1, 1)]
+void gather_more(uint3 at : SV_DispatchThreadID) {
+    uint count = points.Load(MORE * 16);
+    for (uint i = at.x; i < count; i += PX * PY) {
+        uint4 one = points.Load4((MORE + 1 + i) * 16);
+        light_at(asfloat(one.xyz), one.w);
+    }
 }
 #endif
 
@@ -805,6 +925,13 @@ uint pack(float3 c) {
     uint3 m = min(uint3(c * scale + 0.5), 511u);
     return m.r | (m.g << 9) | (m.b << 18) | (uint(e) << 27);
 }
+// How much a surface counts for a texel by how far off in depth it is: a tenth of the way off
+// half of what it would by 1 / off, farther off next to nothing. A thin bar beside a lamp took
+// some of the light of the room behind it, and changed as it moved among the points.
+float at_depth(float z, float at) {
+    float off = abs(z - at) / at;
+    return 1.0 / ((0.02 + off) * (1.0 + 100.0 * off * off));
+}
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void raise(uint3 at : SV_DispatchThreadID) {
@@ -852,14 +979,25 @@ void raise(uint3 at : SV_DispatchThreadID) {
     float sum = 0;
     for (int k = 0; k < 4; k++) {
         int2 q = clamp(g0 + int2(k & 1, k >> 1), int2(0, 0), int2(PX, PY) - 1);
-        float z = seen(int2((float2(q) + 0.5) * size / float2(PX, PY)), size).z;
+        float3 zs = points[OTHER_Z + q.y * PX + q.x].xyz;
         float2 b = float2(k & 1 ? f.x : 1 - f.x, k >> 1 ? f.y : 1 - f.y);
-        float w = (b.x * b.y + 1e-3) / (0.02 + abs(z - c.z) / c.z);
+        float w = (b.x * b.y + 1e-3) * at_depth(zs.x, c.z);
         uint at0 = (q.y * PX + q.x) * 3;
         sr += w * points[at0];
         sg += w * points[at0 + 1];
         sb += w * points[at0 + 2];
         sum += w;
+        // The other surfaces of the point's tile, where it has them.
+        float2 others = zs.yz;
+        for (uint j = 0; j < 2; j++) {
+            if (others[j] <= 0.0) continue;
+            uint at1 = OTHERS + j * PX * PY * 3 + at0;
+            w = (b.x * b.y + 1e-3) * at_depth(others[j], c.z);
+            sr += w * points[at1];
+            sg += w * points[at1 + 1];
+            sb += w * points[at1 + 2];
+            sum += w;
+        }
     }
     float3 all = float3(sr.w, sg.w, sb.w) / sum;
     found = all + 1.2 * float3(dot(sr.xyz, n), dot(sg.xyz, n), dot(sb.xyz, n)) / sum;
@@ -926,9 +1064,12 @@ const ESTIMATE_ONLY: usize = 14;
 
 /// Bytes of the cells' buffer and of the points'.
 const CELLS: u64 = 64 * 36;
-const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS) * 16;
-// Includes the readiness element at POINTS_READY in the shaders.
-const POINT_BYTES: u64 = (160 * 90 * 3 + 1) * 16;
+// The last parts: where the light of a cell is, and the depths it is found by (WHERE and
+// DEPTHS in the shaders).
+const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS + CELLS + 75 * CELLS) * 16;
+// Includes the readiness element at POINTS_READY in the shaders, then each point's other
+// surfaces (OTHERS and OTHER_Z there) and the list of them (MORE).
+const POINT_BYTES: u64 = (160 * 90 * 3 + 1 + 160 * 90 * 7 + 1 + 160 * 90 * 2) * 16;
 
 /// `DARNER_AMBIENT_AIR_ROOM=1` (off by default; read once, when the passes are made): the air
 /// pass (`clear_air`, after the title's local-light inscattering volume) holds the air near the
@@ -954,6 +1095,7 @@ struct Pass {
     mean: ID3D12PipelineState,
     place: ID3D12PipelineState,
     gather: ID3D12PipelineState,
+    gather_more: ID3D12PipelineState,
     raise: ID3D12PipelineState,
     air: ID3D12PipelineState,
     reflect: ID3D12PipelineState,
@@ -988,6 +1130,7 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
     let mean = pipeline("KEEP", s!("mean"))?;
     let place = pipeline("PLACE", s!("place"))?;
     let gather = pipeline("GATHER", s!("gather"))?;
+    let gather_more = pipeline("GATHER", s!("gather_more"))?;
     let raise = pipeline("RAISE", s!("raise"))?;
     let air = pipeline(if air_room_asked() { "AIR\n#define AIR_ROOM" } else { "AIR" }, s!("clear_air"))?;
     let reflect = pipeline("REFLECT", s!("reflect_light"))?;
@@ -1001,6 +1144,7 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
         mean,
         place,
         gather,
+        gather_more,
         raise,
         air,
         reflect,
@@ -1581,7 +1725,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
         };
         match role {
             Role::Radiance => {
-                run(&pass.keep, 8, 9, 1);
+                run(&pass.keep, 64, 36, 1);
                 run(&pass.mean, 1, 1, 1);
             }
             Role::Air | Role::Alpha => {
@@ -1590,7 +1734,8 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
             Role::Resolve => {
                 if constant == 0.0 {
                     run(&pass.place, 8, 9, 1);
-                    run(&pass.gather, 20, 45, 1);
+                    run(&pass.gather, 5, 90, 1);
+                    run(&pass.gather_more, 450, 1, 1);
                 }
                 run(&pass.raise, views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
             }
@@ -1598,7 +1743,8 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
                 // The points afresh, from this frame's depth: the diffuse
                 // stand-in makes them later in the frame.
                 run(&pass.place, 8, 9, 1);
-                run(&pass.gather, 20, 45, 1);
+                run(&pass.gather, 5, 90, 1);
+                run(&pass.gather_more, 450, 1, 1);
                 run(&pass.reflect, views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
             }
         }
@@ -1669,6 +1815,316 @@ mod tests {
         }
     }
 
+    /// The passes run on the card over two frames in the title's order: the place with `depth` and
+    /// the keep with `light`, then the place, the gather and the raise with `depth_next`. Gives
+    /// where the light of the cell in the middle is, and the light the raise left at each texel.
+    /// `None` without a device.
+    fn two_frames((w, h): (u32, u32), depth: &[f32], light: &[[f32; 4]], depth_next: &[f32]) -> Option<([f32; 4], Vec<[f32; 3]>)> {
+        use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
+        use windows::Win32::Graphics::Dxgi::Common::*;
+        use windows::core::Interface;
+        let mut device: Option<ID3D12Device> = None;
+        // SAFETY: plain device creation on the default adapter.
+        if unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device) }.is_err() {
+            eprintln!("skipped: no D3D12 device");
+            return None;
+        }
+        let device = device.expect("a device");
+        let resource = |heap, dimension, (width, height), format, flags, state| -> ID3D12Resource {
+            let buffer = dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
+            let desc = D3D12_RESOURCE_DESC {
+                Dimension: dimension,
+                Width: width,
+                Height: height,
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                Format: format,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Layout: if buffer { D3D12_TEXTURE_LAYOUT_ROW_MAJOR } else { D3D12_TEXTURE_LAYOUT_UNKNOWN },
+                Flags: flags,
+                ..Default::default()
+            };
+            let mut made = None;
+            // SAFETY: a plain creation.
+            unsafe {
+                device
+                    .CreateCommittedResource(
+                        &D3D12_HEAP_PROPERTIES { Type: heap, ..Default::default() },
+                        D3D12_HEAP_FLAG_NONE,
+                        &desc,
+                        state,
+                        None,
+                        &mut made,
+                    )
+                    .expect("a resource");
+            }
+            made.expect("a resource")
+        };
+        let buffer = |heap, bytes, flags, state| {
+            resource(heap, D3D12_RESOURCE_DIMENSION_BUFFER, (bytes, 1), DXGI_FORMAT_UNKNOWN, flags, state)
+        };
+        let uav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        let common = D3D12_RESOURCE_STATE_COMMON;
+
+        {
+            let pass = make(&device, |bytes| Some(buffer(D3D12_HEAP_TYPE_DEFAULT, bytes, uav, common))).expect("the passes");
+            let depth_bytes = u64::from(w * h) * 4;
+            let light_bytes = u64::from(w * h) * 16;
+            let up = buffer(D3D12_HEAP_TYPE_UPLOAD, 2 * depth_bytes + light_bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+            let back = buffer(D3D12_HEAP_TYPE_READBACK, 512 + depth_bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+            let texture = |format, flags| {
+                resource(D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DIMENSION_TEXTURE2D, (u64::from(w), h), format, flags, D3D12_RESOURCE_STATE_COPY_DEST)
+            };
+            let depth_image = texture(DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_NONE);
+            let depth_image_next = texture(DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_NONE);
+            let light_image = texture(DXGI_FORMAT_R32G32B32A32_FLOAT, uav);
+            let raised = texture(DXGI_FORMAT_R32_UINT, uav);
+            let mut words = [0u32; WORDS];
+            for (to, v) in words.iter_mut().zip([0.8f32, 0.0, 0.0, 0.6, 0.1, 0.45]) {
+                *to = v.to_bits();
+            }
+            (words[6], words[7], words[8]) = (w, h, 0.04f32.to_bits());
+            (words[MOST], words[LEAST], words[ESTIMATE_ONLY]) = (1f32.to_bits(), 1f32.to_bits(), 1);
+            // SAFETY: everything below lives until the fence says the card is done; the copies
+            // stay inside the buffers made above, whose row pitches are multiples of 256.
+            unsafe {
+                let mut to = std::ptr::null_mut();
+                up.Map(0, None, Some(&mut to)).expect("mapped");
+                std::ptr::copy_nonoverlapping(light.as_ptr().cast::<u8>(), to.cast::<u8>(), light_bytes as usize);
+                std::ptr::copy_nonoverlapping(depth.as_ptr().cast::<u8>(), to.cast::<u8>().add(light_bytes as usize), depth_bytes as usize);
+                std::ptr::copy_nonoverlapping(
+                    depth_next.as_ptr().cast::<u8>(),
+                    to.cast::<u8>().add((light_bytes + depth_bytes) as usize),
+                    depth_bytes as usize,
+                );
+                up.Unmap(0, None);
+
+                let heap: ID3D12DescriptorHeap = device
+                    .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                        Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                        NumDescriptors: 4,
+                        Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                        ..Default::default()
+                    })
+                    .expect("a heap");
+                let step = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                let cpu = heap.GetCPUDescriptorHandleForHeapStart();
+                let gpu = heap.GetGPUDescriptorHandleForHeapStart();
+                device.CreateShaderResourceView(&depth_image, None, cpu);
+                device.CreateUnorderedAccessView(&light_image, None, None, D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu.ptr + step as usize });
+                device.CreateShaderResourceView(&depth_image_next, None, D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu.ptr + 2 * step as usize });
+                device.CreateUnorderedAccessView(&raised, None, None, D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu.ptr + 3 * step as usize });
+
+                let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default()).expect("a queue");
+                let alloc: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).expect("an allocator");
+                let list: ID3D12GraphicsCommandList =
+                    device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &alloc, None).expect("a list");
+                let fill = |image: &ID3D12Resource, format, offset, texel: u32| {
+                    let mut dst = D3D12_TEXTURE_COPY_LOCATION {
+                        pResource: std::mem::ManuallyDrop::new(Some(image.clone())),
+                        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+                    };
+                    let mut src = D3D12_TEXTURE_COPY_LOCATION {
+                        pResource: std::mem::ManuallyDrop::new(Some(up.clone())),
+                        Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                            PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                                Offset: offset,
+                                Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: w, Height: h, Depth: 1, RowPitch: w * texel },
+                            },
+                        },
+                    };
+                    list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
+                    std::mem::ManuallyDrop::drop(&mut dst.pResource);
+                    std::mem::ManuallyDrop::drop(&mut src.pResource);
+                };
+                fill(&light_image, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16);
+                fill(&depth_image, DXGI_FORMAT_R32_FLOAT, light_bytes, 4);
+                fill(&depth_image_next, DXGI_FORMAT_R32_FLOAT, light_bytes + depth_bytes, 4);
+                let turn = |r: &ID3D12Resource, before, after| {
+                    let mut barrier = D3D12_RESOURCE_BARRIER {
+                        Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+                        Anonymous: D3D12_RESOURCE_BARRIER_0 {
+                            Transition: std::mem::ManuallyDrop::new(D3D12_RESOURCE_TRANSITION_BARRIER {
+                                pResource: std::mem::ManuallyDrop::new(Some(r.clone())),
+                                Subresource: D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                                StateBefore: before,
+                                StateAfter: after,
+                            }),
+                        },
+                        ..Default::default()
+                    };
+                    list.ResourceBarrier(std::slice::from_ref(&barrier));
+                    std::mem::ManuallyDrop::drop(&mut (*barrier.Anonymous.Transition).pResource);
+                };
+                turn(&light_image, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                turn(&depth_image, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                turn(&depth_image_next, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                turn(&raised, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                list.SetDescriptorHeaps(&[Some(heap.clone())]);
+                list.SetComputeRootSignature(&pass.root);
+                list.SetComputeRoot32BitConstants(0, WORDS as u32, words.as_ptr().cast(), 0);
+                list.SetComputeRootDescriptorTable(1, gpu);
+                list.SetComputeRootDescriptorTable(2, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: gpu.ptr + u64::from(step) });
+                list.SetComputeRootUnorderedAccessView(3, pass.cells.GetGPUVirtualAddress());
+                list.SetComputeRootUnorderedAccessView(4, pass.points.GetGPUVirtualAddress());
+                for (pso, x, y, next) in [
+                    (&pass.place, 8, 9, false),
+                    (&pass.keep, 64, 36, false),
+                    (&pass.mean, 1, 1, false),
+                    (&pass.place, 8, 9, true),
+                    (&pass.gather, 5, 90, true),
+                    (&pass.gather_more, 450, 1, true),
+                    (&pass.raise, w.div_ceil(8), h.div_ceil(8), true),
+                ] {
+                    if next {
+                        list.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: gpu.ptr + 2 * u64::from(step) });
+                        list.SetComputeRootDescriptorTable(2, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: gpu.ptr + 3 * u64::from(step) });
+                    }
+                    list.SetPipelineState(pso);
+                    list.Dispatch(x, y, 1);
+                    uav_barrier(&list);
+                }
+                turn(&pass.cells, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                list.CopyBufferRegion(&back, 0, &pass.cells, (CELLS + 1 + 18 * 64 + 32) * 16, 16);
+                turn(&raised, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                let mut dst = D3D12_TEXTURE_COPY_LOCATION {
+                    pResource: std::mem::ManuallyDrop::new(Some(back.clone())),
+                    Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                        PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                            Offset: 512,
+                            Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: DXGI_FORMAT_R32_UINT, Width: w, Height: h, Depth: 1, RowPitch: w * 4 },
+                        },
+                    },
+                };
+                let mut src = D3D12_TEXTURE_COPY_LOCATION {
+                    pResource: std::mem::ManuallyDrop::new(Some(raised.clone())),
+                    Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+                };
+                list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
+                std::mem::ManuallyDrop::drop(&mut dst.pResource);
+                std::mem::ManuallyDrop::drop(&mut src.pResource);
+                list.Close().expect("closed");
+                queue.ExecuteCommandLists(&[Some(list.cast().expect("a list"))]);
+                let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).expect("a fence");
+                queue.Signal(&fence, 1).expect("signalled");
+                // Without an event the call returns when the fence is reached.
+                fence.SetEventOnCompletion(1, windows::Win32::Foundation::HANDLE::default()).expect("done");
+                let mut from = std::ptr::null_mut();
+                back.Map(0, None, Some(&mut from)).expect("mapped");
+                let found = from.cast::<[f32; 4]>().read_unaligned();
+                let texels = std::slice::from_raw_parts(from.cast::<u8>().add(512).cast::<u32>(), (w * h) as usize);
+                let rgb = |v: &u32| [0, 9, 18].map(|at| ((v >> at) & 511) as f32 * ((v >> 27) as f32 - 24.0).exp2());
+                let lit = texels.iter().map(rgb).collect();
+                back.Unmap(0, None);
+                Some((found, lit))
+            }
+        }
+    }
+
+    /// The place and the keep, run on the card in the title's order (the place with the frame's
+    /// depth, then the keep with its light): a lamp of one texel 10 m away in front of the sky.
+    /// What the next frame's gather takes for the lamp's light is at the lamp, wherever in the
+    /// cell it shows, and also when the camera has turned and the lamp's texel shows the sky by
+    /// then. Placed by the next frame's depth at the cell's middle it was 1000 m away.
+    #[test]
+    fn a_lamps_light_is_placed_at_the_lamp() {
+        const W: u32 = 320;
+        const H: u32 = 180;
+        for turned in [0, 1, 12] {
+            for lamp in [(2, 2), (1, 2), (4, 4), (0, 0)] {
+                let at = ((18 * 5 + lamp.1) * W + 32 * 5 + lamp.0) as usize;
+                // The depth is near / z: the sky at 1000 m, the lamp at 10 m.
+                let mut depth = vec![1e-4f32; (W * H) as usize];
+                let mut depth_next = depth.clone();
+                depth[at] = 0.01;
+                depth_next[at + turned] = 0.01;
+                let mut light = vec![[0.05f32, 0.05, 0.05, 1.0]; (W * H) as usize];
+                light[at] = [20.0, 20.0, 20.0, 1.0];
+                let Some(([_, _, z, _], _)) = two_frames((W, H), &depth, &light, &depth_next) else { return };
+                assert!(
+                    (9.0..12.0).contains(&z),
+                    "the lamp at texel {lamp:?} of its cell, 10 m away, {turned} texels on in the next frame: its light is put {z} m away"
+                );
+            }
+        }
+    }
+
+    /// A door's bar of 8 texels 4 m away, a lamp behind it and the wall at 6 m: the light the
+    /// raise gives the bar is the same wherever the bar is among the gather's points, 12 texels
+    /// apart. Where no point showed the bar it got the light of the room behind, beside the lamp,
+    /// and as the camera moved the bars flashed.
+    #[test]
+    fn a_thin_bars_light_stays_as_the_view_moves() {
+        const W: u32 = 1920;
+        const H: u32 = 1080;
+        let of = |x: u32, y: u32| (y * W + x) as usize;
+        // Behind the bar the lamp and the wall, then with gaps in them that show a wall at 12 m:
+        // three surfaces in a point's tile.
+        for gaps in [false, true] {
+            let mut found = Vec::new();
+            for moved in 0..12 {
+                let mut depth = vec![0.1f32 / 6.0; (W * H) as usize];
+                let mut light = vec![[0.05f32, 0.05, 0.05, 1.0]; (W * H) as usize];
+                for (x, y) in (500..560).flat_map(|y| (900..1040).map(move |x| (x, y))) {
+                    depth[of(x, y)] = 0.1 / 5.0;
+                    light[of(x, y)] = [20.0, 20.0, 20.0, 1.0];
+                }
+                for (x, y) in (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).filter(|(x, _)| gaps && x % 12 < 3) {
+                    depth[of(x, y)] = 0.1 / 12.0;
+                    light[of(x, y)] = [0.05, 0.05, 0.05, 1.0];
+                }
+                let bar = 960 + moved..968 + moved;
+                for (x, y) in (0..H).flat_map(|y| bar.clone().map(move |x| (x, y))) {
+                    depth[of(x, y)] = 0.1 / 4.0;
+                    light[of(x, y)] = [0.05, 0.05, 0.05, 1.0];
+                }
+                let Some((_, lit)) = two_frames((W, H), &depth, &light, &depth) else { return };
+                // In the middle of the bar before the lamp, over the rows of two points.
+                found.push((516..540).map(|y| lit[of(964 + moved, y)][1]).sum::<f32>() / 24.0);
+            }
+            let (least, most) = found.iter().fold((f32::MAX, 0f32), |(a, b), &v| (a.min(v), b.max(v)));
+            eprintln!("gaps {gaps}: the bar's light as it moves by a texel each: {found:?}");
+            assert!(least > 0.0 && most < 1.1 * least, "gaps {gaps}: the bar's light goes from {least} to {most} as it moves: {found:?}");
+        }
+    }
+
+    /// The same with a desk 0.3 m behind a bar 8 m away, and the lamp on it: nearer to the bar than
+    /// the tenth of the way by which surfaces were told apart, so the bar took the desk's light
+    /// wherever a point showed the desk and not the bar.
+    #[test]
+    fn a_thin_bar_close_before_a_desk_keeps_its_light() {
+        const W: u32 = 1920;
+        const H: u32 = 1080;
+        let of = |x: u32, y: u32| (y * W + x) as usize;
+        let dark = [0.05f32, 0.05, 0.05, 1.0];
+        let mut found = Vec::new();
+        for moved in 0..12 {
+            let mut depth = vec![0.1f32 / 11.0; (W * H) as usize];
+            let mut light = vec![dark; (W * H) as usize];
+            for (x, y) in (400..900).flat_map(|y| (700..1200).map(move |x| (x, y))).filter(|(x, _)| x / 60 % 3 != 0) {
+                depth[of(x, y)] = 0.1 / 8.3;
+            }
+            for (x, y) in (500..560).flat_map(|y| (950..1010).map(move |x| (x, y))) {
+                depth[of(x, y)] = 0.1 / 8.5;
+                light[of(x, y)] = [20.0, 20.0, 20.0, 1.0];
+            }
+            for (x, y) in (0..H).flat_map(|y| (940 + moved..945 + moved).map(move |x| (x, y))) {
+                depth[of(x, y)] = 0.1 / 8.0;
+                light[of(x, y)] = dark;
+            }
+            let Some((_, lit)) = two_frames((W, H), &depth, &light, &depth) else { return };
+            found.push((516..540).map(|y| lit[of(942 + moved, y)][1]).sum::<f32>() / 24.0);
+        }
+        let (least, most) = found.iter().fold((f32::MAX, 0f32), |(a, b), &v| (a.min(v), b.max(v)));
+        eprintln!("desk: the bar's light as it moves by a texel each: {found:?}");
+        // The bar covers a part of the lamp, more or less of it as it moves: not all of this is a fault.
+        assert!(least > 0.0 && most < 1.3 * least, "the bar's light goes from {least} to {most} as it moves: {found:?}");
+    }
+
     /// Every pass compiles: one that did not would take the stand-in away
     /// at the first frame (and the one without a depth, itself alone).
     #[test]
@@ -1678,6 +2134,7 @@ mod tests {
             ("KEEP", s!("mean")),
             ("PLACE", s!("place")),
             ("GATHER", s!("gather")),
+            ("GATHER", s!("gather_more")),
             ("RAISE", s!("raise")),
             ("AIR", s!("clear_air")),
             ("AIR\n#define AIR_ROOM", s!("clear_air")),
