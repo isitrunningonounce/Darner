@@ -69,7 +69,7 @@ These are redistributable SDK files that a release package supplies; each stays 
 - the D3D12 Agility SDK
 - NVIDIA DLSS and Streamline
 - AMD FidelityFX (FSR)
-- SDL3 (optional)
+- SDL3 (zlib licence; the official libsdl-org Windows build, `SDL3.dll` beside `darner.exe` in the release package)
 
 NVIDIA's Frame Warp runtime (`nvngx_latewarp.dll`) is in no package: it is in no public NVIDIA
 SDK yet, so Darner neither ships nor downloads it. A player who wants Frame Warp supplies their

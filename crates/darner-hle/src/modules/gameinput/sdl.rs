@@ -135,6 +135,19 @@ const HINTS: [(&CStr, &CStr); 3] = [
     (c"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", c"1"),
 ];
 
+/// With Darner's own PlayStation reader on: SDL's own drivers for the DualShock 4
+/// and DualSense stay off, so that SDL neither opens them nor sends them its own
+/// light bar and motor reports; Darner's reader keeps their adaptive triggers,
+/// light bar and haptics, which SDL would not give.
+const PLAYSTATION_HINTS: [(&CStr, &CStr); 2] = [(c"SDL_JOYSTICK_HIDAPI_PS4", c"0"), (c"SDL_JOYSTICK_HIDAPI_PS5", c"0")];
+
+/// Whether Darner reads the DualSense and DualShock 4 itself (`DARNER_DUALSENSE`
+/// not `0`): then SDL leaves them out and they fill the slots SDL leaves empty,
+/// as where XInput reads the pads.
+fn native_playstation() -> bool {
+    super::playstation::mode() != super::playstation::Mode::Off
+}
+
 type Gamepad = *mut c_void;
 type Export = unsafe extern "system" fn() -> isize;
 
@@ -189,7 +202,10 @@ api! {
 /// (`super::stadia`, `super::generic`). `kind` is SDL's `SDL_GamepadType`:
 /// 2 and 3 the Xbox pads, 4 to 6 the PlayStation ones; any other is an
 /// other controller.
-fn left_out(kind: c_int, vendor: u16, product: u16, generic: bool, stadia: bool) -> Option<&'static str> {
+fn left_out(kind: c_int, vendor: u16, product: u16, generic: bool, stadia: bool, playstation: bool) -> Option<&'static str> {
+    if playstation && super::playstation::Sony::of(vendor, product).is_some() {
+        return Some("read by Darner's own PlayStation reader");
+    }
     if super::stadia::is_stadia_ids(vendor, product) {
         return (!stadia).then_some("DARNER_HID_PADS=0");
     }
@@ -286,16 +302,38 @@ struct Shared {
 pub(super) struct Sdl {
     shared: Arc<Shared>,
     packets: Packets,
+    /// The native PlayStation pads, read at slot 0's poll.
+    playstation: Vec<(u64, PadState)>,
 }
 
 impl Source for Sdl {
     fn pad(&mut self, slot: usize) -> Option<PadState> {
-        let Some(pad) = lock(&self.shared.pads)[slot] else {
-            self.packets.gone(slot);
-            return None;
-        };
-        self.packets.read(slot, pad.changes, pad.down, &pad.state);
-        Some(pad.state)
+        if slot == 0 {
+            if native_playstation() {
+                super::playstation::pads_into(&mut self.playstation);
+            } else {
+                self.playstation.clear();
+            }
+        }
+        let pads = *lock(&self.shared.pads);
+        if let Some(pad) = pads[slot] {
+            host::ps_slot(slot, u64::MAX);
+            self.packets.read(slot, pad.changes, pad.down, &pad.state);
+            return Some(pad.state);
+        }
+        self.packets.gone(slot);
+        // Then the native PlayStation pads, in the slots SDL leaves empty.
+        let empty_before = pads[..slot].iter().filter(|p| p.is_none()).count();
+        if let Some(&(id, pad)) = self.playstation.get(empty_before) {
+            host::ps_slot(slot, id);
+            super::ACTIVITY.observe(slot, &pad, super::now());
+            if pad.pressed() {
+                super::note_input(super::LastInput::PlayStationPad);
+            }
+            return Some(pad);
+        }
+        host::ps_slot(slot, u64::MAX);
+        None
     }
 
     fn keys(&mut self) -> Vec<KeyState> {
@@ -305,14 +343,21 @@ impl Source for Sdl {
     /// Leaves the speeds for the thread, which owns SDL.
     fn rumbler(&self) -> Rumbler {
         let shared = self.shared.clone();
-        Box::new(move |slot, low, high| lock(&shared.rumble)[slot] = Some((low, high)))
+        Box::new(move |slot, low, high| {
+            let id = host::ps_slot_id(slot);
+            if id == u64::MAX {
+                lock(&shared.rumble)[slot] = Some((low, high));
+            } else {
+                super::playstation::rumble(id, low, high);
+            }
+        })
     }
 }
 
 /// Starts SDL on a thread of its own and, once its gamepads run and the pads
 /// there are open, the source over them; why not, when it does not start.
 pub(super) fn start() -> Result<Box<dyn Source>, String> {
-    Ok(Box::new(Sdl { shared: shared_pads()?, packets: Packets::default() }))
+    Ok(Box::new(Sdl { shared: shared_pads()?, packets: Packets::default(), playstation: Vec::new() }))
 }
 
 // The startup picker and title must never run competing SDL event pumps.
@@ -378,6 +423,11 @@ fn sdl() -> Result<(Api, String), String> {
         (api.set_main_ready)();
         for (name, value) in HINTS {
             (api.set_hint)(name.as_ptr(), value.as_ptr());
+        }
+        if native_playstation() {
+            for (name, value) in PLAYSTATION_HINTS {
+                (api.set_hint)(name.as_ptr(), value.as_ptr());
+            }
         }
         if !(api.init)(SDL_INIT_GAMEPAD) {
             let why = api.error();
@@ -556,7 +606,7 @@ impl Thread<'_> {
                         (self.api.get_gamepad_product_for_id)(id),
                     )
                 };
-                left_out(kind, vendor, product, super::generic::enabled(), super::stadia::wanted())
+                left_out(kind, vendor, product, super::generic::enabled(), super::stadia::wanted(), native_playstation())
             } else {
                 None
             };
@@ -591,7 +641,7 @@ impl Thread<'_> {
                     (self.api.get_gamepad_product_for_id)(id),
                 )
             };
-            if let Some(why) = left_out(kind, vendor, product, super::generic::enabled(), super::stadia::wanted()) {
+            if let Some(why) = left_out(kind, vendor, product, super::generic::enabled(), super::stadia::wanted(), native_playstation()) {
                 tracing::info!(id, "host pads: {vendor:04X}:{product:04X} left out ({why})");
                 self.refused.push(id);
                 continue;
@@ -728,16 +778,28 @@ mod tests {
     fn f1_leaves_out_other_controllers_and_the_stadia_controller() {
         // Xbox 360, Xbox One, PS3, PS4, PS5: never left out.
         for kind in 2..=6 {
-            assert_eq!(left_out(kind, 0x045E, 0x0B13, false, false), None);
+            assert_eq!(left_out(kind, 0x045E, 0x0B13, false, false, false), None);
         }
         // Unknown, standard, Switch Pro: other controllers.
         for kind in [0, 1, 7] {
-            assert_eq!(left_out(kind, 0x057E, 0x2009, true, false), None);
-            assert_eq!(left_out(kind, 0x057E, 0x2009, false, true), Some("DARNER_GENERIC_PADS=0"));
+            assert_eq!(left_out(kind, 0x057E, 0x2009, true, false, false), None);
+            assert_eq!(left_out(kind, 0x057E, 0x2009, false, true, false), Some("DARNER_GENERIC_PADS=0"));
         }
         // The Stadia controller follows its own row, whatever the other.
-        assert_eq!(left_out(1, 0x18D1, 0x9400, false, true), None);
-        assert_eq!(left_out(1, 0x18D1, 0x9400, true, false), Some("DARNER_HID_PADS=0"));
+        assert_eq!(left_out(1, 0x18D1, 0x9400, false, true, false), None);
+        assert_eq!(left_out(1, 0x18D1, 0x9400, true, false, false), Some("DARNER_HID_PADS=0"));
+    }
+
+    #[test]
+    fn sony_pads_are_left_to_darner_s_own_reader_when_it_is_on() {
+        // DualSense and DualShock 4: Darner's reader, unless DARNER_DUALSENSE=0.
+        for (product, kind) in [(0x0CE6, 6), (0x0DF2, 6), (0x09CC, 5)] {
+            assert_eq!(left_out(kind, 0x054C, product, true, true, true), Some("read by Darner's own PlayStation reader"));
+            assert_eq!(left_out(kind, 0x054C, product, true, true, false), None);
+        }
+        // A PS-type pad of another maker, or a DualShock 3, stays with SDL.
+        assert_eq!(left_out(5, 0x0F0D, 0x00EE, true, true, true), None);
+        assert_eq!(left_out(4, 0x054C, 0x0268, true, true, true), None);
     }
 
     #[test]
