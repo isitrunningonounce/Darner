@@ -543,9 +543,11 @@ Texture2D<float> depth : register(t0);
 // each of the 25 places of a cell the keep reads (once > 0: x share, y valid;
 // once < 0: rgb indirect light added by raise, w valid).
 #define SHARES (2 * CELLS + 1)
-// From LIT on, seven elements a cell: how bright each of its 25 places is
-// (the keep writes it), by which `place` finds where the cell's light is.
-#define LIT (SHARES + 25 * CELLS)
+// From WHERE on, one a cell: the light-weighted sums its place is made of. From
+// DEPTHS on, 57 elements a cell: the depth at 15x15 spots of it, as `place` saw it
+// in the frame whose light the next keep reads.
+#define WHERE (SHARES + 25 * CELLS)
+#define DEPTHS (WHERE + CELLS)
 RWStructuredBuffer<float4> cells : register(u1);
 // Three a point: red, green and blue, each a mean and a direction.
 RWStructuredBuffer<float4> points : register(u2);
@@ -577,7 +579,8 @@ void keep(uint3 at : SV_DispatchThreadID) {
     uint w, h;
     radiance.GetDimensions(w, h);
     float3 sum = 0;
-    float4 lit[7] = { (float4)0, (float4)0, (float4)0, (float4)0, (float4)0, (float4)0, (float4)0 };
+    uint cell = at.y * CX + at.x;
+    float4 place_sum = 0;
     for (uint y = 0; y < 5; y++) for (uint x = 0; x < 5; x++) {
         // Every texel of the place, not one: a lamp of a texel or two, which the
         // frame's jitter moves by part of a texel, stays in the sum. A single
@@ -598,26 +601,34 @@ void keep(uint3 at : SV_DispatchThreadID) {
             // feedback).
             if (once < 0.0 && share.w > 0.0) t = max(t - (-once) * share.rgb, 0.0);
             // Lamps and glints count, but not for everything.
-            place += t / max(1.0, dot(t, LUMA) / 20.0);
+            t /= max(1.0, dot(t, LUMA) / 20.0);
+            place += t;
+            // Where this light is: by the depth of its own texel and its own frame.
+            // Each texel counts by its light, and by 1/z, so that the sky behind a
+            // lamp does not pull it away. The small part is for a cell without light.
+            float2 uv = (float2(tx, ty) + 0.5) / float2(w, h);
+            uint2 spot = min(uint2(max(uv * float2(CX, CY) - float2(at.xy), 0.0) * 15.0), 14);
+            uint k = spot.y * 15 + spot.x;
+            float z = min(near / max(cells[DEPTHS + cell * 57 + (k >> 2)][k & 3], 1e-7), 1000.0);
+            float2 ndc = uv * 2.0 - 1.0;
+            float lit = dot(t, LUMA) * (once > 0.0 && share.y > 0.0 ? saturate(share.x) : 1.0) + 1e-6;
+            place_sum += lit * float4(ndc.x * tan_y * float(w) / float(h), -ndc.y * tan_y, 1.0, 1.0 / z);
         }
         float3 c = place / float((b.x - a.x) * (b.y - a.y));
         // Not the stand-in's own light, reflected (`once=1`).
-        c = once > 0.0 && share.y > 0.0 ? c * saturate(share.x) : c;
-        sum += c;
-        uint k = y * 5 + x;
-        lit[k >> 2][k & 3] = dot(c, LUMA);
+        sum += once > 0.0 && share.y > 0.0 ? c * saturate(share.x) : c;
     }
     // Half of the frame before: a lamp so small that the jitter shows it in one
     // frame's radiance and not in the next still pumps a little otherwise.
     float4 was = cells[at.y * CX + at.x];
     float3 now = sum / 25.0;
     cells[at.y * CX + at.x] = float4(was.a > 0.0 && all(isfinite(was.rgb)) ? lerp(was.rgb, now, KEEP_NEW) : now, 1.0);
-    // The places' brightness follows at the same rate as the cell's light.
-    for (uint i = 0; i < 7; i++) {
-        uint slot = LIT + (at.y * CX + at.x) * 7 + i;
-        float4 before = cells[slot];
-        cells[slot] = was.a > 0.0 && all(isfinite(before)) ? lerp(before, lit[i], KEEP_NEW) : lit[i];
-    }
+    // The place follows at the same rate as the light.
+    float4 before = cells[WHERE + cell];
+    if (was.a > 0.0 && before.w > 0.0 && all(isfinite(before))) place_sum = lerp(before, place_sum, KEEP_NEW);
+    cells[WHERE + cell] = place_sum;
+    float3 p = place_sum.xyz / max(place_sum.w, 1e-12);
+    cells[CELLS + 1 + cell] = float4(p, p.z * p.z);
 }
 [RootSignature(RS)]
 [numthreads(1, 1, 1)]
@@ -636,24 +647,21 @@ void mean() {
 [numthreads(8, 4, 1)]
 void place(uint3 at : SV_DispatchThreadID) {
     float2 size = float2(width, height);
-    // Where the cell's light comes from, not what its middle texel shows: a lamp
-    // in front of the sky had its light placed up to 1000 m away or on the lamp,
-    // as the camera moved the middle texel off and on it. Each place counts by
-    // its brightness, and by 1/z, so that the sky behind a lamp does not pull it
-    // away.
+    // The depth now, for the keep that comes later in the frame: it reads the light of
+    // this frame, which the gather only uses in the next. Put at the next frame's depth,
+    // a lamp's light was on the tree, the grass or the sky that had come to its texel
+    // as the camera turned, and jumped between them.
     uint cell = at.y * CX + at.x;
-    float3 slope = 0;
-    float inverse = 0;
-    for (uint k = 0; k < 25; k++) {
-        float2 in_cell = (float2(k % 5, k / 5) + 0.5) / 5.0;
-        float3 v = seen(int2((float2(at.xy) + in_cell) * size / float2(CX, CY)), size);
-        // The small part is for a cell without any light.
-        float w = max(cells[LIT + cell * 7 + (k >> 2)][k & 3], 0.0) + 1e-6;
-        slope += w * (v / v.z);
-        inverse += w / v.z;
+    for (uint i = 0; i < 57; i++) {
+        float4 d = 0;
+        for (uint j = 0; j < 4; j++) {
+            uint k = i * 4 + j;
+            float2 in_cell = (float2(k % 15, k / 15) + 0.5) / 15.0;
+            int2 q = int2((float2(at.xy) + in_cell) * size / float2(CX, CY));
+            d[j] = k < 225 ? depth.Load(int3(clamp(q, int2(0, 0), int2(size) - 1), 0)) : 0.0;
+        }
+        cells[DEPTHS + cell * 57 + i] = d;
     }
-    float3 p = slope / max(inverse, 1e-9);
-    cells[CELLS + 1 + cell] = float4(p, p.z * p.z);
 }
 #endif
 
@@ -955,8 +963,9 @@ const ESTIMATE_ONLY: usize = 14;
 
 /// Bytes of the cells' buffer and of the points'.
 const CELLS: u64 = 64 * 36;
-// The last part: the brightness of a cell's 25 places, four an element (LIT in the shaders).
-const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS + 7 * CELLS) * 16;
+// The last parts: where the light of a cell is, and the depths it is found by (WHERE and
+// DEPTHS in the shaders).
+const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS + CELLS + 57 * CELLS) * 16;
 // Includes the readiness element at POINTS_READY in the shaders.
 const POINT_BYTES: u64 = (160 * 90 * 3 + 1) * 16;
 
@@ -1699,9 +1708,11 @@ mod tests {
         }
     }
 
-    /// The keep and the place, run on the card: a lamp of one texel 10 m away in front of the
-    /// sky. Its cell's light is at the lamp wherever in the cell it shows. Placed by the cell's
-    /// middle texel it was at the lamp there, and 1000 m away one texel beside it.
+    /// The place and the keep, run on the card in the title's order (the place with the frame's
+    /// depth, then the keep with its light): a lamp of one texel 10 m away in front of the sky.
+    /// What the next frame's gather takes for the lamp's light is at the lamp, wherever in the
+    /// cell it shows, and also when the camera has turned and the lamp's texel shows the sky by
+    /// then. Placed by the next frame's depth at the cell's middle it was 1000 m away.
     #[test]
     fn a_lamps_light_is_placed_at_the_lamp() {
         use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
@@ -1752,23 +1763,27 @@ mod tests {
         let uav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         let common = D3D12_RESOURCE_STATE_COMMON;
 
-        // Where the light of the cell in the middle is put, the lamp at texel `lamp` of it.
-        let placed = |lamp: (u32, u32)| -> [f32; 4] {
+        // Where the light of the cell in the middle is put, the lamp at texel `lamp` of it, and
+        // `turned` texels to the side in the next frame.
+        let placed = |lamp: (u32, u32), turned: u32| -> [f32; 4] {
             let pass = make(&device, |bytes| Some(buffer(D3D12_HEAP_TYPE_DEFAULT, bytes, uav, common))).expect("the passes");
             let at = ((18 * 5 + lamp.1) * W + 32 * 5 + lamp.0) as usize;
             // The depth is near / z: the sky at 1000 m, the lamp at 10 m.
             let mut depth = vec![1e-4f32; (W * H) as usize];
+            let mut depth_next = depth.clone();
             depth[at] = 0.01;
+            depth_next[at + turned as usize] = 0.01;
             let mut light = vec![[0.05f32, 0.05, 0.05, 1.0]; (W * H) as usize];
             light[at] = [20.0, 20.0, 20.0, 1.0];
             let depth_bytes = u64::from(W * H) * 4;
             let light_bytes = u64::from(W * H) * 16;
-            let up = buffer(D3D12_HEAP_TYPE_UPLOAD, depth_bytes + light_bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+            let up = buffer(D3D12_HEAP_TYPE_UPLOAD, 2 * depth_bytes + light_bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
             let back = buffer(D3D12_HEAP_TYPE_READBACK, 16, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
             let texture = |format, flags| {
                 resource(D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DIMENSION_TEXTURE2D, (u64::from(W), H), format, flags, D3D12_RESOURCE_STATE_COPY_DEST)
             };
             let depth_image = texture(DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_NONE);
+            let depth_image_next = texture(DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_NONE);
             let light_image = texture(DXGI_FORMAT_R32G32B32A32_FLOAT, uav);
             let mut words = [0u32; WORDS];
             for (to, v) in words.iter_mut().zip([0.8f32, 0.0, 0.0, 0.6, 0.1, 0.45]) {
@@ -1782,12 +1797,17 @@ mod tests {
                 up.Map(0, None, Some(&mut to)).expect("mapped");
                 std::ptr::copy_nonoverlapping(light.as_ptr().cast::<u8>(), to.cast::<u8>(), light_bytes as usize);
                 std::ptr::copy_nonoverlapping(depth.as_ptr().cast::<u8>(), to.cast::<u8>().add(light_bytes as usize), depth_bytes as usize);
+                std::ptr::copy_nonoverlapping(
+                    depth_next.as_ptr().cast::<u8>(),
+                    to.cast::<u8>().add((light_bytes + depth_bytes) as usize),
+                    depth_bytes as usize,
+                );
                 up.Unmap(0, None);
 
                 let heap: ID3D12DescriptorHeap = device
                     .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                         Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                        NumDescriptors: 2,
+                        NumDescriptors: 3,
                         Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
                         ..Default::default()
                     })
@@ -1797,6 +1817,7 @@ mod tests {
                 let gpu = heap.GetGPUDescriptorHandleForHeapStart();
                 device.CreateShaderResourceView(&depth_image, None, cpu);
                 device.CreateUnorderedAccessView(&light_image, None, None, D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu.ptr + step as usize });
+                device.CreateShaderResourceView(&depth_image_next, None, D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu.ptr + 2 * step as usize });
 
                 let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default()).expect("a queue");
                 let alloc: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).expect("an allocator");
@@ -1824,6 +1845,7 @@ mod tests {
                 };
                 fill(&light_image, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16);
                 fill(&depth_image, DXGI_FORMAT_R32_FLOAT, light_bytes, 4);
+                fill(&depth_image_next, DXGI_FORMAT_R32_FLOAT, light_bytes + depth_bytes, 4);
                 let turn = |r: &ID3D12Resource, before, after| {
                     let mut barrier = D3D12_RESOURCE_BARRIER {
                         Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
@@ -1842,6 +1864,7 @@ mod tests {
                 };
                 turn(&light_image, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
                 turn(&depth_image, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                turn(&depth_image_next, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
                 list.SetDescriptorHeaps(&[Some(heap.clone())]);
                 list.SetComputeRootSignature(&pass.root);
                 list.SetComputeRoot32BitConstants(0, WORDS as u32, words.as_ptr().cast(), 0);
@@ -1849,7 +1872,12 @@ mod tests {
                 list.SetComputeRootDescriptorTable(2, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: gpu.ptr + u64::from(step) });
                 list.SetComputeRootUnorderedAccessView(3, pass.cells.GetGPUVirtualAddress());
                 list.SetComputeRootUnorderedAccessView(4, pass.points.GetGPUVirtualAddress());
-                for (pso, x, y) in [(&pass.keep, 8, 9), (&pass.mean, 1, 1), (&pass.place, 8, 9)] {
+                for (pso, x, y, next) in
+                    [(&pass.place, 8, 9, false), (&pass.keep, 8, 9, false), (&pass.mean, 1, 1, false), (&pass.place, 8, 9, true)]
+                {
+                    if next {
+                        list.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: gpu.ptr + 2 * u64::from(step) });
+                    }
                     list.SetPipelineState(pso);
                     list.Dispatch(x, y, 1);
                     uav_barrier(&list);
@@ -1869,9 +1897,14 @@ mod tests {
                 found
             }
         };
-        for lamp in [(2, 2), (1, 2), (4, 4), (0, 0)] {
-            let [_, _, z, _] = placed(lamp);
-            assert!((9.0..12.0).contains(&z), "the lamp at texel {lamp:?} of its cell, 10 m away: its light is put {z} m away");
+        for turned in [0, 1, 12] {
+            for lamp in [(2, 2), (1, 2), (4, 4), (0, 0)] {
+                let [_, _, z, _] = placed(lamp, turned);
+                assert!(
+                    (9.0..12.0).contains(&z),
+                    "the lamp at texel {lamp:?} of its cell, 10 m away, {turned} texels on in the next frame: its light is put {z} m away"
+                );
+            }
         }
     }
 
