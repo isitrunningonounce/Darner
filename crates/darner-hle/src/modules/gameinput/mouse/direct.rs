@@ -2,8 +2,9 @@
 //! layouts; the Darner layout's keys press their pad buttons). Each row of F1 > Key bindings named after a pad button (its
 //! label says what that button does on foot) works the game action itself
 //! through the script hook, never the pad button: Backspace on Cancel backs
-//! out of a menu and does not crouch, a key on "Crouch / Back (B)" crouches
-//! on foot without also pressing B. While such a key is held, the row's
+//! out of a menu and does not crouch. Rows whose action on foot is their own
+//! button's (A, B, Y, Interact / D-pad Right, RS; `0` below) press the pad
+//! button there instead, so the prompts that read it answer. While such a key is held, the row's
 //! action for where the player is and the menu actions of its button (the
 //! game's frontend and script controls, which dialog prompts, minigames and
 //! scripted screens read) are held at 1.0 each script update.
@@ -123,28 +124,34 @@ pub(crate) const ROWS: &[Row] = &[
     // "Melee (X)": which melee control the pad press maps to is not known
     // (docs/controls-actions.md), so on foot it stays X; menus get their X.
     row(&["x", "jump"], 0x20, 0, 0, 0, &[c::FRONTEND_X, c::SCRIPT_RLEFT]),
-    // "Crouch (B)": crouches only; Cancel backs out.
-    row(&["b", "reload"], b'R', c::DUCK, 0, 0, &[]),
+    // "Crouch (B)": on foot the pad's B itself, which crouches and also answers the prompts
+    // that read B there (a puzzle's "Take it out" on the B key did nothing with the DUCK
+    // action alone and left a mission stuck, a tester 12-18). In menus it is held back
+    // and Cancel backs out (`world_only`).
+    row(&["b", "reload"], b'R', 0, 0, 0, &[]),
     row(&["cancel"], 0x08, MENU_ONLY, MENU_ONLY, MENU_ONLY, B),
     // "Enter vehicle (Y)": on foot the pad's Y itself, which enters and hijacks and also
     // works the prompts that read Y there (the trunk: the ENTER action alone left it shut
     // on Classic PC and Custom, 2026-12-17); in a vehicle the exit action.
     row(&["y", "enter_vehicle"], b'F', 0, c::VEH_EXIT, c::VEH_EXIT, &[c::FRONTEND_Y, c::SCRIPT_RUP]),
-    // "Interact (D-pad Right)"
-    row(&["interact"], b'E', c::CONTEXT, 0, 0, &[c::FRONTEND_RIGHT, c::SCRIPT_PAD_RIGHT]),
+    // "Interact (D-pad Right)": on foot the pad's D-pad Right itself, the context action
+    // and every prompt that reads it (studying an animal did nothing with CONTEXT alone,
+    // a tester 12-18).
+    row(&["interact"], b'E', 0, 0, 0, &[c::FRONTEND_RIGHT, c::SCRIPT_PAD_RIGHT]),
     // "Cover / Next inventory (RB)"
     row(&["rb", "cover"], b'Q', c::COVER, 0, 0, &[c::FRONTEND_RB, c::SCRIPT_RB]),
     // "Sprint / Horn (LS)"
     row(&["ls", "crouch"], 0x11, c::SPRINT, 0, 0, &[c::FRONTEND_LS, c::SCRIPT_LS]),
-    // "Look behind (RS)"
-    row(&["rs", "look_behind"], b'C', c::LOOK_BEHIND, 0, 0, &[c::FRONTEND_RS, c::SCRIPT_RS]),
+    // "Look behind (RS)": on foot the pad's RS itself (a thrown item's arc, shown on this
+    // key while aiming, did nothing with LOOK_BEHIND alone, a tester 12-18).
+    row(&["rs", "look_behind"], b'C', 0, 0, 0, &[c::FRONTEND_RS, c::SCRIPT_RS]),
     // "Focus / Special (LS+RS)"
     row(&["focus"], 0, c::SPECIAL_ABILITY, 0, 0, &[]),
     // "D-pad Up (Phone)"
     row(&["dpadup", "dpad_up"], 0x26, c::PHONE, c::PHONE, 0, &[c::FRONTEND_UP, c::SCRIPT_PAD_UP]),
     row(&["dpaddown", "dpad_down"], 0x28, 0, 0, 0, &[c::FRONTEND_DOWN, c::SCRIPT_PAD_DOWN]),
     row(&["dpadleft", "dpad_left"], 0x25, 0, 0, 0, &[c::FRONTEND_LEFT, c::SCRIPT_PAD_LEFT]),
-    row(&["dpadright", "dpad_right"], 0x27, c::CONTEXT, 0, 0, &[c::FRONTEND_RIGHT, c::SCRIPT_PAD_RIGHT]),
+    row(&["dpadright", "dpad_right"], 0x27, 0, 0, 0, &[c::FRONTEND_RIGHT, c::SCRIPT_PAD_RIGHT]),
     // "Driving handbrake (A)"
     row(&["handbrake"], 0, 0, c::VEH_HANDBRAKE, 0, &[]),
     // The pilot's yaw and fire.
@@ -203,12 +210,21 @@ pub(crate) fn poll(rows_keys: &[Vec<u8>], keys: &[KeyState], mb: u32, place: Pla
         .filter(|(r, _)| place == Place::OnFoot && r.names[0] == "a" && r.action(place) == 0)
         .flat_map(|(_, vks)| vks.iter().copied())
         .collect();
+    // The same for the Crouch (B) row and Cancel: a key on both presses the pad's B on foot,
+    // which crouches and backs out (#1139's R on both).
+    let pad_b: Vec<u8> = ROWS
+        .iter()
+        .zip(rows_keys)
+        .filter(|(r, _)| place == Place::OnFoot && r.names[0] == "b" && r.action(place) == 0)
+        .flat_map(|(_, vks)| vks.iter().copied())
+        .collect();
     for (row, vks) in ROWS.iter().zip(rows_keys) {
         let action = row.action(place);
         if action == 0 || vks.is_empty() {
             continue;
         }
-        let shared = |vk: &u8| row.names[0] == "confirm" && pad_a.contains(vk);
+        let shared = |vk: &u8| (row.names[0] == "confirm" && pad_a.contains(vk))
+            || (row.names[0] == "cancel" && pad_b.contains(vk));
         let vks: Vec<u8> = vks.iter().copied().filter(|vk| !shared(vk)).collect();
         for &vk in &vks {
             if !held.claimed.contains(&vk) {
@@ -321,11 +337,11 @@ mod tests {
     }
 
     #[test]
-    fn the_crouch_row_only_crouches() {
+    fn the_crouch_key_on_foot_is_the_pads_b() {
+        // A puzzle's "Take it out" reads the pad's B (the prompt shows the Crouch key): on
+        // foot the key is not claimed, so it presses B, which crouches.
         let rows = keys_of(&["reload"], &[0x08]);
-        let held = poll(&rows, &[key(0x08)], 0, Place::OnFoot, true, false);
-        assert_eq!(held.claimed, vec![0x08]);
-        assert_eq!(held.controls, vec![c::DUCK]);
+        assert_eq!(poll(&rows, &[key(0x08)], 0, Place::OnFoot, true, false), Held::default());
         // In a menu the key is still taken, so it does not back out.
         let menu = poll(&rows, &[key(0x08)], 0, Place::OnFoot, false, true);
         assert!(menu.controls.is_empty() && menu.claimed == vec![0x08]);
@@ -345,9 +361,9 @@ mod tests {
         });
         let menu = poll(&keys, &[key(b'R')], 0, Place::OnFoot, false, true);
         assert!(!menu.claimed.contains(&b'R'), "{:?}", menu.claimed);
-        // In play it still crouches, and backs out too (Cancel's menu actions).
+        // In play on foot it presses the pad's B, which crouches and backs out.
         let play = poll(&keys, &[key(b'R')], 0, Place::OnFoot, true, false);
-        assert!(play.controls.contains(&c::DUCK) && play.controls.contains(&c::FRONTEND_CANCEL));
+        assert!(!play.claimed.contains(&b'R'), "{:?}", play.claimed);
     }
 
     #[test]
