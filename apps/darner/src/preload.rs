@@ -43,6 +43,16 @@ pub(crate) mod start;
 /// quarter of a second to start (the host device, the replacements, the
 /// index), as long as 40 pipelines whose blobs are there take to pass.
 const AT_ONCE: usize = 120;
+/// The fewest pipelines a process is given when a short list is spread over every process.
+const FEWEST_AT_ONCE: usize = 8;
+
+/// Pipelines per process for `todo` of them over `jobs` processes: [`AT_ONCE`], or fewer
+/// (down to [`FEWEST_AT_ONCE`]) so that a short list keeps every process busy. With 120 a
+/// time, 164 left after a new build went to 2 of 16 processes, made one after another in
+/// each: 6.2 minutes on an RTX 5090 for pipelines of 2.7 s each.
+fn at_once(todo: usize, jobs: usize) -> usize {
+    todo.div_ceil(jobs.max(1)).clamp(FEWEST_AT_ONCE, AT_ONCE)
+}
 /// A pipeline that takes longer is taken for one the compiler hangs on.
 const LONGEST: Duration = Duration::from_secs(180);
 
@@ -397,14 +407,14 @@ fn make_pipelines(dir: &Path, entries: &[pipelines::Entry], made: &pipelines::Ma
     // (made, refused, or named in warm-bad.txt) or a round answers none.
     for round in 1..=ROUNDS {
         let chunks = if schedule::on() && round == 1 {
-            schedule::chunks(todo.len(), known_slow, schedule::SLOW_CHUNK, AT_ONCE)
+            schedule::chunks(todo.len(), known_slow, schedule::SLOW_CHUNK, at_once(todo.len(), jobs))
         } else {
-            schedule::chunks(todo.len(), 0, AT_ONCE, AT_ONCE)
+            schedule::chunks(todo.len(), 0, at_once(todo.len(), jobs), at_once(todo.len(), jobs))
         };
         let queue = schedule::Queue::new(chunks);
         let slots = AtomicUsize::new(0);
         let answered = Mutex::new(HashSet::<usize>::new());
-        let threads = jobs.min(todo.len().div_ceil(AT_ONCE)).max(1);
+        let threads = jobs.min(todo.len().div_ceil(at_once(todo.len(), jobs))).max(1);
         std::thread::scope(|s| {
             for _ in 0..threads {
                 s.spawn(|| {
@@ -634,6 +644,17 @@ pub(crate) fn child_dir(dir: Option<PathBuf>) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_list_is_spread_over_every_process() {
+        // 164 left over 16 processes: 15 processes of 11, not 2 of 120 and 44.
+        assert_eq!(at_once(164, 16), 11);
+        assert_eq!(164usize.div_ceil(at_once(164, 16)), 15);
+        assert_eq!(at_once(90_000, 16), AT_ONCE);
+        assert_eq!(at_once(20, 16), FEWEST_AT_ONCE);
+        assert_eq!(at_once(0, 16), FEWEST_AT_ONCE);
+        assert_eq!(at_once(500, 0), AT_ONCE);
+    }
 
     #[test]
     fn a_process_that_ended_is_blamed_on_the_pipeline_it_had_begun() {
