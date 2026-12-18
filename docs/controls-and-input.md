@@ -162,7 +162,7 @@ Enhanced `darner.exe` includes **native HID support** over **both USB and Blueto
    - `$env:DARNER_DS_TRIGGER_RUMBLE = 'wall'` (use rigid wall instead of 28–80 Hz vibration for scalar trigger rumble fallback)
    - `$env:DARNER_PROMPTS = 'xbox'` (if you prefer Xbox ABXY icons on a PlayStation pad)
 6. **Create and the touchpad**: on PlayStation pads the **touchpad click is Select** (the console's View). **Create** (DualShock 4: Share) no longer acts as Select; it is a modifier for hotkeys. `$env:DARNER_PS_CREATE_SELECT = '1'` brings back Create as Select.
-   - **Create + Options** (or touchpad + Options) opens and closes the F1 menu, as does **Create + L1 + R1**. On an Xbox pad the same combinations are **View + Menu** and **View + LB + RB**.
+   - **Create + Options** (or touchpad + Options) opens and closes the F1 menu, as does **Create + L1 + R1**. On an Xbox pad the same combinations are **View + Menu** and **View + LB + RB**. View or Menu pressed alone reaches the game about a tenth of a second late, so starting a combination never opens the map or the pause menu behind F1.
    - **Create + touchpad click** switches first / third person (as F7; the default controller hotkey below).
    - Xbox pads have no Create button: a Create combination (here, in `DARNER_PAD_HOTKEYS` or on the Trainer tab) does nothing on them. Use View as the modifier there.
 7. **Controller hotkeys** (`DARNER_PAD_HOTKEYS`): **hold Create and click the touchpad** to switch first-person view (as F7). The buttons of a hotkey are kept from the game while held, so the touchpad click does not also act as Select. Set your own as `action=button+button`, several split by `,` or `;`:

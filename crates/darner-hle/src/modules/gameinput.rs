@@ -28,6 +28,7 @@ pub mod mouse;
 mod haptics;
 // Controller hotkeys (`DARNER_PAD_HOTKEYS`): Create + touchpad for first person.
 mod hotkeys;
+mod chord_gate;
 // Controller bindings (F1 > Controls, `[controller]` in settings.ini): a button
 // runs a Darner action, a macro or another title button.
 pub mod bindings;
@@ -1440,6 +1441,12 @@ impl Hub {
         // The achievements hub (the pause menu's Achievements entry) takes all input while open.
         let hub = crate::achievements::hub::input(hub_nav(&pads, &keys));
         let blocked = hub || menu_input(&pads, &keys, hot) || darner_gpu::pipeline::holding_input();
+        // The F1 chords' View / Menu: a lone press waits a moment before the title gets it,
+        // so the start of View + Menu does not open the map or the pause menu.
+        {
+            static GATE: LazyLock<Mutex<chord_gate::Gate>> = LazyLock::new(Mutex::default);
+            lock(&GATE).step(&mut pads, Instant::now());
+        }
         // The pause menu's Achievements and Darner menu entries: a confirm on one opens it.
         pause_entries(&mut pads, &mut keys, blocked);
         // `DARNER_PAUSE_IDLE_SECS`: the player's input wakes the idle power saver.
