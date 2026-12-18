@@ -865,6 +865,8 @@
         "look.start.stream_budget.label": "Streaming budget",
         "look.start.stretch.about": "Fills the whole window with the picture instead of keeping its shape with bars.",
         "look.start.stretch.label": "Stretch to the window",
+        "look.start.pause_bars.about": "On a wide screen: black bars beside the pause menu and the map, which are drawn 16:9. Off shows the game world there instead. Changes at once.",
+        "look.start.pause_bars.label": "Bars beside the pause menu and map",
         "look.start.tearing.about": "ON: FRAMES ARE SHOWN AS SOON AS THEY ARE READY (NO TEARS WITH G-SYNC OR FREESYNC). OFF: WAIT FOR THE REFRESH. DEFAULT ON. APPLIES AT THE NEXT START.",
         "look.start.tearing.label": "TEARING (NO VSYNC)",
         "look.start.texture_no_wait.about": "On: a read of game memory that the runtime is remapping goes through the system at once instead of waiting, so a texture may show a moment later. Off: reads wait (at most 0.1 s).",

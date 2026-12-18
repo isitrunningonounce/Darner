@@ -251,7 +251,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.presets", &["+picture_preset", "+graphics_preset"]),
             (
                 "look.section.output",
-                &["resolution", "*console", "+aspect_ratio", "+supersampling", "+stretch", "upscaler", "upscaler_mode", "scaling_mode", "frame_rate", "reflex", "frame_warp", "frame_warp_reach", "+adapter"],
+                &["resolution", "*console", "+aspect_ratio", "+supersampling", "+stretch", "+pause_bars", "upscaler", "upscaler_mode", "scaling_mode", "frame_rate", "reflex", "frame_warp", "frame_warp_reach", "+adapter"],
             ),
             ("look.section.upscaler", &["+dlss_preset", "upscaler_sharpening", "+sharpener"]),
             ("look.section.detail", &["+mip_bias", "taa", "draw_distance"]),
