@@ -178,7 +178,7 @@ Enhanced `darner.exe` includes **native HID support** over **both USB and Blueto
 
 Without extra files, `darner.exe` reads pads through **XInput**, which only sees Xbox controllers (and pads that pretend to be one). A Nintendo Switch Pro Controller, 8BitDo pads in Switch/Android mode, or a generic Bluetooth gamepad can work everywhere else in Windows and still do nothing in the game.
 
-Without SDL3, Darner's own generic reader picks up many such pads, but with no rumble and only the buttons it knows. With `SDL3.dll` the same pad gets rumble and, where SDL knows them, its extra back buttons: a player's 8BitDo Ultimate 2C over Bluetooth (D-input mode) got both. Pads in X-input mode have rumble without SDL3 but no extra buttons, since XInput has no place for them.
+Without SDL3, Darner's own generic reader picks up many such pads, but with no rumble and only the buttons it knows. With `SDL3.dll` the same pad gets rumble and, where SDL knows them, its extra back buttons: a player's 8BitDo Ultimate 2C got both over Bluetooth, and over its 2.4 GHz dongle when started in D-input mode (hold B while powering on). Pads in X-input mode have rumble without SDL3 but no extra buttons, since XInput has no place for them.
 
 `darner.exe` can read those through **SDL3**'s gamepad API. It loads `SDL3.dll` at startup if the file is there; the package does not ship it.
 
