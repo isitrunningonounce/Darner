@@ -4334,6 +4334,52 @@ fn drag_range() -> f32 {
     }
 }
 
+/// What the keys made of the pad this frame, for `DARNER_LOG_KEYPAD`.
+#[derive(Clone, Debug, PartialEq, Default)]
+struct KeyPadLog {
+    buttons: u32,
+    driving: bool,
+    flying: bool,
+    ui_up: bool,
+    direct_on: bool,
+    menu: bool,
+    phone_open: bool,
+    claimed: Vec<u8>,
+    controls: Vec<u32>,
+}
+
+/// `DARNER_LOG_KEYPAD=1` logs each change of the pad buttons the keys and mouse press, with
+/// the screen state that decided them (first 3000 changes), to see which step drops a key on
+/// a tester's setup (a hold prompt that a held key never answered, 12-18).
+static LOG_KEYPAD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+    std::env::var("DARNER_LOG_KEYPAD").is_ok_and(|v| !matches!(v.trim(), "" | "0" | "off" | "false"))
+});
+
+fn log_key_pad(now: &KeyPadLog) {
+    static LAST: Mutex<Option<KeyPadLog>> = Mutex::new(None);
+    static LOGGED: AtomicU32 = AtomicU32::new(0);
+    if !*LOG_KEYPAD {
+        return;
+    }
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_ref() == Some(now) || LOGGED.fetch_add(1, Ordering::Relaxed) >= 3000 {
+        return;
+    }
+    tracing::info!(
+        buttons = format_args!("{:#06x}", now.buttons),
+        driving = now.driving,
+        flying = now.flying,
+        ui_up = now.ui_up,
+        rows = now.direct_on,
+        menu = now.menu,
+        phone = now.phone_open,
+        claimed = ?now.claimed,
+        controls = ?now.controls,
+        "key pad (DARNER_LOG_KEYPAD)"
+    );
+    *last = Some(now.clone());
+}
+
 /// `eval_buttons` in the pilot's seat: keys bound to flying do that only.
 fn eval_flight_buttons(cfg: &Bindings, keys: &[KeyState], mb: u32, direct_active: bool) -> u32 {
     let mut free = Bindings {
@@ -4633,6 +4679,17 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     }
 
     buttons |= melee;
+    log_key_pad(&KeyPadLog {
+        buttons,
+        driving,
+        flying,
+        ui_up,
+        direct_on,
+        menu: crate::mousehook::is_menu_or_paused(),
+        phone_open,
+        claimed: held.claimed.clone(),
+        controls: held.controls.clone(),
+    });
     // Any press aims: keys press 0 or 1, times the key strength (which may be under half).
     ARMED_AIMING.store(unarmed == Some(false) && left_trigger > 0.0, Ordering::Relaxed);
 
