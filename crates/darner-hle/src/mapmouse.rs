@@ -839,7 +839,27 @@ fn client_norm(hwnd: HWND, x: i32, y: i32) -> Option<[f32; 2]> {
         return None;
     }
     let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
-    (w > 0 && h > 0).then(|| [(x as f32 / w as f32).clamp(0.0, 1.0), (y as f32 / h as f32).clamp(0.0, 1.0)])
+    (w > 0 && h > 0).then(|| in_picture([x as f32 / w as f32, y as f32 / h as f32], darner_gpu::planes::picture_in_client()))
+}
+
+/// A point given as fractions of the client area, as fractions of the picture
+/// shown in it: with a 1920x1080 output pillarboxed on a 3440x1440 window the
+/// cursor drifted from the map's pointer towards the sides, being placed over
+/// the whole client. Clamped to the picture.
+fn in_picture(norm: [f32; 2], picture: Option<[f32; 4]>) -> [f32; 2] {
+    let [x, y, w, h] = picture.filter(|p| p[2] > 0.0 && p[3] > 0.0).unwrap_or([0.0, 0.0, 1.0, 1.0]);
+    [((norm[0] - x) / w).clamp(0.0, 1.0), ((norm[1] - y) / h).clamp(0.0, 1.0)]
+}
+
+#[test]
+fn a_pillarboxed_picture_takes_the_cursor_in_its_own_fractions() {
+    let p = Some([440.0 / 3440.0, 0.0, 2560.0 / 3440.0, 1.0]);
+    // The client's middle is the picture's middle; its left edge is 440 px left of the picture.
+    assert_eq!(in_picture([0.5, 0.5], p), [0.5, 0.5]);
+    assert_eq!(in_picture([0.0, 0.25], p), [0.0, 0.25]);
+    let at = in_picture([(440.0 + 640.0) / 3440.0, 1.0], p);
+    assert!((at[0] - 0.25).abs() < 1e-5 && at[1] == 1.0);
+    assert_eq!(in_picture([0.3, 0.7], None), [0.3, 0.7]);
 }
 
 fn queue_drag(dx: i32, dy: i32, prev_norm: [f32; 2], cur_norm: [f32; 2]) {

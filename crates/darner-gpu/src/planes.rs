@@ -460,6 +460,19 @@ pub(crate) fn aspect_viewport(buf: [u32; 2]) -> Option<D3D12_VIEWPORT> {
     aspect_viewport_for(buf, win)
 }
 
+/// Where the picture shows in the window's client area, as fractions of it
+/// (left, top, width, height), when it is pillarboxed or letterboxed there; none
+/// when it fills the client. The map's mouse places the cursor in it.
+pub fn picture_in_client() -> Option<[f32; 4]> {
+    let size = crate::host::output_size()?;
+    aspect_viewport(size).map(|vp| fractions(&vp, size))
+}
+
+fn fractions(vp: &D3D12_VIEWPORT, size: [u32; 2]) -> [f32; 4] {
+    let (w, h) = (size[0] as f32, size[1] as f32);
+    [vp.TopLeftX / w, vp.TopLeftY / h, vp.Width / w, vp.Height / h]
+}
+
 /// `DARNER_SUPERSAMPLING_FILTER=0`: supersampling's output stretched down by
 /// the sampler, as before (to compare); on by default.
 fn filter_on() -> bool {
@@ -678,6 +691,15 @@ mod tests {
         // A 16:9 output: nothing beside the menus.
         let vp = D3D12_VIEWPORT { Width: 2560.0, ..vp };
         assert!(side_strips(&vp, 2560.0).is_empty());
+    }
+
+    #[test]
+    fn a_pillarboxed_picture_s_place_is_given_as_fractions_of_the_client() {
+        // 1920x1080 shown on 3440x1440: the picture is 2560 of 3440 wide, centred.
+        let vp = aspect_viewport_for([1920, 1080], [3440, 1440]).expect("pillarboxed");
+        let [x, y, w, h] = fractions(&vp, [1920, 1080]);
+        assert!((w - 2560.0 / 3440.0).abs() < 1e-4 && (x - 440.0 / 3440.0).abs() < 1e-4);
+        assert!(y.abs() < 1e-6 && (h - 1.0).abs() < 1e-6);
     }
 
     #[test]

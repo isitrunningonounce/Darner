@@ -18297,6 +18297,12 @@ fn title_window() -> Option<HWND> {
 static SHOWN_IN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Client-area dimensions (`[width, height]`) of the window the swap chain presents into.
+/// The swap chain's size (the output), once it is made.
+pub(crate) fn output_size() -> Option<[u32; 2]> {
+    let size = OUTPUT_SIZE.load(Ordering::Relaxed);
+    (size >> 32 != 0 && size as u32 != 0).then_some([(size >> 32) as u32, size as u32])
+}
+
 pub(crate) fn shown_client_size() -> Option<[u32; 2]> {
     let hwnd = HWND(SHOWN_IN.load(Ordering::Acquire) as *mut _);
     if hwnd.0.is_null() {
