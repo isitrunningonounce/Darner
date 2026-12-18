@@ -672,6 +672,9 @@ pub fn is_menu_or_paused() -> bool {
 
 const HUD_CELLPHONE: u32 = 0xc44a_10d7; // joaat("cellphone")
 const HUD_PHONE: u32 = 0x515f_8e76; // joaat("phone")
+/// The phone's camera app: shown while it is open, when `cellphone` goes (a tester's
+/// `DARNER_LOG_HUD` log, three openings, #1159). Its name is not known.
+const HUD_PHONE_CAMERA: u32 = 0x85f4_84de;
 
 /// Whether the phone is up: the HUD's "cellphone" or "phone" component
 /// shows (both names are in build 1.0.2.1's HUD table; which one the phone
@@ -693,7 +696,8 @@ pub fn is_phone_open() -> bool {
                     }
                     hud_comp_visible(base, entries, count, HUD_CELLPHONE)
                 },
-                hud_comp_visible(base, entries, count, HUD_PHONE),
+                hud_comp_visible(base, entries, count, HUD_PHONE)
+                    || hud_comp_visible(base, entries, count, HUD_PHONE_CAMERA),
             ),
             None => (false, false),
         }
