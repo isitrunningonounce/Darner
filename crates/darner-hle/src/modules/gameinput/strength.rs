@@ -117,20 +117,58 @@ pub(crate) fn pressed(state: &mut u8, up_held: bool, down_held: bool) -> Option<
     }
 }
 
-/// The step keys held at the last poll (bit 0 up, bit 1 down).
+/// The step keys held at the last poll, two bits (up, down) per pair: both
+/// triggers, LT alone, RT alone.
 static HELD: AtomicU8 = AtomicU8::new(0);
 
-/// The poll's step: with a step key newly pressed, both strengths move by the
-/// step; the new values are returned (LT, RT) for the caller to keep and show.
-pub(crate) fn poll(up_held: bool, down_held: bool) -> Option<(f32, f32)> {
+/// Which strengths each pair of step keys moves: (LT, RT).
+const PAIRS: [(bool, bool); 3] = [(true, true), (true, false), (false, true)];
+
+/// The strengths after this poll's presses (`up_down` per pair as in [`PAIRS`], with
+/// `state` the bits held at the last poll): `None` when no step key was newly pressed.
+fn after(state: &mut u8, up_down: [(bool, bool); 3], lt: f32, rt: f32, step: f32) -> Option<(f32, f32)> {
+    let (mut l, mut r, mut moved) = (lt, rt, false);
+    let mut next = 0;
+    for (i, ((up_held, down_held), (on_lt, on_rt))) in up_down.into_iter().zip(PAIRS).enumerate() {
+        let mut bits = (*state >> (2 * i)) & 3;
+        let up = pressed(&mut bits, up_held, down_held);
+        next |= bits << (2 * i);
+        let Some(up) = up else { continue };
+        moved = true;
+        if on_lt {
+            l = stepped(l, step, up);
+        }
+        if on_rt {
+            r = stepped(r, step, up);
+        }
+    }
+    *state = next;
+    moved.then_some((l, r))
+}
+
+/// The poll's step: with a step key newly pressed, its strengths move by the step
+/// (both triggers, or LT or RT alone); the new values are returned (LT, RT) for the
+/// caller to keep and show.
+pub(crate) fn poll(up_down: [(bool, bool); 3]) -> Option<(f32, f32)> {
     let mut state = HELD.load(Ordering::Relaxed);
-    let up = pressed(&mut state, up_held, down_held);
+    let now = after(&mut state, up_down, lt(), rt(), step());
     HELD.store(state, Ordering::Relaxed);
-    let up = up?;
-    let (lt, rt) = (stepped(lt(), step(), up), stepped(rt(), step(), up));
+    let (lt, rt) = now?;
     LT.store(lt.to_bits(), Ordering::Relaxed);
     RT.store(rt.to_bits(), Ordering::Relaxed);
     Some((lt, rt))
+}
+
+#[test]
+fn the_lt_and_rt_keys_move_one_trigger_and_the_shared_keys_both() {
+    let none = (false, false);
+    let mut s = 0;
+    assert_eq!(after(&mut s, [none, (true, false), none], 60.0, 60.0, 5.0), Some((65.0, 60.0)));
+    // Still held: no second step.
+    assert_eq!(after(&mut s, [none, (true, false), none], 65.0, 60.0, 5.0), None);
+    assert_eq!(after(&mut s, [none, none, (false, true)], 65.0, 60.0, 5.0), Some((65.0, 55.0)));
+    assert_eq!(after(&mut s, [none, none, none], 65.0, 55.0, 5.0), None);
+    assert_eq!(after(&mut s, [(true, false), none, none], 65.0, 55.0, 5.0), Some((70.0, 60.0)));
 }
 
 /// The note shown after a step: both triggers' strengths.

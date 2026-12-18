@@ -896,6 +896,34 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
         about: "Lowers how hard keys and mouse buttons press the triggers (LT and RT) by the step, while playing. Unbound by default.",
         default_text: "none",
     },
+    ControlMeta {
+        key: "lt_strength_up",
+        aliases: &[],
+        label: "LT strength up",
+        about: "Raises how hard keys and mouse buttons press the left trigger (LT) alone by the step, while playing. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "lt_strength_down",
+        aliases: &[],
+        label: "LT strength down",
+        about: "Lowers how hard keys and mouse buttons press the left trigger (LT) alone by the step, while playing. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "rt_strength_up",
+        aliases: &[],
+        label: "RT strength up",
+        about: "Raises how hard keys and mouse buttons press the right trigger (RT) alone by the step, while playing. Unbound by default.",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "rt_strength_down",
+        aliases: &[],
+        label: "RT strength down",
+        about: "Lowers how hard keys and mouse buttons press the right trigger (RT) alone by the step, while playing. Unbound by default.",
+        default_text: "none",
+    },
 ];
 
 /// The keys that fly an aircraft from the pilot's seat (`flight_*`,
@@ -989,7 +1017,7 @@ struct Bindings {
     /// Pilot-seat keys. None by default.
     flight: FlightBinds,
     /// Pressed: the triggers' key strength one step up / down (`super::strength`). None by default.
-    strength: [Vec<u8>; 2],
+    strength: [Vec<u8>; 6],
     /// The keys of each game action (`actions::GAME_ACTIONS`, same order). None by default.
     actions: Vec<Vec<u8>>,
     /// The keys of each row that works game actions directly (`direct::ROWS`, same order).
@@ -1453,7 +1481,14 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
             fire: optional_keys(&["flight_fire", "flightfire"]),
             gear: optional_keys(&["flight_gear", "flightgear"]),
         },
-        strength: [optional_keys(&["trigger_strength_up"]), optional_keys(&["trigger_strength_down"])],
+        strength: [
+            optional_keys(&["trigger_strength_up"]),
+            optional_keys(&["trigger_strength_down"]),
+            optional_keys(&["lt_strength_up"]),
+            optional_keys(&["lt_strength_down"]),
+            optional_keys(&["rt_strength_up"]),
+            optional_keys(&["rt_strength_down"]),
+        ],
         actions: actions::GAME_ACTIONS.iter()
             .map(|a| optional_keys(&std::iter::once(a.key).chain(a.aliases.iter().copied()).collect::<Vec<_>>()))
             .collect(),
@@ -1971,11 +2006,11 @@ pub(crate) fn ensure_loaded() {
 /// The step keys' poll: on a fresh press both strengths move by the step, the
 /// note goes up, and the new values are kept (off the poll's thread).
 fn step_strength(cfg: &Bindings, keys: &[KeyState], mb: u32) {
-    let [up, down] = &cfg.strength;
-    if up.is_empty() && down.is_empty() {
+    if cfg.strength.iter().all(Vec::is_empty) {
         return;
     }
-    let Some((lt, rt)) = super::strength::poll(any_bound_vk_held(keys, mb, up), any_bound_vk_held(keys, mb, down)) else {
+    let held = |i: usize| any_bound_vk_held(keys, mb, &cfg.strength[i]);
+    let Some((lt, rt)) = super::strength::poll([(held(0), held(1)), (held(2), held(3)), (held(4), held(5))]) else {
         return;
     };
     darner_gpu::overlay::display::toast(&super::strength::note(lt, rt));
@@ -2747,7 +2782,7 @@ pub(crate) fn supports_binding(profile: Profile, key: &str) -> bool {
     profile != Profile::Darner || darner::PRESET.iter().any(|&(name, _)| name == key)
         // The pilot seat's keys: Darner's layout flies with them too (`apply_flight_overrides`).
         || key.starts_with("flight_")
-        || matches!(key, "walk" | "left_stick_drag" | "right_stick_drag" | "trigger_strength_up" | "trigger_strength_down" | "screenshot")
+        || matches!(key, "walk" | "left_stick_drag" | "right_stick_drag" | "trigger_strength_up" | "trigger_strength_down" | "lt_strength_up" | "lt_strength_down" | "rt_strength_up" | "rt_strength_down" | "screenshot")
         || actions::GAME_ACTIONS.iter().any(|a| a.key == key)
 }
 
@@ -5188,13 +5223,13 @@ mod tests {
     /// layout gives unclaimed keys.
     #[test]
     fn the_strength_step_keys_are_unbound_by_default_and_read_from_the_file() {
-        for key in ["trigger_strength_up", "trigger_strength_down"] {
+        for key in ["trigger_strength_up", "trigger_strength_down", "lt_strength_up", "lt_strength_down", "rt_strength_up", "rt_strength_down"] {
             assert!(CONTROLS.iter().any(|m| m.key == key && m.default_text == "none"), "{key}");
             for p in Profile::ALL {
                 assert!(supports_binding(p, key), "{key} in {p:?}");
             }
         }
-        assert_eq!(build_bindings(&HashMap::new()).strength, [Vec::<u8>::new(), Vec::new()]);
+        assert!(build_bindings(&HashMap::new()).strength.iter().all(Vec::is_empty));
         let file: HashMap<String, String> = [
             ("trigger_strength_up".to_owned(), "PAGEUP, MOUSE5".to_owned()),
             ("trigger_strength_down".to_owned(), "R".to_owned()),
@@ -5203,7 +5238,7 @@ mod tests {
         .into_iter()
         .collect();
         let b = build_bindings(&file);
-        assert_eq!(b.strength, [vec![0x21, 0x06], vec![b'R']]);
+        assert_eq!(b.strength[..2], [vec![0x21, 0x06], vec![b'R']]);
     }
 
     /// W / S drive only with keyboard_driving on (#2278); their help says so.
@@ -5413,7 +5448,7 @@ mod tests {
             left_drag_vks: Vec::new(),
             right_drag_vks: Vec::new(),
             flight: FlightBinds::default(),
-            strength: [Vec::new(), Vec::new()],
+            strength: Default::default(),
             actions: vec![Vec::new(); actions::GAME_ACTIONS.len()],
             direct: vec![Vec::new(); direct::ROWS.len()],
         }
