@@ -449,31 +449,85 @@ unsafe fn hud_comp_visible(base: usize, entries: u64, count: usize, hash: u32) -
             std::cmp::Ordering::Less => lo = mid + 1,
             std::cmp::Ordering::Greater => hi = mid,
             std::cmp::Ordering::Equal => {
-                // SAFETY: each pointer is checked before it is read through.
-                unsafe {
-                    let comp = ((entry + 8) as *const u64).read_unaligned();
-                    if !ptr_ok(comp) {
-                        return false;
-                    }
-                    let vtbl = (comp as *const u64).read_unaligned();
-                    if !ptr_ok(vtbl)
-                        || ((vtbl + 0x28) as *const u64).read_unaligned()
-                            != (base + HUD_STD_STATE_VFN) as u64
-                    {
-                        return false;
-                    }
-                    if ((comp + 0x3a) as *const u8).read() != 2
-                        || ((comp + 0x38) as *const u16).read_unaligned() != 0
-                    {
-                        return false;
-                    }
-                    let vis = ((comp + 0x34) as *const u32).read_unaligned();
-                    return (vis & 2) != 0 || (vis & 1) == 0;
-                }
+                // SAFETY: the entry lies in the caller's checked table.
+                return unsafe { hud_entry_visible(base, entry) };
             }
         }
     }
     false
+}
+
+/// Whether the HUD table entry at `entry` (hash, then component pointer) is shown.
+///
+/// # Safety
+/// `entry` lies in a table [`hud_table`] returned.
+unsafe fn hud_entry_visible(base: usize, entry: u64) -> bool {
+    // SAFETY: each pointer is checked before it is read through.
+    unsafe {
+        let comp = ((entry + 8) as *const u64).read_unaligned();
+        if !ptr_ok(comp) {
+            return false;
+        }
+        let vtbl = (comp as *const u64).read_unaligned();
+        if !ptr_ok(vtbl)
+            || ((vtbl + 0x28) as *const u64).read_unaligned() != (base + HUD_STD_STATE_VFN) as u64
+        {
+            return false;
+        }
+        if ((comp + 0x3a) as *const u8).read() != 2 || ((comp + 0x38) as *const u16).read_unaligned() != 0 {
+            return false;
+        }
+        let vis = ((comp + 0x34) as *const u32).read_unaligned();
+        (vis & 2) != 0 || (vis & 1) == 0
+    }
+}
+
+/// Log the HUD components that appear or go (their name hashes), to find the ones a
+/// screen Darner doesn't know yet shows (the phone camera, a shop). On for the first
+/// [`HUD_LOG_LINES`] changes of a run, so a player's log carries it without a setting;
+/// `DARNER_LOG_HUD=0` turns it off, `1` lifts the cap.
+static LOG_HUD: LazyLock<Option<u32>> = LazyLock::new(|| match std::env::var("DARNER_LOG_HUD").ok().as_deref().map(str::trim) {
+    Some("0") => None,
+    Some("1") => Some(u32::MAX),
+    _ => Some(HUD_LOG_LINES),
+});
+const HUD_LOG_LINES: u32 = 300;
+static HUD_LOGGED: AtomicU32 = AtomicU32::new(0);
+
+/// The hashes in `now` and not in `before`, and in `before` and not in `now` (both sorted).
+fn hud_changes(before: &[u32], now: &[u32]) -> (Vec<u32>, Vec<u32>) {
+    let shown = now.iter().filter(|h| before.binary_search(h).is_err()).copied().collect();
+    let gone = before.iter().filter(|h| now.binary_search(h).is_err()).copied().collect();
+    (shown, gone)
+}
+
+fn log_hud_changes(base: usize, entries: u64, count: usize) {
+    static LAST: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+    let mut now = Vec::new();
+    for i in 0..count {
+        let entry = entries + (i * 16) as u64;
+        // SAFETY: `entry` lies in the table `hud_table` returned.
+        if unsafe { hud_entry_visible(base, entry) } {
+            // SAFETY: as above.
+            now.push(unsafe { (entry as *const u32).read_unaligned() });
+        }
+    }
+    now.sort_unstable();
+    let Ok(mut last) = LAST.lock() else { return };
+    if *last == now {
+        return;
+    }
+    let (shown, gone) = hud_changes(&last, &now);
+    let hex = |v: &[u32]| v.iter().map(|h| format!("{h:#010x}")).collect::<Vec<_>>().join(" ");
+    HUD_LOGGED.fetch_add(1, Ordering::Relaxed);
+    tracing::info!(shown = %hex(&shown), gone = %hex(&gone), visible = now.len(), "HUD components changed (DARNER_LOG_HUD)");
+    *last = now;
+}
+
+#[test]
+fn hud_changes_lists_what_came_and_went() {
+    assert_eq!(hud_changes(&[1, 2, 5], &[2, 3, 5, 9]), (vec![3, 9], vec![1]));
+    assert_eq!(hud_changes(&[], &[]), (vec![], vec![]));
 }
 
 /// The HUD table, when it is there: `(entries, count)`.
@@ -633,7 +687,12 @@ pub fn is_phone_open() -> bool {
     let (cell, phone) = unsafe {
         match hud_table(base) {
             Some((entries, count)) => (
-                hud_comp_visible(base, entries, count, HUD_CELLPHONE),
+                {
+                    if LOG_HUD.is_some_and(|cap| HUD_LOGGED.load(Ordering::Relaxed) < cap) {
+                        log_hud_changes(base, entries, count);
+                    }
+                    hud_comp_visible(base, entries, count, HUD_CELLPHONE)
+                },
                 hud_comp_visible(base, entries, count, HUD_PHONE),
             ),
             None => (false, false),
