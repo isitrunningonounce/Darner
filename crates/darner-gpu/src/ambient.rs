@@ -743,13 +743,22 @@ void gather(uint3 at : SV_DispatchThreadID) {
     // light of the room behind it, beside the lamps, and flashed as the camera moved. The
     // nearest and the farthest surface of the tile get their light too.
     float3 nearest = p, farthest = p;
+    float bend = 0.0;
+    float before[18];
     for (uint i = 0; i < 36; i++) {
         float2 in_tile = (float2(i % 6, i / 6) + 0.5) / 6.0;
         float3 o = seen(int2((float2(at.xy) + in_tile) * size / float2(PX, PY)), size);
         if (o.z < nearest.z) nearest = o;
         if (o.z > farthest.z) farthest = o;
+        // 1/z is even across a flat surface however it leans: two spots on opposite sides of
+        // the point then make twice the point's. Where they do not, an edge runs through.
+        float d = p.z / o.z;
+        if (i < 18) before[i] = d;
+        else bend = max(bend, abs(before[35 - i] + d - 2.0));
     }
-    float2 others = float2(nearest.z * 1.1 < p.z ? nearest.z : 0.0, farthest.z > p.z * 1.1 ? farthest.z : 0.0);
+    // With an edge in the tile, a desk close behind a door's bar is a surface of its own too.
+    float apart = bend > 0.03 ? 1.02 : 1.1;
+    float2 others = float2(nearest.z * apart < p.z ? nearest.z : 0.0, farthest.z > p.z * apart ? farthest.z : 0.0);
     uint slot;
     if (others.x > 0.0) {
         points.InterlockedAdd(MORE * 16, 1, slot);
@@ -2081,6 +2090,39 @@ mod tests {
             eprintln!("gaps {gaps}: the bar's light as it moves by a texel each: {found:?}");
             assert!(least > 0.0 && most < 1.1 * least, "gaps {gaps}: the bar's light goes from {least} to {most} as it moves: {found:?}");
         }
+    }
+
+    /// The same with a desk 0.3 m behind a bar 8 m away, and the lamp on it: nearer to the bar than
+    /// the tenth of the way by which surfaces were told apart, so the bar took the desk's light
+    /// wherever a point showed the desk and not the bar.
+    #[test]
+    fn a_thin_bar_close_before_a_desk_keeps_its_light() {
+        const W: u32 = 1920;
+        const H: u32 = 1080;
+        let of = |x: u32, y: u32| (y * W + x) as usize;
+        let dark = [0.05f32, 0.05, 0.05, 1.0];
+        let mut found = Vec::new();
+        for moved in 0..12 {
+            let mut depth = vec![0.1f32 / 11.0; (W * H) as usize];
+            let mut light = vec![dark; (W * H) as usize];
+            for (x, y) in (400..900).flat_map(|y| (700..1200).map(move |x| (x, y))).filter(|(x, _)| x / 60 % 3 != 0) {
+                depth[of(x, y)] = 0.1 / 8.3;
+            }
+            for (x, y) in (500..560).flat_map(|y| (950..1010).map(move |x| (x, y))) {
+                depth[of(x, y)] = 0.1 / 8.5;
+                light[of(x, y)] = [20.0, 20.0, 20.0, 1.0];
+            }
+            for (x, y) in (0..H).flat_map(|y| (940 + moved..945 + moved).map(move |x| (x, y))) {
+                depth[of(x, y)] = 0.1 / 8.0;
+                light[of(x, y)] = dark;
+            }
+            let Some((_, lit)) = two_frames((W, H), &depth, &light, &depth) else { return };
+            found.push((516..540).map(|y| lit[of(942 + moved, y)][1]).sum::<f32>() / 24.0);
+        }
+        let (least, most) = found.iter().fold((f32::MAX, 0f32), |(a, b), &v| (a.min(v), b.max(v)));
+        eprintln!("desk: the bar's light as it moves by a texel each: {found:?}");
+        // The bar covers a part of the lamp, more or less of it as it moves: not all of this is a fault.
+        assert!(least > 0.0 && most < 1.3 * least, "the bar's light goes from {least} to {most} as it moves: {found:?}");
     }
 
     /// Every pass compiles: one that did not would take the stand-in away
