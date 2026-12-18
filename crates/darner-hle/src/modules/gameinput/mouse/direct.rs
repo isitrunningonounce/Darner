@@ -155,8 +155,14 @@ pub(crate) const ROWS: &[Row] = &[
     row(&["dpaddown", "dpad_down"], 0x28, 0, 0, 0, &[c::FRONTEND_DOWN, c::SCRIPT_PAD_DOWN]),
     row(&["dpadleft", "dpad_left"], 0x25, 0, 0, 0, &[c::FRONTEND_LEFT, c::SCRIPT_PAD_LEFT]),
     row(&["dpadright", "dpad_right"], 0x27, 0, 0, 0, &[c::FRONTEND_RIGHT, c::SCRIPT_PAD_RIGHT]),
-    // "Driving handbrake (A)"
-    row(&["handbrake"], 0, 0, c::VEH_HANDBRAKE, 0, &[]),
+    // "Driving handbrake (A)": at the wheel the pad's A itself (`eval_buttons`), which is the
+    // handbrake and also answers the prompts that read A there. The HANDBRAKE action alone
+    // left a gas station's services prompt (A) unanswered (a tester, 12-18), as JUMP did
+    // greeting on foot (#1153).
+    // Its built-in key is Space, as the handbrake binding's (`Bindings::handbrake_vk`): with
+    // the row unset Confirm kept Space at the wheel, so held it never pressed A for a gas
+    // station's hold prompt (a tester's log, 12-18).
+    row(&["handbrake", "driverhandbrake"], 0x20, 0, 0, 0, &[]),
     // The pilot's yaw and fire.
     row(&["flight_yaw_left", "flightyawleft"], 0, 0, 0, c::VEH_FLY_YAW_LEFT, &[]),
     row(&["flight_yaw_right", "flightyawright"], 0, 0, 0, c::VEH_FLY_YAW_RIGHT, &[]),
@@ -210,7 +216,9 @@ pub(crate) fn poll(rows_keys: &[Vec<u8>], keys: &[KeyState], mb: u32, place: Pla
     let pad_a: Vec<u8> = ROWS
         .iter()
         .zip(rows_keys)
-        .filter(|(r, _)| place == Place::OnFoot && r.names[0] == "a" && r.action(place) == 0)
+        .filter(|(r, _)| (place == Place::OnFoot && r.names[0] == "a" && r.action(place) == 0)
+            // At the wheel the handbrake key presses A (`eval_buttons`): Confirm leaves it.
+            || (place == Place::Vehicle && r.names[0] == "handbrake"))
         .flat_map(|(_, vks)| vks.iter().copied())
         .collect();
     // The same for the Crouch (B) row and Cancel: a key on both presses the pad's B on foot,
@@ -396,6 +404,24 @@ mod tests {
         assert!(drive.claimed.contains(&0x20) && drive.controls.contains(&c::FRONTEND_ACCEPT));
         // In menus Space accepts (it is a Confirm key): not held back.
         assert!(!poll(&both, &[key(0x20)], 0, Place::OnFoot, false, true).claimed.contains(&0x20));
+    }
+
+    #[test]
+    fn confirm_leaves_the_handbrake_key_to_the_pads_a_at_the_wheel() {
+        // A tester's rows: Space on Handbrake and on Confirm. At the wheel Space presses A
+        // (handbrake, and a gas station's A prompt); on foot Confirm still has it.
+        let both = keys_of(&["handbrake", "confirm"], &[0x20]);
+        assert!(!poll(&both, &[key(0x20)], 0, Place::Vehicle, true, false).claimed.contains(&0x20));
+        assert!(poll(&both, &[key(0x20)], 0, Place::OnFoot, true, false).claimed.contains(&0x20));
+    }
+
+    #[test]
+    fn an_unset_handbrake_row_is_space_and_confirm_leaves_it_at_the_wheel() {
+        // A tester's controls.ini had Space on Confirm and no handbrake line.
+        let keys = rows_keys(|names, default| {
+            if names.contains(&"confirm") { vec![0x20] } else if default != 0 { vec![default] } else { Vec::new() }
+        });
+        assert!(!poll(&keys, &[key(0x20)], 0, Place::Vehicle, true, false).claimed.contains(&0x20));
     }
 
     #[test]
