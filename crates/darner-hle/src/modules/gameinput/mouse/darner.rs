@@ -188,7 +188,10 @@ fn pad_with(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], mb: u32,
         if cfg.handbrake_vk != 0 && held(keys, mb, cfg.handbrake_vk) {
             buttons |= A;
         }
-        if (!radial || wheel_hold()) && mb & MB_RIGHT != 0 { buttons |= LEFT_SHOULDER; }
+        // The right button presses nothing at the wheel: LB there opens the weapon wheel,
+        // which the right button kept doing (a player, 12-18). The wheel has its own key, and
+        // the Classic layout leaves the right button out the same way.
+        if radial && wheel_hold() && mb & MB_RIGHT != 0 { buttons |= LEFT_SHOULDER; }
         if !radial && mb & MB_LEFT != 0 { buttons |= RIGHT_SHOULDER; }
     }
     let lt = triggers(&binds.lt, C::LeftTrigger);
@@ -629,7 +632,7 @@ mod tests {
         assert_eq!(on_foot.buttons, X | Y);
         assert_eq!((on_foot.left_y, on_foot.right_trigger), (1.0, 1.0));
         let in_vehicle = pad(&cfg, binds, &held, MB_LEFT | MB_RIGHT, true, false);
-        assert_eq!(in_vehicle.buttons, A | Y | LEFT_SHOULDER | RIGHT_SHOULDER);
+        assert_eq!(in_vehicle.buttons, A | Y | RIGHT_SHOULDER, "the right button opens no weapon wheel at the wheel");
         assert_eq!((in_vehicle.left_y, in_vehicle.right_trigger), (0.0, 1.0));
     }
 
