@@ -431,7 +431,10 @@ fn start_needs_restart(key: &str) -> bool {
 }
 
 fn start_needs_restart_with_haptics(key: &str, haptics_live: bool) -> bool {
-    !matches!(key, "display_mode" | "ds_trigger_strength" | "ds_lightbar" | "haptics_gain")
+    !matches!(
+        key,
+        "display_mode" | "ds_trigger_strength" | "ds_trigger_strength_left" | "ds_trigger_strength_right" | "ds_lightbar" | "haptics_gain"
+    )
         && !key.starts_with("panel_")
         && !(key == "ds_haptics" && haptics_live)
 }

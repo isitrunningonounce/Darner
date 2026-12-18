@@ -216,6 +216,30 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("DARNER_DS_TRIGGER_STRENGTH"),
     },
     Start {
+        key: "ds_trigger_strength_left",
+        store: Store::Menu,
+        values: &[
+            ("same", "look.intensity.same"),
+            ("strong", "look.intensity.strong"),
+            ("medium", "look.intensity.medium"),
+            ("weak", "look.intensity.weak"),
+            ("off", "menu.choice.off"),
+        ],
+        first: Some("DARNER_DS_TRIGGER_STRENGTH_LEFT"),
+    },
+    Start {
+        key: "ds_trigger_strength_right",
+        store: Store::Menu,
+        values: &[
+            ("same", "look.intensity.same"),
+            ("strong", "look.intensity.strong"),
+            ("medium", "look.intensity.medium"),
+            ("weak", "look.intensity.weak"),
+            ("off", "menu.choice.off"),
+        ],
+        first: Some("DARNER_DS_TRIGGER_STRENGTH_RIGHT"),
+    },
+    Start {
         key: "ds_lightbar",
         store: Store::Menu,
         values: &[
@@ -1059,6 +1083,15 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
     if o.key == "ds_trigger_strength" {
         crate::modules::gameinput::set_dualsense_trigger_intensity(value);
         println!("settings       menu: ds_trigger_strength -> {}", name(o.values[to].1));
+        return;
+    }
+    if let Some(right) = match o.key {
+        "ds_trigger_strength_left" => Some(false),
+        "ds_trigger_strength_right" => Some(true),
+        _ => None,
+    } {
+        crate::modules::gameinput::set_dualsense_trigger_side_intensity(right, value);
+        println!("settings       menu: {} -> {}", o.key, name(o.values[to].1));
         return;
     }
     if o.key == "ds_lightbar" {

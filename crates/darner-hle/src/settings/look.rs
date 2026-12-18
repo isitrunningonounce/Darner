@@ -375,6 +375,8 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                     "+dualsense",
                     "+ds_triggers",
                     "+ds_trigger_strength",
+                    "+ds_trigger_strength_left",
+                    "+ds_trigger_strength_right",
                     "+ds_lightbar",
                     "+ds_haptics",
                     "+haptics_gain",
@@ -3271,6 +3273,8 @@ fn view(s: &State) -> View {
                 "display_mode"
                     | "graphics_preset"
                     | "ds_trigger_strength"
+                    | "ds_trigger_strength_left"
+                    | "ds_trigger_strength_right"
                     | "ds_lightbar"
                     | "haptics_gain"
                     | "fps_line"
@@ -4584,6 +4588,8 @@ mod tests {
             "+dualsense",
             "+ds_triggers",
             "+ds_trigger_strength",
+            "+ds_trigger_strength_left",
+            "+ds_trigger_strength_right",
             "+ds_haptics",
             "+generic_pads",
             "+hid_pads",

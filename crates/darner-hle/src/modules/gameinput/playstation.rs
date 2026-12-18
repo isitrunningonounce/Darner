@@ -379,6 +379,48 @@ pub(super) fn set_live_trigger_intensity(spec: &str) {
     LIVE_TRIGGER_INTENSITY.store(intensity as u8, std::sync::atomic::Ordering::Release);
 }
 
+/// The strength words one trigger's own row takes (`same` follows the shared strength).
+const SIDE_WORDS: &[&str] = &["same", "strong", "medium", "weak", "off"];
+
+/// One trigger's own strength from F1 (`0xFE` = same as the shared strength, `0xFF` = not set
+/// live: `DARNER_DS_TRIGGER_STRENGTH_LEFT` / `_RIGHT` decide).
+static LIVE_SIDE_INTENSITY: [std::sync::atomic::AtomicU8; 2] =
+    [std::sync::atomic::AtomicU8::new(0xFF), std::sync::atomic::AtomicU8::new(0xFF)];
+
+/// A side's word as stored: `None` for `same` (or nothing), else the strength.
+fn side_of(word: Option<&str>) -> Option<super::ps5_trigger::Intensity> {
+    word.filter(|w| !w.eq_ignore_ascii_case("same"))
+        .map(|w| super::ps5_trigger::Intensity::parse(Some(w)))
+}
+
+fn configured_side_intensity(right: bool) -> Option<super::ps5_trigger::Intensity> {
+    static SIDES: std::sync::LazyLock<[Option<super::ps5_trigger::Intensity>; 2]> =
+        std::sync::LazyLock::new(|| {
+            [
+                side_of(darner_core::switch::word("DARNER_DS_TRIGGER_STRENGTH_LEFT", SIDE_WORDS)),
+                side_of(darner_core::switch::word("DARNER_DS_TRIGGER_STRENGTH_RIGHT", SIDE_WORDS)),
+            ]
+        });
+    SIDES[usize::from(right)]
+}
+
+/// The strength for the left (L2) or right (R2) trigger: its own when set, else the shared one.
+fn side_intensity(right: bool) -> super::ps5_trigger::Intensity {
+    let raw = LIVE_SIDE_INTENSITY[usize::from(right)].load(std::sync::atomic::Ordering::Acquire);
+    let own = match raw {
+        0xFF => configured_side_intensity(right),
+        0xFE => None,
+        raw => Some(super::ps5_trigger::Intensity::from_raw(raw)),
+    };
+    own.unwrap_or_else(trigger_intensity)
+}
+
+/// Updates one trigger's own strength live from F1 (`"same"` follows the shared strength).
+pub(super) fn set_live_side_intensity(right: bool, spec: &str) {
+    let raw = side_of(Some(spec)).map_or(0xFE, |i| i as u8);
+    LIVE_SIDE_INTENSITY[usize::from(right)].store(raw, std::sync::atomic::Ordering::Release);
+}
+
 /// The effects to send: the title's own effects (from the hook) when it
 /// built any this frame, otherwise the trigger levels GameInput's
 /// `SetRumble` carries, scaled by the active [`trigger_intensity`].
@@ -393,14 +435,14 @@ pub(super) fn triggers() -> Triggers {
         TriggerSetting::Demo => return title_demo_effect(),
         _ => {}
     }
-    let intensity = trigger_intensity();
-    if intensity == super::ps5_trigger::Intensity::Off {
+    let (left, right) = (side_intensity(false), side_intensity(true));
+    if left == super::ps5_trigger::Intensity::Off && right == super::ps5_trigger::Intensity::Off {
         return Triggers::default();
     }
     let raw = per_trigger(lock_triggers(&HOOKED), lock_triggers(&LEVELS));
     Triggers {
-        left: super::ps5_trigger::scale_encoded(raw.left, intensity),
-        right: super::ps5_trigger::scale_encoded(raw.right, intensity),
+        left: super::ps5_trigger::scale_encoded(raw.left, left),
+        right: super::ps5_trigger::scale_encoded(raw.right, right),
     }
 }
 
@@ -2998,4 +3040,20 @@ mod tests {
             std::thread::sleep(Duration::from_millis(8));
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_trigger_row_of_its_own_wins_and_same_follows_the_shared_strength() {
+    use super::ps5_trigger::Intensity;
+    assert_eq!(side_of(Some("same")), None);
+    assert_eq!(side_of(None), None);
+    assert_eq!(side_of(Some(" Weak ")), Some(Intensity::Weak));
+    assert_eq!(side_of(Some("off")), Some(Intensity::Off));
+    set_live_side_intensity(true, "off");
+    set_live_side_intensity(false, "same");
+    assert_eq!(side_intensity(true), Intensity::Off);
+    assert_eq!(side_intensity(false), trigger_intensity());
+    set_live_side_intensity(true, "same");
+    assert_eq!(side_intensity(true), trigger_intensity());
 }

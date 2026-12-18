@@ -297,6 +297,12 @@ pub fn set_dualsense_trigger_intensity(spec: &str) {
     playstation::set_live_trigger_intensity(spec);
 }
 
+/// Updates one adaptive trigger's own strength live from F1: the left (L2) or right (R2)
+/// trigger, `"same"` (follow the shared strength), `"strong"`, `"medium"`, `"weak"` or `"off"`.
+pub fn set_dualsense_trigger_side_intensity(right: bool, spec: &str) {
+    playstation::set_live_side_intensity(right, spec);
+}
+
 /// Releases DualSense adaptive triggers (`0x05`), stops rumble motors on all
 /// connected PlayStation and XInput pads, and stops USB PadHaptics streaming.
 /// Safe to call from any exit path (`lifecycle::end`, `kernel::exit`, crashes).

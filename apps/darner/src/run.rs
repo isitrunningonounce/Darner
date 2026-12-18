@@ -1366,7 +1366,7 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
         }
     }
     preload_menu_choices(&settings);
-    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 26] = [
+    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 28] = [
         ("controls", "DARNER_CONTROLS", |v| match v {
             "mnk" => Some("mnk"),
             "pad" => Some("pad"),
@@ -1385,6 +1385,20 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
             _ => None,
         }),
         ("ds_trigger_strength", "DARNER_DS_TRIGGER_STRENGTH", |v| match v {
+            "medium" => Some("medium"),
+            "weak" => Some("weak"),
+            "off" => Some("off"),
+            _ => None,
+        }),
+        ("ds_trigger_strength_left", "DARNER_DS_TRIGGER_STRENGTH_LEFT", |v| match v {
+            "strong" => Some("strong"),
+            "medium" => Some("medium"),
+            "weak" => Some("weak"),
+            "off" => Some("off"),
+            _ => None,
+        }),
+        ("ds_trigger_strength_right", "DARNER_DS_TRIGGER_STRENGTH_RIGHT", |v| match v {
+            "strong" => Some("strong"),
             "medium" => Some("medium"),
             "weak" => Some("weak"),
             "off" => Some("off"),
