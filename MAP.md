@@ -1,60 +1,64 @@
 # Map of the repository
 
-Where each kind of answer lives. Each line points at a file or folder and says what it answers; the answer itself is only in that file. A PR that adds, moves or removes a crate, app, tool, top-level doc or `docs/` page updates this map in the same PR. `crates/darner-core/tests/repo_map.rs` checks it.
+An index of what is where. Search this file for a topic word, then open the path: the file or folder itself is the source of truth, and this map only points at it. Each line is a path, what it holds, and the topics to search for.
+
+A PR that adds, moves or removes a crate, app, tool, top-level doc or `docs/` page updates this map in the same PR. `crates/darner-core/tests/repo_map.rs` checks it.
 
 ## Rules and status
 
-- `README.md`: What is Darner, how do I build it from source, and which runtime files does a source build need?
-- `AGENTS.md`: What must every contributor and agent do before filing an issue, opening a PR or reviewing one? Which invariants must never break?
-- `CONTRIBUTING.md`: Which checks do I run before a PR, and how do I become a triage or subsystem maintainer?
-- `CARRY.md`: Which earlier Darner features does `base-next` still lack, and how is each one carried over?
-- `PARITY.md`: What must be shown working before `base-next` replaces `main`?
-- `NOTICE.md`: Which upstream projects does Darner's code come from, and under which licences?
-- `CREDITS.md`: Who has worked on Darner?
-- `.github/PULL_REQUEST_TEMPLATE.md`: What does a PR description have to say?
+- `AGENTS.md`: rules for contributors and agents. Topics: invariants, issues, duplicates, PR gate, project goals, non-goals, reviews, verdicts, release candidates, Forgejo API.
+- `CONTRIBUTING.md`: PR rules and the checks to run before a PR. Topics: cargo checks, tests, platform gating, cache impact, maintainers, triage queues.
+- `.github/PULL_REQUEST_TEMPLATE.md`: the PR description form. Topics: should this land, cache impact, evidence, testing boxes.
+- `.github/ISSUE_TEMPLATE/`: issue forms. Topics: bug report form, feature request form.
+- `.github/CODEOWNERS`: who reviews which paths. Topics: code owners, reviewers, admin-only paths.
+- `CARRY.md`: earlier Darner features still to bring to `base-next`. Topics: port PRs, carry list, switches.
+- `PARITY.md`: checks before `base-next` replaces `main`. Topics: parity checklist, switch-over.
+- `README.md`: overview and building from source. Topics: build, runtime files, Agility SDK, DLSS, FSR, SDL3, data and cache folders, licence.
+- `NOTICE.md`: upstream projects and licences. Topics: licence, upstream, attribution.
+- `CREDITS.md`: contributors. Topics: credits, authors.
 
 ## Code
 
-- `apps/darner/`: What does each `darner` command do? Where are startup, F1 rows and profiles?
-- `crates/darner-core/`: Where do the user's files and caches live? What stops game data being written into the source tree?
-- `crates/darner-formats/`: How are console texture layouts and data formats decoded?
-- `crates/darner-game/`: What is specific to the title: its containers, build identities and code hooks?
-- `crates/darner-gpu/`: How do D3D12.X commands and GPU memory run on host D3D12? Where are compiled pipelines cached on disk?
-- `crates/darner-hle/`: How is the console's system API provided: input, audio, saves, storage?
-- `crates/darner-loader/`: How is the title's x86-64 image loaded and run in-process, and where are its patches?
-- `crates/darner-pe/`: How are PE32+ images and import libraries read?
-- `crates/darner-pipeline/`: How is the user's game data converted offline into host formats?
-- `crates/darner-shader/`: How are console shaders translated to host shaders, and what invalidates the shader cache?
-- `crates/darner-tracy/`: How do I profile Darner with Tracy?
-- `shaders/`: Where are the replacement shaders, and how is each one made?
-- `locales/`: Where are the translated UI strings?
+- `apps/darner/`: the `darner` command and app. Topics: commands, start, preload, F1 rows, profiles, mods, translate, zip-logs, play log, update check, SDK downloads.
+- `crates/darner-core/`: shared plumbing. Topics: config, user folders, cache folders, source-tree guard, logging, switches, switch registry, locales loading, supersampling, run info.
+- `crates/darner-formats/`: console data formats. Topics: texture layouts, tiling, compressed textures, audio codecs.
+- `crates/darner-game/`: title-specific code. Topics: containers, build identities, hooks, signatures, title settings, button prompts.
+- `crates/darner-gpu/`: D3D12.X on host D3D12. Topics: command lists, GPU memory, heaps, descriptors, pipelines, PSO blobs, shader cache, upscalers, DLSS, FSR, frame generation, ray tracing, HDR, overlay, F1 drawing, device removal, residency, texture streaming, memory budgets, Reflex, latency, screenshots.
+- `crates/darner-hle/`: the console system API. Topics: system modules, input, mouse, audio, saves, storage, DirectStorage, Bink video, networking, kernel, achievements, profiles, Offline Store, trainer.
+- `crates/darner-loader/`: runs the title's x86-64 image in-process. Topics: loading, relocation, imports, thunks, TLS, threads, title patches, detours, crash handling.
+- `crates/darner-pe/`: PE32+ image reading. Topics: PE layout, sections, imports, import libraries.
+- `crates/darner-pipeline/`: offline conversion of game data. Topics: asset conversion, conversion cache.
+- `crates/darner-shader/`: shader translation. Topics: DXBC, DXIL, translator, rules by hash, shader cache key, cache invalidation.
+- `crates/darner-tracy/`: profiler hooks. Topics: Tracy, profiling, zones.
+- `shaders/`: replacement shaders. Topics: replacement HLSL, shaders by hash.
+- `locales/`: translated UI strings. Topics: translations, languages, i18n.
 
 ## Tools
 
-- `tools/audio-tests/`: How do I run the audio tests away from Windows?
-- `tools/bench-kit/`: Which save and route does a repeatable benchmark use?
-- `tools/descriptor_locks.rs`: How does descriptor lock contention compare across modes?
-- `tools/frame-report/`: How do two frame timing windows from a log compare?
-- `tools/measure/`: How is one measured scene run turned into a shareable report?
-- `tools/offline-store/`: How are the Offline Store launchers packaged?
-- `tools/pr-groups/`: Which open PRs should be reviewed together?
-- `tools/queue-report/`: When were GPU commands recorded and submitted?
+- `tools/audio-tests/`: audio tests that run away from Windows. Topics: audio, codecs, tests.
+- `tools/bench-kit/`: inputs for repeatable benchmarks. Topics: benchmark save, routes.
+- `tools/descriptor_locks.rs`: descriptor lock benchmark. Topics: lock contention, descriptors.
+- `tools/frame-report/`: compares frame timing windows from a log. Topics: frame times, percentiles, compare runs.
+- `tools/measure/`: turns a measured scene run into a report. Topics: measurement, PresentMon, redacted report.
+- `tools/offline-store/`: packaging for the Offline Store launchers. Topics: Offline Store, launchers.
+- `tools/pr-groups/`: groups open PRs to review together. Topics: PR review, overlap.
+- `tools/queue-report/`: when GPU work was recorded and submitted. Topics: queue timing, submission.
 
 ## Player and developer docs
 
-- `docs/setup-and-quickstart.md`: How do I set up Darner on Windows and move my saves?
-- `docs/linux-proton.md`: How do I run Darner through Steam on Linux?
-- `docs/building-on-linux.md`: How do I build and test Darner on Linux?
-- `docs/releases.md`: Where do releases come from and what is in one?
-- `docs/controls-and-input.md`: How do mouse and keyboard, pads and `controls.ini` work?
-- `docs/controls-actions.md`: Which key does each game action have, and how do I rebind it?
-- `docs/controls.example.ini`: What does a `controls.ini` look like?
-- `docs/launchers/`: Which Windows launchers exist, and when would I use one?
-- `docs/environment-variables.md`: Which `darner.exe` commands and `DARNER_*` switches exist, and what does each do?
-- `docs/troubleshooting-and-crashes.md`: What does an exit code or crash address mean, and where are the logs?
-- `docs/faq.md`: What do players ask most often?
-- `docs/achievements.md`: How do achievements unlock and where is progress kept?
-- `docs/f1-benchmark.md`: How does the F1 benchmark pick settings?
-- `docs/dstorage-submit-benchmark.md`: How do I run the pending-command capacity benchmark?
-- `docs/offline-store.md`: What does the Offline Store do for a player?
-- `docs/offline-store-api.md`: How is the Offline Store built and integrated?
+- `docs/setup-and-quickstart.md`: Windows setup. Topics: install, folders, consoles, laptop GPU, save migration.
+- `docs/linux-proton.md`: playing through Steam on Linux. Topics: Proton, Steam, Steam Deck.
+- `docs/building-on-linux.md`: building and testing on Linux. Topics: cargo-xwin, cross-compile, Wine tests.
+- `docs/releases.md`: releases. Topics: what a release is, downloads, release names, updating, update notice, bug reports, zip-logs.
+- `docs/controls-and-input.md`: controls. Topics: mouse and keyboard, pads, DualSense, SDL, `controls.ini`, mods folder, trainer.
+- `docs/controls-actions.md`: game actions and keys. Topics: key bindings, shared buttons.
+- `docs/controls.example.ini`: an example `controls.ini`. Topics: controls file.
+- `docs/launchers/`: optional Windows launcher scripts. Topics: launchers, shortcuts, batch files.
+- `docs/environment-variables.md`: commands and switches. Topics: `darner.exe` commands, `DARNER_*` switches, options.
+- `docs/troubleshooting-and-crashes.md`: troubleshooting. Topics: exit codes, crash addresses, logs, `crashes.log`, device removal.
+- `docs/faq.md`: common player questions. Topics: FAQ.
+- `docs/achievements.md`: achievements. Topics: unlocks, progress, pause menu.
+- `docs/f1-benchmark.md`: the F1 settings benchmark. Topics: settings advisor, tuning, settings profiles.
+- `docs/dstorage-submit-benchmark.md`: a DirectStorage benchmark. Topics: pending commands, capacity.
+- `docs/offline-store.md`: the Offline Store for players. Topics: Store, unlocks.
+- `docs/offline-store-api.md`: the Offline Store for developers. Topics: catalogue, commerce bindings, ownership.

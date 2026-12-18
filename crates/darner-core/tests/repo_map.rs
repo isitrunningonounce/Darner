@@ -54,7 +54,11 @@ fn required_paths(root: &Path) -> BTreeSet<String> {
         }
     }
     for (name, is_dir) in entries(root, "tools") {
-        required.insert(if is_dir { format!("tools/{name}/") } else { format!("tools/{name}") });
+        required.insert(if is_dir {
+            format!("tools/{name}/")
+        } else {
+            format!("tools/{name}")
+        });
     }
     for (dir, prefix) in [("docs", "docs/"), (".", "")] {
         for (name, is_dir) in entries(root, dir) {
@@ -85,12 +89,18 @@ fn map_names_every_crate_tool_and_doc_and_nothing_missing() {
 
     let mut problems = Vec::new();
     for path in &missing {
-        problems.push(format!("not in MAP.md: {path} (add a line saying what it answers)"));
+        problems.push(format!(
+            "not in MAP.md: {path} (add a line: what it holds and its topics)"
+        ));
     }
     for path in &gone {
         problems.push(format!("MAP.md names a path that does not exist: {path}"));
     }
-    assert!(problems.is_empty(), "MAP.md is out of date:\n  {}", problems.join("\n  "));
+    assert!(
+        problems.is_empty(),
+        "MAP.md is out of date:\n  {}",
+        problems.join("\n  ")
+    );
 }
 
 #[test]
