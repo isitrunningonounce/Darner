@@ -15,6 +15,7 @@ Thank you for helping improve `darner`! Because this project moves fast across W
    Clearly state whether a change was tested in-game (and on which GPU/driver/OS) or unit-tested only.
 5. **Respect `blobs.rs` scoping.** Native Windows PSO blobs must stay scoped by adapter, driver version, and PIX mode (`legacy_windows_blobs_are_ignored_and_incomplete_identity_reuses_only_memory` must pass).
 6. **Zero copyrighted or binary files.** Never commit `.exe`, `.dll`, `.pdb`, game files, dumps, keys, or piracy/repack links. All contributions are licensed under **GPL-3.0-or-later**.
+7. **Keep `MAP.md` current.** A PR that adds, moves or removes a crate, folder or doc updates `MAP.md` in the same PR; `crates/darner-core/tests/repo_map.rs` checks it.
 
 ## Becoming a Triage or Subsystem Maintainer
 Active contributors with a track record of clean, well-tested PRs or accurate log triage may be invited to:

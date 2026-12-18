@@ -41,4 +41,5 @@
 - [ ] Focused on **one** clear fix or feature (no unrelated refactors, mega-PR bundles, or unreviewed AI dumps)
 - [ ] Every changed line reviewed by the author; no duplicate dependencies or broken `locales/*.json`
 - [ ] No binary files (`.exe`, `.dll`, `.pdb`), copyrighted game assets, dumps, or third-party repack links
+- [ ] `MAP.md` updated if this PR adds, moves or removes a crate, folder or doc
 - [ ] Preserves native Windows PSO blob scoping in `crates/darner-gpu/src/pipeline/blobs.rs`
