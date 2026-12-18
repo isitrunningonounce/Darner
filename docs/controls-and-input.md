@@ -180,6 +180,8 @@ Without extra files, `darner.exe` reads pads through **XInput**, which only sees
 
 Without SDL3, Darner's own generic reader picks up many such pads, but with no rumble and only the buttons it knows. With `SDL3.dll` the same pad gets rumble and, where SDL knows them, its extra back buttons: a player's 8BitDo Ultimate 2C got both over Bluetooth, and over its 2.4 GHz dongle when started in D-input mode (hold B while powering on). Pads in X-input mode have rumble without SDL3 but no extra buttons, since XInput has no place for them.
 
+PlayStation pads (DualSense, DualShock 4) don't need `SDL3.dll`: with it, SDL reads them too, and they lose the adaptive triggers and light bar (see section 2).
+
 `darner.exe` can read those through **SDL3**'s gamepad API. It loads `SDL3.dll` at startup if the file is there; the package does not ship it.
 
 1. Download the official Windows build from the [SDL releases](https://github.com/libsdl-org/SDL/releases): `SDL3-<version>-win32-x64.zip` (darner is built against SDL 3.4's headers; take a 3.4.x or newer release).
