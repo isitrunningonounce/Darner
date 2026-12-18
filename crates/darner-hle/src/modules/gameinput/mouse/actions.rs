@@ -149,6 +149,16 @@ const PAD_TOO: &[(&str, u32)] = &[
     ("special_ability", super::LEFT_STICK | super::RIGHT_STICK),
 ];
 
+/// On-foot action rows that press only their pad button there, not the action: the
+/// button does the same thing and also answers the prompts that read it (a tester 12-18:
+/// Space on Jump (on foot) left a focus menu's "Defuse [Space]" unanswered, Ctrl on Crouch
+/// (on foot) the close-up read view's Exit), as the pad-button rows do (#1153).
+const PAD_ONLY: &[(&str, u32)] = &[
+    ("jump_on_foot", super::A),
+    ("crouch_on_foot", super::B),
+    ("take_cover", super::RIGHT_SHOULDER),
+];
+
 /// The game actions' keys at `place`: every key bound to an action that has a
 /// control there is claimed (held or not, so a key half-way through a press
 /// never reaches the pad), and the held ones' controls are held. Nothing
@@ -169,6 +179,12 @@ pub(crate) fn poll(cfg: &Bindings, keys: &[KeyState], mb: u32, place: Place, hoo
             }
         }
         if vks.iter().any(|&vk| bound_vk_held(keys, mb, vk)) {
+            if let Some(&(_, bits)) = PAD_ONLY.iter().find(|(key, _)| *key == action.key)
+                && place == Place::OnFoot
+            {
+                held.buttons |= bits;
+                continue;
+            }
             if !held.controls.contains(&c) {
                 held.controls.push(c);
             }

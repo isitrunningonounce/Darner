@@ -138,8 +138,9 @@ pub(crate) const ROWS: &[Row] = &[
     // and every prompt that reads it (studying an animal did nothing with CONTEXT alone,
     // a tester 12-18).
     row(&["interact"], b'E', 0, 0, 0, &[c::FRONTEND_RIGHT, c::SCRIPT_PAD_RIGHT]),
-    // "Cover / Next inventory (RB)"
-    row(&["rb", "cover"], b'Q', c::COVER, 0, 0, &[c::FRONTEND_RB, c::SCRIPT_RB]),
+    // "Cover / Next inventory (RB)": on foot the pad's RB itself (cover, and the prompts
+    // that read RB).
+    row(&["rb", "cover"], b'Q', 0, 0, 0, &[c::FRONTEND_RB, c::SCRIPT_RB]),
     // "Sprint / Horn (LS)"
     row(&["ls", "crouch"], 0x11, c::SPRINT, 0, 0, &[c::FRONTEND_LS, c::SCRIPT_LS]),
     // "Look behind (RS)": on foot the pad's RS itself (a thrown item's arc, shown on this
@@ -148,7 +149,9 @@ pub(crate) const ROWS: &[Row] = &[
     // "Focus / Special (LS+RS)"
     row(&["focus"], 0, c::SPECIAL_ABILITY, 0, 0, &[]),
     // "D-pad Up (Phone)"
-    row(&["dpadup", "dpad_up"], 0x26, c::PHONE, c::PHONE, 0, &[c::FRONTEND_UP, c::SCRIPT_PAD_UP]),
+    // On foot the pad's D-pad Up itself: tapped it takes the phone out, held it opens an
+    // app (the PHONE action alone only ever tapped, a tester 12-18).
+    row(&["dpadup", "dpad_up"], 0x26, 0, c::PHONE, 0, &[c::FRONTEND_UP, c::SCRIPT_PAD_UP]),
     row(&["dpaddown", "dpad_down"], 0x28, 0, 0, 0, &[c::FRONTEND_DOWN, c::SCRIPT_PAD_DOWN]),
     row(&["dpadleft", "dpad_left"], 0x25, 0, 0, 0, &[c::FRONTEND_LEFT, c::SCRIPT_PAD_LEFT]),
     row(&["dpadright", "dpad_right"], 0x27, 0, 0, 0, &[c::FRONTEND_RIGHT, c::SCRIPT_PAD_RIGHT]),
@@ -210,7 +213,9 @@ pub(crate) fn poll(rows_keys: &[Vec<u8>], keys: &[KeyState], mb: u32, place: Pla
     let pad_a: Vec<u8> = ROWS
         .iter()
         .zip(rows_keys)
-        .filter(|(r, _)| place == Place::OnFoot && r.names[0] == "a" && r.action(place) == 0)
+        .filter(|(r, _)| (place == Place::OnFoot && r.names[0] == "a" && r.action(place) == 0)
+            // At the wheel the handbrake key presses A (`eval_buttons`): Confirm leaves it.
+            || (place == Place::Vehicle && r.names[0] == "handbrake"))
         .flat_map(|(_, vks)| vks.iter().copied())
         .collect();
     // The same for the Crouch (B) row and Cancel: a key on both presses the pad's B on foot,
@@ -396,6 +401,15 @@ mod tests {
         assert!(drive.claimed.contains(&0x20) && drive.controls.contains(&c::FRONTEND_ACCEPT));
         // In menus Space accepts (it is a Confirm key): not held back.
         assert!(!poll(&both, &[key(0x20)], 0, Place::OnFoot, false, true).claimed.contains(&0x20));
+    }
+
+    #[test]
+    fn confirm_leaves_the_handbrake_key_to_the_pads_a_at_the_wheel() {
+        // A tester's rows: Space on Handbrake and on Confirm. At the wheel Space presses A
+        // (handbrake, and a gas station's A prompt); on foot Confirm still has it.
+        let both = keys_of(&["handbrake", "confirm"], &[0x20]);
+        assert!(!poll(&both, &[key(0x20)], 0, Place::Vehicle, true, false).claimed.contains(&0x20));
+        assert!(poll(&both, &[key(0x20)], 0, Place::OnFoot, true, false).claimed.contains(&0x20));
     }
 
     #[test]
