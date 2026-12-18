@@ -1699,6 +1699,182 @@ mod tests {
         }
     }
 
+    /// The keep and the place, run on the card: a lamp of one texel 10 m away in front of the
+    /// sky. Its cell's light is at the lamp wherever in the cell it shows. Placed by the cell's
+    /// middle texel it was at the lamp there, and 1000 m away one texel beside it.
+    #[test]
+    fn a_lamps_light_is_placed_at_the_lamp() {
+        use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
+        use windows::Win32::Graphics::Dxgi::Common::*;
+        use windows::core::Interface;
+        const W: u32 = 320;
+        const H: u32 = 180;
+        let mut device: Option<ID3D12Device> = None;
+        // SAFETY: plain device creation on the default adapter.
+        if unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device) }.is_err() {
+            eprintln!("skipped: no D3D12 device");
+            return;
+        }
+        let device = device.expect("a device");
+        let resource = |heap, dimension, (width, height), format, flags, state| -> ID3D12Resource {
+            let buffer = dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
+            let desc = D3D12_RESOURCE_DESC {
+                Dimension: dimension,
+                Width: width,
+                Height: height,
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                Format: format,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Layout: if buffer { D3D12_TEXTURE_LAYOUT_ROW_MAJOR } else { D3D12_TEXTURE_LAYOUT_UNKNOWN },
+                Flags: flags,
+                ..Default::default()
+            };
+            let mut made = None;
+            // SAFETY: a plain creation.
+            unsafe {
+                device
+                    .CreateCommittedResource(
+                        &D3D12_HEAP_PROPERTIES { Type: heap, ..Default::default() },
+                        D3D12_HEAP_FLAG_NONE,
+                        &desc,
+                        state,
+                        None,
+                        &mut made,
+                    )
+                    .expect("a resource");
+            }
+            made.expect("a resource")
+        };
+        let buffer = |heap, bytes, flags, state| {
+            resource(heap, D3D12_RESOURCE_DIMENSION_BUFFER, (bytes, 1), DXGI_FORMAT_UNKNOWN, flags, state)
+        };
+        let uav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        let common = D3D12_RESOURCE_STATE_COMMON;
+
+        // Where the light of the cell in the middle is put, the lamp at texel `lamp` of it.
+        let placed = |lamp: (u32, u32)| -> [f32; 4] {
+            let pass = make(&device, |bytes| Some(buffer(D3D12_HEAP_TYPE_DEFAULT, bytes, uav, common))).expect("the passes");
+            let at = ((18 * 5 + lamp.1) * W + 32 * 5 + lamp.0) as usize;
+            // The depth is near / z: the sky at 1000 m, the lamp at 10 m.
+            let mut depth = vec![1e-4f32; (W * H) as usize];
+            depth[at] = 0.01;
+            let mut light = vec![[0.05f32, 0.05, 0.05, 1.0]; (W * H) as usize];
+            light[at] = [20.0, 20.0, 20.0, 1.0];
+            let depth_bytes = u64::from(W * H) * 4;
+            let light_bytes = u64::from(W * H) * 16;
+            let up = buffer(D3D12_HEAP_TYPE_UPLOAD, depth_bytes + light_bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+            let back = buffer(D3D12_HEAP_TYPE_READBACK, 16, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+            let texture = |format, flags| {
+                resource(D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DIMENSION_TEXTURE2D, (u64::from(W), H), format, flags, D3D12_RESOURCE_STATE_COPY_DEST)
+            };
+            let depth_image = texture(DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_NONE);
+            let light_image = texture(DXGI_FORMAT_R32G32B32A32_FLOAT, uav);
+            let mut words = [0u32; WORDS];
+            for (to, v) in words.iter_mut().zip([0.8f32, 0.0, 0.0, 0.6, 0.1, 0.45]) {
+                *to = v.to_bits();
+            }
+            (words[6], words[7], words[8]) = (W, H, 0.04f32.to_bits());
+            // SAFETY: everything below lives until the fence says the card is done; the copies
+            // stay inside the buffers made above, whose row pitches are multiples of 256.
+            unsafe {
+                let mut to = std::ptr::null_mut();
+                up.Map(0, None, Some(&mut to)).expect("mapped");
+                std::ptr::copy_nonoverlapping(light.as_ptr().cast::<u8>(), to.cast::<u8>(), light_bytes as usize);
+                std::ptr::copy_nonoverlapping(depth.as_ptr().cast::<u8>(), to.cast::<u8>().add(light_bytes as usize), depth_bytes as usize);
+                up.Unmap(0, None);
+
+                let heap: ID3D12DescriptorHeap = device
+                    .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                        Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                        NumDescriptors: 2,
+                        Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                        ..Default::default()
+                    })
+                    .expect("a heap");
+                let step = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                let cpu = heap.GetCPUDescriptorHandleForHeapStart();
+                let gpu = heap.GetGPUDescriptorHandleForHeapStart();
+                device.CreateShaderResourceView(&depth_image, None, cpu);
+                device.CreateUnorderedAccessView(&light_image, None, None, D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu.ptr + step as usize });
+
+                let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default()).expect("a queue");
+                let alloc: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).expect("an allocator");
+                let list: ID3D12GraphicsCommandList =
+                    device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &alloc, None).expect("a list");
+                let fill = |image: &ID3D12Resource, format, offset, texel: u32| {
+                    let mut dst = D3D12_TEXTURE_COPY_LOCATION {
+                        pResource: std::mem::ManuallyDrop::new(Some(image.clone())),
+                        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+                    };
+                    let mut src = D3D12_TEXTURE_COPY_LOCATION {
+                        pResource: std::mem::ManuallyDrop::new(Some(up.clone())),
+                        Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                            PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                                Offset: offset,
+                                Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: W, Height: H, Depth: 1, RowPitch: W * texel },
+                            },
+                        },
+                    };
+                    list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
+                    std::mem::ManuallyDrop::drop(&mut dst.pResource);
+                    std::mem::ManuallyDrop::drop(&mut src.pResource);
+                };
+                fill(&light_image, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16);
+                fill(&depth_image, DXGI_FORMAT_R32_FLOAT, light_bytes, 4);
+                let turn = |r: &ID3D12Resource, before, after| {
+                    let mut barrier = D3D12_RESOURCE_BARRIER {
+                        Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+                        Anonymous: D3D12_RESOURCE_BARRIER_0 {
+                            Transition: std::mem::ManuallyDrop::new(D3D12_RESOURCE_TRANSITION_BARRIER {
+                                pResource: std::mem::ManuallyDrop::new(Some(r.clone())),
+                                Subresource: D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                                StateBefore: before,
+                                StateAfter: after,
+                            }),
+                        },
+                        ..Default::default()
+                    };
+                    list.ResourceBarrier(std::slice::from_ref(&barrier));
+                    std::mem::ManuallyDrop::drop(&mut (*barrier.Anonymous.Transition).pResource);
+                };
+                turn(&light_image, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                turn(&depth_image, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                list.SetDescriptorHeaps(&[Some(heap.clone())]);
+                list.SetComputeRootSignature(&pass.root);
+                list.SetComputeRoot32BitConstants(0, WORDS as u32, words.as_ptr().cast(), 0);
+                list.SetComputeRootDescriptorTable(1, gpu);
+                list.SetComputeRootDescriptorTable(2, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: gpu.ptr + u64::from(step) });
+                list.SetComputeRootUnorderedAccessView(3, pass.cells.GetGPUVirtualAddress());
+                list.SetComputeRootUnorderedAccessView(4, pass.points.GetGPUVirtualAddress());
+                for (pso, x, y) in [(&pass.keep, 8, 9), (&pass.mean, 1, 1), (&pass.place, 8, 9)] {
+                    list.SetPipelineState(pso);
+                    list.Dispatch(x, y, 1);
+                    uav_barrier(&list);
+                }
+                turn(&pass.cells, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                list.CopyBufferRegion(&back, 0, &pass.cells, (CELLS + 1 + 18 * 64 + 32) * 16, 16);
+                list.Close().expect("closed");
+                queue.ExecuteCommandLists(&[Some(list.cast().expect("a list"))]);
+                let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).expect("a fence");
+                queue.Signal(&fence, 1).expect("signalled");
+                // Without an event the call returns when the fence is reached.
+                fence.SetEventOnCompletion(1, windows::Win32::Foundation::HANDLE::default()).expect("done");
+                let mut from = std::ptr::null_mut();
+                back.Map(0, None, Some(&mut from)).expect("mapped");
+                let found = from.cast::<[f32; 4]>().read_unaligned();
+                back.Unmap(0, None);
+                found
+            }
+        };
+        for lamp in [(2, 2), (1, 2), (4, 4), (0, 0)] {
+            let [_, _, z, _] = placed(lamp);
+            assert!((9.0..12.0).contains(&z), "the lamp at texel {lamp:?} of its cell, 10 m away: its light is put {z} m away");
+        }
+    }
+
     /// Every pass compiles: one that did not would take the stand-in away
     /// at the first frame (and the one without a depth, itself alone).
     #[test]
