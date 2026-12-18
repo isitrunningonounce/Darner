@@ -1,6 +1,103 @@
 use super::*;
 use crate::emit::{REFLECTION_KEEP_MASK, USER_REFLECTION_FRAME, USER_REFLECTION_RESOLVE};
 
+// CS_ScreenProbes_TemporalResolve_ReflectiveCaustics (34fb51b8a0312e82).
+// The title writes signed depth at 0x143c: stencil bit 2 selects -depth
+// (probe) or +depth (ray, even if later culled). Its previous depth at t1+1
+// is normally used as an absolute value. Keep the sign for reflection history
+// only: t1+5 shares the previous lighting input including RR's rate scaling.
+pub(super) const PROBE_RESOLVE: [u8; 16] = [
+    0xa3, 0xab, 0x37, 0xda, 0x54, 0x8f, 0xfa, 0x81, 0x1c, 0x93, 0x77, 0x35, 0xc8, 0xfe, 0x80, 0x58,
+];
+
+// In Gather order, the original tests of the four normal/depth-validated weights.
+const TAP_TESTS: [(usize, u8); 4] = [(0x1530, 29), (0x1528, 33), (0x1520, 23), (0x1500, 11)];
+
+pub(super) struct ProbeTaps {
+    weights: [V; 4],
+    any: V,
+}
+
+// Only the reflection RGB dot products. The other temporal paths use the
+// original weights, even when they share a register with this one.
+fn probe_tap(offset: usize) -> Option<usize> {
+    match offset {
+        0x15c4 | 0x15c8 | 0x15e0 => Some(0),
+        0x15a0 | 0x15a8 | 0x15d0 => Some(1),
+        0x1564 | 0x1568 | 0x15a4 => Some(2),
+        0x1584 | 0x1588 | 0x15c0 => Some(3),
+        _ => None,
+    }
+}
+
+impl Lower<'_> {
+    // At the red history gather use the identical reprojected coordinates,
+    // offsets and sampler for the sign test. No host resource or frame index.
+    pub(super) fn probe_taps(&mut self, block: usize, args: &[V]) -> Result<ProbeTaps, Why> {
+        let param = self.x.native.layout.iter().position(|r| {
+            r.root == RootType::Table && r.slot == 1 && r.table_offset_dwords == 8
+        }).ok_or("probe depth table")?;
+        let Val::I32(base) = self.user(param, 0) else { return Err("probe depth base") };
+        let c = self.cur;
+        let offset = self.s.m.i32(32);
+        let address = self.s.m.bin(c, Bin::Add, base, offset);
+        let index = self.heap_slot(RootType::Table, address, false);
+        self.slot_entries.insert((1, 1));
+        let mut depth_args = args.to_vec();
+        depth_args[0] = self.s.heap_handle(c, index, false, false, (2, 0x409));
+        let depths = self.s.op(c, "textureGather.f32", Attr::ReadOnly, self.s.t.res_ret, 73, &depth_args);
+
+        let zero = self.s.m.f32(0);
+        let one = self.s.m.f32(1.0f32.to_bits());
+        let mut weights = [zero; 4];
+        let mut sum = zero;
+        let mut all = self.s.m.bool(true);
+        for (k, (at, reg)) in TAP_TESTS.into_iter().enumerate() {
+            let src = self.x.p.blocks[block].insts.iter()
+                .find(|i| i.machine.offset == at && i.name() == "v_cmp_lt_f32")
+                .and_then(|i| i.read(Reg::V(reg))).ok_or("probe tap weight")?;
+            let w = self.float_of(src)?;
+            let d = self.s.m.extract(c, depths, k as u32);
+            let valid = self.s.m.cmp(c, pred::OLT, d, zero);
+            all = self.s.m.bin(c, Bin::And, all, valid);
+            weights[k] = self.s.m.select(c, valid, w, zero);
+            sum = self.s.m.bin(c, Bin::Add, sum, weights[k]);
+        }
+        // Leave an all-probe footprint unchanged. No surviving weight means
+        // current probe only. Keep the divisor safe even on inactive lanes.
+        let any = self.s.m.cmp(c, pred::OGT, sum, zero);
+        let divisor = self.s.m.select(c, any, sum, one);
+        for w in &mut weights {
+            let normal = self.s.m.bin(c, Bin::SDiv, *w, divisor);
+            *w = self.s.m.select(c, all, *w, normal);
+        }
+        Ok(ProbeTaps { weights, any })
+    }
+
+    pub(super) fn probe_multiplier(&mut self, offset: usize, original: V) -> V {
+        let Some(taps) = &self.probe_taps else { return original };
+        if offset == 0x15cc {
+            // Final history coefficient before the three lerps at 0x1624..0x162c.
+            let zero = self.s.m.f32(0);
+            return self.s.m.select(self.cur, taps.any, original, zero);
+        }
+        probe_tap(offset).map_or(original, |k| taps.weights[k])
+    }
+}
+
+#[test]
+fn probe_gather_uses_one_weight_per_rgb_triplet() {
+    for (colour, offsets) in [
+        ("red", [0x15c8, 0x15a0, 0x1564, 0x1584]),
+        ("green", [0x15c4, 0x15a8, 0x1568, 0x1588]),
+        ("blue", [0x15e0, 0x15d0, 0x15a4, 0x15c0]),
+    ] {
+        assert_eq!(offsets.map(probe_tap), [Some(0), Some(1), Some(2), Some(3)], "{colour}");
+    }
+    assert_eq!(probe_tap(0x15bc), None);
+    assert_eq!(probe_tap(0x1848), None);
+}
+
 const OPAQUE_RESOLVE: [u8; 16] = [
     0xcd, 0x20, 0x65, 0xfd, 0xd2, 0x92, 0x7b, 0x7a, 0x24, 0x73, 0xaa, 0x25, 0xd6, 0x88, 0xcf, 0x14,
 ];

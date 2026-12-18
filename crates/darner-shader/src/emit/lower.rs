@@ -121,11 +121,11 @@ enum Stop {
 #[derive(Clone, Copy, Default)]
 struct LowerSettings {
     ray_budget_mask: bool,
+    probe_history: bool,
     rr_packed_word: bool,
     resolve_store: Option<(usize, reflection_color::Resolve)>,
     sample_cycle: Option<super::SampleCycle>,
     ray_numbers: Option<super::RayPass>,
-    reflection_dither: bool,
     glass_smudge: Option<glass_smudge::Plan>,
 }
 
@@ -142,11 +142,11 @@ pub(super) fn lower_container(parts: &Parts, digest: [u8; 16]) -> Result<Lowered
         ray_budget_mask: super::rr_enabled()
             && digest == super::RAY_BUDGET_CULL
             && parts.native.stage == HwStage::Cs,
+        probe_history: parts.native.stage == HwStage::Cs && digest == reflection_color::PROBE_RESOLVE,
         rr_packed_word: true,
         resolve_store: reflection_color::table(parts, digest),
         sample_cycle: super::sample_cycle(digest).filter(|_| parts.native.stage == HwStage::Cs),
         ray_numbers: super::ray_numbers(digest).filter(|_| parts.native.stage == HwStage::Cs),
-        reflection_dither: super::reflection_dither(digest) && parts.native.stage == HwStage::Cs,
         glass_smudge: glass_smudge::detect(parts),
     };
     match lower_with_settings(parts, settings) {
@@ -169,11 +169,11 @@ fn lower_with_settings(parts: &Parts, settings: LowerSettings) -> Result<Lowered
         LIVE_QUADS.set([0; 2]);
         let mut lower = Lower::new(parts, &fixed, &bad, &ask, &together, &wavewise);
         lower.ray_budget_mask = settings.ray_budget_mask;
+        lower.probe_history = settings.probe_history;
         lower.rr_packed_word = settings.rr_packed_word;
         lower.resolve_store = settings.resolve_store;
         lower.sample_cycle = settings.sample_cycle;
         lower.ray_numbers = settings.ray_numbers;
-        lower.reflection_dither = settings.reflection_dither;
         lower.glass_smudge = settings.glass_smudge;
         if lower.glass_smudge.is_some() && !lower.s.inputs.iter().any(|e| e.kind == 3) {
             let row = lower.s.inputs.iter().filter_map(|e| e.row).map(|r| r + 1).max().unwrap_or(0);
@@ -709,11 +709,12 @@ struct Lower<'a> {
     /// a host wave takes over its own lanes wherever they stand ([`super::own_bits`]).
     own_bits: super::own_bits::OwnBits,
     ray_budget_mask: bool,
+    probe_history: bool,
+    probe_taps: Option<reflection_color::ProbeTaps>,
     rr_packed_word: bool,
     resolve_store: Option<(usize, reflection_color::Resolve)>,
     sample_cycle: Option<super::SampleCycle>,
     ray_numbers: Option<super::RayPass>,
-    reflection_dither: bool,
     glass_smudge: Option<glass_smudge::Plan>,
     /// The console lane (0..63) of this thread, made in the entry block.
     clane: Option<V>,
@@ -3284,11 +3285,12 @@ impl<'a> Lower<'a> {
             together,
             wavewise,
             ray_budget_mask: false,
+            probe_history: false,
+            probe_taps: None,
             rr_packed_word: false,
             resolve_store: None,
             sample_cycle: None,
             ray_numbers: None,
-            reflection_dither: false,
             glass_smudge: None,
             gone_slot,
             gone_own: None,
@@ -11134,6 +11136,7 @@ impl<'a> Lower<'a> {
                         self.glass_smudge_mul(sb, si, m)?
                     }
                     "v_mul_legacy_f32" => {
+                        let bb = self.probe_multiplier(inst.machine.offset, bb);
                         let m = self.legacy_mul(inst, a, bb);
                         let m = if let Some(first) = self.darkening.color_first(&inst.machine) {
                             let color = if first { a } else { bb };
@@ -11325,6 +11328,7 @@ impl<'a> Lower<'a> {
                 };
                 let r = match name {
                     "v_fmac_f32" => {
+                        let bb = self.probe_multiplier(inst.machine.offset, bb);
                         let a = if self.darkening.overlay.is_some_and(|rgb| rgb.contains(&inst.machine.offset)) {
                             let factor = self.s.m.f32(self.darkening.factor.to_bits());
                             self.s.m.bin(c, Bin::Mul, a, factor)
@@ -13500,20 +13504,6 @@ impl<'a> Lower<'a> {
         } else {
             r
         };
-        // The material mask pass sets stencil bit 2 (no ray) where its roughness and view
-        // term is above an interleaved gradient noise. With the title's reflection denoiser
-        // disabled under DARNER_RR=1, those dithered holes are not filled by any pass and create
-        // grainy steep-angle floor reflections, so keep bit 2 only where the term reaches 1.
-        let r = if self.reflection_dither
-            && super::REFLECTION_DITHER_TESTS.contains(&inst.machine.offset)
-            && inst.name() == "v_cmp_gt_f32"
-        {
-            let term = self.fsrc(inst, 0)?;
-            let one = self.s.m.f32(1.0f32.to_bits());
-            self.s.m.cmp(self.cur, pred::OGE, term, one)
-        } else {
-            r
-        };
         self.lane_bits_for(inst, r);
         Ok(())
     }
@@ -14593,6 +14583,9 @@ impl<'a> Lower<'a> {
                     let mut rs = Vec::new();
                     for &sh in &shs {
                         args[1] = sh;
+                        if self.probe_history && inst.machine.offset == 0x1508 && opcode == 73 {
+                            self.probe_taps = Some(self.probe_taps(b, &args)?);
+                        }
                         rs.push(self.s.op(c, op_name, Attr::ReadOnly, self.s.t.res_ret, opcode, &args));
                     }
                     rs
