@@ -159,7 +159,10 @@ pub(crate) const ROWS: &[Row] = &[
     // handbrake and also answers the prompts that read A there. The HANDBRAKE action alone
     // left a gas station's services prompt (A) unanswered (a tester, 12-18), as JUMP did
     // greeting on foot (#1153).
-    row(&["handbrake"], 0, 0, 0, 0, &[]),
+    // Its built-in key is Space, as the handbrake binding's (`Bindings::handbrake_vk`): with
+    // the row unset Confirm kept Space at the wheel, so held it never pressed A for a gas
+    // station's hold prompt (a tester's log, 12-18).
+    row(&["handbrake", "driverhandbrake"], 0x20, 0, 0, 0, &[]),
     // The pilot's yaw and fire.
     row(&["flight_yaw_left", "flightyawleft"], 0, 0, 0, c::VEH_FLY_YAW_LEFT, &[]),
     row(&["flight_yaw_right", "flightyawright"], 0, 0, 0, c::VEH_FLY_YAW_RIGHT, &[]),
@@ -410,6 +413,15 @@ mod tests {
         let both = keys_of(&["handbrake", "confirm"], &[0x20]);
         assert!(!poll(&both, &[key(0x20)], 0, Place::Vehicle, true, false).claimed.contains(&0x20));
         assert!(poll(&both, &[key(0x20)], 0, Place::OnFoot, true, false).claimed.contains(&0x20));
+    }
+
+    #[test]
+    fn an_unset_handbrake_row_is_space_and_confirm_leaves_it_at_the_wheel() {
+        // A tester's controls.ini had Space on Confirm and no handbrake line.
+        let keys = rows_keys(|names, default| {
+            if names.contains(&"confirm") { vec![0x20] } else if default != 0 { vec![default] } else { Vec::new() }
+        });
+        assert!(!poll(&keys, &[key(0x20)], 0, Place::Vehicle, true, false).claimed.contains(&0x20));
     }
 
     #[test]
