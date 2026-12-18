@@ -1341,7 +1341,7 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
         }
     }
     preload_menu_choices(&settings);
-    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 25] = [
+    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 26] = [
         ("controls", "DARNER_CONTROLS", |v| match v {
             "mnk" => Some("mnk"),
             "pad" => Some("pad"),
@@ -1398,6 +1398,8 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
         }),
         ("advisor", "DARNER_NO_ADVISOR", |v| (v == "0").then_some("1")),
         ("stretch", "DARNER_STRETCH", |v| (v == "1").then_some("1")),
+        // F1 > Picture > Bars beside the pause menu and map: saved "0" turns them off.
+        ("pause_bars", "DARNER_PAUSE_BARS", |v| (v == "0").then_some("0")),
         // F1 > Picture > Supersampling (`darner_core::supersample`).
         ("supersampling", "DARNER_SUPERSAMPLING", |v| match v {
             "1.25" => Some("1.25"),
