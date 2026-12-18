@@ -139,6 +139,10 @@ fn deliberate_motion(dx: i32, dy: i32) -> bool {
 static RAW_DX: AtomicI32 = AtomicI32::new(0);
 static RAW_DY: AtomicI32 = AtomicI32::new(0);
 static WHEEL_ACCUM: AtomicI32 = AtomicI32::new(0);
+/// The play-only action rows step aside under the game's menus, the map, the wheels and the
+/// phone; `DARNER_ACTIONS_IN_MENUS=1` keeps them working there (the old way).
+static ACTIONS_STAND_ASIDE: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| !std::env::var("DARNER_ACTIONS_IN_MENUS").is_ok_and(|v| v.trim() == "1"));
 /// The wheel turned while the settings menu is open (`WHEEL_DELTA` = 120 a notch), for the
 /// menu to take ([`take_menu_wheel`]).
 static MENU_WHEEL: AtomicI32 = AtomicI32::new(0);
@@ -4408,13 +4412,15 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     let key_factor = if keys.is_empty() { 1.0 } else { super::keymenu::now() };
     // Keys bound to game actions (`actions`): held ones hold their control through
     // the script hook, and in their context no pad binding sees them.
-    let hook = actions::any_bound(&cfg) && crate::trainer::controls_ready();
-    let place = if hook { actions::Place::of(crate::vehicle::seat()) } else { actions::Place::OnFoot };
-    let mut held = actions::poll(&cfg, keys, mb, place, hook);
-    // Keyboard rows work the game's own actions (`direct`), except under the
-    // game's menus, the map and the phone, whose screens read the pad.
+    // Keyboard rows work the game's own actions (`direct`, and the play-only action rows),
+    // except under the game's menus, the map, the wheels and the phone, whose screens read
+    // the pad: there a key on an action row (Jump (on foot) on Space) is no longer held
+    // back from Confirm or Back (the phone's Select, the map's keys took none).
     let phone_open = crate::mousehook::is_phone_open();
     let ui_up = map_open || wheel_open || phone_open || crate::mousehook::is_menu_or_paused();
+    let hook = actions::any_bound(&cfg) && crate::trainer::controls_ready() && !(ui_up && *ACTIONS_STAND_ASIDE);
+    let place = if hook { actions::Place::of(crate::vehicle::seat()) } else { actions::Place::OnFoot };
+    let mut held = actions::poll(&cfg, keys, mb, place, hook);
     let direct_on = direct::active(&cfg, crate::trainer::controls_ready(), ui_up);
     let direct_place = if direct_on { actions::Place::of(crate::vehicle::seat()) } else { actions::Place::OnFoot };
     darner::IN_PLAY.store(direct_on && cfg.darner.is_some(), Ordering::Relaxed);
