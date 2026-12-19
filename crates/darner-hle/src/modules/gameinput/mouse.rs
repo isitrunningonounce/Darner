@@ -625,7 +625,7 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
         key: "nitrous",
         aliases: &["n2o", "nitro"],
         label: "Nitrous (in vehicle)",
-        about: "Hold to fire nitrous in a vehicle: works the game's own boost action (VEH_CAR_BOOST) through the script hook (build 1.0.2.1); the pad shares LS with the horn. Without the hook it presses LS with full throttle at the wheel (keyboard_driving). Replaces that key's on-foot action, and Shift / Ctrl lean, in a vehicle. Unbound by default; Shift leans in Classic PC, so pick a free key.",
+        about: "Hold with the gas to fire nitrous in a vehicle: works the game's own boost action (VEH_CAR_BOOST) through the script hook (build 1.0.2.1) and presses LS a moment after the gas, as the pad boosts (it gives no throttle of its own). Without the hook it presses LS with full throttle at the wheel (keyboard_driving). Replaces that key's on-foot action, and Shift / Ctrl lean, in a vehicle. Unbound by default; Shift leans in Classic PC, so pick a free key.",
         default_text: "none",
     },
     ControlMeta {
@@ -4266,6 +4266,46 @@ fn same_lean(k: u8, vk: u8) -> bool {
 /// Horn and nitrous at the wheel: both are LS in the game, which boosts when LS
 /// comes with throttle. Nitrous adds full throttle; the horn (without nitrous)
 /// lets the throttle go so it only honks.
+/// When the gas and the Nitrous key have been down together since this poll.
+static NITRO_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Whether Nitrous presses LS now: only with the gas down (the game reads LS with the
+/// throttle as the boost; the key gives no throttle of its own, so with the nitrous used up it
+/// does not drive the car), and only once both have been down [`NITRO_LS_AFTER`], so LS
+/// never lands before the throttle and honks instead (a tester, 12-19).
+fn nitro_ls(key: bool, throttle: f32, now: Instant) -> bool {
+    let mut since = NITRO_SINCE.lock().unwrap_or_else(|e| e.into_inner());
+    nitro_step(&mut since, key, throttle, now)
+}
+
+const NITRO_LS_AFTER: std::time::Duration = std::time::Duration::from_millis(60);
+
+fn nitro_step(since: &mut Option<Instant>, key: bool, throttle: f32, now: Instant) -> bool {
+    if !key || throttle < 0.5 {
+        *since = None;
+        return false;
+    }
+    let start = *since.get_or_insert(now);
+    now.duration_since(start) >= NITRO_LS_AFTER
+}
+
+#[test]
+fn nitrous_presses_ls_only_after_the_gas_has_been_down_a_moment() {
+    let t = Instant::now();
+    let ms = |n| t + std::time::Duration::from_millis(n);
+    let mut s = None;
+    // No gas: nothing, ever.
+    assert!(!nitro_step(&mut s, true, 0.0, t));
+    assert!(!nitro_step(&mut s, true, 0.0, ms(500)));
+    // Gas and key: LS after the moment.
+    assert!(!nitro_step(&mut s, true, 1.0, ms(600)));
+    assert!(!nitro_step(&mut s, true, 1.0, ms(640)));
+    assert!(nitro_step(&mut s, true, 1.0, ms(670)));
+    // Gas let go: LS stops at once and the wait starts again.
+    assert!(!nitro_step(&mut s, true, 0.0, ms(700)));
+    assert!(!nitro_step(&mut s, true, 1.0, ms(710)));
+}
+
 fn horn_and_nitrous(cfg: &Bindings, keys: &[KeyState], mb: u32, buttons: &mut u32, right_trigger: &mut f32) {
     let nitrous = any_bound_vk_held(keys, mb, &cfg.nitrous_vks);
     if nitrous {
@@ -4490,8 +4530,8 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         }
     }
     crate::trainer::hold_controls(&held.controls);
-    // Nitrous at the wheel also presses the pad's way (LS with full throttle, below), which the
-    // game reads as the boost, with its action held: the action alone fired nothing for a
+    // Nitrous at the wheel also presses the pad's way (LS with the gas down, `nitro_ls`), which
+    // the game reads as the boost, with its action held: the action alone fired nothing for a
     // player (a tester, 12-19). Read before the claimed keys leave `keys`.
     let nitrous_held = any_bound_vk_held(keys, mb, &cfg.nitrous_vks);
     let free_keys;
@@ -4612,9 +4652,8 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     buttons |= held.buttons;
     if driving {
         horn_and_nitrous(&cfg, keys, mb, &mut buttons, &mut right_trigger);
-        if nitrous_held {
+        if nitro_ls(nitrous_held, right_trigger, Instant::now()) {
             buttons |= LEFT_STICK;
-            right_trigger = 1.0;
         }
     }
     if cfg.darner.is_some() { buttons |= crate::mousehook::menumouse::buttons(); }
