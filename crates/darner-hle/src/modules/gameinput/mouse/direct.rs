@@ -132,8 +132,10 @@ pub(crate) const ROWS: &[Row] = &[
     row(&["cancel"], 0x08, MENU_ONLY, MENU_ONLY, MENU_ONLY, B),
     // "Enter vehicle (Y)": on foot the pad's Y itself, which enters and hijacks and also
     // works the prompts that read Y there (the trunk: the ENTER action alone left it shut
-    // on Classic PC and Custom, 2026-12-17); in a vehicle the exit action.
-    row(&["y", "enter_vehicle"], b'F', 0, c::VEH_EXIT, c::VEH_EXIT, &[c::FRONTEND_Y, c::SCRIPT_RUP]),
+    // on Classic PC and Custom, 2026-12-17). At the wheel too the pad's Y itself: a rideshare
+    // job's ride kept the player in the seat and its hold-to-skip prompt did nothing with the
+    // exit action held (a tester's log, 12-19). Piloting keeps the exit action.
+    row(&["y", "enter_vehicle"], b'F', 0, 0, c::VEH_EXIT, &[c::FRONTEND_Y, c::SCRIPT_RUP]),
     // "Interact (D-pad Right)": on foot the pad's D-pad Right itself, the context action
     // and every prompt that reads it (studying an animal did nothing with CONTEXT alone,
     // a tester 12-18).
@@ -438,9 +440,11 @@ mod tests {
         let rows = keys_of(&["enter_vehicle"], b"F");
         // On foot F presses the pad's Y (the trunk and other Y prompts read it): not claimed.
         assert_eq!(poll(&rows, &[key(b'F')], 0, Place::OnFoot, true, false), Held::default());
-        assert_eq!(poll(&rows, &[key(b'F')], 0, Place::Vehicle, true, false).controls[0], c::VEH_EXIT);
+        // At the wheel too (a rideshare ride's exit and skip read Y).
+        assert_eq!(poll(&rows, &[key(b'F')], 0, Place::Vehicle, true, false), Held::default());
+        assert_eq!(poll(&rows, &[key(b'F')], 0, Place::Pilot, true, false).controls[0], c::VEH_EXIT);
         // Bound, not held: claimed, nothing held.
-        let idle = poll(&rows, &[], 0, Place::Vehicle, true, false);
+        let idle = poll(&rows, &[], 0, Place::Pilot, true, false);
         assert!(idle.controls.is_empty() && idle.claimed == b"F");
         // Off (no hook, a menu, the phone): the pad buttons as before.
         assert_eq!(poll(&rows, &[key(b'F')], 0, Place::OnFoot, false, false), Held::default());
