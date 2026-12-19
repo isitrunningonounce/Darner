@@ -30,8 +30,10 @@
 //! to the unwarped depth and motion vectors (`DARNER_FRAME_WARP_WITH_FG`,
 //! `DARNER_FRAME_WARP_FG_FIELD`). A refused field stops the warp under generation until the
 //! window's size changes. FSR, DittoSR and motion-vector generation take no field: the warp
-//! stands aside for them, and for Streamline's frame generation, which presents in a swap
-//! chain of its own.
+//! stands aside for them. Streamline's frame generation presents in a swap chain of its own:
+//! the picture is warped at the present as without generation, about the eye, and the same
+//! field is tagged for its generation (`kBufferTypeBidirectionalDistortionField`,
+//! `crate::slfg::before_present`), where the picture fills the back buffer.
 //!
 //! The interface, where it is in the picture, moves with the turn (a few pixels at most);
 //! planes the title lays over its picture are put on after the warp.
@@ -239,10 +241,18 @@ fn streamline_generating() -> bool {
     crate::slfg::live() && crate::dlssfg::asked_count() != 0
 }
 
+/// Whether Streamline's frame generation generates now and the warp stands aside for it:
+/// it goes with Streamline only with the turn's distortion field, tagged for its generation
+/// ([`streamline_field`]), which `DARNER_FRAME_WARP_WITH_FG=0` or `DARNER_FRAME_WARP_FG_FIELD=0`
+/// turn off.
+fn streamline_blocks() -> bool {
+    streamline_generating() && !(tuning().with_fg && tuning().fg_field)
+}
+
 /// Whether the warp is asked for and can run: the frame's depth and camera are then kept
 /// for the present (`crate::dlssfg::dispatched`).
 pub(crate) fn wanted() -> bool {
-    ASKED.load(Relaxed) && offered() && !streamline_generating()
+    ASKED.load(Relaxed) && offered() && !streamline_blocks()
 }
 
 /// Whether the warp ran on the picture last shown, for the F3 panel.
@@ -275,7 +285,7 @@ fn current_state() -> Option<WarpState> {
     if NGX_FAILED.load(Relaxed) {
         return Some(WarpState::NgxFailed);
     }
-    if streamline_generating() {
+    if streamline_blocks() {
         return Some(WarpState::BlockedByFg);
     }
     Some(WarpState::from_u8(STATE.load(Relaxed)))
@@ -672,6 +682,17 @@ impl WarpPath {
     }
 }
 
+/// How the warp at the present goes on, for a picture of `size` copied to a back buffer of
+/// `back`: shown at once, or under Streamline's frame generation (`streamline`) about the eye
+/// with the field tagged, where the picture fills the back buffer; `None`: it stands aside.
+fn present_path(streamline: bool, size: [u32; 2], back: [u32; 2]) -> Option<WarpPath> {
+    match (streamline, size == back) {
+        (false, _) => Some(WarpPath::Direct),
+        (true, true) => Some(WarpPath::RotationField),
+        (true, false) => None,
+    }
+}
+
 /// How Darner's own DLSS frame generation takes the warp, where it does (`refused`: the field
 /// was refused since the last resize).
 pub(crate) fn generation_path(refused: bool) -> Option<WarpPath> {
@@ -879,9 +900,20 @@ fn may_run() -> Option<&'static Ngx> {
 
 /// At the present, in `list` (a list of the layer's that runs before the picture is copied
 /// to the window), after the DLSS 5 pass: the warp of `shown`, the title's picture as shown
-/// (of `size`), with the frame's depth and camera (`frame_inputs`), its result copied back
-/// into `shown`. Nothing where the warp is off or stands aside: the picture stays as it is.
-pub(crate) fn at_present(host: &crate::host::Host, list: &ID3D12GraphicsCommandList, shown: &crate::resource::HostTexture, size: [u32; 2]) {
+/// (of `size`, copied to a back buffer of `back`), with the frame's depth and camera
+/// (`frame_inputs`), its result copied back into `shown`. Nothing where the warp is off or
+/// stands aside: the picture stays as it is.
+///
+/// Under Streamline's frame generation the turn is about the eye and its distortion field is
+/// recorded for the present's tags ([`streamline_field`]), as Darner's own generation takes
+/// it; only where the picture fills the back buffer, since the field maps the whole of it.
+pub(crate) fn at_present(
+    host: &crate::host::Host,
+    list: &ID3D12GraphicsCommandList,
+    shown: &crate::resource::HostTexture,
+    size: [u32; 2],
+    back: [u32; 2],
+) {
     let inputs = INPUTS.lock().unwrap_or_else(|e| e.into_inner()).take();
     if !wanted() {
         let mut session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
@@ -915,7 +947,17 @@ pub(crate) fn at_present(host: &crate::host::Host, list: &ID3D12GraphicsCommandL
         view: inputs.view,
         consumed: inputs.consumed,
     };
-    let Some(target) = foretell(&frame, WarpPath::Direct) else { return };
+    let streamline = streamline_generating();
+    let Some(path) = present_path(streamline, size, back) else {
+        return note(WarpState::BlockedByFg);
+    };
+    let Some(target) = foretell(&frame, path) else {
+        // Once there is a field, a still frame gets a zero one: never the turn before.
+        if streamline && streamline_field_made() {
+            record_streamline_field(host, list, size, &frame.view, &frame.view);
+        }
+        return;
+    };
     // Held until the list has run.
     crate::host::retire(inputs.copies.clone());
     let (read, unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_SHADER_RESOURCE);
@@ -930,11 +972,63 @@ pub(crate) fn at_present(host: &crate::host::Host, list: &ID3D12GraphicsCommandL
         crate::barriers::record_known(&list7, &write);
         copy(list, &shown.texture, output, crop);
         crate::barriers::record_known(&list7, &unwrite);
+        if streamline {
+            record_streamline_field(host, list, size, &frame.view, &target);
+        }
     });
     if let Some(unread) = unread {
         crate::barriers::record_known(&list7, &unread);
     }
     crate::host::retire(keep);
+}
+
+/// Fields kept in turn for Streamline's frame generation: it may still read the one tagged a
+/// present or two before while the next is written.
+const STREAMLINE_FIELDS: usize = 3;
+
+/// Frame Warp's distortion fields for Streamline's frame generation, and the one recorded for
+/// the present that comes.
+struct StreamlineFields {
+    ring: [Option<field::Field>; STREAMLINE_FIELDS],
+    next: usize,
+    ready: Option<field::Field>,
+}
+
+static SL_FIELDS: Mutex<StreamlineFields> = Mutex::new(StreamlineFields { ring: [None, None, None], next: 0, ready: None });
+
+/// Whether a field was made for Streamline's generation since the last resize.
+fn streamline_field_made() -> bool {
+    SL_FIELDS.lock().unwrap_or_else(|e| e.into_inner()).ring.iter().any(Option::is_some)
+}
+
+/// Records the distortion field of the turn of the picture (of `size`) from `view` to
+/// `target` in `list`, for the present's tags; whether it was recorded.
+fn record_streamline_field(host: &crate::host::Host, list: &ID3D12GraphicsCommandList, size: [u32; 2], view: &View, target: &View) -> bool {
+    let mut fields = SL_FIELDS.lock().unwrap_or_else(|e| e.into_inner());
+    let index = fields.next;
+    if let Err(error) = field::Field::ensure(&mut fields.ring[index], &host.device, size) {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::warn!(%error, "Frame Warp: no distortion field for Streamline's frame generation");
+        }
+        return false;
+    }
+    let Some(made) = fields.ring[index].clone() else { return false };
+    if !made.record(list, view, target, [1.0; 2]) {
+        return false;
+    }
+    // Held until the list has run.
+    crate::host::retire(made.clone());
+    fields.next = (index + 1) % STREAMLINE_FIELDS;
+    fields.ready = Some(made);
+    true
+}
+
+/// For the present's tags of Streamline's frame generation (`crate::slfg`): the distortion
+/// field recorded for this present, in [`field::REST`], and its size; `None` where this
+/// picture was not warped. Taken once.
+pub(crate) fn streamline_field() -> Option<(ID3D12Resource, [u32; 2])> {
+    SL_FIELDS.lock().unwrap_or_else(|e| e.into_inner()).ready.take().map(|f| (f.texture, f.size))
 }
 
 /// Copies `output` (or its box) into `picture`, both in their copy states.
@@ -1001,12 +1095,32 @@ pub(crate) fn before_resize() {
         m.before_resize();
     }
     clear_field_refused();
+    // Streamline's fields are made again at the new size.
+    let mut fields = SL_FIELDS.lock().unwrap_or_else(|e| e.into_inner());
+    fields.ready = None;
+    for slot in &mut fields.ring {
+        if let Some(gone) = slot.take() {
+            crate::host::retire(gone);
+        }
+    }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::predict::*;
     use super::*;
+
+    #[test]
+    fn streamline_takes_the_warp_about_the_eye_only_where_the_picture_fills_the_back_buffer() {
+        assert_eq!(present_path(false, [2560, 1440], [2560, 1440]), Some(WarpPath::Direct));
+        assert_eq!(present_path(false, [1920, 1080], [2560, 1440]), Some(WarpPath::Direct));
+        // Under Streamline the field is tagged with the picture: a turn about the eye, whose
+        // field holds at any depth.
+        assert_eq!(present_path(true, [2560, 1440], [2560, 1440]), Some(WarpPath::RotationField));
+        assert_eq!(WarpPath::RotationField.radius(0.4), 0.0);
+        // The field maps the whole back buffer: a picture with bars stands aside.
+        assert_eq!(present_path(true, [1920, 1080], [2560, 1440]), None);
+    }
 
     pub(crate) fn test_view(pos: [f64; 3], yaw_right: f64, pitch_up: f64) -> View {
         let base = View {
