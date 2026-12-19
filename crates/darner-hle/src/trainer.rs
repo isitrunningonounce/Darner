@@ -1403,6 +1403,8 @@ pub(crate) fn tick() {
     hold_sea();
     let t = guard.get_or_insert_with(Thread::default);
     (|mut t: &mut Thread| {
+        // F1 > Online: the multiplayer's game-thread step (cheap with no session).
+        crate::online::tick();
         if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() && t.untrack.is_none() && spawn == 0 && give == 0 && !loadout && pick == usize::MAX {
             return;
         }

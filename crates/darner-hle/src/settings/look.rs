@@ -18,7 +18,7 @@ use darner_gpu::overlay::dmenu::{self, BarSpot};
 use crate::modules::gameinput::bindings::{self, Action};
 use crate::modules::gameinput::mouse;
 
-use super::{State, neural};
+use super::{State, neural, online};
 use super::menu::{self, BACK, CONFIRM, DOWN, LEFT, NEXT_PAGE, PREV_PAGE, RESET, RESET_ALL, RIGHT, UP};
 
 /// Where the cursor is in the new look.
@@ -152,6 +152,8 @@ pub(super) enum Item {
     /// NVIDIA's shader heap.
     Heap,
     Neural(&'static str),
+    /// A row of the Online tab (`super::online`).
+    Online(usize),
     /// One of `super::extra::STARTS`.
     Start(usize),
     /// Writes every F10 setting to a shareable `.ini` (`super::share`).
@@ -972,6 +974,7 @@ const UNTESTED_INTO: [&str; 4] = ["look.tab.picture", "look.tab.shadows", "look.
 
 /// The trainer's tab (`super::trainer`).
 const TRAINER: &str = "look.tab.trainer";
+const ONLINE: &str = "online.tab";
 /// The trainer tab's credit line: Darner's trainer is a small part of worldsmith's.
 const TRAINER_CREDIT: &str = "Based on worldsmith by worldsmithh (git.gtahub.st/WorldSmith/WorldSmithTrainerVI). \
     For a full trainer, we recommend using theirs.";
@@ -1076,6 +1079,9 @@ fn tabs(s: &State) -> Vec<Tab> {
         let title = super::trainer::page().map_or(TRAINER_OPTIONS, super::trainer::section_key);
         tabs.insert(after_controls, Tab { name: TRAINER, sections: vec![Section { title, items: trainer_rows() }] });
     }
+    // Online, a tab of its own after the Trainer's (`super::online`).
+    let after_trainer = tabs.iter().position(|t| t.name == TRAINER).or_else(|| tabs.iter().position(|t| t.name == "look.tab.controls")).map_or(tabs.len(), |i| i + 1);
+    tabs.insert(after_trainer, Tab { name: ONLINE, sections: vec![Section { title: "online.section", items: online::rows().map(Item::Online).collect() }] });
     fill_bindings(&mut tabs, mouse::profile());
     fill_pad_bindings(&mut tabs);
     // Controls was a mile long: Input mode Controller leaves out the keyboard's and mouse's
@@ -1138,7 +1144,7 @@ fn tabs(s: &State) -> Vec<Tab> {
                 pages.push(Tab { name, sections: page.sections });
             }
         }
-        let order = [QUICK, "look.tab.picture", "DLSS 5", "look.tab.controls", "look.tab.display", "look.tab.advanced", TRAINER];
+        let order = [QUICK, "look.tab.picture", "DLSS 5", "look.tab.controls", "look.tab.display", "look.tab.advanced", TRAINER, ONLINE];
         pages.sort_by_key(|p| order.iter().position(|&k| k == p.name).unwrap_or(order.len()));
         tabs = pages;
     }
@@ -1219,6 +1225,7 @@ fn label_of(s: &State, item: Item) -> String {
         Item::Bind(i) => t(&format!("look.bind.{}", mouse::CONTROLS[i].key)).to_owned(),
         Item::Text => t("look.text.label").to_owned(),
         Item::Neural(k) => neural::label(k),
+        Item::Online(r) => online::label(r),
         Item::Trainer(i) => super::trainer::label(i),
         Item::TrainerFold(k) => super::trainer::fold_label(k),
         Item::TrainerVehicle(c) => super::trainer::class_label(c),
@@ -1779,6 +1786,8 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         Item::Neural(k) => {
             s.menu.note = neural::set(&s.path, k, Some(to)).err();
         }
+        // Online rows have one value: Enter runs them.
+        Item::Online(_) => {}
         Item::TrainerVehicle(c) => {
             super::trainer::pick_vehicle(c, to);
             s.menu.note = Some(super::trainer::spawn_picked(c));
@@ -2467,6 +2476,11 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                     s.menu.look.ask_tempt = true;
                 }
             }
+            Some(&Item::Online(r)) => {
+                if act & CONFIRM != 0 {
+                    s.menu.note = Some(online::run(&s.path, r));
+                }
+            }
             Some(&Item::Neural(k)) => {
                 let r = neural::row(k);
                 let n = r.values.len();
@@ -2983,6 +2997,10 @@ fn view(s: &State) -> View {
                         pending: false,
                     }
                 }
+                Item::Online(r) => {
+                    let value = online::value(&s.path, r);
+                    Line::Row { label: online::label(r), value: value.clone(), values: vec![value], control: Control::Choice, dim: false, pending: false }
+                }
                 Item::Neural(k) => {
                     let r = neural::row(k);
                     Line::Row {
@@ -3242,6 +3260,10 @@ fn view(s: &State) -> View {
             (super::trainer::class_label(c), t(about).to_owned(), Vec::new(), notes)
         }
         Some(Item::TrainerTempt) => (t("trainer.tempt.label").to_owned(), t("trainer.tempt.about").to_owned(), Vec::new(), Vec::new()),
+        Some(&Item::Online(r)) => {
+            let (about, chat) = online::about(r);
+            (online::label(r), about, Vec::new(), chat)
+        }
         Some(&Item::Neural(k)) => {
             let r = neural::row(k);
             let options = r.values.into_iter().enumerate().map(|(i,v)| (v, i == r.at)).collect();
