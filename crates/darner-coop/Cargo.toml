@@ -1,0 +1,50 @@
+[package]
+name = "darner-coop"
+description = "F1 > Online's multiplayer: Menyoo DX12 v4.3.2's co-op engine by joeplenty (MIT, see LICENSE-MIT and NOTICE.md), its session and the game-side code it reaches, without its trainer, menu or overlay."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+publish.workspace = true
+
+[lib]
+name = "darner_coop"
+path = "src/lib.rs"
+
+[features]
+# Menyoo DX12's own switches, both on: `coop-standalone` is its zero-cheats Online build, so the
+# extracted code compiles exactly as that build does.
+default = ["coop", "coop-standalone"]
+coop = []
+coop-standalone = ["coop"]
+
+[dependencies]
+anyhow.workspace = true
+tracing.workspace = true
+menyoo-mp-proto = { package = "darner-mp", path = "../darner-mp" }
+menyoo-relay = { package = "darner-mp-relay", path = "../darner-mp-relay" }
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+windows = { workspace = true, features = [
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+tempfile = "3"

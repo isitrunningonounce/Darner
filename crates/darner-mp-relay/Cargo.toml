@@ -1,0 +1,15 @@
+[package]
+name = "darner-mp-relay"
+description = "The online tab's room-code rendezvous and relay, from Menyoo DX12's menyoo-relay v4.3.2 by joeplenty (MIT, see LICENSE-MIT and NOTICE.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+publish.workspace = true
+
+[lib]
+name = "menyoo_relay"
+path = "src/lib.rs"
+
+[dependencies]
+menyoo-mp-proto = { package = "darner-mp", path = "../darner-mp" }

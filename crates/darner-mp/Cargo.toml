@@ -1,0 +1,14 @@
+[package]
+name = "darner-mp"
+description = "The online tab's wire protocol (MYCP v3, MYRL v1) and sync maths, from Menyoo DX12's menyoo-mp-proto v4.3.2 by joeplenty (MIT, see LICENSE-MIT and NOTICE.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+publish.workspace = true
+
+[features]
+default = ["std"]
+std = []
+
+[dependencies]
