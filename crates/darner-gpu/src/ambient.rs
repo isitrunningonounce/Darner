@@ -558,11 +558,11 @@ void put(uint at, float4 v) { points.Store4(at * 16, asuint(v)); }
 RWStructuredBuffer<float4> points : register(u2);
 #endif
 #define POINTS_READY (PX * PY * 3)
-// From OTHERS on, three a point twice more: the light at the nearest and at the farthest
-// surface in the point's tile, where they are not the point's own; from OTHER_Z on, one a
-// point: how far its own surface and those two are (0: none).
+// From OTHERS on, three a point three times more: the light at the nearest, at the farthest
+// and at a surface between them in the point's tile, where they are not the point's own; from
+// OTHER_Z on, one a point: how far its own surface and those three are (0: none).
 #define OTHERS (POINTS_READY + 1)
-#define OTHER_Z (OTHERS + PX * PY * 6)
+#define OTHER_Z (OTHERS + PX * PY * 9)
 // The list of those surfaces, for `gather_more`: how many, then for each where it is and
 // where its light goes.
 #define MORE (OTHER_Z + PX * PY)
@@ -745,9 +745,11 @@ void gather(uint3 at : SV_DispatchThreadID) {
     float3 nearest = p, farthest = p;
     float bend = 0.0;
     float before[18];
+    float3 tile[36];
     for (uint i = 0; i < 36; i++) {
         float2 in_tile = (float2(i % 6, i / 6) + 0.5) / 6.0;
         float3 o = seen(int2((float2(at.xy) + in_tile) * size / float2(PX, PY)), size);
+        tile[i] = o;
         if (o.z < nearest.z) nearest = o;
         if (o.z > farthest.z) farthest = o;
         // 1/z is even across a flat surface however it leans: two spots on opposite sides of
@@ -758,7 +760,21 @@ void gather(uint3 at : SV_DispatchThreadID) {
     }
     // With an edge in the tile, a desk close behind a door's bar is a surface of its own too.
     float apart = bend > 0.03 ? 1.02 : 1.1;
-    float2 others = float2(nearest.z * apart < p.z ? nearest.z : 0.0, farthest.z > p.z * apart ? farthest.z : 0.0);
+    float3 others = float3(nearest.z * apart < p.z ? nearest.z : 0.0, farthest.z > p.z * apart ? farthest.z : 0.0, 0.0);
+    // Trunks one behind the other: one between the nearest and the farthest surface took their
+    // light wherever no point showed it. Of the surfaces between, the one most apart from the
+    // point's own, the nearest and the farthest.
+    float3 between = p;
+    float most_apart = apart;
+    for (uint j = 0; j < 36; j++) {
+        float z = tile[j].z;
+        float off = min(max(z, p.z) / min(z, p.z), min(z / nearest.z, farthest.z / z));
+        if (off > most_apart) {
+            most_apart = off;
+            between = tile[j];
+            others.z = z;
+        }
+    }
     uint slot;
     if (others.x > 0.0) {
         points.InterlockedAdd(MORE * 16, 1, slot);
@@ -768,7 +784,11 @@ void gather(uint3 at : SV_DispatchThreadID) {
         points.InterlockedAdd(MORE * 16, 1, slot);
         points.Store4((MORE + 1 + slot) * 16, uint4(asuint(farthest), OTHERS + (PX * PY + point_at) * 3));
     }
-    put(OTHER_Z + point_at, float4(p.z, others, 0));
+    if (others.z > 0.0) {
+        points.InterlockedAdd(MORE * 16, 1, slot);
+        points.Store4((MORE + 1 + slot) * 16, uint4(asuint(between), OTHERS + (2 * PX * PY + point_at) * 3));
+    }
+    put(OTHER_Z + point_at, float4(p.z, others));
     // The UAV barrier after this dispatch makes the points and flag visible together.
     if (point_at == 0) put(POINTS_READY, float4(1, 0, 0, 0));
 }
@@ -979,7 +999,7 @@ void raise(uint3 at : SV_DispatchThreadID) {
     float sum = 0;
     for (int k = 0; k < 4; k++) {
         int2 q = clamp(g0 + int2(k & 1, k >> 1), int2(0, 0), int2(PX, PY) - 1);
-        float3 zs = points[OTHER_Z + q.y * PX + q.x].xyz;
+        float4 zs = points[OTHER_Z + q.y * PX + q.x];
         float2 b = float2(k & 1 ? f.x : 1 - f.x, k >> 1 ? f.y : 1 - f.y);
         float w = (b.x * b.y + 1e-3) * at_depth(zs.x, c.z);
         uint at0 = (q.y * PX + q.x) * 3;
@@ -988,8 +1008,8 @@ void raise(uint3 at : SV_DispatchThreadID) {
         sb += w * points[at0 + 2];
         sum += w;
         // The other surfaces of the point's tile, where it has them.
-        float2 others = zs.yz;
-        for (uint j = 0; j < 2; j++) {
+        float3 others = zs.yzw;
+        for (uint j = 0; j < 3; j++) {
             if (others[j] <= 0.0) continue;
             uint at1 = OTHERS + j * PX * PY * 3 + at0;
             w = (b.x * b.y + 1e-3) * at_depth(others[j], c.z);
@@ -1069,7 +1089,7 @@ const CELLS: u64 = 64 * 36;
 const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS + CELLS + 75 * CELLS) * 16;
 // Includes the readiness element at POINTS_READY in the shaders, then each point's other
 // surfaces (OTHERS and OTHER_Z there) and the list of them (MORE).
-const POINT_BYTES: u64 = (160 * 90 * 3 + 1 + 160 * 90 * 7 + 1 + 160 * 90 * 2) * 16;
+const POINT_BYTES: u64 = (160 * 90 * 3 + 1 + 160 * 90 * 10 + 1 + 160 * 90 * 3) * 16;
 
 /// `DARNER_AMBIENT_AIR_ROOM=1` (off by default; read once, when the passes are made): the air
 /// pass (`clear_air`, after the title's local-light inscattering volume) holds the air near the
@@ -2123,6 +2143,35 @@ mod tests {
         eprintln!("desk: the bar's light as it moves by a texel each: {found:?}");
         // The bar covers a part of the lamp, more or less of it as it moves: not all of this is a fault.
         assert!(least > 0.0 && most < 1.3 * least, "the bar's light goes from {least} to {most} as it moves: {found:?}");
+    }
+
+    /// Trunks one behind the other: one of 5 texels 14 m away, the edge of another 10 m away beside
+    /// it, the lamp behind both and the lawn farther off. The one in the middle is neither the
+    /// nearest nor the farthest surface of its tile, and its light stays all the same as it moves.
+    #[test]
+    fn a_trunk_between_two_surfaces_keeps_its_light() {
+        const W: u32 = 1920;
+        const H: u32 = 1080;
+        let of = |x: u32, y: u32| (y * W + x) as usize;
+        let dark = [0.05f32, 0.05, 0.05, 1.0];
+        let mut found = Vec::new();
+        for moved in 0..12 {
+            let mut depth = vec![0.1f32 / 40.0; (W * H) as usize];
+            let mut light = vec![dark; (W * H) as usize];
+            for (x, y) in (500..560).flat_map(|y| (900..1040).map(move |x| (x, y))) {
+                depth[of(x, y)] = 0.1 / 18.0;
+                light[of(x, y)] = [20.0, 20.0, 20.0, 1.0];
+            }
+            for (x, y) in (0..H).flat_map(|y| (960 + moved..969 + moved).map(move |x| (x, y))) {
+                depth[of(x, y)] = if x < 965 + moved { 0.1 / 14.0 } else { 0.1 / 10.0 };
+                light[of(x, y)] = dark;
+            }
+            let Some((_, lit)) = two_frames((W, H), &depth, &light, &depth) else { return };
+            found.push((516..540).map(|y| lit[of(962 + moved, y)][1]).sum::<f32>() / 24.0);
+        }
+        let (least, most) = found.iter().fold((f32::MAX, 0f32), |(a, b), &v| (a.min(v), b.max(v)));
+        eprintln!("middle: the trunk's light as it moves by a texel each: {found:?}");
+        assert!(least > 0.0 && most < 1.1 * least, "the trunk's light goes from {least} to {most} as it moves: {found:?}");
     }
 
     /// Every pass compiles: one that did not would take the stand-in away
