@@ -8,6 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+darner-mp.workspace = true
+darner-coop.workspace = true
 serde_json = "=1.0.154"
 darner-core.workspace = true
 darner-gpu.workspace = true
@@ -48,6 +50,7 @@ windows-sys = { workspace = true, features = [
     "Win32_Media",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_DataExchange",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_IO",
     "Win32_System_Ioctl",

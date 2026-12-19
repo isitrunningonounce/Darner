@@ -263,6 +263,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "darner-coop"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "darner-mp",
+ "darner-mp-relay",
+ "tempfile",
+ "tracing",
+ "windows",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "darner-core"
 version = "0.1.0"
 dependencies = [
@@ -313,11 +326,13 @@ name = "darner-hle"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "darner-coop",
  "darner-core",
  "darner-formats",
  "darner-game",
  "darner-gpu",
  "darner-loader",
+ "darner-mp",
  "darner-pe",
  "darner-tracy",
  "libdeflater",
@@ -342,6 +357,17 @@ dependencies = [
  "thiserror",
  "tracing",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "darner-mp"
+version = "0.1.0"
+
+[[package]]
+name = "darner-mp-relay"
+version = "0.1.0"
+dependencies = [
+ "darner-mp",
 ]
 
 [[package]]

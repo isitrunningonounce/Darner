@@ -25,6 +25,7 @@ mod file;
 mod lighting;
 mod look;
 mod neural;
+mod online;
 mod menu;
 mod picture;
 mod keybinds;

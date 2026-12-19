@@ -34,6 +34,7 @@ pub mod firstperson;
 pub mod impulse;
 mod host;
 pub mod mousehook;
+pub mod online;
 pub mod modules;
 pub mod inputnames;
 mod registry;

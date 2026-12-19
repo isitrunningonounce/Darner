@@ -18,6 +18,9 @@ darner-hle = { path = "crates/darner-hle" }
 darner-gpu = { path = "crates/darner-gpu" }
 darner-shader = { path = "crates/darner-shader" }
 darner-formats = { path = "crates/darner-formats" }
+darner-mp = { path = "crates/darner-mp" }
+darner-mp-relay = { path = "crates/darner-mp-relay" }
+darner-coop = { path = "crates/darner-coop" }
 darner-pipeline = { path = "crates/darner-pipeline" }
 darner-game = { path = "crates/darner-game" }
 darner-tracy = { path = "crates/darner-tracy" }

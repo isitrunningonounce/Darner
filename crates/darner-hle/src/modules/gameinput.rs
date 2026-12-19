@@ -1565,6 +1565,7 @@ impl State {
             slot.sequence += 1;
             if let Value::Pad(pad) = &value {
                 stats::changed(index, slot.sequence, now, pad);
+                crate::online::pad(pad.buttons, pad.left_trigger, pad.right_trigger);
             }
             if slot.history.len() == HISTORY {
                 slot.history.pop_front();
