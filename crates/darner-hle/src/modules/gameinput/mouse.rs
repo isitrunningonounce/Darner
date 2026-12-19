@@ -4490,6 +4490,10 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         }
     }
     crate::trainer::hold_controls(&held.controls);
+    // Nitrous at the wheel also presses the pad's way (LS with full throttle, below), which the
+    // game reads as the boost, with its action held: the action alone fired nothing for a
+    // player (a tester, 12-19). Read before the claimed keys leave `keys`.
+    let nitrous_held = any_bound_vk_held(keys, mb, &cfg.nitrous_vks);
     let free_keys;
     let keys: &[KeyState] = if held.claimed.is_empty() {
         keys
@@ -4608,6 +4612,10 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     buttons |= held.buttons;
     if driving {
         horn_and_nitrous(&cfg, keys, mb, &mut buttons, &mut right_trigger);
+        if nitrous_held {
+            buttons |= LEFT_STICK;
+            right_trigger = 1.0;
+        }
     }
     if cfg.darner.is_some() { buttons |= crate::mousehook::menumouse::buttons(); }
     // Key press strength (F1 > Controls): what keys and mouse buttons press.
