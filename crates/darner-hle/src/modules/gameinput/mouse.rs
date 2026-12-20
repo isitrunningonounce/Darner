@@ -981,6 +981,9 @@ const MB_X2: u32 = 1 << 4;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Bindings {
+    /// The letters the player wrote in `controls.ini` (bit 0 = A .. bit 25 = Z): read as the
+    /// layout prints them only, never also by their US place ([`darner::held`]).
+    printed: u32,
     // Map of virtual key code -> button bit
     buttons: Vec<(u8, u32)>,
     /// Keys or side mouse buttons that press LS + RS simultaneously (Focus / Special).
@@ -1356,6 +1359,16 @@ fn key_list(custom: &HashMap<String, String>, names: &[&str], default: u8) -> Ve
     vec![default]
 }
 
+/// The letters written as key values in `controls.ini` (bit 0 = A .. bit 25 = Z).
+fn printed_letters(custom: &HashMap<String, String>) -> u32 {
+    custom
+        .values()
+        .flat_map(|v| v.split(','))
+        .filter_map(|part| parse_vk(part.trim()))
+        .filter(u8::is_ascii_uppercase)
+        .fold(0, |bits, vk| bits | 1 << (vk - b'A'))
+}
+
 fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
     let key_for = |names: &[&str], default: u8| -> Vec<u8> {
         for &name in names {
@@ -1445,6 +1458,7 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
             key_for(&["rt", "shoot_key"], 0x01),
         ));
     Bindings {
+        printed: printed_letters(custom),
         buttons,
         look: [
             key_for(&["look_up", "lookup"], b'I'),
@@ -5547,6 +5561,7 @@ mod tests {
 
     fn default_bindings() -> Bindings {
         Bindings {
+            printed: 0,
             buttons: vec![
                 (0x1B, MENU),
                 (b'V', VIEW),

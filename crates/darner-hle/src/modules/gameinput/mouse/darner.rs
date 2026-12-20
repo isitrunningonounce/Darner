@@ -117,9 +117,17 @@ const EXTRA_BUTTONS: &[(u8, u32)] = &[
     (0xa2, RIGHT_STICK), (0xa3, RIGHT_STICK),
 ];
 
-fn held(keys: &[KeyState], mb: u32, vk: u8) -> bool {
+/// Whether `vk` is held: as the layout prints it, and for the stand-in pad's letters also by
+/// their US place (Z/Q/S/D on AZERTY move as W/A/S/D do). Not by place for a letter the player
+/// wrote in `controls.ini`, nor where the key at that place prints such a letter: on AZERTY
+/// `move_left = Q` and `cover = A` otherwise each pressed both (Q's place is A's key and A's
+/// place is Q's; a player, 12-20).
+pub(super) fn held(cfg: &super::Bindings, keys: &[KeyState], mb: u32, vk: u8) -> bool {
+    let written = |vk: u8| vk.is_ascii_uppercase() && cfg.printed & 1 << (vk - b'A') != 0;
     bound_vk_held(keys, mb, vk)
-        || letter_position(vk).is_some_and(|scan| keys.iter().any(|k| k.scan_code == scan))
+        || !written(vk)
+            && letter_position(vk)
+                .is_some_and(|scan| keys.iter().any(|k| k.scan_code == scan && !written(k.virtual_key)))
 }
 
 fn same_key(bound: u8, fallback: u8) -> bool {
@@ -135,8 +143,8 @@ fn claimed(cfg: &super::Bindings, binds: &Bindings, vk: u8) -> bool {
 
 fn axis(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], mb: u32, mapped: &[u8], control: C) -> f32 {
     let vk = fallback_key(control);
-    f32::from(mapped.iter().any(|&vk| held(keys, mb, vk))
-        || (!binds.only() && held(keys, mb, vk) && !claimed(cfg, binds, vk)))
+    f32::from(mapped.iter().any(|&vk| held(cfg, keys, mb, vk))
+        || (!binds.only() && held(cfg, keys, mb, vk) && !claimed(cfg, binds, vk)))
 }
 
 pub(super) fn look(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], mb: u32) -> (f32, f32) {
@@ -166,17 +174,17 @@ fn pad_with(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], mb: u32,
     let allowed = |vk| !driving || (!matches!(vk, 0x10 | 0x11 | 0xa0..=0xa3)
         && cfg.handbrake_vk != vk);
     let mut buttons = cfg.buttons.iter()
-        .filter(|&&(vk, bit)| allowed(vk) && held(keys, mb, vk) && (!screens || menu_bit(cfg, vk).is_none_or(|m| m == bit)))
+        .filter(|&&(vk, bit)| allowed(vk) && held(cfg, keys, mb, vk) && (!screens || menu_bit(cfg, vk).is_none_or(|m| m == bit)))
         .fold(0, |all, &(_, bit)| all | bit);
     // Focus (both sticks at once), as the classic layout reads it.
-    if cfg.focus_vks.iter().any(|&vk| held(keys, mb, vk)) {
+    if cfg.focus_vks.iter().any(|&vk| held(cfg, keys, mb, vk)) {
         buttons |= LEFT_STICK | RIGHT_STICK;
     }
     if !binds.only() && !IN_PLAY.load(std::sync::atomic::Ordering::Relaxed) {
         let fallbacks = BUTTONS.iter().map(|&(c, bit)| (fallback_key(c), bit))
             .chain(EXTRA_BUTTONS.iter().copied());
         for (vk, bit) in fallbacks {
-            if allowed(vk) && held(keys, mb, vk) && !claimed(cfg, binds, vk) {
+            if allowed(vk) && held(cfg, keys, mb, vk) && !claimed(cfg, binds, vk) {
                 buttons |= bit;
             }
         }
@@ -185,7 +193,7 @@ fn pad_with(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], mb: u32,
         }
     }
     if driving {
-        if cfg.handbrake_vk != 0 && held(keys, mb, cfg.handbrake_vk) {
+        if cfg.handbrake_vk != 0 && held(cfg, keys, mb, cfg.handbrake_vk) {
             buttons |= A;
         }
         // The right button presses nothing at the wheel: LB there opens the weapon wheel,
@@ -199,7 +207,7 @@ fn pad_with(cfg: &super::Bindings, binds: &Bindings, keys: &[KeyState], mb: u32,
     PadState {
         buttons,
         left_x: on(&cfg.move_right, C::LeftStickRight) - on(&cfg.move_left, C::LeftStickLeft),
-        left_y: if driving { f32::from(held(keys, mb, 0x10)) - f32::from(held(keys, mb, 0x11)) } else { forward - backward },
+        left_y: if driving { f32::from(held(cfg, keys, mb, 0x10)) - f32::from(held(cfg, keys, mb, 0x11)) } else { forward - backward },
         left_trigger: if driving { lt.max(backward) } else { lt },
         right_trigger: if driving { rt.max(forward) } else { rt },
         ..PadState::default()
@@ -603,6 +611,20 @@ pub(super) fn radial(dx: f32, dy: f32, lt: f32, rt: f32) -> (f32, f32, f32, f32)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letters_written_in_controls_ini_are_read_as_printed_only() {
+        let custom = super::super::parse_ini_text("move_left = Q\ncover = A\n");
+        let cfg = super::super::build_bindings(&custom);
+        // AZERTY: the key printed A sits at US Q's place (0x10), the key printed Q at US A's (0x1E).
+        let key = |vk: u8, scan: u32| KeyState { virtual_key: vk, scan_code: scan, ..Default::default() };
+        let a_key = [key(b'A', 0x10)];
+        let q_key = [key(b'Q', 0x1E)];
+        assert!(held(&cfg, &a_key, 0, b'A') && !held(&cfg, &a_key, 0, b'Q'));
+        assert!(held(&cfg, &q_key, 0, b'Q') && !held(&cfg, &q_key, 0, b'A'));
+        // A stand-in letter nobody wrote is still read by its place: W's place prints Z on AZERTY.
+        assert!(held(&cfg, &[key(b'Z', 0x11)], 0, b'W'));
+    }
 
     fn keys(vks: &[u8]) -> Vec<KeyState> {
         vks.iter().map(|&virtual_key| KeyState { virtual_key, ..KeyState::default() }).collect()
