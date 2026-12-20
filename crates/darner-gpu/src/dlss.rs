@@ -1534,8 +1534,7 @@ pub extern "system" fn query(context: *mut *mut c_void, desc: *mut u8) -> u32 {
             if render == 0 || out.is_null() {
                 return FFX_PARAMETER;
             }
-            // As FSR: 8 times the ratio of pixel areas.
-            let count = (8.0f32 * (display as f32 / render as f32).powf(2.0)) as i32;
+            let count = phase_count(render, display);
             // SAFETY: the title's out pointer.
             unsafe { out.write(count) };
             FFX_OK
@@ -1575,6 +1574,14 @@ pub extern "system" fn query(context: *mut *mut c_void, desc: *mut u8) -> u32 {
             FFX_UNKNOWN_DESCTYPE
         }
     }
+}
+
+/// Jitter phases for a render width and a display width: 8 times the ratio of
+/// pixel areas, rounded up (NVIDIA's DLSS guide 3.7.1 lists 24 for Balanced,
+/// where truncating gave 23).
+fn phase_count(render: u32, display: u32) -> i32 {
+    let phases = (8 * u128::from(display).pow(2)).div_ceil(u128::from(render).pow(2));
+    i32::try_from(phases).unwrap_or(i32::MAX)
 }
 
 fn once_unknown(call: &str, kind: u64) {
@@ -2375,7 +2382,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
 
 #[cfg(test)]
 mod tests {
-    use super::{History, REMAKE_MAX_WAIT, RemakeStep, parse_negate_jitter, parse_preset, remake_step};
+    use super::{History, REMAKE_MAX_WAIT, RemakeStep, parse_negate_jitter, parse_preset, phase_count, remake_step};
     use std::time::Duration;
 
     const NGX_SUCCESS: u32 = 1;
@@ -2468,6 +2475,21 @@ mod tests {
         assert!(!parse_negate_jitter(Some("")));
         assert!(!parse_negate_jitter(Some("on")));
         assert!(!parse_negate_jitter(Some("negated")));
+    }
+
+    #[test]
+    fn jitter_phases_round_up_to_nvidias_table() {
+        // Render width against a 2560 display: Performance, Balanced, Quality, Ultra Performance.
+        assert_eq!(phase_count(1280, 2560), 32);
+        assert_eq!(phase_count(1485, 2560), 24);
+        assert_eq!(phase_count(1707, 2560), 18);
+        assert_eq!(phase_count(853, 2560), 73);
+        assert_eq!(phase_count(1280 * 3, 1280 * 9), 72);
+        assert_eq!(phase_count(2560, 2560), 8);
+        // Just over an integer: 24.000542... must round up to 25.
+        assert_eq!(phase_count(1478, 2560), 25);
+        assert_eq!(phase_count(1414, 3840), 60);
+        assert_eq!(phase_count(1, u32::MAX), i32::MAX);
     }
 
     #[test]
