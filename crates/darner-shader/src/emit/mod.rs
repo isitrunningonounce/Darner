@@ -380,7 +380,8 @@ fn early_depth_is_on_unless_0() {
 ///   32 a first-lane read of two host waves without the round that asks
 ///   which half has a lane (where every lane has one).
 ///   64 one read for one place of a buffer the program cannot change,
-///   over the blocks above it.
+///   over the blocks above it, 128 loop-invariant code moved out of loops
+///   (`DARNER_LICM_CBUF`: which constant buffer reads may leave conditional blocks).
 ///
 /// The extra passes (`bitcode::opt::MORE`: all of them by `DARNER_OPT_MORE`, on unless
 /// `0`, added to whatever `DARNER_SHADER_OPT` gives; or by number with
