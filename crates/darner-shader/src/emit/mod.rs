@@ -834,6 +834,35 @@ fn emit_forms(
     // (a mask with lanes elsewhere is only helped by the exact forms: not by each half-wave
     // on its own)
     let exact_only = matches!(&original, Err(ShaderError::Unsupported { what, .. }) if *what == lower::MASK_ELSEWHERE);
+    // A host of 64-lane waves (AMD) runs a console wave64 program one wave to one wave, so the
+    // forms below for two host waves do not apply there. The exact forms that leave out the
+    // early-outs and the skips no lane is left for still put cross-lane code where every lane
+    // runs, as they do for 32-lane hosts. Without them a program whose wave sum or lane mask
+    // sits where not every lane runs was refused on AMD only and its draws dropped: the water
+    // scattering programs 6871d6e4b3ac9a10 and 926c46bab3b86bd6 (black underwater, #1163) and
+    // the 16-bit wave sums a26a38d61f256901 and b22a16a178976e1b, never refused on NVIDIA.
+    if lower::host_uses_wave64()
+        && matches!(&original, Err(ShaderError::Unsupported { what, .. }) if lower::needs_every_lane(what))
+    {
+        let forms = [ir::without_early_outs(p), ir::without_skips(p, false), ir::without_skips(p, true)];
+        for q in forms.iter().flatten() {
+            let Ok(qst) = structure::structure(q) else { continue };
+            let Ok(qio) = io::raise(q, native) else { continue };
+            let Ok(qres) = resource::track(q, &native.layout, native.stage, Some(&qst)) else { continue };
+            if let Ok((shader, _)) = emit_program(c, native, q, &qst, &qio, &qres) {
+                return Ok(shader);
+            }
+        }
+        // Then the per-lane branches around the code still stopped taken by the whole wave, as
+        // the console takes them ([`widen`]). With one host wave to one console wave nothing has
+        // to meet, so no barrier goes into those branches (6871d6e4b3ac9a10, 926c46bab3b86bd6).
+        for base in [forms[2].as_ref(), Some(p)].into_iter().flatten() {
+            let first = std::ptr::eq(base, p).then_some((st, io, res));
+            if let Ok((shader, _)) = widen(c, native, base, false, first) {
+                return Ok(shader);
+            }
+        }
+    }
     if stuck && native.stage == HwStage::Cs && native.wave64 && host_uses_wave32() {
         let done = |r: &Result<(HostShader, Option<u32>), ShaderError>| matches!(r, Ok((_, wave)) if *wave != Some(64));
         // A program named in [`by_hash`]: as the console runs it, two console lanes to a

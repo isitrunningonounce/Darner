@@ -2697,6 +2697,12 @@ pub(super) fn lane_reads(p: &Program, stage: HwStage, wave64: bool) -> [usize; 3
     n
 }
 
+/// Whether the host's widest wave has 64 lanes (AMD): a console wave64 program then runs one
+/// console wave to one host wave, and none of the forms for two host waves apply.
+pub fn host_uses_wave64() -> bool {
+    HOST_MAX_WAVE.load(std::sync::atomic::Ordering::Relaxed) >= 64
+}
+
 /// Whether lowering uses the forms for an adapter limited to 32 lanes.
 pub fn host_uses_wave32() -> bool {
     // (lane pairs: lowered for waves of 64, which the pairing then makes of the host's)
@@ -5056,8 +5062,17 @@ impl<'a> Lower<'a> {
         // host waves know every lane runs that block.
         let made = self.def_block.get(&lo).copied();
         let whole = self.exchange.is_some() && !self.local && made.is_none_or(|b| self.all_lanes(b));
+        // So it is where the host wave is the console's wave (64 lanes on AMD, no exchange and no
+        // halves): in a block every lane runs, the host wave's own ballot holds every lane.
+        let whole = whole
+            || host_uses_wave64()
+                && self.exchange.is_none()
+                && self.halves.is_none()
+                && !self.local
+                && made.is_none_or(|b| self.whole_blocks().is_some_and(|w| w.get(b).copied().unwrap_or(false)));
         if !self.x.st.active.contains(&lo) && !whole {
-            if self.exchange.is_some() && !self.local {
+            // (one host wave to the console's: the branches around it taken wave-wide, [`super::widen`])
+            if !self.local && (self.exchange.is_some() || self.halves.is_none() && host_uses_wave64()) {
                 need(made.unwrap_or(0));
             }
             return Err(MASK_ELSEWHERE);
