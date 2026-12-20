@@ -651,6 +651,7 @@ pub(crate) struct Layout {
     get_u32: usize,
     get_i32: usize,
     get_f32: usize,
+    get_pointer: usize,
     name: &'static str,
 }
 
@@ -664,6 +665,7 @@ const LAYOUTS: [Layout; 2] = [
         get_u32: 12,
         get_i32: 11,
         get_f32: 14,
+        get_pointer: 8,
         name: "overloads in reverse order",
     },
     Layout {
@@ -675,6 +677,7 @@ const LAYOUTS: [Layout; 2] = [
         get_u32: 11,
         get_i32: 12,
         get_f32: 9,
+        get_pointer: 15,
         name: "overloads in declared order",
     },
 ];
@@ -753,6 +756,10 @@ impl Map {
 
     pub(crate) fn get_u32(&self, name: &std::ffi::CStr) -> Option<u32> {
         self.get(self.layout.get_u32, name).map(|v| v as u32)
+    }
+
+    fn get_pointer(&self, name: &std::ffi::CStr) -> Option<usize> {
+        self.get(self.layout.get_pointer, name).map(|v| v as usize).filter(|&p| p != 0)
     }
 }
 
@@ -1648,6 +1655,74 @@ fn perf_quality(ratio: f32) -> i32 {
     }
 }
 
+/// What NGX's `GetOptimalSettings` says of a render size for an output and a
+/// perf-quality value: `[optimal, min, max]`, each width then height. Asked of
+/// the capability parameters (`NGX_DLSS_GET_OPTIMAL_SETTINGS` in
+/// `nvsdk_ngx_helpers.h`); `None` if the core has no such callback or fails.
+fn optimal_settings(ngx: &Ngx, output: [u32; 2], quality: i32) -> Option<[[u32; 2]; 3]> {
+    let mut caps = std::ptr::null_mut();
+    // SAFETY: the export; it writes the map's pointer.
+    let result = unsafe { (ngx.capability)(&mut caps) };
+    if !succeeded(result) || caps.is_null() {
+        return None;
+    }
+    let map = Map { params: caps, layout: ngx.layout };
+    let answer = (|| {
+        let callback = map.get_pointer(c"DLSSOptimalSettingsCallback")?;
+        map.set_u32(c"Width", output[0]);
+        map.set_u32(c"Height", output[1]);
+        map.set_i32(c"PerfQualityValue", quality);
+        map.set_i32(c"RTXValue", 0);
+        // SAFETY: NGX's own callback, which takes the parameter map it came from.
+        let callback: unsafe extern "C" fn(*mut Params) -> u32 = unsafe { std::mem::transmute(callback) };
+        // SAFETY: a live map from the core.
+        if !succeeded(unsafe { callback(map.params) }) {
+            return None;
+        }
+        let optimal = [map.get_u32(c"OutWidth")?, map.get_u32(c"OutHeight")?];
+        let pair = |w: &std::ffi::CStr, h: &std::ffi::CStr| Some([map.get_u32(w)?, map.get_u32(h)?]);
+        // Older cores give no range: it is the optimal size alone (as NVIDIA's helper).
+        let max = pair(c"DLSS.Get.Dynamic.Max.Render.Width", c"DLSS.Get.Dynamic.Max.Render.Height").unwrap_or(optimal);
+        let min = pair(c"DLSS.Get.Dynamic.Min.Render.Width", c"DLSS.Get.Dynamic.Min.Render.Height").unwrap_or(optimal);
+        Some([optimal, min, max])
+    })();
+    // SAFETY: a map from `capability`, as in `prepare`.
+    unsafe { (ngx.destroy)(caps) };
+    answer
+}
+
+/// Says once per distinct size when a feature's render size is not what NGX
+/// calls optimal for its mode (outside its min..max range it would fail the
+/// evaluation); nothing is changed (the title's grid fixes the size).
+fn note_optimal_settings(ngx: &Ngx, render: [u32; 2], output: [u32; 2], quality: i32) {
+    static SAID: Mutex<Vec<([u32; 2], [u32; 2])>> = Mutex::new(Vec::new());
+    {
+        let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        if said.contains(&(render, output)) {
+            return;
+        }
+        said.push((render, output));
+    }
+    let Some([optimal, min, max]) = optimal_settings(ngx, output, quality) else {
+        tracing::info!(perf_quality = quality, "DLSS: NGX gave no optimal render size to compare with");
+        return;
+    };
+    let inside = (min[0]..=max[0]).contains(&render[0]) && (min[1]..=max[1]).contains(&render[1]);
+    let text = |s: [u32; 2]| format!("{}x{}", s[0], s[1]);
+    if !inside {
+        tracing::warn!(
+            "DLSS: the render size {} is outside NGX's range {} to {} (optimal {}) for perf-quality {quality} at {}; \
+             the evaluation may be refused (the size is the title's, left as it is)",
+            text(render), text(min), text(max), text(optimal), text(output)
+        );
+    } else if render != optimal {
+        tracing::info!(
+            "DLSS: the render size {} is not NGX's optimal {} (range {} to {}) for perf-quality {quality} at {}",
+            text(render), text(optimal), text(min), text(max), text(output)
+        );
+    }
+}
+
 /// Makes a feature on `list` for a render size up to `render` and an output
 /// of `output`.
 fn make_feature(
@@ -1668,6 +1743,11 @@ fn make_feature(
     }
     let map = Map { params, layout: ngx.layout };
     let quality = perf_quality(render[0] as f32 / output[0].max(1) as f32);
+    // Diagnostics only: the callback is found at a slot of the parameter map that
+    // depends on the core's layout, so it is called only when NGX logging is asked for.
+    if std::env::var_os("DARNER_DLSS_LOG").is_some_and(|v| v == "1") {
+        note_optimal_settings(ngx, render, output, quality);
+    }
     let mut flags = 0;
     if ctx.flags & FFX_HDR != 0 {
         flags |= DLSS_IS_HDR;
