@@ -962,12 +962,44 @@ fn probe(allocate: GetParams, destroy: DestroyParams) -> Option<Layout> {
 /// Read once, at NGX's start: a value it does not know is said once.
 fn preset() -> u32 {
     let value = std::env::var("DARNER_DLSS_PRESET").ok();
-    parse_preset(value.as_deref()).unwrap_or_else(|v| {
+    let preset = parse_preset(value.as_deref()).unwrap_or_else(|v| {
         tracing::warn!(
             "DARNER_DLSS_PRESET=\"{v}\" is no preset NGX has (A to O, or 0 to 15): preset M is asked"
         );
         PRESET_M
-    })
+    });
+    match preset_standing(preset) {
+        PresetStanding::Current => {}
+        PresetStanding::Deprecated => tracing::warn!(
+            "DLSS preset {} is deprecated in NVIDIA's SDK 310.9.16 (still passed as asked)",
+            preset_name(preset)
+        ),
+        PresetStanding::Removed => tracing::warn!(
+            "DLSS preset {} is removed in NVIDIA's SDK 310.9.16 (still passed as asked): NGX ignores it \
+             and uses its own default preset for each mode (K; M at Performance; L at Ultra Performance)",
+            preset_name(preset)
+        ),
+    }
+    preset
+}
+
+/// How NVIDIA's SDK (`nvsdk_ngx_defs.h`, guide 3.12) stands on a preset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PresetStanding {
+    /// 0 (NGX's default), J to M: honoured.
+    Current,
+    /// E and F: marked deprecated, still honoured.
+    Deprecated,
+    /// A to D removed; G, H, I, N and O "do not use, reverts to default behavior".
+    Removed,
+}
+
+fn preset_standing(preset: u32) -> PresetStanding {
+    match preset {
+        1..=4 | 7..=9 | 14 | 15 => PresetStanding::Removed,
+        5 | 6 => PresetStanding::Deprecated,
+        _ => PresetStanding::Current,
+    }
 }
 
 /// NGX's preset K.
@@ -2382,7 +2414,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
 
 #[cfg(test)]
 mod tests {
-    use super::{History, REMAKE_MAX_WAIT, RemakeStep, parse_negate_jitter, parse_preset, phase_count, remake_step};
+    use super::{History, PresetStanding, REMAKE_MAX_WAIT, RemakeStep, parse_negate_jitter, parse_preset, phase_count, preset_standing, remake_step};
     use std::time::Duration;
 
     const NGX_SUCCESS: u32 = 1;
@@ -2490,6 +2522,22 @@ mod tests {
         assert_eq!(phase_count(1478, 2560), 25);
         assert_eq!(phase_count(1414, 3840), 60);
         assert_eq!(phase_count(1, u32::MAX), i32::MAX);
+    }
+
+    #[test]
+    fn presets_nvidia_removed_or_deprecated_are_told_apart() {
+        use PresetStanding::{Current, Deprecated, Removed};
+        let standing = |v| preset_standing(parse_preset(Some(v)).unwrap());
+        for v in ["A", "B", "C", "D", "G", "H", "I", "N", "O"] {
+            assert_eq!(standing(v), Removed, "{v}");
+        }
+        for v in ["E", "F", "5"] {
+            assert_eq!(standing(v), Deprecated, "{v}");
+        }
+        for v in ["J", "K", "L", "M", "0", "13"] {
+            assert_eq!(standing(v), Current, "{v}");
+        }
+        assert_eq!(standing(""), Current);
     }
 
     #[test]
