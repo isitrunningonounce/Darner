@@ -548,6 +548,9 @@ Texture2D<float> depth : register(t0);
 // `place` saw them in the frame whose light the next keep reads.
 #define WHERE (SHARES + 25 * CELLS)
 #define DEPTHS (WHERE + CELLS)
+// The slow mean of the light before `keep` held the lamps down (and, in w, the luminance of the
+// last frame's own mean), then from WHOLE + 1 on that light, one a cell.
+#define WHOLE (DEPTHS + 75 * CELLS)
 RWStructuredBuffer<float4> cells : register(u1);
 // Three a point: red, green and blue, each a mean and a direction.
 #ifdef GATHER
@@ -569,6 +572,10 @@ RWStructuredBuffer<float4> points : register(u2);
 static const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
 // The keep's share of the new frame in a cell's light (the rest is the frame before).
 static const float KEEP_NEW = 0.5;
+// A texel counts for no more than this many times the room's slow mean. The title lights what is
+// beside a lamp itself; the lamp's light from the cells, coarse as they are, moved over the ground
+// and the trees beside it with the view. What this takes is given back evenly (`evenly`).
+static const float LAMP_MOST = 3.0;
 // `DARNER_AMBIENT_HOLD` (#305): the slow mean's share of a point's light (0:
 // the old 0.2), and the mean falls four times slower than it rises, so a lamp
 // leaving the view no longer darkens the room at once.
@@ -585,12 +592,20 @@ float3 seen(int2 p, float2 size) {
     return float3(ndc.x * tan_y * size.x / size.y * z, -ndc.y * tan_y * z, z);
 }
 
+#ifdef RAISE
+// The light the lamps were held down by, the same everywhere.
+float3 evenly() {
+    return max(cells[WHOLE].rgb - cells[CELLS].rgb, 0.0);
+}
+#endif
+
 #ifdef KEEP
 RWTexture2D<float3> radiance : register(u0);
 // One group a cell, one thread for each of its 25 places: a thread for the whole cell waited
 // for some 900 texels one after the other.
 groupshared float3 part_light[25];
 groupshared float4 part_place[25];
+groupshared float3 part_whole[25];
 [RootSignature(RS)]
 [numthreads(5, 5, 1)]
 void keep(uint3 at : SV_GroupID, uint3 part : SV_GroupThreadID, uint one : SV_GroupIndex) {
@@ -612,7 +627,11 @@ void keep(uint3 at : SV_GroupID, uint3 part : SV_GroupThreadID, uint one : SV_Gr
     float2 first = float2(at.x * 5 + x, at.y * 5 + y) * 3.0;
     uint from = DEPTHS + cell * 75 + (y * 5 + x) * 3;
     float3x3 away = float3x3(cells[from].xyz, cells[from + 1].xyz, cells[from + 2].xyz);
-    float3 place = 0;
+    float3 place = 0, whole = 0;
+    // By the last frame's own mean where that is more: a dark picture that turns bright at once
+    // is not held down until the slow mean has followed.
+    float room = max(dot(cells[CELLS].rgb, LUMA), cells[WHOLE].w);
+    float held = cells[CELLS].a > 0.0 ? clamp(LAMP_MOST * room, 1e-3, 20.0) : 20.0;
     for (uint ty = a.y; ty < b.y; ty++) {
         float down = (float(ty) + 0.5) * spots.y - first.y;
         float3 row = down < 1.0 ? away[0] : down < 2.0 ? away[1] : away[2];
@@ -627,6 +646,8 @@ void keep(uint3 at : SV_GroupID, uint3 part : SV_GroupThreadID, uint one : SV_Gr
             if (once < 0.0 && share.w > 0.0) t = max(t - (-once) * share.rgb, 0.0);
             // Lamps and glints count, but not for everything.
             t /= max(1.0, dot(t, LUMA) / 20.0);
+            whole += t;
+            t /= max(1.0, dot(t, LUMA) / held);
             place += t;
             // Where this light is: by the depth of its own texel and its own frame.
             // Each texel counts by its light, and by 1/z, so that the sky behind a
@@ -636,18 +657,21 @@ void keep(uint3 at : SV_GroupID, uint3 part : SV_GroupThreadID, uint one : SV_Gr
             place_sum += lit * float4(tx, ty, 1.0, across < 1.0 ? row.x : across < 2.0 ? row.y : row.z);
         }
     }
-    float3 c = place / float((b.x - a.x) * (b.y - a.y));
     // Not the stand-in's own light, reflected (`once=1`).
-    part_light[one] = c * own;
+    own /= float((b.x - a.x) * (b.y - a.y));
+    part_light[one] = place * own;
+    part_whole[one] = whole * own;
     part_place[one] = place_sum;
     GroupMemoryBarrierWithGroupSync();
     if (one != 0) return;
-    float3 sum = 0;
+    float3 sum = 0, whole_sum = 0;
     place_sum = 0;
     for (uint i = 0; i < 25; i++) {
         sum += part_light[i];
+        whole_sum += part_whole[i];
         place_sum += part_place[i];
     }
+    cells[WHOLE + 1 + cell] = float4(whole_sum / 25.0, 1.0);
     // Half of the frame before: a lamp so small that the jitter shows it in one
     // frame's radiance and not in the next still pumps a little otherwise.
     float4 was = cells[at.y * CX + at.x];
@@ -663,15 +687,31 @@ void keep(uint3 at : SV_GroupID, uint3 part : SV_GroupThreadID, uint one : SV_Gr
     float3 p = place_sum.xyz / max(place_sum.w, 1e-12);
     cells[CELLS + 1 + cell] = float4(p, p.z * p.z);
 }
+// One thread a column of the cells: one thread for them all waited for each in turn.
+groupshared float3 column[CX];
+groupshared float3 column_whole[CX];
 [RootSignature(RS)]
-[numthreads(1, 1, 1)]
-void mean() {
-    float3 sum = 0;
-    for (uint i = 0; i < CELLS; i++) sum += cells[i].rgb;
+[numthreads(CX, 1, 1)]
+void mean(uint one : SV_GroupIndex) {
+    float3 sum = 0, whole = 0;
+    for (uint i = one; i < CELLS; i += CX) {
+        sum += cells[i].rgb;
+        whole += cells[WHOLE + 1 + i].rgb;
+    }
+    column[one] = sum;
+    column_whole[one] = whole;
+    GroupMemoryBarrierWithGroupSync();
+    if (one != 0) return;
+    for (uint c = 1; c < CX; c++) {
+        sum += column[c];
+        whole += column_whole[c];
+    }
     float4 was = cells[CELLS];
     float3 now = sum / CELLS;
     float rate = HOLD > 0.0 && dot(now, LUMA) < dot(was.rgb, LUMA) ? follow * 0.25 : follow;
     cells[CELLS] = float4(was.a > 0.0 ? lerp(was.rgb, now, rate) : now, 1.0);
+    // At the same rate, so that their difference is only what the lamps were held down by.
+    cells[WHOLE] = float4(was.a > 0.0 ? lerp(cells[WHOLE].rgb, whole / CELLS, rate) : whole / CELLS, dot(now, LUMA));
 }
 #endif
 
@@ -1022,7 +1062,7 @@ void raise(uint3 at : SV_DispatchThreadID) {
     float3 all = float3(sr.w, sg.w, sb.w) / sum;
     found = all + 1.2 * float3(dot(sr.xyz, n), dot(sg.xyz, n), dot(sb.xyz, n)) / sum;
     found = clamp(found, 0.2 * all, 2.5 * all);
-    found = lerp(found, cells[CELLS].rgb, MEAN_SHARE) * level * open;
+    found = (lerp(found, cells[CELLS].rgb, MEAN_SHARE) + evenly()) * level * open;
     found = (isnan(found) || isinf(found)) ? 0.0 : max(found, 0.0);
     float3 was = unpack(light[p]);
     was = (isnan(was) || isinf(was)) ? 0.0 : max(was, 0.0);
@@ -1084,9 +1124,9 @@ const ESTIMATE_ONLY: usize = 14;
 
 /// Bytes of the cells' buffer and of the points'.
 const CELLS: u64 = 64 * 36;
-// The last parts: where the light of a cell is, and the depths it is found by (WHERE and
-// DEPTHS in the shaders).
-const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS + CELLS + 75 * CELLS) * 16;
+// The last parts: where the light of a cell is, the depths it is found by, and its light before
+// the lamps were held down (WHERE, DEPTHS and WHOLE in the shaders).
+const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS + CELLS + 75 * CELLS + 1 + CELLS) * 16;
 // Includes the readiness element at POINTS_READY in the shaders, then each point's other
 // surfaces (OTHERS and OTHER_Z there) and the list of them (MORE).
 const POINT_BYTES: u64 = (160 * 90 * 3 + 1 + 160 * 90 * 10 + 1 + 160 * 90 * 3) * 16;
@@ -1835,11 +1875,21 @@ mod tests {
         }
     }
 
-    /// The passes run on the card over two frames in the title's order: the place with `depth` and
-    /// the keep with `light`, then the place, the gather and the raise with `depth_next`. Gives
-    /// where the light of the cell in the middle is, and the light the raise left at each texel.
-    /// `None` without a device.
-    fn two_frames((w, h): (u32, u32), depth: &[f32], light: &[[f32; 4]], depth_next: &[f32]) -> Option<([f32; 4], Vec<[f32; 3]>)> {
+    /// The passes run on the card over two frames: the first with `depth` and `light`, then one with
+    /// `depth_next`. Gives what [`frames`] gives of the second. `None` without a device.
+    fn two_frames(size: (u32, u32), depth: &[f32], light: &[[f32; 4]], depth_next: &[f32]) -> Option<([f32; 4], Vec<[f32; 3]>)> {
+        frames(size, 2, |i| ((if i == 0 { depth } else { depth_next }).to_vec(), light.to_vec()))?.pop()
+    }
+
+    /// The passes run on the card over `count` frames, each in the title's order: the place,
+    /// the gathers and the raise with the frame's depth, then the keep and the mean with its light. Gives for each frame, before its keep, where the light of the cell in the
+    /// middle is, and the light the raise left at each texel. `None` without a device.
+    #[allow(clippy::type_complexity)]
+    fn frames(
+        (w, h): (u32, u32),
+        count: usize,
+        frame: impl Fn(usize) -> (Vec<f32>, Vec<[f32; 4]>),
+    ) -> Option<Vec<([f32; 4], Vec<[f32; 3]>)>> {
         use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
         use windows::Win32::Graphics::Dxgi::Common::*;
         use windows::core::Interface;
@@ -1890,13 +1940,12 @@ mod tests {
             let pass = make(&device, |bytes| Some(buffer(D3D12_HEAP_TYPE_DEFAULT, bytes, uav, common))).expect("the passes");
             let depth_bytes = u64::from(w * h) * 4;
             let light_bytes = u64::from(w * h) * 16;
-            let up = buffer(D3D12_HEAP_TYPE_UPLOAD, 2 * depth_bytes + light_bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+            let up = buffer(D3D12_HEAP_TYPE_UPLOAD, depth_bytes + light_bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
             let back = buffer(D3D12_HEAP_TYPE_READBACK, 512 + depth_bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
             let texture = |format, flags| {
                 resource(D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DIMENSION_TEXTURE2D, (u64::from(w), h), format, flags, D3D12_RESOURCE_STATE_COPY_DEST)
             };
             let depth_image = texture(DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_NONE);
-            let depth_image_next = texture(DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_NONE);
             let light_image = texture(DXGI_FORMAT_R32G32B32A32_FLOAT, uav);
             let raised = texture(DXGI_FORMAT_R32_UINT, uav);
             let mut words = [0u32; WORDS];
@@ -1905,143 +1954,140 @@ mod tests {
             }
             (words[6], words[7], words[8]) = (w, h, 0.04f32.to_bits());
             (words[MOST], words[LEAST], words[ESTIMATE_ONLY]) = (1f32.to_bits(), 1f32.to_bits(), 1);
-            // SAFETY: everything below lives until the fence says the card is done; the copies
-            // stay inside the buffers made above, whose row pitches are multiples of 256.
-            unsafe {
-                let mut to = std::ptr::null_mut();
-                up.Map(0, None, Some(&mut to)).expect("mapped");
-                std::ptr::copy_nonoverlapping(light.as_ptr().cast::<u8>(), to.cast::<u8>(), light_bytes as usize);
-                std::ptr::copy_nonoverlapping(depth.as_ptr().cast::<u8>(), to.cast::<u8>().add(light_bytes as usize), depth_bytes as usize);
-                std::ptr::copy_nonoverlapping(
-                    depth_next.as_ptr().cast::<u8>(),
-                    to.cast::<u8>().add((light_bytes + depth_bytes) as usize),
-                    depth_bytes as usize,
-                );
-                up.Unmap(0, None);
+            let mut all = Vec::new();
+            for i in 0..count {
+                let (depth, light) = frame(i);
+                // SAFETY: everything below lives until the fence says the card is done; the copies
+                // stay inside the buffers made above, whose row pitches are multiples of 256.
+                unsafe {
+                    let mut to = std::ptr::null_mut();
+                    up.Map(0, None, Some(&mut to)).expect("mapped");
+                    std::ptr::copy_nonoverlapping(light.as_ptr().cast::<u8>(), to.cast::<u8>(), light_bytes as usize);
+                    std::ptr::copy_nonoverlapping(depth.as_ptr().cast::<u8>(), to.cast::<u8>().add(light_bytes as usize), depth_bytes as usize);
+                    up.Unmap(0, None);
 
-                let heap: ID3D12DescriptorHeap = device
-                    .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
-                        Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                        NumDescriptors: 4,
-                        Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
-                        ..Default::default()
-                    })
-                    .expect("a heap");
-                let step = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-                let cpu = heap.GetCPUDescriptorHandleForHeapStart();
-                let gpu = heap.GetGPUDescriptorHandleForHeapStart();
-                device.CreateShaderResourceView(&depth_image, None, cpu);
-                device.CreateUnorderedAccessView(&light_image, None, None, D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu.ptr + step as usize });
-                device.CreateShaderResourceView(&depth_image_next, None, D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu.ptr + 2 * step as usize });
-                device.CreateUnorderedAccessView(&raised, None, None, D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu.ptr + 3 * step as usize });
+                    let heap: ID3D12DescriptorHeap = device
+                        .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                            Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                            NumDescriptors: 4,
+                            Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                            ..Default::default()
+                        })
+                        .expect("a heap");
+                    let step = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                    let cpu = heap.GetCPUDescriptorHandleForHeapStart();
+                    let gpu = heap.GetGPUDescriptorHandleForHeapStart();
+                    device.CreateShaderResourceView(&depth_image, None, cpu);
+                    device.CreateUnorderedAccessView(&light_image, None, None, D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu.ptr + step as usize });
+                    device.CreateUnorderedAccessView(&raised, None, None, D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu.ptr + 2 * step as usize });
 
-                let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default()).expect("a queue");
-                let alloc: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).expect("an allocator");
-                let list: ID3D12GraphicsCommandList =
-                    device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &alloc, None).expect("a list");
-                let fill = |image: &ID3D12Resource, format, offset, texel: u32| {
-                    let mut dst = D3D12_TEXTURE_COPY_LOCATION {
-                        pResource: std::mem::ManuallyDrop::new(Some(image.clone())),
-                        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+                    let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default()).expect("a queue");
+                    let alloc: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).expect("an allocator");
+                    let list: ID3D12GraphicsCommandList =
+                        device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &alloc, None).expect("a list");
+                    let fill = |image: &ID3D12Resource, format, offset, texel: u32| {
+                        let mut dst = D3D12_TEXTURE_COPY_LOCATION {
+                            pResource: std::mem::ManuallyDrop::new(Some(image.clone())),
+                            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+                        };
+                        let mut src = D3D12_TEXTURE_COPY_LOCATION {
+                            pResource: std::mem::ManuallyDrop::new(Some(up.clone())),
+                            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                                PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                                    Offset: offset,
+                                    Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: w, Height: h, Depth: 1, RowPitch: w * texel },
+                                },
+                            },
+                        };
+                        list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
+                        std::mem::ManuallyDrop::drop(&mut dst.pResource);
+                        std::mem::ManuallyDrop::drop(&mut src.pResource);
                     };
-                    let mut src = D3D12_TEXTURE_COPY_LOCATION {
-                        pResource: std::mem::ManuallyDrop::new(Some(up.clone())),
+                    fill(&light_image, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16);
+                    fill(&depth_image, DXGI_FORMAT_R32_FLOAT, light_bytes, 4);
+                    let turn = |r: &ID3D12Resource, before, after| {
+                        let mut barrier = D3D12_RESOURCE_BARRIER {
+                            Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+                            Anonymous: D3D12_RESOURCE_BARRIER_0 {
+                                Transition: std::mem::ManuallyDrop::new(D3D12_RESOURCE_TRANSITION_BARRIER {
+                                    pResource: std::mem::ManuallyDrop::new(Some(r.clone())),
+                                    Subresource: D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                                    StateBefore: before,
+                                    StateAfter: after,
+                                }),
+                            },
+                            ..Default::default()
+                        };
+                        list.ResourceBarrier(std::slice::from_ref(&barrier));
+                        std::mem::ManuallyDrop::drop(&mut (*barrier.Anonymous.Transition).pResource);
+                    };
+                    turn(&light_image, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    turn(&depth_image, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    turn(&raised, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    list.SetDescriptorHeaps(&[Some(heap.clone())]);
+                    list.SetComputeRootSignature(&pass.root);
+                    list.SetComputeRoot32BitConstants(0, WORDS as u32, words.as_ptr().cast(), 0);
+                    list.SetComputeRootDescriptorTable(1, gpu);
+                    list.SetComputeRootUnorderedAccessView(3, pass.cells.GetGPUVirtualAddress());
+                    list.SetComputeRootUnorderedAccessView(4, pass.points.GetGPUVirtualAddress());
+                    let run = |pso, x, y| {
+                        list.SetPipelineState(pso);
+                        list.Dispatch(x, y, 1);
+                        uav_barrier(&list);
+                    };
+                    let write_to = |slot: u64| list.SetComputeRootDescriptorTable(2, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: gpu.ptr + slot * u64::from(step) });
+                    write_to(2);
+                    run(&pass.place, 8, 9);
+                    run(&pass.gather, 5, 90);
+                    run(&pass.gather_more, 450, 1);
+                    run(&pass.raise, w.div_ceil(8), h.div_ceil(8));
+                    turn(&pass.cells, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                    list.CopyBufferRegion(&back, 0, &pass.cells, (CELLS + 1 + 18 * 64 + 32) * 16, 16);
+                    turn(&pass.cells, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    write_to(1);
+                    run(&pass.keep, 64, 36);
+                    run(&pass.mean, 1, 1);
+                    turn(&raised, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                    let mut dst = D3D12_TEXTURE_COPY_LOCATION {
+                        pResource: std::mem::ManuallyDrop::new(Some(back.clone())),
                         Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
                         Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
                             PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
-                                Offset: offset,
-                                Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: w, Height: h, Depth: 1, RowPitch: w * texel },
+                                Offset: 512,
+                                Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: DXGI_FORMAT_R32_UINT, Width: w, Height: h, Depth: 1, RowPitch: w * 4 },
                             },
                         },
+                    };
+                    let mut src = D3D12_TEXTURE_COPY_LOCATION {
+                        pResource: std::mem::ManuallyDrop::new(Some(raised.clone())),
+                        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
                     };
                     list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
                     std::mem::ManuallyDrop::drop(&mut dst.pResource);
                     std::mem::ManuallyDrop::drop(&mut src.pResource);
-                };
-                fill(&light_image, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16);
-                fill(&depth_image, DXGI_FORMAT_R32_FLOAT, light_bytes, 4);
-                fill(&depth_image_next, DXGI_FORMAT_R32_FLOAT, light_bytes + depth_bytes, 4);
-                let turn = |r: &ID3D12Resource, before, after| {
-                    let mut barrier = D3D12_RESOURCE_BARRIER {
-                        Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
-                        Anonymous: D3D12_RESOURCE_BARRIER_0 {
-                            Transition: std::mem::ManuallyDrop::new(D3D12_RESOURCE_TRANSITION_BARRIER {
-                                pResource: std::mem::ManuallyDrop::new(Some(r.clone())),
-                                Subresource: D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
-                                StateBefore: before,
-                                StateAfter: after,
-                            }),
-                        },
-                        ..Default::default()
-                    };
-                    list.ResourceBarrier(std::slice::from_ref(&barrier));
-                    std::mem::ManuallyDrop::drop(&mut (*barrier.Anonymous.Transition).pResource);
-                };
-                turn(&light_image, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                turn(&depth_image, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-                turn(&depth_image_next, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-                turn(&raised, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                list.SetDescriptorHeaps(&[Some(heap.clone())]);
-                list.SetComputeRootSignature(&pass.root);
-                list.SetComputeRoot32BitConstants(0, WORDS as u32, words.as_ptr().cast(), 0);
-                list.SetComputeRootDescriptorTable(1, gpu);
-                list.SetComputeRootDescriptorTable(2, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: gpu.ptr + u64::from(step) });
-                list.SetComputeRootUnorderedAccessView(3, pass.cells.GetGPUVirtualAddress());
-                list.SetComputeRootUnorderedAccessView(4, pass.points.GetGPUVirtualAddress());
-                for (pso, x, y, next) in [
-                    (&pass.place, 8, 9, false),
-                    (&pass.keep, 64, 36, false),
-                    (&pass.mean, 1, 1, false),
-                    (&pass.place, 8, 9, true),
-                    (&pass.gather, 5, 90, true),
-                    (&pass.gather_more, 450, 1, true),
-                    (&pass.raise, w.div_ceil(8), h.div_ceil(8), true),
-                ] {
-                    if next {
-                        list.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: gpu.ptr + 2 * u64::from(step) });
-                        list.SetComputeRootDescriptorTable(2, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: gpu.ptr + 3 * u64::from(step) });
-                    }
-                    list.SetPipelineState(pso);
-                    list.Dispatch(x, y, 1);
-                    uav_barrier(&list);
+                    turn(&raised, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+                    turn(&light_image, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
+                    turn(&depth_image, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+                    list.Close().expect("closed");
+                    queue.ExecuteCommandLists(&[Some(list.cast().expect("a list"))]);
+                    let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).expect("a fence");
+                    queue.Signal(&fence, 1).expect("signalled");
+                    // Without an event the call returns when the fence is reached.
+                    fence.SetEventOnCompletion(1, windows::Win32::Foundation::HANDLE::default()).expect("done");
+                    let mut from = std::ptr::null_mut();
+                    back.Map(0, None, Some(&mut from)).expect("mapped");
+                    let found = from.cast::<[f32; 4]>().read_unaligned();
+                    let texels = std::slice::from_raw_parts(from.cast::<u8>().add(512).cast::<u32>(), (w * h) as usize);
+                    let rgb = |v: &u32| [0, 9, 18].map(|at| ((v >> at) & 511) as f32 * ((v >> 27) as f32 - 24.0).exp2());
+                    let lit: Vec<[f32; 3]> = texels.iter().map(rgb).collect();
+                    back.Unmap(0, None);
+                    all.push((found, lit));
                 }
-                turn(&pass.cells, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
-                list.CopyBufferRegion(&back, 0, &pass.cells, (CELLS + 1 + 18 * 64 + 32) * 16, 16);
-                turn(&raised, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
-                let mut dst = D3D12_TEXTURE_COPY_LOCATION {
-                    pResource: std::mem::ManuallyDrop::new(Some(back.clone())),
-                    Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                        PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
-                            Offset: 512,
-                            Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: DXGI_FORMAT_R32_UINT, Width: w, Height: h, Depth: 1, RowPitch: w * 4 },
-                        },
-                    },
-                };
-                let mut src = D3D12_TEXTURE_COPY_LOCATION {
-                    pResource: std::mem::ManuallyDrop::new(Some(raised.clone())),
-                    Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
-                };
-                list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
-                std::mem::ManuallyDrop::drop(&mut dst.pResource);
-                std::mem::ManuallyDrop::drop(&mut src.pResource);
-                list.Close().expect("closed");
-                queue.ExecuteCommandLists(&[Some(list.cast().expect("a list"))]);
-                let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).expect("a fence");
-                queue.Signal(&fence, 1).expect("signalled");
-                // Without an event the call returns when the fence is reached.
-                fence.SetEventOnCompletion(1, windows::Win32::Foundation::HANDLE::default()).expect("done");
-                let mut from = std::ptr::null_mut();
-                back.Map(0, None, Some(&mut from)).expect("mapped");
-                let found = from.cast::<[f32; 4]>().read_unaligned();
-                let texels = std::slice::from_raw_parts(from.cast::<u8>().add(512).cast::<u32>(), (w * h) as usize);
-                let rgb = |v: &u32| [0, 9, 18].map(|at| ((v >> at) & 511) as f32 * ((v >> 27) as f32 - 24.0).exp2());
-                let lit = texels.iter().map(rgb).collect();
-                back.Unmap(0, None);
-                Some((found, lit))
             }
+            Some(all)
         }
     }
 
@@ -2172,6 +2218,97 @@ mod tests {
         let (least, most) = found.iter().fold((f32::MAX, 0f32), |(a, b), &v| (a.min(v), b.max(v)));
         eprintln!("middle: the trunk's light as it moves by a texel each: {found:?}");
         assert!(least > 0.0 && most < 1.1 * least, "the trunk's light goes from {least} to {most} as it moves: {found:?}");
+    }
+
+    /// `tan_y` of the passes' constants in [`frames`].
+    const TAN_Y: f32 = 0.45;
+
+    /// What a texel shows of a lawn 2.5 m below the eye with upright things on it, the view turned
+    /// by `yaw` and tilted down: its 1/z times the near plane and the light it sends. A thing is
+    /// across, away, half as wide, from and to what height (against the eye), and what it sends.
+    fn park((w, h): (u32, u32), yaw: f32, tilt: f32, things: &[([f32; 5], f32)]) -> (Vec<f32>, Vec<[f32; 4]>) {
+        (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| {
+            let a = ((x as f32 + 0.5) / w as f32 * 2.0 - 1.0) * TAN_Y * w as f32 / h as f32;
+            let b = -((y as f32 + 0.5) / h as f32 * 2.0 - 1.0) * TAN_Y;
+            let (up, on) = (b * tilt.cos() - tilt.sin(), b * tilt.sin() + tilt.cos());
+            let (across, away) = (a * yaw.cos() + on * yaw.sin(), on * yaw.cos() - a * yaw.sin());
+            let mut found = (1e-4f32, 0.02f32);
+            if up < -0.004 {
+                let z = 2.5 / -up;
+                // The lawn the lamp lights, as the title has lit it.
+                let pool = |pz: f32| 3.0 * (-((z * across).powi(2) + (z * away - pz).powi(2)) / 1.5).exp();
+                found = (0.1 / z, 0.05 + pool(7.0) + pool(12.0));
+            }
+            for &([at, far, half, from, to], sends) in things {
+                let z = far / away;
+                if (z * across - at).abs() < half && (from..to).contains(&(z * up)) && 0.1 / z > found.0 {
+                    found = (0.1 / z, sends);
+                }
+            }
+            (found.0, [found.1, found.1, found.1, 1.0])
+        }).unzip()
+    }
+
+    /// Two lamp posts with trunks beside them, as the view turns by a fifth of a cell a frame: the
+    /// light on the trunks stays the same wherever the lamps are among the cells, and the picture
+    /// is not much darker for it.
+    #[test]
+    fn lamps_light_what_is_beside_them_evenly_as_the_view_turns() {
+        const SIZE: (u32, u32) = (1280, 720);
+        const TILT: f32 = 0.15;
+        const FIRST: usize = 12;
+        let yaw = |i: usize| -0.12 + i.saturating_sub(4) as f32 * 0.005;
+        let trunks = [(1.2f32, 9.0f32), (1.5, 13.5)];
+        let things: Vec<_> = trunks
+            .iter()
+            .map(|&(x, y)| ([x, y, 0.18, -2.5, 6.0], 0.05))
+            .chain([7.0, 12.0].map(|y| ([0.0, y, 0.05, -1.8, -1.55], 20.0)))
+            .collect();
+        let Some(all) = frames(SIZE, 52, |i| park(SIZE, yaw(i), TILT, &things)) else { return };
+        let mut worst = 0f32;
+        for (x, y, up) in trunks.iter().flat_map(|&(x, y)| [(x, y, -1.6f32), (x, y, -0.8)]) {
+            let found: Vec<f32> = all.iter().enumerate().skip(FIRST).map(|(i, (_, lit))| {
+                let (a, on) = (x * yaw(i).cos() - y * yaw(i).sin(), x * yaw(i).sin() + y * yaw(i).cos());
+                let (b, z) = (up * TILT.cos() + on * TILT.sin(), -up * TILT.sin() + on * TILT.cos());
+                let px = ((a / z / (TAN_Y * SIZE.0 as f32 / SIZE.1 as f32) + 1.0) * 0.5 * SIZE.0 as f32) as u32;
+                let py = ((1.0 - b / z / TAN_Y) * 0.5 * SIZE.1 as f32) as u32;
+                // Over 8x16 texels: the raise's dither out.
+                (0..16).flat_map(|j| (0..8).map(move |i| (i, j))).map(|(i, j)| lit[((py + j - 8) * SIZE.0 + px + i - 4) as usize][1]).sum::<f32>() / 128.0
+            }).collect();
+            // Against the mean over two cells: the light may change slowly with the view.
+            let (least, most) = found.windows(11).map(|w| w[5] / w.iter().sum::<f32>() * 11.0).fold((f32::MAX, 0f32), |(a, b), v| (a.min(v), b.max(v)));
+            eprintln!("ground, trunk {x} {y} {up}: {:.3}", most / least);
+            worst = worst.max(most / least);
+        }
+        let last = &all.last().expect("a frame").1;
+        eprintln!("ground, whole picture {:.4}", last.iter().map(|c| c[1]).sum::<f32>() / last.len() as f32);
+        assert!(worst < 1.09, "the light on a trunk beside a lamp changes by {worst} as the view turns");
+    }
+
+    /// A dark room with a bright window keeps the light the window gives it. And a dark picture that
+    /// turns bright at once is not held down for long.
+    #[test]
+    fn a_dark_room_keeps_the_light_of_its_window() {
+        const SIZE: (u32, u32) = (640, 360);
+        let room = |dark: f32, window: f32| {
+            let depth = vec![0.1f32 / 6.0; (SIZE.0 * SIZE.1) as usize];
+            let light: Vec<_> = (0..SIZE.1)
+                .flat_map(|y| (0..SIZE.0).map(move |x| if (100..200).contains(&x) && (100..220).contains(&y) { window } else { dark }))
+                .map(|v| [v, v, v, 1.0])
+                .collect();
+            (depth, light)
+        };
+        let mean = |lit: &[[f32; 3]]| lit.iter().map(|c| c[1]).sum::<f32>() / lit.len() as f32;
+        // `level` is 0.8 in [`frames`].
+        let full = |dark: f32, window: f32| 0.8 * room(dark, window).1.iter().map(|c| c[1]).sum::<f32>() / (SIZE.0 * SIZE.1) as f32;
+        let Some(all) = frames(SIZE, 400, |_| room(0.02, 4.0)) else { return };
+        let share = mean(&all[399].1) / full(0.02, 4.0);
+        eprintln!("ground, window: {share}, first frames {:?}", [1, 4, 9, 29, 59, 119, 239].map(|i| mean(&all[i].1) / full(0.02, 4.0)));
+        assert!(share > 0.8, "a dark room has {share} of its window's light");
+        let Some(all) = frames(SIZE, 120, |i| if i < 80 { room(0.002, 0.002) } else { room(2.0, 2.0) }) else { return };
+        eprintln!("ground, turned bright: {:?}", [81, 83, 85, 87, 90, 100, 119].map(|i| mean(&all[i].1) / full(2.0, 2.0)));
+        let share = mean(&all[100].1) / full(2.0, 2.0);
+        assert!(share > 0.75, "twenty frames after the picture turned bright it has {share} of its light");
     }
 
     /// Every pass compiles: one that did not would take the stand-in away
