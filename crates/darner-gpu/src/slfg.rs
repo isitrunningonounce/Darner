@@ -874,6 +874,8 @@ struct State {
     kept: Vec<Box<dyn std::any::Any + Send>>,
     /// Render, motion-vector and output sizes of the last usable present.
     previous_sizes: Option<[[u32; 2]; 3]>,
+    /// Frame Warp's distortion field was tagged at the last present.
+    field_tagged: bool,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -914,6 +916,9 @@ pub(crate) fn before_present(frame: u64, size: [u32; 2]) {
         return;
     };
     let viewport = abi::ViewportHandle::new(VIEWPORT_FG);
+    // Frame Warp's distortion field of this picture's turn (`crate::dlss::framewarp`), if it
+    // was warped.
+    let field = crate::dlss::framewarp::streamline_field();
     let sizes = inputs.as_ref().map(|f| [f.render, f.vectors_size, size]);
     let tagged = inputs.as_ref().is_some_and(|f| {
         let constants = f.constants(previous_sizes != sizes);
@@ -925,16 +930,24 @@ pub(crate) fn before_present(frame: u64, size: [u32; 2]) {
         }
         let mut depth = abi::Resource::texture(f.depth.as_raw(), INPUT_STATE);
         let mut vectors = abi::Resource::texture(f.vectors.as_raw(), INPUT_STATE);
-        let tags = [
+        let mut warp = field.as_ref().map(|(texture, _)| abi::Resource::texture(texture.as_raw(), FIELD_STATE));
+        let mut tags = vec![
             abi::ResourceTag::new(&mut depth, abi::BUFFER_DEPTH, abi::VALID_UNTIL_PRESENT, abi::Extent::sized(f.render)),
             abi::ResourceTag::new(&mut vectors, abi::BUFFER_MOTION_VECTORS, abi::VALID_UNTIL_PRESENT, abi::Extent::sized(f.vectors_size)),
         ];
+        // The field of a warped picture; a null tag clears the last one.
+        if let Some(tag) = field_tag(warp.as_mut(), field.as_ref().map(|f| f.1), state.field_tagged, size) {
+            tags.push(tag);
+        }
         // SAFETY: tags of live textures of ours in their state of rest;
         // the lists that wrote them were submitted before this present.
         let code = unsafe { (sl.set_tag_for_frame)(token, &viewport, tags.as_ptr(), tags.len() as u32, std::ptr::null_mut()) };
         if code != 0 {
             once!(warn, "Streamline: slSetTagForFrame: {} ({code})", abi::result_name(code));
             return false;
+        }
+        if warp.is_some() {
+            once!(info, "Streamline: the first frame with Frame Warp's distortion field tagged");
         }
         once!(
             info,
@@ -954,12 +967,17 @@ pub(crate) fn before_present(frame: u64, size: [u32; 2]) {
     });
     if !tagged && state.on {
         // A menu, load or rejected input invalidates the previous tags.
-        let tags = [abi::BUFFER_DEPTH, abi::BUFFER_MOTION_VECTORS]
+        let tags = [abi::BUFFER_DEPTH, abi::BUFFER_MOTION_VECTORS, abi::BUFFER_BIDIRECTIONAL_DISTORTION_FIELD]
             .map(|kind| abi::ResourceTag::new(std::ptr::null_mut(), kind, abi::VALID_UNTIL_PRESENT, abi::Extent::sized(size)));
         // SAFETY: null tags.
         unsafe { (sl.set_tag_for_frame)(token, &viewport, tags.as_ptr(), tags.len() as u32, std::ptr::null_mut()) };
     }
     if tagged { &TAGGED } else { &UNTAGGED }.fetch_add(1, Relaxed);
+    state.field_tagged = tagged && field.is_some();
+    if let Some((texture, _)) = field {
+        // Held as the inputs are, past the present Streamline may read it at.
+        state.kept.push(Box::new(texture));
+    }
     if let Some(f) = inputs {
         state.kept.push(f.keep);
         if state.kept.len() > 4 {
@@ -969,6 +987,23 @@ pub(crate) fn before_present(frame: u64, size: [u32; 2]) {
     switch(functions, state, tagged, wanted, size);
     if tagged && state.on {
         state.previous_sizes = sizes;
+    }
+}
+
+/// The state Frame Warp's distortion field rests in (`crate::dlss::framewarp::field::REST`).
+const FIELD_STATE: u32 = crate::dlss::framewarp::field::REST.0 as u32;
+
+/// The tag of Frame Warp's distortion field for a present: `resource` (of `field_size`) where
+/// the picture was warped, a null tag where the last present had one and this has none (a
+/// field is never left over from an earlier turn), else none. A null tag covers `size`.
+fn field_tag(resource: Option<&mut abi::Resource>, field_size: Option<[u32; 2]>, tagged_last: bool, size: [u32; 2]) -> Option<abi::ResourceTag> {
+    let kind = abi::BUFFER_BIDIRECTIONAL_DISTORTION_FIELD;
+    match (resource, field_size) {
+        (Some(resource), Some(field_size)) => {
+            Some(abi::ResourceTag::new(resource, kind, abi::VALID_UNTIL_PRESENT, abi::Extent::sized(field_size)))
+        }
+        _ if tagged_last => Some(abi::ResourceTag::new(std::ptr::null_mut(), kind, abi::VALID_UNTIL_PRESENT, abi::Extent::sized(size))),
+        _ => None,
     }
 }
 
@@ -1191,6 +1226,24 @@ pub(crate) fn line(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_warp_field_is_tagged_as_streamlines_distortion_field_and_cleared_after() {
+        // `sl::kBufferTypeBidirectionalDistortionField` in sl_core_types.h (2.14.16).
+        assert_eq!(abi::BUFFER_BIDIRECTIONAL_DISTORTION_FIELD, 50);
+        assert_eq!(FIELD_STATE, 0x40);
+        let mut resource = abi::Resource::texture(std::ptr::null_mut(), FIELD_STATE);
+        let tag = field_tag(Some(&mut resource), Some([1280, 720]), false, [2560, 1440]).expect("a warped picture's field");
+        assert_eq!(tag.kind, abi::BUFFER_BIDIRECTIONAL_DISTORTION_FIELD);
+        assert_eq!(tag.lifecycle, abi::VALID_UNTIL_PRESENT);
+        assert_eq!(tag.extent, abi::Extent::sized([1280, 720]));
+        assert!(!tag.resource.is_null());
+        // The next present without a warp clears it; then nothing more is tagged.
+        let cleared = field_tag(None, None, true, [2560, 1440]).expect("a null tag");
+        assert!(cleared.resource.is_null());
+        assert_eq!(cleared.kind, abi::BUFFER_BIDIRECTIONAL_DISTORTION_FIELD);
+        assert!(field_tag(None, None, false, [2560, 1440]).is_none());
+    }
 
     #[test]
     fn backend_variable_asks_streamline_only_by_its_names() {

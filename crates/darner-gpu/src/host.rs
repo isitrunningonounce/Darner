@@ -17947,7 +17947,7 @@ impl Host {
             // The neural pass on the picture as shown, before it is copied or drawn.
             crate::dlss::neural::at_present(self, list, shown, [own.0, own.1]);
             // Frame Warp on the picture as shown, after the neural pass.
-            crate::dlss::framewarp::at_present(self, list, shown, [own.0, own.1]);
+            crate::dlss::framewarp::at_present(self, list, shown, [own.0, own.1], [width, height]);
             let reads = if whole { crate::barriers::ACCESS_COPY_SOURCE } else { crate::barriers::ACCESS_SHADER_RESOURCE };
             let (mut read, mut unread) = crate::barriers::bracket(shown, reads);
             for plane in &over {
