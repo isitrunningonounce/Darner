@@ -1,6 +1,9 @@
 //! The window shown while a start preloads the shaders (`preload::start`): what step it is
 //! at, how far, about how long it still takes, and two buttons: play now (the preload stops,
 //! what it made is kept, and the next preload goes on from there) or quit (nothing starts).
+//! A box, "Start the game when the preload is done", is checked by default (the window closes
+//! when the preload ends and the game starts, as before); unchecked, the window stays at 100 %
+//! saying "Done" until Play now or Quit. The choice is kept for this run only, as the presets are.
 //!
 //! The work is `darner preload <exe> <scope> --record` in a process of its own, as before;
 //! this reads the lines it prints (they still go to the console too, when there is one) and
@@ -13,8 +16,11 @@
 //! preload's lines, printed and logged, are also written to
 //! `<Darner folder>\logs\darner-preload-<time>-<pid>.log`, which a player can attach to a report.
 //!
-//! Drawn by hand with GDI in the project's colours, so it needs no manifest and no common
-//! controls.
+//! Drawn by hand with GDI in the colours, face and shapes of the F10 settings menu (`dmenu.rs`),
+//! so it needs no manifest and no common
+//! controls. It follows Windows' light or dark app theme, as the game window's title bar does
+//! (`darner_hle::modules::theme`): chosen when it opens, changed live when the system changes it.
+//! The F10 menu has only the dark look; the light one keeps the two accents.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -97,6 +103,35 @@ static HOVER: AtomicU8 = AtomicU8::new(0);
 static CONTROL: Mutex<Option<ChildStdin>> = Mutex::new(None);
 static LOAD: AtomicUsize = AtomicUsize::new(100);
 static PAUSED: AtomicBool = AtomicBool::new(false);
+/// The window's box "Start the game when the preload is done". Checked is what a start did
+/// before the box existed (the window closed when the preload ended and the game started), so
+/// that is the default; the choice is kept for this run only, as the presets are.
+static START_WHEN_DONE: AtomicBool = AtomicBool::new(true);
+
+/// Whether a window whose preload process has `ended` stays open at its end: only for a preload
+/// that really `finished` (its last line came), with the box unchecked. A preload that ended
+/// otherwise (it failed) closes the window, as it always did, and the start goes on.
+fn stays_open(ended: bool, finished: bool, start_when_done: bool) -> bool {
+    ended && finished && !start_when_done
+}
+
+/// What the start does with a `choice` (0 none, 1 play now, 2 quit) made when the preload
+/// process had `ended` or not. "Play now" after the end is not a stop: everything was made,
+/// so it is the finished preload's outcome, not a kept partial one.
+fn resolve(choice: u8, ended: bool) -> Resolved {
+    match choice {
+        1 if !ended => Resolved::PlayNow,
+        2 => Resolved::Quit,
+        _ => Resolved::Finished,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Resolved {
+    Finished,
+    PlayNow,
+    Quit,
+}
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -249,6 +284,11 @@ fn activity_line(p: &Progress, now: Instant) -> Option<String> {
 /// The lines of the window for `p`: the step with the time in it, the count under the bar,
 /// and what it is doing.
 fn lines(p: &Progress, now: Instant) -> (String, String, String) {
+    if p.finished {
+        // Made: the step line says so, and nothing is going on any more.
+        let count = if p.total > 0 { tr_format("preload.progress.count", &[&grouped(p.total), &grouped(p.total), &tr(if p.step == 1 { "preload.progress.shaders" } else { "preload.progress.pipelines" }), &100]) } else { String::new() };
+        return (tr("preload.done").to_owned(), count, String::new());
+    }
     let activity = activity_line(p, now).unwrap_or_default();
     if p.step == 0 {
         return (tr("preload.progress.starting").to_owned(), tr("preload.progress.reading_cache").to_owned(), activity);
@@ -335,6 +375,7 @@ pub(crate) fn run(program: &Path, exe: &Path, scope: &str) -> Outcome {
     ENDED.store(false, Ordering::Relaxed);
     CHOICE.store(0, Ordering::Relaxed);
     HOVER.store(0, Ordering::Relaxed);
+    START_WHEN_DONE.store(true, Ordering::Relaxed);
     let controls = preload_gate::enabled();
     LOAD.store(preload_gate::start_percent(), Ordering::Relaxed);
     PAUSED.store(false, Ordering::Relaxed);
@@ -385,7 +426,9 @@ pub(crate) fn run(program: &Path, exe: &Path, scope: &str) -> Outcome {
     });
     window::show();
     let choice = CHOICE.load(Ordering::Relaxed);
-    if choice != 0 && !ENDED.load(Ordering::Relaxed) {
+    // Stopping the child closes stdout and sets ENDED too. Keep the state at the decision.
+    let ended = ENDED.load(Ordering::Relaxed);
+    if choice != 0 && !ended {
         // The preload makes pipelines in processes of its own: all of them go.
         let _ = Command::new("taskkill")
             .args(["/PID", &child.id().to_string(), "/T", "/F"])
@@ -405,21 +448,23 @@ pub(crate) fn run(program: &Path, exe: &Path, scope: &str) -> Outcome {
     if let Some(log) = &log {
         let _ = writeln!(std::io::stdout(), "{}", tr_format("preload.log", &[&log.display()]));
     }
-    match choice {
-        1 => Outcome::PlayNow,
-        2 => Outcome::Quit,
-        _ => Outcome::Finished(status),
+    match resolve(choice, ended) {
+        Resolved::PlayNow => Outcome::PlayNow,
+        Resolved::Quit => Outcome::Quit,
+        Resolved::Finished => Outcome::Finished(status),
     }
 }
 
 mod window {
-    use super::{CHOICE, ENDED, HOVER, LOAD, Ordering, PAUSED, control, lines, preload_gate, progress};
+    use super::{CHOICE, ENDED, HOVER, LOAD, Ordering, PAUSED, Progress, START_WHEN_DONE, control, lines, preload_gate, progress, stays_open};
     use crate::preload_gate::Control;
     use std::time::Instant;
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, SIZE as SIZE_T, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
-        BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush, DeleteDC, DeleteObject,
-        DrawTextW, EndPaint, FillRect, FrameRect, HDC, InvalidateRect, PAINTSTRUCT, SRCCOPY, SelectObject, SetBkMode, SetTextColor,
+        BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen, CreateRoundRectRgn, CreateSolidBrush,
+        DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, FrameRect, GetDC, GetStockObject, GetTextExtentPoint32W, HDC,
+        InvalidateRect, LineTo, MoveToEx, PAINTSTRUCT, ReleaseDC, RoundRect, SRCCOPY, SelectClipRgn, SelectObject,
+        SetBkMode, SetTextCharacterExtra, SetTextColor,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
@@ -427,16 +472,62 @@ mod window {
         AdjustWindowRect, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
         GetMessageW, GetSystemMetrics, IDC_ARROW, KillTimer, LoadCursorW, LoadIconW, MSG, PostQuitMessage, RegisterClassExW,
         SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SetForegroundWindow, SetTimer, ShowWindow, TranslateMessage, WM_CLOSE, WM_DESTROY,
-        WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX,
+        WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX,
         WS_SYSMENU,
     };
 
     /// The client area at 96 dots an inch.
     const SIZE: (i32, i32) = (600, 306);
     const MARGIN: i32 = 26;
-    /// Play now and Quit, at 96 dots an inch: left, top, right, bottom.
-    const PLAY: [i32; 4] = [SIZE.0 - MARGIN - 160, 226, SIZE.0 - MARGIN, 262];
-    const QUIT: [i32; 4] = [SIZE.0 - MARGIN - 160 - 12 - 96, 226, SIZE.0 - MARGIN - 160 - 12, 262];
+    /// The row of the buttons (at 96 dots an inch): top and bottom. Play now and Quit sit at its
+    /// right, the "start the game when done" box at its left, all on one vertical centre.
+    const ROW: [i32; 2] = [226, 262];
+    /// The box's side, and the room left and right of a button's label.
+    const BOX: i32 = 20;
+    const PAD: i32 = 22;
+    /// The gap between the buttons, and between the box's row and the first button.
+    const GAP: i32 = 12;
+    /// The font size and letter spacing of the two big buttons' labels ([`pill`]).
+    const BIG: i32 = 14;
+
+    /// The width of `what` as [`text`] draws it, at 96 dots an inch.
+    fn label_width(what: &str, size: i32, bold: bool, spacing: i32) -> i32 {
+        // SAFETY: a screen DC taken and given back here; the font is selected out and deleted.
+        unsafe {
+            let dc = GetDC(std::ptr::null_mut());
+            let font = CreateFontW(-scaled(size), 0, 0, 0, if bold { 700 } else { 400 }, 0, 0, 0, 1, 0, 0, 5, 0, face().as_ptr());
+            let old = SelectObject(dc, font);
+            SetTextCharacterExtra(dc, scaled(spacing));
+            let w = wide(what);
+            let mut extent = SIZE_T { cx: 0, cy: 0 };
+            GetTextExtentPoint32W(dc, w.as_ptr(), w.len() as i32 - 1, &mut extent);
+            SelectObject(dc, old);
+            DeleteObject(font);
+            ReleaseDC(std::ptr::null_mut(), dc);
+            extent.cx * 96 / dpi()
+        }
+    }
+
+    /// Play now's and Quit's places (96 dpi; left, top, right, bottom), each as wide as its label
+    /// and [`PAD`] either side, right-aligned. Lowered by the controls' height when they show.
+    fn buttons() -> ([i32; 4], [i32; 4]) {
+        let wide_of = |key: &str| label_width(&super::tr(key).to_uppercase(), BIG, true, 1) + 2 * PAD;
+        let play_w = wide_of("preload.play_now");
+        let quit_w = wide_of("preload.quit");
+        let right = SIZE.0 - MARGIN;
+        let play = [right - play_w, ROW[0] + extra(), right, ROW[1] + extra()];
+        let quit = [play[0] - GAP - quit_w, play[1], play[0] - GAP, play[3]];
+        (play, quit)
+    }
+
+    /// The "start the game when the preload is done" box and the row it can be clicked in (up to
+    /// the Quit button), vertically centred on the buttons' row.
+    fn check_places() -> ([i32; 4], [i32; 4]) {
+        let (_, quit) = buttons();
+        let mid = (quit[1] + quit[3]) / 2;
+        let boxed = [MARGIN, mid - BOX / 2, MARGIN + BOX, mid + BOX / 2];
+        (boxed, [MARGIN, quit[1], quit[0] - GAP, quit[3]])
+    }
     /// With the controls (`DARNER_PRELOAD_CONTROLS=1`) the window is this much taller: a line
     /// with the load and a row of buttons above Play now and Quit.
     const CONTROLS_HEIGHT: i32 = 52;
@@ -453,9 +544,6 @@ mod window {
     fn extra() -> i32 {
         if preload_gate::enabled() { CONTROLS_HEIGHT } else { 0 }
     }
-    fn lowered(at: [i32; 4]) -> [i32; 4] {
-        [at[0], at[1] + extra(), at[2], at[3] + extra()]
-    }
     const DT_LEFT: u32 = 0x0;
     const DT_CENTER: u32 = 0x1;
     const DT_RIGHT: u32 = 0x2;
@@ -465,18 +553,103 @@ mod window {
     const DT_PATH_ELLIPSIS: u32 = 0x4000;
     const DT_END_ELLIPSIS: u32 = 0x8000;
 
-    const fn rgb(r: u32, g: u32, b: u32) -> u32 {
-        r | g << 8 | b << 16
+    /// A colour (sRGB, 0 to 255 each), as in the settings menu (`darner-gpu` `overlay/dfont.rs`).
+    type Rgb = (u8, u8, u8);
+
+    /// The colours of the window. Dark is the F10 settings menu's, copied from
+    /// `overlay/dfont.rs` `theme` (that module is private to `darner-gpu`): keep the two in
+    /// step. Light keeps its two accents and turns the ground and the text round; it follows the
+    /// system's app theme (`darner_hle::modules::theme`, as the game window's title bar does).
+    #[derive(Clone, Copy)]
+    pub(super) struct Theme {
+        /// The box's background, its border, and the bar behind the row picked.
+        pub(super) bg: Rgb,
+        pub(super) border: Rgb,
+        pub(super) row_hi: Rgb,
+        /// The two accents: the bar on top runs from one to the other.
+        pub(super) pink: Rgb,
+        pub(super) cyan: Rgb,
+        /// On and live; notes.
+        pub(super) mint: Rgb,
+        pub(super) amber: Rgb,
+        /// Text, a label beside a value, and what matters less.
+        pub(super) text: Rgb,
+        pub(super) label: Rgb,
+        pub(super) muted: Rgb,
+        /// Text and tick on the accents' gradient.
+        pub(super) on_accent: Rgb,
+        /// What a hovered accent is mixed towards.
+        pub(super) lift: Rgb,
     }
-    const BACK: u32 = rgb(13, 20, 15);
-    const TRACK: u32 = rgb(30, 42, 34);
-    const GREEN: u32 = rgb(84, 210, 58);
-    const GREEN_HOT: u32 = rgb(120, 232, 92);
-    const WHITE: u32 = rgb(240, 246, 241);
-    const SOFT: u32 = rgb(160, 182, 167);
-    const DIM: u32 = rgb(122, 142, 128);
-    const EDGE: u32 = rgb(70, 92, 76);
-    const INK: u32 = rgb(8, 22, 10);
+
+    pub(super) const DARK: Theme = Theme {
+        bg: (17, 13, 28),
+        border: (58, 43, 82),
+        row_hi: (35, 26, 56),
+        pink: (255, 79, 163),
+        cyan: (92, 235, 255),
+        mint: (92, 255, 184),
+        amber: (255, 184, 92),
+        text: (232, 226, 244),
+        label: (198, 190, 218),
+        muted: (146, 136, 172),
+        on_accent: (17, 13, 28),
+        lift: (232, 226, 244),
+    };
+
+    pub(super) const LIGHT: Theme = Theme {
+        bg: (250, 247, 253),
+        border: (190, 178, 214),
+        row_hi: (232, 225, 245),
+        pink: (255, 79, 163),
+        cyan: (92, 235, 255),
+        mint: (0, 112, 70),
+        amber: (146, 80, 0),
+        text: (28, 21, 46),
+        label: (62, 52, 90),
+        muted: (96, 85, 126),
+        on_accent: (17, 13, 28),
+        lift: (255, 255, 255),
+    };
+
+    /// Whether the window is drawn dark; set from the system's theme when it is made and when
+    /// the system changes it.
+    static DARK_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+    /// The colours now.
+    fn theme() -> &'static Theme {
+        if DARK_NOW.load(Ordering::Relaxed) { &DARK } else { &LIGHT }
+    }
+
+    /// Takes the system's theme: the colours, and the title bar's.
+    ///
+    /// # Safety
+    /// `hwnd` is the window's.
+    unsafe fn follow_system(hwnd: HWND) {
+        let dark = darner_hle::modules::theme::system_is_dark();
+        DARK_NOW.store(dark, Ordering::Relaxed);
+        // SAFETY: the caller's window.
+        unsafe { darner_hle::modules::theme::set_title_dark(hwnd, dark) };
+    }
+
+    /// The settings menu's face (`overlay/dfont.rs` `UI`); GDI takes another where it is missing.
+    const FACE: &str = "Bahnschrift";
+    const FACE_CJK: &str = "Microsoft YaHei UI";
+
+    /// `a` towards `b` by `t` (0 to 1).
+    fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+        let m = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
+        (m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
+    }
+    /// GDI's COLORREF.
+    fn col((r, g, b): Rgb) -> u32 {
+        u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16
+    }
+
+    /// The face's name, as a wide string.
+    fn face() -> Vec<u16> {
+        wide(if darner_core::i18n::language().starts_with("zh") { FACE_CJK } else { FACE })
+    }
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -496,13 +669,16 @@ mod window {
     }
 
     /// The button at a point of the client area (pixels): 1 play now, 2 quit, 3 to 6 the load
-    /// presets, 7 pause or resume, 0 none.
+    /// presets, 7 pause or resume, 8 the "start the game when done" box, 0 none.
     fn button_at(x: i32, y: i32) -> u8 {
         let inside = |r: RECT| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
-        if inside(rect(lowered(PLAY))) {
+        let (play, quit) = buttons();
+        if inside(rect(play)) {
             1
-        } else if inside(rect(lowered(QUIT))) {
+        } else if inside(rect(quit)) {
             2
+        } else if inside(rect(check_places().1)) {
+            8
         } else if extra() > 0 {
             if let Some(i) = (0..PRESETS.len()).find(|&i| inside(rect(preset(i)))) {
                 3 + i as u8
@@ -513,27 +689,6 @@ mod window {
             }
         } else {
             0
-        }
-    }
-
-    /// A button with a label: filled when `on`, framed otherwise.
-    ///
-    /// # Safety
-    /// `dc` is a device context to draw into.
-    unsafe fn small(dc: HDC, at: [i32; 4], label: &str, on: bool, hot: bool) {
-        unsafe {
-            let r = rect(at);
-            if on {
-                fill(dc, &r, if hot { GREEN_HOT } else { GREEN });
-            } else {
-                if hot {
-                    fill(dc, &r, TRACK);
-                }
-                let edge = CreateSolidBrush(EDGE);
-                FrameRect(dc, &r, edge);
-                DeleteObject(edge);
-            }
-            text(dc, label, at, 14, if on { 600 } else { 400 }, if on { INK } else { SOFT }, DT_CENTER | DT_VCENTER);
         }
     }
 
@@ -548,67 +703,224 @@ mod window {
 
     /// # Safety
     /// `dc` is a device context to draw into.
-    unsafe fn fill(dc: HDC, r: &RECT, colour: u32) {
+    unsafe fn fill(dc: HDC, r: &RECT, colour: Rgb) {
+        // SAFETY: `dc` is valid for the call (the function's contract); the brush is made here, used by FillRect
+        // while alive, and deleted before returning, so no handle leaks or outlives its use. `r` is a live reference.
         unsafe {
-            let brush = CreateSolidBrush(colour);
+            let brush = CreateSolidBrush(col(colour));
             FillRect(dc, r, brush);
             DeleteObject(brush);
         }
     }
 
+    /// `r` from `a` at its left to `b` at its right (a column at a time).
+    ///
     /// # Safety
     /// `dc` is a device context to draw into.
-    unsafe fn text(dc: HDC, what: &str, at: [i32; 4], size: i32, weight: i32, colour: u32, format: u32) {
+    unsafe fn gradient(dc: HDC, r: &RECT, a: Rgb, b: Rgb) {
+        let w = (r.right - r.left).max(1);
+        for x in 0..w {
+            let t = if w > 1 { x as f32 / (w - 1) as f32 } else { 0.0 };
+            // SAFETY: as the function's.
+            unsafe { fill(dc, &RECT { left: r.left + x, right: r.left + x + 1, ..*r }, mix(a, b, t)) };
+        }
+    }
+
+    /// `draw` with its drawing cut to `r` with round ends (a radius of half its height is a pill).
+    ///
+    /// # Safety
+    /// `dc` is a device context to draw into.
+    unsafe fn rounded(dc: HDC, r: &RECT, radius: i32, draw: impl FnOnce()) {
+        // SAFETY: the region is made, selected and deleted here; `dc` is the caller's.
         unsafe {
-            let chinese = darner_core::i18n::language().starts_with("zh");
-            let face = wide(if chinese { "Microsoft YaHei UI" } else { "Segoe UI" });
-            let font = CreateFontW(-scaled(size), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
+            let region = CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, radius * 2, radius * 2);
+            SelectClipRgn(dc, region);
+            draw();
+            SelectClipRgn(dc, std::ptr::null_mut());
+            DeleteObject(region);
+        }
+    }
+
+    /// A rounded outline `width` thick, filled with `ground` when given.
+    ///
+    /// # Safety
+    /// `dc` is a device context to draw into.
+    unsafe fn outline(dc: HDC, r: &RECT, radius: i32, colour: Rgb, width: i32, ground: Option<Rgb>) {
+        // SAFETY: the pen and brush are made here, selected out again and deleted; `dc` is the caller's.
+        unsafe {
+            const NULL_BRUSH: i32 = 5;
+            let pen = CreatePen(0, width.max(1), col(colour));
+            let brush = ground.map(|g| CreateSolidBrush(col(g)));
+            let old_pen = SelectObject(dc, pen);
+            let old_brush = SelectObject(dc, brush.unwrap_or_else(|| GetStockObject(NULL_BRUSH)));
+            RoundRect(dc, r.left, r.top, r.right, r.bottom, radius * 2, radius * 2);
+            SelectObject(dc, old_brush);
+            SelectObject(dc, old_pen);
+            DeleteObject(pen);
+            if let Some(brush) = brush {
+                DeleteObject(brush);
+            }
+        }
+    }
+
+    /// A pill with a label, as the menu's buttons: pink to cyan with dark text when `on` (the
+    /// menu's picked button), an outline in `ink` otherwise. `hot`: under the pointer.
+    ///
+    /// # Safety
+    /// `dc` is a device context to draw into.
+    unsafe fn pill(dc: HDC, at: [i32; 4], label: &str, on: bool, hot: bool, ink: Rgb, size: i32) {
+        // SAFETY: only the drawing helpers above, on the caller's `dc`.
+        unsafe {
+            let r = rect(at);
+            let radius = (r.bottom - r.top) / 2;
+            let upper = label.to_uppercase();
+            if on {
+                let lift = if hot { 0.22 } else { 0.0 };
+                let (a, b) = (mix(theme().pink, theme().lift, lift), mix(theme().cyan, theme().lift, lift));
+                rounded(dc, &r, radius, || gradient(dc, &r, a, b));
+                text(dc, &upper, at, size, true, theme().on_accent, DT_CENTER | DT_VCENTER, 1);
+            } else {
+                outline(dc, &r, radius, if hot { theme().text } else { ink }, scaled(2), hot.then_some(theme().row_hi));
+                text(dc, &upper, at, size, true, if hot { theme().text } else { ink }, DT_CENTER | DT_VCENTER, 1);
+            }
+        }
+    }
+
+    /// The "start the game when the preload is done" box and its label.
+    ///
+    /// # Safety
+    /// `dc` is a device context to draw into.
+    unsafe fn check(dc: HDC, on: bool, hot: bool) {
+        // SAFETY: GDI calls on the caller's `dc` with pens, brushes and regions made and freed here.
+        unsafe {
+            let (box_at, row) = check_places();
+            let r = rect(box_at);
+            let radius = scaled(5);
+            if on {
+                rounded(dc, &r, radius, || gradient(dc, &r, theme().pink, theme().cyan));
+                // The tick, in the ground's colour.
+                let pen = CreatePen(0, scaled(2).max(2), col(theme().on_accent));
+                let old = SelectObject(dc, pen);
+                let (w, h) = (r.right - r.left, r.bottom - r.top);
+                let at = |fx: i32, fy: i32| (r.left + w * fx / 100, r.top + h * fy / 100);
+                let (x0, y0) = at(24, 52);
+                let (x1, y1) = at(43, 70);
+                let (x2, y2) = at(76, 32);
+                MoveToEx(dc, x0, y0, std::ptr::null_mut());
+                LineTo(dc, x1, y1);
+                LineTo(dc, x2, y2);
+                SelectObject(dc, old);
+                DeleteObject(pen);
+            } else {
+                outline(dc, &r, radius, if hot { theme().pink } else { theme().label }, 2, Some(if hot { theme().row_hi } else { theme().bg }));
+            }
+            let label = [box_at[2] + 10, row[1], row[2], row[3]];
+            text(dc, super::tr("preload.start_when_done"), label, 13, false, if hot || on { theme().text } else { theme().label }, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS, 0);
+        }
+    }
+
+    /// # Safety
+    /// `dc` is a device context to draw into.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn text(dc: HDC, what: &str, at: [i32; 4], size: i32, bold: bool, colour: Rgb, format: u32, spacing: i32) {
+        // SAFETY: `dc` is valid (the function's contract). `face` (NUL-terminated by `wide`) and `w` (the same)
+        // outlive the CreateFontW and DrawTextW calls that read them; length -1 tells DrawTextW to stop at the NUL.
+        // `r` is a local RECT, writable for DrawTextW. The font is selected out (`old` restored) before DeleteObject,
+        // and the text colour and character extra are reset or left only on the caller's `dc`.
+        unsafe {
+            let face = face();
+            let font = CreateFontW(-scaled(size), 0, 0, 0, if bold { 700 } else { 400 }, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
             let old = SelectObject(dc, font);
-            SetTextColor(dc, colour);
+            SetTextColor(dc, col(colour));
+            SetTextCharacterExtra(dc, scaled(spacing));
             let mut r = rect(at);
             let w = wide(what);
             DrawTextW(dc, w.as_ptr(), -1, &mut r, format | DT_SINGLELINE | DT_NOPREFIX);
+            SetTextCharacterExtra(dc, 0);
             SelectObject(dc, old);
             DeleteObject(font);
         }
     }
 
+    /// What the window shows: everything [`paint`] reads, so a test can draw any state.
+    pub(super) struct View {
+        pub(super) progress: Progress,
+        pub(super) log: String,
+        pub(super) resume: String,
+        /// The button under the pointer ([`button_at`]).
+        pub(super) hover: u8,
+        pub(super) load: usize,
+        pub(super) paused: bool,
+        pub(super) start_when_done: bool,
+        pub(super) now: Instant,
+    }
+
+    impl View {
+        fn current() -> View {
+            View {
+                progress: progress(),
+                log: super::lock(&super::LOG_PATH).clone(),
+                resume: super::lock(&super::RESUME).clone(),
+                hover: HOVER.load(Ordering::Relaxed),
+                load: LOAD.load(Ordering::Relaxed),
+                paused: PAUSED.load(Ordering::Relaxed),
+                start_when_done: START_WHEN_DONE.load(Ordering::Relaxed),
+                now: Instant::now(),
+            }
+        }
+    }
+
     /// # Safety
     /// `dc` is a device context the size of the client area.
-    unsafe fn paint(dc: HDC, client: &RECT) {
-        let p = progress();
-        let (mut step, count, activity) = lines(&p, Instant::now());
-        let log = super::lock(&super::LOG_PATH).clone();
-        let resume = super::lock(&super::RESUME).clone();
-        if !resume.is_empty() {
-            step = format!("{step}  -  {resume}");
+    pub(super) unsafe fn paint(dc: HDC, client: &RECT, v: &View) {
+        let p = &v.progress;
+        let (mut step, count, activity) = lines(p, v.now);
+        if !v.resume.is_empty() {
+            step = format!("{step}  -  {}", v.resume);
         }
-        let hover = HOVER.load(Ordering::Relaxed);
+        let hover = v.hover;
+        // SAFETY: `dc` is valid and the size of `client` (the function's contract), so drawing at `client`'s
+        // coordinates stays inside it. The frame brush is made and deleted here; `client` and every RECT passed on
+        // are live references; the helpers are called with that same `dc`, as their contracts need. The closures only
+        // call helpers on the same `dc` and borrow locals that outlive each `rounded` call.
         unsafe {
-            fill(dc, client, BACK);
-            // A green line along the top, the project's colour.
-            fill(dc, &RECT { left: 0, top: 0, right: client.right, bottom: scaled(3) }, GREEN);
+            // The menu's ground: dark, a little more violet to the right, a frame, the gradient on top.
+            gradient(dc, client, theme().bg, theme().row_hi);
+            let frame = CreateSolidBrush(col(theme().border));
+            FrameRect(dc, client, frame);
+            DeleteObject(frame);
+            gradient(dc, &RECT { left: 0, top: 0, right: client.right, bottom: scaled(4) }, theme().pink, theme().cyan);
             SetBkMode(dc, 1);
             let right = SIZE.0 - MARGIN;
-            text(dc, super::tr("preload.title"), [MARGIN, 20, right, 52], 24, 600, WHITE, DT_LEFT);
-            text(dc, crate::header::build_name(), [MARGIN, 30, right, 50], 13, 400, DIM, DT_RIGHT);
-            text(dc, &step, [MARGIN, 58, right, 80], 15, 400, SOFT, DT_LEFT | DT_END_ELLIPSIS);
-            let bar = rect([MARGIN, 92, right, 104]);
-            fill(dc, &bar, TRACK);
-            if p.total > 0 {
-                let width = i64::from(bar.right - bar.left) * p.done.min(p.total) as i64 / p.total as i64;
-                fill(dc, &RECT { right: bar.left + width as i32, ..bar }, GREEN);
+            // The header, small caps style: capitals, spaced.
+            text(dc, &super::tr("preload.title").to_uppercase(), [MARGIN, 18, right, 50], 21, true, theme().text, DT_LEFT | DT_VCENTER, 2);
+            text(dc, crate::header::build_name(), [MARGIN, 30, right, 50], 13, false, theme().muted, DT_RIGHT, 0);
+            gradient(dc, &rect([MARGIN, 54, right, 55]), theme().pink, theme().cyan);
+            let step_colour = if p.finished { theme().mint } else { theme().label };
+            text(dc, &step, [MARGIN, 62, right, 84], 15, false, step_colour, DT_LEFT | DT_END_ELLIPSIS, 0);
+            // The bar: a rounded track, filled pink to cyan.
+            let bar = rect([MARGIN, 94, right, 108]);
+            let radius = (bar.bottom - bar.top) / 2;
+            rounded(dc, &bar, radius, || fill(dc, &bar, theme().row_hi));
+            let full = p.finished && p.total > 0;
+            let width = if p.total > 0 && !full { i64::from(bar.right - bar.left) * p.done.min(p.total) as i64 / p.total as i64 } else { 0 };
+            let width = if full { bar.right - bar.left } else { width as i32 };
+            if width > 0 {
+                let part = RECT { right: bar.left + width, ..bar };
+                rounded(dc, &part, radius, || gradient(dc, &part, theme().pink, theme().cyan));
             }
-            text(dc, &count, [MARGIN, 114, right, 136], 15, 400, WHITE, DT_LEFT);
-            text(dc, &activity, [MARGIN, 138, right, 158], 13, 400, SOFT, DT_LEFT);
-            text(dc, super::tr("preload.description"), [MARGIN, 172, right, 192], 13, 400, DIM, DT_LEFT);
-            text(dc, super::tr("preload.play_now_description"), [MARGIN, 192, right, 212], 13, 400, DIM, DT_LEFT);
-            if !log.is_empty() {
-                let shown = super::tr_format("preload.log", &[&log]);
-                text(dc, &shown, [MARGIN, 276 + extra(), right, 296 + extra()], 11, 400, DIM, DT_LEFT | DT_PATH_ELLIPSIS);
+            outline(dc, &bar, radius, theme().border, 1, None);
+            text(dc, &count, [MARGIN, 116, right, 138], 15, false, theme().text, DT_LEFT, 0);
+            text(dc, &activity, [MARGIN, 140, right, 160], 13, false, theme().amber, DT_LEFT, 0);
+            text(dc, super::tr("preload.description"), [MARGIN, 172, right, 192], 13, false, theme().muted, DT_LEFT, 0);
+            text(dc, super::tr("preload.play_now_description"), [MARGIN, 192, right, 212], 13, false, theme().muted, DT_LEFT, 0);
+            check(dc, v.start_when_done, hover == 8);
+            if !v.log.is_empty() {
+                let shown = super::tr_format("preload.log", &[&v.log]);
+                text(dc, &shown, [MARGIN, 276 + extra(), right, 296 + extra()], 11, false, theme().muted, DT_LEFT | DT_PATH_ELLIPSIS, 0);
             }
             if extra() > 0 {
-                let (load, paused) = (LOAD.load(Ordering::Relaxed), PAUSED.load(Ordering::Relaxed));
+                let (load, paused) = (v.load, v.paused);
                 let now = if paused {
                     super::tr_format("preload.load_paused", &[&load])
                 } else if load >= 100 {
@@ -616,31 +928,29 @@ mod window {
                 } else {
                     super::tr_format("preload.load_now", &[&load])
                 };
-                text(dc, &now, [MARGIN, 218, right, 240], 13, 400, SOFT, DT_LEFT);
+                text(dc, &now, [MARGIN, 218, right, 240], 13, false, theme().label, DT_LEFT, 0);
                 for (i, p) in PRESETS.iter().enumerate() {
                     let label = if *p >= 100 { super::tr("preload.load_max_button").to_string() } else { format!("{p} %") };
-                    small(dc, preset(i), &label, load == *p, hover as usize == 3 + i);
+                    pill(dc, preset(i), &label, load == *p, hover as usize == 3 + i, theme().label, 12);
                 }
                 let label = super::tr(if paused { "preload.resume_button" } else { "preload.pause" });
-                small(dc, PAUSE, label, paused, hover == 7);
+                pill(dc, PAUSE, label, paused, hover == 7, theme().label, 12);
             }
-            let (play_at, quit_at) = (lowered(PLAY), lowered(QUIT));
-            let play = rect(play_at);
-            fill(dc, &play, if hover == 1 { GREEN_HOT } else { GREEN });
-            text(dc, super::tr("preload.play_now"), play_at, 15, 600, INK, DT_CENTER | DT_VCENTER);
-            let quit = rect(quit_at);
-            if hover == 2 {
-                fill(dc, &quit, TRACK);
-            }
-            let edge = CreateSolidBrush(EDGE);
-            FrameRect(dc, &quit, edge);
-            DeleteObject(edge);
-            text(dc, super::tr("preload.quit"), quit_at, 15, 400, SOFT, DT_CENTER | DT_VCENTER);
+            let (play, quit) = buttons();
+            pill(dc, play, super::tr("preload.play_now"), true, hover == 1, theme().on_accent, BIG);
+            pill(dc, quit, super::tr("preload.quit"), false, hover == 2, theme().text, BIG);
         }
     }
 
     unsafe extern "system" fn proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         let point = || ((lparam & 0xFFFF) as i16 as i32, (lparam >> 16 & 0xFFFF) as i16 as i32);
+        // SAFETY: the system calls this window procedure on the thread that made the window, with the `hwnd` of
+        // that window, which stays valid for the whole call (DestroyWindow's WM_DESTROY comes through here before it
+        // goes). `ps` and `client` are zeroed locals (plain C structs, valid all-zero) that BeginPaint and
+        // GetClientRect fill and that outlive their uses; BeginPaint and EndPaint are paired in WM_PAINT. The memory
+        // DC and bitmap are made from `dc`, the bitmap is selected out again before being deleted, and `mem` is the
+        // client's size, as `paint` requires. Nothing else holds a pointer past its call; null RECT for
+        // InvalidateRect means the whole client area. Unhandled messages go to DefWindowProcW with the original arguments.
         unsafe {
             match message {
                 WM_ERASEBKGND => return 1,
@@ -653,7 +963,7 @@ mod window {
                     let mem = CreateCompatibleDC(dc);
                     let bitmap = CreateCompatibleBitmap(dc, client.right, client.bottom);
                     let old = SelectObject(mem, bitmap);
-                    paint(mem, &client);
+                    paint(mem, &client, &View::current());
                     BitBlt(dc, 0, 0, client.right, client.bottom, mem, 0, 0, SRCCOPY);
                     SelectObject(mem, old);
                     DeleteObject(bitmap);
@@ -662,7 +972,7 @@ mod window {
                     return 0;
                 }
                 WM_TIMER => {
-                    if ENDED.load(Ordering::Relaxed) {
+                    if ENDED.load(Ordering::Relaxed) && !stays_open(true, progress().finished, START_WHEN_DONE.load(Ordering::Relaxed)) {
                         DestroyWindow(hwnd);
                     } else {
                         InvalidateRect(hwnd, std::ptr::null(), 0);
@@ -680,7 +990,11 @@ mod window {
                 WM_LBUTTONUP => {
                     let (x, y) = point();
                     let pressed = button_at(x, y);
-                    if pressed >= 3 {
+                    if pressed == 8 {
+                        // The box: the window stays.
+                        START_WHEN_DONE.fetch_xor(true, Ordering::Relaxed);
+                        InvalidateRect(hwnd, std::ptr::null(), 0);
+                    } else if pressed >= 3 {
                         // A load preset or pause: the window stays.
                         pressed_control(pressed);
                         InvalidateRect(hwnd, std::ptr::null(), 0);
@@ -693,6 +1007,12 @@ mod window {
                 // No key plays now: the window comes to the front when it opens, and an Enter
                 // meant for another window (2026-12-10: 2.3 min into 83,495 pipelines) skipped
                 // the preload and left them all to the game's loading screen. Play now is a click.
+                WM_SETTINGCHANGE if darner_hle::modules::theme::is_setting_change(lparam) => {
+                    // The system's theme changed: take it and draw again.
+                    follow_system(hwnd);
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                    return 0;
+                }
                 WM_CLOSE => {
                     CHOICE.store(2, Ordering::Relaxed);
                     DestroyWindow(hwnd);
@@ -756,6 +1076,7 @@ mod window {
                     std::io::Error::last_os_error()
                 );
             } else {
+                follow_system(hwnd);
                 SetTimer(hwnd, 1, 250, None);
                 ShowWindow(hwnd, SW_SHOW);
                 SetForegroundWindow(hwnd);
@@ -778,6 +1099,78 @@ mod window {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_box_decides_whether_a_finished_preload_closes_the_window() {
+        // checked (the default, as before the box): the end closes the window and the game starts
+        assert!(START_WHEN_DONE.load(Ordering::Relaxed));
+        assert!(!stays_open(true, true, true));
+        // unchecked: it stays open at 100 % until Play now or Quit
+        assert!(stays_open(true, true, false));
+        // still running: nothing to close, either way
+        assert!(!stays_open(false, false, false));
+        assert!(!stays_open(false, true, false));
+        // a preload that ended without its last line (it failed) closes the window whatever the box says
+        assert!(!stays_open(true, false, false));
+    }
+
+    /// WCAG relative luminance and contrast ratio of two sRGB colours.
+    fn contrast(a: (u8, u8, u8), b: (u8, u8, u8)) -> f64 {
+        let lum = |(r, g, b): (u8, u8, u8)| {
+            let lin = |c: u8| {
+                let c = f64::from(c) / 255.0;
+                if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+        };
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn both_themes_read_at_wcag_aa() {
+        for (name, t) in [("dark", &window::DARK), ("light", &window::LIGHT)] {
+            // every text colour on both grounds it is drawn on (the page's gradient runs bg to
+            // row_hi; the hovered button is row_hi)
+            for (what, ink) in [("text", t.text), ("label", t.label), ("muted", t.muted), ("mint", t.mint), ("amber", t.amber)] {
+                for ground in [t.bg, t.row_hi] {
+                    let c = contrast(ink, ground);
+                    assert!(c >= 4.5, "{name} {what} {ink:?} on {ground:?}: {c:.2}");
+                }
+            }
+            // the buttons' label and the tick on the accents' gradient
+            for accent in [t.pink, t.cyan] {
+                let c = contrast(t.on_accent, accent);
+                assert!(c >= 4.5, "{name} on_accent on {accent:?}: {c:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_light_theme_is_light_and_keeps_the_accents() {
+        let (d, l) = (&window::DARK, &window::LIGHT);
+        assert_eq!((l.pink, l.cyan), (d.pink, d.cyan));
+        assert!(contrast(l.bg, (255, 255, 255)) < contrast(d.bg, (255, 255, 255)));
+        assert!(contrast(l.text, l.bg) > 10.0);
+    }
+
+    #[test]
+    fn a_choice_and_the_end_make_the_outcome() {
+        assert_eq!(resolve(0, true), Resolved::Finished);
+        assert_eq!(resolve(0, false), Resolved::Finished);
+        // Play now while it runs stops it; after the end it is the finished preload
+        assert_eq!(resolve(1, false), Resolved::PlayNow);
+        assert_eq!(resolve(1, true), Resolved::Finished);
+        assert_eq!(resolve(2, false), Resolved::Quit);
+        assert_eq!(resolve(2, true), Resolved::Quit);
+    }
+
+    #[test]
+    fn a_finished_preload_says_done_at_100_percent() {
+        let now = Instant::now();
+        let p = Progress { step: 2, done: 62500, total: 62500, finished: true, activity: Activity::Building, ..Progress::NEW };
+        assert_eq!(lines(&p, now), ("Done".into(), "62,500 of 62,500 pipelines  (100 %)".into(), String::new()));
+    }
 
     fn after(lines_in: &[&str]) -> Progress {
         let mut p = Progress::NEW;

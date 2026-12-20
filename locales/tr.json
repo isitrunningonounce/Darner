@@ -1058,6 +1058,8 @@
         "preload.play_now": "Şimdi oyna",
         "preload.play_now_description": "Şimdi oyna oluşturulanları korur; gerisi oyun ihtiyaç duydukça oluşturulur.",
         "preload.quit": "Çık",
+        "preload.start_when_done": "Hazırlık bittiğinde oyunu başlat",
+        "preload.done": "Bitti",
         "preload.log": "Günlük: {0}",
         "preload.progress.count": "{0} / {1} {2}  (%{3})",
         "preload.progress.counting": "Sayılıyor",

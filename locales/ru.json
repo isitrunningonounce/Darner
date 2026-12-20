@@ -1055,6 +1055,8 @@
     "preload.play_now": "Играть сейчас",
     "preload.play_now_description": "«Играть сейчас» сохраняет созданное; остальное создаётся, когда понадобится игре.",
     "preload.quit": "Выйти",
+    "preload.start_when_done": "Запустить игру, когда подготовка завершится",
+    "preload.done": "Готово",
     "preload.log": "Журнал: {0}",
     "preload.progress.count": "{0} из {1} {2}  ({3} %)",
     "preload.progress.counting": "Подсчёт",

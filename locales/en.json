@@ -1096,6 +1096,8 @@
         "preload.play_now": "Play now",
         "preload.play_now_description": "Play now keeps what is built; the rest is made as the game needs it.",
         "preload.quit": "Quit",
+        "preload.start_when_done": "Start the game when the preload is done",
+        "preload.done": "Done",
         "preload.log": "Log: {0}",
         "preload.progress.count": "{0} of {1} {2}  ({3} %)",
         "preload.progress.counting": "Counting",

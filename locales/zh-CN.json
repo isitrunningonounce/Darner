@@ -1061,6 +1061,8 @@
         "preload.play_now": "立即游玩",
         "preload.play_now_description": "立即游玩会保留已经编译的内容，其余部分按需生成。",
         "preload.quit": "退出",
+        "preload.start_when_done": "预编译完成后启动游戏",
+        "preload.done": "完成",
         "preload.log": "日志：{0}",
         "preload.progress.count": "{0}／{1} {2}（{3}%）",
         "preload.progress.counting": "正在统计数量",
