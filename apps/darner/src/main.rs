@@ -341,6 +341,11 @@ fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
         || Cli::try_parse_from(args.iter()).is_ok_and(|cli| matches!(cli.command, Command::Run { .. }));
     let play_log = if is_run { Some(unsafe { play_log::start() }) } else { None };
     agility::choose();
+    // Before any device: GPU upload heaps on Windows before 11 24H2 (#1169).
+    #[cfg(windows)]
+    if !asks_help {
+        agility::ask_for_upload_heaps();
+    }
     // The compiled replacement shaders this exe carries, written out where no
     // `shader-replace` folder is beside it (SAFETY: still no other thread).
     let bundled = if asks_help { None } else { unsafe { bundled_shaders::ensure() } };
