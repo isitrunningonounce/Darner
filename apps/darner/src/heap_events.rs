@@ -1212,7 +1212,12 @@ extern "system" fn record_rebuilt(set: usize) -> u64 {
     // SAFETY: the set the title passed, alive for this call.
     let writes = set != 0 && unsafe { load::<i64>(set + r.rebuild_at) } < 0;
     // SAFETY: the set, as above; the pool's descriptor, a title global read only when not 0.
-    if writes && unsafe { record_pool_empty(image + r.pool) } {
+    // When the record-room allocator stub is active it catches a full pool
+    // inside the allocator itself (returning the title's none record and
+    // per-thread scratch). This older check-then-call guard races when
+    // threads take the last record together, so keep it only as a fallback
+    // when the stub could not be placed.
+    if writes && !crate::record_room::active() && unsafe { record_pool_empty(image + r.pool) } {
         let kept = RECORDS_KEPT.fetch_add(1, Ordering::Relaxed);
         if kept == 0 || kept.is_power_of_two() {
             tracing::warn!(
