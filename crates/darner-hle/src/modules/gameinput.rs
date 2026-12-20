@@ -495,6 +495,9 @@ impl LastInput {
 
 fn note_input(input: LastInput) {
     LAST_INPUT.store(input.code(), Ordering::Relaxed);
+    if input != LastInput::KeyboardMouse {
+        mouse::pad_used();
+    }
 }
 
 /// The kind of device the player used last; `None` until any is used.

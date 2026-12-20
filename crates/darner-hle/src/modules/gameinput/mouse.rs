@@ -148,6 +148,51 @@ static ACTIONS_STAND_ASIDE: std::sync::LazyLock<bool> =
 /// menu to take ([`take_menu_wheel`]).
 static MENU_WHEEL: AtomicI32 = AtomicI32::new(0);
 
+/// Whether the pointer over the picture may show: false from a pad press until the mouse
+/// moves a few pixels or a mouse button is pressed ([`pad_hides_pointer`]).
+static POINTER_WANTED: AtomicBool = AtomicBool::new(true);
+/// The last `WM_MOUSEMOVE` position (`lParam`), `isize::MIN` before the first.
+static POINTER_AT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(isize::MIN);
+
+/// A pad was used: the pointer over the picture hides until the mouse is used again.
+pub(crate) fn pad_used() {
+    POINTER_WANTED.store(false, Ordering::Relaxed);
+}
+
+/// Whether a mouse move from `prev` to `now` (`WM_MOUSEMOVE` positions) is the player's: more
+/// than 4 pixels either way. Windows sends moves of its own at the same spot (a window shown,
+/// the pointer set).
+fn pointer_moved(prev: isize, now: isize) -> bool {
+    let at = |l: isize| (i32::from(l as u16 as i16), i32::from((l >> 16) as u16 as i16));
+    prev != isize::MIN && {
+        let ((x0, y0), (x1, y1)) = (at(prev), at(now));
+        (x1 - x0).abs() > 4 || (y1 - y0).abs() > 4
+    }
+}
+
+/// Whether the pointer over the picture is hidden: the pad was used last and the mouse has
+/// not moved since. With a pad the arrow otherwise sat in the middle of the picture each time
+/// F1 opened or the game let the mouse go (driving, chases) until a click (a player, 12-20).
+#[cfg(windows)]
+fn pad_hides_pointer(message: u32, lparam: isize, foreground: bool) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+    message == wm::WM_SETCURSOR
+        && foreground
+        && (lparam as u16) == wm::HTCLIENT as u16
+        && !POINTER_WANTED.load(Ordering::Relaxed)
+        && matches!(super::last_input(), Some(super::LastInput::Pad | super::LastInput::PlayStationPad))
+}
+
+#[test]
+fn only_the_players_mouse_moves_count() {
+    let l = |x: i16, y: i16| (x as u16 as isize) | ((y as u16 as isize) << 16);
+    assert!(!pointer_moved(isize::MIN, l(500, 500)));
+    assert!(!pointer_moved(l(500, 500), l(500, 500)));
+    assert!(!pointer_moved(l(500, 500), l(503, 498)));
+    assert!(pointer_moved(l(500, 500), l(510, 500)));
+    assert!(pointer_moved(l(-20, 5), l(-20, 30)));
+}
+
 /// Whole notches the wheel turned over the open settings menu since the last call, away from
 /// the player positive; the part of a notch left stays for the next.
 pub(crate) fn take_menu_wheel() -> i32 {
@@ -3650,6 +3695,17 @@ pub fn handle_window_message(
     {
         MENU_WHEEL.fetch_add(i32::from(((wparam >> 16) as u16) as i16), Ordering::Relaxed);
         return false;
+    }
+    if message == wm::WM_MOUSEMOVE && pointer_moved(POINTER_AT.swap(lparam, Ordering::Relaxed), lparam) {
+        POINTER_WANTED.store(true, Ordering::Relaxed);
+    }
+    if matches!(message, wm::WM_LBUTTONDOWN | wm::WM_RBUTTONDOWN | wm::WM_MBUTTONDOWN | wm::WM_XBUTTONDOWN) {
+        POINTER_WANTED.store(true, Ordering::Relaxed);
+    }
+    if pad_hides_pointer(message, lparam, !hwnd.is_null() && unsafe { wm::GetForegroundWindow() } == hwnd) {
+        // SAFETY: no pointer over this window's picture, for this message.
+        unsafe { wm::SetCursor(std::ptr::null_mut()) };
+        return true;
     }
     if menu_arrow(message, lparam, crate::settings::is_open()) {
         // SAFETY: the system's own arrow; setting the pointer for this window's message.
