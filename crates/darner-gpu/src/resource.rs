@@ -2068,6 +2068,13 @@ impl HostTexture {
         own
     }
 
+    /// A texture of the layer's own, at rest in the common layout and the
+    /// common legacy state, that the present takes in a title texture's place
+    /// (`crate::sharpen::at_present`).
+    pub(crate) fn ours(texture: windows::Win32::Graphics::Direct3D12::ID3D12Resource) -> HostTexture {
+        HostTexture::own(texture, 0)
+    }
+
     /// The host copy of a resource object at a loaded handle
     /// (`crate::mips`): the handle's own texture, which rests in `rest`
     /// ([`HostTexture::rest`]). Its bytes on the card are counted with the
