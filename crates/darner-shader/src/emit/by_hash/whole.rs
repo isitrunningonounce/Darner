@@ -265,4 +265,11 @@
     // y mod 8 = 0 or 4 to 6). As the console runs it, two console lanes to a host thread, one
     // reservation covers the whole group and none is lost.
     (0x1aa2_47ed_3653_b616, Rule::LanePairs),
+    // The two screen-space reflection ray pre-passes (opaque SSR `7168dd781ca7efb9` and alpha
+    // glass `d2b169b82f67ec5b`): without a rule they fall back to stripped forms on 32-lane
+    // hosts (54 and 20 console branches omitted, producing 4x4 stair-step reflection masks on
+    // car paint, glossy metal, and glass; issues #1088, #1152). Running them wave-wide keeps
+    // whole-wave masks intact while keeping their `stripped_gone` / `idle_lds_reads` fallback.
+    (0x7168_dd78_1ca7_efb9, Rule::WaveWide),
+    (0xd2b1_69b8_2f67_ec5b, Rule::WaveWide),
 ]
