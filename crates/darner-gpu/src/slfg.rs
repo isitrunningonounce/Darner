@@ -859,8 +859,50 @@ pub(crate) fn pcl_marker(frame: u64, kind: u32) -> i32 {
 
 // Frame generation at the present.
 
+/// Holds Streamline frame generation off while another window owns foreground focus,
+/// requiring two consecutive foreground presents before re-arming so Alt-Tab transitions
+/// cannot flicker or chatter. Retains DLSS-G allocations across in-game menus, and allows
+/// Streamline to reclaim them on a background pause after a prior `RESULT_WARN_OUT_OF_VRAM`.
+#[derive(Default)]
+struct FocusGate {
+    held: bool,
+    returning: bool,
+    pressure: bool,
+}
+
+impl FocusGate {
+    fn update(&mut self, foreground: bool) -> bool {
+        if !foreground {
+            self.held = true;
+            self.returning = false;
+        } else if self.held {
+            self.held = !self.returning;
+            self.returning = self.held;
+        }
+        self.held
+    }
+
+    fn retain(&self, enabling: bool) -> bool {
+        enabling || !self.held || !self.pressure
+    }
+}
+
+fn process_has_foreground() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    if crate::host::on_wine() {
+        return true;
+    }
+    let mut pid = 0u32;
+    // SAFETY: queries only the foreground window's owning process id into a live stack u32.
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
+    pid == std::process::id()
+}
+
 #[derive(Default)]
 struct State {
+    focus: FocusGate,
+    /// True while Streamline holds DLSS-G allocations (active or retained across an off switch).
+    retained: bool,
     /// Frame generation on, and the frames generated to each it was asked.
     on: bool,
     generated: u32,
@@ -896,10 +938,17 @@ pub(crate) fn before_present(frame: u64, size: [u32; 2]) {
     }
     let (Some(sl), Some(functions)) = (SL.get(), FUNCTIONS.get()) else { return };
     PRESENTS.fetch_add(1, Relaxed);
-    // Held off for a movie or by the idle power saver (`crate::moviegate`, `crate::pauseidle`).
-    let wanted = if crate::moviegate::held_now() || crate::pauseidle::active() { 0 } else { crate::dlssfg::asked_count() };
+    // Held off while backgrounded, for a movie, or by the idle power saver.
+    let requested = crate::dlssfg::asked_count();
+    let front = requested == 0 || process_has_foreground();
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let state = state.get_or_insert_with(State::default);
+    let was_held = state.focus.held;
+    let held = state.focus.update(front);
+    if held != was_held {
+        tracing::info!(held, pressure = state.focus.pressure, "Streamline: focus guard");
+    }
+    let wanted = if held || crate::moviegate::held_now() || crate::pauseidle::active() { 0 } else { requested };
     let inputs = crate::dlssfg::for_streamline(wanted != 0 && frame != 0);
     let previous_sizes = state.previous_sizes.take();
     if frame == 0 {
@@ -1040,7 +1089,11 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
         }
     }
     let generated = if on { wanted.min(state.most.max(1)) } else { 0 };
-    if on == state.on && generated == state.generated {
+    // Retain allocations across normal menus; after a VRAM warning, let Streamline
+    // reclaim them on a background off transition (even if already off from a menu).
+    let retain = state.focus.retain(on);
+    let release_now = !on && !retain && state.retained;
+    if on == state.on && generated == state.generated && !release_now {
         return;
     }
     if on {
@@ -1049,7 +1102,7 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
     let try_set = |enable: bool, gen_count: u32| -> i32 {
         let mut options = abi::DlssgOptions::new(if enable { abi::DLSSG_ON } else { abi::DLSSG_OFF });
         options.num_frames_to_generate = gen_count.max(1);
-        options.flags = abi::DLSSG_RETAIN_RESOURCES_WHEN_OFF;
+        options.flags = if retain { abi::DLSSG_RETAIN_RESOURCES_WHEN_OFF } else { 0 };
         options.num_back_buffers = buffers();
         options.color_width = size[0];
         options.color_height = size[1];
@@ -1059,6 +1112,12 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
     };
     let was_on = state.on;
     let code = try_set(on, generated);
+    if !on && !retain && code == abi::RESULT_OK {
+        state.focus.pressure = false;
+        state.retained = false;
+        tracing::info!("Streamline: background FG off without retaining allocations after VRAM warning");
+    }
+    state.focus.pressure |= code == abi::RESULT_WARN_OUT_OF_VRAM;
     tracing::info!(on, times = if on { generated + 1 } else { 1 }, code, result = abi::result_name(code), "Streamline: DLSS Frame Generation switched");
     if code == abi::RESULT_OK || code == abi::RESULT_WARN_OUT_OF_VRAM {
         if on && !was_on {
@@ -1066,6 +1125,9 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
         }
         state.on = on;
         state.generated = generated;
+        if on || retain {
+            state.retained = true;
+        }
         if on && !crate::mfg::gate_patched() {
             crate::mfg::try_unlock_loaded_providers();
             let unlocked = crate::mfg::effective_max_generated(state.native_most.max(1)).clamp(1, 5);
@@ -1091,6 +1153,7 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
         }
         for fallback in fallbacks {
             let code = try_set(true, fallback);
+            state.focus.pressure |= code == abi::RESULT_WARN_OUT_OF_VRAM;
             tracing::warn!(
                 requested_times = generated + 1,
                 fallback_times = fallback + 1,
@@ -1100,6 +1163,7 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
             );
             if code == abi::RESULT_OK || code == abi::RESULT_WARN_OUT_OF_VRAM {
                 state.on = true;
+                state.retained = true;
                 state.generated = fallback;
                 state.most = state.most.min(fallback);
                 state.stepped_down = true;
@@ -1243,6 +1307,28 @@ mod tests {
         assert!(cleared.resource.is_null());
         assert_eq!(cleared.kind, abi::BUFFER_BIDIRECTIONAL_DISTORTION_FIELD);
         assert!(field_tag(None, None, false, [2560, 1440]).is_none());
+    }
+
+    #[test]
+    fn focus_gate_debounces_return_and_releases_only_after_vram_pressure() {
+        let mut gate = FocusGate::default();
+        assert!(!gate.update(true));
+        // Backgrounding holds FG immediately; without VRAM pressure allocations stay retained.
+        assert!(gate.update(false));
+        assert!(gate.retain(false));
+        // Under VRAM pressure, background off releases allocations while menus in foreground retain them.
+        gate.pressure = true;
+        assert!(!gate.retain(false));
+        // One foreground present starts re-arming but keeps FG held to avoid Alt-Tab chatter.
+        assert!(gate.update(true));
+        // Bouncing back to background resets the 2-frame return debounce.
+        assert!(gate.update(false));
+        assert!(gate.update(true));
+        // Second consecutive foreground present releases the hold; menu off retains allocations again.
+        assert!(!gate.update(true));
+        assert!(gate.retain(true));
+        assert!(gate.retain(false));
+        assert!(gate.update(false));
     }
 
     #[test]
