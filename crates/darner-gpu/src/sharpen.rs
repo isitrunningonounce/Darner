@@ -596,7 +596,8 @@ impl Pass {
             format = desc.Format.0,
             mode = if hdr { "linear HDR" } else { "SDR" },
             strength = strength(),
-            "sharpening: NVIDIA Image Scaling on DLSS's picture; a copy of the output made for its size and format"
+            sharpener = ?sharpener(),
+            "sharpening: the sharpener on DLSS's picture; a copy of the output made for its size and format"
         );
         *copy = Some(made.clone());
         Some(made)
