@@ -1,0 +1,15 @@
+{
+  "name": "darner-agent-kit",
+  "description": "The Darner agent kit, from a local checkout (tools/agent-kit).",
+  "owner": {
+    "name": "iBooM72"
+  },
+  "plugins": [
+    {
+      "name": "darner-agent-kit",
+      "description": "Opt-in Claude Code kit for Darner ROADMAP work: skills, read-only forge scripts, a clean-room guard hook, a reviewer agent.",
+      "version": "1.1.0",
+      "source": "./"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "name": "darner-agent-kit",
+  "version": "1.1.0",
+  "description": "Opt-in Claude Code kit for Darner ROADMAP work: orchestrator and task-session brief skills (rows, fix PRs, resuming an open PR, S1 tests), read-only forge scripts with self-tests, a clean-room guard hook and a reviewer agent. AGENTS.md stays the only source of the project's rules.",
+  "author": {
+    "name": "iBooM72"
+  }
+}
