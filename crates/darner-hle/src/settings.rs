@@ -221,6 +221,13 @@ pub fn rr_reflection_quality() -> u32 {
         .map_or(1, |v| (v.round() as i32).clamp(0, 3) as u32)
 }
 
+/// Whether `settings.ini` (or its variable) sets `reflection_quality`; else the title's own
+/// value is followed once its settings apply ([`applying`]).
+pub fn rr_reflection_quality_set() -> bool {
+    let guard = state();
+    guard.as_ref().is_some_and(|s| s.opts.iter().any(|o| o.def.key == "reflection_quality" && o.written().is_some()))
+}
+
 fn update_rr_reflection_quality(tier: u32) {
     crate::dlss::set_reflection_quality(tier);
 }

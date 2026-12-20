@@ -707,7 +707,10 @@ fn apply_rr_patches(hash: &str, base: usize) {
             2 => "high (full-grid, adaptive 1/4-1.00 spp)",
             _ => "ultra (full-grid, 1.00 spp)",
         };
-        println!("title patch    DARNER_RR=1: {applied} Ray Reconstruction patches applied; reflection_quality={tier}");
+        // (unset in settings.ini: the game's own reflection quality is followed once its settings
+        // apply, and the "tier updated" line says which; a player read "medium" here as the one used)
+        let from = if darner_hle::settings::rr_reflection_quality_set() { "" } else { " until the game's own setting applies" };
+        println!("title patch    DARNER_RR=1: {applied} Ray Reconstruction patches applied; reflection_quality={tier}{from}");
     } else {
         println!("title patch    DARNER_RR=1: only {applied}/{} Ray Reconstruction patches applied; reflection routes kept stock", sites.len());
     }
