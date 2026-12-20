@@ -111,6 +111,13 @@ uint packed(float3 colour) {
     return mantissa.r | (mantissa.g << 9) | (mantissa.b << 18) | (uint(exponent) << 27);
 }
 
+// Only hardware-RT pixels (bit 31 set) are sub-sampled and bit-29 culled by the ray budget
+// culler (`03e3e26783a5799b`). Non-RT fallback/SSR pixels (bit 31 clear) and non-sparse tiers
+// (`ultra`) must never be zeroed out even when bit 29 is set.
+bool is_culled_rt(uint word, bool is_sparse) {
+    return is_sparse && word != 0xffffffffu && (word & 0xa0000000u) == 0xa0000000u;
+}
+
 [RootSignature(RS)]
 [numthreads(16, 16, 1)]
 void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV_DispatchThreadID) {
@@ -140,6 +147,7 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
     uint group_size = (isfinite(spatial_taps) && spatial_taps >= 1.0)
         ? (1u + min(uint(round(spatial_taps)), 24u))
         : 3u;
+    bool is_sparse = (flags & 12u) != 0u || inv_rate > 1.0;
 
     uint tid = gtid.y * 16u + gtid.x;
     if (tid == 0u) {
@@ -167,7 +175,7 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
                 if (ox == 0u && oy == 0u) {
                     own_word = word;
                 }
-                if (word != 0xffffffffu && (word & 0x20000000u) == 0u) {
+                if (word != 0xffffffffu && !is_culled_rt(word, is_sparse)) {
                     float3 c = samples[uint2(coord)].rgb;
                     c = isfinite(c) ? max(c, 0.0) : 0.0;
                     if (ox == 0u && oy == 0u) {
@@ -188,7 +196,7 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
 
     // Early out when the 16x16 output tile has no traced reflection pixels (sky/matte tiles).
     if (tile_has_traced == 0u) {
-        if (dtid.x < width && dtid.y < height && own_word != 0xffffffffu && (own_word & 0x20000000u) != 0u) {
+        if (dtid.x < width && dtid.y < height && is_culled_rt(own_word, is_sparse)) {
             lit[dtid.xy] = 0u;
         }
         return;
@@ -255,7 +263,7 @@ void weight_norm(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dt
     uint wy = gtid.y + 4u;
     float2 yr0 = tile_yr[ly * 32u + lx];
     if (yr0.y < 0.0) {
-        if (own_word != 0xffffffffu && (own_word & 0x20000000u) != 0u) {
+        if (is_culled_rt(own_word, is_sparse)) {
             lit[dtid.xy] = 0u;
         }
         return;
@@ -514,5 +522,13 @@ mod tests {
             .expect("weight_norm HLSL must compile");
         assert!(!bytecode.is_empty());
         crate::root_text::check::compute(SOURCE, &[&bytecode]);
+    }
+
+    #[test]
+    fn culled_zeroing_requires_hardware_rt_bit_and_sparse_tier() {
+        assert!(SOURCE.contains("(word & 0xa0000000u) == 0xa0000000u"));
+        assert!(SOURCE.contains("bool is_sparse = (flags & 12u) != 0u || inv_rate > 1.0;"));
+        assert!(!SOURCE.contains("(word & 0x20000000u) == 0u"));
+        assert!(!SOURCE.contains("(own_word & 0x20000000u) != 0u"));
     }
 }
