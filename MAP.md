@@ -16,16 +16,20 @@ A PR that adds, moves or removes a crate, app, tool, top-level doc or `docs/` pa
 - `README.md`: overview and building from source. Topics: build, runtime files, Agility SDK, DLSS, FSR, SDL3, data and cache folders, licence.
 - `NOTICE.md`: upstream projects and licences. Topics: licence, upstream, attribution.
 - `CREDITS.md`: contributors. Topics: credits, authors.
+- `THIRD-PARTY-NOTICES.md`: licence texts for code adapted from other projects. Topics: licence, BCPack BC2, attribution.
 
 ## Code
 
 - `apps/darner/`: the `darner` command and app. Topics: commands, start, preload, F1 rows, profiles, mods, translate, zip-logs, play log, update check, SDK downloads.
 - `crates/darner-core/`: shared plumbing. Topics: config, user folders, cache folders, source-tree guard, logging, switches, switch registry, locales loading, supersampling, run info.
+- `crates/darner-coop/`: F1 > Online's multiplayer, Menyoo DX12's co-op engine. Topics: online, co-op, sessions, players, chat.
 - `crates/darner-formats/`: console data formats. Topics: texture layouts, tiling, compressed textures, audio codecs.
 - `crates/darner-game/`: title-specific code. Topics: containers, build identities, hooks, signatures, title settings, button prompts.
 - `crates/darner-gpu/`: D3D12.X on host D3D12. Topics: command lists, GPU memory, heaps, descriptors, pipelines, PSO blobs, shader cache, upscalers, DLSS, FSR, frame generation, ray tracing, HDR, overlay, F1 drawing, device removal, residency, texture streaming, memory budgets, Reflex, latency, screenshots.
 - `crates/darner-hle/`: the console system API. Topics: system modules, input, mouse, audio, saves, storage, DirectStorage, Bink video, networking, kernel, achievements, profiles, Offline Store, trainer.
 - `crates/darner-loader/`: runs the title's x86-64 image in-process. Topics: loading, relocation, imports, thunks, TLS, threads, title patches, detours, crash handling.
+- `crates/darner-mp/`: the multiplayer wire protocol and sync engine. Topics: online, protocol, synchronisation.
+- `crates/darner-mp-relay/`: the room-code relay and hole-punching server. Topics: online, room codes, relay, NAT.
 - `crates/darner-pe/`: PE32+ image reading. Topics: PE layout, sections, imports, import libraries.
 - `crates/darner-pipeline/`: offline conversion of game data. Topics: asset conversion, conversion cache.
 - `crates/darner-shader/`: shader translation. Topics: DXBC, DXIL, translator, rules by hash, shader cache key, cache invalidation.
@@ -35,6 +39,7 @@ A PR that adds, moves or removes a crate, app, tool, top-level doc or `docs/` pa
 
 ## Tools
 
+- `tools/agent-kit/`: an opt-in Claude Code plugin for the ROADMAP loop. Topics: agents, roadmap, contributor tooling.
 - `tools/audio-tests/`: audio tests that run away from Windows. Topics: audio, codecs, tests.
 - `tools/bench-kit/`: inputs for repeatable benchmarks. Topics: benchmark save, routes.
 - `tools/descriptor_locks.rs`: descriptor lock benchmark. Topics: lock contention, descriptors.

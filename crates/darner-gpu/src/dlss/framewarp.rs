@@ -268,6 +268,11 @@ pub fn panel() -> Option<(&'static str, bool)> {
     if !asked {
         return offered().then(|| (text("perf.off"), false));
     }
+    // Without the runtime the warp never runs: say so, not that it stands aside (which
+    // reads as frame generation holding it).
+    if offered() && runtime_refusal().is_some() {
+        return Some((text("perf.frame_warp.no_runtime"), false));
+    }
     Some(match current_state() {
         Some(WarpState::Active) => (text("perf.on"), true),
         Some(WarpState::Ready) => (text("perf.frame_warp.ready"), true),
