@@ -154,9 +154,42 @@ static POINTER_WANTED: AtomicBool = AtomicBool::new(true);
 /// The last `WM_MOUSEMOVE` position (`lParam`), `isize::MIN` before the first.
 static POINTER_AT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(isize::MIN);
 
-/// A pad was used: the pointer over the picture hides until the mouse is used again.
+/// The window that last had the pointer's messages (`WM_SETCURSOR`, `WM_MOUSEMOVE`), 0 before.
+static POINTER_HWND: AtomicUsize = AtomicUsize::new(0);
+
+/// A pad was used: the pointer over the picture hides until the mouse is used again. At the
+/// switch the window is asked to set its pointer at once: Windows asks only when the mouse
+/// moves or a button is pressed, so with the mouse still the arrow stayed up after a pad
+/// press until something else asked (a player, 12-20: "takes way too long to disappear").
 pub(crate) fn pad_used() {
-    POINTER_WANTED.store(false, Ordering::Relaxed);
+    if POINTER_WANTED.swap(false, Ordering::Relaxed) {
+        #[cfg(windows)]
+        ask_for_pointer();
+    }
+}
+
+/// Posts the window under the pointer a `WM_SETCURSOR` for its picture, as Windows does on a
+/// mouse move, so [`pad_hides_pointer`] runs now; nothing when the game is not in front or the
+/// pointer is over another window.
+#[cfg(windows)]
+fn ask_for_pointer() {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+    let hwnd = POINTER_HWND.load(Ordering::Relaxed);
+    if hwnd == 0 {
+        return;
+    }
+    let mut at = POINT { x: 0, y: 0 };
+    // SAFETY: plain window queries and a posted message; `hwnd` is only compared and posted
+    // to (a window gone makes PostMessageW fail, nothing else).
+    unsafe {
+        let hwnd = hwnd as windows_sys::Win32::Foundation::HWND;
+        if wm::GetForegroundWindow() != hwnd || wm::GetCursorPos(&mut at) == 0 || wm::WindowFromPoint(at) != hwnd {
+            return;
+        }
+        let lparam = (wm::HTCLIENT as u32 & 0xffff) | (wm::WM_MOUSEMOVE << 16);
+        wm::PostMessageW(hwnd, wm::WM_SETCURSOR, hwnd as usize, lparam as isize);
+    }
 }
 
 /// Whether a mouse move from `prev` to `now` (`WM_MOUSEMOVE` positions) is the player's: more
@@ -3695,6 +3728,9 @@ pub fn handle_window_message(
     {
         MENU_WHEEL.fetch_add(i32::from(((wparam >> 16) as u16) as i16), Ordering::Relaxed);
         return false;
+    }
+    if matches!(message, wm::WM_SETCURSOR | wm::WM_MOUSEMOVE) && !hwnd.is_null() {
+        POINTER_HWND.store(hwnd as usize, Ordering::Relaxed);
     }
     if message == wm::WM_MOUSEMOVE && pointer_moved(POINTER_AT.swap(lparam, Ordering::Relaxed), lparam) {
         POINTER_WANTED.store(true, Ordering::Relaxed);
