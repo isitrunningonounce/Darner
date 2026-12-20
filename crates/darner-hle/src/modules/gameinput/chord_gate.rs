@@ -28,8 +28,9 @@ fn chord(buttons: u32) -> bool {
 enum Slot {
     #[default]
     Idle,
-    /// A lone starter, kept from the title since then.
-    Waiting { since: Instant, seen: u32 },
+    /// A lone starter, kept from the title since then: `seen` the title's View / Menu among
+    /// them (Create is none of the title's), `mixed` once another button went down meanwhile.
+    Waiting { since: Instant, seen: u32, base: u32, mixed: bool },
     /// Let go while waiting: these buttons go to the title until then.
     Tap { until: Instant, bits: u32 },
     /// Waited out: the title sees the buttons as they are.
@@ -52,16 +53,30 @@ impl Gate {
                 continue;
             };
             let held = starters(pad.buttons);
+            let real = pad.buttons & (VIEW | MENU);
             let next = match *slot {
                 _ if chord(pad.buttons) => Slot::Chord,
                 Slot::Chord if held != 0 => Slot::Chord,
                 Slot::Chord => Slot::Idle,
-                Slot::Idle | Slot::Tap { .. } if held != 0 => Slot::Waiting { since: now, seen: held },
+                Slot::Idle | Slot::Tap { .. } if held != 0 => {
+                    Slot::Waiting { since: now, seen: real, base: pad.buttons, mixed: false }
+                }
                 Slot::Tap { until, bits } if now < until => Slot::Tap { until, bits },
                 Slot::Idle | Slot::Tap { .. } => Slot::Idle,
-                Slot::Waiting { seen, .. } if held == 0 => Slot::Tap { until: now + TAP, bits: seen },
+                // Let go: a tap of the title's View / Menu reaches it late. Not a Create tap (the
+                // title never has Create), nor a starter let go with another button pressed
+                // meanwhile: that was a controller hotkey (Create + a button), and the replayed
+                // View opened the map (a player, 12-20).
+                Slot::Waiting { seen, mixed, .. } if held == 0 => {
+                    if seen == 0 || mixed { Slot::Idle } else { Slot::Tap { until: now + TAP, bits: seen } }
+                }
                 Slot::Waiting { since, .. } if now.duration_since(since) >= WAIT => Slot::Passed,
-                Slot::Waiting { since, seen } => Slot::Waiting { since, seen: seen | held },
+                Slot::Waiting { since, seen, base, mixed } => Slot::Waiting {
+                    since,
+                    seen: seen | real,
+                    base,
+                    mixed: mixed || pad.buttons & !base & !(VIEW | MENU | super::hotkeys::CREATE) != 0,
+                },
                 Slot::Passed if held != 0 => Slot::Passed,
                 Slot::Passed => Slot::Idle,
             };
@@ -119,6 +134,25 @@ mod tests {
         assert_eq!(seen(&mut g, 0, t + Duration::from_millis(30)), VIEW);
         assert_eq!(seen(&mut g, 0, t + Duration::from_millis(60)), VIEW);
         assert_eq!(seen(&mut g, 0, t + Duration::from_millis(100)), 0);
+    }
+
+    #[test]
+    fn a_quick_create_hotkey_opens_no_map() {
+        let (mut g, t) = (Gate::default(), Instant::now());
+        let create = super::super::hotkeys::CREATE;
+        // Create + touchpad: the hotkeys took the touchpad's View off already.
+        assert_eq!(seen(&mut g, create, t) & VIEW, 0);
+        assert_eq!(seen(&mut g, create | super::super::hotkeys::TOUCHPAD, t + Duration::from_millis(30)) & VIEW, 0);
+        assert_eq!(seen(&mut g, 0, t + Duration::from_millis(60)), 0);
+        assert_eq!(seen(&mut g, 0, t + Duration::from_millis(90)), 0);
+        // Create + Triangle let go quickly: no View either.
+        assert_eq!(seen(&mut g, create, t + Duration::from_millis(500)) & VIEW, 0);
+        assert_eq!(seen(&mut g, create | super::super::Y, t + Duration::from_millis(520)) & VIEW, 0);
+        assert_eq!(seen(&mut g, 0, t + Duration::from_millis(560)), 0);
+        // View + A quickly (a hotkey of View and a button): no replayed View.
+        assert_eq!(seen(&mut g, VIEW, t + Duration::from_millis(900)), 0);
+        assert_eq!(seen(&mut g, VIEW | super::super::A, t + Duration::from_millis(920)) & VIEW, 0);
+        assert_eq!(seen(&mut g, 0, t + Duration::from_millis(950)), 0);
     }
 
     #[test]
