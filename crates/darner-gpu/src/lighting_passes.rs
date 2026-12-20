@@ -38,6 +38,26 @@ pub(crate) fn glass_resolve_left_out<'a>(mut hashes: impl Iterator<Item = &'a st
     out && hashes.any(|h| h == GLASS_RESOLVE)
 }
 
+/// The reflection programs `trustno1/main` leaves out of its wave-wide form
+/// (`WIDE_SKIP_DEFAULT` in its `emit/lower/analysis.rs`), which, by reading the code, run split
+/// into two 32-lane halves (not checked per program). Not in it: the pre-passes `7168dd781ca7efb9`/`d2b169b82f67ec5b` (their own rule),
+/// `34992f2b65a789a5` (`DARNER_LEAVE_OUT`) and `71883e40620a567a` (folded exactly on main).
+pub(crate) const REFLECT_SKIP_PASSES: [&str; 10] = [
+    "068786c4b7e04851", "0ffd3b911e35e7d0", "1069ceb574bc92ca", "3c9d23fa83d63d43", "4031c6c05fa7ec48",
+    "441c0b3940ddfa2d", "6547aeeef562cc81", "780546beec578f2c", "81c535cf85fd9fd5", "cdaa46da629ca631",
+];
+
+/// What `DARNER_REFLECT_SKIP`'s value adds to `DARNER_LEAVE_OUT`: the list for `1`, else none.
+fn reflect_skip(value: Option<&str>) -> &'static [&'static str] {
+    if value.is_some_and(|v| v.trim() == "1") { &REFLECT_SKIP_PASSES } else { &[] }
+}
+
+/// The hashes `DARNER_REFLECT_SKIP=1` adds to `DARNER_LEAVE_OUT` (none while unset or `0`). Off by
+/// default: it changes the picture, and a runtime leave-out leaves the shader cache key alone.
+pub(crate) fn reflect_skip_left_out() -> &'static [&'static str] {
+    reflect_skip(std::env::var("DARNER_REFLECT_SKIP").ok().as_deref())
+}
+
 /// A switch that is on unless its value is `0`.
 fn off(value: Option<&str>) -> bool {
     value.is_some_and(|v| v.trim() == "0")
@@ -92,8 +112,21 @@ mod tests {
     }
 
     #[test]
+    fn reflect_skip_is_off_unless_1() {
+        assert!(reflect_skip(None).is_empty());
+        assert!(reflect_skip(Some("")).is_empty());
+        assert!(reflect_skip(Some("0")).is_empty());
+        assert!(reflect_skip(Some("068786c4b7e04851")).is_empty());
+        assert_eq!(reflect_skip(Some(" 1 ")), &REFLECT_SKIP_PASSES);
+        assert_eq!(REFLECT_SKIP_PASSES.len(), 10);
+        for h in ["7168dd781ca7efb9", "d2b169b82f67ec5b", "34992f2b65a789a5", "71883e40620a567a"] {
+            assert!(!REFLECT_SKIP_PASSES.contains(&h));
+        }
+    }
+
+    #[test]
     fn hashes_are_the_printed_form() {
-        for h in WATER_LIGHT.iter().chain(&DISTANT_SHADOW_PASSES).chain(&[GLASS_RESOLVE]) {
+        for h in WATER_LIGHT.iter().chain(&DISTANT_SHADOW_PASSES).chain(&[GLASS_RESOLVE]).chain(&REFLECT_SKIP_PASSES) {
             assert_eq!(h.len(), 16);
             assert!(h.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
         }
