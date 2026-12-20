@@ -15,11 +15,13 @@
 //!    matching `specular_motion.rs`'s `motion_scale` convention, into `DLSS.TransparencyLayerMvecs`.
 //!
 //! Controlled by `DARNER_RR_GLASS_SMUDGE`:
-//! - `full` / `1` (default): moves premultiplied HDR smudge radiance to `TransparencyLayer.rgb`
-//!   and smudge opacity (`saturate(smudge_alpha * fade)`) to `TransparencyLayer.a`, removing
-//!   `1 - smudge_alpha` from `mrt1` transmittance so `nvngx_dlssd.dll` composites the smudges
-//!   cleanly over denoised reflections.
-//! - `additive`: moves HDR smudge radiance to `TransparencyLayer.rgb` with `a = 0` (diagnostic).
+//! - `additive` / `add` (default): moves HDR smudge radiance to `TransparencyLayer.rgb` with
+//!   `a = 0`, keeping `mrt1` transmittance in the game so overlapping/double-drawn glass layers do
+//!   not make `TransparencyLayer.a` jump between single- and double-coverage opacity under Ray
+//!   Reconstruction.
+//! - `full` / `1`: moves premultiplied HDR smudge radiance to `TransparencyLayer.rgb` and smudge
+//!   opacity (`saturate(smudge_alpha * fade)`) to `TransparencyLayer.a`, removing
+//!   `1 - smudge_alpha` from `mrt1` transmittance.
 //! - `strip`: strips smudges from `Color` without passing `TransparencyLayer` to NGX (diagnostic).
 //! - `0` / `off` / `false` / `no`: disabled.
 //!
@@ -49,13 +51,14 @@ pub(crate) enum Mode {
 
 fn parse_mode(value: Option<&str>) -> Mode {
     let Some(v) = value else {
-        return Mode::Full;
+        return Mode::Additive;
     };
     match v.trim().to_ascii_lowercase().as_str() {
         "0" | "off" | "false" | "no" => Mode::Off,
-        "additive" | "add" => Mode::Additive,
+        "full" | "1" => Mode::Full,
         "strip" | "strip_only" => Mode::StripOnly,
-        _ => Mode::Full,
+        "additive" | "add" => Mode::Additive,
+        _ => Mode::Additive,
     }
 }
 
@@ -674,11 +677,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn glass_smudge_mode_defaults_to_full() {
-        assert_eq!(parse_mode(None), Mode::Full);
+    fn glass_smudge_mode_defaults_to_additive() {
+        assert_eq!(parse_mode(None), Mode::Additive);
+        assert_eq!(parse_mode(Some("additive")), Mode::Additive);
+        assert_eq!(parse_mode(Some("add")), Mode::Additive);
         assert_eq!(parse_mode(Some("1")), Mode::Full);
         assert_eq!(parse_mode(Some("full")), Mode::Full);
-        assert_eq!(parse_mode(Some("additive")), Mode::Additive);
         assert_eq!(parse_mode(Some("strip")), Mode::StripOnly);
         assert_eq!(parse_mode(Some("0")), Mode::Off);
         assert_eq!(parse_mode(Some("off")), Mode::Off);
