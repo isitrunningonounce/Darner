@@ -2404,7 +2404,7 @@ fn host_texture(
         }
         value
     });
-    let heap = D3D12_HEAP_PROPERTIES {
+    let card = D3D12_HEAP_PROPERTIES {
         Type: D3D12_HEAP_TYPE_DEFAULT,
         ..Default::default()
     };
@@ -2458,6 +2458,15 @@ fn host_texture(
     };
     let pooled = std::cell::Cell::new(false);
     let in_pool = if at != 0 { crate::poolheap::texture(at, &plain) } else { None };
+    // RRB (`crate::rrb`): a texture object that is no target or depth in the PC's memory.
+    let rrb = if in_pool.is_none() && crate::rrb::on() {
+        // SAFETY: a plain query of a description of the host's layout.
+        let bytes = unsafe { host.device.GetResourceAllocationInfo(0, &[plain]) }.SizeInBytes;
+        crate::rrb::texture_heap(d.flags, bytes).map(|h| (h, bytes))
+    } else {
+        None
+    };
+    let heap = std::cell::Cell::new(rrb.map_or(card, |(h, _)| h));
     let make = |casts: &[u32]| {
         let formats: Vec<windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT> =
             casts.iter().map(|&f| windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(f as i32)).collect();
@@ -2501,18 +2510,26 @@ fn host_texture(
         // SAFETY: a description of the host's layout, a clear value of the
         // same (format, then color or depth and stencil), the formats as
         // many as given; the out pointer is ours.
-        let made = unsafe {
+        let create = |heap: &D3D12_HEAP_PROPERTIES, texture: &mut Option<ID3D12Resource>| unsafe {
             device.CreateCommittedResource3(
-                &heap,
+                heap,
                 D3D12_HEAP_FLAG_NONE,
                 &desc1,
                 D3D12_BARRIER_LAYOUT(state as i32),
                 clear_value.as_ref().map(|v| std::ptr::from_ref(v).cast()),
                 None::<&ID3D12ProtectedResourceSession>,
                 (!formats.is_empty()).then_some(formats.as_slice()),
-                &mut texture,
+                texture,
             )
         };
+        let mut made = create(&heap.get(), &mut texture);
+        if let (Err(e), Some(_)) = (&made, rrb) {
+            if heap.get().Type != card.Type {
+                crate::rrb::refused_by_device(crate::rrb::Kind::Texture, e);
+                heap.set(card);
+                made = create(&card, &mut texture);
+            }
+        }
         made.map(|()| texture)
     };
     let mut made = make(&casts);
@@ -2535,6 +2552,10 @@ fn host_texture(
         Ok(Some(t)) => {
             // (One placed in the alias pool's heap is counted with the heap.)
             if !pooled.get() {
+                let heap = heap.get();
+                if let Some((_, bytes)) = rrb.filter(|_| heap.Type != card.Type) {
+                    crate::rrb::made(crate::rrb::Kind::Texture, bytes);
+                }
                 crate::hostmem::committed(crate::hostmem::Pool::Textures, &heap, &t);
                 if let Some(priority) = crate::residency::for_texture_flags(d.flags) {
                     crate::residency::set_resource(&host.device, &t, priority);

@@ -3316,6 +3316,7 @@ fn create() -> windows::core::Result<Host> {
                 );
             }
         }
+        crate::rrb::say_on();
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
             .flatten();
@@ -18892,10 +18893,13 @@ impl Host {
         crate::made::at("card buffer", size);
         MADE[4].fetch_add(1, Ordering::Relaxed);
         MADE[5].fetch_add(size, Ordering::Relaxed);
-        let heap = D3D12_HEAP_PROPERTIES {
+        let card = D3D12_HEAP_PROPERTIES {
             Type: D3D12_HEAP_TYPE_DEFAULT,
             ..Default::default()
         };
+        // RRB (`crate::rrb`): geometry and copies of title memory in the PC's memory.
+        let rrb = crate::rrb::buffer_heap(pool, size);
+        let mut heap = rrb.map_or(card, |(_, h)| h);
         let desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
             Width: size.max(1),
@@ -18911,17 +18915,22 @@ impl Host {
             ..Default::default()
         };
         let mut buffer: Option<ID3D12Resource> = None;
-        // SAFETY: plain creation of a device-local buffer.
-        let made = unsafe {
-            self.device.CreateCommittedResource(
-                &heap,
-                D3D12_HEAP_FLAG_NONE,
-                &desc,
-                D3D12_RESOURCE_STATE_COMMON,
-                None,
-                &mut buffer,
-            )
+        // SAFETY: plain creation of a device-local buffer (or one in the
+        // PC's memory the card reads and writes, RRB's).
+        let create = |heap: &D3D12_HEAP_PROPERTIES, buffer: &mut Option<ID3D12Resource>| unsafe {
+            self.device.CreateCommittedResource(heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, buffer)
         };
+        let mut made = create(&heap, &mut buffer);
+        if let Some((kind, _)) = rrb {
+            match &made {
+                Ok(()) => crate::rrb::made(kind, size),
+                Err(e) => {
+                    crate::rrb::refused_by_device(kind, e);
+                    heap = card;
+                    made = create(&heap, &mut buffer);
+                }
+            }
+        }
         match made {
             Ok(()) => buffer.inspect(|b| {
                 crate::hostmem::committed(pool, &heap, b);

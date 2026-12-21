@@ -36,6 +36,7 @@ mod bgidle;
 mod allocators;
 mod askwhy;
 mod texheap;
+mod rrb;
 mod barriers;
 mod byteviews;
 mod pix;

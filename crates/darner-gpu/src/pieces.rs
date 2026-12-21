@@ -414,7 +414,8 @@ impl State {
         let host = crate::host::host()?;
         // A large buffer is a reserved one where the host can (module
         // comment): in the common state, as a committed one is.
-        let sparse = if large {
+        // Not with RRB (`crate::rrb`): a reserved buffer's tiles are card heaps.
+        let sparse = if large && !crate::rrb::on() {
             let sparse = crate::sparse::Sparse::new(
                 size,
                 CHUNK,

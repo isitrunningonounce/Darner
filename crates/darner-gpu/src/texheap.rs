@@ -75,8 +75,7 @@ unsafe extern "C" {
 fn rrb_mb() -> u64 {
     static MB: OnceLock<u64> = OnceLock::new();
     *MB.get_or_init(|| {
-        let on = std::env::var("DARNER_RRB").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"));
-        if !on {
+        if !crate::rrb::on() {
             return 0;
         }
         std::env::var("DARNER_RRB_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(8192).clamp(64, 16384)
@@ -121,8 +120,8 @@ fn allocator(host: &crate::host::Host) -> Option<&'static Allocator> {
                                 rrb = "on",
                                 most_mb = u64::from(ram_blocks) * (BLOCK >> 20),
                                 way = if w == 1 { "no CPU access" } else { "write-combined" },
-                                "RRB: textures go to the PC's memory first, up to this much (DARNER_RRB, DARNER_RRB_MB); \
-                                 targets, buffers and textures larger than a heap stay on the card"
+                                "RRB: streamed textures go to the PC's memory first, up to this much (DARNER_RRB, \
+                                 DARNER_RRB_MB); textures larger than a heap stay on the card (crate::rrb has the rest)"
                             ),
                         }
                     }

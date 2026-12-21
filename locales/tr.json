@@ -777,7 +777,7 @@
         "look.start.ray_tracing.software": "yazılım",
         "look.start.rebar.about": "İşlemcinin doğrudan yazdığı kart belleği (Resizable BAR). Varsayılan olarak açık; BIOS'ta ReBAR açıkken çalışır. Bir sonraki başlatmada etkili olur.",
         "look.start.rebar.label": "ReBAR",
-        "look.start.rrb.about": "Az video belleği olan kartlar için: dokular kartın belleği yerine PC'nin belleğine gider, sığdığı kadar, böylece kartta en gerekli şeylere yer kalır. Böyle kartlar oyunu biraz fps kaybıyla çalıştırabilir. Varsayılan olarak kapalı. Bir sonraki başlatmada etkili olur.",
+        "look.start.rrb.about": "Az video belleği olan kartlar için: dokular, geometri ve diğer oyun verileri kartın belleği yerine PC'nin belleğine gider, PC'de 2 GB boş kaldığı sürece mümkün olduğunca; işleme hedefleri kartta kalır. Böyle kartlar oyunu fps kaybıyla çalıştırabilir. Varsayılan olarak kapalı. Bir sonraki başlatmada etkili olur.",
         "look.start.rrb.label": "RRB (PC BELLEĞİNDE DOKULAR)",
         "look.start.record_guard.about": "Açık: oyunun kayıt kümeleri taşmaz; taşma belleği bozar ve sonra çökmeye yol açar (oyun kodu düzeltmesi). Varsayılan açık. Bir sonraki başlatmada uygulanır.",
         "look.start.record_guard.label": "Kayıt kümesi koruması",

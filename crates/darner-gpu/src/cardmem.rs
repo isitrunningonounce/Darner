@@ -502,6 +502,10 @@ pub(crate) fn may_grow(bytes: u64) -> bool {
 /// With no figures, it may. What was allowed since the frame's look is
 /// counted with the use: a load makes many copies between two looks.
 pub(crate) fn may_place(bytes: u64) -> bool {
+    // RRB (`crate::rrb`): copies go to the PC's memory, as on a full card.
+    if crate::rrb::on() {
+        return false;
+    }
     let Some(f) = figures() else { return true };
     let may = f.used + PLACED_SINCE.load(Relaxed) + bytes <= f.budget / 10 * 8;
     if may {
@@ -529,6 +533,10 @@ pub(crate) fn share_pool() -> bool {
     // By the first figures there are, and then for the run: the budget
     // moves while the title runs, and a pool laid out is not taken apart.
     static BY_BUDGET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    // RRB (`crate::rrb`) takes all it can out of the card's memory: share.
+    if ASKED.is_none() && crate::rrb::on() && !crate::rt_mode::off() {
+        return true;
+    }
     ASKED.unwrap_or_else(|| match BY_BUDGET.get() {
         Some(&share) => share,
         None => figures().is_some_and(|f| *BY_BUDGET.get_or_init(|| f.budget < SHARE_UNDER && !crate::rt_mode::off())),

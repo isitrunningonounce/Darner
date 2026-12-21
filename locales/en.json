@@ -813,7 +813,7 @@
         "look.start.ray_tracing.software": "software",
         "look.start.rebar.about": "Card memory the processor writes straight into (Resizable BAR). On by default; works when ReBAR is on in the BIOS. Takes effect at the next start.",
         "look.start.rebar.label": "REBAR MEMORY",
-        "look.start.rrb.about": "For cards with little video memory: textures go to the PC's memory instead of the card's, as many as fit, so the card keeps room for what it needs most. Lets such cards run the game, at some fps cost. Off by default. Takes effect at the next start.",
+        "look.start.rrb.about": "For cards with little video memory: textures, geometry and other game data go to the PC's memory instead of the card's, as much as possible while the PC keeps 2 GB free; render targets stay on the card. Lets such cards run the game, at an fps cost. Off by default. Takes effect at the next start.",
         "look.start.rrb.label": "RRB (TEXTURES IN PC MEMORY)",
         "look.start.record_guard.about": "On: the game's record sets are kept from overflowing, which corrupts memory and crashes later (a fix of the game's code). Default on. Takes effect at the next start.",
         "look.start.record_guard.label": "Record set guard",
