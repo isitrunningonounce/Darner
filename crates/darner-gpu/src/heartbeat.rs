@@ -68,6 +68,55 @@ pub(crate) fn presented(now: Instant, gap: Duration) {
     let memory = crate::cardmem::last_figures().map(|f| (f.used, f.budget));
     let private = crate::host::private_bytes();
     tracing::info!("{}", line(&mut gaps, took, memory, private));
+    overlays();
+}
+
+/// Overlay programs whose libraries hook the presents from inside the process, by the
+/// library's file name: what support asks about first when frames stutter or the frame
+/// rate is lower than it should be.
+const OVERLAYS: &[(&str, &str)] = &[
+    ("GameOverlayRenderer64.dll", "Steam overlay"),
+    ("DiscordHook64.dll", "Discord overlay"),
+    ("RTSSHooks64.dll", "RivaTuner Statistics Server"),
+    ("graphics-hook64.dll", "OBS game capture"),
+    ("nvspcap64.dll", "NVIDIA overlay (ShadowPlay)"),
+];
+
+/// At each heartbeat: says which [`OVERLAYS`] are loaded, when that differs from the last
+/// line (one line at the first heartbeat if any is, none while it stays the same).
+fn overlays() {
+    static LAST: Mutex<Option<Vec<&'static str>>> = Mutex::new(None);
+    let now: Vec<&'static str> = OVERLAYS.iter().filter(|(file, _)| loaded(file)).map(|&(_, name)| name).collect();
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(text) = overlays_line(last.as_deref(), &now) {
+        tracing::info!("{text}");
+    }
+    *last = Some(now);
+}
+
+/// The line for overlays `now`, after `last` (`None`: the first look), if one is due.
+fn overlays_line(last: Option<&[&str]>, now: &[&str]) -> Option<String> {
+    if last.map_or(now.is_empty(), |l| l == now) {
+        return None;
+    }
+    Some(if now.is_empty() {
+        "overlays: none hooked into the game now".to_owned()
+    } else {
+        format!("overlays: hooked into the game: {}", now.join(", "))
+    })
+}
+
+#[cfg(windows)]
+fn loaded(file: &str) -> bool {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    let wide: Vec<u16> = file.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: a NUL-terminated name; the handle is only tested, not kept.
+    !unsafe { GetModuleHandleW(wide.as_ptr()) }.is_null()
+}
+
+#[cfg(not(windows))]
+fn loaded(_: &str) -> bool {
+    false
 }
 
 /// The heartbeat's text for the gaps of a stretch of `took`, with the
@@ -122,6 +171,14 @@ mod tests {
         assert_eq!(every_from(Some("x")), Some(Duration::from_secs(60)));
         assert_eq!(every_from(Some(" 20 ")), Some(Duration::from_secs(20)));
         assert_eq!(every_from(Some("0")), None);
+    }
+
+    #[test]
+    fn overlays_are_said_once_and_on_change() {
+        assert_eq!(overlays_line(None, &[]), None, "none at the first look: no line");
+        assert_eq!(overlays_line(None, &["Steam overlay"]).as_deref(), Some("overlays: hooked into the game: Steam overlay"));
+        assert_eq!(overlays_line(Some(&["Steam overlay"]), &["Steam overlay"]), None, "unchanged: no line");
+        assert_eq!(overlays_line(Some(&["Steam overlay"]), &[]).as_deref(), Some("overlays: none hooked into the game now"));
     }
 
     #[test]
