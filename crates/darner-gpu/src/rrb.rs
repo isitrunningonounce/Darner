@@ -18,10 +18,11 @@
 //! - the host copies of title memory (`crate::shadow`: `cardmem::may_place`
 //!   answers no past the line, and the copies take the PC's memory as on a
 //!   full card; buffers made through `Host::uav_buffer`, [`buffer_heap`]);
-//! - streamed geometry's buffers ([`buffer_heap`]), read every frame, only
-//!   past the target itself, not the line (no reserved buffers with it on:
-//!   their tiles would be card heaps).
-//! The alias pool's copies share memory with it on (`cardmem::share_pool`).
+//! - streamed geometry's buffers made whole ([`buffer_heap`]), read every
+//!   frame, only past the target itself, not the line. Its large buffers
+//!   stay reserved ones as without it (2026-12-21: made whole while the world
+//!   streamed, they paused a frame every few seconds on a 12 GB card with
+//!   nothing moved).
 //!
 //! What stays on the card: render targets, depth and their twins, ray
 //! tracing's structures (they must lie in the card's memory), what binding
