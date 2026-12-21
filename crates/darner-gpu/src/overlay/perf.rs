@@ -255,6 +255,25 @@ fn memory_now() -> Option<(u64, u64)> {
     Some((used, budget))
 }
 
+#[cfg(test)]
+mod panel_off_present {
+    #[test]
+    fn a_frame_does_not_wait_for_the_panels_refresh() {
+        super::set_size(super::Size::Medium);
+        // The panel's state held, as a refresh reading the PC's figures holds it.
+        let refreshing = super::sampler::lock();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            super::sampler::frame();
+            let _ = tx.send(());
+        });
+        let returned = rx.recv_timeout(std::time::Duration::from_millis(500)).is_ok();
+        drop(refreshing);
+        super::set_size(super::Size::Off);
+        assert!(returned, "the present waited for the panel's refresh");
+    }
+}
+
 pub(crate) use sampler::frame;
 
 // A trial is explicitly armed by F1. Measure title presents before frame generation.
@@ -512,16 +531,58 @@ mod sampler {
             super::super::painted::frame(PRESENTS.load(Ordering::Relaxed));
             return;
         }
+        if Size::of(TOGGLES.load(Ordering::Acquire)) != Size::Medium {
+            return;
+        }
+        // The present only notes when the frame ended; the panel's thread does the rest.
+        {
+            let mut ends = ENDS.lock().unwrap_or_else(|e| e.into_inner());
+            if ends.len() < MAX_ENDS {
+                ends.push(Instant::now());
+            }
+        }
+        PANEL_THREAD.get_or_init(|| {
+            let _ = std::thread::Builder::new().name("darner-panel".into()).spawn(panel_thread);
+        });
+    }
+
+    /// The frames' ends the present noted since the panel's thread last looked.
+    static ENDS: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
+    /// At most this many are kept (a stalled panel thread does not grow the list).
+    const MAX_ENDS: usize = 4096;
+    static PANEL_THREAD: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    /// How often the panel's thread looks for new frames.
+    const LOOK_EVERY: Duration = Duration::from_millis(100);
+
+    /// The panel's thread: everything the medium panel does at a frame but note its end.
+    /// Its half-second refresh reads Windows' and the driver's figures (the processors' clock
+    /// through PDH, the PC's and the card's memory, the card memory manager's figures, under
+    /// its lock) and paints with GDI; done in the present, it held the present tens of
+    /// milliseconds twice a second (1440p, RTX 5070 Ti: the frame after came 45 ms late and
+    /// the one after 15 ms early, 5 % of the bench flight's frames a second lost).
+    fn panel_thread() {
+        loop {
+            std::thread::sleep(LOOK_EVERY);
+            let ends = std::mem::take(&mut *ENDS.lock().unwrap_or_else(|e| e.into_inner()));
+            if !ends.is_empty() {
+                take_frames(&ends);
+            }
+        }
+    }
+
+    /// The frames that ended at `ends` (oldest first), then the panel's refresh when due.
+    fn take_frames(ends: &[Instant]) {
         let mut held = lock();
+        // Read under the lock F9 takes: a panel hidden meanwhile is not shown again.
         let t = TOGGLES.load(Ordering::Acquire);
+        let Some(&first) = ends.first() else { return };
         if Size::of(t) != Size::Medium {
             return;
         }
-        let now = Instant::now();
         if held.as_ref().is_none_or(|s| s.session != session(t)) {
             *held = Some(Sampler {
                 session: session(t),
-                last: now,
+                last: first,
                 times: VecDeque::with_capacity(graph(COLUMNS) + 1),
                 minute: VecDeque::new(),
                 minute_ms: 0.0,
@@ -531,7 +592,7 @@ mod sampler {
                 frames_since: 0,
                 ms_since: 0.0,
                 phases: None,
-                checked: now,
+                checked: first,
                 cpu_then: None,
                 pc: Pc::default(),
                 graphs: std::array::from_fn(|_| VecDeque::new()),
@@ -540,21 +601,10 @@ mod sampler {
             });
         }
         let s = held.as_mut().expect("made above");
-        if s.refreshed.is_some() {
-            let ms = now.duration_since(s.last).as_secs_f32() * 1000.0;
-            s.times.push_back(ms);
-            while s.times.len() > graph(s.columns) {
-                s.times.pop_front();
-            }
-            s.minute.push_back(ms);
-            s.minute_ms += ms;
-            s.frames_since += 1;
-            s.ms_since += ms;
-            while s.minute.len() > 1 && s.minute_ms - s.minute[0] >= LOWS_OVER_MS {
-                s.minute_ms -= s.minute.pop_front().unwrap_or(0.0);
-            }
+        for &at in ends {
+            s.note(at);
         }
-        s.last = now;
+        let now = Instant::now();
         if s.refreshed.is_some_and(|at| now.duration_since(at) < REFRESH) {
             return;
         }
@@ -579,6 +629,32 @@ mod sampler {
         // The panel's own cost a frame: what making it took, over the frames of a refresh.
         let cost = now.elapsed().as_secs_f32() * 1e6 / (REFRESH.as_secs_f32() * 1000.0 / s.times.back().copied().unwrap_or(16.7).max(1.0));
         s.cost_us += SMOOTH * (cost - s.cost_us);
+    }
+
+    impl Sampler {
+        /// A frame that ended at `now`: its time into the graph and the minute's lows.
+        fn note(&mut self, now: Instant) {
+            let s = self;
+            if s.refreshed.is_some() {
+                let ms = now.duration_since(s.last).as_secs_f32() * 1000.0;
+                s.times.push_back(ms);
+                while s.times.len() > graph(s.columns) {
+                    s.times.pop_front();
+                }
+                s.minute.push_back(ms);
+                s.minute_ms += ms;
+                s.frames_since += 1;
+                s.ms_since += ms;
+                while s.minute.len() > 1 && s.minute_ms - s.minute[0] >= LOWS_OVER_MS {
+                    s.minute_ms -= s.minute.pop_front().unwrap_or(0.0);
+                }
+            }
+            s.last = now;
+            // The first frame after the panel was made only starts the count.
+            if s.refreshed.is_none() {
+                s.refreshed = Some(now.checked_sub(REFRESH).unwrap_or(now));
+            }
+        }
     }
 
     fn span(column: u16, text: impl Into<String>, tone: Tone) -> Span {
