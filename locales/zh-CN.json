@@ -146,7 +146,7 @@
         "look.bind.saved": "立即保存到 controls.ini。",
         "look.bind.shoot_key": "射击备用键 (RT)",
         "look.bind.sprint": "跳跃 (A)",
-        "look.bind.view": "镜头 / 视角 (Back)",
+        "look.bind.view": "地图 / 视角 (Back)",
         "look.bind.walk": "步行（按住）",
         "look.bind.trigger_strength_down": "Trigger strength down",
         "look.bind.screenshot": "Screenshot",

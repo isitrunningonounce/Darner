@@ -140,7 +140,7 @@
     "look.bind.saved": "Сразу сохраняется в controls.ini.",
     "look.bind.shoot_key": "Стрельба, запасная (RT)",
     "look.bind.sprint": "Прыжок (A)",
-    "look.bind.view": "Камера / Вид (Back)",
+    "look.bind.view": "Карта / Вид (Back)",
     "look.bind.walk": "Шаг (удерживать)",
     "look.bind.trigger_strength_down": "Trigger strength down",
     "look.bind.screenshot": "Screenshot",

@@ -626,8 +626,8 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
     ControlMeta {
         key: "view",
         aliases: &["back", "select"],
-        label: "Camera / View (Back)",
-        about: "Cycle camera distance or view mode.",
+        label: "Map / View (Back)",
+        about: "Tap: open the map. Hold: the prompts that ask to hold it, such as showing a new marker on the map.",
         default_text: "V",
     },
     ControlMeta {

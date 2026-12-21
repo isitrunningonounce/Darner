@@ -142,7 +142,7 @@
         "look.bind.saved": "Od razu zapisane w controls.ini.",
         "look.bind.shoot_key": "Strzał, zapas (RT)",
         "look.bind.sprint": "Skok (A)",
-        "look.bind.view": "Kamera / Widok (Back)",
+        "look.bind.view": "Mapa / Widok (Back)",
         "look.bind.walk": "Chód (przytrzymaj)",
         "look.bind.trigger_strength_down": "Trigger strength down",
         "look.bind.screenshot": "Screenshot",

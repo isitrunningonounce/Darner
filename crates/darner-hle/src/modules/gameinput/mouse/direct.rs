@@ -111,9 +111,10 @@ const fn row(names: &'static [&'static str], default: u8, foot: u32, vehicle: u3
 pub(crate) const ROWS: &[Row] = &[
     row(&["menu", "start"], 0x1B, c::FRONTEND_PAUSE, c::FRONTEND_PAUSE, c::FRONTEND_PAUSE, &[]),
     row(&["pause"], b'P', c::FRONTEND_PAUSE, c::FRONTEND_PAUSE, c::FRONTEND_PAUSE, &[]),
-    // "Camera / View (Back)": everywhere the pad's View itself, whose own action is the camera
-    // and whose hold the prompts read: a new map marker's "hold to show it on the map" did
-    // nothing with NEXT_CAMERA alone on Classic PC and Custom (a tester's log, 12-21).
+    // "Map / View (Back)": everywhere the pad's View itself, which opens the map on a tap
+    // and answers the prompts that read its hold: a new map marker's "hold to show it on
+    // the map" did nothing with NEXT_CAMERA (a camera action) on Classic PC and Custom, and a
+    // tap did not open the map (a tester's log and test build, 12-21).
     row(&["view", "back", "select"], b'V', 0, 0, 0, &[c::FRONTEND_SELECT, c::SCRIPT_SELECT]),
     row(&["map"], b'M', c::MAP, c::MAP, c::MAP, &[]),
     // "Jump (A)": on foot the pad's A itself, which jumps and also answers the prompts
@@ -433,7 +434,7 @@ mod tests {
 
     #[test]
     fn the_view_rows_key_presses_the_pads_view_everywhere() {
-        // A tester's Tab on Camera / View (Back): a new map marker's hold prompt reads the
+        // A tester's Tab on Map / View (Back): a new map marker's hold prompt reads the
         // pad's View, so the key is never claimed for an action of its own.
         let rows = keys_of(&["view"], &[0x09]);
         for place in [Place::OnFoot, Place::Vehicle, Place::Pilot] {

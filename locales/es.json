@@ -144,7 +144,7 @@
         "look.bind.saved": "Se guarda en controls.ini al momento.",
         "look.bind.shoot_key": "Disparar, alternativa (RT)",
         "look.bind.sprint": "Saltar (A)",
-        "look.bind.view": "Cámara / Vista (Back)",
+        "look.bind.view": "Mapa / Vista (Back)",
         "look.bind.walk": "Caminar (mantener)",
         "look.bind.trigger_strength_down": "Trigger strength down",
         "look.bind.screenshot": "Screenshot",

@@ -143,7 +143,7 @@
         "look.bind.saved": "Hemen controls.ini’de tutulur.",
         "look.bind.shoot_key": "Ateş, yedek (RT)",
         "look.bind.sprint": "Zıpla (A)",
-        "look.bind.view": "Kamera / Görünüm (Back)",
+        "look.bind.view": "Harita / Görünüm (Back)",
         "look.bind.walk": "Yürü (basılı tut)",
         "look.bind.trigger_strength_down": "Trigger strength down",
         "look.bind.screenshot": "Screenshot",

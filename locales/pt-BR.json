@@ -142,7 +142,7 @@
         "look.bind.saved": "Salvo em controls.ini na hora.",
         "look.bind.shoot_key": "Atirar, reserva (RT)",
         "look.bind.sprint": "Pular (A)",
-        "look.bind.view": "Câmera / Visão (Back)",
+        "look.bind.view": "Mapa / Visão (Back)",
         "look.bind.walk": "Caminhar (segurar)",
         "look.bind.trigger_strength_down": "Trigger strength down",
         "look.bind.screenshot": "Screenshot",

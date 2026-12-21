@@ -143,7 +143,7 @@
         "look.bind.saved": "Kept in controls.ini at once.",
         "look.bind.shoot_key": "Shoot fallback (RT)",
         "look.bind.sprint": "Jump (A)",
-        "look.bind.view": "Camera / View (Back)",
+        "look.bind.view": "Map / View (Back)",
         "look.bind.walk": "Walk (hold)",
         "look.bind.trigger_strength_down": "Trigger strength down",
         "look.bind.screenshot": "Screenshot",

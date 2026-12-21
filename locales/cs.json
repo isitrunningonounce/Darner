@@ -142,7 +142,7 @@
         "look.bind.saved": "Ihned uloženo do controls.ini.",
         "look.bind.shoot_key": "Náhradní tlačítko střelby (RT)",
         "look.bind.sprint": "Skok (A)",
-        "look.bind.view": "Kamera / pohled (Back)",
+        "look.bind.view": "Mapa / pohled (Back)",
         "look.bind.walk": "Chůze (podržet)",
         "look.bind.trigger_strength_down": "Trigger strength down",
         "look.bind.screenshot": "Screenshot",

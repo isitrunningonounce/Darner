@@ -146,7 +146,7 @@
         "look.bind.saved": "Gardé dans controls.ini tout de suite.",
         "look.bind.shoot_key": "Tir, secours (RT)",
         "look.bind.sprint": "Sauter (A)",
-        "look.bind.view": "Caméra / Vue (Back)",
+        "look.bind.view": "Carte / Vue (Back)",
         "look.bind.walk": "Marcher (maintenir)",
         "look.bind.trigger_strength_down": "Trigger strength down",
         "look.bind.screenshot": "Screenshot",
