@@ -253,6 +253,24 @@ pub(crate) fn set_menu_open_for_test(open: bool) {
     set_menu_open(open);
 }
 
+/// Every option and every Darner switch with the value this run starts with, set or not, so a
+/// player's log says all of it (asked for 12-21). F1 changes during the run follow as
+/// `settings       menu: ...` lines; the `launch` line has the options and `DARNER_*` variables.
+fn log_every_setting(s: &State) {
+    let opts: Vec<String> = s.opts.iter().map(|o| format!("{}={}", o.def.key, o.text(o.running))).collect();
+    println!("settings       every option this run ({}): {}", opts.len(), opts.join(", "));
+    let switches: Vec<String> = extra::STARTS
+        .iter()
+        .enumerate()
+        .map(|(i, o)| {
+            let value = o.values.get(extra::shown(s, i)).map_or("?", |v| v.0);
+            let fixed = if extra::fixed(i) { " (fixed by the launch)" } else { "" };
+            format!("{}={value}{fixed}", o.key)
+        })
+        .collect();
+    println!("settings       every Darner switch this run ({}): {}", switches.len(), switches.join(", "));
+}
+
 fn state() -> std::sync::MutexGuard<'static, Option<State>> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -870,6 +888,9 @@ pub fn load(path: PathBuf) {
         live: false,
         applied: false,
     });
+    if let Some(s) = state().as_ref() {
+        log_every_setting(s);
+    }
     darner_gpu::on_alt_enter(alt_enter_switched);
     #[cfg(windows)]
     {
