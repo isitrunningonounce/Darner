@@ -239,21 +239,55 @@ fn closest_to(at: [u64; 2], reach: f32) -> Option<[u64; 2]> {
     (r[0] != 0).then_some([r[0], r[1]])
 }
 
-/// GET_CLOSEST_VEHICLE's per-vehicle filter (1.0.2.1) reads a vehicle's
-/// model info through a lookup by its id with no null check
-/// (`mov rax, [rax + 0x650]` right after the call). A vehicle whose id no
-/// longer resolves (one being taken away) faulted there, and with it the
-/// game, as the trainer looked for the vehicle nearest the player before a
-/// spawn (2026-12-16, a player's log: read of 0x650). Only while
-/// [`nearest`] runs on this thread, a fault at that instruction ends the
-/// filter at its own "not this vehicle" exit instead.
-const CLOSEST_FAULT: usize = 0x4beb_b60;
-/// The faulting instruction and the next one: `mov rax, [rax+0x650]`, `movsxd rcx, [rax+0x10]`.
-const CLOSEST_FAULT_CODE: &str = "48 8B 80 50 06 00 00 48 63 48 10";
-/// The filter's "no" exit (`xor edi, edi; mov eax, edi; add rsp, 0x28; pop ...`),
-/// in the same frame as the fault.
-const CLOSEST_REJECT: usize = 0x4beb_bb1;
-const CLOSEST_REJECT_CODE: &str = "31 FF 89 F8 48 83 C4 28 5B 5D 5F 5E C3";
+/// A read in GET_CLOSEST_VEHICLE's per-vehicle filter (1.0.2.1) of a
+/// vehicle's model info, looked up by its id with no null check. A vehicle
+/// whose id no longer resolves (one being taken away) faulted there, and
+/// with it the game, as the trainer looked for the vehicle nearest the
+/// player before a spawn. Only while [`closest_to`] runs on this thread, a
+/// fault at that instruction ends the filter at its own "not this vehicle"
+/// exit instead.
+struct Unchecked {
+    /// The faulting instruction and the code from it on.
+    fault: usize,
+    code: &'static str,
+    /// The filter's "no" exit, in the same frame as the fault.
+    reject: usize,
+    reject_code: &'static str,
+    /// The register the lookup's result is in, null at the fault.
+    info: fn(&windows_sys::Win32::System::Diagnostics::Debug::CONTEXT) -> u64,
+}
+
+const UNCHECKED: [Unchecked; 2] = [
+    // Of the vehicle itself (a player's log, 2026-12-16: read of 0x650):
+    // `mov rax, [rax+0x650]`, `movsxd rcx, [rax+0x10]`; the exit
+    // `xor edi, edi; mov eax, edi; add rsp, 0x28; pop ...`.
+    Unchecked {
+        fault: 0x4be_bb60,
+        code: "48 8B 80 50 06 00 00 48 63 48 10",
+        reject: 0x4be_bbb1,
+        reject_code: "31 FF 89 F8 48 83 C4 28 5B 5D 5F 5E C3",
+        info: |c| c.Rax,
+    },
+    // Before the walk over its seats (a player's log, 2026-12-17: read of
+    // 0x8): `mov rcx, [r14+8]; call ...; cmp ebx, eax`; the exit
+    // `xor ebp, ebp; mov eax, ebp; add rsp, 0x78; pop ...`.
+    Unchecked {
+        fault: 0x4aa_d563,
+        code: "49 8B 4E 08 E8 14 8D 30 00 39 C3 0F 83",
+        reject: 0x4aa_d5e9,
+        reject_code: "31 ED 89 E8 48 83 C4 78 5B 5D 5F 5E 41 5C 41 5D 41 5E 41 5F C3",
+        info: |c| c.R14,
+    },
+];
+/// Which of [`UNCHECKED`] this image has, as 1.0.2.1 has them (a bit each).
+static UNCHECKED_OK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Where a fault at `rva` resumes, if it is one of [`UNCHECKED`] that `ok`
+/// has the bit of, with its lookup's result null.
+fn rejected_at(ok: u32, rva: usize, ctx: &windows_sys::Win32::System::Diagnostics::Debug::CONTEXT) -> Option<usize> {
+    let (i, u) = UNCHECKED.iter().enumerate().find(|(_, u)| u.fault == rva)?;
+    (ok & 1 << i != 0 && (u.info)(ctx) == 0).then_some(u.reject)
+}
 
 thread_local! {
     static IN_CLOSEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -270,29 +304,33 @@ fn guard_closest_filter() {
         let b = base();
         if b == 0
             || r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION as NTSTATUS
-            || r.ExceptionAddress as usize != b + CLOSEST_FAULT
-            || ctx.Rax != 0
             || !IN_CLOSEST.try_with(|f| f.get()).unwrap_or(false)
         {
             return EXCEPTION_CONTINUE_SEARCH;
         }
+        let rva = (r.ExceptionAddress as usize).wrapping_sub(b);
+        let Some(reject) = rejected_at(UNCHECKED_OK.load(Ordering::Relaxed), rva, ctx) else {
+            return EXCEPTION_CONTINUE_SEARCH;
+        };
         let n = SKIPPED.fetch_add(1, Ordering::Relaxed) + 1;
         if n <= 4 {
-            tracing::warn!(n, "trainer: a vehicle near the player has no model info; left out of the nearest-vehicle search");
+            tracing::warn!(n, at = format_args!("{rva:#x}"), "trainer: a vehicle near the player has no model info; left out of the nearest-vehicle search");
         }
-        ctx.Rip = (b + CLOSEST_REJECT) as u64;
+        ctx.Rip = (b + reject) as u64;
         EXCEPTION_CONTINUE_EXECUTION
     }
     static SKIPPED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     static ONCE: std::sync::Once = std::sync::Once::new();
-    if !code_at(CLOSEST_FAULT, CLOSEST_FAULT_CODE) || !code_at(CLOSEST_REJECT, CLOSEST_REJECT_CODE) {
-        return;
-    }
-    // SAFETY: a handler that only acts on a fault at the checked instruction,
-    // during the trainer's own call on this thread, and resumes at the same
-    // function's exit with the frame as it is there.
-    ONCE.call_once(|| unsafe {
-        AddVectoredExceptionHandler(1, Some(skip_vehicle));
+    ONCE.call_once(|| {
+        let ok = UNCHECKED.iter().enumerate().filter(|(_, u)| code_at(u.fault, u.code) && code_at(u.reject, u.reject_code));
+        let ok = ok.fold(0, |all, (i, _)| all | 1 << i);
+        UNCHECKED_OK.store(ok, Ordering::Relaxed);
+        if ok != 0 {
+            // SAFETY: a handler that only acts on a fault at a checked
+            // instruction, during the trainer's own call on this thread, and
+            // resumes at the same function's exit with the frame as it is there.
+            unsafe { AddVectoredExceptionHandler(1, Some(skip_vehicle)) };
+        }
     });
 }
 
@@ -539,6 +577,22 @@ pub(super) fn frame(t: &mut Thread, c: &Ctx, now: Instant) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_null_lookup_at_a_checked_place_is_stepped_over() {
+        use windows_sys::Win32::System::Diagnostics::Debug::CONTEXT;
+        let ctx = |rax, r14| CONTEXT { Rax: rax, R14: r14, ..Default::default() };
+        let at = super::rejected_at;
+        assert_eq!(at(3, 0x4be_bb60, &ctx(0, 9)), Some(0x4be_bbb1));
+        assert_eq!(at(3, 0x4aa_d563, &ctx(9, 0)), Some(0x4aa_d5e9));
+        // The lookup gave something: another fault, left alone.
+        assert_eq!(at(3, 0x4be_bb60, &ctx(9, 0)), None);
+        assert_eq!(at(3, 0x4aa_d563, &ctx(0, 9)), None);
+        // Code that isn't 1.0.2.1's, or another place.
+        assert_eq!(at(1, 0x4aa_d563, &ctx(9, 0)), None);
+        assert_eq!(at(2, 0x4be_bb60, &ctx(0, 9)), None);
+        assert_eq!(at(3, 0x4aa_d567, &ctx(0, 0)), None);
+    }
+
     #[test]
     fn the_actions_are_named_and_counted() {
         assert_eq!(super::CASH.len(), 3);
