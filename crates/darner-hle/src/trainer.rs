@@ -15,7 +15,7 @@
 //!
 //! The switches' states and the keys bound to the actions are kept in
 //! `trainer.ini` beside `settings.ini` (`crate::settings`'s trainer rows):
-//! [`config_text`] and [`parse_config`]. Every switch starts off at each run.
+//! [`config_text`] and [`parse_config`]. The safe switches (`crate::settings`' `KEPT_AT_START`) come back on at each run as the file kept them; every other switch starts off.
 //!
 //! Ported (credited in NOTICE.md, GPL-3.0-or-later): the options, the script
 //! functions each one calls and their arguments, the flags and values used.
