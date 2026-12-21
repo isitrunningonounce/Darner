@@ -70,6 +70,10 @@ const MODEL_TYPE_MASK: u8 = 0x07;
 const MODEL_TYPE_VEHICLE: u8 = 5;
 const VEH_MODEL_TYPE_OFF: u64 = 0x1dc;
 const VEH_TYPE_AIRCRAFT_MASK: u32 = 0x62;
+/// The model's key (`u64 [+0x60]` of the model info), as `trainer::vehicles` lists them.
+const MODEL_KEY_OFF: u64 = 0x60;
+/// `wheelchair`.
+const WHEELCHAIR_KEY: u64 = 0x7f65_8022_2551_992e;
 /// The peds' component table: stride (u32), map (*u16), pools.
 const PED_COMP_STRIDE: usize = 0x0abb_eecc;
 const PED_COMP_MAP: usize = 0x0abb_eed8;
@@ -176,6 +180,10 @@ pub enum Seat {
     #[default]
     None,
     Driver,
+    /// In a wheelchair: nobody drives there, a mission has the player sit in it and
+    /// shoot. The mouse buttons stay fire and aim, as with Keyboard driving off
+    /// (a player got through the scene that way; with it on, neither did a thing).
+    Wheelchair,
     AircraftPilot,
     Passenger,
 }
@@ -364,7 +372,7 @@ fn in_play(base: usize) -> bool {
 pub fn seat() -> Seat {
     static LAST: AtomicU8 = AtomicU8::new(0);
     let base = BASE.load(Ordering::Acquire);
-    let mut in_type = None;
+    let (mut in_type, mut in_model) = (None, None);
     let seat = if base == 0 || !in_play(base) {
         Seat::None
     } else {
@@ -379,9 +387,11 @@ pub fn seat() -> Seat {
                 match vehicle_ped_is_in(base, player, handle) {
                     None => Seat::None,
                     Some(veh) if is_driver_of(base, veh, player) => {
-                        in_type = vehicle_type(veh);
+                        (in_type, in_model) = (vehicle_type(veh), model_key(veh));
                         if in_type.is_some_and(aircraft_type) {
                             Seat::AircraftPilot
+                        } else if in_model == Some(WHEELCHAIR_KEY) {
+                            Seat::Wheelchair
                         } else {
                             Seat::Driver
                         }
@@ -395,7 +405,7 @@ pub fn seat() -> Seat {
     if LAST.swap(code, Ordering::Relaxed) != code {
         // (Said in every log: a scene that seats the player in something that is not driven has
         // its mouse buttons and W / S as a car's with Keyboard driving on.)
-        tracing::info!(?seat, vehicle_type = ?in_type, keyboard_driving = keyboard_driving(), "vehicle controls: seat changed");
+        tracing::info!(?seat, vehicle_type = ?in_type, model = format_args!("{:#x}", in_model.unwrap_or(0)), keyboard_driving = keyboard_driving(), "vehicle controls: seat changed");
     }
     seat
 }
@@ -636,9 +646,11 @@ unsafe fn is_driver_of(base: usize, veh: u64, player: u64) -> bool {
     }
 }
 
+/// The vehicle's model info.
+///
 /// # Safety
 /// `veh` may be any value.
-unsafe fn vehicle_type(veh: u64) -> Option<u32> {
+unsafe fn vehicle_model(veh: u64) -> Option<u64> {
     let veh = veh & !0x0f;
     if !ptr_ok(veh) {
         return None;
@@ -646,13 +658,24 @@ unsafe fn vehicle_type(veh: u64) -> Option<u32> {
     // SAFETY: the vehicle's model info, pointer-checked.
     unsafe {
         let model_info = ((veh + 0x20) as *const u64).read_unaligned();
-        if !ptr_ok(model_info)
-            || ((model_info + 0x99) as *const u8).read() & MODEL_TYPE_MASK != MODEL_TYPE_VEHICLE
-        {
-            return None;
-        }
-        Some(((model_info + VEH_MODEL_TYPE_OFF) as *const u32).read_unaligned())
+        (ptr_ok(model_info)
+            && ((model_info + 0x99) as *const u8).read() & MODEL_TYPE_MASK == MODEL_TYPE_VEHICLE)
+            .then_some(model_info)
     }
+}
+
+/// # Safety
+/// `veh` may be any value.
+unsafe fn vehicle_type(veh: u64) -> Option<u32> {
+    // SAFETY: a vehicle's model info covers its type.
+    unsafe { vehicle_model(veh).map(|m| ((m + VEH_MODEL_TYPE_OFF) as *const u32).read_unaligned()) }
+}
+
+/// # Safety
+/// `veh` may be any value.
+unsafe fn model_key(veh: u64) -> Option<u64> {
+    // SAFETY: a vehicle's model info covers its key.
+    unsafe { vehicle_model(veh).map(|m| ((m + MODEL_KEY_OFF) as *const u64).read_unaligned()) }
 }
 
 /// Whether a vehicle of this type is flown.
@@ -734,6 +757,18 @@ mod tests {
             // SAFETY: vehicle and model cover the offsets read by vehicle_type.
             assert_eq!(unsafe { super::vehicle_type(vehicle.0.as_ptr() as u64) }.is_some_and(aircraft_type), aircraft);
         }
+        // The model's key, and the wheelchair's as the trainer's list has it.
+        model[MODEL_KEY_OFF as usize / 4] = WHEELCHAIR_KEY as u32;
+        model[MODEL_KEY_OFF as usize / 4 + 1] = (WHEELCHAIR_KEY >> 32) as u32;
+        // SAFETY: vehicle and model cover the offsets read by model_key.
+        assert_eq!(unsafe { super::model_key(vehicle.0.as_ptr() as u64) }, Some(WHEELCHAIR_KEY));
+        let listed = crate::trainer::vehicles::CLASSES.iter().flat_map(|c| c.vehicles).find(|v| v.1 == "wheelchair");
+        assert_eq!(listed.map(|v| v.2), Some(WHEELCHAIR_KEY));
+        // What is no vehicle has no key.
+        model[0x99 / 4] = 0;
+        write_u64(&mut vehicle.0, 0x20, model.as_ptr() as u64);
+        // SAFETY: as above.
+        assert_eq!(unsafe { super::model_key(vehicle.0.as_ptr() as u64) }, None);
     }
 
     #[test]

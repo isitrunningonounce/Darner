@@ -29,7 +29,7 @@ use crate::scripthook::{self, Native};
 mod direct;
 mod more;
 mod tracker;
-mod vehicles;
+pub(crate) mod vehicles;
 mod weapons;
 
 pub(crate) use vehicles::CLASSES as VEHICLE_CLASSES;

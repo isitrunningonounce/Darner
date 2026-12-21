@@ -55,7 +55,7 @@ impl Place {
     pub(crate) fn of(seat: Seat) -> Place {
         match seat {
             Seat::None => Place::OnFoot,
-            Seat::Driver | Seat::Passenger => Place::Vehicle,
+            Seat::Driver | Seat::Wheelchair | Seat::Passenger => Place::Vehicle,
             Seat::AircraftPilot => Place::Pilot,
         }
     }
