@@ -45,7 +45,14 @@ use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLA
 use windows::core::{HRESULT, Interface};
 
 unsafe extern "C" {
-    fn darner_d3d12ma_create(device: *mut c_void, adapter: *mut c_void, block: u64, heaps: *mut *mut c_void) -> HRESULT;
+    fn darner_d3d12ma_create(
+        device: *mut c_void,
+        adapter: *mut c_void,
+        block: u64,
+        ram_blocks: u32,
+        ram_way: *mut u32,
+        heaps: *mut *mut c_void,
+    ) -> HRESULT;
     fn darner_d3d12ma_texture(
         heaps: *mut c_void,
         device: *mut c_void,
@@ -59,7 +66,26 @@ unsafe extern "C" {
     ) -> HRESULT;
     fn darner_d3d12ma_bytes(heaps: *mut c_void, all: *mut u64, taken: *mut u64);
     fn darner_d3d12ma_blocks(heaps: *mut c_void, count: *mut u64, bytes: *mut u64);
+    fn darner_d3d12ma_ram(heaps: *mut c_void, count: *mut u64, bytes: *mut u64, taken: *mut u64);
 }
+
+/// RRB (`DARNER_RRB=1`, off by default): the most of the PC's memory, MB, that textures may be
+/// placed in when the card is at its budget (`DARNER_RRB_MB`, 2048 by default, 64 to 16384); 0:
+/// off. Module comment of `d3d12ma/shim.cpp`: textures that find no room in the card's heaps while
+/// the budget allows no new one go there instead of a card heap past the budget.
+fn rrb_mb() -> u64 {
+    static MB: OnceLock<u64> = OnceLock::new();
+    *MB.get_or_init(|| {
+        let on = std::env::var("DARNER_RRB").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"));
+        if !on {
+            return 0;
+        }
+        std::env::var("DARNER_RRB_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(2048).clamp(64, 16384)
+    })
+}
+
+/// Textures RRB placed in the PC's memory, for its lines.
+static RRB_PLACED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The size of a heap of the pools': textures of up to this are cut from
 /// such heaps (the allocator's own default size for its heaps).
@@ -85,7 +111,22 @@ fn allocator(host: &crate::host::Host) -> Option<&'static Allocator> {
                     let adapter: IDXGIAdapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))?
                         .EnumAdapterByLuid(host.device.GetAdapterLuid())?;
                     let mut allocator = std::ptr::null_mut();
-                    darner_d3d12ma_create(host.device.as_raw(), adapter.as_raw(), BLOCK, &mut allocator).ok()?;
+                    let ram_blocks = u32::try_from(rrb_mb().div_ceil(BLOCK >> 20)).unwrap_or(u32::MAX);
+                    let mut way = 0u32;
+                    darner_d3d12ma_create(host.device.as_raw(), adapter.as_raw(), BLOCK, ram_blocks, &mut way, &mut allocator)
+                        .ok()?;
+                    if ram_blocks > 0 {
+                        match way {
+                            0 => tracing::warn!("RRB: the device takes no texture heap in the PC's memory: RRB is off"),
+                            w => tracing::info!(
+                                rrb = "on",
+                                most_mb = u64::from(ram_blocks) * (BLOCK >> 20),
+                                way = if w == 1 { "no CPU access" } else { "write-combined" },
+                                "RRB: textures that find no room on the card while it is at its budget go to the PC's \
+                                 memory, up to this much (DARNER_RRB, DARNER_RRB_MB); targets and buffers stay on the card"
+                            ),
+                        }
+                    }
                     Ok(Allocator(allocator))
                 })()
             };
@@ -147,6 +188,13 @@ pub(crate) fn texture(
         });
         return None;
     }
+    if how & 8 != 0 {
+        let n = RRB_PLACED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        if n == 1 || n.is_power_of_two() {
+            let [heaps, mb, taken] = rrb().unwrap_or_default();
+            tracing::info!(textures = n, heaps, heaps_mb = mb >> 20, in_use_mb = taken >> 20, "RRB: a texture placed in the PC's memory (card at its budget)");
+        }
+    }
     match how & 3 {
         1 => crate::cardmem::add(crate::cardmem::PAST_TARGET, 1),
         2 => crate::cardmem::add(crate::cardmem::OWN_HEAP, 1),
@@ -188,4 +236,14 @@ pub(crate) fn blocks() -> Option<[u64; 3]> {
         darner_d3d12ma_bytes(allocator.0, &mut all, &mut taken);
     }
     Some([count, pooled, all])
+}
+
+/// RRB's heaps in the PC's memory: their count, bytes and bytes in pieces taken; `None` before the
+/// first texture (all zero with RRB off).
+pub(crate) fn rrb() -> Option<[u64; 3]> {
+    let allocator = ALLOCATOR.get()?.as_ref()?;
+    let (mut count, mut bytes, mut taken) = (0u64, 0u64, 0u64);
+    // SAFETY: the allocator is live for the run; the out pointers are ours.
+    unsafe { darner_d3d12ma_ram(allocator.0, &mut count, &mut bytes, &mut taken) };
+    Some([count, bytes, taken])
 }

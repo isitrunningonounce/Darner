@@ -21,6 +21,12 @@
 //
 // The piece is the texture's private data, so it goes back to the allocator when the host destroys
 // the texture, whoever held it last.
+//
+// RRB (`DARNER_RRB`, off by default): a fourth pool whose heaps are in the PC's memory, not the
+// card's, for textures that are no targets. A texture that finds no room in the card's heaps while
+// the budget allows no new one goes there, up to the pool's heaps, instead of a card heap made past
+// the budget: Windows would then move whatever it picks into the PC's memory, targets included.
+// Its heap properties are the first of a few that the device takes for a heap and a texture.
 #include "D3D12MemAlloc.h"
 
 // {5C2E8E1B-93F4-4B0C-A6D1-3E7F0B2A9C44}
@@ -28,8 +34,9 @@ static const GUID PIECE = { 0x5c2e8e1b, 0x93f4, 0x4b0c, { 0xa6, 0xd1, 0x3e, 0x7f
 
 struct Heaps {
     D3D12MA::Allocator* allocator;
-    // [0] textures that are no targets, [1] targets, [2] textures placed on 4 KiB (no targets).
-    D3D12MA::Pool* pools[3];
+    // [0] textures that are no targets, [1] targets, [2] textures placed on 4 KiB (no targets),
+    // [3] RRB's textures in the PC's memory (no targets; null when RRB is off or refused).
+    D3D12MA::Pool* pools[4];
     UINT64 block;
 };
 
@@ -37,8 +44,35 @@ static D3D12_HEAP_FLAGS holds(int target) {
     return target ? D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES : D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
 }
 
-// The allocator and its pools of heaps of `block` bytes.
-extern "C" HRESULT darner_d3d12ma_create(ID3D12Device* device, IDXGIAdapter* adapter, UINT64 block, Heaps** heaps) {
+// Heap properties in the PC's memory that the device takes for a heap of textures that are no
+// targets and a texture placed in it (a heap of 64 KiB and a small texture, made and let go).
+static bool ram_takes(ID3D12Device* device, const D3D12_HEAP_PROPERTIES& props) {
+    D3D12_HEAP_DESC hd = {};
+    hd.SizeInBytes = 64 << 10;
+    hd.Properties = props;
+    hd.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
+    ID3D12Heap* heap = nullptr;
+    if (FAILED(device->CreateHeap(&hd, IID_PPV_ARGS(&heap)))) return false;
+    D3D12_RESOURCE_DESC rd = {};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    rd.Width = 64;
+    rd.Height = 64;
+    rd.DepthOrArraySize = 1;
+    rd.MipLevels = 1;
+    rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    rd.SampleDesc.Count = 1;
+    ID3D12Resource* texture = nullptr;
+    const HRESULT hr = device->CreatePlacedResource(heap, 0, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&texture));
+    if (texture) texture->Release();
+    heap->Release();
+    return SUCCEEDED(hr);
+}
+
+// The allocator and its pools of heaps of `block` bytes; with `ram_blocks` RRB's pool of at most that
+// many heaps in the PC's memory (`ram_way`: 0 none, 1 no CPU access, 2 write-combined).
+extern "C" HRESULT darner_d3d12ma_create(ID3D12Device* device, IDXGIAdapter* adapter, UINT64 block,
+                                          UINT32 ram_blocks, UINT32* ram_way, Heaps** heaps) {
+    *ram_way = 0;
     *heaps = nullptr;
     D3D12MA::ALLOCATOR_DESC desc = {};
     desc.pDevice = device;
@@ -54,6 +88,22 @@ extern "C" HRESULT darner_d3d12ma_create(ID3D12Device* device, IDXGIAdapter* ada
         pool.HeapFlags = holds(i == 1) | D3D12MA_RECOMMENDED_HEAP_FLAGS;
         pool.BlockSize = block;
         hr = made.allocator->CreatePool(&pool, &made.pools[i]);
+    }
+    if (SUCCEEDED(hr) && ram_blocks > 0) {
+        const D3D12_CPU_PAGE_PROPERTY ways[2] = {D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE, D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE};
+        for (int w = 0; w < 2 && !made.pools[3]; ++w) {
+            D3D12_HEAP_PROPERTIES props = {};
+            props.Type = D3D12_HEAP_TYPE_CUSTOM;
+            props.CPUPageProperty = ways[w];
+            props.MemoryPoolPreference = D3D12_MEMORY_POOL_L0;
+            if (!ram_takes(device, props)) continue;
+            D3D12MA::POOL_DESC pool = {};
+            pool.HeapProperties = props;
+            pool.HeapFlags = holds(0) | D3D12MA_RECOMMENDED_HEAP_FLAGS;
+            pool.BlockSize = block;
+            pool.MaxBlockCount = ram_blocks;
+            if (SUCCEEDED(made.allocator->CreatePool(&pool, &made.pools[3]))) *ram_way = (UINT32)(w + 1);
+        }
     }
     if (FAILED(hr)) {
         for (D3D12MA::Pool* pool : made.pools)
@@ -125,6 +175,13 @@ static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DE
         in.CustomPool = heaps->pools[on_small ? 2 : target];
         in.Flags = grow ? D3D12MA::ALLOCATION_FLAG_NONE : D3D12MA::ALLOCATION_FLAG_NEVER_ALLOCATE;
         hr = heaps->allocator->AllocateMemory(&in, info, &piece);
+        if (FAILED(hr) && !grow && !target && heaps->pools[3]) {
+            // RRB: into the PC's memory while its pool has room.
+            D3D12MA::ALLOCATION_DESC ram = {};
+            ram.CustomPool = heaps->pools[3];
+            hr = heaps->allocator->AllocateMemory(&ram, info, &piece);
+            if (SUCCEEDED(hr)) *how = 8;
+        }
         if (FAILED(hr) && !grow) {
             in.Flags = D3D12MA::ALLOCATION_FLAG_NONE;
             hr = heaps->allocator->AllocateMemory(&in, info, &piece);
@@ -186,10 +243,24 @@ extern "C" void darner_d3d12ma_bytes(Heaps* heaps, UINT64* all, UINT64* taken) {
 extern "C" void darner_d3d12ma_blocks(Heaps* heaps, UINT64* count, UINT64* bytes) {
     *count = 0;
     *bytes = 0;
-    for (D3D12MA::Pool* pool : heaps->pools) {
+    for (int i = 0; i < 3; ++i) {
+        D3D12MA::Pool* pool = heaps->pools[i];
         D3D12MA::Statistics s = {};
         pool->GetStatistics(&s);
         *count += s.BlockCount;
         *bytes += s.BlockBytes;
     }
+}
+
+// RRB's pool: its heaps' count and bytes and the bytes in pieces taken (zeros when it is off).
+extern "C" void darner_d3d12ma_ram(Heaps* heaps, UINT64* count, UINT64* bytes, UINT64* taken) {
+    *count = 0;
+    *bytes = 0;
+    *taken = 0;
+    if (!heaps->pools[3]) return;
+    D3D12MA::Statistics s = {};
+    heaps->pools[3]->GetStatistics(&s);
+    *count = s.BlockCount;
+    *bytes = s.BlockBytes;
+    *taken = s.AllocationBytes;
 }
