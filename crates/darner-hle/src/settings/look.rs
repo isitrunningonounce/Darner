@@ -296,7 +296,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     (
         "look.tab.memory",
         &[
-            ("look.section.memory", &["+card_budget", "+stream_budget", "*heap", "+rebar", "nvapi_cvv"]),
+            ("look.section.memory", &["+card_budget", "+stream_budget", "*heap", "+rebar", "+rrb", "nvapi_cvv"]),
             // Darner's Memory rows: its texture quality is the base's texture
             // detail (one row); the rest from `extra::STARTS`.
             ("look.section.copies", &["+wc_no_back", "+inplace_view", "+soft_views", "+texture_no_wait"]),

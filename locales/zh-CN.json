@@ -780,6 +780,8 @@
         "look.start.ray_tracing.software": "软件",
         "look.start.rebar.about": "处理器直接写入的显卡内存（Resizable BAR）。默认开启；在 BIOS 中开启 ReBAR 时生效。下次启动时生效。",
         "look.start.rebar.label": "ReBAR",
+        "look.start.rrb.about": "适用于显存较小的显卡：显卡显存已满时，新纹理放入电脑内存，而不是放不下。这样此类显卡也能运行游戏，但会损失一些帧率。默认关闭。下次启动时生效。",
+        "look.start.rrb.label": "RRB（纹理放入电脑内存）",
         "look.start.record_guard.about": "开：防止游戏的记录集溢出，溢出会破坏内存并在之后导致崩溃（游戏代码修复）。默认开启。下次启动时生效。",
         "look.start.record_guard.label": "记录集保护",
         "look.start.recording_threads.about": "游戏录制绘制所用的线程：此版本允许的最多数量（默认）、6、7 或 8，或游戏自身的 5 个。下次启动时生效。",

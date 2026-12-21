@@ -813,6 +813,8 @@
         "look.start.ray_tracing.software": "software",
         "look.start.rebar.about": "Card memory the processor writes straight into (Resizable BAR). On by default; works when ReBAR is on in the BIOS. Takes effect at the next start.",
         "look.start.rebar.label": "REBAR MEMORY",
+        "look.start.rrb.about": "For cards with little video memory: when the card is full, new textures go to the PC's memory instead of failing to fit. Lets such cards run the game, at some fps cost. Off by default. Takes effect at the next start.",
+        "look.start.rrb.label": "RRB (TEXTURES IN PC MEMORY)",
         "look.start.record_guard.about": "On: the game's record sets are kept from overflowing, which corrupts memory and crashes later (a fix of the game's code). Default on. Takes effect at the next start.",
         "look.start.record_guard.label": "Record set guard",
         "look.start.recording_threads.about": "Threads the game records its drawing on: the most this build allows (the default), 6, 7 or 8, or the game's own 5. Takes effect at the next start.",

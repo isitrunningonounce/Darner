@@ -1372,7 +1372,12 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
         }
     }
     preload_menu_choices(&settings);
-    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 28] = [
+    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 29] = [
+        // F1 > Memory > RRB (off by default).
+        ("rrb", "DARNER_RRB", |v| match v {
+            "1" => Some("1"),
+            _ => None,
+        }),
         ("controls", "DARNER_CONTROLS", |v| match v {
             "mnk" => Some("mnk"),
             "pad" => Some("pad"),
