@@ -195,9 +195,10 @@ fn t(key: &str) -> String {
     darner_core::i18n::text(key).to_owned()
 }
 
-/// Reads `trainer.ini` (none: no key bound). Every switch starts off, whatever the file
-/// kept from the last run: one left on (noclip, say) does not act before the player is in
-/// the game and has chosen it again.
+/// Reads `trainer.ini` (none: no key bound). The switches in [`KEPT_AT_START`] come back on
+/// as the file kept them (a player's request: vehicle invincibility and the like stay on at
+/// every launch); every other switch starts off, whatever the file kept: one left on
+/// (noclip, say) does not act before the player is in the game and has chosen it again.
 pub(super) fn load(settings: &Path) {
     let path = file(settings);
     if let Ok(text) = std::fs::read_to_string(&path) {
@@ -207,10 +208,61 @@ pub(super) fn load(settings: &Path) {
     }
 }
 
-/// The switches and keys a run starts with, from `trainer.ini`'s text: its keys, no switch on.
+/// The switches that come back on at the start when `trainer.ini` kept them on: ones that
+/// only protect or help the player while on (health, vehicle care, police, ammo) or are a
+/// lasting preference (cutscene skipping, the clock). Left out, so starting off: what moves
+/// the player or camera (noclip, fly, free camera, frozen vehicle), what hides things
+/// (invisibility, the HUD, people and traffic, see-through and night vision) and the one-scene
+/// holds (suspect stars, hide me).
+pub(super) const KEPT_AT_START: &[&str] = &[
+    "invincible",
+    "infinite_stamina",
+    "no_ragdoll",
+    "no_fall_damage",
+    "infinite_focus",
+    "fast_regen",
+    "bulletproof",
+    "fireproof",
+    "explosion_proof",
+    "stagger_proof",
+    "never_drown",
+    "super_strength",
+    "infinite_ammo",
+    "one_hit_kill",
+    "more_damage",
+    "fire_ammo",
+    "explosive_ammo",
+    "no_weapon_wear",
+    "auto_flip",
+    "invincible_vehicle",
+    "auto_repair",
+    "no_dents",
+    "tyres_never_burst",
+    "always_clean",
+    "infinite_fuel",
+    "unlimited_nitrous",
+    "neon",
+    "seatbelt",
+    "never_wanted",
+    "police_ignore",
+    "everyone_ignores",
+    "no_random_police",
+    "sync_clock",
+    "auto_waypoint",
+    "skip_cutscenes",
+    "auto_skip_fail",
+];
+
+/// The bits of [`KEPT_AT_START`].
+fn kept_mask() -> u128 {
+    KEPT_AT_START.iter().filter_map(|k| trainer::action_index(k)).fold(0, |m, i| m | 1 << i)
+}
+
+/// The switches and keys a run starts with, from `trainer.ini`'s text: its keys, and of the
+/// switches it kept on only those in [`KEPT_AT_START`].
 fn at_start(text: &str) -> (u128, Vec<u16>) {
-    let (_, keys) = trainer::parse_config(text, mouse::parse_vk);
-    (0, keys)
+    let (on, keys) = trainer::parse_config(text, mouse::parse_vk);
+    (on & kept_mask(), keys)
 }
 
 fn save(settings: &Path) -> Result<(), String> {
@@ -316,5 +368,26 @@ mod tests {
         let (on, kept) = at_start(&text);
         assert_eq!(on, 0, "noclip came back on at the start");
         assert_eq!(kept[noclip], u16::from(b'N'));
+    }
+
+    /// Vehicle invincibility left on comes back on at the next run; noclip beside it does not.
+    #[test]
+    fn kept_switches_come_back_on() {
+        let car = trainer::action_index("invincible_vehicle").expect("invincible_vehicle");
+        let noclip = trainer::action_index("noclip").expect("noclip");
+        let text = trainer::config_text(1 << car | 1 << noclip, &vec![0u16; ACTIONS.len()], mouse::vk_name);
+        assert_eq!(at_start(&text).0, 1 << car);
+    }
+
+    /// Every name in the kept list is a switch of the trainer (a renamed one would drop out quietly).
+    #[test]
+    fn kept_names_are_switches() {
+        for k in KEPT_AT_START {
+            let i = trainer::action_index(k).unwrap_or_else(|| panic!("{k} is no trainer option"));
+            assert!(ACTIONS[i].toggle, "{k} is an action, not a switch");
+        }
+        for k in ["noclip", "fly", "free_camera", "freeze_vehicle", "invisible", "hide_hud"] {
+            assert!(!KEPT_AT_START.contains(&k), "{k} must start off");
+        }
     }
 }
