@@ -3298,6 +3298,24 @@ fn create() -> windows::core::Result<Host> {
             tracing::info!(min = o1.WaveLaneCountMin, max = o1.WaveLaneCountMax, "host device: wave lanes");
             darner_shader::emit::set_host_max_wave(o1.WaveLaneCountMax);
         }
+        // Whether Resizable BAR is on, one line for player logs (asked for 12-21): D3D12 tells it
+        // through GPU upload heaps, which need ReBAR on and Windows 11 24H2 (or the experimental
+        // feature on an older Windows, `D3D12GPUUploadHeapsOnUnsupportedOS`).
+        if crate::barcap::forced_off() {
+            tracing::info!(rebar = "off in Darner", "host device: ReBAR: off in Darner (F1 > Memory > ReBAR, DARNER_GPU_UPLOAD=0); the card's own setting is not read");
+        } else {
+            let mut o16 = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
+            let asked = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS16, (&raw mut o16).cast(), size_of_val(&o16) as u32);
+            if asked.is_ok() && o16.GPUUploadHeapSupported.as_bool() {
+                tracing::info!(rebar = "on", "host device: ReBAR: on (the card offers GPU upload heaps)");
+            } else {
+                tracing::info!(
+                    rebar = "not seen",
+                    options16 = asked.is_ok(),
+                    "host device: ReBAR: not seen (no GPU upload heaps: ReBAR is off in the BIOS or the driver, or this Windows does not offer them)"
+                );
+            }
+        }
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
             .flatten();
