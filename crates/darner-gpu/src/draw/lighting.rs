@@ -242,6 +242,29 @@ impl State {
         }
     }
 
+    /// After a dispatch of `p`: if it is the program that stores the light at places, the floor
+    /// under what it stored (`crate::light_records`); the next dispatch sets the title's root
+    /// signature and pipeline again.
+    pub(super) fn after_light_records(&mut self, list: &HostList, p: &HostPipeline) {
+        use crate::light_records::{COUNT, RECORDS, after};
+        if !p.stages.first().is_some_and(|s| s.shader.lighting.records) {
+            return;
+        }
+        let roots = self.roots_ref(true);
+        let (Some(Root::Table(table)), Some(Root::Constants(constants))) = (roots.get(RECORDS.0), roots.get(COUNT)) else {
+            once!("light records: not raised, other root parameters");
+            return;
+        };
+        let filled = constants.first().copied().unwrap_or(0);
+        let Some(view) = crate::descriptor::view(table + RECORDS.1 * 4) else {
+            once!("light records: not raised, no view");
+            return;
+        };
+        if after(list, &view, filled) {
+            self.host_compute_lost();
+        }
+    }
+
     /// The stand-in for the indirect light after a dispatch of `p` (`crate::ambient`).
     /// Whether it recorded anything.
     fn ambient(&self, list: &HostList, p: &HostPipeline, role: Role) -> bool {

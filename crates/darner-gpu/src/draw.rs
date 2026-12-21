@@ -4527,6 +4527,9 @@ impl State {
         {
             self.after_lighting(list, p, role);
         }
+        if ![x, y, z].contains(&0) {
+            self.after_light_records(list, p);
+        }
     }
 
     /// The extent of the output of the water or alpha reflection resolve when its
@@ -7701,6 +7704,7 @@ impl State {
             if let Some(role @ crate::ambient::Role::Miss) = p.stages.first().and_then(|s| s.shader.lighting.ambient) {
                 self.after_lighting(list, p, role);
             }
+            self.after_light_records(list, p);
         } else {
             DRAWN.fetch_add(1, Ordering::Relaxed);
         }

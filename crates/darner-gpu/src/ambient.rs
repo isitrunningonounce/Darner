@@ -128,6 +128,8 @@ pub(crate) struct Parts {
     pub(crate) ambient: Option<Role>,
     /// A pixel program's part in a mirror's view (`crate::mirror`).
     pub(crate) mirror: Option<crate::mirror::Part>,
+    /// Whether it is the compute program that stores the light at places (`crate::light_records`).
+    pub(crate) records: bool,
 }
 
 impl Parts {
@@ -135,6 +137,7 @@ impl Parts {
         Self {
             ambient: (stage == "compute").then(|| role(container)).flatten(),
             mirror: (stage == "pixel").then(|| crate::mirror::part(container)).flatten(),
+            records: stage == "compute" && crate::light_records::is_program(container),
         }
     }
 }
@@ -522,7 +525,7 @@ fn shade() -> [f32; 2] {
     })
 }
 
-const SOURCE: &str = r#"
+pub(crate) const SOURCE: &str = r#"
 #define RS "RootConstants(num32BitConstants=15, b0), DescriptorTable(SRV(t0, flags=DESCRIPTORS_VOLATILE)), DescriptorTable(UAV(u0)), UAV(u1), UAV(u2)"
 #define CX 64
 #define CY 36
