@@ -4,6 +4,11 @@
 //! The driver keeps the compiled code of every pipeline in a heap of 512 MiB by default.
 //! Setting `0x001ABC0F` to 1024 or 2048 MiB prevents `0x887A0005` (`-2005270523`) Device Lost
 //! crashes without needing NVIDIA Profile Inspector manually.
+//!
+//! The same profile also sets the power management mode to "Prefer maximum performance"
+//! ([`POWER_SETTING`]), the owner's choice of 2026-12-21: a card left on its default mode
+//! lowers its clocks in scenes where the CPU holds the frame rate back, and its frames
+//! then take longer than they need to.
 
 use std::ffi::c_void;
 
@@ -11,6 +16,10 @@ use anyhow::{Context, Result, bail};
 
 /// The driver setting: the size of the shader heap, in bytes (a DWORD).
 pub const SHADER_HEAP_SETTING: u32 = 0x001A_BC0F;
+/// The driver setting: the power management mode (`PREFERRED_PSTATE_ID`, a DWORD).
+pub const POWER_SETTING: u32 = 0x1057_EB71;
+/// Its value "Prefer maximum performance" (`PREFERRED_PSTATE_PREFER_MAX`).
+pub const POWER_PREFER_MAX: u32 = 1;
 /// Our profile's name.
 pub const PROFILE: &str = "Darner (shader heap)";
 /// The sizes offered, MiB.
@@ -318,9 +327,10 @@ impl Drs {
         let bytes = if let Some(app) = app {
             let name = self.profile_name(app.profile)?;
             let bytes = self.heap(app.profile)?;
+            let power = self.dword(app.profile, POWER_SETTING).unwrap_or(None);
             println!(
-                "{label}: profile \"{name}\", matched application \"{}\" (lookup \"{exe}\"), shader heap {}",
-                app.name, describe(bytes)
+                "{label}: profile \"{name}\", matched application \"{}\" (lookup \"{exe}\"), shader heap {}, power management {}",
+                app.name, describe(bytes), describe_power(power)
             );
             bytes
         } else {
@@ -344,10 +354,14 @@ impl Drs {
     }
 
     fn heap(&self, profile: Handle) -> Result<Option<u32>> {
+        self.dword(profile, SHADER_HEAP_SETTING)
+    }
+
+    fn dword(&self, profile: Handle, id: u32) -> Result<Option<u32>> {
         let mut setting = zeroed::<Setting>();
         setting.version = version::<Setting>(1);
         match unsafe {
-            (self.api.get_setting)(self.session, profile, SHADER_HEAP_SETTING, &mut *setting)
+            (self.api.get_setting)(self.session, profile, id, &mut *setting)
         } {
             OK => Ok(Some(u32::from_le_bytes(
                 setting.current[..4].try_into().expect("4 bytes"),
@@ -357,12 +371,18 @@ impl Drs {
         }
     }
 
+    /// The shader heap of `bytes` in `profile`, and the power mode beside it ([`POWER_SETTING`]).
     fn set_heap(&self, profile: Handle, bytes: u32) -> Result<()> {
+        self.set_dword(profile, SHADER_HEAP_SETTING, bytes)?;
+        self.set_dword(profile, POWER_SETTING, POWER_PREFER_MAX)
+    }
+
+    fn set_dword(&self, profile: Handle, id: u32, value: u32) -> Result<()> {
         let mut setting = zeroed::<Setting>();
         setting.version = version::<Setting>(1);
-        setting.id = SHADER_HEAP_SETTING;
+        setting.id = id;
         setting.kind = 0; // NVDRS_DWORD_TYPE
-        setting.current[..4].copy_from_slice(&bytes.to_le_bytes());
+        setting.current[..4].copy_from_slice(&value.to_le_bytes());
         let status = unsafe { (self.api.set_setting)(self.session, profile, &mut *setting) };
         if status != OK {
             return Err(write_failed("NvAPI_DRS_SetSetting", status));
@@ -414,6 +434,15 @@ impl Drs {
 impl Drop for Drs {
     fn drop(&mut self) {
         unsafe { (self.api.destroy_session)(self.session) };
+    }
+}
+
+/// The power management mode as the log says it.
+fn describe_power(value: Option<u32>) -> &'static str {
+    match value {
+        Some(POWER_PREFER_MAX) => "Prefer maximum performance",
+        Some(_) => "set (not maximum performance)",
+        None => "the driver's default",
     }
 }
 
@@ -479,7 +508,7 @@ pub fn install(mb: u32, exes: &[String]) -> Result<()> {
                 drs.set_heap(handle, bytes)?;
                 set.push(handle);
                 println!(
-                    "{exe}: is in the profile \"{name}\"; the shader heap is set there (remove will not undo that one)"
+                    "{exe}: is in the profile \"{name}\"; the shader heap and power mode are set there (remove will not undo that one)"
                 );
             }
             None => {
@@ -498,12 +527,12 @@ pub fn install(mb: u32, exes: &[String]) -> Result<()> {
     {
         drs.set_heap(handle, bytes)?;
         println!(
-            "{path}: this path is in the profile \"{name}\", which the driver uses for it; the shader heap is set there too (remove will not undo that one)"
+            "{path}: this path is in the profile \"{name}\", which the driver uses for it; the shader heap and power mode are set there too (remove will not undo that one)"
         );
     }
     drs.save()?;
     println!(
-        "shader heap set to {mb} MiB. Start the game again for it to apply; `darner nv-profile --remove` takes it away."
+        "shader heap set to {mb} MiB and power management to Prefer maximum performance. Start the game again for them to apply; `darner nv-profile --remove` takes them away."
     );
     Ok(())
 }
@@ -612,6 +641,13 @@ mod tests {
         assert_eq!(found.unwrap().name, path);
         assert!(!can_install);
         assert!(effective_application(path, |_| bail!("effective lookup failed")).is_err());
+    }
+
+    #[test]
+    fn the_power_mode_is_said_plainly() {
+        assert_eq!(describe_power(Some(POWER_PREFER_MAX)), "Prefer maximum performance");
+        assert_eq!(describe_power(Some(0)), "set (not maximum performance)");
+        assert_eq!(describe_power(None), "the driver's default");
     }
 
     #[test]
