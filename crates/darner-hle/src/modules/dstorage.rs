@@ -1316,8 +1316,32 @@ fn unpack(request: &Request, bc: u8, tables: Option<&Tables>, source: &[u8], out
         Some(tables) => stats::timed(Phase::Unpack, || bcpack::decode(bc, source, out, tables))
             .map(|()| out.len())
             .map_err(|e| fail(request, INVALID_DATA, &e.to_string())),
-        None => inflate(source, out).map_err(|hr| fail(request, hr, "zlib")),
+        None => {
+            let n = inflate(source, out).map_err(|hr| fail(request, hr, "zlib"))?;
+            if ends_short(n, out.len()) {
+                tracing::warn!(
+                    name = text(request.name),
+                    offset = request.offset,
+                    source_size = request.source_size,
+                    wrote = n,
+                    destination_size = out.len(),
+                    "dstorage: a zlib stream ended short of its destination: the rest keeps what was there \
+                     (said for the first few)"
+                );
+            }
+            Ok(n)
+        }
     }
+}
+
+/// Whether a stream that wrote `n` of `len` bytes is to be said: it left the
+/// destination's tail as it was, and a resource read over an older one then
+/// holds that one's pointers, already placed (#1175, #54: the title stops at
+/// a pointer that names memory instead of a place in its file). Said for the
+/// first few of a run.
+fn ends_short(n: usize, len: usize) -> bool {
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    n < len && SAID.fetch_add(1, Ordering::Relaxed) < 8
 }
 
 /// Inflates a zlib stream into `out`, returning the bytes written. A stream
@@ -1726,6 +1750,14 @@ mod queue_tests {
         assert!(!destination_in_flight(at, 32));
         release(a);
         release(b);
+    }
+
+    #[test]
+    fn only_streams_that_end_short_are_said_and_only_the_first_few() {
+        assert!(!ends_short(64, 64));
+        assert!(!ends_short(0, 0));
+        assert_eq!((0..20).filter(|_| ends_short(63, 64)).count(), 8);
+        assert!(!ends_short(64, 64));
     }
 
     #[test]
