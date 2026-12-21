@@ -190,6 +190,17 @@ pub struct Question {
     pub no: String,
 }
 
+/// The text box over the box: what it is for, the text typed, the keyboard's keys (five
+/// lines of ten, then a line of five two wide), the key the pad is on, and how to work it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextBox {
+    pub title: String,
+    pub text: String,
+    pub keys: Vec<String>,
+    pub at: usize,
+    pub hint: String,
+}
+
 /// What the box shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuView {
@@ -238,6 +249,8 @@ pub struct MenuView {
     /// The build, as the F3 panel names it.
     pub build: String,
     pub question: Option<Question>,
+    /// The text box (F1's typing), over everything while it is open.
+    pub text_box: Option<TextBox>,
     /// How much of the box's ground the game shows through, in percent.
     pub see: u8,
     /// The text's own scale (1 the reference).
@@ -446,6 +459,8 @@ pub enum Hit {
     /// A row: `back` on its left arrow, `tag` on the tags before its value.
     Row { row: usize, back: bool, tag: bool },
     Answer(bool),
+    /// A key of the text box's keyboard.
+    Key(usize),
     Bar(BarSpot),
     Entry(usize),
     OffMenu,
@@ -465,6 +480,9 @@ struct Hits {
     /// Each row: its rect, its left arrow's span and its tags' span (x, from the box's left).
     rows: Vec<(usize, [u32; 4], Option<(u32, u32)>, Option<(u32, u32)>)>,
     answers: Vec<(bool, [u32; 4])>,
+    /// The text box's keys; while it is open nothing else takes a click.
+    keys: Vec<(usize, [u32; 4])>,
+    typing: bool,
     /// The list: its tab, first row, rows in all and rows shown ([`painted_list`]).
     list: (usize, usize, usize, usize),
     /// The action bar's places, the open menu's entries (by line) and the menu's panel.
@@ -517,6 +535,9 @@ impl Hits {
         let Some(at) = x.checked_sub(h.at.0).zip(y.checked_sub(h.at.1)) else {
             return h.menu.map(|_| Hit::OffMenu);
         };
+        if h.typing {
+            return h.keys.iter().find(|(_, r)| inside(*r, at)).map(|(k, _)| Hit::Key(*k));
+        }
         if let Some((yes, _)) = h.answers.iter().find(|(_, r)| inside(*r, at)) {
             return Some(Hit::Answer(*yes));
         }
@@ -1969,6 +1990,50 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
             x = bx0 - 12.0;
         }
     }
+
+    // The text box: a field, then the keyboard, over the middle of the box.
+    if let Some(tb) = &v.text_box {
+        hits.typing = true;
+        let half = (w / 2.0 - 16.0).min(330.0);
+        let (x0, y0, x1, y1) = (w / 2.0 - half, h / 2.0 - 200.0, w / 2.0 + half, h / 2.0 + 200.0);
+        c.round_rect((p(x0), p(y0), p(x1), p(y1)), p(12.0), theme::BG, theme::ROW_HI, 1.0, None);
+        c.round_rect((p(x0), p(y0), p(x1), p(y1)), p(12.0), theme::PINK, theme::CYAN, 1.0, Some(p(2.0)));
+        c.text_mid(px(x0 + 24.0), px(y0 + 32.0), &tb.title, font(21.0, true), theme::TEXT, false);
+        // The field, with a caret.
+        let (fx0, fy0, fx1, fy1) = (x0 + 24.0, y0 + 56.0, x1 - 24.0, y0 + 96.0);
+        c.round_rect((p(fx0), p(fy0), p(fx1), p(fy1)), p(8.0), theme::LABEL, theme::LABEL, 0.9, Some(p(1.5)));
+        let face = font(17.0, false);
+        let mut shown = format!("{}|", tb.text);
+        let room = px(fx1 - fx0 - 24.0);
+        while shown.chars().count() > 1 && c.text_size(&shown, face).0 > room {
+            shown.remove(0);
+        }
+        c.text_mid(px(fx0 + 12.0), px((fy0 + fy1) / 2.0), &shown, face, theme::TEXT, false);
+        // The keys: ten a line, the last line's five two wide.
+        let (kx0, ky0) = (x0 + 24.0, fy1 + 16.0);
+        let kw = (x1 - x0 - 48.0) / 10.0;
+        let kh = 38.0;
+        let key_face = font(15.0, true);
+        for (i, label) in tb.keys.iter().enumerate() {
+            let (row, col, span) = if i < 50 { (i / 10, i % 10, 1.0) } else { (5, (i - 50) * 2, 2.0) };
+            let bx0 = kx0 + col as f32 * kw + 2.0;
+            let by0 = ky0 + row as f32 * (kh + 4.0);
+            let (bx1, by1) = (bx0 + kw * span - 4.0, by0 + kh);
+            hits.keys.push((i, rect(bx0, by0, bx1, by1)));
+            let on = i == tb.at;
+            if on {
+                c.round_rect((p(bx0), p(by0), p(bx1), p(by1)), p(6.0), theme::PINK, theme::CYAN, 1.0, None);
+            } else {
+                c.round_rect((p(bx0), p(by0), p(bx1), p(by1)), p(6.0), theme::ROW_HI, theme::ROW_HI, 1.0, None);
+            }
+            let tw = c.text_size(label, key_face).0 as f32 / k;
+            c.text_mid(px((bx0 + bx1) / 2.0 - tw / 2.0), px((by0 + by1) / 2.0), label, key_face, if on { theme::BG } else { theme::TEXT }, false);
+        }
+        let hy = ky0 + 6.0 * (kh + 4.0) + 14.0;
+        for (n, line) in wrapped(&mut c, &tb.hint, body, px(x1 - x0 - 48.0)).into_iter().enumerate() {
+            c.text_mid(px(x0 + 24.0), px(hy) + n as i32 * px(18.0), &line, body, theme::LABEL, false);
+        }
+    }
     Some((c, hits))
 }
 
@@ -2117,6 +2182,7 @@ mod tests {
             note: String::new(),
             build: "dev".into(),
             question: None,
+            text_box: None,
             see: 0,
             text: 1.0,
             quick: 0,
@@ -2658,6 +2724,7 @@ fn tests_view() -> MenuView {
         note: String::new(),
         build: "v2026.12.12.04".into(),
         question: None,
+        text_box: None,
         see: 0,
         text: 1.0,
         quick: 6,

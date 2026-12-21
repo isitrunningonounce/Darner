@@ -18,7 +18,7 @@ use darner_gpu::overlay::dmenu::{self, BarSpot};
 use crate::modules::gameinput::bindings::{self, Action};
 use crate::modules::gameinput::mouse;
 
-use super::{State, neural, online};
+use super::{State, neural, online, textbox};
 use super::menu::{self, BACK, CONFIRM, DOWN, LEFT, NEXT_PAGE, PREV_PAGE, RESET, RESET_ALL, RIGHT, UP};
 
 /// Where the cursor is in the new look.
@@ -70,6 +70,8 @@ pub(super) struct Place {
     capture: Option<Capture>,
     /// MAP CONTROLLER BUTTONS is asking for a generic pad's buttons one by one ([`map_poll`]).
     mapping: Option<Mapping>,
+    /// The text box is open ([`text_poll`]): a row needed words.
+    typing: Option<textbox::TextBox>,
 }
 
 /// MAP CONTROLLER BUTTONS under way: the step (an index into [`MAP_STEPS`]), the
@@ -153,7 +155,7 @@ pub(super) enum Item {
     Heap,
     Neural(&'static str),
     /// A row of the Online tab (`super::online`).
-    Online(usize),
+    Online(online::Row),
     /// One of `super::extra::STARTS`.
     Start(usize),
     /// Writes every F10 setting to a shareable `.ini` (`super::share`).
@@ -1083,7 +1085,7 @@ fn tabs(s: &State) -> Vec<Tab> {
     }
     // Online, a tab of its own after the Trainer's (`super::online`).
     let after_trainer = tabs.iter().position(|t| t.name == TRAINER).or_else(|| tabs.iter().position(|t| t.name == "look.tab.controls")).map_or(tabs.len(), |i| i + 1);
-    tabs.insert(after_trainer, Tab { name: ONLINE, sections: vec![Section { title: "online.section", items: online::rows().map(Item::Online).collect() }] });
+    tabs.insert(after_trainer, Tab { name: ONLINE, sections: vec![Section { title: online::section(online::page()), items: online::rows(&s.path).into_iter().map(Item::Online).collect() }] });
     fill_bindings(&mut tabs, mouse::profile());
     fill_pad_bindings(&mut tabs);
     // Controls was a mile long: Input mode Controller leaves out the keyboard's and mouse's
@@ -1227,7 +1229,7 @@ fn label_of(s: &State, item: Item) -> String {
         Item::Bind(i) => t(&format!("look.bind.{}", mouse::CONTROLS[i].key)).to_owned(),
         Item::Text => t("look.text.label").to_owned(),
         Item::Neural(k) => neural::label(k),
-        Item::Online(r) => online::label(r),
+        Item::Online(r) => online::label(&s.path, r),
         Item::Trainer(i) => super::trainer::label(i),
         Item::TrainerFold(k) => super::trainer::fold_label(k),
         Item::TrainerVehicle(c) => super::trainer::class_label(c),
@@ -1882,6 +1884,14 @@ pub(super) fn mouse(s: &mut State) -> bool {
     let clicks = mouse::take_menu_clicks();
     let notches = mouse::take_menu_wheel();
     if menu::rebinding(s).is_some() { return false; }
+    // The text box: only its keys take a click.
+    if s.menu.look.typing.is_some() {
+        let hit_of = |(at, size): mouse::MenuClick| dmenu::painted_output().and_then(|output| client_to_output(at, size, output)).and_then(dmenu::hit_at);
+        return first_hit(clicks, hit_of).is_some_and(|hit| {
+            click(s, hit);
+            true
+        });
+    }
     let mut changed = false;
     if studio::active(s) && notches != 0 {
         studio::act(s,if notches>0 { UP } else { DOWN });
@@ -2081,6 +2091,7 @@ fn click_inner(s: &mut State, hit: dmenu::Hit) {
             }
         }
         dmenu::Hit::Answer(yes) => act_on(s, if yes { CONFIRM } else { BACK }),
+        dmenu::Hit::Key(k) => text_key(s, k),
         dmenu::Hit::Tab(tab) => {
             s.menu.look.tab = tab;
             s.menu.look.choosing = None;
@@ -2338,6 +2349,16 @@ pub(super) fn act_on(s: &mut State, act: u32) {
     } else {
         0
     };
+    // Back on an Online page: to the page it was opened from.
+    if act & BACK != 0
+        && tabs[tab].name == ONLINE
+        && let Some(up) = online::parent(online::page())
+    {
+        online::set_page(up);
+        s.menu.look.row[tab] = 0;
+        s.menu.look.top = None;
+        return;
+    }
     // Back on a trainer section's page: to the cards, on its card.
     if act & BACK != 0
         && tabs[tab].name == TRAINER
@@ -2479,8 +2500,18 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 }
             }
             Some(&Item::Online(r)) => {
-                if act & CONFIRM != 0 {
-                    s.menu.note = Some(online::run(&s.path, r));
+                if act & RESET == 0 {
+                    let step = if act & CONFIRM != 0 { 0 } else if back { -1 } else { 1 };
+                    let page = online::page();
+                    match online::run(&s.path, r, step) {
+                        online::Done::Note(n) => s.menu.note = (!n.is_empty()).then_some(n),
+                        online::Done::Type(f) => open_text_box(s, f),
+                        online::Done::Quiet => {}
+                    }
+                    if online::page() != page {
+                        s.menu.look.row[tab] = 0;
+                        s.menu.look.top = None;
+                    }
                 }
             }
             Some(&Item::Neural(k)) => {
@@ -2741,6 +2772,8 @@ struct View {
     waiting: Option<dmenu::Waiting>,
     /// The action bar under the list (none while IMPORT SAVE's or AUTO-DETECT's list shows).
     bar: Option<dmenu::ActionBar>,
+    /// The text box, open.
+    text_box: Option<dmenu::TextBox>,
 }
 
 /// The look's own words in the language shown.
@@ -3001,7 +3034,8 @@ fn view(s: &State) -> View {
                 }
                 Item::Online(r) => {
                     let value = online::value(&s.path, r);
-                    Line::Row { label: online::label(r), value: value.clone(), values: vec![value], control: Control::Choice, dim: false, pending: false }
+                    let control = online::switch(&s.path, r).map_or(Control::Choice, Control::Switch);
+                    Line::Row { label: online::label(&s.path, r), value: value.clone(), values: vec![value], control, dim: false, pending: false }
                 }
                 Item::Neural(k) => {
                     let r = neural::row(k);
@@ -3264,7 +3298,7 @@ fn view(s: &State) -> View {
         Some(Item::TrainerTempt) => (t("trainer.tempt.label").to_owned(), t("trainer.tempt.about").to_owned(), Vec::new(), Vec::new()),
         Some(&Item::Online(r)) => {
             let (about, chat) = online::about(r);
-            (online::label(r), about, Vec::new(), chat)
+            (online::label(&s.path, r), about, Vec::new(), chat)
         }
         Some(&Item::Neural(k)) => {
             let r = neural::row(k);
@@ -3543,6 +3577,7 @@ fn view(s: &State) -> View {
         live: live_card(chinese),
         waiting: waiting_card(s, &tabs, chinese),
         bar: Some(action_bar(s, chinese)),
+        text_box: text_box_view(s),
         hover_tab: s.menu.look.hover_tab,
         top: s.menu.look.top.filter(|&(t, ..)| t == tab).map(|(_, top, free)| (top, free)),
         chinese,
@@ -3931,12 +3966,84 @@ fn darner_view(v: &View) -> dmenu::MenuView {
         next_key,
         editing: v.editing,
         bar: v.bar.clone(),
+        text_box: v.text_box.clone(),
     }
 }
 
 /// The menu's picture for an output `w` x `h`, as Darner draws it.
 fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     dmenu::paint(&darner_view(v), w, h)
+}
+
+/// Opens the text box for `field`.
+fn open_text_box(s: &mut State, field: online::Field) {
+    let (text, max, masked) = online::field(&s.path, field);
+    s.menu.look.typing = Some(textbox::TextBox::new(field, text, max, masked));
+    s.menu.look.choosing = None;
+}
+
+/// The text box done or cancelled: the words go to their row's field.
+fn close_text_box(s: &mut State, outcome: textbox::Outcome) {
+    let Some(tb) = s.menu.look.typing.take() else { return };
+    if let textbox::Outcome::Done(text) = outcome {
+        let n = online::commit(&s.path, tb.field, &text);
+        s.menu.note = (!n.is_empty()).then_some(n);
+    }
+}
+
+/// A key of the text box clicked.
+fn text_key(s: &mut State, key: usize) {
+    let Some(tb) = s.menu.look.typing.as_mut() else { return };
+    tb.at = key;
+    match tb.press(key, online::clipboard) {
+        textbox::Outcome::Typing(_) => {}
+        done => close_text_box(s, done),
+    }
+}
+
+/// Whether the text box is open (it takes every key and button then).
+pub(super) fn text_open(s: &State) -> bool {
+    s.menu.look.typing.is_some()
+}
+
+/// One poll with the text box open: the menu's direction bits held, the pad's buttons now and
+/// at the last poll, the keys pressed this poll and whether Ctrl is held. Whether to paint.
+pub(super) fn text_poll(s: &mut State, held: u32, pad: u32, before: u32, keys: &[u8], fresh: &[u8], ctrl: bool, now: std::time::Instant) -> bool {
+    let Some(tb) = s.menu.look.typing.as_mut() else { return false };
+    // A letter key held (W, A, S, D move a keyboard player's stick) does not move the cursor.
+    let held = if keys.iter().any(|&vk| textbox::typing_key(vk)) { 0 } else { held };
+    let before_text = (tb.text.clone(), tb.at, tb.caps);
+    // Keyboard arrows move on the keys too; Enter and Esc are the keyboard's Done and cancel.
+    let mut outcome = tb.keys(fresh, ctrl, textbox::typed, online::clipboard);
+    if outcome == textbox::Outcome::Typing(false) || outcome == textbox::Outcome::Typing(true) {
+        let typed = matches!(outcome, textbox::Outcome::Typing(true));
+        outcome = match tb.pad(held & (UP | DOWN | LEFT | RIGHT), pad, before, now, online::clipboard) {
+            textbox::Outcome::Typing(c) => textbox::Outcome::Typing(c || typed),
+            done => done,
+        };
+    }
+    if pad != 0 {
+        s.menu.look.pad = true;
+    }
+    match outcome {
+        textbox::Outcome::Typing(_) => s.menu.look.typing.as_ref().is_some_and(|tb| (tb.text.clone(), tb.at, tb.caps) != before_text),
+        done => {
+            close_text_box(s, done);
+            true
+        }
+    }
+}
+
+/// What the open text box shows.
+fn text_box_view(s: &State) -> Option<dmenu::TextBox> {
+    let tb = s.menu.look.typing.as_ref()?;
+    Some(dmenu::TextBox {
+        title: t(online::field_title(tb.field)).to_owned(),
+        text: tb.shown(),
+        keys: (0..textbox::KEYS).map(|k| tb.label(k)).collect(),
+        at: tb.at,
+        hint: t(if s.menu.look.pad { "look.text_box.pad" } else { "look.text_box.keys" }).to_owned(),
+    })
 }
 
 #[cfg(test)]
@@ -4073,6 +4180,50 @@ mod tests {
     /// The bar place of a menu of [`BAR_MENUS`].
     fn spot_of(id: BarMenuId) -> BarSpot {
         BarSpot::Menu(BAR_MENUS.iter().position(|m| m.id == id).expect("in the table"))
+    }
+
+    /// F1's text box, in the sequence the input loop gives it: the presses while it is open
+    /// (A on a key, Y a space, A held) only type, the keyboard's letters do not move the
+    /// cursor, RB is Done (the Chat row's words go to the session: none, so its note), and a
+    /// press made while RB is still held does not also act in the menu.
+    #[test]
+    fn the_text_box_takes_every_press_and_the_one_that_closes_it_does_nothing_else() {
+        use super::super::menu::input_with_state;
+        use textbox::{PAD_A, PAD_RB, PAD_Y};
+        let _state = super::super::STATE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = state();
+        menu::open_for_test(&mut s);
+        open_text_box(&mut s, online::Field::Chat);
+        *super::super::state() = Some(s);
+        let look = || {
+            let g = super::super::state();
+            let s = g.as_ref().expect("installed");
+            (s.menu.look.typing.clone(), s.menu.look.ask_reset, s.menu.note.clone())
+        };
+        // A and Y (also the menu's Select and Reset all): a letter and a space, nothing else.
+        input_with_state(CONFIRM | RESET_ALL, PAD_A | PAD_Y, &[]);
+        let (tb, ask, _) = look();
+        assert_eq!(tb.as_ref().map(|t| t.text.as_str()), Some("q "));
+        assert!(!ask, "Y reached the menu");
+        // A still held: no second letter. W pressed (also a keyboard player's stick up): its
+        // letter, in the keyboard's layout, and the cursor stays on q.
+        input_with_state(CONFIRM | UP, PAD_A, &[0x57]);
+        let (tb, ..) = look();
+        let tb = tb.expect("open");
+        assert!(tb.text.starts_with("q ") && tb.text.chars().count() == 3, "{:?}", tb.text);
+        assert_eq!(tb.at, 10, "W moved the cursor");
+        input_with_state(0, 0, &[]);
+        // RB: done.
+        input_with_state(0, PAD_RB, &[]);
+        let (tb, _, note) = look();
+        assert!(tb.is_none(), "RB left the box open");
+        let said = note.clone();
+        assert_eq!(said.as_deref(), Some(t("online.done.not_in_session")));
+        // A pressed while RB is still down: swallowed, the menu's note stands.
+        input_with_state(CONFIRM, PAD_RB | PAD_A, &[]);
+        assert_eq!(look().2, said, "the press after Done acted in the menu");
+        let _ = super::super::state().take();
+        super::super::set_menu_open(false);
     }
 
     /// A menu state with every title setting at its default, as `tools`' tests make it.
@@ -4878,6 +5029,7 @@ mod tests {
             live: None,
             waiting: None,
             bar: None,
+            text_box: None,
         }
     }
 
