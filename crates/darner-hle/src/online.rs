@@ -161,3 +161,18 @@ pub fn teleport_to(id: u32) -> bool {
         None => false,
     }
 }
+
+/// Whether the engine is attached (its settings and lists can be read).
+pub fn attached() -> bool {
+    ATTACHED.load(Ordering::Acquire)
+}
+
+/// Runs a command on the game thread (the engine's queue); false if it is not attached.
+pub fn send(cmd: hook::MainThreadCmd) -> bool {
+    attached() && hook::enqueue(cmd)
+}
+
+/// Moves the player to `pos`, a little beside it.
+pub fn teleport(pos: [f32; 3]) -> bool {
+    send(hook::MainThreadCmd::TeleportSafe([pos[0] + 2.0, pos[1], pos[2] + 0.4]))
+}

@@ -31,6 +31,12 @@ pub const RESET: u32 = 0x400;
 /// Every option of the tab back to its default, asked first (Y on a pad, F).
 pub const RESET_ALL: u32 = 0x800;
 
+/// The menu shown, for another module's tests.
+#[cfg(test)]
+pub(super) fn open_for_test(s: &mut State) {
+    s.menu.open = true;
+}
+
 /// Whether the last press came from a pad (the new look shows its buttons).
 pub fn from_pad(pad: bool) {
     if let Some(s) = state().as_mut() {
@@ -655,6 +661,22 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         }
         s.menu.held = held;
         mouse::clear_menu_clicks();
+        return true;
+    }
+
+    // F1's text box takes every key, button and click while it is open (`look::text_poll`);
+    // the press that closes it does not also act in the menu.
+    if s.menu.open && super::look::text_open(s) {
+        let ctrl = raw_vks.iter().any(|&vk| matches!(vk, 0x11 | 0xA2 | 0xA3)) && !raw_vks.contains(&0xA5);
+        let mut redraw = super::look::text_poll(s, held, pad_buttons, before_pad, raw_vks, &fresh_keys, ctrl, now);
+        redraw |= super::look::mouse(s);
+        if !super::look::text_open(s) {
+            s.menu.rebind_swallow = Some(Swallow::start(held, pad_buttons, raw_vks, now));
+        }
+        if redraw {
+            show(s);
+        }
+        s.menu.held = held;
         return true;
     }
 
