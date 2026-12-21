@@ -129,6 +129,7 @@ pub const ACTIONS: &[Def] = &[
     t("invisible", P),
     t("noclip", P),
     t("fly", P),
+    a("all_off", P),
     t("infinite_ammo", G),
     a("damage", G),
     t("one_hit_kill", G),
@@ -561,6 +562,12 @@ pub fn fire(i: usize) {
         } else if let Some(&key) = row.picks[at].first() {
             ASKED.with(|b| *b |= 1 << idx(key));
         }
+        return;
+    }
+    if d.key == "all_off" {
+        // Every switch off at once (their frame puts back what each changed); keys stay.
+        ON.store(0);
+        note("trainer.done.all_off".to_owned());
         return;
     }
     if d.toggle {

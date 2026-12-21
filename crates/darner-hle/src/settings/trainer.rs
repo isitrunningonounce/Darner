@@ -312,6 +312,21 @@ pub(super) fn set(settings: &Path, i: usize, on: bool) -> Option<String> {
     save(settings).err().or_else(|| (!trainer::ready()).then(|| t("trainer.not_ready")))
 }
 
+/// Whether row `i` is "All switches off".
+pub(super) fn is_all_off(i: usize) -> bool {
+    ACTIONS[i].key == "all_off"
+}
+
+/// Every switch off at once and saved, the hotkeys kept: the note. Each switch's frame
+/// puts back what it changed, as when it is turned off on its own row.
+pub(super) fn all_off(settings: &Path) -> String {
+    trainer::set_switches(0);
+    match save(settings) {
+        Ok(()) => t("trainer.done.all_off"),
+        Err(e) => e,
+    }
+}
+
 /// An action asked for (it runs at the next script update): the note.
 pub(super) fn run(i: usize) -> String {
     if !trainer::ready() {
@@ -377,6 +392,25 @@ mod tests {
         let noclip = trainer::action_index("noclip").expect("noclip");
         let text = trainer::config_text(1 << car | 1 << noclip, &vec![0u16; ACTIONS.len()], mouse::vk_name);
         assert_eq!(at_start(&text).0, 1 << car);
+    }
+
+    /// "All switches off" turns every switch off and saves that, keys kept as they were.
+    #[test]
+    fn all_off_saves_every_switch_off_and_keeps_keys() {
+        let dir = std::env::temp_dir().join(format!("darner-trainer-all-off-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = dir.join("settings.ini");
+        let row = trainer::action_index("all_off").expect("all_off");
+        assert!(is_all_off(row) && !ACTIONS[row].toggle);
+        let car = trainer::action_index("invincible_vehicle").expect("invincible_vehicle");
+        trainer::set_switches(1 << car);
+        let keys: Vec<u16> = (0..ACTIONS.len()).map(trainer::key).collect();
+        assert_eq!(all_off(&settings), t("trainer.done.all_off"));
+        let text = std::fs::read_to_string(file(&settings)).unwrap();
+        let (on, saved_keys) = trainer::parse_config(&text, mouse::parse_vk);
+        assert_eq!(on, 0, "every switch saved off");
+        assert_eq!(saved_keys, keys, "hotkeys kept");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Every name in the kept list is a switch of the trainer (a renamed one would drop out quietly).

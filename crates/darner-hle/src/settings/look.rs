@@ -2450,7 +2450,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                     // Enter steps a row of switches on, as right does (and saves it).
                     s.menu.note = Some(super::trainer::step(&s.path, i, false));
                 } else if act & CONFIRM != 0 {
-                    s.menu.note = Some(super::trainer::run(i));
+                    s.menu.note = Some(if super::trainer::is_all_off(i) { super::trainer::all_off(&s.path) } else { super::trainer::run(i) });
                 } else if act & RESET == 0 && crate::trainer::is_list(i) {
                     // Left and right step through the picks the row lists.
                     s.menu.note = Some(super::trainer::step(&s.path, i, back));
