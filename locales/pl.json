@@ -776,7 +776,7 @@
         "look.start.ray_tracing.software": "programowo",
         "look.start.rebar.about": "Pamięć karty, do której procesor pisze bezpośrednio (Resizable BAR). Domyślnie włączone; działa, gdy ReBAR jest włączony w BIOS. Działa od następnego uruchomienia.",
         "look.start.rebar.label": "ReBAR",
-        "look.start.rrb.about": "Dla kart z małą ilością pamięci: gdy karta jest pełna, nowe tekstury trafiają do pamięci komputera, zamiast się nie zmieścić. Takie karty uruchomią grę, kosztem części fps. Domyślnie wyłączone. Działa od następnego uruchomienia.",
+        "look.start.rrb.about": "Dla kart z małą ilością pamięci: tekstury trafiają do pamięci komputera zamiast karty, tyle, ile się zmieści, żeby karta miała miejsce na to, co najważniejsze. Takie karty uruchomią grę, kosztem części fps. Domyślnie wyłączone. Działa od następnego uruchomienia.",
         "look.start.rrb.label": "RRB (TEKSTURY W PAMIĘCI PC)",
         "look.start.record_guard.about": "Wł.: zbiory rekordów gry nie przepełniają się, co psuje pamięć i później powoduje awarię (poprawka kodu gry). Domyślnie wł. Działa od następnego uruchomienia.",
         "look.start.record_guard.label": "Ochrona zbiorów rekordów",

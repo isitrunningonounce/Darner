@@ -23,9 +23,10 @@
 // the texture, whoever held it last.
 //
 // RRB (`DARNER_RRB`, off by default): a fourth pool whose heaps are in the PC's memory, not the
-// card's, for textures that are no targets. A texture that finds no room in the card's heaps while
-// the budget allows no new one goes there, up to the pool's heaps, instead of a card heap made past
-// the budget: Windows would then move whatever it picks into the PC's memory, targets included.
+// card's, for textures that are no targets. While it has room every such texture goes there first,
+// whether or not the card has room (the owner, 2026-12-21: take out of the card's memory all it
+// can), so the card keeps its memory for targets, buffers and the textures larger than a heap; once
+// the pool is full, textures take the card's heaps as without RRB.
 // Its heap properties are the first of a few that the device takes for a heap and a texture.
 #include "D3D12MemAlloc.h"
 
@@ -171,17 +172,18 @@ static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DE
         hr = heaps->allocator->AllocateMemory(&own, info, &piece);
         *how = 2;
     } else {
-        D3D12MA::ALLOCATION_DESC in = {};
-        in.CustomPool = heaps->pools[on_small ? 2 : target];
-        in.Flags = grow ? D3D12MA::ALLOCATION_FLAG_NONE : D3D12MA::ALLOCATION_FLAG_NEVER_ALLOCATE;
-        hr = heaps->allocator->AllocateMemory(&in, info, &piece);
-        if (FAILED(hr) && !grow && !target && heaps->pools[3]) {
-            // RRB: into the PC's memory while its pool has room.
+        hr = E_OUTOFMEMORY;
+        if (!target && heaps->pools[3]) {
+            // RRB: into the PC's memory first, while its pool has room.
             D3D12MA::ALLOCATION_DESC ram = {};
             ram.CustomPool = heaps->pools[3];
             hr = heaps->allocator->AllocateMemory(&ram, info, &piece);
             if (SUCCEEDED(hr)) *how = 8;
         }
+        D3D12MA::ALLOCATION_DESC in = {};
+        in.CustomPool = heaps->pools[on_small ? 2 : target];
+        in.Flags = grow ? D3D12MA::ALLOCATION_FLAG_NONE : D3D12MA::ALLOCATION_FLAG_NEVER_ALLOCATE;
+        if (FAILED(hr)) hr = heaps->allocator->AllocateMemory(&in, info, &piece);
         if (FAILED(hr) && !grow) {
             in.Flags = D3D12MA::ALLOCATION_FLAG_NONE;
             hr = heaps->allocator->AllocateMemory(&in, info, &piece);

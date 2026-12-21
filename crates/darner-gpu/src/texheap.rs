@@ -70,9 +70,8 @@ unsafe extern "C" {
 }
 
 /// RRB (`DARNER_RRB=1`, off by default): the most of the PC's memory, MB, that textures may be
-/// placed in when the card is at its budget (`DARNER_RRB_MB`, 2048 by default, 64 to 16384); 0:
-/// off. Module comment of `d3d12ma/shim.cpp`: textures that find no room in the card's heaps while
-/// the budget allows no new one go there instead of a card heap past the budget.
+/// placed in (`DARNER_RRB_MB`, 8192 by default, 64 to 16384); 0: off. Module comment of
+/// `d3d12ma/shim.cpp`: every texture that is no target goes there first while it has room.
 fn rrb_mb() -> u64 {
     static MB: OnceLock<u64> = OnceLock::new();
     *MB.get_or_init(|| {
@@ -80,7 +79,7 @@ fn rrb_mb() -> u64 {
         if !on {
             return 0;
         }
-        std::env::var("DARNER_RRB_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(2048).clamp(64, 16384)
+        std::env::var("DARNER_RRB_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(8192).clamp(64, 16384)
     })
 }
 
@@ -122,8 +121,8 @@ fn allocator(host: &crate::host::Host) -> Option<&'static Allocator> {
                                 rrb = "on",
                                 most_mb = u64::from(ram_blocks) * (BLOCK >> 20),
                                 way = if w == 1 { "no CPU access" } else { "write-combined" },
-                                "RRB: textures that find no room on the card while it is at its budget go to the PC's \
-                                 memory, up to this much (DARNER_RRB, DARNER_RRB_MB); targets and buffers stay on the card"
+                                "RRB: textures go to the PC's memory first, up to this much (DARNER_RRB, DARNER_RRB_MB); \
+                                 targets, buffers and textures larger than a heap stay on the card"
                             ),
                         }
                     }
@@ -192,7 +191,7 @@ pub(crate) fn texture(
         let n = RRB_PLACED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         if n == 1 || n.is_power_of_two() {
             let [heaps, mb, taken] = rrb().unwrap_or_default();
-            tracing::info!(textures = n, heaps, heaps_mb = mb >> 20, in_use_mb = taken >> 20, "RRB: a texture placed in the PC's memory (card at its budget)");
+            tracing::info!(textures = n, heaps, heaps_mb = mb >> 20, in_use_mb = taken >> 20, "RRB: a texture placed in the PC's memory");
         }
     }
     match how & 3 {

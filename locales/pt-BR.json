@@ -776,7 +776,7 @@
         "look.start.ray_tracing.software": "software",
         "look.start.rebar.about": "Memória da placa em que o processador escreve diretamente (Resizable BAR). Ligado por padrão; funciona com ReBAR ligado na BIOS. Vale a partir do próximo início.",
         "look.start.rebar.label": "ReBAR",
-        "look.start.rrb.about": "Para placas com pouca memória de vídeo: quando a placa está cheia, as texturas novas vão para a memória do PC em vez de não caberem. Permite rodar o jogo nessas placas, com algum custo de fps. Desligado por padrão. Vale a partir do próximo início.",
+        "look.start.rrb.about": "Para placas com pouca memória de vídeo: as texturas vão para a memória do PC em vez da placa, quantas couberem, para a placa guardar espaço para o mais necessário. Permite rodar o jogo nessas placas, com algum custo de fps. Desligado por padrão. Vale a partir do próximo início.",
         "look.start.rrb.label": "RRB (TEXTURAS NA MEMÓRIA DO PC)",
         "look.start.record_guard.about": "Ativado: os conjuntos de registros do jogo não transbordam, o que corrompe a memória e trava mais tarde (uma correção do código do jogo). Ativado por padrão. Aplicado na próxima inicialização.",
         "look.start.record_guard.label": "Proteção dos conjuntos de registros",

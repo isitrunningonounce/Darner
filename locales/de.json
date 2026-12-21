@@ -780,7 +780,7 @@
         "look.start.ray_tracing.software": "Software",
         "look.start.rebar.about": "Grafikspeicher, in den der Prozessor direkt schreibt (Resizable BAR). Standardmäßig an; wirkt, wenn ReBAR im BIOS an ist. Wirkt beim nächsten Start.",
         "look.start.rebar.label": "ReBAR",
-        "look.start.rrb.about": "Für Karten mit wenig Grafikspeicher: Ist die Karte voll, kommen neue Texturen in den Speicher des PCs, statt nicht hineinzupassen. So laufen solche Karten, mit etwas weniger fps. Standardmäßig aus. Wirkt beim nächsten Start.",
+        "look.start.rrb.about": "Für Karten mit wenig Grafikspeicher: Texturen kommen in den Speicher des PCs statt der Karte, so viele wie passen, damit die Karte Platz für das Wichtigste behält. So laufen solche Karten, mit etwas weniger fps. Standardmäßig aus. Wirkt beim nächsten Start.",
         "look.start.rrb.label": "RRB (TEXTUREN IM PC-SPEICHER)",
         "look.start.record_guard.about": "An: Die Eintragslisten des Spiels laufen nicht über, was Speicher beschädigt und später abstürzt (eine Korrektur am Spielcode). Standard an. Gilt ab dem nächsten Start.",
         "look.start.record_guard.label": "Schutz der Eintragslisten",
