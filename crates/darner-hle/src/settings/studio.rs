@@ -5,13 +5,14 @@ use darner_gpu::overlay::{display, perf};
 use std::{fs, path::PathBuf, time::Instant};
 
 type Snapshot = Vec<(Item, usize)>;
-const GOALS: [&str; 6] = [
+const GOALS: [&str; 7] = [
     "Best quality at stable 30 FPS",
     "Maximum FPS",
     "Balanced",
     "Maximum quality",
     "Native quality",
     "Low latency",
+    "Best quality at stable 60 FPS",
 ];
 const MODES: [&str; 6] = [
     "native",
@@ -292,13 +293,19 @@ fn plan_pairs(s: &State, goal: usize, mode: usize) -> Vec<(&'static str, &'stati
             ("frame_generation", "off"),
             ("scaling_mode", "1/1"),
         ],
+        // Stable 60 without a test: capped at 60 real frames, the suggested upscaler mode.
+        6 => vec![
+            ("frame_rate", "60"),
+            ("frame_generation", "off"),
+            ("upscaler_mode", MODES[ui(s).recommended]),
+        ],
         _ => vec![
             ("frame_generation", "off"),
             ("frame_rate", "unlimited"),
             ("reflex", "on"),
         ],
     };
-    if goal < 4 && !upscaler_on(s) {
+    if (goal < 4 || goal == 6) && !upscaler_on(s) {
         pairs.push(("upscaler", "default"));
     }
     pairs
@@ -503,6 +510,7 @@ fn chosen(c: &Choices) -> Vec<(String, String)> {
 fn bench_keep(s: &State, goal: usize, c: &Choices) -> Vec<(String, String)> {
     let mut pairs = match goal {
         0 => vec![("frame_rate", "30"), ("frame_generation", "off")],
+        6 => vec![("frame_rate", "60"), ("frame_generation", "off")],
         1 => vec![("frame_rate", "unlimited")],
         3 | 4 => vec![("frame_generation", "off")],
         5 => vec![("frame_generation", "off"), ("frame_rate", "unlimited"), ("reflex", "on")],
@@ -1249,7 +1257,8 @@ pub(super) fn decorate(s: &State, v: &mut View) {
             "Suggested from graphics memory and output size. Restores default texture detail.",
             "Native render scale and default texture detail. Disables generated frames.",
             "Keep your output resolution. Disable upscaling, neural rendering and generated frames.",
-            "Remove the cap and disable generated frames. Reflex requires compatible hardware."
+            "Remove the cap and disable generated frames. Reflex requires compatible hardware.",
+            "Caps at 60 real FPS and disables frame generation; the best tier that holds 60 (never a frame under 30) wins."
         ][at % GOALS.len()], if at < GOALS.len() {
             tr("bench.advisor.run_help")
         } else if at == 2 * GOALS.len() {

@@ -1847,7 +1847,7 @@
         "bench.results.saved": "{0} als Profil {1} gespeichert: {2}",
         "bench.results.saved_as": "Gespeichert als",
         "bench.results.slot": "Profil {0} ({1})",
-        "bench.results.stable_fail": "Stabile 30: keine Einstellungen hielten das Ziel (bestes {0} FPS, p99 {1} ms, längster Frame {2} ms) • nichts gespeichert",
+        "bench.results.stable_fail": "Stabile {3}: keine Einstellungen hielten das Ziel (bestes {0} FPS, p99 {1} ms, längster Frame {2} ms) • nichts gespeichert",
         "bench.results.title": "Benchmark-Ergebnisse",
         "bench.results.too_slow": "{0}: Das Spiel war mit allen Einstellungen am besten zu langsam für die Route • nichts gespeichert. Wähle auf der Planseite eine kleinere Auflösung oder schalte Raytracing aus.",
         "bench.run.cancelled": "Benchmark abgebrochen • deine Einstellungen wurden wiederhergestellt",

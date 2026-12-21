@@ -1843,7 +1843,7 @@
         "bench.results.saved": "{0} salvo como perfil {1}: {2}",
         "bench.results.saved_as": "Salvo como",
         "bench.results.slot": "Perfil {0} ({1})",
-        "bench.results.stable_fail": "30 estáveis: nenhuma configuração manteve (melhor {0} FPS, p99 {1} ms, pior quadro {2} ms) • nada salvo",
+        "bench.results.stable_fail": "{3} estáveis: nenhuma configuração manteve (melhor {0} FPS, p99 {1} ms, pior quadro {2} ms) • nada salvo",
         "bench.results.title": "Resultados do benchmark",
         "bench.results.too_slow": "{0}: o jogo ficou lento demais para voar a rota com tudo no máximo • nada salvo. Escolha uma resolução menor ou desligue o ray tracing na página do plano.",
         "bench.run.cancelled": "Benchmark cancelado • suas configurações foram restauradas",

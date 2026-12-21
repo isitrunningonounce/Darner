@@ -1847,7 +1847,7 @@
         "bench.results.saved": "{0} enregistré comme profil {1} : {2}",
         "bench.results.saved_as": "Enregistré sous",
         "bench.results.slot": "Profil {0} ({1})",
-        "bench.results.stable_fail": "30 stables : aucun réglage ne l'a tenu (meilleur {0} FPS, p99 {1} ms, pire image {2} ms) • rien n'est enregistré",
+        "bench.results.stable_fail": "{3} stables : aucun réglage ne l'a tenu (meilleur {0} FPS, p99 {1} ms, pire image {2} ms) • rien n'est enregistré",
         "bench.results.title": "Résultats du benchmark",
         "bench.results.too_slow": "{0} : le jeu était trop lent pour voler la route avec tous les réglages au mieux • rien n'est enregistré. Choisissez une résolution plus basse ou coupez le ray tracing sur la page du plan.",
         "bench.run.cancelled": "Benchmark annulé • vos réglages ont été rétablis",

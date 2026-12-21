@@ -616,9 +616,14 @@ fn finish(s: &mut State, live: &mut Live) {
     let Some((picks, m)) = job.winner() else {
         let note = match (job.goal, job.best_measure()) {
             _ if job.base_failed() => fmt("bench.results.too_slow", &[&name]),
-            (0, Some(m)) => fmt(
+            (g, Some(m)) if crate::optimise::is_stable(g) => fmt(
                 "bench.results.stable_fail",
-                &[&format!("{:.1}", m.fps), &format!("{:.1}", m.p99), &format!("{:.1}", m.worst)],
+                &[
+                    &format!("{:.1}", m.fps),
+                    &format!("{:.1}", m.p99),
+                    &format!("{:.1}", m.worst),
+                    &crate::optimise::stable_fps(g),
+                ],
             ),
             _ => fmt("bench.results.no_result", &[&name]),
         };

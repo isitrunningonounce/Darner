@@ -1845,7 +1845,7 @@
         "bench.results.saved": "{0} guardado como perfil {1}: {2}",
         "bench.results.saved_as": "Guardado como",
         "bench.results.slot": "Perfil {0} ({1})",
-        "bench.results.stable_fail": "30 estables: ningún ajuste lo mantuvo (mejor {0} FPS, p99 {1} ms, peor fotograma {2} ms) • no se guardó nada",
+        "bench.results.stable_fail": "{3} estables: ningún ajuste lo mantuvo (mejor {0} FPS, p99 {1} ms, peor fotograma {2} ms) • no se guardó nada",
         "bench.results.title": "Resultados del benchmark",
         "bench.results.too_slow": "{0}: el juego fue demasiado lento para volar la ruta con todo al máximo • no se guardó nada. Elige una resolución menor o apaga el trazado de rayos en la página del plan.",
         "bench.run.cancelled": "Benchmark cancelado • se restauraron tus ajustes",

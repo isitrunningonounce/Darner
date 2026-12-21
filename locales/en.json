@@ -1843,7 +1843,7 @@
         "bench.results.saved": "{0} saved as profile {1}: {2}",
         "bench.results.saved_as": "Saved as",
         "bench.results.slot": "Profile {0} ({1})",
-        "bench.results.stable_fail": "Stable 30: no settings held it (best {0} FPS, p99 {1} ms, worst frame {2} ms) • nothing saved",
+        "bench.results.stable_fail": "Stable {3}: no settings held it (best {0} FPS, p99 {1} ms, worst frame {2} ms) • nothing saved",
         "bench.results.title": "Benchmark results",
         "bench.results.too_slow": "{0}: the game was too slow to fly the route with every setting at its best • nothing saved. Pick a lower resolution or turn ray tracing off on the plan page.",
         "bench.run.cancelled": "Benchmark cancelled • your settings were restored",

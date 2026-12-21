@@ -1844,7 +1844,7 @@
         "bench.results.saved": "{0}, profil {1} olarak kaydedildi: {2}",
         "bench.results.saved_as": "Kaydedilen ad",
         "bench.results.slot": "Profil {0} ({1})",
-        "bench.results.stable_fail": "Sabit 30: hiçbir ayar tutturamadı (en iyi {0} FPS, p99 {1} ms, en kötü kare {2} ms) • hiçbir şey kaydedilmedi",
+        "bench.results.stable_fail": "Sabit {3}: hiçbir ayar tutturamadı (en iyi {0} FPS, p99 {1} ms, en kötü kare {2} ms) • hiçbir şey kaydedilmedi",
         "bench.results.title": "Benchmark sonuçları",
         "bench.results.too_slow": "{0}: oyun tüm ayarlar en iyideyken rotayı uçmak için fazla yavaştı • hiçbir şey kaydedilmedi. Plan sayfasında daha düşük bir çözünürlük seç ya da ışın izlemeyi kapat.",
         "bench.run.cancelled": "Benchmark iptal edildi • ayarların geri getirildi",

@@ -91,13 +91,14 @@ pub const SAVE_FILES: &[(&str, &[u8])] = &[
 
 /// The goals as the advisor lists them (`studio::GOALS`); with the console profile and the
 /// ray tracing choice they name the settings slot the result is saved as ([`slot_name`]).
-pub const GOAL_NAMES: [&str; 6] = [
+pub const GOAL_NAMES: [&str; 7] = [
     "Stable 30",
     "Best FPS",
     "Balanced",
     "Max quality",
     "Native",
     "Low latency",
+    "Stable 60",
 ];
 
 /// The name a run's result is saved as: the goal, the console profile, the resolution and the
@@ -136,6 +137,7 @@ pub fn aim(goal: usize) -> Aim {
         1 => Aim::MostFps,
         5 => Aim::LeastP99,
         4 => Aim::Reach(3),
+        6 => Aim::Reach(6),
         g => Aim::Reach(g.min(3)),
     }
 }
@@ -727,7 +729,7 @@ impl Job {
                 if let Some(w) = checks.iter().find(|(_, m)| passes(goal, m)) {
                     return Some(w.clone());
                 }
-                if self.goal == 0 {
+                if is_stable(self.goal) {
                     return None;
                 }
                 checks
@@ -962,11 +964,26 @@ pub fn measure(mut samples: Vec<f32>) -> Option<Measure> {
 pub const SLACK: f32 = 1.02;
 
 /// A goal's limits before [`SLACK`]: least FPS, most p99 and most worst frame time (ms).
+/// Whether `goal` is a Stable one (30 or 60): it keeps nothing when no check holds it.
+pub fn is_stable(goal: usize) -> bool {
+    matches!(goal, 0 | 6)
+}
+
+/// The frame rate a Stable goal holds (its results' text), 0 for the others.
+pub fn stable_fps(goal: usize) -> u32 {
+    match goal {
+        0 => 30,
+        6 => 60,
+        _ => 0,
+    }
+}
+
 pub fn limits(goal: usize) -> Option<(f32, f32, f32)> {
     match goal {
         0 => Some((30.0, 36.0, 50.0)),
         2 => Some((45.0, 33.4, f32::INFINITY)),
         3 => Some((30.0, 50.0, f32::INFINITY)),
+        6 => Some((60.0, 20.0, 33.4)),
         _ => None,
     }
 }
@@ -980,6 +997,8 @@ pub fn limits(goal: usize) -> Option<(f32, f32, f32)> {
 /// - Balanced: 45 FPS or more with p99 at most 33.4 ms (never below 30 in the slow frames).
 /// - Max quality: 30 FPS or more with p99 at most 50 ms.
 /// - Native: any measured flight.
+/// - Stable 60: 60 FPS or more, p99 at most 20 ms, worst at most 33.4 ms (never a frame
+///   below 30).
 pub fn passes(goal: usize, m: &Measure) -> bool {
     let mean = 1000.0 / m.fps.max(0.001);
     if let Some((fps, p99, worst)) = limits(goal) {
@@ -1411,6 +1430,17 @@ mod tests {
     }
 
     #[test]
+    fn stable_60_keeps_nothing_when_no_check_holds_60() {
+        let mut job = balanced();
+        job.goal = 6;
+        assert_eq!(aim(6), Aim::Reach(6));
+        fly(&mut job, |p| 40.0 + p.iter().sum::<usize>() as f32);
+        assert_eq!(job.winner(), None);
+        assert!(job.name().starts_with("Stable 60"));
+        assert_eq!((stable_fps(0), stable_fps(6), stable_fps(2)), (30, 60, 0));
+    }
+
+    #[test]
     fn stable_30_keeps_nothing_when_no_check_holds_30() {
         let mut job = balanced();
         job.goal = 0;
@@ -1491,6 +1521,9 @@ mod tests {
         assert!(!passes(0, &at(29.0, 34.0, 40.0)));
         assert!(!passes(0, &at(29.8, 38.6, 104.4)), "the slow frames still count");
         assert!(passes(2, &at(44.2, 34.0, 90.0)) && !passes(2, &at(43.9, 30.0, 40.0)));
+        assert!(passes(6, &at(59.0, 20.3, 34.0)), "60 within the 2% slack");
+        assert!(!passes(6, &at(57.0, 18.0, 25.0)) && !passes(6, &at(61.0, 22.0, 30.0)));
+        assert!(!passes(6, &at(61.0, 19.0, 40.0)), "a frame under 30 fails it");
         assert_eq!(measure(vec![]), None);
         assert_eq!(measure(vec![33.3; 10]), None, "too short");
         assert_eq!(measure(vec![f32::NAN; 1000]), None);

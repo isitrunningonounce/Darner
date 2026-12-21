@@ -11,7 +11,7 @@ Choosing **Run benchmark** on a goal opens the plan page first. Nothing starts u
 
 | Row | What it shows |
 |---|---|
-| Goal | The advisor goal you chose (Stable 30, Best FPS, Balanced, Max quality, Native, Low latency). |
+| Goal | The advisor goal you chose (Stable 30, Best FPS, Balanced, Max quality, Native, Low latency, Stable 60). |
 | Console profile | **Xbox Series X** or **Xbox Series S**. Left / Right (or Enter) switches it. The run measures with that console profile and saves it in the result. Series S is the profile for 8 GB cards. If `--console` is on the command line, that choice is fixed. |
 | Resolution | **As set now** or one of the resolution setting's sizes. Left / Right goes through them. |
 | Ray tracing | On (hardware) or off. Left / Right switches it. |
@@ -63,7 +63,7 @@ full render size.
    needs no restart stops going down once a value gains under 2%. Its lower values are skipped
    and the estimate shrinks.
 3. **Pick:** from those numbers (each step's factor against the baseline):
-   - **Stable 30, Balanced, Max quality, Native:** start from the best picture. Then take the
+   - **Stable 30, Stable 60, Balanced, Max quality, Native:** start from the best picture. Then take the
      step down that gives the most FPS for the least picture until the goal is reached on
      paper. Picture cost per level: upscaler mode 1.0, texture detail 0.8,
      draw distance 0.7, crowd and traffic 0.6, distant RT shadows 0.5.
@@ -73,10 +73,11 @@ full render size.
    the goal, one more step down is checked, twice at most. If the baseline already meets the
    goal, the run skips the steps and only checks it.
 
-Goals: Stable 30 needs 30 FPS with p99 ≤ 36 ms and no frame over 50 ms. Balanced needs
+Goals: Stable 30 needs 30 FPS with p99 ≤ 36 ms and no frame over 50 ms. Stable 60 needs
+60 FPS with p99 ≤ 20 ms and no frame over 33.4 ms (never under 30). Balanced needs
 45 FPS with p99 ≤ 33.4 ms. Max quality and Native need 30 FPS with p99 ≤ 50 ms. Every limit has
 2% slack, so 29.8 FPS counts as 30 (Stable 30 at least 29.4 FPS, p99 36.7 ms, worst 51 ms). If
-Stable 30 never holds, nothing is saved and the note shows the best check's FPS, p99 and worst
+Stable 30 or Stable 60 never holds, nothing is saved and the note shows the best check's FPS, p99 and worst
 frame, so you can see which limit missed. Any other goal saves its best check.
 
 Every flight runs uncapped, even when your own frame-rate cap is 30. Only an environment variable

@@ -1843,7 +1843,7 @@
         "bench.results.saved": "{0} zapisano jako profil {1}: {2}",
         "bench.results.saved_as": "Zapisano jako",
         "bench.results.slot": "Profil {0} ({1})",
-        "bench.results.stable_fail": "Stabilne 30: żadne ustawienia tego nie utrzymały (najlepiej {0} FPS, p99 {1} ms, najgorsza klatka {2} ms) • nic nie zapisano",
+        "bench.results.stable_fail": "Stabilne {3}: żadne ustawienia tego nie utrzymały (najlepiej {0} FPS, p99 {1} ms, najgorsza klatka {2} ms) • nic nie zapisano",
         "bench.results.title": "Wyniki benchmarku",
         "bench.results.too_slow": "{0}: gra była zbyt wolna, by przelecieć trasę z ustawieniami na maksimum • nic nie zapisano. Wybierz niższą rozdzielczość albo wyłącz ray tracing na stronie planu.",
         "bench.run.cancelled": "Benchmark anulowany • twoje ustawienia zostały przywrócone",

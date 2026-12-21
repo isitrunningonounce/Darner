@@ -1843,7 +1843,7 @@
         "bench.results.saved": "{0} uloženo jako profil {1}: {2}",
         "bench.results.saved_as": "Uloženo jako",
         "bench.results.slot": "Profil {0} ({1})",
-        "bench.results.stable_fail": "Stabilních 30: žádné nastavení to neudrželo (nejlépe {0} FPS, p99 {1} ms, nejhorší snímek {2} ms) • nic neuloženo",
+        "bench.results.stable_fail": "Stabilních {3}: žádné nastavení to neudrželo (nejlépe {0} FPS, p99 {1} ms, nejhorší snímek {2} ms) • nic neuloženo",
         "bench.results.title": "Výsledky benchmarku",
         "bench.results.too_slow": "{0}: hra byla s nastavením na maximum příliš pomalá na let trasou • nic neuloženo. Na stránce plánu zvol nižší rozlišení nebo vypni ray tracing.",
         "bench.run.cancelled": "Benchmark zrušen • tvoje nastavení byla obnovena",
