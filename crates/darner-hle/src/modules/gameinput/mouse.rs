@@ -4705,7 +4705,10 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     darner::IN_PLAY.store(direct_on && cfg.darner.is_some(), Ordering::Relaxed);
     darner::SCREENS.store(cfg.darner.is_some() && (map_open || phone_open || crate::mousehook::is_menu_or_paused()), Ordering::Relaxed);
     let menus = !direct_on && ui_up && crate::trainer::controls_ready();
-    let rows = direct::poll(&cfg.direct, keys, mb, direct_place, direct_on, menus);
+    let mut rows = direct::poll(&cfg.direct, keys, mb, direct_place, direct_on, menus);
+    // A key on both Map and Camera / View (Back): a tap opens the map, a hold presses View.
+    static MAP_VIEW: Mutex<direct::MapViewSplit> = Mutex::new(direct::MapViewSplit::new());
+    MAP_VIEW.lock().unwrap_or_else(|e| e.into_inner()).apply(&cfg.direct, keys, mb, direct_on, std::time::Instant::now(), &mut rows);
     for c in rows.controls {
         if !held.controls.contains(&c) {
             held.controls.push(c);
