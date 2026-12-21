@@ -358,8 +358,8 @@ pub(super) const STARTS: &[Start] = &[
     // ReBAR: card memory the CPU writes straight into (`GPU_UPLOAD` heaps or
     // NVAPI CPU-visible memory). On by default (owner 2026-12-16).
     Start { key: "rebar", store: Store::Menu, values: ON_OFF, first: Some("DARNER_GPU_UPLOAD") },
-    // RRB: all that can live in the PC's memory goes there (`darner_gpu::rrb`). Off by
-    // default; for cards well under 8 GB, at an fps cost (owner 2026-12-21).
+    // Reverse ReBAR: past a line under the budget, memory goes to the PC's (`darner_gpu::rrb`). Off by
+    // default; for cards well under 8 GB, holding the card under its budget (owner 2026-12-21).
     Start { key: "rrb", store: Store::Menu, values: OFF_ON, first: Some("DARNER_RRB") },
     Start {
         key: "skip_intro",

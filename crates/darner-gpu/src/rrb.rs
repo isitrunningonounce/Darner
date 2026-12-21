@@ -1,20 +1,27 @@
-//! RRB (`DARNER_RRB=1`, F1 > Memory > RRB, off by default): as much of the
-//! layer's memory as can live in the PC's memory is made there instead of
-//! the card's, for cards well under 8 GB, at an fps cost (the owner,
-//! 2026-12-21: "take everything it can out of vram, even if there's more
-//! room").
+//! Reverse ReBAR (`DARNER_RRB=1`, F1 > Memory > Reverse ReBAR, off by
+//! default): the layer's memory is made in the PC's memory instead of the
+//! card's where the card would otherwise pass a line under its budget, so
+//! the card's use stays clear of the budget by a margin and the fps holds
+//! (the owner, 2026-12-21: "shove what it can into ram so it stays under
+//! the vram limit by a decent amount so it doesn't cut into performance").
+//! With room under the line everything stays on the card, as without it.
 //!
-//! What goes to the PC's memory with it:
-//! - the textures the title places and streams (`crate::texheap`, its fourth
-//!   pool, `d3d12ma/shim.cpp`);
+//! **The line** is the layer's target (`crate::cardmem` `Figures::target`)
+//! less [`margin`]: a tenth of the budget, at least 512 MB
+//! (`DARNER_RRB_MARGIN_MB` names it). `cardmem::rrb_room` is the test.
+//!
+//! What goes to the PC's memory past the line:
+//! - the textures the title places and streams (`crate::texheap`'s fourth
+//!   pool, `d3d12ma/shim.cpp`): no new card heap past the line;
 //! - the title's texture objects that are neither render targets nor depth
 //!   (`crate::resource` `host_texture`, [`texture_heap`]);
-//! - streamed geometry's buffers (`crate::pieces`, [`buffer_heap`]; no
-//!   reserved buffers, whose tiles would be card heaps);
 //! - the host copies of title memory (`crate::shadow`: `cardmem::may_place`
-//!   answers no, and the copies take the PC's memory as on a full card;
-//!   buffers made through `Host::uav_buffer` for them, [`buffer_heap`]);
-//! - the alias pool's copies share memory (`cardmem::share_pool`).
+//!   answers no past the line, and the copies take the PC's memory as on a
+//!   full card; buffers made through `Host::uav_buffer`, [`buffer_heap`]);
+//! - streamed geometry's buffers ([`buffer_heap`]), read every frame, only
+//!   past the target itself, not the line (no reserved buffers with it on:
+//!   their tiles would be card heaps).
+//! The alias pool's copies share memory with it on (`cardmem::share_pool`).
 //!
 //! What stays on the card: render targets, depth and their twins, ray
 //! tracing's structures (they must lie in the card's memory), what binding
@@ -22,10 +29,10 @@
 //! surfaces.
 //!
 //! **The free-RAM guard.** Memory made in the PC's memory is the PC's: each
-//! piece is made there only while the PC keeps at least
-//! [`keep`] MB free of its physical memory and of its commit room after it
+//! piece is made there only while the PC keeps at least [`keep`] MB free of
+//! its physical memory and of its commit room after it
 //! (`DARNER_RRB_KEEP_MB`, 2048 by default); past that, it is made on the
-//! card as without RRB, counted.
+//! card as without it, counted.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -89,11 +96,30 @@ fn room(bytes: u64) -> bool {
     f.free_physical >= bytes + keep && f.free_commit >= bytes + keep
 }
 
-/// The heap for a piece of `kind` of `bytes`: RRB's in the PC's memory
-/// while RRB is on and the PC has room, else `None` (the card, as
-/// without RRB). Counted by [`made`] once made.
+/// The margin under the layer's target the card's use is held under with
+/// it on, for a budget of `budget` bytes: `DARNER_RRB_MARGIN_MB`, else a
+/// tenth of the budget, at least 512 MB.
+pub(crate) fn margin(budget: u64) -> u64 {
+    static ASKED: OnceLock<Option<u64>> = OnceLock::new();
+    let asked = *ASKED.get_or_init(|| {
+        std::env::var("DARNER_RRB_MARGIN_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).map(|mb| mb.min(65536) << 20)
+    });
+    asked.unwrap_or_else(|| (budget / 10).max(512 << 20))
+}
+
+/// The heap for a piece of `kind` of `bytes`: `None` (the card) while it is
+/// off or the card has room under the line (geometry: under the target);
+/// past it, the PC's memory while the PC has room. Counted by [`made`] once
+/// made.
 fn heap_for(kind: Kind, bytes: u64) -> Option<D3D12_HEAP_PROPERTIES> {
     if !on() {
+        return None;
+    }
+    let card_room = match kind {
+        Kind::Geometry => crate::cardmem::may_grow(bytes),
+        _ => crate::cardmem::rrb_room(bytes, true),
+    };
+    if card_room {
         return None;
     }
     if room(bytes) {
@@ -105,7 +131,7 @@ fn heap_for(kind: Kind, bytes: u64) -> Option<D3D12_HEAP_PROPERTIES> {
             kind = KINDS[kind as usize],
             refused,
             keep_mb = keep(),
-            "RRB: the PC's free memory is at its floor (DARNER_RRB_KEEP_MB): made on the card instead"
+            "Reverse ReBAR: the PC's free memory is at its floor (DARNER_RRB_KEEP_MB): made on the card instead"
         );
     }
     None
@@ -140,7 +166,13 @@ pub(crate) fn made(kind: Kind, bytes: u64) {
     let n = m[0].fetch_add(1, Relaxed) + 1;
     let total = m[1].fetch_add(bytes, Relaxed) + bytes;
     if n.is_power_of_two() {
-        tracing::info!(kind = KINDS[kind as usize], count = n, mb = total >> 20, "RRB: made in the PC's memory");
+        tracing::info!(
+            kind = KINDS[kind as usize],
+            count = n,
+            mb = total >> 20,
+            line_mb = crate::cardmem::rrb_line().map_or(0, |l| l >> 20),
+            "Reverse ReBAR: made in the PC's memory (the card at its line)"
+        );
     }
 }
 
@@ -152,7 +184,7 @@ pub(crate) fn refused_by_device(kind: Kind, error: &windows::core::Error) {
         tracing::warn!(
             kind = KINDS[kind as usize],
             %error,
-            "RRB: the device refused this in the PC's memory: made on the card instead (said once)"
+            "Reverse ReBAR: the device refused this in the PC's memory: made on the card instead (said once)"
         );
     });
 }
@@ -164,9 +196,10 @@ pub(crate) fn say_on() {
         SAID.call_once(|| {
             tracing::info!(
                 keep_mb = keep(),
-                "RRB: on: streamed textures, texture objects that are no targets or depth, geometry and the copies of \
-                 title memory go to the PC's memory while it keeps this much free; targets, depth and ray tracing stay \
-                 on the card"
+                line_mb = crate::cardmem::rrb_line().map_or(0, |l| l >> 20),
+                "Reverse ReBAR: on: past its line under the card's budget, streamed textures, texture objects that are \
+                 no targets or depth, copies of title memory and then geometry go to the PC's memory while it keeps \
+                 this much free; targets, depth and ray tracing stay on the card"
             );
         });
     }

@@ -115,13 +115,13 @@ fn allocator(host: &crate::host::Host) -> Option<&'static Allocator> {
                         .ok()?;
                     if ram_blocks > 0 {
                         match way {
-                            0 => tracing::warn!("RRB: the device takes no texture heap in the PC's memory: RRB is off"),
+                            0 => tracing::warn!("Reverse ReBAR: the device takes no texture heap in the PC's memory: it is off"),
                             w => tracing::info!(
                                 rrb = "on",
                                 most_mb = u64::from(ram_blocks) * (BLOCK >> 20),
                                 way = if w == 1 { "no CPU access" } else { "write-combined" },
-                                "RRB: streamed textures go to the PC's memory first, up to this much (DARNER_RRB, \
-                                 DARNER_RRB_MB); textures larger than a heap stay on the card (crate::rrb has the rest)"
+                                "Reverse ReBAR: streamed textures past its line go to the PC's memory, up to this much \
+                                 (DARNER_RRB, DARNER_RRB_MB)"
                             ),
                         }
                     }
@@ -159,7 +159,8 @@ pub(crate) fn texture(
     let allocator = allocator(host)?;
     let mut texture = std::ptr::null_mut();
     let (mut bytes, mut how, mut saved) = (0u64, 0u32, 0u64);
-    let grow = crate::cardmem::may_grow(BLOCK);
+    // Reverse ReBAR (`crate::rrb`): no new card heap past its line; the texture goes to the PC's memory.
+    let grow = crate::cardmem::may_grow(BLOCK) && (!crate::rrb::on() || crate::cardmem::rrb_room(BLOCK, false));
     // SAFETY: the allocator and the device are live; `desc` is a whole
     // description the caller holds; the out pointers are ours.
     let made = unsafe {
@@ -190,7 +191,7 @@ pub(crate) fn texture(
         let n = RRB_PLACED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         if n == 1 || n.is_power_of_two() {
             let [heaps, mb, taken] = rrb().unwrap_or_default();
-            tracing::info!(textures = n, heaps, heaps_mb = mb >> 20, in_use_mb = taken >> 20, "RRB: a texture placed in the PC's memory");
+            tracing::info!(textures = n, heaps, heaps_mb = mb >> 20, in_use_mb = taken >> 20, "Reverse ReBAR: a texture placed in the PC's memory");
         }
     }
     match how & 3 {

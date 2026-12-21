@@ -175,6 +175,7 @@ fn look() -> (Option<Figures>, u64) {
     l.heaps = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps);
     auto_drop_look(l.figures);
     PLACED_SINCE.store(0, Relaxed);
+    RRB_SINCE.store(0, Relaxed);
     note_pressure(l.figures);
     (l.frame, l.at) = (frame, Some(Instant::now()));
     add(LOOKS, 1);
@@ -502,8 +503,8 @@ pub(crate) fn may_grow(bytes: u64) -> bool {
 /// With no figures, it may. What was allowed since the frame's look is
 /// counted with the use: a load makes many copies between two looks.
 pub(crate) fn may_place(bytes: u64) -> bool {
-    // RRB (`crate::rrb`): copies go to the PC's memory, as on a full card.
-    if crate::rrb::on() {
+    // Reverse ReBAR (`crate::rrb`): on the card only while it stays under the line.
+    if crate::rrb::on() && !rrb_room(bytes, true) {
         return false;
     }
     let Some(f) = figures() else { return true };
@@ -551,6 +552,31 @@ const SHARE_UNDER: u64 = 10 << 30;
 
 /// The bytes [`may_place`] allowed since the last look at the system.
 static PLACED_SINCE: AtomicU64 = AtomicU64::new(0);
+
+/// The bytes [`rrb_room`] let onto the card since the last look.
+static RRB_SINCE: AtomicU64 = AtomicU64::new(0);
+
+/// Reverse ReBAR (`crate::rrb`): whether `bytes` more on the card keep its
+/// use under the line, the target less `crate::rrb::margin`. What the
+/// streamed textures' heaps grew by and what was let on since the look are
+/// counted with the use; `count` adds `bytes` to the latter when it may.
+/// With no figures, it may.
+pub(crate) fn rrb_room(bytes: u64, count: bool) -> bool {
+    let (Some(f), at_look) = look() else { return true };
+    let grown = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps.saturating_sub(at_look));
+    let line = f.target().saturating_sub(crate::rrb::margin(f.budget));
+    let room = f.used + grown + RRB_SINCE.load(Relaxed) + bytes <= line;
+    if room && count {
+        RRB_SINCE.fetch_add(bytes, Relaxed);
+    }
+    room
+}
+
+/// Reverse ReBAR's line in bytes, for its lines; `None` with no figures.
+pub(crate) fn rrb_line() -> Option<u64> {
+    let f = figures()?;
+    Some(f.target().saturating_sub(crate::rrb::margin(f.budget)))
+}
 
 // What was given up and what went past the target, since the last line.
 const LOOKS: usize = 0;
