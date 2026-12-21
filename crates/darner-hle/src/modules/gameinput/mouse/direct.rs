@@ -111,7 +111,10 @@ const fn row(names: &'static [&'static str], default: u8, foot: u32, vehicle: u3
 pub(crate) const ROWS: &[Row] = &[
     row(&["menu", "start"], 0x1B, c::FRONTEND_PAUSE, c::FRONTEND_PAUSE, c::FRONTEND_PAUSE, &[]),
     row(&["pause"], b'P', c::FRONTEND_PAUSE, c::FRONTEND_PAUSE, c::FRONTEND_PAUSE, &[]),
-    row(&["view", "back", "select"], b'V', c::NEXT_CAMERA, c::NEXT_CAMERA, c::NEXT_CAMERA, &[c::FRONTEND_SELECT, c::SCRIPT_SELECT]),
+    // "Camera / View (Back)": everywhere the pad's View itself, whose own action is the camera
+    // and whose hold the prompts read: a new map marker's "hold to show it on the map" did
+    // nothing with NEXT_CAMERA alone on Classic PC and Custom (a tester's log, 12-21).
+    row(&["view", "back", "select"], b'V', 0, 0, 0, &[c::FRONTEND_SELECT, c::SCRIPT_SELECT]),
     row(&["map"], b'M', c::MAP, c::MAP, c::MAP, &[]),
     // "Jump (A)": on foot the pad's A itself, which jumps and also answers the prompts
     // that read A there (greeting a character jumped instead on Classic PC and Custom with
@@ -426,6 +429,16 @@ mod tests {
             if names.contains(&"confirm") { vec![0x20] } else if default != 0 { vec![default] } else { Vec::new() }
         });
         assert!(!poll(&keys, &[key(0x20)], 0, Place::Vehicle, true, false).claimed.contains(&0x20));
+    }
+
+    #[test]
+    fn the_view_rows_key_presses_the_pads_view_everywhere() {
+        // A tester's Tab on Camera / View (Back): a new map marker's hold prompt reads the
+        // pad's View, so the key is never claimed for an action of its own.
+        let rows = keys_of(&["view"], &[0x09]);
+        for place in [Place::OnFoot, Place::Vehicle, Place::Pilot] {
+            assert_eq!(poll(&rows, &[key(0x09)], 0, place, true, false), Held::default());
+        }
     }
 
     #[test]
