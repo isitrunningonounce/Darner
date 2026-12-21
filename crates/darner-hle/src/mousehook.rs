@@ -709,6 +709,17 @@ pub fn is_phone_open() -> bool {
     cell || phone
 }
 
+/// Whether the phone's camera app is up (its HUD component, `HUD_PHONE_CAMERA`): counted as the
+/// phone ([`is_phone_open`]), but its shutter is the pad's RT, not the phone's select (A).
+pub fn is_phone_camera_open() -> bool {
+    let base = IMAGE.load(Ordering::Acquire);
+    if base == 0 {
+        return false;
+    }
+    // SAFETY: as `is_phone_open`.
+    unsafe { hud_table(base).is_some_and(|(entries, count)| hud_comp_visible(base, entries, count, HUD_PHONE_CAMERA)) }
+}
+
 /// Places the look hook when `DARNER_MOUSE_CAMERA=direct` and the image is
 /// build 1.0.2.1 (its hook's prologue matches).
 ///
