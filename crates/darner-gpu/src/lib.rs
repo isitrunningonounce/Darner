@@ -137,6 +137,7 @@ mod rt;
 // mode without ray tracing.
 mod ambient;
 mod mirror;
+mod light_records;
 mod lighting_passes;
 mod program_text;
 mod rt_mode;
