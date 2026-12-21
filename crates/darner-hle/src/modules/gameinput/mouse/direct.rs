@@ -22,7 +22,6 @@
 //! pad button as before.
 
 use super::{Bindings, KeyState, actions::Place, bound_vk_held};
-use std::time::{Duration, Instant};
 
 /// The control ids: joaat of their `INPUT_` names, each found in the title's
 /// control table (build 1.0.2.1, `.rdata` 0x6190040..0x6190da8).
@@ -263,68 +262,6 @@ pub(crate) fn poll(rows_keys: &[Vec<u8>], keys: &[KeyState], mb: u32, place: Pla
     held
 }
 
-/// How long a key on both Map and Camera / View (Back) is held before it counts as a hold
-/// and presses the pad's View.
-const MAP_VIEW_HOLD: Duration = Duration::from_millis(300);
-/// How long a tap of that key holds the map action: about one tap's worth.
-const MAP_TAP_PULSE: Duration = Duration::from_millis(120);
-
-/// A key on both the Map row and the Camera / View (Back) row (a tester, 12-21): a tap opens the
-/// map, a hold presses the pad's View, whose hold the prompts read (a new map marker's "hold to
-/// show it on the map"). With the Map row alone the map opened the moment the key went down, so
-/// no hold was ever seen.
-#[derive(Debug, Default)]
-pub(crate) struct MapViewSplit {
-    down_since: Option<Instant>,
-    passed: bool,
-    pulse_until: Option<Instant>,
-}
-
-impl MapViewSplit {
-    pub(crate) const fn new() -> Self {
-        Self { down_since: None, passed: false, pulse_until: None }
-    }
-
-    /// Rewrites `held` (from [`poll`] with the same keys) for the shared keys at `now`.
-    pub(crate) fn apply(&mut self, rows_keys: &[Vec<u8>], keys: &[KeyState], mb: u32, on: bool, now: Instant, held: &mut Held) {
-        let of = |name: &str| ROWS.iter().zip(rows_keys).find(|(r, _)| r.names[0] == name).map(|(_, v)| v.as_slice()).unwrap_or(&[]);
-        let (map, view) = (of("map"), of("view"));
-        let shared: Vec<u8> = map.iter().copied().filter(|vk| *vk != 0 && view.contains(vk)).collect();
-        if !on || shared.is_empty() {
-            *self = Self::default();
-            return;
-        }
-        let map_other = map.iter().any(|&vk| !shared.contains(&vk) && bound_vk_held(keys, mb, vk));
-        let pressed = shared.iter().any(|&vk| bound_vk_held(keys, mb, vk));
-        if pressed {
-            let since = *self.down_since.get_or_insert(now);
-            self.pulse_until = None;
-            if now.duration_since(since) >= MAP_VIEW_HOLD {
-                self.passed = true;
-            }
-        } else {
-            if self.down_since.is_some() && !self.passed {
-                self.pulse_until = Some(now + MAP_TAP_PULSE);
-            }
-            self.down_since = None;
-            self.passed = false;
-        }
-        let pulse = self.pulse_until.is_some_and(|until| now < until);
-        if !pulse {
-            self.pulse_until = None;
-        }
-        if !map_other && !pulse {
-            held.controls.retain(|&control| control != c::MAP);
-        } else if pulse && !held.controls.contains(&c::MAP) {
-            held.controls.push(c::MAP);
-        }
-        if self.passed {
-            // The hold: the keys reach the pad bindings, which press View.
-            held.claimed.retain(|vk| !shared.contains(vk));
-        }
-    }
-}
-
 /// The rows' keys as `build_bindings` reads them (`key_for`: the first name
 /// set, else the built-in key; `0` is none).
 /// Enter on the Jump row and Backspace on the Crouch row (saved by older
@@ -492,40 +429,6 @@ mod tests {
             if names.contains(&"confirm") { vec![0x20] } else if default != 0 { vec![default] } else { Vec::new() }
         });
         assert!(!poll(&keys, &[key(0x20)], 0, Place::Vehicle, true, false).claimed.contains(&0x20));
-    }
-
-    #[test]
-    fn a_key_on_map_and_view_taps_the_map_and_holds_view() {
-        let rows = keys_of(&["map", "view"], &[0x09]);
-        let t0 = Instant::now();
-        let ms = |n: u64| t0 + Duration::from_millis(n);
-        let step = |split: &mut MapViewSplit, down: bool, at: Instant| {
-            let keys: Vec<KeyState> = if down { vec![key(0x09)] } else { Vec::new() };
-            let mut held = poll(&rows, &keys, 0, Place::OnFoot, true, false);
-            split.apply(&rows, &keys, 0, true, at, &mut held);
-            held
-        };
-        // A tap: nothing while down, the map action for a moment after it.
-        let mut split = MapViewSplit::default();
-        let down = step(&mut split, true, ms(0));
-        assert!(down.controls.is_empty() && down.claimed.contains(&0x09));
-        let up = step(&mut split, false, ms(100));
-        assert_eq!(up.controls, vec![c::MAP]);
-        assert!(step(&mut split, false, ms(300)).controls.is_empty());
-        // A hold: past 300 ms the key goes to the pad (View), and never opens the map.
-        let mut split = MapViewSplit::default();
-        step(&mut split, true, ms(0));
-        let held = step(&mut split, true, ms(350));
-        assert!(held.controls.is_empty() && !held.claimed.contains(&0x09));
-        assert!(step(&mut split, false, ms(2000)).controls.is_empty());
-    }
-
-    #[test]
-    fn a_map_key_of_its_own_still_opens_the_map_at_once() {
-        let rows = keys_of(&["map"], &[b'M']);
-        let mut held = poll(&rows, &[key(b'M')], 0, Place::OnFoot, true, false);
-        MapViewSplit::default().apply(&rows, &[key(b'M')], 0, true, Instant::now(), &mut held);
-        assert_eq!(held.controls, vec![c::MAP]);
     }
 
     #[test]
