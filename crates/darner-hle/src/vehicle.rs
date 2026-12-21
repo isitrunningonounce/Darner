@@ -364,6 +364,7 @@ fn in_play(base: usize) -> bool {
 pub fn seat() -> Seat {
     static LAST: AtomicU8 = AtomicU8::new(0);
     let base = BASE.load(Ordering::Acquire);
+    let mut in_type = None;
     let seat = if base == 0 || !in_play(base) {
         Seat::None
     } else {
@@ -378,7 +379,8 @@ pub fn seat() -> Seat {
                 match vehicle_ped_is_in(base, player, handle) {
                     None => Seat::None,
                     Some(veh) if is_driver_of(base, veh, player) => {
-                        if is_aircraft(veh) {
+                        in_type = vehicle_type(veh);
+                        if in_type.is_some_and(aircraft_type) {
                             Seat::AircraftPilot
                         } else {
                             Seat::Driver
@@ -391,7 +393,9 @@ pub fn seat() -> Seat {
     };
     let code = seat as u8;
     if LAST.swap(code, Ordering::Relaxed) != code {
-        tracing::debug!(?seat, "vehicle controls: seat changed");
+        // (Said in every log: a scene that seats the player in something that is not driven has
+        // its mouse buttons and W / S as a car's with Keyboard driving on.)
+        tracing::info!(?seat, vehicle_type = ?in_type, keyboard_driving = keyboard_driving(), "vehicle controls: seat changed");
     }
     seat
 }
@@ -634,10 +638,10 @@ unsafe fn is_driver_of(base: usize, veh: u64, player: u64) -> bool {
 
 /// # Safety
 /// `veh` may be any value.
-unsafe fn is_aircraft(veh: u64) -> bool {
+unsafe fn vehicle_type(veh: u64) -> Option<u32> {
     let veh = veh & !0x0f;
     if !ptr_ok(veh) {
-        return false;
+        return None;
     }
     // SAFETY: the vehicle's model info, pointer-checked.
     unsafe {
@@ -645,11 +649,15 @@ unsafe fn is_aircraft(veh: u64) -> bool {
         if !ptr_ok(model_info)
             || ((model_info + 0x99) as *const u8).read() & MODEL_TYPE_MASK != MODEL_TYPE_VEHICLE
         {
-            return false;
+            return None;
         }
-        let veh_type = ((model_info + VEH_MODEL_TYPE_OFF) as *const u32).read_unaligned();
-        veh_type <= 6 && (VEH_TYPE_AIRCRAFT_MASK >> veh_type) & 1 != 0
+        Some(((model_info + VEH_MODEL_TYPE_OFF) as *const u32).read_unaligned())
     }
+}
+
+/// Whether a vehicle of this type is flown.
+fn aircraft_type(veh_type: u32) -> bool {
+    veh_type <= 6 && (VEH_TYPE_AIRCRAFT_MASK >> veh_type) & 1 != 0
 }
 
 /// # Safety
@@ -713,7 +721,7 @@ mod tests {
 
     #[test]
     fn helicopter_model_uses_aircraft_controls() {
-        // is_aircraft clears the vehicle pointer's low four flag bits.
+        // vehicle_type clears the vehicle pointer's low four flag bits.
         #[repr(align(16))]
         struct Vehicle([u8; 0x30]);
 
@@ -723,8 +731,8 @@ mod tests {
         write_u64(&mut vehicle.0, 0x20, model.as_ptr() as u64);
         for (vehicle_type, aircraft) in [(0, false), (1, true), (5, true), (6, true), (9, false)] {
             model[VEH_MODEL_TYPE_OFF as usize / 4] = vehicle_type;
-            // SAFETY: vehicle and model cover the offsets read by is_aircraft.
-            assert_eq!(unsafe { is_aircraft(vehicle.0.as_ptr() as u64) }, aircraft);
+            // SAFETY: vehicle and model cover the offsets read by vehicle_type.
+            assert_eq!(unsafe { super::vehicle_type(vehicle.0.as_ptr() as u64) }.is_some_and(aircraft_type), aircraft);
         }
     }
 
