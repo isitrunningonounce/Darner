@@ -4519,6 +4519,8 @@ fn drag_range() -> f32 {
 #[derive(Clone, Debug, PartialEq, Default)]
 struct KeyPadLog {
     buttons: u32,
+    /// LT and RT pressed (past a quarter), bit 0 and 1: the mouse buttons' usual place.
+    triggers: u8,
     driving: bool,
     flying: bool,
     ui_up: bool,
@@ -4548,6 +4550,8 @@ fn log_key_pad(now: &KeyPadLog) {
     }
     tracing::info!(
         buttons = format_args!("{:#06x}", now.buttons),
+        lt = now.triggers & 1 != 0,
+        rt = now.triggers & 2 != 0,
         driving = now.driving,
         flying = now.flying,
         ui_up = now.ui_up,
@@ -4726,8 +4730,11 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         mb = m;
         &free_keys
     };
-    // On the phone the left mouse button selects (A) and the right one goes back (B).
-    let phone_clicks = if phone_open && captured { mb & (MB_LEFT | MB_RIGHT) } else { 0 };
+    // On the phone the left mouse button selects (A) and the right one goes back (B). In its
+    // camera the left button keeps its play role (the pad's RT, the shutter): as A it took no
+    // picture once the camera counted as the phone (#1159; two players, 12-20).
+    let phone_left = if crate::mousehook::is_phone_camera_open() { 0 } else { MB_LEFT };
+    let phone_clicks = if phone_open && captured { mb & (phone_left | MB_RIGHT) } else { 0 };
     mb &= !phone_clicks;
     let click_mode = lmb_melee();
     let weapon_read = ads_multiplier() != 1.0 || (click_mode != LmbMelee::Off && mb & MB_LEFT != 0);
@@ -4869,6 +4876,7 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     buttons |= melee;
     log_key_pad(&KeyPadLog {
         buttons,
+        triggers: u8::from(left_trigger > 0.25) | u8::from(right_trigger > 0.25) << 1,
         driving,
         flying,
         ui_up,
