@@ -148,6 +148,36 @@ The layer's own registers in `space1`, bound only when the translation declares 
 samplers from the console's sampler words. One the translation uses for comparison has a comparison filter:
 `SamplerComparisonState`.
 
+## Root constant buffers
+
+On NVIDIA cards the translator binds, for a program's tables, the constant views it reads most and the tables'
+lists as root constant buffers (`HostShader::rooted`: `DARNER_ROOT_CONSTANTS`, `DARNER_ROOT_LISTS`). A replacement
+reads them through `t252` and `t253` as above, and its program is translated without them, unless it has a second
+form beside it:
+
+- `<hash>.<stage>.rooted.hlsl`: the same program with only its bindings changed;
+- `<hash>.<stage>.rooted`: the buffers it was written for, all the translator chooses, in its order. One per line:
+
+```
+# register (b, space1)  root parameter  entry of its table (byte offset / 32), or `list`
+128 1 18
+129 0 list
+```
+
+`b<128+k> space1` with an entry holds the constants of that constant view (`uint4` rows). With `list` it holds the
+table's list: 64 dwords of shifts, then the slots. The dword at `64 + e` is the slot of entry `e`; the shift of
+entry `e`, below 1024, is the two bits at `2 * (e % 16)` of dword `e / 16`, times 4 (`list_word` and `list_shift`
+in the files here).
+
+The build compiles it to `rooted/<hash>.<stage>.dxil` (and `rooted/heap-2097152/`). The layer uses it only while the
+translator chooses exactly the buffers the file names, in that order, and declares all it binds. In every other case
+(another card, a switch that is off, a change of the translator's choice, which the log says, or a pipeline
+without room for them) the plain replacement is used, with a translation made without root constant buffers.
+`DARNER_ROOT_REPLACED=0` leaves these forms out. Change both sources of a program together: a test compares them.
+`DARNER_ROOTED_SAVED=<folder of .cdxil files>` with the test
+`saved_programs_are_translated_with_the_buffers_their_sidecars_name` (`crates/darner-gpu`) says what the translator
+chooses.
+
 ## Per stage
 
 - **Compute.** The host dispatches one group per console group, as many as the console asks (`SV_GroupID`

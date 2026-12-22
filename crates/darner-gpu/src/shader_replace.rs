@@ -40,6 +40,13 @@
 //! replacement comes with `<hash>.<stage>.interface` ([`Interface`]): the
 //! interface is made from the console's layout and that file
 //! ([`without_translation`]).
+//!
+//! A replacement reads its tables' views and constants through the tables'
+//! lists. One that also comes as `rooted/<hash>.<stage>.dxil` reads them
+//! through the root constant buffers the translator binds
+//! ([`HostShader::rooted`]), which `rooted/<hash>.<stage>.rooted` beside it
+//! names in their order. It is used only while the translator chooses
+//! exactly those ([`takes`]), and the plain one in every other case.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -48,8 +55,8 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use darner_shader::emit::sites::{RTAS_VIEWS, SLOT_RT_COUNTS, SLOT_RTAS, USER_RTAS, is_rtas_slot};
 use darner_shader::emit::{
-    HostShader, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES, StaticSampler, USER_DATA_SPACE,
-    USER_GROUP_BASE, USER_POSTFX_STRIPS, UserData,
+    HostShader, ROOT_CBV_SPACE, ROOTED_CBV, SAMPLER_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES, StaticSampler, USER_DATA_SPACE,
+    USER_GROUP_BASE, USER_POSTFX_STRIPS, UserData, WHOLE_LIST,
 };
 use darner_shader::{Container, DxilProgram, FourCC, HwStage, NativeProgram, ResourceType, RootType, ShaderKind};
 
@@ -166,6 +173,15 @@ struct File {
     wide: Option<Box<File>>,
     /// Sidecar `-Od` build for drivers whose compiler OOMs on the `-O3` binary.
     od: Option<Box<File>>,
+    /// The same program written for the translator's root constant buffers (`rooted/`).
+    rooted: Option<Box<Rooted>>,
+}
+
+/// A replacement that reads its tables through root constant buffers.
+struct Rooted {
+    file: File,
+    /// The buffers it was written for, as [`HostShader::rooted`] has them ([`read_rooted`]).
+    roots: Vec<(u8, u32)>,
 }
 
 /// The usable files of the folder, or why the folder was not read.
@@ -217,7 +233,7 @@ fn folder_identity(dir: &Path) -> [u8; 32] {
         hash.update(bytes);
     };
     part(dir.as_os_str().as_encoded_bytes());
-    for sub in ["", "heap-2097152", "nvidia-od", "nvidia-od/heap-2097152"] {
+    for sub in ["", "heap-2097152", "nvidia-od", "nvidia-od/heap-2097152", "rooted", "rooted/heap-2097152"] {
         let at = if sub.is_empty() { dir.to_path_buf() } else { dir.join(sub) };
         let Ok(entries) = std::fs::read_dir(&at) else {
             part(format!("{sub}: none").as_bytes());
@@ -264,10 +280,70 @@ fn entry(hash: &str, stage: &str) -> Option<&'static File> {
     files().get(&(hash, stage))
 }
 
-/// Whether the folder has a file for the program of `container`.
+/// Whether the folder has a file for the program of `container` and none written for root
+/// constant buffers to use in its place: its translation is then made without them.
 pub(crate) fn replaces(container: &[u8]) -> bool {
     let hash = blake3::hash(container).to_hex();
-    STAGES.iter().any(|s| entry(&hash[..16], s.0).is_some())
+    STAGES.iter().any(|s| entry(&hash[..16], s.0).is_some_and(|f| !rooted_wanted() || f.rooted.is_none()))
+}
+
+/// `DARNER_ROOT_REPLACED` (on; `0` off), where the translator binds both constants and lists as
+/// root constant buffers (`DARNER_ROOT_CONSTANTS`, `DARNER_ROOT_LISTS`): the replacements that
+/// have one use their variant that reads its tables through them. No translation reads it (not
+/// one of `darner_shader::SWITCHES`): it chooses between two kept translations, each under its
+/// own name in the shader cache. The host pipelines' names follow from the code used, and their
+/// warm manifest takes in every such variable (`pipeline::manifest`).
+fn rooted_wanted() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DARNER_ROOT_REPLACED").map_or(true, |v| v.trim() != "0"))
+        && darner_shader::emit::rooted_constants()
+        && darner_shader::emit::rooted_lists()
+}
+
+/// Whether program `hash` of `stage`, translated as `host`, can go on so: false for one with a
+/// replacement that cannot use the root constant buffers `host` binds, which is said. It is
+/// then to be translated without them (`shader_cache::unrooted`), for the plain replacement.
+pub(crate) fn takes(hash: &str, stage: &str, host: &HostShader) -> bool {
+    if host.rooted.is_empty() {
+        return true;
+    }
+    let Some(base) = entry(hash, stage) else { return true };
+    match rooted_file(base, host) {
+        Ok(_) => true,
+        Err(why) => {
+            tracing::warn!(hash, stage, "shader replacement for root constant buffers not used: {why}; the plain one is");
+            false
+        }
+    }
+}
+
+/// The variant of `base` that reads its tables through the root constant buffers of `host`, or
+/// why it cannot be used: the translator chose others than it was written for, or it binds what
+/// the host does not declare.
+fn rooted_file<'a>(base: &'a File, host: &HostShader) -> Result<&'a File, String> {
+    let rooted = base.rooted.as_deref().ok_or("there is none")?;
+    if rooted.roots != host.rooted {
+        return Err(format!(
+            "it was written for the buffers [{}], the translator chose [{}]",
+            roots_text(&rooted.roots),
+            roots_text(&host.rooted)
+        ));
+    }
+    let file = pick_heap_variant(&rooted.file).ok_or("it has no variant for this view heap")?;
+    let with = with_views(host, &file.views)?;
+    match undeclared(file, &with) {
+        Some(b) => Err(format!("it binds {b}, which the host does not declare ({})", interface(&with))),
+        None => Ok(file),
+    }
+}
+
+/// Root constant buffers as a `.rooted` file writes them, on one line.
+fn roots_text(roots: &[(u8, u32)]) -> String {
+    let one = |(k, &(slot, entry)): (usize, &(u8, u32))| {
+        let entry = if entry == WHOLE_LIST { "list".to_owned() } else { entry.to_string() };
+        format!("b{}={slot}/{entry}", usize::from(ROOTED_CBV) + k)
+    };
+    roots.iter().enumerate().map(one).collect::<Vec<_>>().join(" ")
 }
 
 fn pick_heap_variant(file: &File) -> Option<&File> {
@@ -512,6 +588,7 @@ fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {
         usable = files.len(),
         with_structure_views = files.values().filter(|f| !f.views.is_empty()).count(),
         with_interface = files.values().filter(|f| f.interface.is_some()).count(),
+        with_root_constant_buffers = files.values().filter(|f| f.rooted.is_some()).count(),
         refused,
         "shader replacements: folder read"
     );
@@ -572,6 +649,21 @@ fn attach_variants(dir: &Path, files: &mut HashMap<(String, &'static str), File>
             )
             .map(Box::new);
             file.od = Some(Box::new(od));
+        }
+        let rooted = dir.join("rooted");
+        if let Some(mut variant) = load_variant(&rooted.join(&fname), file, "rooted", refused) {
+            let named = rooted.join(&fname).with_extension("rooted");
+            match read_rooted(&named) {
+                Ok(roots) => {
+                    variant.wide =
+                        load_variant(&rooted.join("heap-2097152").join(&fname), file, "rooted wide", refused).map(Box::new);
+                    file.rooted = Some(Box::new(Rooted { file: variant, roots }));
+                }
+                Err(why) => {
+                    *refused += 1;
+                    tracing::warn!(file = %named.display(), "rooted shader replacement refused: {why}; the plain one is used");
+                }
+            }
         }
     }
 }
@@ -702,6 +794,41 @@ fn views(path: &Path) -> Result<(Vec<View>, bool), String> {
     Ok((views, heap))
 }
 
+/// The root constant buffers a `.rooted` file says its replacement was written for, as
+/// [`HostShader::rooted`] has them: one per line, `<register> <root parameter> <entry>`
+/// (decimal; `#` begins a comment), the registers from `ROOTED_CBV` without gaps, the entry a
+/// constant view's place in the table (its byte offset / 32) or the word `list` for the table's
+/// list itself.
+fn read_rooted(path: &Path) -> Result<Vec<(u8, u32)>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("unreadable: {e}"))?;
+    let mut roots = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if line.is_empty() {
+            continue;
+        }
+        let bad = |what: &str| format!("line {}: {what} (a line is `<register> <root parameter> <entry or list>`)", n + 1);
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let &[register, slot, entry] = words.as_slice() else {
+            return Err(bad("not three words"));
+        };
+        let next = usize::from(ROOTED_CBV) + roots.len();
+        if register.parse() != Ok(next) {
+            return Err(bad(&format!("register {register} where b{next} comes next")));
+        }
+        let slot = slot.parse().map_err(|_| bad(&format!("root parameter {slot}")))?;
+        let entry = match entry {
+            "list" => WHOLE_LIST,
+            e => e.parse().ok().filter(|&e| e != WHOLE_LIST).ok_or_else(|| bad(&format!("entry {e}")))?,
+        };
+        roots.push((slot, entry));
+    }
+    if roots.is_empty() {
+        return Err("it names no root constant buffer".to_owned());
+    }
+    Ok(roots)
+}
+
 /// What an `.interface` file declares ([`Interface`]).
 fn read_interface(path: &Path) -> Result<Interface, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("unreadable: {e}"))?;
@@ -786,6 +913,7 @@ fn load(path: &Path) -> Result<((String, &'static str), File), String> {
         interface: None,
         wide: None,
         od: None,
+        rooted: None,
     };
     Ok(((hash, stage), file))
 }
@@ -842,6 +970,14 @@ fn declared(host: &HostShader, b: &Binding, register: u32) -> bool {
         1 => b.space == SAMPLER_SPACE && (register as usize) < host.static_samplers.len(),
         _ => false,
     }
+}
+
+/// The first resource `file` binds that the host does not declare for a stage translated as `host`.
+fn undeclared<'a>(file: &'a File, host: &HostShader) -> Option<&'a Binding> {
+    file.bindings.iter().find(|b| {
+        let unbounded = b.upper < b.lower || b.upper - b.lower >= 256;
+        unbounded || (b.lower..=b.upper).any(|r| !declared(host, b, r))
+    })
 }
 
 /// What the host declares for a stage translated as `host`, for the log.
@@ -1051,7 +1187,11 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
             }
         }
     } else {
-        o3_variant?
+        // (`takes` has asked for a translation with root constant buffers)
+        match rooted_file(base, host) {
+            Ok(rooted) => rooted,
+            Err(_) => o3_variant?,
+        }
     };
     let with = match with_views(host, &file.views) {
         Ok(with) => with,
@@ -1066,11 +1206,7 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
             return None;
         }
     };
-    let undeclared = file.bindings.iter().find_map(|b| {
-        let unbounded = b.upper < b.lower || b.upper - b.lower >= 256;
-        (unbounded || (b.lower..=b.upper).any(|r| !declared(&with, b, r))).then_some(b)
-    });
-    if let Some(b) = undeclared {
+    if let Some(b) = undeclared(file, &with) {
         REFUSED.fetch_add(1, Relaxed);
         tracing::warn!(
             hash,
@@ -1106,7 +1242,10 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
         .user_data
         .iter()
         .filter(|u| u.root == RootType::Table)
-        .map(|u| (u.slot, darner_shader::emit::EVERY_ENTRY))
+        .map(|u| u.slot)
+        // (a table read only through root constant buffers has no user data)
+        .chain(host.rooted.iter().map(|r| r.0))
+        .map(|slot| (slot, darner_shader::emit::EVERY_ENTRY))
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -1130,6 +1269,7 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
         digest = if file.digest_set { "set (the file's did not match)" } else { "kept" },
         structure_views = %views_text(&file.views),
         heap_structures = file.heap,
+        root_constant_buffers = %roots_text(&host.rooted),
         positions = if reads_positions(file) { "read" } else { "not read" },
         interface = %interface(host),
         "shader replaced"
@@ -1488,5 +1628,267 @@ mod env_tests {
         assert_eq!(named_folder(OsStr::new(r"D:\darner\shader-replace")), Some(PathBuf::from(r"D:\darner\shader-replace")));
         // Only spaces: as if unset, the default folders are looked for.
         assert_eq!(named_folder(OsStr::new("  ")), None);
+    }
+}
+
+/// The variants written for the translator's root constant buffers (`rooted/`).
+#[cfg(test)]
+mod rooted_tests {
+    use super::{Binding, File, Rooted, bindings, load, read, read_rooted, roots_text, rooted_file};
+    use darner_shader::emit::{HostShader, ROOT_CBV_SPACE, ROOTED_CBV, SLOT_TABLES, WHOLE_LIST};
+    use darner_shader::{Container, HwStage};
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    fn sources() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace")
+    }
+
+    /// The programs with such a variant, as `<hash>.<stage>`, by their `.rooted` files.
+    fn programs() -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(sources())
+            .expect("the replacement shaders")
+            .flatten()
+            .filter_map(|e| e.file_name().to_str()?.strip_suffix(".rooted").map(str::to_owned))
+            .collect();
+        names.sort();
+        assert!(!names.is_empty());
+        names
+    }
+
+    /// A folder of this test's own, removed with it.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Folder {
+            let dir = std::env::temp_dir().join(format!("darner-rooted-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Folder(dir)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The compiler `apps/darner/build.rs` takes: the one `DXC` names, else the newest of the
+    /// Windows Kits; none on a machine without either, where nothing compiled is checked.
+    fn dxc() -> Option<PathBuf> {
+        let named = std::env::var_os("DXC").map(PathBuf::from).filter(|p| p.is_file());
+        named.or_else(|| {
+            let kits = std::fs::read_dir(r"C:\Program Files (x86)\Windows Kits\10\bin").ok()?;
+            let mut found: Vec<PathBuf> =
+                kits.flatten().map(|v| v.path().join("x64").join("dxc.exe")).filter(|p| p.is_file()).collect();
+            found.sort();
+            found.pop()
+        })
+    }
+
+    /// Compiles source `from` to `to` as the build does (compute programs).
+    fn compile(dxc: &Path, from: &Path, to: &Path, heap: u32) {
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        let out = Command::new(dxc)
+            .args(["-nologo", "-T", "cs_6_6", "-E", "main", "-HV", "2021", "-O3", "-Qstrip_reflect", "-Qstrip_debug"])
+            .arg(format!("-DDARNER_VIEW_HEAP_SIZE={heap}u"))
+            .arg(from)
+            .arg("-Fo")
+            .arg(to)
+            .output()
+            .expect("dxc starts");
+        assert!(out.status.success(), "{}:\n{}", from.display(), String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// A folder as the build lays it out, with the programs that have such a variant.
+    fn built(name: &str, dxc: &Path) -> Folder {
+        let dir = Folder::new(name);
+        for program in programs() {
+            for (sub, heap) in [("", 1_000_000), ("heap-2097152", 2_097_152)] {
+                let file = format!("{program}.dxil");
+                compile(dxc, &sources().join(format!("{program}.hlsl")), &dir.0.join(sub).join(&file), heap);
+                let rooted = dir.0.join("rooted");
+                compile(dxc, &sources().join(format!("{program}.rooted.hlsl")), &rooted.join(sub).join(&file), heap);
+            }
+            let sidecar = format!("{program}.rooted");
+            std::fs::copy(sources().join(&sidecar), dir.0.join("rooted").join(&sidecar)).unwrap();
+        }
+        dir
+    }
+
+    fn host(rooted: &[(u8, u32)]) -> HostShader {
+        HostShader {
+            stage: HwStage::Cs,
+            dxil: Vec::new(),
+            user_data: Vec::new(),
+            samplers: Vec::new(),
+            static_samplers: Vec::new(),
+            root_cbvs: (0..rooted.len() as u8).map(|k| ROOTED_CBV + k).collect(),
+            root_srvs: Vec::new(),
+            root_uavs: Vec::new(),
+            root_indexed_views: Vec::new(),
+            half_views: Vec::new(),
+            half_accesses: 0,
+            lds_meetings: [0; 2],
+            constant_reads: Vec::new(),
+            slot_views: Vec::new(),
+            rooted: rooted.to_vec(),
+        }
+    }
+
+    fn file(name: &str, bindings: Vec<Binding>) -> File {
+        File {
+            path: name.into(),
+            bytes: Vec::new(),
+            digest_set: false,
+            bindings,
+            views: Vec::new(),
+            heap: false,
+            interface: None,
+            wide: None,
+            od: None,
+            rooted: None,
+        }
+    }
+
+    #[test]
+    fn a_sidecar_names_the_buffers_in_their_order() {
+        let dir = Folder::new("sidecar");
+        let path = dir.0.join("x.rooted");
+        let of = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            read_rooted(&path)
+        };
+        assert_eq!(of("# what\n128 1 18\n\n129 0 list # its list\n"), Ok(vec![(1, 18), (0, WHOLE_LIST)]));
+        for bad in [
+            "",
+            "# nothing\n",
+            "129 1 18\n",
+            "128 1 18\n130 0 list\n",
+            "128 1\n",
+            "128 1 18 2\n",
+            "128 256 18\n",
+            "128 1 all\n",
+            "128 1 4294967295\n",
+        ] {
+            assert!(of(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_variant_is_used_only_with_the_buffers_it_was_written_for() {
+        let binding = |kind, register| Binding { kind, space: ROOT_CBV_SPACE, lower: register, upper: register, structure: false };
+        let roots = vec![(1, 18), (0, 123), (0, WHOLE_LIST)];
+        let mut base = file("plain", Vec::new());
+        assert!(rooted_file(&base, &host(&roots)).is_err(), "no variant");
+        let variant = file("rooted", vec![binding(2, 128), binding(2, 130)]);
+        base.rooted = Some(Box::new(Rooted { file: variant, roots: roots.clone() }));
+        assert_eq!(rooted_file(&base, &host(&roots)).unwrap().path, Path::new("rooted"));
+        // Another order, one fewer, one more, another entry, none: the plain one.
+        for other in [
+            vec![(0, 123), (1, 18), (0, WHOLE_LIST)],
+            vec![(1, 18), (0, 123)],
+            vec![(1, 18), (0, 123), (0, WHOLE_LIST), (1, WHOLE_LIST)],
+            vec![(1, 19), (0, 123), (0, WHOLE_LIST)],
+            Vec::new(),
+        ] {
+            assert!(rooted_file(&base, &host(&other)).is_err(), "{}", roots_text(&other));
+        }
+        // The buffers, but not all it binds: a list read from memory the host does not declare,
+        // a buffer the translation does not read.
+        let rooted = base.rooted.as_mut().unwrap();
+        rooted.file.bindings.push(binding(4, u32::from(SLOT_TABLES)));
+        assert!(rooted_file(&base, &host(&roots)).is_err());
+        base.rooted.as_mut().unwrap().file.bindings.pop();
+        let mut unread = host(&roots);
+        unread.root_cbvs.retain(|&r| r != 130);
+        assert!(rooted_file(&base, &unread).is_err());
+    }
+
+    /// A variant is its plain source with other bindings: from the immediate samplers on, the
+    /// two are the same but for what read the lists from memory and nothing calls.
+    #[test]
+    fn a_variant_differs_from_the_plain_source_in_its_bindings_alone() {
+        for program in programs() {
+            let text = |name: String| std::fs::read_to_string(sources().join(name)).unwrap().replace('\r', "");
+            let code = |text: &str| -> Vec<String> {
+                let at = text.find("SamplerState s0").expect("the immediate samplers");
+                let mut lines: Vec<String> = text[at..].lines().map(str::to_owned).collect();
+                if let Some(at) = lines.iter().position(|l| l.starts_with("uint table_word_at(")) {
+                    lines.drain(at..at + 5);
+                }
+                lines.retain(|l| !l.contains("const uint t1Base"));
+                lines
+            };
+            let plain = text(format!("{program}.hlsl"));
+            assert!(!code(&plain).iter().any(|l| l.contains("table_word_at") || l.contains("t1Base")), "{program}");
+            assert_eq!(code(&plain), code(&text(format!("{program}.rooted.hlsl"))), "{program}");
+        }
+    }
+
+    #[test]
+    fn a_compiled_variant_binds_the_buffers_its_sidecar_names() {
+        let Some(dxc) = dxc() else { return };
+        let dir = built("registers", &dxc);
+        for program in programs() {
+            let roots = read_rooted(&sources().join(format!("{program}.rooted"))).unwrap();
+            for sub in ["rooted", "rooted/heap-2097152"] {
+                let ((..), file) = load(&dir.0.join(sub).join(format!("{program}.dxil"))).unwrap();
+                let mut cbvs: Vec<u32> = file
+                    .bindings
+                    .iter()
+                    .filter(|b| b.space == ROOT_CBV_SPACE)
+                    .map(|b| {
+                        assert_eq!((b.kind, b.lower), (2, b.upper), "{program}: {b}");
+                        b.lower
+                    })
+                    .collect();
+                cbvs.sort_unstable();
+                let named: Vec<u32> = (0..roots.len() as u32).map(|k| u32::from(ROOTED_CBV) + k).collect();
+                assert_eq!(cbvs, named, "{program} ({sub})");
+            }
+        }
+    }
+
+    #[test]
+    fn a_folder_attaches_its_variants_and_keeps_the_plain_one_without_a_sidecar() {
+        let Some(dxc) = dxc() else { return };
+        let dir = built("folder", &dxc);
+        let files = read(&dir.0).unwrap();
+        assert_eq!(files.len(), programs().len());
+        assert!(files.values().all(|f| f.wide.is_some() && f.rooted.as_ref().is_some_and(|r| r.file.wide.is_some())));
+        // A sidecar that does not read, and one taken away: the plain ones alone.
+        for (k, program) in programs().iter().enumerate() {
+            let sidecar = dir.0.join("rooted").join(format!("{program}.rooted"));
+            if k == 0 { std::fs::write(sidecar, "128 1\n").unwrap() } else { std::fs::remove_file(sidecar).unwrap() }
+        }
+        let files = read(&dir.0).unwrap();
+        assert!(files.len() == programs().len() && files.values().all(|f| f.wide.is_some() && f.rooted.is_none()));
+    }
+
+    /// `DARNER_ROOTED_SAVED=<folder>` (a run's `DARNER_SHADER_SAVE`, with the programs as the
+    /// title gave them): each sidecar is what the translator chooses for its program on an
+    /// NVIDIA card, and the compiled variant binds nothing else than that translation. Run it
+    /// alone: it sets the host's kind for the whole process.
+    #[test]
+    fn saved_programs_are_translated_with_the_buffers_their_sidecars_name() {
+        let Some(saved) = std::env::var_os("DARNER_ROOTED_SAVED").map(PathBuf::from) else { return };
+        darner_shader::emit::set_host_max_wave(32);
+        darner_shader::emit::set_host_nvidia(true);
+        let dir = built("saved", &dxc().expect("dxc"));
+        let files = read(&dir.0).unwrap();
+        let mut wrong = Vec::new();
+        for program in programs() {
+            let bytes = std::fs::read(saved.join(format!("{program}.cdxil"))).unwrap();
+            assert_eq!(blake3::hash(&bytes).to_hex()[..16], program[..16]);
+            assert!(bindings(&Container::parse(&bytes).unwrap()).is_ok());
+            let host = darner_shader::emit::with_rooted(true, || darner_shader::emit::translate(&bytes)).unwrap();
+            eprintln!("{program}: {} | {}", roots_text(&host.rooted), super::interface(&host));
+            let (hash, _) = program.split_once('.').unwrap();
+            if let Err(why) = rooted_file(&files[&(hash.to_owned(), "compute")], &host) {
+                wrong.push(format!("{program}: {why}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }

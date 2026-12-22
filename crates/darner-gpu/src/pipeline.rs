@@ -173,7 +173,12 @@ impl Shader {
         if !plain || t.host.rooted.is_empty() {
             return Some(t);
         }
-        let make = || crate::shader_cache::unrooted(|| translate(&self.container, quad)).ok();
+        let make = || {
+            let mut plain = crate::shader_cache::unrooted(|| translate(&self.container, quad)).ok()?;
+            // (a replaced program's is its replacement that reads the lists)
+            plain.replaced = t.replaced && crate::shader_replace::apply(&self.hash, self.stage, &mut plain.host).is_some();
+            Some(plain)
+        };
         self.plain[usize::from(quad)].get_or_init(make).as_ref()
     }
 
@@ -185,6 +190,11 @@ impl Shader {
             || {
                 let zone = darner_tracy::zone!("shader translation", "{} {}", self.stage, self.hash);
                 let mut done = translate(&self.container, false);
+                // Root constant buffers its replacement was not written for: without them, for
+                // the replacement that reads the tables' lists.
+                if done.as_ref().is_ok_and(|t| !crate::shader_replace::takes(&self.hash, self.stage, &t.host)) {
+                    done = crate::shader_cache::unrooted(|| translate(&self.container, false));
+                }
                 drop(zone);
                 // A program that does not translate, with a replacement whose interface is made
                 // from the console layout (`shader_replace::without_translation`).

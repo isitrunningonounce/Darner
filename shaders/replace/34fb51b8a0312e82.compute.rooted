@@ -1,0 +1,8 @@
+# The root constant buffers 34fb51b8a0312e82.compute.rooted.hlsl reads, as the translator chooses them:
+# register (b, space1), root parameter, entry of its table (byte offset / 32) or its whole list
+128 1 28
+129 0 120
+130 0 123
+131 1 27
+132 1 list
+133 0 list

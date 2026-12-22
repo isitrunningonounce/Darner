@@ -11,7 +11,11 @@
 //! sources: each `<16 hex>.<stage>.hlsl` into `<16 hex>.<stage>.dxil` when
 //! that is missing or older than the source, any include (`*.hlsli`, `*.h`
 //! under `shaders/`), or the compiler; and a `.views` or `.interface` file
-//! beside a source of the same name is copied beside the output. A file that fails,
+//! beside a source of the same name is copied beside the output. A source
+//! `<16 hex>.<stage>.rooted.hlsl`, the variant of one that reads its tables through the
+//! translator's root constant buffers, is compiled the same way into `rooted/`, under the
+//! program's own name, and the `<16 hex>.<stage>.rooted` that names those buffers copied beside
+//! it; neither goes without the other or without the plain source. A file that fails,
 //! is misnamed, or names no source, and a subdirectory under
 //! `shaders/replace`, fails the build.
 //!
@@ -180,10 +184,14 @@ fn bundle_replacements() {
             // `<16 hex>.<stage>.<kind>`: kept when `<16 hex>.<stage>.hlsl` is a source.
             let mut parts = name.splitn(3, '.');
             let (Some(hash), Some(stage)) = (parts.next(), parts.next()) else { continue };
-            if !sources.join(format!("{hash}.{stage}.hlsl")).is_file() {
+            let rel = path.strip_prefix(base).expect("under the folder").to_string_lossy().replace('\\', "/");
+            // (`rooted/`: also when `<16 hex>.<stage>.rooted.hlsl` is.)
+            let rooted = rel.starts_with("rooted/");
+            if !sources.join(format!("{hash}.{stage}.hlsl")).is_file()
+                || rooted && !sources.join(format!("{hash}.{stage}.rooted.hlsl")).is_file()
+            {
                 continue;
             }
-            let rel = path.strip_prefix(base).expect("under the folder").to_string_lossy().replace('\\', "/");
             into.push((rel, path));
         }
     }
@@ -275,7 +283,7 @@ fn modified(path: &Path) -> Option<SystemTime> {
 }
 
 /// Walks `dir` for the shaders' inputs: a rerun line for every file the
-/// compile reads (sources, includes, and the `.views`/`.interface` copies),
+/// compile reads (sources, includes, and the `.views`/`.interface`/`.rooted` copies),
 /// and the newest include's modification time, since every `.hlsl` output
 /// depends on any include.
 fn shader_inputs(dir: &Path, newest: &mut Option<SystemTime>) {
@@ -288,7 +296,7 @@ fn shader_inputs(dir: &Path, newest: &mut Option<SystemTime>) {
         let Some(kind) = path.extension().and_then(|e| e.to_str()) else {
             continue;
         };
-        if !matches!(kind, "hlsl" | "hlsli" | "h" | "views" | "interface") {
+        if !matches!(kind, "hlsl" | "hlsli" | "h" | "views" | "interface" | "rooted") {
             continue;
         }
         println!("cargo:rerun-if-changed={}", path.display());
@@ -433,9 +441,14 @@ fn replacements() {
         else {
             continue;
         };
-        if !matches!(kind, "hlsl" | "views" | "interface") {
+        if !matches!(kind, "hlsl" | "views" | "interface" | "rooted") {
             continue;
         }
+        // The variant for root constant buffers: `<name>.rooted.hlsl`, with `<name>.rooted`.
+        let (name, rooted) = match name.strip_suffix(".rooted") {
+            Some(plain) if kind == "hlsl" => (plain, true),
+            _ => (name, kind == "rooted"),
+        };
         let Some(profile) = profile(name) else {
             failed.push(format!("{}: not named <16 hex digits>.<compute|pixel|vertex|mesh>.{kind}", path.display()));
             continue;
@@ -444,7 +457,7 @@ fn replacements() {
         if kind != "hlsl" {
             // A `.views`/`.interface` is data for the `.hlsl` of the same
             // name (the stem): one without it would be copied for nothing.
-            let source = sources.join(format!("{name}.hlsl"));
+            let source = sources.join(if rooted { format!("{name}.rooted.hlsl") } else { format!("{name}.hlsl") });
             if !source.is_file() {
                 failed.push(format!(
                     "{}: no source named {}",
@@ -453,7 +466,9 @@ fn replacements() {
                 ));
                 continue;
             }
-            let to = out.join(format!("{name}.{kind}"));
+            let dir = if rooted { out.join("rooted") } else { out.clone() };
+            std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+            let to = dir.join(format!("{name}.{kind}"));
             if modified(&to) < from
                 && let Err(e) = std::fs::copy(path, &to)
             {
@@ -461,11 +476,19 @@ fn replacements() {
             }
             continue;
         }
+        if rooted {
+            let missing = [format!("{name}.rooted"), format!("{name}.hlsl")].into_iter().find(|f| !sources.join(f).is_file());
+            if let Some(missing) = missing {
+                failed.push(format!("{}: no {missing} beside it", path.display()));
+                continue;
+            }
+        }
+        let out = if rooted { out.join("rooted") } else { out.clone() };
         let source = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let uses_layout = source.lines().any(|line| {
             line.trim_start().starts_with("#include") && line.contains("view_heap_layout.hlsli")
         });
-        let needs_nvidia_od = name == "191ecaed66eea3b1.compute";
+        let needs_nvidia_od = name == "191ecaed66eea3b1.compute" && !rooted;
         let variants: Vec<(PathBuf, Option<u32>, &str)> = [
             (out.clone(), uses_layout.then_some(1_000_000), "-O3"),
         ]
