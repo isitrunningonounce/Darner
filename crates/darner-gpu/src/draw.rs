@@ -102,7 +102,7 @@ thread_local! {
 /// The pixel shaders of the title's decoration bake, by the first 16 hex
 /// digits of their hash as the frame listings print it. They draw into a
 /// 256x256 corner of 2048x2048 targets and name no texture in a table.
-pub(crate) const BAKE_PIXEL_SHADERS: [&str; 12] = [
+pub(crate) const BAKE_PIXEL_SHADERS: [&str; 54] = [
     // The decoration bake
     "c0a7fe77b1862e10",
     "0d1575a396dfe513",
@@ -119,6 +119,52 @@ pub(crate) const BAKE_PIXEL_SHADERS: [&str; 12] = [
     "1b86ffadd1d70850",
     "8919e24c5ce2816a",
     "2a0d503ba0532798",
+    // The rest of the decoration passes, every form the title makes of them (its names:
+    // `PS_BakeDecorations_*`, `PS_DecorationBlend_*`): makeup, tattoos and dirt drawn into a
+    // character's own textures once. With a wait budget (`DARNER_PIPELINE_WAIT_MS`; without one
+    // every pipeline is waited for) a form still being made lost its draw.
+    "e57d240d1baab608",
+    "819a731eb173f901",
+    "73b3a9e731ff74ec",
+    "d6e34b82b70b7bb6",
+    "e0325f8621199653",
+    "951789120fafbfc2",
+    "89d63694dad16a7f",
+    "0007edff6531e906",
+    "0edaccc882262826",
+    "9b19067e90874b86",
+    "f2aacabaff629be6",
+    "561eb40c32c83e89",
+    "f4b4190e3c1a1ee8",
+    "9b6da9769b446f0b",
+    "0ba011716ffeeff1",
+    "ebb46885f9c0677a",
+    "ed2c3ec8892c3a1f",
+    "8864c47ffa13f837",
+    "24689a09d874e051",
+    "6af07ef558e10482",
+    "897b94d801cf1470",
+    "8074d76d7f0c03e9",
+    "eeca340eabccfa6c",
+    "e9c0e0dcbdf8a2c6",
+    "200e5eb0cebbf140",
+    "a30d910f4941e4b6",
+    "cb4ff74d9289b601",
+    "59da4aa0a65c6016",
+    "f657695476238bc5",
+    "7a82c2fbe6210cac",
+    "3d06b40b32f88686",
+    "fa455c8a3c32577b",
+    "3964e455e27fddc9",
+    "6f6a36032a2d216d",
+    "b948b9d8a45811ee",
+    "994eedc5d4fa1201",
+    "2f973dc467bf0cab",
+    "22d21ee7c2852275",
+    "f02418839edb2650",
+    "5c472b7d17c39392",
+    "bcc8d92a0bd59d1c",
+    "8cc145f51766de80",
 ];
 
 // A buffer range a shader names through an unordered access view is given
