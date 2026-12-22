@@ -1996,9 +1996,14 @@ pub(crate) fn total(counter: &std::sync::atomic::AtomicU64, taken: &std::sync::a
 /// From a submission's call into [`Host::submit`] (before its idle sweep) to
 /// where its preparing starts, in microseconds since the start, summed over
 /// submitting threads: the sweep, the submission lock's wait and the steps
-/// before the preparing. One add a submission, while the benchmark record is
-/// on.
+/// before the preparing. One add a submission, for the benchmark record and
+/// the hitch line ([`long_frame`]).
 pub(crate) static SUBMIT_BEFORE_PREP_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// In the swap chain's `Present`, in microseconds since the start, whichever
+/// thread called it (the title's, or frame generation's pacer), for the hitch
+/// line ([`long_frame`]); nothing zeroes it.
+pub(crate) static PRESENT_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Since when the card has had nothing of ours queued on either host queue
 /// ([`now_us`] plus one), while the clock's watchers have seen it so and no
@@ -11310,8 +11315,8 @@ impl Host {
         // The profiler's zones of the stages from here to the return.
         let _zones = crate::submitzones::submission();
         crate::submitzones::to(crate::submitzones::Place::Sweep);
-        // The benchmark record's time before the preparing ([`SUBMIT_BEFORE_PREP_US`]).
-        let bench_called = crate::bench::on().then(std::time::Instant::now);
+        // The time before the preparing ([`SUBMIT_BEFORE_PREP_US`]).
+        let submit_called = std::time::Instant::now();
         self.sweep(late);
         crate::submitzones::to(crate::submitzones::Place::Lock);
         let active = enter_submit_guard();
@@ -11395,10 +11400,8 @@ impl Host {
         // The ranges shaders write are counted for it (with the relay).
         crate::shadow::preparing(this_submission);
         let started = std::time::Instant::now();
-        if let Some(called) = bench_called {
-            let before = started.saturating_duration_since(called).as_micros() as u64;
-            SUBMIT_BEFORE_PREP_US.fetch_add(before, Ordering::Relaxed);
-        }
+        let before_prep = started.saturating_duration_since(submit_called).as_micros() as u64;
+        SUBMIT_BEFORE_PREP_US.fetch_add(before_prep, Ordering::Relaxed);
         #[cfg(feature = "diagnostics")]
         let (lock, before) = ((locked - called).as_micros() as u64, (started - locked).as_micros() as u64);
         #[cfg(feature = "diagnostics")]
@@ -17935,6 +17938,8 @@ impl Host {
             // come back here): status 0.
             let call_us = call_began.map(|at| at.elapsed().as_micros() as u64);
             p.meter.bench_row(self, frame_log::Presented { present: frame, first: 0, retry: None, call_us });
+            // How many of its own presents wait is not counted.
+            long_frame::PRESENT_AIR.store(long_frame::AIR_UNKNOWN, Ordering::Relaxed);
             p.meter.frame(p.hwnd);
             return Some(false);
         }
@@ -18089,7 +18094,9 @@ impl Host {
                 let _zone = darner_tracy::zone!("swap chain Present");
                 let called = std::time::Instant::now();
                 if streamline {
+                    let hook = std::time::Instant::now();
                     crate::slfg::before_present(crate::reflex::presenting(), [width, height]);
+                    long_frame::HOOKS_US.fetch_add(hook.elapsed().as_micros() as u64, Ordering::Relaxed);
                 }
                 // `DARNER_PACE`: right after the refresh the frame is due at, with no tearing.
                 let paced = !streamline && crate::refreshpace::on() && crate::refreshpace::wait(&p.swap_chain, crate::refreshpace::scene(crate::draw::drawn()));
@@ -18100,7 +18107,10 @@ impl Host {
                 if !streamline {
                     self.wait_present_queue_for_graphics();
                 }
+                long_frame::PRESENT_AIR.store(air, Ordering::Relaxed);
+                let present_began = std::time::Instant::now();
                 let result = p.swap_chain.Present(0, if paced { DXGI_PRESENT(0) } else { present_flags() });
+                PRESENT_US.fetch_add(present_began.elapsed().as_micros() as u64, Ordering::Relaxed);
                 if !streamline {
                     self.signal_present_queue();
                 }
@@ -18109,7 +18119,9 @@ impl Host {
                     crate::refreshpace::presented();
                 }
                 if streamline {
+                    let hook = std::time::Instant::now();
                     crate::slfg::after_present();
+                    long_frame::HOOKS_US.fetch_add(hook.elapsed().as_micros() as u64, Ordering::Relaxed);
                 }
                 if flown != 0 {
                     present_ahead(flown, air, called.elapsed());

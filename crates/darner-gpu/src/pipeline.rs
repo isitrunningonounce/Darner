@@ -1057,6 +1057,13 @@ pub fn holding_input() -> bool {
     make::holding_input()
 }
 
+/// Since the start: microseconds title threads waited for pipelines
+/// (`make::blocked_us`), and pipelines loaded or compiled on any thread
+/// (`make::made_so_far`).
+pub(crate) fn wait_totals() -> [u64; 2] {
+    [make::blocked_us(), make::made_so_far()]
+}
+
 /// Holds the calling title thread until every queued pipeline is made
 /// (`make::wait_until_all_made`).
 pub fn wait_until_all_made() {

@@ -1410,6 +1410,10 @@ unsafe impl Send for NgxFeature {}
 unsafe impl Sync for NgxFeature {}
 
 static PRESENTING: Mutex<Option<Presenting>> = Mutex::new(None);
+/// Microseconds the title's present waited for [`PRESENTING`] (which the
+/// pacer holds while it shows a picture) since the start, for the hitch line
+/// (`crate::host`'s `long_frame`); nothing zeroes it.
+pub(crate) static LOCK_WAIT_US: AtomicU64 = AtomicU64::new(0);
 
 /// Told when [`Presenting::waiting`] gains a picture.
 static WAITING: Condvar = Condvar::new();
@@ -1692,8 +1696,11 @@ impl Presenting {
 
     fn present(&self) {
         let _zone = darner_tracy::zone!("frame generation: swap chain Present");
+        let called = Instant::now();
         // SAFETY: our swap chain, whose current buffer a list on the queue writes.
-        crate::host::presented(unsafe { self.swap_chain.Present(0, crate::host::present_flags()) });
+        let result = unsafe { self.swap_chain.Present(0, crate::host::present_flags()) };
+        crate::host::PRESENT_US.fetch_add(called.elapsed().as_micros() as u64, Relaxed);
+        crate::host::presented(result);
         PRESENTED.fetch_add(1, Relaxed);
     }
 
@@ -2336,7 +2343,9 @@ pub(crate) fn present(
         // Off, and nothing of ours is left.
         return false;
     }
+    let lock_asked = Instant::now();
     let mut presenting = held(&PRESENTING);
+    LOCK_WAIT_US.fetch_add(lock_asked.elapsed().as_micros() as u64, Relaxed);
     let _zone = darner_tracy::zone!("frame generation: present");
     let each = switch(&mut presenting, host, swap_chain, (window, format), target);
     if each == 0 {

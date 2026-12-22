@@ -53,9 +53,10 @@
 //!   to the copy queue ahead of the next host submission, which runs behind
 //!   them (`Host::pieces_send`, [`take`]). Upload bytes waiting are bounded
 //!   ([`MOST`]): a making past the bound waits for a submission to take
-//!   them, at most a second. The table's lock protects the table: upload
-//!   memory is made with no lock held and installed under the lock
-//!   afterwards ([`upload`]).
+//!   them, at most a second; once one waited that long for nothing, none
+//!   waits again until a submission took them.
+//!   The table's lock protects the table: upload memory is made with no
+//!   lock held and installed under the lock afterwards ([`upload`]).
 //! - **A piece lives as long as its buffer object.** It is made where the
 //!   title makes the object's resource (`gbuf_create_resource`) and
 //!   released where the title ends it: `gbuf_release`, which every buffer
@@ -297,6 +298,11 @@ struct State {
     /// Copies waiting for the next submission, and their bytes.
     copies: Vec<crate::host::CopyUp>,
     bytes: u64,
+    /// The bytes there when a making had waited its whole second for a
+    /// submission and none came: the next ones do not wait, until a
+    /// submission takes the copies ([`State::take_waiting`]) or the bound's
+    /// worth has come on top.
+    gave_up: Option<u64>,
     upload: Option<Upload>,
     next_id: u64,
     large_made: u64,
@@ -306,12 +312,28 @@ struct State {
 // only by the thread that cut its range.
 unsafe impl Send for State {}
 
+impl State {
+    /// Whether `len` more upload bytes wait for a submission first: past the
+    /// bound, with bytes there to be taken, or past it again since a wait
+    /// was given up: one wait for each bound's worth, not one an upload.
+    fn must_wait(&self, len: u64) -> bool {
+        self.bytes > 0 && self.bytes + len > MOST + self.gave_up.unwrap_or(0)
+    }
+
+    /// A submission takes the copies: them, and the bytes that waited.
+    fn take_waiting(&mut self) -> (Vec<crate::host::CopyUp>, u64) {
+        self.gave_up = None;
+        (std::mem::take(&mut self.copies), std::mem::take(&mut self.bytes))
+    }
+}
+
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// Lock-free mirrors of `State::copies` non-empty and the earliest
 /// `State::resting` submission number so [`take`] skips `STATE` when idle.
 static HAS_COPIES: AtomicBool = AtomicBool::new(false);
 static NEXT_REST: AtomicU64 = AtomicU64::new(u64::MAX);
-/// Signalled when a submission took what waited.
+/// Signalled when a submission took what waited, and when a wait for one ran
+/// out ([`wait_for_room`]).
 static DRAINED: Condvar = Condvar::new();
 
 fn state() -> std::sync::MutexGuard<'static, Option<State>> {
@@ -826,22 +848,35 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
     HAS_COPIES.store(true, Ordering::Release);
 }
 
+/// Microseconds makings waited in [`wait_for_room`] since the start, for the
+/// hitch line (`crate::host`'s `long_frame`); nothing zeroes it.
+pub(crate) static ROOM_WAIT_US: AtomicU64 = AtomicU64::new(0);
+
 /// Waits, if upload bytes over the bound wait for a submission, until one
-/// took them (at most a second, counted); then counts `len` with them.
+/// took them (at most a second, counted); then counts `len` with them. A
+/// wait that ran out ends the others too, and none waits again until a
+/// submission took the bytes ([`State::must_wait`]): while none comes, each
+/// upload would otherwise stand its own second.
 fn wait_for_room(len: u64) {
     let mut g = state();
-    let busy = |g: &Option<State>| g.as_ref().is_some_and(|s| s.bytes > 0 && s.bytes + len > MOST);
+    let busy = |g: &Option<State>| g.as_ref().is_some_and(|s| s.must_wait(len));
     if busy(&g) {
         add(WAITS, 1);
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        let began = std::time::Instant::now();
+        let until = began + std::time::Duration::from_secs(1);
         while busy(&g) {
             let left = until.saturating_duration_since(std::time::Instant::now());
             if left.is_zero() {
                 add(WAIT_TIMEOUTS, 1);
+                if let Some(s) = g.as_mut() {
+                    s.gave_up = Some(s.bytes);
+                }
+                DRAINED.notify_all();
                 break;
             }
             g = DRAINED.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner()).0;
         }
+        ROOM_WAIT_US.fetch_add(began.elapsed().as_micros() as u64, Relaxed);
     }
     g.get_or_insert_with(State::default).bytes += len;
 }
@@ -863,10 +898,8 @@ pub(crate) fn take() -> Vec<crate::host::CopyUp> {
     let mut g = state();
     let Some(s) = g.as_mut() else { return Vec::new() };
     let settled_drop = s.settle();
-    let copies = std::mem::take(&mut s.copies);
+    let (copies, had) = s.take_waiting();
     HAS_COPIES.store(false, Ordering::Release);
-    let had = s.bytes;
-    s.bytes = 0;
     drop(g);
     if !settled_drop.is_empty() {
         crate::host::reap_now(0, settled_drop);
@@ -1548,5 +1581,38 @@ pub(crate) fn report(frames: f64) {
         for line in std::mem::take(&mut *OVER_NAMED.lock().unwrap_or_else(|e| e.into_inner())).iter() {
             tracing::debug!("  pieces, a buffer object made over bytes of a live piece: {line}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_upload_past_the_bound_waits_only_with_bytes_to_be_taken() {
+        let mut s = State::default();
+        assert!(!s.must_wait(MOST + 1), "nothing there that a submission could take");
+        s.bytes = MOST - 1;
+        assert!(!s.must_wait(1));
+        assert!(s.must_wait(2));
+    }
+
+    #[test]
+    fn after_a_wait_ran_out_none_waits_until_the_copies_are_taken_or_as_many_more_came() {
+        let mut s = State { bytes: MOST, ..State::default() };
+        assert!(s.must_wait(1));
+        s.gave_up = Some(s.bytes);
+        assert!(!s.must_wait(1));
+        // The next upload is counted with the rest and does not wait either.
+        s.bytes += 1;
+        assert!(!s.must_wait(1));
+        // Until as much again has come with no submission.
+        assert!(!s.must_wait(MOST - 1));
+        assert!(s.must_wait(MOST));
+        assert_eq!(s.take_waiting().1, MOST + 1);
+        assert_eq!(s.bytes, 0);
+        // Taken: the bound holds again.
+        s.bytes = MOST;
+        assert!(s.must_wait(1));
     }
 }

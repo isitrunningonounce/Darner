@@ -229,6 +229,11 @@ fn gate() -> &'static Gate {
     g
 }
 
+/// Microseconds compiles waited to be let start (or to be put off) since the
+/// start, all threads, for the hitch line (`crate::host`'s `long_frame`);
+/// nothing zeroes it. A wait is counted when it ends.
+pub(crate) static WAITED_US: AtomicU64 = AtomicU64::new(0);
+
 /// A compile that may run; dropping it (the compile is over, made or not)
 /// measures it and lets a waiting one start.
 pub(crate) struct Permit {
@@ -265,6 +270,7 @@ pub(crate) fn begin(name: &str) -> Option<Permit> {
             if waited {
                 state.waited += 1;
                 state.waited_ms += began.elapsed().as_millis() as u64;
+                WAITED_US.fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
             }
             return Some(Permit { id });
         }
@@ -282,6 +288,7 @@ pub(crate) fn begin(name: &str) -> Option<Permit> {
             if waited {
                 state.waited += 1;
                 state.waited_ms += began.elapsed().as_millis() as u64;
+                WAITED_US.fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
             }
             state.deferred += 1;
             drop(state);

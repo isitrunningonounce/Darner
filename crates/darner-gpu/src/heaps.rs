@@ -45,13 +45,14 @@
 //! **Made ahead** (`DARNER_HEAP_AHEAD`, on; `=0` as before). When a cut
 //! leaves a kind's heaps with less free room than its line (its recent use
 //! over [`LEAD_MS`], between [`AHEAD_LOW`] and two heaps) and fewer empty
-//! heaps than its spares, the worker `darner-heap-ahead` (below normal
-//! priority) makes the next heap and installs it empty, so the take that
-//! would have made it on a frame thread finds room. One making of a kind
-//! at a time: a take short of room while another makes one waits for it (a
-//! second at most) and looks again. A kind that grew twice within a minute
-//! keeps two empty heaps; the upload kind keeps every heap while they hold
-//! at most [`UPLOAD_BOUND`], and [`UPLOAD_STOCK`] of them are made when the
+//! heaps than its spares, the worker `darner-heap-ahead` makes the next heap
+//! and installs it empty, so the take that would have made it on a frame
+//! thread finds room. One making of a kind at a time: a take short of room
+//! while another makes one waits for it (a second at most) and looks again.
+//! So the worker runs at normal priority: below it, on a busy processor, a
+//! draw would wait for a thread that gets no time.
+//! A kind that grew twice within a minute keeps two empty heaps; the upload
+//! kind keeps every heap while they hold at most [`UPLOAD_BOUND`], and [`UPLOAD_STOCK`] of them are made when the
 //! worker starts. A card heap is made ahead only while the card's use stays
 //! under its target with it, and (with give-back on) not near its budget.
 //!
@@ -344,17 +345,25 @@ fn cut(kind: Kind, len: u64) -> Cut {
     if pool.refused { Cut::Refused } else { Cut::NoRoom }
 }
 
+/// Microseconds since the start, for the hitch line (`crate::host`'s
+/// `long_frame`); nothing zeroes them. Heaps made by the takes that needed
+/// them, and takes that waited for another making ([`making_turn`]); what
+/// the worker makes ahead is in neither.
+pub(crate) static DEMAND_US: AtomicU64 = AtomicU64::new(0);
+pub(crate) static WAITED_US: AtomicU64 = AtomicU64::new(0);
+
 /// A new heap of `kind`, installed with its first piece of `len` bytes cut
 /// from it ([`take`]); `None` (said once) where the driver refuses it.
 #[track_caller]
 fn make(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usize, u64)> {
-    let timed = ahead().then(std::time::Instant::now);
     if ahead() || give_back() {
         note_grown(kind);
     }
+    let began = std::time::Instant::now();
     let made = create(device, kind, "a heap of placed buffers");
-    if let Some(began) = timed {
-        let ns = began.elapsed().as_nanos() as u64;
+    let ns = began.elapsed().as_nanos() as u64;
+    DEMAND_US.fetch_add(ns / 1000, Ordering::Relaxed);
+    if ahead() {
         a_add(A_DEMAND, 1);
         a_add(A_DEMAND_NS, ns);
         A_LONGEST.fetch_max(ns, Ordering::Relaxed);
@@ -795,8 +804,10 @@ fn making_turn(kind: Kind) -> Option<MakingGuard> {
     while m[k] && began.elapsed() < TURN_WAIT {
         m = MADE.wait_timeout(m, std::time::Duration::from_millis(50)).unwrap_or_else(|e| e.into_inner()).0;
     }
+    let ns = began.elapsed().as_nanos() as u64;
+    WAITED_US.fetch_add(ns / 1000, Ordering::Relaxed);
     a_add(A_WAITED, 1);
-    a_add(A_WAITED_NS, began.elapsed().as_nanos() as u64);
+    a_add(A_WAITED_NS, ns);
     if m[k] {
         a_add(A_GAVE_UP, 1);
         return Some(MakingGuard(usize::MAX));
@@ -859,13 +870,8 @@ fn ahead_want(kind: Kind) {
 
 const KINDS: [Kind; 4] = [Kind::Card, Kind::Upload, Kind::ReadBack, Kind::Shared];
 
+/// At normal priority: draws wait for its makings ([`making_turn`]).
 fn ahead_worker() {
-    #[cfg(windows)]
-    // SAFETY: the calling thread's pseudo handle.
-    unsafe {
-        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    }
     if ahead() {
         upload_stock();
     }
