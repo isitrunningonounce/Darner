@@ -302,6 +302,11 @@ pub(crate) fn begin(name: &str) -> Option<Permit> {
     }
 }
 
+/// Bytes one compile is expected to take now ([`Estimator::expected`]).
+pub(crate) fn expected_now() -> u64 {
+    gate().state.lock().unwrap_or_else(|e| e.into_inner()).estimator.expected()
+}
+
 /// The process's memory: private bytes (committed, ours alone) and the
 /// working set.
 #[derive(Clone, Copy, Default)]

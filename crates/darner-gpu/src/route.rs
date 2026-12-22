@@ -67,7 +67,7 @@
 //! step counts no body.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 /// In the title's image: the pointer to the player's entity.
@@ -639,6 +639,26 @@ pub fn camera_busy() -> bool {
             .is_some_and(|r| r.camera.is_some())
 }
 
+/// When F1's benchmark last asked whether pipelines are made, or its route was
+/// last stepped (`crate::host::now_ms`; 0: never).
+static BENCHMARK_AT: AtomicU64 = AtomicU64::new(0);
+
+fn note_benchmark() {
+    BENCHMARK_AT.store(crate::host::now_ms().max(1), Ordering::Relaxed);
+}
+
+/// Whether F1's benchmark settles or flies its route: it did within the last
+/// 10 s (both are looked at every pad poll; the time covers the change from
+/// one to the other). What only fills idle time pauses meanwhile
+/// (`crate::pipeline`, `DARNER_EARLY_PIPELINES`).
+pub(crate) fn benchmark_runs() -> bool {
+    benchmark_runs_at(BENCHMARK_AT.load(Ordering::Relaxed), crate::host::now_ms())
+}
+
+fn benchmark_runs_at(last: u64, now: u64) -> bool {
+    last != 0 && now.saturating_sub(last) < 10_000
+}
+
 /// Starts flying `route` in this process; false when a driven run is still
 /// there (take or stop it first).
 pub fn drive(route: Route, how: Drive) -> bool {
@@ -713,13 +733,15 @@ pub(crate) fn driven_step(frame: Option<u64>) {
     let Some(run) = slot.as_mut() else {
         return;
     };
+    note_benchmark();
     let image = crate::remote::title_image().map(|(base, _)| base);
     advance(run, image, frame, Instant::now());
 }
 
 /// Whether pipelines are still queued or being made (the benchmark waits
-/// for none before it measures).
+/// for none before it measures; that it asks is noted, [`benchmark_runs`]).
 pub fn pipelines_busy() -> bool {
+    note_benchmark();
     crate::pipeline::driver_busy()
 }
 
@@ -965,6 +987,13 @@ mod tests {
     use super::*;
 
     const ROUTE: &str = "# name: t\n# part: fast 1.0 3.0\n# part: slow 3.0 4.0\n0.00 0 0 10 8.0  # start\n2.00 20 0 10\n4.00 20 10 12 8.0\n";
+
+    #[test]
+    fn the_benchmark_runs_until_ten_seconds_after_its_last_look() {
+        assert!(!benchmark_runs_at(0, 5_000), "never");
+        assert!(benchmark_runs_at(1, 5_000));
+        assert!(!benchmark_runs_at(1, 10_001));
+    }
 
     #[test]
     fn a_route_is_read_raised_and_followed() {

@@ -60,6 +60,11 @@ const CATALOG_BUFFER_CAPACITY: usize = 64 * 1024;
 const QUADS_FILE: &str = "quad-pipelines.txt";
 /// The keys of the graphics pipelines a draw actually used, a line each.
 const DRAWN_FILE: &str = "drawn-pipelines.txt";
+/// The preload's (the app's `preload.rs`): the pipelines that took a second or
+/// more to make (`<key> <ms>`, appended to by every preload), and those that
+/// ended the process that made them (`<key> <why>`).
+const SLOW_FILE: &str = "slow-pipelines.txt";
+const BAD_FILE: &str = "warm-bad.txt";
 
 /// The stages a record names, by their number in it.
 const STAGES: [&str; 8] = ["vertex", "pixel", "domain", "hull", "geometry", "compute", "amplification", "mesh"];
@@ -832,6 +837,89 @@ pub(crate) fn drawn() -> HashSet<String> {
         .map_or_else(HashSet::new, |bytes| drawn_index(&bytes).0)
 }
 
+/// [`drawn`] in the file's order: each key where its first draw put it.
+pub(crate) fn drawn_in_order(dir: &Path) -> Vec<String> {
+    text(dir, DRAWN_FILE).lines().map(str::trim).filter(|key| key.len() == 32).map(str::to_owned).collect()
+}
+
+/// The milliseconds the preload took for each pipeline of [`SLOW_FILE`], the
+/// longest of a key's lines. Lines that do not read are left out.
+pub(crate) fn slow_ms(dir: &Path) -> HashMap<String, f64> {
+    slow_of(&text(dir, SLOW_FILE))
+}
+
+fn slow_of(text: &str) -> HashMap<String, f64> {
+    let mut slow: HashMap<String, f64> = HashMap::new();
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        let (Some(key), Some(ms)) = (words.next(), words.next()) else { continue };
+        let Some(ms) = ms.parse::<f64>().ok().filter(|ms| ms.is_finite()) else { continue };
+        let longest = slow.entry(key.to_owned()).or_insert(ms);
+        *longest = longest.max(ms);
+    }
+    slow
+}
+
+/// The keys of [`BAD_FILE`], whatever they were bad under.
+pub(crate) fn bad_keys(dir: &Path) -> HashSet<String> {
+    text(dir, BAD_FILE).lines().filter_map(|line| line.split_whitespace().next()).map(str::to_owned).collect()
+}
+
+/// The text of `file`; empty without one, or if it does not read.
+fn text(dir: &Path, file: &str) -> String {
+    std::fs::read(dir.join(file)).map_or_else(|_| String::new(), |bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// A graphics pipeline of the list, kept without the list's bytes: its
+/// shaders by stage and short hash, and its state.
+pub(crate) struct Kept {
+    shaders: ShaderList,
+    graphics: Arc<GraphicsState>,
+}
+
+impl Kept {
+    /// The short hashes of its shaders.
+    pub(crate) fn hashes(&self) -> impl Iterator<Item = u64> + '_ {
+        self.shaders.as_slice().iter().map(|&(_, hash)| hash)
+    }
+
+    /// The pipeline, if its shaders are all in `live` (by their short hash).
+    pub(crate) fn pending(&self, live: &HashMap<u64, Arc<Shader>>) -> Option<super::make::Pending> {
+        let shaders: Option<Vec<Arc<Shader>>> = self
+            .shaders
+            .as_slice()
+            .iter()
+            .map(|&(stage, hash)| live.get(&hash).filter(|s| s.stage == stage).cloned())
+            .collect();
+        Some(super::make::Pending::new(shaders?, Some(Arc::clone(&self.graphics))))
+    }
+}
+
+/// The graphics pipelines of the list in `dir` whose keys are in `wanted`,
+/// each once. The store of shaders is not read. An error other than a missing
+/// list is returned.
+pub(crate) fn find_listed(dir: &Path, wanted: &HashSet<&str>) -> io::Result<HashMap<String, Kept>> {
+    /// States decoded and described at once, about 4 KB each.
+    const STATES_MOST: usize = 4096;
+    let list = list_bytes_in(dir)?;
+    let mut states = GraphicsStates::default();
+    let mut found = HashMap::new();
+    visit_listed(&list, |listed| {
+        if found.len() == wanted.len() {
+            return;
+        }
+        if states.0.len() >= STATES_MOST {
+            states.0.clear();
+        }
+        let (Some(graphics), described) = listed.graphics_cached(&mut states) else { return };
+        let key = listed.key_with(described);
+        if wanted.contains(key.as_str()) && !found.contains_key(&key) {
+            found.insert(key, Kept { shaders: listed.shaders.clone(), graphics });
+        }
+    });
+    Ok(found)
+}
+
 /// make::key_of emits 32 hex digits. Only a short hex suffix is a torn key.
 /// Preserve complete keys without LF and leave unfamiliar records intact.
 fn drawn_index(bytes: &[u8]) -> (HashSet<String>, usize) {
@@ -1220,6 +1308,56 @@ mod tests {
         let raw = std::fs::read_to_string(dir.join(DRAWN_FILE)).unwrap();
         let lines: Vec<&str> = raw.lines().collect();
         assert_eq!(lines, vec!["aaa", "bbb", "ccc"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn slow_times_are_the_longest_of_a_keys_lines() {
+        let slow = slow_of("a 1500\nb 2000\na 3000.5\na 1200\n\nc\nd slow\ne inf\n");
+        assert_eq!(slow, HashMap::from([("a".to_owned(), 3000.5), ("b".to_owned(), 2000.0)]));
+    }
+
+    /// Only wanted ones are kept, and one is a pipeline only once the title
+    /// passed its every shader in this run.
+    #[test]
+    fn listed_pipelines_are_found_by_key_with_the_shaders_of_this_run() {
+        let dir = std::env::temp_dir().join(format!("darner-find-listed-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mesh = super::super::shader("mesh", b"find listed: a mesh shader");
+        let [one, other, gone] = [1u64, 2, 3].map(|n| {
+            super::super::shader("pixel", format!("find listed: pixel shader {n}").as_bytes())
+        });
+        let short = |s: &Shader| u64::from_str_radix(&s.hash, 16).unwrap();
+        let mut list = TAG.to_vec();
+        for pixel in [&one, &other, &gone, &one] {
+            let mut record = Record::new(true);
+            record.shader(&mesh);
+            record.shader(pixel);
+            let body = record.body();
+            list.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            list.extend_from_slice(&body);
+        }
+        std::fs::write(dir.join(FILE), &list).unwrap();
+        let state = GraphicsState::default();
+        let key = |pixel: &Shader| {
+            let shaders = [("mesh", mesh.hash.as_str()), ("pixel", pixel.hash.as_str())];
+            super::super::make::key_of(shaders.into_iter(), Some(&state))
+        };
+        let [one_key, gone_key] = [key(&one), key(&gone)];
+        let live: HashMap<u64, Arc<Shader>> =
+            [&mesh, &one, &other].into_iter().map(|s| (short(s), Arc::clone(s))).collect();
+        let wanted = HashSet::from([one_key.as_str(), gone_key.as_str()]);
+        let found = find_listed(&dir, &wanted).unwrap();
+        assert_eq!(found.len(), 2, "each once, and not the one not wanted");
+        assert_eq!(found[&one_key].pending(&live).unwrap().key(), one_key);
+        assert!(found[&gone_key].pending(&live).is_none(), "a shader not passed yet");
+        // The shader comes later: found without the list.
+        let live: HashMap<u64, Arc<Shader>> =
+            found[&gone_key].hashes().zip([&mesh, &gone]).map(|(hash, s)| (hash, Arc::clone(s))).collect();
+        assert_eq!(found[&gone_key].pending(&live).unwrap().key(), gone_key);
+        // No list is an empty one.
+        std::fs::remove_file(dir.join(FILE)).unwrap();
+        assert!(find_listed(&dir, &wanted).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

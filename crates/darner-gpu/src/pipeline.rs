@@ -16,7 +16,7 @@
 //! our null command-list limits keep from running.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem::offset_of;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -126,6 +126,22 @@ fn shader_hashed(stage: &'static str, bytes: &[u8], full: blake3::Hash) -> Arc<S
             })
         })
         .clone()
+}
+
+/// The containers seen so far whose short hash (`created::short_hash`) is in
+/// `wanted`, by that hash.
+fn live_shaders(wanted: &HashSet<u64>) -> HashMap<u64, Arc<Shader>> {
+    let mut live = HashMap::new();
+    for shard in &SHADERS {
+        let shaders = shard.lock().unwrap_or_else(|e| e.into_inner());
+        for (full, shader) in shaders.iter().flatten() {
+            let short = created::short_hash(blake3::Hash::from_bytes(*full));
+            if wanted.contains(&short) {
+                live.insert(short, Arc::clone(shader));
+            }
+        }
+    }
+    live
 }
 
 /// A translated shader and the console resources its code reads.

@@ -33,6 +33,9 @@
 //! slowest to make again from a blob, a thread that dispatches with one not
 //! made makes it itself, and a dispatch dropped meanwhile loses what later
 //! passes and frames read ([`Pending::lasting`]).
+//!
+//! `DARNER_EARLY_PIPELINES=1`: what the title creates only while it is played,
+//! drawn in an earlier run and slow to make, is made ahead ([`early`]).
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -41,6 +44,8 @@ use std::time::{Duration, Instant};
 
 use super::Shader;
 use super::host::{GraphicsState, HostPipeline};
+
+mod early;
 
 /// What a host pipeline is made from, and the host pipeline once made.
 pub(crate) struct Pending {
@@ -424,7 +429,7 @@ impl Pending {
     /// The build was put off for the PC's low memory (`crate::memguard`): not
     /// recorded as refused, and queued again by the first ask after
     /// [`RETRY_AFTER_MS`]; its draws are dropped until it is made. Wakes the
-    /// threads waiting for it, which give up waiting ([`Pending::retry_waits`]).
+    /// threads waiting for it, which give up waiting ([`Pending::put_back`]).
     fn defer(&self) {
         static PUT_OFF: AtomicU64 = AtomicU64::new(0);
         let reason = "memory guard";
@@ -436,6 +441,14 @@ impl Pending {
                 "host pipeline not made: {reason}; it is tried again {RETRY_AFTER_MS} ms later, its draws are dropped until then"
             );
         }
+        self.put_back();
+    }
+
+    /// Gives it back unmade by the thread that took it: not queued, asked for
+    /// again only after [`RETRY_AFTER_MS`], so that the threads waiting for it,
+    /// woken here, leave ([`Pending::retry_waits`]) and do not wait for a maker
+    /// it no longer has.
+    fn put_back(&self) {
         self.retry_at.store(crate::host::now_ms().saturating_add(RETRY_AFTER_MS).max(1), Ordering::Relaxed);
         self.queue_state.store(NOT_QUEUED, Ordering::Relaxed);
         let (lock, done) = &DONE;
@@ -952,7 +965,9 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
         let (lock, done) = &DONE;
         let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut said = Duration::from_secs(60);
-        while p.made.get().is_none() && !p.retry_waits() {
+        // (Given back unmade ([`Pending::put_back`]): nobody makes it. The
+        // pause alone does not tell a thread that woke after its end.)
+        while p.made.get().is_none() && !p.retry_waits() && p.queue_state.load(Ordering::Relaxed) != NOT_QUEUED {
             held = done.wait_timeout(held, Duration::from_secs(1)).unwrap_or_else(|e| e.into_inner()).0;
             if started.elapsed() >= said {
                 said *= 2;
@@ -1223,9 +1238,10 @@ static HERE_NOW: AtomicU64 = AtomicU64::new(0);
 static BUSY: AtomicU64 = AtomicU64::new(0);
 static WORKERS: AtomicU64 = AtomicU64::new(0);
 
-/// Pipelines being made now, by workers and by title threads.
+/// Pipelines being made now, by workers, by title threads and ahead of their
+/// draws ([`early`]).
 pub(crate) fn making_now() -> u64 {
-    BUSY.load(Ordering::Relaxed) + HERE_NOW.load(Ordering::Relaxed)
+    BUSY.load(Ordering::Relaxed) + HERE_NOW.load(Ordering::Relaxed) + early::making_now()
 }
 
 /// What all of a frame's waits past its budget may take ([`wait_lasting`]).
@@ -1530,6 +1546,7 @@ fn listed() {
         if let Err(e) = spawned {
             tracing::warn!(error = %e, "pipelines: no thread to read the warm manifest");
         }
+        early::start();
         LISTED_QUEUED.store(true, Ordering::Relaxed);
         progress();
         return;
