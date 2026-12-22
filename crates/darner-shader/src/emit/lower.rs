@@ -529,10 +529,7 @@ impl<'a> Fixed<'a> {
             whole_blocks,
             left: if crate::ir::gone_on() { left } else { Vec::new() },
             half_outputs: half_outputs(&x.native.io, &x.outputs),
-            writes_uavs: p.blocks.iter().flat_map(|b| &b.insts).any(|i| {
-                matches!(i.fields, Fields::Image { .. } | Fields::Buffer { .. })
-                    && (i.name().contains("store") || i.name().contains("atomic"))
-            }),
+            writes_uavs: writes_uavs(p),
             has_class_check: super::fast_fp()
                 && p.blocks.iter().flat_map(|b| &b.insts).any(|i| {
                     matches!(
@@ -547,6 +544,21 @@ impl<'a> Fixed<'a> {
     fn whole_blocks(&self, st: &Structured) -> Option<&[bool]> {
         self.whole_blocks.get_or_init(|| all_lane_blocks(st)).as_deref()
     }
+}
+
+/// Whether the program writes memory that a UAV shows on the host: a store or an atomic through
+/// an image or a buffer descriptor, or by address ([`Lower::memory_flat`]). Scratch memory is
+/// the lane's own.
+fn writes_uavs(p: &Program) -> bool {
+    p.blocks.iter().flat_map(|b| &b.insts).any(|i| {
+        let name = i.name();
+        let shared = match i.fields {
+            Fields::Image { .. } | Fields::Buffer { .. } => true,
+            Fields::Flat { .. } => !name.starts_with("scratch_"),
+            _ => false,
+        };
+        shared && (name.contains("store") || name.contains("atomic"))
+    })
 }
 
 /// Conditions [`Lower::live_edges`] keeps on its way back from a join (the last ones).
@@ -18175,5 +18187,41 @@ mod console_sampling_tests {
         assert!(!point_rounds(1 << 27, 0));
         assert!(!point_rounds(0, 1 << 20));
         assert!(!point_rounds(0, 2 << 26));
+    }
+}
+
+#[cfg(test)]
+mod uav_write_tests {
+    use super::*;
+
+    /// A program of one two-dword memory instruction before an `s_barrier`.
+    fn program(access: [u32; 2]) -> Program {
+        let words = [access[0], access[1], 0xBF8A_0000, 0xBF81_0000];
+        let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        crate::ir::build(&code, false, 8).expect("ir::build")
+    }
+
+    /// The barriers of a program that writes by address alone need their UAV fence too.
+    #[test]
+    fn stores_and_atomics_by_address_are_uav_writes() {
+        // FLAT: `op` at bit 18, the segment at bit 14 (1 scratch, 2 global); no SGPR base
+        // (125), data in v4, the address in v0 (and v1).
+        let flat = |segment: u32, op: u32| [0xDC00_0000 | op << 18 | segment << 14, 125 << 16 | 4 << 8];
+        // MUBUF: v4 through the descriptor in s[8:11], offset 0.
+        let buffer = |op: u32| [0xE000_0000 | op << 18, 128 << 24 | 2 << 16 | 4 << 8];
+        for (access, name, writes) in [
+            (flat(2, 0x1C), "global_store_dword", true),
+            (flat(2, 0x30), "global_atomic_swap", true),
+            (flat(2, 0x32), "global_atomic_add", true),
+            (flat(2, 0x0C), "global_load_dword", false),
+            (flat(1, 0x1C), "scratch_store_dword", false),
+            (buffer(0x1C), "buffer_store_dword", true),
+            (buffer(0x32), "buffer_atomic_add", true),
+            (buffer(0x0C), "buffer_load_dword", false),
+        ] {
+            let p = program(access);
+            assert_eq!(p.blocks[0].insts[0].name(), name);
+            assert_eq!(writes_uavs(&p), writes, "{name}");
+        }
     }
 }
