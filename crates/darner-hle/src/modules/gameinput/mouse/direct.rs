@@ -225,16 +225,21 @@ pub(crate) fn poll(rows_keys: &[Vec<u8>], keys: &[KeyState], mb: u32, place: Pla
         .zip(rows_keys)
         .filter(|(r, _)| (place == Place::OnFoot && r.names[0] == "a" && r.action(place) == 0)
             // At the wheel the handbrake key presses A (`eval_buttons`): Confirm leaves it.
-            || (place == Place::Vehicle && r.names[0] == "handbrake"))
+            || (place == Place::Vehicle && r.names[0] == "handbrake")
+            // In the pilot's seat the Jump row's and Confirm's own keys press it: the game's accept
+            // actions alone left a mission's drop prompt, which names their key, unanswered (a
+            // player, 12-22).
+            || (place == Place::Pilot && matches!(r.names[0], "a" | "confirm")))
         .flat_map(|(_, vks)| vks.iter().copied())
         .collect();
     // The same for the Crouch (B) row and Cancel: a key on both presses the pad's B on foot,
     // which crouches and backs out (#1139's R on both), and at the wheel, where a gas station's
-    // Services menu (no menu Darner knows) backs out on B (a tester's log, 12-18).
+    // Services menu (no menu Darner knows) backs out on B (a tester's log, 12-18), and in the
+    // pilot's seat.
     let pad_b: Vec<u8> = ROWS
         .iter()
         .zip(rows_keys)
-        .filter(|(r, _)| matches!(place, Place::OnFoot | Place::Vehicle) && r.names[0] == "b" && r.action(place) == 0)
+        .filter(|(r, _)| r.names[0] == "b" && r.action(place) == 0)
         .flat_map(|(_, vks)| vks.iter().copied())
         .collect();
     for (row, vks) in ROWS.iter().zip(rows_keys) {
@@ -421,6 +426,19 @@ mod tests {
         let both = keys_of(&["handbrake", "confirm"], &[0x20]);
         assert!(!poll(&both, &[key(0x20)], 0, Place::Vehicle, true, false).claimed.contains(&0x20));
         assert!(poll(&both, &[key(0x20)], 0, Place::OnFoot, true, false).claimed.contains(&0x20));
+    }
+
+    /// A mission's drop prompt in a plane named Space (on Jump, Confirm and the handbrake) and got
+    /// the game's accept actions, not the pad's A (a player, 12-22).
+    #[test]
+    fn confirm_presses_the_pads_a_in_the_pilots_seat() {
+        for (names, vk) in [(&["a", "confirm", "handbrake"][..], 0x20), (&["confirm"][..], 0x0D)] {
+            let rows = keys_of(names, &[vk]);
+            assert_eq!(poll(&rows, &[key(vk)], 0, Place::Pilot, true, false), Held::default(), "{names:?}");
+        }
+        // The Crouch (B) row's key on Cancel too is the pad's B there; Cancel's own key is not.
+        let both = keys_of(&["b", "cancel"], b"R");
+        assert!(!poll(&both, &[key(b'R')], 0, Place::Pilot, true, false).claimed.contains(&b'R'));
     }
 
     #[test]
