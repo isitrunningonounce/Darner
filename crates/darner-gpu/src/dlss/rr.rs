@@ -840,7 +840,8 @@ fn associate_view(render: [u32; 2], jitter: [f32; 2], now: u64, depth_serial: u6
 
 /// Multi-thread recording race fallback: returns the freshest camera recorded on the same
 /// depth target and render viewport so Ray Reconstruction stays active instead of flashing
-/// an undenoised DLSS SR frame when the velocity/reflection thread records after DLSS.
+/// a DLSS SR frame with undenoised reflections when the velocity/reflection thread records
+/// after DLSS.
 fn recent_surface_view(render: [u32; 2], now: u64, depth_serial: u64) -> Option<View> {
     let views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
     let idx = views
@@ -1033,7 +1034,8 @@ pub(super) fn gather(host: &crate::host::HostList, info: &DispatchInfo<'_>) -> O
                 hit_distance = Some(textures);
             }
             // Wait for the first valid reflection tile at startup, but once RR is active do not
-            // drop to undenoised DLSS SR on a transient mid-run miss (keep RR with hit distance 0).
+            // drop to DLSS SR (undenoised reflections) on a transient mid-run miss (keep RR with
+            // hit distance 0).
             Err(why) if USED.load(Relaxed) == 0 => return fallback(&why),
             Err(why) => tracing::debug!("Ray Reconstruction: transient {why}; keeping RR active"),
         }
@@ -1305,10 +1307,10 @@ fn attach_specular_motion(host: &crate::host::HostList, info: &DispatchInfo<'_>,
     prior
 }
 
-fn warn_undenoised_fallback() {
+fn warn_undenoised_reflections() {
     once!(
         warn,
-        "Ray Reconstruction: DLSS Super Resolution is running on an undenoised picture because the title's reflection and shadow denoisers were disabled at startup"
+        "Ray Reconstruction: DLSS Super Resolution is running with undenoised reflections because the title's reflection denoisers were disabled at startup"
     );
 }
 
@@ -1324,7 +1326,7 @@ fn fallback(why: &str) -> Option<Guides> {
         );
         why.clone_into(&mut last);
     }
-    warn_undenoised_fallback();
+    warn_undenoised_reflections();
     None
 }
 

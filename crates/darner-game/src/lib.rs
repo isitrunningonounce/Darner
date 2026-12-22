@@ -31,9 +31,11 @@ pub struct KnownBuild {
     /// Checked offsets for the button prompt hook.
     pub key_prompts: prompts::HookOffsets,
     /// Title patches for DLSS Ray Reconstruction (`DARNER_RR=1`): disable
-    /// separate reflection filters and shadow denoising, bypass reflection
-    /// history, trace opaque reflections at full resolution, and disable
-    /// opaque screen-space tracing.
+    /// separate reflection filters, bypass reflection history, trace opaque
+    /// reflections at full resolution, and disable opaque screen-space
+    /// tracing. The local lights' shadow denoiser stays: Ray Reconstruction
+    /// takes no shadow input, so a raw mask reaches it only as noise in the
+    /// lit picture.
     pub rr_patches: &'static [CodePatch],
 }
 
@@ -63,20 +65,6 @@ pub const KNOWN_BUILDS: &[KnownBuild] = &[KnownBuild {
             rva: 0x1ee_d726,
             expect: &[0x8b, 0x8d, 0x38, 0x01, 0x00, 0x00],
             write: &[0x31, 0xc9, 0x0f, 0x1f, 0x40, 0x00],
-        },
-        // The two calls of the shadow mask's denoise stage (its passes 12 to
-        // 21, in place): the lighting reads the traced mask.
-        CodePatch {
-            name: "shadows: denoise stage not called",
-            rva: 0x142_8187,
-            expect: &[0xe8, 0xa4, 0x22, 0x00, 0x00],
-            write: &[0x0f, 0x1f, 0x44, 0x00, 0x00],
-        },
-        CodePatch {
-            name: "shadows: denoise stage not called (second mask)",
-            rva: 0x142_81d4,
-            expect: &[0xe8, 0x57, 0x22, 0x00, 0x00],
-            write: &[0x0f, 0x1f, 0x44, 0x00, 0x00],
         },
         // The `je` past the camera-cut branch of the reflections' frame setup:
         // their history is invalid every frame.
@@ -115,6 +103,37 @@ mod tests {
             for patch in build.rr_patches {
                 assert!(!patch.write.is_empty(), "{}", patch.name);
                 assert_eq!(patch.expect.len(), patch.write.len(), "{}", patch.name);
+            }
+        }
+    }
+
+    /// The patch list, by name: a change of it is meant.
+    #[test]
+    fn rr_patches_are_the_reflections_only() {
+        let names: Vec<_> = KNOWN_BUILDS[0].rr_patches.iter().map(|patch| patch.name).collect();
+        assert_eq!(
+            names,
+            [
+                "reflections: spatial filter off",
+                "reflections: blur count 0",
+                "reflections: camera cut each frame",
+                "full-resolution reflection trace",
+                "full-resolution reflection trace",
+                "full-resolution reflection trace",
+                "opaque reflections without screen-space tracing",
+            ]
+        );
+    }
+
+    /// Lamp shadows under Ray Reconstruction were raw ray noise while the two
+    /// calls of the local lights' shadow denoise stage were patched out.
+    #[test]
+    fn rr_patches_leave_the_shadow_denoiser_calls() {
+        const CALL_LEN: usize = 5;
+        for call in [0x142_8187_usize, 0x142_81d4] {
+            for patch in KNOWN_BUILDS[0].rr_patches {
+                let clear = patch.rva + patch.write.len() <= call || call + CALL_LEN <= patch.rva;
+                assert!(clear, "{} at {:#x} covers the call at {call:#x}", patch.name, patch.rva);
             }
         }
     }
