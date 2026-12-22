@@ -65,14 +65,24 @@ enum Activity {
 /// A count of pipelines standing still this long gets a note.
 const STILL_AFTER: Duration = Duration::from_secs(60);
 
+/// The time left follows the pace of the last this long to twice this long: what the cache
+/// already had goes by at once at the start, and big pipelines come in runs.
+const PACE_OVER: Duration = Duration::from_secs(60);
+/// No time left is said before the pace has been taken over this long.
+const PACE_AFTER: f64 = 20.0;
+/// Nor before one in this many is made: the slowest pipelines tend to come first (a player's window
+/// said over 90 minutes where the whole step took about 9).
+const PACE_SHARE: u64 = 20;
+
 #[derive(Clone)]
 struct Progress {
     /// 0 before the first line, then 1 or 2 ([`STEPS`]).
     step: usize,
     done: u64,
     total: u64,
-    /// When the step's first count came, for the time left.
-    since: Option<Instant>,
+    /// The counts the pace is taken from, for the time left: when, and how many were done. The
+    /// first is one to two [`PACE_OVER`] old, once the step has run that long.
+    pace: [Option<(Instant, u64)>; 2],
     /// When the step began, for the time in it.
     step_since: Option<Instant>,
     /// When the count last changed.
@@ -84,7 +94,7 @@ struct Progress {
 
 impl Progress {
     const NEW: Progress =
-        Progress { step: 0, done: 0, total: 0, since: None, step_since: None, changed: None, activity: Activity::None, finished: false };
+        Progress { step: 0, done: 0, total: 0, pace: [None; 2], step_since: None, changed: None, activity: Activity::None, finished: false };
 }
 
 static PROGRESS: Mutex<Progress> = Mutex::new(Progress::NEW);
@@ -181,13 +191,17 @@ fn leading_number(line: &str) -> Option<u64> {
 fn at(step: usize, done: u64, total: u64, p: &mut Progress) {
     let now = Instant::now();
     if p.step != step {
-        p.since = None;
+        p.pace = [None; 2];
         p.step_since = Some(now);
         p.changed = Some(now);
         p.activity = if step == 2 { Activity::Building } else { Activity::None };
     }
-    if p.since.is_none() && done > 0 {
-        p.since = Some(now);
+    if done > 0 {
+        match p.pace {
+            [None, _] => p.pace = [Some((now, done)); 2],
+            [_, Some((when, _))] if now.duration_since(when) >= PACE_OVER => p.pace = [p.pace[1], Some((now, done))],
+            _ => {}
+        }
     }
     if (p.done, p.total) != (done, total) {
         p.changed = Some(now);
@@ -248,13 +262,14 @@ fn grouped(n: u64) -> String {
     out
 }
 
-/// "about 32 min left" from the step's own pace, once there is enough of it to go by.
+/// "about 32 min left" from the step's recent pace, once there is enough of it to go by.
 fn time_left(p: &Progress, now: Instant) -> Option<String> {
-    let secs = now.duration_since(p.since?).as_secs_f64();
-    if secs < 8.0 || p.done == 0 || p.total <= p.done {
+    let (when, was) = p.pace[0]?;
+    let secs = now.duration_since(when).as_secs_f64();
+    if secs < PACE_AFTER || p.done <= was || p.total <= p.done || p.done.saturating_mul(PACE_SHARE) < p.total {
         return None;
     }
-    let left = secs * (p.total - p.done) as f64 / p.done as f64;
+    let left = secs * (p.total - p.done) as f64 / (p.done - was) as f64;
     Some(if left < 90.0 {
         tr("preload.progress.minute_left").to_owned()
     } else {
@@ -1252,16 +1267,23 @@ mod tests {
         let now = Instant::now();
         let p = Progress::NEW;
         assert_eq!(lines(&p, now).0, "Getting started");
-        let since = now.checked_sub(Duration::from_secs(600));
-        let p = Progress { step: 2, done: 21000, total: 84000, since, ..Progress::NEW };
+        let from = |secs, was| [now.checked_sub(Duration::from_secs(secs)).map(|when| (when, was)), None];
+        // Only what was done since the pace began counts, not what the cache had.
+        let p = Progress { step: 2, done: 21000, total: 84000, pace: from(100, 17500), ..Progress::NEW };
         let (step, count, _) = lines(&p, now);
         assert_eq!(step, "Step 2 of 2: Building pipelines");
         assert_eq!(count, "21,000 of 84,000 pipelines  (25 %)  about 30 min left");
         let p = Progress { step: 1, done: 812, total: 2410, ..Progress::NEW };
         assert_eq!(lines(&p, now), ("Step 1 of 2: Translating shaders".into(), "812 of 2,410 shaders  (33 %)".into(), String::new()));
         // too early to say
-        let p = Progress { step: 2, done: 100, total: 84000, since: now.checked_sub(Duration::from_secs(2)), ..Progress::NEW };
+        let p = Progress { step: 2, done: 100, total: 84000, pace: from(2, 1), ..Progress::NEW };
         assert_eq!(lines(&p, now).1, "100 of 84,000 pipelines  (0 %)");
+        // the slow ones at the start say nothing about the rest
+        let p = Progress { step: 2, done: 1056, total: 88945, pace: from(100, 1), ..Progress::NEW };
+        assert_eq!(lines(&p, now).1, "1,056 of 88,945 pipelines  (1 %)");
+        // nothing new since the pace began
+        let p = Progress { step: 2, done: 21000, total: 84000, pace: from(90, 21000), ..Progress::NEW };
+        assert_eq!(lines(&p, now).1, "21,000 of 84,000 pipelines  (25 %)");
         let p = Progress { step: 1, ..Progress::NEW };
         assert_eq!(lines(&p, now).1, "Counting");
     }
@@ -1341,7 +1363,7 @@ mod demo {
             step: 2,
             done: 21000,
             total: 83559,
-            since: Instant::now().checked_sub(Duration::from_secs(640)),
+            pace: [Instant::now().checked_sub(Duration::from_secs(640)).map(|when| (when, 0)), None],
             activity: Activity::Building,
             ..Progress::NEW
         };
