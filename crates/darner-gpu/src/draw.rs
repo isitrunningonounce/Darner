@@ -5115,7 +5115,10 @@ impl State {
     fn bounded_by_size(&self, hash: &str) -> Option<crate::indirect::Bound> {
         let sized = crate::indirect::sized(hash)?;
         let [Root::Table(scene), Root::Table(own), ..] = self.roots_ref(true).as_slice() else { return None };
-        let sizes = [image_size(scene + crate::indirect::SCENE_DEPTH), image_size(own + sized.image)];
+        let image = image_size(own + sized.image);
+        // An image of the traced picture bounds the record alone.
+        let screen = if sized.traced { image } else { image_size(scene + crate::indirect::SCENE_DEPTH) };
+        let sizes = [screen, image];
         sized.fits(sizes).then_some(crate::indirect::Bound::Size)
     }
 
