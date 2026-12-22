@@ -422,6 +422,10 @@ pub(crate) struct Plan {
     /// The tables whose user-data dword the stage reads or whose entries it
     /// names, by root parameter in order.
     pub(crate) tables: Vec<TablePlan>,
+    /// It may store to a texture through a view that no bind names
+    /// (`crate::twins`): one it picks from the view heap, or a table's entry
+    /// at a place its code does not fix or its used resources leave out.
+    pub(crate) stores_unseen: bool,
 }
 
 /// One table of a [`Plan`].
@@ -454,6 +458,18 @@ pub(crate) struct TablePlan {
     pub(crate) constant_reads: Vec<(u32, u32, u32)>,
 }
 
+/// [`Plan::stores_unseen`] of a stage. `stores`: it may store to textures
+/// (a replacement's code is not read, so it may); `picks_views`: it is given
+/// the view heap itself; of each table [`TablePlan::every_slot`],
+/// [`TablePlan::slot_bits`] and [`TablePlan::named_bits`].
+fn stores_unseen<'a>(
+    stores: bool,
+    picks_views: bool,
+    mut tables: impl Iterator<Item = (bool, &'a [u64], &'a [u64])>,
+) -> bool {
+    stores && (picks_views || tables.any(|(every, slots, named)| every || !crate::twins::all_named(slots, named)))
+}
+
 impl Plan {
     fn of(t: &Translated) -> Plan {
         use darner_shader::RootType;
@@ -479,7 +495,7 @@ impl Plan {
         {
             slots[usize::from(slot / 64)] |= 1 << (slot % 64);
         }
-        let tables = slots.into_iter().enumerate().flat_map(|(word, mut bits)| {
+        let tables: Vec<TablePlan> = slots.into_iter().enumerate().flat_map(|(word, mut bits)| {
             std::iter::from_fn(move || {
                 if bits == 0 {
                     return None;
@@ -545,6 +561,11 @@ impl Plan {
             biased,
             structure_user,
             table_used,
+            stores_unseen: stores_unseen(
+                t.stores_images || t.replaced,
+                t.picks_views,
+                tables.iter().map(|p| (p.every_slot, &p.slot_bits[..], &p.named_bits[..])),
+            ),
             tables,
         }
     }

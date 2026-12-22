@@ -218,6 +218,16 @@ fn written_layout(layout: u32) -> bool {
     matches!(layout, 2 | 3 | 4 | 8 | 10 | 20 | 23)
 }
 
+/// Whether an entry `layout` before and after, `flags` and range `sub`
+/// leaves what a plane of the texture holds, or the layout of a part of it,
+/// not known: UNDEFINED on either side, a discard, less than the whole, or a
+/// layout other than UNORDERED_ACCESS in which a program may write the twin
+/// (the direct and compute queues' common and unordered access layouts), as
+/// the copies follow that one alone.
+fn loses_plane(layout: [u32; 2], flags: u32, sub: [u32; 6]) -> bool {
+    layout.iter().any(|&l| l == LAYOUT_UNDEFINED || matches!(l, 18 | 20 | 24 | 26)) || flags != 0 || sub != WHOLE
+}
+
 /// One side of a title texture entry on the host: the layout, access and
 /// sync of the title's `(layout, access, sync)` (the module's notes say why
 /// each). `depth_unordered`: the texture is a depth texture the title also
@@ -625,6 +635,11 @@ pub(crate) struct Read {
     /// texture what the twin holds ahead of the second (not where the
     /// other layout is UNDEFINED: nothing is held).
     twins: Vec<(bool, usize, std::sync::Arc<crate::resource::Twin>, [u32; 6])>,
+    /// The places in `copies` of depth textures with a stencil plane and a
+    /// twin of it that an entry names in a way that leaves what the plane
+    /// holds, or the layout of a part of the texture, not known: a range, a
+    /// discard, UNDEFINED on either side (`crate::twins`).
+    lost: Vec<usize>,
     /// Texture entries whose texture has no host texture (the host refused
     /// it): not passed.
     refused: u32,
@@ -652,6 +667,7 @@ pub(crate) fn read(count: u32, groups: *const u8, read: &mut Read) {
     read.copies.clear();
     read.says.clear();
     read.twins.clear();
+    read.lost.clear();
     read.refused = 0;
     #[cfg(feature = "diagnostics")]
     {
@@ -811,6 +827,9 @@ impl Read {
             // entry orders the depth texture's.
             self.take(Global { sync: r.sync, access: r.access });
             let [from, to] = r.layout;
+            if twin.through.is_some() && loses_plane(r.layout, r.flags, r.sub) {
+                self.lost.push(at);
+            }
             if to == LAYOUT_UNORDERED_ACCESS && !matches!(from, LAYOUT_UNORDERED_ACCESS | LAYOUT_UNDEFINED) {
                 self.twins.push((true, at, twin, r.sub));
             } else if from == LAYOUT_UNORDERED_ACCESS && !matches!(to, LAYOUT_UNORDERED_ACCESS | LAYOUT_UNDEFINED) {
@@ -1113,7 +1132,7 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
                 "nothing recorded".to_owned()
             } else {
                 format!(
-                    "one Barrier call of {} global and {} texture barriers ({} twins given their depth textures, {} depth textures their twins)",
+                    "one Barrier call of {} global and {} texture barriers ({} entries take depth textures with twins into UNORDERED_ACCESS, {} out of it)",
                     read.kept.len(),
                     read.textures.len(),
                     read.twins.iter().filter(|t| t.0).count(),
@@ -1127,6 +1146,10 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
         for (texture, &(at, says)) in read.textures.iter().zip(&read.says) {
             list.stated(&read.copies[at], texture.sub, texture.layout[1], says);
         }
+        // (Ahead of, between and behind the copies: the order of a call's
+        // entries of one texture is not kept.)
+        let lost = || read.lost.iter().for_each(|&at| list.plane_lost(&read.copies[at]));
+        lost();
         for (_, at, twin, sub) in read.twins.iter().filter(|t| !t.0) {
             list.twin_out(&read.copies[*at], twin, *sub);
         }
@@ -1140,13 +1163,16 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
             #[cfg(feature = "diagnostics")]
             recorded(list, stats::SITE_TITLE);
         }
+        lost();
         for (_, at, twin, sub) in read.twins.iter().filter(|t| t.0) {
             list.twin_in(&read.copies[*at], twin, *sub);
         }
+        lost();
         // (The list holds the textures from here: `HostList::stated`.)
         read.textures.clear();
         read.copies.clear();
         read.twins.clear();
+        read.lost.clear();
         read.orders_indirect
     })
 }
@@ -1592,7 +1618,8 @@ pub(crate) mod stats {
             "  the layer's own on title textures per frame: {:.1} subresource ranges taken to a copy layout and back at \
              a submission (uploads, the copy back, the capture, the present); at the title's barriers of depth \
              textures with a colour twin, {:.1} twins given what the depth texture holds (entering UNORDERED_ACCESS) \
-             and {:.1} depth textures what the twin holds (leaving it), {:.1} not given (a range of a depth texture \
+             and {:.1} depth textures what the twin holds (leaving it; copies left out as both hold the same are in \
+             neither), {:.1} not given (a range of a depth texture \
              with a stencil plane; must be 0)",
             c[BRACKETS],
             c[TWINS_IN],
@@ -1695,6 +1722,23 @@ pub(crate) mod stats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plane_is_lost_by_undefined_a_discard_and_a_range() {
+        let in_and_out = [LAYOUT_SHADER_RESOURCE, LAYOUT_UNORDERED_ACCESS];
+        assert!(!loses_plane(in_and_out, 0, WHOLE));
+        assert!(!loses_plane([in_and_out[1], in_and_out[0]], 0, WHOLE));
+        assert!(loses_plane([LAYOUT_UNDEFINED, LAYOUT_UNORDERED_ACCESS], 0, WHOLE));
+        assert!(loses_plane([LAYOUT_UNORDERED_ACCESS, LAYOUT_UNDEFINED], 0, WHOLE));
+        assert!(loses_plane(in_and_out, 1, WHOLE));
+        for queues in [18, 20, 24, 26] {
+            assert!(loses_plane([in_and_out[0], queues], 0, WHOLE), "{queues}");
+            assert!(loses_plane([queues, in_and_out[0]], 0, WHOLE), "{queues}");
+        }
+        // Subresource 0 by its index; mip 0 of slice 0 of the stencil plane.
+        assert!(loses_plane(in_and_out, 0, [0; 6]));
+        assert!(loses_plane(in_and_out, 0, [0, 1, 0, 1, 1, 1]));
+    }
 
     #[test]
     fn sync_none_is_kept_only_with_no_access() {

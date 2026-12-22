@@ -3512,6 +3512,26 @@ fn stores(format: u32, unordered: bool) -> bool {
     false
 }
 
+/// Whether an unordered access view of a depth texture with a stencil plane
+/// is of that plane, and so of its twin ([`twin_uav`]): it names plane 1 or
+/// a stencil view format (22, 47). Any other is of the depth plane.
+fn names_stencil(desc: &D3D12_UNORDERED_ACCESS_VIEW_DESC) -> bool {
+    let plane = match desc.ViewDimension {
+        // SAFETY: the member the dimension names.
+        D3D12_UAV_DIMENSION_TEXTURE2D => unsafe { desc.Anonymous.Texture2D.PlaneSlice },
+        // SAFETY: the member the dimension names.
+        D3D12_UAV_DIMENSION_TEXTURE2DARRAY => unsafe { desc.Anonymous.Texture2DArray.PlaneSlice },
+        _ => 0,
+    };
+    plane == 1 || matches!(desc.Format.0, 22 | 47)
+}
+
+/// [`names_stencil`] of the title's description, as a slot's view is made
+/// from it; none describes the depth plane, as [`twin_uav`] has it.
+pub(crate) fn stencil_view(desc: Option<&[u32; 10]>) -> bool {
+    desc.is_some_and(|words| names_stencil(&uav_desc(words)))
+}
+
 /// The title's unordered access view of a depth texture, as a view of the
 /// texture's colour twin `twin` ([`crate::resource::Twin`]): the same mip
 /// and slices, in the colour format of the twin's family for a depth or
@@ -3523,6 +3543,8 @@ fn stores(format: u32, unordered: bool) -> bool {
 /// a twin of its own, viewed as a depth texture's without stencil: a view
 /// in the format of the depth plane of a depth-stencil format (21, 46)
 /// takes the twin's colour format too.
+///
+/// Which of the two it is, [`names_stencil`] says.
 fn twin_uav(
     twin: &ID3D12Resource,
     desc: Option<&D3D12_UNORDERED_ACCESS_VIEW_DESC>,
@@ -3546,24 +3568,23 @@ fn twin_uav(
     // A stencil plane's twin (R8 typeless, 60): the title's view is of the
     // stencil plane if it names plane 1 or a stencil view format (22, 47).
     if d.Format.0 == 60 {
-        let mut plane = 0;
+        if !names_stencil(&desc) {
+            return None;
+        }
         match desc.ViewDimension {
             D3D12_UAV_DIMENSION_TEXTURE2D => {
                 // SAFETY: the member the dimension names.
                 let mut view = unsafe { desc.Anonymous.Texture2D };
-                plane = std::mem::take(&mut view.PlaneSlice);
+                view.PlaneSlice = 0;
                 desc.Anonymous.Texture2D = view;
             }
             D3D12_UAV_DIMENSION_TEXTURE2DARRAY => {
                 // SAFETY: the member the dimension names.
                 let mut view = unsafe { desc.Anonymous.Texture2DArray };
-                plane = std::mem::take(&mut view.PlaneSlice);
+                view.PlaneSlice = 0;
                 desc.Anonymous.Texture2DArray = view;
             }
             _ => {}
-        }
-        if plane != 1 && !matches!(desc.Format.0, 22 | 47) {
-            return None;
         }
         desc.Format.0 = 62;
         return Some(desc);
@@ -4404,6 +4425,24 @@ fn give_back<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The views that write a stencil plane's twin are those made of it: plane 1 of a 2D view or
+    /// an array's, or a stencil format; the depth plane's and a view with no description are not.
+    #[test]
+    fn a_stencil_view_is_told_by_its_plane_or_format() {
+        let view = |format: u32, dimension: u32, rest: [u32; 4]| {
+            super::stencil_view(Some(&[format, dimension, rest[0], rest[1], rest[2], rest[3], 0, 0, 0, 0]))
+        };
+        // 2D (4): mip, plane. Array (5): mip, first slice, slices, plane.
+        assert!(view(62, 4, [0, 1, 0, 0]));
+        assert!(!view(56, 4, [0, 0, 0, 0]));
+        assert!(!view(56, 4, [1, 0, 0, 0]));
+        assert!(view(62, 5, [0, 0, 1, 1]));
+        assert!(!view(56, 5, [0, 1, 1, 0]));
+        assert!(view(47, 4, [0, 0, 0, 0]));
+        assert!(view(22, 5, [0, 0, 1, 0]));
+        assert!(!super::stencil_view(None));
+    }
 
     #[test]
     fn only_a_view_the_title_made_empty_has_no_elements_on_the_host() {

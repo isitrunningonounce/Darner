@@ -378,6 +378,71 @@ impl crate::host::Reuse for Views {
     }
 }
 
+/// The whole way of `crate::twins`: barriers as the title states them, a bind of a view of the
+/// stencil plane, draws to the texture. The list is recorded and never run.
+#[cfg(test)]
+#[test]
+#[ignore = "requires D3D12; run alone: it counts every twin copy recorded meanwhile; no title"]
+fn a_stencil_plane_is_copied_only_behind_what_may_have_written_it() {
+    const DEPTH_WRITE: u32 = 0x10;
+    const UNORDERED_ACCESS: u32 = 0x8;
+    const PIXEL_SHADER_RESOURCE: u32 = 0x80;
+    const NOTHING: [u64; 2] = [0, 0];
+    const OUT: [u64; 2] = [1, 0];
+    const INTO: [u64; 2] = [0, 1];
+    assert!(crate::perf_flags::twin_same(), "DARNER_TWIN_SAME is off");
+    let list = crate::host::host().unwrap().new_list().unwrap();
+    let depth = crate::resource::test_depth_stencil();
+    let made = || [2, 3].map(|i| crate::resource::TWINS[i].load(Ordering::Relaxed));
+    let barrier = |subresource: u32, before: u32, after: u32| {
+        let [outs, ins] = made();
+        crate::barriers::title_transition(&list, depth as usize, subresource, before, after);
+        let now = made();
+        [now[0] - outs, now[1] - ins]
+    };
+    let out = || barrier(u32::MAX, UNORDERED_ACCESS, PIXEL_SHADER_RESOURCE);
+    let into = || barrier(u32::MAX, PIXEL_SHADER_RESOURCE, UNORDERED_ACCESS);
+    // A 2D view (4) of mip 0 of plane `plane`.
+    let bind = |format: u32, plane: u32| {
+        let view = View::Unordered(depth as usize, 0, Some([format, 4, 0, plane, 0, 0, 0, 0, 0, 0]));
+        readable(&list, ResourceType::Uav, &view, None);
+    };
+    assert_eq!(out(), OUT, "the list's first");
+    assert_eq!(into(), NOTHING);
+    // The depth plane (R32_FLOAT), then the stencil plane (R8_UINT).
+    bind(41, 0);
+    assert_eq!(out(), NOTHING);
+    assert_eq!(into(), NOTHING);
+    bind(62, 1);
+    assert_eq!(out(), OUT);
+    assert_eq!(into(), NOTHING);
+    assert_eq!(out(), NOTHING);
+
+    // Draws to one target, a copy between them: the second is seen too.
+    let mut state = Box::<State>::default();
+    (state.depth, state.depth_state) = (depth as usize, DEPTH_WRITE);
+    for _ in 0..2 {
+        state.targets_used(&list);
+        assert_eq!(into(), INTO);
+        assert_eq!(out(), NOTHING);
+    }
+
+    // A program that stores through a view no bind names: it counts for a
+    // texture in unordered access, not for one that is out.
+    list.planes_stored_unseen();
+    assert_eq!(into(), NOTHING);
+    list.planes_stored_unseen();
+    assert_eq!(out(), OUT);
+
+    // One subresource alone: not copied, and nothing is known behind it.
+    assert_eq!(barrier(0, PIXEL_SHADER_RESOURCE, UNORDERED_ACCESS), NOTHING);
+    assert_eq!(out(), OUT);
+
+    list.close();
+    list.release();
+    crate::resource::test_release(depth);
+}
+
 #[cfg(test)]
 #[test]
 #[ignore = "requires D3D12; two real shader-visible heaps, no title"]
@@ -3722,6 +3787,11 @@ impl State {
                 if crate::rt::drop_unbuilt_walks() {
                     return false;
                 }
+            }
+            // A texture it stores to through a view no bind names may be the
+            // twin of a stencil plane.
+            if plan.stores_unseen && list.keeps_planes() {
+                list.planes_stored_unseen();
             }
             STORES.set(t.stores);
             #[cfg(feature = "diagnostics")]
@@ -8456,6 +8526,21 @@ fn readable(
     #[cfg(feature = "diagnostics")]
     if found == drawstat::OTHER && view.is_buffer() {
         found = drawstat::BUFFER_NONE;
+    }
+    // An unordered view of the stencil plane of a depth texture, whatever the
+    // layout names it as: its twin may be written (`crate::twins`). Such a
+    // view gives no steady answer, so every bind that names it comes here.
+    if let View::Unordered(resource, _, desc) = view
+        && list.keeps_planes()
+        && crate::descriptor::host::stencil_view(desc.as_ref())
+    {
+        let copy = match kept {
+            Some(kept) => kept.side.copy.clone(),
+            None => crate::resource::host_side(*resource as This).map(|(copy, _)| copy),
+        };
+        if let Some(copy) = copy {
+            list.plane_stored(&copy);
+        }
     }
     // A texture view's host side, asked by the uses below that read it
     // (`crate::descriptor::host::TextureSide`) unless it was kept.

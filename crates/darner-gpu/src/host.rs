@@ -3692,6 +3692,10 @@ pub(crate) struct HostList {
     /// The twins of depth textures the list's commands name
     /// ([`HostList::holds_twin`]), by twin.
     twins: Mutex<FastMap<usize, std::sync::Arc<crate::resource::Twin>>>,
+    /// Which stencil planes and twins of theirs hold the same at this point
+    /// of the list (`crate::twins`), and whether any texture is kept there.
+    planes: Mutex<crate::twins::Planes>,
+    has_planes: std::sync::atomic::AtomicBool,
     /// The pass that draws a depth plane's twin into the plane was
     /// recorded and left the list with its own heap, graphics root
     /// signature, pipeline, target, viewport, scissor and topology
@@ -4216,7 +4220,9 @@ fn record_twin_copy(
     // target). The twin then lacks what draws and clears wrote to the
     // plane since shaders last wrote the twin. In the title
     // nothing writes that plane but the twin's pass (its 192 draws against
-    // it only test), so the twin lacks nothing. Counted.
+    // it only test), so the twin lacks nothing. Counted, but not where the
+    // copy of the stencil plane is left out (`HostList::plane_copy_due`):
+    // nothing drew to or cleared the texture since the list's last one.
     if colour && twin.plane.is_some() {
         crate::resource::PLANES[1].fetch_add(1, Ordering::Relaxed);
     }
@@ -8211,6 +8217,8 @@ impl Host {
                 title: false,
                 dirty: std::sync::atomic::AtomicBool::new(lease.is_some()),
                 twins: Mutex::default(),
+                planes: Mutex::default(),
+                has_planes: std::sync::atomic::AtomicBool::new(false),
                 pass_state: std::sync::atomic::AtomicBool::new(false),
                 uses_changed: std::sync::atomic::AtomicU64::new(0),
                 texture_writes: std::sync::atomic::AtomicU64::new(0),
@@ -12365,6 +12373,7 @@ impl HostList {
         self.deferred().at_close.run(true);
         // After everything else the list records.
         self.own_back();
+        self.planes_over();
         crate::cardzones::close(self);
         let open = self.pix_depth.swap(0, Ordering::Relaxed);
         for _ in 0..open {
@@ -12476,6 +12485,7 @@ impl HostList {
         self.has_barrier.store(false, Ordering::Relaxed);
         self.dirty.store(false, Ordering::Relaxed);
         self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.planes_over();
         self.pass_state.store(false, Ordering::Relaxed);
         self.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.card_reads.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -12523,6 +12533,10 @@ impl HostList {
         let legal = legal_for(copy.flags(), wanted);
         if copy.rest().is_some() {
             self.own_use(copy, wanted);
+        }
+        const DEPTH: u32 = 0x2;
+        if copy.flags() & DEPTH != 0 && self.keeps_planes() {
+            self.plane_used(copy, wanted);
         }
         if crate::copyback::writes(legal) {
             self.deferred().wrote.entry(resource as usize).or_insert_with(|| copy.clone());
@@ -12587,8 +12601,10 @@ impl HostList {
     }
 
     /// The list's number and how often the last use of a texture it names
-    /// changed since: while the key is the same, the last use noted of
-    /// every texture is the one noted when the key was read.
+    /// changed since, or a stencil plane went into or out of unordered
+    /// access ([`HostList::plane_copy_due`]): while the key is the same, the
+    /// last use noted of every texture is the one noted when the key was
+    /// read.
     pub(crate) fn uses_key(&self) -> (u64, u64) {
         (self.id(), self.uses_changed.load(Ordering::Relaxed))
     }
@@ -12700,12 +12716,78 @@ impl HostList {
         self.twins.lock().unwrap_or_else(|e| e.into_inner()).entry(std::sync::Arc::as_ptr(twin) as usize).or_insert_with(|| twin.clone());
     }
 
+    /// Whether the list keeps anything of stencil planes and their twins
+    /// (`crate::twins`): the way out of the calls below for the lists that
+    /// copy none.
+    #[inline(always)]
+    pub(crate) fn keeps_planes(&self) -> bool {
+        self.has_planes.load(Ordering::Relaxed)
+    }
+
+    fn planes(&self) -> std::sync::MutexGuard<'_, crate::twins::Planes> {
+        self.planes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A command about to be recorded may write the twin of the stencil
+    /// plane of `depth`.
+    pub(crate) fn plane_stored(&self, depth: &std::sync::Arc<crate::resource::HostTexture>) {
+        self.planes().stored(std::sync::Arc::as_ptr(depth) as usize);
+    }
+
+    /// A command about to be recorded may write twins its bind does not name.
+    pub(crate) fn planes_stored_unseen(&self) {
+        self.planes().stored_unseen();
+    }
+
+    /// A command about to be recorded uses `depth` itself as legacy state
+    /// `wanted` says.
+    pub(crate) fn plane_used(&self, depth: &std::sync::Arc<crate::resource::HostTexture>, wanted: u32) {
+        self.planes().used(std::sync::Arc::as_ptr(depth) as usize, wanted);
+    }
+
+    /// A barrier leaves what the stencil plane of `depth` holds not known.
+    pub(crate) fn plane_lost(&self, depth: &std::sync::Arc<crate::resource::HostTexture>) {
+        if self.keeps_planes() {
+            self.planes().lost(std::sync::Arc::as_ptr(depth) as usize);
+        }
+    }
+
+    /// The list ends or begins anew: it keeps nothing of any plane.
+    fn planes_over(&self) {
+        if self.has_planes.swap(false, Ordering::Relaxed) {
+            self.planes().clear();
+        }
+    }
+
+    /// Whether the copy of the whole stencil plane of `depth` into its twin
+    /// (`colour`) or back is to be recorded here: not where the two hold the
+    /// same (`crate::twins`).
+    fn plane_copy_due(&self, depth: &std::sync::Arc<crate::resource::HostTexture>, colour: bool) -> bool {
+        if !crate::twins::kept() {
+            return true;
+        }
+        let texture = std::sync::Arc::as_ptr(depth) as usize;
+        let (due, since) = {
+            let mut planes = self.planes();
+            if colour { planes.enter(texture) } else { (planes.leave(texture), None) }
+        };
+        self.has_planes.store(true, Ordering::Relaxed);
+        // The next draw to the targets of the last one notes them again
+        // (`crate::draw` `targets_used`): what it writes ends the "same" of
+        // here, whether the copy is recorded or not.
+        self.uses_changed.fetch_add(1, Ordering::Relaxed);
+        crate::twins::count(colour, due, since);
+        due || !crate::perf_flags::twin_same()
+    }
+
     /// Records the copy of the subresources `sub` of depth texture `depth`
     /// into its colour twin (`colour`) or of the twin's into the depth
     /// texture, the depth texture in the common layout
     /// (`crate::barriers`); the twin from its resting state and back.
     /// False, counted and said once, for a range of a depth texture with a
-    /// stencil plane: its planes' twins are copied whole.
+    /// stencil plane: its planes' twins are copied whole. Of a stencil plane
+    /// that holds what its twin does nothing is recorded
+    /// ([`HostList::plane_copy_due`]).
     fn twin_copy(
         &self,
         depth: &std::sync::Arc<crate::resource::HostTexture>,
@@ -12734,9 +12816,21 @@ impl HostList {
             let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
             named.entry(std::sync::Arc::as_ptr(depth) as usize).or_insert_with(|| Named::of(depth)).write = true;
         }
-        crate::cardzones::own(self, "layer: depth textures and their twins");
+        let due = twin.through.is_none() || self.plane_copy_due(depth, colour);
+        if due || !colour {
+            // (Behind a way out the depth plane is still drawn.)
+            crate::cardzones::own(self, "layer: depth textures and their twins");
+        }
+        if !due {
+            return true;
+        }
         self.own_use(&twin.colour, if colour { COPY_DEST } else { COPY_SOURCE });
         record_twin_copy(&self.list, depth, twin, sub, colour);
+        #[cfg(feature = "diagnostics")]
+        {
+            use crate::barriers::stats;
+            stats::add(if colour { stats::TWINS_IN } else { stats::TWINS_OUT }, 1);
+        }
         self.own_use(&twin.colour, UNORDERED_ACCESS);
         true
     }
@@ -12750,10 +12844,7 @@ impl HostList {
         twin: &std::sync::Arc<crate::resource::Twin>,
         sub: [u32; 6],
     ) {
-        if self.twin_copy(depth, twin, sub, true) {
-            #[cfg(feature = "diagnostics")]
-            crate::barriers::stats::add(crate::barriers::stats::TWINS_IN, 1);
-        }
+        self.twin_copy(depth, twin, sub, true);
     }
 
     /// Ahead of a barrier of the title's that takes the subresources `sub`
@@ -12775,8 +12866,6 @@ impl HostList {
         if !self.twin_copy(depth, twin, sub, false) {
             return;
         }
-        #[cfg(feature = "diagnostics")]
-        crate::barriers::stats::add(crate::barriers::stats::TWINS_OUT, 1);
         let Some(plane) = &twin.plane else { return };
         crate::query::outside(self, || {
             let [write, back] = crate::barriers::depth_written(depth);
@@ -20381,6 +20470,8 @@ pub(crate) mod pix_test_support {
             title: false,
             dirty: std::sync::atomic::AtomicBool::new(false),
             twins: Mutex::default(),
+            planes: Mutex::default(),
+            has_planes: std::sync::atomic::AtomicBool::new(false),
             pass_state: std::sync::atomic::AtomicBool::new(false),
             uses_changed: std::sync::atomic::AtomicU64::new(0),
             texture_writes: std::sync::atomic::AtomicU64::new(0),

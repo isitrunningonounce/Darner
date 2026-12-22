@@ -157,6 +157,9 @@ pub(crate) struct Translated {
     /// Whether it can store to textures through unordered access
     /// ([`stores_images`]); true when its code is not known.
     pub(crate) stores_images: bool,
+    /// Whether the title's program is given the view heap itself, to pick views from by an index
+    /// it computes: no bind sees which; true when its code is not known.
+    pub(crate) picks_views: bool,
     /// A compute program's thread-group size on the console (`numthreads`;
     /// a host group runs one console group, whatever its own size).
     pub(crate) threads: Option<[u32; 3]>,
@@ -429,6 +432,7 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         stores: false,
         stores_by_address: false,
         stores_images: false,
+        picks_views: false,
         threads: None,
         replaced: false,
     }));
@@ -482,6 +486,8 @@ fn native_half(host: darner_shader::emit::HostShader, programs: Vec<darner_shade
     let stores = programs.is_empty() || programs.iter().any(stores);
     let stores_by_address = programs.is_empty() || programs.iter().any(stores_by_address);
     let stores_images = programs.is_empty() || programs.iter().any(stores_images);
+    let picks_views = programs.is_empty()
+        || programs.iter().any(|p| p.layout.iter().any(|e| e.root == darner_shader::RootType::ResourceHeap));
     let threads = programs.iter().find_map(|p| match p.io {
         darner_shader::native::StageIo::Cs(cs) => Some(cs.threads),
         _ => None,
@@ -496,7 +502,7 @@ fn native_half(host: darner_shader::emit::HostShader, programs: Vec<darner_shade
         })
         .map(|p| p.used)
         .unwrap_or_default();
-    Translated { host, used, stores, stores_by_address, stores_images, threads, replaced: false }
+    Translated { host, used, stores, stores_by_address, stores_images, picks_views, threads, replaced: false }
 }
 
 /// The console's ray-tracing structure builder (`XboxBvhBuilder.dll`; its programs are the

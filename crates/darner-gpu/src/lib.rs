@@ -174,6 +174,7 @@ mod texlevels;
 mod tdr;
 mod texture;
 mod titleviews;
+mod twins;
 mod upscale_fallback;
 pub mod planes;
 mod stall;

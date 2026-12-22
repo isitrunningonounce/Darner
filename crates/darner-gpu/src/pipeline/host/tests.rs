@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 
 use windows::Win32::Foundation::{E_ABORT, E_INVALIDARG};
 
-use super::{Fallback, GraphicsState, with_rect_fallback};
+use super::{Fallback, GraphicsState, stores_unseen, with_rect_fallback};
 
 /// A state with one input element per record: `[semantic_index, format,
 /// input_slot, aligned_byte_offset, input_slot_class, instance_data_step_rate]`.
@@ -14,6 +14,20 @@ fn state_with(fields: &[[u32; 6]]) -> GraphicsState {
     let mut graphics = GraphicsState::default();
     graphics.set_input_layout(names, fields.iter().copied());
     graphics
+}
+
+#[test]
+fn a_store_is_unseen_where_a_view_may_be_one_the_bind_does_not_name() {
+    let of = |stores, picks, tables: &[(bool, &[u64], &[u64])]| stores_unseen(stores, picks, tables.iter().copied());
+    // Every entry it takes as a view's slot is named.
+    assert!(!of(true, false, &[]));
+    assert!(!of(true, false, &[(false, &[0b01], &[0b11])]));
+    // The heap itself, every entry of a table, an entry not named in any one table.
+    assert!(of(true, true, &[]));
+    assert!(of(true, false, &[(true, &[], &[0b11])]));
+    assert!(of(true, false, &[(false, &[0b01], &[0b11]), (false, &[0b100], &[0b11])]));
+    // It stores to no texture.
+    assert!(!of(false, true, &[(true, &[], &[])]));
 }
 
 const PER_VERTEX: u32 = 0;

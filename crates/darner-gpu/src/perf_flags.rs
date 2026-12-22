@@ -29,6 +29,13 @@ pub(crate) fn fast_heap_tables() -> bool {
     env_bool(&ON, "DARNER_FAST_HEAP_TABLES", "fast heap table cache")
 }
 
+/// `DARNER_TWIN_SAME` (`crate::twins`). Goes once measured.
+#[inline]
+pub(crate) fn twin_same() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "DARNER_TWIN_SAME", "no copies between stencil planes and twins that hold the same")
+}
+
 #[inline]
 pub(crate) fn opt_copy_batch() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

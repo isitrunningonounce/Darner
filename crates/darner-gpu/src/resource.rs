@@ -3570,6 +3570,38 @@ extern "system" fn resource_query(this: This, iid: *const Iid, out: *mut This) -
 extern "system" fn resource_release(this: This) -> u32 {
     object::release_boxed::<Resource>(this)
 }
+
+/// A 64x64 title texture of 32-bit depth and stencil (D32_FLOAT_S8X24_UINT)
+/// with unordered access, as the title creates one; [`test_release`] lets it go.
+#[cfg(test)]
+pub(crate) fn test_depth_stencil() -> This {
+    const DEPTH_WRITE: u32 = 0x10;
+    let heap = HeapProperties { kind: 1, cpu_pages: 0, pool: 0, creation_nodes: 1, visible_nodes: 1 };
+    let desc = ResourceDesc {
+        dimension: 3,
+        alignment: 0,
+        width: 64,
+        height: 64,
+        depth_or_array_size: 1,
+        mip_levels: 1,
+        format: 20,
+        sample_count: 1,
+        sample_quality: 0,
+        layout: 0,
+        flags: 0x2 | 0x4,
+    };
+    let mut out: This = std::ptr::null();
+    let null = std::ptr::null();
+    assert_eq!(create_committed(null, &heap, 0, &desc, DEPTH_WRITE, std::ptr::null(), &RESOURCE_IIDS[0], &mut out), S_OK);
+    out
+}
+
+/// The last reference to a texture of [`test_depth_stencil`].
+#[cfg(test)]
+pub(crate) fn test_release(this: This) {
+    assert_eq!(resource_release(this), 0);
+}
+
 /// Memory is always mapped (subresources are not told apart yet); a null
 /// `out` only asks for residency.
 extern "system" fn map(this: This, _sub: u32, read: *const c_void, out: *mut *mut u8) -> HRESULT {
