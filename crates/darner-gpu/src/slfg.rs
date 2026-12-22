@@ -116,6 +116,17 @@ fn asks_streamline(value: Option<&std::ffi::OsStr>) -> bool {
     matches!(backend, Some("streamline" | "sl"))
 }
 
+/// Whether Darner's own path was asked for by name (`DARNER_FG_BACKEND=ngx`, F1's pick too):
+/// not where it runs because Streamline's files are missing.
+pub(crate) fn own_path_picked() -> bool {
+    static PICKED: OnceLock<bool> = OnceLock::new();
+    *PICKED.get_or_init(|| names_own_path(std::env::var_os("DARNER_FG_BACKEND").as_deref()))
+}
+
+fn names_own_path(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| v.to_string_lossy().trim().eq_ignore_ascii_case("ngx"))
+}
+
 /// [`prefer`] was called.
 static PREFERRED: AtomicBool = AtomicBool::new(false);
 
@@ -195,7 +206,7 @@ static PROXIES: OnceLock<Proxies> = OnceLock::new();
 
 /// Frame generation through Streamline can run: device and swap chain are
 /// its proxies.
-pub(crate) fn live() -> bool {
+pub fn live() -> bool {
     FG_READY.load(Acquire) && SWAP_CHAIN_PROXIED.load(Acquire)
 }
 
@@ -1359,6 +1370,18 @@ mod tests {
         assert!(gate.retain(true));
         assert!(gate.retain(false));
         assert!(gate.update(false));
+    }
+
+    /// Unset is not `ngx`: on Windows it is Streamline, so a menu row that shows Darner's
+    /// path has to hand `ngx` over.
+    #[test]
+    fn darners_path_has_to_be_named() {
+        let ngx = Some(std::ffi::OsStr::new("ngx"));
+        assert!(!wants_streamline(ngx, false));
+        assert_eq!(wants_streamline(None, false), !crate::host::on_wine());
+        assert!(names_own_path(ngx));
+        assert!(!names_own_path(None));
+        assert!(!names_own_path(Some(std::ffi::OsStr::new("streamline"))));
     }
 
     #[test]

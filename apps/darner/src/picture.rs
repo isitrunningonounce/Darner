@@ -6,7 +6,7 @@
 /// The variable a saved row sets, and the value, for the row's saved value
 /// `saved` (none: never changed, the row's default). `None`: the variable
 /// is left as it is.
-fn switch_of(key: &str, saved: Option<&str>) -> Option<(&'static str, String)> {
+pub(crate) fn switch_of(key: &str, saved: Option<&str>) -> Option<(&'static str, String)> {
     let saved = saved.map(str::trim);
     // The effect left out unless the row shows it (`1`): Darner's play defaults.
     if let Some(&(_, var)) = EFFECTS.iter().find(|(k, _)| *k == key) {

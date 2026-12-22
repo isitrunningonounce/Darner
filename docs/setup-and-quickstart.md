@@ -146,7 +146,7 @@ On RTX 20 / 30 cards an external unlocker DLL can be used. It hooks NVIDIA Strea
 
 1. **Unlocker DLL.** darner loads the first `winmm.dll` or `MFGUnlocker.dll` it finds in an `mfg\` or `mfg-unlocker\` folder: in the Darner folder (`DARNER_HOME`, else `%LOCALAPPDATA%\darner`), beside `darner.exe`, or one folder above it; else a `winmm.dll` beside `darner.exe`. Or set `DARNER_MFG_UNLOCKER_DLL` to the DLL's full path.
 2. **Streamline DLLs (NVIDIA-signed):** `sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll` and `nvngx_dlssg.dll` in one folder: `DARNER_STREAMLINE_DIR`, else a `streamline\` or `dlss\` folder beside `darner.exe`, `DARNER_DLSS_PATH`, or the folder `darner.exe get-dlss` filled. darner checks the signature of `sl.interposer.dll` first.
-3. With both there, darner picks the Streamline backend by itself (**F1 > Frame generation > Frame generation pacing**, or `DARNER_FG_BACKEND`, overrides it). If a file is missing, the log names it and the folders searched.
+3. With both there, darner picks the Streamline backend by itself (**F1 > Frame generation > Frame generation pacing**, or `DARNER_FG_BACKEND`, overrides it; on darner's own path an external unlocker refuses DLSS's generated frames). If a file is missing, the log names it and the folders searched.
 4. **In game:** set the frame generator to DLSS and turn frame generation on in F1, then pick the multiplier in the unlocker's own menu.
 
 On some setups an external unlocker stays at 2x, for example on RTX 30 cards. On RTX 20 / 30 its hooks can also make DLSS upscaling fail (`0xBAD00004`) while Streamline frame generation still works; a warning is logged. All switches are in [Switches](environment-variables.md).

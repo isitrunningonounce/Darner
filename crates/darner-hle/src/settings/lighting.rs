@@ -162,7 +162,7 @@ const VARIABLES: &[(&str, &str)] = &[
 ];
 
 /// The variable a row's kept value gives, if it is one of the row's values.
-fn variable_for(key: &str, kept: &str) -> Option<(&'static str, &'static str)> {
+pub fn variable_for(key: &str, kept: &str) -> Option<(&'static str, &'static str)> {
     let (_, var) = VARIABLES.iter().find(|(k, _)| *k == key)?;
     let start = &super::extra::STARTS[super::extra::start(key)?];
     let (value, _) = start.values.iter().find(|(v, _)| *v == kept)?;

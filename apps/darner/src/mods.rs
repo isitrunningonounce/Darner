@@ -136,7 +136,7 @@ struct FgChoice {
 /// frame generation through only once Streamline has started; on darner's own
 /// NGX path it refuses every creation (`0xBAD00001`). So with the unlocker
 /// asked for (`unlocker`), no backend named by the user (`backend_named`:
-/// `DARNER_FG_BACKEND` is set), Streamline's files found (`streamline`) and
+/// `DARNER_FG_BACKEND` is set, by a pick in F1 too), Streamline's files found (`streamline`) and
 /// the unlocker's `winmm.dll` found (`proxy`), Streamline is picked. A
 /// backend the user named stands; without the unlocker nothing is done.
 /// Whatever is missing is warned of once and the backend left as it was.
@@ -225,6 +225,11 @@ pub fn load_mfg() {
     let choice = fg_choice(true, backend_named, streamline.is_ok(), has_proxy);
     if let Some(missing) = choice.warn {
         tracing::warn!("{}", fg_warning(missing, streamline.as_ref().err(), &searched));
+    }
+    if has_proxy && std::env::var("DARNER_FG_BACKEND").is_ok_and(|v| v.trim().eq_ignore_ascii_case("ngx")) {
+        tracing::warn!(
+            "MFG Unlocker: frame generation is set to darner's own pacing, where DLSS frame generation is refused beside the unlocker; auto or Streamline in F1 works with it"
+        );
     }
     let already_loaded_beside = beside_proxy.as_ref().is_some_and(|proxy| {
         dll.as_ref().is_none_or(|d| {

@@ -3269,9 +3269,10 @@ fn create() -> windows::core::Result<Host> {
         }
         // The indirect clamp's diagnostic switches, read (and named) once.
         let _ = crate::indirect::clamp_switches();
-        // Streamline, only on explicit opt-in (`DARNER_FG_BACKEND=streamline`):
-        // loaded before the device. Unset, nothing of it is loaded or run; nor
-        // in a preload's process, which presents nothing (`pipeline::preload`).
+        // Streamline, where it is the backend (`slfg::backend_streamline`: by
+        // default on Windows when its files are complete): loaded before the
+        // device. Else nothing of it is loaded or run; nor in a preload's
+        // process, which presents nothing (`pipeline::preload`).
         if crate::slfg::backend_streamline() && !crate::pipeline::preload::preloading() {
             crate::slfg::init();
         }

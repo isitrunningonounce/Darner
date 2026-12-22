@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 
 /// The rows: the menu file's key, Darner's variable, and the value it is set to
 /// for a value kept (none: the default, nothing set).
-const ROWS: &[(&str, &str, fn(&str) -> Option<&'static str>)] = &[
+pub(crate) const ROWS: &[(&str, &str, fn(&str) -> Option<&'static str>)] = &[
     ("fsr4_int8", "DARNER_FSR4_INT8", |v| (v == "1").then_some("1")),
     ("movie_gate", "DARNER_MOVIE_GATE", |v| (v == "1").then_some("1")),
+    ("cutscene_gate", "DARNER_CUTSCENE_GATE", |v| (v == "1").then_some("1")),
     ("force_mfg_rtx40", "DARNER_FORCE_MFG_RTX40", |v| (v == "1").then_some("1")),
     ("what_limits_fps", "DARNER_ADVISOR", |v| (v == "1").then_some("1")),
     ("fps_line", "DARNER_FPS_LINE", |v| (v == "0").then_some("0")),

@@ -274,10 +274,14 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("DARNER_HAPTICS_GAIN_DB"),
     },
     Start { key: "mfg_unlocker", store: Store::Menu, values: OFF_ON, first: Some("DARNER_MFG_UNLOCKER") },
+    // Automatic (nothing kept): `darner_gpu::slfg` picks, Streamline on Windows when its files
+    // are complete, else Darner's own path. Darner's path is kept as `darner`, not as the
+    // variable's `ngx`: older builds showed and exported `ngx` as the row's default while the
+    // automatic pick ran (`super::share`).
     Start {
         key: "fg_backend",
         store: Store::Menu,
-        values: &[("ngx", "look.fg_backend.darner"), ("streamline", "Streamline")],
+        values: &[("auto", "menu.choice.auto"), ("darner", "look.fg_backend.darner"), ("streamline", "Streamline")],
         first: Some("DARNER_FG_BACKEND"),
     },
     Start {
@@ -679,6 +683,35 @@ pub(super) fn name(text: &'static str) -> &'static str {
     darner_core::i18n::lookup(text).unwrap_or(text)
 }
 
+/// A row of the menu's own file as `darner run`'s tests see it.
+pub struct StartRow {
+    pub key: &'static str,
+    /// The values the menu can keep: every one but the row's default.
+    pub kept: Vec<&'static str>,
+    pub default: &'static str,
+}
+
+/// The rows of the menu's own file that set a variable at the start and can be changed in
+/// this build: `darner run` must hand on every value of `kept`, or the row shows a choice
+/// the run does not make (its tests go through them).
+pub fn start_rows() -> Vec<StartRow> {
+    STARTS
+        .iter()
+        .enumerate()
+        .filter(|(i, o)| {
+            o.store == Store::Menu
+                && o.first.is_some()
+                && !super::advanced::waiting(*i)
+                && not_in_build(o.key).is_none()
+                && !super::lighting::locked(o.key)
+        })
+        .map(|(_, o)| {
+            let default = o.values[default_of(o)].0;
+            StartRow { key: o.key, kept: o.values.iter().map(|(v, _)| *v).filter(|v| *v != default).collect(), default }
+        })
+        .collect()
+}
+
 /// The index of a start option's value as kept (0, the default, when not kept).
 pub(super) fn current(s: &State, i: usize) -> usize {
     if STARTS[i].key == "graphics_preset" {
@@ -829,6 +862,12 @@ fn token_of(o: &Start, value: &str) -> Option<String> {
             0 => Some(String::new()),
             4 => Some("d".to_owned()),
             5 => Some("e".to_owned()),
+            _ => None,
+        },
+        // The variable's words (`darner_gpu::slfg`) as the row's.
+        "DARNER_FG_BACKEND" => match v.to_ascii_lowercase().as_str() {
+            "ngx" => Some("darner".to_owned()),
+            "streamline" | "sl" => Some("streamline".to_owned()),
             _ => None,
         },
         "DARNER_ADAPTER" => adapter_token(darner_gpu::adapter::cards(), v, darner_gpu::adapter::active_name()),
@@ -1650,6 +1689,86 @@ mod tests {
         assert!(!file_off.contains("display_mode"), "{file_off:?}");
     }
 
+
+    /// The value each row shows while nothing is kept is what the run does with its variable
+    /// unset, as its reader has it (read there, 2026-12-22). A row whose default depends on
+    /// the card or the system shows "auto" (`fg_backend`: it showed Darner's own path while
+    /// Streamline ran, and a pick of that path was dropped as the default) or, `ray_tracing`,
+    /// what runs (`current`). A new row needs its line here.
+    #[test]
+    fn every_rows_default_is_what_runs_with_nothing_kept() {
+        const RUNS: &[(&str, &str)] = &[
+            ("achievements", "1"), ("adapter", ""), ("advisor", "1"), ("aim_vignette", "0"), ("aniso", ""),
+            ("aspect_ratio", "16:9"), ("audio_heap_lock", "0"), ("bindings_only", "0"), ("card_budget", ""),
+            ("card_buffers_min_kb", "1024"), ("chroma_scrub", "0"), ("controls", "auto"), ("cutscene_gate", "0"),
+            ("dark_title", "auto"), ("darkening_strength", "custom"), ("depth_of_field", "0"), ("display_mode", "windowed"),
+            ("distant_rt_shadows", "1"), ("dlc_owned", "0"), ("dlss_preset", "default"), ("ds_haptics", "auto"),
+            ("ds_lightbar", "dynamic"), ("ds_trigger_strength", "strong"), ("ds_trigger_strength_left", "same"),
+            ("ds_trigger_strength_right", "same"), ("ds_triggers", "auto"), ("dsp_gain", "1"), ("dualsense", "auto"),
+            ("early_depth", "1"), ("english_keyboard", "0"), ("fg_backend", "auto"), ("fog_cap", "1"),
+            ("force_mfg_rtx40", "0"), ("fps_line", "1"), ("fsr4_int8", "0"), ("generic_pads", "1"), ("haptics_gain", "8"),
+            ("hdr", "0"), ("hdr_max_nits", "auto"), ("hdr_paper_white", "150"), ("heat_haze", "1"), ("hid_pads", "1"),
+            ("keep_awake", "1"), ("leave_out", ""), ("lens_flare", "0"), ("light_estimate", "0.8"), ("map_drag_invert", "0"),
+            ("map_drag_sensitivity", "2.5"), ("map_key_speed", ""), ("menu_graphs", "1"), ("menu_layout", "middle"),
+            ("menu_mouse", "1"), ("mfg_unlocker", "0"), ("mip_bias", ""), ("mirror_light", ""), ("mouse_capture", "1"),
+            ("movie_gate", "0"), ("native_mouse", "1"), ("neutral_probe", "0"), ("pace", "0"), ("panel_color", "black"),
+            ("panel_corner", "top-left"), ("panel_opacity", "50"), ("panel_scale", "100"), ("panel_small_detail", "1"),
+            ("pause_bars", "1"), ("pause_entries", "1"), ("pause_idle", "0"), ("perf_overlay", "0"), ("pipeline_release", "1"),
+            ("preload_workers", ""), ("prompts", "auto"), ("rain_range", "1"), ("ram_trim", "driver-cache"),
+            ("ray_reconstruction", "0"), ("ray_tracing", "hardware"), ("rebar", "1"), ("record_guard", "1"),
+            ("record_side", "0"), ("recording_threads", ""), ("reflection_estimate", "0"), ("rr_preset", ""), ("rrb", "0"),
+            ("screen_gradient", "0"), ("screen_overlay", "0"), ("screenshot_folder", "darner"), ("shadow_lift", "0"),
+            ("sharpener", "nis"), ("skip_intro", "0"), ("skip_start", "0"), ("skip_title_asserts", "0"), ("stats_cost", "0"),
+            ("stats_cpu", "1"), ("stats_fps", "1"), ("stats_game", "1"), ("stats_gpu", "1"), ("stats_gpu_temp", "0"),
+            ("stats_graphs", "1"), ("stats_memory", "1"), ("stats_picture", "1"), ("stats_see", ""), ("stats_specs", "1"),
+            ("stream_budget", ""), ("stretch", "0"), ("supersampling", "0"), ("tearing", "1"), ("texture_no_wait", "1"),
+            ("vignette", "0"), ("water_light", "1"), ("wc_no_back", "1"), ("weather", "game"), ("what_limits_fps", "0"),
+            ("wheel_hold", "0"), ("wheel_sensitivity", "0.008"),
+        ];
+        for row in start_rows() {
+            let runs = RUNS.iter().find(|(k, _)| *k == row.key).unwrap_or_else(|| panic!("{}: what runs with nothing kept?", row.key)).1;
+            assert_eq!(row.default, runs, "{}", row.key);
+        }
+    }
+
+    /// Frame generation pacing, pick by pick: automatic keeps nothing, Darner's path and
+    /// Streamline are kept, going back to automatic takes the line out. (Darner's path was
+    /// the first value: it was dropped, and Streamline ran at the next start.)
+    #[test]
+    fn frame_generation_pacing_keeps_every_pick_but_automatic() {
+        let i = start("fg_backend").expect("the row");
+        let dir = std::env::temp_dir().join(format!("darner-fg-backend-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a scratch folder");
+        let mut s = State {
+            path: dir.join("settings.ini"),
+            file: super::super::file::File::parse(""),
+            opts: Vec::new(),
+            menu: Default::default(),
+            manager: None,
+            live: false,
+            applied: false,
+        };
+        let mut seen = Vec::new();
+        for pick in ["darner", "streamline", "auto", "darner"] {
+            let to = STARTS[i].values.iter().position(|(v, _)| *v == pick).expect("a value");
+            set(&mut s, i, to);
+            seen.push((current(&s, i) == to, menu::value(&s, "fg_backend")));
+        }
+        let file = std::fs::read_to_string(dir.join("menu_style.ini")).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        let kept = |v: &str| (true, Some(v.to_owned()));
+        assert_eq!(seen, [kept("darner"), kept("streamline"), (true, None), kept("darner")]);
+        assert!(file.contains("fg_backend = darner"), "{file:?}");
+    }
+
+    /// `DARNER_FG_BACKEND` from outside shows the choice the run makes.
+    #[test]
+    fn a_fixed_pacing_row_reads_the_variables_words() {
+        let o = &STARTS[start("fg_backend").expect("the row")];
+        for (value, token) in [("ngx", "darner"), (" NGX ", "darner"), ("sl", "streamline"), ("Streamline", "streamline"), ("x", "auto")] {
+            assert_eq!(o.values[shown_of(o, Some(value), 0)].0, token, "{value:?}");
+        }
+    }
 
     #[test]
     fn every_start_option_has_a_default_first_and_distinct_values() {

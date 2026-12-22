@@ -1386,20 +1386,10 @@ pub(crate) fn preload_menu_choices(settings: &Path) {
     }
 }
 
-pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Option<u64>, Option<u64>) {
-    let Some(settings) = settings_file(exe) else { return (stream, card) };
-    let value = |key: &str| darner_hle::settings::menu_value(&settings, key);
-    // `DARNER_*` lines written in the menu's own file (menu_style.ini): set as if given at
-    // launch (a launch option goes first), so a player needs no PowerShell for them.
-    for (var, to) in darner_hle::settings::menu_vars(&settings) {
-        if std::env::var_os(&var).is_none() {
-            // SAFETY: at the start, before any thread of ours reads the environment.
-            unsafe { std::env::set_var(&var, &to) };
-            println!("settings       menu_style.ini: {var}={to}");
-        }
-    }
-    preload_menu_choices(&settings);
-    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 29] = [
+/// The menu file's start rows [`menu_choices`] hands on: the key, its variable, and the value
+/// for a value kept (none: the row's default, nothing set).
+fn menu_rows() -> [(&'static str, &'static str, fn(&str) -> Option<&'static str>); 29] {
+    [
         // F1 > Memory > RRB (off by default).
         ("rrb", "DARNER_RRB", |v| match v {
             "1" => Some("1"),
@@ -1460,14 +1450,18 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
             "0" => Some("0"),
             "4" => Some("4"),
             "6" => Some("6"),
-            "8" => Some("8"),
             "10" => Some("10"),
             "12" => Some("12"),
             "14" => Some("14"),
             _ => None,
         }),
         ("mfg_unlocker", "DARNER_MFG_UNLOCKER", |v| (v == "1").then_some("1")),
-        ("fg_backend", "DARNER_FG_BACKEND", |v| (v == "streamline").then_some("streamline")),
+        // Automatic is unset: `darner_gpu::slfg` picks. Darner's own path has to be named.
+        ("fg_backend", "DARNER_FG_BACKEND", |v| match v {
+            "darner" => Some("ngx"),
+            "streamline" => Some("streamline"),
+            _ => None,
+        }),
         ("perf_overlay", "DARNER_PERF_OVERLAY", |v| match v {
             "mini" => Some("mini"),
             "1" | "medium" => Some("medium"),
@@ -1548,8 +1542,23 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
             "midnight" => Some("midnight"),
             _ => None,
         }),
-    ];
-    for (key, var, to) in vars {
+    ]
+}
+
+pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Option<u64>, Option<u64>) {
+    let Some(settings) = settings_file(exe) else { return (stream, card) };
+    let value = |key: &str| darner_hle::settings::menu_value(&settings, key);
+    // `DARNER_*` lines written in the menu's own file (menu_style.ini): set as if given at
+    // launch (a launch option goes first), so a player needs no PowerShell for them.
+    for (var, to) in darner_hle::settings::menu_vars(&settings) {
+        if std::env::var_os(&var).is_none() {
+            // SAFETY: at the start, before any thread of ours reads the environment.
+            unsafe { std::env::set_var(&var, &to) };
+            println!("settings       menu_style.ini: {var}={to}");
+        }
+    }
+    preload_menu_choices(&settings);
+    for (key, var, to) in menu_rows() {
         if std::env::var_os(var).is_some() {
             continue;
         }
@@ -1621,6 +1630,46 @@ fn darners_texture_quality_maps_to_levels_down() {
     assert_eq!(texture_quality_levels(Some("high")), Some("1"));
     assert_eq!(texture_quality_levels(Some("half")), Some("1"));
     assert_eq!(texture_quality_levels(Some(" low ")), Some("2"));
+}
+
+/// Every value a row of F1 can keep reaches the start, and the row's default sets nothing: a
+/// row whose pick is dropped shows a choice the run does not make (Frame generation pacing's
+/// own path was, and Frame gen paused in cutscenes).
+#[cfg(test)]
+#[test]
+fn every_kept_value_of_a_start_row_is_handed_on() {
+    // What a row kept as `kept` gives, by the tables `menu_choices` goes through.
+    let handed = |key: &str, kept: &str| -> Option<String> {
+        let value = |k: &str| (k == key).then(|| kept.to_owned());
+        let row = |(_, _, to): &(&str, &str, fn(&str) -> Option<&'static str>)| to(kept).map(str::to_owned);
+        menu_rows().iter().find(|r| r.0 == key).and_then(row)
+            .or_else(|| crate::display_rows::ROWS.iter().find(|r| r.0 == key).and_then(row))
+            .or_else(|| memory_choice(key, kept).map(str::to_owned))
+            .or_else(|| controls_menu_vars(&value).into_iter().next().map(|(_, _, to)| to))
+            .or_else(|| darner_hle::settings::advanced_start_vars(value).into_iter().next().map(|(_, to)| to.to_owned()))
+    };
+    for row in darner_hle::settings::start_rows() {
+        // Read in their own places: numbers (`parse_budget_mb`, the preload's workers), the
+        // cards of this PC, and ReBAR (its own test).
+        if matches!(row.key, "stream_budget" | "card_budget" | "preload_workers" | "adapter" | "rebar") {
+            continue;
+        }
+        // (The lighting rows hand their default on too: it is the reader's.)
+        if row.kept.iter().any(|kept| darner_hle::settings::lighting_variable(row.key, kept).is_some()) {
+            assert!(row.kept.iter().all(|kept| darner_hle::settings::lighting_variable(row.key, kept).is_some()), "{}", row.key);
+            continue;
+        }
+        let untouched = crate::picture::switch_of(row.key, None);
+        assert_eq!(handed(row.key, row.default), None, "{}: its default", row.key);
+        assert_eq!(crate::picture::switch_of(row.key, Some(row.default)), untouched, "{}", row.key);
+        for kept in &row.kept {
+            let picture = crate::picture::switch_of(row.key, Some(kept)) != untouched;
+            assert!(picture || handed(row.key, kept).is_some(), "{} = {kept} is kept and not handed on", row.key);
+        }
+    }
+    assert_eq!(handed("fg_backend", "auto"), None);
+    assert_eq!(handed("fg_backend", "darner").as_deref(), Some("ngx"));
+    assert_eq!(handed("fg_backend", "streamline").as_deref(), Some("streamline"));
 }
 
 /// F1 > Memory's start rows from Darner and the variable each sets

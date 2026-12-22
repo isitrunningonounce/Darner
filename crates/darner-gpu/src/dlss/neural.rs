@@ -1196,7 +1196,7 @@ pub(crate) fn at_present(
             }
             return;
         }
-        Step::NeedsStreamline => return say(&mut session, NEEDS_STREAMLINE, false),
+        Step::NeedsStreamline => return say(&mut session, needs_streamline(crate::slfg::own_path_picked()), false),
         Step::Multisampled => {
             let text = format!("the picture has {} samples a pixel and the pass takes one; left as it is", desc.SampleDesc.Count);
             return say(&mut session, &text, false);
@@ -1280,7 +1280,7 @@ pub(crate) fn at_present(
                 if there && !streamline {
                     NO_USE.store(true, Relaxed);
                     RUNNING.store(false, Relaxed);
-                    return say(&mut session, NEEDS_STREAMLINE, false);
+                    return say(&mut session, needs_streamline(crate::slfg::own_path_picked()), false);
                 }
                 let Some(d) = DIRECT_NR.get_or_init(|| load_direct_nr(&host.device)).as_ref() else {
                     let why = if short_of_memory(&core_err) { core_err } else { why_not(ngx, core_err) };
@@ -1477,6 +1477,13 @@ const MAY_PASS: &str = "memory was short, which may pass: switch DLSS 5 off and 
 /// Why the pass waits where only the library's own API has it.
 const NEEDS_STREAMLINE: &str = "on this card it needs Streamline to present the frames (F1 > Frame generation pacing: \
      Streamline; its files come with `darner get-dlss`); left as it is";
+/// The same where the player picked Darner's own path.
+const OWN_PATH_PICKED: &str = "on this card it needs Streamline to present the frames, and F1 > Frame generation pacing \
+     is set to Darner's own: pick automatic or Streamline there and start the game again; left as it is";
+
+fn needs_streamline(own_path_picked: bool) -> &'static str {
+    if own_path_picked { OWN_PATH_PICKED } else { NEEDS_STREAMLINE }
+}
 
 #[cfg(test)]
 mod when_tests {
@@ -1503,6 +1510,12 @@ mod when_tests {
             assert!(refused.step(key, true, true, true, None).can_run());
             assert_eq!(refused.step(key, true, true, true, Some(7)), Step::Run);
         }
+    }
+
+    #[test]
+    fn the_status_names_the_pick_that_keeps_streamline_out() {
+        assert!(needs_streamline(true).contains("is set to Darner's own"));
+        assert!(needs_streamline(false).contains("darner get-dlss"));
     }
 
     #[test]

@@ -309,7 +309,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     (
         "look.tab.frames",
         &[
-            ("look.section.generation", &["frame_generation", "frame_generator", "+fg_backend", "+fsr4_int8", "cutscene_gate", "+movie_gate"]),
+            ("look.section.generation", &["frame_generation", "frame_generator", "+fg_backend", "+fsr4_int8", "+cutscene_gate", "+movie_gate"]),
             ("look.section.compat", &["+mfg_unlocker", "+force_mfg_rtx40"]),
         ],
     ),
@@ -3362,6 +3362,15 @@ fn view(s: &State) -> View {
                 // Darner's fourth value, which the row's text came before.
                 notes.push(t("look.controls.dualsense_about").to_owned());
             }
+            if o.key == "fg_backend" {
+                // Which one runs now: automatic does not say, and a pick waits for the next start.
+                let streamline = darner_gpu::slfg::live();
+                let now = if streamline { "Streamline" } else { t("look.fg_backend.darner") };
+                notes.push(darner_core::i18n::format("look.fg_backend.now", &[&now]));
+                if !streamline && darner_gpu::mfg::external_loaded() && o.values[at].0 == "darner" {
+                    notes.push(t("look.fg_backend.unlocker").to_owned());
+                }
+            }
             if o.key == "native_mouse" && !mouse::live_enabled() {
                 notes.push(t("look.native_mouse.needs_mnk").to_owned());
             }
@@ -4162,11 +4171,13 @@ mod tests {
         assert!(matches!(rq.page, Page::Picture | Page::Untested));
     }
 
-    /// Every start row (Darner's rows and the base's) is shown in a tab.
+    /// Every start row (Darner's rows and the base's) is shown in a tab, by its `+key`: without
+    /// the `+` it is looked for among the title's settings and left out (`cutscene_gate` was).
     #[test]
     fn every_start_row_has_a_place_in_the_layout() {
-        let keys = layout_keys();
-        let missing: Vec<&str> = super::super::extra::STARTS.iter().map(|o| o.key).filter(|k| !keys.contains(k)).collect();
+        let keys: Vec<&str> = LAYOUT.iter().flat_map(|(_, sections)| sections.iter()).flat_map(|(_, keys)| keys.iter().copied()).collect();
+        let missing: Vec<&str> =
+            super::super::extra::STARTS.iter().map(|o| o.key).filter(|k| !keys.iter().any(|l| l.strip_prefix('+') == Some(*k))).collect();
         assert!(missing.is_empty(), "not in any tab: {missing:?}");
     }
 

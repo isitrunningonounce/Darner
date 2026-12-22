@@ -533,11 +533,11 @@ fn ours_status(target: Target) -> String {
 }
 
 pub use tools::{first_start_auto_detect, fit_resolution_to_monitor};
-pub use lighting::lighting_choices;
+pub use lighting::{lighting_choices, variable_for as lighting_variable};
 pub use extra::{PRELOAD_WORKERS, by_menu, env_chooses, restart_to_clear_shaders, restart_to_preload, set_by_controller, set_by_menu, shader_heap_is};
 /// F1 > Advanced: the variables its rows ask of the next start (`advanced`).
 pub use advanced::start_vars as advanced_start_vars;
-pub use extra::MAP_KEY_SPEEDS;
+pub use extra::{MAP_KEY_SPEEDS, StartRow, start_rows};
 
 /// The menu's own file beside the settings file (`menu::menu_file`).
 fn menu_path(settings: &Path) -> PathBuf {

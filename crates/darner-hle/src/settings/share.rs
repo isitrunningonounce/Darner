@@ -278,6 +278,13 @@ fn last_line_wins(lines: &[Line]) -> Vec<&Line> {
     kept
 }
 
+/// A start option's value in a file as this build has it. `fg_backend = ngx`: builds before
+/// 2026-12-22 wrote it for the row's default while the automatic pick ran, so it is that
+/// default and must not hold a player on Darner's own path. (That path is `darner` now.)
+fn start_token<'a>(key: &str, value: &'a str) -> &'a str {
+    if key == "fg_backend" && value.eq_ignore_ascii_case("ngx") { "auto" } else { value }
+}
+
 /// Checks every line of an import file against what the menu has.
 pub(super) fn plan(lines: &[Line]) -> Plan {
     let mut plan = Plan::default();
@@ -321,7 +328,7 @@ pub(super) fn plan(lines: &[Line]) -> Plan {
                 },
                 key => match STARTS.iter().position(|st| st.key == key && st.store == Store::Menu && !not_kept(key)) {
                     None => plan.ignored.push(name),
-                    Some(i) => match STARTS[i].values.iter().position(|v| v.0.eq_ignore_ascii_case(&l.value)) {
+                    Some(i) => match STARTS[i].values.iter().position(|v| v.0.eq_ignore_ascii_case(start_token(key, &l.value))) {
                         Some(v) => plan.starts.push((i, v)),
                         None => bad(&mut plan),
                     },
@@ -910,6 +917,19 @@ mod tests {
         let plan = plan(&parse(text).unwrap());
         assert_eq!(plan.menu, [MenuSet::See(30)]);
         assert!(plan.skipped.is_empty(), "{:?}", plan.skipped);
+    }
+
+    /// An older build's export has `fg_backend = ngx` for a row never touched: automatic.
+    /// Darner's path picked in this build comes back as picked.
+    #[test]
+    fn an_older_exports_default_pacing_stays_automatic() {
+        for (written, taken) in [("ngx", "auto"), ("auto", "auto"), ("darner", "darner"), ("streamline", "streamline")] {
+            let text = format!("[darner-settings]\nversion = 1\n[menu]\nfg_backend = {written}\n");
+            let plan = plan(&parse(&text).unwrap());
+            assert!(plan.skipped.is_empty(), "{:?}", plan.skipped);
+            let (i, v) = plan.starts[0];
+            assert_eq!((STARTS[i].key, STARTS[i].values[v].0), ("fg_backend", taken), "{written}");
+        }
     }
 
     #[test]
