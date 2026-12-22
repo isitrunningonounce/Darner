@@ -558,6 +558,8 @@ pub(crate) struct State {
     scratch: Scratch,
     /// Host copies the list's draws found by address ([`Memo`]).
     memo: Memo,
+    /// The draws run on the host since the title's list began ([`Drawn`]).
+    drawn: Drawn,
     /// What the host list's vertex buffers and its index buffer were recorded
     /// from ([`InputKey`]); none: the next draw that reads them records them.
     input_vertex: Option<InputKey>,
@@ -657,6 +659,37 @@ struct Memo {
     frame: u64,
 }
 
+/// A host copy [`Memo::find`] gives. The fed heap's is asked for thousands of
+/// times a frame by every recording thread, and counting a holder there and
+/// back moved one line of memory between them all: it is lent for the run,
+/// as it lives that long (`crate::heapfeed::copy_holding`). Any other copy
+/// may be let go, so the answer holds it.
+enum FoundCopy {
+    Fed(&'static std::sync::Arc<crate::shadow::Shadow>),
+    Held(std::sync::Arc<crate::shadow::Shadow>),
+}
+
+impl FoundCopy {
+    /// The copy, held: to be kept past the draw.
+    fn into_held(self) -> std::sync::Arc<crate::shadow::Shadow> {
+        match self {
+            FoundCopy::Fed(copy) => copy.clone(),
+            FoundCopy::Held(copy) => copy,
+        }
+    }
+}
+
+impl std::ops::Deref for FoundCopy {
+    type Target = std::sync::Arc<crate::shadow::Shadow>;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            FoundCopy::Fed(copy) => copy,
+            FoundCopy::Held(copy) => copy,
+        }
+    }
+}
+
 impl Memo {
     fn clear(&mut self) {
         if self.filled > 0 {
@@ -668,7 +701,7 @@ impl Memo {
     /// The copy `crate::shadow::find(address, len)` gives now: kept, or
     /// found and kept.
     #[track_caller]
-    fn find(&mut self, address: u64, len: u64, asker: Asker) -> Option<std::sync::Arc<crate::shadow::Shadow>> {
+    fn find(&mut self, address: u64, len: u64, asker: Asker) -> Option<FoundCopy> {
         #[cfg(feature = "diagnostics")]
         use crate::descriptor::host::drawstat;
         #[cfg(not(feature = "diagnostics"))]
@@ -693,7 +726,7 @@ impl Memo {
                     fresh.as_ref().map(|f| (f, address, len)),
                 );
             }
-            return Some(fed.clone());
+            return Some(FoundCopy::Fed(fed));
         }
         // Before the find: a change it does not see moves the count after.
         let seq = crate::descriptor::stage::seq();
@@ -728,7 +761,7 @@ impl Memo {
                 );
             }
             shadow.used_again();
-            return Some(shadow.clone());
+            return Some(FoundCopy::Held(shadow.clone()));
         }
         #[cfg(feature = "diagnostics")]
         drawstat::add(
@@ -745,7 +778,7 @@ impl Memo {
             }
             self.slots[i] = Some((address, len, shadow.clone()));
         }
-        found
+        found.map(FoundCopy::Held)
     }
 }
 
@@ -1588,7 +1621,7 @@ fn table_constants(
     {
         if let Some(units) = host.heap_view(address, size) {
             shadow.refresh(list, address, u64::from(size), Ask::sized(Who::TableCbv, u64::from(size)));
-            crate::host::CONSTANTS_IN_PLACE.fetch_add(1, Ordering::Relaxed);
+            crate::tablefill::add(crate::tablefill::N::ConstantsInPlace, 1);
             #[cfg(feature = "diagnostics")]
             drawstat::add(drawstat::CONSTANTS_OFF_256, u64::from(!address.is_multiple_of(256)));
             return Some(Constants::InHeap(units));
@@ -1691,10 +1724,35 @@ fn program_of(pipeline: usize, t: &crate::pipeline::Translated) -> String {
         .map_or_else(|| "?".to_owned(), |s| s.shader.hash.to_string())
 }
 
-/// Draws recorded on the host GPU since the last frame line.
+/// Draws recorded on the host GPU so far, by lists that have ended ([`Drawn`]).
 static DRAWN: AtomicU64 = AtomicU64::new(0);
 
-/// Draws run on the host so far.
+/// The draws a title list ran on the host that are not in [`DRAWN`] yet. The
+/// threads that record count for themselves and add once a list: where the
+/// title closes it (`State::count_draws`), which it does before it submits
+/// it, so a frame's draws are counted when the frame is presented. A list
+/// reset or let go without a close adds them there; what was added is no
+/// longer here, so however a list ends each draw is counted once. A cut
+/// (`State::replay`) leaves the count: the state goes on in the next part.
+#[derive(Default)]
+struct Drawn(u64);
+
+impl Drawn {
+    fn end(&mut self) {
+        let draws = std::mem::take(&mut self.0);
+        if draws > 0 {
+            DRAWN.fetch_add(draws, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for Drawn {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// Draws run on the host so far (those of a list from its close on).
 pub(crate) fn drawn() -> u64 {
     DRAWN.load(Ordering::Relaxed)
 }
@@ -2147,7 +2205,7 @@ fn view_bias(
     roots: &[Root],
     blocks: &[UploadBlock],
     slot: u8,
-    find: impl FnOnce(u64) -> Option<std::sync::Arc<crate::shadow::Shadow>>,
+    find: impl FnOnce(u64) -> Option<FoundCopy>,
 ) -> u32 {
     let Some(&Root::View(address, _)) = roots.get(usize::from(slot)) else {
         return 0;
@@ -2549,6 +2607,16 @@ impl State {
         }
     }
 
+    /// A draw ran on the host.
+    pub(crate) fn drew(&mut self) {
+        self.drawn.0 += 1;
+    }
+
+    /// The title closed the list: its draws go to the total ([`Drawn`]).
+    pub(crate) fn count_draws(&mut self) {
+        self.drawn.end();
+    }
+
     pub(crate) fn reset(&mut self, pipeline: This) {
         self.clear();
         self.pipeline = pipeline as usize;
@@ -2617,6 +2685,7 @@ impl State {
             part,
             scratch,
             memo,
+            drawn,
             input_vertex,
             input_index,
             input_copies,
@@ -2688,6 +2757,7 @@ impl State {
         *part = 0;
         scratch.clear();
         memo.clear();
+        drawn.end();
         *input_vertex = None;
         *input_index = None;
         input_copies.reuse();
@@ -3294,7 +3364,7 @@ impl State {
             // ([`view_bias`]; a bind takes it with the list's memo,
             // `State::bind`.)
             return view_bias(self.roots_ref(compute), &self.upload_blocks, slot, |a| {
-                crate::descriptor::host::find_in_list(a, 1)
+                crate::descriptor::host::find_in_list(a, 1).map(FoundCopy::Held)
             });
         }
         if kind.wrapping_sub(darner_shader::emit::sites::USER_RTAS) < u32::from(darner_shader::emit::sites::RTAS_VIEWS) {
@@ -3462,7 +3532,7 @@ impl State {
                     SizeInBytes: v.size,
                     StrideInBytes: v.stride,
                 };
-                self.input_copies.push((false, shadow, v.address, u64::from(v.size)));
+                self.input_copies.push((false, shadow.into_held(), v.address, u64::from(v.size)));
             }
             // SAFETY: an open list; the views name live host buffers.
             unsafe {
@@ -3489,7 +3559,7 @@ impl State {
             };
             // SAFETY: an open list; the view names a live host buffer.
             unsafe { l.IASetIndexBuffer(Some(&view)) };
-            self.input_copies.push((true, shadow, v.address, u64::from(v.size)));
+            self.input_copies.push((true, shadow.into_held(), v.address, u64::from(v.size)));
             self.input_index = Some(index_key);
         }
         true
@@ -5751,7 +5821,7 @@ impl State {
                     self.cells_after(list, cells);
                     #[cfg(feature = "diagnostics")]
                     self.note_views(list, false, None);
-                    DRAWN.fetch_add(1, Ordering::Relaxed);
+                    self.drew();
                     true
                 }
                 Err(_) => false,
@@ -5887,6 +5957,7 @@ impl State {
     /// the stage has names. Zeros for one that names no constants, as through the list. None
     /// without memory for a copy.
     fn rooted(&mut self, list: &HostList, t: &crate::pipeline::Translated, compute: bool, words: &[u32], starts: &[Placed]) -> Option<()> {
+        use crate::tablefill::{self, N};
         use darner_shader::emit::CONSTANTS_IN_HEAP;
         let mut out = std::mem::take(&mut self.scratch.rooted);
         out.clear();
@@ -5918,17 +5989,17 @@ impl State {
                     let (card, title) = crate::heapfeed::card_start()?;
                     let gpu = card + u64::from(units) * 16;
                     if gpu.is_multiple_of(256) {
-                        crate::host::ROOTED[0].fetch_add(1, Ordering::Relaxed);
+                        tablefill::add(N::RootedInPlace, 1);
                         Some(gpu)
                     } else if let Some(&copy) = self.constants_at.get(&(0, units)) {
-                        crate::host::ROOTED[1].fetch_add(1, Ordering::Relaxed);
+                        tablefill::add(N::RootedCopyHad, 1);
                         Some(copy)
                     } else {
                         // A root constant buffer begins on 256 bytes: a copy of what the view
                         // shows, filled like a table's other constant views: at the list's close
                         // where that may be (`fillclose.rs`), not one by one by the thread that
                         // submits (about 2,200 a frame, 0.8 to 1.0 ms of it).
-                        crate::host::ROOTED[2].fetch_add(1, Ordering::Relaxed);
+                        tablefill::add(N::RootedCopyMade, 1);
                         let size = match self.roots_ref(compute).get(usize::from(slot)) {
                             Some(&Root::Table(table)) => match crate::descriptor::view(table + u64::from(entry) * 32) {
                                 Some(View::Constant(_, size)) => u64::from(size),
@@ -5950,16 +6021,16 @@ impl State {
                 }
                 Some(w) => match self.constants_at.get(&(heap_key, w)) {
                     Some(&gpu) => {
-                        crate::host::ROOTED[3].fetch_add(1, Ordering::Relaxed);
+                        tablefill::add(N::RootedElsewhere, 1);
                         Some(gpu)
                     }
                     None => {
-                        crate::host::ROOTED[4].fetch_add(1, Ordering::Relaxed);
+                        tablefill::add(N::RootedZeros, 1);
                         crate::shadow::zeros()
                     }
                 },
                 None => {
-                    crate::host::ROOTED[4].fetch_add(1, Ordering::Relaxed);
+                    tablefill::add(N::RootedZeros, 1);
                     crate::shadow::zeros()
                 }
             };
@@ -7319,7 +7390,7 @@ impl State {
             self.cells_after(list, cells);
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
-            DRAWN.fetch_add(1, Ordering::Relaxed);
+            self.drew();
         }
         self.queried(list, ran);
         if !ran {
@@ -7623,7 +7694,7 @@ impl State {
             self.cells_after(list, cells);
             #[cfg(feature = "diagnostics")]
             self.note_views(list, false, None);
-            DRAWN.fetch_add(1, Ordering::Relaxed);
+            self.drew();
         }
         self.queried(list, ran);
         if !ran {
@@ -7935,7 +8006,7 @@ impl State {
             }
             self.after_light_records(list, p);
         } else {
-            DRAWN.fetch_add(1, Ordering::Relaxed);
+            self.drew();
         }
         true
     }

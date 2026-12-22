@@ -345,6 +345,17 @@ pub(crate) enum N {
     RootViewsSame,
     RootConstants,
     RootConstantsSame,
+    /// Tables' constant views bound as root constant buffers
+    /// (`crate::draw`'s `State::rooted`): in the fed heap on 256 bytes, by a
+    /// copy the list has, by a copy made, elsewhere, and none (zeros).
+    RootedInPlace,
+    RootedCopyHad,
+    RootedCopyMade,
+    RootedElsewhere,
+    RootedZeros,
+    /// Tables' constant views in the fed graphics heap read where they are,
+    /// in the heap view (`crate::draw`'s `table_constants`).
+    ConstantsInPlace,
     /// Draws and dispatches dropped for a table nothing described.
     Dropped,
     /// Fills whose layout has +10 or +12 set.
@@ -477,19 +488,31 @@ pub(crate) fn line(frames: f64) {
     tracing::debug!("  descriptor tables from the title's fills per frame: {}", text(&since(&SEEN, frames)));
 }
 
+/// Tables' constant views read where they are in the heap view since the
+/// last call, per frame (the frame-rate line's debug figures).
+pub(crate) fn constants_in_place(frames: f64) -> f64 {
+    static SEEN: AtomicU64 = AtomicU64::new(0);
+    let now = TOTAL[N::ConstantsInPlace as usize].load(Relaxed);
+    now.wrapping_sub(SEEN.swap(now, Relaxed)) as f64 / frames
+}
+
 /// Behind the report of the card's time (`DARNER_CARD_TIMES`): the counts
 /// since the last report, `frames` being the frames of that time.
 pub(crate) fn report(frames: f64) {
     static SEEN: Mutex<[u64; COUNTS]> = Mutex::new([0; COUNTS]);
-    let r: Vec<f64> = crate::host::ROOTED.iter().map(|c| c.swap(0, Relaxed) as f64).collect();
+    let v = since(&SEEN, frames);
+    let at = |n: N| v[n as usize];
     tracing::info!(
         "tables' constant views bound as root constant buffers (DARNER_CARD_TIMES), per frame: {:.0} where they lie, {:.0} \
-         by a copy the list has, {:.0} by a copy made, {:.0} outside the fed heap, {:.0} zeros; {} pipelines made without room \
-         for them",
-        r[0] / frames, r[1] / frames, r[2] / frames, r[3] / frames, r[4] / frames, r[5],
+         by a copy the list has, {:.0} by a copy made, {:.0} outside the fed heap, {:.0} zeros",
+        at(N::RootedInPlace),
+        at(N::RootedCopyHad),
+        at(N::RootedCopyMade),
+        at(N::RootedElsewhere),
+        at(N::RootedZeros),
     );
     tracing::info!(
         "descriptor tables from the title's fills (DARNER_CARD_TIMES), per frame over {frames:.0} frames: {}",
-        text(&since(&SEEN, frames))
+        text(&v)
     );
 }

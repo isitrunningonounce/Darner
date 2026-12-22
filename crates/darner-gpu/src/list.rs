@@ -1005,6 +1005,9 @@ extern "system" fn close(this: This) -> HRESULT {
     if let Some(host) = host_list(this) {
         crate::dlss::rr::color_guides::before_list_close(host);
         crate::descriptor::host::clear_list_memo(std::ptr::from_ref(host) as usize);
+        // SAFETY: the title passes one of our lists.
+        let state = unsafe { &(*this.cast::<List>()).state };
+        state.lock().unwrap_or_else(|e| e.into_inner()).count_draws();
         host.close();
     }
     S_OK
@@ -3006,12 +3009,80 @@ static NEWER_LIST_FUNCTIONS: Table<160> = Table(list_table(true));
 mod wait_tests;
 
 #[cfg(test)]
+mod draw_count_tests {
+    use super::pix_table_tests::test_list;
+    use super::*;
+    use crate::draw::drawn;
+    use crate::host::pix_test_support::mock_host_list;
+
+    fn draw(list: &List, draws: u64) {
+        let mut state = list.state.lock().unwrap();
+        (0..draws).for_each(|_| state.drew());
+    }
+
+    /// One test for every end of a list: the total is the process's, and no
+    /// other test that runs without a card adds to it.
+    #[test]
+    fn a_lists_draws_are_counted_once_however_it_ends() {
+        let start = drawn();
+        let counted = || drawn() - start;
+
+        // Closed: counted there, and not again by its reset.
+        let (host, _log) = mock_host_list();
+        let mut list = test_list(host);
+        let this: This = std::ptr::from_mut::<List>(&mut *list).cast();
+        draw(&list, 3);
+        assert_eq!(counted(), 0);
+        assert_eq!(close(this), S_OK);
+        assert_eq!(counted(), 3);
+        list.state.lock().unwrap().reset(std::ptr::null());
+        assert_eq!(counted(), 3);
+
+        // Reset with no close between: counted by the reset.
+        draw(&list, 5);
+        list.state.lock().unwrap().reset(std::ptr::null());
+        assert_eq!(counted(), 8);
+        drop(list);
+        assert_eq!(counted(), 8);
+
+        // Cut at a wait: both parts' draws at the one close; then its state
+        // goes with the submission and is let go.
+        let (host, _log) = mock_host_list();
+        let mut list = test_list(host);
+        let this: This = std::ptr::from_mut::<List>(&mut *list).cast();
+        let mut word: u64 = 0;
+        let host = list.host.as_ref().unwrap();
+        host.defer_write(&raw mut word as *mut u8, Written::Value(1), 4);
+        draw(&list, 7);
+        let (next, _log) = mock_host_list();
+        let wait = ValueWait { address: 0, comparison: 0, reference: 0, mask: None };
+        cut_with(this, wait, false, || Some(next));
+        assert_eq!(list.earlier.len(), 1);
+        assert_eq!(counted(), 8);
+        draw(&list, 2);
+        assert_eq!(close(this), S_OK);
+        assert_eq!(counted(), 17);
+        let state = std::mem::take(&mut *list.state.lock().unwrap());
+        drop(state);
+        drop(list);
+        assert_eq!(counted(), 17);
+
+        // Let go with no close.
+        let (host, _log) = mock_host_list();
+        let list = test_list(host);
+        draw(&list, 4);
+        drop(list);
+        assert_eq!(counted(), 21);
+    }
+}
+
+#[cfg(test)]
 mod pix_table_tests {
     use super::*;
     use crate::host::pix_test_support::{MockListPixOp, mock_host_list};
     use crate::pix::{DecodedMarker, EventKind, MAX_LIST_EVENT_DEPTH, MarkerColor};
 
-    fn test_list(host: crate::host::HostList) -> Box<List> {
+    pub(super) fn test_list(host: crate::host::HostList) -> Box<List> {
         Box::new(List {
             object: Object::new(&NEWER_LIST_FUNCTIONS),
             kind: 0,

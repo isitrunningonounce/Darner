@@ -6399,14 +6399,6 @@ pub(crate) fn fill_late() -> bool {
 /// began; the bytes the card copied, and the preludes that did.
 static FILL_LATE: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 
-/// Since the last frame-rate line: tables' constant views bound as root constant buffers
-/// (`crate::draw`'s `State::rooted`): in the fed heap on 256 bytes, by a copy the list has, by a
-/// copy made, elsewhere, and none (zeros); then the pipelines with no room for them.
-pub(crate) static ROOTED: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
-/// Since the last frame-rate line: tables' constant views in the fed
-/// graphics heap read where they are, in the heap view
-/// (`crate::draw`'s `table_constants`).
-pub(crate) static CONSTANTS_IN_PLACE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Constant views whose bytes are in a buffer on the card
 /// (`crate::draw` `table_constants`, `root_view`). Tables' views of what
 /// flights write: bound where they are, copied for not lying on 256 bytes,
@@ -7729,10 +7721,13 @@ fn late_line(frames: f64) {
             l[1] as f64 / frames,
             l[2] as f64 / 1e3 / frames,
         );
-        tracing::debug!(
-            "  tables' constant views in the fed graphics heap, read in the heap view with no copy: {:.1} a frame",
-            CONSTANTS_IN_PLACE.swap(0, Ordering::Relaxed) as f64 / frames,
-        );
+        // Counted only in these builds and runs ([`crate::tablefill::add`]).
+        if cfg!(feature = "diagnostics") || crate::cardzones::times() {
+            tracing::debug!(
+                "  tables' constant views in the fed graphics heap, read in the heap view with no copy: {:.1} a frame",
+                crate::tablefill::constants_in_place(frames),
+            );
+        }
         let c: Vec<f64> = CARD_CONSTANTS.iter().map(|c| c.swap(0, Ordering::Relaxed) as f64 / frames).collect();
         tracing::debug!(
             "  constant views of bytes in a buffer on the card, a frame: tables' views of what flights write {:.1} \

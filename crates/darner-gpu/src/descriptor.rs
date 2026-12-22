@@ -1247,8 +1247,8 @@ fn write_words(handle: u64, i: u32, generation: u32, carried: Option<[u32; 5]>) 
 /// keeps what it read only if no write was under way and none finished
 /// meanwhile; else it reads again. The reader pays two loads and takes no
 /// lock; writers in a stripe count with no lock either, and the stripes
-/// are a line of memory each, so writers of slots apart do not share one
-/// (slots in a row lie in stripes in a row).
+/// are a pair of cache lines each, so writers of slots apart do not share
+/// one (4,096 slots in a row lie in as many stripes: [`stripe_of`]).
 ///
 /// The title's own stores into records are not counted: the pool's push
 /// of a freed slot (`crate::slotfree`) stores one word, the free list's
@@ -1260,15 +1260,31 @@ fn write_words(handle: u64, i: u32, generation: u32, carried: Option<[u32; 5]>) 
 /// stores it reads the record before or after, never a mix.
 #[repr(align(128))]
 struct Stripe(std::sync::atomic::AtomicU64);
-const STRIPES: usize = 64;
+/// As many as Vodka has. The table is zeros in the image's uninitialized
+/// data (512 KiB): a page of it is made at the first use of one of its 32
+/// stripes, and nothing walks it.
+const STRIPES: usize = 4096;
+const _: () = assert!(STRIPES.is_power_of_two() && std::mem::size_of::<Stripe>() == 128);
 static STRIPE: [Stripe; STRIPES] = [const { Stripe(std::sync::atomic::AtomicU64::new(0)) }; STRIPES];
 /// A stripe's word: the writes under way below this, the writes done in
 /// units of it.
 const STRIPE_DONE: u64 = 1 << 16;
 
-/// The stripe of the record at `handle`: by its 32-byte slot.
+/// The index of the stripe of the record at `handle`: by its 32-byte slot,
+/// with the slot's higher bits mixed in, so slots at equal places of
+/// different tables, pages and heaps do not meet in one. With 64 stripes by
+/// the slot alone every two slots 2 KiB apart shared one, and a reader read
+/// again for writes of records it had nothing to do with. The count and the
+/// mix are Vodka's (`larp-gpu` `descriptor.rs`). A record is only ever named
+/// by its heap's own address: a second mapping of its page has other stripes.
+const fn stripe_of(handle: u64) -> usize {
+    let slot = (handle >> 5) as usize;
+    (slot ^ (slot >> 12) ^ (slot >> 24)) & (STRIPES - 1)
+}
+
+/// The stripe of the record at `handle` ([`stripe_of`]).
 fn stripe(handle: u64) -> &'static std::sync::atomic::AtomicU64 {
-    &STRIPE[(handle >> 5) as usize % STRIPES].0
+    &STRIPE[stripe_of(handle)].0
 }
 
 /// A write of the record at a handle under way ([`writing`]).
@@ -1931,7 +1947,43 @@ static FUNCTIONS: Table<24> = {
 
 #[cfg(test)]
 mod tests {
-    use super::{SHAPES, due, fill_text, normalize_placed_desc, shape_of};
+    use super::{SHAPES, STRIPES, due, fill_text, normalize_placed_desc, shape_of, stripe, stripe_of};
+
+    /// A handle as the title's heaps give them (32-byte slots of a page).
+    const SLOT: u64 = 0x0000_0212_3456_0000;
+
+    #[test]
+    fn slots_2_kib_apart_have_stripes_of_their_own() {
+        for k in 0..4096 {
+            let slot = SLOT + k * 32;
+            assert_ne!(stripe_of(slot), stripe_of(slot + 2048), "slot {k}");
+        }
+        // Nor do equal places in the pages of 4,096 slots after it.
+        for page in 1..64 {
+            assert_ne!(stripe_of(SLOT), stripe_of(SLOT + page * 4096 * 32), "page {page}");
+        }
+    }
+
+    #[test]
+    fn slots_in_a_row_use_every_stripe_once() {
+        // From a boundary of 4,096 slots.
+        let first = SLOT & !(4096 * 32 - 1);
+        let mut seen = vec![false; STRIPES];
+        for k in 0..STRIPES as u64 {
+            assert!(!std::mem::replace(&mut seen[stripe_of(first + k * 32)], true), "slot {k}");
+        }
+    }
+
+    #[test]
+    fn a_record_always_has_the_same_stripe() {
+        for handle in [32, SLOT, SLOT + 32 * 4095, u64::MAX & !31] {
+            let one = stripe(handle);
+            assert!(std::ptr::eq(one, stripe(handle)));
+            // The whole slot is one record's: any byte of it says the same.
+            assert!(std::ptr::eq(one, stripe(handle + 31)));
+            assert!((std::ptr::from_ref(one) as usize).is_multiple_of(128));
+        }
+    }
 
     #[test]
     fn fill_line_is_due_once_per_interval() {
