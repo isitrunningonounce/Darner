@@ -927,7 +927,13 @@ void comp_main()
                                             {
                                                 uint _1580 = _1538.CommittedStatus();
                                                 float _1582 = _1538.CommittedRayT();
-                                                uint _1583 = _1538.CommittedGeometryIndex();
+                                                uint _1583 = 0u;
+                                                // The triangle getters are defined on a committed hit only (vodka #2060, #3699).
+                                                [branch]
+                                                if (_1580 == COMMITTED_TRIANGLE_HIT)
+                                                {
+                                                    _1583 = _1538.CommittedGeometryIndex();
+                                                }
                                                 _1585 = _1580 == 1u;
                                                 _1586 = _1582;
                                                 _1587 = _1583 << 8u;
@@ -1268,7 +1274,13 @@ void comp_main()
                                                 {
                                                     uint _1908 = _1868.CommittedStatus();
                                                     float _1910 = _1868.CommittedRayT();
-                                                    uint _1911 = _1868.CommittedGeometryIndex();
+                                                    uint _1911 = 0u;
+                                                    // The triangle getters are defined on a committed hit only (vodka #2060, #3699).
+                                                    [branch]
+                                                    if (_1908 == COMMITTED_TRIANGLE_HIT)
+                                                    {
+                                                        _1911 = _1868.CommittedGeometryIndex();
+                                                    }
                                                     _1913 = _1908 == 1u;
                                                     _1914 = _1910;
                                                     _1915 = _1911 << 8u;
@@ -1415,7 +1427,13 @@ void comp_main()
                                                             {
                                                                 uint _1984 = _1956.CommittedStatus();
                                                                 float _1986 = _1956.CommittedRayT();
-                                                                uint _1987 = _1956.CommittedGeometryIndex();
+                                                                uint _1987 = 0u;
+                                                                // The triangle getters are defined on a committed hit only (vodka #2060, #3699).
+                                                                [branch]
+                                                                if (_1984 == COMMITTED_TRIANGLE_HIT)
+                                                                {
+                                                                    _1987 = _1956.CommittedGeometryIndex();
+                                                                }
                                                                 _1989 = _1984 == 1u;
                                                                 _1990 = _1986;
                                                                 _1991 = _1987 << 8u;

@@ -420,16 +420,24 @@ impl<'a> Lower<'a> {
         let one = self.s.m.i32(1);
         let hit = self.s.m.cmp(d, pred::EQ, status, one);
         let t = self.s.op(d, "rayQuery_StateScalar.f32", Attr::ReadOnly, f32t, 200, &[rq]);
-        let front = self.s.op(d, "rayQuery_StateScalar.i1", Attr::ReadOnly, i1, 192, &[rq]);
         let needs_bary = site.outputs.iter().any(|o| matches!(o.1, Meaning::BaryI | Meaning::BaryJ));
-        let bary = needs_bary.then(|| self.query_barycentrics(d, rq, true));
-        let fields = self.query_fields(d, rq, true);
-        // (for the samples: the geometry index itself)
-        let geometry = self.s.op(d, "rayQuery_StateScalar.i32", Attr::ReadOnly, i32t, 209, &[rq]);
         let (fls, zero, no_t) = (self.s.m.bool(false), self.s.m.i32(0), self.s.m.f32(0));
-        let mut values = vec![(hit, fls), (t, no_t), (front, fls), (geometry, zero)];
-        values.extend(bary.iter().flatten().map(|&v| (v, no_t)));
-        values.extend(fields.iter().map(|&v| (v, zero)));
+        // DXR defines the status and the ray's t on a miss, but the triangle and instance
+        // getters on a committed hit only: they are read behind the hit, in a block of its own
+        // (a select on `hit` after the read is too late: RDNA 4 reads out of bounds there).
+        let read = self.begin_guarded(Some(hit));
+        let r = self.cur;
+        let front = self.s.op(r, "rayQuery_StateScalar.i1", Attr::ReadOnly, i1, 192, &[rq]);
+        let bary = needs_bary.then(|| self.query_barycentrics(r, rq, true));
+        let fields = self.query_fields(r, rq, true);
+        // (for the samples: the geometry index itself)
+        let geometry = self.s.op(r, "rayQuery_StateScalar.i32", Attr::ReadOnly, i32t, 209, &[rq]);
+        let mut of_hit = vec![(front, fls), (geometry, zero)];
+        of_hit.extend(bary.iter().flatten().map(|&v| (v, no_t)));
+        of_hit.extend(fields.iter().map(|&v| (v, zero)));
+        let on_hit = self.end_guarded(read, &of_hit);
+        let mut values = vec![(hit, fls), (t, no_t)];
+        values.extend(on_hit.into_iter().zip(&of_hit).map(|(v, &(_, miss))| (v, miss)));
         let out = self.end_guarded(gate, &values);
         let j = self.cur;
         let (hit, t, front, geometry) = (out[0], self.as_int(out[1]), out[2], out[3]);

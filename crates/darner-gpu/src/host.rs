@@ -3349,11 +3349,10 @@ fn create() -> windows::core::Result<Host> {
         // NVIDIA's graphics stages read user data at rows the driver cannot know
         // (`darner_shader::emit::USER_ZERO`), whichever way the device was chosen;
         // `DARNER_HOST_FLOAT` only acts there too.
-        let nvidia = adapter
-            .as_ref()
-            .and_then(|a| a.GetDesc1().ok())
-            .is_some_and(|d| d.VendorId == 0x10de);
+        let vendor = adapter.as_ref().and_then(|a| a.GetDesc1().ok()).map_or(0, |d| d.VendorId);
+        let nvidia = vendor == 0x10de;
         darner_shader::emit::set_host_nvidia(nvidia);
+        darner_shader::emit::set_host_amd(vendor == 0x1002);
         // Dedicated high-priority direct queue for Darner's own NGX frame
         // generation path (non-Streamline). Left as `None` when Streamline owns
         // the swap chain, when frame generation is off at startup, on non-NVIDIA

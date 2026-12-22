@@ -1093,13 +1093,25 @@ void comp_main()
                                     {
                                         uint _1171 = _1116.CommittedStatus();
                                         float _1173 = _1116.CommittedRayT();
-                                        bool _1174 = _1116.CommittedTriangleFrontFace();
-                                        float2 _1175 = _1116.CommittedTriangleBarycentrics();
-                                        float2 _1177 = _1116.CommittedTriangleBarycentrics();
-                                        uint _1179 = _1116.CommittedInstanceContributionToHitGroupIndex();
-                                        uint _1180 = _1116.CommittedInstanceIndex();
-                                        uint _1181 = _1116.CommittedGeometryIndex();
-                                        uint _1183 = _1116.CommittedPrimitiveIndex();
+                                        bool _1174 = false;
+                                        float2 _1175 = float2(0.0f, 0.0f);
+                                        float2 _1177 = float2(0.0f, 0.0f);
+                                        uint _1179 = 0u;
+                                        uint _1180 = 0u;
+                                        uint _1181 = 0u;
+                                        uint _1183 = 0u;
+                                        // The triangle getters are defined on a committed hit only (vodka #2060, #3699).
+                                        [branch]
+                                        if (_1171 == COMMITTED_TRIANGLE_HIT)
+                                        {
+                                            _1174 = _1116.CommittedTriangleFrontFace();
+                                            _1175 = _1116.CommittedTriangleBarycentrics();
+                                            _1177 = _1116.CommittedTriangleBarycentrics();
+                                            _1179 = _1116.CommittedInstanceContributionToHitGroupIndex();
+                                            _1180 = _1116.CommittedInstanceIndex();
+                                            _1181 = _1116.CommittedGeometryIndex();
+                                            _1183 = _1116.CommittedPrimitiveIndex();
+                                        }
                                         _1184 = _1171 == 1u;
                                         _1185 = _1173;
                                         _1186 = _1174;

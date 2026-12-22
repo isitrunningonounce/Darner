@@ -2512,6 +2512,20 @@ pub fn host_nvidia() -> bool {
     HOST_NVIDIA.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Whether the host GPU is AMD's; see [`set_host_amd`].
+static HOST_AMD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the host GPU is AMD's: branches on a negated condition are written on the condition
+/// itself there (`super::bitcode::opt`, `branch_on_plain_conditions`).
+pub fn set_host_amd(amd: bool) {
+    HOST_AMD.store(amd, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the host GPU is AMD's ([`set_host_amd`]).
+pub fn host_amd() -> bool {
+    HOST_AMD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Whether a program of `stage` adds the host's zero to its user-data rows: on NVIDIA, in the
 /// stages of a graphics pipeline (`super::shader::USER_ZERO`); compute programs and other
 /// GPUs read their rows as before.

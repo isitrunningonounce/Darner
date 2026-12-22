@@ -666,6 +666,52 @@ impl Module {
         }
     }
 
+    /// [`Self::optimise_in`] for the host: on AMD's (`amd`), whose driver can take the wrong
+    /// side of a branch on `xor i1 c, true`, with [`FOLD`] every branch is on the plain
+    /// condition, before the passes and again after them (a merge can leave a new negation).
+    pub(crate) fn optimise_for(&mut self, passes: u32, wave32: bool, amd: bool) {
+        let plain = amd && passes & FOLD != 0;
+        if plain {
+            self.branch_on_plain_conditions();
+        }
+        self.optimise_in(passes, wave32);
+        if plain && self.branch_on_plain_conditions() && passes & DEAD != 0 {
+            self.optimise_in(DEAD, wave32);
+        }
+    }
+
+    /// Exchanges the targets of a branch on a negated condition, once per negation, and says
+    /// whether any was. Edges and so the joins' predecessors stay as they are. (vodka #3969.)
+    fn branch_on_plain_conditions(&mut self) -> bool {
+        let mut changed = false;
+        for b in 0..self.blocks.len() {
+            let Some(Term::CondBr(mut c, mut t, mut f)) = self.blocks[b].term else { continue };
+            if t == f {
+                continue;
+            }
+            // (bounded: a block nothing reaches can hold a value defined by itself)
+            for _ in 0..64 {
+                let Some(inner) = self.negated(c) else { break };
+                c = inner;
+                std::mem::swap(&mut t, &mut f);
+                changed = true;
+            }
+            self.blocks[b].term = Some(Term::CondBr(c, t, f));
+        }
+        changed
+    }
+
+    /// What the i1 `v` is the negation of (`xor x, true`), if it is one.
+    fn negated(&self, v: V) -> Option<V> {
+        let V::Inst(i) = v else { return None };
+        let Op::Bin(Bin::Xor, x, y) = self.insts[i as usize].op else { return None };
+        match (self.int_k(x), self.int_k(y)) {
+            (_, Some((1, 1))) => Some(x),
+            (Some((1, 1)), _) => Some(y),
+            _ => None,
+        }
+    }
+
     /// [`Self::optimise_in`] with any of [`MORE`]'s passes: the rounds as there, with the
     /// extra passes that join them after each ([`SELECT_TREES`], [`WIDE`], [`HEAP_HOIST`],
     /// [`WAVE_UNIFORM`], [`WATERFALL`], [`SCAN`]); then [`DIAMONDS`] and [`LINEAR`]; then
@@ -3785,6 +3831,38 @@ mod tests {
             let mut m = build_random_module(7);
             m.optimise(flag);
             m.write();
+        }
+    }
+
+    /// `phi` in a loop, branched on negated: AMD's form swaps the targets and keeps the joins.
+    #[test]
+    fn amd_branches_are_on_the_plain_condition() {
+        let build = |negations: usize| {
+            let mut m = Module::default();
+            let [entry, head, end] = [(); 3].map(|_| m.new_block());
+            let i1 = m.int(1);
+            let cond = m.phi(head, i1);
+            let yes = m.bool(true);
+            m.terminate(entry, Term::Br(head));
+            let first = m.bin(head, Bin::Xor, yes, cond);
+            let not = (1..negations).fold(first, |v, _| m.bin(head, Bin::Xor, v, yes));
+            m.set_phi(cond, vec![(yes, entry), (first, head)]);
+            m.terminate(head, Term::CondBr(not, head, end));
+            m.terminate(end, Term::Ret);
+            (m, cond, head, end)
+        };
+        for negations in 1..4 {
+            let (mut m, cond, head, end) = build(negations);
+            assert!(m.branch_on_plain_conditions());
+            let want = if negations % 2 == 1 { (cond, end, head) } else { (cond, head, end) };
+            assert!(matches!(m.blocks[head].term, Some(Term::CondBr(c, t, f)) if (c, t, f) == want), "{negations}");
+            assert!(!m.branch_on_plain_conditions());
+        }
+        // Another host's branch, and one without FOLD, stay as they are.
+        for (passes, amd) in [(FOLD | DEAD, false), (DEAD, true)] {
+            let (mut m, cond, head, _) = build(1);
+            m.optimise_for(passes, false, amd);
+            assert!(!matches!(m.blocks[head].term, Some(Term::CondBr(c, ..)) if c == cond), "{passes} {amd}");
         }
     }
 
