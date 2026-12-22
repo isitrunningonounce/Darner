@@ -276,7 +276,7 @@ impl Shader {
                             made,
                             left,
                             "console waves in two host waves: LDS meetings made, and left out where no LDS write lies \
-                             since they met"
+                             since they met, or only writes to the thread's own part"
                         );
                     }
                     KEPT[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1193,7 +1193,7 @@ pub(crate) fn lds_meetings_report() {
     tracing::debug!(
         "compute programs whose console waves are two host waves meeting around their LDS accesses: {} \
          translated since the start, {} meetings made in them and {} left out where no LDS write lies since \
-         they met (each named in a line \"console waves in two host waves\")",
+         they met, or only writes to the thread's own part (each named in a line \"console waves in two host waves\")",
         LDS_MEETINGS[0].load(Relaxed),
         LDS_MEETINGS[1].load(Relaxed),
         LDS_MEETINGS[2].load(Relaxed)

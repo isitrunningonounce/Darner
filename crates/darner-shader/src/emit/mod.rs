@@ -645,8 +645,8 @@ pub struct HostShader {
     pub half_accesses: u32,
     /// A console wave64 compute program run as two host waves of 32 that meet at a group
     /// barrier around its LDS accesses (`lower::Lower::split_lds`): the meetings made, and
-    /// those left out where no LDS write can lie since the halves last met
-    /// (`lower::lds_left_out`). Zero for every other program.
+    /// those left out where no LDS write can lie since the halves last met, or only writes to
+    /// the thread's own part (`lower::lds_left_out`). Zero for every other program.
     pub lds_meetings: [u32; 2],
     /// The tables' constant views the program reads, each one it loads from
     /// a fixed place in a table ([`SLOT_TABLES`]): root parameter, dword of

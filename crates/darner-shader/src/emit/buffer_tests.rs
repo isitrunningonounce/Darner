@@ -190,14 +190,14 @@ mod gpu {
     /// `ResourceHeap` parameter; the body sets `s7`), for descriptors the
     /// body picks from it.
     fn build_cs(body: &[u32], heap: bool) -> HostShader {
-        build_cs_full(body, heap, [1, 1, 1], false, false, None, |_| {})
+        build_cs_full(body, heap, [1, 1, 1], false, false, 0, None, |_| {})
     }
 
     /// [`build_cs`] for `threads`, a wave64 program with `wave64`; `emitted`: through
     /// [`super::super::emit`] (its retries included, such as taking per-lane branches
     /// wave-wide), else lowered once.
     fn build_cs_with(body: &[u32], heap: bool, threads: [u32; 3], wave64: bool, emitted: bool) -> HostShader {
-        build_cs_full(body, heap, threads, wave64, emitted, None, |_| {})
+        build_cs_full(body, heap, threads, wave64, emitted, 0, None, |_| {})
     }
 
     fn build_cs_with_table_entry(
@@ -206,15 +206,18 @@ mod gpu {
         extra_uav: Option<u32>,
         check: impl FnOnce(&lower::Lowered),
     ) -> HostShader {
-        build_cs_full(body, heap, [1, 1, 1], false, false, extra_uav, check)
+        build_cs_full(body, heap, [1, 1, 1], false, false, 0, extra_uav, check)
     }
 
+    /// `lds`: the group's LDS in steps of 512 bytes.
+    #[allow(clippy::too_many_arguments)]
     fn build_cs_full(
         body: &[u32],
         heap: bool,
         threads: [u32; 3],
         wave64: bool,
         emitted: bool,
+        lds: u32,
         extra_uav: Option<u32>,
         check: impl FnOnce(&lower::Lowered),
     ) -> HostShader {
@@ -259,7 +262,7 @@ mod gpu {
                 slot: 1,
             }],
             io: StageIo::Cs(ComputeIo {
-                rsrc2: 5 << 1, // 5 user SGPRs: s0..s4
+                rsrc2: 5 << 1 | lds << 15, // 5 user SGPRs: s0..s4
                 threads,
             }),
             code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
@@ -277,7 +280,7 @@ mod gpu {
                 slot: 2,
             });
             native.io = StageIo::Cs(ComputeIo {
-                rsrc2: 8 << 1, // 8 user SGPRs: s0..s7
+                rsrc2: 8 << 1 | lds << 15, // 8 user SGPRs: s0..s7
                 threads,
             });
         }
@@ -1620,6 +1623,104 @@ mod gpu {
         body.extend_from_slice(&s_load_dwordx4(8, 4));
         body.push(s_or_exec64(20));
         body
+    }
+
+    /// DS `op`, `addr` its address, `data` what it writes, `vdst` what it reads.
+    const fn ds(op: u32, addr: u32, data: u32, vdst: u32, byte_off: u32) -> [u32; 2] {
+        [0x36 << 26 | op << 18 | byte_off, vdst << 24 | data << 8 | addr]
+    }
+    /// `ds_write_b32` / `ds_add_u32` of `v1` to the thread's own 128 bytes (at `v5`).
+    const fn own_write(byte_off: u32) -> [u32; 2] {
+        ds(0x0D, 5, 1, 0, byte_off)
+    }
+    const OWN_ADD: [u32; 2] = ds(0x00, 5, 1, 0, 0);
+    /// `ds_read_b32` of the dword at `4 * v0` (`v6`) into `v7`: in thread 0's 128 bytes for the
+    /// threads below 32, in thread 1's for the others.
+    const READ_ANOTHERS: [u32; 2] = ds(0x36, 6, 0, 7, 0);
+    /// `v_add_nc_u32 v4, v7, v4`: what was read is used.
+    const USE_READ: u32 = 0x25 << 25 | 4 << 17 | 4 << 9 | (256 + 7);
+
+    /// `inner` (no more than 60 dwords) in a region only thread 3 enters.
+    fn only_thread_3(inner: &[u32]) -> Vec<u32> {
+        let mut body = vec![v_cmp_eq_v0(3), s_and_saveexec_vcc64(20), s_cbranch_execz(inner.len() as u32)];
+        body.extend_from_slice(inner);
+        body.push(s_or_exec64(20));
+        body
+    }
+
+    /// `inner` 64 times over, by a counter of the wave's (`s24`).
+    fn sixty_four_times(inner: &[u32]) -> Vec<u32> {
+        let mut body = vec![s_mov_b32(24, 128)];
+        body.extend_from_slice(inner);
+        body.push(0x8000_0000 | 0x02 << 23 | 24 << 16 | 129 << 8 | 24); // s_add_i32 s24, s24, 1
+        body.push(0xBF00_0000 | 0x08 << 16 | (128 + 63) << 8 | 24); // s_cmp_gt_u32 s24, 63
+        let back = -(inner.len() as i32 + 3);
+        body.push(0xBF80_0000 | 0x04 << 16 | back as u32 & 0xFFFF); // s_cbranch_scc0
+        body
+    }
+
+    /// The LDS meetings (made, left out) of `body` in a group that is one console wave64, on a
+    /// host of 32-lane waves; `own_part`: as a program of `by_hash::OWN_PART_LDS`.
+    fn meetings(body: &[u32], own_part: bool) -> [u32; 2] {
+        use super::super::by_hash::{Lowering, enter_lowering};
+
+        let mut words = vec![
+            0x1A << 25 | 5 << 17 | (128 + 7), // v_lshlrev_b32 v5, 7, v0
+            0x1A << 25 | 6 << 17 | (128 + 2), // v_lshlrev_b32 v6, 2, v0
+            vop1(0x001, 7, 128),            // v_mov_b32 v7, 0
+        ];
+        words.extend_from_slice(body);
+        words.push(vop1(0x001, 0, vgpr(4)));
+        let _lowering = enter_lowering(Lowering { own_part, ..Lowering::default() });
+        let was = lower::TEST_HOST_WAVE32.replace(Some(true));
+        // 64 threads of 128 bytes: 16 steps of 512
+        let shader = build_cs_full(&words, false, [64, 1, 1], true, false, 16, None, |_| {});
+        lower::TEST_HOST_WAVE32.set(was);
+        shader.lds_meetings
+    }
+
+    /// Clears, a loop of atomics in a region not every lane enters, and a read of another
+    /// thread's part behind it, as the program `by_hash::OWN_PART_LDS` names. By hand, the
+    /// meetings asked for: before each of the two clears, before the loop's region and behind it,
+    /// before the reading region and behind it. In general the first four stay, and the last
+    /// two are left out (the halves met at the end of the loop's round, and then only read).
+    /// With every write the thread's own, the one before the reading region alone is needed.
+    #[test]
+    fn writes_to_the_threads_own_part_of_lds_meet_once_before_anothers_is_read() {
+        let mut body = own_write(0).to_vec();
+        body.extend(own_write(4));
+        body.extend(sixty_four_times(&only_thread_3(&OWN_ADD)));
+        let mut read = READ_ANOTHERS.to_vec();
+        read.push(USE_READ);
+        body.extend(only_thread_3(&read));
+        assert_eq!(meetings(&body, false), [4, 2]);
+        assert_eq!(meetings(&body, true), [1, 5]);
+    }
+
+    /// Where a thread reads another's part before a write, the write keeps its meeting though it
+    /// goes to the thread's own part: the other half may not have read yet. Only what holds for
+    /// every program is left out.
+    #[test]
+    fn a_write_after_a_read_of_anothers_part_of_lds_keeps_its_meeting() {
+        let mut turn = READ_ANOTHERS.to_vec();
+        turn.push(USE_READ);
+        turn.extend(own_write(0));
+        // read (nothing written yet: left out), write, read, write
+        let twice = [&turn[..], &turn[..]].concat();
+        // read and write in a loop: the read has the round before's write before it
+        let looped = sixty_four_times(&turn);
+        // read (left out), write in a region (a meeting before it), read: with the thread's
+        // own part the meeting behind the region is the read's
+        let mut region = READ_ANOTHERS.to_vec();
+        region.push(USE_READ);
+        region.extend(only_thread_3(&OWN_ADD));
+        region.extend(READ_ANOTHERS);
+        region.push(USE_READ);
+        for own_part in [false, true] {
+            assert_eq!(meetings(&twice, own_part), [3, 1], "own part {own_part}");
+            assert_eq!(meetings(&looped, own_part), [2, 0], "own part {own_part}");
+            assert_eq!(meetings(&region, own_part), [2, 2], "own part {own_part}");
+        }
     }
 
     /// [`per_lane_skip`]: the descriptor phi joins the skip's edge and the region's. On the

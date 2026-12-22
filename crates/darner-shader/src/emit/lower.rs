@@ -2207,6 +2207,7 @@ fn lds_meetings(
             if all[b] && !all[t] {
                 let r = find(&mut region, t);
                 meet[b].exit |= reads[r] || writes[r];
+                meet[b].exit_reads |= reads[r];
                 meet[b].exit_writes |= writes[r];
             } else if !all[b] && all[t] {
                 let r = find(&mut region, b);
@@ -2224,6 +2225,8 @@ struct Meetings {
     start: bool,
     /// They meet before its exit: it enters a region with LDS accesses.
     exit: bool,
+    /// One of the regions it enters reads LDS.
+    exit_reads: bool,
     /// One of the regions it enters writes LDS.
     exit_writes: bool,
 }
@@ -2232,8 +2235,8 @@ struct Meetings {
 /// ([`lds_left_out`]).
 #[derive(Default)]
 struct LdsLeft {
-    /// LDS reads in blocks every lane runs, by (IR block, instruction).
-    reads: HashSet<(usize, usize)>,
+    /// LDS accesses in blocks every lane runs, by (IR block, instruction).
+    accesses: HashSet<(usize, usize)>,
     /// Per IR block: the meetings of [`lds_meetings`] at its start and before its exit.
     start: Vec<bool>,
     exit: Vec<bool>,
@@ -2270,11 +2273,23 @@ fn lds_use(inst: &Inst) -> LdsUse {
 /// one before a region that writes, always stay), so leaving it out joins two stretches between
 /// meetings that hold only reads, which need no order between the halves.
 ///
+/// `own_part`: every LDS write of the program goes to dwords no other thread writes
+/// (`by_hash::OWN_PART_LDS`). Two writes then need no order between the halves, a write and a
+/// read still do, either way around: a meeting before a write is also left out where no read
+/// lies after the last meeting kept, one before a read stays where a write does, and one behind
+/// a region is left to the next access that needs it.
+///
 /// `all`: the blocks every lane runs, where each LDS access gets its meeting (with `meet` `None`,
 /// every block, which then holds all the accesses). `meet`: [`lds_meetings`]. The program's
 /// `s_barrier` in such a block counts as a meeting kept; the barriers the lowering adds for its
 /// own dwords (`group_sync`) do not count.
-fn lds_left_out(p: &Program, st: &Structured, all: &[bool], meet: Option<&[Meetings]>) -> LdsLeft {
+fn lds_left_out(
+    p: &Program,
+    st: &Structured,
+    all: &[bool],
+    meet: Option<&[Meetings]>,
+    own_part: bool,
+) -> LdsLeft {
     let n = p.blocks.len().min(st.exits.len()).min(all.len());
     let none = Meetings::default();
     let meet_at = |b: usize| meet.map_or(none, |m| m.get(b).copied().unwrap_or(none));
@@ -2294,62 +2309,82 @@ fn lds_left_out(p: &Program, st: &Structured, all: &[bool], meet: Option<&[Meeti
             LaneExit::End | LaneExit::Indirect => Vec::new(),
         }
     };
-    // Through block `b` entered with `dirty` (a write may lie after the last meeting kept): the
-    // state at its exit; with `left`, the meetings left out on the way are noted.
-    let walk = |b: usize, mut dirty: bool, mut left: Option<&mut LdsLeft>| -> bool {
+    // Through block `b` entered with `since` (what may lie after the last meeting kept): the
+    // same at its exit; with `left`, the meetings left out on the way are noted.
+    let walk = |b: usize, mut since: Since, mut left: Option<&mut LdsLeft>| -> Since {
         let m = meet_at(b);
         if m.start {
-            if !dirty && let Some(l) = left.as_deref_mut() {
+            if since.write && !own_part {
+                since = Since::default();
+            } else if let Some(l) = left.as_deref_mut() {
                 l.start[b] = true;
             }
-            dirty = false;
         }
         for (i, inst) in p.blocks[b].insts.iter().enumerate() {
             let lowered = !inside[b].contains(&i);
-            match lds_use(inst) {
-                LdsUse::Write => dirty = true,
-                LdsUse::Read if lowered && own(b) => {
-                    if !dirty && let Some(l) = left.as_deref_mut() {
-                        l.reads.insert((b, i));
+            let used = lds_use(inst);
+            let needed = match used {
+                LdsUse::Write => !own_part || since.read,
+                LdsUse::Read => since.write,
+                LdsUse::Barrier => {
+                    if lowered && all[b] {
+                        since = Since::default();
                     }
-                    dirty = false;
+                    continue;
                 }
-                LdsUse::Barrier if lowered && all[b] => dirty = false,
-                _ => {}
+                LdsUse::None => continue,
+            };
+            if lowered && own(b) {
+                if needed {
+                    since = Since::default();
+                } else if let Some(l) = left.as_deref_mut() {
+                    l.accesses.insert((b, i));
+                }
             }
+            since.write |= used == LdsUse::Write;
+            since.read |= used == LdsUse::Read;
         }
         if m.exit {
-            if !dirty && !m.exit_writes && let Some(l) = left.as_deref_mut() {
+            let before_write = m.exit_writes && (!own_part || since.read);
+            // (a region that only writes needs none for the writes before it, if all are own)
+            let before_read = since.write && (!own_part || m.exit_reads);
+            if before_write || before_read {
+                since = Since::default();
+            } else if let Some(l) = left.as_deref_mut() {
                 l.exit[b] = true;
             }
-            dirty = false;
         }
-        dirty
+        since
     };
-    // to the fixpoint: a block's entry is dirty if the exit of a block before it is
-    let mut dirty_in = vec![false; n];
+    // to the fixpoint: before a block may lie what may lie at the exit of any block before it
+    let mut since_in = vec![Since::default(); n];
     loop {
         let mut changed = false;
         for b in 0..n {
-            if !walk(b, dirty_in[b], None) {
-                continue;
-            }
-            for t in succ(b) {
-                if t < n && !dirty_in[t] {
-                    dirty_in[t] = true;
-                    changed = true;
-                }
+            let out = walk(b, since_in[b], None);
+            for t in succ(b).into_iter().filter(|&t| t < n) {
+                let was = since_in[t];
+                let now = Since { write: was.write || out.write, read: was.read || out.read };
+                changed |= now != was;
+                since_in[t] = now;
             }
         }
         if !changed {
             break;
         }
     }
-    let mut left = LdsLeft { reads: HashSet::new(), start: vec![false; n], exit: vec![false; n] };
+    let mut left = LdsLeft { accesses: HashSet::new(), start: vec![false; n], exit: vec![false; n] };
     for b in 0..n {
-        walk(b, dirty_in[b], Some(&mut left));
+        walk(b, since_in[b], Some(&mut left));
     }
     left
+}
+
+/// The LDS accesses that may lie after the last meeting kept ([`lds_left_out`]).
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Since {
+    write: bool,
+    read: bool,
 }
 
 /// The value of the lanes' numbers (0..63) in a console wave64 compute program whose thread
@@ -3204,7 +3239,8 @@ impl<'a> Lower<'a> {
                                     Some((blocks, meet)) => (&blocks[..], Some(&meet[..])),
                                     None => (&all[..], None),
                                 };
-                                lds_left = lds_left_out(p, x.st, blocks, meet);
+                                let own_part = super::by_hash::current_lowering().own_part;
+                                lds_left = lds_left_out(p, x.st, blocks, meet, own_part);
                             }
                             if crosses {
                                 // lanes 32..63 are the other host wave: masks, lane reads and lane
@@ -8211,8 +8247,9 @@ impl<'a> Lower<'a> {
             && !(name.starts_with("ds_swizzle") || name.contains("permute"))
             && self.lds_meet.as_ref().is_none_or(|(all, _)| all[b]);
         if lds_barrier {
-            // (not before a read where no write lies since they met, `lds_left_out`)
-            let left = self.lds_left.reads.contains(&(b, i));
+            // (not before a read where no write lies since they met, `lds_left_out`; for some
+            // programs not before a write where no read does)
+            let left = self.lds_left.accesses.contains(&(b, i));
             self.lds_counts[usize::from(left)] += 1;
             lds_barrier = !left;
         }
