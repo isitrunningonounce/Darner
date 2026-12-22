@@ -475,6 +475,9 @@ fn early_depth_is_on_unless_0() {
 /// by one jump joined, 2097152 selects of selects, 4194304 barriers in a row. (262144 runs
 /// nothing: pass 2 does its work.)
 ///
+/// 8388608 (`bitcode::opt::GUARDS`: by `DARNER_GUARDED_SELECTS`, on unless `0`, or by
+/// number) a select whose every reader wants one side alone as that side.
+///
 /// Part of the translation: the shader cache keys on it (`darner-gpu`'s
 /// does).
 pub fn shader_opt() -> u32 {
@@ -485,17 +488,26 @@ pub fn shader_opt() -> u32 {
     static PASSES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     let all = *PASSES.get_or_init(|| {
         let asked = parse_shader_opt(std::env::var("DARNER_SHADER_OPT").ok().as_deref());
-        if opt_more_on(std::env::var("DARNER_OPT_MORE").ok().as_deref()) {
+        let asked = if opt_more_on(std::env::var("DARNER_OPT_MORE").ok().as_deref()) {
             asked | bitcode::opt::MORE
+        } else {
+            asked
+        };
+        if guarded_selects_on(std::env::var("DARNER_GUARDED_SELECTS").ok().as_deref()) {
+            asked | bitcode::opt::GUARDS
         } else {
             asked
         }
     });
     // The programs of [`OPT_MORE_HELD`] keep the passes they had.
-    if OPT_MORE_HELD.contains(&by_hash::current_hash()) { all & !bitcode::opt::MORE } else { all }
+    if OPT_MORE_HELD.contains(&by_hash::current_hash()) {
+        all & !(bitcode::opt::MORE | bitcode::opt::GUARDS)
+    } else {
+        all
+    }
 }
 
-/// Programs the extra passes (`bitcode::opt::MORE`) leave alone: the deferred lighting
+/// Programs the extra passes (`bitcode::opt::MORE`, `GUARDS`) leave alone: the deferred lighting
 /// pass (flat 8 x 4-pixel blocks in its output were reported with clean-up passes on it)
 /// and a particle compute pass (a buffer's size query and its loads on one view-heap index
 /// fault AMD's compiler while it makes the pipeline; passes that merge values can make one
@@ -514,6 +526,26 @@ thread_local! {
 /// [`crate::SWITCHES`].
 fn opt_more_on(value: Option<&str>) -> bool {
     on_by_default(value)
+}
+
+/// `DARNER_GUARDED_SELECTS` (on; `0` or `off` turns it off, [`on_by_default`]): [`shader_opt`]
+/// adds `bitcode::opt::GUARDS`. With `0` the translation is the one made without that pass.
+/// Part of the translation: in [`crate::SWITCHES`].
+fn guarded_selects_on(value: Option<&str>) -> bool {
+    on_by_default(value)
+}
+
+#[cfg(test)]
+#[test]
+fn the_guarded_selects_pass_is_on_unless_turned_off() {
+    assert!(guarded_selects_on(None));
+    assert!(guarded_selects_on(Some("1")));
+    assert!(!guarded_selects_on(Some("0")));
+    assert!(!guarded_selects_on(Some("off")));
+    // Neither an unset `DARNER_SHADER_OPT` nor the extra passes hold its bit.
+    let others = bitcode::opt::DEFAULT | bitcode::opt::MORE;
+    assert_eq!((parse_shader_opt(None) | others) & bitcode::opt::GUARDS, 0);
+    assert_eq!(parse_shader_opt(Some("8388608")), bitcode::opt::GUARDS);
 }
 
 #[cfg(test)]

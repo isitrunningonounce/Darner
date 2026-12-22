@@ -4,8 +4,8 @@
 
 use super::super::super::{Attr, Bin, Cast, Const, Module, Op, Term, V, pred};
 use super::super::{
-    ALL, BARRIERS, CFG, DEAD, DEFAULT, DIAMONDS, FOLD, HEAP_HOIST, LINEAR, LOADS, MORE, NARROW, REUSE, SCAN, SELECT_TREES,
-    WATERFALL, WAVE_UNIFORM, WIDE, mask, signed,
+    ALL, BARRIERS, CFG, DEAD, DEFAULT, DIAMONDS, FOLD, GUARDS, HEAP_HOIST, LINEAR, LOADS, MORE, NARROW, REUSE, SCAN,
+    SELECT_TREES, WATERFALL, WAVE_UNIFORM, WIDE, mask, signed,
 };
 use crate::emit::shader::Shader;
 
@@ -478,14 +478,15 @@ fn random_program(seed: u64) -> Module {
     g.k.m
 }
 
-/// The interpreter test, over the extra bits: each alone, each with the default passes, all
-/// of them, and every pass; also written (`single_latches`, `write`) after.
+/// The interpreter test, over the extra bits and [`GUARDS`]: each alone, each with the default
+/// passes, all of them, and every pass; also written (`single_latches`, `write`) after.
 #[test]
 fn every_extra_pass_leaves_what_random_programs_store() {
     let mut sets: Vec<u32> = BITS.to_vec();
     sets.extend(BITS.iter().map(|b| b | DEFAULT));
+    sets.extend([GUARDS, GUARDS | DEFAULT, GUARDS | DEFAULT | MORE]);
     sets.extend([MORE, DEFAULT | MORE, ALL, FOLD | CFG | DIAMONDS | LINEAR, REUSE | SELECT_TREES | DEAD]);
-    let mut changed = 0;
+    let (mut changed, mut guarded) = (0, 0);
     for seed in 1..=300u64 {
         let plain = random_program(seed);
         let inputs: Vec<Vec<u32>> = (0..6u32)
@@ -516,11 +517,17 @@ fn every_extra_pass_leaves_what_random_programs_store() {
                 d.single_latches();
                 changed += usize::from(d.write() != bytes);
             }
+            if passes == GUARDS {
+                let mut d = random_program(seed);
+                d.single_latches();
+                guarded += usize::from(d.write() != bytes);
+            }
         }
     }
     // The select and block passes find work in some of these programs (the default passes
     // do the control-flow work already).
     assert!(changed > 0, "{changed} programs changed by the extra passes");
+    assert!(guarded > 0, "{guarded} programs changed by the guarded selects pass");
 }
 
 // ---- each pass ----
@@ -1319,7 +1326,7 @@ fn every_pass_on_writes_dxil_the_validator_takes() {
     let on = finished(DEFAULT | MORE);
     assert_ne!(off, on, "the passes changed the program");
     let mut each = Vec::new();
-    for bit in BITS {
+    for bit in BITS.into_iter().chain([GUARDS, MORE | GUARDS]) {
         each.push((bit, finished(DEFAULT | bit)));
     }
     let Ok(mut v) = crate::emit::validator::Validator::load(crate::emit::validator::Validator::default_path().as_deref()) else {
@@ -1338,18 +1345,18 @@ fn every_pass_on_writes_dxil_the_validator_takes() {
 
 // ---- the switches ----
 
-/// Unset, the switches add the extra passes to the default ones; the default passes alone
-/// write something else for a program the extra passes find work in.
+/// Unset, the switches add the extra passes and [`GUARDS`] to the default ones; the default
+/// passes alone write something else for a program the extra passes find work in.
 #[test]
 fn unset_gives_the_default_passes_and_the_extra_ones() {
     let default = finished(DEFAULT);
     let was = crate::emit::TEST_SHADER_OPT.replace(None);
     let unset = every_pass_shader().finish();
     crate::emit::TEST_SHADER_OPT.set(was);
-    if std::env::var_os("DARNER_SHADER_OPT").is_some() || std::env::var_os("DARNER_OPT_MORE").is_some() {
+    if ["DARNER_SHADER_OPT", "DARNER_OPT_MORE", "DARNER_GUARDED_SELECTS"].iter().any(|n| std::env::var_os(n).is_some()) {
         return;
     }
-    assert_eq!(finished(DEFAULT | MORE), unset, "the switches unset give the default passes and the extra ones");
+    assert_eq!(finished(DEFAULT | MORE | GUARDS), unset, "the switches unset give the default passes and the extra ones");
     assert_ne!(default, unset);
 }
 

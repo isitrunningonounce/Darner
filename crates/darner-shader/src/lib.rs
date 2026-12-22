@@ -76,6 +76,7 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("emit/bitcode.rs"),
         include_str!("emit/bitcode/fastfp.rs"),
         include_str!("emit/bitcode/opt.rs"),
+        include_str!("emit/bitcode/opt/guards.rs"),
         include_str!("emit/bitcode/opt/more.rs"),
         include_str!("emit/bitcode/opt/more/lanes.rs"),
         include_str!("emit/bitcode/opt/more/scan.rs"),
@@ -129,6 +130,7 @@ pub fn scoped_sources() -> &'static [&'static str] {
 /// `ir.rs`'s tests (`ir/tests.rs`, compiled by tests only).
 pub fn aux_sources() -> &'static [&'static str] {
     &[
+        include_str!("emit/bitcode/opt/guards/tests.rs"),
         include_str!("emit/bitcode/opt/more/tests.rs"),
         include_str!("emit/buffer_tests.rs"),
         include_str!("emit/fastfp_tests.rs"),
@@ -146,6 +148,7 @@ pub const SWITCHES: &[&str] = &[
     "DARNER_CLASS_CONE",
     "DARNER_EARLY_DEPTH",
     "DARNER_FAST_FP",
+    "DARNER_GUARDED_SELECTS",
     "DARNER_LICM_CBUF",
     "DARNER_LOOP_ALIKE",
     "DARNER_LOOP_REPORT",

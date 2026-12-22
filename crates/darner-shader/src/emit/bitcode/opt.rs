@@ -108,6 +108,9 @@ pub const SELECT_TREES: u32 = 1 << 21;
 /// A barrier right after one that covers it, with no memory access between, is left out.
 /// Not in [`DEFAULT`].
 pub const BARRIERS: u32 = 1 << 22;
+/// A select whose every reader wants one side alone is that side ([`guards`]). In neither
+/// [`DEFAULT`] nor [`MORE`]: `DARNER_GUARDED_SELECTS`, on unless `0`, adds it.
+pub const GUARDS: u32 = 1 << 23;
 /// The extra passes ([`more`]): `DARNER_OPT_MORE`, on unless `0`, adds them all to what
 /// `DARNER_SHADER_OPT` gives.
 pub const MORE: u32 = WATERFALL
@@ -122,13 +125,14 @@ pub const MORE: u32 = WATERFALL
     | SELECT_TREES
     | BARRIERS;
 /// The passes over the module.
-pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | MORE | LICM;
+pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | MORE | LICM | GUARDS;
 /// Every pass.
 pub const ALL: u32 = MODULE | FIRST;
 /// The passes when `DARNER_SHADER_OPT` is unset: all but [`MORE`]'s, which
-/// `DARNER_OPT_MORE` adds, and [`LICM`], asked for by its bit alone.
-pub const DEFAULT: u32 = ALL & !MORE & !LICM;
+/// `DARNER_OPT_MORE` adds, [`GUARDS`], and [`LICM`], asked for by its bit alone.
+pub const DEFAULT: u32 = ALL & !MORE & !LICM & !GUARDS;
 
+mod guards;
 mod more;
 
 /// `DARNER_LICM_CBUF`: which loop-invariant reads leave loops from blocks that run
@@ -604,6 +608,9 @@ impl Module {
     /// [`Self::optimise`] of a program: a compute program that requires waves of 32 lanes
     /// (`wave32`), which [`SCAN`] asks for.
     pub(crate) fn optimise_in(&mut self, passes: u32, wave32: bool) {
+        if passes & GUARDS != 0 {
+            return self.optimise_with_guards(passes, wave32);
+        }
         if passes & MORE != 0 {
             return self.optimise_more(passes, wave32);
         }
