@@ -855,6 +855,9 @@ impl Shader {
                 .filter(|(_, o)| super::bitcode::strict_kind(u32::from(o.kind)))
                 .map(|(id, _)| id as u32);
             self.m.set_strict_outputs(strict.collect());
+            if super::class_cone() {
+                self.m.relax_products();
+            }
         }
         // The clean-up, before anything is declared about the code: a
         // feature whose last use it removed must not be declared (the

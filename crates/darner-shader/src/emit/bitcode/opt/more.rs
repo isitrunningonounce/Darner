@@ -106,7 +106,7 @@ impl Module {
 
     /// Everything that read a replaced value reads its replacement; replaced joins leave
     /// their blocks.
-    fn rewrite_values(&mut self, repl: &[Option<V>]) {
+    pub(in crate::emit::bitcode) fn rewrite_values(&mut self, repl: &[Option<V>]) {
         for blk in &mut self.blocks {
             blk.phis.retain(|&p| repl[p as usize].is_none());
             if let Some(Term::CondBr(c, t, f)) = blk.term {

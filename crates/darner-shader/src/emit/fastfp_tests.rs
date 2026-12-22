@@ -292,9 +292,9 @@ fn legacy_multiply_is_a_plain_product_unless_guarded() {
     for first in [vop1(RCP, 2, V2), vop1(LOG, 2, V2)] {
         assert!(!plain(&[first, vop2(MUL_LEGACY, 1, V1, 2)], &[first, vop2(MUL, 1, V1, 2)]));
     }
-    // So in a program that tests a float's class.
+    // So where the program tests the product's class.
     let class = vopc(CMP_CLASS, V1, 2);
-    assert!(!plain(&[class, vop2(MUL_LEGACY, 1, V1, 2)], &[class, vop2(MUL, 1, V1, 2)]));
+    assert!(!plain(&[vop2(MUL_LEGACY, 1, V1, 2), class], &[vop2(MUL, 1, V1, 2), class]));
 }
 
 /// Every program, with the switch on, is DXIL the validator takes (where `dxil.dll` is

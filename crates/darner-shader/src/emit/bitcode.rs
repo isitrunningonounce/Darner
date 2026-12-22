@@ -304,6 +304,10 @@ pub(crate) struct Module {
     fast_fp: bool,
     /// Output signature ids whose backward cone stays strict ([`fastfp`]).
     strict_outputs: Vec<u32>,
+    /// The guarded legacy products ([`Self::note_product`]) and what the program's float class
+    /// tests read ([`Self::note_class_input`]).
+    products: Vec<u32>,
+    class_inputs: Vec<V>,
 }
 
 impl Module {

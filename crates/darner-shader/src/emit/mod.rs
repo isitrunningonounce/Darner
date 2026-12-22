@@ -298,6 +298,16 @@ pub(crate) fn fast_fp() -> bool {
     *ON.get_or_init(|| on_by_default(std::env::var("DARNER_FAST_FP").ok().as_deref()))
 }
 
+/// `DARNER_CLASS_CONE` (on; `0` off, [`on_by_default`]), with [`fast_fp`]: in a program that
+/// tests a float's class, a legacy multiply keeps its rule only where such a test, or an output
+/// that must stay exact, reads what it gives; elsewhere it is the plain product other programs
+/// have. And where one factor alone may be infinite, only the other is compared with zero, in
+/// every program (`bitcode/fastfp.rs` `relax_products`). In [`crate::SWITCHES`].
+pub(crate) fn class_cone() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    fast_fp() && *ON.get_or_init(|| on_by_default(std::env::var("DARNER_CLASS_CONE").ok().as_deref()))
+}
+
 /// A translation switch's value where the switch is on by default: off with `0`, `off`,
 /// `false`, `no` or an empty value (trimmed, any case), else on; unset is on.
 fn on_by_default(value: Option<&str>) -> bool {

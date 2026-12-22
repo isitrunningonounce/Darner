@@ -5831,13 +5831,18 @@ impl<'a> Lower<'a> {
             };
             if let Some(asked) = asked {
                 let z = self.s.m.cmp(c, pred::OEQ, asked, zero);
-                return self.s.m.select(c, z, zero, m);
+                let r = self.s.m.select(c, z, zero, m);
+                self.s.m.note_product(r);
+                return r;
             }
         }
         let az = self.s.m.cmp(c, pred::OEQ, a, zero);
         let bz = self.s.m.cmp(c, pred::OEQ, b, zero);
         let z = self.s.m.bin(c, Bin::Or, az, bz);
-        self.s.m.select(c, z, zero, m)
+        let r = self.s.m.select(c, z, zero, m);
+        // (`DARNER_CLASS_CONE`: the clean-up takes the rule away where nothing needs it)
+        self.s.m.note_product(r);
+        r
     }
 
     // ---- lane booleans ----
@@ -13482,8 +13487,21 @@ impl<'a> Lower<'a> {
                     let x = self.fsrc(inst, 0)?;
                     self.as_int(x)
                 };
+                self.s.m.note_class_input(x);
                 let mask = self.src(inst, 1)?;
                 let k = |l: &mut Self, v: u32| l.s.m.i32(v);
+                // The two masks the title's programs ask for most: any NaN, any infinity.
+                if super::class_cone()
+                    && let Some(asked @ (0x003 | 0x204)) = self.s.m.int_value(mask)
+                {
+                    let (all, inf) = if f16 { (0x7FFF, 0x7C00) } else { (0x7FFF_FFFF, 0x7F80_0000) };
+                    let (all, inf) = (k(self, all), k(self, inf));
+                    let y = self.s.m.bin(c, Bin::And, x, all);
+                    let is = if asked == 0x003 { pred::IUGT } else { pred::EQ };
+                    let r = self.s.m.cmp(c, is, y, inf);
+                    self.lane_bits_for(inst, r);
+                    return Ok(());
+                }
                 let (exp_sh, sign_sh, exp_mask, mant_mask, quiet_bit) = if f16 {
                     (10, 15, 0x1F, 0x03FF, 0x0200)
                 } else {
