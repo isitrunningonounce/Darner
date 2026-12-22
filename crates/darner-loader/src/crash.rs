@@ -183,7 +183,7 @@ fn goes_on_after(next: u8) -> bool {
 /// `buf.len()` bytes of this process from `at`, through the kernel, which
 /// refuses a page that cannot be read instead of faulting: whether all of
 /// them were read.
-fn read_memory(at: u64, buf: &mut [u8]) -> bool {
+pub(crate) fn read_memory(at: u64, buf: &mut [u8]) -> bool {
     use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     let mut read = 0usize;
@@ -594,6 +594,10 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
         if r != 0 {
             return r;
         }
+    }
+    // SAFETY: the record and the faulting thread's context, not null as checked above.
+    if unsafe { crate::script_null::recover(&*pointers.ExceptionRecord, &mut *pointers.ContextRecord) } {
+        return -1; // EXCEPTION_CONTINUE_EXECUTION
     }
     // SAFETY: the system passes valid exception pointers.
     if unsafe { emulate_amd_only(info) } {
@@ -1171,7 +1175,7 @@ pub fn locate(address: usize) -> String {
     module_of(address).unwrap_or_else(|| format!("{address:#x}"))
 }
 
-fn module_of(address: usize) -> Option<String> {
+pub(crate) fn module_of(address: usize) -> Option<String> {
     let mut module: HMODULE = std::ptr::null_mut();
     // SAFETY: looks up the module containing `address`; no reference taken.
     let found = unsafe {

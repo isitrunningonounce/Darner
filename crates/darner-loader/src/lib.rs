@@ -32,6 +32,7 @@ pub mod callhook;
 mod relocate;
 mod replay;
 pub mod resolve;
+mod script_null;
 mod stacks;
 mod threads;
 mod thunks;
