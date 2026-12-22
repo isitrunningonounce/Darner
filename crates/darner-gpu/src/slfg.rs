@@ -956,12 +956,12 @@ pub(crate) fn before_present(frame: u64, size: [u32; 2]) {
         if wanted != 0 {
             once!(warn, "Streamline: a present without a Reflex frame number (Reflex refused?): frame generation needs Reflex");
         }
-        switch(functions, state, false, wanted, size);
+        switch(functions, state, false, [wanted, requested], size);
         return;
     }
     let Some(token) = frame_token(sl, index(frame)) else {
         once!(warn, frame, "Streamline: no frame token");
-        switch(functions, state, false, wanted, size);
+        switch(functions, state, false, [wanted, requested], size);
         return;
     };
     let viewport = abi::ViewportHandle::new(VIEWPORT_FG);
@@ -1033,7 +1033,7 @@ pub(crate) fn before_present(frame: u64, size: [u32; 2]) {
             state.kept.remove(0);
         }
     }
-    switch(functions, state, tagged, wanted, size);
+    switch(functions, state, tagged, [wanted, requested], size);
     if tagged && state.on {
         state.previous_sizes = sizes;
     }
@@ -1056,7 +1056,9 @@ fn field_tag(resource: Option<&mut abi::Resource>, field_size: Option<[u32; 2]>,
     }
 }
 
-fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size: [u32; 2]) {
+/// Switches frame generation. `wanted` is what this present may have (none while it is held
+/// off), `requested` what the setting asks.
+fn switch(functions: &Functions, state: &mut State, on: bool, [wanted, requested]: [u32; 2], size: [u32; 2]) {
     let Some(set_options) = functions.dlssg_set_options else { return };
     let viewport = abi::ViewportHandle::new(VIEWPORT_FG);
     let on = on && wanted != 0;
@@ -1091,7 +1093,9 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
     let generated = if on { wanted.min(state.most.max(1)) } else { 0 };
     // Retain allocations across normal menus; after a VRAM warning, let Streamline
     // reclaim them on a background off transition (even if already off from a menu).
-    let retain = state.focus.retain(on);
+    // Turned off by the player (none asked), it keeps nothing; held off for a movie, a pause
+    // or the background, the setting still asks.
+    let retain = state.focus.retain(on) && (on || requested != 0);
     let release_now = !on && !retain && state.retained;
     if on == state.on && generated == state.generated && !release_now {
         return;
@@ -1112,10 +1116,13 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
     };
     let was_on = state.on;
     let code = try_set(on, generated);
+    if !on && !retain {
+        // Asked once, whatever the answer: not again at every present.
+        state.retained = false;
+    }
     if !on && !retain && code == abi::RESULT_OK {
         state.focus.pressure = false;
-        state.retained = false;
-        tracing::info!("Streamline: background FG off without retaining allocations after VRAM warning");
+        tracing::info!("Streamline: DLSS Frame Generation off without keeping its memory (turned off, or in the background after a memory warning)");
     }
     state.focus.pressure |= code == abi::RESULT_WARN_OUT_OF_VRAM;
     tracing::info!(on, times = if on { generated + 1 } else { 1 }, code, result = abi::result_name(code), "Streamline: DLSS Frame Generation switched");
