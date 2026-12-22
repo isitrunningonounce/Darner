@@ -88,8 +88,9 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
     // Bit 3: the check of one dispatch record executed as made (one group,
     // diagnostics): budget word 7 counts a record that asks more than
     // 65,535 groups in a dimension, word 8 takes the largest x, word 9 the
-    // tag of a program whose record did. No record is active then: nothing
-    // else is charged or written.
+    // highest tag of a program whose record did, word 10 the lowest, its bits
+    // turned over (0: none). No record is active then: nothing else is
+    // charged or written.
     if ((has_count & 8u) != 0) {
         if (id.x == 0) {
             uint at = args_offset / 4u;
@@ -98,6 +99,7 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
             if (max(given.x, max(given.y, given.z)) > 65535u) {
                 InterlockedAdd(budget[7], 1u, was);
                 InterlockedMax(budget[9], count_offset, was);
+                InterlockedMax(budget[10], ~count_offset, was);
             }
             InterlockedMax(budget[8], given.x, was);
         }
@@ -146,8 +148,9 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
         uint3 g = min(given, uint3(65535u, 65535u, 65535u));
         // In parts: one dimension, and not the garbage of an argument
         // nothing wrote.
-        if (split && g.y <= 1u && g.z <= 1u && given.x <= SPLIT * 65535u) {
-            g.x = given.x;
+        // Over what the parts hold (above 3840x2160), they run full.
+        if (split && g.y <= 1u && g.z <= 1u && given.x <= GROUPS) {
+            g.x = min(given.x, SPLIT * 65535u);
         }
         // x * y fits 32 bits; the whole count may not.
         if (g.z != 0 && g.x * g.y > GROUPS / g.z) {
@@ -530,8 +533,9 @@ pub(crate) struct BySize {
     /// The image is read or written at the pixels of the traced picture, and
     /// each group works on its own part of it: the image's size alone bounds
     /// the record, at half-size tracing (where a tile has a quarter of the
-    /// groups) as at full size.
-    pub(crate) traced: bool,
+    /// groups) as at full size. So it does for the final gathers, whose tile
+    /// list is sized from the render size, rounded up to whole tiles.
+    traced: bool,
 }
 
 /// The byte offset of the full-size scene depth's view in the scene's table,
@@ -542,53 +546,93 @@ pub(crate) const SCENE_DEPTH: u64 = 752 * 4;
 /// The programs of [`OVER`] whose record is bounded by the render size, by
 /// hash, in order. Read in the programs that write their records:
 /// - The reflections' passes run a list of 16x16 tiles, 4 groups for each (1
-///   where they trace at half size; the resolves always 4). One group of the
-///   list's writer covers one tile and appends it at most once. The shader
-///   bin builder and the resolves of traced hits have groups of half the
-///   size: 8 for each (2 at half size).
+///   where they trace at half size; the resolves always 4, but for the second
+///   water resolve, `9a33a94e28209a2f`: 1 there, on an image of the full
+///   size). One group of the list's writer covers one tile and appends it at
+///   most once. The shader bin builder, the rays that are not binned and the
+///   resolves of traced hits have groups of half the size: 8 for each (2 at
+///   half size).
+/// - The reflections' blur and history passes run a list of 8x8 tiles, one
+///   group for each, which the opaque resolves write.
+/// - The final gathers run a list of 16x16 tiles, 8 groups for each (4 in
+///   checkerboard mode, which is not known here). The material tile
+///   classifier (`bad01f53f53248e5`) puts each tile in one class's list.
+/// - The transmission volumetrics run lists of 8x8 tiles, one group for each.
+///   Their writer (`1aa247ed3653b616`) adds a tile at most once to each, from
+///   a mask of a bit a tile. The mask's size is not read: here it is taken as
+///   the picture's, rounded up to 128 pixels, the coarsest tile of the pass
+///   that clears it. Their temporal pass has the reflections' list: 4 groups
+///   for each 16x16 tile (1 at half size).
 /// - The decal passes run a list of 8x8 tiles, one group for each. One group
 ///   of the classifier covers one tile and adds it to one of two lists; the
 ///   passes between only take tiles out.
 ///
-/// The other programs of [`OVER`] are always split. Four are counted by
+/// One is here without its writer read, `731a39171b568298`, the heat haze: 4
+/// groups for each entry of a list of 16x16 tiles, whose writer was not found.
+/// That it names a tile once is likely, not read. Up to 2560x1440 it runs as
+/// made, as it always did; above, it is split.
+///
+/// The other programs of [`OVER`] are always split. Ten are counted by
 /// content: the shadow mask denoiser, the checkerboard shadow-ray tracer and
-/// the two ray tracers that run binned rays. For three, the final gathers and
-/// the transmission pass, the writer of the tile list was not found: that it
-/// names a tile once is likely, not read. A bound that is wrong shows as
-/// black tiles (issue 666), so add a program only with its writer read.
+/// the ray tracers that run binned rays (up to 32 of them a group, and for
+/// each bin a group that is not full: the bins' size is not known here). For
+/// the transmission pass the writer of the tile list was not found. A bound
+/// that is wrong shows as black tiles (issue 666), so add a program that is
+/// split today only with its writer read.
 const SIZED: &[(&str, BySize)] = &[
     ("03e3e26783a5799b", BySize { tile: 16, groups: 4, image: 288, traced: false }), // The ray budget cull (binned)
     ("049459e0c78e0d50", BySize { tile: 16, groups: 4, image: 448, traced: true }), // The water ray pre-pass without screen-space tracing
     ("068786c4b7e04851", BySize { tile: 16, groups: 4, image: 320, traced: false }), // The alpha temporal resolve (another form)
     ("09a73f5bcb3ee2e8", BySize { tile: 16, groups: 4, image: 128, traced: true }), // The ray budget fill
+    ("0fa0a1fcb90a8d21", BySize { tile: 16, groups: 8, image: 512, traced: true }), // The visibility-buffer rays (shader binning)
     ("0ffd3b911e35e7d0", BySize { tile: 16, groups: 4, image: 544, traced: false }), // The first opaque temporal resolve with frame statistics
     ("1069ceb574bc92ca", BySize { tile: 16, groups: 4, image: 320, traced: false }), // The plain alpha resolve
     ("11276d0c8bbe180a", BySize { tile: 16, groups: 4, image: 448, traced: true }), // The water ray pre-pass
     ("1f1fbd86759b3da2", BySize { tile: 8, groups: 1, image: 32, traced: false }), // The decal classification reducer (scalar form)
+    ("2d16a9b30ad8b6bb", BySize { tile: 8, groups: 1, image: 96, traced: false }), // The reflection blur and history update
+    ("2dc364df5d3278b8", BySize { tile: 16, groups: 8, image: 480, traced: true }), // The final gather (form 0110)
+    ("3257f01e42c55983", BySize { tile: 16, groups: 8, image: 320, traced: true }), // The voxel resolve of traced hits
     ("34992f2b65a789a5", BySize { tile: 16, groups: 4, image: 544, traced: false }), // The alpha temporal resolve
     ("381b0f5373ee35d4", BySize { tile: 16, groups: 8, image: 320, traced: true }), // The resolve of traced hits from the visibility buffer
+    ("381ef16494cc782d", BySize { tile: 16, groups: 8, image: 512, traced: true }), // The visibility-buffer rays (shader binning, far field)
     ("3b91b8b7fbd36f87", BySize { tile: 16, groups: 8, image: 384, traced: true }), // The water resolve of traced hits from the G-buffer
     ("3c9d23fa83d63d43", BySize { tile: 16, groups: 4, image: 480, traced: false }), // The opaque temporal resolve (second form)
     ("4031c6c05fa7ec48", BySize { tile: 16, groups: 4, image: 480, traced: false }), // The plain opaque resolve
     ("441c0b3940ddfa2d", BySize { tile: 16, groups: 4, image: 320, traced: false }), // The plain water resolve
+    ("526c84818961beb6", BySize { tile: 16, groups: 8, image: 512, traced: true }), // The voxel rays
+    ("5bd8c98d531f1ffb", BySize { tile: 16, groups: 4, image: 320, traced: false }), // The opaque upscale
+    ("5dc3b25986622949", BySize { tile: 128, groups: 256, image: 480, traced: false }), // The transmission volumetrics
     ("6547aeeef562cc81", BySize { tile: 16, groups: 4, image: 544, traced: false }), // The first opaque temporal resolve
+    ("6f225b641c5b0708", BySize { tile: 128, groups: 256, image: 480, traced: false }), // The transmission volumetrics (local lights)
+    ("6fad2980c2774c90", BySize { tile: 8, groups: 1, image: 96, traced: false }), // The reflection history update
+    ("70b205a9bd63b9f0", BySize { tile: 16, groups: 4, image: 224, traced: false }), // The alpha upscale
     ("7168dd781ca7efb9", BySize { tile: 16, groups: 4, image: 448, traced: false }), // The opaque ray pre-pass
     ("71883e40620a567a", BySize { tile: 16, groups: 4, image: 544, traced: false }), // The opaque temporal resolve with frame statistics
+    ("731a39171b568298", BySize { tile: 16, groups: 4, image: 384, traced: false }), // The heat haze (its writer not found)
     ("780546beec578f2c", BySize { tile: 16, groups: 4, image: 320, traced: false }), // The water temporal resolve (another form)
     ("81c535cf85fd9fd5", BySize { tile: 16, groups: 4, image: 480, traced: false }), // The plain opaque resolve without frame statistics
     ("8673201660135e58", BySize { tile: 16, groups: 4, image: 192, traced: true }), // The water sky fallback
     ("88def822f75bd744", BySize { tile: 16, groups: 4, image: 288, traced: true }), // The ray budget cull
+    ("89ed0b981f99573c", BySize { tile: 16, groups: 4, image: 320, traced: true }), // The volumetrics resolve
+    ("940c2635dc1312f4", BySize { tile: 16, groups: 8, image: 480, traced: true }), // The final gather (form 1110)
     ("9a33a94e28209a2f", BySize { tile: 16, groups: 4, image: 512, traced: false }), // The second water temporal resolve
+    ("a1e398046e064c21", BySize { tile: 16, groups: 4, image: 224, traced: false }), // The water upscale with blur
     ("a6478bc7f3711c07", BySize { tile: 16, groups: 8, image: 384, traced: true }), // The opaque resolve of traced hits from the G-buffer
+    ("b1ef93ea4cf24e66", BySize { tile: 16, groups: 4, image: 320, traced: false }), // The opaque upscale (another form)
     ("b7953a05b189dfc1", BySize { tile: 16, groups: 4, image: 192, traced: true }), // The alpha sky fallback
     ("b96880482a17f632", BySize { tile: 8, groups: 1, image: 32, traced: false }), // The decal classification reducer (vector form)
     ("bb85ae39b74872a7", BySize { tile: 16, groups: 8, image: 384, traced: true }), // The alpha resolve of traced hits from the G-buffer
+    ("c2e79432ea3aa5fe", BySize { tile: 16, groups: 4, image: 320, traced: false }), // The opaque upscale (another form)
     ("c4183d3cbee28e8e", BySize { tile: 8, groups: 1, image: 192, traced: false }), // The projected-decal resolve (vector form)
+    ("c6e25bcbf786246b", BySize { tile: 16, groups: 4, image: 320, traced: false }), // The opaque upscale (another form)
+    ("c7fd991b910dc7fe", BySize { tile: 16, groups: 4, image: 352, traced: true }), // The transmission volumetrics' temporal pass
     ("cdaa46da629ca631", BySize { tile: 16, groups: 4, image: 544, traced: false }), // The first water temporal resolve
     ("d2b169b82f67ec5b", BySize { tile: 16, groups: 4, image: 448, traced: false }), // The alpha ray pre-pass
+    ("dce085c07b9414b6", BySize { tile: 8, groups: 1, image: 96, traced: false }), // The reflection blur
     ("dd411d22d78b3625", BySize { tile: 16, groups: 4, image: 96, traced: false }), // The ray bin builder
     ("e4a9f58e3acfcf7b", BySize { tile: 8, groups: 1, image: 192, traced: false }), // The projected-decal resolve (scalar form)
     ("edb8e66237fc38e6", BySize { tile: 16, groups: 4, image: 448, traced: true }), // The alpha ray pre-pass with screen-space tracing
+    ("efa08e9c39dd660b", BySize { tile: 16, groups: 4, image: 288, traced: false }), // The water upscale
     ("f41afb810c1e29c6", BySize { tile: 16, groups: 8, image: 96, traced: true }), // The shader bin builder
     ("fd8393c7f4e0e3da", BySize { tile: 16, groups: 4, image: 448, traced: true }), // The plain opaque ray pre-pass
 ];
@@ -617,6 +661,13 @@ impl BySize {
             size.is_some_and(|(w, h)| w != 0 && h != 0 && self.most((w, h)) <= u64::from(PART))
         })
     }
+
+    /// Whether no record can pass [`PART`] groups with a scene depth of size
+    /// `scene` and the program's own image of size `image`. An image of the
+    /// traced picture bounds the record alone.
+    pub(crate) fn whole(self, scene: Option<(u64, u32)>, image: Option<(u64, u32)>) -> bool {
+        self.fits([if self.traced { image } else { scene }, image])
+    }
 }
 
 /// The programs whose indirect dispatches are executed in parts
@@ -636,41 +687,66 @@ const OVER: &[&str] = &[
     "03e3e26783a5799b", // The ray budget cull (binned): with the screen at full-rate reflections
     "049459e0c78e0d50", // The water ray pre-pass without screen-space tracing: 129,600 at 2160p
     "068786c4b7e04851", // The alpha temporal resolve (another form): 129,600 at 2160p
+    "0873f80dd84a3c5c", // The shadow rays (mixed): by content
+    "08e50a381bf0a55d", // The visibility-buffer rays (binned, shared): by content
     "09a73f5bcb3ee2e8", // The ray budget fill, with Ray Reconstruction: 129,600 at 2160p
     "0ea6fac38d096770", // The shadow mask denoiser (packed LDS form): by content
+    "0fa0a1fcb90a8d21", // The visibility-buffer rays (shader binning): 115,200 at 1440p
     "0ffd3b911e35e7d0", // The first opaque temporal resolve with frame statistics: 129,600 at 2160p
     "1069ceb574bc92ca", // The plain alpha resolve, with Ray Reconstruction: 129,600 at 2160p
     "11276d0c8bbe180a", // The water ray pre-pass, with Ray Reconstruction: 129,600 at 2160p
     "1f1fbd86759b3da2", // The decal classification reducer (scalar form): 129,600 at 2160p
+    "2d16a9b30ad8b6bb", // The reflection blur and history update: 129,600 at 2160p
     "2dc364df5d3278b8", // The final gather (form 0110): 115,200 at 1440p
+    "3257f01e42c55983", // The voxel resolve of traced hits: 115,200 at 1440p
     "34992f2b65a789a5", // The alpha temporal resolve: 129,600 at 2160p
     "381b0f5373ee35d4", // The resolve of traced hits from the visibility buffer: 115,200 at 1440p
+    "381ef16494cc782d", // The visibility-buffer rays (shader binning, far field): 115,200 at 1440p
     "3b91b8b7fbd36f87", // The water resolve of traced hits from the G-buffer: 115,200 at 1440p
     "3c9d23fa83d63d43", // The opaque temporal resolve (second form): 129,600 at 2160p
     "4031c6c05fa7ec48", // The plain opaque resolve, with Ray Reconstruction: 129,600 at 2160p
+    "41d9434155880e8a", // The visibility-buffer rays (binned, mixed): by content
     "441c0b3940ddfa2d", // The plain water resolve, with Ray Reconstruction: 129,600 at 2160p
+    "51ada146938b49a2", // The shadow rays (shared): by content
+    "526c84818961beb6", // The voxel rays: 115,200 at 1440p
     "559d9f0184e15fe3", // The checkerboard shadow-ray tracer: by content
+    "5bd8c98d531f1ffb", // The opaque upscale: 129,600 at 2160p
+    "5dc3b25986622949", // The transmission volumetrics: 129,600 at 2160p
     "6547aeeef562cc81", // The first opaque temporal resolve: 129,600 at 2160p
+    "697f2629f7dc5be0", // The voxel rays (binned): by content
     "6d7fe7745ab9c6d8", // The visibility-buffer rays (binned, mixed, far field): with the screen
+    "6f225b641c5b0708", // The transmission volumetrics (local lights): 129,600 at 2160p
+    "6fad2980c2774c90", // The reflection history update: 129,600 at 2160p
+    "70b205a9bd63b9f0", // The alpha upscale: 129,600 at 2160p
     "7168dd781ca7efb9", // The opaque ray pre-pass: with the screen
     "71883e40620a567a", // The opaque temporal resolve with frame statistics: 129,600 at 2160p
+    "731a39171b568298", // The heat haze's scattering: 129,600 at 2160p if it fills the screen
     "780546beec578f2c", // The water temporal resolve (another form): 129,600 at 2160p
     "81c535cf85fd9fd5", // The plain opaque resolve without frame statistics: 129,600 at 2160p
     "8673201660135e58", // The water sky fallback, with Ray Reconstruction: 129,600 at 2160p
     "88def822f75bd744", // The ray budget cull: 129,600 at 2160p
+    "89ed0b981f99573c", // The volumetrics resolve: 129,600 at 2160p
+    "8e5d070d8d4793ea", // The visibility-buffer rays (binned, shared, far field): by content
     "940c2635dc1312f4", // The final gather (form 1110): 115,200 at 1440p
     "9a33a94e28209a2f", // The second water temporal resolve: 129,600 at 2160p
+    "a1e398046e064c21", // The water upscale with blur: 129,600 at 2160p
     "a6478bc7f3711c07", // The opaque resolve of traced hits from the G-buffer: 115,200 at 1440p
+    "b1ef93ea4cf24e66", // The opaque upscale (another form): 129,600 at 2160p
     "b7953a05b189dfc1", // The alpha sky fallback, with Ray Reconstruction: 129,600 at 2160p
     "b96880482a17f632", // The decal classification reducer (vector form)
     "bb85ae39b74872a7", // The alpha resolve of traced hits from the G-buffer: 115,200 at 1440p
+    "c2e79432ea3aa5fe", // The opaque upscale (another form): 129,600 at 2160p
     "c4183d3cbee28e8e", // The projected-decal resolve (vector form)
+    "c6e25bcbf786246b", // The opaque upscale (another form): 129,600 at 2160p
+    "c7fd991b910dc7fe", // The transmission volumetrics' temporal pass: 129,600 at 2160p
     "cad2edef5ecea3ba", // The transmission pass: 129,600 at 2160p
     "cdaa46da629ca631", // The first water temporal resolve: 129,600 at 2160p
     "d2b169b82f67ec5b", // The alpha ray pre-pass: with the screen
+    "dce085c07b9414b6", // The reflection blur: 129,600 at 2160p
     "dd411d22d78b3625", // The ray bin builder: with the screen
     "e4a9f58e3acfcf7b", // The projected-decal resolve (scalar form)
     "edb8e66237fc38e6", // The alpha ray pre-pass with screen-space tracing: 129,600 at 2160p
+    "efa08e9c39dd660b", // The water upscale: 129,600 at 2160p
     "f22a76fcb967ee59", // The screen-probe rays (binned, mixed, far field): with the screen
     "f41afb810c1e29c6", // The shader bin builder, with Ray Reconstruction: 115,200 at 1440p
     "fd8393c7f4e0e3da", // The plain opaque ray pre-pass, with Ray Reconstruction: 129,600 at 2160p
@@ -793,7 +869,8 @@ pub(crate) fn bounded(hash: &str) -> Option<Bound> {
 /// Diagnostics: in `list`, before the execution of the record at `src` of a
 /// program [`bounded`] exempts, one group of the clamp's pipeline that reads
 /// the record and notes in the list's budget words whether a dimension
-/// passes [`PART`] (word 7) and the largest x (word 8). It writes no record
+/// passes [`PART`] (word 7), the largest x (word 8) and the highest and the
+/// lowest `tag` of those that pass (words 9 and 10). It writes no record
 /// and charges no budget: no barrier after it. The title's barrier that
 /// orders the clamp's read of a record (`crate::barriers` `Read::widen`)
 /// orders it. Replaces the list's compute root signature and pipeline
@@ -816,7 +893,7 @@ pub(crate) fn record_check(list: &HostList, (src, src_offset): (&ID3D12Resource,
     let constants = [2u32, 12, 1, args_offset, CHECK, tag];
     // SAFETY: an open list; our root signature and pipeline; the record's
     // buffer and the list's budget words, live. Nothing is written but the
-    // budget's words 7 and 8, by atomics.
+    // budget's words 7 to 10, by atomics.
     unsafe {
         let l = &list.list;
         l.SetComputeRootSignature(&c.root);
@@ -834,11 +911,24 @@ pub(crate) fn record_check(list: &HostList, (src, src_offset): (&ID3D12Resource,
 
 /// Diagnostics, from the budget words of a list's last run (word 7: exempt
 /// records that asked more than [`PART`] groups in a dimension; word 8: the
-/// largest x one asked; word 9: the tag of a program one of them was of,
-/// its hash's first eight digits), since the last report.
+/// largest x one asked; word 9: the highest tag of a program one of them was
+/// of, its hash's first eight digits; word 10: the lowest, its bits turned
+/// over), since the last report ([`over_programs`]).
 #[cfg(feature = "diagnostics")]
-pub(crate) static EXEMPT_ASKED: [std::sync::atomic::AtomicU64; 3] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+pub(crate) static EXEMPT_ASKED: [std::sync::atomic::AtomicU64; 4] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
+/// The programs [`EXEMPT_ASKED`] names, from its words 9 and 10: one, or the
+/// lowest and the highest of two or more (those between are not named).
+#[cfg(any(test, feature = "diagnostics"))]
+pub(crate) fn over_programs(highest: u32, lowest_turned: u32) -> String {
+    let lowest = !lowest_turned;
+    if lowest == highest {
+        format!("{highest:08x}")
+    } else {
+        format!("{lowest:08x} and {highest:08x} (the lowest and the highest; any between are not named)")
+    }
+}
 
 /// The clamp into `list`'s scratch buffer `dst` from `at` bytes on, a place
 /// no earlier clamp of the recording wrote (`HostList::indirect_slot`):
@@ -938,17 +1028,21 @@ mod sized_tests {
     #[test]
     fn programs_without_a_proven_bound_are_split_at_every_size() {
         for hash in [
+            "0873f80dd84a3c5c",
+            "08e50a381bf0a55d",
             "0ea6fac38d096770",
-            "2dc364df5d3278b8",
+            "41d9434155880e8a",
+            "51ada146938b49a2",
             "559d9f0184e15fe3",
+            "697f2629f7dc5be0",
             "6d7fe7745ab9c6d8",
-            "940c2635dc1312f4",
+            "8e5d070d8d4793ea",
             "cad2edef5ecea3ba",
             "f22a76fcb967ee59",
         ] {
             assert!(OVER.contains(&hash) && sized(hash).is_none(), "{hash}");
         }
-        assert_eq!(OVER.len(), SIZED.len() + 7);
+        assert_eq!(OVER.len(), SIZED.len() + 11);
     }
 
     #[test]
@@ -990,6 +1084,52 @@ mod sized_tests {
         assert!(!s.fits([Some((3840, 2160)), Some((1920, 1080))]));
         assert!(!s.fits([Some((1920, 1080)), Some((3840, 2160))]));
         assert!(s.fits([Some((2560, 1440)), Some((1280, 720))]));
+    }
+
+    #[test]
+    fn an_image_of_the_traced_picture_decides_alone() {
+        let whole = |hash: &str, image| sized(hash).unwrap().whole(Some((3840, 2160)), image);
+        // Half-size tracing at 2160p: the bin builder's record is a quarter,
+        // the resolve's is not.
+        assert!(whole("f41afb810c1e29c6", Some((1920, 1080))));
+        assert!(!whole("1069ceb574bc92ca", Some((1920, 1080))));
+        assert!(!whole("f41afb810c1e29c6", Some((3840, 2160))));
+        assert!(!whole("f41afb810c1e29c6", None));
+    }
+
+    #[test]
+    fn the_final_gathers_run_whole_up_to_1080p() {
+        for hash in ["2dc364df5d3278b8", "940c2635dc1312f4"] {
+            // (The scene's depth is of no account.)
+            let whole = |image| sized(hash).unwrap().whole(None, Some(image));
+            assert!(OVER.contains(&hash) && whole((1280, 720)) && whole((1712, 960)), "{hash}");
+            assert!(whole((1920, 1080)) && whole((1920, 1088)), "{hash}");
+            assert!(!whole((1936, 1088)) && !whole((2560, 1440)), "{hash}");
+        }
+    }
+
+    #[test]
+    fn the_transmission_volumetrics_run_whole_up_to_1440p() {
+        for hash in ["5dc3b25986622949", "6f225b641c5b0708", "c7fd991b910dc7fe"] {
+            assert!(OVER.contains(&hash) && whole(hash, (1920, 1080)) && whole(hash, (2560, 1440)), "{hash}");
+            assert!(!whole(hash, (3440, 1440)) && !whole(hash, (3840, 2160)), "{hash}");
+        }
+    }
+
+    #[test]
+    fn the_heat_haze_runs_whole_up_to_1440p() {
+        let hash = "731a39171b568298";
+        assert!(OVER.contains(&hash) && whole(hash, (1920, 1080)) && whole(hash, (2560, 1440)));
+        assert!(!whole(hash, (3440, 1440)) && !whole(hash, (3840, 2160)));
+        assert!(!sized(hash).unwrap().fits([None, Some((2560, 1440))]));
+    }
+
+    #[test]
+    fn the_reflection_blur_is_split_above_1440p() {
+        for hash in ["2d16a9b30ad8b6bb", "6fad2980c2774c90", "dce085c07b9414b6"] {
+            assert!(OVER.contains(&hash) && whole(hash, (2560, 1440)), "{hash}");
+            assert!(!whole(hash, (3440, 1440)) && !whole(hash, (3840, 2160)), "{hash}");
+        }
     }
 }
 
@@ -1113,29 +1253,41 @@ mod full_size_reflection_tests {
     use super::{PART, SPLIT, bounded, sized};
 
     /// Reflection passes of the full-size trace, and the groups each has for a 16x16 tile.
-    const PASSES: [(&str, u32); 24] = [
+    const PASSES: [(&str, u32); 36] = [
         ("049459e0c78e0d50", 4),
         ("068786c4b7e04851", 4),
         ("09a73f5bcb3ee2e8", 4),
+        ("0fa0a1fcb90a8d21", 8),
         ("0ffd3b911e35e7d0", 4),
         ("1069ceb574bc92ca", 4),
         ("11276d0c8bbe180a", 4),
+        ("3257f01e42c55983", 8),
         ("381b0f5373ee35d4", 8),
+        ("381ef16494cc782d", 8),
         ("3b91b8b7fbd36f87", 8),
         ("3c9d23fa83d63d43", 4),
         ("4031c6c05fa7ec48", 4),
         ("441c0b3940ddfa2d", 4),
+        ("526c84818961beb6", 8),
+        ("5bd8c98d531f1ffb", 4),
         ("6547aeeef562cc81", 4),
+        ("70b205a9bd63b9f0", 4),
         ("780546beec578f2c", 4),
         ("81c535cf85fd9fd5", 4),
         ("8673201660135e58", 4),
         ("88def822f75bd744", 4),
+        ("89ed0b981f99573c", 4),
         ("9a33a94e28209a2f", 4),
+        ("a1e398046e064c21", 4),
         ("a6478bc7f3711c07", 8),
+        ("b1ef93ea4cf24e66", 4),
         ("b7953a05b189dfc1", 4),
         ("bb85ae39b74872a7", 8),
+        ("c2e79432ea3aa5fe", 4),
+        ("c6e25bcbf786246b", 4),
         ("cdaa46da629ca631", 4),
         ("edb8e66237fc38e6", 4),
+        ("efa08e9c39dd660b", 4),
         ("f41afb810c1e29c6", 8),
         ("fd8393c7f4e0e3da", 4),
     ];
@@ -1178,13 +1330,37 @@ mod clamp_shader_tests {
     use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
     use windows::core::{Interface, PCSTR, s};
 
-    use super::{IN_PARTS, PART, SOURCE, SPLIT, make_for, record_clamp_at};
+    use super::{IN_PARTS, PART, SOURCE, SPLIT, make_for, over_programs, record_clamp_at};
 
     #[test]
     fn four_parts_cover_a_full_rate_final_gather_at_native_4k() {
         assert!(SOURCE.contains(&format!("static const uint SPLIT = {SPLIT};")), "shader and host agree");
         // Eight groups per 16x16 tile, padded 3840x2176.
         assert!((3840 / 16) * (2176 / 16) * 8 <= SPLIT * PART);
+    }
+
+    #[test]
+    fn a_record_over_the_four_parts_fills_them() {
+        // 460,800 groups at 5120x2880, 8 for each tile: one part ran.
+        assert!((5120 / 16) * (2880 / 16) * 8 <= 1 << 20);
+        assert!(SOURCE.contains("static const uint GROUPS = 1u << 20;"));
+        assert!(SOURCE.contains("given.x <= GROUPS) {\n            g.x = min(given.x, SPLIT * 65535u);"));
+    }
+
+    #[test]
+    fn the_check_names_the_lowest_and_the_highest_program_over_the_limit() {
+        assert!(SOURCE.contains(
+            "InterlockedMax(budget[9], count_offset, was);\n                InterlockedMax(budget[10], ~count_offset, was);"
+        ));
+        // The two words as the shader's maxima leave them.
+        let named = |tags: &[u32]| {
+            let most = |of: fn(u32) -> u32| tags.iter().map(|&t| of(t)).max().unwrap();
+            over_programs(most(|t| t), most(|t| !t))
+        };
+        assert_eq!(named(&[0x66d8f8f6]), "66d8f8f6");
+        for tags in [[0xcb6adcc6, 0x66d8f8f6], [0x66d8f8f6, 0xcb6adcc6]] {
+            assert!(named(&tags).starts_with("66d8f8f6 and cb6adcc6 "));
+        }
     }
 
     #[test]

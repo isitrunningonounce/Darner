@@ -5163,11 +5163,8 @@ impl State {
     fn bounded_by_size(&self, hash: &str) -> Option<crate::indirect::Bound> {
         let sized = crate::indirect::sized(hash)?;
         let [Root::Table(scene), Root::Table(own), ..] = self.roots_ref(true).as_slice() else { return None };
-        let image = image_size(own + sized.image);
-        // An image of the traced picture bounds the record alone.
-        let screen = if sized.traced { image } else { image_size(scene + crate::indirect::SCENE_DEPTH) };
-        let sizes = [screen, image];
-        sized.fits(sizes).then_some(crate::indirect::Bound::Size)
+        let scene = image_size(scene + crate::indirect::SCENE_DEPTH);
+        sized.whole(scene, image_size(own + sized.image)).then_some(crate::indirect::Bound::Size)
     }
 
     fn record_reflection_camera(&self) {
@@ -8309,18 +8306,19 @@ fn split_report(frames: f64) {
         most.join(", "),
     );
     let asked = &crate::indirect::EXEMPT_ASKED;
-    let [over, largest, tag] = [0, 1, 2].map(|i| asked[i].swap(0, Ordering::Relaxed));
+    let [over, largest, highest, lowest] = [0, 1, 2, 3].map(|i| asked[i].swap(0, Ordering::Relaxed));
+    let programs = crate::indirect::over_programs(highest as u32, lowest as u32);
     tracing::debug!(
         "  indirect records executed as made that asked more than 65,535 groups in a dimension (must be 0; a \
          program that does belongs in indirect.rs OVER): {:.1} per frame; the most groups in x one asked: \
-         {largest}; a program one of them was of: {}",
+         {largest}; programs they were of: {}",
         over as f64 / frames,
-        if over == 0 { "none".to_owned() } else { format!("{tag:08x}") },
+        if over == 0 { "none" } else { programs.as_str() },
     );
     if over != 0 {
         tracing::warn!(
             "indirect records executed as made asked more than 65,535 groups in a dimension ({over}; the most in x: \
-             {largest}; a program: {tag:08x}): tiles of the picture may stay black"
+             {largest}; programs: {programs}): tiles of the picture may stay black"
         );
     }
 }
