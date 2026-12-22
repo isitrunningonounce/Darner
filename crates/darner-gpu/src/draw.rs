@@ -119,8 +119,8 @@ pub(crate) const BAKE_PIXEL_SHADERS: [&str; 54] = [
     "1b86ffadd1d70850",
     "8919e24c5ce2816a",
     "2a0d503ba0532798",
-    // The rest of the decoration passes, every form the title makes of them (its names:
-    // `PS_BakeDecorations_*`, `PS_DecorationBlend_*`): makeup, tattoos and dirt drawn into a
+    // The rest of the decoration passes, every form the title makes of them (the bake
+    // and the blend): makeup, tattoos and dirt drawn into a
     // character's own textures once. With a wait budget (`DARNER_PIPELINE_WAIT_MS`; without one
     // every pipeline is waited for) a form still being made lost its draw.
     "e57d240d1baab608",
