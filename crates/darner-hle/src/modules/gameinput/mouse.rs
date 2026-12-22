@@ -3145,6 +3145,15 @@ pub fn vehicle_auto_center() -> bool {
     vehicle_auto_center_mode() != AutoCenterMode::Off
 }
 
+/// Whether the last read of the keys had forward and back as gas and brake.
+static AT_WHEEL: AtomicBool = AtomicBool::new(false);
+
+/// Whether forward and back are gas and brake now (keyboard driving, in the driver's seat;
+/// in the Classic layout with no menu up): the key caps of the triggers name them then.
+pub fn at_the_wheel() -> bool {
+    AT_WHEEL.load(Ordering::Relaxed)
+}
+
 /// Whether keyboard driving is asked for (`keyboard_driving`,
 /// `DARNER_KEYBOARD_DRIVING`; on by default in Classic PC). `crate::vehicle::keyboard_driving`
 /// says whether it is on.
@@ -4756,6 +4765,7 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         crate::vehicle::Seat::None
     };
     let driving = crate::vehicle::keyboard_driving() && seat == crate::vehicle::Seat::Driver;
+    AT_WHEEL.store(driving && (cfg.darner.is_some() || !crate::mousehook::is_menu_or_paused()), Ordering::Relaxed);
     let flying = cfg.flight.any() && seat == crate::vehicle::Seat::AircraftPilot;
     let flight_mouse = flying && captured && !map_open && FLIGHT_MOUSE.load(Ordering::Relaxed);
 
