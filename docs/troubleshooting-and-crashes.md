@@ -67,7 +67,7 @@ Both are in the Darner folder: `%LOCALAPPDATA%\darner`, unless you picked anothe
 
 ### D. `Error: no replacement shaders: none of these folders exists`
 - **Cause:** `darner.exe` carries its replacement shaders and writes them once to `shader-replace\` in the Darner folder. This error means that folder could not be used: the start's lines say `the replacement shaders could not be written to ...` with the reason, or `DARNER_SHADER_REPLACE` names a folder that does not exist.
-- **Fix:** make sure the Darner folder can be written (free space, no antivirus block), and remove `DARNER_SHADER_REPLACE` from your environment unless you mean to use your own folder. An empty `shader-replace` folder beside `darner.exe` is passed over. To run a source build's `target\release\darner.exe` in place, see [Running a source build in place](../README.md#running-a-source-build-in-place).
+- **Fix:** make sure the Darner folder can be written (free space, no antivirus block), and remove `DARNER_SHADER_REPLACE` from your environment unless you mean to use your own folder. A `shader-replace` folder beside `darner.exe` (an older package's) is not used. To run a source build's `target\release\darner.exe` in place, see [Running a source build in place](../README.md#running-a-source-build-in-place).
 
 ### E. The Window Opens and Closes Immediately
 - **Cause:** usually `darner.exe` is not beside `game_scarlett_master.exe`. Started with nothing after its name, darner looks for the game there (else in the folder `DARNER_GAME_DIR` names).

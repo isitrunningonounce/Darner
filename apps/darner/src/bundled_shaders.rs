@@ -2,12 +2,15 @@
 //! `bundle_replacements`), so the release is `darner.exe` alone.
 //!
 //! The layer reads its replacements from a `shader-replace` folder
-//! (`darner_gpu::shader_replace`): beside the exe, or `DARNER_SHADER_REPLACE`.
-//! When neither is there, the files this exe carries are written once to
+//! (`darner_gpu::shader_replace`). `DARNER_SHADER_REPLACE` names it when the
+//! user set it, and an exe in the build tree uses the tree's. Any other exe
+//! uses the files it carries: they are written once to
 //! `%LOCALAPPDATA%\darner\shader-replace\<bundle id>` and
 //! `DARNER_SHADER_REPLACE` names that folder for this process and the
-//! processes it starts (the preload's workers). A folder beside the exe still
-//! wins, as before: a developer's or a package's set is used as it is.
+//! processes it starts (the preload's workers). A `shader-replace` folder
+//! beside such an exe is not used ([`Taken::OwnOver`]): it is an older
+//! package's (a set of the same build would be the same files), and its old
+//! shaders took the place of the exe's fixed ones without a word.
 
 use std::path::{Path, PathBuf};
 
@@ -35,20 +38,16 @@ pub(crate) unsafe fn ensure() -> Option<String> {
     }
     let exe = std::env::current_exe().ok()?;
     let at = exe.parent()?;
-    // A folder beside the exe wins only when it holds replacements: an empty or emptied one
-    // (a player's leftover from an older package) ran every program translated, with ray traced
-    // shadows and reflections missing.
-    if beside(at).iter().any(|d| holds_replacements(d)) {
-        return None;
-    }
-    if files::FILES.is_empty() {
-        return None;
-    }
+    let passed_over = match taken(at, !files::FILES.is_empty()) {
+        Taken::Folder => return None,
+        Taken::Own => None,
+        Taken::OwnOver(folder) => Some(folder),
+    };
     // Under Darner's home (`DARNER_HOME` or F1 > Tools' pick, `folders::apply` before this),
     // not always `%LOCALAPPDATA%\darner`: a player who moved the home off C: saw C: fill.
     let home = darner_core::folders::home()?.join("shader-replace");
     let dir = home.join(files::BUNDLE_ID);
-    let line = match write_out(&dir) {
+    let mut line = match write_out(&dir) {
         Ok(true) => format!("{} replacement shaders written to {}", files::FILES.len(), dir.display()),
         Ok(false) => format!("{} replacement shaders from {}", files::FILES.len(), dir.display()),
         Err(e) => return Some(format!("the replacement shaders could not be written to {}: {e}", dir.display())),
@@ -56,7 +55,40 @@ pub(crate) unsafe fn ensure() -> Option<String> {
     // SAFETY: the caller's: no other thread yet.
     unsafe { std::env::set_var("DARNER_SHADER_REPLACE", &dir) };
     tidy(&home, &dir);
+    if let Some(folder) = passed_over {
+        line.push_str(&format!(
+            "; the folder {} is not used, this darner.exe carries its own (DARNER_SHADER_REPLACE=<folder> names another)",
+            folder.display()
+        ));
+    }
     Some(line)
+}
+
+/// The set a start takes where the user names none.
+#[derive(Debug, PartialEq, Eq)]
+enum Taken {
+    /// What the layer finds by itself: the build tree's, or whatever is there for an exe that
+    /// carries none.
+    Folder,
+    /// The exe's own.
+    Own,
+    /// The exe's own, though this folder beside it holds replacements.
+    OwnOver(PathBuf),
+}
+
+/// [`Taken`] for an exe in the folder `at` that carries replacements (`carries`) or not.
+fn taken(at: &Path, carries: bool) -> Taken {
+    if !carries {
+        return Taken::Folder;
+    }
+    // Only a folder that holds replacements counts: an empty or emptied one (a player's leftover
+    // from an older package) ran every program translated, with ray traced shadows and
+    // reflections missing.
+    match beside(at).into_iter().find(|d| holds_replacements(d)) {
+        Some(_) if in_build_tree(at) => Taken::Folder,
+        Some(folder) => Taken::OwnOver(folder),
+        None => Taken::Own,
+    }
 }
 
 /// Whether `dir` is a folder with at least one compiled replacement (`<hash>.<stage>.dxil`).
@@ -66,11 +98,20 @@ fn holds_replacements(dir: &Path) -> bool {
     })
 }
 
+/// The build tree's `target` one and two levels above the exe's folder `at`, where it is one.
+fn targets(at: &Path) -> [Option<&Path>; 2] {
+    let target = |d: &&Path| d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("target"));
+    [at.parent().filter(target), at.parent().and_then(Path::parent).filter(target)]
+}
+
+/// Whether an exe in the folder `at` is where a build put it.
+fn in_build_tree(at: &Path) -> bool {
+    targets(at).iter().any(Option::is_some)
+}
+
 /// The folders the layer looks in beside the exe (`shader_replace::candidates`).
 fn beside(at: &Path) -> Vec<PathBuf> {
-    let target = |d: &&Path| d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("target"));
-    let up = at.parent().filter(target);
-    let two_up = at.parent().and_then(Path::parent).filter(target);
+    let [up, two_up] = targets(at);
     [Some(at), up, two_up].into_iter().flatten().map(|d| d.join("shader-replace")).collect()
 }
 
@@ -124,7 +165,35 @@ fn tidy(home: &Path, keep: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::{files, mark, write_out};
+    use super::{Taken, files, mark, taken, write_out};
+
+    /// An older package's folder beside a release exe does not take the place of the exe's own
+    /// shaders; the build tree's folder does, and an exe that carries none has only folders.
+    #[test]
+    fn a_folder_beside_a_release_exe_is_passed_over_and_the_build_trees_is_not() {
+        let root = std::env::temp_dir().join(format!("darner-bundle-taken-{}", std::process::id()));
+        let with_set = |dir: std::path::PathBuf| {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("0123456789abcdef.compute.dxil"), b"old").unwrap();
+            dir
+        };
+        let game = root.join("game");
+        let old = with_set(game.join("shader-replace"));
+        let emptied = root.join("emptied");
+        std::fs::create_dir_all(emptied.join("shader-replace")).unwrap();
+        with_set(root.join("repo").join("target").join("shader-replace"));
+        let release = root.join("repo").join("target").join("release");
+        let explicit = root.join("repo").join("target").join("x86_64-pc-windows-msvc").join("release");
+        let got = [
+            taken(&game, true),
+            taken(&emptied, true),
+            taken(&release, true),
+            taken(&explicit, true),
+            taken(&game, false),
+        ];
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(got, [Taken::OwnOver(old), Taken::Own, Taken::Folder, Taken::Folder, Taken::Folder]);
+    }
 
     #[test]
     fn the_exe_carries_the_replacements() {
