@@ -19,7 +19,8 @@
 //! A BCPack request from a file is served from the decoded-result store
 //! when it holds the same request's bytes, and its decoded bytes are kept
 //! there when not ([`store`]); every other request is decoded.
-//! Diagnostics builds count the requests and their time ([`stats`]).
+//! Diagnostics builds count the requests and their time ([`stats`]); every
+//! build says when reads waited long for a worker ([`waits`]).
 #![allow(non_snake_case)]
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
@@ -30,6 +31,7 @@ use std::os::windows::fs::FileExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::Instant;
 
 use darner_formats::bcpack::{self, Tables};
 use darner_gpu::mips::Destination;
@@ -38,6 +40,7 @@ mod destinations;
 mod inflate_fast;
 mod stats;
 mod store;
+mod waits;
 
 use stats::{Phase, Served, Stamp};
 
@@ -495,6 +498,13 @@ struct Lanes {
     clock: [u64; PRIORITY_CLASSES],
     now: u64,
     lane_now: [u64; PRIORITY_CLASSES],
+    /// Workers that take any read (every worker, without helpers), and how
+    /// many of them run one now.
+    primaries: usize,
+    busy: usize,
+    /// Reads waiting at which the helpers join in ([`Lanes::help_needed`]);
+    /// `None`: the pool has no helpers.
+    help_at: Option<usize>,
 }
 
 /// A queue's requests in the scheduler.
@@ -508,7 +518,7 @@ struct Lane {
     /// Submitted, by sequence number: reads not started (with when they
     /// were submitted, and their destination: [`Command::Read`]), status
     /// entries not written, reads running, and failures not yet reported.
-    reads: VecDeque<(u64, Request, Stamp, Option<Destination>)>,
+    reads: VecDeque<(u64, Request, Submission, Option<Destination>)>,
     statuses: VecDeque<(u64, Status)>,
     /// Reads running, each with its destination range if it names an
     /// address ([`Request::address_destination`]).
@@ -522,15 +532,32 @@ struct Lane {
 // references atomically.
 unsafe impl Send for Lane {}
 
+/// When reads were submitted: the diagnostics stamp, which is empty in a
+/// release build, and the time every build tells a read's wait by. Taken
+/// once per Submit.
+#[derive(Clone, Copy)]
+struct Submission {
+    stamp: Stamp,
+    at: Instant,
+}
+
+impl Submission {
+    fn now() -> Submission {
+        Submission { stamp: Stamp::now(), at: Instant::now() }
+    }
+}
+
 /// A read a worker runs.
 struct Job {
     lane: u64,
+    /// Its queue's priority class.
+    class: usize,
     seq: u64,
     request: Request,
     /// Its destination ([`Command::Read`]), taken when it has run.
     into: Option<Destination>,
     staging: u64,
-    queued: Stamp,
+    queued: Submission,
 }
 
 // SAFETY: as for `Lane`.
@@ -580,6 +607,99 @@ fn dstorage_workers_for(ram_gib: Option<u64>, parallelism: usize) -> usize {
     parallelism.max(1).min(memory_cap(ram_gib))
 }
 
+/// The most logical processors `DARNER_DSTORAGE_SPARE_CORES` is for.
+const FEW_PROCESSORS: usize = 12;
+
+/// The workers to start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Pool {
+    /// Workers that take any read.
+    primaries: usize,
+    /// Workers that only join in when reads pile up ([`helpers_wanted`]).
+    helpers: usize,
+    /// Whether the first primary and the first helper run a read that waited
+    /// too long at normal priority ([`worker_priority`]).
+    raise: bool,
+}
+
+/// How many workers: `explicit` (`DARNER_DSTORAGE_WORKERS`) where set, else
+/// one per logical processor within [`memory_cap`].
+///
+/// With `spare` (`DARNER_DSTORAGE_SPARE_CORES`), on at most
+/// [`FEW_PROCESSORS`] logical processors of one kind: two of those, and up
+/// to two more as helpers, so that a burst of reads does not decode on every
+/// processor the title's frame needs. Ported from another fork (NOTICE.md). A host
+/// with efficiency cores keeps the usual count: the workers have cores there
+/// that the title's threads are not bound to (`super::placement`).
+fn pool_for(explicit: Option<usize>, spare: bool, ram_gib: Option<u64>, processors: usize, one_kind: bool) -> Pool {
+    if let Some(primaries) = explicit {
+        return Pool { primaries, helpers: 0, raise: false };
+    }
+    let usual = dstorage_workers_for(ram_gib, processors);
+    if !spare || processors > FEW_PROCESSORS || !one_kind {
+        return Pool { primaries: usual, helpers: 0, raise: false };
+    }
+    let primaries = usual.min(2);
+    Pool { primaries, helpers: (usual - primaries).min(2), raise: true }
+}
+
+/// Reads waiting at which the helpers of `primaries` workers join in.
+fn help_threshold(primaries: usize) -> usize {
+    (primaries * 2).max(4)
+}
+
+/// Whether helpers take reads: `waiting` has reached their threshold `at`,
+/// or a read of a high or real-time queue waits (`high_waits`) while every
+/// primary runs one.
+fn helpers_wanted(waiting: usize, at: usize, high_waits: bool, primaries_busy: bool) -> bool {
+    waiting >= at || (high_waits && primaries_busy)
+}
+
+/// A worker's priority for a read: below normal, under the title's threads.
+/// A worker that `raises` runs an `old` read ([`waits::is_old`]) at normal,
+/// beside them (`DARNER_TITLE_PRIORITY_MAX` holds them there), never above.
+fn worker_priority(raises: bool, old: bool) -> i32 {
+    use windows_sys::Win32::System::Threading::{THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL};
+    if raises && old { THREAD_PRIORITY_NORMAL } else { THREAD_PRIORITY_BELOW_NORMAL }
+}
+
+/// Gives the calling worker `priority`; whether the host did.
+fn set_worker_priority(priority: i32) -> bool {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
+    // SAFETY: the pseudo-handle is valid for the current thread.
+    unsafe { SetThreadPriority(GetCurrentThread(), priority) != 0 }
+}
+
+/// Which sleeping workers a submission wakes ([`wakes`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wake {
+    Nobody,
+    /// This many, whichever they are.
+    Workers(usize),
+    Everybody,
+}
+
+/// Whom to wake for `added` reads just submitted, of `workers` workers.
+///
+/// One worker a read is enough, and no read is left with every worker asleep:
+/// a worker sleeps only after [`Lanes::start`] gave it nothing, under the
+/// lock this is called with. So either no read waited then, and all that wait
+/// now came with submissions that each woke a worker a read (or every
+/// sleeper); or staging had no room (`starved`), and then everybody is woken,
+/// here and when a running read gives its staging back. A worker that is
+/// awake asks for a read again before it sleeps, and which of them takes a
+/// read does not matter.
+///
+/// With helpers it does matter: a helper can wake, find it is not wanted and
+/// sleep again, with a primary's wake-up spent on it. Everybody is woken then.
+fn wakes(added: usize, workers: usize, starved: bool, helpers: bool) -> Wake {
+    match added {
+        0 => Wake::Nobody,
+        n if n >= workers || starved || helpers => Wake::Everybody,
+        n => Wake::Workers(n),
+    }
+}
+
 /// The scheduler, with its workers started on first use; `None` if not
 /// even one worker could start.
 fn scheduler() -> Option<&'static Scheduler> {
@@ -600,6 +720,9 @@ fn scheduler() -> Option<&'static Scheduler> {
                     clock: [0; PRIORITY_CLASSES],
                     now: 0,
                     lane_now: [0; PRIORITY_CLASSES],
+                    primaries: 0,
+                    busy: 0,
+                    help_at: None,
                 }),
                 work: Condvar::new(),
                 finished: Condvar::new(),
@@ -608,22 +731,44 @@ fn scheduler() -> Option<&'static Scheduler> {
         .as_ref()?;
     STARTED.call_once(|| {
         let parallelism = std::thread::available_parallelism().map_or(4, |n| n.get());
-        let default_workers = dstorage_workers_for(total_ram_gib(), parallelism);
-        let workers = std::env::var("DARNER_DSTORAGE_WORKERS")
+        let explicit = std::env::var("DARNER_DSTORAGE_WORKERS")
             .or_else(|_| std::env::var("DARNER_DSTORAGE_WORKERS"))
             .ok()
             .and_then(|s| s.trim().parse::<usize>().ok())
-            .map(|n| n.clamp(1, 64))
-            .unwrap_or(default_workers);
-        let started = (0..workers)
-            .filter(|i| {
-                std::thread::Builder::new()
-                    .name(format!("dstorage {i}"))
-                    .spawn(|| work(scheduler))
-                    .is_ok()
-            })
-            .count();
+            .map(|n| n.clamp(1, 64));
+        let spare = darner_core::switch::on("DARNER_DSTORAGE_SPARE_CORES");
+        let one_kind = spare && super::placement::one_kind_of_core();
+        let pool = pool_for(explicit, spare, total_ram_gib(), parallelism, one_kind);
+        // Roles go by the workers started, so one that could not start never
+        // leaves helpers alone with the reads.
+        let mut started = 0;
+        for i in 0..pool.primaries + pool.helpers {
+            let helper = started >= pool.primaries;
+            let raises = pool.raise && (started == 0 || started == pool.primaries);
+            let name = if helper { format!("dstorage helper {i}") } else { format!("dstorage {i}") };
+            let spawned = std::thread::Builder::new().name(name).spawn(move || work(scheduler, helper, raises));
+            started += usize::from(spawned.is_ok());
+        }
+        let primaries = started.min(pool.primaries);
+        let helpers = started - primaries;
+        {
+            // (No queue exists yet, so no worker has looked for a read in vain.)
+            let mut lanes = scheduler.lock();
+            lanes.primaries = primaries;
+            lanes.help_at = (helpers > 0).then(|| help_threshold(primaries));
+        }
         tracing::debug!(workers = started, "dstorage: workers");
+        if spare {
+            tracing::info!(
+                primaries,
+                helpers,
+                raise = pool.raise,
+                processors = parallelism,
+                one_kind,
+                "dstorage: workers (DARNER_DSTORAGE_SPARE_CORES)"
+            );
+        }
+        darner_gpu::on_every_report(waits::report);
         #[cfg(feature = "diagnostics")]
         darner_gpu::on_report(stats::report);
     });
@@ -633,6 +778,16 @@ fn scheduler() -> Option<&'static Scheduler> {
 impl Scheduler {
     fn lock(&self) -> MutexGuard<'_, Lanes> {
         self.lanes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Wakes workers for `added` reads just submitted, with the lock their
+    /// submission took still held ([`wakes`]).
+    fn wake(&self, lanes: &Lanes, added: usize) {
+        match wakes(added, lanes.primaries, lanes.starved, lanes.help_at.is_some()) {
+            Wake::Nobody => {}
+            Wake::Workers(n) => (0..n).for_each(|_| self.work.notify_one()),
+            Wake::Everybody => self.work.notify_all(),
+        }
     }
 }
 
@@ -655,24 +810,34 @@ fn depth_now() -> (usize, usize) {
         .fold((0, 0), |(w, r), l| (w + l.reads.len(), r + l.running.len()))
 }
 
-/// A worker: runs the next read of the most deserving queue.
-fn work(scheduler: &'static Scheduler) {
-    #[cfg(windows)]
-    // SAFETY: pseudo-handle is valid for the current thread; keep decompression below title threads.
-    unsafe {
-        windows_sys::Win32::System::Threading::SetThreadPriority(
-            windows_sys::Win32::System::Threading::GetCurrentThread(),
-            windows_sys::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL,
-        );
-    }
+/// A worker: runs the next read of the most deserving queue. A `helper`
+/// only while reads pile up; one that `raises` runs reads that waited too
+/// long at normal priority ([`Pool`]).
+fn work(scheduler: &'static Scheduler, helper: bool, raises: bool) {
+    // Decompression stays below the title's threads.
+    let mut priority = worker_priority(raises, false);
+    set_worker_priority(priority);
     let mut lanes = scheduler.lock();
     loop {
-        let Some(mut job) = lanes.start() else {
+        let Some(mut job) = lanes.start_for(helper) else {
             lanes = scheduler.work.wait(lanes).unwrap_or_else(|e| e.into_inner());
             continue;
         };
+        // A helper that woke while a primary was free went back to sleep;
+        // the last primary getting busy can be what it is wanted for.
+        if !helper && lanes.busy >= lanes.primaries && lanes.help_needed() {
+            scheduler.work.notify_all();
+        }
         drop(lanes);
-        stats::started(job.queued);
+        let waited = job.queued.at.elapsed();
+        let old = waits::is_old(job.class, waited);
+        waits::started(old, waited);
+        // (Kept while it sleeps: its next read sets it anew.)
+        let wanted = worker_priority(raises, old);
+        if wanted != priority && set_worker_priority(wanted) {
+            priority = wanted;
+        }
+        stats::started(job.queued.stamp);
         let result = execute(&job.request, job.into.as_ref());
         // Release source staging budget before synchronous mip landing so another
         // queued read can enter staging without waiting on GPU upload scheduling.
@@ -694,6 +859,7 @@ fn work(scheduler: &'static Scheduler) {
         }
         stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
         lanes = scheduler.lock();
+        lanes.busy -= usize::from(!helper);
         lanes.finish(&job, result.map(drop));
         if std::mem::take(&mut lanes.starved) {
             scheduler.work.notify_all();
@@ -703,6 +869,27 @@ fn work(scheduler: &'static Scheduler) {
 }
 
 impl Lanes {
+    /// [`Lanes::start`] for a worker: a helper gets a read only while helpers
+    /// are wanted. (Turned away it does not mark staging as short.)
+    fn start_for(&mut self, helper: bool) -> Option<Job> {
+        if helper && !self.help_needed() {
+            return None;
+        }
+        let job = self.start()?;
+        self.busy += usize::from(!helper);
+        Some(job)
+    }
+
+    /// Whether the pool has helpers and they are wanted ([`helpers_wanted`]).
+    fn help_needed(&self) -> bool {
+        let Some(at) = self.help_at else {
+            return false;
+        };
+        let waiting: usize = self.lanes.values().map(|l| l.reads.len()).sum();
+        let high_waits = self.lanes.values().any(|l| l.class >= waits::HIGH_CLASS && !l.reads.is_empty());
+        helpers_wanted(waiting, at, high_waits, self.busy >= self.primaries)
+    }
+
     /// Starts the next read of the class with the least virtual time, from
     /// its lane that has started the fewest bytes, if the staging buffer
     /// has room for it (or nothing else holds any). If the winning lane's
@@ -790,6 +977,7 @@ impl Lanes {
         lane.clock += size;
         Some(Job {
             lane: id,
+            class,
             seq,
             request,
             into,
@@ -814,10 +1002,11 @@ impl Lanes {
     }
 
     /// Moves a queue's enqueued commands to the workers (on the title's
-    /// Submit, or because the queue fills).
-    fn submit(&mut self, id: u64) {
+    /// Submit, or because the queue fills). Returns how many reads that
+    /// were, for [`Scheduler::wake`].
+    fn submit(&mut self, id: u64) -> usize {
         let Some(class) = self.lanes.get(&id).map(|l| l.class) else {
-            return;
+            return 0;
         };
         // A class that had nothing waiting starts from now, not from the
         // credit it left behind.
@@ -829,25 +1018,28 @@ impl Lanes {
             self.clock[class] = self.clock[class].max(self.now);
         }
         let Some(lane) = self.lanes.get_mut(&id) else {
-            return;
+            return 0;
         };
         if lane.reads.is_empty() {
             lane.clock = lane.clock.max(self.lane_now[class]);
         }
-        let now = Stamp::now();
+        let now = Submission::now();
+        let before = lane.reads.len();
         for command in lane.unsubmitted.drain(..) {
             let seq = self.next_seq;
             self.next_seq += 1;
             match command {
                 Command::Read(request, into) => lane.reads.push_back((seq, request, now, into)),
                 Command::Status(mut status) => {
-                    status.submitted = now;
+                    status.submitted = now.stamp;
                     lane.statuses.push_back((seq, status));
                 }
             }
         }
+        let added = lane.reads.len() - before;
         lane.flush();
         stats::depth(self.lanes.values().map(|l| l.reads.len()).sum());
+        added
     }
 }
 
@@ -1120,8 +1312,8 @@ fn queue(this: QueueRef, command: Command) {
         // Full with commands the title has not submitted: nothing would
         // ever make room. They go now.
         if !lane.unsubmitted.is_empty() {
-            lanes.submit(id);
-            scheduler.work.notify_all();
+            let added = lanes.submit(id);
+            scheduler.wake(&lanes, added);
             continue;
         }
         lanes = scheduler
@@ -1149,8 +1341,8 @@ extern "system" fn submit(this: QueueRef) {
     let mut lanes = scheduler.lock();
     let pending = lanes.lanes.get(&id).map_or(0, |l| l.unsubmitted.len());
     tracing::trace!(commands = pending, "dstorage: submit");
-    lanes.submit(id);
-    scheduler.work.notify_all();
+    let added = lanes.submit(id);
+    scheduler.wake(&lanes, added);
 }
 
 /// Ends the queue whatever its reference count: what was not started never
@@ -1793,6 +1985,128 @@ mod queue_tests {
             clock: [0; PRIORITY_CLASSES],
             now: 0,
             lane_now: [0; PRIORITY_CLASSES],
+            primaries: 2,
+            busy: 0,
+            help_at: None,
+        }
+    }
+
+    #[test]
+    fn small_processors_spare_cores_only_when_asked_and_only_of_one_kind() {
+        let usual = |primaries| Pool { primaries, helpers: 0, raise: false };
+        let few = |primaries, helpers| Pool { primaries, helpers, raise: true };
+        // Off: one a logical processor within the memory's cap, as ever.
+        for (ram, processors) in [(16, 12), (32, 12), (32, 8), (64, 16), (32, 4)] {
+            assert_eq!(
+                pool_for(None, false, Some(ram), processors, true),
+                usual(dstorage_workers_for(Some(ram), processors))
+            );
+        }
+        // On, by processors and memory.
+        assert_eq!(pool_for(None, true, Some(32), 12, true), few(2, 2));
+        assert_eq!(pool_for(None, true, Some(16), 12, true), few(2, 2));
+        assert_eq!(pool_for(None, true, None, 8, true), few(2, 2));
+        assert_eq!(pool_for(None, true, Some(32), 3, true), few(2, 1));
+        assert_eq!(pool_for(None, true, Some(32), 2, true), few(2, 0));
+        assert_eq!(pool_for(None, true, Some(32), 1, true), few(1, 0));
+        // More processors, or two kinds of core: the usual count.
+        assert_eq!(pool_for(None, true, Some(32), 13, true), usual(12));
+        assert_eq!(pool_for(None, true, Some(64), 16, true), usual(16));
+        assert_eq!(pool_for(None, true, Some(32), 12, false), usual(12));
+        // DARNER_DSTORAGE_WORKERS wins.
+        assert_eq!(pool_for(Some(7), true, Some(16), 12, true), usual(7));
+        assert_eq!(pool_for(Some(40), false, Some(16), 12, true), usual(40));
+    }
+
+    #[test]
+    fn helpers_join_in_for_a_backlog_or_for_high_reads_behind_busy_primaries() {
+        assert_eq!([1, 2, 3].map(help_threshold), [4, 4, 6]);
+        assert!(!helpers_wanted(3, 4, false, true));
+        assert!(helpers_wanted(4, 4, false, false));
+        assert!(!helpers_wanted(1, 4, true, false));
+        assert!(helpers_wanted(1, 4, true, true));
+
+        let mut lanes = test_lanes(STAGING);
+        lanes.help_at = Some(4);
+        lanes.lanes.insert(1, Lane::new(0, 16));
+        lanes.lanes.insert(2, Lane::new(1, 16));
+        for _ in 0..3 {
+            push_read(&mut lanes, 1, 16);
+        }
+        assert!(lanes.start_for(true).is_none(), "three reads are the primaries' own");
+        assert!(!lanes.starved, "a helper turned away is not short of staging");
+        push_read(&mut lanes, 1, 16);
+        let helped = lanes.start_for(true).expect("four reads are a backlog");
+        assert_eq!(lanes.busy, 0, "a helper is not counted among the primaries");
+        // A high read waits for a primary, and for a helper once both run one.
+        let first = lanes.start_for(false).unwrap();
+        push_read(&mut lanes, 2, 16);
+        assert!(lanes.start_for(true).is_none());
+        lanes.busy = lanes.primaries;
+        let high = lanes.start_for(true).expect("both primaries are busy");
+        for job in [helped, first, high] {
+            lanes.finish(&job, Ok(()));
+        }
+    }
+
+    #[test]
+    fn only_a_raising_worker_leaves_below_normal_and_only_for_an_old_read() {
+        for (raises, old, priority) in [(false, false, -1), (false, true, -1), (true, false, -1), (true, true, 0)] {
+            assert_eq!(worker_priority(raises, old), priority, "raises {raises}, old {old}");
+        }
+    }
+
+    #[test]
+    fn a_submission_wakes_a_worker_a_read_and_everybody_where_that_may_not_do() {
+        assert_eq!(wakes(0, 12, false, false), Wake::Nobody);
+        assert_eq!(wakes(0, 12, true, true), Wake::Nobody);
+        assert_eq!(wakes(1, 12, false, false), Wake::Workers(1));
+        assert_eq!(wakes(11, 12, false, false), Wake::Workers(11));
+        assert_eq!(wakes(12, 12, false, false), Wake::Everybody);
+        assert_eq!(wakes(4095, 12, false, false), Wake::Everybody);
+        // Reads short of staging may wait beside the new one; a helper may
+        // spend a primary's wake-up.
+        assert_eq!(wakes(1, 12, true, false), Wake::Everybody);
+        assert_eq!(wakes(1, 2, false, true), Wake::Everybody);
+    }
+
+    /// Real workers, woken as submissions wake them: each batch's status
+    /// entry is written, so no read was left with every worker asleep. (The
+    /// reads name no memory and fail at once.) The workers sleep on after
+    /// the test, on a scheduler of their own.
+    #[test]
+    fn no_read_is_left_waiting_while_the_workers_sleep() {
+        use std::time::Duration;
+        for (primaries, helpers) in [(4usize, 0usize), (2, 2)] {
+            let mut lanes = test_lanes(STAGING);
+            lanes.primaries = primaries;
+            lanes.help_at = (helpers > 0).then(|| help_threshold(primaries));
+            lanes.lanes.insert(1, Lane::new(0, 64));
+            let scheduler: &'static Scheduler =
+                Box::leak(Box::new(Scheduler { lanes: Mutex::new(lanes), work: Condvar::new(), finished: Condvar::new() }));
+            for i in 0..primaries + helpers {
+                std::thread::spawn(move || work(scheduler, i >= primaries, false));
+            }
+            let array = status_array_for_test(1);
+            for round in 0..500 {
+                let mut lanes = scheduler.lock();
+                let lane = lanes.lanes.get_mut(&1).unwrap();
+                let reads = round % 6 + 1;
+                for _ in 0..reads {
+                    lane.unsubmitted.push(Command::Read(test_req(16, MEMORY_SOURCE), None));
+                }
+                lane.unsubmitted.push(test_status(array, 0));
+                let added = lanes.submit(1);
+                assert_eq!(added, reads);
+                scheduler.wake(&lanes, added);
+                drop(lanes);
+                let begun = Instant::now();
+                while !is_complete(array, 0) {
+                    assert!(begun.elapsed() < Duration::from_secs(30), "round {round}: a read was never started");
+                    std::thread::yield_now();
+                }
+            }
+            release(array);
         }
     }
 

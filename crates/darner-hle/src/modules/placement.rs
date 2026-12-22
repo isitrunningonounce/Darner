@@ -176,6 +176,18 @@ fn classed_cores() -> Result<Vec<(u8, u64)>, NoCores> {
     Ok(found)
 }
 
+/// Whether the host's cores are all of one kind (no efficiency cores beside
+/// faster ones). `false` too where the host does not describe them in one
+/// group.
+pub(crate) fn one_kind_of_core() -> bool {
+    classed_cores().is_ok_and(|cores| one_kind(&cores))
+}
+
+/// [`one_kind_of_core`] of the cores [`classed_cores`] gives.
+fn one_kind(cores: &[(u8, u64)]) -> bool {
+    !cores.is_empty() && cores.iter().all(|core| core.0 == cores[0].0)
+}
+
 /// The processors under the largest L3 cache(s), restricted to the fastest core class.
 ///
 /// On symmetric multi-CCD CPUs, equally sized L3 domains would otherwise be
@@ -820,6 +832,14 @@ mod tests {
         for v in ["0", " 0 ", "off", "OFF", "0\r"] {
             assert!(!super::default_on(Some(OsStr::new(v))), "{v:?}");
         }
+    }
+
+    #[test]
+    fn efficiency_cores_are_a_second_kind_of_core() {
+        assert!(super::one_kind(&[(0, 0b11), (0, 0b1100)]));
+        assert!(super::one_kind(&[(1, 0b11)]));
+        assert!(!super::one_kind(&[(1, 0b11), (0, 0b100)]));
+        assert!(!super::one_kind(&[]));
     }
 
     #[test]
