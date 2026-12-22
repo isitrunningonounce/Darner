@@ -921,7 +921,9 @@ fn sharpen(
 struct Scene {
     key: (u64, u32, i32),
     texture: std::sync::Arc<crate::resource::HostTexture>,
-    lists: Vec<(HostList, u64)>,
+    /// The list, its flight, and whether it last recorded for a texture before this one, which
+    /// it keeps until it is reset or released.
+    lists: Vec<(HostList, u64, bool)>,
 }
 
 // SAFETY: the list's D3D12 objects are free-threaded; the list is used only
@@ -929,6 +931,15 @@ struct Scene {
 unsafe impl Send for Scene {}
 
 static SCENE: Mutex<Option<Scene>> = Mutex::new(None);
+
+/// Scenes a new one took the place of ([`left`]).
+static LEAVING: Mutex<crate::dlss::neural::Leaving> = Mutex::new(crate::dlss::neural::Leaving::NEW);
+
+/// The sharpened scene a present's list may still read although [`at_present`] made another,
+/// for whoever sends this present's list: that one runs behind it. `None` if nothing.
+pub(crate) fn left() -> Option<Box<dyn std::any::Any + Send>> {
+    LEAVING.lock().unwrap_or_else(|e| e.into_inner()).left()
+}
 
 /// Frees each of our textures that is not `needed` ([`needed`]) and has not
 /// been used for [`IDLE_MS`]. A list that names one holds it until it is
@@ -951,7 +962,7 @@ fn give_back(needed: [bool; 2]) {
         let finished = crate::host::finished();
         let mut scene = SCENE.lock().unwrap_or_else(|e| e.into_inner());
         // Its lists go with it, so all of them have to have run.
-        let ran = scene.as_ref().is_some_and(|s| s.lists.iter().all(|(_, flown)| *flown <= finished));
+        let ran = scene.as_ref().is_some_and(|s| s.lists.iter().all(|(_, flown, _)| *flown <= finished));
         let old = if ran { scene.take() } else { None };
         drop(scene);
         if let Some(old) = old {
@@ -1051,18 +1062,27 @@ pub(crate) fn at_present(
             sharpener = if amd { if asked == Sharpener::Rcas { "RCAS" } else { "CAS" } } else { "NIS" },
             "sharpening: at the present, on the scene plane before the interface goes over it (DARNER_SHARPEN_AT); a texture made for it"
         );
-        // The lists of the old texture (if any) keep it until their flights have run.
-        let lists = slot.take().map_or_else(Vec::new, |s| s.lists);
+        // The lists of the old texture (if any) keep it until their flights have run; the
+        // present's own list or frame generation's, which read it, do not.
+        let lists = slot.take().map_or_else(Vec::new, |old| {
+            LEAVING.lock().unwrap_or_else(|e| e.into_inner()).hold(old.texture);
+            old.lists.into_iter().map(|(list, flown, _)| (list, flown, true)).collect()
+        });
         *slot = Some(Scene { key, texture: std::sync::Arc::new(crate::resource::HostTexture::ours(made)), lists });
     }
     let scene = slot.as_mut()?;
     let finished = crate::host::finished();
-    let index = match scene.lists.iter().position(|(_, flown)| *flown <= finished) {
+    // A list seldom used would keep the texture before this one until its next turn.
+    for (list, _, old) in scene.lists.iter_mut().filter(|(_, flown, old)| *old && *flown <= finished) {
+        list.release();
+        *old = false;
+    }
+    let index = match scene.lists.iter().position(|(_, flown, _)| *flown <= finished) {
         Some(i) => i,
         None => {
             let list = host.new_list().ok()?;
             list.close();
-            scene.lists.push((list, 0));
+            scene.lists.push((list, 0, false));
             scene.lists.len() - 1
         }
     };

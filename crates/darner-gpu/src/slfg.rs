@@ -912,7 +912,8 @@ struct State {
     most: u32,
     /// True after `slDLSSGSetOptions` stepped down from a rejected higher count.
     stepped_down: bool,
-    /// The input copies tagged last: kept until a later present.
+    /// What the last presents tagged, an entry each ([`keep_last`]): the input copies, and
+    /// Frame Warp's field where there was one.
     kept: Vec<Box<dyn std::any::Any + Send>>,
     /// Render, motion-vector and output sizes of the last usable present.
     previous_sizes: Option<[[u32; 2]; 3]>,
@@ -1023,20 +1024,25 @@ pub(crate) fn before_present(frame: u64, size: [u32; 2]) {
     }
     if tagged { &TAGGED } else { &UNTAGGED }.fetch_add(1, Relaxed);
     state.field_tagged = tagged && field.is_some();
-    if let Some((texture, _)) = field {
-        // Held as the inputs are, past the present Streamline may read it at.
-        state.kept.push(Box::new(texture));
-    }
-    if let Some(f) = inputs {
-        state.kept.push(f.keep);
-        if state.kept.len() > 4 {
-            state.kept.remove(0);
-        }
+    // Held past the present Streamline may read them at.
+    if field.is_some() || inputs.is_some() {
+        keep_last(&mut state.kept, Box::new((field, inputs.map(|f| f.keep))));
     }
     switch(functions, state, tagged, [wanted, requested], size);
     if tagged && state.on {
         state.previous_sizes = sizes;
     }
+}
+
+/// The presents whose tagged textures are kept.
+const KEPT_PRESENTS: usize = 4;
+
+/// Keeps `present`, what one present tagged, and lets go of what is older than the last
+/// [`KEPT_PRESENTS`]: by presents, however many textures each tagged.
+fn keep_last<T>(kept: &mut Vec<T>, present: T) {
+    kept.push(present);
+    let over = kept.len().saturating_sub(KEPT_PRESENTS);
+    kept.drain(..over);
 }
 
 /// The state Frame Warp's distortion field rests in (`crate::dlss::framewarp::field::REST`).
@@ -1297,6 +1303,23 @@ pub(crate) fn line(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_present_keeps_its_textures_for_four_presents_however_many_it_tagged() {
+        let alive = std::sync::Arc::new(());
+        let mut kept: Vec<Vec<std::sync::Arc<()>>> = Vec::new();
+        // Presents with the inputs alone and with a warp's field beside them.
+        for present in 0..20usize {
+            keep_last(&mut kept, vec![alive.clone(); 1 + present % 2]);
+            assert_eq!(kept.len(), (present + 1).min(KEPT_PRESENTS));
+        }
+        assert_eq!(std::sync::Arc::strong_count(&alive), 1 + 6);
+        let mut order = Vec::new();
+        for present in 0..6 {
+            keep_last(&mut order, present);
+        }
+        assert_eq!(order, [2, 3, 4, 5]);
+    }
 
     #[test]
     fn frame_warp_field_is_tagged_as_streamlines_distortion_field_and_cleared_after() {

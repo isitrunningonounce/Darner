@@ -2651,13 +2651,18 @@ pub(crate) fn present(
             list.ResourceBarrier(&[transition(&pictures.kept, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, PICTURE_REST)]);
         }
     });
-    // What the list names, until it has run.
-    p.retire(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone(), hudless.clone())));
+    // What the list names, until it has run: the title's textures it copied too, which the
+    // title may release while it is in the air (`crate::host::retire` counts no list of ours).
+    let titles: Vec<ID3D12Resource> =
+        std::iter::once(&shown.texture).chain(over.iter().map(|plane| &plane.0.texture)).cloned().collect();
+    p.retire(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone(), hudless.clone(), titles)));
     if !ran {
         // (The caller's list, which runs behind those before it, takes the pass along.)
         crate::dlss::neural::not_run();
-    } else if let Some(left) = crate::dlss::neural::left() {
-        p.retire(left);
+    } else {
+        for left in [crate::dlss::neural::left(), crate::sharpen::left()].into_iter().flatten() {
+            p.retire(left);
+        }
     }
     if !warp_keep.is_empty() || field_recorded {
         p.retire(Box::new((warp_keep, field.as_ref().filter(|_| field_recorded).cloned())));

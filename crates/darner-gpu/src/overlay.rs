@@ -1208,21 +1208,11 @@ mod copy {
                 d.number = number;
                 d.inset = 0;
                 d.blend = true;
-                let kept = blended(host, list, back, format, width, height, d, place);
-                return match kept {
-                    Some(mut kept) => {
-                        if let Some(old) = old_card {
-                            kept.push(old);
-                        }
-                        Some(kept)
-                    }
-                    None => {
-                        if let Some(old) = old_card {
-                            crate::host::retire(old);
-                        }
-                        None
-                    }
-                }
+                // The list names them from here on, blended or not.
+                let named = [d.card.clone(), d.buffer.as_ref().map(|(buffer, _)| buffer.clone()), old_card];
+                let mut kept = blended(host, list, back, format, width, height, d, place).unwrap_or_default();
+                kept.extend(named.into_iter().flatten());
+                return Some(kept);
             }
             // Catalogue decoration surrounds native controls and requires alpha.
             if place == Place::Catalogue {

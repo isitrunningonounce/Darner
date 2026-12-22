@@ -18303,7 +18303,8 @@ impl Host {
                 // Until the list that copies from it has run.
                 retire(panel);
             }
-            if let Some(left) = crate::dlss::neural::left() {
+            // What else the list names, or was let go of while it was made.
+            for left in [crate::dlss::neural::left(), crate::dlss::framewarp::left(), crate::sharpen::left()].into_iter().flatten() {
                 retire(left);
             }
             if let Some((buffer, footprint)) = capture {

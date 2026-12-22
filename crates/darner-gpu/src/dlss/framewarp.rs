@@ -517,6 +517,21 @@ impl Session {
 static SESSION: Mutex<Session> = Mutex::new(Session::new());
 static GEN_SESSION: Mutex<Session> = Mutex::new(Session::new());
 
+/// What the present's list names for the warp, and passes let go of ([`left`]).
+static LEAVING: Mutex<neural::Leaving> = Mutex::new(neural::Leaving::NEW);
+
+/// What [`at_present`] left to be dropped once the list it recorded into has run, for whoever
+/// sent that list, after it is sent: before that `crate::host::retire` knows nothing of it.
+/// `None` if nothing.
+pub(crate) fn left() -> Option<Box<dyn std::any::Any + Send>> {
+    LEAVING.lock().unwrap_or_else(|e| e.into_inner()).left()
+}
+
+/// Holds `thing` until the present's list has run ([`left`]).
+fn hold<T: Send + 'static>(thing: T) {
+    LEAVING.lock().unwrap_or_else(|e| e.into_inner()).hold(thing);
+}
+
 fn create(ngx: &Ngx, list: &ID3D12GraphicsCommandList, size: [u32; 2]) -> Result<Feature, String> {
     let _guard = lock();
     let mut params = std::ptr::null_mut();
@@ -923,7 +938,7 @@ pub(crate) fn at_present(
     if !wanted() {
         let mut session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(pass) = session.pass.take() {
-            crate::host::retire(pass);
+            hold(pass);
         }
         return;
     }
@@ -964,7 +979,7 @@ pub(crate) fn at_present(
         return;
     };
     // Held until the list has run.
-    crate::host::retire(inputs.copies.clone());
+    hold(inputs.copies.clone());
     let (read, unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_SHADER_RESOURCE);
     crate::barriers::record_known(&list7, &read);
     let mut unread = Some(unread);
@@ -984,7 +999,7 @@ pub(crate) fn at_present(
     if let Some(unread) = unread {
         crate::barriers::record_known(&list7, &unread);
     }
-    crate::host::retire(keep);
+    hold(keep);
 }
 
 /// Fields kept in turn for Streamline's frame generation: it may still read the one tagged a
@@ -1023,7 +1038,7 @@ fn record_streamline_field(host: &crate::host::Host, list: &ID3D12GraphicsComman
         return false;
     }
     // Held until the list has run.
-    crate::host::retire(made.clone());
+    hold(made.clone());
     fields.next = (index + 1) % STREAMLINE_FIELDS;
     fields.ready = Some(made);
     true
