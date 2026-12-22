@@ -26,7 +26,6 @@ pub(super) fn load(data: &Path, id: &str) -> Option<Vec<u8>> {
 /// Defaults follow permanent profile IDs even after a rename or deletion.
 pub(super) fn portrait(data: &Path, id: &str) -> Option<Vec<u8>> {
     load(data, id).or_else(|| {
-        static DEFAULTS: &[u8; 4 * LEN] = include_bytes!("defaults.bgra");
         let index = match id {
             darner_hle::profiles::MAIN => 0,
             "p2" => 1,
@@ -34,8 +33,24 @@ pub(super) fn portrait(data: &Path, id: &str) -> Option<Vec<u8>> {
             "p4" => 3,
             _ => return None,
         };
-        Some(DEFAULTS[index * LEN..(index + 1) * LEN].to_vec())
+        defaults()?.get(index * LEN..(index + 1) * LEN).map(<[u8]>::to_vec)
     })
+}
+
+/// The four default pictures, one under the other (`defaults.jpg`: as raw pixels they were 4 MB
+/// of darner.exe), decoded once. `None` when Windows cannot decode them: the picker then draws
+/// the profile without a picture, as for one that has none.
+fn defaults() -> Option<&'static [u8]> {
+    static PIXELS: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    PIXELS
+        .get_or_init(|| {
+            // On a thread of its own: the decoder makes its thread's COM multithreaded, and the
+            // picker's thread opens the file dialog, which wants it otherwise.
+            let decoded = std::thread::spawn(|| darner_hle::achievements::icons::pixels(include_bytes!("defaults.jpg")));
+            let (w, h, pixels) = decoded.join().ok()??;
+            (w as usize == SIDE && h as usize == 4 * SIDE).then_some(pixels)
+        })
+        .as_deref()
 }
 
 #[test]
@@ -44,8 +59,12 @@ fn four_distinct_default_portraits() {
     let images = ["main", "p2", "p3", "p4"].map(|id| portrait(&dir, id).unwrap());
     for (i, image) in images.iter().enumerate() {
         assert_eq!(image.len(), LEN);
+        assert!(image.chunks_exact(4).all(|p| p[3] == 255), "picture {i} is not opaque");
         assert!(images[..i].iter().all(|other| other != image));
     }
+    // Blue first: the second picture's orange sky and fur have far more red than blue.
+    let sum = |c: usize| images[1].chunks_exact(4).map(|p| u64::from(p[c])).sum::<u64>();
+    assert!(sum(2) > sum(0) * 3 / 2);
     assert!(portrait(&dir, "p5").is_none());
 }
 

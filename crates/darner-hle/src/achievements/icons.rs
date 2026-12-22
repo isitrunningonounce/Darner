@@ -44,6 +44,12 @@ pub fn background() -> Option<(u32, u32, Vec<u8>)> {
     Some((w, h, bgra.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect()))
 }
 
+/// A PNG or JPEG picture held in memory as width, height and BGRA pixels, at its own size.
+/// Leaves the calling thread's COM multithreaded when it was not set up yet.
+pub fn pixels(picture: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    decode_sized(Source::Bytes(picture), None).ok()
+}
+
 enum Source<'a> {
     Bytes(&'a [u8]),
     File(&'a Path),
