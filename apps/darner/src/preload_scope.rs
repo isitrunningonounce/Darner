@@ -6,11 +6,13 @@
 //!
 //! `DARNER_PRELOAD_EARLY_FIRST=1` (default off): the start passes `--used` instead, so the
 //! game can start after the pipelines earlier runs drew with (`drawn-pipelines.txt`) and every
-//! compute pipeline. The rest is not made up front; the game makes what it meets when it first
-//! draws with it, as it does for any pipeline no preload covered. `darner preload --all` (or an
-//! `--all` run from a shell) still builds everything. Without a list of drawn pipelines
-//! (written by earlier runs) `--used` would build only the compute ones, so the start keeps
-//! `--all` then. The mark of a finished preload is written as before: it means "the preload
+//! compute pipeline. The rest is not left for play: the title creates nearly all its pipelines
+//! before its world, and its loading screen stays until every one of those is made
+//! (`darner_gpu`, `pipeline::make::wait_until_all_made`), so the rest moves from the preload into
+//! that loading screen. Only `DARNER_SHORT_HOLD=1` lets the world start before it is made.
+//! `darner preload --all` (or an `--all` run from a shell) still builds everything. Without a list
+//! of drawn pipelines (written by earlier runs) `--used` would build only the compute ones, so the
+//! start keeps `--all` then. The mark of a finished preload is written as before: it means "the preload
 //! this start asked for is done", not "every pipeline is made".
 
 /// The switch. Read here, not in a hot path: it only picks the preload's argument.
@@ -36,7 +38,11 @@ pub(crate) fn current_argument(dir: &std::path::Path) -> &'static str {
     if asked {
         println!(
             "{SWITCH}=1: preloading with {arg}{}",
-            if arg == "--used" { " (the rest is made while playing)" } else { " (no list of drawn pipelines yet)" }
+            if arg == "--used" {
+                " (the rest is made on the loading screen, or beside play with DARNER_SHORT_HOLD=1)"
+            } else {
+                " (no list of drawn pipelines yet)"
+            }
         );
     }
     arg

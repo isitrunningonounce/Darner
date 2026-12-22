@@ -784,7 +784,7 @@ mod soft {
         let mut taken = 0u64;
         while state.at < state.list.len() && taken < budget && began.elapsed() < SLICE_TIME {
             // A pipeline made or waiting since the sweep looked: stop at once.
-            if crate::pipeline::made_so_far() != made || crate::pipeline::making() > 0 {
+            if crate::pipeline::made_so_far() != made || crate::pipeline::driver_busy() {
                 GATED.fetch_add(1, Relaxed);
                 return;
             }

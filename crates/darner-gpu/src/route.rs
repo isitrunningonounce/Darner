@@ -650,7 +650,7 @@ fn note_benchmark() {
 /// Whether F1's benchmark settles or flies its route: it did within the last
 /// 10 s (both are looked at every pad poll; the time covers the change from
 /// one to the other). What only fills idle time pauses meanwhile
-/// (`crate::pipeline`, `DARNER_EARLY_PIPELINES`).
+/// (`crate::pipeline`, `DARNER_EARLY_PIPELINES` and `DARNER_SHORT_HOLD`).
 pub(crate) fn benchmark_runs() -> bool {
     benchmark_runs_at(BENCHMARK_AT.load(Ordering::Relaxed), crate::host::now_ms())
 }

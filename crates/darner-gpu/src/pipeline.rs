@@ -689,6 +689,12 @@ pub(crate) fn making() -> u64 {
     make::waiting()
 }
 
+/// [`making`] without the rest that `DARNER_SHORT_HOLD=1` makes beside play:
+/// what the screens tell the player is being made.
+pub(crate) fn making_for_play() -> u64 {
+    make::waiting_for_play()
+}
+
 /// For the benchmark record (`crate::bench`), monotonic totals: host
 /// pipelines made without a blob and their µs, loaded from their blobs and
 /// their µs (from the lookup).
@@ -704,17 +710,20 @@ pub(crate) fn made_so_far() -> u64 {
 }
 
 /// Whether the display driver is busy with pipelines: some are queued or
-/// being made (`crate::ramtrim` leaves its cache files alone meanwhile).
+/// being made (`crate::ramtrim` leaves its cache files alone meanwhile). The
+/// rest that `DARNER_SHORT_HOLD=1` makes beside play counts only while one of
+/// it is being made, not while it is paused.
 pub(crate) fn driver_busy() -> bool {
-    making() > 0 || make::making_now() > 0
+    making_for_play() > 0 || make::making_now() > 0
 }
 
 /// Host pipelines, for the performance panel: made (compiled by the
 /// driver) and loaded from the library since the start; being made now (our
-/// translation and the driver's compile), and queued and not made yet.
+/// translation and the driver's compile), and queued and not made yet
+/// ([`making_for_play`]).
 pub(crate) fn host_counts() -> [u64; 4] {
     use std::sync::atomic::Ordering::Relaxed;
-    [blobs::MADE.load(Relaxed), blobs::LOADED.load(Relaxed), make::making_now(), make::waiting()]
+    [blobs::MADE.load(Relaxed), blobs::LOADED.load(Relaxed), make::making_now(), make::waiting_for_play()]
 }
 
 /// Draws and dispatches dropped since the last [`take_drops`], by reason

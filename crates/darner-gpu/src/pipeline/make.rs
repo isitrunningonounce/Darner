@@ -36,6 +36,10 @@
 //!
 //! `DARNER_EARLY_PIPELINES=1`: what the title creates only while it is played,
 //! drawn in an earlier run and slow to make, is made ahead ([`early`]).
+//!
+//! `DARNER_SHORT_HOLD=1`: where the title is held until its render phases'
+//! pipelines are made ([`wait_until_all_made`]), it goes on once compute and
+//! those earlier runs drew with are; the rest is made beside play ([`rest`]).
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -46,6 +50,7 @@ use super::Shader;
 use super::host::{GraphicsState, HostPipeline};
 
 mod early;
+mod rest;
 
 /// What a host pipeline is made from, and the host pipeline once made.
 pub(crate) struct Pending {
@@ -69,6 +74,13 @@ pub(crate) struct Pending {
     /// before the render phases): made and kept, since the world draws it
     /// within seconds ([`created`]).
     world: AtomicBool,
+    /// Created by the title in this run and drawn with in an earlier one,
+    /// counted once ([`rest::created`]).
+    drawn: AtomicBool,
+    /// Times it is counted among the rest and not taken off again
+    /// ([`rest::finished`]): more than one only while one that was let go is
+    /// queued again before its worker has counted it as made.
+    rest: AtomicU32,
     /// Draws and dispatches dropped while it was being made: how many, the
     /// first and the last frame ([`note_dropped`]).
     #[cfg(feature = "diagnostics")]
@@ -114,6 +126,8 @@ impl Pending {
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
             world: AtomicBool::new(false),
+            drawn: AtomicBool::new(false),
+            rest: AtomicU32::new(0),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             dropped_once: AtomicBool::new(false),
@@ -136,6 +150,8 @@ impl Pending {
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
             world: AtomicBool::new(false),
+            drawn: AtomicBool::new(false),
+            rest: AtomicU32::new(0),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             dropped_once: AtomicBool::new(false),
@@ -534,18 +550,22 @@ fn refresh_drawn_commit_guard() {
 }
 
 fn drawn_before(key: &str) -> bool {
+    drawn_keys().contains(key)
+}
+
+/// The keys of the graphics pipelines draws of earlier runs asked for, as
+/// this run found them at its start.
+fn drawn_keys() -> &'static std::collections::HashSet<String> {
     static DRAWN: OnceLock<std::collections::HashSet<String>> = OnceLock::new();
-    DRAWN
-        .get_or_init(|| {
-            refresh_drawn_commit_guard();
-            let drawn = super::created::drawn();
-            tracing::info!(
-                count = drawn.len(),
-                "pipelines: graphics pipelines draws asked for in earlier runs are kept resident (DARNER_KEEP_DRAWN_PIPELINES=0 to disable)"
-            );
-            drawn
-        })
-        .contains(key)
+    DRAWN.get_or_init(|| {
+        refresh_drawn_commit_guard();
+        let drawn = super::created::drawn();
+        tracing::info!(
+            count = drawn.len(),
+            "pipelines: graphics pipelines draws asked for in earlier runs are kept resident (DARNER_KEEP_DRAWN_PIPELINES=0 to disable)"
+        );
+        drawn
+    })
 }
 
 /// The host pipeline [`Pending::make`] ends with for a pipeline, or `None`
@@ -699,6 +719,12 @@ impl Pending {
     pub(super) fn never_made(&self) -> bool {
         matches!(self.made.get(), Some(None))
     }
+}
+
+/// [`waiting`] without the rest that is made beside play ([`rest`]), which
+/// nothing waits for.
+pub(crate) fn waiting_for_play() -> u64 {
+    rest::others(WAITING.load(Ordering::Relaxed))
 }
 
 /// The host pipeline if it is made (or is made within the frame's budget);
@@ -1132,7 +1158,7 @@ fn feeder() {
                 std::thread::sleep(Duration::from_millis(500));
                 let at = HEARTBEAT.load(Ordering::Relaxed);
                 if at != 0
-                    && (WAITING.load(Ordering::Relaxed) != 0
+                    && (waiting_for_play() != 0
                         || IN_WAIT.load(Ordering::Relaxed) != 0
                         || AT_PHASES.load(Ordering::Relaxed)
                         || feeds_always())
@@ -1234,7 +1260,7 @@ fn make_here(p: &Pending) {
     super::blobs::in_play(|| p.make());
     HERE_NOW.fetch_sub(1, Ordering::Relaxed);
     MADE_HERE.fetch_add(1, Ordering::Relaxed);
-    finished();
+    finished(p);
 }
 
 /// Pipelines made by the title's threads that waited for them ([`claim`]).
@@ -1425,6 +1451,7 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     {
         p.world.store(true, Ordering::Relaxed);
     }
+    rest::created(&p);
     queue(&p);
     // `DARNER_QUAD_PREWARM`: a creation before the render phases (the menu's
     // set, the world's load) has its quad mask variant queued with it, so
@@ -1723,21 +1750,48 @@ static AT_PHASES: AtomicBool = AtomicBool::new(false);
 /// list named the batch ([`listed`]) the queue is empty by then, and this
 /// returns at once; in a first run the title stands on its loading screen
 /// until the batch is made, the count at the top ([`progress`]).
+///
+/// With `DARNER_SHORT_HOLD=1` and a list of drawn pipelines that fits what the
+/// title created, it returns once compute and the listed ones are made and no
+/// more workers are making one of the rest than do so beside play
+/// ([`rest::step`]).
 pub fn wait_until_all_made() {
     let began = Instant::now();
     let waiting = WAITING.load(Ordering::Relaxed);
     feeder();
+    let short = rest::may_let_go();
     AT_PHASES.store(true, Ordering::Relaxed);
-    while WAITING.load(Ordering::Relaxed) > 0 {
+    let mut left = None;
+    loop {
+        match rest::step(short) {
+            rest::Held::Over => break,
+            rest::Held::LetGo(n) => left = Some(n),
+            rest::Held::Stay => {}
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
-    AT_PHASES.store(false, Ordering::Relaxed);
+    // (Before `AT_PHASES` falls: no creation after the hold joins the rest.)
     PHASES_DONE.store(true, Ordering::Relaxed);
-    tracing::info!(
-        queued_at_its_start = waiting,
-        ms = began.elapsed().as_millis() as u64,
-        "pipelines: the title's render phases are built, it was held until every queued pipeline was made"
-    );
+    AT_PHASES.store(false, Ordering::Relaxed);
+    let ms = began.elapsed().as_millis() as u64;
+    // (A second hold in one run lets nothing go: the rest of the first may be left.)
+    if let Some(left) = left.or_else(rest::left_beside_play) {
+        tracing::info!(
+            queued_at_its_start = waiting,
+            ms,
+            left,
+            workers = rest::workers(),
+            "pipelines (DARNER_SHORT_HOLD): the title's render phases are built, it was held until compute and the \
+             pipelines earlier runs drew with were made; the rest is made beside play"
+        );
+    } else {
+        tracing::info!(
+            queued_at_its_start = waiting,
+            ms,
+            "pipelines: the title's render phases are built, it was held until every queued pipeline was made"
+        );
+    }
+    rest::after_hold();
     if keep_world_load() {
         tracing::info!(
             world_load_kept = WORLD_LOAD_KEPT.load(Ordering::Relaxed),
@@ -1750,10 +1804,12 @@ pub fn wait_until_all_made() {
 /// Pipelines made of those ever queued (by workers and by title threads).
 static FINISHED: AtomicU64 = AtomicU64::new(0);
 
-/// One left the queue made.
-fn finished() {
+/// `p` left the queue made.
+fn finished(p: &Pending) {
+    rest::finished(p);
     FINISHED.fetch_add(1, Ordering::Relaxed);
-    if WAITING.fetch_sub(1, Ordering::Relaxed) == 1 {
+    // (Released: whoever sees this one gone sees it gone from the rest, `rest::step`.)
+    if WAITING.fetch_sub(1, Ordering::Release) == 1 {
         say_drained();
     }
 }
@@ -1771,6 +1827,7 @@ fn progress() {
         let mut batch_from = FINISHED.load(Ordering::Relaxed);
         let mut batch_made_from = super::blobs::MADE.load(Ordering::Relaxed);
         let mut batch_loaded_from = super::blobs::LOADED.load(Ordering::Relaxed);
+        let mut batch_rest_from = rest::done();
         let mut empty_since: Option<Instant> = None;
         let mut shown: Option<(u64, u64, bool)> = None;
         let mut last_commit_sample = Instant::now();
@@ -1809,6 +1866,8 @@ fn progress() {
             }
             let waiting = WAITING.load(Ordering::Relaxed);
             let made = FINISHED.load(Ordering::Relaxed).saturating_sub(batch_from);
+            // The rest is not shown once the title does not wait for it ([`rest`]).
+            let (made, waiting) = rest::shown(made, waiting, batch_rest_from);
             let of = made + waiting;
             let compiled = super::blobs::MADE.load(Ordering::Relaxed).saturating_sub(batch_made_from);
             let loaded = super::blobs::LOADED.load(Ordering::Relaxed).saturating_sub(batch_loaded_from);
@@ -1853,6 +1912,7 @@ fn progress() {
                     batch_from = FINISHED.load(Ordering::Relaxed);
                     batch_made_from = super::blobs::MADE.load(Ordering::Relaxed);
                     batch_loaded_from = super::blobs::LOADED.load(Ordering::Relaxed);
+                    batch_rest_from = rest::done();
                     if shown.take().is_some() {
                         crate::overlay::hide_top();
                     }
@@ -1865,7 +1925,7 @@ fn progress() {
             // stopped early, or a new build or driver needs them): at the load's hold, where
             // the screen is otherwise black, and for a batch in play. Small, in the middle of
             // the top, gone when the queue is empty.
-            if (hold || of >= SHOWN_FROM) && shown != Some((made, of, loading_cache)) {
+            if (hold || rest::holds() || of >= SHOWN_FROM) && shown != Some((made, of, loading_cache)) {
                 shown = Some((made, of, loading_cache));
                 crate::overlay::display::show_progress(made, of, loading_cache);
             }
@@ -1984,6 +2044,9 @@ struct Queue {
     /// longer, 2,164 s against 1,731 s for the whole set made anew.)
     compute_queued: VecDeque<Arc<Pending>>,
     queued: VecDeque<Arc<Pending>>,
+    /// Graphics pipelines no earlier run drew with, after all the others
+    /// (`DARNER_SHORT_HOLD=1`, [`rest`]; empty without it).
+    rest: VecDeque<Arc<Pending>>,
     requested: VecDeque<Arc<Pending>>,
     /// Every shader a popped pipeline had ([`Pending::stage_keys`]): the
     /// first pipeline with one has the driver compile it.
@@ -1998,6 +2061,7 @@ impl Queue {
         Self {
             compute_queued: VecDeque::new(),
             queued: VecDeque::new(),
+            rest: VecDeque::new(),
             requested: VecDeque::new(),
             started: BTreeSet::new(),
             compiling: Vec::new(),
@@ -2021,6 +2085,10 @@ impl Queue {
             self.requested.push_back(p.clone());
         } else if p.computes() {
             self.compute_queued.push_back(p.clone());
+        } else if rest::takes(p) {
+            // (New: one queued already is not queued again, one asked for goes ahead.)
+            self.rest.push_back(p.clone());
+            rest::count(p);
         } else {
             self.queued.push_back(p.clone());
         }
@@ -2041,6 +2109,17 @@ impl Queue {
                     .find(|p| p.queue_state.load(Ordering::Relaxed) == QUEUED)
             })
             .or_else(|| self.pop_graphics())?;
+        Some(self.taken(worker, p))
+    }
+
+    /// The next of the rest for worker `worker`, after [`Queue::pop`] had none.
+    fn pop_rest(&mut self, worker: usize) -> Option<Arc<Pending>> {
+        let p = Self::pop_lane(&mut self.rest, &self.compiling)?;
+        Some(self.taken(worker, p))
+    }
+
+    /// `p`, marked as being made by worker `worker`.
+    fn taken(&mut self, worker: usize, p: Arc<Pending>) -> Arc<Pending> {
         for key in p.stage_keys() {
             if self.started.insert(key) {
                 self.compiling.push((worker, key));
@@ -2048,7 +2127,7 @@ impl Queue {
         }
         p.queue_state.store(MAKING, Ordering::Relaxed);
         p.maker.store(worker_id(worker), Ordering::Release);
-        Some(p)
+        p
     }
 
     /// The first queued graphics pipeline none of whose shaders another
@@ -2064,16 +2143,19 @@ impl Queue {
     /// with this (2,000 of them: 1,151-1,177 s against 856-907 s).
     /// Only the order changes, never what is made.
     fn pop_graphics(&mut self) -> Option<Arc<Pending>> {
+        Self::pop_lane(&mut self.queued, &self.compiling)
+    }
+
+    /// [`Queue::pop_graphics`] of one lane, `compiling` as the queue's.
+    fn pop_lane(lane: &mut VecDeque<Arc<Pending>>, compiling: &[(usize, usize)]) -> Option<Arc<Pending>> {
         // A queued entry can have been asked for since, and claimed.
-        while self.queued.front().is_some_and(|p| p.queue_state.load(Ordering::Relaxed) != QUEUED) {
-            self.queued.pop_front();
+        while lane.front().is_some_and(|p| p.queue_state.load(Ordering::Relaxed) != QUEUED) {
+            lane.pop_front();
         }
-        let compiling = &self.compiling;
         let at = if compiling.is_empty() {
             0
         } else {
-            self.queued
-                .iter()
+            lane.iter()
                 .take(GRAPHICS_SCAN)
                 .position(|p| {
                     p.queue_state.load(Ordering::Relaxed) == QUEUED
@@ -2081,7 +2163,7 @@ impl Queue {
                 })
                 .unwrap_or(0)
         };
-        self.queued.remove(at)
+        lane.remove(at)
     }
 }
 static QUEUE: Mutex<Queue> = Mutex::new(Queue::new());
@@ -2117,12 +2199,28 @@ fn start(p: &Arc<Pending>, priority: u8) {
 }
 
 fn next(worker: usize) -> Arc<Pending> {
-    let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     loop {
+        // (Looked at without the queue's lock: it asks the system for its memory.)
+        let turn = rest::turn(worker);
+        if turn == rest::Turn::GiveUp {
+            rest::give_up(rest::LOW_COMMIT);
+        }
+        let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(p) = queue.pop(worker) {
             return p;
         }
-        queue = AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner());
+        if turn == rest::Turn::Take
+            && let Some(p) = queue.pop_rest(worker)
+        {
+            return p;
+        }
+        // One that may take of the rest looks again by itself: no creation
+        // tells it that the hold is over or that there is memory again.
+        if matches!(turn, rest::Turn::Take | rest::Turn::Pause) {
+            drop(AVAILABLE.wait_timeout(queue, rest::LOOK_AGAIN).unwrap_or_else(|e| e.into_inner()));
+        } else {
+            drop(AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner()));
+        }
     }
 }
 
@@ -2300,7 +2398,7 @@ fn workers() -> bool {
                         let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
                         WORKER_NS[0].fetch_add(ns(began - asked), Ordering::Relaxed);
                         WORKER_NS[1].fetch_add(ns(began.elapsed()), Ordering::Relaxed);
-                        finished();
+                        finished(&p);
                     }
                 });
             if let Err(e) = spawned {

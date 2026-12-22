@@ -48,8 +48,8 @@ use std::time::{Duration, Instant};
 use super::super::{blobs, created};
 use crate::memguard::{Figures, Floors, decide};
 use super::{
-    BOOSTABLE, BOOSTED, BUSY, DRAWN_COMMIT_LOW, DRAWN_LOW_COMMIT_HEADROOM_BYTES, HEARTBEAT, HERE_NOW, IN_WAIT,
-    MAKING, Making, NOT_QUEUED, PRIORITY_LOCKS, Pending, QUEUE, SHARED, SystemCommit, WAITING, after_made,
+    BOOSTABLE, BOOSTED, DRAWN_COMMIT_LOW, DRAWN_LOW_COMMIT_HEADROOM_BYTES, HEARTBEAT, HERE_NOW, IN_WAIT,
+    MAKING, Making, NOT_QUEUED, PRIORITY_LOCKS, Pending, QUEUE, SHARED, SystemCommit, after_made,
     keep_drawn_pipelines_enabled, left_out, ported_hold, quad_key, register_worker, set_own_priority,
     set_own_thread_priority, shared, total_ram_gib, worker_id, worker_stack,
 };
@@ -383,7 +383,7 @@ impl Run {
 
     fn now(&self) -> Now {
         Now {
-            busy: [&WAITING, &IN_WAIT, &BUSY, &HERE_NOW].iter().any(|n| n.load(Ordering::Relaxed) != 0),
+            busy: super::waiting_for_play() != 0 || [&IN_WAIT, &HERE_NOW].iter().any(|n| n.load(Ordering::Relaxed) != 0),
             commit_low: DRAWN_COMMIT_LOW.load(Ordering::Relaxed),
             headroom: SystemCommit::sample().map(|c| c.headroom()),
             fits: fits(

@@ -656,7 +656,7 @@ pub(crate) fn frame() {
         ms,
         gpu_ms: ms * (busy / 100.0).clamp(0.0, 1.0),
         wait_ms: 0.0,
-        making: crate::pipeline::making(),
+        making: crate::pipeline::making_for_play(),
         dropped: dropped as f64 / frames,
         vram: gb(own[1]),
         budget: gb(own[0]),
