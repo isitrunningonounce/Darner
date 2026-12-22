@@ -5912,8 +5912,10 @@ impl State {
                         crate::host::ROOTED[1].fetch_add(1, Ordering::Relaxed);
                         Some(copy)
                     } else {
-                        // A root constant buffer begins on 256 bytes: a copy, filled when the
-                        // list is submitted, of what the view shows.
+                        // A root constant buffer begins on 256 bytes: a copy of what the view
+                        // shows, filled like a table's other constant views: at the list's close
+                        // where that may be (`fillclose.rs`), not one by one by the thread that
+                        // submits (about 2,200 a frame, 0.8 to 1.0 ms of it).
                         crate::host::ROOTED[2].fetch_add(1, Ordering::Relaxed);
                         let size = match self.roots_ref(compute).get(usize::from(slot)) {
                             Some(&Root::Table(table)) => match crate::descriptor::view(table + u64::from(entry) * 32) {
@@ -5927,7 +5929,7 @@ impl State {
                         } else {
                             list.scratch(size.next_multiple_of(256)).map(|(copy, to)| {
                                 let from = (title + u64::from(units) * 16) as *const u8;
-                                list.defer_fill(to, from, size as usize, crate::host::StepFrom::FillRoot);
+                                list.defer_fill(to, from, size as usize, crate::host::StepFrom::FillTable);
                                 self.constants_at.insert((0, units), copy);
                                 copy
                             })
