@@ -51,6 +51,11 @@ const HUD_SHOP_MENU: u32 = 0x4ce0_2008; // joaat("shop_menu")
 const DEFAULT_CAMERA_SENS: f32 = 0.0015;
 /// The camera counts as live while the title asked for it this recently.
 const LIVE_US: u64 = 100_000;
+/// Longer than that it is still live, up to this long, while no more than [`SLOW_FRAMES`] of
+/// the title's frames went by: a slow frame, not a menu or the map. Its motion is kept.
+const SLOW_US: u64 = 1_000_000;
+/// The title's camera runs up to this many presents ahead of the picture.
+const SLOW_FRAMES: u64 = 2;
 /// A second look camera that asks within this time gets the same motion.
 const BLEND_US: u64 = 1_500;
 /// Maximum age of the cached radial-wheel hint before falling back to a live HUD check.
@@ -72,6 +77,8 @@ static CAM_DX: AtomicI32 = AtomicI32::new(0);
 static CAM_DY: AtomicI32 = AtomicI32::new(0);
 /// When the title last asked for the camera (µs since [`START`]; 0: never).
 static LAST_LOOK_US: AtomicU64 = AtomicU64::new(0);
+/// The title's frames presented by then.
+static LAST_LOOK_FRAME: AtomicU64 = AtomicU64::new(0);
 /// `(block, when, dx, dy)` of the last hand-out, for the second camera
 /// (`DARNER_MOUSE_CAMERA_LATCH=1` only).
 static BLEND_LATCH: Mutex<(usize, u64, i32, i32)> = Mutex::new((0, 0, 0, 0));
@@ -163,29 +170,59 @@ struct Cursor {
     sum: (i64, i64),
     /// When it last asked (µs).
     last_us: u64,
+    /// The title's frames presented by then.
+    last_frame: u64,
     /// Counts taken but not yet handed out (smoothing).
     pending: [f32; 2],
 }
 
-/// The motion (counts) `block` gets at `now`, the running sums being `sum`: what came since
-/// its last call, or nothing for a block new or not asked for in [`LIVE_US`] (menus, the map:
-/// the view does not jump afterwards). With `smooth_ms`, a share of it now and the rest over
-/// the next calls.
-fn advance(cursors: &mut Vec<Cursor>, block: usize, now: u64, sum: (i64, i64), smooth_ms: f32) -> [f32; 2] {
+/// Whether the camera was asked for lately, `elapsed` µs and `frames` of the title's frames
+/// ago: within [`LIVE_US`], or in a frame slower than that ([`SLOW_US`]).
+fn asked_lately(elapsed: u64, frames: u64) -> bool {
+    elapsed < LIVE_US || (elapsed < SLOW_US && frames <= SLOW_FRAMES)
+}
+
+/// Whether the title asked for the camera lately, up to now.
+fn look_live() -> bool {
+    let last = LAST_LOOK_US.load(Ordering::Relaxed);
+    let frames = darner_gpu::queue::presented().saturating_sub(LAST_LOOK_FRAME.load(Ordering::Relaxed));
+    last != 0 && asked_lately(now_us().saturating_sub(last), frames)
+}
+
+/// The title asked for the camera at `now`.
+fn note_look(now: u64) {
+    LAST_LOOK_FRAME.store(darner_gpu::queue::presented(), Ordering::Relaxed);
+    LAST_LOOK_US.store(now, Ordering::Relaxed);
+}
+
+/// The motion (counts) `block` gets at `now`, `frame` frames of the title's presented so far,
+/// the running sums being `sum`: what came since its last call, or nothing for a block new or
+/// not asked for lately ([`asked_lately`]; menus, the map: the view does not jump afterwards).
+/// With `smooth_ms`, a share of it now and the rest over the next calls.
+fn advance(
+    cursors: &mut Vec<Cursor>,
+    block: usize,
+    now: u64,
+    frame: u64,
+    sum: (i64, i64),
+    smooth_ms: f32,
+) -> [f32; 2] {
     let Some(c) = cursors.iter_mut().find(|c| c.block == block) else {
         if cursors.len() >= MAX_CURSORS
             && let Some(oldest) = cursors.iter().enumerate().min_by_key(|(_, c)| c.last_us).map(|(i, _)| i)
         {
             cursors.swap_remove(oldest);
         }
-        cursors.push(Cursor { block, sum, last_us: now, pending: [0.0; 2] });
+        cursors.push(Cursor { block, sum, last_us: now, last_frame: frame, pending: [0.0; 2] });
         return [0.0; 2];
     };
     let elapsed = now.saturating_sub(c.last_us);
     let (dx, dy) = (sum.0.wrapping_sub(c.sum.0), sum.1.wrapping_sub(c.sum.1));
     c.sum = sum;
+    let frames = frame.saturating_sub(c.last_frame);
     c.last_us = now;
-    if elapsed >= LIVE_US {
+    c.last_frame = frame;
+    if !asked_lately(elapsed, frames) {
         c.pending = [0.0; 2];
         return [0.0; 2];
     }
@@ -290,8 +327,7 @@ fn looks() -> bool {
     if !on() || cached_radial_wheel_active() || crate::settings::menu_open() {
         return false;
     }
-    let last = LAST_LOOK_US.load(Ordering::Relaxed);
-    last != 0 && now_us().saturating_sub(last) < LIVE_US
+    look_live()
 }
 
 /// The radians a count turns the camera at the title's `zoom` scales, as Frame Warp takes
@@ -335,8 +371,7 @@ pub fn camera_live() -> bool {
     if !on() || mouse::right_stick_mouse_active() {
         return false;
     }
-    let last = LAST_LOOK_US.load(Ordering::Relaxed);
-    last != 0 && now_us().saturating_sub(last) < LIVE_US && !cached_radial_wheel_active()
+    look_live() && !cached_radial_wheel_active()
 }
 
 /// The motion (counts) for `block` now: its own share ([`advance`]), or with
@@ -347,13 +382,13 @@ fn take_motion(block: usize) -> [f32; 2] {
         return [dx as f32, dy as f32];
     }
     let now = now_us();
-    LAST_LOOK_US.store(now, Ordering::Relaxed);
+    note_look(now);
     // `CAM_DX` / `CAM_DY` are only the latch's; emptied so they do not grow.
     CAM_DX.store(0, Ordering::Relaxed);
     CAM_DY.store(0, Ordering::Relaxed);
     let mut cursors = CURSORS.lock().unwrap_or_else(|e| e.into_inner());
     let sum = (SUM_DX.load(Ordering::Acquire), SUM_DY.load(Ordering::Acquire));
-    advance(&mut cursors, block, now, sum, *SMOOTH_MS)
+    advance(&mut cursors, block, now, darner_gpu::queue::presented(), sum, *SMOOTH_MS)
 }
 
 /// The motion since the last hand-out; repeated for the second camera that
@@ -361,7 +396,8 @@ fn take_motion(block: usize) -> [f32; 2] {
 /// for (menus, the map) is dropped, so the view does not jump afterwards.
 fn take_motion_latched(block: usize) -> (i32, i32) {
     let now = now_us();
-    let last = LAST_LOOK_US.swap(now, Ordering::Relaxed);
+    let live = look_live();
+    note_look(now);
     let mut latch = BLEND_LATCH.lock().unwrap_or_else(|e| e.into_inner());
     let (last_block, last_us, last_dx, last_dy) = *latch;
     if block != last_block && last_block != 0 && now.saturating_sub(last_us) < BLEND_US {
@@ -369,7 +405,7 @@ fn take_motion_latched(block: usize) -> (i32, i32) {
     }
     let dx = CAM_DX.swap(0, Ordering::AcqRel);
     let dy = CAM_DY.swap(0, Ordering::AcqRel);
-    let (dx, dy) = if last == 0 || now.saturating_sub(last) >= LIVE_US { (0, 0) } else { (dx, dy) };
+    let (dx, dy) = if live { (dx, dy) } else { (0, 0) };
     *latch = (block, now, dx, dy);
     (dx, dy)
 }
@@ -394,7 +430,7 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
 
     if !mouse::mouse_captured() || !native_mouse_now() {
         clear_motion();
-        LAST_LOOK_US.store(now_us(), Ordering::Relaxed);
+        note_look(now_us());
         return;
     }
     if cached_radial_wheel_active() || mouse::right_stick_mouse_active() {
@@ -794,48 +830,61 @@ pub unsafe fn install(base: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{LIVE_US, MAX_CURSORS, advance, count_scale, look_turn, native_mouse_wanted, parse_direct_camera, parse_smooth_ms};
+    use super::{LIVE_US, MAX_CURSORS, SLOW_US, advance, count_scale, look_turn, native_mouse_wanted, parse_direct_camera, parse_smooth_ms};
 
     #[test]
     fn each_look_block_gets_all_motion_since_its_own_last_call() {
         let mut c = Vec::new();
         // New blocks start at the running sums: nothing yet.
-        assert_eq!(advance(&mut c, 0xA, 1_000, (0, 0), 0.0), [0.0, 0.0]);
-        assert_eq!(advance(&mut c, 0xB, 1_100, (0, 0), 0.0), [0.0, 0.0]);
+        assert_eq!(advance(&mut c, 0xA, 1_000, 0, (0, 0), 0.0), [0.0, 0.0]);
+        assert_eq!(advance(&mut c, 0xB, 1_100, 0, (0, 0), 0.0), [0.0, 0.0]);
         // Block A asks; block B asks 5 ms later (past the old 1.5 ms latch) with more counts
         // in: each gets what came since its own last call, nothing lost, nothing twice.
-        assert_eq!(advance(&mut c, 0xA, 17_000, (30, -6), 0.0), [30.0, -6.0]);
-        assert_eq!(advance(&mut c, 0xB, 22_000, (34, -6), 0.0), [34.0, -6.0]);
-        assert_eq!(advance(&mut c, 0xA, 33_000, (40, -6), 0.0), [10.0, 0.0]);
-        assert_eq!(advance(&mut c, 0xB, 38_000, (40, -6), 0.0), [6.0, 0.0]);
+        assert_eq!(advance(&mut c, 0xA, 17_000, 0, (30, -6), 0.0), [30.0, -6.0]);
+        assert_eq!(advance(&mut c, 0xB, 22_000, 0, (34, -6), 0.0), [34.0, -6.0]);
+        assert_eq!(advance(&mut c, 0xA, 33_000, 0, (40, -6), 0.0), [10.0, 0.0]);
+        assert_eq!(advance(&mut c, 0xB, 38_000, 0, (40, -6), 0.0), [6.0, 0.0]);
         // A block not asked for in LIVE_US drops what came meanwhile (menus, the map).
-        assert_eq!(advance(&mut c, 0xA, 38_000 + LIVE_US, (500, 0), 0.0), [0.0, 0.0]);
-        assert_eq!(advance(&mut c, 0xA, 54_000 + LIVE_US, (505, 0), 0.0), [5.0, 0.0]);
+        assert_eq!(advance(&mut c, 0xA, 38_000 + LIVE_US, 9, (500, 0), 0.0), [0.0, 0.0]);
+        assert_eq!(advance(&mut c, 0xA, 54_000 + LIVE_US, 10, (505, 0), 0.0), [5.0, 0.0]);
+    }
+
+    #[test]
+    fn a_slow_frame_keeps_the_motion_a_menu_drops_it() {
+        let mut c = Vec::new();
+        advance(&mut c, 0xA, 0, 5, (0, 0), 0.0);
+        // One frame of 250 ms: all of its motion turns the camera.
+        assert_eq!(advance(&mut c, 0xA, 250_000, 6, (80, 4), 0.0), [80.0, 4.0]);
+        // The same time in a menu, whose frames go on: dropped.
+        assert_eq!(advance(&mut c, 0xA, 500_000, 21, (900, 0), 0.0), [0.0, 0.0]);
+        // Frames that stand for a second (loading): dropped.
+        assert_eq!(advance(&mut c, 0xA, 500_000 + SLOW_US, 22, (950, 0), 0.0), [0.0, 0.0]);
+        assert_eq!(advance(&mut c, 0xA, 520_000 + SLOW_US, 23, (953, 0), 0.0), [3.0, 0.0]);
     }
 
     #[test]
     fn smoothing_spreads_motion_without_losing_it() {
         let mut c = Vec::new();
-        advance(&mut c, 1, 0, (0, 0), 8.0);
+        advance(&mut c, 1, 0, 0, (0, 0), 8.0);
         // 16 counts in one report, then none: handed out over the next calls.
-        let first = advance(&mut c, 1, 7_000, (16, 0), 8.0)[0];
+        let first = advance(&mut c, 1, 7_000, 0, (16, 0), 8.0)[0];
         assert!(first > 0.0 && first < 16.0, "{first}");
         let mut total = first;
         for i in 2..40 {
-            total += advance(&mut c, 1, 7_000 * i, (16, 0), 8.0)[0];
+            total += advance(&mut c, 1, 7_000 * i, 0, (16, 0), 8.0)[0];
         }
         assert!((total - 16.0).abs() < 0.02, "{total}");
         // Off: all at once.
         let mut c = Vec::new();
-        advance(&mut c, 1, 0, (0, 0), 0.0);
-        assert_eq!(advance(&mut c, 1, 7_000, (16, 0), 0.0), [16.0, 0.0]);
+        advance(&mut c, 1, 0, 0, (0, 0), 0.0);
+        assert_eq!(advance(&mut c, 1, 7_000, 0, (16, 0), 0.0), [16.0, 0.0]);
     }
 
     #[test]
     fn at_most_max_cursors_blocks_are_followed() {
         let mut c = Vec::new();
         for b in 0..(MAX_CURSORS + 3) {
-            advance(&mut c, b + 1, b as u64 * 10, (0, 0), 0.0);
+            advance(&mut c, b + 1, b as u64 * 10, 0, (0, 0), 0.0);
         }
         assert_eq!(c.len(), MAX_CURSORS);
         assert!(c.iter().all(|k| k.block > 3), "the oldest went first");
