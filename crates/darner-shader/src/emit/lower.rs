@@ -9568,6 +9568,16 @@ impl<'a> Lower<'a> {
     /// The dword at a computed byte address of a constant buffer.
     fn cbuffer_dword(&mut self, h: V, a: V) -> V {
         let c = self.cur;
+        // Its place in the row, where the address tells it (a record's stride and the offset in
+        // it): the row is read at its first byte, one read for all its dwords.
+        let known = if super::cbuf_dword() { self.s.m.row_place(a) } else { None };
+        let a = match known {
+            Some((_, Some((x, k)))) => {
+                let k = self.s.m.i32(k);
+                self.s.m.bin(c, Bin::Add, x, k)
+            }
+            _ => a,
+        };
         let four = self.s.m.i32(4);
         let ri = self.s.m.bin(c, Bin::LShr, a, four);
         let r = self.s.op(
@@ -9578,6 +9588,9 @@ impl<'a> Lower<'a> {
             59,
             &[h, ri],
         );
+        if let Some((place, _)) = known {
+            return self.s.m.extract(c, r, place / 4);
+        }
         let two = self.s.m.i32(2);
         let three = self.s.m.i32(3);
         let comp = self.s.m.bin(c, Bin::LShr, a, two);

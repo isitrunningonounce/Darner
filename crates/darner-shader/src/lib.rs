@@ -141,6 +141,7 @@ pub fn aux_sources() -> &'static [&'static str] {
 /// The switches the translation of a shader reads (`DARNER_...`): part of
 /// what a kept translation was made with.
 pub const SWITCHES: &[&str] = &[
+    "DARNER_CBUF_DWORD",
     "DARNER_CLASS_CONE",
     "DARNER_EARLY_DEPTH",
     "DARNER_FAST_FP",

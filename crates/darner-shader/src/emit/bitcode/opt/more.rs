@@ -349,6 +349,47 @@ impl Module {
         }
     }
 
+    /// The low 4 bits of `v` where they are the same whatever the program computes.
+    fn low_nibble(&self, v: V, depth: u32) -> Option<u32> {
+        if let Some((_, k)) = self.int_k(v) {
+            return Some(k as u32 & 15);
+        }
+        let next = depth.checked_sub(1)?;
+        let of = |x| self.low_nibble(x, next);
+        let r = match *self.op_of(v)? {
+            Op::Bin(Bin::Shl, x, s) => match self.int_k(s)? {
+                (32, 4..=31) => 0,
+                (32, s @ 0..=3) => of(x)? << s,
+                _ => return None,
+            },
+            Op::Bin(Bin::Add, a, b) => of(a)?.wrapping_add(of(b)?),
+            Op::Bin(Bin::Sub, a, b) => of(a)?.wrapping_sub(of(b)?),
+            Op::Bin(Bin::Or, a, b) => of(a)? | of(b)?,
+            Op::Bin(Bin::Xor, a, b) => of(a)? ^ of(b)?,
+            // a 0 on either side is enough
+            Op::Bin(Bin::And | Bin::Mul, a, b) if of(a) == Some(0) || of(b) == Some(0) => 0,
+            Op::Bin(Bin::And, a, b) => of(a)? & of(b)?,
+            Op::Bin(Bin::Mul, a, b) => of(a)? * of(b)?,
+            _ => return None,
+        };
+        Some(r & 15)
+    }
+
+    /// For a byte address `at` whose place in its 16-byte row is known: that place, and, of a sum
+    /// of `x` and a constant, `x` and the constant that gives the row's first byte.
+    pub(in crate::emit) fn row_place(&self, at: V) -> Option<(u32, Option<(V, u32)>)> {
+        let place = self.low_nibble(at, 8)?;
+        let sum = match self.op_of(at) {
+            Some(&Op::Bin(Bin::Add, a, b)) => match (self.int_k(a), self.int_k(b)) {
+                (None, Some((32, k))) => Some((a, k)),
+                (Some((32, k)), None) => Some((b, k)),
+                _ => None,
+            },
+            _ => None,
+        };
+        Some((place, sum.map(|(x, k)| (x, (k as u32).wrapping_sub(place)))))
+    }
+
     /// The trailing zero bits `v` surely has (a constant's, or a shift's, product's or
     /// mask's by a constant).
     fn low_zero_bits(&self, v: V) -> u32 {

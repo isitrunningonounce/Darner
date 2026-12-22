@@ -1369,3 +1369,22 @@ fn a_clamp_that_never_acts_goes() {
         assert_eq!(calls(&k.m, k.b, "dx.op.bufferStore.i32"), 1);
     }
 }
+
+/// `(i * 36 + 8) << 4`, plus 20: the second dword of its row, whose first byte is the shift plus
+/// 16. A record of 12 bytes stands anywhere in a row, so nothing is known of it.
+#[test]
+fn a_records_place_in_its_row_is_known_from_its_stride() {
+    let mut k = kit();
+    let [zero, stride, eight, four, more, twelve] = [0u32, 36, 8, 4, 20, 12].map(|x| k.m.i32(x));
+    let i = k.m.call(k.b, k.reads, vec![zero, zero]);
+    let at = k.m.bin(k.b, Bin::Mul, i, stride);
+    let at = k.m.bin(k.b, Bin::Add, at, eight);
+    let row = k.m.bin(k.b, Bin::Shl, at, four);
+    assert_eq!(k.m.row_place(row), Some((0, None)));
+    let dword = k.m.bin(k.b, Bin::Add, row, more);
+    assert_eq!(k.m.row_place(dword), Some((4, Some((row, 16)))));
+    let packed = k.m.bin(k.b, Bin::Mul, i, twelve);
+    let packed = k.m.bin(k.b, Bin::Add, packed, more);
+    assert_eq!(k.m.row_place(packed), None);
+    assert_eq!(k.m.row_place(i), None);
+}
