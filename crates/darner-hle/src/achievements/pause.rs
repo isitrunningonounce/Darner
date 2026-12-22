@@ -221,7 +221,44 @@ fn protection(at: usize, len: usize) -> Option<u32> {
 }
 
 fn executable(at: usize) -> bool {
+    let base = BASE.load(O);
+    if base != 0 {
+        static CODE: std::sync::OnceLock<Vec<std::ops::Range<usize>>> = std::sync::OnceLock::new();
+        if CODE.get_or_init(|| executable_ranges(base, base + SIZE)).iter().any(|r| r.contains(&at)) {
+            return true;
+        }
+    }
+    runs(at)
+}
+
+/// Whether the system says code may run at `at`. Slow in a large image: it goes over every page
+/// from there to the region's end (hundreds of these made the pause menu open 0.1 to 0.3 s late).
+fn runs(at: usize) -> bool {
     protection(at, 1).is_some_and(|p| matches!(p & 0xFF, 0x20 | 0x40 | 0x80))
+}
+
+/// The parts of `from..to` code may run in, asked once a region.
+fn executable_ranges(from: usize, to: usize) -> Vec<std::ops::Range<usize>> {
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut at = from;
+    while at < to {
+        // SAFETY: plain data, filled by VirtualQuery.
+        let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: a query of our own address space.
+        let got = unsafe { VirtualQuery(at as *const c_void, &mut mbi, size_of::<MEMORY_BASIC_INFORMATION>()) };
+        let end = (mbi.BaseAddress as usize).saturating_add(mbi.RegionSize).min(to);
+        if got == 0 || end <= at {
+            break;
+        }
+        if mbi.State == 0x1000 && mbi.Protect & 0x101 == 0 && matches!(mbi.Protect & 0xFF, 0x20 | 0x40 | 0x80) {
+            match out.last_mut() {
+                Some(last) if last.end == at => last.end = end,
+                _ => out.push(at..end),
+            }
+        }
+        at = end;
+    }
+    out
 }
 
 /// Whether `pattern` (hex bytes) is at `at`, in executable memory.
@@ -553,6 +590,7 @@ unsafe fn inspect_page(host: usize) {
     if attempt >= MAX_TRIES {
         return;
     }
+    let began = std::time::Instant::now();
     // SAFETY: on the UI thread (the caller's promise).
     let mut scene = match unsafe { scan(base, host) } {
         Ok(s) => s,
@@ -581,7 +619,7 @@ unsafe fn inspect_page(host: usize) {
         }
     }
     if SAID.fetch_add(1, O) < 4 {
-        tracing::info!(rows = scene.rows.len(), "pause menu entries: page read");
+        tracing::info!(rows = scene.rows.len(), ms = began.elapsed().as_secs_f32() * 1000.0, "pause menu entries: page read");
     }
     *current = Some(scene);
 }
@@ -1085,4 +1123,18 @@ fn the_pause_menu_entries_are_on_unless_switched_off() {
     assert!(entries_on(Some("1")));
     assert!(!entries_on(Some(" 0 ")));
     assert!(!entries_on(Some("off")));
+}
+
+#[cfg(test)]
+#[test]
+fn the_code_ranges_say_what_the_system_says() {
+    let at = the_code_ranges_say_what_the_system_says as fn() as usize;
+    let near = at & !0xFFFF;
+    let ranges = executable_ranges(near, near + 0x20000);
+    assert!(runs(at) && ranges.iter().any(|r| r.contains(&at)));
+    assert!(ranges.windows(2).all(|w| w[0].end < w[1].start));
+    // none of a page of data
+    let data = [0u8; 16];
+    let page = data.as_ptr() as usize & !0xFFF;
+    assert!(!runs(page) && executable_ranges(page, page + 0x1000).is_empty());
 }
