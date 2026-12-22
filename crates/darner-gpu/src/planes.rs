@@ -438,6 +438,35 @@ fn pause_bars() -> bool {
     ON.get() && PAUSE_PROBE.get().is_some_and(|probe| probe())
 }
 
+/// How far the title's cutscene bars are in, 0 (none) to 1 (`darner-hle` sets it for the
+/// known build).
+static LETTERBOX_PROBE: OnceLock<fn() -> f32> = OnceLock::new();
+
+/// Sets the reading [`letterbox`] asks.
+pub fn set_letterbox_probe(probe: fn() -> f32) {
+    let _ = LETTERBOX_PROBE.set(probe);
+}
+
+/// The title's cutscene bars now, 0 to 1; anything else read counts as none.
+fn letterbox() -> f32 {
+    LETTERBOX_PROBE.get().map_or(0.0, |probe| Some(probe()).filter(|v| v.is_finite() && (0.0..=1.0).contains(v)).unwrap_or(0.0))
+}
+
+/// The top and bottom ends of the side `strips` as deep as the title's cutscene bars, `blend`
+/// of the way in. The title draws those bars into its 16:9 menu plane, for a 2:1 picture (80 of
+/// 1440 lines each); beside the plane a wide output showed the scene's own shallower ones, so
+/// the bars had steps in them.
+fn letterbox_ends(strips: &[RECT], blend: f32) -> Vec<RECT> {
+    strips
+        .iter()
+        .flat_map(|r| {
+            let deep = ((r.bottom - r.top) as f32 / 18.0 * blend).round() as i32;
+            [RECT { bottom: r.top + deep, ..*r }, RECT { top: r.bottom - deep, ..*r }]
+        })
+        .filter(|r| r.bottom > r.top)
+        .collect()
+}
+
 /// The strips left and right of a `width` wide picture centred in `vp`, in whole
 /// pixels; none narrower than a pixel.
 fn side_strips(vp: &D3D12_VIEWPORT, width: f32) -> Vec<RECT> {
@@ -581,11 +610,11 @@ pub(crate) fn record(
             && darner_core::NATIVE_OUTPUT.get() == Some(&(size[0], size[1])) {
             if source.Height > 0 && source.Width * 9 == u64::from(source.Height) * 16 {
                 let width = vp.Width * (size[1] as f32 * 16.0 / 9.0) / size[0] as f32;
-                if pause_bars() {
-                    let strips = side_strips(&vp, width);
-                    if !strips.is_empty() {
-                        list.ClearRenderTargetView(target, &[0.0, 0.0, 0.0, 1.0], Some(&strips));
-                    }
+                // The cutscene bars go two pixels under the plane, which is drawn over them: at a
+                // width that is no whole number its edge column let the scene through.
+                let strips = if pause_bars() { side_strips(&vp, width) } else { letterbox_ends(&side_strips(&vp, width - 4.0), letterbox()) };
+                if !strips.is_empty() {
+                    list.ClearRenderTargetView(target, &[0.0, 0.0, 0.0, 1.0], Some(&strips));
                 }
                 vp.TopLeftX += (vp.Width - width) * 0.5;
                 vp.Width = width;
@@ -679,6 +708,16 @@ mod tests {
         });
         set_shadow_lift("0");
         assert_eq!(shadow_lift(), 0.0);
+    }
+
+    #[test]
+    fn the_cutscene_bars_go_on_beside_the_menu_plane_at_21_9() {
+        let vp = D3D12_VIEWPORT { Width: 3440.0, Height: 1440.0, MaxDepth: 1.0, ..Default::default() };
+        let strips = side_strips(&vp, 2560.0);
+        let ends: Vec<_> = letterbox_ends(&strips, 1.0).iter().map(|r| (r.left, r.top, r.right, r.bottom)).collect();
+        assert_eq!(ends, [(0, 0, 440, 80), (0, 1360, 440, 1440), (3000, 0, 3440, 80), (3000, 1360, 3440, 1440)]);
+        assert!(letterbox_ends(&strips, 0.0).is_empty());
+        assert!(letterbox_ends(&[], 1.0).is_empty());
     }
 
     #[test]

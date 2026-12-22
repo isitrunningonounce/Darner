@@ -627,6 +627,21 @@ pub fn is_title_pause_screen() -> bool {
     false
 }
 
+/// How far the title's cutscene bars are in: 0 none, 1 whole.
+const LETTERBOX_BLEND: usize = 0x98c_16cc;
+
+/// How far the title's cutscene bars are in, for a wide output
+/// ([`darner_gpu::planes::set_letterbox_probe`]).
+fn cutscene_bars() -> f32 {
+    let base = READ_BASE.load(Ordering::Acquire);
+    if base == 0 {
+        return 0.0;
+    }
+    // SAFETY: `READ_BASE` is set only for the known build; the RVA lies in its `.data`.
+    let v = unsafe { ((base + LETTERBOX_BLEND) as *const f32).read_unaligned() };
+    v
+}
+
 /// Whether a menu, the world map, the pause screen or a dialog is up, or the
 /// settings menu is open, so keys that push a stick move a selection, not the
 /// player (Darner's MAP KEY SPEED, `crate::modules::gameinput::keymenu`).
@@ -733,6 +748,7 @@ pub unsafe fn install(base: usize) {
         READ_BASE.store(base, Ordering::Release);
         darner_gpu::pauseidle::set_probe(is_pause_menu_open);
         darner_gpu::planes::set_pause_probe(is_title_pause_screen);
+        darner_gpu::planes::set_letterbox_probe(cutscene_bars);
         // The known build: its pause and menu flags can be read
         // ([`is_menu_or_paused`]), hook or no hook.
         IMAGE.store(base, Ordering::Release);
