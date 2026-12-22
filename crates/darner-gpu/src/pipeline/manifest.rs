@@ -49,7 +49,7 @@ const RECORD: usize = 32;
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, stall and crash diagnostics, and this switch
 /// itself.
-const RUNTIME_ONLY: [&str; 58] = [
+const RUNTIME_ONLY: [&str; 59] = [
     "DARNER_TILE_HEAPS",
     "DARNER_PRELOAD",
     "DARNER_CLEAR_SHADERS",
@@ -111,6 +111,7 @@ const RUNTIME_ONLY: [&str; 58] = [
     "DARNER_REFLEX_SLEEP",
     "DARNER_SHARPENER",
     "DARNER_SHARPENING",
+    "DARNER_SHARPEN_DIRECT",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["DARNER_PRELOAD_", "DARNER_LOG_"];
@@ -789,6 +790,7 @@ mod tests {
             ("DARNER_STACKS", "10,60"),
             ("DARNER_STACKS_AT_KILL", "1"),
             ("DARNER_TITLE_WATCHDOG", "0"),
+            ("DARNER_SHARPEN_DIRECT", "0"),
         ] {
             assert_eq!(with(Some((key, value))), base, "{key}={value} changed the identity");
         }

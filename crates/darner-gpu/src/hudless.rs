@@ -26,6 +26,7 @@ use windows::Win32::Graphics::Direct3D12::{
 };
 use windows::core::Interface;
 
+use crate::dlssfg::Generator;
 use crate::host::HostList;
 use crate::object::This;
 use crate::pipeline::host::HostPipeline;
@@ -58,9 +59,16 @@ pub(crate) fn is_interface_composite(pipeline: &HostPipeline, triangle: bool) ->
     triangle && INTERFACE_COMPOSITE.iter().all(|hash| pipeline.stages.iter().any(|s| s.shader.hash == *hash))
 }
 
+/// Whether frame generation of `generated` frames by `running` takes the
+/// colour without the interface: every generator but MVFG, which reads
+/// the presented picture, its depth and motion vectors.
+pub(crate) fn needed(generated: u32, running: Option<Generator>) -> bool {
+    generated != 0 && matches!(running, Some(Generator::Dlss | Generator::Fsr | Generator::Ditto))
+}
+
 /// Whether draws are looked at for the colour without the interface:
-/// frame generation is on (`crate::dlssfg`), and the capture has not been
-/// switched off with `DARNER_FG_HUDLESS=0` (the escape hatch if the composite
+/// frame generation is on with a generator that takes it ([`needed`]), and
+/// the capture has not been switched off with `DARNER_FG_HUDLESS=0` (the escape hatch if the composite
 /// detection ever misbehaves on a machine: frame generation then works
 /// exactly as it did before this capture existed).
 #[inline]
@@ -76,7 +84,10 @@ pub(crate) fn wanted() -> bool {
             tracing::info!("hudless: DARNER_FG_HUDLESS=0, interface capture off");
         }
     }
-    !OFF.load(Ordering::Relaxed) && crate::dlssfg::generated_each() != 0
+    !OFF.load(Ordering::Relaxed) && {
+        let generated = crate::dlssfg::generated_each();
+        generated != 0 && needed(generated, crate::dlssfg::running())
+    }
 }
 
 /// The host textures of the last presents (their addresses): the textures
@@ -204,6 +215,12 @@ pub(crate) fn before_target_draw(list: &HostList, target: This, pipeline: &HostP
     // list has run.
     list.hold(Box::new(host_texture));
     let mut pending = lock(&HUD_PENDING);
+    // Frame generation went off since the texture was given out: [`forget`]
+    // emptied these with this lock, and one named now would stay. The list
+    // keeps the texture until its copy has run; no present takes it.
+    if !wanted() {
+        return;
+    }
     pending.retain(|c| id.saturating_sub(c.id) < 16);
     pending.push(Copied { id, target: shown, texture: copy });
     drop(pending);
@@ -253,6 +270,11 @@ fn hudless_texture(target: &ID3D12Resource, id: u64) -> Option<ID3D12Resource> {
     };
     let size = [desc.Width as u32, desc.Height];
     let mut slot = lock(&HUD_TEXTURES);
+    // Frame generation went off since the draw asked: [`forget`] had its turn
+    // with this lock, and textures made now would stay.
+    if !wanted() {
+        return None;
+    }
     if slot.as_ref().is_none_or(|t| t.size != size || t.format != format.0) {
         let mut ours = desc;
         ours.Format = format;
@@ -281,6 +303,22 @@ fn hudless_texture(target: &ID3D12Resource, id: u64) -> Option<ID3D12Resource> {
     drop((pending, submitted));
     HUD_COUNTS[HUD_BUSY].fetch_add(1, Ordering::Relaxed);
     None
+}
+
+/// Frame generation is off, or goes on with a generator that takes no colour
+/// without the interface ([`needed`]): the textures and the copies in them
+/// are let go. Called after that shows in [`wanted`] (`crate::dlssfg`'s
+/// `switch`). A list that names a texture holds it until it is reset, and
+/// frame generation's own lists through what they retire.
+pub(crate) fn forget() {
+    let mut slot = lock(&HUD_TEXTURES);
+    let copies = (std::mem::take(&mut *lock(&HUD_PENDING)), std::mem::take(&mut *lock(&HUD_SUBMITTED)));
+    let textures = slot.take();
+    drop(slot);
+    if textures.is_some() {
+        crate::host::retire((textures, copies));
+        tracing::debug!("frame generation: the textures of the colour without the interface freed");
+    }
 }
 
 /// A host list that recorded copy `id` of the colour without the interface
@@ -341,4 +379,23 @@ pub(crate) fn presented(shown: &ID3D12Resource) -> Option<ID3D12Resource> {
         );
     }
     first.map(|c| c.texture)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// MVFG reads no colour without the interface, so none is copied for it;
+    /// nor with frame generation off, or between its two marks.
+    #[test]
+    fn only_a_generator_that_reads_the_copy_has_one_made() {
+        for generator in [Generator::Dlss, Generator::Fsr, Generator::Ditto] {
+            assert!(needed(1, Some(generator)), "{generator:?}");
+            assert!(!needed(0, Some(generator)), "{generator:?}");
+        }
+        assert!(!needed(1, Some(Generator::Mvfg)));
+        assert!(!needed(3, Some(Generator::Mvfg)));
+        assert!(!needed(1, None));
+        assert!(!needed(0, None));
+    }
 }

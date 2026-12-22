@@ -385,6 +385,23 @@ pub(crate) fn around_write(texture: &ID3D12Resource) -> [Texture; 2] {
     ]
 }
 
+/// The two barriers around a write by commands not ours (NGX's evaluation,
+/// `crate::sharpen::aim`) of the whole of `resource`, a texture of the
+/// layer's own that rests in the common layout: to the unordered access
+/// layout and back. As [`around_write`], but for any kind of command: what
+/// NGX records last is not known.
+pub(crate) fn around_foreign_write(resource: *mut core::ffi::c_void) -> [Texture; 2] {
+    let barrier = |layout| Texture {
+        sync: [SYNC_ALL, SYNC_ALL],
+        access: [ACCESS_COMMON, ACCESS_COMMON],
+        layout,
+        resource,
+        sub: WHOLE,
+        flags: 0,
+    };
+    [barrier([LAYOUT_COMMON, LAYOUT_UNORDERED_ACCESS]), barrier([LAYOUT_UNORDERED_ACCESS, LAYOUT_COMMON])]
+}
+
 /// Diagnostics (the pass recorder's and the capture's copies inside a
 /// title list): the two barriers around a copy out of the first
 /// subresource of title texture `texture` where a command of the title's
@@ -1722,6 +1739,18 @@ pub(crate) mod stats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The write is ordered against every command on both sides, and the
+    /// texture ends in the layout it began in.
+    #[test]
+    fn a_foreign_write_ends_where_it_began() {
+        let [there, back] = around_foreign_write(std::ptr::null_mut());
+        assert_eq!(there.layout, [LAYOUT_COMMON, LAYOUT_UNORDERED_ACCESS]);
+        assert_eq!(back.layout, [LAYOUT_UNORDERED_ACCESS, LAYOUT_COMMON]);
+        for b in [there, back] {
+            assert_eq!((b.sync, b.access, b.sub), ([SYNC_ALL; 2], [ACCESS_COMMON; 2], WHOLE));
+        }
+    }
 
     #[test]
     fn a_plane_is_lost_by_undefined_a_discard_and_a_range() {

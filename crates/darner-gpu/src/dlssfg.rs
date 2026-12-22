@@ -2282,6 +2282,9 @@ fn switch(
         forget_inputs();
         GENERATED_EACH.store(0, Relaxed);
         RUNNING.store(0, Relaxed);
+        // Off for good, not held: a movie or a pause comes as `plain` frames
+        // ([`present`]) and never here.
+        crate::hudless::forget();
         tracing::info!("frame generation: off; the title's frames are presented as they are");
         return 0;
     }
@@ -2307,6 +2310,9 @@ fn switch(
     }
     GENERATED_EACH.store(wanted, Relaxed);
     RUNNING.store(generator.index() as u32 + 1, Relaxed);
+    if !crate::hudless::needed(wanted, Some(generator)) {
+        crate::hudless::forget();
+    }
     tracing::info!(
         generated_each = wanted,
         "{} frame generation: on, {wanted} generated to each frame of the title ({}x)",
