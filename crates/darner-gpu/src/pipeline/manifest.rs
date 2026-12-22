@@ -49,7 +49,7 @@ const RECORD: usize = 32;
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, stall and crash diagnostics, and this switch
 /// itself.
-const RUNTIME_ONLY: [&str; 59] = [
+const RUNTIME_ONLY: [&str; 60] = [
     "DARNER_TILE_HEAPS",
     "DARNER_PRELOAD",
     "DARNER_CLEAR_SHADERS",
@@ -83,6 +83,8 @@ const RUNTIME_ONLY: [&str; 59] = [
     "DARNER_COMPILE_MEMORY",
     "DARNER_COMMIT_GROWTH",
     "DARNER_DSTORAGE_SPARE_CORES",
+    // How the alias pool's host copies lie in their heap (`crate::poolheap`).
+    "DARNER_ALIAS_LIMITS",
     // The upscaler, frame generation, Reflex and the sharpener: F1's picture rows
     // run after the title's passes and name no title pipeline, so a DLSS preset
     // or frame generation changed between the preload and a run keeps every blob.
