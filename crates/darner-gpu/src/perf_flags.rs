@@ -142,6 +142,14 @@ pub(crate) fn heaps_give_back() -> bool {
     env_bool(&ON, "DARNER_HEAPS_GIVE_BACK", "empty card heaps given back near the card's budget")
 }
 
+/// Textures moved out of nearly empty heaps while the card's use is past its
+/// target (`crate::mips` `compact`). `DARNER_COMPACT_TEXTURES=0` leaves them.
+#[inline]
+pub(crate) fn compact_textures() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "DARNER_COMPACT_TEXTURES", "textures moved out of nearly empty heaps past the card's target")
+}
+
 #[cfg(test)]
 mod tests {
     use super::flag_on;
