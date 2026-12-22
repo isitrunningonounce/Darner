@@ -1,5 +1,5 @@
 //! More clean-up passes, each behind a pass bit of its own ([`super::WATERFALL`] to
-//! [`super::VALUES`]), none of them in [`super::DEFAULT`]: `DARNER_OPT_MORE` (on by
+//! [`super::FENCES`]), none of them in [`super::DEFAULT`]: `DARNER_OPT_MORE` (on by
 //! default) adds them all. Every one is exact: the module computes the same values and has
 //! the same effects for every input. Each asks for proof before it changes anything:
 //!
@@ -15,15 +15,17 @@
 //!   at even when the count is 0, as the loop did;
 //! - [`super::VALUES`]: the values an integer can have, from the program's constants and what
 //!   its branches let through, 16 at most ([`values`]); any more, or one from elsewhere, and
-//!   everything made of it stays.
+//!   everything made of it stays;
+//! - [`super::FENCES`]: only when no UAV read or write, whoever put it there, can run before
+//!   any of the program's UAV fences; what the pass does not know counts as a write.
 //!
 //! [`super::CFG`] has no pass here: [`super::FOLD`]'s own `simplify_cfg` does that work in
 //! every round. Credits: `NOTICE.md`.
 
 use super::super::{Attr, Bin, Cast, Const, FxHashMap, Inst, Module, Op, Term, Ty, TypeDef, V, for_each_operand, pred, successors};
 use super::{
-    BARRIERS, DIAMONDS, Effect, HEAP_HOIST, LINEAR, NARROW, SCAN, SELECT_TREES, VALUES, WATERFALL, WAVE_UNIFORM, WIDE,
-    map_operands, mask, resolve,
+    BARRIERS, DIAMONDS, Effect, FENCES, HEAP_HOIST, LINEAR, NARROW, SCAN, SELECT_TREES, VALUES, WATERFALL, WAVE_UNIFORM,
+    WIDE, map_operands, mask, resolve,
 };
 
 mod lanes;
@@ -73,7 +75,7 @@ impl Module {
         }
     }
 
-    /// [`super::NARROW`] and [`super::BARRIERS`], after dead code.
+    /// [`super::NARROW`], [`super::BARRIERS`] and [`super::FENCES`], after dead code.
     pub(super) fn more_last(&mut self, passes: u32) {
         if self.blocks.is_empty() {
             return;
@@ -84,6 +86,10 @@ impl Module {
         }
         if passes & BARRIERS != 0 {
             self.dedup_barriers();
+        }
+        // (after `dedup_barriers`: a barrier of mode 11 covers more of its neighbours)
+        if passes & FENCES != 0 {
+            self.drop_idle_uav_fences();
         }
     }
 
@@ -896,6 +902,115 @@ impl Module {
                 body
             };
         }
+    }
+
+    // ---- UAV fences ([`FENCES`]) ----
+
+    /// [`FENCES`]: every barrier of mode 11 (the group meets, with a UAV fence and a group
+    /// memory fence) becomes one of mode 9 (no UAV fence), if no lane can have touched a UAV
+    /// when it comes to any UAV fence of the program.
+    ///
+    /// A UAV fence orders the UAV accesses its lanes made before it against those they make
+    /// after it. With none before, there is nothing to order or to make visible. This holds
+    /// for globally coherent views too: what another group wrote is ordered against this
+    /// group's reads only once this group has seen something of it, by a UAV read or an
+    /// atomic, and that is an access before the fence. Reads count for this reason, and
+    /// because a lane may write after the fence what another lane read before it.
+    ///
+    /// Reads through a view known to be read-only hold no fence: a UAV fence orders UAV
+    /// accesses alone, so it never promised anything of them, and the host has no state in
+    /// which one resource is read through such a view and written through a UAV at once.
+    ///
+    /// All of the program's fences or none: lanes of a group that meet at different barriers
+    /// are then in the same position, whichever way each of them came.
+    fn drop_idle_uav_fences(&mut self) {
+        let effects = self.effects();
+        let touches: Vec<bool> =
+            self.blocks.iter().map(|blk| blk.body.iter().any(|&i| self.may_touch_uav(&effects, i))).collect();
+        // Per block: whether a UAV access may have run when a lane enters it, over every way
+        // there (round a loop as well); `None` where no lane comes.
+        let mut entry: Vec<Option<bool>> = vec![None; self.blocks.len()];
+        entry[0] = Some(false);
+        let mut work = vec![0usize];
+        while let Some(b) = work.pop() {
+            let out = Some(entry[b] == Some(true) || touches[b]);
+            for &s in successors(self.blocks[b].term).iter() {
+                // (`None` < `Some(false)` < `Some(true)`: each block is gone through twice at most)
+                if entry[s] < out {
+                    entry[s] = out;
+                    work.push(s);
+                }
+            }
+        }
+        let mut idle = Vec::new();
+        for (b, blk) in self.blocks.iter().enumerate() {
+            let Some(mut touched) = entry[b] else { continue };
+            for &i in &blk.body {
+                if !self.is_barrier(i) {
+                    touched |= self.may_touch_uav(&effects, i);
+                    continue;
+                }
+                // Bits 1 and 2: the UAV fences, of the whole device and of the group.
+                match self.barrier_mode(i) {
+                    Some(mode) if mode & 6 == 0 => {}
+                    Some(mode) if !touched => {
+                        if mode == 11 {
+                            idle.push(i);
+                        }
+                    }
+                    _ => return,
+                }
+            }
+        }
+        if idle.is_empty() {
+            return;
+        }
+        let mode = self.i32(9);
+        for i in idle {
+            if let Op::Call(_, args) = &mut self.insts[i as usize].op {
+                args[1] = mode;
+            }
+        }
+    }
+
+    fn is_barrier(&self, i: u32) -> bool {
+        matches!(&self.insts[i as usize].op, Op::Call(f, _) if self.funcs[*f as usize].name == "dx.op.barrier")
+    }
+
+    /// Whether `i` may read or write a UAV: any call with an effect but a barrier, and any
+    /// read of memory but through a view known to be read-only. (A pointer is to group memory
+    /// or the lane's own: DXIL has none to a UAV.)
+    fn may_touch_uav(&self, effects: &[Effect], i: u32) -> bool {
+        let Op::Call(f, args) = &self.insts[i as usize].op else {
+            return false;
+        };
+        let name = self.funcs[*f as usize].name.as_str();
+        if name == "dx.op.barrier" || name.starts_with("dx.op.createHandle") {
+            return false;
+        }
+        match effects[*f as usize] {
+            Effect::Pure | Effect::Lanes => false,
+            Effect::Reads => !args.get(1).is_some_and(|&view| self.read_only_view(view)),
+            Effect::Writes => true,
+        }
+    }
+
+    /// Whether `view` is a handle annotated in place as no UAV (bit 12 of the first word of
+    /// its properties clear).
+    fn read_only_view(&self, view: V) -> bool {
+        let Some(Op::Call(f, args)) = self.op_of(view) else {
+            return false;
+        };
+        if self.funcs[*f as usize].name != "dx.op.annotateHandle" {
+            return false;
+        }
+        let Some(&V::Const(props)) = args.get(2) else {
+            return false;
+        };
+        let Const::Aggregate(words) = &self.consts[props as usize].1 else {
+            return false;
+        };
+        words.first().and_then(|&w| self.int_k(V::Const(w))).is_some_and(|(bits, k)| bits == 32 && k & 0x1000 == 0)
     }
 
     // ---- control flow ([`DIAMONDS`], [`LINEAR`]) ----

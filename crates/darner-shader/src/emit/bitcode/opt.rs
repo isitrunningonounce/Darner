@@ -120,6 +120,9 @@ pub const GUARDS: u32 = 1 << 23;
 /// compares its index with the number of every register behind the first). Not in
 /// [`DEFAULT`].
 pub const VALUES: u32 = 1 << 24;
+/// The group barriers of a program in which no lane can have read or written a UAV before
+/// any of them ask for no UAV fence (mode 9 in place of 11). Not in [`DEFAULT`].
+pub const FENCES: u32 = 1 << 25;
 /// The extra passes ([`more`]): `DARNER_OPT_MORE`, on unless `0`, adds them all to what
 /// `DARNER_SHADER_OPT` gives.
 pub const MORE: u32 = WATERFALL
@@ -133,7 +136,8 @@ pub const MORE: u32 = WATERFALL
     | LINEAR
     | SELECT_TREES
     | BARRIERS
-    | VALUES;
+    | VALUES
+    | FENCES;
 /// The passes over the module.
 pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | MORE | LICM | GUARDS;
 /// Every pass.
@@ -779,9 +783,9 @@ impl Module {
     /// [`Self::optimise_in`] with any of [`MORE`]'s passes: the rounds as there, with the
     /// extra passes that join them after each ([`SELECT_TREES`], [`WIDE`], [`HEAP_HOIST`],
     /// [`WAVE_UNIFORM`], [`WATERFALL`], [`SCAN`], [`VALUES`]); then [`DIAMONDS`] and
-    /// [`LINEAR`]; then dead code; then [`NARROW`] and [`BARRIERS`]. (A function of its own, so
-    /// that without those bits none of them runs. The ballots of a constant are [`FOLD`]'s, so
-    /// they fold without those bits too: [`Self::wave_of_constant`].)
+    /// [`LINEAR`]; then dead code; then [`NARROW`], [`BARRIERS`] and [`FENCES`]. (A function of
+    /// its own, so that without those bits none of them runs. The ballots of a constant are
+    /// [`FOLD`]'s, so they fold without those bits too: [`Self::wave_of_constant`].)
     fn optimise_more(&mut self, passes: u32, wave32: bool) {
         let in_rounds = passes & (SELECT_TREES | WIDE | HEAP_HOIST | WAVE_UNIFORM | WATERFALL | SCAN | VALUES);
         let mut dead_clean = false;
@@ -831,7 +835,7 @@ impl Module {
             self.drop_unused_functions();
             self.drop_unused_tables();
         }
-        if passes & (NARROW | BARRIERS) != 0 {
+        if passes & (NARROW | BARRIERS | FENCES) != 0 {
             self.more_last(passes);
         }
         // An extra pass can take the last call of a function away; its declaration, left,

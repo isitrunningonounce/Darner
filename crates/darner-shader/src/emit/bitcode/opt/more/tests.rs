@@ -4,14 +4,15 @@
 
 use super::super::super::{Attr, Bin, Cast, Const, Module, Op, Term, V, pred};
 use super::super::{
-    ALL, BARRIERS, CFG, DEAD, DEFAULT, DIAMONDS, FOLD, GUARDS, HEAP_HOIST, LINEAR, LOADS, MORE, NARROW, REUSE, SCAN,
+    ALL, BARRIERS, CFG, DEAD, DEFAULT, DIAMONDS, FENCES, FOLD, GUARDS, HEAP_HOIST, LINEAR, LOADS, MORE, NARROW, REUSE, SCAN,
     SELECT_TREES, VALUES, WATERFALL, WAVE_UNIFORM, WIDE, mask, signed,
 };
 use crate::emit::shader::Shader;
 
 /// Every bit of [`MORE`], one by one.
-const BITS: [u32; 12] =
-    [WATERFALL, WIDE, SCAN, HEAP_HOIST, WAVE_UNIFORM, NARROW, CFG, DIAMONDS, LINEAR, SELECT_TREES, BARRIERS, VALUES];
+const BITS: [u32; 13] = [
+    WATERFALL, WIDE, SCAN, HEAP_HOIST, WAVE_UNIFORM, NARROW, CFG, DIAMONDS, LINEAR, SELECT_TREES, BARRIERS, VALUES, FENCES,
+];
 
 #[test]
 fn the_bits_are_the_extra_passes_and_none_is_in_the_default() {
@@ -1734,6 +1735,362 @@ fn every_pass_on_writes_dxil_the_validator_takes() {
         let mut copy = dxil.clone();
         v.validate(&mut copy).unwrap_or_else(|e| panic!("pass {bit:#x}: DXIL validation failed: {e}"));
     }
+}
+
+// ---- UAV fences ----
+
+/// A barrier of `mode` in block `b`. (The kit comes last here and below: `k.b` and its
+/// functions are read before it is borrowed.)
+fn fence(b: usize, mode: u32, k: &mut Kit) {
+    let (op80, mode) = (k.m.i32(80), k.m.i32(mode));
+    fence_of(b, op80, mode, k);
+}
+
+fn fence_of(b: usize, op80: V, mode: V, k: &mut Kit) {
+    let i32t = k.m.int(32);
+    let void = k.m.void();
+    let fty = k.m.func_ty(void, vec![i32t, i32t]);
+    k.m.ptr(fty);
+    let barrier = k.m.function("dx.op.barrier", fty, Some(Attr::NoDuplicate), false);
+    k.m.call(b, barrier, vec![op80, mode]);
+}
+
+/// A call of `f` (one of the kit's functions) in block `b`.
+fn touch(b: usize, f: V, k: &mut Kit) {
+    let zero = k.m.i32(0);
+    k.m.call(b, f, vec![zero, zero]);
+}
+
+/// Ends block `b` with a branch on a value no pass knows.
+fn fork(b: usize, t: usize, f: usize, k: &mut Kit) {
+    let zero = k.m.i32(0);
+    let x = k.m.call(b, k.pure, vec![zero, zero]);
+    let c = k.m.cmp(b, pred::EQ, x, zero);
+    k.m.terminate(b, Term::CondBr(c, t, f));
+}
+
+/// The barriers' modes, block by block (`u32::MAX`: not a constant).
+fn modes(m: &Module) -> Vec<u32> {
+    m.blocks
+        .iter()
+        .flat_map(|blk| &blk.body)
+        .filter(|&&i| m.is_barrier(i))
+        .map(|&i| m.barrier_mode(i).unwrap_or(u32::MAX))
+        .collect()
+}
+
+/// The modes after [`FENCES`] alone of the program `build` makes (which ends its own blocks).
+fn fenced(build: impl Fn(&mut Kit)) -> Vec<u32> {
+    let mut k = kit();
+    build(&mut k);
+    k.m.optimise(FENCES);
+    modes(&k.m)
+}
+
+#[test]
+fn a_uav_fence_stays_only_after_an_access() {
+    // no access at all
+    assert_eq!(fenced(|k| {
+        fence(k.b, 11, k);
+        k.m.terminate(k.b, Term::Ret);
+    }), [9]);
+    // a write after
+    assert_eq!(fenced(|k| {
+        fence(k.b, 11, k);
+        touch(k.b, k.writes, k);
+        k.m.terminate(k.b, Term::Ret);
+    }), [9]);
+    // a write before
+    assert_eq!(fenced(|k| {
+        touch(k.b, k.writes, k);
+        fence(k.b, 11, k);
+        k.m.terminate(k.b, Term::Ret);
+    }), [11]);
+    // a read before, through a view not known to be read-only: a lane may write after the
+    // fence what another read before it
+    assert_eq!(fenced(|k| {
+        touch(k.b, k.reads, k);
+        fence(k.b, 11, k);
+        touch(k.b, k.writes, k);
+        k.m.terminate(k.b, Term::Ret);
+    }), [11]);
+    // a write between two: both stay
+    assert_eq!(fenced(|k| {
+        fence(k.b, 11, k);
+        touch(k.b, k.writes, k);
+        fence(k.b, 11, k);
+        k.m.terminate(k.b, Term::Ret);
+    }), [11, 11]);
+}
+
+/// Without the bit, the other passes that look at barriers leave the fence.
+#[test]
+fn a_uav_fence_stays_without_the_bit() {
+    let mut k = kit();
+    fence(k.b, 11, &mut k);
+    k.m.terminate(k.b, Term::Ret);
+    k.m.optimise(DEAD | (MORE & !FENCES));
+    assert_eq!(modes(&k.m), [11]);
+}
+
+#[test]
+fn a_write_in_one_branch_keeps_the_fence_after_the_join() {
+    // entry -> (left | right) -> join: `left` writes, the fence is in `join`
+    let diamond = |fences: [usize; 2]| {
+        fenced(move |k| {
+            let (left, right, join) = (k.m.new_block(), k.m.new_block(), k.m.new_block());
+            fork(k.b, left, right, k);
+            touch(left, k.writes, k);
+            for b in fences {
+                if b != 0 {
+                    fence(b, 11, k);
+                }
+            }
+            k.m.terminate(left, Term::Br(join));
+            k.m.terminate(right, Term::Br(join));
+            k.m.terminate(join, Term::Ret);
+        })
+    };
+    // (the kit's own block is 0; left, right and join are 1, 2 and 3)
+    assert_eq!(diamond([3, 0]), [11], "after the join");
+    assert_eq!(diamond([2, 0]), [9], "in the arm that does not write");
+    assert_eq!(diamond([1, 0]), [11], "in the arm that writes");
+    // Lanes that meet one at each barrier: the one that wrote needs its fence, both keep it.
+    assert_eq!(diamond([1, 2]), [11, 11], "one in each arm");
+}
+
+#[test]
+fn a_write_in_a_loop_reaches_the_fences_of_its_next_round() {
+    // entry -> head -> latch -> (head | exit), with `fence` and `write` in the blocks named
+    // (0: entry, 1: head, 2: latch, 3: exit)
+    let looped = |at: usize, write: usize| {
+        fenced(move |k| {
+            let (head, latch, exit) = (k.m.new_block(), k.m.new_block(), k.m.new_block());
+            // (in a block that holds both, the fence is first)
+            fence(at, 11, k);
+            touch(write, k.writes, k);
+            k.m.terminate(k.b, Term::Br(head));
+            k.m.terminate(head, Term::Br(latch));
+            fork(latch, head, exit, k);
+            k.m.terminate(exit, Term::Ret);
+        })
+    };
+    assert_eq!(looped(1, 2), [11], "written later in the loop's body");
+    assert_eq!(looped(1, 1), [11], "written after the fence in its own block");
+    assert_eq!(looped(2, 1), [11], "written earlier in the loop's body");
+    assert_eq!(looped(1, 0), [11], "written before the loop");
+    assert_eq!(looped(3, 2), [11], "written in the loop, the fence after it");
+    assert_eq!(looped(0, 2), [9], "the fence before the loop");
+    assert_eq!(looped(1, 3), [9], "written after the loop");
+}
+
+/// Every way to write, and what the pass has never heard of. By-address stores are
+/// `rawBufferStore` too, through a page's view.
+#[test]
+fn every_kind_of_write_keeps_the_fence() {
+    for name in [
+        "dx.op.textureStore.f32",
+        "dx.op.textureStore.i32",
+        "dx.op.bufferStore.f32",
+        "dx.op.rawBufferStore.i32",
+        "dx.op.atomicBinOp.i32",
+        "dx.op.atomicBinOp.i64",
+        "dx.op.atomicCompareExchange.i32",
+        "dx.op.bufferUpdateCounter",
+        "dx.op.neverHeardOf",
+        "helper",
+    ] {
+        let modes = fenced(|k| {
+            let i32t = k.m.int(32);
+            let fty = k.m.func_ty(i32t, vec![i32t, i32t]);
+            let f = k.m.function(name, fty, Some(Attr::NoUnwind), false);
+            touch(k.b, f, k);
+            fence(k.b, 11, k);
+            k.m.terminate(k.b, Term::Ret);
+        });
+        assert_eq!(modes, [11], "{name}");
+    }
+}
+
+/// Group memory is not a UAV; its fence (bit 3) stays in both modes.
+#[test]
+fn a_group_memory_write_needs_no_uav_fence() {
+    assert_eq!(fenced(|k| {
+        let i32t = k.m.int(32);
+        let shared = k.m.global("shared", i32t, 3);
+        let one = k.m.i32(1);
+        k.m.store(k.b, shared, one);
+        fence(k.b, 11, k);
+        k.m.terminate(k.b, Term::Ret);
+    }), [9]);
+}
+
+#[test]
+fn barriers_of_other_modes_stay_as_they_are() {
+    assert_eq!(fenced(|k| {
+        for mode in [1, 2, 3, 8, 9, 10, 11] {
+            fence(k.b, mode, k);
+        }
+        k.m.terminate(k.b, Term::Ret);
+    }), [1, 2, 3, 8, 9, 10, 9]);
+    // A UAV fence of another mode after a write keeps the others too; a barrier without one
+    // does not.
+    for (mode, first) in [(3, 11), (5, 11), (9, 9), (1, 9)] {
+        assert_eq!(fenced(|k| {
+            fence(k.b, 11, k);
+            touch(k.b, k.writes, k);
+            fence(k.b, mode, k);
+            k.m.terminate(k.b, Term::Ret);
+        }), [first, mode]);
+    }
+    // A mode that is no constant: not known, all stay.
+    assert_eq!(fenced(|k| {
+        fence(k.b, 11, k);
+        let (zero, op80) = (k.m.i32(0), k.m.i32(80));
+        let x = k.m.call(k.b, k.pure, vec![zero, zero]);
+        fence_of(k.b, op80, x, k);
+        k.m.terminate(k.b, Term::Ret);
+    }), [11, u32::MAX]);
+}
+
+/// With [`BARRIERS`], the barrier that covers its neighbour is found first.
+#[test]
+fn barriers_in_a_row_are_joined_before_the_fence_goes() {
+    let mut k = kit();
+    for mode in [3, 11, 9] {
+        fence(k.b, mode, &mut k);
+    }
+    k.m.terminate(k.b, Term::Ret);
+    k.m.optimise(BARRIERS | FENCES);
+    assert_eq!(modes(&k.m), [9]);
+}
+
+/// A compute program with a raw read, a barrier of mode 11 and a raw write; the read through
+/// a read-only view or the UAV, the write before the barrier or after it.
+fn fence_shader(read_uav: bool, write_first: bool) -> Shader {
+    let mut s = Shader::new(false);
+    s.threads = Some([64, 1, 1]);
+    let b = s.entry;
+    let (i32t, void, res_ret) = (s.t.i32, s.t.void, s.t.res_ret);
+    let srv = s.root_srv_handle(0);
+    let uav = s.root_uav_handle(1);
+    let undef = s.m.undef(i32t);
+    let (k0, k4, k11, m1) = (s.m.i32(0), s.m.i32(4), s.m.i32(11), s.m.i8(1));
+    let tid = s.op(b, "flattenedThreadIdInGroup.i32", Attr::ReadNone, i32t, 96, &[]);
+    let from = if read_uav { uav } else { srv };
+    let r = s.op(b, "rawBufferLoad.f32", Attr::ReadOnly, res_ret, 139, &[from, k0, undef, m1, k4]);
+    let x = s.m.extract(b, r, 0);
+    let x = s.m.cast(b, Cast::Bitcast, x, i32t);
+    let at = s.m.bin(b, Bin::Mul, tid, k4);
+    let write = [uav, at, undef, x, undef, undef, undef, m1, k4];
+    if write_first {
+        s.op(b, "rawBufferStore.i32", Attr::NoUnwind, void, 140, &write);
+    }
+    s.op(b, "barrier", Attr::NoDuplicate, void, 80, &[k11]);
+    if !write_first {
+        s.op(b, "rawBufferStore.i32", Attr::NoUnwind, void, 140, &write);
+    }
+    s.m.terminate(b, Term::Ret);
+    s
+}
+
+#[test]
+fn a_read_counts_unless_its_view_is_read_only() {
+    for (read_uav, write_first, mode) in [(false, false, 9), (true, false, 11), (false, true, 11)] {
+        let mut s = fence_shader(read_uav, write_first);
+        s.m.optimise(DEFAULT | MORE);
+        assert_eq!(modes(&s.m), [mode], "UAV read {read_uav}, write first {write_first}");
+    }
+}
+
+/// Typed reads, by the calls and views the lowering makes: through a UAV they count, through a
+/// read-only view they do not.
+#[test]
+fn a_typed_read_of_a_uav_keeps_the_fence() {
+    // (kind 2: a 2D texture, 10: a typed buffer; 0x1000: a UAV; 0x409: four floats)
+    for (texture, uav, mode) in [(true, true, 11), (true, false, 9), (false, true, 11), (false, false, 9)] {
+        let mut s = Shader::new(false);
+        s.threads = Some([64, 1, 1]);
+        let b = s.entry;
+        let (i32t, void, res_ret) = (s.t.i32, s.t.void, s.t.res_ret);
+        let undef = s.m.undef(i32t);
+        let (k0, k11) = (s.m.i32(0), s.m.i32(11));
+        let kind = (if texture { 2 } else { 10 }) | (if uav { 0x1000 } else { 0 });
+        let view = s.heap_handle(b, k0, false, false, (kind, 0x409));
+        if texture {
+            let mip = if uav { undef } else { k0 };
+            let args = [view, mip, k0, k0, undef, undef, undef, undef];
+            s.op(b, "textureLoad.f32", Attr::ReadOnly, res_ret, 66, &args);
+        } else {
+            s.op(b, "bufferLoad.f32", Attr::ReadOnly, res_ret, 68, &[view, k0, undef]);
+        }
+        s.op(b, "barrier", Attr::NoDuplicate, void, 80, &[k11]);
+        s.m.terminate(b, Term::Ret);
+        s.m.optimise(FENCES);
+        assert_eq!(modes(&s.m), [mode], "texture {texture}, UAV {uav}");
+    }
+}
+
+/// A view that comes from a join is not looked into: a read through it counts, though both
+/// sides are read-only here.
+#[test]
+fn a_read_through_a_view_from_a_join_keeps_the_fence() {
+    let mut s = Shader::new(false);
+    s.threads = Some([64, 1, 1]);
+    let b = s.entry;
+    let (i32t, i1t, void, res_ret, handle) = (s.t.i32, s.m.int(1), s.t.void, s.t.res_ret, s.t.handle);
+    let (one, other) = (s.root_srv_handle(0), s.root_srv_handle(1));
+    let undef = s.m.undef(i32t);
+    let (k0, k4, k11, m1) = (s.m.i32(0), s.m.i32(4), s.m.i32(11), s.m.i8(1));
+    let c = s.m.undef(i1t);
+    let (left, right, join) = (s.m.new_block(), s.m.new_block(), s.m.new_block());
+    s.m.terminate(b, Term::CondBr(c, left, right));
+    s.m.terminate(left, Term::Br(join));
+    s.m.terminate(right, Term::Br(join));
+    let view = s.m.phi(join, handle);
+    s.m.set_phi(view, vec![(one, left), (other, right)]);
+    s.op(join, "rawBufferLoad.f32", Attr::ReadOnly, res_ret, 139, &[view, k0, undef, m1, k4]);
+    s.op(join, "barrier", Attr::NoDuplicate, void, 80, &[k11]);
+    s.m.terminate(join, Term::Ret);
+    s.m.optimise(FENCES);
+    assert_eq!(modes(&s.m), [11]);
+}
+
+/// A block no lane comes to: its write counts nowhere, not in the block it jumps to either, its
+/// own fence after the write holds back no other, and is left as it is.
+#[test]
+fn a_block_nothing_reaches_does_not_count() {
+    assert_eq!(fenced(|k| {
+        let (dead, join) = (k.m.new_block(), k.m.new_block());
+        fence(k.b, 11, k);
+        k.m.terminate(k.b, Term::Br(join));
+        touch(dead, k.writes, k);
+        fence(dead, 11, k);
+        k.m.terminate(dead, Term::Br(join));
+        fence(join, 11, k);
+        k.m.terminate(join, Term::Ret);
+    }), [9, 11, 9]);
+}
+
+/// The finished program: another one with the bit only where the fence goes, and one the
+/// validator takes.
+#[test]
+fn a_program_without_its_uav_fence_validates() {
+    let finish = |passes: u32, write_first: bool| {
+        let was = crate::emit::TEST_SHADER_OPT.replace(Some(passes));
+        let dxil = fence_shader(false, write_first).finish();
+        crate::emit::TEST_SHADER_OPT.set(was);
+        dxil
+    };
+    let others = DEFAULT | (MORE & !FENCES);
+    assert_eq!(finish(others, true), finish(DEFAULT | MORE, true));
+    let mut dxil = finish(DEFAULT | MORE, false);
+    assert_ne!(finish(others, false), dxil);
+    let Ok(mut v) = crate::emit::validator::Validator::load(crate::emit::validator::Validator::default_path().as_deref()) else {
+        eprintln!("no dxil.dll: not validated");
+        return;
+    };
+    v.validate(&mut dxil).unwrap_or_else(|e| panic!("DXIL validation failed: {e}"));
 }
 
 // ---- the switches ----
