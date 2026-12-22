@@ -1352,3 +1352,20 @@ fn unset_gives_the_default_passes_and_the_extra_ones() {
     assert_eq!(finished(DEFAULT | MORE), unset, "the switches unset give the default passes and the extra ones");
     assert_ne!(default, unset);
 }
+
+/// `UMin(x, k)` goes where `x` cannot pass `k`, and stays where it can.
+#[test]
+fn a_clamp_that_never_acts_goes() {
+    for (mask, stays) in [(0x7fff_ffc0u32, 0), (0x7fff_ffff, 1), (0xffff_ffff, 1)] {
+        let mut k = kit();
+        let (umin, limit, zero, m) = (k.m.i32(40), k.m.i32(0x7fff_ffc0), k.m.i32(0), k.m.i32(mask));
+        let x = k.m.call(k.b, k.reads, vec![zero, zero]);
+        let x = k.m.bin(k.b, Bin::And, x, m);
+        let at = k.m.call(k.b, k.pure, vec![umin, x, limit]);
+        k.m.call(k.b, k.writes, vec![at, zero]);
+        k.m.terminate(k.b, Term::Ret);
+        k.m.optimise(DEAD | NARROW);
+        assert_eq!(calls(&k.m, k.b, "dx.op.binary.i32"), stays, "{mask:#x}");
+        assert_eq!(calls(&k.m, k.b, "dx.op.bufferStore.i32"), 1);
+    }
+}

@@ -73,9 +73,36 @@ impl Module {
         }
         if passes & NARROW != 0 {
             self.narrow_raw_loads();
+            self.drop_idle_clamps();
         }
         if passes & BARRIERS != 0 {
             self.dedup_barriers();
+        }
+    }
+
+    /// Takes off each `UMin(x, k)` whose `x` is at most `k` anyway ([`Module::upper_bound`]):
+    /// most are the 2 GiB clamp of a raw buffer's address. Last, as other passes know an
+    /// address by its clamp.
+    fn drop_idle_clamps(&mut self) {
+        let mut repl = vec![None; self.insts.len()];
+        let mut any = false;
+        for b in &self.blocks {
+            for &i in &b.body {
+                if let Some((x, k)) = self.umin_limit(&self.insts[i as usize].op)
+                    && self.upper_bound(x, 8) <= k
+                {
+                    repl[i as usize] = Some(x);
+                    any = true;
+                }
+            }
+        }
+        if any {
+            for b in &mut self.blocks {
+                b.body.retain(|&i| repl[i as usize].is_none());
+            }
+            self.rewrite_values(&repl);
+            // (A declaration without a call is refused by the validator.)
+            self.drop_unused_functions();
         }
     }
 
