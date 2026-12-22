@@ -6202,6 +6202,31 @@ fn across(
     (shared, (latest > 0).then_some((latest, found)))
 }
 
+/// The lists of frame generation's sent while the card may still have been
+/// running compute flights, and those of them the graphics queue was told
+/// to wait for such a flight for ([`Host::run_own`]), since the report's
+/// last line.
+pub(crate) static OWN_BEHIND: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// The compute queue's fence value a list of frame generation's that
+/// touches `own` runs behind ([`Host::run_own`]): that of the newest of
+/// `flights` (oldest first) that shares something with it ([`meet`]) or of
+/// which it is not known what it touches; 0 if there is none, which asks
+/// for no wait.
+///
+/// Not [`across`], which also waits for flights that name none of these
+/// textures: [`bracketed`] for what a list may reach through a view picked
+/// from a heap, and this list names all it uses; [`untold`] for what a
+/// flight may read so. A flight that reads the shown picture only through
+/// such a view is therefore not waited for.
+fn own_behind(own: &Touch, flights: &[(u64, Option<&Touch>)]) -> u64 {
+    flights
+        .iter()
+        .rev()
+        .find(|(_, other)| other.is_none_or(|other| meet(own, other).order))
+        .map_or(0, |&(fence, _)| fence)
+}
+
 /// Whether `ranges` (sorted and joined, of one host copy) meet any of
 /// `other`'s.
 fn ranges_meet(ranges: &[(usize, usize)], other: &[(usize, usize)]) -> bool {
@@ -11184,8 +11209,37 @@ impl Host {
     /// reads the texture the title presents and textures of the caller's
     /// own, and writes those and the swap chain's buffer: nothing a flight
     /// lands, so it is no flight and nothing settles for it.
-    pub(crate) fn run_own(&self, list: &ID3D12GraphicsCommandList, fence: &ID3D12Fence, value: u64) -> windows::core::Result<()> {
+    ///
+    /// `textures` are the title textures it reads, writes or takes to
+    /// another layout (by host copy): it runs behind the compute flights in
+    /// the air that touch one of them ([`own_behind`]), and waits for no
+    /// other. Compute work sent later does not wait for this list, as it is
+    /// no flight: the title presents its pictures in turn and writes one
+    /// again only frames after it was shown.
+    pub(crate) fn run_own(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        fence: &ID3D12Fence,
+        value: u64,
+        textures: impl IntoIterator<Item = usize>,
+    ) -> windows::core::Result<()> {
+        use crate::queues::{COMPUTE, GRAPHICS};
+        // (Before the lock below, which it takes itself.)
         self.wait_graphics_for_present_queue();
+        // No submission goes between the look at the flights and the list.
+        let _submitted = self.submitted.lock().unwrap_or_else(|e| e.into_inner());
+        if self.signalled[COMPUTE].load(Ordering::Acquire) > 0 {
+            let mut touch = Touch::default();
+            for key in textures {
+                touch.textures.insert(key, TexUse { write: false, bracket: true });
+            }
+            // (None: the card has run all that was sent to the compute queue.)
+            if let Some(behind) = self.flights(COMPUTE, 0, |flights, _| own_behind(&touch, flights)) {
+                let waited = self.order(GRAPHICS, behind, crate::queues::WHY_SHARED);
+                OWN_BEHIND[0].fetch_add(1, Ordering::Relaxed);
+                OWN_BEHIND[1].fetch_add(u64::from(waited), Ordering::Relaxed);
+            }
+        }
         // SAFETY: a closed list, our queue and the caller's fence.
         unsafe {
             self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
@@ -20231,6 +20285,38 @@ mod lazy_touch_and_submit_tests {
         let second = touch.get_or_build(|_, _| panic!("builder must not run twice"));
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert!(std::ptr::eq(first, second));
+    }
+
+    #[test]
+    fn frame_generations_list_waits_only_for_compute_work_on_its_own_textures() {
+        const SHOWN: usize = 0x1000;
+        const PLANE: usize = 0x2000;
+        const OTHER: usize = 0x3000;
+        let touch = |key: usize, write: bool, bracket: bool| {
+            let mut t = Touch::default();
+            t.textures.insert(key, TexUse { write, bracket });
+            t
+        };
+        let mut own = touch(SHOWN, false, true);
+        own.textures.insert(PLANE, TexUse { write: false, bracket: true });
+        let writes_shown = touch(SHOWN, true, false);
+        let reads_plane = touch(PLANE, false, false);
+        let writes_other = touch(OTHER, true, false);
+        let copies_other_back = touch(OTHER, false, true);
+
+        assert_eq!(own_behind(&own, &[]), 0);
+        assert_eq!(own_behind(&own, &[(5, Some(&writes_shown))]), 5);
+        // A read too: the list takes the plane to another layout.
+        assert_eq!(own_behind(&own, &[(5, Some(&reads_plane))]), 5);
+        // The newest that shares something, not the newest.
+        let flights = [(5, Some(&writes_shown)), (6, Some(&reads_plane)), (7, Some(&writes_other))];
+        assert_eq!(own_behind(&own, &flights), 6);
+        // None names a texture of the list's: no wait, though the title's own lists would.
+        assert_eq!(own_behind(&own, &[(5, Some(&writes_other)), (6, Some(&copies_other_back))]), 0);
+        assert!(untold(&own, &writes_other) > 0);
+        assert!(bracketed(&own, &copies_other_back, 0) > 0);
+        // Not known what it touches: behind it.
+        assert_eq!(own_behind(&own, &[(5, None), (6, Some(&writes_other))]), 5);
     }
 
     #[test]

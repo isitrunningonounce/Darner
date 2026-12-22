@@ -824,8 +824,8 @@ enum Step {
     Refused,
     /// Only the library's own API has it, which needs Streamline's device and swap chain.
     NeedsStreamline,
-    /// The picture is not of the output's size.
-    OtherSize,
+    /// The picture has several samples a pixel; the pass takes one.
+    Multisampled,
     /// No depth and motion vectors of a new frame: a menu, a movie, a loading screen.
     NoInputs,
     Run,
@@ -857,8 +857,8 @@ impl Session {
     }
 
     /// What a present does with the pass for `key`: whether frames are handed to it at all
-    /// (`delivered`, [`delivered()`]), whether the library's own API may run (`streamline`), whether the picture is of the output's
-    /// size (`fits`), and the serial of the inputs that came, if any. Nothing is made before it says [`Step::Run`].
+    /// (`delivered`, [`delivered()`]), whether the library's own API may run (`streamline`), whether the picture is one the
+    /// pass takes (`fits`: one sample a pixel; its size is the output's by what the caller hands in), and the serial of the inputs that came, if any. Nothing is made before it says [`Step::Run`].
     fn step(&self, key: Key, delivered: bool, streamline: bool, fits: bool, inputs: Option<u64>) -> Step {
         if !delivered {
             Step::NotDelivered
@@ -867,7 +867,7 @@ impl Session {
         } else if !streamline && self.core_refused.as_ref().is_some_and(|c| c.key == key && c.direct) {
             Step::NeedsStreamline
         } else if !fits {
-            Step::OtherSize
+            Step::Multisampled
         } else if inputs.is_none_or(|serial| serial == self.serial) {
             Step::NoInputs
         } else {
@@ -1197,8 +1197,8 @@ pub(crate) fn at_present(
             return;
         }
         Step::NeedsStreamline => return say(&mut session, NEEDS_STREAMLINE, false),
-        Step::OtherSize => {
-            let text = format!("the picture is {}x{}, not the output's {}x{}; left as it is", desc.Width, desc.Height, size[0], size[1]);
+        Step::Multisampled => {
+            let text = format!("the picture has {} samples a pixel and the pass takes one; left as it is", desc.SampleDesc.Count);
             return say(&mut session, &text, false);
         }
         Step::NoInputs => {
@@ -1557,11 +1557,11 @@ mod when_tests {
     }
 
     #[test]
-    fn a_picture_of_another_size_cannot_run_but_a_refusal_keeps_its_reason() {
+    fn a_multisampled_picture_cannot_run_but_a_refusal_keeps_its_reason() {
         let step = Session::NEW.step(KEY, true, true, false, Some(7));
-        assert_eq!(step, Step::OtherSize);
+        assert_eq!(step, Step::Multisampled);
         assert!(!step.can_run());
-        assert_eq!(Session::NEW.step(KEY, true, true, false, None), Step::OtherSize);
+        assert_eq!(Session::NEW.step(KEY, true, true, false, None), Step::Multisampled);
         let refused = Session { refused: Some((KEY, "no file".into())), ..Session::NEW };
         assert_eq!(refused.step(KEY, true, true, false, Some(7)), Step::Refused);
     }

@@ -532,6 +532,13 @@ fn hold<T: Send + 'static>(thing: T) {
     LEAVING.lock().unwrap_or_else(|e| e.into_inner()).hold(thing);
 }
 
+/// The generation's list did not run after all: a feature it was to make was never made on
+/// the card, so the pass goes and the next frame makes another.
+pub(crate) fn not_run() {
+    let mut session = GEN_SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    LEAVING.lock().unwrap_or_else(|e| e.into_inner()).take(&mut session.pass);
+}
+
 fn create(ngx: &Ngx, list: &ID3D12GraphicsCommandList, size: [u32; 2]) -> Result<Feature, String> {
     let _guard = lock();
     let mut params = std::ptr::null_mut();

@@ -1484,10 +1484,12 @@ impl Presenting {
     /// signals our fence behind it. False if there was no list or it did
     /// not run. The card's time in the list goes under `name` up to where
     /// `record` marks another (`crate::cardzones::OwnerLanded::mark`).
+    /// `textures`: the title textures the list uses ([`Host::run_own`]).
     fn run(
         &mut self,
         host: &Host,
         name: &'static str,
+        textures: impl IntoIterator<Item = usize>,
         record: impl FnOnce(&ID3D12GraphicsCommandList, &crate::cardzones::OwnerLanded),
     ) -> bool {
         let (finished, _) = self.reclaim();
@@ -1534,7 +1536,7 @@ impl Presenting {
                 record(&own.list, &own.zones);
                 own.zones.close(host, &own.list);
                 own.list.Close()?;
-                host.run_own(&own.list, &self.fence, self.sent + 1)
+                host.run_own(&own.list, &self.fence, self.sent + 1, textures)
             })()
         };
         match ran {
@@ -2470,7 +2472,8 @@ pub(crate) fn present(
     // The colour without the interface is only wanted where the interface is no
     // plane of the present ([`crate::hudless`]).
     let hudless = if over.is_empty() { hudless } else { None };
-    let ran = p.run(host, CARD_KEPT, |list, zones| {
+    let used = std::iter::once(shown).chain(over.iter().map(|plane| plane.0)).map(|t| std::ptr::from_ref(t) as usize);
+    let ran = p.run(host, CARD_KEPT, used, |list, zones| {
         // The neural pass first: the picture kept and generated from is its result.
         crate::dlss::neural::at_present(host, list, shown, size, &|name| zones.mark(list, name.unwrap_or(CARD_KEPT)));
         if feature.is_none() {
@@ -2659,6 +2662,7 @@ pub(crate) fn present(
     if !ran {
         // (The caller's list, which runs behind those before it, takes the pass along.)
         crate::dlss::neural::not_run();
+        crate::dlss::framewarp::not_run();
     } else {
         for left in [crate::dlss::neural::left(), crate::sharpen::left()].into_iter().flatten() {
             p.retire(left);
@@ -2888,7 +2892,8 @@ pub(crate) fn report(frames: f64) {
          for no submitted dispatch, {:.2} for no camera, {:.2} read back at once, {:.2} failed with DLSS and \
          {:.2} with FSR (generation, feature or list), {:.2} resets, {:.2} of its own pictures shown late (the \
          next frame was there), {:.2} generated pictures let go; {} inputs of lists never submitted; since the \
-         start {} DLSS features and {} FSR contexts made, {} input copy pairs",
+         start {} DLSS features and {} FSR contexts made, {} input copy pairs; of its lists sent while compute \
+         work was in the air ({:.2} per frame), {:.2} waited for such work on the shown picture or a plane",
         match (running(), generated_each()) {
             (Some(generator), n) if n != 0 => format!("{} {}x", generator.name(), n + 1),
             _ => "off".to_owned(),
@@ -2910,6 +2915,8 @@ pub(crate) fn report(frames: f64) {
         FEATURES[dlss].load(Relaxed),
         FEATURES[fsr].load(Relaxed),
         COPIES_MADE.load(Relaxed),
+        take(&crate::host::OWN_BEHIND[0]) / frames,
+        take(&crate::host::OWN_BEHIND[1]) / frames,
     );
 }
 
