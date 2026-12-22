@@ -3296,6 +3296,67 @@ impl State {
         self.set_again(list);
     }
 
+    /// The list's descriptor heaps were replaced by a clear of ours
+    /// (`crate::poolfresh::clear`), and with them the tables its root arguments
+    /// name: the next draw or dispatch sets heaps, root signature and pipeline
+    /// again. Nothing else of the list's state changed.
+    pub(crate) fn heaps_lost(&mut self) {
+        self.host_heaps = [0; 2];
+        self.host_roots = [0; 2];
+        self.host_pipeline = 0;
+    }
+
+    /// The title textures the bound pipeline's programs write through their
+    /// tables, each with its entry's offset in the table (in dwords).
+    fn images_written(&self, compute: bool) -> impl Iterator<Item = (u32, usize)> + '_ {
+        crate::pipeline::image_writes(self.pipeline as This).filter_map(move |(slot, offset)| {
+            let Some(&Root::Table(table)) = self.roots_ref(compute).get(usize::from(slot)) else { return None };
+            let resource = match crate::descriptor::view(table + u64::from(offset) * 4)? {
+                View::Unordered(resource, ..) => resource,
+                // (The texture the title made at the view's address.)
+                View::Placed(true, _, desc) => {
+                    crate::resource::target_at(u64::from(desc[10]) | u64::from(desc[11]) << 32)?
+                }
+                _ => return None,
+            };
+            Some((offset, resource))
+        })
+    }
+
+    /// Diagnostics: a dispatch is asked; the glass resolve's outputs are named
+    /// (`crate::poolfresh::glass`).
+    #[cfg(feature = "diagnostics")]
+    fn name_glass_outputs(&self) {
+        if crate::poolfresh::any() && crate::pipeline::is_glass_resolve(self.pipeline as This) {
+            for (offset, resource) in self.images_written(true) {
+                crate::poolfresh::glass::asked(resource, offset);
+            }
+        }
+    }
+
+    /// The draw or dispatch the title asks here is left out or dropped: the
+    /// textures it would have written are noted, those in shared memory, to be
+    /// cleared where the title takes them into use (`crate::poolfresh`). A
+    /// draw's depth target is not.
+    fn left_unwritten(&self, compute: bool) {
+        self.unwritten_by(compute, crate::pipeline::never_runs(self.pipeline as This));
+    }
+
+    /// As [`State::left_unwritten`], of a pass that `never` runs or one dropped.
+    fn unwritten_by(&self, compute: bool, never: bool) {
+        if !crate::poolfresh::any() {
+            return;
+        }
+        for (_, resource) in self.images_written(compute) {
+            crate::poolfresh::left_unwritten(resource, never);
+        }
+        if !compute {
+            for &target in &self.targets {
+                crate::poolfresh::left_unwritten(target, never);
+            }
+        }
+    }
+
     /// Something not of ours recorded into `list` and left it in a state of
     /// its own (NGX, `crate::dlss`): as for a new list ([`Self::replay`]),
     /// the next draw or dispatch sets the heaps, root signatures and
@@ -3513,6 +3574,14 @@ impl State {
 
     /// As [`State::prepare`], for draws (`mesh` false) or mesh dispatches.
     fn prepare_for(&mut self, list: &HostList, indexed: bool, mesh: bool) -> bool {
+        let ready = self.prepared(list, indexed, mesh);
+        if !ready {
+            self.left_unwritten(false);
+        }
+        ready
+    }
+
+    fn prepared(&mut self, list: &HostList, indexed: bool, mesh: bool) -> bool {
         if crate::pipeline::is_skipped(self.pipeline as This) {
             return false;
         }
@@ -4651,10 +4720,13 @@ impl State {
     /// (`DispatchX` with the hardware's `USE_THREAD_DIMENSIONS`), else
     /// thread groups.
     pub(crate) fn dispatch(&mut self, list: &HostList, x: u32, y: u32, z: u32, threads: bool) {
+        #[cfg(feature = "diagnostics")]
+        self.name_glass_outputs();
         if crate::pipeline::is_skipped(self.pipeline as This) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             #[cfg(feature = "diagnostics")]
             crate::pipeline::note_drop(self.pipeline as This);
+            self.left_unwritten(true);
             return;
         }
         // The console's structure builder never runs (`crate::bvh`): reached only with its
@@ -4680,6 +4752,7 @@ impl State {
                 crate::pipeline::note_drop(self.pipeline as This);
                 self.list_dropped_roots([x, y, z]);
             }
+            self.left_unwritten(true);
             return;
         };
         if !p.compute {
@@ -4688,11 +4761,14 @@ impl State {
         }
         if self.sky_miss_left_out(p) {
             once!("reflections' miss program left out for opaque surfaces: ray tracing off (DARNER_RAYMISS_KEEP=1 runs it)");
-            self.clear_miss_image(list, p);
+            if !self.clear_miss_image(list, p) {
+                self.unwritten_by(true, true);
+            }
             return;
         }
         if !self.bind(list, p, true) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
+            self.left_unwritten(true);
             return;
         }
         let asked = [x, y, z];
@@ -7394,6 +7470,10 @@ impl State {
         // vertices as they are; any other gets its rectangles expanded.
         let rects = self.topology == RECTANGLES && !self.completes_rects();
         let ran = ready && (!rects || self.rectangles(list, vertices, first));
+        // (One that was not ready is noted by then.)
+        if ready && !ran {
+            self.left_unwritten(false);
+        }
         if rects {
             // (the expansion set vertex buffers of its own on the host list)
             self.input_vertex = None;
@@ -7722,6 +7802,7 @@ impl State {
         let lost = self.topology == RECTANGLES && !self.completes_rects();
         if lost {
             once!("rectangles: indexed ones not drawn");
+            self.left_unwritten(false);
         }
         if crate::hudless::wanted() {
             self.before_shown_target(list, false);
@@ -7785,9 +7866,37 @@ impl State {
     pub(crate) fn execute_indirect(
         &mut self,
         list: &HostList,
+        what: (u32, u32, u32),
+        arguments: u64,
+        count: Option<u64>,
+    ) -> bool {
+        const DISPATCH: u32 = 2;
+        let compute = what.0 == DISPATCH;
+        #[cfg(feature = "diagnostics")]
+        if compute {
+            self.name_glass_outputs();
+        }
+        let mut miss_cleared = None;
+        let ran = self.run_indirect(list, what, arguments, count, &mut miss_cleared);
+        if !ran {
+            match miss_cleared {
+                Some(true) => {}
+                Some(false) => self.unwritten_by(true, true),
+                None => self.left_unwritten(compute),
+            }
+        }
+        ran
+    }
+
+    /// [`State::execute_indirect`]'s work. `miss_cleared`: set where the
+    /// reflections' miss program is left out, to whether its image was cleared.
+    fn run_indirect(
+        &mut self,
+        list: &HostList,
         (kind, stride, max): (u32, u32, u32),
         arguments: u64,
         count: Option<u64>,
+        miss_cleared: &mut Option<bool>,
     ) -> bool {
         // Skip before the argument clamp can mutate the indirect buffer.
         if crate::pipeline::is_skipped(self.pipeline as This) {
@@ -7847,7 +7956,7 @@ impl State {
         }
         if kind == DISPATCH && self.sky_miss_left_out(p) {
             once!("reflections' miss program left out for opaque surfaces: ray tracing off (DARNER_RAYMISS_KEEP=1 runs it)");
-            self.clear_miss_image(list, p);
+            *miss_cleared = Some(self.clear_miss_image(list, p));
             return false;
         }
         let len = u64::from(stride) * u64::from(max.max(1));

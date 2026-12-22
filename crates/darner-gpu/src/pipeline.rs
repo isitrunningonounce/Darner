@@ -69,6 +69,8 @@ pub(crate) struct Shader {
     plain: [OnceLock<Option<Translated>>; 2],
     /// Its part in the stand-ins for traced light (`crate::ambient`, `crate::mirror`).
     pub(crate) lighting: crate::ambient::Parts,
+    /// [`Shader::image_writes`].
+    image_writes: OnceLock<Vec<(u8, u32)>>,
 }
 
 impl std::fmt::Debug for Shader {
@@ -123,6 +125,7 @@ fn shader_hashed(stage: &'static str, bytes: &[u8], full: blake3::Hash) -> Arc<S
                 quad: OnceLock::new(),
                 plain: Default::default(),
                 lighting: crate::ambient::Parts::of(stage, bytes),
+                image_writes: OnceLock::new(),
             })
         })
         .clone()
@@ -168,6 +171,26 @@ pub(crate) struct Translated {
 }
 
 impl Shader {
+    /// The table entries (root slot, dword in the table) the program reads as
+    /// unordered access, if it can store to textures: from its console code
+    /// alone, with no translation, so also for a program that is left out or
+    /// still being made. Entries picked from the heap by index are not seen.
+    fn image_writes(&self) -> &[(u8, u32)] {
+        self.image_writes.get_or_init(|| {
+            use darner_shader::{Container, FourCC, ResourceType, RootType};
+            let Ok(c) = Container::parse(&self.container) else { return Vec::new() };
+            let Some(part) = c.part(FourCC::DXIL) else { return Vec::new() };
+            darner_shader::native_programs(part.data)
+                .unwrap_or_default()
+                .iter()
+                .filter(|p| stores_images(p))
+                .flat_map(|p| p.used.iter())
+                .filter(|u| u.kind == ResourceType::Uav && u.root == RootType::Table)
+                .map(|u| (u.slot, u.table_offset_dwords))
+                .collect()
+        })
+    }
+
     /// Its translation, or with `quad` its quad mask variant; with `plain`, one that reads its
     /// tables' constants through the tables' lists, never through root constant buffers
     /// (`HostShader::rooted`): for a pipeline whose root signature has no room for them.
@@ -445,6 +468,7 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         quad: OnceLock::new(),
         plain: Default::default(),
         lighting: Default::default(),
+        image_writes: OnceLock::new(),
     }))
 }
 
@@ -731,6 +755,25 @@ fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
         .iter()
         .find(|shader| hashes.contains(&shader.hash))
         .map(|shader| shader.hash.as_str())
+}
+
+/// The table entries the programs of `this` write textures through
+/// ([`Shader::image_writes`]).
+pub(crate) fn image_writes<'a>(this: This) -> impl Iterator<Item = (u8, u32)> + 'a {
+    let shaders: &'a [Arc<Shader>] = if this.is_null() { &[] } else { &pipeline(this).shaders };
+    shaders.iter().flat_map(|s| s.image_writes().iter().copied())
+}
+
+/// Whether `this` is the glass resolve (`crate::lighting_passes`).
+#[cfg(feature = "diagnostics")]
+pub(crate) fn is_glass_resolve(this: This) -> bool {
+    !this.is_null() && pipeline(this).shaders.iter().any(|s| s.hash == crate::lighting_passes::GLASS_RESOLVE)
+}
+
+/// Whether `this` never runs on the host: left out by a switch or a rule, or
+/// its host pipeline could not be made. One still being made is none.
+pub(crate) fn never_runs(this: This) -> bool {
+    is_skipped(this) || !this.is_null() && pipeline(this).host.never_made()
 }
 
 pub(crate) fn is_skipped(this: This) -> bool {

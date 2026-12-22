@@ -694,6 +694,13 @@ pub(crate) fn waiting() -> u64 {
     WAITING.load(Ordering::Relaxed)
 }
 
+impl Pending {
+    /// Whether it is settled that there is no host pipeline.
+    pub(super) fn never_made(&self) -> bool {
+        matches!(self.made.get(), Some(None))
+    }
+}
+
 /// The host pipeline if it is made (or is made within the frame's budget);
 /// queues it on first use.
 pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
@@ -2925,6 +2932,7 @@ mod tests {
             quad: OnceLock::new(),
             plain: Default::default(),
             lighting: Default::default(),
+            image_writes: OnceLock::new(),
         });
         Arc::new(Pending::new(vec![shader], None))
     }
@@ -2957,6 +2965,7 @@ mod tests {
             quad: OnceLock::new(),
             plain: Default::default(),
             lighting: Default::default(),
+            image_writes: OnceLock::new(),
         })
     }
 

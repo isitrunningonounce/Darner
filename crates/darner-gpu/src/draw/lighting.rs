@@ -190,12 +190,12 @@ impl State {
 
     /// A left-out dispatch of the miss program `p` (`DARNER_RAYMISS_CLEAR`, on unless `=0`): its image is
     /// cleared to zero. Not done where the list's record says the texture is in a layout
-    /// that does not allow it.
-    pub(super) fn clear_miss_image(&mut self, list: &HostList, p: &HostPipeline) {
+    /// that does not allow it. Whether it was cleared.
+    pub(super) fn clear_miss_image(&mut self, list: &HostList, p: &HostPipeline) -> bool {
         if !miss_clear_asked() {
-            return;
+            return false;
         }
-        let Some(t) = p.stages.first().map(|s| s.translated()) else { return };
+        let Some(t) = p.stages.first().map(|s| s.translated()) else { return false };
         let uavs = || t.used.iter().filter(|u| u.kind == ResourceType::Uav && u.root == RootType::Table);
         let resource_at = |(slot, offset): (u8, u32)| {
             let Some(Root::Table(table)) = self.roots_ref(true).get(usize::from(slot)) else { return None };
@@ -212,8 +212,8 @@ impl State {
         };
         let usual = uavs().any(|u| (u.slot, u.table_offset_dwords) == MISS_LIGHT).then(|| resource_at(MISS_LIGHT)).flatten();
         let others = uavs().filter_map(|u| resource_at((u.slot, u.table_offset_dwords))).map(|r| (r, is_image(r)));
-        let Some(resource) = rays_image(usual, others) else { return };
-        let Some(host) = crate::resource::host_resource(resource as This) else { return };
+        let Some(resource) = rays_image(usual, others) else { return false };
+        let Some(host) = crate::resource::host_resource(resource as This) else { return false };
         let ok = [
             D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS,
             D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_UNORDERED_ACCESS,
@@ -222,12 +222,14 @@ impl State {
         ];
         if !layout_holds(list, resource, &ok) {
             once!("DARNER_RAYMISS_CLEAR: the miss program's image is in another layout here; not cleared");
-            return;
+            return false;
         }
         if crate::ambient::clear_to_zero(list, host, windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R11G11B10_FLOAT) {
             once!("reflections' miss program's image cleared where the program is left out (DARNER_RAYMISS_CLEAR=0 turns this off)");
             self.after_foreign(list);
+            return true;
         }
+        false
     }
 
     /// After a dispatch of `p` of `role` (`crate::ambient`): the stand-in's passes, if they

@@ -3844,11 +3844,98 @@ struct Named {
     /// A command of the list writes it, or a barrier of the title's in the
     /// list takes it to a layout the title writes it in.
     write: bool,
+    /// Diagnostics, of a texture in shared memory (`crate::poolfresh`).
+    #[cfg(feature = "diagnostics")]
+    life: Life,
+}
+
+/// What a list does with a texture in shared memory, for the count of reads
+/// before a write.
+#[cfg(feature = "diagnostics")]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+struct Life {
+    /// The first use ahead of any barrier of the list that takes it into use
+    /// or gives it up: `Some(true)` a write.
+    first: Option<bool>,
+    /// Such a barrier stands in the list.
+    turned: bool,
+    /// The last of them took it into use, and nothing wrote or read it since.
+    fresh: bool,
+}
+
+#[cfg(feature = "diagnostics")]
+impl Life {
+    /// A command uses it: whether that reads what nothing wrote since a
+    /// barrier of this list took it into use.
+    fn used(&mut self, write: bool) -> bool {
+        if !self.turned {
+            self.first.get_or_insert(write);
+            return false;
+        }
+        std::mem::replace(&mut self.fresh, false) && !write
+    }
+
+    /// A barrier takes it into use (`into`) or gives it up.
+    fn turn(&mut self, into: bool) {
+        (self.turned, self.fresh) = (true, into);
+    }
+
+    /// The list runs behind lists that left it taken into use and unwritten
+    /// (`before`) or not: whether its first use reads that, and how the list
+    /// leaves it.
+    fn runs(&self, before: bool) -> (bool, bool) {
+        let read = before && self.first == Some(false);
+        let after = if self.turned { self.fresh } else { before && self.first.is_none() };
+        (read, after)
+    }
+}
+
+#[cfg(all(test, feature = "diagnostics"))]
+mod life_tests {
+    use super::Life;
+
+    #[test]
+    fn a_read_before_a_write_is_found_inside_a_list() {
+        let mut l = Life::default();
+        l.turn(true);
+        assert!(l.used(false));
+        // Said once for each taking.
+        assert!(!l.used(false));
+        l.turn(true);
+        assert!(!l.used(true));
+        assert!(!l.used(false));
+        l.turn(false);
+        assert!(!l.used(false));
+    }
+
+    #[test]
+    fn a_read_before_a_write_is_found_across_lists() {
+        // A list of barriers alone, submitted ahead, takes it into use.
+        let mut barriers = Life::default();
+        barriers.turn(true);
+        assert_eq!(barriers.runs(false), (false, true));
+        let (mut reads, mut writes) = (Life::default(), Life::default());
+        reads.used(false);
+        writes.used(true);
+        writes.used(false);
+        assert_eq!(reads.runs(true), (true, false));
+        assert_eq!(writes.runs(true), (false, false));
+        assert_eq!(reads.runs(false), (false, false));
+        // One that does not use it leaves it as it was.
+        assert_eq!(Life::default().runs(true), (false, true));
+    }
 }
 
 impl Named {
     fn of(copy: &std::sync::Arc<crate::resource::HostTexture>) -> Named {
-        Named { _copy: copy.clone(), last: 0, seen: 0, write: false }
+        Named {
+            _copy: copy.clone(),
+            last: 0,
+            seen: 0,
+            write: false,
+            #[cfg(feature = "diagnostics")]
+            life: Life::default(),
+        }
     }
 }
 
@@ -12568,6 +12655,10 @@ impl HostList {
             let new = n.seen & wanted != wanted || wanted == 0 && before != class;
             n.seen |= wanted;
             n.write |= write;
+            #[cfg(feature = "diagnostics")]
+            if copy.shared() && n.life.used(write) {
+                crate::poolfresh::read_first(copy, false);
+            }
             (before, new)
         };
         // Diagnostics: what the title's barriers say of the texture where
@@ -12639,6 +12730,37 @@ impl HostList {
     fn layouts_submitted(&self) {
         for (copy, sub, layout) in self.entries.lock().unwrap_or_else(|e| e.into_inner()).iter() {
             copy.stated(*sub, *layout);
+        }
+        #[cfg(feature = "diagnostics")]
+        if crate::poolfresh::any() {
+            for n in self.named.lock().unwrap_or_else(|e| e.into_inner()).values().filter(|n| n._copy.shared()) {
+                let (read, after) = n.life.runs(n._copy.taken.load(Ordering::Relaxed));
+                n._copy.taken.store(after, Ordering::Relaxed);
+                if read {
+                    crate::poolfresh::read_first(&n._copy, true);
+                }
+            }
+        }
+    }
+
+    /// Diagnostics: a barrier of the title's in this list takes `copy`, in
+    /// shared memory, into use (`into`) or gives it up (`crate::poolfresh`).
+    /// What was noted of its last use stands no more, so the next one is asked.
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn took(&self, copy: &std::sync::Arc<crate::resource::HostTexture>, into: bool) {
+        let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
+        named.entry(std::sync::Arc::as_ptr(copy) as usize).or_insert_with(|| Named::of(copy)).life.turn(into);
+        drop(named);
+        self.uses_changed.fetch_add(1, Ordering::Relaxed);
+        self.texture_writes.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Diagnostics: the layer filled `copy` behind the barrier that took it
+    /// into use.
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn filled(&self, copy: &std::sync::Arc<crate::resource::HostTexture>) {
+        if let Some(n) = self.named.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&(std::sync::Arc::as_ptr(copy) as usize)) {
+            n.life.fresh = false;
         }
     }
 

@@ -55,6 +55,11 @@
 //! apart, and where that does too, nothing ([`choose`]); where the host refuses
 //! the heap, the layout is made without limits.
 //!
+//! The R11G11B10 textures (the scene's light, of this frame and the last)
+//! overlap nothing where the card has room for that ([`room_apart`]): a later
+//! pass that takes the same pages leaves nothing of a picture the title still
+//! reads. Without room they share as the others do.
+//!
 //! Sharing is for a card that has no room for a host copy each
 //! (`crate::cardmem::share_pool`); with room, nothing here is used.
 //!
@@ -99,6 +104,8 @@ struct Place {
     heap: usize,
     offset: u64,
     desc: D3D12_RESOURCE_DESC,
+    /// Whether another member's place overlaps it.
+    shared: bool,
 }
 
 /// A reservation's layout.
@@ -189,6 +196,21 @@ pub(crate) fn buffer(address: usize, size: u64) -> Option<(ID3D12Heap, u64)> {
     found
 }
 
+/// Whether the place of the member at `address`, in the layout there is now,
+/// overlaps another's: for a host copy just placed there. One that overlaps
+/// nothing has memory of its own although it lies in the pool's heap.
+pub(crate) fn overlaps(address: usize) -> bool {
+    let Some(range) = crate::regions::pool_range_of(address) else { return false };
+    let placement = crate::regions::pool_placements();
+    state().as_ref().is_some_and(|s| {
+        s.layouts
+            .iter()
+            .find(|l| l.range == range && l.placement == placement)
+            .and_then(|l| l.places.get(&address))
+            .is_some_and(|p| p.shared)
+    })
+}
+
 /// A placement the host refused: the caller made the copy on its own.
 pub(crate) fn refused() {
     COUNT[REFUSED].fetch_add(1, Relaxed);
@@ -242,7 +264,7 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)
     }
     let placement = crate::regions::pool_placements();
     // (Asked with no lock of this module's held.)
-    let room = limits().then(|| room_limits(crate::cardmem::figures()));
+    let room = limits().then(|| Room::of(crate::cardmem::figures()));
     let mut g = state();
     let s = g.as_mut()?;
     if !s.layouts.iter().any(|l| l.range == range && l.placement == placement) {
@@ -351,6 +373,13 @@ fn incompatible_float_alias(
         && target.Flags == (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)
 }
 
+/// Whether a texture of `desc` is one kept apart where there is room: the
+/// scene's light in R11G11B10.
+fn kept_apart(desc: &D3D12_RESOURCE_DESC) -> bool {
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R11G11B10_FLOAT;
+    desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && desc.Format == DXGI_FORMAT_R11G11B10_FLOAT
+}
+
 /// How a layout lets two members overlap that share a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Rule {
@@ -360,13 +389,29 @@ enum Rule {
     Pair,
     /// As that, by no more than the bytes shared ([`allowed_overlap`]).
     Limits,
+    /// As that, but the scene's light not ([`kept_apart`]).
+    Apart,
 }
 
 /// The bytes the pool's heaps may take over the layout without limits
-/// ([`Rule::Pages`]), whose size is what sharing is for: a thirty-second of the
-/// budget, at most half the margin the layer keeps under it
-/// (`Figures::target`): a picture fault is less than a card over its budget.
-/// [`LIMITS_LEAST`] without figures.
+/// ([`Rule::Pages`]), whose size is what sharing is for.
+#[derive(Clone, Copy)]
+struct Room {
+    /// With [`Rule::Limits`] or [`Rule::Pair`].
+    limits: u64,
+    /// With [`Rule::Apart`].
+    apart: u64,
+}
+
+impl Room {
+    fn of(memory: Option<crate::cardmem::Figures>) -> Self {
+        Room { limits: room_limits(memory), apart: room_apart(memory) }
+    }
+}
+
+/// [`Room::limits`]: a thirty-second of the budget, at most half the margin
+/// the layer keeps under it (`Figures::target`): a picture fault is less than
+/// a card over its budget. [`LIMITS_LEAST`] without figures.
 fn room_limits(memory: Option<crate::cardmem::Figures>) -> u64 {
     memory.map_or(LIMITS_LEAST, |f| f.budget / 32)
 }
@@ -378,15 +423,29 @@ const LIMITS_LEAST: u64 = 64 << 20;
 /// The rule of the layout to take: the strictest whose heaps take no more than
 /// `room` over `least`, the bytes of [`Rule::Pages`]. `size`: the bytes of a
 /// rule's layout, asked only where the answer hangs on it.
-fn choose(room: u64, least: u64, mut size: impl FnMut(Rule) -> u64) -> Rule {
-    let mut fits = |rule| size(rule).saturating_sub(least) <= room;
-    if fits(Rule::Limits) {
-        Rule::Limits
-    } else if fits(Rule::Pair) {
+fn choose(room: Room, least: u64, mut size: impl FnMut(Rule) -> u64) -> Rule {
+    let mut fits = |rule, room| size(rule).saturating_sub(least) <= room;
+    if fits(Rule::Limits, room.limits) {
+        if room.apart > 0 && fits(Rule::Apart, room.apart) { Rule::Apart } else { Rule::Limits }
+    } else if fits(Rule::Pair, room.limits) {
         Rule::Pair
     } else {
         Rule::Pages
     }
+}
+
+/// The least budget textures are kept apart with.
+const APART_LEAST: u64 = 8 << 30;
+
+/// [`Room::apart`]: what the card has free under its target, less the free
+/// space the streamed textures are held at; and no more than a sixteenth of
+/// the budget, since the first layout is made before the world is on the card
+/// and nothing gives the bytes back. For that reason none under
+/// [`APART_LEAST`]; none without figures.
+fn room_apart(memory: Option<crate::cardmem::Figures>) -> u64 {
+    memory
+        .filter(|f| f.budget >= APART_LEAST)
+        .map_or(0, |f| f.target().saturating_sub(f.used).saturating_sub(f.reserve()).min(f.budget / 16))
 }
 
 /// A member's part of a physical page: which member, from and to in the page.
@@ -479,7 +538,7 @@ fn lay_out(
     members: &BTreeMap<usize, Member>,
     range: (usize, usize),
     placement: u64,
-    room: Option<u64>,
+    room: Option<Room>,
 ) -> Result<Layout, Why> {
     let host = crate::host::host().ok_or(Why::NoHeap)?;
     let pages = crate::regions::pool_pages(range.0, range.1).ok_or(Why::Busy)?;
@@ -554,7 +613,10 @@ fn lay_out(
     let allow = |rule: Rule, i: usize, j: usize| {
         let (a, b) = (&ones[i], &ones[j]);
         let unlike = || incompatible_float_alias((&a.desc, a.bytes), (&b.desc, b.bytes), common[i][j]);
-        if !shares[i][j] || rule != Rule::Pages && unlike() {
+        if !shares[i][j]
+            || rule != Rule::Pages && unlike()
+            || rule == Rule::Apart && (kept_apart(&a.desc) || kept_apart(&b.desc))
+        {
             0
         } else if matches!(rule, Rule::Pages | Rule::Pair) {
             u64::MAX
@@ -565,7 +627,10 @@ fn lay_out(
     let packing = |rule: Rule| pack(&packed, heaps_n, |i, j| allow(rule, i, j));
     let mut made: Vec<(Rule, Packing)> = vec![(Rule::Pages, packing(Rule::Pages))];
     let mut rule = Rule::Pages;
-    if let Some(room) = room {
+    if let Some(mut room) = room {
+        if !ones.iter().any(|o| kept_apart(&o.desc)) {
+            room.apart = 0;
+        }
         let least = tops(&made[0].1.1);
         rule = choose(room, least, |rule| {
             let one = packing(rule);
@@ -581,7 +646,7 @@ fn lay_out(
         tracing::info!(
             "alias pool: layout {rule:?} taken, of {} (the limits may take {} MB over the first)",
             sizes.join(", "),
-            room.unwrap_or(0) >> 20,
+            room.map_or(0, |r| r.limits) >> 20,
         );
     }
     let taken = made.iter().position(|m| m.0 == rule).unwrap_or(0);
@@ -638,10 +703,14 @@ fn lay_out(
         held >> 20,
         heaps.len(),
     );
+    let overlapped = |i: usize| {
+        let (from, to) = (offsets[i], offsets[i] + ones[i].size);
+        placed[ones[i].heap].iter().any(|&(f, t, j)| j != i && f < to && t > from)
+    };
     let places = ones
         .iter()
         .enumerate()
-        .map(|(i, o)| (o.address, Place { heap: o.heap, offset: offsets[i], desc: o.desc }))
+        .map(|(i, o)| (o.address, Place { heap: o.heap, offset: offsets[i], desc: o.desc, shared: overlapped(i) }))
         .collect();
     Ok(Layout { range, placement, heaps, places })
 }
@@ -700,12 +769,13 @@ pub(crate) fn report() {
         c[BUSY],
         c[NO_HEAP],
     );
+    crate::poolfresh::report();
 }
 
 #[cfg(test)]
 mod overlap_tests {
-    use super::{Packed, allowed_overlap, incompatible_float_alias, pack, room_limits, shared_bytes, tops};
-    use super::{Rule, choose};
+    use super::{Packed, allowed_overlap, incompatible_float_alias, kept_apart, pack, room_apart, room_limits, shared_bytes, tops};
+    use super::{Room, Rule, choose};
     use windows::Win32::Graphics::Direct3D12::*;
     use windows::Win32::Graphics::Dxgi::Common::*;
 
@@ -771,6 +841,40 @@ mod overlap_tests {
     }
 
     #[test]
+    fn the_scenes_light_is_kept_apart_and_other_formats_are_not() {
+        let [storage, target] = shoreline();
+        assert!(kept_apart(&target));
+        assert!(!kept_apart(&storage));
+        assert!(!kept_apart(&super::buffer_desc(MIB)));
+        // Three members on the same pages; the first is kept apart: the others still share.
+        let descs = [target, storage, storage];
+        let ones: Vec<Packed> =
+            (0..3).map(|address| Packed { size: 2 * MIB, alignment: 1 << 16, heap: 0, address }).collect();
+        let (offsets, placed) =
+            pack(&ones, 1, |i, j| if kept_apart(&descs[i]) || kept_apart(&descs[j]) { 0 } else { 2 * MIB });
+        assert_eq!(offsets, [0, 2 * MIB, 2 * MIB]);
+        assert_eq!(tops(&placed), 4 * MIB);
+    }
+
+    #[test]
+    fn room_to_keep_textures_apart_leaves_the_streamed_textures_theirs() {
+        use crate::cardmem::Figures;
+        const GIB: u64 = 1 << 30;
+        assert_eq!(room_apart(None), 0);
+        // An empty card of 10 GB: the bound, not all that is free.
+        let empty = Figures { system: 9 * GIB, budget: 9 * GIB, used: GIB };
+        assert_eq!(room_apart(Some(empty)), 9 * GIB / 16);
+        // One of 8 GB: none, however empty.
+        assert_eq!(room_apart(Some(Figures { budget: 7 * GIB, ..empty })), 0);
+        // Near the target: what is left over the reserve.
+        let near = Figures { used: empty.target() - empty.reserve() - 48 * MIB, ..empty };
+        assert_eq!(room_apart(Some(near)), 48 * MIB);
+        // In the reserve, and over the budget: none.
+        assert_eq!(room_apart(Some(Figures { used: empty.target() - MIB, ..empty })), 0);
+        assert_eq!(room_apart(Some(Figures { used: 10 * GIB, ..empty })), 0);
+    }
+
+    #[test]
     fn the_limits_may_cost_a_part_of_the_budget() {
         use crate::cardmem::Figures;
         let card = Figures { system: 6 << 30, budget: 5 << 30, used: 1 << 30 };
@@ -783,22 +887,30 @@ mod overlap_tests {
 
     #[test]
     fn the_strictest_layout_that_fits_is_taken() {
-        // The layout without limits takes 400 MiB, the others what is given here; there is room for 100.
-        let rule = |pair: u64, limits: u64| {
-            choose(100 * MIB, 400 * MIB, |rule| {
+        // The layout without limits takes 400 MiB; the others what is given here.
+        let rule = |room: Room, pair: u64, limits: u64, apart: u64| {
+            choose(room, 400 * MIB, |rule| {
                 MIB * match rule {
                     Rule::Pages => 400,
                     Rule::Pair => pair,
                     Rule::Limits => limits,
+                    Rule::Apart => apart,
                 }
             })
         };
-        assert_eq!(rule(410, 500), Rule::Limits);
-        assert_eq!(rule(410, 501), Rule::Pair);
-        assert_eq!(rule(500, 900), Rule::Pair);
-        assert_eq!(rule(501, 900), Rule::Pages);
+        let room = Room { limits: 100 * MIB, apart: 0 };
+        assert_eq!(rule(room, 410, 500, 500), Rule::Limits);
+        assert_eq!(rule(room, 410, 501, 501), Rule::Pair);
+        assert_eq!(rule(room, 500, 900, 900), Rule::Pair);
+        assert_eq!(rule(room, 501, 900, 900), Rule::Pages);
         // A stricter one may pack smaller.
-        assert_eq!(rule(501, 390), Rule::Limits);
+        assert_eq!(rule(room, 501, 390, 390), Rule::Limits);
+        // The light apart: over the layout without limits, so what the limits took counts.
+        let room = Room { apart: 200 * MIB, ..room };
+        assert_eq!(rule(room, 410, 500, 600), Rule::Apart);
+        assert_eq!(rule(room, 410, 500, 601), Rule::Limits);
+        // Not where the limits alone are too much.
+        assert_eq!(rule(room, 410, 501, 501), Rule::Pair);
     }
 
     #[test]

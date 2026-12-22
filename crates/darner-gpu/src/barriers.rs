@@ -99,6 +99,7 @@ pub(crate) const SYNC_EXECUTE_INDIRECT: u32 = 0x800;
 pub(crate) const SYNC_ALL_SHADING: u32 = 0x1000;
 // D3D12_BARRIER_ACCESS bits.
 pub(crate) const ACCESS_COMMON: u32 = 0;
+const ACCESS_RENDER_TARGET: u32 = 0x8;
 pub(crate) const ACCESS_UNORDERED_ACCESS: u32 = 0x10;
 const ACCESS_DEPTH_STENCIL_WRITE: u32 = 0x20;
 pub(crate) const ACCESS_SHADER_RESOURCE: u32 = 0x80;
@@ -111,7 +112,7 @@ const ACCESS_NO_ACCESS: u32 = 0x8000_0000;
 pub(crate) const LAYOUT_UNDEFINED: u32 = u32::MAX;
 pub(crate) const LAYOUT_COMMON: u32 = 0;
 const LAYOUT_GENERIC_READ: u32 = 1;
-const LAYOUT_RENDER_TARGET: u32 = 2;
+pub(crate) const LAYOUT_RENDER_TARGET: u32 = 2;
 pub(crate) const LAYOUT_UNORDERED_ACCESS: u32 = 3;
 const LAYOUT_DEPTH_STENCIL_WRITE: u32 = 4;
 const LAYOUT_DEPTH_STENCIL_READ: u32 = 5;
@@ -122,6 +123,7 @@ const LAYOUT_RESOLVE_SOURCE: u32 = 9;
 const LAYOUT_RESOLVE_DEST: u32 = 10;
 const LAYOUT_SHADING_RATE_SOURCE: u32 = 11;
 const LAYOUT_DIRECT_GENERIC_READ: u32 = 19;
+pub(crate) const LAYOUT_DIRECT_UNORDERED_ACCESS: u32 = 20;
 const LAYOUT_DISPLAYED: u32 = 31;
 
 /// The sync bits the title's sync mapping gives (`gctx_state_code_to_barrier_sync`
@@ -323,12 +325,17 @@ fn holds(layout: u32, access: u32) -> bool {
 /// it back: none for a subresource whose layout holds the access. One in
 /// no layout (the title's last barrier left it UNDEFINED) is taken from
 /// and back to UNDEFINED with no access, as the specification asks.
+#[cfg_attr(feature = "diagnostics", track_caller)]
 pub(crate) fn bracket(texture: &crate::resource::HostTexture, access: u32) -> (Vec<Texture>, Vec<Texture>) {
     let mut there = Vec::new();
     let mut back = Vec::new();
     for (sub, layout) in texture.layout_snapshot() {
         if holds(layout, access) {
             continue;
+        }
+        #[cfg(feature = "diagnostics")]
+        if layout == LAYOUT_UNDEFINED && texture.shared() {
+            crate::poolfresh::given_up(texture, std::panic::Location::caller());
         }
         let [to, from] = around(&texture.texture, sub, layout, access);
         there.push(to);
@@ -356,6 +363,81 @@ pub(crate) fn around(texture: &ID3D12Resource, sub: [u32; 6], layout: u32, acces
         Texture { sync: [sync, used], access: [held, access], layout: [layout, to], resource, sub, flags: 0 },
         Texture { sync: [used, sync], access: [access, held], layout: [to, layout], resource, sub, flags: 0 },
     ]
+}
+
+/// The barrier that orders everything before it and everything after it on
+/// the whole of `texture`, which stays in `layout`, an unordered access or the
+/// target layout: around a clear, a stage no barrier of a pass names
+/// (`crate::poolfresh`).
+pub(crate) fn ordered(texture: &ID3D12Resource, layout: u32) -> Texture {
+    let access = if layout == LAYOUT_RENDER_TARGET { ACCESS_RENDER_TARGET } else { ACCESS_UNORDERED_ACCESS };
+    Texture {
+        sync: [SYNC_ALL, SYNC_ALL],
+        access: [access, access],
+        layout: [layout, layout],
+        resource: texture.as_raw(),
+        sub: WHOLE,
+        flags: 0,
+    }
+}
+
+impl Texture {
+    /// Whether the entry takes all of a texture of `shape` (mips, slices,
+    /// planes) into use from UNDEFINED.
+    fn takes_whole(&self, [mips, slices, _]: [u32; 3]) -> bool {
+        let s = self.sub;
+        let whole = if s[1] == 0 { s[0] == ALL_SUBRESOURCES } else { s[0] == 0 && s[1] >= mips && s[2] == 0 && s[3] >= slices };
+        whole && self.layout[0] == LAYOUT_UNDEFINED && self.layout[1] != LAYOUT_UNDEFINED
+    }
+}
+
+/// Of a title call's texture entries, the host textures in shared memory to
+/// clear behind the call, each with the layout it is in then
+/// (`crate::poolfresh`). In diagnostics builds the list is told which are
+/// taken into use and given up.
+fn to_clear(_list: &HostList, read: &Read) -> Vec<crate::poolfresh::Due> {
+    const DISCARD: u32 = 1;
+    let mut due = Vec::new();
+    for (i, (texture, &(at, _))) in read.textures.iter().zip(&read.says).enumerate() {
+        let copy = &read.copies[at];
+        if !copy.shared() {
+            continue;
+        }
+        #[cfg(feature = "diagnostics")]
+        if texture.layout[0] == LAYOUT_UNDEFINED || texture.layout[1] == LAYOUT_UNDEFINED {
+            _list.took(copy, texture.layout[1] != LAYOUT_UNDEFINED);
+        }
+        if !texture.takes_whole(copy.shape()) {
+            #[cfg(feature = "diagnostics")]
+            if texture.layout[0] == LAYOUT_UNDEFINED && texture.layout[1] != LAYOUT_UNDEFINED {
+                use crate::poolfresh::{count, glass};
+                let discards = texture.flags & DISCARD != 0;
+                glass::saw(copy, if discards { glass::IN_PARTS } else { glass::KEEPS });
+                if discards && crate::poolfresh::due(copy, texture.layout[1]).is_some() {
+                    count::add(count::IN_PARTS, 1);
+                }
+            }
+            continue;
+        }
+        if texture.flags & DISCARD == 0 {
+            #[cfg(feature = "diagnostics")]
+            {
+                use crate::poolfresh::{count, glass};
+                count::add(count::KEEPS, 1);
+                glass::saw(copy, glass::KEEPS);
+            }
+            continue;
+        }
+        #[cfg(feature = "diagnostics")]
+        crate::poolfresh::glass::saw(copy, crate::poolfresh::glass::WHOLE);
+        // (The last entry of a texture says where the call leaves it.)
+        if read.says[i + 1..].iter().all(|later| later.0 != at)
+            && let Some(never) = crate::poolfresh::due(copy, texture.layout[1])
+        {
+            due.push((copy.clone(), texture.layout[1], never));
+        }
+    }
+    due
 }
 
 /// The two barriers around a shader's unordered access write of a whole
@@ -1134,8 +1216,9 @@ fn record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Te
 /// when no entry is left), with the copies of depth textures' twins ahead
 /// of and behind it ([`Read::twins`]). The list is told what the entries
 /// say of each texture (`HostList::stated`). Whether an entry orders
-/// execute-indirect after it.
-pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bool {
+/// execute-indirect after it, and whether the list's descriptor heaps were
+/// replaced by a clear behind the call (`crate::poolfresh::clear`).
+pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> (bool, bool) {
     thread_local! {
         static READ: std::cell::RefCell<Read> = Default::default();
     }
@@ -1185,12 +1268,14 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
             list.twin_in(&read.copies[*at], twin, *sub);
         }
         lost();
+        let due = if crate::poolfresh::any() { to_clear(list, read) } else { Vec::new() };
+        let heaps_replaced = !due.is_empty() && crate::poolfresh::clear(list, &due);
         // (The list holds the textures from here: `HostList::stated`.)
         read.textures.clear();
         read.copies.clear();
         read.twins.clear();
         read.lost.clear();
-        read.orders_indirect
+        (read.orders_indirect, heaps_replaced)
     })
 }
 
@@ -1211,7 +1296,8 @@ pub(crate) fn title_transition(list: &HostList, resource: usize, subresource: u3
         _pad: 0,
     };
     let group = Group { kind: GROUP_TEXTURE, count: 1, records: std::ptr::from_ref(&record).cast() };
-    title_groups(list, 1, std::ptr::from_ref(&group).cast());
+    // (No discard flag, so no clear behind it.)
+    let _ = title_groups(list, 1, std::ptr::from_ref(&group).cast());
 }
 
 /// The title's wait for earlier work (pipeline sync 0x420) on `list`: a
@@ -1767,6 +1853,30 @@ mod tests {
         // Subresource 0 by its index; mip 0 of slice 0 of the stencil plane.
         assert!(loses_plane(in_and_out, 0, [0; 6]));
         assert!(loses_plane(in_and_out, 0, [0, 1, 0, 1, 1, 1]));
+    }
+
+    #[test]
+    fn only_an_entry_for_every_subresource_takes_a_texture_whole() {
+        let entry = |sub, layout| Texture {
+            sync: [SYNC_NONE, SYNC_ALL],
+            access: [ACCESS_NO_ACCESS, ACCESS_UNORDERED_ACCESS],
+            layout,
+            resource: std::ptr::null_mut(),
+            sub,
+            flags: 1,
+        };
+        let shape = [4, 6, 1];
+        let taken = [LAYOUT_UNDEFINED, LAYOUT_UNORDERED_ACCESS];
+        let whole = |sub| entry(sub, taken).takes_whole(shape);
+        assert!(whole(WHOLE));
+        assert!(whole([0, 4, 0, 6, 0, 1]));
+        // One subresource by its index, one mip, some mips, some slices.
+        for part in [[0; 6], [3, 0, 0, 0, 0, 0], [0, 1, 0, 6, 0, 1], [1, 3, 0, 6, 0, 1], [0, 4, 0, 5, 0, 1], [0, 4, 1, 5, 0, 1]] {
+            assert!(!whole(part), "{part:?}");
+        }
+        // Not out of a layout, and not given up.
+        assert!(!entry(WHOLE, [LAYOUT_SHADER_RESOURCE, LAYOUT_UNORDERED_ACCESS]).takes_whole(shape));
+        assert!(!entry(WHOLE, [LAYOUT_UNDEFINED, LAYOUT_UNDEFINED]).takes_whole(shape));
     }
 
     #[test]
