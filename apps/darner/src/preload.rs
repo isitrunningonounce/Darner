@@ -145,13 +145,22 @@ fn to_make(candidates: &[usize], keys: &[&str], done: &HashSet<&str>) -> (Vec<us
     (all, reused, twins)
 }
 
+/// Whether `why` ends in the way a process ends that someone stopped: `taskkill` and the Task
+/// Manager (exit code 1), or its console closed or Ctrl+C pressed. "Play now" and a closed
+/// window had each worker's pipeline of that moment named as bad, and left to be made in play.
+fn stopped_from_outside(why: &str) -> bool {
+    [": 1", ": 0xc000013a"].iter().any(|code| why.trim_end().ends_with(&format!("exit code{code}")))
+}
+
 /// The keys `warm-bad.txt` (`text`) holds against `fingerprint`: a pipeline
 /// that ended a process stays out until the translator, the card or its driver
 /// changes, then it is tried again. Lines are `<key> fp=<fingerprint> <why>`,
-/// or `<key> <why>` without one: those stay out whatever the fingerprint.
+/// or `<key> <why>` without one: those stay out whatever the fingerprint. A line whose
+/// reason is a stop from outside ([`stopped_from_outside`]) says nothing of its pipeline.
 fn bad_keys<'a>(text: &'a str, fingerprint: &str) -> HashSet<&'a str> {
     let hex = |word: &str, len| word.len() == len && word.bytes().all(|b| b.is_ascii_hexdigit());
     text.lines()
+        .filter(|line| !line.split_once(' ').is_some_and(|(_, rest)| stopped_from_outside(rest)))
         .filter_map(|line| {
             let mut words = line.split_whitespace();
             let key = words.next()?;
@@ -426,6 +435,7 @@ fn make_pipelines(dir: &Path, entries: &[pipelines::Entry], made: &pipelines::Ma
                         let Some(range) = queue.take() else { break };
                         let mut rest = &todo[range];
                         let mut failed_starts = 0;
+                        let mut stopped_at = None;
                         while !rest.is_empty() {
                             let mut replies = Vec::new();
                             let (made, ended, at) = child(&exe, dir, rest, |n, ms, there| {
@@ -454,6 +464,16 @@ fn make_pipelines(dir: &Path, entries: &[pipelines::Entry], made: &pipelines::Ma
                                 }
                             }
                             rest = &rest[made.min(rest.len())..];
+                            // Stopped from outside, the pipeline is not to blame, unless it is
+                            // the same one twice.
+                            let (at, ended) = match ended {
+                                Some(why) if at.is_some() && stopped_from_outside(&why) => {
+                                    let again = stopped_at == at;
+                                    stopped_at = at;
+                                    (at.filter(|_| again), Some(if again { format!("{why}, twice") } else { why }))
+                                }
+                                other => (at, other),
+                            };
                             match after(rest, ended.is_some(), at) {
                                 After::Done => break,
                                 After::Blame(i) => {
@@ -663,6 +683,20 @@ mod tests {
         assert_eq!(after(&[3, 4, 5], true, Some(4)), After::Blame(1));
         assert_eq!(after(&[3, 4, 5], true, None), After::Again);
         assert_eq!(after(&[3, 4, 5], true, Some(9)), After::Again);
+    }
+
+    #[test]
+    fn a_process_stopped_from_outside_blames_no_pipeline() {
+        for why in ["exit code: 1", "exit code: 0xc000013a"] {
+            assert!(stopped_from_outside(why));
+            assert!(!stopped_from_outside(&format!("{why}, twice")));
+        }
+        for why in ["exit code: 0xc0000005", "exit code: 101", "exit code: 0xc0000001", "hung for 180 s", ""] {
+            assert!(!stopped_from_outside(why), "{why}");
+        }
+        let (a, b, fp) = ("a".repeat(32), "b".repeat(32), "0123456789abcdef");
+        let listed = format!("{a} fp={fp} exit code: 0xc000013a\n{b} fp={fp} exit code: 0xc0000005\n");
+        assert_eq!(bad_keys(&listed, fp), HashSet::from([b.as_str()]));
     }
 
     #[test]
