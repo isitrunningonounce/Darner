@@ -9013,7 +9013,7 @@ impl Host {
         use crate::mips::Op;
         use crate::submitzones::{TexturePart, texture_part};
         use crate::texevents::Hosted;
-        // The kept textures' look at the card's memory, once a submission.
+        // The kept textures' look at the card's memory, once a frame.
         crate::mips::submission();
         texture_part(TexturePart::Record);
         let ops = crate::mips::take();

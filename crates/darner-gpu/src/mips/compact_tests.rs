@@ -141,3 +141,28 @@ fn kept_textures_of_the_sparse_heaps_leave_the_store() {
     assert_eq!(m.store.kept.values().map(|n| n.index).collect::<Vec<_>>(), [2]);
     assert_eq!(m.store.by_name.len(), 1);
 }
+
+#[test]
+fn a_pass_waits_for_a_submission_with_nothing_to_drain_but_not_for_ever() {
+    // Not due, past the budget or not: whether anything waits is not asked.
+    for over in [false, true] {
+        assert!(!pass_now(9, 10, over, || panic!("asked before the pass is due")));
+    }
+    // Due: the first submission with nothing waiting, in the same frame too.
+    assert!(!pass_now(10, 10, false, || true));
+    assert!(pass_now(10, 10, false, || false));
+    // Work at every submission: put off, then made all the same.
+    let made = |over| (10..).find(|&frame| pass_now(frame, 10, over, || true));
+    assert_eq!(made(false), Some(10 + PUT_OFF_FRAMES));
+    // Past the budget: not put off.
+    assert_eq!(made(true), Some(10));
+    // No frame begins: still made as soon as nothing waits.
+    assert!((0..100).all(|_| !pass_now(11, 10, false, || true)) && pass_now(11, 10, false, || false));
+}
+
+#[test]
+fn the_store_looks_at_the_first_submission_of_each_frame_alone() {
+    let looked = AtomicU64::new(u64::MAX);
+    let looks: Vec<bool> = [0, 0, 0, 1, 1, 4, 4].into_iter().map(|frame| look_now(&looked, frame)).collect();
+    assert_eq!(looks, [true, false, false, true, false, true, false]);
+}

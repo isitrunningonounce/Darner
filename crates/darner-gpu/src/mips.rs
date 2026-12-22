@@ -1844,15 +1844,67 @@ pub(crate) fn kept_bytes() -> u64 {
     with_mips(|m| m.store.kept_bytes)
 }
 
-/// The store's look at the card's memory once a submission
-/// (`Host::mips_send`).
+/// The frame of the last [`submission`] that let the store look; none yet.
+static LOOKED: AtomicU64 = AtomicU64::new(u64::MAX);
+/// [`Compaction::next`] after the last pass, read with no lock.
+static NEXT_PASS: AtomicU64 = AtomicU64::new(0);
+
+/// Ahead of a submission's drain (`Host::mips_send`, under the submission
+/// lock): the store's look at the card's memory, at the first submission of
+/// a frame, and a pass of [`compact`] when one is due ([`pass_now`]). Any
+/// other submission does not take the handles' lock, which the storage
+/// workers hold.
+///
+/// A second look in a frame found nothing to do: [`Store::trim`] asks for
+/// the card's figures once a frame, and the kept side grows only in
+/// [`Store::release`], which holds it to the ceiling itself. While no frame
+/// begins (a load) that ceiling is what holds, as it was with a look at every
+/// submission. The uploads waiting are the caller's next step, whatever is
+/// done here.
 pub(crate) fn submission() {
+    let frame = crate::frame::current();
+    let look = look_now(&LOOKED, frame);
+    let pass = crate::perf_flags::compact_textures() && {
+        let (used, budget) = crate::cardmem::pressure_figures();
+        pass_now(frame, NEXT_PASS.load(Relaxed), used > budget, || ops_wait() || crate::texevents::uploads_wait())
+    };
+    if !look && !pass {
+        return;
+    }
     with_mips(|m| {
-        m.store.trim();
-        if crate::perf_flags::compact_textures() {
+        if look {
+            m.store.trim();
+        }
+        if pass {
             compact(m);
+            NEXT_PASS.store(m.compaction.next, Relaxed);
         }
     });
+}
+
+/// Whether this is the first submission of `frame` (`looked`: the frame of
+/// the last that was one).
+fn look_now(looked: &AtomicU64, frame: u64) -> bool {
+    looked.swap(frame, Relaxed) != frame
+}
+
+/// Whether any op waits for the drain of the submission about to start: an
+/// upload, but as well a card copy or an exchange alone ([`Op`]), which that
+/// drain records and makes slots again for just the same.
+fn ops_wait() -> bool {
+    !OPS.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+}
+
+/// Whether a pass of [`compact`] due from frame `next` on is made at this
+/// submission: not on top of a drain with work of its own (`waiting`, asked
+/// only of a pass that could be put off), whose thread and copies are the
+/// same. A later submission without any makes it, and after
+/// [`PUT_OFF_FRAMES`] any does, so that a stretch that streams all the time
+/// still gives its nearly empty heaps back. With the card past its budget
+/// itself (`over`, at the last look), and not only past the target, it is
+/// not put off: the system may be paging the card's memory out by then.
+fn pass_now(frame: u64, next: u64, over: bool, waiting: impl FnOnce() -> bool) -> bool {
+    frame >= next && (over || frame >= next.saturating_add(PUT_OFF_FRAMES) || !waiting())
 }
 
 // ---------------------------------------------------------------------------
@@ -1890,6 +1942,8 @@ const MOVE_REFUSED: usize = 4;
 /// Frames between passes that move something, and after one that did not.
 const PASS_FRAMES: u64 = 4;
 const IDLE_FRAMES: u64 = 120;
+/// The most frames a pass that is due waits for a submission with nothing to drain.
+const PUT_OFF_FRAMES: u64 = 4;
 
 /// When [`compact`] looks again, and how many of the textures it would move
 /// first found no room (it starts behind them, so that they do not keep the

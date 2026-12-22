@@ -700,9 +700,15 @@ impl Hosted {
 
     /// An entry that held it left the registry: it has left with the last.
     fn leave(&self) {
+        self.leave_in(&DUE);
+    }
+
+    /// [`Hosted::leave`], told to `gate`.
+    fn leave_in(&self, gate: &DueGate) {
         if self.entries.fetch_sub(1, Relaxed) <= 1 {
             self.entries.store(0, Relaxed);
             self.left.store(true, Relaxed);
+            gate.changed();
         }
     }
 
@@ -714,8 +720,27 @@ impl Hosted {
     /// Its drain is recorded: its copy went ahead of submission `number`'s
     /// lists (the first such number is kept).
     pub(crate) fn set_sent(&self, number: u64) {
-        let _ = self.sent.compare_exchange(0, number, Relaxed, Relaxed);
+        self.set_sent_in(&DUE, number);
+    }
+
+    /// [`Hosted::set_sent`], told to `gate`.
+    fn set_sent_in(&self, gate: &DueGate, number: u64) {
+        if self.sent.compare_exchange(0, number, Relaxed, Relaxed).is_ok() {
+            gate.changed();
+        }
         self.ready.store(true, Relaxed);
+    }
+
+    /// The submission from whose number on (one more than the last
+    /// finished) a slot held for it may show it: its copy then runs before
+    /// every reader ([`Hosted::copied_before_any_reader`]). 0: at once, it
+    /// left the registry; `u64::MAX`: no drain has sent it.
+    fn due_from(&self) -> u64 {
+        match self.sent.load(Relaxed) {
+            _ if self.left.load(Relaxed) => 0,
+            0 => u64::MAX,
+            sent => sent,
+        }
     }
 
     /// Whether every list that runs after a write of a slot now is ordered
@@ -1176,6 +1201,11 @@ fn upload_then<R>(len: u64, may: impl Fn(&Queue) -> bool, then: impl FnOnce(&mut
 }
 
 static QUEUE: Mutex<Option<Queue>> = Mutex::new(None);
+
+/// Whether an upload waits for the drain of the submission about to start.
+pub(crate) fn uploads_wait() -> bool {
+    with_queue(|q| !q.uploads.is_empty())
+}
 
 fn with_queue<R>(f: impl FnOnce(&mut Queue) -> R) -> R {
     let mut g = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
@@ -1833,6 +1863,75 @@ fn held() -> std::sync::MutexGuard<'static, BTreeMap<u64, Held>> {
     HELD.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// When [`due`] has to look through [`HELD`]: once the last submission
+/// finished reaches the first of the held textures' ([`Hosted::due_from`]),
+/// or a texture was sent or left the registry since the last look. `least`
+/// changes under [`HELD`]'s lock only.
+struct DueGate {
+    /// Textures sent or gone from the registry so far, and as of the last
+    /// look.
+    changes: AtomicU64,
+    seen: AtomicU64,
+    /// The least [`Hosted::due_from`] of the held ones.
+    least: AtomicU64,
+}
+
+static DUE: DueGate = DueGate::new();
+
+impl DueGate {
+    const fn new() -> DueGate {
+        DueGate { changes: AtomicU64::new(0), seen: AtomicU64::new(0), least: AtomicU64::new(u64::MAX) }
+    }
+
+    /// A texture was sent or left the registry (told after its own state).
+    fn changed(&self) {
+        self.changes.fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+
+    /// The slot at `handle` is held for `hosted`, by the record `key`, in
+    /// `held` (locked by the caller); `nothing`: it shows nothing. Whether
+    /// the hold begins here, and does not go on for another record.
+    fn hold(&self, held: &mut BTreeMap<u64, Held>, handle: u64, key: u64, hosted: Arc<Hosted>, nothing: bool) -> bool {
+        self.least.fetch_min(hosted.due_from(), Relaxed);
+        if let Some(h) = held.get_mut(&handle) {
+            if !Arc::ptr_eq(&h.hosted, &hosted) {
+                add(HELD_NEWER, 1);
+            }
+            (h.key, h.hosted, h.due) = (key, hosted, false);
+            h.nothing &= nothing;
+            return false;
+        }
+        let (started, frame) = (crate::host::started(), crate::frame::current());
+        held.insert(handle, Held { key, hosted, started, frame, due: false, nothing });
+        true
+    }
+
+    /// The slots due with `finished` the last submission finished, marked
+    /// so. `held` is locked only if one can be.
+    fn take<G: std::ops::DerefMut<Target = BTreeMap<u64, Held>>>(&self, finished: u64, held: impl FnOnce() -> G) -> Vec<u64> {
+        // Before the look: a change during it is seen by the next one.
+        let changes = self.changes.load(std::sync::atomic::Ordering::Acquire);
+        let now = finished.saturating_add(1);
+        if changes == self.seen.load(Relaxed) && self.least.load(Relaxed) > now {
+            return Vec::new();
+        }
+        let mut held = held();
+        let (mut due, mut least) = (Vec::new(), u64::MAX);
+        for (&handle, h) in held.iter_mut() {
+            let from = h.hosted.due_from();
+            if from <= now {
+                h.due = true;
+                due.push(handle);
+            } else {
+                least = least.min(from);
+            }
+        }
+        self.least.store(least, Relaxed);
+        self.seen.store(changes, Relaxed);
+        due
+    }
+}
+
 /// What [`hold`] decided for a making of a registry record.
 pub(crate) enum Hold {
     /// The slot keeps showing what it shows.
@@ -2138,33 +2237,13 @@ pub(crate) fn hold(handle: u64, key: u64, view: &View, for_draw: bool) -> Hold {
     };
     if keep {
         let held = held.get_or_insert_with(self::held);
-        match held.get_mut(&handle) {
-            Some(h) => {
-                if !Arc::ptr_eq(&h.hosted, &new) {
-                    add(HELD_NEWER, 1);
-                }
-                (h.key, h.hosted, h.due) = (key, new, false);
-                h.nothing &= class == SHOWED_NOTHING;
-            }
-            None => {
-                held.insert(
-                    handle,
-                    Held {
-                        key,
-                        hosted: new,
-                        started: crate::host::started(),
-                        frame: crate::frame::current(),
-                        due: false,
-                        nothing: class == SHOWED_NOTHING,
-                    },
-                );
-                HOLDING.fetch_add(1, Relaxed);
-                exposed(class, early);
-                #[cfg(feature = "diagnostics")]
-                if early == Some(false) {
-                    let in_flight = crate::texlevels::in_flight(handle, diag.before_sub);
-                    crate::texlevels::exposed(class, true, diag.moved, 0, in_flight, String::new);
-                }
+        if DUE.hold(held, handle, key, new, class == SHOWED_NOTHING) {
+            HOLDING.fetch_add(1, Relaxed);
+            exposed(class, early);
+            #[cfg(feature = "diagnostics")]
+            if early == Some(false) {
+                let in_flight = crate::texlevels::in_flight(handle, diag.before_sub);
+                crate::texlevels::exposed(class, true, diag.moved, 0, in_flight, String::new);
             }
         }
         if for_draw {
@@ -2239,29 +2318,82 @@ fn same_texture(old_key: &[u32; 14], old: &[u32; 10], new_key: &[u32; 14], new: 
 /// read them, or whose texture left the registry, marked due: the drain
 /// makes each again (`Host::texture_send`, at every submission), and
 /// [`hold`] decides it from its record.
+///
+/// They are looked through only when one can have become due
+/// ([`DueGate`]).
 pub(crate) fn due() -> Vec<u64> {
-    let mut due = Vec::new();
-    if HOLDING.load(Relaxed) > 0 {
-        let mut held = held();
-        due.extend(held.iter_mut().filter(|(_, h)| h.hosted.left.load(Relaxed) || h.hosted.copied_before_any_reader()).map(
-            |(&handle, h)| {
-                h.due = true;
-                handle
-            },
-        ));
+    if HOLDING.load(Relaxed) == 0 {
+        return Vec::new();
     }
-    due
+    DUE.take(crate::host::finished(), held)
 }
 
 /// Slots that show a texture whose memory the title released: the
 /// submission whose lists were the last sent when the drain heard of it,
 /// the frame then, the slot and the texture.
-static LINGER: Mutex<Vec<(u64, u64, u64, Arc<Hosted>)>> = Mutex::new(Vec::new());
+static LINGER: Mutex<Lingering> = Mutex::new(Lingering::new());
 static LINGERING: AtomicU64 = AtomicU64::new(0);
 
 /// Frames a slot keeps a released texture: the title's own wait between a
 /// range's last view and its free (`g_frame_render_counter + 2`).
 const LINGER_FRAMES: u64 = 2;
+
+/// The slots of [`LINGER`], and what tells whether a look through them can
+/// find one whose time is over.
+struct Lingering {
+    all: Vec<(u64, u64, u64, Arc<Hosted>)>,
+    /// The least submission and the least frame of those not found kept by
+    /// a hold at the last look, or come since.
+    least: (u64, u64),
+    /// At the last look, one whose time was over was kept by a hold, whose
+    /// end tells nothing here: looked for again as the last submission
+    /// finished or the frame moves on from that look's.
+    kept: bool,
+    at: (u64, u64),
+}
+
+impl Lingering {
+    const fn new() -> Lingering {
+        Lingering { all: Vec::new(), least: (u64::MAX, u64::MAX), kept: false, at: (0, 0) }
+    }
+
+    fn push(&mut self, number: u64, frame: u64, handle: u64, hosted: Arc<Hosted>) {
+        self.least = (self.least.0.min(number), self.least.1.min(frame));
+        self.all.push((number, frame, handle, hosted));
+    }
+
+    /// Whether the time is over of one of submission `number` and frame
+    /// `since`.
+    fn over(number: u64, since: u64, finished: u64, frame: u64) -> bool {
+        number <= finished && since.saturating_add(LINGER_FRAMES) <= frame
+    }
+
+    /// Whether [`Lingering::take`] can find any.
+    fn worth(&self, finished: u64, frame: u64) -> bool {
+        Self::over(self.least.0, self.least.1, finished, frame) || self.kept && self.at != (finished, frame)
+    }
+
+    /// Those whose time is over, but the slots a hold keeps (`holds`).
+    fn take(&mut self, finished: u64, frame: u64, holds: impl Fn(u64) -> bool) -> Vec<(u64, Arc<Hosted>)> {
+        (self.least, self.kept, self.at) = ((u64::MAX, u64::MAX), false, (finished, frame));
+        let mut over = Vec::new();
+        let mut i = 0;
+        while i < self.all.len() {
+            let (number, since, handle, _) = self.all[i];
+            if !Self::over(number, since, finished, frame) {
+                self.least = (self.least.0.min(number), self.least.1.min(since));
+                i += 1;
+            } else if holds(handle) {
+                self.kept = true;
+                i += 1;
+            } else {
+                let (_, _, handle, hosted) = self.all.swap_remove(i);
+                over.push((handle, hosted));
+            }
+        }
+        over
+    }
+}
 
 /// The slot at `handle` shows `hosted`, whose memory the title released
 /// (the drain ahead of submission `number`, `Host::texture_drain`). The
@@ -2275,7 +2407,7 @@ const LINGER_FRAMES: u64 = 2;
 /// [`LINGER_FRAMES`] frames have gone by ([`lingered`]).
 pub(crate) fn linger(handle: u64, hosted: Arc<Hosted>, number: u64) {
     add(LINGER_BEGUN, 1);
-    LINGER.lock().unwrap_or_else(|e| e.into_inner()).push((number, crate::frame::current(), handle, hosted));
+    LINGER.lock().unwrap_or_else(|e| e.into_inner()).push(number, crate::frame::current(), handle, hosted);
     LINGERING.fetch_add(1, Relaxed);
 }
 
@@ -2285,34 +2417,27 @@ pub(crate) fn linger(handle: u64, hosted: Arc<Hosted>, number: u64) {
 /// ([`linger_over`]). One held on its released texture stays
 /// until its hold ends (the flip makes it), and so does one the title freed
 /// until `crate::slotfree` gives it back ([`slot_returning`] makes it); one
-/// made from a record since is not among them.
+/// made from a record since is not among them. Looked through only when one
+/// can be over ([`Lingering::worth`]).
 pub(crate) fn lingered(finished: u64) -> Vec<(u64, Arc<Hosted>)> {
     if LINGERING.load(Relaxed) == 0 {
         return Vec::new();
     }
     let frame = crate::frame::current();
+    if !LINGER.lock().unwrap_or_else(|e| e.into_inner()).worth(finished, frame) {
+        return Vec::new();
+    }
+    // (Before [`LINGER`]'s lock, as everywhere.)
     let holding = (HOLDING.load(Relaxed) > 0).then(held);
-    let mut over = Vec::new();
-    {
+    let mut over = {
         let mut all = LINGER.lock().unwrap_or_else(|e| e.into_inner());
         // A freed slot held on it stays until its hold ends ([`freed_held`]).
         let freed_holding = (FREED_COUNT.load(Relaxed) > 0).then(freed);
-        let freed_held = |handle: &u64| freed_holding.as_ref().is_some_and(|f| f.contains_key(handle));
-        let mut i = 0;
-        while i < all.len() {
-            let (number, since, handle, _) = &all[i];
-            if *number <= finished
-                && since + LINGER_FRAMES <= frame
-                && !holding.as_ref().is_some_and(|h| h.contains_key(handle))
-                && !freed_held(handle)
-            {
-                let (_, _, handle, hosted) = all.swap_remove(i);
-                over.push((handle, hosted));
-            } else {
-                i += 1;
-            }
-        }
-    }
+        all.take(finished, frame, |handle| {
+            holding.as_ref().is_some_and(|h| h.contains_key(&handle))
+                || freed_holding.as_ref().is_some_and(|f| f.contains_key(&handle))
+        })
+    };
     drop(holding);
     if over.is_empty() {
         return over;
@@ -4984,5 +5109,124 @@ pub mod mips {
                  levels; last events (+n load to n levels, -n drop, =n no change, ?n asked, @frame) {history}"
             );
         }
+    }
+}
+
+/// When the held and the lingering slots are looked through.
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+
+    /// The slots due, and whether they were looked through.
+    fn look(gate: &DueGate, held: &mut BTreeMap<u64, Held>, finished: u64) -> (Vec<u64>, bool) {
+        let mut looked = false;
+        let due = gate.take(finished, || {
+            looked = true;
+            held
+        });
+        (due, looked)
+    }
+
+    #[test]
+    fn a_held_slot_is_due_at_the_first_submission_that_can_find_it_so() {
+        let gate = DueGate::new();
+        let mut held = BTreeMap::new();
+        let (a, b) = (Hosted::for_test(0, false), Hosted::for_test(0, false));
+        for (handle, hosted) in [(1, &a), (2, &b)] {
+            assert!(gate.hold(&mut held, handle, 0, hosted.clone(), false));
+        }
+        // Neither sent: nothing to look for, however many submissions finish.
+        assert_eq!(look(&gate, &mut held, 5), (vec![], false));
+        // Sent ahead of 9 with 7 running: looked once, not again until 8 has finished.
+        a.set_sent_in(&gate, 9);
+        assert_eq!(look(&gate, &mut held, 7), (vec![], true));
+        assert_eq!(look(&gate, &mut held, 7), (vec![], false));
+        assert_eq!(look(&gate, &mut held, 8), (vec![1], true));
+        held.remove(&1);
+        // Sent with nothing running: due in the same drain, though no submission finished since.
+        b.set_sent_in(&gate, 9);
+        assert_eq!(look(&gate, &mut held, 8), (vec![2], true));
+        assert!(held[&2].due);
+    }
+
+    #[test]
+    fn a_hold_begun_after_its_texture_was_sent_or_gone_is_not_missed() {
+        let gate = DueGate::new();
+        let mut held = BTreeMap::new();
+        // The look that saw the change came before the hold did.
+        let (sent, gone) = (Hosted::for_test(0, false), Hosted::for_test(0, false));
+        sent.set_sent_in(&gate, 4);
+        gone.enter();
+        gone.leave_in(&gate);
+        assert_eq!(look(&gate, &mut held, 1), (vec![], true));
+        gate.hold(&mut held, 1, 0, sent.clone(), false);
+        assert_eq!(look(&gate, &mut held, 2), (vec![], false));
+        assert_eq!(look(&gate, &mut held, 3), (vec![1], true));
+        // Held on for a newer texture, sent already: due at its own time.
+        let newer = Hosted::for_test(0, false);
+        newer.set_sent_in(&gate, 7);
+        assert_eq!(look(&gate, &mut BTreeMap::new(), 3), (vec![], true));
+        assert!(!gate.hold(&mut held, 1, 1, newer, false));
+        assert!(!held[&1].due);
+        assert_eq!(look(&gate, &mut held, 5), (vec![], false));
+        assert_eq!(look(&gate, &mut held, 6), (vec![1], true));
+        held.clear();
+        gate.hold(&mut held, 2, 0, gone, false);
+        assert_eq!(look(&gate, &mut held, 6), (vec![2], true));
+    }
+
+    #[test]
+    fn a_texture_left_by_its_last_entry_makes_its_held_slot_due() {
+        let gate = DueGate::new();
+        let mut held = BTreeMap::new();
+        let hosted = Hosted::for_test(0, false);
+        hosted.enter();
+        hosted.enter();
+        gate.hold(&mut held, 1, 0, hosted.clone(), false);
+        assert_eq!(look(&gate, &mut held, 5), (vec![], false));
+        // Another entry has it still.
+        hosted.leave_in(&gate);
+        assert_eq!(look(&gate, &mut held, 5), (vec![], false));
+        hosted.leave_in(&gate);
+        assert_eq!(look(&gate, &mut held, 5), (vec![1], true));
+    }
+
+    /// As [`lingered`] does it: the handles over, none if not looked.
+    fn over(l: &mut Lingering, finished: u64, frame: u64, holds: &[u64]) -> Vec<u64> {
+        if !l.worth(finished, frame) {
+            return Vec::new();
+        }
+        l.take(finished, frame, |h| holds.contains(&h)).into_iter().map(|(h, _)| h).collect()
+    }
+
+    #[test]
+    fn a_released_texture_is_let_go_neither_early_nor_never() {
+        let hosted = Hosted::for_test(0, true);
+        let mut l = Lingering::new();
+        assert!(!l.worth(u64::MAX - 1, 100));
+        l.push(5, 10, 1, hosted.clone());
+        l.push(7, 11, 2, hosted.clone());
+        // Submissions finish and no frame begins (a load): kept.
+        assert!(over(&mut l, 50, 10, &[]).is_empty());
+        // Frames go by and the submission still runs: kept.
+        assert!(over(&mut l, 4, 100, &[]).is_empty());
+        // Both over for the first alone.
+        assert_eq!(over(&mut l, 5, 12, &[]), [1]);
+        assert_eq!(over(&mut l, 6, 13, &[]), [0u64; 0]);
+        // The second at its own time, with no frame begun since.
+        assert_eq!(over(&mut l, 7, 13, &[]), [2]);
+        assert!(l.all.is_empty() && !l.worth(u64::MAX - 1, 1000));
+    }
+
+    #[test]
+    fn one_a_hold_keeps_goes_after_the_hold_ends() {
+        let mut l = Lingering::new();
+        l.push(5, 10, 1, Hosted::for_test(0, true));
+        assert!(over(&mut l, 5, 12, &[1]).is_empty());
+        // Nothing moved: not looked through again, though the hold ended.
+        assert!(!l.worth(5, 12));
+        // The next submission finished, or the next frame.
+        assert!(l.worth(5, 13) && l.worth(6, 12));
+        assert_eq!(over(&mut l, 6, 12, &[]), [1]);
     }
 }
