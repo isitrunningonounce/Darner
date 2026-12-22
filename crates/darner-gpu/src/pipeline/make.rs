@@ -2901,6 +2901,7 @@ mod tests {
             container: Default::default(),
             translated: OnceLock::new(),
             quad: OnceLock::new(),
+            plain: Default::default(),
             lighting: Default::default(),
         });
         Arc::new(Pending::new(vec![shader], None))
@@ -2932,6 +2933,7 @@ mod tests {
             container: Default::default(),
             translated: OnceLock::new(),
             quad: OnceLock::new(),
+            plain: Default::default(),
             lighting: Default::default(),
         })
     }

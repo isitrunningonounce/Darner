@@ -543,6 +543,10 @@ pub(crate) struct State {
     /// slot that reads zeros for null constant views
     /// ([`State::null_constants`]).
     list_views: crate::host::FastMap<(usize, usize), u32>,
+    /// The GPU address of the constants each of the list's own slots shows, by the title heap
+    /// and the slot ([`State::rooted`]); under heap 0, that of the copy made of constants of the
+    /// fed heap that do not lie on 256 bytes, by their place there.
+    constants_at: crate::host::FastMap<(usize, u32), u64>,
     /// The list ran and its dynamic slots were given back.
     tables_gone: bool,
     /// The blocks the list handed out to the title (`list.rs`,
@@ -838,12 +842,15 @@ struct Scratch {
     words: Vec<u32>,
     starts: Vec<Placed>,
     selected: Vec<u32>,
+    /// [`State::rooted`]: where the constants of each of the stage's root constant buffers
+    /// (`HostShader::rooted`) lie.
+    rooted: Vec<u64>,
 }
 
 impl Scratch {
     fn clear(&mut self) {
         use crate::host::Reuse;
-        let Scratch { values, made, addresses, constants, rtvs, words, starts, selected } = self;
+        let Scratch { values, made, addresses, constants, rtvs, words, starts, selected, rooted } = self;
         values.reuse();
         made.reuse();
         addresses.reuse();
@@ -852,6 +859,7 @@ impl Scratch {
         words.reuse();
         starts.reuse();
         selected.reuse();
+        rooted.reuse();
     }
 }
 
@@ -919,6 +927,7 @@ impl State {
         crate::host::Reuse::reuse(&mut self.persistent);
         self.singles.1.clear();
         self.list_views.clear();
+        self.constants_at.clear();
         self.tables_gone = true;
     }
 }
@@ -2575,6 +2584,7 @@ impl State {
             lent,
             singles,
             list_views,
+            constants_at,
             tables_gone,
             upload_blocks,
             part,
@@ -2645,6 +2655,7 @@ impl State {
         singles.0 = 0;
         singles.1.reuse();
         list_views.reuse();
+        constants_at.reuse();
         *tables_gone = false;
         upload_blocks.reuse();
         *part = 0;
@@ -3763,6 +3774,15 @@ impl State {
                             // SAFETY: an open list; the list holds the table.
                             Some(gpu) => unsafe { self.sent.set(list, compute, param, Arg::Srv, gpu) },
                             None => once!("view heap: a shader reads buffers through one that is not set"),
+                        }
+                        continue;
+                    }
+                    if !srv && slot >= darner_shader::emit::ROOTED_CBV {
+                        // Ours: the constants a table's view shows ([`State::rooted`]).
+                        let k = usize::from(slot - darner_shader::emit::ROOTED_CBV);
+                        if let Some(&gpu) = self.scratch.rooted.get(k) {
+                            // SAFETY: an open list; the address is in live memory.
+                            unsafe { self.sent.set(list, compute, param, Arg::Cbv, gpu) };
                         }
                         continue;
                     }
@@ -5809,7 +5829,10 @@ impl State {
         words.clear();
         starts.clear();
         let lists = (&mut words, &mut starts, &mut selected);
-        let handle = self.stage_lists(list, t, plan, compute, made, lists);
+        let mut handle = self.stage_lists(list, t, plan, compute, made, lists);
+        if handle.is_some() && !t.host.rooted.is_empty() && self.rooted(list, t, compute, &words, &starts).is_none() {
+            handle = None;
+        }
         self.scratch.words = words;
         self.scratch.starts = starts;
         self.scratch.selected = selected;
@@ -5818,6 +5841,85 @@ impl State {
             drawstat::add(drawstat::LIST_DROPPED, 1);
         }
         handle
+    }
+
+    /// Where the constants of each of the stage's root constant buffers lie
+    /// (`HostShader::rooted`), in [`Scratch::rooted`]: what the entry's word in the table's list
+    /// the stage has names. Zeros for one that names no constants, as through the list. None
+    /// without memory for a copy.
+    fn rooted(&mut self, list: &HostList, t: &crate::pipeline::Translated, compute: bool, words: &[u32], starts: &[Placed]) -> Option<()> {
+        use darner_shader::emit::CONSTANTS_IN_HEAP;
+        let mut out = std::mem::take(&mut self.scratch.rooted);
+        out.clear();
+        let heap_key = match self.heaps[0] {
+            0 => 0,
+            h => std::ptr::from_ref(crate::descriptor::heap(h as This)) as usize,
+        };
+        let mut done = Some(());
+        for &(slot, entry) in &t.host.rooted {
+            let word = starts.iter().find(|p| p.slot == slot).and_then(|p| match p.source {
+                Source::Table(at) => self.built_ref(compute, at).words.get(entry as usize).copied(),
+                Source::Own(start) => words[start..start + p.len].get(entry as usize).copied(),
+            });
+            let gpu = match word {
+                Some(w) if w & CONSTANTS_IN_HEAP != 0 => {
+                    let units = w & !CONSTANTS_IN_HEAP;
+                    let (card, title) = crate::heapfeed::card_start()?;
+                    let gpu = card + u64::from(units) * 16;
+                    if gpu.is_multiple_of(256) {
+                        crate::host::ROOTED[0].fetch_add(1, Ordering::Relaxed);
+                        Some(gpu)
+                    } else if let Some(&copy) = self.constants_at.get(&(0, units)) {
+                        crate::host::ROOTED[1].fetch_add(1, Ordering::Relaxed);
+                        Some(copy)
+                    } else {
+                        // A root constant buffer begins on 256 bytes: a copy, filled when the
+                        // list is submitted, of what the view shows.
+                        crate::host::ROOTED[2].fetch_add(1, Ordering::Relaxed);
+                        let size = match self.roots_ref(compute).get(usize::from(slot)) {
+                            Some(&Root::Table(table)) => match crate::descriptor::view(table + u64::from(entry) * 32) {
+                                Some(View::Constant(_, size)) => u64::from(size),
+                                _ => 0,
+                            },
+                            _ => 0,
+                        };
+                        if size == 0 {
+                            crate::shadow::zeros()
+                        } else {
+                            list.scratch(size.next_multiple_of(256)).map(|(copy, to)| {
+                                let from = (title + u64::from(units) * 16) as *const u8;
+                                list.defer_fill(to, from, size as usize, crate::host::StepFrom::FillRoot);
+                                self.constants_at.insert((0, units), copy);
+                                copy
+                            })
+                        }
+                    }
+                }
+                Some(w) => match self.constants_at.get(&(heap_key, w)) {
+                    Some(&gpu) => {
+                        crate::host::ROOTED[3].fetch_add(1, Ordering::Relaxed);
+                        Some(gpu)
+                    }
+                    None => {
+                        crate::host::ROOTED[4].fetch_add(1, Ordering::Relaxed);
+                        crate::shadow::zeros()
+                    }
+                },
+                None => {
+                    crate::host::ROOTED[4].fetch_add(1, Ordering::Relaxed);
+                    crate::shadow::zeros()
+                }
+            };
+            match gpu {
+                Some(gpu) => out.push(gpu),
+                None => {
+                    done = None;
+                    break;
+                }
+            }
+        }
+        self.scratch.rooted = out;
+        done
     }
 
     /// [`State::table_lists`], with the bind's vectors: the words of the
@@ -6789,6 +6891,10 @@ impl State {
                     // (With the room a constant buffer view of them had:
                     // each source holds them on 256 bytes.)
                     host.raw_at(index, &buffer, offset, u64::from(size).next_multiple_of(256));
+                    if darner_shader::emit::rooted_constants() {
+                        // SAFETY: a live buffer.
+                        self.constants_at.insert((heap_key, index), unsafe { buffer.GetGPUVirtualAddress() } + offset);
+                    }
                     count(constant_kind);
                     count(constant_made_kind);
                     constants(index)

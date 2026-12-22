@@ -1032,7 +1032,11 @@ pub(crate) fn report() {
     // `DARNER_CARD_TIMES=all`: 60 of each queue's in place of 8, and each queue's sums by
     // kind first (every pass, listed or not), so that a frame spread over many small passes
     // shows where it is.
-    let most = if std::env::var("DARNER_CARD_TIMES").is_ok_and(|v| v.trim() == "all") { 60 } else { 8 };
+    let most = match std::env::var("DARNER_CARD_TIMES").as_deref().map(str::trim) {
+        Ok("every") => usize::MAX,
+        Ok("all") => 60,
+        _ => 8,
+    };
     for (queue, tag) in ["graphics", "compute"].into_iter().enumerate() {
         if most > 8 {
             let mut kinds: [(f64, f64, u32); 4] = [(0.0, 0.0, 0); 4];

@@ -481,6 +481,13 @@ pub(crate) fn line(frames: f64) {
 /// since the last report, `frames` being the frames of that time.
 pub(crate) fn report(frames: f64) {
     static SEEN: Mutex<[u64; COUNTS]> = Mutex::new([0; COUNTS]);
+    let r: Vec<f64> = crate::host::ROOTED.iter().map(|c| c.swap(0, Relaxed) as f64).collect();
+    tracing::info!(
+        "tables' constant views bound as root constant buffers (DARNER_CARD_TIMES), per frame: {:.0} where they lie, {:.0} \
+         by a copy the list has, {:.0} by a copy made, {:.0} outside the fed heap, {:.0} zeros; {} pipelines made without room \
+         for them",
+        r[0] / frames, r[1] / frames, r[2] / frames, r[3] / frames, r[4] / frames, r[5],
+    );
     tracing::info!(
         "descriptor tables from the title's fills (DARNER_CARD_TIMES), per frame over {frames:.0} frames: {}",
         text(&since(&SEEN, frames))

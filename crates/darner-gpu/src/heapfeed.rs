@@ -603,6 +603,17 @@ pub(crate) fn card_buffer() -> Option<(ID3D12Resource, u64, u64)> {
     Some((fed.buffer.clone(), start, end - start))
 }
 
+/// The GPU address and the title address of the fed heap's first byte ([`card_buffer`]).
+pub(crate) fn card_start() -> Option<(u64, u64)> {
+    static AT: OnceLock<(u64, u64)> = OnceLock::new();
+    if let Some(&at) = AT.get() {
+        return Some(at);
+    }
+    let (buffer, start, _) = card_buffer()?;
+    // SAFETY: a live buffer.
+    Some(*AT.get_or_init(|| (unsafe { buffer.GetGPUVirtualAddress() }, start)))
+}
+
 const OUTSIDE_INLINE: usize = 4;
 
 /// Stack-first storage for the disjoint pieces returned by [`outside`].

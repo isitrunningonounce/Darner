@@ -64,6 +64,9 @@ pub(crate) struct Shader {
     translated: OnceLock<Option<Translated>>,
     /// A pixel program's quad mask variant ([`Shader::quad_translated`]).
     quad: OnceLock<Option<Translated>>,
+    /// The same two without root constant buffers for its tables' constants
+    /// ([`Shader::form`]).
+    plain: [OnceLock<Option<Translated>>; 2],
     /// Its part in the stand-ins for traced light (`crate::ambient`, `crate::mirror`).
     pub(crate) lighting: crate::ambient::Parts,
 }
@@ -118,6 +121,7 @@ fn shader_hashed(stage: &'static str, bytes: &[u8], full: blake3::Hash) -> Arc<S
                 container: bytes.to_vec(),
                 translated: OnceLock::new(),
                 quad: OnceLock::new(),
+                plain: Default::default(),
                 lighting: crate::ambient::Parts::of(stage, bytes),
             })
         })
@@ -145,6 +149,18 @@ pub(crate) struct Translated {
 }
 
 impl Shader {
+    /// Its translation, or with `quad` its quad mask variant; with `plain`, one that reads its
+    /// tables' constants through the tables' lists, never through root constant buffers
+    /// (`HostShader::rooted`): for a pipeline whose root signature has no room for them.
+    pub(crate) fn form(&self, quad: bool, plain: bool) -> Option<&Translated> {
+        let t = if quad { self.quad_translated() } else { self.translated() }?;
+        if !plain || t.host.rooted.is_empty() {
+            return Some(t);
+        }
+        let make = || crate::shader_cache::unrooted(|| translate(&self.container, quad)).ok();
+        self.plain[usize::from(quad)].get_or_init(make).as_ref()
+    }
+
     /// The translation, made on first use; a shader that does not
     /// translate is logged once.
     pub(crate) fn translated(&self) -> Option<&Translated> {
@@ -397,6 +413,7 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         container: Vec::new(),
         translated,
         quad: OnceLock::new(),
+        plain: Default::default(),
         lighting: Default::default(),
     }))
 }

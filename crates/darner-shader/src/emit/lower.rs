@@ -83,6 +83,8 @@ pub(crate) struct Lowered {
     pub half_accesses: u32,
     /// See [`super::HostShader::constant_reads`].
     pub constant_reads: Vec<(u8, u32, u32, u32)>,
+    /// See [`super::HostShader::rooted`].
+    pub rooted: Vec<(u8, u32)>,
     /// See [`super::HostShader::slot_views`].
     pub slot_views: Vec<(u8, u32)>,
     /// See [`super::HostShader::lds_meetings`].
@@ -678,6 +680,9 @@ struct Lower<'a> {
     /// ([`super::HostShader::constant_reads`]): the end of the bytes read
     /// at fixed offsets, and the reads at computed ones.
     constant_reads: BTreeMap<(u8, u32), (u32, u32)>,
+    /// The tables' constant views (root parameter, entry) read through a root constant buffer,
+    /// the one at position k at register `ROOTED_CBV + k` ([`super::HostShader::rooted`]).
+    rooted: Vec<(u8, u32)>,
     /// Table entries (root parameter, entry) whose word the code takes as
     /// a view's slot alone, as lowered so far: a handle that does not take
     /// a list's word either way ([`Self::listed`]) was made of it; every
@@ -2512,6 +2517,36 @@ pub fn host_nvidia() -> bool {
     HOST_NVIDIA.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+thread_local! {
+    /// See [`with_rooted`].
+    static ROOTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with the constant views a program reads most bound as root constant buffers
+/// ([`super::HostShader::rooted`]), or with none.
+pub fn with_rooted<R>(rooted: bool, f: impl FnOnce() -> R) -> R {
+    let before = ROOTED.replace(rooted);
+    let out = f();
+    ROOTED.set(before);
+    out
+}
+
+/// Whether this thread's translations bind constant views as root constant buffers.
+pub(super) fn rooting() -> bool {
+    ROOTED.get()
+}
+
+/// The dwords of the host's root signature (64 in all) that a program of `stage` may take with
+/// constant views bound as root constant buffers: a pipeline has one of the first stages and at
+/// most a pixel program.
+pub(super) fn root_room(stage: HwStage) -> u32 {
+    match stage {
+        HwStage::Cs => 62,
+        HwStage::Ps => 36,
+        _ => 26,
+    }
+}
+
 /// Whether the host GPU is AMD's; see [`set_host_amd`].
 static HOST_AMD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -3283,6 +3318,7 @@ impl<'a> Lower<'a> {
             half_views: Default::default(),
             half_accesses: 0,
             constant_reads: BTreeMap::new(),
+            rooted: Self::rooted_views(x, fixed),
             slot_entries: Default::default(),
             halves_only: Default::default(),
             samplers: Vec::new(),
@@ -4142,6 +4178,7 @@ impl<'a> Lower<'a> {
             half_accesses: self.half_accesses,
             lds_meetings: self.lds_counts,
             constant_reads: self.constant_reads.iter().map(|(&(slot, dword), &(end, computed))| (slot, dword, end, computed)).collect(),
+            rooted: self.rooted,
             slot_views: std::mem::take(&mut self.slot_entries).into_iter().collect(),
             dxil,
             user_data,
@@ -9106,6 +9143,9 @@ impl<'a> Lower<'a> {
             return Ok(());
         }
         let h = self.handle(site, src, false, (13, 0x1_0000))?;
+        if self.rooted_register(src).is_some() {
+            self.note_constants(src, constant.map(|base| base.saturating_add(4 * count)));
+        }
         let mut rows: HashMap<u32, V> = HashMap::new();
         for k in 0..count {
             let x = match constant {
@@ -9910,6 +9950,12 @@ impl<'a> Lower<'a> {
     ) -> Result<V, Why> {
         match src {
             Source::Loaded { load, first } => {
+                if props.0 == 13
+                    && !sampler
+                    && let Some(register) = self.rooted_register(src)
+                {
+                    return Ok(self.s.root_cbv_handle(register));
+                }
                 let key = (self.cur, *load, *first, sampler, props);
                 if let Some(&h) = self.handles.get(&key) {
                     return Ok(h);
@@ -10232,6 +10278,75 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// The register of the root constant buffer that holds the constant view `src` names, if
+    /// it is one of [`super::HostShader::rooted`].
+    fn rooted_register(&self, src: &Source) -> Option<u8> {
+        if self.rooted.is_empty() {
+            return None;
+        }
+        let (slot, dword) = self.table_place(src)?;
+        let k = self.rooted.iter().position(|&(s, e)| s == slot && e * 8 == dword)?;
+        Some(super::shader::ROOTED_CBV + k as u8)
+    }
+
+    /// The constant views to bind as root constant buffers ([`super::HostShader::rooted`]): of
+    /// those the program loads from a fixed place in a table, only ever to read constants, the
+    /// ones it reads at most places, as many as the root signature has room for. (Vodka's rule,
+    /// by nerofrizzy, and its shares of the root signature.)
+    fn rooted_views(x: &Parts<'_>, fixed: &Fixed) -> Vec<(u8, u32)> {
+        if !rooting() {
+            return Vec::new();
+        }
+        let place = |src: &Source| -> Option<(u8, u32)> {
+            let Source::Loaded { load, first } = src else { return None };
+            let a = fixed.scalar.get(load)?;
+            let rp = x.native.layout.get(a.param)?;
+            let dword = a.offset / 4 + u32::from(*first);
+            (rp.root == RootType::Table && a.dynamic.is_none() && dword.is_multiple_of(8)).then_some((rp.slot, dword / 8))
+        };
+        let mut reads: BTreeMap<(u8, u32), u32> = BTreeMap::new();
+        let mut other: HashSet<(u8, u32)> = HashSet::new();
+        for (b, block) in x.p.blocks.iter().enumerate() {
+            for (i, inst) in block.insts.iter().enumerate() {
+                let Some(&src) = fixed.descriptors.get(&((b, i), false)) else { continue };
+                let constants = match &inst.fields {
+                    Fields::Smem { .. } => inst.name().starts_with("s_buffer_load_dword"),
+                    Fields::Buffer { .. } => inst.name().contains("_load_") && !inst.name().contains("_format_"),
+                    _ => false,
+                } && place(src).is_some_and(|(slot, entry)| {
+                    x.native.used.iter().any(|u| {
+                        u.root == RootType::Table
+                            && u.slot == slot
+                            && u.table_offset_dwords == entry * 8
+                            && u.kind == ResourceType::Cbv
+                    })
+                }) && matches!(src, Source::Loaded { load, .. } if !x.res.waterfall.loads.contains(load));
+                if constants {
+                    *reads.entry(place(src).expect("asked above")).or_insert(0) += 1;
+                } else {
+                    other.extend(src.leaves().into_iter().filter_map(place));
+                }
+            }
+        }
+        let mut ranked: Vec<_> = reads.into_iter().filter(|(k, _)| !other.contains(k)).collect();
+        ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        // What the other parameters take: the user data, the title's root views, our lists,
+        // shifts and strides.
+        let layout = &x.native.layout;
+        let user = layout.iter().map(|e| u32::from(e.user_data) + e.sgprs).max().unwrap_or(0).min(24).next_multiple_of(4);
+        let views = layout.iter().filter(|e| e.root == RootType::Descriptor).count() as u32;
+        let ours = if layout.iter().any(|e| e.root == RootType::ResourceHeap) { 6 } else { 4 };
+        let room = root_room(x.native.stage).saturating_sub(user + 2 * views + ours) / 2;
+        let most = match x.native.stage {
+            HwStage::Cs => 14,
+            HwStage::Ps => 8,
+            HwStage::Vs | HwStage::Ms => 3,
+            _ => 0,
+        };
+        ranked.truncate(room.min(most) as usize);
+        ranked.into_iter().map(|(k, _)| k).collect()
+    }
+
     /// The constants of the constant view `src` names in a descriptor
     /// table, in the current block: the handle of a raw buffer view that
     /// holds them and the byte in it at which they begin (a multiple of
@@ -10249,7 +10364,8 @@ impl<'a> Lower<'a> {
     /// [`super::shader::heap_view_slot`]. Otherwise the dword is the heap
     /// slot of a raw view that begins at the constants.
     fn table_constants(&mut self, src: &Source) -> Result<Option<(V, V)>, Why> {
-        if !self.through_tables(src, false) {
+        // (one bound as a root constant buffer is a constant buffer view of the host too)
+        if self.rooted_register(src).is_some() || !self.through_tables(src, false) {
             return Ok(None);
         }
         if !self.through_tables(src, true) {
@@ -15158,7 +15274,7 @@ impl<'a> Lower<'a> {
             // A table's constant view: its bytes where they lie
             // ([`Self::table_constants`]).
             let placed = self.table_constants(src)?;
-            if placed.is_some() {
+            if placed.is_some() || self.rooted_register(src).is_some() {
                 self.note_constants(src, None);
             }
             let h = match placed {

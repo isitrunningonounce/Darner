@@ -264,6 +264,12 @@ fn entry(hash: &str, stage: &str) -> Option<&'static File> {
     files().get(&(hash, stage))
 }
 
+/// Whether the folder has a file for the program of `container`.
+pub(crate) fn replaces(container: &[u8]) -> bool {
+    let hash = blake3::hash(container).to_hex();
+    STAGES.iter().any(|s| entry(&hash[..16], s.0).is_some())
+}
+
 fn pick_heap_variant(file: &File) -> Option<&File> {
     if darner_shader::emit::view_heap_limit() == (1 << 21) - 1 {
         return file.wide.as_deref();
@@ -1191,7 +1197,7 @@ pub fn without_translation(hash: &str, stage: &str, native: &NativeProgram) -> O
         half_accesses: 0,
         lds_meetings: [0; 2],
         constant_reads: Vec::new(),
-        slot_views: Vec::new(),
+        slot_views: Vec::new(), rooted: Vec::new(),
     };
     for p in &native.layout {
         match p.root {

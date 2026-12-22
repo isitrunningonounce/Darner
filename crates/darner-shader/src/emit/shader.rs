@@ -19,6 +19,10 @@ pub const SAMPLER_SPACE: u32 = 0;
 /// Where root CBVs and SRVs are bound: `b<root parameter index>` and
 /// `t<root parameter index>` in this space.
 pub const ROOT_CBV_SPACE: u32 = 1;
+/// The first register of the constant views of the title's tables bound as root constant
+/// buffers of the host's ([`super::HostShader::rooted`]): `b<ROOTED_CBV + k>` in
+/// [`ROOT_CBV_SPACE`]. The title's own root constant views are below it.
+pub const ROOTED_CBV: u8 = 128;
 
 /// The root SRV `t<SLOT_STRIDES>` in [`ROOT_CBV_SPACE`] of a shader that
 /// reads buffers through descriptors it picks from the view heap at an

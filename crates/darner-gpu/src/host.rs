@@ -6393,6 +6393,10 @@ pub(crate) fn fill_late() -> bool {
 /// began; the bytes the card copied, and the preludes that did.
 static FILL_LATE: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 
+/// Since the last frame-rate line: tables' constant views bound as root constant buffers
+/// (`crate::draw`'s `State::rooted`): in the fed heap on 256 bytes, by a copy the list has, by a
+/// copy made, elsewhere, and none (zeros); then the pipelines with no room for them.
+pub(crate) static ROOTED: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 /// Since the last frame-rate line: tables' constant views in the fed
 /// graphics heap read where they are, in the heap view
 /// (`crate::draw`'s `table_constants`).

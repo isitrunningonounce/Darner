@@ -471,6 +471,13 @@ fn stripped_gone_of(h: u64) -> bool {
     STRIPPED_GONE.contains(&h)
 }
 
+/// Whether program `h` reads its tables' constants only through the tables' lists, never through
+/// root constant buffers ([`super::HostShader::rooted`]): the sun's two 16x16 tile programs, whose
+/// tiles went dark with their constants bound so in Vodka on NVIDIA (PandaChanMan's report there).
+pub(super) fn reads_lists(h: u64) -> bool {
+    matches!(h, 0x2f03a2df10503cef | 0x9991e29feaa26e3e)
+}
+
 /// The hash `c` is known by, as a number (its 16 hex digits).
 pub(super) fn hash(c: &Container) -> u64 {
     let h = blake3::hash(c.raw);

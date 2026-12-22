@@ -680,7 +680,7 @@ mod tests {
             half_accesses: 0,
             lds_meetings: [0; 2],
             constant_reads: Vec::new(),
-            slot_views: Vec::new(),
+            slot_views: Vec::new(), rooted: Vec::new(),
         };
         (host, ops)
     }
