@@ -19,7 +19,8 @@
 //! - A piece of a heap of `crate::heaps`' ([`piece`]): the piece's length,
 //!   in the maker's pool; the heaps themselves ([`heap_of_pieces`]) are
 //!   counted apart, and what pieces do not take of them is their free
-//!   space.
+//!   space (the line says it by kind of heap where chunks have heaps of
+//!   their own, `crate::heaps::card_line`).
 //! - The textures the title places (`crate::texheap`): D3D12 Memory
 //!   Allocator's own counts of its heaps and of the pieces taken, read when
 //!   the account is read; the pieces are [`Pool::Streamed`], the rest of
@@ -448,12 +449,13 @@ fn line(groups: Option<[[u64; 4]; 2]>, passed: bool, info: bool) {
     );
     let text = format!(
         "the layer's memory on the host device, MB{}: on the card {}: {}; free in the layer's heaps there {} (of it in the \
-         streamed textures' heaps {}); in the PC's memory {}: {}; free in the layer's heaps there {}; {}{}{}{}",
+         streamed textures' heaps {}){}; in the PC's memory {}: {}; free in the layer's heaps there {}; {}{}{}{}",
         if passed { ", as the card's use passes its budget" } else { "" },
         mb(card),
         list(Place::Card),
         mb(a.free[0]),
         mb(a.streamed_free),
+        crate::heaps::card_line(),
         mb(a.total(Place::Pc)),
         list(Place::Pc),
         mb(a.free[1]),

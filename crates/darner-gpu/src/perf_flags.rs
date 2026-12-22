@@ -142,6 +142,17 @@ pub(crate) fn heaps_give_back() -> bool {
     env_bool(&ON, "DARNER_HEAPS_GIVE_BACK", "empty card heaps given back near the card's budget")
 }
 
+/// Chunks of reserved buffers (ray tracing's and streamed geometry's) in
+/// small heaps of their own, and unmapped sooner while the card is over its
+/// budget (`crate::heaps`, "Heaps of their own for chunks"; `crate::sparse`).
+/// `DARNER_TILE_HEAPS=0` cuts them from the 128 MiB heaps of placed buffers
+/// as before. A switch for comparing the two: remove it once measured.
+#[inline]
+pub(crate) fn tile_heaps() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "DARNER_TILE_HEAPS", "chunks of reserved buffers in small heaps of their own")
+}
+
 /// Textures moved out of nearly empty heaps while the card's use is past its
 /// target (`crate::mips` `compact`). `DARNER_COMPACT_TEXTURES=0` leaves them.
 #[inline]

@@ -221,6 +221,13 @@ pub(crate) fn pressure_figures() -> (u64, u64) {
     (NEAR_USED.load(Relaxed), NEAR_BUDGET.load(Relaxed))
 }
 
+/// Whether the card's use was over its budget at the last look; false with
+/// no figures. No lock and no call.
+pub(crate) fn over_budget() -> bool {
+    let (used, budget) = pressure_figures();
+    budget > 0 && used > budget
+}
+
 /// The card's memory as the layer goes by it this frame; `None`: the
 /// system reports no figures.
 pub(crate) fn figures() -> Option<Figures> {

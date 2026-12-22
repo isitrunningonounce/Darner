@@ -13,9 +13,9 @@
 //!
 //! - [`Priority::Critical`] (`D3D12_RESIDENCY_PRIORITY_HIGH`, `0xA001_0000`):
 //!   committed render targets, depth-stencil textures and depth twins, frame
-//!   generation and sharpening surfaces, card-local buffer heaps (`heaps::Kind::Card`), the
-//!   alias pools' heaps that hold targets (`poolheap.rs`), and the heaps of small copies of
-//!   memory the GPU owns (`ownedslab.rs`).
+//!   generation and sharpening surfaces, card-local buffer heaps (`heaps::Kind::Card` and the
+//!   chunks' own heaps), the alias pools' heaps that hold targets (`poolheap.rs`), and the
+//!   heaps of small copies of memory the GPU owns (`ownedslab.rs`).
 //! - [`Priority::Elevated`] (`0x9000_0000`, midpoint between `NORMAL` and `HIGH`):
 //!   committed unordered-access textures, shader-writable card buffers, and
 //!   CPU-visible VRAM (`GPU_UPLOAD` / NVAPI CVV) allocations.

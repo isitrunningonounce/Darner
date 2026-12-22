@@ -68,6 +68,22 @@
 //! do without is still made (a draw never fails for it), counted, and said
 //! at most once a minute.
 //!
+//! **Heaps of their own for chunks** (`DARNER_TILE_HEAPS`, on; `=0` as
+//! before; the idea and the sizes are Vodka's, NOTICE.md). The chunks
+//! reserved buffers are mapped to live long, end in no order and never
+//! move: among a frame's buffers one chunk keeps a whole [`HEAP`] (653 MB
+//! lay free in them on a 12 GB card over its budget). So [`tiles`] takes
+//! ray tracing's chunks from heaps of [`RT_TILE_HEAP`] ([`Kind::RtTiles`])
+//! and streamed geometry's from heaps of a few chunks
+//! ([`Kind::GeometryTiles`]). They lie at the same residency priority as
+//! the card kind they come from. Not on a card with a budget under
+//! [`TIGHT_BUDGET`] with ray tracing off, where little is stranded
+//! ([`policy_for`]). Small heaps are many and are made and emptied often,
+//! so the worker does both off the frame: it keeps room ahead in empty
+//! heaps by bytes ([`tile_line`]), a small reserve of it also near the
+//! budget, and releases the empty ones past [`tile_keep`] in its 100 ms
+//! look. A kind of these that can have no heap takes from the card kind.
+//!
 //! **The lock.** `POOLS` protects the table of heaps and their free pieces.
 //! The driver call that makes a heap is made with no lock held; the heap is
 //! installed under the lock afterwards, its number looked for again there
@@ -96,8 +112,21 @@ fn piece_len(size: u64) -> Option<u64> {
 /// What a buffer is placed on (`D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT`).
 const STEP: u64 = 64 << 10;
 
+/// The heaps ray tracing's chunks are cut from (a structure's 64 KiB, the
+/// positions' pool's 1 MiB; module comment, "Heaps of their own").
+const RT_TILE_HEAP: u64 = 4 << 20;
+/// A card with a budget under this is a tight one (as
+/// `crate::cardmem`'s line for sharing the alias pool).
+const TIGHT_BUDGET: u64 = 10 << 30;
+
+/// The heaps streamed geometry's chunks are cut from: eight chunks, four on
+/// a tight card.
+const fn geometry_heap(tight: bool) -> u64 {
+    crate::pieces::CHUNK * if tight { 4 } else { 8 }
+}
+
 /// Where a buffer's memory is and how it is reached.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
 pub(crate) enum Kind {
     /// The card's memory; shaders may write it.
@@ -109,24 +138,158 @@ pub(crate) enum Kind {
     /// System memory the CPU maps (write-back) and shaders read and write
     /// (`Host::shared_buffer`'s).
     Shared = 3,
+    /// The card's memory for ray tracing's chunks ([`Tiles`]). Chosen by
+    /// [`tiles`]; callers ask for [`Kind::Card`].
+    RtTiles = 4,
+    /// The card's memory for streamed geometry's chunks, chosen likewise.
+    GeometryTiles = 5,
 }
+
+/// Every kind, in [`Kind`]'s order: first those buffers are placed in, then
+/// the chunks' own.
+const KINDS: [Kind; 6] = [Kind::Card, Kind::Upload, Kind::ReadBack, Kind::Shared, Kind::RtTiles, Kind::GeometryTiles];
+const N: usize = KINDS.len();
+/// How many of them buffers are placed in.
+const BUFFER_KINDS: usize = 4;
+/// The chunks' kinds.
+const TILE_KINDS: [Kind; 2] = [Kind::RtTiles, Kind::GeometryTiles];
 
 impl Kind {
     /// Where its heaps lie, for `crate::hostmem`.
     fn place(self) -> crate::hostmem::Place {
-        if self == Kind::Card { crate::hostmem::Place::Card } else { crate::hostmem::Place::Pc }
+        if self.on_card() { crate::hostmem::Place::Card } else { crate::hostmem::Place::Pc }
+    }
+
+    /// Its heaps are in the card's own memory.
+    fn on_card(self) -> bool {
+        self == Kind::Card || self.of_tiles()
+    }
+
+    /// Its heaps are the chunks' own.
+    fn of_tiles(self) -> bool {
+        matches!(self, Kind::RtTiles | Kind::GeometryTiles)
+    }
+
+    /// Its heaps' residency priority. The chunks' is the card kind's, which
+    /// they were cut from before they had heaps of their own.
+    fn priority(self) -> crate::residency::Priority {
+        if self.on_card() { crate::residency::Priority::Critical } else { crate::residency::Priority::Low }
     }
 }
 
-struct Heap {
-    heap: ID3D12Heap,
+/// How chunks' heaps are laid out in this run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Policy {
+    /// Chunks have heaps of their own.
+    own: bool,
+    /// The card is a tight one ([`TIGHT_BUDGET`]).
+    tight: bool,
+}
+
+/// [`Policy`] with the switch `on`, on a card of `budget` bytes, with ray
+/// tracing off or not. On a tight card without ray tracing the chunks are
+/// few and little is stranded: they stay in the card kind's heaps.
+fn policy_for(on: bool, budget: u64, rt_off: bool) -> Policy {
+    let tight = budget < TIGHT_BUDGET;
+    Policy { own: on && !(tight && rt_off), tight }
+}
+
+/// [`policy_for`] this run, kept from the first figures of the card's budget
+/// on (read with no lock and no call: a chunk is taken under
+/// `crate::sparse`'s lock). Before them, and where the system reports none,
+/// chunks are taken as with the switch off.
+fn policy() -> Policy {
+    static POLICY: std::sync::OnceLock<Policy> = std::sync::OnceLock::new();
+    if let Some(&policy) = POLICY.get() {
+        return policy;
+    }
+    let (_, budget) = crate::cardmem::pressure_figures();
+    if budget == 0 {
+        return Policy { own: false, tight: false };
+    }
+    *POLICY.get_or_init(|| {
+        let policy = policy_for(crate::perf_flags::tile_heaps(), budget, crate::rt_mode::off());
+        if policy.own {
+            tracing::info!(
+                "chunks of reserved buffers in heaps of their own: ray tracing {} MiB, streamed geometry {} MiB (DARNER_TILE_HEAPS)",
+                RT_TILE_HEAP >> 20,
+                geometry_heap(policy.tight) >> 20
+            );
+        } else {
+            tracing::info!("chunks of reserved buffers in the card heaps (DARNER_TILE_HEAPS, or a small card with ray tracing off)");
+        }
+        policy
+    })
+}
+
+/// Whether chunks have heaps of their own in this run ([`policy`]).
+pub(crate) fn tile_heaps() -> bool {
+    policy().own
+}
+
+/// The kind a chunk of `len` bytes for `pool`, asked of `kind`, is taken
+/// from, where chunks have heaps of their `own` or not.
+fn tile_kind(kind: Kind, pool: crate::hostmem::Pool, len: u64, own: bool) -> Kind {
+    use crate::hostmem::Pool;
+    match pool {
+        Pool::RayTracing if own && kind == Kind::Card && len <= RT_TILE_HEAP => Kind::RtTiles,
+        Pool::Geometry if own && kind == Kind::Card && len == crate::pieces::CHUNK => Kind::GeometryTiles,
+        _ => kind,
+    }
+}
+
+/// The size a heap of `kind` is made with, on a `tight` card or not.
+fn heap_size_for(kind: Kind, tight: bool) -> u64 {
+    match kind {
+        Kind::Card | Kind::Upload | Kind::ReadBack | Kind::Shared => HEAP,
+        Kind::RtTiles => RT_TILE_HEAP,
+        Kind::GeometryTiles => geometry_heap(tight),
+    }
+}
+
+/// [`heap_size_for`] this run's card.
+fn heap_size(kind: Kind) -> u64 {
+    if kind.of_tiles() { heap_size_for(kind, policy().tight) } else { HEAP }
+}
+
+/// (`H`: a stand-in for the heap in tests, which have no device.)
+struct Heap<H = ID3D12Heap> {
+    heap: H,
+    /// Its bytes ([`heap_size`] of its kind).
+    size: u64,
     free: Free,
 }
 
-impl Heap {
+impl<H> Heap<H> {
     fn empty(&self) -> bool {
-        self.free.empty(HEAP)
+        self.free.empty(self.size)
     }
+}
+
+/// The fullest of `heaps` with a free piece at least `len` long (the first
+/// of equals): its number, and the piece's offset and length, first fit or
+/// the `best`. A heap that is no fuller than the one found is not looked
+/// into: chunks' heaps are many.
+fn fullest_fit<H>(heaps: &[Option<Heap<H>>], len: u64, best: bool) -> Option<(usize, u64, u64)> {
+    let mut found = None;
+    let mut least = u64::MAX;
+    for (i, h) in heaps.iter().enumerate() {
+        let Some(h) = h else { continue };
+        if h.free.bytes < len || h.free.bytes >= least {
+            continue;
+        }
+        let fit = if best { h.free.fit_best(len) } else { h.free.fit(len) };
+        if let Some((at, n)) = fit {
+            found = Some((i, at, n));
+            least = h.free.bytes;
+        }
+    }
+    found
+}
+
+/// The bytes of `heaps` and of them the free ones.
+fn held_free<H>(heaps: &[Option<Heap<H>>]) -> [u64; 2] {
+    heaps.iter().flatten().fold([0, 0], |[held, free], h| [held + h.size, free + h.free.bytes])
 }
 
 /// A heap's free pieces, apart from the heap (no device needed to test them).
@@ -210,18 +373,13 @@ struct Pool {
 // SAFETY: D3D12 heaps are free-threaded.
 unsafe impl Send for Pool {}
 
-static POOLS: Mutex<[Pool; 4]> = Mutex::new([
-    Pool { heaps: Vec::new(), refused: false },
-    Pool { heaps: Vec::new(), refused: false },
-    Pool { heaps: Vec::new(), refused: false },
-    Pool { heaps: Vec::new(), refused: false },
-]);
+static POOLS: Mutex<[Pool; N]> = Mutex::new([const { Pool { heaps: Vec::new(), refused: false } }; N]);
 
 /// Buffers placed, buffers given back, pieces lost (a buffer that took no
 /// private data), heaps released.
 static COUNT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
-fn pools() -> std::sync::MutexGuard<'static, [Pool; 4]> {
+fn pools() -> std::sync::MutexGuard<'static, [Pool; N]> {
     POOLS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -257,7 +415,7 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         let Some(_turn) = making_turn(kind) else { return take(device, kind, len) };
         match cut(kind, len) {
             Cut::Piece(piece) => {
-                if kind == Kind::Card && give_back() && crate::cardmem::pressed() {
+                if kind.on_card() && give_back() && crate::cardmem::pressed() {
                     gb_add(GB_RETRIED, 1);
                 }
                 return Some(piece);
@@ -298,7 +456,7 @@ fn one_at_a_time() -> bool {
 }
 
 /// The turn to make a heap of each kind ([`one_at_a_time`]).
-static TURNS: [Mutex<()>; 4] = [const { Mutex::new(()) }; 4];
+static TURNS: [Mutex<()>; N] = [const { Mutex::new(()) }; N];
 
 /// What a look among the heaps there are found ([`cut`]).
 enum Cut {
@@ -315,17 +473,7 @@ fn cut(kind: Kind, len: u64) -> Cut {
     let best = give_back();
     let mut pools = pools();
     let pool = &mut pools[kind as usize];
-    let fullest = pool
-        .heaps
-        .iter()
-        .enumerate()
-        .filter_map(|(i, h)| {
-            let h = h.as_ref()?;
-            let (at, n) = if best { h.free.fit_best(len)? } else { h.free.fit(len)? };
-            Some((h.free.bytes, i, at, n))
-        })
-        .min_by_key(|&(free, ..)| free);
-    if let Some((_, i, at, n)) = fullest
+    if let Some((i, at, n)) = fullest_fit(&pool.heaps, len, best)
         && let Some(h) = pool.heaps[i].as_mut()
     {
         h.free.take(at, n, len);
@@ -359,8 +507,9 @@ fn make(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     if ahead() || give_back() {
         note_grown(kind);
     }
+    let size = heap_size(kind);
     let began = std::time::Instant::now();
-    let made = create(device, kind, "a heap of placed buffers");
+    let made = create(device, kind, size, "a heap of placed buffers");
     let ns = began.elapsed().as_nanos() as u64;
     DEMAND_US.fetch_add(ns / 1000, Ordering::Relaxed);
     if ahead() {
@@ -373,23 +522,34 @@ fn make(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         let pool = &mut pools[kind as usize];
         if !pool.refused {
             pool.refused = true;
-            tracing::warn!(kind = kind as usize, "no heap for placed buffers: buffers of this kind are committed from now on");
+            if kind.of_tiles() {
+                tracing::warn!(?kind, "no heap for chunks of reserved buffers: taken from the placed buffers' heaps from now on");
+            } else {
+                tracing::warn!(kind = kind as usize, "no heap for placed buffers: buffers of this kind are committed from now on");
+            }
         }
         return None;
     };
-    if kind == Kind::Card && give_back() && crate::cardmem::pressed() {
-        made_past_budget();
+    if kind.on_card() && give_back() && crate::cardmem::pressed() {
+        made_past_budget(kind, size);
     }
-    let number = install(kind, Heap { heap: heap.clone(), free: Free::first_taken(HEAP, len) });
+    let number = install(kind, Heap { heap: heap.clone(), size, free: Free::first_taken(size, len) });
+    // The chunks' room ran out: the worker makes more now, not at the next
+    // cut that finds some.
+    if kind.of_tiles() && ahead() {
+        ahead_want(kind);
+    }
     Some((heap, number, 0))
 }
 
-/// The description of a heap of `kind`.
-fn heap_desc(kind: Kind) -> D3D12_HEAP_DESC {
+/// The description of a heap of `kind` of `size` bytes.
+fn heap_desc(kind: Kind, size: u64) -> D3D12_HEAP_DESC {
     D3D12_HEAP_DESC {
-        SizeInBytes: HEAP,
+        SizeInBytes: size,
         Properties: match kind {
-            Kind::Card => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+            Kind::Card | Kind::RtTiles | Kind::GeometryTiles => {
+                D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() }
+            }
             Kind::Upload => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() },
             Kind::ReadBack => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() },
             Kind::Shared => D3D12_HEAP_PROPERTIES {
@@ -404,22 +564,19 @@ fn heap_desc(kind: Kind) -> D3D12_HEAP_DESC {
     }
 }
 
-/// A new heap of `kind`, counted, its residency set and named `name`, not
-/// installed; `None` where the driver refuses it. No lock is held.
+/// A new heap of `kind` of `size` bytes, counted, its residency set and
+/// named `name`, not installed; `None` where the driver refuses it. No lock
+/// of this module's is held.
 #[track_caller]
-fn create(device: &ID3D12Device, kind: Kind, name: &'static str) -> Option<ID3D12Heap> {
-    let desc = heap_desc(kind);
+fn create(device: &ID3D12Device, kind: Kind, size: u64, name: &'static str) -> Option<ID3D12Heap> {
+    let desc = heap_desc(kind, size);
     let mut heap: Option<ID3D12Heap> = None;
     // SAFETY: plain creation.
     let made = unsafe { device.CreateHeap(&desc, &mut heap) };
     let heap = made.ok().and(heap)?;
-    crate::made::at("heap of placed buffers", HEAP);
-    crate::hostmem::heap_of_pieces(kind.place(), HEAP);
-    crate::residency::set_heap(
-        device,
-        &heap,
-        if kind == Kind::Card { crate::residency::Priority::Critical } else { crate::residency::Priority::Low },
-    );
+    crate::made::at("heap of placed buffers", size);
+    crate::hostmem::heap_of_pieces(kind.place(), size);
+    crate::residency::set_heap(device, &heap, kind.priority());
     crate::host::name(&heap, || name.into());
     Some(heap)
 }
@@ -441,23 +598,33 @@ fn install(kind: Kind, made: Heap) -> usize {
 }
 
 /// Gives a placed buffer's piece back ([`put_back`]), counted.
-fn give(kind: usize, heap: usize, at: u64, len: u64) {
+fn give(kind: Kind, heap: usize, at: u64, len: u64) {
     put_back(kind, heap, at, len);
     COUNT[1].fetch_add(1, Ordering::Relaxed);
 }
 
 /// A piece free again: joined with the free pieces beside it. A heap it
 /// leaves empty is released unless it is its kind's spare (module comment,
-/// "Heaps go back").
-fn put_back(kind: usize, heap: usize, at: u64, len: u64) {
+/// "Heaps go back"). An empty heap of the chunks' kinds is left to the
+/// worker where it runs: they empty often, and a release is a driver call.
+fn put_back(kind: Kind, heap: usize, at: u64, len: u64) {
     let released = {
         let mut pools = pools();
-        let pool = &mut pools[kind];
+        let pool = &mut pools[kind as usize];
         let Some(Some(h)) = pool.heaps.get_mut(heap) else { return };
         h.free.give_back(at, len);
+        if kind.of_tiles() && WORKER.load(Ordering::Relaxed) {
+            return;
+        }
         // Spares kept: one, or with `DARNER_HEAP_AHEAD` the kind's
         // ([`spares`]; the upload kind every heap within its bound).
-        let keep = if ahead() { keep_ahead(pool, kind) } else { 1 };
+        let keep = if kind.of_tiles() {
+            tile_keep(kind)
+        } else if ahead() {
+            keep_ahead(pool, kind as usize)
+        } else {
+            1
+        };
         let other_empty =
             || pool.heaps.iter().enumerate().filter(|&(i, h)| i != heap && h.as_ref().is_some_and(Heap::empty)).count() >= keep;
         if pool.heaps[heap].as_ref().is_some_and(Heap::empty) && other_empty() {
@@ -468,8 +635,7 @@ fn put_back(kind: usize, heap: usize, at: u64, len: u64) {
     };
     // Dropped outside the lock: the host's release of the heap.
     if let Some(h) = released {
-        let place = if kind == Kind::Card as usize { crate::hostmem::Place::Card } else { crate::hostmem::Place::Pc };
-        crate::hostmem::heap_of_pieces_gone(place, HEAP);
+        crate::hostmem::heap_of_pieces_gone(kind.place(), h.size);
         COUNT[3].fetch_add(1, Ordering::Relaxed);
         drop(h);
     }
@@ -531,7 +697,7 @@ impl Piece {
             // SAFETY: the last reference: made by `Box::into_raw` in `buffer`.
             let piece = unsafe { Box::from_raw(this.cast::<Piece>()) };
             crate::hostmem::piece_back(piece.pool, piece.kind.place(), piece.len);
-            give(piece.kind as usize, piece.heap, piece.at, piece.len);
+            give(piece.kind, piece.heap, piece.at, piece.len);
         }
         left
     }
@@ -567,7 +733,7 @@ pub(crate) fn buffer(
     // SAFETY: a heap of ours and a piece of it nothing else lies in.
     let placed = unsafe { device.CreatePlacedResource(&heap, at, &desc, state, None, &mut made) };
     let Some(buffer) = placed.as_ref().ok().and(made) else {
-        give(kind as usize, number, at, len);
+        give(kind, number, at, len);
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| {
             tracing::warn!(
@@ -643,18 +809,24 @@ impl Tiles {
 impl Drop for Tiles {
     fn drop(&mut self) {
         crate::hostmem::piece_back(self.pool, self.kind.place(), self.len);
-        put_back(self.kind as usize, self.number, self.at, self.len);
+        put_back(self.kind, self.number, self.at, self.len);
     }
 }
 
 /// A piece of `len` bytes (whole 64 KiB tiles, at most the largest piece a buffer is cut from)
 /// of a heap of `kind` for `pool`, with no buffer in it; `None` where it is larger or no heap
-/// has room and none can be made.
+/// has room and none can be made. A chunk that has heaps of its own ([`tile_kind`]) is taken
+/// from them, and from `kind`'s where they can give none.
 pub(crate) fn tiles(device: &ID3D12Device, kind: Kind, pool: crate::hostmem::Pool, len: u64) -> Option<Tiles> {
     if len == 0 || !len.is_multiple_of(STEP) || len > MOST {
         return None;
     }
-    let (heap, number, at) = take(device, kind, len)?;
+    let own = tile_kind(kind, pool, len, tile_heaps());
+    let (kind, (heap, number, at)) = match take(device, own, len) {
+        Some(piece) => (own, piece),
+        None if own != kind => (kind, take(device, kind, len)?),
+        None => return None,
+    };
     crate::hostmem::piece(pool, kind.place(), len);
     Some(Tiles { heap, number, at, len, kind, pool })
 }
@@ -704,10 +876,10 @@ fn ms_now() -> u64 {
 
 /// Bytes cut per kind since the start, and its use rate (bytes/s, the
 /// peak decaying a tenth a look of the worker).
-static CUT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
-static RATE: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static CUT: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
+static RATE: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 /// Per kind: when (ms, 0 never) its last two heaps were made.
-static GREW: Mutex<[[u64; 2]; 4]> = Mutex::new([[0; 2]; 4]);
+static GREW: Mutex<[[u64; 2]; N]> = Mutex::new([[0; 2]; N]);
 
 /// The kind's line ([`AHEAD_LOW`]).
 fn line(kind: Kind) -> u64 {
@@ -739,7 +911,54 @@ fn keep_ahead(pool: &Pool, kind: usize) -> usize {
 }
 
 fn held_bytes(pool: &Pool) -> u64 {
-    pool.heaps.iter().flatten().count() as u64 * HEAP
+    held_free(&pool.heaps)[0]
+}
+
+/// The most room a chunks' kind is given ahead, in bytes of empty heaps:
+/// the two together no more than one [`HEAP`], as the card kind's spare.
+const TILE_MOST: u64 = HEAP / 2;
+
+/// The room a chunks' kind keeps near the card's budget too, so that a draw
+/// that needs a chunk there does not wait for a heap: two heaps of ray
+/// tracing's, one of geometry's (`size` bytes a heap).
+fn tile_reserve(kind: Kind, size: u64) -> u64 {
+    if kind == Kind::RtTiles { 2 * size } else { size }
+}
+
+/// The empty heaps of `size` bytes a chunks' `kind` is given ahead at a use
+/// of `rate` bytes/s: its use over [`LEAD_MS`], between twice its reserve
+/// and [`TILE_MOST`]; its reserve where the card is `near` its budget. By
+/// empty heaps, not free bytes: what lies free between chunks may be too
+/// short for the positions' pool's.
+fn tile_line(kind: Kind, size: u64, rate: u64, near: bool) -> usize {
+    let reserve = tile_reserve(kind, size);
+    let bytes = if near {
+        reserve
+    } else {
+        (rate.saturating_mul(LEAD_MS) / 1000).clamp((2 * reserve).min(TILE_MOST), TILE_MOST)
+    };
+    bytes.div_ceil(size) as usize
+}
+
+/// The empty heaps of `size` bytes a chunks' `kind` is left with:
+/// [`TILE_MOST`] of them, so that bursts do not make and release them over
+/// and over; `pressed` (near the budget), its reserve.
+fn tile_keep_of(kind: Kind, size: u64, pressed: bool) -> usize {
+    let bytes = if pressed { tile_reserve(kind, size) } else { TILE_MOST };
+    bytes.div_ceil(size) as usize
+}
+
+/// [`tile_keep_of`] `kind` now.
+fn tile_keep(kind: Kind) -> usize {
+    tile_keep_of(kind, heap_size(kind), give_back() && crate::cardmem::pressed())
+}
+
+/// Whether [`HEAP`] more on the card would bring a use of `used` bytes near
+/// its `budget` (0: no figures): the chunks' kinds are given only their
+/// reserve ahead then. Both kinds' room ahead is at most that much, so what
+/// is made ahead does not by itself bring on the sweep that releases it.
+fn tile_near(used: u64, budget: u64) -> bool {
+    budget > 0 && crate::cardmem::near_budget(&crate::cardmem::Figures { budget, system: budget, used: used.saturating_add(HEAP) })
 }
 
 /// A heap of `kind` is being made (on demand or ahead).
@@ -757,13 +976,18 @@ fn grew_within(kind: usize, ms: u64) -> bool {
 
 /// Under the lock: whether `pool` of `kind` is short of room ahead.
 fn short_of_room(pool: &Pool, kind: Kind) -> bool {
+    if kind.of_tiles() {
+        let (used, budget) = crate::cardmem::pressure_figures();
+        let ahead = tile_line(kind, heap_size(kind), RATE[kind as usize].load(Ordering::Relaxed), tile_near(used, budget));
+        return pool.heaps.iter().flatten().filter(|h| h.empty()).count() < ahead;
+    }
     let (free, empty) =
         pool.heaps.iter().flatten().fold((0u64, 0usize), |(f, e), h| (f + h.free.bytes, e + usize::from(h.empty())));
     free < line(kind) && empty < keep_now(kind as usize)
 }
 
 /// One making of a kind's heap at a time, whoever makes it.
-static MAKING: Mutex<[bool; 4]> = Mutex::new([false; 4]);
+static MAKING: Mutex<[bool; N]> = Mutex::new([false; N]);
 static MADE: std::sync::Condvar = std::sync::Condvar::new();
 
 /// Held while making a heap of its kind (`usize::MAX`: a take that gave up
@@ -772,7 +996,7 @@ struct MakingGuard(usize);
 
 impl Drop for MakingGuard {
     fn drop(&mut self) {
-        if self.0 < 4 {
+        if self.0 < N {
             MAKING.lock().unwrap_or_else(|e| e.into_inner())[self.0] = false;
             MADE.notify_all();
         }
@@ -815,12 +1039,16 @@ fn making_turn(kind: Kind) -> Option<MakingGuard> {
     None
 }
 
+/// The worker was started: it releases the chunks' empty heaps.
+static WORKER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The worker, started at the first take with either switch on.
 fn ahead_start() {
     static START: std::sync::Once = std::sync::Once::new();
     START.call_once(|| {
-        if let Err(e) = std::thread::Builder::new().name("darner-heap-ahead".into()).spawn(ahead_worker) {
-            tracing::warn!(error = %e, "DARNER_HEAP_AHEAD: no worker thread; heaps are made on demand as before");
+        match std::thread::Builder::new().name("darner-heap-ahead".into()).spawn(ahead_worker) {
+            Ok(_) => WORKER.store(true, Ordering::Relaxed),
+            Err(e) => tracing::warn!(error = %e, "DARNER_HEAP_AHEAD: no worker thread; heaps are made on demand as before"),
         }
     });
 }
@@ -854,7 +1082,7 @@ fn gb_add(at: usize, n: u64) {
     a_add(at, n);
 }
 
-static WANT: [std::sync::atomic::AtomicBool; 4] = [const { std::sync::atomic::AtomicBool::new(false) }; 4];
+static WANT: [std::sync::atomic::AtomicBool; N] = [const { std::sync::atomic::AtomicBool::new(false) }; N];
 static WAKE_LOCK: Mutex<bool> = Mutex::new(false);
 static WAKE: std::sync::Condvar = std::sync::Condvar::new();
 
@@ -868,7 +1096,10 @@ fn ahead_want(kind: Kind) {
     WAKE.notify_one();
 }
 
-const KINDS: [Kind; 4] = [Kind::Card, Kind::Upload, Kind::ReadBack, Kind::Shared];
+/// The most heaps the worker makes of a kind in one look: of the chunks'
+/// kinds, [`TILE_MOST`] in the smallest.
+const LOOK_MOST: usize = 2;
+const LOOK_MOST_TILES: usize = (TILE_MOST / RT_TILE_HEAP) as usize;
 
 /// At normal priority: draws wait for its makings ([`making_turn`]).
 fn ahead_worker() {
@@ -876,7 +1107,7 @@ fn ahead_worker() {
         upload_stock();
     }
     let mut last = std::time::Instant::now();
-    let mut last_cut = [0u64; 4];
+    let mut last_cut = [0u64; N];
     loop {
         {
             // Woken by a take short of room, else a look every 100 ms.
@@ -889,7 +1120,7 @@ fn ahead_worker() {
         // Each kind's use rate: the peak, decaying a tenth a look.
         let dt = last.elapsed().as_secs_f64().max(0.01);
         last = std::time::Instant::now();
-        for k in 0..4 {
+        for k in 0..N {
             let cut = CUT[k].load(Ordering::Relaxed);
             let now_rate = (cut.saturating_sub(last_cut[k]) as f64 / dt) as u64;
             last_cut[k] = cut;
@@ -906,15 +1137,23 @@ fn ahead_worker() {
                 sweep(Kind::Card, keep_now(Kind::Card as usize));
             }
         }
+        // The chunks' empty heaps past those kept, near the budget or not
+        // ([`put_back`] leaves them).
+        if tile_heaps() {
+            for kind in TILE_KINDS {
+                sweep(kind, tile_keep(kind));
+            }
+        }
         if !ahead() {
             continue;
         }
         for kind in KINDS {
             // A kind in use is looked at whether asked or not (the line
-            // moves with the rate); at most two heaps of it a look.
+            // moves with the rate); a few heaps of it a look at most.
             let asked = WANT[kind as usize].swap(false, Ordering::Relaxed);
             if asked || CUT[kind as usize].load(Ordering::Relaxed) != 0 {
-                for _ in 0..2 {
+                let most = if kind.of_tiles() { LOOK_MOST_TILES } else { LOOK_MOST };
+                for _ in 0..most {
                     if !ahead_make(kind) {
                         break;
                     }
@@ -954,6 +1193,8 @@ fn ahead_make(kind: Kind) -> bool {
             return false;
         }
     }
+    // (The chunks' kinds: `short_of_room` asks only for their reserve near
+    // the budget.)
     if kind == Kind::Card && card_refuses_ahead() {
         a_add(A_REFUSED, 1);
         return false;
@@ -963,10 +1204,11 @@ fn ahead_make(kind: Kind) -> bool {
     let Some(host) = crate::host::host_if_initialized() else { return false };
     note_grown(kind);
     let began = std::time::Instant::now();
-    let Some(heap) = create(&host.device, kind, "a heap of placed buffers (made ahead)") else { return false };
+    let size = heap_size(kind);
+    let Some(heap) = create(&host.device, kind, size, "a heap of placed buffers (made ahead)") else { return false };
     a_add(A_AHEAD, 1);
     a_add(A_AHEAD_NS, began.elapsed().as_nanos() as u64);
-    install(kind, Heap { heap, free: Free::first_taken(HEAP, 0) });
+    install(kind, Heap { heap, size, free: Free::first_taken(size, 0) });
     true
 }
 
@@ -981,11 +1223,11 @@ fn upload_stock() {
             break;
         }
         let Some(_making) = making_try(Kind::Upload) else { break };
-        let Some(heap) = create(&host.device, Kind::Upload, "a heap of placed buffers (upload, stocked at start)") else {
+        let Some(heap) = create(&host.device, Kind::Upload, HEAP, "a heap of placed buffers (upload, stocked at start)") else {
             break;
         };
         a_add(A_STOCKED, 1);
-        install(Kind::Upload, Heap { heap, free: Free::first_taken(HEAP, 0) });
+        install(Kind::Upload, Heap { heap, size: HEAP, free: Free::first_taken(HEAP, 0) });
     }
 }
 
@@ -1039,7 +1281,7 @@ fn sweep(kind: Kind, keep: usize) -> u64 {
     };
     let n = gone.len() as u64;
     for h in gone {
-        crate::hostmem::heap_of_pieces_gone(kind.place(), HEAP);
+        crate::hostmem::heap_of_pieces_gone(kind.place(), h.size);
         COUNT[3].fetch_add(1, Ordering::Relaxed);
         drop(h);
     }
@@ -1058,15 +1300,16 @@ fn due(last: &AtomicU64, now: u64, every: u64) -> bool {
         && last.compare_exchange(was, now, Ordering::Relaxed, Ordering::Relaxed).is_ok()
 }
 
-/// A card heap made on demand with the card near its budget: no heap had
-/// room, and the take cannot fail. Counted, said at most once a minute.
-fn made_past_budget() {
+/// A card heap of `kind` and `size` bytes made on demand with the card near
+/// its budget: no heap had room, and the take cannot fail. Counted, said at
+/// most once a minute.
+fn made_past_budget(kind: Kind, size: u64) {
     gb_add(GB_PAST, 1);
     if due(&PAST_SAID, ms_now(), PAST_SAY_MS) {
         let (used, budget) = crate::cardmem::pressure_figures();
         let (held, free) = {
             let pools = pools();
-            let p = &pools[Kind::Card as usize];
+            let p = &pools[kind as usize];
             (p.heaps.iter().flatten().count(), p.heaps.iter().flatten().map(|h| h.free.bytes).sum::<u64>())
         };
         tracing::warn!(
@@ -1075,7 +1318,7 @@ fn made_past_budget() {
              needs it, so it is made (said at most once a minute)",
             used >> 20,
             budget >> 20,
-            HEAP >> 20,
+            size >> 20,
             free >> 20,
         );
     }
@@ -1091,12 +1334,22 @@ pub(crate) fn ahead_line() {
     }
     let c: [u64; A_N] = std::array::from_fn(|i| A_COUNTS[i].swap(0, Ordering::Relaxed));
     let ms = |ns: u64| ns as f64 / 1e6;
-    let (held, free): ([usize; 4], [u64; 4]) = {
+    let (held, free): ([usize; N], [u64; N]) = {
         let pools = pools();
         (
             std::array::from_fn(|k| pools[k].heaps.iter().flatten().count()),
-            std::array::from_fn(|k| pools[k].heaps.iter().flatten().map(|h| h.free.bytes).sum()),
+            std::array::from_fn(|k| held_free(&pools[k].heaps)[1]),
         )
+    };
+    let free = free.map(|b| b >> 20);
+    let chunks = if tile_heaps() {
+        format!(
+            "; the chunks' own heaps (DARNER_TILE_HEAPS) held ray tracing/geometry {:?}, free in them {:?} MB",
+            &held[BUFFER_KINDS..],
+            &free[BUFFER_KINDS..]
+        )
+    } else {
+        String::new()
     };
     let (used, budget) = crate::cardmem::pressure_figures();
     tracing::debug!(
@@ -1104,7 +1357,7 @@ pub(crate) fn ahead_line() {
          {} ({:.1} ms, longest {:.1} ms), made ahead {} ({:.1} ms), card heaps not made ahead for the card's memory {}, \
          takes that waited for another making {} ({:.1} ms; gave up {}), upload heaps stocked {}; card heaps released \
          empty {}, made on demand near the budget {} (room at the second look {}); the card near its budget now {} \
-         (use {} of {} MB); heaps held card/upload/read-back/shared {:?}, free in them {:?} MB",
+         (use {} of {} MB); heaps held card/upload/read-back/shared {:?}, free in them {:?} MB{chunks}",
         u8::from(ahead()),
         u8::from(give_back()),
         c[A_DEMAND],
@@ -1123,9 +1376,30 @@ pub(crate) fn ahead_line() {
         if crate::cardmem::pressed() { "yes" } else { "no" },
         used >> 20,
         budget >> 20,
-        held,
-        free.map(|b| b >> 20),
+        &held[..BUFFER_KINDS],
+        &free[..BUFFER_KINDS],
     );
+}
+
+/// For the memory account's line (`crate::hostmem`): the card's heaps by
+/// what is cut from them, free and held; empty where chunks have no heaps of
+/// their own (the line's free space is then the card kind's).
+pub(crate) fn card_line() -> String {
+    if !tile_heaps() {
+        return String::new();
+    }
+    let kinds = {
+        let pools = pools();
+        [Kind::Card, Kind::RtTiles, Kind::GeometryTiles].map(|k| held_free(&pools[k as usize].heaps))
+    };
+    card_text(kinds)
+}
+
+/// [`card_line`] of the bytes held and free ([`held_free`]) of placed
+/// buffers', ray tracing's chunks' and geometry's chunks' heaps.
+fn card_text(kinds: [[u64; 2]; 3]) -> String {
+    let [buffers, rt, geometry] = kinds.map(|[held, free]| format!("{} of {}", free >> 20, held >> 20));
+    format!("; free in the card's heaps of placed buffers {buffers}, of ray tracing's chunks {rt}, of geometry's chunks {geometry}")
 }
 
 #[cfg(test)]
@@ -1218,6 +1492,148 @@ mod tests {
         let (budget, used) = (2 * GB, 2 * GB - (230 << 20));
         assert!(used < budget / 100 * 90);
         assert!(near(budget, used));
+    }
+
+    /// A heap with no device: `size` bytes, the pieces `free` in it.
+    fn heap(size: u64, free: &[(u64, u64)]) -> Option<Heap<()>> {
+        let pieces: BTreeMap<u64, u64> = free.iter().copied().collect();
+        let bytes: u64 = pieces.values().sum();
+        Some(Heap { heap: (), size, free: Free { pieces, bytes } })
+    }
+
+    #[test]
+    fn kinds_are_in_their_order() {
+        for (i, kind) in KINDS.into_iter().enumerate() {
+            assert_eq!(kind as usize, i);
+            assert_eq!(kind.of_tiles(), i >= BUFFER_KINDS);
+            assert_eq!(kind.of_tiles(), TILE_KINDS.contains(&kind));
+        }
+    }
+
+    #[test]
+    fn chunks_have_heaps_of_their_own_but_on_a_tight_card_without_ray_tracing() {
+        const GB: u64 = 1 << 30;
+        assert_eq!(policy_for(true, 11 * GB, false), Policy { own: true, tight: false });
+        assert_eq!(policy_for(true, 11 * GB, true), Policy { own: true, tight: false });
+        assert_eq!(policy_for(true, 7 * GB, false), Policy { own: true, tight: true });
+        assert_eq!(policy_for(true, 7 * GB, true), Policy { own: false, tight: true });
+        for (budget, rt_off) in [(7 * GB, false), (7 * GB, true), (11 * GB, false), (11 * GB, true)] {
+            assert!(!policy_for(false, budget, rt_off).own, "the switch off");
+        }
+    }
+
+    #[test]
+    fn only_the_card_s_chunks_go_to_heaps_of_their_own() {
+        use crate::hostmem::Pool;
+        const CHUNK: u64 = crate::pieces::CHUNK;
+        for len in [STEP, 1 << 20, RT_TILE_HEAP] {
+            assert_eq!(tile_kind(Kind::Card, Pool::RayTracing, len, true), Kind::RtTiles);
+            assert_eq!(tile_kind(Kind::Card, Pool::RayTracing, len, false), Kind::Card, "the switch off");
+            assert_eq!(tile_kind(Kind::Upload, Pool::RayTracing, len, true), Kind::Upload);
+        }
+        assert_eq!(tile_kind(Kind::Card, Pool::RayTracing, RT_TILE_HEAP + STEP, true), Kind::Card, "longer than a heap");
+        assert_eq!(tile_kind(Kind::Card, Pool::Geometry, CHUNK, true), Kind::GeometryTiles);
+        assert_eq!(tile_kind(Kind::Card, Pool::Geometry, CHUNK, false), Kind::Card, "the switch off");
+        assert_eq!(tile_kind(Kind::Card, Pool::Geometry, CHUNK - STEP, true), Kind::Card, "not a chunk");
+        assert_eq!(tile_kind(Kind::Card, Pool::Copies, CHUNK, true), Kind::Card);
+    }
+
+    #[test]
+    fn the_chunks_heaps_are_small_whole_and_on_the_card() {
+        const CHUNK: u64 = crate::pieces::CHUNK;
+        for tight in [false, true] {
+            for kind in [Kind::Card, Kind::Upload, Kind::ReadBack, Kind::Shared] {
+                assert_eq!(heap_size_for(kind, tight), HEAP);
+            }
+            assert_eq!(heap_size_for(Kind::RtTiles, tight), 4 << 20);
+            for kind in TILE_KINDS {
+                let size = heap_size_for(kind, tight);
+                assert!(size < HEAP && size.is_multiple_of(STEP));
+                assert_eq!(heap_desc(kind, size).SizeInBytes, size);
+                assert!(heap_desc(kind, size).Properties.Type == D3D12_HEAP_TYPE_DEFAULT);
+            }
+        }
+        assert_eq!(heap_size_for(Kind::GeometryTiles, false), 8 * CHUNK);
+        assert_eq!(heap_size_for(Kind::GeometryTiles, true), 4 * CHUNK);
+        for kind in KINDS {
+            let card = kind == Kind::Card || kind.of_tiles();
+            assert_eq!(kind.place() == crate::hostmem::Place::Card, card);
+            assert_eq!(kind.priority() == crate::residency::Priority::Critical, card);
+        }
+    }
+
+    #[test]
+    fn the_fullest_heap_with_a_piece_long_enough_is_cut() {
+        let heaps = [
+            None,
+            heap(64, &[(0, 48)]),
+            heap(64, &[(0, 8), (16, 8)]),
+            heap(64, &[(0, 24), (32, 16)]),
+            heap(64, &[(8, 40)]),
+            heap(64, &[(24, 40)]),
+        ];
+        // The third is fuller, its pieces too short; of the three with 40 free, the first.
+        assert_eq!(fullest_fit(&heaps, 16, false), Some((3, 0, 24)), "first fit");
+        assert_eq!(fullest_fit(&heaps, 16, true), Some((3, 32, 16)), "the shortest that fits");
+        assert_eq!(fullest_fit(&heaps, 8, true), Some((2, 0, 8)));
+        assert_eq!(fullest_fit(&heaps, 32, true), Some((4, 8, 40)));
+        assert_eq!(fullest_fit(&heaps, 48, true), Some((1, 0, 48)));
+        assert_eq!(fullest_fit(&heaps, 49, true), None);
+    }
+
+    #[test]
+    fn the_account_counts_each_heap_at_its_own_size() {
+        let heaps = [
+            heap(RT_TILE_HEAP, &[(0, 1 << 20), (2 << 20, STEP)]),
+            None,
+            heap(RT_TILE_HEAP, &[(0, RT_TILE_HEAP)]),
+            heap(RT_TILE_HEAP, &[]),
+        ];
+        assert_eq!(held_free(&heaps), [3 * RT_TILE_HEAP, (1 << 20) + STEP + RT_TILE_HEAP]);
+        let empty: Vec<bool> = heaps.iter().flatten().map(Heap::empty).collect();
+        assert_eq!(empty, [false, true, false]);
+        assert_eq!(
+            card_text([[256 << 20, 100 << 20], [12 << 20, 5 << 20], [64 << 20, 0]]),
+            "; free in the card's heaps of placed buffers 100 of 256, of ray tracing's chunks 5 of 12, of geometry's chunks 0 of 64"
+        );
+    }
+
+    #[test]
+    fn chunks_are_given_room_by_their_use_and_a_reserve_near_the_budget() {
+        let rt = RT_TILE_HEAP;
+        assert_eq!(tile_line(Kind::RtTiles, rt, 0, false), 4);
+        assert_eq!(tile_line(Kind::RtTiles, rt, 30 << 20, false), 8, "30 MB/s, in whole heaps");
+        assert_eq!(tile_line(Kind::RtTiles, rt, u64::MAX, false), LOOK_MOST_TILES);
+        assert_eq!(tile_line(Kind::RtTiles, rt, u64::MAX, true), 2);
+        for tight in [false, true] {
+            let size = geometry_heap(tight);
+            assert_eq!(tile_line(Kind::GeometryTiles, size, 0, false), 2);
+            assert_eq!(tile_line(Kind::GeometryTiles, size, u64::MAX, false) as u64 * size, TILE_MOST);
+            assert_eq!(tile_line(Kind::GeometryTiles, size, u64::MAX, true), 1);
+        }
+    }
+
+    /// What is made ahead is not released by the next look, at any use.
+    #[test]
+    fn no_more_is_made_ahead_than_is_kept() {
+        for kind in TILE_KINDS {
+            for size in [RT_TILE_HEAP, geometry_heap(true), geometry_heap(false)] {
+                for rate in [0, 10 << 20, 1 << 30, u64::MAX] {
+                    assert!(tile_line(kind, size, rate, false) <= tile_keep_of(kind, size, false));
+                }
+                assert_eq!(tile_line(kind, size, 0, true), tile_keep_of(kind, size, true));
+            }
+        }
+    }
+
+    #[test]
+    fn room_ahead_stops_a_heap_short_of_the_budget_s_line() {
+        const GB: u64 = 1 << 30;
+        let line = 12 * GB / 100 * crate::cardmem::NEAR_PCT;
+        assert!(!tile_near(line - HEAP - 1, 12 * GB));
+        assert!(tile_near(line - HEAP, 12 * GB));
+        assert!(tile_near(13 * GB, 12 * GB));
+        assert!(!tile_near(0, 0), "no figures");
     }
 
     #[test]

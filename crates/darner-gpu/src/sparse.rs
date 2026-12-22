@@ -6,9 +6,9 @@
 //! whole size, and card memory is mapped into it chunk by chunk, a chunk a whole number of
 //! 64 KiB tiles (`ID3D12CommandQueue::UpdateTileMappings`, whose ranges count "in tiles (not
 //! bytes)"; a reserved resource may "have tiles from multiple heaps"). The memory of a chunk is
-//! a piece of a heap of `crate::heaps` (kind `Card`, [`crate::heaps::Tiles`]), counted in the
-//! memory account (`crate::hostmem`, the pool of the buffer's [`Class`]) while the chunk holds
-//! it and back in the heaps when it does not. A buffer's layout is row-major, reserved or not, so its bytes
+//! a piece of a heap of `crate::heaps` (asked of kind `Card`, which has heaps apart for chunks;
+//! [`crate::heaps::Tiles`]), counted in the memory account (`crate::hostmem`, the pool of the
+//! buffer's [`Class`]) while the chunk holds it and back in the heaps when it does not. A buffer's layout is row-major, reserved or not, so its bytes
 //! are where a whole buffer's are.
 //!
 //! Reserved resources need tiled resources tier 1 (`D3D12_FEATURE_D3D12_OPTIONS`); below it
@@ -22,9 +22,9 @@
 //! the call, so that a want of heap memory is known where the work can still be refused. The
 //! span's drop counts the users down. A chunk is unmapped (no memory), taken (its piece, the
 //! mapping not yet on a queue) or mapped. A taken chunk whose users go to none gives its piece
-//! back at once: nothing on a queue maps it. A mapped chunk with no user for [`IDLE_US`] is
-//! unmapped: a structure freed and another built in its place a frame later costs no queue
-//! operation.
+//! back at once: nothing on a queue maps it. A mapped chunk with no user for [`IDLE_US`]
+//! ([`idle_us`]: a shorter time over the card's budget) is unmapped: a structure freed and
+//! another built in its place a frame later costs no queue operation.
 //!
 //! Acceleration structures (the ray-tracing specification, "Acceleration structure memory
 //! restrictions"): "if a tile is ever mapped into an ASB and a non-ASB simultaneously ... this
@@ -78,6 +78,17 @@ const TILE: u64 = D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES as u64;
 
 /// How long a mapped chunk stands with no user before it is unmapped, in microseconds.
 const IDLE_US: u64 = 2_000_000;
+
+/// [`IDLE_US`] while the card's use is over its budget: a chunk's memory then goes back to a
+/// small heap (`crate::heaps`, `DARNER_TILE_HEAPS`), which goes back to the card. (Vodka's time.)
+const IDLE_OVER_US: u64 = 500_000;
+
+/// How long a mapped chunk stands with no user before it is unmapped, with the card `over` its
+/// budget or not. Where chunks have no heaps of their `own`, as before: a chunk given back sooner
+/// would only be free space in a heap that stays.
+fn idle_us(own: bool, over: bool) -> u64 {
+    if own && over { IDLE_OVER_US } else { IDLE_US }
+}
 
 /// What a buffer is for, for the counts.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -471,13 +482,14 @@ struct Op {
 
 /// The buffers' queue operations, ahead of the lists of the submission being prepared
 /// (`Host::submit`, under the submission lock): every taken chunk mapped; every chunk idle for
-/// [`IDLE_US`], and every mapped chunk of a buffer that ended, mapped to NULL, its piece going
+/// [`idle_us`], and every mapped chunk of a buffer that ended, mapped to NULL, its piece going
 /// back once this submission has finished (and an ended buffer with it).
 pub(crate) fn send(host: &crate::host::Host) {
     if !PENDING.load(Ordering::Acquire) {
         return;
     }
     let now = crate::host::now_us();
+    let idle_for = idle_us(crate::heaps::tile_heaps(), crate::cardmem::over_budget());
     let (mut maps, mut unmaps) = (Vec::new(), Vec::new());
     // Whether a chunk of the pieces' buffers is among those mapped (module comment).
     let mut geometry = false;
@@ -505,7 +517,7 @@ pub(crate) fn send(host: &crate::host::Host) {
             MAPS[e.class as usize].fetch_add(1, Ordering::Relaxed);
         }
         while let Some(&(at, id, c)) = idle.front() {
-            if at + IDLE_US > now {
+            if at + idle_for > now {
                 break;
             }
             idle.pop_front();
@@ -628,7 +640,16 @@ pub(crate) fn counts(class: Class) -> Counts {
 
 #[cfg(test)]
 mod span_tests {
-    use super::{round_up_to_chunk, span_chunks};
+    use super::{IDLE_OVER_US, IDLE_US, idle_us, round_up_to_chunk, span_chunks};
+
+    #[test]
+    fn a_chunk_is_unmapped_sooner_only_over_the_budget_and_with_heaps_of_its_own() {
+        assert_eq!(idle_us(true, true), IDLE_OVER_US);
+        assert_eq!(idle_us(true, false), IDLE_US);
+        assert_eq!(idle_us(false, true), IDLE_US);
+        assert_eq!(idle_us(false, false), IDLE_US);
+        const { assert!(IDLE_OVER_US < IDLE_US) };
+    }
 
     #[test]
     fn rounds_nonempty_width_without_overflow() {
