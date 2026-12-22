@@ -285,7 +285,7 @@ pub(crate) fn run(exe: Option<&Path>, jobs: Option<usize>, used: bool, all: bool
         println!("Preloading on {n} threads at a time (DARNER_PRELOAD_JOBS / --jobs).");
     }
     explain();
-    // DARNER_PRELOAD_CONTROLS=1: limit and pause arrive on stdin.
+    // Limit and pause arrive on stdin.
     crate::preload_gate::start();
     let recorded = used_pipelines_recorded(&dir)?;
     let used = preload_used(used, all, recorded);
@@ -428,8 +428,8 @@ fn make_pipelines(dir: &Path, entries: &[pipelines::Entry], made: &pipelines::Ma
             for _ in 0..threads {
                 s.spawn(|| {
                     let slot = slots.fetch_add(1, Ordering::Relaxed);
-                    // Parked here while paused or over the preload's limit (off unless
-                    // DARNER_PRELOAD_CONTROLS=1): no chunk is taken and no child started, so
+                    // Parked here while paused or over the preload's limit (controls off with
+                    // DARNER_PRELOAD_CONTROLS=0): no chunk is taken and no child started, so
                     // the silent-child watchdog has nothing to time.
                     'chunks: while crate::preload_gate::wait_turn(slot, threads, &|| queue.has_pending()) {
                         let Some(range) = queue.take() else { break };

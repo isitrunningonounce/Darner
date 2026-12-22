@@ -108,7 +108,7 @@ static ENDED: AtomicBool = AtomicBool::new(false);
 static CHOICE: AtomicU8 = AtomicU8::new(0);
 /// The button under the pointer: 0 none, 1 play now, 2 quit, 3 to 6 the presets, 7 pause.
 static HOVER: AtomicU8 = AtomicU8::new(0);
-/// The preload's controls (`DARNER_PRELOAD_CONTROLS=1`): the pipe to its stdin, the load
+/// The preload's controls (off with `DARNER_PRELOAD_CONTROLS=0`): the pipe to its stdin, the load
 /// asked for in percent, and whether it is paused. Only the window changes them.
 static CONTROL: Mutex<Option<ChildStdin>> = Mutex::new(None);
 static LOAD: AtomicUsize = AtomicUsize::new(100);
@@ -404,11 +404,15 @@ pub(crate) fn run(program: &Path, exe: &Path, scope: &str) -> Outcome {
         use std::os::windows::process::CommandExt;
         use windows_sys::Win32::System::Console::GetConsoleWindow;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        // Translating the shaders takes every core in the preload itself (its children, which
+        // make the pipelines, run at idle priority): the player's other programs go first.
+        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x4000;
+        command.creation_flags(BELOW_NORMAL_PRIORITY_CLASS);
         // Without a console of ours the preload would open one of its own: its lines are
         // shown here, so it gets none. With one it shares ours (Ctrl+C ends both).
         // SAFETY: a plain query.
         if unsafe { GetConsoleWindow() }.is_null() {
-            command.creation_flags(CREATE_NO_WINDOW);
+            command.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
         }
     }
     let child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
@@ -543,7 +547,7 @@ mod window {
         let boxed = [MARGIN, mid - BOX / 2, MARGIN + BOX, mid + BOX / 2];
         (boxed, [MARGIN, quit[1], quit[0] - GAP, quit[3]])
     }
-    /// With the controls (`DARNER_PRELOAD_CONTROLS=1`) the window is this much taller: a line
+    /// With the controls (off with `DARNER_PRELOAD_CONTROLS=0`) the window is this much taller: a line
     /// with the load and a row of buttons above Play now and Quit.
     const CONTROLS_HEIGHT: i32 = 52;
     /// The load presets in percent, left to right (the last is "no limit").

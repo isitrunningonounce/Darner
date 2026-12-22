@@ -1,7 +1,8 @@
 //! Live controls for a running preload: how much of the PC it may use, and pause.
 //!
-//! `DARNER_PRELOAD_CONTROLS=1` (off by default; read once). With it off every function
-//! here does nothing and no thread is started, so the preload runs as it always did.
+//! On by default; off with `DARNER_PRELOAD_CONTROLS=0` (read once). With it off every function
+//! here does nothing and no thread is started. (On since players could not use their PC
+//! through a preload of an hour and more and did not know of the switch.)
 //!
 //! With it on, `darner preload` reads one line at a time from its stdin: `limit <percent>`,
 //! `pause` or `go`. In the base there is no preload window: the preload runs in the console
@@ -119,10 +120,10 @@ impl Gate {
 
 static GATE: Gate = Gate::new();
 
-/// `DARNER_PRELOAD_CONTROLS=1`, read once.
+/// On unless `DARNER_PRELOAD_CONTROLS=0`, read once.
 pub(crate) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("DARNER_PRELOAD_CONTROLS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("DARNER_PRELOAD_CONTROLS").is_none_or(|v| v != "0"))
 }
 
 /// Called by a worker thread (number `slot` from 0, of `threads` in its step) before it
@@ -270,11 +271,11 @@ mod tests {
     }
 
     #[test]
-    fn the_controls_are_off_unless_asked_for() {
-        // The test environment does not set the switch; nothing waits.
+    fn the_controls_are_on_unless_turned_off() {
+        // The test environment does not set the switch; without a limit nothing waits.
         if std::env::var_os("DARNER_PRELOAD_CONTROLS").is_none() {
-            assert!(!enabled());
-            assert!(wait_turn(5, 1, &|| panic!("controls are off")));
+            assert!(enabled());
+            assert!(wait_turn(0, 1, &|| panic!("nothing limits it")));
         }
     }
 }
