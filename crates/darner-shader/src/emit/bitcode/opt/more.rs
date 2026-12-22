@@ -1,5 +1,5 @@
 //! More clean-up passes, each behind a pass bit of its own ([`super::WATERFALL`] to
-//! [`super::BARRIERS`]), none of them in [`super::DEFAULT`]: `DARNER_OPT_MORE` (on by
+//! [`super::VALUES`]), none of them in [`super::DEFAULT`]: `DARNER_OPT_MORE` (on by
 //! default) adds them all. Every one is exact: the module computes the same values and has
 //! the same effects for every input. Each asks for proof before it changes anything:
 //!
@@ -12,21 +12,25 @@
 //!   assumption about the host's tables);
 //! - [`super::SCAN`]: only in programs that require waves of 32; the records are shared out
 //!   over the lanes that run (not over every lane of the wave), and the first record is looked
-//!   at even when the count is 0, as the loop did.
+//!   at even when the count is 0, as the loop did;
+//! - [`super::VALUES`]: the values an integer can have, from the program's constants and what
+//!   its branches let through, 16 at most ([`values`]); any more, or one from elsewhere, and
+//!   everything made of it stays.
 //!
 //! [`super::CFG`] has no pass here: [`super::FOLD`]'s own `simplify_cfg` does that work in
 //! every round. Credits: `NOTICE.md`.
 
 use super::super::{Attr, Bin, Cast, Const, FxHashMap, Inst, Module, Op, Term, Ty, TypeDef, V, for_each_operand, pred, successors};
 use super::{
-    BARRIERS, DIAMONDS, Effect, HEAP_HOIST, LINEAR, NARROW, SCAN, SELECT_TREES, WATERFALL, WAVE_UNIFORM, WIDE, map_operands,
-    mask, resolve,
+    BARRIERS, DIAMONDS, Effect, HEAP_HOIST, LINEAR, NARROW, SCAN, SELECT_TREES, VALUES, WATERFALL, WAVE_UNIFORM, WIDE,
+    map_operands, mask, resolve,
 };
 
 mod lanes;
 mod scan;
 #[cfg(test)]
 mod tests;
+mod values;
 
 impl Module {
     /// The passes of [`super::Module::optimise_in`]'s rounds: whether one changed anything.
@@ -49,6 +53,9 @@ impl Module {
         }
         if passes & SCAN != 0 && wave32 {
             changed |= self.rewrite_interval_scan_loops();
+        }
+        if passes & VALUES != 0 {
+            changed |= self.fold_few_values();
         }
         changed
     }

@@ -11,7 +11,10 @@
 //! - [`FOLD`]: integer arithmetic on constants is done here, and identities
 //!   (`x + 0`, `x & -1`, a select between a value and itself, a cast there
 //!   and back, a join of one value) give their operand. Float arithmetic is
-//!   left alone: `x + 0.0` and `x * 1.0` are not `x` for every `x`.
+//!   left alone: `x + 0.0` and `x * 1.0` are not `x` for every `x`. Asked of
+//!   every lane, a constant answers itself where no lane count can change it
+//!   (`waveAnyTrue(false)`, `waveAllTrue(true)`), so a loop that goes round
+//!   while some lane is left ends where no lane can be.
 //! - [`REUSE`]: an instruction without an effect whose operands are those
 //!   of an earlier one that every path to it has run gives that one's
 //!   result (a descriptor handle made again in each block, an index clamped
@@ -111,6 +114,12 @@ pub const BARRIERS: u32 = 1 << 22;
 /// A select whose every reader wants one side alone is that side ([`guards`]). In neither
 /// [`DEFAULT`] nor [`MORE`]: `DARNER_GUARDED_SELECTS`, on unless `0`, adds it.
 pub const GUARDS: u32 = 1 << 23;
+/// In a program with a loop that counts from a constant: an integer that can only have one
+/// value is that constant, and a comparison that comes out one way for every value its
+/// operands can have is that outcome (an indexed register write in a loop of 12 rounds
+/// compares its index with the number of every register behind the first). Not in
+/// [`DEFAULT`].
+pub const VALUES: u32 = 1 << 24;
 /// The extra passes ([`more`]): `DARNER_OPT_MORE`, on unless `0`, adds them all to what
 /// `DARNER_SHADER_OPT` gives.
 pub const MORE: u32 = WATERFALL
@@ -123,7 +132,8 @@ pub const MORE: u32 = WATERFALL
     | DIAMONDS
     | LINEAR
     | SELECT_TREES
-    | BARRIERS;
+    | BARRIERS
+    | VALUES;
 /// The passes over the module.
 pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | MORE | LICM | GUARDS;
 /// Every pass.
@@ -529,6 +539,44 @@ fn signed(bits: u32, x: u64) -> i64 {
     }
 }
 
+/// The integer operation `op` on two numbers of `bits` bits. `None` where it has no defined
+/// result (a shift by the width or more, a division by zero), and for a signed division.
+fn int_bin(op: Bin, bits: u32, x: u64, y: u64) -> Option<u64> {
+    let amount = u32::try_from(y).ok().filter(|&y| y < bits);
+    let r = match op {
+        Bin::Add => x.wrapping_add(y),
+        Bin::Sub => x.wrapping_sub(y),
+        Bin::Mul => x.wrapping_mul(y),
+        Bin::And => x & y,
+        Bin::Or => x | y,
+        Bin::Xor => x ^ y,
+        Bin::Shl => x << amount?,
+        Bin::LShr => x >> amount?,
+        Bin::AShr => (signed(bits, x) >> amount?) as u64,
+        Bin::UDiv if y != 0 => x / y,
+        Bin::URem if y != 0 => x % y,
+        _ => return None,
+    };
+    Some(r & mask(bits))
+}
+
+/// The integer comparison `p` ([`pred::EQ`] to [`pred::SLE`]) of two numbers of `bits` bits.
+fn int_cmp(p: u8, bits: u32, x: u64, y: u64) -> bool {
+    let (sx, sy) = (signed(bits, x), signed(bits, y));
+    match p {
+        pred::EQ => x == y,
+        pred::NE => x != y,
+        pred::IUGT => x > y,
+        pred::IUGE => x >= y,
+        pred::IULT => x < y,
+        pred::IULE => x <= y,
+        pred::SGT => sx > sy,
+        pred::SGE => sx >= sy,
+        pred::SLT => sx < sy,
+        _ => sx <= sy,
+    }
+}
+
 /// What `v` stands for after the replacements so far.
 fn resolve(repl: &[Option<V>], mut v: V) -> V {
     while let V::Inst(i) = v {
@@ -577,6 +625,15 @@ pub(super) enum Effect {
     Lanes,
     /// Stores, atomics, barriers, outputs, discards: always kept.
     Writes,
+}
+
+/// The two questions a branch asks of every lane that runs it ([`Module::ballot`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ballot {
+    /// `waveAnyTrue`
+    Any,
+    /// `waveAllTrue`
+    All,
 }
 
 pub(super) fn effect(f: &Func) -> Effect {
@@ -721,11 +778,12 @@ impl Module {
 
     /// [`Self::optimise_in`] with any of [`MORE`]'s passes: the rounds as there, with the
     /// extra passes that join them after each ([`SELECT_TREES`], [`WIDE`], [`HEAP_HOIST`],
-    /// [`WAVE_UNIFORM`], [`WATERFALL`], [`SCAN`]); then [`DIAMONDS`] and [`LINEAR`]; then
-    /// dead code; then [`NARROW`] and [`BARRIERS`]. (A function of its own, so that without
-    /// those bits the passes run exactly as they did.)
+    /// [`WAVE_UNIFORM`], [`WATERFALL`], [`SCAN`], [`VALUES`]); then [`DIAMONDS`] and
+    /// [`LINEAR`]; then dead code; then [`NARROW`] and [`BARRIERS`]. (A function of its own, so
+    /// that without those bits none of them runs. The ballots of a constant are [`FOLD`]'s, so
+    /// they fold without those bits too: [`Self::wave_of_constant`].)
     fn optimise_more(&mut self, passes: u32, wave32: bool) {
-        let in_rounds = passes & (SELECT_TREES | WIDE | HEAP_HOIST | WAVE_UNIFORM | WATERFALL | SCAN);
+        let in_rounds = passes & (SELECT_TREES | WIDE | HEAP_HOIST | WAVE_UNIFORM | WATERFALL | SCAN | VALUES);
         let mut dead_clean = false;
         if passes & (FOLD | REUSE | FACTS | LOADS | FIXED) != 0 || in_rounds != 0 {
             for _ in 0..4 {
@@ -1031,23 +1089,8 @@ impl Module {
                 let (ka, kb) = (self.int_k(a).map(|k| k.1), self.int_k(b).map(|k| k.1));
                 let all = mask(bits);
                 if let (Some(x), Some(y)) = (ka, kb) {
-                    // A shift by the width or more and a division by zero
-                    // have no defined result: left as they are.
-                    let amount = u32::try_from(y).ok().filter(|&y| y < bits);
-                    let r = match op {
-                        Bin::Add => x.wrapping_add(y),
-                        Bin::Sub => x.wrapping_sub(y),
-                        Bin::Mul => x.wrapping_mul(y),
-                        Bin::And => x & y,
-                        Bin::Or => x | y,
-                        Bin::Xor => x ^ y,
-                        Bin::Shl => x << amount?,
-                        Bin::LShr => x >> amount?,
-                        Bin::AShr => (signed(bits, x) >> amount?) as u64,
-                        Bin::UDiv if y != 0 => x / y,
-                        Bin::URem if y != 0 => x % y,
-                        _ => return None,
-                    };
+                    // (one without a defined result is left as it is)
+                    let r = int_bin(op, bits, x, y)?;
                     return Some(self.k(ty, bits, r));
                 }
                 match (op, ka, kb) {
@@ -1095,26 +1138,11 @@ impl Module {
                 if !(pred::EQ..=pred::SLE).contains(&p) {
                     return None;
                 }
-                let holds = |x: u64, y: u64, bits: u32| {
-                    let (sx, sy) = (signed(bits, x), signed(bits, y));
-                    match p {
-                        pred::EQ => x == y,
-                        pred::NE => x != y,
-                        pred::IUGT => x > y,
-                        pred::IUGE => x >= y,
-                        pred::IULT => x < y,
-                        pred::IULE => x <= y,
-                        pred::SGT => sx > sy,
-                        pred::SGE => sx >= sy,
-                        pred::SLT => sx < sy,
-                        _ => sx <= sy,
-                    }
-                };
                 if let (Some((bits, x)), Some((_, y))) = (self.int_k(a), self.int_k(b)) {
-                    return Some(self.bool(holds(x, y, bits)));
+                    return Some(self.bool(int_cmp(p, bits, x, y)));
                 }
                 if a == b {
-                    return Some(self.bool(holds(0, 0, 32)));
+                    return Some(self.bool(int_cmp(p, 32, 0, 0)));
                 }
                 // A bit widened and tested again is the bit.
                 if p == pred::NE
@@ -1221,6 +1249,35 @@ impl Module {
                     _ => None,
                 }
             }
+            Op::Call(..) => self.wave_of_constant(i).map(|holds| self.bool(holds)),
+            _ => None,
+        }
+    }
+
+    /// The question instruction `i` asks of the wave's lanes ([`Ballot`]), and its operand.
+    fn ballot(&self, i: u32) -> Option<(Ballot, V)> {
+        let Op::Call(f, args) = &self.insts[i as usize].op else { return None };
+        let &[code, x] = &args[..] else { return None };
+        // (the number first: this is asked of every call)
+        let (kind, name) = match self.int_k(code)? {
+            (32, 113) => (Ballot::Any, "dx.op.waveAnyTrue"),
+            (32, 114) => (Ballot::All, "dx.op.waveAllTrue"),
+            _ => return None,
+        };
+        (self.funcs[*f as usize].name == name).then_some((kind, x))
+    }
+
+    /// `waveAnyTrue(false)` is false and `waveAllTrue(true)` is true, whichever lanes take
+    /// part, and even where none does. The other two are not folded: a pixel program's helper lanes
+    /// take no part, so where only those run, "some lane" is false of `true` and "every lane"
+    /// true of `false`. Nor is any other wave operation: a sum, a count or a ballot of a
+    /// constant depends on how many lanes run, and a minimum of one on whether any takes part.
+    /// (The few whose result does not, a sum of 0 or the ballot of `false`, are left too.)
+    fn wave_of_constant(&self, i: u32) -> Option<bool> {
+        let (kind, x) = self.ballot(i)?;
+        match (kind, self.int_k(x)?.1) {
+            (Ballot::Any, 0) => Some(false),
+            (Ballot::All, 1) => Some(true),
             _ => None,
         }
     }

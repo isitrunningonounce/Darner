@@ -472,8 +472,9 @@ fn early_depth_is_on_unless_0() {
 /// (compute programs of waves of 32), 32768 heap handles made once above the blocks that
 /// make them, 65536 first-lane reads of values every lane holds alike, 131072 raw reads
 /// of the dwords used, 524288 small two-armed branches as selects, 1048576 blocks reached
-/// by one jump joined, 2097152 selects of selects, 4194304 barriers in a row. (262144 runs
-/// nothing: pass 2 does its work.)
+/// by one jump joined, 2097152 selects of selects, 4194304 barriers in a row, 16777216
+/// integers with few values, in programs with a counted loop. (262144 runs nothing: pass 2
+/// does its work.)
 ///
 /// 8388608 (`bitcode::opt::GUARDS`: by `DARNER_GUARDED_SELECTS`, on unless `0`, or by
 /// number) a select whose every reader wants one side alone as that side.

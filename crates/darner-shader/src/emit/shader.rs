@@ -866,6 +866,7 @@ impl Shader {
         if passes != 0 {
             // (`SCAN` asks for a compute program that requires waves of 32.)
             let wave32 = self.threads.is_some() && self.mesh.is_none() && self.wave_size == Some(32);
+            self.m.set_no_helper_lanes(!self.pixel);
             self.m.optimise_for(passes, wave32, super::host_amd());
             let used = self.m.usage();
             for (flag, used) in [

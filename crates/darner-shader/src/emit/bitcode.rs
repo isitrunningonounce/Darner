@@ -308,9 +308,17 @@ pub(crate) struct Module {
     /// tests read ([`Self::note_class_input`]).
     products: Vec<u32>,
     class_inputs: Vec<V>,
+    /// Every lane that runs takes part in wave operations: not a pixel program, whose helper
+    /// lanes do not ([`opt::VALUES`]).
+    no_helper_lanes: bool,
 }
 
 impl Module {
+    /// Says that the program has no helper lanes (every stage but the pixel's).
+    pub fn set_no_helper_lanes(&mut self, none: bool) {
+        self.no_helper_lanes = none;
+    }
+
     fn ty(&mut self, def: TypeDef) -> Ty {
         if let Some(&t) = self.type_ids.get(&def) {
             return Ty(t);
