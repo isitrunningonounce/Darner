@@ -510,14 +510,89 @@ pub(crate) enum Bound {
     /// the limit (it is not one of [`OVER`]); a diagnostics build checks
     /// every such record ([`record_check`]).
     Unread = 3,
+    /// One of [`OVER`] whose record's bound follows from the size of the
+    /// images it works on, which at this dispatch keep it at or below
+    /// [`PART`] ([`SIZED`]).
+    Size = 4,
+}
+
+/// Where the size that bounds the record of a program of [`OVER`] is read
+/// ([`SIZED`]): the most groups its record has for each tile of the screen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct BySize {
+    /// A tile's width and height in pixels.
+    tile: u32,
+    /// The most groups for each tile.
+    groups: u32,
+    /// The byte offset, in the program's second table, of the view of an
+    /// image it reads or writes at the pixels of its tiles.
+    pub(crate) image: u64,
+}
+
+/// The byte offset of the full-size scene depth's view in the scene's table,
+/// the first of the programs of [`SIZED`]. Where no texture is there, the
+/// size is not known and the dispatch is split.
+pub(crate) const SCENE_DEPTH: u64 = 752 * 4;
+
+/// The programs of [`OVER`] whose record is bounded by the render size, by
+/// hash, in order. Read in the programs that write their records:
+/// - The reflections' passes run a list of 16x16 tiles, 4 groups for each (1
+///   where they trace at half size). One group of the list's writer covers
+///   one tile and appends it at most once.
+/// - The decal passes run a list of 8x8 tiles, one group for each. One group
+///   of the classifier covers one tile and adds it to one of two lists; the
+///   passes between only take tiles out.
+///
+/// The other programs of [`OVER`] are always split. Four are counted by
+/// content: the shadow mask denoiser, the checkerboard shadow-ray tracer and
+/// the two ray tracers that run binned rays. For three, the final gathers and
+/// the transmission pass, the writer of the tile list was not found: that it
+/// names a tile once is likely, not read. A bound that is wrong shows as
+/// black tiles (issue 666), so add a program only with its writer read.
+const SIZED: &[(&str, BySize)] = &[
+    ("03e3e26783a5799b", BySize { tile: 16, groups: 4, image: 288 }), // The ray budget cull (binned)
+    ("1f1fbd86759b3da2", BySize { tile: 8, groups: 1, image: 32 }), // The decal classification reducer (scalar form)
+    ("34992f2b65a789a5", BySize { tile: 16, groups: 4, image: 544 }), // The alpha temporal resolve
+    ("7168dd781ca7efb9", BySize { tile: 16, groups: 4, image: 448 }), // The opaque ray pre-pass
+    ("71883e40620a567a", BySize { tile: 16, groups: 4, image: 544 }), // The opaque temporal resolve with frame statistics
+    ("b96880482a17f632", BySize { tile: 8, groups: 1, image: 32 }), // The decal classification reducer (vector form)
+    ("c4183d3cbee28e8e", BySize { tile: 8, groups: 1, image: 192 }), // The projected-decal resolve (vector form)
+    ("d2b169b82f67ec5b", BySize { tile: 16, groups: 4, image: 448 }), // The alpha ray pre-pass
+    ("dd411d22d78b3625", BySize { tile: 16, groups: 4, image: 96 }), // The ray bin builder
+    ("e4a9f58e3acfcf7b", BySize { tile: 8, groups: 1, image: 192 }), // The projected-decal resolve (scalar form)
+];
+
+/// How the render size bounds the record of program `hash`, if it does.
+pub(crate) fn sized(hash: &str) -> Option<BySize> {
+    SIZED.binary_search_by(|(h, _)| (*h).cmp(hash)).ok().map(|i| SIZED[i].1)
+}
+
+impl BySize {
+    /// The most groups of a record for a `width` x `height` screen. A pixel
+    /// is added to both, for a size that was rounded down on its way.
+    fn most(self, (width, height): (u64, u32)) -> u64 {
+        let tiles = |n: u64| n.saturating_add(1).div_ceil(u64::from(self.tile));
+        tiles(width).saturating_mul(tiles(u64::from(height))).saturating_mul(u64::from(self.groups))
+    }
+
+    /// Whether no record can pass [`PART`] groups with images of these sizes
+    /// (the scene's depth and the program's own image). The larger decides:
+    /// the program's may be of half the size its tiles are counted at. False,
+    /// so the dispatch is split, if a size is not known.
+    pub(crate) fn fits(self, sizes: [Option<(u64, u32)>; 2]) -> bool {
+        sizes.iter().all(|size| {
+            size.is_some_and(|(w, h)| w != 0 && h != 0 && self.most((w, h)) <= u64::from(PART))
+        })
+    }
 }
 
 /// The programs whose indirect dispatches are executed in parts
 /// ([`bound_split`]): by their writer's arithmetic the record can pass
 /// [`PART`] groups in x at a render size the layer gives.
+/// Those of [`SIZED`] are split only while the images they work on are large
+/// enough for that.
 /// The six marked "with the screen" are the reflection and screen-probe passes whose
-/// records grow with the render size; no bound of theirs was read, and they run a few
-/// times a frame, so their parts cost little. Every other program without a read bound
+/// records grow with the render size; they run a few times a frame. Every other program without a read bound
 /// runs as the title made it ([`unread_in_parts`]).
 /// By hash, in order.
 const OVER: &[&str] = &[
@@ -633,7 +708,8 @@ const BOUNDED: &[(&str, Bound)] = &[
 /// Each such dispatch then costs a clamp pass, a barrier and [`SPLIT`] executions, and the
 /// title makes hundreds a frame (the particle update, the draw batch builder): measured at
 /// about 5 ms of the card's time a frame at 2560x1440. Off, they run as the title made them;
-/// the programs known to pass [`PART`] groups ([`OVER`]) are still split.
+/// the programs known to pass [`PART`] groups ([`OVER`]) are still split, where their size
+/// asks for it ([`SIZED`]).
 pub(crate) fn unread_in_parts() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
@@ -644,7 +720,8 @@ pub(crate) fn unread_in_parts() -> bool {
 }
 
 /// Whether an indirect dispatch of program `hash` is executed as the title
-/// made it, and why: every program but those of [`OVER`].
+/// made it at every size, and why: every program but those of [`OVER`] (for
+/// which the size at the dispatch may still say so: [`sized`]).
 pub(crate) fn bounded(hash: &str) -> Option<Bound> {
     if OVER.binary_search(&hash).is_ok() {
         return None;
@@ -775,6 +852,84 @@ fn switches_line((drain, legacy): (bool, bool)) -> Option<String> {
         on.push("DARNER_CLAMP_LEGACY: the clamp's waits as legacy UAV barriers of no resource");
     }
     (!on.is_empty()).then(|| format!("indirect clamp diagnostics on ({})", on.join("; ")))
+}
+
+#[cfg(test)]
+mod sized_tests {
+    use super::*;
+
+    const REFLECTIONS: &str = "71883e40620a567a";
+    const DECALS: &str = "e4a9f58e3acfcf7b";
+
+    fn whole(hash: &str, size: (u64, u32)) -> bool {
+        sized(hash).unwrap().fits([Some(size), Some(size)])
+    }
+
+    #[test]
+    fn the_tables_are_in_order_and_every_sized_program_is_one_that_can_pass_the_limit() {
+        assert!(OVER.windows(2).all(|w| w[0] < w[1]));
+        assert!(SIZED.windows(2).all(|w| w[0].0 < w[1].0));
+        for (hash, _) in SIZED {
+            assert_eq!(bounded(hash), None, "{hash}");
+        }
+    }
+
+    #[test]
+    fn programs_without_a_proven_bound_are_split_at_every_size() {
+        for hash in [
+            "0ea6fac38d096770",
+            "2dc364df5d3278b8",
+            "559d9f0184e15fe3",
+            "6d7fe7745ab9c6d8",
+            "940c2635dc1312f4",
+            "cad2edef5ecea3ba",
+            "f22a76fcb967ee59",
+        ] {
+            assert!(OVER.contains(&hash) && sized(hash).is_none(), "{hash}");
+        }
+        assert_eq!(OVER.len(), SIZED.len() + 7);
+    }
+
+    #[test]
+    fn the_bound_covers_every_tile_of_the_screen() {
+        let (reflections, decals) = (sized(REFLECTIONS).unwrap(), sized(DECALS).unwrap());
+        for (width, height) in [(1712u64, 960u32), (1920, 1080), (2560, 1440), (3440, 1440), (3840, 2160)] {
+            let tiles = |n: u64| width.div_ceil(n) * u64::from(height).div_ceil(n);
+            assert!(reflections.most((width, height)) >= 4 * tiles(16));
+            assert!(decals.most((width, height)) >= tiles(8));
+        }
+        assert_eq!(reflections.most((2560, 1440)), 161 * 91 * 4);
+        assert_eq!(decals.most((2560, 1440)), 321 * 181);
+    }
+
+    #[test]
+    fn split_only_where_the_size_can_pass_the_limit() {
+        for hash in [REFLECTIONS, DECALS] {
+            for size in [(1280, 720), (1712, 960), (1920, 1080), (2560, 1440)] {
+                assert!(whole(hash, size), "{hash} {size:?}");
+            }
+            for size in [(3440, 1440), (3840, 2160), (3840, 2176), (u64::MAX, u32::MAX)] {
+                assert!(!whole(hash, size), "{hash} {size:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_unknown_or_empty_size_is_split() {
+        let s = sized(REFLECTIONS).unwrap();
+        let known = Some((1920, 1080));
+        for sizes in [[None, None], [known, None], [None, known], [known, Some((0, 1080))], [Some((1920, 0)), known]] {
+            assert!(!s.fits(sizes), "{sizes:?}");
+        }
+    }
+
+    #[test]
+    fn the_larger_image_decides() {
+        let s = sized(REFLECTIONS).unwrap();
+        assert!(!s.fits([Some((3840, 2160)), Some((1920, 1080))]));
+        assert!(!s.fits([Some((1920, 1080)), Some((3840, 2160))]));
+        assert!(s.fits([Some((2560, 1440)), Some((1280, 720))]));
+    }
 }
 
 #[cfg(test)]

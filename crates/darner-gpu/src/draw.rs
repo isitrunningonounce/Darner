@@ -4891,6 +4891,18 @@ impl State {
         }
     }
 
+    /// [`crate::indirect::Bound::Size`] if the images program `hash` works on
+    /// are small enough now that its record cannot pass what the host runs in
+    /// one dimension ([`crate::indirect::sized`]). They are looked up in the
+    /// bound tables at every dispatch, so a change of the render size counts
+    /// from the first dispatch that uses the new images.
+    fn bounded_by_size(&self, hash: &str) -> Option<crate::indirect::Bound> {
+        let sized = crate::indirect::sized(hash)?;
+        let [Root::Table(scene), Root::Table(own), ..] = self.roots_ref(true).as_slice() else { return None };
+        let sizes = [image_size(scene + crate::indirect::SCENE_DEPTH), image_size(own + sized.image)];
+        sized.fits(sizes).then_some(crate::indirect::Bound::Size)
+    }
+
     fn record_reflection_camera(&self) {
         if let [Root::Table(scene), Root::Table(reflections), ..] = self.roots_ref(true).as_slice()
             && let Some(View::Shader(depth, _)) = crate::descriptor::view(scene + 752 * 4)
@@ -7723,15 +7735,17 @@ impl State {
         // A dispatch by a program that takes the number of its first group,
         // which may have more groups than the host runs in one dimension:
         // in parts if its program's record can pass that
-        // (`crate::indirect::bounded` says no), else as the title made it.
+        // (`crate::indirect::bounded` says no, and so does the size of the
+        // images it works on now), else as the title made it.
         let based = if kind == DISPATCH && max == 1 && count.is_none() {
             group_base(p)
         } else {
             None
         };
-        let exempt = based
-            .and(p.stages.first())
-            .and_then(|stage| crate::indirect::bounded(stage.shader.hash.as_str()));
+        let exempt = based.and(p.stages.first()).and_then(|stage| {
+            let hash = stage.shader.hash.as_str();
+            crate::indirect::bounded(hash).or_else(|| self.bounded_by_size(hash))
+        });
         // A program whose record's bound nothing read is executed in parts
         // too: at a render size of 2560x1440 (DLAA) some record passes what
         // the host runs in one dimension and its tiles stay black (issue
@@ -7946,7 +7960,7 @@ fn groups_of(p: &HostPipeline, threads: [u32; 3]) -> [u32; 3] {
 /// Diagnostics: indirect dispatches of programs with a group base executed
 /// as made, by [`crate::indirect::Bound`], and those split, by program.
 #[cfg(feature = "diagnostics")]
-static BASED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static BASED: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 #[cfg(feature = "diagnostics")]
 static SPLIT_BY: std::sync::Mutex<Option<std::collections::HashMap<String, u64>>> = std::sync::Mutex::new(None);
 
@@ -7976,7 +7990,8 @@ fn note_based(exempt: Option<crate::indirect::Bound>, split: Option<&crate::pipe
 /// executed as made, per frame.
 #[cfg(feature = "diagnostics")]
 fn split_report(frames: f64) {
-    let [cpu, writer, screen, unread] = [0, 1, 2, 3].map(|i| BASED[i].swap(0, Ordering::Relaxed) as f64 / frames);
+    let [cpu, writer, screen, unread, size] =
+        [0, 1, 2, 3, 4].map(|i| BASED[i].swap(0, Ordering::Relaxed) as f64 / frames);
     let mut by: Vec<(String, u64)> =
         SPLIT_BY.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default().into_iter().collect();
     by.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -7985,9 +8000,10 @@ fn split_report(frames: f64) {
     tracing::debug!(
         "  indirect dispatches of programs that take their first group's number, per frame: {:.1} executed as the \
          title made them ({cpu:.1} bounded by the CPU's caps, {writer:.1} by their writer's groups, {screen:.1} by \
-         the screen's tiles, {unread:.1} with no bound read and nothing read that passes the limit); {split:.1} \
-         executed in two parts through our clamp pass ({} programs), by program, most first: {}",
-        cpu + writer + screen + unread,
+         the screen's tiles, {size:.1} by the size of their images now, {unread:.1} with no bound read and nothing \
+         read that passes the limit); {split:.1} executed in four parts through our clamp pass ({} programs), by \
+         program, most first: {}",
+        cpu + writer + screen + unread + size,
         by.len(),
         most.join(", "),
     );
@@ -8000,6 +8016,26 @@ fn split_report(frames: f64) {
         over as f64 / frames,
         if over == 0 { "none".to_owned() } else { format!("{tag:08x}") },
     );
+    if over != 0 {
+        tracing::warn!(
+            "indirect records executed as made asked more than 65,535 groups in a dimension ({over}; the most in x: \
+             {largest}; a program: {tag:08x}): tiles of the picture may stay black"
+        );
+    }
+}
+
+/// The width and height of the two-dimensional texture the view at `handle`
+/// names, if its host copy is made (asked without making it).
+fn image_size(handle: u64) -> Option<(u64, u32)> {
+    let view = crate::descriptor::view(handle)?;
+    let (View::Shader(r, _) | View::Unordered(r, ..)) = crate::descriptor::host::placed_texture(&view).unwrap_or(view)
+    else {
+        return None;
+    };
+    let copy = crate::resource::host_copy_made(r as This)?;
+    // SAFETY: a live texture, held by `copy`.
+    let desc = unsafe { copy.texture.GetDesc() };
+    (desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D).then_some((desc.Width, desc.Height))
 }
 
 /// Where a compute pipeline's program takes the number of its first thread
