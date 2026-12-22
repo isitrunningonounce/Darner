@@ -194,6 +194,9 @@ fn make() -> Option<ID3D12Heap> {
         });
         return None;
     };
+    // The card writes and reads these every frame, many with atomics. They are small, and
+    // slow for good once Windows moves them to PC memory: they go last, like the targets.
+    crate::residency::set_heap(&host.device, &heap, crate::residency::Priority::Critical);
     crate::hostmem::heap(crate::hostmem::Pool::Copies, &heap);
     crate::host::name(&heap, || "host copies of memory the GPU owns".to_owned());
     tracing::debug!(

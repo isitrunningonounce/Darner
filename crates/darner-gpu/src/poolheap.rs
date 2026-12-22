@@ -404,6 +404,10 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
             );
             return Err(Why::NoHeap);
         };
+        // As targets with memory of their own have it (`resource.rs`): a full card lets streamed
+        // textures go before these. What is placed in a heap has no priority of its own.
+        let priority = if one_heap || n == 0 { crate::residency::Priority::Critical } else { crate::residency::Priority::Elevated };
+        crate::residency::set_heap(&host.device, &heap, priority);
         crate::hostmem::heap(crate::hostmem::Pool::AliasPool, &heap);
         crate::host::name(&heap, || format!("the alias pool {:#x}+{:#x}, heap {n}", range.0, range.1 - range.0));
         held += desc.SizeInBytes;
