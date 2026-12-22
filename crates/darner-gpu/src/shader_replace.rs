@@ -277,7 +277,21 @@ struct Interface {
 fn entry(hash: &str, stage: &str) -> Option<&'static File> {
     let stage = STAGES.iter().find(|s| s.0 == stage)?.0;
     let hash = ReplacementHash::parse(hash)?;
-    files().get(&(hash, stage))
+    files().get(&(hash, stage)).filter(|f| can_run(!f.views.is_empty(), darner_shader::emit::host_ray_queries()))
+}
+
+/// Whether the host can run a replacement: one that declares structure views traces rays inline,
+/// which a host without ray queries refuses. The program's translation is used there, whose
+/// rays all miss.
+fn can_run(traces: bool, host_ray_queries: bool) -> bool {
+    host_ray_queries || !traces
+}
+
+#[test]
+fn a_host_without_ray_queries_keeps_only_the_replacements_that_do_not_trace() {
+    assert!(can_run(true, true) && can_run(false, true));
+    assert!(can_run(false, false));
+    assert!(!can_run(true, false));
 }
 
 /// Whether the folder has a file for the program of `container` and none written for root

@@ -27,6 +27,9 @@
 //! X' (Committed):     outputs and committed fields from q's committed getters, the
 //!                     outputs' values at E where it missed -> X
 //! ```
+//!
+//! On a host without inline ray queries ([`super::host_ray_queries`]) no site has a query:
+//! every ray misses, no candidate comes, and the program names no structure.
 
 use super::super::sites::{self, Kind, Meaning, RTAS_VIEWS, SLOT_RT_COUNTS, SLOT_RTAS, SAMPLE_DWORDS, SAMPLE_SITES, SAMPLES_AT, SAMPLES_KEPT, SITE_SAMPLES, SPARES, Synthetic, Tmin, USER_RTAS};
 use super::{Attr, Bin, Cast, Inst, Lower, Reg, Term, V, Why, pred};
@@ -79,6 +82,9 @@ impl<'a> Lower<'a> {
         #[cfg(test)]
         SYNTHETIC_HITS.set(SYNTHETIC_HITS.get() + 1);
         let site = sites::site(s.site).ok_or("a ray-query site not in the table")?;
+        if !super::host_ray_queries() && s.kind != Kind::Init {
+            return self.ray_missed(inst, b, i, s, site);
+        }
         match s.kind {
             Kind::Init => {
                 let zero = self.s.m.i32(0);
@@ -102,6 +108,46 @@ impl<'a> Lower<'a> {
             Kind::Commit => self.ray_commit(inst, b, i, s, site),
             Kind::Committed => self.ray_committed(inst, b, i, s, site),
         }
+    }
+
+    /// A synthetic instruction where the host has no ray queries: the step of a ray that hits
+    /// nothing and meets no candidate.
+    fn ray_missed(&mut self, inst: &Inst, b: usize, i: usize, s: Synthetic, site: &sites::Site) -> Result<(), Why> {
+        let zero = self.s.m.i32(0);
+        let guard = self.guard(b, i)?;
+        match s.kind {
+            Kind::Init | Kind::Trace | Kind::Commit => {}
+            Kind::Proceed => self.write_placed(inst, s.proceed(), zero, None),
+            // Not reached (no candidate comes), but the loop's registers need a value.
+            Kind::Candidate => {
+                let body = site.body.as_ref().ok_or("a candidate at a site without a body")?;
+                for &(reg, _) in body.candidates {
+                    self.write_placed(inst, Reg::V(reg), zero, guard);
+                }
+                for reg in s.candidate_fields() {
+                    self.write_placed(inst, reg, zero, guard);
+                }
+            }
+            Kind::Query | Kind::Committed => {
+                for &(reg, meaning) in site.outputs {
+                    let v = match meaning {
+                        Meaning::Hit | Meaning::Instance | Meaning::Zero => zero,
+                        Meaning::CommittedTOrEntry | Meaning::HitKind | Meaning::BaryI | Meaning::BaryJ => {
+                            let v = inst.read(Reg::V(reg)).ok_or("an unread output register")?;
+                            self.i32_of(v)?
+                        }
+                        Meaning::T => return Err("an output a miss cannot give"),
+                    };
+                    self.write_placed(inst, Reg::V(reg), v, guard);
+                }
+                if s.kind == Kind::Committed {
+                    for reg in s.committed_fields() {
+                        self.write_placed(inst, reg, zero, guard);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The value of output `reg` with this meaning after the query: `hit` and the committed

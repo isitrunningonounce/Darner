@@ -3362,6 +3362,11 @@ fn create() -> windows::core::Result<Host> {
         let nvidia = vendor == 0x10de;
         darner_shader::emit::set_host_nvidia(nvidia);
         darner_shader::emit::set_host_amd(vendor == 0x1002);
+        // Below tier 1.1 every ray is translated as a miss (`shader_replace` leaves out the
+        // replacements that trace): the device refuses a shader with a ray query.
+        darner_shader::emit::set_host_ray_queries(
+            raytracing_tier(&device).is_some_and(|t| t >= D3D12_RAYTRACING_TIER_1_1.0),
+        );
         // Dedicated high-priority direct queue for Darner's own NGX frame
         // generation path (non-Streamline). Left as `None` when Streamline owns
         // the swap chain, when frame generation is off at startup, on non-NVIDIA

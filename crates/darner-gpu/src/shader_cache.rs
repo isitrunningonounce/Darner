@@ -79,6 +79,11 @@ fn build() -> &'static [u8; 32] {
         hash.update(&[u8::from(darner_shader::emit::host_nvidia())]);
         // And whether it is AMD's, whose branches are on plain conditions.
         hash.update(&[u8::from(darner_shader::emit::host_amd())]);
+        // And whether it lacks inline ray queries, where every ray is a miss (added only
+        // then: other hosts keep the translations they have).
+        if !darner_shader::emit::host_ray_queries() {
+            hash.update(b"no ray queries");
+        }
         // So are the switches a translation reads: without them here a
         // run with a translator switch set is served the translations an
         // earlier run of the same executable cached with the switch unset.

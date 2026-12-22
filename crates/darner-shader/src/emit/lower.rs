@@ -2616,6 +2616,21 @@ pub fn host_amd() -> bool {
     HOST_AMD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Whether the host has no inline ray queries; see [`set_host_ray_queries`].
+static HOST_WITHOUT_RAY_QUERIES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the host has inline ray queries (DXR tier 1.1). Without them it refuses a shader
+/// that has one, and what the program does besides tracing would be lost: every ray is
+/// translated as a miss there (`rayquery`), as with ray tracing off.
+pub fn set_host_ray_queries(has: bool) {
+    HOST_WITHOUT_RAY_QUERIES.store(!has, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the host has inline ray queries ([`set_host_ray_queries`]; it has until told).
+pub fn host_ray_queries() -> bool {
+    !HOST_WITHOUT_RAY_QUERIES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Whether a program of `stage` adds the host's zero to its user-data rows: on NVIDIA, in the
 /// stages of a graphics pipeline (`super::shader::USER_ZERO`); compute programs and other
 /// GPUs read their rows as before.

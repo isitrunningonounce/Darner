@@ -502,7 +502,7 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
 /// (`view_title_limit`), whether the host runs waves of 32
 /// (`host_uses_wave32`), the host's float lowering mode
 /// (`host_float_bits`), whether the host is NVIDIA's (`host_nvidia`)
-/// or AMD's (`host_amd`),
+/// or AMD's (`host_amd`), whether it lacks inline ray queries (`host_ray_queries`),
 /// every switch a translation reads
 /// (`darner_shader::SWITCHES`) and the clean-up passes (`shader_opt`). This
 /// hashes the same settings, by the same accessors, the switches by name
@@ -530,6 +530,9 @@ fn translation_settings_for(float_bits: u32) -> [u8; 32] {
     hash.update(&float_bits.to_le_bytes());
     hash.update(&[u8::from(darner_shader::emit::host_nvidia())]);
     hash.update(&[u8::from(darner_shader::emit::host_amd())]);
+    if !darner_shader::emit::host_ray_queries() {
+        hash.update(b"no ray queries");
+    }
     hash.update(&darner_shader::emit::shader_opt().to_le_bytes());
     hash.update(&(darner_shader::SWITCHES.len() as u64).to_le_bytes());
     for name in darner_shader::SWITCHES {
