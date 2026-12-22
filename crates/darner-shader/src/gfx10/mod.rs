@@ -74,6 +74,14 @@ pub struct CodeFeatures {
     pub bvh: bool,
     pub perm_or_indexed_vgpr: bool,
     pub backward_branch: bool,
+    /// Two counters in group memory or more, whose old values the program reads
+    /// ([`returning_counter`]).
+    pub group_counters: bool,
+}
+
+/// Whether instruction `name` counts in group memory and returns the old value.
+pub(crate) fn returning_counter(name: &str) -> bool {
+    matches!(name, "ds_add_rtn_u32" | "ds_sub_rtn_u32")
 }
 
 impl CodeFeatures {
@@ -81,10 +89,11 @@ impl CodeFeatures {
         bvh: true,
         perm_or_indexed_vgpr: true,
         backward_branch: true,
+        group_counters: true,
     };
 
     fn is_all(self) -> bool {
-        self.bvh && self.perm_or_indexed_vgpr && self.backward_branch
+        self.bvh && self.perm_or_indexed_vgpr && self.backward_branch && self.group_counters
     }
 }
 
@@ -93,6 +102,7 @@ impl CodeFeatures {
 /// [`CodeFeatures::ALL`].
 pub fn scan_features(code: &[u8]) -> CodeFeatures {
     let mut features = CodeFeatures::default();
+    let mut counters = 0;
     let res = walk_code(code, |inst, flow| {
         let name = inst.name();
         if inst.encoding == Encoding::Mimg && name.is_some_and(|n| n.starts_with("image_bvh")) {
@@ -100,6 +110,10 @@ pub fn scan_features(code: &[u8]) -> CodeFeatures {
         }
         if name.is_some_and(|n| n == "v_perm_b32" || n.starts_with("v_movrel")) {
             features.perm_or_indexed_vgpr = true;
+        }
+        if name.is_some_and(returning_counter) {
+            counters += 1;
+            features.group_counters = counters >= 2;
         }
         // Treat `s_setpc_b64` conservatively: worklist walk order can visit `s_setpc_b64`
         // before its preceding `s_getpc_b64`+add run, whereas `ir::build` resolves `far_jump`
@@ -559,6 +573,14 @@ mod tests {
         assert_eq!(
             scan_features(&bvh),
             CodeFeatures { bvh: true, ..CodeFeatures::default() }
+        );
+
+        // ds_add_rtn_u32 v7, v5, v0: once, then at two counters.
+        let counter = [0xD880_0008, 0x0700_0005];
+        assert_eq!(scan_features(&to_bytes(&[counter[0], counter[1], 0xBF81_0000])), CodeFeatures::default());
+        assert_eq!(
+            scan_features(&to_bytes(&[counter[0], counter[1], 0xD880_000C, counter[1], 0xBF81_0000])),
+            CodeFeatures { group_counters: true, ..CodeFeatures::default() }
         );
 
         // Forward-visited s_setpc_b64 whose far_jump resolves backward only after sorting:

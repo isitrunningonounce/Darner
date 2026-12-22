@@ -2825,4 +2825,30 @@ mod gpu {
         }
         assert!(saw_own_positive, "expected at least one wave64>32 on wave32-host case to run own_bits::find");
     }
+
+    /// Two counters in group memory whose old values the program reads: in one host wave of
+    /// lane pairs, with no meeting of two halves between them, on a host of 32-lane waves. One
+    /// counter alone keeps the two host waves.
+    #[test]
+    fn several_group_counters_are_taken_in_one_order_of_the_lanes() {
+        let two = [
+            0x7E0A_0280, // v_mov_b32 v5, 0
+            0xD880_0008,
+            0x0600_0005, // ds_add_rtn_u32 v6, v5, v0 offset:8
+            0xD880_000C,
+            0x0700_0005, // ds_add_rtn_u32 v7, v5, v0 offset:12
+            0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
+            0x4A00_0F06, // v_add_nc_u32 v0, v6, v7
+        ];
+        let one = [two[0], two[1], two[2], two[5], 0x7E00_0306]; // v_mov_b32 v0, v6
+        let build = |body: &[u32], host_wave32| {
+            let was = lower::TEST_HOST_WAVE32.replace(Some(host_wave32));
+            let shader = build_cs_full(body, false, [64, 1, 1], true, true, 1, None, |_| {});
+            lower::TEST_HOST_WAVE32.set(was);
+            shader
+        };
+        assert_eq!(build(&two, true).lds_meetings, [0, 0], "paired");
+        assert!(build(&one, true).lds_meetings[0] > 0, "two host waves");
+        assert_eq!(build(&two, false).lds_meetings, [0, 0], "one wave of 64");
+    }
 }

@@ -933,6 +933,25 @@ pub fn emit(
     }
 }
 
+/// Whether a thread group of the program is one console wave of 64 lanes.
+fn one_console_wave(native: &NativeProgram) -> bool {
+    native.stage == HwStage::Cs
+        && native.wave64
+        && matches!(native.io, crate::native::StageIo::Cs(cs) if cs.threads.iter().product::<u32>() == 64)
+}
+
+/// Whether the program's one console wave takes two counters in group memory or more, whose
+/// old values it reads: the lanes' order must be the same at each.
+fn counts_in_order(native: &NativeProgram, p: &ir::Program) -> bool {
+    one_console_wave(native)
+        && p.blocks
+            .iter()
+            .flat_map(|b| &b.insts)
+            .filter(|i| crate::gfx10::returning_counter(i.name()))
+            .count()
+            >= 2
+}
+
 /// [`emit`]: the forms tried.
 fn emit_forms(
     c: &Container,
@@ -950,6 +969,20 @@ fn emit_forms(
     let _hash = by_hash::enter_hash(by_hash::hash(c));
     // and its lowering details by its own hash ([`by_hash::Lowering`])
     let _lowering = by_hash::enter_lowering(by_hash::lowering(c));
+    // Several counters in group memory: the console's one wave takes them all in one order of
+    // its lanes, two host waves each in their own, and what a lane is given by one no longer
+    // belongs to what it is given by another (particle emitters with another's texture or
+    // place). One host wave of lane pairs keeps the order; where a program cannot be paired it
+    // keeps the forms below.
+    if host_uses_wave32()
+        && by_hash::rule(c).is_none()
+        && by_hash::current_lowering().own_barriers.is_none()
+        && counts_in_order(native, p)
+        && let Ok((shader, wave)) = lane_pairs(c, native, p)
+        && wave != Some(64)
+    {
+        return Ok(shader);
+    }
     // A program named in [`by_hash`]: each host wave as a wave of its own, where its wave-wide
     // values are the allocation idiom's ([`lower::wave_local`]), before the form that has the
     // two host waves exchange them.
@@ -1379,7 +1412,7 @@ fn corner_index_mask() -> u32 {
 ///
 /// For a thread group of whole console waves that uses no group memory (the console waves of
 /// a group then share nothing; each is a host wave of the group's `threads / 2` host
-/// threads).
+/// threads), or of one console wave, which may use it.
 fn lane_pairs(c: &Container, native: &NativeProgram, p: &ir::Program) -> Result<(HostShader, Option<u32>), ShaderError> {
     let per_lane = structure::structure(p)?;
     let wide: std::collections::HashSet<usize> =
