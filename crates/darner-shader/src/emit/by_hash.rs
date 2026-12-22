@@ -87,6 +87,22 @@ pub fn code_key(bytes: &[u8]) -> u64 {
     })
 }
 
+/// Shared memory required by replacement code on every host, keyed by the same
+/// (length, FNV-1a) as CODE. The last field is the allocation in bytes.
+const LDS_BYTES: &[(usize, u64, u32)] = include!("by_hash/lds_bytes.rs");
+
+fn lds_rule(len: usize, fnv: u64) -> Option<u32> {
+    LDS_BYTES.iter().find(|e| e.0 == len && e.1 == fnv).map(|e| e.2)
+}
+
+/// Only hash candidates. This runs once per lowering attempt, on the original code.
+pub(super) fn lds_bytes(code: &[u8], cs: &crate::native::ComputeIo) -> u32 {
+    if !LDS_BYTES.iter().any(|e| e.0 == code.len()) {
+        return cs.lds_bytes();
+    }
+    lds_rule(code.len(), code_key(code)).unwrap_or_else(|| cs.lds_bytes())
+}
+
 /// What is overridden for one program. The default overrides nothing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Rules {
@@ -332,6 +348,16 @@ const EXCHANGED_ADDS: &[u64] = include!("by_hash/exchanged_adds.rs");
 /// start but not its end. What the program reads past its view: with the entries.
 const BOUNDED_SCALAR_READS: &[u64] = include!("by_hash/bounded_scalar_reads.rs");
 
+/// Programs whose samples of the console's 2D array dimension read a cube array: the code works
+/// out a face (`v_cubeid`) and adds 8 times the slice, and the title binds a cube array view
+/// (`lower`, `array_kind`). By program and byte offset of the sample. What each reads: with
+/// the entries.
+const CUBE_ARRAYS: &[(u64, usize)] = include!("by_hash/cube_arrays.rs");
+
+/// Programs whose immediate point samplers round to the nearest texel as the console's do
+/// (`lower`, `point_rounds`). Why: with the entries.
+const ROUNDED_POINT_SAMPLES: &[u64] = include!("by_hash/rounded_point_samples.rs");
+
 /// The lowering details switched on for one program. The default switches nothing on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Lowering {
@@ -353,6 +379,10 @@ pub(super) struct Lowering {
     pub exchanged_adds: bool,
     /// [`BOUNDED_SCALAR_READS`].
     pub bounded_scalar_reads: bool,
+    /// [`CUBE_ARRAYS`]: the byte offset of the sample.
+    pub cube_array_sample: Option<usize>,
+    /// [`ROUNDED_POINT_SAMPLES`].
+    pub rounded_points: bool,
     /// Table view containing a scalar unsigned UAV: user-data index and table dword.
     pub uint_buffer: Option<(u8, u32)>,
 }
@@ -373,6 +403,8 @@ fn lowering_of(h: u64) -> Lowering {
         ordered_views: ORDERED_VIEWS.contains(&h),
         exchanged_adds: EXCHANGED_ADDS.contains(&h),
         bounded_scalar_reads: BOUNDED_SCALAR_READS.contains(&h),
+        cube_array_sample: CUBE_ARRAYS.iter().find(|e| e.0 == h).map(|e| e.1),
+        rounded_points: ROUNDED_POINT_SAMPLES.contains(&h),
         // The shadow and raster classifiers access packed tile flags through R32_UINT.
         uint_buffer: matches!(h, 0x9991e29feaa26e3e | 0x67353810417f6c19 | 0x4e9b58cc637d9272)
             .then_some((4, 480)),
@@ -392,6 +424,8 @@ thread_local! {
             ordered_views: false,
             exchanged_adds: false,
             bounded_scalar_reads: false,
+            cube_array_sample: None,
+            rounded_points: false,
             uint_buffer: None,
         }) };
 }
@@ -597,6 +631,12 @@ fn rules_digest_with_scoped(
         f.bool(*every_host);
         any = true;
     }
+    // [`LDS_BYTES`], by the same code
+    if let Some(bytes) = program.and_then(|p| lds_rule(p.code.len(), code_key(&p.code))) {
+        push_tag!(10);
+        f.u32(bytes);
+        any = true;
+    }
     // [`TABLE`], by the code's key
     if r != Rules::default() {
         let Rules { swizzle_exec, unread } = r;
@@ -627,7 +667,7 @@ fn rules_digest_with_scoped(
     if l != Lowering::default() {
         let Lowering {
             alike, halves, batch, counted, chosen_samplers, own_barriers, ordered_views, exchanged_adds,
-            bounded_scalar_reads, uint_buffer,
+            bounded_scalar_reads, cube_array_sample, rounded_points, uint_buffer,
         } = l;
         push_tag!(4);
         for on in [alike, halves, batch, counted, chosen_samplers] {
@@ -650,6 +690,13 @@ fn rules_digest_with_scoped(
         // Only when on: the digest of every program the list does not name stays as it was.
         if bounded_scalar_reads {
             f.u64(9);
+        }
+        if let Some(offset) = cube_array_sample {
+            f.u64(13);
+            f.usize(offset);
+        }
+        if rounded_points {
+            f.u64(14);
         }
         any = true;
     }
@@ -775,7 +822,7 @@ mod tests {
     /// depend on the order.
     #[test]
     fn tables_name_each_program_once() {
-        let tables: [(&str, Vec<u64>); 13] = [
+        let tables: [(&str, Vec<u64>); 15] = [
             ("TABLE", TABLE.iter().map(|e| e.0).collect()),
             ("WHOLE", WHOLE.iter().map(|e| e.0).collect()),
             ("OWN_BARRIERS", OWN_BARRIERS.iter().map(|e| e.0).collect()),
@@ -784,6 +831,8 @@ mod tests {
             ("HALF_WAVE_LDS", HALF_WAVE_LDS.to_vec()),
             ("BATCHED_LANE_READS", BATCHED_LANE_READS.to_vec()),
             ("BOUNDED_SCALAR_READS", BOUNDED_SCALAR_READS.to_vec()),
+            ("CUBE_ARRAYS", CUBE_ARRAYS.iter().map(|e| e.0).collect()),
+            ("ROUNDED_POINT_SAMPLES", ROUNDED_POINT_SAMPLES.to_vec()),
             ("COUNTED_VIEWS", COUNTED_VIEWS.to_vec()),
             ("CHOSEN_SAMPLERS", CHOSEN_SAMPLERS.to_vec()),
             ("ORDERED_VIEWS", ORDERED_VIEWS.to_vec()),
@@ -1090,6 +1139,41 @@ mod tests {
         assert_eq!(BOUNDED_SCALAR_READS.len(), 2);
     }
 
+    /// The cube array samples and the rounded point samples are on for the programs named, at
+    /// the place named, and for no neighbour.
+    #[test]
+    fn cube_arrays_and_rounded_points_are_named_programs_only() {
+        for &(h, at) in CUBE_ARRAYS {
+            assert_eq!(lowering_of(h), Lowering { cube_array_sample: Some(at), ..Lowering::default() });
+        }
+        for &h in ROUNDED_POINT_SAMPLES {
+            assert!(lowering_of(h).rounded_points);
+            assert!(!lowering_of(h ^ 1).rounded_points);
+        }
+        assert_eq!(lowering_of(0), Lowering::default());
+    }
+
+    /// Code that keeps more in group memory than its header allocates has the rules that make
+    /// it do so, reads nothing past the larger size, and other code keeps the header's size.
+    #[test]
+    fn larger_group_memory_goes_with_replaced_code() {
+        for &(len, fnv, bytes) in LDS_BYTES {
+            assert!(CODE.iter().any(|r| r.len == len && r.fnv == fnv && r.every_host));
+            assert_eq!(lds_rule(len, fnv), Some(bytes));
+            assert_eq!(lds_rule(len, fnv ^ 1), None);
+            assert!(bytes % 512 == 0 && bytes >= 3332 + 4 * 256);
+        }
+    }
+
+    /// Every replacement fits in its stretch, on whole instructions' words, inside the code.
+    #[test]
+    fn replacements_fit_their_stretch() {
+        for r in CODE {
+            assert!(r.from < r.to && r.to <= r.len && r.from % 4 == 0 && r.to % 4 == 0);
+            assert!(r.words.len() * 4 <= r.to - r.from, "{:x} at {:x}", r.fnv, r.from);
+        }
+    }
+
     #[test]
     fn digest_injective_over_tables() {
         let mut all_hashes: Vec<u64> = WHOLE
@@ -1101,6 +1185,8 @@ mod tests {
             .chain(HALF_WAVE_LDS.iter().copied())
             .chain(BATCHED_LANE_READS.iter().copied())
             .chain(BOUNDED_SCALAR_READS.iter().copied())
+            .chain(CUBE_ARRAYS.iter().map(|e| e.0))
+            .chain(ROUNDED_POINT_SAMPLES.iter().copied())
             .chain(COUNTED_VIEWS.iter().copied())
             .chain(CHOSEN_SAMPLERS.iter().copied())
             .chain(ORDERED_VIEWS.iter().copied())

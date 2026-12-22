@@ -58,4 +58,9 @@
     0xe798cc38df9dabc0, // The light map propagation
     0xf8f50ab85e7b10bb, // The draw batch builder
     0xeb9a057a81d18c42, // The screen-space-only local shadow trace (full resolution)
+    // From Vodka (larp #3531 and #4059): group-memory reads from lanes outside EXEC.
+    0x34992f2b65a789a5, // the transparent reflections' first temporal resolve
+    0x67353810417f6c19, // the ray classification list counter
+    0xbad01f53f53248e5, // a shader fault seen in flight
+    0xcbf9b65f2249ba96, // the water patch culling by calming areas
 ]

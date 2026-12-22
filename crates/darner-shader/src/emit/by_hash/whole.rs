@@ -281,4 +281,9 @@
     // the same path. 0x1308-0x1330: `s_bcnt1_i32_b64` of VCC choose the whole tile's path; a
     // half wave would choose for its four rows alone.
     (0xeb9a_057a_81d1_8c42, Rule::WaveWide),
+
+    // The sun's tiled shadows, two builds, as Vodka has them (nerofrizzy/Whiskey v0.1.1): the
+    // stripped form meets at 144 group barriers a pass (128 threads), paired lanes at one.
+    (0x922e1d0ee1e19a85, Rule::LanePairs), // the tiled shadow rasterizer (cascades, alpha, form c)
+    (0xbe6ce5d849d51127, Rule::LanePairs), // the tiled shadow rasterizer (cascades, form c)
 ]
