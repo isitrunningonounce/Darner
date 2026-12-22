@@ -49,7 +49,7 @@ const RECORD: usize = 32;
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, stall and crash diagnostics, and this switch
 /// itself.
-const RUNTIME_ONLY: [&str; 61] = [
+const RUNTIME_ONLY: [&str; 64] = [
     "DARNER_TILE_HEAPS",
     "DARNER_PRELOAD",
     "DARNER_CLEAR_SHADERS",
@@ -84,6 +84,9 @@ const RUNTIME_ONLY: [&str; 61] = [
     "DARNER_COMPILE_MEMORY",
     "DARNER_COMMIT_GROWTH",
     "DARNER_DSTORAGE_SPARE_CORES",
+    // How ray tracing structures are built, and a script call answered in place of a crash.
+    "DARNER_RT_FAST_TRACE",
+    "DARNER_SCRIPT_NULL",
     // How the alias pool's host copies lie in their heap (`crate::poolheap`).
     "DARNER_ALIAS_LIMITS",
     // The upscaler, frame generation, Reflex and the sharpener: F1's picture rows
@@ -93,6 +96,7 @@ const RUNTIME_ONLY: [&str; 61] = [
     "DARNER_UPSCALER_SCALE",
     "DARNER_UPSCALE_FALLBACK",
     "DARNER_DLSS_PRESET",
+    "DARNER_DLSS_KEEP_SR",
     "DARNER_DLSS_PATH",
     "DARNER_DLSS_JITTER",
     "DARNER_DLSS_LOG",
