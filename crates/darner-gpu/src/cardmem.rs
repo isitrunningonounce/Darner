@@ -207,6 +207,7 @@ fn note_pressure(figures: Option<Figures>) {
     if let Some(f) = figures {
         NEAR_USED.store(f.used, Relaxed);
         NEAR_BUDGET.store(f.budget, Relaxed);
+        crate::heapspeed::note_free(f.system.saturating_sub(f.used));
     }
 }
 

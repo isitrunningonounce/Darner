@@ -25,9 +25,13 @@
 //! copy is committed on its own until copies are let go. So the heaps
 //! kept never pass twice the most bytes of copies alive at once, the slack
 //! and the heap being filled; a committed buffer each kept the bytes alive.
+//!
+//! With `DARNER_HEAP_SPEED=1` the last [`crate::heapspeed::BLOCK`] bytes of
+//! every heap hold no copy: that module times reads of them, to say when
+//! Windows moved the heap to the PC's memory.
 
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_HEAP_DESC, D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS, D3D12_HEAP_PROPERTIES,
@@ -36,7 +40,11 @@ use windows::Win32::Graphics::Direct3D12::{
 
 /// The bytes of a heap.
 const HEAP: u64 = 16 << 20;
-/// The largest copy placed: one heap holds 16 of them at least.
+/// The bytes of a heap copies are placed in while its end is the block timed
+/// (`crate::heapspeed`); else all of it.
+const ROOM_TIMED: u64 = HEAP - crate::heapspeed::BLOCK;
+/// The largest copy placed: one heap holds 16 of them at least (15 with the
+/// block timed).
 const LARGEST: u64 = 1 << 20;
 /// A buffer's placement alignment.
 const ALIGN: u64 = 1 << 16;
@@ -60,6 +68,9 @@ static COUNTS: Counts = Counts {
 /// and the heap's turn as the one placed in are over.
 struct Book {
     counts: &'static Counts,
+    /// The heap's block timed, and with it the heap: for as long as the
+    /// copies in it keep the heap anyway.
+    timed: OnceLock<Arc<crate::heapspeed::Block>>,
 }
 
 impl Drop for Book {
@@ -81,13 +92,19 @@ impl Drop for Placed {
     }
 }
 
-/// Where in a heap whose next free offset is `next` a buffer of `size`
-/// bytes goes (the offset, and the next free one after it); `None` if it
-/// does not fit.
-fn fit(next: u64, size: u64) -> Option<(u64, u64)> {
+/// The bytes of every heap that copies are placed in: the same for the whole
+/// run (`crate::heapspeed::on` is read once).
+fn room() -> u64 {
+    if crate::heapspeed::on() { ROOM_TIMED } else { HEAP }
+}
+
+/// Where in a heap with `room` bytes for copies, whose next free offset is
+/// `next`, a buffer of `size` bytes goes (the offset, and the next free one
+/// after it); `None` if it does not fit.
+fn fit(next: u64, size: u64, room: u64) -> Option<(u64, u64)> {
     let at = next.checked_next_multiple_of(ALIGN)?;
     let end = at.checked_add(size.checked_next_multiple_of(ALIGN)?)?;
-    (end <= HEAP).then_some((at, end))
+    (end <= room).then_some((at, end))
 }
 
 /// Whether one more heap may be made for a copy of `size` bytes, with
@@ -111,6 +128,8 @@ struct Now<H> {
 /// tests).
 struct Slabs<H> {
     counts: &'static Counts,
+    /// The bytes of a heap for copies ([`room`]).
+    room: fn() -> u64,
     now: Option<Now<H>>,
 }
 
@@ -125,7 +144,7 @@ impl<H: Clone> Slabs<H> {
         let bytes = size.next_multiple_of(ALIGN);
         let counts = self.counts;
         if let Some(n) = self.now.as_mut()
-            && let Some((at, end)) = fit(n.next, bytes)
+            && let Some((at, end)) = fit(n.next, bytes, (self.room)())
         {
             n.next = end;
             counts.live.fetch_add(bytes, Relaxed);
@@ -142,8 +161,11 @@ impl<H: Clone> Slabs<H> {
         }
         let heap = make()?;
         counts.kept.fetch_add(HEAP, Relaxed);
-        let book = Arc::new(Book { counts });
-        let (at, end) = fit(0, bytes)?;
+        let book = Arc::new(Book {
+            counts,
+            timed: OnceLock::new(),
+        });
+        let (at, end) = fit(0, bytes, (self.room)())?;
         counts.live.fetch_add(bytes, Relaxed);
         let placed = Placed {
             book: book.clone(),
@@ -160,6 +182,7 @@ impl<H: Clone> Slabs<H> {
 
 static SLABS: Mutex<Slabs<ID3D12Heap>> = Mutex::new(Slabs {
     counts: &COUNTS,
+    room,
     now: None,
 });
 
@@ -167,10 +190,18 @@ static SLABS: Mutex<Slabs<ID3D12Heap>> = Mutex::new(Slabs {
 /// `size` bytes, and the place to keep with the copy; `None` for a copy to
 /// commit on its own.
 pub(crate) fn place(size: u64) -> Option<(ID3D12Heap, u64, Placed)> {
-    SLABS
+    let (heap, at, placed) = SLABS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .place(size, make)
+        .place(size, make)?;
+    // The first copy of a new heap: no range is placed twice.
+    if at == 0
+        && crate::heapspeed::on()
+        && let Some(block) = crate::heapspeed::watch(&heap, ROOM_TIMED)
+    {
+        let _ = placed.book.timed.set(block);
+    }
+    Some((heap, at, placed))
 }
 
 fn make() -> Option<ID3D12Heap> {
@@ -217,23 +248,52 @@ mod tests {
 
     #[test]
     fn copies_are_placed_one_after_another_on_64_kib() {
-        assert_eq!(fit(0, 1), Some((0, ALIGN)));
-        assert_eq!(fit(ALIGN, 3 * ALIGN), Some((ALIGN, 4 * ALIGN)));
-        assert_eq!(fit(ALIGN + 1, ALIGN), Some((2 * ALIGN, 3 * ALIGN)));
+        assert_eq!(fit(0, 1, HEAP), Some((0, ALIGN)));
+        assert_eq!(fit(ALIGN, 3 * ALIGN, HEAP), Some((ALIGN, 4 * ALIGN)));
+        assert_eq!(fit(ALIGN + 1, ALIGN, HEAP), Some((2 * ALIGN, 3 * ALIGN)));
     }
 
     #[test]
     fn a_copy_that_does_not_fit_asks_for_a_new_heap() {
-        assert_eq!(fit(HEAP - ALIGN, ALIGN), Some((HEAP - ALIGN, HEAP)));
-        assert_eq!(fit(HEAP - ALIGN, ALIGN + 1), None);
-        assert_eq!(fit(HEAP, 1), None);
-        assert_eq!(fit(u64::MAX - 1, ALIGN), None);
+        for room in [HEAP, ROOM_TIMED] {
+            assert_eq!(fit(room - ALIGN, ALIGN, room), Some((room - ALIGN, room)));
+            assert_eq!(fit(room - ALIGN, ALIGN + 1, room), None);
+            assert_eq!(fit(room, 1, room), None);
+            assert_eq!(fit(u64::MAX - 1, ALIGN, room), None);
+        }
+    }
+
+    /// The block timed is on a buffer's alignment and past every copy; with
+    /// nothing timed, copies fill a heap to its end.
+    #[test]
+    fn copies_leave_the_block_timed_free_and_only_that() {
+        const { assert!(ROOM_TIMED.is_multiple_of(ALIGN)) };
+        for (room, copies) in [((|| HEAP) as fn() -> u64, 256), ((|| ROOM_TIMED) as fn() -> u64, 252)] {
+            let mut slabs = Slabs::<u32> {
+                counts: counts(),
+                room,
+                now: None,
+            };
+            let mut heaps = 0;
+            let mut in_first = 0;
+            while heaps < 2 {
+                let (heap, at, _) = slabs
+                    .place(ALIGN, || {
+                        heaps += 1;
+                        Some(heaps)
+                    })
+                    .unwrap();
+                assert!(at + ALIGN <= room());
+                in_first += u32::from(heap == 1);
+            }
+            assert_eq!(in_first, copies);
+        }
     }
 
     #[test]
     fn the_largest_copy_fits_a_fresh_heap_many_times() {
-        const { assert!(LARGEST <= HEAP / 16) };
-        assert_eq!(fit(0, LARGEST), Some((0, LARGEST)));
+        const { assert!(LARGEST <= HEAP / 16 && LARGEST <= ROOM_TIMED / 15) };
+        assert_eq!(fit(0, LARGEST, HEAP), Some((0, LARGEST)));
     }
 
     #[test]
@@ -241,6 +301,7 @@ mod tests {
         let c = counts();
         let mut slabs = Slabs::<u32> {
             counts: c,
+            room: || HEAP,
             now: None,
         };
         let a = slabs.place(1, || Some(1)).unwrap();
@@ -268,6 +329,7 @@ mod tests {
         let c = counts();
         let mut slabs = Slabs::<u32> {
             counts: c,
+            room: || HEAP,
             now: None,
         };
         let mut alive: std::collections::BTreeMap<u32, Vec<Placed>> = Default::default();
