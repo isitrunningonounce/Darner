@@ -286,15 +286,45 @@ fn should_raise_reset_request(request: usize, taken: u64, asked: u64, phases_rea
     phases_ready && request != 0 && taken != NOT_TAKEN && taken != asked
 }
 
+/// How long what is asked must stay the same before the frame reset is asked
+/// for. Each reset has the title make all its targets again, and the card holds
+/// the old ones until it has run what uses them: a player who stepped through
+/// F1's list from Quality past Ultra Quality to Native on a full 12 GB card had
+/// two resets in two seconds and 17 GB in use of 11 allowed. The list's steps
+/// were up to 1.2 seconds apart.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(1200);
+
+/// What is asked, and since when: the render thread's.
+static SETTLING: std::sync::Mutex<Option<(u64, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// Whether `asked` has stayed the same for [`SETTLE`] at `now`.
+fn settled(since: &mut Option<(u64, std::time::Instant)>, asked: u64, now: std::time::Instant) -> bool {
+    match *since {
+        Some((was, at)) if was == asked => now.saturating_duration_since(at) >= SETTLE,
+        _ => {
+            *since = Some((asked, now));
+            false
+        }
+    }
+}
+
 /// The title's render thread begins a frame: while what is asked is not
 /// what the title was answered with, its request for the frame reset is
 /// raised, here and on this thread so that the frame's end finds it at its
 /// first test (module comment), and at every frame until the reset has
-/// taken it.
+/// taken it; once what is asked has stayed the same for [`SETTLE`].
 pub fn render_frame_begins() {
     let request = RESET_REQUEST.load(Relaxed);
     let taken = TAKEN.load(Relaxed);
-    if should_raise_reset_request(request, taken, asked_for(), crate::pipeline::render_phases_ready()) {
+    let asked = asked_for();
+    let mut since = SETTLING.lock().unwrap_or_else(|e| e.into_inner());
+    if taken == asked {
+        *since = None;
+        return;
+    }
+    if should_raise_reset_request(request, taken, asked, crate::pipeline::render_phases_ready())
+        && settled(&mut since, asked, std::time::Instant::now())
+    {
         // SAFETY: the title's global in its mapped image, a byte its own
         // code sets to 1 (`frame_reset_request`) and reads on its update
         // and render threads.
@@ -2693,6 +2723,21 @@ mod tests {
         assert!(!should_raise_reset_request(0x1000, NOT_TAKEN, 2, true));
         assert!(!should_raise_reset_request(0x1000, 2, 2, true));
         assert!(should_raise_reset_request(0x1000, 1, 2, true));
+    }
+
+    #[test]
+    fn stepping_through_the_modes_asks_for_one_reset() {
+        use super::settled;
+        let start = std::time::Instant::now();
+        let at = |ms: u64| start + std::time::Duration::from_millis(ms);
+        let mut since = None;
+        assert!(!settled(&mut since, 2, at(0)));
+        assert!(!settled(&mut since, 2, at(1100)));
+        // The next step before the first one settled: only it is asked for.
+        assert!(!settled(&mut since, 3, at(1150)));
+        assert!(!settled(&mut since, 3, at(2300)));
+        assert!(settled(&mut since, 3, at(2350)));
+        assert!(settled(&mut since, 3, at(2400)), "until the reset has taken it");
     }
 }
 

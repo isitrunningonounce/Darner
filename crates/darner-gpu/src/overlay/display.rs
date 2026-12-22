@@ -841,14 +841,30 @@ mod full_card {
         }
     }
 
-    /// The notice's lines for `used` and `budget` bytes.
-    pub(super) fn lines(used: u64, budget: u64) -> Vec<String> {
+    /// The PC's memory Reverse ReBAR wants free before it is named: over what
+    /// it keeps free itself, room for what it moves.
+    const REBAR_ROOM: u64 = 4 << 30;
+
+    /// Whether Reverse ReBAR would help: off now, and the PC's memory has room
+    /// (a PC with 32 GB can be as full as its card).
+    fn rebar_helps() -> bool {
+        !crate::rrb::on() && crate::memguard::figures_now().is_some_and(|f| has_room(f.free_physical, f.free_commit, crate::rrb::keep() << 20))
+    }
+
+    pub(super) fn has_room(free_physical: u64, free_commit: u64, keep: u64) -> bool {
+        free_physical.min(free_commit) >= keep + REBAR_ROOM
+    }
+
+    /// The notice's lines for `used` and `budget` bytes; `rebar`: Reverse
+    /// ReBAR is worth naming.
+    pub(super) fn lines(used: u64, budget: u64, rebar: bool) -> Vec<String> {
         let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
+        let last = if rebar { "FASTER UPSCALER MODE OR TURN ON REVERSE REBAR" } else { "FASTER UPSCALER MODE" };
         vec![
             "THE GRAPHICS CARD'S MEMORY IS FULL".to_owned(),
             format!("{:.1} GB IN USE, WINDOWS ALLOWS {:.1} GB", gb(used), gb(budget)),
             "THIS MAKES THE GAME VERY SLOW. IN F1, PICK A".to_owned(),
-            "FASTER UPSCALER MODE OR TURN ON REVERSE REBAR".to_owned(),
+            last.to_owned(),
         ]
     }
 
@@ -871,9 +887,9 @@ mod full_card {
                 tracing::warn!(
                     used_mb = used >> 20,
                     budget_mb = budget >> 20,
-                    "the card's memory is over what Windows allows: part of it is kept in the PC's memory and frames are slow; a faster upscaler mode or Reverse ReBAR eases it (DARNER_FULL_CARD_NOTICE=0: no notice)"
+                    "the card's memory is over what Windows allows: part of it is kept in the PC's memory and frames are slow; a faster upscaler mode eases it, and Reverse ReBAR where the PC has memory free (DARNER_FULL_CARD_NOTICE=0: no notice)"
                 );
-                let lines = lines(used, budget);
+                let lines = lines(used, budget, rebar_helps());
                 super::super::put_content(
                     super::super::Place::Notice,
                     super::super::Content::Painted(painted(move |h| paint_notice(&lines, h))),
@@ -917,7 +933,18 @@ mod full_card {
 
         #[test]
         fn the_lines_fit() {
-            assert!(lines(99 << 30, 98 << 30).iter().all(|l| l.len() <= super::super::NOTICE_COLUMNS));
+            for rebar in [false, true] {
+                assert!(lines(99 << 30, 98 << 30, rebar).iter().all(|l| l.len() <= super::super::NOTICE_COLUMNS));
+            }
+        }
+
+        #[test]
+        fn reverse_rebar_is_named_only_with_memory_free() {
+            let gb = |n: u64| n << 30;
+            assert!(has_room(gb(20), gb(30), gb(2)));
+            assert!(!has_room(gb(3), gb(30), gb(2)), "the PC's memory is as full");
+            assert!(!has_room(gb(20), gb(3), gb(2)), "no commit left");
+            assert!(!lines(gb(12), gb(11), false).concat().contains("REBAR"));
         }
     }
 }
