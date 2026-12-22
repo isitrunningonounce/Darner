@@ -684,6 +684,7 @@
         "look.start.achievements.about": "开：游戏成就保存在本机，解锁时显示通知，暂停菜单中有“成就”项。关：不保存也不显示任何内容，该项消失。下次启动时生效。默认开。",
         "look.start.achievements.label": "成就",
         "look.start.pause_entries.about": "开：暂停菜单中有“成就”和“Darner 菜单”条目。关：暂停菜单与游戏原样相同（F1 仍可通过其按键和手柄按钮打开）。下次启动时生效。默认开。",
+        "look.start.pause_entries.changed": "本次运行中暂停菜单没有这些条目：很可能是另一个模组改动了游戏的同一部分。请移除该模组并重新启动游戏。F1 仍可打开此菜单。",
         "look.start.pause_entries.label": "暂停菜单条目",
         "look.start.leave_out.about": "运行：作品两者都做。省略：跳过其三角形堆碎片整理和热浪，稍快一些，与超高性能相同。下次启动时生效。",
         "look.start.leave_out.label": "堆碎片整理与热浪",

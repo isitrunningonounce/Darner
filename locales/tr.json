@@ -681,6 +681,7 @@
         "look.start.achievements.about": "AÇIK: OYUNUN BAŞARIMLARI BU PC'DE SAKLANIR, AÇILAN BİR BAŞARIM BİLDİRİM GÖSTERİR VE DURAKLATMA MENÜSÜNDE BAŞARIMLAR GİRİŞİ OLUR. KAPALI: HİÇBİR ŞEY SAKLANMAZ VEYA GÖSTERİLMEZ, GİRİŞ KALKAR. BİR SONRAKİ BAŞLANGIÇTA GEÇERLİ OLUR. VARSAYILAN AÇIK.",
         "look.start.achievements.label": "BAŞARIMLAR",
         "look.start.pause_entries.about": "AÇIK: DURAKLATMA MENÜSÜNDE BAŞARIMLAR VE DARNER MENÜSÜ ÖĞELERİ VAR. KAPALI: DURAKLATMA MENÜSÜ OYUNDAKİ GİBİ (F1 KENDİ TUŞUNDA VE KUMANDA DÜĞMELERİNDE KALIR). SONRAKİ BAŞLATMADA DEĞİŞİR. VARSAYILAN AÇIK.",
+        "look.start.pause_entries.changed": "BU ÇALIŞTIRMADA DURAKLATMA MENÜSÜNDE YOKLAR: BÜYÜK OLASILIKLA BAŞKA BİR MOD OYUNUN AYNI BÖLÜMÜNÜ DEĞİŞTİRDİ. O MODU ÇIKARIP OYUNU YENİDEN BAŞLATIN. F1 BU MENÜYÜ YİNE AÇAR.",
         "look.start.pause_entries.label": "DURAKLATMA MENÜSÜ ÖĞELERİ",
         "look.start.leave_out.about": "Çalıştır: yapım ikisini de yapar. Atlandı: üçgen yığını birleştirme ve sıcak pusu atlanır, biraz daha hızlı, ultra performanstaki gibi. Bir sonraki başlatmada etkili olur.",
         "look.start.leave_out.label": "Yığın birleştirme ve sıcak pusu",

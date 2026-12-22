@@ -3368,6 +3368,9 @@ fn view(s: &State) -> View {
             if o.key == "mouse_capture" && !mouse::live_enabled() {
                 notes.push(t("look.mouse_capture.needs_mnk").to_owned());
             }
+            if o.key == "pause_entries" && crate::achievements::pause::changed_by_another() {
+                notes.insert(0, t("look.start.pause_entries.changed").to_owned());
+            }
             if let Some(note) = waiting(s, i) {
                 notes = vec![t(note).to_owned()];
             }

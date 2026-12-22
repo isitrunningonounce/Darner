@@ -680,6 +680,7 @@
         "look.start.achievements.about": "LIGADO: AS CONQUISTAS DO JOGO SÃO GUARDADAS NESTE PC, UM DESBLOQUEIO MOSTRA UM AVISO E O MENU DE PAUSA TEM UMA ENTRADA CONQUISTAS. DESLIGADO: NADA É GUARDADO NEM MOSTRADO E A ENTRADA SOME. VALE NA PRÓXIMA INICIALIZAÇÃO. PADRÃO LIGADO.",
         "look.start.achievements.label": "CONQUISTAS",
         "look.start.pause_entries.about": "LIGADO: O MENU DE PAUSA TEM AS ENTRADAS CONQUISTAS E MENU DO DARNER. DESLIGADO: O MENU DE PAUSA COMO NO JOGO (O F1 CONTINUA NA SUA TECLA E NOS BOTÕES DO CONTROLE). MUDA NA PRÓXIMA INICIALIZAÇÃO. PADRÃO LIGADO.",
+        "look.start.pause_entries.changed": "DESTA VEZ NÃO ESTÃO NO MENU DE PAUSA: PROVAVELMENTE OUTRO MOD ALTEROU A MESMA PARTE DO JOGO. REMOVA ESSE MOD E INICIE O JOGO DE NOVO. O F1 CONTINUA ABRINDO ESTE MENU.",
         "look.start.pause_entries.label": "ENTRADAS DO MENU DE PAUSA",
         "look.start.leave_out.about": "Executar: o título faz os dois. Omitido: a desfragmentação do heap de triângulos e a névoa de calor são puladas, um pouco mais rápido, como no ultra desempenho. Vale no próximo início.",
         "look.start.leave_out.label": "Desfragmentação do heap e névoa de calor",

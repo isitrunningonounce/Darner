@@ -135,6 +135,14 @@ impl Entry {
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static ENABLED: AtomicBool = AtomicBool::new(false);
+/// The title's file is the known build, but its code in memory was changed before
+/// [`install`] looked (a mod loaded first): the entries are left out this run.
+static CHANGED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the entries are missing because the title's code was already changed (F1 says so).
+pub(crate) fn changed_by_another() -> bool {
+    CHANGED.load(O)
+}
 static ORIGINAL: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
 static ORIGINAL_TEXT: AtomicUsize = AtomicUsize::new(0);
 /// The landing page now entered (its object), `0` when none.
@@ -290,7 +298,11 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     }
     let size = crate::runtime::image_size(base);
     if !layout_ok(base, size) {
-        tracing::warn!("pause menu entries: not added (the title's code differs from 1.0.2.1)");
+        CHANGED.store(true, O);
+        tracing::warn!(
+            "pause menu entries: not added (the title's code differs from 1.0.2.1; its file does not, so a mod loaded \
+             before most likely changed it)"
+        );
         return;
     }
     BASE.store(base, O);

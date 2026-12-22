@@ -29,7 +29,8 @@ Settings entry:
 Both entries are copies of the title's own Settings entry, made with the title's
 own menu code. Darner checks the code bytes at each address it uses before it
 adds them. On any other build, or if a check fails, the pause menu is left as it
-is. The log then says why (`pause menu entries: not added`). Achievements
+is. The log then says why (`pause menu entries: not added`), and when another mod
+changed that code first, so does F1 > Display and info > Pause menu entries. Achievements
 still unlock and show their notice either way.
 
 ## The achievements page
@@ -76,7 +77,8 @@ where to get them, `1.png` to `54.png`. Darner finds them:
 - **Built into the program:** put the files in a folder and name it in
   `DARNER_EMBED_ACH_ICONS_DIR` when building, or put them in
   `achievement-icons` inside `DARNER_EMBED_DLSS_DIR` (by default
-  `target\CompatInputs\achievement-icons`). Release builds carry them this way.
+  `target\CompatInputs\achievement-icons`). The same names as `.jpg` work too and
+  make a smaller exe. Release builds carry them this way.
 - **Beside the progress:** a program built without them reads
   `%LOCALAPPDATA%\darner\Achievements\icons\1.png` to `54.png`.
 

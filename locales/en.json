@@ -717,6 +717,7 @@
         "look.start.achievements.about": "ON: THE GAME'S ACHIEVEMENTS ARE KEPT ON THIS PC, AN UNLOCK SHOWS A NOTICE AND THE PAUSE MENU HAS AN ACHIEVEMENTS ENTRY. OFF: NOTHING IS KEPT OR SHOWN AND THE ENTRY IS GONE. CHANGES AT THE NEXT START. DEFAULT ON.",
         "look.start.achievements.label": "ACHIEVEMENTS",
         "look.start.pause_entries.about": "ON: THE PAUSE MENU HAS DARNER'S ACHIEVEMENTS AND DARNER MENU ENTRIES. OFF: THE PAUSE MENU AS THE GAME HAS IT (F1 STAYS ON ITS KEY AND PAD BUTTONS). CHANGES AT THE NEXT START. DEFAULT ON.",
+        "look.start.pause_entries.changed": "NOT IN THE PAUSE MENU IN THIS RUN: ANOTHER MOD MOST LIKELY CHANGED THE SAME PART OF THE GAME. TAKE THAT MOD OUT AND START AGAIN. F1 STILL OPENS THIS MENU.",
         "look.start.pause_entries.label": "PAUSE MENU ENTRIES",
         "look.start.leave_out.about": "Run: the title does both. Left out: its triangle heap defragmentation and the heat haze are skipped, a little faster, as ultra performance does. Takes effect at the next start.",
         "look.start.leave_out.label": "Heap defrag and heat haze",

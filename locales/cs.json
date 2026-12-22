@@ -680,6 +680,7 @@
         "look.start.achievements.about": "ZAPNUTO: ÚSPĚCHY HRY SE UKLÁDAJÍ NA TOMTO PC, ODEMČENÍ UKÁŽE OZNÁMENÍ A MENU PAUZY MÁ POLOŽKU ÚSPĚCHY. VYPNUTO: NIC SE NEUKLÁDÁ ANI NEUKAZUJE A POLOŽKA ZMIZÍ. PROJEVÍ SE PŘI DALŠÍM SPUŠTĚNÍ. VÝCHOZÍ STAV JE ZAPNUTO.",
         "look.start.achievements.label": "ÚSPĚCHY",
         "look.start.pause_entries.about": "ZAP: MENU PAUZY MÁ POLOŽKY ÚSPĚCHY A MENU DARNER. VYP: MENU PAUZY JAKO VE HŘE (F1 ZŮSTÁVÁ NA SVÉ KLÁVESE A TLAČÍTKÁCH OVLADAČE). ZMĚNA PŘI DALŠÍM SPUŠTĚNÍ. VÝCHOZÍ ZAP.",
+        "look.start.pause_entries.changed": "TENTOKRÁT NEJSOU V MENU PAUZY: STEJNOU ČÁST HRY NEJSPÍŠ ZMĚNIL JINÝ MOD. ODEBERTE HO A SPUSŤTE HRU ZNOVU. F1 TOTO MENU STÁLE OTEVÍRÁ.",
         "look.start.pause_entries.label": "POLOŽKY MENU PAUZY",
         "look.start.leave_out.about": "Spustit: hra provádí obojí. Přeskočit: defragmentace haldy trojúhelníků a chvění horkého vzduchu se vynechají jako v režimu Ultra výkon. Mírně to zrychlí vykreslování. Projeví se při příštím spuštění.",
         "look.start.leave_out.label": "Defragmentace haldy a chvění vzduchu",

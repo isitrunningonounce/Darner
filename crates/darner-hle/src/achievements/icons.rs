@@ -124,7 +124,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_built_in_picture_decodes_to_the_page_size() {
-        if let Some(bytes) = super::EMBEDDED.iter().flatten().next() {
+        for bytes in super::EMBEDDED.iter().flatten() {
             let px = super::decode(super::Source::Bytes(bytes)).expect("decodes");
             assert_eq!(px.len(), (super::SIZE * super::SIZE * 4) as usize);
         }

@@ -682,6 +682,7 @@
         "look.start.achievements.about": "SÍ: LOS LOGROS DEL JUEGO SE GUARDAN EN ESTE PC, UN DESBLOQUEO MUESTRA UN AVISO Y EL MENÚ DE PAUSA TIENE UNA ENTRADA DE LOGROS. NO: NO SE GUARDA NI SE MUESTRA NADA Y LA ENTRADA DESAPARECE. SE APLICA EN EL PRÓXIMO INICIO. PREDETERMINADO SÍ.",
         "look.start.achievements.label": "LOGROS",
         "look.start.pause_entries.about": "SÍ: EL MENÚ DE PAUSA TIENE LAS ENTRADAS LOGROS Y MENÚ DE DARNER. NO: EL MENÚ DE PAUSA COMO EN EL JUEGO (F1 SIGUE EN SU TECLA Y BOTONES DEL MANDO). CAMBIA EN EL PRÓXIMO INICIO. POR DEFECTO SÍ.",
+        "look.start.pause_entries.changed": "ESTA VEZ NO ESTÁN EN EL MENÚ DE PAUSA: PROBABLEMENTE OTRO MOD CAMBIÓ LA MISMA PARTE DEL JUEGO. QUITA ESE MOD Y REINICIA EL JUEGO. F1 SIGUE ABRIENDO ESTE MENÚ.",
         "look.start.pause_entries.label": "ENTRADAS DEL MENÚ DE PAUSA",
         "look.start.leave_out.about": "Ejecutar: el título hace ambas cosas. Omitido: se saltan la desfragmentación de su montón de triángulos y la calima, algo más rápido, como en ultra rendimiento. Se aplica en el próximo inicio.",
         "look.start.leave_out.label": "Desfragmentación del montón y calima",
