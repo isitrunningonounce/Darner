@@ -208,8 +208,8 @@ fn ready() -> Option<&'static Ready> {
             let r = make_ready();
             if r.is_none() {
                 tracing::warn!(
-                    "host ray tracing: off, the title's build, rehydrate and copy calls make no structures, and the \
-                     dispatches of the programs translated with host queries are dropped"
+                    "host ray tracing: off, the title's build, rehydrate and copy calls make no structures, and \
+                     every ray misses"
                 );
             }
             r

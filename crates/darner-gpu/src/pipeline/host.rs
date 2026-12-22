@@ -818,7 +818,9 @@ impl HostPipeline {
                 root_cbvs: Vec::new(),
                 root_srvs: Vec::new(),
                 root_uavs: Vec::new(),
-                walks_listed: !t.root_srvs.iter().any(|&s| darner_shader::emit::sites::is_rtas_slot(s))
+                // (without ray queries its rays all miss, and no structure is bound)
+                walks_listed: darner_shader::emit::host_ray_queries()
+                    && !t.root_srvs.iter().any(|&s| darner_shader::emit::sites::is_rtas_slot(s))
                     && u64::from_str_radix(&shader.hash, 16).is_ok_and(darner_shader::emit::sites::listed),
                 heap_structures: crate::shader_replace::heap_structures(&shader.hash),
                 quad,

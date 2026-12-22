@@ -173,6 +173,9 @@ struct File {
     wide: Option<Box<File>>,
     /// Sidecar `-Od` build for drivers whose compiler OOMs on the `-O3` binary.
     od: Option<Box<File>>,
+    /// For a program that traces: the same one with every ray a miss, which declares no
+    /// structure views (`no-rays/`).
+    no_rays: Option<Box<File>>,
     /// The same program written for the translator's root constant buffers (`rooted/`).
     rooted: Option<Box<Rooted>>,
 }
@@ -233,7 +236,7 @@ fn folder_identity(dir: &Path) -> [u8; 32] {
         hash.update(bytes);
     };
     part(dir.as_os_str().as_encoded_bytes());
-    for sub in ["", "heap-2097152", "nvidia-od", "nvidia-od/heap-2097152", "rooted", "rooted/heap-2097152"] {
+    for sub in ["", "heap-2097152", "nvidia-od", "nvidia-od/heap-2097152", "rooted", "rooted/heap-2097152", "no-rays", "no-rays/heap-2097152"] {
         let at = if sub.is_empty() { dir.to_path_buf() } else { dir.join(sub) };
         let Ok(entries) = std::fs::read_dir(&at) else {
             part(format!("{sub}: none").as_bytes());
@@ -277,21 +280,14 @@ struct Interface {
 fn entry(hash: &str, stage: &str) -> Option<&'static File> {
     let stage = STAGES.iter().find(|s| s.0 == stage)?.0;
     let hash = ReplacementHash::parse(hash)?;
-    files().get(&(hash, stage)).filter(|f| can_run(!f.views.is_empty(), darner_shader::emit::host_ray_queries()))
+    for_host(files().get(&(hash, stage))?, darner_shader::emit::host_ray_queries())
 }
 
-/// Whether the host can run a replacement: one that declares structure views traces rays inline,
-/// which a host without ray queries refuses. The program's translation is used there, whose
-/// rays all miss.
-fn can_run(traces: bool, host_ray_queries: bool) -> bool {
-    host_ray_queries || !traces
-}
-
-#[test]
-fn a_host_without_ray_queries_keeps_only_the_replacements_that_do_not_trace() {
-    assert!(can_run(true, true) && can_run(false, true));
-    assert!(can_run(false, false));
-    assert!(!can_run(true, false));
+/// `file` as the host can run it: one that traces (its `.views` file declares structures) has
+/// inline ray queries, which a host without them refuses. Its build whose rays all miss is used
+/// there, or the program's translation where the folder has none.
+fn for_host(file: &File, ray_queries: bool) -> Option<&File> {
+    if ray_queries || file.views.is_empty() { Some(file) } else { file.no_rays.as_deref() }
 }
 
 /// Whether the folder has a file for the program of `container` and none written for root
@@ -664,6 +660,20 @@ fn attach_variants(dir: &Path, files: &mut HashMap<(String, &'static str), File>
             .map(Box::new);
             file.od = Some(Box::new(od));
         }
+        if !file.views.is_empty() {
+            let no_rays = dir.join("no-rays");
+            let load = |dir: PathBuf, label, refused: &mut u64| {
+                let mut variant = load_variant(&dir.join(&fname), file, label, refused)?;
+                variant.views.clear();
+                variant.heap = false;
+                Some(Box::new(variant))
+            };
+            let mut variant = load(no_rays.clone(), "no-rays", refused);
+            if let Some(v) = &mut variant {
+                v.wide = load(no_rays.join("heap-2097152"), "no-rays wide", refused);
+            }
+            file.no_rays = variant;
+        }
         let rooted = dir.join("rooted");
         if let Some(mut variant) = load_variant(&rooted.join(&fname), file, "rooted", refused) {
             let named = rooted.join(&fname).with_extension("rooted");
@@ -927,6 +937,7 @@ fn load(path: &Path) -> Result<((String, &'static str), File), String> {
         interface: None,
         wide: None,
         od: None,
+        no_rays: None,
         rooted: None,
     };
     Ok(((hash, stage), file))
@@ -1648,7 +1659,7 @@ mod env_tests {
 /// The variants written for the translator's root constant buffers (`rooted/`).
 #[cfg(test)]
 mod rooted_tests {
-    use super::{Binding, File, Rooted, bindings, load, read, read_rooted, roots_text, rooted_file};
+    use super::{Binding, File, Rooted, View, bindings, for_host, load, read, read_rooted, roots_text, rooted_file};
     use darner_shader::emit::{HostShader, ROOT_CBV_SPACE, ROOTED_CBV, SLOT_TABLES, WHOLE_LIST};
     use darner_shader::{Container, HwStage};
     use std::path::{Path, PathBuf};
@@ -1761,6 +1772,7 @@ mod rooted_tests {
             interface: None,
             wide: None,
             od: None,
+            no_rays: None,
             rooted: None,
         }
     }
@@ -1862,6 +1874,39 @@ mod rooted_tests {
                 assert_eq!(cbvs, named, "{program} ({sub})");
             }
         }
+    }
+
+    /// Without ray queries a program that traces runs its build whose rays all miss, or has no
+    /// replacement; one that does not trace keeps its own.
+    #[test]
+    fn a_host_without_ray_queries_gets_the_builds_whose_rays_miss() {
+        let plain = file("plain", Vec::new());
+        assert_eq!(for_host(&plain, false).unwrap().path, Path::new("plain"));
+        let mut traces = file("traces", Vec::new());
+        traces.views.push(View { k: 0, slot: 1, dword: 8, positions: false });
+        assert_eq!(for_host(&traces, true).unwrap().path, Path::new("traces"));
+        assert!(for_host(&traces, false).is_none());
+        traces.no_rays = Some(Box::new(file("misses", Vec::new())));
+        assert_eq!(for_host(&traces, false).unwrap().path, Path::new("misses"));
+        assert_eq!(for_host(&traces, true).unwrap().path, Path::new("traces"));
+    }
+
+    /// Every program that traces says so in a `.views` file: the build then makes it once more
+    /// without rays, and a host without ray queries does not get the plain one.
+    #[test]
+    fn every_source_that_traces_has_a_views_file() {
+        let mut traced = 0;
+        for entry in std::fs::read_dir(sources()).unwrap().flatten() {
+            let name = entry.file_name().into_string().unwrap();
+            let Some(program) = name.strip_suffix(".hlsl") else { continue };
+            let text = std::fs::read_to_string(entry.path()).unwrap();
+            if text.contains("RayQuery<") || text.contains("#include \"trace_shadow_rays.hlsli\"") {
+                let program = program.strip_suffix(".rooted").unwrap_or(program);
+                assert!(sources().join(format!("{program}.views")).is_file(), "{program}");
+                traced += 1;
+            }
+        }
+        assert!(traced >= 64, "{traced}");
     }
 
     #[test]

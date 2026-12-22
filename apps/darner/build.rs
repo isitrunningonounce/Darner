@@ -15,7 +15,9 @@
 //! `<16 hex>.<stage>.rooted.hlsl`, the variant of one that reads its tables through the
 //! translator's root constant buffers, is compiled the same way into `rooted/`, under the
 //! program's own name, and the `<16 hex>.<stage>.rooted` that names those buffers copied beside
-//! it; neither goes without the other or without the plain source. A file that fails,
+//! it; neither goes without the other or without the plain source. A source with a `.views`
+//! file traces rays: it is compiled once more into `no-rays/`, with every ray a miss
+//! (`no_rays.hlsli`), for hosts without inline ray queries. A file that fails,
 //! is misnamed, or names no source, and a subdirectory under
 //! `shaders/replace`, fails the build.
 //!
@@ -350,8 +352,16 @@ fn compile(
     profile: &str,
     heap_size: Option<u32>,
     opt_flag: &str,
+    no_rays: bool,
 ) -> Result<(), String> {
     let part = to.with_extension("dxil.part");
+    // (dxc has no switch that includes a file first: a source of two lines does)
+    let first = no_rays.then(|| to.with_extension("no-rays.part"));
+    if let Some(first) = &first {
+        let include = |p: &Path| format!("#include \"{}\"\n", p.display().to_string().replace('\\', "/"));
+        let text = include(&from.with_file_name("no_rays.hlsli")) + &include(from);
+        std::fs::write(first, text).map_err(|e| format!("{}: {e}", first.display()))?;
+    }
     let mut command = Command::new(dxc);
     command.args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", opt_flag, "-Qstrip_reflect", "-Qstrip_debug"]);
     if let Some(size) = heap_size {
@@ -359,11 +369,11 @@ fn compile(
         // 1.9, and the DXIL it emits is what every existing replacement uses.
         command.arg(format!("-DDARNER_VIEW_HEAP_SIZE={size}u"));
     }
-    let run = command
-        .arg(from)
-        .arg("-Fo")
-        .arg(&part)
-        .output()
+    let run = command.arg(first.as_deref().unwrap_or(from)).arg("-Fo").arg(&part).output();
+    if let Some(first) = &first {
+        let _ = std::fs::remove_file(first);
+    }
+    let run = run
         .map_err(|e| format!("dxc ({}) did not start: {e}; name the compiler in DXC", dxc.display()))?;
     if !run.status.success() {
         return Err(format!("{}:\n{}", from.display(), String::from_utf8_lossy(&run.stderr)));
@@ -434,7 +444,7 @@ fn replacements() {
         include = include.max(modified(&compiler));
     }
     let mut failed: Vec<String> = Vec::new();
-    let mut jobs: Vec<(&Path, PathBuf, &'static str, Option<u32>, &'static str)> = Vec::new();
+    let mut jobs: Vec<(&Path, PathBuf, &'static str, Option<u32>, &'static str, bool)> = Vec::new();
     for path in &files {
         let (Some(name), Some(kind)) =
             (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|e| e.to_str()))
@@ -489,6 +499,8 @@ fn replacements() {
             line.trim_start().starts_with("#include") && line.contains("view_heap_layout.hlsli")
         });
         let needs_nvidia_od = name == "191ecaed66eea3b1.compute" && !rooted;
+        let traces = !rooted && sources.join(format!("{name}.views")).is_file();
+        let no_rays = out.join("no-rays");
         let variants: Vec<(PathBuf, Option<u32>, &str)> = [
             (out.clone(), uses_layout.then_some(1_000_000), "-O3"),
         ]
@@ -498,6 +510,8 @@ fn replacements() {
         .chain((needs_nvidia_od && uses_layout).then(|| {
             (out.join("nvidia-od").join("heap-2097152"), Some(2_097_152), "-Od")
         }))
+        .chain(traces.then(|| (no_rays.clone(), uses_layout.then_some(1_000_000), "-O3")))
+        .chain((traces && uses_layout).then(|| (no_rays.join("heap-2097152"), Some(2_097_152), "-O3")))
         .collect();
         for (dir, heap_size, opt_flag) in variants {
             std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
@@ -505,7 +519,7 @@ fn replacements() {
             if modified(&to).is_some_and(|made| Some(made) >= from && Some(made) >= include) {
                 continue;
             }
-            jobs.push((path.as_path(), to, profile, heap_size, opt_flag));
+            jobs.push((path.as_path(), to, profile, heap_size, opt_flag, dir.starts_with(&no_rays)));
         }
     }
     if !jobs.is_empty() {
@@ -520,10 +534,10 @@ fn replacements() {
                 scope.spawn(|| {
                     loop {
                         let index = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(&(from, ref to, profile, heap_size, opt_flag)) = jobs.get(index) else {
+                        let Some(&(from, ref to, profile, heap_size, opt_flag, no_rays)) = jobs.get(index) else {
                             break;
                         };
-                        if let Err(e) = compile(&compiler, from, to, profile, heap_size, opt_flag) {
+                        if let Err(e) = compile(&compiler, from, to, profile, heap_size, opt_flag, no_rays) {
                             compile_failed.lock().unwrap().push((index, e));
                         }
                     }

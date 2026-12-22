@@ -192,6 +192,11 @@ chooses.
 
 ## Ray tracing
 
+A host without inline ray queries (DXR tier 1.0: the GTX 16 cards) refuses a shader that has one. The build
+compiles each source with a `.views` file once more into `no-rays/`, with `no_rays.hlsli` in front: a stand-in
+for `RayQuery` whose rays all miss, and no structure bound. Such a host runs that one. A source needs nothing
+for it, but may only use the query's functions that file has.
+
 A host ray query traces `t<248+k> space1` (`k` 0 to 3), a root SRV the host binds at each dispatch to the host
 top level of one of the title's structure views (`crate::rt`; a view with no host structure gets an empty top
 level, a miss). The translation declares it only for a program listed in `crates/darner-shader/src/emit/sites.rs`
