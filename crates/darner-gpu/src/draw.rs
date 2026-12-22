@@ -2577,6 +2577,44 @@ mod constant_span_tests {
         assert_eq!(state.sent.update_constants(true, 0, &b), 0..4);
     }
 
+    /// A clear of ours behind a barrier replaces the heaps: both bind points'
+    /// root signatures are set again, and every argument with them.
+    #[test]
+    fn heaps_replaced_by_a_clear_send_every_root_argument_again() {
+        let mut state = State::default();
+        let a = [1, 2, 3, 4];
+        state.heaps = [7, 8];
+        state.host_heaps = state.heaps;
+        state.host_pipeline = 9;
+        for compute in [false, true] {
+            state.bind_root_if_changed(compute, 1, || {});
+            assert_eq!(state.sent.update_constants(compute, 0, &a), 0..4);
+            assert_eq!(state.sent.update_constants(compute, 0, &a), 0..0);
+        }
+        state.heaps_lost();
+        assert_ne!(state.host_heaps, state.heaps, "the title's heaps are set again");
+        assert_eq!(state.host_pipeline, 0);
+        for compute in [false, true] {
+            let mut set = false;
+            state.bind_root_if_changed(compute, 1, || set = true);
+            assert!(set, "compute {compute}");
+            assert_eq!(state.sent.update_constants(compute, 0, &a), 0..4);
+        }
+    }
+
+    /// The copies made for root constant buffers lie in the memory of the host
+    /// list before the cut; what the title's heap shows does not.
+    #[test]
+    fn a_cut_forgets_the_copies_of_root_constant_buffers() {
+        let mut state = State::default();
+        state.constants_at.insert((0, 5), 0x1000);
+        state.constants_at.insert((3, 5), 0x2000);
+        state.next_part();
+        assert_eq!(state.part, 1);
+        assert_eq!(state.constants_at.get(&(0, 5)), None);
+        assert_eq!(state.constants_at.get(&(3, 5)), Some(&0x2000));
+    }
+
     #[test]
     fn root_invalidation_and_constant_span() {
         let a = [1, 2, 3, 4, 5, 6];
@@ -3289,11 +3327,21 @@ impl State {
     /// given back when the title's list has run or is reset.
     pub(crate) fn replay(&mut self, list: &HostList) {
         crate::cardzones::own(list, crate::cardzones::START);
+        self.next_part();
+        self.set_again(list);
+    }
+
+    /// What the next draw or dispatch must not take from the host list before a
+    /// cut: copies in that list's own memory. It may have run, and its memory be
+    /// another list's, while the part after it still waits for its value. A
+    /// table's list knows its part ([`Built`]); the title's upload blocks and the
+    /// copies made for root constant buffers ([`State::rooted`]) are made again.
+    fn next_part(&mut self) {
         self.part += 1;
         for block in &mut self.upload_blocks {
             block.copy = None;
         }
-        self.set_again(list);
+        self.constants_at.retain(|&(heap, _), _| heap != 0);
     }
 
     /// The list's descriptor heaps were replaced by a clear of ours
