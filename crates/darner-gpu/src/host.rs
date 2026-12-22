@@ -554,6 +554,9 @@ static COPY_WAITS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomi
 /// call of its own) and its fence signals.
 static COPY_COUNTS: [std::sync::atomic::AtomicU64; 2 * COPY_CLASSES + 2] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 2 * COPY_CLASSES + 2];
+/// What the card's time in the present's own list goes under (`crate::cardzones`).
+pub(crate) const CARD_PRESENT: &str = "layer: the present's copy";
+
 const COPY_LIST_COUNT: usize = 2 * COPY_CLASSES;
 const COPY_SIGNAL_COUNT: usize = 2 * COPY_CLASSES + 1;
 
@@ -18195,9 +18198,11 @@ impl Host {
             let list = &copy.list;
             // Its card time under its own name; it goes with the
             // submission made of it below (`crate::cardzones::layer`).
-            crate::cardzones::layer(list, false, "layer: the present's copy");
+            crate::cardzones::layer(list, false, CARD_PRESENT);
             // The neural pass on the picture as shown, before it is copied or drawn.
-            crate::dlss::neural::at_present(self, list, shown, [own.0, own.1]);
+            crate::dlss::neural::at_present(self, list, shown, [own.0, own.1], &|name| {
+                crate::cardzones::layer_mark(list, name.unwrap_or(CARD_PRESENT));
+            });
             // Frame Warp on the picture as shown, after the neural pass.
             crate::dlss::framewarp::at_present(self, list, shown, [own.0, own.1], [width, height]);
             let reads = if whole { crate::barriers::ACCESS_COPY_SOURCE } else { crate::barriers::ACCESS_SHADER_RESOURCE };
@@ -18297,6 +18302,9 @@ impl Host {
             if let Some(panel) = overlay {
                 // Until the list that copies from it has run.
                 retire(panel);
+            }
+            if let Some(left) = crate::dlss::neural::left() {
+                retire(left);
             }
             if let Some((buffer, footprint)) = capture {
                 crate::capture::save_read_back(frame, &buffer, &footprint);

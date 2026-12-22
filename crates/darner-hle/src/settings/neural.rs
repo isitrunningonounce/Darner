@@ -8,7 +8,7 @@ const ROWS: &[(&str, &str, &str)] = &[
     (
         "enabled",
         "Enable DLSS 5",
-        "Turns on NVIDIA's DLSS 5 neural rendering. After DLSS has upscaled the frame, an AI model works on the finished picture and adjusts its tone and fine detail; the rows below set how much. It costs extra GPU time, so expect fewer frames per second. It works only while DLSS is the upscaler. If NVIDIA's library refuses (card, driver or model too old), the game keeps using plain DLSS and the status line says why. Experimental. Default: Off.",
+        "Turns on NVIDIA's DLSS 5 neural rendering. After the frame has been upscaled, an AI model works on the finished picture and adjusts its tone and fine detail; the rows below set how much. It costs extra GPU time, so expect fewer frames per second. It needs DLSS as the upscaler, or FSR or DittoSR with frame generation on. If NVIDIA's library refuses (card, driver or model too old), the picture stays as it is without it and the status line says why. Experimental. Default: Off.",
     ),
     (
         "preset",

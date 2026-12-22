@@ -27,7 +27,8 @@
 //! The layer's own lists, those no title list is recorded into, take
 //! timestamps the same way ([`layer`]): each is one kind of work under a
 //! name of its own, its first timestamp at its start, the last at its
-//! close ([`layer_close`]). They are the sends ahead of a submission's
+//! close ([`layer_close`]); the present's copy alone may hold another kind, the
+//! neural pass, between marks of its own ([`layer_mark`]). They are the sends ahead of a submission's
 //! lists on the graphics queue (uploads into texture objects, the texture
 //! events' uploads, readback objects' bytes,
 //! card copies brought up to date, copies between card copies), and among
@@ -406,6 +407,11 @@ thread_local! {
     static LAYERS: RefCell<Vec<Layer>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Marks a list of the layer's own that [`layer`] began keeps: the present's
+/// copy with the neural pass in it (`crate::dlss::neural`) takes three, its
+/// own, the pass's and its own again; the others one.
+const LAYER_MARKS: usize = 3;
+
 /// Layers whose runs were read, or will not be: their timestamps are
 /// used again by the next [`layer`].
 static SPARE: Mutex<Vec<Layer>> = Mutex::new(Vec::new());
@@ -423,8 +429,8 @@ pub(crate) fn layer(list: &ID3D12GraphicsCommandList, ahead: bool, name: &'stati
     let mut layer = match spare {
         Some(layer) => layer,
         None => {
-            // One mark, the close's, and a measured read-back's.
-            let Some(stamps) = stamps(3) else {
+            // Its marks, the close's, and a measured read-back's.
+            let Some(stamps) = stamps(LAYER_MARKS as u32 + 2) else {
                 return;
             };
             let zones = OnList::default();
@@ -437,6 +443,33 @@ pub(crate) fn layer(list: &ID3D12GraphicsCommandList, ahead: bool, name: &'stati
     layer.sent = Sending::default();
     marked(list, &layer.zones, key(name), None, Cow::Borrowed(name));
     LAYERS.with(|l| l.borrow_mut().push(layer));
+}
+
+/// Before work of another kind is recorded into `list`, a list of the
+/// layer's own that [`layer`] began on this thread: a mark under `name`, if
+/// the last one was under another. Nothing if [`layer`] took no timestamp; a
+/// mark past [`LAYER_MARKS`] is not taken but counted ([`FULL`]).
+pub(crate) fn layer_mark(list: &ID3D12GraphicsCommandList, name: &'static str) {
+    if !on() {
+        return;
+    }
+    let at = list.as_raw() as usize;
+    LAYERS.with(|layers| {
+        let layers = layers.borrow();
+        let Some(layer) = layers.iter().rev().find(|x| x.list == at && x.zones.marks().closed == 0) else {
+            return;
+        };
+        let key = key(name);
+        if layer.zones.key.load(Ordering::Relaxed) == key {
+            return;
+        }
+        let taken = layer.zones.marks().marks.len();
+        if taken == LAYER_MARKS {
+            FULL.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        marked(list, &layer.zones, key, None, Cow::Borrowed(name));
+    });
 }
 
 /// Before `list`, a list of the layer's own that [`layer`] began, is
@@ -467,8 +500,9 @@ fn key(name: &'static str) -> u64 {
 }
 
 /// Marks a list its owner lands keeps ([`OwnerLanded`]): frame generation's
-/// take two.
-const OWNER_LANDED_MARKS: usize = 2;
+/// take two, and two more with the neural pass in the list
+/// (`crate::dlss::neural`), its own and the copies' behind it.
+const OWNER_LANDED_MARKS: usize = 4;
 
 /// The marks of a list of the layer's own that is no flight's (frame
 /// generation's, `crate::dlssfg`): its owner sends it to the graphics
@@ -1181,6 +1215,8 @@ mod name_tests {
             crate::dlssfg::CARD_INPUTS,
             AFTER_UPSCALER,
             crate::hudless::CARD_COPY,
+            crate::dlss::neural::CARD_NEURAL,
+            crate::host::CARD_PRESENT,
         ];
         let wanted = [
             "list start, before a draw or dispatch",
@@ -1190,6 +1226,8 @@ mod name_tests {
             "layer: frame generation's copies of depth and motion vectors",
             "the title's work behind its upscaler dispatch",
             "layer: frame generation's copy of the colour without the interface",
+            "layer: DLSS 5",
+            "layer: the present's copy",
         ];
         assert_eq!(names, wanted);
     }
@@ -1206,7 +1244,9 @@ mod owner_landed_tests {
     const NOTHING: &str = "test: nothing recorded";
     const FIRST: &str = "test: the first copies";
     const SECOND: &str = "test: the second copies";
-    const REFUSED: &str = "test: a mark past the list's two";
+    const REFUSED: &str = "test: a mark past the list's last";
+    /// The marks between the first and the last a list keeps.
+    const BETWEEN_THEM: [&str; OWNER_LANDED_MARKS - 2] = ["test: a second mark", "test: another mark"];
     const UNSENT: &str = "test: a list not sent";
     const UNLANDED: &str = "test: a run not landed";
 
@@ -1309,10 +1349,13 @@ mod owner_landed_tests {
         };
         let mut marks = OwnerLanded::default();
 
-        // Work behind the second mark only; a third mark is not taken but
+        // Work behind the last mark only; a mark past it is not taken but
         // counted (other tests' lists may count theirs meanwhile).
         open();
         marks.begin(&list, NOTHING);
+        for name in BETWEEN_THEM {
+            marks.mark(&list, name);
+        }
         marks.mark(&list, FIRST);
         copies();
         let full = FULL.load(Ordering::Relaxed);

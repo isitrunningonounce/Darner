@@ -992,6 +992,12 @@ fn input_copies(depth: &ID3D12Resource, vectors: &ID3D12Resource) -> Option<Arc<
 /// (`crate::cardzones`).
 pub(crate) const CARD_INPUTS: &str = "layer: frame generation's copies of depth and motion vectors";
 
+/// Whether the frame's depth and motion vectors are copied whatever the neural pass wants:
+/// for frame generation, Streamline's too, or for Frame Warp.
+pub(crate) fn copies_for_others() -> bool {
+    generated_each() != 0 || (crate::slfg::live() && asked() != 0) || crate::dlss::framewarp::wanted()
+}
+
 /// The title's upscaler dispatch was answered on `list`, the host side of
 /// `title_list`: the frame's depth and motion vectors are copied where the
 /// dispatch stands, and its camera is read.
@@ -1000,11 +1006,7 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
     // Streamline's frame generation (`crate::slfg`) tags the same copies.
     // The neural pass at the present (`crate::dlss::neural`) reads the same copies,
     // and so does Frame Warp (`crate::dlss::framewarp`).
-    if generated_each() == 0
-        && !(crate::slfg::live() && asked() != 0)
-        && !crate::dlss::neural::enabled()
-        && !crate::dlss::framewarp::wanted()
-    {
+    if !copies_for_others() && !crate::dlss::neural::enabled() {
         return;
     }
     let _zone = darner_tracy::zone!("frame generation: copy the frame's inputs");
@@ -2470,7 +2472,7 @@ pub(crate) fn present(
     let hudless = if over.is_empty() { hudless } else { None };
     let ran = p.run(host, CARD_KEPT, |list, zones| {
         // The neural pass first: the picture kept and generated from is its result.
-        crate::dlss::neural::at_present(host, list, shown, size);
+        crate::dlss::neural::at_present(host, list, shown, size, &|name| zones.mark(list, name.unwrap_or(CARD_KEPT)));
         if feature.is_none() {
             made = Some(make_feature(list, wanted).map(Arc::new));
             feature = made.clone().flatten();
@@ -2651,6 +2653,12 @@ pub(crate) fn present(
     });
     // What the list names, until it has run.
     p.retire(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone(), hudless.clone())));
+    if !ran {
+        // (The caller's list, which runs behind those before it, takes the pass along.)
+        crate::dlss::neural::not_run();
+    } else if let Some(left) = crate::dlss::neural::left() {
+        p.retire(left);
+    }
     if !warp_keep.is_empty() || field_recorded {
         p.retire(Box::new((warp_keep, field.as_ref().filter(|_| field_recorded).cloned())));
     }

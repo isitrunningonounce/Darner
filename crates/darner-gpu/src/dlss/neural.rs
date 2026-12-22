@@ -181,12 +181,12 @@ pub fn status() -> String {
     if !ENABLED.load(Relaxed) {
         return "DLSS 5 is off".into();
     }
-    if super::upscaler() != super::DLSS {
-        return "Select DLSS under Picture > Upscaler to use DLSS 5".into();
+    if !delivered() {
+        return "Select DLSS under Picture > Upscaler to use DLSS 5, or turn on frame generation with FSR or DittoSR".into();
     }
     let s = STATUS.lock().unwrap_or_else(|e| e.into_inner());
     if s.is_empty() {
-        "DLSS 5: waiting for a DLSS frame".into()
+        "DLSS 5: waiting for an upscaled frame".into()
     } else if s.starts_with("DLSS 5") {
         s.clone()
     } else {
@@ -749,23 +749,261 @@ impl Drop for Pass {
 /// What a pass is made for: the switch's epoch, the picture's size and format, the preset,
 /// and whether the HDR10 bridge is in use.
 type Key = (u64, [u32; 2], i32, u32, bool);
-#[derive(Default)]
 struct Session {
     pass: Option<Arc<Pass>>,
-    refused: Option<Key>,
+    /// What it was refused for, and the status that says why.
+    refused: Option<(Key, String)>,
+    /// NGX's core refused the feature for this key.
+    core_refused: Option<CoreRefusal>,
+    /// Since when the pass could not run, while it cannot ([`rested`]).
+    idle_since: Option<Instant>,
+    report: Report,
+    /// What the list of this present names, and passes let go of ([`left`]).
+    leaving: Leaving,
     /// Presents the pass ran at, for its history.
     frames: u64,
     /// The inputs' serial the pass last ran with (`crate::dlssfg::neural_inputs`).
     serial: u64,
 }
-static SESSION: Mutex<Session> = Mutex::new(Session { pass: None, refused: None, frames: 0, serial: 0 });
+static SESSION: Mutex<Session> = Mutex::new(Session::NEW);
+
+/// What [`at_present`] left to be dropped once the list it recorded into has run, for whoever
+/// sent that list: only they know its fence (frame generation's lists are no submission that
+/// `crate::host::retire` counts). `None` if nothing.
+pub(crate) fn left() -> Option<Box<dyn std::any::Any + Send>> {
+    SESSION.lock().unwrap_or_else(|e| e.into_inner()).leaving.left()
+}
+
+/// The list [`at_present`] recorded into did not run after all: a feature it was to make was
+/// never made on the card, so the pass goes and the next frame makes another.
+pub(crate) fn not_run() {
+    let mut session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    if session.let_go() {
+        RUNNING.store(false, Relaxed);
+    }
+}
+
+/// What a present's list names or its maker let go of, kept for whoever sends that list.
+pub(crate) struct Leaving(Vec<Box<dyn std::any::Any + Send>>);
+
+impl Leaving {
+    pub(crate) const NEW: Leaving = Leaving(Vec::new());
+
+    pub(crate) fn hold<T: Send + 'static>(&mut self, thing: T) {
+        self.0.push(Box::new(thing));
+    }
+
+    /// Takes what `from` holds, if anything; whether it held something.
+    pub(crate) fn take<T: Send + 'static>(&mut self, from: &mut Option<T>) -> bool {
+        from.take().map(|thing| self.hold(thing)).is_some()
+    }
+
+    /// All of it, once. `None` if nothing.
+    pub(crate) fn left(&mut self) -> Option<Box<dyn std::any::Any + Send>> {
+        let left = std::mem::take(&mut self.0);
+        if left.is_empty() { None } else { Some(Box::new(left)) }
+    }
+}
+
+/// NGX's core refused the feature.
+struct CoreRefusal {
+    key: Key,
+    /// What it answered.
+    why: String,
+    /// The library's own API is there to try instead ([`direct_there`]).
+    direct: bool,
+}
+
+/// What a present does with the pass ([`Session::step`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Step {
+    /// Nothing hands it frames ([`delivered`]).
+    NotDelivered,
+    /// It was refused for this very key: not asked again until the key changes (the switch
+    /// off and on is a new epoch).
+    Refused,
+    /// Only the library's own API has it, which needs Streamline's device and swap chain.
+    NeedsStreamline,
+    /// The picture is not of the output's size.
+    OtherSize,
+    /// No depth and motion vectors of a new frame: a menu, a movie, a loading screen.
+    NoInputs,
+    Run,
+}
+
+impl Step {
+    /// Whether the pass could take a frame, were there one. A frame without inputs says
+    /// nothing against it: menus and movies let go of nothing.
+    fn can_run(self) -> bool {
+        matches!(self, Step::NoInputs | Step::Run)
+    }
+}
+
+impl Session {
+    const NEW: Session = Session {
+        pass: None,
+        refused: None,
+        core_refused: None,
+        idle_since: None,
+        report: Report { logged: None, pending: None },
+        leaving: Leaving::NEW,
+        frames: 0,
+        serial: 0,
+    };
+
+    /// The pass goes to [`Session::leaving`]; whether there was one.
+    fn let_go(&mut self) -> bool {
+        self.leaving.take(&mut self.pass)
+    }
+
+    /// What a present does with the pass for `key`: whether frames are handed to it at all
+    /// (`delivered`, [`delivered()`]), whether the library's own API may run (`streamline`), whether the picture is of the output's
+    /// size (`fits`), and the serial of the inputs that came, if any. Nothing is made before it says [`Step::Run`].
+    fn step(&self, key: Key, delivered: bool, streamline: bool, fits: bool, inputs: Option<u64>) -> Step {
+        if !delivered {
+            Step::NotDelivered
+        } else if self.refused.as_ref().is_some_and(|(refused, _)| *refused == key) {
+            Step::Refused
+        } else if !streamline && self.core_refused.as_ref().is_some_and(|c| c.key == key && c.direct) {
+            Step::NeedsStreamline
+        } else if !fits {
+            Step::OtherSize
+        } else if inputs.is_none_or(|serial| serial == self.serial) {
+            Step::NoInputs
+        } else {
+            Step::Run
+        }
+    }
+}
+
+/// How long the pass must have been unable to run before its card memory is let go.
+const IDLE_REST: Duration = Duration::from_secs(10);
+
+/// Whether the pass has been unable to run for [`IDLE_REST`] at `now`; `since` keeps from
+/// when on, and starts anew once it can run.
+fn rested(since: &mut Option<Instant>, can_run: bool, now: Instant) -> bool {
+    if can_run {
+        *since = None;
+        return false;
+    }
+    now.saturating_duration_since(*since.get_or_insert(now)) >= IDLE_REST
+}
+
+/// How the text of every state in which the pass runs begins.
+const RUNS: &str = "running";
+
+/// How long a state that is not running must last before it is told: a single present
+/// without a frame of its own is no stop.
+const TOLD_AFTER: Duration = Duration::from_secs(1);
+
+/// The state last told, in the log and as the status, and the one that may follow it.
+struct Report {
+    logged: Option<String>,
+    pending: Option<(String, Instant)>,
+}
+
+impl Report {
+    /// The pass is in `state` at `now`: the line to log, if it is to be told now. Running,
+    /// and what is `sure`, are told at once.
+    fn settle(&mut self, state: &str, sure: bool, now: Instant) -> Option<String> {
+        if self.logged.as_deref() == Some(state) {
+            self.pending = None;
+            return None;
+        }
+        if !sure && !state.starts_with(RUNS) {
+            match &self.pending {
+                Some((was, since)) if was == state => {
+                    if now.saturating_duration_since(*since) < TOLD_AFTER {
+                        return None;
+                    }
+                }
+                _ => {
+                    self.pending = Some((state.to_owned(), now));
+                    return None;
+                }
+            }
+        }
+        self.pending = None;
+        let ran = self.logged.replace(state.to_owned()).is_some_and(|was| was.starts_with(RUNS));
+        Some(if ran && !state.starts_with(RUNS) { format!("stopped: {state}") } else { state.to_owned() })
+    }
+
+    /// The pass was switched off: the line to log, once.
+    fn off(&mut self) -> Option<&'static str> {
+        self.pending = None;
+        let was = self.logged.take()?;
+        Some(if was.starts_with(RUNS) { "stopped: switched off" } else { "switched off" })
+    }
+}
+
+/// Tells `state` in the log where it is new ([`Report::settle`]), and keeps the state told
+/// last as the status.
+fn say(session: &mut Session, state: &str, sure: bool) {
+    if let Some(line) = session.report.settle(state, sure, Instant::now()) {
+        // (A refusal's text names it already.)
+        tracing::info!("DLSS 5: {}", line.strip_prefix("DLSS 5 ").unwrap_or(&line));
+    }
+    if let Some(told) = &session.report.logged {
+        let mut status = STATUS.lock().unwrap_or_else(|e| e.into_inner());
+        if *status != *told {
+            status.clone_from(told);
+        }
+    }
+}
+
+/// Whether the library's own API is there to try: loaded, or not tried yet and its file is
+/// in place.
+fn direct_there() -> bool {
+    DIRECT_NR.get().map_or_else(|| compat_runtime().is_some(), Option::is_some)
+}
+
+/// What the card's time in the pass goes under (`crate::cardzones`): the model, our two
+/// passes around it with HDR10, and the copy of its result into the picture.
+pub(crate) const CARD_NEURAL: &str = "layer: DLSS 5";
+
+/// The card's time from here on goes under [`CARD_NEURAL`], and from its end on under its
+/// list's own name again. `mark` is given the name, or none for the list's own.
+struct Timed<'a>(&'a dyn Fn(Option<&'static str>));
+
+impl<'a> Timed<'a> {
+    fn begin(mark: &'a dyn Fn(Option<&'static str>)) -> Self {
+        mark(Some(CARD_NEURAL));
+        Timed(mark)
+    }
+}
+
+impl Drop for Timed<'_> {
+    fn drop(&mut self) {
+        (self.0)(None);
+    }
+}
+
 /// The frame's depth and motion vectors for the present that comes (`frame_inputs`).
 static INPUTS: Mutex<Option<crate::dlssfg::NeuralInputs>> = Mutex::new(None);
 
-/// Whether the pass is asked for (the frame's depth and motion vectors are then kept for
-/// the present, as for frame generation: `crate::dlssfg::dispatched`).
+/// Set while the pass can take no frame, whatever inputs it is given ([`Step::can_run`]):
+/// no copies of the depth and motion vectors are taken for it then.
+static NO_USE: AtomicBool = AtomicBool::new(false);
+
+/// Whether the pass is asked for and can take a frame (the frame's depth and motion vectors
+/// are then kept for the present, as for frame generation: `crate::dlssfg::dispatched`).
+/// After a refusal that is so again once what it was refused for has changed, which the
+/// next present sees ([`at_present`]).
 pub(crate) fn enabled() -> bool {
-    ENABLED.load(Relaxed) && super::upscaler() == super::DLSS
+    ENABLED.load(Relaxed) && super::upscaler() == super::DLSS && !NO_USE.load(Relaxed)
+}
+
+/// Whether the depth and motion vectors of the title's frames reach the pass
+/// (`crate::dlssfg::dispatched`): with DLSS they are copied for it; with another upscaler of
+/// ours it takes the copies made for frame generation or Frame Warp. By what is on and not by
+/// what came: a menu's present has no frame either way.
+fn delivered() -> bool {
+    delivered_with(super::upscaler(), crate::dlssfg::copies_for_others())
+}
+
+/// [`delivered`] for an upscaler and whether others have the copies made.
+fn delivered_with(upscaler: u32, for_others: bool) -> bool {
+    upscaler == super::DLSS || (upscaler != super::OWN && for_others)
 }
 
 /// Before the present hands the frame on: the frame's depth and motion vectors are read
@@ -901,7 +1139,8 @@ pub(super) fn written_format(format: DXGI_FORMAT) -> DXGI_FORMAT {
 /// copied or handed to frame generation): the neural pass on `shown`, the title's picture
 /// as it is shown (display colour, of `size`), with the frame's depth and motion vectors
 /// (`frame_inputs`), and its result copied back into `shown`. Nothing where the pass is
-/// off, has no inputs of this frame, or was refused: the picture stays as it is.
+/// off, has no inputs of this frame, or was refused: the picture stays as it is. `mark`
+/// tells the card's time in `list` apart ([`Timed`]).
 ///
 /// It ran in the upscaler's dispatch at first, on the scene's colour before tone mapping,
 /// which the library takes for display colour: a picture in rainbow colours.
@@ -910,51 +1149,75 @@ pub(crate) fn at_present(
     list: &ID3D12GraphicsCommandList,
     shown: &crate::resource::HostTexture,
     size: [u32; 2],
+    mark: &dyn Fn(Option<&'static str>),
 ) {
+    // Taken whatever becomes of the pass: they hold the copies.
+    let inputs = INPUTS.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let mut session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
     if !ENABLED.load(Relaxed) {
         RUNNING.store(false, Relaxed);
-        let mut session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(pass) = session.pass.take() {
-            crate::host::retire(pass);
+        session.idle_since = None;
+        if let Some(line) = session.report.off() {
+            tracing::info!("DLSS 5: {line}");
         }
+        session.let_go();
         return;
     }
-    let say = |text: String| {
-        let mut status = STATUS.lock().unwrap_or_else(|e| e.into_inner());
-        if *status != text {
-            tracing::info!("DLSS 5: {text}");
-            *status = text;
-        }
-    };
-    let Some(ngx) = super::ngx() else { return say("waiting for DLSS to be ready".into()) };
-    let Some(inputs) = INPUTS.lock().unwrap_or_else(|e| e.into_inner()).take() else {
-        return say("waiting for a DLSS frame (no depth and motion vectors yet)".into());
-    };
+    let Some(ngx) = super::ngx() else { return say(&mut session, "waiting for DLSS to be ready", false) };
     let Ok(list7) = list.cast::<ID3D12GraphicsCommandList7>() else { return };
     // SAFETY: a live texture.
     let desc = unsafe { shown.texture.GetDesc() };
-    if desc.Width != u64::from(size[0]) || desc.Height != size[1] || desc.SampleDesc.Count != 1 {
-        return say(format!("the picture is {}x{}, not the output's {}x{}; left as it is", desc.Width, desc.Height, size[0], size[1]));
-    }
     let o = *OPTIONS.lock().unwrap_or_else(|e| e.into_inner());
     let hdr = crate::hdr::hdr_active();
     let key: Key = (EPOCH.load(Relaxed), size, desc.Format.0, o.preset, hdr);
-    let mut session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
-    if session.refused == Some(key) {
-        return;
-    }
-    // A frame with no new depth and motion vectors (a menu, a movie): left as it is.
-    if inputs.serial == session.serial {
-        return;
-    }
-    let fail = |s: &mut Session, reason: String| {
-        s.refused = Some(key);
+    // Through the library's own API the pass loses the device within half a minute unless
+    // the device and swap chain are Streamline's (its frame generation backend): with them
+    // it ran for hours at the output's size and for minutes below it; without them it was
+    // lost below the output's size in every run and at it in one of two. So there it waits
+    // for that backend. `DARNER_DLSS5_UPSCALED=1` runs it all the same (for work on it).
+    let streamline = crate::slfg::live() || upscaled_asked();
+    let fits = desc.Width == u64::from(size[0]) && desc.Height == size[1] && desc.SampleDesc.Count == 1;
+    let step = session.step(key, delivered(), streamline, fits, inputs.as_ref().map(|i| i.serial));
+    NO_USE.store(!step.can_run(), Relaxed);
+    if !step.can_run() {
         RUNNING.store(false, Relaxed);
-        if let Some(pass) = s.pass.take() {
-            crate::host::retire(pass);
+    }
+    if rested(&mut session.idle_since, step.can_run(), Instant::now())
+        && session.let_go()
+    {
+        tracing::info!("DLSS 5: it cannot run now; its card memory is let go until it can");
+    }
+    match step {
+        Step::NotDelivered => return say(&mut session, "neither DLSS nor frame generation hands it frames", false),
+        // Its reason stays the status.
+        Step::Refused => {
+            if let Some((_, why)) = session.refused.clone() {
+                say(&mut session, &why, true);
+            }
+            return;
         }
+        Step::NeedsStreamline => return say(&mut session, NEEDS_STREAMLINE, false),
+        Step::OtherSize => {
+            let text = format!("the picture is {}x{}, not the output's {}x{}; left as it is", desc.Width, desc.Height, size[0], size[1]);
+            return say(&mut session, &text, false);
+        }
+        Step::NoInputs => {
+            return say(&mut session, "waiting for an upscaled frame (no depth and motion vectors yet)", false);
+        }
+        Step::Run => {}
+    }
+    let Some(inputs) = inputs else { return };
+    let fail = |s: &mut Session, reason: String| {
+        NO_USE.store(true, Relaxed);
+        RUNNING.store(false, Relaxed);
+        s.let_go();
+        let reason = if short_of_memory(&reason) { format!("{reason}; {MAY_PASS}") } else { reason };
         tracing::warn!(%reason, "DLSS 5 unavailable, the picture is shown as it is");
-        *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = format!("DLSS 5 unavailable: {reason}");
+        // (Told by the warning.)
+        let text = format!("DLSS 5 unavailable: {reason}");
+        s.report = Report { logged: Some(text.clone()), pending: None };
+        s.refused = Some((key, text.clone()));
+        *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = text;
     };
     // HDR10 uses the bridge: encode the PQ/BT.2020 picture into an 8-bit proxy,
     // run the model on that proxy, then resolve the model's colour change back into
@@ -973,10 +1236,9 @@ pub(crate) fn at_present(
         None
     };
     let hdr_pass = hdr_kind.is_some();
+    let _timed = Timed::begin(mark);
     if session.pass.as_ref().is_none_or(|p| p.key != key) {
-        if let Some(pass) = session.pass.take() {
-            crate::host::retire(pass);
-        }
+        session.let_go();
         library_in_place();
         if hdr_pass {
             if let Err(e) = bridge(&host.device) {
@@ -1008,17 +1270,29 @@ pub(crate) fn at_present(
             (None, None)
         };
         // The NGX core first. Where it refuses, the library's own API.
-        let (feature, direct) = match create(ngx, list, size, o.preset) {
+        let known = session.core_refused.as_ref().filter(|c| c.key == key).map(|c| c.why.clone());
+        let (feature, direct) = match known.map_or_else(|| create(ngx, list, size, o.preset), Err) {
             Ok(f) => (f, None),
             Err(core_err) => {
+                let there = direct_there();
+                session.core_refused = Some(CoreRefusal { key, why: core_err.clone(), direct: there });
+                // Not made for a backend it cannot run with.
+                if there && !streamline {
+                    NO_USE.store(true, Relaxed);
+                    RUNNING.store(false, Relaxed);
+                    return say(&mut session, NEEDS_STREAMLINE, false);
+                }
                 let Some(d) = DIRECT_NR.get_or_init(|| load_direct_nr(&host.device)).as_ref() else {
-                    return fail(&mut session, why_not(ngx, core_err));
+                    let why = if short_of_memory(&core_err) { core_err } else { why_not(ngx, core_err) };
+                    return fail(&mut session, why);
                 };
                 match create_direct(ngx, d, list, size, o.preset) {
                     Ok(f) => (f, Some(d)),
                     Err(direct_err) => {
                         tracing::warn!(%direct_err, "DLSS 5 direct: refused");
-                        return fail(&mut session, why_not(ngx, core_err));
+                        // Memory was short: neither the card nor a file is to blame.
+                        let short = [&direct_err, &core_err].into_iter().find(|e| short_of_memory(e)).cloned();
+                        return fail(&mut session, short.unwrap_or_else(|| why_not(ngx, core_err)));
                     }
                 }
             }
@@ -1049,23 +1323,9 @@ pub(crate) fn at_present(
         (None, None, None) => None,
         _ => return fail(&mut session, "HDR10 bridge resources are incomplete".into()),
     };
-    // Through the library's own API the pass loses the device within half a minute unless
-    // the device and swap chain are Streamline's (its frame generation backend): with them
-    // it ran for hours at the output's size and for minutes below it; without them it was
-    // lost below the output's size in every run and at it in one of two. So there it waits
-    // for that backend. `DARNER_DLSS5_UPSCALED=1` runs it all the same (for work on it).
-    if pass.direct.is_some() && !crate::slfg::live() && !upscaled_asked() {
-        RUNNING.store(false, Relaxed);
-        drop(session);
-        return say(
-            "on this card it needs Streamline to present the frames (F1 > Frame generation pacing: Streamline; its \
-             files come with `darner get-dlss`); left as it is"
-                .into(),
-        );
-    }
-    // Held until the list has run.
-    crate::host::retire(pass.clone());
-    crate::host::retire(inputs.copies.clone());
+    // Held until the list has run ([`left`]).
+    session.leaving.hold(pass.clone());
+    session.leaving.hold(inputs.copies.clone());
     let f = &pass.feature;
     let map = Map { params: f.params as *mut Params, layout: ngx.layout };
     session.frames += 1;
@@ -1139,7 +1399,7 @@ pub(crate) fn at_present(
         );
         // SAFETY: the picture in a layout shaders read, frame generation's copies of the
         // depth and motion vectors at rest (read by shaders), and our texture, written
-        // through unordered access; all live until the list has run (retired above).
+        // through unordered access; all live until the list has run (held above).
         let r = unsafe {
             let (list, handle) = (list.as_raw(), f.handle as *const c_void);
             match pass.direct {
@@ -1200,11 +1460,176 @@ pub(crate) fn at_present(
     unsafe { list.CopyResource(&shown.texture, &pass.output) };
     crate::barriers::record_known(&list7, &[to_written]);
     crate::barriers::record_known(&list7, &unwrite);
-    drop(session);
     RUNNING.store(true, Relaxed);
-    say(if hdr_pass {
-        "running on the picture as shown (HDR10 bridge)".into()
-    } else {
-        "running on the picture as shown".into()
-    });
+    let state = if hdr_pass { "running on the picture as shown (HDR10 bridge)" } else { "running on the picture as shown" };
+    say(&mut session, state, true);
+}
+
+/// Whether `reason`, a refusal's, says that memory was short: NGX's result by its name
+/// ([`result_text`]), or `E_OUTOFMEMORY` of a texture of ours.
+fn short_of_memory(reason: &str) -> bool {
+    reason.contains("OutOfGPUMemory") || reason.to_ascii_lowercase().contains("0x8007000e")
+}
+
+/// What a refusal for want of memory adds.
+const MAY_PASS: &str = "memory was short, which may pass: switch DLSS 5 off and on to try again";
+
+/// Why the pass waits where only the library's own API has it.
+const NEEDS_STREAMLINE: &str = "on this card it needs Streamline to present the frames (F1 > Frame generation pacing: \
+     Streamline; its files come with `darner get-dlss`); left as it is";
+
+#[cfg(test)]
+mod when_tests {
+    use super::*;
+
+    const KEY: Key = (1, [2560, 1440], 28, 0, false);
+
+    fn core_refused(direct: bool) -> Option<CoreRefusal> {
+        Some(CoreRefusal { key: KEY, why: "refused".into(), direct })
+    }
+
+    #[test]
+    fn a_refusal_outlasts_frames_without_inputs_until_the_switch_goes_off_and_on() {
+        let refused = Session { refused: Some((KEY, "no file".into())), ..Session::NEW };
+        // With and without a frame's inputs: refused either way, and no copies are taken.
+        for inputs in [None, Some(7)] {
+            let step = refused.step(KEY, true, true, true, inputs);
+            assert_eq!(step, Step::Refused);
+            assert!(!step.can_run());
+        }
+        // Off and on again (a new epoch), another preset, another size: asked again. The
+        // copies come first, then the frame that has them.
+        for key in [(2, KEY.1, KEY.2, KEY.3, KEY.4), (1, KEY.1, KEY.2, 1, KEY.4), (1, [3840, 2160], KEY.2, KEY.3, KEY.4)] {
+            assert!(refused.step(key, true, true, true, None).can_run());
+            assert_eq!(refused.step(key, true, true, true, Some(7)), Step::Run);
+        }
+    }
+
+    #[test]
+    fn nothing_is_made_where_the_pass_cannot_run() {
+        assert_eq!(Session::NEW.step(KEY, false, true, true, Some(7)), Step::NotDelivered);
+        assert!(!Step::NotDelivered.can_run());
+        let waits = Session { core_refused: core_refused(true), ..Session::NEW };
+        assert_eq!(waits.step(KEY, true, false, true, Some(7)), Step::NeedsStreamline);
+        // Streamline there after all: made.
+        assert_eq!(waits.step(KEY, true, true, true, Some(7)), Step::Run);
+        // No library to try instead: on to the refusal, which says what is missing.
+        let none = Session { core_refused: core_refused(false), ..Session::NEW };
+        assert_eq!(none.step(KEY, true, false, true, Some(7)), Step::Run);
+    }
+
+    #[test]
+    fn it_runs_with_another_upscaler_while_frame_generation_has_the_copies_made() {
+        use super::super::{DITTO, DLSS, FSR, OWN};
+        for (upscaler, for_others, delivered) in [
+            (DLSS, false, true),
+            (DLSS, true, true),
+            (FSR, true, true),
+            (DITTO, true, true),
+            (FSR, false, false),
+            (DITTO, false, false),
+            // The title's own upscaler is no dispatch of ours: no copies.
+            (OWN, true, false),
+            (OWN, false, false),
+        ] {
+            assert_eq!(delivered_with(upscaler, for_others), delivered, "{upscaler} {for_others}");
+            let step = Session::NEW.step(KEY, delivered_with(upscaler, for_others), true, true, Some(7));
+            assert_eq!(step, if delivered { Step::Run } else { Step::NotDelivered });
+        }
+    }
+
+    #[test]
+    fn what_is_let_go_waits_for_the_lists_sender_and_is_handed_over_once() {
+        let mut leaving = Leaving::NEW;
+        assert!(leaving.left().is_none());
+        let pass = Arc::new(7u32);
+        let mut held = Some(pass.clone());
+        assert!(leaving.take(&mut held));
+        assert!(held.is_none());
+        assert!(!leaving.take(&mut held));
+        // Not dropped yet: the list that names it may still have to be sent.
+        assert_eq!(Arc::strong_count(&pass), 2);
+        let left = leaving.left().expect("the pass let go");
+        assert!(leaving.left().is_none());
+        assert_eq!(Arc::strong_count(&pass), 2);
+        drop(left);
+        assert_eq!(Arc::strong_count(&pass), 1);
+    }
+
+    #[test]
+    fn a_picture_of_another_size_cannot_run_but_a_refusal_keeps_its_reason() {
+        let step = Session::NEW.step(KEY, true, true, false, Some(7));
+        assert_eq!(step, Step::OtherSize);
+        assert!(!step.can_run());
+        assert_eq!(Session::NEW.step(KEY, true, true, false, None), Step::OtherSize);
+        let refused = Session { refused: Some((KEY, "no file".into())), ..Session::NEW };
+        assert_eq!(refused.step(KEY, true, true, false, Some(7)), Step::Refused);
+    }
+
+    #[test]
+    fn only_a_want_of_memory_may_pass() {
+        assert!(short_of_memory(&format!("NGX feature 18 {}", result_text(0xBAD0_000D))));
+        let error = windows::core::Error::from_hresult(windows::Win32::Foundation::E_OUTOFMEMORY);
+        assert!(short_of_memory(&format!("neural output allocation: {error}")));
+        assert!(!short_of_memory(&format!("NGX feature 18 {}", result_text(0xBAD0_0001))));
+        assert!(!short_of_memory("this card or driver does not support it"));
+    }
+
+    #[test]
+    fn a_frame_is_taken_once_and_a_menu_is_no_reason_to_let_go() {
+        let ran = Session { serial: 7, ..Session::NEW };
+        assert_eq!(ran.step(KEY, true, true, true, Some(7)), Step::NoInputs);
+        assert_eq!(ran.step(KEY, true, true, true, None), Step::NoInputs);
+        assert!(Step::NoInputs.can_run());
+        assert_eq!(ran.step(KEY, true, true, true, Some(8)), Step::Run);
+    }
+
+    #[test]
+    fn memory_goes_only_after_a_rest_that_a_frame_starts_anew() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let mut since = None;
+        assert!(!rested(&mut since, false, at(0)));
+        assert!(!rested(&mut since, false, at(9)));
+        // Able to run in between: the rest begins again.
+        assert!(!rested(&mut since, true, at(9)));
+        assert!(!rested(&mut since, false, at(11)));
+        assert!(!rested(&mut since, false, at(20)));
+        assert!(rested(&mut since, false, at(21)));
+        // A long time able to run lets nothing go.
+        assert!(!rested(&mut since, true, at(500)));
+    }
+
+    #[test]
+    fn a_stop_is_told_once_with_its_reason_and_a_start_once() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut r = Report { logged: None, pending: None };
+        assert_eq!(r.settle("running here", true, at(0)).as_deref(), Some("running here"));
+        assert_eq!(r.settle("running here", true, at(16)), None);
+        // One present without a frame, then frames: neither a stop nor a start.
+        assert_eq!(r.settle("waiting", false, at(32)), None);
+        assert_eq!(r.settle("running here", true, at(48)), None);
+        // A menu: told after a second, counted from its own first present.
+        assert_eq!(r.settle("waiting", false, at(1100)), None);
+        assert_eq!(r.settle("waiting", false, at(2000)), None);
+        assert_eq!(r.settle("waiting", false, at(2100)).as_deref(), Some("stopped: waiting"));
+        assert_eq!(r.settle("waiting", false, at(9000)), None);
+        assert_eq!(r.settle("running here", true, at(9100)).as_deref(), Some("running here"));
+        assert_eq!(r.off(), Some("stopped: switched off"));
+        assert_eq!(r.off(), None);
+        // On again.
+        assert_eq!(r.settle("running here", true, at(9200)).as_deref(), Some("running here"));
+    }
+
+    #[test]
+    fn the_cards_time_goes_back_to_the_lists_own_name_however_the_pass_ends() {
+        let names = std::cell::RefCell::new(Vec::new());
+        let mark = |name: Option<&'static str>| names.borrow_mut().push(name);
+        let early = || {
+            let _timed = Timed::begin(&mark);
+        };
+        early();
+        assert_eq!(*names.borrow(), [Some(CARD_NEURAL), None]);
+    }
 }
