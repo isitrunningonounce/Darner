@@ -77,6 +77,83 @@ impl Module {
         Places { def_block, loops }
     }
 
+    /// The blocks where lanes a branch in `from` took apart come together by ways of their own:
+    /// those two ways from it reach that share no block (its nearest dominator, counted from
+    /// the branch on, is the branch). A way that leaves for good meets nothing. One that comes
+    /// back to the branch's own block ends there, a new round of it; where two such ways do,
+    /// that block is one of these too. A value a join takes by the way come is
+    /// not alike in such a block, though each way's own is.
+    fn split_joins(&self, from: usize) -> Vec<usize> {
+        const NONE: usize = usize::MAX;
+        let n = self.blocks.len();
+        // The blocks reached, in reverse postorder; `from` stands first as the root.
+        let mut order = Vec::new();
+        let mut seen = vec![false; n];
+        seen[from] = true;
+        let mut stack = vec![(from, 0)];
+        while let Some((b, k)) = stack.pop() {
+            match successors(self.blocks[b].term).get(k).copied() {
+                Some(s) => {
+                    stack.push((b, k + 1));
+                    if !seen[s] {
+                        seen[s] = true;
+                        stack.push((s, 0));
+                    }
+                }
+                None => order.push(b),
+            }
+        }
+        order.reverse();
+        let mut place = vec![NONE; n];
+        for (i, &b) in order.iter().enumerate() {
+            place[b] = i;
+        }
+        // `from` once more, last: where the ways back to it end.
+        let back = order.len();
+        let mut preds: Vec<Vec<usize>> = vec![Vec::new(); back + 1];
+        for (i, &b) in order.iter().enumerate() {
+            for &s in successors(self.blocks[b].term).iter() {
+                preds[if s == from { back } else { place[s] }].push(i);
+            }
+        }
+        // Nearest dominators by place (Cooper, Harvey, Kennedy).
+        order.push(from);
+        let mut idom = vec![NONE; order.len()];
+        idom[0] = 0;
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for i in 1..order.len() {
+                let mut new = NONE;
+                for &p in &preds[i] {
+                    if idom[p] == NONE {
+                        continue;
+                    }
+                    if new == NONE {
+                        new = p;
+                        continue;
+                    }
+                    let (mut a, mut b) = (new, p);
+                    while a != b {
+                        while a > b {
+                            a = idom[a];
+                        }
+                        while b > a {
+                            b = idom[b];
+                        }
+                    }
+                    new = a;
+                }
+                if idom[i] != new {
+                    idom[i] = new;
+                    changed = true;
+                }
+            }
+        }
+        // (a block with one way into it joins nothing)
+        (1..order.len()).filter(|&i| idom[i] == 0 && preds[i].len() > 1).map(|i| order[i]).collect()
+    }
+
     /// Which values every lane that runs their instruction holds alike, at every use there
     /// (the fixed point from "all" down), with one rule more: an operand made in a loop the
     /// instruction is not in is not one (each lane holds what it had when it left the loop).
@@ -87,7 +164,12 @@ impl Module {
         }
         let tree = self.dominator_tree();
         let places = self.places();
-        let op_uniform = |id: u32, uni: &[bool]| -> bool {
+        let loops = crate::emit::loop_alike();
+        // With it: the blocks where lanes some branch took apart meet, and the branches whose
+        // meetings are in it.
+        let mut split = vec![false; self.blocks.len()];
+        let mut asked = vec![false; self.blocks.len()];
+        let op_uniform = |id: u32, uni: &[bool], split: &[bool]| -> bool {
             let at = places.block_of(id);
             let is_u = |v: V| match v {
                 V::Const(_) | V::Global(_) | V::Func(_) => true,
@@ -107,6 +189,9 @@ impl Module {
                     }
                     if !incoming.iter().all(|&(v, _)| is_u(v)) {
                         return false;
+                    }
+                    if loops {
+                        return !split[b];
                     }
                     // A join of values alike is alike where no branch the lanes may take
                     // apart lies between the block above and the join.
@@ -216,6 +301,7 @@ impl Module {
                         || short.starts_with("tertiary.")
                         || short.starts_with("isSpecialFloat.")
                         || short.starts_with("dot")
+                        || (loops && (short.starts_with("legacyF16ToF32") || short.starts_with("legacyF32ToF16")))
                     {
                         args.iter().skip(1).all(|&a| is_u(a))
                     } else {
@@ -237,8 +323,25 @@ impl Module {
         }
         loop {
             let mut changed = false;
+            if loops {
+                for b in 0..self.blocks.len() {
+                    if asked[b] || tree.idom[b] == usize::MAX {
+                        continue;
+                    }
+                    if let Some(Term::CondBr(c, t, f)) = self.blocks[b].term
+                        && t != f
+                        && !self.uniform_at(&uni, &places, c, b)
+                    {
+                        asked[b] = true;
+                        for j in self.split_joins(b) {
+                            changed |= !split[j];
+                            split[j] = true;
+                        }
+                    }
+                }
+            }
             for id in 0..self.insts.len() as u32 {
-                if uni[id as usize] && !op_uniform(id, &uni) {
+                if uni[id as usize] && !op_uniform(id, &uni, &split) {
                     uni[id as usize] = false;
                     changed = true;
                 }

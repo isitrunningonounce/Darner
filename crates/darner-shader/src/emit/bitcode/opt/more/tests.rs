@@ -1388,3 +1388,65 @@ fn a_records_place_in_its_row_is_known_from_its_stride() {
     assert_eq!(k.m.row_place(packed), None);
     assert_eq!(k.m.row_place(i), None);
 }
+
+/// A loop over `i` whose rounds hold a branch each lane takes its own way, with a first-lane read
+/// of `i` in every round and one of a value joined after the loop. `way` is what the branch does:
+/// it goes round a part of the round, leaves the loop, or goes back to the top by itself.
+/// Gives the reads left in the round and after the loop.
+fn reads_left_of_a_light_loop(way: &str) -> (usize, usize) {
+    let Kit { mut m, b: entry, reads, writes, .. } = kit();
+    let i32t = m.int(32);
+    let [k0, k1, k2, most] = [0u32, 1, 2, 100].map(|x| m.i32(x));
+    let tid = m.emit_dx_op(entry, "threadId.i32", Attr::ReadNone, i32t, 93, &[k0]);
+    let [top, part, latch, exit] = [0; 4].map(|_| m.new_block());
+    m.terminate(entry, Term::Br(top));
+    let i = m.phi(top, i32t);
+    let first = m.emit_dx_op(top, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[i]);
+    m.call(top, writes, vec![first, k0]);
+    // each lane's own: what it reads at its place
+    let own = m.call(top, reads, vec![tid, first]);
+    let mine = m.cmp(top, pred::EQ, own, k0);
+    let next_part = m.bin(part, Bin::Add, i, k2);
+    let next = m.bin(latch, Bin::Add, i, k1);
+    let more = m.cmp(latch, pred::IULT, next, most);
+    m.terminate(latch, Term::CondBr(more, top, exit));
+    let mut into_top = vec![(k0, entry), (next, latch)];
+    let mut into_exit = vec![(k1, latch)];
+    match way {
+        "round" => {
+            m.terminate(top, Term::CondBr(mine, part, latch));
+            m.terminate(part, Term::Br(latch));
+        }
+        "leave" => {
+            m.terminate(top, Term::CondBr(mine, part, latch));
+            m.terminate(part, Term::Br(exit));
+            into_exit.push((k2, part));
+        }
+        "again" => {
+            m.terminate(top, Term::CondBr(mine, part, latch));
+            m.terminate(part, Term::Br(top));
+            into_top.push((next_part, part));
+        }
+        _ => unreachable!(),
+    }
+    m.set_phi(i, into_top);
+    let after = m.phi(exit, i32t);
+    m.set_phi(after, into_exit);
+    let last = m.emit_dx_op(exit, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[after]);
+    m.call(exit, writes, vec![last, k1]);
+    m.terminate(exit, Term::Ret);
+    m.fold_uniform_wave_reads();
+    // (a folded read stays in its block until the dead go)
+    m.optimise(DEAD);
+    (calls(&m, top, "dx.op.waveReadLaneFirst.i32"), calls(&m, exit, "dx.op.waveReadLaneFirst.i32"))
+}
+
+#[test]
+fn a_loop_counter_is_alike_though_lanes_skip_or_leave() {
+    // round a part and back together: the counter and what follows the loop are alike
+    assert_eq!(reads_left_of_a_light_loop("round"), (0, 0));
+    // some leave: the counter of those that stay is alike, but not which way each one left
+    assert_eq!(reads_left_of_a_light_loop("leave"), (0, 1));
+    // two ways back to the top with counts of their own: neither is alike (nor when each leaves)
+    assert_eq!(reads_left_of_a_light_loop("again").0, 1);
+}

@@ -316,6 +316,14 @@ pub(crate) fn cbuf_dword() -> bool {
     *ON.get_or_init(|| on_by_default(std::env::var("DARNER_CBUF_DWORD").ok().as_deref()))
 }
 
+/// `DARNER_LOOP_ALIKE` (on; `0` off, [`on_by_default`]): what every lane holds alike is followed
+/// through loops some lanes leave or skip a part of (`bitcode/opt/more/lanes.rs`
+/// `split_joins`), and through half-float conversions. In [`crate::SWITCHES`].
+pub(crate) fn loop_alike() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| on_by_default(std::env::var("DARNER_LOOP_ALIKE").ok().as_deref()))
+}
+
 /// `DARNER_PAIRED_LANE_READS=1` (off): a first-lane read some lanes may skip asks the other
 /// half wave whether it has a lane and for its value in one meeting instead of two
 /// (`lower.rs` `exchange_two`). In [`crate::SWITCHES`].
