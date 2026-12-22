@@ -340,7 +340,7 @@ fn pad_prompts_of(style: Option<Option<darner_game::prompts::Style>>, playstatio
     match style {
         Some(Some(Style::PlayStation)) => Prompts::PlayStation,
         Some(None) => Prompts::Xbox,
-        Some(Some(Style::KeyCaps)) | None => {
+        Some(Some(Style::KeyCaps | Style::DrivingKeyCaps)) | None => {
             if playstation_last {
                 Prompts::PlayStation
             } else {

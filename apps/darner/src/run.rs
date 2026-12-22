@@ -200,10 +200,11 @@ pub fn run(
             // to answer.
             let _ = AUTO_AT_START.set(auto_prompt_style());
         }
-        let styles = vec![Style::KeyCaps, Style::PlayStation];
+        let styles = vec![Style::KeyCaps, Style::PlayStation, Style::DrivingKeyCaps];
         // The achievements page's pad buttons follow the same choice.
         darner_hle::achievements::hub::set_prompt_style(live_prompt_style);
-        let pick: darner_game::prompts::hook::Pick = Box::new(live_prompt_style);
+        let pick: darner_game::prompts::hook::Pick =
+            Box::new(|| at_the_wheel_style(live_prompt_style(), mouse::at_the_wheel()));
         if mouse::mnk_enabled() {
             darner_game::prompts::use_bound_keys(mouse::bound_keys());
         }
@@ -984,6 +985,18 @@ fn live_prompt_style() -> Option<darner_game::prompts::Style> {
     })
 }
 
+/// `style`, its key caps those of the wheel while the player drives with the keyboard.
+fn at_the_wheel_style(
+    style: Option<darner_game::prompts::Style>,
+    at_the_wheel: bool,
+) -> Option<darner_game::prompts::Style> {
+    use darner_game::prompts::Style;
+    match style {
+        Some(Style::KeyCaps) if at_the_wheel => Some(Style::DrivingKeyCaps),
+        other => other,
+    }
+}
+
 /// [`live_prompt_style`] of what is `asked`, the controls `mode` and, under
 /// Auto, what the last device used `follows`.
 fn live_style_of(
@@ -1026,7 +1039,7 @@ fn auto_prompt_style() -> Option<darner_game::prompts::Style> {
             ControlsMode::Auto => "auto",
         },
         style = match style {
-            Some(darner_game::prompts::Style::KeyCaps) => "key caps",
+            Some(darner_game::prompts::Style::KeyCaps | darner_game::prompts::Style::DrivingKeyCaps) => "key caps",
             Some(darner_game::prompts::Style::PlayStation) => "PlayStation",
             None => "Xbox",
         },
@@ -1087,6 +1100,18 @@ mod prompt_style_tests {
     use darner_hle::modules::gameinput::LastInput;
     use darner_hle::modules::gameinput::mouse::ControlsMode;
     use std::ffi::OsStr;
+
+    #[test]
+    fn only_key_caps_change_at_the_wheel() {
+        use super::at_the_wheel_style as at;
+        assert_eq!(at(Some(Style::KeyCaps), true), Some(Style::DrivingKeyCaps));
+        for style in [None, Some(Style::KeyCaps), Some(Style::PlayStation)] {
+            assert_eq!(at(style, false), style);
+        }
+        for style in [None, Some(Style::PlayStation)] {
+            assert_eq!(at(style, true), style, "a pad's prompts stay");
+        }
+    }
 
     /// F1's BUTTON PROMPTS and CONTROLS, as they are now, pick each load's look.
     #[test]

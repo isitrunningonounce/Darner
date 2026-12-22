@@ -23,7 +23,7 @@ use darner_formats::gfx;
 use darner_loader::{LoadedImage, SlotError};
 
 use super::{
-    Exported, HookOffsets, ICON_CLASS, LIVE_PLATFORM, LOOK_MARKERS, LOOK_PROBE, Refusal, Style,
+    Exported, HookOffsets, ICON_CLASS, LIVE_PLATFORM, LOOK_MARKERS, LOOK_PROBE, LOOKS, Refusal, Style,
     font::Fonts, icon_class, icon_number, with_alternates,
 };
 
@@ -129,6 +129,7 @@ fn choice_code(style: Option<Style>) -> u8 {
         None => 0,
         Some(Style::KeyCaps) => 1,
         Some(Style::PlayStation) => 2,
+        Some(Style::DrivingKeyCaps) => 3,
     }
 }
 
@@ -142,6 +143,9 @@ fn log_choice(style: Option<Style>) {
         Some(Style::KeyCaps) => tracing::info!("prompts: the title loads the icon movie with key caps"),
         Some(Style::PlayStation) => {
             tracing::info!("prompts: the title loads the icon movie with PlayStation symbols");
+        }
+        Some(Style::DrivingKeyCaps) => {
+            tracing::info!("prompts: the title loads the icon movie with key caps for the wheel");
         }
     }
 }
@@ -456,6 +460,10 @@ fn redrawn(
                     bytes = redrawn.len(),
                     "prompts: PlayStation symbols drawn into the icon movie"
                 ),
+                Style::DrivingKeyCaps => tracing::info!(
+                    bytes = redrawn.len(),
+                    "prompts: key caps for the wheel drawn into the icon movie"
+                ),
             }
             return Ok(Some(redrawn));
         }
@@ -676,13 +684,14 @@ extern "system" fn movie_address(this: *mut c_void, out: *mut UiString, location
 
 /// Which icon numbers each look ([`look_index`]) is exported under in every
 /// icon movie served, as bits; none until one is made.
-static EXPORTED: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+static EXPORTED: [AtomicU64; LOOKS.len()] = [const { AtomicU64::new(0) }; LOOKS.len()];
 
 fn look_index(style: Option<Style>) -> usize {
     match style {
         None => 0,
         Some(Style::KeyCaps) => 1,
         Some(Style::PlayStation) => 2,
+        Some(Style::DrivingKeyCaps) => 3,
     }
 }
 
@@ -938,7 +947,7 @@ mod tests {
     }
 
     /// What the test's pick gives: 0 the title's own, 1 key caps, 2
-    /// PlayStation symbols.
+    /// PlayStation symbols, 3 key caps for the wheel.
     static WANTED: AtomicU8 = AtomicU8::new(1);
 
     fn want(style: Option<Style>) {
@@ -946,6 +955,7 @@ mod tests {
             None => 0,
             Some(Style::KeyCaps) => 1,
             Some(Style::PlayStation) => 2,
+            Some(Style::DrivingKeyCaps) => 3,
         };
         WANTED.store(code, Ordering::Relaxed);
     }
@@ -963,10 +973,11 @@ mod tests {
         assert!(
             CHOICE
                 .set(Choice {
-                    styles: vec![Style::KeyCaps, Style::PlayStation],
+                    styles: vec![Style::KeyCaps, Style::PlayStation, Style::DrivingKeyCaps],
                     pick: Box::new(|| match WANTED.load(Ordering::Relaxed) {
                         1 => Some(Style::KeyCaps),
                         2 => Some(Style::PlayStation),
+                        3 => Some(Style::DrivingKeyCaps),
                         _ => None,
                     }),
                 })
@@ -1065,6 +1076,7 @@ mod tests {
         for (style, marker) in [
             (None, 0),
             (Some(Style::PlayStation), 2),
+            (Some(Style::DrivingKeyCaps), 3),
             (Some(Style::KeyCaps), 1),
         ] {
             want(style);

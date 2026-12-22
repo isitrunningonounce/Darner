@@ -39,6 +39,9 @@ pub enum Style {
     KeyCaps,
     /// A PlayStation pad's symbols, in the title's own button frames.
     PlayStation,
+    /// [`Style::KeyCaps`] at the wheel with keyboard driving: the triggers' caps
+    /// name the keys that are gas and brake there ([`driving_keys`]).
+    DrivingKeyCaps,
 }
 
 impl Style {
@@ -53,7 +56,8 @@ impl Style {
         glyph: &dyn Fn(char) -> Option<Glyph>,
     ) -> Result<Vec<u8>, Refusal> {
         match self {
-            Self::KeyCaps => key_caps(movie, glyph),
+            Self::KeyCaps => key_caps(movie, glyph, false),
+            Self::DrivingKeyCaps => key_caps(movie, glyph, true),
             Self::PlayStation => playstation::playstation(movie, glyph),
         }
     }
@@ -258,8 +262,30 @@ pub fn use_bound_keys(keys: Vec<(PadControl, Vec<u8>)>) -> bool {
     BOUND_KEYS.set(keys).is_ok()
 }
 
-fn input_labels(controls: &[PadControl]) -> Option<Vec<&'static str>> {
-    labels_for(BOUND_KEYS.get().map(Vec::as_slice), controls)
+fn input_labels(controls: &[PadControl], driving: bool) -> Option<Vec<&'static str>> {
+    let bound = BOUND_KEYS.get().map(Vec::as_slice);
+    match bound.filter(|_| driving) {
+        Some(bound) => labels_for(Some(&driving_keys(bound)), controls),
+        None => labels_for(bound, controls),
+    }
+}
+
+/// `bound` as keyboard driving reads the keys at the wheel: the keys of forward and back
+/// are gas and brake, so the triggers' come after them (the mouse buttons they mostly are
+/// on foot press neither there).
+fn driving_keys(bound: &[(PadControl, Vec<u8>)]) -> Vec<(PadControl, Vec<u8>)> {
+    let keys_of = |control| bound.iter().filter(move |(c, _)| *c == control).flat_map(|(_, keys)| keys.iter().copied());
+    bound
+        .iter()
+        .map(|(control, keys)| {
+            let first = match control {
+                PadControl::RightTrigger => PadControl::LeftStickUp,
+                PadControl::LeftTrigger => PadControl::LeftStickDown,
+                _ => return (*control, keys.clone()),
+            };
+            (*control, keys_of(first).chain(keys.iter().copied()).collect())
+        })
+        .collect()
 }
 
 /// [`input_labels`] with the bound keys given: with them, a control shows
@@ -503,7 +529,7 @@ fn read_icons(movie: &[u8]) -> Result<Icons<'_>, Refusal> {
 }
 
 /// `movie` with each known icon drawn as a key cap, labelled with `glyph`'s
-/// outlines.
+/// outlines; with `driving`, the keys as they are at the wheel ([`driving_keys`]).
 #[cfg_attr(
     not(any(windows, test)),
     expect(dead_code, reason = "only the Windows hook draws key caps")
@@ -511,6 +537,7 @@ fn read_icons(movie: &[u8]) -> Result<Icons<'_>, Refusal> {
 pub(crate) fn key_caps(
     movie: &[u8],
     glyph: &dyn Fn(char) -> Option<Glyph>,
+    driving: bool,
 ) -> Result<Vec<u8>, Refusal> {
     let Icons { movie, icons } = read_icons(movie)?;
     // The font is asked for each character once.
@@ -518,7 +545,7 @@ pub(crate) fn key_caps(
     let mut glyphs: HashMap<char, Glyph> = HashMap::new();
     for character in icons
         .iter()
-        .filter_map(|&(number, _)| input_labels(controls(number)?))
+        .filter_map(|&(number, _)| input_labels(controls(number)?, driving))
         .flatten()
         .flat_map(str::chars)
     {
@@ -535,7 +562,7 @@ pub(crate) fn key_caps(
         let [back, front, rest @ ..] = shapes.as_slice() else {
             continue;
         };
-        let Some(keys) = controls(*number).and_then(input_labels) else {
+        let Some(keys) = controls(*number).and_then(|controls| input_labels(controls, driving)) else {
             continue;
         };
         let Some(label) = label(&keys, &glyphs).and_then(|label| gfx::shape(*front, BLACK, &label))
@@ -567,11 +594,13 @@ pub(crate) fn alternate_platform(style: Option<Style>) -> &'static [u8] {
         None => b"platform_xbox",
         Some(Style::KeyCaps) => b"platform_keys",
         Some(Style::PlayStation) => b"platform_ps5x",
+        Some(Style::DrivingKeyCaps) => b"platform_whlk",
     }
 }
 
 /// The looks in the order of [`LOOK_MARKERS`].
-pub(crate) const LOOKS: [Option<Style>; 3] = [None, Some(Style::KeyCaps), Some(Style::PlayStation)];
+pub(crate) const LOOKS: [Option<Style>; 4] =
+    [None, Some(Style::KeyCaps), Some(Style::PlayStation), Some(Style::DrivingKeyCaps)];
 
 /// The package prefix of the live icon classes, which show every look and
 /// keep showing the one picked now.
@@ -582,7 +611,8 @@ pub(crate) const LIVE_PLATFORM: &[u8] = b"platform_live";
 pub(crate) const LOOK_PROBE: &[u8] = b"darner_look.Current";
 
 /// One empty class per look of [`LOOKS`], for the probe to answer with.
-pub(crate) const LOOK_MARKERS: [&[u8]; 3] = [b"darner_look.L0", b"darner_look.L1", b"darner_look.L2"];
+pub(crate) const LOOK_MARKERS: [&[u8]; 4] =
+    [b"darner_look.L0", b"darner_look.L1", b"darner_look.L2", b"darner_look.L3"];
 
 /// The base of the live icon classes.
 const LIVE_BASE: &[u8] = b"darner_live.LiveIcon";
@@ -610,7 +640,7 @@ pub(crate) struct Exported {
 /// by frame.
 fn live_classes(
     abc: &mut Abc,
-    numbers: &[(u32, [Vec<u8>; 3])],
+    numbers: &[(u32, [Vec<u8>; LOOKS.len()])],
     aliases: &[(u32, Vec<u8>)],
 ) -> Option<()> {
     let object = abc.ancestry(&SPRITE_ASSET_ANCESTRY[..1]);
@@ -629,7 +659,8 @@ fn live_classes(
         abc.class(marker, &object, constructor, &[], Vec::new())?;
     }
     let base = abc.class_name(LIVE_BASE)?;
-    let slots = [abc.qname(b"", b"darnerLook0"), abc.qname(b"", b"darnerLook1"), abc.qname(b"", b"darnerLook2")];
+    let slots: [u32; LOOKS.len()] =
+        std::array::from_fn(|look| abc.qname(b"", format!("darnerLook{look}").as_bytes()));
     let frame = abc.qname(b"", b"darnerFrame");
     let add_child = abc.qname(b"", b"addChild");
     let remove_children = abc.qname(b"", b"removeChildren");
@@ -641,7 +672,7 @@ fn live_classes(
     let probe = abc.string(LOOK_PROBE);
     let visible = abc.qname(b"", b"visible");
 
-    // constructor(xbox, keys, playstation): an instance of each, added as
+    // constructor(xbox, keys, playstation, driving keys): an instance of each, added as
     // children; the frame handler run now and on every frame (a weak
     // listener, so the icon is not kept alive by it).
     let mut code = Code::new()
@@ -674,14 +705,14 @@ fn live_classes(
         .callpropvoid(frame, 1)
         .returnvoid();
     let constructor = Body {
-        parameters: 3,
+        parameters: LOOKS.len() as u32,
         max_stack: 8,
-        locals: 4,
+        locals: LOOKS.len() as u32 + 1,
         code,
     };
     // darnerFrame(event): the look picked now is the marker the probe gives;
     // each look's instance is visible when it is that look's, the Xbox one
-    // also when the probe gives neither other marker.
+    // also when the probe gives no other marker.
     let mut code = Code::new()
         .getlocal(0)
         .pushscope()
@@ -690,7 +721,7 @@ fn live_classes(
         .pushstring(probe)
         .callproperty(get_definition, 1)
         .setlocal(2);
-    for look in 1..3 {
+    for look in 1..LOOKS.len() {
         code = code
             .getlocal(0)
             .getproperty(slots[look])
@@ -705,12 +736,11 @@ fn live_classes(
         .getlocal(2)
         .getlex(markers[1])
         .strictequals()
-        .not()
-        .getlocal(2)
-        .getlex(markers[2])
-        .strictequals()
-        .not()
-        .bitand()
+        .not();
+    for &marker in &markers[2..] {
+        code = code.getlocal(2).getlex(marker).strictequals().not().bitand();
+    }
+    code = code
         .convert_b()
         .setproperty(visible)
         .returnvoid();
@@ -738,10 +768,10 @@ fn live_classes(
                 let class = abc.class_name(class)?;
                 code = code.getlex(class);
             }
-            code = code.constructsuper(3).returnvoid();
+            code = code.constructsuper(LOOKS.len() as u32).returnvoid();
             let constructor = Body {
                 parameters: 0,
-                max_stack: 4,
+                max_stack: LOOKS.len() as u32 + 1,
                 locals: 1,
                 code,
             };
@@ -804,7 +834,7 @@ pub(crate) fn with_alternates(
     // A live class for each icon some look has; a look without it shows the
     // first look that has it.
     let any = exported.iter().fold(0, |all, look| all | look.numbers);
-    let live: Vec<(u32, [Vec<u8>; 3])> = (0..u64::BITS)
+    let live: Vec<(u32, [Vec<u8>; LOOKS.len()])> = (0..u64::BITS)
         .filter(|number| any & (1 << number) != 0)
         .map(|number| {
             let first = exported
@@ -998,8 +1028,8 @@ mod tests {
     fn look_prompts_match_the_stock_controls() {
         use PadControl as C;
         let move_right_stick = [C::RightStickUp, C::RightStickLeft];
-        assert_eq!(input_labels(&move_right_stick), Some(vec!["I", "J"]));
-        assert_eq!(input_labels(&[C::RightStick]), Some(vec!["H"]));
+        assert_eq!(input_labels(&move_right_stick, false), Some(vec!["I", "J"]));
+        assert_eq!(input_labels(&[C::RightStick], false), Some(vec!["H"]));
     }
 
     /// A square half an em wide on the baseline, clockwise with y up.
@@ -1077,7 +1107,7 @@ mod tests {
         icons.push((3, vec![1, 2]));
         let original = icon_movie(&icons);
 
-        let redrawn = key_caps(&original, &square).unwrap();
+        let redrawn = key_caps(&original, &square, false).unwrap();
 
         let bodies = shape_bodies(&redrawn);
         assert_eq!(bodies.len(), 3 * ICONS.len() + 2);
@@ -1118,10 +1148,10 @@ mod tests {
         icons.push((3, vec![1, 2]));
 
         assert_eq!(
-            key_caps(&icon_movie(&icons), &square),
+            key_caps(&icon_movie(&icons), &square, false),
             Err(Refusal::NotIconMovie)
         );
-        assert_eq!(key_caps(b"GFX", &square), Err(Refusal::NotIconMovie));
+        assert_eq!(key_caps(b"GFX", &square, false), Err(Refusal::NotIconMovie));
     }
 
     #[test]
@@ -1133,7 +1163,7 @@ mod tests {
             .collect();
 
         assert_eq!(
-            key_caps(&icon_movie(&icons), &square),
+            key_caps(&icon_movie(&icons), &square, false),
             Err(Refusal::NotIconMovie)
         );
     }
@@ -1144,7 +1174,7 @@ mod tests {
         let button = tag(34, &[1, 0, 0, 0, 0, 0]);
         let movie = with_first_tag(&icon_movie(&known_icons()), &button);
 
-        assert_eq!(key_caps(&movie, &square), Err(Refusal::Unreadable));
+        assert_eq!(key_caps(&movie, &square, false), Err(Refusal::Unreadable));
     }
 
     #[test]
@@ -1153,7 +1183,7 @@ mod tests {
         icons.retain(|&(number, _)| number != 33);
 
         assert_eq!(
-            key_caps(&icon_movie(&icons), &square),
+            key_caps(&icon_movie(&icons), &square, false),
             Err(Refusal::NotIconMovie)
         );
     }
@@ -1161,7 +1191,7 @@ mod tests {
     #[test]
     fn a_movie_where_no_icon_can_be_drawn_is_left_alone() {
         assert_eq!(
-            key_caps(&icon_movie(&known_icons()), &|_| None),
+            key_caps(&icon_movie(&known_icons()), &|_| None, false),
             Err(Refusal::NothingDrawn)
         );
     }
@@ -1178,7 +1208,7 @@ mod tests {
         let movie = parts.movie();
 
         let started = Instant::now();
-        let redrawn = key_caps(&movie, &square);
+        let redrawn = key_caps(&movie, &square, false);
 
         assert!(redrawn.is_ok());
         assert!(
@@ -1194,7 +1224,7 @@ mod tests {
         // A sprite with no class draws icon 4's back shape too.
         parts.sprites.push((100, vec![place(1, 400)]));
 
-        let redrawn = key_caps(&parts.movie(), &square).unwrap();
+        let redrawn = key_caps(&parts.movie(), &square, false).unwrap();
 
         redrawn_only(&redrawn, |id| id / 100 != 4);
     }
@@ -1205,7 +1235,7 @@ mod tests {
         // Icon 4's label is no shape of the movie.
         parts.shapes.retain(|&shape| shape != 401);
 
-        let redrawn = key_caps(&parts.movie(), &square).unwrap();
+        let redrawn = key_caps(&parts.movie(), &square, false).unwrap();
 
         redrawn_only(&redrawn, |id| id / 100 != 4);
     }
@@ -1215,7 +1245,7 @@ mod tests {
         let mut parts = parts(&known_icons());
         parts.shapes.push(400);
 
-        let redrawn = key_caps(&parts.movie(), &square).unwrap();
+        let redrawn = key_caps(&parts.movie(), &square, false).unwrap();
 
         redrawn_only(&redrawn, |id| id / 100 != 4);
     }
@@ -1225,7 +1255,7 @@ mod tests {
         let mut parts = parts(&known_icons());
         parts.sprites[0].1[2] = mask(3, 402);
 
-        let redrawn = key_caps(&parts.movie(), &square).unwrap();
+        let redrawn = key_caps(&parts.movie(), &square, false).unwrap();
 
         redrawn_only(&redrawn, |id| id / 100 != 4);
     }
@@ -1243,7 +1273,7 @@ mod tests {
                 .collect();
         }
 
-        let redrawn = key_caps(&parts.movie(), &square).unwrap();
+        let redrawn = key_caps(&parts.movie(), &square, false).unwrap();
 
         for (id, body) in shape_bodies(&redrawn) {
             match id % 100 {
@@ -1260,7 +1290,7 @@ mod tests {
         // Icon 4 places its last shape in a second frame.
         parts.sprites[0].1.insert(2, tag(SHOW_FRAME, &[]));
 
-        let redrawn = key_caps(&parts.movie(), &square).unwrap();
+        let redrawn = key_caps(&parts.movie(), &square, false).unwrap();
 
         redrawn_only(&redrawn, |id| id / 100 != 4);
     }
@@ -1272,7 +1302,7 @@ mod tests {
             .sprites
             .push((100, vec![tag(PLACE_OBJECT_3, &[0, 0, 1, 0])]));
 
-        assert_eq!(key_caps(&parts.movie(), &square), Err(Refusal::Unreadable));
+        assert_eq!(key_caps(&parts.movie(), &square, false), Err(Refusal::Unreadable));
     }
 
     #[test]
@@ -1280,7 +1310,7 @@ mod tests {
         let mut icons = known_icons();
         icons.push((30, vec![1, 2]));
 
-        let redrawn = key_caps(&icon_movie(&icons), &square).unwrap();
+        let redrawn = key_caps(&icon_movie(&icons), &square, false).unwrap();
 
         redrawn_only(&redrawn, |id| id >= 100);
     }
@@ -1295,7 +1325,7 @@ mod tests {
             }
         };
 
-        let redrawn = key_caps(&icon_movie(&known_icons()), &no_arrows).unwrap();
+        let redrawn = key_caps(&icon_movie(&known_icons()), &no_arrows, false).unwrap();
 
         // Icons 4 to 11 are the direction pad's, on the arrow keys.
         redrawn_only(&redrawn, |id| !(4..=11).contains(&(id / 100)));
@@ -1313,8 +1343,8 @@ mod tests {
             }
         };
 
-        let enter = key_caps(&icon_movie(&known_icons()), &only('\u{21B5}')).unwrap();
-        let backspace = key_caps(&icon_movie(&known_icons()), &only('\u{232B}')).unwrap();
+        let enter = key_caps(&icon_movie(&known_icons()), &only('\u{21B5}'), false).unwrap();
+        let backspace = key_caps(&icon_movie(&known_icons()), &only('\u{232B}'), false).unwrap();
 
         redrawn_only(&enter, |id| id / 100 == 30);
         redrawn_only(&backspace, |id| id / 100 == 31);
@@ -1332,7 +1362,7 @@ mod tests {
             square(character)
         };
 
-        key_caps(&icon_movie(&known_icons()), &counting).unwrap();
+        key_caps(&icon_movie(&known_icons()), &counting, false).unwrap();
 
         // Arrows 4, letters 16, "Esc" and "Tab" 5 more, Enter and Backspace 2.
         assert_eq!(asked.get(), 27);
@@ -1496,7 +1526,7 @@ mod tests {
         );
 
         // The replacement definitions include both dynamic-lookup and
-        // original-linkage classes, sharing the same three-style base.
+        // original-linkage classes, sharing the same base of every look.
         let classes = super::LOOKS.map(|style| icon_class(super::alternate_platform(style), 30));
         let mut abc = Abc::new();
         live_classes(
@@ -1513,6 +1543,8 @@ mod tests {
             b"enterFrame",
             b"darner_look.Current",
             b"darnerLook2",
+            b"darnerLook3",
+            b"platform_whlk.input_icons",
         ] {
             assert!(
                 body.windows(word.len()).any(|s| s == word),
@@ -1520,6 +1552,31 @@ mod tests {
                 String::from_utf8_lossy(word)
             );
         }
+    }
+
+    /// A player at the wheel with keyboard driving was shown the left mouse button for the
+    /// gas, which presses nothing there.
+    #[test]
+    fn the_triggers_caps_name_the_gas_and_brake_keys_at_the_wheel() {
+        use super::{driving_keys, labels_for};
+        use darner_core::pad::PadControl as C;
+        let bound = vec![
+            (C::LeftStickUp, vec![b'W']),
+            (C::LeftStickDown, vec![b'S']),
+            (C::RightTrigger, vec![0x01, b'X']),
+            (C::LeftTrigger, vec![0x02, b'Z']),
+            (C::X, vec![0x20]),
+        ];
+        let driving = driving_keys(&bound);
+        let label = |keys: &[(C, Vec<u8>)], c| labels_for(Some(keys), &[c]);
+        assert_eq!(label(&bound, C::RightTrigger), Some(vec!["LMB"]));
+        assert_eq!(label(&driving, C::RightTrigger), Some(vec!["W"]));
+        assert_eq!(label(&driving, C::LeftTrigger), Some(vec!["S"]));
+        for c in [C::LeftStickUp, C::LeftStickDown, C::X] {
+            assert_eq!(label(&driving, c), label(&bound, c), "{c:?}");
+        }
+        // Forward on no key: the trigger's own.
+        assert_eq!(label(&driving_keys(&[(C::RightTrigger, vec![b'X'])]), C::RightTrigger), Some(vec!["X"]));
     }
 
     #[test]
