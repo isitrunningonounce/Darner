@@ -143,6 +143,7 @@ mod light_records;
 mod lighting_passes;
 mod program_text;
 mod rt_mode;
+mod rtcount;
 /// Whether this run's ray tracing is off (F1 > Picture > Ray tracing, or the card's default
 /// where the row keeps no value: off on AMD RX 6000 and on cards of 8 GB or less).
 pub fn ray_tracing_off() -> bool {

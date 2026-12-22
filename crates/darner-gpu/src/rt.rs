@@ -780,7 +780,8 @@ fn count(hash: &str, what: usize) {
         }
     }
 }
-/// Bytes of the layer's own scratch (a rehydrate call's builds) of one call, the most.
+/// Bytes of the layer's own scratch (a rehydrate call's builds, updates the title's scratch is too
+/// small for: [`scratch_from`]) of one call, the most.
 static SCRATCH_MOST: AtomicU64 = AtomicU64::new(0);
 
 /// Why a structure gets no host structure. Those [`header`] and [`describe`] find (a format, a
@@ -865,6 +866,9 @@ struct Structure {
     /// names it. `None` in a slab or a block made whole.
     span: Option<Arc<Span>>,
     top: bool,
+    /// The flags of the full build it stands on, without `PERFORM_UPDATE`: what its updates are
+    /// built with ([`flags_of`]). A copy, compacted or not, has its source's.
+    flags: u32,
     /// Built with `ALLOW_UPDATE`.
     updatable: bool,
     /// A top level: the bottom levels alive when it was built (what its instances may name).
@@ -875,7 +879,7 @@ struct Structure {
     /// A top level: the copies of the bottom levels alive when it was built.
     ranges: Option<Arc<Vec<Arc<Range>>>>,
     /// Built with `ALLOW_COMPACTION` (a clone keeps the flag; a compacted structure is not
-    /// compacted again).
+    /// compacted again, updated or not, unless the title asks an update's size: [`to_compact`]).
     compactable: bool,
     /// Where the card (the CPU for one kept whole, [`kept_whole`]) writes the compacted size of
     /// the full build it stands on (a [`PostBuild`] and its qword), kept through its updates:
@@ -883,7 +887,7 @@ struct Structure {
     /// destination from.
     compacted: Option<(Arc<PostBuild>, u32)>,
     /// An updated structure: where the card (or the CPU) writes its newest update's compacted
-    /// size.
+    /// size. `None` for an update whose size nothing reads ([`to_compact`]).
     updated: Option<(Arc<PostBuild>, u32)>,
 }
 
@@ -2096,6 +2100,7 @@ fn read<T: Copy + Default>(at: u64) -> Option<T> {
 struct Job {
     dest: u64,
     top: bool,
+    /// As the title asks, by [`build_flags`]; what it is built with is [`plan`]'s.
     flags: u32,
     count: u32,
     /// Bottom level: the geometry descriptions (host addresses).
@@ -2165,7 +2170,8 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
                 continue;
             }
             job.posts = posts;
-            size_job(ready, &mut job);
+            let flags = job.flags;
+            size_job(ready, &mut job, flags);
             // An update writes where its source stands and needs the source's bytes (D3D12: "the
             // memory requirement for the output acceleration structure is the same as in the
             // input"), not a full build's: the title updates a compacted structure in the range
@@ -2275,6 +2281,7 @@ pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const 
         return;
     }
     C[C_CALL_REHYDRATES].fetch_add(1, Ordering::Relaxed);
+    crate::rtcount::work(list as crate::object::This);
     #[cfg(not(feature = "diagnostics"))]
     let _ = cpu;
     let mut jobs = Vec::new();
@@ -2294,7 +2301,8 @@ pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const 
         let _ = i;
         if let Some(mut job) = job(dest, d + 8) {
             job.flags &= !0x20;
-            size_job(ready, &mut job);
+            let flags = job.flags;
+            size_job(ready, &mut job, flags);
             #[cfg(feature = "diagnostics")]
             leaf_flags(&job, d, cpu as u64, i);
             jobs.push(job);
@@ -2312,6 +2320,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
     let Some(ready) = ready() else { return };
     const COMPACT: u32 = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT.0 as u32;
     C[C_CALL_COPIES].fetch_add(1, Ordering::Relaxed);
+    crate::rtcount::work(list as crate::object::This);
     if mode != COMPACT && mode != D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_CLONE.0 as u32 {
         C[C_COPY_OTHER_MODE].fetch_add(1, Ordering::Relaxed);
         static SAID: Mutex<Vec<u32>> = Mutex::new(Vec::new());
@@ -2365,7 +2374,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
             gone(m, dest);
             return;
         }
-        let (from_gpu, top, holds) = (from.gpu, from.top, from.holds.clone());
+        let (from_gpu, top, flags, holds) = (from.gpu, from.top, from.flags, from.holds.clone());
         // A compacted structure takes updates as its source did (D3D12 keeps in it what an
         // update needs while ALLOW_UPDATE is set, and an update's output needs its input's
         // bytes: the title updates it in place, in the range of the compacted size) and is not
@@ -2438,6 +2447,11 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         l.keep(&resource);
         keep_span(l, &from_span);
         keep_span(l, &span);
+        if crate::rtcount::on() {
+            let recording = crate::list::recording(list as crate::object::This);
+            crate::rtcount::reads(recording, source);
+            crate::rtcount::wrote(recording, dest);
+        }
         put(
             m,
             dest,
@@ -2448,6 +2462,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
                 lease: None,
                 span,
                 top,
+                flags,
                 updatable,
                 holds,
                 range,
@@ -2567,10 +2582,10 @@ fn job(dest: u64, inputs: u64) -> Option<Job> {
     Some(job)
 }
 
-/// The host's sizes of `job` built in full (an update's scratch beside them), into
+/// The host's sizes of `job` built in full with `flags` (an update's scratch beside them), into
 /// [`Job::info`]: the prebuild of the inputs the build will take, with the addresses the
 /// build sets later (transforms, decoded indices and positions, the instances) present.
-fn size_job(ready: &Ready, job: &mut Job) {
+fn size_job(ready: &Ready, job: &mut Job, flags: u32) {
     let stand_in = ready.empty_gpu;
     let mut geometries = job.geometries.clone();
     for g in job.transforms.iter().map(|t| t.0) {
@@ -2583,7 +2598,7 @@ fn size_job(ready: &Ready, job: &mut Job) {
         geometries[g].Anonymous.Triangles.VertexBuffer.StartAddress = stand_in;
     }
     let instances = if job.top && job.count > 0 { stand_in } else { 0 };
-    let inputs = host_inputs(job.top, job.flags & !0x20, job.count, &geometries, instances);
+    let inputs = host_inputs(job.top, flags & !PERFORM_UPDATE, job.count, &geometries, instances);
     // SAFETY: inputs whose descriptions live through the call; D3D12 reads no address.
     unsafe { ready.device.GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &mut job.info) };
 }
@@ -2652,20 +2667,21 @@ fn header(at: u64) -> Result<Header, Refusal> {
 
 /// The D3D12 build flags the host builds a structure with, from the title's.
 ///
-/// Each distinct set the title asks for is said once in the log, by level. Every structure
-/// is asked for `PREFER_FAST_TRACE` (4) in place of `PREFER_FAST_BUILD` (8), the owner's
-/// choice of 2026-12-13: the card spends longer on a build and less on each ray. The title
-/// asks fast trace of its static structures itself and fast build (or neither) of those it
-/// rebuilds; one pair of runs on an RTX 5070 showed no difference in frame rate (26.2 and
-/// 26.0 fps) and no structure refused for its size. `DARNER_RT_FAST_TRACE=0` passes the
-/// title's flags as they are. The same answer for a prebuild, its build and its updates, as
-/// D3D12 asks of an update's flags.
+/// Each distinct set the title asks for is said once in the log, by level. Unless
+/// `DARNER_RT_FAST_TRACE` says otherwise ([`FastTrace`]), every structure is asked for
+/// `PREFER_FAST_TRACE` (4) in place of `PREFER_FAST_BUILD` (8), the owner's choice of
+/// 2026-12-13: the card spends longer on a build and less on each ray. The title asks fast
+/// trace of its static structures itself and fast build (or neither) of those it rebuilds; one
+/// pair of runs on an RTX 5070 showed no difference in frame rate (26.2 and 26.0 fps) and no
+/// structure refused for its size. A prebuild and its build come through here alike, so the
+/// title is told the sizes of what is built; an update takes the flags of the structure it
+/// updates, whatever this gives for the title's ([`flags_of`]).
 fn build_flags(top: bool, flags: u32) -> u32 {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     static SEEN: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
-    static FAST_TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let fast_trace = *FAST_TRACE.get_or_init(|| std::env::var("DARNER_RT_FAST_TRACE").map_or(true, |v| v.trim() != "0"));
-    let out = if fast_trace { (flags & !0x8) | 0x4 } else { flags };
+    static FAST_TRACE: std::sync::OnceLock<FastTrace> = std::sync::OnceLock::new();
+    let mode = *FAST_TRACE.get_or_init(|| FastTrace::of(std::env::var("DARNER_RT_FAST_TRACE").ok().as_deref()));
+    let out = mode.flags(top, flags);
     let bit = 1u64 << (flags & 0x3F);
     if SEEN[usize::from(top)].fetch_or(bit, Relaxed) & bit == 0 {
         tracing::info!(
@@ -2676,6 +2692,147 @@ fn build_flags(top: bool, flags: u32) -> u32 {
         );
     }
     out
+}
+
+/// Which structures are built for fast tracing whatever the title asks (`DARNER_RT_FAST_TRACE`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FastTrace {
+    /// All of them: unset, `1`, or any other word.
+    All,
+    /// The top levels, which every ray walks and of which a frame builds a few; the bottom
+    /// levels, which a frame builds and updates by the dozen, as the title asks: `top`.
+    Top,
+    /// None: the title's flags as they are, `0`.
+    Title,
+}
+
+impl FastTrace {
+    fn of(value: Option<&str>) -> Self {
+        match value.map(str::trim) {
+            Some("0") => Self::Title,
+            Some(v) if v.eq_ignore_ascii_case("top") => Self::Top,
+            _ => Self::All,
+        }
+    }
+
+    /// The flags a structure is built with where the title asks for `flags`: only which of fast
+    /// trace and fast build is preferred ever differs.
+    fn flags(self, top: bool, flags: u32) -> u32 {
+        if self == Self::All || (self == Self::Top && top) { (flags & !0x8) | 0x4 } else { flags }
+    }
+}
+
+/// `PERFORM_UPDATE`, D3D12's (and the title's build descriptions').
+const PERFORM_UPDATE: u32 = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE.0 as u32;
+
+/// The flags a build asked with `asked` is made with, and whether they are others than its sizes
+/// were asked with ([`size_job`]). `standing`: the flags of the structure at its destination, if
+/// an update can be made of it. D3D12 wants an update's flags to be those of the structure it
+/// updates but for `PERFORM_UPDATE`; the title may build with one preference and update with
+/// another (which fast trace for all hides, as it makes the two the same), so an update takes
+/// the standing structure's. With none to update it is a full build of the flags asked for.
+fn flags_of(asked: u32, standing: Option<u32>) -> (u32, bool) {
+    match standing {
+        Some(built) if asked & PERFORM_UPDATE != 0 => (built | PERFORM_UPDATE, built != asked & !PERFORM_UPDATE),
+        _ => (asked & !PERFORM_UPDATE, false),
+    }
+}
+
+/// Whether a build counts as one to be compacted, given whether it has `ALLOW_COMPACTION`
+/// (`flagged`): any full build. An update only where the structure was one still
+/// (`was`: not compacted since its full build), or where the title asks for the update's size
+/// (`asked`). So the card is not asked the size of an update of a structure already compacted,
+/// which nothing reads, and every size the title asks for is still written.
+fn to_compact(flagged: bool, updating: bool, was: bool, asked: bool) -> bool {
+    flagged && (!updating || was || asked)
+}
+
+/// What a build asked for is made as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Plan {
+    /// The flags the card is given; without `PERFORM_UPDATE`, those its record keeps.
+    flags: u32,
+    /// They are others than the title's sizes were asked with ([`flags_of`]).
+    other: bool,
+    /// Whether its record says it is to be compacted ([`Structure::compactable`]).
+    compactable: bool,
+    /// Whether its compacted size is written. Never where the title's flags have no
+    /// `ALLOW_COMPACTION`.
+    sized: bool,
+}
+
+impl Plan {
+    fn updating(self) -> bool {
+        self.flags & PERFORM_UPDATE != 0
+    }
+
+    /// The flags its record keeps.
+    fn kept(self) -> u32 {
+        self.flags & !PERFORM_UPDATE
+    }
+}
+
+/// The [`Plan`] of a build asked with the flags `asked`, at whose destination stands a structure
+/// an update can be made of with `standing` (its flags, whether it is to be compacted), if one
+/// does; `asks`: the title asks for its compacted size.
+fn plan(asked: u32, standing: Option<(u32, bool)>, asks: bool) -> Plan {
+    let (flags, other) = flags_of(asked, standing.map(|s| s.0));
+    let updating = flags & PERFORM_UPDATE != 0;
+    let was = standing.is_some_and(|s| s.1);
+    let to = |flags: u32| to_compact(flags & ALLOW_COMPACTION != 0, updating, was, asks);
+    Plan { flags, other, compactable: to(flags), sized: to(asked) }
+}
+
+/// Where a build's scratch lies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScratchFrom {
+    /// The title's, at this host address.
+    Title(u64),
+    /// The layer's own buffer of the call.
+    Layer,
+    /// Nowhere: the title's is too small.
+    Short,
+}
+
+/// Where the scratch of a build that needs `need` bytes comes from, given the title's range for
+/// it (host address, bytes; `None` for a rehydrate). An update made with other flags than the
+/// title's ([`flags_of`]) may need more than the title was told such an update takes (`told`,
+/// given for those alone): the layer's then. The range does not say it: the last of a call runs
+/// to the buffer's end, over bytes the title may give another call.
+fn scratch_from(title: Option<(u64, u64)>, need: u64, told: Option<u64>) -> ScratchFrom {
+    match title {
+        Some((at, range)) if need <= range.min(told.unwrap_or(u64::MAX)) => ScratchFrom::Title(at),
+        Some(_) if told.is_none() => ScratchFrom::Short,
+        _ => ScratchFrom::Layer,
+    }
+}
+
+/// The destinations whose structures are not built when the layer's scratch cannot be made,
+/// given each build's destination and whether its scratch was to be the layer's.
+fn unscratched(builds: impl Iterator<Item = (u64, bool)>) -> BTreeSet<u64> {
+    builds.filter(|b| b.1).map(|b| b.0).collect()
+}
+
+/// Whether two ranges (address, bytes) share a byte.
+pub(crate) fn meet(a: (u64, u64), b: (u64, u64)) -> bool {
+    a.0 < b.0 + b.1 && b.0 < a.0 + a.1
+}
+
+/// Ranges written by passes of one call with no barrier between them.
+#[derive(Default)]
+struct Unwaited(Vec<(u64, u64)>);
+
+impl Unwaited {
+    /// A pass is about to write `len` bytes at `at`: whether a barrier goes before it. Before
+    /// the first, for what the list did with the memory earlier, and before one that writes
+    /// bytes written since the last barrier.
+    fn waits(&mut self, at: u64, len: u64) -> bool {
+        if self.0.iter().any(|&r| meet(r, (at, len))) {
+            self.0.clear();
+        }
+        self.0.push((at, len));
+        self.0.len() == 1
+    }
 }
 
 /// A geometry description as the host builds it, from its 56 bytes alone ([`describe`]), and
@@ -3059,7 +3216,7 @@ fn record(list: usize, jobs: Vec<Job>, rehydrate: bool) {
         for (copy, at, len) in &copies {
             copy.refresh(l, *at, *len, Ask::sized(Who::RtRange, *len));
         }
-        let passes = record_jobs(ready, l, jobs, rehydrate);
+        let passes = record_jobs(ready, l, list, jobs, rehydrate);
         if passes {
             // Our passes set the compute root signature and pipeline.
             state.host_compute_lost();
@@ -3188,8 +3345,8 @@ fn decode_reuse_is_limited_to_identical_inputs_in_one_batch() {
     assert_eq!(decode_plan([a].into_iter()).1, [(0, true)]);
 }
 
-/// [`record`] on the host list `l`; whether a pass of ours ran.
-fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool) -> bool {
+/// [`record`] on the host list `l` of the title's list `list`; whether a pass of ours ran.
+fn record_jobs(ready: &Ready, l: &HostList, list: usize, mut jobs: Vec<Job>, rehydrate: bool) -> bool {
     let _zone = darner_tracy::zone!("ray tracing: host structure builds recorded");
     let Ok(l4) = l.list.cast::<ID3D12GraphicsCommandList4>() else { return false };
     place_transforms(l, &mut jobs);
@@ -3272,6 +3429,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     // level's instance array. Entries stay in job-index order for the cursor below.
     type InstanceTable = (ID3D12Resource, Arc<Holds>, Arc<Vec<Arc<Range>>>);
     let mut tables: Vec<(usize, InstanceTable)> = Vec::new();
+    let mut unwaited = Unwaited::default();
     for (k, job) in jobs.iter_mut().enumerate() {
         // (an empty top level has its array too: a list recorded while it was empty binds it, and
         // may run after a build with instances)
@@ -3318,8 +3476,12 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             );
             l.list.SetComputeRootUnorderedAccessView(6, array_gpu);
             // The array may be written again in place: after any dispatch on this list that
-            // read it.
-            l.list.ResourceBarrier(&[uav_barrier_for(&ready.copies._pool)]);
+            // read it, which one barrier before the first pass sees to. The passes themselves
+            // share no bytes they write (each its own array and instance buffer; the counts are
+            // atomic adds) unless two top levels of the call have one array ([`Unwaited`]).
+            if unwaited.waits(array.at, array.len) {
+                l.list.ResourceBarrier(&[uav_barrier_for(&ready.copies._pool)]);
+            }
             l.list.Dispatch(job.count.div_ceil(64), 1, 1);
         }
         l.keep(&ready.counts);
@@ -3344,18 +3506,22 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     // The builds.
     let mut descs = Vec::new();
     // Each build's scratch: the title's (a host address) or a range of the layer's buffer (an
-    // offset in it, for a rehydrate).
+    // offset in it, for a rehydrate; [`scratch_from`]).
     let mut scratch_at: Vec<Result<u64, u64>> = Vec::new();
     let mut scratch_len = 0u64;
     // The bottom levels' copies to write (job, range).
     let mut writes: Vec<(usize, Arc<Range>)> = Vec::new();
-    // A qword of the call's post-build buffer for each structure built with ALLOW_COMPACTION
-    // (one taken by a structure skipped below stays unused).
-    let post = {
-        let compactable = jobs.iter().filter(|j| j.flags & ALLOW_COMPACTION != 0).count() as u64;
-        (compactable > 0).then(|| post_build(compactable)).flatten()
-    };
+    // The call's post-build buffer, a qword for each structure whose compacted size is written
+    // ([`Plan::sized`]): made at the first of them, for as many as there can be. The inner `None`:
+    // it could not be made.
+    let most_slots = jobs.iter().filter(|j| j.flags & ALLOW_COMPACTION != 0).count() as u64;
+    let mut post: Option<Option<Arc<PostBuild>>> = None;
     let mut slots = 0u32;
+    // For the report: this recording of the title's list, and the bottom levels' destinations and
+    // the ranges of the title's scratch they use.
+    let counting = crate::rtcount::on();
+    let recording = if counting { crate::list::recording(list as crate::object::This) } else { 0 };
+    let (mut dests, mut used) = (Vec::new(), Vec::new());
     // The top levels built (dest, buffer, address, span, holds): the heap slots that show them
     // ([`shown_built`]), once the builds are recorded.
     #[allow(clippy::type_complexity)]
@@ -3375,24 +3541,31 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 continue;
             }
             // The structure mapped there now (its level, whether it takes updates, its size,
-            // buffer and address, its range of a slab): the map is not locked over the host's
-            // calls below.
+            // buffer and address, its range of a slab, its flags, whether it is to be compacted):
+            // the map is not locked over the host's calls below.
             let mapped = map_read()
                 .as_ref()
                 .and_then(|m| m.get(&job.dest))
-                .map(|s| (s.top, s.updatable, s.size, s.resource.clone(), s.gpu, s.lease.clone()));
-            let mut flags = job.flags;
-            let update = flags & 0x20 != 0;
-            if update && !mapped.as_ref().is_some_and(|s| s.0 == job.top && s.1) {
+                .map(|s| (s.top, s.updatable, s.size, s.resource.clone(), s.gpu, s.lease.clone(), s.flags, s.compactable));
+            // (its flags and whether it is to be compacted, where an update can be made of it)
+            let standing = mapped.as_ref().filter(|s| s.0 == job.top && s.1).map(|s| (s.6, s.7));
+            if job.flags & PERFORM_UPDATE != 0 && standing.is_none() {
                 C[C_UPDATE_WITHOUT].fetch_add(1, Ordering::Relaxed);
-                flags &= !0x20;
+            }
+            let plan = plan(job.flags, standing, !job.posts.is_empty());
+            let (flags, updating) = (plan.flags, plan.updating());
+            // (the update scratch the title was told, and the sizes of what is built now)
+            let told = plan.other.then_some(job.info.UpdateScratchDataSizeInBytes);
+            if plan.other {
+                size_job(ready, job, flags);
+            }
+            if plan.sized && post.is_none() {
+                post = Some(post_build(most_slots));
             }
             // SAFETY: a live buffer.
             let instance_descs = instances.map_or(0, |t| unsafe { t.0.GetGPUVirtualAddress() });
             let inputs = host_inputs(job.top, flags, job.count, &job.geometries, instance_descs);
             let info = job.info;
-            let updating = flags & 0x20 != 0;
-            let compactable = flags & ALLOW_COMPACTION != 0;
             // (buffer, address, the structure's range of a slab) it is built into. One the
             // title allocated: at its destination, in its block ([`placed`]), the console's
             // structure the same bytes; an update is in place there. A rehydrate's (a prebuilt
@@ -3430,16 +3603,21 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 }
             }
             let need = if updating { info.UpdateScratchDataSizeInBytes } else { info.ScratchDataSizeInBytes };
-            match job.scratch {
+            match scratch_from(job.scratch, need, told) {
                 // (an update the layer makes a full build needs the full build's scratch, more
                 // than the title gave it)
-                Some((_, range)) if need > range => {
+                ScratchFrom::Short => {
                     C[C_SCRATCH_SHORT].fetch_add(1, Ordering::Relaxed);
                     gone(m, job.dest);
                     continue;
                 }
-                Some((at, _)) => scratch_at.push(Ok(at)),
-                None => {
+                ScratchFrom::Title(at) => {
+                    scratch_at.push(Ok(at));
+                    if counting && !job.top {
+                        used.push((at, need));
+                    }
+                }
+                ScratchFrom::Layer => {
                     scratch_at.push(Err(scratch_len));
                     scratch_len += need.max(1).next_multiple_of(256);
                 }
@@ -3494,20 +3672,23 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 range
             };
             // Its compacted size's qword.
-            let slot = post.as_ref().filter(|_| compactable).map(|p| {
+            let slot = post.as_ref().and_then(Option::as_ref).filter(|_| plan.sized).map(|p| {
                 slots += 1;
                 (p.clone(), slots - 1)
             });
             let at = slot.as_ref().map(|s| s.1);
             // One kept whole ([`kept_whole`]), built in full or updated: its compacted size is
             // its full size (the prebuild's), written here and not asked of the card, so the
-            // title sizes its compaction copy's destination to that and the copy is a clone.
-            if let (true, Some((p, s))) = (sized_here(slot.is_some(), flags, keeps_whole), &slot) {
+            // title sizes its compaction copy's destination to that and the copy is a clone. The
+            // same for an update of a structure built without ALLOW_COMPACTION whose size the
+            // title asks for all the same: the size it has ([`written_here`]).
+            if let (true, Some((p, s))) = (written_here(slot.is_some(), flags, keeps_whole), &slot) {
+                let whole = if flags & ALLOW_COMPACTION != 0 { info.ResultDataMaxSizeInBytes } else { size };
                 // SAFETY: the mapping of the call's post-build buffer, a qword a compactable
                 // build; no query writes this one, and it is written under the map's lock
                 // before `put` below (a compaction copy reads it from the map).
                 unsafe {
-                    std::ptr::write_volatile(p.data.cast::<u64>().add(*s as usize), info.ResultDataMaxSizeInBytes)
+                    std::ptr::write_volatile(p.data.cast::<u64>().add(*s as usize), whole)
                 };
             }
             if job.top {
@@ -3530,11 +3711,12 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                     lease,
                     span,
                     top: job.top,
+                    flags: plan.kept(),
                     updatable: flags & ALLOW_UPDATE != 0,
                     holds,
                     range,
                     ranges,
-                    compactable,
+                    compactable: plan.compactable,
                     compacted,
                     updated,
                 },
@@ -3556,6 +3738,23 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 _ => C_BUILDS,
             };
             C[counter].fetch_add(1, Ordering::Relaxed);
+            if counting {
+                use crate::rtcount::{N, add};
+                if job.top {
+                    add(N::Tops, 1);
+                    add(N::Instances, u64::from(job.count));
+                } else {
+                    let triangles: u64 = job.geometries.iter().map(|g| u64::from(triangles_of(g))).sum();
+                    let (n, of) = if updating { (N::Refits, N::RefitTriangles) } else { (N::Builds, N::BuildTriangles) };
+                    add(n, 1);
+                    add(of, triangles);
+                    dests.push((job.dest, size));
+                }
+                add(N::OtherFlags, u64::from(plan.other));
+                add(N::Unasked, u64::from(job.flags & ALLOW_COMPACTION != 0 && !plan.sized));
+                let elsewhere = crate::rtcount::wrote(recording, job.dest);
+                add(N::Elsewhere, u64::from(updating && elsewhere));
+            }
             #[cfg(feature = "diagnostics")]
             if job.top {
                 let described = Arc::new(std::mem::take(&mut job.described));
@@ -3596,24 +3795,38 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             }
         }
     }
+    if counting && !rehydrate {
+        if !dests.is_empty() {
+            crate::rtcount::bottoms(list, recording, &dests, &used);
+        }
+        if !tops.is_empty() {
+            crate::rtcount::work(list as crate::object::This);
+        }
+    }
+    let post = post.flatten().filter(|_| slots > 0);
+    // The layer's scratch, for a rehydrate call's builds and the updates of [`scratch_from`].
+    SCRATCH_MOST.fetch_max(scratch_len, Ordering::Relaxed);
+    let scratch = (scratch_len > 0)
+        .then(|| buffer(scratch_len, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, "ray tracing scratch"))
+        .flatten();
+    if scratch_len > 0 && scratch.is_none() {
+        // The structures that were to use it are mapped but not built this time: they are taken
+        // out, with all that is recorded for them below. Those with the title's scratch are built.
+        let lost = unscratched(descs.iter().zip(&scratch_at).map(|((_, k, _), at)| (jobs[*k].dest, at.is_err())));
+        {
+            let mut m = map();
+            for &dest in &lost {
+                m.as_mut().and_then(|m| gone(m, dest));
+            }
+        }
+        (descs, scratch_at) =
+            descs.into_iter().zip(scratch_at).filter(|((_, k, _), _)| !lost.contains(&jobs[*k].dest)).unzip();
+        writes.retain(|(k, _)| !lost.contains(&jobs[*k].dest));
+        tops.retain(|t| !lost.contains(&t.0));
+    }
     if descs.is_empty() {
         return passes;
     }
-    // The layer's scratch, for a rehydrate call's builds.
-    SCRATCH_MOST.fetch_max(scratch_len, Ordering::Relaxed);
-    let scratch = if scratch_len == 0 {
-        None
-    } else {
-        let Some(scratch) = buffer(scratch_len, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, "ray tracing scratch") else {
-            // The structures stay mapped but unbuilt this time: they are taken out.
-            let mut m = map();
-            for (_, k, _) in &descs {
-                m.as_mut().and_then(|m| gone(m, jobs[*k].dest));
-            }
-            return passes;
-        };
-        Some(scratch)
-    };
     // SAFETY: a live buffer.
     let base = scratch.as_ref().map_or(0, |s| unsafe { s.GetGPUVirtualAddress() });
     // One barrier for the builds and the copies of the positions: both read what shaders
@@ -3648,7 +3861,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 Ok(title) => title,
                 Err(offset) => base + offset,
             };
-            let info = slot.filter(|_| !sized_here(true, desc.Inputs.Flags.0 as u32, keeps_whole)).map(|s| D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC {
+            let info = slot.filter(|_| !written_here(true, desc.Inputs.Flags.0 as u32, keeps_whole)).map(|s| D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC {
                 DestBuffer: post_gpu + 8 * u64::from(s),
                 InfoType: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE,
             });
@@ -3764,6 +3977,13 @@ fn kept_whole(updatable: bool, wine: bool, nvidia: bool) -> bool {
 /// whole (`whole`, given whether it takes updates: [`keeps_whole`]).
 fn sized_here(slot: bool, flags: u32, whole: impl FnOnce(bool) -> bool) -> bool {
     slot && whole(flags & ALLOW_UPDATE != 0)
+}
+
+/// Whether the CPU writes the compacted size of a build with these flags that has a qword for it
+/// (`slot`): [`sized_here`], and one without `ALLOW_COMPACTION`, of which D3D12 takes no such
+/// query (an update of a structure built without it: [`flags_of`]).
+fn written_here(slot: bool, flags: u32, whole: impl FnOnce(bool) -> bool) -> bool {
+    (slot && flags & ALLOW_COMPACTION == 0) || sized_here(slot, flags, whole)
 }
 
 /// Why a compaction copy is made as a clone, each counted.
@@ -5665,5 +5885,174 @@ mod barrier_after_copies_tests {
     #[test]
     fn other_vendors_under_wine_put_none() {
         assert!(!barrier_after_copies(true, true, false));
+    }
+}
+
+#[cfg(test)]
+mod build_flags_tests {
+    use super::{
+        ALLOW_COMPACTION, ALLOW_UPDATE, FastTrace, PERFORM_UPDATE, Plan, ScratchFrom, Unwaited, flags_of, meet, plan,
+        scratch_from, to_compact, unscratched, written_here,
+    };
+
+    /// The sets the title is seen to ask for, bottom and top.
+    const BOTTOM: [u32; 9] = [0x1, 0x6, 0x7, 0x9, 0xa, 0xb, 0x14, 0x29, 0x2b];
+    const TOP: [u32; 2] = [0x0, 0x4];
+
+    #[test]
+    fn the_variable_names_all_the_top_levels_or_none() {
+        for all in [None, Some("1"), Some(""), Some("yes")] {
+            assert_eq!(FastTrace::of(all), FastTrace::All, "{all:?}");
+        }
+        assert_eq!(FastTrace::of(Some(" 0 ")), FastTrace::Title);
+        assert_eq!(FastTrace::of(Some("top")), FastTrace::Top);
+        assert_eq!(FastTrace::of(Some("Top")), FastTrace::Top);
+    }
+
+    #[test]
+    fn the_split_leaves_bottom_levels_as_the_title_asks_and_forces_top_levels() {
+        for f in BOTTOM {
+            assert_eq!(FastTrace::Top.flags(false, f), f);
+            assert_eq!(FastTrace::Title.flags(false, f), f);
+            assert_eq!(FastTrace::All.flags(false, f), (f & !0x8) | 0x4);
+        }
+        for f in TOP {
+            assert_eq!(FastTrace::Top.flags(true, f), 0x4);
+            assert_eq!(FastTrace::All.flags(true, f), 0x4);
+            assert_eq!(FastTrace::Title.flags(true, f), f);
+        }
+    }
+
+    /// What the record of a structure made by `p` offers the next build at its place.
+    fn record(p: Plan) -> Option<(u32, bool)> {
+        (p.flags & ALLOW_UPDATE != 0).then_some((p.kept(), p.compactable))
+    }
+
+    #[test]
+    fn built_updated_compacted_and_updated_in_all_settings() {
+        for mode in [FastTrace::All, FastTrace::Top, FastTrace::Title] {
+            // The title builds with 0x7 and updates with 0x2b.
+            let (full, update) = (mode.flags(false, 0x7), mode.flags(false, 0x2b));
+            let other = mode != FastTrace::All;
+            let built = plan(full, None, true);
+            assert_eq!(built, Plan { flags: 0x7, other: false, compactable: true, sized: true }, "{mode:?}");
+            // Not compacted yet: its size is still asked of the card.
+            let updated = plan(update, record(built), false);
+            assert_eq!(updated, Plan { flags: 0x27, other, compactable: true, sized: true }, "{mode:?}");
+            // The compaction copy keeps the flags and is not to be compacted again.
+            let mut standing = record(updated).map(|(flags, _)| (flags, false));
+            for _ in 0..2 {
+                let next = plan(update, standing, false);
+                assert_eq!(next, Plan { flags: 0x27, other, compactable: false, sized: false }, "{mode:?}");
+                assert_eq!(next.kept(), 0x7);
+                standing = record(next);
+            }
+            // The title asks an update's size all the same: written.
+            assert!(plan(update, standing, true).sized);
+            // Built again in its place: a structure like the first.
+            assert_eq!(plan(full, standing, true), built);
+        }
+    }
+
+    #[test]
+    fn a_structure_built_and_updated_for_fast_build_is_so_only_where_the_title_is_followed() {
+        for (mode, flags) in [(FastTrace::All, 0x27), (FastTrace::Top, 0x2b), (FastTrace::Title, 0x2b)] {
+            let built = plan(mode.flags(false, 0xb), None, true);
+            let updated = plan(mode.flags(false, 0x2b), record(built), false);
+            assert_eq!((updated.flags, updated.other), (flags, false), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn an_update_of_a_structure_that_takes_none_is_a_full_build_as_asked() {
+        let built = plan(0x6, None, true);
+        let next = plan(0x2b, record(built), false);
+        assert_eq!(next, Plan { flags: 0xb, other: false, compactable: true, sized: true });
+        assert!(!next.updating());
+    }
+
+    #[test]
+    fn a_size_asked_of_an_update_whose_structure_has_no_compaction_is_written_and_it_stays_uncompacted() {
+        let built = plan(0x5, None, false);
+        let updated = plan(0x2b, record(built), true);
+        assert_eq!(updated, Plan { flags: 0x25, other: true, compactable: false, sized: true });
+        // By the CPU: no query may be attached to it.
+        assert!(written_here(updated.sized, updated.flags, |_| false));
+    }
+
+    #[test]
+    fn only_the_structures_without_a_scratch_are_not_built() {
+        let lost = unscratched([(1, false), (2, true), (3, false), (4, true)].into_iter());
+        assert_eq!(lost.into_iter().collect::<Vec<_>>(), [2, 4]);
+        assert!(unscratched([(1, false)].into_iter()).is_empty());
+    }
+
+    #[test]
+    fn an_update_with_nothing_to_update_and_a_full_build_keep_what_was_asked() {
+        assert_eq!(flags_of(0x2b, None), (0xb, false));
+        assert_eq!(flags_of(0xb, Some(0x7)), (0xb, false));
+        assert_eq!(flags_of(0x2b, Some(0xb)), (0x2b, false));
+    }
+
+    #[test]
+    fn a_compacted_structures_updates_ask_no_size_and_an_uncompacted_ones_do() {
+        // Built, updated, compacted, updated twice.
+        let built = to_compact(true, false, false, true);
+        assert!(built);
+        let updated = to_compact(true, true, built, false);
+        assert!(updated);
+        let compacted = false;
+        let first = to_compact(true, true, compacted, false);
+        assert!(!first);
+        assert!(!to_compact(true, true, first, false));
+        // Built again there: compacted again.
+        assert!(to_compact(true, false, first, false));
+    }
+
+    #[test]
+    fn a_size_the_title_asks_for_is_always_written() {
+        for updating in [false, true] {
+            for was in [false, true] {
+                assert!(to_compact(true, updating, was, true));
+                assert!(!to_compact(false, updating, was, true));
+            }
+        }
+        // By the CPU where the structure's own flags take no query, else by the card.
+        assert!(written_here(true, ALLOW_UPDATE | PERFORM_UPDATE, |_| false));
+        assert!(!written_here(true, ALLOW_UPDATE | ALLOW_COMPACTION, |_| false));
+        assert!(written_here(true, ALLOW_UPDATE | ALLOW_COMPACTION, |updatable| updatable));
+        assert!(!written_here(false, ALLOW_UPDATE, |_| true));
+    }
+
+    #[test]
+    fn a_scratch_too_small_is_refused_unless_the_layer_changed_the_flags() {
+        let title = Some((0x1000, 512));
+        assert_eq!(scratch_from(title, 512, None), ScratchFrom::Title(0x1000));
+        assert_eq!(scratch_from(title, 513, None), ScratchFrom::Short);
+        assert_eq!(scratch_from(title, 512, Some(512)), ScratchFrom::Title(0x1000));
+        assert_eq!(scratch_from(title, 513, Some(1024)), ScratchFrom::Layer);
+        // In the range, but more than the title was told: the bytes behind may be another's.
+        assert_eq!(scratch_from(title, 512, Some(256)), ScratchFrom::Layer);
+        assert_eq!(scratch_from(None, 1, None), ScratchFrom::Layer);
+    }
+
+    #[test]
+    fn ranges_meet_where_they_share_a_byte() {
+        assert!(meet((0, 16), (15, 1)));
+        assert!(meet((8, 4), (0, 16)));
+        assert!(!meet((0, 16), (16, 16)));
+        assert!(!meet((16, 16), (0, 16)));
+    }
+
+    #[test]
+    fn instance_passes_wait_once_and_again_where_an_array_repeats() {
+        let mut u = Unwaited::default();
+        assert!(u.waits(0, 64));
+        assert!(!u.waits(64, 64));
+        assert!(!u.waits(256, 64));
+        assert!(u.waits(64, 64));
+        // (behind that barrier the others are free again)
+        assert!(!u.waits(0, 64));
+        assert!(u.waits(32, 64));
     }
 }

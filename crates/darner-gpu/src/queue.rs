@@ -769,6 +769,11 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
         let lists = unsafe { std::slice::from_raw_parts(lists, count as usize) };
         darner_tracy::title_thread_name("title: submits");
         let _zones = crate::submitzones::enter(crate::submitzones::Place::Queue);
+        if crate::rtcount::on() {
+            for &list in lists {
+                crate::rtcount::submitted(crate::list::recording(list));
+            }
+        }
         #[cfg(feature = "diagnostics")]
         crate::passes::submitted(
             this as usize,

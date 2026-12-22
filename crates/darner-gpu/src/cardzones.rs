@@ -1106,6 +1106,7 @@ pub(crate) fn report() {
         draws.join("; ")
     );
     crate::framewaits::report(frames);
+    crate::rtcount::report(frames);
     crate::tablefill::report(frames);
     crate::twins::report(frames);
     crate::host::preludes::report(frames);

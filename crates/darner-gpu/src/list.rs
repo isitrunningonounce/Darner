@@ -136,6 +136,28 @@ struct List {
     /// (`cut` / `end_at_write`) preserve the event stack on the replacement host
     /// list and excess `EndEvent`s consume overflowed `BeginEvent`s first.
     open_events: std::sync::Mutex<OpenEvents>,
+    /// Which recording this is, of all lists' ([`next_recording`]): another from each reset on.
+    recording: u64,
+}
+
+/// A number no recording of a list has had; from 1.
+fn next_recording() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The number of the recording the title's list `this` holds; 0 if it is not one of ours.
+pub(crate) fn recording(this: This) -> u64 {
+    if this.is_null() {
+        return 0;
+    }
+    // SAFETY: as in [`with_recording`]: an object whose first field is its function table.
+    let table = unsafe { this.cast::<*const ()>().read() };
+    if table != LIST_FUNCTIONS.0.as_ptr().cast() && table != NEWER_LIST_FUNCTIONS.0.as_ptr().cast() {
+        return 0;
+    }
+    // SAFETY: one of our lists, by its table; the title does not reset it meanwhile.
+    unsafe { (*this.cast::<List>()).recording }
 }
 
 #[derive(Default)]
@@ -154,6 +176,7 @@ impl OpenEvents {
 impl Drop for List {
     fn drop(&mut self) {
         crate::dlssfg::discard_recording(std::ptr::from_ref(self).cast());
+        crate::rtcount::dropped(self.recording);
     }
 }
 
@@ -974,6 +997,7 @@ fn new_list(
         worked: std::sync::atomic::AtomicBool::new(false),
         syncs: std::sync::atomic::AtomicU32::new(0),
         open_events: std::sync::Mutex::new(OpenEvents::default()),
+        recording: next_recording(),
     });
     object::hand_out(LIST, list, iid, &LIST_IIDS, out)
 }
@@ -1029,6 +1053,7 @@ extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT
         // SAFETY: the title passes one of our lists, and neither records
         // into it nor submits it during its reset.
         let list = unsafe { &mut *this.cast_mut().cast::<List>() };
+        crate::rtcount::dropped(std::mem::replace(&mut list.recording, next_recording()));
         list.earlier.clear();
         list.gate.clear();
         list.taken.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -1132,6 +1157,7 @@ const UAV_BARRIER: Barrier = Barrier {
 /// Returns the console's barrier "actions" (none).
 extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> u32 {
     let _zone = darner_tracy::zone_fine!("list: barrier");
+    crate::rtcount::barriers(this, u64::from(count));
     if let Some(list) = host_list(this)
         && !barriers.is_null()
     {
@@ -1305,9 +1331,12 @@ extern "system" fn copy_buffer_region(
         && let Some(to) = buffer_range(dst, dst_offset, len)
         && let Some(from) = buffer_range(src, src_offset, len)
         && !crate::rt::size_copied(list, to as usize, from as usize, len)
-        && !copy_owned(list, to as u64, from as u64, len)
     {
-        list.defer_copy(to, from, len as usize, crate::host::StepFrom::CopyRegion);
+        // (a compacted size's read-back above records nothing: not counted)
+        crate::rtcount::work(this);
+        if !copy_owned(list, to as u64, from as u64, len) {
+            list.defer_copy(to, from, len as usize, crate::host::StepFrom::CopyRegion);
+        }
     }
 }
 
@@ -1327,6 +1356,7 @@ fn unlike(dst: This, src: This) -> bool {
 
 extern "system" fn copy_resource(this: This, dst: This, src: This) {
     let _zone = darner_tracy::zone_fine!("list: copy resource");
+    crate::rtcount::work(this);
     let Some(list) = host_list(this) else {
         return;
     };
@@ -1386,6 +1416,7 @@ extern "system" fn copy_texture_region(
     source_box: *const [u32; 6],
 ) {
     let _zone = darner_tracy::zone_fine!("list: copy texture region");
+    crate::rtcount::work(this);
     use windows::Win32::Graphics::Direct3D12::{D3D12_BOX, D3D12_TEXTURE_COPY_LOCATION};
     use windows::core::Interface;
     const FOOTPRINT: u32 = 1;
@@ -1735,6 +1766,7 @@ extern "system" fn resolve(
     format: u32,
 ) {
     let _zone = darner_tracy::zone_fine!("list: resolve");
+    crate::rtcount::work(this);
     if let Some(list) = host_list(this)
         && let (Some(to), Some(from)) = (
             crate::resource::host_resource(dst),
@@ -1804,6 +1836,7 @@ extern "system" fn clear_rtv(
     rects: *const Rect,
 ) {
     let _zone = darner_tracy::zone_fine!("list: clear");
+    crate::rtcount::work(this);
     let (Some(list), Some(record)) = (host_list(this), crate::descriptor::rtv_record(handle))
     else {
         return;
@@ -1854,6 +1887,7 @@ extern "system" fn clear_dsv(
     rects: *const Rect,
 ) {
     let _zone = darner_tracy::zone_fine!("list: clear");
+    crate::rtcount::work(this);
     use windows::Win32::Graphics::Direct3D12::D3D12_CLEAR_FLAGS;
     let (Some(list), Some(record)) = (host_list(this), crate::descriptor::dsv_record(handle))
     else {
@@ -1899,6 +1933,7 @@ extern "system" fn clear_dsv(
 /// are title memory, copied at submission like buffer copies (if mapped).
 extern "system" fn copy_memory(this: This, dst: u64, src: u64, len: u64, _flags: u32) {
     let _zone = darner_tracy::zone_fine!("list: copy memory");
+    crate::rtcount::work(this);
     if let Some(list) = host_list(this)
         && dst != 0
         && src != 0
@@ -2085,6 +2120,7 @@ extern "system" fn sync_cache(this: This, flags: u32, control: u32, _address: u6
 /// The wait for earlier work of the pipeline syncs ([`sync_cache`]): a
 /// global barrier ALL / COMMON to ALL / COMMON (`crate::barriers::sync_wait`).
 extern "system" fn sync_wait(this: This, flags: u32, control: u32, _address: u64, _size: u64) {
+    crate::rtcount::barriers(this, 1);
     if !this.is_null() {
         // SAFETY: the title passes one of our lists.
         unsafe { &*this.cast::<List>() }.syncs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -2358,26 +2394,26 @@ mod state {
         first_instance: u32,
     ) {
         let _zone = darner_tracy::zone_fine!("list: draw");
-        super::count_draw();
+        super::count_draw(this);
         with_state(this, |list, s| {
             s.draw(list, vertices, instances, first, first_instance)
         });
     }
     pub(super) extern "system" fn dispatch(this: This, x: u32, y: u32, z: u32) {
         let _zone = darner_tracy::zone_fine!("list: dispatch");
-        super::count_dispatch();
+        super::count_dispatch(this);
         with_state(this, |list, s| s.dispatch(list, x, y, z, false));
     }
     /// `DispatchX`; `threads`: x, y and z count threads.
     pub(super) fn dispatch_x(this: This, x: u32, y: u32, z: u32, threads: bool) {
-        super::count_dispatch();
+        super::count_dispatch(this);
         with_state(this, |list, s| s.dispatch(list, x, y, z, threads));
     }
     /// `DispatchMesh(x, y, z)` (the PC method of List6); the title's mesh
     /// programs take `x` groups only.
     pub(super) extern "system" fn dispatch_mesh(this: This, x: u32, y: u32, z: u32) {
         let _zone = darner_tracy::zone_fine!("list: mesh dispatch");
-        super::count_draw();
+        super::count_draw(this);
         if y * z != 1 {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| tracing::warn!(x, y, z, "mesh dispatches: one with y or z groups; only x is run (said once)"));
@@ -2395,7 +2431,7 @@ mod state {
         _payload: u64,
     ) {
         let _zone = darner_tracy::zone_fine!("list: mesh dispatch");
-        super::count_draw();
+        super::count_draw(this);
         if indirect != 0 {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| tracing::warn!("mesh dispatches: an indirect one dropped (said once)"));
@@ -2412,14 +2448,15 @@ mod state {
         first_instance: u32,
     ) {
         let _zone = darner_tracy::zone_fine!("list: draw");
-        super::count_draw();
+        super::count_draw(this);
         with_state(this, |list, s| {
             s.draw_indexed(list, indices, instances, first, base, first_instance)
         });
     }
 }
 
-fn count_draw() {
+fn count_draw(this: This) {
+    crate::rtcount::work(this);
     // Only the debug report of attempted commands reads these counters.
     // Leave the native-frame and optional card timing measurements alone.
     if cfg!(feature = "diagnostics") { DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
@@ -2445,7 +2482,7 @@ extern "system" fn execute_indirect(
     count_offset: u64,
 ) {
     let _zone = darner_tracy::zone_fine!("list: ExecuteIndirect");
-    count_draw();
+    count_draw(this);
     let Some((stride, args)) = crate::signature::layout(signature) else {
         return;
     };
@@ -2496,7 +2533,8 @@ pub(crate) fn take_indirect() -> u64 {
     INDIRECT.swap(0, std::sync::atomic::Ordering::Relaxed)
 }
 static INDIRECT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-fn count_dispatch() {
+fn count_dispatch(this: This) {
+    crate::rtcount::work(this);
     if cfg!(feature = "diagnostics") { DISPATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
 }
 static DRAWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -2596,6 +2634,7 @@ impl ValueWait {
 
 fn wait_for(this: This, address: u64, comparison: u32, reference: u64, mask: Option<u32>) {
     let _zone = darner_tracy::zone_fine!("list: wait for a memory value");
+    crate::rtcount::work(this);
     let wait = ValueWait {
         address,
         comparison,
@@ -2652,6 +2691,7 @@ extern "system" fn wait_value64(
 /// which are in the layouts the title states (`crate::barriers`).
 extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
     let _zone = darner_tracy::zone_fine!("list: barrier groups");
+    crate::rtcount::barriers(this, u64::from(count));
     // Diagnostics: counted.
     #[cfg(feature = "diagnostics")]
     if count > 0 {
@@ -2713,6 +2753,7 @@ extern "system" fn write64(this: This, address: u64, value: u64, _flush: u32, fl
 fn write_value(this: This, address: u64, what: Written, bytes: usize) {
     if address != 0 && crate::host::late() && host_list(this).is_some() && waited(address, bytes) {
         crate::queues::write(crate::queues::WRITE_WAITED);
+        crate::rtcount::work(this);
         end_at_write(this, address, what, bytes);
         return;
     }
@@ -3101,6 +3142,7 @@ mod pix_table_tests {
             worked: std::sync::atomic::AtomicBool::new(false),
             syncs: std::sync::atomic::AtomicU32::new(0),
             open_events: std::sync::Mutex::new(OpenEvents::default()),
+            recording: next_recording(),
         })
     }
 
