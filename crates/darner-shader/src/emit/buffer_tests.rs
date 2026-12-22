@@ -1803,6 +1803,437 @@ mod gpu {
         assert!(all_uniform(&handles), "{handles:?}");
     }
 
+    /// SOP2 `op sdst, ssrc0, ssrc1` (sources by operand code: 128 + n the integer n).
+    const fn sop2(op: u32, sdst: u32, ssrc0: u32, ssrc1: u32) -> u32 {
+        0x8000_0000 | op << 23 | sdst << 16 | ssrc1 << 8 | ssrc0
+    }
+    /// VOP2 `op vdst, src0, v<vsrc1>`.
+    const fn vop2(op: u32, vdst: u32, src0: u32, vsrc1: u32) -> u32 {
+        op << 25 | vdst << 17 | vsrc1 << 9 | src0
+    }
+    /// VOPC `v_cmp_gt_u32 vcc_lo, s<n>, v0`.
+    const fn v_cmp_gt_v0(n: u32) -> u32 {
+        0x7C00_0000 | 0xC4 << 17 | n
+    }
+    const S_ADD_U32: u32 = 0x00;
+    const S_OR_B32: u32 = 0x10;
+    const S_LSHL_B32: u32 = 0x1E;
+    const V_ADD_NC_U32: u32 = 0x25;
+    const V_READFIRSTLANE_B32: u16 = 0x002;
+    /// `s_or_b32 m0, s20, s23; s_sendmsg GS_ALLOC_REQ`.
+    const ALLOC_REQ: [u32; 2] = [sop2(S_OR_B32, 124, 20, 23), 0xBF90_0009];
+
+    /// A console mesh program of 128 threads (four waves of 32), at most 128 vertices and 128
+    /// primitives, that draws a strip over the target. User data: four root constants in
+    /// `s8..s11`, a table of one buffer in `s12`. The thread's number is in `v0` and its wave's
+    /// first in `s4`; `counts` then makes the vertex count in `s20` and the primitive count in
+    /// `s21`, thread 0 sends them, thread n exports primitive n if it is below `s21` and vertex
+    /// n if it is below `s20`.
+    fn mesh_words(counts: &[u32]) -> Vec<u32> {
+        let mut words = vec![s_mov_b32(13, 0x80)];
+        // v_mbcnt_lo_u32_b32 v0, -1, 0
+        words.extend([0xD765_0000, 193 | 128 << 9]);
+        // s_bfe_u32 s4, s3, 0x40018 (the wave's index); s_lshl_b32 s4, s4, 5
+        words.extend([sop2(0x27, 4, 3, 255), 0x0004_0018, sop2(S_LSHL_B32, 4, 4, 133)]);
+        words.push(vop2(V_ADD_NC_U32, 0, 4, 0));
+        words.extend_from_slice(counts);
+        words.extend([v_cmp_eq_v0(0), s_and_saveexec_vcc(22), s_cbranch_execz(3)]);
+        words.push(sop2(S_LSHL_B32, 23, 21, 140));
+        words.extend(ALLOC_REQ);
+        words.push(s_or_exec(22));
+        // v6 = v0 | (v0 + 1) << 10 | (v0 + 2) << 20
+        words.extend([vop2(V_ADD_NC_U32, 6, 129, 0), vop2(0x1A, 6, 138, 6), vop2(V_ADD_NC_U32, 7, 130, 0)]);
+        words.extend([vop2(0x1A, 7, 148, 7), vop2(0x1C, 6, 256 + 6, 7), vop2(0x1C, 6, 256 + 6, 0)]);
+        // the position: x = v0 / 64 - 1, y = 1 or -1 (v0 odd or even), z = 0, w = 1
+        words.extend([vop1(0x006, 1, vgpr(0)), vop2(0x08, 1, 255, 1), 0x3C80_0000, vop2(0x03, 1, 243, 1)]);
+        words.extend([vop2(0x1B, 2, 129, 0), vop1(0x006, 2, vgpr(2)), vop2(0x08, 2, 244, 2), vop2(0x03, 2, 243, 2)]);
+        words.extend([vop1(0x001, 3, 128), vop1(0x001, 4, 242)]);
+        // exp prim v6; exp pos0 v1, v2, v3, v4 done
+        words.extend([v_cmp_gt_v0(21), s_and_saveexec_vcc(22), 0xF800_0141, 6, s_or_exec(22)]);
+        words.extend([v_cmp_gt_v0(20), s_and_saveexec_vcc(22), 0xF800_08CF, 0x0403_0201, s_or_exec(22)]);
+        words.push(S_ENDPGM);
+        words
+    }
+
+    /// `words` as [`mesh_words`]' program, translated as `emit` does with `DARNER_MESH_EXACT`
+    /// `on` or not, and validated where `dxil.dll` is: the shader, the `dx.op` calls it made,
+    /// and what became of its counts (`exact`, or why it keeps the maxima).
+    fn mesh_shader(words: &[u32], on: bool) -> (HostShader, Vec<String>, &'static str) {
+        let native = NativeProgram {
+            stage: HwStage::Ms,
+            wave64: false,
+            vgprs: 8,
+            layout: vec![
+                RootParam { root: RootType::Constants, table_offset_dwords: 0, sgprs: 4, base_register: 0, user_data: 0, slot: 0 },
+                RootParam { root: RootType::Table, table_offset_dwords: 0, sgprs: 1, base_register: 0, user_data: 4, slot: 1 },
+            ],
+            used: vec![UsedResource {
+                kind: ResourceType::Srv,
+                root: RootType::Table,
+                table_offset_dwords: 0,
+                lower_bound: 0,
+                stride: 0,
+                dwords: 4,
+                user_data: 4,
+                slot: 1,
+            }],
+            io: StageIo::Ms(crate::native::MeshIo {
+                outputs: Vec::new(),
+                clip_cntl: 0,
+                threads: 128,
+                max_vertices: 128,
+                max_primitives: 128,
+                topology: 2,
+                lds_bytes: 4,
+            }),
+            code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        };
+        // The output signature: one element, the position (float4 in row 0).
+        let mut position: Vec<u8> = [1u32, 8, 0, 40, 0, 1, 3, 0, 0xF, 0].iter().flat_map(|w| w.to_le_bytes()).collect();
+        position.extend_from_slice(b"SV_Position\0");
+        let c = crate::dxbc::Container {
+            digest: [0; 16],
+            version: (0, 0),
+            size: 0,
+            parts: vec![crate::dxbc::Part { fourcc: crate::dxbc::FourCC::OSG1, offset: 0, data: &position }],
+            raw: &[],
+        };
+        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+        let st = structure::structure(&p).expect("structure");
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+        let io = io::raise(&p, &native).expect("io::raise");
+        super::super::meshexact::OUTCOME.set("off");
+        let was = super::super::TEST_MESH_EXACT.replace(Some(on));
+        let (shader, ops) =
+            super::super::shader::recording(|| super::super::emit(&c, &native, &p, &st, &io, &res).expect("emit"));
+        super::super::TEST_MESH_EXACT.set(was);
+        if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
+            let mut copy = shader.dxil.clone();
+            v.validate(&mut copy).expect("DXIL validation failed");
+        }
+        (shader, ops, super::super::meshexact::OUTCOME.get())
+    }
+
+    /// Counts straight from user data.
+    fn counts_of_user_data() -> Vec<u32> {
+        vec![s_mov_b32(20, 8), s_mov_b32(21, 9)]
+    }
+
+    /// Counts loaded by the group's number (`v5` through a first-lane read), as a meshlet's
+    /// header is: scalar loads from the table's buffer.
+    fn counts_of_the_groups_record() -> Vec<u32> {
+        let mut c = vec![vop1(V_READFIRSTLANE_B32, 6, vgpr(5)), sop2(S_LSHL_B32, 7, 6, 130)];
+        c.extend_from_slice(&s_load_dwordx4(16, 12));
+        c.extend_from_slice(&s_buffer_load_at(0x08, 20, 16, 6));
+        c.extend_from_slice(&s_buffer_load_at(0x08, 21, 16, 7));
+        c
+    }
+
+    /// The vertex count of one of two user-data dwords, by a branch on a third.
+    fn counts_joined(test: u32) -> Vec<u32> {
+        vec![
+            s_mov_b32(20, 8),
+            s_mov_b32(21, 9),
+            // s_cmp_eq_u32 s<test>, 0; s_cbranch_scc1 over the move
+            0xBF00_0000 | 0x06 << 16 | 128 << 8 | test,
+            0xBF80_0000 | 5 << 16 | 1,
+            s_mov_b32(20, 10),
+        ]
+    }
+
+    /// Counts every thread of the group makes alike are the ones the host is given: one call,
+    /// before any output is written.
+    #[test]
+    fn a_mesh_program_sends_its_own_counts_where_the_group_has_them_alike() {
+        let through_vgprs = vec![
+            vop1(0x001, 1, sgpr(8)),
+            vop2(V_ADD_NC_U32, 1, 129, 1),
+            vop1(V_READFIRSTLANE_B32, 20, vgpr(1)),
+            s_mov_b32(21, 9),
+        ];
+        // v_cmp_eq_u32 vcc, 0, v2 of a user-data dword; v_cndmask_b32 v1, s9, v1, vcc
+        let selected = vec![
+            vop1(0x001, 1, sgpr(8)),
+            vop1(0x001, 2, sgpr(10)),
+            0x7C00_0000 | 0xC2 << 17 | 2 << 9 | 128,
+            vop2(0x01, 1, 9, 1),
+            vop1(V_READFIRSTLANE_B32, 20, vgpr(1)),
+            s_mov_b32(21, 9),
+        ];
+        for (name, counts) in [
+            ("user data", counts_of_user_data()),
+            ("the group's record", counts_of_the_groups_record()),
+            ("a join by user data", counts_joined(11)),
+            ("a first-lane read of a uniform VGPR", through_vgprs),
+            ("a select by a uniform compare", selected),
+        ] {
+            let words = mesh_words(&counts);
+            let (exact, ops, outcome) = mesh_shader(&words, true);
+            assert_eq!(outcome, "exact", "{name}");
+            assert_eq!(ops.iter().filter(|o| *o == "setMeshOutputCounts").count(), 1, "{name}: {ops:?}");
+            let call = ops.iter().position(|o| o == "setMeshOutputCounts");
+            let write = ops.iter().position(|o| o == "emitIndices" || o.starts_with("storeVertexOutput"));
+            assert!(call < write, "{name}: {ops:?}");
+            assert_ne!(exact.dxil, mesh_shader(&words, false).0.dxil, "{name}");
+        }
+    }
+
+    /// Counts that may differ between two threads or waves of the group, or that are not made
+    /// where every lane goes before any export: the translation of the switch off, byte for byte.
+    #[test]
+    fn a_mesh_program_whose_counts_are_not_the_groups_keeps_the_maxima() {
+        let primitives = s_mov_b32(21, 9);
+        let not_alike = "counts not the group's";
+        // a VGPR some lanes write anew: v_cmp_eq_u32 vcc, 0, v0 and EXEC around the write
+        let mut part_written = vec![vop1(0x001, 1, sgpr(8)), v_cmp_eq_v0(0), s_and_saveexec_vcc(22)];
+        part_written.extend([vop1(0x001, 1, sgpr(10)), s_or_exec(22), vop1(V_READFIRSTLANE_B32, 20, vgpr(1)), primitives]);
+        // v_mov_b32 v1, 0; ds_read_b32 v2, v1
+        let shared = vec![vop1(0x001, 1, 128), 0x36 << 26 | 0x36 << 18, 2 << 24 | 1, vop1(V_READFIRSTLANE_B32, 20, vgpr(2)), primitives];
+        // v_cndmask_b32 v1, 3, v1, vcc by v_cmp_eq_u32 vcc, 0, v0
+        let selected = vec![v_cmp_eq_v0(0), vop1(0x001, 1, 128), vop2(0x01, 1, 131, 1), vop1(V_READFIRSTLANE_B32, 20, vgpr(1)), primitives];
+        let mut twice = counts_of_user_data();
+        twice.extend([sop2(S_LSHL_B32, 23, 21, 140), ALLOC_REQ[0], ALLOC_REQ[1]]);
+        let mut exported = counts_of_user_data();
+        exported.extend([vop1(0x001, 6, 128), 0xF800_0141, 6]);
+        for (name, counts, why) in [
+            ("the wave's index", vec![sop2(S_ADD_U32, 20, 8, 4), primitives], not_alike),
+            ("the first lane's thread number", vec![vop1(V_READFIRSTLANE_B32, 20, vgpr(0)), primitives], not_alike),
+            ("a join by the wave's index", counts_joined(4), not_alike),
+            ("a VGPR written in some lanes", part_written, not_alike),
+            ("group-shared memory", shared, not_alike),
+            ("a select by a lane mask", selected, not_alike),
+            ("two requests", twice, "requests"),
+            ("an export before the request", exported, "export not behind"),
+        ] {
+            let words = mesh_words(&counts);
+            let (on, _, outcome) = mesh_shader(&words, true);
+            assert_eq!(outcome, why, "{name}");
+            let (off, _, outcome) = mesh_shader(&words, false);
+            assert_eq!(outcome, "off", "{name}");
+            assert!(on.dxil == off.dxil, "{name}: not the translation of the switch off");
+        }
+    }
+
+    /// The strip of [`mesh_words`] with each pair of counts, drawn on the hardware and on WARP
+    /// with the program's own counts and with the maxima: the same picture; and where the device
+    /// counts mesh primitives, it is given the program's number of them, not 128.
+    #[test]
+    fn a_mesh_programs_own_counts_draw_what_the_maxima_draw() {
+        let words = mesh_words(&counts_of_user_data());
+        let (exact, _, outcome) = mesh_shader(&words, true);
+        assert_eq!(outcome, "exact");
+        let maxima = mesh_shader(&words, false).0;
+        // Counts, and those drawn with the maxima for the same picture: fewer primitives where
+        // the last ones name vertices past the count (the maxima form draws them from vertices
+        // nobody wrote; the console's program never sends such counts). The last are past the
+        // declared maxima.
+        let cases = [
+            ([128, 126], [128, 126]),
+            ([66, 64], [66, 64]),
+            ([40, 64], [40, 38]),
+            ([3, 1], [3, 1]),
+            ([33, 0], [33, 0]),
+            ([0, 0], [0, 0]),
+            ([0, 5], [0, 0]),
+            ([200, 300], [128, 126]),
+        ];
+        let _one = super::super::host::GPU_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut ran = 0;
+        for (label, warp) in [("hardware", false), ("warp", true)] {
+            let host = match device(warp) {
+                Ok(host) => host,
+                Err(e) => {
+                    eprintln!("no SM 6.6 {label} device ({e}); skipped");
+                    continue;
+                }
+            };
+            let mut tier = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
+            // SAFETY: the structure the feature names, with its size.
+            let known = unsafe {
+                host.device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, (&raw mut tier).cast(), size_of_val(&tier) as u32)
+            };
+            if known.is_err() || tier.MeshShaderTier == D3D12_MESH_SHADER_TIER_NOT_SUPPORTED {
+                eprintln!("no mesh shaders on the {label} device; skipped");
+                continue;
+            }
+            for (case, plain) in cases {
+                let [a, b] = [(&exact, case), (&maxima, plain)]
+                    .map(|(s, counts)| draw_mesh(&host, s, counts).unwrap_or_else(|e| panic!("{label} {case:?}: {e}")));
+                assert!(a.0 == b.0, "{label} {case:?}: another picture");
+                let drawn = a.0.iter().filter(|&&w| w == 0).count();
+                assert_eq!(drawn > 0, case[0] >= 3 && case[1] > 0, "{label} {case:?}: {drawn} pixels");
+                eprintln!("{label} {case:?}: {drawn} pixels, mesh primitives {:?} against {:?}", a.1, b.1);
+                if let (Some(own), Some(most)) = (a.1, b.1) {
+                    let want = if case[0] == 0 { 0 } else { u64::from(case[1].min(128)) };
+                    assert_eq!((own, most), (GROUPS * want, GROUPS * 128), "{label} {case:?}");
+                }
+            }
+            ran += 1;
+        }
+        assert!(ran > 0, "no device with mesh shaders");
+    }
+
+    /// Thread groups [`draw_mesh`] dispatches.
+    const GROUPS: u64 = 3;
+
+    /// Draws `shader` ([`mesh_shader`]) with `counts` in its first two root constants on `host`,
+    /// [`GROUPS`] groups, over a target of 128 x 128 pixels cleared to 1, with a pixel shader
+    /// that writes 0. The red of every pixel, and the primitives the mesh shader gave out where
+    /// the device counts them.
+    fn draw_mesh(host: &Host, shader: &HostShader, counts: [u32; 2]) -> Result<(Vec<u32>, Option<u64>), String> {
+        const SIDE: u32 = 128;
+        const PITCH: u32 = SIDE * 16;
+        let err = |e: windows::core::Error| e.message().to_string();
+        let ps = super::super::host::stub_ps();
+        let (root, pso) = host.mesh_pipeline(shader, &ps)?;
+        let device = &host.device;
+        // SAFETY: D3D12 calls on live objects with valid descriptions; the list's resources
+        // outlive its execution (waited for below).
+        unsafe {
+            let queue: ID3D12CommandQueue = device
+                .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })
+                .map_err(err)?;
+            let alloc: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).map_err(err)?;
+            let list: ID3D12GraphicsCommandList6 =
+                device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &alloc, None).map_err(err)?;
+            let desc = D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                Width: u64::from(SIDE),
+                Height: SIDE,
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                ..Default::default()
+            };
+            let props = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+            let mut target: Option<ID3D12Resource> = None;
+            device
+                .CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_RENDER_TARGET, None, &mut target)
+                .map_err(err)?;
+            let target = target.ok_or("no target")?;
+            let targets: ID3D12DescriptorHeap = device
+                .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                    Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+                    NumDescriptors: 1,
+                    ..Default::default()
+                })
+                .map_err(err)?;
+            let rtv = targets.GetCPUDescriptorHandleForHeapStart();
+            device.CreateRenderTargetView(&target, None, rtv);
+            // (the root signature indexes both heaps: both must be bound)
+            let [views, samplers] = [D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER].map(|kind| {
+                device
+                    .CreateDescriptorHeap::<ID3D12DescriptorHeap>(&D3D12_DESCRIPTOR_HEAP_DESC {
+                        Type: kind,
+                        NumDescriptors: 1,
+                        Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                        NodeMask: 0,
+                    })
+                    .map_err(err)
+            });
+            let zeros = buffer(device, 1 << 16, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON);
+            let back = buffer(device, u64::from(PITCH * SIDE), D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+            let counted = buffer(device, 256, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+            let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS9::default();
+            let known = device.CheckFeatureSupport(
+                D3D12_FEATURE_D3D12_OPTIONS9,
+                (&raw mut options).cast(),
+                size_of_val(&options) as u32,
+            );
+            let mut queries: Option<ID3D12QueryHeap> = None;
+            if known.is_ok() && options.MeshShaderPipelineStatsSupported.as_bool() {
+                let desc = D3D12_QUERY_HEAP_DESC { Type: D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS1, Count: 1, NodeMask: 0 };
+                device.CreateQueryHeap(&desc, &mut queries).map_err(err)?;
+            }
+            // Kept until the fence below: a list does not hold its heaps.
+            let (view_heap, sampler_heap) = (views?, samplers?);
+            list.SetDescriptorHeaps(&[Some(view_heap.clone()), Some(sampler_heap.clone())]);
+            list.SetGraphicsRootSignature(&root);
+            list.SetPipelineState(&pso);
+            let mut ud = vec![0u32; shader.user_data_dwords().max(1) as usize];
+            for u in &shader.user_data {
+                if u.root == RootType::Constants {
+                    ud[u.index as usize] = counts.get(u.dword as usize).copied().unwrap_or(0);
+                }
+            }
+            list.SetGraphicsRoot32BitConstants(0, ud.len() as u32, ud.as_ptr().cast(), 0);
+            // Root views after the two stages' user data; every one reads zeros.
+            let views = shader.root_cbvs.iter().map(|&r| (r, 0)).chain(shader.root_srvs.iter().map(|&r| (r, 1)));
+            let views: std::collections::BTreeSet<(u8, u8)> = views.collect();
+            for (k, &(_, kind)) in views.iter().enumerate() {
+                match kind {
+                    0 => list.SetGraphicsRootConstantBufferView(2 + k as u32, zeros.GetGPUVirtualAddress()),
+                    _ => list.SetGraphicsRootShaderResourceView(2 + k as u32, zeros.GetGPUVirtualAddress()),
+                }
+            }
+            list.RSSetViewports(&[D3D12_VIEWPORT { Width: SIDE as f32, Height: SIDE as f32, MaxDepth: 1.0, ..Default::default() }]);
+            list.RSSetScissorRects(&[windows::Win32::Foundation::RECT { left: 0, top: 0, right: SIDE as i32, bottom: SIDE as i32 }]);
+            list.OMSetRenderTargets(1, Some(&rtv), false, None);
+            list.ClearRenderTargetView(rtv, &[1.0; 4], None);
+            if let Some(q) = &queries {
+                list.BeginQuery(q, D3D12_QUERY_TYPE_PIPELINE_STATISTICS1, 0);
+            }
+            list.DispatchMesh(GROUPS as u32, 1, 1);
+            if let Some(q) = &queries {
+                list.EndQuery(q, D3D12_QUERY_TYPE_PIPELINE_STATISTICS1, 0);
+                list.ResolveQueryData(q, D3D12_QUERY_TYPE_PIPELINE_STATISTICS1, 0, 1, &counted, 0);
+            }
+            list.ResourceBarrier(&[transition(&target, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+            // (borrowed pointers the locations never release)
+            let from = D3D12_TEXTURE_COPY_LOCATION {
+                pResource: std::mem::transmute_copy(&target),
+                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            };
+            let to = D3D12_TEXTURE_COPY_LOCATION {
+                pResource: std::mem::transmute_copy(&back),
+                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                    PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                        Offset: 0,
+                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                            Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+                            Width: SIDE,
+                            Height: SIDE,
+                            Depth: 1,
+                            RowPitch: PITCH,
+                        },
+                    },
+                },
+            };
+            list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
+            list.Close().map_err(err)?;
+            queue.ExecuteCommandLists(&[Some(list.cast().map_err(err)?)]);
+            let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).map_err(err)?;
+            queue.Signal(&fence, 1).map_err(err)?;
+            let start = std::time::Instant::now();
+            while fence.GetCompletedValue() < 1 {
+                if let Err(e) = device.GetDeviceRemovedReason() {
+                    return Err(format!("device removed: {e}"));
+                }
+                if start.elapsed().as_secs() > 60 {
+                    return Err("the draw did not complete".to_owned());
+                }
+                std::thread::yield_now();
+            }
+            let mut p = std::ptr::null_mut();
+            back.Map(0, None, Some(&mut p)).map_err(err)?;
+            let red = std::slice::from_raw_parts(p.cast::<[u32; 4]>(), (SIDE * SIDE) as usize).iter().map(|t| t[0]).collect();
+            back.Unmap(0, None);
+            let mut primitives = None;
+            if queries.is_some() {
+                counted.Map(0, None, Some(&mut p)).map_err(err)?;
+                primitives = Some((*p.cast::<D3D12_QUERY_DATA_PIPELINE_STATISTICS1>()).MSPrimitives);
+                counted.Unmap(0, None);
+            }
+            Ok((red, primitives))
+        }
+    }
+
     /// A wave64 program on a wave32 host, in a group of one console wave and of two: each
     /// console wave is two host waves, and such programs go through the forms of their own
     /// (`emit_forms`), so the skip is not taken wave-wide. Each lane keeps its own descriptor

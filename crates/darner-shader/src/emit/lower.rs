@@ -728,6 +728,11 @@ struct Lower<'a> {
     console_lanes: bool,
     /// Mesh: the thread index in the group (made in the entry block).
     flat: Option<V>,
+    /// Mesh: where the program's own counts are and go (`DARNER_MESH_EXACT`,
+    /// [`super::meshexact::plan`]); none where it declares its maxima.
+    mesh_plan: Option<super::meshexact::Plan>,
+    /// Mesh: the program's own vertex and primitive counts, once given to the host.
+    mesh_counts: Option<(V, V)>,
     /// Mesh: IR blocks whose `s_barrier` is left out.
     no_barrier: HashSet<usize>,
     /// A group barrier before every LDS access (a console wave run as two host waves), but where
@@ -3238,7 +3243,14 @@ impl<'a> Lower<'a> {
             }
         }
         let mut no_barrier = HashSet::new();
+        let mut mesh_plan = None;
         if let StageIo::Ms(ms) = &x.native.io {
+            if super::mesh_exact() {
+                let plan = super::meshexact::plan(p, x.st, x.io, GS_ALLOC_REQ);
+                #[cfg(test)]
+                super::meshexact::OUTCOME.set(plan.as_ref().err().copied().unwrap_or("exact"));
+                mesh_plan = plan.ok();
+            }
             s.prims = x.prims.clone();
             s.threads = Some([ms.threads, 1, 1]);
             s.lds_dwords = ms.lds_bytes.div_ceil(4);
@@ -3374,6 +3386,8 @@ impl<'a> Lower<'a> {
             halves,
             wave_base: None,
             flat: None,
+            mesh_plan,
+            mesh_counts: None,
             no_barrier,
             half_outputs: &fixed.half_outputs,
             mask_data: match x.native.stage {
@@ -4129,6 +4143,9 @@ impl<'a> Lower<'a> {
                 i += 1;
             }
             self.close_span();
+            if let Some(plan) = self.mesh_plan.filter(|plan| plan.block == b) {
+                self.mesh_counts_at(plan).map_err(|w| unsupported(0, w))?;
+            }
             self.mask_ok = self.mask_data == MaskData::Console;
             if self.lds_meet.as_ref().is_some_and(|(_, meet)| meet[b].exit) {
                 let left = self.lds_left.exit.get(b).copied().unwrap_or(false);
@@ -6927,12 +6944,13 @@ impl<'a> Lower<'a> {
 
     /// Mesh: the counts and the primitives no lane exports. The console's
     /// counts come from one lane's allocation request, which DXIL cannot
-    /// express (one call, dominating every output write).
-    // shortcut: the counts are the declared maxima and each lane first culls
-    // its primitive (all indices 0, zero area), so primitives past the
-    // program's count are culled and vertices past it unused; this costs
-    // the host the unused vertex and primitive slots. Pass the program's own
-    // counts if that shows in frame time.
+    /// express (one call, dominating every output write). A program whose
+    /// counts are known to be the whole group's sends those, further down
+    /// ([`Self::mesh_counts_at`]).
+    // shortcut: for any other program the counts are the declared maxima and
+    // each lane first culls its primitive (all indices 0, zero area), so
+    // primitives past the program's count are culled and vertices past it
+    // unused; this costs the host the unused vertex and primitive slots.
     fn mesh_prologue(&mut self, mut mesh: super::shader::Mesh) -> Result<(), Why> {
         let threads = self.s.threads.expect("mesh")[0];
         if mesh.topology != 2 {
@@ -6958,6 +6976,9 @@ impl<'a> Lower<'a> {
             // refuse them here if one hangs.
             self.s.mesh = Some(mesh);
         }
+        if self.mesh_plan.is_some() {
+            return Ok(());
+        }
         let e = self.s.entry;
         let void = self.s.t.void;
         let (v, p) = (
@@ -6966,6 +6987,65 @@ impl<'a> Lower<'a> {
         );
         self.s
             .op(e, "setMeshOutputCounts", Attr::NoUnwind, void, 168, &[v, p]);
+        self.mesh_cull_all(mesh, p, false);
+        Ok(())
+    }
+
+    /// Mesh, at the exit of the plan's block, which every lane runs once before any export
+    /// ([`super::meshexact`]): the program's own counts to the host, no more than the declared
+    /// maxima, and the culls below them.
+    fn mesh_counts_at(&mut self, plan: super::meshexact::Plan) -> Result<(), Why> {
+        let mesh = self.s.mesh.ok_or("mesh counts outside a mesh program")?;
+        let counts = (self.i32_of(plan.vertices), self.i32_of(plan.primitives));
+        let c = self.cur;
+        let void = self.s.t.void;
+        let (most_v, most_p, z) = (
+            self.s.m.i32(mesh.max_vertices),
+            self.s.m.i32(mesh.max_primitives),
+            self.s.m.i32(0),
+        );
+        let (Ok(v), Ok(p)) = counts else {
+            // the lowering has no value for them: the maxima after all
+            #[cfg(test)]
+            super::meshexact::OUTCOME.set("count value missing");
+            self.s
+                .op(c, "setMeshOutputCounts", Attr::NoUnwind, void, 168, &[most_v, most_p]);
+            self.mesh_cull_all(mesh, most_p, false);
+            return Ok(());
+        };
+        let fits = self.s.m.cmp(c, pred::IULT, v, most_v);
+        let v = self.s.m.select(c, fits, v, most_v);
+        let fits = self.s.m.cmp(c, pred::IULT, p, most_p);
+        let p = self.s.m.select(c, fits, p, most_p);
+        // (no primitive without a vertex: a culled one names vertex 0)
+        let none = self.s.m.cmp(c, pred::EQ, v, z);
+        let p = self.s.m.select(c, none, z, p);
+        self.s
+            .op(c, "setMeshOutputCounts", Attr::NoUnwind, void, 168, &[v, p]);
+        self.mesh_counts = Some((v, p));
+        self.mesh_cull_all(mesh, p, true);
+        Ok(())
+    }
+
+    /// Mesh: `guard` and, with the program's own counts, that this lane's vertex (`primitive`:
+    /// its primitive) is below them: a write past the counts is undefined on the host.
+    fn mesh_within(&mut self, guard: Option<V>, flat: V, primitive: bool) -> Option<V> {
+        let Some((v, p)) = self.mesh_counts else {
+            return guard;
+        };
+        let c = self.cur;
+        let within = self.s.m.cmp(c, pred::IULT, flat, if primitive { p } else { v });
+        Some(match guard {
+            Some(g) => self.s.m.bin(c, Bin::And, g, within),
+            None => within,
+        })
+    }
+
+    /// Mesh: culls every primitive below the count `p` given to the host, before any lane
+    /// exports its own. `own`: `p` is the program's own count, not the declared maximum.
+    fn mesh_cull_all(&mut self, mesh: super::shader::Mesh, p: V, own: bool) {
+        let threads = self.s.threads.expect("mesh")[0];
+        let void = self.s.t.void;
         let flat = self.mesh_thread();
         let z = self.s.m.i32(0);
         // Every primitive of the declared count starts culled, also those
@@ -6981,7 +7061,7 @@ impl<'a> Lower<'a> {
                 let past = self.s.m.i32(pass * threads);
                 self.s.m.bin(self.cur, Bin::Add, flat, past)
             };
-            let guard = ((pass + 1) * threads > mesh.max_primitives)
+            let guard = (own || (pass + 1) * threads > mesh.max_primitives)
                 .then(|| self.s.m.cmp(self.cur, pred::IULT, index, p));
             let at = self.begin_guarded(guard);
             self.s.op(
@@ -6994,7 +7074,6 @@ impl<'a> Lower<'a> {
             );
             self.end_guarded(at, &[]);
         }
-        Ok(())
     }
 
     /// Mesh: the thread's index in the group, which is its vertex and
@@ -16013,6 +16092,7 @@ impl<'a> Lower<'a> {
             } else {
                 guard
             };
+            let mesh_guard = self.mesh_within(mesh_guard, flat, primitive);
             self.begin_guarded(mesh_guard)
         } else {
             None
@@ -16095,6 +16175,7 @@ impl<'a> Lower<'a> {
         } else {
             guard
         };
+        let guard = self.mesh_within(guard, flat, true);
         let at = self.begin_guarded(guard);
         let c = self.cur;
         let z = self.s.m.i32(0);
@@ -16114,6 +16195,11 @@ impl<'a> Lower<'a> {
             if let Some(n) = written {
                 let n = self.s.m.i32(n);
                 let past = self.s.m.cmp(c, pred::IUGE, i, n);
+                culled = self.s.m.bin(c, Bin::Or, culled, past);
+            }
+            // (likewise one past the program's own vertex count)
+            if let Some((v, _)) = self.mesh_counts {
+                let past = self.s.m.cmp(c, pred::IUGE, i, v);
                 culled = self.s.m.bin(c, Bin::Or, culled, past);
             }
             *slot = i;

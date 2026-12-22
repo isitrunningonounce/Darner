@@ -110,6 +110,7 @@ mod counted;
 pub mod host;
 mod lower;
 mod made;
+mod meshexact;
 mod own_bits;
 mod postfx;
 mod rect;
@@ -395,6 +396,26 @@ pub fn rooted_constants() -> bool {
 pub fn rooted_lists() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("DARNER_ROOT_LISTS").map_or(true, |v| v.trim() != "0"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// For tests on this thread: [`mesh_exact`], whatever the environment says.
+    pub(crate) static TEST_MESH_EXACT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// `DARNER_MESH_EXACT` (on; `0` or `off` turns it off, [`on_by_default`]): a mesh program
+/// whose vertex and primitive counts are provably one pair for its whole thread group gives
+/// the host those counts; any other, and every one with `0`, the declared maxima
+/// ([`meshexact`]). The console draws the program's counts alone, so the picture is the same.
+/// Part of the translation: the shader cache keys on it ([`crate::SWITCHES`]).
+pub(crate) fn mesh_exact() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_MESH_EXACT.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| on_by_default(std::env::var("DARNER_MESH_EXACT").ok().as_deref()))
 }
 
 /// `DARNER_SHADER_NONUNIFORM_HELPER` (#1118): whether a pixel program's heap handle whose
