@@ -272,4 +272,13 @@
     // whole-wave masks intact while keeping their `stripped_gone` / `idle_lds_reads` fallback.
     (0x7168_dd78_1ca7_efb9, Rule::WaveWide),
     (0xd2b1_69b8_2f67_ec5b, Rule::WaveWide),
+    // The local shadow tile classifier (8 x 8 threads, one console wave):
+    // the classifier of the ray-traced local shadows at medium and above, one thread per 2 x 2
+    // tiles. Without a rule it comes out one form per half wave on 32-lane hosts. With the rule
+    // after it, from Vodka (megafist-dragon's report there; the paired route is nerofrizzy's).
+    (0x2620_6188_6907_2a85, Rule::LanePairs),
+    // The screen-space-only local shadow trace (8 x 8 threads, one tile per console wave), on
+    // the same path. 0x1308-0x1330: `s_bcnt1_i32_b64` of VCC choose the whole tile's path; a
+    // half wave would choose for its four rows alone.
+    (0xeb9a_057a_81d1_8c42, Rule::WaveWide),
 ]

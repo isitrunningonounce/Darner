@@ -57,4 +57,5 @@
     0xeae3498e6553afa8, // The raster classification's list counts
     0xe798cc38df9dabc0, // The light map propagation
     0xf8f50ab85e7b10bb, // The draw batch builder
+    0xeb9a057a81d18c42, // The screen-space-only local shadow trace (full resolution)
 ]
