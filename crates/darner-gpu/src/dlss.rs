@@ -58,6 +58,7 @@ use crate::object::This;
 pub(crate) mod rr;
 pub mod neural;
 pub mod framewarp;
+mod sr_idle;
 pub use crate::draw::set_reflection_routes;
 pub use rr::set_reflection_quality;
 
@@ -1371,6 +1372,32 @@ fn remake_step(
     }
 }
 
+/// Ray Reconstruction drew `dispatch`: Super Resolution's feature, which only stands by, is given
+/// up on a card short of memory ([`sr_idle`]). Lists still submitted hold their own share.
+fn give_back_idle_sr(ctx: &Context, dispatch: u64) {
+    if sr_idle::always() {
+        return;
+    }
+    let idle = || sr_idle::IDLE.lock().unwrap_or_else(|e| e.into_inner());
+    if ctx.feature.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+        return;
+    }
+    let now = Instant::now();
+    // Without the card's figures the feature stays.
+    let room = || {
+        let figures = crate::host::host_if_initialized().and_then(|h| h.video_memory());
+        figures.is_none_or(|[budget, used, ..]| sr_idle::room(budget, used))
+    };
+    if !idle().drew(dispatch, now, room) {
+        return;
+    }
+    // The last share calls NGX: dropped outside the lock.
+    let old = ctx.feature.lock().unwrap_or_else(|e| e.into_inner()).take();
+    drop(old);
+    idle().released(now);
+    tracing::info!("DLSS: Super Resolution's feature released while Ray Reconstruction draws");
+}
+
 /// A context the title made.
 struct Context {
     flags: u32,
@@ -2284,6 +2311,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                     list.hold(Box::new((rr_feature, guides._held)));
                     if succeeded(result) {
                         rr::took(true);
+                        give_back_idle_sr(ctx, dispatch);
                         EVALUATED.fetch_add(1, Relaxed);
                         RESETS.fetch_add(u64::from(rr_reset), Relaxed);
                         code = FFX_OK;
@@ -2406,6 +2434,9 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                     *refused = made.is_none().then_some(asked);
                     let feature = made.map(Arc::new);
                     *slot = feature.clone();
+                    if feature.is_some() {
+                        sr_idle::IDLE.lock().unwrap_or_else(|e| e.into_inner()).made(Instant::now());
+                    }
                     (feature, old)
                 }
             }
