@@ -1864,7 +1864,7 @@ fn make_feature(
         render = format_args!("{}x{}", render[0], render[1]),
         output = format_args!("{}x{}", output[0], output[1]),
         perf_quality = quality,
-        preset = preset_name(ngx.preset),
+        preset = preset_name(if render == output { dlaa_preset(ngx.preset) } else { ngx.preset }),
         flags = format_args!("{flags:#x}"),
         "DLSS: feature made"
     );
