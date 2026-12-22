@@ -2164,6 +2164,14 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
         let d = descs as u64 + i * 80;
         let Some(dest) = read::<u64>(d).filter(|&a| a != 0) else { continue };
         let posts = post_asks(d);
+        if crate::rt_mode::off()
+            && let Ok(h) = header(d + 8)
+            && stands_empty(h.top, !posts.is_empty(), bottoms_alive())
+        {
+            map().as_mut().and_then(|m| gone(m, dest));
+            crate::rt_mode::kept(crate::rt_mode::Kept::Top);
+            continue;
+        }
         if let Some(mut job) = job(dest, d + 8) {
             if crate::rt_mode::off() && !job.top {
                 crate::rt_mode::kept(crate::rt_mode::Kept::Build);
@@ -2194,6 +2202,30 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
         }
     }
     record(list, jobs, false);
+}
+
+/// Whether, with ray tracing off, the build of a structure (a `top` level or not) is left out
+/// and the empty top level stands for it ([`structure`]): for a top level while no bottom level
+/// is alive (`bottoms`). Each of its instances would name none, which D3D12 takes as inactive,
+/// so no ray could tell the two apart. Not where the title asks for its size (`asked`): the
+/// answer comes from the build.
+fn stands_empty(top: bool, asked: bool, bottoms: bool) -> bool {
+    top && !asked && !bottoms
+}
+
+/// Whether a bottom level has a host structure now.
+fn bottoms_alive() -> bool {
+    let map = map_read();
+    map.as_ref().is_some_and(|m| m.values().any(|s| !s.top))
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_top_level_with_nothing_to_find_is_left_out() {
+    assert!(stands_empty(true, false, false));
+    assert!(!stands_empty(true, false, true), "a bottom level is alive: its instances may name it");
+    assert!(!stands_empty(true, true, false), "the title waits for its size");
+    assert!(!stands_empty(false, false, false), "a bottom level");
 }
 
 /// The scratch the title gave the build of the structure at `dest`: its address `at` in the
