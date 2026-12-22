@@ -774,6 +774,9 @@ struct Lower<'a> {
     /// (the first, and how many per console wave), and the reads already fetched with an
     /// earlier one of their block, by IR block and machine offset ([`Self::lane_reads`]).
     batch_slots: Option<(u32, u32)>,
+    /// With `exchange` and `DARNER_PAIRED_LANE_READS`: how far past a console wave's exchange dwords
+    /// ([`Self::exchange_pair`]) its second pair lies ([`Self::exchange_two`]).
+    second_pair: Option<u32>,
     lane_batch: HashMap<(usize, usize), V>,
     /// With `exchange`: the wave ORs that only steer a loop over each lane's own bits, which
     /// a host wave takes over its own lanes wherever they stand ([`super::own_bits`]).
@@ -3053,6 +3056,7 @@ impl<'a> Lower<'a> {
         // by hash: the blocks every lane runs are those the whole console wave reaches together
         let mut alike: Option<super::alike::Alike> = None;
         let mut batch_slots: Option<(u32, u32)> = None;
+        let mut second_pair: Option<u32> = None;
         let mut gone_slot: Option<u32> = None;
         if let StageIo::Cs(cs) = x.native.io {
             s.threads = Some(cs.threads);
@@ -3191,7 +3195,13 @@ impl<'a> Lower<'a> {
                                 // (none for host waves on their own, which exchange nothing)
                                 exchange = Some((s.lds_dwords, group <= 32, all));
                                 if !own_barriers {
-                                    s.lds_dwords += 2 * group.div_ceil(64);
+                                    let pairs = 2 * group.div_ceil(64);
+                                    s.lds_dwords += pairs;
+                                    // (only with room to spare: a group has 8192 dwords)
+                                    if super::paired_lane_reads() && group > 32 && s.lds_dwords + pairs <= 8000 {
+                                        second_pair = Some(pairs);
+                                        s.lds_dwords += pairs;
+                                    }
                                 }
                                 // by hash: a dword for each lane read of the block that has
                                 // the most, per console wave
@@ -3355,6 +3365,7 @@ impl<'a> Lower<'a> {
             split_join_needed: std::cell::Cell::new(false),
             alike: if exchange.as_ref().is_some_and(|e| !e.1) && !LOCAL_WAVES.get() { alike } else { None },
             batch_slots: if LOCAL_WAVES.get() { None } else { batch_slots },
+            second_pair: if LOCAL_WAVES.get() { None } else { second_pair },
             lane_batch: HashMap::new(),
             own_bits,
             exchange,
@@ -3902,8 +3913,7 @@ impl<'a> Lower<'a> {
                 need(self.cur_ir);
                 return Err("a wave reduction where not every lane runs");
             }
-            let (lo0, lo1) = self.exchange_halves(self.cur, r_lo);
-            let (hi0, hi1) = self.exchange_halves(self.cur, r_hi);
+            let [(lo0, lo1), (hi0, hi1)] = self.exchange_two(self.cur, r_lo, r_hi);
             let c = self.cur;
             let d0 = self
                 .s
@@ -6078,6 +6088,42 @@ impl<'a> Lower<'a> {
         // the slots are written again only after every thread read them
         self.group_sync(at);
         (lo, hi)
+    }
+
+    /// [`Self::exchange_halves`] of `a` and of `b`, both made before either is asked: with a
+    /// second pair of dwords they go through group memory together, in one meeting to give and
+    /// one to have read; else one after the other.
+    fn exchange_two(&mut self, at: usize, a: V, b: V) -> [(V, V); 2] {
+        let slot = match (&self.exchange, self.second_pair) {
+            (Some((slot, false, _)), Some(past)) if !self.local => Some((*slot, past)),
+            _ => None,
+        };
+        let Some((slot, past)) = slot else {
+            let first = self.exchange_halves(at, a);
+            return [first, self.exchange_halves(at, b)];
+        };
+        let pair = self.exchange_pair(slot);
+        let cl = self.console_lane();
+        let (one, five, past) = (self.s.m.i32(1), self.s.m.i32(5), self.s.m.i32(past));
+        let half = self.s.m.bin(at, Bin::LShr, cl, five);
+        let lds = self.s.lds();
+        let second = self.s.m.bin(at, Bin::Add, pair, past);
+        for (base, mine) in [(pair, a), (second, b)] {
+            let index = self.s.m.bin(at, Bin::Add, base, half);
+            let ptr = self.s.m.element(at, lds, index);
+            self.s.m.store(at, ptr, mine);
+        }
+        self.group_sync(at);
+        let got = [pair, second].map(|base| {
+            let k1 = self.s.m.bin(at, Bin::Add, base, one);
+            let p0 = self.s.m.element(at, lds, base);
+            let p1 = self.s.m.element(at, lds, k1);
+            let lo = self.s.m.load(at, p0);
+            (lo, self.s.m.load(at, p1))
+        });
+        // the slots are written again only after every thread read them
+        self.group_sync(at);
+        got
     }
 
     /// The first of the two exchange dwords of this thread's console wave (made in the entry
@@ -12282,8 +12328,7 @@ impl<'a> Lower<'a> {
                     } else {
                         let i32t = self.s.t.i32;
                         let has = self.s.m.cast(c, Cast::ZExt, any, i32t);
-                        let (lo_has, hi_has) = self.exchange_halves(c, has);
-                        let (lo, hi) = self.exchange_halves(c, mine);
+                        let [(lo_has, hi_has), (lo, hi)] = self.exchange_two(c, has, mine);
                         let z = self.s.m.i32(0);
                         let in_lo = self.s.m.cmp(c, pred::NE, lo_has, z);
                         let in_hi = self.s.m.cmp(c, pred::NE, hi_has, z);

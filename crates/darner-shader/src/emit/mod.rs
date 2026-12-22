@@ -308,6 +308,14 @@ pub(crate) fn class_cone() -> bool {
     fast_fp() && *ON.get_or_init(|| on_by_default(std::env::var("DARNER_CLASS_CONE").ok().as_deref()))
 }
 
+/// `DARNER_PAIRED_LANE_READS=1` (off): a first-lane read some lanes may skip asks the other
+/// half wave whether it has a lane and for its value in one meeting instead of two
+/// (`lower.rs` `exchange_two`). In [`crate::SWITCHES`].
+pub(crate) fn paired_lane_reads() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DARNER_PAIRED_LANE_READS").is_ok_and(|v| v.trim() == "1"))
+}
+
 /// A translation switch's value where the switch is on by default: off with `0`, `off`,
 /// `false`, `no` or an empty value (trimmed, any case), else on; unset is on.
 fn on_by_default(value: Option<&str>) -> bool {
