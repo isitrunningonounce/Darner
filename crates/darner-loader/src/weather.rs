@@ -87,10 +87,16 @@ fn all_match(image: &[u8]) -> bool {
 /// value when it names nothing known.
 pub fn asked() -> Result<bool, String> {
     match std::env::var("DARNER_WEATHER").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
-        "" | "off" | "0" | "game" => Ok(false),
+        "" | "off" | "0" | "game" | "rain" => Ok(false),
         "classic" => Ok(true),
         other => Err(other.to_owned()),
     }
+}
+
+/// Whether `DARNER_WEATHER` asks for rain that falls (`apps/darner` `rain.rs`): `rain`, and
+/// `classic`, whose wet weathers need it as the title's own do.
+pub fn rains() -> bool {
+    std::env::var("DARNER_WEATHER").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "rain" | "classic"))
 }
 
 /// The weather walks every weather type, on the image of `size` bytes at

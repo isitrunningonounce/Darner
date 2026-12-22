@@ -610,7 +610,7 @@ pub(super) const STARTS: &[Start] = &[
     Start {
         key: "weather",
         store: Store::Menu,
-        values: &[("game", "look.start.weather.game"), ("classic", "look.start.weather.varied")],
+        values: &[("game", "look.start.weather.game"), ("rain", "look.start.weather.rain"), ("classic", "look.start.weather.varied")],
         first: Some("DARNER_WEATHER"),
     },
     Start {

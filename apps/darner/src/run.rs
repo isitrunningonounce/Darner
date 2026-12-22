@@ -323,6 +323,8 @@ pub fn run(
     unsafe {
         crate::picture::title_patches(image.base(), image.info().size_of_image as usize)
     };
+    // Rain that falls (`DARNER_WEATHER=rain` or `classic`), and the weathers said in the log.
+    crate::rain::install(&hash, image.base(), image.info().size_of_image as usize, darner_loader::weather::rains());
     // The mouse on the world map (build 1.0.2.1 only), before the title runs.
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { darner_hle::mapmouse::install(image.base()) };

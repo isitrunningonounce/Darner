@@ -34,6 +34,7 @@ mod preload_ui;
 mod profile_pick;
 mod preload_resume;
 mod preload_scope;
+mod rain;
 mod record_guard;
 mod record_room;
 mod run;

@@ -33,7 +33,7 @@ fn switch_of(key: &str, saved: Option<&str>) -> Option<(&'static str, String)> {
             let v = saved.filter(|v| darner_gpu::aniso::parse(v) != 0)?;
             Some(("DARNER_ANISO", v.to_owned()))
         }
-        "weather" => (saved == Some("classic")).then(|| ("DARNER_WEATHER", "classic".to_owned())),
+        "weather" => saved.filter(|v| matches!(*v, "classic" | "rain")).map(|v| ("DARNER_WEATHER", v.to_owned())),
         // Shown unless the row is off (`0`): the title's own heat haze by default.
         "heat_haze" => (saved == Some("0")).then(|| ("DARNER_NO_HEAT_HAZE", "1".to_owned())),
         // DLSS Ray Reconstruction, asked only when its row is on (`1`).
@@ -145,7 +145,7 @@ pub unsafe fn title_patches(base: usize, size: usize) {
     }
     match darner_loader::weather::asked() {
         Ok(false) => {}
-        Err(other) => println!("title patch    DARNER_WEATHER={other} is not known (off, classic): weather left as the title has it"),
+        Err(other) => println!("title patch    DARNER_WEATHER={other} is not known (off, rain, classic): weather left as the title has it"),
         // SAFETY: the caller's.
         Ok(true) => say(
             "DARNER_WEATHER=classic",
@@ -177,7 +177,10 @@ mod tests {
             assert_eq!(switch_of(key, Some("1")), None, "{key}");
         }
         assert_eq!(switch_of("weather", None), None);
-        assert_eq!(switch_of("weather", Some("classic")), Some(("DARNER_WEATHER", "classic".to_owned())));
+        assert_eq!(switch_of("weather", Some("game")), None);
+        for value in ["classic", "rain"] {
+            assert_eq!(switch_of("weather", Some(value)), Some(("DARNER_WEATHER", value.to_owned())));
+        }
     }
 
     /// Ray Reconstruction is asked only when its row is on.
