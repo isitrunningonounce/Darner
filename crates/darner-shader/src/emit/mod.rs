@@ -132,7 +132,7 @@ pub use lower::reflection_color::raw_reflection_for;
 pub use rect::rect_list_gs;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, GLASS_SMUDGE_FULL_BIT, GLASS_SMUDGE_SLOT_MASK, MEMORY_FAULTS,
-    MEMORY_PAGES, ROOTED_CBV, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS, SLOT_STRIDES,
+    MEMORY_PAGES, ROOTED_CBV, WHOLE_LIST, LIST_LEAD, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS, SLOT_STRIDES,
     SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GLASS_SMUDGE_UAV, USER_GROUP_BASE, USER_MEMORY_BASE,
 USER_QUAD_MASK, USER_REFLECTION_FRAME, USER_REFLECTION_RESOLVE, USER_POSTFX_STRIPS, USER_ZERO,
     USER_VIEW_ADDRESS, USER_VIEW_BIAS, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit, view_title_limit,
@@ -354,6 +354,15 @@ pub fn rooted_constants() -> bool {
     asked.unwrap_or_else(host_nvidia)
 }
 
+/// `DARNER_ROOT_LISTS` (on; `0` off), with [`rooted_constants`]: the lists that name the views of
+/// the tables a program reads at fixed places ([`SLOT_TABLES`]) are bound as root constant
+/// buffers too ([`WHOLE_LIST`]), so a view's slot and the bytes it begins early by are
+/// constants and not memory reads before each access. Part of the translation ([`crate::SWITCHES`]).
+pub fn rooted_lists() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DARNER_ROOT_LISTS").map_or(true, |v| v.trim() != "0"))
+}
+
 /// `DARNER_SHADER_NONUNIFORM_HELPER` (#1118): whether a pixel program's heap handle whose
 /// descriptor address comes from a first-lane read that helper lanes take their own value of
 /// (`lower::Lower::helper_reads_own`) is made with `NonUniformResourceIndex`. On unless `0`.
@@ -570,7 +579,7 @@ pub struct HostShader {
     /// The tables' constant views (root parameter, entry) the program reads through a root
     /// constant buffer of the host's: the one at position k through `b<`[`ROOTED_CBV`]` + k>` in
     /// [`ROOT_CBV_SPACE`] ([`rooted_constants`]). The host binds the bytes the table's list
-    /// names there.
+    /// names there; for the entry [`WHOLE_LIST`] the list itself.
     pub rooted: Vec<(u8, u32)>,
 }
 

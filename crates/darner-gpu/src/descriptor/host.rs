@@ -1168,6 +1168,12 @@ impl HostHeap {
         self.shifts.as_ref().map(|s| &s.0)
     }
 
+    /// What stands before a table's list of view slots `words`
+    /// (`darner_shader::emit::LIST_LEAD`): each view's shift in dwords, two bits an entry.
+    pub(crate) fn list_lead(&self, words: &[u32]) -> [u32; darner_shader::emit::LIST_LEAD as usize] {
+        lead_of(words, |w| Some(self.shifts.as_ref()?.2.held.get(w as usize)?.load(std::sync::atomic::Ordering::Relaxed)))
+    }
+
     /// Host slot `index` now holds a view that begins `shift` bytes before
     /// the console's view it was made from (0: any view but a raw buffer
     /// view made so; see the field). Written with the slot's descriptor,
@@ -2392,6 +2398,40 @@ fn raw_window(offset: u64, first: u64, count: u32, element: u32) -> Option<(u64,
     let shift = start % 16;
     let dwords = if bytes == 0 { 0 } else { u32::try_from((shift + bytes) / 4).ok()? };
     Some(((start - shift) / 4, dwords, shift as u32))
+}
+
+/// [`HostHeap::list_lead`], with the shift each slot holds as `held` says it.
+fn lead_of(words: &[u32], held: impl Fn(u32) -> Option<u8>) -> [u32; darner_shader::emit::LIST_LEAD as usize] {
+    let mut lead = [0; darner_shader::emit::LIST_LEAD as usize];
+    for (k, &w) in words.iter().take(lead.len() * 16).enumerate() {
+        // (None held for bytes named by their place, whose word is no slot.)
+        if let Some(shift) = held(w) {
+            lead[k / 16] |= (u32::from(shift) / 4 & 3) << (2 * (k % 16));
+        }
+    }
+    lead
+}
+
+/// Each view's shift stands before its list as the translated programs read it: two bits an
+/// entry, in dwords, and none for bytes named by their place.
+#[cfg(test)]
+#[test]
+fn shifts_before_a_list() {
+    let held = [0u8, 4, 8, 12];
+    let mut words = vec![0u32; 1100];
+    (words[1], words[15], words[16], words[1023], words[1024]) = (1, 2, 3, 2, 3);
+    words[2] = darner_shader::emit::BYTES_IN_HEAP | 3;
+    let lead = lead_of(&words, |w| held.get(w as usize).copied());
+    let shift = |k: usize| (lead[k / 16] >> (2 * (k % 16)) & 3) * 4;
+    for k in 0..1024 {
+        let expected = match k {
+            1 => 4,
+            15 | 1023 => 8,
+            16 => 12,
+            _ => 0,
+        };
+        assert_eq!(shift(k), expected, "entry {k}");
+    }
 }
 
 /// A view heap's table of raw view shifts ([`HostHeap::set_shift`]): the

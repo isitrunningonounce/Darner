@@ -865,6 +865,65 @@ mod gpu {
         }
     }
 
+    /// Two buffers at fixed places of a table: where asked, the table's list is a root constant
+    /// buffer (`WHOLE_LIST`) and the program reads no slot from memory; both forms validate.
+    #[test]
+    fn a_tables_list_through_a_root_constant_buffer() {
+        let mut words = vec![s_mov_b32(5, 0x80)];
+        // s[8:11] = UAV (table entry 0), s[12:15] = a buffer (table entry 1).
+        words.extend_from_slice(&s_load_dwordx4(8, 4));
+        let mut load = s_load_dwordx4(12, 4);
+        load[1] |= 32;
+        words.extend_from_slice(&load);
+        // At an offset from s0, and at a fixed one.
+        words.extend_from_slice(&s_buffer_load_at(0x0A, 16, 12, 0));
+        let mut fixed = s_buffer_load_at(0x08, 20, 12, 125);
+        fixed[1] |= 20;
+        words.extend_from_slice(&fixed);
+        for k in 0..5u8 {
+            words.push(vop1(0x001, k, sgpr(16 + k)));
+            words.extend_from_slice(&buffer_store_dword(k, 8, u16::from(k) * 4));
+        }
+        words.push(S_ENDPGM);
+        let table = |kind, table_offset_dwords| UsedResource {
+            kind,
+            root: RootType::Table,
+            table_offset_dwords,
+            lower_bound: 0,
+            stride: 0,
+            dwords: 4,
+            user_data: 4,
+            slot: 1,
+        };
+        let param = |root, sgprs, user_data, slot| RootParam { root, table_offset_dwords: 0, sgprs, base_register: 0, user_data, slot };
+        let native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64: false,
+            vgprs: 8,
+            layout: vec![param(RootType::Constants, 4, 0, 0), param(RootType::Table, 1, 4, 1)],
+            used: vec![table(ResourceType::Uav, 0), table(ResourceType::Srv, 8)],
+            io: StageIo::Cs(ComputeIo { rsrc2: 5 << 1, threads: [1, 1, 1] }),
+            code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        };
+        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+        let st = structure::structure(&p).expect("structure");
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+        let io = io::raise(&p, &native).expect("io::raise");
+        let c = crate::dxbc::Container { digest: [0; 16], version: (0, 0), size: 0, parts: Vec::new(), raw: &[] };
+        for rooted in [true, false] {
+            let shader = lower::with_rooted(rooted, || super::super::emit(&c, &native, &p, &st, &io, &res)).expect("emit");
+            assert_eq!(shader.rooted, if rooted { vec![(1, super::super::WHOLE_LIST)] } else { Vec::new() });
+            assert_eq!(shader.root_cbvs.contains(&super::super::ROOTED_CBV), rooted);
+            for slot in [super::super::SLOT_TABLES, super::super::SLOT_SHIFTS] {
+                assert_eq!(shader.root_srvs.contains(&slot), !rooted);
+            }
+            if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
+                let mut copy = shader.dxil.clone();
+                v.validate(&mut copy).expect("DXIL validation failed");
+            }
+        }
+    }
+
     /// `DARNER_SMEM_VEC`: multi-dword `s_buffer_load_dwordx8` on an SRV emits 2 vectorized
     /// `rawBufferLoad`s instead of 8 scalar ones, and gives the exact same 8 dwords as the scalar
     /// path on both the hardware GPU and WARP across aligned, unaligned, boundary-straddling and

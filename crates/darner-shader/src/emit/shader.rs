@@ -23,6 +23,15 @@ pub const ROOT_CBV_SPACE: u32 = 1;
 /// buffers of the host's ([`super::HostShader::rooted`]): `b<ROOTED_CBV + k>` in
 /// [`ROOT_CBV_SPACE`]. The title's own root constant views are below it.
 pub const ROOTED_CBV: u8 = 128;
+/// The entry of [`super::HostShader::rooted`] that stands for the table's list itself
+/// ([`SLOT_TABLES`]): the root constant buffer shows [`LIST_LEAD`] dwords of the views' shifts,
+/// then the list's dwords.
+pub const WHOLE_LIST: u32 = u32::MAX;
+/// The dwords before a table's list that hold the shift ([`SLOT_SHIFTS`]) of each view it names,
+/// in dwords: two bits an entry, the first in the lowest bits. Of its first
+/// [`LIST_LEAD`]` * 16` entries; what stands for an entry that names bytes by their place
+/// ([`BYTES_IN_HEAP`]) means nothing.
+pub const LIST_LEAD: u32 = 64;
 
 /// The root SRV `t<SLOT_STRIDES>` in [`ROOT_CBV_SPACE`] of a shader that
 /// reads buffers through descriptors it picks from the view heap at an

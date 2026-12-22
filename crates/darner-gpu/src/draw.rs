@@ -1485,6 +1485,33 @@ const SINGLES_AT_ONCE: u32 = 16;
 /// from a root constant) is not written.
 const LIST_MOST: u32 = 1 << 14;
 
+/// The dwords before each table's list in scratch memory that hold its views' shifts
+/// (`darner_shader::emit::LIST_LEAD`), or 0 where no program reads a list through a root constant
+/// buffer.
+fn list_lead() -> usize {
+    static LEAD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *LEAD.get_or_init(|| {
+        let read = darner_shader::emit::rooted_constants() && darner_shader::emit::rooted_lists();
+        if read { darner_shader::emit::LIST_LEAD as usize } else { 0 }
+    })
+}
+
+/// Writes a table's list `words` at `to`, after what stands before it ([`list_lead`]).
+///
+/// # Safety
+/// Room for [`list_lead`] dwords and `words` at `to`, which nothing else writes.
+unsafe fn write_list(host: &crate::descriptor::host::HostHeap, words: &[u32], to: *mut u32) {
+    // SAFETY: the caller's.
+    unsafe {
+        if list_lead() != 0 {
+            let lead = host.list_lead(words);
+            // (Nothing reads past the list's own entries.)
+            std::ptr::copy_nonoverlapping(lead.as_ptr(), to, words.len().div_ceil(16).min(lead.len()));
+        }
+        std::ptr::copy_nonoverlapping(words.as_ptr(), to.add(list_lead()), words.len());
+    }
+}
+
 /// How many of the entries of `table`, a handle that lies in `heap`
 /// ([`crate::descriptor::Heap::index`]), lie in the heap: the first so
 /// many. Entry k, at `table` + 32·k, is at or past the heap's start as
@@ -5857,6 +5884,18 @@ impl State {
         };
         let mut done = Some(());
         for &(slot, entry) in &t.host.rooted {
+            if entry == darner_shader::emit::WHOLE_LIST {
+                // The table's list itself, from what stands before it ([`list_lead`]).
+                out.push(match starts.iter().find(|p| p.slot == slot && p.chunk != 0) {
+                    Some(p) => {
+                        // SAFETY: the scratch chunk the list was put in, which the host list holds.
+                        let gpu = unsafe { ID3D12Resource::from_raw_borrowed(&(p.chunk as *mut std::ffi::c_void)).map(|b| b.GetGPUVirtualAddress()) };
+                        gpu? + p.offset - u64::from(darner_shader::emit::LIST_LEAD) * 4
+                    }
+                    None => crate::shadow::zeros()?,
+                });
+                continue;
+            }
             let word = starts.iter().find(|p| p.slot == slot).and_then(|p| match p.source {
                 Source::Table(at) => self.built_ref(compute, at).words.get(entry as usize).copied(),
                 Source::Own(start) => words[start..start + p.len].get(entry as usize).copied(),
@@ -6081,7 +6120,9 @@ impl State {
                          slot"
                     );
                 }
-                let start = words.len();
+                // (on 256 bytes, as a root constant buffer may show it)
+                let start = words.len().next_multiple_of(64) + list_lead();
+                words.resize(start, host.title_null());
                 words.extend_from_slice(&built.words);
                 words.resize(start + len.max(reach as usize), host.title_null());
                 // Each twin made readable as the kind the layout names its
@@ -6113,6 +6154,10 @@ impl State {
                         *w = word;
                     }
                 }
+                if list_lead() != 0 {
+                    let lead = host.list_lead(&words[start..]);
+                    words[start - lead.len()..start].copy_from_slice(&lead);
+                }
                 starts.push(Placed { slot, source: Source::Own(start), len: words.len() - start, chunk: 0, offset: 0 });
             }
             // Diagnostics: the constant views in the heap view this stage
@@ -6137,8 +6182,8 @@ impl State {
         // A stage that reads no view table here still reads its view.
         let lone = starts.is_empty();
         if lone {
-            words.push(host.title_null());
-            starts.push(Placed { slot: 0, source: Source::Own(0), len: 1, chunk: 0, offset: 0 });
+            words.resize(list_lead() + 1, host.title_null());
+            starts.push(Placed { slot: 0, source: Source::Own(list_lead()), len: 1, chunk: 0, offset: 0 });
         }
         // The stage's own lists, together.
         if !words.is_empty() {
@@ -6157,7 +6202,7 @@ impl State {
         // lists in the first chunk, then those in the second.
         let mut target = starts.iter().find(|p| matches!(p.source, Source::Own(_))).unwrap_or(&starts[0]).chunk;
         for _ in 0..3 {
-            let away: usize = starts.iter().filter(|p| p.chunk != target).map(|p| p.len).sum();
+            let away: usize = starts.iter().filter(|p| p.chunk != target).map(|p| list_lead() + p.len.next_multiple_of(64)).sum();
             if away == 0 {
                 break;
             }
@@ -6170,17 +6215,18 @@ impl State {
                         Source::Own(start) => &words[start..start + p.len],
                     };
                     // SAFETY: room for `away` words at `to`, of the list's
-                    // scratch memory, which nothing else writes; `at` and
-                    // the list's length are within it.
-                    unsafe { std::ptr::copy_nonoverlapping(from.as_ptr(), to.add(at), p.len) };
+                    // scratch memory, which nothing else writes; `at`, what
+                    // stands before the list and its length are within it.
+                    unsafe { write_list(host, from, to.add(at)) };
                 }
+                at += list_lead();
                 (p.chunk, p.offset) = (chunk, offset + at as u64 * 4);
                 if let Source::Table(table) = p.source {
                     let built = self.built_mut(compute, table);
                     (built.chunk, built.offset) = (p.chunk, p.offset);
                     crate::tablefill::add(crate::tablefill::N::Copied, 1);
                 }
-                at += p.len;
+                at += p.len.next_multiple_of(64);
             }
             target = chunk;
         }
@@ -6376,7 +6422,7 @@ impl State {
             }
             built.owe();
             if changed {
-                (built.chunk, built.offset) = self.put(list, heap_key, host, &built.words)?;
+                (built.chunk, built.offset) = self.put_list(list, heap_key, host, &built.words)?;
             }
             (built.part, built.list, built.live, built.heap, built.writes) =
                 (self.part, list.id(), self.live.serial(), heap_key, writes);
@@ -6423,7 +6469,7 @@ impl State {
             }
             built.owe();
             if changed {
-                let Some(place) = self.put(list, heap_key, host, &built.words) else {
+                let Some(place) = self.put_list(list, heap_key, host, &built.words) else {
                     built.made = false;
                     return None;
                 };
@@ -6655,6 +6701,21 @@ impl State {
             self.list_views.insert((heap_key, chunk), view);
         }
         Some((chunk, offset, to.cast()))
+    }
+
+    /// A table's list `words` written into `list`'s scratch memory ([`State::place`]), after what
+    /// stands before it ([`list_lead`]): its chunk and byte offset.
+    fn put_list(
+        &mut self,
+        list: &HostList,
+        heap_key: usize,
+        host: &crate::descriptor::host::HostHeap,
+        words: &[u32],
+    ) -> Option<(usize, u64)> {
+        let (chunk, offset, to) = self.place(list, heap_key, host, list_lead() + words.len())?;
+        // SAFETY: room for both in the list's scratch memory, which nothing else writes.
+        unsafe { write_list(host, words, to) };
+        Some((chunk, offset + list_lead() as u64 * 4))
     }
 
     /// `words` written into `list`'s scratch memory ([`State::place`]):

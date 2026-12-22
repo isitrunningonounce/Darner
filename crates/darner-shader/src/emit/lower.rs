@@ -10285,7 +10285,7 @@ impl<'a> Lower<'a> {
             return None;
         }
         let (slot, dword) = self.table_place(src)?;
-        let k = self.rooted.iter().position(|&(s, e)| s == slot && e * 8 == dword)?;
+        let k = self.rooted.iter().position(|&(s, e)| s == slot && e != super::shader::WHOLE_LIST && e * 8 == dword)?;
         Some(super::shader::ROOTED_CBV + k as u8)
     }
 
@@ -10343,8 +10343,28 @@ impl<'a> Lower<'a> {
             HwStage::Vs | HwStage::Ms => 3,
             _ => 0,
         };
-        ranked.truncate(room.min(most) as usize);
-        ranked.into_iter().map(|(k, _)| k).collect()
+        // The lists of the tables read at two fixed places or more, the most read first
+        // ([`super::rooted_lists`]): what is left of the room, and in a compute program, which
+        // has the root signature to itself, before the constants read least.
+        let mut lists: BTreeMap<u8, HashSet<u32>> = BTreeMap::new();
+        if super::rooted_lists() {
+            for (_, src) in fixed.descriptors.iter().filter(|((_, sampler), _)| !sampler) {
+                for (slot, entry) in src.leaves().into_iter().filter_map(place).filter(|&(_, e)| e < 1 << 14) {
+                    // (not a constant view bound itself, whose slot nothing reads)
+                    if !ranked.iter().take(room.min(most) as usize).any(|r| r.0 == (slot, entry)) {
+                        lists.entry(slot).or_default().insert(entry);
+                    }
+                }
+            }
+        }
+        let mut lists: Vec<(u8, usize)> = lists.into_iter().map(|(s, e)| (s, e.len())).filter(|&(_, n)| n > 1).collect();
+        lists.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        lists.truncate(if x.native.stage == HwStage::Cs { 3 } else { 2 });
+        let kept = if x.native.stage == HwStage::Cs { (lists.len() as u32).min(room) } else { 0 };
+        ranked.truncate((room - kept).min(most) as usize);
+        lists.truncate(room as usize - ranked.len());
+        let lists = lists.into_iter().map(|(slot, _)| (slot, super::shader::WHOLE_LIST));
+        ranked.into_iter().map(|(k, _)| k).chain(lists).collect()
     }
 
     /// The constants of the constant view `src` names in a descriptor
@@ -10666,7 +10686,8 @@ impl<'a> Lower<'a> {
                     return Ok(Some(v));
                 }
                 let index = self.heap_index(*load, *first, false)?;
-                let v = self.listed_shift(src, index);
+                let known = self.rooted_shift(*load, *first);
+                let v = self.listed_shift(src, index, known);
                 self.shifts.insert(key, v);
                 return Ok(Some(v));
             }
@@ -10676,19 +10697,20 @@ impl<'a> Lower<'a> {
                 self.lane_heap_index(src, false)?
             }
         };
-        Ok(Some(self.listed_shift(src, index)))
+        Ok(Some(self.listed_shift(src, index, None)))
     }
 
     /// [`Self::view_shift`] of `index`, the word of `src`: of a view read
     /// through a table's list, the offset of its bytes in the heap view
     /// where the word names them there ([`Self::in_heap`]), as the raw
-    /// handle of [`Self::listed`] is then the heap view's.
-    fn listed_shift(&mut self, src: &Source, index: V) -> V {
+    /// handle of [`Self::listed`] is then the heap view's. `known`: the view's shift where it is
+    /// not to be read from the host's table ([`Self::rooted_shift`]).
+    fn listed_shift(&mut self, src: &Source, index: V, known: Option<V>) -> V {
         if !self.through_tables(src, false) {
             return self.shift_at(index);
         }
         let (in_heap, _, offset) = self.in_heap(index);
-        let shift = self.shift_at(index);
+        let shift = known.unwrap_or_else(|| self.shift_at(index));
         self.s.m.select(self.cur, in_heap, offset, shift)
     }
 
@@ -10846,6 +10868,9 @@ impl<'a> Lower<'a> {
             Some(root @ (RootType::Table | RootType::ResourceHeap | RootType::SamplerHeap)) => root,
             _ => return Err("a descriptor outside the heaps"),
         };
+        if let Some(entry) = self.rooted_entry(&a, root, first) {
+            return Ok(self.rooted_dword(entry.0, super::shader::LIST_LEAD + entry.1));
+        }
         let li: &Inst = &self.x.p.blocks[load.0].insts[load.1];
         let Fields::Smem {
             base,
@@ -10872,6 +10897,53 @@ impl<'a> Lower<'a> {
             addr = self.s.m.bin(c, Bin::Add, addr, so);
         }
         Ok(self.heap_slot(root, addr, sampler))
+    }
+
+    /// The register of the root constant buffer that shows a view table's list
+    /// ([`super::shader::WHOLE_LIST`]) and the entry there of the descriptor that dword `first` of
+    /// the load at `a` begins, if the table's list has one and the place in the table is fixed.
+    fn rooted_entry(&self, a: &Address, root: RootType, first: u8) -> Option<(u8, u32)> {
+        if root != RootType::Table || a.dynamic.is_some() {
+            return None;
+        }
+        let slot = self.x.native.layout.get(a.param)?.slot;
+        let k = self.rooted.iter().position(|&r| r == (slot, super::shader::WHOLE_LIST))?;
+        let entry = (a.offset / 4 + u32::from(first)) / 8;
+        (entry < 1 << 14).then_some((super::shader::ROOTED_CBV + k as u8, entry))
+    }
+
+    /// Dword `at` of the root constant buffer at `register`, in the current block.
+    fn rooted_dword(&mut self, register: u8, at: u32) -> V {
+        let c = self.cur;
+        let h = self.s.root_cbv_handle(register);
+        let row = self.s.m.i32(at / 4);
+        let r = self.s.op(c, "cbufferLoadLegacy.i32", Attr::ReadOnly, self.s.t.cbuf_ret, 59, &[h, row]);
+        self.s.m.extract(c, r, at % 4)
+    }
+
+    /// The bytes by which the view begins early that dword `first` of the load at `load` names,
+    /// from what stands before the table's list ([`super::shader::LIST_LEAD`]), if a root constant
+    /// buffer shows it.
+    fn rooted_shift(&mut self, load: Site, first: u8) -> Option<V> {
+        let a = *self.scalar.get(&load)?;
+        let root = self.x.native.layout.get(a.param)?.root;
+        let (register, entry) = self.rooted_entry(&a, root, first)?;
+        if entry >= super::shader::LIST_LEAD * 16 {
+            return None;
+        }
+        let c = self.cur;
+        let all = self.rooted_dword(register, entry / 16);
+        // (Its two bits, moved to where they count bytes.)
+        let bit = 2 * (entry % 16);
+        let moved = if bit < 2 {
+            let by = self.s.m.i32(2);
+            self.s.m.bin(c, Bin::Shl, all, by)
+        } else {
+            let by = self.s.m.i32(bit - 2);
+            self.s.m.bin(c, Bin::LShr, all, by)
+        };
+        let mask = self.s.m.i32(12);
+        Some(self.s.m.bin(c, Bin::And, moved, mask))
     }
 
     /// The heap index of the descriptor at byte `addr` of what a root
