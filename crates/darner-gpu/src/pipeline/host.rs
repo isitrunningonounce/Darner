@@ -889,7 +889,10 @@ impl HostPipeline {
                             Descriptor: D3D12_ROOT_DESCRIPTOR1 {
                                 ShaderRegister: u32::from(slot),
                                 RegisterSpace: ROOT_CBV_SPACE,
-                                Flags: D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE,
+                                Flags: match kind {
+                                    D3D12_ROOT_PARAMETER_TYPE_CBV if root_static() => D3D12_ROOT_DESCRIPTOR_FLAG_DATA_STATIC_WHILE_SET_AT_EXECUTE,
+                                    _ => D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE,
+                                },
                             },
                         },
                         ShaderVisibility: visibility,
@@ -1650,6 +1653,13 @@ mod cache_tests {
             assert!(device2(&warp).is_none(), "another device asks afresh");
         }
     }
+}
+
+/// `DARNER_ROOT_STATIC=1` (off): the card is told that nothing writes the data of a root constant
+/// buffer while it is bound.
+fn root_static() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DARNER_ROOT_STATIC").is_ok_and(|v| v.trim() == "1"))
 }
 
 #[cfg(test)]
