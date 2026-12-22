@@ -654,39 +654,37 @@ pub extern "system" fn SetThreadGroupAffinity(
 ///   the layer's own workers busy such a thread ran once in four seconds, and
 ///   the loading that waits for it with it (loads seen done 1.1 s late on
 ///   average, 4.8 s at worst).
-/// - `DARNER_TITLE_PRIORITY_MAX=n` (-1 to 2, off by default): every title
-///   thread held at `n` at most, but for "time critical" (the title's audio
-///   thread), which is kept. Ten of the title's job threads ask for "highest"
-///   and spin while they wait; with `n = 0` a heavy stretch went from 44.7 to
-///   40.8 ms on an RTX 5070 and a 7500X3D (main a606a442b).
-fn title_priority(asked: i32, raise: bool, max: Option<i32>) -> i32 {
+/// - `DARNER_TITLE_PRIORITY_MAX=n` (-1 to 2, 0 by default; 2 caps nothing):
+///   every title thread held at `n` at most, but for "time critical" (the
+///   title's audio thread), which is kept. Ten of the title's job threads ask
+///   for "highest" and spin while they wait; with `n = 0` a heavy stretch went
+///   from 44.7 to 40.8 ms on an RTX 5070 and a 7500X3D (main a606a442b).
+///
+/// Background mode begin/end is no level: passed on as asked.
+fn title_priority(asked: i32, raise: bool, max: i32) -> i32 {
     const IDLE: i32 = -15;
     const LOWEST: i32 = -2;
     const BELOW_NORMAL: i32 = -1;
-    const TIME_CRITICAL: i32 = 15;
+    const HIGHEST: i32 = 2;
     let given = match asked {
         IDLE..=LOWEST if raise => BELOW_NORMAL,
         other => other,
     };
-    match max {
-        Some(max) if given != TIME_CRITICAL => given.min(max),
-        _ => given,
-    }
+    if given <= HIGHEST { given.min(max) } else { given }
 }
 
-/// `DARNER_TITLE_PRIORITY_MAX`, clamped to -1..=2.
-fn parse_priority_max(value: Option<&std::ffi::OsStr>) -> Option<i32> {
-    value?.to_str()?.trim().parse::<i32>().ok().map(|n| n.clamp(-1, 2))
+/// `DARNER_TITLE_PRIORITY_MAX`, clamped to -1..=2; 0 (normal) where it is
+/// unset or no number.
+fn priority_max(value: Option<&std::ffi::OsStr>) -> i32 {
+    value.and_then(|v| v.to_str()?.trim().parse::<i32>().ok()).unwrap_or(0).clamp(-1, 2)
 }
 
-fn priority_rules() -> (bool, Option<i32>) {
-    static RULES: OnceLock<(bool, Option<i32>)> = OnceLock::new();
+fn priority_rules() -> (bool, i32) {
+    static RULES: OnceLock<(bool, i32)> = OnceLock::new();
     *RULES.get_or_init(|| {
         let raise = !std::env::var_os("DARNER_TITLE_PRIORITIES").is_some_and(|v| v == "0");
-        let max = parse_priority_max(std::env::var_os("DARNER_TITLE_PRIORITY_MAX").as_deref());
-        if let Some(n) = max {
-            tracing::info!(n, "the title's thread priorities are capped (DARNER_TITLE_PRIORITY_MAX), time critical kept");
-        }
+        let max = priority_max(std::env::var_os("DARNER_TITLE_PRIORITY_MAX").as_deref());
+        tracing::info!(max, "the title's thread priorities are capped (DARNER_TITLE_PRIORITY_MAX, 2 caps nothing), time critical kept");
         (raise, max)
     })
 }
@@ -826,9 +824,9 @@ mod tests {
 
     #[test]
     fn title_priorities_raise_idle_and_lowest_only() {
-        let given: Vec<i32> = [-15, -2, -1, 0, 1, 2, 15].into_iter().map(|p| title_priority(p, true, None)).collect();
+        let given: Vec<i32> = [-15, -2, -1, 0, 1, 2, 15].into_iter().map(|p| title_priority(p, true, 2)).collect();
         assert_eq!(given, [-1, -1, -1, 0, 1, 2, 15]);
-        let asked: Vec<i32> = [-15, -2, -1, 0, 1, 2, 15].into_iter().map(|p| title_priority(p, false, None)).collect();
+        let asked: Vec<i32> = [-15, -2, -1, 0, 1, 2, 15].into_iter().map(|p| title_priority(p, false, 2)).collect();
         assert_eq!(asked, [-15, -2, -1, 0, 1, 2, 15]);
     }
 
@@ -836,20 +834,34 @@ mod tests {
     fn priority_max_holds_all_but_time_critical() {
         let asks = [-15, -2, -1, 0, 1, 2, 15];
         let held = |max| -> Vec<i32> { asks.iter().map(|&p| title_priority(p, true, max)).collect() };
-        assert_eq!(held(Some(0)), [-1, -1, -1, 0, 0, 0, 15]);
-        assert_eq!(held(Some(1)), [-1, -1, -1, 0, 1, 1, 15]);
-        assert_eq!(held(Some(-1)), [-1, -1, -1, -1, -1, -1, 15]);
+        assert_eq!(held(0), [-1, -1, -1, 0, 0, 0, 15]);
+        assert_eq!(held(1), [-1, -1, -1, 0, 1, 1, 15]);
+        assert_eq!(held(-1), [-1, -1, -1, -1, -1, -1, 15]);
+    }
+
+    #[test]
+    fn unset_the_title_is_held_at_normal() {
+        let unset = super::priority_max(None);
+        let given: Vec<i32> = [-1, 0, 1, 2, 15].into_iter().map(|p| title_priority(p, true, unset)).collect();
+        assert_eq!(given, [-1, 0, 0, 0, 15]);
+    }
+
+    #[test]
+    fn background_mode_is_no_level_and_not_capped() {
+        // THREAD_MODE_BACKGROUND_BEGIN and _END.
+        for mode in [0x10000, 0x20000] {
+            assert_eq!(title_priority(mode, true, 0), mode);
+        }
     }
 
     #[test]
     fn priority_max_reads_a_clamped_number() {
-        let max = |v: &str| super::parse_priority_max(Some(OsStr::new(v)));
-        assert_eq!(super::parse_priority_max(None), None);
-        assert_eq!(max("0"), Some(0));
-        assert_eq!(max(" 2 "), Some(2));
-        assert_eq!(max("9"), Some(2));
-        assert_eq!(max("-9"), Some(-1));
-        assert_eq!(max("x"), None);
+        let max = |v: &str| super::priority_max(Some(OsStr::new(v)));
+        assert_eq!(max("0"), 0);
+        assert_eq!(max(" 2 "), 2);
+        assert_eq!(max("9"), 2);
+        assert_eq!(max("-9"), -1);
+        assert_eq!(max("x"), 0);
     }
 
     #[test]
