@@ -887,7 +887,7 @@ impl FocusGate {
     }
 }
 
-fn process_has_foreground() -> bool {
+pub(crate) fn process_has_foreground() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     if crate::host::on_wine() {
         return true;

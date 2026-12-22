@@ -467,6 +467,8 @@ struct Boxes {
     commit_read: Option<Instant>,
     commit_said: Option<Instant>,
     commit_gone: bool,
+    /// The card's memory over what Windows allows ([`full_card`]).
+    full_card: full_card::Watch,
     /// The advisor: shown now, the first start's minute, its sample's start.
     advising: bool,
     first: bool,
@@ -529,6 +531,7 @@ pub(crate) fn frame() {
             commit_read: None,
             commit_said: None,
             commit_gone: false,
+            full_card: full_card::Watch::default(),
             advising: false,
             first: first_start_of_build(),
             first_since: None,
@@ -600,8 +603,11 @@ pub(crate) fn frame() {
     // Windows almost out of commit: said once a run, after the start's notice.
     if b.notice_done {
         low_commit::step(b, now);
+        if !low_commit::showing(b) {
+            full_card::step(&mut b.full_card, now);
+        }
     }
-    let notice = (b.notice.is_some() && !b.notice_done) || low_commit::showing(b);
+    let notice = (b.notice.is_some() && !b.notice_done) || low_commit::showing(b) || b.full_card.showing();
 
     // The frame-rate line, while no performance panel has that corner.
     let line = match rates() {
@@ -764,6 +770,154 @@ mod tests {
                 let (w, h, px) = paint_progress(made, of, false, height).expect("the progress");
                 assert_eq!(px.len(), (w * h) as usize);
             }
+        }
+    }
+}
+
+/// A notice when the card holds well more than Windows allows the game: Windows
+/// then keeps part of it in the PC's memory, and the picture drops to a few
+/// frames a second with nothing on it to say why.
+///
+/// Why: a 12 GB card set to native resolution in F1 while its memory was full
+/// went from 27 fps to 5 (12.0 GB in use, 11.1 allowed) and stayed there until
+/// the player tried other modes. Use a little over the budget does not slow the
+/// game, so the notice waits for [`OVER_PCT`] over it for [`OVER_FOR`], with the
+/// game's window in front (behind another window Windows allows it less, and
+/// that passes). Up for [`SHOWN_FOR`], and not again for [`AGAIN_AFTER`].
+/// `DARNER_FULL_CARD_NOTICE=0` turns it off.
+mod full_card {
+    use super::{Duration, Instant, paint_notice, painted};
+
+    /// How far over the system's budget the use must be, percent.
+    const OVER_PCT: u64 = 4;
+    const OVER_FOR: Duration = Duration::from_secs(5);
+    const SHOWN_FOR: Duration = Duration::from_secs(15);
+    const AGAIN_AFTER: Duration = Duration::from_secs(300);
+
+    #[derive(Default)]
+    pub(super) struct Watch {
+        over_since: Option<Instant>,
+        /// When the last notice went up, and whether it is still up.
+        said: Option<Instant>,
+        up: bool,
+    }
+
+    /// What a look asks of the picture.
+    #[derive(Debug, PartialEq)]
+    pub(super) enum Do {
+        Nothing,
+        Show,
+        TakeAway,
+    }
+
+    pub(super) fn over(used: u64, budget: u64) -> bool {
+        budget > 0 && used > budget + budget / 100 * OVER_PCT
+    }
+
+    impl Watch {
+        pub(super) fn showing(&self) -> bool {
+            self.up
+        }
+
+        pub(super) fn look(&mut self, now: Instant, over: bool) -> Do {
+            if self.up {
+                if self.said.is_some_and(|at| now - at >= SHOWN_FOR) {
+                    self.up = false;
+                    self.over_since = None;
+                    return Do::TakeAway;
+                }
+                return Do::Nothing;
+            }
+            if !over || self.said.is_some_and(|at| now - at < AGAIN_AFTER) {
+                self.over_since = None;
+                return Do::Nothing;
+            }
+            if now - *self.over_since.get_or_insert(now) < OVER_FOR {
+                return Do::Nothing;
+            }
+            self.said = Some(now);
+            self.up = true;
+            Do::Show
+        }
+    }
+
+    /// The notice's lines for `used` and `budget` bytes.
+    pub(super) fn lines(used: u64, budget: u64) -> Vec<String> {
+        let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
+        vec![
+            "THE GRAPHICS CARD'S MEMORY IS FULL".to_owned(),
+            format!("{:.1} GB IN USE, WINDOWS ALLOWS {:.1} GB", gb(used), gb(budget)),
+            "THIS MAKES THE GAME VERY SLOW. IN F1, PICK A".to_owned(),
+            "FASTER UPSCALER MODE OR TURN ON REVERSE REBAR".to_owned(),
+        ]
+    }
+
+    fn on() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var("DARNER_FULL_CARD_NOTICE").map_or(true, |v| v.trim() != "0"))
+    }
+
+    pub(super) fn step(w: &mut Watch, now: Instant) {
+        if !on() {
+            return;
+        }
+        let figures = crate::cardmem::last_figures();
+        let over = figures.is_some_and(|f| over(f.used, f.system)) && crate::slfg::process_has_foreground();
+        match w.look(now, over) {
+            Do::Nothing => {}
+            Do::TakeAway => super::super::take_away(super::super::Place::Notice),
+            Do::Show => {
+                let (used, budget) = figures.map_or((0, 0), |f| (f.used, f.system));
+                tracing::warn!(
+                    used_mb = used >> 20,
+                    budget_mb = budget >> 20,
+                    "the card's memory is over what Windows allows: part of it is kept in the PC's memory and frames are slow; a faster upscaler mode or Reverse ReBAR eases it (DARNER_FULL_CARD_NOTICE=0: no notice)"
+                );
+                let lines = lines(used, budget);
+                super::super::put_content(
+                    super::super::Place::Notice,
+                    super::super::Content::Painted(painted(move |h| paint_notice(&lines, h))),
+                );
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        const MB: u64 = 1 << 20;
+
+        #[test]
+        fn a_little_over_is_not_full() {
+            // One player's 12 GB card: 20 fps as before at the first, 5 at the second.
+            assert!(!over(11_215 * MB, 11_009 * MB));
+            assert!(over(12_022 * MB, 11_118 * MB));
+            assert!(!over(MB, 0), "no figures");
+        }
+
+        #[test]
+        fn shown_once_it_lasts_then_not_again_for_a_while() {
+            let start = Instant::now();
+            let at = |s: u64| start + Duration::from_secs(s);
+            let mut w = Watch::default();
+            assert_eq!(w.look(at(0), true), Do::Nothing);
+            assert_eq!(w.look(at(3), false), Do::Nothing, "a short peak");
+            assert_eq!(w.look(at(4), true), Do::Nothing);
+            assert_eq!(w.look(at(8), true), Do::Nothing);
+            assert_eq!(w.look(at(9), true), Do::Show);
+            assert!(w.showing());
+            assert_eq!(w.look(at(23), true), Do::Nothing);
+            assert_eq!(w.look(at(24), true), Do::TakeAway);
+            assert!(!w.showing());
+            assert_eq!(w.look(at(200), true), Do::Nothing);
+            assert_eq!(w.look(at(309), true), Do::Nothing);
+            assert_eq!(w.look(at(314), true), Do::Show);
+        }
+
+        #[test]
+        fn the_lines_fit() {
+            assert!(lines(99 << 30, 98 << 30).iter().all(|l| l.len() <= super::super::NOTICE_COLUMNS));
         }
     }
 }
