@@ -393,7 +393,7 @@ mod sampler {
     use super::super::{Band, Panel, Row, Span, Tone};
     use crate::host::temps;
     use crate::hostmem::{Place, Pool};
-    use crate::submitzones::{PLACES, SLOTS, Place as Stage, spent_now};
+    use crate::submitzones::{PART_NAMES, PARTS, PLACES, SLOTS, Place as Stage, longest_taken, parts_now, spent_now};
     use super::{BUSY, COPIED, OUTPUT, Ordering, PRESENTS, Size, TOGGLES, session, toggles};
 
     /// The per-phase bar's parts (Darner's SUBMIT bar, with a part for each
@@ -491,6 +491,8 @@ mod sampler {
         /// `crate::submitzones::SPENT` at the last refresh, the frames and
         /// their milliseconds since, and the per-phase bar, smoothed.
         spent: [[u64; PLACES]; SLOTS],
+        /// `crate::submitzones::parts_now` at the last refresh.
+        parts: [[u64; PARTS]; SLOTS],
         frames_since: u32,
         ms_since: f32,
         phases: Option<Phases>,
@@ -580,6 +582,8 @@ mod sampler {
             return;
         }
         if held.as_ref().is_none_or(|s| s.session != session(t)) {
+            // (What the panel's last session left.)
+            longest_taken();
             *held = Some(Sampler {
                 session: session(t),
                 last: first,
@@ -589,6 +593,7 @@ mod sampler {
                 refreshed: None,
                 presents: VecDeque::with_capacity(PRESENT_SAMPLES + 1),
                 spent: spent_now(),
+                parts: parts_now(),
                 frames_since: 0,
                 ms_since: 0.0,
                 phases: None,
@@ -774,6 +779,43 @@ mod sampler {
         }
     }
 
+    /// The end of the check line: the parts of `texture_send`, per frame over
+    /// the last refresh as the line's other figures, and as those of the
+    /// presenting thread alone (the title sends nearly all its lists on it);
+    /// then the longest single submission since the last line (`longest`,
+    /// milliseconds: each part's own, then the whole stage's), of whatever
+    /// thread, which an average over a refresh does not show. Nothing where
+    /// neither comes to what the line shows of a stage.
+    fn texture_parts(stage: f32, parts: [f32; PARTS], longest: [f32; PARTS + 1]) -> String {
+        if stage < 0.05 && longest[PARTS] < 0.05 {
+            return String::new();
+        }
+        let named = |ms: &[f32]| {
+            PART_NAMES.iter().zip(ms).map(|(name, ms)| format!("{name} {ms:.2}")).collect::<Vec<_>>().join(", ")
+        };
+        format!(
+            "; texture_send on the presenting thread is {}; its longest in one submission since the last line, any thread: \
+             {:.2} ms (each part's longest: {})",
+            named(&parts),
+            longest[PARTS],
+            named(&longest[..PARTS])
+        )
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn the_check_line_has_the_parts_of_the_texture_stage_where_it_has_the_stage() {
+        let parts = [0.1, 0.25, 1.5, 0.0, 0.02, 0.3];
+        let longest = [0.05, 0.2, 3.0, 0.0, 0.0, 0.1, 3.2];
+        assert_eq!(texture_parts(0.04, parts, [0.01; PARTS + 1]), "");
+        let line = "; texture_send on the presenting thread is submission 0.10, record 0.25, remakes 1.50, drain 0.00, send 0.02, \
+                    held 0.30; its longest in one submission since the last line, any thread: 3.20 ms (each part's longest: \
+                    submission 0.05, record 0.20, remakes 3.00, drain 0.00, send 0.00, held 0.10)";
+        assert_eq!(texture_parts(2.17, parts, longest), line);
+        // A spike in a stretch whose average is nothing.
+        assert_eq!(texture_parts(0.04, parts, longest), line);
+    }
+
     impl Sampler {
         /// The per-phase bar's new sample: the thread that presents is the
         /// frame's (the most time in the title's present, else the most of
@@ -781,6 +823,7 @@ mod sampler {
         /// beside it. Smoothed.
         fn sample_phases(&mut self) {
             let now = spent_now();
+            let parts = parts_now();
             if self.frames_since > 0 {
                 let frames = self.frames_since as f32;
                 let delta: [[u64; PLACES]; SLOTS] =
@@ -803,17 +846,20 @@ mod sampler {
                     },
                     None => fresh,
                 });
-                self.check(fresh, self.ms_since / frames);
+                let texture = std::array::from_fn(|p| parts[frame][p].saturating_sub(self.parts[frame][p]) as f32 / 1e6 / frames);
+                self.check(fresh, texture, self.ms_since / frames);
             }
             self.spent = now;
+            self.parts = parts;
             self.frames_since = 0;
             self.ms_since = 0.0;
         }
 
         /// Every ten seconds while the panel shows, a line in the log that
         /// checks the bar: the frame's time against its phases and the
-        /// rest (the title's own work), unsmoothed.
-        fn check(&mut self, p: Phases, frame_ms: f32) {
+        /// rest (the title's own work), unsmoothed; and what `texture_send`
+        /// is made of (`texture`, per frame).
+        fn check(&mut self, p: Phases, texture: [f32; PARTS], frame_ms: f32) {
             if self.checked.elapsed() < Duration::from_secs(10) {
                 return;
             }
@@ -825,11 +871,12 @@ mod sampler {
                 parts.iter().map(|&(i, ms)| format!("{} {ms:.2}", PHASES[i].0.trim_start_matches("perf.phase."))).collect();
             tracing::info!(
                 "F3 phases: frame {frame_ms:.2} ms = our calls {ours:.2} ms + the title's own work {:.2} ms (over by {:.2}); \
-                 other threads' submit work {:.2} ms; {}",
+                 other threads' submit work {:.2} ms; {}{}",
                 (frame_ms - ours).max(0.0),
                 (ours - frame_ms).max(0.0),
                 p.others,
-                parts.join(", ")
+                parts.join(", "),
+                texture_parts(p.frame[Stage::TextureSend as usize], texture, longest_taken().map(|ns| ns as f32 / 1e6))
             );
         }
 

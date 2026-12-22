@@ -12,7 +12,7 @@
 //! began.
 //! A reader of the trace finds the frames by "the title's present".
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 use darner_tracy::Zone;
@@ -110,12 +110,106 @@ thread_local! {
     static TIMED: RefCell<Vec<(Place, Instant)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Adds the time of the innermost place so far to [`SPENT`], from `now` on.
+/// Adds the time of the innermost place so far to [`SPENT`], from `now` on
+/// (and to the part of [`Place::TextureSend`] under way, [`PART_SPENT`]).
 fn count_top(stack: &mut [(Place, Instant)], now: Instant) {
     if let Some((place, since)) = stack.last_mut() {
-        SPENT[slot()][*place as usize].fetch_add(now.duration_since(*since).as_nanos() as u64, Ordering::Relaxed);
+        let ns = now.duration_since(*since).as_nanos() as u64;
+        SPENT[slot()][*place as usize].fetch_add(ns, Ordering::Relaxed);
+        if matches!(*place, Place::TextureSend)
+            && let Some(part) = PART.get()
+        {
+            PART_SPENT[slot()][part as usize].fetch_add(ns, Ordering::Relaxed);
+            let mut call = CALL.get();
+            call[part as usize] += ns;
+            CALL.set(call);
+        }
         *since = now;
     }
+}
+
+/// The parts of [`Place::TextureSend`] (`Host::texture_send`), one after
+/// another; together they are that stage.
+#[derive(Clone, Copy)]
+pub(crate) enum TexturePart {
+    /// `crate::mips::submission`: the handles' lock, the kept textures' look
+    /// at the card's memory, the textures moved out of nearly empty heaps.
+    Submission,
+    /// The mip handles' queued copies: taken, recorded, closed.
+    Record,
+    /// The slots showing those handles made again.
+    Remakes,
+    /// The texture events' drain (`Host::texture_drain`).
+    Drain,
+    /// Both lists sent in one call (`DARNER_WDDM_BATCH`).
+    Send,
+    /// The held slots that may show their texture now, and the ends of the
+    /// lingers (`crate::texevents::due`, `lingered`).
+    Held,
+}
+
+/// How many parts there are.
+pub(crate) const PARTS: usize = TexturePart::Held as usize + 1;
+
+/// Their names in the F3 line, in their order.
+pub(crate) const PART_NAMES: [&str; PARTS] = ["submission", "record", "remakes", "drain", "send", "held"];
+
+/// As [`SPENT`], for the parts; counted only while the F3 panel, whose line
+/// in the log has them, shows.
+static PART_SPENT: [[AtomicU64; PARTS]; SLOTS] = [const { [const { AtomicU64::new(0) }; PARTS] }; SLOTS];
+
+thread_local! {
+    /// The part this thread is in; none while they are not timed.
+    static PART: Cell<Option<TexturePart>> = const { Cell::new(None) };
+    /// The parts' time in the submission this thread is in.
+    static CALL: Cell<[u64; PARTS]> = const { Cell::new([0; PARTS]) };
+}
+
+/// The most one submission took, of any thread, since [`longest_taken`]: in
+/// each part, each its own submission's, and last in all of them together.
+static LONGEST: [AtomicU64; PARTS + 1] = [const { AtomicU64::new(0) }; PARTS + 1];
+
+/// [`LONGEST`], which begins anew.
+pub(crate) fn longest_taken() -> [u64; PARTS + 1] {
+    LONGEST.each_ref().map(|n| n.swap(0, Ordering::Relaxed))
+}
+
+/// One submission's parts into `longest`.
+fn note_longest(longest: &[AtomicU64; PARTS + 1], call: [u64; PARTS]) {
+    for (most, ns) in longest.iter().zip(call.into_iter().chain([call.iter().sum::<u64>()])) {
+        most.fetch_max(ns, Ordering::Relaxed);
+    }
+}
+
+/// [`PART_SPENT`] now, by slot and part.
+pub(crate) fn parts_now() -> [[u64; PARTS]; SLOTS] {
+    std::array::from_fn(|t| std::array::from_fn(|p| PART_SPENT[t][p].load(Ordering::Relaxed)))
+}
+
+/// The stage goes on in `part`: one atomic read while the panel is hidden.
+pub(crate) fn texture_part(part: TexturePart) {
+    if crate::overlay::perf::size() == crate::overlay::perf::Size::Medium {
+        begin_part(Some(part));
+    }
+}
+
+/// The last part ends here, whether or not the panel still shows.
+pub(crate) fn texture_parts_end() {
+    parts_end(&LONGEST);
+}
+
+/// [`texture_parts_end`], noted in `longest`.
+fn parts_end(longest: &[AtomicU64; PARTS + 1]) {
+    if PART.get().is_some() {
+        begin_part(None);
+        note_longest(longest, CALL.replace([0; PARTS]));
+    }
+}
+
+/// The time so far goes to the part under way, and from here on to `part`.
+fn begin_part(part: Option<TexturePart>) {
+    TIMED.with(|t| count_top(&mut t.borrow_mut(), Instant::now()));
+    PART.set(part);
 }
 
 /// Times `place` from now, inside what the thread is in.
@@ -312,5 +406,52 @@ mod tests {
         assert!(ms(1) >= 38 && ms(1) < 300, "steps {}", ms(1));
         assert!(ms(2) >= 19 && ms(2) < 200, "land {}", ms(2));
         assert!(TIMED.with(|t| t.borrow().is_empty()));
+    }
+
+    /// The parts add up to their stage: a place entered inside one is in
+    /// neither, and what follows the last part is in none.
+    #[test]
+    fn the_parts_of_the_texture_stage_add_up_to_it() {
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(20));
+        let parts = || parts_now()[slot()];
+        let (before, stage) = (parts(), spent(Place::TextureSend));
+        let _submission = submission();
+        to(Place::TextureSend);
+        begin_part(Some(TexturePart::Submission));
+        wait();
+        begin_part(Some(TexturePart::Record));
+        {
+            let _inside = enter(Place::Land);
+            wait();
+        }
+        wait();
+        let longest = [const { AtomicU64::new(0) }; PARTS + 1];
+        parts_end(&longest);
+        // (The whole has what ran before the first part besides.)
+        let after = parts();
+        let took: Vec<u64> = after.iter().zip(before).map(|(a, b)| a - b).collect();
+        let whole = spent(Place::TextureSend) - stage;
+        let sum: u64 = took.iter().sum();
+        assert!(took[0] >= 19_000_000 && took[1] >= 19_000_000, "{took:?}");
+        assert!(took[2..].iter().all(|&ns| ns == 0), "{took:?}");
+        assert!(sum <= whole && whole - sum < 15_000_000, "{sum} of {whole}");
+        to(Place::SmallSend);
+        wait();
+        to(Place::CardBefore);
+        assert_eq!(parts(), after);
+        // Noted, and the next submission begins from nothing.
+        assert_eq!(CALL.get(), [0; PARTS]);
+        assert_eq!(longest[PARTS].load(Ordering::Relaxed), sum);
+    }
+
+    /// One long submission among short ones is what shows, and each part's
+    /// longest may be another submission's.
+    #[test]
+    fn the_longest_submission_shows_among_short_ones() {
+        let longest = [const { AtomicU64::new(0) }; PARTS + 1];
+        for call in [[1, 1, 1, 0, 0, 0], [0, 2, 3000, 0, 0, 0], [5, 0, 1, 0, 0, 0]] {
+            note_longest(&longest, call);
+        }
+        assert_eq!(longest.map(AtomicU64::into_inner), [5, 2, 3000, 0, 0, 0, 3002]);
     }
 }

@@ -8856,18 +8856,23 @@ impl Host {
     /// left the registry.
     fn texture_send(&self, number: u64) {
         let _zone = darner_tracy::zone!("texture_send");
+        use crate::submitzones::{TexturePart, texture_part};
         // The mip handles' first: a handle's slots are made again after its
         // texture's copies, under the same holds.
         let mut held = preludes::Preludes::default();
+        texture_part(TexturePart::Submission);
         self.mips_send(number, &mut held);
+        texture_part(TexturePart::Drain);
         if let Some(drained) = crate::texevents::take() {
             self.texture_drain(number, drained, &mut held);
         }
+        texture_part(TexturePart::Send);
         // (`DARNER_WDDM_BATCH`: both in one call)
         // SAFETY: closed lists of ours for the graphics queue.
         if crate::submitzones::host(|| unsafe { held.flush(&self.queues[crate::queues::GRAPHICS]) }) {
             self.card_sent(crate::queues::GRAPHICS);
         }
+        texture_part(TexturePart::Held);
         let due = crate::texevents::due();
         if !due.is_empty() {
             let began = std::time::Instant::now();
@@ -8893,6 +8898,7 @@ impl Host {
                 crate::texevents::nulled();
             }
         }
+        crate::submitzones::texture_parts_end();
     }
 
     /// [`Host::texture_send`]'s drain of what the events queued.
@@ -9005,9 +9011,11 @@ impl Host {
     /// list that can read it).
     fn mips_send(&self, number: u64, held: &mut preludes::Preludes) {
         use crate::mips::Op;
+        use crate::submitzones::{TexturePart, texture_part};
         use crate::texevents::Hosted;
         // The kept textures' look at the card's memory, once a submission.
         crate::mips::submission();
+        texture_part(TexturePart::Record);
         let ops = crate::mips::take();
         if ops.is_empty() {
             return;
@@ -9138,6 +9146,7 @@ impl Host {
         }
         drop(seen);
         drop(ops);
+        texture_part(TexturePart::Remakes);
         for (handle, _) in shows {
             let slots = crate::texevents::slots_showing(handle);
             crate::mips::remade(slots.len() as u64);
