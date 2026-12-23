@@ -6,12 +6,12 @@
 // - t252, space1: descriptor table slot lists
 // - t253, space1: per-slot raw buffer view byte shifts
 // - s0, s1, space0: immediate static samplers
-// - ResourceDescriptorHeap: CBVs, raw SRVs, Texture2D<float4> via tab0 / tab1
+// - ResourceDescriptorHeap: CBVs, raw SRVs, Texture2D<float4>, Texture2D<uint4> via tab0 / tab1
 // - RWTexture2D<float4> outputs through the same lists
 //
 // Optimizations vs translated DXIL (2,110 IR insts, 83 raw loads, 155 selects, 98 branches):
 // - Native [WaveSize(32)] [numthreads(8, 4, 1)] (1 exact Ampere wave per thread group).
-// - Coalesces tab1 descriptor table fetches into Load3/Load4 batches (28 scalar loads -> 9).
+// - `open_views` opens every view once at the start, one list word a view.
 // - Vectorizes all 4 bilateral reprojection taps into branchless float4 SIMD + single uniform normal check.
 // - Skips 5 history/AO texture gathers + HDR blend when disoccluded (wSum <= 0).
 // - Replaces branchy gather/shift/surface-class logic with branchless select+dot4.
@@ -48,25 +48,25 @@ static ByteAddressBuffer expBuf; static uint expBuf_shift;
 static ByteAddressBuffer prevExpBuf; static uint prevExpBuf_shift;
 
 static Texture2D<float4> depthTex;
-static Texture2D<float4> tileMaskTex;
+static Texture2D<uint4> tileMaskTex;
 static Texture2D<float4> gbufNormTex;
-static Texture2D<float4> gbufRoughTex;
+static Texture2D<uint4> gbufRoughTex;
 static Texture2D<float4> curDiffTex;
-static Texture2D<float4> gbufMatTex;
+static Texture2D<uint4> gbufMatTex;
 static Texture2D<float4> mvTex;
 static Texture2D<float4> prevDepthTex;
 static Texture2D<float4> prevNormTex;
 static Texture2D<float4> prevMetaTex;
 static Texture2D<float4> prevDiffTex;
 static Texture2D<float4> halfDepthAoTex;
-static Texture2D<float4> giFlagsTex;
+static Texture2D<uint4> giFlagsTex;
 static Texture2D<float4> expLutTex;
 static Texture2D<float4> curSpecTex;
 static Texture2D<float4> prevSpecTex;
 static Texture2D<float4> curTransTex;
 static Texture2D<float4> prevTransTex;
-static Texture2D<float4> curHalfTex;
-static Texture2D<float4> prevHalfTex;
+static Texture2D<uint4> curHalfTex;
+static Texture2D<uint4> prevHalfTex;
 
 // Output textures, one per entry of table 1 the program stores to (uavTab1_<byte offset of the entry>).
 static RWTexture2D<float4> uavTab1_512;
@@ -104,25 +104,25 @@ void open_views()
     { uint e = list_word(0u, 736u); ByteAddressBuffer r = ResourceDescriptorHeap[min(e, NULL_SLOT)]; expBuf = r; expBuf_shift = view_shifts.Load(min(e, 2097151u) << 2u); }
     { uint e = list_word(0u, 1216u); ByteAddressBuffer r = ResourceDescriptorHeap[min(e, NULL_SLOT)]; prevExpBuf = r; prevExpBuf_shift = view_shifts.Load(min(e, 2097151u) << 2u); }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 2752u), NULL_SLOT)]; depthTex = r; }
-    { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 1792u), NULL_SLOT)]; tileMaskTex = r; }
+    { Texture2D<uint4> r = ResourceDescriptorHeap[min(list_word(0u, 1792u), NULL_SLOT)]; tileMaskTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 64u), NULL_SLOT)]; gbufNormTex = r; }
-    { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 192u), NULL_SLOT)]; gbufRoughTex = r; }
+    { Texture2D<uint4> r = ResourceDescriptorHeap[min(list_word(1u, 192u), NULL_SLOT)]; gbufRoughTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 480u), NULL_SLOT)]; curDiffTex = r; }
-    { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 1856u), NULL_SLOT)]; gbufMatTex = r; }
+    { Texture2D<uint4> r = ResourceDescriptorHeap[min(list_word(0u, 1856u), NULL_SLOT)]; gbufMatTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 2080u), NULL_SLOT)]; mvTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 32u), NULL_SLOT)]; prevDepthTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 448u), NULL_SLOT)]; prevNormTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 128u), NULL_SLOT)]; prevMetaTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 288u), NULL_SLOT)]; prevDiffTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 224u), NULL_SLOT)]; halfDepthAoTex = r; }
-    { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 256u), NULL_SLOT)]; giFlagsTex = r; }
+    { Texture2D<uint4> r = ResourceDescriptorHeap[min(list_word(1u, 256u), NULL_SLOT)]; giFlagsTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 2560u), NULL_SLOT)]; expLutTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 352u), NULL_SLOT)]; curSpecTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 160u), NULL_SLOT)]; prevSpecTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 96u), NULL_SLOT)]; curTransTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 416u), NULL_SLOT)]; prevTransTex = r; }
-    { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 384u), NULL_SLOT)]; curHalfTex = r; }
-    { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 320u), NULL_SLOT)]; prevHalfTex = r; }
+    { Texture2D<uint4> r = ResourceDescriptorHeap[min(list_word(1u, 384u), NULL_SLOT)]; curHalfTex = r; }
+    { Texture2D<uint4> r = ResourceDescriptorHeap[min(list_word(1u, 320u), NULL_SLOT)]; prevHalfTex = r; }
     { RWTexture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 512u), NULL_SLOT)]; uavTab1_512 = r; }
     { RWTexture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 544u), NULL_SLOT)]; uavTab1_544 = r; }
     { RWTexture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 576u), NULL_SLOT)]; uavTab1_576 = r; }
@@ -230,7 +230,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
         uint2 tileEnable = cbTile_d(157).zw; // +2512 .zw
         if ((tileEnable.x != 0u) & (tileEnable.y != 0u))
         {
-            doClear = (asuint(tileMaskTex.Load(int3(pix >> 4u, 0)).x) != 0u);
+            doClear = (tileMaskTex.Load(int3(pix >> 4u, 0)).x != 0u);
         }
     }
 
@@ -259,17 +259,15 @@ void main(uint3 dtid : SV_DispatchThreadID)
         return;
     }
 
-    // 3. Load only the immediate G-buffer / diffuse SRVs here (defer late history,
-    //    specular, translucent, half-res, and UAV descriptor loads to point-of-use
-    //    to avoid holding ~20 unused descriptor VGPRs live across bilateral reprojection).
+    // 3. The pixel's place on the screen (`open_views` has opened every view already).
     const float2 uv = saturate((pixF + 0.5f) * screenParams.zw);
 
     // 4. Load current G-buffer, exposure, camera basis, and motion vector.
     float2 expCur = asfloat(expBuf.Load2(srv_bias(1u)));
 
     float3 normRGB   = gbufNormTex.Load(int3(pix, 0)).xyz;
-    uint   roughWord = asuint(gbufRoughTex.Load(int3(pix, 0)).x);
-    uint   matFlags  = asuint(gbufMatTex.Load(int3(pix, 0)).y);
+    uint   roughWord = gbufRoughTex.Load(int3(pix, 0)).x;
+    uint   matFlags  = gbufMatTex.Load(int3(pix, 0)).y;
     float3 curDiff   = curDiffTex.Load(int3(pix, 0)).xyz * expCur.x;
     float2 mv        = mvTex.SampleLevel(s0, uv, 0.0f).xy;
 
@@ -482,7 +480,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
 
     // 6. Store diffuse GI, signed linear depth, octahedral normal, and packed history metadata.
     float3 diffFinal = diffOut * expCur.y;
-    uint giFlags = asuint(giFlagsTex.Load(int3(pix, 0)).y);
+    uint giFlags = giFlagsTex.Load(int3(pix, 0)).y;
     bool hasSpec  = ((giFlags >> 2u) & 1u) != 0u;
     bool hasTrans = (giFlags & 8u) != 0u;
 
@@ -617,7 +615,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
     if (((pix.x | pix.y) & 1u) == 0u)
     {
         uint2 halfPix = pix >> 1u;
-        uint cur16 = asuint(curHalfTex.Load(int3(halfPix, 0)).x);
+        uint cur16 = curHalfTex.Load(int3(halfPix, 0)).x;
         float3 c = float3(
             saturate((float)(cur16 & 63u) * 0.0158730168f),
             saturate((float)((cur16 >> 6u) & 31u) * 0.0322580636f),
@@ -626,7 +624,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
         if ((saturate(prevUV.x) == prevUV.x) & (saturate(prevUV.y) == prevUV.y))
         {
             uint2 prevHalfPix = uint2(round(prevPixF * 0.5f));
-            uint prev16 = asuint(prevHalfTex.Load(int3(prevHalfPix, 0)).x);
+            uint prev16 = prevHalfTex.Load(int3(prevHalfPix, 0)).x;
             float3 p = float3(
                 saturate((float)(prev16 & 63u) * 0.0158730168f),
                 saturate((float)((prev16 >> 6u) & 31u) * 0.0322580636f),

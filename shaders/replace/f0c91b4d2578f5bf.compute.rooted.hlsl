@@ -7,7 +7,7 @@
 // - b0, space0: UserData (8 dwords): ud[1].x = tab0, ud[1].y = tab1, ud[1].z = rootConst0
 // - b128 to b134, space1: the translator's root constant buffers (f0c91b4d2578f5bf.compute.rooted)
 // - s0, space0: immediate static sampler
-// - ResourceDescriptorHeap: CBVs, raw SRVs, Buffer<float4>, Texture2D<float4>
+// - ResourceDescriptorHeap: CBVs, raw SRVs, Buffer<float4>, Texture2D<float4>, Texture2D<uint4>
 // - RWTexture2D<float4> outputs through the same lists
 //
 // Optimizations vs translated DXIL (4,508 IR insts, 121 raw loads, 29 tex ops, 340 selects, 418 branches):
@@ -64,21 +64,21 @@ static ByteAddressBuffer b0; static uint b0_shift;
 static ByteAddressBuffer b1; static uint b1_shift;
 static ByteAddressBuffer b2; static uint b2_shift;
 static Texture2D<float4> depthTex;
-static Texture2D<float4> tileMaskTex;
+static Texture2D<uint4> tileMaskTex;
 static Texture2D<float4> gb0Tex;
 static Texture2D<float4> gb1Tex;
-static Texture2D<float4> waterMaskTex;
+static Texture2D<uint4> waterMaskTex;
 static Texture2D<float4> altDepthTex;
 static Texture2D<float4> gbNormTex;
 static Texture2D<float4> gbSpecTex;
-static Texture2D<float4> gbMetaTex;
+static Texture2D<uint4> gbMetaTex;
 static Texture2D<float4> gbAuxTex;
 static Texture2D<float4> gbExtTex;
 static Texture2D<float4> wD0Tex;
 static Texture2D<float4> wD1Tex;
 static Buffer<float4> bitBuf;
 static Texture2D<float4> eyeMicroTex;
-static Texture2D<float4> waterMask2Tex;
+static Texture2D<uint4> waterMask2Tex;
 
 // Output textures, one per entry of table 1 the program stores to (uavTab1_<byte offset of the entry>).
 static RWTexture2D<float4> uavTab1_32;
@@ -108,21 +108,21 @@ void open_views()
     { uint e = list_word(0u, 64u); ByteAddressBuffer r = ResourceDescriptorHeap[min(e, NULL_SLOT)]; b1 = r; b1_shift = list_shift(0u, 64u); }
     { uint e = list_word(0u, 480u); ByteAddressBuffer r = ResourceDescriptorHeap[min(e, NULL_SLOT)]; b2 = r; b2_shift = list_shift(0u, 480u); }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 3520u), NULL_SLOT)]; depthTex = r; }
-    { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 1664u), NULL_SLOT)]; tileMaskTex = r; }
+    { Texture2D<uint4> r = ResourceDescriptorHeap[min(list_word(0u, 1664u), NULL_SLOT)]; tileMaskTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 2336u), NULL_SLOT)]; gb0Tex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 3488u), NULL_SLOT)]; gb1Tex = r; }
-    { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 1952u), NULL_SLOT)]; waterMaskTex = r; }
+    { Texture2D<uint4> r = ResourceDescriptorHeap[min(list_word(0u, 1952u), NULL_SLOT)]; waterMaskTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 3968u), NULL_SLOT)]; altDepthTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 4672u), NULL_SLOT)]; gbNormTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 3008u), NULL_SLOT)]; gbSpecTex = r; }
-    { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 1728u), NULL_SLOT)]; gbMetaTex = r; }
+    { Texture2D<uint4> r = ResourceDescriptorHeap[min(list_word(0u, 1728u), NULL_SLOT)]; gbMetaTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 4000u), NULL_SLOT)]; gbAuxTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 5056u), NULL_SLOT)]; gbExtTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 5248u), NULL_SLOT)]; wD0Tex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 2656u), NULL_SLOT)]; wD1Tex = r; }
     { Buffer<float4> r = ResourceDescriptorHeap[min(list_word(0u, 416u), NULL_SLOT)]; bitBuf = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 1472u), NULL_SLOT)]; eyeMicroTex = r; }
-    { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 4064u), NULL_SLOT)]; waterMask2Tex = r; }
+    { Texture2D<uint4> r = ResourceDescriptorHeap[min(list_word(0u, 4064u), NULL_SLOT)]; waterMask2Tex = r; }
     { RWTexture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 32u), NULL_SLOT)]; uavTab1_32 = r; }
     { RWTexture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 64u), NULL_SLOT)]; uavTab1_64 = r; }
     { RWTexture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 96u), NULL_SLOT)]; uavTab1_96 = r; }
@@ -155,6 +155,9 @@ uint raw_off_dyn(uint base_off, uint off)
 {
     return min(max(off, base_off + off), RAW_MAX_OFFSET);
 }
+
+// normalize(v), and 0 for a zero vector as the console's multiply gives there, where normalize is NaN.
+float3 normalize_or_zero(float3 v) { float3 n = normalize(v); return select(dot(v, v) == 0.0f, float3(0.0f, 0.0f, 0.0f), n); }
 
 float3 decode_oct_snorm2(float2 e)
 {
@@ -314,7 +317,7 @@ void main(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
     bool tileSkip = false;
     if (tileMaskEnable != 0u)
     {
-        tileSkip = (asuint(tileMaskTex.Load(int3(pix >> 4u, 0)).x) != 0u);
+        tileSkip = (tileMaskTex.Load(int3(pix >> 4u, 0)).x != 0u);
     }
 
     const uint camBias = srv_bias(0u);
@@ -405,7 +408,7 @@ void main(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
         float env1608 = asfloat(envBuf.Load(envBias + 1608u));
         maskCoord = uint2(min(maskDim.x - 1u, pix.x), min(maskDim.y - 1u, pix.y >> 4u));
 
-        uint waterWord = asuint(waterMaskTex.Load(int3(maskCoord, 0)).x);
+        uint waterWord = waterMaskTex.Load(int3(maskCoord, 0)).x;
         waterMaskBit = (waterWord & (1u << (pix.y & 15u))) != 0u;
 
         bool envFlag = (env1608 < 0.999000013f)
@@ -454,7 +457,7 @@ void main(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
         // Load remaining GBuffer channels.
         float4 gbNorm = gbNormTex.Load(int3(pix, 0));
         float4 gbSpec = gbSpecTex.Load(int3(pix, 0));
-        uint   gbMetaY = asuint(gbMetaTex.Load(int3(pix, 0)).y);
+        uint   gbMetaY = gbMetaTex.Load(int3(pix, 0)).y;
         float4 gbAux  = gbAuxTex.Load(int3(pix, 0));
         float4 gbExt  = gbExtTex.Load(int3(pix, 0));
 
@@ -563,8 +566,8 @@ void main(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
                     float3 eye0 = asfloat(eyeBuf.Load3(raw_off_dyn(eyeBase, eOff)));
                     float3 eye1 = asfloat(eyeBuf.Load3(raw_off_dyn(eyeBase, eOff + 12u)));
                     eyeN = eye1;
-                    eyeT = normalize(eye0 - eye1 * dot(eye0, eye1));
-                    eyeB = normalize(cross(eye0, eye1));
+                    eyeT = normalize_or_zero(eye0 - eye1 * dot(eye0, eye1));
+                    eyeB = normalize_or_zero(cross(eye0, eye1));
 
                     if (gbExt.z < 1.0f)
                     {
@@ -881,6 +884,7 @@ void main(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
     }
 
     // Native Wave32 2x2 quad reduction (each quad is lanes 4k..4k+3).
+    // Assumes the lane index is SV_GroupIndex % 32, which D3D12 does not promise for a 64 x 1 x 1 group.
     uint lane = WaveGetLaneIndex();
     uint qHasAny = qHas | WaveReadLaneAt(qHas, lane ^ 1u);
     qHasAny     |= WaveReadLaneAt(qHasAny, lane ^ 2u);
@@ -934,7 +938,7 @@ void main(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
                 }
                 else if (waterMaskBit)
                 {
-                    uint w2 = asuint(waterMask2Tex.Load(int3(maskCoord, 0)).x);
+                    uint w2 = waterMask2Tex.Load(int3(maskCoord, 0)).x;
                     if ((w2 & (1u << (pix.y & 15u))) == 0u)
                     {
                         needEval = false;

@@ -7,7 +7,7 @@
 // - t252, space1: descriptor table slot lists
 // - t253, space1: per-slot raw buffer view byte shifts
 // - s0, s1, space0: immediate static samplers
-// - ResourceDescriptorHeap: CBVs, raw SRVs, Buffer<float4>, Texture2D<float4>
+// - ResourceDescriptorHeap: CBVs, raw SRVs, Buffer<float4>, Texture2D<float4>, Texture2D<uint4>
 // - RWTexture2D<float4> outputs through the same lists
 //
 // Optimizations vs translated DXIL (3,021 IR insts, 103 raw loads, 151 selects, 126 branches):
@@ -49,17 +49,17 @@ static ByteAddressBuffer probeBuf; static uint probeBuf_shift;
 static ByteAddressBuffer shBuf; static uint shBuf_shift;
 static Buffer<float4> tileListBuf;
 static Texture2D<float4> depthTex;
-static Texture2D<float4> tileMaskTex;
+static Texture2D<uint4> tileMaskTex;
 static Texture2D<float4> altDepthTex;
 static Texture2D<float4> gbufNormRoughTex;
-static Texture2D<float4> gbufMatTex;
+static Texture2D<uint4> gbufMatTex;
 static Buffer<float4> noiseBuf;
 static Texture2D<float4> hfTexA;
 static Texture2D<float4> hfTexB;
 static Texture2D<float4> bentNormTex;
 static Texture2D<float4> skyMapTex;
 static Buffer<float4> probeAgeBuf;
-static Texture2D<float4> giFlagsTex;
+static Texture2D<uint4> giFlagsTex;
 static Texture2D<float4> probeAtlasTex;
 static Texture2D<float4> gbufSpecNormTex;
 static Buffer<float4> probeColorBuf;
@@ -98,17 +98,17 @@ void open_views()
     { uint e = list_word(0u, 1056u); ByteAddressBuffer r = ResourceDescriptorHeap[min(e, NULL_SLOT)]; shBuf = r; shBuf_shift = view_shifts.Load(min(e, 2097151u) << 2u); }
     { Buffer<float4> r = ResourceDescriptorHeap[min(list_word(1u, 32u), NULL_SLOT)]; tileListBuf = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 2752u), NULL_SLOT)]; depthTex = r; }
-    { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 1792u), NULL_SLOT)]; tileMaskTex = r; }
+    { Texture2D<uint4> r = ResourceDescriptorHeap[min(list_word(0u, 1792u), NULL_SLOT)]; tileMaskTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 3008u), NULL_SLOT)]; altDepthTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 160u), NULL_SLOT)]; gbufNormRoughTex = r; }
-    { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 1856u), NULL_SLOT)]; gbufMatTex = r; }
+    { Texture2D<uint4> r = ResourceDescriptorHeap[min(list_word(0u, 1856u), NULL_SLOT)]; gbufMatTex = r; }
     { Buffer<float4> r = ResourceDescriptorHeap[min(list_word(0u, 1536u), NULL_SLOT)]; noiseBuf = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 1664u), NULL_SLOT)]; hfTexA = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 3424u), NULL_SLOT)]; hfTexB = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 3200u), NULL_SLOT)]; bentNormTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 2944u), NULL_SLOT)]; skyMapTex = r; }
     { Buffer<float4> r = ResourceDescriptorHeap[min(list_word(0u, 1472u), NULL_SLOT)]; probeAgeBuf = r; }
-    { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 256u), NULL_SLOT)]; giFlagsTex = r; }
+    { Texture2D<uint4> r = ResourceDescriptorHeap[min(list_word(1u, 256u), NULL_SLOT)]; giFlagsTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(0u, 2528u), NULL_SLOT)]; probeAtlasTex = r; }
     { Texture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 320u), NULL_SLOT)]; gbufSpecNormTex = r; }
     { Buffer<float4> r = ResourceDescriptorHeap[min(list_word(1u, 0u), NULL_SLOT)]; probeColorBuf = r; }
@@ -145,6 +145,13 @@ uint raw_off(uint base_off, uint off)
     uint sum = base_off + off;
     return min(select(sum < base_off, off, sum), RAW_MAX_OFFSET);
 }
+
+// x to the power p as the console has it: its multiply gives 0 for 0 times anything, so a power of 0 is 1
+// for x = 0 too, where exp2(p * log2(x)) is NaN.
+float pow_or_one(float x, float p) { return p == 0.0f ? 1.0f : exp2(p * log2(x)); }
+
+// normalize(v), and 0 for a zero vector as the console's multiply gives there, where normalize is NaN.
+float3 normalize_or_zero(float3 v) { float3 n = normalize(v); return select(dot(v, v) == 0.0f, float3(0.0f, 0.0f, 0.0f), n); }
 
 float3 decode_oct24(float3 rgb)
 {
@@ -273,7 +280,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
         uint2 tileEnable = cbTile_d(157).zw; // +2512 .zw
         if ((tileEnable.x != 0u) & (tileEnable.y != 0u))
         {
-            doClear = (asuint(tileMaskTex.Load(int3(pix >> 4u, 0)).x) != 0u);
+            doClear = (tileMaskTex.Load(int3(pix >> 4u, 0)).x != 0u);
         }
     }
 
@@ -326,7 +333,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     float  roughLin = (float)(((uint)(255.0f * normRough.w)) & 127u) * 0.00787401572f;
     float  roughSq  = max(0.00100000005f, roughLin * roughLin);
 
-    bool  isFoliage   = ((asuint(gbufMatTex.Load(int3(fullPix, 0)).y) >> 3u) & 1u) != 0u;
+    bool  isFoliage   = ((gbufMatTex.Load(int3(fullPix, 0)).y >> 3u) & 1u) != 0u;
     float foliageMask = select(isFoliage, 1.0f, 0.0f);
 
     // 128x128x8 blue noise volume.
@@ -503,7 +510,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     float invBnW   = 1.0f / (1.0f + wR + wL + wD + wU);
     float3 bnAvg   = (bnC + wR * bnR + wL * bnL + wD * bnD + wU * bnU) * invBnW;
     float bnLenAvg = (length(bnC) + wR * length(bnR) + wL * length(bnL) + wD * length(bnD) + wU * length(bnU)) * invBnW;
-    float3 bentVec = normalize(bnAvg) * bnLenAvg;
+    float3 bentVec = normalize_or_zero(bnAvg) * bnLenAvg;
     float  bentLen = length(bentVec);
 
     float4 cbMain224 = asfloat(cbMain_d(14));
@@ -515,7 +522,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
         float camScale = asfloat(cbCam_d(5).y); // +80 .y
         float distT    = saturate(0.0500000007f * camScale * cam68.y * invLinearZ);
         float pExp     = lerp(cbMain224.x, select(isFoliage, cbMain224.y, bentPowDefault), distT);
-        aoFinal        = exp2(pExp * log2(bentLen));
+        aoFinal        = pow_or_one(bentLen, pExp);
 
         float aoWeight = asfloat(cbMain_d(13).w); // +208 .w
         float aoBlend  = mad(aoWeight, aoFinal - 1.0f, 1.0f);
@@ -613,7 +620,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
         float4 skyUVXform = asfloat(cbTile_d(139));
         float3 envSkyTint = asfloat(envBuf.Load3(envBias + 1276u));
 
-        float hTerm  = exp2(skyExp * log2(saturate(mad(worldPos.z, cbMain432.x, cbMain432.y))));
+        float hTerm  = pow_or_one(saturate(mad(worldPos.z, cbMain432.x, cbMain432.y)), skyExp);
         float skyLod = skyLodMax * saturate(1.0f - hTerm);
         float2 skyUV = mad(skyUVXform.zw, worldPos.xy, skyUVXform.xy);
 
@@ -661,7 +668,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     outMetaTex[pix] = float4(asfloat(metaWord), 0.0f, 0.0f, 0.0f);
 
     // 9. Specular octahedral probe atlas lookups (unified [loop] sharing tangent basis & probe header).
-    uint giFlags = asuint(giFlagsTex.Load(int3(pix, 0)).y);
+    uint giFlags = giFlagsTex.Load(int3(pix, 0)).y;
     const bool doSpec1 = (giFlags & 4u) != 0u;
     const bool doSpec2 = ((giFlags >> 3u) & 1u) != 0u;
     const bool isEvenPix = ((pixX | pixY) & 1u) == 0u;
@@ -754,7 +761,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
                 float exN   = exp2(-1.44269502f * x);
                 float th    = saturate((exP - exN) / (exP + exN));
                 float aoExp = max(cbMain224.z, cbMain224.w * (th * th));
-                float aoScale = exp2(log2(saturate(bentDotN)) * aoExp);
+                float aoScale = pow_or_one(saturate(bentDotN), aoExp);
                 outSpec1Tex[pix] = float4(specRGB * aoScale, 0.0f);
             }
             else
