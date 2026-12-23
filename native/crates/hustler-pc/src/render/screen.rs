@@ -23,7 +23,7 @@ use windows::core::{BOOL, Interface};
 use super::slow::{self, On};
 use super::submit::lock;
 use super::textures::{Tex, Textures};
-use super::{frames, pictures, reflex};
+use super::{frames, hdr, pictures, reflex};
 use crate::d3d::err;
 use crate::panels::Pane;
 use crate::system::{self, window};
@@ -199,11 +199,12 @@ impl State {
         // (More than one over the picture never comes.)
         let over = planes.iter().enumerate().find(|&(i, _)| i != under).map(|(_, p)| texture(p).map(|(t, f)| (t, f, p.colours == BRIGHT))).transpose()?;
         let size = [picture.title.width as u32, picture.title.height];
+        let shown = hdr::buffers(format);
         let window = match &self.chain {
             Some(chain) => chain.window,
             None => {
                 let window = (self.window)(size).ok_or("there is no window")?;
-                self.chain = Some(Chain::new(&self.device, &self.queue, window, size, format)?);
+                self.chain = Some(Chain::new(&self.device, &self.queue, window, size, shown)?);
                 window
             }
         };
@@ -213,9 +214,9 @@ impl State {
             return Ok(());
         }
         let chain = self.chain.as_mut().ok_or("there is no window")?;
-        if (chain.size, chain.format) != (size, format) {
+        if (chain.size, chain.format) != (size, shown) {
             self.air.settle(&self.queue)?;
-            chain.change(&self.device, size, format)?;
+            chain.change(&self.device, size, shown)?;
         }
         let n = self.air.open(&self.device)?;
         let flight = &mut self.air.all[n];
@@ -232,10 +233,10 @@ impl State {
                 over: over.as_ref().map(|(t, f, bright)| Part { texture: &t.resource, format: *f, bright: *bright }),
                 white: chain.white,
             };
-            self.pass.draw(&self.device, &list, n as u32, *view, size, format, &laid)?;
+            self.pass.draw(&self.device, &list, n as u32, *view, size, shown, &laid)?;
             for pane in &panes {
                 let sheet = Sheet::of(&mut self.sheets, &self.device, pane, self.air.fence.GetCompletedValue());
-                let laid = sheet.and_then(|at| self.pass.lay(&self.device, &list, format, pane, at, chain.white));
+                let laid = sheet.and_then(|at| self.pass.lay(&self.device, &list, shown, pane, at, chain.white));
                 // (The picture is shown without it, then.)
                 if let Err(why) = laid {
                     note(&mut self.whys, format!("a panel: {why}"));
@@ -259,7 +260,7 @@ impl State {
         self.sheets.iter_mut().filter(|s| s.until == u64::MAX).for_each(|s| s.until = self.air.n);
         if let Some((bytes, footprint)) = read {
             self.air.settle(&self.queue)?;
-            let shot = Shot { size, format, pitch: footprint.RowPitch as usize, rows: mapped(&bytes)?, white: chain.white };
+            let shot = Shot { size, format: shown, pitch: footprint.RowPitch as usize, rows: mapped(&bytes)?, white: chain.white };
             self.shots.take(frame, shot);
         }
         let marked = reflex::present_begin();
@@ -614,6 +615,7 @@ impl Chain {
                 self.targets.push((buffer, view));
             }
         }
+        self.white = hdr::dress(&self.swap);
         window::shows(self.size);
         Ok(())
     }

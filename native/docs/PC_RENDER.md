@@ -539,6 +539,13 @@ draws a triangle into the next buffer of the window: the engine's picture, its i
 Then the window's present (`screen.rs`; the window itself is `system/window.rs`). The picture's
 buffers are ours, three of them. HDR is the player's setting and changes the buffers' format and the last step of the shader (`shaders/screen.hlsl`).
 
+### HDR
+
+`render/hdr.rs`. The engine asks once, as it starts, whether its picture goes out in high dynamic range. With the setting `hdr` (`LARP_HDR`; off by
+itself) and HDR on in Windows for the screen the window is on, it is told so, with the screen's darkest and brightest. Then the window's buffers are
+HDR10 (ten bits a colour, PQ, BT.2020) until the program ends. Otherwise nothing changes, and the log says why. Windows' own switch is never touched.
+`LARP_HDR_PAPER_WHITE` (80 to 500 nits, 150 by itself) is how bright the interface's white is, `LARP_HDR_MAX_NITS` stands for the screen's brightest.
+
 ### Reflex
 
 `render/reflex.rs`. On an NVIDIA card the driver may hold the engine's thread before each tick of the game until the card can take the frame the tick
@@ -658,4 +665,4 @@ may make the same one at once; the first in stays), and each of the engine's sha
 ## Not done yet
 
 * Frame generation and ray reconstruction in our lists.
-* HDR on a screen that has it: only the shader is tested, and the engine is told that there is none.
+* HDR and Reflex are there, but only their parts are tested: nobody has yet seen the game run with them.
