@@ -1134,6 +1134,8 @@
         "perf.frame_warp.calibrating": "Aprendiendo",
         "perf.frame_warp.ready": "Listo",
         "perf.frame_warp.no_runtime": "Falta la DLL",
+        "look.start.cutscene_bars.about": "Las barras del propio juego encima y debajo de sus escenas. Desactivado muestra ahí la escena; a veces puede verse algo que las barras debían tapar. Cambia al instante.",
+        "look.start.cutscene_bars.label": "Barras negras en las escenas",
         "look.start.pause_bars.label": "Barras junto al menú de pausa y el mapa",
         "look.start.pause_bars.about": "En pantalla panorámica: barras negras junto al menú de pausa y el mapa, que se dibujan en 16:9. Desactivado muestra ahí el mundo del juego. Cambia al instante.",
         "online.tab": "En línea",

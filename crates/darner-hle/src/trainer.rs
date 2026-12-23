@@ -1383,6 +1383,7 @@ static THREAD: Mutex<Option<Thread>> = Mutex::new(None);
 /// After each script update (`crate::scripthook`): the switches and the
 /// actions asked for.
 pub(crate) fn tick() {
+    crate::mousehook::cutscene_bars_tick();
     if !ready() {
         return;
     }

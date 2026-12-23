@@ -1135,6 +1135,8 @@
         "perf.frame_warp.calibrating": "學習中",
         "perf.frame_warp.ready": "就緒",
         "perf.frame_warp.no_runtime": "缺少 DLL",
+        "look.start.cutscene_bars.about": "遊戲在過場動畫上下方顯示的黑邊。關閉則在那裡顯示場景；偶爾可能會看到原本被黑邊遮住的東西。立即生效。",
+        "look.start.cutscene_bars.label": "過場動畫的黑邊",
         "look.start.pause_bars.label": "暫停選單和地圖兩側的黑邊",
         "look.start.pause_bars.about": "寬螢幕上：暫停選單和地圖以 16:9 繪製，兩側顯示黑邊。關閉則在那裡顯示遊戲世界。立即生效。",
         "online.tab": "連線",

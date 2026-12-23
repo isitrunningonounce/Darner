@@ -1132,6 +1132,8 @@
         "perf.frame_warp.calibrating": "Nauka",
         "perf.frame_warp.ready": "Gotowy",
         "perf.frame_warp.no_runtime": "Brak DLL",
+        "look.start.cutscene_bars.about": "Własne pasy gry nad i pod przerywnikami filmowymi. Wyłączone pokazuje tam scenę; czasem może być widać coś, co pasy miały zasłonić. Zmienia się od razu.",
+        "look.start.cutscene_bars.label": "Czarne pasy w przerywnikach",
         "look.start.pause_bars.label": "Pasy obok menu pauzy i mapy",
         "look.start.pause_bars.about": "Na szerokim ekranie: czarne pasy obok menu pauzy i mapy, rysowanych w 16:9. Wyłączone pokazuje tam świat gry. Zmienia się od razu.",
         "online.tab": "Online",

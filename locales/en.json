@@ -883,6 +883,8 @@
         "look.start.stream_budget.label": "Streaming budget",
         "look.start.stretch.about": "Fills the whole window with the picture instead of keeping its shape with bars.",
         "look.start.stretch.label": "Stretch to the window",
+        "look.start.cutscene_bars.about": "The game's own bars above and below its cutscenes. Off shows the scene there instead; now and then something may show that the bars were meant to hide. Changes at once.",
+        "look.start.cutscene_bars.label": "Black bars in cutscenes",
         "look.start.pause_bars.about": "On a wide screen: black bars beside the pause menu and the map, which are drawn 16:9. Off shows the game world there instead. Changes at once.",
         "look.start.pause_bars.label": "Bars beside the pause menu and map",
         "look.start.tearing.about": "ON: FRAMES ARE SHOWN AS SOON AS THEY ARE READY (NO TEARS WITH G-SYNC OR FREESYNC). OFF: WAIT FOR THE REFRESH. DEFAULT ON. APPLIES AT THE NEXT START.",

@@ -796,12 +796,61 @@ const LETTERBOX_BLEND: usize = 0x98c_16cc;
 /// ([`darner_gpu::planes::set_letterbox_probe`]).
 fn cutscene_bars() -> f32 {
     let base = READ_BASE.load(Ordering::Acquire);
-    if base == 0 {
+    if base == 0 || BARS_HIDDEN.load(Ordering::Relaxed) {
         return 0.0;
     }
     // SAFETY: `READ_BASE` is set only for the known build; the RVA lies in its `.data`.
     let v = unsafe { ((base + LETTERBOX_BLEND) as *const f32).read_unaligned() };
     v
+}
+
+/// In the title's update of its cutscene bars (title+0x191_4670): `seta al`, `vucomiss xmm1,
+/// xmm9` (how far they are in, against 0), `seta cl`, `or al, bl`, `and al, cl`, `mov ecx, esi`;
+/// `al` then goes into the "bars are drawn" flag (title+0x98c_16d5). The flag's copy for the
+/// frame decides two things only: whether the bars are drawn, and whether the passes leave out
+/// the scene under them. Scripts, the HUD and the camera read how far the bars are in, which
+/// stays as it is.
+const BARS_SHOWN: usize = 0x191_488c;
+const BARS_SHOWN_CODE: [u8; 17] = [0x0f, 0x97, 0xc0, 0xc4, 0xc1, 0x78, 0x2e, 0xc9, 0x0f, 0x97, 0xc1, 0x08, 0xd8, 0x20, 0xc8, 0x89, 0xf1];
+/// The byte of it that makes `seta cl` (0x97) `setl cl` (0x9c), which is never true after a
+/// `vucomiss`: the bars count as not shown. One byte, so it can change while the title runs.
+const BARS_SHOWN_AT: usize = 9;
+const BARS_BY_THE_TITLE: u8 = 0x97;
+const BARS_NEVER: u8 = 0x9c;
+
+/// The code is the known one, as the title has it: the byte may be changed.
+static BARS_KNOWN: AtomicBool = AtomicBool::new(false);
+static BARS_HIDDEN: AtomicBool = AtomicBool::new(false);
+// The byte changed is the condition of the second `seta`.
+const _: () = assert!(BARS_SHOWN_CODE[BARS_SHOWN_AT] == BARS_BY_THE_TITLE && BARS_SHOWN_CODE[BARS_SHOWN_AT - 1] == 0x0f);
+
+/// `DARNER_CUTSCENE_BARS=0` (F1 > Display and info > Black bars in cutscenes): the title's bars
+/// above and below its cutscenes are not drawn and the scene shows there. At the title's next
+/// script update after a change.
+pub(crate) fn cutscene_bars_tick() {
+    static SHOWN: darner_core::live::Live<bool> = darner_core::live::Live::new(|| std::env::var("DARNER_CUTSCENE_BARS").map_or(true, |v| v.trim() != "0"));
+    if !BARS_KNOWN.load(Ordering::Acquire) {
+        return;
+    }
+    let hide = !SHOWN.get();
+    if BARS_HIDDEN.swap(hide, Ordering::Relaxed) == hide {
+        return;
+    }
+    let at = READ_BASE.load(Ordering::Acquire) + BARS_SHOWN + BARS_SHOWN_AT;
+    let byte = if hide { BARS_NEVER } else { BARS_BY_THE_TITLE };
+    // SAFETY: one byte of the known build's code (`BARS_KNOWN`), either value a whole
+    // instruction; the call makes the page writable for the write and flushes the code.
+    let done = unsafe {
+        use windows_sys::Win32::System::{Diagnostics::Debug::WriteProcessMemory, Threading::GetCurrentProcess};
+        WriteProcessMemory(GetCurrentProcess(), at as *const _, (&raw const byte).cast(), 1, std::ptr::null_mut()) != 0
+    };
+    if done {
+        tracing::info!(hide, "the title's bars in cutscenes (DARNER_CUTSCENE_BARS)");
+    } else {
+        BARS_KNOWN.store(false, Ordering::Release);
+        BARS_HIDDEN.store(false, Ordering::Relaxed);
+        tracing::warn!("the title's cutscene bars stay as they are: their code could not be changed");
+    }
 }
 
 /// Whether a menu, the world map, the pause screen or a dialog is up, or the
@@ -911,6 +960,8 @@ pub unsafe fn install(base: usize) {
         darner_gpu::pauseidle::set_probe(is_pause_menu_open);
         darner_gpu::planes::set_pause_probe(is_title_pause_screen);
         darner_gpu::planes::set_letterbox_probe(cutscene_bars);
+        BARS_KNOWN.store(bytes(base, BARS_SHOWN, BARS_SHOWN_CODE.len()) == BARS_SHOWN_CODE, Ordering::Release);
+        cutscene_bars_tick();
         // The known build: its pause and menu flags can be read
         // ([`is_menu_or_paused`]), hook or no hook.
         IMAGE.store(base, Ordering::Release);

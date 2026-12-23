@@ -337,6 +337,8 @@ pub(super) const STARTS: &[Start] = &[
     // F1 > Display and info > Output: the black bars beside the pause menu and map on a wide
     // output (`darner_gpu::planes`), at once.
     Start { key: "pause_bars", store: Store::Menu, values: ON_OFF, first: Some("DARNER_PAUSE_BARS") },
+    // The title's own bars above and below cutscenes (`crate::mousehook::cutscene_bars_tick`).
+    Start { key: "cutscene_bars", store: Store::Menu, values: ON_OFF, first: Some("DARNER_CUTSCENE_BARS") },
     // Darner F1 rows whose code the base already has.
     Start {
         key: "dlss_preset",
@@ -944,6 +946,7 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     // Display and info, audio, Memory: read per frame, per present or per poll.
     "stretch",
     "pause_bars",
+    "cutscene_bars",
     "pace",
     "hdr_paper_white",
     "screenshot_folder",
@@ -1700,7 +1703,7 @@ mod tests {
         const RUNS: &[(&str, &str)] = &[
             ("achievements", "1"), ("adapter", ""), ("advisor", "1"), ("aim_vignette", "0"), ("aniso", ""),
             ("aspect_ratio", "16:9"), ("audio_heap_lock", "0"), ("bindings_only", "0"), ("card_budget", ""),
-            ("card_buffers_min_kb", "1024"), ("chroma_scrub", "0"), ("controls", "auto"), ("cutscene_gate", "0"),
+            ("card_buffers_min_kb", "1024"), ("chroma_scrub", "0"), ("controls", "auto"), ("cutscene_bars", "1"), ("cutscene_gate", "0"),
             ("dark_title", "auto"), ("darkening_strength", "custom"), ("depth_of_field", "0"), ("display_mode", "windowed"),
             ("distant_rt_shadows", "1"), ("dlc_owned", "0"), ("dlss_preset", "default"), ("ds_haptics", "auto"),
             ("ds_lightbar", "dynamic"), ("ds_trigger_strength", "strong"), ("ds_trigger_strength_left", "same"),

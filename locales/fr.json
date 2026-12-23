@@ -1136,6 +1136,8 @@
         "perf.frame_warp.calibrating": "Apprentissage",
         "perf.frame_warp.ready": "Prêt",
         "perf.frame_warp.no_runtime": "DLL absente",
+        "look.start.cutscene_bars.about": "Les bandes du jeu au-dessus et en dessous de ses cinématiques. Désactivé affiche la scène à la place ; il peut arriver qu'on voie quelque chose que les bandes devaient cacher. S'applique aussitôt.",
+        "look.start.cutscene_bars.label": "Bandes noires dans les cinématiques",
         "look.start.pause_bars.label": "Bandes à côté du menu pause et de la carte",
         "look.start.pause_bars.about": "Sur un écran large : bandes noires à côté du menu pause et de la carte, dessinés en 16:9. Désactivé affiche le monde du jeu à la place. S'applique aussitôt.",
         "online.tab": "En ligne",

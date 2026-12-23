@@ -1145,6 +1145,8 @@
         "online.done.joining": "Připojování k {0}...",
         "online.done.said": "Odesláno.",
         "online.done.teleporting": "Přesun k {0}.",
+        "look.start.cutscene_bars.about": "Vlastní pruhy hry nad a pod filmovými scénami. Vypnuto tam místo nich ukazuje scénu; občas může být vidět něco, co měly pruhy skrýt. Mění se okamžitě.",
+        "look.start.cutscene_bars.label": "Černé pruhy ve filmových scénách",
         "look.start.pause_bars.label": "Pruhy vedle menu pauzy a mapy",
         "look.start.pause_bars.about": "Na širokém displeji: černé pruhy vedle menu pauzy a mapy, které se kreslí v 16:9. Vypnuto tam místo toho ukazuje herní svět. Mění se okamžitě.",
         "status.frame_warp_field_refused": "Pozastaveno: generování snímků nepřijalo pole zkreslení (nový pokus po změně velikosti okna).",

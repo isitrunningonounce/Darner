@@ -1133,6 +1133,8 @@
         "perf.frame_warp.calibrating": "Apprendimento",
         "perf.frame_warp.ready": "Pronto",
         "perf.frame_warp.no_runtime": "DLL mancante",
+        "look.start.cutscene_bars.about": "Le bande del gioco sopra e sotto le sue scene. Disattivato mostra lì la scena; ogni tanto può vedersi qualcosa che le bande dovevano nascondere. Cambia subito.",
+        "look.start.cutscene_bars.label": "Bande nere nelle scene",
         "look.start.pause_bars.label": "Bande accanto al menu di pausa e alla mappa",
         "look.start.pause_bars.about": "Su uno schermo largo: bande nere accanto al menu di pausa e alla mappa, disegnati in 16:9. Disattivato mostra lì il mondo di gioco. Cambia subito.",
         "online.tab": "Online",

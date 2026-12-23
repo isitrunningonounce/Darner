@@ -1133,6 +1133,8 @@
         "perf.frame_warp.calibrating": "Öğreniyor",
         "perf.frame_warp.ready": "Hazır",
         "perf.frame_warp.no_runtime": "DLL yok",
+        "look.start.cutscene_bars.about": "Oyunun ara sahnelerin üstüne ve altına koyduğu şeritler. Kapalı olunca orada sahne görünür; bazen şeritlerin gizlemesi gereken bir şey görülebilir. Hemen değişir.",
+        "look.start.cutscene_bars.label": "Ara sahnelerde siyah şeritler",
         "look.start.pause_bars.label": "Duraklatma menüsü ve harita yanında şeritler",
         "look.start.pause_bars.about": "Geniş ekranda: 16:9 çizilen duraklatma menüsü ve haritanın yanında siyah şeritler. Kapalı olunca orada oyun dünyası görünür. Hemen değişir.",
         "online.tab": "Çevrimiçi",

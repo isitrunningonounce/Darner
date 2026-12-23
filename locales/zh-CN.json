@@ -1136,6 +1136,8 @@
         "perf.frame_warp.calibrating": "学习中",
         "perf.frame_warp.ready": "就绪",
         "perf.frame_warp.no_runtime": "缺少 DLL",
+        "look.start.cutscene_bars.about": "游戏在过场动画上下方显示的黑边。关闭则在那里显示场景；偶尔可能会看到原本被黑边遮住的东西。立即生效。",
+        "look.start.cutscene_bars.label": "过场动画的黑边",
         "look.start.pause_bars.label": "暂停菜单和地图两侧的黑边",
         "look.start.pause_bars.about": "宽屏上：暂停菜单和地图按 16:9 绘制，两侧显示黑边。关闭则在那里显示游戏世界。立即生效。",
         "online.tab": "联机",

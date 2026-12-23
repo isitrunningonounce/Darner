@@ -1136,6 +1136,8 @@
         "perf.frame_warp.calibrating": "Lernt",
         "perf.frame_warp.ready": "Bereit",
         "perf.frame_warp.no_runtime": "Laufzeit-DLL fehlt",
+        "look.start.cutscene_bars.about": "Die Balken des Spiels über und unter seinen Zwischensequenzen. Aus zeigt dort stattdessen die Szene; ab und zu ist vielleicht etwas zu sehen, das die Balken verdecken sollten. Wirkt sofort.",
+        "look.start.cutscene_bars.label": "Schwarze Balken in Zwischensequenzen",
         "look.start.pause_bars.label": "Balken neben Pausenmenü und Karte",
         "look.start.pause_bars.about": "Auf einem Breitbild: schwarze Balken neben dem Pausenmenü und der Karte, die in 16:9 gezeichnet werden. Aus zeigt dort stattdessen die Spielwelt. Wirkt sofort.",
         "online.tab": "Online",

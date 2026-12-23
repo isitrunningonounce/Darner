@@ -1492,6 +1492,7 @@ fn menu_rows() -> [(&'static str, &'static str, fn(&str) -> Option<&'static str>
         ("stretch", "DARNER_STRETCH", |v| (v == "1").then_some("1")),
         // F1 > Picture > Bars beside the pause menu and map: saved "0" turns them off.
         ("pause_bars", "DARNER_PAUSE_BARS", |v| (v == "0").then_some("0")),
+        ("cutscene_bars", "DARNER_CUTSCENE_BARS", |v| (v == "0").then_some("0")),
         // F1 > Picture > Supersampling (`darner_core::supersample`).
         ("supersampling", "DARNER_SUPERSAMPLING", |v| match v {
             "1.25" => Some("1.25"),

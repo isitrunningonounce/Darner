@@ -1132,6 +1132,8 @@
         "perf.frame_warp.calibrating": "Aprendendo",
         "perf.frame_warp.ready": "Pronto",
         "perf.frame_warp.no_runtime": "DLL ausente",
+        "look.start.cutscene_bars.about": "As barras do próprio jogo acima e abaixo das cenas. Desligado mostra a cena ali; às vezes pode aparecer algo que as barras deviam esconder. Muda na hora.",
+        "look.start.cutscene_bars.label": "Barras pretas nas cenas",
         "look.start.pause_bars.label": "Barras ao lado do menu de pausa e do mapa",
         "look.start.pause_bars.about": "Em tela larga: barras pretas ao lado do menu de pausa e do mapa, desenhados em 16:9. Desligado mostra o mundo do jogo ali. Muda na hora.",
         "online.tab": "Online",
