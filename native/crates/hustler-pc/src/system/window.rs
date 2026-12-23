@@ -314,6 +314,7 @@ fn looked_at(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Opti
         }
         return Some(0);
     }
+    crate::panels::pointer(window, message, wparam, lparam);
     if crate::panels::message(message, wparam, lparam) {
         return Some(0);
     }

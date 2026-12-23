@@ -1,12 +1,11 @@
 //! Panels of ours over the picture (`docs/PC_RENDER.md`, "Panels"): how the game runs (F3, F9: [`overlay`]) and the player's settings (F1, or F10).
 //!
-//! A thread of its own has them. It hears the keys from the window, reads the pads while the menu is open, does what the player wants, and paints a
-//! panel anew when something on it has changed. The renderer asks with every picture what lies over it: a look at one number as long as nothing does.
-mod controls;
+//! A thread of its own has them. The settings are Darner's menu ([`f1`]). The thread hears the keys from the window, reads the pads, does what the
+//! player wants, and paints a panel anew when something on it has changed. The renderer asks with every picture what lies over it: a look at one number as long as nothing does.
+mod f1;
 mod figures;
 mod limits;
 mod load;
-mod menu;
 mod notice;
 mod overlay;
 mod page;
@@ -20,12 +19,14 @@ use std::time::{Duration, Instant};
 
 use hustler_input::{Asked, mnk, pad};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VSC_TO_VK_EX, MapVirtualKeyW};
-use windows_sys::Win32::UI::WindowsAndMessaging::{WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP};
+use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, HTCLIENT, IDC_ARROW, LoadCursorW, SetCursor, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_SETCURSOR, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
+};
 
 use crate::{render, rows, screenshot, settings};
 use figures::Figures;
 use load::Load;
-use menu::{Act, Do, Is, Item, Leaf, Menu};
 use notice::Notices;
 pub(crate) use notice::{brief, show as notice};
 use page::Page;
@@ -39,7 +40,7 @@ pub(crate) struct Pane {
     pub(crate) texels: Vec<u32>,
 }
 
-/// The menu is open.
+/// The menu is open, or what closed it is still held.
 static OPEN: AtomicBool = AtomicBool::new(false);
 /// How much there is of the figures: none, how fast the game runs, all.
 static FIGURES: AtomicU8 = AtomicU8::new(0);
@@ -54,8 +55,12 @@ static THREAD: OnceLock<Sender<Event>> = OnceLock::new();
 enum Event {
     /// The menu was opened or closed, there are more or fewer figures, or the picture has another size.
     Changed,
-    /// A key went down while the menu is open; again and again as long as it is held.
-    Key { vk: u8, again: bool },
+    /// A key went down or up.
+    Key { vk: u8, down: bool },
+    /// A pad asks for the menu, or to have it closed.
+    Menu,
+    /// The window is no longer in front: no key is held any more as far as it hears.
+    Away,
 }
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -97,11 +102,6 @@ pub fn open() -> bool {
     OPEN.load(Relaxed)
 }
 
-fn open_or_close() {
-    OPEN.fetch_xor(true, Relaxed);
-    tell(Event::Changed);
-}
-
 fn more_figures() {
     FIGURES.store((FIGURES.load(Relaxed) + 1) % 3, Relaxed);
     tell(Event::Changed);
@@ -111,7 +111,7 @@ fn more_figures() {
 pub(crate) fn asked(what: Asked) {
     match what {
         // (Without the thread nobody would close it again.)
-        Asked::Menu if THREAD.get().is_some() => open_or_close(),
+        Asked::Menu if THREAD.get().is_some() => tell(Event::Menu),
         Asked::Figures => more_figures(),
         Asked::FirstPerson => settings::change_first_person(),
         Asked::Screenshot => screenshot::take(),
@@ -129,6 +129,11 @@ pub(crate) fn over(size: [u32; 2]) -> Vec<Arc<Pane>> {
     if ANY.load(Acquire) { lock(&PANES).clone() } else { Vec::new() }
 }
 
+/// The menu reads what the player chose in it. (`settings`: the file they are in, which has been read.)
+pub fn load(settings: std::path::PathBuf) {
+    f1::load(settings);
+}
+
 /// A message for the game's window. True: it was for a panel, and Windows has nothing more to do with it.
 pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
     const F1: usize = 0x70;
@@ -140,48 +145,78 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
     if THREAD.get().is_none() {
         return false;
     }
-    let down = matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN);
     let again = lparam & STILL_DOWN != 0;
-    match (wparam, message) {
-        (F1 | F2 | F3 | F9 | F10, WM_KEYUP | WM_SYSKEYUP) => true,
-        (F2, _) if down => {
+    let key = |down| tell(Event::Key { vk: which(wparam, lparam), down });
+    // (While the menu waits for a key, any may be it.)
+    let ours = !mnk::capturing_rebind();
+    match message {
+        WM_KEYDOWN | WM_SYSKEYDOWN if ours && wparam == F2 => {
             if !again {
                 rows::turn_limits();
             }
             true
         }
-        (F9, _) if down => {
+        WM_KEYDOWN | WM_SYSKEYDOWN if ours && wparam == F9 => {
             if !again {
                 more_figures();
             }
             true
         }
-        (F3, _) if down => {
+        WM_KEYDOWN | WM_SYSKEYDOWN if ours && wparam == F3 => {
             if !again {
                 FIGURES.store(overlay::shown_or_not(FIGURES.load(Relaxed)), Relaxed);
                 tell(Event::Changed);
             }
             true
         }
-        (F1 | F10, _) if down => {
-            if !again {
-                open_or_close();
-            }
-            true
-        }
-        // (While the menu waits for a key, this one may be it.)
-        (vk, _) if down && !mnk::capturing_rebind() && screenshot::is_key(vk) => {
+        WM_KEYDOWN | WM_SYSKEYDOWN if ours && screenshot::is_key(wparam) => {
             if !again {
                 screenshot::take();
             }
             true
         }
-        (_, WM_KEYUP | WM_SYSKEYUP | WM_CHAR | WM_SYSCHAR) => open(),
-        _ if down && open() => {
-            tell(Event::Key { vk: which(wparam, lparam), again });
+        WM_KEYDOWN | WM_SYSKEYDOWN if open() || matches!(wparam, F1 | F10) => {
+            if !again {
+                key(true);
+            }
             true
         }
+        WM_KEYUP | WM_SYSKEYUP if open() || matches!(wparam, F1 | F2 | F3 | F9 | F10) => {
+            key(false);
+            true
+        }
+        WM_CHAR | WM_SYSCHAR => open(),
+        // (The game has its cursor hidden. The low half says what part of the window the mouse is over.)
+        WM_SETCURSOR if open() && lparam as u16 == HTCLIENT as u16 => {
+            // SAFETY: Windows' own arrow, on the window's thread.
+            unsafe { SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_ARROW)) };
+            true
+        }
+        WM_KILLFOCUS => {
+            tell(Event::Away);
+            false
+        }
         _ => false,
+    }
+}
+
+/// The mouse over the game's window: its clicks and its wheel are the menu's while that is open.
+pub(crate) fn pointer(window: HWND, message: u32, wparam: usize, lparam: isize) {
+    if !open() {
+        return;
+    }
+    use f1::base::mouse;
+    match message {
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            let at = (i32::from(lparam as u16 as i16), i32::from((lparam >> 16) as u16 as i16));
+            let mut inside = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            // SAFETY: a plain question about the window whose message this is.
+            if unsafe { GetClientRect(window, &mut inside) } != 0 {
+                mouse::clicked((at, (inside.right, inside.bottom)));
+            }
+        }
+        WM_MOUSEWHEEL => mouse::wheel(i32::from((wparam >> 16) as u16 as i16)),
+        _ => {}
     }
 }
 
@@ -204,123 +239,57 @@ fn which(wparam: usize, lparam: isize) -> u8 {
     }
 }
 
-/// What a key wants of the menu. (Held down, only the ones that go somewhere do it again.)
-fn wanted(vk: u8, again: bool) -> Option<Do> {
-    let what = match vk {
-        0x26 => Do::Up,
-        0x28 => Do::Down,
-        0x25 => Do::Left,
-        0x27 => Do::Right,
-        0x0d => Do::Enter,
-        0x1b => Do::Back,
-        0x21 => Do::LeafBefore,
-        0x22 | 0x09 => Do::LeafAfter,
-        _ => return None,
+/// What the menu is asked by the keys that are held, as Darner has them.
+fn wanted(keys: &[u8]) -> u32 {
+    let of = |&vk: &u8| match vk {
+        0x70 | 0x79 => f1::TOGGLE,
+        0x26 => f1::UP,
+        0x28 => f1::DOWN,
+        0x25 => f1::LEFT,
+        0x27 => f1::RIGHT,
+        0x0d => f1::CONFIRM,
+        0x1b => f1::BACK,
+        0x21 | b'Q' => f1::PREV_PAGE,
+        0x22 | 0x09 | b'E' => f1::NEXT_PAGE,
+        b' ' => f1::RESET,
+        b'F' => f1::RESET_ALL,
+        _ => 0,
     };
-    (!again || matches!(what, Do::Up | Do::Down | Do::Left | Do::Right)).then_some(what)
+    keys.iter().map(of).fold(0, |all, one| all | one)
 }
 
-/// The pads as the menu uses them: what goes down counts, and a direction that is held counts again and again.
-#[derive(Default)]
-struct Pads {
-    held: Option<u32>,
-    again: Option<(u32, Instant)>,
-}
-
-impl Pads {
-    const DIRECTIONS: u32 = pad::UP | pad::DOWN | pad::LEFT | pad::RIGHT;
-    const FIRST: Duration = Duration::from_millis(350);
-    const EVERY: Duration = Duration::from_millis(90);
-
-    /// The buttons that are pressed; the left stick is the four of the cross as well.
-    fn buttons(now: &pad::PadState) -> u32 {
-        let far = |v: f32, less: u32, more: u32| match v {
-            ..=-0.6 => less,
-            0.6.. => more,
-            _ => 0,
-        };
-        now.buttons | far(now.left_y, pad::DOWN, pad::UP) | far(now.left_x, pad::LEFT, pad::RIGHT)
-    }
-
-    fn read(&mut self, buttons: u32, now: Instant) -> Option<Do> {
-        // (What is held while the menu opens was meant for the game.)
-        let before = self.held.replace(buttons).unwrap_or(buttons);
-        let new = buttons & !before;
-        let mut what = new;
-        if new & Self::DIRECTIONS != 0 {
-            self.again = Some((new & Self::DIRECTIONS, now + Self::FIRST));
-        } else if let Some((which, at)) = self.again {
-            if buttons & which == 0 {
-                self.again = None;
-            } else if now >= at {
-                self.again = Some((which, now + Self::EVERY));
-                what |= which;
-            }
-        }
-        let all = [
-            (pad::UP, Do::Up),
-            (pad::DOWN, Do::Down),
-            (pad::LEFT, Do::Left),
-            (pad::RIGHT, Do::Right),
-            (pad::A, Do::Enter),
-            (pad::B, Do::Back),
-            (pad::LEFT_SHOULDER, Do::LeafBefore),
-            (pad::RIGHT_SHOULDER, Do::LeafAfter),
-        ];
-        all.iter().find(|(button, _)| what & button != 0).map(|&(_, what)| what)
-    }
-}
-
-/// All settings as the menu shows them.
-fn leaves() -> Vec<Leaf> {
-    use larp_game::settings::Page;
-    let all = settings::shown();
-    let leaf = |name, page| Leaf { name, items: all.iter().filter(|o| o.def.page == page).map(item).collect() };
-    let mut leaves = vec![leaf("Picture", Page::Picture), leaf("The engine's own", Page::Untested), controls::leaf()];
-    let got = achievements();
-    if !got.is_empty() {
-        leaves.push(Leaf { name: "Achievements", items: got });
-    }
-    leaves
-}
-
-/// The achievements as lines of the menu, which only say how far they are.
-fn achievements() -> Vec<Item> {
-    // (The menu's names stay for good, and these are the same every time.)
-    static NAMES: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new();
-    let all = crate::achievements::shown();
-    if all.is_empty() {
-        return Vec::new();
-    }
-    let kept = |text: String| -> &'static str { text.leak() };
-    let names = NAMES.get_or_init(|| all.iter().enumerate().map(|(i, a)| (kept(format!("Achievement{}", i + 1)), kept(a.name.clone()))).collect());
-    let item = |(a, &(key, label)): (crate::achievements::Shown, _)| Item { key, label, about: a.about, when: None, is: Is::Says(a.state) };
-    all.into_iter().zip(names).map(item).collect()
-}
-
-fn item(o: &settings::Shown) -> Item {
-    use larp_game::settings::When;
-    let is = match &o.fixed {
-        Some((value, by)) => Is::Fixed { value: value.clone(), by },
-        None => {
-            let usual = if o.usual.is_empty() { "default".into() } else { format!("default ({})", o.usual) };
-            let of = std::iter::once(usual).chain(o.def.choices.iter().map(|c| c.text.to_owned())).collect();
-            Is::One { of, at: o.pick.map_or(0, |pick| pick + 1) }
-        }
+/// ... and by a pad.
+fn wanted_of_pad(now: &pad::PadState) -> u32 {
+    let held = now.buttons;
+    let far = |v: f32, less: u32, more: u32| match v {
+        ..=-0.5 => less,
+        0.5.. => more,
+        _ => 0,
     };
-    let when = match o.def.when {
-        When::Now => None,
-        When::Reset => Some("The engine makes its pictures anew for it, which takes a moment."),
-        When::Start(_) => Some("It counts from the next start on."),
-    };
-    Item { key: o.def.key, label: o.def.label, about: o.def.about.into(), when, is }
+    let of = [
+        (pad::UP, f1::UP),
+        (pad::DOWN, f1::DOWN),
+        (pad::LEFT, f1::LEFT),
+        (pad::RIGHT, f1::RIGHT),
+        (pad::A, f1::CONFIRM),
+        (pad::B, f1::BACK),
+        (pad::X, f1::RESET),
+        (pad::Y, f1::RESET_ALL),
+        (pad::LEFT_SHOULDER, f1::PREV_PAGE),
+        (pad::RIGHT_SHOULDER, f1::NEXT_PAGE),
+    ];
+    let buttons = of.iter().filter(|(button, _)| held & button != 0).fold(0, |all, (_, what)| all | what);
+    buttons | far(now.left_y, f1::DOWN, f1::UP) | far(now.left_x, f1::LEFT, f1::RIGHT)
 }
 
 /// What the thread has.
 #[derive(Default)]
 struct Panels {
-    menu: Option<Menu>,
-    pads: Pads,
+    /// The keys that are held, and the pad's buttons as they were.
+    keys: Vec<u8>,
+    pad: u32,
+    /// What the menu was when it was painted last ([`f1::overlay::changed`]).
+    menu: u64,
     /// The figures: how much of them is painted, and when they are painted anew.
     figures: u8,
     load: Option<Load>,
@@ -337,20 +306,18 @@ struct Panels {
 }
 
 impl Panels {
-    /// How often the pads are read while the menu is open.
-    const PADS: Duration = Duration::from_millis(12);
+    /// How often the menu looks at pads and the mouse while it is open, and at pads that might open it.
+    const OPEN: Duration = Duration::from_millis(10);
+    const CLOSED: Duration = Duration::from_millis(50);
     /// How often there are new figures.
     const FIGURES: Duration = overlay::EVERY;
 
     fn run(mut self, heard: &Receiver<Event>) {
         loop {
-            let event = if self.menu.is_some() {
-                heard.recv_timeout(Self::PADS)
-            } else if let Some(next) = self.next.into_iter().chain(self.notices.until()).min() {
-                heard.recv_timeout(next.saturating_duration_since(Instant::now()))
-            } else {
-                heard.recv().map_err(|_| RecvTimeoutError::Disconnected)
-            };
+            let look = if open() { Self::OPEN } else { Self::CLOSED };
+            let next = self.next.into_iter().chain(self.notices.until()).min();
+            let wait = next.map_or(look, |next| next.saturating_duration_since(Instant::now()).min(look));
+            let event = heard.recv_timeout(wait);
             let event = match event {
                 Ok(event) => Some(event),
                 Err(RecvTimeoutError::Timeout) => None,
@@ -365,61 +332,23 @@ impl Panels {
         let picture = [(packed >> 32) as u32, packed as u32];
         let another = std::mem::replace(&mut self.picture, picture) != picture;
         let figures = FIGURES.load(Relaxed);
-        let mut menu_changed = another;
-        if open() && self.menu.is_none() {
-            let mut menu = Menu::new(leaves());
-            if let Some(first) = settings::trouble().or_else(|| mnk::trouble().into_iter().next()) {
-                menu.tells(first);
-            }
-            self.menu = Some(menu);
-            self.pads = Pads::default();
-            menu_changed = true;
-        }
-        if let Some(menu) = &mut self.menu {
-            let mut acts = Vec::new();
-            if !open() {
-                // (The key that closes it ends what was begun.)
-                acts.extend(menu.settle());
-                acts.push(Act::Close);
-            }
-            match event {
-                Some(Event::Key { vk, again }) if menu.listens() => {
-                    if !again {
-                        acts.extend(menu.heard(vk));
-                    }
+        let asked = matches!(event, Some(Event::Menu));
+        match event {
+            Some(Event::Key { vk, down }) => {
+                self.keys.retain(|&held| held != vk);
+                if down {
+                    self.keys.push(vk);
                 }
-                Some(Event::Key { vk, again }) => {
-                    if let Some(what) = wanted(vk, again) {
-                        acts.extend(menu.act(what, now));
-                        menu_changed = true;
-                    }
-                }
-                _ => {}
             }
-            if menu.listens() {
-                acts.extend(mnk::take_rebind_mouse_vk().map(|vk| menu.heard(vk)).unwrap_or_default());
-            }
-            if let Some(what) = self.pads.read(Pads::buttons(&hustler_input::pads_now()), now) {
-                // (No button of a pad can be a key.)
-                let what = if menu.listens() { menu.heard(0x1b) } else { menu.act(what, now) };
-                acts.extend(what);
-                menu_changed = true;
-            }
-            acts.extend(menu.due(now));
-            menu_changed |= !acts.is_empty();
-            let closes = acts.contains(&Act::Close);
-            for act in acts {
-                done(menu, act);
-            }
-            if closes {
-                mnk::set_capturing_rebind(false);
-                OPEN.store(false, Relaxed);
-                self.menu = None;
-            }
+            Some(Event::Away) => self.keys.clear(),
+            _ => {}
         }
         let limits = rows::limits();
         let another_kind = figures != self.figures || limits != self.limits;
         let figures_due = (figures > 0 || limits) && (another || another_kind || self.next.is_none_or(|next| now >= next));
+        self.ask_menu(asked);
+        let menu = f1::overlay::changed();
+        let menu_changed = std::mem::replace(&mut self.menu, menu) != menu || another && open();
         // (Without a picture nobody would see it: it waits.)
         let notice_changed = picture[0] != 0 && (self.notices.turn(now) || another);
         if !menu_changed && !figures_due && !notice_changed && !another_kind {
@@ -430,7 +359,9 @@ impl Panels {
             return;
         }
         if menu_changed {
-            self.painted[0] = self.menu.as_ref().map(Menu::page).and_then(|page| self.paint(&page, 1.0, Place::Middle));
+            let began = Instant::now();
+            self.painted[0] = f1::overlay::painted((picture[0], picture[1])).map(Arc::new);
+            tracing::debug!("panels: the menu is painted in {:.1} ms", began.elapsed().as_secs_f32() * 1000.0);
         }
         if notice_changed {
             self.painted[2] = self.notices.page().and_then(|page| self.paint(&page, 1.0, Place::Below));
@@ -468,6 +399,19 @@ impl Panels {
         ANY.store(any, Release);
     }
 
+    /// The menu gets what is held, and does what comes of it.
+    fn ask_menu(&mut self, by_pad: bool) {
+        let pads = hustler_input::pads_now();
+        // (The combination of buttons for it never comes here: `hustler_input` hears it, and keeps it from everyone else.)
+        let held = wanted(&self.keys) | wanted_of_pad(&pads) | if by_pad { f1::TOGGLE } else { 0 };
+        let new = pads.buttons & !self.pad;
+        self.pad = pads.buttons;
+        if !self.keys.is_empty() || new != 0 || by_pad {
+            f1::from_pad(self.keys.is_empty());
+        }
+        OPEN.store(f1::input_with_state(held, pads.buttons, &self.keys), Relaxed);
+    }
+
     /// A panel for the picture as it is; `scale`: of the usual size of its text.
     fn paint(&mut self, page: &Page, scale: f32, place: Place) -> Option<Arc<Pane>> {
         let [width, height] = self.picture.map(|n| n as f32);
@@ -478,7 +422,6 @@ impl Panels {
                 let free = [0, 1].map(|i| self.picture[i].saturating_sub(size[i]));
                 let margin = em.round() as u32;
                 let at = match place {
-                    Place::Middle => free.map(|n| n / 2),
                     Place::Below => [free[0] / 2, free[1].saturating_sub(4 * margin)],
                     Place::Left => free.map(|n| margin.min(n)),
                     Place::Right => [free[0].saturating_sub(margin), margin.min(free[1])],
@@ -497,28 +440,10 @@ impl Panels {
 
 #[derive(Clone, Copy)]
 enum Place {
-    Middle,
     /// In the middle, near the lower edge.
     Below,
     Left,
     Right,
-}
-
-/// Does what the player wanted, and lets the menu say how it went.
-fn done(menu: &mut Menu, act: Act) {
-    let (key, went) = match act {
-        Act::Close => return,
-        Act::Listen(on) => return mnk::set_capturing_rebind(on),
-        Act::Set { key, to } if controls::has(key) => (key, controls::set(key, to)),
-        Act::Set { key, to } => (key, settings::choose(key, to.checked_sub(1))),
-        Act::Bind { key, to } => (key, controls::bind(key, to)),
-        Act::Told(key) => (key, controls::told(key)),
-    };
-    if let Err(why) = &went {
-        tracing::warn!("panels: {key}: {why}");
-    }
-    menu.renew(leaves());
-    menu.went(key, went);
 }
 
 #[cfg(test)]
@@ -526,8 +451,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keys_go_to_the_menu_only_while_it_is_open() {
-        assert_eq!((wanted(0x26, true), wanted(0x0d, false), wanted(0x0d, true), wanted(b'W', false)), (Some(Do::Up), Some(Do::Enter), None, None));
+    fn keys_and_pads_ask_the_menu() {
+        assert_eq!((wanted(&[0x70]), wanted(&[0x26, 0x0d]), wanted(b"W")), (f1::TOGGLE, f1::UP | f1::CONFIRM, 0));
         const RIGHT: isize = 1 << 24;
         assert_eq!([which(0x11, 0), which(0x11, RIGHT), which(0x12, RIGHT), which(b'Q'.into(), RIGHT)], [0xa2, 0xa3, 0xa5, b'Q']);
         // (The left and the right one have places of their own on every keyboard.)
@@ -540,19 +465,7 @@ mod tests {
 
     #[test]
     fn a_pad_goes_through_the_menu() {
-        let (mut pads, t) = (Pads::default(), Instant::now());
-        let at = |ms| t + Duration::from_millis(ms);
-        assert_eq!(pads.read(pad::A | pad::DOWN, at(0)), None, "held since before the menu");
-        assert_eq!(pads.read(pad::A, at(10)), None);
-        assert_eq!(pads.read(pad::DOWN, at(20)), Some(Do::Down));
-        assert_eq!(pads.read(pad::DOWN, at(300)), None);
-        assert_eq!(pads.read(pad::DOWN, at(371)), Some(Do::Down));
-        assert_eq!(pads.read(pad::DOWN, at(400)), None);
-        assert_eq!(pads.read(pad::DOWN, at(465)), Some(Do::Down));
-        assert_eq!(pads.read(pad::DOWN | pad::B, at(470)), Some(Do::Back));
-        assert_eq!(pads.read(0, at(480)), None);
-        assert_eq!(pads.read(0, at(900)), None);
-        let stick = |left_x, left_y| Pads::buttons(&pad::PadState { left_x, left_y, buttons: pad::X, ..Default::default() });
-        assert_eq!([stick(0.0, 0.9), stick(-0.7, 0.3), stick(0.5, -0.5)], [pad::X | pad::UP, pad::X | pad::LEFT, pad::X]);
+        let of = |buttons, left_x, left_y| wanted_of_pad(&pad::PadState { buttons, left_x, left_y, ..Default::default() });
+        assert_eq!([of(pad::A, 0.0, 0.9), of(0, -0.7, 0.3)], [f1::CONFIRM | f1::UP, f1::LEFT]);
     }
 }

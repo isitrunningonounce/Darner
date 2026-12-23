@@ -157,6 +157,12 @@ fn memory_of(kind: DXGI_MEMORY_SEGMENT_GROUP) -> Option<[u64; 2]> {
     Some([said.CurrentUsage, said.Budget])
 }
 
+/// The graphics cards of this PC by name, the fastest first.
+pub(super) fn names() -> Vec<String> {
+    let name = |said: &DXGI_ADAPTER_DESC1| String::from_utf16_lossy(&said.Description).trim_end_matches('\0').to_owned();
+    cards().map(|all| all.iter().map(|(_, said)| name(said)).collect()).unwrap_or_default()
+}
+
 /// The cards of this PC, the one Windows (or the player, in its settings) wants for a game first.
 fn cards() -> Result<Vec<(IDXGIAdapter1, DXGI_ADAPTER_DESC1)>, String> {
     // SAFETY: plain creations and queries.

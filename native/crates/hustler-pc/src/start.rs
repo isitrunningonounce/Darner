@@ -158,6 +158,7 @@ fn set_up() -> Result<Option<usize>, String> {
     rows::begins(base, image.info().size_of_image as usize);
     larp_core::i18n::initialize(None);
     online::install(at.data.join("settings.ini"));
+    panels::load(at.data.join("settings.ini"));
     crashes(&at, base);
     let game = game(&at)?;
     session::begins(&game, &at.data);

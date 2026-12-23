@@ -1,0 +1,34 @@
+//! Rows of the menu that nothing in this program answers yet. They are there, in their places and dim, and say so when chosen: none pretends to work.
+/// What such a row says.
+pub(crate) const LATER: &str = "Not in this version yet.";
+
+/// What a row says of a value this program does not have for it.
+pub(crate) const NO_VALUE: &str = "This version does not have that value yet.";
+
+use super::super::look::Item;
+use super::super::{State, extra, online};
+
+/// Rows of the menu's own file that do what they say here: the menu's own, the figures of F9, and the mouse's.
+const WORKS: &[&str] =
+    &["perf_overlay", "panel_shown", "menu_layout", "menu_graphs", "picture_preset", "graphics_preset", "sensitivity", "invert_y", "vehicle_auto_center"];
+
+/// Why a row does nothing in this program yet; none for one that works. The menu shows such a row dim, with this in place of its help, and changes
+/// nothing.
+pub(in crate::panels::f1) fn not_ready(s: &State, item: Item) -> Option<&'static str> {
+    let ready = match item {
+        Item::Opt(o) => s.opts[o].ready,
+        Item::Start(i) => start(extra::STARTS[i].key),
+        Item::Online(row) => return online::not_ready(row),
+        Item::Bind(control) => super::mouse::there_is(super::mouse::CONTROLS[control].key),
+        Item::Restart(which) => matches!(which, "look.restart" | "look.save_restart"),
+        Item::See | Item::Text | Item::Console | Item::KeyboardDriving | Item::Profile | Item::ResetControls | Item::ResetAll => true,
+        Item::Close | Item::SaveQuit | Item::SaveNow | Item::TrainerFold(_) => true,
+        _ => false,
+    };
+    (!ready).then_some(LATER)
+}
+
+/// The same for a row of the menu's own file.
+pub(in crate::panels::f1) fn start(row: &str) -> bool {
+    WORKS.contains(&row) || super::ours::is(row)
+}
