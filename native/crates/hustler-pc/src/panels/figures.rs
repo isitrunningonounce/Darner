@@ -6,6 +6,8 @@ use super::page::*;
 pub(super) struct Figures {
     /// How long a frame took on average in the last second (milliseconds, as all of them here).
     pub(super) frame: Option<f32>,
+    /// How many pictures a second the window shows, if some are generated.
+    pub(super) shown: Option<u32>,
     /// ... on average the slowest hundredth of the frames of the last minute, the slowest thousandth, and the longest.
     pub(super) slow: Option<[f32; 3]>,
     /// The last frames, one after the other.
@@ -55,7 +57,8 @@ impl Figures {
         let mut p = Page::wide(15.5);
         let y = p.more(2.2);
         p.words([0.8, y], [4.6, 2.2], rate(self.frame), How::of(TEXT).em(1.35).bold());
-        p.words([5.2, y], [4.4, 2.2], time(self.frame), How::of(QUIET).at(Side::Right));
+        let beside = self.shown.map_or_else(|| time(self.frame), |n| format!("{n} shown"));
+        p.words([5.2, y], [4.4, 2.2], beside, How::of(QUIET).at(Side::Right));
         p.words([9.8, y], [4.9, 2.2], format!("1% {}", rate(self.slow.map(|s| s[0]))), How::of(VALUE).at(Side::Right));
         p
     }
@@ -84,6 +87,9 @@ impl Figures {
             p.fill([MARGIN, y], [INSIDE, 0.25], LINE);
             p.fill([MARGIN, y], [INSIDE * part.clamp(0.0, 1.0), 0.25], colour);
         };
+        if let Some(n) = self.shown {
+            line(&mut p, "with generated ones", format!("{n} fps"), TEXT);
+        }
         if let Some([hundredth, thousandth, longest]) = self.slow {
             for (what, t) in [("slowest 1%", hundredth), ("slowest 0.1%", thousandth), ("longest in a minute", longest)] {
                 line(&mut p, what, format!("{}   {}", rate(Some(t)), time(Some(t))), pace(t));
@@ -195,6 +201,10 @@ mod tests {
         assert!(all.size[1] > few.size[1]);
         let colour = |of: &str| all.marks.iter().find_map(|m| if let Mark::Words { text, how, .. } = m { (text == of).then_some(how.colour) } else { None });
         assert_eq!((colour("11.0 GB of 10.0 GB"), colour("game 13.0 GB   free 0.5 GB")), (Some(BAD), Some(WARN)));
+        // Generated pictures are said beside the engine's own.
+        f.shown = Some(99);
+        assert_eq!(f.page(false).text(), ["50 fps", "99 shown", "1% 50 fps"]);
+        assert!(f.page(true).text().contains(&"99 fps"));
         // Without a frame there are no numbers, and nothing is divided by nought.
         assert_eq!(Figures::default().page(false).text(), ["- fps", "- ms", "1% - fps"]);
         Figures::default().page(true);

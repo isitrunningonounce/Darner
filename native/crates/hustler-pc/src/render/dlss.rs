@@ -41,7 +41,7 @@ struct Info {
 
 /// Places in the table of `NVSDK_NGX_Parameter`: the compiler puts functions of one name in the reverse order.
 pub(super) mod slot {
-    pub(super) const SET_POINTER: usize = 0;
+    pub(in super::super) const SET_POINTER: usize = 0;
     pub(super) const SET_RESOURCE: usize = 1;
     pub(super) const SET_I32: usize = 3;
     pub(super) const SET_U32: usize = 4;
@@ -80,7 +80,7 @@ impl Map {
     }
 
     /// The library reads what is there when it is called next.
-    fn pointer(self, name: &CStr, value: *const c_void) {
+    pub(super) fn pointer(self, name: &CStr, value: *const c_void) {
         // SAFETY: as above.
         unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(*mut Params, *const i8, *const c_void)>(self.at(slot::SET_POINTER))(self.0, name.as_ptr(), value) }
     }
@@ -107,7 +107,7 @@ pub(super) struct Ngx {
     pub(super) release: Release,
 }
 
-static NGX: OnceLock<Ngx> = OnceLock::new();
+pub(super) static NGX: OnceLock<Ngx> = OnceLock::new();
 /// The library is for one thread at a time.
 pub(super) static ONE: Mutex<()> = Mutex::new(());
 
@@ -191,6 +191,7 @@ pub(super) fn prepare(device: &ID3D12Device, models: &[std::path::PathBuf]) -> R
     let there = map.get(slot::GET_I32, c"SuperSampling.Available");
     let why = map.get(slot::GET_I32, c"SuperSampling.FeatureInitResult");
     let rays = [c"SuperSamplingDenoising.Available", c"SuperSamplingDenoising.NeedsUpdatedDriver", c"SuperSamplingDenoising.FeatureInitResult"].map(|n| map.get(slot::GET_I32, n));
+    let generates = super::dlssg::able(map);
     // SAFETY: what it made for us.
     unsafe { (ngx.destroy)(can) };
     if there != Some(1) {
@@ -198,6 +199,7 @@ pub(super) fn prepare(device: &ID3D12Device, models: &[std::path::PathBuf]) -> R
     }
     rr::offered(rays[0] == Some(1), &format!("another driver wanted: {:?}, the library's answer: {:x?}", rays[1], rays[2]));
     let _ = NGX.set(ngx);
+    super::generate::offered(generates);
     Ok(path)
 }
 
@@ -569,12 +571,24 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
     let used: Vec<_> = [&color, &depth, &vectors, &out].into_iter().chain(&exposure).chain(masks.iter().flatten()).chain(found.iter().flat_map(|f| f.textures())).cloned().collect();
     let mut done = Err("no list to be had".to_owned());
     let mut neural = None;
-    let said = super::neural::Said {
+    let neural_said = super::neural::Said {
         render,
         vectors_size: if asked.flags & VECTORS_AT_OUTPUT != 0 { output } else { render },
         vectors_scale: [number(0x170), number(0x174)],
         inverted: asked.flags & DEPTH_INVERTED != 0,
         reset,
+    };
+    let mut inputs = None;
+    let said = super::generate::Said {
+        render,
+        vectors_size: if asked.flags & VECTORS_AT_OUTPUT != 0 { output } else { render },
+        vectors_scale: [number(0x170), number(0x174)],
+        jitter: [number(0x168), number(0x16C)],
+        reset,
+        planes: [number(0x19C), number(0x1A0)],
+        fov: number(0x1A4),
+        inverted: asked.flags & DEPTH_INVERTED != 0,
+        vectors_jittered: asked.flags & VECTORS_JITTERED != 0,
     };
     let record = |list: &ID3D12GraphicsCommandList7| {
         turn(list, &out.resource, Is::Home, Is::Written);
@@ -589,7 +603,10 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             done = unsafe { context.record(list, desc, [a, b, c, d, e, f, Some(&out.resource)], sharpen::strength()) };
             read.iter().for_each(|t| turn(list, &t.resource, Is::Read, Is::Home));
             turn(list, &out.resource, Is::Written, Is::Home);
-            neural = super::neural::copied(list, &depth, &vectors, said);
+            neural = super::neural::copied(list, &depth, &vectors, neural_said);
+            if done.is_ok() {
+                inputs = super::generate::copied(list, &depth, &vectors, said);
+            }
             return;
         }
         let Some(ngx) = NGX.get() else {
@@ -684,10 +701,16 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             None => {}
         }
         turn(list, &out.resource, Is::Written, Is::Home);
-        neural = super::neural::copied(list, &depth, &vectors, said);
+        neural = super::neural::copied(list, &depth, &vectors, neural_said);
+        if done.is_ok() {
+            inputs = super::generate::copied(list, &depth, &vectors, said);
+        }
     };
     // SAFETY: the caller's.
     unsafe { r.aside(&used, record) };
+    if let Some(inputs) = inputs {
+        super::generate::recorded(r.last(), inputs);
+    }
     if let Some(inputs) = neural {
         super::neural::recorded(r.last(), inputs);
     }

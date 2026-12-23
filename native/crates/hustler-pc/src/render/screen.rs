@@ -30,6 +30,10 @@ use crate::panels::Pane;
 use crate::system::{self, window};
 use crate::title::get;
 
+#[path = "screen_generated.rs"]
+mod generated;
+use generated::{Engines, Generated};
+
 /// Buffers of the window: one is on the screen, one waits for it, one is drawn into.
 const BUFFERS: u32 = 3;
 /// Presents the card may not be through with. The next one waits.
@@ -69,7 +73,7 @@ pub(crate) struct Shot {
     pub(crate) white: f32,
 }
 
-pub(crate) struct Screen(Mutex<State>);
+pub(crate) struct Screen(Arc<Mutex<State>>);
 
 struct State {
     device: ID3D12Device,
@@ -84,6 +88,7 @@ struct State {
     pass: Pass,
     air: Air,
     chain: Option<Chain>,
+    generated: Generated,
     /// The window is gone, and the run ends.
     lost: bool,
     shown: u64,
@@ -102,7 +107,7 @@ impl Screen {
         window: fn([u32; 2]) -> Option<usize>,
         over: fn([u32; 2]) -> Vec<Arc<Pane>>,
     ) -> Result<Screen, String> {
-        Ok(Screen(Mutex::new(State {
+        Ok(Screen(Arc::new(Mutex::new(State {
             device: device.clone(),
             queue,
             textures,
@@ -113,12 +118,13 @@ impl Screen {
             pass: Pass::new(device)?,
             air: Air::new(device)?,
             chain: None,
+            generated: Generated::default(),
             lost: false,
             shown: 0,
             covered: 0,
             microseconds: 0,
             whys: BTreeMap::new(),
-        })))
+        }))))
     }
 
     /// The engine shows a frame of `count` pictures.
@@ -133,6 +139,7 @@ impl Screen {
         let began = Instant::now();
         // SAFETY: the caller's.
         let done = s.show(unsafe { std::slice::from_raw_parts(first, count as usize) });
+        s.has_pacer(&self.0);
         s.microseconds += began.elapsed().as_micros() as u64;
         slow::spent(On::Screen, began.elapsed());
         if let Err(why) = done {
@@ -215,18 +222,27 @@ impl State {
             system::end("its window is gone");
             return Ok(());
         }
+        self.catch_up()?;
         let chain = self.chain.as_mut().ok_or("there is no window")?;
         if (chain.size, chain.format) != (size, shown) {
             self.air.settle(&self.queue)?;
             chain.change(&self.device, size, shown)?;
         }
+        let panes = (self.over)(size);
+        let engines = Engines { picture: &picture, bright: planes[under].colours == BRIGHT, over: over.as_ref(), size, format, panes: &panes };
+        if self.generates(&engines, self.shots.wants(frame))? {
+            self.shown += 1;
+            self.covered += u64::from(over.is_some());
+            frames::shown();
+            return Ok(());
+        }
+        let chain = self.chain.as_ref().ok_or("there is no window")?;
         let n = self.air.open(&self.device)?;
         let flight = &mut self.air.all[n];
         let list = flight.list.clone();
         // SAFETY: a plain query.
         let turn = unsafe { chain.swap.GetCurrentBackBufferIndex() } as usize;
         let (buffer, view) = &chain.targets[turn];
-        let panes = (self.over)(size);
         // SAFETY: an open list of ours; the buffer, the pictures (kept with the list) and the panels' sheets live until it has run.
         let read = unsafe {
             let bright = planes[under].colours == BRIGHT;
@@ -270,9 +286,10 @@ impl State {
             self.shots.take(frame, shot);
         }
         let marked = reflex::present_begin();
-        let done = chain.present();
+        let done = chain.present(self.generated.on());
         reflex::present_end(marked);
         done?;
+        frames::given(false);
         self.shown += 1;
         frames::shown();
         Ok(())
@@ -645,8 +662,9 @@ impl Chain {
         self.tears && !window::larger_than_screen(self.size)
     }
 
-    fn present(&self) -> Result<(), String> {
-        let (interval, how) = match (wants_refresh(), self.past_refresh()) {
+    /// `paced`: a thread of ours sees to the time, and nobody waits here.
+    fn present(&self, paced: bool) -> Result<(), String> {
+        let (interval, how) = match (wants_refresh() && !paced, self.past_refresh()) {
             (true, _) => (1, DXGI_PRESENT(0)),
             (false, true) => (0, DXGI_PRESENT_ALLOW_TEARING),
             (false, false) => (0, DXGI_PRESENT(0)),

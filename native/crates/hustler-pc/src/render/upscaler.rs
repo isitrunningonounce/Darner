@@ -234,6 +234,7 @@ pub unsafe fn install(base: usize, hooks: &'static Hooks, kept: bool) -> Result<
         super::dlss::install(&card.device);
         super::fsr::install(&card.device);
     }
+    super::generate::camera_is(base, hooks);
     ABLE.store(base + mode.caps, Relaxed);
     for (f, ours, original, what) in [
         (&mode.render_size, size as *const () as usize, &SIZE, "the size drawn for an upscaler"),

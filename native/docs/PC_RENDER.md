@@ -717,6 +717,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `system/files.rs`, `reads.rs` | reads into textures (`landing`, `landed`) |
 | `system/ending.rs` | the end when the card is lost, with what is known of it (`crash.rs`) |
 | `engine/textures.rs` | the engine's streaming of textures, which names them by handles (`handles.rs`) |
+| `generate.rs`, `dlssg.rs`, `screen_generated.rs` | `frame_generation`: pictures between the engine's frames, by DLSS (`nvngx_dlssg.dll` in the folder `dlss` beside the program, or where `LARP_DLSS_PATH` says) |
 | `frames.rs` | which frame it is, how long one takes at least, what the log says about them |
 | `pictures.rs` | pictures of the window for whoever asks |
 | `libraries.rs` | what the game asks of the console's graphics libraries: the device, sizes of structures, the few that have a meaning here |
@@ -751,7 +752,7 @@ filters of mirrored light are only left off if it is on at the start; without it
 
 ## Not done yet
 
-* Frame generation in our lists.
+* Frame generation by FSR or XeSS: cards without DLSS's have none.
 * HDR and Reflex are there, but only their parts are tested: nobody has yet seen the game run with them.
 * What Darner tells Ray Reconstruction besides: water, glass, how mirrored things move, colours before what is seen through.
 * HDR on a screen that has it: only the shader is tested, and the engine is told that there is none.

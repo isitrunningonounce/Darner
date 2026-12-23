@@ -1,5 +1,6 @@
 //! The engine's frames as the rest of the program counts them: which one it is at, how many a second the player wants at the most, whether the world
 //! is drawn yet, and how fast they are shown.
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -76,6 +77,39 @@ pub(super) fn next(shown: u64, time: Duration) -> Option<u64> {
     }
 }
 
+/// What the window was given in the last second, and whether it was generated.
+static GIVEN: Mutex<Given> = Mutex::new(Given(VecDeque::new()));
+
+struct Given(VecDeque<(Instant, bool)>);
+
+impl Given {
+    fn one(&mut self, now: Instant, generated: bool) {
+        self.0.push_back((now, generated));
+        self.old(now);
+    }
+
+    fn old(&mut self, now: Instant) {
+        while self.0.front().is_some_and(|&(at, _)| now.saturating_duration_since(at) >= Duration::from_secs(1)) {
+            self.0.pop_front();
+        }
+    }
+
+    fn rate(&mut self, now: Instant) -> Option<u32> {
+        self.old(now);
+        self.0.iter().any(|&(_, generated)| generated).then_some(self.0.len() as u32)
+    }
+}
+
+/// The window was given a picture: one of the engine's, or a generated one between two of them.
+pub(super) fn given(generated: bool) {
+    GIVEN.lock().unwrap_or_else(PoisonError::into_inner).one(Instant::now(), generated);
+}
+
+/// How many pictures it was given in the last second, the generated ones too (none: there were none of those).
+pub fn with_generated() -> Option<u32> {
+    GIVEN.lock().unwrap_or_else(PoisonError::into_inner).rate(Instant::now())
+}
+
 /// How long one takes lately (nought: nobody knows yet).
 pub(super) fn usual() -> Duration {
     SHOWN.usual()
@@ -104,7 +138,8 @@ pub(super) fn shown() {
     }
     if let Some(past) = past {
         let memory = super::card::memory();
-        tracing::info!("{past}{}", memory.map_or(String::new(), |memory| format!("; {}", super::card::memory_line(memory))));
+        let all = with_generated().map_or(String::new(), |n| format!("; {n} fps with generated ones"));
+        tracing::info!("{past}{all}{}", memory.map_or(String::new(), |memory| format!("; {}", super::card::memory_line(memory))));
         slow.iter().for_each(|long| tracing::info!("{long}"));
         let mut times: Vec<_> = SHOWN.back().take(past.frames as usize).map(ms).collect();
         crate::session::figures(&mut times, past.gone, past.draws, memory);
@@ -245,6 +280,18 @@ mod tests {
         let said: Vec<_> = [5140, 5200, 5310].into_iter().chain((7..=100).map(|i| 5010 + i * 50)).filter_map(|ms| one(&mut rate, at(ms))).collect();
         assert_eq!(said, [("19.6 fps, 51.1 ms a frame, the longest 110.0 ms, 1 long".to_owned(), 98, 490)]);
         assert_eq!(one(&mut rate, at(17000)), Some(("0.1 fps, 6990.0 ms a frame, the longest 6990.0 ms, 1 long".to_owned(), 1, 5)));
+    }
+
+    #[test]
+    fn generated_ones_are_counted_beside_the_engine_s() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut given = Given(VecDeque::new());
+        (0..100).for_each(|i| given.one(at(i * 20), false));
+        assert_eq!(given.rate(at(1980)), None, "none of them is generated");
+        (0..200).for_each(|i| given.one(at(2000 + i * 10), i % 2 == 0));
+        assert_eq!(given.rate(at(3990)), Some(100));
+        assert_eq!(given.rate(at(9000)), None);
     }
 
     #[test]

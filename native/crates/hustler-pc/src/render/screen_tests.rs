@@ -437,3 +437,54 @@ fn an_interface_for_an_ordinary_screen_is_brought_to_a_bright_one() {
     let said = gpu.complaints();
     assert!(said.is_empty(), "{}", said.join(" | "));
 }
+
+/// The driver's own library makes pictures between ours and the window shows them all, in turn. Only with `HUSTLER_DLSSG=1` (the library stays for the
+/// whole process), on a card that has it.
+#[test]
+fn dlss_makes_pictures_between_those_of_a_window() {
+    use super::super::{dlss, generate};
+    if std::env::var("HUSTLER_DLSSG").as_deref() != Ok("1") {
+        return;
+    }
+    const SIZE: [u32; 2] = [1280, 720];
+    let gpu = Gpu::get().unwrap();
+    let models: Vec<std::path::PathBuf> = std::env::var_os("LARP_DLSS_PATH").into_iter().map(Into::into).collect();
+    println!("{:?}", dlss::prepare(&gpu.device, &models));
+    generate::ask(std::env::var("HUSTLER_DLSSG_EACH").ok().and_then(|n| n.parse().ok()).unwrap_or(1));
+    let each = generate::wanted().unwrap();
+    assert!(each > 0);
+    let textures = Arc::new(Textures::new(&gpu.device).unwrap());
+    let screen = Screen::new(&gpu.device, gpu.queue.clone(), textures.clone(), Box::new(Never), hidden, |_| Vec::new()).unwrap();
+    let make = |object: usize, format, flags| textures.of(object, &[3, 0, 0, 0, SIZE[0], 0, SIZE[1], 1 | 1 << 16, format, 1, 0, 0, flags, 0]).unwrap();
+    let (scene, over) = (0x100usize, 0x200usize);
+    let _held = [make(scene, 24, 5), make(over, 28, 5)];
+    let (depth, vectors) = (make(0x300, 40, 2), make(0x400, 34, 5));
+    let show = |planes: &[Plane]| unsafe { screen.show(planes.len() as u32, planes.as_ptr()) };
+    let planes = [plane(&scene, 0), plane(&over, 0)];
+    for n in 0..40u64 {
+        // (Ten in the middle are a menu's.)
+        if !(20..30).contains(&n) {
+            let mut inputs = None;
+            gpu.run(|l| inputs = generate::copied(l, &depth, &vectors, generate::tests::SAID_LARGE));
+            let mut inputs = inputs.unwrap_or_else(|| panic!("{:?}", generate::wanted()));
+            inputs.view = Some(generate::tests::view_at(n as f32 * 0.1));
+            generate::recorded(1 << 40 | n, inputs);
+            generate::ran(1 << 40 | n);
+        }
+        show(&planes);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let shown = frames::with_generated();
+    let s = lock(&screen.0);
+    println!("{} of the engine's, {} made, {shown:?} shown in the last second; {:?}", s.shown, s.generated.made(), s.whys);
+    // The first of all and the first after the menu have nothing before them.
+    assert_eq!((s.shown, s.generated.made()), (40, 28 * u64::from(each)), "{:?}", s.whys);
+    assert!(s.whys.is_empty(), "{:?}", s.whys);
+    drop(s);
+    // Off: all of it goes, and frames are shown as they are.
+    generate::ask(0);
+    show(&planes);
+    assert_eq!(lock(&screen.0).generated.made(), 28 * u64::from(each));
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
+}
