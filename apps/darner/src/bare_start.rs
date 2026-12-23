@@ -19,8 +19,7 @@ const GAME: &str = "game_scarlett_master.exe";
 /// the game was looked for.
 pub(crate) fn play_args(program: &OsString) -> Result<Vec<OsString>, String> {
     darner_core::i18n::initialize(None);
-    let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
-    let named = std::env::var_os("DARNER_GAME_DIR").filter(|d| !d.is_empty()).map(PathBuf::from);
+    let (beside, named) = places();
     match find_game(beside.as_deref(), named.as_deref()) {
         Some(game) => Ok(vec![program.clone(), "run".into(), game.into_os_string(), "--execute".into()]),
         None => {
@@ -28,6 +27,18 @@ pub(crate) fn play_args(program: &OsString) -> Result<Vec<OsString>, String> {
             Err(tr_format("start.no_game", &[&GAME, &folder]))
         }
     }
+}
+
+/// The program's own folder, and the one `DARNER_GAME_DIR` names.
+fn places() -> (Option<PathBuf>, Option<PathBuf>) {
+    let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
+    (beside, std::env::var_os("DARNER_GAME_DIR").filter(|d| !d.is_empty()).map(PathBuf::from))
+}
+
+/// The title's executable, where a bare start looks for it.
+pub(crate) fn game() -> Option<PathBuf> {
+    let (beside, named) = places();
+    find_game(beside.as_deref(), named.as_deref())
 }
 
 /// The title's executable beside the program, else in the folder `DARNER_GAME_DIR` names.

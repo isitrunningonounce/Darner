@@ -426,6 +426,12 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   * `LARP_PC_RENDER_COMPILE=<threads>` (1: all of the processor's but two) starts a process that only does this and ends, by hand as well.
     `LARP_PC_RENDER_PREPARE=0`: the start does not look.
 
+  Nobody is given `render.pipelines`: it holds content of the game. `darner pipeline-list <out>` makes it on the player's PC from the lists its runs wrote,
+  so the game has to have been in its world once; until then the port does without. A run lists the shadow maps' pipelines of one map size alone. The
+  engine multiplies the clamp and slope of their depth bias, four values each, by 1024 / the size, and the command makes the other sizes' pipelines with
+  the values and sizes it reads from the player's `game_scarlett_master.exe` (one known build). Measured on 12-23: one run's list of 83,506 became one with
+  98,506 of the ready file's 99,168 (`--against <list>` counts them), and 5,000 for maps of 4096 that the ready file does not have.
+
   Known is what this PC saw (`created-pipelines.bin`, which grows with every run) and what any run saw (`<name of the pack>.pipelines` beside
   the pack, in the same format). It takes both: the engine makes nearly all of its pipelines while it starts, but some only where it needs
   them. A trip over the whole map met seven that a list of 83,600 did not have; the lists of four caches together have 99,168. In order of how much

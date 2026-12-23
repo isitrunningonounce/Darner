@@ -28,6 +28,7 @@ mod nvprofile;
 mod picture;
 mod play_log;
 mod pieces;
+mod pipeline_list;
 mod preload;
 mod preload_gate;
 #[cfg(windows)]
@@ -205,6 +206,20 @@ enum Command {
         kept: Option<PathBuf>,
         #[arg(long)]
         jobs: Option<std::num::NonZeroUsize>,
+    },
+    /// Make the native port's `render.pipelines` from what the engine created in earlier runs on this PC and the player's own copy of the game.
+    #[command(hide = true)]
+    PipelineList {
+        out: PathBuf,
+        /// A list of created pipelines (default: those in this PC's pipelines folder).
+        #[arg(long)]
+        from: Vec<PathBuf>,
+        /// The title's executable (default: beside darner.exe, else in `DARNER_GAME_DIR`).
+        #[arg(long)]
+        game: Option<PathBuf>,
+        /// A ready list: say how many of its entries match, differ and are missing.
+        #[arg(long)]
+        against: Option<PathBuf>,
     },
     /// Bundle the latest logs and settings into a ZIP. Review it for personal information before sharing.
     ZipLogs,
@@ -508,6 +523,7 @@ fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
         Command::ShaderPrints { store, out, against, kept, jobs } => {
             shader_prints::run(&store, &out, against.as_deref(), kept, jobs.map(std::num::NonZeroUsize::get))
         }
+        Command::PipelineList { out, from, game, against } => pipeline_list::run(&out, from, game, against.as_deref()),
         Command::ZipLogs => ziplogs::run(),
         Command::Profiles { data } => profile_pick::preview(&data),
         Command::Preload { exe, jobs, used, all, record, beside, these, dir } => match these {
