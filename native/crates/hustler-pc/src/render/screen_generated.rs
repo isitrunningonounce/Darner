@@ -30,6 +30,8 @@ struct Frame {
     canvas: Canvas,
     bright: bool,
     over_bright: bool,
+    /// One of its pictures was shown.
+    begun: bool,
     panes: Vec<Arc<Pane>>,
 }
 
@@ -198,9 +200,13 @@ impl State {
         };
         let reset = inputs.said.reset || earlier.is_none();
         let bright = of.format == DXGI_FORMAT_R16G16B16A16_FLOAT || of.bright && self.chain.as_ref().is_some_and(|c| c.white > 0.0);
+        let bright_white = self.chain.as_ref().filter(|_| of.bright).map(|c| c.white);
         let n = self.air.open(&self.device)?;
         let list = self.air.all[n].list.clone();
-        let copies: Vec<_> = std::iter::once((&of.picture.resource, &pictures.real)).chain(of.over.map(|o| &o.0.resource).zip(pictures.over.as_ref())).collect();
+        // SAFETY: an open list of ours; the engine's picture is at home and kept with the list.
+        let worked = unsafe { super::super::neural::over(&self.device, &list, &of.picture.resource, bright_white, &mut self.air.all[n].keeps) };
+        // (Neural rendering's has the format of the engine's, or a kin the card copies.)
+        let copies: Vec<_> = std::iter::once((worked.as_ref().map_or(&of.picture.resource, |w| &w.0), &pictures.real)).chain(of.over.map(|o| &o.0.resource).zip(pictures.over.as_ref())).collect();
         let into: Vec<_> = copies.iter().map(|&(_, to)| to).collect();
         // SAFETY: an open list of ours; the engine's pictures are at home, as are ours, and all are kept with the list.
         unsafe {
@@ -236,25 +242,25 @@ impl State {
             Ok(feature) => g.feature = Some(feature),
             Err(_) => g.refused = Some(made_for),
         }
+        g.frame = Some(Frame { pictures, canvas: of.canvas, bright: of.bright, over_bright: of.over.is_some_and(|o| o.2), begun: false, panes: of.panes.to_vec() });
         if let Err(why) = done {
             g.failures += 1;
             if g.failures == ENOUGH {
                 generate::give_up(format!("{ENOUGH} failures one after the other, the last: {why} (a newer nvngx_dlssg.dll in the folder dlss beside the program may help)"));
             }
             note(&mut self.whys, format!("a generated frame: {why}"));
-            return Ok(false);
+            return self.put(One::Real).map(|()| true);
         }
         g.failures = 0;
         g.earlier = Some(view);
         if reset {
             // (Between this and what was before there is nothing to be made: the engine's own is shown.)
-            return Ok(false);
+            return self.put(One::Real).map(|()| true);
         }
         if g.made == 0 {
             tracing::info!("frame generation: the first pictures are made: {}x, {made_for:?}, interface {}", each + 1, if of.over.is_some() { "beside it" } else { "none or in the picture" });
         }
         g.made += u64::from(each);
-        g.frame = Some(Frame { pictures, canvas: of.canvas, bright: of.bright, over_bright: of.over.is_some_and(|o| o.2), panes: of.panes.to_vec() });
         self.put(One::Generated(0))?;
         self.generated.pace.plan(now, each, self.air.n);
         self.generated.wake.notify_one();
@@ -292,7 +298,7 @@ impl State {
         // SAFETY: a plain query.
         let (buffer, view) = &chain.targets[unsafe { chain.swap.GetCurrentBackBufferIndex() } as usize];
         let over = pictures.over.as_ref().zip(pictures.of.3).map(|(t, (_, format))| Part { texture: t, format, bright: frame.over_bright });
-        let laid = Laid { under: Part { texture, format: chain.format, bright: frame.bright }, over, white: chain.white };
+        let laid = Laid { under: Part { texture, format: pictures.of.1, bright: frame.bright }, over, white: chain.white };
         // SAFETY: an open list of ours; the buffer, our pictures (kept with the list) and the panels' sheets live until it has run.
         unsafe {
             barrier(&list, buffer, Use::Shown, Use::Target);
@@ -308,7 +314,15 @@ impl State {
         self.air.all[n].keeps.push(Box::new(pictures.clone()));
         self.air.fly(n, &self.queue)?;
         self.sheets.iter_mut().filter(|s| s.until == u64::MAX).for_each(|s| s.until = self.air.n);
-        chain.present(true)?;
+        // (Reflex counts the engine's frames: the first picture shown of each is its present.)
+        let first = one == One::Generated(0) || one == One::Real && !frame.begun;
+        let marked = if first { reflex::present_begin() } else { 0 };
+        let done = chain.present(true);
+        reflex::present_end(marked);
+        done?;
+        if let Some(frame) = &mut self.generated.frame {
+            frame.begun = true;
+        }
         frames::given(one != One::Real);
         Ok(())
     }
