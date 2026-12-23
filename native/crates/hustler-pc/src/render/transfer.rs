@@ -401,10 +401,19 @@ impl Recorder {
     }
 
     /// One of those, in a list that has it at home.
-    pub(super) fn put_in_place(&self, list: &ID3D12GraphicsCommandList7, t: &Tex) {
+    pub(super) fn put_in_place(&self, list: &ID3D12GraphicsCommandList7, t: &Arc<Tex>) {
         // (One given up since it was written: nobody reads it there.)
         let Some(p) = t.in_place.as_ref().filter(|p| !p.given_up()) else { return };
-        if let Err(why) = self.rows_to(list, t, 0, p.rows, p.show(&self.r.space)) {
+        let shown = p.show(&self.r.space);
+        // A buffer of the card's lay there until now, and lists that still run may read it. (That memory goes between two frames, so what an
+        // asynchronous list wrote is not looked for again before the next frame's end either.) Not every texture is written each frame: one that was
+        // written once would never get there.
+        if shown == Ok(false) && p.waits() {
+            self.r.textures.counts.rows_later.fetch_add(1, Relaxed);
+            self.r.textures.wrote(vec![t.clone()]);
+            return;
+        }
+        if let Err(why) = self.rows_to(list, t, 0, p.rows, shown) {
             self.r.why_of(why.split(':').next().unwrap_or(&why), || format!("{why}: {:?} at {:#x}", t.title, p.rows.address));
         }
     }

@@ -91,6 +91,8 @@ pub(crate) struct InPlace {
     pub(crate) rows: Rows,
     /// [`InPlace::NOT_YET`], [`InPlace::SHOWN`] or [`InPlace::GIVEN_UP`].
     stage: AtomicU8,
+    /// Frames' ends at which the card still had memory of its own there.
+    waited: AtomicU8,
 }
 
 /// Rows of a texture in the title's memory.
@@ -105,6 +107,13 @@ impl InPlace {
     const NOT_YET: u8 = 0;
     const SHOWN: u8 = 1;
     const GIVEN_UP: u8 = 2;
+    /// So many frames' ends it waits for memory of the card's to go. (What nobody holds any more goes after six frames, see `space.rs`.)
+    const WAITS: u8 = 60;
+
+    /// The card has memory of its own there: whether that may go soon, and the rows are to be brought there at a later frame's end.
+    pub(crate) fn waits(&self) -> bool {
+        self.waited.fetch_update(AcqRel, Acquire, |n| (n < Self::WAITS).then_some(n + 1)).is_ok()
+    }
 
     /// The title's memory there is shown to the card from now on, for as long as the engine has the texture. `Ok(false)`: not now, because the card
     /// has memory of its own there yet.
@@ -455,6 +464,8 @@ pub(crate) struct Counts {
     pub(crate) in_place: AtomicU64,
     pub(crate) rows: AtomicU64,
     pub(crate) row_bytes: AtomicU64,
+    /// Copies put off to the next frame's end, because the card had memory of its own there.
+    pub(crate) rows_later: AtomicU64,
     /// Bytes given up so far.
     given_up: AtomicU64,
     /// Bytes made and given up until the frame before.
@@ -627,7 +638,7 @@ impl Textures {
         // SAFETY: plain questions about a live texture.
         unsafe { self.cards.device.GetCopyableFootprints(&t.resource.GetDesc(), 0, 1, 0, Some(&mut at), Some(&mut rows), None, None) };
         let bytes = u64::from(at.Footprint.RowPitch) * u64::from(rows);
-        Some(InPlace { rows: Rows { address, bytes, footprint: at.Footprint }, stage: AtomicU8::new(InPlace::NOT_YET) })
+        Some(InPlace { rows: Rows { address, bytes, footprint: at.Footprint }, stage: AtomicU8::new(InPlace::NOT_YET), waited: AtomicU8::new(0) })
     }
 
     /// The texture of the title's object at `object`, if something was done with it already. (One of another object that had the address
@@ -886,7 +897,7 @@ impl Textures {
         let (there, bytes) = self.by_object.read().unwrap_or_else(|e| e.into_inner()).values().fold((0, 0), |(n, all), t| (n + 1, all + t.bytes));
         format!(
             "textures: {there} there with {} MiB; {} made ({} at a used address, {} released, {} failed, {} depth ones with another for shaders to write, {} in place of a file's), {} MiB asked for in all; {} the title's processor \
-             reads, for which {} copies carried {} MiB",
+             reads, for which {} copies carried {} MiB ({} put off by a frame)",
             bytes >> 20,
             c.made.load(Relaxed),
             c.again.load(Relaxed),
@@ -897,7 +908,8 @@ impl Textures {
             c.bytes.load(Relaxed) >> 20,
             c.in_place.load(Relaxed),
             c.rows.load(Relaxed),
-            c.row_bytes.load(Relaxed) >> 20
+            c.row_bytes.load(Relaxed) >> 20,
+            c.rows_later.load(Relaxed)
         )
     }
 }

@@ -1229,6 +1229,9 @@ fn the_titles_processor_finds_what_the_card_wrote() {
         unsafe { d.rec.rows_in_place() };
         d.rec.end();
     };
+    // A buffer of the card's lay there and is gone, but its memory is not yet.
+    assert_eq!(d.r.space.hold(place, 64), Ok(false), "nothing was shown there before");
+    d.r.space.let_go(place, 64);
     // Cleared.
     let tracker = d.m.take(0x200);
     put(tracker + 0x84, [0f32, 1.0, 0.0, 1.0]);
@@ -1242,6 +1245,12 @@ fn the_titles_processor_finds_what_the_card_wrote() {
     d.rec.end();
     assert_eq!(copied(&d), 0, "it goes there at the frame's end");
     frame(&mut d);
+    assert_eq!(copied(&d), 0, "the card has memory of its own there");
+    // (Nobody writes the texture again: it goes there as soon as it can.)
+    for _ in 0..8 {
+        d.r.space.frame();
+        frame(&mut d);
+    }
     assert_eq!((rows(place, 256), copied(&d)), (vec![0xff00_ff00; 64], 1), "{}", d.r.line());
     // Copied into.
     let first: Vec<u32> = (0..64).map(|i| 0xff00_0000 | i).collect();

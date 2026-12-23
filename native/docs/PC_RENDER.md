@@ -115,7 +115,9 @@ six frames after the last one went (frames that count, see below). It is card me
   copies those again.
 * **The title's own memory is shown to the card only where somebody needs it** (`Space::show`, `Wants`). Some buffers are the processor's and the
   card's at once, without a word when one of them has written; those lie in the title's own memory, which the card reaches over the bus. So do the rows
-  of a texture that the processor reads in place (`InPlace`), for as long as the engine has the texture. And so does what is named by an address of
+  of a texture that the processor reads in place (`InPlace`), for as long as the engine has the texture. (Where the card has memory of its own from a
+  buffer that is just gone, the rows wait for a later frame's end, 60 of them at the most: `rows for the processor lie where the card has memory of its
+  own` in the log is what never got there.) And so does what is named by an address of
   which nobody said what lies there, or until when: rows for one copy, results of queries and clocks. The piece of 16 MiB around it is opened as a
   whole, but only the granules asked for are shown, and it is kept who needs them and which bytes were named.
 * **Streamed memory is not.** Windows opens memory for the card by its address, and then reads the first byte of every page and writes it back (`pieces.rs`):
