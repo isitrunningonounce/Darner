@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
-use darner_archive::{ShaderKind, each, files, hash};
+use darner_archive::{ShaderKind, each, files, hash, kind};
 
 /// The stages as a list of pipelines numbers them (`darner-gpu` `created.rs`).
 const LISTED: [&str; 8] = ["Vertex", "Pixel", "Domain", "Hull", "Geometry", "Compute", "Amplification", "Mesh"];
@@ -61,6 +61,8 @@ pub fn run(game: Option<PathBuf>, against: &[PathBuf], missing: bool, jobs: Opti
             found.keys().filter(|hash| !named.contains_key(hash)).count(),
             other.count()
         );
+        let extra = found.iter().filter(|(hash, _)| !named.contains_key(hash)).map(|(_, f)| kind_name(f.0));
+        println!("  extra: {}", by_stage(extra));
         if !lacking.is_empty() {
             println!("  missing: {}", by_stage(lacking.iter().map(|(_, stage)| stage.unwrap_or("?").to_owned())));
         }
@@ -74,7 +76,7 @@ pub fn run(game: Option<PathBuf>, against: &[PathBuf], missing: bool, jobs: Opti
 }
 
 fn kind_name(kind: Option<ShaderKind>) -> String {
-    kind.map_or_else(|| "without DXIL".to_owned(), |k| format!("{k:?}"))
+    kind.map_or_else(|| "of unknown stage".to_owned(), |k| format!("{k:?}"))
 }
 
 fn by_stage(stages: impl Iterator<Item = String>) -> String {
@@ -94,8 +96,8 @@ fn named(path: &Path) -> Result<Named> {
     match data.get(..8) {
         Some(b"VICPSHD1") => records(&data, |container| {
             let stage = darner_shader::Container::parse(container).ok().and_then(|c| {
-                let kind = darner_shader::DxilProgram::parse(c.part(darner_shader::FourCC::DXIL)?.data).ok()?.kind;
-                LISTED.into_iter().find(|s| *s == format!("{kind:?}"))
+                let kind = kind_name(kind(&c));
+                LISTED.into_iter().find(|s| *s == kind)
             });
             out.insert(hash(container), stage);
             Some(())

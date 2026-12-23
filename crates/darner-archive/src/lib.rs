@@ -3,8 +3,9 @@
 //!
 //! The title keeps its shaders in `shaders.rpf`. The archive's directory is not read and nothing
 //! is decrypted: the shader files in it are stored as they are, and their records ([`sgd5`]) are
-//! found by their marker. A few containers more lie in the executable and the libraries beside it,
-//! some of them unpacked, found by the container's own magic.
+//! found by their marker. A few containers more lie in the executable, most of them unpacked,
+//! found by the container's own magic. (The FSR and BVH libraries beside it hold some too, which
+//! no list of the title's pipelines names: they are left out.)
 //!
 //! [`each`] reads the files in pieces, on several threads, and hands over each container once.
 //! It holds one piece and one container a thread, not the file.
@@ -23,8 +24,8 @@ pub mod sgd5;
 
 /// The archive with the title's shaders.
 pub const ARCHIVE: &str = "shaders.rpf";
-/// Files beside it that hold some more, where the player's copy has them.
-const BESIDE: [&str; 3] = ["game_scarlett_master.exe", "amd_fidelityfx_upscaler_xbox.dll", "XboxBvhBuilder.dll"];
+/// The title's executable, which holds a few more.
+const EXECUTABLE: &str = "game_scarlett_master.exe";
 
 /// Bytes a thread reads at a time.
 const PIECE: u64 = 4 << 20;
@@ -40,7 +41,7 @@ const LONGEST: u64 = 64 << 20;
 pub struct Shader<'a> {
     /// What Darner knows a program by: the first 8 bytes, big endian, of its container's BLAKE3.
     pub hash: u64,
-    /// What its DXIL part says it is; `None` without a readable one.
+    /// Its stage, as its pipeline state part (`PSV0`) says it; `None` where nothing does.
     pub kind: Option<ShaderKind>,
     /// The engine's name of its record; `None` for a container that lies unpacked.
     pub name: Option<&'a str>,
@@ -70,8 +71,7 @@ pub fn files(game: &Path) -> io::Result<Vec<PathBuf>> {
     if !archive.is_file() {
         return Err(io::Error::new(io::ErrorKind::NotFound, format!("{} is not there", archive.display())));
     }
-    let beside = BESIDE.iter().map(|name| game.join(name)).filter(|path| path.is_file());
-    Ok(std::iter::once(archive).chain(beside).collect())
+    Ok([archive, game.join(EXECUTABLE)].into_iter().filter(|path| path.is_file()).collect())
 }
 
 /// Hands every different container of `files` to `take`, on `threads` threads at once and in no
@@ -133,8 +133,21 @@ pub fn hash(container: &[u8]) -> u64 {
     u64::from_be_bytes(*blake3::hash(container).as_bytes().first_chunk().expect("32 bytes"))
 }
 
-fn kind(container: &Container<'_>) -> Option<ShaderKind> {
-    DxilProgram::parse(container.part(FourCC::DXIL)?.data).ok().map(|p| p.kind)
+/// The stage of `container`. The DXIL part of the title's containers does not read as a PC program, so the stage comes from
+/// the pipeline state part: a length, then that many bytes, from version 1 on with the stage at 24.
+pub fn kind(container: &Container<'_>) -> Option<ShaderKind> {
+    use ShaderKind::*;
+    let state = container.part(FourCC::PSV0).and_then(|part| {
+        let (len, info) = part.data.split_first_chunk::<4>()?;
+        let info = info.get(..u32::from_le_bytes(*len) as usize)?;
+        let known = [Pixel, Vertex, Geometry, Hull, Domain, Compute];
+        match *info.get(24)? {
+            13 => Some(Mesh),
+            14 => Some(Amplification),
+            n => known.get(usize::from(n)).copied(),
+        }
+    });
+    state.or_else(|| DxilProgram::parse(container.part(FourCC::DXIL)?.data).ok().map(|p| p.kind))
 }
 
 /// The containers that begin (or whose record's marker lies) in the piece at `start`. One that

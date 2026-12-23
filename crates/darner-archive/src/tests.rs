@@ -88,3 +88,21 @@ fn a_damaged_record_is_counted() {
     let (counts, found) = found("damage", &[broken, record("VS_c", &container(3, 200)), cut].concat());
     assert_eq!((counts, found.len()), (Counts { met: 1, handed: 1, damaged: 2 }, 1));
 }
+
+#[test]
+fn the_stage_is_read_from_the_pipeline_state() {
+    for (number, stage) in [(0, Some(ShaderKind::Pixel)), (5, Some(ShaderKind::Compute)), (13, Some(ShaderKind::Mesh)), (99, None)] {
+        let mut code = container(0, 0x24);
+        code[0x1C] = 1;
+        code[0x20] = 0x24;
+        code.extend(b"PSV0");
+        code.extend(56u32.to_le_bytes());
+        code.extend(52u32.to_le_bytes());
+        code.extend([0; 24]);
+        code.push(number);
+        code.extend([0; 27]);
+        let len = code.len() as u32;
+        code[0x18..0x1C].copy_from_slice(&len.to_le_bytes());
+        assert_eq!(kind(&Container::parse(&code).unwrap()), stage);
+    }
+}
