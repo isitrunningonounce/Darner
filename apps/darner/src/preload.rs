@@ -280,6 +280,7 @@ pub(crate) fn prepare_graphics(exe: Option<&Path>) {
 pub(crate) fn run(exe: Option<&Path>, jobs: Option<usize>, used: bool, all: bool, record: bool, beside: bool) -> Result<()> {
     let began = Instant::now();
     if beside {
+        beside::stay_aside();
         beside::end_with_the_game();
     }
     prepare_graphics(exe);

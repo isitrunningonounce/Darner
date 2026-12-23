@@ -1,7 +1,7 @@
 //! After an update that changes shaders or pipelines the game does not wait for the new ones:
 //! it starts with the finished set of the version before (`darner_gpu` `shader_cache::settled`),
-//! and a `darner preload --beside` makes the new set while it is played, on a few threads at
-//! idle priority. What it finished is kept however the game ends, the next start carries on
+//! and a `darner preload --beside` makes the new set while it is played, at idle priority on the
+//! last one or two logical processors. What it finished is kept however the game ends, the next start carries on
 //! from there, and the first start after the new set is whole runs with it.
 //!
 //! The start still preloads first when there is no older set to run with: a first install,
@@ -78,6 +78,35 @@ fn spawn(exe: &Path, scope: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The last `most` of the processors in `allowed`: the least of the game's on a processor with
+/// slower cores, which come last there.
+fn last_of(allowed: usize, most: u32) -> usize {
+    let mut rest = allowed;
+    while rest.count_ones() > most {
+        rest &= rest - 1;
+    }
+    rest
+}
+
+/// In the `--beside` process: keeps it, the driver's compile threads in it and the processes it
+/// starts, which inherit this, on the last few processors. Idle priority alone lets them run on
+/// every core the game leaves for a moment, and take its caches.
+pub(super) fn stay_aside() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessAffinityMask, SetProcessAffinityMask};
+        let (mut allowed, mut system) = (0, 0);
+        // SAFETY: plain calls on this process, with places for both answers.
+        let set = unsafe {
+            GetProcessAffinityMask(GetCurrentProcess(), &mut allowed, &mut system) != 0
+                && SetProcessAffinityMask(GetCurrentProcess(), last_of(allowed, if allowed.count_ones() > 8 { 2 } else { 1 })) != 0
+        };
+        if !set {
+            tracing::warn!("the preload beside the game may run on every processor: {}", std::io::Error::last_os_error());
+        }
+    }
+}
+
 /// In the `--beside` process: ends it when the game's process has gone ([`spawn`]'s pipe ends).
 /// A process of its own that is making pipelines finishes the few it has.
 pub(super) fn end_with_the_game() {
@@ -100,7 +129,7 @@ pub(super) fn keep_set(dir: &Path, file: Option<&Path>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{jobs, wanted};
+    use super::{jobs, last_of, wanted};
 
     #[test]
     fn the_older_set_is_for_a_start_whose_new_one_is_not_whole() {
@@ -110,6 +139,11 @@ mod tests {
         assert!(!wanted(None, false, true));
         assert!(!wanted(Some(false), true, true));
         assert!(!wanted(Some(false), false, false));
+    }
+
+    #[test]
+    fn the_last_processors_are_taken() {
+        assert_eq!([(0xFFFF, 2), (0xFF, 1), (0x0F0F, 2), (0b1, 2), (0, 2)].map(|(a, n)| last_of(a, n)), [0xC000, 0x80, 0x0C00, 0b1, 0]);
     }
 
     #[test]
