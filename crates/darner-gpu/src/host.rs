@@ -538,6 +538,83 @@ fn keep_copy(number: u64, (lease, list): Small) {
     COPY_LISTS.lock().unwrap_or_else(|e| e.into_inner()).push((number, Some(lease), list));
 }
 
+/// A list of the copy queue's recorded and closed ahead of its submission
+/// ([`Host::copies_recorded`]), and what its copies add to [`COPY_COUNTS`]
+/// once it is sent.
+pub(crate) struct CopiesRecorded {
+    small: Small,
+    counts: [u64; 2 * COPY_CLASSES],
+}
+
+impl CopiesRecorded {
+    /// It is not to be sent: the list may be used again at once.
+    pub(crate) fn not_sent(self) {
+        keep_copy(0, self.small);
+    }
+}
+
+/// The lists of `ahead`, for one `ExecuteCommandLists` call.
+fn ahead_lists(ahead: &[CopiesRecorded]) -> windows::core::Result<Vec<Option<ID3D12CommandList>>> {
+    ahead.iter().map(|a| a.small.1.cast().map(Some)).collect()
+}
+
+/// Keeps the lists `ahead`, sent ahead of submission `number`, and counts
+/// their copies.
+fn keep_ahead(number: u64, ahead: Vec<CopiesRecorded>) {
+    for CopiesRecorded { small, counts } in ahead {
+        keep_copy(number, small);
+        for (sum, n) in COPY_COUNTS.iter().zip(counts) {
+            sum.fetch_add(n, Ordering::Relaxed);
+        }
+        COPY_COUNTS[COPY_LIST_COUNT].fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// What the planner asks of a copy ([`copy_stream`]).
+fn copy_info(c: &CopyRef<'_>) -> copy_stream::Info {
+    (c.to.as_raw() as usize, c.from.as_raw() as usize, c.at, c.offset, c.len, c.class as usize)
+}
+
+/// Run `k` of `runs` of `copies` into the open `list`, counted in `counts` by
+/// class.
+fn record_run(
+    list: &ID3D12GraphicsCommandList,
+    copies: &[CopyRef<'_>],
+    runs: &mut copy_stream::Runs,
+    k: usize,
+    batch: bool,
+    counts: &mut [u64; 2 * COPY_CLASSES],
+) {
+    runs.emit(k, |i| copy_info(&copies[i]), batch, |i, len| {
+        let c = &copies[i];
+        // SAFETY: the list is open and the caller keeps both buffers alive.
+        // Emission joins only contiguous ranges in the same pair of buffers.
+        unsafe { list.CopyBufferRegion(c.to, c.at, c.from, c.offset, len) };
+        counts[2 * c.class as usize] += 1;
+        counts[2 * c.class as usize + 1] += len;
+    });
+}
+
+/// What `list7`, a copy queue's list, copies from here on goes behind every
+/// copy before it, in this list and in those before it in its
+/// `ExecuteCommandLists` call.
+fn copies_behind_copies(list7: &ID3D12GraphicsCommandList7) {
+    let global = D3D12_GLOBAL_BARRIER {
+        SyncBefore: D3D12_BARRIER_SYNC_COPY,
+        SyncAfter: D3D12_BARRIER_SYNC_COPY,
+        AccessBefore: D3D12_BARRIER_ACCESS_COPY_DEST,
+        AccessAfter: D3D12_BARRIER_ACCESS_COPY_DEST,
+    };
+    let group = D3D12_BARRIER_GROUP {
+        Type: D3D12_BARRIER_TYPE_GLOBAL,
+        NumBarriers: 1,
+        Anonymous: D3D12_BARRIER_GROUP_0 { pGlobalBarriers: &global },
+    };
+    // SAFETY: an open list; the barrier names no resource and lives through
+    // the call.
+    unsafe { list7.Barrier(&[group]) };
+}
+
 /// Copies were sent to the copy queue ([`Host::copy_send`]) that its fence
 /// is not yet signalled behind: signalled where the next host submission's
 /// queue goes behind them ([`Host::behind_copies`]).
@@ -8514,7 +8591,20 @@ impl Host {
             None
         };
         let total = pieces.len() + up.len() + heap.as_ref().map_or(0, |taken| taken.queued.len());
-        if total > 0 {
+        // Parts of the fed heap's copies recorded ahead (`DARNER_COPIES_AHEAD`):
+        // their lists, in order, up to the first for which there is no list;
+        // from there on their copies go with the others.
+        let parts: &[std::sync::Arc<crate::heapfeed::Ahead>] = match &heap {
+            Some(taken) => &taken.ahead,
+            None => &[],
+        };
+        let mut ahead: Vec<CopiesRecorded> = Vec::new();
+        for part in parts {
+            let Some(list) = part.claim(self) else { break };
+            ahead.push(list);
+        }
+        let unrecorded = &parts[ahead.len()..];
+        if total > 0 || !parts.is_empty() {
             if !pieces.is_empty() {
                 crate::sparse::send(self);
                 self.copies_behind_tiles();
@@ -8541,6 +8631,7 @@ impl Host {
                 });
             }
             if let Some(taken) = &heap {
+                copies.extend(unrecorded.iter().flat_map(|part| part.refs()));
                 for q in &taken.queued {
                     copies.push(CopyRef {
                         class: CopyClass::Heap,
@@ -8552,7 +8643,7 @@ impl Host {
                     });
                 }
             }
-            self.copy_send_refs(number, &copies);
+            self.copy_send_behind(number, ahead, &copies);
             drop(copies);
             if !pieces.is_empty() {
                 crate::pieces::sent(&pieces);
@@ -8571,6 +8662,10 @@ impl Host {
                 retired_shadows.push(send.copy);
             }
             if let Some(taken) = heap {
+                for (buffer, len) in taken.ahead.iter().flat_map(|part| part.own_buffers()) {
+                    retired_bytes = retired_bytes.saturating_add(len as usize);
+                    retired_up.push(buffer.clone());
+                }
                 for q in taken.queued {
                     if let Some(buffer) = q.own {
                         retired_bytes = retired_bytes.saturating_add(q.len as usize);
@@ -8771,48 +8866,66 @@ impl Host {
     }
 
     pub(crate) fn copy_send_refs(&self, number: u64, copies: &[CopyRef<'_>]) {
+        self.copy_send_behind(number, Vec::new(), copies);
+    }
+
+    /// A list of the copy queue's with `copies` recorded in the order given
+    /// ([`copy_runs`]), behind every copy before it on the queue, closed and not
+    /// sent: for [`Host::copy_send_behind`]. Any thread, with no lock held;
+    /// takes the lists' and the allocators' locks alone, each for a moment.
+    /// The caller keeps the buffers alive while it records, and until the
+    /// submission the list goes ahead of has finished. `None` where there is
+    /// no list, or none with the barrier that orders it.
+    pub(crate) fn copies_recorded(&self, copies: &[CopyRef<'_>]) -> Option<CopiesRecorded> {
+        let _zone = darner_tracy::zone!("copies recorded ahead");
+        let (lease, list) = self.copy_list()?;
+        let list7 = list.cast::<ID3D12GraphicsCommandList7>().ok()?;
+        crate::record_stats::requested(copies.len());
+        let info = |i: usize| copy_info(&copies[i]);
+        let mut runs = copy_stream::prepare(copies.len(), info, || copy_runs(copies));
+        let mut counts = [0u64; 2 * COPY_CLASSES];
+        for k in 0..runs.len() {
+            copies_behind_copies(&list7);
+            record_run(&list, copies, &mut runs, k, true, &mut counts);
+        }
+        // SAFETY: the open list.
+        let closed = unsafe { list.Close() };
+        lease.closed();
+        if let Err(e) = closed {
+            tracing::warn!(error = %e, "copy queue: a list recorded ahead did not close");
+            return None;
+        }
+        Some(CopiesRecorded { small: (lease, list), counts })
+    }
+
+    /// [`Host::copy_send_refs`] behind the lists `ahead`
+    /// ([`Host::copies_recorded`]), in their order, in one call: each begins
+    /// with the barrier behind the copies before it, and so does the list of
+    /// `copies`.
+    fn copy_send_behind(&self, number: u64, ahead: Vec<CopiesRecorded>, copies: &[CopyRef<'_>]) {
         let _zone = darner_tracy::zone!("copy_send");
         crate::record_stats::requested(copies.len());
         if copies.is_empty() {
+            self.copies_ahead_send(number, ahead);
             return;
         }
         let opt = crate::perf_flags::opt_copy_batch();
-        let info = |i: usize| {
-            let c = &copies[i];
-            (c.to.as_raw() as usize, c.from.as_raw() as usize, c.at, c.offset, c.len, c.class as usize)
-        };
+        let info = |i: usize| copy_info(&copies[i]);
         let mut runs = copy_stream::prepare(copies.len(), info, || copy_runs(copies));
         let count = runs.len();
         if count == 0 {
+            self.copies_ahead_send(number, ahead);
             return;
         }
         let mut emit_run = |list: &ID3D12GraphicsCommandList, k: usize, local: &mut [u64; 2 * COPY_CLASSES]| {
-            runs.emit(k, info, opt, |i, len| {
-                let c = &copies[i];
-                // SAFETY: the list is open and the caller keeps both buffers alive.
-                // Emission joins only contiguous ranges in the same pair of buffers.
-                unsafe { list.CopyBufferRegion(c.to, c.at, c.from, c.offset, len) };
-                local[2 * c.class as usize] += 1;
-                local[2 * c.class as usize + 1] += len;
-            });
+            record_run(list, copies, &mut runs, k, opt, local);
         };
         let mut first_list: Option<Small> = None;
-        if opt && count > 1 {
+        if opt && (count > 1 || !ahead.is_empty()) {
             let Some((lease, list)) = self.copy_list() else {
                 fail(format_args!("no list for the copy queue"));
             };
             if let Ok(list7) = list.cast::<ID3D12GraphicsCommandList7>() {
-                let global = D3D12_GLOBAL_BARRIER {
-                    SyncBefore: D3D12_BARRIER_SYNC_COPY,
-                    SyncAfter: D3D12_BARRIER_SYNC_COPY,
-                    AccessBefore: D3D12_BARRIER_ACCESS_COPY_DEST,
-                    AccessAfter: D3D12_BARRIER_ACCESS_COPY_DEST,
-                };
-                let group = D3D12_BARRIER_GROUP {
-                    Type: D3D12_BARRIER_TYPE_GLOBAL,
-                    NumBarriers: 1,
-                    Anonymous: D3D12_BARRIER_GROUP_0 { pGlobalBarriers: &global },
-                };
                 let mut local = [0u64; 2 * COPY_CLASSES];
                 // SAFETY: `list` is open on this thread's copy allocator; buffers
                 // stay live until `number` finishes; global COPY_DEST->COPY_DEST
@@ -8820,19 +8933,26 @@ impl Host {
                 let sent = unsafe {
                     crate::submitzones::host(|| -> windows::core::Result<()> {
                         for r_idx in 0..count {
-                            if r_idx > 0 {
-                                list7.Barrier(&[group]);
+                            if r_idx > 0 || !ahead.is_empty() {
+                                copies_behind_copies(&list7);
                             }
                             emit_run(&list, r_idx, &mut local);
                         }
                         list.Close()?;
-                        self.copy_queue.ExecuteCommandLists(&[Some(list.cast()?)]);
+                        if ahead.is_empty() {
+                            self.copy_queue.ExecuteCommandLists(&[Some(list.cast()?)]);
+                        } else {
+                            let mut lists = ahead_lists(&ahead)?;
+                            lists.push(Some(list.cast()?));
+                            self.copy_queue.ExecuteCommandLists(&lists);
+                        }
                         Ok(())
                     })
                 };
                 if let Err(e) = sent {
                     fail(format_args!("copies could not be sent on the copy queue ({e})"));
                 }
+                keep_ahead(number, ahead);
                 keep_copy(number, (lease, list));
                 for (idx, val) in local.into_iter().enumerate() {
                     if val != 0 {
@@ -8846,6 +8966,9 @@ impl Host {
             // Reuse the already-open base list for the first fallback run.
             first_list = Some((lease, list));
         }
+        // (No lists ahead reach here: they need that barrier too. A call of their
+        // own orders them all the same.)
+        self.copies_ahead_send(number, ahead);
         for r_idx in 0..count {
             let Some((lease, list)) = first_list.take().or_else(|| self.copy_list()) else {
                 fail(format_args!("no list for the copy queue"));
@@ -8873,6 +8996,22 @@ impl Host {
             COPY_COUNTS[COPY_LIST_COUNT].fetch_add(1, Ordering::Relaxed);
             COPIES_UNSIGNALLED.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// The lists `ahead` ([`Host::copies_recorded`]) to the copy queue in their
+    /// order, in a call of their own; nothing where there are none.
+    fn copies_ahead_send(&self, number: u64, ahead: Vec<CopiesRecorded>) {
+        if ahead.is_empty() {
+            return;
+        }
+        match ahead_lists(&ahead) {
+            // SAFETY: closed lists never sent since they were recorded; the
+            // buffers they name live until `number` finishes.
+            Ok(lists) => crate::submitzones::host(|| unsafe { self.copy_queue.ExecuteCommandLists(&lists) }),
+            Err(e) => fail(format_args!("copies could not be sent on the copy queue ({e})")),
+        }
+        keep_ahead(number, ahead);
+        COPIES_UNSIGNALLED.store(true, Ordering::Relaxed);
     }
 
     /// Signals [`Host::copy_fence`] once behind any unsignalled copy-queue

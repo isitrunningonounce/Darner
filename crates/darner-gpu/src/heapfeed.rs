@@ -60,8 +60,12 @@ use crate::host::{CopyClass, CopyRef};
 use crate::shadow::Shadow;
 use crate::staging::{Made, Piece, Staging, Want};
 
+/// `DARNER_COPIES_AHEAD` (off): queued copies recorded ahead of the submission.
+mod ahead;
 /// `DARNER_HEAP_DIRECT` (on unless `=0`): announcements written in place.
 mod direct;
+
+pub(crate) use ahead::Ahead;
 
 /// `Host::submit` (and every other numbered host submission), under the
 /// submission lock, right after its last take of the queued copies
@@ -255,6 +259,9 @@ struct Heap {
 struct Feed {
     heap: Option<Heap>,
     queued: Vec<Queued>,
+    /// Parts of the queue taken out before what `queued` holds, in order
+    /// ([`ahead`]).
+    ahead: Vec<Arc<Ahead>>,
     staging: Staging,
     /// `DARNER_HEAP_DIRECT`: where the CPU maps the card buffer, when
     /// announcements are written in place ([`direct`]); 0 otherwise.
@@ -278,6 +285,7 @@ struct Feed {
 static FEED: Mutex<Feed> = Mutex::new(Feed {
     heap: None,
     queued: Vec::new(),
+    ahead: Vec::new(),
     staging: Staging::new("upload memory of the fed graphics heap", uploads_made),
     direct: 0,
     cards_own: Vec::new(),
@@ -417,6 +425,22 @@ impl Feed {
         if was_empty {
             QUEUED.store(true, Ordering::Release);
         }
+    }
+
+    /// The queue as a part for the caller to record once the lock is let go
+    /// ([`ahead::Ahead::record`]), where that is due after an announcement
+    /// (`event`). The part is then before everything queued from here on.
+    fn take_ahead(&mut self, event: Event) -> Option<Arc<Ahead>> {
+        let most = crate::perf_flags::copies_ahead();
+        if !ahead::due(most, self.direct != 0, event, self.queued.len(), self.ahead.len()) {
+            return None;
+        }
+        let to = self.heap.as_ref()?.shadow.buffer.clone();
+        let queued = std::mem::replace(&mut self.queued, Vec::with_capacity(most));
+        // ([`QUEUED`] stays told: the part waits for a submission.)
+        let part = Ahead::new(Taken { queued, to, arenas: self.staging.buffers(), ahead: Vec::new() });
+        self.ahead.push(part.clone());
+        Some(part)
     }
 
     /// Title bytes `[from, to)` of the heap into upload memory, and their
@@ -805,8 +829,12 @@ pub fn written(address: usize, len: usize, event: Event) {
             }
         }
         let direct_epoch = (!in_place.is_empty()).then(|| direct::writing(in_place.len()));
+        let part = feed.take_ahead(event);
         drop(feed);
         count(HELD_US, held.elapsed().as_micros() as u64);
+        if let Some(part) = part {
+            part.record();
+        }
         // `DARNER_HEAP_DIRECT`: the bytes taken in place, with no lock held.
         if let Some(direct_epoch) = direct_epoch {
             for &(from, dst, len) in &in_place {
@@ -1817,8 +1845,8 @@ const LIE_CLOSE: u64 = 4096;
 /// what fewer and larger copies could be: copies that touch are one copy
 /// if their upload pieces touch as well; copies with a gap between are one
 /// only by a copy that writes the gap too.
-fn lie(queued: &[Queued]) {
-    let mut order: Vec<&Queued> = queued.iter().collect();
+fn lie<'a>(queued: impl Iterator<Item = &'a Queued>) {
+    let mut order: Vec<&Queued> = queued.collect();
     order.sort_unstable_by_key(|q| q.at);
     let mut counts = [0u64; 10];
     (counts[0], counts[1]) = (1, order.len() as u64);
@@ -1898,6 +1926,8 @@ pub(crate) struct Taken {
     pub(crate) to: ID3D12Resource,
     /// The upload arenas' buffers, by index.
     arenas: Vec<Option<ID3D12Resource>>,
+    /// The parts that go before `queued`, in order ([`ahead`]).
+    pub(crate) ahead: Vec<Arc<Ahead>>,
 }
 
 impl Taken {
@@ -1916,17 +1946,20 @@ pub(crate) fn take_for_send(number: u64) -> Option<Taken> {
     let taken = {
         let mut feed = feed();
         QUEUED.store(false, Ordering::Release);
-        if feed.queued.is_empty() {
+        if feed.queued.is_empty() && feed.ahead.is_empty() {
             return None;
         }
+        let ahead = std::mem::take(&mut feed.ahead);
         let queued = std::mem::take(&mut feed.queued);
-        take_queued_pieces(&queued, |q| (q.arena, q.pieces), |arena| feed.staging.taken(arena, number));
+        for part in ahead.iter().map(|a| &a.copies.queued).chain([&queued]) {
+            take_queued_pieces(part, |q| (q.arena, q.pieces), |arena| feed.staging.taken(arena, number));
+        }
         direct::sent(&queued, number);
         let heap = feed.heap.as_ref()?;
-        Taken { queued, to: heap.shadow.buffer.clone(), arenas: feed.staging.buffers() }
+        Taken { queued, to: heap.shadow.buffer.clone(), arenas: feed.staging.buffers(), ahead }
     };
     if crate::cardzones::times() {
-        lie(&taken.queued);
+        lie(taken.ahead.iter().flat_map(|a| &a.copies.queued).chain(&taken.queued));
     }
     Some(taken)
 }
@@ -1937,6 +1970,8 @@ pub(crate) fn take_for_send(number: u64) -> Option<Taken> {
 /// its lists are sent (`Host::behind_copies`).
 pub(crate) fn send(host: &crate::host::Host, number: u64) {
     let Some(taken) = take_for_send(number) else { return };
+    // (No parts: they are made only for the send that batches.)
+    debug_assert!(taken.ahead.is_empty());
     // Borrow both destination and source via `CopyRef` so `copy_send_refs`
     // performs zero per-copy COM AddRef/Release traffic.
     let copies: Vec<CopyRef<'_>> = taken
@@ -1971,6 +2006,7 @@ mod tests {
         let mut feed = Feed {
             heap: None,
             queued: Vec::new(),
+            ahead: Vec::new(),
             staging: Staging::new("test", uploads_made),
             direct: 0,
             cards_own: Vec::new(),

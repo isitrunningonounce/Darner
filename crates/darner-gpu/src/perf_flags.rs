@@ -100,6 +100,21 @@ pub(crate) fn heap_direct() -> bool {
     env_bool(&ON, "DARNER_HEAP_DIRECT", "the fed graphics heap written in place in card memory the CPU maps")
 }
 
+/// `DARNER_COPIES_AHEAD`: how many copies into the fed graphics heap wait
+/// before the announcing thread records them ahead of the submission
+/// (`crate::heapfeed`'s `ahead`); 0, the default, leaves them all to it. Only
+/// with [`opt_copy_batch`], whose send takes them. Goes once measured.
+#[inline]
+pub(crate) fn copies_ahead() -> usize {
+    static MOST: OnceLock<usize> = OnceLock::new();
+    *MOST.get_or_init(|| {
+        let asked = darner_core::switch::word("DARNER_COPIES_AHEAD", &["0", "64", "128", "256"]);
+        let most = asked.and_then(|n| n.parse().ok()).filter(|_| opt_copy_batch()).unwrap_or(0);
+        tracing::info!(most, "perf: heap copies recorded ahead of the submission (DARNER_COPIES_AHEAD)");
+        most
+    })
+}
+
 /// Buffer objects' copies in card memory the CPU maps, written there in
 /// place at a write lock's close where no queued upload or submission in
 /// flight is in the way (`crate::shadow`'s `objdirect`). Only where the host

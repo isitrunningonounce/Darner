@@ -180,6 +180,38 @@ mod tests {
         }
     }
 
+    /// Copies recorded in parts, a list each, and the parts sent in order leave
+    /// the bytes that all of them one after another leave.
+    #[test]
+    fn copies_in_parts_leave_the_same_bytes() {
+        let mut seed = 77u64;
+        for trial in 0..600 {
+            let mut v: Vec<Info> = vec![];
+            for i in 0..trial % 150 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                // Heap copies alone, as the parts have them, or with others before them.
+                let class = usize::from(trial % 2 == 1 && i < 20);
+                v.push((1 + class, 9, (seed >> 40) % 200, i as u64 * 32, 1 + (seed >> 20) % 32, class));
+            }
+            let write = |bytes: &mut [[u64; 256]; 2], c: &Info, len: u64| {
+                for k in 0..len {
+                    bytes[c.0 - 1][(c.2 + k) as usize] = 1 + c.3 + k;
+                }
+            };
+            let mut whole = [[0u64; 256]; 2];
+            v.iter().for_each(|c| write(&mut whole, c, c.4));
+            for part in [1, 7, 64, 200] {
+                let mut parts = [[0u64; 256]; 2];
+                for p in v.chunks(part) {
+                    for run in sequence(p, true, true) {
+                        run.iter().for_each(|&(i, len)| write(&mut parts, &p[i], len));
+                    }
+                }
+                assert_eq!(parts, whole, "{} copies in parts of {part}", v.len());
+            }
+        }
+    }
+
     #[test]
     fn direct_emission_preserves_order_and_source_gaps() {
         let mut v = Vec::new();
