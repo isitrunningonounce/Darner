@@ -406,6 +406,34 @@ pub fn finish() -> u64 {
     super::blobs::queued_writes() + super::blobs::failed_writes()
 }
 
+/// The number of how the layer describes a pipeline to the host: raise it when a change alters
+/// what most of them are created with, so that a start preloads once more.
+const PIPELINES: u32 = 1;
+
+/// What a finished preload stands for beside the card and its driver, before the host device is
+/// made: how shaders are translated and pipelines described (their numbers and the
+/// environment's switches), our own shaders and the D3D12 runtime. The same for every build that
+/// changes none of them. `None` when our shaders or the runtime cannot be read.
+pub fn kept_id() -> Option<String> {
+    let mut h = blake3::Hasher::new();
+    h.update(&PIPELINES.to_le_bytes());
+    h.update(&darner_shader::revision::identity());
+    h.update(&darner_shader::revision::rules_identity());
+    h.update(&darner_shader::emit::loop_limit().to_le_bytes());
+    h.update(&darner_shader::emit::shader_opt().to_le_bytes());
+    for name in darner_shader::SWITCHES.iter().chain(&["DARNER_HOST_FLOAT", "DARNER_SHADER_REPLACE"]) {
+        // (the folder our shaders are in is named by them already: only that it is off counts)
+        let value = std::env::var_os(name).filter(|v| *name != "DARNER_SHADER_REPLACE" || v == "0" || v == "off");
+        h.update(name.as_bytes());
+        h.update(&[u8::from(value.is_some())]);
+        h.update(value.unwrap_or_default().as_encoded_bytes());
+        h.update(&[0]);
+    }
+    h.update(&crate::shader_replace::all_content()?);
+    h.update(&super::manifest::runtime_identity()?);
+    Some(h.finalize().to_hex().to_string())
+}
+
 /// What the pipelines made here are made for, as 16 hex digits: the
 /// translator with its settings (`shader_cache`) and the blobs' folder,
 /// which is named by the card, its driver and the capture mode. A pipeline

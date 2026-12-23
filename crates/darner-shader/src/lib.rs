@@ -15,6 +15,7 @@ pub mod io;
 pub mod ir;
 pub mod native;
 pub mod resource;
+pub mod revision;
 pub mod spill;
 pub mod structure;
 
@@ -37,8 +38,8 @@ pub enum ShaderError {
     Unsupported { offset: usize, what: &'static str },
 }
 
-/// Subsystem sources included per-program via [`emit::rules_for`] rather than
-/// hashing them into every shader's global key (`emit/rayquery.rs` and
+/// Subsystem sources of single programs, which [`emit::rules_for`] marks as reached by them (by
+/// name: a change of one of them is a change of the converter, [`revision`]) (`emit/rayquery.rs` and
 /// `emit/sites/plan.rs` for inline ray-query sites, `emit/alike.rs` for
 /// `by_hash::ALIKE`, `emit/own_bits.rs` for wave64 CS > 32 threads on wave32
 /// hosts, `emit/bitcode/pairs.rs` for `Rule::LanePairs`, `emit/intersect.rs`
@@ -128,7 +129,8 @@ pub fn scoped_sources() -> &'static [&'static str] {
 /// Crate source files outside shader translation (`emit::translate` /
 /// `emit::translate_quad_masked`): offline tests, host D3D12 test runner,
 /// DXIL validator wrapper, the synthetic geometry shader `rect_list_gs`, and
-/// `ir.rs`'s tests (`ir/tests.rs`, compiled by tests only).
+/// `ir.rs`'s tests (`ir/tests.rs`, compiled by tests only) and the numbers kept translations
+/// go by (`revision.rs`).
 pub fn aux_sources() -> &'static [&'static str] {
     &[
         include_str!("emit/bitcode/opt/guards/tests.rs"),
@@ -139,6 +141,7 @@ pub fn aux_sources() -> &'static [&'static str] {
         include_str!("emit/rect.rs"),
         include_str!("emit/validator.rs"),
         include_str!("ir/tests.rs"),
+        include_str!("revision.rs"),
     ]
 }
 

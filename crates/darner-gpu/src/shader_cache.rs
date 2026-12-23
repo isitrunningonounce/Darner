@@ -1,17 +1,17 @@
 //! Translated shaders kept on disk (decision 0003): under the configured
 //! cache folder, keyed by the container's content, by the translator
-//! that translated it (the BLAKE3 of its sources and settings, [`build`]),
-//! and by the rules by hash that apply to the container's program
-//! (`darner_shader::emit::rules_for`), so a changed translator never serves
-//! an old translation, one that did not change keeps its translations
-//! through a rebuild, and a rule by hash edited, added or removed translates
-//! again only the programs it applies to. Entries go through
+//! that translated it (its number and its settings, [`build`]), and by the
+//! rules by hash that apply to the container's program
+//! (`darner_shader::emit::rules_for`) with the program's own number, if it
+//! has one (`darner_shader::revision`). A translation is kept through every
+//! update that does not raise its number or change its rules; a test of the
+//! translator holds the numbers to its source. Entries go through
 //! `darner-pipeline`'s content-addressed cache, which writes them
 //! atomically; an entry that does not read back is translated again.
 //!
 //! The entry is our own encoding of [`HostShader`]: a field added to it
-//! must be added to `encode` and `decode` too (entries of older builds
-//! are ignored anyway).
+//! must be added to `encode` and `decode` too, with another [`MAGIC`] (an
+//! entry of another one is translated again).
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -41,10 +41,8 @@ pub(crate) fn counts() -> (u64, u64) {
     (HITS.load(Ordering::Relaxed), MISSES.load(Ordering::Relaxed))
 }
 
-/// What identifies this translator: the BLAKE3 of its sources
-/// (`darner_shader::sources`: the rules by hash are not among them, each
-/// program's key takes its own, [`cached`]), of this file (the entries' encoding), of
-/// and of the translation settings it runs with (the loop limit, the view heap's null slot and the
+/// What identifies this translator: its number (`darner_shader::revision::CONVERTER`), the
+/// entries' encoding ([`MAGIC`]) and the translation settings it runs with (the loop limit, the view heap's null slot and the
 /// end of the title's slots there, the clean-up passes, and every
 /// `DARNER_` switch a translation reads, `darner_shader::SWITCHES`).
 fn build() -> &'static [u8; 32] {
@@ -58,10 +56,9 @@ fn build() -> &'static [u8; 32] {
             );
         }
         let mut hash = blake3::Hasher::new();
-        for source in darner_shader::sources().iter().copied().chain([include_str!("shader_cache.rs")]) {
-            hash.update(&(source.len() as u64).to_le_bytes());
-            hash.update(source.as_bytes());
-        }
+        hash.update(b"kept translations");
+        hash.update(&darner_shader::revision::CONVERTER.to_le_bytes());
+        hash.update(MAGIC);
         hash.update(&limit.to_le_bytes());
         // So are the view heap's null slot (it differs by host GPU) and the
         // null slot that ends the title's slots there (it follows from the
@@ -100,10 +97,49 @@ fn build() -> &'static [u8; 32] {
     })
 }
 
-/// This translator with its settings ([`build`]), as hex digits: what the
+/// A hash of all this translator makes of `container` with the settings of this moment: its
+/// translation, the one with root constant buffers (`rooted`), a pixel program's quad mask
+/// variant of each, and the one without F1's screen effects where it has any. Two translators
+/// that give the same are the same for the program. A refusal or a panic counts by itself, and
+/// the first of them is said beside the hash.
+pub fn print(container: &[u8], rooted: bool) -> ([u8; 32], Option<String>) {
+    use darner_shader::emit::{self, Strips};
+    let mut hash = blake3::Hasher::new();
+    let mut fault = None;
+    let mut take = |made: &mut dyn FnMut() -> Result<HostShader, darner_shader::ShaderError>| {
+        let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(made));
+        let (bytes, pixel) = match made {
+            Ok(Ok(shader)) => (encode(&shader), shader.stage == HwStage::Ps),
+            other => {
+                let why = other.map_or_else(|_| "panicked".to_owned(), |e| e.err().map_or_else(String::new, |e| e.to_string()));
+                fault.get_or_insert_with(|| why.clone());
+                (why.into_bytes(), false)
+            }
+        };
+        hash.update(&(bytes.len() as u64).to_le_bytes());
+        hash.update(&bytes);
+        pixel
+    };
+    let every = Strips { vignette: true, overlay: true, gradient: true, dof: true, heat_haze: true };
+    let strips = emit::postfx_strips_for(container, every);
+    for rooted in [false, true].into_iter().take(1 + usize::from(rooted)) {
+        if take(&mut || emit::with_rooted(rooted, || emit::translate(container))) {
+            take(&mut || emit::with_rooted(rooted, || emit::translate_quad_masked(container)));
+        }
+        if strips.any() {
+            take(&mut || emit::with_rooted(rooted, || emit::with_postfx_strips(strips, || emit::translate(container))));
+        }
+    }
+    (*hash.finalize().as_bytes(), fault)
+}
+
+/// This translator with its settings ([`build`]) and every program's own number, as hex digits: what the
 /// preload's quarantine of pipelines goes by (`pipeline::preload::fingerprint`).
 pub fn translator_id() -> String {
-    blake3::Hash::from_bytes(*build()).to_hex().to_string()
+    let mut hash = blake3::Hasher::new();
+    hash.update(build());
+    hash.update(&darner_shader::revision::identity());
+    hash.finalize().to_hex().to_string()
 }
 
 /// The translation of a console shader container, from the cache when
@@ -163,7 +199,10 @@ fn translation(
             build(),
             darner_shader::emit::host_uses_wave32(),
             darner_shader::emit::differs_by_diagnostics(container),
-            &darner_shader::emit::postfx_key(darner_shader::emit::rules_for(container), strips),
+            &darner_shader::revision::keyed(
+                darner_shader::emit::postfx_key(darner_shader::emit::rules_for(container), strips),
+                container,
+            ),
             container,
             translate,
         ),

@@ -2785,7 +2785,7 @@ impl Module {
             used[old - 1]
         });
         let renumber = |v: V| match v {
-            V::Global(g) if used[g as usize] => V::Global(new[g as usize]),
+            V::Global(g) if used.get(g as usize) == Some(&true) => V::Global(new[g as usize]),
             v => v,
         };
         for inst in &mut self.insts {
@@ -2833,11 +2833,11 @@ impl Module {
             .enumerate()
             .map(|(i, f)| (f.name.clone(), i as u32))
             .collect();
-        // Instructions that left their block keep a stale number: nothing
-        // reads them again.
+        // Instructions that left their block keep a stale number, after an
+        // earlier call one past the end too: nothing reads them again.
         for inst in &mut self.insts {
             if let Op::Call(f, _) = &mut inst.op
-                && used[*f as usize]
+                && used.get(*f as usize) == Some(&true)
             {
                 *f = new[*f as usize];
             }
@@ -4468,6 +4468,29 @@ mod tests {
         assert!(k2.m.retype_float_phis());
         assert!(!k2.m.retype_float_phis(), "second retype call must return false");
         k2.m.write();
+    }
+
+    /// An instruction a pass took out of its block keeps the number of the function it called. After one
+    /// call has dropped that function, a second call met the number past the end of the list.
+    #[test]
+    fn functions_dropped_twice_pass_over_the_calls_that_left() {
+        let mut k = kit();
+        let k0 = k.m.i32(0);
+        let int = k.m.int(32);
+        let ty = k.m.func_ty(int, vec![int, int]);
+        let last = k.m.function("dx.op.last.i32", ty, None, false);
+        let r = k.m.call(k.b, k.reads, vec![k0, k0]);
+        k.m.call(k.b, k.writes, vec![k0, r]);
+        k.m.call(k.b, last, vec![k0, r]);
+        k.m.terminate(k.b, Term::Ret);
+        for callees in [vec![k.writes, last], vec![k.reads]] {
+            let insts = &k.m.insts;
+            for blk in &mut k.m.blocks {
+                blk.body.retain(|&i| !matches!(&insts[i as usize].op, Op::Call(f, _) if callees.contains(&V::Func(*f))));
+            }
+            k.m.drop_unused_functions();
+        }
+        assert_eq!(k.m.funcs.len(), 1);
     }
 
     #[test]

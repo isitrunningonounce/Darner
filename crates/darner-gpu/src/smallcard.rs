@@ -126,8 +126,7 @@ fn pick_adapter(names: &[String], software: &[bool], named: Option<&str>, mut us
 /// ([`pick_adapter`]: `DARNER_ADAPTER` first, no software adapter, one with enhanced barriers):
 /// its name and its driver package version as the system counts it
 /// (`IDXGIAdapter::CheckInterfaceSupport`; 0: not given, which is no key to share by). `None`
-/// where there is no such adapter. Keys the preload's shared done mark (`DARNER_WARM_SHARED=1`,
-/// `darner::preload::start`).
+/// where there is no such adapter. Keys the preload's shared done mark (`darner::preload::start`).
 pub fn card_and_driver() -> Option<(String, i64)> {
     use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
     use windows::Win32::Graphics::Direct3D12::*;

@@ -322,6 +322,27 @@ pub(crate) fn content(container: &[u8]) -> Option<[u8; 32]> {
     Some(*of.finalize().as_bytes())
 }
 
+/// What identifies all the folder's code ([`content`] of every program), wherever the folder is:
+/// for the mark of a finished preload. `None` when it cannot be read.
+pub(crate) fn all_content() -> Option<[u8; 32]> {
+    open().ok()?;
+    let mut all: Vec<(String, [u8; 32])> = files()
+        .iter()
+        .map(|((hash, stage), file)| {
+            let mut of = blake3::Hasher::new();
+            file.hash_into(&mut of);
+            (format!("{hash:?} {stage}"), *of.finalize().as_bytes())
+        })
+        .collect();
+    all.sort_unstable();
+    let mut of = blake3::Hasher::new();
+    for (name, content) in &all {
+        of.update(name.as_bytes());
+        of.update(content);
+    }
+    Some(*of.finalize().as_bytes())
+}
+
 impl File {
     /// Its code and its variants', for [`content`].
     fn hash_into(&self, of: &mut blake3::Hasher) {

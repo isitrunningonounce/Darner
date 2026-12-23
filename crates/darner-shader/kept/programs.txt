@@ -1,0 +1,2 @@
+# Programs whose kept translation is made again, with a number raised each time (src/revision.rs).
+# Written by `darner shader-prints --against <prints before the change> --kept <this folder>`.

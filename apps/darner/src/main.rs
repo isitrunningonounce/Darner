@@ -40,6 +40,7 @@ mod record_room;
 mod run;
 mod sdk_offer;
 mod shader;
+mod shader_prints;
 mod subrender;
 mod translate;
 mod update_check;
@@ -188,6 +189,22 @@ enum Command {
     /// Show the paths the environment gives (`DARNER_GAME_DIR`,
     /// `DARNER_CACHE_DIR`, `DARNER_DATA_DIR`) and check them.
     Config,
+    /// What the converter makes of every collected shader, a hash each, and which come out changed
+    /// (docs/kept-shaders.md).
+    #[command(hide = true)]
+    ShaderPrints {
+        /// `created-shaders.bin` of a pipelines folder.
+        store: PathBuf,
+        out: PathBuf,
+        /// The prints made before the change.
+        #[arg(long)]
+        against: Option<PathBuf>,
+        /// Settle the numbers of kept translations in this folder (`crates/darner-shader/kept`).
+        #[arg(long)]
+        kept: Option<PathBuf>,
+        #[arg(long)]
+        jobs: Option<std::num::NonZeroUsize>,
+    },
     /// Bundle the latest logs and settings into a ZIP. Review it for personal information before sharing.
     ZipLogs,
     /// Show the choice of who plays for the profiles of a data folder (`<data>\<title id>`),
@@ -481,6 +498,9 @@ fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
             )
         }
         Command::Config => show_config(),
+        Command::ShaderPrints { store, out, against, kept, jobs } => {
+            shader_prints::run(&store, &out, against.as_deref(), kept, jobs.map(std::num::NonZeroUsize::get))
+        }
         Command::ZipLogs => ziplogs::run(),
         Command::Profiles { data } => profile_pick::preview(&data),
         Command::Preload { exe, jobs, used, all, record, these, dir } => match these {

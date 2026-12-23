@@ -2,14 +2,15 @@
 //! title runs, as Darner's launcher does: `DARNER_CLEAR_SHADERS=1` (F1's CLEAR SHADER CACHE, or
 //! by hand) deletes the shaders and pipelines made so far; `DARNER_PRELOAD=1` (F1's PRELOAD
 //! SHADERS, or by hand) preloads whatever was done before; and the first start of a new
-//! darner.exe, or one whose cache has the game's list of pipelines but none made from it,
+//! darner.exe that changes shaders or pipelines, or one whose cache has the game's list of pipelines but none made from it,
 //! preloads by itself (`DARNER_FIRST_START_PRELOAD=0`: only when asked for).
 //!
 //! The preload runs as `darner preload` in a process of its own, shown in Darner's preload
 //! window (`preload_ui`: its progress, PLAY NOW and QUIT; its lines also go to this console).
 //! The game starts after it whatever came of it, unless QUIT was pressed or the window
-//! closed. A finished preload leaves a mark, `warmed/<hash of darner.exe>` in the cache
-//! folder (`warmed/shared-<hash of translator, card, driver>` with `DARNER_WARM_SHARED=1`), so the next start does not preload again; one stopped by PLAY NOW or QUIT leaves
+//! closed. A finished preload leaves a mark in the cache folder, `warmed/shared-<hash>` of all
+//! kept shaders and pipelines depend on ([`mark`]), so neither the next start nor an update that
+//! changes none of it preloads again; one stopped by PLAY NOW or QUIT leaves
 //! where it stood (`DARNER_PRELOAD_RESUME=1`, `preload_resume`).
 
 use std::path::{Path, PathBuf};
@@ -39,15 +40,14 @@ fn take_switch(name: &str) -> bool {
     on
 }
 
-/// `DARNER_WARM_SHARED=1` (off by default; only the value `1`): the mark of a finished preload is
-/// by translator, card and driver ([`shared_mark_in`]), not by this darner.exe's bytes, so a
-/// rebuilt exe with the same translator, card and driver does not preload again. The pipelines
-/// are in the cache's blobs, which any build of that translator reads.
+/// The mark of a finished preload is by what kept shaders and pipelines depend on
+/// ([`shared_mark_in`]), not by this darner.exe's bytes, so an update that changes none of it does
+/// not preload again. `DARNER_WARM_SHARED=0`: by the bytes, as before 2026-12-23.
 fn shared_on() -> bool {
-    std::env::var_os("DARNER_WARM_SHARED").is_some_and(|v| v == "1")
+    std::env::var_os("DARNER_WARM_SHARED").is_none_or(|v| v != "0")
 }
 
-/// `<cache>/warmed/shared-<16 hex digits>` of the translator id, the card's name and its driver.
+/// `<cache>/warmed/shared-<16 hex digits>` of `translator` (`pipeline::preload::kept_id`), the card's name and its driver.
 /// `None`: the driver version is not known (0), so there is nothing to share by.
 fn shared_mark_in(cache: &Path, translator: &str, card: &str, driver: i64) -> Option<PathBuf> {
     if driver == 0 {
@@ -63,16 +63,17 @@ fn shared_mark_in(cache: &Path, translator: &str, card: &str, driver: i64) -> Op
     Some(cache.join(MARKS).join(format!("shared-{}", &h.finalize().to_hex().as_str()[..16])))
 }
 
-/// The mark of a finished preload for this darner.exe (its bytes), there or not:
-/// `<cache>/warmed/<16 hex digits>`; with `DARNER_WARM_SHARED=1`, `warmed/shared-<16 hex digits>`
-/// by translator, card and driver (the card the host device is made on, `DARNER_ADAPTER` too). With
-/// no card or no driver version known the mark is this exe's, as without the switch. `None`: no
+/// The mark of a finished preload, there or not: `<cache>/warmed/shared-<16 hex digits>` by the
+/// numbers and settings of shaders and pipelines, our own shaders, the D3D12 runtime, the card
+/// (the one the host device is made on, `DARNER_ADAPTER` too) and its driver. With one of them not
+/// known, or `DARNER_WARM_SHARED=0`, `warmed/<16 hex digits>` by this darner.exe's bytes. `None`: no
 /// cache folder, or the exe could not be read. The resume record (`.partial`) is named after whichever mark this is.
 pub(crate) fn mark() -> Option<PathBuf> {
     let cfg = darner_core::Config::load().ok()?;
     if shared_on() {
         if let Some((card, driver)) = darner_gpu::smallcard::card_and_driver()
-            && let Some(shared) = shared_mark_in(&cfg.cache_dir, &darner_gpu::shader_cache::translator_id(), &card, driver)
+            && let Some(kept) = darner_gpu::pipeline::preload::kept_id()
+            && let Some(shared) = shared_mark_in(&cfg.cache_dir, &kept, &card, driver)
         {
             return Some(shared);
         }

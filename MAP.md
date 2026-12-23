@@ -62,6 +62,7 @@ A PR that adds, moves or removes a crate, app, tool, top-level doc or `docs/` pa
 - `docs/environment-variables.md`: commands and switches. Topics: `darner.exe` commands, `DARNER_*` switches, options.
 - `docs/troubleshooting-and-crashes.md`: troubleshooting. Topics: exit codes, crash addresses, logs, `crashes.log`, device removal.
 - `docs/faq.md`: common player questions. Topics: FAQ.
+- `docs/kept-shaders.md`: which kept shaders an update makes again. Topics: shader pack, `shader-prints`, `CONVERTER`, `programs.txt`, preload mark.
 - `docs/achievements.md`: achievements. Topics: unlocks, progress, pause menu.
 - `docs/f1-benchmark.md`: the F1 settings benchmark. Topics: settings advisor, tuning, settings profiles.
 - `docs/dstorage-submit-benchmark.md`: a DirectStorage benchmark. Topics: pending commands, capacity.

@@ -524,48 +524,50 @@ fn rule_of(h: u64) -> Option<Rule> {
 /// [`rules_for`] of a program no table names.
 pub const NO_RULES: [u8; 32] = [0; 32];
 
-fn scoped_digest(cell: &'static std::sync::OnceLock<[u8; 32]>, text: &'static str) -> &'static [u8; 32] {
-    cell.get_or_init(|| *blake3::hash(text.as_bytes()).as_bytes())
+/// What marks a program as one a subsystem has a part in: the subsystem's name. (Its source, until
+/// 2026-12-23: an edit made every such program's translation again, changed or not.)
+fn scoped_digest(cell: &'static std::sync::OnceLock<[u8; 32]>, name: &'static str) -> &'static [u8; 32] {
+    cell.get_or_init(|| *blake3::hash(name.as_bytes()).as_bytes())
 }
 
 fn scoped_rayquery_digest() -> &'static [u8; 32] {
     static DIGEST: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
-    scoped_digest(&DIGEST, crate::SCOPED_RAYQUERY)
+    scoped_digest(&DIGEST, "rayquery")
 }
 
 fn scoped_alike_digest() -> &'static [u8; 32] {
     static DIGEST: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
-    scoped_digest(&DIGEST, crate::SCOPED_ALIKE)
+    scoped_digest(&DIGEST, "alike")
 }
 
 fn scoped_own_bits_digest() -> &'static [u8; 32] {
     static DIGEST: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
-    scoped_digest(&DIGEST, crate::SCOPED_OWN_BITS)
+    scoped_digest(&DIGEST, "own bits")
 }
 
 fn scoped_sites_plan_digest() -> &'static [u8; 32] {
     static DIGEST: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
-    scoped_digest(&DIGEST, crate::SCOPED_SITES_PLAN)
+    scoped_digest(&DIGEST, "sites plan")
 }
 
 fn scoped_pairs_digest() -> &'static [u8; 32] {
     static DIGEST: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
-    scoped_digest(&DIGEST, crate::SCOPED_PAIRS)
+    scoped_digest(&DIGEST, "pairs")
 }
 
 fn scoped_intersect_digest() -> &'static [u8; 32] {
     static DIGEST: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
-    scoped_digest(&DIGEST, crate::SCOPED_INTERSECT)
+    scoped_digest(&DIGEST, "intersect")
 }
 
 fn scoped_perm_digest() -> &'static [u8; 32] {
     static DIGEST: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
-    scoped_digest(&DIGEST, crate::SCOPED_PERM)
+    scoped_digest(&DIGEST, "perm")
 }
 
 fn scoped_counted_digest() -> &'static [u8; 32] {
     static DIGEST: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
-    scoped_digest(&DIGEST, crate::SCOPED_COUNTED)
+    scoped_digest(&DIGEST, "counted")
 }
 
 pub(super) fn tag13_gate(program: &crate::native::NativeProgram, host_wave32: bool) -> bool {
@@ -897,7 +899,7 @@ mod tests {
         let aux = crate::aux_sources();
         assert!(!core.is_empty());
         assert_eq!(scoped.len(), 9);
-        assert_eq!(aux.len(), 8);
+        assert_eq!(aux.len(), 9);
         for s in scoped {
             assert!(!core.contains(s), "scoped source leaked into core sources");
             assert!(!aux.contains(s), "scoped source overlapped aux sources");
