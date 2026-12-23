@@ -6,7 +6,8 @@
 //! (`crate::cardmem::last_figures`, no new look) and the process's private
 //! bytes (`crate::host::private_bytes`, one counter read). A second line has the
 //! PC's memory: what of the process is in it, what is free, the commit left, and
-//! what Windows read back from disk in the stretch ([`pages_read`]).
+//! what Windows read back from disk in the stretch ([`pages_read`]). A third, on NVIDIA
+//! cards, has the card's heat, clocks and power (`crate::host::temps::since_last`).
 //!
 //! Diagnostic only: nothing else reads it. Fed by the frame meter at each
 //! present ([`presented`]): an uncontended lock and a push; the figures are
@@ -76,6 +77,9 @@ pub(crate) fn presented(now: Instant, gap: Duration) {
         let before = std::mem::replace(&mut *READ.lock().unwrap_or_else(|e| e.into_inner()), read);
         let read = before.zip(read).map(|(before, now)| now.wrapping_sub(before));
         tracing::info!("{}", memory_line(crate::ramtrim::working_set(), f.free_physical, f.physical, f.free_commit, read));
+    }
+    if let Some(card) = crate::host::temps::since_last() {
+        tracing::info!("{card}");
     }
     overlays();
 }

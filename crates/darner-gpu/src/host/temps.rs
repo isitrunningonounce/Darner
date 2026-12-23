@@ -7,13 +7,17 @@
 //! rather than a value that may be wrong. (AMD's driver libraries need their SDK's layouts and
 //! sensor numbers, which could not be checked on an AMD card here; left out until they can be.)
 //!
+//! The same thread takes a [`Sample`] of the card every ten seconds for the log's heartbeat
+//! ([`since_last`]): heat, clocks, power and what holds the clock back. A session that gets
+//! slower at the same work is then told apart from one whose card runs slower.
+//!
 //! There is no CPU temperature: Windows offers none that a program without admin rights or a
 //! kernel driver can read, and the ACPI thermal zones it does offer (WMI, or the Thermal Zone
 //! counters) are the board's sensors, not the CPU's.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Once, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 
 /// NVIDIA's PCI vendor id.
@@ -33,6 +37,77 @@ static CELSIUS: AtomicU32 = AtomicU32::new(WAITING);
 /// When the panel last asked, in milliseconds after [`epoch`] (plus one: 0 is never).
 static ASKED: AtomicU64 = AtomicU64::new(0);
 static STARTED: Once = Once::new();
+
+/// Whether the heartbeat has asked for [`Sample`]s.
+static LOGGED: AtomicBool = AtomicBool::new(false);
+/// The samples since the heartbeat's last line.
+static SAMPLES: Mutex<Vec<Sample>> = Mutex::new(Vec::new());
+/// The reader's rounds between two samples, and the samples kept at most.
+const SAMPLE_ROUNDS: u32 = 10;
+const SAMPLES_KEPT: usize = 360;
+
+/// One look at the card for the log; what NVML does not answer is left out.
+#[derive(Clone, Copy, Debug, Default)]
+struct Sample {
+    celsius: Option<u32>,
+    core_mhz: Option<u32>,
+    memory_mhz: Option<u32>,
+    milliwatts: Option<u32>,
+    /// NVML's clock event reasons ([`HOLDS`]).
+    held: Option<u64>,
+}
+
+/// NVML's `nvmlClocksEventReason*` bits that mean a card slower than it could be.
+const HOLDS: &[(u64, &str)] = &[
+    (0x04, "power limit"),
+    (0x08, "hardware slowdown"),
+    (0x20, "heat (driver)"),
+    (0x40, "heat (hardware)"),
+    (0x80, "power brake"),
+];
+
+/// The heartbeat's line on the card since its last one; `None` without samples (the first
+/// call starts the reader; no NVIDIA card, no line).
+pub(crate) fn since_last() -> Option<String> {
+    LOGGED.store(true, Ordering::Relaxed);
+    STARTED.call_once(start);
+    let samples = std::mem::take(&mut *SAMPLES.lock().unwrap_or_else(|e| e.into_inner()));
+    card_line(&samples)
+}
+
+fn card_line(samples: &[Sample]) -> Option<String> {
+    let part = |of: fn(&Sample) -> Option<u32>, scale: u32, unit: &str| {
+        let v: Vec<u32> = samples.iter().filter_map(of).map(|x| x / scale).collect();
+        let mean = v.iter().map(|&x| u64::from(x)).sum::<u64>() / (v.len() as u64).max(1);
+        Some(format!("{mean} {unit} ({} to {})", v.iter().min()?, v.iter().max()?))
+    };
+    let parts: Vec<String> = [
+        part(|s| s.celsius, 1, "C"),
+        part(|s| s.core_mhz, 1, "MHz").map(|t| format!("clock {t}")),
+        part(|s| s.memory_mhz, 1, "MHz").map(|t| format!("memory clock {t}")),
+        part(|s| s.milliwatts, 1000, "W"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    let looks = samples.iter().filter(|s| s.held.is_some()).count();
+    let held: Vec<String> = HOLDS
+        .iter()
+        .filter_map(|&(bit, name)| {
+            let n = samples.iter().filter(|s| s.held.is_some_and(|h| h & bit != 0)).count();
+            (n > 0).then(|| format!("{name} {n} of {looks}"))
+        })
+        .collect();
+    let held = match (looks, held.is_empty()) {
+        (0, _) => "not known".to_owned(),
+        (_, true) => "nothing".to_owned(),
+        _ => held.join(", "),
+    };
+    Some(format!("heartbeat card: {}; clock held back by: {held}", parts.join(", ")))
+}
 
 /// The card's temperature as the panel tells it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,7 +216,16 @@ fn run(card: (u32, u32, u32)) {
     let Some(device) = nvml.device(card) else { return give_up("the card is not NVML's, or not only one of its cards") };
     tracing::info!("panel: GPU temperature from NVML");
     let mut failed = 0;
+    let mut round = 0u32;
     loop {
+        round = round.wrapping_add(1);
+        if LOGGED.load(Ordering::Relaxed) && round.is_multiple_of(SAMPLE_ROUNDS) {
+            let sample = nvml.sample(device);
+            let mut samples = SAMPLES.lock().unwrap_or_else(|e| e.into_inner());
+            if samples.len() < SAMPLES_KEPT {
+                samples.push(sample);
+            }
+        }
         let asked = ASKED.load(Ordering::Relaxed);
         if millis().saturating_sub(asked) <= ASKED_WITHIN.as_millis() as u64 {
             match nvml.temperature(device).and_then(plausible) {
@@ -180,10 +264,16 @@ type Count = unsafe extern "C" fn(*mut u32) -> i32;
 type ByIndex = unsafe extern "C" fn(u32, *mut Device) -> i32;
 type Pci = unsafe extern "C" fn(Device, *mut PciInfo) -> i32;
 type Temperature = unsafe extern "C" fn(Device, u32, *mut u32) -> i32;
+type Clock = unsafe extern "C" fn(Device, u32, *mut u32) -> i32;
+type Power = unsafe extern "C" fn(Device, *mut u32) -> i32;
+type Held = unsafe extern "C" fn(Device, *mut u64) -> i32;
 
 /// NVML's `NVML_SUCCESS` and `NVML_TEMPERATURE_GPU` (the die's sensor).
 const SUCCESS: i32 = 0;
 const SENSOR_GPU: u32 = 0;
+/// NVML's `NVML_CLOCK_GRAPHICS` and `NVML_CLOCK_MEM`.
+const CLOCK_GRAPHICS: u32 = 0;
+const CLOCK_MEM: u32 = 2;
 
 /// The parts of NVML the reader calls, from the driver's library, kept loaded for the process's
 /// life (and initialised once; never shut down while the reader may call it).
@@ -192,6 +282,10 @@ struct Nvml {
     by_index: ByIndex,
     pci: Pci,
     temperature: Temperature,
+    /// For the log only; a driver without one leaves that part out.
+    clock: Option<Clock>,
+    power: Option<Power>,
+    held: Option<Held>,
 }
 
 impl Nvml {
@@ -220,7 +314,11 @@ impl Nvml {
             let by_index: ByIndex = std::mem::transmute(get(c"nvmlDeviceGetHandleByIndex_v2")?);
             let pci: Pci = std::mem::transmute(get(c"nvmlDeviceGetPciInfo_v3").or_else(|| get(c"nvmlDeviceGetPciInfo_v2"))?);
             let temperature: Temperature = std::mem::transmute(get(c"nvmlDeviceGetTemperature")?);
-            (init() == SUCCESS).then_some(Nvml { count, by_index, pci, temperature })
+            let clock = get(c"nvmlDeviceGetClockInfo").map(|f| std::mem::transmute::<_, Clock>(f));
+            let power = get(c"nvmlDeviceGetPowerUsage").map(|f| std::mem::transmute::<_, Power>(f));
+            // (The older of its two names, which every driver has.)
+            let held = get(c"nvmlDeviceGetCurrentClocksThrottleReasons").map(|f| std::mem::transmute::<_, Held>(f));
+            (init() == SUCCESS).then_some(Nvml { count, by_index, pci, temperature, clock, power, held })
         }
     }
 
@@ -246,6 +344,31 @@ impl Nvml {
         pick(&cards, card).map(|i| handles[i])
     }
 
+    fn sample(&self, device: Device) -> Sample {
+        let clock = |which| {
+            let mut mhz = 0u32;
+            // SAFETY: a handle NVML gave; room for the answer.
+            (unsafe { self.clock?(device, which, &mut mhz) } == SUCCESS).then_some(mhz)
+        };
+        let power = || {
+            let mut milliwatts = 0u32;
+            // SAFETY: as above.
+            (unsafe { self.power?(device, &mut milliwatts) } == SUCCESS).then_some(milliwatts)
+        };
+        let held = || {
+            let mut reasons = 0u64;
+            // SAFETY: as above.
+            (unsafe { self.held?(device, &mut reasons) } == SUCCESS).then_some(reasons)
+        };
+        Sample {
+            celsius: self.temperature(device).and_then(plausible),
+            core_mhz: clock(CLOCK_GRAPHICS),
+            memory_mhz: clock(CLOCK_MEM),
+            milliwatts: power(),
+            held: held(),
+        }
+    }
+
     /// The die's temperature in °C.
     fn temperature(&self, device: Device) -> Option<u32> {
         let mut celsius = 0u32;
@@ -257,6 +380,23 @@ impl Nvml {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_line_has_what_was_answered_and_what_held_the_clock() {
+        assert_eq!(card_line(&[]), None);
+        assert_eq!(card_line(&[Sample::default()]), None, "nothing answered: no line");
+        let a = Sample { celsius: Some(70), core_mhz: Some(2600), memory_mhz: Some(10_500), milliwatts: Some(250_400), held: Some(0) };
+        let b = Sample { celsius: Some(74), core_mhz: Some(2400), held: Some(0x24), ..a };
+        assert_eq!(
+            card_line(&[a, b]).as_deref(),
+            Some(
+                "heartbeat card: 72 C (70 to 74), clock 2500 MHz (2400 to 2600), memory clock 10500 MHz (10500 to 10500), \
+                 250 W (250 to 250); clock held back by: power limit 1 of 2, heat (driver) 1 of 2"
+            )
+        );
+        assert!(card_line(&[a]).unwrap().ends_with("held back by: nothing"));
+        assert!(card_line(&[Sample { held: None, ..a }]).unwrap().ends_with("held back by: not known"));
+    }
 
     #[test]
     fn the_raw_reading_tells_waiting_none_and_degrees_apart() {
