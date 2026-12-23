@@ -1559,6 +1559,12 @@ const HOOKS: &[Hooks] = &[Hooks {
             P { rva: 0x4E8_AAB0, kind: ClzeroLoop, bytes: &[0x0F, 0x01, 0xFC, 0x48, 0x83, 0xC0, 0x40, 0x4C, 0x39, 0xC8, 0x72, 0xF4] },
             P { rva: 0x4E8_AAD0, kind: ClzeroLoop, bytes: &[0x0F, 0x01, 0xFC, 0x48, 0x83, 0xC0, 0x40, 0x4C, 0x39, 0xC0, 0x72, 0xF4] },
             P { rva: 0x4E8_AAF0, kind: ClzeroLoop, bytes: &[0x0F, 0x01, 0xFC, 0x48, 0x83, 0xC0, 0x40, 0x48, 0x39, 0xD0, 0x72, 0xF4] },
+            // The wait for a value of the card's fence (+0x4FB_0AD0), its two loops: the render
+            // thread turns in the first at the end of a frame until the card is done.
+            P { rva: 0x4FB_0BD7, kind: Monitorx, bytes: &[0x0F, 0x01, 0xFA] },
+            P { rva: 0x4FB_0C00, kind: Mwaitx, bytes: &[0x0F, 0x01, 0xFB] },
+            P { rva: 0x4FB_0D21, kind: Monitorx, bytes: &[0x0F, 0x01, 0xFA] },
+            P { rva: 0x4FB_0D52, kind: Mwaitx, bytes: &[0x0F, 0x01, 0xFB] },
         ]
     },
     pieces: Some(Pieces {
@@ -2513,7 +2519,7 @@ mod tests {
             }
         }
         let b = hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93").expect("the build's entry");
-        assert_eq!(b.console_places.len(), 22);
+        assert_eq!(b.console_places.len(), 26);
         // The two logged by a staff run, with the bytes the build has there.
         for (rva, bytes) in [(0x455_BAC7, [0xF2, 0x0F, 0x78, 0xC9, 0x08, 0x10]), (0x55B_1811, [0xF2, 0x0F, 0x78, 0xC9, 0x08, 0x18])] {
             let p = b.console_places.iter().find(|p| p.rva == rva).expect("in the table");

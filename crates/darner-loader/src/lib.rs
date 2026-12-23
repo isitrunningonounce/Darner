@@ -83,6 +83,10 @@ pub enum ConsoleKind {
     Extrq,
     /// `clzero; add rax, 40h; cmp rax, reg; jb` (12 bytes).
     ClzeroLoop,
+    /// `monitorx`.
+    Monitorx,
+    /// `mwaitx`.
+    Mwaitx,
 }
 
 /// Where a [`ConsoleKind`] is in a build's image, and its bytes there.

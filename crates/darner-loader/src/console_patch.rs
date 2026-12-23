@@ -1,17 +1,18 @@
 //! The console-only instructions at the places a known build's hook table names
 //! (`darner_game::hooks`, `console_places`), replaced before any thread of the title runs
 //! ([`replace_known`]): a `clzero` loop by a jump to the same loop with plain stores, and SSE4a
-//! `insertq` / `extrq` with immediates by a jump to the same operation in SSE2. Each place's
-//! bytes are compared with the table's first; nothing is written at one that differs.
+//! `insertq` / `extrq` with immediates by a jump to the same operation in SSE2. The wait pair
+//! is replaced where it stands, `monitorx` by a `nop` and `mwaitx` by a `pause`: the title looks
+//! at the memory again after each, and an `mwaitx` may end at any time. Each place's bytes are
+//! compared with the table's first; nothing is written at one that differs.
 //!
-//! Nothing is replaced that this CPU runs ([`replaces`]): on an AMD CPU with SSE4a and CLZERO
-//! the title's own instructions are the best implementation and never fault.
+//! Nothing is replaced that this CPU runs ([`replaces`]): on an AMD CPU with all of them the
+//! title's own instructions are the best implementation and never fault.
 //!
-//! Every place that still faults (the wait pair `monitorx` / `mwaitx` among them) is done by
-//! the trap-and-emulate handler (`console_insn`), as before; this module logs each such place
-//! in the title's image once ([`note_place`]), so that the table can be completed, and sends a
-//! fault at a replaced place on only through the replacement recorded there while its bytes
-//! are still there ([`resume`]).
+//! Every place that still faults is done by the trap-and-emulate handler (`console_insn`), as
+//! before; this module logs each such place in the title's image once ([`note_place`]), so that
+//! the table can be completed, and sends a fault at a replaced place on only through the
+//! replacement recorded there while its bytes are still there ([`resume`]).
 //!
 //! On by default; `DARNER_PATCH_CLZERO=0` changes not one byte.
 
@@ -32,6 +33,10 @@ enum Insn {
     Extrq { dst: u8, len: u8, idx: u8 },
     /// `clzero; add rax, 40h; cmp rax, reg; jb` back to the `clzero`.
     ClzeroLoop,
+    /// `monitorx`.
+    Monitorx,
+    /// `mwaitx`.
+    Mwaitx,
 }
 
 /// What this CPU has of the console's instructions.
@@ -41,6 +46,8 @@ struct Cpu {
     sse4a: bool,
     /// CLZERO: CPUID 0x80000008 EBX bit 0.
     clzero: bool,
+    /// `monitorx`, `mwaitx`: CPUID 0x80000001 ECX bit 29.
+    monitorx: bool,
 }
 
 impl Cpu {
@@ -54,6 +61,7 @@ impl Cpu {
             Cpu {
                 sse4a: e1 & (1 << 6) != 0,
                 clzero: e8 & 1 != 0,
+                monitorx: e1 & (1 << 29) != 0,
             }
         })
     }
@@ -65,6 +73,7 @@ fn replaces(kind: ConsoleKind, cpu: Cpu) -> bool {
     match kind {
         ConsoleKind::Insertq | ConsoleKind::Extrq => !cpu.sse4a,
         ConsoleKind::ClzeroLoop => !cpu.clzero,
+        ConsoleKind::Monitorx | ConsoleKind::Mwaitx => !cpu.monitorx,
     }
 }
 
@@ -207,6 +216,22 @@ unsafe fn patch_sse4a(at: usize, code: &[u8], what: Insn) -> bool {
     new[..5].copy_from_slice(&jump);
     // SAFETY: the title's code; the stub does what the instruction does.
     unsafe { patch(at, code, &new[..len], stub) }
+}
+
+/// `nop dword ptr [rax]`, for a `monitorx`: like it, it changes no register and no flag.
+const FOR_MONITORX: [u8; 3] = [0x0f, 0x1f, 0x00];
+/// `pause; nop`, for an `mwaitx`: a wait that ends at once, as the trap handler's does.
+const FOR_MWAITX: [u8; 3] = [0xf3, 0x90, 0x90];
+
+/// Replaces the wait instruction at `at`, whose bytes are `code`, by `new` where it stands:
+/// whether it did.
+///
+/// # Safety
+/// `at` is in the title's code, which stays mapped, and no thread runs there.
+unsafe fn patch_wait(at: usize, code: &[u8], new: [u8; 3]) -> bool {
+    // SAFETY: the title's code; `new` does for the title what the instruction does, and a late
+    // fault goes on at the place itself. (`patch` refuses another length.)
+    unsafe { patch(at, code, &new, at) }
 }
 
 /// Room for stubs near the title's code: every region we reserved, with the bytes used in it.
@@ -477,6 +502,8 @@ fn place_insn(kind: ConsoleKind, bytes: &[u8], at: usize) -> Option<Insn> {
             Insn::Extrq { dst: small(dst)?, len, idx: index }
         }
         (Op::ZeroLoop { .. }, ConsoleKind::ClzeroLoop) if bytes.len() == 12 => Insn::ClzeroLoop,
+        (Op::Monitorx, ConsoleKind::Monitorx) => Insn::Monitorx,
+        (Op::Mwaitx, ConsoleKind::Mwaitx) => Insn::Mwaitx,
         _ => return None,
     };
     Some(what)
@@ -488,6 +515,8 @@ fn slot(kind: ConsoleKind) -> usize {
         ConsoleKind::Insertq => 0,
         ConsoleKind::Extrq => 1,
         ConsoleKind::ClzeroLoop => 2,
+        ConsoleKind::Monitorx => 3,
+        ConsoleKind::Mwaitx => 4,
     }
 }
 
@@ -529,8 +558,8 @@ pub(crate) fn note_place(at: usize, name: &str, code: &[u8]) {
 /// What [`replace_known`] did with a build's table.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Replaced {
-    /// Places replaced, by kind: `insertq`, `extrq`, `clzero` loop.
-    pub replaced: [usize; 3],
+    /// Places replaced, by kind: `insertq`, `extrq`, `clzero` loop, `monitorx`, `mwaitx`.
+    pub replaced: [usize; 5],
     /// Places whose bytes in the image (or whose kind) were not the table's: nothing written.
     pub mismatched: usize,
     /// Places that matched but were left as they are: the replacement does not fit (it would
@@ -542,7 +571,7 @@ pub struct Replaced {
 
 /// Replaces the console-only instructions at the `places` of the title's image (`base`, `size`
 /// bytes), unless switched off ([`patches_at_load`]): each one whose bytes there are the
-/// table's gets its replacement ([`patch_sse4a`], [`patch_clzero`]), and nothing is written at
+/// table's gets its replacement ([`patch_sse4a`], [`patch_clzero`], [`patch_wait`]), and nothing is written at
 /// one whose bytes differ, nor at one this CPU runs ([`replaces`]). Also gives this module the
 /// image, so that places still faulting are logged ([`note_place`]). Info lines say what this
 /// CPU has and what was done.
@@ -554,7 +583,7 @@ pub unsafe fn replace_known(places: &[ConsolePlace], base: usize, size: usize) -
     let _ = TITLE.set((base, size));
     let cpu = Cpu::this();
     let yes = |b: bool| if b { "yes" } else { "no" };
-    tracing::info!("this CPU: sse4a {}, clzero {}", yes(cpu.sse4a), yes(cpu.clzero));
+    tracing::info!("this CPU: sse4a {}, clzero {}, monitorx {}", yes(cpu.sse4a), yes(cpu.clzero), yes(cpu.monitorx));
     if !patches_at_load() {
         tracing::info!(
             "console instructions at known places: none replaced at load (DARNER_PATCH_CLZERO=0), {} in the table",
@@ -564,9 +593,10 @@ pub unsafe fn replace_known(places: &[ConsolePlace], base: usize, size: usize) -
     }
     // SAFETY: as this function's contract.
     let done = unsafe { replace_places(places, base, size, cpu) };
-    let [insertq, extrq, loops] = done.replaced;
+    let [insertq, extrq, loops, monitorx, mwaitx] = done.replaced;
     tracing::info!(
-        "console instructions replaced at load: insertq {insertq}, extrq {extrq}, clzero loop {loops}; \
+        "console instructions replaced at load: insertq {insertq}, extrq {extrq}, clzero loop {loops}, \
+         monitorx {monitorx}, mwaitx {mwaitx}; \
          not matching {}, matching but kept {}, left as they are, this CPU runs them: {} (of {} in the table)",
         done.mismatched,
         done.kept,
@@ -607,6 +637,10 @@ unsafe fn replace_places(places: &[ConsolePlace], base: usize, size: usize, cpu:
             ConsoleKind::Insertq | ConsoleKind::Extrq => unsafe { patch_sse4a(at, place.bytes, what) },
             // SAFETY: as above.
             ConsoleKind::ClzeroLoop => len == 12 && unsafe { patch_clzero(at, place.bytes) },
+            // SAFETY: as above.
+            ConsoleKind::Monitorx => unsafe { patch_wait(at, place.bytes, FOR_MONITORX) },
+            // SAFETY: as above.
+            ConsoleKind::Mwaitx => unsafe { patch_wait(at, place.bytes, FOR_MWAITX) },
         };
         if replaced {
             done.replaced[slot(place.kind)] += 1;
@@ -758,7 +792,7 @@ mod tests {
             std::ptr::copy_nonoverlapping(f.as_ptr(), code as *mut u8, f.len());
             let table = [ConsolePlace { rva: 16, kind: ConsoleKind::ClzeroLoop, bytes: Vec::leak(lp.to_vec()) }];
             let done = replace_places(&table, code, 4096, Cpu::default());
-            assert_eq!(done.replaced, [0, 0, 1]);
+            assert_eq!(done.replaced, [0, 0, 1, 0, 0]);
 
             std::ptr::write_bytes(page as *mut u8, 0xaa, 4096);
             let mut old = 0;
@@ -814,7 +848,7 @@ mod tests {
                 std::ptr::copy_nonoverlapping(code.as_ptr(), page as *mut u8, code.len());
                 let table = [ConsolePlace { rva: 16, kind: ConsoleKind::ClzeroLoop, bytes: Vec::leak(lp.clone()) }];
                 let done = replace_places(&table, page, 4096, Cpu::default());
-                assert_eq!(done.replaced, [0, 0, 1], "{cmp:02x?}");
+                assert_eq!(done.replaced, [0, 0, 1, 0, 0], "{cmp:02x?}");
                 assert_eq!(*((page + 16) as *const u8), 0xe9, "a jump");
                 let mut block = vec![0xaau8; 64 * 8 + 64];
                 let base = block.as_mut_ptr() as usize;
@@ -949,7 +983,7 @@ mod tests {
                 let table = [ConsolePlace { rva: 32, kind: ConsoleKind::Insertq, bytes: insn }];
                 // (a CPU that lacks SSE4a and CLZERO: what an Intel CPU gets)
                 let done = replace_places(&table, page, 4096, Cpu::default());
-                assert_eq!(done, Replaced { replaced: [1, 0, 0], ..Replaced::default() });
+                assert_eq!(done, Replaced { replaced: [1, 0, 0, 0, 0], ..Replaced::default() });
                 assert_eq!(*((page + 32) as *const u8), 0xe9, "a jump");
                 assert!(PATCHING.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&(page + 32)), "the record");
                 // No fault: nothing here handles one, and the test would end.
@@ -1058,14 +1092,14 @@ mod tests {
         use windows_sys::Win32::System::Memory::{
             MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualFree,
         };
-        let kinds = [Insertq, Extrq, ClzeroLoop];
-        let amd = Cpu { sse4a: true, clzero: true };
+        let kinds = [Insertq, Extrq, ClzeroLoop, Monitorx, Mwaitx];
+        let amd = Cpu { sse4a: true, clzero: true, monitorx: true };
         let intel = Cpu::default();
         assert!(kinds.iter().all(|&k| !replaces(k, amd)));
         assert!(kinds.iter().all(|&k| replaces(k, intel)));
         // An AMD CPU without CLZERO (before Zen): only the loops.
         let older = Cpu { clzero: false, ..amd };
-        assert_eq!(kinds.map(|k| replaces(k, older)), [false, false, true]);
+        assert_eq!(kinds.map(|k| replaces(k, older)), [false, false, true, false, false]);
 
         let insertq: &[u8] = &[0xf2, 0x0f, 0x78, 0xc1, 0x10, 0x10];
         let lp: &[u8] = &[0x0f, 0x01, 0xfc, 0x48, 0x83, 0xc0, 0x40, 0x48, 0x39, 0xd0, 0x72, 0xf4];
@@ -1099,5 +1133,50 @@ mod tests {
         assert_eq!(place_insn(ConsoleKind::Extrq, &[0x66, 0x0f, 0x78, 0xc0, 0x08, 0x10], at), Some(Insn::Extrq { dst: 0, len: 8, idx: 16 }));
         assert_eq!(place_insn(ConsoleKind::Insertq, &[0xf2, 0x0f, 0x78, 0xc1, 0x10, 0x10, 0x90], at), None, "more than the instruction");
         assert_eq!(place_insn(ConsoleKind::ClzeroLoop, &[0x0f, 0x01, 0xfa], at), None, "a monitorx");
+        assert_eq!(place_insn(ConsoleKind::Monitorx, &[0x0f, 0x01, 0xfa], at), Some(Insn::Monitorx));
+        assert_eq!(place_insn(ConsoleKind::Mwaitx, &[0x0f, 0x01, 0xfb], at), Some(Insn::Mwaitx));
+        assert_eq!(place_insn(ConsoleKind::Mwaitx, &[0x0f, 0x01, 0xfa], at), None, "a monitorx");
+    }
+
+    /// The title's wait, `monitorx; look; mwaitx; look`, runs with the pair replaced where it
+    /// stands: every register but the one it reads into comes out as it went in, and a thread
+    /// that faults late at the place goes on there.
+    #[test]
+    fn the_wait_pair_is_replaced_where_it_stands() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualFree,
+        };
+        if !std::is_x86_feature_detected!("cmpxchg16b") {
+            return;
+        }
+        // fn(at): mov rax, rcx; monitorx; mov ecx, 2; mwaitx; mov rax, [rax]; ret
+        let code: &[u8] =
+            &[0x48, 0x89, 0xc8, 0x0f, 0x01, 0xfa, 0xb9, 2, 0, 0, 0, 0x0f, 0x01, 0xfb, 0x48, 0x8b, 0x00, 0xc3];
+        let table = [
+            ConsolePlace { rva: 3, kind: ConsoleKind::Monitorx, bytes: &[0x0f, 0x01, 0xfa] },
+            ConsolePlace { rva: 11, kind: ConsoleKind::Mwaitx, bytes: &[0x0f, 0x01, 0xfb] },
+        ];
+        // SAFETY: the test owns the code page and runs it only once it is replaced.
+        unsafe {
+            let page = VirtualAlloc(std::ptr::null(), 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE) as usize;
+            assert_ne!(page, 0);
+            std::ptr::copy_nonoverlapping(code.as_ptr(), page as *mut u8, code.len());
+            let done = replace_places(&table, page, 4096, Cpu::default());
+            assert_eq!(done, Replaced { replaced: [0, 0, 0, 1, 1], ..Replaced::default() });
+            let now = std::slice::from_raw_parts(page as *const u8, code.len());
+            assert_eq!(now[3..6], FOR_MONITORX);
+            assert_eq!(now[11..14], FOR_MWAITX);
+            assert!((0..code.len()).all(|i| (3..6).contains(&i) || (11..14).contains(&i) || now[i] == code[i]));
+            let wait: extern "system" fn(*const u64) -> u64 = std::mem::transmute(page);
+            assert_eq!(wait(&0x1234_5678_9abc), 0x1234_5678_9abc);
+            for place in &table {
+                let mut late: CONTEXT = std::mem::zeroed();
+                late.Rip = (page + place.rva) as u64;
+                assert_eq!(emulate(&mut late), CONTINUE_EXECUTION);
+                assert_eq!(late.Rip, (page + place.rva) as u64);
+                PATCHING.lock().unwrap_or_else(|e| e.into_inner()).remove(&(page + place.rva));
+            }
+            VirtualFree(page as *mut _, 0, MEM_RELEASE);
+        }
     }
 }
