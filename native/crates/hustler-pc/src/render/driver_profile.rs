@@ -240,10 +240,13 @@ pub(super) fn ask_for_room() {
         Ok((before, now)) => {
             tracing::info!("PC renderer: the driver is to keep {} MiB for this program's programs ({} MiB before); from the next start on for certain", now >> 20, before >> 20);
         }
-        Err(Refused(why, ADMINISTRATORS_ONLY)) => tracing::warn!(
+        Err(Refused(why, ADMINISTRATORS_ONLY)) => {
+            crate::advice::driver_keeps_little_room();
+            tracing::warn!(
             "PC renderer: the driver should keep more room for this program's programs, and only an administrator may say so ({why}): start it as administrator once, or put \
              {ENOUGH:#010x} into setting {SETTING:#010x} of its profile"
-        ),
+            );
+        }
         Err(Refused(why, _)) => tracing::warn!("PC renderer: the driver could not be asked to keep more room for this program's programs: {why}"),
     }
 }

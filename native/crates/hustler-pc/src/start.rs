@@ -14,7 +14,7 @@ use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 
 use crate::system::{self, Game};
-use crate::{achievements, engine, mods, panels, render, scale, scene, session, settings, title};
+use crate::{achievements, advice, engine, mods, panels, render, rows, scale, scene, session, settings, title};
 
 /// Everything of ours is in place when this comes back: with where the thread goes on, at the engine's own entry point. If the game cannot start, the
 /// process ends here and says why.
@@ -155,6 +155,7 @@ fn set_up() -> Result<Option<usize>, String> {
     let image = larp_loader::own_program(own.info, at.game.join(title::PROGRAM)).map_err(said)?;
     let base = image.base();
     settings::load(at.data.join("settings.ini"));
+    rows::begins(base, image.info().size_of_image as usize);
     crashes(&at, base);
     let game = game(&at)?;
     session::begins(&game, &at.data);
@@ -172,6 +173,7 @@ fn set_up() -> Result<Option<usize>, String> {
         settings::install(base)?;
         render::install(base, &places)?;
         panels::install();
+        advice::begins();
         achievements::install(base);
         // (Only with `LARP_SCENE`: a test's.)
         scene::install(base, image.info(), &game.temporary);

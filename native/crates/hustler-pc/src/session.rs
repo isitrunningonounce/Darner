@@ -70,7 +70,9 @@ fn options(file: &Path, set: &[(&str, String)], later: &[(&str, String)], of: us
 /// How many bytes NVIDIA's driver has for this program's programs (0: nobody has told it).
 pub(crate) fn room_for_programs(bytes: u32) {
     const UNTOLD: u32 = 512 << 20;
-    head("nvidia", &format!("shader heap: {} MiB, from the driver profile", if bytes == 0 { UNTOLD } else { bytes } >> 20));
+    let mib = if bytes == 0 { UNTOLD } else { bytes } >> 20;
+    crate::rows::SHADER_HEAP.store(mib, std::sync::atomic::Ordering::Relaxed);
+    head("nvidia", &format!("shader heap: {mib} MiB, from the driver profile"));
 }
 
 /// Some seconds of play: how long each of their frames took (milliseconds), how long all of them, how many draws they had; and of the card's memory

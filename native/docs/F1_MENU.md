@@ -228,36 +228,36 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| Video memory limit | menu `card_budget` | nobody |
+| Video memory limit | menu `card_budget` | works (`rows::set`, at once): `LARP_CARD_BUDGET_MB`, `render/limit.rs`. Without a value: what Windows gives |
 | Streaming budget | menu `stream_budget` | nat-menu (the native program reads `LARP_STREAM_BUDGET_MB` at its start; the row has to hand it over) |
-| NVIDIA shader heap | NVIDIA driver profile | nobody |
-| REBAR MEMORY | menu `rebar` | nobody |
-| REVERSE REBAR | menu `rrb` | nobody |
+| NVIDIA shader heap | NVIDIA driver profile | can be read (`rows::shader_heap`); every start asks the driver for 1 GiB if it is less (`render/driver_profile.rs`). A row that writes it is open |
+| REBAR MEMORY | menu `rebar` | always so, nothing to change: the renderer writes into the card's memory directly and has no other way |
+| REVERSE REBAR | menu `rrb` | works (`rows::set`, at once): `LARP_RRB`. Textures of the files the card has no room for lie in the PC's memory |
 | NVAPI CPU-Visible VRAM (CVV) | `nvapi_cvv` | nobody |
 
 ### Copies of game memory
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| Skip big copy-backs | menu `wc_no_back` | nobody |
-| Card reads game memory | menu `inplace_view` | nobody |
-| Soft views (no cut freezes) | menu `soft_views` | nobody |
-| Texture no wait | menu `texture_no_wait` | nobody |
+| Skip big copy-backs | menu `wc_no_back` | always so, nothing to change: only the few pictures the engine reads are copied back |
+| Card reads game memory | menu `inplace_view` | always so, nothing to change: the card reads the engine's memory where it is |
+| Soft views (no cut freezes) | menu `soft_views` | always so, nothing to change: no Windows views are made or cut |
+| Texture no wait | menu `texture_no_wait` | nothing to change: a draw waits, 50 ms at most, only for a texture of a picture the engine keeps (`Views::bring`); without that it stays wrong |
 
 ### Textures
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
 | Texture quality | `texture_detail` | works |
-| Texture pass budget | menu `texture_pass_budget` | nobody |
+| Texture pass budget | menu `texture_pass_budget` | nothing to change: there is no pass over the textures once a frame; a thread of their own brings them |
 
 ### PC memory (RAM)
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| RAM trim | menu `ram_trim` | nobody |
-| Free idle pipelines | menu `pipeline_release` | nobody |
-| Keep audio in RAM | menu `audio_heap_lock` | nobody |
+| RAM trim | menu `ram_trim` | works (`rows::set`, at once): `LARP_RAM_TRIM`, `system/trim.rs` |
+| Free idle pipelines | menu `pipeline_release` | works (`rows::set`, at once): `LARP_PIPELINE_RELEASE`; off: none are taken away |
+| Keep audio in RAM | menu `audio_heap_lock` | works (`rows::set`, at once): `LARP_AUDIO_HEAP_LOCK`, `hustler-sound` |
 
 ### The game's own options of unknown effect (tag UNTESTED)
 
@@ -307,8 +307,18 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| MFG UNLOCKER (MOD, RTX 20/30) | menu `mfg_unlocker` | nobody |
-| FORCE 3X ON RTX 40 (MOD) | menu `force_mfg_rtx40` | nobody |
+| MFG UNLOCKER (MOD, RTX 20/30) | menu `mfg_unlocker` | left open, see below |
+| FORCE 3X ON RTX 40 (MOD) | menu `force_mfg_rtx40` | left open, see below |
+
+What the two do in Darner (`crates/darner-gpu/src/mfg.rs`, `slfg.rs`, `apps/darner/src/mods.rs`, `display_rows.rs`). Nothing of it is in the native program.
+
+* **MFG UNLOCKER** (`DARNER_MFG_UNLOCKER=1`). On RTX 50 nothing is changed. On RTX 40 it changes two bytes, in memory only, of NVIDIA's frame generation
+  library once that is loaded (`nvngx_dlssg*.dll`, or the newer copy the driver fetched, a `.bin`): the check that allows more than one generated frame
+  only on newer cards. The files on disk stay. A library with another check is left alone and 2x stays. On RTX 20 and 30 the built-in way
+  does nothing: there it needs another maker's `winmm.dll` or `MFGUnlocker.dll` (folder `mfg` or `mfg-unlocker`, or beside the program,
+  `DARNER_MFG_UNLOCKER_DLL`), loaded before the device is made, and NVIDIA's Streamline files (`sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`,
+  `sl.reflex.dll`, `sl.pcl.dll`), since that file refuses frame generation without Streamline.
+* **FORCE 3X ON RTX 40** (`DARNER_FORCE_MFG_RTX40=1`). Touches no file of its own: it turns the unlocker on, and where frame generation is at 2x, asks for 3x.
 
 ## Display and info
 
@@ -316,10 +326,10 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| WHAT LIMITS FPS (F2) | menu `what_limits_fps` | nobody |
+| WHAT LIMITS FPS (F2) | menu `what_limits_fps` | works (`rows::set`, at once): `LARP_WHAT_LIMITS_FPS`, F2, `panels/limits.rs` |
 | FPS AT THE TOP (F4) | menu `fps_line` | nat-f3 draws it; the row is nat-menu's |
 | FPS AND STATS POSITION | menu `panel_corner` | works for the F9 panel (`panel_side`, two corners); nat-f3 for F3 |
-| Start-up advice | menu `advisor` | nobody |
+| Start-up advice | menu `advisor` | works (`rows::set`, next start): `LARP_ADVISOR=0` for none. Memory below its rated speed, and the driver's small room for shaders |
 
 ### HUD
 
@@ -533,19 +543,19 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| Early depth test | menu `early_depth` | nobody |
-| Relay (speed, triangles) | menu `relay` | nobody |
-| Card steps | menu `card_steps` | nobody |
-| Constants after placed copies | menu `placed_fills` | nobody |
-| Narrow GPU barriers | menu `narrow_barriers` | nobody |
-| Indirect batch | menu `indirect_batch` | nobody |
-| Card compares from (KB) | menu `card_buffers_min_kb` | nobody |
-| Constants heap in place | menu `port_constants` | nobody |
-| Thin lists | menu `thin` | nobody |
-| Join parts | menu `join_parts` | nobody |
-| ASYNC SUBMIT (FRAME GEN WITHOUT THIN) | menu `async_submit` | nobody |
+| Early depth test | menu `early_depth` | nothing to change: the programs are finished before the game runs |
+| Relay (speed, triangles) | menu `relay` | always so, nothing to change: the engine's own threads record the card's lists |
+| Card steps | menu `card_steps` | always so, nothing to change: queues wait for each other on the card |
+| Constants after placed copies | menu `placed_fills` | always so, nothing to change: constants and copies run on the card in the engine's order |
+| Narrow GPU barriers | menu `narrow_barriers` | nothing to change: layout changes name what they wait for; the engine does not say it of memory, so that waits for everything |
+| Indirect batch | menu `indirect_batch` | nothing to change: each indirect draw goes to the card by itself, nothing is translated that could be shared |
+| Card compares from (KB) | menu `card_buffers_min_kb` | nothing to change: memory is not compared |
+| Constants heap in place | menu `port_constants` | always so, nothing to change: constants are read where the engine wrote them |
+| Thin lists | menu `thin` | always so, nothing to change: there is only the list the engine records |
+| Join parts | menu `join_parts` | nothing to change: lists are not cut into parts |
+| ASYNC SUBMIT (FRAME GEN WITHOUT THIN) | menu `async_submit` | always so, nothing to change: the engine's own thread hands the lists over |
 | Recording threads | menu `recording_threads` | nat-menu (the native program reads `LARP_SUBRENDER_WORKERS` at its start; the row has to hand it over) |
-| Narrow bake waits | menu `bake_flush_narrow` | nobody |
+| Narrow bake waits | menu `bake_flush_narrow` | always so, nothing to change: such work waits for its own textures only |
 
 ### Fixes of the game's code
 
@@ -553,7 +563,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | --- | --- | --- |
 | Rain fog fix | menu `rain_range` | nat-menu (the native program reads `LARP_RAIN_FIX` at its start; the row has to hand it over) |
 | Record set guard | menu `record_guard` | nat-menu (the native program reads `LARP_RECORD_GUARD` at its start; the row has to hand it over) |
-| Step over game checks | menu `skip_title_asserts` | nobody |
+| Step over game checks | menu `skip_title_asserts` | works (`rows::set`, at once): `LARP_SKIP_TITLE_ASSERTS`, `larp-loader/src/crash.rs` |
 
 ## Trainer
 
@@ -616,7 +626,7 @@ Needs `darner-coop`, `darner-mp` in the native program. Settings: `online\menyoo
 | Quick tools: undo, redo, pin, revert, reset section, menu scale, original toolbar, return |  | nat-menu |
 | Hold V: the menu hidden; hold B: compare with the last edit |  | nat-menu |
 | Settings advisor: 7 goals, apply now |  | nat-menu |
-| Settings advisor: 7 goals, run benchmark; plan page; results page | `optimise`, `route`, `bench_run.rs` | nobody |
+| Settings advisor: 7 goals, run benchmark; plan page; results page | `optimise`, `route`, `bench_run.rs` | the run works (`scene::bench::ready` and `results`): measured at three places instead of along a flight, the winner is not saved as a slot. The menu's pages: nat-menu |
 | Profiles: 6 slots (save, load, rename, duplicate, restore session, before a test, earlier session, import, export) | `GraphicsProfiles\profile-N.ini` | nat-menu |
 | Changed settings: each with its opening value |  | nat-menu |
 | About |  | nat-menu |

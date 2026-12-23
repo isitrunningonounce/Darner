@@ -16,11 +16,13 @@
 //!
 //! [`title`] names the build all addresses are of; [`d3d`] is what every caller of Direct3D shares.
 mod achievements;
+mod advice;
 pub mod d3d;
 pub mod engine;
 pub mod mods;
 pub mod panels;
 pub mod render;
+pub mod rows;
 pub mod scale;
 pub mod scene;
 mod screenshot;

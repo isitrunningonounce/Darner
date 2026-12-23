@@ -4,6 +4,7 @@
 //! panel anew when something on it has changed. The renderer asks with every picture what lies over it: a look at one number as long as nothing does.
 mod controls;
 mod figures;
+mod limits;
 mod load;
 mod menu;
 mod notice;
@@ -20,7 +21,7 @@ use hustler_input::{Asked, mnk, pad};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VSC_TO_VK_EX, MapVirtualKeyW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP};
 
-use crate::{render, screenshot, settings};
+use crate::{render, rows, screenshot, settings};
 use figures::Figures;
 use load::Load;
 use menu::{Act, Do, Is, Item, Leaf, Menu};
@@ -66,6 +67,11 @@ fn tell(event: Event) {
     }
 }
 
+/// Something that a panel shows was turned on or off elsewhere.
+pub(crate) fn changed() {
+    tell(Event::Changed);
+}
+
 /// Begins the thread that has the panels. Without it there are none, and the game runs as well.
 pub fn install() {
     let (say, heard) = channel();
@@ -80,7 +86,7 @@ pub fn install() {
         _ => 2,
     };
     FIGURES.store(figures, Relaxed);
-    if figures > 0 {
+    if figures > 0 || rows::limits() {
         tell(Event::Changed);
     }
 }
@@ -125,6 +131,7 @@ pub(crate) fn over(size: [u32; 2]) -> Vec<Arc<Pane>> {
 /// A message for the game's window. True: it was for a panel, and Windows has nothing more to do with it.
 pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
     const F1: usize = 0x70;
+    const F2: usize = 0x71;
     const F9: usize = 0x78;
     const F10: usize = 0x79;
     const STILL_DOWN: isize = 1 << 30;
@@ -134,7 +141,13 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
     let down = matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN);
     let again = lparam & STILL_DOWN != 0;
     match (wparam, message) {
-        (F1 | F9 | F10, WM_KEYUP | WM_SYSKEYUP) => true,
+        (F1 | F2 | F9 | F10, WM_KEYUP | WM_SYSKEYUP) => true,
+        (F2, _) if down => {
+            if !again {
+                rows::turn_limits();
+            }
+            true
+        }
         (F9, _) if down => {
             if !again {
                 more_figures();
@@ -304,8 +317,10 @@ struct Panels {
     load: Option<Load>,
     next: Option<Instant>,
     notices: Notices,
-    /// The panels as they were painted last: the menu, the figures, a notice.
-    painted: [Option<Arc<Pane>>; 3],
+    /// What limits the frames is painted.
+    limits: bool,
+    /// The panels as they were painted last: the menu, the figures, a notice, what limits the frames.
+    painted: [Option<Arc<Pane>>; 4],
     /// The size of the picture they were painted for.
     picture: [u32; 2],
     failed: bool,
@@ -392,13 +407,15 @@ impl Panels {
                 self.menu = None;
             }
         }
-        let figures_due = figures > 0 && (another || figures != self.figures || self.next.is_none_or(|next| now >= next));
+        let limits = rows::limits();
+        let another_kind = figures != self.figures || limits != self.limits;
+        let figures_due = (figures > 0 || limits) && (another || another_kind || self.next.is_none_or(|next| now >= next));
         // (Without a picture nobody would see it: it waits.)
         let notice_changed = picture[0] != 0 && (self.notices.turn(now) || another);
-        if !menu_changed && !figures_due && !notice_changed && figures == self.figures {
+        if !menu_changed && !figures_due && !notice_changed && !another_kind {
             return;
         }
-        self.figures = figures;
+        (self.figures, self.limits) = (figures, limits);
         if picture[0] == 0 {
             return;
         }
@@ -409,17 +426,28 @@ impl Panels {
             self.painted[2] = self.notices.page().and_then(|page| self.paint(&page, 1.0, Place::Below));
         }
         if figures == 0 {
-            (self.painted[1], self.next, self.load) = (None, None, None);
+            self.painted[1] = None;
+        }
+        if !limits {
+            self.painted[3] = None;
+        }
+        if figures == 0 && !limits {
+            (self.next, self.load) = (None, None);
         } else if figures_due {
             self.next = Some(now + Self::FIGURES);
             let all = figures == 2;
             let load = self.load.get_or_insert_with(Load::default);
             let mut numbers = Figures::of_frames(&render::frames::last_minute());
-            if all {
+            if all || limits {
                 load.fill(&mut numbers, now);
             }
-            let place = if settings::panel_left() { Place::Left } else { Place::Right };
-            self.painted[1] = self.paint(&numbers.page(all), settings::panel_scale(), place);
+            let [place, other] = if settings::panel_left() { [Place::Left, Place::Right] } else { [Place::Right, Place::Left] };
+            if figures > 0 {
+                self.painted[1] = self.paint(&numbers.page(all), settings::panel_scale(), place);
+            }
+            if limits {
+                self.painted[3] = self.paint(&limits::page(&numbers, &limits::Also::now()), settings::panel_scale(), other);
+            }
         }
         let panes: Vec<_> = self.painted.iter().rev().flatten().cloned().collect();
         let any = !panes.is_empty();
