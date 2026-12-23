@@ -33,6 +33,7 @@ mod reverb;
 mod xma;
 
 pub use imports::imports;
+pub use memory::stays;
 
 /// What the library needs from the program around it.
 #[derive(Default)]

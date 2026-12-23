@@ -92,9 +92,10 @@ pub(super) fn get() -> Option<&'static Card> {
     CARD.get()
 }
 
-/// What this process has of the card's own memory, and how much of it Windows gives it (beyond that, some of it is put away elsewhere).
+/// What this process has of the card's own memory, and how much it may have: what Windows gives it (beyond that, some of it is put
+/// away elsewhere), or less if the player says so ([`super::limit`]).
 pub(super) fn memory_used() -> Option<[u64; 2]> {
-    memory_of(DXGI_MEMORY_SEGMENT_GROUP_LOCAL)
+    memory_of(DXGI_MEMORY_SEGMENT_GROUP_LOCAL).map(|[used, room]| [used, super::limit::of(room)])
 }
 
 /// So much of what Windows gives us is left free, or the card's memory is short.

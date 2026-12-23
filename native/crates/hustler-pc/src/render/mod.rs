@@ -59,6 +59,7 @@ pub(crate) mod labels;
 pub(crate) mod laid;
 mod layouts;
 pub(crate) mod libraries;
+pub(crate) mod limit;
 pub(crate) mod mapper;
 mod met;
 mod objects;
@@ -123,6 +124,18 @@ pub fn pipelines_waiting() -> u64 {
     hooks::pipelines_waiting()
 }
 
+/// Whether pipelines nobody wants any more stay ([`pipelines::all_stay`]).
+pub(crate) fn pipelines_stay(on: bool) {
+    pipelines::all_stay(on);
+}
+
+/// Whether pipelines are being made, or the driver's own threads work on some.
+pub(crate) fn compiles() -> bool {
+    /// Milliseconds in a second that are nothing (`driver::quiet` has the same measure).
+    const NOTHING: f64 = 20.0;
+    pipelines_waiting() > 0 || driver::lately() > NOTHING
+}
+
 /// How many bytes of the card's memory are in pictures that the engine gave up and that are not gone yet.
 pub(crate) fn pictures_given_up() -> u64 {
     hooks::pictures_given_up()
@@ -133,7 +146,7 @@ pub(crate) fn card_memory() -> u64 {
     card::get().map_or(0, |card| card.memory)
 }
 
-/// What the game has of the card's memory, and what Windows gives it.
+/// What the game has of the card's memory, and what it may have.
 pub(crate) fn card_memory_used() -> Option<[u64; 2]> {
     card::memory_used()
 }

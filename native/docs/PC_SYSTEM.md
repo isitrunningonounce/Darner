@@ -220,6 +220,15 @@ what was in it, for it is often asked for again.
 How much the engine aims for (its *budget*) is the console's. A card with less than 10 GiB, or a figure of the player's, lowers it by the same ratio
 for every category.
 
+## Memory goes back
+
+`system/trim.rs`, from Darner's RAM trim. When the PC has less than a tenth of its memory free (3 to 8 GB), what the graphics driver has mapped of its
+files with programs leaves the game's working set, 4 MiB at a time. `LARP_RAM_TRIM`: `driver-cache` (this), `soft` (other files that are only read as
+well, and also when the game has two fifths of the PC's memory, 6 to 20 GB), `whole` (everything at once, at most every 30 s), `off`. Nothing goes while a
+pipeline is wanted or the driver's threads work, nor for 60 s after that (10 s for other files when memory is short). The log says "memory went back".
+
+`LARP_AUDIO_HEAP_LOCK=1` holds the block with the sounds' waves in memory (`hustler-sound/src/memory.rs`).
+
 ## Files
 
 `system/files.rs`, `reads.rs`, `streams.rs`, `store.rs`. The console had a chip that read, unpacked and put in place, and a service to give it orders.

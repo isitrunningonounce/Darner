@@ -121,6 +121,14 @@ const BEGUN: u8 = 3;
 /// So many states stay at the most, but for those wanted lately. (In the game the driver has 0.3 MB for each. A long trip through all of the map's
 /// kinds of places draws with some 4,500, one place with 1,500.)
 pub(crate) const KEPT: usize = 4096;
+/// No state is taken away, however many there are ([`all_stay`]).
+static ALL_STAY: AtomicBool = AtomicBool::new(false);
+
+/// Whether states nobody wants any more stay. Counts at once; one that went is made again when it is wanted.
+pub(crate) fn all_stay(on: bool) {
+    ALL_STAY.store(on, Ordering::Relaxed);
+}
+
 /// Whoever waits for a pipeline this long sees it.
 const LONG: Duration = Duration::from_millis(20);
 /// How many of those are told of.
@@ -529,7 +537,7 @@ impl Pipelines {
         };
         drop(free);
         let count = lock(&s.there).len();
-        if count <= self.most || now <= STAYS {
+        if count <= self.most || now <= STAYS || ALL_STAY.load(Ordering::Relaxed) {
             return now;
         }
         // (Some more than need be, or every new one would bring the next look at all of them.)

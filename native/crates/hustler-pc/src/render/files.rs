@@ -1180,11 +1180,13 @@ impl Files {
     fn trim(&self) {
         let budget = self.card.budget();
         let (_, spare) = self.card.memory();
+        // (While some lie beside the card, those nobody shows go first.)
+        let (beside, _) = self.card.memory_beside();
         let mut books = self.books();
         let kept = books.store.kept_bytes;
         let most = budget.map_or(UNTOLD, |(budget, used)| {
             let others = used.saturating_sub(spare + kept);
-            budget.saturating_sub(RESERVE).saturating_sub(others)
+            budget.saturating_sub(RESERVE).saturating_sub(others).saturating_sub(beside)
         });
         let gone = books.store.trim(most);
         self.counts.trimmed.fetch_add(gone, Relaxed);
