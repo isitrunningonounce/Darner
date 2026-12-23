@@ -3861,8 +3861,6 @@ fn with_size(s: &State, opt: &super::Opt, pick: Option<usize>, text: String) -> 
     }
 }
 
-/// Shows the menu as it stands in the new look, from the next present on.
-/// False if it cannot be (the caller shows the classic panel).
 /// The size [`show`] first paints the menu at, to learn whether it can be painted.
 const PROBE: (u32, u32) = (1280, 720);
 
@@ -3874,7 +3872,12 @@ pub(super) fn open_from_pause(s: &mut State) {
     show(s);
 }
 
+/// Shows the menu as it stands in the new look, from the next present on.
+/// False if it cannot be (the caller shows the classic panel).
 pub(super) fn show(s: &State) -> bool {
+    /// The layout last tried and when: it is tried again when it changes, else once a second. Tried
+    /// at every step it was a second painting, on the thread that reads the keys.
+    static TRIED: std::sync::Mutex<Option<((bool, u32, u32), std::time::Instant)>> = std::sync::Mutex::new(None);
     if s.opts.is_empty() {
         return false;
     }
@@ -3883,9 +3886,16 @@ pub(super) fn show(s: &State) -> bool {
     // smallest picture Darner's box is laid out for (below 200 lines it is not
     // painted, so a smaller try would always fall back to the classic panel).
     // `fits`, not `paint`: the trial must not move where clicks land.
-    if !dmenu::fits(&darner_view(&v), PROBE.0, PROBE.1) {
-        return false;
+    let layout = (v.dock, v.scale, v.text.to_bits());
+    let mut tried = TRIED.lock().unwrap_or_else(|e| e.into_inner());
+    if !tried.is_some_and(|(was, at)| was == layout && at.elapsed() < std::time::Duration::from_secs(1)) {
+        *tried = None;
+        if !dmenu::fits(&darner_view(&v), PROBE.0, PROBE.1) {
+            return false;
+        }
+        *tried = Some((layout, std::time::Instant::now()));
     }
+    drop(tried);
     darner_gpu::overlay::show_painted(Arc::new(move |w, h| paint(&v, w, h)));
     true
 }

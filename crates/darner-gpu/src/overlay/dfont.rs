@@ -324,6 +324,8 @@ pub(super) struct Canvas {
     bitmap: *mut c_void,
     old_bitmap: *mut c_void,
     bits: *mut u8,
+    /// The fonts made for this picture, each once ([`Canvas::with_face`]).
+    fonts: Vec<(Face, *mut c_void)>,
     pub(super) width: u32,
     pub(super) height: u32,
 }
@@ -365,7 +367,7 @@ impl Canvas {
             }
             let old_bitmap = SelectObject(hdc, bitmap);
             SetBkMode(hdc, TRANSPARENT);
-            Some(Canvas { hdc, bitmap, old_bitmap, bits: bits.cast::<u8>(), width, height })
+            Some(Canvas { hdc, bitmap, old_bitmap, bits: bits.cast::<u8>(), fonts: Vec::new(), width, height })
         }
     }
 
@@ -508,14 +510,33 @@ impl Canvas {
 
     /// Runs `drawn` with `face` picked into the picture's device context.
     fn with_face<R>(&mut self, face: Face, drawn: impl FnOnce(*mut c_void) -> R) -> R {
+        let font = self.font(face);
+        // SAFETY: the picture's device context and a font of ours that lives as long as it does,
+        // picked for the call; without a font the context's own draws.
+        unsafe {
+            let old = if font.is_null() { std::ptr::null_mut() } else { SelectObject(self.hdc, font) };
+            let out = drawn(self.hdc);
+            if !font.is_null() {
+                SelectObject(self.hdc, old);
+            }
+            out
+        }
+    }
+
+    /// `face`'s font, made at its first use in this picture: a menu has a hundred texts and more in
+    /// a dozen faces, and a font was made and deleted for each. Null if Windows makes none.
+    fn font(&mut self, face: Face) -> *mut c_void {
+        if let Some(&(_, font)) = self.fonts.iter().find(|(f, _)| *f == face) {
+            return font;
+        }
         let (name, stand_in) = host_face(face.name);
         let charset = if face.name == CJK { 134 } else { 0 }; // GB2312_CHARSET
         let px = face.px.max(SMALLEST);
         let width = if *stand_in && face.name == MONO { stand_in_width(name, px, face.bold) } else { 0 };
-        // SAFETY: a font of our own, picked for the call and deleted after it; `name` is a
-        // terminated string that outlives the call.
-        unsafe {
-            let font = CreateFontW(
+        // SAFETY: `name` is a terminated string that outlives the call; the font is ours, deleted
+        // with the picture.
+        let font = unsafe {
+            CreateFontW(
                 -(px as i32),
                 width,
                 0,
@@ -530,15 +551,12 @@ impl Canvas {
                 ANTIALIASED_QUALITY,
                 0,
                 name.as_ptr(),
-            );
-            let old = if font.is_null() { std::ptr::null_mut() } else { SelectObject(self.hdc, font) };
-            let out = drawn(self.hdc);
-            if !font.is_null() {
-                SelectObject(self.hdc, old);
-                DeleteObject(font);
-            }
-            out
+            )
+        };
+        if !font.is_null() {
+            self.fonts.push((face, font));
         }
+        font
     }
 
     /// How wide `text` is in `face`, in pixels.
@@ -711,11 +729,15 @@ impl Canvas {
 
 impl Drop for Canvas {
     fn drop(&mut self) {
-        // SAFETY: the objects `new` made, given back in the order they were taken.
+        // SAFETY: the objects `new` made, given back in the order they were taken, and the fonts,
+        // none of them picked into the context between calls.
         unsafe {
             SelectObject(self.hdc, self.old_bitmap);
             DeleteObject(self.bitmap);
             DeleteDC(self.hdc);
+            for &(_, font) in &self.fonts {
+                DeleteObject(font);
+            }
         }
     }
 }

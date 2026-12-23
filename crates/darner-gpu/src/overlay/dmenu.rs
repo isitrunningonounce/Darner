@@ -657,10 +657,8 @@ fn two_lines(c: &mut Canvas, text: &str, face: Face, room: i32) -> (String, Stri
         let tried = if first.is_empty() { (*word).to_owned() } else { format!("{first} {word}") };
         if c.text_size(&tried, face).0 > room {
             if first.is_empty() {
-                let mut end = word.len();
-                while end > 1 && (!word.is_char_boundary(end) || c.text_size(&word[..end], face).0 > room) {
-                    end -= 1;
-                }
+                // At least one character, so that the rest gets shorter.
+                let end = c.fitted(word, face, room).len().max(word.chars().next().map_or(0, char::len_utf8));
                 return (word[..end].to_owned(), format!("{}{}", &word[end..], words[n + 1..].iter().map(|w| format!(" {w}")).collect::<String>()));
             }
             return (first, words[n..].join(" "));

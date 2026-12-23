@@ -677,7 +677,8 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
     }
 }
 
-/// The panel to draw at `place`: its number, its picture and the look it
+/// The panel to draw at `place`: its number (of a painted one, the picture's: it may be older than
+/// the panel, [`painted`]), its picture and the look it
 /// was drawn with (`look_of` gives it, or none if the panel does not fit),
 /// unless it is the one numbered `drawn`. Drawn outside the place's lock,
 /// which [`show`] takes.
@@ -702,7 +703,7 @@ fn picture(
             Some((number, picture, inset))
         }
         Content::Painted(paint) => {
-            let (width, height, pixels) = painted(place, number, output, paint)?;
+            let (number, (width, height, pixels)) = painted(place, (number, drawn), output, paint)?;
             if width == 0 || height == 0 || pixels.len() != (width * height) as usize {
                 return None;
             }
@@ -719,8 +720,11 @@ fn picture(
 struct Painting {
     number: u64,
     output: (u32, u32),
-    job: std::thread::JoinHandle<Option<(u32, u32, Vec<[u8; 4]>)>>,
+    job: std::thread::JoinHandle<Option<Pixels>>,
 }
+
+/// A painted picture: its size and its pixels ([`Painter`]).
+type Pixels = (u32, u32, Vec<[u8; 4]>);
 
 static PAINTING: [Mutex<Option<Painting>>; 8] = [const { Mutex::new(None) }; 8];
 
@@ -728,28 +732,37 @@ static PAINTING: [Mutex<Option<Painting>>; 8] = [const { Mutex::new(None) }; 8];
 /// own: a menu at 4K takes 60 to 80 ms to paint, and painted on the present's thread every
 /// step through the menu held a frame that long (anth_iv, 12-17). None while it paints; the
 /// place keeps showing what it showed. `DARNER_PAINT_SYNC=1` paints on the present's thread.
-fn painted(place: Place, number: u64, output: (u32, u32), paint: Painter) -> Option<(u32, u32, Vec<[u8; 4]>)> {
+///
+/// A picture done after the panel changed again is given all the same, with its own number, and the
+/// next one is begun at once, unless a later one (`drawn`) is on screen already. It was thrown away until 2026-12-23: with steps faster than a painting
+/// (a key held at 4K, an older processor) the menu stood still until the player stopped.
+fn painted(place: Place, (number, drawn): (u64, u64), output: (u32, u32), paint: Painter) -> Option<(u64, Pixels)> {
     static SYNC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *SYNC.get_or_init(|| std::env::var("DARNER_PAINT_SYNC").is_ok_and(|v| v.trim() == "1")) {
-        return paint(output.0, output.1);
+        return Some((number, paint(output.0, output.1)?));
     }
     let mut slot = PAINTING[place as usize].lock().unwrap_or_else(|e| e.into_inner());
+    let mut ready = None;
     if let Some(p) = slot.as_ref() {
         if !p.job.is_finished() {
             return None;
         }
         let p = slot.take().expect("a painting");
         let done = p.job.join().ok().flatten();
-        if p.number == number && p.output == output {
-            return done;
+        if p.output == output {
+            if p.number == number {
+                return done.map(|pixels| (number, pixels));
+            }
+            ready = done.filter(|_| p.number > drawn).map(|pixels| (p.number, pixels));
         }
     }
     let job = std::thread::Builder::new()
         .name("darner-paint".into())
-        .spawn(move || paint(output.0, output.1))
-        .ok()?;
-    *slot = Some(Painting { number, output, job });
-    None
+        .spawn(move || paint(output.0, output.1));
+    if let Ok(job) = job {
+        *slot = Some(Painting { number, output, job });
+    }
+    ready
 }
 
 /// `picture` made `fx` as wide and `fy` as high, each pixel the mean of what it covers:
@@ -1316,6 +1329,38 @@ mod copy {
 #[cfg(test)]
 mod tests {
     use super::{Band, Panel, Row, Span, Tone};
+
+    /// Every step finds the painting of the step before done: each is shown, none is thrown away.
+    #[test]
+    fn a_picture_older_than_the_panel_is_shown_while_the_next_is_painted() {
+        use super::{PAINTING, Painter, Place, painted};
+        // No other test paints in this place.
+        let place = Place::Notice;
+        let paint = |v: u8| -> Painter { std::sync::Arc::new(move |_, _| Some((1, 1, vec![[v; 4]]))) };
+        let landed = || {
+            while PAINTING[place as usize].lock().unwrap().as_ref().is_some_and(|p| !p.job.is_finished()) {
+                std::thread::yield_now();
+            }
+        };
+        assert!(painted(place, (1, 0), (8, 8), paint(1)).is_none(), "nothing painted yet");
+        for step in 2..6u8 {
+            landed();
+            let (number, (_, _, pixels)) = painted(place, (u64::from(step), u64::from(step) - 2), (8, 8), paint(step)).expect("the one before");
+            assert_eq!((number, pixels[0][0]), (u64::from(step) - 1, step - 1));
+        }
+        landed();
+        assert_eq!(painted(place, (5, 4), (8, 8), paint(5)).expect("the last one").0, 5);
+        // One for another output is of no use.
+        assert!(painted(place, (6, 5), (8, 8), paint(6)).is_none());
+        landed();
+        assert!(painted(place, (7, 0), (9, 9), paint(7)).is_none());
+        landed();
+        assert_eq!(painted(place, (7, 0), (9, 9), paint(7)).expect("painted").0, 7);
+        // Nor is one older than what is on screen.
+        assert!(painted(place, (8, 7), (9, 9), paint(8)).is_none());
+        landed();
+        assert!(painted(place, (11, 10), (9, 9), paint(11)).is_none());
+    }
 
     #[test]
     fn store_layers_have_independent_storage_and_draw_order() {
