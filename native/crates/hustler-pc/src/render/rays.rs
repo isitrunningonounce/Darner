@@ -74,6 +74,18 @@ pub(super) struct Inputs {
     pub(super) at: u64,
 }
 
+/// `LARP_PC_RENDER_TOP_BUILD=1` (a trial): structures of instances are built the way the engine asks for, fast to build.
+fn as_asked() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_PC_RENDER_TOP_BUILD").is_ok_and(|v| v.trim() == "1");
+        if on {
+            tracing::info!("PC renderer: structures of instances are built as the engine asks");
+        }
+        on
+    })
+}
+
 impl Inputs {
     /// A structure rays go through without hitting anything.
     pub(super) fn of_nothing() -> Inputs {
@@ -89,7 +101,7 @@ impl Inputs {
     /// be traced fast, not to be built fast.
     pub(super) fn wanted(&self) -> u32 {
         let flags = self.flags & KNOWN & !PERFORM_UPDATE;
-        if self.kind == TOP && flags & FAST_BUILD != 0 { flags & !FAST_BUILD | FAST_TRACE } else { flags }
+        if self.kind == TOP && flags & FAST_BUILD != 0 && !as_asked() { flags & !FAST_BUILD | FAST_TRACE } else { flags }
     }
 
     /// The geometries of a structure (none of one of instances).

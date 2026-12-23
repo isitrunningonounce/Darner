@@ -643,6 +643,9 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |
 | `LARP_PC_RENDER_TIMES=1`, `=2` | the card's clock |
 | `LARP_PC_RENDER_TIMES_NAMED=<n>` | how many kinds of work it names (36, and 14 kinds of draws) |
+| `LARP_PC_RENDER_ONE_LAYOUT=1` | a trial: colour textures that shaders write keep one layout for reading, copying and writing; not with async compute |
+| `LARP_PC_RENDER_LEAN_LISTS=1` | a trial: a list for graphics begins without a barrier for everything, as the one before it ended with one |
+| `LARP_PC_RENDER_TOP_BUILD=1` | a trial: structures of instances are built as the engine asks (fast to build), not to be traced fast |
 | `LARP_PC_RENDER_CACHED_CHECK=1` | looks for what the engine wrote into memory it shares with the card and never said it is done with (slow) |
 | `LARP_PC_RENDER_LOOK=<hash>+<hash>+rays` | with a `shot`: what these programs were given, word by word, what they wrote, and all that rays can hit |
 | `LARP_D3D12_DEBUG=1` | the debug layer of Direct3D (very slow) |
