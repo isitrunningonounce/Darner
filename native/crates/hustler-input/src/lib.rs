@@ -12,6 +12,7 @@ mod chord_gate;
 mod controls_ini;
 mod engine;
 mod feedback;
+pub mod flight;
 mod frame;
 mod generic;
 mod haptics;

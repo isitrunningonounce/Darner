@@ -12,6 +12,7 @@
 //!   [`scale`]: the size it draws in.
 //! * [`panels`]: figures and the settings' menu over the picture.
 //!   `achievements`: the game's, kept on this PC. `screenshot`: the key for one.
+//! * [`trainer`]: options that change the play, by the title's own script functions ([`scripthook`]).
 //! * [`scene`]: scripted scenes for tests. [`mods`]: libraries of others beside the program.
 //!
 //! * [`online`]: playing together (F1's Online tab), off until the player hosts or joins.
@@ -36,3 +37,6 @@ pub mod settings;
 pub mod start;
 pub mod system;
 pub mod title;
+// (Its rows are for the menu to call.)
+#[allow(dead_code)]
+pub(crate) mod trainer;

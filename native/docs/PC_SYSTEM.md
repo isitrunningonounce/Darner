@@ -102,6 +102,10 @@ given one change at a time: while a former one still waits, the next one does to
 | `first_person`, `view_angle`, `crowds`, `effects` | what the player's settings ask for |
 | `weather`, `rain` | only when asked for |
 
+## The trainer
+
+`src/trainer/` is Darner's: what F1's Trainer tab does (`rows.rs` is what the menu shows and calls), by the engine's own script functions, called after its script update (`src/scripthook.rs`). Each function is checked by the hash its handler names before the start; one that does not match is never called, and without the player's all are off. `trainer.ini` beside `settings.ini` keeps the switches, the keys and "Don't tempt me". Time, weather, wind, rain, waves and the sea's level are among its rows. Bound keys and noclip's steering are taken out of the frame's input before the game sees it (`hustler-input`'s `flight.rs`).
+
 ## The census
 
 `LARP_PC_CENSUS=<file>` (`system/census.rs`) counts every call through every import slot and every request for a service, with who asked, a line
@@ -385,6 +389,7 @@ have to stay as they are. Everything else in the log says it in its own.
 | Unit tests | All: `cargo test --release --locked -p hustler-pc --lib -- --test-threads=1` (some measure time or the processor's work, and fail now and then beside others or on a busy PC). Parts: `cargo test -p hustler-pc --lib system::`, `settings::`, `engine::`, `start::`; `cargo test -p hustler-input -p hustler-sound` |
 | Input's places against the exe | `HUSTLER_TEST_PROGRAM=<exe>`, `cargo test -p hustler-input program_tests -- --ignored` |
 | The table against the exe | `HUSTLER_TEST_PROGRAM=<exe>`, `--ignored the_table_is_the_programs` |
+| The trainer's places against the exe | the same, `--ignored every_place_is_the_programs` |
 | The program made from the exe | the same, `--ignored the_games_exe_becomes` |
 | The saves' files | `HUSTLER_TEST_SAVES=<a copy of a configuration's folder>`, `--ignored the_saves_there_are` |
 | The imports against the exe | `HUSTLER_TEST_PROGRAM=<exe>`, `--ignored the_program_asks_for` |

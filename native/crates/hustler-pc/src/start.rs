@@ -14,7 +14,7 @@ use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 
 use crate::system::{self, Game};
-use crate::{achievements, advice, engine, impulse, mods, online, panels, render, rows, scale, scene, scripthook, session, settings, title};
+use crate::{achievements, advice, engine, impulse, mods, online, panels, render, rows, scale, scene, scripthook, session, settings, title, trainer};
 
 /// Everything of ours is in place when this comes back: with where the thread goes on, at the engine's own entry point. If the game cannot start, the
 /// process ends here and says why.
@@ -159,6 +159,7 @@ fn set_up() -> Result<Option<usize>, String> {
     larp_core::i18n::initialize(None);
     online::install(at.data.join("settings.ini"));
     panels::load(at.data.join("settings.ini"));
+    trainer::rows::load(&at.data.join("settings.ini"));
     crashes(&at, base);
     let game = game(&at)?;
     session::begins(&game, &at.data);
@@ -184,6 +185,7 @@ fn set_up() -> Result<Option<usize>, String> {
         hustler_input::install(base, host)?;
         achievements::tell_of_steps();
         scripthook::install(title::BUILD, base);
+        trainer::install(base);
         impulse::install();
     }
     let libraries = system::libraries();

@@ -52,7 +52,7 @@ impl Keys {
         self == Self::default()
     }
 
-    fn or(self, other: Self) -> Self {
+    pub(crate) fn or(self, other: Self) -> Self {
         Self(std::array::from_fn(|i| self.0[i] | other.0[i]))
     }
 
@@ -247,6 +247,11 @@ pub(crate) fn held() -> Keys {
 pub(crate) fn press(vk: u8) {
     // SAFETY: a plain query, on the window's thread.
     latch().press(vk, unsafe { wm::GetMessageTime() } as u32);
+}
+
+/// The keys with presses that no frame has shown.
+pub(crate) fn pressed() -> Keys {
+    latch().pressed
 }
 
 /// Forgets the presses of `keys` that no frame has shown.

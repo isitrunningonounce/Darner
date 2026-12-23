@@ -621,6 +621,11 @@ impl FlightControls {
     }
 }
 
+/// The key of that name, as [`vk_name`] writes it.
+pub fn key_of(name: &str) -> Option<u8> {
+    key(name)
+}
+
 pub(crate) fn key(name: &str) -> Option<u8> {
     let name = name.trim().to_ascii_uppercase();
     if name.len() == 1 && name.as_bytes()[0].is_ascii_alphanumeric() {

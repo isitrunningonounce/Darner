@@ -89,6 +89,19 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     }
 }
 
+/// For tests on the program's file laid out as it is mapped, at `base`: as if the update were hooked.
+#[cfg(test)]
+pub(crate) fn pretend(base: usize) {
+    BASE.store(base, Ordering::Release);
+    HOOKED.store(true, Ordering::Release);
+}
+
+/// Whether the update begins as in 1.0.2.1.
+#[cfg(test)]
+pub(crate) fn begins_as_known(image: &[u8]) -> bool {
+    image[UPDATE_ALL..].starts_with(&UPDATE_ALL_PROLOGUE)
+}
+
 /// The title image's base once the update is hooked (else 0).
 pub(crate) fn base() -> usize {
     if hooked() { BASE.load(Ordering::Acquire) } else { 0 }
@@ -177,6 +190,7 @@ unsafe extern "C" fn updated(_rax: u64, slot: *mut u64) {
     };
     // SAFETY: the after stub's return-address slot on the stack.
     unsafe { *slot = ret };
+    let _ = std::panic::catch_unwind(crate::trainer::tick);
     // (Copied out: a turn may ask for another.)
     let others = OTHERS.lock().unwrap_or_else(PoisonError::into_inner).clone();
     for turn in others {
