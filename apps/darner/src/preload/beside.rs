@@ -14,8 +14,9 @@ use std::process::{Command, Stdio};
 use darner_gpu::pipeline::preload::{settle, settled_id};
 use darner_gpu::shader_cache::settled;
 
-/// Where the finished set of this PC and these settings is kept, there or not.
-fn set_file() -> Option<PathBuf> {
+/// Where the finished set of this PC and these settings is kept, there or not. Asked where the
+/// mark is (`start::mark`), before the host device is made: the name is another one after.
+pub(super) fn set_file() -> Option<PathBuf> {
     let cfg = darner_core::Config::load().ok()?;
     Some(settled::file(&cfg.cache_subdir("shaders").ok()?, &settled_id()?))
 }
@@ -87,10 +88,11 @@ pub(super) fn end_with_the_game() {
     });
 }
 
-/// A whole preload of `dir` has ended: names its set for the starts after the next update.
-pub(super) fn keep_set(dir: &Path) {
-    let Some(file) = set_file() else { return };
-    match settle(dir, &file) {
+/// A whole preload of `dir` has ended: names its set in `file` ([`set_file`]) for the starts
+/// after the next update.
+pub(super) fn keep_set(dir: &Path, file: Option<&Path>) {
+    let Some(file) = file else { return };
+    match settle(dir, file) {
         Ok(n) => println!("{n} translations kept as the finished set, for the start after an update"),
         Err(e) => println!("the finished set could not be written to {}: {e}", file.display()),
     }

@@ -437,7 +437,10 @@ pub fn kept_id() -> Option<String> {
 
 /// What a finished set of translations is kept under (`shader_cache::settled`), as 16 hex digits:
 /// what the player chose and the PC has, and nothing an update changes by itself. A switch not set
-/// counts as absent, so a new one, or another default, leaves the name.
+/// counts as absent, so a new one, or another default, leaves the name. The screen effects left
+/// out are not in it: the set names those per program, and only the few that have them are made
+/// again. To be asked before the host device is made, as [`kept_id`]: the runtime counts as the
+/// modules loaded at that moment.
 pub fn settled_id() -> Option<String> {
     let (card, driver) = crate::smallcard::card_and_driver().filter(|&(_, driver)| driver != 0)?;
     let mut h = blake3::Hasher::new();
@@ -445,8 +448,6 @@ pub fn settled_id() -> Option<String> {
     h.update(card.as_bytes());
     h.update(&[0]);
     h.update(&driver.to_le_bytes());
-    let strips = darner_shader::emit::postfx_asked();
-    h.update(&[strips.vignette, strips.overlay, strips.gradient, strips.dof, strips.heat_haze].map(u8::from));
     for name in darner_shader::SWITCHES.iter().chain(&["DARNER_HOST_FLOAT", "DARNER_SHADER_REPLACE"]) {
         if let Some(value) = std::env::var_os(name).filter(|v| *name != "DARNER_SHADER_REPLACE" || v == "0" || v == "off") {
             h.update(name.as_bytes());

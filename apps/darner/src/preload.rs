@@ -305,6 +305,7 @@ pub(crate) fn run(exe: Option<&Path>, jobs: Option<usize>, used: bool, all: bool
         }
     );
     let mark = (record || !used).then(start::mark).flatten();
+    let set_file = mark.as_ref().and_then(|_| beside::set_file());
     // The pipelines' and translations' folders of a run, and its replacement shaders.
     pipelines::begin(dir.clone());
     let cfg = darner_core::Config::load()?;
@@ -337,7 +338,7 @@ pub(crate) fn run(exe: Option<&Path>, jobs: Option<usize>, used: bool, all: bool
         crate::preload_resume::clear(mark);
         // The first play session can supply the list for the next start.
         if !entries.is_empty() {
-            beside::keep_set(&dir);
+            beside::keep_set(&dir, set_file.as_deref());
             start::write_mark(mark);
         }
     }

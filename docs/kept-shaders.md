@@ -29,7 +29,8 @@ Pipelines that use a program of ours that changed (`shaders/replace`) are made a
 same.
 
 The start preloads first when no older set fits: a first install, another card, driver or D3D12
-runtime, a changed translation setting, `PIPELINES` raised, or `OLDEST` in `revision.rs` raised.
+runtime, a changed translation switch (not F1's screen effects: the few programs that have them are
+made at the start), `PIPELINES` raised, or `OLDEST` in `revision.rs` raised.
 
 - `OLDEST`: raise it to `CONVERTER` when older translations no longer fit the layer (what they expect
   bound changed), or have a fault no run should have. Every player then waits once.
