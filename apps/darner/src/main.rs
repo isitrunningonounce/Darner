@@ -21,6 +21,7 @@ mod inspect;
 mod mips;
 mod mods;
 mod offline_store;
+mod native;
 mod native_1440p;
 #[cfg(windows)]
 mod nvprofile;
@@ -381,6 +382,9 @@ fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
     }
     for line in &folder_lines {
         println!("folders        {line}");
+    }
+    if bare && native::start(std::path::Path::new(&args[2]), play_log.as_ref().and_then(|log| log.as_deref().ok()))? {
+        return Ok(());
     }
     darner_tracy::thread_name("darner-main");
     darner_tracy::wait_for_profiler();

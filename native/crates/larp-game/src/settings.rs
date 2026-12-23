@@ -458,7 +458,7 @@ pub const SETTINGS: &[Setting] = &[
         target: field(0x660, Kind::U32),
         // (Hustler, 12-12: up to 240 in the menu too, for frame generation's headroom; the launch's
         // LARP_FRAME_RATE already took any value. Added after the console's four, which keep their places.)
-        choices: &[c("20", 20.0), c("30", 30.0), c("40", 40.0), c("60", 60.0), c("120", 120.0), c("144", 144.0), c("240", 240.0)],
+        choices: &[c("20", 20.0), c("30", 30.0), c("40", 40.0), c("60", 60.0), c("120", 120.0), c("144", 144.0), c("240", 240.0), c("unlimited", 1000.0)],
         when: When::Now,
         env: Some("LARP_FRAME_RATE"),
     },
