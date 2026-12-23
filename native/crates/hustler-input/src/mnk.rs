@@ -2446,6 +2446,32 @@ fn eval_pad(
     }
 }
 
+/// How far keys push the sticks while a menu or the map is up, as the bits of 0.1 to 1. 0: `LARP_KEY_STICK_MENU` was not looked at yet.
+static KEY_STICK_MENU: AtomicU32 = AtomicU32::new(0);
+
+fn key_stick_menu() -> f32 {
+    if KEY_STICK_MENU.load(Relaxed) == 0 {
+        set_key_stick_menu(&std::env::var("LARP_KEY_STICK_MENU").unwrap_or_default());
+    }
+    f32::from_bits(KEY_STICK_MENU.load(Relaxed))
+}
+
+/// From now on, as `LARP_KEY_STICK_MENU` would say it. (Nothing is kept.)
+pub fn set_key_stick_menu(said: &str) {
+    KEY_STICK_MENU.store(menu_push(Some(said)).to_bits(), Relaxed);
+}
+
+/// Half a push where nothing is said, as in Darner: a full one moves the map past what is looked for.
+fn menu_push(said: Option<&str>) -> f32 {
+    said.and_then(|s| s.trim().parse::<f32>().ok()).filter(|f| f.is_finite()).map_or(0.5, |f| f.clamp(0.1, 1.0))
+}
+
+fn slowed_in_menus(pad: &mut PadState, times: f32) {
+    for stick in [&mut pad.left_x, &mut pad.left_y, &mut pad.right_x, &mut pad.right_y] {
+        *stick *= times;
+    }
+}
+
 fn positional_mode(wheel: bool, manual: bool, locked: bool, radio: bool) -> u8 {
     if wheel && !radio {
         1
@@ -2658,7 +2684,7 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
     if gameplay && !analog {
         gameplay_controls.blocked_triggers = m.triggers.held_over;
     }
-    let pad = eval_pad(
+    let mut pad = eval_pad(
         b,
         held,
         keys,
@@ -2671,6 +2697,9 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
         m.stick,
         gameplay_controls,
     );
+    if ui != UiMode::None || crate::mouselook::menu_or_paused().is_some() {
+        slowed_in_menus(&mut pad, key_stick_menu());
+    }
     Some(m.triggers.finish(pad, on_foot && !unlocked))
 }
 
@@ -2973,6 +3002,11 @@ mod tests {
         assert_eq!([up(b"W", Seat::None), up(b"WG", Seat::None)], [1.0, 0.3]);
         assert_eq!(up(b"WG", Seat::AircraftPilot), up(b"W", Seat::AircraftPilot));
         assert!(parse("MoveUp = W\nWalkScale = 0\n").is_err());
+    }
+
+    #[test]
+    fn keys_push_the_sticks_half_in_menus() {
+        assert_eq!([None, Some(""), Some("1"), Some("9"), Some("0")].map(menu_push), [0.5, 0.5, 1.0, 1.0, 0.1]);
     }
 
     #[test]
