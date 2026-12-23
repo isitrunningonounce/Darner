@@ -885,8 +885,8 @@ impl Programs {
             return Ok((first.code.clone(), Some(pixel)));
         };
         // A mesh program that hands on too much for its usual form: the one joined with this pixel program.
-        let mut forms = joined::forms(first.hash).filter(|_| mesh).peekable();
-        if forms.peek().is_none() {
+        let forms = if mesh { joined::of(pack, first.hash) } else { Vec::new() };
+        if forms.is_empty() {
             return Err(why);
         }
         let Pixel::Of(p) = &self.pixel else { return Err(why) };
@@ -894,8 +894,7 @@ impl Programs {
         let taken = values::taken(&pixel)?;
         // (One joined with another may fit it too, and hands on values nobody takes: its own has the fewest.)
         let mut own: Option<(usize, Code)> = None;
-        for form in forms {
-            let Some(code) = pack.joined(form, Stage::Mesh) else { continue };
+        for code in forms {
             let handed = values::handed_on(&code)?;
             if values::misfit(&handed, &taken, true).is_none() && own.as_ref().is_none_or(|o| handed.len() < o.0) {
                 own = Some((handed.len(), code));
@@ -2225,7 +2224,7 @@ pub(crate) mod tests {
         let pack = Arc::new(Pack::open(&real()).unwrap());
         let pipelines = Pipelines::new(&device, pack.clone(), 0).unwrap();
         let (mut asked, mut taken) = (std::collections::BTreeSet::new(), Vec::new());
-        for p in created::pipelines(Path::new(created::REAL)).unwrap() {
+        for p in created::pipelines(&created::real()).unwrap() {
             if asked.contains(&(p.mesh, p.pixel)) || !joined_only(&pack, &p) {
                 continue;
             }
@@ -2250,7 +2249,7 @@ pub(crate) mod tests {
         const OF_EACH_KIND: usize = 24;
         let device = chosen_device(false);
         let pack = Arc::new(Pack::open(&real()).unwrap());
-        let all = created::pipelines(Path::new(created::REAL)).unwrap();
+        let all = created::pipelines(&created::real()).unwrap();
         let has = |p: &&Pipeline| Programs::of(&pack, p, false).is_ok();
         let mut kinds: BTreeMap<String, Vec<(&Pipeline, bool)>> = BTreeMap::new();
         let mut sample: Vec<(&Pipeline, bool)> = Vec::new();
@@ -2317,7 +2316,7 @@ pub(crate) mod tests {
         let (part, of) = asked("HUSTLER_PART").split_once('/').map_or((1, 1), |(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap()));
         let device = chosen_device(true);
         let pack = Arc::new(Pack::open(&real()).unwrap());
-        let all = created::pipelines(Path::new(created::REAL)).unwrap();
+        let all = created::pipelines(&created::real()).unwrap();
         let mut alike: BTreeMap<Vec<u8>, Vec<&Pipeline>> = BTreeMap::new();
         for (n, p) in all.iter().enumerate().filter(|(_, p)| !(quad && p.compute.is_some()) && kind(p, quad).starts_with(&wanted)) {
             let by = match &*each {

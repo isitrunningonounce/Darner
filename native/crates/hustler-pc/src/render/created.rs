@@ -14,9 +14,11 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 
 use super::desc::{Graphics, Input, Pipeline, Stage};
 
-/// The list of this PC.
+/// The list of this PC (another one: `HUSTLER_TEST_LIST=<file>`).
 #[cfg(test)]
-pub(crate) const REAL: &str = r"WORK\Larp\cache-native\pipelines\created-pipelines.bin";
+pub(crate) fn real() -> std::path::PathBuf {
+    std::env::var_os("HUSTLER_TEST_LIST").map_or_else(|| r"WORK\Larp\cache-native\pipelines\created-pipelines.bin".into(), Into::into)
+}
 
 pub(super) const TAG: &[u8; 8] = b"VICPSOS1";
 /// The stages by their number in the file. The engine has no pipeline with one of the four between.

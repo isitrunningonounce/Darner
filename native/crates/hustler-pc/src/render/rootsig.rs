@@ -323,7 +323,6 @@ fn serialize(params: &Params, samplers: &[D3D12_STATIC_SAMPLER_DESC], flags: D3D
 #[cfg(test)]
 pub(crate) mod tests {
     use std::collections::{BTreeMap, HashMap};
-    use std::path::Path;
 
     use super::super::bindings::tests::{COMPUTE, Data, MESH, PIXEL, TABLE, VERTEX, full, tracing};
     use super::super::created;
@@ -624,7 +623,7 @@ pub(crate) mod tests {
             let (params, samplers, _) = read_back(&build(&[(stage, &program.bindings)], false).unwrap().bytes);
             // The program itself, and its joined forms, which have the same bindings.
             let joined: Vec<_> = match stage {
-                Stage::Mesh => super::super::joined::forms(hash).filter_map(|key| pack.joined(key, stage)).collect(),
+                Stage::Mesh => super::super::joined::of(&pack, hash),
                 _ => pack.joined(hash, stage).into_iter().collect(),
             };
             for (code, form) in joined.iter().map(|c| (c, "joined")).chain([(&program.code, "usual")]) {
@@ -655,7 +654,7 @@ pub(crate) mod tests {
         let device = crate::d3d::tests::device().expect("a D3D12 device");
         // The programs of a pipeline and whether it reads vertex buffers are all a signature depends on.
         let mut sets: BTreeMap<_, usize> = BTreeMap::new();
-        for p in created::pipelines(Path::new(created::REAL)).unwrap() {
+        for p in created::pipelines(&created::real()).unwrap() {
             let inputs = p.vertex.is_some() && p.graphics.as_ref().is_some_and(|g| !g.inputs.is_empty());
             *sets.entry((p.compute, p.mesh, p.vertex, p.pixel, inputs)).or_default() += 1;
         }
