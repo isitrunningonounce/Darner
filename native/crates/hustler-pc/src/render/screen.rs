@@ -20,6 +20,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{BOOL, Interface};
 
+use super::laid::Wanted;
 use super::slow::{self, On};
 use super::submit::lock;
 use super::textures::{Tex, Textures};
@@ -689,6 +690,8 @@ struct Pass {
     views: ID3D12DescriptorHeap,
     /// The pipelines for each format of a window: for the pictures, for a panel (true).
     made: Vec<((DXGI_FORMAT, bool), ID3D12PipelineState)>,
+    /// What the player wants of the picture.
+    wanted: fn() -> Wanted,
 }
 
 impl Pass {
@@ -696,7 +699,7 @@ impl Pass {
         let parameters = [
             D3D12_ROOT_PARAMETER1 {
                 ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
-                Anonymous: D3D12_ROOT_PARAMETER1_0 { Constants: D3D12_ROOT_CONSTANTS { Num32BitValues: 6, ..Default::default() } },
+                Anonymous: D3D12_ROOT_PARAMETER1_0 { Constants: D3D12_ROOT_CONSTANTS { Num32BitValues: 7, ..Default::default() } },
                 ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
             },
             // A panel's texels.
@@ -743,6 +746,7 @@ impl Pass {
                 signature: device.CreateRootSignature(0, bytes).map_err(err("the present's root signature"))?,
                 views: device.CreateDescriptorHeap(&heap).map_err(err("views for the present"))?,
                 made: Vec::new(),
+                wanted: Wanted::now,
             })
         }
     }
@@ -852,7 +856,9 @@ impl Pass {
             if let Some(over) = &laid.over {
                 what |= COVERED | if bright && !over.bright { OVER_IS_PLAIN } else { 0 };
             }
-            let constants = [slot, slot + 1, what, laid.white.to_bits(), (size[0] as f32).to_bits(), (size[1] as f32).to_bits()];
+            let wanted = (self.wanted)();
+            let [width, height] = size.map(|n| (n as f32).to_bits());
+            let constants = [slot, slot + 1, what, laid.white.to_bits(), width, height, wanted.times().to_bits()];
             list.SetDescriptorHeaps(&[Some(self.views.clone())]);
             list.SetGraphicsRootSignature(&self.signature);
             list.SetPipelineState(&pipeline);

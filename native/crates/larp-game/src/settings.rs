@@ -42,6 +42,8 @@ pub enum Target {
     /// The upscaled picture's sharpening (`larp_gpu::sharpen`): 0 off
     /// to 1.
     Sharpening,
+    /// How much brighter or darker the finished picture is under the interface, in EV: -2 to 2.
+    Exposure,
     /// Which sharpening filter runs on DLSS output (`larp_gpu::sharpen`):
     /// 0 AMD RCAS (default), 1 AMD CAS.
     Sharpener,
@@ -101,6 +103,7 @@ impl Target {
             Target::Upscaler => Some("DLSS where the card has it, else FSR"),
             Target::UpscalerScale => Some("performance"),
             Target::Sharpening => Some("0.2"),
+            Target::Exposure => Some("0.0 EV"),
             Target::RayReconstruction => Some("off"),
             Target::NeuralRendering => Some("off"),
             Target::NeuralRenderingScale => Some("100%"),
@@ -130,6 +133,7 @@ impl Target {
             | Target::FrameWarp
             | Target::Upscaler
             | Target::Sharpening
+            | Target::Exposure
             | Target::Sharpener
             | Target::RayReconstruction
             | Target::NeuralRendering
@@ -599,6 +603,30 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("100%", 1.0), c("75%", 0.75), c("50%", 0.5)],
         when: When::Now,
         env: None,
+    },
+    Setting {
+        key: "exposure",
+        page: Page::Picture,
+        label: "Exposure (EV)",
+        about: "Makes the finished picture brighter or darker, not the interface over it (-2.0 to +2.0 EV).",
+        target: Target::Exposure,
+        choices: &[
+            c("-2.0", -2.0),
+            c("-1.5", -1.5),
+            c("-1.0", -1.0),
+            c("-0.75", -0.75),
+            c("-0.5", -0.5),
+            c("-0.25", -0.25),
+            c("0.0", 0.0),
+            c("+0.25", 0.25),
+            c("+0.5", 0.5),
+            c("+0.75", 0.75),
+            c("+1.0", 1.0),
+            c("+1.5", 1.5),
+            c("+2.0", 2.0),
+        ],
+        when: When::Now,
+        env: Some("LARP_EXPOSURE"),
     },
     Setting {
         key: "frame_generation",

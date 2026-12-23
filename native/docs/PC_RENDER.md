@@ -552,10 +552,12 @@ HDR10 (ten bits a colour, PQ, BT.2020) until the program ends. Otherwise nothing
 makes, and it is told where a frame's simulation, its lists and its present begin and end. The frame's number goes from the tick over the turn of the
 frame heaps and the thread that draws to the one that feeds the card. The setting `reflex` (off, on, boost; `LARP_REFLEX`) counts at once. The log says
 how often and how long the driver slept, and how many presents had a tick's number.
+What the player wants of the finished picture stands in `laid.rs`, and the same draw does it. `exposure` multiplies the light of the engine's picture, on a
+screen in HDR in nits, on another one with a gamma of 2.2; the interface and the panels stay as they are.
 
 ### Panels
 
-`src/panels/`: how the game runs, in a corner of the picture (F9: how fast, all of it, off), and the player's settings (F10). Nothing of a panel is
+`src/panels/`: how the game runs, in a corner of the picture (F9: how fast, all of it, off), and the player's settings (F1, or F10). Nothing of a panel is
 drawn by the card but the panel itself: a thread of ours works out what it says (`page.rs`), Windows' own drawing makes a picture of it in ordinary
 memory (`paint.rs`), and the present lays that over the frame, texel for texel, from memory the card reads directly. A panel is painted anew when
 something on it changes, the figures four times a second. While none is open, that is a look at one number a frame, and the thread sleeps.

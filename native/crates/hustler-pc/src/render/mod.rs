@@ -54,6 +54,7 @@ pub(crate) mod hdr;
 mod hooks;
 pub(crate) mod kept;
 pub(crate) mod labels;
+pub(crate) mod laid;
 mod layouts;
 pub(crate) mod libraries;
 pub(crate) mod mapper;

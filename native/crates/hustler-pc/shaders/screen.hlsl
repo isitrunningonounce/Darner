@@ -10,6 +10,8 @@ cbuffer C : register(b0) {
     uint under, over, what;
     float white;
     float2 size;
+    // What the light of the picture is multiplied by; 1: it stays as it is.
+    float times;
 };
 SamplerState stretch : register(s0);
 
@@ -22,6 +24,11 @@ float4 corner(uint i : SV_VertexID) : SV_Position {
 float3 pq(float3 nits) {
     float3 p = pow(saturate(nits / 10000.0), 0.1593017578125);
     return pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), 78.84375);
+}
+
+float3 nits_of(float3 c) {
+    float3 p = pow(saturate(c), 1.0 / 78.84375);
+    return 10000.0 * pow(max(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p), 1.0 / 0.1593017578125);
 }
 
 float4 brought(float4 c, float white) {
@@ -39,6 +46,8 @@ float4 texel(float4 at : SV_Position) : SV_Target {
     float4 c = float4(picture.Load(int3(at.xy, 0)).rgb, 1.0);
     if (what & UNDER_IS_PLAIN)
         c = brought(c, white);
+    if (times != 1.0)
+        c.rgb = white > 0.0 ? pq(nits_of(c.rgb) * times) : pow(saturate(pow(max(c.rgb, 0.0), 2.2) * times), 1.0 / 2.2);
     if (what & COVERED) {
         Texture2D<float4> laid = ResourceDescriptorHeap[over];
         float4 i = laid.SampleLevel(stretch, at.xy / size, 0.0);

@@ -210,6 +210,76 @@ fn presents_go_round_with_few_lists_and_let_go_of_what_they_showed() {
     assert!(said.is_empty(), "{}", said.join(" | "));
 }
 
+/// The present's draw into a target of the test's own, which is read back.
+fn drawn(gpu: &Gpu, pass: &mut Pass, size: [u32; 2], format: DXGI_FORMAT, white: f32, under: &Tex, bright: bool, over: Option<&Tex>) -> Shot {
+    // SAFETY: a target of the test's with its view; lists run before anything goes.
+    unsafe {
+        let desc = D3D12_RESOURCE_DESC1 {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width: size[0].into(),
+            Height: size[1],
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: format,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            ..Default::default()
+        };
+        let device: ID3D12Device10 = gpu.device.cast().unwrap();
+        let mut target: Option<ID3D12Resource> = None;
+        let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+        device
+            .CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_RENDER_TARGET, None, None, None, &mut target)
+            .unwrap();
+        let target = target.unwrap();
+        let views = D3D12_DESCRIPTOR_HEAP_DESC { Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV, NumDescriptors: 1, ..Default::default() };
+        let views: ID3D12DescriptorHeap = gpu.device.CreateDescriptorHeap(&views).unwrap();
+        let view = views.GetCPUDescriptorHandleForHeapStart();
+        gpu.device.CreateRenderTargetView(&target, None, view);
+        let mut read = None;
+        let laid = Laid {
+            under: Part { texture: &under.resource, format: DXGI_FORMAT(under.format as i32), bright },
+            over: over.map(|o| Part { texture: &o.resource, format: DXGI_FORMAT(o.format as i32), bright: false }),
+            white,
+        };
+        gpu.run(|l| {
+            pass.draw(&gpu.device, l, 0, view, size, format, &laid).unwrap();
+            barrier(l, &target, Use::Target, Use::CopiedFrom);
+            read = Some(read_back(&gpu.device, l, &target).unwrap());
+        });
+        let (bytes, rows) = read.unwrap();
+        Shot { size, format, pitch: rows.RowPitch as usize, rows: mapped(&bytes).unwrap(), white }
+    }
+}
+
+/// The picture gets brighter as light does, on either kind of screen, and what lies over it stays as it is.
+#[test]
+fn the_picture_is_brighter_under_the_interface() {
+    let Some(gpu) = Gpu::get() else { return };
+    const SIZE: [u32; 2] = [16, 4];
+    let textures = Textures::new(&gpu.device).unwrap();
+    let grey = |x: u32, _: u32| 0xff00_0000 | (x * 16) * 0x01_0101;
+    let under = texture(&gpu, &textures, 0x100, SIZE, 28, grey);
+    let over = texture(&gpu, &textures, 0x200, SIZE, 28, |_, y| if y == 0 { 0xff30_60c0 } else { 0 });
+    let mut pass = Pass::new(&gpu.device).unwrap();
+    pass.wanted = || Wanted { exposure: 1.0 };
+    let shot = drawn(&gpu, &mut pass, SIZE, DXGI_FORMAT_R8G8B8A8_UNORM, 0.0, &under, false, Some(&over));
+    for x in 0..16 {
+        let want = ((f64::from(x * 16) / 255.0).powf(2.2) * 2.0).min(1.0).powf(1.0 / 2.2) * 255.0;
+        assert!(near(eight(at(&shot, x, 2)), [want.round() as i32; 3], 1), "{x}: {:x} for {want}", at(&shot, x, 2));
+        assert_eq!(at(&shot, x, 0), 0xff30_60c0, "the interface");
+    }
+    // White of 100 nits is one of 200.
+    let ten_bits = DXGI_FORMAT_R10G10B10A2_UNORM;
+    let shot = drawn(&gpu, &mut pass, SIZE, ten_bits, 100.0, &over, false, None);
+    let mut twice = Pass::new(&gpu.device).unwrap();
+    twice.wanted = || Wanted { exposure: 0.0 };
+    let want = drawn(&gpu, &mut twice, SIZE, ten_bits, 200.0, &over, false, None);
+    assert!(near(ten(at(&shot, 3, 0)), ten(at(&want, 3, 0)), 1), "{:?} for {:?}", ten(at(&shot, 3, 0)), ten(at(&want, 3, 0)));
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
+}
+
 /// On a screen in HDR: the engine's picture is made for it, the interface is not.
 #[test]
 fn an_interface_for_an_ordinary_screen_is_brought_to_a_bright_one() {

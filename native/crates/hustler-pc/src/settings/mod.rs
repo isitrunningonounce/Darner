@@ -96,6 +96,7 @@ fn meant(of: &Setting, text: &str) -> Option<f64> {
         Target::Field { .. } => text.parse::<u32>().ok().filter(|n| (1..=1000).contains(n)).map(f64::from),
         Target::DrawScale => part(text, 0.2, 1.5),
         Target::CrowdDensity | Target::TrafficDensity => part(text, 0.0, 1.5),
+        Target::Exposure if word != "off" => text.parse().ok().filter(|v| (-2.0..=2.0).contains(v)),
         // (As a number: how many pictures there are then for each the engine makes.)
         Target::FrameGeneration if text.parse::<u32>().is_ok() => match text.parse().unwrap_or(0) {
             0u32 => Some(0.0),
@@ -249,6 +250,7 @@ fn tell(o: &Opt) {
         // (The engine counts its time by the field; how long a frame really takes is the renderer's.)
         Target::Field { .. } if o.def.key == "frame_rate" => crate::render::frames::limit(value.map(|v| v.round() as u32)),
         Target::DisplayMode => crate::system::window::covers(value != Some(0.0)),
+        Target::Exposure => crate::render::laid::set_exposure(value.unwrap_or(0.0) as f32),
         Target::TextureDetail => engine::leave_out_levels(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => engine::first_person::set(value == Some(1.0)),
         Target::FirstPersonFov => engine::view_angle::set(value.map(|v| v as f32).filter(|&v| v > 0.0)),
@@ -697,6 +699,10 @@ mod tests {
             ("hdr", "true", Some(1.0)),
             ("upscaler", "off", Some(0.0)),
             ("first_person", "1", Some(1.0)),
+            ("exposure", "-0.3", Some(-0.3)),
+            ("exposure", "+0.5", Some(0.5)),
+            ("exposure", "off", Some(0.0)),
+            ("exposure", "3", None),
             ("frame_generation", "1", Some(1.0)),
             ("frame_generation", "4", Some(3.0)),
             ("frame_generation", "6x", Some(5.0)),
