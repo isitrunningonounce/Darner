@@ -957,12 +957,13 @@ mod full_card {
 /// players see a crash with no card error, or a black weapon-wheel
 /// background and a map that does not draw. Read every five seconds; shown
 /// once a run for the notice's 30 seconds. `DARNER_LOW_COMMIT_MB` sets the
-/// floor (2048 by default; 0 turns it off).
+/// floor (6144 by default: when 4096 would not be left after one, the memory guard puts
+/// compiles off and their draws are left out; 0 turns it off).
 mod low_commit {
     use super::{Boxes, Duration, Instant, NOTICE_FOR, paint_notice, painted};
 
     const EVERY: Duration = Duration::from_secs(5);
-    pub(super) const FLOOR_MB: u64 = 2048;
+    pub(super) const FLOOR_MB: u64 = 6144;
     pub(super) const LINES: [&str; 4] = [
         "WINDOWS IS ALMOST OUT OF MEMORY (COMMIT)",
         "THE GAME MAY CRASH, OR MENUS AND THE MAP BREAK",

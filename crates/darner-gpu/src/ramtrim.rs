@@ -248,7 +248,7 @@ pub(crate) fn soft_wanted(lines: Lines, free: u64, working_set: u64, armed: bool
 }
 
 /// `soft`: whether a new list of ranges is made now. `gone_through`: the
-/// last list has no range left; `took`: something was taken out of it;
+/// last list has no range left; `took`: enough was taken out of it to be worth another soon;
 /// `age_ms`: since it was made, `None` before the first list (made at once).
 /// A list is made again when it is `list_ms` old; sooner, `least_ms` after it
 /// was made, only when it is gone through and gave something. A list with
@@ -685,6 +685,8 @@ mod soft {
     /// gave something and is at least `LIST_LEAST_MS` old ([`list_due`]).
     const LIST_MS: u64 = 60_000;
     const LIST_LEAST_MS: u64 = 5_000;
+    /// The least bytes a list gives for the next to come that soon: its walk takes half a second.
+    const WORTH: u64 = 16 << 20;
     /// Title pages idle this many frames are cold; at most this many 64 KiB
     /// pages of them in one list (4 GiB).
     const TITLE_IDLE: u32 = 3_600;
@@ -768,7 +770,7 @@ mod soft {
         let now = crate::host::now_ms();
         let gone_through = state.at >= state.list.len();
         let age = state.made_at.map(|made| now.saturating_sub(made));
-        if list_due(gone_through, state.took > 0, age, LIST_MS, LIST_LEAST_MS) {
+        if list_due(gone_through, state.took >= WORTH, age, LIST_MS, LIST_LEAST_MS) {
             close_round(state);
             make_list(state);
             state.made_at = Some(now);

@@ -4,7 +4,9 @@
 //! mean time as a rate, as the performance panel has it), the frames over
 //! 50 ms and the longest; then the card's memory as last looked at
 //! (`crate::cardmem::last_figures`, no new look) and the process's private
-//! bytes (`crate::host::private_bytes`, one counter read).
+//! bytes (`crate::host::private_bytes`, one counter read). A second line has the
+//! PC's memory: what of the process is in it, what is free, the commit left, and
+//! what Windows read back from disk in the stretch ([`pages_read`]).
 //!
 //! Diagnostic only: nothing else reads it. Fed by the frame meter at each
 //! present ([`presented`]): an uncontended lock and a push; the figures are
@@ -68,7 +70,56 @@ pub(crate) fn presented(now: Instant, gap: Duration) {
     let memory = crate::cardmem::last_figures().map(|f| (f.used, f.budget));
     let private = crate::host::private_bytes();
     tracing::info!("{}", line(&mut gaps, took, memory, private));
+    if let Some(f) = crate::memguard::figures_now() {
+        static READ: Mutex<Option<u32>> = Mutex::new(None);
+        let read = pages_read();
+        let before = std::mem::replace(&mut *READ.lock().unwrap_or_else(|e| e.into_inner()), read);
+        let read = before.zip(read).map(|(before, now)| now.wrapping_sub(before));
+        tracing::info!("{}", memory_line(crate::ramtrim::working_set(), f.free_physical, f.physical, f.free_commit, read));
+    }
     overlays();
+}
+
+/// The heartbeat's second line: the PC's memory (bytes) and the pages `read` back from disk
+/// since the last line, if known.
+fn memory_line(working: u64, free: u64, all: u64, commit: u64, read: Option<u32>) -> String {
+    let read = read.map_or_else(|| "not known yet".to_owned(), |pages| format!("{} MB", (u64::from(pages) * 4096) >> 20));
+    format!(
+        "heartbeat memory: {} MB of the process in the PC's memory, {} of {} MB free, {} MB of commit left; read back from disk by Windows, all programs: {read}",
+        working >> 20,
+        free >> 20,
+        all >> 20,
+        commit >> 20,
+    )
+}
+
+/// The pages Windows has read from disk because a program touched them (hard faults; mapped
+/// files and the page file, all programs, since the PC started; wraps around). The process's
+/// own count is not to be had without a look at every process. `None` where the call fails.
+#[cfg(windows)]
+fn pages_read() -> Option<u32> {
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn NtQuerySystemInformation(class: i32, info: *mut core::ffi::c_void, len: u32, wrote: *mut u32) -> i32;
+    }
+    /// `SystemPerformanceInformation`, and `PageReadCount` in its answer, in words (looked up
+    /// on Windows 11 against the counter "Memory: Pages Input").
+    const CLASS: i32 = 2;
+    const PAGE_READ_COUNT: usize = 20;
+    // (Newer versions of Windows answer with more fields behind the older ones.)
+    let mut info = [0u64; 128];
+    let mut wrote = 0u32;
+    // SAFETY: a buffer of the size said, larger than any version's answer.
+    let status = unsafe {
+        NtQuerySystemInformation(CLASS, info.as_mut_ptr().cast(), size_of_val(&info) as u32, &mut wrote)
+    };
+    let word = info.get(PAGE_READ_COUNT / 2)?;
+    (status >= 0 && wrote as usize > PAGE_READ_COUNT * 4).then_some(*word as u32)
+}
+
+#[cfg(not(windows))]
+fn pages_read() -> Option<u32> {
+    None
 }
 
 /// Overlay programs whose libraries hook the presents from inside the process, by the
@@ -179,6 +230,17 @@ mod tests {
         assert_eq!(overlays_line(None, &["Steam overlay"]).as_deref(), Some("overlays: hooked into the game: Steam overlay"));
         assert_eq!(overlays_line(Some(&["Steam overlay"]), &["Steam overlay"]), None, "unchanged: no line");
         assert_eq!(overlays_line(Some(&["Steam overlay"]), &[]).as_deref(), Some("overlays: none hooked into the game now"));
+    }
+
+    #[test]
+    fn the_memory_line_says_what_was_read_back() {
+        let text = memory_line(4 << 30, 2 << 30, 16 << 30, 6 << 30, Some(512));
+        assert_eq!(
+            text,
+            "heartbeat memory: 4096 MB of the process in the PC's memory, 2048 of 16384 MB free, 6144 MB of commit left; \
+             read back from disk by Windows, all programs: 2 MB"
+        );
+        assert!(memory_line(0, 0, 0, 0, None).ends_with("not known yet"));
     }
 
     #[test]
