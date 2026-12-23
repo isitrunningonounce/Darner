@@ -21,6 +21,23 @@ pub const RIGHT_SHOULDER: u32 = 0x800;
 pub const LEFT_STICK: u32 = 0x1000;
 pub const RIGHT_STICK: u32 = 0x2000;
 
+/// The buttons an Xbox pad does not have, where the pad and the way it is read give them. They are ours, never the game's.
+///
+/// A PlayStation pad's Create (its touchpad's click is the game's View), and that click itself.
+pub const CREATE: u32 = 0x4000_0000;
+pub const TOUCHPAD: u32 = 0x2000_0000;
+/// The Xbox or PS button; an Xbox Series pad's Share, a DualSense's mute.
+pub const GUIDE: u32 = 0x0100_0000;
+pub const MISC: u32 = 0x0200_0000;
+/// The buttons on the back, as SDL names them: the upper one under each hand, then the lower.
+pub const PADDLE_R1: u32 = 0x0001_0000;
+pub const PADDLE_L1: u32 = 0x0002_0000;
+pub const PADDLE_R2: u32 = 0x0004_0000;
+pub const PADDLE_L2: u32 = 0x0008_0000;
+pub const EXTRA: u32 = GUIDE | MISC | PADDLE_R1 | PADDLE_L1 | PADDLE_R2 | PADDLE_L2;
+/// Taken off before the game reads the buttons.
+pub const OURS: u32 = CREATE | TOUCHPAD | EXTRA;
+
 /// The places Windows has for Xbox pads.
 pub(crate) const PADS: usize = 4;
 

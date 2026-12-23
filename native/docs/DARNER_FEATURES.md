@@ -19,7 +19,7 @@ tests pass, not that it was seen in the game. What other branches bring is named
 | Achievements: pictures, page, pins, pause menu entries | missing | `darner-hle` `achievements/{hub,icons,pause}.rs` |
 | Screenshot key (F12 or controls.ini's) | there | added here; not seen in the game yet. The menu's folder choice and the pad's button for it: missing |
 | Object detail distance held (LOD scale) | nat-hud | its settings commit names draw distance; whether the scale is held is not checked |
-| Switch, generic and Stadia pads (SDL3, HID) | missing | `gameinput/{sdl,generic,stadia}.rs` |
+| Switch, 8BitDo, generic and Stadia pads | there | added here: with `SDL3.dll` beside the program (or in the folder above) SDL reads every pad but Sony's, else XInput and our HID readers. SDL's start was tried on a PC without a pad; no such pad was tried. Without SDL these pads do not rumble, as in Darner |
 | Pad buttons bound anew, macros, pad hotkeys | nat-keys | `gameinput/{bindings,hotkeys}.rs` |
 | Vibration and trigger strength, Xbox impulse triggers | missing | `gameinput/{vibration,strength}.rs`, `impulse.rs` |
 | Trainer, with time and weather | nat-mods | `trainer.rs`, `trainer/`, `scripthook.rs`; `scene/natives.rs` here calls script natives already |

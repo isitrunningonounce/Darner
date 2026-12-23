@@ -26,6 +26,11 @@ fn lines(text: &str) -> HashMap<String, String> {
     text.trim_start_matches('\u{FEFF}').lines().filter_map(line).collect()
 }
 
+/// What Darner's file says for `name` (in small letters), if there is the file and the line.
+pub(crate) fn value(name: &str) -> Option<String> {
+    lines(&file()?.1).remove(name)
+}
+
 fn no_key(value: &str) -> bool {
     matches!(value.to_ascii_lowercase().as_str(), "none" | "unbound")
 }

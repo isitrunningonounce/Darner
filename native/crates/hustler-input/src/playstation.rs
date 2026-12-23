@@ -848,7 +848,7 @@ pub(super) fn release_report(
 }
 
 pub(super) use host::{pads_into, rumble, stop_rumble};
-use host::hid_paths;
+pub(super) use host::hid_paths;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -1731,7 +1731,7 @@ mod host {
     }
 
     /// The device paths of the HID devices present, without terminators.
-    pub(super) fn hid_paths() -> Vec<Vec<u16>> {
+    pub(in super::super) fn hid_paths() -> Vec<Vec<u16>> {
         let mut paths = Vec::new();
         // SAFETY: plain queries into buffers we own; the list is destroyed
         // before returning.

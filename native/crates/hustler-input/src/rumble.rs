@@ -6,7 +6,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::feedback::{Feedback, Motors};
 use crate::joined::{MotorTarget, motor_updates};
-use crate::{playstation, xinput};
+use crate::{pads, playstation, sdl};
 
 /// What the pads were told, or are to be told.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -56,7 +56,7 @@ pub(crate) fn strength_changed(feedback: Feedback) {
 
 fn tell(target: MotorTarget, motors: Motors) {
     match target {
-        MotorTarget::Host(place) => xinput::rumble(place, motors),
+        MotorTarget::Host(place) => pads::rumble(place, motors),
         MotorTarget::Hid(id) => playstation::rumble(id, motors),
     }
 }
@@ -95,6 +95,7 @@ pub(crate) fn stop() {
     for target in targets {
         tell(target, Motors::NONE);
     }
+    sdl::told();
 }
 
 /// What the motors are to do now: the low one, and the high one.

@@ -9,7 +9,7 @@ use larp_loader::LoadedImage;
 
 use crate::mnk::{self, PromptMode};
 use crate::pad::{LastInput, last_input};
-use crate::{BUILD, playstation, xinput};
+use crate::{BUILD, pads, playstation};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Choice {
@@ -62,7 +62,7 @@ pub(crate) unsafe fn install(image: &LoadedImage) {
         Choice::Always(style) => (vec![style], Box::new(move || Some(style))),
         Choice::Auto => (
             vec![Style::KeyCaps, Style::PlayStation],
-            Box::new(|| style(last_input(), playstation::present(), xinput::connected(), mnk::enabled())),
+            Box::new(|| style(last_input(), playstation::present(), pads::connected(), mnk::enabled())),
         ),
     };
     let Some(build) = larp_game::identify(BUILD) else {

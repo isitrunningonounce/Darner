@@ -1,0 +1,1265 @@
+//! Controllers that neither Windows shows as an Xbox pad nor [`crate::playstation`] reads: no-name USB pads, Logitech's in DirectInput mode,
+//! Nintendo's Switch Pro Controller over Bluetooth, 8BitDo's. Read through Windows' HID parser by the usages their descriptors give. No standard
+//! says which number is which button, so the layout goes by vendor; `LARP_PAD_BUTTONS` or the player's own map sets another. They do not
+//! rumble. Only where SDL does not read the pads ([`crate::sdl`]). (Darner's `gameinput/generic.rs`, GPL-3.0-or-later, whose axes and order
+//! of buttons come from a contributor's `gameinput/hid.rs`.)
+
+use crate::pad::{
+    A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PADDLE_L1, PADDLE_L2, PADDLE_R1, PADDLE_R2, PadState, RIGHT, RIGHT_SHOULDER,
+    RIGHT_STICK, UP, VIEW, X, Y,
+};
+
+/// The Generic Desktop page: the six axes X (0x30) to Rz (0x35), the hat
+/// switch, and the Start, Select and D-pad buttons some pads give.
+const GENERIC_DESKTOP: u16 = 0x01;
+const USAGE_X: u16 = 0x30;
+const AXES: usize = 6;
+const USAGE_HAT: u16 = 0x39;
+const USAGE_START: u16 = 0x3D;
+const USAGE_SELECT: u16 = 0x3E;
+const DESKTOP_BUTTONS: [(u16, u32); 6] = [
+    (USAGE_START, MENU),
+    (USAGE_SELECT, VIEW),
+    (0x90, UP),
+    (0x91, DOWN),
+    (0x92, RIGHT),
+    (0x93, LEFT),
+];
+/// The Simulation Controls page: Xbox pads over Bluetooth give their
+/// triggers as its Brake (left) and Accelerator (right), 0 to 1023.
+const SIMULATION: u16 = 0x02;
+const USAGE_BRAKE: u16 = 0xC5;
+const USAGE_ACCELERATOR: u16 = 0xC4;
+/// Left and right trigger, as [`Shape::pedals`] holds them.
+const PEDAL_USAGES: [u16; 2] = [USAGE_BRAKE, USAGE_ACCELERATOR];
+/// HID's button page: button 1 is usage 1, and so on.
+const BUTTON_PAGE: u16 = 0x09;
+/// The top-level collections of pads: joystick and gamepad (on the Generic
+/// Desktop page). Not the multi-axis controller (0x08), which 3D mice are.
+const PAD_USAGES: [u16; 2] = [0x04, 0x05];
+/// Controls only flight sticks, throttles and pedals have: the Simulation
+/// page's aileron, elevator, rudder and throttle, and the Generic Desktop
+/// slider and dial. A device with one is left out: its throttle or rudder
+/// rests away from the centre, and read as a stick it turns the camera or
+/// steers without letting go.
+const FLIGHT_USAGES: [(u16, u16); 6] = [
+    (SIMULATION, 0xB0),
+    (SIMULATION, 0xB8),
+    (SIMULATION, 0xBA),
+    (SIMULATION, 0xBB),
+    (GENERIC_DESKTOP, 0x36),
+    (GENERIC_DESKTOP, 0x37),
+];
+
+/// A flight stick's, throttle's or pedals' control ([`FLIGHT_USAGES`]).
+fn flight_usage(page: u16, usage: u16) -> bool {
+    FLIGHT_USAGES.contains(&(page, usage))
+}
+
+/// The connection ids of generic pads have this bit; those of Sony's pads
+/// do not.
+const ID: u64 = 1 << 63;
+
+/// Names of the axes, X to Rz.
+const AXIS_NAMES: [&str; AXES] = ["X", "Y", "Z", "Rx", "Ry", "Rz"];
+
+/// What each entry of a [`Layout`] presses: A, B, X, Y, the shoulders, the
+/// triggers (as the triggers, fully), View, Menu, the stick clicks, and up,
+/// down, left and right for pads that give their D-pad as buttons, then the
+/// extra buttons some pads have (an 8BitDo Ultimate 2's L4 / R4 and back
+/// buttons): the paddles R1, L1, R2, L2, ours for the controller bindings
+/// , never the title's.
+const TARGETS: [u32; 20] = [
+    A,
+    B,
+    X,
+    Y,
+    LEFT_SHOULDER,
+    RIGHT_SHOULDER,
+    0,
+    0,
+    VIEW,
+    MENU,
+    LEFT_STICK,
+    RIGHT_STICK,
+    UP,
+    DOWN,
+    LEFT,
+    RIGHT,
+    PADDLE_R1,
+    PADDLE_L1,
+    PADDLE_R2,
+    PADDLE_L2,
+];
+const LEFT_TRIGGER: usize = 6;
+const RIGHT_TRIGGER: usize = 7;
+
+/// A pad's buttons by HID number (1 the first, 0 none), in the order of
+/// [`TARGETS`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Layout([u16; 20]);
+
+impl Layout {
+    /// The PlayStation look-alikes most no-name pads are: 1 triangle
+    /// (north), 2 circle (east), 3 cross (south), 4 square (west), 5 L1, 6 R1,
+    /// 7 L2, 8 R2, 9 select, 10 start, 11 L3, 12 R3.
+    const PLAYSTATION: Layout = Layout([3, 2, 4, 1, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0, 0, 0, 0, 0, 0, 0]);
+    /// DirectInput's usual order (Logitech's pads): 1 west, 2 south, 3 east,
+    /// 4 north, the rest as above.
+    const DIRECTINPUT: Layout = Layout([2, 3, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0, 0, 0, 0, 0, 0, 0]);
+    /// Nintendo's Switch Pro Controller: 1 south (B), 2 east (A), 3 west
+    /// (Y), 4 north (X), then L, R, ZL, ZR, minus, plus and the sticks; by
+    /// position, as the console's pad has its buttons.
+    const NINTENDO: Layout = Layout([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0, 0, 0, 0, 0, 0, 0]);
+    /// Microsoft's Xbox pads over Bluetooth where XInput does not list them
+    /// (045E:0B13, Kotoma, 12-03): 1 A, 2 B, 4 X, 5 Y, 7 LB, 8 RB, 11 View,
+    /// 12 Menu, 14 and 15 the stick clicks; the triggers are axes
+    /// ([`SIMULATION`]).
+    const XBOX: Layout = Layout([1, 2, 4, 5, 7, 8, 0, 0, 11, 12, 14, 15, 0, 0, 0, 0, 0, 0, 0, 0]);
+    /// 8BitDo's pads in their Bluetooth / DirectInput mode (vendor 2DC8), as
+    /// an Ultimate 2C over Bluetooth (2DC8:301B, 16 buttons, a hat) sends
+    /// them: 1 A, 2 B, 4 X, 5 Y, 7 LB, 8 RB, 9 LT, 10 RT (with the analog
+    /// triggers), 11 View, 12 Menu, 13 Home, 14 and 15 the stick clicks, and
+    /// the back buttons R4 6 and L4 3 (as paddles R1 and L1); the D-pad is
+    /// the hat. Other models may differ: F1 > Controls > Map controller
+    /// buttons sets the pad's own.
+    const EIGHTBITDO: Layout = Layout([1, 2, 4, 5, 7, 8, 9, 10, 11, 12, 14, 15, 0, 0, 0, 0, 6, 3, 0, 0]);
+
+    /// The layout pads of this vendor have.
+    fn for_pad(vendor: u16) -> Layout {
+        match vendor {
+            0x046D => Layout::DIRECTINPUT,
+            0x057E => Layout::NINTENDO,
+            0x045E => Layout::XBOX,
+            0x2DC8 => Layout::EIGHTBITDO,
+            _ => Layout::PLAYSTATION,
+        }
+    }
+
+    /// `LARP_PAD_BUTTONS`: 12 button numbers, comma-separated, for A, B,
+    /// X, Y, LB, RB, LT, RT, View, Menu, LS, RS (0 for none), and 4 more for
+    /// up, down, left and right where the pad gives its D-pad as buttons, and
+    /// 4 more for the extra buttons: paddle R1, L1, R2, L2 (an 8BitDo Ultimate 2: R4, L4, PR, PL).
+    /// `None` for anything else.
+    fn parse(text: &str) -> Option<Layout> {
+        let numbers = text
+            .split(',')
+            .map(|n| n.trim().parse::<u16>().ok())
+            .collect::<Option<Vec<u16>>>()?;
+        if ![12, 16, 20].contains(&numbers.len()) {
+            return None;
+        }
+        let mut layout = [0; 20];
+        layout[..numbers.len()].copy_from_slice(&numbers);
+        Some(Layout(layout))
+    }
+
+    /// As `LARP_PAD_BUTTONS` would give it.
+    fn text(&self) -> String {
+        let end = if self.0[16..].iter().any(|&n| n != 0) {
+            20
+        } else if self.0[12..].iter().any(|&n| n != 0) {
+            16
+        } else {
+            12
+        };
+        let numbers: Vec<String> = self.0[..end].iter().map(u16::to_string).collect();
+        numbers.join(",")
+    }
+}
+
+/// A value's logical range, as a pad's descriptor gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Range {
+    min: i64,
+    max: i64,
+    /// Values below zero are possible: the raw bits are sign-extended.
+    signed: bool,
+    bits: u32,
+}
+
+impl Range {
+    /// The range of a value `bits` wide, `None` when it is empty. A maximum
+    /// below the minimum is an unsigned one whose top bit was taken for the
+    /// sign (255 in 8 bits given as -1, which some pads do): it reads as
+    /// unsigned.
+    fn new(min: i32, max: i32, bits: u16) -> Option<Range> {
+        let bits = u32::from(bits).clamp(1, 32);
+        let mask = (1i64 << bits) - 1;
+        let (mut min, mut max, mut signed) = (i64::from(min), i64::from(max), min < 0);
+        if max < min {
+            (min, max, signed) = (min & mask, max & mask, false);
+        }
+        (max > min).then_some(Range {
+            min,
+            max,
+            signed,
+            bits,
+        })
+    }
+
+    /// The value of these raw bits (HID's parser leaves the sign to us).
+    fn value(self, raw: u32) -> i64 {
+        let raw = i64::from(raw) & ((1i64 << self.bits) - 1);
+        if self.signed && raw >> (self.bits - 1) & 1 != 0 {
+            raw - (1i64 << self.bits)
+        } else {
+            raw
+        }
+    }
+
+    /// -1 to 1 across the range.
+    fn stick(self, value: i64) -> f32 {
+        let span = (self.max - self.min) as f64;
+        ((2.0 * (value - self.min) as f64 / span - 1.0) as f32).clamp(-1.0, 1.0)
+    }
+
+    /// 0 to 1 across the range.
+    fn trigger(self, value: i64) -> f32 {
+        let span = (self.max - self.min) as f64;
+        (((value - self.min) as f64 / span) as f32).clamp(0.0, 1.0)
+    }
+}
+
+/// What a pad's reports hold: the range of each axis it has (X to Rz) and
+/// of its hat switch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Shape {
+    axes: [Option<Range>; AXES],
+    hat: Option<Range>,
+    /// The left and right trigger as Brake and Accelerator ([`SIMULATION`]).
+    pedals: [Option<Range>; 2],
+    /// It has a flight stick's, throttle's or pedals' control ([`flight_usage`]).
+    flight: bool,
+}
+
+impl Shape {
+    /// "X Y Z Rz, hat".
+    fn describe(&self) -> String {
+        let mut names: Vec<&str> = AXIS_NAMES
+            .iter()
+            .zip(self.axes)
+            .filter_map(|(name, range)| range.map(|_| *name))
+            .collect();
+        if self.hat.is_some() {
+            names.push("hat");
+        }
+        if self.pedals[0].is_some() {
+            names.push("LT");
+        }
+        if self.pedals[1].is_some() {
+            names.push("RT");
+        }
+        if names.is_empty() {
+            "no axes".to_owned()
+        } else {
+            names.join(" ")
+        }
+    }
+}
+
+/// What a pad's reports said last: the raw value of each axis and of the
+/// hat, `None` until a report had it; the buttons held, by number; the
+/// Generic Desktop buttons held (Start, Select, the D-pad), by usage.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Raw {
+    axes: [Option<i64>; AXES],
+    hat: Option<i64>,
+    pedals: [Option<i64>; 2],
+    buttons: Vec<u16>,
+    desktop: Vec<u16>,
+}
+
+/// A hat switch's value as the D-pad: its first value up, then clockwise in
+/// eighths (in quarters for a four-way hat); anything outside its range
+/// (the null state of a pad at rest) is the centre.
+fn hat(range: Range, value: i64) -> u32 {
+    if value < range.min || value > range.max {
+        return 0;
+    }
+    let step = value - range.min;
+    let eighths = if range.max - range.min + 1 == 4 {
+        step * 2
+    } else {
+        step
+    };
+    match eighths {
+        0 => UP,
+        1 => UP | RIGHT,
+        2 => RIGHT,
+        3 => RIGHT | DOWN,
+        4 => DOWN,
+        5 => DOWN | LEFT,
+        6 => LEFT,
+        7 => LEFT | UP,
+        _ => 0,
+    }
+}
+
+/// The axes a pad holds at their centre at rest: all it has but Rx and Ry
+/// where they are the triggers (beside Z and Rz, in [`state`]).
+fn centred(shape: &Shape) -> [bool; AXES] {
+    let triggers = shape.axes[2].is_some() && shape.axes[5].is_some();
+    std::array::from_fn(|i| shape.axes[i].is_some() && !(triggers && (i == 3 || i == 4)))
+}
+
+/// Whether an axis that should rest at its centre is far from it in the
+/// first report that has it: a throttle, a pedal or a slider (a flight
+/// stick's, a wheel's) rather than a pad's stick. Such an axis is not read
+/// for that connection, so it cannot hold a stick or a trigger down.
+///
+/// A trigger axis (Rx or Ry beside Z and Rz) rests released, at its lower end;
+/// one first seen pressed by more than a quarter is a joystick's axis resting
+/// at its centre (a keypad's thumbstick shown as a virtual joystick does this),
+/// and is not read either: it would hold both triggers half down for good, and
+/// a pad held down keeps the mouse and keyboard from taking over.
+pub(super) fn off_centre(shape: &Shape, axis: usize, value: i64) -> bool {
+    let Some(range) = shape.axes[axis] else {
+        return false;
+    };
+    if centred(shape)[axis] { range.stick(value).abs() > 0.5 } else { range.trigger(value) > 0.25 }
+}
+
+/// The console pad a generic pad's last reports make. X and Y are the left
+/// stick. Z and Rz are the right one where the pad has both, and then Rx and
+/// Ry, if it has them, the triggers; else Rx and Ry are the right stick, and
+/// Z, if there, both triggers on one axis (as DirectInput gives an Xbox
+/// pad's: the left one above the centre, the right one below). Down is
+/// positive on the pad, up is here. The hat and the D-pad buttons are the
+/// D-pad; the trigger buttons press the triggers fully.
+pub(super) fn state(shape: &Shape, raw: &Raw, layout: &Layout) -> PadState {
+    let has = |i: usize| shape.axes[i].is_some();
+    let stick = |i: usize| Some(shape.axes[i]?.stick(raw.axes[i]?));
+    let trigger = |i: usize| Some(shape.axes[i]?.trigger(raw.axes[i]?));
+    let (right, (left_trigger, right_trigger)) = if has(2) && has(5) {
+        let triggers = (trigger(3).unwrap_or(0.0), trigger(4).unwrap_or(0.0));
+        ((stick(2), stick(5)), triggers)
+    } else {
+        let z = stick(2).unwrap_or(0.0);
+        ((stick(3), stick(4)), (z.max(0.0), (-z).max(0.0)))
+    };
+    let held = |n: u16| n != 0 && raw.buttons.contains(&n);
+    let mut buttons = shape.hat.zip(raw.hat).map_or(0, |(range, v)| hat(range, v));
+    for (&n, bit) in layout.0.iter().zip(TARGETS) {
+        if held(n) {
+            buttons |= bit;
+        }
+    }
+    for (usage, bit) in DESKTOP_BUTTONS {
+        if raw.desktop.contains(&usage) {
+            buttons |= bit;
+        }
+    }
+    let pressed = |n: u16| if held(n) { 1.0 } else { 0.0 };
+    let pedal = |i: usize| match (shape.pedals[i], raw.pedals[i]) {
+        (Some(range), Some(value)) => range.trigger(value),
+        _ => 0.0,
+    };
+    PadState {
+        buttons,
+        left_trigger: left_trigger.max(pressed(layout.0[LEFT_TRIGGER])).max(pedal(0)),
+        right_trigger: right_trigger.max(pressed(layout.0[RIGHT_TRIGGER])).max(pedal(1)),
+        left_x: stick(0).unwrap_or(0.0),
+        left_y: -stick(1).unwrap_or(0.0),
+        right_x: right.0.unwrap_or(0.0),
+        right_y: -right.1.unwrap_or(0.0),
+    }
+}
+
+/// The buttons mapped in F1 > Controls > MAP CONTROLLER BUTTONS (kept in
+/// `controls.ini` as `pad_buttons`, the order of `LARP_PAD_BUTTONS`).
+static MAPPED: std::sync::RwLock<Option<Layout>> = std::sync::RwLock::new(None);
+
+/// Sets the F1 map (`None` or unreadable: none); read by every pad's next report.
+pub(super) fn set_mapped(text: Option<&str>) {
+    let layout = text.filter(|t| !t.trim().is_empty()).and_then(Layout::parse);
+    *MAPPED.write().unwrap_or_else(std::sync::PoisonError::into_inner) = layout;
+}
+
+/// The F1 map as `LARP_PAD_BUTTONS` would give it, if there is one.
+pub(super) fn mapped_text() -> Option<String> {
+    MAPPED.read().unwrap_or_else(std::sync::PoisonError::into_inner).map(|l| l.text())
+}
+
+/// Twenty button numbers (0 none) in the order of `LARP_PAD_BUTTONS`, as its text.
+pub(super) fn text_of(numbers: &[u16; 20]) -> String {
+    Layout(*numbers).text()
+}
+
+/// `LARP_PAD_BUTTONS` as the environment gives it at the start: the layout,
+/// or `None` when unset; unreadable is warned about once and left out.
+fn from_env() -> Option<Layout> {
+    static SET: std::sync::OnceLock<Option<Layout>> = std::sync::OnceLock::new();
+    *SET.get_or_init(|| {
+        let text = std::env::var("LARP_PAD_BUTTONS").ok().filter(|t| !t.trim().is_empty())?;
+        let layout = Layout::parse(&text);
+        if layout.is_none() {
+            tracing::warn!(
+                text,
+                "LARP_PAD_BUTTONS: not 12, 16 or 20 button numbers; the pad's own layout is used"
+            );
+        }
+        layout
+    })
+}
+
+/// The layout for a pad of this vendor: `LARP_PAD_BUTTONS`'s when set
+/// (and readable), else F1's map, else the vendor's.
+fn layout(vendor: u16) -> Layout {
+    from_env()
+        .or_else(|| *MAPPED.read().unwrap_or_else(std::sync::PoisonError::into_inner))
+        .unwrap_or_else(|| Layout::for_pad(vendor))
+}
+
+pub(super) use host::{any_hat, count, held, pads};
+
+mod host {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{LazyLock, Mutex, PoisonError};
+    use std::time::Duration;
+
+    use windows_sys::Win32::Devices::HumanInterfaceDevice::{
+        HIDD_ATTRIBUTES, HIDP_CAPS, HIDP_STATUS_SUCCESS, HIDP_VALUE_CAPS, HidD_FreePreparsedData,
+        HidD_GetAttributes, HidD_GetPreparsedData, HidD_GetProductString, HidP_GetCaps,
+        HidP_GetUsageValue, HidP_GetUsages, HidP_GetValueCaps, HidP_Input, HidP_MaxUsageListLength,
+        PHIDP_PREPARSED_DATA,
+    };
+    use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadFile,
+    };
+
+    use crate::pads;
+    use crate::playstation::{Sony, hid_paths};
+    use super::{
+        AXES, AXIS_NAMES, BUTTON_PAGE, GENERIC_DESKTOP, ID, PAD_USAGES, PEDAL_USAGES,
+        PadState, Range, Raw, SIMULATION, Shape, USAGE_HAT, USAGE_X, flight_usage, layout,
+        off_centre, state,
+    };
+
+    /// How often to look for newly connected pads.
+    const SCAN: Duration = Duration::from_secs(2);
+
+    struct Pad {
+        /// This connection's: a pad that reconnects gets a new one.
+        id: u64,
+        path: Vec<u16>,
+        name: String,
+        shape: Shape,
+        raw: Raw,
+        /// `None` until the first report.
+        state: Option<PadState>,
+        /// The Stadia controller's ids: the Stadia reader's once STADIA
+        /// CONTROLLER is on (`LARP_HID_PADS`).
+        stadia: bool,
+    }
+
+    /// The open pads, in the order they were found.
+    static PADS: Mutex<Vec<Pad>> = Mutex::new(Vec::new());
+
+    fn lock() -> std::sync::MutexGuard<'static, Vec<Pad>> {
+        PADS.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Paths found to be no pad of ours (keyboards, mice, Sony's pads,
+    /// XInput's), not looked at again while they are present.
+    static OTHERS: Mutex<Vec<Vec<u16>>> = Mutex::new(Vec::new());
+
+    fn others() -> std::sync::MutexGuard<'static, Vec<Vec<u16>>> {
+        OTHERS.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The button numbers held on any generic pad now (for F1's map).
+    pub(in crate) fn held() -> Vec<u16> {
+        let mut all: Vec<u16> = lock().iter().flat_map(|pad| pad.raw.buttons.iter().copied()).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
+    /// How many generic pads are open.
+    pub(in crate) fn count() -> usize {
+        lock().len()
+    }
+
+    /// Whether an open generic pad has a hat (its D-pad, read as the D-pad already).
+    pub(in crate) fn any_hat() -> bool {
+        lock().iter().any(|pad| pad.shape.hat.is_some())
+    }
+
+    /// The open pads' latest states, oldest
+    /// connection first, without the pads yet to report; the first call
+    /// starts looking for them.
+    pub(in crate) fn pads() -> Vec<PadState> {
+        static STARTED: LazyLock<()> = LazyLock::new(|| {
+            let started = std::thread::Builder::new()
+                .name("generic pad scan".into())
+                .spawn(|| {
+                    loop {
+                        if pads::generic() {
+                            scan();
+                        }
+                        std::thread::sleep(SCAN);
+                    }
+                });
+            if let Err(error) = started {
+                tracing::warn!(%error, "no generic pads: the thread looking for them could not start");
+            }
+        });
+        LazyLock::force(&STARTED);
+        lock().iter().filter_map(|pad| pad.state).collect()
+    }
+
+    /// A device handle, closed when dropped.
+    struct Handle(HANDLE);
+
+    // SAFETY: a file handle any thread may use.
+    unsafe impl Send for Handle {}
+
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            // SAFETY: ours, closed once.
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    impl Handle {
+        /// The device at `path` (no terminator), with `access` (0 to ask it
+        /// about itself only).
+        fn open(path: &[u16], access: u32) -> Option<Handle> {
+            let mut name = path.to_vec();
+            name.push(0);
+            // SAFETY: a terminated path; no security attributes or template.
+            let handle = unsafe {
+                CreateFileW(
+                    name.as_ptr(),
+                    access,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    std::ptr::null(),
+                    OPEN_EXISTING,
+                    0,
+                    std::ptr::null_mut(),
+                )
+            };
+            (handle != INVALID_HANDLE_VALUE).then_some(Handle(handle))
+        }
+    }
+
+    /// A device's parser data, freed when dropped.
+    struct Parser(PHIDP_PREPARSED_DATA);
+
+    // SAFETY: read-only data the HID parser reads from any thread.
+    unsafe impl Send for Parser {}
+
+    impl Drop for Parser {
+        fn drop(&mut self) {
+            // SAFETY: ours, freed once.
+            unsafe { HidD_FreePreparsedData(self.0) };
+        }
+    }
+
+    impl Parser {
+        fn of(handle: &Handle) -> Option<Parser> {
+            let mut data = 0;
+            // SAFETY: an open device; the output is writable.
+            unsafe { HidD_GetPreparsedData(handle.0, &mut data) }.then_some(Parser(data))
+        }
+
+        /// The value of a usage of `page` in this report, `None` when the
+        /// report does not hold it (it is in another report).
+        fn value(&self, page: u16, usage: u16, report: &[u8]) -> Option<u32> {
+            let mut value = 0;
+            // SAFETY: this device's parser data and one of its reports.
+            let status = unsafe {
+                HidP_GetUsageValue(
+                    HidP_Input,
+                    page,
+                    0,
+                    usage,
+                    &mut value,
+                    self.0,
+                    report.as_ptr(),
+                    report.len() as u32,
+                )
+            };
+            (status == HIDP_STATUS_SUCCESS).then_some(value)
+        }
+
+        /// The buttons of `page` held in this report (`list` as long as
+        /// the most there can be), `None` when the report has none of them.
+        fn usages(&self, page: u16, report: &mut [u8], list: &mut [u16]) -> Option<Vec<u16>> {
+            if list.is_empty() {
+                return None;
+            }
+            let mut count = list.len() as u32;
+            // SAFETY: room for `count` usages; this device's parser data and
+            // one of its reports.
+            let status = unsafe {
+                HidP_GetUsages(
+                    HidP_Input,
+                    page,
+                    0,
+                    list.as_mut_ptr(),
+                    &mut count,
+                    self.0,
+                    report.as_mut_ptr(),
+                    report.len() as u32,
+                )
+            };
+            (status == HIDP_STATUS_SUCCESS).then(|| {
+                let mut held = list[..count as usize].to_vec();
+                held.sort_unstable();
+                held
+            })
+        }
+
+        /// The most buttons of `page` a report can hold.
+        fn buttons(&self, page: u16) -> usize {
+            // SAFETY: this device's parser data.
+            unsafe { HidP_MaxUsageListLength(HidP_Input, page, self.0) as usize }
+        }
+
+        /// The ranges of the axes and the hat the pad's input reports have.
+        fn shape(&self, caps: &HIDP_CAPS) -> Shape {
+            let mut count = caps.NumberInputValueCaps;
+            let mut values = vec![HIDP_VALUE_CAPS::default(); usize::from(count)];
+            // SAFETY: room for `count` capabilities; this device's parser data.
+            let status =
+                unsafe { HidP_GetValueCaps(HidP_Input, values.as_mut_ptr(), &mut count, self.0) };
+            let mut shape = Shape::default();
+            if status != HIDP_STATUS_SUCCESS {
+                return shape;
+            }
+            values.truncate(usize::from(count));
+            shape.flight = values.iter().any(|cap| {
+                // SAFETY: `IsRange` says which of the two the union holds.
+                let (first, last) = unsafe {
+                    if cap.IsRange {
+                        (cap.Anonymous.Range.UsageMin, cap.Anonymous.Range.UsageMax)
+                    } else {
+                        (cap.Anonymous.NotRange.Usage, cap.Anonymous.NotRange.Usage)
+                    }
+                };
+                (first..=last).any(|usage| flight_usage(cap.UsagePage, usage))
+            });
+            for cap in values
+                .iter()
+                .filter(|cap| cap.UsagePage == GENERIC_DESKTOP || cap.UsagePage == SIMULATION)
+            {
+                // SAFETY: `IsRange` says which of the two the union holds.
+                let (first, last) = unsafe {
+                    if cap.IsRange {
+                        (cap.Anonymous.Range.UsageMin, cap.Anonymous.Range.UsageMax)
+                    } else {
+                        (cap.Anonymous.NotRange.Usage, cap.Anonymous.NotRange.Usage)
+                    }
+                };
+                let Some(range) = Range::new(cap.LogicalMin, cap.LogicalMax, cap.BitSize) else {
+                    continue;
+                };
+                for usage in first..=last {
+                    if cap.UsagePage == SIMULATION {
+                        if let Some(i) = PEDAL_USAGES.iter().position(|&u| u == usage) {
+                            shape.pedals[i].get_or_insert(range);
+                        }
+                        continue;
+                    }
+                    let slot = match usage {
+                        USAGE_HAT => &mut shape.hat,
+                        _ if (USAGE_X..USAGE_X + AXES as u16).contains(&usage) => {
+                            &mut shape.axes[usize::from(usage - USAGE_X)]
+                        }
+                        _ => continue,
+                    };
+                    // The first one given, where a pad gives one twice.
+                    slot.get_or_insert(range);
+                }
+            }
+            shape
+        }
+    }
+
+    /// What the device at `path` is (one at a time, never kept: its size
+    /// does not matter).
+    #[allow(clippy::large_enum_variant)]
+    enum Found {
+        /// Not a generic pad: not looked at again while it is present.
+        Other,
+        /// Could not be asked (yet): asked again at the next scan.
+        Unknown,
+        Pad {
+            handle: Handle,
+            parser: Parser,
+            name: String,
+            vendor: u16,
+            product: u16,
+            input: usize,
+            shape: Shape,
+        },
+    }
+
+    fn look(path: &[u16]) -> Found {
+        // Asked about itself first, without read access, which keyboards and
+        // mice (that Windows keeps to itself) refuse.
+        let Some(query) = Handle::open(path, 0) else {
+            return Found::Unknown;
+        };
+        let mut attributes = HIDD_ATTRIBUTES {
+            Size: size_of::<HIDD_ATTRIBUTES>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: an open device and room for its attributes.
+        if !unsafe { HidD_GetAttributes(query.0, &mut attributes) } {
+            return Found::Unknown;
+        }
+        let (vendor, product) = (attributes.VendorID, attributes.ProductID);
+        // Sony's pads are the PlayStation reader's, the Stadia controller
+        // the Stadia reader's while it is on (`LARP_HID_PADS`).
+        if Sony::of(vendor, product).is_some()
+            || (crate::stadia::is_stadia_ids(vendor, product) && pads::stadia())
+        {
+            return Found::Other;
+        }
+        let Some(parser) = Parser::of(&query) else {
+            return Found::Unknown;
+        };
+        let mut caps = HIDP_CAPS::default();
+        // SAFETY: this device's parser data.
+        if unsafe { HidP_GetCaps(parser.0, &mut caps) } != HIDP_STATUS_SUCCESS {
+            return Found::Unknown;
+        }
+        if caps.UsagePage != GENERIC_DESKTOP
+            || !PAD_USAGES.contains(&caps.Usage)
+            || caps.InputReportByteLength == 0
+        {
+            return Found::Other;
+        }
+        let mut name = [0u16; 128];
+        // SAFETY: the buffer is as long as we say, in bytes.
+        let named = unsafe {
+            HidD_GetProductString(query.0, name.as_mut_ptr().cast(), size_of_val(&name) as u32)
+        };
+        let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+        let name = if named {
+            String::from_utf16_lossy(&name[..end])
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else {
+            String::new()
+        };
+        let shape = parser.shape(&caps);
+        if shape.flight {
+            tracing::info!(
+                name = %name,
+                id = %format!("{vendor:04X}:{product:04X}"),
+                "a flight stick, throttle or pedals: not read as a controller"
+            );
+            return Found::Other;
+        }
+        let Some(handle) = Handle::open(path, GENERIC_READ) else {
+            return Found::Unknown;
+        };
+        Found::Pad {
+            handle,
+            parser,
+            name,
+            vendor,
+            product,
+            input: usize::from(caps.InputReportByteLength),
+            shape,
+        }
+    }
+
+    /// Opens the pads not open yet, each with a reader thread.
+    fn scan() {
+        // F1 changed a variable ([`pads`]): the devices left to
+        // the other readers are looked at again, and a Stadia controller read
+        // here goes to its own reader once STADIA CONTROLLER is on.
+        static SEEN: AtomicU64 = AtomicU64::new(0);
+        let now = pads::generation();
+        if SEEN.swap(now, Ordering::Relaxed) != now {
+            others().clear();
+            if pads::stadia() {
+                lock().retain(|pad| !pad.stadia);
+            }
+        }
+        let paths = hid_paths();
+        others().retain(|path| paths.contains(path));
+        // A pad whose device is gone is forgotten, so it holds nothing down:
+        // a Bluetooth pad switched off can leave its read waiting for ever.
+        // Its reader ends at its next report, if one ever comes. (An empty
+        // list is a failed look, not every device gone: the keyboard is one.)
+        if paths.is_empty() {
+            return;
+        }
+        lock().retain(|pad| {
+            let present = paths.contains(&pad.path);
+            if !present {
+                tracing::info!(name = %pad.name, "generic pad gone");
+            }
+            present
+        });
+        for path in paths {
+            // XInput's own devices (`IG_` in the path) are XInput's.
+            let lower = String::from_utf16_lossy(&path).to_ascii_lowercase();
+            if lower.contains("ig_")
+                || lock().iter().any(|pad| pad.path == path)
+                || others().contains(&path)
+            {
+                continue;
+            }
+            let (handle, parser, name, vendor, product, input, shape) = match look(&path) {
+                Found::Other => {
+                    others().push(path);
+                    continue;
+                }
+                Found::Unknown => continue,
+                Found::Pad {
+                    handle,
+                    parser,
+                    name,
+                    vendor,
+                    product,
+                    input,
+                    shape,
+                } => (handle, parser, name, vendor, product, input, shape),
+            };
+            let layout = layout(vendor);
+            static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+            let id = ID | NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            let buttons = parser.buttons(BUTTON_PAGE);
+            tracing::info!(
+                path = %lower,
+                name = %name,
+                id = %format!("{vendor:04X}:{product:04X}"),
+                values = %shape.describe(),
+                buttons,
+                layout = %layout.text(),
+                "generic pad connected (LARP_PAD_BUTTONS sets another layout)"
+            );
+            lock().push(Pad {
+                id,
+                path: path.clone(),
+                name: format!("{name} ({vendor:04X}:{product:04X})"),
+                shape,
+                raw: Raw::default(),
+                state: None,
+                stadia: crate::stadia::is_stadia_ids(vendor, product),
+            });
+            let reader = Reader {
+                id,
+                handle,
+                parser,
+                input,
+                shape,
+                vendor,
+            };
+            if let Err(error) = std::thread::Builder::new()
+                .name("generic pad reader".into())
+                .spawn(move || reader.run())
+            {
+                lock().retain(|pad| pad.id != id);
+                tracing::warn!(%error, "could not start a generic pad reader");
+            }
+        }
+    }
+
+    /// What a reader needs to know about its pad.
+    struct Reader {
+        id: u64,
+        handle: Handle,
+        parser: Parser,
+        input: usize,
+        shape: Shape,
+        /// The layout is looked up on each report ([`layout`]), so F1's map applies at once.
+        vendor: u16,
+    }
+
+    impl Reader {
+        /// Reads reports until the pad goes away, then forgets it. These
+        /// pads may send a report only when something changes, so a quiet
+        /// pad keeps its state.
+        fn run(self) {
+            let mut report = vec![0u8; self.input];
+            let mut buttons = vec![0u16; self.parser.buttons(BUTTON_PAGE)];
+            let mut desktop = vec![0u16; self.parser.buttons(GENERIC_DESKTOP)];
+            let mut raw = Raw::default();
+            // The axes seen in a report yet, and those not read ([`off_centre`]).
+            let (mut seen, mut off) = ([false; AXES], [false; AXES]);
+            let why = loop {
+                let mut got = 0;
+                // SAFETY: a buffer as long as we say, read into while we wait.
+                let read = unsafe {
+                    ReadFile(
+                        self.handle.0,
+                        report.as_mut_ptr(),
+                        report.len() as u32,
+                        &mut got,
+                        std::ptr::null_mut(),
+                    )
+                };
+                if read == 0 {
+                    break "read failed";
+                }
+                if got == 0 {
+                    break "read nothing";
+                }
+                // HID's parser takes a report as long as the device's longest
+                // one; a shorter one (of another report id) is padded with zeros.
+                let got = (got as usize).min(report.len());
+                report[got..].fill(0);
+                let report = report.as_mut_slice();
+                for (i, range) in self.shape.axes.iter().enumerate() {
+                    if let Some(range) = range
+                        && let Some(value) = self.parser.value(GENERIC_DESKTOP, USAGE_X + i as u16, report)
+                    {
+                        let value = range.value(value);
+                        raw.axes[i] = Some(value);
+                        if !seen[i] {
+                            seen[i] = true;
+                            off[i] = off_centre(&self.shape, i, value);
+                            if off[i] {
+                                tracing::warn!(
+                                    axis = AXIS_NAMES[i],
+                                    "generic pad: an axis is not at its rest in the first report (a throttle, \
+                                     a pedal, or a joystick's axis where a trigger would be?); it is not \
+                                     read until the pad reconnects"
+                                );
+                            }
+                        }
+                    }
+                }
+                if let Some(range) = self.shape.hat
+                    && let Some(value) = self.parser.value(GENERIC_DESKTOP, USAGE_HAT, report)
+                {
+                    raw.hat = Some(range.value(value));
+                }
+                for (i, usage) in PEDAL_USAGES.into_iter().enumerate() {
+                    if let Some(range) = self.shape.pedals[i]
+                        && let Some(value) = self.parser.value(SIMULATION, usage, report)
+                    {
+                        raw.pedals[i] = Some(range.value(value));
+                    }
+                }
+                if let Some(held) = self.parser.usages(BUTTON_PAGE, report, &mut buttons) {
+                    raw.buttons = held;
+                }
+                if let Some(held) = self.parser.usages(GENERIC_DESKTOP, report, &mut desktop) {
+                    raw.desktop = held;
+                }
+                let mut read = raw.clone();
+                for (value, off) in read.axes.iter_mut().zip(off) {
+                    if off {
+                        *value = None;
+                    }
+                }
+                let state = state(&self.shape, &read, &layout(self.vendor));
+                let mut pads = lock();
+                let Some(pad) = pads.iter_mut().find(|pad| pad.id == self.id) else {
+                    break "forgotten";
+                };
+                pad.state = Some(state);
+                if pad.raw != raw {
+                    pad.raw = raw.clone();
+                }
+            };
+            let name = lock()
+                .iter()
+                .find(|pad| pad.id == self.id)
+                .map(|pad| pad.name.clone())
+                .unwrap_or_default();
+            tracing::info!(why, name = %name, "generic pad disconnected");
+            lock().retain(|pad| pad.id != self.id);
+        }
+    }
+
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn range(min: i32, max: i32, bits: u16) -> Range {
+        Range::new(min, max, bits).unwrap()
+    }
+
+    /// A DragonRise-style pad: X Y Z Rz 0..255, an eight-way hat 0..7.
+    fn dragonrise() -> Shape {
+        let byte = range(0, 255, 8);
+        Shape {
+            axes: [Some(byte), Some(byte), Some(byte), None, None, Some(byte)],
+            hat: Some(range(0, 7, 4)),
+            pedals: [None; 2],
+            flight: false,
+        }
+    }
+
+    fn at_rest() -> Raw {
+        Raw {
+            axes: [Some(128), Some(128), Some(128), None, None, Some(128)],
+            hat: Some(15),
+            pedals: [None; 2],
+            ..Raw::default()
+        }
+    }
+
+    #[test]
+    fn flight_controls_are_told_from_a_pads() {
+        // A HOTAS throttle's Throttle and Rudder, a stick's slider: left out.
+        assert!(flight_usage(SIMULATION, 0xBB) && flight_usage(SIMULATION, 0xBA));
+        assert!(flight_usage(GENERIC_DESKTOP, 0x36));
+        // A pad's sticks, hat and an Xbox pad's Brake and Accelerator: kept.
+        for usage in [USAGE_X, USAGE_X + 1, USAGE_X + 2, USAGE_X + 5, USAGE_HAT] {
+            assert!(!flight_usage(GENERIC_DESKTOP, usage));
+        }
+        assert!(!PEDAL_USAGES.iter().any(|&u| flight_usage(SIMULATION, u)));
+    }
+
+    #[test]
+    fn a_playstation_look_alike_reads_as_the_console_pad() {
+        let shape = dragonrise();
+        let mut raw = at_rest();
+        let pad = state(&shape, &raw, &Layout::PLAYSTATION);
+        assert_eq!(pad.buttons, 0);
+        assert!(pad.left_x.abs() < 0.01 && pad.right_y.abs() < 0.01);
+        assert_eq!((pad.left_trigger, pad.right_trigger), (0.0, 0.0));
+        // Cross, triangle, L1, L2, start; left stick up and left, right
+        // stick right; hat down-right.
+        raw.buttons = vec![1, 3, 5, 7, 10];
+        raw.axes = [Some(0), Some(0), Some(255), None, None, Some(128)];
+        raw.hat = Some(3);
+        let pad = state(&shape, &raw, &Layout::PLAYSTATION);
+        assert_eq!(pad.buttons, A | Y | LEFT_SHOULDER | MENU | RIGHT | DOWN);
+        assert_eq!((pad.left_x, pad.left_y, pad.right_x), (-1.0, 1.0, 1.0));
+        assert_eq!((pad.left_trigger, pad.right_trigger), (1.0, 0.0));
+    }
+
+    #[test]
+    fn an_xbox_pad_over_bluetooth_has_its_triggers_and_buttons() {
+        // 045E:0B13: X Y Z Rz 0..65535, a hat 1..8, Brake and Accelerator 0..1023.
+        let word = range(0, 65535, 16);
+        let shape = Shape {
+            axes: [Some(word), Some(word), Some(word), None, None, Some(word)],
+            hat: Some(range(1, 8, 4)),
+            pedals: [Some(range(0, 1023, 10)), Some(range(0, 1023, 10))],
+            flight: false,
+        };
+        assert_eq!(shape.describe(), "X Y Z Rz hat LT RT");
+        let layout = Layout::for_pad(0x045E);
+        let raw = Raw {
+            axes: [Some(32768), Some(32768), Some(32768), None, None, Some(32768)],
+            hat: Some(0),
+            pedals: [Some(1023), Some(0)],
+            // A, X, Y, RB, View, RS
+            buttons: vec![1, 4, 5, 8, 11, 15],
+            ..Raw::default()
+        };
+        let pad = state(&shape, &raw, &layout);
+        assert_eq!(pad.buttons, A | X | Y | RIGHT_SHOULDER | VIEW | RIGHT_STICK);
+        assert_eq!((pad.left_trigger, pad.right_trigger), (1.0, 0.0));
+        assert!(pad.right_x.abs() < 0.01);
+    }
+
+    #[test]
+    fn rx_and_ry_are_the_right_stick_without_z_and_rz() {
+        // A Switch Pro Controller over Bluetooth: X Y Rx Ry, 16 bits.
+        let word = range(0, 65535, 16);
+        let shape = Shape {
+            axes: [Some(word), Some(word), None, Some(word), Some(word), None],
+            hat: Some(range(0, 7, 4)),
+            pedals: [None; 2],
+            flight: false,
+        };
+        let raw = Raw {
+            axes: [Some(32768), Some(32768), None, Some(0), Some(65535), None],
+            hat: Some(8),
+            pedals: [None; 2],
+            buttons: vec![1, 4],
+            ..Raw::default()
+        };
+        let pad = state(&shape, &raw, &Layout::NINTENDO);
+        assert_eq!(pad.buttons, A | Y);
+        assert_eq!((pad.right_x, pad.right_y), (-1.0, -1.0));
+        assert!(pad.left_x.abs() < 0.01);
+    }
+
+    #[test]
+    fn z_alone_is_both_triggers_and_rx_ry_beside_z_rz_are_the_triggers() {
+        let signed = range(-32768, 32767, 16);
+        let shape = Shape {
+            axes: [
+                Some(signed),
+                Some(signed),
+                Some(signed),
+                Some(signed),
+                Some(signed),
+                None,
+            ],
+            hat: None,
+            pedals: [None; 2],
+            flight: false,
+        };
+        let mut raw = Raw {
+            axes: [Some(0), Some(0), Some(32767), Some(0), Some(0), None],
+            ..Raw::default()
+        };
+        let pad = state(&shape, &raw, &Layout::DIRECTINPUT);
+        assert!((pad.left_trigger - 1.0).abs() < 0.01 && pad.right_trigger == 0.0);
+        raw.axes[2] = Some(-32768);
+        let pad = state(&shape, &raw, &Layout::DIRECTINPUT);
+        assert!(pad.left_trigger == 0.0 && (pad.right_trigger - 1.0).abs() < 0.01);
+        // Z and Rz the right stick, Rx and Ry the triggers.
+        let byte = range(0, 255, 8);
+        let shape = Shape {
+            axes: [Some(byte); AXES],
+            hat: None,
+            pedals: [None; 2],
+            flight: false,
+        };
+        let raw = Raw {
+            axes: [Some(128), Some(128), Some(255), Some(255), Some(0), Some(0)],
+            ..Raw::default()
+        };
+        let pad = state(&shape, &raw, &Layout::DIRECTINPUT);
+        assert_eq!((pad.right_x, pad.right_y), (1.0, 1.0));
+        assert_eq!((pad.left_trigger, pad.right_trigger), (1.0, 0.0));
+    }
+
+    #[test]
+    fn hats_read_in_eighths_or_quarters_and_out_of_range_is_the_centre() {
+        let eight = range(0, 7, 4);
+        assert_eq!(hat(eight, 0), UP);
+        assert_eq!(hat(eight, 5), DOWN | LEFT);
+        assert_eq!(hat(eight, 8), 0);
+        assert_eq!(hat(eight, 15), 0);
+        // From 1, as some pads count.
+        let from_one = range(1, 8, 4);
+        assert_eq!(hat(from_one, 1), UP);
+        assert_eq!(hat(from_one, 8), LEFT | UP);
+        assert_eq!(hat(from_one, 0), 0);
+        let four = range(0, 3, 2);
+        assert_eq!(hat(four, 1), RIGHT);
+        assert_eq!(hat(four, 3), LEFT);
+    }
+
+    #[test]
+    fn ranges_read_signed_values_and_unsigned_maxima_given_as_negative() {
+        let signed = range(-128, 127, 8);
+        assert_eq!(signed.value(0xFF), -1);
+        assert_eq!(signed.value(0x80), -128);
+        assert_eq!(signed.stick(-128), -1.0);
+        // 255 in 8 bits given as -1.
+        let unsigned = range(0, -1, 8);
+        assert_eq!(
+            (unsigned.min, unsigned.max, unsigned.signed),
+            (0, 255, false)
+        );
+        assert_eq!(unsigned.value(0xFF), 255);
+        assert_eq!(unsigned.stick(255), 1.0);
+        let word = range(0, -1, 16);
+        assert_eq!(word.max, 65535);
+        // Empty ranges are no range.
+        assert_eq!(Range::new(5, 5, 8), None);
+        // Bits beyond the value's are not its.
+        assert_eq!(range(0, 255, 8).value(0x1FF), 255);
+    }
+
+    #[test]
+    fn the_button_layout_can_be_set() {
+        assert_eq!(
+            Layout::parse(" 2, 3,1,4,5,6,7,8,9,10,11,12"),
+            Some(Layout::DIRECTINPUT)
+        );
+        let dpad = Layout::parse("3,2,4,1,5,6,7,8,9,10,11,12,13,14,15,16").unwrap();
+        assert_eq!(dpad.text(), "3,2,4,1,5,6,7,8,9,10,11,12,13,14,15,16");
+        assert_eq!(Layout::PLAYSTATION.text(), "3,2,4,1,5,6,7,8,9,10,11,12");
+        assert_eq!(Layout::parse("1,2,3"), None);
+        assert_eq!(Layout::parse("a,b,c,d,e,f,g,h,i,j,k,l"), None);
+        assert_eq!(Layout::parse(""), None);
+        // D-pad buttons.
+        let raw = Raw {
+            buttons: vec![13, 16],
+            ..Raw::default()
+        };
+        assert_eq!(state(&Shape::default(), &raw, &dpad).buttons, UP | RIGHT);
+        // 0 is no button.
+        let none = Layout::parse("0,0,0,0,0,0,0,0,0,0,0,0").unwrap();
+        assert_eq!(state(&Shape::default(), &raw, &none).buttons, 0);
+        // The extra buttons as paddles (an 8BitDo Ultimate 2's R4, L4, PR, PL).
+        let extra = Layout::parse("3,2,4,1,5,6,7,8,9,10,11,12,0,0,0,0,18,17,20,19").unwrap();
+        assert_eq!(extra.text(), "3,2,4,1,5,6,7,8,9,10,11,12,0,0,0,0,18,17,20,19");
+        let raw = Raw { buttons: vec![3, 17, 20], ..Raw::default() };
+        assert_eq!(state(&Shape::default(), &raw, &extra).buttons, A | PADDLE_L1 | PADDLE_R2);
+        assert_eq!(state(&Shape::default(), &raw, &extra).buttons & !crate::pad::OURS, A);
+    }
+
+    #[test]
+    fn axes_resting_away_from_the_centre_are_not_sticks() {
+        // A flight stick: X Y Z (throttle, at its bottom) Rz (twist).
+        let shape = dragonrise();
+        assert!(off_centre(&shape, 2, 0));
+        assert!(off_centre(&shape, 2, 255));
+        assert!(!off_centre(&shape, 2, 128));
+        assert!(!off_centre(&shape, 0, 140));
+        // Rx and Ry beside Z and Rz are triggers: at rest at an end.
+        let byte = range(0, 255, 8);
+        let six = Shape {
+            axes: [Some(byte); AXES],
+            hat: None,
+            pedals: [None; 2],
+            flight: false,
+        };
+        assert!(!off_centre(&six, 3, 0) && !off_centre(&six, 4, 0));
+        assert!(off_centre(&six, 5, 0));
+        // A joystick's Rx and Ry rest at their centre: half-pressed triggers, not read.
+        assert!(off_centre(&six, 3, 128) && off_centre(&six, 4, 127));
+        assert!(!off_centre(&six, 3, 40));
+        // Without Z and Rz, Rx and Ry are the right stick.
+        let mut four = six;
+        four.axes[2] = None;
+        four.axes[5] = None;
+        assert!(off_centre(&four, 3, 0));
+        // An axis the pad does not have is never off.
+        assert!(!off_centre(&four, 2, 0));
+    }
+
+    #[test]
+    fn the_f1_map_comes_before_the_vendors_and_can_be_taken_away() {
+        let mut n = [0u16; 20];
+        n[..12].copy_from_slice(&[2, 3, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+        let text = text_of(&n);
+        assert_eq!(text, "2,3,1,4,5,6,7,8,9,10,11,12");
+        set_mapped(Some(&text));
+        assert_eq!(mapped_text().as_deref(), Some(text.as_str()));
+        assert_eq!(*MAPPED.read().unwrap(), Some(Layout::DIRECTINPUT));
+        set_mapped(Some("nonsense"));
+        assert_eq!(mapped_text(), None);
+        set_mapped(None);
+        assert_eq!(mapped_text(), None);
+    }
+
+    #[test]
+    fn layouts_by_vendor() {
+        assert_eq!(Layout::for_pad(0x0079), Layout::PLAYSTATION);
+        assert_eq!(Layout::for_pad(0x046D), Layout::DIRECTINPUT);
+        assert_eq!(Layout::for_pad(0x057E), Layout::NINTENDO);
+        assert_eq!(Layout::for_pad(0x2DC8), Layout::EIGHTBITDO);
+        assert_eq!(Layout::EIGHTBITDO.text(), "1,2,4,5,7,8,9,10,11,12,14,15,0,0,0,0,6,3,0,0");
+        // An Ultimate 2C's R4 (6) and L4 (3) are paddles, not face buttons.
+        let raw = Raw { buttons: vec![6, 3], ..Raw::default() };
+        assert_eq!(state(&Shape::default(), &raw, &Layout::EIGHTBITDO).buttons, PADDLE_R1 | PADDLE_L1);
+    }
+
+    #[test]
+    fn desktop_buttons_are_start_select_and_the_d_pad() {
+        let raw = Raw {
+            desktop: vec![USAGE_START, 0x90, 0x93],
+            ..Raw::default()
+        };
+        assert_eq!(
+            state(&Shape::default(), &raw, &Layout::PLAYSTATION).buttons,
+            MENU | UP | LEFT
+        );
+    }
+}

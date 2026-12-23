@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 
 use crate::joined::{AutoHid, MotorTarget, any_pressed, joined_input, select_host_pads};
 use crate::keys::{self, Kept, Keys};
-use crate::pad::{LastInput, PADS, PadState, fallback, note_input, with_keys};
+use crate::pad::{LastInput, OURS, PADS, PadState, fallback, note_input, with_keys};
 use crate::script::Scripted;
-use crate::{menumouse, mnk, playstation, rumble, xinput};
+use crate::{menumouse, mnk, pads, playstation, rumble};
 
 /// The game's window is in front. Until a frame has looked it counts as if it were.
 static FOCUSED: AtomicBool = AtomicBool::new(true);
@@ -84,7 +84,9 @@ struct Reader {
     began: Instant,
     script: Option<Scripted>,
     auto: AutoHid,
-    /// What the Xbox pads read, by their places.
+    /// What the Xbox pads read last, by their places in Windows.
+    xbox: [Option<PadState>; PADS],
+    /// What they and those beside them read, by our places.
     pads: [Option<PadState>; PADS],
     /// What the PlayStation pads read, by their numbers.
     reports: Vec<(u64, PadState)>,
@@ -112,6 +114,7 @@ impl Reader {
             began: Instant::now(),
             script,
             auto: AutoHid::default(),
+            xbox: [None; PADS],
             pads: [None; PADS],
             reports: Vec::new(),
             motors: Vec::new(),
@@ -147,7 +150,7 @@ impl Reader {
 
     /// The game's part of what the pads read, nothing while something of ours has the input (`out`).
     fn game_pad(&mut self, out: bool, all: PadState) -> PadState {
-        let buttons = self.buttons.pass_buttons(out, all.buttons);
+        let buttons = self.buttons.pass_buttons(out, all.buttons & !OURS);
         if out { PadState::REST } else { PadState { buttons, ..all } }
     }
 }
@@ -172,7 +175,7 @@ pub(crate) fn next() -> Keys {
     if let Some(script) = &mut reader.script {
         script.advance(Instant::now(), made, world);
     }
-    xinput::read(&mut reader.pads);
+    reader.pads = pads::read(&mut reader.xbox);
     let now = reader.began.elapsed().as_micros() as u64;
     let Pads { all, used } = reader.pads(playstation::mode(), focused, now, playstation::pads_into);
     rumble::route(&reader.motors);
@@ -353,7 +356,7 @@ mod tests {
             return;
         }
         begin(None);
-        xinput::start();
+        crate::xinput::start();
         rumble::start();
         let mut times: Vec<_> = (0..1000)
             .map(|_| {

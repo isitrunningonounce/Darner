@@ -2,7 +2,7 @@
 //!
 //! The engine read its pads and its keyboard through the console's library. Here the engine's functions that did so are ours ([`engine`]): they
 //! give it one pad, which all pads, keys and mouse are together, and the keyboard's keys, all read once as a frame begins ([`frame`]). Pads
-//! are read through XInput ([`xinput`]) or, Sony's, directly ([`playstation`]); keys and mouse become a pad by the player's `bindings.ini`
+//! are read through SDL or XInput ([`pads`]) or, Sony's, directly ([`playstation`]); keys and mouse become a pad by the player's `bindings.ini`
 //! ([`mnk`]), and where the game can take them as they are it gets them so: the camera ([`mouselook`]), the menus and the map
 //! ([`menumouse`]), driving ([`vehicle`]), and actions that no pad has a button for ([`native_actions`]).
 //!
@@ -12,6 +12,7 @@ mod controls_ini;
 mod engine;
 mod feedback;
 mod frame;
+mod generic;
 mod haptics;
 mod joined;
 mod keys;
@@ -20,6 +21,7 @@ pub mod mnk;
 mod mouselook;
 mod native_actions;
 pub mod pad;
+pub mod pads;
 mod playstation;
 #[cfg(test)]
 mod program_tests;
@@ -27,6 +29,8 @@ mod prompts;
 mod ps5_trigger;
 mod rumble;
 mod script;
+mod sdl;
+mod stadia;
 mod touchpad;
 mod vehicle;
 mod xinput;
@@ -84,7 +88,7 @@ pub unsafe fn install(base: usize, host: Host) -> Result<(), String> {
     // The engine's functions being ours now, this is the first time.
     let _ = HOST.set(host);
     frame::begin(script::load());
-    xinput::start();
+    pads::start();
     rumble::start();
     // SAFETY: the caller's promise; each compares the program's code before it changes any.
     unsafe {
