@@ -3089,6 +3089,12 @@ impl<'a> Lower<'a> {
         let mut s = Shader::new(x.native.stage == HwStage::Ps);
         s.inputs = x.inputs.clone();
         s.outputs = x.outputs.clone();
+        if x.native.stage == HwStage::Ms {
+            s.handed = super::handed::kept(&s.outputs);
+        }
+        if let Some(inputs) = s.pixel.then(|| super::handed::read_alone(&s.inputs)).flatten() {
+            (s.inputs, s.read_alone) = (inputs, true);
+        }
         let quad_mask = s.pixel && QUAD_MASK.get();
         if quad_mask && !s.inputs.iter().any(|e| e.kind == 3) {
             // (in a row of its own after the program's)
@@ -4449,6 +4455,11 @@ impl<'a> Lower<'a> {
             (r == u32::from(row) && channel >= e.col && channel < e.col + e.cols)
                 .then(|| (id, channel - e.col))
         })
+    }
+
+    /// The inputs as the console's program declares them, by which halves of a dword are found; also where only those read are kept.
+    fn declared_inputs(&self) -> &[SigElement] {
+        if self.s.read_alone { &self.x.inputs } else { &self.s.inputs }
     }
 
     fn load_input(&mut self, id: usize, col: u8) -> Val {
@@ -7034,7 +7045,8 @@ impl<'a> Lower<'a> {
         // never reached: they come down to the lane count when the outputs
         // do not fit.
         use super::container::{MESH_OUTPUT_LIMIT, mesh_output_bytes};
-        let (outputs, prims) = (&self.s.outputs, &self.s.prims);
+        let outputs = self.s.handed.as_ref().map_or(&self.s.outputs, |h| &h.0);
+        let prims = &self.s.prims;
         let fits = |m: super::shader::Mesh| {
             mesh_output_bytes(outputs, prims, m.max_vertices, m.max_primitives) <= MESH_OUTPUT_LIMIT
         };
@@ -14163,7 +14175,7 @@ impl<'a> Lower<'a> {
                 .find(|i| i.row == attribute.row && i.fp16)
                 .map(|i| {
                     let packs = if i.pack2 {
-                        input_packs(&self.x.native.io, &self.s.inputs)
+                        input_packs(&self.x.native.io, self.declared_inputs())
                     } else {
                         Vec::new()
                     };
@@ -14192,7 +14204,7 @@ impl<'a> Lower<'a> {
                 // per dword (`packed_half`); the host's are 32-bit floats.
                 let half = |l: &mut Self, h: u8| -> Result<Option<V>, Why> {
                     let src = if pack2 {
-                        packed_half(&l.s.inputs, &packs, attribute.row, h)
+                        packed_half(l.declared_inputs(), &packs, attribute.row, h)
                     } else {
                         h.is_multiple_of(2).then_some((attribute.row, h / 2))
                     };
@@ -16188,6 +16200,13 @@ impl<'a> Lower<'a> {
                     .op(c, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x]);
                 x = self.as_int(f);
             }
+            let mut place = id;
+            if let Some((kept, places)) = self.s.handed.as_ref().filter(|_| !primitive) {
+                match places[id] {
+                    Some(at) if col < kept[at].cols => place = at,
+                    _ => continue,
+                }
+            }
             let el = &mut elements(self, primitive)[id];
             el.usage |= 1 << col;
             let (suffix, x) = match el.comp {
@@ -16202,7 +16221,7 @@ impl<'a> Lower<'a> {
                 _ => (".i32", x),
             };
             let mut args = vec![
-                self.s.m.i32(id as u32),
+                self.s.m.i32(place as u32),
                 self.s.m.i32(0),
                 self.s.m.i8(col),
                 x,

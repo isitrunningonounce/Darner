@@ -337,6 +337,10 @@ pub(crate) struct Shader {
     pub pixel: bool,
     pub inputs: Vec<SigElement>,
     pub outputs: Vec<SigElement>,
+    /// A mesh program that hands on only part of `outputs`: those, and where each of `outputs` went ([`super::handed`]).
+    pub handed: Option<(Vec<SigElement>, super::handed::Places)>,
+    /// A pixel program whose `inputs` are only those it reads.
+    pub read_alone: bool,
     /// A mesh shader's per-primitive outputs.
     pub prims: Vec<SigElement>,
     /// A mesh shader (`threads` is its thread-group size).
@@ -438,6 +442,8 @@ impl Shader {
             pixel,
             inputs: Vec::new(),
             outputs: Vec::new(),
+            handed: None,
+            read_alone: false,
             prims: Vec::new(),
             mesh: None,
             geometry: None,
@@ -849,6 +855,26 @@ impl Shader {
 
     /// The finished container.
     pub fn finish(mut self) -> Vec<u8> {
+        if self.read_alone {
+            super::handed::closed_up(&mut self.inputs);
+        }
+        if self.pixel {
+            // Elements in one register have one mode (the validator's rule): one that is not read takes that of one that is.
+            for i in 0..self.inputs.len() {
+                let e = &self.inputs[i];
+                if e.usage == 0 && e.row.is_some() {
+                    let read = self.inputs.iter().find(|o| o.row == e.row && o.usage != 0).map(|o| o.interp);
+                    self.inputs[i].interp = read.unwrap_or(e.interp);
+                }
+            }
+        }
+        // (before anything names an output by its place)
+        if let Some((mut kept, places)) = self.handed.take() {
+            for (e, at) in self.outputs.iter().zip(&places).filter_map(|(e, at)| Some((e, (*at)?))) {
+                kept[at].usage = e.usage & ((1 << kept[at].cols) - 1);
+            }
+            self.outputs = kept;
+        }
         let ud_size = (self.user_data * 4).next_multiple_of(16);
         self.fix_user_data_size(ud_size);
         // `DARNER_FAST_FP` (`super::fast_fp`): `fast` where the writer may, the

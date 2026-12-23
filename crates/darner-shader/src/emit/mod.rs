@@ -106,6 +106,7 @@ pub use by_hash::{code_key, rules_for};
 pub mod sites;
 mod container;
 mod counted;
+pub mod handed;
 #[cfg(any(feature = "host", all(test, windows)))]
 pub mod host;
 mod lower;
@@ -393,11 +394,22 @@ pub fn rooted_constants() -> bool {
     asked.unwrap_or_else(host_nvidia)
 }
 
+static NO_LISTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// For a host that binds constant views as root constant buffers but no lists (the native port): [`rooted_lists`] is off
+/// in this process, whatever the environment says.
+pub fn set_no_root_lists() {
+    NO_LISTS.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// `DARNER_ROOT_LISTS` (on; `0` off), with [`rooted_constants`]: the lists that name the views of
 /// the tables a program reads at fixed places ([`SLOT_TABLES`]) are bound as root constant
 /// buffers too ([`WHOLE_LIST`]), so a view's slot and the bytes it begins early by are
 /// constants and not memory reads before each access. Part of the translation ([`crate::SWITCHES`]).
 pub fn rooted_lists() -> bool {
+    if NO_LISTS.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("DARNER_ROOT_LISTS").map_or(true, |v| v.trim() != "0"))
 }
