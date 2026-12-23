@@ -82,7 +82,7 @@ fn text(from: &str) -> Option<Text> {
 }
 
 /// Why it did not work, with the driver's answer if it gave one.
-struct Refused(String, i32);
+pub(super) struct Refused(pub(super) String, i32);
 
 impl<T: Into<String>> From<T> for Refused {
     fn from(why: T) -> Refused {
@@ -91,10 +91,10 @@ impl<T: Into<String>> From<T> for Refused {
 }
 
 /// The driver's functions, by their numbers.
-struct Driver(unsafe extern "C" fn(u32) -> *const c_void);
+pub(super) struct Driver(unsafe extern "C" fn(u32) -> *const c_void);
 
 impl Driver {
-    fn load() -> Result<Driver, Refused> {
+    pub(super) fn load() -> Result<Driver, Refused> {
         // SAFETY: the driver's library from Windows' folder, for good; its one export has this signature.
         unsafe {
             let library = LoadLibraryExW(w!("nvapi64.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).map_err(|e| format!("nvapi64.dll: {e}"))?;
@@ -110,7 +110,7 @@ impl Driver {
     ///
     /// # Safety
     /// `F` is the type of a pointer to it.
-    unsafe fn get<F: Copy>(&self, id: u32) -> Result<F, Refused> {
+    pub(super) unsafe fn get<F: Copy>(&self, id: u32) -> Result<F, Refused> {
         const { assert!(size_of::<F>() == size_of::<*const c_void>()) };
         // SAFETY: the driver's question for its own functions, and the caller's word for the type.
         unsafe {

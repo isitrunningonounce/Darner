@@ -23,7 +23,7 @@ use windows::core::{BOOL, Interface};
 use super::slow::{self, On};
 use super::submit::lock;
 use super::textures::{Tex, Textures};
-use super::{frames, pictures};
+use super::{frames, pictures, reflex};
 use crate::d3d::err;
 use crate::panels::Pane;
 use crate::system::{self, window};
@@ -262,7 +262,10 @@ impl State {
             let shot = Shot { size, format, pitch: footprint.RowPitch as usize, rows: mapped(&bytes)?, white: chain.white };
             self.shots.take(frame, shot);
         }
-        chain.present()?;
+        let marked = reflex::present_begin();
+        let done = chain.present();
+        reflex::present_end(marked);
+        done?;
         self.shown += 1;
         frames::shown();
         Ok(())

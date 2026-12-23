@@ -539,6 +539,13 @@ draws a triangle into the next buffer of the window: the engine's picture, its i
 Then the window's present (`screen.rs`; the window itself is `system/window.rs`). The picture's
 buffers are ours, three of them. HDR is the player's setting and changes the buffers' format and the last step of the shader (`shaders/screen.hlsl`).
 
+### Reflex
+
+`render/reflex.rs`. On an NVIDIA card the driver may hold the engine's thread before each tick of the game until the card can take the frame the tick
+makes, and it is told where a frame's simulation, its lists and its present begin and end. The frame's number goes from the tick over the turn of the
+frame heaps and the thread that draws to the one that feeds the card. The setting `reflex` (off, on, boost; `LARP_REFLEX`) counts at once. The log says
+how often and how long the driver slept, and how many presents had a tick's number.
+
 ### Panels
 
 `src/panels/`: how the game runs, in a corner of the picture (F9: how fast, all of it, off), and the player's settings (F10). Nothing of a panel is
@@ -650,5 +657,5 @@ may make the same one at once; the first in stays), and each of the engine's sha
 
 ## Not done yet
 
-* DLSS, frame generation, ray reconstruction and Reflex in our lists.
+* Frame generation and ray reconstruction in our lists.
 * HDR on a screen that has it: only the shader is tested, and the engine is told that there is none.

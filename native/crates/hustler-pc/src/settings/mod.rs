@@ -246,6 +246,7 @@ fn tell(o: &Opt) {
         Target::FirstPersonFov => engine::view_angle::set(value.map(|v| v as f32).filter(|&v| v > 0.0)),
         Target::CrowdDensity => engine::crowds::set_people(value.map(|v| v as f32)),
         Target::TrafficDensity => engine::crowds::set_cars(value.map(|v| v as f32)),
+        Target::Reflex => crate::render::reflex::set(value),
         Target::ScreenEffect(effect) => engine::effects::keep(effect, value != Some(0.0)),
         _ => {}
     }
@@ -315,7 +316,7 @@ pub(crate) fn shown() -> Vec<Shown> {
 /// This program has nothing for it to change (yet).
 fn idle(of: &Setting) -> bool {
     use Target::*;
-    let later = [Reflex, FrameWarp, Upscaler, UpscalerScale, Sharpening, Sharpener, RayReconstruction, NeuralRendering, NeuralRenderingScale];
+    let later = [FrameWarp, Upscaler, UpscalerScale, Sharpening, Sharpener, RayReconstruction, NeuralRendering, NeuralRenderingScale];
     // (The engine makes all its pictures anew for `scaling_mode`, in the sizes they had: its own upscaler has the say, see `crate::scale`.)
     later.contains(&of.target) || matches!(of.target, FrameGeneration | FrameGenerator | Hdr) || ["sync_interval", "scaling_mode"].contains(&of.key)
 }
@@ -697,7 +698,7 @@ mod tests {
     fn the_log_names_what_cannot_be_done_yet() {
         let text = "reflex = on\nhdr = off\ndepth_of_field = off\nvignette = on\naim_vignette = off\nframe_generation = 2x\nframe_generator = dlss\nray_reconstruction = off\nframe_rate = 60\npanel_scale = 100%\n";
         let missing: Vec<_> = opts(text).iter().filter(|o| o.value().is_some() && idle(o.def)).map(|o| o.def.key).collect();
-        let mut want = vec!["reflex", "hdr", "frame_generation", "frame_generator", "ray_reconstruction"];
+        let mut want = vec!["hdr", "frame_generation", "frame_generator", "ray_reconstruction"];
         want.sort_by_key(|k| SETTINGS.iter().position(|s| s.key == *k));
         assert_eq!(missing, want);
     }
@@ -835,8 +836,8 @@ mod tests {
     #[test]
     fn a_menu_has_only_what_does_something() {
         let hidden: Vec<_> = SETTINGS.iter().filter(|d| idle(d)).map(|d| d.key).collect();
-        let nothing = ["reflex", "upscaler", "ray_reconstruction", "neural_rendering", "frame_generation", "hdr", "sync_interval"];
-        assert!(nothing.iter().all(|key| hidden.contains(key)) && !hidden.contains(&"dark_edges"), "{hidden:?}");
+        let nothing = ["upscaler", "ray_reconstruction", "neural_rendering", "frame_generation", "hdr", "sync_interval"];
+        assert!(nothing.iter().all(|key| hidden.contains(key)) && ["dark_edges", "reflex"].iter().all(|key| !hidden.contains(key)), "{hidden:?}");
         assert!(choose("no such thing", None).is_err());
     }
 }

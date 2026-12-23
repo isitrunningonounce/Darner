@@ -561,6 +561,9 @@ extern "system" fn frames_every(this: &Device, _screen: usize, microseconds: u32
 
 extern "system" fn waits(this: &Device, event: u32, milliseconds: u32, _screen: usize, how: u32, frame: *mut u64) -> i32 {
     let (came, begins) = this.of.pace.wait(event, milliseconds, how);
+    if begins.is_some() {
+        super::reflex::submit_begin();
+    }
     if let Some(number) = begins.filter(|_| !frame.is_null()) {
         // SAFETY: the engine's place for it.
         unsafe { frame.write_unaligned(number) };

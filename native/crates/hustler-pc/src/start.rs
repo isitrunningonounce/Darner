@@ -167,6 +167,9 @@ fn set_up() -> Result<Option<usize>, String> {
         if let (Some(part), Some(hooks)) = (settings::dlss(), larp_game::hooks::hooks(title::BUILD)) {
             render::dlss::install(base, hooks, part)?;
         }
+        if let Some(hooks) = larp_game::hooks::hooks(title::BUILD) {
+            render::reflex::install(base, hooks);
+        }
         hustler_sound::install(base, hustler_sound::Host::from_env())?;
         engine::install(base)?;
         settings::install(base)?;
