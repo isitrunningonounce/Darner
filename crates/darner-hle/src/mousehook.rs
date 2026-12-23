@@ -162,6 +162,96 @@ fn parse_smooth_ms(value: Option<&str>) -> f32 {
         .map_or(0.0, |v| v.clamp(0.0, 50.0))
 }
 
+/// `DARNER_MOUSE_CAMERA_PACE=1` (a trial): each look block gets the motion of the title's own
+/// frame time instead of all that came since its last call. The title asks for the camera at
+/// uneven moments while its frames, and the turn of a stick, go by its clock; motion taken by
+/// the moment then turns the camera in uneven steps. What is held back comes with the next
+/// calls, at most [`PACE_HOLD_US`] late.
+static PACE: LazyLock<bool> = LazyLock::new(|| std::env::var("DARNER_MOUSE_CAMERA_PACE").is_ok_and(|v| v.trim() == "1"));
+/// The most time's worth of motion the pacing holds back.
+const PACE_HOLD_US: u64 = 10_000;
+/// The title's frame time (seconds, f32) in the timer at [`ENGINE_TIME_MS`].
+const ENGINE_FRAME_S: usize = ENGINE_TIME_MS + 0x0c;
+
+/// The title's frame time now, in µs; none for an unknown build or a time out of reason.
+fn frame_us() -> Option<u64> {
+    let base = IMAGE.load(Ordering::Acquire);
+    if base == 0 {
+        return None;
+    }
+    // SAFETY: IMAGE is set only when the title layout has been matched.
+    let s = unsafe { ((base + ENGINE_FRAME_S) as *const f32).read_unaligned() };
+    (s.is_finite() && s > 0.0005 && s <= 0.25).then(|| (s * 1e6) as u64)
+}
+
+/// The share of the motion held to hand out now, `owed` µs of it, in a frame of `frame` µs,
+/// and the µs left afterwards.
+fn paced(owed: u64, frame: u64) -> (f32, u64) {
+    let give = frame.max(owed.saturating_sub(PACE_HOLD_US));
+    if owed <= give { (1.0, 0) } else { (give as f32 / owed as f32, owed - give) }
+}
+
+/// Mouse reports so far, for [`Steps`].
+static REPORTS: AtomicU64 = AtomicU64::new(0);
+
+/// How evenly the title asks for one look block while the mouse moves, written to the log
+/// about once a minute of it: tells a camera that jerks at even frames from one that does not.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Steps {
+    calls: u64,
+    /// Time between calls (µs), its sum and the sum of its changes from call to call.
+    wall: u64,
+    wall_change: u64,
+    /// The same of the title's frame time.
+    frame: u64,
+    frame_change: u64,
+    reports: u64,
+    /// The last call's: time since the one before, frame time, mouse reports so far.
+    last: (u64, u64, u64),
+}
+
+/// The time with the mouse moving a [`Steps`] line covers.
+const STEPS_US: u64 = 60_000_000;
+
+impl Steps {
+    /// A call `wall` µs after the last in a frame of `frame` µs, `reports` mouse reports so
+    /// far, the mouse `moved` since. The counts to log when a minute is full.
+    fn note(&mut self, wall: u64, frame: u64, reports: u64, moved: bool) -> Option<Steps> {
+        let (last_wall, last_frame, last_reports) = self.last;
+        self.last = (wall, frame, reports);
+        if !moved || last_wall == 0 {
+            return None;
+        }
+        self.calls += 1;
+        self.wall += wall;
+        self.wall_change += wall.abs_diff(last_wall);
+        self.frame += frame;
+        self.frame_change += frame.abs_diff(last_frame);
+        self.reports += reports.saturating_sub(last_reports);
+        if self.wall < STEPS_US {
+            return None;
+        }
+        let full = *self;
+        *self = Steps { last: self.last, ..Steps::default() };
+        Some(full)
+    }
+
+    fn log(&self, block: usize) {
+        let ms = |sum: u64| format!("{:.2}", sum as f64 / 1000.0 / self.calls.max(1) as f64);
+        tracing::info!(
+            block = format_args!("{block:#x}"),
+            calls = self.calls,
+            call_ms = %ms(self.wall),
+            call_change_ms = %ms(self.wall_change),
+            frame_ms = %ms(self.frame),
+            frame_change_ms = %ms(self.frame_change),
+            reports_a_second = (self.reports as f64 * 1e6 / self.wall.max(1) as f64).round() as u64,
+            paced = *PACE,
+            "mouse camera: a minute of mouse look"
+        );
+    }
+}
+
 /// A look block's share of the mouse motion.
 #[derive(Clone, Copy, Debug)]
 struct Cursor {
@@ -172,8 +262,11 @@ struct Cursor {
     last_us: u64,
     /// The title's frames presented by then.
     last_frame: u64,
-    /// Counts taken but not yet handed out (smoothing).
+    /// Counts taken but not yet handed out (smoothing, pacing).
     pending: [f32; 2],
+    /// The time (µs) the pending counts took to come (pacing).
+    owed: u64,
+    steps: Steps,
 }
 
 /// Whether the camera was asked for lately, `elapsed` µs and `frames` of the title's frames
@@ -198,7 +291,8 @@ fn note_look(now: u64) {
 /// The motion (counts) `block` gets at `now`, `frame` frames of the title's presented so far,
 /// the running sums being `sum`: what came since its last call, or nothing for a block new or
 /// not asked for lately ([`asked_lately`]; menus, the map: the view does not jump afterwards).
-/// With `smooth_ms`, a share of it now and the rest over the next calls.
+/// With `smooth_ms`, a share of it now and the rest over the next calls; with `pace`, the
+/// title's frame time in µs, that time's worth of it ([`paced`]).
 fn advance(
     cursors: &mut Vec<Cursor>,
     block: usize,
@@ -206,6 +300,7 @@ fn advance(
     frame: u64,
     sum: (i64, i64),
     smooth_ms: f32,
+    pace: Option<u64>,
 ) -> [f32; 2] {
     let Some(c) = cursors.iter_mut().find(|c| c.block == block) else {
         if cursors.len() >= MAX_CURSORS
@@ -213,7 +308,7 @@ fn advance(
         {
             cursors.swap_remove(oldest);
         }
-        cursors.push(Cursor { block, sum, last_us: now, last_frame: frame, pending: [0.0; 2] });
+        cursors.push(Cursor { block, sum, last_us: now, last_frame: frame, pending: [0.0; 2], owed: 0, steps: Steps::default() });
         return [0.0; 2];
     };
     let elapsed = now.saturating_sub(c.last_us);
@@ -224,11 +319,20 @@ fn advance(
     c.last_frame = frame;
     if !asked_lately(elapsed, frames) {
         c.pending = [0.0; 2];
+        c.owed = 0;
         return [0.0; 2];
     }
     c.pending[0] += dx as f32;
     c.pending[1] += dy as f32;
-    let share = if smooth_ms > 0.0 { 1.0 - (-(elapsed as f32) / (smooth_ms * 1000.0)).exp() } else { 1.0 };
+    let share = if smooth_ms > 0.0 {
+        1.0 - (-(elapsed as f32) / (smooth_ms * 1000.0)).exp()
+    } else if let Some(frame_us) = pace {
+        let (share, owed) = paced(c.owed + elapsed, frame_us);
+        c.owed = owed;
+        share
+    } else {
+        1.0
+    };
     let out = [c.pending[0] * share, c.pending[1] * share];
     c.pending[0] -= out[0];
     c.pending[1] -= out[1];
@@ -307,6 +411,7 @@ fn cached_radial_wheel_active() -> bool {
 /// Raw mouse motion (counts), from `WM_INPUT` while the mouse is captured.
 pub fn add_motion(dx: i32, dy: i32) {
     if on() {
+        REPORTS.fetch_add(1, Ordering::Relaxed);
         CAM_DX.fetch_add(dx, Ordering::Relaxed);
         CAM_DY.fetch_add(dy, Ordering::Relaxed);
         SUM_DX.fetch_add(i64::from(dx), Ordering::Relaxed);
@@ -360,6 +465,7 @@ pub fn clear_motion() {
     for c in CURSORS.lock().unwrap_or_else(|e| e.into_inner()).iter_mut() {
         c.sum = sum;
         c.pending = [0.0; 2];
+        c.owed = 0;
     }
     darner_gpu::dlss::framewarp::discard_mouse();
 }
@@ -388,7 +494,20 @@ fn take_motion(block: usize) -> [f32; 2] {
     CAM_DY.store(0, Ordering::Relaxed);
     let mut cursors = CURSORS.lock().unwrap_or_else(|e| e.into_inner());
     let sum = (SUM_DX.load(Ordering::Acquire), SUM_DY.load(Ordering::Acquire));
-    advance(&mut cursors, block, now, darner_gpu::queue::presented(), sum, *SMOOTH_MS)
+    let frame_us = frame_us();
+    let before = cursors.iter().find(|c| c.block == block).map(|c| (c.last_us, c.sum));
+    let out = advance(&mut cursors, block, now, darner_gpu::queue::presented(), sum, *SMOOTH_MS, frame_us.filter(|_| *PACE));
+    let full = match (before, frame_us, cursors.iter_mut().find(|c| c.block == block)) {
+        (Some((last_us, last_sum)), Some(frame), Some(c)) => {
+            c.steps.note(now.saturating_sub(last_us), frame, REPORTS.load(Ordering::Relaxed), last_sum != sum)
+        }
+        _ => None,
+    };
+    drop(cursors);
+    if let Some(full) = full {
+        full.log(block);
+    }
+    out
 }
 
 /// The motion since the last hand-out; repeated for the second camera that
@@ -830,7 +949,55 @@ pub unsafe fn install(base: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{LIVE_US, MAX_CURSORS, SLOW_US, advance, count_scale, look_turn, native_mouse_wanted, parse_direct_camera, parse_smooth_ms};
+    use super::{Cursor, LIVE_US, MAX_CURSORS, PACE_HOLD_US, SLOW_US, STEPS_US, Steps, count_scale, look_turn, native_mouse_wanted, parse_direct_camera, parse_smooth_ms};
+
+    /// [`super::advance`] without the pacing.
+    fn advance(c: &mut Vec<Cursor>, block: usize, now: u64, frame: u64, sum: (i64, i64), smooth_ms: f32) -> [f32; 2] {
+        super::advance(c, block, now, frame, sum, smooth_ms, None)
+    }
+
+    #[test]
+    fn paced_motion_is_even_at_uneven_calls_and_none_is_lost() {
+        // One count each 100 µs, frames of 20 ms, asked for 24 and 16 ms apart in turn.
+        let mut c = Vec::new();
+        let mut now = 0;
+        super::advance(&mut c, 1, now, 0, (0, 0), 0.0, Some(20_000));
+        let (mut total, mut steps) = (0.0, Vec::new());
+        for i in 0..20u64 {
+            now += if i % 2 == 0 { 24_000 } else { 16_000 };
+            let out = super::advance(&mut c, 1, now, i, ((now / 100) as i64, 0), 0.0, Some(20_000))[0];
+            total += out;
+            steps.push(out);
+        }
+        assert!(steps.iter().all(|s| (s - 200.0).abs() < 0.1), "{steps:?}");
+        // The mouse stops: the little held back still comes.
+        now += 20_000;
+        let sum = ((now - 20_000) / 100) as i64;
+        total += super::advance(&mut c, 1, now, 21, (sum, 0), 0.0, Some(20_000))[0];
+        assert!((total - sum as f32).abs() < 0.1, "{total}");
+        // A frame time far too short: no more than PACE_HOLD_US stays behind.
+        let (_, owed) = super::paced(50_000, 1_000);
+        assert_eq!(owed, PACE_HOLD_US);
+    }
+
+    #[test]
+    fn a_minute_of_look_steps_is_counted_while_the_mouse_moves() {
+        let mut s = Steps::default();
+        assert_eq!(s.note(20_000, 20_000, 0, true), None, "the first call has none before it");
+        assert_eq!(s.note(24_000, 20_000, 20, false), None);
+        assert_eq!(s.calls, 0, "the mouse stood still");
+        let mut full = None;
+        let mut n = 0;
+        while full.is_none() {
+            n += 1;
+            full = s.note(if n % 2 == 0 { 24_000 } else { 16_000 }, 20_000, 20 + n * 20, true);
+        }
+        let full = full.unwrap();
+        assert!(full.wall >= STEPS_US);
+        assert_eq!((full.calls, full.reports), (n, n * 20));
+        assert_eq!((full.wall_change, full.frame_change), (n * 8_000, 0));
+        assert_eq!(s.calls, 0, "counted from the start again");
+    }
 
     #[test]
     fn each_look_block_gets_all_motion_since_its_own_last_call() {
