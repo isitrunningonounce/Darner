@@ -49,6 +49,7 @@ impl Gpu {
             let mut device: Option<ID3D12Device> = None;
             D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_1, &mut device).ok()?;
             let device = device?;
+            super::cvv::tried(&device);
             let queue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() }).ok()?;
             Some(Gpu { device, queue })
         }

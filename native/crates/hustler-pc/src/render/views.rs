@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
+use super::cvv;
 use super::decode::{self, BufferView, Form, Why};
 use super::fast::Map;
 use super::files::{self, FileTexture, Files, Seen, Shows};
@@ -111,11 +112,22 @@ impl Mapped {
             Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
             ..Default::default()
         };
-        let props = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_GPU_UPLOAD, ..Default::default() };
         let mut r: Option<ID3D12Resource> = None;
+        let heap = D3D12_HEAP_DESC {
+            SizeInBytes: bytes.next_multiple_of(D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT.into()),
+            Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_GPU_UPLOAD, ..Default::default() },
+            Alignment: D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT.into(),
+            Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
+        };
         // SAFETY: a plain creation, mapped for good.
         unsafe {
-            device.CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut r).map_err(err("a mapped buffer"))?;
+            if cvv::by_windows(device) {
+                device.CreateCommittedResource(&heap.Properties, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut r)
+            } else {
+                // (The buffer keeps its heap.)
+                device.CreatePlacedResource(&cvv::heap(device, &heap)?, 0, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut r)
+            }
+            .map_err(err("a mapped buffer"))?;
             let resource = r.ok_or("no buffer")?;
             let mut cpu = std::ptr::null_mut();
             resource.Map(0, None, Some(&mut cpu)).map_err(err("its mapping"))?;

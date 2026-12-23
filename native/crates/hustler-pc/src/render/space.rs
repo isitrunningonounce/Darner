@@ -47,6 +47,7 @@ use windows::core::{HSTRING, Interface};
 
 use super::cached::Cached;
 use super::card;
+use super::cvv;
 use super::files;
 use super::mapper::{Mapper, Row};
 use super::slow::{self, On};
@@ -419,11 +420,7 @@ impl Second {
 
 impl Space {
     pub(crate) fn new(device: &ID3D12Device) -> Result<Space, String> {
-        let mut o16 = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
-        // SAFETY: a plain query into our own structure.
-        unsafe { device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS16, (&raw mut o16).cast(), size_of_val(&o16) as u32) }
-            .map_err(err("options 16"))?;
-        if !o16.GPUUploadHeapSupported.as_bool() {
+        if !cvv::has(device) {
             return Err("the processor cannot write this card's memory in place (resizable BAR is off)".into());
         }
         let second = second();
@@ -1462,11 +1459,16 @@ impl Space {
             Alignment: D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT as u64,
             Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS | flags,
         };
-        let (mut heap, mut whole): (Option<ID3D12Heap>, Option<ID3D12Resource>) = (None, None);
+        let mut whole: Option<ID3D12Resource> = None;
         // SAFETY: plain creations; the whole heap as one buffer gives the processor's address of it, mapped for good.
         unsafe {
-            self.device.CreateHeap(&desc, &mut heap).map_err(err("a heap"))?;
-            let heap = heap.ok_or("no heap")?;
+            let heap = if properties.Type == D3D12_HEAP_TYPE_GPU_UPLOAD {
+                cvv::heap(&self.device, &desc)?
+            } else {
+                let mut heap: Option<ID3D12Heap> = None;
+                self.device.CreateHeap(&desc, &mut heap).map_err(err("a heap"))?;
+                heap.ok_or("no heap")?
+            };
             if properties.MemoryPoolPreference != D3D12_MEMORY_POOL_L0 {
                 card::stays(&self.device, &heap, false);
             }

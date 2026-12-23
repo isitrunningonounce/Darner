@@ -48,6 +48,8 @@ pub enum Target {
     HudPlacement,
     /// How large the radar is: 0.5 to 1.5 of its usual size.
     HudScale,
+    /// Memory of the card's the processor writes, from NVIDIA's driver where Windows has none: 0 off, 1 on.
+    NvapiCvv,
     /// Which sharpening filter runs on DLSS output (`larp_gpu::sharpen`):
     /// 0 AMD RCAS (default), 1 AMD CAS.
     Sharpener,
@@ -132,6 +134,7 @@ impl Target {
             Target::Sharpener => Some("rcas"),
             Target::Reflex => Some("on"),
             Target::FrameWarp => Some("off"),
+            Target::NvapiCvv => Some("off"),
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
             Target::TextureDetail => Some("full"),
@@ -162,6 +165,7 @@ impl Target {
             | Target::Exposure
             | Target::HudPlacement
             | Target::HudScale
+            | Target::NvapiCvv
             | Target::Sharpener
             | Target::RayReconstruction
             | Target::DlssPreset
@@ -523,7 +527,7 @@ pub fn renamed_key(key: &str) -> Option<&'static str> {
 /// (`bind_` and `macro_`: buttons of the pad.)
 pub fn anothers_key(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
-    ["nvapi_cvv", "frame_warp_reach", "pipeline_cache_dir", "keep_graphics_pipelines"].contains(&key.as_str())
+    ["frame_warp_reach", "pipeline_cache_dir", "keep_graphics_pipelines"].contains(&key.as_str())
         || key.starts_with("bind_")
         || key.starts_with("macro_")
 }
@@ -814,6 +818,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
         env: None,
+    },
+    Setting {
+        key: "nvapi_cvv",
+        page: Page::Picture,
+        label: "NVAPI CPU-Visible VRAM (CVV)",
+        about: "For an NVIDIA card with Resizable BAR where Windows has no memory of the card the processor writes (RTX 20, or Windows before 11 24H2): NVIDIA's driver gives it. Changes nothing where Windows has it.",
+        target: Target::NvapiCvv,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Start("the card's memory is taken once, at the start"),
+        env: Some("LARP_CVV"),
     },
     Setting {
         key: "texture_detail",

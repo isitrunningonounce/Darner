@@ -234,6 +234,10 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | REBAR MEMORY | menu `rebar` | always so, nothing to change: the renderer writes into the card's memory directly and has no other way |
 | REVERSE REBAR | menu `rrb` | works (`rows::set`, at once): `LARP_RRB`. Textures of the files the card has no room for lie in the PC's memory |
 | NVAPI CPU-Visible VRAM (CVV) | `nvapi_cvv` | nobody |
+| NVIDIA shader heap | NVIDIA driver profile | nobody |
+| REBAR MEMORY | menu `rebar` | nobody |
+| REVERSE REBAR | menu `rrb` | nobody |
+| NVAPI CPU-Visible VRAM (CVV) | `nvapi_cvv` | nat-hud |
 
 ### Copies of game memory
 

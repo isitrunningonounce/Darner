@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{Interface, PCSTR};
 
-use super::{crash, driver_profile, sampler_places};
+use super::{crash, cvv, driver_profile, sampler_places};
 use crate::d3d::err;
 
 /// What this renderer cannot do without, as far as a device says it can.
@@ -41,7 +41,7 @@ unsafe fn asked<T: Default>(device: &ID3D12Device, group: D3D12_FEATURE) -> T {
 }
 
 impl Can {
-    fn of(device: &ID3D12Device) -> Can {
+    fn of(device: &ID3D12Device, vendor: u32) -> Can {
         // (This one says how much of what it is asked for there is.)
         let mut model = D3D12_FEATURE_DATA_SHADER_MODEL { HighestShaderModel: D3D_SHADER_MODEL_6_6 };
         // SAFETY: plain queries, each with the structure it is for.
@@ -55,7 +55,7 @@ impl Can {
                 mesh: asked::<D3D12_FEATURE_DATA_D3D12_OPTIONS7>(device, D3D12_FEATURE_D3D12_OPTIONS7).MeshShaderTier.0,
                 rays: asked::<D3D12_FEATURE_DATA_D3D12_OPTIONS5>(device, D3D12_FEATURE_D3D12_OPTIONS5).RaytracingTier.0,
                 barriers: asked::<D3D12_FEATURE_DATA_D3D12_OPTIONS12>(device, D3D12_FEATURE_D3D12_OPTIONS12).EnhancedBarriersSupported.as_bool(),
-                in_place: asked::<D3D12_FEATURE_DATA_D3D12_OPTIONS16>(device, D3D12_FEATURE_D3D12_OPTIONS16).GPUUploadHeapSupported.as_bool(),
+                in_place: cvv::there(device, vendor),
             }
         }
     }
@@ -265,10 +265,11 @@ pub(super) fn make() -> Result<(), String> {
                 continue;
             }
         };
-        let can = Can::of(&device);
+        let can = Can::of(&device, said.VendorId);
         let lacks = can.lacks();
         if !lacks.is_empty() {
-            refused.push(format!("{name} does not have {}", lacks.join(", ")));
+            let advice = if can.in_place { "" } else { cvv::advice(said.VendorId) };
+            refused.push(format!("{name} does not have {}{advice}", lacks.join(", ")));
             continue;
         }
         hear(&device);
@@ -316,7 +317,7 @@ mod tests {
             return;
         }
         let all = cards().unwrap();
-        let enough = all.iter().any(|(card, _)| device_of(card).is_ok_and(|device| Can::of(&device).lacks().is_empty()));
-        assert!(enough, "{:?}", all.iter().map(|(card, _)| device_of(card).map(|d| Can::of(&d))).collect::<Vec<_>>());
+        let enough = all.iter().any(|(card, _)| device_of(card).is_ok_and(|device| Can::of(&device, 0).lacks().is_empty()));
+        assert!(enough, "{:?}", all.iter().map(|(card, _)| device_of(card).map(|d| Can::of(&d, 0))).collect::<Vec<_>>());
     }
 }

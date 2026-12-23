@@ -285,6 +285,7 @@ fn tell(o: &Opt) {
         Target::TrafficDensity => engine::crowds::set_cars(value.map(|v| v as f32)),
         Target::Hdr => crate::render::hdr::set(value == Some(1.0)),
         Target::Reflex => crate::render::reflex::set(value),
+        Target::NvapiCvv => crate::render::cvv::ask(value == Some(1.0)),
         Target::ScreenEffect(effect) => engine::effects::keep(effect, value != Some(0.0)),
         Target::Darkening => engine::effects::darken(value.map(|v| v as f32)),
         Target::Light(of) => crate::render::light::set(of, value),

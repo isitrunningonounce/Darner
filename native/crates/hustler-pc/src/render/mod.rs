@@ -26,6 +26,7 @@ mod card;
 pub(crate) mod clock;
 pub(crate) mod compiled;
 mod crash;
+pub(crate) mod cvv;
 mod driver;
 mod driver_profile;
 pub(crate) mod created;
