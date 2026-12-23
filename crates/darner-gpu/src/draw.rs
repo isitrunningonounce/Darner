@@ -611,7 +611,9 @@ pub(crate) struct State {
     /// The GPU address of the constants each of the list's own slots shows, by the title heap
     /// and the slot ([`State::rooted`]); under heap 0, that of the copy made of constants of the
     /// fed heap that do not lie on 256 bytes, by their place there.
-    constants_at: crate::host::FastMap<(usize, u32), u64>,
+    /// With the bytes a copy holds (heap 0: one place may be shown by views
+    /// of several sizes); 0 for the others.
+    constants_at: crate::host::FastMap<(usize, u32), (u64, u64)>,
     /// The list ran and its dynamic slots were given back.
     tables_gone: bool,
     /// The blocks the list handed out to the title (`list.rs`,
@@ -2607,12 +2609,12 @@ mod constant_span_tests {
     #[test]
     fn a_cut_forgets_the_copies_of_root_constant_buffers() {
         let mut state = State::default();
-        state.constants_at.insert((0, 5), 0x1000);
-        state.constants_at.insert((3, 5), 0x2000);
+        state.constants_at.insert((0, 5), (0x1000, 256));
+        state.constants_at.insert((3, 5), (0x2000, 0));
         state.next_part();
         assert_eq!(state.part, 1);
         assert_eq!(state.constants_at.get(&(0, 5)), None);
-        assert_eq!(state.constants_at.get(&(3, 5)), Some(&0x2000));
+        assert_eq!(state.constants_at.get(&(3, 5)), Some(&(0x2000, 0)));
     }
 
     #[test]
@@ -6186,15 +6188,7 @@ impl State {
                     if gpu.is_multiple_of(256) {
                         tablefill::add(N::RootedInPlace, 1);
                         Some(gpu)
-                    } else if let Some(&copy) = self.constants_at.get(&(0, units)) {
-                        tablefill::add(N::RootedCopyHad, 1);
-                        Some(copy)
                     } else {
-                        // A root constant buffer begins on 256 bytes: a copy of what the view
-                        // shows, filled like a table's other constant views: at the list's close
-                        // where that may be (`fillclose.rs`), not one by one by the thread that
-                        // submits (about 2,200 a frame, 0.8 to 1.0 ms of it).
-                        tablefill::add(N::RootedCopyMade, 1);
                         let size = match self.roots_ref(compute).get(usize::from(slot)) {
                             Some(&Root::Table(table)) => match crate::descriptor::view(table + u64::from(entry) * 32) {
                                 Some(View::Constant(_, size)) => u64::from(size),
@@ -6202,20 +6196,33 @@ impl State {
                             },
                             _ => 0,
                         };
-                        if size == 0 {
-                            crate::shadow::zeros()
+                        // A copy made for a smaller view of the place does not do: past its
+                        // bytes lies what the chunk held before.
+                        let had = self.constants_at.get(&(0, units)).filter(|&&(_, holds)| holds >= size);
+                        if let Some(&(copy, _)) = had {
+                            tablefill::add(N::RootedCopyHad, 1);
+                            Some(copy)
                         } else {
-                            list.scratch(size.next_multiple_of(256)).map(|(copy, to)| {
-                                let from = (title + u64::from(units) * 16) as *const u8;
-                                list.defer_fill(to, from, size as usize, crate::host::StepFrom::FillTable);
-                                self.constants_at.insert((0, units), copy);
-                                copy
-                            })
+                            // A root constant buffer begins on 256 bytes: a copy of what the view
+                            // shows, filled like a table's other constant views: at the list's close
+                            // where that may be (`fillclose.rs`), not one by one by the thread that
+                            // submits (about 2,200 a frame, 0.8 to 1.0 ms of it).
+                            tablefill::add(N::RootedCopyMade, 1);
+                            if size == 0 {
+                                crate::shadow::zeros()
+                            } else {
+                                list.scratch(size.next_multiple_of(256)).map(|(copy, to)| {
+                                    let from = (title + u64::from(units) * 16) as *const u8;
+                                    list.defer_fill(to, from, size as usize, crate::host::StepFrom::FillTable);
+                                    self.constants_at.insert((0, units), (copy, size));
+                                    copy
+                                })
+                            }
                         }
                     }
                 }
                 Some(w) => match self.constants_at.get(&(heap_key, w)) {
-                    Some(&gpu) => {
+                    Some(&(gpu, _)) => {
                         tablefill::add(N::RootedElsewhere, 1);
                         Some(gpu)
                     }
@@ -7234,7 +7241,7 @@ impl State {
                     host.raw_at(index, &buffer, offset, u64::from(size).next_multiple_of(256));
                     if darner_shader::emit::rooted_constants() {
                         // SAFETY: a live buffer.
-                        self.constants_at.insert((heap_key, index), unsafe { buffer.GetGPUVirtualAddress() } + offset);
+                        self.constants_at.insert((heap_key, index), (unsafe { buffer.GetGPUVirtualAddress() } + offset, 0));
                     }
                     count(constant_kind);
                     count(constant_made_kind);
