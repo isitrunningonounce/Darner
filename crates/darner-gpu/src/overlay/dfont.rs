@@ -441,15 +441,36 @@ impl Canvas {
     pub(super) fn shade(&mut self, (x0, y0, x1, y1): (f32, f32, f32, f32), left: Rgb, right: Rgb, alpha_left: f32, alpha_right: f32) {
         let (w, h) = (self.width as i32, self.height as i32);
         let span = (x1 - x0).max(1.0);
-        let buf = self.pixels_mut();
-        for py in (y0.floor() as i32).max(0)..(y1.ceil() as i32).min(h) {
-            let cover_y = ((py + 1) as f32).min(y1) - (py as f32).max(y0);
-            for px in (x0.floor() as i32).max(0)..(x1.ceil() as i32).min(w) {
+        let from = (x0.floor() as i32).max(0);
+        // Each column's colour, and its alpha before the row's cover: the same in every row. (They
+        // were worked out for each pixel: the box's ground alone is millions of them at 4K.)
+        let columns: Vec<(Rgb, f32)> = (from..(x1.ceil() as i32).min(w))
+            .map(|px| {
                 let cover_x = ((px + 1) as f32).min(x1) - (px as f32).max(x0);
                 let t = ((px as f32 + 0.5 - x0) / span).clamp(0.0, 1.0);
-                let alpha = (alpha_left + (alpha_right - alpha_left) * t) * cover_x.clamp(0.0, 1.0) * cover_y.clamp(0.0, 1.0);
-                let at = (py * w + px) as usize * 4;
-                over(&mut buf[at..at + 4], mix(left, right, t), alpha);
+                (mix(left, right, t), (alpha_left + (alpha_right - alpha_left) * t) * cover_x.clamp(0.0, 1.0))
+            })
+            .collect();
+        if columns.is_empty() {
+            return;
+        }
+        // Where every pixel of a whole row is solid, the row's bytes, copied.
+        let solid: Option<Vec<u8>> = columns
+            .iter()
+            .all(|&(_, alpha)| alpha >= 1.0)
+            .then(|| columns.iter().flat_map(|&((r, g, b), _)| [b, g, r, 0xFF]).collect());
+        let buf = self.pixels_mut();
+        for py in (y0.floor() as i32).max(0)..(y1.ceil() as i32).min(h) {
+            let cover_y = (((py + 1) as f32).min(y1) - (py as f32).max(y0)).clamp(0.0, 1.0);
+            let at = (py * w + from) as usize * 4;
+            let row = &mut buf[at..at + columns.len() * 4];
+            match &solid {
+                Some(solid) if cover_y >= 1.0 => row.copy_from_slice(solid),
+                _ => {
+                    for (px, &(colour, alpha)) in row.chunks_exact_mut(4).zip(&columns) {
+                        over(px, colour, alpha * cover_y);
+                    }
+                }
             }
         }
     }
@@ -853,6 +874,37 @@ mod tests {
 
     /// Text is drawn where it is put, in its colour, and measured as wide as it is drawn:
     /// right-aligned text ends at its edge, and Consolas gives every character the same width.
+    /// The pictures of [`Canvas::shade`] are those of the plain formula, pixel by pixel.
+    #[test]
+    fn shading_by_columns_gives_the_same_pixels() {
+        let (left, right) = ((13, 10, 24), (201, 77, 5));
+        for (area, al, ar) in [
+            ((0.0, 0.0, 64.0, 40.0), 1.0, 1.0),
+            ((3.3, 2.6, 41.7, 30.2), 1.0, 1.0),
+            ((-5.0, -3.5, 90.0, 12.5), 0.9, 0.1),
+            ((10.0, 5.0, 11.2, 9.5), 1.0, 1.0),
+            ((70.0, 5.0, 80.0, 9.5), 1.0, 1.0),
+        ] {
+            let mut c = Canvas::new(64, 40).expect("a picture");
+            c.clear((40, 90, 160));
+            c.shade(area, left, right, al, ar);
+            let (x0, y0, x1, y1): (f32, f32, f32, f32) = area;
+            for y in 0..40u32 {
+                for x in 0..64u32 {
+                    let mut px = [160, 90, 40, 0xFF];
+                    let (fx, fy) = (x as f32, y as f32);
+                    if fx >= x0.floor() && fx < x1.ceil() && fy >= y0.floor() && fy < y1.ceil() {
+                        let cover = ((fx + 1.0).min(x1) - fx.max(x0)).clamp(0.0, 1.0);
+                        let t = ((fx + 0.5 - x0) / (x1 - x0).max(1.0)).clamp(0.0, 1.0);
+                        let alpha = (al + (ar - al) * t) * cover * ((fy + 1.0).min(y1) - fy.max(y0)).clamp(0.0, 1.0);
+                        over(&mut px, mix(left, right, t), alpha);
+                    }
+                    assert_eq!(c.pixel(x, y), (px[2], px[1], px[0]), "{area:?} at {x}, {y}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn text_is_drawn_and_measured() {
         let mut c = Canvas::new(200, 40).expect("a canvas");
