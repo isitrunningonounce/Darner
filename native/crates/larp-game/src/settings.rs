@@ -138,6 +138,16 @@ pub enum Ours {
     ScreenshotFolder,
     /// How loud what the reverbs give is.
     SpeakerVolume,
+    /// Another shape for the picture of 2560x1440: 0 none, else its place among them.
+    AspectRatio,
+    /// The title makes so much larger a picture than the window is for, each way.
+    Supersampling,
+    /// The picture fills the window whatever its shape is.
+    Stretch,
+    /// Black beside the menus that stop the game, on a picture wider than they are.
+    PauseBars,
+    /// The title's bars above and below its scenes.
+    CutsceneBars,
 }
 
 impl Target {
@@ -228,10 +238,11 @@ impl Ours {
         match self {
             Ours::Adapter => "Windows' choice",
             Ours::DarkTitle => "auto",
-            Ours::KeepAwake => "on",
+            Ours::KeepAwake | Ours::PauseBars | Ours::CutsceneBars => "on",
+            Ours::AspectRatio => "16:9",
             Ours::ScreenshotFolder => "darner",
             Ours::SpeakerVolume => "100%",
-            Ours::Pace | Ours::PauseIdle | Ours::RecordSide | Ours::SkipIntro | Ours::SkipStart => "off",
+            Ours::Pace | Ours::PauseIdle | Ours::RecordSide | Ours::SkipIntro | Ours::SkipStart | Ours::Supersampling | Ours::Stretch => "off",
         }
     }
 }
@@ -599,7 +610,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "resolution",
         page: Page::Picture,
         label: "Resolution",
-        about: "Output size the title renders at: its window, its back buffers and the targets sized from the output (the render size is a part of it). Of a size it does not have, the largest of its own that fits in is taken.",
+        about: "Output size the title renders at: its window, its back buffers and the targets sized from the output (the render size is a part of it). Sizes wider or less wide than 16:9 change the title's own list of them.",
         // video.resolutionFullscreen: frame_settings_fill_device_cfg copies
         // it into the device config and takes the mode of that size from
         // the title's own fixed list ([`TITLE_SIZES`]; one not in it
@@ -1413,6 +1424,51 @@ pub const SETTINGS: &[Setting] = &[
         &[c("100%", 1.0), c("150%", 1.5), c("200%", 2.0), c("300%", 3.0), c("400%", 4.0)],
         When::Now,
         Some("LARP_DSP_GAIN"),
+    ),
+    ours(
+        "aspect_ratio",
+        "Aspect ratio",
+        "The shape of the picture at a Resolution of 2560x1440, with as many lines: 21:9 is 3440x1440.",
+        Ours::AspectRatio,
+        &[c("16:9", 0.0), c("16:10", 1.0), c("21:9", 2.0), c("32:9", 3.0), c("4:3", 4.0)],
+        When::Start("the title makes its window and back buffers at this size once, at start"),
+        Some("LARP_ASPECT"),
+    ),
+    ours(
+        "supersampling",
+        "Supersampling",
+        "Draws a larger picture than the Resolution and brings it down to it. Only up to 3840x2160 (2560x1440 on Series S): 1.5 at 2560x1440, 2 at 1920x1080.",
+        Ours::Supersampling,
+        &[c("off", 0.0), c("1.25", 1.25), c("1.5", 1.5), c("2", 2.0)],
+        When::Start("the title makes its window and back buffers at this size once, at start"),
+        Some("LARP_SUPERSAMPLING"),
+    ),
+    ours(
+        "stretch",
+        "Stretch",
+        "Fills a window of another shape with the picture, in place of black beside it.",
+        Ours::Stretch,
+        SWITCH,
+        When::Now,
+        Some("LARP_STRETCH"),
+    ),
+    ours(
+        "pause_bars",
+        "Black bars beside the pause menu",
+        "On a picture wider than 16:9: black beside the pause menu and the map, in place of the world.",
+        Ours::PauseBars,
+        SWITCH,
+        When::Now,
+        Some("LARP_PAUSE_BARS"),
+    ),
+    ours(
+        "cutscene_bars",
+        "Black bars in cutscenes",
+        "The game's black bars above and below its cutscenes.",
+        Ours::CutsceneBars,
+        SWITCH,
+        When::Now,
+        Some("LARP_CUTSCENE_BARS"),
     ),
 ];
 

@@ -50,7 +50,9 @@ pub(crate) fn part(text: &str) -> Option<f32> {
 /// The image at `base` is the build this crate is for, mapped, and none of its code runs yet.
 pub unsafe fn install(base: usize) -> Result<(), String> {
     let set = || Some(f32::from_bits(SET.load(Relaxed))).filter(|&scale| scale > 0.0);
-    let Some(scale) = asked(std::env::var("LARP_PC_SCALE").ok().as_deref())?.or_else(set) else { return Ok(()) };
+    // (In a picture of a size that is not the title's own, Darner has it draw every pixel.)
+    let other = || crate::settings::output().filter(|&(w, h)| !larp_game::settings::title_lists(w, h)).map(|_| 1.0);
+    let Some(scale) = asked(std::env::var("LARP_PC_SCALE").ok().as_deref())?.or_else(set).or_else(other) else { return Ok(()) };
     // SAFETY: the caller's; the bytes are compared first.
     unsafe { larp_loader::patch(base + SETTING, &sets(TWO_THIRDS), &sets(scale)) }.map_err(|e| format!("the title's scale: {e}"))?;
     tracing::info!("the title draws its world at {scale} of the output's width and height (its own: {TWO_THIRDS})");

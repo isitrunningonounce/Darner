@@ -15,6 +15,12 @@ cbuffer C : register(b0) {
     // How the interface lies on the picture (`Wanted::places` in src/render/laid.rs): how much of its width it takes, in the middle; how large the
     // radar is, 0: it stays where it is; where the radar's left end is.
     float fit, radar, edge;
+    // Where the picture begins on the buffer (src/render/canvas.rs); `size` is how large it is there, and black is around it.
+    float2 origin;
+    // How many of the picture's texels go into a pixel, across and down.
+    float by;
+    // How much of the height is black, from above and from below, beside the interface.
+    float beside;
     // How much lighter its dark parts get, on an ordinary screen (from Darner's planes.rs, GPL-3.0-or-later).
     float lift;
 };
@@ -76,9 +82,32 @@ float4 interface_at(Texture2D<float4> laid, float2 p) {
     return c;
 }
 
-float4 texel(float4 at : SV_Position) : SV_Target {
+// What is on the picture under a pixel that takes several of its texels: their mean, each as much as is under the pixel, as light.
+float3 mean(Texture2D<float4> picture, float2 p, bool bright) {
+    float2 first = (p - 0.5) * by, last = first + by;
+    float2 most = size * by - 1.0;
+    float3 sum = 0.0;
+    float parts = 0.0;
+    for (float y = floor(first.y); y < last.y; y++) {
+        for (float x = floor(first.x); x < last.x; x++) {
+            float2 t = float2(x, y);
+            float2 there = min(last, t + 1.0) - max(first, t);
+            float part = max(there.x, 0.0) * max(there.y, 0.0);
+            float3 c = picture.Load(int3(clamp(t, 0.0, most), 0)).rgb;
+            sum += part * (bright ? nits_of(c) : pow(max(c, 0.0), 2.2));
+            parts += part;
+        }
+    }
+    sum /= max(parts, 1e-6);
+    return bright ? pq(sum) : pow(sum, 1.0 / 2.2);
+}
+
+float4 texel(float4 pixel : SV_Position) : SV_Target {
+    float2 at = pixel.xy - origin;
+    if (any(at < 0.0) || any(at >= size))
+        return float4(0.0, 0.0, 0.0, 1.0);
     Texture2D<float4> picture = ResourceDescriptorHeap[under];
-    float4 c = float4(picture.Load(int3(at.xy, 0)).rgb, 1.0);
+    float4 c = float4(by == 1.0 ? picture.Load(int3(at, 0)).rgb : mean(picture, at, white > 0.0 && !(what & UNDER_IS_PLAIN)), 1.0);
     if (what & UNDER_IS_PLAIN)
         c = brought(c, white);
     if (times != 1.0)
@@ -89,7 +118,10 @@ float4 texel(float4 at : SV_Position) : SV_Target {
     }
     if (what & COVERED) {
         Texture2D<float4> laid = ResourceDescriptorHeap[over];
-        float4 i = interface_at(laid, at.xy / size);
+        // (Two pixels of the black are under the interface's edge.)
+        if (abs(at.x / size.x - 0.5) * 2.0 > fit - 4.0 / size.x && min(at.y, size.y - at.y) < beside * size.y)
+            c.rgb = 0.0;
+        float4 i = interface_at(laid, at / size);
         if (what & OVER_IS_PLAIN)
             i = brought(i, white);
         c.rgb = c.rgb * (1.0 - i.a) + i.rgb;

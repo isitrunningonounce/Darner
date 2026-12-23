@@ -212,6 +212,12 @@ fn presents_go_round_with_few_lists_and_let_go_of_what_they_showed() {
 
 /// The present's draw into a target of the test's own, which is read back.
 fn drawn(gpu: &Gpu, pass: &mut Pass, size: [u32; 2], format: DXGI_FORMAT, white: f32, under: &Tex, bright: bool, over: Option<&Tex>) -> Shot {
+    drawn_on(gpu, pass, Canvas::of(size, None), format, white, under, bright, over)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drawn_on(gpu: &Gpu, pass: &mut Pass, canvas: Canvas, format: DXGI_FORMAT, white: f32, under: &Tex, bright: bool, over: Option<&Tex>) -> Shot {
+    let size = canvas.size;
     // SAFETY: a target of the test's with its view; lists run before anything goes.
     unsafe {
         let desc = D3D12_RESOURCE_DESC1 {
@@ -243,7 +249,7 @@ fn drawn(gpu: &Gpu, pass: &mut Pass, size: [u32; 2], format: DXGI_FORMAT, white:
             white,
         };
         gpu.run(|l| {
-            pass.draw(&gpu.device, l, 0, view, size, format, &laid).unwrap();
+            pass.draw(&gpu.device, l, 0, view, canvas, [under.title.width as u32, under.title.height], format, &laid).unwrap();
             barrier(l, &target, Use::Target, Use::CopiedFrom);
             read = Some(read_back(&gpu.device, l, &target).unwrap());
         });
@@ -294,6 +300,52 @@ fn the_radar_has_a_size_and_a_place_of_its_own() {
     assert_eq!((at(&shot, 14, 21), at(&shot, 4, 21), at(&shot, 50, 2), at(&shot, 60, 2)), (RADAR, 0xff00_0000, REST, 0xff00_0000));
     let shot = look(&wide, [64, 24], || Wanted { at_edge: true, ..PLAIN });
     assert_eq!((at(&shot, 14, 21), at(&shot, 4, 21), at(&shot, 50, 2)), (0xff00_0000, RADAR, REST));
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
+}
+
+/// A window of another shape has black beside the picture, which stays as it is, and the interface lies on it as before.
+#[test]
+fn a_canvas_has_black_around_the_picture() {
+    let Some(gpu) = Gpu::get() else { return };
+    const SIZE: [u32; 2] = [16, 8];
+    let textures = Textures::new(&gpu.device).unwrap();
+    let picture = |x: u32, y: u32| 0xff00_0040 | x * 15 << 8 | y * 30 << 16;
+    let under = texture(&gpu, &textures, 0x100, SIZE, 28, picture);
+    let over = texture(&gpu, &textures, 0x200, SIZE, 28, |x, _| if x == 3 { 0xff30_60c0 } else { 0 });
+    let mut pass = Pass::new(&gpu.device).unwrap();
+    pass.wanted = || PLAIN;
+    let canvas = Canvas { size: [24, 12], at: [4, 2], picture: SIZE };
+    let shot = drawn_on(&gpu, &mut pass, canvas, DXGI_FORMAT_R8G8B8A8_UNORM, 0.0, &under, false, Some(&over));
+    for (x, y) in (0..24).flat_map(|x| (0..12).map(move |y| (x, y))) {
+        let want = match (x, y) {
+            (7, 2..10) => 0xff30_60c0,
+            (4..20, 2..10) => picture(x - 4, y - 2),
+            _ => 0xff00_0000,
+        };
+        assert_eq!(at(&shot, x, y), want, "{x} {y}");
+    }
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
+}
+
+/// A larger picture than the window is for: a pixel is the mean of what is under it, as light.
+#[test]
+fn a_larger_picture_is_brought_to_the_window_as_light() {
+    let Some(gpu) = Gpu::get() else { return };
+    let textures = Textures::new(&gpu.device).unwrap();
+    // Black and white in turn; the last columns are one colour.
+    let under = texture(&gpu, &textures, 0x100, [24, 12], 28, |x, y| if x >= 18 { 0xff40_8020 } else { [0xff00_0000, 0xffff_ffff][(x + y) as usize % 2] });
+    let mut pass = Pass::new(&gpu.device).unwrap();
+    pass.wanted = || PLAIN;
+    let mut look = |size| drawn(&gpu, &mut pass, size, DXGI_FORMAT_R8G8B8A8_UNORM, 0.0, &under, false, None);
+    // Half of the light is 186 of 255, not 128.
+    let half = look([12, 6]);
+    assert!(near(eight(at(&half, 3, 3)), [186; 3], 1) && at(&half, 11, 5) == 0xff40_8020, "{:x}", at(&half, 3, 3));
+    // One and a half: the corner has all of one texel, half of two and a quarter of one.
+    let part = look([16, 8]);
+    let light = |of: f64| (of.powf(1.0 / 2.2) * 255.0).round() as i32;
+    assert!(near(eight(at(&part, 0, 0)), [light(1.0 / 2.25); 3], 1) && at(&part, 15, 7) == 0xff40_8020, "{:x}", at(&part, 0, 0));
     let said = gpu.complaints();
     assert!(said.is_empty(), "{}", said.join(" | "));
 }
@@ -395,7 +447,7 @@ fn an_interface_for_an_ordinary_screen_is_brought_to_a_bright_one() {
             // (They outlive the call.)
             let lent = |t: &Tex| std::mem::transmute::<&ID3D12Resource, &'static ID3D12Resource>(&t.resource);
             let laid = Laid { under: part(lent(under), under.format, bright), over: over.map(|o| part(lent(o), o.format, false)), white };
-            pass.draw(&gpu.device, l, 0, view, SIZE, FORMAT, &laid).unwrap();
+            pass.draw(&gpu.device, l, 0, view, Canvas::of(SIZE, None), SIZE, FORMAT, &laid).unwrap();
             barrier(l, &target, Use::Target, Use::CopiedFrom);
             read = Some(read_back(&gpu.device, l, &target).unwrap());
         });

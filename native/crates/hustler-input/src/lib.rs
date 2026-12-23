@@ -180,7 +180,12 @@ pub fn untouched_for() -> Option<std::time::Duration> {
     frame::untouched_for()
 }
 
-/// The start screen, which waits for a press, is answered for the player until the world is there.
+/// Where the interface lies in the game's window: left, top, width and height, of 1. (The mouse points at places of it.)
+pub fn interface_at(place: [f32; 4]) {
+    menumouse::interface_at(place);
+}
+
+/// The start screen is answered for the player, until the world is there.
 pub fn answer_start_screen(on: bool) {
     frame::answer_start_screen(on);
 }

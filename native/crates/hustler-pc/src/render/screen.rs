@@ -20,6 +20,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{BOOL, Interface};
 
+use super::canvas::{self, Canvas};
 use super::laid::Wanted;
 use super::slow::{self, On};
 use super::submit::lock;
@@ -89,6 +90,8 @@ struct State {
     air: Air,
     chain: Option<Chain>,
     generated: Generated,
+    /// How large the window is inside.
+    inside: Option<[u32; 2]>,
     /// The window is gone, and the run ends.
     lost: bool,
     shown: u64,
@@ -119,6 +122,7 @@ impl Screen {
             air: Air::new(device)?,
             chain: None,
             generated: Generated::default(),
+            inside: None,
             lost: false,
             shown: 0,
             covered: 0,
@@ -210,10 +214,17 @@ impl State {
         let over = planes.iter().enumerate().find(|&(i, _)| i != under && !crate::trainer::interface_hidden()).map(|(_, p)| texture(p).map(|(t, f)| (t, f, p.colours == BRIGHT))).transpose()?;
         let size = [picture.title.width as u32, picture.title.height];
         let shown = hdr::buffers(format);
+        // (While it is put away, a window has no size: it keeps the one it had.)
+        self.inside = window::inside().or(self.inside);
+        let meant = canvas::meant_for(size);
+        let canvas = Canvas::of(meant, self.inside);
+        let picture_is = size;
+        let size = canvas.size;
         let window = match &self.chain {
             Some(chain) => chain.window,
             None => {
-                let window = (self.window)(size).ok_or("there is no window")?;
+                let window = (self.window)(meant).ok_or("there is no window")?;
+                window::shows(meant);
                 self.chain = Some(Chain::new(&self.device, &self.queue, window, size, shown)?);
                 window
             }
@@ -227,10 +238,11 @@ impl State {
         let chain = self.chain.as_mut().ok_or("there is no window")?;
         if (chain.size, chain.format) != (size, shown) {
             self.air.settle(&self.queue)?;
+            window::shows(meant);
             chain.change(&self.device, size, shown)?;
         }
         let panes = (self.over)(size);
-        let engines = Engines { picture: &picture, bright: planes[under].colours == BRIGHT, over: over.as_ref(), size, format, panes: &panes };
+        let engines = Engines { picture: &picture, bright: planes[under].colours == BRIGHT, over: over.as_ref(), size: picture_is, canvas, format, panes: &panes };
         if self.generates(&engines, self.shots.wants(frame))? {
             self.shown += 1;
             self.covered += u64::from(over.is_some());
@@ -256,7 +268,7 @@ impl State {
                 over: over.as_ref().map(|(t, f, bright)| Part { texture: &t.resource, format: *f, bright: *bright }),
                 white: chain.white,
             };
-            self.pass.draw(&self.device, &list, n as u32, *view, size, shown, &laid)?;
+            self.pass.draw(&self.device, &list, n as u32, *view, canvas, picture_is, shown, &laid)?;
             for pane in &panes {
                 let sheet = Sheet::of(&mut self.sheets, &self.device, pane, self.air.fence.GetCompletedValue());
                 let laid = sheet.and_then(|at| self.pass.lay(&self.device, &list, shown, pane, at, chain.white));
@@ -642,7 +654,6 @@ impl Chain {
             }
         }
         self.white = hdr::dress(&self.swap);
-        window::shows(self.size);
         Ok(())
     }
 
@@ -698,7 +709,6 @@ struct Part<'a> {
 
 /// What the window is to show.
 struct Laid<'a> {
-    /// As large as the window's buffer.
     under: Part<'a>,
     over: Option<Part<'a>>,
     /// On a screen in HDR: how bright white is that nobody made for it (nits). 0: the screen is none.
@@ -720,7 +730,7 @@ impl Pass {
         let parameters = [
             D3D12_ROOT_PARAMETER1 {
                 ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
-                Anonymous: D3D12_ROOT_PARAMETER1_0 { Constants: D3D12_ROOT_CONSTANTS { Num32BitValues: 11, ..Default::default() } },
+                Anonymous: D3D12_ROOT_PARAMETER1_0 { Constants: D3D12_ROOT_CONSTANTS { Num32BitValues: 15, ..Default::default() } },
                 ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
             },
             // A panel's texels.
@@ -834,7 +844,7 @@ impl Pass {
         Ok(())
     }
 
-    /// Draws it into `target`, a buffer of `size` and `format`. `n`: the list's place.
+    /// Draws it, a picture of the size `picture`, into `target`, a buffer as `canvas` says and of `format`. `n`: the list's place.
     ///
     /// # Safety
     /// An open list; the pictures lie as the renderer leaves them (`layouts.rs`), and live until it has run.
@@ -845,7 +855,8 @@ impl Pass {
         list: &ID3D12GraphicsCommandList7,
         n: u32,
         target: D3D12_CPU_DESCRIPTOR_HANDLE,
-        size: [u32; 2],
+        canvas: Canvas,
+        picture: [u32; 2],
         format: DXGI_FORMAT,
         laid: &Laid,
     ) -> Result<(), String> {
@@ -878,20 +889,28 @@ impl Pass {
                 what |= COVERED | if bright && !over.bright { OVER_IS_PLAIN } else { 0 };
             }
             let wanted = (self.wanted)();
+            let size = canvas.picture;
             let own = laid.over.as_ref().map_or(size, |over| {
                 let desc = over.texture.GetDesc();
                 [desc.Width as u32, desc.Height]
             });
-            let [fit, radar, edge] = wanted.places(size, own).map(f32::to_bits);
+            let places = wanted.places(size, own);
+            hustler_input::interface_at(canvas.interface(places[0]));
+            let [fit, radar, edge] = places.map(f32::to_bits);
+            let [left, top] = canvas.at.map(|n| (n as f32).to_bits());
+            // (Only beside an interface there is something to make black.)
+            let beside = if places[0] < 1.0 && laid.over.is_some() { canvas::beside() } else { 0.0 };
+            let by = picture[0] as f32 / size[0] as f32;
             let [width, height] = size.map(|n| (n as f32).to_bits());
-            let constants = [slot, slot + 1, what, laid.white.to_bits(), width, height, wanted.times().to_bits(), fit, radar, edge, wanted.lift.to_bits()];
+            let constants =
+                [slot, slot + 1, what, laid.white.to_bits(), width, height, wanted.times().to_bits(), fit, radar, edge, left, top, by.to_bits(), beside.to_bits(), wanted.lift.to_bits()];
             list.SetDescriptorHeaps(&[Some(self.views.clone())]);
             list.SetGraphicsRootSignature(&self.signature);
             list.SetPipelineState(&pipeline);
             list.SetGraphicsRoot32BitConstants(0, constants.len() as u32, constants.as_ptr().cast(), 0);
             list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            list.RSSetViewports(&[D3D12_VIEWPORT { Width: size[0] as f32, Height: size[1] as f32, MaxDepth: 1.0, ..Default::default() }]);
-            list.RSSetScissorRects(&[RECT { right: size[0] as i32, bottom: size[1] as i32, ..Default::default() }]);
+            list.RSSetViewports(&[D3D12_VIEWPORT { Width: canvas.size[0] as f32, Height: canvas.size[1] as f32, MaxDepth: 1.0, ..Default::default() }]);
+            list.RSSetScissorRects(&[RECT { right: canvas.size[0] as i32, bottom: canvas.size[1] as i32, ..Default::default() }]);
             list.OMSetRenderTargets(1, Some(&target), false, None);
             list.DrawInstanced(3, 1, 0, 0);
         }

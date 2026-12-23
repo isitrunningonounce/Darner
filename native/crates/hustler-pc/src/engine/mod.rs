@@ -19,6 +19,7 @@ mod rain_range;
 mod ranges;
 mod record_guard;
 mod record_room;
+pub mod shapes;
 mod small;
 mod tables;
 mod textures;

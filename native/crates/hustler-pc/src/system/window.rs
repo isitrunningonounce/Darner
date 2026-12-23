@@ -219,7 +219,7 @@ extern "system" fn create(
     instance: *mut c_void,
     _own: *const c_void,
 ) -> HWND {
-    PICTURE.store(u64::from(width as u32) << 32 | u64::from(height as u32), Release);
+    shows(crate::render::meant_for([width as u32, height as u32]));
     let whole = BEGINS_WHOLE.load(Acquire);
     let at = if whole { screen(std::ptr::null_mut(), MONITOR_DEFAULTTOPRIMARY).1 } else { ordinary_place(std::ptr::null_mut()) };
     let [w, h] = size(&at);
@@ -365,6 +365,14 @@ pub(crate) fn handle() -> Option<usize> {
 pub(crate) fn lives(window: usize) -> bool {
     // SAFETY: Windows takes any number for a window.
     unsafe { IsWindow(window as HWND) != 0 }
+}
+
+/// How large it is inside its frame, while it is on the screen.
+pub(crate) fn inside() -> Option<[u32; 2]> {
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: a plain question about the engine's window.
+    let known = unsafe { GetClientRect(ours()?, &mut r) } != 0;
+    Some(size(&r).map(|n| n.max(0) as u32)).filter(|size| known && !size.contains(&0))
 }
 
 /// It shows pictures of this size from here on.

@@ -27,6 +27,7 @@ struct Pictures {
 /// The frame whose pictures are shown now.
 struct Frame {
     pictures: Arc<Pictures>,
+    canvas: Canvas,
     bright: bool,
     over_bright: bool,
     panes: Vec<Arc<Pane>>,
@@ -66,6 +67,8 @@ pub(super) struct Engines<'a> {
     pub(super) bright: bool,
     pub(super) over: Option<&'a (Arc<Tex>, DXGI_FORMAT, bool)>,
     pub(super) size: [u32; 2],
+    /// Where it lies in the window.
+    pub(super) canvas: Canvas,
     pub(super) format: DXGI_FORMAT,
     pub(super) panes: &'a [Arc<Pane>],
 }
@@ -251,7 +254,7 @@ impl State {
             tracing::info!("frame generation: the first pictures are made: {}x, {made_for:?}, interface {}", each + 1, if of.over.is_some() { "beside it" } else { "none or in the picture" });
         }
         g.made += u64::from(each);
-        g.frame = Some(Frame { pictures, bright: of.bright, over_bright: of.over.is_some_and(|o| o.2), panes: of.panes.to_vec() });
+        g.frame = Some(Frame { pictures, canvas: of.canvas, bright: of.bright, over_bright: of.over.is_some_and(|o| o.2), panes: of.panes.to_vec() });
         self.put(One::Generated(0))?;
         self.generated.pace.plan(now, each, self.air.n);
         self.generated.wake.notify_one();
@@ -293,7 +296,7 @@ impl State {
         // SAFETY: an open list of ours; the buffer, our pictures (kept with the list) and the panels' sheets live until it has run.
         unsafe {
             barrier(&list, buffer, Use::Shown, Use::Target);
-            self.pass.draw(&self.device, &list, n as u32, *view, chain.size, chain.format, &laid)?;
+            self.pass.draw(&self.device, &list, n as u32, *view, frame.canvas, pictures.of.0, chain.format, &laid)?;
             for pane in &frame.panes {
                 let sheet = Sheet::of(&mut self.sheets, &self.device, pane, self.air.fence.GetCompletedValue());
                 if let Err(why) = sheet.and_then(|at| self.pass.lay(&self.device, &list, chain.format, pane, at, chain.white)) {

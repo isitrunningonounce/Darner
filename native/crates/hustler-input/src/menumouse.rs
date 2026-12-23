@@ -287,8 +287,23 @@ fn client(hwnd: *mut std::ffi::c_void) -> Option<(i32, i32)> {
         .then_some((rect.right, rect.bottom))
 }
 
+/// Where the title's interface lies in the window: left, top, width and height, of 1 (their bits).
+static INTERFACE: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+
+/// The interface is not all of the window: the window has another shape, or the picture is wider than the interface.
+pub(super) fn interface_at(place: [f32; 4]) {
+    INTERFACE.iter().zip(place).for_each(|(to, v)| to.store(v.to_bits(), Ordering::Relaxed));
+}
+
+fn interface() -> [f32; 4] {
+    let place = [0, 1, 2, 3].map(|i| f32::from_bits(INTERFACE[i].load(Ordering::Relaxed)));
+    if place[2] > 0.0 && place[3] > 0.0 { place } else { [0.0, 0.0, 1.0, 1.0] }
+}
+
 fn norm_at(x: i32, y: i32, size: (i32, i32)) -> [f32; 2] {
-    [(x as f32 / size.0 as f32).clamp(0.0, 1.0), (y as f32 / size.1 as f32).clamp(0.0, 1.0)]
+    let [left, top, width, height] = interface();
+    let at = [x as f32 / size.0 as f32, y as f32 / size.1 as f32];
+    [((at[0] - left) / width).clamp(0.0, 1.0), ((at[1] - top) / height).clamp(0.0, 1.0)]
 }
 
 /// The messages the menus do not take while the input is held out: a press or

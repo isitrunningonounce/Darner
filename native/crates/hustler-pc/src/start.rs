@@ -174,6 +174,7 @@ fn set_up() -> Result<Option<usize>, String> {
         render::reflex::install(base, hooks);
         hustler_sound::install(base, hustler_sound::Host::from_env())?;
         engine::install(base)?;
+        render::watch_scene_bars(base);
         settings::install(base)?;
         render::install(base, &places)?;
         panels::install();

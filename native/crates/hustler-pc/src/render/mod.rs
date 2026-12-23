@@ -22,6 +22,7 @@ mod ahead;
 pub mod bindings;
 pub(crate) mod buffers;
 mod cached;
+pub(crate) mod canvas;
 mod card;
 pub(crate) mod clock;
 pub(crate) mod compiled;
@@ -128,6 +129,17 @@ pub fn card() -> Result<(), String> {
 /// The player's card: so many-th of [`cards`], from 1 (none: Windows' choice). Before [`card`].
 pub(crate) fn choose_card(which: Option<usize>) {
     card::choose(which);
+}
+
+pub(crate) use canvas::meant_for;
+
+/// How far the engine's bars above and below its scenes are in is known from here on.
+///
+/// # Safety
+/// The program of this build is mapped at `base`, for good.
+pub unsafe fn watch_scene_bars(base: usize) {
+    // SAFETY: the caller's.
+    unsafe { canvas::install(base) }
 }
 
 /// The names of the PC's graphics cards, in the order the setting `adapter` counts them: `#1` is the first.

@@ -9,6 +9,7 @@
 //! wins over it.
 mod controller;
 mod file;
+mod shape;
 
 pub use controller::{bind_pad, keep_macro};
 
@@ -19,7 +20,7 @@ use std::time::Duration;
 
 use larp_core::patience::Patience;
 use larp_game::hooks::SettingsManager;
-use larp_game::settings::{BLOCK_SIZE, Kind, Ours, SETTINGS, ScreenEffect, Setting, TITLE_SIZES, Target, When, anothers_key, anothers_value, size, size_of, title_lists};
+use larp_game::settings::{BLOCK_SIZE, Kind, Ours, SETTINGS, ScreenEffect, Setting, Target, When, anothers_key, anothers_value, size, size_of};
 
 use crate::engine;
 
@@ -360,7 +361,13 @@ fn tell_ours(what: Ours, value: Option<f64>) {
         Ours::SkipIntro => crate::system::skip_films(value.unwrap_or(0.0) as u8),
         Ours::SkipStart => hustler_input::answer_start_screen(value == Some(1.0)),
         Ours::SpeakerVolume => hustler_sound::set_echo(value.unwrap_or(1.0) as f32),
-        Ours::ScreenshotFolder => {}
+        Ours::Stretch => crate::render::canvas::set_stretch(value == Some(1.0)),
+        Ours::PauseBars => crate::render::canvas::set_pause_bars(value != Some(0.0)),
+        Ours::CutsceneBars => {
+            // (Before the engine is there its code is not known yet: `install` asks again.)
+            crate::engine::cutscene_bars::show(value != Some(0.0));
+        }
+        Ours::ScreenshotFolder | Ours::AspectRatio | Ours::Supersampling => {}
     }
 }
 
@@ -383,17 +390,17 @@ pub fn screen_effect_kept(effect: ScreenEffect) -> bool {
     wanted(Target::ScreenEffect(effect)) != Some(0.0)
 }
 
-/// The size of the picture if it is given: the engine has a list of them, and of another size the largest of those in it is taken.
+/// The size of the picture the engine is to make, if the player chose one.
 pub fn output() -> Option<(u32, u32)> {
-    let guard = state();
-    let given = guard.as_ref()?.opts.iter().find(|o| o.def.at_launch())?.value()?;
-    let (w, h) = size_of(given);
-    Some(listed(w, h))
+    Some(chosen(&state().as_ref()?.opts)?.0.output)
 }
 
-fn listed(w: u32, h: u32) -> (u32, u32) {
-    let fits = TITLE_SIZES.iter().copied().filter(|&(lw, lh)| lw <= w && lh <= h);
-    fits.max_by_key(|&(lw, lh)| u64::from(lw) * u64::from(lh)).unwrap_or((1280, 720))
+/// What `resolution` comes to with `aspect_ratio` and `supersampling`, and what of it cannot be.
+fn chosen(opts: &[Opt]) -> Option<(shape::Shape, Option<String>)> {
+    let given = opts.iter().find(|o| o.def.at_launch())?.value()?;
+    let ours = |what| opts.iter().find(|o| o.def.target == Target::Ours(what)).and_then(Opt::value).unwrap_or(0.0);
+    let small = std::env::var("LARP_CONSOLE").is_ok_and(|which| which.trim().eq_ignore_ascii_case("series-s"));
+    Some(shape::shape(size_of(given), ours(Ours::AspectRatio) as usize, ours(Ours::Supersampling), small))
 }
 
 /// An environment variable says that the engine's own upscaler stays, so no other can be chosen while the game runs either.
@@ -618,7 +625,8 @@ unsafe fn applying(s: &mut State, block: Block) -> Option<String> {
         // The size of the picture is settled once: the engine makes its pictures once.
         if let Some(o) = s.opts.iter().find(|o| o.def.at_launch()) {
             let (w, h) = size_of(block.has(o.def.target).unwrap_or_default());
-            let (w, h) = *s.output.get_or_insert(if title_lists(w, h) { (w, h) } else { listed(w, h) });
+            let chosen = chosen(&s.opts).map(|(shape, _)| shape.output);
+            let (w, h) = *s.output.get_or_insert_with(|| chosen.unwrap_or_else(|| shape::listed((w, h))));
             block.takes(o.def.target, size(w, h));
             interface(block, (w, h));
             ours.push(format!("the picture is {w}x{h}"));
@@ -762,14 +770,24 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     let f = &manager.apply;
     // SAFETY: by contract; the bytes are compared.
     unsafe {
-        if let Some((w, h)) = output() {
+        let chosen = state().as_ref().and_then(|s| chosen(&s.opts));
+        if let Some((shape::Shape { output: (w, h), smaller }, why)) = chosen {
             engine::budget::fit(base, w, h)?;
+            engine::shapes::fit(base, w, h)?;
+            crate::render::canvas::set_smaller(smaller);
+            if let Some((sw, sh)) = smaller {
+                tracing::info!("settings: supersampling: the engine makes {w}x{h}, the window is for {sw}x{sh}");
+            }
+            if let Some(why) = why {
+                tracing::warn!("settings: {why}: it is {w}x{h}");
+            }
         }
         let ours = [(f, apply as *const () as usize, &ORIGINAL), (&manager.needs_update, asked as *const () as usize, &ASKED)];
         for (f, ours, original) in ours {
             larp_loader::detour(base + f.rva, f.entry, f.rip_relative, ours, original).map_err(|e| format!("settings: the engine's at +{:#x}: {e}", f.rva))?;
         }
     }
+    engine::cutscene_bars::show(wanted(Target::Ours(Ours::CutsceneBars)) != Some(0.0));
     Ok(())
 }
 
@@ -949,7 +967,7 @@ mod tests {
             near(b.get(lod.0, lod.1), 0.5);
             near(b.get(grass.0, grass.1), 0.25);
             near(b.get(small.0, small.1), 1.25);
-            // The size the engine does not have became one it has, and the interface has its own picture.
+            // The size the engine does not have, and nobody chose, became one it has, and the interface has its own picture.
             assert_eq!((b.get(width_at, Kind::U32), b.get(height_at, Kind::U32)), (1920.0, 1080.0));
             assert_eq!([0x638, 0x63C, 0x640].map(|at| b.get(at, if at == 0x638 { Kind::Bool } else { Kind::U32 })), [1.0, 3840.0, 2160.0]);
             // Again: the same comes out of it, and nothing is said.
@@ -964,7 +982,14 @@ mod tests {
             assert!(applying(&mut s, b).unwrap().ends_with("the picture is 3840x2160"));
             assert_eq!(b.get(0x638, Kind::Bool), 0.0);
         }
-        assert_eq!([(2560, 1600), (3440, 1440), (1680, 1050), (800, 600)].map(|(w, h)| listed(w, h)), [(2560, 1440), (2560, 1440), (1664, 936), (1280, 720)]);
+        // One the player chose stays; another shape and a larger picture come out of the options together.
+        let of = |text: &str| chosen(&opts(text)).map(|(shape, _)| (shape.output, shape.smaller));
+        assert_eq!(of("resolution = 3440x1440\n"), Some(((3440, 1440), None)));
+        assert_eq!(of("aspect_ratio = 21:9\n"), None);
+        if std::env::var_os("LARP_CONSOLE").is_none() {
+            assert_eq!(of("resolution = 2560x1440\naspect_ratio = 21:9\n"), Some(((3440, 1440), None)));
+            assert_eq!(of("resolution = 2560x1440\nsupersampling = 1.5\n"), Some(((3840, 2160), Some((2560, 1440)))));
+        }
     }
 
     #[test]

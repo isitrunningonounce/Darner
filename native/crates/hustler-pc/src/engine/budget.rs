@@ -3,8 +3,9 @@
 //! It asks for one block, as large as a number it has for each kind of console says, cuts every back buffer out of it, and stops the program unless
 //! less than 2 MiB are left. So the number must fit the output of this run: two pictures of that size, and two for the interface, which has a plane
 //! of its own of 3840x2160 (none if the output has that size itself).
-use larp_game::settings::ui_plane;
 
+/// The interface's plane, as the settings have it (`crate::settings`), whatever shape the output has.
+const INTERFACE: (u32, u32) = (3840, 2160);
 /// A picture is kept in squares of so many pixels a side, 64 KiB each.
 const SQUARE: u32 = 128;
 const SQUARE_BYTES: u64 = 64 << 10;
@@ -16,7 +17,7 @@ fn bytes(width: u32, height: u32) -> Option<u32> {
         return None;
     }
     let picture = |(w, h): (u32, u32)| u64::from(w.div_ceil(SQUARE)) * u64::from(h.div_ceil(SQUARE)) * SQUARE_BYTES;
-    let interface = if (width, height) == (3840, 2160) { 0 } else { picture(ui_plane(width, height)) };
+    let interface = if (width, height) == INTERFACE { 0 } else { picture(INTERFACE) };
     u32::try_from((2 * (picture((width, height)) + interface)).next_multiple_of(STEP)).ok()
 }
 
@@ -49,8 +50,8 @@ mod tests {
         // The engine's own two numbers: two pictures of 3840x2160 on one console, two of 1920x1080 and the interface's on the other.
         assert_eq!((bytes(3840, 2160), bytes(1920, 1080)), (Some(0x0400_0000), Some(0x0520_0000)));
         assert_eq!([(2560, 1440), (1664, 936), (1280, 720)].map(|(w, h)| bytes(w, h)), [Some(0x05E0_0000), Some(0x04E0_0000), Some(0x0480_0000)]);
-        // Outputs of another shape have a larger plane for the interface.
-        assert_eq!([(2560, 1600), (1920, 1200), (3840, 2400)].map(|(w, h)| bytes(w, h)), [Some(0x0680_0000), Some(0x05A0_0000), Some(0x0920_0000)]);
+        // Outputs of another shape: as large as in Darner, where they run.
+        assert_eq!([(3440, 1440), (5120, 1440)].map(|(w, h)| bytes(w, h)), [Some(106 << 20), Some(124 << 20)]);
         assert_eq!((bytes(0, 1440), bytes(2560, 0)), (None, None));
     }
 }

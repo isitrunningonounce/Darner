@@ -155,9 +155,6 @@ fn load_winmm(program: &Path) {
 
 /// Loads a `winmm.dll` proxy, then the `.dll` and `.asi` mods ([`dirs_of`], [`load_folders`]), the mods unless `LARP_NO_MODS=1`.
 pub fn load_mods() {
-    if std::env::var("LARP_ULTRAWIDE").is_ok_and(|v| v.trim() == "1") {
-        tracing::warn!("mods: pictures wider than 16:9 (LARP_ULTRAWIDE=1) are not there yet in this program");
-    }
     let program = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_owned()));
     let folder = |variable: &str| std::env::var_os(variable).filter(|value| !value.is_empty()).map(PathBuf::from);
     let _name = host_name::apply();
