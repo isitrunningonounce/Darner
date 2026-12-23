@@ -26,6 +26,21 @@
 //! kept never pass twice the most bytes of copies alive at once, the slack
 //! and the heap being filled; a committed buffer each kept the bytes alive.
 //!
+//! **On 4 KiB** (`DARNER_TIGHT_COPIES=1`, off). D3D12 places a buffer on
+//! 64 KiB and gives it whole 64 KiB, unless the runtime and the driver have
+//! tight alignment ([`tight`]) and the buffer asks for it. Then a copy is
+//! placed on [`TIGHT`], [`width`] bytes long, and buffer objects' copies in
+//! the card's own memory are placed here too, not committed. Copies in card
+//! memory the CPU maps stay as they are: the specification does not name
+//! that heap type.
+//!
+//! What a shader reads past a copy's end: a copy on 64 KiB gives zeros up to
+//! its last 64 KiB, and what lies next in the heap after that. A copy on
+//! 4 KiB has at least [`TAIL`] bytes of zeros behind its last byte, or as
+//! many as it had on 64 KiB where that is less; a view of it ends there and
+//! reads zeros past it as before. A root view has no end: past the zeros it
+//! reads the next copy's bytes, which it did past the 64 KiB before.
+//!
 //! With `DARNER_HEAP_SPEED=1` the last [`crate::heapspeed::BLOCK`] bytes of
 //! every heap hold no copy: that module times reads of them, to say when
 //! Windows moved the heap to the PC's memory.
@@ -34,8 +49,8 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_HEAP_DESC, D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS, D3D12_HEAP_PROPERTIES,
-    D3D12_HEAP_TYPE_DEFAULT, ID3D12Heap,
+    D3D12_FEATURE, D3D12_HEAP_DESC, D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS, D3D12_HEAP_PROPERTIES,
+    D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAGS, ID3D12Heap,
 };
 
 /// The bytes of a heap.
@@ -48,6 +63,77 @@ const ROOM_TIMED: u64 = HEAP - crate::heapspeed::BLOCK;
 const LARGEST: u64 = 1 << 20;
 /// A buffer's placement alignment.
 const ALIGN: u64 = 1 << 16;
+/// A copy's placement alignment with tight alignment ([`tight`]). The
+/// runtime asks for 256 bytes at most; whole pages keep every offset in a
+/// copy on the alignment it had for constant, raw and structured views.
+const TIGHT: u64 = 4 << 10;
+/// The zeros kept behind a copy's last byte on [`TIGHT`] (module comment).
+const TAIL: u64 = 4 << 10;
+
+// From d3d12.h of the Agility SDK 1.618.5 and 1.619; the `windows` crate has
+// no names for them.
+/// `D3D12_RESOURCE_FLAG_USE_TIGHT_ALIGNMENT`.
+pub(crate) const USE_TIGHT_ALIGNMENT: D3D12_RESOURCE_FLAGS = D3D12_RESOURCE_FLAGS(0x400);
+/// `D3D12_FEATURE_D3D12_TIGHT_ALIGNMENT`, answered with a
+/// `D3D12_FEATURE_DATA_TIGHT_ALIGNMENT`: one `D3D12_TIGHT_ALIGNMENT_TIER`.
+const FEATURE_TIGHT_ALIGNMENT: D3D12_FEATURE = D3D12_FEATURE(54);
+/// `D3D12_TIGHT_ALIGNMENT_TIER_1`: buffers.
+const TIGHT_ALIGNMENT_TIER_1: i32 = 1;
+
+/// Whether copies are placed on [`TIGHT`]: `DARNER_TIGHT_COPIES=1`, and the
+/// device has tight alignment and gives buffers no more than their width on
+/// it. Read once, so that every heap is laid out one way. Trial switch:
+/// promote it to default or remove it once measured.
+pub(crate) fn tight() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        if !std::env::var("DARNER_TIGHT_COPIES").is_ok_and(|v| v.trim() == "1") {
+            return false;
+        }
+        let on = supported().unwrap_or(false);
+        tracing::info!(on, "small copies of title memory on 4 KiB in place of 64 KiB (DARNER_TIGHT_COPIES=1; off where the device has no tight alignment)");
+        on
+    })
+}
+
+/// Whether the device has tight alignment of buffers, and says of a few
+/// sizes that they take their width and lie on [`TIGHT`] at most.
+fn supported() -> Option<bool> {
+    let host = crate::host::host()?;
+    let mut tier = 0i32;
+    // SAFETY: a plain query into a value of the size the feature asks for.
+    let asked = unsafe {
+        host.device.CheckFeatureSupport(FEATURE_TIGHT_ALIGNMENT, (&raw mut tier).cast(), size_of_val(&tier) as u32)
+    };
+    if asked.is_err() || tier < TIGHT_ALIGNMENT_TIER_1 {
+        return Some(false);
+    }
+    Some([TIGHT, 3 * TIGHT, ALIGN + TIGHT, LARGEST].into_iter().all(|size| {
+        let mut desc = crate::poolheap::buffer_desc(size);
+        desc.Flags |= USE_TIGHT_ALIGNMENT;
+        // SAFETY: a plain query on a live device.
+        let info = unsafe { host.device.GetResourceAllocationInfo(0, &[desc]) };
+        info.SizeInBytes <= size && info.Alignment <= TIGHT
+    }))
+}
+
+/// The alignment of this run's copies.
+fn align() -> u64 {
+    if tight() { TIGHT } else { ALIGN }
+}
+
+/// The bytes of the buffer placed for a copy of `len` bytes, on 4 KiB if
+/// `tight`: with [`TAIL`] bytes behind them, and never more than on 64 KiB.
+fn width_of(len: u64, tight: bool) -> u64 {
+    let wide = len.next_multiple_of(ALIGN);
+    if tight { (len + TAIL).next_multiple_of(TIGHT).min(wide) } else { wide }
+}
+
+/// [`width_of`] in this run: what to [`place`] for a copy of `len` bytes.
+pub(crate) fn width(len: u64) -> u64 {
+    width_of(len, tight())
+}
+
 /// What the heaps kept may hold past twice the copies alive.
 const SLACK: u64 = 64 << 20;
 
@@ -57,12 +143,47 @@ const SLACK: u64 = 64 << 20;
 struct Counts {
     live: AtomicU64,
     kept: AtomicU64,
+    /// The copies alive, and what they would take on 64 KiB.
+    copies: AtomicU64,
+    wide: AtomicU64,
+}
+
+impl Counts {
+    fn add(&self, bytes: u64) {
+        self.live.fetch_add(bytes, Relaxed);
+        self.copies.fetch_add(1, Relaxed);
+        self.wide.fetch_add(bytes.next_multiple_of(ALIGN), Relaxed);
+    }
+
+    fn sub(&self, bytes: u64) {
+        self.live.fetch_sub(bytes, Relaxed);
+        self.copies.fetch_sub(1, Relaxed);
+        self.wide.fetch_sub(bytes.next_multiple_of(ALIGN), Relaxed);
+    }
 }
 
 static COUNTS: Counts = Counts {
     live: AtomicU64::new(0),
     kept: AtomicU64::new(0),
+    copies: AtomicU64::new(0),
+    wide: AtomicU64::new(0),
 };
+
+/// With copies on 4 KiB: the line of what that gives (`crate::shadow`'s
+/// memory line, once a minute).
+pub(crate) fn line() {
+    if !tight() {
+        return;
+    }
+    let [live, kept, copies, wide] = [&COUNTS.live, &COUNTS.kept, &COUNTS.copies, &COUNTS.wide].map(|c| c.load(Relaxed));
+    tracing::info!(
+        "  small copies on 4 KiB (DARNER_TIGHT_COPIES=1): {copies} alive in {} MB, {} MB less than on 64 KiB; the heaps \
+         that hold them {} MB",
+        live >> 20,
+        wide.saturating_sub(live) >> 20,
+        kept >> 20,
+    );
+}
 
 /// A heap's share of `Counts::kept`, given back when the last copy in it
 /// and the heap's turn as the one placed in are over.
@@ -86,9 +207,16 @@ pub(crate) struct Placed {
     bytes: u64,
 }
 
+impl Placed {
+    /// The bytes the copy's buffer takes in its heap.
+    pub(crate) fn bytes(&self) -> u64 {
+        self.bytes
+    }
+}
+
 impl Drop for Placed {
     fn drop(&mut self) {
-        self.book.counts.live.fetch_sub(self.bytes, Relaxed);
+        self.book.counts.sub(self.bytes);
     }
 }
 
@@ -99,11 +227,11 @@ fn room() -> u64 {
 }
 
 /// Where in a heap with `room` bytes for copies, whose next free offset is
-/// `next`, a buffer of `size` bytes goes (the offset, and the next free one
-/// after it); `None` if it does not fit.
-fn fit(next: u64, size: u64, room: u64) -> Option<(u64, u64)> {
-    let at = next.checked_next_multiple_of(ALIGN)?;
-    let end = at.checked_add(size.checked_next_multiple_of(ALIGN)?)?;
+/// `next`, a buffer of `size` bytes goes on `align` (the offset, and the
+/// next free one after it); `None` if it does not fit.
+fn fit(next: u64, size: u64, room: u64, align: u64) -> Option<(u64, u64)> {
+    let at = next.checked_next_multiple_of(align)?;
+    let end = at.checked_add(size.checked_next_multiple_of(align)?)?;
     (end <= room).then_some((at, end))
 }
 
@@ -130,6 +258,8 @@ struct Slabs<H> {
     counts: &'static Counts,
     /// The bytes of a heap for copies ([`room`]).
     room: fn() -> u64,
+    /// The alignment of copies ([`align`]).
+    align: fn() -> u64,
     now: Option<Now<H>>,
 }
 
@@ -141,13 +271,14 @@ impl<H: Clone> Slabs<H> {
         if size == 0 || size > LARGEST {
             return None;
         }
-        let bytes = size.next_multiple_of(ALIGN);
+        let align = (self.align)();
+        let bytes = size.next_multiple_of(align);
         let counts = self.counts;
         if let Some(n) = self.now.as_mut()
-            && let Some((at, end)) = fit(n.next, bytes, (self.room)())
+            && let Some((at, end)) = fit(n.next, bytes, (self.room)(), align)
         {
             n.next = end;
-            counts.live.fetch_add(bytes, Relaxed);
+            counts.add(bytes);
             let placed = Placed {
                 book: n.book.clone(),
                 bytes,
@@ -165,8 +296,8 @@ impl<H: Clone> Slabs<H> {
             counts,
             timed: OnceLock::new(),
         });
-        let (at, end) = fit(0, bytes, (self.room)())?;
-        counts.live.fetch_add(bytes, Relaxed);
+        let (at, end) = fit(0, bytes, (self.room)(), align)?;
+        counts.add(bytes);
         let placed = Placed {
             book: book.clone(),
             bytes,
@@ -183,6 +314,7 @@ impl<H: Clone> Slabs<H> {
 static SLABS: Mutex<Slabs<ID3D12Heap>> = Mutex::new(Slabs {
     counts: &COUNTS,
     room,
+    align,
     now: None,
 });
 
@@ -248,18 +380,52 @@ mod tests {
 
     #[test]
     fn copies_are_placed_one_after_another_on_64_kib() {
-        assert_eq!(fit(0, 1, HEAP), Some((0, ALIGN)));
-        assert_eq!(fit(ALIGN, 3 * ALIGN, HEAP), Some((ALIGN, 4 * ALIGN)));
-        assert_eq!(fit(ALIGN + 1, ALIGN, HEAP), Some((2 * ALIGN, 3 * ALIGN)));
+        assert_eq!(fit(0, 1, HEAP, ALIGN), Some((0, ALIGN)));
+        assert_eq!(fit(ALIGN, 3 * ALIGN, HEAP, ALIGN), Some((ALIGN, 4 * ALIGN)));
+        assert_eq!(fit(ALIGN + 1, ALIGN, HEAP, ALIGN), Some((2 * ALIGN, 3 * ALIGN)));
+    }
+
+    #[test]
+    fn a_copy_on_4_kib_keeps_zeros_behind_it_and_is_never_larger() {
+        assert_eq!(width_of(1, true), 2 * TIGHT);
+        assert_eq!(width_of(TIGHT, true), 2 * TIGHT);
+        assert_eq!(width_of(TIGHT + 1, true), 3 * TIGHT);
+        assert_eq!(width_of(ALIGN, true), ALIGN, "none behind it on 64 KiB either");
+        for len in (1..3 * ALIGN).step_by(97) {
+            let (tight, wide) = (width_of(len, true), width_of(len, false));
+            assert_eq!(wide, len.next_multiple_of(ALIGN));
+            assert!(tight.is_multiple_of(TIGHT) && tight <= wide);
+            assert!(tight - len >= TAIL.min(wide - len), "{len}");
+            // A constant view's whole 256 bytes stay inside the buffer.
+            assert!(len.next_multiple_of(256) <= tight);
+        }
+    }
+
+    #[test]
+    fn copies_on_4_kib_share_what_one_took_and_the_gain_is_counted() {
+        let c = counts();
+        let mut slabs = Slabs::<u32> { counts: c, room: || HEAP, align: || TIGHT, now: None };
+        let a = slabs.place(2 * TIGHT, || Some(1)).unwrap();
+        let b = slabs.place(3 * TIGHT, || unreachable!()).unwrap();
+        assert_eq!((a.1, b.1, b.2.bytes()), (0, 2 * TIGHT, 3 * TIGHT));
+        let read = || [&c.live, &c.copies, &c.wide].map(|n| n.load(Relaxed));
+        assert_eq!(read(), [5 * TIGHT, 2, 2 * ALIGN]);
+        drop(a);
+        assert_eq!(read(), [3 * TIGHT, 1, ALIGN]);
+        // The range let go is not placed again: its bytes are not zeros.
+        let d = slabs.place(TIGHT, || unreachable!()).unwrap();
+        assert_eq!(d.1, 5 * TIGHT);
+        drop((b, d));
+        assert_eq!(read(), [0, 0, 0]);
     }
 
     #[test]
     fn a_copy_that_does_not_fit_asks_for_a_new_heap() {
         for room in [HEAP, ROOM_TIMED] {
-            assert_eq!(fit(room - ALIGN, ALIGN, room), Some((room - ALIGN, room)));
-            assert_eq!(fit(room - ALIGN, ALIGN + 1, room), None);
-            assert_eq!(fit(room, 1, room), None);
-            assert_eq!(fit(u64::MAX - 1, ALIGN, room), None);
+            assert_eq!(fit(room - ALIGN, ALIGN, room, ALIGN), Some((room - ALIGN, room)));
+            assert_eq!(fit(room - ALIGN, ALIGN + 1, room, ALIGN), None);
+            assert_eq!(fit(room, 1, room, ALIGN), None);
+            assert_eq!(fit(u64::MAX - 1, ALIGN, room, ALIGN), None);
         }
     }
 
@@ -272,6 +438,7 @@ mod tests {
             let mut slabs = Slabs::<u32> {
                 counts: counts(),
                 room,
+                align: || ALIGN,
                 now: None,
             };
             let mut heaps = 0;
@@ -293,7 +460,7 @@ mod tests {
     #[test]
     fn the_largest_copy_fits_a_fresh_heap_many_times() {
         const { assert!(LARGEST <= HEAP / 16 && LARGEST <= ROOM_TIMED / 15) };
-        assert_eq!(fit(0, LARGEST, HEAP), Some((0, LARGEST)));
+        assert_eq!(fit(0, LARGEST, HEAP, ALIGN), Some((0, LARGEST)));
     }
 
     #[test]
@@ -302,6 +469,7 @@ mod tests {
         let mut slabs = Slabs::<u32> {
             counts: c,
             room: || HEAP,
+            align: || ALIGN,
             now: None,
         };
         let a = slabs.place(1, || Some(1)).unwrap();
@@ -330,6 +498,7 @@ mod tests {
         let mut slabs = Slabs::<u32> {
             counts: c,
             room: || HEAP,
+            align: || ALIGN,
             now: None,
         };
         let mut alive: std::collections::BTreeMap<u32, Vec<Placed>> = Default::default();

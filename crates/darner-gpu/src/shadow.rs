@@ -1686,7 +1686,7 @@ impl Drop for Shadow {
         }
         if self.uploaded.is_some() {
             UPLOADED_LIVE[0].fetch_sub(1, Ordering::Relaxed);
-            UPLOADED_LIVE[1].fetch_sub(self.len.next_multiple_of(1 << 16), Ordering::Relaxed);
+            UPLOADED_LIVE[1].fetch_sub(self.host_bytes(), Ordering::Relaxed);
         } else if self.fed {
             // Not among the copies of memory the GPU owns.
         } else if self.rebar.is_some() {
@@ -1694,13 +1694,13 @@ impl Drop for Shadow {
             REBAR_LIVE[1].fetch_sub(self.len, Ordering::Relaxed);
         } else if self.owned {
             OWNED_LIVE[0].fetch_sub(1, Ordering::Relaxed);
-            OWNED_LIVE[1].fetch_sub(self.len.next_multiple_of(1 << 16), Ordering::Relaxed);
+            OWNED_LIVE[1].fetch_sub(self.host_bytes(), Ordering::Relaxed);
             if window {
                 OWNED_LIVE[2].fetch_sub(1, Ordering::Relaxed);
             }
             if self.taken {
                 TAKEN_LIVE[0].fetch_sub(1, Ordering::Relaxed);
-                TAKEN_LIVE[1].fetch_sub(self.len.next_multiple_of(1 << 16), Ordering::Relaxed);
+                TAKEN_LIVE[1].fetch_sub(self.host_bytes(), Ordering::Relaxed);
             }
         } else if self.card.is_none() && !window && !self.mapped && self.len.next_multiple_of(1 << 16) < card_least() {
             SMALL[0].fetch_sub(1, Ordering::Relaxed);
@@ -1927,6 +1927,7 @@ pub(crate) fn memory_line() {
         numbered[4],
         numbered[5] >> 20,
     );
+    crate::ownedslab::line();
 }
 
 /// For the memory line: host copies alive and their bytes, of them the
@@ -1997,12 +1998,18 @@ impl Shadow {
     }
 
     /// Bytes from a title address to the end of the host buffer: a copy in
-    /// the card's memory is made on 64 KiB ([`Shadow::owned_copy`],
-    /// [`Shadow::uploaded_copy`]), so a view the host wants on 256 bytes
-    /// has room past the title's last byte.
+    /// the card's memory is made on 64 KiB, or on 4 KiB with zeros behind it
+    /// ([`Shadow::owned_copy`], [`Shadow::uploaded_copy`]), so a view the
+    /// host wants on 256 bytes has room past the title's last byte.
     pub(crate) fn room(&self, address: u64) -> u64 {
-        let width = if self.owned { self.len.next_multiple_of(1 << 16) } else { self.len };
+        let width = if self.owned { self.host_bytes() } else { self.len };
         (self.start + width).saturating_sub(address)
+    }
+
+    /// The bytes of the host buffer of a copy in the card's memory: its place
+    /// in a shared heap (`crate::ownedslab`), else its size on 64 KiB.
+    fn host_bytes(&self) -> u64 {
+        self.slab.as_ref().map_or_else(|| self.len.next_multiple_of(1 << 16), crate::ownedslab::Placed::bytes)
     }
 
     /// Whether the memory behind the copy turned out not to be write-watched:
@@ -2248,7 +2255,8 @@ impl Shadow {
     /// are then another resource's outside its own passes, as on the
     /// console, and it is not zeroed. Another copy of 1 MiB or less is
     /// placed in a heap shared with other such copies, in a range never
-    /// placed before (`crate::ownedslab`), so it is still zeroed.
+    /// placed before (`crate::ownedslab`, on 4 KiB with
+    /// `DARNER_TIGHT_COPIES=1`), so it is still zeroed.
     fn owned_copy(start: u64, len: u64, window: bool) -> Option<Shadow> {
         let size = len.next_multiple_of(1 << 16);
         let pooled = if window { None } else { crate::poolheap::buffer(start as usize, size) }.and_then(|(heap, offset)| {
@@ -2262,9 +2270,10 @@ impl Shadow {
         // committed buffer is.
         let mut slab = None;
         let pooled = pooled.or_else(|| {
-            let (heap, offset, placed) = crate::ownedslab::place(size)?;
+            let width = crate::ownedslab::width(len);
+            let (heap, offset, placed) = crate::ownedslab::place(width)?;
             let buffer = host()?
-                .owned_title_buffer(size, Some((&heap, offset)))
+                .owned_title_buffer_in_slab(width, &heap, offset)
                 .filter(|buffer| crate::poolheap::hold(buffer, &heap))?;
             slab = Some(placed);
             Some(buffer)
@@ -2281,6 +2290,7 @@ impl Shadow {
         shadow.window = window;
         shadow.owned = true;
         shadow.slab = slab;
+        let size = shadow.host_bytes();
         shadow.taken = !window && crate::regions::in_taken(start as usize, len as usize);
         OWNED_LIVE[0].fetch_add(1, Ordering::Relaxed);
         OWNED_LIVE[1].fetch_add(size, Ordering::Relaxed);
@@ -2504,7 +2514,9 @@ impl Shadow {
     ///
     /// `DARNER_OBJECT_DIRECT` (on unless `=0`): in card memory the CPU maps
     /// where the host has it, written in place at closes ([`objdirect`]);
-    /// else, or where it cannot be made, as before.
+    /// else, or where it cannot be made, as before. With
+    /// `DARNER_TIGHT_COPIES=1` a small one that is not in card memory the CPU
+    /// maps is placed with [`Shadow::owned_copy`]'s, on 4 KiB.
     fn uploaded_copy(object: Arc<crate::bufobj::Object>) -> Option<Shadow> {
         let (start, len) = (object.start as u64, object.len as u64);
         let size = len.next_multiple_of(1 << 16);
@@ -2514,9 +2526,27 @@ impl Shadow {
         } else {
             None
         };
+        let mut slab = None;
         let (buffer, object_direct) = match direct {
             Some((buffer, map)) => (buffer, Some(Box::new(objdirect::Direct::new(map)))),
-            None => (host.uav_buffer(crate::hostmem::Pool::Copies, size)?, None),
+            None => {
+                // (Not where RRB puts it in the PC's memory.)
+                let tight = crate::ownedslab::tight() && crate::rrb::buffer_heap(crate::hostmem::Pool::Copies, size).is_none();
+                let placed = tight.then(|| {
+                    let width = crate::ownedslab::width(len);
+                    let (heap, offset, placed) = crate::ownedslab::place(width)?;
+                    let buffer = host
+                        .uav_buffer_in_slab(&heap, offset, width)
+                        .filter(|buffer| crate::poolheap::hold(buffer, &heap))?;
+                    slab = Some(placed);
+                    Some(buffer)
+                });
+                let buffer = match placed.flatten() {
+                    Some(buffer) => buffer,
+                    None => host.uav_buffer(crate::hostmem::Pool::Copies, size)?,
+                };
+                (buffer, None)
+            }
         };
         crate::host::name(&buffer, || format!("buffer object {start:#x}+{len:#x}, uploaded"));
         // SAFETY: a live buffer.
@@ -2526,8 +2556,9 @@ impl Shadow {
         shadow.owned = true;
         shadow.uploaded = Some(object);
         shadow.object_direct = object_direct;
+        shadow.slab = slab;
         UPLOADED_LIVE[0].fetch_add(1, Ordering::Relaxed);
-        UPLOADED_LIVE[1].fetch_add(size, Ordering::Relaxed);
+        UPLOADED_LIVE[1].fetch_add(shadow.host_bytes(), Ordering::Relaxed);
         Some(shadow)
     }
 

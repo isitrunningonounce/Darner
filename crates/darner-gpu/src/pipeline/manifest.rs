@@ -49,8 +49,9 @@ const RECORD: usize = 32;
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, stall and crash diagnostics, and this switch
 /// itself.
-const RUNTIME_ONLY: [&str; 68] = [
+const RUNTIME_ONLY: [&str; 69] = [
     "DARNER_TILE_HEAPS",
+    "DARNER_TIGHT_COPIES",
     "DARNER_PATCH_CLZERO",
     "DARNER_PRELOAD",
     "DARNER_CLEAR_SHADERS",

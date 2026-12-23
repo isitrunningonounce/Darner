@@ -19395,6 +19395,21 @@ impl Host {
         size: u64,
         placement: Option<(&ID3D12Heap, u64)>,
     ) -> Option<ID3D12Resource> {
+        self.title_buffer_as(size, placement, D3D12_RESOURCE_FLAG_NONE)
+    }
+
+    /// [`Host::owned_title_buffer`] placed where `crate::ownedslab` said, on
+    /// its alignment.
+    pub(crate) fn owned_title_buffer_in_slab(&self, size: u64, heap: &ID3D12Heap, offset: u64) -> Option<ID3D12Resource> {
+        self.title_buffer_as(size, Some((heap, offset)), slab_flags())
+    }
+
+    fn title_buffer_as(
+        &self,
+        size: u64,
+        placement: Option<(&ID3D12Heap, u64)>,
+        more: D3D12_RESOURCE_FLAGS,
+    ) -> Option<ID3D12Resource> {
         let device = self.device.cast::<ID3D12Device10>().ok()?;
         let desc = D3D12_RESOURCE_DESC1 {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
@@ -19404,7 +19419,7 @@ impl Host {
             MipLevels: 1,
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
             Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | more,
             ..Default::default()
         };
         let mut buffer: Option<ID3D12Resource> = None;
@@ -19562,6 +19577,16 @@ impl Host {
     /// [`Host::uav_buffer_in_heap`]'s: it takes no memory of its own and
     /// shows the heap's bytes from `from` on.
     pub(crate) fn uav_buffer_from(&self, heap: &ID3D12Heap, from: u64, size: u64) -> Option<ID3D12Resource> {
+        self.uav_buffer_from_as(heap, from, size, D3D12_RESOURCE_FLAG_NONE)
+    }
+
+    /// [`Host::uav_buffer_from`] placed where `crate::ownedslab` said, on its
+    /// alignment.
+    pub(crate) fn uav_buffer_in_slab(&self, heap: &ID3D12Heap, from: u64, size: u64) -> Option<ID3D12Resource> {
+        self.uav_buffer_from_as(heap, from, size, slab_flags())
+    }
+
+    fn uav_buffer_from_as(&self, heap: &ID3D12Heap, from: u64, size: u64, more: D3D12_RESOURCE_FLAGS) -> Option<ID3D12Resource> {
         let desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
             Width: size.max(1),
@@ -19573,7 +19598,7 @@ impl Host {
                 Quality: 0,
             },
             Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | more,
             ..Default::default()
         };
         let mut buffer: Option<ID3D12Resource> = None;
@@ -19588,6 +19613,11 @@ impl Host {
             }
         }
     }
+}
+
+/// The creation flag of a buffer placed in `crate::ownedslab`'s heaps.
+fn slab_flags() -> D3D12_RESOURCE_FLAGS {
+    if crate::ownedslab::tight() { crate::ownedslab::USE_TIGHT_ALIGNMENT } else { D3D12_RESOURCE_FLAG_NONE }
 }
 
 /// For adapters without device-removed data (the software one): the last
