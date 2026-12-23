@@ -38,6 +38,7 @@ mod script;
 mod sdl;
 mod stadia;
 pub mod strength;
+pub mod start_press;
 mod touchpad;
 mod vehicle;
 pub mod vibration;

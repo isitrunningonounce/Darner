@@ -14,7 +14,7 @@ use crate::hotkeys::{Hotkeys, OURS};
 use crate::pad::{LastInput, PADS, PadState, fallback, note_input, with_keys};
 use crate::pad_bindings::Router;
 use crate::script::Scripted;
-use crate::{Asked, flight, menumouse, mnk, pads, playstation, rumble, strength};
+use crate::{Asked, flight, menumouse, mnk, pads, playstation, rumble, start_press, strength};
 
 /// The game's window is in front. Until a frame has looked it counts as if it were.
 static FOCUSED: AtomicBool = AtomicBool::new(true);
@@ -212,7 +212,7 @@ pub(crate) fn next() -> Keys {
         menumouse::on_pad_activity();
         reader.pad_used = true;
     }
-    let pad = flight::pad(reader.game_pad(out, all));
+    let pad = start_press::over(flight::pad(reader.game_pad(out, all)), world, out);
 
     let down = if focused { keys::down() } else { Keys::default() };
     // (Fingers only: the script's presses are not in `used`, and those a scene makes come as messages of the window's.)
