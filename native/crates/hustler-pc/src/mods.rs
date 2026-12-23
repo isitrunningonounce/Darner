@@ -1,8 +1,12 @@
-//! Native mods: every `.dll` and `.asi` in the `mods` folder beside
-//! the program (and in `LARP_MODS_DIR`, when set) is loaded before the title
-//! starts. Ported from LarpCity's `apps/larp/src/mods.rs` (the `mods\`
-//! loader; its MFG Unlocker, `winmm.dll` and host-name parts are not part of
-//! this port). `LARP_NO_MODS=1` turns it off.
+//! Native mods: every `.dll` and `.asi` in Darner's `mods` folders
+//! ([`dirs_of`]: those a start without this program reads, and `mods` beside
+//! this program) is loaded before the title starts. Ported from LarpCity's
+//! and Darner's `apps/larp/src/mods.rs`. `LARP_NO_MODS=1` turns the folders off.
+//!
+//! A `winmm.dll` proxy beside `darner.exe`, one folder up from this program,
+//! is loaded by its full path before them ([`load_winmm`]).
+//! `LARP_HOST_NAME=<file name>` ([`host_name`]): the main module goes by that
+//! name while all of this loads.
 //!
 //! The `.asi` files beside a plugin host ([`ASI_HOSTS`], ViceHook) are left
 //! to that host, which loads them itself once it has loaded; if it fails to
@@ -10,6 +14,8 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+
+mod host_name;
 
 /// Plugin hosts that load the `.asi` files beside them themselves.
 const ASI_HOSTS: &[&str] = &["vicehook.dll"];
@@ -112,14 +118,22 @@ fn load_folders(folders: Vec<Vec<PathBuf>>, mut load: impl FnMut(&Path) -> Resul
     }
 }
 
-/// The folders mods are read from, in order: `LARP_MODS_DIR` when set, then
-/// `mods` beside the executable.
-fn mod_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Some(dir) = std::env::var_os("LARP_MODS_DIR").filter(|v| !v.is_empty()) {
-        dirs.push(PathBuf::from(dir));
-    }
-    if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join("mods"))) {
+/// The folder of this program's parts beside `darner.exe` (`apps/darner/src/native.rs`).
+const NATIVE: &str = "native";
+
+/// The folder `darner.exe` is in: the one above `program`, this program's, if that is called [`NATIVE`]; else this program stands where it would.
+fn darners(program: &Path) -> Option<&Path> {
+    if program.file_name().is_some_and(|name| name.eq_ignore_ascii_case(NATIVE)) { program.parent() } else { Some(program) }
+}
+
+/// The folders mods are read from, in order, each once: `named` (`LARP_MODS_DIR`); those Darner reads (`mods` in the folder above `darner.exe`'s,
+/// beside it, and in `%LOCALAPPDATA%\darner`); and `mods` beside this program, whose folder is `program`.
+fn dirs_of(named: Option<PathBuf>, program: Option<&Path>, local: Option<&Path>) -> Vec<PathBuf> {
+    let darner = program.and_then(darners);
+    let beside = [darner.and_then(Path::parent), darner].into_iter().flatten().map(|dir| dir.join("mods"));
+    let local = local.map(|dir| dir.join("darner").join("mods"));
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for dir in named.into_iter().chain(beside).chain(local).chain(program.map(|dir| dir.join("mods"))) {
         if !dirs.contains(&dir) {
             dirs.push(dir);
         }
@@ -127,17 +141,37 @@ fn mod_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// Loads the `.dll` and `.asi` mods ([`mod_dirs`], [`load_folders`]), unless
-/// `LARP_NO_MODS=1`.
+/// Loads a `winmm.dll` that lies beside `darner.exe`, if this program runs from the folder below it. (One beside this program is Windows' to load.)
+fn load_winmm(program: &Path) {
+    let Some(proxy) = darners(program).filter(|&dir| dir != program).map(|dir| dir.join("winmm.dll")) else { return };
+    if !proxy.is_file() || program.join("winmm.dll").is_file() {
+        return;
+    }
+    match load_library(&proxy) {
+        Ok(()) => tracing::info!(path = %proxy.display(), "mods: the winmm.dll beside darner.exe is loaded"),
+        Err(code) => tracing::warn!(path = %proxy.display(), error = code, "mods: the winmm.dll beside darner.exe did not load"),
+    }
+}
+
+/// Loads a `winmm.dll` proxy, then the `.dll` and `.asi` mods ([`dirs_of`], [`load_folders`]), the mods unless `LARP_NO_MODS=1`.
 pub fn load_mods() {
     if std::env::var("LARP_ULTRAWIDE").is_ok_and(|v| v.trim() == "1") {
         tracing::warn!("mods: pictures wider than 16:9 (LARP_ULTRAWIDE=1) are not there yet in this program");
+    }
+    let program = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_owned()));
+    let folder = |variable: &str| std::env::var_os(variable).filter(|value| !value.is_empty()).map(PathBuf::from);
+    let _name = host_name::apply();
+    if let Some(program) = &program {
+        load_winmm(program);
     }
     if std::env::var("LARP_NO_MODS").is_ok_and(|v| v.trim() == "1") {
         tracing::info!("mods: off (LARP_NO_MODS=1)");
         return;
     }
-    let folders: Vec<Vec<PathBuf>> = mod_dirs()
+    let dirs = dirs_of(folder("LARP_MODS_DIR"), program.as_deref(), folder("LOCALAPPDATA").as_deref());
+    let there: Vec<String> = dirs.iter().filter(|dir| dir.is_dir()).map(|dir| dir.display().to_string()).collect();
+    tracing::info!("mods: folders read: {}", if there.is_empty() { "none is there".to_owned() } else { there.join(", ") });
+    let folders: Vec<Vec<PathBuf>> = dirs
         .iter()
         .filter_map(|dir| std::fs::read_dir(dir).ok())
         .map(|entries| {
@@ -152,7 +186,7 @@ pub fn load_mods() {
         ModEvent::Loaded(dll) => {
             let name = file_stem(&dll);
             tracing::info!(mod_name = %name, path = %dll.display(), "mod loaded");
-                    }
+        }
         ModEvent::Failed(dll, code) => {
             let name = file_stem(&dll);
             tracing::warn!(mod_name = %name, path = %dll.display(), error = code, "mod failed to load");
@@ -166,8 +200,19 @@ pub fn load_mods() {
 
 #[cfg(test)]
 mod tests {
-    use super::{ModEvent, load_folders};
-    use std::path::PathBuf;
+    use super::{ModEvent, dirs_of, load_folders};
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn the_folders_are_darners_wherever_this_program_lies() {
+        let local = Path::new("L");
+        let below = dirs_of(None, Some(Path::new("root/bin/native")), Some(local));
+        assert_eq!(below, ["root/mods", "root/bin/mods", "L/darner/mods", "root/bin/native/mods"].map(PathBuf::from));
+        // Where `darner.exe` would be: beside it is its own, once.
+        let beside = dirs_of(Some("mine".into()), Some(Path::new("root/bin")), Some(local));
+        assert_eq!(beside, ["mine", "root/mods", "root/bin/mods", "L/darner/mods"].map(PathBuf::from));
+        assert!(dirs_of(None, None, None).is_empty());
+    }
 
     fn run(folders: Vec<Vec<&str>>, fail: &[&str]) -> Vec<ModEvent> {
         let folders = folders.into_iter().map(|f| f.into_iter().map(PathBuf::from).collect()).collect();
