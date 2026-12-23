@@ -357,6 +357,18 @@ pub fn run(
     // (on unless DARNER_IMPULSE_TRIGGERS=0).
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { darner_hle::impulse::install(&hash, image.base()) };
+    // The console-only instructions (clzero loops, SSE4a) at the places the build's table
+    // names, replaced where this CPU lacks them (`DARNER_PATCH_CLZERO=0`: not one byte changes
+    // here); every place that still faults is emulated as before and logged once. After every
+    // hook and patch above, so their compares saw the build's own bytes. No thread of the
+    // title runs yet: none is made before `spawn_main` below.
+    #[cfg(windows)]
+    {
+        let places = darner_game::hooks::hooks(&hash).map_or(&[][..], |h| h.console_places);
+        // SAFETY: the title's image is mapped and stays mapped, and no thread runs its code
+        // yet (above).
+        unsafe { darner_loader::replace_known(places, image.base(), image.info().size_of_image as usize) };
+    }
     let late = LateDlls {
         host: resolver.host.clone(),
         title_dir: title_dir.to_owned(),

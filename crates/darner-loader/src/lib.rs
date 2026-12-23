@@ -22,6 +22,8 @@
 //!    on, pass every thread start and end on to the attached images.
 
 mod console_insn;
+#[cfg(windows)]
+mod console_patch;
 mod crash;
 mod detour;
 mod hooks;
@@ -50,6 +52,8 @@ pub use crash::{
     locate, log_crash, log_crashes_to, note_crashing_thread, note_title_output, report_crashes,
     report_unhandled,
 };
+#[cfg(windows)]
+pub use console_patch::{Replaced, replace_known};
 pub use after::call_after;
 pub use detour::{DetourError, call_site, call_stub, detour, near_data, patch, replace};
 pub use prepare::{PrepareError, PreparedImage, prepare};
@@ -67,6 +71,27 @@ pub use windows::{
     BindReport, LoadedImage, MissingImport, SlotError, WithTitleDlls, load, load_title_dll,
     load_title_dlls,
 };
+
+/// A console-only instruction of a known build at a place the hook tables name
+/// (`darner_game::hooks`, `console_places`): replaced before any thread of the title runs
+/// ([`replace_known`]) where this CPU lacks it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsoleKind {
+    /// SSE4a `insertq xmm, xmm, imm8, imm8`.
+    Insertq,
+    /// SSE4a `extrq xmm, imm8, imm8`.
+    Extrq,
+    /// `clzero; add rax, 40h; cmp rax, reg; jb` (12 bytes).
+    ClzeroLoop,
+}
+
+/// Where a [`ConsoleKind`] is in a build's image, and its bytes there.
+#[derive(Debug, Clone, Copy)]
+pub struct ConsolePlace {
+    pub rva: usize,
+    pub kind: ConsoleKind,
+    pub bytes: &'static [u8],
+}
 
 /// `DLL_PROCESS_ATTACH`, for TLS callbacks.
 pub const DLL_PROCESS_ATTACH: u32 = 1;
