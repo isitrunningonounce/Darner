@@ -3898,8 +3898,9 @@ impl State {
                 return false;
             }
             // A program that reads title memory by address and traces no host structure walks
-            // the console's structures, which nothing builds.
-            if plan.memory && !plan.structures {
+            // the console's structures, which nothing builds. (Not a replacement on a host
+            // without ray queries: its rays all miss, it walks nothing.)
+            if plan.memory && !plan.structures && (darner_shader::emit::host_ray_queries() || !t.replaced) {
                 crate::rt::walks_unbuilt(&stage.shader.hash);
                 if crate::rt::drop_unbuilt_walks() {
                     return false;

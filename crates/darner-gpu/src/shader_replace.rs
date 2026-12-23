@@ -287,7 +287,20 @@ fn entry(hash: &str, stage: &str) -> Option<&'static File> {
 /// inline ray queries, which a host without them refuses. Its build whose rays all miss is used
 /// there, or the program's translation where the folder has none.
 fn for_host(file: &File, ray_queries: bool) -> Option<&File> {
-    if ray_queries || file.views.is_empty() { Some(file) } else { file.no_rays.as_deref() }
+    if ray_queries || file.views.is_empty() {
+        return Some(file);
+    }
+    if file.no_rays.is_none() {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            tracing::warn!(
+                file = %file.path.display(),
+                "shader replacements: this card has no inline ray queries and the folder has no build without rays \
+                 (no-rays) of a program that traces: such programs run as translated"
+            );
+        });
+    }
+    file.no_rays.as_deref()
 }
 
 /// Whether the folder has a file for the program of `container` and none written for root
@@ -428,7 +441,10 @@ pub(super) fn missing_wide_variants() -> usize {
     FOLDER
         .get()
         .and_then(|folder| folder.as_ref().ok())
-        .map_or(0, |files| files.values().filter(|file| file.wide.is_none()).count())
+        .map_or(0, |files| {
+            let narrow = |file: &File| file.wide.is_none() || file.no_rays.as_ref().is_some_and(|n| n.wide.is_none());
+            files.values().filter(|file| narrow(file)).count()
+        })
 }
 
 /// The replacements' folder: `DARNER_SHADER_REPLACE` when set (and not

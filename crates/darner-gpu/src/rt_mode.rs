@@ -53,13 +53,27 @@ fn default_mode(rdna2: bool, small: bool) -> Mode {
 }
 
 /// The mode of this run, read once and said once. Unset, it waits for the host's card to be
-/// known before it keeps an answer ([`default_mode`]); before that it answers hardware.
+/// known before it keeps an answer ([`default_mode`]), as it does unless off was picked;
+/// before that it answers hardware.
 pub(crate) fn mode() -> Mode {
     static MODE: OnceLock<Mode> = OnceLock::new();
     if let Some(mode) = MODE.get() {
         return *mode;
     }
     let value = std::env::var("DARNER_MENU_RT").ok();
+    // Without inline ray queries (DXR tier 1.0) every ray misses, whatever was picked: off,
+    // with what stands in for the light.
+    if parse(value.as_deref()) != Mode::Off {
+        if crate::host::host().is_none() {
+            return Mode::Hardware;
+        }
+        if !darner_shader::emit::host_ray_queries() {
+            return *MODE.get_or_init(|| {
+                tracing::info!("ray tracing: off, this card has no inline ray queries (DXR tier 1.1)");
+                Mode::Off
+            });
+        }
+    }
     let default = if value.is_none() {
         match crate::host::host() {
             Some(host) => Some(default_mode(
