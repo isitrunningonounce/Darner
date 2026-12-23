@@ -234,6 +234,7 @@ impl State {
             system::end("its window is gone");
             return Ok(());
         }
+        self.generated.worked = None;
         self.catch_up()?;
         let chain = self.chain.as_mut().ok_or("there is no window")?;
         if (chain.size, chain.format) != (size, shown) {
@@ -260,7 +261,13 @@ impl State {
         let read = unsafe {
             let bright = planes[under].colours == BRIGHT;
             // (Before the interface and the panels come over it.)
-            let worked = super::neural::over(&self.device, &list, &picture.resource, bright.then_some(chain.white), &mut flight.keeps);
+            let worked = match self.generated.worked.take() {
+                Some(worked) => {
+                    flight.keeps.push(Box::new(worked.0.clone()));
+                    Some(worked)
+                }
+                None => super::neural::over(&self.device, &list, &picture.resource, bright.then_some(chain.white), &mut flight.keeps),
+            };
             let (texture, format_of_it) = worked.as_ref().map_or((&picture.resource, format), |(t, f)| (t, *f));
             barrier(&list, buffer, Use::Shown, Use::Target);
             let laid = Laid {

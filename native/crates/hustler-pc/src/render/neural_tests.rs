@@ -8,6 +8,12 @@ fn key(work: [u32; 2], format: u32, hdr: bool) -> Key {
     Key { epoch: 0, size: SIZE, work, format, hdr }
 }
 
+/// What the log heard last, and how many pictures it worked on.
+pub(in crate::render) fn state() -> (String, u32) {
+    let s = held(&SESSION);
+    (s.told.last.clone(), s.worked)
+}
+
 #[test]
 fn the_model_works_at_even_sizes_no_larger_than_the_picture() {
     assert_eq!(worked_at([2560, 1440], 1.0), [2560, 1440]);
@@ -139,13 +145,13 @@ fn the_model_s_change_is_laid_on_the_picture() {
     assert!(apart(&read(&gpu, &out, SIZE), &want, 8) <= 1);
 }
 
-/// The library itself: `LARP_DLSS_PATH` names folders with `nvngx_dlss.dll` and `nvngx_dlssnr.dll`, with `;` between them.
+/// The library itself, from where a player's would be found.
 #[test]
 #[ignore = "needs a card and a driver that have it, and NVIDIA's files"]
 fn the_library_works_on_a_picture() {
     let gpu = Gpu::get().expect("a card");
-    let folders: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("LARP_DLSS_PATH").expect("LARP_DLSS_PATH")).collect();
-    println!("NGX: {:?}", super::super::dlss::prepare(&gpu.device, &folders));
+    let folders = folders();
+    println!("NGX: {folders:?}, {:?}", super::super::dlss::prepare(&gpu.device, &folders));
     let &(ngx, able) = CORE.get().expect("the driver's part");
     let size = [1280, 720];
     let mut feature = Err(String::new());
@@ -154,7 +160,7 @@ fn the_library_works_on_a_picture() {
     let [picture, out] = [(); 2].map(|()| written(&gpu.device, size, PROXY).unwrap());
     let depth = written(&gpu.device, size, DXGI_FORMAT_R32_FLOAT).unwrap();
     let vectors = written(&gpu.device, size, DXGI_FORMAT_R16G16_FLOAT).unwrap();
-    let said = Said { render: size, vectors_size: size, vectors_scale: [1.0; 2], inverted: true, reset: true };
+    let said = Said { render: size, vectors_size: size, vectors_scale: [1.0; 2], jitter: [0.0; 2], reset: true, planes: [0.1, 1000.0], fov: 1.0, inverted: true, vectors_jittered: false };
     let inputs = Inputs { copies: Arc::new(Copies { depth, vectors, of: Default::default() }), said };
     let mut done = Err(String::new());
     // SAFETY: an open list; all live until it has run.

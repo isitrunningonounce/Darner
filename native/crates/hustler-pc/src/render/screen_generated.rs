@@ -50,6 +50,8 @@ pub(super) struct Generated {
     wake: Arc<Condvar>,
     paced: bool,
     made: u64,
+    /// The picture as neural rendering made it, of a frame that came to nothing here afterwards: it is shown as it is, and that works on it once.
+    pub(super) worked: Option<(ID3D12Resource, DXGI_FORMAT)>,
 }
 
 impl Generated {
@@ -238,6 +240,7 @@ impl State {
         flight.keeps.push(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone().ok())));
         self.air.fly(n, &self.queue)?;
         let g = &mut self.generated;
+        g.worked = worked;
         match feature {
             Ok(feature) => g.feature = Some(feature),
             Err(_) => g.refused = Some(made_for),

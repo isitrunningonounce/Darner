@@ -569,13 +569,6 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
     let used: Vec<_> = [&color, &depth, &vectors, &out].into_iter().chain(&exposure).chain(masks.iter().flatten()).chain(found.iter().flat_map(|f| f.textures())).cloned().collect();
     let mut done = Err("no list to be had".to_owned());
     let mut neural = None;
-    let neural_said = super::neural::Said {
-        render,
-        vectors_size: if asked.flags & VECTORS_AT_OUTPUT != 0 { output } else { render },
-        vectors_scale: [number(0x170), number(0x174)],
-        inverted: asked.flags & DEPTH_INVERTED != 0,
-        reset,
-    };
     let mut inputs = None;
     let said = super::generate::Said {
         render,
@@ -601,10 +594,10 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             done = unsafe { context.record(list, desc, [a, b, c, d, e, f, Some(&out.resource)], sharpen::strength()) };
             read.iter().for_each(|t| turn(list, &t.resource, Is::Read, Is::Home));
             turn(list, &out.resource, Is::Written, Is::Home);
-            neural = super::neural::copied(list, &depth, &vectors, neural_said);
             if done.is_ok() {
                 inputs = super::generate::copied(list, &depth, &vectors, said);
             }
+            neural = super::neural::copied(list, &depth, &vectors, said, inputs.as_ref().map(|i| &i.copies));
             return;
         }
         let Some(ngx) = NGX.get() else {
@@ -699,10 +692,10 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             None => {}
         }
         turn(list, &out.resource, Is::Written, Is::Home);
-        neural = super::neural::copied(list, &depth, &vectors, neural_said);
         if done.is_ok() {
             inputs = super::generate::copied(list, &depth, &vectors, said);
         }
+        neural = super::neural::copied(list, &depth, &vectors, said, inputs.as_ref().map(|i| &i.copies));
     };
     // SAFETY: the caller's.
     unsafe { r.aside(&used, record) };

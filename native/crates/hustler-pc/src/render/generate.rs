@@ -230,7 +230,7 @@ pub(super) struct Said {
 pub(super) struct Copies {
     pub(super) depth: ID3D12Resource,
     pub(super) vectors: ID3D12Resource,
-    of: [(u64, u32, i32); 2],
+    pub(super) of: [(u64, u32, i32); 2],
 }
 
 pub(super) struct Inputs {
@@ -295,8 +295,8 @@ pub(super) fn texture(device: &ID3D12Device, desc: &D3D12_RESOURCE_DESC1) -> Res
     let mut made = None;
     // SAFETY: a plain creation; the descriptions live for the call.
     unsafe { device.CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, desc, D3D12_BARRIER_LAYOUT_COMMON, None, None, None, &mut made) }
-        .map_err(err("a texture for generated pictures"))?;
-    made.ok_or_else(|| "no texture for generated pictures".into())
+        .map_err(err("a texture of ours"))?;
+    made.ok_or_else(|| "no texture".into())
 }
 
 /// What a picture of ours is like.
@@ -328,28 +328,17 @@ fn copies(device: &ID3D12Device, depth: &ID3D12Resource, vectors: &ID3D12Resourc
         ..plain([d.Width as u32, d.Height], d.Format, d.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
     };
     let made = Arc::new(Copies { depth: texture(device, &like(&descs[0]))?, vectors: texture(device, &like(&descs[1]))?, of });
-    tracing::info!("frame generation: copies of depth and movement (width, height, format): {of:?}");
+    tracing::info!("copies of a frame's depth and movement (width, height, format): {of:?}");
     held(&LEFT).extend(now.replace(made.clone()).map(|old| (Instant::now(), old)));
     Ok(made)
 }
 
-/// The upscaler's work is in `list`, which is open: the frame's depth and movements are copied behind it. Nothing, if nobody wants them.
-/// [`recorded`] has to follow.
-pub(super) fn copied(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &Tex, said: Said) -> Option<Inputs> {
-    if !matches!(wanted(), Ok(1..)) {
-        return None;
-    }
+/// Copies the frame's depth and movements behind what is in `list`, which is open.
+pub(super) fn copy(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &Tex) -> Result<Arc<Copies>, String> {
     let mut device: Option<ID3D12Device> = None;
     // SAFETY: a plain question.
-    let asked = unsafe { depth.resource.GetDevice(&mut device) };
-    let device = asked.map_err(err("the card of a texture")).and_then(|()| device.ok_or_else(|| "a texture without a card".into()));
-    let copies = match device.and_then(|device| copies(&device, &depth.resource, &vectors.resource)) {
-        Ok(copies) => copies,
-        Err(why) => {
-            give_up(why);
-            return None;
-        }
-    };
+    unsafe { depth.resource.GetDevice(&mut device) }.map_err(err("the card of a texture"))?;
+    let copies = copies(&device.ok_or("a texture without a card")?, &depth.resource, &vectors.resource)?;
     let ours = [&copies.depth, &copies.vectors];
     // SAFETY: an open list; the engine's two textures are at home, where copies read them, and kept with it; ours are kept long enough ([`LEFT`]).
     unsafe {
@@ -358,6 +347,22 @@ pub(super) fn copied(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &T
         list.CopyResource(&copies.vectors, &vectors.resource);
         turn(list, &ours, Lie::CopiedInto, Lie::Home);
     }
+    Ok(copies)
+}
+
+/// The upscaler's work is in `list`, which is open: the frame's depth and movements are copied behind it. Nothing, if nobody wants them.
+/// [`recorded`] has to follow.
+pub(super) fn copied(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &Tex, said: Said) -> Option<Inputs> {
+    if !matches!(wanted(), Ok(1..)) {
+        return None;
+    }
+    let copies = match copy(list, depth, vectors) {
+        Ok(copies) => copies,
+        Err(why) => {
+            give_up(why);
+            return None;
+        }
+    };
     let camera = camera();
     let view = camera.as_ref().and_then(|c| View::of(c, said.planes, said.fov, said.inverted));
     static SAID: AtomicBool = AtomicBool::new(false);
@@ -428,6 +433,11 @@ pub(super) fn let_go() {
     way.pending.clear();
     way.ran = None;
     drop(way);
+    copies_go();
+}
+
+/// Nobody wants the copies; who still does has them made anew.
+pub(super) fn copies_go() {
     let last = held(&COPIES).take();
     held(&LEFT).extend(last.map(|old| (Instant::now(), old)));
 }

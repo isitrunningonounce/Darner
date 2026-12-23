@@ -491,17 +491,19 @@ fn an_interface_for_an_ordinary_screen_is_brought_to_a_bright_one() {
 }
 
 /// The driver's own library makes pictures between ours and the window shows them all, in turn. Only with `HUSTLER_DLSSG=1` (the library stays for the
-/// whole process), on a card that has it.
+/// whole process), on a card that has it; `HUSTLER_DLSSG=neural`: of what neural rendering makes of ours.
 #[test]
 fn dlss_makes_pictures_between_those_of_a_window() {
-    use super::super::{dlss, generate};
-    if std::env::var("HUSTLER_DLSSG").as_deref() != Ok("1") {
+    use super::super::{dlss, generate, neural, nvidia_files};
+    let how = std::env::var("HUSTLER_DLSSG").unwrap_or_default();
+    let neural_too = how == "neural";
+    if how != "1" && !neural_too {
         return;
     }
     const SIZE: [u32; 2] = [1280, 720];
     let gpu = Gpu::get().unwrap();
-    let models: Vec<std::path::PathBuf> = std::env::var_os("LARP_DLSS_PATH").into_iter().map(Into::into).collect();
-    println!("{:?}", dlss::prepare(&gpu.device, &models));
+    println!("{:?}", dlss::prepare(&gpu.device, &nvidia_files::folders()));
+    neural::ask(neural_too);
     generate::ask(std::env::var("HUSTLER_DLSSG_EACH").ok().and_then(|n| n.parse().ok()).unwrap_or(1));
     let each = generate::wanted().unwrap();
     assert!(each > 0);
@@ -520,6 +522,12 @@ fn dlss_makes_pictures_between_those_of_a_window() {
             gpu.run(|l| inputs = generate::copied(l, &depth, &vectors, generate::tests::SAID_LARGE));
             let mut inputs = inputs.unwrap_or_else(|| panic!("{:?}", generate::wanted()));
             inputs.view = Some(generate::tests::view_at(n as f32 * 0.1));
+            if neural_too {
+                let mut same = None;
+                gpu.run(|l| same = neural::copied(l, &depth, &vectors, generate::tests::SAID_LARGE, Some(&inputs.copies)));
+                neural::recorded(1 << 40 | n, same.unwrap());
+                neural::ran(1 << 40 | n);
+            }
             generate::recorded(1 << 40 | n, inputs);
             generate::ran(1 << 40 | n);
         }
@@ -533,6 +541,10 @@ fn dlss_makes_pictures_between_those_of_a_window() {
     assert_eq!((s.shown, s.generated.made()), (40, 28 * u64::from(each)), "{:?}", s.whys);
     assert!(s.whys.is_empty(), "{:?}", s.whys);
     drop(s);
+    if neural_too {
+        assert_eq!(neural::tests::state(), ("it works on the picture as shown".to_owned(), 30));
+        neural::ask(false);
+    }
     // Off: all of it goes, and frames are shown as they are.
     generate::ask(0);
     show(&planes);

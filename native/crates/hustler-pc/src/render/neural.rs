@@ -23,6 +23,7 @@ use windows::core::Interface;
 
 use super::decode::typeless;
 use super::dlss::{GetParams, Map, Ngx, ONE, held, slot, well};
+use super::generate::{self, Copies, Lie, Said, plain, texture, turn};
 use super::nvidia_files::{NEURAL as LIBRARY, folders};
 use super::textures::Tex;
 use crate::d3d::err;
@@ -82,24 +83,6 @@ pub(super) fn core_is(ngx: &Ngx, able: GetParams) {
 
 // ---- What a frame gives --------------------------------------------------------------------------------------------------------------------
 
-/// What the engine says to its upscaler of a frame.
-#[derive(Clone, Copy)]
-pub(super) struct Said {
-    pub(super) render: [u32; 2],
-    /// The part of the movements' texture that is used.
-    pub(super) vectors_size: [u32; 2],
-    pub(super) vectors_scale: [f32; 2],
-    pub(super) inverted: bool,
-    pub(super) reset: bool,
-}
-
-struct Copies {
-    depth: ID3D12Resource,
-    vectors: ID3D12Resource,
-    /// What they are like: width, height, format.
-    of: [(u64, u32, i32); 2],
-}
-
 pub(super) struct Inputs {
     copies: Arc<Copies>,
     said: Said,
@@ -107,16 +90,13 @@ pub(super) struct Inputs {
 
 /// What was gathered, on its way to a present.
 struct Way {
-    copies: Option<Arc<Copies>>,
-    /// Copies nobody makes any more, which lists on their way may still use.
-    left: Vec<(Instant, Arc<Copies>)>,
     /// By the number of the list it was recorded in.
     pending: Vec<(u64, Inputs)>,
     /// Its list went to the card, and no present took it yet.
     ran: Option<Inputs>,
 }
 
-static WAY: Mutex<Way> = Mutex::new(Way { copies: None, left: Vec::new(), pending: Vec::new(), ran: None });
+static WAY: Mutex<Way> = Mutex::new(Way { pending: Vec::new(), ran: None });
 /// Something is pending.
 static ANY: AtomicBool = AtomicBool::new(false);
 
@@ -137,44 +117,21 @@ impl Way {
         self.ran = Some(inputs);
     }
 
-    fn take(&mut self) -> Option<Inputs> {
-        self.left.retain(|(since, _)| since.elapsed() < Duration::from_secs(5));
-        self.ran.take()
-    }
-
     /// Nobody wants them any more.
     fn let_go(&mut self) {
         self.pending.clear();
         self.ran = None;
-        self.left.extend(self.copies.take().map(|old| (Instant::now(), old)));
-    }
-
-    fn copies(&mut self, device: &ID3D12Device, depth: &ID3D12Resource, vectors: &ID3D12Resource) -> Result<Arc<Copies>, String> {
-        // SAFETY: plain questions about live textures.
-        let descs = [depth, vectors].map(|t| unsafe { t.GetDesc() });
-        let of = descs.map(|d| (d.Width, d.Height, d.Format.0));
-        if let Some(copies) = self.copies.as_ref().filter(|c| c.of == of) {
-            return Ok(copies.clone());
-        }
-        let like = |d: &D3D12_RESOURCE_DESC| D3D12_RESOURCE_DESC1 {
-            DepthOrArraySize: d.DepthOrArraySize,
-            MipLevels: d.MipLevels,
-            ..plain([d.Width as u32, d.Height], d.Format, d.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
-        };
-        let made = Arc::new(Copies { depth: texture(device, &like(&descs[0]))?, vectors: texture(device, &like(&descs[1]))?, of });
-        self.left.extend(self.copies.replace(made.clone()).map(|old| (Instant::now(), old)));
-        Ok(made)
+        generate::copies_go();
     }
 }
 
 /// An upscaler's work is in `list`, which is open: the frame's depth and movements are copied behind it. Nothing, if nobody wants them.
-/// [`recorded`] has to follow. (Whoever makes the engine's picture as large as the screen calls both.)
-pub(super) fn copied(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &Tex, said: Said) -> Option<Inputs> {
+/// `there`: the generator of pictures between the frames had them copied already. [`recorded`] has to follow. (Whoever makes the engine's picture as large as the screen calls both.)
+pub(super) fn copied(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &Tex, said: Said, there: Option<&Arc<Copies>>) -> Option<Inputs> {
     if !ASKED.load(Relaxed) || NO_USE.load(Relaxed) {
         return None;
     }
-    let card = super::card::get()?;
-    let copies = match held(&WAY).copies(&card.device, &depth.resource, &vectors.resource) {
+    let copies = match there.map_or_else(|| generate::copy(list, depth, vectors), |there| Ok(there.clone())) {
         Ok(copies) => copies,
         Err(why) => {
             NO_USE.store(true, Relaxed);
@@ -182,14 +139,6 @@ pub(super) fn copied(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &T
             return None;
         }
     };
-    let ours = [&copies.depth, &copies.vectors];
-    // SAFETY: an open list; the engine's two textures are at home, where copies read them, and kept with it; ours are kept long enough ([`Way::left`]).
-    unsafe {
-        turn(list, &ours, Lie::Home, Lie::CopiedInto);
-        list.CopyResource(&copies.depth, &depth.resource);
-        list.CopyResource(&copies.vectors, &vectors.resource);
-        turn(list, &ours, Lie::CopiedInto, Lie::Home);
-    }
     Some(Inputs { copies, said })
 }
 
@@ -208,73 +157,6 @@ pub(super) fn ran(list: u64) {
         way.ran(list);
         ANY.store(!way.pending.is_empty(), Release);
     }
-}
-
-// ---- Textures of ours ----------------------------------------------------------------------------------------------------------------------
-
-/// How a texture lies. All rest [`Lie::Home`], where shaders read it.
-#[derive(Clone, Copy)]
-enum Lie {
-    Home,
-    CopiedInto,
-    Written,
-}
-
-impl Lie {
-    fn api(self) -> (D3D12_BARRIER_SYNC, D3D12_BARRIER_ACCESS, D3D12_BARRIER_LAYOUT) {
-        match self {
-            Lie::Home => (D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_COMMON, D3D12_BARRIER_LAYOUT_COMMON),
-            Lie::CopiedInto => (D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST, D3D12_BARRIER_LAYOUT_COPY_DEST),
-            Lie::Written => (D3D12_BARRIER_SYNC_COMPUTE_SHADING, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS, D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS),
-        }
-    }
-}
-
-/// # Safety
-/// An open list; the textures lie as `from` says and live until it has run.
-unsafe fn turn(list: &ID3D12GraphicsCommandList7, textures: &[&ID3D12Resource], from: Lie, to: Lie) {
-    let ((sync, access, layout), (next, wants, then)) = (from.api(), to.api());
-    let one = |texture: &&ID3D12Resource| D3D12_TEXTURE_BARRIER {
-        SyncBefore: sync,
-        SyncAfter: next,
-        AccessBefore: access,
-        AccessAfter: wants,
-        LayoutBefore: layout,
-        LayoutAfter: then,
-        // SAFETY: a borrowed pointer the barrier never releases.
-        pResource: unsafe { std::mem::transmute_copy(*texture) },
-        Subresources: D3D12_BARRIER_SUBRESOURCE_RANGE { IndexOrFirstMipLevel: u32::MAX, ..Default::default() },
-        Flags: D3D12_TEXTURE_BARRIER_FLAG_NONE,
-    };
-    let all: Vec<_> = textures.iter().map(one).collect();
-    let group = D3D12_BARRIER_GROUP { Type: D3D12_BARRIER_TYPE_TEXTURE, NumBarriers: all.len() as u32, Anonymous: D3D12_BARRIER_GROUP_0 { pTextureBarriers: all.as_ptr() } };
-    // SAFETY: the caller's.
-    unsafe { list.Barrier(&[group]) };
-}
-
-fn plain([width, height]: [u32; 2], format: DXGI_FORMAT, flags: D3D12_RESOURCE_FLAGS) -> D3D12_RESOURCE_DESC1 {
-    D3D12_RESOURCE_DESC1 {
-        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: width.into(),
-        Height: height,
-        DepthOrArraySize: 1,
-        MipLevels: 1,
-        Format: format,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-        Flags: flags,
-        ..Default::default()
-    }
-}
-
-/// A texture of ours, at home.
-fn texture(device: &ID3D12Device, desc: &D3D12_RESOURCE_DESC1) -> Result<ID3D12Resource, String> {
-    let device: ID3D12Device10 = device.cast().map_err(err("a device that knows layouts"))?;
-    let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
-    let mut made = None;
-    // SAFETY: a plain creation; the descriptions live for the call.
-    unsafe { device.CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, desc, D3D12_BARRIER_LAYOUT_COMMON, None, None, None, &mut made) }
-        .map_err(err("a texture for neural rendering"))?;
-    made.ok_or_else(|| "no texture for neural rendering".into())
 }
 
 fn written(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> Result<ID3D12Resource, String> {
@@ -604,9 +486,11 @@ struct Session {
     /// When the model last worked.
     last: Option<Instant>,
     told: Told,
+    #[cfg(test)]
+    worked: u32,
 }
 
-static SESSION: Mutex<Session> = Mutex::new(Session { made: None, refused: None, last: None, told: Told { last: String::new(), waits: None } });
+static SESSION: Mutex<Session> = Mutex::new(Session { made: None, refused: None, last: None, told: Told { last: String::new(), waits: None }, #[cfg(test)] worked: 0 });
 
 /// What the log has heard: each state once, when it begins.
 struct Told {
@@ -704,7 +588,7 @@ pub(super) unsafe fn over(
         }
         return None;
     }
-    let inputs = held(&WAY).take();
+    let inputs = held(&WAY).ran.take();
     if CORE.get().is_none() {
         NO_USE.store(true, Relaxed);
         s.say("not used, the picture stays as it is: the driver's part of DLSS is not there or was not asked for", true);
@@ -755,6 +639,10 @@ pub(super) unsafe fn over(
     match done {
         Ok(out) => {
             s.last = Some(Instant::now());
+            #[cfg(test)]
+            {
+                s.worked += 1;
+            }
             s.say("it works on the picture as shown", true);
             Some((out, seen))
         }
@@ -844,4 +732,4 @@ unsafe fn resolve(bridge: &Bridge, list: &ID3D12GraphicsCommandList7, picture: (
 
 #[cfg(test)]
 #[path = "neural_tests.rs"]
-mod tests;
+pub(super) mod tests;
