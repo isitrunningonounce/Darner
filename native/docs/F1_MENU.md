@@ -4,7 +4,7 @@ Made from Darner's source (`settings/look.rs`, `extra.rs`, `menu.rs`, `neural.rs
 
 Without Expert, tabs are joined: Picture (with Screen effects, Lighting, Shadows, Frame generation, Memory), Display (with Stats panel), Advanced (with Tools), and rows for experts are hidden; the search finds all.
 
-Rows in this list by state (QUICK counts twice): nat-ext 2, nat-f3 16, nat-fg 6, nat-hud 5, nat-keys 15, nat-menu 45, nat-nr 9, nat-rr 6, nobody 116, works 116.
+Rows in this list by state (QUICK counts twice): nat-ext 2, nat-f3 16, nat-fg 6, nat-hud 5, nat-keys 15, nat-menu 45, nat-nr 9, nobody 116, works 122.
 
 ## Quick
 
@@ -56,9 +56,9 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| DLSS model | menu `dlss_preset` | nat-rr (to be asked) |
-| Sharpen amount | `upscaler_sharpening` | nat-rr |
-| Sharpener | menu `sharpener` | nat-rr (native key `upscaler_sharpener`) |
+| DLSS model | menu `dlss_preset` | works |
+| Sharpen amount | `upscaler_sharpening` | works |
+| Sharpener | menu `sharpener` | works (native key `upscaler_sharpener`) |
 
 ### Detail
 
@@ -81,8 +81,8 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Row | Setting key | Native program |
 | --- | --- | --- |
 | Ray tracing | menu `ray_tracing` | nobody |
-| Ray Reconstruction (DLSS) | menu `ray_reconstruction` | nat-rr |
-| Ray Reconstruction preset | menu `rr_preset` | nat-rr (to be asked) |
+| Ray Reconstruction (DLSS) | menu `ray_reconstruction` | works |
+| Ray Reconstruction preset | menu `rr_preset` | works |
 | Reflection quality | `reflection_quality` | works |
 | RT build (hardware) | menu `hw_rt_host` | nobody |
 | RT hit triangles (HW) | menu `hw_rt_positions` | nobody |
@@ -299,7 +299,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Frame generation | `frame_generation` | nat-fg |
 | FRAME GEN TYPE | `frame_generator` | nat-fg |
 | Frame generation pacing | menu `fg_backend` | nat-fg (to be asked) |
-| FSR 4 INT8 MODEL | menu `fsr4_int8` | nat-rr (to be asked) |
+| FSR 4 INT8 MODEL | menu `fsr4_int8` | works |
 | Frame gen paused in cutscenes | menu `cutscene_gate` | nat-fg (to be asked) |
 | FRAME GEN PAUSED IN MOVIES | menu `movie_gate` | nat-fg (to be asked) |
 

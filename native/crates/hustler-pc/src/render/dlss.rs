@@ -6,7 +6,7 @@
 //! driver and is called through its exports (`nvsdk_ngx.h`); nothing of it is in this program. From Darner's `dlss.rs` (GPL-3.0-or-later).
 use std::collections::HashMap;
 use std::ffi::{CStr, c_void};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -240,6 +240,7 @@ struct Feature {
     render: [u32; 2],
     output: [u32; 2],
     auto_exposure: bool,
+    model: u32,
 }
 
 #[derive(Default)]
@@ -252,7 +253,7 @@ struct Asked {
     steady: u32,
     /// AMD's, if that is who does it ([`super::fsr`]).
     fsr: Option<fsr::Context>,
-    refused: Option<([u32; 2], [u32; 2])>,
+    refused: Option<([u32; 2], [u32; 2], u32)>,
     /// Which made the picture before this one (that with the rays: `true`); none: there is nothing before the next.
     last: Option<bool>,
 }
@@ -421,6 +422,14 @@ fn quality(part: f32) -> i32 {
 
 const PRESET_K: u32 = 11;
 const PRESET_M: u32 = 13;
+/// No model is chosen.
+const OURS: u32 = u32::MAX;
+static MODEL: AtomicU32 = AtomicU32::new(OURS);
+
+/// The model the player wants, by the library's number.
+pub(crate) fn ask_model(model: Option<u32>) {
+    MODEL.store(model.unwrap_or(OURS), Relaxed);
+}
 
 /// The library is ours, and `list` is open.
 fn feature(ngx: &Ngx, flags: u32, list: *mut c_void, render: [u32; 2], output: [u32; 2], auto_exposure: bool, rays: bool) -> Result<Feature, String> {
@@ -439,6 +448,7 @@ fn feature(ngx: &Ngx, flags: u32, list: *mut c_void, render: [u32; 2], output: [
     map.i32(c"DLSS.Feature.Create.Flags", marks.iter().map(|&(on, bit)| if on { bit } else { 0 }).sum());
     map.i32(c"DLSS.Enable.Output.Subrects", 0);
     map.i32(c"FreeMemOnReleaseFeature", 1);
+    let model = if rays { rr::model() } else { MODEL.load(Relaxed) };
     if rays {
         // (One model for all of it, roughness beside the way surfaces face, depth as the engine has it.)
         map.i32(c"DLSS.Denoise.Mode", 1);
@@ -452,12 +462,12 @@ fn feature(ngx: &Ngx, flags: u32, list: *mut c_void, render: [u32; 2], output: [
             c"RayReconstruction.Hint.Render.Preset.UltraPerformance",
             c"RayReconstruction.Hint.Render.Preset.UltraQuality",
         ] {
-            map.u32(name, 0);
+            map.u32(name, model);
         }
     } else {
-        map.u32(c"DLSS.Hint.Render.Preset.DLAA", PRESET_K);
+        map.u32(c"DLSS.Hint.Render.Preset.DLAA", if model == OURS { PRESET_K } else { model });
         for name in [c"DLSS.Hint.Render.Preset.Quality", c"DLSS.Hint.Render.Preset.Balanced", c"DLSS.Hint.Render.Preset.Performance", c"DLSS.Hint.Render.Preset.UltraPerformance"] {
-            map.u32(name, PRESET_M);
+            map.u32(name, if model == OURS { PRESET_M } else { model });
         }
     }
     let mut handle = std::ptr::null_mut();
@@ -468,8 +478,17 @@ fn feature(ngx: &Ngx, flags: u32, list: *mut c_void, render: [u32; 2], output: [
         unsafe { (ngx.destroy)(params) };
         return Err(format!("{render:?} to {output:?} is refused ({said:#x})"));
     }
-    tracing::info!("{}: made for {render:?} to {output:?}, number {}", if rays { "Ray Reconstruction" } else { "DLSS" }, MADE.fetch_add(1, Relaxed) + 1);
-    Ok(Feature { handle: handle as usize, params: params as usize, render, output, auto_exposure })
+    tracing::info!("{}: made for {render:?} to {output:?}, model {}, number {}", if rays { "Ray Reconstruction" } else { "DLSS" }, letter(model), MADE.fetch_add(1, Relaxed) + 1);
+    Ok(Feature { handle: handle as usize, params: params as usize, render, output, auto_exposure, model })
+}
+
+/// A model for people.
+fn letter(model: u32) -> String {
+    match model {
+        OURS => "not chosen".into(),
+        1..=26 => char::from(b'A' + model as u8 - 1).into(),
+        _ => "the library's choice".into(),
+    }
 }
 
 fn once(why: &str) {
@@ -526,17 +545,17 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
     // (Nought where the engine has no such mask.)
     let masks = if asked.fsr.is_some() { [0xD8, 0x108].map(|offset| renderer.textures.get(at(offset))) } else { [None, None] };
     let auto_exposure = asked.flags & AUTO_EXPOSURE != 0 || exposure.is_none();
-    let fits = |f: &Feature| f.output == output && render[0] <= f.render[0] && render[1] <= f.render[1] && (f.auto_exposure || !auto_exposure);
-    if !asked.feature.as_ref().is_some_and(fits) {
+    let fits = |f: &Feature, model: u32| f.model == model && f.output == output && render[0] <= f.render[0] && render[1] <= f.render[1] && (f.auto_exposure || !auto_exposure);
+    if !asked.feature.as_ref().is_some_and(|f| fits(f, MODEL.load(Relaxed))) {
         leave(asked.feature.take());
         asked.last = asked.last.filter(|rays| *rays);
     }
-    if !rr::on() || !asked.rays.as_ref().is_some_and(fits) {
+    if !rr::on() || !asked.rays.as_ref().is_some_and(|f| fits(f, rr::model())) {
         leave(asked.rays.take());
         asked.last = asked.last.filter(|rays| !*rays);
     }
-    if asked.feature.is_none() && asked.refused == Some((render, output)) {
-        return Err("it was refused for this size".into());
+    if asked.feature.is_none() && asked.refused == Some((render, output, MODEL.load(Relaxed))) {
+        return Err("it was refused for this size and model".into());
     }
     let jitter = [number(0x168), number(0x16C)];
     let (hdr, vectors_at_output) = (asked.flags & HDR != 0, asked.flags & VECTORS_AT_OUTPUT != 0);
@@ -639,7 +658,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                 match feature(ngx, asked.flags, list.as_raw(), most, output, auto_exposure, false) {
                     Ok(f) => asked.feature = Some(f),
                     Err(why) => {
-                        asked.refused = Some((render, output));
+                        asked.refused = Some((render, output, MODEL.load(Relaxed)));
                         return Err(why);
                     }
                 }

@@ -107,6 +107,12 @@ fn meant(of: &Setting, text: &str) -> Option<f64> {
             n @ 1..=6 => Some(f64::from(n.max(2) - 1)),
             _ => None,
         },
+        // (A letter or its number, also of models the menu does not have; 0: the library's own choice.)
+        Target::DlssPreset | Target::RrPreset => match (text.parse::<u32>(), word.as_bytes()) {
+            (Ok(n @ 0..=15), _) => Some(f64::from(n)),
+            (_, [letter @ b'a'..=b'o']) => Some(f64::from(letter - b'a' + 1)),
+            _ => None,
+        },
         Target::DisplayMode => match word.as_str() {
             "windowed" | "window" | "0" => Some(0.0),
             "borderless" | "borderless-fullscreen" | "borderless_fullscreen" | "fullscreen" | "exclusive" | "1" => Some(1.0),
@@ -278,6 +284,9 @@ fn tell(o: &Opt) {
         Target::ScreenEffect(effect) => engine::effects::keep(effect, value != Some(0.0)),
         Target::Upscaler => crate::render::upscaler::ask(value.map(|v| v as u32)),
         Target::UpscalerScale => crate::render::upscaler::ask_part(value),
+        Target::DlssPreset => crate::render::dlss::ask_model(value.map(|v| v as u32)),
+        Target::RrPreset => crate::render::rr::ask_model(value.map_or(0, |v| v as u32)),
+        Target::Fsr4Int8 => crate::render::fsr::ask_own(value == Some(1.0)),
         Target::RayReconstruction => crate::render::rr::ask(value == Some(1.0)),
         Target::Sharpening => crate::render::sharpen::ask(value),
         Target::Sharpener => crate::render::sharpen::ask_cas(value == Some(1.0)),
@@ -911,6 +920,16 @@ mod tests {
         turn(&mut s);
         assert_eq!((get("object_detail_distance"), get("small_cull_threshold")), (1.0, 1.0));
         assert!(s.changed.is_empty());
+    }
+
+    #[test]
+    fn a_model_is_a_letter_or_its_number() {
+        let of = |key: &str| SETTINGS.iter().find(|d| d.key == key).unwrap();
+        for key in ["dlss_preset", "rr_preset"] {
+            assert_eq!(["E", " e ", "5", "0", "16", "p", "off"].map(|t| meant(of(key), t)), [Some(5.0), Some(5.0), Some(5.0), Some(0.0), None, None, None]);
+        }
+        // Each choice's word is the letter of its number.
+        assert!(["dlss_preset", "rr_preset"].iter().flat_map(|k| of(k).choices.iter().map(move |c| (k, c))).all(|(k, c)| meant(of(k), c.text) == Some(c.value)));
     }
 
     #[test]

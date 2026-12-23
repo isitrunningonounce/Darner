@@ -7,13 +7,48 @@
 use std::ffi::{CStr, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::Interface;
 
 const LIBRARY: &str = "amd_fidelityfx_loader_dx12.dll";
+const UPSCALER: &str = "amd_fidelityfx_upscaler_dx12.dll";
+
+static OWN: AtomicBool = AtomicBool::new(false);
+
+/// The player wants an upscaler of their own in the place of AMD's. Counts at the start.
+pub(crate) fn ask_own(on: bool) {
+    OWN.store(on, Relaxed);
+}
+
+/// AMD's folder with the player's upscaler (`home`\fsr4-int8) in the place of AMD's: a copy, `home`\amd-fidelityfx-int8, as in Darner.
+fn with_own(home: &Path, amd: &Path) -> Result<PathBuf, String> {
+    let theirs = home.join("fsr4-int8").join(UPSCALER);
+    if !theirs.is_file() {
+        return Err(format!("{} is not there", theirs.display()));
+    }
+    let made = home.join("amd-fidelityfx-int8");
+    let copy = |from: &Path, to: &Path| -> std::io::Result<()> {
+        // (What is the same already may be in use by another program.)
+        let bytes = std::fs::read(from)?;
+        if std::fs::read(to).is_ok_and(|b| b == bytes) { Ok(()) } else { std::fs::write(to, bytes) }
+    };
+    let fill = || -> std::io::Result<()> {
+        std::fs::create_dir_all(&made)?;
+        for entry in std::fs::read_dir(amd)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if entry.file_type()?.is_file() && !name.to_string_lossy().eq_ignore_ascii_case(UPSCALER) {
+                copy(&entry.path(), &made.join(name))?;
+            }
+        }
+        copy(&theirs, &made.join(UPSCALER))
+    };
+    fill().map_err(|e| format!("{} is not made: {e}", made.display()))?;
+    Ok(made)
+}
 
 const VERSIONS: u64 = 4;
 const PROVIDER: u64 = 6;
@@ -165,7 +200,7 @@ fn prepare(device: &ID3D12Device, folder: &Path) -> Result<String, String> {
     };
     let versions = versions(&fsr, device);
     if versions.is_empty() {
-        return Err(format!("{} has no upscaler for this card (is amd_fidelityfx_upscaler_dx12.dll beside it?)", path.display()));
+        return Err(format!("{} has no upscaler for this card (is {UPSCALER} beside it?)", path.display()));
     }
     let _ = FSR.set(fsr);
     Ok(format!("{}; versions: {}", path.display(), versions.join(", ")))
@@ -198,12 +233,24 @@ fn versions(fsr: &Library, device: &ID3D12Device) -> Vec<String> {
 
 /// Gets FSR ready if there is a folder with it: the one `LARP_FSR_PATH` names, or `fsr` beside the program.
 pub(super) fn install(device: &ID3D12Device) {
-    let named = std::env::var_os("LARP_FSR_PATH").filter(|p| !p.is_empty()).map(PathBuf::from);
+    let named: Option<PathBuf> = std::env::var_os("LARP_FSR_PATH").filter(|p| !p.is_empty()).map(PathBuf::from);
     let beside = || std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("fsr")));
-    let Some(folder) = named.or_else(beside).filter(|f| f.join(LIBRARY).is_file()) else {
+    // (A folder somebody names is taken as it is.)
+    let own = OWN.load(Relaxed) && named.is_none();
+    let Some(mut folder) = named.or_else(beside).filter(|f| f.join(LIBRARY).is_file()) else {
         tracing::info!("FSR: not to be had: there is no {LIBRARY} in the folder fsr beside the program, or in LARP_FSR_PATH");
         return;
     };
+    if own {
+        let home = std::env::var_os("LOCALAPPDATA").filter(|p| !p.is_empty()).map(|p| PathBuf::from(p).join("darner"));
+        match home.ok_or("there is no folder for it".to_owned()).and_then(|home| with_own(&home, &folder)) {
+            Ok(made) => {
+                tracing::info!("FSR: with the player's own upscaler (FSR 4 INT8 model), in {}", made.display());
+                folder = made;
+            }
+            Err(why) => tracing::warn!("FSR: AMD's own upscaler, not the FSR 4 INT8 model: {why}"),
+        }
+    }
     match prepare(device, &folder) {
         Ok(what) => tracing::info!("FSR: ready ({what})"),
         Err(why) => tracing::warn!("FSR: not to be had: {why}"),

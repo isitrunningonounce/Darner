@@ -93,3 +93,22 @@ fn the_engine_s_calls_go_on_with_our_device_list_and_textures() {
     drop(context);
     assert_eq!(GONE.load(Relaxed), 0x77);
 }
+
+#[test]
+fn the_player_s_upscaler_takes_the_place_of_amd_s_in_a_copy() {
+    let root = std::env::temp_dir().join(format!("hustler-fsr-own-{}", std::process::id()));
+    let (home, amd) = (root.join("home"), root.join("fsr"));
+    std::fs::create_dir_all(&amd).unwrap();
+    std::fs::write(amd.join(LIBRARY), "loader").unwrap();
+    std::fs::write(amd.join(UPSCALER), "amd's").unwrap();
+    assert!(with_own(&home, &amd).unwrap_err().contains("is not there"));
+    std::fs::create_dir_all(home.join("fsr4-int8")).unwrap();
+    // (Of the same length: it is the bytes that count.)
+    for theirs in ["own 1", "own 2"] {
+        std::fs::write(home.join("fsr4-int8").join(UPSCALER), theirs).unwrap();
+        let made = with_own(&home, &amd).unwrap();
+        assert_eq!([LIBRARY, UPSCALER].map(|n| std::fs::read_to_string(made.join(n)).unwrap()), ["loader", theirs]);
+    }
+    assert_eq!(std::fs::read_to_string(amd.join(UPSCALER)).unwrap(), "amd's");
+    std::fs::remove_dir_all(&root).unwrap();
+}

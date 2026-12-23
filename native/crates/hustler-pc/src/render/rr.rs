@@ -34,6 +34,17 @@ pub(crate) fn ask(on: bool) {
     ASKED.store(on, Relaxed);
 }
 
+static MODEL: AtomicU32 = AtomicU32::new(0);
+
+/// The model the player wants, by the library's number (0: its own choice).
+pub(crate) fn ask_model(model: u32) {
+    MODEL.store(model, Relaxed);
+}
+
+pub(super) fn model() -> u32 {
+    MODEL.load(Relaxed)
+}
+
 /// Whether the library has it for this card (`why`: what it says otherwise).
 pub(super) fn offered(there: bool, why: &str) {
     THERE.store(there, Relaxed);

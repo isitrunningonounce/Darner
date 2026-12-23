@@ -53,6 +53,12 @@ pub enum Target {
     Sharpener,
     /// DLSS Ray Reconstruction: 0 off, 1 on.
     RayReconstruction,
+    /// DLSS's model, as NGX's number for it (11 K, 13 M); not chosen: M, and K at the full size.
+    DlssPreset,
+    /// Ray Reconstruction's (4 D, 5 E); not chosen: the library's own choice.
+    RrPreset,
+    /// The player's own build of FSR 4's upscaler in the place of AMD's: 0 off, 1 on.
+    Fsr4Int8,
     /// DLSS 5 neural rendering on the finished picture
     /// (`larp_gpu::dlss::nr`, experimental): 0 off, 1 on.
     NeuralRendering,
@@ -110,7 +116,9 @@ impl Target {
             Target::Exposure => Some("0.0 EV"),
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
-            Target::RayReconstruction => Some("off"),
+            Target::RayReconstruction | Target::Fsr4Int8 => Some("off"),
+            Target::DlssPreset => Some("m, k at native"),
+            Target::RrPreset => Some("auto"),
             Target::NeuralRendering => Some("off"),
             Target::NeuralRenderingScale => Some("100%"),
             Target::Sharpener => Some("rcas"),
@@ -144,6 +152,9 @@ impl Target {
             | Target::HudScale
             | Target::Sharpener
             | Target::RayReconstruction
+            | Target::DlssPreset
+            | Target::RrPreset
+            | Target::Fsr4Int8
             | Target::NeuralRendering
             | Target::NeuralRenderingScale
             | Target::FrameGeneration
@@ -591,6 +602,36 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
         env: Some("LARP_RR"),
+    },
+    Setting {
+        key: "rr_preset",
+        page: Page::Picture,
+        label: "Ray Reconstruction preset",
+        about: "The model Ray Reconstruction works with. Default: the one NVIDIA's library picks for this driver.",
+        target: Target::RrPreset,
+        choices: &[c("d", 4.0), c("e", 5.0)],
+        when: When::Now,
+        env: Some("LARP_RR_PRESET"),
+    },
+    Setting {
+        key: "dlss_preset",
+        page: Page::Picture,
+        label: "DLSS model",
+        about: "The model DLSS works with. Default: M, and K at native size, where M costs more of the card's time.",
+        target: Target::DlssPreset,
+        choices: &[c("k", 11.0), c("j", 10.0), c("m", 13.0), c("l", 12.0)],
+        when: When::Now,
+        env: Some("LARP_DLSS_PRESET"),
+    },
+    Setting {
+        key: "fsr4_int8",
+        page: Page::Picture,
+        label: "FSR 4 INT8 model",
+        about: "FSR with your own amd_fidelityfx_upscaler_dx12.dll from %LOCALAPPDATA%\\darner\\fsr4-int8 in the place of AMD's.",
+        target: Target::Fsr4Int8,
+        choices: SWITCH,
+        when: When::Start("AMD's library is loaded once, before the game begins"),
+        env: Some("LARP_FSR4_INT8"),
     },
     Setting {
         key: "neural_rendering",
