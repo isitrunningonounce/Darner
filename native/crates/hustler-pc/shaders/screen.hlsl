@@ -12,6 +12,9 @@ cbuffer C : register(b0) {
     float2 size;
     // What the light of the picture is multiplied by; 1: it stays as it is.
     float times;
+    // How the interface lies on the picture (`Wanted::places` in src/render/laid.rs): how much of its width it takes, in the middle; how large the
+    // radar is, 0: it stays where it is; where the radar's left end is.
+    float fit, radar, edge;
 };
 SamplerState stretch : register(s0);
 
@@ -41,6 +44,36 @@ float4 brought(float4 c, float white) {
     return float4(pq(wide * white) * covers, covers);
 }
 
+// The radar and what belongs to it lie in this corner of the interface: left of the one, below the other.
+static const float2 CORNER = float2(0.2, 0.76);
+
+bool in_corner(float2 p) {
+    return p.x >= 0.0 && p.x < CORNER.x && p.y > CORNER.y;
+}
+
+// The interface at a place of the picture (0 to 1).
+float4 interface_at(Texture2D<float4> laid, float2 p) {
+    float2 own = p;
+    if (fit != 1.0)
+        own.x = (p.x - (1.0 - fit) * 0.5) / fit;
+    float4 c = own.x < 0.0 || own.x > 1.0 ? 0.0 : laid.SampleLevel(stretch, own, 0.0);
+    if (radar > 0.0) {
+        if (in_corner(own))
+            c = 0.0;
+        float2 by = 1.0 / float2(fit * radar, radar);
+        float2 from = float2((p.x - edge) * by.x, 1.0 - (1.0 - p.y) * by.y);
+        if (in_corner(from)) {
+            // (Smaller than it was drawn: a texel for each quarter of the pixel.)
+            float2 q = 0.25 * by / size;
+            float4 r = laid.SampleLevel(stretch, from + q, 0.0) + laid.SampleLevel(stretch, from - q, 0.0)
+                + laid.SampleLevel(stretch, from + float2(q.x, -q.y), 0.0) + laid.SampleLevel(stretch, from + float2(-q.x, q.y), 0.0);
+            r *= 0.25;
+            c = r + c * (1.0 - r.a);
+        }
+    }
+    return c;
+}
+
 float4 texel(float4 at : SV_Position) : SV_Target {
     Texture2D<float4> picture = ResourceDescriptorHeap[under];
     float4 c = float4(picture.Load(int3(at.xy, 0)).rgb, 1.0);
@@ -50,7 +83,7 @@ float4 texel(float4 at : SV_Position) : SV_Target {
         c.rgb = white > 0.0 ? pq(nits_of(c.rgb) * times) : pow(saturate(pow(max(c.rgb, 0.0), 2.2) * times), 1.0 / 2.2);
     if (what & COVERED) {
         Texture2D<float4> laid = ResourceDescriptorHeap[over];
-        float4 i = laid.SampleLevel(stretch, at.xy / size, 0.0);
+        float4 i = interface_at(laid, at.xy / size);
         if (what & OVER_IS_PLAIN)
             i = brought(i, white);
         c.rgb = c.rgb * (1.0 - i.a) + i.rgb;

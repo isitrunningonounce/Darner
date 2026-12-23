@@ -97,6 +97,7 @@ fn meant(of: &Setting, text: &str) -> Option<f64> {
         Target::DrawScale => part(text, 0.2, 1.5),
         Target::CrowdDensity | Target::TrafficDensity => part(text, 0.0, 1.5),
         Target::Exposure if word != "off" => text.parse().ok().filter(|v| (-2.0..=2.0).contains(v)),
+        Target::HudScale => part(text, 0.5, 1.5),
         // (As a number: how many pictures there are then for each the engine makes.)
         Target::FrameGeneration if text.parse::<u32>().is_ok() => match text.parse().unwrap_or(0) {
             0u32 => Some(0.0),
@@ -250,6 +251,8 @@ fn tell(o: &Opt) {
         // (The engine counts its time by the field; how long a frame really takes is the renderer's.)
         Target::Field { .. } if o.def.key == "frame_rate" => crate::render::frames::limit(value.map(|v| v.round() as u32)),
         Target::DisplayMode => crate::system::window::covers(value != Some(0.0)),
+        Target::HudPlacement => crate::render::laid::set_radar_at_edge(value == Some(1.0)),
+        Target::HudScale => crate::render::laid::set_radar_scale(value.unwrap_or(1.0) as f32),
         Target::Exposure => crate::render::laid::set_exposure(value.unwrap_or(0.0) as f32),
         Target::TextureDetail => engine::leave_out_levels(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => engine::first_person::set(value == Some(1.0)),
@@ -317,7 +320,8 @@ pub(crate) struct Shown {
 /// All options that do something here and can be chosen while the game runs.
 pub(crate) fn shown() -> Vec<Shown> {
     let guard = state();
-    let there = |o: &&Opt| !(o.def.ini_only() || idle(o.def));
+    let output = guard.as_ref().and_then(|s| s.output);
+    let there = |o: &&Opt| !(o.def.ini_only() || idle(o.def) || output.is_some_and(|size| in_vain(o.def.target, size)));
     let all = guard.iter().flat_map(|s| &s.opts).filter(there).map(|o| Shown {
         def: o.def,
         usual: o.def.target.layer_default().map(str::to_owned).or_else(|| o.own.map(|v| o.text(v))).unwrap_or_default(),
@@ -325,6 +329,17 @@ pub(crate) fn shown() -> Vec<Shown> {
         fixed: o.env.map(|v| (o.text(v), o.def.env.unwrap_or_default())),
     });
     all.collect()
+}
+
+/// It changes nothing in a picture of this size.
+fn in_vain(target: Target, (width, height): (u32, u32)) -> bool {
+    match target {
+        // (The interface is as wide as such a picture.)
+        Target::HudPlacement => u64::from(width) * 9 <= u64::from(height) * 16,
+        // (It has no picture of its own then: [`interface`].)
+        Target::HudScale => (width, height) == (3840, 2160),
+        _ => false,
+    }
 }
 
 /// This program has nothing for it to change (yet).
@@ -706,6 +721,9 @@ mod tests {
             ("exposure", "+0.5", Some(0.5)),
             ("exposure", "off", Some(0.0)),
             ("exposure", "3", None),
+            ("hud_scale", "75%", Some(0.75)),
+            ("hud_scale", "2", None),
+            ("hud_placement", "Screen Edges", Some(1.0)),
             ("frame_generation", "1", Some(1.0)),
             ("frame_generation", "4", Some(3.0)),
             ("frame_generation", "6x", Some(5.0)),
@@ -886,5 +904,7 @@ mod tests {
         let nothing = ["neural_rendering", "frame_generation", "sync_interval"];
         assert!(nothing.iter().all(|key| hidden.contains(key)) && ["dark_edges", "reflex", "hdr", "ray_reconstruction"].iter().all(|key| !hidden.contains(key)), "{hidden:?}");
         assert!(choose("no such thing", None).is_err());
+        assert!(in_vain(Target::HudPlacement, (2560, 1440)) && !in_vain(Target::HudPlacement, (3440, 1440)));
+        assert!(in_vain(Target::HudScale, (3840, 2160)) && !in_vain(Target::HudScale, (2560, 1440)));
     }
 }

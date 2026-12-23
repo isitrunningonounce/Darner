@@ -1416,6 +1416,9 @@ impl Recorder {
                 let (tex, t) = unsafe { self.targets.get(&r.textures, views[i], false) }?;
                 *h = t.at;
                 formats[i] = t.format();
+                if colours == 1 {
+                    super::laid::drawn_into(&tex.title);
+                }
                 self.bound.extend(t.with(&tex));
             }
             let depth = match views[8] {

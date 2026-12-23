@@ -252,6 +252,52 @@ fn drawn(gpu: &Gpu, pass: &mut Pass, size: [u32; 2], format: DXGI_FORMAT, white:
     }
 }
 
+const PLAIN: Wanted = Wanted { exposure: 0.0, scale: 1.0, at_edge: false, radar: true };
+
+/// The radar's corner gets smaller, larger or goes to the edge; the rest of the interface stays where it is.
+#[test]
+fn the_radar_has_a_size_and_a_place_of_its_own() {
+    let Some(gpu) = Gpu::get() else { return };
+    const PLANE: [u32; 2] = [64, 36];
+    const RADAR: u32 = 0xff20_c040;
+    const REST: u32 = 0xff80_1010;
+    let textures = Textures::new(&gpu.device).unwrap();
+    // The radar fills x 2..10, y 29..34; something else is in the upper right corner.
+    let interface = |x: u32, y: u32| match (x, y) {
+        (2..10, 29..34) => RADAR,
+        (56.., ..8) => REST,
+        _ => 0,
+    };
+    let under = texture(&gpu, &textures, 0x100, PLANE, 28, |_, _| 0xff00_0000);
+    let wide = texture(&gpu, &textures, 0x300, [64, 24], 28, |_, _| 0xff00_0000);
+    let over = texture(&gpu, &textures, 0x200, PLANE, 28, interface);
+    let mut pass = Pass::new(&gpu.device).unwrap();
+    let mut look = |under: &Tex, size: [u32; 2], wanted: fn() -> Wanted| {
+        pass.wanted = wanted;
+        drawn(&gpu, &mut pass, size, DXGI_FORMAT_R8G8B8A8_UNORM, 0.0, under, false, Some(&over))
+    };
+    let count = |s: &Shot, c: u32| (0..s.size[0]).flat_map(|x| (0..s.size[1]).map(move |y| (x, y))).filter(|&(x, y)| at(s, x, y) == c).count();
+    let shot = look(&under, PLANE, || PLAIN);
+    assert_eq!((count(&shot, RADAR), count(&shot, REST)), (40, 64));
+    // Half as large, from the lower left corner: x 1..5, y 32.5..35.
+    let shot = look(&under, PLANE, || Wanted { scale: 0.5, ..PLAIN });
+    assert_eq!((at(&shot, 2, 34), at(&shot, 6, 33), at(&shot, 3, 30)), (RADAR, 0xff00_0000, 0xff00_0000));
+    assert_eq!(count(&shot, REST), 64);
+    // Half as large again: x 3..15, y 25.5..33.
+    let shot = look(&under, PLANE, || Wanted { scale: 1.5, ..PLAIN });
+    assert_eq!((at(&shot, 13, 27), at(&shot, 13, 31), at(&shot, 1, 30), count(&shot, REST)), (RADAR, RADAR, 0xff00_0000, 64));
+    // No radar: a menu may have something there.
+    let shot = look(&under, PLANE, || Wanted { scale: 1.5, radar: false, ..PLAIN });
+    assert_eq!(count(&shot, RADAR), 40);
+    // On a wider picture the interface keeps its shape in the middle, and the radar goes to the edge if it is to.
+    let shot = look(&wide, [64, 24], || PLAIN);
+    assert_eq!((at(&shot, 14, 21), at(&shot, 4, 21), at(&shot, 50, 2), at(&shot, 60, 2)), (RADAR, 0xff00_0000, REST, 0xff00_0000));
+    let shot = look(&wide, [64, 24], || Wanted { at_edge: true, ..PLAIN });
+    assert_eq!((at(&shot, 14, 21), at(&shot, 4, 21), at(&shot, 50, 2)), (0xff00_0000, RADAR, REST));
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
+}
+
 /// The picture gets brighter as light does, on either kind of screen, and what lies over it stays as it is.
 #[test]
 fn the_picture_is_brighter_under_the_interface() {
@@ -262,7 +308,7 @@ fn the_picture_is_brighter_under_the_interface() {
     let under = texture(&gpu, &textures, 0x100, SIZE, 28, grey);
     let over = texture(&gpu, &textures, 0x200, SIZE, 28, |_, y| if y == 0 { 0xff30_60c0 } else { 0 });
     let mut pass = Pass::new(&gpu.device).unwrap();
-    pass.wanted = || Wanted { exposure: 1.0 };
+    pass.wanted = || Wanted { exposure: 1.0, ..PLAIN };
     let shot = drawn(&gpu, &mut pass, SIZE, DXGI_FORMAT_R8G8B8A8_UNORM, 0.0, &under, false, Some(&over));
     for x in 0..16 {
         let want = ((f64::from(x * 16) / 255.0).powf(2.2) * 2.0).min(1.0).powf(1.0 / 2.2) * 255.0;
@@ -273,7 +319,7 @@ fn the_picture_is_brighter_under_the_interface() {
     let ten_bits = DXGI_FORMAT_R10G10B10A2_UNORM;
     let shot = drawn(&gpu, &mut pass, SIZE, ten_bits, 100.0, &over, false, None);
     let mut twice = Pass::new(&gpu.device).unwrap();
-    twice.wanted = || Wanted { exposure: 0.0 };
+    twice.wanted = || PLAIN;
     let want = drawn(&gpu, &mut twice, SIZE, ten_bits, 200.0, &over, false, None);
     assert!(near(ten(at(&shot, 3, 0)), ten(at(&want, 3, 0)), 1), "{:?} for {:?}", ten(at(&shot, 3, 0)), ten(at(&want, 3, 0)));
     let said = gpu.complaints();
