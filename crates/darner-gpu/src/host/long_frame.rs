@@ -141,8 +141,9 @@ pub(super) fn frame(interval_ms: f32) {
 // -------------------------------------------------------------- the hitch line
 
 /// A hitch is a frame over this long, and over this many times the usual one.
-const HITCH_MS: f32 = 100.0;
-const HITCH_TIMES: f32 = 3.0;
+/// (100 ms and three times until 2026-12-23: that left out half the long frames of players at 30 fps.)
+const HITCH_MS: f32 = 80.0;
+const HITCH_TIMES: f32 = 2.0;
 /// The frames the usual one is the median of, and the fewest that give one.
 const USUAL_OF: usize = 64;
 const USUAL_LEAST: usize = 16;
@@ -385,11 +386,11 @@ mod tests {
     }
 
     #[test]
-    fn a_hitch_is_over_a_hundred_ms_and_three_times_the_usual() {
-        assert!(!is_hitch(100.0, 16.0));
-        assert!(is_hitch(100.5, 16.0));
-        assert!(!is_hitch(150.0, 50.0), "a slow stretch is not a row of hitches");
-        assert!(is_hitch(151.0, 50.0));
+    fn a_hitch_is_over_eighty_ms_and_twice_the_usual() {
+        assert!(!is_hitch(80.0, 16.0));
+        assert!(is_hitch(80.5, 16.0));
+        assert!(!is_hitch(100.0, 50.0), "a slow stretch is not a row of hitches");
+        assert!(is_hitch(101.0, 50.0));
     }
 
     #[test]
