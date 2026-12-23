@@ -382,7 +382,7 @@ have to stay as they are. Everything else in the log says it in its own.
 
 | | |
 |---|---|
-| Unit tests | `cargo test -p hustler-pc --lib system::`, `settings::`, `engine::`, `start::`; `cargo test -p hustler-input -p hustler-sound` |
+| Unit tests | All: `cargo test --release --locked -p hustler-pc --lib -- --test-threads=1` (some measure time or the processor's work, and fail now and then beside others or on a busy PC). Parts: `cargo test -p hustler-pc --lib system::`, `settings::`, `engine::`, `start::`; `cargo test -p hustler-input -p hustler-sound` |
 | Input's places against the exe | `HUSTLER_TEST_PROGRAM=<exe>`, `cargo test -p hustler-input program_tests -- --ignored` |
 | The table against the exe | `HUSTLER_TEST_PROGRAM=<exe>`, `--ignored the_table_is_the_programs` |
 | The program made from the exe | the same, `--ignored the_games_exe_becomes` |

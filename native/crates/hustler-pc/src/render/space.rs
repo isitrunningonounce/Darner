@@ -360,7 +360,25 @@ pub(super) fn buffer_desc(bytes: u64, flags: D3D12_RESOURCE_FLAGS) -> D3D12_RESO
 }
 
 /// Takes a stretch of low addresses out of the process: nobody else is given them as long as it lives.
+#[cfg(not(test))]
 fn second() -> Option<Second> {
+    low_addresses()
+}
+
+/// The same for tests, of which many have a space at the same time, more than there are low addresses for: it waits until one of them is through.
+#[cfg(test)]
+fn second() -> Option<Second> {
+    let until = Instant::now() + std::time::Duration::from_secs(300);
+    loop {
+        let found = low_addresses();
+        if found.is_some() || Instant::now() > until {
+            return found;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn low_addresses() -> Option<Second> {
     for bytes in SECOND {
         let mut within =
             MEM_ADDRESS_REQUIREMENTS { LowestStartingAddress: (256 << 20) as *mut _, HighestEndingAddress: (SHORT - 1) as *mut _, Alignment: 0 };

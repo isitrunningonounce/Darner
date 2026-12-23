@@ -474,7 +474,9 @@ fn reads(name: &str, flags: u32, code: Vec<u8>) -> bool {
         d.rec.dispatch([1, 1, 1], None);
         d.rec.tell();
         assert_eq!([&d.r.counts.tables, &d.r.counts.table_words, &d.r.counts.runs].map(|c| c.load(Relaxed)), before);
-        // Other constants for the next one: the table is another, and only it.
+        // Other constants for the next one: the table is another, and only it. (It writes where the others did, in the same list: the engine
+        // says so between them, else the card may run them side by side and any of them can be the last to write.)
+        d.rec.tracker.memory();
         d.arena_words(0x300, &[0, 99]);
         d.constants(1, ARENA + 0x300, 16);
         d.raise(engine::table_bits(2));
