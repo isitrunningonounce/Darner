@@ -3024,9 +3024,10 @@ fn bound_keys_of(cfg: &Bindings) -> Vec<(darner_core::pad::PadControl, Vec<u8>)>
         (C::RightShoulder, then_mouse(keys(RIGHT_SHOULDER), VK_XBUTTON2)),
         (C::LeftStick, keys(LEFT_STICK)),
         (C::RightStick, then_mouse(keys(RIGHT_STICK), VK_MBUTTON)),
-        // The mouse buttons are the triggers first (`mnk_pad`): aim and shoot.
-        (C::LeftTrigger, then(vec![VK_RBUTTON], &[cfg.left_trigger_vk])),
-        (C::RightTrigger, then(vec![VK_LBUTTON], &[cfg.right_trigger_vk])),
+        // The mouse buttons are the triggers first (`mnk_pad`): aim and shoot. Last, a key that
+        // presses one in menus only ([`menu_trigger_key`]); a prompt shows the first.
+        (C::LeftTrigger, then(vec![VK_RBUTTON], &[cfg.left_trigger_vk, menu_trigger_key(cfg, cfg.left_trigger_vk, b'Z').unwrap_or(0)])),
+        (C::RightTrigger, then(vec![VK_LBUTTON], &[cfg.right_trigger_vk, menu_trigger_key(cfg, cfg.right_trigger_vk, b'X').unwrap_or(0)])),
         (C::LeftStickUp, cfg.move_up.clone()),
         (C::LeftStickDown, cfg.move_down.clone()),
         (C::LeftStickLeft, cfg.move_left.clone()),
@@ -4234,6 +4235,29 @@ fn is_mouse_vk(vk: u8) -> bool {
     matches!(vk, 0x01 | 0x02 | 0x04 | 0x05 | 0x06)
 }
 
+/// The key that presses a trigger in the title's menus while they take the mouse, where the
+/// trigger's own row names no key of the keyboard: a click there is confirm or back, so no key
+/// pressed it (a workshop's engine rev, with the shoot row on the left button; a player,
+/// 2026-12-23). It is that row's default, `stand_in`, unless another row has it.
+fn menu_trigger_key(cfg: &Bindings, row: u8, stand_in: u8) -> Option<u8> {
+    let taken = |vk: u8| {
+        cfg.buttons.iter().any(|&(k, _)| k == vk)
+            || [cfg.left_trigger_vk, cfg.right_trigger_vk, cfg.handbrake_vk, cfg.right_stick_mouse_vk].contains(&vk)
+            || [
+                &cfg.focus_vks, &cfg.move_up, &cfg.move_down, &cfg.move_left, &cfg.move_right, &cfg.walk_vks,
+                &cfg.horn_vks, &cfg.nitrous_vks, &cfg.radio_vks, &cfg.headlights_vks, &cfg.screenshot_vks,
+                &cfg.left_drag_vks, &cfg.right_drag_vks,
+            ]
+            .into_iter()
+            .chain(&cfg.look)
+            .chain(&cfg.strength)
+            .chain(&cfg.actions)
+            .chain(&cfg.direct)
+            .any(|keys| keys.contains(&vk))
+    };
+    (cfg.darner.is_none() && (row == 0 || is_mouse_vk(row)) && !taken(stand_in)).then_some(stand_in)
+}
+
 /// `F5` temporarily overrides `keyboard_driving` back to on-foot bindings
 /// (useful in scripted vehicle seats where the game expects normal prompts).
 static FORCE_ON_FOOT_MODE: AtomicBool = AtomicBool::new(false);
@@ -4840,6 +4864,11 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
             let mut lx = (on_any(&cfg.move_right) - on_any(&cfg.move_left)) * key_factor;
             let mut ly = (on_any(&cfg.move_up) - on_any(&cfg.move_down)) * key_factor;
             let menu = crate::mousehook::is_menu_or_paused();
+            if MENU_TAKES_MOUSE.load(Ordering::Relaxed) {
+                let held = |key: Option<u8>| f32::from(key.is_some_and(|vk| bound_vk_held(keys, mb, vk)));
+                lt = lt.max(held(menu_trigger_key(&cfg, cfg.left_trigger_vk, b'Z')));
+                rt = rt.max(held(menu_trigger_key(&cfg, cfg.right_trigger_vk, b'X')));
+            }
             if driving && !menu {
                 apply_driving_overrides(&cfg, keys, mb, wheel_open, cinematic, &mut buttons, &mut lt, &mut rt, &mut ly);
                 // With the phone up the car still drives (W / S gas and brake), but Ctrl is the
@@ -5786,7 +5815,19 @@ mod tests {
         cfg.right_trigger_vk = 0x01;
         let bound = bound_keys_of(&cfg);
         assert_eq!(keys_of(&bound, C::Y), vec![b'F']);
-        assert_eq!(keys_of(&bound, C::RightTrigger), vec![0x01]);
+        assert_eq!(keys_of(&bound, C::RightTrigger), vec![0x01, b'X'], "X in menus only");
+    }
+
+    #[test]
+    fn a_trigger_on_a_mouse_button_alone_has_a_free_key_in_menus() {
+        let mut cfg = default_bindings();
+        assert_eq!(menu_trigger_key(&cfg, cfg.right_trigger_vk, b'X'), None, "its row has a key");
+        cfg.right_trigger_vk = 0x01;
+        assert_eq!(menu_trigger_key(&cfg, cfg.right_trigger_vk, b'X'), Some(b'X'));
+        cfg.right_trigger_vk = 0;
+        assert_eq!(menu_trigger_key(&cfg, cfg.right_trigger_vk, b'X'), Some(b'X'));
+        cfg.horn_vks = vec![b'X'];
+        assert_eq!(menu_trigger_key(&cfg, cfg.right_trigger_vk, b'X'), None, "another row has it");
     }
 
     #[test]
