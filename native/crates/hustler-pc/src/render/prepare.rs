@@ -79,7 +79,8 @@ struct Ready {
 }
 
 impl Ready {
-    const TAG: &[u8; 8] = b"HPCDONE2";
+    /// (2 did not know which pipelines fade in a first start: [`super::ahead::in_order`].)
+    const TAG: &[u8; 8] = b"HPCDONE3";
 
     /// `head`: names the card and what belongs to it ([`compiled::card`]). `files`: a file that is another one has another length or time.
     fn new(folder: &Path, program: &Path, head: &[u8], files: &[PathBuf]) -> Ready {

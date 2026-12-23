@@ -418,7 +418,7 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   the pack, in the same format). It takes both: the engine makes nearly all of its pipelines while it starts, but some only where it needs
   them. A trip over the whole map met seven that a list of 83,600 did not have; the lists of four caches together have 99,168. In order of how much
   they are wanted: what was drawn with, what shares its programs, the rest, and at last the forms with the quad mask (what fades in or out is drawn with
-  those) of every kind that was ever drawn with it. Among those that are wanted alike, first one of each pair of programs, the largest first, and then all
+  those) of every kind that was ever drawn with it, and of the world's passes (`ahead::WORLD`) also when nothing was drawn yet. Among those that are wanted alike, first one of each pair of programs, the largest first, and then all
   the others, which cost next to nothing by then; so no long one is left for the end, when only a few threads would have something to do. All 99,162 took
   8.5 minutes with 14 threads (on a Ryzen 7800X3D, 12-23), 3.2 GB of memory at the most and 2.2 GB on disk; breaking off and beginning again is fine.
   Six cannot be made: a pixel program without a plain form. Where the blobs are there and only Windows' half is missing (the program lies somewhere else

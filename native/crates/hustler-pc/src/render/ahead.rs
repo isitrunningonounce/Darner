@@ -182,8 +182,18 @@ fn kind(p: &Pipeline) -> Option<(bool, bool, Vec<i32>, i32)> {
     Some((p.mesh.is_some(), p.pixel.is_some(), targets, g.depth_format.0))
 }
 
+/// The targets of the world's own passes over the depth of format [`WORLD_DEPTH`]: only into these did the engine ever draw with the quad mask (12-23:
+/// 191 pipelines). So these fade also where nothing was drawn yet: a first start has no list to learn it from, and would leave them all to play.
+const WORLD: [&[i32]; 3] = [&[29, 28, 28, 28, 34, 28], &[29, 28, 28, 28, 28, 28], &[29, 28, 34]];
+const WORLD_DEPTH: i32 = 20;
+
+fn of_the_world((_, pixel, targets, depth): &(bool, bool, Vec<i32>, i32)) -> bool {
+    *pixel && *depth == WORLD_DEPTH && WORLD.contains(&&**targets)
+}
+
 /// The pipelines of `all` and `drawn`, those that the game will most likely want first, each with a number for that: what was drawn with (0), what is
-/// made of programs something was drawn with, what has one of them, the rest; then, with the quad mask, all of a kind that something was drawn with so.
+/// made of programs something was drawn with, what has one of them, the rest; then, with the quad mask, all of a kind that something was drawn with so,
+/// and of the world's ([`WORLD`]).
 pub(super) fn in_order(all: Vec<Pipeline>, drawn: Vec<Wanted>) -> Vec<(u8, Wanted)> {
     let programs = |p: &Pipeline| [p.compute, p.mesh, p.vertex, p.pixel].into_iter().flatten().collect::<Vec<u64>>();
     let seen: HashSet<u64> = drawn.iter().flat_map(|(p, _)| programs(p)).collect();
@@ -200,7 +210,7 @@ pub(super) fn in_order(all: Vec<Pipeline>, drawn: Vec<Wanted>) -> Vec<(u8, Wante
     rest.sort_by_key(|r| r.0);
     let fading: HashSet<_> = drawn.iter().filter(|(_, quad)| *quad).filter_map(|(p, _)| kind(p)).collect();
     let whole = drawn.iter().filter(|(_, quad)| !quad).map(|(p, _)| p).chain(rest.iter().map(|(_, p)| p));
-    let fades = whole.filter(|p| kind(p).is_some_and(|k| fading.contains(&k)) && known.insert(name_of(p, true)));
+    let fades = whole.filter(|p| kind(p).is_some_and(|k| of_the_world(&k) || fading.contains(&k)) && known.insert(name_of(p, true)));
     let masked: Vec<_> = fades.map(|p| (4, (p.clone(), true))).collect();
     drawn.into_iter().map(|of| (0, of)).chain(rest.into_iter().map(|(when, p)| (when, (p, false)))).chain(masked).collect()
 }
@@ -346,6 +356,33 @@ mod tests {
         }
     }
 
+    /// The kinds of pipelines ([`kind`]) in the game's list, and how many of each were drawn with, whole and with the quad mask (`HUSTLER_TEST_KEPT`).
+    #[test]
+    #[ignore = "needs the lists a run of the game kept"]
+    fn what_fades_by_kind() {
+        let folder = std::path::PathBuf::from(std::env::var("HUSTLER_TEST_KEPT").expect("the folder of a run"));
+        let file = std::fs::read(folder.join(FILE)).expect("the list of a run");
+        let real = crate::render::pack::tests::real();
+        let pack = crate::render::pack::Pack::open(&real).unwrap();
+        let mut kinds = HashMap::<_, [usize; 5]>::new();
+        for p in created::pipelines(&real.with_extension("pipelines")).unwrap() {
+            let Some(k) = kind(&p) else { continue };
+            let n = kinds.entry(k).or_default();
+            n[0] += 1;
+            n[1] += usize::from(p.pixel.is_none_or(|h| pack.has(h, crate::render::desc::Stage::Quad)));
+            n[2] += usize::from(p.graphics.as_ref().is_some_and(|g| g.samples.Count == 4));
+        }
+        for ((p, quad), _) in Said::of(&file).met {
+            if let Some(k) = kind(&p) {
+                kinds.entry(k).or_default()[3 + usize::from(quad)] += 1;
+            }
+        }
+        let mut kinds: Vec<_> = kinds.into_iter().collect();
+        kinds.sort_by_key(|(_, n)| std::cmp::Reverse((n[4], n[0])));
+        println!("(mesh, pixel, targets, depth): listed, with a program for the mask, of four samples, drawn whole, drawn with the mask");
+        kinds.iter().for_each(|(k, n)| println!("{k:?}: {n:?}"));
+    }
+
     #[test]
     fn what_was_drawn_with_is_known_the_next_time() {
         let at = folder("drawn");
@@ -439,5 +476,12 @@ mod tests {
         let mut other = of(&pair(3, 4));
         other.graphics.as_mut().unwrap().depth_format.0 = 20;
         assert_eq!(hashes(in_order(vec![of(&pair(1, 2))], vec![(other, true)])), [(3, 4, true), (1, 2, false)]);
+        // The world's fade in a first start, too.
+        let mut world = of(&pair(5, 6));
+        let g = world.graphics.as_mut().unwrap();
+        g.targets.NumRenderTargets = 3;
+        g.targets.RTFormats[..3].iter_mut().zip(WORLD[2]).for_each(|(to, f)| to.0 = *f);
+        g.depth_format.0 = WORLD_DEPTH;
+        assert_eq!(hashes(in_order(vec![of(&pair(1, 2)), world], Vec::new())), [(1, 2, false), (5, 6, false), (5, 6, true)]);
     }
 }
