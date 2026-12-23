@@ -20,11 +20,13 @@
 //! - [`Priority::Critical`] (`HIGH`, `0xA001_0000`, plus a heap's size as
 //!   Windows adds it, so that these heaps tie with targets of their size):
 //!   card-local buffer heaps (`heaps::Kind::Card` and the chunks' own heaps),
+//!   the heap of the title's graphics memory (`Host::uav_buffer_in_heap` and
+//!   its mapped form), which draws read all through a frame,
 //!   the alias pools' heaps that hold targets (`poolheap.rs`), and frame
 //!   generation and sharpening surfaces without one of the flags.
 //! - [`Priority::Elevated`] (`0x9000_0000`, between `NORMAL` and `HIGH`): the
-//!   alias pools' other heaps, heaps of one buffer, and card memory the CPU
-//!   maps (`GPU_UPLOAD` / NVAPI CVV).
+//!   alias pools' other heaps, and other card memory the CPU maps
+//!   (`GPU_UPLOAD` / NVAPI CVV).
 //! - *(Windows' own `NORMAL`, `0x7800_0000`)*: read-only streamed and sampled
 //!   textures, so that they go before the frame's targets.
 //! - [`Priority::Low`] (`D3D12_RESIDENCY_PRIORITY_LOW`, `0x5000_0000`):
@@ -57,11 +59,10 @@ const PRIORITY_ELEVATED: D3D12_RESIDENCY_PRIORITY = D3D12_RESIDENCY_PRIORITY(0x9
 pub(crate) enum Priority {
     /// The heaps of small copies of GPU-owned memory: over every target.
     Last,
-    /// Card-local buffer heaps, the alias pools' heaps of targets, and
-    /// frame-gen/sharpening surfaces (`D3D12_RESIDENCY_PRIORITY_HIGH`).
+    /// Card-local buffer heaps, the heap of the title's graphics memory, the
+    /// alias pools' heaps of targets, and frame-gen/sharpening surfaces (`D3D12_RESIDENCY_PRIORITY_HIGH`).
     Critical,
-    /// The alias pools' other heaps, heaps of one buffer, and CPU-visible
-    /// VRAM buffers (strictly above WDDM `NORMAL`, below `Critical`).
+    /// The alias pools' other heaps and other CPU-visible VRAM buffers (strictly above WDDM `NORMAL`, below `Critical`).
     Elevated,
     /// System-memory upload, read-back, and shared staging allocations
     /// (`D3D12_RESIDENCY_PRIORITY_LOW`).
