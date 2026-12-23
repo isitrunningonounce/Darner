@@ -11,7 +11,7 @@
 //! * [`engine`]: what is changed in the engine itself: mistakes of its own, sizes, and what the settings ask of it. [`settings`]: the player's file.
 //!   [`scale`]: the size it draws in.
 //! * [`panels`]: figures and the settings' menu over the picture.
-//!   `achievements`: the game's, kept on this PC.
+//!   `achievements`: the game's, kept on this PC. `screenshot`: the key for one.
 //! * [`scene`]: scripted scenes for tests. [`mods`]: libraries of others beside the program.
 //!
 //! [`title`] names the build all addresses are of; [`d3d`] is what every caller of Direct3D shares.
@@ -23,6 +23,7 @@ pub mod panels;
 pub mod render;
 pub mod scale;
 pub mod scene;
+mod screenshot;
 mod session;
 pub mod settings;
 pub mod start;

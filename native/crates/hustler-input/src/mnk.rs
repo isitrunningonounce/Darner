@@ -44,6 +44,11 @@ pub fn set_capturing_rebind(on: bool) {
     REBIND_MOUSE_VK.store(0, Relaxed);
 }
 
+/// A panel waits for a control's new key.
+pub fn capturing_rebind() -> bool {
+    REBIND_CAPTURING.load(Acquire)
+}
+
 pub fn take_rebind_mouse_vk() -> Option<u8> {
     match REBIND_MOUSE_VK.swap(0, Acquire) {
         0 => None,

@@ -20,7 +20,7 @@ use hustler_input::{mnk, pad};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VSC_TO_VK_EX, MapVirtualKeyW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP};
 
-use crate::{render, settings};
+use crate::{render, screenshot, settings};
 use figures::Figures;
 use load::Load;
 use menu::{Act, Do, Is, Item, Leaf, Menu};
@@ -124,6 +124,13 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
             if !again {
                 OPEN.fetch_xor(true, Relaxed);
                 tell(Event::Changed);
+            }
+            true
+        }
+        // (While the menu waits for a key, this one may be it.)
+        (vk, _) if down && !mnk::capturing_rebind() && screenshot::is_key(vk) => {
+            if !again {
+                screenshot::take();
             }
             true
         }
