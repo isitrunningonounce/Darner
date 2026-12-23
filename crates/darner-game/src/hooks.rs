@@ -1547,7 +1547,13 @@ const HOOKS: &[Hooks] = &[Hooks {
             P { rva: 0xF7_5FB3, kind: Insertq, bytes: &[0xF2, 0x45, 0x0F, 0x78, 0xF5, 0x10, 0x10] },
             P { rva: 0x32B_C150, kind: Insertq, bytes: &[0xF2, 0x0F, 0x78, 0xC2, 0x10, 0x10] },
             P { rva: 0x546_D4A2, kind: Insertq, bytes: &[0xF2, 0x0F, 0x78, 0xC0, 0x08, 0x18] },
+            // Three beside the one at 0xF7_5FB3, from a scan of the whole image, function by
+            // function: no other `insertq` or `extrq` is left but the two above.
+            P { rva: 0xF7_62B7, kind: Insertq, bytes: &[0xF2, 0x45, 0x0F, 0x78, 0xF5, 0x10, 0x10] },
+            P { rva: 0xF7_65B5, kind: Insertq, bytes: &[0xF2, 0x45, 0x0F, 0x78, 0xF5, 0x10, 0x10] },
+            P { rva: 0xF7_68B0, kind: Insertq, bytes: &[0xF2, 0x45, 0x0F, 0x78, 0xF5, 0x10, 0x10] },
             // The five `clzero` loops of one function (`clzero; add rax, 40h; cmp rax, <end>; jb`).
+            // (Its other five are for addresses at the very end of the address space.)
             P { rva: 0x4E8_AA70, kind: ClzeroLoop, bytes: &[0x0F, 0x01, 0xFC, 0x48, 0x83, 0xC0, 0x40, 0x4C, 0x39, 0xD0, 0x72, 0xF4] },
             P { rva: 0x4E8_AA90, kind: ClzeroLoop, bytes: &[0x0F, 0x01, 0xFC, 0x48, 0x83, 0xC0, 0x40, 0x4C, 0x39, 0xD0, 0x72, 0xF4] },
             P { rva: 0x4E8_AAB0, kind: ClzeroLoop, bytes: &[0x0F, 0x01, 0xFC, 0x48, 0x83, 0xC0, 0x40, 0x4C, 0x39, 0xC8, 0x72, 0xF4] },
@@ -2507,7 +2513,7 @@ mod tests {
             }
         }
         let b = hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93").expect("the build's entry");
-        assert_eq!(b.console_places.len(), 19);
+        assert_eq!(b.console_places.len(), 22);
         // The two logged by a staff run, with the bytes the build has there.
         for (rva, bytes) in [(0x455_BAC7, [0xF2, 0x0F, 0x78, 0xC9, 0x08, 0x10]), (0x55B_1811, [0xF2, 0x0F, 0x78, 0xC9, 0x08, 0x18])] {
             let p = b.console_places.iter().find(|p| p.rva == rva).expect("in the table");
