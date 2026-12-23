@@ -28,6 +28,7 @@
 //! from then shows their view. It goes on with its steps, but the title does
 //! not end under their hands: not before a minute without a touch.
 
+pub mod bench;
 mod camera;
 mod go;
 mod hold;
@@ -66,6 +67,10 @@ enum Step {
     Wait(u128),
     Ready(u128),
     Shot(String),
+    /// The frames of so long are counted, under a name.
+    Measure(String, u128),
+    /// The benchmark goes on by what it measured. (No word of a scene's file.)
+    Decide,
     Freeze(bool),
     Empty(bool),
     HidePlayer(bool),
@@ -120,6 +125,16 @@ fn joaat(name: &str) -> u32 {
     n = n.wrapping_add(n << 3);
     n ^= n >> 11;
     n.wrapping_add(n << 15)
+}
+
+/// Of the times of frames, the oldest first, those of the last `ms`.
+fn latest(times: &[f32], ms: f32) -> Vec<f32> {
+    let mut long = 0.0;
+    let n = times.iter().rev().take_while(|&&t| {
+        long += t;
+        long <= ms
+    });
+    times[times.len() - n.count()..].to_vec()
 }
 
 fn number(s: &str, what: &str) -> Result<f32, String> {
@@ -195,6 +210,16 @@ fn step(words: &[&str]) -> Result<Step, String> {
             }
             Ok(Step::Ready((f64::from(seconds) * 1000.0).round() as u128))
         }
+        "measure" => match rest {
+            [name, seconds] if word_name(name) => {
+                let seconds = number(seconds, "seconds")?;
+                if !(1.0..=60.0).contains(&seconds) {
+                    return Err(format!("measure {seconds}: want 1 to 60 seconds"));
+                }
+                Ok(Step::Measure((*name).into(), (f64::from(seconds) * 1000.0).round() as u128))
+            }
+            _ => Err("`measure` takes NAME SECONDS".into()),
+        },
         "shot" => {
             let name = one("NAME")?;
             if !word_name(name) {
@@ -242,7 +267,7 @@ fn step(words: &[&str]) -> Result<Step, String> {
             [key, value @ ..] if !value.is_empty() => Ok(Step::Set((*key).into(), value.join(" "))),
             _ => Err("`set` takes KEY VALUE, as in settings.ini".into()),
         },
-        _ => Err(format!("`{verb}` is not a step: go, clock, weather, wait, ready, shot, camera, freeze, empty, player, key or set")),
+        _ => Err(format!("`{verb}` is not a step: go, clock, weather, wait, ready, shot, measure, camera, freeze, empty, player, key or set")),
     }
 }
 
@@ -297,6 +322,7 @@ enum Doing {
     Next,
     Go(Box<Go>),
     Wait { until_ms: u128 },
+    Measure { name: String, ms: u128, until_ms: u128 },
     /// Until the PC renderer has every pipeline it asked for, for [`STILL_MS`] together (`since_ms`), or that long.
     Ready { until_ms: u128, since_ms: Option<u128> },
     Shot { name: String, path: PathBuf, since_ms: u128 },
@@ -324,12 +350,13 @@ struct Scene {
     touched: fn() -> Option<Duration>,
     /// They have them.
     theirs: bool,
+    bench: Option<bench::Bench>,
 }
 
 impl Scene {
     fn new(steps: Vec<Step>, shots: &Path, pictures: Box<dyn Pictures>, ms: fn() -> u128, touched: fn() -> Option<Duration>) -> Self {
         let shots = shots.to_path_buf();
-        Scene { steps, next: 0, doing: Doing::World(0), ready: 0, shots, pictures, ms, hold: Hold::default(), went: false, place: None, clock: None, strayed: false, returns: false, touched, theirs: false }
+        Scene { steps, next: 0, doing: Doing::World(0), ready: 0, shots, pictures, ms, hold: Hold::default(), went: false, place: None, clock: None, strayed: false, returns: false, touched, theirs: false, bench: None }
     }
 
     /// The scene is over, and nobody plays.
@@ -380,8 +407,8 @@ impl Scene {
             return;
         }
         match self.doing {
-            Doing::Wait { .. } | Doing::Ready { .. } if self.place.is_some() => self.next -= 1,
-            Doing::Next | Doing::Wait { .. } | Doing::Ready { .. } => {}
+            Doing::Wait { .. } | Doing::Ready { .. } | Doing::Measure { .. } if self.place.is_some() => self.next -= 1,
+            Doing::Next | Doing::Wait { .. } | Doing::Ready { .. } | Doing::Measure { .. } => {}
             // (A `go` under way is done first, and a picture.)
             _ => return,
         }
@@ -439,6 +466,11 @@ impl Scene {
                             tracing::info!("scene: weather {name}, {}", stamp(frame));
                         }
                         Step::Wait(ms) => self.doing = Doing::Wait { until_ms: now + ms },
+                        Step::Measure(name, ms) => self.doing = Doing::Measure { name, ms, until_ms: now + ms },
+                        Step::Decide => match self.bench.as_mut().map_or(Ok(Vec::new()), bench::Bench::decide) {
+                            Ok(more) => self.steps.extend(more),
+                            Err(why) => return Some(End::Lost(why)),
+                        },
                         Step::Ready(ms) => self.doing = Doing::Ready { until_ms: now + ms, since_ms: None },
                         // (A save that time stands still in does not come to its end, and the title says so in front of everything.)
                         Step::Freeze(true) if world.saving() => {
@@ -491,6 +523,18 @@ impl Scene {
                 Doing::Wait { until_ms } => {
                     if (self.ms)() < *until_ms {
                         return None;
+                    }
+                    self.doing = Doing::Next;
+                }
+                Doing::Measure { name, ms, until_ms } => {
+                    if (self.ms)() < *until_ms {
+                        return None;
+                    }
+                    let times = latest(&crate::render::frames::last_minute(), *ms as f32);
+                    let long: f32 = times.iter().sum();
+                    tracing::info!("scene: measure {name}: {} frames in {long:.0} ms, {:.1} a second, {}", times.len(), 1000.0 * times.len() as f32 / long.max(1.0), stamp(frame));
+                    if let Some(bench) = &mut self.bench {
+                        bench.takes(name, times);
                     }
                     self.doing = Doing::Next;
                 }
@@ -579,10 +623,22 @@ fn quits(end: Option<&str>) -> bool {
 /// for, the file is not a scene). Without it nothing at all is done. Call
 /// before the title runs.
 pub fn install(base: usize, info: &larp_pe::ImageInfo, fallback: &Path) {
-    let Some(file) = std::env::var_os("LARP_SCENE").filter(|v| !v.is_empty()).map(PathBuf::from) else {
-        return;
+    let bench = fallback.parent().and_then(bench::asked);
+    let (file, steps, bench) = match bench {
+        Some(Ok(bench)) => (PathBuf::from("the benchmark"), Ok(bench.steps()), Some(bench)),
+        Some(Err(why)) => {
+            tracing::error!("scene: no benchmark: {why}");
+            return;
+        }
+        None => {
+            let Some(file) = std::env::var_os("LARP_SCENE").filter(|v| !v.is_empty()).map(PathBuf::from) else {
+                return;
+            };
+            let steps = read(&file);
+            (file, steps, None)
+        }
     };
-    let steps = match read(&file) {
+    let steps = match steps {
         Ok(steps) => steps,
         Err(why) => {
             tracing::error!("scene: not run: {}: {why}", file.display());
@@ -608,7 +664,9 @@ pub fn install(base: usize, info: &larp_pe::ImageInfo, fallback: &Path) {
         shots.display(),
         if quits(end) { "the title ends" } else { "the run goes on" }
     );
-    *SCENE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Scene::new(steps, &shots, Box::new(Screen), process_ms, hustler_input::untouched_for));
+    let mut scene = Scene::new(steps, &shots, Box::new(Screen), process_ms, hustler_input::untouched_for);
+    scene.bench = bench;
+    *SCENE.lock().unwrap_or_else(|e| e.into_inner()) = Some(scene);
 }
 
 #[cfg(test)]
@@ -692,6 +750,15 @@ mod tests {
         let rain = joaat("am_rain");
         assert_eq!(did, ["go 10 20".to_owned(), "clock 21:30".into(), format!("weather {rain:#x}"), "go 40 50".into()]);
         assert_eq!(shots, [Path::new("/shots").join("dock-night.png"), Path::new("/shots").join("pier.png")]);
+    }
+
+    #[test]
+    fn a_measure_is_of_the_last_frames() {
+        assert_eq!(latest(&[50.0, 20.0, 30.0, 10.0], 45.0), [30.0, 10.0]);
+        assert_eq!((latest(&[], 10.0), latest(&[5.0], 10.0)), (vec![], vec![5.0]));
+        assert_eq!(parse("measure city 10").unwrap(), [Step::Measure("city".into(), 10_000)]);
+        assert!(parse("measure city").is_err() && parse("measure city 600").is_err() && parse("decide").is_err());
+        assert_eq!(run("wait 1\nmeasure a 2\nclock 6:00", 1, false).0, End::Done);
     }
 
     #[test]

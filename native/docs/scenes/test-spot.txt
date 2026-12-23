@@ -11,6 +11,7 @@
 #   weather NAME                a weather by the title's name, like am_sunny
 #   wait SECONDS                nothing for that long
 #   ready SECONDS               until the PC renderer has every pipeline it asked for, at most that long
+#   measure NAME SECONDS        how many frames a second those seconds have (1 to 60), in the log
 #   shot NAME                   a frame shown from now on, written in full size to NAME.png in the shots folder
 #   freeze [on|off]             stands the world still (time and wind stopped, the frame still drawn) or lets it run; it waits for a save
 #                               the title is writing
