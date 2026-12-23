@@ -178,6 +178,18 @@ pub(crate) fn cpu_visible_vidmem(device: &ID3D12Device) -> Option<u64> {
     })
 }
 
+/// Whether NVIDIA's driver gives the processor memory of this card that Windows does not offer: asked
+/// for (`nvapi_cvv`, `DARNER_CVV`) and more than a card shows with Resizable BAR off. For the check
+/// before the native program starts, which takes the same answer (`native/`'s `render/cvv.rs`); each
+/// card is asked by itself.
+pub fn gives(device: &ID3D12Device) -> bool {
+    let Some(api) = cvv_asked().then(api).flatten() else { return false };
+    let (mut total, mut free) = (0u64, 0u64);
+    // SAFETY: a live device and two places for the answers, as in [`cpu_visible_vidmem`].
+    let status = unsafe { (api.query_cvv)(device.as_raw(), &raw mut total, &raw mut free) };
+    status == 0 && has_expanded_bar(total)
+}
+
 /// Create a CPU-visible VRAM heap via `NvAPI_D3D12_CreateHeap2` (`CUSTOM` + `WRITE_COMBINE` + `L0`,
 /// which honours `NV_D3D12_HEAP_FLAG_CPUVISIBLE_VIDMEM` while permitting UAV + `COMMON`).
 pub(crate) fn create_cpu_visible_heap(device: &ID3D12Device, size: u64) -> windows::core::Result<ID3D12Heap> {

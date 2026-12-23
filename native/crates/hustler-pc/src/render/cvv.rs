@@ -5,7 +5,7 @@
 //! (`NvAPI_D3D12_QueryCpuVisibleVidmem`). It is asked if the player says so (`nvapi_cvv = on`), and only where Windows has none: without either there
 //! is no renderer. With Resizable BAR off a card shows up to 256 MiB, which is not enough. From Darner's `nvapi.rs` (GPL-3.0-or-later).
 //!
-//! `LARP_GPU_UPLOAD=0` does as if Windows had none, to try this on a card that has both.
+//! `LARP_PC_RENDER_GPU_UPLOAD=0` does as if Windows had none, to try this on a card that has both.
 use std::ffi::c_void;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering::*};
@@ -47,7 +47,7 @@ pub(crate) fn ask(on: bool) {
 /// What Windows says of such heaps on this card.
 pub(super) fn by_windows(device: &ID3D12Device) -> bool {
     static TAKEN: OnceLock<bool> = OnceLock::new();
-    if *TAKEN.get_or_init(|| std::env::var("LARP_GPU_UPLOAD").is_ok_and(|v| matches!(v.trim(), "0" | "off"))) {
+    if *TAKEN.get_or_init(|| std::env::var("LARP_PC_RENDER_GPU_UPLOAD").is_ok_and(|v| matches!(v.trim(), "0" | "off"))) {
         return false;
     }
     let mut said = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
@@ -88,7 +88,7 @@ pub(super) fn has(device: &ID3D12Device) -> bool {
     MAKES.get().is_some() || by_windows(device)
 }
 
-/// For tests: with `LARP_GPU_UPLOAD=0` all of them try the driver's.
+/// For tests: with `LARP_PC_RENDER_GPU_UPLOAD=0` all of them try the driver's.
 #[cfg(test)]
 pub(super) fn tried(device: &ID3D12Device) {
     if !by_windows(device) {
@@ -177,7 +177,7 @@ mod tests {
         };
         if by_windows(&gpu.device) {
             // (`heap` would go to Windows: the driver's own way is what is tried here.)
-            println!("Windows has it too; LARP_GPU_UPLOAD=0 tries the driver's");
+            println!("Windows has it too; LARP_PC_RENDER_GPU_UPLOAD=0 tries the driver's");
             return;
         }
         let heap = heap(&gpu.device, &desc).expect("a heap");

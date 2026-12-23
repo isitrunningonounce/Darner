@@ -83,7 +83,8 @@ pub(crate) fn start(game: &Path, log: Option<&Path>) -> Start {
         return Start::Classic(Some("the settings say classic".into()));
     }
     let threads = threads(std::env::var("DARNER_PRELOAD_JOBS").ok().or_else(|| kept("preload_workers")).as_deref());
-    match native(game, &beside, &folder, log, threads) {
+    let cvv = cvv(std::env::var("DARNER_CVV").ok().as_deref(), settings.as_deref().and_then(|s| darner_hle::settings::layer_value(s, "nvapi_cvv")).as_deref());
+    match native(game, &beside, &folder, log, threads, cvv) {
         Ok(start) => start,
         // (Two games would write over each other's saves.)
         Err(why) if runs(&folder.join(PROGRAM)) => {
@@ -112,13 +113,24 @@ fn threads(asked: Option<&str>) -> usize {
     }
 }
 
-fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads: usize) -> Result<Start> {
+/// Whether the native program will ask NVIDIA's driver for memory of the card the processor writes (`nvapi_cvv`): as it reads its environment, then the
+/// settings.
+fn cvv(asked: Option<&str>, kept: Option<&str>) -> bool {
+    let chosen = |text: Option<&str>| match text?.trim().to_ascii_lowercase().as_str() {
+        "on" | "1" => Some(true),
+        "off" | "0" => Some(false),
+        _ => None,
+    };
+    chosen(asked).or_else(|| chosen(kept)).unwrap_or(false)
+}
+
+fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads: usize, cvv: bool) -> Result<Start> {
     let program = folder.join(PROGRAM);
     let build = blake3::hash(&std::fs::read(game).with_context(|| format!("reading {}", game.display()))?).to_hex();
     if build.as_str() != BUILD {
         bail!("this is another version of the game than the native program is for (its BLAKE3 is {build})");
     }
-    let card = card::ask()?;
+    let card = card::ask(cvv)?;
     // (Its programs are made for one kind of card, and again when another is put in.)
     let made_for = format!("{build} {}", card::kind(&card));
     let config = darner_core::Config::load()?;
@@ -354,6 +366,13 @@ mod tests {
         assert!(is_native(Some("native"), Some("classic")));
         assert!(!is_native(Some(" Classic "), Some("native")));
         assert!(!is_native(Some("what"), Some("classic")));
+    }
+
+    #[test]
+    fn the_driver_is_asked_for_memory_only_if_the_player_says_so() {
+        assert!(!cvv(None, None) && !cvv(None, Some("off")) && !cvv(None, Some("default")));
+        assert!(cvv(None, Some("on")) && cvv(Some("1"), Some("off")) && cvv(Some("what"), Some("On")));
+        assert!(!cvv(Some("0"), Some("on")));
     }
 
     #[test]
