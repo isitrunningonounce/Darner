@@ -23,7 +23,8 @@
 //!   those left to do, and the system or the driver held the call.
 //! - `streamline` +: its hooks before and after that call. `frame gen lock` +: the title's present
 //!   waited for the thread that shows the pictures.
-//! - `card wait`: threads stood for the card to finish.
+//! - `card wait`: threads stood for the card to finish. The line ends with the longest of these since
+//!   the frame before that were for submissions in the air, and what it was for ([`settled_for`]).
 //! - `pipelines`: title threads waited for pipelines; in brackets the pipelines loaded or compiled
 //!   meanwhile on any thread, and `compile memory` +: compiles held back for the PC's memory
 //!   (`crate::compilemem`, workers' among them).
@@ -156,6 +157,31 @@ pub(super) static HOOKS_US: AtomicU64 = AtomicU64::new(0);
 /// Earlier presents the card had not finished at the last one, or [`AIR_UNKNOWN`].
 pub(super) static PRESENT_AIR: AtomicU64 = AtomicU64::new(AIR_UNKNOWN);
 pub(super) const AIR_UNKNOWN: u64 = u64::MAX;
+
+/// The longest wait for submissions in the air since the last frame: its microseconds above the low
+/// four bits, its reason (a `WHY_` place of `host.rs`) in them; 0: none.
+static SETTLED: AtomicU64 = AtomicU64::new(0);
+
+/// A thread stood `us` microseconds for submissions in the air, for reason `why`.
+pub(super) fn settled(why: usize, us: u64) {
+    SETTLED.fetch_max(us << 4 | (why as u64 & 15), Ordering::Relaxed);
+}
+
+/// What the longest wait, as [`SETTLED`] holds it, says at the line's end; `None` under a millisecond.
+fn settled_for(held: u64) -> Option<String> {
+    let ms = ((held >> 4) + 500) / 1000;
+    let why = match (held & 15) as usize {
+        super::WHY_SYNC => "a stop the title asked for or a submission sent alone",
+        super::WHY_VALUE => "a value the title waits on",
+        super::WHY_STALE => "a plan gone stale",
+        super::WHY_READ => "title memory the card still writes",
+        super::WHY_RUN => "a step of ours that may write title memory",
+        super::WHY_MOST => "too many lists in the air",
+        super::WHY_FENCE => "a fence the title blocks on",
+        _ => "another reason",
+    };
+    (ms > 0).then(|| format!("; longest card wait {ms} for {why}"))
+}
 
 /// The run's totals the line is made of, by place: microseconds, [`MADE`] a count.
 const PRESENT: usize = 0;
@@ -352,6 +378,7 @@ fn text(gap_ms: f32, usual_ms: f32, spent: &[u64; PARTS], air: Option<u64>, card
 /// A frame was presented, `ms` after the one before: a line if it was a hitch.
 fn hitch(ms: f32) {
     let now = totals();
+    let settled = SETTLED.swap(0, Ordering::Relaxed);
     let mut h = HITCHES.lock().unwrap_or_else(|e| e.into_inner());
     if crate::pipeline::holding_input() {
         (h.last, h.usual) = (None, Usual::new());
@@ -369,7 +396,8 @@ fn hitch(ms: f32) {
     drop(h);
     let spent: [u64; PARTS] = std::array::from_fn(|i| grew(now[i], before[i]));
     let air = Some(PRESENT_AIR.load(Ordering::Relaxed)).filter(|&air| air != AIR_UNKNOWN);
-    tracing::info!("{}", text(ms, usual, &spent, air, crate::cardmem::pressure_figures(), skipped));
+    let line = text(ms, usual, &spent, air, crate::cardmem::pressure_figures(), skipped);
+    tracing::info!("{line}{}", settled_for(settled).unwrap_or_default());
 }
 
 #[cfg(test)]
@@ -383,6 +411,18 @@ mod tests {
             s[at] = ms * 1000;
         }
         s
+    }
+
+    #[test]
+    fn the_longest_card_wait_says_its_reason() {
+        let held = |why: usize, us: u64| us << 4 | why as u64;
+        assert!(held(super::super::WHY_SYNC, 9_000) > held(super::super::WHY_FENCE, 8_999), "the time decides");
+        assert_eq!(
+            settled_for(held(super::super::WHY_READ, 119_800)).as_deref(),
+            Some("; longest card wait 120 for title memory the card still writes")
+        );
+        assert_eq!(settled_for(held(super::super::WHY_FENCE, 400)), None);
+        assert_eq!(settled_for(0), None);
     }
 
     #[test]
