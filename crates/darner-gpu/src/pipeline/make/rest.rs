@@ -303,7 +303,7 @@ pub(super) fn workers() -> usize {
 /// How many workers take of the rest beside play: none on a PC with fewer than 8
 /// logical processors, which the title needs itself; two only with 16 and 32 GB
 /// (which reports a little less).
-fn workers_for(logical: usize, ram_gib: Option<u64>) -> usize {
+pub(super) fn workers_for(logical: usize, ram_gib: Option<u64>) -> usize {
     match logical {
         0..8 => 0,
         16.. if ram_gib.is_some_and(|gb| gb >= 30) => WORKERS_MOST,

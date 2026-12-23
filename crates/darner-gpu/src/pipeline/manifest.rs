@@ -49,7 +49,7 @@ const RECORD: usize = 32;
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, stall and crash diagnostics, and this switch
 /// itself.
-const RUNTIME_ONLY: [&str; 64] = [
+const RUNTIME_ONLY: [&str; 65] = [
     "DARNER_TILE_HEAPS",
     "DARNER_PRELOAD",
     "DARNER_CLEAR_SHADERS",
@@ -61,6 +61,7 @@ const RUNTIME_ONLY: [&str; 64] = [
     "DARNER_KEEP_WORLD_LOAD",
     "DARNER_EARLY_PIPELINES",
     "DARNER_SHORT_HOLD",
+    "DARNER_SHIPPED_PIPELINES",
     "DARNER_QUAD_PREWARM",
     "DARNER_QUAD_VARIANT_WAIT",
     "DARNER_PIPELINE_WAIT_MS",
@@ -386,7 +387,7 @@ fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// 32 lower-case hex digits as 16 bytes; `None` for anything else.
-fn hex16(text: &str) -> Option<[u8; 16]> {
+pub(super) fn hex16(text: &str) -> Option<[u8; 16]> {
     let digits = text.as_bytes();
     if digits.len() != 32 {
         return None;

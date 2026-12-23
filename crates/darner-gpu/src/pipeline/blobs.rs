@@ -667,6 +667,13 @@ pub(crate) fn on_disk(name: &str) -> bool {
     store().is_some_and(|store| store.on_disk(name))
 }
 
+/// The bytes of the blob named `name` if it is on disk; one still queued for
+/// the writer is not.
+pub(crate) fn len_on_disk(name: &str) -> Option<u64> {
+    let file = std::fs::metadata(path_of(entries_dir()?, name)).ok()?;
+    (file.is_file() && file.len() > HEADER as u64).then(|| file.len())
+}
+
 /// `make`'s result and whether it was passed over: with `warming`, a
 /// graphics or mesh pipeline [`pipeline`] is asked for on this thread
 /// meanwhile is not created if its entry is on disk or queued for the

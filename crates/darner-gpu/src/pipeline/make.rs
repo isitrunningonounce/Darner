@@ -40,6 +40,9 @@
 //! `DARNER_SHORT_HOLD=1`: where the title is held until its render phases'
 //! pipelines are made ([`wait_until_all_made`]), it goes on once compute and
 //! those earlier runs drew with are; the rest is made beside play ([`rest`]).
+//!
+//! `DARNER_SHIPPED_PIPELINES=1`: those a table in the executable names, drawn on
+//! other PCs, are loaded and kept after this PC's own ([`shipped`]).
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -51,6 +54,7 @@ use super::host::{GraphicsState, HostPipeline};
 
 mod early;
 mod rest;
+mod shipped;
 
 /// What a host pipeline is made from, and the host pipeline once made.
 pub(crate) struct Pending {
@@ -81,6 +85,8 @@ pub(crate) struct Pending {
     /// ([`rest::finished`]): more than one only while one that was let go is
     /// queued again before its worker has counted it as made.
     rest: AtomicU32,
+    /// Its turn came to be kept from the executable's table ([`shipped`]).
+    shipped: AtomicBool,
     /// Draws and dispatches dropped while it was being made: how many, the
     /// first and the last frame ([`note_dropped`]).
     #[cfg(feature = "diagnostics")]
@@ -128,6 +134,7 @@ impl Pending {
             world: AtomicBool::new(false),
             drawn: AtomicBool::new(false),
             rest: AtomicU32::new(0),
+            shipped: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             dropped_once: AtomicBool::new(false),
@@ -152,6 +159,7 @@ impl Pending {
             world: AtomicBool::new(false),
             drawn: AtomicBool::new(false),
             rest: AtomicU32::new(0),
+            shipped: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             dropped_once: AtomicBool::new(false),
@@ -208,7 +216,14 @@ impl Pending {
         // pipelines that draws asked for in earlier runs (`drawn-pipelines.txt`)
         // are also kept resident unless opted out or Windows commit headroom is low.
         let compute = self.computes();
-        let keep_drawn = !compute && keep_drawn_pipeline(&self.key);
+        // One of the executable's table is kept under the same commit guard, but
+        // only when its turn comes, after those this PC drew with ([`shipped`]).
+        let keep_drawn = !compute
+            && (keep_drawn_pipeline(&self.key)
+                || kept_under_commit_guard(
+                    self.shipped.load(Ordering::Relaxed),
+                    DRAWN_COMMIT_LOW.load(Ordering::Relaxed),
+                ));
         // A quad mask variant is kept once made, under the same commit
         // guard as the drawn ones: the runs list a few hundred
         // (`super::created::note_quad`) and make them while the title is
@@ -549,6 +564,8 @@ fn refresh_drawn_commit_guard() {
     }
 }
 
+/// Whether this PC drew with it: not whether the executable's table names it
+/// ([`shipped`]), which is made later and does not count for [`rest`].
 fn drawn_before(key: &str) -> bool {
     drawn_keys().contains(key)
 }
@@ -2399,6 +2416,7 @@ fn workers() -> bool {
                         WORKER_NS[0].fetch_add(ns(began - asked), Ordering::Relaxed);
                         WORKER_NS[1].fetch_add(ns(began.elapsed()), Ordering::Relaxed);
                         finished(&p);
+                        shipped::offer(&p);
                     }
                 });
             if let Err(e) = spawned {

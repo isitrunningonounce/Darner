@@ -84,7 +84,7 @@ const HELD: Duration = Duration::from_secs(2);
 /// waiting thread can raise (`super::BOOSTABLE`), past any of the pool's
 /// (`super::worker_count`, 32 at most).
 const WORKERS_MOST: usize = 2;
-const FIRST_WORKER: usize = BOOSTABLE - WORKERS_MOST;
+pub(super) const FIRST_WORKER: usize = BOOSTABLE - WORKERS_MOST;
 const _: () = assert!(FIRST_WORKER >= 32);
 
 /// The value of `DARNER_EARLY_PIPELINES`: on only for `1`.
@@ -253,7 +253,7 @@ fn step(n: &Now) -> Step {
 /// asked of the physical memory: until compiles are measured it is a first
 /// guess of 1 GB, and what is loaded from a blob, as nearly all is here,
 /// measures none.
-fn fits(expected: u64, figures: Option<Figures>, floors: Floors) -> bool {
+pub(super) fn fits(expected: u64, figures: Option<Figures>, floors: Floors) -> bool {
     figures.is_some_and(|f| {
         !decide(expected, Some(f), floors).refuses()
             && f.free_physical >= floors.physical.saturating_add(PHYSICAL_ROOM)
@@ -574,13 +574,13 @@ impl Run {
 /// A pipeline taken here to be made ([`take`]), by the worker whose id is
 /// `id`: counted as being made, and given back if its making panics, as
 /// nothing would make it then and a draw would wait for it for ever.
-struct Claim<'a> {
+pub(super) struct Claim<'a> {
     p: &'a Pending,
     id: u32,
 }
 
 impl<'a> Claim<'a> {
-    fn new(p: &'a Pending, id: u32) -> Self {
+    pub(super) fn new(p: &'a Pending, id: u32) -> Self {
         NOW_MAKING.fetch_add(1, Ordering::Relaxed);
         Self { p, id }
     }
@@ -606,7 +606,7 @@ impl Drop for Claim<'_> {
 
 /// What [`take`] found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Taken {
+pub(super) enum Taken {
     Yes,
     /// Made, queued or being made already.
     TitleFirst,
@@ -617,7 +617,7 @@ enum Taken {
 /// Takes `p` for worker `i` here to make, unless it is made, queued, being
 /// made or put off: under the queue's lock, as `super::Queue::pop` does, so
 /// that a draw that asks from then on finds its maker.
-fn take(p: &Pending, i: usize) -> Taken {
+pub(super) fn take(p: &Pending, i: usize) -> Taken {
     let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     if p.made.get().is_some() || p.queue_state.load(Ordering::Relaxed) != NOT_QUEUED {
         return Taken::TitleFirst;
