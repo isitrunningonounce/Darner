@@ -111,7 +111,7 @@ pub fn ask_for_upload_heaps() {
 
 /// The Agility SDK version of a `D3D12Core.dll` (its file version is
 /// `1.<sdk>.<patch>.0`, e.g. 1.620.2.0): from its `VS_FIXEDFILEINFO`.
-fn agility_version(dll: &[u8]) -> Option<u32> {
+pub(crate) fn agility_version(dll: &[u8]) -> Option<u32> {
     let signature = 0xFEEF_04BD_u32.to_le_bytes();
     let at = dll.windows(4).position(|w| w == signature)?;
     let most = u32::from_le_bytes(dll.get(at + 8..at + 12)?.try_into().ok()?);
@@ -322,6 +322,13 @@ fn ensure() {
     }
 }
 
+/// The runtime this program carries, with its license, for another program's `D3D12` folder (`native`).
+#[cfg(windows)]
+pub(crate) fn carried() -> std::io::Result<Option<(Vec<u8>, Option<Vec<u8>>)>> {
+    let license = bundled::LICENSE.map(crate::packed::inflate).transpose()?;
+    Ok(bundled::CORE.map(crate::packed::inflate).transpose()?.map(|core| (core, license)))
+}
+
 /// What [`prepare`] found in `D3D12\`.
 #[derive(Debug, PartialEq)]
 enum Ready {
@@ -369,7 +376,7 @@ fn prepare(dir: &std::path::Path, core: &[u8]) -> std::io::Result<Ready> {
 }
 
 /// `core` and `license` into `dir`, each through a temporary name, the runtime last.
-fn write_runtime(dir: &std::path::Path, core: &[u8], license: Option<&[u8]>) -> std::io::Result<()> {
+pub(crate) fn write_runtime(dir: &std::path::Path, core: &[u8], license: Option<&[u8]>) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let put = |name: &str, bytes: &[u8]| -> std::io::Result<()> {
         let temp = dir.join(format!("{name}.{}.tmp", std::process::id()));

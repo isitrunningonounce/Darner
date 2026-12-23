@@ -1673,8 +1673,8 @@ fn every_kept_value_of_a_start_row_is_handed_on() {
     };
     for row in darner_hle::settings::start_rows() {
         // Read in their own places: numbers (`parse_budget_mb`, the preload's workers), the
-        // cards of this PC, and ReBAR (its own test).
-        if matches!(row.key, "stream_budget" | "card_budget" | "preload_workers" | "adapter" | "rebar") {
+        // cards of this PC, ReBAR (its own test), and which program the game is (`native`).
+        if matches!(row.key, "stream_budget" | "card_budget" | "preload_workers" | "adapter" | "rebar" | "engine") {
             continue;
         }
         // (The lighting rows hand their default on too: it is the reader's.)

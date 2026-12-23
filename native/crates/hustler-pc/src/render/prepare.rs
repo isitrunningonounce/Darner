@@ -496,8 +496,9 @@ fn all(pipelines: &Pipelines, lists: &[PathBuf], drawn: Vec<Wanted>, threads: us
             Err(why) => tracing::warn!(why, "PC renderer: a list of pipelines is passed over"),
         }
     }
+    // (A first start with nobody's list: the engine shows them while it runs, and [`super::met`] writes them down.)
     if listed.is_empty() {
-        return Err(format!("no list of the engine's pipelines is there: {lists:?}"));
+        return Ok((format!("no list of the engine's pipelines is there yet: {lists:?}"), false));
     }
     let wanted = in_order(listed, drawn);
     let (failed, missing) = (Mutex::new(Vec::<String>::new()), Mutex::new(Vec::<(usize, Missing)>::new()));

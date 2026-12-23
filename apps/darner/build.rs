@@ -146,6 +146,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     source_commit();
     bundle_d3d12();
+    bundle_native();
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         icon();
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKVersion,DATA");
@@ -572,4 +573,23 @@ fn bundle_d3d12() {
     let license = dir.as_ref().map(|d| d.join("microsoft-d3d12-license.txt")).filter(|p| p.is_file());
     let text = item("CORE", core) + &item("LICENSE", license);
     std::fs::write(&out, text).expect("writing bundled_d3d12.rs");
+}
+
+/// `DARNER_NATIVE_DIR=<folder>`: `darner_native.dll` and `darner-native.exe`, built from `native/`, go into the program with their BLAKE3; a start writes
+/// them to `native\` beside itself (`src/native/parts.rs`). Without the variable none are carried; with it, one that is missing fails the build.
+fn bundle_native() {
+    println!("cargo:rerun-if-env-changed=DARNER_NATIVE_DIR");
+    let mut text = String::from("pub static PARTS: &[Part] = &[\n");
+    if let Some(dir) = std::env::var_os("DARNER_NATIVE_DIR").filter(|d| !d.is_empty()).map(PathBuf::from) {
+        for name in ["darner_native.dll", "darner-native.exe"] {
+            let file = dir.join(name);
+            println!("cargo:rerun-if-changed={}", file.display());
+            let bytes = std::fs::read(&file).unwrap_or_else(|e| panic!("DARNER_NATIVE_DIR: {}: {e}", file.display()));
+            let packed = pack(&file, &format!("{name}.z"));
+            text.push_str(&format!("    Part {{ name: {name:?}, hash: \"{}\", packed: include_bytes!({:?}) }},\n", blake3::hash(&bytes), packed));
+        }
+    }
+    text.push_str("];\n");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR")).join("bundled_native.rs");
+    std::fs::write(&out, text).expect("writing bundled_native.rs");
 }

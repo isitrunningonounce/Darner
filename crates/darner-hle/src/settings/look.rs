@@ -415,7 +415,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         &[
             ("look.section.menu", &["*see", "*text", "+menu_layout", "+menu_graphs"]),
             ("look.section.folders", &["*home_folder", "*cache_folder"]),
-            ("look.section.shaders", &["+preload_workers"]),
+            ("look.section.shaders", &["+preload_workers", "+engine"]),
         ],
     ),
     // Darner's last tab (`super::advanced`), its rows in Darner's order.

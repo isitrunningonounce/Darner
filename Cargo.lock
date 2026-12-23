@@ -258,6 +258,7 @@ dependencies = [
  "tracing",
  "ureq",
  "walkdir",
+ "windows",
  "windows-sys 0.61.2",
  "zip",
 ]

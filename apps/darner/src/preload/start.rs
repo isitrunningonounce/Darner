@@ -112,6 +112,17 @@ fn has_list(pipelines: &Path) -> bool {
     }
 }
 
+/// The list of the game's pipelines that earlier runs of the title at `exe` wrote, if there is one (carried over from an earlier cache as
+/// [`before_run`] does), for the native start.
+#[cfg(windows)]
+pub(crate) fn list_of(exe: &Path) -> Option<std::path::PathBuf> {
+    let dir = crate::run::pipelines_for(Some(exe)).ok()?;
+    if let Some(home) = darner_core::folders::home() {
+        carry_list(&home, &dir);
+    }
+    has_list(&dir).then(|| dir.join(PIPELINE_LIST)).filter(|list| list.is_file())
+}
+
 /// The files of a list of the game's pipelines that carry over to another cache: the list,
 /// its shaders, and which of them earlier runs drew (blobs and done marks are the host's and
 /// stay behind).

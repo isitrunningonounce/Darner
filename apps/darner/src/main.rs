@@ -21,6 +21,7 @@ mod inspect;
 mod mips;
 mod mods;
 mod offline_store;
+#[cfg(windows)]
 mod native;
 mod native_1440p;
 #[cfg(windows)]
@@ -331,6 +332,11 @@ fn main() -> Result<()> {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--profile-self-test")) {
         return training_snapshot();
     }
+    // (What the native start has done in processes of their own.)
+    #[cfg(windows)]
+    if let Some(code) = native::helper() {
+        std::process::exit(code);
+    }
     // Started with nothing after its name (a double click): the game (`bare_start`).
     let given: Vec<std::ffi::OsString> = std::env::args_os().collect();
     let bare = starts_bare(&given);
@@ -398,8 +404,13 @@ fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
     for line in &folder_lines {
         println!("folders        {line}");
     }
-    if bare && native::start(std::path::Path::new(&args[2]), play_log.as_ref().and_then(|log| log.as_deref().ok()))? {
-        return Ok(());
+    #[cfg(windows)]
+    if bare {
+        match native::start(std::path::Path::new(&args[2]), play_log.as_ref().and_then(|log| log.as_deref().ok())) {
+            native::Start::Over => return Ok(()),
+            native::Start::Classic(None) => {}
+            native::Start::Classic(Some(why)) => println!("native         not used: {why}; the game starts the classic way"),
+        }
     }
     darner_tracy::thread_name("darner-main");
     darner_tracy::wait_for_profiler();
