@@ -453,14 +453,15 @@ fn choose(room: Room, least: u64, mut size: impl FnMut(Rule) -> u64) -> Rule {
 const APART_LEAST: u64 = 8 << 30;
 
 /// [`Room::apart`]: what the card has free under its target, less the free
-/// space the streamed textures are held at; and no more than a sixteenth of
-/// the budget, since the first layout is made before the world is on the card
-/// and nothing gives the bytes back. For that reason none under
-/// [`APART_LEAST`], and no more than [`room_most`]; none without figures.
+/// space the streamed textures are held at; and no more than [`room_limits`],
+/// since the first layout is made before the world is on the card and nothing
+/// gives the bytes back (a sixteenth of the budget, as it was, is 590 MB on a
+/// card of 10 GB, most of what sharing is for). For that reason none
+/// under [`APART_LEAST`] either; none without figures.
 fn room_apart(memory: Option<crate::cardmem::Figures>) -> u64 {
     memory.filter(|f| f.budget >= APART_LEAST).map_or(0, |f| {
         let free = f.target().saturating_sub(f.used).saturating_sub(f.reserve());
-        free.min(f.budget / 16).min(room_most(f.budget))
+        free.min(room_limits(memory))
     })
 }
 
@@ -880,7 +881,7 @@ mod overlap_tests {
         assert_eq!(room_apart(None), 0);
         // An empty card of 10 GB: the bound, not all that is free.
         let empty = Figures { system: 9 * GIB, budget: 9 * GIB, used: GIB };
-        assert_eq!(room_apart(Some(empty)), 9 * GIB / 16);
+        assert_eq!(room_apart(Some(empty)), 9 * GIB / 32);
         // One of 8 GB: none, however empty.
         assert_eq!(room_apart(Some(Figures { budget: 7 * GIB, ..empty })), 0);
         // Near the target: what is left over the reserve.
@@ -919,7 +920,7 @@ mod overlap_tests {
         // Every other budget: as without the bound.
         for mb in [9_216, 10_239, 12_288, 15_200] {
             let (budget, limits, apart) = rooms(mb);
-            assert_eq!((limits, apart), (budget / 32, budget / 16), "{mb}");
+            assert_eq!((limits, apart), (budget / 32, budget / 32), "{mb}");
             assert_eq!(room_most(budget), u64::MAX, "{mb}");
         }
         let (budget, limits, apart) = rooms(7_300);
