@@ -66,6 +66,23 @@ const HOLDS: &[(u64, &str)] = &[
     (0x80, "power brake"),
 ];
 
+/// NVML's bit for the card's own protection from heat, which halves the clock
+/// or worse at once. (The driver's milder one is common on a warm card.)
+const EMERGENCY: u64 = 0x40;
+/// Samples in a row that had [`EMERGENCY`].
+static EMERGENCIES: AtomicU32 = AtomicU32::new(0);
+
+/// The samples in a row after one more, from `before`.
+fn emergencies(before: u32, sample: &Sample) -> u32 {
+    if sample.held.is_some_and(|h| h & EMERGENCY != 0) { before.saturating_add(1) } else { 0 }
+}
+
+/// Whether the card slows itself down hard against heat: two samples in a row,
+/// so for ten seconds. Never on a card that gives no samples.
+pub(crate) fn overheated() -> bool {
+    EMERGENCIES.load(Ordering::Relaxed) >= 2
+}
+
 /// The heartbeat's line on the card since its last one; `None` without samples (the first
 /// call starts the reader; no NVIDIA card, no line).
 pub(crate) fn since_last() -> Option<String> {
@@ -187,6 +204,7 @@ fn pick(cards: &[(u32, u32)], (vendor, device, subsystem): (u32, u32, u32)) -> O
 
 fn give_up(why: &str) {
     CELSIUS.store(NONE, Ordering::Relaxed);
+    EMERGENCIES.store(0, Ordering::Relaxed);
     tracing::info!("panel: no GPU temperature ({why})");
 }
 
@@ -221,6 +239,7 @@ fn run(card: (u32, u32, u32)) {
         round = round.wrapping_add(1);
         if LOGGED.load(Ordering::Relaxed) && round.is_multiple_of(SAMPLE_ROUNDS) {
             let sample = nvml.sample(device);
+            EMERGENCIES.store(emergencies(EMERGENCIES.load(Ordering::Relaxed), &sample), Ordering::Relaxed);
             let mut samples = SAMPLES.lock().unwrap_or_else(|e| e.into_inner());
             if samples.len() < SAMPLES_KEPT {
                 samples.push(sample);
@@ -396,6 +415,15 @@ mod tests {
         );
         assert!(card_line(&[a]).unwrap().ends_with("held back by: nothing"));
         assert!(card_line(&[Sample { held: None, ..a }]).unwrap().ends_with("held back by: not known"));
+    }
+
+    #[test]
+    fn only_the_hardware_s_heat_protection_counts_as_an_emergency() {
+        let held = |held| Sample { held, ..Sample::default() };
+        assert_eq!(emergencies(0, &held(Some(0x40))), 1);
+        assert_eq!(emergencies(1, &held(Some(0x48))), 2);
+        assert_eq!(emergencies(2, &held(Some(0x24))), 0, "the power limit and the driver's own");
+        assert_eq!(emergencies(2, &held(None)), 0);
     }
 
     #[test]

@@ -469,6 +469,8 @@ struct Boxes {
     commit_gone: bool,
     /// The card's memory over what Windows allows ([`full_card`]).
     full_card: full_card::Watch,
+    /// The card slowing itself down against heat ([`hot_card`]).
+    hot_card: full_card::Watch,
     /// The advisor: shown now, the first start's minute, its sample's start.
     advising: bool,
     first: bool,
@@ -532,6 +534,7 @@ pub(crate) fn frame() {
             commit_said: None,
             commit_gone: false,
             full_card: full_card::Watch::default(),
+            hot_card: full_card::Watch::default(),
             advising: false,
             first: first_start_of_build(),
             first_since: None,
@@ -604,10 +607,16 @@ pub(crate) fn frame() {
     if b.notice_done {
         low_commit::step(b, now);
         if !low_commit::showing(b) {
-            full_card::step(&mut b.full_card, now);
+            // One notice at a time: they share a place.
+            if !b.hot_card.showing() {
+                full_card::step(&mut b.full_card, now);
+            }
+            if !b.full_card.showing() {
+                hot_card::step(&mut b.hot_card, now);
+            }
         }
     }
-    let notice = (b.notice.is_some() && !b.notice_done) || low_commit::showing(b) || b.full_card.showing();
+    let notice = (b.notice.is_some() && !b.notice_done) || low_commit::showing(b) || b.full_card.showing() || b.hot_card.showing();
 
     // The frame-rate line, while no performance panel has that corner.
     let line = match rates() {
@@ -868,7 +877,7 @@ mod full_card {
         ]
     }
 
-    fn on() -> bool {
+    pub(super) fn on() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *ON.get_or_init(|| std::env::var("DARNER_FULL_CARD_NOTICE").map_or(true, |v| v.trim() != "0"))
     }
@@ -946,6 +955,49 @@ mod full_card {
             assert!(!has_room(gb(20), gb(3), gb(2)), "no commit left");
             assert!(!lines(gb(12), gb(11), false).concat().contains("REBAR"));
         }
+    }
+}
+
+/// A notice when the card slows itself down hard because it is too hot
+/// (`crate::host::temps::overheated`, NVIDIA cards only), shown as
+/// [`full_card`]'s is and turned off with it.
+///
+/// Why: one player's frames went from 32 to 80 ms within seconds, at every
+/// scene and for good, with a hotspot of 106 °C seen after; nothing on the
+/// screen told that from a fault of the game's.
+mod hot_card {
+    use super::full_card::{Do, Watch, on};
+    use super::{Instant, paint_notice, painted};
+
+    pub(super) const LINES: [&str; 4] = [
+        "THE GRAPHICS CARD IS TOO HOT",
+        "IT RUNS MUCH SLOWER TO PROTECT ITSELF",
+        "CHECK ITS FANS AND CLEAN OUT DUST, OR",
+        "LOWER ITS POWER LIMIT",
+    ];
+
+    pub(super) fn step(w: &mut Watch, now: Instant) {
+        if !on() {
+            return;
+        }
+        match w.look(now, crate::host::temps::overheated()) {
+            Do::Nothing => {}
+            Do::TakeAway => super::super::take_away(super::super::Place::Notice),
+            Do::Show => {
+                tracing::warn!("the graphics card is too hot and slows itself down (its hardware's heat protection): frames are slow until it cools");
+                let lines = LINES.map(str::to_owned).to_vec();
+                super::super::put_content(
+                    super::super::Place::Notice,
+                    super::super::Content::Painted(painted(move |h| paint_notice(&lines, h))),
+                );
+            }
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn the_lines_fit() {
+        assert!(LINES.iter().all(|l| l.len() <= super::NOTICE_COLUMNS));
     }
 }
 
