@@ -14,7 +14,7 @@ use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 
 use crate::system::{self, Game};
-use crate::{achievements, advice, engine, impulse, mods, online, panels, render, rows, scale, scene, scripthook, session, settings, title, trainer};
+use crate::{achievements, advice, engine, impulse, mods, online, panels, player, render, rows, scale, scene, scripthook, session, settings, title, trainer};
 
 /// Everything of ours is in place when this comes back: with where the thread goes on, at the engine's own entry point. If the game cannot start, the
 /// process ends here and says why.
@@ -57,6 +57,8 @@ struct Folders {
     program: PathBuf,
     /// What the player would miss: saves, settings, what else the game keeps.
     data: PathBuf,
+    /// The one with the saves of the profile that plays.
+    own: PathBuf,
     /// What can be made again.
     cache: Config,
 }
@@ -71,12 +73,12 @@ impl Folders {
             return Err(format!("the game's files are not in {} (LARP_GAME_DIR names their folder)", game.display()));
         }
         let data = config.data_subdir(&format!("{:08X}", title::ID)).map_err(said)?;
-        Ok(Folders { game, program, data, cache: config })
+        Ok(Folders { game, program, own: data.clone(), data, cache: config })
     }
 
     /// A folder of the player's, which is there afterwards.
     fn kept(&self, name: &str) -> Result<PathBuf, String> {
-        let folder = self.data.join(name);
+        let folder = self.own.join(name);
         std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         Ok(folder)
     }
@@ -136,7 +138,7 @@ fn set_up() -> Result<Option<usize>, String> {
     if !own.name.is_empty() {
         tracing::info!("this version: {}", own.name);
     }
-    let at = Folders::find()?;
+    let mut at = Folders::find()?;
     tracing::info!("the game's files: {}; the player's: {}; what can be made again: {}", at.game.display(), at.data.display(), at.cache.cache_dir.display());
     let places = render::Places {
         programs: variable("LARP_PC_RENDER_PACK").map_or_else(|| at.program.join("render.pack"), PathBuf::from),
@@ -150,6 +152,8 @@ fn set_up() -> Result<Option<usize>, String> {
         tracing::warn!("the game runs already, with what is in {}: it is in front now", at.data.display());
         return Ok(None);
     }
+    at.own = player::begins(&at.data, &at.game);
+    render::begins_again(&places);
     // (Others' changes go into the program as it is, before ours.)
     mods::load_mods();
     let image = larp_loader::own_program(own.info, at.game.join(title::PROGRAM)).map_err(said)?;

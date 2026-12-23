@@ -123,6 +123,43 @@ impl Ready {
     }
 }
 
+/// For a start the player asked for in the menu: `look`: whether everything is there is looked at again; `clear`: and nothing of what was compiled
+/// for this card stays.
+pub(crate) const ANEW: &str = "LARP_PC_RENDER_AGAIN";
+
+/// Does what [`ANEW`] says, once: the starts after this one have it no more. Nobody else is at the files yet.
+pub(crate) fn begins_again(places: &Places) {
+    let Ok(what) = std::env::var(ANEW) else { return };
+    // SAFETY: the start's thread; nobody of ours reads the environment beside it yet.
+    unsafe { std::env::remove_var(ANEW) };
+    let (Some(folder), what @ ("look" | "clear")) = (folder(places), what.trim()) else { return };
+    match gone_from(&folder, what == "clear") {
+        Ok(n) => tracing::info!("PC renderer: the player wants the pipelines looked at again ({what}): {n} files are gone from {}", folder.display()),
+        Err(why) => tracing::warn!("PC renderer: {}: {why}; what is kept stays", folder.display()),
+    }
+}
+
+/// Removes what says that nothing is missing, and with `all` what was compiled and the names of what is finished. The lists of what to compile stay.
+fn gone_from(folder: &Path, all: bool) -> std::io::Result<usize> {
+    let ours = |name: &str| {
+        let numbered = |of: &str| name.starts_with(of) && name.ends_with(".bin");
+        numbered("ready-") || all && (numbered("finished-") || [compiled::CODE, compiled::LIST].contains(&name))
+    };
+    let mut n = 0;
+    for file in std::fs::read_dir(folder)?.flatten().filter(|file| file.file_name().to_str().is_some_and(ours)) {
+        std::fs::remove_file(file.path())?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// How many threads compile before play; nought: all but two.
+static THREADS: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) fn set_threads(n: u32) {
+    THREADS.store(n, Relaxed);
+}
+
 // ---- What the two processes tell each other ----------------------------------------------------------------------------------------------
 
 /// How far it is.
@@ -295,7 +332,13 @@ pub(super) fn before_play(device: &ID3D12Device, places: &Places) {
         wish == Wish::Wait
     };
     let mut other = Command::new(&program);
-    other.env(COMPILES, "1").envs(card::chosen().map(|which| (card::CHOSEN_BY, which)));
+    // (`1` is what the other process calls all but two.)
+    let threads = match THREADS.load(Relaxed) {
+        0 => "1".to_owned(),
+        1 => "one".to_owned(),
+        n => n.to_string(),
+    };
+    other.env(COMPILES, threads).envs(card::chosen().map(|which| (card::CHOSEN_BY, which)));
     let came = by_another(other, &mut look);
     let (Far { looked, missing, made, work, done }, minutes) = (last, began.elapsed().as_secs_f64() / 60.0);
     match came {
@@ -407,7 +450,11 @@ impl Speed {
 
 /// Whether this process only compiles, and on how many threads.
 pub fn only_compiles() -> Option<usize> {
-    match std::env::var(COMPILES).ok()?.trim().parse().ok()? {
+    let threads = std::env::var(COMPILES).ok()?;
+    if threads.trim() == "one" {
+        return Some(1);
+    }
+    match threads.trim().parse().ok()? {
         0 => None,
         1 => Some(std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(2)).max(1)),
         n => Some(n),

@@ -273,14 +273,27 @@ Another thread of the engine's ends the game when the first one has not come by 
 window is open or somebody holds its title or an edge. So none of the ways to such a menu opens one, and while the window is moved a timer says for the
 thread that it goes on.
 
+Its title bar is as dark as Windows' own, or as `dark_title` says; the screen stays on while the game runs unless `keep_awake` is off (`system/comfort.rs`).
+
 Before the game's window there may be a small one, while graphics programs are compiled (PC_RENDER.md, "Pipelines before play"). It stays until the game's
 is in front.
+
+## The player's things
+
+`src/player/`, for the menu's rows. **Profiles**: `profiles.txt` in the player's folder lists them; the first has its saves where they always were, each
+other one in `profiles/<id>`. `LARP_PROFILE` names the one that plays. Settings are everybody's. **Saves to share**: a zip in `Saves` beside the game's
+program, or one put there; it waits in `import-pending` and is put in place at the next start, before the game asks for saves. What it replaces is zipped
+first, nothing that is there is written over, and if a step fails everything is as it was. The game's own settings are in no such zip. **Logs**: the
+logs, `settings.ini`, `crashes.log` and `bindings.ini` in a new zip in Darner's `logs`, without the player's name in paths.
+
+What would replace or delete something says so and does nothing until it is called again with a yes.
 
 ## The end
 
 `system/ending.rs`. However the game ends, three things happen in this order: the engine is told that it is put aside (it has a routine for that,
 which gets a second), saves on their way go to disk (eight seconds at the most), gamepads stop shaking. Then the process goes at once, with all threads as they
 are. Nothing is taken down, for everything runs until the last moment. A game that begins anew starts the same program with the new arguments.
+The player can have it begin again as it is, or with another profile (`system::again`).
 
 If the card stops answering, what is known of it is written down and the game ends (`render/crash.rs`). The game's own reporter of crashes would send
 them away; it is kept and never called.
@@ -293,7 +306,8 @@ nought at `+0x2215C35` or `+0x2215DA9`). Of such a crash the log says where ever
 
 `system/threads.rs`. The engine lays its threads out for fourteen processors of the console. Here Windows says where they run; only their importance is
 passed on, a little lower where there are few processors. What the engine's arithmetic counts on is kept on every thread: numbers next to nothing are
-nothing. The process asks for waits as short as a millisecond, for its own pixels, for full speed behind other windows, and that the screen stays on.
+nothing. The process asks for waits as short as a millisecond, for its own pixels, and for full speed behind other windows. With `record_side` the
+engine's threads that record and send the drawing are as important as those of its jobs.
 
 ## The network
 
@@ -330,7 +344,7 @@ swims in a river heard of no current.) The four questions it was never seen to a
 `system/movies.rs`. A library that comes with the game plays them. It is the processor's code alone. It is mapped beside the program and gets what it
 asks for from Windows, its memory from the engine's heap, and its threads from us.
 
-`LARP_SKIP_INTRO=1` leaves out the intro, `LARP_SKIP_BINK=1` (or `all`) the other films until the world is drawn (`src/system/skipped.rs`).
+`skip_intro` has those before the world end as they begin (`system/skip.rs`); `skip_start` presses A until the world is there.
 
 ## Input
 

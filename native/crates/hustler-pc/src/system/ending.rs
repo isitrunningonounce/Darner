@@ -218,7 +218,20 @@ const AFTER: &str = "HUSTLER_AFTER";
 pub(super) fn anew(_program: &str, arguments: &str) {
     use std::os::windows::process::CommandExt;
     let arguments = arguments.to_owned();
-    end_then("it begins anew", move || {
+    begin_anew("it begins anew", move |new| {
+        new.raw_arg(&arguments);
+    });
+}
+
+/// The player wants the game to begin again, as it was started, but with these variables.
+pub(crate) fn again(with: Vec<(&'static str, String)>) {
+    begin_anew("the player has it begin again", move |new| {
+        new.args(std::env::args_os().skip(1)).envs(with);
+    });
+}
+
+fn begin_anew(why: &str, with: impl FnOnce(&mut std::process::Command) + Send + 'static) {
+    end_then(why, move || {
         let mut this: HANDLE = std::ptr::null_mut();
         // SAFETY: a handle of this process that the new one inherits.
         let handed = unsafe {
@@ -227,7 +240,7 @@ pub(super) fn anew(_program: &str, arguments: &str) {
         };
         let begun = std::env::current_exe().and_then(|exe| {
             let mut new = std::process::Command::new(exe);
-            new.raw_arg(&arguments);
+            with(&mut new);
             if handed {
                 new.env(AFTER, (this as usize).to_string());
             }

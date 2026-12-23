@@ -105,6 +105,7 @@ fn meant(of: &Setting, text: &str) -> Option<f64> {
         // (Darner's variables take any number of these.)
         Target::Ours(Ours::Adapter) => text.trim_start_matches('#').parse().ok().filter(|n| (1.0..=16.0).contains(n)),
         Target::Ours(Ours::Pace) if text.parse::<u32>().is_ok() => text.parse().ok().filter(|n| (0.0..=64.0).contains(n)),
+        Target::Ours(Ours::PreloadWorkers) if text.parse::<u32>().is_ok() => text.parse().ok().filter(|n| (0.0..=64.0).contains(n)),
         Target::Ours(Ours::PauseIdle) if text.parse::<u32>().is_ok() => text.parse().ok(),
         Target::Ours(Ours::SpeakerVolume) => part(text, 0.0, 8.0),
         Target::Exposure if word != "off" => text.parse().ok().filter(|v| (-2.0..=2.0).contains(v)),
@@ -361,6 +362,7 @@ fn tell_ours(what: Ours, value: Option<f64>) {
         Ours::SkipIntro => crate::system::skip_films(value.unwrap_or(0.0) as u8),
         Ours::SkipStart => hustler_input::answer_start_screen(value == Some(1.0)),
         Ours::SpeakerVolume => hustler_sound::set_echo(value.unwrap_or(1.0) as f32),
+        Ours::PreloadWorkers => crate::render::set_compile_threads(value.unwrap_or(0.0) as u32),
         Ours::Stretch => crate::render::canvas::set_stretch(value == Some(1.0)),
         Ours::PauseBars => crate::render::canvas::set_pause_bars(value != Some(0.0)),
         Ours::CutsceneBars => {

@@ -27,7 +27,7 @@ use windows::core::{Interface, w};
 use super::fast::Sum;
 use crate::system::{Patience, roomy};
 
-const CODE: &str = "pipelines.bin";
+pub(super) const CODE: &str = "pipelines.bin";
 pub(super) const LIST: &str = "pipelines.list";
 const TAG: &[u8; 8] = b"HPCPIPE1";
 /// The bytes in front, in both files.

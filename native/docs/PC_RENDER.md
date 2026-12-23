@@ -81,6 +81,10 @@ turn of the picture, for which it does wait before each present. One clock stand
 its start, so being late once does not add up; an event happens once a tick; and what has happened since the last wait is not waited for again. The
 engine's settings end at 60 a second: what is as short as that is as short as the player's frame rate (`LARP_FRAME_RATE`) says.
 
+`refresh.rs` counts by the screen instead: `sync_interval` has every present wait for so many of its refreshes, and `pace` keeps each frame of the world
+for the same number of them. `idle.rs`: with `pause_idle`, a game that is paused and untouched for that long makes five frames a second until somebody
+touches something. That is a longer wait in our own clock; the card's clocks and power are not touched.
+
 ## Memory
 
 `space.rs`. The engine has one address for processor and card, does arithmetic on it and stores it in views. So the card has the same space:
@@ -571,6 +575,11 @@ draws a triangle into the next buffer of the window: the engine's picture, its i
 Then the window's present (`screen.rs`; the window itself is `system/window.rs`). The picture's
 buffers are ours, three of them. HDR is the player's setting and changes the buffers' format and the last step of the shader (`shaders/screen.hlsl`).
 
+`canvas.rs` says where the picture lies in them. If the window has another shape there is black beside it (`stretch`: it is stretched instead). If
+the engine draws a larger picture than the window is for (`supersampling`), a pixel is the mean of what is under it, as light. Beside an interface that
+is narrower than the picture all is black while a menu stops the game (`pause_bars`), and the engine's bars of its scenes go on there. A picture of a
+size the engine does not have gets into its list of sizes (`engine/shapes.rs`).
+
 ### HDR
 
 `render/hdr.rs`. The engine asks once, as it starts, whether its picture goes out in high dynamic range. With the setting `hdr` (`LARP_HDR`; off by
@@ -694,7 +703,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PC_RENDER_LEARN=0` | tells the driver every second that what it learnt about the programs is of no use any more, so that it compiles none again beside the game (`driver.rs`) |
 | `LARP_PC_SCALE=<0.2 to 1>` | how much of the output's width and height the title draws itself under its own upscaler (`scale.rs`). Its own is two thirds: 1706x960 for 2560x1440. 1 draws every pixel |
 | `LARP_GPU_UPLOAD=0` | Windows is taken not to have heaps of the card's that the processor writes, to try those of NVIDIA's driver (`LARP_CVV=1`) |
-| `LARP_VSYNC=1` | every present waits for the screen's refresh |
+| `LARP_VSYNC=1` | every present waits for the screen's refresh (as `sync_interval`) |
 | `LARP_NO_TEARING=1` | presents are left to the desktop, which shows them with the refresh |
 | `LARP_PERF_OVERLAY=simple`, `=full` | the figures (F3, F9) are there from the start |
 | `LARP_ANISO=<0 to 16>`, `LARP_ANISO_ALL=1` | samples for surfaces seen at a slant (16); also for samplers that only mix two levels |

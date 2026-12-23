@@ -148,6 +148,8 @@ pub enum Ours {
     PauseBars,
     /// The title's bars above and below its scenes.
     CutsceneBars,
+    /// Threads that compile pipelines before play (0: all but two).
+    PreloadWorkers,
 }
 
 impl Target {
@@ -240,6 +242,7 @@ impl Ours {
             Ours::DarkTitle => "auto",
             Ours::KeepAwake | Ours::PauseBars | Ours::CutsceneBars => "on",
             Ours::AspectRatio => "16:9",
+            Ours::PreloadWorkers => "auto",
             Ours::ScreenshotFolder => "darner",
             Ours::SpeakerVolume => "100%",
             Ours::Pace | Ours::PauseIdle | Ours::RecordSide | Ours::SkipIntro | Ours::SkipStart | Ours::Supersampling | Ours::Stretch => "off",
@@ -1469,6 +1472,15 @@ pub const SETTINGS: &[Setting] = &[
         SWITCH,
         When::Now,
         Some("LARP_CUTSCENE_BARS"),
+    ),
+    ours(
+        "preload_workers",
+        "Precompile workers",
+        "How many threads compile shaders before the game starts. Auto: all of the processor's but two.",
+        Ours::PreloadWorkers,
+        &[c("auto", 0.0), c("1", 1.0), c("2", 2.0), c("4", 4.0), c("6", 6.0), c("8", 8.0), c("12", 12.0), c("16", 16.0), c("24", 24.0), c("32", 32.0)],
+        When::Start("shaders are compiled before the title starts"),
+        Some("LARP_PRELOAD_WORKERS"),
     ),
 ];
 

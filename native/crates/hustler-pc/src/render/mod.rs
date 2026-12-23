@@ -132,6 +132,7 @@ pub(crate) fn choose_card(which: Option<usize>) {
 }
 
 pub(crate) use canvas::meant_for;
+pub(crate) use prepare::{ANEW, begins_again, set_threads as set_compile_threads};
 
 /// How far the engine's bars above and below its scenes are in is known from here on.
 ///

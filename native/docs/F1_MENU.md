@@ -38,19 +38,19 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | --- | --- | --- |
 | Resolution | `resolution` | works |
 | Console | `console` | nat-menu (the native program reads `LARP_CONSOLE` at its start; the row has to hand it over) |
-| Aspect ratio | menu `aspect_ratio` | nobody |
-| Supersampling | menu `supersampling` | nobody |
-| Stretch to the window | menu `stretch` | nobody |
-| Bars beside the pause menu and map | menu `pause_bars` | nobody |
-| Black bars in cutscenes | menu `cutscene_bars` | nobody |
+| Aspect ratio | menu `aspect_ratio` | works, from the next start: 2304x1440, 3440x1440, 5120x1440 or 1920x1440 in place of 2560x1440 (`engine/shapes.rs`) |
+| Supersampling | menu `supersampling` | works, from the next start: 3840x2160 (2560x1440 on Series S) brought down to the Resolution, or nothing, as in Darner (`settings/shape.rs`) |
+| Stretch to the window | menu `stretch` | works |
+| Bars beside the pause menu and map | menu `pause_bars` | works |
+| Black bars in cutscenes | menu `cutscene_bars` | works |
 | Upscaler | `upscaler` | works |
 | DLSS/FSR4 | `upscaler_mode` | works |
-| Render scale (title's) | `scaling_mode` | nobody (`idle()` hides it: the engine's own upscaler has the say) |
+| Render scale (title's) | `scaling_mode` | works, from the next start (`scale.rs`); only under the game's own upscaler |
 | Frame rate cap | `frame_rate` | works |
 | NVIDIA Reflex | `reflex` | works |
 | NVIDIA Frame Warp | `frame_warp` | nat-hud |
 | Frame Warp reach | `frame_warp_reach` | nat-hud |
-| GPU | menu `adapter` | nobody |
+| GPU | menu `adapter` | works, from the next start |
 
 ### Upscaler
 
@@ -356,25 +356,25 @@ What the two do in Darner (`crates/darner-gpu/src/mfg.rs`, `slfg.rs`, `apps/darn
 | HDR (TURN ON WINDOWS HDR) | menu `hdr` | works |
 | HDR PAPER WHITE | menu `hdr_paper_white` | nat-menu (the native program reads `LARP_HDR_PAPER_WHITE` at its start; the row has to hand it over) |
 | HDR PEAK BRIGHTNESS | menu `hdr_max_nits` | nat-menu (the native program reads `LARP_HDR_MAX_NITS` at its start; the row has to hand it over) |
-| Sync interval | `sync_interval` | nobody (`idle()` hides it; the native program has `LARP_VSYNC`) |
+| Sync interval | `sync_interval` | works |
 | TEARING (NO VSYNC) | menu `tearing` | nat-menu (the native program reads `LARP_NO_TEARING` at its start; the row has to hand it over) |
-| FRAME PACING | menu `pace` | nobody |
+| FRAME PACING | menu `pace` | works |
 
 ### Start
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| Skip intro videos | menu `skip_intro` | nobody |
-| SKIP START SCREEN | menu `skip_start` | nobody |
-| Dark title bar | menu `dark_title` | nobody |
+| Skip intro videos | menu `skip_intro` | works |
+| SKIP START SCREEN | menu `skip_start` | works |
+| Dark title bar | menu `dark_title` | works |
 
 ### Power
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| KEEP SCREEN ON | menu `keep_awake` | nobody |
-| IDLE POWER SAVER | menu `pause_idle` | nobody |
-| RENDER THREAD PRIORITY BOOST | menu `record_side` | nobody |
+| KEEP SCREEN ON | menu `keep_awake` | works |
+| IDLE POWER SAVER | menu `pause_idle` | works: fewer frames, nothing of the card's is touched |
+| RENDER THREAD PRIORITY BOOST | menu `record_side` | works |
 
 ### Achievements
 
@@ -387,13 +387,13 @@ What the two do in Darner (`crates/darner-gpu/src/mfg.rs`, `slfg.rs`, `apps/darn
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| SCREENSHOT FOLDER | menu `screenshot_folder` | nobody |
+| SCREENSHOT FOLDER | menu `screenshot_folder` | works |
 
 ### Sound
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| WORLD SPEAKER VOLUME | menu `dsp_gain` | nobody |
+| WORLD SPEAKER VOLUME | menu `dsp_gain` | works |
 
 ## Stats panel (F3)
 
@@ -533,7 +533,7 @@ What the two do in Darner (`crates/darner-gpu/src/mfg.rs`, `slfg.rs`, `apps/darn
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| PRECOMPILE WORKERS | menu `preload_workers` | nobody |
+| PRECOMPILE WORKERS | menu `preload_workers` | works, from the next start |
 
 ## Advanced (for tests)
 
@@ -610,18 +610,18 @@ Needs `darner-coop`, `darner-mp` in the native program. Settings: `online\menyoo
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| Profile: the profiles, add a profile, switch | profiles in the data folder | nobody |
+| Profile: the profiles, add a profile, switch | profiles in the data folder | `player::{all_profiles, add_profile, switch_profile}`; the row is nat-menu's |
 | Settings: import, export | `share.rs` | nat-menu |
 | Settings: import and export controls | `share.rs` | nat-menu |
 | Settings: auto-detect run again, with its list and UNDO | `rig` | nat-menu (needs the card and processor facts of `rig`) |
 | Settings: reset all to play defaults | all rows | nat-menu |
-| Save data: import a save (list), export the save | data folder | nobody |
-| Shaders: preload and restart | `look.preload` | nobody (the native program prepares its pipelines before play; a restart button is missing) |
-| Shaders: clear and restart | `look.clear_shaders` | nobody |
-| Zip logs for a bug report | `darner zip-logs` | nobody |
+| Save data: import a save (list), export the save | data folder | `player::{saves_to_import, import_save, export_save}`; the row is nat-menu's |
+| Shaders: preload and restart | `look.preload` | `player::preload_and_restart`; the row is nat-menu's |
+| Shaders: clear and restart | `look.clear_shaders` | `player::clear_shaders_and_restart`; the row is nat-menu's |
+| Zip logs for a bug report | `darner zip-logs` | `player::zip_logs`; the row is nat-menu's |
 | Close |  | nat-menu |
 | Save changes |  | nat-menu |
-| Save and restart, save and close the game |  | nobody (a way to end and start again from inside the game) |
+| Save and restart, save and close the game |  | `player::{restart, save_and_quit}`; the row is nat-menu's |
 
 ## Tools (T; More actions)
 

@@ -38,12 +38,12 @@ use windows::core::HRESULT;
 
 pub use alone::alone;
 pub use ending::{after_the_one_before, end};
-pub(crate) use ending::{gone, lost};
+pub(crate) use ending::{again, gone, lost};
 pub(crate) use imports::Ours;
 pub(crate) use memory::{Allocate, Free, allocator};
 pub use movies::libraries;
 pub(crate) use larp_core::patience::Patience;
-pub(crate) use saves::roomy;
+pub(crate) use saves::{roomy, settle as saves_settle};
 pub(crate) use skip::skip_films;
 pub(crate) use threads::hold_render_threads;
 pub use window::Messages;

@@ -312,3 +312,24 @@ fn what_a_pipeline_costs() {
     drop(pipelines);
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// What is to be compiled anew goes, and what says what there is to compile stays.
+#[test]
+fn a_new_beginning_takes_away_only_what_can_be_compiled_again() {
+    let at = std::env::temp_dir().join(format!("larp-again-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&at);
+    std::fs::create_dir_all(&at).unwrap();
+    let there = || {
+        let mut all: Vec<_> = std::fs::read_dir(&at).unwrap().flatten().map(|f| f.file_name().into_string().unwrap()).collect();
+        all.sort();
+        all
+    };
+    for name in ["pipelines.bin", "pipelines.list", "ready-1.bin", "finished-2.bin", "created.bin", "drawn.bin", "places.bin", "ready-notes.txt"] {
+        std::fs::write(at.join(name), "x").unwrap();
+    }
+    assert_eq!(gone_from(&at, false).unwrap(), 1);
+    assert_eq!(there().len(), 7);
+    assert_eq!(gone_from(&at, true).unwrap(), 3);
+    assert_eq!(there(), ["created.bin", "drawn.bin", "places.bin", "ready-notes.txt"]);
+    std::fs::remove_dir_all(&at).unwrap();
+}
