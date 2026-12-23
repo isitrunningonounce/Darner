@@ -554,7 +554,7 @@ struct Parts {
     /// What the static samplers' places in a name are this run
     /// (`super::samplers::identity`): the list's, none, or this run's own.
     samplers: &'static [u8],
-    /// The loaded D3D12 runtime's modules: path, size and time.
+    /// The loaded D3D12 runtime's modules, by their files' bytes.
     modules: [Vec<u8>; 2],
     /// The `DARNER_` and `VKD3D_` variables that may change a description.
     env: Vec<(Vec<u8>, Vec<u8>)>,
@@ -679,8 +679,8 @@ fn translation_settings_for(float_bits: u32) -> [u8; 32] {
     *hash.finalize().as_bytes()
 }
 
-/// The loaded module `name`: its path and the bytes of its file, or that it
-/// is not loaded.
+/// The loaded module `name`: the bytes of its file, wherever it is (as
+/// [`runtime_identity`]), or that it is not loaded.
 fn module(name: &str) -> Vec<u8> {
     let mut out = name.as_bytes().to_vec();
     let path = match module_path(name) {
@@ -690,8 +690,6 @@ fn module(name: &str) -> Vec<u8> {
             return out;
         }
     };
-    out.extend_from_slice(b": ");
-    out.extend_from_slice(path.as_os_str().as_encoded_bytes());
     match module_bytes(&path) {
         Ok(identity) => {
             out.push(1);
