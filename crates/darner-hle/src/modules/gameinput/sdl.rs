@@ -326,10 +326,7 @@ impl Source for Sdl {
         let empty_before = pads[..slot].iter().filter(|p| p.is_none()).count();
         if let Some(&(id, pad)) = self.playstation.get(empty_before) {
             host::ps_slot(slot, id);
-            super::ACTIVITY.observe(slot, &pad, super::now());
-            if pad.pressed() {
-                super::note_input(super::LastInput::PlayStationPad);
-            }
+            super::pad_read(slot, &pad, super::LastInput::PlayStationPad);
             return Some(pad);
         }
         host::ps_slot(slot, u64::MAX);

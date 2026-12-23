@@ -547,6 +547,19 @@ fn maps_keys() -> bool {
     ACTIVITY.maps_keys(mouse::controls_mode(), HOST_PAD_USED.load(Ordering::Relaxed), now())
 }
 
+/// What the read of a host pad of `kind` in `slot` says of who plays: every source's pads,
+/// the ones read over native HID too, stop the keyboard's stand-in for a pad.
+fn pad_read(slot: usize, pad: &PadState, kind: LastInput) {
+    ACTIVITY.observe(slot, pad, now());
+    if !pad.pressed() {
+        return;
+    }
+    note_input(kind);
+    if !HOST_PAD_USED.swap(true, Ordering::Relaxed) {
+        tracing::debug!(slot, ?kind, "input: first activity on a host pad");
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn idle_or_disconnected_pads_hand_mapped_input_back_without_stealing_it_from_another_pad() {
@@ -580,7 +593,7 @@ static HOST_PACKET_STEPS: [AtomicU64; PADS] = [const { AtomicU64::new(0) }; PADS
 /// What a read of a host slot with a pad feeds besides its state, for
 /// either host source: the counts of its packet number ([`HOST_PACKETS`],
 /// [`HOST_PACKET_STEPS`]), a debug line per press and release, and
-/// [`HOST_PAD_USED`].
+/// [`pad_read`].
 #[derive(Default)]
 struct Packets {
     /// The packet number last seen per slot.
@@ -613,14 +626,7 @@ impl Packets {
             );
             self.down[slot] = down;
         }
-        ACTIVITY.observe(slot, pad, now());
-        if pad.pressed() {
-            note_input(LastInput::Pad);
-        }
-        if !HOST_PAD_USED.load(Ordering::Relaxed) && pad.pressed() {
-            HOST_PAD_USED.store(true, Ordering::Relaxed);
-            tracing::debug!(slot, "input: first activity on a host pad");
-        }
+        pad_read(slot, pad, LastInput::Pad);
     }
 
     /// `slot` was found empty: the next pad there starts a count of its own.
@@ -2367,10 +2373,7 @@ mod host {
                 .count();
             if let Some(&(ps_id, ps_pad)) = self.ps_cache.get(empty_before) {
                 ps_slot(slot, ps_id);
-                ACTIVITY.observe(slot, &ps_pad, now());
-                if ps_pad.pressed() {
-                    note_input(LastInput::PlayStationPad);
-                }
+                pad_read(slot, &ps_pad, LastInput::PlayStationPad);
                 return Some(ps_pad);
             }
             ps_slot(slot, u64::MAX);
