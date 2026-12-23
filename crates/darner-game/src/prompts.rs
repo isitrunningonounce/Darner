@@ -1054,6 +1054,7 @@ mod tests {
     use darner_core::pad::{PadControl, VK_BACK, VK_RETURN, fallback_key};
     use darner_formats::gfx::{Contour, Edge, Point};
 
+    use super::Triggers;
     use super::fixtures::{
         DEFINE_SHAPE_3, PLACE_OBJECT_3, SHOW_FRAME, icon_movie, known_icons, mask, parts, picture,
         place, tag,

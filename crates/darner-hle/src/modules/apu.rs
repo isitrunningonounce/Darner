@@ -865,7 +865,7 @@ pub extern "system" fn XApuDequeueResult(handle: *mut Connection, out: *mut ApuR
         return E_INVALIDARG;
     }
     // SAFETY: a connection from `XApuConnect`.
-    let mut state = lock(unsafe { &(*handle).shared.results });
+    let mut state = lock(unsafe { &(&(*handle).shared).results });
     let Some(result) = state.results.pop_front() else {
         return PENDING_RESULTS;
     };
@@ -882,7 +882,7 @@ pub extern "system" fn XApuGetResultCount(handle: *mut Connection, total: *mut u
         return 0;
     }
     // SAFETY: a connection from `XApuConnect`.
-    let state = lock(unsafe { &(*handle).shared.results });
+    let state = lock(unsafe { &(&(*handle).shared).results });
     if !total.is_null() {
         // SAFETY: optional out parameter.
         unsafe { total.write(state.dequeued) };
@@ -1005,7 +1005,7 @@ mod tests {
             output: base.wrapping_add(0x1_0000 * (1 + stream as usize)),
         };
         for stream in [1, 0, 1, 0] {
-            assert_eq!(XApuEnqueueCommand(handle, (&raw const packet(stream)).cast(), &mut total), S_OK);
+            assert_eq!(XApuEnqueueCommand(handle, std::ptr::from_ref(&packet(stream)).cast(), &mut total), S_OK);
         }
         assert_eq!(total, 6);
         let mut seen = Vec::new();
@@ -1027,7 +1027,7 @@ mod tests {
         // SAFETY: the output just written.
         assert_eq!(unsafe { base.wrapping_add(0x1_0000).cast::<f32>().read() }, 0.5);
         for stream in [0, 1, 0, 1] {
-            assert_eq!(XApuEnqueueCommand(handle, (&raw const packet(stream)).cast(), std::ptr::null_mut()), S_OK);
+            assert_eq!(XApuEnqueueCommand(handle, std::ptr::from_ref(&packet(stream)).cast(), std::ptr::null_mut()), S_OK);
         }
         assert_eq!(XApuDisconnect(handle), S_OK);
     }

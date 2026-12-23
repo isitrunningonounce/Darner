@@ -3584,7 +3584,7 @@ fn record_jobs(ready: &Ready, l: &HostList, list: usize, mut jobs: Vec<Job>, reh
             if job.flags & PERFORM_UPDATE != 0 && standing.is_none() {
                 C[C_UPDATE_WITHOUT].fetch_add(1, Ordering::Relaxed);
             }
-            let plan = plan(job.flags, standing, !job.posts.is_empty());
+            let plan = self::plan(job.flags, standing, !job.posts.is_empty());
             let (flags, updating) = (plan.flags, plan.updating());
             // (the update scratch the title was told, and the sizes of what is built now)
             let told = plan.other.then_some(job.info.UpdateScratchDataSizeInBytes);

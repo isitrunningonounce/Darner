@@ -1410,7 +1410,7 @@ pub(crate) fn preload_menu_choices(settings: &Path) {
 
 /// The menu file's start rows [`menu_choices`] hands on: the key, its variable, and the value
 /// for a value kept (none: the row's default, nothing set).
-fn menu_rows() -> [(&'static str, &'static str, fn(&str) -> Option<&'static str>); 29] {
+fn menu_rows() -> [(&'static str, &'static str, fn(&str) -> Option<&'static str>); 30] {
     [
         // F1 > Memory > RRB (off by default).
         ("rrb", "DARNER_RRB", |v| match v {
