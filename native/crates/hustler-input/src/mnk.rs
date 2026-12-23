@@ -335,6 +335,7 @@ pub const CONTROLS: &[ControlMeta] = &[
     ControlMeta { key: "MoveLeft", aliases: &[], label: "Strafe / Steer Left", about: "Left stick left.", default_text: "A" },
     ControlMeta { key: "MoveRight", aliases: &[], label: "Strafe / Steer Right", about: "Left stick right.", default_text: "D" },
     ControlMeta { key: "Sprint", aliases: &[], label: "Auto-Sprint (Optional)", about: "Optional dedicated sprint key while moving (uses SprintMode: tap/holda/click/hold). Default none since A = Shift, Enter.", default_text: "none" },
+    ControlMeta { key: "Walk", aliases: &[], label: "Walk (hold)", about: "On foot: hold to walk slowly (WalkScale of the left stick, 0.4).", default_text: "none" },
     ControlMeta { key: "RT", aliases: &[], label: "Shoot / Right Trigger", about: "Hold O for half RT. Add Alt (RightStickMouse) outside paired prompts or in vehicles. Top-row 9/0 lower/raise. Release O to reset. Free keys only.", default_text: "Mouse1" },
     ControlMeta { key: "LT", aliases: &[], label: "Aim / Left Trigger", about: "Hold U for half LT. Add Alt (RightStickMouse) outside paired prompts or in vehicles. Top-row 7/8 lower/raise. Release U to reset. Free keys only.", default_text: "Mouse2" },
     ControlMeta { key: "A", aliases: &[], label: "Sprint / Confirm (A)", about: "Xbox A button: sprint/run, swim faster, confirm in menus (Shift + Enter by default).", default_text: "Shift, Enter" },
@@ -370,6 +371,9 @@ pub const CONTROLS: &[ControlMeta] = &[
     ControlMeta { key: "LookLeft", aliases: &[], label: "Right Stick Left (Minigame)", about: "Keyboard Right Stick left fallback (hotwiring/lockpicking).", default_text: "J" },
     ControlMeta { key: "LookRight", aliases: &[], label: "Right Stick Right (Minigame)", about: "Keyboard Right Stick right fallback (hotwiring/lockpicking).", default_text: "L" },
 ];
+
+/// How far the left stick goes while Walk is held, without a line `WalkScale`: as in Darner.
+const WALK_SCALE: f32 = 0.4;
 
 // Native look's default when a live edit removes AimSensitivity.
 const DEFAULT_AIM_SENSITIVITY: f32 = 0.0015;
@@ -410,6 +414,7 @@ MoveLeft = A
 MoveRight = D
 Sprint = none
 SprintMode = tap
+Walk = none
 RT = Mouse1
 LT = Mouse2
 A = Shift, Enter
@@ -481,6 +486,9 @@ struct Bindings {
     /// Optional auto-sprint keys, independent of the direct A binding.
     sprint: Vec<u8>,
     sprint_mode: SprintMode,
+    /// Held on foot: the left stick no further than `walk_scale`.
+    walk: Vec<u8>,
+    walk_scale: f32,
     aim: AimSettings,
     vehicle: VehicleSettings,
     native_actions: NativeActionSettings,
@@ -882,6 +890,7 @@ impl Bindings {
         single(self) == single(stock)
             && unique(self.focus.iter().copied()).eq(stock.focus.iter().copied())
             && unique(self.sprint.iter().copied()).eq(stock.sprint.iter().copied())
+            && unique(self.walk.iter().copied()).eq(stock.walk.iter().copied())
             && self.axes.iter().zip(&stock.axes).all(|(keys, default)| {
                 unique(keys.iter().copied()).eq(default.iter().copied())
             })
@@ -928,6 +937,8 @@ fn decode_bindings(file: &str) -> Decoded {
         sensitivity: 0.045,
         sprint: Vec::new(),
         sprint_mode: SprintMode::default(),
+        walk: Vec::new(),
+        walk_scale: WALK_SCALE,
         aim: AimSettings::default(),
         vehicle: VehicleSettings::default(),
         native_actions: NativeActionSettings::default(),
@@ -988,6 +999,16 @@ fn decode_bindings(file: &str) -> Decoded {
             if out.eq_ignore_ascii_case("InvertY") {
                 b.aim.invert_y = flag(input).ok_or_else(err)?;
                 return Ok(());
+            }
+            if out.eq_ignore_ascii_case("WalkScale") {
+                b.walk_scale = input.trim().parse::<f32>().ok().filter(|s| (0.05..=1.0).contains(s)).ok_or_else(err)?;
+                return Ok(());
+            }
+            if out.eq_ignore_ascii_case("Walk") {
+                has_actions = true;
+                let (keys, all) = keys_of(input);
+                b.walk.extend(keys);
+                return if all { Ok(()) } else { Err(err()) };
             }
             if out.eq_ignore_ascii_case("Prompts") {
                 b.prompts = PromptMode::parse(input).ok_or_else(err)?;
@@ -1849,6 +1870,32 @@ pub fn set_binding(control_key: &str, vk: Option<u8>) -> Result<PathBuf, String>
     mutate_key(control_key, aliases, &val)
 }
 
+/// All keys of a control, as the file names them: `Shift, Enter`, `none`.
+pub fn set_binding_text(control_key: &str, keys: &str) -> Result<PathBuf, String> {
+    let meta = CONTROLS.iter().find(|m| m.key.eq_ignore_ascii_case(control_key)).ok_or("no such control")?;
+    mutate_key(meta.key, meta.aliases, keys)
+}
+
+/// `text` with these lines in it: one there is already gets the new value, in its place.
+pub(crate) fn with_lines<'a>(text: &str, lines: impl IntoIterator<Item = (&'a str, String)>) -> String {
+    lines.into_iter().fold(text.to_owned(), |text, (name, value)| {
+        let aliases = CONTROLS.iter().find(|m| m.key == name).map_or(&[][..], |m| m.aliases);
+        upsert_ini_key(&text, name, aliases, &value)
+    })
+}
+
+/// Many lines at once. What the file said before stays beside it.
+pub(crate) fn rewrite(edit: impl FnOnce(&str) -> String) -> Result<PathBuf, String> {
+    let live = store().ok_or("bindings.ini not active")?;
+    keep_old(&live.path).map_err(|e| format!("what bindings.ini says now cannot be kept: {e}"))?;
+    save_edit(|text| Ok(edit(text)))
+}
+
+/// Whether the keys in use are those of `text`, a whole `bindings.ini`.
+pub(crate) fn has_the_keys_of(text: &str) -> bool {
+    load_bindings().is_some_and(|b| b.same_keys(&decode_bindings(text).b))
+}
+
 /// Everything as in the beginning. What the file said before stays beside it.
 pub fn reset_defaults() -> Result<PathBuf, String> {
     let live = store().ok_or("bindings.ini not active")?;
@@ -2382,7 +2429,10 @@ fn eval_pad(
     if in_world && b.focus.iter().copied().any(other_held) {
         buttons |= LEFT_STICK | RIGHT_STICK;
     }
-    let (left_x, left_y) = normalize_unit_circle(move_right - move_left, left_y);
+    let (mut left_x, mut left_y) = normalize_unit_circle(move_right - move_left, left_y);
+    if in_world && seat == Seat::None && b.walk.iter().copied().any(&held) {
+        (left_x, left_y) = (left_x * b.walk_scale, left_y * b.walk_scale);
+    }
     let (look_x, look_y) = normalize_unit_circle(look_right - look_left, look_up - look_down);
     PadState {
         buttons,
@@ -2901,6 +2951,29 @@ pub(crate) fn window_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_layout_is_understood_as_a_whole() {
+        use crate::layouts::Layout;
+        for layout in [Layout::Usual, Layout::Classic, Layout::Modern] {
+            let text = with_lines(DEFAULT_BINDINGS_INI, layout.lines());
+            let (b, wrong) = understood(&text, true).unwrap();
+            assert_eq!((wrong, b.auto_pad_layout), (Vec::new(), layout == Layout::Usual), "{layout:?}");
+            assert_eq!(b.same_keys(&decode_bindings(DEFAULT_BINDINGS_INI).b), layout == Layout::Usual, "{layout:?}");
+        }
+    }
+
+    #[test]
+    fn walk_shortens_the_stick_on_foot_only() {
+        let b = parse("MoveUp = W\nWalk = G\nWalkScale = 0.3\n").unwrap();
+        let up = |keys: &[u8], seat| {
+            let held = |vk: u8| keys.contains(&vk);
+            eval_pad(&b, held, Keys::default(), seat, false, false, UiMode::None, PadState::default(), 0, [0.0; 2], GameplayControls::default()).left_y
+        };
+        assert_eq!([up(b"W", Seat::None), up(b"WG", Seat::None)], [1.0, 0.3]);
+        assert_eq!(up(b"WG", Seat::AircraftPilot), up(b"W", Seat::AircraftPilot));
+        assert!(parse("MoveUp = W\nWalkScale = 0\n").is_err());
+    }
 
     #[test]
     fn old_single_key_lists_keep_the_rest_of_the_map_active() {

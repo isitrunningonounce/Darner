@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use larp_core::text::read as text_of;
 
-use super::mnk::key;
+use super::mnk::{key, rewrite, with_lines};
 
 /// The first of these that is there: the file named, the one beside Darner (whose folder has the game's program in one of its own), the one with
 /// the settings.
@@ -31,12 +31,12 @@ pub(crate) fn value(name: &str) -> Option<String> {
     lines(&file()?.1).remove(name)
 }
 
-fn no_key(value: &str) -> bool {
+pub(crate) fn no_key(value: &str) -> bool {
     matches!(value.to_ascii_lowercase().as_str(), "none" | "unbound")
 }
 
 /// The keys of `value` that are known here, as they are written there. None: not one of them is.
-fn keys(value: &str) -> Option<Vec<&str>> {
+pub(crate) fn keys(value: &str) -> Option<Vec<&str>> {
     if no_key(value) {
         return Some(Vec::new());
     }
@@ -44,78 +44,19 @@ fn keys(value: &str) -> Option<Vec<&str>> {
     (!known.is_empty()).then_some(known)
 }
 
-/// Some of Darner's names for one thing (the first that is in the file counts), and the key it has there without a line.
-type Part = (&'static [&'static str], &'static str);
-
-/// A line of `bindings.ini`, and what in Darner's file makes it up: several of its keys press the same button.
-const MADE_OF: &[(&str, &[Part])] = &[
-    ("MoveUp", &[(&["moveup", "move_up"], "W")]),
-    ("MoveDown", &[(&["movedown", "move_down"], "S")]),
-    ("MoveLeft", &[(&["moveleft", "move_left"], "A")]),
-    ("MoveRight", &[(&["moveright", "move_right"], "D")]),
-    ("A", &[(&["a", "sprint"], "Shift"), (&["confirm"], "Enter")]),
-    ("B", &[(&["b", "reload"], "R"), (&["cancel"], "Backspace")]),
-    ("X", &[(&["x", "jump"], "Space"), (&["melee"], "X")]),
-    ("Y", &[(&["y", "enter_vehicle"], "F")]),
-    ("LB", &[(&["lb", "weapon_wheel"], "Tab")]),
-    ("RB", &[(&["rb", "cover"], "Q")]),
-    ("LS", &[(&["ls", "crouch"], "Ctrl")]),
-    ("RS", &[(&["rs", "look_behind"], "C")]),
-    // (These two are always the mouse's in Darner too, whatever key there is besides.)
-    ("LT", &[(&[], "Mouse2"), (&["lt", "aim_key"], "")]),
-    ("RT", &[(&[], "Mouse1"), (&["rt", "shoot_key"], "")]),
-    ("Menu", &[(&["menu", "start"], "Esc"), (&["pause"], "")]),
-    ("View", &[(&["view", "back", "select"], "V")]),
-    ("DpadUp", &[(&["dpadup", "dpad_up"], "Up")]),
-    ("DpadDown", &[(&["dpaddown", "dpad_down"], "Down")]),
-    ("DpadLeft", &[(&["dpadleft", "dpad_left"], "Left")]),
-    ("DpadRight", &[(&["interact"], "E"), (&["dpadright", "dpad_right"], "Right")]),
-    ("LookUp", &[(&["look_up", "lookup"], "I")]),
-    ("LookDown", &[(&["look_down", "lookdown"], "K")]),
-    ("LookLeft", &[(&["look_left", "lookleft"], "J")]),
-    ("LookRight", &[(&["look_right", "lookright"], "L")]),
-    ("Focus", &[(&["focus"], "CapsLock")]),
-    ("Handbrake", &[(&["handbrake", "driverhandbrake"], "Space")]),
-    ("RightStickMouse", &[(&["rightstickmouse", "right_stick_mouse"], "Alt")]),
-    ("Horn", &[(&["horn"], "N")]),
-    ("Headlights", &[(&["headlights"], "H")]),
-    ("AircraftGear", &[(&["flight_gear", "flightgear"], "G")]),
-    ("AircraftYawLeft", &[(&["flight_yaw_left", "flightyawleft"], "Q")]),
-    ("AircraftYawRight", &[(&["flight_yaw_right", "flightyawright"], "E")]),
-];
-
 /// `usual` (a whole `bindings.ini`) with what Darner's file says instead, and how many of its lines changed.
 fn taken_over(darner: &str, usual: &str) -> (String, usize) {
     let said = lines(darner);
-    let mut new: HashMap<&str, String> = HashMap::new();
-    for &(line, parts) in MADE_OF {
-        let of = |names: &[&str]| names.iter().find_map(|&name| said.get(name)).and_then(|value| keys(value));
-        if !parts.iter().any(|(names, _)| of(names).is_some()) {
-            continue;
-        }
-        let mut all: Vec<&str> = Vec::new();
-        for name in parts.iter().flat_map(|&(names, usual)| of(names).unwrap_or_else(|| if usual.is_empty() { Vec::new() } else { vec![usual] })) {
-            if !all.iter().any(|&has| key(has) == key(name)) {
-                all.push(name);
-            }
-        }
-        new.insert(line, if all.is_empty() { "none".into() } else { all.join(", ") });
-    }
-    let has = |name: &str| usual.lines().find_map(|line| line.split_once(" = ").filter(|(n, _)| *n == name)).map(|(_, value)| value);
-    new.retain(|name, value| has(name) != Some(value));
-    // (In Darner a key presses the button it is set to, whatever layout the game has for pads.)
-    if !new.is_empty() {
-        new.insert("AutoPadLayout", "0".into());
-    }
+    let mut new = crate::layouts::rows(&said);
     let number = |name: &str| said.get(name).and_then(|value| value.parse::<f32>().ok()).filter(|n| n.is_finite() && *n >= 0.01);
     if let Some(times) = number("sensitivity").or_else(|| number("mouse_sensitivity")) {
         // (Darner counts in times of what is usual here.)
-        new.insert("AimSensitivity", format!("{:.5}", 0.0015 * times));
+        new.push(("AimSensitivity", format!("{:.5}", 0.0015 * times)));
     }
     let switch = |name: &str| said.get(name).map(|value| matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"));
     for (line, name) in [("InvertY", "invert_y"), ("KeyboardDriving", "keyboard_driving")] {
         if let Some(on) = switch(name) {
-            new.insert(line, u8::from(on).to_string());
+            new.push((line, u8::from(on).to_string()));
         }
     }
     let centre = said.get("vehicle_auto_center").and_then(|value| match value.to_ascii_lowercase().as_str() {
@@ -125,14 +66,21 @@ fn taken_over(darner: &str, usual: &str) -> (String, usize) {
         _ => None,
     });
     if let Some(centre) = centre {
-        new.insert("VehicleAutoCenter", centre.into());
+        new.push(("VehicleAutoCenter", centre.into()));
     }
-    new.retain(|name, value| has(name) != Some(value));
-    let line = |line: &str| match line.split_once(" = ").and_then(|(name, _)| new.get_key_value(name)) {
-        Some((name, value)) => format!("{name} = {value}\n"),
-        None => format!("{line}\n"),
-    };
-    (usual.lines().map(line).collect(), new.len())
+    if let Some(scale) = number("walk_scale").filter(|n| (0.05..=1.0).contains(n)) {
+        new.push(("WalkScale", scale.to_string()));
+    }
+    let has = |name: &str| usual.lines().find_map(|line| line.split_once(" = ").filter(|(n, _)| *n == name)).map(|(_, value)| value);
+    new.retain(|(name, value)| has(name) != Some(value));
+    let changed = new.len();
+    (with_lines(usual, new), changed)
+}
+
+/// Everything a file like Darner's `controls.ini` says (its own, or one a player was given), into the `bindings.ini` in use. Keys it does not name are
+/// those of the layout it is for; what the file said before stays beside it.
+pub fn take_over(darner: &str) -> Result<PathBuf, String> {
+    rewrite(|now| taken_over(darner, &with_lines(now, crate::layouts::Layout::Usual.lines())).0)
 }
 
 /// The first `bindings.ini` of a player: `usual`, with the keys they have in Darner.
@@ -168,23 +116,26 @@ mod tests {
     #[test]
     fn darners_keys_stand_in_the_new_file() {
         let darner = "\u{FEFF}; mine\n[keys]\nsprint = LShift ; run\nmelee = Mouse4\nenter_vehicle=G\nPAUSE = P\nshoot_key = X\ncover = none\nhorn = nonsense\n\
-            sensitivity = 2\ninvert_y = 1\nkeyboard_driving = 0\nvehicle_auto_center = 0\n";
-        let (text, changed) = taken_over(darner, USUAL);
-        assert_eq!(["A", "X", "Y", "Menu", "RT", "RB"].map(|n| line(&text, n)), ["LShift, Enter", "Space, Mouse4", "G", "Esc, P", "Mouse1, X", "none"]);
+            sensitivity = 2\ninvert_y = 1\nkeyboard_driving = 0\nvehicle_auto_center = 0\nwalk = LAlt\nwalk_scale = 0.3\n";
+        let (text, _) = taken_over(darner, USUAL);
+        assert_eq!(["A", "X", "Y", "Menu", "RT", "RB", "Walk"].map(|n| line(&text, n)), ["LShift, Enter", "Space, Mouse4", "G", "Esc, P, M", "Mouse1, X", "none", "LAlt"]);
         assert_eq!(["Horn", "MoveUp", "B"].map(|n| line(&text, n)), ["N", "W", "R, Backspace"], "what it does not say, or not so that it is known");
-        assert_eq!(["AimSensitivity", "InvertY", "KeyboardDriving", "VehicleAutoCenter", "AutoPadLayout"].map(|n| line(&text, n)), ["0.00300", "1", "0", "off", "0"]);
-        assert_eq!(changed, 11);
-        assert_eq!(text.lines().count(), USUAL.lines().count());
+        assert_eq!(["AimSensitivity", "InvertY", "KeyboardDriving", "VehicleAutoCenter", "AutoPadLayout", "WalkScale"].map(|n| line(&text, n)), ["0.00300", "1", "0", "off", "0", "0.3"]);
+        assert_eq!(text.lines().count(), USUAL.lines().count() + 1, "WalkScale has no line in the usual file");
     }
 
     #[test]
-    fn what_is_usual_in_both_changes_nothing() {
-        for darner in ["", "sprint = Shift\nmenu = Esc\nenabled = 1\n"] {
-            let (text, changed) = taken_over(darner, USUAL);
-            assert_eq!((text.as_str(), changed), (USUAL, 0));
-        }
-        // Every line named here is one of the file's.
-        MADE_OF.iter().for_each(|(name, _)| _ = line(USUAL, name));
+    fn darners_own_layout_changes_nothing_but_what_the_player_did() {
+        let (text, changed) = taken_over("profile = darner\nlook_behind = Mouse3\nfocus = none\nsprint = SHIFT\n", USUAL);
+        assert_eq!((text.as_str(), changed), (USUAL, 0));
+        let (text, changed) = taken_over("profile = darner\ncover = Mouse5\n", USUAL);
+        assert_eq!((line(&text, "RB"), line(&text, "AutoPadLayout"), changed), ("Mouse5", "0", 2));
+    }
+
+    #[test]
+    fn a_file_without_keys_is_the_classic_layout_as_darner_reads_it() {
+        let (text, _) = taken_over("sensitivity = 2\n", USUAL);
+        assert_eq!(["Y", "Walk", "QuickThrow", "AimSensitivity"].map(|n| line(&text, n)), ["F, E", "G", "none", "0.00300"]);
     }
 
     #[test]

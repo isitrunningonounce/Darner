@@ -18,6 +18,7 @@ mod haptics;
 pub mod hotkeys;
 mod joined;
 mod keys;
+pub mod layouts;
 mod menumouse;
 pub mod mnk;
 mod mouselook;
@@ -45,7 +46,7 @@ use larp_loader::LoadedImage;
 
 use feedback::Feedback;
 // For a panel that shows and changes the settings in `bindings.ini`, as the rest of [`mnk`]'s public half is.
-pub use controls_ini::screenshot_keys;
+pub use controls_ini::{screenshot_keys, take_over};
 pub use vehicle::{AutoCenterMode, auto_center_hook_active};
 
 /// The one build of the game that this is made for (BLAKE3).
