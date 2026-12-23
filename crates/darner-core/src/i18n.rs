@@ -124,7 +124,28 @@ fn system_languages() -> Vec<String> {
         .collect()
 }
 
+thread_local! {
+    /// Whether this thread reads English whatever language is shown ([`in_english`]).
+    static IN_ENGLISH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// What `f` gives with every text it asks for in English, on this thread alone.
+/// The language shown stays as it is.
+pub fn in_english<R>(f: impl FnOnce() -> R) -> R {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            IN_ENGLISH.set(self.0);
+        }
+    }
+    let _back = Back(IN_ENGLISH.replace(true));
+    f()
+}
+
 fn current_catalog() -> &'static Catalog {
+    if IN_ENGLISH.get() {
+        return &CATALOGS[ENGLISH];
+    }
     let idx = SELECTED.load(Ordering::Acquire);
     if idx < CATALOGS.len() {
         &CATALOGS[idx]
@@ -269,6 +290,16 @@ mod tests {
         assert_eq!(display_width("Français / Türkçe / Łódź"), 24);
         assert_eq!(display_width("设置 Settings"), 13);
         assert_eq!(display_width("繁體中文"), 8);
+    }
+
+    #[test]
+    fn english_is_read_on_request_and_the_language_shown_comes_back() {
+        let shown = language();
+        let key = "look.search.hint";
+        let (tag, hint) = in_english(|| (in_english(language), text(key).to_owned()));
+        assert_eq!(tag, "en");
+        assert_eq!(Some(hint.as_str()), CATALOGS[ENGLISH].message(key));
+        assert_eq!(language(), shown);
     }
 
     fn placeholders(text: &str) -> BTreeSet<&str> {

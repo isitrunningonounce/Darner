@@ -1190,15 +1190,15 @@ fn tabs(s: &State) -> Vec<Tab> {
         }
     }
     // The search's results: every row whose name has all the words typed, once, in the
-    // order of the tabs (not QUICK's copies).
+    // order of the tabs (not QUICK's copies). The English names count too: a language typed
+    // through an input method (Chinese, Japanese, Korean) reaches the box as plain letters.
     if let Some(words) = &s.menu.look.search {
         let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
         let mut found: Vec<Item> = Vec::new();
         for t in tabs.iter().filter(|t| t.name != QUICK) {
             for section in &t.sections {
                 for &item in &section.items {
-                    let name = format!("{} {}", label_of(s, item), t_section(section.title)).to_lowercase();
-                    if !words.is_empty() && words.iter().all(|w| name.contains(w.as_str())) && !found.contains(&item) {
+                    if !found.contains(&item) && named(&words, || format!("{} {}", label_of(s, item), t_section(section.title))) {
                         found.push(item);
                     }
                 }
@@ -1206,14 +1206,39 @@ fn tabs(s: &State) -> Vec<Tab> {
         }
         // The trainer's options too, their section's page open or not: by name, section and hotkey.
         for (i, d) in crate::trainer::ACTIONS.iter().enumerate().filter(|&(i, _)| !crate::trainer::locked() && !crate::trainer::in_group(i)) {
-            let name = format!("{} {} {}", super::trainer::label(i), t(d.section.locale_key()), hotkey_shown(i, false)).to_lowercase();
-            if !words.is_empty() && words.iter().all(|w| name.contains(w.as_str())) && !found.contains(&Item::Trainer(i)) {
+            let name = || format!("{} {} {}", super::trainer::label(i), t(d.section.locale_key()), hotkey_shown(i, false));
+            if !found.contains(&Item::Trainer(i)) && named(&words, name) {
                 found.push(Item::Trainer(i));
             }
         }
         tabs.push(Tab { name: SEARCH, sections: vec![Section { title: RESULTS, items: found }] });
     }
     tabs
+}
+
+/// Whether the search's `words` (small letters) are all in `name`, in the language shown or
+/// all in English; no words, no match.
+fn named(words: &[String], name: impl Fn() -> String) -> bool {
+    use darner_core::i18n;
+    let has = |name: String| {
+        let name = name.to_lowercase();
+        words.iter().all(|w| name.contains(w.as_str()))
+    };
+    !words.is_empty() && (has(name()) || (i18n::language() != "en" && has(i18n::in_english(&name))))
+}
+
+/// The letter a key puts in the search box: the keyboard layout's own where it is a letter
+/// or a digit (Cyrillic, umlauts), else the key's plain one.
+fn search_letter(vk: u8) -> Option<char> {
+    let plain = match vk {
+        0x30..=0x39 | 0x41..=0x5A => Some((vk as char).to_ascii_lowercase()),
+        0x60..=0x69 => Some((b'0' + (vk - 0x60)) as char),
+        0x20 => Some(' '),
+        0xBD | 0x6D => Some('-'),
+        _ => None,
+    };
+    let own = if matches!(vk, 0x41..=0x5A | 0xBA..=0xC0 | 0xDB..=0xDF | 0xE2) { textbox::typed(vk) } else { None };
+    own.filter(|c| c.is_alphanumeric()).and_then(|c| c.to_lowercase().next()).or(plain)
 }
 
 /// A section's heading in the language shown (the untested groups are named by tab keys).
@@ -1293,11 +1318,10 @@ pub(super) fn search_input(s: &mut State, pressed: &[u8]) -> bool {
                 changed |= words.pop().is_some();
                 continue;
             }
-            0x30..=0x39 | 0x41..=0x5A => (vk as char).to_ascii_lowercase(),
-            0x60..=0x69 => (b'0' + (vk - 0x60)) as char,
-            0x20 => ' ',
-            0xBD | 0x6D => '-',
-            _ => continue,
+            _ => match search_letter(vk) {
+                Some(c) => c,
+                None => continue,
+            },
         };
         if words.chars().count() < 32 {
             words.push(typed);
@@ -4690,6 +4714,20 @@ mod tests {
         click(&mut s, dmenu::Hit::Expert);
         assert_eq!(s.menu.look.tab, 0);
         assert!(s.menu.look.search.is_none());
+    }
+
+    #[test]
+    fn the_search_takes_the_words_of_one_language_at_a_time() {
+        let words = |s: &str| -> Vec<String> { s.split_whitespace().map(str::to_lowercase).collect() };
+        let name = || "Shadow Quality Picture".to_owned();
+        assert!(named(&words("shadow pict"), name));
+        assert!(!named(&words("shadow water"), name));
+        assert!(!named(&[], name));
+        // Digits, a space and the minus are the same in every layout.
+        assert_eq!(search_letter(0x34), Some('4'));
+        assert_eq!(search_letter(0x65), Some('5'));
+        assert_eq!(search_letter(0x20), Some(' '));
+        assert_eq!(search_letter(0x70), None);
     }
 
     #[test]
