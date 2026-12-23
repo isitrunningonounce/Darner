@@ -144,12 +144,17 @@ impl Recorder {
         // SAFETY: the caller's.
         match unsafe { self.structure_named(n, i, entry) } {
             Some(at) if r.rays.at(at).is_some_and(|(_, built)| built.is_some()) => at,
-            // (Nothing is shown there, or nobody built it.)
+            // (Nothing is shown there, or nobody built it. While a world loads the engine's programs name structures it has memory for and has never
+            // had built: there is nothing in them.)
             other => {
                 if let Some(at) = other
                     && r.rays.on()
                 {
-                    r.why_of("a structure for rays that was not built", || format!("{at:#x}"));
+                    if r.rays.at(at).is_some() {
+                        r.rays.counts.early.fetch_add(1, Relaxed);
+                    } else {
+                        r.why_of("a structure for rays where none has memory", || format!("{at:#x}"));
+                    }
                 }
                 r.rays.nothing
             }

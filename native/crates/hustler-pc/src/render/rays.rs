@@ -303,6 +303,8 @@ pub(crate) struct Counts {
     taken: AtomicU64,
     given_back: AtomicU64,
     refused: AtomicU64,
+    /// Programs that were given one that has memory, but was never built: they get the one with nothing in it.
+    pub(super) early: AtomicU64,
 }
 
 /// See the module.
@@ -733,7 +735,7 @@ impl Rays {
         format!(
             "structures: {} built ({} of the game's files, {} in place of an update), {} brought up to date, {} of instances ({} instances), {} made smaller; {} buffers unpacked, \
              {} triangles kept; {alive} there ({built} built), {} MiB in pieces of the engine's {} MiB, {} MiB in all with {} MiB of memory, triangles beside them {} of {} MiB; \
-             {} sizes asked, {} taken, {} given back, {} without memory",
+             {} sizes asked, {} taken, {} given back, {} without memory; {} times one was named before it was built",
             n(&c.built),
             n(&c.of_files),
             n(&c.anew),
@@ -752,7 +754,8 @@ impl Rays {
             n(&c.asked),
             n(&c.taken),
             n(&c.given_back),
-            n(&c.refused)
+            n(&c.refused),
+            n(&c.early)
         )
     }
 }

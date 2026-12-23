@@ -159,6 +159,10 @@ fn rays_hit_what_the_engine_described() {
     let Some(mut s) = Scene::new() else { return };
     // Nothing is shown, and then something nobody built: rays hit nothing.
     assert_eq!(s.hits(), [MISS; 8]);
+    let unbuilt = s.d.r.rays.take(4096).expect("memory for a structure");
+    s.show(unbuilt);
+    assert_eq!((s.hits(), s.d.r.rays.counts.early.load(Relaxed)), (vec![MISS; 8], 1));
+    s.d.quiet();
     let floats = |c: &[[f32; 3]]| c.iter().flatten().map(|f| f.to_bits()).collect::<Vec<_>>();
 
     // Plain: two triangles in one geometry, and one in another, moved by a transform of the record's (3 to the right and 1 away).

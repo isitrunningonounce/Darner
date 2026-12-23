@@ -14,7 +14,7 @@ use windows::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
 use super::files;
 use super::slow::{self, On};
 use super::space::{GRANULE, Space, Wants};
-use crate::system::pieces;
+use crate::system::{memory, pieces};
 use crate::title::get;
 
 /// A buffer object of the engine's as it is now.
@@ -106,6 +106,8 @@ struct Counts {
     /// Those in the block of the frames' data, which is the card's memory itself.
     framed: AtomicU64,
     nowhere: AtomicU64,
+    /// Those in the pool of the render targets, which only the card writes: it has memory for them, and there are no bytes to copy.
+    pooled: AtomicU64,
     unlocks: AtomicU64,
     parts: AtomicU64,
     bytes: AtomicU64,
@@ -233,7 +235,9 @@ impl Buffers {
             match self.space.hold(s.address, s.len) {
                 Ok(moved) => {
                     self.books().insert(object, s.address, s.len);
-                    if readable(s.address, s.len) {
+                    if memory::in_pool(s.address) {
+                        self.counts.pooled.fetch_add(1, Relaxed);
+                    } else if readable(s.address, s.len) {
                         // SAFETY: just looked.
                         unsafe { self.put(s.address, s.address as usize, s.len) };
                     } else {
@@ -383,12 +387,13 @@ impl Buffers {
         let n = |v: &AtomicU64| v.load(Relaxed);
         let held = self.books().by_object.len();
         format!(
-            "buffers: {} made ({} shown in place, {} beside memory of the card's, {} in the frames' data, {} without memory), {} gone, {} streamed out, {held} held; {} unlocks ({} of a part), \
+            "buffers: {} made ({} shown in place, {} beside memory of the card's, {} in the frames' data, {} the card's alone, {} without memory), {} gone, {} streamed out, {held} held; {} unlocks ({} of a part), \
              {} filled; {} MiB copied, {:.1} ms; {:?}",
             n(&c.made),
             n(&c.shown),
             n(&c.beside),
             n(&c.framed),
+            n(&c.pooled),
             n(&c.nowhere),
             n(&c.gone),
             n(&c.streamed_out),
@@ -582,6 +587,13 @@ mod tests {
         let e = object(AT + (64 << 20), 4, 4, 0, 0);
         unsafe { buffers.created(at(&e)) };
         assert_eq!(buffers.whys.lock().unwrap().keys().cloned().collect::<Vec<_>>(), ["memory the processor cannot read"]);
+        // One in the pool of the render targets has too, and there it is as it should be.
+        let pool = memory::pool_range(1 << 20);
+        let f = object(pool + 0x100, 4, 4, 0, 1);
+        // SAFETY: an object of the test's.
+        unsafe { buffers.created(at(&f)) };
+        assert!(space.backed(pool as u64 + 0x100, 16) && memory::in_pool(pool as u64) && !memory::in_pool(pool as u64 + (1 << 20)));
+        assert_eq!((buffers.whys.lock().unwrap().values().sum::<u64>(), buffers.counts.pooled.load(Relaxed)), (1, 1));
         assert!(gpu.complaints().is_empty());
     }
 }

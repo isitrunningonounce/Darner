@@ -8,7 +8,7 @@ mod heap_check;
 mod heap_watch;
 mod imports;
 mod layouts;
-mod memory;
+pub(crate) mod memory;
 mod movies;
 mod network;
 pub(crate) mod pieces;

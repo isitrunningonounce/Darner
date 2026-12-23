@@ -6,7 +6,7 @@
 //! texture on the card, and its address no more than a name.
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError, RwLock};
 use std::time::Instant;
 
 use windows::Win32::Foundation::S_OK;
@@ -213,8 +213,18 @@ extern "system" fn pool() -> u32 {
     table.iter_mut().zip(1..).for_each(|(page, number)| *page = number);
     POOL_PAGES as u32
 }
-extern "system" fn pool_range(bytes: usize) -> usize {
-    range(bytes, 0, false).unwrap_or(0)
+/// The ranges of the pool, each from where to where.
+static POOL_RANGES: RwLock<Vec<[usize; 2]>> = RwLock::new(Vec::new());
+
+pub(crate) extern "system" fn pool_range(bytes: usize) -> usize {
+    let Some(at) = range(bytes, 0, false) else { return 0 };
+    POOL_RANGES.write().unwrap_or_else(PoisonError::into_inner).push([at, at + bytes]);
+    at
+}
+
+/// An address of the pool's, where the processor has no memory: what lies there is the card's alone.
+pub(crate) fn in_pool(at: u64) -> bool {
+    POOL_RANGES.read().unwrap_or_else(PoisonError::into_inner).iter().any(|[from, to]| (*from as u64..*to as u64).contains(&at))
 }
 extern "system" fn pool_page(_at: usize, _number: u64) {}
 
