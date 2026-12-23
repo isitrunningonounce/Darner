@@ -413,6 +413,8 @@ mod sampler {
         ("perf.phase.pieces_send", [190, 150, 255]),
         ("perf.phase.texture_send", [210, 130, 250]),
         ("perf.phase.small_send", [230, 160, 240]),
+        ("perf.phase.cut_wait", [250, 190, 220]),
+        ("perf.phase.tiles_send", [180, 140, 190]),
         ("perf.phase.card_copies", [244, 124, 206]),
         ("perf.phase.execute", [170, 155, 255]),
         ("perf.phase.after", [160, 240, 205]),
@@ -430,8 +432,8 @@ mod sampler {
     /// The frame bar's short names of the parts of [`PHASES`], in its order, as Darner's
     /// SUBMIT bar names its parts.
     const SHORT: [&str; PLACES] = [
-        "LCK", "PLN", "SET", "SWP", "BEG", "WW", "STP", "PRE", "FLS", "SNP", "PCS", "TXS", "SML", "CPY", "EXE", "AFT", "SYN",
-        "TQ", "JON", "FLT", "LND", "REL", "PRS", "SIG", "QW", "FW",
+        "LCK", "PLN", "SET", "SWP", "BEG", "WW", "STP", "PRE", "FLS", "SNP", "PCS", "TXS", "SML", "CUT", "TIL", "CPY", "EXE", "AFT",
+        "SYN", "TQ", "JON", "FLT", "LND", "REL", "PRS", "SIG", "QW", "FW",
     ];
     /// The rest of the frame on its thread: the title's own work (its game
     /// and render code, and our recording of its lists inside its calls).

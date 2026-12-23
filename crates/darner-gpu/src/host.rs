@@ -8513,7 +8513,7 @@ impl Host {
         } else {
             None
         };
-        let total = pieces.len() + up.len() + heap.as_ref().map_or(0, |(q, _)| q.len());
+        let total = pieces.len() + up.len() + heap.as_ref().map_or(0, |taken| taken.queued.len());
         if total > 0 {
             if !pieces.is_empty() {
                 crate::sparse::send(self);
@@ -8540,12 +8540,12 @@ impl Host {
                     len: send.len,
                 });
             }
-            if let Some((ref queued, ref buffer)) = heap {
-                for q in queued {
+            if let Some(taken) = &heap {
+                for q in &taken.queued {
                     copies.push(CopyRef {
                         class: CopyClass::Heap,
-                        to: buffer,
-                        from: &q.buffer,
+                        to: &taken.to,
+                        from: taken.source(q),
                         offset: q.offset,
                         at: q.at,
                         len: q.len,
@@ -8570,11 +8570,11 @@ impl Host {
                 }
                 retired_shadows.push(send.copy);
             }
-            if let Some((queued, _buffer)) = heap {
-                for q in queued {
-                    if q.arena.is_none() {
+            if let Some(taken) = heap {
+                for q in taken.queued {
+                    if let Some(buffer) = q.own {
                         retired_bytes = retired_bytes.saturating_add(q.len as usize);
-                        retired_up.push(q.buffer);
+                        retired_up.push(buffer);
                     }
                 }
             }

@@ -488,6 +488,7 @@ pub(crate) fn send(host: &crate::host::Host) {
     if !PENDING.load(Ordering::Acquire) {
         return;
     }
+    let _stage = crate::submitzones::enter(crate::submitzones::Place::TilesSend);
     let now = crate::host::now_us();
     let idle_for = idle_us(crate::heaps::tile_heaps(), crate::cardmem::over_budget());
     let (mut maps, mut unmaps) = (Vec::new(), Vec::new());

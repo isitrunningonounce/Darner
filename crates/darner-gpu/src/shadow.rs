@@ -4291,7 +4291,12 @@ fn owned_upload_held(
     why: Upload,
 ) {
     let len = shadow.len;
-    let crate::staging::Piece { buffer: upload, offset, data, arena } = piece;
+    let crate::staging::Piece { own, offset, data, arena } = piece;
+    let upload = match (own, arena) {
+        (Some(buffer), _) => buffer,
+        (None, Some(arena)) => sends.staging.buffer(arena).clone(),
+        (None, None) => unreachable!("a piece is an arena's or a buffer of its own"),
+    };
     // SAFETY: the upload memory's mapping, `len` bytes at least.
     let into = unsafe { std::slice::from_raw_parts_mut(data, len as usize) };
     match &shadow.uploaded {

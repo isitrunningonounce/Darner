@@ -43,7 +43,15 @@ pub(crate) enum Place {
     Snapshots,
     PiecesSend,
     TextureSend,
+    /// The small copies themselves (`Host::small_and_heap_send`) and the copy
+    /// queue's signal.
     SmallSend,
+    /// `heapfeed::cut`: the feed's lock, and the wait for the bytes other
+    /// threads still write in place. Inside [`Place::SmallSend`], timed apart.
+    CutWait,
+    /// `sparse::send`: tile mappings of reserved buffers. Inside
+    /// [`Place::SmallSend`], timed apart.
+    TilesSend,
     CardBefore,
     /// The host's `ExecuteCommandLists` of the lists, its `Signal`, the
     /// card clock's signal.
@@ -285,6 +293,8 @@ fn of(place: Place) -> Zone {
         Place::PiecesSend => at!("submit: pieces_send"),
         Place::TextureSend => at!("submit: texture_send"),
         Place::SmallSend => at!("submit: small_send"),
+        Place::CutWait => at!("submit: the heap cut's wait"),
+        Place::TilesSend => at!("submit: tile mappings"),
         Place::CardBefore => at!("submit: card_before"),
         Place::Execute => at!("submit: execute and signal"),
         Place::After => at!("submit: after the send"),

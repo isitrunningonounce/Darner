@@ -38,10 +38,13 @@ const IDLE_MS: u64 = 5_000;
 /// Upload memory cut for one upload: the CPU writes the piece, and the
 /// copy of the submission that takes it reads it.
 pub(crate) struct Piece {
-    pub(crate) buffer: ID3D12Resource,
-    /// Where the piece begins in `buffer`.
+    /// A buffer of its own; none for a piece of an arena, whose buffer is
+    /// [`Staging::buffer`]: a reference a piece would be taken and given back
+    /// for every small copy, from several threads.
+    pub(crate) own: Option<ID3D12Resource>,
+    /// Where the piece begins in its buffer.
     pub(crate) offset: u64,
-    /// Where the CPU writes it (`buffer`'s mapping at `offset`).
+    /// Where the CPU writes it (the buffer's mapping at `offset`).
     pub(crate) data: *mut u8,
     /// The arena it was cut from; none for a buffer of its own.
     pub(crate) arena: Option<usize>,
@@ -139,7 +142,7 @@ impl Staging {
             if made.len < len {
                 return Err(made);
             }
-            return Ok(Piece { buffer: made.buffer, offset: 0, data: made.data, arena: None });
+            return Ok(Piece { own: Some(made.buffer), offset: 0, data: made.data, arena: None });
         }
         if len > ARENA_PIECE_MOST {
             return Err(made);
@@ -186,7 +189,19 @@ impl Staging {
         a.usage.waiting += 1;
         a.usage.idle_since = None;
         // SAFETY: inside the arena's mapping (`ARENA` bytes).
-        Piece { buffer: a.buffer.clone(), offset: at, data: unsafe { a.data.add(at as usize) }, arena: Some(i) }
+        Piece { own: None, offset: at, data: unsafe { a.data.add(at as usize) }, arena: Some(i) }
+    }
+
+    /// The buffer of arena `arena` (a [`Piece`]'s). The arena stays while a
+    /// piece of it waits and until the last submission that took one has
+    /// finished ([`Usage::expired`]).
+    pub(crate) fn buffer(&self, arena: usize) -> &ID3D12Resource {
+        &self.arenas[arena].as_ref().expect("an arena with pieces waiting stays").buffer
+    }
+
+    /// Every arena's buffer, by index.
+    pub(crate) fn buffers(&self) -> Vec<Option<ID3D12Resource>> {
+        self.arenas.iter().map(|a| a.as_ref().map(|a| a.buffer.clone())).collect()
     }
 
     /// A piece cut from arena `arena` (a [`Piece`]'s) is taken by
@@ -277,6 +292,7 @@ mod tests {
         }
         let active = staging.cut_with(ARENA_PIECE_MOST, make()).ok().unwrap();
         assert_eq!(first.arena, Some(0));
+        let first_buffer = staging.buffer(0).clone();
         assert_eq!(active.arena, Some(1));
 
         assert!(staging.trim(7, IDLE_MS).is_empty());
@@ -284,7 +300,7 @@ mod tests {
         assert!(staging.trim(7, IDLE_MS * 2).is_empty());
         assert!(staging.trim(8, IDLE_MS * 3).is_empty());
         let released = staging.trim(8, IDLE_MS * 4);
-        assert_eq!(released.as_slice(), &[first.buffer]);
+        assert_eq!(released.as_slice(), &[first_buffer]);
         assert!(staging.arenas[0].is_none());
         staging.taken(active.arena, 9);
         let _ = staging.cut_with(ARENA_PIECE_MOST, make()).ok().unwrap();

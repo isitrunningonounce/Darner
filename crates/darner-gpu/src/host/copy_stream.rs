@@ -64,8 +64,14 @@ fn emit(
     batch: bool,
     copy: impl FnMut(usize, u64),
 ) {
-    if batch && run.len() > 2 {
-        run.sort_unstable_by_key(|&i| {
+    // The fed heap's copies stay as queued: two whose upload pieces touch were
+    // cut, and so queued, one after the other, and are one copy already
+    // (`crate::heapfeed`, `push_queued`), so sorting finds nothing to join.
+    // They come last in a batch; what follows none of another class is them.
+    let heap = super::CopyClass::Heap as usize;
+    let others = run.len() - run.iter().rev().take_while(|&&i| info(i).5 == heap).count();
+    if batch && others > 2 {
+        run[..others].sort_unstable_by_key(|&i| {
             let c = info(i);
             (c.0, c.1, c.2)
         });
