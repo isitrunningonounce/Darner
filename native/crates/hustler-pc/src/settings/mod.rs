@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use larp_core::patience::Patience;
 use larp_game::hooks::SettingsManager;
-use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, TITLE_SIZES, Target, When, size, size_of, title_lists};
+use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, TITLE_SIZES, Target, When, anothers_key, anothers_value, size, size_of, title_lists};
 
 use crate::engine;
 
@@ -96,6 +96,12 @@ fn meant(of: &Setting, text: &str) -> Option<f64> {
         Target::Field { .. } => text.parse::<u32>().ok().filter(|n| (1..=1000).contains(n)).map(f64::from),
         Target::DrawScale => part(text, 0.2, 1.5),
         Target::CrowdDensity | Target::TrafficDensity => part(text, 0.0, 1.5),
+        // (As a number: how many pictures there are then for each the engine makes.)
+        Target::FrameGeneration if text.parse::<u32>().is_ok() => match text.parse().unwrap_or(0) {
+            0u32 => Some(0.0),
+            n @ 1..=6 => Some(f64::from(n.max(2) - 1)),
+            _ => None,
+        },
         Target::DisplayMode => match word.as_str() {
             "windowed" | "window" | "0" => Some(0.0),
             "borderless" | "borderless-fullscreen" | "borderless_fullscreen" | "fullscreen" | "exclusive" | "1" => Some(1.0),
@@ -129,17 +135,19 @@ fn options(path: &Path, file: &file::File) -> Vec<Opt> {
     for e in file.entries() {
         let at = format!("{} line {}", path.display(), e.line);
         let Some(o) = opts.iter_mut().find(|o| o.def.key == e.key) else {
-            tracing::warn!("settings: {at}: nobody knows `{}`", e.key);
+            if anothers_key(e.key) {
+                tracing::debug!("settings: {at}: {} is another program's, and stays as it is", e.key);
+            } else {
+                tracing::warn!("settings: {at}: nobody knows `{}`", e.key);
+            }
             continue;
         };
         match choice(o.def, e.value) {
-            // (The size of the picture is given at the start of the program.)
-            Some(pick) if o.def.at_launch() => {
-                if pick.is_some() {
-                    tracing::warn!("settings: {at}: {} is given by {}, not here", e.key, o.def.env.unwrap_or_default());
-                }
-            }
             Some(pick) => o.pick = pick,
+            None if anothers_value(e.key, e.value) => {
+                o.pick = None;
+                tracing::info!("settings: {at}: {} = {} is another program's; here it is the default", e.key, e.value);
+            }
             None => tracing::warn!("settings: {at}: {} is one of {}, not `{}`", e.key, file::values(o.def), e.value),
         }
     }
@@ -304,7 +312,7 @@ pub(crate) struct Shown {
 /// All options that do something here and can be chosen while the game runs.
 pub(crate) fn shown() -> Vec<Shown> {
     let guard = state();
-    let there = |o: &&Opt| !(o.def.at_launch() || o.def.ini_only() || idle(o.def));
+    let there = |o: &&Opt| !(o.def.ini_only() || idle(o.def));
     let all = guard.iter().flat_map(|s| &s.opts).filter(there).map(|o| Shown {
         def: o.def,
         usual: o.def.target.layer_default().map(str::to_owned).or_else(|| o.own.map(|v| o.text(v))).unwrap_or_default(),
@@ -455,7 +463,7 @@ impl Block {
 /// What the option for how far things are drawn makes of the engine's own value of a field; none: it does not concern this one.
 fn at_distance(key: &str, own: f64, scale: f64) -> Option<f64> {
     Some(match key {
-        "lod_scale" if own > 0.0 => (own * scale).clamp(0.15, 4.0),
+        "object_detail_distance" if own > 0.0 => (own * scale).clamp(0.15, 4.0),
         "grass_lod" if own > 0.0 => (own * scale).clamp(0.1, 4.0),
         // (From which size on something is left out: it goes the other way, and only things closer than usual are.)
         "small_cull_threshold" if scale < 1.0 && own > 0.0 => (own / scale).min(4.0),
@@ -550,7 +558,7 @@ static ASKED: AtomicUsize = AtomicUsize::new(0);
 /// all of them anew, and there is not room for many sets of them.
 const GIVEN_UP: u64 = 512 << 20;
 /// What the option for how far things are drawn changes ([`at_distance`]).
-const BY_DISTANCE: [&str; 3] = ["lod_scale", "grass_lod", "small_cull_threshold"];
+const BY_DISTANCE: [&str; 3] = ["object_detail_distance", "grass_lod", "small_cull_threshold"];
 
 /// Puts what the player changed into a copy of the engine's settings. What it was, for the log.
 ///
@@ -558,7 +566,7 @@ const BY_DISTANCE: [&str; 3] = ["lod_scale", "grass_lod", "small_cull_threshold"
 /// As for [`applying`].
 unsafe fn changing(s: &mut State, block: Block) -> String {
     let changed = std::mem::take(&mut s.changed);
-    let farther = changed.contains(&"draw_scale");
+    let farther = changed.contains(&"draw_distance");
     let scale = s.opts.iter().find(|o| o.def.target == Target::DrawScale).and_then(Opt::value);
     let mut given = Vec::new();
     for o in &s.opts {
@@ -689,6 +697,11 @@ mod tests {
             ("hdr", "true", Some(1.0)),
             ("upscaler", "off", Some(0.0)),
             ("first_person", "1", Some(1.0)),
+            ("frame_generation", "1", Some(1.0)),
+            ("frame_generation", "4", Some(3.0)),
+            ("frame_generation", "6x", Some(5.0)),
+            ("frame_generation", "7", None),
+            ("draw_distance", "50%", Some(0.5)),
         ];
         for (key, text, want) in all {
             assert_eq!(meant(setting(key), text), want, "{key}={text}");
@@ -702,6 +715,30 @@ mod tests {
         let mut want = vec!["frame_generation", "frame_generator", "ray_reconstruction"];
         want.sort_by_key(|k| SETTINGS.iter().position(|s| s.key == *k));
         assert_eq!(missing, want);
+    }
+
+    /// What Darner writes: its names of today and of before, its own values, its other sections.
+    #[test]
+    fn a_file_of_darners_is_read_and_kept() {
+        let theirs = "[picture]\nresolution = 2560x1440\ndraw_distance = 70%\nupscaler = dittosr\nframe_generator = mvfg\nframe_generation = 6x\nnvapi_cvv = on\n\
+            [untested]\ntexture_distance_all = 2\n[layer]\npipeline_cache_dir = D:\\a\n[controller]\nbind_a = b\n";
+        let mut all = opts(theirs);
+        let mut value = |key: &str| opt(&mut all, key).value();
+        assert_eq!((value("resolution"), value("draw_distance"), value("texture_distance_all")), (Some(size(2560, 1440)), Some(0.7), Some(2.0)));
+        assert_eq!((value("upscaler"), value("frame_generator"), value("frame_generation")), (None, None, Some(5.0)));
+        let mut file = file::File::parse(theirs);
+        // (Nobody is warned: each key and value is known here, or known to be another's.)
+        for e in file.entries() {
+            let known = SETTINGS.iter().find(|s| s.key == e.key).map_or(anothers_key(e.key), |s| choice(s, e.value).is_some() || anothers_value(e.key, e.value));
+            assert!(known, "{} = {}", e.key, e.value);
+        }
+        assert_eq!(file.strays().count(), 0);
+        file.set("draw_distance", "50%", larp_game::settings::Page::Picture);
+        assert_eq!(file.text(), theirs.replace("70%", "50%"));
+        // The names from before.
+        let mut all = opts("lod_scale = 2\ndraw_scale = 50%\n");
+        assert_eq!((opt(&mut all, "object_detail_distance").value(), opt(&mut all, "draw_distance").value()), (Some(2.0), Some(0.5)));
+        assert!(!anothers_key("who"));
     }
 
     #[test]
@@ -751,7 +788,7 @@ mod tests {
             Target::Field { at, kind } => (at, kind),
             _ => panic!("{key} is no field"),
         };
-        let (rate, lod, grass, small) = (field("frame_rate"), field("lod_scale"), field("grass_lod"), field("small_cull_threshold"));
+        let (rate, lod, grass, small) = (field("frame_rate"), field("object_detail_distance"), field("grass_lod"), field("small_cull_threshold"));
         let Target::OutputSize { width_at, height_at } = setting("resolution").target else { panic!() };
         // SAFETY: a block of this test's.
         unsafe {
@@ -766,7 +803,7 @@ mod tests {
             };
             fill();
             let mut s = State { path: PathBuf::new(), unread: None, opts: opts("frame_rate = 60\ngrass_lod = default\n"), output: None, changed: Vec::new() };
-            opt(&mut s.opts, "draw_scale").env = Some(0.5);
+            opt(&mut s.opts, "draw_distance").env = Some(0.5);
             let said = applying(&mut s, b).unwrap();
             assert!(said.contains("frame_rate = 60 (it had 30)") && said.contains("the picture is 1920x1080"), "{said}");
             let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-5, "{a} {b}");
@@ -804,7 +841,7 @@ mod tests {
         let get = |key: &str| unsafe { block.get(at(key).0, at(key).1) };
         let put = |key: &str, v| unsafe { block.put(at(key).0, at(key).1, v) };
         put("frame_rate", 30.0);
-        put("lod_scale", 1.0);
+        put("object_detail_distance", 1.0);
         put("small_cull_threshold", 1.0);
         let mut s = State { path: PathBuf::new(), unread: None, opts: opts("frame_rate = 60\n"), output: Some((2560, 1440)), changed: Vec::new() };
         // SAFETY: as above.
@@ -823,14 +860,14 @@ mod tests {
         pick(&mut s, "frame_rate", "default");
         assert_eq!((turn(&mut s).as_str(), get("frame_rate")), ("frame_rate = 30", 30.0));
         // How far things are drawn is three fields, except what the player has set by itself.
-        pick(&mut s, "draw_scale", "50%");
+        pick(&mut s, "draw_distance", "50%");
         pick(&mut s, "small_cull_threshold", "4");
         turn(&mut s);
-        assert_eq!((get("lod_scale"), get("small_cull_threshold"), get("grass_lod")), (0.5, 4.0, 0.0));
-        pick(&mut s, "draw_scale", "default");
+        assert_eq!((get("object_detail_distance"), get("small_cull_threshold"), get("grass_lod")), (0.5, 4.0, 0.0));
+        pick(&mut s, "draw_distance", "default");
         pick(&mut s, "small_cull_threshold", "default");
         turn(&mut s);
-        assert_eq!((get("lod_scale"), get("small_cull_threshold")), (1.0, 1.0));
+        assert_eq!((get("object_detail_distance"), get("small_cull_threshold")), (1.0, 1.0));
         assert!(s.changed.is_empty());
     }
 

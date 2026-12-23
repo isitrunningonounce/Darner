@@ -60,7 +60,8 @@ between and does nothing otherwise.
 ## Settings
 
 `src/settings/`. One file, `settings.ini` beside the saves, with the keys and meanings it has always had, so other programs that share the saves
-read it too: a key we do not know is said in the log and left as it is, and a change replaces one line. An editor may write it in any of the usual ways.
+read it too: a key we do not know is said in the log and left as it is, and a change replaces one line. Darner's file is read as it stands: options have its
+names (former ones are read and written again under those), and what only Darner has something for stays without a warning. `resolution` counts from the next start on. An editor may write it in any of the usual ways.
 Whoever has it open just then is waited for, up to three seconds; if it cannot be read at the start, the panel says so.
 
 Most options are fields of the engine's own settings, for which the console's version has no menu. They go into every block of settings the engine is
