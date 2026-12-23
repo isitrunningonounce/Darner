@@ -7,7 +7,10 @@
 //!
 //! The file is the player's: a key is only ever replaced in its line, when the player changes it here. An environment variable that says the same
 //! wins over it.
+mod controller;
 mod file;
+
+pub use controller::{bind_pad, keep_macro};
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
@@ -194,18 +197,27 @@ fn write(path: &Path, before: Option<&str>, text: &str) -> std::io::Result<()> {
 /// Writes what is chosen for one option into the file. One after the other, and each what is chosen by then: of two changes in quick succession the last
 /// one stands there.
 fn keep_chosen(path: &Path, of: &'static Setting) -> Result<(), String> {
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let _one = one_writes();
     let pick = state().as_ref().and_then(|s| s.opts.iter().find(|o| o.def.key == of.key)?.pick);
     let kept = keep(path, of, pick.map_or("default", |i| of.choices[i].text));
     kept.map_err(|e| format!("it counts until the game ends; it is not kept: {e}"))
 }
 
+/// Changes of the file go one after the other.
+fn one_writes() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Writes a value for one option into the file, as it is by now.
 fn keep(path: &Path, of: &Setting, value: &str) -> std::io::Result<()> {
+    keep_line(path, of.key, value, file::section(of.page))
+}
+
+fn keep_line(path: &Path, key: &str, value: &str, section: &str) -> std::io::Result<()> {
     let before = read(path)?;
     let mut file = file::File::parse(&before.clone().unwrap_or_else(file::default_text));
-    file.set(of.key, value, of.page);
+    file.set(key, value, section);
     write(path, before.as_deref(), &file.text())
 }
 
@@ -228,7 +240,9 @@ pub fn load(path: PathBuf) {
             String::new()
         }
     };
-    let opts = options(&path, &file::File::parse(&text));
+    let file = file::File::parse(&text);
+    hustler_input::pad_bindings::load(file.entries().map(|e| (e.key, e.value)));
+    let opts = options(&path, &file);
     let set = opts.iter().filter(|o| o.value().is_some());
     let (later, now): (Vec<_>, Vec<_>) = set.partition(|o| idle(o.def));
     let [now, later] = [now, later].map(|some| some.into_iter().filter_map(|o| Some((o.def.key, o.text(o.value()?)))).collect::<Vec<_>>());
@@ -760,7 +774,7 @@ mod tests {
             assert!(known, "{} = {}", e.key, e.value);
         }
         assert_eq!(file.strays().count(), 0);
-        file.set("draw_distance", "50%", larp_game::settings::Page::Picture);
+        file.set("draw_distance", "50%", "picture");
         assert_eq!(file.text(), theirs.replace("70%", "50%"));
         // The names from before.
         let mut all = opts("lod_scale = 2\ndraw_scale = 50%\n");

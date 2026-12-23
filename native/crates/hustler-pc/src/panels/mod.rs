@@ -16,7 +16,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use hustler_input::{mnk, pad};
+use hustler_input::{Asked, mnk, pad};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VSC_TO_VK_EX, MapVirtualKeyW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP};
 
@@ -90,6 +90,27 @@ pub fn open() -> bool {
     OPEN.load(Relaxed)
 }
 
+fn open_or_close() {
+    OPEN.fetch_xor(true, Relaxed);
+    tell(Event::Changed);
+}
+
+fn more_figures() {
+    FIGURES.store((FIGURES.load(Relaxed) + 1) % 3, Relaxed);
+    tell(Event::Changed);
+}
+
+/// Does what the player asked with a pad.
+pub(crate) fn asked(what: Asked) {
+    match what {
+        // (Without the thread nobody would close it again.)
+        Asked::Menu if THREAD.get().is_some() => open_or_close(),
+        Asked::Figures => more_figures(),
+        Asked::FirstPerson => settings::change_first_person(),
+        Asked::Menu | Asked::Screenshot | Asked::Trainer(_) => tracing::warn!("panels: {what:?} was asked for, which is not here"),
+    }
+}
+
 /// What lies over a picture of this size.
 pub(crate) fn over(size: [u32; 2]) -> Vec<Arc<Pane>> {
     let picture = u64::from(size[0]) << 32 | u64::from(size[1]);
@@ -115,15 +136,13 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
         (F1 | F9 | F10, WM_KEYUP | WM_SYSKEYUP) => true,
         (F9, _) if down => {
             if !again {
-                FIGURES.store((FIGURES.load(Relaxed) + 1) % 3, Relaxed);
-                tell(Event::Changed);
+                more_figures();
             }
             true
         }
         (F1 | F10, _) if down => {
             if !again {
-                OPEN.fetch_xor(true, Relaxed);
-                tell(Event::Changed);
+                open_or_close();
             }
             true
         }
@@ -473,6 +492,8 @@ mod tests {
         assert_eq!([which(0x10, 0x2a << 16), which(0x10, 0x36 << 16)], [0xa0, 0xa1]);
         // Without the thread nobody would close it again.
         assert!([0x70, 0x79].iter().all(|&key| !message(WM_KEYDOWN, key, 0)) && !open());
+        asked(Asked::Menu);
+        assert!(!open());
     }
 
     #[test]

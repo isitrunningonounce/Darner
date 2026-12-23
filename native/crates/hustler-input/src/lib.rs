@@ -8,12 +8,14 @@
 //!
 //! No reading waits: whatever can take time (a pad that has gone, motors, looking for new pads) is a thread's of its own.
 
+mod chord_gate;
 mod controls_ini;
 mod engine;
 mod feedback;
 mod frame;
 mod generic;
 mod haptics;
+pub mod hotkeys;
 mod joined;
 mod keys;
 mod menumouse;
@@ -22,6 +24,7 @@ mod mouselook;
 mod native_actions;
 pub mod pad;
 pub mod pads;
+pub mod pad_bindings;
 mod playstation;
 #[cfg(test)]
 mod program_tests;
@@ -48,6 +51,20 @@ pub use vehicle::{AutoCenterMode, auto_center_hook_active};
 /// The one build of the game that this is made for (BLAKE3).
 const BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
 
+/// What the player asks of the program around the game with a pad or a key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// The menu opens or closes.
+    Menu,
+    /// The figures of how the game runs come or go.
+    Figures,
+    /// First or third person.
+    FirstPerson,
+    Screenshot,
+    /// One of the trainer's options, by its name.
+    Trainer(&'static str),
+}
+
 /// What the input needs from the program around it.
 pub struct Host {
     /// The game's program as it is mapped: the pictures of the prompts are changed through it.
@@ -59,12 +76,21 @@ pub struct Host {
     /// Pads, keys and mouse are kept from the game: a panel of ours has them. Nothing else may ever do that, no test either: whoever sits there can
     /// always take over. Asked once a frame and for every message.
     pub held_out: fn() -> bool,
+    /// Does what the player asked. On the thread that makes the frame, which it must not hold up.
+    pub ask: fn(Asked),
 }
 
 static HOST: OnceLock<Host> = OnceLock::new();
 
 fn held_out() -> bool {
     HOST.get().is_some_and(|host| (host.held_out)())
+}
+
+fn ask(what: Asked) {
+    tracing::debug!("input: the pad asks for {what:?}");
+    if let Some(host) = HOST.get() {
+        (host.ask)(what);
+    }
 }
 
 /// The number of the frame being made, and whether the world has been drawn.

@@ -79,7 +79,7 @@ impl File {
     /// `key = value` in place of the key's last line; a key the file does
     /// not have goes at the end of its section, a section it does not have
     /// at the end of the file.
-    pub(super) fn set(&mut self, key: &str, value: &str, page: Page) {
+    pub(super) fn set(&mut self, key: &str, value: &str, section: &str) {
         let line = format!("{key} = {value}");
         if let Some(i) = self
             .lines
@@ -89,7 +89,7 @@ impl File {
             self.lines[i] = line;
             return;
         }
-        let header = format!("[{}]", section(page));
+        let header = format!("[{section}]");
         match self.lines.iter().position(|l| l.trim() == header) {
             Some(start) => {
                 // After the section's last entry, or its header.

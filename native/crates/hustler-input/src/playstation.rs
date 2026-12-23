@@ -22,6 +22,7 @@ use crate::pad::{
     A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER,
     RIGHT_STICK, UP, VIEW, X, Y,
 };
+use crate::hotkeys::{CREATE, GUIDE, MISC, PADDLE_L1, PADDLE_L2, PADDLE_R1, PADDLE_R2, TOUCHPAD, create_is_select};
 
 const SONY: u16 = 0x054C;
 /// The DualShock 4 wireless adapter: a USB device that sends the USB
@@ -588,12 +589,22 @@ const BUTTONS: [(usize, u8, u32); 11] = [
     (0, 0x80, Y), // triangle
     (1, 0x01, LEFT_SHOULDER),
     (1, 0x02, RIGHT_SHOULDER),
-    (1, 0x10, VIEW), // create
+    (1, 0x10, CREATE), // create: not the game's View (`crate::hotkeys`)
     (1, 0x20, MENU), // options
     (1, 0x40, LEFT_STICK),
     (1, 0x80, RIGHT_STICK),
-    (2, 0x02, VIEW), // touchpad click
+    (2, 0x02, VIEW | TOUCHPAD), // touchpad click
 ];
+
+/// The buttons in the third button byte that no console pad has. The PS button on both pads; on the DualSense's full reports also mute and a
+/// DualSense Edge's Fn (0x10 left, 0x20 right) and back buttons (0x40 left, 0x80 right), which a plain DualSense leaves at 0. The other reports count
+/// in the byte's upper six bits.
+fn extra_buttons(pad: Sony, report_id: u8, bluetooth: bool, byte: u8) -> u32 {
+    let full = matches!((pad, report_id, bluetooth), (Sony::DualSense, 0x01, false) | (Sony::DualSense, 0x31, true));
+    let known = [(0x01, GUIDE), (0x04, MISC), (0x10, PADDLE_L2), (0x20, PADDLE_R2), (0x40, PADDLE_L1), (0x80, PADDLE_R1)];
+    let there = &known[..if full { known.len() } else { 1 }];
+    there.iter().filter(|(mask, _)| byte & mask != 0).fold(0, |all, (_, bit)| all | bit)
+}
 
 /// Offsets of `(sticks, triggers, buttons)` inside a Sony HID input report.
 fn report_offsets(pad: Sony, report_id: u8, bluetooth: bool) -> Option<(usize, usize, usize)> {
@@ -623,7 +634,7 @@ fn raw_clicks(pad: Sony, report: &[u8], bluetooth: bool) -> (bool, bool) {
 }
 
 /// Applies a split-click right-half override (`VIEW` -> `MENU`) while keeping
-/// `VIEW` set if Create/Share is held simultaneously.
+/// `VIEW` set if Create/Share is held simultaneously and gives it too.
 fn apply_split_click(state: &mut PadState, create_held: bool) {
     if !create_held {
         state.buttons &= !VIEW;
@@ -649,11 +660,12 @@ pub(super) fn parse(pad: Sony, report: &[u8], bluetooth: bool) -> Option<PadStat
     let bytes = &report[buttons..buttons + 3];
     // 0 to 255 with 128 centred; down is positive on the pad, up here.
     let axis = |v: u8| ((f32::from(v) - 127.5) / 127.5).clamp(-1.0, 1.0);
+    let mut pressed = BUTTONS.iter().filter(|&&(byte, mask, _)| bytes[byte] & mask != 0).fold(hat(bytes[0]), |all, &(_, _, bit)| all | bit);
+    if pressed & CREATE != 0 && create_is_select() {
+        pressed |= VIEW;
+    }
     Some(PadState {
-        buttons: BUTTONS
-            .iter()
-            .filter(|&&(byte, mask, _)| bytes[byte] & mask != 0)
-            .fold(hat(bytes[0]), |all, &(_, _, bit)| all | bit),
+        buttons: pressed | extra_buttons(pad, report[0], bluetooth, bytes[2]),
         left_trigger: f32::from(report[triggers]) / 255.0,
         right_trigger: f32::from(report[triggers + 1]) / 255.0,
         left_x: axis(report[sticks]),
@@ -1612,7 +1624,7 @@ mod host {
                             now,
                         );
                         if out.click_as_menu {
-                            apply_split_click(&mut state, create_held);
+                            apply_split_click(&mut state, create_held && crate::hotkeys::create_is_select());
                         }
                         if out.clear_pulse {
                             pulse_update = Some(None);
@@ -1882,7 +1894,7 @@ mod tests {
         report[7] = 0x02; // touchpad click
         report[8] = 128; // L2 halfway
         let pad = parse(Sony::DualSense, &report, true).unwrap();
-        assert_eq!(pad.buttons, B | DOWN | VIEW);
+        assert_eq!(pad.buttons, B | DOWN | VIEW | TOUCHPAD);
         assert!((pad.left_trigger - 0.5).abs() < 0.01);
     }
 
@@ -1925,7 +1937,7 @@ mod tests {
         full.resize(78, 0);
         let pad = parse(Sony::DualSense, &full, true).unwrap();
         assert_eq!(pad, parse(Sony::DualSense, &usb, false).unwrap());
-        assert_eq!(pad.buttons, Y | LEFT_STICK | VIEW);
+        assert_eq!(pad.buttons, Y | LEFT_STICK | VIEW | TOUCHPAD);
         assert_eq!(
             (pad.left_x, pad.left_y, pad.right_x, pad.right_y),
             (1.0, -1.0, -1.0, -1.0)
@@ -1939,6 +1951,16 @@ mod tests {
     }
 
     #[test]
+    fn the_buttons_no_console_pad_has_are_read_where_they_are() {
+        let usb = |third| dualsense_usb([128; 4], [0; 2], [8, 0, third]);
+        let read = |third| parse(Sony::DualSense, &usb(third), false).unwrap().buttons;
+        assert_eq!([0x01, 0x04, 0x10, 0x20, 0x40, 0x80].map(read), [GUIDE, MISC, PADDLE_L2, PADDLE_R2, PADDLE_L1, PADDLE_R1]);
+        let short = [0x01, 128, 128, 128, 128, 8, 0, 0xfd, 0, 0];
+        assert_eq!(parse(Sony::DualSense, &short, true).unwrap().buttons, GUIDE, "the rest counts reports");
+        assert_eq!(parse(Sony::DualShock4, &short, true).unwrap().buttons, GUIDE);
+    }
+
+    #[test]
     fn a_dualshock_4_reads_on_usb_and_bluetooth() {
         let mut usb = vec![0u8; 64];
         usb[0] = 0x01;
@@ -1949,7 +1971,7 @@ mod tests {
         usb[8] = 0;
         usb[9] = 255;
         let pad = parse(Sony::DualShock4, &usb, false).unwrap();
-        assert_eq!(pad.buttons, B | RIGHT | VIEW | RIGHT_STICK);
+        assert_eq!(pad.buttons, B | RIGHT | VIEW | TOUCHPAD | CREATE | RIGHT_STICK);
         assert_eq!(
             (pad.right_x, pad.right_y, pad.right_trigger),
             (1.0, 1.0, 1.0)

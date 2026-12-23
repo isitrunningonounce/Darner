@@ -9,9 +9,12 @@ use std::time::{Duration, Instant};
 
 use crate::joined::{AutoHid, MotorTarget, any_pressed, joined_input, select_host_pads};
 use crate::keys::{self, Kept, Keys};
-use crate::pad::{LastInput, OURS, PADS, PadState, fallback, note_input, with_keys};
+use crate::chord_gate::Gate;
+use crate::hotkeys::{Hotkeys, OURS};
+use crate::pad::{LastInput, PADS, PadState, fallback, note_input, with_keys};
+use crate::pad_bindings::Router;
 use crate::script::Scripted;
-use crate::{menumouse, mnk, pads, playstation, rumble};
+use crate::{Asked, menumouse, mnk, pads, playstation, rumble};
 
 /// The game's window is in front. Until a frame has looked it counts as if it were.
 static FOCUSED: AtomicBool = AtomicBool::new(true);
@@ -29,7 +32,7 @@ pub(crate) struct Shown {
 }
 
 static SHOWN: Mutex<Shown> = Mutex::new(Shown { pad: PadState::REST, before: 0 });
-/// What all pads together read, also while something of ours has the input.
+/// What all pads together read, also while something of ours has the input, after the player's bindings of their buttons.
 static PADS_NOW: Mutex<PadState> = Mutex::new(PadState::REST);
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -94,6 +97,9 @@ struct Reader {
     motors: Vec<MotorTarget>,
     /// A pad was used: from then on a keyboard without bindings is a keyboard, and no stand-in for a pad.
     pad_used: bool,
+    hotkeys: Hotkeys,
+    bound: Router,
+    gate: Gate,
     buttons: Kept,
     keys: Kept,
     /// Something of ours had the input in the frame before.
@@ -119,6 +125,9 @@ impl Reader {
             reports: Vec::new(),
             motors: Vec::new(),
             pad_used: false,
+            hotkeys: Hotkeys::from_env(),
+            bound: Router::default(),
+            gate: Gate::default(),
             buttons: Kept::default(),
             keys: Kept::default(),
             out: false,
@@ -148,6 +157,21 @@ impl Reader {
         Pads { all: joined_input(mode, &pads, hid), used }
     }
 
+    /// What the pads' buttons do that is not the game's, and what is left of them for it or for a panel of ours (`out`).
+    fn asks(&mut self, out: bool, mut pad: PadState, now: Instant) -> (PadState, Vec<Asked>) {
+        let mut asked = Vec::new();
+        self.hotkeys.step(&mut pad, &mut asked);
+        self.bound.turn(&mut pad, out, now, &mut asked);
+        if self.gate.step(&mut pad, now) {
+            asked.push(Asked::Menu);
+        }
+        pad.buttons &= !OURS;
+        if out {
+            asked.retain(|asked| *asked != Asked::FirstPerson);
+        }
+        (pad, asked)
+    }
+
     /// The game's part of what the pads read, nothing while something of ours has the input (`out`).
     fn game_pad(&mut self, out: bool, all: PadState) -> PadState {
         let buttons = self.buttons.pass_buttons(out, all.buttons & !OURS);
@@ -170,8 +194,8 @@ pub(crate) fn next() -> Keys {
     FOCUSED.store(focused, Relaxed);
     THE_GAMES.store(focused && !out, Relaxed);
 
-    let mut reader = lock(&READER);
-    let reader = reader.get_or_insert_with(|| Reader::new(None));
+    let mut guard = lock(&READER);
+    let reader = guard.get_or_insert_with(|| Reader::new(None));
     if let Some(script) = &mut reader.script {
         script.advance(Instant::now(), made, world);
     }
@@ -179,6 +203,7 @@ pub(crate) fn next() -> Keys {
     let now = reader.began.elapsed().as_micros() as u64;
     let Pads { all, used } = reader.pads(playstation::mode(), focused, now, playstation::pads_into);
     rumble::route(&reader.motors);
+    let (all, asked) = reader.asks(out, all, Instant::now());
     *lock(&PADS_NOW) = all;
     if let Some(input) = used
         && !out
@@ -213,6 +238,8 @@ pub(crate) fn next() -> Keys {
         note_input(LastInput::KeyboardMouse);
     }
     lock(&SHOWN).next(with_keys(pad, &typed));
+    drop(guard);
+    asked.into_iter().for_each(crate::ask);
     keyboard
 }
 
@@ -319,6 +346,27 @@ mod tests {
         assert_eq!(reader.game_pad(false, with(B)), stick);
         assert_eq!(reader.game_pad(false, stick), stick);
         assert_eq!(reader.game_pad(false, with(B)), with(B));
+    }
+
+    #[test]
+    fn a_pads_combination_opens_the_menu_and_the_game_sees_none_of_it() {
+        use crate::hotkeys::{CREATE, TOUCHPAD};
+        use crate::pad::{MENU, VIEW};
+        let mut reader = Reader::new(None);
+        let begin = Instant::now();
+        let mut at = |ms, out, buttons| {
+            let (pad, asked) = reader.asks(out, PadState { buttons, ..PadState::REST }, begin + Duration::from_millis(ms));
+            (pad.buttons, asked)
+        };
+        assert_eq!(at(0, false, VIEW), (0, vec![]));
+        assert_eq!(at(16, false, VIEW | MENU | A), (A, vec![Asked::Menu]));
+        assert_eq!(at(32, true, VIEW | MENU), (0, vec![]));
+        assert_eq!(at(48, true, 0), (0, vec![]));
+        assert_eq!(at(500, true, CREATE | MENU), (0, vec![Asked::Menu]), "it closes it too");
+        assert_eq!(at(600, false, 0), (0, vec![]));
+        assert_eq!(at(700, false, CREATE | TOUCHPAD | VIEW), (0, vec![Asked::FirstPerson]));
+        at(800, true, 0);
+        assert_eq!(at(900, true, CREATE | TOUCHPAD | VIEW), (0, vec![]), "not behind the menu");
     }
 
     #[test]
