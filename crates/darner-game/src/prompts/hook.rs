@@ -130,6 +130,7 @@ fn choice_code(style: Option<Style>) -> u8 {
         Some(Style::KeyCaps) => 1,
         Some(Style::PlayStation) => 2,
         Some(Style::DrivingKeyCaps) => 3,
+        Some(Style::MenuKeyCaps) => 4,
     }
 }
 
@@ -146,6 +147,9 @@ fn log_choice(style: Option<Style>) {
         }
         Some(Style::DrivingKeyCaps) => {
             tracing::info!("prompts: the title loads the icon movie with key caps for the wheel");
+        }
+        Some(Style::MenuKeyCaps) => {
+            tracing::info!("prompts: the title loads the icon movie with key caps for its menus");
         }
     }
 }
@@ -430,7 +434,8 @@ fn redrawn(
         if refused_before(&kept) {
             return Ok(None);
         }
-        if kept.drawn.len() >= MOST_DRAWN {
+        // (Each movie is kept once per redrawn look.)
+        if kept.drawn.len() >= MOST_DRAWN * (LOOKS.len() - 1) {
             drop(kept);
             warn_once(Warning::TooManyMovies);
             return Ok(None);
@@ -463,6 +468,10 @@ fn redrawn(
                 Style::DrivingKeyCaps => tracing::info!(
                     bytes = redrawn.len(),
                     "prompts: key caps for the wheel drawn into the icon movie"
+                ),
+                Style::MenuKeyCaps => tracing::info!(
+                    bytes = redrawn.len(),
+                    "prompts: key caps for the menus drawn into the icon movie"
                 ),
             }
             return Ok(Some(redrawn));
@@ -692,6 +701,7 @@ fn look_index(style: Option<Style>) -> usize {
         Some(Style::KeyCaps) => 1,
         Some(Style::PlayStation) => 2,
         Some(Style::DrivingKeyCaps) => 3,
+        Some(Style::MenuKeyCaps) => 4,
     }
 }
 
@@ -947,7 +957,7 @@ mod tests {
     }
 
     /// What the test's pick gives: 0 the title's own, 1 key caps, 2
-    /// PlayStation symbols, 3 key caps for the wheel.
+    /// PlayStation symbols, 3 key caps for the wheel, 4 for the menus.
     static WANTED: AtomicU8 = AtomicU8::new(1);
 
     fn want(style: Option<Style>) {
@@ -956,6 +966,7 @@ mod tests {
             Some(Style::KeyCaps) => 1,
             Some(Style::PlayStation) => 2,
             Some(Style::DrivingKeyCaps) => 3,
+            Some(Style::MenuKeyCaps) => 4,
         };
         WANTED.store(code, Ordering::Relaxed);
     }
@@ -973,11 +984,12 @@ mod tests {
         assert!(
             CHOICE
                 .set(Choice {
-                    styles: vec![Style::KeyCaps, Style::PlayStation, Style::DrivingKeyCaps],
+                    styles: vec![Style::KeyCaps, Style::PlayStation, Style::DrivingKeyCaps, Style::MenuKeyCaps],
                     pick: Box::new(|| match WANTED.load(Ordering::Relaxed) {
                         1 => Some(Style::KeyCaps),
                         2 => Some(Style::PlayStation),
                         3 => Some(Style::DrivingKeyCaps),
+                        4 => Some(Style::MenuKeyCaps),
                         _ => None,
                     }),
                 })
@@ -1077,6 +1089,7 @@ mod tests {
             (None, 0),
             (Some(Style::PlayStation), 2),
             (Some(Style::DrivingKeyCaps), 3),
+            (Some(Style::MenuKeyCaps), 4),
             (Some(Style::KeyCaps), 1),
         ] {
             want(style);

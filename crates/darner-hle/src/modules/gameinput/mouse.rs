@@ -3154,6 +3154,16 @@ pub fn at_the_wheel() -> bool {
     AT_WHEEL.load(Ordering::Relaxed)
 }
 
+/// Whether a menu of the title's took the mouse at the last read of the keys: a click there
+/// is confirm or back (`crate::mousehook::menumouse`), never a trigger.
+static MENU_TAKES_MOUSE: AtomicBool = AtomicBool::new(false);
+
+/// Whether a menu of the title's takes the mouse now: the key caps of the triggers name their
+/// keys then, not the mouse buttons.
+pub fn menu_takes_mouse() -> bool {
+    MENU_TAKES_MOUSE.load(Ordering::Relaxed)
+}
+
 /// Whether keyboard driving is asked for (`keyboard_driving`,
 /// `DARNER_KEYBOARD_DRIVING`; on by default in Classic PC). `crate::vehicle::keyboard_driving`
 /// says whether it is on.
@@ -4765,7 +4775,11 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         crate::vehicle::Seat::None
     };
     let driving = crate::vehicle::keyboard_driving() && seat == crate::vehicle::Seat::Driver;
-    AT_WHEEL.store(driving && (cfg.darner.is_some() || !crate::mousehook::is_menu_or_paused()), Ordering::Relaxed);
+    let title_menu = crate::mousehook::is_menu_or_paused();
+    AT_WHEEL.store(driving && (cfg.darner.is_some() || !title_menu), Ordering::Relaxed);
+    // (As the window's messages have it, `title_ui` there.)
+    let menu_mouse = crate::mousehook::menumouse::enabled() || (cfg.darner.is_some() && darner::native_mouse());
+    MENU_TAKES_MOUSE.store(menu_mouse && title_menu && !map_open && !crate::settings::is_open(), Ordering::Relaxed);
     let flying = cfg.flight.any() && seat == crate::vehicle::Seat::AircraftPilot;
     let flight_mouse = flying && captured && !map_open && FLIGHT_MOUSE.load(Ordering::Relaxed);
 
