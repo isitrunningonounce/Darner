@@ -2507,7 +2507,8 @@ fn host_texture(
     };
     let pooled = std::cell::Cell::new(false);
     let in_pool = if at != 0 { crate::poolheap::texture(at, &plain) } else { None };
-    // RRB (`crate::rrb`): a texture object that is no target or depth in the PC's memory.
+    // RRB (`crate::rrb`): a texture object that is no target or depth, nor written by shaders,
+    // in the PC's memory.
     let rrb = if in_pool.is_none() && crate::rrb::on() {
         // SAFETY: a plain query of a description of the host's layout.
         let bytes = unsafe { host.device.GetResourceAllocationInfo(0, &[plain]) }.SizeInBytes;

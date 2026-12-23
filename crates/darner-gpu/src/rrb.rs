@@ -14,6 +14,7 @@
 //! - the textures the title places and streams (`crate::texheap`'s fourth
 //!   pool, `d3d12ma/shim.cpp`): no new card heap past the line;
 //! - the title's texture objects that are neither render targets nor depth
+//!   and that no shader writes
 //!   (`crate::resource` `host_texture`, [`texture_heap`]);
 //! - the host copies of title memory (`crate::shadow`: `cardmem::may_place`
 //!   answers no past the line, and the copies take the PC's memory as on a
@@ -24,7 +25,11 @@
 //!   streamed, they paused a frame every few seconds on a 12 GB card with
 //!   nothing moved).
 //!
-//! What stays on the card: render targets, depth and their twins, ray
+//! What stays on the card: render targets, depth and their twins, the
+//! images compute shaders write (2026-12-23: a graphics option changed in
+//! play has the title make its frame's images again, the old ones still
+//! there, so past the line about 490 MB of them went to the PC's memory for
+//! the rest of the run: 30 to 1.6 fps on a 16 GB card), ray
 //! tracing's structures (they must lie in the card's memory), what binding
 //! and frames take, and frame generation's and the upscalers' own
 //! surfaces.
@@ -64,7 +69,7 @@ pub(crate) fn keep() -> u64 {
 /// What RRB moves besides the streamed textures, for its counts.
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
-    /// The title's texture objects that are no targets and no depth.
+    /// The title's texture objects that are no targets, no depth and not written by shaders.
     Texture = 0,
     /// Streamed geometry's buffers.
     Geometry = 1,
@@ -139,11 +144,13 @@ fn heap_for(kind: Kind, bytes: u64) -> Option<D3D12_HEAP_PROPERTIES> {
 }
 
 /// The heap for a texture object of `flags` (D3D12 resource flags) and
-/// `bytes`: `None` for render targets and depth, which stay on the card.
+/// `bytes`: `None` for render targets, depth and what shaders write, which
+/// stay on the card.
 pub(crate) fn texture_heap(flags: u32, bytes: u64) -> Option<D3D12_HEAP_PROPERTIES> {
     const TARGET: u32 = 1;
     const DEPTH: u32 = 2;
-    if flags & (TARGET | DEPTH) != 0 {
+    const UNORDERED: u32 = 4;
+    if flags & (TARGET | DEPTH | UNORDERED) != 0 {
         return None;
     }
     heap_for(Kind::Texture, bytes)
@@ -199,8 +206,8 @@ pub(crate) fn say_on() {
                 keep_mb = keep(),
                 line_mb = crate::cardmem::rrb_line().map_or(0, |l| l >> 20),
                 "Reverse ReBAR: on: past its line under the card's budget, streamed textures, texture objects that are \
-                 no targets or depth, copies of title memory and then geometry go to the PC's memory while it keeps \
-                 this much free; targets, depth and ray tracing stay on the card"
+                 no targets or depth and that no shader writes, copies of title memory and then geometry go to the PC's memory while it keeps \
+                 this much free; targets, depth, images shaders write and ray tracing stay on the card"
             );
         });
     }

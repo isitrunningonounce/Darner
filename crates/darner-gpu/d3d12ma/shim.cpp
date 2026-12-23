@@ -23,7 +23,7 @@
 // the texture, whoever held it last.
 //
 // Reverse ReBAR (`DARNER_RRB`, off by default): a fourth pool whose heaps are in the PC's memory, not
-// the card's, for textures that are no targets. A texture that finds no room in the card's heaps
+// the card's, for textures that are no targets and that no shader writes. A texture that finds no room in the card's heaps
 // while no new card heap may be made (the use at Reverse ReBAR's line, `crate::cardmem` `rrb_room`)
 // goes there, so the card's use stays under that line; once the pool is full, textures take the
 // card's heaps as without it.
@@ -49,7 +49,7 @@ static const GUID PIECE = { 0x5c2e8e1b, 0x93f4, 0x4b0c, { 0xa6, 0xd1, 0x3e, 0x7f
 struct Heaps {
     D3D12MA::Allocator* allocator;
     // [0] textures that are no targets, [1] targets, [2] textures placed on 4 KiB (no targets),
-    // [3] RRB's textures in the PC's memory (no targets; null when RRB is off or refused).
+    // [3] RRB's textures in the PC's memory (no targets, none that shaders write; null when RRB is off or refused).
     D3D12MA::Pool* pools[4];
     UINT64 block;
     // The bytes of the pieces taken in each heap of the pools, and the heap's pool.
@@ -285,7 +285,9 @@ static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DE
         in.CustomPool = heaps->pools[pool];
         in.Flags = grow ? D3D12MA::ALLOCATION_FLAG_NONE : D3D12MA::ALLOCATION_FLAG_NEVER_ALLOCATE;
         hr = heaps->allocator->AllocateMemory(&in, info, &allocation);
-        if (FAILED(hr) && !grow && !target && heaps->pools[3]) {
+        // (One that shaders write stays on the card: `rrb::texture_heap`.)
+        const bool written = (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) != 0;
+        if (FAILED(hr) && !grow && !target && !written && heaps->pools[3]) {
             // Reverse ReBAR: no room in the card's heaps and no new one may be made: the PC's memory.
             D3D12MA::ALLOCATION_DESC ram = {};
             ram.CustomPool = heaps->pools[3];
