@@ -284,9 +284,9 @@ thread_local! {
 /// `DARNER_FAST_FP` (on; `0` or `off` turns it off, [`on_by_default`]): the fast float
 /// lowering. LLVM `fast` flags on 32-bit float sums, differences, products and quotients
 /// outside the strict cone (`bitcode/fastfp.rs`: position, depth, layer and viewport
-/// index, clip and cull outputs, NaN and infinity tests, quotients, values that may be
-/// infinite); a 16-bit narrowing as the host's one conversion; float `max`/`min` without
-/// the test that orders -0 below +0; `med3` as a clamp or a median without the NaN rule;
+/// index, clip and cull outputs, quotients, values that may be infinite; not what the
+/// title's class tests read, which are compares of the bits); a 16-bit narrowing as the
+/// host's one conversion; float `max`/`min` without the test that orders -0 below +0; `med3` as a clamp or a median without the NaN rule;
 /// sine and cosine without the exact zeros; a legacy multiply as a plain product where the
 /// program tests no float class and no factor may be infinite (`lower.rs`). With `0`,
 /// every translation is as it was before the switch. Part of the translation: the shader
@@ -302,9 +302,9 @@ pub(crate) fn fast_fp() -> bool {
 
 /// `DARNER_CLASS_CONE` (on; `0` off, [`on_by_default`]), with [`fast_fp`]: in a program that
 /// tests a float's class, a legacy multiply keeps its rule only where such a test, or an output
-/// that must stay exact, reads what it gives; elsewhere it is the plain product other programs
-/// have. And where one factor alone may be infinite, only the other is compared with zero, in
-/// every program (`bitcode/fastfp.rs` `relax_products`). In [`crate::SWITCHES`].
+/// that must stay exact, reads what it gives, or where the program itself can make a factor
+/// infinite or the sign of a zero matter; elsewhere it is the plain product. And where one
+/// factor alone may be infinite, only the other is compared with zero, in every program (`bitcode/fastfp.rs` `relax_products`). In [`crate::SWITCHES`].
 pub(crate) fn class_cone() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     fast_fp() && *ON.get_or_init(|| on_by_default(std::env::var("DARNER_CLASS_CONE").ok().as_deref()))
