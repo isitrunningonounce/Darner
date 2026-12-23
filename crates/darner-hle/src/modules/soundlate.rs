@@ -1,6 +1,6 @@
 //! One log line when the sound work of ours falls behind, so that a player's
 //! log tells which part of it did when sound crackles: the XMA decoder's
-//! passes, how long a voice with input waited for its next block with an empty
+//! rounds, how long a voice with input waited for its next block with an empty
 //! output ring, Opus decoding or the reverb (both run inside the title's call).
 //!
 //! At most one line in [`EVERY_MS`], and none while everything is in time.
@@ -14,8 +14,8 @@ const EVERY_MS: u64 = 30_000;
 /// What is timed, with how long one may take before it counts as late.
 #[derive(Clone, Copy)]
 pub(super) enum Part {
-    /// One pass of the decoder thread over every voice. A 256-byte output
-    /// block lasts 2.7 ms at 48 kHz mono, and a ring holds several.
+    /// One round of the decoder thread: at most one 256-byte output block for
+    /// each voice, which lasts 2.7 ms at 48 kHz mono; a ring holds several.
     Xma,
     /// A voice's output ring empty (just enabled, or all of it read) until its
     /// next block is there, with input to decode all along.
@@ -29,7 +29,8 @@ pub(super) enum Part {
 impl Part {
     const fn late_us(self) -> u64 {
         match self {
-            Self::Xma | Self::Refill => 8_000,
+            Self::Xma => 4_000,
+            Self::Refill => 8_000,
             Self::Opus | Self::Reverb => 2_000,
         }
     }
