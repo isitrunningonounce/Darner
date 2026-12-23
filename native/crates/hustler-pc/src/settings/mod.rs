@@ -56,6 +56,8 @@ struct State {
     path: PathBuf,
     /// Why nothing of what stands in the file counts.
     unread: Option<String>,
+    /// What was turned off because the card was lost with it, and what to say of that.
+    turned_off: Option<(&'static str, String)>,
     opts: Vec<Opt>,
     /// The size of the pictures the engine makes, once its first settings are current.
     output: Option<(u32, u32)>,
@@ -253,18 +255,52 @@ pub fn load(path: PathBuf) {
     };
     let file = file::File::parse(&text);
     hustler_input::pad_bindings::load(file.entries().map(|e| (e.key, e.value)));
-    let opts = options(&path, &file);
+    let mut opts = options(&path, &file);
+    let turned_off = without_what_lost_the_card(&path, &mut opts);
     let set = opts.iter().filter(|o| o.value().is_some());
     let (later, now): (Vec<_>, Vec<_>) = set.partition(|o| idle(o.def));
     let [now, later] = [now, later].map(|some| some.into_iter().filter_map(|o| Some((o.def.key, o.text(o.value()?)))).collect::<Vec<_>>());
     crate::session::settings(&path, &now, &later, opts.len());
     opts.iter().for_each(tell);
-    *state() = Some(State { path, unread, opts, output: None, changed: Vec::new() });
+    *state() = Some(State { path, unread, turned_off, opts, output: None, changed: Vec::new() });
 }
 
 /// What the player should know of the file.
 pub(crate) fn trouble() -> Option<String> {
-    state().as_ref()?.unread.clone()
+    let guard = state();
+    let s = guard.as_ref()?;
+    s.unread.clone().or_else(|| s.turned_off.as_ref().map(|(_, said)| said.clone()))
+}
+
+/// Beside the settings: the option the card was lost with, for the next start.
+fn loss(path: &Path) -> PathBuf {
+    path.with_file_name("lost-with.txt")
+}
+
+/// The card's device is gone, and this option, which is on, may be why: the next start turns it off. (The program ends now.)
+pub(crate) fn off_after_loss(key: &str) {
+    // (Whoever has the settings now may never give them back.)
+    let Some(path) = STATE.try_lock().ok().and_then(|s| s.as_ref().map(|s| loss(&s.path))) else { return };
+    match std::fs::write(&path, key) {
+        Ok(()) => tracing::warn!("settings: the card was lost with {key} on: the next start turns it off"),
+        Err(e) => tracing::warn!("settings: the card was lost with {key} on, which the next start does not know: {e}"),
+    }
+}
+
+/// Turns off what the last run lost the card with, in the file too: which, and what to say of it.
+fn without_what_lost_the_card(path: &Path, opts: &mut [Opt]) -> Option<(&'static str, String)> {
+    let key = std::fs::read_to_string(loss(path)).ok()?;
+    if let Err(e) = std::fs::remove_file(loss(path)) {
+        tracing::warn!("settings: {} stays: {e}", loss(path).display());
+    }
+    let o = opts.iter_mut().find(|o| o.def.key == key.trim() && o.value() != Some(0.0) && o.value().is_some())?;
+    o.pick = choice(o.def, "off")?;
+    let said = format!("{} is off: the graphics card stopped with it on in the last run. You can turn it on again here.", o.def.label);
+    tracing::warn!("settings: {said}");
+    if let Err(e) = keep(path, o.def, "off") {
+        tracing::warn!("settings: {} = off is not kept: {e}", o.def.key);
+    }
+    Some((o.def.key, said))
 }
 
 // ---- What is ours -------------------------------------------------------------------------------------------------------------------------
@@ -447,6 +483,7 @@ fn take(key: &str, pick: Option<usize>) -> Result<(PathBuf, &'static Setting), S
     }
     o.pick = pick;
     let def = o.def;
+    s.turned_off.take_if(|(of, _)| *of == key);
     tracing::info!("settings: {key} = {}", pick.map_or("default", |i| def.choices[i].text));
     tell(o);
     if def.target.in_block() && !matches!(def.when, When::Start(_)) {
@@ -903,7 +940,7 @@ mod tests {
                 b.put(0x638, Kind::Bool, 0.0);
             };
             fill();
-            let mut s = State { path: PathBuf::new(), unread: None, opts: opts("frame_rate = 60\ngrass_lod = default\n"), output: None, changed: Vec::new() };
+            let mut s = State { path: PathBuf::new(), unread: None, turned_off: None, opts: opts("frame_rate = 60\ngrass_lod = default\n"), output: None, changed: Vec::new() };
             opt(&mut s.opts, "draw_distance").env = Some(0.5);
             let said = applying(&mut s, b).unwrap();
             assert!(said.contains("frame_rate = 60 (it had 30)") && said.contains("the picture is 1920x1080"), "{said}");
@@ -921,7 +958,7 @@ mod tests {
             near(b.get(lod.0, lod.1), 0.5);
             assert_eq!(b.get(height_at, Kind::U32), 1080.0);
             // As large as the interface's picture: it needs none.
-            let mut s = State { path: PathBuf::new(), unread: None, opts: opts(""), output: None, changed: Vec::new() };
+            let mut s = State { path: PathBuf::new(), unread: None, turned_off: None, opts: opts(""), output: None, changed: Vec::new() };
             b.put(width_at, Kind::U32, 3840.0);
             b.put(height_at, Kind::U32, 2160.0);
             assert!(applying(&mut s, b).unwrap().ends_with("the picture is 3840x2160"));
@@ -944,7 +981,7 @@ mod tests {
         put("frame_rate", 30.0);
         put("object_detail_distance", 1.0);
         put("small_cull_threshold", 1.0);
-        let mut s = State { path: PathBuf::new(), unread: None, opts: opts("frame_rate = 60\n"), output: Some((2560, 1440)), changed: Vec::new() };
+        let mut s = State { path: PathBuf::new(), unread: None, turned_off: None, opts: opts("frame_rate = 60\n"), output: Some((2560, 1440)), changed: Vec::new() };
         // SAFETY: as above.
         let turn = |s: &mut State| unsafe { changing(s, block) };
         // (What the engine had by itself is known from its first settings.)
@@ -980,6 +1017,29 @@ mod tests {
         }
         // Each choice's word is the letter of its number.
         assert!(["dlss_preset", "rr_preset"].iter().flat_map(|k| of(k).choices.iter().map(move |c| (k, c))).all(|(k, c)| meant(of(k), c.text) == Some(c.value)));
+    }
+
+    #[test]
+    fn what_the_card_was_lost_with_is_off_at_the_next_start_and_only_then() {
+        let at = std::env::temp_dir().join(format!("hustler-lost-{}", std::process::id()));
+        std::fs::create_dir_all(&at).unwrap();
+        let path = at.join("settings.ini");
+        std::fs::write(&path, "neural_rendering = on\nvignette = on\n").unwrap();
+        let start = || {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let mut opts = options(&path, &file::File::parse(&text));
+            let off = without_what_lost_the_card(&path, &mut opts);
+            (off.map(|(key, _)| key), opts.iter().find(|o| o.def.key == "neural_rendering").unwrap().value())
+        };
+        assert_eq!(start(), (None, Some(1.0)));
+        std::fs::write(loss(&path), "neural_rendering").unwrap();
+        assert_eq!(start(), (Some("neural_rendering"), Some(0.0)));
+        // The file has it, and the player may turn it on again.
+        assert_eq!(start(), (None, Some(0.0)));
+        keep(&path, SETTINGS.iter().find(|d| d.key == "neural_rendering").unwrap(), "on").unwrap();
+        assert_eq!(start(), (None, Some(1.0)));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("vignette = on"));
+        std::fs::remove_dir_all(&at).unwrap();
     }
 
     #[test]

@@ -597,6 +597,7 @@ the engine's picture before the interface and the panels are laid over it; its a
 place. It needs the frame's depth and movements: they are copied where the engine calls its upscaler (`neural::copied`, `neural::recorded`), so there is
 nothing for it while the engine's own upscaler makes the picture. NVIDIA's `nvngx_dlssnr.dll` is the player's: it is looked for (`render/nvidia_files.rs`)
 where `LARP_DLSS_PATH` says, in `dlss` beside the program, beside the program, and in the folder `darner get-dlss` fills; a signed one goes first.
+If the card's device is lost after the model has worked, the next start turns the option off and says so in the log and the settings' menu. If file, card or driver will not do, the log has one line that says which, and the picture stays as it is.
 The file of the same name that Darner's releases come with is refused by NGX; Darner calls it past NGX, which this program does not.
 
 ### Panels

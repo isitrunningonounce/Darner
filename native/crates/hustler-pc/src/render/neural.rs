@@ -54,12 +54,23 @@ static NO_USE: AtomicBool = AtomicBool::new(false);
 pub(crate) fn ask(on: bool) {
     if ASKED.swap(on, Relaxed) != on {
         EPOCH.fetch_add(1, Relaxed);
+        WORKED.store(false, Relaxed);
         NO_USE.store(false, Relaxed);
     }
 }
 
 pub(crate) fn ask_part(part: f32) {
     PART.store(part.clamp(0.25, 1.0).to_bits(), Relaxed);
+}
+
+/// The model has worked since it was switched on.
+static WORKED: AtomicBool = AtomicBool::new(false);
+
+/// The card's device is gone. If the model had a part in this session, the next start is without it.
+pub(super) fn lost() {
+    if ASKED.load(Relaxed) && WORKED.load(Relaxed) {
+        crate::settings::off_after_loss("neural_rendering");
+    }
 }
 
 /// The driver's part of NGX, whether or not that has an upscaler for this card, and its function that says what it can do.
@@ -652,6 +663,7 @@ impl Session {
         };
         let out = written(device, key.size, seen)?;
         let feature = Feature::new(ngx, list, key.work).map_err(|said| why_not(able, ngx, &said))?;
+        WORKED.store(true, Relaxed);
         let made = Arc::new(Made { key, feature, between, out });
         self.made = Some(made.clone());
         (self.refused, self.last) = (None, None);
