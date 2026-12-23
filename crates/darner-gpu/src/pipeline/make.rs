@@ -258,7 +258,11 @@ impl Pending {
         // A pipeline made only for its blob, whose blob the warm manifest
         // names and is on disk, is passed over without being described
         // (`super::manifest`): no translation, no root signature.
-        let expected = if warming { super::manifest::expected(&self.key) } else { None };
+        // Not one with a shader of ours that changed since the manifest was written.
+        let warming_named = warming
+            && !(super::manifest::replaced_stale()
+                && self.shaders.iter().any(|s| crate::shader_replace::content(&s.container).is_some()));
+        let expected = if warming_named { super::manifest::expected(&self.key) } else { None };
         let decision = super::manifest::warm_decision(
             super::manifest::mode(),
             warming,
@@ -1856,6 +1860,7 @@ pub fn wait_until_all_made() {
              pipelines earlier runs drew with were made; the rest is made beside play"
         );
     } else {
+        super::manifest::replaced_done();
         tracing::info!(
             queued_at_its_start = waiting,
             ms,
@@ -2923,7 +2928,7 @@ fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
 /// on disk already (`super::blobs::unless_on_disk`), and lets it go. Whether
 /// it was made or its blob was there. Nothing of the run's queue, residency or
 /// manifest is touched: a preload's processes are not the game's.
-pub(super) fn make_for_preload(p: &Pending) -> bool {
+pub(super) fn make_for_preload(p: &Pending, names: &mut Vec<(String, Option<String>, bool)>) -> bool {
     if let Some(why) = left_out(&p.shaders) {
         tracing::info!(pipeline = %p.key, reason = why, "pipeline: left out");
         return false;
@@ -2934,6 +2939,9 @@ pub(super) fn make_for_preload(p: &Pending) -> bool {
         None => HostPipeline::new(&p.shaders, p.graphics.as_deref(), false),
         Some(base) => HostPipeline::new(&p.shaders, base.graphics.as_deref(), true),
     });
+    if made.is_some() || passed {
+        names.push((p.key.clone(), super::blobs::take_last_name(), super::samplers::take_run_own()));
+    }
     forget_described();
     // (Put off by the memory guard: not made; the preload's next pass makes it.)
     crate::memguard::take_deferred();

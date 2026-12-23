@@ -144,6 +144,19 @@ pub fn translator_id() -> String {
     hash.finalize().to_hex().to_string()
 }
 
+/// The set of translations this run uses: this translator's ([`translator_id`], with the rules by
+/// hash), or the older one's it was told to use ([`settled`]).
+pub(crate) fn set_id() -> [u8; 32] {
+    settled::older_id().unwrap_or_else(own_set_id)
+}
+
+fn own_set_id() -> [u8; 32] {
+    let mut hash = blake3::Hasher::new();
+    hash.update(translator_id().as_bytes());
+    hash.update(&darner_shader::revision::rules_identity());
+    *hash.finalize().as_bytes()
+}
+
 /// The translation of a console shader container, from the cache when
 /// there is one.
 pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {

@@ -10,7 +10,7 @@
 //! - The file's name holds what a player chooses and the PC has
 //!   (`pipeline::preload::settled_id`): a changed setting, card or driver has no set.
 //! - Its header holds what follows from the host once the device is made ([`host_facts`]) and
-//!   the converter's number: a set made for other limits, or by a converter below
+//!   the converter's number and the set's name (`super::own_set_id`): a set made for other limits, or by a converter below
 //!   `darner_shader::revision::OLDEST`, is not used.
 //! - A program the set does not name is translated as ever, and so is one of
 //!   `darner_shader::revision::NOT_OLDER`.
@@ -22,8 +22,8 @@ use std::sync::OnceLock;
 use darner_pipeline::Cache;
 use darner_shader::emit::Strips;
 
-const TAG: &[u8; 8] = b"DRNSET01";
-const HEADER: usize = 8 + 32 + 4;
+const TAG: &[u8; 8] = b"DRNSET02";
+const HEADER: usize = 8 + 32 + 4 + 32;
 const RECORD: usize = 16 + 32;
 /// The names a program's translations are kept under.
 pub(super) const IDS: [&str; 4] = ["shader.dxil", "shader-rooted.dxil", "shader-quad-mask.dxil", "shader-quad-mask-rooted.dxil"];
@@ -82,13 +82,13 @@ fn name_of(id: &str, strips: Strips, container: &blake3::Hash) -> [u8; 16] {
 }
 
 /// The set this run uses, if it was told to and the file is one for this host.
-fn set() -> Option<&'static Set> {
-    static SET: OnceLock<Option<Set>> = OnceLock::new();
+fn set() -> Option<&'static (Set, [u8; 32])> {
+    static SET: OnceLock<Option<(Set, [u8; 32])>> = OnceLock::new();
     SET.get_or_init(|| {
         let file = ASKED.get()?;
         let set = std::fs::read(file).ok().and_then(|bytes| decode(&bytes, &host_facts()));
         match &set {
-            Some(set) => tracing::info!(translations = set.len(), "kept shaders: this run uses the finished set of the version before; the new one is made beside play"),
+            Some((set, _)) => tracing::info!(translations = set.len(), "kept shaders: this run uses the finished set of the version before; the new one is made beside play"),
             None => tracing::warn!(file = %file.display(), "kept shaders: the finished set is not one for this PC; shaders are made anew"),
         }
         set
@@ -96,24 +96,26 @@ fn set() -> Option<&'static Set> {
     .as_ref()
 }
 
-/// Whether this run uses an older set: the warm manifest's names are another's then.
-pub(crate) fn running_older() -> bool {
-    set().is_some()
+/// The name of the older set this run uses (`super::set_id`).
+pub(super) fn older_id() -> Option<[u8; 32]> {
+    set().map(|(_, id)| *id)
 }
 
-fn decode(bytes: &[u8], facts: &[u8; 32]) -> Option<Set> {
+fn decode(bytes: &[u8], facts: &[u8; 32]) -> Option<(Set, [u8; 32])> {
     if !made_by(bytes).is_some_and(new_enough) || bytes[8..40] != facts[..] || (bytes.len() - HEADER) % RECORD != 0 {
         return None;
     }
     let records = bytes[HEADER..].chunks_exact(RECORD);
-    Some(records.map(|r| (r[..16].try_into().expect("16 bytes"), r[16..].try_into().expect("32 bytes"))).collect())
+    let set = records.map(|r| (r[..16].try_into().expect("16 bytes"), r[16..].try_into().expect("32 bytes"))).collect();
+    Some((set, bytes[44..HEADER].try_into().expect("32 bytes")))
 }
 
-fn encode(facts: &[u8; 32], converter: u32, set: &Set) -> Vec<u8> {
+fn encode(facts: &[u8; 32], converter: u32, id: &[u8; 32], set: &Set) -> Vec<u8> {
     let mut out = Vec::with_capacity(HEADER + set.len() * RECORD);
     out.extend(TAG);
     out.extend(facts);
     out.extend(converter.to_le_bytes());
+    out.extend(id);
     for (name, entry) in set {
         out.extend(name);
         out.extend(entry);
@@ -123,7 +125,7 @@ fn encode(facts: &[u8; 32], converter: u32, set: &Set) -> Vec<u8> {
 
 /// The older entry of `container`'s translation `id`, for a run that uses an older set.
 pub(super) fn entry(cache: &Cache, id: &str, strips: Strips, container: &[u8]) -> Option<PathBuf> {
-    let set = set()?;
+    let (set, _) = set()?;
     let hash = blake3::hash(container);
     let short = u64::from_be_bytes(hash.as_bytes()[..8].try_into().expect("8 bytes"));
     if darner_shader::revision::NOT_OLDER.contains(&short) {
@@ -148,7 +150,7 @@ pub(crate) fn write(file: &Path, containers: impl Iterator<Item = Vec<u8>>) -> s
         }
     }
     let temp = file.with_extension(format!("tmp-{}", std::process::id()));
-    std::fs::write(&temp, encode(&host_facts(), darner_shader::revision::CONVERTER, &set))?;
+    std::fs::write(&temp, encode(&host_facts(), darner_shader::revision::CONVERTER, &super::own_set_id(), &set))?;
     std::fs::rename(&temp, file).inspect_err(|_| {
         let _ = std::fs::remove_file(&temp);
     })?;
@@ -165,18 +167,18 @@ mod tests {
 
     #[test]
     fn a_set_reads_back() {
-        let bytes = encode(&[9; 32], darner_shader::revision::CONVERTER, &one());
-        assert_eq!(decode(&bytes, &[9; 32]), Some(one()));
+        let bytes = encode(&[9; 32], darner_shader::revision::CONVERTER, &[5; 32], &one());
+        assert_eq!(decode(&bytes, &[9; 32]), Some((one(), [5; 32])));
     }
 
     #[test]
     fn a_set_for_another_host_or_too_old_or_torn_is_refused() {
-        let good = encode(&[9; 32], darner_shader::revision::OLDEST, &one());
+        let good = encode(&[9; 32], darner_shader::revision::OLDEST, &[5; 32], &one());
         assert!(decode(&good, &[9; 32]).is_some());
         assert_eq!(decode(&good, &[8; 32]), None);
         assert_eq!(decode(&good[..good.len() - 1], &[9; 32]), None);
         assert_eq!(decode(&good[..20], &[9; 32]), None);
-        assert_eq!(decode(&encode(&[9; 32], darner_shader::revision::OLDEST - 1, &one()), &[9; 32]), None);
+        assert_eq!(decode(&encode(&[9; 32], darner_shader::revision::OLDEST - 1, &[5; 32], &one()), &[9; 32]), None);
         let mut other = good;
         other[0] ^= 1;
         assert_eq!(decode(&other, &[9; 32]), None);
@@ -201,9 +203,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = file(&dir, "00");
         assert!(!usable(&path));
-        std::fs::write(&path, b"DRNSET01").unwrap();
+        std::fs::write(&path, b"DRNSET02").unwrap();
         assert!(!usable(&path));
-        std::fs::write(&path, encode(&[0; 32], darner_shader::revision::CONVERTER, &one())).unwrap();
+        std::fs::write(&path, encode(&[0; 32], darner_shader::revision::CONVERTER, &[5; 32], &one())).unwrap();
         assert!(usable(&path));
         std::fs::remove_dir_all(dir).unwrap();
     }

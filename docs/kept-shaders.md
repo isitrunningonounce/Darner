@@ -25,6 +25,10 @@ whose pipelines are still on the disk, and `darner preload --beside` makes the n
 game is played: on one to three threads at idle priority, ended with the game, carried on at the
 next start (`logs/preload-beside.log`). The first start after it is whole uses it.
 
+The list of what is ready (`warm-manifest-<id>.bin` beside the pipelines) goes by the set of
+shaders too, so that start does not look through every pipeline again; the preload writes the new
+set's.
+
 Pipelines that use a program of ours that changed (`shaders/replace`) are made at that start all the
 same.
 

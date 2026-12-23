@@ -349,6 +349,7 @@ pub fn make(dir: &Path, which: &[usize], mut each: impl FnMut(usize, Option<(f64
         };
         bodies.push(body);
     }
+    let mut names = Vec::new();
     let mut states = GraphicsStates::default();
     for (&n, body) in which.iter().zip(&bodies) {
         let Some(listed) = body.as_deref().and_then(created::listed) else { continue };
@@ -362,13 +363,17 @@ pub fn make(dir: &Path, which: &[usize], mut each: impl FnMut(usize, Option<(f64
         let made = shaders.len() == listed.shaders().len() && {
             let (graphics, described) = listed.graphics_cached(&mut states);
             let p = Arc::new(Pending::new_described(shaders, graphics, described));
-            let made = super::make::make_for_preload(&p);
+            let made = super::make::make_for_preload(&p, &mut names);
             if made && quads.contains(p.key()) {
-                super::make::make_for_preload(&Pending::quad_of(&p));
+                super::make::make_for_preload(&Pending::quad_of(&p), &mut names);
             }
             made
         };
         each(n, Some((began.elapsed().as_secs_f64() * 1e3, made)));
+    }
+    // For the first start with them; without it that start describes them once more.
+    if let Err(e) = super::manifest::append_part(&names) {
+        tracing::warn!(error = %e, "pipeline warm manifest: the preload's names are not kept");
     }
     Ok(())
 }
@@ -409,7 +414,7 @@ pub fn finish() -> u64 {
 
 /// The number of how the layer describes a pipeline to the host: raise it when a change alters
 /// what most of them are created with, so that a start preloads once more.
-const PIPELINES: u32 = 1;
+pub(super) const PIPELINES: u32 = 1;
 
 /// What a finished preload stands for beside the card and its driver, before the host device is
 /// made: how shaders are translated and pipelines described (their numbers and the
