@@ -205,9 +205,7 @@ pub(super) fn prepare(device: &ID3D12Device, models: &[std::path::PathBuf]) -> R
 
 /// Gets DLSS ready if it is to be had.
 pub(super) fn install(device: &ID3D12Device) {
-    let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("dlss")));
-    let named = std::env::var_os("LARP_DLSS_PATH").filter(|p| !p.is_empty()).map(Into::into);
-    let models: Vec<std::path::PathBuf> = named.into_iter().chain(beside).filter(|p: &std::path::PathBuf| p.is_dir()).collect();
+    let models = super::nvidia_files::folders();
     match prepare(device, &models) {
         Ok(path) => tracing::info!("DLSS: ready ({path}; models: {models:?})"),
         Err(why) => tracing::warn!("DLSS: not to be had: {why}"),

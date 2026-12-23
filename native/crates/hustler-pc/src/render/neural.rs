@@ -23,11 +23,11 @@ use windows::core::Interface;
 
 use super::decode::typeless;
 use super::dlss::{GetParams, Map, Ngx, ONE, held, slot, well};
+use super::nvidia_files::{NEURAL as LIBRARY, folders};
 use super::textures::Tex;
 use crate::d3d::err;
 
 const FEATURE: i32 = 18;
-const LIBRARY: &str = "nvngx_dlssnr.dll";
 const SHADER: &[u8] = include_bytes!("../../shaders/neural.dxil");
 /// What the model reads and writes when it does not get the picture itself.
 const PROXY: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -503,13 +503,6 @@ impl Feature {
     }
 }
 
-/// Folders the library is looked for in, as [`super::dlss`] gives them to NGX.
-fn folders() -> Vec<PathBuf> {
-    let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("dlss")));
-    let named = std::env::var_os("LARP_DLSS_PATH").filter(|p| !p.is_empty()).map(PathBuf::from);
-    named.into_iter().chain(beside).collect()
-}
-
 /// The file Darner's releases come with, where Darner looks for it. It has the library's name but another size than NVIDIA's own, and Darner calls
 /// it past NGX, which held only where Streamline presents the frames: this program has no Streamline.
 fn beside(program: &Path) -> Option<PathBuf> {
@@ -550,9 +543,9 @@ fn reason(said: &str, file: bool, other: Option<PathBuf>, old: Option<[u32; 2]>,
         (Some([major, minor]), ..) if major != 0 => format!("it needs NVIDIA's driver {major}.{minor:02} or a newer one ({said})"),
         (Some(_), ..) => format!("it needs a newer driver of NVIDIA's ({said})"),
         (None, false, Some(other)) => {
-            format!("NVIDIA's own {LIBRARY} is not in the dlss folder; {} is the one that only Darner can call, with Streamline ({said})", other.display())
+            format!("NVIDIA's own {LIBRARY} is not in the dlss folder or beside the program; {} is the one that only Darner can call, with Streamline ({said})", other.display())
         }
-        (None, false, None) => format!("{LIBRARY} is not in the dlss folder beside the program ({said})"),
+        (None, false, None) => format!("{LIBRARY} is not in the dlss folder or beside the program ({said})"),
         (None, true, _) if none => format!("this card or driver does not take it, or not this {LIBRARY} ({said})"),
         (None, true, _) => format!("NGX refuses it ({said})"),
     }
