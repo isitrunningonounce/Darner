@@ -14,7 +14,7 @@ use crate::hotkeys::{Hotkeys, OURS};
 use crate::pad::{LastInput, PADS, PadState, fallback, note_input, with_keys};
 use crate::pad_bindings::Router;
 use crate::script::Scripted;
-use crate::{Asked, menumouse, mnk, pads, playstation, rumble};
+use crate::{Asked, menumouse, mnk, pads, playstation, rumble, strength};
 
 /// The game's window is in front. Until a frame has looked it counts as if it were.
 static FOCUSED: AtomicBool = AtomicBool::new(true);
@@ -225,6 +225,9 @@ pub(crate) fn next() -> Keys {
         keys::forget_all();
     }
     reader.out = out;
+    if focused && !out {
+        strength::frame();
+    }
     let held = keys::frame(passed, if reader.every_press { keys::ALL } else { keys::LAST });
     let typed = mnk::sample(window.filter(|_| !out), keys::was_unfocused(), held, passed.buttons());
     reader.every_press = typed.as_ref().is_some_and(|typed| typed.retain_taps);

@@ -160,6 +160,15 @@ fn text(key: &str) -> String {
     text_in(texts(), key).or_else(|| text_in(TEXTS[0].1, key)).unwrap_or_else(|| key.to_owned())
 }
 
+/// Says on the picture how hard keys press the triggers when one of the player's keys has changed that.
+pub(crate) fn tell_of_steps() {
+    use hustler_input::strength;
+    strength::on_step(|lt, rt| {
+        let line = text("look.strength.note").replace("{0}", &strength::shown(lt)).replace("{1}", &strength::shown(rt));
+        panels::notice(text("look.section.key_strength"), line);
+    });
+}
+
 /// One as a player reads of it.
 pub(crate) struct Shown {
     pub(crate) name: String,

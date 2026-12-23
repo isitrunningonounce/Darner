@@ -1,0 +1,748 @@
+//! The motors an Xbox One or Series pad has in its triggers, which XInput cannot turn: feedback made from the player's vehicle. (Darner's
+//! `impulse.rs`, GPL-3.0-or-later; the model is ImpulseTriggersVI's by okone1995, GPL-3.0-or-later.) The game itself asks for nothing here: this
+//! build's code sets its two trigger levels to zero before it hands them on.
+//!
+//! - left: a light hum while braking, and pulses when the wheels slip or lock under the brakes;
+//! - right: wheelspin, sliding sideways, a pulse at each upshift (guessed from the speed), the shake of a damaged engine;
+//! - both: a short pulse on impacts and landings.
+//!
+//! The four motors go out through Windows.Gaming.Input every 12 ms while exactly one Xbox pad is there; otherwise the grips stay with whoever
+//! reads the pads ([`crate::pads`]). Bluetooth pads may not show Windows their trigger motors. What the vehicle does is read by the program
+//! around us, on the game's script thread ([`vehicle`]).
+//!
+//! `LARP_IMPULSE_TRIGGERS=0`: off. `LARP_IMPULSE_WHEELS=0`: slip guessed from the body's speed. `LARP_IMPULSE_GAIN` (0 to 2, 1): how strong.
+//! `LARP_IMPULSE_TEST=1`: the motors one after the other, over and over.
+
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use windows::Gaming::Input::{Gamepad, GamepadVibration};
+
+use crate::feedback::{Feedback, Motors};
+use crate::vibration::{self, Source};
+use crate::{frame, pads};
+
+mod wheels;
+
+/// The output period (about 80 Hz) and how often the pad is looked for.
+const OUTPUT: Duration = Duration::from_millis(12);
+const LOOK_FOR_PAD: Duration = Duration::from_secs(2);
+/// The vehicle's levels end when none came for so long: the game's scripts stand still.
+const STALE_MS: u64 = 250;
+/// Readings closer than this are one: the game runs its scripts in several parts a frame.
+const APART_MS: u64 = 8;
+
+/// An Xbox pad's four motors are ours.
+static DRIVING: AtomicBool = AtomicBool::new(false);
+static OVER: AtomicBool = AtomicBool::new(false);
+/// The vehicle's trigger levels, `f32` bits, and when they came.
+static VEHICLE_LT: AtomicU32 = AtomicU32::new(0);
+static VEHICLE_RT: AtomicU32 = AtomicU32::new(0);
+static VEHICLE_AT: AtomicU64 = AtomicU64::new(0);
+/// The grips' motors as the pads are told of them.
+static GRIP: Mutex<Motors> = Mutex::new(Motors::NONE);
+/// The model's state and the wheels'.
+static MODEL: Mutex<(Engine, wheels::Detector)> = Mutex::new((Engine::NEW, wheels::Detector::NEW));
+static READ_AT: AtomicU64 = AtomicU64::new(0);
+
+fn asked(name: &str) -> Option<String> {
+    std::env::var(name).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
+}
+
+pub fn enabled() -> bool {
+    static ON: LazyLock<bool> = LazyLock::new(|| asked("LARP_IMPULSE_TRIGGERS").is_none_or(|v| v != "0"));
+    *ON
+}
+
+fn test_mode() -> bool {
+    static ON: LazyLock<bool> = LazyLock::new(|| asked("LARP_IMPULSE_TEST").is_some_and(|v| v == "1"));
+    *ON
+}
+
+fn by_wheels() -> bool {
+    static ON: LazyLock<bool> = LazyLock::new(|| asked("LARP_IMPULSE_WHEELS").is_none_or(|v| v != "0"));
+    *ON
+}
+
+fn gain() -> f32 {
+    static GAIN: LazyLock<f32> = LazyLock::new(|| {
+        asked("LARP_IMPULSE_GAIN").and_then(|v| v.parse::<f32>().ok()).filter(|g| g.is_finite()).map_or(1.0, |g| g.clamp(0.0, 2.0))
+    });
+    *GAIN
+}
+
+fn now_ms() -> u64 {
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    START.elapsed().as_millis() as u64
+}
+
+fn load(a: &AtomicU32) -> f32 {
+    f32::from_bits(a.load(Ordering::Relaxed))
+}
+
+/// The motors of the pad in `place` as asked for; whether they are turned here.
+pub(crate) fn grip(place: usize, motors: Motors) -> bool {
+    if place != 0 {
+        return false;
+    }
+    *GRIP.lock().unwrap_or_else(PoisonError::into_inner) = motors;
+    DRIVING.load(Ordering::Acquire)
+}
+
+/// What the game's script functions say of the vehicle the player is in.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Vehicle {
+    pub airborne: bool,
+    /// m/s.
+    pub speed: f32,
+    /// Speed in the vehicle's frame: right, forward, up (m/s).
+    pub local: [f32; 3],
+    /// 0 to 1.
+    pub engine_health: f32,
+}
+
+/// Whether [`vehicle`] wants to be told now: only while there is a pad for it, and not again for the same moment.
+pub fn wants_vehicle() -> bool {
+    if !DRIVING.load(Ordering::Acquire) || test_mode() {
+        return false;
+    }
+    let (now, last) = (now_ms(), READ_AT.load(Ordering::Relaxed));
+    now >= last + APART_MS && READ_AT.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+}
+
+/// The vehicle now, `None` on foot, after each of the game's script updates that [`wants_vehicle`] wants.
+///
+/// # Safety
+/// On the game's script thread, after its update; `base` is where the program of our build is mapped.
+pub unsafe fn vehicle(base: usize, now: Option<Vehicle>) {
+    let pad = frame::pads_now();
+    let (throttle, brake) = (pad.right_trigger, pad.left_trigger);
+    let mut model = MODEL.lock().unwrap_or_else(PoisonError::into_inner);
+    let now_ms = now_ms();
+    let sample = now.map_or_else(Sample::default, |v| Sample {
+        valid: true,
+        airborne: v.airborne,
+        speed: v.speed,
+        local: v.local,
+        engine_health: v.engine_health,
+        throttle,
+        brake,
+        now_ms,
+        // SAFETY: the caller's promise.
+        slip: if by_wheels() { unsafe { model.1.read(base, throttle, brake, now_ms) } } else { None },
+    });
+    let (lt, rt) = model.0.update(&sample, &Config::with_gain(gain()).only(vibration::on));
+    VEHICLE_LT.store(vibration::vehicle_trigger(lt).to_bits(), Ordering::Relaxed);
+    VEHICLE_RT.store(vibration::vehicle_trigger(rt).to_bits(), Ordering::Relaxed);
+    VEHICLE_AT.store(now_ms, Ordering::Relaxed);
+}
+
+/// The one Xbox pad there is: ours in the first place, and the only one of Windows.Gaming.Input's (the same, then).
+fn find_pad() -> Option<Gamepad> {
+    if !pads::only_the_first() {
+        return None;
+    }
+    let pads = Gamepad::Gamepads().ok()?;
+    if pads.Size().ok()? != 1 {
+        return None;
+    }
+    pads.GetAt(0).ok()
+}
+
+/// Begins to look for such a pad.
+pub(crate) fn start() {
+    if !enabled() {
+        tracing::info!("impulse triggers: off (LARP_IMPULSE_TRIGGERS=0)");
+        return;
+    }
+    if let Err(why) = std::thread::Builder::new().name("input: impulse triggers".into()).spawn(output) {
+        tracing::warn!(%why, "impulse triggers: off");
+    }
+}
+
+fn output() {
+    let mut pad: Option<Gamepad> = None;
+    let mut looked: Option<Instant> = None;
+    while !OVER.load(Ordering::Acquire) {
+        std::thread::sleep(if pad.is_some() { OUTPUT } else { LOOK_FOR_PAD / 4 });
+        if looked.is_none_or(|at| at.elapsed() >= LOOK_FOR_PAD) {
+            looked = Some(Instant::now());
+            let found = find_pad();
+            match (&pad, &found) {
+                (None, Some(_)) => tracing::info!("impulse triggers: an Xbox pad's trigger motors are ours (Windows.Gaming.Input)"),
+                (Some(old), None) => {
+                    let _ = old.SetVibration(GamepadVibration::default());
+                    tracing::info!("impulse triggers: no single Xbox pad any more");
+                }
+                _ => {}
+            }
+            pad = found;
+            DRIVING.store(pad.is_some(), Ordering::Release);
+        }
+        if let Some(pad) = &pad {
+            let _ = pad.SetVibration(levels(now_ms()));
+        }
+    }
+    // The end: this thread told the pad last, so it says the last word.
+    if let Some(pad) = pad {
+        let _ = pad.SetVibration(GamepadVibration::default());
+    }
+    DRIVING.store(false, Ordering::Release);
+}
+
+/// The motors now. The triggers rest while another window is in front, and with the game's own strength at zero, as the grips do.
+fn levels(now: u64) -> GamepadVibration {
+    let (low, high, lt, rt) = if test_mode() {
+        test_levels(now)
+    } else {
+        let (low, high) = GRIP.lock().unwrap_or_else(PoisonError::into_inner).speeds();
+        let heard = frame::is_the_games() && Feedback::current().enabled() && now.saturating_sub(VEHICLE_AT.load(Ordering::Relaxed)) < STALE_MS;
+        let (lt, rt) = if heard { (load(&VEHICLE_LT), load(&VEHICLE_RT)) } else { (0.0, 0.0) };
+        (f32::from(low) / 65535.0, f32::from(high) / 65535.0, lt, rt)
+    };
+    let [low, high, lt, rt] = [low, high, lt, rt].map(|level| f64::from(level.clamp(0.0, 1.0)));
+    GamepadVibration { LeftMotor: low, RightMotor: high, LeftTrigger: lt, RightTrigger: rt }
+}
+
+/// The pad's four motors off, for good; waits a quarter of a second at most.
+pub(crate) fn stop() {
+    OVER.store(true, Ordering::Release);
+    let until = Instant::now() + Duration::from_millis(250);
+    while DRIVING.load(Ordering::Acquire) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// `LARP_IMPULSE_TEST=1`: grips low and high and triggers left and right, twelve seconds round.
+fn test_levels(now: u64) -> (f32, f32, f32, f32) {
+    match now % 12_000 {
+        0..2_000 => (0.0, 0.0, 1.0, 0.0),
+        2_000..4_000 => (0.0, 0.0, 0.0, 1.0),
+        4_000..6_000 => (0.0, 0.0, 1.0, 1.0),
+        6_000..8_000 => (0.5, 0.5, 0.0, 0.0),
+        8_000..10_000 => (1.0, 1.0, 1.0, 1.0),
+        _ => (0.0, 0.0, 0.0, 0.0),
+    }
+}
+
+/// One reading of the player's vehicle.
+#[derive(Clone, Copy, Debug, Default)]
+struct Sample {
+    /// The player is in a vehicle.
+    valid: bool,
+    airborne: bool,
+    /// m/s.
+    speed: f32,
+    /// Speed in the vehicle's frame: right, forward, up (m/s).
+    local: [f32; 3],
+    /// 0 to 1.
+    engine_health: f32,
+    throttle: f32,
+    brake: f32,
+    now_ms: u64,
+    /// The wheels' own slip; none: go by the body.
+    slip: Option<wheels::Slip>,
+}
+
+/// The feedback's tuning (the defaults of the model this is ported from).
+#[derive(Clone, Copy, Debug)]
+struct Config {
+    gain: f32,
+    brake_gain: f32,
+    abs_freq_hz: f32,
+    abs_min_brake: f32,
+    abs_gain: f32,
+    abs_min_decel: f32,
+    abs_min_slip_deg: f32,
+    launch_min_throttle: f32,
+    launch_gain: f32,
+    launch_min_speed: f32,
+    launch_max_speed: f32,
+    drift_min_angle: f32,
+    drift_gain: f32,
+    drift_min_speed: f32,
+    wheel_drive_gain: f32,
+    wheel_side_gain: f32,
+    wheel_abs_gain: f32,
+    shift_gain: f32,
+    damage_gain: f32,
+    impact_gain: f32,
+    landing_gain: f32,
+    motor_floor: f32,
+    max_trigger: f32,
+}
+
+impl Config {
+    fn with_gain(gain: f32) -> Self {
+        Self {
+            gain,
+            brake_gain: 0.14,
+            abs_freq_hz: 15.0,
+            abs_min_brake: 0.55,
+            abs_gain: 0.25,
+            abs_min_decel: 3.0,
+            abs_min_slip_deg: 6.0,
+            launch_min_throttle: 0.75,
+            launch_gain: 0.45,
+            launch_min_speed: 1.0,
+            launch_max_speed: 22.0,
+            drift_min_angle: 8.0,
+            drift_gain: 0.55,
+            // About 29 km/h: below it a slow vehicle that steers by its rear
+            // wheels (a forklift) slides sideways at its centre in every turn.
+            drift_min_speed: 8.0,
+            wheel_drive_gain: 0.55,
+            wheel_side_gain: 0.35,
+            wheel_abs_gain: 0.35,
+            shift_gain: 0.28,
+            damage_gain: 0.22,
+            impact_gain: 0.60,
+            landing_gain: 0.55,
+            motor_floor: 0.08,
+            max_trigger: 1.0,
+        }
+    }
+
+    /// The feedback with the cases switched off in the menu
+    /// (`on` says which are on) left out.
+    fn only(mut self, on: impl Fn(Source) -> bool) -> Self {
+        if !on(Source::Braking) {
+            self.brake_gain = 0.0;
+            self.abs_gain = 0.0;
+            self.wheel_abs_gain = 0.0;
+        }
+        if !on(Source::Traction) {
+            self.launch_gain = 0.0;
+            self.drift_gain = 0.0;
+            self.wheel_drive_gain = 0.0;
+            self.wheel_side_gain = 0.0;
+        }
+        if !on(Source::Shifts) {
+            self.shift_gain = 0.0;
+        }
+        if !on(Source::Damage) {
+            self.damage_gain = 0.0;
+        }
+        if !on(Source::Crashes) {
+            self.impact_gain = 0.0;
+        }
+        if !on(Source::Landings) {
+            self.landing_gain = 0.0;
+        }
+        self
+    }
+}
+
+/// A pulse that fades linearly from `strength` to 0 over `[start, end)`.
+#[derive(Clone, Copy, Debug, Default)]
+struct Pulse {
+    start: u64,
+    end: u64,
+    strength: f32,
+}
+
+impl Pulse {
+    const NONE: Self = Self { start: 0, end: 0, strength: 0.0 };
+
+    fn at(&self, now: u64) -> f32 {
+        if self.end <= self.start || now >= self.end {
+            return 0.0;
+        }
+        let t = (now.saturating_sub(self.start)) as f32 / (self.end - self.start) as f32;
+        self.strength * (1.0 - t.clamp(0.0, 1.0))
+    }
+
+    fn start(now: u64, ms: u64, strength: f32) -> Self {
+        Self { start: now, end: now + ms, strength }
+    }
+}
+
+/// The vehicle feedback model: trigger levels from successive readings.
+#[derive(Clone, Copy, Debug, Default)]
+struct Engine {
+    have_prev: bool,
+    prev_ms: u64,
+    prev_speed: f32,
+    prev_forward: f32,
+    prev_vertical: f32,
+    a_long: f32,
+    was_air: bool,
+    prev_gear: u32,
+    abs_phase: f32,
+    damage_phase: f32,
+    /// The wheels' part of each trigger, eased in and out.
+    wheel_lt: f32,
+    wheel_rt: f32,
+    shift: Pulse,
+    impact: Pulse,
+    landing: Pulse,
+}
+
+/// A gear guessed from the speed (m/s), for upshift pulses.
+fn gear_for_speed(speed: f32) -> u32 {
+    match speed {
+        s if s < 5.0 => 1,
+        s if s < 12.0 => 2,
+        s if s < 22.0 => 3,
+        s if s < 35.0 => 4,
+        _ => 5,
+    }
+}
+
+const TAU: f32 = std::f32::consts::TAU;
+
+/// How far `v` is from `onset` to `full`, 0 to 1, eased at both ends.
+fn eased(v: f32, onset: f32, full: f32) -> f32 {
+    let t = ((v - onset) / (full - onset)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// `now` moved towards `to` over `dt` seconds, with one time constant up and one down.
+fn follow(now: f32, to: f32, dt: f32, up: f32, down: f32) -> f32 {
+    now + (to - now) * (1.0 - (-dt / if to > now { up } else { down }).exp())
+}
+
+impl Engine {
+    const NEW: Self = Self {
+        have_prev: false,
+        prev_ms: 0,
+        prev_speed: 0.0,
+        prev_forward: 0.0,
+        prev_vertical: 0.0,
+        a_long: 0.0,
+        was_air: false,
+        prev_gear: 0,
+        abs_phase: 0.0,
+        damage_phase: 0.0,
+        wheel_lt: 0.0,
+        wheel_rt: 0.0,
+        shift: Pulse::NONE,
+        impact: Pulse::NONE,
+        landing: Pulse::NONE,
+    };
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The left and right trigger levels for this reading.
+    fn update(&mut self, s: &Sample, c: &Config) -> (f32, f32) {
+        if !s.valid {
+            self.reset();
+            return (0.0, 0.0);
+        }
+        let [lateral, forward, vertical] = s.local;
+        if !self.have_prev {
+            *self = Self {
+                have_prev: true,
+                prev_ms: s.now_ms,
+                prev_speed: s.speed,
+                prev_forward: forward,
+                prev_vertical: vertical,
+                was_air: s.airborne,
+                prev_gear: gear_for_speed(s.speed),
+                ..Self::default()
+            };
+            return (0.0, 0.0);
+        }
+        let mut dt = s.now_ms.saturating_sub(self.prev_ms) as f32 / 1000.0;
+        if dt <= 0.0001 || dt > 0.15 {
+            dt = 1.0 / 60.0;
+        }
+        self.prev_ms = s.now_ms;
+
+        let speed = s.speed.max(0.0);
+        let slip = lateral.abs().atan2(forward.abs().max(2.5)).to_degrees();
+        let raw_long = (forward - self.prev_forward) / dt;
+        self.a_long += (raw_long.clamp(-60.0, 60.0) - self.a_long) * 0.25;
+
+        let drop = self.prev_speed - speed;
+        if !s.airborne && drop > 5.0 {
+            self.impact = Pulse::start(s.now_ms, 250, c.impact_gain * (drop / 20.0).clamp(0.3, 1.0));
+        }
+        if self.was_air && !s.airborne {
+            self.landing = Pulse::start(
+                s.now_ms,
+                180,
+                c.landing_gain * (self.prev_vertical.abs() / 15.0).clamp(0.2, 1.0),
+            );
+        }
+        let gear = gear_for_speed(speed);
+        if gear > self.prev_gear && s.throttle > 0.25 {
+            self.shift = Pulse::start(s.now_ms, 120, c.shift_gain * s.throttle);
+        }
+        self.prev_gear = gear;
+
+        let throttle = s.throttle.clamp(0.0, 1.0);
+        let brake = s.brake.clamp(0.0, 1.0);
+
+        // Left: a light hum while braking, and ABS pulses.
+        let mut lt = 0.0f32;
+        if !s.airborne && brake > 0.18 && speed > 3.0 {
+            lt = c.brake_gain * brake;
+        }
+        // The strength of the ABS pulses: by the wheels' slip, or by how the body slows.
+        let abs = if let Some(w) = &s.slip {
+            let to = if !s.airborne && brake > 0.1 && speed > 3.0 { eased(w.brake, 0.08, 0.55) } else { 0.0 };
+            self.wheel_lt = follow(self.wheel_lt, to, dt, 0.06, 0.12);
+            if self.wheel_lt > 0.002 { c.wheel_abs_gain * self.wheel_lt } else { 0.0 }
+        } else if !s.airborne
+            && brake > c.abs_min_brake
+            && speed > 3.0
+            && (self.a_long < -c.abs_min_decel || slip > c.abs_min_slip_deg)
+        {
+            c.abs_gain * brake
+        } else {
+            0.0
+        };
+        if abs > 0.0 {
+            self.abs_phase += TAU * c.abs_freq_hz.max(1.0) * dt;
+            if self.abs_phase > TAU {
+                self.abs_phase -= TAU;
+            }
+            lt = lt.max(abs * (0.5 + 0.5 * self.abs_phase.sin()));
+        }
+
+        // Right: launch slip, drift, upshifts and engine damage.
+        let mut rt = 0.0f32;
+        if let Some(w) = &s.slip {
+            let mut to = 0.0f32;
+            if !s.airborne && throttle > 0.1 && w.drive > 0.0 {
+                let even = ((w.drive - 0.10) / 0.75).clamp(0.0, 1.0);
+                // Half as strong from 25 m/s on.
+                let fast = 1.0 - 0.5 * eased(speed, 5.0, 25.0);
+                to = c.wheel_drive_gain * (0.55 * even + 0.45 * eased(w.drive, 0.10, 0.85)) * fast;
+            }
+            if !s.airborne && speed > c.drift_min_speed {
+                to = to.max(c.wheel_side_gain * eased(w.side, 0.25, 0.75) * (speed / 15.0).clamp(0.0, 1.0));
+            }
+            self.wheel_rt = follow(self.wheel_rt, to, dt, 0.16, 0.26);
+            rt = self.wheel_rt;
+        } else {
+            (self.wheel_lt, self.wheel_rt) = (0.0, 0.0);
+        }
+        if s.slip.is_none()
+            && !s.airborne
+            && throttle > c.launch_min_throttle
+            && speed >= c.launch_min_speed
+            && speed < c.launch_max_speed
+            && self.a_long > 1.0
+        {
+            rt = rt.max(c.launch_gain * throttle * ((self.a_long - 1.0) / 5.0).clamp(0.0, 1.0));
+        }
+        if s.slip.is_none() && !s.airborne && speed > c.drift_min_speed && slip > c.drift_min_angle {
+            let angle = ((slip - c.drift_min_angle) / (35.0 - c.drift_min_angle).max(1.0)).clamp(0.0, 1.0);
+            rt = rt.max(c.drift_gain * angle * (speed / 15.0).clamp(0.0, 1.0));
+        }
+        if s.engine_health < 0.4 && throttle > 0.1 {
+            self.damage_phase += TAU * 9.0 * dt;
+            if self.damage_phase > TAU {
+                self.damage_phase -= TAU;
+            }
+            rt = rt.max(
+                c.damage_gain * ((0.4 - s.engine_health) / 0.4) * throttle * (0.5 + 0.5 * self.damage_phase.sin()),
+            );
+        }
+        rt = rt.max(self.shift.at(s.now_ms));
+        let both = self.impact.at(s.now_ms).max(self.landing.at(s.now_ms));
+        lt = lt.max(both);
+        rt = rt.max(both);
+
+        self.prev_speed = speed;
+        self.prev_forward = forward;
+        self.prev_vertical = vertical;
+        self.was_air = s.airborne;
+        (shape(lt, c), shape(rt, c))
+    }
+}
+
+/// Gain, a cut-off below 0.02, a floor the motors can be felt at, and the cap.
+fn shape(v: f32, c: &Config) -> f32 {
+    if v.is_nan() || v <= 0.0 || c.gain <= 0.0 {
+        return 0.0;
+    }
+    let v = v * c.gain;
+    if v < 0.02 {
+        return 0.0;
+    }
+    v.max(c.motor_floor).clamp(0.0, c.max_trigger)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn car(ms: u64, speed: f32, forward: f32, lateral: f32, throttle: f32, brake: f32) -> Sample {
+        Sample {
+            valid: true,
+            airborne: false,
+            speed,
+            local: [lateral, forward, 0.0],
+            engine_health: 1.0,
+            throttle,
+            brake,
+            now_ms: ms,
+            slip: None,
+        }
+    }
+
+    fn run(samples: &[Sample]) -> Vec<(f32, f32)> {
+        let mut e = Engine::default();
+        let c = Config::with_gain(1.0);
+        samples.iter().map(|s| e.update(s, &c)).collect()
+    }
+
+    #[test]
+    fn on_foot_and_the_first_reading_are_silent() {
+        assert_eq!(run(&[Sample::default()]), [(0.0, 0.0)]);
+        assert_eq!(run(&[car(0, 20.0, 20.0, 0.0, 1.0, 0.0)]), [(0.0, 0.0)]);
+    }
+
+    #[test]
+    fn steady_cruise_is_silent() {
+        let s: Vec<_> = (0..60).map(|i| car(i * 16, 20.0, 20.0, 0.0, 0.3, 0.0)).collect();
+        assert!(run(&s).iter().all(|&m| m == (0.0, 0.0)));
+    }
+
+    #[test]
+    fn light_braking_hums_the_left_trigger_only() {
+        let s: Vec<_> = (0..10).map(|i| car(i * 16, 20.0, 20.0, 0.0, 0.0, 0.4)).collect();
+        let last = *run(&s).last().unwrap();
+        // 0.14 x 0.4 is below the floor the motor is felt at, so the floor.
+        assert_eq!(last, (0.08, 0.0));
+    }
+
+    #[test]
+    fn hard_braking_that_slows_the_car_pulses() {
+        // 1 m/s lost per 16 ms reading: about 60 m/s² of deceleration.
+        let s: Vec<_> =
+            (0..40).map(|i| car(i * 16, 30.0 - i as f32, 30.0 - i as f32, 0.0, 0.0, 1.0)).collect();
+        let left: Vec<f32> = run(&s).iter().skip(5).map(|m| m.0).collect();
+        let (lo, hi) = left.iter().fold((f32::MAX, 0.0f32), |(a, b), &v| (a.min(v), b.max(v)));
+        assert!(hi > 0.2 && hi - lo > 0.05, "ABS should pulse: {left:?}");
+    }
+
+    #[test]
+    fn a_drift_rumbles_the_right_trigger() {
+        let s: Vec<_> = (0..10).map(|i| car(i * 16, 15.0, 10.0, 8.0, 0.5, 0.0)).collect();
+        let last = *run(&s).last().unwrap();
+        assert!(last.1 > 0.2, "{last:?}");
+        assert_eq!(last.0, 0.0);
+    }
+
+    #[test]
+    fn a_slow_turn_sliding_at_the_centre_is_no_drift() {
+        // A rear-steered forklift turning at 6 m/s: its centre slides sideways
+        // well past the drift angle, with no throttle (the game drives it).
+        let s: Vec<_> = (0..30).map(|i| car(i * 16, 6.0, 4.5, 4.0, 0.0, 0.0)).collect();
+        assert!(run(&s).iter().all(|&m| m == (0.0, 0.0)), "{:?}", run(&s));
+    }
+
+    #[test]
+    fn an_impact_pulses_both_and_fades() {
+        let mut s: Vec<_> = (0..5).map(|i| car(i * 16, 25.0, 25.0, 0.0, 0.0, 0.0)).collect();
+        s.push(car(80, 5.0, 5.0, 0.0, 0.0, 0.0));
+        s.push(car(400, 5.0, 5.0, 0.0, 0.0, 0.0));
+        let out = run(&s);
+        let hit = out[5];
+        assert!(hit.0 > 0.5 && hit.1 > 0.5, "{hit:?}");
+        assert_eq!(out[6], (0.0, 0.0), "faded after 250 ms");
+    }
+
+    #[test]
+    fn gain_zero_silences_and_weak_levels_are_cut() {
+        let c = Config { gain: 0.0, ..Config::with_gain(1.0) };
+        assert_eq!(shape(0.5, &c), 0.0);
+        let c = Config::with_gain(1.0);
+        assert_eq!(shape(0.01, &c), 0.0);
+        assert_eq!(shape(0.03, &c), 0.08, "raised to the floor");
+        assert_eq!(shape(2.0, &c), 1.0);
+    }
+
+    fn car_in_air(ms: u64, speed: f32, vertical: f32) -> Sample {
+        Sample { airborne: true, local: [0.0, speed, vertical], ..car(ms, speed, speed, 0.0, 0.0, 0.0) }
+    }
+
+    /// Runs `samples` with only `off` switched off; the peak of each trigger.
+    fn peak_without(off: Option<Source>, samples: &[Sample]) -> (f32, f32) {
+        let mut e = Engine::default();
+        let c = Config::with_gain(1.0).only(|s| Some(s) != off);
+        samples.iter().map(|s| e.update(s, &c)).fold((0.0f32, 0.0f32), |(l, r), (a, b)| (l.max(a), r.max(b)))
+    }
+
+    /// Each case of the menu silences its own feedback and
+    /// no other's.
+    #[test]
+    fn each_vibration_switch_silences_its_own_case_only() {
+        let braking: Vec<_> =
+            (0..40).map(|i| car(i * 16, 30.0 - i as f32 * 0.5, 30.0 - i as f32 * 0.5, 0.0, 0.0, 1.0)).collect();
+        // Full gas from 1.2 m/s, gaining 0.1 m/s per 16 ms reading (and staying
+        // in the first gear the speed gives): wheel spin.
+        let launch: Vec<_> =
+            (0..30).map(|i| car(i * 16, 1.2 + i as f32 * 0.1, 1.2 + i as f32 * 0.1, 0.0, 1.0, 0.0)).collect();
+        let drift: Vec<_> = (0..10).map(|i| car(i * 16, 15.0, 10.0, 8.0, 0.5, 0.0)).collect();
+        // Gear 2 to 3 at 12 m/s, on light gas (below the launch's).
+        let shift: Vec<_> = (0..6).map(|i| car(i * 16, 11.0 + i as f32 * 0.4, 11.0 + i as f32 * 0.4, 0.0, 0.5, 0.0)).collect();
+        let damage: Vec<_> =
+            (0..30).map(|i| Sample { engine_health: 0.1, ..car(i * 16, 10.0, 10.0, 0.0, 0.5, 0.0) }).collect();
+        let mut crash: Vec<_> = (0..5).map(|i| car(i * 16, 25.0, 25.0, 0.0, 0.0, 0.0)).collect();
+        crash.push(car(80, 5.0, 5.0, 0.0, 0.0, 0.0));
+        let mut landing: Vec<_> = (0..5).map(|i| car_in_air(i * 16, 20.0, -12.0)).collect();
+        landing.push(car(80, 20.0, 20.0, 0.0, 0.0, 0.0));
+
+        let cases: [(Source, &[Sample], bool, bool); 7] = [
+            (Source::Braking, &braking, true, false),
+            (Source::Traction, &launch, false, true),
+            (Source::Traction, &drift, false, true),
+            (Source::Shifts, &shift, false, true),
+            (Source::Damage, &damage, false, true),
+            (Source::Crashes, &crash, true, true),
+            (Source::Landings, &landing, true, true),
+        ];
+        for (source, samples, left, right) in cases {
+            let on = peak_without(None, samples);
+            assert_eq!((on.0 > 0.0, on.1 > 0.0), (left, right), "{source:?} with every switch on: {on:?}");
+            assert_eq!(peak_without(Some(source), samples), (0.0, 0.0), "{source:?} switched off");
+            for (other, _) in vibration::SOURCES {
+                if other != source && other != Source::Game {
+                    assert_eq!(peak_without(Some(other), samples), on, "{other:?} off changes {source:?}");
+                }
+            }
+        }
+    }
+
+    /// With the wheels read, their slip decides and the body's speed does not.
+    #[test]
+    fn the_wheels_slip_goes_before_the_bodys_speed() {
+        let with = |slip: wheels::Slip, throttle: f32, brake: f32| -> Vec<Sample> {
+            (0..60)
+                .map(|i| Sample {
+                    slip: Some(slip),
+                    // Gains speed as a launch does and slides as a drift does, to the body.
+                    ..car(i * 16, 10.0 + i as f32 * 0.03, 10.0 + i as f32 * 0.03, 8.0, throttle, brake)
+                })
+                .collect()
+        };
+        let grip = wheels::Slip::default();
+        assert_eq!(peak_without(None, &with(grip, 1.0, 0.0)), (0.0, 0.0));
+        let spin = with(wheels::Slip { drive: 0.8, ..grip }, 1.0, 0.0);
+        let slide = with(wheels::Slip { side: 0.8, ..grip }, 0.3, 0.0);
+        let lock = with(wheels::Slip { brake: 1.0, ..grip }, 0.0, 1.0);
+        for (samples, right) in [(&spin, true), (&slide, true), (&lock, false)] {
+            let (l, r) = peak_without(None, samples);
+            assert!(if right { r > 0.15 && l == 0.0 } else { l > 0.25 && r == 0.0 }, "{l} {r}");
+        }
+        assert_eq!(peak_without(Some(Source::Traction), &spin), (0.0, 0.0));
+        assert_eq!(peak_without(Some(Source::Traction), &slide), (0.0, 0.0));
+        assert_eq!(peak_without(Some(Source::Braking), &lock), (0.0, 0.0));
+    }
+
+    #[test]
+    fn the_test_cycle_covers_every_motor() {
+        assert_eq!(test_levels(0), (0.0, 0.0, 1.0, 0.0));
+        assert_eq!(test_levels(2_500), (0.0, 0.0, 0.0, 1.0));
+        assert_eq!(test_levels(9_000), (1.0, 1.0, 1.0, 1.0));
+        assert_eq!(test_levels(11_000), (0.0, 0.0, 0.0, 0.0));
+    }
+}

@@ -627,6 +627,40 @@ unsafe fn vehicle_ped_is_in(base: usize, player: u64, ped_handle: u32) -> Option
     }
 }
 
+/// The vehicle the player is in, and its handle.
+///
+/// # Safety
+/// `base` is the 1.0.2.1 image; on the game's script thread.
+pub(crate) unsafe fn players_vehicle(base: usize) -> Option<(u64, u32)> {
+    // SAFETY: `.data` globals of the image, each pointer checked before it is read through.
+    unsafe {
+        let player = ((base + LOCAL_PLAYER) as *const u64).read_unaligned();
+        if !ptr_ok(player) {
+            return None;
+        }
+        let ped_handle = ((player + 0x9c) as *const u32).read_unaligned();
+        let vehicle = vehicle_ped_is_in(base, player, ped_handle)? & !0x0f;
+        Some((vehicle, ((vehicle + 0x9c) as *const u32).read_unaligned()))
+    }
+}
+
+/// A component of the vehicle `handle` by the vehicles' table (`table`: its stride, map and pools), and its size.
+///
+/// # Safety
+/// `base` is the 1.0.2.1 image.
+pub(crate) unsafe fn vehicle_component(base: usize, handle: u32, table: [usize; 3], comp_id: usize) -> Option<(u64, u64)> {
+    if (handle & 0x003e_0000) != 0x0004_0000 {
+        return None;
+    }
+    // SAFETY: `.data` globals of the image.
+    unsafe {
+        let stride = ((base + table[0]) as *const u32).read_unaligned() as usize;
+        let map = ((base + table[1]) as *const u64).read_unaligned();
+        let pools = ((base + table[2]) as *const u64).read_unaligned();
+        ecs_slot_with_size((handle & INVALID_HANDLE_IDX) as usize, stride, map, pools, comp_id)
+    }
+}
+
 unsafe fn veh_seat_comp(base: usize, veh_handle: u32) -> Option<u64> {
     if (veh_handle & 0x003e_0000) != 0x0004_0000 {
         return None;

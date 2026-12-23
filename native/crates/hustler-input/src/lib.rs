@@ -16,6 +16,7 @@ mod frame;
 mod generic;
 mod haptics;
 pub mod hotkeys;
+pub mod impulse;
 mod joined;
 mod keys;
 pub mod layouts;
@@ -35,8 +36,10 @@ mod rumble;
 mod script;
 mod sdl;
 mod stadia;
+pub mod strength;
 mod touchpad;
 mod vehicle;
+pub mod vibration;
 mod xinput;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -46,7 +49,8 @@ use larp_loader::LoadedImage;
 
 use feedback::Feedback;
 // For a panel that shows and changes the settings in `bindings.ini`, as the rest of [`mnk`]'s public half is.
-pub use controls_ini::{screenshot_keys, take_over};
+pub use controls_ini::{keep as keep_in_controls_ini, screenshot_keys, take_over};
+pub use playstation::{TriggerRow, set_trigger_strength};
 pub use vehicle::{AutoCenterMode, auto_center_hook_active};
 
 /// The one build of the game that this is made for (BLAKE3).
@@ -124,7 +128,12 @@ pub unsafe fn install(base: usize, host: Host) -> Result<(), String> {
     // The engine's functions being ours now, this is the first time.
     let _ = HOST.set(host);
     frame::begin(script::load());
-    pads::start();
+    let darners = controls_ini::all();
+    vibration::sync(|key| darners.get(key).cloned());
+    strength::sync(|key| darners.get(key).cloned());
+    strength::bind(|key| darners.get(key).cloned());
+    pads::start(darners.get("pad_buttons").map(String::as_str));
+    impulse::start();
     rumble::start();
     // SAFETY: the caller's promise; each compares the program's code before it changes any.
     unsafe {
@@ -187,6 +196,7 @@ extern "system" fn no_library(library: *mut usize) -> i32 {
 pub fn shut_down() {
     haptics::stop();
     rumble::stop();
+    impulse::stop();
     playstation::stop_rumble();
 }
 

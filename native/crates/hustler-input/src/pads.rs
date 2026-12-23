@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use crate::feedback::Motors;
 use crate::pad::{PADS, PadState};
-use crate::{controls_ini, generic, sdl, stadia, xinput};
+use crate::{generic, impulse, sdl, stadia, xinput};
 
 fn asked(name: &str) -> AtomicBool {
     AtomicBool::new(std::env::var(name).map_or(true, |value| value.trim() != "0"))
@@ -74,10 +74,10 @@ pub fn has_hat() -> bool {
     generic::any_hat()
 }
 
-/// Begins to look for pads. SDL takes its time to start; until then there are the Xbox pads.
-pub(crate) fn start() {
+/// Begins to look for pads; `map` is the player's own of their buttons. SDL takes its time to start; until then there are the Xbox pads.
+pub(crate) fn start(map: Option<&str>) {
     xinput::start();
-    generic::set_mapped(controls_ini::value("pad_buttons").as_deref());
+    generic::set_mapped(map);
     let looking = std::thread::Builder::new().name("input: SDL".into()).spawn(|| {
         let why = sdl::run();
         tracing::info!("pads: read by Windows and ourselves: {why}");
@@ -91,6 +91,12 @@ pub(crate) fn start() {
 /// Whether there is a pad that is not Sony's (or one of Sony's that SDL reads).
 pub(crate) fn connected() -> bool {
     xinput::connected() || sdl::active() && sdl::pads().iter().any(Option::is_some) || OURSELVES.load(Relaxed) && !others().is_empty()
+}
+
+/// Whether the only pad is in the first place.
+pub(crate) fn only_the_first() -> bool {
+    let there = if sdl::active() { sdl::pads().map(|pad| pad.is_some()) } else { xinput::there() };
+    there == [true, false, false, false]
 }
 
 fn others() -> Vec<PadState> {
@@ -121,6 +127,10 @@ pub(crate) fn read(xbox: &mut [Option<PadState>; PADS]) -> [Option<PadState>; PA
 
 /// Turns the motors of the pad in a place. This can take a while.
 pub(crate) fn rumble(place: usize, motors: Motors) {
+    if impulse::grip(place, motors) {
+        // (It turns all four motors of this pad.)
+        return;
+    }
     if sdl::active() {
         sdl::rumble(place, motors);
     } else {

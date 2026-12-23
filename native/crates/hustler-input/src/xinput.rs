@@ -90,6 +90,11 @@ pub(crate) fn start() {
     }
 }
 
+/// The places with a pad.
+pub(crate) fn there() -> [bool; PADS] {
+    std::array::from_fn(|place| CONNECTED[place].load(Relaxed))
+}
+
 /// Whether there is a pad.
 pub(crate) fn connected() -> bool {
     CONNECTED.iter().any(|there| there.load(Relaxed))

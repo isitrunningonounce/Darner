@@ -753,7 +753,7 @@ pub fn vk_name(vk: u8) -> String {
     }
 }
 
-fn upsert_ini_key(text: &str, key_name: &str, aliases: &[&str], value: &str) -> String {
+pub(crate) fn upsert_ini_key(text: &str, key_name: &str, aliases: &[&str], value: &str) -> String {
     let matches_target = |k: &str| {
         k.eq_ignore_ascii_case(key_name) || aliases.iter().any(|a| k.eq_ignore_ascii_case(a))
     };
@@ -793,7 +793,7 @@ fn upsert_ini_key(text: &str, key_name: &str, aliases: &[&str], value: &str) -> 
 }
 
 /// Puts `text` in the file's place. After a power cut there is what was there before, or this, and nothing in between.
-fn save_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn save_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     folder_of(path)?;
     let tmp = path.with_extension("ini.new");
     let mut file = std::fs::File::create(&tmp)?;
@@ -2424,6 +2424,8 @@ fn eval_pad(
 
     // UI input and explicit physical chords bypass gameplay remapping.
     buttons |= ui_pad.buttons;
+    left_trigger = crate::strength::scaled(left_trigger, crate::strength::lt());
+    right_trigger = crate::strength::scaled(right_trigger, crate::strength::rt());
     left_trigger = left_trigger.max(ui_pad.left_trigger);
     right_trigger = right_trigger.max(ui_pad.right_trigger);
     if in_world && b.focus.iter().copied().any(other_held) {

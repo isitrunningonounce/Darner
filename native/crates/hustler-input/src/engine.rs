@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
 
 use crate::keys::Keys;
 use crate::pad;
-use crate::{feedback, frame, rumble};
+use crate::{feedback, frame, rumble, vibration};
 
 /// Where the program is mapped.
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -266,7 +266,9 @@ unsafe extern "system" fn update_pad(pad: Object) {
             if pad.add(field::SHAKE_CHANGED).read() == 1 {
                 pad.add(field::SHAKE_CHANGED).write(0);
                 if there {
-                    rumble::set(level(field::LOW_MOTOR), level(field::HIGH_MOTOR));
+                    // (Its two trigger levels are zero in the engine's own code.)
+                    let [low, high, ..] = vibration::game_levels([level(field::LOW_MOTOR), level(field::HIGH_MOTOR), 0.0, 0.0]);
+                    rumble::set(low, high);
                 }
             }
             PAD_REST_LOW.get()(pad, 0);

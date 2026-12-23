@@ -27,6 +27,7 @@ tests pass, not that it was seen in the game. What other branches bring is named
 | Walk key, keys' push in menus and on the map | there | `Walk`, `WalkScale`; `LARP_KEY_STICK_MENU` |
 | Keys for one game action each (indicators, radio, holster, phone, ...), puzzle drag, aircraft throttle, roll and fire, radio wheel, left click as melee, wheel turned round | missing | the first group needs the script hook |
 | Vibration and trigger strength, Xbox impulse triggers | missing | `gameinput/{vibration,strength}.rs`, `impulse.rs` |
+| Vibration (strengths, switches), key press strength, L2/R2 strength, Xbox impulse triggers | there | added here; no pad was connected, not seen in the game yet |
 | Trainer, with time and weather | nat-mods | `trainer.rs`, `trainer/`, `scripthook.rs`; `scene/natives.rs` here calls script natives already |
 | Co-op and multiplayer | nat-coop | `darner-coop`, `darner-mp` |
 | Update notice | missing | `update_check.rs`; a start through the native program does not reach it |
@@ -34,6 +35,8 @@ tests pass, not that it was seen in the game. What other branches bring is named
 | Ultrawide | nat-size | `mods.rs` says so itself |
 | Settings export and import | missing | |
 | Key presets | layouts there | Classic PC, Modern PC: `layouts::set_layout`; saved files: nat-menu |
+| Settings export and import | nat-menu | with the F1 menu (`panels/f1/share.rs`) |
+| Key presets | nat-keys | |
 | Save export and import | nat-size | |
 | F1 menu, F3 overlay | nat-menu, nat-f3 | |
 | HUD, exposure, language, Frame Warp | nat-hud | |

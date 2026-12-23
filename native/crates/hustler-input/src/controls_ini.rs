@@ -1,5 +1,6 @@
 //! The keys a player set in Darner (`controls.ini`), taken over the first time there is no `bindings.ini` here: each of its lines that says something
-//! this side has too, in its words. Darner's file is only read. Its key for a screenshot has no line here and is asked for as it stands.
+//! this side has too, in its words. Its key for a screenshot has no line here and is asked for as it stands, and what has no line in `bindings.ini` at all
+//! (vibration, how hard keys press the triggers, a pad's own buttons) is kept in Darner's file ([`keep`]).
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -26,9 +27,28 @@ fn lines(text: &str) -> HashMap<String, String> {
     text.trim_start_matches('\u{FEFF}').lines().filter_map(line).collect()
 }
 
-/// What Darner's file says for `name` (in small letters), if there is the file and the line.
-pub(crate) fn value(name: &str) -> Option<String> {
-    lines(&file()?.1).remove(name)
+/// What Darner's file says, by the names of its lines in small letters; nothing without the file.
+pub(crate) fn all() -> HashMap<String, String> {
+    file().map_or_else(HashMap::new, |(_, text)| lines(&text))
+}
+
+/// Puts these lines into Darner's file, where they are now or at its end; every other line stays as it is.
+pub fn keep(these: &[(&str, &str)]) -> Result<PathBuf, String> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let first = || std::env::var_os("LARP_DATA_DIR").map(|data| (PathBuf::from(data).join("7952987A").join("controls.ini"), String::new()));
+    let (path, text) = file().or_else(first).ok_or("there is no folder for controls.ini")?;
+    // (Is there a file that could not be read, it is not written over.)
+    if text.is_empty() && std::fs::metadata(&path).is_ok_and(|file| file.len() > 3) {
+        return Err(format!("{} could not be read", path.display()));
+    }
+    let text = with(&text, these);
+    super::mnk::save_atomic(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
+}
+
+fn with(text: &str, these: &[(&str, &str)]) -> String {
+    these.iter().fold(text.to_owned(), |text, (name, value)| super::mnk::upsert_ini_key(&text, name, &[], value))
 }
 
 pub(crate) fn no_key(value: &str) -> bool {
@@ -111,6 +131,13 @@ mod tests {
 
     fn line<'a>(text: &'a str, name: &str) -> &'a str {
         text.lines().find_map(|line| line.split_once(" = ").filter(|(n, _)| *n == name)).unwrap_or_else(|| panic!("no {name}")).1
+    }
+
+    #[test]
+    fn only_the_lines_that_were_changed_are_others() {
+        let old = "# mine\r\njump = Space\r\nlt_strength = 60 # half\r\n";
+        assert_eq!(with(old, &[("lt_strength", "55"), ("rt_strength", "80")]), "# mine\r\njump = Space\r\nlt_strength = 55\r\nrt_strength = 80\r\n");
+        assert_eq!(lines(&with("", &[("vibrate_game", "0")]))["vibrate_game"], "0");
     }
 
     #[test]

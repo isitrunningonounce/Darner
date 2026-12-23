@@ -18,6 +18,7 @@
 //! Linux's `hid-playstation` and `hid-sony` drivers read and write. This
 //! reader opens Sony's pads only.
 
+use crate::ps5_trigger::Intensity;
 use crate::pad::{
     A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER,
     RIGHT_STICK, UP, VIEW, X, Y,
@@ -320,21 +321,50 @@ fn lock_triggers(slot: &'static std::sync::Mutex<Triggers>) -> Triggers {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// How strong the trigger effects are: `LARP_DS_TRIGGER_STRENGTH`, else `Strong`.
-pub(super) fn trigger_intensity() -> crate::ps5_trigger::Intensity {
-    static INTENSITY: std::sync::LazyLock<crate::ps5_trigger::Intensity> =
-        std::sync::LazyLock::new(|| {
-            let word = larp_core::switch::word(
-                "LARP_DS_TRIGGER_STRENGTH",
-                &["strong", "medium", "weak", "off"],
-            );
-            crate::ps5_trigger::Intensity::parse(word)
-        });
-    *INTENSITY
+/// Whose strength one of the menu's rows sets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TriggerRow {
+    Both,
+    L2,
+    R2,
+}
+
+/// The strengths as they are now, by [`TriggerRow`]: an [`Intensity`] and one, or nought for "as both".
+static STRENGTHS: std::sync::LazyLock<[std::sync::atomic::AtomicU8; 3]> = std::sync::LazyLock::new(|| {
+    let word = |name, words: &[&'static str]| strength_of(larp_core::switch::word(name, words));
+    const SIDE: &[&str] = &["same", "strong", "medium", "weak", "off"];
+    [
+        word("LARP_DS_TRIGGER_STRENGTH", &SIDE[1..]).max(1),
+        word("LARP_DS_TRIGGER_STRENGTH_LEFT", SIDE),
+        word("LARP_DS_TRIGGER_STRENGTH_RIGHT", SIDE),
+    ]
+    .map(std::sync::atomic::AtomicU8::new)
+});
+
+fn strength_of(word: Option<&str>) -> u8 {
+    word.filter(|word| !word.eq_ignore_ascii_case("same")).map_or(0, |word| Intensity::parse(Some(word)) as u8 + 1)
+}
+
+/// How strong a DualSense's trigger effects are from now on: `strong`, `medium`, `weak`, `off`, and `same` (as both) for one of them. At the
+/// start `LARP_DS_TRIGGER_STRENGTH`, `_LEFT` (L2) and `_RIGHT` (R2) say so.
+pub fn set_trigger_strength(row: TriggerRow, word: &str) {
+    let strength = strength_of(Some(word));
+    let strength = if row == TriggerRow::Both { strength.max(1) } else { strength };
+    STRENGTHS[row as usize].store(strength, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn side_intensity(row: TriggerRow) -> Intensity {
+    let [both, own] = [TriggerRow::Both, row].map(|row| STRENGTHS[row as usize].load(std::sync::atomic::Ordering::Relaxed));
+    match if own == 0 { both } else { own } {
+        2 => Intensity::Medium,
+        3 => Intensity::Weak,
+        4 => Intensity::Off,
+        _ => Intensity::Strong,
+    }
 }
 
 /// The effects to send: the title's own (from the hook), scaled by
-/// [`trigger_intensity`]. None while another program's window is in front.
+/// [`set_trigger_strength`]. None while another program's window is in front.
 pub(super) fn triggers() -> Triggers {
     if RELEASING.load(std::sync::atomic::Ordering::Acquire)
         || !crate::frame::focused()
@@ -350,14 +380,10 @@ pub(super) fn triggers() -> Triggers {
         TriggerSetting::Demo => return title_demo_effect(),
         _ => {}
     }
-    let intensity = trigger_intensity();
-    if intensity == crate::ps5_trigger::Intensity::Off {
-        return Triggers::default();
-    }
     let raw = lock_triggers(&HOOKED);
     Triggers {
-        left: crate::ps5_trigger::scale_encoded(raw.left, intensity),
-        right: crate::ps5_trigger::scale_encoded(raw.right, intensity),
+        left: crate::ps5_trigger::scale_encoded(raw.left, side_intensity(TriggerRow::L2)),
+        right: crate::ps5_trigger::scale_encoded(raw.right, side_intensity(TriggerRow::R2)),
     }
 }
 
@@ -2402,4 +2428,23 @@ mod tests {
             std::thread::sleep(Duration::from_millis(8));
         }
     }
+}
+
+#[test]
+fn one_trigger_has_its_own_strength_or_that_of_both() {
+    use TriggerRow::*;
+    // (Other tests ask for the strength too.)
+    if !crate::alone(concat!(module_path!(), "::one_trigger_has_its_own_strength_or_that_of_both"), &[]) {
+        return;
+    }
+    let now = || [L2, R2].map(side_intensity);
+    set_trigger_strength(Both, "weak");
+    set_trigger_strength(L2, "same");
+    set_trigger_strength(R2, "off");
+    assert_eq!(now(), [Intensity::Weak, Intensity::Off]);
+    set_trigger_strength(Both, "strong");
+    set_trigger_strength(R2, "medium");
+    assert_eq!(now(), [Intensity::Strong, Intensity::Medium]);
+    set_trigger_strength(R2, "same");
+    assert_eq!(now(), [Intensity::Strong; 2]);
 }

@@ -12,8 +12,10 @@ larp-core.workspace = true
 larp-game.workspace = true
 larp-loader.workspace = true
 tracing.workspace = true
-# The sound device of a DualSense (`haptics.rs`).
+# The sound device of a DualSense (`haptics.rs`), and the motors in an Xbox pad's triggers (`impulse`).
 windows = { workspace = true, features = [
+    "Foundation_Collections",
+    "Gaming_Input",
     "Win32_Foundation",
     "Win32_Media_Audio",
     "Win32_System_Com",
@@ -28,6 +30,7 @@ windows-sys = { workspace = true, features = [
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
     "Win32_System_IO",
     "Win32_System_LibraryLoader",
     "Win32_System_SystemInformation",
