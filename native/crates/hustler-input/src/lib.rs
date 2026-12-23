@@ -8,6 +8,7 @@
 //!
 //! No reading waits: whatever can take time (a pad that has gone, motors, looking for new pads) is a thread's of its own.
 
+mod controls_ini;
 mod engine;
 mod feedback;
 mod frame;
@@ -37,6 +38,7 @@ use larp_loader::LoadedImage;
 
 use feedback::Feedback;
 // For a panel that shows and changes the settings in `bindings.ini`, as the rest of [`mnk`]'s public half is.
+pub use controls_ini::screenshot_keys;
 pub use vehicle::{AutoCenterMode, auto_center_hook_active};
 
 /// The one build of the game that this is made for (BLAKE3).

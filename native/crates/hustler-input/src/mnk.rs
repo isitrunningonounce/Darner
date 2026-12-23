@@ -369,7 +369,7 @@ pub const CONTROLS: &[ControlMeta] = &[
 // Native look's default when a live edit removes AimSensitivity.
 const DEFAULT_AIM_SENSITIVITY: f32 = 0.0015;
 
-const DEFAULT_BINDINGS_INI: &str = "\
+pub(crate) const DEFAULT_BINDINGS_INI: &str = "\
 # Save to reload bindings while playing, or use F1 (or F10) -> Controls.
 # Restart to change Enabled, NativeAim, MenuMouse or prompt icons.
 # Live hotkeys: F5 = on-foot mode, F6 = cursor lock, F8 = auto-center, [/] = AimSensitivity
@@ -608,7 +608,7 @@ impl FlightControls {
     }
 }
 
-fn key(name: &str) -> Option<u8> {
+pub(crate) fn key(name: &str) -> Option<u8> {
     let name = name.trim().to_ascii_uppercase();
     if name.len() == 1 && name.as_bytes()[0].is_ascii_alphanumeric() {
         return Some(name.as_bytes()[0]);
@@ -1310,13 +1310,14 @@ fn begin(path: &mut PathBuf, exists: bool) -> std::io::Result<String> {
         return read(path);
     }
     let elsewhere = fallback_base().map(|base| base.join("larp").join("bindings.ini"));
+    let first = crate::controls_ini::first_bindings(DEFAULT_BINDINGS_INI);
     let mut why = None;
     for place in std::iter::once(path.clone()).chain(elsewhere) {
-        match save_first(&place, DEFAULT_BINDINGS_INI) {
+        match save_first(&place, &first) {
             Ok(()) => {
-                tracing::info!(file = %place.display(), "mouse and keyboard: created default bindings.ini");
+                tracing::info!(file = %place.display(), "mouse and keyboard: created bindings.ini");
                 *path = place;
-                return Ok(DEFAULT_BINDINGS_INI.to_owned());
+                return Ok(first);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 *path = place;
@@ -1326,8 +1327,8 @@ fn begin(path: &mut PathBuf, exists: bool) -> std::io::Result<String> {
         }
     }
     let why = why.map_or_else(String::new, |e| e.to_string());
-    tracing::warn!(file = %path.display(), "mouse and keyboard: could not create bindings.ini ({why}); using built-in defaults in memory");
-    Ok(DEFAULT_BINDINGS_INI.to_owned())
+    tracing::warn!(file = %path.display(), "mouse and keyboard: could not create bindings.ini ({why}); its keys are used without it");
+    Ok(first)
 }
 
 /// The lines that are not understood, as they are told to the player.
