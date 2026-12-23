@@ -537,7 +537,8 @@ impl<'a> Reach<'a> {
                 Bin::Add => sum_fact(fact(*a), fact(*b)),
                 Bin::Sub if m.f32_const(*a) == Some(0.0) => fact(*b) & NONZERO,
                 Bin::Mul => product_fact(fact(*a), fact(*b), a == b),
-                Bin::SDiv => product_fact(fact(*a), fact(*b), false),
+                // (by a -0 the quotient is an infinity of the other sign)
+                Bin::SDiv if fact(*b) & CLEAR != 0 => product_fact(fact(*a), fact(*b), false),
                 _ => 0,
             },
             Op::Bin(Bin::And, a, b) => match self.without_sign(*a, *b) {

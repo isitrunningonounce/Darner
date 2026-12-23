@@ -300,14 +300,17 @@ pub(crate) fn fast_fp() -> bool {
     *ON.get_or_init(|| on_by_default(std::env::var("DARNER_FAST_FP").ok().as_deref()))
 }
 
-/// `DARNER_CLASS_CONE` (on; `0` off, [`on_by_default`]), with [`fast_fp`]: in a program that
+/// `DARNER_CLASS_CONE=1` (off), with [`fast_fp`]: in a program that
 /// tests a float's class, a legacy multiply keeps its rule only where such a test, or an output
 /// that must stay exact, reads what it gives, or where the program itself can make a factor
 /// infinite or the sign of a zero matter; elsewhere it is the plain product. And where one
-/// factor alone may be infinite, only the other is compared with zero, in every program (`bitcode/fastfp.rs` `relax_products`). In [`crate::SWITCHES`].
+/// factor alone may be infinite, only the other is compared with zero, in every program
+/// (`bitcode/fastfp.rs` `relax_products`). Off: infinities read from memory are not seen, a
+/// NaN spreads through the title's filters as black or bright dots, and the gain (0.1 to 0.3 ms
+/// a frame, a guess) is not measured. A trial switch: it goes once it is. In [`crate::SWITCHES`].
 pub(crate) fn class_cone() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    fast_fp() && *ON.get_or_init(|| on_by_default(std::env::var("DARNER_CLASS_CONE").ok().as_deref()))
+    fast_fp() && *ON.get_or_init(|| std::env::var("DARNER_CLASS_CONE").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// `DARNER_CBUF_DWORD` (on; `0` off, [`on_by_default`]): a dword read at a computed address of a

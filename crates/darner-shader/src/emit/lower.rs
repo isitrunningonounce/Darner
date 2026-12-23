@@ -13698,8 +13698,8 @@ impl<'a> Lower<'a> {
                 self.s.m.note_class_input(x);
                 let mask = self.src(inst, 1)?;
                 let k = |l: &mut Self, v: u32| l.s.m.i32(v);
-                // The two masks the title's programs ask for most: any NaN, any infinity.
-                if super::class_cone()
+                // The two masks the title's programs ask for most: any NaN, any infinity (exact).
+                if super::fast_fp()
                     && let Some(asked @ (0x003 | 0x204)) = self.s.m.int_value(mask)
                 {
                     let (all, inf) = if f16 { (0x7FFF, 0x7C00) } else { (0x7FFF_FFFF, 0x7F80_0000) };
