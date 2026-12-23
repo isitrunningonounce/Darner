@@ -101,6 +101,8 @@ pub(crate) mod views;
 pub(crate) mod testgpu;
 #[cfg(test)]
 mod barriers_cost;
+#[cfg(test)]
+mod indirect_cost;
 
 pub(crate) use files::Landing;
 pub use prepare::{compile_everything, only_compiles};

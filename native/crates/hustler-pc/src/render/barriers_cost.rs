@@ -8,7 +8,7 @@ use super::testgpu::{Gpu, committed};
 
 const EACH: u32 = 400;
 
-fn signature(device: &ID3D12Device) -> ID3D12RootSignature {
+pub(super) fn signature(device: &ID3D12Device) -> ID3D12RootSignature {
     let p = |kind, register| D3D12_ROOT_PARAMETER {
         ParameterType: kind,
         Anonymous: D3D12_ROOT_PARAMETER_0 { Descriptor: D3D12_ROOT_DESCRIPTOR { ShaderRegister: register, RegisterSpace: 0 } },
