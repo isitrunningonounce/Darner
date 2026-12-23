@@ -164,12 +164,9 @@ fn set_up() -> Result<Option<usize>, String> {
         engine::threads::recording_threads(base);
         render::card()?;
         scale::install(base)?;
-        if let (Some(part), Some(hooks)) = (settings::dlss(), larp_game::hooks::hooks(title::BUILD)) {
-            render::dlss::install(base, hooks, part)?;
-        }
-        if let Some(hooks) = larp_game::hooks::hooks(title::BUILD) {
-            render::reflex::install(base, hooks);
-        }
+        let hooks = larp_game::hooks::hooks(title::BUILD).ok_or("the engine: there is no table for this build")?;
+        render::upscaler::install(base, hooks, settings::upscaler_kept())?;
+        render::reflex::install(base, hooks);
         hustler_sound::install(base, hustler_sound::Host::from_env())?;
         engine::install(base)?;
         settings::install(base)?;

@@ -101,7 +101,7 @@ impl Target {
         match self {
             Target::Field { .. } | Target::OutputSize { .. } => None,
             Target::Upscaler => Some("DLSS where the card has it, else FSR"),
-            Target::UpscalerScale => Some("performance"),
+            Target::UpscalerScale => Some("quality"),
             Target::Sharpening => Some("0.2"),
             Target::Exposure => Some("0.0 EV"),
             Target::RayReconstruction => Some("off"),
@@ -519,7 +519,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler",
         page: Page::Picture,
         label: "Upscaler",
-        about: "Game Default (TAAU) uses the game's upscaler. At 1920x1080 it renders at 1280x720. Select DLSS, FSR or XeSS to change the render scale.",
+        about: "Game Default (TAAU) uses the game's upscaler. At 1920x1080 it renders at 1280x720. Select DLSS or FSR to change the render scale (XeSS is not in this program: it leaves the game's own).",
         target: Target::Upscaler,
         choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("xess", 3.0)],
         when: When::Reset,

@@ -1,21 +1,8 @@
 //! The small changes: one function, one jump, one number each.
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicU32, Ordering::*};
 
 use larp_game::hooks::Hooks;
 use larp_game::settings::ScreenEffect;
-
-/// The engine's function that chooses who makes the picture as large as the screen.
-static UPSCALER: AtomicUsize = AtomicUsize::new(0);
-
-/// On the smaller console it chooses a program (7) of which there is only the console's. The engine's own (6) does it then.
-extern "system" fn upscaler() -> u32 {
-    // SAFETY: the function whose place this took.
-    let engine: extern "system" fn() -> u32 = unsafe { std::mem::transmute(UPSCALER.load(Acquire)) };
-    match engine() {
-        7 => 6,
-        other => other,
-    }
-}
 
 /// So many levels coarser than the engine asks for are the textures of the files.
 static COARSER: AtomicU32 = AtomicU32::new(0);
@@ -95,15 +82,10 @@ mod probes {
 /// # Safety
 /// See [`super::install`].
 pub(super) unsafe fn install(base: usize, hooks: &'static Hooks) -> Result<(), String> {
-    let mode = super::known(hooks.upscaler_mode, "the choice of the upscaler")?;
     let band = super::known(hooks.stream_band, "the textures' levels")?;
     let turn = super::known(hooks.turn_limit, "the camera's turn")?;
     // SAFETY: by contract.
     unsafe {
-        // (Where DLSS answers for that program, the choice is its: [`crate::render::dlss`].)
-        if !crate::render::dlss::answers() {
-            super::before(base, &mode.pick, upscaler as *const () as usize, &UPSCALER, "the choice of the upscaler")?;
-        }
         larp_loader::replace(base + band.rva, band.entry, level as *const () as usize)
             .map_err(|e| format!("the engine: the textures' levels at +{:#x}: {e}", band.rva))?;
         // It holds the camera's turn between two frames down to a few degrees, so what it says of where things moved is far too little in a fast
@@ -166,17 +148,5 @@ mod tests {
         image[row(3, 0x90)] ^= 1;
         // SAFETY: as above.
         assert!(unsafe { reflections(base) }.is_err());
-    }
-
-    #[test]
-    fn a_program_of_the_consoles_is_never_chosen() {
-        extern "system" fn chosen<const N: u32>() -> u32 {
-            N
-        }
-        let ours = |engine: extern "system" fn() -> u32| {
-            UPSCALER.store(engine as *const () as usize, Release);
-            upscaler()
-        };
-        assert_eq!([ours(chosen::<7>), ours(chosen::<6>), ours(chosen::<2>)], [6, 6, 2]);
     }
 }

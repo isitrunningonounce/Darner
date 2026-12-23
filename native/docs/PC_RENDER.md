@@ -664,7 +664,22 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `driver_profile.rs` | NVIDIA's profile for the program: room for all of its shaders; how busy the card is |
 | `src/panels/` | what of ours lies over a picture |
 
+## Upscalers
+
+`upscaler.rs` has the player's choice and the engine's questions about it, `dlss.rs` the engine's calls to its upscaler, which are answered in a
+list of ours where they stand.
+
+| Setting | Environment | What it does |
+|---|---|---|
+| `upscaler` | `LARP_UPSCALER` | `dlss`, or `off` for the engine's own (then `LARP_PC_SCALE` says how large it draws). Not set: DLSS where the card has it. `LARP_UPSCALER=off` loads nothing of NVIDIA's at all |
+| `upscaler_mode` | `LARP_UPSCALER_SCALE` | how much of the output's width and height is drawn: `quality` (two thirds) if not set |
+
+Both count while the game runs: once a choice has stood for 1.2 s and the world is there, the engine is asked for its frame reset, which makes its
+targets anew; the log says `upscaler: from now on ...` when it did. `LARP_DLSS_PATH`, or the folder `dlss` beside the program, has `nvngx_dlss.dll`.
+
 ## Not done yet
 
 * Frame generation and ray reconstruction in our lists.
 * HDR and Reflex are there, but only their parts are tested: nobody has yet seen the game run with them.
+* Frame generation, ray reconstruction and Reflex in our lists.
+* HDR on a screen that has it: only the shader is tested, and the engine is told that there is none.

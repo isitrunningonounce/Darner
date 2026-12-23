@@ -1,16 +1,15 @@
 //! NVIDIA's DLSS in the place of the engine's upscaler.
 //!
-//! The engine can hand its picture to an upscaler that is not its own: it asks which one to use (7: AMD's of the console), how large to draw for it,
-//! and calls four functions of a library of AMD's (their descriptions are public: `ffx_api.h`, `ffx_upscale.h`). Those four are here and are answered by
+//! The engine can hand its picture to an upscaler that is not its own ([`super::upscaler`]: which, and how large the engine draws for it). It then
+//! calls four functions of a library of AMD's (their descriptions are public: `ffx_api.h`, `ffx_upscale.h`). Those four are here and are answered by
 //! DLSS, which is recorded in a list of ours where the engine's call stands ([`Recorder::aside`]). The library with NVIDIA's part of it comes with the
 //! driver and is called through its exports (`nvsdk_ngx.h`); nothing of it is in this program. From Darner's `dlss.rs` (GPL-3.0-or-later).
 use std::collections::HashMap;
 use std::ffi::{CStr, c_void};
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use larp_game::hooks::Hooks;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::core::Interface;
 
@@ -99,11 +98,9 @@ struct Ngx {
 static NGX: OnceLock<Ngx> = OnceLock::new();
 /// The library is for one thread at a time.
 static ONE: Mutex<()> = Mutex::new(());
-/// How much of the output's width and height the engine draws (bits of a float).
-static SCALE: AtomicU32 = AtomicU32::new(0);
 
-/// Whether DLSS makes the picture as large as the screen.
-pub fn answers() -> bool {
+/// Whether DLSS is to be had.
+pub(super) fn there() -> bool {
     NGX.get().is_some()
 }
 
@@ -189,70 +186,15 @@ fn prepare(device: &ID3D12Device, models: &[std::path::PathBuf]) -> Result<Strin
     Ok(path)
 }
 
-/// The engine's functions this takes the place of.
-static PICK: AtomicUsize = AtomicUsize::new(0);
-static SIZE: AtomicUsize = AtomicUsize::new(0);
-static ABLE: AtomicUsize = AtomicUsize::new(0);
-
-/// Who makes the picture as large as the screen: 7, whose calls come to us, instead of the engine's own (6).
-extern "system" fn pick() -> u32 {
-    // SAFETY: the function whose place this took.
-    let engine: extern "system" fn() -> u32 = unsafe { std::mem::transmute(PICK.load(Acquire)) };
-    let picked = engine();
-    // SAFETY: a byte of the engine's, which its function has just filled: what the device can do.
-    let able = unsafe { (ABLE.load(Relaxed) as *const u8).read_volatile() };
-    if picked == 6 && able & 0x40 != 0 { 7 } else { picked }
-}
-
-/// The engine draws in multiples of 8 this way.
-const GRID: i32 = 8;
-
-fn drawn(output: i32, scale: f32) -> i32 {
-    let steps = (f64::from(output) * f64::from(scale) / f64::from(GRID) + 0.5).floor() as i32;
-    steps.min(output / GRID).max(1) * GRID
-}
-
-extern "system" fn size(fsr: usize, width: *mut i32, height: *mut i32, of_width: i32, of_height: i32) -> i32 {
-    // SAFETY: the function whose place this took, called as it was.
-    let engine: extern "system" fn(usize, *mut i32, *mut i32, i32, i32) -> i32 = unsafe { std::mem::transmute(SIZE.load(Acquire)) };
-    engine(fsr, width, height, of_width, of_height);
-    let scale = f32::from_bits(SCALE.load(Relaxed));
-    let (w, h) = (drawn(of_width, scale), drawn(of_height, scale));
-    // SAFETY: the two answers the engine's function has just written.
-    unsafe {
-        width.write(w);
-        height.write(h);
-    }
-    h
-}
-
-/// Gets DLSS ready and has the engine use it. `Ok(false)`: it is not to be had, and the engine's own upscaler stays.
-///
-/// # Safety
-/// The program of this build is mapped at `base` and nothing of it runs yet.
-pub unsafe fn install(base: usize, hooks: &'static Hooks, scale: f32) -> Result<bool, String> {
-    let Some(card) = super::card::get() else { return Ok(false) };
+/// Gets DLSS ready if it is to be had.
+pub(super) fn install(device: &ID3D12Device) {
     let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("dlss")));
     let named = std::env::var_os("LARP_DLSS_PATH").filter(|p| !p.is_empty()).map(Into::into);
     let models: Vec<std::path::PathBuf> = named.into_iter().chain(beside).filter(|p: &std::path::PathBuf| p.is_dir()).collect();
-    match prepare(&card.device, &models) {
-        Ok(path) => tracing::info!("DLSS: ready ({path}; models: {models:?}), the engine draws at {scale} of the output's width and height"),
-        Err(why) => {
-            tracing::warn!("DLSS: not used, the engine's own upscaler stays: {why}");
-            return Ok(false);
-        }
+    match prepare(device, &models) {
+        Ok(path) => tracing::info!("DLSS: ready ({path}; models: {models:?})"),
+        Err(why) => tracing::warn!("DLSS: not to be had: {why}"),
     }
-    SCALE.store(scale.to_bits(), Relaxed);
-    let mode = hooks.upscaler_mode.as_ref().ok_or("the engine: the choice of the upscaler is not in the table for this build")?;
-    ABLE.store(base + mode.caps, Relaxed);
-    for (f, ours, original, what) in [
-        (&mode.render_size, size as *const () as usize, &SIZE, "the size drawn for an upscaler"),
-        (&mode.pick, pick as *const () as usize, &PICK, "the choice of the upscaler"),
-    ] {
-        // SAFETY: by contract; the bytes are compared.
-        unsafe { larp_loader::detour(base + f.rva, f.entry, f.rip_relative, ours, original) }.map_err(|e| format!("the engine: {what} at +{:#x}: {e}", f.rva))?;
-    }
-    Ok(true)
 }
 
 /// Our function for one of the library's names.
@@ -264,7 +206,7 @@ pub(crate) fn function(name: &str) -> Option<usize> {
         "ffxDispatch" => dispatch as *const () as usize,
         _ => return None,
     };
-    answers().then_some(ours)
+    there().then_some(ours)
 }
 
 const DONE: u32 = 0;
@@ -605,13 +547,6 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sizes_are_in_steps_of_eight_and_never_more_than_the_output() {
-        assert_eq!((drawn(2560, 1.0), drawn(1440, 1.0)), (2560, 1440));
-        assert_eq!((drawn(2560, 2.0 / 3.0), drawn(1440, 2.0 / 3.0)), (1704, 960));
-        assert_eq!((drawn(1080, 1.0), drawn(4, 0.5)), (1080, 8));
-    }
 
     #[test]
     fn places_within_a_pixel_are_as_many_as_the_guide_says() {

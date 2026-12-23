@@ -259,6 +259,8 @@ fn tell(o: &Opt) {
         Target::Hdr => crate::render::hdr::set(value == Some(1.0)),
         Target::Reflex => crate::render::reflex::set(value),
         Target::ScreenEffect(effect) => engine::effects::keep(effect, value != Some(0.0)),
+        Target::Upscaler => crate::render::upscaler::ask(value.map(|v| v as u32)),
+        Target::UpscalerScale => crate::render::upscaler::ask_part(value),
         _ => {}
     }
 }
@@ -285,11 +287,9 @@ fn listed(w: u32, h: u32) -> (u32, u32) {
     fits.max_by_key(|&(lw, lh)| u64::from(lw) * u64::from(lh)).unwrap_or((1280, 720))
 }
 
-/// Whether DLSS is wanted instead of the engine's own upscaler (it is, unless something else is chosen), and how much of the output's width and height
-/// the engine then draws. As it is at the start.
-pub fn dlss() -> Option<f32> {
-    let chosen = wanted(Target::Upscaler);
-    (chosen.is_none() || chosen == Some(1.0)).then(|| wanted(Target::UpscalerScale).unwrap_or(2.0 / 3.0).clamp(0.2, 1.0) as f32)
+/// An environment variable says that the engine's own upscaler stays, so no other can be chosen while the game runs either.
+pub fn upscaler_kept() -> bool {
+    state().as_ref().and_then(|s| s.opts.iter().find(|o| o.def.target == Target::Upscaler)?.env) == Some(0.0)
 }
 
 /// Whether the figures of how the game runs are on the left side, and how large they are.
@@ -327,7 +327,7 @@ pub(crate) fn shown() -> Vec<Shown> {
 /// This program has nothing for it to change (yet).
 fn idle(of: &Setting) -> bool {
     use Target::*;
-    let later = [FrameWarp, Upscaler, UpscalerScale, Sharpening, Sharpener, RayReconstruction, NeuralRendering, NeuralRenderingScale];
+    let later = [FrameWarp, Sharpening, Sharpener, RayReconstruction, NeuralRendering, NeuralRenderingScale];
     // (The engine makes all its pictures anew for `scaling_mode`, in the sizes they had: its own upscaler has the say, see `crate::scale`.)
     later.contains(&of.target) || matches!(of.target, FrameGeneration | FrameGenerator) || ["sync_interval", "scaling_mode"].contains(&of.key)
 }
@@ -880,7 +880,7 @@ mod tests {
     #[test]
     fn a_menu_has_only_what_does_something() {
         let hidden: Vec<_> = SETTINGS.iter().filter(|d| idle(d)).map(|d| d.key).collect();
-        let nothing = ["upscaler", "ray_reconstruction", "neural_rendering", "frame_generation", "sync_interval"];
+        let nothing = ["ray_reconstruction", "neural_rendering", "frame_generation", "sync_interval"];
         assert!(nothing.iter().all(|key| hidden.contains(key)) && ["dark_edges", "reflex", "hdr"].iter().all(|key| !hidden.contains(key)), "{hidden:?}");
         assert!(choose("no such thing", None).is_err());
     }
