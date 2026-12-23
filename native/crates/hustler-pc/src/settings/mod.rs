@@ -408,6 +408,7 @@ fn take(key: &str, pick: Option<usize>) -> Result<(PathBuf, &'static Setting), S
 pub fn change_first_person() {
     let on = !engine::first_person::on();
     engine::first_person::set(on);
+    crate::panels::brief(if on { "First person" } else { "Third person" });
     let path = state().as_mut().and_then(|s| {
         let o = s.opts.iter_mut().find(|o| o.def.target == Target::FirstPerson)?;
         o.pick = choice(o.def, if on { "on" } else { "off" }).flatten();

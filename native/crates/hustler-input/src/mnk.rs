@@ -2848,6 +2848,7 @@ pub(crate) fn window_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
                     0x74 /* VK_F5 */ => {
                         let next = !FORCE_ON_FOOT_MODE.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);
                         tracing::info!(active = next, "mouse and keyboard: force on-foot mode toggled (F5)");
+                        crate::tell(if next { "Keyboard driving off: keys act as on foot" } else { "Keyboard driving on" });
                     }
                     0x75 /* VK_F6 */ => {
                         let unlocked = !USER_UNLOCKED.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);
@@ -2858,15 +2859,21 @@ pub(crate) fn window_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
                             unsafe { wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW)) };
                         }
                         tracing::info!(unlocked, "mouse and keyboard: cursor lock toggled (F6)");
+                        crate::tell(if unlocked { "Mouse released" } else { "Mouse captured" });
                     }
                     0x77 /* VK_F8 */ if crate::vehicle::auto_center_hook_active() => {
                         let next = crate::vehicle::cycle_auto_center();
                         let _ = set_vehicle_auto_center_mode(next);
+                        crate::tell(&format!("Vehicle camera auto-center: {}", next.as_str()));
                     }
                     0xDB | 0xDD if crate::mouselook::captured() => {
                         let factor = if wparam == 0xDB { 1.0 / 1.15 } else { 1.15 };
                         match step_aim_sensitivity(factor) {
-                            Ok(_) => tracing::info!(aim_sensitivity = aim_sensitivity(), "mouse and keyboard: AimSensitivity adjusted"),
+                            Ok(_) => {
+                                tracing::info!(aim_sensitivity = aim_sensitivity(), "mouse and keyboard: AimSensitivity adjusted");
+                                // (Counted as Darner does: 1 is what is usual.)
+                                crate::tell(&format!("Mouse sensitivity {:.2}", aim_sensitivity() / DEFAULT_AIM_SENSITIVITY));
+                            }
                             Err(error) => tracing::warn!(%error, "mouse and keyboard: could not save AimSensitivity"),
                         }
                     }

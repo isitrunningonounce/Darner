@@ -78,6 +78,8 @@ pub struct Host {
     pub held_out: fn() -> bool,
     /// Does what the player asked. On the thread that makes the frame, which it must not hold up.
     pub ask: fn(Asked),
+    /// Shows for a moment what a key just did. From any thread; it must not wait.
+    pub tell: fn(&str),
 }
 
 static HOST: OnceLock<Host> = OnceLock::new();
@@ -90,6 +92,13 @@ fn ask(what: Asked) {
     tracing::debug!("input: the pad asks for {what:?}");
     if let Some(host) = HOST.get() {
         (host.ask)(what);
+    }
+}
+
+/// Lets the player see what a key just did.
+fn tell(what: &str) {
+    if let Some(host) = HOST.get() {
+        (host.tell)(what);
     }
 }
 

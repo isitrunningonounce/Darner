@@ -25,7 +25,7 @@ use figures::Figures;
 use load::Load;
 use menu::{Act, Do, Is, Item, Leaf, Menu};
 use notice::Notices;
-pub(crate) use notice::show as notice;
+pub(crate) use notice::{brief, show as notice};
 use page::Page;
 
 /// A panel as it lies over a picture.
@@ -107,7 +107,8 @@ pub(crate) fn asked(what: Asked) {
         Asked::Menu if THREAD.get().is_some() => open_or_close(),
         Asked::Figures => more_figures(),
         Asked::FirstPerson => settings::change_first_person(),
-        Asked::Menu | Asked::Screenshot | Asked::Trainer(_) => tracing::warn!("panels: {what:?} was asked for, which is not here"),
+        Asked::Screenshot => screenshot::take(),
+        Asked::Menu | Asked::Trainer(_) => tracing::warn!("panels: {what:?} was asked for, which is not here"),
     }
 }
 
