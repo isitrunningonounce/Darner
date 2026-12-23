@@ -16,6 +16,7 @@ use windows::core::Interface;
 use super::fsr;
 use super::passes::{Is, turn};
 use super::recorder::Recorder;
+use super::rr;
 use super::sharpen;
 use super::upscaler::{self, Who};
 
@@ -40,6 +41,7 @@ struct Info {
 
 /// Places in the table of `NVSDK_NGX_Parameter`: the compiler puts functions of one name in the reverse order.
 mod slot {
+    pub(super) const SET_POINTER: usize = 0;
     pub(super) const SET_RESOURCE: usize = 1;
     pub(super) const SET_I32: usize = 3;
     pub(super) const SET_U32: usize = 4;
@@ -75,6 +77,12 @@ impl Map {
     fn resource(self, name: &CStr, value: *mut c_void) {
         // SAFETY: as above.
         unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(*mut Params, *const i8, *mut c_void)>(self.at(slot::SET_RESOURCE))(self.0, name.as_ptr(), value) }
+    }
+
+    /// The library reads what is there when it is called next.
+    fn pointer(self, name: &CStr, value: *const c_void) {
+        // SAFETY: as above.
+        unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(*mut Params, *const i8, *const c_void)>(self.at(slot::SET_POINTER))(self.0, name.as_ptr(), value) }
     }
 
     fn get(self, slot: usize, name: &CStr) -> Option<u32> {
@@ -180,11 +188,13 @@ fn prepare(device: &ID3D12Device, models: &[std::path::PathBuf]) -> Result<Strin
     }
     let there = map.get(slot::GET_I32, c"SuperSampling.Available");
     let why = map.get(slot::GET_I32, c"SuperSampling.FeatureInitResult");
+    let rays = [c"SuperSamplingDenoising.Available", c"SuperSamplingDenoising.NeedsUpdatedDriver", c"SuperSamplingDenoising.FeatureInitResult"].map(|n| map.get(slot::GET_I32, n));
     // SAFETY: what it made for us.
     unsafe { (ngx.destroy)(can) };
     if there != Some(1) {
         return Err(format!("this card or driver has none ({why:x?})"));
     }
+    rr::offered(rays[0] == Some(1), &format!("another driver wanted: {:?}, the library's answer: {:x?}", rays[1], rays[2]));
     let _ = NGX.set(ngx);
     Ok(path)
 }
@@ -237,11 +247,14 @@ struct Asked {
     flags: u32,
     most: [u32; 2],
     feature: Option<Feature>,
+    /// The one that takes the noise out of rays too ([`super::rr`]), and how many pictures in a row it made.
+    rays: Option<Feature>,
+    steady: u32,
     /// AMD's, if that is who does it ([`super::fsr`]).
     fsr: Option<fsr::Context>,
     refused: Option<([u32; 2], [u32; 2])>,
-    /// The next picture has nothing before it.
-    fresh: bool,
+    /// Which made the picture before this one (that with the rays: `true`); none: there is nothing before the next.
+    last: Option<bool>,
 }
 
 static CONTEXTS: Mutex<Option<HashMap<usize, Asked>>> = Mutex::new(None);
@@ -296,7 +309,7 @@ extern "system" fn create(context: *mut usize, desc: *const u8, _memory: usize) 
         if field::<u64>(desc, 0) != 0x1_0000 {
             return UNKNOWN;
         }
-        let mut asked = Asked { flags: field(desc, 0x10), most: [field(desc, 0x14), field(desc, 0x18)], fresh: true, ..Asked::default() };
+        let mut asked = Asked { flags: field(desc, 0x10), most: [field(desc, 0x14), field(desc, 0x18)], ..Asked::default() };
         // (The engine begins anew with every reset, which is when another upscaler counts.)
         if upscaler::who() == Who::Fsr {
             held(&LEFT_FSR).retain(|(since, _)| since.elapsed() < GONE);
@@ -323,6 +336,7 @@ extern "system" fn destroy(context: *mut usize, _memory: usize) -> u32 {
     match held(&CONTEXTS).get_or_insert_default().remove(&name) {
         Some(asked) => {
             leave(asked.feature);
+            leave(asked.rays);
             held(&LEFT_FSR).extend(asked.fsr.map(|context| (Instant::now(), context)));
         }
         None => return WRONG,
@@ -409,7 +423,7 @@ const PRESET_K: u32 = 11;
 const PRESET_M: u32 = 13;
 
 /// The library is ours, and `list` is open.
-fn feature(ngx: &Ngx, flags: u32, list: *mut c_void, render: [u32; 2], output: [u32; 2], auto_exposure: bool) -> Result<Feature, String> {
+fn feature(ngx: &Ngx, flags: u32, list: *mut c_void, render: [u32; 2], output: [u32; 2], auto_exposure: bool, rays: bool) -> Result<Feature, String> {
     let mut params = std::ptr::null_mut();
     // SAFETY: a place for the answer.
     let said = unsafe { (ngx.allocate)(&mut params) };
@@ -425,19 +439,36 @@ fn feature(ngx: &Ngx, flags: u32, list: *mut c_void, render: [u32; 2], output: [
     map.i32(c"DLSS.Feature.Create.Flags", marks.iter().map(|&(on, bit)| if on { bit } else { 0 }).sum());
     map.i32(c"DLSS.Enable.Output.Subrects", 0);
     map.i32(c"FreeMemOnReleaseFeature", 1);
-    map.u32(c"DLSS.Hint.Render.Preset.DLAA", PRESET_K);
-    for name in [c"DLSS.Hint.Render.Preset.Quality", c"DLSS.Hint.Render.Preset.Balanced", c"DLSS.Hint.Render.Preset.Performance", c"DLSS.Hint.Render.Preset.UltraPerformance"] {
-        map.u32(name, PRESET_M);
+    if rays {
+        // (One model for all of it, roughness beside the way surfaces face, depth as the engine has it.)
+        map.i32(c"DLSS.Denoise.Mode", 1);
+        map.u32(c"DLSS.Roughness.Mode", 1);
+        map.u32(c"DLSS.Use.HW.Depth", 1);
+        for name in [
+            c"RayReconstruction.Hint.Render.Preset.DLAA",
+            c"RayReconstruction.Hint.Render.Preset.Quality",
+            c"RayReconstruction.Hint.Render.Preset.Balanced",
+            c"RayReconstruction.Hint.Render.Preset.Performance",
+            c"RayReconstruction.Hint.Render.Preset.UltraPerformance",
+            c"RayReconstruction.Hint.Render.Preset.UltraQuality",
+        ] {
+            map.u32(name, 0);
+        }
+    } else {
+        map.u32(c"DLSS.Hint.Render.Preset.DLAA", PRESET_K);
+        for name in [c"DLSS.Hint.Render.Preset.Quality", c"DLSS.Hint.Render.Preset.Balanced", c"DLSS.Hint.Render.Preset.Performance", c"DLSS.Hint.Render.Preset.UltraPerformance"] {
+            map.u32(name, PRESET_M);
+        }
     }
     let mut handle = std::ptr::null_mut();
     // SAFETY: an open list of ours, the parameters just filled, a place for the answer.
-    let said = unsafe { (ngx.create)(list, 1, params, &mut handle) };
+    let said = unsafe { (ngx.create)(list, if rays { 13 } else { 1 }, params, &mut handle) };
     if !well(said) || handle.is_null() {
         // SAFETY: made just now.
         unsafe { (ngx.destroy)(params) };
         return Err(format!("{render:?} to {output:?} is refused ({said:#x})"));
     }
-    tracing::info!("DLSS: made for {render:?} to {output:?}, number {}", MADE.fetch_add(1, Relaxed) + 1);
+    tracing::info!("{}: made for {render:?} to {output:?}, number {}", if rays { "Ray Reconstruction" } else { "DLSS" }, MADE.fetch_add(1, Relaxed) + 1);
     Ok(Feature { handle: handle as usize, params: params as usize, render, output, auto_exposure })
 }
 
@@ -498,12 +529,23 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
     let fits = |f: &Feature| f.output == output && render[0] <= f.render[0] && render[1] <= f.render[1] && (f.auto_exposure || !auto_exposure);
     if !asked.feature.as_ref().is_some_and(fits) {
         leave(asked.feature.take());
-        asked.fresh = true;
+        asked.last = asked.last.filter(|rays| *rays);
+    }
+    if !rr::on() || !asked.rays.as_ref().is_some_and(fits) {
+        leave(asked.rays.take());
+        asked.last = asked.last.filter(|rays| !*rays);
     }
     if asked.feature.is_none() && asked.refused == Some((render, output)) {
         return Err("it was refused for this size".into());
     }
-    let used: Vec<_> = [&color, &depth, &vectors, &out].into_iter().chain(&exposure).chain(masks.iter().flatten()).cloned().collect();
+    let jitter = [number(0x168), number(0x16C)];
+    let (hdr, vectors_at_output) = (asked.flags & HDR != 0, asked.flags & VECTORS_AT_OUTPUT != 0);
+    let found = if rr::on() && asked.fsr.is_none() {
+        rr::find(&renderer, &rr::Wanted { render, jitter, depth: &depth, vectors: &vectors, hdr, vectors_at_output })
+    } else {
+        None
+    };
+    let used: Vec<_> = [&color, &depth, &vectors, &out].into_iter().chain(&exposure).chain(masks.iter().flatten()).chain(found.iter().flat_map(|f| f.textures())).cloned().collect();
     let mut done = Err("no list to be had".to_owned());
     let record = |list: &ID3D12GraphicsCommandList7| {
         turn(list, &out.resource, Is::Home, Is::Written);
@@ -532,18 +574,9 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
         if let Some(between) = &between {
             turn(list, between, Is::Home, Is::Written);
         }
-        done = (|| {
-            if asked.feature.is_none() {
-                let most = [asked.most[0].max(render[0]), asked.most[1].max(render[1])];
-                match feature(ngx, asked.flags, list.as_raw(), most, output, auto_exposure) {
-                    Ok(f) => asked.feature = Some(f),
-                    Err(why) => {
-                        asked.refused = Some((render, output));
-                        return Err(why);
-                    }
-                }
-            }
-            let f = asked.feature.as_ref().ok_or("it is not made")?;
+        let most = [asked.most[0].max(render[0]), asked.most[1].max(render[1])];
+        // What both of its kinds are told; the answer of the library.
+        let make = |f: &Feature, fresh: bool| {
             let map = Map(f.params as *mut Params);
             map.resource(c"Color", color.resource.as_raw());
             map.resource(c"Output", between.as_ref().unwrap_or(&out.resource).as_raw());
@@ -552,8 +585,8 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             map.resource(c"ExposureTexture", exposure.as_ref().map_or(std::ptr::null_mut(), |t| t.resource.as_raw()));
             let or_one = |v: f32| if v == 0.0 { 1.0 } else { v };
             for (name, value) in [
-                (c"Jitter.Offset.X", number(0x168)),
-                (c"Jitter.Offset.Y", number(0x16C)),
+                (c"Jitter.Offset.X", jitter[0]),
+                (c"Jitter.Offset.Y", jitter[1]),
                 (c"MV.Scale.X", or_one(number(0x170))),
                 (c"MV.Scale.Y", or_one(number(0x174))),
                 (c"Sharpness", 0.0),
@@ -563,16 +596,60 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             ] {
                 map.f32(name, value);
             }
-            map.i32(c"Reset", i32::from(reset || asked.fresh));
+            map.i32(c"Reset", i32::from(reset || fresh));
             map.u32(c"DLSS.Render.Subrect.Dimensions.Width", render[0]);
             map.u32(c"DLSS.Render.Subrect.Dimensions.Height", render[1]);
             // SAFETY: an open list of ours; the feature and the textures stay for as long as the card needs them.
             let said = unsafe { (ngx.evaluate)(list.as_raw(), f.handle as *const c_void, map.0, std::ptr::null()) };
-            asked.fresh = !well(said);
             if well(said) { Ok(()) } else { Err(format!("the library refuses a picture ({said:#x})")) }
+        };
+        done = (|| {
+            if let Some(found) = &found {
+                let made = (|| {
+                    let guides = rr::guides(&renderer.device, list, found, render)?;
+                    if asked.rays.is_none() {
+                        asked.rays = Some(feature(ngx, asked.flags, list.as_raw(), most, output, auto_exposure, true)?);
+                    }
+                    let f = asked.rays.as_ref().ok_or("it is not made")?;
+                    let map = Map(f.params as *mut Params);
+                    let names = [c"DLSS.Input.DiffuseAlbedo", c"DLSS.Input.SpecularAlbedo", c"GBuffer.Normals", c"DLSSD.SpecularHitDistance"];
+                    names.iter().zip(&guides).for_each(|(name, guide)| map.resource(name, guide.as_raw()));
+                    map.resource(c"GBuffer.Roughness", std::ptr::null_mut());
+                    let (of_world, projection) = (found.view.of_world(), found.view.projection);
+                    map.pointer(c"WorldToViewMatrix", of_world.as_ptr().cast());
+                    map.pointer(c"ViewToClipMatrix", projection.as_ptr().cast());
+                    make(f, asked.last != Some(true))
+                })();
+                match made {
+                    Ok(()) => {
+                        rr::made();
+                        asked.last = Some(true);
+                        asked.steady += 1;
+                        // (It has done all of them for a while: the other gives its memory back.)
+                        if asked.steady == 300 {
+                            leave(asked.feature.take());
+                        }
+                        return Ok(());
+                    }
+                    Err(why) => rr::refused(&why),
+                }
+            }
+            asked.steady = 0;
+            if asked.feature.is_none() {
+                match feature(ngx, asked.flags, list.as_raw(), most, output, auto_exposure, false) {
+                    Ok(f) => asked.feature = Some(f),
+                    Err(why) => {
+                        asked.refused = Some((render, output));
+                        return Err(why);
+                    }
+                }
+            }
+            let done = make(asked.feature.as_ref().ok_or("it is not made")?, asked.last != Some(false));
+            asked.last = done.is_ok().then_some(false);
+            done
         })();
         match &between {
-            Some(between) if done.is_ok() => sharpen::record(&renderer.device, list, between, &out, output, asked.flags & HDR != 0),
+            Some(between) if done.is_ok() => sharpen::record(&renderer.device, list, between, &out, output, hdr),
             Some(between) => turn(list, between, Is::Written, Is::Home),
             None => {}
         }

@@ -36,6 +36,7 @@ use super::pipelines::{Made, Rectangles};
 use super::plan::{Plan, Run, Source, StagePlan, WordsAt};
 use super::programs::{Program, Programs};
 use super::rays::Rays;
+use super::rr;
 use super::records::Says;
 use super::resources::{self, Name, What};
 use super::slow;
@@ -1028,7 +1029,38 @@ impl Recorder {
             }
             self.worked = true;
             self.tally.draws += 1;
+            if rr::on() {
+                self.tell_of_rays(Pipe::Graphics);
+            }
         }
+    }
+
+    /// What an entry of a table of the last draw or dispatch says, by the table's place among the root's parameters.
+    ///
+    /// # Safety
+    /// See [`Self::begin`]; nothing of the engine's ran since that draw.
+    pub(super) unsafe fn says(&mut self, pipe: Pipe, slot: u8, entry: u32) -> Option<Says> {
+        // SAFETY: the caller's.
+        unsafe {
+            let i = pipe.roots(self.ctx)?.table_at(slot)?;
+            let record = self.cell(usize::from(pipe != Pipe::Graphics), i, entry).record;
+            if record == 0 { None } else { self.r.views.read(record) }
+        }
+    }
+
+    /// The programs of the last draw or dispatch: compute, vertex, pixel.
+    pub(super) fn hashes(&self) -> [Option<u64>; 3] {
+        self.program.as_ref().map_or([None; 3], |(_, p)| p.hashes())
+    }
+
+    /// The depth texture that is bound.
+    pub(super) fn bound_depth(&self) -> Option<Arc<Tex>> {
+        self.bound.iter().map(|b| &b.tex).find(|t| t.depth()).cloned()
+    }
+
+    /// The engine's context.
+    pub(super) fn ctx(&self) -> usize {
+        self.ctx
     }
 
     /// Records a dispatch with the state in the context; `indirect`: the card reads the numbers of groups at a title address.
@@ -1089,6 +1121,9 @@ impl Recorder {
             }
             self.worked = true;
             self.tally.dispatches += 1;
+            if rr::on() {
+                self.tell_of_rays(pipe);
+            }
         }
     }
 
@@ -1375,10 +1410,12 @@ impl Recorder {
             self.targets.room();
             self.bound.clear();
             let mut handles = [D3D12_CPU_DESCRIPTOR_HANDLE::default(); 8];
+            let mut formats = [0; 8];
             for (i, h) in handles.iter_mut().enumerate().take(colours as usize) {
                 // SAFETY: a target view the engine has bound.
                 let (tex, t) = unsafe { self.targets.get(&r.textures, views[i], false) }?;
                 *h = t.at;
+                formats[i] = t.format();
                 self.bound.extend(t.with(&tex));
             }
             let depth = match views[8] {
@@ -1395,6 +1432,9 @@ impl Recorder {
                 list.OMSetRenderTargets(colours, (colours != 0).then_some(handles.as_ptr()), false, depth.as_ref().map(std::ptr::from_ref));
             }
             self.targets_of = Some((views, colours));
+            if rr::on() {
+                rr::targets(&formats[..colours as usize], &self.bound, r.space.frames());
+            }
         }
         self.tracker.bind(&self.bound);
         Ok(())

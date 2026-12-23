@@ -7,25 +7,6 @@ use super::*;
 const SIZE: [u32; 2] = [32, 16];
 const PITCH: u32 = 256;
 
-/// Copies rows of 4 x 32 bits from or into a texture at home.
-fn copy(gpu: &Gpu, texture: &ID3D12Resource, buffer: &ID3D12Resource, into: bool) {
-    let whole = |r: &ID3D12Resource, kind, what| D3D12_TEXTURE_COPY_LOCATION {
-        // SAFETY: a borrowed pointer nobody releases.
-        pResource: unsafe { std::mem::transmute_copy(r) },
-        Type: kind,
-        Anonymous: what,
-    };
-    let rows = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
-        Offset: 0,
-        Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: DXGI_FORMAT_R16G16B16A16_FLOAT, Width: SIZE[0], Height: SIZE[1], Depth: 1, RowPitch: PITCH },
-    };
-    let t = whole(texture, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 });
-    let b = whole(buffer, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: rows });
-    let (to, from) = if into { (&t, &b) } else { (&b, &t) };
-    // SAFETY: rows inside the buffer.
-    gpu.run(|l| unsafe { l.CopyTextureRegion(to, 0, 0, 0, from, None) });
-}
-
 #[test]
 fn a_step_gets_steeper_and_a_plain_picture_stays() {
     let Some(gpu) = Gpu::get() else { return };
@@ -43,7 +24,7 @@ fn a_step_gets_steeper_and_a_plain_picture_stays() {
     let upload = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, bytes.len() as u64, D3D12_RESOURCE_FLAG_NONE);
     gpu.write_buffer(&upload, 0, &bytes);
     let [from, to] = [(); 2].map(|_| texture(&gpu.device, SIZE, DXGI_FORMAT_R16G16B16A16_FLOAT).unwrap());
-    copy(&gpu, &from, &upload, true);
+    gpu.copy_rows(&from, &upload, DXGI_FORMAT_R16G16B16A16_FLOAT, SIZE, PITCH, true);
     for (n, code) in PROGRAMS.iter().enumerate() {
         let mut pass = Pass::new(&gpu.device, code, 3, 1, 1).unwrap();
         gpu.run(|l| {
@@ -55,7 +36,7 @@ fn a_step_gets_steeper_and_a_plain_picture_stays() {
             turn(l, &to, Is::Written, Is::Home);
         });
         let back = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, bytes.len() as u64, D3D12_RESOURCE_FLAG_NONE);
-        copy(&gpu, &to, &back, false);
+        gpu.copy_rows(&to, &back, DXGI_FORMAT_R16G16B16A16_FLOAT, SIZE, PITCH, false);
         let got = gpu.read_buffer(&back, 0, bytes.len() as u64);
         let at = |x: u32, y: u32| {
             let i = (y * PITCH + 8 * x) as usize;

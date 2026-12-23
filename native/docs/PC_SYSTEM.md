@@ -67,7 +67,7 @@ Whoever has it open just then is waited for, up to three seconds; if it cannot b
 Most options are fields of the engine's own settings, for which the console's version has no menu. They go into every block of settings the engine is
 about to make current, the first one included. Some are ours: `frame_rate` also sets how long a frame takes (`render/frames.rs`), `display_mode` the
 window, `texture_detail`, `first_person` (F7), the people and cars in the streets, `reflex`, `hdr` (from the next start), and the four effects of the screen that the engine has no setting
-for. The rest belong to things this program does not have yet: other upscalers, frame generation. The log names those that are set.
+for. The rest belong to things this program does not have yet: frame generation. The log names those that are set.
 
 **While the game runs** the player changes them in the menu (F1 or F10, `src/panels/`). Ours change by themselves. For the engine's own, the function its
 keeper of settings is asked by once a frame, whether there is anything to do (+0x4F6C90), gets a step before it: a copy of what is current with the

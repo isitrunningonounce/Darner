@@ -1,0 +1,132 @@
+//! The camera's constants, which of what was told fits a picture, and the program that makes the guides, on the card.
+use super::super::testgpu::{Gpu, committed};
+use super::super::textures::Textures;
+use super::*;
+
+const PITCH: u32 = 256;
+const SIZE: [u32; 2] = [32, 16];
+
+/// A camera's constants: turned about the vertical axis, moved by parts of a pixel.
+fn constants(angle: f32, jitter: [f32; 2], near: f32) -> [u8; VIEW] {
+    let (s, c) = angle.sin_cos();
+    let mut words = [0f32; VIEW / 4];
+    let turned = [[c, 0.0, s, 0.0], [0.0, 1.0, 0.0, 0.0], [-s, 0.0, c, 0.0], [0.0, 0.0, 0.0, 1.0]];
+    for (r, row) in turned.iter().enumerate() {
+        for (k, v) in row.iter().enumerate() {
+            words[4 * r + k] = *v;
+            words[32 + 4 * k + r] = *v;
+        }
+    }
+    (words[16], words[21]) = (1.5, 2.5);
+    (words[24], words[25], words[27], words[30]) = (jitter[0], jitter[1], -1.0, near);
+    words[48..51].copy_from_slice(&[-10.0, -20.0, -30.0]);
+    let mut bytes = [0; VIEW];
+    bytes.chunks_exact_mut(4).zip(words).for_each(|(b, w)| b.copy_from_slice(&w.to_le_bytes()));
+    bytes
+}
+
+#[test]
+fn a_camera_is_known_by_its_constants() {
+    let view = View::of(&constants(0.5, [0.01, -0.02], 0.1)).unwrap();
+    assert_eq!((view.eye, view.jitter), ([10.0, 20.0, 30.0], [0.01, -0.02]));
+    assert_eq!((view.projection[2], view.projection[3]), ([0.0, 0.0, 0.0, -1.0], [0.0, 0.0, 0.1, 0.0]));
+    // Where it is comes out as nought.
+    let m = view.of_world();
+    let at: Vec<f32> = (0..3).map(|c| (0..3).map(|r| view.eye[r] * m[r][c]).sum::<f32>() + m[3][c]).collect();
+    assert!(at.iter().all(|v| v.abs() < 1e-4), "{at:?}");
+    // Its moves, in pixels: x the other way round.
+    assert!(view.moved([-0.01 * 0.5 * 200.0, -0.02 * 0.5 * 100.0], [200, 100]) && !view.moved([1.0, 1.0], [200, 100]));
+    for broken in [0, 16, 27, 32] {
+        let mut bytes = constants(0.5, [0.0; 2], 0.1);
+        bytes[4 * broken..4 * broken + 4].copy_from_slice(&7f32.to_le_bytes());
+        assert_eq!(View::of(&bytes).is_none(), broken != 16, "word {broken}");
+    }
+    assert_eq!(View::of(&[0; VIEW]), None);
+}
+
+/// Textures as the engine has them; `flags`: a target, depth, written by shaders.
+fn made(all: &Textures, object: usize, [width, height]: [u32; 2], format: u32, flags: u32) -> Arc<Tex> {
+    all.of(object, &[3, 0, 0, 0, width, 0, height, 1 | 1 << 16, format, 1, 0, 0, flags, 0]).unwrap()
+}
+
+fn fill(gpu: &Gpu, tex: &Tex, format: DXGI_FORMAT, bytes: usize, texel: impl Fn(u32, u32) -> u32) {
+    let mut rows = vec![0u8; (PITCH * SIZE[1]) as usize];
+    for y in 0..SIZE[1] {
+        for x in 0..SIZE[0] {
+            let at = (y * PITCH) as usize + x as usize * bytes;
+            rows[at..at + bytes].copy_from_slice(&texel(x, y).to_le_bytes()[..bytes]);
+        }
+    }
+    let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, rows.len() as u64, D3D12_RESOURCE_FLAG_NONE);
+    gpu.write_buffer(&buffer, 0, &rows);
+    gpu.copy_rows(&tex.resource, &buffer, format, SIZE, PITCH, true);
+}
+
+fn half(h: u16) -> f32 {
+    let (e, m) = (i32::from(h >> 10 & 31), f32::from(h & 0x3ff));
+    let v = if e == 0 { m * 2f32.powi(-24) } else { (1024.0 + m) * 2f32.powi(e - 25) };
+    if h >> 15 != 0 { -v } else { v }
+}
+
+#[test]
+fn what_was_told_becomes_the_guides_of_the_picture_it_fits() {
+    let Some(gpu) = Gpu::get() else { return };
+    let all = Textures::new(&gpu.device).unwrap();
+    let [colour, facing, head_on] = [0x100usize, 0x200, 0x300].map(|o| made(&all, o, SIZE, 28, 5));
+    let (depth, vectors) = (made(&all, 0x400, SIZE, 20, 2), made(&all, 0x500, SIZE, 34, 5));
+    let (far, whose) = (made(&all, 0x600, SIZE, 34, 5), made(&all, 0x700, SIZE, 42, 5));
+    let view = View::of(&constants(0.0, [0.0; 2], 0.1)).unwrap();
+    let wanted = Wanted { render: SIZE, jitter: [0.0; 2], depth: &depth, vectors: &vectors, hdr: true, vectors_at_output: false };
+
+    // The more is told, the later it fails.
+    let mut told = Told::default();
+    let why = |told: &Told, w: &Wanted, now| look(told, w, now, false).err().unwrap_or_default();
+    assert!(why(&told, &wanted, 100).contains("surfaces are not found"));
+    let weak = |t: &Arc<Tex>| Arc::downgrade(t);
+    told.surfaces.push_back(Surfaces { frame: 100, depth: depth.id, size: SIZE, textures: [weak(&colour), weak(&facing), weak(&head_on)] });
+    assert!(why(&told, &wanted, 100).contains("camera"));
+    let other = View { jitter: [0.5, 0.5], ..view };
+    for (frame, view) in [(99, view), (100, other)] {
+        told.cameras.push_back(Camera { frame, depth: depth.id, size: SIZE, drawn: true, view });
+    }
+    assert!(why(&told, &wanted, 100).contains("mirrored"));
+    // (One that was used before goes on without for a while.)
+    assert!(look(&told, &wanted, 100, true).is_ok_and(|f| f.mirrored.is_none()));
+    told.mirrored.push_back(Mirrored { frame: 100, depth: depth.id, size: SIZE, textures: [weak(&far), weak(&whose)] });
+    assert!(why(&told, &wanted, 100 + FRESH + 1).contains("surfaces are not found"));
+    assert!(why(&told, &Wanted { hdr: false, ..wanted }, 100).contains("light"));
+    let found = look(&told, &wanted, 100, false).unwrap();
+    // The camera that moved the picture so, not the last one.
+    assert!(found.view == view && found.textures().count() == 5);
+
+    // Up (0, 0, 1 is the middle of both numbers; red: how smooth), a sky in the first row, one ray that hit something.
+    fill(&gpu, &colour, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |_, y| if y == 0 { 0 } else { 0xff00_00ff });
+    fill(&gpu, &facing, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |_, y| if y == 0 { 0 } else { (0x800 << 12 | 0x800) << 8 | 0x40 });
+    fill(&gpu, &head_on, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |_, y| if y == 0 { 0 } else { 0xff80_8080 });
+    fill(&gpu, &far, DXGI_FORMAT_R16G16_FLOAT, 4, |x, y| if (x, y) == (20, 10) { 0x4900 } else { 0 });
+    fill(&gpu, &whose, DXGI_FORMAT_R32_UINT, 4, |x, _| if x < 8 { 0x2000_0000 } else { 0 });
+    fill(&gpu, &depth, DXGI_FORMAT_R32_TYPELESS, 4, |_, _| 0.01f32.to_bits());
+    let mut guides = None;
+    gpu.run(|l| guides = Some(super::guides(&gpu.device, l, &found, SIZE).unwrap()));
+    let read = |t: &ID3D12Resource, format: DXGI_FORMAT, bytes: u32| {
+        let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, (PITCH * SIZE[1]).into(), D3D12_RESOURCE_FLAG_NONE);
+        gpu.copy_rows(t, &buffer, format, SIZE, PITCH, false);
+        let rows = gpu.read_buffer(&buffer, 0, (PITCH * SIZE[1]).into());
+        move |x: u32, y: u32| -> Vec<f32> {
+            let at = (y * PITCH + x * bytes) as usize;
+            rows[at..at + bytes as usize].chunks_exact(2).map(|b| half(u16::from_le_bytes([b[0], b[1]]))).collect()
+        }
+    };
+    let near = |a: &[f32], b: &[f32]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 2e-3);
+    let [colours, mirrors, faces, hits] = guides.unwrap();
+    let (colours, mirrors, faces) = (read(&colours, FORMATS[0], 8), read(&mirrors, FORMATS[1], 8), read(&faces, FORMATS[2], 8));
+    let hits = read(&hits, FORMATS[3], 2);
+    assert!(near(&colours(5, 0), &[0.5, 0.5, 0.5, 1.0]) && near(&mirrors(5, 0), &[0.0, 0.0, 0.0, 1.0]) && near(&faces(5, 0), &[0.0; 4]) && hits(5, 0)[0] > 65000.0);
+    assert!(near(&colours(5, 5), &[1.0, 0.0, 0.0, 1.0]), "{:?}", colours(5, 5));
+    assert!(near(&faces(5, 5), &[0.0, 0.0, 1.0, 1.0 - 64.0 / 255.0]), "{:?}", faces(5, 5));
+    let m = mirrors(5, 5);
+    assert!(m[0] > 0.0 && m[0] < 1.0 && m[0] == m[1] && m[1] == m[2], "{m:?}");
+    // The hit itself, what lies beside it, and what nobody traced.
+    assert_eq!([hits(20, 10)[0], hits(21, 10)[0], hits(26, 10)[0], hits(3, 10)[0]], [10.0, 10.0, 0.0, 0.0]);
+    assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
+}

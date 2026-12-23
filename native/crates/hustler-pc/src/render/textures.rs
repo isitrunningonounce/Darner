@@ -188,7 +188,7 @@ impl Tex {
     }
 
     /// The format a view asks for, as the card can show it of this texture; `None`: it cannot.
-    fn view_format(&self, asked: u32, unordered: bool, plane: u32) -> Option<u32> {
+    pub(super) fn view_format(&self, asked: u32, unordered: bool, plane: u32) -> Option<u32> {
         let mut f = pc_format(asked);
         if unordered && self.twins[0].is_some() {
             // (Its depth format, or none: the plain numbers. 16-bit depth beside a stencil is 32-bit here, the same number.)

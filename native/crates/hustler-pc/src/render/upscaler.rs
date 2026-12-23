@@ -239,6 +239,10 @@ pub unsafe fn install(base: usize, hooks: &'static Hooks, kept: bool) -> Result<
         unsafe { larp_loader::detour(base + f.rva, f.entry, f.rip_relative, ours, original) }.map_err(|e| format!("the engine: {what} at +{:#x}: {e}", f.rva))?;
     }
     tracing::info!("upscaler: {}", asked());
+    if asked().who == Who::Dlss && super::rr::on() {
+        // SAFETY: by contract.
+        unsafe { super::rr::filters_off(base) };
+    }
     if !any() {
         return Ok(());
     }

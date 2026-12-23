@@ -105,6 +105,25 @@ impl Gpu {
         all
     }
 
+    /// Copies rows of `pitch` bytes from a buffer into a texture at home, or from it.
+    pub(crate) fn copy_rows(&self, texture: &ID3D12Resource, buffer: &ID3D12Resource, format: DXGI_FORMAT, size: [u32; 2], pitch: u32, into: bool) {
+        let whole = |r: &ID3D12Resource, kind, what| D3D12_TEXTURE_COPY_LOCATION {
+            // SAFETY: a borrowed pointer nobody releases.
+            pResource: unsafe { std::mem::transmute_copy(r) },
+            Type: kind,
+            Anonymous: what,
+        };
+        let rows = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+            Offset: 0,
+            Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: size[0], Height: size[1], Depth: 1, RowPitch: pitch },
+        };
+        let t = whole(texture, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 });
+        let b = whole(buffer, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: rows });
+        let (to, from) = if into { (&t, &b) } else { (&b, &t) };
+        // SAFETY: the caller's rows lie inside the buffer.
+        self.run(|l| unsafe { l.CopyTextureRegion(to, 0, 0, 0, from, None) });
+    }
+
     pub(crate) fn read_buffer(&self, from: &ID3D12Resource, at: u64, len: u64) -> Vec<u8> {
         let to = committed(&self.device, D3D12_HEAP_TYPE_READBACK, len, D3D12_RESOURCE_FLAG_NONE);
         // SAFETY: a copy inside both buffers; read when it has run.

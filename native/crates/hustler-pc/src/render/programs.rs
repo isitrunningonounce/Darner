@@ -59,6 +59,11 @@ pub(crate) struct Counts {
 }
 
 impl Program {
+    /// Its programs' hashes: compute, vertex, pixel.
+    pub(super) fn hashes(&self) -> [Option<u64>; 3] {
+        [self.of.compute, self.of.vertex, self.of.pixel]
+    }
+
     /// Its programs' hashes, for people.
     pub(crate) fn names(&self) -> String {
         let of = &self.of;

@@ -678,6 +678,7 @@ list of ours where they stand.
 |---|---|---|
 | `upscaler` | `LARP_UPSCALER` | `dlss`, `fsr`, or `off` for the engine's own (then `LARP_PC_SCALE` says how large it draws). Not set: DLSS where the card has it, else FSR where its library is there, else the engine's own. `LARP_UPSCALER=off` loads nothing of NVIDIA's or AMD's at all |
 | `upscaler_mode` | `LARP_UPSCALER_SCALE` | how much of the output's width and height is drawn: `quality` (two thirds) if not set |
+| `ray_reconstruction` | `LARP_RR` | DLSS takes the noise out of traced light too (`rr.rs`): `off` if not set |
 | `upscaler_sharpening` | `LARP_SHARPENING` | how much the picture is sharpened after it (`sharpen.rs`), 0 to 1: 0.2 if not set. Nothing with the engine's own |
 | `upscaler_sharpener` | `LARP_SHARPENER` | with what after DLSS: `rcas` or `cas` |
 
@@ -686,9 +687,14 @@ targets anew; the log says `upscaler: from now on ...` when it did. `LARP_DLSS_P
 `amd_fidelityfx_upscaler_dx12.dll` (`fsr.rs`). AMD's library records with the older kind of barriers, so what it reads leaves home for
 `SHADER_RESOURCE` and what it writes for `UNORDERED_ACCESS`, and all of it is at home again behind it. FSR sharpens by itself, with the same strength.
 
+Ray Reconstruction wants `nvngx_dlssd.dll` beside `nvngx_dlss.dll`. It needs the surfaces' colours, normals and roughness, how far mirrored light
+went, and the camera; all of those are the engine's, found by the formats of its targets and by a few of its programs. What is not found is said once
+(`Ray Reconstruction: a picture without it`), and DLSS makes that picture alone. It can be switched while the game runs, but the engine's own two
+filters of mirrored light are only left off if it is on at the start; without it their work is then missing until the next start.
+
 ## Not done yet
 
-* Frame generation and ray reconstruction in our lists.
+* Frame generation in our lists.
 * HDR and Reflex are there, but only their parts are tested: nobody has yet seen the game run with them.
-* Frame generation, ray reconstruction and Reflex in our lists.
+* What Darner tells Ray Reconstruction besides: water, glass, how mirrored things move, colours before what is seen through.
 * HDR on a screen that has it: only the shader is tested, and the engine is told that there is none.
