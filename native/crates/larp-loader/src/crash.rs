@@ -149,6 +149,35 @@ pub fn report_crashes() {
     crate::tls_watch::install();
 }
 
+/// The title's code (first address, bytes), whose own checks are stepped over, and where that was done.
+static CHECKS: std::sync::Mutex<(usize, usize, Vec<usize>)> = std::sync::Mutex::new((0, 0, Vec::new()));
+static STEP_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the title goes on where a check of its own failed: it stops there with `int3`, and most have code behind that for a debugger to go on
+/// with. `base`, `bytes`: its program. What failed may still end the run later. Counts at once.
+pub fn step_over_checks(base: usize, bytes: usize, on: bool) {
+    let mut checks = CHECKS.lock().unwrap_or_else(|e| e.into_inner());
+    (checks.0, checks.1) = (base, bytes);
+    STEP_OVER.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn steps_over(at: usize, context: &mut CONTEXT) -> bool {
+    if !STEP_OVER.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    let mut checks = CHECKS.lock().unwrap_or_else(|e| e.into_inner());
+    // (Behind the last instruction of a function there are more of them, and nothing to go on with.)
+    if !(checks.0..checks.0 + checks.1).contains(&at) || !matches!(diagnostic_bytes::<2>(at), Some([0xcc, next]) if next != 0xcc) {
+        return false;
+    }
+    if !checks.2.contains(&at) {
+        checks.2.push(at);
+        tracing::warn!("a check of the title's own failed at +{:#x} and was stepped over", at - checks.0);
+    }
+    context.Rip = at as u64 + 1;
+    true
+}
+
 /// What the vectored handler reports as it happens.
 const FATAL: [i32; 6] = [
     EXCEPTION_ACCESS_VIOLATION,
@@ -413,6 +442,12 @@ pub(crate) unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i
         if r != 0 {
             return r;
         }
+    }
+    if fault.ExceptionCode == EXCEPTION_BREAKPOINT
+        // SAFETY: as above.
+        && steps_over(fault.ExceptionAddress as usize, unsafe { &mut *(*info).ContextRecord })
+    {
+        return -1; // EXCEPTION_CONTINUE_EXECUTION
     }
     // SAFETY: the system passes valid exception pointers.
     if unsafe { emulate_amd_only(info) } {
@@ -1111,6 +1146,27 @@ mod clwb_loop_tests {
         assert_eq!(clwb_len(&[0x66, 0x0f, 0xae, 0x34]), None);
         assert_eq!(clwb_len(&[0x66, 0x41, 0x0f]), None);
         assert_eq!(clwb_len(&[]), None);
+    }
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_check_of_the_titles_is_stepped_over_only_where_code_follows() {
+        let code = [0x90u8, 0xcc, 0x90, 0xcc, 0xcc, 0x90];
+        let base = code.as_ptr() as usize;
+        // SAFETY: noughts are fine for it.
+        let mut context: CONTEXT = unsafe { std::mem::zeroed() };
+        assert!(!steps_over(base + 1, &mut context), "nobody asked for it");
+        step_over_checks(base, code.len(), true);
+        assert!(steps_over(base + 1, &mut context) && context.Rip == base as u64 + 2);
+        assert!(!steps_over(base + 3, &mut context), "the end of a function");
+        assert!(!steps_over(base + 2, &mut context), "another instruction");
+        step_over_checks(base + 2, 1, true);
+        assert!(!steps_over(base + 1, &mut context), "not the title's");
+        step_over_checks(0, 0, false);
     }
 }
 
