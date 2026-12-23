@@ -110,6 +110,7 @@ fn meant(of: &Setting, text: &str) -> Option<f64> {
         Target::Ours(Ours::SpeakerVolume) => part(text, 0.0, 8.0),
         Target::Exposure if word != "off" => text.parse().ok().filter(|v| (-2.0..=2.0).contains(v)),
         Target::HudScale => part(text, 0.5, 1.5),
+        Target::FrameWarpReach => text.trim_end_matches('°').trim().parse().ok().filter(|v| (0.5..=15.0).contains(v)),
         // (As a number: how many pictures there are then for each the engine makes.)
         Target::FrameGeneration if text.parse::<u32>().is_ok() => match text.parse().unwrap_or(0) {
             0u32 => Some(0.0),
@@ -328,6 +329,8 @@ fn tell(o: &Opt) {
         Target::TrafficDensity => engine::crowds::set_cars(value.map(|v| v as f32)),
         Target::Hdr => crate::render::hdr::set(value == Some(1.0)),
         Target::Reflex => crate::render::reflex::set(value),
+        Target::FrameWarp => crate::render::warp::ask(value == Some(1.0)),
+        Target::FrameWarpReach => crate::render::warp::ask_reach(value),
         Target::NvapiCvv => crate::render::cvv::ask(value == Some(1.0)),
         Target::ScreenEffect(effect) => engine::effects::keep(effect, value != Some(0.0)),
         Target::Darkening => engine::effects::darken(value.map(|v| v as f32)),
@@ -450,15 +453,16 @@ fn in_vain(target: Target, (width, height): (u32, u32)) -> bool {
         Target::HudPlacement => u64::from(width) * 9 <= u64::from(height) * 16,
         // (It has no picture of its own then: [`interface`].)
         Target::HudScale => (width, height) == (3840, 2160),
+        // (On a card that has none of it.)
+        Target::FrameWarp | Target::FrameWarpReach => !crate::render::warp::offered(),
         _ => false,
     }
 }
 
 /// This program has nothing for it to change (yet).
-fn idle(of: &Setting) -> bool {
-    use Target::*;
-    let later = [FrameWarp];
-    later.contains(&of.target)
+fn idle(_of: &Setting) -> bool {
+    // (Every option has something by now.)
+    false
 }
 
 /// The player chooses for an option: one of its choices, or none. It counts at once where that is possible; the file keeps it. An error says why it
@@ -878,11 +882,12 @@ mod tests {
     /// What Darner writes: its names of today and of before, its own values, its other sections.
     #[test]
     fn a_file_of_darners_is_read_and_kept() {
-        let theirs = "[picture]\nresolution = 2560x1440\ndraw_distance = 70%\nupscaler = dittosr\nframe_generator = mvfg\nframe_generation = 6x\nnvapi_cvv = on\n\
+        let theirs = "[picture]\nresolution = 2560x1440\ndraw_distance = 70%\nupscaler = dittosr\nframe_generator = mvfg\nframe_generation = 6x\nnvapi_cvv = on\nframe_warp = on\nframe_warp_reach = 2.5°\n\
             [untested]\ntexture_distance_all = 2\n[layer]\npipeline_cache_dir = D:\\a\n[controller]\nbind_a = b\n";
         let mut all = opts(theirs);
         let mut value = |key: &str| opt(&mut all, key).value();
         assert_eq!((value("resolution"), value("draw_distance"), value("texture_distance_all")), (Some(size(2560, 1440)), Some(0.7), Some(2.0)));
+        assert_eq!((value("nvapi_cvv"), value("frame_warp"), value("frame_warp_reach")), (Some(1.0), Some(1.0), Some(2.5)));
         assert_eq!((value("upscaler"), value("frame_generator"), value("frame_generation")), (None, None, Some(5.0)));
         let mut file = file::File::parse(theirs);
         // (Nobody is warned: each key and value is known here, or known to be another's.)

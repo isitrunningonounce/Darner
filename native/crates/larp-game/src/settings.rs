@@ -36,6 +36,8 @@ pub enum Target {
     /// Native experimental Frame Warp & Async Reprojection (`larp_gpu::framewarp`):
     /// 0 off (default), 1 auto (NVIDIA Reflex 2 / Native), 2 nvidia, 3 native, 4 async.
     FrameWarp,
+    /// How far that turns a picture at the most, in degrees.
+    FrameWarpReach,
     /// What answers the title's upscaler (`larp_gpu::dlss`): 0 the
     /// title's own, 1 DLSS, 2 FSR.
     Upscaler,
@@ -173,6 +175,7 @@ impl Target {
             Target::Sharpener => Some("rcas"),
             Target::Reflex => Some("on"),
             Target::FrameWarp => Some("off"),
+            Target::FrameWarpReach => Some("1.9°"),
             Target::NvapiCvv => Some("off"),
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
@@ -200,6 +203,7 @@ impl Target {
             Target::UpscalerScale
             | Target::Reflex
             | Target::FrameWarp
+            | Target::FrameWarpReach
             | Target::Upscaler
             | Target::Sharpening
             | Target::Exposure
@@ -443,7 +447,7 @@ pub struct Setting {
 impl Setting {
     /// Parsed and preserved in settings.ini, never listed by either settings UI.
     pub const fn ini_only(&self) -> bool {
-        matches!(self.target, Target::FrameWarp)
+        false
     }
 
 
@@ -605,7 +609,7 @@ pub fn renamed_key(key: &str) -> Option<&'static str> {
 /// (`bind_` and `macro_`: buttons of the pad.)
 pub fn anothers_key(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
-    ["frame_warp_reach", "pipeline_cache_dir", "keep_graphics_pipelines"].contains(&key.as_str())
+    ["pipeline_cache_dir", "keep_graphics_pipelines"].contains(&key.as_str())
         || key.starts_with("bind_")
         || key.starts_with("macro_")
 }
@@ -890,12 +894,22 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "frame_warp",
         page: Page::Picture,
-        label: "Reflex 2 Frame Warp (Experimental)",
-        about: "Experimental NVIDIA Reflex 2 Frame Warp (requires nvngx_latewarp.dll in dlss/ or streamline/). Warps each HUDless 3D frame to your latest camera aim right before display while keeping the HUD unwarped. Best in 1st-person at high FPS without Frame Gen. Off by default.",
+        label: "NVIDIA Frame Warp",
+        about: "Right before each picture is shown, it is turned a little to where the mouse or the stick looks by then, so a turn shows sooner. Needs an RTX card and NVIDIA's nvngx_latewarp.dll (your own copy, in dlss\\ beside the program). With DLSS frame generation the generated pictures follow. The edges a turn brings in show a mirror of the picture's edge.",
         target: Target::FrameWarp,
-        choices: &[c("off", 0.0), c("on", 1.0)],
+        choices: SWITCH,
         when: When::Now,
-        env: None,
+        env: Some("LARP_FRAME_WARP"),
+    },
+    Setting {
+        key: "frame_warp_reach",
+        page: Page::Picture,
+        label: "Frame Warp reach",
+        about: "How far Frame Warp turns a picture at the most. Up to 1.9° NVIDIA's warp stays clean; more follows fast turns further but can leave holes and grain at the edges of things.",
+        target: Target::FrameWarpReach,
+        choices: &[c("1.0°", 1.0), c("1.5°", 1.5), c("1.9°", 1.9), c("2.5°", 2.5), c("3.0°", 3.0), c("4.0°", 4.0)],
+        when: When::Now,
+        env: Some("LARP_FRAME_WARP_MAX_DEG"),
     },
     Setting {
         key: "nvapi_cvv",

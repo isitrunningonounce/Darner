@@ -160,7 +160,7 @@ fn camera() -> Option<Camera> {
     }
 }
 
-type M4 = [[f64; 4]; 4];
+pub(super) type M4 = [[f64; 4]; 4];
 
 fn mul(a: &M4, b: &M4) -> M4 {
     std::array::from_fn(|i| std::array::from_fn(|j| (0..4).map(|k| a[i][k] * b[k][j]).sum()))
@@ -173,8 +173,8 @@ pub(super) fn single(m: &M4) -> [[f32; 4]; 4] {
 /// A camera as generators want it. Vectors are rows, and a matrix stands to their right.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct View {
-    to_world: M4,
-    from_world: M4,
+    pub(super) to_world: M4,
+    pub(super) from_world: M4,
     /// To where it is on the screen (without the picture's movement by parts of a pixel), and back.
     pub(super) to_clip: M4,
     pub(super) from_clip: M4,
@@ -254,10 +254,19 @@ pub(super) struct Copies {
     pub(super) of: [(u64, u32, i32); 2],
 }
 
+#[cfg(test)]
+impl Copies {
+    pub(super) fn for_tests(depth: ID3D12Resource, vectors: ID3D12Resource) -> Copies {
+        Copies { depth, vectors, of: Default::default() }
+    }
+}
+
 pub(super) struct Inputs {
     pub(super) copies: Arc<Copies>,
     pub(super) said: Said,
     pub(super) view: Option<View>,
+    /// What the engine had taken of the mouse and the stick when its camera was read, for [`super::warp`].
+    pub(super) consumed: super::warp::ConsumedInput,
 }
 
 static COPIES: Mutex<Option<Arc<Copies>>> = Mutex::new(None);
@@ -374,7 +383,7 @@ pub(super) fn copy(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &Tex
 /// The upscaler's work is in `list`, which is open: the frame's depth and movements are copied behind it. Nothing, if nobody wants them.
 /// [`recorded`] has to follow.
 pub(super) fn copied(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &Tex, said: Said) -> Option<Inputs> {
-    if !matches!(wanted(), Ok(1..)) {
+    if !matches!(wanted(), Ok(1..)) && !super::warp::wanted() {
         return None;
     }
     let copies = match copy(list, depth, vectors) {
@@ -390,7 +399,8 @@ pub(super) fn copied(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &T
     if view.is_none() && !SAID.swap(true, Relaxed) {
         tracing::warn!("frame generation: a frame without: the camera is not the one of the upscaler: {camera:?}, planes {:?}, angle {}", said.planes, said.fov);
     }
-    Some(Inputs { copies, said, view })
+    let consumed = super::warp::seen(view.filter(|_| !said.reset));
+    Some(Inputs { copies, said, view, consumed })
 }
 
 /// What was gathered, on its way to a present.

@@ -25,7 +25,7 @@ use super::laid::Wanted;
 use super::slow::{self, On};
 use super::submit::lock;
 use super::textures::{Tex, Textures};
-use super::{frames, hdr, pictures, reflex, refresh};
+use super::{frames, hdr, pictures, reflex, refresh, warp};
 use crate::d3d::err;
 use crate::panels::Pane;
 use crate::system::{self, window};
@@ -92,6 +92,7 @@ struct State {
     generated: Generated,
     /// How large the window is inside.
     inside: Option<[u32; 2]>,
+    warp: warp::Warp,
     /// The window is gone, and the run ends.
     lost: bool,
     shown: u64,
@@ -123,6 +124,7 @@ impl Screen {
             chain: None,
             generated: Generated::default(),
             inside: None,
+            warp: warp::Warp::default(),
             lost: false,
             shown: 0,
             covered: 0,
@@ -269,9 +271,14 @@ impl State {
                 None => super::neural::over(&self.device, &list, &picture.resource, bright.then_some(chain.white), &mut flight.keeps),
             };
             let (texture, format_of_it) = worked.as_ref().map_or((&picture.resource, format), |(t, f)| (t, *f));
+            let turned = if self.generated.on() {
+                None
+            } else {
+                self.warp.shows(&self.device, &list, warp::Picture { texture, size: picture_is, format: format_of_it }, &mut flight.keeps)
+            };
             barrier(&list, buffer, Use::Shown, Use::Target);
             let laid = Laid {
-                under: Part { texture, format: format_of_it, bright },
+                under: Part { texture: turned.as_ref().unwrap_or(texture), format: format_of_it, bright },
                 over: over.as_ref().map(|(t, f, bright)| Part { texture: &t.resource, format: *f, bright: *bright }),
                 white: chain.white,
             };

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use super::super::dlssg::{Feature, For, Work};
 use super::super::generate::{self, Generator, Lie, One, View};
+use super::super::warp;
 use super::*;
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
 
@@ -216,15 +217,19 @@ impl State {
             copies.iter().for_each(|(from, to)| copy(&list, from, to));
             generate::turn(&list, &into, Lie::CopiedInto, Lie::Home);
         }
+        let mut keeps = warp::Keeps::new();
+        let turned = warp::Picture { texture: &pictures.real, size: of.size, format: of.format };
+        let field = self.warp.before_generated(&self.device, &list, turned, &inputs, &view, reset, &mut keeps);
         let feature = match self.generated.feature.clone().filter(|f| f.of == made_for) {
             Some(feature) => Ok(feature),
             None => Feature::new(&list, made_for).map(Arc::new),
         };
         let done = feature.as_ref().map_err(String::clone).and_then(|feature| {
-            let reads = [&pictures.real, &inputs.copies.depth, &inputs.copies.vectors];
+            let field = field.as_ref().map(|f| &f.texture);
+            let reads: Vec<_> = [&pictures.real, &inputs.copies.depth, &inputs.copies.vectors].into_iter().chain(field).collect();
             let writes: Vec<_> = pictures.generated.iter().collect();
             let earlier = earlier.as_ref().unwrap_or(&view);
-            let work = Work { feature, picture: &pictures.real, into: &pictures.generated, inputs: &inputs, view: &view, earlier, reset, bright };
+            let work = Work { feature, picture: &pictures.real, into: &pictures.generated, inputs: &inputs, view: &view, earlier, reset, bright, field };
             // SAFETY: as above; the feature is kept with the list too.
             unsafe {
                 generate::turn(&list, &reads, Lie::Home, Lie::Read);
@@ -238,6 +243,7 @@ impl State {
         let flight = &mut self.air.all[n];
         flight.pictures.extend(std::iter::once(of.picture).chain(of.over.map(|o| &o.0)).cloned());
         flight.keeps.push(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone().ok())));
+        flight.keeps.append(&mut keeps);
         self.air.fly(n, &self.queue)?;
         let g = &mut self.generated;
         g.worked = worked;
@@ -247,6 +253,10 @@ impl State {
         }
         g.frame = Some(Frame { pictures, canvas: of.canvas, bright: of.bright, over_bright: of.over.is_some_and(|o| o.2), begun: false, panes: of.panes.to_vec() });
         if let Err(why) = done {
+            if field.is_some() {
+                // (It may be what DLSS does not take: the next goes without.)
+                self.warp.refuses(of.size);
+            }
             g.failures += 1;
             if g.failures == ENOUGH {
                 generate::give_up(format!("{ENOUGH} failures one after the other, the last: {why} (a newer nvngx_dlssg.dll in the folder dlss beside the program may help)"));

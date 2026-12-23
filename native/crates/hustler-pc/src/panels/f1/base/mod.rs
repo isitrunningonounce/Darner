@@ -105,9 +105,7 @@ pub(crate) mod gpu {
         }
 
         pub(crate) mod framewarp {
-            pub(crate) fn offered() -> bool {
-                true
-            }
+            pub(crate) use crate::render::warp::offered;
         }
 
         pub(crate) use crate::render::neural;

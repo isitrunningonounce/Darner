@@ -82,7 +82,7 @@ fn inputs_reach_the_present_after_their_list_and_keep_a_reset() {
     let Some(gpu) = crate::render::testgpu::Gpu::get() else { return };
     let one = || texture(&gpu.device, &plain([64, 32], DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_NONE)).unwrap();
     let copies = Arc::new(Copies { depth: one(), vectors: one(), of: [(64, 32, 34); 2] });
-    let inputs = |x: f32, reset| Inputs { copies: copies.clone(), said: Said { reset, jitter: [x, 0.0], ..SAID }, view: None };
+    let inputs = |x: f32, reset| Inputs { copies: copies.clone(), said: Said { reset, jitter: [x, 0.0], ..SAID }, view: None, consumed: Default::default() };
     let mut way = Way { pending: Vec::new(), ran: None };
     let x = |i: &Option<Inputs>| i.as_ref().map(|i| (i.said.jitter[0], i.said.reset));
     way.recorded(10, inputs(1.0, true));
@@ -103,6 +103,9 @@ fn camera_at(at: [f32; 3], yaw: f32) -> Camera {
     let (s, c) = yaw.sin_cos();
     Camera { matrix: [[c, 0.0, -s, 0.0], [0.0, 1.0, 0.0, 0.0], [s, 0.0, c, 0.0], [at[0], at[1], at[2], 1.0]], near: 0.2, far: 900.0, degrees: 60.0, aspect: 1.5 }
 }
+
+/// For whoever turns a picture.
+pub(in super::super) const SAID_SMALL: Said = Said { render: [640, 360], vectors_size: [640, 360], ..SAID };
 
 /// For whoever tries the window with it.
 pub(in super::super) const SAID_LARGE: Said = Said { render: [1280, 720], vectors_size: [1280, 720], ..SAID };

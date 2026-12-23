@@ -8,6 +8,7 @@
 //!
 //! No reading waits: whatever can take time (a pad that has gone, motors, looking for new pads) is a thread's of its own.
 
+pub mod aim;
 mod chord_gate;
 mod controls_ini;
 mod engine;

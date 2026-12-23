@@ -64,7 +64,7 @@ impl Map {
         unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(*mut Params, *const i8, u32)>(self.at(slot::SET_U32))(self.0, name.as_ptr(), value) }
     }
 
-    fn i32(self, name: &CStr, value: i32) {
+    pub(super) fn i32(self, name: &CStr, value: i32) {
         // SAFETY: as above.
         unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(*mut Params, *const i8, i32)>(self.at(slot::SET_I32))(self.0, name.as_ptr(), value) }
     }

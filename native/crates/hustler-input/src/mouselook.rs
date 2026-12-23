@@ -304,6 +304,9 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
     let (sx, sy) = (zoom(0x30), zoom(0x34));
     let inv_y = INVERT_Y.load(Ordering::Relaxed);
     let (dx, dy) = take_delta(block as usize, now_ms);
+    if let Some(told) = crate::aim::told() {
+        (told.taken)([sens * sx, if inv_y { sens } else { -sens } * sy]);
+    }
     if dx == 0 && dy == 0 {
         return;
     }
@@ -442,6 +445,16 @@ fn discard_raw() {
     let mut latch = LATCH.lock().unwrap_or_else(|e| e.into_inner());
     *latch = (0, 0, 0, 0, 0);
     RAW_DELTA.clear();
+    drop(latch);
+    if let Some(told) = crate::aim::told() {
+        (told.dropped)();
+    }
+}
+
+/// The game asked for its camera's look a moment ago, and did not leave it off.
+pub(crate) fn looks_now() -> bool {
+    let last = LAST_LOOK_US.load(Ordering::Relaxed);
+    last != 0 && now_us().saturating_sub(last) < MINIGAME_LOCK_US && !LOOK_LOCKED_BY_BLOCK.load(Ordering::Relaxed)
 }
 
 /// Discards accumulated raw mouse counts so camera transitions do not jump.
@@ -827,6 +840,9 @@ fn raw_input(lparam: isize) {
             STICK_DELTA.add(mouse.lLastX, mouse.lLastY);
         } else {
             RAW_DELTA.add(mouse.lLastX, mouse.lLastY, now_us());
+            if let Some(told) = crate::aim::told().filter(|_| captured()) {
+                (told.counts)(mouse.lLastX, mouse.lLastY);
+            }
         }
     }
 }

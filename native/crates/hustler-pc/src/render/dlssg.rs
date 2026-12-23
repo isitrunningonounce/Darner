@@ -104,6 +104,8 @@ pub(super) struct Work<'a> {
     pub(super) reset: bool,
     /// The picture is made for a screen in HDR.
     pub(super) bright: bool,
+    /// How the picture was turned after it was drawn ([`super::warp`]).
+    pub(super) field: Option<&'a ID3D12Resource>,
 }
 
 impl Work<'_> {
@@ -123,9 +125,10 @@ impl Work<'_> {
         for (name, texture) in [(c"DLSSG.Backbuffer", self.picture), (c"DLSSG.MVecs", &self.inputs.copies.vectors), (c"DLSSG.Depth", &self.inputs.copies.depth)] {
             map.resource(name, texture.as_raw());
         }
-        for name in [c"DLSSG.HUDLess", c"DLSSG.UI", c"DLSSG.UIAlpha", c"DLSSG.BidirectionalDistortionField", c"DLSSG.OutputReal", c"DLSSG.OutputDisableInterpolation"] {
+        for name in [c"DLSSG.HUDLess", c"DLSSG.UI", c"DLSSG.UIAlpha", c"DLSSG.OutputReal", c"DLSSG.OutputDisableInterpolation"] {
             map.resource(name, std::ptr::null_mut());
         }
+        map.resource(c"DLSSG.BidirectionalDistortionField", self.field.map_or(std::ptr::null_mut(), |f| f.as_raw()));
         for (name, matrix) in [
             (c"DLSSG.CameraViewToClip", &to_clip),
             (c"DLSSG.ClipToCameraView", &from_clip),
