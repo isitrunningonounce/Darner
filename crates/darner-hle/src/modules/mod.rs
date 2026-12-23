@@ -25,6 +25,7 @@ pub mod media;
 pub mod net;
 pub mod offline_store;
 pub mod placement;
+mod soundlate;
 pub mod speech;
 pub mod storage;
 pub mod theme;

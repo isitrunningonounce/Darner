@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard};
 use std::time::Instant;
 
+use super::soundlate::{self, Part};
 use super::xasync::{E_INVALIDARG, E_NOTIMPL};
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleModule, hle_export};
@@ -681,6 +682,8 @@ struct Taken {
     blocks: usize,
     takes: u32,
     partial_takes: u32,
+    /// Since when the output ring is empty with input to decode.
+    empty_since: Option<Instant>,
 }
 
 /// The mixer's read command must not wait for decoding: it only takes
@@ -841,6 +844,9 @@ impl Xma {
             let mut ring = lock(&slot.ring);
             context.set_field(2, 26, 6, 0);
             *ring = Taken::default();
+            if context.field(0, 20, 2) != 0 {
+                ring.empty_since = Some(Instant::now());
+            }
             context.snapshot(&ring)
         };
         tracing::debug!(
@@ -927,6 +933,9 @@ impl Xma {
         taken.blocks += blocks as usize;
         taken.takes += 1;
         taken.partial_takes += u32::from(blocks < size);
+        if blocks > 0 && read == context.field(0, 27, 5) % size && context.field(0, 20, 2) != 0 {
+            taken.empty_since = Some(Instant::now());
+        }
         drop(taken);
         wake_decoder();
     }
@@ -978,6 +987,7 @@ impl Xma {
             first = false;
         }
         let took = start.elapsed();
+        soundlate::spent(Part::Xma, took);
         if took.as_millis() >= 4 {
             tracing::debug!(active, ms = took.as_millis(), "slow XMA decoding pass");
         }
@@ -1036,12 +1046,17 @@ fn step(context: Context, voice: &mut Voice, ring: &Mutex<Taken>) -> bool {
 /// Recheck the live read position. A mixer read during decoding may have
 /// freed room, so using the snapshot here could lose that update.
 fn publish(context: Context, size: u32, write: u32, ring: &Mutex<Taken>) {
-    let _ring = lock(ring);
+    let mut taken = lock(ring);
+    let empty = taken.empty_since.take();
     context.set_field(0, 27, 5, write);
     // Keep our read-offset wrap fix too: an out-of-range read block must
     // not leave a looping stream filling forever.
     if write == context.field(9, 0, 5) % size {
         context.set_field(1, 31, 1, 0);
+    }
+    drop(taken);
+    if let Some(since) = empty {
+        soundlate::spent(Part::Refill, since.elapsed());
     }
 }
 
@@ -1057,6 +1072,8 @@ fn decode(context: &mut DecoderContext<'_>, voice: &mut Voice) -> bool {
             return false;
         }
         voice.ended = false;
+        // The wait for input was the title's, not ours.
+        lock(context.ring).empty_since = None;
         if context.field(2, 26, 5) == INPUT_INVALID {
             context.set_field(2, 26, 6, 0);
         }

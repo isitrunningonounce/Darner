@@ -25,6 +25,7 @@ mod fft;
 
 use convolution::ConvolutionState;
 
+use super::soundlate::{self, Part};
 use super::xasync::E_INVALIDARG;
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleModule, hle_export};
@@ -275,7 +276,9 @@ pub extern "system" fn XDspSubmitCommand(
                 )
             };
             if reverb_enabled() {
+                let start = std::time::Instant::now();
                 conv.process(input, output, command.gains.map(|g| g * gain()));
+                soundlate::spent(Part::Reverb, start.elapsed());
             } else {
                 dry_passthrough(input, output, command.gains);
             }

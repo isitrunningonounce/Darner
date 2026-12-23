@@ -19,6 +19,7 @@ use opus_pure::OpusDecoder;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent};
 
+use super::soundlate::{self, Part};
 use super::xasync::E_INVALIDARG;
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleModule, hle_export};
@@ -319,6 +320,7 @@ pub extern "system" fn XApuEnqueueCommand(
         }
         NOTIFY => {}
         PROCESS => {
+            let start = std::time::Instant::now();
             // SAFETY: a process command is this struct.
             let command = unsafe { command.cast::<Process>().read_unaligned() };
             match slot {
@@ -328,6 +330,7 @@ pub extern "system" fn XApuEnqueueCommand(
                 Some(s) => s.convert(connection, &command, &mut state_ref.pcm_scratch, &mut result),
                 None => result.error = INVALID_STREAM,
             }
+            soundlate::spent(Part::Opus, start.elapsed());
             #[cfg(feature = "diagnostics")]
             opus_log(handle, stream, Some(result.frames));
         }
