@@ -1,0 +1,35 @@
+# What Darner has, and the native program
+
+As of 2026-12-23. "Missing" is still to be ported: nothing is meant to stay so. Found by reading both sources; "there" means the code is there and its
+tests pass, not that it was seen in the game. What other branches bring is named with its branch and not judged here.
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Saves and settings.ini | there | the same data folder |
+| Mods folder (.dll, .asi) | there | reads `mods` beside the native program; Darner's own `mods` folder is not read yet |
+| Mouse and keyboard, mouse camera, map, menus, driving | there | `hustler-input` |
+| Keys from bindings.ini, changed live | there | taken over once from Darner's controls.ini; the rest: nat-keys |
+| DualSense, DualShock 4: triggers, light bar, haptics, touchpad | there | `playstation.rs`, `touchpad.rs` |
+| First person, field of view, crowds, screen effects | there | `engine/` |
+| Rain and weather fixes | there | the weather fix only with `LARP_WEATHER_FIX=1` |
+| Sound: other endpoint, mix unlock | there | `hustler-sound` |
+| Range allocator race, turn limit | there | `engine/ranges.rs`, `small.rs` |
+| Record set guard, record pool room, script call on a gone object | there | added here |
+| Achievements: kept, notice, list in the menu | there | added here; not seen in the game yet |
+| Achievements: pictures, page, pins, pause menu entries | missing | `darner-hle` `achievements/{hub,icons,pause}.rs` |
+| Screenshot key | in work | |
+| Object detail distance held (LOD scale) | nat-hud | its settings commit names draw distance; whether the scale is held is not checked |
+| Switch, generic and Stadia pads (SDL3, HID) | missing | `gameinput/{sdl,generic,stadia}.rs` |
+| Pad buttons bound anew, macros, pad hotkeys | missing | `gameinput/{bindings,hotkeys}.rs`; ask nat-keys |
+| Vibration and trigger strength, Xbox impulse triggers | missing | `gameinput/{vibration,strength}.rs`, `impulse.rs` |
+| Trainer, with time and weather | missing | `trainer.rs`, `trainer/`, `scripthook.rs`; `scene/natives.rs` here calls script natives already |
+| Co-op and multiplayer | missing | `darner-coop`, `darner-mp` |
+| Update notice | missing | `update_check.rs`; a start through the native program does not reach it |
+| Log zip from inside the game | missing | `darner zip-logs` takes the native log too |
+| Ultrawide | missing | `mods.rs` says so itself |
+| Settings export and import, key presets | missing | |
+| F1 menu, F3 overlay | nat-menu, nat-f3 | |
+| HUD, exposure, language, Frame Warp | nat-hud | |
+| Reflex, HDR | nat-rx | |
+| Frame generation; upscalers, sharpening, ray reconstruction; DLSS 5 | nat-fg; nat-rr; nat-nr | |
+| Shader translation, console memory, descriptor and heap fixes | not needed | the native renderer and memory take their place; not checked one by one |
