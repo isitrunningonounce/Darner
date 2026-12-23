@@ -45,6 +45,7 @@ mod sdk_offer;
 mod shader;
 mod shader_prints;
 mod subrender;
+mod title_shaders;
 mod translate;
 mod update_check;
 mod ziplogs;
@@ -192,6 +193,21 @@ enum Command {
     /// Show the paths the environment gives (`DARNER_GAME_DIR`,
     /// `DARNER_CACHE_DIR`, `DARNER_DATA_DIR`) and check them.
     Config,
+    /// Count the shader containers in your own game files, without starting the game, and
+    /// optionally how many of the programs other files name are among them.
+    #[command(hide = true)]
+    TitleShaders {
+        /// The game folder (default: `DARNER_GAME_DIR`, then the current folder).
+        game: Option<PathBuf>,
+        /// A `created-shaders.bin`, `created-pipelines.bin`, `render.pipelines` or `render.pack`.
+        #[arg(long)]
+        against: Vec<PathBuf>,
+        /// Print the hashes that are missing.
+        #[arg(long)]
+        missing: bool,
+        #[arg(long)]
+        jobs: Option<std::num::NonZeroUsize>,
+    },
     /// What the converter makes of every collected shader, a hash each, and which come out changed
     /// (docs/kept-shaders.md).
     #[command(hide = true)]
@@ -535,6 +551,9 @@ fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
             shader_prints::run(&store, &out, against.as_deref(), kept, jobs.map(std::num::NonZeroUsize::get))
         }
         Command::PipelineList { out, from, game, against } => pipeline_list::run(&out, from, game, against.as_deref()),
+        Command::TitleShaders { game, against, missing, jobs } => {
+            title_shaders::run(game, &against, missing, jobs.map(std::num::NonZeroUsize::get))
+        }
         Command::ZipLogs => ziplogs::run(),
         Command::Profiles { data } => profile_pick::preview(&data),
         Command::Preload { exe, jobs, used, all, record, beside, these, dir } => match these {
