@@ -1928,6 +1928,7 @@ pub(crate) fn memory_line() {
         numbered[5] >> 20,
     );
     crate::ownedslab::line();
+    crate::host::bind_line();
 }
 
 /// For the memory line: host copies alive and their bytes, of them the

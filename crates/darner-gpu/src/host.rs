@@ -3821,8 +3821,9 @@ pub(crate) struct HostList {
     indirect_args: Mutex<Option<(ID3D12Resource, u64)>>,
     /// A device-local buffer constant buffer views of the list read, filled by copies on the card ([`HostList::card_constants`]):
     /// the buffer, the bytes used, and whether it is in the constant buffer
-    /// state (it decays to the common state when a submission has run).
-    card_constants: Mutex<Option<(ID3D12Resource, u64, bool)>>,
+    /// state (it decays to the common state when a submission has run). Held
+    /// from its first use until the list is cleared ([`ListConstants`]).
+    card_constants: Mutex<Option<(ListConstants, u64, bool)>>,
     /// What those copies read: the host copy (its pointer) and the title
     /// addresses (from, to), for the order between the host queues
     /// ([`Touch`]).
@@ -4655,6 +4656,14 @@ const SCRATCH_CHUNK: u64 = 4 << 20;
 const SCRATCH_FIRST: u64 = 256 << 10;
 /// The most bytes of chunks kept while no list holds them.
 const SPARE_MOST: u64 = 128 << 20;
+/// The least bytes of spare chunks kept near the card's budget ([`SharedSpare`]).
+const SPARE_LEAST: u64 = 32 << 20;
+
+/// A list's buffer for constants copied on the card
+/// ([`HostList::card_constants`]), and the least bytes of spare ones kept
+/// near the card's budget.
+const LIST_CONSTANTS: u64 = 1 << 20;
+const LIST_CONSTANTS_LEAST: u64 = 4 << 20;
 
 // Lists share their scratch chunks: a list takes a chunk when it first
 // needs one, a small one first, and gives all of them back when it is
@@ -4726,21 +4735,217 @@ impl<T> Spare<T> {
         self.kept.push((thing, size));
         None
     }
+
+    /// The largest kept thing `may` allows, of equals the one kept longest,
+    /// with its size, if at least `least` bytes stay without it.
+    fn trim(&mut self, least: u64, may: impl Fn(&T) -> bool) -> Option<(T, u64)> {
+        let (at, size) = self
+            .kept
+            .iter()
+            .enumerate()
+            .filter(|(_, (thing, _))| may(thing))
+            .map(|(at, (_, size))| (at, *size))
+            .max_by_key(|&(at, size)| (size, std::cmp::Reverse(at)))?;
+        if self.bytes < least + size {
+            return None;
+        }
+        self.bytes -= size;
+        Some(self.kept.remove(at))
+    }
+}
+
+/// The bytes lists hold of a kind of memory they share, and the most they
+/// held at once lately: over the running stretch of [`Need::SPAN_MS`] and the
+/// one before it. Times in ms.
+struct Need {
+    out: u64,
+    most: u64,
+    before: u64,
+    since: u64,
+    trimmed: u64,
+}
+
+impl Need {
+    const SPAN_MS: u64 = 5_000;
+    /// The time between two things given back to the card: 96 MB of chunks
+    /// take 6 s.
+    const TRIM_MS: u64 = 250;
+
+    const fn new() -> Self {
+        Need { out: 0, most: 0, before: 0, since: 0, trimmed: 0 }
+    }
+
+    fn look(&mut self, now: u64) {
+        let gone = now.saturating_sub(self.since);
+        if gone >= Self::SPAN_MS {
+            // (Nothing taken or given for a whole stretch: `out` stood.)
+            self.before = if gone >= 2 * Self::SPAN_MS { self.out } else { self.most };
+            self.most = self.out;
+            self.since = now;
+        }
+    }
+
+    fn took(&mut self, size: u64, now: u64) {
+        self.look(now);
+        self.out += size;
+        self.most = self.most.max(self.out);
+    }
+
+    fn gave(&mut self, size: u64, now: u64) {
+        self.look(now);
+        self.out = self.out.saturating_sub(size);
+    }
+
+    /// The spare bytes that bring what lists hold back to its latest peak,
+    /// at least `least`.
+    fn spare(&self, least: u64) -> u64 {
+        self.most.max(self.before).saturating_sub(self.out).max(least)
+    }
+
+    /// Whether one more may go back to the card now.
+    fn due(&mut self, now: u64) -> bool {
+        let due = now.saturating_sub(self.trimmed) >= Self::TRIM_MS;
+        if due {
+            self.trimmed = now;
+        }
+        due
+    }
+}
+
+/// Memory lists take when they need it and give back when they are cleared.
+/// Near the card's budget (`crate::cardmem::pressed`, with
+/// `DARNER_HEAPS_GIVE_BACK`) the spare part goes back to the card, one thing
+/// each [`Need::TRIM_MS`], but never under what the lists' latest peak needs.
+struct SharedSpare<T> {
+    spare: Spare<T>,
+    need: Need,
+}
+
+impl<T> SharedSpare<T> {
+    const fn new() -> Self {
+        SharedSpare { spare: Spare::new(), need: Need::new() }
+    }
+
+    /// A spare thing of `size` bytes; `None`: the caller makes one, and says
+    /// so with `need.gave` if it cannot. Counted as held either way.
+    fn take(&mut self, size: u64, now: u64) -> Option<T> {
+        self.need.took(size, now);
+        self.spare.take(size)
+    }
+
+    /// The thing to give back to the card now, if any: with the card
+    /// `pressed`, of those that `may` go.
+    fn trim(&mut self, least: u64, pressed: bool, now: u64, may: impl Fn(&T) -> bool) -> Option<(T, u64)> {
+        if !pressed || !self.need.due(now) {
+            return None;
+        }
+        self.spare.trim(self.need.spare(least), may)
+    }
+}
+
+/// Whether spare bind memory goes back to the card now ([`SharedSpare`]).
+fn bind_pressed() -> bool {
+    crate::perf_flags::heaps_give_back() && crate::cardmem::pressed()
+}
+
+/// Of the memory lists share on the card (chunks, constants' buffers): the
+/// bytes alive, the most there were, and the bytes given back near the
+/// budget since the start.
+static BIND_ON_CARD: [[std::sync::atomic::AtomicU64; 3]; 2] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 3] }; 2];
+
+fn bind_made(kind: usize, size: u64) {
+    let now = BIND_ON_CARD[kind][0].fetch_add(size, Ordering::Relaxed) + size;
+    BIND_ON_CARD[kind][1].fetch_max(now, Ordering::Relaxed);
+}
+
+fn bind_freed(kind: usize, size: u64) {
+    BIND_ON_CARD[kind][0].fetch_sub(size, Ordering::Relaxed);
+}
+
+/// With the memory line (once a minute): what [`SharedSpare`] gave back to the
+/// card, if anything since the last line.
+pub(crate) fn bind_line() {
+    static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let [chunks, constants] = BIND_ON_CARD.each_ref().map(|k| k.each_ref().map(|n| n.load(Ordering::Relaxed)));
+    let given = chunks[2] + constants[2];
+    if SAID.swap(given, Ordering::Relaxed) == given {
+        return;
+    }
+    tracing::info!(
+        "  bind scratch given back near the card's budget: the lists' chunks on the card {} MB now, {} at most before; \
+         their constants' buffers {} MB now, {} at most before; {} MB given back since the start",
+        chunks[0] >> 20,
+        chunks[1] >> 20,
+        constants[0] >> 20,
+        constants[1] >> 20,
+        given >> 20,
+    );
+}
+
+/// Buffers for constants no list holds ([`LIST_CONSTANTS`]).
+static CONSTANTS: Mutex<SharedSpare<ID3D12Resource>> = Mutex::new(SharedSpare::new());
+
+/// A list's buffer for constants, given to the next list that needs one when
+/// it is dropped: when the list is cleared or dropped, so after every
+/// submission of it has run, with the buffer in the common state again.
+struct ListConstants(ID3D12Resource);
+
+impl ListConstants {
+    fn take(host: &Host) -> Option<ListConstants> {
+        let kept = CONSTANTS.lock().unwrap_or_else(|e| e.into_inner()).take(LIST_CONSTANTS, now_ms());
+        if let Some(buffer) = kept {
+            return Some(ListConstants(buffer));
+        }
+        let Some(buffer) = host.uav_buffer(Pool::Bind, LIST_CONSTANTS) else {
+            CONSTANTS.lock().unwrap_or_else(|e| e.into_inner()).need.gave(LIST_CONSTANTS, now_ms());
+            return None;
+        };
+        name(&buffer, || "list constants on the card".into());
+        bind_made(1, LIST_CONSTANTS);
+        Some(ListConstants(buffer))
+    }
+}
+
+impl Drop for ListConstants {
+    fn drop(&mut self) {
+        let now = now_ms();
+        let (over, trimmed) = {
+            let mut shared = CONSTANTS.lock().unwrap_or_else(|e| e.into_inner());
+            shared.need.gave(LIST_CONSTANTS, now);
+            let over = shared.spare.give(self.0.clone(), LIST_CONSTANTS, SPARE_MOST);
+            (over, shared.trim(LIST_CONSTANTS_LEAST, bind_pressed(), now, |_| true))
+        };
+        // Freed outside the lock.
+        if over.is_some() {
+            bind_freed(1, LIST_CONSTANTS);
+        }
+        if let Some((buffer, size)) = trimmed {
+            bind_freed(1, size);
+            BIND_ON_CARD[1][2].fetch_add(size, Ordering::Relaxed);
+            drop(buffer);
+        }
+    }
 }
 
 /// Scratch chunks no list holds.
-static SPARE: Mutex<Spare<Chunk>> = Mutex::new(Spare::new());
+static SPARE: Mutex<SharedSpare<Chunk>> = Mutex::new(SharedSpare::new());
 
 /// A scratch chunk of `size` bytes: one kept ([`SPARE`]) or a new one.
 fn take_chunk(host: &Host, size: u64) -> Option<Chunk> {
-    if let Some(chunk) = SPARE.lock().unwrap_or_else(|e| e.into_inner()).take(size)
-    {
+    let kept = SPARE.lock().unwrap_or_else(|e| e.into_inner()).take(size, now_ms());
+    if let Some(chunk) = kept {
         ALIVE[3].fetch_sub(1, Ordering::Relaxed);
         ALIVE[4].fetch_sub(size, Ordering::Relaxed);
         ALIVE[5].fetch_add(1, Ordering::Relaxed);
         return Some(chunk);
     }
-    let (buffer, data, card) = scratch_buffer(host, size)?;
+    let Some((buffer, data, card)) = scratch_buffer(host, size) else {
+        SPARE.lock().unwrap_or_else(|e| e.into_inner()).need.gave(size, now_ms());
+        return None;
+    };
+    if card {
+        bind_made(0, size);
+    }
     name(&buffer, || "list scratch".into());
     // SAFETY: a live buffer.
     let gpu = unsafe { buffer.GetGPUVirtualAddress() };
@@ -4755,17 +4960,19 @@ fn take_chunk(host: &Host, size: u64) -> Option<Chunk> {
 }
 
 /// A list is done with `chunks` (it was reset after its submissions ran,
-/// or dropped): kept for the next list, or freed past [`SPARE_MOST`] and
-/// without the pool.
+/// or dropped): kept for the next list, or freed past [`SPARE_MOST`]; near
+/// the card's budget those spare go back to the card slowly ([`SharedSpare`]).
 fn give_chunks(chunks: Vec<(Chunk, u64)>) {
     if chunks.is_empty() {
         return;
     }
     let mut freed = Vec::new();
+    let now = now_ms();
     {
-        let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut shared = SPARE.lock().unwrap_or_else(|e| e.into_inner());
         for (chunk, size) in chunks {
-            match spare.give(chunk, size, SPARE_MOST) {
+            shared.need.gave(size, now);
+            match shared.spare.give(chunk, size, SPARE_MOST) {
                 None => {
                     ALIVE[3].fetch_add(1, Ordering::Relaxed);
                     ALIVE[4].fetch_add(size, Ordering::Relaxed);
@@ -4773,13 +4980,90 @@ fn give_chunks(chunks: Vec<(Chunk, u64)>) {
                 Some(chunk) => {
                     ALIVE[1].fetch_sub(1, Ordering::Relaxed);
                     ALIVE[2].fetch_sub(size, Ordering::Relaxed);
+                    if chunk.card {
+                        bind_freed(0, size);
+                    }
                     freed.push(chunk);
                 }
             }
         }
+        // (A chunk in the PC's memory gives the card nothing.)
+        if let Some((chunk, size)) = shared.trim(SPARE_LEAST, bind_pressed(), now, |chunk| chunk.card) {
+            for (count, n) in [(1, 1), (2, size), (3, 1), (4, size)] {
+                ALIVE[count].fetch_sub(n, Ordering::Relaxed);
+            }
+            bind_freed(0, size);
+            BIND_ON_CARD[0][2].fetch_add(size, Ordering::Relaxed);
+            freed.push(chunk);
+        }
     }
     // Freed outside the lock.
     drop(freed);
+}
+
+#[cfg(test)]
+mod shared_spare_tests {
+    use super::{Need, SharedSpare};
+
+    const MB: u64 = 1 << 20;
+
+    /// `held` things of 4 MB taken and given at `now`: all spare after it.
+    fn burst(shared: &mut SharedSpare<u32>, held: u32, now: u64) {
+        let things: Vec<u32> = (0..held).map(|n| shared.take(4 * MB, now).unwrap_or(n)).collect();
+        for thing in things {
+            shared.need.gave(4 * MB, now);
+            assert!(shared.spare.give(thing, 4 * MB, 128 * MB).is_none());
+        }
+    }
+
+    #[test]
+    fn the_peak_of_the_last_seconds_is_kept_then_forgotten() {
+        let mut need = Need::new();
+        need.took(100, 1_000);
+        need.gave(80, 1_100);
+        assert_eq!((need.out, need.spare(0)), (20, 80));
+        assert_eq!(need.spare(90), 90, "the least");
+        // The next stretch still knows it, the one after does not.
+        need.took(10, 5_000);
+        assert_eq!(need.spare(0), 70);
+        need.gave(10, 10_000);
+        assert_eq!(need.spare(0), 10);
+        // Nothing for long: what is held is all there was.
+        need.took(0, 60_000);
+        assert_eq!(need.spare(0), 0);
+    }
+
+    #[test]
+    fn spare_things_go_back_one_at_a_time_and_only_near_the_budget() {
+        let mut shared = SharedSpare::<u32>::new();
+        burst(&mut shared, 20, 1_000);
+        assert_eq!(shared.spare.bytes, 80 * MB);
+        assert!(shared.trim(32 * MB, true, 2_000, |_| true).is_none(), "the peak needs all of it");
+        // The peak is over.
+        burst(&mut shared, 1, 6_000);
+        burst(&mut shared, 1, 11_000);
+        assert!(shared.trim(32 * MB, false, 12_000, |_| true).is_none(), "not near the budget");
+        assert!(shared.trim(32 * MB, true, 12_000, |_| true).is_some());
+        assert!(shared.trim(32 * MB, true, 12_100, |_| true).is_none(), "too soon");
+        let mut now = 12_100;
+        for _ in 0..100 {
+            now += Need::TRIM_MS;
+            let _ = shared.trim(32 * MB, true, now, |_| true);
+        }
+        assert_eq!(shared.spare.bytes, 32 * MB);
+    }
+
+    #[test]
+    fn the_largest_that_may_go_goes_the_oldest_first() {
+        let mut shared = SharedSpare::<u32>::new();
+        for (thing, size) in [(1, MB), (2, 4 * MB), (3, 4 * MB), (4, 8 * MB)] {
+            assert!(shared.spare.give(thing, size, 128 * MB).is_none());
+        }
+        assert_eq!(shared.spare.trim(0, |&t| t != 4), Some((2, 4 * MB)));
+        assert_eq!(shared.spare.trim(9 * MB, |&t| t != 4), Some((3, 4 * MB)));
+        assert_eq!(shared.spare.trim(9 * MB, |_| true), None, "the least stays");
+        assert_eq!(shared.spare.bytes, 9 * MB);
+    }
 }
 
 /// What the host keeps for copies in the card's own memory
@@ -12795,11 +13079,9 @@ impl HostList {
         self.rr_before_sss.store(0, Ordering::Relaxed);
         self.rr_after_sss.store(0, Ordering::Relaxed);
         self.rr_sss_target.store(0, Ordering::Relaxed);
-        if let Some(c) = self.card_constants.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-            // Every submission of the list has run: the buffer is free, and
-            // in the common state again.
-            (c.1, c.2) = (0, false);
-        }
+        // Every submission of the list has run: the buffer is free, and in
+        // the common state again. The next list to ask takes it.
+        *self.card_constants.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.notes.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.pix_depth.store(0, Ordering::Relaxed);
         {
@@ -13595,7 +13877,7 @@ impl HostList {
         address: u64,
         len: u64,
     ) -> Option<(ID3D12Resource, u64)> {
-        const SIZE: u64 = 1 << 20;
+        const SIZE: u64 = LIST_CONSTANTS;
         let host = host()?;
         let offset = shadow.offset_in(address)?;
         if len == 0 || shadow.left(address) < len {
@@ -13604,12 +13886,10 @@ impl HostList {
         let room = len.next_multiple_of(256);
         let mut c = self.card_constants.lock().unwrap_or_else(|e| e.into_inner());
         if c.is_none() {
-            let buffer = host.uav_buffer(Pool::Bind, SIZE)?;
-            name(&buffer, || "list constants on the card".into());
-            *c = Some((buffer, 0, false));
+            *c = Some((ListConstants::take(host)?, 0, false));
         }
         let (buffer, used, readable) = c.as_mut()?;
-        let buffer: &ID3D12Resource = buffer;
+        let buffer: &ID3D12Resource = &buffer.0;
         if *used + room > SIZE {
             return None;
         }
