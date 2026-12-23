@@ -148,6 +148,7 @@ fn last_things() {
 
 /// The process ends at once. (In good order the drivers in it would clean up first: that takes seconds, is of no use to anybody, and may fail.)
 pub(crate) fn gone(code: u32) -> ! {
+    larp_core::logging::written();
     // SAFETY: this process; nothing runs on after it.
     unsafe { TerminateProcess(GetCurrentProcess(), code) };
     unreachable!("the process has ended")

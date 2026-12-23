@@ -43,12 +43,14 @@
 
 use std::fs::File;
 use std::path::Path;
-use std::sync::Mutex;
 
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
+
+use crate::log_behind::Behind;
+pub use crate::log_behind::{go as write_behind, stop as write_at_once, written};
 
 /// The most verbose level this build can log.
 const CAP: LevelFilter = if cfg!(feature = "diagnostics") {
@@ -89,7 +91,7 @@ fn subscriber(filter: EnvFilter, path: Option<&Path>) -> impl tracing::Subscribe
                 Ok(file) => Some(
                     tracing_subscriber::fmt::layer()
                         .with_ansi(false)
-                        .with_writer(Mutex::new(file)),
+                        .with_writer(Behind::new(file)),
                 ),
                 Err(error) => {
                     eprintln!("logging: cannot open {path:?}: {error}, continuing with stderr");
@@ -102,7 +104,7 @@ fn subscriber(filter: EnvFilter, path: Option<&Path>) -> impl tracing::Subscribe
         .with(
             tracing_subscriber::fmt::layer()
                 .with_target(true)
-                .with_writer(std::io::stderr),
+                .with_writer(Behind::new(std::io::stderr())),
         )
         .with(file_layer)
 }

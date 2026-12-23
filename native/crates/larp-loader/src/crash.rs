@@ -42,6 +42,7 @@ pub fn log_crashes_to(file: std::path::PathBuf) {
     if LOG.set(file).is_ok() {
         let print = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
+            larp_core::logging::written();
             print(info);
             append_to_log(&format!(
                 "larp: panic on thread {:?}: {info}\n{}",
@@ -55,6 +56,7 @@ pub fn log_crashes_to(file: std::path::PathBuf) {
 /// Prints a trapped import or other non-exception failure and appends it to
 /// the crash log even if the launcher closed its stderr pipe.
 pub fn log_crash(text: &str) {
+    larp_core::logging::written();
     let text = format!("{text}\n{}", title_output());
     let _ = std::io::stderr().write_all(text.as_bytes());
     append_to_log(&text);
@@ -642,6 +644,7 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
     };
     // Printed line by line (a fault while unwinding must not lose the
     // lines before it), and kept for the file.
+    larp_core::logging::written();
     let mut text = String::new();
     let mut stderr = std::io::stderr();
     let mut line = |l: String| report_line(&mut stderr, &mut text, &l);

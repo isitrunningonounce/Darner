@@ -182,6 +182,7 @@ fn set_up() -> Result<Option<usize>, String> {
     // (Only with `LARP_PC_CENSUS`.)
     system::census::install(&programs)?;
     tracing::info!("everything is in place; the game begins");
+    larp_core::logging::write_behind();
     // SAFETY: all that the program and its libraries ask for is filled in.
     unsafe { image.enter(libraries, || {}) }.map(Some).map_err(said)
 }

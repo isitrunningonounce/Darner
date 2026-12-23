@@ -8,6 +8,7 @@
 //! * [`text`]: text files players write in.
 
 pub mod config;
+mod log_behind;
 pub mod logging;
 pub mod pad;
 pub mod patience;
