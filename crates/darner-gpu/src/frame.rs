@@ -61,17 +61,20 @@ pub(crate) extern "system" fn set_interval(
 
 /// The interval the title asked for last, in microseconds (0: none yet).
 static TITLE_US: AtomicU64 = AtomicU64::new(0);
-/// The frame-rate cap's interval when it is shorter than 60's, in microseconds
-/// (0: the title's interval stands). F1 > Picture > Frame-rate cap above 60
-/// (`DARNER_FRAME_RATE`, `unlimited` = 1000): the title takes the cap for its
-/// game clock but still asks for no interval under a sixtieth of a second.
+/// The frame-rate cap's interval in microseconds (0: none known, the title's interval
+/// stands). The title's own interval does not follow its cap (build 1.0.2.1): it asks for
+/// whole ticks of a 60 Hz display only, so for a sixtieth of a second at 40 and at any cap
+/// above 60; and its settings' apply sets the display (+0x2478130, from +0x22434a0) before
+/// it stores the new interval, so a cap changed while it runs is asked for one change late:
+/// 30 to 40 stayed at 30, and unlimited to 30 ran on above 30, while its game clock steps
+/// by the new cap at once.
 static CAP_US: AtomicU64 = AtomicU64::new(0);
 
-/// The interval the clock ticks at: the title's, or the cap's where shorter.
+/// The interval the clock ticks at: the cap's, or without one the title's.
 fn paced(title: Duration) -> Duration {
     match CAP_US.load(Ordering::Relaxed) {
         0 => title,
-        us => title.min(Duration::from_micros(us)),
+        us => Duration::from_micros(us),
     }
 }
 
@@ -89,15 +92,19 @@ fn restart(interval: Duration) {
     });
 }
 
-/// The frame-rate cap the title's settings hold, in frames a second: above 60 the
-/// clock ticks at it (a changed cap takes effect at once); 60 or less leaves the
-/// title's interval.
+/// The interval of a cap in microseconds; 0 for none.
+fn cap_us(fps: f64) -> u64 {
+    if fps > 0.0 { (1_000_000.0 / fps).round().max(1.0) as u64 } else { 0 }
+}
+
+/// The frame-rate cap the title's settings hold, in frames a second: the clock ticks at it,
+/// a changed one from now on.
 pub fn set_rate_cap(fps: f64) {
-    let us = if fps > 60.0 { (1_000_000.0 / fps).round().max(1.0) as u64 } else { 0 };
+    let us = cap_us(fps);
     if CAP_US.swap(us, Ordering::Relaxed) == us {
         return;
     }
-    tracing::info!(fps, "frame interval: the frame-rate cap paces the clock above 60 frames a second");
+    tracing::info!(fps, "frame interval: the frame-rate cap paces the clock");
     let title = TITLE_US.load(Ordering::Relaxed);
     if title != 0 {
         restart(paced(Duration::from_micros(title)));
@@ -308,15 +315,23 @@ mod cap_tests {
     }
 
     #[test]
-    fn a_cap_above_sixty_paces_the_clock_and_one_below_leaves_the_title() {
-        super::set_rate_cap(1000.0);
-        assert_eq!(super::paced(super::SIXTIETH), std::time::Duration::from_micros(1000));
-        super::set_rate_cap(144.0);
-        assert_eq!(super::paced(super::SIXTIETH), std::time::Duration::from_micros(6944));
-        assert_eq!(super::paced(std::time::Duration::from_micros(5000)), std::time::Duration::from_micros(5000));
-        super::set_rate_cap(60.0);
+    fn the_clock_ticks_at_the_cap_whatever_the_title_asks() {
+        use std::time::Duration;
+        // (cap, what the title asks for, the clock's tick), the title one change behind.
+        for (cap, asked, tick) in [
+            (30.0, 33_333, 33_333),
+            (40.0, 33_333, 25_000),
+            (40.0, 16_667, 25_000),
+            (30.0, 16_667, 33_333),
+            (60.0, 33_333, 16_667),
+            (144.0, 16_667, 6_944),
+            (1000.0, 16_667, 1_000),
+        ] {
+            super::set_rate_cap(cap);
+            assert_eq!(super::paced(Duration::from_micros(asked)), Duration::from_micros(tick), "cap {cap}");
+        }
+        super::set_rate_cap(0.0);
         assert_eq!(super::paced(super::SIXTIETH), super::SIXTIETH);
-        super::set_rate_cap(30.0);
-        assert_eq!(super::paced(std::time::Duration::from_micros(33_333)), std::time::Duration::from_micros(33_333));
+        assert_eq!(super::cap_us(f64::NAN), 0);
     }
 }

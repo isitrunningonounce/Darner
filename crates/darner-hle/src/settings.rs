@@ -1283,8 +1283,8 @@ pub unsafe fn applying(block: *mut u8) {
             update_rr_reflection_quality(tier);
         }
         if o.def.key == "frame_rate" {
-            // The title asks for no frame interval under 60's, whatever its cap: above 60 the
-            // host's frame clock paces at the cap (`darner_gpu::frame::set_rate_cap`).
+            // The title's frame interval does not follow its cap: the host's frame clock
+            // paces at the cap itself (`darner_gpu::frame::set_rate_cap`).
             darner_gpu::frame::set_rate_cap(o.written().unwrap_or(was));
         }
         match o.written() {
