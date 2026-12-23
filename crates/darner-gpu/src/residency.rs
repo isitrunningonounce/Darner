@@ -1,26 +1,28 @@
 //! WDDM video-memory residency priorities (`ID3D12Device1::SetResidencyPriority`).
 //!
-//! By default every D3D12 heap and committed resource receives
-//! `D3D12_RESIDENCY_PRIORITY_NORMAL`. On 6–12 GiB GPUs under memory pressure,
-//! WDDM's video memory manager (`VidMm`) treats render targets, depth-stencil
-//! buffers, frame-generation surfaces, and GPU work heaps the same as cold
-//! streamed textures or system-memory staging buffers, causing eviction stalls
-//! when hot frame resources are paged out across PCIe.
+//! What Windows sets by itself (Microsoft's "Residency" page, "Default
+//! priority algorithm"): what is created with the flags of a render target, a
+//! depth buffer or unordered access gets `HIGH` plus its size in 10 MB steps;
+//! everything else gets `NORMAL`. Under pressure the lower ones leave the card
+//! first. So committed targets, depth buffers, their twins, unordered-access
+//! textures and unordered-access buffers keep what Windows gives them: a value
+//! set here could only put them lower. (Until 2026-12-23 unordered-access
+//! ones were set to `0x9000_0000`, below `HIGH`.)
 //!
-//! This module assigns a four-tier priority hierarchy strictly within D3D12's
-//! guaranteed non-privileged range (`LOW`..=`HIGH`; `MAXIMUM` is avoided per
-//! Microsoft's D3D12 guidance because it is not guaranteed on all systems):
+//! A heap says nothing of what is placed in it, so heaps are set here, within
+//! D3D12's guaranteed range (`LOW`..=`HIGH`; `MAXIMUM` is not guaranteed on
+//! all systems):
 //!
 //! - [`Priority::Critical`] (`D3D12_RESIDENCY_PRIORITY_HIGH`, `0xA001_0000`):
-//!   committed render targets, depth-stencil textures and depth twins, frame
-//!   generation and sharpening surfaces, card-local buffer heaps (`heaps::Kind::Card` and the
-//!   chunks' own heaps), the alias pools' heaps that hold targets (`poolheap.rs`), and the
-//!   heaps of small copies of memory the GPU owns (`ownedslab.rs`).
-//! - [`Priority::Elevated`] (`0x9000_0000`, midpoint between `NORMAL` and `HIGH`):
-//!   committed unordered-access textures, shader-writable card buffers, and
-//!   CPU-visible VRAM (`GPU_UPLOAD` / NVAPI CVV) allocations.
-//! - *(Untouched WDDM default `NORMAL`, `0x7800_0000`)*: read-only streamed and
-//!   sampled textures, so WDDM trims cold streamed textures before hot targets.
+//!   card-local buffer heaps (`heaps::Kind::Card` and the chunks' own heaps),
+//!   the alias pools' heaps that hold targets (`poolheap.rs`), the heaps of
+//!   small copies of memory the GPU owns (`ownedslab.rs`), and frame
+//!   generation and sharpening surfaces.
+//! - [`Priority::Elevated`] (`0x9000_0000`, between `NORMAL` and `HIGH`): the
+//!   alias pools' other heaps, heaps of one buffer, and card memory the CPU
+//!   maps (`GPU_UPLOAD` / NVAPI CVV).
+//! - *(Windows' own `NORMAL`, `0x7800_0000`)*: read-only streamed and sampled
+//!   textures, so that they go before the frame's targets.
 //! - [`Priority::Low`] (`D3D12_RESIDENCY_PRIORITY_LOW`, `0x5000_0000`):
 //!   system-memory upload, read-back, and shared staging heaps/buffers.
 //!
@@ -47,11 +49,11 @@ const PRIORITY_ELEVATED: D3D12_RESIDENCY_PRIORITY = D3D12_RESIDENCY_PRIORITY(0x9
 /// Residency tier for a committed resource or `ID3D12Heap`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Priority {
-    /// Render targets, depth-stencil buffers, frame-gen/sharpening surfaces,
-    /// and card-local buffer heaps (`D3D12_RESIDENCY_PRIORITY_HIGH`).
+    /// Card-local buffer heaps, the alias pools' heaps of targets, and
+    /// frame-gen/sharpening surfaces (`D3D12_RESIDENCY_PRIORITY_HIGH`).
     Critical,
-    /// Shader-writable UAV textures, card UAV buffers, and CPU-visible VRAM
-    /// buffers (strictly above WDDM `NORMAL`, below `Critical`).
+    /// The alias pools' other heaps, heaps of one buffer, and CPU-visible
+    /// VRAM buffers (strictly above WDDM `NORMAL`, below `Critical`).
     Elevated,
     /// System-memory upload, read-back, and shared staging allocations
     /// (`D3D12_RESIDENCY_PRIORITY_LOW`).
@@ -105,27 +107,6 @@ pub(crate) fn enabled() -> bool {
         tracing::info!(on, "residency: WDDM tiered residency priorities (DARNER_RESIDENCY_PRIORITY)");
         on
     })
-}
-
-/// Classifies a committed texture's `D3D12_RESOURCE_FLAGS` bitmask into a
-/// residency tier, or `None` to leave read-only/streamed textures at WDDM's
-/// default `NORMAL` priority.
-///
-/// Bit definitions match `D3D12_RESOURCE_FLAGS`:
-/// `0x1` = `ALLOW_RENDER_TARGET`, `0x2` = `ALLOW_DEPTH_STENCIL`,
-/// `0x4` = `ALLOW_UNORDERED_ACCESS`.
-#[inline]
-pub(crate) const fn for_texture_flags(flags: u32) -> Option<Priority> {
-    const ALLOW_RENDER_TARGET: u32 = 1;
-    const ALLOW_DEPTH_STENCIL: u32 = 2;
-    const ALLOW_UNORDERED_ACCESS: u32 = 4;
-    if flags & (ALLOW_RENDER_TARGET | ALLOW_DEPTH_STENCIL) != 0 {
-        Some(Priority::Critical)
-    } else if flags & ALLOW_UNORDERED_ACCESS != 0 {
-        Some(Priority::Elevated)
-    } else {
-        None
-    }
 }
 
 /// Sets the WDDM residency priority of a **committed** `ID3D12Resource`.
@@ -208,7 +189,7 @@ mod tests {
     };
     use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 
-    use super::{Priority, counts, flag_on, for_texture_flags, set_heap, set_resource};
+    use super::{Priority, counts, flag_on, set_heap, set_resource};
 
     #[test]
     fn env_flag_defaults_on_and_respects_disable_values() {
@@ -238,21 +219,6 @@ mod tests {
         assert!(normal < elevated);
         assert!(elevated < critical);
         assert!(critical < max);
-    }
-
-    #[test]
-    fn texture_flags_classify_targets_uavs_and_read_only_textures() {
-        // Plain read-only / streamed texture -> untouched WDDM NORMAL.
-        assert_eq!(for_texture_flags(0), None);
-        // Deny-shader-resource (0x8) without RT/DS/UAV -> untouched NORMAL.
-        assert_eq!(for_texture_flags(0x8), None);
-        // Render target, depth-stencil, or combined with UAV -> Critical.
-        assert_eq!(for_texture_flags(0x1), Some(Priority::Critical));
-        assert_eq!(for_texture_flags(0x2), Some(Priority::Critical));
-        assert_eq!(for_texture_flags(0x1 | 0x4), Some(Priority::Critical));
-        assert_eq!(for_texture_flags(0x2 | 0x4), Some(Priority::Critical));
-        // Compute UAV-only texture -> Elevated.
-        assert_eq!(for_texture_flags(0x4), Some(Priority::Elevated));
     }
 
     #[test]
