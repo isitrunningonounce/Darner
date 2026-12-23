@@ -1315,3 +1315,6 @@ mod sheet;
 
 #[path = "structures_tests.rs"]
 mod structures;
+
+#[path = "estimate_tests.rs"]
+mod estimate;

@@ -288,6 +288,13 @@ pub enum Light {
     Passes,
     /// Dark parts of the finished picture are made lighter by so much, 0 to 0.3.
     ShadowLift,
+    /// Without rays: how much of the light estimated for walls and floors there is; the same light everywhere in its place, how bright; how much of
+    /// it is in reflections; the most the air scatters of it, and how much of it mirrors show, as multiples. 0: none (of the air: no limit).
+    Estimate,
+    Neutral,
+    Reflections,
+    Air,
+    Mirror,
 }
 
 impl Light {
@@ -298,7 +305,9 @@ impl Light {
             Light::RaysTriangles | Light::DistantShadows | Light::Water => "on",
             Light::RaysCompaction => "title",
             Light::Passes => "run",
-            Light::ShadowLift => "off",
+            Light::ShadowLift | Light::Neutral | Light::Reflections => "off",
+            Light::Estimate => "0.8",
+            Light::Air | Light::Mirror => "1",
         }
     }
 }
@@ -1067,6 +1076,56 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("run", 1.0), c("left out", 0.0)],
         when: When::Now,
         env: Some("LARP_LEAVE_OUT"),
+    },
+    Setting {
+        key: "light_estimate",
+        page: Page::Picture,
+        label: "Light estimate",
+        about: "Puts an estimate where rays would find the light of walls and floors. More is brighter in the shade; off, rooms are dark. Only with ray tracing off.",
+        target: Target::Light(Light::Estimate),
+        choices: &[c("0.8", 0.8), c("1", 1.0), c("0.5", 0.5), c("off", 0.0)],
+        when: When::Now,
+        env: Some("LARP_LIGHT_ESTIMATE"),
+    },
+    Setting {
+        key: "neutral_probe",
+        page: Page::Picture,
+        label: "Neutral probe light",
+        about: "The same faint grey light everywhere in place of the light estimate. Only with ray tracing off.",
+        target: Target::Light(Light::Neutral),
+        choices: &[c("off", 0.0), c("on", 0.3)],
+        when: When::Now,
+        env: Some("LARP_NEUTRAL_PROBE"),
+    },
+    Setting {
+        key: "reflection_estimate",
+        page: Page::Picture,
+        label: "Reflection estimate",
+        about: "Reflections show an estimate of what is around. Its colours are rough. Only with ray tracing off.",
+        target: Target::Light(Light::Reflections),
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Now,
+        env: Some("LARP_REFLECTION_ESTIMATE"),
+    },
+    Setting {
+        key: "fog_cap",
+        page: Page::Picture,
+        label: "Fog brightness cap",
+        about: "The most fog and haze are lit, as a multiple of the light around. Less is less glow. Needs the light estimate. Only with ray tracing off.",
+        target: Target::Light(Light::Air),
+        choices: &[c("1", 1.0), c("0.5", 0.5), c("0.6", 0.6), c("0.75", 0.75), c("1.5", 1.5), c("2", 2.0), c("no cap", 0.0)],
+        when: When::Now,
+        env: Some("LARP_FOG_CAP"),
+    },
+    Setting {
+        key: "mirror_light",
+        page: Page::Picture,
+        label: "Mirror light",
+        about: "Lights the room in mirrors, which is black otherwise. More is brighter. Needs the light estimate. Only with ray tracing off.",
+        target: Target::Light(Light::Mirror),
+        choices: &[c("1", 1.0), c("off", 0.0), c("2", 2.0), c("4", 4.0)],
+        when: When::Now,
+        env: Some("LARP_MIRROR_LIGHT"),
     },
     Setting {
         key: "mip_bias",

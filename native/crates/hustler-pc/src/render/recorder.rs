@@ -161,6 +161,7 @@ pub(crate) struct Renderer {
     nothing: Mapped,
     pub(crate) kept: Kept,
     pub(crate) rays: Rays,
+    estimate: Estimate,
     pub(crate) counts: Counts,
     whys: Mutex<HashMap<String, u64>>,
 }
@@ -279,6 +280,7 @@ impl Renderer {
             nothing: Mapped::new(device, NOTHING)?,
             kept: Kept::new(space.clone()),
             rays: Rays::new(device, space.mapper())?,
+            estimate: Estimate::default(),
             uploads: Uploads::new(device),
             queries: Queries::default(),
             device: device.clone(),
@@ -623,6 +625,9 @@ mod transfer;
 use transfer::{Asking, Queries, Uploads};
 #[path = "structures.rs"]
 mod structures;
+#[path = "estimate.rs"]
+pub(crate) mod estimate;
+use estimate::{Estimate, Role};
 
 impl Recorder {
     /// `compute_queue`: the context records for a compute queue.
@@ -993,7 +998,12 @@ impl Recorder {
             }
             let (made, quad) = made;
             self.mark_draw();
-            let Some(work) = self.fixed_state(&list, made, work) else {
+            let role = self.role();
+            let mut fixed = self.fixed_state(&list, made, work);
+            if role == Some(Role::MirrorSky) && fixed.is_some() && self.light_mirror(&list) {
+                fixed = self.bind_targets(&list).ok().and_then(|()| self.fixed_state(&list, made, work));
+            }
+            let Some(work) = fixed else {
                 r.counts.left_out.fetch_add(1, Relaxed);
                 self.write_down(Pipe::Graphics, "LEFT OUT (state)", None, None, None);
                 return;
@@ -1036,6 +1046,9 @@ impl Recorder {
             self.tally.draws += 1;
             if rr::on() {
                 self.tell_of_rays(Pipe::Graphics);
+            }
+            if role == Some(Role::MirrorColours) {
+                self.note_mirror(&made.plan);
             }
         }
     }
@@ -1107,6 +1120,14 @@ impl Recorder {
                 return;
             }
             self.tracker.emit(&list);
+            let role = self.role();
+            if role == Some(Role::Misses) && self.misses_nothing(pipe) {
+                self.reflect_nothing(&list, pipe);
+                self.worked = true;
+                r.counts.left_out.fetch_add(1, Relaxed);
+                self.write_down(pipe, "LEFT OUT (no rays)", None, None, None);
+                return;
+            }
             let began = slow::begins();
             match indirect {
                 None => list.Dispatch(groups[0], groups[1], groups[2]),
@@ -1128,6 +1149,9 @@ impl Recorder {
             self.tally.dispatches += 1;
             if rr::on() {
                 self.tell_of_rays(pipe);
+            }
+            if let Some(role) = role {
+                self.follow(&list, pipe, &made.plan, role);
             }
         }
     }
