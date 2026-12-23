@@ -10,6 +10,7 @@ use larp_pe::{ImageInfo, ImportSymbol};
 
 use super::imports::{self, Ours};
 use super::program::of_windows;
+use super::skipped;
 
 const LIBRARY: &str = "Bink2Scarlett.dll";
 
@@ -42,7 +43,7 @@ pub(super) fn places(info: &ImageInfo, folder: &Path, copies: &Path, ours: &[Our
         return Err(said(&format_args!("{} functions it asks for are nowhere", bound.missing.len())));
     }
     let place = |(slot, symbol): (u32, &ImportSymbol)| match library.export_symbol(symbol) {
-        Some(at) => Ok((slot, at)),
+        Some(at) => Ok((slot, skipped::wrap(LIBRARY, &symbol.to_string(), at))),
         None => Err(said(&format_args!("it has no {symbol}"))),
     };
     let places = imports::of_library(info, LIBRARY).map(place).collect();

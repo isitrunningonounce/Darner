@@ -330,6 +330,8 @@ swims in a river heard of no current.) The four questions it was never seen to a
 `system/movies.rs`. A library that comes with the game plays them. It is the processor's code alone. It is mapped beside the program and gets what it
 asks for from Windows, its memory from the engine's heap, and its threads from us.
 
+`LARP_SKIP_INTRO=1` leaves out the intro, `LARP_SKIP_BINK=1` (or `all`) the other films until the world is drawn (`src/system/skipped.rs`).
+
 ## Input
 
 `crates/hustler-input`. Ten functions of the engine's, one level above the console's library, are ours: they give it one pad, which all pads, keys and
