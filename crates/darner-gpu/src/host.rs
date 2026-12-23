@@ -14514,20 +14514,24 @@ impl HostList {
         }
     }
 
-    pub(crate) fn keep_pipeline(&self, pipeline: &impl Interface, root: &impl Interface) {
+    /// Keeps `pipeline` and its root signature; whether the list had not kept the pipeline yet
+    /// (its name is noted then, [`HostList::used_pipeline`]).
+    pub(crate) fn keep_pipeline(&self, pipeline: &impl Interface, root: &impl Interface) -> bool {
         let mut deferred = self.deferred();
-        Self::keep_locked(&mut deferred, pipeline);
+        let first = Self::keep_locked(&mut deferred, pipeline);
         Self::keep_locked(&mut deferred, root);
+        first
     }
 
-    fn keep_locked(deferred: &mut Deferred, object: &impl Interface) {
+    /// Whether it was not kept yet.
+    fn keep_locked(deferred: &mut Deferred, object: &impl Interface) -> bool {
         // Once per list: a pipeline and its root signature are named at
         // every change of pipeline, and one hold keeps them.
-        if deferred.kept_ids.insert(object.as_raw() as usize)
-            && let Ok(object) = object.cast::<windows::core::IUnknown>()
-        {
+        let first = deferred.kept_ids.insert(object.as_raw() as usize);
+        if first && let Ok(object) = object.cast::<windows::core::IUnknown>() {
             deferred.kept.push(object);
         }
+        first
     }
 
     #[cfg(test)]
