@@ -20,7 +20,7 @@ use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcessId, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+    GetCurrentProcessId, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
@@ -69,7 +69,8 @@ fn run(made: &std::sync::mpsc::SyncSender<usize>) {
     // SAFETY: a class and a message-only window of this thread; the names end in NUL and
     // outlive the calls. A failed registration makes the window's creation fail.
     let hwnd = unsafe {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+        // Above our raised frame threads (above normal), so that no report waits for one of them.
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         let instance = GetModuleHandleW(std::ptr::null());
         let mut wc: wm::WNDCLASSEXW = std::mem::zeroed();
         wc.cbSize = size_of::<wm::WNDCLASSEXW>() as u32;
