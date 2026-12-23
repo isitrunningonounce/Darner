@@ -570,6 +570,7 @@ Each row is read from the code named in its description; most are for investigat
 | `DARNER_WINDOWS_BAR_PERCENT` | `50` to `97` | unset (the layer's four fifths) | A window is made in card memory the CPU maps while the card's use stays under that share of its budget. |
 | `DARNER_WRITERS` | `1` | unset (off) | Diagnostic: view memory's blocks are read-only so that every write to them is seen and its writer named; costs a fault per write, so frame time is no result with it. |
 | `DARNER_XMA_DUMP` | folder | unset (off) | Diagnostics builds only: saves the context words (`<n>-<index>.ctx`) and input buffer 0 (`.xma`) of the first 32 XMA voices enabled, to test the decoder outside the title. |
+| `DARNER_VOICE_THREAD` | `0` | on | The title's Opus voices are decoded on a thread of ours, so that its sound update does not wait for them right before it mixes. `0` decodes them inside the title's calls, as before. For comparing; it goes once measured. |
 | `DARNER_XMA_PRIORITY` | `-2` to `2` | `1` | The thread priority of the XMA decoder thread (`0` leaves it at normal); values outside are clamped. |
 
 ### F1 > Advanced (for tests)
