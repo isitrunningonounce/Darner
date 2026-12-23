@@ -370,6 +370,60 @@ fn performance() -> Option<f64> {
     }
 }
 
+/// The bytes of this process's memory that Windows has on the card `luid`
+/// now, and in the PC's memory (`\\GPU Process Memory(..)\\Dedicated Usage`
+/// and `Shared Usage`, what Task Manager shows). The second grows when
+/// Windows moves card memory out, which DXGI's own figures do not show.
+/// The first call loads the counters: not for a thread frames wait on.
+pub(crate) fn process_card_memory(luid: windows::Win32::Foundation::LUID) -> Option<(u64, u64)> {
+    use windows_sys::Win32::System::Performance::{
+        PDH_FMT_COUNTERVALUE, PDH_FMT_LARGE, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData,
+        PdhGetFormattedCounterValue, PdhOpenQueryW,
+    };
+    let instance = process_card_instance(std::process::id(), luid.HighPart as u32, luid.LowPart);
+    let paths = ["Dedicated Usage", "Shared Usage"].map(|name| wide(&format!("\\GPU Process Memory({instance})\\{name}")));
+    let mut query = std::ptr::null_mut();
+    // SAFETY: room for the handle.
+    if unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut query) } != 0 {
+        return None;
+    }
+    let read = || {
+        let mut counters = [std::ptr::null_mut(); 2];
+        for (path, counter) in paths.iter().zip(&mut counters) {
+            // SAFETY: a live query, a NUL-terminated path, room for the handle.
+            if unsafe { PdhAddEnglishCounterW(query, path.as_ptr(), 0, counter) } != 0 {
+                return None;
+            }
+        }
+        // SAFETY: a live query.
+        if unsafe { PdhCollectQueryData(query) } != 0 {
+            return None;
+        }
+        let mut bytes = [0u64; 2];
+        for (counter, bytes) in counters.iter().zip(&mut bytes) {
+            let mut value = PDH_FMT_COUNTERVALUE::default();
+            // SAFETY: the query's own counter, room for the value.
+            if unsafe { PdhGetFormattedCounterValue(*counter, PDH_FMT_LARGE, std::ptr::null_mut(), &mut value) } != 0
+                || value.CStatus > 1
+            {
+                return None;
+            }
+            // SAFETY: asked for as a large integer.
+            *bytes = u64::try_from(unsafe { value.Anonymous.largeValue }).ok()?;
+        }
+        Some((bytes[0], bytes[1]))
+    };
+    let answer = read();
+    // SAFETY: the query opened above, not used after.
+    unsafe { PdhCloseQuery(query) };
+    answer
+}
+
+/// The counters' name for process `pid` on the card of that LUID.
+fn process_card_instance(pid: u32, high: u32, low: u32) -> String {
+    format!("pid_{pid}_luid_0x{high:08X}_0x{low:08X}_phys_0")
+}
+
 /// The card's name and its own memory in bytes.
 fn card(host: &super::Host) -> Option<(String, u64)> {
     static CARD: OnceLock<Option<(String, u64)>> = OnceLock::new();
