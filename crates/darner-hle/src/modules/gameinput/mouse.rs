@@ -28,6 +28,8 @@ use std::time::Instant;
 pub(super) mod darner;
 mod actions;
 mod direct;
+#[cfg(windows)]
+mod rawthread;
 pub(crate) use darner::{WHEEL_UP, Wheel};
 
 use super::{
@@ -3315,14 +3317,19 @@ fn os_register_raw_mouse(hwnd: windows_sys::Win32::Foundation::HWND) -> bool {
     }) {
         return hook.map_or(default_ok, |f| f(hwnd as usize));
     }
-    use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RegisterRawInputDevices};
-    let rid = RAWINPUTDEVICE {
-        usUsagePage: 0x01, // HID_USAGE_PAGE_GENERIC
-        usUsage: 0x02,     // HID_USAGE_GENERIC_MOUSE
-        dwFlags: 0,
-        hwndTarget: hwnd,
+    use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_INPUTSINK, RegisterRawInputDevices};
+    let register = |flags, target| {
+        let rid = RAWINPUTDEVICE {
+            usUsagePage: 0x01, // HID_USAGE_PAGE_GENERIC
+            usUsage: 0x02,     // HID_USAGE_GENERIC_MOUSE
+            dwFlags: flags,
+            hwndTarget: target,
+        };
+        // SAFETY: one device, its size as passed.
+        unsafe { RegisterRawInputDevices(&rid, 1, size_of::<RAWINPUTDEVICE>() as u32) != 0 }
     };
-    unsafe { RegisterRawInputDevices(&rid, 1, size_of::<RAWINPUTDEVICE>() as u32) != 0 }
+    // The reports come to our own thread's window; `hwnd` is the window they are for.
+    rawthread::sink().is_some_and(|sink| register(RIDEV_INPUTSINK, sink)) || register(0, hwnd)
 }
 
 #[cfg(windows)]
@@ -3435,6 +3442,31 @@ fn os_raw_mouse_delta(lparam: isize) -> Option<(i32, i32)> {
         return None;
     }
     Some((m.lLastX, m.lLastY))
+}
+
+/// Whether the mouse's motion counts now, the mouse being captured: in Darner's layout only
+/// while the keys are the title's.
+#[cfg(windows)]
+fn takes_motion() -> bool {
+    !DARNER_LAYOUT.load(Ordering::Relaxed) || super::maps_keys()
+}
+
+/// The relative motion of the raw input `lparam`, for the camera and the stick.
+#[cfg(windows)]
+fn take_raw_motion(lparam: isize) {
+    let Some((dx, dy)) = os_raw_mouse_delta(lparam) else { return };
+    RAW_DX.fetch_add(dx, Ordering::Relaxed);
+    RAW_DY.fetch_add(dy, Ordering::Relaxed);
+    if dx != 0 || dy != 0 {
+        crate::vehicle::note_mouse_motion();
+    }
+    if deliberate_motion(dx, dy) {
+        super::note_input(super::LastInput::KeyboardMouse);
+    }
+    // The direct camera's share (DARNER_MOUSE_CAMERA=direct; nothing otherwise).
+    if !RIGHT_STICK_MOUSE_ACTIVE.load(Ordering::Relaxed) {
+        crate::mousehook::add_motion(dx, dy);
+    }
 }
 
 #[cfg(windows)]
@@ -3709,6 +3741,12 @@ pub fn handle_window_message(
 ) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
+    if message == rawthread::NUDGE {
+        // The mouse moved; its motion is taken already (`rawthread`).
+        rawthread::nudged();
+        let _ = handle_window_message(hwnd, wm::WM_INPUT, 0, 0);
+        return true;
+    }
     reconcile_thread_cursor();
 
     if crate::settings::is_open() && REBIND_CAPTURING.load(Ordering::Relaxed) {
@@ -4129,23 +4167,8 @@ pub fn handle_window_message(
             false
         }
         wm::WM_INPUT => {
-            if !owns_capture(target) || (darner && !super::maps_keys()) {
-                return false;
-            }
-            if let Some((dx, dy)) = os_raw_mouse_delta(lparam) {
-                // Relative motion
-                RAW_DX.fetch_add(dx, Ordering::Relaxed);
-                RAW_DY.fetch_add(dy, Ordering::Relaxed);
-                if dx != 0 || dy != 0 {
-                    crate::vehicle::note_mouse_motion();
-                }
-                if deliberate_motion(dx, dy) {
-                    super::note_input(super::LastInput::KeyboardMouse);
-                }
-                // The direct camera's share (DARNER_MOUSE_CAMERA=direct; nothing otherwise).
-                if !RIGHT_STICK_MOUSE_ACTIVE.load(Ordering::Relaxed) {
-                    crate::mousehook::add_motion(dx, dy);
-                }
+            if owns_capture(target) && takes_motion() {
+                take_raw_motion(lparam);
             }
             false
         }

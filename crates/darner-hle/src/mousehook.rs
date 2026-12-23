@@ -206,6 +206,10 @@ struct Steps {
     frame: u64,
     frame_change: u64,
     reports: u64,
+    /// Calls that found no motion between two that did: the camera stood still for a frame.
+    empty: u64,
+    /// Whether each of the last calls found motion, the latest in the lowest bit.
+    moves: u8,
     /// The last call's: time since the one before, frame time, mouse reports so far.
     last: (u64, u64, u64),
 }
@@ -219,6 +223,8 @@ impl Steps {
     fn note(&mut self, wall: u64, frame: u64, reports: u64, moved: bool) -> Option<Steps> {
         let (last_wall, last_frame, last_reports) = self.last;
         self.last = (wall, frame, reports);
+        self.moves = (self.moves << 1) | u8::from(moved);
+        self.empty += u64::from(self.moves & 0b111 == 0b101);
         if !moved || last_wall == 0 {
             return None;
         }
@@ -246,6 +252,7 @@ impl Steps {
             frame_ms = %ms(self.frame),
             frame_change_ms = %ms(self.frame_change),
             reports_a_second = (self.reports as f64 * 1e6 / self.wall.max(1) as f64).round() as u64,
+            empty_between = self.empty,
             paced = *PACE,
             "mouse camera: a minute of mouse look"
         );
@@ -994,6 +1001,7 @@ mod tests {
         }
         let full = full.unwrap();
         assert!(full.wall >= STEPS_US);
+        assert_eq!(full.empty, 1, "the still call between two with motion");
         assert_eq!((full.calls, full.reports), (n, n * 20));
         assert_eq!((full.wall_change, full.frame_change), (n * 8_000, 0));
         assert_eq!(s.calls, 0, "counted from the start again");
