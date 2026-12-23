@@ -9,15 +9,19 @@
 //! set here could only put them lower. (Until 2026-12-23 unordered-access
 //! ones were set to `0x9000_0000`, below `HIGH`.)
 //!
-//! A heap says nothing of what is placed in it, so heaps are set here, within
-//! D3D12's guaranteed range (`LOW`..=`HIGH`; `MAXIMUM` is not guaranteed on
-//! all systems):
+//! [`set_resource`] therefore leaves what has one of those flags alone. A heap
+//! of buffers says nothing of what is placed in it, so heaps are set here,
+//! within D3D12's guaranteed range (`LOW` up to `MAXIMUM`, which is not
+//! guaranteed on all systems and not used):
 //!
-//! - [`Priority::Critical`] (`D3D12_RESIDENCY_PRIORITY_HIGH`, `0xA001_0000`):
+//! - [`Priority::Last`] (`HIGH` plus the most Windows adds for size): the heaps
+//!   of small copies of memory the GPU owns (`ownedslab.rs`). They are small
+//!   and used by many programs a frame, so they leave the card last.
+//! - [`Priority::Critical`] (`HIGH`, `0xA001_0000`, plus a heap's size as
+//!   Windows adds it, so that these heaps tie with targets of their size):
 //!   card-local buffer heaps (`heaps::Kind::Card` and the chunks' own heaps),
-//!   the alias pools' heaps that hold targets (`poolheap.rs`), the heaps of
-//!   small copies of memory the GPU owns (`ownedslab.rs`), and frame
-//!   generation and sharpening surfaces.
+//!   the alias pools' heaps that hold targets (`poolheap.rs`), and frame
+//!   generation and sharpening surfaces without one of the flags.
 //! - [`Priority::Elevated`] (`0x9000_0000`, between `NORMAL` and `HIGH`): the
 //!   alias pools' other heaps, heaps of one buffer, and card memory the CPU
 //!   maps (`GPU_UPLOAD` / NVAPI CVV).
@@ -38,6 +42,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use windows::Win32::Foundation::{E_NOINTERFACE, E_NOTIMPL};
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_RESIDENCY_PRIORITY, D3D12_RESIDENCY_PRIORITY_HIGH, D3D12_RESIDENCY_PRIORITY_LOW,
+    D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+    D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_FLAGS,
     ID3D12Device, ID3D12Device1, ID3D12Heap, ID3D12Pageable, ID3D12Resource,
 };
 use windows::core::Interface;
@@ -49,6 +55,8 @@ const PRIORITY_ELEVATED: D3D12_RESIDENCY_PRIORITY = D3D12_RESIDENCY_PRIORITY(0x9
 /// Residency tier for a committed resource or `ID3D12Heap`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Priority {
+    /// The heaps of small copies of GPU-owned memory: over every target.
+    Last,
     /// Card-local buffer heaps, the alias pools' heaps of targets, and
     /// frame-gen/sharpening surfaces (`D3D12_RESIDENCY_PRIORITY_HIGH`).
     Critical,
@@ -64,23 +72,37 @@ impl Priority {
     #[inline]
     pub(crate) const fn raw(self) -> D3D12_RESIDENCY_PRIORITY {
         match self {
+            Self::Last => D3D12_RESIDENCY_PRIORITY(D3D12_RESIDENCY_PRIORITY_HIGH.0 | 0xFFFF),
             Self::Critical => D3D12_RESIDENCY_PRIORITY_HIGH,
             Self::Elevated => PRIORITY_ELEVATED,
             Self::Low => D3D12_RESIDENCY_PRIORITY_LOW,
         }
     }
 
+    /// [`raw`](Self::raw) of a heap of `bytes`: [`Priority::Critical`] with the
+    /// size in 10 MB steps in the low 16 bits, as Windows' own default has it.
+    const fn raw_of_heap(self, bytes: u64) -> D3D12_RESIDENCY_PRIORITY {
+        let raw = self.raw();
+        match self {
+            Self::Critical => {
+                let steps = bytes / 10_000_000;
+                D3D12_RESIDENCY_PRIORITY(raw.0 | if steps > 0xFFFF { 0xFFFF } else { steps as i32 })
+            }
+            _ => raw,
+        }
+    }
+
     #[inline]
     const fn bucket(self) -> usize {
         match self {
-            Self::Critical => 0,
+            Self::Last | Self::Critical => 0,
             Self::Elevated => 1,
             Self::Low => 2,
         }
     }
 }
 
-/// Applied residency priority calls by tier (`[Critical, Elevated, Low]`) plus failures.
+/// Applied residency priority calls by tier (`[Last and Critical, Elevated, Low]`) plus failures.
 static COUNTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 /// Cleared once if the runtime reports `ID3D12Device1` / `SetResidencyPriority` unsupported.
@@ -109,7 +131,19 @@ pub(crate) fn enabled() -> bool {
     })
 }
 
-/// Sets the WDDM residency priority of a **committed** `ID3D12Resource`.
+/// Whether Windows gives a resource of `flags` its highest default (module
+/// comment): made as a render target, a depth buffer or for unordered access.
+fn windows_high(flags: D3D12_RESOURCE_FLAGS) -> bool {
+    flags.0
+        & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
+            | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL
+            | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)
+            .0
+        != 0
+}
+
+/// Sets the WDDM residency priority of a **committed** `ID3D12Resource`, unless
+/// Windows' own is at least as high ([`windows_high`]).
 ///
 /// Must not be called on placed resources (call [`set_heap`] on their owning
 /// `ID3D12Heap` instead).
@@ -117,8 +151,12 @@ pub(crate) fn set_resource(device: &ID3D12Device, resource: &ID3D12Resource, pri
     if !enabled() || !SUPPORTED.load(Ordering::Relaxed) {
         return;
     }
+    // SAFETY: a live resource.
+    if priority != Priority::Low && windows_high(unsafe { resource.GetDesc() }.Flags) {
+        return;
+    }
     if let Ok(pageable) = resource.cast::<ID3D12Pageable>() {
-        set_pageable(device, &pageable, priority);
+        set_pageable(device, &pageable, priority, priority.raw());
     }
 }
 
@@ -129,11 +167,13 @@ pub(crate) fn set_heap(device: &ID3D12Device, heap: &ID3D12Heap, priority: Prior
         return;
     }
     if let Ok(pageable) = heap.cast::<ID3D12Pageable>() {
-        set_pageable(device, &pageable, priority);
+        // SAFETY: a live heap.
+        let bytes = unsafe { heap.GetDesc() }.SizeInBytes;
+        set_pageable(device, &pageable, priority, priority.raw_of_heap(bytes));
     }
 }
 
-fn set_pageable(device: &ID3D12Device, pageable: &ID3D12Pageable, priority: Priority) {
+fn set_pageable(device: &ID3D12Device, pageable: &ID3D12Pageable, priority: Priority, raw: D3D12_RESIDENCY_PRIORITY) {
     let Ok(device1) = device.cast::<ID3D12Device1>() else {
         if SUPPORTED.swap(false, Ordering::Relaxed) {
             tracing::info!("residency: ID3D12Device1 unavailable; leaving default residency priorities");
@@ -141,7 +181,7 @@ fn set_pageable(device: &ID3D12Device, pageable: &ID3D12Pageable, priority: Prio
         return;
     };
     let objects = [Some(pageable.clone())];
-    let priorities = [priority.raw()];
+    let priorities = [raw];
     // SAFETY: `objects` and `priorities` are valid 1-element arrays backed by a live pageable.
     let result = unsafe { device1.SetResidencyPriority(1, objects.as_ptr(), priorities.as_ptr()) };
     match result {
@@ -183,13 +223,13 @@ mod tests {
         D3D12_HEAP_TYPE_DEFAULT, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESIDENCY_PRIORITY_HIGH,
         D3D12_RESIDENCY_PRIORITY_LOW, D3D12_RESIDENCY_PRIORITY_MAXIMUM, D3D12_RESIDENCY_PRIORITY_MINIMUM,
         D3D12_RESIDENCY_PRIORITY_NORMAL, D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_BUFFER,
-        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON,
+        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_FLAGS, D3D12_RESOURCE_STATE_COMMON,
         D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12CreateDevice, ID3D12Device,
         ID3D12Heap, ID3D12Resource,
     };
     use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 
-    use super::{Priority, counts, flag_on, set_heap, set_resource};
+    use super::{Priority, counts, flag_on, set_heap, set_resource, windows_high};
 
     #[test]
     fn env_flag_defaults_on_and_respects_disable_values() {
@@ -219,6 +259,24 @@ mod tests {
         assert!(normal < elevated);
         assert!(elevated < critical);
         assert!(critical < max);
+        // A heap's size counts as Windows counts it, and never past the bits it has.
+        let heap = |p: Priority, bytes| p.raw_of_heap(bytes).0 as u32;
+        assert_eq!(heap(Priority::Critical, 128 << 20), critical + 13);
+        assert_eq!(heap(Priority::Critical, u64::MAX), critical + 0xFFFF);
+        assert_eq!(heap(Priority::Elevated, 128 << 20), elevated);
+        assert_eq!(heap(Priority::Last, 16 << 20), critical + 0xFFFF);
+        assert!(heap(Priority::Last, 0) < max);
+    }
+
+    #[test]
+    fn what_windows_already_puts_highest_is_left_alone() {
+        for flags in [1, 2, 4, 5, 6, 0x24] {
+            assert!(windows_high(D3D12_RESOURCE_FLAGS(flags)), "{flags:#x}");
+        }
+        // None; not read by shaders; simultaneous access.
+        for flags in [0, 8, 0x20] {
+            assert!(!windows_high(D3D12_RESOURCE_FLAGS(flags)), "{flags:#x}");
+        }
     }
 
     #[test]
@@ -232,7 +290,7 @@ mod tests {
 
         let before = counts();
 
-        // 1. Committed DEFAULT UAV buffer -> Elevated.
+        // 1. Committed DEFAULT buffers: one for unordered access is left alone, a plain one -> Elevated.
         let default_heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
         let uav_desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
@@ -259,6 +317,20 @@ mod tests {
         }
         .expect("CreateCommittedResource (default) failed");
         set_resource(&device, uav_buf.as_ref().unwrap(), Priority::Elevated);
+        let mut plain_buf: Option<ID3D12Resource> = None;
+        // SAFETY: plain committed buffer creation.
+        unsafe {
+            device.CreateCommittedResource(
+                &default_heap,
+                D3D12_HEAP_FLAG_NONE,
+                &D3D12_RESOURCE_DESC { Flags: Default::default(), ..uav_desc },
+                D3D12_RESOURCE_STATE_COMMON,
+                None,
+                &mut plain_buf,
+            )
+        }
+        .expect("CreateCommittedResource (plain) failed");
+        set_resource(&device, plain_buf.as_ref().unwrap(), Priority::Elevated);
 
         // 2. Committed UPLOAD buffer -> Low.
         let upload_heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() };
