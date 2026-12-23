@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::core::Interface;
 
+use super::passes::{Is, turn};
 use super::recorder::Recorder;
-use super::textures::Tex;
+use super::sharpen;
 
 type Params = c_void;
 type Init = unsafe extern "C" fn(*const u8, i32, *const u8, *const u16, *mut c_void, u32, *const Info) -> u32;
@@ -409,28 +410,6 @@ fn feature(ngx: &Ngx, flags: u32, list: *mut c_void, render: [u32; 2], output: [
     Ok(Feature { handle: handle as usize, params: params as usize, render, output, auto_exposure })
 }
 
-/// From home to where shaders write, or back.
-fn turn(list: &ID3D12GraphicsCommandList7, tex: &Tex, writes: bool) {
-    let home = (D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_COMMON, D3D12_BARRIER_LAYOUT_COMMON);
-    let written = (D3D12_BARRIER_SYNC_COMPUTE_SHADING, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS, D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS);
-    let (from, to) = if writes { (home, written) } else { (written, home) };
-    let barrier = D3D12_TEXTURE_BARRIER {
-        SyncBefore: from.0,
-        SyncAfter: to.0,
-        AccessBefore: from.1,
-        AccessAfter: to.1,
-        LayoutBefore: from.2,
-        LayoutAfter: to.2,
-        // SAFETY: the texture is there for the call; nobody counts it.
-        pResource: unsafe { std::mem::transmute_copy(&tex.resource) },
-        Subresources: D3D12_BARRIER_SUBRESOURCE_RANGE { IndexOrFirstMipLevel: u32::MAX, ..Default::default() },
-        Flags: D3D12_TEXTURE_BARRIER_FLAG_NONE,
-    };
-    let group = D3D12_BARRIER_GROUP { Type: D3D12_BARRIER_TYPE_TEXTURE, NumBarriers: 1, Anonymous: D3D12_BARRIER_GROUP_0 { pTextureBarriers: &barrier } };
-    // SAFETY: an open list of ours; everything named is there for the call.
-    unsafe { list.Barrier(&[group]) };
-}
-
 fn once(why: &str) {
     static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let mut said = held(&SAID);
@@ -497,7 +476,12 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
     let record = |list: &ID3D12GraphicsCommandList7| {
         let _one = held(&ONE);
         sweep(ngx);
-        turn(list, &out, true);
+        turn(list, &out.resource, Is::Home, Is::Written);
+        // (To be sharpened, the picture goes into a texture of ours first.)
+        let between = sharpen::between(&renderer.device, &out, output);
+        if let Some(between) = &between {
+            turn(list, between, Is::Home, Is::Written);
+        }
         done = (|| {
             if asked.feature.is_none() {
                 let most = [asked.most[0].max(render[0]), asked.most[1].max(render[1])];
@@ -512,7 +496,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             let f = asked.feature.as_ref().ok_or("it is not made")?;
             let map = Map(f.params as *mut Params);
             map.resource(c"Color", color.resource.as_raw());
-            map.resource(c"Output", out.resource.as_raw());
+            map.resource(c"Output", between.as_ref().unwrap_or(&out.resource).as_raw());
             map.resource(c"Depth", depth.resource.as_raw());
             map.resource(c"MotionVectors", vectors.resource.as_raw());
             map.resource(c"ExposureTexture", exposure.as_ref().map_or(std::ptr::null_mut(), |t| t.resource.as_raw()));
@@ -537,7 +521,12 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             asked.fresh = !well(said);
             if well(said) { Ok(()) } else { Err(format!("the library refuses a picture ({said:#x})")) }
         })();
-        turn(list, &out, false);
+        match &between {
+            Some(between) if done.is_ok() => sharpen::record(&renderer.device, list, between, &out, output, asked.flags & HDR != 0),
+            Some(between) => turn(list, between, Is::Written, Is::Home),
+            None => {}
+        }
+        turn(list, &out.resource, Is::Written, Is::Home);
     };
     // SAFETY: the caller's.
     unsafe { r.aside(&used, record) };

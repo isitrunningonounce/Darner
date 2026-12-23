@@ -261,6 +261,8 @@ fn tell(o: &Opt) {
         Target::ScreenEffect(effect) => engine::effects::keep(effect, value != Some(0.0)),
         Target::Upscaler => crate::render::upscaler::ask(value.map(|v| v as u32)),
         Target::UpscalerScale => crate::render::upscaler::ask_part(value),
+        Target::Sharpening => crate::render::sharpen::ask(value),
+        Target::Sharpener => crate::render::sharpen::ask_cas(value == Some(1.0)),
         _ => {}
     }
 }
@@ -327,7 +329,7 @@ pub(crate) fn shown() -> Vec<Shown> {
 /// This program has nothing for it to change (yet).
 fn idle(of: &Setting) -> bool {
     use Target::*;
-    let later = [FrameWarp, Sharpening, Sharpener, RayReconstruction, NeuralRendering, NeuralRenderingScale];
+    let later = [FrameWarp, RayReconstruction, NeuralRendering, NeuralRenderingScale];
     // (The engine makes all its pictures anew for `scaling_mode`, in the sizes they had: its own upscaler has the say, see `crate::scale`.)
     later.contains(&of.target) || matches!(of.target, FrameGeneration | FrameGenerator) || ["sync_interval", "scaling_mode"].contains(&of.key)
 }

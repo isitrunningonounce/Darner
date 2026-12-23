@@ -673,8 +673,10 @@ list of ours where they stand.
 |---|---|---|
 | `upscaler` | `LARP_UPSCALER` | `dlss`, or `off` for the engine's own (then `LARP_PC_SCALE` says how large it draws). Not set: DLSS where the card has it. `LARP_UPSCALER=off` loads nothing of NVIDIA's at all |
 | `upscaler_mode` | `LARP_UPSCALER_SCALE` | how much of the output's width and height is drawn: `quality` (two thirds) if not set |
+| `upscaler_sharpening` | `LARP_SHARPENING` | how much the picture is sharpened after it (`sharpen.rs`), 0 to 1: 0.2 if not set. Nothing for the engine's own |
+| `upscaler_sharpener` | `LARP_SHARPENER` | with what: `rcas` or `cas` |
 
-Both count while the game runs: once a choice has stood for 1.2 s and the world is there, the engine is asked for its frame reset, which makes its
+The first two count while the game runs: once a choice has stood for 1.2 s and the world is there, the engine is asked for its frame reset, which makes its
 targets anew; the log says `upscaler: from now on ...` when it did. `LARP_DLSS_PATH`, or the folder `dlss` beside the program, has `nvngx_dlss.dll`.
 
 ## Not done yet
