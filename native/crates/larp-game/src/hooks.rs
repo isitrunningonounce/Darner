@@ -1220,6 +1220,102 @@ pub struct ConstantAlignments {
     pub caller_frames: &'static [(usize, usize)],
 }
 
+/// A place in the title's code a hook relies on without changing it, with
+/// its bytes.
+#[derive(Debug, Clone, Copy)]
+pub struct Code {
+    pub rva: usize,
+    pub bytes: &'static [u8],
+}
+
+/// The title's record sets, whose 16-bit capacity overflows (`hustler-pc`
+/// `engine/record_guard.rs`).
+///
+/// A set is 0x30 bytes; its records lie at the top of its buffer, the
+/// newest first, each with its size and type in its bytes +0xE and +0xF
+/// (type 0 is a dead record). The set grows with a capacity computed in 32
+/// bits but stored in 16 ([`Self::grow_cap_store`]), so a set whose records
+/// pass 0xFFE0 bytes gets a capacity of a few bytes and the next pushes write
+/// about 64 KiB below its buffer. Type-0x1A records are never dropped by the
+/// compaction's dedup ([`Self::dedup_keep`]), so a set of them holds every
+/// one pushed since its last clear.
+#[derive(Debug, Clone, Copy)]
+pub struct RecordSetGuard {
+    /// The type-0x1A pusher `(set, a2, a3, a4) -> record` (rcx the set),
+    /// whose entry is hooked: `push r14, rsi, rdi, rbx; sub rsp, 28h`.
+    pub pusher: Function,
+    /// The rest of its start: `mov r14, r9; mov rbx, r8; mov r8b, 1Ah; mov
+    /// r9b, 20h; mov rsi, rcx; call` (the generic push).
+    pub pusher_body: Code,
+    /// Its only call site (`call` the pusher).
+    pub pusher_call: CallSite,
+    /// The title's record kill `(record)`: marks it dead (type 0), or
+    /// releases it when its flag 0x1000 says so; its start in two pieces,
+    /// then the release branch's `mov rsi, rcx; call`.
+    pub kill: Code,
+    pub kill_clear: Code,
+    pub kill_release: Code,
+    /// The title's compaction `(set)`: drops the dead records and moves the
+    /// live ones together; its prologue.
+    pub compact: Code,
+    /// The grow's `mov [r14+8], rbx; mov [r14+28h], di`: the 16-bit store
+    /// of the new capacity (the bug).
+    pub grow_cap_store: Code,
+    /// The dedup's `cmp bl, 1Ah; je` (keep): type-0x1A records stay.
+    pub dedup_keep: Code,
+    /// In the set: the buffer (pointer), the record count, the bytes used
+    /// and the capacity (u16 each).
+    pub base_at: usize,
+    pub count_at: usize,
+    pub used_at: usize,
+    pub cap_at: usize,
+    /// In a record: its size and its type (u8 each).
+    pub record_size_at: usize,
+    pub record_type_at: usize,
+}
+
+/// The 48-byte record pool's storage layout and the allocator's hand-out site
+/// (`hustler-pc` `engine/record_room.rs`).
+///
+/// The title makes the pool once behind the frame heaps, inside a region it
+/// reserves and commits as a whole. The globals below hold the region's base
+/// and size and the pool's base and byte size when the layout function
+/// returns; the pool's free list and the cards' view of it are made from the
+/// pool's byte size after that. When the free list is empty the allocator
+/// returns null and `gpupool_record48_rebuild_q` writes the new record at
+/// null+0x10.
+#[derive(Debug, Clone, Copy)]
+pub struct RecordRoom {
+    /// The call of the function that lays the frame heaps out. Our hook runs
+    /// right after it returns, before the pool is made from its byte size.
+    pub laid_out: CallSite,
+    /// Image offset of the global holding the pool's base address (u64).
+    pub records: usize,
+    /// Image offset of the global holding the pool's size in bytes (u32).
+    pub bytes: usize,
+    /// Image offset of the global holding the reserved region's base address
+    /// (u64).
+    pub region: usize,
+    /// Image offset of the global holding the reserved region's size in bytes
+    /// (u64).
+    pub region_size: usize,
+    /// Reserved-region sizes (bytes) whose tail behind the pool was observed
+    /// unused. Other layouts are left alone.
+    pub seen: &'static [usize],
+    /// One record's size in bytes.
+    pub record: usize,
+    /// Most records the title's code can hold without overrunning: the list
+    /// of records returned in a frame has this many slots and checks no bounds.
+    pub most: usize,
+    /// The allocator's return sequence (`mov [rsi],eax; mov rax,rdi`): `rsi`
+    /// points to the caller's index out word and `rdi` is the record address,
+    /// or null when the pool is full.
+    pub taken: Function,
+    /// Image offset of the u32 global holding the index of the title's
+    /// permanent "none" record, which a set is created with.
+    pub none: usize,
+}
+
 /// The hooks of one build.
 #[derive(Debug, Clone, Copy)]
 pub struct Hooks {
@@ -1315,6 +1411,10 @@ pub struct Hooks {
     /// upscaler/FG ghosting and character breakup. NOPed so fast turns keep
     /// accurate motion vectors.
     pub turn_limit: Option<Load>,
+    /// Where a record set is kept from passing its 16-bit capacity.
+    pub record_set_guard: Option<RecordSetGuard>,
+    /// Where the pool of 48-byte records gets more room.
+    pub record_room: Option<RecordRoom>,
     pub weather: Option<Weather>,
     /// 12-20. The transient page allocator aligns down from the pool's
     /// base and gets a new page when one fills. The frame heaps align
@@ -2102,6 +2202,56 @@ const HOOKS: &[Hooks] = &[Hooks {
         view_state: 0x507_3C20,
         view_mode_at: 0x98,
     }),
+    record_set_guard: Some(RecordSetGuard {
+        // push r14, rsi, rdi, rbx; sub rsp, 28h.
+        pusher: Function { rva: 0x4E4_E010, entry: &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28], rip_relative: &[] },
+        pusher_body: Code {
+            rva: 0x4E4_E019,
+            bytes: &[
+                0x4D, 0x89, 0xCE, 0x4C, 0x89, 0xC3, 0x41, 0xB0, 0x1A, 0x41, 0xB1, 0x20, 0x48, 0x89, 0xCE, 0xE8, 0x63, 0x4D, 0xF5, 0xFF,
+            ],
+        },
+        pusher_call: CallSite { rva: 0x4E4_DF49, bytes: [0xE8, 0xC2, 0x00, 0x00, 0x00] },
+        // push rsi; sub rsp, 20h; movzx eax, word [rcx+0Ch]; test eax, 1000h;
+        // jne (release); and eax, 0EFFFh.
+        kill: Code {
+            rva: 0x4E4_E790,
+            bytes: &[
+                0x56, 0x48, 0x83, 0xEC, 0x20, 0x0F, 0xB7, 0x41, 0x0C, 0xA9, 0x00, 0x10, 0x00, 0x00, 0x75, 0x1A, 0x25, 0xFF, 0xEF, 0x00, 0x00,
+            ],
+        },
+        // mov dword [rcx+8], 0; mov byte [rcx+0Fh], 0; mov [rcx+0Ch], ax.
+        kill_clear: Code {
+            rva: 0x4E4_E7A5,
+            bytes: &[0xC7, 0x41, 0x08, 0x00, 0x00, 0x00, 0x00, 0xC6, 0x41, 0x0F, 0x00, 0x66, 0x89, 0x41, 0x0C],
+        },
+        kill_release: Code { rva: 0x4E4_E7BA, bytes: &[0x48, 0x89, 0xCE, 0xE8, 0xDE, 0x34, 0xF8, 0xFF] },
+        // push rbp, r15, r14, r13, r12, rsi, rdi, rbx; sub rsp, 18h.
+        compact: Code {
+            rva: 0x529_6600,
+            bytes: &[0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x18],
+        },
+        grow_cap_store: Code { rva: 0x4DA_2EAC, bytes: &[0x49, 0x89, 0x5E, 0x08, 0x66, 0x41, 0x89, 0x7E, 0x28] },
+        dedup_keep: Code { rva: 0x4E4_E59E, bytes: &[0x80, 0xFB, 0x1A, 0x74, 0xB8] },
+        base_at: 8,
+        count_at: 0x24,
+        used_at: 0x26,
+        cap_at: 0x28,
+        record_size_at: 0xE,
+        record_type_at: 0xF,
+    }),
+    record_room: Some(RecordRoom {
+        laid_out: CallSite { rva: 0xCB_A720, bytes: [0xE8, 0x4B, 0xDA, 0x00, 0x00] },
+        records: 0x77A_E2F8,
+        bytes: 0x77A_E300,
+        region: 0x77A_EB08,
+        region_size: 0x77A_EB18,
+        seen: &[49_283_072],
+        record: 48,
+        most: 40_000,
+        taken: Function { rva: 0x4F3_FC06, entry: &[0x89, 0x06, 0x48, 0x89, 0xF8], rip_relative: &[] },
+        none: 0x6BA_7C30,
+    }),
     // ja +326h becomes nops (fast mouse turns keep full motion vectors).
     turn_limit: Some(Load { rva: 0x87_52D4, old: &[0x0F, 0x87, 0x26, 0x03, 0, 0], new: &[0x90; 6] }),
     weather: Some(Weather {
@@ -2483,6 +2633,48 @@ mod tests {
             assert!(bytes[bytes.len() - 1] < 0x80, "a jump forward, over the block");
             assert_eq!(rva + bytes.len() - 2, jump);
         }
+    }
+
+    /// The record pool's places hang together: the layout call targets the
+    /// layout function, the return sequence is the expected one, and both
+    /// 20,000 and the 40,000 ceiling fit in the observed reserved region.
+    #[test]
+    fn record_room_layout_and_pool_sites_hang_together() {
+        let room = hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
+            .and_then(|h| h.record_room)
+            .expect("1.0.2.1 record room entry");
+        let [op, rel @ ..] = room.laid_out.bytes;
+        assert_eq!(op, 0xE8);
+        assert_eq!((room.laid_out.rva + 5).checked_add_signed(i32::from_le_bytes(rel) as isize), Some(0xCC_8170));
+        assert_eq!(room.record, 48);
+        assert_eq!(room.most, 40_000);
+        assert_eq!(room.taken.entry, &[0x89, 0x06, 0x48, 0x89, 0xF8]);
+        assert!((5..=19).contains(&room.taken.entry.len()));
+        assert_eq!(room.seen, &[49_283_072]);
+        let region = 0x4EBD_0000usize..=0x4EBD_0000usize + 49_283_072;
+        let pool = 0x50FD_0000usize;
+        assert!(region.contains(&pool));
+        assert!(pool + 20_000 * room.record <= *region.end());
+        assert!(pool + room.most * room.record <= *region.end());
+    }
+
+    /// The record guard's places hang together: the one call site calls the
+    /// hooked pusher, the pusher's body follows its entry, the kill's two
+    /// pieces are one run of bytes, and its `jne` leads to the release.
+    #[test]
+    fn the_record_guard_places_hang_together() {
+        let r = hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
+            .and_then(|h| h.record_set_guard)
+            .expect("the build's entry");
+        let rel = i32::from_le_bytes(r.pusher_call.bytes[1..].try_into().unwrap()) as i64;
+        assert_eq!(r.pusher_call.bytes[0], 0xE8);
+        assert_eq!((r.pusher_call.rva + 5) as i64 + rel, r.pusher.rva as i64);
+        assert_eq!(r.pusher_body.rva, r.pusher.rva + r.pusher.entry.len());
+        assert_eq!(r.kill_clear.rva, r.kill.rva + r.kill.bytes.len());
+        // `jne short` at kill+0xE.
+        assert_eq!(r.kill.bytes[0xE], 0x75);
+        assert_eq!(r.kill.rva + 0x10 + r.kill.bytes[0xF] as usize, r.kill_release.rva);
+        assert!(r.pusher.rip_relative.is_empty() && (5..=19).contains(&r.pusher.entry.len()));
     }
 
     /// The turn limit is one `ja rel32` made nops of the same length: the way

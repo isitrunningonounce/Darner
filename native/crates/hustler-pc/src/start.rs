@@ -196,6 +196,9 @@ fn crashes(at: &Folders, base: usize) {
         let on = larp_loader::enable_parachute_guard(title::BUILD, base);
         tracing::info!("the parachute mission's guard is {}", if on { "on" } else { "not for this program" });
     }
+    // (A mission's script that calls on something already gone.)
+    let on = larp_loader::answer_gone_objects(base);
+    tracing::info!("a script's call on an object that is gone is {}", if on { "answered (LARP_SCRIPT_NULL=0: not)" } else { "left to crash" });
     // An end the C library brings about (a library's own check that failed, an exception nobody took) passes every handler of crashes by.
     extern "C" fn aborted(_: i32) {
         let mut callers = [std::ptr::null_mut(); 40];

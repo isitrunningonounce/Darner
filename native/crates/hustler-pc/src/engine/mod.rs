@@ -16,6 +16,8 @@ pub(crate) mod order;
 pub mod rain;
 mod rain_range;
 mod ranges;
+mod record_guard;
+mod record_room;
 mod small;
 mod tables;
 mod textures;
@@ -85,6 +87,9 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         crowds::install(base, hooks)?;
         rain_range::install(base, hooks)?;
     }
+    // (Two ends of the game Darner's players met, kept from happening.)
+    record_guard::install(crate::title::BUILD, base);
+    record_room::install(crate::title::BUILD, base);
     // (These two only if they are asked for: `LARP_WEATHER_FIX=1`, `LARP_RAIN_FIX=1` or the setting.)
     weather::install(base);
     rain::install(base, weather::installed());
