@@ -50,8 +50,8 @@ const LINE_BYTES: u64 = 64 << 20;
 /// A frame at thirty a second, in microseconds.
 const MARK: u64 = 33_333;
 
-/// The kinds of [`render::slow`] on the bar. Not there: the driver's long calls, which happen inside of others.
-const HELD: [(On, &str, &str, Colour); KINDS - 1] = [
+/// The kinds of [`render::slow`] on the bar. Not there: the driver's long calls, what it compiles and what stood still, which happen inside of others.
+const HELD: [(On, &str, &str, Colour); KINDS - 3] = [
     (On::Card, "GPU", "WAITS FOR GPU", [136, 140, 150]),
     (On::Programs, "PRG", "WAITS FOR PROGRAMS", [255, 98, 124]),
     (On::Textures, "TXW", "WAITS FOR TEXTURES", [255, 140, 70]),
@@ -63,6 +63,7 @@ const HELD: [(On, &str, &str, Colour); KINDS - 1] = [
     (On::Lists, "EXE", "LISTS SENT", [170, 155, 255]),
     (On::Screen, "PRS", "PRESENT", [86, 156, 255]),
     (On::Memory, "WIN", "WINDOWS' MEMORY", [110, 200, 150]),
+    (On::Report, "LOG", "LOG LINES", [160, 160, 120]),
 ];
 
 /// The PC's memory in bytes: what of the game's is in it, and all the game has; free, all of it, and what is left with the page file.
