@@ -90,17 +90,27 @@ pub fn records(file: &[u8]) -> impl Iterator<Item = Record<'_>> {
     memchr::memmem::find_iter(file, &MARKER).filter_map(|at| record(file, at))
 }
 
-fn record(file: &[u8], at: usize) -> Option<Record<'_>> {
+/// Where each record's marker lies in `file` and how many bytes it is long from there on. It may
+/// run on past the end of `file`, a piece of a longer one.
+pub(crate) fn headers(file: &[u8]) -> impl Iterator<Item = (usize, usize)> {
+    memchr::memmem::find_iter(file, &MARKER).filter_map(|at| Some((at, header(file, at)?.0)))
+}
+
+/// The length from its marker on and the unpacked size of the record whose marker lies at `at`.
+fn header(file: &[u8], at: usize) -> Option<(usize, usize)> {
     let u32_at = |o: usize| {
         file.get(o..o + 4)
             .map(|b| u32::from_le_bytes(b.try_into().expect("4 bytes")) as usize)
     };
     let n = u32_at(at.checked_sub(4)?)?;
     let unpacked_size = u32_at(at + 8)?;
-    if u32_at(at + 4)? != n || n < 12 || unpacked_size > MAX_UNPACKED {
-        return None;
-    }
-    let nul = at.checked_sub(6)?;
+    (at >= 6 && u32_at(at + 4)? == n && (12..=MAX_UNPACKED).contains(&n) && unpacked_size <= MAX_UNPACKED)
+        .then_some((n, unpacked_size))
+}
+
+pub(crate) fn record(file: &[u8], at: usize) -> Option<Record<'_>> {
+    let (n, unpacked_size) = header(file, at)?;
+    let nul = at - 6;
     Some(Record {
         offset: at,
         name: (file[nul] == 0).then(|| name_before(file, nul)).flatten(),

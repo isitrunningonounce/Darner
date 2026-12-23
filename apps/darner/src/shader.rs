@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::Result;
-use darner_game::sgd5;
+use darner_archive::sgd5;
 use darner_shader::gfx10::{self, Instruction};
 use darner_shader::{Container, DxilProgram, FourCC, HwStage, ShaderError, native_programs};
 

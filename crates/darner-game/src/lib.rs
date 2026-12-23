@@ -6,7 +6,6 @@ pub mod hooks;
 pub mod mips;
 pub mod prompts;
 pub mod settings;
-pub mod sgd5;
 pub mod subrender;
 
 /// A single checked byte patch applied to the mapped title image before execution.
