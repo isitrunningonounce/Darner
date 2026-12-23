@@ -9,7 +9,7 @@
 //! what Windows read back from disk in the stretch ([`pages_read`]). A third, on NVIDIA
 //! cards, has the card's heat, clocks and power (`crate::host::temps::since_last`).
 //! A last one, from a thread of its own, has Windows' count of the process's card memory and
-//! what of it lies in the PC's memory ([`windows_count`]).
+//! what of it lies in the PC's memory, and what other programs leave of the card ([`windows_count`]).
 //!
 //! Diagnostic only: nothing else reads it. Fed by the frame meter at each
 //! present ([`presented`]): an uncontended lock and a push; the figures are
@@ -101,7 +101,8 @@ fn windows_count() {
             // SAFETY: a plain query of a live device.
             let luid = unsafe { host.device.GetAdapterLuid() };
             if let (Some(there), Some([_, shared])) = (crate::host::specs::process_card_memory(luid), host.video_memory_groups()) {
-                tracing::info!("{}", windows_line(there, shared[1]));
+                let whole = crate::host::specs::card(host).map_or(0, |(_, bytes)| bytes);
+                tracing::info!("{}", windows_line(there, shared[1], whole));
             }
         }
         BUSY.store(false, Ordering::Relaxed);
@@ -111,15 +112,21 @@ fn windows_count() {
     }
 }
 
-/// The line for Windows' count (bytes on the card, in the PC's memory) beside `asked`, what
-/// the process put in the PC's memory itself.
-fn windows_line((card, pc): (u64, u64), asked: u64) -> String {
+/// The line for Windows' count (bytes of the game on the card, in the PC's memory, and of
+/// all programs on the card) beside `asked`, what the process put in the PC's memory itself,
+/// and the card's `whole` memory. What the others leave can be less than the budget Windows
+/// names: in two logged runs memory went out where the use reached it, under that budget.
+fn windows_line([card, pc, all]: [u64; 3], asked: u64, whole: u64) -> String {
+    let others = all.saturating_sub(card);
     format!(
         "heartbeat card memory by Windows' count: {} MB on the card, {} MB in the PC's memory, {} MB more there than the game \
-         put there itself",
+         put there itself; other programs have {} MB of the card's {}, which leaves the game {} MB",
         card >> 20,
         pc >> 20,
         pc.saturating_sub(asked) >> 20,
+        others >> 20,
+        whole >> 20,
+        whole.saturating_sub(others) >> 20,
     )
 }
 
@@ -289,11 +296,11 @@ mod tests {
     #[test]
     fn the_windows_count_says_what_was_moved_out() {
         assert_eq!(
-            windows_line((8723 << 20, 2147 << 20), 1333 << 20),
+            windows_line([8723 << 20, 2147 << 20, 11_130 << 20], 1333 << 20, 11_943 << 20),
             "heartbeat card memory by Windows' count: 8723 MB on the card, 2147 MB in the PC's memory, 814 MB more there \
-             than the game put there itself"
+             than the game put there itself; other programs have 2407 MB of the card's 11943, which leaves the game 9536 MB"
         );
-        assert!(windows_line((0, 1 << 20), 2 << 20).contains(" 0 MB more"));
+        assert!(windows_line([0, 1 << 20, 0], 2 << 20, 0).contains(" 0 MB more"));
     }
 
     #[test]
