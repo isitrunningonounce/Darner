@@ -68,7 +68,18 @@ const RECORD: usize = 32;
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, stall and crash diagnostics, and this switch
 /// itself.
-const RUNTIME_ONLY: [&str; 70] = [
+const RUNTIME_ONLY: [&str; 80] = [
+    // Where things are kept and who plays (the blobs' folder is a part of its own), and a test run's script and pictures.
+    "DARNER_HOME",
+    "DARNER_DATA_DIR",
+    "DARNER_CACHE_DIR",
+    "DARNER_PIPELINE_CACHE_DIR",
+    "DARNER_PROFILE",
+    "DARNER_RELAUNCHED_FROM",
+    "DARNER_NV_HEAP_OFFER",
+    "DARNER_CAPTURE",
+    "DARNER_SCREENSHOT_DIR",
+    "DARNER_INPUT_SCRIPT",
     "DARNER_TILE_HEAPS",
     "DARNER_TIGHT_COPIES",
     "DARNER_PATCH_CLZERO",
@@ -579,6 +590,18 @@ impl Parts {
     }
 }
 
+/// The variables that count ([`blob_env`]), as they were when first asked: by the start, where it
+/// decides about the preload (`super::preload::take_env`), so that the game and the preload it
+/// starts, which inherits them there, name one manifest whatever the game sets later.
+/// (The folder our shaders are in is named by them: only that it is off counts.)
+pub(super) fn env_taken() -> &'static Vec<(Vec<u8>, Vec<u8>)> {
+    static TAKEN: OnceLock<Vec<(Vec<u8>, Vec<u8>)>> = OnceLock::new();
+    TAKEN.get_or_init(|| {
+        let counts = |(key, value): &(OsString, OsString)| key != "DARNER_SHADER_REPLACE" || value == "0" || value == "off";
+        blob_env(std::env::vars_os().filter(counts))
+    })
+}
+
 /// This run's identity.
 fn identity_now(dir: &Path) -> [u8; IDENTITY] {
     let host = crate::host::host();
@@ -593,8 +616,7 @@ fn identity_now(dir: &Path) -> [u8; IDENTITY] {
         // After the host is made: its device primes the samplers.
         samplers: super::samplers::identity(),
         modules: [module("d3d12.dll"), module("D3D12Core.dll")],
-        // (The folder our shaders are in is named by them: only that it is off counts here.)
-        env: blob_env(std::env::vars_os().filter(|(key, value)| key != "DARNER_SHADER_REPLACE" || value == "0" || value == "off")),
+        env: env_taken().clone(),
     };
     parts.identity()
 }

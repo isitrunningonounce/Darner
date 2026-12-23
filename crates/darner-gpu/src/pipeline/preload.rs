@@ -440,6 +440,12 @@ pub fn kept_id() -> Option<String> {
     Some(h.finalize().to_hex().to_string())
 }
 
+/// Takes the switches the warm manifest is named by, before the start hands them on
+/// (`super::manifest::env_taken`).
+pub fn take_env() {
+    super::manifest::env_taken();
+}
+
 /// What a finished set of translations is kept under (`shader_cache::settled`), as 16 hex digits:
 /// what the player chose and the PC has, and nothing an update changes by itself. A switch not set
 /// counts as absent, so a new one, or another default, leaves the name. The screen effects left

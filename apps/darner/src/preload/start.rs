@@ -251,6 +251,7 @@ pub(crate) fn before_run(exe: &Path) {
         // Not clearing is said and the start goes on: the game makes what it finds missing.
         println!("{}", i18n::format("preload.clear.failed", &[&format!("{e:#}")]));
     }
+    darner_gpu::pipeline::preload::take_env();
     let dir = crate::run::pipelines_for(Some(exe)).ok();
     if let (Some(dir), Some(home)) = (dir.as_deref(), darner_core::folders::home()) {
         carry_list(&home, dir);
