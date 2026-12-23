@@ -9,6 +9,7 @@ use larp_game::hooks::{Function, Hooks};
 
 pub mod budget;
 pub mod crowds;
+pub mod cutscene_bars;
 pub mod effects;
 pub mod first_person;
 pub(crate) mod jobs;
@@ -89,6 +90,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         rain_range::install(base, hooks)?;
         weathers::install(base)?;
     }
+    cutscene_bars::install(base);
     // (Two ends of the game Darner's players met, kept from happening.)
     record_guard::install(crate::title::BUILD, base);
     record_room::install(crate::title::BUILD, base);
