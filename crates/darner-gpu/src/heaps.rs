@@ -83,6 +83,9 @@
 //! heaps by bytes ([`tile_line`]), a small reserve of it also near the
 //! budget, and releases the empty ones past [`tile_keep`] in its 100 ms
 //! look. A kind of these that can have no heap takes from the card kind.
+//! Near the card's budget ([`tile_near`]) geometry's heaps are made one chunk
+//! large, so that each goes back with its chunk; the larger ones made before
+//! are filled first and go as they empty.
 //!
 //! **The lock.** `POOLS` protects the table of heaps and their free pieces.
 //! The driver call that makes a heap is made with no lock held; the heap is
@@ -120,9 +123,14 @@ const RT_TILE_HEAP: u64 = 4 << 20;
 const TIGHT_BUDGET: u64 = 10 << 30;
 
 /// The heaps streamed geometry's chunks are cut from: eight chunks, four on
-/// a tight card.
-const fn geometry_heap(tight: bool) -> u64 {
-    crate::pieces::CHUNK * if tight { 4 } else { 8 }
+/// a tight card, one where the card is `near` its budget.
+const fn geometry_heap(tight: bool, near: bool) -> u64 {
+    crate::pieces::CHUNK
+        * match (near, tight) {
+            (true, _) => 1,
+            (false, true) => 4,
+            (false, false) => 8,
+        }
 }
 
 /// Where a buffer's memory is and how it is reached.
@@ -211,9 +219,10 @@ fn policy() -> Policy {
         let policy = policy_for(crate::perf_flags::tile_heaps(), budget, crate::rt_mode::off());
         if policy.own {
             tracing::info!(
-                "chunks of reserved buffers in heaps of their own: ray tracing {} MiB, streamed geometry {} MiB (DARNER_TILE_HEAPS)",
+                "chunks of reserved buffers in heaps of their own: ray tracing {} MiB, streamed geometry {} MiB, {} near the card's budget (DARNER_TILE_HEAPS)",
                 RT_TILE_HEAP >> 20,
-                geometry_heap(policy.tight) >> 20
+                geometry_heap(policy.tight, false) >> 20,
+                geometry_heap(policy.tight, true) >> 20
             );
         } else {
             tracing::info!("chunks of reserved buffers in the card heaps (DARNER_TILE_HEAPS, or a small card with ray tracing off)");
@@ -238,18 +247,23 @@ fn tile_kind(kind: Kind, pool: crate::hostmem::Pool, len: u64, own: bool) -> Kin
     }
 }
 
-/// The size a heap of `kind` is made with, on a `tight` card or not.
-fn heap_size_for(kind: Kind, tight: bool) -> u64 {
+/// The size a heap of `kind` is made with, on a `tight` card or not, `near`
+/// its budget or not.
+fn heap_size_for(kind: Kind, tight: bool, near: bool) -> u64 {
     match kind {
         Kind::Card | Kind::Upload | Kind::ReadBack | Kind::Shared => HEAP,
         Kind::RtTiles => RT_TILE_HEAP,
-        Kind::GeometryTiles => geometry_heap(tight),
+        Kind::GeometryTiles => geometry_heap(tight, near),
     }
 }
 
-/// [`heap_size_for`] this run's card.
+/// [`heap_size_for`] this run's card, now.
 fn heap_size(kind: Kind) -> u64 {
-    if kind.of_tiles() { heap_size_for(kind, policy().tight) } else { HEAP }
+    if !kind.of_tiles() {
+        return HEAP;
+    }
+    let (used, budget) = crate::cardmem::pressure_figures();
+    heap_size_for(kind, policy().tight, tile_near(used, budget))
 }
 
 /// (`H`: a stand-in for the heap in tests, which have no device.)
@@ -268,20 +282,22 @@ impl<H> Heap<H> {
 
 /// The fullest of `heaps` with a free piece at least `len` long (the first
 /// of equals): its number, and the piece's offset and length, first fit or
-/// the `best`. A heap that is no fuller than the one found is not looked
+/// the `best`. An empty heap comes last whatever its size (geometry's are of
+/// two sizes). A heap that is no fuller than the one found is not looked
 /// into: chunks' heaps are many.
 fn fullest_fit<H>(heaps: &[Option<Heap<H>>], len: u64, best: bool) -> Option<(usize, u64, u64)> {
     let mut found = None;
-    let mut least = u64::MAX;
+    let mut least = (true, u64::MAX);
     for (i, h) in heaps.iter().enumerate() {
         let Some(h) = h else { continue };
-        if h.free.bytes < len || h.free.bytes >= least {
+        let free = (h.empty(), h.free.bytes);
+        if h.free.bytes < len || free >= least {
             continue;
         }
         let fit = if best { h.free.fit_best(len) } else { h.free.fit(len) };
         if let Some((at, n)) = fit {
             found = Some((i, at, n));
-            least = h.free.bytes;
+            least = free;
         }
     }
     found
@@ -290,6 +306,11 @@ fn fullest_fit<H>(heaps: &[Option<Heap<H>>], len: u64, best: bool) -> Option<(us
 /// The bytes of `heaps` and of them the free ones.
 fn held_free<H>(heaps: &[Option<Heap<H>>]) -> [u64; 2] {
     heaps.iter().flatten().fold([0, 0], |[held, free], h| [held + h.size, free + h.free.bytes])
+}
+
+/// The bytes of the empty ones of `heaps`.
+fn empty_bytes<H>(heaps: &[Option<Heap<H>>]) -> u64 {
+    heaps.iter().flatten().filter(|h| h.empty()).map(|h| h.size).sum()
 }
 
 /// A heap's free pieces, apart from the heap (no device needed to test them).
@@ -618,16 +639,14 @@ fn put_back(kind: Kind, heap: usize, at: u64, len: u64) {
         }
         // Spares kept: one, or with `DARNER_HEAP_AHEAD` the kind's
         // ([`spares`]; the upload kind every heap within its bound).
-        let keep = if kind.of_tiles() {
-            tile_keep(kind)
-        } else if ahead() {
-            keep_ahead(pool, kind as usize)
-        } else {
-            1
+        let past_kept = || {
+            if kind.of_tiles() {
+                return empty_bytes(&pool.heaps) > tile_keep(kind);
+            }
+            let keep = if ahead() { keep_ahead(pool, kind as usize) } else { 1 };
+            pool.heaps.iter().enumerate().filter(|&(i, h)| i != heap && h.as_ref().is_some_and(Heap::empty)).count() >= keep
         };
-        let other_empty =
-            || pool.heaps.iter().enumerate().filter(|&(i, h)| i != heap && h.as_ref().is_some_and(Heap::empty)).count() >= keep;
-        if pool.heaps[heap].as_ref().is_some_and(Heap::empty) && other_empty() {
+        if pool.heaps[heap].as_ref().is_some_and(Heap::empty) && past_kept() {
             pool.heaps[heap].take()
         } else {
             None
@@ -920,9 +939,9 @@ const TILE_MOST: u64 = HEAP / 2;
 
 /// The room a chunks' kind keeps near the card's budget too, so that a draw
 /// that needs a chunk there does not wait for a heap: two heaps of ray
-/// tracing's, one of geometry's (`size` bytes a heap).
+/// tracing's, one of geometry's (`size` bytes a heap), four chunks at least.
 fn tile_reserve(kind: Kind, size: u64) -> u64 {
-    if kind == Kind::RtTiles { 2 * size } else { size }
+    if kind == Kind::RtTiles { 2 * size } else { size.max(4 * crate::pieces::CHUNK) }
 }
 
 /// The empty heaps of `size` bytes a chunks' `kind` is given ahead at a use
@@ -940,16 +959,22 @@ fn tile_line(kind: Kind, size: u64, rate: u64, near: bool) -> usize {
     bytes.div_ceil(size) as usize
 }
 
-/// The empty heaps of `size` bytes a chunks' `kind` is left with:
-/// [`TILE_MOST`] of them, so that bursts do not make and release them over
-/// and over; `pressed` (near the budget), its reserve.
-fn tile_keep_of(kind: Kind, size: u64, pressed: bool) -> usize {
-    let bytes = if pressed { tile_reserve(kind, size) } else { TILE_MOST };
-    bytes.div_ceil(size) as usize
+/// The bytes of empty heaps a chunks' `kind`, whose heaps are made `size`
+/// bytes large, is left with: [`TILE_MOST`], so that bursts do not make and
+/// release them over and over; `pressed` (near the budget), its reserve.
+fn tile_keep_of(kind: Kind, size: u64, pressed: bool) -> u64 {
+    if pressed { tile_reserve(kind, size) } else { TILE_MOST }
+}
+
+/// Whether a chunks' kind with `empty` bytes of empty heaps is given one
+/// more of `size` bytes, to have `ahead` such heaps: not past them, since
+/// the empty ones may be of another size and the sweep would release it.
+fn tile_short(empty: u64, size: u64, ahead: usize) -> bool {
+    empty + size <= ahead as u64 * size
 }
 
 /// [`tile_keep_of`] `kind` now.
-fn tile_keep(kind: Kind) -> usize {
+fn tile_keep(kind: Kind) -> u64 {
     tile_keep_of(kind, heap_size(kind), give_back() && crate::cardmem::pressed())
 }
 
@@ -978,8 +1003,10 @@ fn grew_within(kind: usize, ms: u64) -> bool {
 fn short_of_room(pool: &Pool, kind: Kind) -> bool {
     if kind.of_tiles() {
         let (used, budget) = crate::cardmem::pressure_figures();
-        let ahead = tile_line(kind, heap_size(kind), RATE[kind as usize].load(Ordering::Relaxed), tile_near(used, budget));
-        return pool.heaps.iter().flatten().filter(|h| h.empty()).count() < ahead;
+        let near = tile_near(used, budget);
+        let size = heap_size_for(kind, policy().tight, near);
+        let ahead = tile_line(kind, size, RATE[kind as usize].load(Ordering::Relaxed), near);
+        return tile_short(empty_bytes(&pool.heaps), size, ahead);
     }
     let (free, empty) =
         pool.heaps.iter().flatten().fold((0u64, 0usize), |(f, e), h| (f + h.free.bytes, e + usize::from(h.empty())));
@@ -1134,14 +1161,16 @@ fn ahead_worker() {
         if give_back() {
             let _ = crate::cardmem::figures();
             if crate::cardmem::pressed() {
-                sweep(Kind::Card, keep_now(Kind::Card as usize));
+                let keep = keep_now(Kind::Card as usize);
+                sweep(Kind::Card, |heaps| sweep_pick(heaps.map(|(i, empty, _)| (i, empty)), keep));
             }
         }
         // The chunks' empty heaps past those kept, near the budget or not
         // ([`put_back`] leaves them).
         if tile_heaps() {
             for kind in TILE_KINDS {
-                sweep(kind, tile_keep(kind));
+                let keep = tile_keep(kind);
+                sweep(kind, |heaps| sweep_pick_bytes(heaps, keep));
             }
         }
         if !ahead() {
@@ -1268,15 +1297,28 @@ fn sweep_pick(heaps: impl Iterator<Item = (usize, bool)>, keep: usize) -> Vec<us
     heaps.filter(|&(_, empty)| empty).map(|(i, _)| i).skip(keep).collect()
 }
 
-/// Releases `kind`'s empty heaps past `keep` ([`sweep_pick`]), outside the
-/// lock; how many. An empty heap holds no piece, and a piece goes back only
+/// Of a chunks' kind's heaps (number, whether empty, bytes), the numbers of
+/// the empty ones past `keep` bytes, the smallest kept first.
+fn sweep_pick_bytes(heaps: impl Iterator<Item = (usize, bool, u64)>, keep: u64) -> Vec<usize> {
+    let mut empty: Vec<(u64, usize)> = heaps.filter(|h| h.1).map(|(i, _, size)| (size, i)).collect();
+    empty.sort_unstable();
+    let mut kept = 0;
+    empty.retain(|&(size, _)| {
+        kept += size;
+        kept > keep
+    });
+    empty.into_iter().map(|(_, i)| i).collect()
+}
+
+/// Releases those of `kind`'s empty heaps that `pick` names of all its heaps
+/// (number, whether empty, bytes: [`sweep_pick`], [`sweep_pick_bytes`]),
+/// outside the lock; how many. An empty heap holds no piece, and a piece goes back only
 /// once no submission may use it (module comment), so none is in use.
-fn sweep(kind: Kind, keep: usize) -> u64 {
+fn sweep(kind: Kind, pick: impl FnOnce(&mut dyn Iterator<Item = (usize, bool, u64)>) -> Vec<usize>) -> u64 {
     let gone: Vec<Heap> = {
         let mut pools = pools();
         let pool = &mut pools[kind as usize];
-        let heaps = pool.heaps.iter().enumerate().filter_map(|(i, h)| h.as_ref().map(|h| (i, h.empty())));
-        let numbers = sweep_pick(heaps, keep);
+        let numbers = pick(&mut pool.heaps.iter().enumerate().filter_map(|(i, h)| h.as_ref().map(|h| (i, h.empty(), h.size))));
         numbers.into_iter().filter_map(|i| pool.heaps[i].take()).collect()
     };
     let n = gone.len() as u64;
@@ -1388,18 +1430,20 @@ pub(crate) fn card_line() -> String {
     if !tile_heaps() {
         return String::new();
     }
-    let kinds = {
+    let (kinds, single) = {
         let pools = pools();
-        [Kind::Card, Kind::RtTiles, Kind::GeometryTiles].map(|k| held_free(&pools[k as usize].heaps))
+        let single = pools[Kind::GeometryTiles as usize].heaps.iter().flatten().filter(|h| h.size == crate::pieces::CHUNK).count();
+        ([Kind::Card, Kind::RtTiles, Kind::GeometryTiles].map(|k| held_free(&pools[k as usize].heaps)), single)
     };
-    card_text(kinds)
+    card_text(kinds, single)
 }
 
 /// [`card_line`] of the bytes held and free ([`held_free`]) of placed
-/// buffers', ray tracing's chunks' and geometry's chunks' heaps.
-fn card_text(kinds: [[u64; 2]; 3]) -> String {
+/// buffers', ray tracing's chunks' and geometry's chunks' heaps, `single` of
+/// the last one chunk large.
+fn card_text(kinds: [[u64; 2]; 3], single: usize) -> String {
     let [buffers, rt, geometry] = kinds.map(|[held, free]| format!("{} of {}", free >> 20, held >> 20));
-    format!("; free in the card's heaps of placed buffers {buffers}, of ray tracing's chunks {rt}, of geometry's chunks {geometry}")
+    format!("; free in the card's heaps of placed buffers {buffers}, of ray tracing's chunks {rt}, of geometry's chunks {geometry} ({single} heaps of one chunk)")
 }
 
 #[cfg(test)]
@@ -1543,18 +1587,21 @@ mod tests {
         const CHUNK: u64 = crate::pieces::CHUNK;
         for tight in [false, true] {
             for kind in [Kind::Card, Kind::Upload, Kind::ReadBack, Kind::Shared] {
-                assert_eq!(heap_size_for(kind, tight), HEAP);
+                assert_eq!(heap_size_for(kind, tight, false), HEAP);
+                assert_eq!(heap_size_for(kind, tight, true), HEAP);
             }
-            assert_eq!(heap_size_for(Kind::RtTiles, tight), 4 << 20);
-            for kind in TILE_KINDS {
-                let size = heap_size_for(kind, tight);
+            for (kind, near) in TILE_KINDS.into_iter().flat_map(|k| [(k, false), (k, true)]) {
+                assert!(kind != Kind::RtTiles || heap_size_for(kind, tight, near) == 4 << 20);
+                let size = heap_size_for(kind, tight, near);
                 assert!(size < HEAP && size.is_multiple_of(STEP));
                 assert_eq!(heap_desc(kind, size).SizeInBytes, size);
                 assert!(heap_desc(kind, size).Properties.Type == D3D12_HEAP_TYPE_DEFAULT);
             }
         }
-        assert_eq!(heap_size_for(Kind::GeometryTiles, false), 8 * CHUNK);
-        assert_eq!(heap_size_for(Kind::GeometryTiles, true), 4 * CHUNK);
+        assert_eq!(heap_size_for(Kind::GeometryTiles, false, false), 8 * CHUNK);
+        assert_eq!(heap_size_for(Kind::GeometryTiles, true, false), 4 * CHUNK);
+        assert_eq!(heap_size_for(Kind::GeometryTiles, false, true), CHUNK);
+        assert_eq!(heap_size_for(Kind::GeometryTiles, true, true), CHUNK);
         for kind in KINDS {
             let card = kind == Kind::Card || kind.of_tiles();
             assert_eq!(kind.place() == crate::hostmem::Place::Card, card);
@@ -1582,6 +1629,42 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_heap_is_cut_last_whatever_its_size() {
+        let heaps = [heap(4, &[(0, 4)]), heap(32, &[]), heap(32, &[(8, 4), (16, 16)])];
+        assert_eq!(fullest_fit(&heaps, 4, true), Some((2, 8, 4)));
+        assert_eq!(fullest_fit(&heaps[..2], 4, true), Some((0, 0, 4)));
+        assert_eq!(empty_bytes(&heaps), 4);
+    }
+
+    #[test]
+    fn empty_heaps_of_two_sizes_are_kept_by_their_bytes() {
+        let small = crate::pieces::CHUNK;
+        let large = geometry_heap(false, false);
+        let heaps = [(0, true, large), (1, true, small), (2, false, small), (3, true, small), (4, true, large)];
+        // Near the budget: the small ones stay, the large ones go.
+        assert_eq!(sweep_pick_bytes(heaps.into_iter(), 4 * small), [0, 4]);
+        assert_eq!(sweep_pick_bytes(heaps.into_iter(), TILE_MOST), [4]);
+        assert_eq!(sweep_pick_bytes(heaps.into_iter(), 0), [1, 3, 0, 4]);
+    }
+
+    /// Whatever empty heaps of the other size are there, what is made ahead
+    /// is not released by the next sweep.
+    #[test]
+    fn heaps_of_another_size_bring_no_making_and_releasing() {
+        for near in [false, true] {
+            for other in 0..20u64 {
+                let size = geometry_heap(false, near);
+                let ahead = tile_line(Kind::GeometryTiles, size, u64::MAX, near);
+                let mut empty = other * geometry_heap(false, !near);
+                while tile_short(empty, size, ahead) {
+                    empty += size;
+                    assert!(empty <= tile_keep_of(Kind::GeometryTiles, size, near));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_account_counts_each_heap_at_its_own_size() {
         let heaps = [
             heap(RT_TILE_HEAP, &[(0, 1 << 20), (2 << 20, STEP)]),
@@ -1593,8 +1676,8 @@ mod tests {
         let empty: Vec<bool> = heaps.iter().flatten().map(Heap::empty).collect();
         assert_eq!(empty, [false, true, false]);
         assert_eq!(
-            card_text([[256 << 20, 100 << 20], [12 << 20, 5 << 20], [64 << 20, 0]]),
-            "; free in the card's heaps of placed buffers 100 of 256, of ray tracing's chunks 5 of 12, of geometry's chunks 0 of 64"
+            card_text([[256 << 20, 100 << 20], [12 << 20, 5 << 20], [64 << 20, 0]], 3),
+            "; free in the card's heaps of placed buffers 100 of 256, of ray tracing's chunks 5 of 12, of geometry's chunks 0 of 64 (3 heaps of one chunk)"
         );
     }
 
@@ -1606,10 +1689,10 @@ mod tests {
         assert_eq!(tile_line(Kind::RtTiles, rt, u64::MAX, false), LOOK_MOST_TILES);
         assert_eq!(tile_line(Kind::RtTiles, rt, u64::MAX, true), 2);
         for tight in [false, true] {
-            let size = geometry_heap(tight);
+            let size = geometry_heap(tight, false);
             assert_eq!(tile_line(Kind::GeometryTiles, size, 0, false), 2);
             assert_eq!(tile_line(Kind::GeometryTiles, size, u64::MAX, false) as u64 * size, TILE_MOST);
-            assert_eq!(tile_line(Kind::GeometryTiles, size, u64::MAX, true), 1);
+            assert_eq!(tile_line(Kind::GeometryTiles, geometry_heap(tight, true), u64::MAX, true), 4);
         }
     }
 
@@ -1617,11 +1700,11 @@ mod tests {
     #[test]
     fn no_more_is_made_ahead_than_is_kept() {
         for kind in TILE_KINDS {
-            for size in [RT_TILE_HEAP, geometry_heap(true), geometry_heap(false)] {
+            for size in [RT_TILE_HEAP, geometry_heap(true, false), geometry_heap(false, false)] {
                 for rate in [0, 10 << 20, 1 << 30, u64::MAX] {
-                    assert!(tile_line(kind, size, rate, false) <= tile_keep_of(kind, size, false));
+                    assert!(tile_line(kind, size, rate, false) as u64 * size <= tile_keep_of(kind, size, false));
                 }
-                assert_eq!(tile_line(kind, size, 0, true), tile_keep_of(kind, size, true));
+                assert_eq!(tile_line(kind, size, 0, true) as u64 * size, tile_keep_of(kind, size, true));
             }
         }
     }
