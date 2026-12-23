@@ -274,9 +274,9 @@ impl Menu {
         p.fill([0.0, y], [WIDTH, 2.0], HEAD);
         let keys = match item.map(|i| &i.is) {
             _ if self.listening => "Esc  as it was      Delete  no key",
-            Some(Is::Key(_)) => "Up/Down  move      Enter  another key      Tab  next page      Esc  close",
-            Some(Is::Does) => "Up/Down  move      Enter  do it      Tab  next page      Esc  close",
-            _ => "Up/Down  move      Left/Right  change      Tab  next page      Esc  close",
+            Some(Is::Key(_)) => "Up/Down  move      Enter  another key      Tab  next page      F1 / Esc  close",
+            Some(Is::Does) => "Up/Down  move      Enter  do it      Tab  next page      F1 / Esc  close",
+            _ => "Up/Down  move      Left/Right  change      Tab  next page      F1 / Esc  close",
         };
         p.words([MARGIN, y], [INSIDE, 2.0], keys, How::of(QUIET).em(0.9));
         if !items.is_empty() {

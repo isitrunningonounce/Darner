@@ -69,7 +69,7 @@ about to make current, the first one included. Some are ours: `frame_rate` also 
 window, `texture_detail`, `first_person` (F7), the people and cars in the streets, `reflex`, `hdr` (from the next start), and the four effects of the screen that the engine has no setting
 for. The rest belong to things this program does not have yet: other upscalers, frame generation. The log names those that are set.
 
-**While the game runs** the player changes them in the menu (F10, `src/panels/`). Ours change by themselves. For the engine's own, the function its
+**While the game runs** the player changes them in the menu (F1 or F10, `src/panels/`). Ours change by themselves. For the engine's own, the function its
 keeper of settings is asked by once a frame, whether there is anything to do (+0x4F6C90), gets a step before it: a copy of what is current with the
 new values in it goes to the keeper's own function for that, the way the console's menus would do it, and it makes them current when it is time. It is
 given one change at a time: while a former one still waits, the next one does too.
@@ -306,7 +306,7 @@ the mouse are together, and the keyboard, all read once as a frame begins. Pads 
 feel). A report to one of those that did not go out is sent again: it may be the one that stops the motors. Keys and mouse follow `bindings.ini`; where
 the game can take them as they are (the camera, menus, the map, driving), it gets them so.
 
-What the player wrote into `bindings.ini` is theirs. A line that is not understood is left out by itself, and the panel (F10) says which. A file that
+What the player wrote into `bindings.ini` is theirs. A line that is not understood is left out by itself, and the panel (F1) says which. A file that
 cannot be read is played without, never written to, and counts as soon as it can be. Another text takes its place only as a whole and once it is on
 disk. "All as it was in the beginning" keeps what was there as `bindings.ini.old`.
 

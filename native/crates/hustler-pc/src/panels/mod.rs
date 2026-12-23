@@ -1,4 +1,4 @@
-//! Panels of ours over the picture (`docs/PC_RENDER.md`, "Panels"): how the game runs (F9) and the player's settings (F10).
+//! Panels of ours over the picture (`docs/PC_RENDER.md`, "Panels"): how the game runs (F9) and the player's settings (F1, or F10).
 //!
 //! A thread of its own has them. It hears the keys from the window, reads the pads while the menu is open, does what the player wants, and paints a
 //! panel anew when something on it has changed. The renderer asks with every picture what lies over it: a look at one number as long as nothing does.
@@ -99,6 +99,7 @@ pub(crate) fn over(size: [u32; 2]) -> Vec<Arc<Pane>> {
 
 /// A message for the game's window. True: it was for a panel, and Windows has nothing more to do with it.
 pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
+    const F1: usize = 0x70;
     const F9: usize = 0x78;
     const F10: usize = 0x79;
     const STILL_DOWN: isize = 1 << 30;
@@ -108,7 +109,7 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
     let down = matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN);
     let again = lparam & STILL_DOWN != 0;
     match (wparam, message) {
-        (F9 | F10, WM_KEYUP | WM_SYSKEYUP) => true,
+        (F1 | F9 | F10, WM_KEYUP | WM_SYSKEYUP) => true,
         (F9, _) if down => {
             if !again {
                 FIGURES.store((FIGURES.load(Relaxed) + 1) % 3, Relaxed);
@@ -116,7 +117,7 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
             }
             true
         }
-        (F10, _) if down => {
+        (F1 | F10, _) if down => {
             if !again {
                 OPEN.fetch_xor(true, Relaxed);
                 tell(Event::Changed);
@@ -433,7 +434,7 @@ mod tests {
         // (The left and the right one have places of their own on every keyboard.)
         assert_eq!([which(0x10, 0x2a << 16), which(0x10, 0x36 << 16)], [0xa0, 0xa1]);
         // Without the thread nobody would close it again.
-        assert!(!message(WM_KEYDOWN, 0x79, 0) && !open());
+        assert!([0x70, 0x79].iter().all(|&key| !message(WM_KEYDOWN, key, 0)) && !open());
     }
 
     #[test]
