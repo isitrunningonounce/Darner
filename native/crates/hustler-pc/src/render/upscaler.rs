@@ -132,7 +132,7 @@ fn settled(since: &mut Option<(Choice, Instant)>, wish: Choice, now: Instant) ->
 /// The byte that asks for a reset, as an address.
 static REQUEST: AtomicUsize = AtomicUsize::new(0);
 
-/// The engine's thread for drawing begins a frame. (Called by [`beginning`]; whoever else takes the place of that function calls this.)
+/// The engine's thread for drawing begins a frame. (Called by [`super::reflex`], which takes the place of the function for that.)
 pub(crate) fn frame_begins() {
     static SINCE: Mutex<Option<(Choice, Instant)>> = Mutex::new(None);
     let request = REQUEST.load(Relaxed);
@@ -153,7 +153,6 @@ pub(crate) fn frame_begins() {
 static PICK: AtomicUsize = AtomicUsize::new(0);
 static SIZE: AtomicUsize = AtomicUsize::new(0);
 static RESET: AtomicUsize = AtomicUsize::new(0);
-static BEGIN: AtomicUsize = AtomicUsize::new(0);
 /// What the device can do, as an address of the engine's.
 static ABLE: AtomicUsize = AtomicUsize::new(0);
 
@@ -213,13 +212,6 @@ extern "system" fn resetting() {
     engine();
 }
 
-extern "system" fn beginning(token: u64) -> u64 {
-    frame_begins();
-    // SAFETY: the function whose place this took, called as it was.
-    let engine: extern "system" fn(u64) -> u64 = unsafe { std::mem::transmute(BEGIN.load(Acquire)) };
-    engine(token)
-}
-
 /// Gets those of ours ready that are to be had, and has the engine ask us. `kept`: its own stays whatever is chosen, and nothing of others' is loaded.
 ///
 /// # Safety
@@ -246,18 +238,11 @@ pub unsafe fn install(base: usize, hooks: &'static Hooks, kept: bool) -> Result<
     if !any() {
         return Ok(());
     }
-    // (Without these a choice counts at the next start.)
-    let place = |f: &larp_game::hooks::Function, ours: usize, original: &AtomicUsize, what: &str| {
-        // SAFETY: by contract; the bytes are compared.
-        let placed = unsafe { larp_loader::detour(base + f.rva, f.entry, f.rip_relative, ours, original) };
-        placed.inspect_err(|e| tracing::warn!("upscaler: a change counts at the next start only: {what} at +{:#x}: {e}", f.rva)).is_ok()
-    };
-    if place(&mode.reset_sizes, resetting as *const () as usize, &RESET, "the engine's reset") {
-        REQUEST.store(base + mode.reset_request, Relaxed);
-        match &hooks.post_frame_token {
-            Some(begin) => _ = place(begin, beginning as *const () as usize, &BEGIN, "the beginning of its frames"),
-            None => tracing::warn!("upscaler: a change counts at the next start only: the beginning of a frame is not in the table for this build"),
-        }
+    // (Without this a choice counts at the next start.)
+    // SAFETY: by contract; the bytes are compared.
+    match unsafe { larp_loader::detour(base + mode.reset_sizes.rva, mode.reset_sizes.entry, mode.reset_sizes.rip_relative, resetting as *const () as usize, &RESET) } {
+        Ok(_) => REQUEST.store(base + mode.reset_request, Relaxed),
+        Err(e) => tracing::warn!("upscaler: a change counts at the next start only: the engine's reset at +{:#x}: {e}", mode.reset_sizes.rva),
     }
     Ok(())
 }

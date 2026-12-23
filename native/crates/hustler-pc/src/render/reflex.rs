@@ -335,10 +335,11 @@ extern "system" fn ticking(state: usize) -> usize {
 }
 
 /// In place of the engine's function by which the thread that draws begins a frame. `token`: 0 for a new one; one that is shown again has its own, and no
-/// beginning on the thread that feeds the card.
+/// beginning on the thread that feeds the card. (The upscaler asks for its resets here: a function's place can be taken once.)
 extern "system" fn posting(token: u64) -> u64 {
     // SAFETY: as above.
     let original: extern "system" fn(u64) -> u64 = unsafe { std::mem::transmute(POSTING.load(Acquire)) };
+    super::upscaler::frame_begins();
     let built = BUILT.swap(0, Relaxed);
     if token == 0 && ACTIVE.load(Relaxed) {
         submitting().post(built);
