@@ -6,6 +6,7 @@ mod controls;
 mod figures;
 mod load;
 mod menu;
+mod notice;
 mod page;
 mod paint;
 pub(crate) mod waiting;
@@ -23,6 +24,8 @@ use crate::{render, settings};
 use figures::Figures;
 use load::Load;
 use menu::{Act, Do, Is, Item, Leaf, Menu};
+use notice::Notices;
+pub(crate) use notice::show as notice;
 use page::Page;
 
 /// A panel as it lies over a picture.
@@ -224,7 +227,26 @@ fn leaves() -> Vec<Leaf> {
     use larp_game::settings::Page;
     let all = settings::shown();
     let leaf = |name, page| Leaf { name, items: all.iter().filter(|o| o.def.page == page).map(item).collect() };
-    vec![leaf("Picture", Page::Picture), leaf("The engine's own", Page::Untested), controls::leaf()]
+    let mut leaves = vec![leaf("Picture", Page::Picture), leaf("The engine's own", Page::Untested), controls::leaf()];
+    let got = achievements();
+    if !got.is_empty() {
+        leaves.push(Leaf { name: "Achievements", items: got });
+    }
+    leaves
+}
+
+/// The achievements as lines of the menu, which only say how far they are.
+fn achievements() -> Vec<Item> {
+    // (The menu's names stay for good, and these are the same every time.)
+    static NAMES: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new();
+    let all = crate::achievements::shown();
+    if all.is_empty() {
+        return Vec::new();
+    }
+    let kept = |text: String| -> &'static str { text.leak() };
+    let names = NAMES.get_or_init(|| all.iter().enumerate().map(|(i, a)| (kept(format!("Achievement{}", i + 1)), kept(a.name.clone()))).collect());
+    let item = |(a, &(key, label)): (crate::achievements::Shown, _)| Item { key, label, about: a.about, when: None, is: Is::Says(a.state) };
+    all.into_iter().zip(names).map(item).collect()
 }
 
 fn item(o: &settings::Shown) -> Item {
@@ -254,8 +276,9 @@ struct Panels {
     figures: u8,
     load: Option<Load>,
     next: Option<Instant>,
-    /// The panels as they were painted last: the menu, the figures.
-    painted: [Option<Arc<Pane>>; 2],
+    notices: Notices,
+    /// The panels as they were painted last: the menu, the figures, a notice.
+    painted: [Option<Arc<Pane>>; 3],
     /// The size of the picture they were painted for.
     picture: [u32; 2],
     failed: bool,
@@ -271,7 +294,7 @@ impl Panels {
         loop {
             let event = if self.menu.is_some() {
                 heard.recv_timeout(Self::PADS)
-            } else if let Some(next) = self.next {
+            } else if let Some(next) = self.next.into_iter().chain(self.notices.until()).min() {
                 heard.recv_timeout(next.saturating_duration_since(Instant::now()))
             } else {
                 heard.recv().map_err(|_| RecvTimeoutError::Disconnected)
@@ -343,7 +366,9 @@ impl Panels {
             }
         }
         let figures_due = figures > 0 && (another || figures != self.figures || self.next.is_none_or(|next| now >= next));
-        if !menu_changed && !figures_due && figures == self.figures {
+        // (Without a picture nobody would see it: it waits.)
+        let notice_changed = picture[0] != 0 && (self.notices.turn(now) || another);
+        if !menu_changed && !figures_due && !notice_changed && figures == self.figures {
             return;
         }
         self.figures = figures;
@@ -352,6 +377,9 @@ impl Panels {
         }
         if menu_changed {
             self.painted[0] = self.menu.as_ref().map(Menu::page).and_then(|page| self.paint(&page, 1.0, Place::Middle));
+        }
+        if notice_changed {
+            self.painted[2] = self.notices.page().and_then(|page| self.paint(&page, 1.0, Place::Below));
         }
         if figures == 0 {
             (self.painted[1], self.next, self.load) = (None, None, None);
@@ -383,6 +411,7 @@ impl Panels {
                 let margin = em.round() as u32;
                 let at = match place {
                     Place::Middle => free.map(|n| n / 2),
+                    Place::Below => [free[0] / 2, free[1].saturating_sub(4 * margin)],
                     Place::Left => free.map(|n| margin.min(n)),
                     Place::Right => [free[0].saturating_sub(margin), margin.min(free[1])],
                 };
@@ -401,6 +430,8 @@ impl Panels {
 #[derive(Clone, Copy)]
 enum Place {
     Middle,
+    /// In the middle, near the lower edge.
+    Below,
     Left,
     Right,
 }

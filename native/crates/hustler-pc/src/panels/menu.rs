@@ -17,6 +17,8 @@ pub(super) enum Is {
     Key(String),
     /// It does something when it is told to.
     Does,
+    /// It only says something.
+    Says(String),
     /// An environment variable says it.
     Fixed { value: String, by: &'static str },
 }
@@ -183,7 +185,7 @@ impl Menu {
                 self.said = Some((said, true));
                 None
             }
-            Is::Key(_) | Is::Does => None,
+            Is::Key(_) | Is::Does | Is::Says(_) => None,
         }
     }
 
@@ -241,7 +243,7 @@ impl Menu {
                 Is::One { of, at } => (of.get(*at).cloned().unwrap_or_default(), if *at == 0 { QUIET } else { VALUE }),
                 Is::Key(key) => (key.clone(), VALUE),
                 Is::Does => ("Enter".into(), QUIET),
-                Is::Fixed { value, .. } => (value.clone(), QUIET),
+                Is::Says(value) | Is::Fixed { value, .. } => (value.clone(), QUIET),
             };
             let room = ([25.6, y], [INSIDE - 24.4 - 1.5, HIGH]);
             p.words(room.0, room.1, value, How::of(if this && colour == QUIET { TEXT } else { colour }).at(Side::Right));
@@ -276,6 +278,7 @@ impl Menu {
             _ if self.listening => "Esc  as it was      Delete  no key",
             Some(Is::Key(_)) => "Up/Down  move      Enter  another key      Tab  next page      F1 / Esc  close",
             Some(Is::Does) => "Up/Down  move      Enter  do it      Tab  next page      F1 / Esc  close",
+            Some(Is::Says(_)) => "Up/Down  move      Tab  next page      F1 / Esc  close",
             _ => "Up/Down  move      Left/Right  change      Tab  next page      F1 / Esc  close",
         };
         p.words([MARGIN, y], [INSIDE, 2.0], keys, How::of(QUIET).em(0.9));

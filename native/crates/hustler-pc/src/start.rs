@@ -14,7 +14,7 @@ use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 
 use crate::system::{self, Game};
-use crate::{engine, mods, panels, render, scale, scene, session, settings, title};
+use crate::{achievements, engine, mods, panels, render, scale, scene, session, settings, title};
 
 /// Everything of ours is in place when this comes back: with where the thread goes on, at the engine's own entry point. If the game cannot start, the
 /// process ends here and says why.
@@ -172,6 +172,7 @@ fn set_up() -> Result<Option<usize>, String> {
         settings::install(base)?;
         render::install(base, &places)?;
         panels::install();
+        achievements::install(base);
         // (Only with `LARP_SCENE`: a test's.)
         scene::install(base, image.info(), &game.temporary);
         system::install(title::BUILD, base, game)?;
