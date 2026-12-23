@@ -699,7 +699,7 @@ impl Pass {
         let parameters = [
             D3D12_ROOT_PARAMETER1 {
                 ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
-                Anonymous: D3D12_ROOT_PARAMETER1_0 { Constants: D3D12_ROOT_CONSTANTS { Num32BitValues: 10, ..Default::default() } },
+                Anonymous: D3D12_ROOT_PARAMETER1_0 { Constants: D3D12_ROOT_CONSTANTS { Num32BitValues: 11, ..Default::default() } },
                 ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
             },
             // A panel's texels.
@@ -863,7 +863,7 @@ impl Pass {
             });
             let [fit, radar, edge] = wanted.places(size, own).map(f32::to_bits);
             let [width, height] = size.map(|n| (n as f32).to_bits());
-            let constants = [slot, slot + 1, what, laid.white.to_bits(), width, height, wanted.times().to_bits(), fit, radar, edge];
+            let constants = [slot, slot + 1, what, laid.white.to_bits(), width, height, wanted.times().to_bits(), fit, radar, edge, wanted.lift.to_bits()];
             list.SetDescriptorHeaps(&[Some(self.views.clone())]);
             list.SetGraphicsRootSignature(&self.signature);
             list.SetPipelineState(&pipeline);

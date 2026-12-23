@@ -1,9 +1,9 @@
-//! What the engine lays over the whole picture and the player can leave out: darker corners, darker edges, the shimmer over hot ground, and the blur
-//! of what is out of focus.
+//! What the engine lays over the whole picture and the player can leave out: darker corners, darker edges, a texture, the flares in the lens, the
+//! shimmer over hot ground, and the blur of what is out of focus.
 //!
 //! The engine has a way without each of them, for frames that want none. It takes that way whenever the player wants it to; a change counts from
 //! the next frame on. (The corners that go dark when the player aims or moves fast are another matter: `small.rs`.)
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::*};
 
 use larp_game::hooks::Function;
 use larp_game::settings::ScreenEffect;
@@ -12,8 +12,10 @@ const CORNERS: usize = 0;
 const EDGES: usize = 1;
 const HAZE: usize = 2;
 const FOCUS: usize = 3;
+const OVERLAY: usize = 4;
+const FLARES: usize = 5;
 /// Which of them are left out.
-static WITHOUT: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];
+static WITHOUT: [AtomicBool; 6] = [const { AtomicBool::new(false) }; 6];
 
 fn left_out(effect: usize) -> bool {
     WITHOUT[effect].load(Relaxed)
@@ -26,9 +28,29 @@ pub fn keep(effect: ScreenEffect, kept: bool) {
         ScreenEffect::DarkEdges => EDGES,
         ScreenEffect::HeatHaze => HAZE,
         ScreenEffect::DepthOfField => FOCUS,
+        ScreenEffect::Overlay => OVERLAY,
+        ScreenEffect::LensFlare => FLARES,
         ScreenEffect::AimVignette => return,
     };
     WITHOUT[effect].store(!kept, Relaxed);
+}
+
+/// How much there is of the darker edges and of what is laid over the picture, the bits of it. [`BY_EACH`]: whether there is all or nothing of each is
+/// the player's choice for it.
+static DARKENING: AtomicU32 = AtomicU32::new(BY_EACH);
+const BY_EACH: u32 = u32::MAX;
+
+/// A part of the whole, or nothing (also less than 0) for [`BY_EACH`].
+pub fn darken(part: Option<f32>) {
+    DARKENING.store(part.filter(|p| *p >= 0.0).map_or(BY_EACH, |p| p.min(1.0).to_bits()), Relaxed);
+}
+
+/// How much there is of one of the two.
+fn part_of(effect: usize) -> f32 {
+    match DARKENING.load(Relaxed) {
+        BY_EACH => f32::from(!left_out(effect)),
+        bits => f32::from_bits(bits),
+    }
 }
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -50,9 +72,61 @@ extern "system" fn edges(settings: usize, out: *mut Edges) {
         engine(settings, out);
         &mut *out
     };
-    if left_out(EDGES) {
-        COLOURS.iter().for_each(|&c| out[c..c + 3].fill(1.0));
-        MORE.iter().for_each(|&m| out[m] = 0.0);
+    let part = part_of(EDGES);
+    if part < 1.0 {
+        COLOURS.iter().flat_map(|&c| c..c + 3).for_each(|c| out[c] = 1.0 + (out[c] - 1.0) * part);
+        MORE.iter().for_each(|&m| out[m] *= part);
+    }
+}
+
+/// What the engine lays over the whole picture: a colour and how much there is of it (at nought its program leaves it out), and which part of its
+/// texture.
+type Overlay = [f32; 8];
+const OF_IT: usize = 3;
+static ENGINES_OVERLAY: AtomicUsize = AtomicUsize::new(0);
+
+extern "system" fn overlay(this: usize, out: *mut Overlay, settings: usize) {
+    // SAFETY: the engine's function, with its own arguments; it gives room for all of it.
+    unsafe {
+        let engine: extern "system" fn(usize, *mut Overlay, usize) = std::mem::transmute(ENGINES_OVERLAY.load(Acquire));
+        engine(this, out, settings);
+        (*out)[OF_IT] *= part_of(OVERLAY);
+    }
+}
+
+/// The engine changes a frame's picture by named sets of numbers. One of them, for its camera for photos, has no flares in the lens. (Found by ZiZc3:
+/// VI-Patch, by way of Darner's `title_patch.rs`, GPL-3.0-or-later.)
+mod flares {
+    /// Where the sets are.
+    pub(super) const SETS: usize = 0xAB4_68C0;
+    /// Finds one by the sum of its name.
+    pub(super) const FIND: usize = 0x49_4D20;
+    /// Has the frame changed by one: how much of it, and in which order (-1: its own).
+    pub(super) const APPLY: usize = 0x52A_9890;
+    pub(super) const WITHOUT: u32 = 0x17E9_AD94;
+    /// Where the engine calls [`BEFORE`], every frame, as it goes through what changes the picture.
+    pub(super) const CALLED: usize = 0x49_4DCB;
+    pub(super) const CALL: [u8; 5] = [0xE8, 0xE0, 0, 0, 0];
+    pub(super) const BEFORE: usize = 0x49_4EB0;
+    pub(super) const FIND_ENTRY: [u8; 9] = [0x56, 0x85, 0xD2, 0x0F, 0x84, 0x7B, 0, 0, 0];
+    pub(super) const APPLY_ENTRY: [u8; 6] = [0x56, 0x57, 0x48, 0x83, 0xEC, 0x38];
+}
+
+/// In place of the engine's call.
+extern "system" fn flares(of: usize) {
+    let base = BASE.load(Relaxed);
+    // SAFETY: the engine's functions, on the thread and at the point where it calls such ones itself.
+    unsafe {
+        let before: extern "system" fn(usize) = std::mem::transmute(base + flares::BEFORE);
+        before(of);
+        if left_out(FLARES) {
+            let find: extern "system" fn(usize, u32) -> usize = std::mem::transmute(base + flares::FIND);
+            let apply: extern "system" fn(usize, f32, i32) = std::mem::transmute(base + flares::APPLY);
+            let set = find(base + flares::SETS, flares::WITHOUT);
+            if set != 0 {
+                apply(set, 1.0, -1);
+            }
+        }
     }
 }
 
@@ -124,7 +198,15 @@ pub(super) unsafe fn install(base: usize) -> Result<(), String> {
         super::before(base, &at(0x25F_2A60, &[0x48, 0x81, 0xEC, 0xD8, 0, 0, 0]), edges as *const () as usize, &ENGINES_EDGES, "the darker edges")?;
         let entry = &[0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xA0, 0, 0, 0];
         super::before(base, &at(0x67_E110, entry), corners as *const () as usize, &ENGINES_CORNERS, "the darker corners")?;
-        super::before(base, &at(0xAA_1290, &[0x56, 0x48, 0x83, 0xEC, 0x20]), haze as *const () as usize, &ENGINES_HAZE, "the shimmering air")
+        super::before(base, &at(0xAA_1290, &[0x56, 0x48, 0x83, 0xEC, 0x20]), haze as *const () as usize, &ENGINES_HAZE, "the shimmering air")?;
+        let entry = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x38];
+        super::before(base, &at(0x1FB_4190, entry), overlay as *const () as usize, &ENGINES_OVERLAY, "what is laid over the picture")?;
+        for (rva, entry) in [(flares::FIND, &flares::FIND_ENTRY[..]), (flares::APPLY, &flares::APPLY_ENTRY[..])] {
+            if std::slice::from_raw_parts((base + rva) as *const u8, entry.len()) != entry {
+                return Err(format!("the engine: what changes the picture at +{rva:#x} is another"));
+            }
+        }
+        larp_loader::call_site(base + flares::CALLED, &flares::CALL, flares as *const () as usize).map_err(|e| format!("the engine: the lens' flares: {e}"))
     }
 }
 
@@ -167,6 +249,35 @@ mod tests {
         let changed = (0..40).filter(|&i| plain[i] != whole[i]).count();
         assert_eq!(changed, 24, "the rest stays");
         assert_eq!(ask(), whole, "and it comes back");
+    }
+
+    #[test]
+    fn there_may_be_a_part_of_the_edges_and_the_overlay() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        extern "system" fn engines_edges(_: usize, out: *mut Edges) {
+            // SAFETY: this test's.
+            unsafe { *out = [0.5; 40] };
+        }
+        extern "system" fn engines_overlay(this: usize, out: *mut Overlay, settings: usize) {
+            // SAFETY: this test's.
+            unsafe { *out = [(this + settings) as f32; 8] };
+        }
+        ENGINES_EDGES.store(engines_edges as *const () as usize, Release);
+        ENGINES_OVERLAY.store(engines_overlay as *const () as usize, Release);
+        let ask = || {
+            let (mut e, mut o) = ([0.0; 40], [0.0; 8]);
+            edges(0, &mut e);
+            overlay(1, &mut o, 3);
+            (e[COLOURS[2]], e[MORE[0]], o)
+        };
+        let laid = |much: f32| std::array::from_fn(|i| if i == OF_IT { much } else { 4.0 });
+        assert_eq!(ask(), (0.5, 0.5, laid(4.0)));
+        assert_eq!(without(ScreenEffect::Overlay, ask), (0.5, 0.5, laid(0.0)));
+        darken(Some(0.25));
+        assert_eq!(ask(), (0.875, 0.125, laid(1.0)));
+        assert_eq!(without(ScreenEffect::DarkEdges, ask), (0.875, 0.125, laid(1.0)), "the part has the say");
+        darken(Some(-1.0));
+        assert_eq!(ask(), (0.5, 0.5, laid(4.0)));
     }
 
     #[test]

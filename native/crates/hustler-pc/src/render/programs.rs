@@ -12,6 +12,7 @@ use super::ahead::{Drawn, Wanted};
 use super::created;
 use super::desc::Pipeline;
 use super::fast::Map;
+use super::light;
 use super::pipelines::{Made, Pipelines};
 use super::slow::{self, On};
 
@@ -28,6 +29,8 @@ pub(crate) struct Program {
     quad: OnceLock<Arc<Made>>,
     pub(crate) samples: u32,
     pub(crate) sample_mask: u32,
+    /// Which of the passes a player can leave out it is of ([`light::part_of`]).
+    light: u8,
 }
 
 /// The words the engine described an object with.
@@ -130,7 +133,8 @@ impl Programs {
                 self.note(&of, false, &words);
                 let (samples, sample_mask) = of.graphics.as_ref().map_or((1, 1), |g| (g.samples.Count.max(1), g.sample_mask));
                 self.counts.objects.fetch_add(1, Relaxed);
-                Some(Arc::new(Program { of, words: words.clone(), whole, quad: OnceLock::new(), samples, sample_mask }))
+                let light = light::part_of(&of);
+                Some(Arc::new(Program { light, of, words: words.clone(), whole, quad: OnceLock::new(), samples, sample_mask }))
             }
             Err(why) => {
                 self.counts.unknown.fetch_add(1, Relaxed);
@@ -142,8 +146,11 @@ impl Programs {
         program
     }
 
-    /// The pipeline to draw with now. `None`: not yet, or never (counted).
+    /// The pipeline to draw with now. `None`: not yet, or never (counted), or the player wants none of it.
     pub(crate) fn ready<'a>(&self, p: &'a Program, quad: bool) -> Option<&'a Arc<Made>> {
+        if light::left_out(p.light) {
+            return None;
+        }
         let with_mask = || {
             self.note(&p.of, true, &p.words);
             self.pipelines.get(&p.of, true)

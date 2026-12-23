@@ -13,7 +13,6 @@
 //! * A program that hit something reads the triangle's corners out of the console's structure. They are kept in a pool beside ours.
 use std::collections::HashMap;
 use std::hash::Hasher;
-use std::ops::Not;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -324,7 +323,7 @@ pub(crate) struct Rays {
     pub(super) nothing: u64,
     /// The bytes a structure without geometry takes.
     pub(super) least: u64,
-    /// Structures are built (else rays hit nothing, for a comparison).
+    /// Structures are built (else rays hit nothing: [`super::light::rays`]).
     on: bool,
     /// Flags a structure is not brought up to date with, though it was built with them.
     not_again: u32,
@@ -454,7 +453,7 @@ impl Rays {
             device: own,
             nothing,
             least,
-            on: std::env::var("LARP_PC_RENDER_RAYS").is_ok_and(|v| v.trim() == "0").not(),
+            on: super::light::rays(),
             not_again: if of_nvidia(device) { ALLOW_COMPACTION } else { 0 },
             structures,
             pool,
@@ -514,7 +513,8 @@ impl Rays {
         ask(&self.device, &inputs(of.kind, of.wanted(), if of.kind == TOP { of.count } else { all.len() as u32 }, ALIGN, &all))
     }
 
-    /// The same for a description of the engine's.
+    /// The same for a description of the engine's. Where none are built those of geometry take nothing: that is the engine's own word for none, and it
+    /// takes no memory and builds nothing then.
     ///
     /// # Safety
     /// It and its geometries are alive for the call.
@@ -522,6 +522,9 @@ impl Rays {
         // SAFETY: the caller's.
         unsafe {
             let of = get::<Inputs>(description);
+            if !self.on && of.kind != TOP {
+                return [0; 3];
+            }
             self.sizes(&of, &of.geometries())
         }
     }

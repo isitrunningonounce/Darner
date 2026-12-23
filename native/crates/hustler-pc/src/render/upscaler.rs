@@ -90,6 +90,12 @@ fn asked() -> Choice {
     Choice { who, part: if who == Who::Own { 0 } else { ASKED_PART.load(Relaxed) } }
 }
 
+/// How much of the output's width is drawn if it goes as the player wishes; none: the engine's own upscaler has the say.
+pub(super) fn part() -> Option<f32> {
+    let wish = asked();
+    (wish.who != Who::Own).then(|| f32::from_bits(wish.part))
+}
+
 impl std::fmt::Display for Choice {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self.who {

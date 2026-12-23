@@ -252,7 +252,7 @@ fn drawn(gpu: &Gpu, pass: &mut Pass, size: [u32; 2], format: DXGI_FORMAT, white:
     }
 }
 
-const PLAIN: Wanted = Wanted { exposure: 0.0, scale: 1.0, at_edge: false, radar: true };
+const PLAIN: Wanted = Wanted { exposure: 0.0, lift: 0.0, scale: 1.0, at_edge: false, radar: true };
 
 /// The radar's corner gets smaller, larger or goes to the edge; the rest of the interface stays where it is.
 #[test]
@@ -322,6 +322,32 @@ fn the_picture_is_brighter_under_the_interface() {
     twice.wanted = || PLAIN;
     let want = drawn(&gpu, &mut twice, SIZE, ten_bits, 200.0, &over, false, None);
     assert!(near(ten(at(&shot, 3, 0)), ten(at(&want, 3, 0)), 1), "{:?} for {:?}", ten(at(&shot, 3, 0)), ten(at(&want, 3, 0)));
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
+}
+
+/// Dark parts get lighter and bright ones do not, nor does the interface, nor anything on a screen in HDR.
+#[test]
+fn dark_parts_of_the_picture_are_lifted() {
+    let Some(gpu) = Gpu::get() else { return };
+    const SIZE: [u32; 2] = [16, 4];
+    let textures = Textures::new(&gpu.device).unwrap();
+    let under = texture(&gpu, &textures, 0x100, SIZE, 28, |x: u32, _: u32| 0xff00_0000 | (x * 16) * 0x01_0101);
+    let over = texture(&gpu, &textures, 0x200, SIZE, 28, |_, y| if y == 0 { 0xff00_0000 } else { 0 });
+    let mut pass = Pass::new(&gpu.device).unwrap();
+    pass.wanted = || Wanted { lift: 0.3, ..PLAIN };
+    let shot = drawn(&gpu, &mut pass, SIZE, DXGI_FORMAT_R8G8B8A8_UNORM, 0.0, &under, false, Some(&over));
+    for x in 0..16 {
+        let had = f64::from(x * 16) / 255.0;
+        let want = (had + 0.3 * (1.0 - 2.0 * had).max(0.0).powi(2)) * 255.0;
+        assert!(near(eight(at(&shot, x, 2)), [want.round() as i32; 3], 1), "{x}: {:x} for {want}", at(&shot, x, 2));
+        assert_eq!(at(&shot, x, 0), 0xff00_0000, "the interface");
+    }
+    let mut plain = Pass::new(&gpu.device).unwrap();
+    plain.wanted = || PLAIN;
+    let ten_bits = DXGI_FORMAT_R10G10B10A2_UNORM;
+    let [bright, want] = [&mut pass, &mut plain].map(|p| drawn(&gpu, p, SIZE, ten_bits, 100.0, &under, false, None));
+    assert_eq!(bright.rows, want.rows);
     let said = gpu.complaints();
     assert!(said.is_empty(), "{}", said.join(" | "));
 }

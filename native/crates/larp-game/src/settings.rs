@@ -80,6 +80,14 @@ pub enum Target {
     /// One of the title's screen effects ([`ScreenEffect`]): 0 left out, 1 kept (the
     /// title's own look).
     ScreenEffect(ScreenEffect),
+    /// How much of the darker screen edges and of the overlay there is, 0 to 1. Default (or less than 0) leaves it to their own options.
+    Darkening,
+    /// Something of the light ([`Light`]).
+    Light(Light),
+    /// What is added to the texture level of every sampler of surfaces: levels, or one of [`MIP_AUTO`] and [`MIP_AUTO_SOFT`].
+    MipBias,
+    /// Which weathers come: 0 as the title has it, 1 with rain that falls, 2 every type in turn.
+    WeatherLook,
     /// A size, two u32 fields of the title's settings block: the width at
     /// `width_at`, the height at `height_at`. Its choices' values are
     /// [`size`]'s.
@@ -130,6 +138,10 @@ impl Target {
             Target::FirstPerson => Some("off"),
             Target::FirstPersonFov => Some("game"),
             Target::ScreenEffect(_) => Some("on"),
+            Target::Darkening => Some("custom"),
+            Target::Light(of) => Some(of.usual()),
+            Target::MipBias => Some("off"),
+            Target::WeatherLook => Some("game"),
             Target::DisplayMode => Some("borderless"),
             Target::Hdr => Some("off"),
             Target::DrawScale | Target::CrowdDensity | Target::TrafficDensity | Target::PanelScale => Some("100%"),
@@ -163,6 +175,10 @@ impl Target {
             | Target::FirstPerson
             | Target::FirstPersonFov
             | Target::ScreenEffect(_)
+            | Target::Darkening
+            | Target::Light(_)
+            | Target::MipBias
+            | Target::WeatherLook
             | Target::DisplayMode
             | Target::Hdr
             | Target::CrowdDensity
@@ -188,7 +204,47 @@ pub enum ScreenEffect {
     /// Heat-haze shimmer distortion in `PS_EarlyComposite_HeatHaze_*` and
     /// `CS_*ApplyDiffusionInScattering_HeatHaze` (`larp_gpu::shader_cache`).
     HeatHaze,
+    /// The texture the composite blends over the whole screen.
+    Overlay,
+    /// The flares of the sun and of lamps in the lens.
+    LensFlare,
 }
+
+/// What an option of [`Target::Light`] is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Light {
+    /// Whether rays find anything: 0 off, 1 by the card's ray tracing cores, 2 "software", which is the same here.
+    Rays,
+    /// How structures for rays are built, whether the triangles they hit are there, and when structures are made smaller: one way each.
+    RaysBuild,
+    RaysTriangles,
+    RaysCompaction,
+    /// The passes for shadows of far lights by rays: 0 left out, 1 run.
+    DistantShadows,
+    /// The light in the water's volume: 0 left out, 1 run.
+    Water,
+    /// The passes for the heap's defragmentation and the shimmering air: 0 left out, 1 run.
+    Passes,
+    /// Dark parts of the finished picture are made lighter by so much, 0 to 0.3.
+    ShadowLift,
+}
+
+impl Light {
+    const fn usual(self) -> &'static str {
+        match self {
+            Light::Rays => "hardware",
+            Light::RaysBuild => "card",
+            Light::RaysTriangles | Light::DistantShadows | Light::Water => "on",
+            Light::RaysCompaction => "title",
+            Light::Passes => "run",
+            Light::ShadowLift => "off",
+        }
+    }
+}
+
+/// [`Target::MipBias`]: by how much smaller than the output the scene is drawn for the upscaler, less one level; and without that level.
+pub const MIP_AUTO: f64 = 100.0;
+pub const MIP_AUTO_SOFT: f64 = 101.0;
 
 /// A size as one number, a [`Choice`]'s value for [`Target::OutputSize`]:
 /// width x 65536 + height. Both sides are below 65536, so the number is
@@ -373,6 +429,28 @@ const PANEL_SCALES: &[Choice] = &[
     c("150%", 1.50),
     c("200%", 2.0),
     c("250%", 2.5),
+];
+
+const MIP_BIASES: &[Choice] = &[
+    c("off", 0.0),
+    c("auto", MIP_AUTO),
+    c("auto-soft", MIP_AUTO_SOFT),
+    c("-3", -3.0),
+    c("-2.75", -2.75),
+    c("-2.5", -2.5),
+    c("-2.25", -2.25),
+    c("-2", -2.0),
+    c("-1.75", -1.75),
+    c("-1.5", -1.5),
+    c("-1.25", -1.25),
+    c("-1", -1.0),
+    c("-0.75", -0.75),
+    c("-0.5", -0.5),
+    c("-0.25", -0.25),
+    c("0.25", 0.25),
+    c("0.5", 0.5),
+    c("0.75", 0.75),
+    c("1", 1.0),
 ];
 
 /// The F9 overlay's corner.
@@ -822,6 +900,148 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Now,
         env: Some("LARP_HEAT_HAZE"),
+    },
+    Setting {
+        key: "ray_tracing",
+        page: Page::Picture,
+        label: "Ray tracing",
+        about: "Off: nothing is built for rays and they find nothing, which is faster; rooms are darker. Software is the same as hardware here.",
+        target: Target::Light(Light::Rays),
+        choices: &[c("hardware", 1.0), c("software", 2.0), c("off", 0.0)],
+        when: When::Start("the title takes memory for what rays find when it loads it"),
+        env: Some("LARP_RAY_TRACING"),
+    },
+    Setting {
+        key: "hw_rt_host",
+        page: Page::Picture,
+        label: "RT build (hardware)",
+        about: "The card's own builder, in memory of its own. There is no other way in this program.",
+        target: Target::Light(Light::RaysBuild),
+        choices: &[c("card", 1.0)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "hw_rt_positions",
+        page: Page::Picture,
+        label: "RT hit triangles (HW)",
+        about: "Programs always find the triangles that rays hit. There is no other way in this program.",
+        target: Target::Light(Light::RaysTriangles),
+        choices: &[c("on", 1.0)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "hw_rt_compact",
+        page: Page::Picture,
+        label: "RT compaction (HW)",
+        about: "Structures are made smaller when the title asks for it. There is no other way in this program.",
+        target: Target::Light(Light::RaysCompaction),
+        choices: &[c("title", 1.0)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "distant_rt_shadows",
+        page: Page::Picture,
+        label: "Distant RT shadows",
+        about: "Off: far lights throw no shadows by rays, which is a little faster.",
+        target: Target::Light(Light::DistantShadows),
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("LARP_DISTANT_RT_SHADOWS"),
+    },
+    Setting {
+        key: "shadow_lift",
+        page: Page::Picture,
+        label: "Gray shadow lift",
+        about: "Makes the dark parts of the finished picture lighter; bright ones and the interface stay. Not in HDR.",
+        target: Target::Light(Light::ShadowLift),
+        choices: &[
+            c("off", 0.0),
+            c("10%", 0.03),
+            c("20%", 0.06),
+            c("30%", 0.09),
+            c("40%", 0.12),
+            c("50%", 0.15),
+            c("60%", 0.18),
+            c("70%", 0.21),
+            c("80%", 0.24),
+            c("90%", 0.27),
+            c("100%", 0.3),
+        ],
+        when: When::Now,
+        env: Some("LARP_SHADOW_LIFT"),
+    },
+    Setting {
+        key: "water_light",
+        page: Page::Picture,
+        label: "Water light",
+        about: "Off: no light in the depth of water, which is darker and bluer then, and a little faster.",
+        target: Target::Light(Light::Water),
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("LARP_WATER_LIGHT"),
+    },
+    Setting {
+        key: "leave_out",
+        page: Page::Picture,
+        label: "Heap defrag and heat haze",
+        about: "Left out: neither the heap's defragmentation nor the shimmering air run. For tests.",
+        target: Target::Light(Light::Passes),
+        choices: &[c("run", 1.0), c("left out", 0.0)],
+        when: When::Now,
+        env: Some("LARP_LEAVE_OUT"),
+    },
+    Setting {
+        key: "mip_bias",
+        page: Page::Picture,
+        label: "Texture LOD bias",
+        about: "Below 0 surfaces are sharper and may flicker. Auto follows the upscaler's render size; auto-soft is one level less.",
+        target: Target::MipBias,
+        choices: MIP_BIASES,
+        when: When::Start("the title makes its samplers when it starts"),
+        env: Some("LARP_MIP_BIAS"),
+    },
+    Setting {
+        key: "darkening_strength",
+        page: Page::Picture,
+        label: "Screen darkening strength",
+        about: "How much of the dark screen edges and of the overlay there is. Custom: as their own options say.",
+        target: Target::Darkening,
+        choices: &[c("custom", -1.0), c("0%", 0.0), c("25%", 0.25), c("50%", 0.5), c("75%", 0.75), c("100%", 1.0)],
+        when: When::Now,
+        env: Some("LARP_DARKENING_STRENGTH"),
+    },
+    Setting {
+        key: "screen_overlay",
+        page: Page::Picture,
+        label: "Screen overlay",
+        about: "Off: no texture is laid over the whole picture.",
+        target: Target::ScreenEffect(ScreenEffect::Overlay),
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("LARP_SCREEN_OVERLAY"),
+    },
+    Setting {
+        key: "lens_flare",
+        page: Page::Picture,
+        label: "Lens flare",
+        about: "Off: the sun and lamps make no flares in the lens.",
+        target: Target::ScreenEffect(ScreenEffect::LensFlare),
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("LARP_LENS_FLARE"),
+    },
+    Setting {
+        key: "weather",
+        page: Page::Picture,
+        label: "Weather",
+        about: "Rain: wet weathers bring rain that falls. Varied: every weather in turn too, seasons and story not followed.",
+        target: Target::WeatherLook,
+        choices: &[c("game", 0.0), c("rain", 1.0), c("varied", 2.0)],
+        when: When::Start("the title's code is patched for it once, before it runs"),
+        env: Some("LARP_WEATHER"),
     },
     Setting {
         key: "draw_distance",

@@ -74,12 +74,15 @@ keeper of settings is asked by once a frame, whether there is anything to do (+0
 new values in it goes to the keeper's own function for that, the way the console's menus would do it, and it makes them current when it is time. It is
 given one change at a time: while a former one still waits, the next one does too.
 
-**The four effects** (`engine/effects.rs`) are left out at their source, so that no work is done for them and no program of the game's is another one:
+**The effects** (`engine/effects.rs`) are left out at their source, so that no work is done for them and no program of the game's is another one:
 
 | | |
 |---|---|
 | dark edges | after the engine has worked out the colours and strengths of the darkening towards the top and the bottom of the picture (+0x25F2A60), they are white and nought |
 | vignette | the same for the darkening of the corners (+0x67E110), except the one while aiming, which has an option of its own |
+| edges and overlay by a part (`darkening_strength`) | the colours go so far towards white, and the strengths of the edges and of the overlay are multiplied; it has the say over their own two options |
+| overlay | how much there is of the texture the composite lays over the picture (+0x1FB4190) is nought, and its program skips it |
+| lens flare | every frame, where the engine goes through what changes its picture (+0x494DCB), it is handed its own set of numbers without flares |
 | heat haze | the engine asks itself whether a frame has any (+0xAA1290): it has none, and the engine skips that part |
 | depth of field | the object that has it knows a way to be off; it is that at the beginning of every frame |
 

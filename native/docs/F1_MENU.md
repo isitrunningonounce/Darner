@@ -4,7 +4,7 @@ Made from Darner's source (`settings/look.rs`, `extra.rs`, `menu.rs`, `neural.rs
 
 Without Expert, tabs are joined: Picture (with Screen effects, Lighting, Shadows, Frame generation, Memory), Display (with Stats panel), Advanced (with Tools), and rows for experts are hidden; the search finds all.
 
-Rows in this list by state (QUICK counts twice): nat-ext 2, nat-f3 16, nat-fg 6, nat-hud 5, nat-keys 15, nat-menu 45, nat-nr 9, nobody 116, works 122.
+Rows in this list by state (QUICK counts twice): nat-ext 2, nat-f3 16, nat-fg 6, nat-hud 5, nat-keys 15, nat-menu 45, nat-nr 9, nothing to do 1, nobody 101, works 136.
 
 ## Quick
 
@@ -20,7 +20,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Upscaler | `upscaler` | works |
 | DLSS/FSR4 | `upscaler_mode` | works |
 | Frame generation | `frame_generation` | nat-fg |
-| Ray tracing | menu `ray_tracing` | nobody |
+| Ray tracing | menu `ray_tracing` | works |
 | NVIDIA Reflex | `reflex` | works |
 
 ## Picture
@@ -64,7 +64,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| Texture LOD bias | menu `mip_bias` | nobody |
+| Texture LOD bias | menu `mip_bias` | works |
 | Anisotropic filtering | menu `aniso` | nat-menu (the native program reads `LARP_ANISO` at its start; the row has to hand it over) |
 | Temporal anti-aliasing | `taa` | works |
 | Draw distance | `draw_distance` | works |
@@ -80,13 +80,13 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| Ray tracing | menu `ray_tracing` | nobody |
+| Ray tracing | menu `ray_tracing` | works |
 | Ray Reconstruction (DLSS) | menu `ray_reconstruction` | works |
 | Ray Reconstruction preset | menu `rr_preset` | works |
 | Reflection quality | `reflection_quality` | works |
-| RT build (hardware) | menu `hw_rt_host` | nobody |
-| RT hit triangles (HW) | menu `hw_rt_positions` | nobody |
-| RT compaction (HW) | menu `hw_rt_compact` | nobody |
+| RT build (hardware) | menu `hw_rt_host` | works (one choice: there is one way) |
+| RT hit triangles (HW) | menu `hw_rt_positions` | works (one choice: there is one way) |
+| RT compaction (HW) | menu `hw_rt_compact` | works (one choice: there is one way) |
 
 ### The game's own options of unknown effect (tag UNTESTED)
 
@@ -144,13 +144,13 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | --- | --- | --- |
 | Vignette | menu `vignette` | works |
 | Aim and speed vignette | menu `aim_vignette` | works |
-| Screen darkening strength | menu `darkening_strength` | nobody |
+| Screen darkening strength | menu `darkening_strength` | works |
 | Dark screen edges | menu `screen_gradient` | works (native key `dark_edges`) |
-| Screen overlay | menu `screen_overlay` | nobody |
-| Lens flare | menu `lens_flare` | nobody |
+| Screen overlay | menu `screen_overlay` | works |
+| Lens flare | menu `lens_flare` | works |
 | Depth of field | menu `depth_of_field` | works |
 | Heat haze | menu `heat_haze` | works |
-| Weather | menu `weather` | nobody |
+| Weather | menu `weather` | works |
 
 ### Motion blur
 
@@ -167,15 +167,15 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Row | Setting key | Native program |
 | --- | --- | --- |
 | Light estimate | menu `light_estimate` | nobody |
-| Gray shadow lift | menu `shadow_lift` | nobody |
+| Gray shadow lift | menu `shadow_lift` | works |
 | Exposure | `exposure` | works |
 | Gamma | `gamma` | works |
 | Neutral probe light | menu `neutral_probe` | nobody |
 | Reflection estimate | menu `reflection_estimate` | nobody |
 | Fog cap | menu `fog_cap` | nobody |
-| Water light | menu `water_light` | nobody |
-| Heap defrag and heat haze | menu `leave_out` | nobody |
-| Repainted textures | menu `repainted_textures` | nobody |
+| Water light | menu `water_light` | works |
+| Heap defrag and heat haze | menu `leave_out` | works |
+| Repainted textures | menu `repainted_textures` | nothing to do: it had Darner look again at textures the title paints over in memory; here a texture the card paints is one object from the start, and the few the processor paints are read again when it says so (`PC_RENDER.md`, "Textures"). Locked in Darner too |
 | Foliage speck fix | menu `chroma_scrub` | nobody |
 | Mirror light | menu `mirror_light` | nobody |
 
@@ -201,7 +201,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| Distant RT shadows | menu `distant_rt_shadows` | nobody |
+| Distant RT shadows | menu `distant_rt_shadows` | works |
 
 ### The game's own options of unknown effect (tag UNTESTED)
 

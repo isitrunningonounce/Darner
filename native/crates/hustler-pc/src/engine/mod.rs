@@ -24,6 +24,7 @@ mod textures;
 pub mod threads;
 pub mod view_angle;
 mod weather;
+mod weathers;
 
 pub use small::leave_out_levels;
 
@@ -86,6 +87,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         view_angle::install(base)?;
         crowds::install(base, hooks)?;
         rain_range::install(base, hooks)?;
+        weathers::install(base)?;
     }
     // (Two ends of the game Darner's players met, kept from happening.)
     record_guard::install(crate::title::BUILD, base);

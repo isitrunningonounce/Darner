@@ -42,6 +42,14 @@ fn is_radar(width: u32, height: u32, format: u32) -> bool {
     (width, height) == (994, 624) && matches!(format, 87 | 90 | 91)
 }
 
+/// How much lighter the dark parts of it get, the bits of it.
+static LIFT: AtomicU32 = AtomicU32::new(0);
+
+/// 0 (not at all) to 0.3 of the screen's white. (On an ordinary screen only.)
+pub(crate) fn set_lift(lift: f32) {
+    LIFT.store(if lift.is_finite() { lift.clamp(0.0, 0.3) } else { 0.0 }.to_bits(), Relaxed);
+}
+
 /// All of it, as it is for one present.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Wanted {
@@ -51,6 +59,7 @@ pub(super) struct Wanted {
     pub(super) at_edge: bool,
     /// There is a radar.
     pub(super) radar: bool,
+    pub(super) lift: f32,
 }
 
 impl Wanted {
@@ -62,6 +71,7 @@ impl Wanted {
             exposure: f32::from_bits(EXPOSURE.load(Relaxed)),
             scale: f32::from_bits(RADAR.load(Relaxed)),
             at_edge: AT_EDGE.load(Relaxed),
+            lift: f32::from_bits(LIFT.load(Relaxed)),
             radar: drew != 0 && frames::so_far() <= drew + LATELY,
         }
     }
@@ -89,7 +99,7 @@ mod tests {
 
     #[test]
     fn the_radar_moves_only_if_it_is_there_and_somebody_wants_it() {
-        let w = |scale, at_edge, radar| Wanted { exposure: 0.0, scale, at_edge, radar };
+        let w = |scale, at_edge, radar| Wanted { exposure: 0.0, lift: 0.0, scale, at_edge, radar };
         let (own, usual, ultra) = ([3840, 2160], [2560, 1440], [3440, 1440]);
         assert_eq!(w(1.0, false, true).places(usual, own), [1.0, 0.0, 0.0]);
         assert_eq!(w(1.0, true, true).places(usual, own), [1.0, 0.0, 0.0], "the edges are the same");

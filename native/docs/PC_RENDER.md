@@ -507,7 +507,8 @@ functions of both kinds of contexts), `shaders/rays.hlsl`.
   comes out of the same view (`Source::Address`).
 
 A program names a structure by a view in a table; it is bound as a root view (`t248` and on). `rt_pack.py` of the notes puts these rows into the
-binding data. `LARP_PC_RENDER_RAYS=0` builds nothing: every structure is an empty one.
+binding data. The setting `ray_tracing` = off (`LARP_RAY_TRACING`; `LARP_PC_RENDER_RAYS=0` does the same) builds nothing: every structure is an empty one,
+and the engine is told that one of geometry takes no memory, so it keeps none for them. It counts from the start of the program.
 
 **Programs written by hand take a table's word as a view's number** wherever they do not read constants with it. The binding data has to
 name those entries (`slot_views`), or the recorder hands out the short address the other programs understand as well, the program looks up
@@ -519,6 +520,13 @@ the six that do not convert at all (their data comes from their `.interface` fil
 
 What to look at when rays go wrong: `LARP_PC_RENDER_LOOK=rays` with a `shot` keeps all structures of the frame, each one's life (`-past.txt`), the lists of
 instances and the corners.
+
+## Light the player leaves out
+
+`light.rs`. Some of the engine's passes are known by the sums of their programs, and a draw or dispatch with one is not recorded while the player wants it so:
+shadows of far lights by rays (`distant_rt_shadows`), the light in the depth of water (`water_light`), and the heap's defragmentation with the shimmering air
+(`leave_out`). What they write stays as it was. Without rays the memory of the layer one sees through is left out as well: glasses glow indoors with it.
+A left-out draw counts as `left out` in the log's line of counts.
 
 ## Copies
 

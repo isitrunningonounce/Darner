@@ -3,7 +3,9 @@
 //! It describes one in the console's words, which name the fields of the card there, and has 16 bytes for it, into which a description of the PC's
 //! does not fit. So what is written there is a number: which one of those made so far it is.
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
+use larp_game::settings::{MIP_AUTO, MIP_AUTO_SOFT};
 use windows::Win32::Graphics::Direct3D12::*;
 
 use super::records::Numbers;
@@ -21,16 +23,18 @@ pub(super) struct Samplers {
     numbers: Numbers<Desc>,
     /// Texels an anisotropic sampler takes at least, and whether those that only mix two levels become such ones.
     finer: (u32, bool),
+    /// What is added to the level they read.
+    bias: fn() -> f32,
 }
 
 impl Samplers {
     pub(super) fn new() -> Samplers {
-        Samplers { numbers: Numbers::new(ROOM), finer: finer() }
+        Samplers { numbers: Numbers::new(ROOM), finer: finer(), bias }
     }
 
     /// What the engine keeps for the sampler it describes. `None`: there is no room for another one.
     pub(super) fn record(&self, described: &[u32; 27]) -> Option<Record> {
-        let d = sharpened(plain(described), self.finer);
+        let d = moved(sharpened(plain(described), self.finer), (self.bias)());
         // SAFETY: 52 bytes of numbers.
         let words = unsafe { (&raw const d).cast::<Desc>().read() };
         Some([TAG, self.numbers.number(&words)?.into(), 0, 0])
@@ -50,6 +54,48 @@ fn finer() -> (u32, bool) {
         let texels = var("LARP_ANISO").and_then(|v| v.trim().parse::<u32>().ok()).map_or(16, |n| n.min(16));
         (texels, var("LARP_ANISO_ALL").is_some_and(|v| v.trim() == "1"))
     })
+}
+
+/// What the player wants added to the level of every sampler of surfaces, the bits of it ([`larp_game::settings::Target::MipBias`]).
+static BIAS: AtomicU32 = AtomicU32::new(0);
+
+/// Counts for the samplers the engine makes from then on, which it does as it starts.
+pub(crate) fn set_bias(bias: Option<f64>) {
+    BIAS.store((bias.unwrap_or(0.0) as f32).to_bits(), Relaxed);
+}
+
+fn bias() -> f32 {
+    let wanted = f32::from_bits(BIAS.load(Relaxed));
+    if wanted == 0.0 {
+        return 0.0;
+    }
+    let part = super::upscaler::part();
+    let added = added(wanted, part);
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| tracing::info!("PC renderer: {added:+.3} is added to the level of textures (part of the output that is drawn: {part:?})"));
+    added
+}
+
+/// `part`: how much of the output's width is drawn for an upscaler of ours. The scene has fewer pixels than the screen then, and textures would be read
+/// a level too coarse for it; NVIDIA's guide for DLSS wants one level more on top.
+fn added(wanted: f32, part: Option<f32>) -> f32 {
+    let coarser = part.filter(|&p| p > 0.0).map(f32::log2);
+    match f64::from(wanted) {
+        MIP_AUTO => coarser.map_or(0.0, |c| c - 1.0),
+        MIP_AUTO_SOFT => coarser.unwrap_or(0.0),
+        _ => wanted,
+    }
+}
+
+/// With `bias` added to the level it reads. (Not where a sampler compares, or takes the least or greatest, or reads one level alone, or mixes no texels:
+/// those are for calculations. From Darner's `mip_bias.rs`, GPL-3.0-or-later.)
+fn moved(mut d: D3D12_SAMPLER_DESC, bias: f32) -> D3D12_SAMPLER_DESC {
+    let filter = d.Filter.0;
+    let looks = filter >> 7 == 0 && d.ComparisonFunc.0 <= 1 && d.MinLOD < d.MaxLOD && filter & 0x54 != 0;
+    if bias != 0.0 && looks {
+        d.MipLODBias = (d.MipLODBias + bias).clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX);
+    }
+    d
 }
 
 /// The engine's description as the PC has it. Its words: flags; how it mixes texels when it magnifies and when it shrinks (0 not, 1 four of them,
@@ -144,8 +190,24 @@ mod tests {
     }
 
     #[test]
+    fn surfaces_are_read_finer_or_coarser() {
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-3, "{a} {b}");
+        let (auto, soft) = (MIP_AUTO as f32, MIP_AUTO_SOFT as f32);
+        near(added(auto, Some(0.5)), -2.0);
+        near(added(auto, Some(2.0 / 3.0)), -1.585);
+        near(added(soft, Some(0.5)), -1.0);
+        assert_eq!([added(auto, None), added(soft, None), added(-1.5, None), added(0.5, Some(0.5))], [0.0, 0.0, -1.5, 0.5]);
+        let of = |filters, makes, compares, by| moved(plain(&described(filters, makes, compares)), by).MipLODBias;
+        assert_eq!(of([1, 1, 2], 0, 0, -1.0), -1.5, "on top of the engine's own");
+        assert_eq!(of([3, 3, 2], 0, 0, -20.0), D3D12_MIP_LOD_BIAS_MIN);
+        for kept in [of([1, 1, 2], 0, 4, -1.0), of([1, 1, 2], 1, 0, -1.0), of([1, 1, 0], 0, 0, -1.0), of([0, 0, 2], 0, 0, -1.0), of([1, 1, 2], 0, 0, 0.0)] {
+            assert_eq!(kept, -0.5);
+        }
+    }
+
+    #[test]
     fn a_record_says_which_sampler_it_is() {
-        let all = Samplers { numbers: Numbers::new(2), finer: (16, false) };
+        let all = Samplers { numbers: Numbers::new(2), finer: (16, false), bias: || 0.0 };
         let (a, b) = (described([1, 1, 2], 0, 0), described([0, 0, 1], 0, 0));
         let (first, second) = (all.record(&a).unwrap(), all.record(&b).unwrap());
         assert_ne!(first, second);

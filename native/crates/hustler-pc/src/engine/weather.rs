@@ -1100,7 +1100,7 @@ fn parse_enabled(value: Option<&str>) -> bool {
     value.is_some_and(|v| v.trim() == "1")
 }
 
-fn env_enabled() -> bool {
+pub(super) fn asked() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| parse_enabled(std::env::var("LARP_WEATHER_FIX").ok().as_deref()))
 }
@@ -1161,7 +1161,7 @@ unsafe fn restore_code_bytes(target: usize, orig: &[u8]) {
 /// if this build has a weather hook table (`larp_game::hooks::Hooks::weather`).
 /// Call before the title runs.
 pub(super) fn install(base: usize) {
-    if !env_enabled() {
+    if !asked() {
         tracing::debug!("weather: not installed (LARP_WEATHER_FIX=1 installs the fixes)");
         return;
     }

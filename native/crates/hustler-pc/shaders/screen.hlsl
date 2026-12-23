@@ -15,6 +15,8 @@ cbuffer C : register(b0) {
     // How the interface lies on the picture (`Wanted::places` in src/render/laid.rs): how much of its width it takes, in the middle; how large the
     // radar is, 0: it stays where it is; where the radar's left end is.
     float fit, radar, edge;
+    // How much lighter its dark parts get, on an ordinary screen (from Darner's planes.rs, GPL-3.0-or-later).
+    float lift;
 };
 SamplerState stretch : register(s0);
 
@@ -81,6 +83,10 @@ float4 texel(float4 at : SV_Position) : SV_Target {
         c = brought(c, white);
     if (times != 1.0)
         c.rgb = white > 0.0 ? pq(nits_of(c.rgb) * times) : pow(saturate(pow(max(c.rgb, 0.0), 2.2) * times), 1.0 / 2.2);
+    if (lift > 0.0 && !(white > 0.0)) {
+        float dark = saturate(1.0 - 2.0 * max(c.r, max(c.g, c.b)));
+        c.rgb += lift * dark * dark;
+    }
     if (what & COVERED) {
         Texture2D<float4> laid = ResourceDescriptorHeap[over];
         float4 i = interface_at(laid, at.xy / size);

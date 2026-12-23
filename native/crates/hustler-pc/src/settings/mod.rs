@@ -282,6 +282,11 @@ fn tell(o: &Opt) {
         Target::Hdr => crate::render::hdr::set(value == Some(1.0)),
         Target::Reflex => crate::render::reflex::set(value),
         Target::ScreenEffect(effect) => engine::effects::keep(effect, value != Some(0.0)),
+        Target::Darkening => engine::effects::darken(value.map(|v| v as f32)),
+        Target::Light(of) => crate::render::light::set(of, value),
+        Target::MipBias => crate::render::samplers::set_bias(value),
+        // (Every weather in turn is a change of the engine's code: `engine::weathers`.)
+        Target::WeatherLook => engine::rain::set(value.filter(|&v| v > 0.0).map(|_| true)),
         Target::Upscaler => crate::render::upscaler::ask(value.map(|v| v as u32)),
         Target::UpscalerScale => crate::render::upscaler::ask_part(value),
         Target::DlssPreset => crate::render::dlss::ask_model(value.map(|v| v as u32)),
@@ -294,7 +299,7 @@ fn tell(o: &Opt) {
     }
 }
 
-fn wanted(target: Target) -> Option<f64> {
+pub(crate) fn wanted(target: Target) -> Option<f64> {
     state().as_ref()?.opts.iter().find(|o| o.def.target == target)?.value()
 }
 
