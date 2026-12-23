@@ -18,6 +18,7 @@ pub(crate) enum Who {
     /// The engine's own; [`crate::scale`] says how large it draws then.
     Own,
     Dlss,
+    Fsr,
 }
 
 impl Who {
@@ -26,6 +27,7 @@ impl Who {
         match self {
             Who::Own => true,
             Who::Dlss => super::dlss::there(),
+            Who::Fsr => super::fsr::there(),
         }
     }
 
@@ -33,12 +35,18 @@ impl Who {
         match self {
             Who::Own => "the engine's own",
             Who::Dlss => "DLSS",
+            Who::Fsr => "FSR",
         }
     }
 }
 
 /// Those of ours, the best first.
-const OURS: [Who; 1] = [Who::Dlss];
+const OURS: [Who; 2] = [Who::Dlss, Who::Fsr];
+
+/// Whether there is one of ours at all.
+pub(super) fn any() -> bool {
+    OURS.into_iter().any(Who::there)
+}
 
 /// An upscaler and how much of the output's width and height is drawn for it (bits of a float).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +78,7 @@ fn meant(which: u32, there: impl Fn(Who) -> bool) -> Who {
     let one = match which {
         NOTHING => OURS.into_iter().find(|&w| there(w)),
         1 => Some(Who::Dlss),
+        2 => Some(Who::Fsr),
         _ => None,
     };
     one.filter(|&w| there(w)).unwrap_or(Who::Own)
@@ -219,6 +228,7 @@ pub unsafe fn install(base: usize, hooks: &'static Hooks, kept: bool) -> Result<
     let mode = hooks.upscaler_mode.as_ref().ok_or("the engine: the choice of the upscaler is not in the table for this build")?;
     if !kept && let Some(card) = super::card::get() {
         super::dlss::install(&card.device);
+        super::fsr::install(&card.device);
     }
     ABLE.store(base + mode.caps, Relaxed);
     for (f, ours, original, what) in [
@@ -229,7 +239,7 @@ pub unsafe fn install(base: usize, hooks: &'static Hooks, kept: bool) -> Result<
         unsafe { larp_loader::detour(base + f.rva, f.entry, f.rip_relative, ours, original) }.map_err(|e| format!("the engine: {what} at +{:#x}: {e}", f.rva))?;
     }
     tracing::info!("upscaler: {}", asked());
-    if !OURS.into_iter().any(Who::there) {
+    if !any() {
         return Ok(());
     }
     // (Without these a choice counts at the next start.)
@@ -268,9 +278,10 @@ mod tests {
 
     #[test]
     fn one_that_is_not_to_be_had_leaves_the_engine_s_own() {
-        let all = [NOTHING, 0, 1, 3];
-        assert_eq!(all.map(|n| meant(n, |_| true)), [Who::Dlss, Who::Own, Who::Dlss, Who::Own]);
-        assert_eq!(all.map(|n| meant(n, |_| false)), [Who::Own; 4]);
+        let all = [NOTHING, 0, 1, 2, 3];
+        assert_eq!(all.map(|n| meant(n, |_| true)), [Who::Dlss, Who::Own, Who::Dlss, Who::Fsr, Who::Own]);
+        assert_eq!(all.map(|n| meant(n, |w| w == Who::Fsr)), [Who::Fsr, Who::Own, Who::Own, Who::Fsr, Who::Own]);
+        assert_eq!(all.map(|n| meant(n, |_| false)), [Who::Own; 5]);
     }
 
     #[test]

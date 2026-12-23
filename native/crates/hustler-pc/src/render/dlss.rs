@@ -1,4 +1,4 @@
-//! NVIDIA's DLSS in the place of the engine's upscaler.
+//! NVIDIA's DLSS in the place of the engine's upscaler, and the engine's calls to it, which go on to AMD's FSR if that is to do it ([`super::fsr`]).
 //!
 //! The engine can hand its picture to an upscaler that is not its own ([`super::upscaler`]: which, and how large the engine draws for it). It then
 //! calls four functions of a library of AMD's (their descriptions are public: `ffx_api.h`, `ffx_upscale.h`). Those four are here and are answered by
@@ -13,9 +13,11 @@ use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::core::Interface;
 
+use super::fsr;
 use super::passes::{Is, turn};
 use super::recorder::Recorder;
 use super::sharpen;
+use super::upscaler::{self, Who};
 
 type Params = c_void;
 type Init = unsafe extern "C" fn(*const u8, i32, *const u8, *const u16, *mut c_void, u32, *const Info) -> u32;
@@ -207,7 +209,7 @@ pub(crate) fn function(name: &str) -> Option<usize> {
         "ffxDispatch" => dispatch as *const () as usize,
         _ => return None,
     };
-    there().then_some(ours)
+    upscaler::any().then_some(ours)
 }
 
 const DONE: u32 = 0;
@@ -235,6 +237,8 @@ struct Asked {
     flags: u32,
     most: [u32; 2],
     feature: Option<Feature>,
+    /// AMD's, if that is who does it ([`super::fsr`]).
+    fsr: Option<fsr::Context>,
     refused: Option<([u32; 2], [u32; 2])>,
     /// The next picture has nothing before it.
     fresh: bool,
@@ -243,12 +247,17 @@ struct Asked {
 static CONTEXTS: Mutex<Option<HashMap<usize, Asked>>> = Mutex::new(None);
 /// Features nobody records with any more, which lists on their way may still use.
 static LEFT: Mutex<Vec<(Instant, usize, usize)>> = Mutex::new(Vec::new());
+/// The same of AMD's contexts.
+static LEFT_FSR: Mutex<Vec<(Instant, fsr::Context)>> = Mutex::new(Vec::new());
 static NEXT: AtomicUsize = AtomicUsize::new(1);
 static MADE: AtomicU64 = AtomicU64::new(0);
 
 fn held<T>(lock: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
     lock.lock().unwrap_or_else(|e| e.into_inner())
 }
+
+/// The card is through with everything recorded so long ago.
+const GONE: Duration = Duration::from_secs(5);
 
 fn leave(feature: Option<Feature>) {
     if let Some(f) = feature {
@@ -259,7 +268,7 @@ fn leave(feature: Option<Feature>) {
 /// Lets go of features left long ago. The library is ours meanwhile.
 fn sweep(ngx: &Ngx) {
     held(&LEFT).retain(|&(since, handle, params)| {
-        let stays = since.elapsed() < Duration::from_secs(5);
+        let stays = since.elapsed() < GONE;
         if !stays {
             // SAFETY: made by the library for us; the card is long through with what used them.
             unsafe {
@@ -287,8 +296,17 @@ extern "system" fn create(context: *mut usize, desc: *const u8, _memory: usize) 
         if field::<u64>(desc, 0) != 0x1_0000 {
             return UNKNOWN;
         }
-        let asked = Asked { flags: field(desc, 0x10), most: [field(desc, 0x14), field(desc, 0x18)], fresh: true, ..Asked::default() };
-        tracing::info!("DLSS: the engine begins with it: at most {:?}, to {:?}, marks {:#x}", asked.most, [field::<u32>(desc, 0x1C), field::<u32>(desc, 0x20)], asked.flags);
+        let mut asked = Asked { flags: field(desc, 0x10), most: [field(desc, 0x14), field(desc, 0x18)], fresh: true, ..Asked::default() };
+        // (The engine begins anew with every reset, which is when another upscaler counts.)
+        if upscaler::who() == Who::Fsr {
+            held(&LEFT_FSR).retain(|(since, _)| since.elapsed() < GONE);
+            let device = super::card::get().map(|card| card.device.clone());
+            match device.ok_or("there is no card".to_owned()).and_then(|device| fsr::Context::new(&device, desc)) {
+                Ok(context) => asked.fsr = Some(context),
+                Err(why) => tracing::warn!("FSR: not made: {why}{}", if there() { "; DLSS does it" } else { "" }),
+            }
+        }
+        tracing::info!("upscaler: the engine begins with it: at most {:?}, to {:?}, marks {:#x}", asked.most, [field::<u32>(desc, 0x1C), field::<u32>(desc, 0x20)], asked.flags);
         let name = NEXT.fetch_add(1, Relaxed);
         held(&CONTEXTS).get_or_insert_default().insert(name, asked);
         context.write(name);
@@ -303,7 +321,10 @@ extern "system" fn destroy(context: *mut usize, _memory: usize) -> u32 {
     // SAFETY: the engine's place for what `create` gave it.
     let name = unsafe { context.replace(0) };
     match held(&CONTEXTS).get_or_insert_default().remove(&name) {
-        Some(asked) => leave(asked.feature),
+        Some(asked) => {
+            leave(asked.feature);
+            held(&LEFT_FSR).extend(asked.fsr.map(|context| (Instant::now(), context)));
+        }
         None => return WRONG,
     }
     DONE
@@ -325,11 +346,21 @@ fn phases(render: u32, output: u32) -> i32 {
     (8 * u128::from(output).pow(2)).div_ceil(u128::from(render.max(1)).pow(2)).min(i32::MAX as u128) as i32
 }
 
-extern "system" fn query(_context: *mut usize, desc: *mut u8) -> u32 {
+extern "system" fn query(context: *mut usize, desc: *mut u8) -> u32 {
     if desc.is_null() {
         return WRONG;
     }
     let desc = desc.cast_const();
+    if !context.is_null() {
+        // SAFETY: the engine's place for what `create` gave it.
+        let name = unsafe { context.read() };
+        let mut all = held(&CONTEXTS);
+        // SAFETY: a description of the engine's.
+        let said = all.as_mut().and_then(|all| unsafe { all.get_mut(&name)?.fsr.as_mut()?.query(desc) });
+        if let Some(DONE) = said {
+            return DONE;
+        }
+    }
     // SAFETY: a description of the engine's, by its kind, with places for the answers.
     unsafe {
         match field::<u64>(desc, 0) {
@@ -414,7 +445,7 @@ fn once(why: &str) {
     static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let mut said = held(&SAID);
     if said.len() < 40 && !said.iter().any(|s| s == why) {
-        tracing::warn!("DLSS: a picture without it: {why}");
+        tracing::warn!("upscaler: a picture without it: {why}");
         said.push(why.to_owned());
     }
 }
@@ -446,7 +477,6 @@ extern "system" fn dispatch(context: *mut usize, desc: *const u8) -> u32 {
 /// # Safety
 /// The recorder's context is this thread's, and `desc` is the engine's description of a picture.
 unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(), String> {
-    let ngx = NGX.get().ok_or("it is not there")?;
     let renderer = r.renderer();
     // SAFETY: fields of the description, by its header.
     let at = |offset: usize| unsafe { field::<usize>(desc, offset) };
@@ -462,6 +492,8 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
     let reset = unsafe { field::<u8>(desc, 0x198) } != 0;
     let mut all = held(&CONTEXTS);
     let asked = all.as_mut().and_then(|all| all.get_mut(&name)).ok_or("the engine did not begin with it")?;
+    // (Nought where the engine has no such mask.)
+    let masks = if asked.fsr.is_some() { [0xD8, 0x108].map(|offset| renderer.textures.get(at(offset))) } else { [None, None] };
     let auto_exposure = asked.flags & AUTO_EXPOSURE != 0 || exposure.is_none();
     let fits = |f: &Feature| f.output == output && render[0] <= f.render[0] && render[1] <= f.render[1] && (f.auto_exposure || !auto_exposure);
     if !asked.feature.as_ref().is_some_and(fits) {
@@ -471,12 +503,30 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
     if asked.feature.is_none() && asked.refused == Some((render, output)) {
         return Err("it was refused for this size".into());
     }
-    let used: Vec<_> = [&color, &depth, &vectors, &out].into_iter().chain(&exposure).cloned().collect();
+    let used: Vec<_> = [&color, &depth, &vectors, &out].into_iter().chain(&exposure).chain(masks.iter().flatten()).cloned().collect();
     let mut done = Err("no list to be had".to_owned());
     let record = |list: &ID3D12GraphicsCommandList7| {
+        turn(list, &out.resource, Is::Home, Is::Written);
+        if let Some(context) = &mut asked.fsr {
+            let textures = [Some(&color), Some(&depth), Some(&vectors), exposure.as_ref(), masks[0].as_ref(), masks[1].as_ref()];
+            let mut read: Vec<_> = textures.into_iter().flatten().collect();
+            read.sort_by_key(|t| t.id);
+            read.dedup_by_key(|t| t.id);
+            read.iter().for_each(|t| turn(list, &t.resource, Is::Home, Is::Read));
+            let [a, b, c, d, e, f] = textures.map(|t| t.map(|t| &t.resource));
+            // SAFETY: the engine's description; an open list of ours, which keeps the textures.
+            done = unsafe { context.record(list, desc, [a, b, c, d, e, f, Some(&out.resource)], sharpen::strength()) };
+            read.iter().for_each(|t| turn(list, &t.resource, Is::Read, Is::Home));
+            turn(list, &out.resource, Is::Written, Is::Home);
+            return;
+        }
+        let Some(ngx) = NGX.get() else {
+            done = Err("neither FSR nor DLSS is there".into());
+            turn(list, &out.resource, Is::Written, Is::Home);
+            return;
+        };
         let _one = held(&ONE);
         sweep(ngx);
-        turn(list, &out.resource, Is::Home, Is::Written);
         // (To be sharpened, the picture goes into a texture of ours first.)
         let between = sharpen::between(&renderer.device, &out, output);
         if let Some(between) = &between {
