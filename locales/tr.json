@@ -1094,6 +1094,7 @@
         "preload.resume": "önceki bir ön yükleme sürdürülüyor",
         "preload.resume_pipelines": "sürdürülüyor: {0} işlem hattı kalmıştı",
         "preload.resume_shaders": "sürdürülüyor: {0} gölgelendirici kalmıştı",
+        "preload.beside.started": "Oyun, elinizdeki gölgelendiricilerle başlıyor. Güncellemenin yenileri siz oynarken hazırlanır ve sonraki bir başlatmada kullanılır.",
         "preload.start.play_now": "Ön yükleme {0} dk sonra oynamak için durduruldu; oluşturdukları korunur ve sonraki ön yükleme oradan devam eder. Oyun başlıyor.",
         "preload.start.quit": "Ön yükleme durduruldu; oluşturdukları korunur. Oyun başlatılmıyor.",
         "setting.alpha_transmission.about": "İnce yüzeylerden (yaprak, kumaş) geçen ışık kalitesi.",

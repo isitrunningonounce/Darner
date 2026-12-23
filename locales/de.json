@@ -1097,6 +1097,7 @@
         "preload.resume": "ein früheres Vorladen geht weiter",
         "preload.resume_pipelines": "es geht weiter: {0} Pipelines waren offen",
         "preload.resume_shaders": "es geht weiter: {0} Shader waren offen",
+        "preload.beside.started": "Das Spiel startet mit den vorhandenen Shadern. Die neuen des Updates entstehen beim Spielen und gelten ab einem späteren Start.",
         "preload.start.play_now": "Das Vorladen wurde nach {0} min zum Spielen angehalten; was es erstellt hat, bleibt, und das nächste Vorladen macht dort weiter. Das Spiel startet.",
         "preload.start.quit": "Das Vorladen wurde angehalten; was es erstellt hat, bleibt. Das Spiel startet nicht.",
         "setting.alpha_transmission.about": "Qualität des Lichts durch dünne Oberflächen (Blätter, Stoff).",

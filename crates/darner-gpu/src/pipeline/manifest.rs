@@ -524,6 +524,8 @@ fn translation_settings() -> [u8; 32] {
 /// prove they change the identity.
 fn translation_settings_for(float_bits: u32) -> [u8; 32] {
     let mut hash = blake3::Hasher::new();
+    // (With the finished set of the version before the blobs are that set's.)
+    hash.update(&[u8::from(crate::shader_cache::settled::running_older())]);
     hash.update(&darner_shader::emit::loop_limit().to_le_bytes());
     // The view heap's limits follow from the host's regions, known once
     // they are probed (as the shader cache's identity probes them).

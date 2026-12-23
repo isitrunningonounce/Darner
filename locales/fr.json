@@ -1097,6 +1097,7 @@
         "preload.resume": "reprise d'un préchargement précédent",
         "preload.resume_pipelines": "reprise : il restait {0} pipelines",
         "preload.resume_shaders": "reprise : il restait {0} shaders",
+        "preload.beside.started": "Démarrage avec les shaders déjà présents. Les nouveaux de la mise à jour sont créés pendant que vous jouez et utilisés à un prochain démarrage.",
         "preload.start.play_now": "Le préchargement a été arrêté pour jouer après {0} min ; ce qu'il a créé est conservé, et le prochain préchargement reprend là. Le jeu démarre.",
         "preload.start.quit": "Le préchargement a été arrêté ; ce qu'il a créé est conservé. Le jeu ne démarre pas.",
         "setting.alpha_transmission.about": "Qualité de la lumière traversant les surfaces fines (feuilles, tissu).",

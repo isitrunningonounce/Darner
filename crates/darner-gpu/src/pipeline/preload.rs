@@ -271,7 +271,8 @@ fn read_index(dir: &Path) -> io::Result<Index> {
     let bad = |what: &str| io::Error::new(io::ErrorKind::InvalidData, format!("{INDEX_FILE}: {what}"));
     let index = Index::decode(&std::fs::read(dir.join(INDEX_FILE))?).ok_or_else(|| bad("not a whole index"))?;
     let len = |file: &str| std::fs::metadata(dir.join(file)).map_or(0, |m| m.len());
-    if len(created::FILE) != index.list_len || len(created::SHADERS_FILE) != index.shaders_len {
+    // (Both only ever grow, and a game that runs beside the preload adds to them.)
+    if len(created::FILE) < index.list_len || len(created::SHADERS_FILE) < index.shaders_len {
         return Err(bad("the list changed since it was written"));
     }
     Ok(index)
@@ -434,6 +435,40 @@ pub fn kept_id() -> Option<String> {
     Some(h.finalize().to_hex().to_string())
 }
 
+/// What a finished set of translations is kept under (`shader_cache::settled`), as 16 hex digits:
+/// what the player chose and the PC has, and nothing an update changes by itself. A switch not set
+/// counts as absent, so a new one, or another default, leaves the name.
+pub fn settled_id() -> Option<String> {
+    let (card, driver) = crate::smallcard::card_and_driver().filter(|&(_, driver)| driver != 0)?;
+    let mut h = blake3::Hasher::new();
+    h.update(&PIPELINES.to_le_bytes());
+    h.update(card.as_bytes());
+    h.update(&[0]);
+    h.update(&driver.to_le_bytes());
+    let strips = darner_shader::emit::postfx_asked();
+    h.update(&[strips.vignette, strips.overlay, strips.gradient, strips.dof, strips.heat_haze].map(u8::from));
+    for name in darner_shader::SWITCHES.iter().chain(&["DARNER_HOST_FLOAT", "DARNER_SHADER_REPLACE"]) {
+        if let Some(value) = std::env::var_os(name).filter(|v| *name != "DARNER_SHADER_REPLACE" || v == "0" || v == "off") {
+            h.update(name.as_bytes());
+            h.update(b"=");
+            h.update(value.as_encoded_bytes());
+            h.update(&[0]);
+        }
+    }
+    h.update(&super::manifest::runtime_identity()?);
+    Some(h.finalize().to_hex().as_str()[..16].to_owned())
+}
+
+/// Every pipeline of the preload just done is made: names its translations in `file`, for the
+/// starts after an update (`shader_cache::settled`). How many it names.
+pub fn settle(dir: &Path, file: &Path) -> io::Result<usize> {
+    let index = read_index(dir)?;
+    let mut store = File::open(dir.join(created::SHADERS_FILE))?;
+    let mut places: Vec<Place> = index.shaders.values().copied().collect();
+    places.sort_unstable();
+    crate::shader_cache::settled::write(file, places.into_iter().filter_map(|(at, len)| read_at(&mut store, at, len).ok()))
+}
+
 /// What the pipelines made here are made for, as 16 hex digits: the
 /// translator with its settings (`shader_cache`) and the blobs' folder,
 /// which is named by the card, its driver and the capture mode. A pipeline
@@ -542,15 +577,20 @@ mod tests {
         std::fs::write(dir.join(created::FILE), file(created::TAG, &[&record(&[(5, short)]), &record(&[(5, 1)])])).unwrap();
         let entries = entries(&dir).unwrap();
         let index = read_index(&dir);
-        // Written again with one more record, the list no longer fits the index.
+        // One more record at its end, as a game played beside the preload adds: the index still
+        // names the first two. A list shorter than the one it was written for no longer fits it.
         std::fs::write(dir.join(created::FILE), file(created::TAG, &[&record(&[(5, short)]), &record(&[(5, 1)]), &record(&[(5, 2)])])).unwrap();
+        let grown = read_index(&dir);
+        std::fs::write(dir.join(created::FILE), file(created::TAG, &[&record(&[(5, short)])])).unwrap();
         let stale = read_index(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(entries.len(), 2);
         assert!(entries.iter().all(|e| e.compute));
         assert_eq!(entries.iter().map(|e| e.stored).collect::<Vec<_>>(), [true, false]);
         assert_ne!(entries[0].key, entries[1].key);
-        assert_eq!(index.unwrap().records.len(), 2);
+        let index = index.unwrap();
+        assert_eq!(index.records.len(), 2);
+        assert_eq!(grown.unwrap(), index);
         assert!(stale.is_err());
     }
 

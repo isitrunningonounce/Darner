@@ -21,6 +21,8 @@ use anyhow::{Context, Result};
 use darner_core::i18n;
 use darner_gpu::pipeline::preload::{has_saved_blobs, is_blob_folder_name};
 
+use super::beside;
+
 /// The folder of the marks, in the cache.
 const MARKS: &str = "warmed";
 
@@ -258,6 +260,16 @@ pub(crate) fn before_run(exe: &Path) {
         return;
     }
     let mark = mark();
+    // After an update: the version before's finished set now, the new one beside play.
+    let first_start_off = std::env::var("DARNER_FIRST_START_PRELOAD").is_ok_and(|v| v.trim() == "0");
+    let scope = dir.as_deref().map_or("--all", crate::preload_scope::current_argument);
+    let older = || {
+        let blobs = dir.as_deref().is_some_and(has_saved_blobs);
+        beside::wanted(mark.as_deref().map(Path::is_file), first_start_off, blobs).then(beside::older).flatten()
+    };
+    if !explicit && let Some(file) = older() {
+        return beside::run_with(file, exe, scope);
+    }
     let resume = mark.as_deref().filter(|m| !m.is_file()).and_then(resumed);
     // What the window says of an earlier preload that stopped.
     let open = match &resume {
@@ -268,7 +280,7 @@ pub(crate) fn before_run(exe: &Path) {
         explicit,
         mark.as_deref().map(Path::is_file),
         resume,
-        std::env::var("DARNER_FIRST_START_PRELOAD").is_ok_and(|v| v.trim() == "0"),
+        first_start_off,
         relaunched(),
         dir.as_deref().is_some_and(|dir| !has_saved_blobs(dir)),
     );
@@ -277,8 +289,12 @@ pub(crate) fn before_run(exe: &Path) {
         println!("{why}");
     }
     let began = std::time::Instant::now();
-    let scope = dir.as_deref().map_or("--all", crate::preload_scope::current_argument);
-    let Some(done) = run_preload(exe, scope, open, mark.as_deref(), began) else { return };
+    let done = run_preload(exe, scope, open, mark.as_deref(), began);
+    // Stopped before its end (PLAY NOW): the rest beside play too, where an older set can serve.
+    if let Some(file) = older() {
+        beside::run_with(file, exe, scope);
+    }
+    let Some(done) = done else { return };
     if !matches!(&done, Ok(s) if s.success()) {
         keep_progress(mark.as_deref());
     }

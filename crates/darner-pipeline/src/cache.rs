@@ -12,6 +12,11 @@ use crate::Converter;
 pub struct CacheKey(blake3::Hash);
 
 impl CacheKey {
+    /// The key as it is kept in a file of our own.
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        self.0.as_bytes()
+    }
+
     pub fn new(converter: &dyn Converter, input: &[u8]) -> Self {
         Self::from_parts(converter, &[input])
     }
@@ -49,7 +54,12 @@ impl Cache {
     }
 
     pub fn path_for(&self, key: &CacheKey) -> PathBuf {
-        let hex = key.to_hex();
+        self.path_of(key.as_bytes())
+    }
+
+    /// The path of the entry whose key has these bytes ([`CacheKey::as_bytes`]).
+    pub fn path_of(&self, key: &[u8; 32]) -> PathBuf {
+        let hex = blake3::Hash::from_bytes(*key).to_hex();
         self.root.join(&hex[..2]).join(&hex[2..])
     }
 

@@ -22,6 +22,8 @@ use darner_shader::emit::{HostShader, StaticSampler, UserData};
 use darner_shader::resource::RootIndexedView;
 use darner_shader::{HwStage, RootType};
 
+pub mod settled;
+
 static CACHE: OnceLock<Cache> = OnceLock::new();
 static HITS: AtomicU64 = AtomicU64::new(0);
 static MISSES: AtomicU64 = AtomicU64::new(0);
@@ -192,6 +194,15 @@ fn translation(
     // its translation is made so, and kept under a key of its own.
     let strips = postfx_strips(container);
     let translate = |c: &[u8]| darner_shader::emit::with_postfx_strips(strips, || translate(c));
+    // (A run with the finished set of the version before: its entry, if it still reads.)
+    if let Some(shader) = CACHE
+        .get()
+        .and_then(|cache| settled::entry(cache, id, strips, container))
+        .and_then(|path| decode(&std::fs::read(path).ok()?))
+    {
+        HITS.fetch_add(1, Ordering::Relaxed);
+        return Ok(shader);
+    }
     match CACHE.get() {
         Some(cache) => cached(
             cache,
@@ -199,15 +210,25 @@ fn translation(
             build(),
             darner_shader::emit::host_uses_wave32(),
             darner_shader::emit::differs_by_diagnostics(container),
-            &darner_shader::revision::keyed(
-                darner_shader::emit::postfx_key(darner_shader::emit::rules_for(container), strips),
-                container,
-            ),
+            &rules_key(strips, container),
             container,
             translate,
         ),
         None => translate(container),
     }
+}
+
+/// The rules by hash of `container`'s program, its number and the screen effects left out.
+fn rules_key(strips: darner_shader::emit::Strips, container: &[u8]) -> [u8; 32] {
+    darner_shader::revision::keyed(darner_shader::emit::postfx_key(darner_shader::emit::rules_for(container), strips), container)
+}
+
+/// The key of the entry this build's translation `id` of `container` has ([`cached`]).
+fn key_of(id: &'static str, strips: darner_shader::emit::Strips, container: &[u8]) -> [u8; 32] {
+    let converter = Translate { id, translate: |_: &[u8]| Err(String::new()), ran: AtomicBool::new(false) };
+    let flags = [u8::from(darner_shader::emit::host_uses_wave32()), u8::from(darner_shader::emit::differs_by_diagnostics(container))];
+    let rules = rules_key(strips, container);
+    *darner_pipeline::CacheKey::from_parts(&converter, &[&build()[..], &flags[..], &rules[..], container]).as_bytes()
 }
 
 /// Which of the screen effects F1 leaves out (`DARNER_NO_VIGNETTE`,

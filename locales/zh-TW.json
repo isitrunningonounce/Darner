@@ -1096,6 +1096,7 @@
         "preload.resume": "繼續之前的預先載入",
         "preload.resume_pipelines": "繼續：此前剩餘 {0} 個管線",
         "preload.resume_shaders": "繼續：此前剩餘 {0} 個著色器",
+        "preload.beside.started": "使用已有的著色器啟動。更新帶來的新著色器會在遊戲過程中產生，並在之後的啟動中使用。",
         "preload.start.play_now": "預先載入在 {0} 分鐘後停止以開始遊玩。已產生的內容會保留，下次預先載入會從那裡繼續。正在啟動遊戲。",
         "preload.start.quit": "預先載入已停止，已產生的內容會保留。不啟動遊戲。",
         "setting.alpha_transmission.about": "光線穿透薄表面（樹葉、布料）的品質。",

@@ -1094,6 +1094,7 @@
         "preload.resume": "ripresa di un precaricamento precedente",
         "preload.resume_pipelines": "ripresa: restavano {0} pipeline",
         "preload.resume_shaders": "ripresa: restavano {0} shader",
+        "preload.beside.started": "Avvio con gli shader già presenti. Quelli nuovi dell'aggiornamento vengono creati mentre giochi e usati in un avvio successivo.",
         "preload.start.play_now": "Il precaricamento è stato fermato per giocare dopo {0} min; ciò che ha creato resta, e il prossimo precaricamento riprende da lì. Avvio del gioco.",
         "preload.start.quit": "Il precaricamento è stato fermato; ciò che ha creato resta. Il gioco non viene avviato.",
         "setting.alpha_transmission.about": "Qualità della luce attraverso superfici sottili (foglie, tessuto).",

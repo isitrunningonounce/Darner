@@ -1134,6 +1134,7 @@
         "preload.resume": "resuming an earlier preload",
         "preload.resume_pipelines": "resuming: {0} pipelines were left",
         "preload.resume_shaders": "resuming: {0} shaders were left",
+        "preload.beside.started": "Starting with the shaders you already have. The update's new ones are made while you play and used at a later start.",
         "preload.start.play_now": "The preload was stopped to play after {0} min; what it made is kept, and the next preload goes on from there. Starting the game.",
         "preload.start.quit": "The preload was stopped; what it made is kept. Not starting the game.",
         "setting.alpha_transmission.about": "Quality of light through thin surfaces (leaves, cloth).",

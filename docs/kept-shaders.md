@@ -17,6 +17,24 @@ What decides whether a kept shader is made again:
 A pipeline is made again when one of its shaders came out different, and all of them with a new
 graphics driver or card.
 
+## Starting after an update
+
+The game does not wait for what an update has made again. A finished preload names its translations
+in `shaders/settled-<id>.bin`. When the new set is not whole, the start runs with that older one,
+whose pipelines are still on the disk, and `darner preload --beside` makes the new set while the
+game is played: on one to three threads at idle priority, ended with the game, carried on at the
+next start (`logs/preload-beside.log`). The first start after it is whole uses it.
+
+Pipelines that use a program of ours that changed (`shaders/replace`) are made at that start all the
+same.
+
+The start preloads first when no older set fits: a first install, another card, driver or D3D12
+runtime, a changed translation setting, `PIPELINES` raised, or `OLDEST` in `revision.rs` raised.
+
+- `OLDEST`: raise it to `CONVERTER` when older translations no longer fit the layer (what they expect
+  bound changed), or have a fault no run should have. Every player then waits once.
+- `NOT_OLDER`: name a program whose older translation ends the game; it alone is made at the start.
+
 ## After a change of the converter
 
 The test `kept` in `crates/darner-shader` fails, because players would go on using what the old

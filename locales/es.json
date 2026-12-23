@@ -1095,6 +1095,7 @@
         "preload.resume": "se continúa una precarga anterior",
         "preload.resume_pipelines": "se continúa: quedaban {0} pipelines",
         "preload.resume_shaders": "se continúa: quedaban {0} shaders",
+        "preload.beside.started": "Se inicia con los shaders que ya tienes. Los nuevos de la actualización se crean mientras juegas y se usan en un inicio posterior.",
         "preload.start.play_now": "La precarga se detuvo para jugar tras {0} min; lo creado se conserva y la próxima precarga sigue desde ahí. Se inicia el juego.",
         "preload.start.quit": "La precarga se detuvo; lo creado se conserva. El juego no se inicia.",
         "setting.alpha_transmission.about": "Calidad de la luz a través de superficies finas (hojas, tela).",

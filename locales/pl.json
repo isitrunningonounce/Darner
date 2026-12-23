@@ -1093,6 +1093,7 @@
         "preload.resume": "wznowienie wcześniejszego wczytywania",
         "preload.resume_pipelines": "wznowienie: zostało {0} potoków",
         "preload.resume_shaders": "wznowienie: zostało {0} shaderów",
+        "preload.beside.started": "Gra startuje z shaderami, które już masz. Nowe z aktualizacji powstają podczas gry i zostaną użyte przy późniejszym uruchomieniu.",
         "preload.start.play_now": "Wczytywanie zatrzymano, by grać, po {0} min; to, co utworzyło, zostaje, a następne wczytywanie ruszy od tego miejsca. Gra startuje.",
         "preload.start.quit": "Wczytywanie zatrzymano; to, co utworzyło, zostaje. Gra nie startuje.",
         "setting.alpha_transmission.about": "Jakość światła przechodzącego przez cienkie powierzchnie (liście, tkaniny).",

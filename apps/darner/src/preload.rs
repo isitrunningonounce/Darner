@@ -36,6 +36,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use darner_gpu::pipeline::preload as pipelines;
 
+mod beside;
 mod schedule;
 pub(crate) mod start;
 
@@ -276,8 +277,11 @@ pub(crate) fn prepare_graphics(exe: Option<&Path>) {
 /// `exe` (its settings may name the pipelines' folder). `record`: the start asked for it
 /// (`preload::start`), and its mark is written when it ends whole; otherwise the mark is
 /// written for a preload of every pipeline (`--all`, or no list of used ones).
-pub(crate) fn run(exe: Option<&Path>, jobs: Option<usize>, used: bool, all: bool, record: bool) -> Result<()> {
+pub(crate) fn run(exe: Option<&Path>, jobs: Option<usize>, used: bool, all: bool, record: bool, beside: bool) -> Result<()> {
     let began = Instant::now();
+    if beside {
+        beside::end_with_the_game();
+    }
     prepare_graphics(exe);
     let dir = crate::run::pipelines_for(exe)?;
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -333,6 +337,7 @@ pub(crate) fn run(exe: Option<&Path>, jobs: Option<usize>, used: bool, all: bool
         crate::preload_resume::clear(mark);
         // The first play session can supply the list for the next start.
         if !entries.is_empty() {
+            beside::keep_set(&dir);
             start::write_mark(mark);
         }
     }

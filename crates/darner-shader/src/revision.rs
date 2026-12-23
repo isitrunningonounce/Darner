@@ -19,6 +19,15 @@ use std::sync::OnceLock;
 /// Every translation's number. Raised, all are made again.
 pub const CONVERTER: u32 = 1;
 
+/// The lowest [`CONVERTER`] whose finished translations a start may still run with while the new
+/// ones are made (`darner-gpu` `shader_cache::settled`). Raise it to [`CONVERTER`] when what a
+/// translation expects of the layer changes, or the older ones have a fault no run should have.
+pub const OLDEST: u32 = 1;
+
+/// Programs whose older translation no run uses, by the first 16 hex digits of their container's
+/// hash: those with a fault that ends the game or the driver.
+pub const NOT_OLDER: &[u64] = &[];
+
 /// `<hash> <number>` a line; `#` begins a comment.
 const PROGRAMS: &str = include_str!("../kept/programs.txt");
 

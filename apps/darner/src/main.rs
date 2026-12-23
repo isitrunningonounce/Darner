@@ -229,6 +229,9 @@ enum Command {
         /// Write the mark of a finished preload whatever the scope (the start's own preload).
         #[arg(long, hide = true)]
         record: bool,
+        /// Made while the game that started it is played: ends with it.
+        #[arg(long, hide = true)]
+        beside: bool,
         /// A child process: the list's numbers of the pipelines it makes.
         #[arg(long, hide = true, requires = "dir", conflicts_with_all = ["exe", "used", "all", "record"])]
         these: Option<String>,
@@ -503,9 +506,9 @@ fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
         }
         Command::ZipLogs => ziplogs::run(),
         Command::Profiles { data } => profile_pick::preview(&data),
-        Command::Preload { exe, jobs, used, all, record, these, dir } => match these {
+        Command::Preload { exe, jobs, used, all, record, beside, these, dir } => match these {
             Some(these) => preload::child_process(&preload::child_dir(dir)?, &these),
-            None => preload::run(exe.as_deref(), jobs.map(std::num::NonZeroUsize::get), used, all, record),
+            None => preload::run(exe.as_deref(), jobs.map(std::num::NonZeroUsize::get), used, all, record, beside),
         },
         Command::ClearShaders { exe } => preload::start::clear_shaders(exe.as_deref()),
         Command::GetDlss => sdk_offer::get_dlss(),

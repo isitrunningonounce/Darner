@@ -1097,6 +1097,7 @@
         "preload.resume": "继续之前的预编译",
         "preload.resume_pipelines": "继续：此前剩余 {0} 条管线",
         "preload.resume_shaders": "继续：此前剩余 {0} 个着色器",
+        "preload.beside.started": "使用已有的着色器启动。更新带来的新着色器会在游戏过程中生成，并在之后的启动中使用。",
         "preload.start.play_now": "预编译运行 {0} 分钟后停止。已生成的缓存会保留，下次可以继续编译。即将启动游戏。",
         "preload.start.quit": "预编译已停止，已生成的缓存会保留。本次退出。",
         "setting.alpha_transmission.about": "光线穿透薄表面（树叶、布料）的品质。",

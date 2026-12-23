@@ -1091,6 +1091,7 @@
         "preload.resume": "navazuji na předchozí předkompilaci",
         "preload.resume_pipelines": "pokračuji, zbývá sestavit pipeline: {0}",
         "preload.resume_shaders": "pokračuji v překladu. Počet zbývajících shaderů: {0}",
+        "preload.beside.started": "Hra se spouští se shadery, které už máte. Nové z aktualizace vznikají během hraní a použijí se při některém dalším spuštění.",
         "preload.start.play_now": "Předkompilace se přerušila po {0} min. Hotové výsledky zůstanou uložené a příští předkompilace na ně naváže. Spouštím hru.",
         "preload.start.quit": "Předkompilace se ukončila. Hotové výsledky zůstanou uložené. Hra se nespustí.",
         "setting.alpha_transmission.about": "Kvalita průchodu světla tenkými povrchy, například listím nebo látkou.",
