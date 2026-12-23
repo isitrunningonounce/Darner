@@ -11,7 +11,8 @@
 //!
 //! What is done is kept: `warm-done.txt` names the pipelines made with what
 //! each was made for (`darner_gpu::pipeline::preload::made_for`: the card, its
-//! driver and the translations of the pipeline's own shaders), so a preload
+//! driver and the pipeline's own shaders, as translated and with our own code
+//! where that replaces one), so a preload
 //! stopped half way goes on from there, and one after an update makes again
 //! only the pipelines whose shaders it translates otherwise.
 //!

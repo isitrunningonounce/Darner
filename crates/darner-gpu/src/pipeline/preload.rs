@@ -67,13 +67,19 @@ pub type Made = HashMap<u64, [u8; 16]>;
 
 /// A hash of all a translation gives the host for one shader: its code and what the
 /// host's root signature is made from. Two translators that give the same have
-/// the same pipelines and blobs (`super::blobs::name` hashes the code).
-fn made_hash(shader: darner_shader::emit::HostShader) -> [u8; 16] {
+/// the same pipelines and blobs (`super::blobs::name` hashes the code). With our own code for
+/// the program (`replaced`, `shader_replace::content`) that is what the pipeline is made of:
+/// without it in the hash, an update that changed only that code left the marks, and the
+/// pipelines were compiled in play. One without such code keeps the marks it had.
+fn made_hash(shader: darner_shader::emit::HostShader, replaced: Option<[u8; 32]>) -> [u8; 16] {
     let mut h = blake3::Hasher::new();
     h.update(&(shader.dxil.len() as u64).to_le_bytes());
     h.update(&shader.dxil);
     let rest = darner_shader::emit::HostShader { dxil: Vec::new(), ..shader };
     h.update(format!("{rest:?}").as_bytes());
+    if let Some(replaced) = replaced {
+        h.update(&replaced);
+    }
     h.finalize().as_bytes()[..16].try_into().expect("16 bytes")
 }
 
@@ -304,7 +310,7 @@ pub fn translate(dir: &Path, threads: usize, slot: impl Fn(usize, usize, &dyn Fn
                         // The translation depends on the host's view heap (`probe_view_limit`).
                         crate::descriptor::host::probe_view_limit();
                         crate::shader_cache::host_shader(&container)
-                            .map(|shader| made.lock().unwrap_or_else(|e| e.into_inner()).insert(short, made_hash(shader)))
+                            .map(|shader| made.lock().unwrap_or_else(|e| e.into_inner()).insert(short, made_hash(shader, crate::shader_replace::content(&container))))
                             .is_ok()
                     });
                     failed.fetch_add(usize::from(!ok), Ordering::Relaxed);

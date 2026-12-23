@@ -766,6 +766,14 @@ pub(crate) fn waiting_for_play() -> u64 {
     rest::others(WAITING.load(Ordering::Relaxed))
 }
 
+/// Pipelines a draw or dispatch has asked for in this run: the card memory in no pool of ours
+/// seems to grow with each (2026-12-23, `crate::hostmem`).
+static FIRST_ASKED: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn first_asked() -> u64 {
+    FIRST_ASKED.load(Ordering::Relaxed)
+}
+
 /// The host pipeline if it is made (or is made within the frame's budget);
 /// queues it on first use.
 pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
@@ -773,6 +781,7 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     if p.asked.load(Ordering::Relaxed) == u64::MAX
         && p.asked.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed).is_ok()
     {
+        FIRST_ASKED.fetch_add(1, Ordering::Relaxed);
         if let Some(base) = &p.base {
             // The next start makes the variant with its pipeline ([`listed`]).
             super::created::note_quad(&base.key);

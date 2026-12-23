@@ -310,6 +310,37 @@ pub(crate) fn replaces(container: &[u8]) -> bool {
     STAGES.iter().any(|s| entry(&hash[..16], s.0).is_some_and(|f| !rooted_wanted() || f.rooted.is_none()))
 }
 
+/// What identifies the folder's code for the program of `container`, every variant of it, for
+/// the preload's marks (`pipeline::preload::made_for`); `None` for one it has no file for.
+/// Which variant a run uses follows from the card, which the marks name too.
+pub(crate) fn content(container: &[u8]) -> Option<[u8; 32]> {
+    let hash = blake3::hash(container).to_hex();
+    let hash = ReplacementHash::parse(&hash[..16])?;
+    let file = STAGES.iter().find_map(|s| files().get(&(hash, s.0)))?;
+    let mut of = blake3::Hasher::new();
+    file.hash_into(&mut of);
+    Some(*of.finalize().as_bytes())
+}
+
+impl File {
+    /// Its code and its variants', for [`content`].
+    fn hash_into(&self, of: &mut blake3::Hasher) {
+        of.update(&(self.bytes.len() as u64).to_le_bytes());
+        of.update(&self.bytes);
+        for variant in [&self.wide, &self.od, &self.no_rays] {
+            of.update(&[u8::from(variant.is_some())]);
+            if let Some(file) = variant {
+                file.hash_into(of);
+            }
+        }
+        of.update(&[u8::from(self.rooted.is_some())]);
+        if let Some(rooted) = &self.rooted {
+            of.update(format!("{:?}", rooted.roots).as_bytes());
+            rooted.file.hash_into(of);
+        }
+    }
+}
+
 /// `DARNER_ROOT_REPLACED` (on; `0` off), where the translator binds both constants and lists as
 /// root constant buffers (`DARNER_ROOT_CONSTANTS`, `DARNER_ROOT_LISTS`): the replacements that
 /// have one use their variant that reads its tables through them. No translation reads it (not
@@ -1905,6 +1936,23 @@ mod rooted_tests {
         traces.no_rays = Some(Box::new(file("misses", Vec::new())));
         assert_eq!(for_host(&traces, false).unwrap().path, Path::new("misses"));
         assert_eq!(for_host(&traces, true).unwrap().path, Path::new("traces"));
+    }
+
+    #[test]
+    fn a_change_of_any_variant_changes_what_identifies_the_code() {
+        let of = |f: &File| {
+            let mut h = blake3::Hasher::new();
+            f.hash_into(&mut h);
+            h.finalize()
+        };
+        let mut f = file("a", Vec::new());
+        let plain = of(&f);
+        assert_eq!(plain, of(&file("elsewhere", Vec::new())), "not where it lies");
+        f.wide = Some(Box::new(file("wide", Vec::new())));
+        let wide = of(&f);
+        assert_ne!(plain, wide);
+        f.wide.as_mut().unwrap().bytes.push(1);
+        assert_ne!(wide, of(&f));
     }
 
     /// Every program that traces says so in a `.views` file: the build then makes it once more
