@@ -1,5 +1,7 @@
 //! Rows of the menu that are settings of this program (`crate::settings`): Darner keeps them in the menu's own file, here they are in `settings.ini`
 //! with all the others. A row whose setting this program gets later is found by its name.
+use larp_game::settings::Setting;
+
 use crate::settings::{self, Shown};
 
 /// Rows by Darner's name for them, and the setting where it has another one here.
@@ -11,7 +13,8 @@ fn name(row: &str) -> &str {
 
 /// Whether some row of the menu's start options is this setting.
 pub(crate) fn has_row(setting: &str) -> bool {
-    NAMES.iter().any(|(_, name)| *name == setting) || super::super::extra::STARTS.iter().any(|o| o.key == setting)
+    // (The first row of the card for DLSS 5 is this one.)
+    setting == "neural_rendering" || NAMES.iter().any(|(_, name)| *name == setting) || super::super::extra::STARTS.iter().any(|o| o.key == setting)
 }
 
 fn shown(row: &str) -> Option<Shown> {
@@ -19,42 +22,64 @@ fn shown(row: &str) -> Option<Shown> {
     settings::shown().into_iter().find(|o| o.def.key == name)
 }
 
-/// The setting's word for a value of the row.
-fn word(row: &str, value: &str) -> String {
-    match (row, value) {
-        ("panel_corner", "top-left") => "left".into(),
-        ("panel_corner", "top-right") => "right".into(),
-        ("panel_scale", _) => format!("{value}%"),
-        (_, "0") => "off".into(),
-        (_, "1") => "on".into(),
-        _ => value.into(),
+/// Values of rows that the settings have by another word.
+const WORDS: &[(&str, &str, &str)] = &[
+    ("panel_corner", "top-left", "left"),
+    ("panel_corner", "top-right", "right"),
+    ("weather", "classic", "varied"),
+    ("leave_out", "", "run"),
+    ("mip_bias", "", "off"),
+];
+
+/// Which of the setting's choices a value of the row is; the inner nothing: none, so that it is what it is by itself. Nothing: there is no such choice.
+fn choice(row: &str, value: &str, of: &Setting) -> Option<Option<usize>> {
+    let find = |word: &str| of.choices.iter().position(|c| c.text.eq_ignore_ascii_case(word));
+    let word = WORDS.iter().find(|(r, v, _)| (*r, *v) == (row, value)).map_or(value, |(.., word)| word);
+    if row == "leave_out" && !value.is_empty() {
+        return find("left out").map(Some);
     }
+    if let Some(i) = find(word).or_else(|| find(&format!("{word}%"))) {
+        return Some(Some(i));
+    }
+    if matches!(word, "" | "default") {
+        return Some(None);
+    }
+    let switch = match word {
+        "0" => find("off"),
+        "1" => find("on"),
+        _ => None,
+    };
+    let number = || {
+        let n = word.parse::<f64>().ok()?;
+        of.choices.iter().position(|c| (c.value - n).abs() < 1e-6)
+    };
+    // (An offset of nought is what the game has: the same as off.)
+    switch.or_else(number).map(Some)
 }
 
 /// Which of the row's `values` counts now. Nothing: it is no setting of this program.
 pub(crate) fn now(row: &str, values: &[(&str, &str)]) -> Option<usize> {
     let o = shown(row)?;
-    let is = match (&o.fixed, o.pick) {
-        (Some((value, _)), _) => value.clone(),
-        (None, Some(pick)) => o.def.choices[pick].text.to_owned(),
-        (None, None) => o.usual.clone(),
+    let place = |word: &str| o.def.choices.iter().position(|c| c.text.eq_ignore_ascii_case(word));
+    let pick = match &o.fixed {
+        Some((value, _)) => place(value),
+        None => o.pick,
     };
-    // (Of a size between the row's the nearest.)
-    let number = |text: &str| text.trim_end_matches('%').parse::<f32>().ok();
+    let of = |pick: Option<usize>| values.iter().position(|(value, _)| choice(row, value, o.def) == Some(pick));
+    // (Of a value between the row's the nearest.)
     let nearest = || {
-        let is = number(&is)?;
-        let far = |value: &str| number(value).map_or(f32::MAX, |n| (n - is).abs());
+        let is = o.def.choices[pick.or_else(|| place(&o.usual))?].value;
+        let far = |value: &str| choice(row, value, o.def).flatten().map_or(f64::MAX, |i| (o.def.choices[i].value - is).abs());
         (0..values.len()).min_by(|&a, &b| far(values[a].0).total_cmp(&far(values[b].0)))
     };
-    Some(values.iter().position(|(value, _)| word(row, value).eq_ignore_ascii_case(&is)).or_else(nearest).unwrap_or(0))
+    Some(of(pick).or_else(|| of(Some(place(&o.usual)?))).or_else(nearest).unwrap_or(0))
 }
 
 /// The player chose one of the row's values. Nothing: it is no setting of this program.
 pub(crate) fn set(row: &str, value: &str) -> Option<Result<(), String>> {
     let o = shown(row)?;
-    let word = word(row, value);
-    Some(match o.def.choices.iter().position(|c| c.text.eq_ignore_ascii_case(&word)) {
-        Some(pick) => settings::choose(o.def.key, Some(pick)),
+    Some(match choice(row, value, o.def) {
+        Some(pick) => settings::choose(o.def.key, pick),
         None => Err(super::ready::NO_VALUE.into()),
     })
 }
@@ -67,4 +92,24 @@ pub(crate) fn is(row: &str) -> bool {
 /// An environment variable says what it is.
 pub(crate) fn fixed(row: &str) -> bool {
     shown(row).is_some_and(|o| o.fixed.is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_value_of_a_row_is_a_choice_of_its_setting() {
+        for row in super::super::super::extra::STARTS {
+            let Some(of) = larp_game::settings::SETTINGS.iter().find(|s| s.key == name(row.key)) else { continue };
+            let missing: Vec<_> = row.values.iter().map(|v| v.0).filter(|v| choice(row.key, v, of).is_none()).collect();
+            let known: &[&str] = match row.key {
+                "panel_corner" => &["bottom-left", "bottom-right"],
+                "sharpener" => &["nis"],
+                "hw_rt_host" => &["inplace"],
+                _ => &[],
+            };
+            assert_eq!(missing, known, "{}", row.key);
+        }
+    }
 }

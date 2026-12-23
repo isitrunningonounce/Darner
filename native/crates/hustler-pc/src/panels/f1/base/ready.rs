@@ -6,18 +6,31 @@ pub(crate) const LATER: &str = "Not in this version yet.";
 pub(crate) const NO_VALUE: &str = "This version does not have that value yet.";
 
 use super::super::look::Item;
-use super::super::{State, extra, online};
+use super::super::{State, extra, lighting, online};
 
 /// Rows of the menu's own file that do what they say here: the menu's own, the figures of F9, and the mouse's.
 const WORKS: &[&str] =
-    &["perf_overlay", "panel_shown", "menu_layout", "menu_graphs", "picture_preset", "graphics_preset", "sensitivity", "invert_y", "vehicle_auto_center"];
+    &["perf_overlay", "panel_shown", "menu_layout", "menu_graphs", "picture_preset", "graphics_preset", "sensitivity", "invert_y", "vehicle_auto_center", "cutscene_gate"];
+
+/// Rows whose question this program does not have: what it always does.
+const ALWAYS: &[(&str, &str)] = &[
+    ("fg_backend", "The game's own window shows the generated pictures, at even times. NVIDIA's Streamline is not in this version."),
+    ("rain_range", "Always on: the fix is part of this version."),
+];
+
+/// Why a row of the menu's own file cannot be changed.
+fn why(row: &str) -> &'static str {
+    let always = ALWAYS.iter().find(|(of, _)| *of == row).map(|(_, why)| *why);
+    always.or_else(|| lighting::locked(row).then(|| lighting::locked_note(row).map(extra::name)).flatten()).unwrap_or(LATER)
+}
 
 /// Why a row does nothing in this program yet; none for one that works. The menu shows such a row dim, with this in place of its help, and changes
 /// nothing.
 pub(in crate::panels::f1) fn not_ready(s: &State, item: Item) -> Option<&'static str> {
     let ready = match item {
         Item::Opt(o) => s.opts[o].ready,
-        Item::Start(i) => start(extra::STARTS[i].key),
+        Item::Start(i) if !start(extra::STARTS[i].key) => return Some(why(extra::STARTS[i].key)),
+        Item::Start(_) | Item::Neural(_) => true,
         Item::Online(row) => return online::not_ready(row),
         Item::Bind(control) => super::mouse::there_is(super::mouse::CONTROLS[control].key),
         Item::Restart(which) => matches!(which, "look.restart" | "look.save_restart"),
@@ -30,5 +43,5 @@ pub(in crate::panels::f1) fn not_ready(s: &State, item: Item) -> Option<&'static
 
 /// The same for a row of the menu's own file.
 pub(in crate::panels::f1) fn start(row: &str) -> bool {
-    WORKS.contains(&row) || super::ours::is(row)
+    !lighting::locked(row) && (WORKS.contains(&row) || super::begin::has(row) || super::ours::is(row))
 }

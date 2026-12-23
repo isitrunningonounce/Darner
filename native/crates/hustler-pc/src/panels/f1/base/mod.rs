@@ -4,6 +4,7 @@
 //! names lead to the parts of this program that do the same; where there is none yet, the answer is what is true without it, and [`ready`] has
 //! the row say that it does nothing yet. As a part comes into this program, its stand-in here goes.
 #![allow(dead_code, reason = "a stand-in has the whole of what it stands for, and rows that are not ready yet use none of it")]
+pub(crate) mod begin;
 pub(crate) mod optimise;
 pub(crate) mod profiles;
 pub(crate) mod ready;
@@ -109,29 +110,7 @@ pub(crate) mod gpu {
             }
         }
 
-        pub(crate) mod neural {
-            #[derive(Clone, Copy, Debug, PartialEq)]
-            pub(crate) struct Options {
-                pub(crate) enabled: bool,
-                pub(crate) preset: u32,
-                pub(crate) style: u32,
-                pub(crate) intensity: f32,
-                pub(crate) tone: f32,
-                pub(crate) structure: f32,
-                pub(crate) skin: f32,
-                pub(crate) mask: bool,
-                pub(crate) ui: bool,
-            }
-
-            pub(crate) const DEFAULTS: Options =
-                Options { enabled: false, preset: 0, style: 1, intensity: 1.0, tone: 1.0, structure: 1.0, skin: -1.0, mask: false, ui: false };
-
-            pub(crate) fn configure(_: Options) {}
-
-            pub(crate) fn status() -> String {
-                super::super::super::ready::LATER.into()
-            }
-        }
+        pub(crate) use crate::render::neural;
     }
 
     pub(crate) mod slfg {

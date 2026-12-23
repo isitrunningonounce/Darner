@@ -74,6 +74,42 @@ pub(super) fn lost() {
     }
 }
 
+/// How the model works, as Darner's menu has it (`skin` below nought: as the model likes).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Options {
+    pub(crate) preset: u32,
+    pub(crate) style: u32,
+    pub(crate) intensity: f32,
+    pub(crate) tone: f32,
+    pub(crate) structure: f32,
+    pub(crate) skin: f32,
+    pub(crate) mask: bool,
+    pub(crate) ui: bool,
+}
+
+pub(crate) const DEFAULTS: Options = Options { preset: 0, style: 1, intensity: 1.0, tone: 1.0, structure: 1.0, skin: -1.0, mask: false, ui: false };
+static OPTIONS: Mutex<Options> = Mutex::new(DEFAULTS);
+
+/// They count from the next frame on. (With another preset the model is made anew.)
+pub(crate) fn configure(options: Options) {
+    let before = std::mem::replace(&mut *held(&OPTIONS), options);
+    if before.preset != options.preset {
+        EPOCH.fetch_add(1, Relaxed);
+        NO_USE.store(false, Relaxed);
+    }
+}
+
+/// What it does now, for the menu.
+pub(crate) fn status() -> String {
+    if !ASKED.load(Relaxed) {
+        return "DLSS 5 is off".into();
+    }
+    match held(&SESSION).told.last.as_str() {
+        "" => "DLSS 5: no frame yet".into(),
+        state => format!("DLSS 5: {state}"),
+    }
+}
+
 /// The driver's part of NGX, whether or not that has an upscaler for this card, and its function that says what it can do.
 static CORE: OnceLock<(Ngx, GetParams)> = OnceLock::new();
 
@@ -324,13 +360,14 @@ impl Feature {
             return Err(format!("no parameters ({said:#x})"));
         }
         let map = Map(params);
+        let preset = held(&OPTIONS).preset;
         for name in [c"Width", c"OutWidth", c"DLSSNR.Width", c"DLSSNR.InputWidth", c"DLSSNR.OutputWidth", c"DLSSNR.Output.Width"] {
             map.u32(name, width);
         }
         for name in [c"Height", c"OutHeight", c"DLSSNR.Height", c"DLSSNR.InputHeight", c"DLSSNR.OutputHeight", c"DLSSNR.Output.Height"] {
             map.u32(name, height);
         }
-        for (name, value) in [(c"CreationNodeMask", 1), (c"VisibilityNodeMask", 1), (c"DLSSNR.Upscaling", 0), (c"DLSSNR.Hint.Render.Preset", 0)] {
+        for (name, value) in [(c"CreationNodeMask", 1), (c"VisibilityNodeMask", 1), (c"DLSSNR.Upscaling", 0), (c"DLSSNR.Hint.Render.Preset", preset)] {
             map.u32(name, value);
         }
         map.f32(c"DLSSNR.Scale", 1.0);
@@ -368,15 +405,16 @@ impl Feature {
                 map.u32(name, value);
             }
         }
+        let how = *held(&OPTIONS);
         let or_one = |v: f32| if v == 0.0 { 1.0 } else { v };
         for (name, value) in [
             (c"DLSSNR.MVecScaleX", or_one(said.vectors_scale[0])),
             (c"DLSSNR.MVecScaleY", or_one(said.vectors_scale[1])),
             (c"DLSSNR.ScalingRatio", size[0] as f32 / said.render[0].max(1) as f32),
-            (c"DLSSNR.Intensity", 1.0),
-            (c"DLSSNR.LocalToneStrength", 1.0),
-            (c"DLSSNR.LocalStructureStrength", 1.0),
-            (c"DLSSNR.SkinStructureStrength", -1.0),
+            (c"DLSSNR.Intensity", how.intensity),
+            (c"DLSSNR.LocalToneStrength", how.tone),
+            (c"DLSSNR.LocalStructureStrength", how.structure),
+            (c"DLSSNR.SkinStructureStrength", how.skin),
         ] {
             map.f32(name, value);
         }
@@ -384,9 +422,9 @@ impl Feature {
             (c"DLSSNR.Enabled", 1),
             (c"DLSSNR.Reset", reset.into()),
             (c"DLSSNR.DepthInverted", said.inverted.into()),
-            (c"DLSSNR.Style", 1),
-            (c"DLSSNR.UseAutoMask", 0),
-            (c"DLSSNR.UICorrection", 0),
+            (c"DLSSNR.Style", how.style),
+            (c"DLSSNR.UseAutoMask", how.mask.into()),
+            (c"DLSSNR.UICorrection", how.ui.into()),
         ] {
             map.u32(name, value);
         }

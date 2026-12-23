@@ -74,6 +74,24 @@ pub(super) fn give_up(why: String) {
     let _ = GAVE_UP.set(why);
 }
 
+/// None are made while a cutscene plays, if the player wants that.
+static NOT_IN_CUTSCENES: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn rest_in_cutscenes(on: bool) {
+    NOT_IN_CUTSCENES.store(on, Relaxed);
+}
+
+/// What it does now, for the menu.
+pub(crate) fn status() -> String {
+    match (asked(), wanted()) {
+        ((0, _), _) => "Frame generation is off".into(),
+        (_, Ok(0)) => "Frame generation rests while a cutscene plays".into(),
+        ((asked, _), Ok(made)) if made < asked => format!("Frame generation: {}x, the most this card does here", made + 1),
+        (_, Ok(made)) => format!("Frame generation: {}x", made + 1),
+        (_, Err(why)) => format!("No frame generation: {why}"),
+    }
+}
+
 /// What the player asks for.
 pub(super) fn asked() -> (u32, Generator) {
     (ASKED.load(Relaxed), generator())
@@ -83,6 +101,9 @@ pub(super) fn asked() -> (u32, Generator) {
 pub(super) fn wanted() -> Result<u32, String> {
     if let Some(why) = GAVE_UP.get() {
         return Err(why.clone());
+    }
+    if ASKED.load(Relaxed) > 0 && NOT_IN_CUTSCENES.load(Relaxed) && crate::trainer::cutscene_plays() {
+        return Ok(0);
     }
     let nobody = Err("DLSS does not make the engine's picture as large as the screen, and what is needed of a frame comes from there".to_owned());
     allowed(asked(), OFFERED.get().unwrap_or(&nobody))

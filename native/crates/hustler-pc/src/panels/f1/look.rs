@@ -1247,6 +1247,16 @@ fn t_section(title: &'static str) -> &'static str {
     t(title)
 }
 
+/// Every row that does nothing here: its page, its name and why.
+#[cfg(test)]
+pub(super) fn dim_rows(s: &State) -> Vec<(String, String, &'static str)> {
+    let of = |tab: &Tab| -> Vec<_> {
+        let items = tab.sections.iter().flat_map(|section| &section.items);
+        items.filter_map(|&item| Some((t(tab.name).to_owned(), label_of(s, item), not_ready(s, item)?))).collect()
+    };
+    tabs(s).iter().flat_map(of).collect()
+}
+
 /// A row's name as the list shows it (for the search).
 fn label_of(s: &State, item: Item) -> String {
     match item {

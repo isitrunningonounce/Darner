@@ -75,6 +75,9 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     let before = extra::current(state().as_ref().unwrap(), row);
     extra::set(state().as_mut().unwrap(), row, 1 - before);
     assert_eq!(extra::current(state().as_ref().unwrap(), row), 1 - before);
+    for (page, row, why) in look::dim_rows(state().as_ref().unwrap()) {
+        println!("dim: {page} / {row}: {why}");
+    }
     // A row nothing answers says so and stays as it is.
     let trainer = look::Item::Trainer(0);
     assert!(base::ready::not_ready(state().as_ref().unwrap(), trainer).is_some());

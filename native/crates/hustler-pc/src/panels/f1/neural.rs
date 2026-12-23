@@ -74,10 +74,17 @@ fn choices(k: &str) -> Vec<String> {
         }
     }
 }
+/// Whether it is on is a setting of this program (`neural_rendering`); the rest is in `dlss5.ini`, as Darner has it.
+const ENABLED: &str = "neural_rendering";
+fn enabled() -> usize {
+    crate::settings::shown().iter().find(|o| o.def.key == ENABLED).map_or(0, |o| match &o.fixed {
+        Some((value, _)) => usize::from(value == "on"),
+        None => o.pick.unwrap_or(0),
+    })
+}
 fn get(o: Options, k: &str) -> usize {
     let level = |v: f32| (v * 20.).round() as usize;
     match k {
-        "enabled" => o.enabled as usize,
         "preset" => o.preset as usize,
         "style" => o.style as usize,
         "intensity" => level(o.intensity),
@@ -101,7 +108,7 @@ fn put(o: &mut Options, k: &str, i: usize) -> bool {
     }
     let v = i as f32 / 20.;
     match k {
-        "enabled" => o.enabled = i == 1,
+        "enabled" => {}
         "preset" => o.preset = i as u32,
         "style" => o.style = i as u32,
         "intensity" => o.intensity = v,
@@ -125,12 +132,13 @@ pub(super) fn row(key: &str) -> Row {
     let o = *CURRENT.lock().unwrap_or_else(|e| e.into_inner());
     Row {
         values: choices(key),
-        at: get(o, key),
+        at: if key == "enabled" { enabled() } else { get(o, key) },
         help: ROWS[idx(key)].2.into(),
     }
 }
 fn encode(o: Options) -> String {
     rows()
+        .filter(|k| *k != "enabled")
         .map(|k| format!("{k} = {}\n", choices(k)[get(o, k)]))
         .collect()
 }
@@ -157,6 +165,9 @@ pub(super) fn load(path: &Path) {
     nr::configure(o);
 }
 pub(super) fn set(path: &Path, key: &str, index: Option<usize>) -> Result<(), String> {
+    if key == "enabled" {
+        return crate::settings::choose(ENABLED, index);
+    }
     let mut guard = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
     let mut o = *guard;
     if !put(&mut o, key, index.unwrap_or_else(|| get(DEFAULTS, key))) {
@@ -170,7 +181,7 @@ pub(super) fn set(path: &Path, key: &str, index: Option<usize>) -> Result<(), St
 }
 #[test]
 fn every_neural_choice_round_trips() {
-    for k in rows() {
+    for k in rows().filter(|k| *k != "enabled") {
         for i in 0..choices(k).len() {
             let mut o = DEFAULTS;
             assert!(put(&mut o, k, i));

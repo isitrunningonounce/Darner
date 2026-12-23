@@ -127,6 +127,7 @@ pub(crate) fn load(path: PathBuf) {
     i18n::initialize(menu_value(&path, "language").as_deref());
     neural::load(&path);
     trainer::load(&path);
+    base::begin::rows(&path);
     // The console it is counts from the start on.
     let outside = std::env::var_os("LARP_CONSOLE").is_some_and(|which| !which.is_empty()) && !by_menu("LARP_CONSOLE");
     CONSOLE_FROM_COMMAND_LINE.store(outside, Ordering::Relaxed);
@@ -199,9 +200,12 @@ fn display_choice(target: Target, text: &str) -> String {
     i18n::lookup(&key).unwrap_or(text).to_owned()
 }
 
-/// (What stands beside an option of Darner's own: nothing here has such a line yet.)
-fn ours_status(_: Target) -> String {
-    String::new()
+/// What stands beside an option of Darner's own: what it does now, where this program can say so.
+fn ours_status(target: Target) -> String {
+    match target {
+        Target::FrameGeneration | Target::FrameGenerator => crate::render::generate::status(),
+        _ => String::new(),
+    }
 }
 
 fn menu_path(settings: &Path) -> PathBuf {
