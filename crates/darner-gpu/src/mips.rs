@@ -1717,7 +1717,7 @@ impl Store {
         self.limit = kept_limit(Some(f.target()), kept_cap());
         self.trim_to_limit(frame);
         let going: u64 = self.going.iter().map(|g| g.2).sum();
-        let asked = f.used.saturating_add(f.reserve()).saturating_sub(f.target());
+        let asked = f.free_asked();
         if asked == 0 {
             return;
         }
@@ -1757,6 +1757,13 @@ impl Store {
                 self.dropped(frame, name);
             }
         }
+    }
+
+    /// Takes the heaps that hold a kept texture out of `heaps`.
+    fn leave_kept(&self, heaps: &mut Vec<u64>) {
+        let with: BTreeSet<u64> =
+            self.kept.values().filter_map(|name| self.by_name.get(name)).map(|s| s.hosted.heap()).collect();
+        heaps.retain(|heap| !with.contains(heap));
     }
 
     /// `name`'s texture, out of [`Store::kept`] already, leaves the store
@@ -1914,7 +1921,8 @@ fn pass_now(frame: u64, next: u64, over: bool, waiting: impl FnOnce() -> bool) -
 // A heap of the host textures' pools goes back to the system only when it is
 // empty (`crate::texheap`), and a few long-lived textures keep one of 64 MB:
 // minutes after a load a quarter of the heaps held 1 to 19 MB. So while the
-// card's use is past its target and there is that much to gain, the textures
+// card's use with its reserve is past the target (the line the store's trim
+// goes by, [`Packing`]) and there is that much to gain, the textures
 // of the heaps that hold least go to free space of fuller heaps, a few at a
 // time: kept ones leave the store, shown ones are copied on the card into a
 // texture placed there, which every handle showing them shows from then on
@@ -1944,6 +1952,30 @@ const PASS_FRAMES: u64 = 4;
 const IDLE_FRAMES: u64 = 120;
 /// The most frames a pass that is due waits for a submission with nothing to drain.
 const PUT_OFF_FRAMES: u64 = 4;
+
+/// What a pass of [`compact`] may do by the card's figures. The line is the
+/// one [`Store::trim`] goes by (`Figures::free_asked`), and a heap given back
+/// takes as much off what the trim asks for as off the free space it has, so
+/// a pass moves the trim no nearer to a drop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Packing {
+    /// Room enough: nothing.
+    No,
+    /// Within the reserve of the target. The trim still keeps textures there,
+    /// so a heap that holds a kept one is left alone, and the bytes that a
+    /// move takes twice until its lists have finished count as going.
+    Early,
+    /// Past the target: the kept textures of the heaps go too.
+    Full,
+}
+
+fn packing(f: Option<crate::cardmem::Figures>) -> Packing {
+    match f {
+        Some(f) if f.used > f.target() => Packing::Full,
+        Some(f) if f.free_asked() > 0 => Packing::Early,
+        _ => Packing::No,
+    }
+}
 
 /// When [`compact`] looks again, and how many of the textures it would move
 /// first found no room (it starts behind them, so that they do not keep the
@@ -2039,7 +2071,8 @@ fn compact(m: &mut Mips) {
         return;
     }
     m.compaction.next = frame + PASS_FRAMES;
-    if !crate::cardmem::figures().is_some_and(|f| f.used > f.target()) {
+    let packing = packing(crate::cardmem::figures());
+    if packing == Packing::No {
         return;
     }
     let Some([heaps, taken]) = crate::texheap::bytes() else { return };
@@ -2047,10 +2080,15 @@ fn compact(m: &mut Mips) {
     if heaps.saturating_sub(taken) < SLACK_HEAPS * crate::texheap::BLOCK {
         return;
     }
-    let Some((sparse, room)) = crate::texheap::sparse(SPARSE_MILLI, SPARSE_HEAPS) else { return };
+    let Some((mut sparse, room)) = crate::texheap::sparse(SPARSE_MILLI, SPARSE_HEAPS) else { return };
+    if packing == Packing::Early {
+        m.store.leave_kept(&mut sparse);
+    }
     let Some(host) = crate::host::host().filter(|_| room > 0 && !sparse.is_empty()) else { return };
     let _zone = darner_tracy::zone!("mips: textures out of nearly empty heaps");
-    m.store.drop_from(frame, &sparse);
+    if packing == Packing::Full {
+        m.store.drop_from(frame, &sparse);
+    }
     let mut order = movables(m, &sparse);
     if order.is_empty() {
         return;
@@ -2074,6 +2112,10 @@ fn compact(m: &mut Mips) {
     }
     m.compaction.behind = if refused > 0 { start + refused } else { 0 };
     if moved > 0 {
+        // (With nothing kept the trim does not look, and nothing takes them out again.)
+        if packing == Packing::Early && !m.store.kept.is_empty() {
+            m.store.going.push_back((crate::host::started(), frame, bytes));
+        }
         m.compaction.next = frame + PASS_FRAMES;
         crate::cardmem::add(crate::cardmem::MOVED, moved as u64);
         crate::cardmem::add(crate::cardmem::MOVED_BYTES, bytes);

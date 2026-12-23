@@ -58,7 +58,8 @@
 //! The R11G11B10 textures (the scene's light, of this frame and the last)
 //! overlap nothing where the card has room for that ([`room_apart`]): a later
 //! pass that takes the same pages leaves nothing of a picture the title still
-//! reads. Without room they share as the others do.
+//! reads. Without room they share as the others do. On a budget between the
+//! two under which the pool shares, both rooms are smaller ([`room_most`]).
 //!
 //! Sharing is for a card that has no room for a host copy each
 //! (`crate::cardmem::share_pool`); with room, nothing here is used.
@@ -411,9 +412,23 @@ impl Room {
 
 /// [`Room::limits`]: a thirty-second of the budget, at most half the margin
 /// the layer keeps under it (`Figures::target`): a picture fault is less than
-/// a card over its budget. [`LIMITS_LEAST`] without figures.
+/// a card over its budget. No more than [`room_most`]. [`LIMITS_LEAST`]
+/// without figures.
 fn room_limits(memory: Option<crate::cardmem::Figures>) -> u64 {
-    memory.map_or(LIMITS_LEAST, |f| f.budget / 32)
+    memory.map_or(LIMITS_LEAST, |f| (f.budget / 32).min(room_most(f.budget)))
+}
+
+/// The most either room may be on a budget from `SHARE_UNDER` up to
+/// `SHARE_UNDER_TRIAL` of `crate::cardmem` (cards of 12 GB): a sixty-fourth of it, 160 to 192
+/// MiB. Sharing is expected to save about 750 MB there, and 512 MB is what
+/// takes such a card out of about half its moments over the budget: so what
+/// is given back stays under the 238 MB between. Both rooms are counted over
+/// the same layout, so the larger is all that is given back. The figures do
+/// not tell: the first layout is made before the world is on the card. On
+/// any other budget, no bound.
+fn room_most(budget: u64) -> u64 {
+    use crate::cardmem::{SHARE_UNDER, SHARE_UNDER_TRIAL};
+    if (SHARE_UNDER..SHARE_UNDER_TRIAL).contains(&budget) { budget / 64 } else { u64::MAX }
 }
 
 /// What the limits may take where the card's budget is not known: enough for
@@ -441,11 +456,12 @@ const APART_LEAST: u64 = 8 << 30;
 /// space the streamed textures are held at; and no more than a sixteenth of
 /// the budget, since the first layout is made before the world is on the card
 /// and nothing gives the bytes back. For that reason none under
-/// [`APART_LEAST`]; none without figures.
+/// [`APART_LEAST`], and no more than [`room_most`]; none without figures.
 fn room_apart(memory: Option<crate::cardmem::Figures>) -> u64 {
-    memory
-        .filter(|f| f.budget >= APART_LEAST)
-        .map_or(0, |f| f.target().saturating_sub(f.used).saturating_sub(f.reserve()).min(f.budget / 16))
+    memory.filter(|f| f.budget >= APART_LEAST).map_or(0, |f| {
+        let free = f.target().saturating_sub(f.used).saturating_sub(f.reserve());
+        free.min(f.budget / 16).min(room_most(f.budget))
+    })
 }
 
 /// A member's part of a physical page: which member, from and to in the page.
@@ -644,9 +660,10 @@ fn lay_out(
     if LAST_RULE.swap(rule as u8, Relaxed) != rule as u8 {
         let sizes: Vec<String> = made.iter().map(|(rule, one)| format!("{rule:?} {} MB", tops(&one.1) >> 20)).collect();
         tracing::info!(
-            "alias pool: layout {rule:?} taken, of {} (the limits may take {} MB over the first)",
+            "alias pool: layout {rule:?} taken, of {} (the limits may take {} MB over the first, the light apart {} MB)",
             sizes.join(", "),
             room.map_or(0, |r| r.limits) >> 20,
+            room.map_or(0, |r| r.apart) >> 20,
         );
     }
     let taken = made.iter().position(|m| m.0 == rule).unwrap_or(0);
@@ -775,7 +792,7 @@ pub(crate) fn report() {
 #[cfg(test)]
 mod overlap_tests {
     use super::{Packed, allowed_overlap, incompatible_float_alias, kept_apart, pack, room_apart, room_limits, shared_bytes, tops};
-    use super::{Room, Rule, choose};
+    use super::{Room, Rule, choose, room_most};
     use windows::Win32::Graphics::Direct3D12::*;
     use windows::Win32::Graphics::Dxgi::Common::*;
 
@@ -883,6 +900,33 @@ mod overlap_tests {
         assert_eq!(room_limits(Some(Figures { used: 5 << 30, ..card })), 160 * MIB);
         // Not known: enough for the shoreline's pair.
         assert_eq!(room_limits(None), 64 * MIB);
+    }
+
+    #[test]
+    fn a_card_of_12_gb_keeps_most_of_what_sharing_saves() {
+        use crate::cardmem::Figures;
+        // At the first layout: next to nothing on the card yet.
+        let rooms = |budget_mb: u64| {
+            let budget = budget_mb * MIB;
+            let room = Room::of(Some(Figures { system: budget, budget, used: 1 << 30 }));
+            (budget, room.limits, room.apart)
+        };
+        for mb in [10_240, 10_637, 11_264, 12_287] {
+            let (budget, limits, apart) = rooms(mb);
+            assert_eq!((limits, apart), (budget / 64, budget / 64), "{mb}");
+            assert!(750 * MIB - limits.max(apart) >= 512 * MIB, "{mb}");
+        }
+        // Every other budget: as without the bound.
+        for mb in [9_216, 10_239, 12_288, 15_200] {
+            let (budget, limits, apart) = rooms(mb);
+            assert_eq!((limits, apart), (budget / 32, budget / 16), "{mb}");
+            assert_eq!(room_most(budget), u64::MAX, "{mb}");
+        }
+        let (budget, limits, apart) = rooms(7_300);
+        assert_eq!((limits, apart), (budget / 32, 0));
+        // A card that is full already: nothing for the light, as before.
+        let full = Figures { system: 11 << 30, budget: 11 << 30, used: 11 << 30 };
+        assert_eq!(room_apart(Some(full)), 0);
     }
 
     #[test]

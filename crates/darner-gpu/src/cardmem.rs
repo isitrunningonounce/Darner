@@ -127,6 +127,15 @@ impl Figures {
     pub(crate) fn reserve(&self) -> u64 {
         (self.budget / 16).clamp(RESERVE_LEAST, RESERVE_MOST)
     }
+
+    /// The free space the streamed textures' heaps are asked to have now:
+    /// what the use with the [`Figures::reserve`] is over the target by; 0
+    /// while the card has that room of its own. From the same line on the
+    /// kept textures are trimmed and nearly empty heaps packed
+    /// (`crate::mips` `Store::trim`, `compact`).
+    pub(crate) fn free_asked(&self) -> u64 {
+        self.used.saturating_add(self.reserve()).saturating_sub(self.target())
+    }
 }
 
 /// The least margin between the budget and the target.
@@ -531,28 +540,105 @@ pub(crate) fn may_place(bytes: u64) -> bool {
 /// the memory, and with the stand-ins for traced light at work a GTX 1660
 /// Super's phone screen went black and red and green blocks came up
 /// (2026-12-17; `DARNER_ALIAS_SHARE=0` cleared both).
-/// `DARNER_ALIAS_SHARE=1` or `0` says it for the run, whatever the card.
+/// `DARNER_ALIAS_SHARE=1` or `0` says it for the run, whatever the card;
+/// `12` leaves it to the card and to ray tracing, with the budget under
+/// [`SHARE_UNDER_TRIAL`] (a trial for cards of 12 GB: it goes once measured).
 pub(crate) fn share_pool() -> bool {
-    static ASKED: std::sync::LazyLock<Option<bool>> =
-        std::sync::LazyLock::new(|| match std::env::var("DARNER_ALIAS_SHARE").as_deref() {
-            Ok("1") => Some(true),
-            Ok("0") => Some(false),
-            _ => None,
-        });
+    static ASKED: std::sync::LazyLock<Share> =
+        std::sync::LazyLock::new(|| Share::parse(std::env::var("DARNER_ALIAS_SHARE").ok().as_deref()));
     // By the first figures there are, and then for the run: the budget
     // moves while the title runs, and a pool laid out is not taken apart.
     static BY_BUDGET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    ASKED.unwrap_or_else(|| match BY_BUDGET.get() {
-        Some(&share) => share,
-        None => figures().is_some_and(|f| *BY_BUDGET.get_or_init(|| f.budget < SHARE_UNDER && !crate::rt_mode::off())),
-    })
+    match *ASKED {
+        Share::Always => true,
+        Share::Never => false,
+        Share::Under(limit) => match BY_BUDGET.get() {
+            Some(&share) => share,
+            None => figures()
+                .is_some_and(|f| *BY_BUDGET.get_or_init(|| shares_under(limit, f.budget, crate::rt_mode::off()))),
+        },
+    }
+}
+
+/// What `DARNER_ALIAS_SHARE` asks for ([`share_pool`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Share {
+    Always,
+    Never,
+    /// On a card whose budget is under this, with ray tracing on.
+    Under(u64),
+}
+
+impl Share {
+    fn parse(value: Option<&str>) -> Self {
+        match value {
+            Some("1") => Share::Always,
+            Some("0") => Share::Never,
+            Some("12") => Share::Under(SHARE_UNDER_TRIAL),
+            _ => Share::Under(SHARE_UNDER),
+        }
+    }
+}
+
+/// Whether a card of `budget` shares, by the budget `limit` and ray tracing.
+fn shares_under(limit: u64, budget: u64, rt_off: bool) -> bool {
+    budget < limit && !rt_off
 }
 
 /// The budget under which the alias pool's host copies share memory
 /// ([`share_pool`]): as a Series S, with a host copy each, the layer held
 /// 9.4 to 9.7 GB on the card. (The system's budget is under the card's
 /// size: a card of 10 GB has about 9.)
-const SHARE_UNDER: u64 = 10 << 30;
+pub(crate) const SHARE_UNDER: u64 = 10 << 30;
+
+/// As [`SHARE_UNDER`], with `DARNER_ALIAS_SHARE=12`: cards of 12 GB (a budget
+/// of 10,637 MB on one) run over their budget with a host copy each.
+pub(crate) const SHARE_UNDER_TRIAL: u64 = 12 << 30;
+
+#[cfg(test)]
+mod share_tests {
+    use super::{Figures, SHARE_UNDER, SHARE_UNDER_TRIAL, Share, shares_under};
+
+    const MIB: u64 = 1 << 20;
+
+    #[test]
+    fn the_switch_names_all_none_or_a_budget() {
+        assert_eq!(Share::parse(Some("1")), Share::Always);
+        assert_eq!(Share::parse(Some("0")), Share::Never);
+        assert_eq!(Share::parse(Some("12")), Share::Under(SHARE_UNDER_TRIAL));
+        // Unset, and any other word: as before.
+        for value in [None, Some(""), Some("10"), Some("on")] {
+            assert_eq!(Share::parse(value), Share::Under(SHARE_UNDER), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn a_card_of_12_gb_shares_only_with_the_trial_and_none_with_ray_tracing_off() {
+        // The budgets, in MB, of cards of 8, 10, 12 and 16 GB, and the two limits themselves.
+        for (budget, default, trial) in [
+            (7_300, true, true),
+            (9_200, true, true),
+            (10_239, true, true),
+            (10_240, false, true),
+            (10_637, false, true),
+            (12_287, false, true),
+            (12_288, false, false),
+            (15_200, false, false),
+        ] {
+            assert_eq!(shares_under(SHARE_UNDER, budget * MIB, false), default, "{budget}");
+            assert_eq!(shares_under(SHARE_UNDER_TRIAL, budget * MIB, false), trial, "{budget}");
+            assert!(!shares_under(SHARE_UNDER, budget * MIB, true));
+            assert!(!shares_under(SHARE_UNDER_TRIAL, budget * MIB, true));
+        }
+    }
+
+    #[test]
+    fn free_space_is_asked_for_from_a_reserve_under_the_target() {
+        // A budget of 8 GiB: the target 7,680 MiB, the reserve 512.
+        let at = |used: u64| Figures { budget: 8 << 30, system: 8 << 30, used: used * MIB }.free_asked();
+        assert_eq!([at(0), at(7_168), at(7_169), at(7_680), at(8_000)], [0, 0, MIB, 512 * MIB, 832 * MIB]);
+    }
+}
 
 /// The bytes [`may_place`] allowed since the last look at the system.
 static PLACED_SINCE: AtomicU64 = AtomicU64::new(0);

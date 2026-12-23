@@ -161,7 +161,7 @@ pub(crate) fn tile_heaps() -> bool {
 }
 
 /// Textures moved out of nearly empty heaps while the card's use is past its
-/// target (`crate::mips` `compact`). `DARNER_COMPACT_TEXTURES=0` leaves them.
+/// target or within the reserve of it (`crate::mips` `compact`). `DARNER_COMPACT_TEXTURES=0` leaves them.
 #[inline]
 pub(crate) fn compact_textures() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
