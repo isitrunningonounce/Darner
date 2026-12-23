@@ -296,6 +296,21 @@ nothing. The process asks for waits as short as a millisecond, for its own pixel
 `system/network.rs`. None. What the game would send are reports about crashes and about how it is played. Sockets, connections and requests answer with an
 error; names are answered only as far as this computer knows them by itself.
 
+### Playing together
+
+`online/mod.rs`, `online/menu.rs`, `scripthook.rs`. The one thing of ours that goes out: Darner's multiplayer (`crates/darner-coop`, `darner-mp`,
+`darner-mp-relay` of the repository this workspace lies in: Menyoo DX12 v4.3.2's engine by joeplenty, MIT). Its sockets are its own, not the game's.
+
+- Off until the player hosts, joins or asks for something on the Online tab: before that there is no socket and no thread, and nothing of the game is
+  touched but one hook on the script update (`+0x4f677a0`), after which a flag is looked at.
+- From then on the engine takes its step right after the script update, by its own table of addresses (`rvas-1.0.2.1.json`). The game runs that
+  update on whichever of its worker threads takes it, several a frame: a thread that finds another in the step skips its turn. In a session it puts hooks of its own on functions of the game, comparing the bytes first: 26 places, none of them one this
+  port changes, and their bytes are those of this build's file (compared 2026-12-23).
+- Its files are in `online\` beside `settings.ini` (`menyooConfig.ini`), the same as Darner's.
+- `online::menu` has the rows of F1's Online tab with Darner's names: `rows`, `label`, `value`, `switch`, `about`, `run`, `field`, `commit`, `page`,
+  `parent`; each takes `online::settings()`. The words are Darner's own (`larp_core::i18n`, twelve languages).
+- In the log: "script update: hooked" at the start, "online: Menyoo DX12's multiplayer attached" with the first session.
+
 ## Layouts of textures
 
 `system/layouts.rs`. The textures in the game's files, and those its processor writes, lie in the order they were made in. The engine asks a library

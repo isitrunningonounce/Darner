@@ -49,7 +49,6 @@ static OTHERS: Mutex<Vec<fn()>> = Mutex::new(Vec::new());
 
 /// `turn` runs after each script update from now on, on the title's script thread, where script functions may be called ([`check`], then [`call`]).
 /// The title runs its update on whichever of its worker threads takes it, several a frame.
-#[allow(dead_code)]
 pub(crate) fn each_update(turn: fn()) {
     OTHERS.lock().unwrap_or_else(PoisonError::into_inner).push(turn);
 }

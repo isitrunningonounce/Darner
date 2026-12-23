@@ -68,6 +68,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "darner-coop"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "darner-mp",
+ "darner-mp-relay",
+ "tracing",
+ "windows",
+ "windows-sys",
+]
+
+[[package]]
+name = "darner-mp"
+version = "0.1.0"
+
+[[package]]
+name = "darner-mp-relay"
+version = "0.1.0"
+dependencies = [
+ "darner-mp",
+]
+
+[[package]]
 name = "fast-bcpack"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -121,6 +144,8 @@ name = "hustler-pc"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "darner-coop",
+ "darner-mp",
  "hustler-input",
  "hustler-sound",
  "larp-core",

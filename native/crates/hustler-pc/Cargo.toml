@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 blake3.workspace = true
+darner-coop.workspace = true
+darner-mp.workspace = true
 hustler-input.workspace = true
 hustler-sound.workspace = true
 larp-core.workspace = true

@@ -168,6 +168,12 @@ pub fn pads_now() -> pad::PadState {
     frame::pads_now()
 }
 
+/// The pad as the game has it in this frame, with what the keyboard and mouse press on it; at rest while [`Host::held_out`] keeps the input from
+/// the game.
+pub fn shown_now() -> pad::PadState {
+    frame::shown().pad
+}
+
 /// How long ago the player last did something in the game's window with a pad, a key or the mouse, in a panel of ours too; `None`: nothing yet. What a script of inputs or a scene presses is nobody's hand.
 pub fn untouched_for() -> Option<std::time::Duration> {
     frame::untouched_for()

@@ -14,6 +14,8 @@
 //!   `achievements`: the game's, kept on this PC. `screenshot`: the key for one.
 //! * [`scene`]: scripted scenes for tests. [`mods`]: libraries of others beside the program.
 //!
+//! * [`online`]: playing together (F1's Online tab), off until the player hosts or joins.
+//!
 //! [`title`] names the build all addresses are of; [`d3d`] is what every caller of Direct3D shares.
 mod achievements;
 mod advice;
@@ -21,6 +23,7 @@ pub mod d3d;
 pub mod engine;
 mod impulse;
 pub mod mods;
+pub mod online;
 pub mod panels;
 pub mod render;
 pub mod rows;

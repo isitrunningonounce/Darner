@@ -46,6 +46,10 @@ larp-deflate = { path = "crates/larp-deflate" }
 fast-bcpack = "=0.2.0"
 larp-opus = { path = "crates/larp-opus" }
 
+# Darner's own, from the workspace this one lies in: the multiplayer (Menyoo DX12's engine, MIT).
+darner-coop = { path = "../crates/darner-coop" }
+darner-mp = { path = "../crates/darner-mp" }
+
 # External crates
 anyhow = "1.0.104"
 thiserror = "2.0.21"

@@ -108,7 +108,7 @@ mod flares {
     pub(super) const CALLED: usize = 0x49_4DCB;
     pub(super) const CALL: [u8; 5] = [0xE8, 0xE0, 0, 0, 0];
     pub(super) const BEFORE: usize = 0x49_4EB0;
-    pub(super) const FIND_ENTRY: [u8; 9] = [0x56, 0x85, 0xD2, 0x0F, 0x84, 0x7B, 0, 0, 0];
+    pub(super) const FIND_ENTRY: [u8; 9] = [0x56, 0x85, 0xD2, 0x0F, 0x84, 0x81, 0, 0, 0];
     pub(super) const APPLY_ENTRY: [u8; 6] = [0x56, 0x57, 0x48, 0x83, 0xEC, 0x38];
 }
 
