@@ -1932,7 +1932,7 @@ pub(crate) struct Taken {
 
 impl Taken {
     /// The upload buffer `q` copies from.
-    pub(crate) fn source(&self, q: &Queued) -> &ID3D12Resource {
+    pub(crate) fn source<'a>(&'a self, q: &'a Queued) -> &'a ID3D12Resource {
         q.own
             .as_ref()
             .or_else(|| self.arenas.get(q.arena?)?.as_ref())

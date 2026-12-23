@@ -29,6 +29,7 @@
 //! whatever became of its copies. A sent list is kept until its submission has
 //! finished.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
@@ -129,10 +130,25 @@ impl Ahead {
     /// one recorded now. `None` where none can be had: the caller then sends its
     /// copies, and those of every part after it, with its own.
     pub(crate) fn claim(&self, host: &Host) -> Option<CopiesRecorded> {
-        self.list.claim().or_else(|| {
+        let made = self.list.claim();
+        count_claim(made.is_some());
+        made.or_else(|| {
             let copies: Vec<CopyRef<'_>> = self.refs().collect();
             host.copies_recorded(&copies)
         })
+    }
+}
+
+/// Counts a part taken by its submission: `ready`, or late, and then recorded by the
+/// submission too, which is what the trial must not do often. Said every 4,096 parts.
+fn count_claim(ready: bool) {
+    static READY: AtomicU64 = AtomicU64::new(0);
+    static LATE: AtomicU64 = AtomicU64::new(0);
+    let of = if ready { &READY } else { &LATE };
+    of.fetch_add(1, Ordering::Relaxed);
+    let (ready, late) = (READY.load(Ordering::Relaxed), LATE.load(Ordering::Relaxed));
+    if (ready + late).is_multiple_of(4096) {
+        tracing::info!(ready, late, "perf: heap copies recorded ahead: parts ready for their submission, and late ones");
     }
 }
 

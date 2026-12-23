@@ -66,7 +66,8 @@ fn emit(
 ) {
     // The fed heap's copies stay as queued: two whose upload pieces touch were
     // cut, and so queued, one after the other, and are one copy already
-    // (`crate::heapfeed`, `push_queued`), so sorting finds nothing to join.
+    // (`crate::heapfeed`, `push_queued`), so sorting finds next to nothing to join
+    // (two pieces with one of a buffer of its own queued between them).
     // They come last in a batch; what follows none of another class is them.
     let heap = super::CopyClass::Heap as usize;
     let others = run.len() - run.iter().rev().take_while(|&&i| info(i).5 == heap).count();
