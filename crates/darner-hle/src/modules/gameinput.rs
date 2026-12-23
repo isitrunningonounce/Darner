@@ -1462,6 +1462,10 @@ impl Hub {
         if !keys.is_empty() || pads.iter().flatten().any(PadState::pressed) {
             darner_gpu::pauseidle::note_input();
         }
+        // Past every key of ours (F1, the trainer, the hub): none for the title when asked.
+        if !mouse::game_keyboard() {
+            keys.clear();
+        }
         // `DARNER_SKIP_START`: A pressed for the player at the start screen.
         let press = start_press::now(blocked);
         start_press::NOW.store(press, std::sync::atomic::Ordering::Relaxed);

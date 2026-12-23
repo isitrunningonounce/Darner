@@ -176,6 +176,8 @@
     "look.keybinds.title": "Пресеты клавиш",
     "look.keybinds.value": "Открыть",
     "look.section.key_strength": "Key press strength",
+    "look.start.game_keyboard.about": "Выкл: игра не получает нажатий клавиш, если вы играете на геймпаде, а клавиши нужны для другого. F1 и собственные клавиши Darner продолжают работать.",
+    "look.start.game_keyboard.label": "Клавиатура в игре",
     "look.start.lt_strength.about": "How hard the keys and mouse buttons bound to the left trigger press it: aim, brake, aircraft throttle down. 100% is a full press, as before; at 60% holding the key holds the trigger at 60%. Controllers are not changed. Applies at once.",
     "look.start.lt_strength.label": "Left trigger key strength (aim / brake)",
     "look.start.mouse_linear_look.about": "Пока используются мышь и клавиатура, камера поворачивается равномерно за мышью: без разгона при долгом повороте и без кривой отклика. Геймпады сохраняют поведение игры.",

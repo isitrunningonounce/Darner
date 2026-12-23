@@ -81,6 +81,14 @@ fn mouse_capture_wanted() -> bool {
     ON.get()
 }
 
+/// `DARNER_GAME_KEYBOARD` (F1 > Controls > KEYBOARD IN THE GAME): on unless `0`. Off, the
+/// title gets no key, mapped to a pad or as its keyboard; F1 and our own keys still work.
+pub(super) fn game_keyboard() -> bool {
+    static ON: darner_core::live::Live<bool> =
+        darner_core::live::Live::new(|| std::env::var("DARNER_GAME_KEYBOARD").map_or(true, |v| v.trim() != "0"));
+    ON.get()
+}
+
 /// Whether a click may capture the cursor: only with mouse & keyboard on
 /// (never otherwise), and MOUSE CAPTURE not turned off.
 fn capture_allowed(mnk: bool, capture: bool) -> bool {

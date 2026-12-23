@@ -537,6 +537,7 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "native_mouse", store: Store::Menu, values: ON_OFF, first: Some("DARNER_NATIVE_MOUSE") },
     Start { key: "map_key_speed", store: Store::Menu, values: MAP_KEY_SPEEDS, first: Some("DARNER_KEY_STICK_MENU") },
     Start { key: "english_keyboard", store: Store::Menu, values: OFF_ON, first: Some("DARNER_IME_ENGLISH") },
+    Start { key: "game_keyboard", store: Store::Menu, values: ON_OFF, first: Some("DARNER_GAME_KEYBOARD") },
     Start { key: "generic_pads", store: Store::Menu, values: ON_OFF, first: Some("DARNER_GENERIC_PADS") },
     Start { key: "hid_pads", store: Store::Menu, values: ON_OFF, first: Some("DARNER_HID_PADS") },
     // Darner's Picture rows (`super::picture`).
@@ -941,6 +942,7 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     "map_drag_sensitivity",
     "native_mouse",
     "english_keyboard",
+    "game_keyboard",
     "generic_pads",
     "hid_pads",
     // Display and info, audio, Memory: read per frame, per present or per poll.
@@ -1709,7 +1711,7 @@ mod tests {
             ("ds_lightbar", "dynamic"), ("ds_trigger_strength", "strong"), ("ds_trigger_strength_left", "same"),
             ("ds_trigger_strength_right", "same"), ("ds_triggers", "auto"), ("dsp_gain", "1"), ("dualsense", "auto"),
             ("early_depth", "1"), ("english_keyboard", "0"), ("fg_backend", "auto"), ("fog_cap", "1"),
-            ("force_mfg_rtx40", "0"), ("fps_line", "1"), ("fsr4_int8", "0"), ("generic_pads", "1"), ("haptics_gain", "8"),
+            ("force_mfg_rtx40", "0"), ("fps_line", "1"), ("fsr4_int8", "0"), ("game_keyboard", "1"), ("generic_pads", "1"), ("haptics_gain", "8"),
             ("hdr", "0"), ("hdr_max_nits", "auto"), ("hdr_paper_white", "150"), ("heat_haze", "1"), ("hid_pads", "1"),
             ("keep_awake", "1"), ("leave_out", ""), ("lens_flare", "0"), ("light_estimate", "0.8"), ("map_drag_invert", "0"),
             ("map_drag_sensitivity", "2.5"), ("map_key_speed", ""), ("menu_graphs", "1"), ("menu_layout", "middle"),

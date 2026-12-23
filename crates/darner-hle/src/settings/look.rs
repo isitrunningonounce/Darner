@@ -363,7 +363,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             // SPEED; the pads' with OTHER CONTROLLERS and STADIA CONTROLLER; and
             // KEY BINDINGS' list (`fill_bindings`).
             (SHARE_CONTROLS, &[]),
-            ("look.section.input", &["+controls", "*mnk", "+mouse_capture", "+english_keyboard"]),
+            ("look.section.input", &["+controls", "*mnk", "+game_keyboard", "+mouse_capture", "+english_keyboard"]),
             (
                 "look.section.mouse",
                 &["+sensitivity", "+native_mouse", "+invert_y", "+lmb_melee", "+menu_mouse", "+wheel_invert",
@@ -4805,6 +4805,7 @@ mod tests {
         for key in [
             "+controls",
             "*mnk",
+            "+game_keyboard",
             "+mouse_capture",
             "+english_keyboard",
             "+native_mouse",

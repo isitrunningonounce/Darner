@@ -179,6 +179,8 @@
         "look.keybinds.title": "Preset dei tasti",
         "look.keybinds.value": "Apri",
         "look.section.key_strength": "Key press strength",
+        "look.start.game_keyboard.about": "Disattivo: il gioco non riceve alcun tasto, per giocare con il controller mentre la tastiera serve ad altro. F1 e i tasti di Darner funzionano ancora.",
+        "look.start.game_keyboard.label": "Tastiera nel gioco",
         "look.start.lt_strength.about": "How hard the keys and mouse buttons bound to the left trigger press it: aim, brake, aircraft throttle down. 100% is a full press, as before; at 60% holding the key holds the trigger at 60%. Controllers are not changed. Applies at once.",
         "look.start.lt_strength.label": "Left trigger key strength (aim / brake)",
         "look.start.mouse_linear_look.about": "Mentre usi mouse e tastiera, la visuale ruota a velocità costante con il mouse: niente accelerazione progressiva né curva di risposta. I controller mantengono la sensazione del gioco.",

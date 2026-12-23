@@ -1315,7 +1315,7 @@ fn controls_choices(value: &dyn Fn(&str) -> Option<String>) {
 /// [`controls_choices`]' variables from the menu's values (`value`): those
 /// that differ from the default.
 fn controls_menu_vars(value: &dyn Fn(&str) -> Option<String>) -> Vec<(&'static str, &'static str, String)> {
-    let rows: [(&str, &'static str, fn(&str) -> Option<String>); 13] = [
+    let rows: [(&str, &'static str, fn(&str) -> Option<String>); 14] = [
         ("mouse_capture", "DARNER_MOUSE_CAPTURE", |v| (v == "0").then(|| "0".to_owned())),
         ("menu_mouse", "DARNER_MENU_MOUSE", |v| (v == "0").then(|| "0".to_owned())),
         ("menu_layout", "DARNER_MENU_LAYOUT", |v| (v == "left" || v == "right").then(|| v.to_owned())),
@@ -1331,6 +1331,7 @@ fn controls_menu_vars(value: &dyn Fn(&str) -> Option<String>) -> Vec<(&'static s
             darner_hle::settings::MAP_KEY_SPEEDS.iter().map(|(s, _)| *s).find(|s| !s.is_empty() && *s == v).map(str::to_owned)
         }),
         ("english_keyboard", "DARNER_IME_ENGLISH", |v| (v == "1").then(|| "1".to_owned())),
+        ("game_keyboard", "DARNER_GAME_KEYBOARD", |v| (v == "0").then(|| "0".to_owned())),
         ("generic_pads", "DARNER_GENERIC_PADS", |v| (v == "0").then(|| "0".to_owned())),
         ("hid_pads", "DARNER_HID_PADS", |v| (v == "0").then(|| "0".to_owned())),
     ];
@@ -1846,6 +1847,7 @@ mod controls_menu_tests {
             ("native_mouse", "0"),
             ("map_key_speed", "0.25"),
             ("english_keyboard", "1"),
+            ("game_keyboard", "0"),
             ("generic_pads", "0"),
             ("hid_pads", "0"),
         ]);
@@ -1862,13 +1864,14 @@ mod controls_menu_tests {
                 ("DARNER_NATIVE_MOUSE", "0".to_owned()),
                 ("DARNER_KEY_STICK_MENU", "0.25".to_owned()),
                 ("DARNER_IME_ENGLISH", "1".to_owned()),
+                ("DARNER_GAME_KEYBOARD", "0".to_owned()),
                 ("DARNER_GENERIC_PADS", "0".to_owned()),
                 ("DARNER_HID_PADS", "0".to_owned()),
             ]
         );
         // The defaults, and values the rows do not have, set nothing.
         let defaults = kept(&[
-            ("mouse_capture", "1"), ("map_key_speed", "9"), ("english_keyboard", "0"), ("hid_pads", "1"),
+            ("mouse_capture", "1"), ("map_key_speed", "9"), ("english_keyboard", "0"), ("game_keyboard", "1"), ("hid_pads", "1"),
             ("menu_mouse", "1"), ("bindings_only", "0"), ("wheel_hold", "0"),
             ("wheel_sensitivity", "0.008"), ("map_drag_sensitivity", "2.5"),
         ]);

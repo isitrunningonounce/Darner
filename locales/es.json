@@ -180,6 +180,8 @@
         "look.keybinds.title": "Preajustes de teclas",
         "look.keybinds.value": "Abrir",
         "look.section.key_strength": "Key press strength",
+        "look.start.game_keyboard.about": "No: el juego no recibe ninguna tecla, para jugar con mando mientras el teclado se usa para otra cosa. F1 y las teclas de Darner siguen funcionando.",
+        "look.start.game_keyboard.label": "Teclado en el juego",
         "look.start.lt_strength.about": "How hard the keys and mouse buttons bound to the left trigger press it: aim, brake, aircraft throttle down. 100% is a full press, as before; at 60% holding the key holds the trigger at 60%. Controllers are not changed. Applies at once.",
         "look.start.lt_strength.label": "Left trigger key strength (aim / brake)",
         "look.start.mouse_linear_look.about": "Mientras usas ratón y teclado, la cámara gira a ritmo constante con el ratón: sin aceleración al girar más tiempo ni curva de respuesta. Los mandos conservan la sensación del juego.",
