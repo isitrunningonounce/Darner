@@ -857,6 +857,11 @@ impl Recorder {
         true
     }
 
+    /// The number of the list begun last ([`Open::name`]).
+    pub(crate) fn last(&self) -> u64 {
+        self.number
+    }
+
     /// The engine's segment ended: what it said of textures is said anew.
     pub(crate) fn segment(&mut self) {
         self.end();

@@ -136,6 +136,7 @@ impl Screen {
         s.microseconds += began.elapsed().as_micros() as u64;
         slow::spent(On::Screen, began.elapsed());
         if let Err(why) = done {
+            super::neural::not_run();
             // (A device that is gone does not come back.)
             // SAFETY: a plain query.
             if unsafe { s.device.GetDeviceRemovedReason() }.is_err() {
@@ -228,9 +229,13 @@ impl State {
         let panes = (self.over)(size);
         // SAFETY: an open list of ours; the buffer, the pictures (kept with the list) and the panels' sheets live until it has run.
         let read = unsafe {
+            let bright = planes[under].colours == BRIGHT;
+            // (Before the interface and the panels come over it.)
+            let worked = super::neural::over(&self.device, &list, &picture.resource, bright.then_some(chain.white), &mut flight.keeps);
+            let (texture, format_of_it) = worked.as_ref().map_or((&picture.resource, format), |(t, f)| (t, *f));
             barrier(&list, buffer, Use::Shown, Use::Target);
             let laid = Laid {
-                under: Part { texture: &picture.resource, format, bright: planes[under].colours == BRIGHT },
+                under: Part { texture, format: format_of_it, bright },
                 over: over.as_ref().map(|(t, f, bright)| Part { texture: &t.resource, format: *f, bright: *bright }),
                 white: chain.white,
             };
@@ -463,6 +468,7 @@ struct Flight {
     list: ID3D12GraphicsCommandList7,
     until: u64,
     pictures: Vec<Arc<Tex>>,
+    keeps: Vec<Box<dyn std::any::Any + Send>>,
 }
 
 /// The present's lists.
@@ -515,13 +521,14 @@ impl Air {
                     list.Close().map_err(err("the present's list"))?;
                     (allocator, list.cast::<ID3D12GraphicsCommandList7>().map_err(err("a list that knows barriers"))?)
                 };
-                self.all.push(Flight { allocator, list, until: 0, pictures: Vec::new() });
+                self.all.push(Flight { allocator, list, until: 0, pictures: Vec::new(), keeps: Vec::new() });
                 self.all.len() - 1
             }
         };
         self.wait(self.all[i].until)?;
         let f = &mut self.all[i];
         f.pictures.clear();
+        f.keeps.clear();
         // SAFETY: the card is through with both.
         unsafe {
             f.allocator.Reset().map_err(err("the present's list again"))?;

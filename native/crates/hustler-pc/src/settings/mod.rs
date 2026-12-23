@@ -274,6 +274,8 @@ fn tell(o: &Opt) {
         Target::HudPlacement => crate::render::laid::set_radar_at_edge(value == Some(1.0)),
         Target::HudScale => crate::render::laid::set_radar_scale(value.unwrap_or(1.0) as f32),
         Target::Exposure => crate::render::laid::set_exposure(value.unwrap_or(0.0) as f32),
+        Target::NeuralRendering => crate::render::neural::ask(value == Some(1.0)),
+        Target::NeuralRenderingScale => crate::render::neural::ask_part(value.unwrap_or(1.0) as f32),
         Target::TextureDetail => engine::leave_out_levels(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => engine::first_person::set(value == Some(1.0)),
         Target::FirstPersonFov => engine::view_angle::set(value.map(|v| v as f32).filter(|&v| v > 0.0)),
@@ -373,7 +375,7 @@ fn in_vain(target: Target, (width, height): (u32, u32)) -> bool {
 /// This program has nothing for it to change (yet).
 fn idle(of: &Setting) -> bool {
     use Target::*;
-    let later = [FrameWarp, NeuralRendering, NeuralRenderingScale];
+    let later = [FrameWarp];
     // (The engine makes all its pictures anew for `scaling_mode`, in the sizes they had: its own upscaler has the say, see `crate::scale`.)
     later.contains(&of.target) || matches!(of.target, FrameGeneration | FrameGenerator) || ["sync_interval", "scaling_mode"].contains(&of.key)
 }
@@ -940,8 +942,8 @@ mod tests {
     #[test]
     fn a_menu_has_only_what_does_something() {
         let hidden: Vec<_> = SETTINGS.iter().filter(|d| idle(d)).map(|d| d.key).collect();
-        let nothing = ["neural_rendering", "frame_generation", "sync_interval"];
-        assert!(nothing.iter().all(|key| hidden.contains(key)) && ["dark_edges", "reflex", "hdr", "ray_reconstruction"].iter().all(|key| !hidden.contains(key)), "{hidden:?}");
+        let nothing = ["frame_generation", "sync_interval"];
+        assert!(nothing.iter().all(|key| hidden.contains(key)) && ["dark_edges", "reflex", "hdr", "ray_reconstruction", "neural_rendering", "neural_rendering_scale"].iter().all(|key| !hidden.contains(key)), "{hidden:?}");
         assert!(choose("no such thing", None).is_err());
         assert!(in_vain(Target::HudPlacement, (2560, 1440)) && !in_vain(Target::HudPlacement, (3440, 1440)));
         assert!(in_vain(Target::HudScale, (3840, 2160)) && !in_vain(Target::HudScale, (2560, 1440)));

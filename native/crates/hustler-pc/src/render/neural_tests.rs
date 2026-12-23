@@ -1,0 +1,167 @@
+//! What is known without the model, and our passes around it on the card.
+use super::super::testgpu::{Gpu, committed};
+use super::*;
+
+const SIZE: [u32; 2] = [64, 32];
+
+fn key(work: [u32; 2], format: u32, hdr: bool) -> Key {
+    Key { epoch: 0, size: SIZE, work, format, hdr }
+}
+
+#[test]
+fn the_model_works_at_even_sizes_no_larger_than_the_picture() {
+    assert_eq!(worked_at([2560, 1440], 1.0), [2560, 1440]);
+    assert_eq!(worked_at([2560, 1440], 0.75), [1920, 1080]);
+    assert_eq!(worked_at([1920, 1080], 0.5), [960, 540]);
+    assert_eq!(worked_at([1921, 1081], 0.75), [1440, 810]);
+    assert_eq!(worked_at([1, 1], 0.5), [2, 2]);
+}
+
+#[test]
+fn a_bright_picture_has_ten_bits() {
+    assert_eq!(seen_as(23, true), Some(DXGI_FORMAT_R10G10B10A2_UNORM));
+    assert_eq!(seen_as(28, true), None);
+    assert_eq!([27, 29, 91].map(|f| seen_as(f, false)), [Some(DXGI_FORMAT_R8G8B8A8_UNORM), Some(DXGI_FORMAT_R8G8B8A8_UNORM), Some(DXGI_FORMAT_B8G8R8A8_UNORM)]);
+    assert_eq!(seen_as(10, false), None);
+}
+
+#[test]
+fn the_log_hears_of_a_state_once_and_of_a_wait_only_if_it_lasts() {
+    let mut told = Told { last: String::new(), waits: None };
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let steps = [("works", true, 0), ("waits", false, 10), ("works", true, 20), ("waits", false, 30), ("waits", false, 1900), ("waits", false, 2100), ("waits", false, 9000), ("works", true, 9010)];
+    assert_eq!(steps.map(|(state, sure, ms)| told.says(state, sure, at(ms))), [true, false, false, false, false, true, false, true]);
+}
+
+#[test]
+fn the_reason_names_what_the_player_can_do() {
+    let compat = || Some(PathBuf::from("beside.dll"));
+    assert!(reason("0x1", true, None, Some([590, 5]), true).contains("590.05"));
+    assert!(reason("0x1", false, None, None, true).contains("nvngx_dlssnr.dll is not in the dlss folder"));
+    assert!(reason("0x1", false, compat(), None, true).contains("beside.dll"));
+    assert!(reason("0x1", true, compat(), None, true).contains("card or driver"));
+    assert!(reason("0x1", true, None, None, false).contains("NGX refuses it (0x1)"));
+}
+
+#[test]
+fn only_the_file_of_the_right_size_counts_as_darner_s() {
+    let at = std::env::temp_dir().join(format!("hustler-neural-{}", std::process::id()));
+    std::fs::create_dir_all(&at).unwrap();
+    std::fs::write(at.join(LIBRARY), b"another").unwrap();
+    assert_eq!(beside(&at), None);
+    std::fs::remove_file(at.join(LIBRARY)).unwrap();
+    std::fs::remove_dir(&at).unwrap();
+}
+
+fn read(gpu: &Gpu, from: &ID3D12Resource, [width, height]: [u32; 2]) -> Vec<u32> {
+    let to = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, u64::from(256 * height), D3D12_RESOURCE_FLAG_NONE);
+    // SAFETY: a copy of all of it into a buffer with room, run before either goes.
+    unsafe {
+        let place = |r: &ID3D12Resource, kind, what| D3D12_TEXTURE_COPY_LOCATION { pResource: std::mem::transmute_copy(r), Type: kind, Anonymous: what };
+        let format = from.GetDesc().Format;
+        let rows = D3D12_PLACED_SUBRESOURCE_FOOTPRINT { Offset: 0, Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: width, Height: height, Depth: 1, RowPitch: 256 } };
+        let of = place(from, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 });
+        let into = place(&to, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: rows });
+        gpu.run(|l| l.CopyTextureRegion(&into, 0, 0, 0, &of, None));
+    }
+    let bytes = gpu.read_buffer(&to, 0, u64::from(256 * height));
+    bytes.chunks_exact(256).flat_map(|row| row[..4 * width as usize].chunks_exact(4)).map(|t| u32::from_le_bytes(t.try_into().unwrap())).collect()
+}
+
+fn filled(gpu: &Gpu, size @ [width, height]: [u32; 2], format: DXGI_FORMAT, texel: impl Fn(u32, u32) -> u32) -> ID3D12Resource {
+    let made = written(&gpu.device, size, format).unwrap();
+    let from = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, u64::from(256 * height), D3D12_RESOURCE_FLAG_NONE);
+    let mut bytes = vec![0u8; 256 * height as usize];
+    for y in 0..height {
+        for x in 0..width {
+            let at = (256 * y + 4 * x) as usize;
+            bytes[at..at + 4].copy_from_slice(&texel(x, y).to_le_bytes());
+        }
+    }
+    gpu.write_buffer(&from, 0, &bytes);
+    // SAFETY: as in `read`.
+    unsafe {
+        let place = |r: &ID3D12Resource, kind, what| D3D12_TEXTURE_COPY_LOCATION { pResource: std::mem::transmute_copy(r), Type: kind, Anonymous: what };
+        let rows = D3D12_PLACED_SUBRESOURCE_FOOTPRINT { Offset: 0, Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: width, Height: height, Depth: 1, RowPitch: 256 } };
+        let into = place(&made, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 });
+        let of = place(&from, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: rows });
+        gpu.run(|l| l.CopyTextureRegion(&into, 0, 0, 0, &of, None));
+    }
+    made
+}
+
+/// The largest difference of a colour.
+fn apart(a: &[u32], b: &[u32], bits: u32) -> u32 {
+    let most = (1 << bits) - 1;
+    a.iter().zip(b).flat_map(|(&a, &b)| [0, bits, 2 * bits].map(|at| (a >> at & most).abs_diff(b >> at & most))).max().unwrap()
+}
+
+/// A model that changes nothing leaves the picture as it was, at every size and in HDR.
+#[test]
+fn a_model_that_changes_nothing_leaves_the_picture() {
+    let Some(gpu) = Gpu::get() else { return };
+    let bridge = Bridge::new(&gpu.device).expect("our passes");
+    let eight = |x: u32, y: u32| (4 * x) | (8 * y) << 8 | (255 - 4 * x) << 16 | 0xff00_0000;
+    let ten = |x: u32, y: u32| (12 * x) | (24 * y) << 10 | (700 - 11 * x) << 20 | 3 << 30;
+    for (format, bits, hdr, work) in [(28, 8, false, SIZE), (28, 8, false, [48, 24]), (28, 8, false, [32, 16]), (24, 10, true, SIZE), (24, 10, true, [32, 16])] {
+        let seen = seen_as(format, hdr).unwrap();
+        let (key, white) = (key(work, format, hdr), hdr.then_some(200.0));
+        let picture = filled(&gpu, SIZE, seen, |x, y| if bits == 8 { eight(x, y) } else { ten(x, y) });
+        let [shown, out] = [(work, PROXY), (SIZE, seen)].map(|(size, format)| written(&gpu.device, size, format).unwrap());
+        // SAFETY: an open list; all live until it has run.
+        gpu.run(|l| unsafe {
+            encode(&bridge, l, (&picture, seen), &shown, key, white);
+            resolve(&bridge, l, (&picture, seen), [&shown, &shown], &out, key, white);
+        });
+        let (before, after) = (read(&gpu, &picture, SIZE), read(&gpu, &out, SIZE));
+        assert!(apart(&before, &after, bits) <= 1, "format {format}, {work:?}: {} apart", apart(&before, &after, bits));
+        assert!(read(&gpu, &shown, work).iter().any(|&t| t & 0xff_ffff != 0), "nothing is shown to the model");
+    }
+    assert_eq!(gpu.complaints(), Vec::<String>::new());
+}
+
+/// What the model darkens is darker in the picture.
+#[test]
+fn the_model_s_change_is_laid_on_the_picture() {
+    let Some(gpu) = Gpu::get() else { return };
+    let bridge = Bridge::new(&gpu.device).expect("our passes");
+    let key = key([32, 16], 28, false);
+    let picture = filled(&gpu, SIZE, PROXY, |_, _| 0xff80_8080);
+    let given = filled(&gpu, key.work, PROXY, |_, _| 0xff40_4040);
+    let [shown, out] = [key.work, SIZE].map(|size| written(&gpu.device, size, PROXY).unwrap());
+    // SAFETY: as above.
+    gpu.run(|l| unsafe {
+        encode(&bridge, l, (&picture, PROXY), &shown, key, None);
+        resolve(&bridge, l, (&picture, PROXY), [&shown, &given], &out, key, None);
+    });
+    let want = vec![0xff40_4040; (SIZE[0] * SIZE[1]) as usize];
+    assert!(apart(&read(&gpu, &out, SIZE), &want, 8) <= 1);
+}
+
+/// The library itself: `LARP_DLSS_PATH` names folders with `nvngx_dlss.dll` and `nvngx_dlssnr.dll`, with `;` between them.
+#[test]
+#[ignore = "needs a card and a driver that have it, and NVIDIA's files"]
+fn the_library_works_on_a_picture() {
+    let gpu = Gpu::get().expect("a card");
+    let folders: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("LARP_DLSS_PATH").expect("LARP_DLSS_PATH")).collect();
+    println!("NGX: {:?}", super::super::dlss::prepare(&gpu.device, &folders));
+    let &(ngx, able) = CORE.get().expect("the driver's part");
+    let size = [1280, 720];
+    let mut feature = Err(String::new());
+    gpu.run(|l| feature = Feature::new(ngx, l, size));
+    let feature = feature.map_err(|said| why_not(able, ngx, &said)).expect("the model");
+    let [picture, out] = [(); 2].map(|()| written(&gpu.device, size, PROXY).unwrap());
+    let depth = written(&gpu.device, size, DXGI_FORMAT_R32_FLOAT).unwrap();
+    let vectors = written(&gpu.device, size, DXGI_FORMAT_R16G16_FLOAT).unwrap();
+    let said = Said { render: size, vectors_size: size, vectors_scale: [1.0; 2], inverted: true, reset: true };
+    let inputs = Inputs { copies: Arc::new(Copies { depth, vectors, of: Default::default() }), said };
+    let mut done = Err(String::new());
+    // SAFETY: an open list; all live until it has run.
+    gpu.run(|l| unsafe {
+        turn(l, &[&out], Lie::Home, Lie::Written);
+        done = feature.evaluate(l, &picture, &out, size, &inputs, true);
+        turn(l, &[&out], Lie::Written, Lie::Home);
+    });
+    done.expect("a picture");
+}

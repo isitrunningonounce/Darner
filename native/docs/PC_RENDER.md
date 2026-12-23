@@ -584,6 +584,15 @@ lower left corner of the interface's picture (a fifth of its width, a quarter of
 A menu may have something in that corner, so this is done only while the engine draws into the texture its radar has for itself. On a picture wider than
 the interface, that lies in the middle in its own shape. At 3840x2160 the interface has no picture of its own, and neither option does anything.
 
+### Neural rendering
+
+`render/neural.rs`, the options `neural_rendering` and `neural_rendering_scale` (off unless chosen, changed while the game runs). NVIDIA's model works on
+the engine's picture before the interface and the panels are laid over it; its answer lies in a texture of ours, which the present draws in the picture's
+place. It needs the frame's depth and movements: they are copied where the engine calls its upscaler (`neural::copied`, `neural::recorded`), so there is
+nothing for it while the engine's own upscaler makes the picture. The player puts NVIDIA's `nvngx_dlssnr.dll` into `dlss` beside the program (or where
+`LARP_DLSS_PATH` says) before the start. If file, card or driver will not do, the log has one line that says which, and the picture stays as it is.
+The file of the same name that Darner's releases come with is refused by NGX; Darner calls it past NGX, which this program does not.
+
 ### Panels
 
 `src/panels/`: how the game runs, in a corner of the picture (F9: how fast, all of it, off), what limits it and what helps (F2), and the player's settings (F1, or F10). Nothing of a panel is

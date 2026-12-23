@@ -20,9 +20,9 @@ use super::rr;
 use super::sharpen;
 use super::upscaler::{self, Who};
 
-type Params = c_void;
+pub(super) type Params = c_void;
 type Init = unsafe extern "C" fn(*const u8, i32, *const u8, *const u16, *mut c_void, u32, *const Info) -> u32;
-type GetParams = unsafe extern "C" fn(*mut *mut Params) -> u32;
+pub(super) type GetParams = unsafe extern "C" fn(*mut *mut Params) -> u32;
 type Destroy = unsafe extern "C" fn(*mut Params) -> u32;
 type Create = unsafe extern "C" fn(*mut c_void, i32, *mut Params, *mut *mut c_void) -> u32;
 type Evaluate = unsafe extern "C" fn(*mut c_void, *const c_void, *const Params, *const c_void) -> u32;
@@ -40,18 +40,18 @@ struct Info {
 }
 
 /// Places in the table of `NVSDK_NGX_Parameter`: the compiler puts functions of one name in the reverse order.
-mod slot {
+pub(super) mod slot {
     pub(super) const SET_POINTER: usize = 0;
     pub(super) const SET_RESOURCE: usize = 1;
     pub(super) const SET_I32: usize = 3;
     pub(super) const SET_U32: usize = 4;
     pub(super) const SET_F32: usize = 6;
-    pub(super) const GET_I32: usize = 11;
-    pub(super) const GET_U32: usize = 12;
+    pub(in super::super) const GET_I32: usize = 11;
+    pub(in super::super) const GET_U32: usize = 12;
 }
 
 #[derive(Clone, Copy)]
-struct Map(*mut Params);
+pub(super) struct Map(pub(super) *mut Params);
 
 impl Map {
     fn at(self, slot: usize) -> usize {
@@ -59,7 +59,7 @@ impl Map {
         unsafe { (*(self.0 as *const *const usize)).add(slot).read() }
     }
 
-    fn u32(self, name: &CStr, value: u32) {
+    pub(super) fn u32(self, name: &CStr, value: u32) {
         // SAFETY: the table's function for this kind of value, by the library's header; a text with an end.
         unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(*mut Params, *const i8, u32)>(self.at(slot::SET_U32))(self.0, name.as_ptr(), value) }
     }
@@ -69,12 +69,12 @@ impl Map {
         unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(*mut Params, *const i8, i32)>(self.at(slot::SET_I32))(self.0, name.as_ptr(), value) }
     }
 
-    fn f32(self, name: &CStr, value: f32) {
+    pub(super) fn f32(self, name: &CStr, value: f32) {
         // SAFETY: as above.
         unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(*mut Params, *const i8, f32)>(self.at(slot::SET_F32))(self.0, name.as_ptr(), value) }
     }
 
-    fn resource(self, name: &CStr, value: *mut c_void) {
+    pub(super) fn resource(self, name: &CStr, value: *mut c_void) {
         // SAFETY: as above.
         unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(*mut Params, *const i8, *mut c_void)>(self.at(slot::SET_RESOURCE))(self.0, name.as_ptr(), value) }
     }
@@ -85,7 +85,7 @@ impl Map {
         unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(*mut Params, *const i8, *const c_void)>(self.at(slot::SET_POINTER))(self.0, name.as_ptr(), value) }
     }
 
-    fn get(self, slot: usize, name: &CStr) -> Option<u32> {
+    pub(super) fn get(self, slot: usize, name: &CStr) -> Option<u32> {
         let mut out = 0u64;
         // SAFETY: as above; no kind of value has more than eight bytes.
         let said = unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(*const Params, *const i8, *mut u64) -> u32>(self.at(slot))(self.0, name.as_ptr(), &mut out) };
@@ -94,21 +94,22 @@ impl Map {
 }
 
 /// Failures are 0xBAD0_0000 and on.
-fn well(said: u32) -> bool {
+pub(super) fn well(said: u32) -> bool {
     said & 0xFFF0_0000 != 0xBAD0_0000
 }
 
-struct Ngx {
-    allocate: GetParams,
-    destroy: Destroy,
-    create: Create,
-    evaluate: Evaluate,
-    release: Release,
+#[derive(Clone, Copy)]
+pub(super) struct Ngx {
+    pub(super) allocate: GetParams,
+    pub(super) destroy: Destroy,
+    pub(super) create: Create,
+    pub(super) evaluate: Evaluate,
+    pub(super) release: Release,
 }
 
 static NGX: OnceLock<Ngx> = OnceLock::new();
 /// The library is for one thread at a time.
-static ONE: Mutex<()> = Mutex::new(());
+pub(super) static ONE: Mutex<()> = Mutex::new(());
 
 /// Whether DLSS is to be had.
 pub(super) fn there() -> bool {
@@ -138,7 +139,7 @@ fn cores() -> Vec<String> {
 }
 
 /// Gets the driver's part ready. `models`: folders with `nvngx_dlss.dll`. An error says why DLSS is not to be had.
-fn prepare(device: &ID3D12Device, models: &[std::path::PathBuf]) -> Result<String, String> {
+pub(super) fn prepare(device: &ID3D12Device, models: &[std::path::PathBuf]) -> Result<String, String> {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
     // SAFETY: texts with an end; the driver's own library.
     let found = cores().into_iter().find_map(|path| {
@@ -186,6 +187,7 @@ fn prepare(device: &ID3D12Device, models: &[std::path::PathBuf]) -> Result<Strin
     if map.get(slot::GET_U32, c"hustler.try") != Some(0x1234_5678) {
         return Err("its parameters are laid out in a way we do not know".into());
     }
+    super::neural::core_is(&ngx, able);
     let there = map.get(slot::GET_I32, c"SuperSampling.Available");
     let why = map.get(slot::GET_I32, c"SuperSampling.FeatureInitResult");
     let rays = [c"SuperSamplingDenoising.Available", c"SuperSamplingDenoising.NeedsUpdatedDriver", c"SuperSamplingDenoising.FeatureInitResult"].map(|n| map.get(slot::GET_I32, n));
@@ -266,7 +268,7 @@ static LEFT_FSR: Mutex<Vec<(Instant, fsr::Context)>> = Mutex::new(Vec::new());
 static NEXT: AtomicUsize = AtomicUsize::new(1);
 static MADE: AtomicU64 = AtomicU64::new(0);
 
-fn held<T>(lock: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
+pub(super) fn held<T>(lock: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
     lock.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -566,6 +568,14 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
     };
     let used: Vec<_> = [&color, &depth, &vectors, &out].into_iter().chain(&exposure).chain(masks.iter().flatten()).chain(found.iter().flat_map(|f| f.textures())).cloned().collect();
     let mut done = Err("no list to be had".to_owned());
+    let mut neural = None;
+    let said = super::neural::Said {
+        render,
+        vectors_size: if asked.flags & VECTORS_AT_OUTPUT != 0 { output } else { render },
+        vectors_scale: [number(0x170), number(0x174)],
+        inverted: asked.flags & DEPTH_INVERTED != 0,
+        reset,
+    };
     let record = |list: &ID3D12GraphicsCommandList7| {
         turn(list, &out.resource, Is::Home, Is::Written);
         if let Some(context) = &mut asked.fsr {
@@ -579,6 +589,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             done = unsafe { context.record(list, desc, [a, b, c, d, e, f, Some(&out.resource)], sharpen::strength()) };
             read.iter().for_each(|t| turn(list, &t.resource, Is::Read, Is::Home));
             turn(list, &out.resource, Is::Written, Is::Home);
+            neural = super::neural::copied(list, &depth, &vectors, said);
             return;
         }
         let Some(ngx) = NGX.get() else {
@@ -673,9 +684,13 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             None => {}
         }
         turn(list, &out.resource, Is::Written, Is::Home);
+        neural = super::neural::copied(list, &depth, &vectors, said);
     };
     // SAFETY: the caller's.
     unsafe { r.aside(&used, record) };
+    if let Some(inputs) = neural {
+        super::neural::recorded(r.last(), inputs);
+    }
     done
 }
 
