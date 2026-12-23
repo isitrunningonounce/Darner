@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 use std::ffi::c_void;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::{CloseHandle, FILETIME};
@@ -216,6 +217,23 @@ pub(super) fn behind() -> Duration {
         }
     };
     larp_loader::Thread::others().iter().filter(|t| t.name().starts_with("D3D Background")).filter_map(|t| of(t.id())).sum()
+}
+
+/// Thousandths of a millisecond a second, by the last two looks.
+static LATELY: AtomicU64 = AtomicU64::new(0);
+
+/// Looks at how much those threads do. `last`: what the last look left. (It asks Windows for every thread of the process: not in a frame's way.)
+pub(super) fn look(last: &mut Option<(Instant, Duration)>) {
+    let now = (Instant::now(), behind());
+    if let Some((when, was)) = last.replace(now) {
+        // (One of them may have ended, and its time with it.)
+        LATELY.store((now.1.saturating_sub(was).as_secs_f64() / (now.0 - when).as_secs_f64().max(0.001) * 1e6) as u64, Relaxed);
+    }
+}
+
+/// How many milliseconds they worked in a second.
+pub(super) fn lately() -> f64 {
+    LATELY.load(Relaxed) as f64 / 1000.0
 }
 
 /// Waits until those threads have nothing more to do. `look` gets the time they have taken, again and again, and says whether to go on waiting.

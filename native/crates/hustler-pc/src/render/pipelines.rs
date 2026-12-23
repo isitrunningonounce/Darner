@@ -41,7 +41,8 @@ use super::finished::Finished;
 use super::formats::{Formats, plain};
 use super::pack::{Code, Pack};
 use super::plan::{Plan, Source};
-use super::{joined, rectangles, rootsig, sampler_places, slow, values};
+use super::slow::{self, On};
+use super::{joined, rectangles, rootsig, sampler_places, values};
 
 /// shaders/quad_mask.hlsl, as its header says how.
 pub const QUAD_MASK_SHADER: &[u8] = include_bytes!("../../shaders/quad_mask.dxil");
@@ -740,6 +741,11 @@ impl Shared {
                 Err(_) => "refused",
             };
             tracing::info!("PC renderer: {}: a draw waited {:.0} ms for it ({from}); its thread was at work for {:.0} % of that", recipe.programs, micros as f64 / 1000.0, at_work.share());
+        }
+        match &result {
+            Ok((_, false)) => slow::spent(On::Compiled, began.elapsed()),
+            Ok(_) if began.elapsed() >= LONG && at_work.share() < 50.0 => slow::spent(On::Stood, began.elapsed()),
+            _ => {}
         }
         let result = result.map(|(state, from_disk)| {
             if from_disk {

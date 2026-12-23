@@ -160,8 +160,12 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
         let (r, lists) = (r.clone(), lists.clone());
         let mut tell = std::env::var("LARP_PC_RENDER_LEARN").is_ok_and(|v| v.trim() == "0").then(|| device.clone());
         let turns = move || {
-            loop {
+            let mut driver_last = None;
+            for turn in 0u64.. {
                 std::thread::sleep(TURN);
+                if turn.is_multiple_of(5) {
+                    driver::look(&mut driver_last);
+                }
                 if let Some(Err(why)) = tell.as_ref().map(driver::learnt_nothing) {
                     tracing::warn!(why, "PC renderer: the driver goes on learning");
                     tell = None;

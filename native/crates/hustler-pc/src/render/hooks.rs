@@ -935,7 +935,9 @@ extern "system" fn frame_ends() -> u64 {
         }
         s.forgotten();
         if s.frame_end.says() {
+            let began = std::time::Instant::now();
             s.say();
+            super::slow::spent(super::slow::On::Report, began.elapsed());
         }
     });
     original!(O_FRAME_END, fn() -> u64,)

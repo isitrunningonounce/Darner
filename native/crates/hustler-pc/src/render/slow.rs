@@ -35,9 +35,15 @@ pub(crate) enum On {
     Memory,
     /// The driver takes its time with a draw or a dispatch (known only while its calls are timed).
     Driver,
+    /// The driver compiles a pipeline that is not on disk. (A draw that waits for it is in [`On::Programs`] too.)
+    Compiled,
+    /// A pipeline from disk whose thread stood still most of the time: at the lock of Windows' file ([`super::driver`]).
+    Stood,
+    /// The renderer's many lines for the log are put together.
+    Report,
 }
 
-const NAMES: [&str; 12] = [
+const NAMES: [&str; 15] = [
     "waiting for graphics programs",
     "waiting for textures",
     "making textures",
@@ -50,6 +56,9 @@ const NAMES: [&str; 12] = [
     "handing the picture over",
     "memory from Windows",
     "long calls of the driver",
+    "compiling programs",
+    "programs from disk that stood still",
+    "lines for the log",
 ];
 /// How many of the longest are told of at a time.
 const TOLD: usize = 4;
@@ -59,8 +68,14 @@ const LITTLE: Duration = Duration::from_micros(300);
 /// How long (nanoseconds), and how often, of each kind since the start.
 static SPENT: [[AtomicU64; 2]; NAMES.len()] = [const { [const { AtomicU64::new(0) }; 2] }; NAMES.len()];
 
+/// The longest of each kind (nanoseconds) since the last frame.
+static LONGEST: [AtomicU64; NAMES.len()] = [const { AtomicU64::new(0) }; NAMES.len()];
+/// A frame of the world that takes longer than this has a line of its own.
+const FELT: Duration = Duration::from_millis(50);
+
 /// A frame may have been held up for so long.
 pub(crate) fn spent(on: On, time: Duration) {
+    LONGEST[on as usize].fetch_max(time.as_nanos() as u64, Relaxed);
     let [all, times] = &SPENT[on as usize];
     all.fetch_add(time.as_nanos() as u64, Relaxed);
     times.fetch_add(1, Relaxed);
@@ -123,8 +138,9 @@ fn is_long(took: Duration, usual: Duration) -> bool {
 }
 
 impl Slow {
-    /// A frame is over.
-    pub(super) fn frame(&mut self, number: u64, took: Duration, usual: Duration) {
+    /// A frame is over. If a player felt it: what it went to, in a line.
+    pub(super) fn frame(&mut self, number: u64, took: Duration, usual: Duration) -> Option<String> {
+        let longest = LONGEST.each_ref().map(|n| Duration::from_nanos(n.swap(0, Relaxed)));
         let now = SPENT.each_ref().map(|s| s.each_ref().map(|n| n.load(Relaxed)));
         let mut of = now;
         for (new, old) in of.iter_mut().flatten().zip(self.before.iter().flatten()) {
@@ -132,19 +148,34 @@ impl Slow {
         }
         self.before = now;
         if !is_long(took, usual) {
-            return;
+            return None;
         }
         let at = self.longest.partition_point(|l| l.took >= took);
         if at < TOLD {
             self.longest.insert(at, Long { number, took, over: SystemTime::now(), of });
             self.longest.truncate(TOLD);
         }
+        (took > FELT).then(|| went_to(number, took, usual, &longest, &of))
     }
 
     /// The longest since the last call, one a line.
     pub(super) fn told(&mut self) -> Vec<String> {
         std::mem::take(&mut self.longest).iter().map(Long::to_string).collect()
     }
+}
+
+/// What a long frame's time went to: of each kind the longest one, for those side by side do not add up, and how many there were. What is left when
+/// the usual time and the longest of all are taken away is the engine's own, the card's or Windows'.
+fn went_to(number: u64, took: Duration, usual: Duration, longest: &[Duration; NAMES.len()], of: &Sums) -> String {
+    let mut held: Vec<_> = longest.iter().zip(of).zip(NAMES).map(|((&time, &[_, n]), name)| (time, n, name)).filter(|h| h.0 >= LITTLE).collect();
+    held.sort_by_key(|h| std::cmp::Reverse(h.0));
+    let left = took.saturating_sub(usual).saturating_sub(held.first().map_or(Duration::ZERO, |h| h.0));
+    let mut line = format!("long frame {number}: {:.1} ms, usual {:.1}; the longest of each kind:", ms(took), ms(usual));
+    for (time, n, name) in &held {
+        let _ = write!(line, " {name} {:.1} ms ({n}),", ms(*time));
+    }
+    let _ = write!(line, " unexplained {:.1} ms", ms(left));
+    line
 }
 
 impl std::fmt::Display for Long {
@@ -207,6 +238,14 @@ mod tests {
         spent(On::Pages, Duration::from_micros(40));
         slow.frame(3, ms(48), ms(16));
         slow.frame(4, ms(70), ms(16));
+        // One that is felt has a line at once, with the longest of each kind and not the sum. (Others' tests may add to what is unexplained here.)
+        spent(On::Compiled, ms(300));
+        spent(On::Compiled, ms(290));
+        let line = slow.frame(5, ms(340), ms(16)).expect("a line");
+        assert!(line.starts_with("long frame 5: 340.0 ms, usual 16.0; the longest of each kind: compiling programs 300.0 ms (2),"), "{line}");
+        assert!(line.ends_with(" unexplained 24.0 ms"), "{line}");
+        assert!(slow.frame(6, ms(45), ms(16)).is_none(), "long, but not felt");
+        slow.longest.retain(|l| l.number < 5);
         let told = slow.told();
         assert_eq!(told.len(), 2);
         assert!(told[0].starts_with("frame 4 took 70.0 ms and was over at "), "the longest comes first: {}", told[0]);
@@ -215,7 +254,7 @@ mod tests {
         assert!(!told[1].contains("pages"), "too little for a word: {}", told[1]);
         assert!(slow.told().is_empty());
         // Only the longest few.
-        (0..9).for_each(|i| slow.frame(10 + i, ms(40 + i), ms(16)));
+        (0..9).for_each(|i| drop(slow.frame(10 + i, ms(40 + i), ms(16))));
         let told = slow.told();
         assert_eq!(told.len(), TOLD);
         assert!(told[0].starts_with("frame 18 ") && told[TOLD - 1].starts_with("frame 15 "));

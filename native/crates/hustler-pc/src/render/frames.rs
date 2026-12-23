@@ -85,7 +85,7 @@ pub(super) fn usual() -> Duration {
 pub(super) fn shown() {
     static RATE: Mutex<Option<Rate>> = Mutex::new(None);
     let (now, drawn) = (Instant::now(), DRAWN.load(Relaxed));
-    let (past, slow) = {
+    let (past, slow, felt) = {
         let mut rate = RATE.lock().unwrap_or_else(PoisonError::into_inner);
         let rate = rate.get_or_insert_with(|| Rate::from(now, Duration::ZERO, drawn));
         let (took, usual) = (now.saturating_duration_since(rate.last), SHOWN.usual());
@@ -93,11 +93,15 @@ pub(super) fn shown() {
         if world_drawn() {
             crate::engine::jobs::frame(took);
         }
-        rate.slow.frame(so_far(), took, usual);
+        let felt = rate.slow.frame(so_far(), took, usual).filter(|_| world_drawn());
         let past = rate.one(now, drawn);
         let slow = if past.is_some() { rate.slow.told() } else { Vec::new() };
-        (past, slow)
+        (past, slow, felt)
     };
+    if let Some(line) = felt {
+        let memory = super::card::memory().map_or(String::new(), |memory| format!("; {}", super::card::memory_line(memory)));
+        tracing::info!("{line}{memory}; the driver's own threads worked {:.1} ms a second lately", super::driver::lately());
+    }
     if let Some(past) = past {
         let memory = super::card::memory();
         tracing::info!("{past}{}", memory.map_or(String::new(), |memory| format!("; {}", super::card::memory_line(memory))));
