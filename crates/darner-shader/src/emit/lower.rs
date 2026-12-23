@@ -2795,10 +2795,14 @@ pub(super) fn with_quad_mask<R>(f: impl FnOnce() -> R) -> R {
 /// For the program as the console runs it (every branch on a lane mask taken by the wave,
 /// [`crate::structure::structure_wide`]); other programs are refused by the rewrite.
 pub(super) fn with_lane_pairs<R>(f: impl FnOnce() -> R) -> R {
-    let was = LANE_PAIRS.replace(true);
-    let r = f();
-    LANE_PAIRS.set(was);
-    r
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            LANE_PAIRS.set(self.0);
+        }
+    }
+    let _restore = Restore(LANE_PAIRS.replace(true));
+    f()
 }
 
 /// Whether an instruction of this name samples with implicit derivatives, which the console
@@ -3150,7 +3154,10 @@ impl<'a> Lower<'a> {
                     || reads_mask_as_data(x.st, i)
             }) || lane_constant_masks(x.st)
                 // (a branch the wave takes together asks the wave)
-                || !x.st.wide.is_empty();
+                || !x.st.wide.is_empty()
+                // (lane pairs make a console lane of a host lane and its half: a program that
+                // reads no other lane still needs its lanes numbered as the console's)
+                || LANE_PAIRS.get();
             let mut wave = if x.native.wave64 { 64 } else { 32 };
             let group = cs.threads.iter().product::<u32>();
             let one_wave = group <= wave;

@@ -347,8 +347,8 @@ fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
     if !asks_help {
         agility::ask_for_upload_heaps();
     }
-    // The compiled replacement shaders this exe carries, written out where no
-    // `shader-replace` folder is beside it (SAFETY: still no other thread).
+    // The compiled replacement shaders this exe carries, written out outside
+    // the build tree (SAFETY: still no other thread).
     let bundled = if asks_help { None } else { unsafe { bundled_shaders::ensure() } };
     darner_core::logging::init();
     match &play_log {

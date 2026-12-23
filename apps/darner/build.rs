@@ -168,7 +168,7 @@ fn main() {
 /// `shaders/replace` (an output a removed source left behind is not taken),
 /// as `(path under the folder, include_bytes!)`, and `BUNDLE_ID`, a hash of
 /// the paths and bytes. `src/bundled_shaders.rs` writes them out at a start
-/// with no `shader-replace` folder beside the program, so the release is the
+/// outside the build tree, so the release is the
 /// exe alone.
 fn bundle_replacements() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");

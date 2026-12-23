@@ -27,8 +27,8 @@ fn mark(dir: &Path) -> PathBuf {
 }
 
 /// Makes the replacements available and says how, for the start's lines;
-/// `None` when nothing was needed (the environment or a folder beside the
-/// exe names them) or the exe carries none.
+/// `None` when nothing was needed (the environment names them, or the exe
+/// is in the build tree) or the exe carries none.
 ///
 /// # Safety
 /// Sets an environment variable: no other thread may be running.
@@ -50,7 +50,14 @@ pub(crate) unsafe fn ensure() -> Option<String> {
     let mut line = match write_out(&dir) {
         Ok(true) => format!("{} replacement shaders written to {}", files::FILES.len(), dir.display()),
         Ok(false) => format!("{} replacement shaders from {}", files::FILES.len(), dir.display()),
-        Err(e) => return Some(format!("the replacement shaders could not be written to {}: {e}", dir.display())),
+        Err(e) => {
+            let mut line = format!("the replacement shaders could not be written to {}: {e}", dir.display());
+            // (the layer then finds the folder beside the exe by itself: older shaders, rather than none)
+            if let Some(folder) = passed_over {
+                line.push_str(&format!("; the folder {} is used instead, its shaders may be older", folder.display()));
+            }
+            return Some(line);
+        }
     };
     // SAFETY: the caller's: no other thread yet.
     unsafe { std::env::set_var("DARNER_SHADER_REPLACE", &dir) };

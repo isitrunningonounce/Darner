@@ -976,6 +976,7 @@ fn emit_forms(
     // keeps the forms below.
     if host_uses_wave32()
         && by_hash::rule(c).is_none()
+        && !by_hash::unpaired(c)
         && by_hash::current_lowering().own_barriers.is_none()
         && counts_in_order(native, p)
         && let Ok((shader, wave)) = lane_pairs(c, native, p)

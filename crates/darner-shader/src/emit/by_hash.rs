@@ -482,6 +482,23 @@ fn stripped_gone_of(h: u64) -> bool {
     STRIPPED_GONE.contains(&h)
 }
 
+/// Programs never paired for their counters ([`super::counts_in_order`]): the six tiled shadow
+/// programs with code that moves values between lanes, for which lane pairs draw dark blocks on
+/// 32-lane hosts, why is open (the note in `by_hash/stripped_gone.rs`).
+const UNPAIRED: [u64; 6] = [
+    0xf133e35efed2a48a,
+    0x20b78ee12ecdb57d,
+    0xce79e9eba7ae0348,
+    0xfa0bd10a35bfef3c,
+    0x922e1d0ee1e19a85,
+    0xbe6ce5d849d51127,
+];
+
+/// Whether the program in `c` is one of [`UNPAIRED`].
+pub(super) fn unpaired(c: &Container) -> bool {
+    UNPAIRED.contains(&hash(c))
+}
+
 /// Whether program `h` reads its tables' constants only through the tables' lists, never through
 /// root constant buffers ([`super::HostShader::rooted`]): the sun's two 16x16 tile programs, whose
 /// tiles went dark with their constants bound so in Vodka on NVIDIA (PandaChanMan's report there).
