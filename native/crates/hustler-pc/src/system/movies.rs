@@ -10,7 +10,6 @@ use larp_pe::{ImageInfo, ImportSymbol};
 
 use super::imports::{self, Ours};
 use super::program::of_windows;
-use super::skipped;
 
 const LIBRARY: &str = "Bink2Scarlett.dll";
 
@@ -43,7 +42,7 @@ pub(super) fn places(info: &ImageInfo, folder: &Path, copies: &Path, ours: &[Our
         return Err(said(&format_args!("{} functions it asks for are nowhere", bound.missing.len())));
     }
     let place = |(slot, symbol): (u32, &ImportSymbol)| match library.export_symbol(symbol) {
-        Some(at) => Ok((slot, skipped::wrap(LIBRARY, &symbol.to_string(), at))),
+        Some(at) => Ok((slot, super::skip::instead(&symbol.to_string(), at))),
         None => Err(said(&format_args!("it has no {symbol}"))),
     };
     let places = imports::of_library(info, LIBRARY).map(place).collect();
@@ -66,7 +65,8 @@ mod tests {
         let places = places(&info, &of("HUSTLER_TEST_GAME"), &copies, &own).unwrap();
         assert_eq!(places.len(), 23);
         let library = &libraries()[0].1;
-        assert!(places.iter().all(|&(_, at)| (library.base()..library.base() + library.info().size_of_image as usize).contains(&at)));
+        let theirs = |at: &usize| (library.base()..library.base() + library.info().size_of_image as usize).contains(at);
+        assert_eq!(places.iter().filter(|(_, at)| !theirs(at)).count(), 9, "those for an open film are ours");
         // What it asks for is there, and ours where we have it.
         let slot = |dll: &str, name: &str| imports::of_library(library.info(), dll).find(|(_, symbol)| symbol.to_string() == name).unwrap().0;
         // SAFETY: slots of the image just mapped.

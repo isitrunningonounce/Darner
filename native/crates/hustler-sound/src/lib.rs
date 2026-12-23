@@ -35,6 +35,8 @@ mod xma;
 pub use imports::imports;
 pub use memory::stays;
 
+pub use reverb::set_echo;
+
 /// What the library needs from the program around it.
 #[derive(Default)]
 pub struct Host {

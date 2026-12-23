@@ -5,7 +5,8 @@
 //! `LARP_PC_SCALE=1` it draws every pixel of the output, and its upscaler is left with what it does besides, the smoothing of edges. The
 //! title makes its targets for the number it finds, so it is changed before the title runs and nothing runs for it afterwards.
 //!
-//! Not set, nothing is changed.
+//! The settings have the same as `scaling_mode`, in parts the engine has names for. Neither set, nothing is changed.
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// The upscaler's settings: `mov dword ptr [rcx + 0x90], 0.6667`, in the image of the one build the crate knows.
 const SETTING: usize = 0x28F_1E78;
@@ -29,12 +30,27 @@ fn asked(value: Option<&str>) -> Result<Option<f32>, String> {
     }
 }
 
-/// Changes the scale, if one is asked for.
+/// What the player's settings ask for (`scaling_mode`), the bits of a number; nought: nothing.
+static SET: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) fn set(scale: Option<f32>) {
+    SET.store(scale.map_or(0, f32::to_bits), Relaxed);
+}
+
+/// "3/4" as a number.
+pub(crate) fn part(text: &str) -> Option<f32> {
+    let (of, whole) = text.split_once('/')?;
+    let part = of.trim().parse::<f32>().ok()? / whole.trim().parse::<f32>().ok()?;
+    (LEAST..=1.0).contains(&part).then_some(part)
+}
+
+/// Changes the scale, if one is asked for: by the variable, else by the settings.
 ///
 /// # Safety
 /// The image at `base` is the build this crate is for, mapped, and none of its code runs yet.
 pub unsafe fn install(base: usize) -> Result<(), String> {
-    let Some(scale) = asked(std::env::var("LARP_PC_SCALE").ok().as_deref())? else { return Ok(()) };
+    let set = || Some(f32::from_bits(SET.load(Relaxed))).filter(|&scale| scale > 0.0);
+    let Some(scale) = asked(std::env::var("LARP_PC_SCALE").ok().as_deref())?.or_else(set) else { return Ok(()) };
     // SAFETY: the caller's; the bytes are compared first.
     unsafe { larp_loader::patch(base + SETTING, &sets(TWO_THIRDS), &sets(scale)) }.map_err(|e| format!("the title's scale: {e}"))?;
     tracing::info!("the title draws its world at {scale} of the output's width and height (its own: {TWO_THIRDS})");
@@ -54,6 +70,12 @@ mod tests {
         for wrong in ["1.5", "0", "0.1", "-1", "NaN", "inf", "full"] {
             assert!(asked(Some(wrong)).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_part_of_the_settings_is_a_number() {
+        assert_eq!([part("1/1"), part("3/4"), part("2/3")], [Some(1.0), Some(0.75), Some(2.0 / 3.0)]);
+        assert_eq!([part("1/9"), part("x"), part("4/3")], [None; 3]);
     }
 
     #[test]

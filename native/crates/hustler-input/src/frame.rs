@@ -11,10 +11,10 @@ use crate::joined::{AutoHid, MotorTarget, any_pressed, joined_input, select_host
 use crate::keys::{self, Kept, Keys};
 use crate::chord_gate::Gate;
 use crate::hotkeys::{Hotkeys, OURS};
-use crate::pad::{LastInput, PADS, PadState, fallback, note_input, with_keys};
+use crate::pad::{A, LastInput, PADS, PadState, fallback, note_input, with_keys};
 use crate::pad_bindings::Router;
 use crate::script::Scripted;
-use crate::{Asked, flight, menumouse, mnk, pads, playstation, rumble, start_press, strength};
+use crate::{Asked, flight, menumouse, mnk, pads, playstation, rumble, strength};
 
 /// The game's window is in front. Until a frame has looked it counts as if it were.
 static FOCUSED: AtomicBool = AtomicBool::new(true);
@@ -63,6 +63,28 @@ pub(crate) fn touched() {
 pub(crate) fn untouched_for() -> Option<Duration> {
     let at = TOUCHED.load(Relaxed);
     (at != 0).then(|| Duration::from_millis((clock() + 1).saturating_sub(at)))
+}
+
+/// Something is pressed now: a key or a button of the mouse in the game's window, or an Xbox pad. Then it was touched.
+pub(crate) fn stirs() -> bool {
+    let stirs = keys::window().is_some() && (!keys::down().is_empty() || crate::xinput::pressed());
+    if stirs {
+        touched();
+    }
+    stirs
+}
+
+static ANSWERS_START: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn answer_start_screen(on: bool) {
+    ANSWERS_START.store(on, Relaxed);
+}
+
+/// Whether A is pressed for the player, so long after the first frame: for the end of every two seconds, so that it was up before.
+fn answers(on: bool, since: Duration, world: bool) -> bool {
+    const EVERY: u128 = 2000;
+    const HELD: u128 = 200;
+    on && !world && since.as_millis() % EVERY >= EVERY - HELD
 }
 
 pub(crate) fn shown() -> Shown {
@@ -212,7 +234,10 @@ pub(crate) fn next() -> Keys {
         menumouse::on_pad_activity();
         reader.pad_used = true;
     }
-    let pad = start_press::over(flight::pad(reader.game_pad(out, all)), world, out);
+    let mut pad = flight::pad(reader.game_pad(out, all));
+    if !out && answers(ANSWERS_START.load(Relaxed), reader.began.elapsed(), world) {
+        pad.buttons |= A;
+    }
 
     let down = if focused { keys::down() } else { Keys::default() };
     // (Fingers only: the script's presses are not in `used`, and those a scene makes come as messages of the window's.)
@@ -261,7 +286,7 @@ pub(crate) fn show(pad: PadState) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pad::{A, B, X};
+    use crate::pad::{B, X};
     use crate::playstation::Mode;
 
     const PRESSED: PadState = PadState { buttons: A, left_trigger: 0.5, left_x: -0.75, ..PadState::REST };
@@ -285,6 +310,13 @@ mod tests {
         let later = untouched_for().expect("a touch");
         FOCUSED.store(true, Relaxed);
         assert!(at_once < Duration::from_secs(5) && later >= at_once + Duration::from_millis(25), "{at_once:?}, {later:?}");
+    }
+
+    #[test]
+    fn the_start_screen_is_answered_until_the_world_is_there() {
+        let at = |ms, world| answers(true, Duration::from_millis(ms), world);
+        assert_eq!([0, 1799, 1800, 1999, 2000, 3900].map(|ms| at(ms, false)), [false, false, true, true, false, true]);
+        assert!(!at(1900, true) && !answers(false, Duration::from_millis(1900), false));
     }
 
     #[test]

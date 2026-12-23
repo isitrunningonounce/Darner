@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use larp_core::patience::Patience;
 use larp_game::hooks::SettingsManager;
-use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, TITLE_SIZES, Target, When, anothers_key, anothers_value, size, size_of, title_lists};
+use larp_game::settings::{BLOCK_SIZE, Kind, Ours, SETTINGS, ScreenEffect, Setting, TITLE_SIZES, Target, When, anothers_key, anothers_value, size, size_of, title_lists};
 
 use crate::engine;
 
@@ -99,6 +99,11 @@ fn meant(of: &Setting, text: &str) -> Option<f64> {
         Target::Field { .. } => text.parse::<u32>().ok().filter(|n| (1..=1000).contains(n)).map(f64::from),
         Target::DrawScale => part(text, 0.2, 1.5),
         Target::CrowdDensity | Target::TrafficDensity => part(text, 0.0, 1.5),
+        // (Darner's variables take any number of these.)
+        Target::Ours(Ours::Adapter) => text.trim_start_matches('#').parse().ok().filter(|n| (1.0..=16.0).contains(n)),
+        Target::Ours(Ours::Pace) if text.parse::<u32>().is_ok() => text.parse().ok().filter(|n| (0.0..=64.0).contains(n)),
+        Target::Ours(Ours::PauseIdle) if text.parse::<u32>().is_ok() => text.parse().ok(),
+        Target::Ours(Ours::SpeakerVolume) => part(text, 0.0, 8.0),
         Target::Exposure if word != "off" => text.parse().ok().filter(|v| (-2.0..=2.0).contains(v)),
         Target::HudScale => part(text, 0.5, 1.5),
         // (As a number: how many pictures there are then for each the engine makes.)
@@ -300,7 +305,36 @@ fn tell(o: &Opt) {
         Target::RayReconstruction => crate::render::rr::ask(value == Some(1.0)),
         Target::Sharpening => crate::render::sharpen::ask(value),
         Target::Sharpener => crate::render::sharpen::ask_cas(value == Some(1.0)),
+        Target::Field { .. } if o.def.key == "sync_interval" => crate::render::refresh::set_interval(value.map(|v| v as u32)),
+        Target::Field { .. } if o.def.key == "scaling_mode" => crate::scale::set(o.pick.and_then(|i| crate::scale::part(o.def.choices[i].text))),
+        Target::Ours(what) => tell_ours(what, value),
         _ => {}
+    }
+}
+
+/// (What is only asked for, [`wanted`], needs no word: the threads' and the pictures' folder.)
+fn tell_ours(what: Ours, value: Option<f64>) {
+    match what {
+        Ours::Adapter => crate::render::choose_card(value.map(|v| v as usize)),
+        Ours::Pace => crate::render::refresh::set_pace(value.unwrap_or(0.0) as i32),
+        Ours::DarkTitle => crate::system::comfort::dark_title(value.filter(|&v| v < 2.0).map(|v| v != 0.0)),
+        Ours::KeepAwake => crate::system::comfort::keep_awake(value != Some(0.0)),
+        Ours::PauseIdle => crate::render::idle::set(Duration::from_secs(value.unwrap_or(0.0) as u64)),
+        Ours::RecordSide => crate::system::hold_render_threads(value == Some(1.0)),
+        Ours::SkipIntro => crate::system::skip_films(value.unwrap_or(0.0) as u8),
+        Ours::SkipStart => hustler_input::answer_start_screen(value == Some(1.0)),
+        Ours::SpeakerVolume => hustler_sound::set_echo(value.unwrap_or(1.0) as f32),
+        Ours::ScreenshotFolder => {}
+    }
+}
+
+/// Which folder pictures of the screen go to, as the file names it: `darner`, `pictures` or `captures`. (`LARP_SCREENSHOT_DIR` comes before it, and may
+/// name any folder.)
+pub fn screenshot_folder() -> &'static str {
+    match wanted(Target::Ours(Ours::ScreenshotFolder)) {
+        Some(1.0) => "pictures",
+        Some(2.0) => "captures",
+        _ => "darner",
     }
 }
 
@@ -379,8 +413,7 @@ fn in_vain(target: Target, (width, height): (u32, u32)) -> bool {
 fn idle(of: &Setting) -> bool {
     use Target::*;
     let later = [FrameWarp];
-    // (The engine makes all its pictures anew for `scaling_mode`, in the sizes they had: its own upscaler has the say, see `crate::scale`.)
-    later.contains(&of.target) || ["sync_interval", "scaling_mode"].contains(&of.key)
+    later.contains(&of.target)
 }
 
 /// The player chooses for an option: one of its choices, or none. It counts at once where that is possible; the file keeps it. An error says why it
@@ -763,6 +796,13 @@ mod tests {
             ("frame_generation", "6x", Some(5.0)),
             ("frame_generation", "7", None),
             ("draw_distance", "50%", Some(0.5)),
+            ("adapter", "#2", Some(2.0)),
+            ("adapter", "0", None),
+            ("pace", "auto", Some(-1.0)),
+            ("pace", "8", Some(8.0)),
+            ("pause_idle", "90", Some(90.0)),
+            ("dsp_gain", "150%", Some(1.5)),
+            ("skip_intro", "all", Some(2.0)),
         ];
         for (key, text, want) in all {
             assert_eq!(meant(setting(key), text), want, "{key}={text}");
@@ -945,8 +985,8 @@ mod tests {
     #[test]
     fn a_menu_has_only_what_does_something() {
         let hidden: Vec<_> = SETTINGS.iter().filter(|d| idle(d)).map(|d| d.key).collect();
-        let nothing = ["sync_interval"];
-        assert!(nothing.iter().all(|key| hidden.contains(key)) && ["dark_edges", "reflex", "hdr", "ray_reconstruction", "neural_rendering", "neural_rendering_scale", "frame_generation", "frame_generator"].iter().all(|key| !hidden.contains(key)), "{hidden:?}");
+        let something = ["dark_edges", "reflex", "hdr", "ray_reconstruction", "neural_rendering", "neural_rendering_scale", "frame_generation", "frame_generator", "sync_interval", "scaling_mode", "pace"];
+        assert!(something.iter().all(|key| !hidden.contains(key)), "{hidden:?}");
         assert!(choose("no such thing", None).is_err());
         assert!(in_vain(Target::HudPlacement, (2560, 1440)) && !in_vain(Target::HudPlacement, (3440, 1440)));
         assert!(in_vain(Target::HudScale, (3840, 2160)) && !in_vain(Target::HudScale, (2560, 1440)));

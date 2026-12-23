@@ -4,7 +4,7 @@
 //! before anything is made: a card that is not enough is named together with all it lacks.
 use std::collections::BTreeMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -177,6 +177,58 @@ fn cards() -> Result<Vec<(IDXGIAdapter1, DXGI_ADAPTER_DESC1)>, String> {
     }
 }
 
+/// The card the player chose, by its number among [`listed`]; nought: none.
+static CHOSEN: AtomicUsize = AtomicUsize::new(0);
+/// The same for another process that is to use the same one.
+pub(super) const CHOSEN_BY: &str = "LARP_ADAPTER";
+
+pub(super) fn choose(which: Option<usize>) {
+    CHOSEN.store(which.unwrap_or(0), Relaxed);
+}
+
+/// What another process is told of it.
+pub(super) fn chosen() -> Option<String> {
+    Some(CHOSEN.load(Relaxed)).filter(|&n| n > 0).map(|n| format!("#{n}"))
+}
+
+/// Of cards with these names and this much memory, the places of those a player can choose: each name once, and none that has next to nothing of its
+/// own while another has. (From Darner's `adapter.rs`, GPL-3.0-or-later.)
+fn listed(cards: &[(String, u64)]) -> Vec<usize> {
+    const ENOUGH: u64 = 2 << 30;
+    let first = |i: usize| cards[..i].iter().all(|(name, _)| *name != cards[i].0);
+    let large: Vec<_> = (0..cards.len()).filter(|&i| cards[i].1 >= ENOUGH && first(i)).collect();
+    if large.is_empty() { (0..cards.len()).filter(|&i| first(i)).collect() } else { large }
+}
+
+fn named(cards: &[(IDXGIAdapter1, DXGI_ADAPTER_DESC1)]) -> Vec<(String, u64)> {
+    cards.iter().map(|(_, said)| (name_of(said), said.DedicatedVideoMemory as u64)).collect()
+}
+
+fn name_of(said: &DXGI_ADAPTER_DESC1) -> String {
+    String::from_utf16_lossy(&said.Description).trim_end_matches('\0').to_owned()
+}
+
+pub(super) fn names() -> Vec<String> {
+    let all = cards().map(|cards| named(&cards)).unwrap_or_default();
+    listed(&all).into_iter().map(|i| all[i].0.clone()).collect()
+}
+
+/// The cards in the order they are tried: the chosen one first.
+fn in_turn() -> Result<Vec<(IDXGIAdapter1, DXGI_ADAPTER_DESC1)>, String> {
+    let mut all = cards()?;
+    // (The process that compiles has no settings: it is told.)
+    let told = || std::env::var(CHOSEN_BY).ok()?.trim().trim_start_matches('#').parse().ok();
+    let which = Some(CHOSEN.load(Relaxed)).filter(|&n| n > 0).or_else(told);
+    if let Some(which) = which {
+        let place = which.checked_sub(1).and_then(|n| listed(&named(&all)).get(n).copied());
+        match place {
+            Some(i) => all[..=i].rotate_right(1),
+            None => tracing::warn!("PC renderer: there is no card #{which} on this PC: Windows' choice draws"),
+        }
+    }
+    Ok(all)
+}
+
 /// What is to watch over the device has to be there before it: the debug layer (`LARP_D3D12_DEBUG`) and the record of what the card was at when
 /// it stopped (`LARP_D3D12_DRED`, [`crash`]). Both cost speed.
 fn watched() {
@@ -259,8 +311,8 @@ fn device_of(card: &IDXGIAdapter1) -> Result<ID3D12Device, String> {
 pub(super) fn make() -> Result<(), String> {
     watched();
     let mut refused = Vec::new();
-    for (card, said) in cards()? {
-        let name = String::from_utf16_lossy(&said.Description).trim_end_matches('\0').to_owned();
+    for (card, said) in in_turn()? {
+        let name = name_of(&said);
         if said.VendorId == driver_profile::NVIDIA {
             driver_profile::ask_for_room();
         }
@@ -308,6 +360,14 @@ mod tests {
         let enough = Can { model: 0x66, binding: 3, tiles: 2, mesh: 10, rays: 11, barriers: true, in_place: true };
         assert_eq!(enough.lacks(), Vec::<&str>::new());
         assert_eq!(Can { rays: 10, in_place: false, ..enough }.lacks().iter().map(|l| &l[..6]).collect::<Vec<_>>(), ["ray tr", "memory"]);
+    }
+
+    #[test]
+    fn a_player_chooses_among_real_cards() {
+        let of = |all: &[(&str, u64)]| listed(&all.iter().map(|&(name, gib)| (name.to_owned(), gib << 30)).collect::<Vec<_>>());
+        assert_eq!(of(&[("large", 16), ("in the processor", 0), ("small", 8), ("large", 16)]), [0, 2]);
+        assert_eq!(of(&[("in the processor", 0)]), [0]);
+        assert!(of(&[]).is_empty());
     }
 
     #[test]

@@ -38,7 +38,6 @@ mod script;
 mod sdl;
 mod stadia;
 pub mod strength;
-pub mod start_press;
 mod touchpad;
 mod vehicle;
 pub mod vibration;
@@ -179,6 +178,22 @@ pub fn shown_now() -> pad::PadState {
 /// How long ago the player last did something in the game's window with a pad, a key or the mouse, in a panel of ours too; `None`: nothing yet. What a script of inputs or a scene presses is nobody's hand.
 pub fn untouched_for() -> Option<std::time::Duration> {
     frame::untouched_for()
+}
+
+/// The start screen, which waits for a press, is answered for the player until the world is there.
+pub fn answer_start_screen(on: bool) {
+    frame::answer_start_screen(on);
+}
+
+/// The game stands still: its pause menu or its map is open.
+pub fn paused() -> bool {
+    // SAFETY: the program this library was installed in.
+    HOST.get().is_some_and(|host| unsafe { mouselook::paused(host.image.base()) })
+}
+
+/// Whether somebody presses something this very moment, whatever the frames do. (While they go on, [`untouched_for`] says it.)
+pub fn stirs() -> bool {
+    frame::stirs()
 }
 
 /// What stands in the game's address slot for the library's one function. Nothing of the engine's calls it any more. If something does, the log

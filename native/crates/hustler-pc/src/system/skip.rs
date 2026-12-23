@@ -1,0 +1,137 @@
+//! Films the player does not want to see (docs/PC_SYSTEM.md, "Films"): those before the menu, and the moving pictures of the menu.
+//!
+//! The library opens a film as ever. One that is left out is put on its last picture before its first one is shown, and none of it is unpacked: the
+//! engine sees that it is over and goes on. Only the functions the engine calls for an open film are ours, and all of them take the film first and
+//! three plain arguments at the most, so four are handed on as they are. Once the world is there every film plays: a mission waits for its own.
+//! From Darner's `bink.rs` by C-GDev (GPL-3.0-or-later).
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering::*};
+
+use super::tasks::lock;
+
+/// 0: all play; 1: those that play once are left out; 2: those that begin again as well.
+static WHICH: AtomicU8 = AtomicU8::new(0);
+
+pub(crate) fn skip_films(which: u8) {
+    WHICH.store(which, Relaxed);
+}
+
+/// How the library's description of an open film begins.
+#[repr(C)]
+struct Film {
+    width: u32,
+    height: u32,
+    pictures: u32,
+    /// The one it shows, from 1; and the one before.
+    now: u32,
+    last: u32,
+    _rate: [u32; 2],
+    _error: u32,
+    flags: u32,
+}
+const _: () = assert!(std::mem::offset_of!(Film, flags) == 0x20);
+/// It begins again after its last picture.
+const AGAIN: u32 = 0x80;
+
+type Call = extern "system" fn(*mut Film, usize, usize, usize) -> usize;
+
+/// The library's functions, ours in their place, and theirs.
+const NAMES: [&str; 9] =
+    ["BinkClose", "BinkWait", "BinkShouldSkip", "BinkDoFrame", "BinkDoFrameAsync", "BinkDoFrameAsyncMulti", "BinkDoFrameAsyncWait", "BinkNextFrame", "BinkGoto"];
+// (There is no picture to wait for, to pass over or to go to; and what is begun is done.)
+const OURS: [Call; 9] = [close, of::<1, 0>, of::<2, 0>, of::<3, 0>, of::<4, 1>, of::<5, 1>, of::<6, 1>, of::<7, 0>, of::<8, 0>];
+static THEIRS: [AtomicUsize; 9] = [const { AtomicUsize::new(0) }; 9];
+
+/// Whoever is to be called for the library's function `name`, which is at `at`.
+pub(super) fn instead(name: &str, at: usize) -> usize {
+    let Some(i) = NAMES.iter().position(|&n| n == name) else { return at };
+    THEIRS[i].store(at, Release);
+    OURS[i] as usize
+}
+
+/// The open films that were looked at, and whether each is left out.
+static OPEN: Mutex<Option<HashMap<usize, bool>>> = Mutex::new(None);
+
+fn left_out(which: u8, again: bool, pictures: u32, in_the_world: bool) -> bool {
+    pictures > 0 && !in_the_world && (which == 2 || which == 1 && !again)
+}
+
+fn is_left_out(film: *mut Film) -> bool {
+    if film.is_null() {
+        return false;
+    }
+    let mut open = lock(&OPEN);
+    let out = *open.get_or_insert_default().entry(film as usize).or_insert_with(|| {
+        // SAFETY: the film the library opened for the engine.
+        let Film { width, height, pictures, flags, .. } = unsafe { film.read_unaligned() };
+        let again = flags & AGAIN != 0;
+        // (Other tests of this process draw worlds of theirs.)
+        let in_the_world = !cfg!(test) && crate::render::frames::world_drawn();
+        let out = left_out(WHICH.load(Relaxed), again, pictures, in_the_world);
+        let what = if out { "left out" } else { "played" };
+        tracing::info!("films: one of {width}x{height} with {pictures} pictures{} is {what}", if again { ", over and over," } else { "" });
+        out
+    });
+    if out {
+        // SAFETY: as above; the engine reads these, and the library does nothing with this film any more but close it.
+        unsafe { ((*film).now, (*film).last) = ((*film).pictures, (*film).pictures) };
+    }
+    out
+}
+
+fn theirs(i: usize) -> Call {
+    // SAFETY: ours is called only where `instead` put it, and that has theirs from then on.
+    unsafe { std::mem::transmute::<usize, Call>(THEIRS[i].load(Acquire)) }
+}
+
+/// The function `I`, which answers `DONE` for a film that is left out.
+extern "system" fn of<const I: usize, const DONE: usize>(film: *mut Film, a: usize, b: usize, c: usize) -> usize {
+    if is_left_out(film) { DONE } else { theirs(I)(film, a, b, c) }
+}
+
+extern "system" fn close(film: *mut Film, a: usize, b: usize, c: usize) -> usize {
+    // (Another film may lie in its place.)
+    if let Some(open) = lock(&OPEN).as_mut() {
+        open.remove(&(film as usize));
+    }
+    theirs(0)(film, a, b, c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn films_are_left_out_only_before_the_world() {
+        assert_eq!([0, 1, 2].map(|which| left_out(which, false, 300, false)), [false, true, true]);
+        assert_eq!([0, 1, 2].map(|which| left_out(which, true, 300, false)), [false, false, true]);
+        assert!(!left_out(2, false, 300, true) && !left_out(2, false, 0, false));
+    }
+
+    #[test]
+    fn a_film_left_out_is_on_its_last_picture_and_the_others_are_the_librarys() {
+        extern "system" fn library(_: *mut Film, a: usize, _: usize, c: usize) -> usize {
+            a + c
+        }
+        let call = |name: &str| -> Call {
+            // SAFETY: a function of this kind on both sides.
+            unsafe { std::mem::transmute::<usize, Call>(instead(name, library as *const () as usize)) }
+        };
+        let [wait, begin, next, close] = ["BinkWait", "BinkDoFrameAsync", "BinkNextFrame", "BinkClose"].map(call);
+        assert_eq!(instead("BinkOpen", 7), 7);
+        let film = |flags| Film { width: 3840, height: 2160, pictures: 450, now: 1, last: 0, _rate: [30, 1], _error: 0, flags };
+        let (mut once, mut over) = (film(0), film(AGAIN));
+        skip_films(1);
+        assert_eq!((wait(&mut once, 40, 0, 2), begin(&mut once, 40, 0, 2), next(&mut once, 0, 0, 0)), (0, 1, 0));
+        assert_eq!((once.now, once.last), (450, 450));
+        assert_eq!((wait(&mut over, 40, 0, 2), over.now), (42, 1));
+        // A film that is open stays as it was looked at; the next one in its place is looked at anew.
+        skip_films(0);
+        assert_eq!(wait(&mut once, 40, 0, 2), 0);
+        assert_eq!(close(&mut once, 40, 0, 2), 42);
+        assert_eq!(wait(&mut once, 40, 0, 2), 42);
+        close(&mut once, 0, 0, 0);
+        close(&mut over, 0, 0, 0);
+    }
+}

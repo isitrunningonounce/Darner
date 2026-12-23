@@ -23,6 +23,14 @@ const CONVOLUTION: u32 = 1;
 /// The first word of a last part of a response that is no response.
 const MARK: u32 = 0xFFFF_ACE1;
 
+/// What every room's echo is multiplied by, the bits of it.
+static LOUDER: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+
+/// How loud the rooms' echo is (1: as the engine wants it). It counts from the next block on.
+pub fn set_echo(times: f32) {
+    LOUDER.store(if times.is_finite() { times.clamp(0.0, 8.0) } else { 1.0 }.to_bits(), Relaxed);
+}
+
 /// What the engine reads of a room by itself: the number of the last block given and of the last one done, and whether something went wrong.
 #[repr(C)]
 #[derive(Default)]
@@ -174,6 +182,9 @@ impl Sound {
             // (Here and not when the room begins, for that is on the engine's thread, and with a long response it takes a quarter of a millisecond.)
             convolver.begin(response.len());
         }
+        // (The strength runs from the one to the other over the block: both are louder.)
+        let louder = f32::from_bits(LOUDER.load(Relaxed));
+        let gains = gains.map(|gain| gain * louder);
         // SAFETY: the block is there until the room has ended, and that waits for the lock. Installing made sure of the processor.
         unsafe {
             if response.is_empty() {

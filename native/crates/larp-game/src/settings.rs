@@ -111,6 +111,33 @@ pub enum Target {
     /// Which top corner the F9 performance overlay sits in
     /// (`larp_gpu::overlay::ask_panel_side`): 0 left, 1 right.
     PanelSide,
+    /// Something of the PC program's own, around the title ([`Ours`]).
+    Ours(Ours),
+}
+
+/// What the PC program does for the player around the title: rows of Darner's F1 menu, under Darner's keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ours {
+    /// The card to draw with, by its place in the list of them (1 to 4).
+    Adapter,
+    /// Every frame of the world stays for so many refreshes of the screen: 0 off, -1 as few as it keeps up with.
+    Pace,
+    /// The window's title bar: 0 bright, 1 dark, 2 as Windows has it.
+    DarkTitle,
+    /// The screen stays on, and the PC awake.
+    KeepAwake,
+    /// Paused and untouched for so many seconds, the game goes at a few frames a second (0: never).
+    PauseIdle,
+    /// The title's render and recording threads stand as high as its job threads.
+    RecordSide,
+    /// Films before the world: 0 all play, 1 those that play once are left out, 2 the others as well.
+    SkipIntro,
+    /// The start screen is answered for the player.
+    SkipStart,
+    /// Where pictures of the screen go: 0 the player's data, 1 Windows' Pictures, 2 Videos/Captures.
+    ScreenshotFolder,
+    /// How loud what the reverbs give is.
+    SpeakerVolume,
 }
 
 impl Target {
@@ -149,6 +176,7 @@ impl Target {
             Target::Hdr => Some("off"),
             Target::DrawScale | Target::CrowdDensity | Target::TrafficDensity | Target::PanelScale => Some("100%"),
             Target::PanelSide => Some("left"),
+            Target::Ours(ours) => Some(ours.usual()),
         }
     }
 
@@ -188,7 +216,22 @@ impl Target {
             | Target::CrowdDensity
             | Target::TrafficDensity
             | Target::PanelScale
-            | Target::PanelSide => false,
+            | Target::PanelSide
+            | Target::Ours(_) => false,
+        }
+    }
+}
+
+impl Ours {
+    /// What it is if nothing is chosen.
+    pub const fn usual(self) -> &'static str {
+        match self {
+            Ours::Adapter => "Windows' choice",
+            Ours::DarkTitle => "auto",
+            Ours::KeepAwake => "on",
+            Ours::ScreenshotFolder => "darner",
+            Ours::SpeakerVolume => "100%",
+            Ours::Pace | Ours::PauseIdle | Ours::RecordSide | Ours::SkipIntro | Ours::SkipStart => "off",
         }
     }
 }
@@ -488,6 +531,10 @@ const fn untested(
     when: When,
 ) -> Setting {
     Setting { key, page: Page::Untested, label, about, target: field(at, kind), choices, when, env: None }
+}
+
+const fn ours(key: &'static str, label: &'static str, about: &'static str, what: Ours, choices: &'static [Choice], when: When, env: Option<&'static str>) -> Setting {
+    Setting { key, page: Page::Picture, label, about, target: Target::Ours(what), choices, when, env }
 }
 
 /// Keys of options renamed so that the file's key spells the menu's label
@@ -1091,7 +1138,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "scaling_mode",
         page: Page::Picture,
         label: "Render scale (title's)",
-        about: "The title's own render size as a part of the output size; while DLSS or FSR upscales its size is used instead.",
+        about: "How large the title draws for its own upscaler, as a part of the output size; DLSS and FSR have their own.",
         // advancedGraphics.scalingMode: frame_render_ratio_by_mode_q.
         target: field(0x594, Kind::I32),
         choices: &[
@@ -1107,7 +1154,7 @@ pub const SETTINGS: &[Setting] = &[
             c("14/15", 9.0),
             c("29/30", 10.0),
         ],
-        when: When::Reset,
+        when: When::Start("the title's upscaler is set up once, at start"),
         env: None,
     },
     Setting {
@@ -1177,7 +1224,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "sync_interval",
         page: Page::Picture,
         label: "Sync interval",
-        about: "Display refreshes a frame; it sets the frame rate only while the frame-rate cap is 0.",
+        about: "Every picture stays for so many refreshes of the screen; default shows each as soon as it is there.",
         // video.vSync: frame_settings_target_fps.
         target: field(0x664, Kind::U32),
         choices: &[c("1", 1.0), c("2", 2.0), c("3", 3.0), c("4", 4.0)],
@@ -1285,6 +1332,88 @@ pub const SETTINGS: &[Setting] = &[
     untested("vrs_enabled", "Variable-rate shading", "Variable-rate shading.", 0x619, Kind::Bool, SWITCH, When::Now),
     untested("timecycle_quality", "Time-of-day quality", "Quality of the time-of-day effects.", 0x61c, Kind::I32, QUALITY, When::Now),
     untested("texture_level_bias", "Texture level bias", "Texture level bias added by hand (below 0 sharper, above 0 blurrier).", 0x620, Kind::F32, &[c("-2", -2.0), c("-1", -1.0), c("-0.5", -0.5), c("0", 0.0), c("0.5", 0.5), c("1", 1.0)], When::Now),
+    ours(
+        "adapter",
+        "Graphics card",
+        "Which card draws the game, by its place in the PC's list of cards; another takes over if it cannot.",
+        Ours::Adapter,
+        &[c("#1", 1.0), c("#2", 2.0), c("#3", 3.0), c("#4", 4.0)],
+        When::Start("everything is made with the card"),
+        Some("LARP_ADAPTER"),
+    ),
+    ours(
+        "pace",
+        "Frame pacing",
+        "Each frame stays for the same number of screen refreshes. Auto: for as few as the PC keeps up with.",
+        Ours::Pace,
+        &[c("off", 0.0), c("auto", -1.0), c("1", 1.0), c("2", 2.0), c("4", 4.0)],
+        When::Now,
+        Some("LARP_PACE"),
+    ),
+    ours(
+        "skip_intro",
+        "Skip intro videos",
+        "On leaves out the videos before the menu; all leaves out the menu's moving pictures as well.",
+        Ours::SkipIntro,
+        &[c("off", 0.0), c("on", 1.0), c("all", 2.0)],
+        When::Now,
+        Some("LARP_SKIP_INTRO"),
+    ),
+    ours(
+        "skip_start",
+        "Skip start screen",
+        "Presses A for you every two seconds until the world is there.",
+        Ours::SkipStart,
+        SWITCH,
+        When::Now,
+        Some("LARP_SKIP_START"),
+    ),
+    ours(
+        "dark_title",
+        "Dark title bar",
+        "The window's title bar; auto is as Windows has its apps.",
+        Ours::DarkTitle,
+        &[c("off", 0.0), c("on", 1.0), c("auto", 2.0)],
+        When::Now,
+        Some("LARP_DARK_TITLE"),
+    ),
+    ours("keep_awake", "Keep screen on", "The screen stays on while the game runs.", Ours::KeepAwake, SWITCH, When::Now, Some("LARP_KEEP_AWAKE")),
+    ours(
+        "pause_idle",
+        "Idle power saver",
+        "Paused and not touched for this long, the game goes at 5 frames a second until you touch something.",
+        Ours::PauseIdle,
+        &[c("off", 0.0), c("1 min", 60.0), c("5 min", 300.0)],
+        When::Now,
+        Some("LARP_PAUSE_IDLE_SECS"),
+    ),
+    ours(
+        "record_side",
+        "Render thread priority boost",
+        "The threads that draw stand as high as the game's other workers. It can make the sound crackle.",
+        Ours::RecordSide,
+        SWITCH,
+        When::Start("the title makes its threads at start"),
+        Some("LARP_RECORD_SIDE"),
+    ),
+    ours(
+        "screenshot_folder",
+        "Screenshot folder",
+        "Where pictures of the screen go: beside your saves, in Pictures, or in Videos/Captures.",
+        Ours::ScreenshotFolder,
+        &[c("darner", 0.0), c("pictures", 1.0), c("captures", 2.0)],
+        When::Now,
+        None,
+    ),
+    ours(
+        "dsp_gain",
+        "World speaker volume",
+        "How loud the echo of rooms and the world's loudspeakers is.",
+        Ours::SpeakerVolume,
+        &[c("100%", 1.0), c("150%", 1.5), c("200%", 2.0), c("300%", 3.0), c("400%", 4.0)],
+        When::Now,
+        Some("LARP_DSP_GAIN"),
+    ),
 ];
 
 #[cfg(test)]

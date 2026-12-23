@@ -10,7 +10,7 @@
 //! The window is the engine's own ([`crate::system`] makes it); [`frames`] counts what it shows, and [`pictures`] of it are for whoever asks.
 use std::collections::BTreeMap;
 use std::mem::ManuallyDrop;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use windows::Win32::Foundation::{HWND, RECT};
@@ -24,7 +24,7 @@ use super::laid::Wanted;
 use super::slow::{self, On};
 use super::submit::lock;
 use super::textures::{Tex, Textures};
-use super::{frames, hdr, pictures, reflex};
+use super::{frames, hdr, pictures, reflex, refresh};
 use crate::d3d::err;
 use crate::panels::Pane;
 use crate::system::{self, window};
@@ -664,24 +664,19 @@ impl Chain {
 
     /// `paced`: a thread of ours sees to the time, and nobody waits here.
     fn present(&self, paced: bool) -> Result<(), String> {
-        let (interval, how) = match (wants_refresh() && !paced, self.past_refresh()) {
-            (true, _) => (1, DXGI_PRESENT(0)),
-            (false, true) => (0, DXGI_PRESENT_ALLOW_TEARING),
-            (false, false) => (0, DXGI_PRESENT(0)),
+        let even = !paced && refresh::wait(&self.swap, frames::drawn());
+        let interval = if paced { 0 } else { refresh::interval() };
+        let (interval, how) = match (interval, !even && self.past_refresh()) {
+            (0, true) => (0, DXGI_PRESENT_ALLOW_TEARING),
+            (n, _) => (n, DXGI_PRESENT(0)),
         };
         // SAFETY: the window's own buffers, which nothing draws into now but what was sent.
         unsafe { self.swap.Present(interval, how) }.ok().map_err(err("a present"))
     }
 }
 
-fn on(name: &str) -> bool {
+pub(super) fn on(name: &str) -> bool {
     std::env::var(name).is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
-}
-
-/// Every present waits for the screen's refresh (`LARP_VSYNC=1`).
-fn wants_refresh() -> bool {
-    static WANTS: OnceLock<bool> = OnceLock::new();
-    *WANTS.get_or_init(|| on("LARP_VSYNC"))
 }
 
 fn flags(tears: bool) -> DXGI_SWAP_CHAIN_FLAG {

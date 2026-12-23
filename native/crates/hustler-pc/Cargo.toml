@@ -26,6 +26,7 @@ windows-sys = { workspace = true, features = [
     "Wdk_Graphics_Direct3D",
     "Win32_Foundation",
     "Win32_Globalization",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Media",
     "Win32_Networking_WinSock",

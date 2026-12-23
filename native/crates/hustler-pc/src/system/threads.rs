@@ -3,17 +3,19 @@
 //! The engine lays its threads out for the console: each on one of fourteen processors, some of them far above the rest. Windows knows better
 //! where they run on a PC, so its wishes for places are not passed on. What its arithmetic counts on is kept: numbers next to nothing are nothing.
 use std::ffi::c_void;
-use std::sync::OnceLock;
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock};
 
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Media::timeBeginPeriod;
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
-use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows_sys::Win32::System::SystemInformation::GROUP_AFFINITY;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 
 use super::imports::Ours;
+use super::tasks::lock;
 
 pub(super) fn imports() -> Vec<Ours> {
     const THREADS: &str = "api-ms-win-core-processthreads-l1-1-0.dll";
@@ -39,8 +41,6 @@ pub(super) fn process() {
             SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, (&raw const never).cast(), bytes);
         }
         timeBeginPeriod(1);
-        // The screen stays on. (Somebody with a gamepad touches neither keys nor mouse.)
-        SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
     }
     near_nothing_is_nothing();
 }
@@ -85,9 +85,47 @@ unsafe extern "system" fn create(
         let thread = CreateThread(security, stack, Some(begins), at.cast(), flags, number);
         if thread.is_null() {
             drop(Box::from_raw(at));
+        } else if HOLDS.load(Relaxed) {
+            // (A number that was another thread's before is no longer that one's.)
+            let (which, draws) = (GetThreadId(thread), super::base() != 0 && draws(super::base(), routine.map_or(0, |r| r as usize), own as usize));
+            let mut held = lock(&HELD);
+            let held = held.get_or_insert_default();
+            if draws && held.insert(which) {
+                SetThreadPriority(thread, at_most(THREAD_PRIORITY_HIGHEST, processors()));
+                tracing::info!("threads: one that draws ({which}) stands as high as the game's other workers");
+            } else if !draws {
+                held.remove(&which);
+            }
         }
         thread
     }
+}
+
+/// The engine's threads that draw and record are to stand as high as its workers, which spin while they wait.
+static HOLDS: AtomicBool = AtomicBool::new(false);
+static HELD: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
+
+/// Before the engine makes its threads. From Darner's `recordside.rs` (GPL-3.0-or-later).
+pub(crate) fn hold_render_threads(on: bool) {
+    HOLDS.store(on, Relaxed);
+}
+
+/// Whether a thread that begins at `routine` with `own` is one of those: the engine begins all of its threads at one place, with a block whose first
+/// word is what the thread is for.
+///
+/// # Safety
+/// `base`: the program of the build this is for; `own`: what it gives the thread.
+unsafe fn draws(base: usize, routine: usize, own: usize) -> bool {
+    const BEGINS: usize = 0x221_5EA0;
+    const DRAWS: usize = 0x23C_EFB0;
+    const RECORDS: usize = 0x43C_4140;
+    // SAFETY: by contract; what begins there reads the same word.
+    routine == base + BEGINS && own != 0 && [DRAWS, RECORDS].contains(&unsafe { (own as *const usize).read_unaligned() }.wrapping_sub(base))
+}
+
+fn processors() -> usize {
+    static PROCESSORS: OnceLock<usize> = OnceLock::new();
+    *PROCESSORS.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
 }
 
 /// How high a thread may stand where there are few processors: the engine's many threads far above the rest would leave the driver's none.
@@ -101,10 +139,11 @@ fn at_most(wish: i32, processors: usize) -> i32 {
 }
 
 extern "system" fn priority(thread: HANDLE, wish: i32) -> i32 {
-    static PROCESSORS: OnceLock<usize> = OnceLock::new();
-    let processors = *PROCESSORS.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
     // SAFETY: the engine's thread.
-    unsafe { SetThreadPriority(thread, at_most(wish, processors)) }
+    unsafe {
+        let held = HOLDS.load(Relaxed) && lock(&HELD).as_ref().is_some_and(|held| held.contains(&GetThreadId(thread)));
+        SetThreadPriority(thread, at_most(if held { THREAD_PRIORITY_HIGHEST } else { wish }, processors()))
+    }
 }
 
 /// (Windows lifts a thread that was just woken a little. The console's games do without.)
@@ -146,6 +185,18 @@ mod tests {
             assert!(GetExitCodeThread(thread, &mut code) != 0 && code == 41);
         }
         assert_eq!((seen, control()), (0x8040, 0));
+    }
+
+    #[test]
+    fn the_threads_that_draw_are_known_by_what_they_are_for() {
+        const BASE: usize = 0x1_4000_0000;
+        let of = |begins: usize, what: usize| {
+            let own = [BASE + what, 0];
+            // SAFETY: a block of the test's.
+            unsafe { draws(BASE, BASE + begins, own.as_ptr() as usize) }
+        };
+        assert!(of(0x221_5EA0, 0x23C_EFB0) && of(0x221_5EA0, 0x43C_4140));
+        assert!(!of(0x221_5EA0, 0x221_C1F0) && !of(0x1234, 0x23C_EFB0));
     }
 
     #[test]

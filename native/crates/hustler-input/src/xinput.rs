@@ -115,6 +115,12 @@ pub(crate) fn read(last: &mut [Option<PadState>; PADS]) {
     }
 }
 
+/// Whether something is pressed on a pad this moment. (Nobody is waited for: while another thread asks, no.)
+pub(crate) fn pressed() -> bool {
+    let Ok(_library) = LIBRARY.try_lock() else { return false };
+    (0..PADS).any(|place| CONNECTED[place].load(Relaxed) && ask(place).is_some_and(|pad| pad.pressed()))
+}
+
 /// Turns the motors of the pad in a place, if there is one. This can take a while.
 pub(crate) fn rumble(place: usize, motors: Motors) {
     let _library = LIBRARY.lock().unwrap_or_else(PoisonError::into_inner);

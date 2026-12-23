@@ -295,7 +295,7 @@ pub(super) fn before_play(device: &ID3D12Device, places: &Places) {
         wish == Wish::Wait
     };
     let mut other = Command::new(&program);
-    other.env(COMPILES, "1");
+    other.env(COMPILES, "1").envs(card::chosen().map(|which| (card::CHOSEN_BY, which)));
     let came = by_another(other, &mut look);
     let (Far { looked, missing, made, work, done }, minutes) = (last, began.elapsed().as_secs_f64() / 60.0);
     match came {

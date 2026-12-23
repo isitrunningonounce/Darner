@@ -231,6 +231,7 @@ extern "system" fn create(
         WHOLE.store(whole, Release);
         *lock(&SCREEN) = its_screen(window);
         WINDOW.store(window as isize, Release);
+        super::comfort::dress(window);
         tracing::info!("window: {w}x{h} at {},{} for pictures of {width}x{height}; {}", at.left, at.top, if whole { "it covers its screen" } else { "an ordinary one" });
     }
     window
@@ -328,6 +329,8 @@ fn looked_at(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Opti
     match message {
         // (All of it is painted anew with every frame.)
         WM_ERASEBKGND => return Some(1),
+        // (Windows' own colours may be others now.)
+        WM_SETTINGCHANGE => super::comfort::dress(window),
         WM_DISPLAYCHANGE | WM_DPICHANGED if whole && !is_small(window) => cover(window, SWP_NOACTIVATE),
         // SAFETY: Windows sends the place it proposes along.
         WM_DPICHANGED if !whole && lparam != 0 => move_to(window, unsafe { &*(lparam as *const RECT) }, SWP_NOACTIVATE),

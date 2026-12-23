@@ -2,6 +2,7 @@
 mod absent;
 mod alone;
 pub mod census;
+pub(crate) mod comfort;
 pub(crate) mod ending;
 mod files;
 mod heap_check;
@@ -16,7 +17,7 @@ pub mod program;
 mod reads;
 mod saves;
 mod services;
-mod skipped;
+mod skip;
 mod store;
 mod streamed;
 mod streams;
@@ -43,6 +44,8 @@ pub(crate) use memory::{Allocate, Free, allocator};
 pub use movies::libraries;
 pub(crate) use larp_core::patience::Patience;
 pub(crate) use saves::roomy;
+pub(crate) use skip::skip_films;
+pub(crate) use threads::hold_render_threads;
 pub use window::Messages;
 
 /// The game as the system knows it.

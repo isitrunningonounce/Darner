@@ -25,7 +25,15 @@ pub fn limit(most: Option<u32>) {
 }
 
 pub(crate) fn most() -> Option<u32> {
+    if super::idle::rests() {
+        return Some(super::idle::RATE);
+    }
     Some(MOST.load(Relaxed)).filter(|&n| n > 0)
+}
+
+/// All draws since the start, up to the frame that ended last.
+pub(super) fn drawn() -> u64 {
+    DRAWN.load(Relaxed)
 }
 
 /// The number of the frame the engine is at.

@@ -72,6 +72,7 @@ pub(crate) mod mapper;
 mod met;
 mod objects;
 mod on256;
+pub(crate) mod idle;
 mod pace;
 mod passes;
 pub mod pictures;
@@ -83,6 +84,7 @@ pub(crate) mod sharpen;
 mod sheet;
 pub(crate) mod places;
 mod prepare;
+pub(crate) mod refresh;
 pub(crate) mod programs;
 pub(crate) mod rays;
 pub(crate) mod read_back;
@@ -120,6 +122,16 @@ pub use start::{Places, install};
 /// Makes the device this renderer draws with. An error says what the PC's cards lack. Call once, before anything else asks for a device.
 pub fn card() -> Result<(), String> {
     card::make().map_err(|e| format!("PC renderer: {e}"))
+}
+
+/// The player's card: so many-th of [`cards`], from 1 (none: Windows' choice). Before [`card`].
+pub(crate) fn choose_card(which: Option<usize>) {
+    card::choose(which);
+}
+
+/// The names of the PC's graphics cards, in the order the setting `adapter` counts them: `#1` is the first.
+pub fn cards() -> Vec<String> {
+    card::names()
 }
 
 /// Wants pictures of everything this renderer draws into, at the end of the next frame: files whose names begin with `path`.

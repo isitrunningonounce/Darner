@@ -16,6 +16,9 @@ const BEGINS_ANYWAY: u32 = 2;
 const SIXTIETH: Duration = Duration::from_micros(16_667);
 /// Windows wakes a thread somewhat late: the end of a wait is not slept.
 const AWAKE: Duration = Duration::from_micros(1500);
+/// While more than this is left of a wait, it is looked every so often whether the player is back ([`super::idle`]).
+const LONG: Duration = Duration::from_millis(40);
+const LOOK: Duration = Duration::from_millis(8);
 
 /// How long a frame is when the engine asks for `asked` and the player wants at most `cap` of them a second. The engine's own settings end at 60,
 /// so what is as short as that is as short as the player likes; what it wants longer (a film of 30 pictures a second) stays so.
@@ -136,6 +139,14 @@ fn sleep(time: Duration) {
         return;
     }
     let until = Instant::now() + time;
+    // (A long wait is one while nobody plays, or for a film: whoever touches something then is not kept waiting.)
+    while until.saturating_duration_since(Instant::now()) > LONG {
+        std::thread::sleep(LOOK);
+        if super::idle::stirs() {
+            return;
+        }
+    }
+    let time = until.saturating_duration_since(Instant::now());
     if let Some(most) = time.checked_sub(AWAKE) {
         std::thread::sleep(most);
     }

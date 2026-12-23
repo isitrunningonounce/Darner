@@ -912,6 +912,23 @@ pub fn radial_wheel_active() -> bool {
     }
 }
 
+/// The title is paused, by its own flags or its pause menu, or shows its map, with somebody playing.
+///
+/// # Safety
+/// `base` is the mapped title image.
+pub(crate) unsafe fn paused(base: usize) -> bool {
+    // SAFETY: the image's data (the caller).
+    unsafe {
+        let byte = |rva: usize| *((base + rva) as *const u8);
+        if ((base + LOCAL_PLAYER) as *const u64).read_unaligned() == 0 {
+            return false;
+        }
+        map_active()
+            || [UI_FRONTEND_ACTIVE, USER_PAUSE, MENU_PAUSE, SYS_PAUSE].iter().any(|&flag| byte(flag) != 0)
+            || hud_table(base).is_some_and(|(entries, count)| hud_comp_visible(base, entries, count, HUD_PAUSE_MENU))
+    }
+}
+
 /// Why the mouse is not the look's now, of the title's screens: frontend,
 /// pause, no player yet, the pause or shop menu, a modal; `None` in the
 /// world (the weapon wheel included).
