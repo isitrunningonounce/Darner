@@ -103,6 +103,21 @@ pub(super) fn pictures_given_up() -> u64 {
     STATE.get().map_or(0, |s| s.r.textures.given_up())
 }
 
+/// Draws, those left out until their pipeline is there, and pipelines made ([`super::figures`]).
+pub(super) fn drawn() -> Option<[u64; 3]> {
+    STATE.get().map(|s| s.r.drawn())
+}
+
+/// Bytes of the engine's own textures, and of the title's memory on the card.
+pub(super) fn kept() -> Option<[u64; 2]> {
+    STATE.get().map(|s| s.r.bytes_kept())
+}
+
+/// Rays are traced through structures of ours.
+pub(super) fn rays() -> bool {
+    STATE.get().is_some_and(|s| s.r.rays.on())
+}
+
 pub(super) fn draws(object: usize) -> bool {
     STATE.get().is_some_and(|s| s.r.draws(object))
 }

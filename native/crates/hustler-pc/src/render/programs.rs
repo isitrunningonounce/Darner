@@ -181,6 +181,15 @@ impl Programs {
         self.pipelines.stats().waiting
     }
 
+    /// Draws left out until their pipeline was there, and pipelines made.
+    pub(super) fn late(&self) -> u64 {
+        self.counts.late.load(Relaxed)
+    }
+
+    pub(super) fn made(&self) -> u64 {
+        self.pipelines.stats().made
+    }
+
     pub(crate) fn line(&self) -> String {
         let (c, s) = (&self.counts, self.pipelines.stats());
         let n = |v: &AtomicU64| v.load(Relaxed);

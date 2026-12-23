@@ -112,6 +112,12 @@ pub(crate) fn who() -> Who {
     taken().who
 }
 
+/// Which one in the place of the engine's own it has, and the size it draws in for a picture so large (none: its own, or nobody has asked yet).
+pub(super) fn draws_for([width, height]: [u32; 2]) -> Option<(&'static str, [u32; 2])> {
+    let Choice { who, part } = (*held(&TAKEN)).filter(|taken| taken.who != Who::Own)?;
+    Some((who.name(), [width, height].map(|n| drawn(n as i32, f32::from_bits(part)) as u32)))
+}
+
 /// How long a wish stands before a reset is asked for: the card holds all the old targets until it is through with them, and somebody who goes
 /// through the menu's list means the last one.
 const SETTLES: Duration = Duration::from_millis(1200);

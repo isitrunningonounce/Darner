@@ -15,7 +15,7 @@
 //! * [`engine`]: what is read of the engine's state. [`recorder`]: draws, dispatches, clears, copies and queries, made of it; [`layouts`]: the
 //!   barriers between them. [`submit`]: the lists on the card's queues. [`present`]: the end of a frame. [`screen`]: the window.
 //! * [`hooks`]: the engine's functions that all this takes the place of, [`on256`]: numbers changed in others; [`start`]: how it gets there. [`sheet`]: what is in our textures,
-//!   [`listing`]: what was drawn, [`crash`]: what the card was at when it stopped, [`driver`]: what the driver does about pipelines.
+//!   [`listing`]: what was drawn, [`figures`]: what the player's panel shows of it, [`crash`]: what the card was at when it stopped, [`driver`]: what the driver does about pipelines.
 mod ahead;
 pub mod bindings;
 pub(crate) mod buffers;
@@ -44,6 +44,7 @@ mod ends;
 pub(crate) mod engine;
 mod fast;
 mod field;
+pub(crate) mod figures;
 mod finished;
 mod given_back;
 pub(crate) mod files;
@@ -149,6 +150,11 @@ pub(crate) fn card_memory() -> u64 {
 /// What the game has of the card's memory, and what it may have.
 pub(crate) fn card_memory_used() -> Option<[u64; 2]> {
     card::memory_used()
+}
+
+/// The card's name.
+pub(crate) fn card_name() -> Option<String> {
+    figures::card_name()
 }
 
 /// How busy the card is, in percent, if its driver says so.

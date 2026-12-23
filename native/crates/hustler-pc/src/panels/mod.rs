@@ -1,4 +1,4 @@
-//! Panels of ours over the picture (`docs/PC_RENDER.md`, "Panels"): how the game runs (F9) and the player's settings (F1, or F10).
+//! Panels of ours over the picture (`docs/PC_RENDER.md`, "Panels"): how the game runs (F3, F9: [`overlay`]) and the player's settings (F1, or F10).
 //!
 //! A thread of its own has them. It hears the keys from the window, reads the pads while the menu is open, does what the player wants, and paints a
 //! panel anew when something on it has changed. The renderer asks with every picture what lies over it: a look at one number as long as nothing does.
@@ -8,6 +8,7 @@ mod limits;
 mod load;
 mod menu;
 mod notice;
+mod overlay;
 mod page;
 mod paint;
 pub(crate) mod waiting;
@@ -132,6 +133,7 @@ pub(crate) fn over(size: [u32; 2]) -> Vec<Arc<Pane>> {
 pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
     const F1: usize = 0x70;
     const F2: usize = 0x71;
+    const F3: usize = 0x72;
     const F9: usize = 0x78;
     const F10: usize = 0x79;
     const STILL_DOWN: isize = 1 << 30;
@@ -141,7 +143,7 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
     let down = matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN);
     let again = lparam & STILL_DOWN != 0;
     match (wparam, message) {
-        (F1 | F2 | F9 | F10, WM_KEYUP | WM_SYSKEYUP) => true,
+        (F1 | F2 | F3 | F9 | F10, WM_KEYUP | WM_SYSKEYUP) => true,
         (F2, _) if down => {
             if !again {
                 rows::turn_limits();
@@ -151,6 +153,13 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
         (F9, _) if down => {
             if !again {
                 more_figures();
+            }
+            true
+        }
+        (F3, _) if down => {
+            if !again {
+                FIGURES.store(overlay::shown_or_not(FIGURES.load(Relaxed)), Relaxed);
+                tell(Event::Changed);
             }
             true
         }
@@ -315,6 +324,7 @@ struct Panels {
     /// The figures: how much of them is painted, and when they are painted anew.
     figures: u8,
     load: Option<Load>,
+    overlay: overlay::Overlay,
     next: Option<Instant>,
     notices: Notices,
     /// What limits the frames is painted.
@@ -330,7 +340,7 @@ impl Panels {
     /// How often the pads are read while the menu is open.
     const PADS: Duration = Duration::from_millis(12);
     /// How often there are new figures.
-    const FIGURES: Duration = Duration::from_millis(250);
+    const FIGURES: Duration = overlay::EVERY;
 
     fn run(mut self, heard: &Receiver<Event>) {
         loop {
@@ -426,7 +436,7 @@ impl Panels {
             self.painted[2] = self.notices.page().and_then(|page| self.paint(&page, 1.0, Place::Below));
         }
         if figures == 0 {
-            self.painted[1] = None;
+            (self.painted[1], self.overlay) = (None, Default::default());
         }
         if !limits {
             self.painted[3] = None;
@@ -443,7 +453,9 @@ impl Panels {
             }
             let [place, other] = if settings::panel_left() { [Place::Left, Place::Right] } else { [Place::Right, Place::Left] };
             if figures > 0 {
-                self.painted[1] = self.paint(&numbers.page(all), settings::panel_scale(), place);
+                // (The plain panel stands in where Darner's cannot be painted.)
+                let own = self.overlay.pane(&numbers, all, picture, now);
+                self.painted[1] = own.or_else(|| self.paint(&numbers.page(all), settings::panel_scale(), place));
             }
             if limits {
                 self.painted[3] = self.paint(&limits::page(&numbers, &limits::Also::now()), settings::panel_scale(), other);

@@ -133,7 +133,7 @@ impl Target {
             Target::DisplayMode => Some("borderless"),
             Target::Hdr => Some("off"),
             Target::DrawScale | Target::CrowdDensity | Target::TrafficDensity | Target::PanelScale => Some("100%"),
-            Target::PanelSide => Some("right"),
+            Target::PanelSide => Some("left"),
         }
     }
 
@@ -964,7 +964,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "panel_side",
         page: Page::Picture,
         label: "F9 panel side",
-        about: "Put the F9 performance overlay in the top right (the default) or the top left corner of the screen.",
+        about: "Put the F9 performance overlay in the top left (the default) or the top right corner of the screen.",
         target: Target::PanelSide,
         choices: PANEL_SIDES,
         when: When::Now,
@@ -1150,7 +1150,7 @@ mod tests {
         let def = &SETTINGS[at("panel_side")];
         assert_eq!(def.page, Page::Picture);
         assert_eq!(def.target, Target::PanelSide);
-        assert_eq!(def.target.layer_default(), Some("right"));
+        assert_eq!(def.target.layer_default(), Some("left"));
         assert!(!def.target.in_block() && !def.at_launch() && !def.ini_only());
         assert_eq!(def.when, When::Now);
         assert_eq!(def.env, Some("LARP_HUD_SIDE"));

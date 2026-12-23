@@ -92,6 +92,11 @@ pub(crate) fn set(value: Option<f64>) {
     WANTED.store(mode(value), Relaxed);
 }
 
+/// The mode the driver is in, by the same numbers.
+pub(super) fn now() -> u8 {
+    if ACTIVE.load(Relaxed) { GIVEN.load(Relaxed) } else { OFF }
+}
+
 fn mode(value: Option<f64>) -> u8 {
     match value {
         None => ON,

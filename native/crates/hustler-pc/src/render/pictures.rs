@@ -68,7 +68,7 @@ pub(super) fn give(n: u64, picture: Result<([u32; 2], Vec<u8>), String>) {
 }
 
 /// A picture of eight bits a colour as a PNG file.
-fn png([width, height]: [u32; 2], texels: &[u8]) -> Vec<u8> {
+pub(crate) fn png([width, height]: [u32; 2], texels: &[u8]) -> Vec<u8> {
     let mut rows = Vec::with_capacity(texels.len() + height as usize);
     for row in texels.chunks_exact(3 * width.max(1) as usize) {
         // (No row is told by the one above it.)

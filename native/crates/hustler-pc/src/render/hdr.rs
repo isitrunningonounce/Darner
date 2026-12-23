@@ -49,6 +49,11 @@ fn told() -> Option<[f32; 3]> {
     TOLD.get().copied().flatten()
 }
 
+/// Whether the window shows it.
+pub(super) fn on() -> bool {
+    told().is_some()
+}
+
 /// The format of the window's buffers for a picture of `format`.
 pub(super) fn buffers(format: DXGI_FORMAT) -> DXGI_FORMAT {
     if told().is_some() { DXGI_FORMAT_R10G10B10A2_UNORM } else { format }

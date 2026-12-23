@@ -1548,6 +1548,11 @@ impl Space {
         Ok(())
     }
 
+    /// Bytes of the heaps, without what of the frames' data lies in ordinary memory.
+    pub(super) fn bytes_on_card(&self) -> u64 {
+        self.counts.heaps.load(Relaxed).saturating_sub(self.arena.get().map_or(0, |b| b.len - b.on_card))
+    }
+
     /// The counters in one line.
     pub(crate) fn line(&self) -> String {
         let c = &self.counts;

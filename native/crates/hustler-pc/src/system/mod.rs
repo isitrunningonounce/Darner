@@ -75,6 +75,11 @@ pub struct Game {
 
 static GAME: OnceLock<Game> = OnceLock::new();
 
+/// The machine the game takes this one for (nothing before there is a game).
+pub(crate) fn model() -> &'static str {
+    GAME.get().map_or("", |game| game.model)
+}
+
 /// Where the game's program is mapped.
 static BASE: AtomicUsize = AtomicUsize::new(0);
 fn base() -> usize {

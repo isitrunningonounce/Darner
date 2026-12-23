@@ -532,9 +532,9 @@ impl FlightControls {
     fn resolve(b: &Bindings) -> Self {
         let overlaps = |a, b| key_sides(a).iter().any(|side| key_sides(b).contains(side));
         let occupied = |vk| {
-            // F1, F5–F10 and the sensitivity brackets run before gameplay sampling
+            // F1, F3, F5–F10 and the sensitivity brackets run before gameplay sampling
             // or change modes. They cannot supply a reliable flight control.
-            if matches!(vk, 0x70 | 0x74..=0x79 | 0xDB | 0xDD) {
+            if matches!(vk, 0x70 | 0x72 | 0x74..=0x79 | 0xDB | 0xDD) {
                 return true;
             }
             [b.aircraft_yaw_left, b.aircraft_yaw_right, b.right_stick_mouse].into_iter()
@@ -4754,7 +4754,7 @@ mod tests {
 
     #[test]
     fn aircraft_requires_reachable_pitch_and_gear_keys() {
-        for key in ["F1", "F5", "F6", "F7", "F8", "F9", "F10", "LBracket", "RBracket"] {
+        for key in ["F1", "F3", "F5", "F6", "F7", "F8", "F9", "F10", "LBracket", "RBracket"] {
             for (fwd, back) in [(key, "Num2"), ("Num8", key)] {
                 let b = parse(&format!(
                     "MoveUp = W\nAircraftPitchForward = {fwd}\nAircraftPitchBack = {back}",

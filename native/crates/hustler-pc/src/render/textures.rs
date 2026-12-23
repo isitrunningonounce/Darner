@@ -876,6 +876,11 @@ impl Textures {
         self.by_object.read().unwrap_or_else(|e| e.into_inner()).iter().map(|(&o, t)| (o, t.clone())).collect()
     }
 
+    /// The bytes of those that are there.
+    pub(super) fn bytes_there(&self) -> u64 {
+        self.by_object.read().unwrap_or_else(|e| e.into_inner()).values().map(|t| t.bytes).sum()
+    }
+
     pub(crate) fn line(&self) -> String {
         let c = &self.counts;
         let (there, bytes) = self.by_object.read().unwrap_or_else(|e| e.into_inner()).values().fold((0, 0), |(n, all), t| (n + 1, all + t.bytes));

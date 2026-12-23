@@ -43,7 +43,10 @@ pub(crate) enum On {
     Report,
 }
 
-const NAMES: [&str; 15] = [
+/// How many kinds there are.
+pub(crate) const KINDS: usize = 15;
+
+const NAMES: [&str; KINDS] = [
     "waiting for graphics programs",
     "waiting for textures",
     "making textures",
@@ -79,6 +82,11 @@ pub(crate) fn spent(on: On, time: Duration) {
     let [all, times] = &SPENT[on as usize];
     all.fetch_add(time.as_nanos() as u64, Relaxed);
     times.fetch_add(1, Relaxed);
+}
+
+/// How long since the start, of each kind (nanoseconds, all threads together).
+pub(super) fn sums() -> [u64; KINDS] {
+    SPENT.each_ref().map(|[all, _]| all.load(Relaxed))
 }
 
 /// Whether the calls into the driver are timed.

@@ -624,6 +624,11 @@ fn finer(words: Option<&[u32; 10]>, tex: &Tex) -> bool {
 }
 
 impl Files {
+    /// Bytes of the heaps its textures lie in, and how many of them nobody has.
+    pub(super) fn memory(&self) -> (u64, u64) {
+        self.card.memory()
+    }
+
     pub(crate) fn new(device: &ID3D12Device) -> Result<Arc<Files>, String> {
         Ok(Arc::new(Files {
             card: Card::new(device)?,

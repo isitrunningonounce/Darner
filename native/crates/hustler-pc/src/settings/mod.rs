@@ -323,7 +323,7 @@ pub fn upscaler_kept() -> bool {
 
 /// Whether the figures of how the game runs are on the left side, and how large they are.
 pub(crate) fn panel_left() -> bool {
-    wanted(Target::PanelSide) == Some(0.0)
+    wanted(Target::PanelSide) != Some(1.0)
 }
 
 pub(crate) fn panel_scale() -> f32 {
