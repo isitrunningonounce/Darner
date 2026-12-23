@@ -12,8 +12,9 @@ use windows::Win32::Graphics::Direct3D12::*;
 use super::recorder::Open;
 use crate::d3d::err;
 
-/// Timestamps of a list at most: what comes behind the last but one counts for the kind before.
-const MARKS: usize = 64;
+/// Timestamps of a list at most: what comes behind the last but one counts for the kind before. (With 64, long lists of dispatches gave their second half
+/// to one program, and the structures for rays had no line.)
+const MARKS: usize = 512;
 /// Lists that have some, by their number.
 const LISTS: usize = 2048;
 /// Kinds a report names, on the graphics queue and on the compute queue.
