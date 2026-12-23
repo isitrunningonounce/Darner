@@ -413,7 +413,7 @@ fn room_now(worker: usize) -> bool {
 /// compile is expected to take `expected` ([`COMPILE_MOST`] at most): that for
 /// its own, for one of each worker before it and for one of a title thread's.
 /// So the second worker pauses before the first.
-fn room_for(expected: u64, worker: usize) -> u64 {
+pub(super) fn room_for(expected: u64, worker: usize) -> u64 {
     expected.min(COMPILE_MOST).saturating_mul(worker as u64 + 2)
 }
 
@@ -422,7 +422,7 @@ fn room_for(expected: u64, worker: usize) -> u64 {
 /// lets as much be taken as [`room_for`] says (`compile`, its verdict). Not under
 /// its soft floor either: compiles go one at a time there, and a title thread's
 /// own would be put off while one of the rest runs.
-fn has_room(headroom: Option<u64>, compile: Verdict) -> bool {
+pub(super) fn has_room(headroom: Option<u64>, compile: Verdict) -> bool {
     headroom.is_some_and(|h| h >= DRAWN_LOW_COMMIT_HEADROOM_BYTES + COMMIT_ROOM) && compile == Verdict::Allow
 }
 

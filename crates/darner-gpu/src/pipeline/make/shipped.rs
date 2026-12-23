@@ -56,7 +56,7 @@ const HELD: Duration = Duration::from_secs(2);
 /// The most workers here, and the index of the first: before [`super::early`]'s,
 /// past any of the pool's.
 const WORKERS_MOST: usize = 2;
-const FIRST_WORKER: usize = EARLY_FIRST - WORKERS_MOST;
+pub(super) const FIRST_WORKER: usize = EARLY_FIRST - WORKERS_MOST;
 const _: () = assert!(FIRST_WORKER >= 32);
 
 /// The value of `DARNER_SHIPPED_PIPELINES`: on only for `1`.

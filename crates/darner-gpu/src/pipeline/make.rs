@@ -43,6 +43,9 @@
 //!
 //! `DARNER_SHIPPED_PIPELINES=1`: those a table in the executable names, drawn on
 //! other PCs, are loaded and kept after this PC's own ([`shipped`]).
+//!
+//! Some pipelines the title creates only in play follow from one it creates
+//! before its world: those are made beside play ([`blend_twins`]).
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -52,6 +55,7 @@ use std::time::{Duration, Instant};
 use super::Shader;
 use super::host::{GraphicsState, HostPipeline};
 
+mod blend_twins;
 mod early;
 mod rest;
 mod shipped;
@@ -85,8 +89,15 @@ pub(crate) struct Pending {
     /// ([`rest::finished`]): more than one only while one that was let go is
     /// queued again before its worker has counted it as made.
     rest: AtomicU32,
-    /// Its turn came to be kept from the executable's table ([`shipped`]).
+    /// Its turn came to be kept from the executable's table ([`shipped`]) or
+    /// as a twin ([`blend_twins`]).
     shipped: AtomicBool,
+    /// Whether it is a twin and the title created it too ([`blend_twins`]).
+    twin: AtomicU8,
+    /// When the title first created it (`crate::host::now_ms`; 0: it has not).
+    created_ms: AtomicU64,
+    /// What was on disk for it, set before `made` (for the log).
+    blob: OnceLock<super::blobs::Blob>,
     /// Draws and dispatches dropped while it was being made: how many, the
     /// first and the last frame ([`note_dropped`]).
     #[cfg(feature = "diagnostics")]
@@ -135,6 +146,9 @@ impl Pending {
             drawn: AtomicBool::new(false),
             rest: AtomicU32::new(0),
             shipped: AtomicBool::new(false),
+            twin: AtomicU8::new(0),
+            created_ms: AtomicU64::new(0),
+            blob: OnceLock::new(),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             dropped_once: AtomicBool::new(false),
@@ -160,6 +174,9 @@ impl Pending {
             drawn: AtomicBool::new(false),
             rest: AtomicU32::new(0),
             shipped: AtomicBool::new(false),
+            twin: AtomicU8::new(0),
+            created_ms: AtomicU64::new(0),
+            blob: OnceLock::new(),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             dropped_once: AtomicBool::new(false),
@@ -306,6 +323,9 @@ impl Pending {
             let prev = kept.fetch_add(u64::from(made.is_some()), Ordering::Relaxed);
             if (keep_drawn || keep_quad || world) && made.is_some() && (prev + 1).is_multiple_of(DRAWN_COMMIT_CHECK_STRIDE) {
                 refresh_drawn_commit_guard();
+            }
+            if let Some(blob) = super::blobs::take_last_blob() {
+                let _ = self.blob.set(blob);
             }
             let _ = self.made.set(made);
         } else {
@@ -620,11 +640,13 @@ fn passed_over_counted(skip: bool, released: bool) -> (bool, bool) {
     (released, released && skip)
 }
 
-/// Forgets what this thread's last description left for the warm manifest
-/// (`super::blobs::take_last_name`, `super::samplers::take_run_own`), before
+/// Forgets what this thread's last description left for the warm manifest and
+/// the log (`super::blobs::take_last_name`, `super::blobs::take_last_blob`,
+/// `super::samplers::take_run_own`), before
 /// [`Pending::make`] describes a pipeline: what it notes is that pipeline's.
 fn forget_described() {
     let _ = super::blobs::take_last_name();
+    let _ = super::blobs::take_last_blob();
     let _ = super::samplers::take_run_own();
 }
 
@@ -1002,7 +1024,12 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
         }
     }
     let started = Instant::now();
+    // (A quad mask variant is the title's pipeline too.)
+    let created_ms = p.base.as_ref().unwrap_or(p).created_ms.load(Ordering::Relaxed);
+    let ms_since_created = (created_ms != 0).then(|| crate::host::now_ms().saturating_sub(created_ms));
     let here = claim(p);
+    // (Set under the lock [`claim`] took; another title thread that makes it has none.)
+    let by_worker = !here && p.maker.load(Ordering::Acquire) != 0;
     if here {
         let _noted = crate::stall::doing(crate::stall::Doing::PipelineMake, frame);
         make_here(p);
@@ -1040,9 +1067,13 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
         let nth = SAID.fetch_add(1, Ordering::Relaxed) + 1;
         if nth <= 16 || nth.is_power_of_two() {
             let (from_blob, compiled) = super::blobs::in_play_counts();
+            let blob = p.blob.get().copied();
             tracing::info!(
                 ms = waited.as_millis() as u64,
                 made_by_this_thread = here,
+                ms_since_created,
+                blob = ?blob,
+                worker = worker_did(by_worker, blob),
                 compute = p.computes(),
                 lasting = p.lasting(),
                 shaders = ?p.shaders,
@@ -1072,6 +1103,16 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
         }
     } else {
         IN_WAIT.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// What a worker did for a pipeline a thread waited for, for the log: nothing
+/// if a title thread made it (not `by_worker`) or it was not made.
+fn worker_did(by_worker: bool, blob: Option<super::blobs::Blob>) -> &'static str {
+    match blob {
+        Some(super::blobs::Blob::Found) if by_worker => "loaded",
+        Some(_) if by_worker => "compiled",
+        _ => "none",
     }
 }
 
@@ -1450,6 +1491,9 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     LISTED.call_once(listed);
     CREATED[usize::from(p.computes())].fetch_add(1, Ordering::Relaxed);
     let p = shared(p);
+    if p.created_ms.load(Ordering::Relaxed) == 0 {
+        p.created_ms.store(crate::host::now_ms().max(1), Ordering::Relaxed);
+    }
     // The world's load (after the menu's hold, before the render phases):
     // kept once made (`DARNER_KEEP_WORLD_LOAD=1`, opt-in). Otherwise these
     // are made and let go with nothing asking, and the world's first frames
@@ -1491,6 +1535,7 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
             QUAD_AT_CREATION.fetch_add(1, Ordering::Relaxed);
         }
     }
+    blend_twins::created(&p);
     p
 }
 
@@ -2889,6 +2934,17 @@ pub(super) fn make_for_preload(p: &Pending) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wait_says_what_a_worker_did() {
+        use super::super::blobs::Blob;
+        assert_eq!(worker_did(true, Some(Blob::Found)), "loaded");
+        for compiled in [Blob::Absent, Blob::Refused, Blob::Damaged] {
+            assert_eq!(worker_did(true, Some(compiled)), "compiled");
+        }
+        assert_eq!(worker_did(false, Some(Blob::Found)), "none", "a title thread made it");
+        assert_eq!(worker_did(true, None), "none", "not made");
+    }
 
     #[test]
     fn rdna4_leaves_out_the_compute_shaders_amds_compiler_crashes_on() {

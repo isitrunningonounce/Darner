@@ -230,6 +230,27 @@ fn resident_warmup_materializes_a_graphics_blob_that_default_warmup_skips() {
     assert!(!resident.release_if_unasked(true));
 }
 
+/// What the log says of a wait: loaded only where the blob was found.
+#[test]
+fn a_creation_tells_what_was_on_disk() {
+    let scratch = Scratch::new();
+    let driver = Driver::default();
+    let store = disk(&scratch.0, A);
+    let created = |blob: &[u8]| {
+        assert!(!driver.request(&store, blob, false));
+        await_persistence(&store, blob);
+        take_last_blob()
+    };
+    assert_eq!(created(BLOB_A), Some(Blob::Absent));
+    assert_eq!(created(BLOB_A), Some(Blob::Found));
+    assert_eq!(created(BLOB_B), Some(Blob::Refused));
+    fs::write(entry(&store), b"torn").unwrap();
+    assert_eq!(created(BLOB_B), Some(Blob::Damaged));
+    // Passed over: nothing was created.
+    assert!(driver.request(&store, BLOB_B, true));
+    assert_eq!(take_last_blob(), None);
+}
+
 fn a_b_a(identity_b: WindowsIdentity) {
     let scratch = Scratch::new();
     let driver = Driver::default();

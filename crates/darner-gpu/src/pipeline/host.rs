@@ -171,6 +171,64 @@ impl GraphicsState {
         self.depth.DepthEnable.as_bool() && self.depth_format.0 == 20 && self.topology.0 == 3 && self.samples.Count == 1
     }
 
+    /// The state the title gives a second pipeline of the same shaders in play
+    /// where this one, of its start set, blends by its colour's alpha into one
+    /// half-float target, tests depth and does not write it: the same, but
+    /// blended by the pixel shader's second colour
+    /// (`super::make::blend_twins`). `None` for any other state.
+    pub(crate) fn blend_twin(&self) -> Option<GraphicsState> {
+        let from = &self.blend.RenderTarget[0];
+        let by_alpha = (D3D12_BLEND_SRC_ALPHA, D3D12_BLEND_INV_SRC_ALPHA, D3D12_BLEND_OP_ADD);
+        let takes = !self.blend.AlphaToCoverageEnable.as_bool()
+            && !self.blend.IndependentBlendEnable.as_bool()
+            && from.BlendEnable.as_bool()
+            && !from.LogicOpEnable.as_bool()
+            && (from.SrcBlend, from.DestBlend, from.BlendOp) == by_alpha
+            && (from.SrcBlendAlpha, from.DestBlendAlpha, from.BlendOpAlpha) == by_alpha
+            && from.RenderTargetWriteMask == D3D12_COLOR_WRITE_ENABLE_ALL.0 as u8
+            && self.targets.NumRenderTargets == 1
+            && self.targets.RTFormats[0] == DXGI_FORMAT_R16G16B16A16_FLOAT
+            && self.depth_format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT
+            && self.depth.DepthEnable.as_bool()
+            && self.depth.DepthWriteMask == D3D12_DEPTH_WRITE_MASK_ZERO
+            && !self.depth.StencilEnable.as_bool()
+            && self.inputs.is_empty();
+        if !takes {
+            return None;
+        }
+        // The title writes the other targets out as unused: no blend, mask 0.
+        let unused = D3D12_RENDER_TARGET_BLEND_DESC {
+            RenderTargetWriteMask: 0,
+            ..GraphicsState::default().blend.RenderTarget[0]
+        };
+        let mut blend = D3D12_BLEND_DESC {
+            IndependentBlendEnable: true.into(),
+            RenderTarget: [unused; 8],
+            ..self.blend
+        };
+        blend.RenderTarget[0] = D3D12_RENDER_TARGET_BLEND_DESC {
+            SrcBlend: D3D12_BLEND_ONE,
+            DestBlend: D3D12_BLEND_SRC1_COLOR,
+            SrcBlendAlpha: D3D12_BLEND_ONE,
+            DestBlendAlpha: D3D12_BLEND_SRC1_ALPHA,
+            ..*from
+        };
+        Some(GraphicsState {
+            blend,
+            sample_mask: self.sample_mask,
+            rasterizer: self.rasterizer,
+            depth: self.depth,
+            depth_bounds: self.depth_bounds,
+            inputs: Vec::new(),
+            names: Vec::new(),
+            strip_cut: self.strip_cut,
+            topology: self.topology,
+            targets: self.targets,
+            depth_format: self.depth_format,
+            samples: self.samples,
+        })
+    }
+
     /// Takes in one subobject of a stream: its type, then its data at +4
     /// (+8 for those holding pointers). Whether it took anything from it.
     ///
