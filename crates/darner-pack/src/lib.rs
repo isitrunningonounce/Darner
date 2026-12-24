@@ -175,6 +175,7 @@ pub fn program(hash: u64, container: &[u8]) -> Vec<Result<Made, Missing>> {
             };
             // (With the quad mask it is the translation's: ours leave no pixels out.)
             match ours::of(hash, native.stage).filter(|_| stage != Stage::Quad) {
+                Some(own) if own.has_registers() => finish(own.put_into_registers(translated(false, true)?)?, &[], true),
                 Some(own) => {
                     let host = translated(false, false).or_else(|why| own.interface(&native).map_err(|e| format!("{why}; {e}")))?;
                     let (host, structures) = own.put_into(host)?;

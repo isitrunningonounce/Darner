@@ -33,6 +33,60 @@
 
 #include "view_heap_layout.hlsli"
 
+// With DARNER_PACK_TABLES (the native renderer's pack): the views, constants and raw buffers at the registers `f0c91b4d2578f5bf.compute.tabled`
+// names, bound by the root signature; the words of how early a raw view begins are in a user-data dword, two bits each.
+#ifdef DARNER_PACK_TABLES
+cbuffer UserData : register(b0, space0) { uint4 ud[3]; };
+cbuffer Rooted0 : register(b128, space1) { uint4 cb5504_d_rows[47]; };
+uint4 cb5504_d(uint i) { return cb5504_d_rows[i]; }
+cbuffer Rooted1 : register(b129, space1) { uint4 cb5568_d_rows[6]; };
+uint4 cb5568_d(uint i) { return cb5568_d_rows[i]; }
+cbuffer Rooted2 : register(b130, space1) { uint4 cbTile_d_rows[158]; };
+uint4 cbTile_d(uint i) { return cbTile_d_rows[i]; }
+cbuffer Rooted3 : register(b131, space1) { uint4 cb5696_d_rows[4]; };
+uint4 cb5696_d(uint i) { return cb5696_d_rows[i]; }
+cbuffer Rooted4 : register(b132, space1) { uint4 cbCam_d_rows[13]; };
+uint4 cbCam_d(uint i) { return cbCam_d_rows[i]; }
+ByteAddressBuffer envBuf : register(t128, space1);
+ByteAddressBuffer camBuf : register(t129, space1);
+ByteAddressBuffer matBuf : register(t130, space1);
+ByteAddressBuffer eyeBuf : register(t0, space2);
+ByteAddressBuffer b1 : register(t1, space2);
+ByteAddressBuffer b2 : register(t2, space2);
+ByteAddressBuffer b0 : register(t3, space2);
+Buffer<float4> bitBuf : register(t4, space2);
+Texture2D<float4> eyeMicroTex : register(t5, space2);
+Texture2D<uint4> tileMaskTex : register(t6, space2);
+Texture2D<uint4> gbMetaTex : register(t7, space2);
+Texture2D<uint4> waterMaskTex : register(t8, space2);
+Texture2D<float4> gb0Tex : register(t9, space2);
+Texture2D<float4> wD1Tex : register(t10, space2);
+Texture2D<float4> gbSpecTex : register(t11, space2);
+Texture2D<float4> gb1Tex : register(t12, space2);
+Texture2D<float4> depthTex : register(t13, space2);
+Texture2D<float4> altDepthTex : register(t14, space2);
+Texture2D<float4> gbAuxTex : register(t15, space2);
+Texture2D<uint4> waterMask2Tex : register(t16, space2);
+Texture2D<float4> gbNormTex : register(t17, space2);
+Texture2D<float4> gbExtTex : register(t18, space2);
+Texture2D<float4> wD0Tex : register(t19, space2);
+RWTexture2D<float4> uavTab1_64 : register(u0, space2);
+RWTexture2D<float4> uavTab1_192 : register(u1, space2);
+RWTexture2D<float4> uavTab1_32 : register(u2, space2);
+RWTexture2D<float4> uavTab1_96 : register(u3, space2);
+RWTexture2D<float4> uavTab1_128 : register(u4, space2);
+RWTexture2D<float4> uavTab1_160 : register(u5, space2);
+RWTexture2D<float4> uavTab1_224 : register(u6, space2);
+uint begins_early(uint k) { return ((ud[2].z >> (2u * k)) & 3u) << 2u; }
+#define envBuf_shift begins_early(0u)
+#define camBuf_shift begins_early(1u)
+#define matBuf_shift begins_early(2u)
+#define eyeBuf_shift begins_early(15u)
+#define b1_shift begins_early(14u)
+#define b2_shift begins_early(13u)
+#define b0_shift begins_early(12u)
+void open_views() {}
+#else
 cbuffer UserData : register(b0, space0)
 {
     uint4 ud[2];
@@ -138,7 +192,7 @@ void open_views()
     { RWTexture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 192u), NULL_SLOT)]; uavTab1_192 = r; }
     { RWTexture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 224u), NULL_SLOT)]; uavTab1_224 = r; }
 }
-
+#endif
 
 SamplerState s0 : register(s0, space0);
 
@@ -157,11 +211,6 @@ uint srv_bias(uint idx)
 
 uint tsrv_bias(uint idx)
 { if (idx == 0u) return eyeBuf_shift; if (idx == 1u) return b0_shift; if (idx == 2u) return b1_shift; if (idx == 3u) return b2_shift; return 0u; }
-
-uint table_word_at(uint table_dw_base, uint entry_byte_off)
-{
-    return t_tables.Load(table_dw_base + (entry_byte_off >> 3u));
-}
 
 uint raw_off_dyn(uint base_off, uint off)
 {

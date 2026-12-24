@@ -37,12 +37,15 @@ fn main() {
         .filter(|(name, _)| name.split('.').count() == 2)
         .collect();
     sources.sort();
+    // Each as it is, and those with a `.tabled` file with their views at registers too.
+    let mut jobs: Vec<(String, &Path, bool)> = sources.iter().map(|(name, from)| (name.clone(), &**from, false)).collect();
+    jobs.extend(sources.iter().filter(|(name, _)| root.join(format!("{name}.tabled")).is_file()).map(|(name, from)| (format!("{name}.tabled"), &**from, true)));
     let (next, failed) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
     std::thread::scope(|s| {
         for _ in 0..4 {
             s.spawn(|| {
-                while let Some((name, from)) = sources.get(next.fetch_add(1, Relaxed)) {
-                    let profile = match name.split_once('.').expect("two parts").1 {
+                while let Some((name, from, tabled)) = jobs.get(next.fetch_add(1, Relaxed)) {
+                    let profile = match name.split('.').nth(1).expect("two parts") {
                         "compute" => "cs_6_6",
                         "pixel" => "ps_6_6",
                         "vertex" => "vs_6_6",
@@ -57,6 +60,7 @@ fn main() {
                     std::fs::write(&source, kept).expect("a source without its counts");
                     let run = Command::new(&dxc)
                         .args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", "-O3", "-Qstrip_reflect", "-Qstrip_debug", "-DDARNER_VIEW_HEAP_SIZE=1000000u"])
+                        .args(tabled.then_some("-DDARNER_PACK_TABLES"))
                         .arg("-I")
                         .arg(&root)
                         .arg(&source)
@@ -77,12 +81,17 @@ fn main() {
     let mut list = String::from("pub(crate) static OURS: &[Ours] = &[\n");
     for (name, _) in &sources {
         let (hash, stage) = name.split_once('.').expect("two parts");
+        // (The form with its views at registers, where the program has one.)
+        let tabled = match root.join(format!("{name}.tabled")).is_file() {
+            true => format!("Some(include_bytes!({:?}))", out.join(format!("{name}.tabled.dxil"))),
+            false => "None".to_owned(),
+        };
         let text = |kind: &str| {
             let at = root.join(format!("{name}.{kind}"));
             if at.is_file() { format!("Some(include_str!({at:?}))") } else { "None".to_owned() }
         };
         let code = out.join(format!("{name}.dxil"));
-        list += &format!("Ours {{ hash: 0x{hash}, stage: {stage:?}, code: include_bytes!({code:?}), views: {}, interface: {} }},\n", text("views"), text("interface"));
+        list += &format!("Ours {{ hash: 0x{hash}, stage: {stage:?}, code: include_bytes!({code:?}), views: {}, interface: {}, tabled: {tabled}, registers: {} }},\n", text("views"), text("interface"), text("tabled"));
     }
     list += "];\n";
     std::fs::write(out.join("ours.rs"), list).expect("the list of our programs");

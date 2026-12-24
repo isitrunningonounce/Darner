@@ -331,7 +331,7 @@ pub fn set_lean(on: bool) {
     LEAN.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-pub(crate) fn lean() -> bool {
+pub fn lean() -> bool {
     LEAN.load(std::sync::atomic::Ordering::Relaxed)
 }
 

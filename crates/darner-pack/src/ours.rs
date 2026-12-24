@@ -4,7 +4,9 @@
 use std::collections::BTreeSet;
 
 use darner_shader::emit::sites::{RTAS_VIEWS, SLOT_RTAS};
-use darner_shader::emit::{EVERY_ENTRY, HostShader, ROOT_CBV_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES, StaticSampler, USER_GROUP_BASE, UserData};
+use darner_shader::emit::{
+    self, EVERY_ENTRY, HostShader, ROOT_CBV_SPACE, ROOTED_CBV, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES, StaticSampler, USER_GROUP_BASE, USER_RAW_SHIFTS, UserData,
+};
 use darner_shader::{Container, FourCC, HwStage, NativeProgram, ResourceType, RootType};
 
 use crate::bindings::Structure;
@@ -18,7 +20,43 @@ pub(crate) struct Ours {
     code: &'static [u8],
     views: Option<&'static str>,
     interface: Option<&'static str>,
+    /// The form that takes its views from registers the root signature serves, and the list of those (`.tabled`).
+    tabled: Option<&'static [u8]>,
+    registers: Option<&'static str>,
 }
+
+/// Programs of which the ready pack has the plain translation, its views in the root signature, where our replacement opens each view through
+/// the heap: on NVIDIA's cards the pack takes the translation as well. (Those that trace rays: the translator puts
+/// the queries in the place of the walks itself.) Not here: what the ready pack has by hand
+/// too, and the two programs of the shadow atlas, whose layout five more of ours share.
+const TRANSLATED: [u64; 26] = [
+    0x07fb_4c72_3c42_41ed,
+    0x0873_f80d_d84a_3c5c, // rays
+    0x0908_c3a8_5098_c08c,
+    0x1369_8681_2880_cead,
+    0x1f1f_bd86_759b_3da2,
+    0x2dc3_64df_5d32_78b8,
+    0x32ed_072b_9f84_5048, // rays
+    0x34fb_51b8_a031_2e82,
+    0x3592_426e_3e91_42d8, // rays
+    0x36f0_4a4e_d0ad_1d9b, // rays
+    0x6871_d6e4_b3ac_9a10,
+    0x6f22_5b64_1c5b_0708,
+    0x7c14_19b5_888b_6d38,
+    0x7c64_9c42_2f62_08e4,
+    0x926c_46ba_b3b8_6bd6,
+    0x940c_2635_dc13_12f4,
+    0xa101_79ab_7eda_0dc3,
+    0xb58e_b3ca_6ee4_6427, // rays
+    0xb968_8048_2a17_f632,
+    0xc3f6_5a5e_b6b8_cbb3,
+    0xc418_3d3c_bee2_8e8e,
+    0xd3c3_3084_7c59_7f3c,
+    0xd723_97c7_9be4_bd1a,
+    0xecbd_c68c_0c21_db6f,
+    0xf22a_76fc_b967_ee59, // rays
+    0xf607_780a_a8e5_02d0, // rays
+];
 
 fn name(stage: HwStage) -> &'static str {
     match stage {
@@ -30,14 +68,14 @@ fn name(stage: HwStage) -> &'static str {
     }
 }
 
-/// Ours for program `hash`, if there is one.
+/// Ours for program `hash`, if there is one that this card's pack takes.
 pub(crate) fn of(hash: u64, stage: HwStage) -> Option<&'static Ours> {
-    OURS.iter().find(|o| o.hash == hash && o.stage == name(stage))
+    OURS.iter().find(|o| o.hash == hash && o.stage == name(stage) && has(hash))
 }
 
-/// Whether one of ours stands for program `hash`.
+/// Whether one of ours stands for program `hash` in this card's pack.
 pub(crate) fn has(hash: u64) -> bool {
-    OURS.iter().any(|o| o.hash == hash)
+    OURS.iter().any(|o| o.hash == hash) && !(emit::lean() && TRANSLATED.contains(&hash))
 }
 
 /// The lines of a file without what is said in them.
@@ -116,6 +154,50 @@ impl Ours {
         let tables: BTreeSet<u8> = host.user_data.iter().filter(|u| u.root == RootType::Table).map(|u| u.slot).collect();
         host.slot_views = tables.into_iter().map(|slot| (slot, EVERY_ENTRY)).collect();
         Ok((host, structures))
+    }
+
+    /// The form with its views at registers, for a pack that binds so.
+    pub(crate) fn has_registers(&self) -> bool {
+        emit::lean() && self.tabled.is_some()
+    }
+
+    /// `host`, the translation with its views at registers, with our code of that form in the place of its own. An error where a register our
+    /// code was written for shows something else.
+    pub(crate) fn put_into_registers(&self, mut host: HostShader) -> Result<HostShader, String> {
+        let (code, registers) = self.tabled.zip(self.registers).ok_or("ours has no form with registers")?;
+        for line in lines(registers) {
+            let n = |at: usize| line.get(at).ok_or_else(|| format!("a register's line: {line:?}")).and_then(|w| number::<u32>(w));
+            let b = |at: usize| n(at).and_then(|v| u8::try_from(v).map_err(|e| e.to_string()));
+            let there = match line[0] {
+                "user" => {
+                    let at = n(1)?;
+                    host.user_data.iter().any(|u| {
+                        u.index == at
+                            && match line.get(2) {
+                                Some(&"constant") => u.root == RootType::Constants,
+                                Some(&"group") => u.root == RootType::Other(USER_GROUP_BASE),
+                                Some(&"shifts") => u.root == RootType::Other(USER_RAW_SHIFTS),
+                                _ => false,
+                            }
+                    })
+                }
+                "constants" => host.rooted.get(usize::from(b(1)?).wrapping_sub(usize::from(ROOTED_CBV))) == Some(&(b(2)?, n(3)?)),
+                "raw" => {
+                    let (row, end) = ((b(1)?, b(2)?, n(3)?), n(4)?);
+                    let found = host.tables.raw.iter_mut().find(|r| (r.0, r.1, r.2) == row);
+                    // (Ours reads whole rows, and says how far.)
+                    found.map(|r| r.3 = r.3.max(end)).is_some()
+                }
+                "view" => host.tables.views.contains(&(b(1)?, b(2)?, n(3)?, b(4)?)),
+                "unordered" => host.tables.unordered.contains(&(b(1)?, b(2)?, n(3)?, b(4)?)),
+                other => return Err(format!("a register's kind: {other}")),
+            };
+            if !there {
+                return Err(format!("our code was written for `{}`, which the translation does not have so", line.join(" ")));
+            }
+        }
+        host.dxil = code.to_vec();
+        Ok(host)
     }
 
     /// What our code binds, for a program that does not translate.
