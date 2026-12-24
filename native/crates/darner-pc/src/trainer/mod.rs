@@ -1281,7 +1281,9 @@ fn cutscene_poll() {
         }
         *last = Some(now);
     }
-    CUTSCENE.store(truthy(call(N::IsCutscenePlaying, &[])), Ordering::Relaxed);
+    // (Before the world is there the title's function reads through a pointer it does not have yet, and the game ends.)
+    let there = crate::render::frames::world_drawn() && call(N::PlayerPedId, &[]).is_some_and(|p| [p[0], p[1]] != [0, 0]);
+    CUTSCENE.store(there && truthy(call(N::IsCutscenePlaying, &[])), Ordering::Relaxed);
 }
 
 /// Game controls held by keys (`gameinput::mouse::actions`): the input poll's
