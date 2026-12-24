@@ -1857,6 +1857,19 @@ impl Recorder {
 
     /// The slot with the view of an entry, made now if it is a draw's own.
     unsafe fn slot_of(&mut self, n: usize, i: usize, entry: u32) -> u32 {
+        // Ready tables are a run of persistent records: their slot is known without making a Cell
+        // (which would also read the record and its card address, neither needed here).
+        let run = self.tables[n][i].run;
+        if run != NONE {
+            let place = run + entry;
+            if place >= TITLE {
+                return NULL;
+            }
+            let slot = self.r.views.of(place);
+            if slot != NONE {
+                return slot;
+            }
+        }
         // SAFETY: the caller's.
         let c = unsafe { self.cell(n, i, entry) };
         if c.slot != NONE {
@@ -1886,6 +1899,18 @@ impl Recorder {
 
     /// The card's address of an entry's bytes (0: it has none).
     unsafe fn bytes_of(&mut self, n: usize, i: usize, entry: u32) -> u64 {
+        // Ready tables: only the slot's card address is needed, not a whole Cell.
+        let run = self.tables[n][i].run;
+        if run != NONE {
+            let place = run + entry;
+            if place >= TITLE {
+                return 0;
+            }
+            let slot = self.r.views.of(place);
+            if slot != NONE {
+                return self.r.views.va(slot);
+            }
+        }
         // SAFETY: the caller's.
         unsafe {
             let c = self.cell(n, i, entry);
