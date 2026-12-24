@@ -1649,10 +1649,13 @@ mod tests {
         assert_eq!(def.when, When::Now);
         assert_eq!(def.env, Some("DARNER_PANEL_SCALE"));
         assert!(def.label.len() < 32 && lines(def.about, 74) <= 2);
-        assert_eq!(def.choices.len(), 7);
-        for (choice, percent) in def.choices.iter().zip([50, 75, 100, 125, 150, 200, 250]) {
-            assert_eq!(choice.text, format!("{percent}%"));
-            assert_eq!(choice.value, f64::from(percent) / 100.0);
+        // Each is what it says, from small to large, with the steps of old among them.
+        assert!(def.choices.is_sorted_by(|a, b| a.value < b.value));
+        for choice in def.choices {
+            assert_eq!(choice.text, format!("{:.0}%", choice.value * 100.0));
+        }
+        for percent in ["50%", "75%", "100%", "125%", "150%", "200%", "250%"] {
+            assert!(def.choices.iter().any(|c| c.text == percent), "{percent}");
         }
     }
 
