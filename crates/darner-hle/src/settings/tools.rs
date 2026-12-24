@@ -985,8 +985,8 @@ mod tests {
         let written = write_first_start(&settings, &rec, &mut values).unwrap();
         assert_eq!(written, rig::base_picks(&rec));
         let text = std::fs::read_to_string(&settings).unwrap();
-        assert!(text.contains("resolution = 1920x1080") && text.contains("frame_generation = 2x"), "{text}");
-        assert_eq!(values.get("console").map(String::as_str), Some("series-s"));
+        assert!(text.contains("resolution = 2560x1440") && text.contains("frame_generation = 2x"), "{text}");
+        assert_eq!(values.get("console").map(String::as_str), Some("series-x"));
         assert!(values.get(rig::AUTO_KEY).unwrap().starts_with("tier=2;"));
         // A player's picture row keeps every picture row; frame generation still comes.
         std::fs::write(&settings, "[picture]\nupscaler_mode = native\n").unwrap();
