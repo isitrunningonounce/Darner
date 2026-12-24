@@ -518,6 +518,12 @@ fn the_engines_calls_reach_the_recorder_and_its_own_functions_as_they_should() {
     plain(RELEASE, buffer, 0);
     (0..10).for_each(|_| d.r.space.frame());
     assert!(!d.r.space.backed(AT as u64, 16));
+    if !d.r.rays.on() {
+        structures_without_rays(&mut d, base, b);
+        let said = d.gpu.complaints();
+        assert!(said.is_empty(), "{}", said.join(" | "));
+        return;
+    }
     structures(&mut d, base, b);
     // Four things were refused, all on purpose; the card has nothing to complain of.
     let line = d.r.line();
@@ -533,6 +539,44 @@ fn the_engines_calls_reach_the_recorder_and_its_own_functions_as_they_should() {
     assert_eq!(line.rsplit_once('[').unwrap().1.matches("(\"").count(), refused.len(), "{line}");
     let said = d.gpu.complaints();
     assert!(said.is_empty(), "{}", said.join(" | "));
+}
+
+/// The same in a process of its own that has ray tracing off, which is settled once.
+#[test]
+fn the_engine_gets_the_memory_it_insists_on_with_ray_tracing_off() {
+    const OFF: &str = "DARNER_PC_RENDER_RAYS";
+    let test = concat!(module_path!(), "::the_engines_calls_reach_the_recorder_and_its_own_functions_as_they_should");
+    let test = test.split_once("::").unwrap().1;
+    let ran = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", test, "--nocapture"]).env(OFF, "0").output().unwrap();
+    let said = String::from_utf8_lossy(&ran.stdout);
+    assert!(ran.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&ran.stderr));
+}
+
+/// What the engine does at its start with a structure it always makes, while none are built.
+fn structures_without_rays(d: &mut Desk, base: usize, b: usize) {
+    use super::super::super::rays::Inputs;
+    d.write(HIGH + 0x900, &[0f32, 0.0, 5.0, 1.0, 0.0, 5.0, 0.0, 1.0, 5.0].map(f32::to_bits));
+    let geometry = d.m.of([1u64 << 32, 0, 6 << 32, 3 << 32, 0, HIGH + 0x900, 12]);
+    let record = d.m.take(0x40);
+    put(record + 0x28, Inputs::new(1, 0x14, 1, geometry as u64));
+    let mut sizes = [1u64; 3];
+    // SAFETY: the test's image, whose import is a function of these arguments now; a record of the test's.
+    unsafe {
+        let ask: extern "system" fn(usize, usize, usize, *mut [u64; 3]) = std::mem::transmute(get::<usize>(base + SIZES));
+        ask(0x99, record + 0x28, 0, &mut sizes);
+    }
+    assert_eq!(sizes, [0; 3]);
+    // Where the engine can do without there is none; where it insists there is some, or its own function stops the program.
+    assert_eq!(at_place!(STRUCTURE_MEMORY, fn(u64, u8) -> u64)(sizes[0], 1), 0);
+    let at = at_place!(INSISTS, fn(u64) -> u64)(sizes[0]);
+    assert!(d.r.rays.at(at).is_some_and(|(len, built)| len >= 256 && built.is_none()));
+    // It has it built then: nothing is, and nothing goes wrong.
+    put(record, sizes);
+    let lists = [d.m.of(at), d.m.of(record), d.m.of(0u8)];
+    at_place!(BUILD, fn(usize, usize, usize, usize, u32, u64, u64, u8))(b, lists[1], lists[0], lists[2], 1, 0, 0, 1);
+    assert!(d.r.rays.at(at).is_some_and(|(_, built)| built.is_none()));
+    at_place!(STRUCTURE_MEMORY_BACK, fn(u64))(at);
+    assert!(d.r.rays.at(at).is_none());
 }
 
 /// What the engine does with structures for rays, by its own calls.
