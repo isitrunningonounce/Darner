@@ -65,8 +65,10 @@ pub(crate) const SAMPLERS: u32 = 128;
 const SAMPLER_SLOTS: u32 = 2048;
 /// Frames after which no list reads a view that was written over, or a place that was given back.
 pub(super) const FRAMES: u64 = 6;
-/// The same for a block of the ring. (The engine lets the card fall two frames behind at most: it has its ready tables twice.)
-const RING_FRAMES: usize = 4;
+/// The same for a block of the ring: as many frames as [`super::ends::BEHIND`] waits for the card, so a block is given back only
+/// after the card is known to be through every list that could name it. (Keeping one frame more made the ring overflow on heavy
+/// frames: four frames of ~370 blocks did not fit in its 1,535 blocks.)
+const RING_FRAMES: usize = super::ends::BEHIND;
 /// How long after a buffer's views the engine has said that it made the buffer.
 const ANNOUNCED: Duration = Duration::from_micros(200);
 /// The bytes of the persistent records' words at the beginning of the tables' buffer: once plain, once with the shifts of raw views.
@@ -1733,6 +1735,13 @@ mod tests {
         assert_eq!((b.take(), b.over.load(Relaxed), b.most.load(Relaxed)), (1, 2, 5));
         b.frame();
         assert_eq!((b.take(), b.over.load(Relaxed)), (2, 2));
+    }
+
+    #[test]
+    fn ring_blocks_wait_for_the_same_frames_as_the_cards_check() {
+        // `Ends::frame` only counts a frame once the card is through with lists begun `ends::BEHIND` counted frames ago;
+        // keeping blocks for more counted frames than that lets the ring hand out blocks earlier lists may still read.
+        assert_eq!(RING_FRAMES, super::super::ends::BEHIND);
     }
 
     /// The heaps, the views every signature has, and buffer views of every kind, with the debug layer's agreement.
