@@ -424,3 +424,14 @@ have to stay as they are. Everything else in the log says it in its own.
 | Textures kept by earlier versions | also `HUSTLER_TEST_UNPACKED=<cache>/dstorage`, `--ignored earlier_versions_kept` |
 | What is in the program | `cargo tree -p darner-native`: no `darner-gpu`, `darner-hle`, `darner-shader` |
 | In the game | `build_own.sh <branch> <tag>`, `render_run.ps1 -Own -More 'DARNER_PC_HEAP_CHECK=1'`, on a copy of the saves |
+
+## A build that knows how it is played
+
+The compiler can lay out and inline a program by what really runs often (profile-guided optimization). That takes two builds of `darner_native.dll`:
+
+1. One that counts: `DARNER_PROFILE_TRAIN=1`, `-Cprofile-generate` in `RUSTFLAGS` and `--target x86_64-pc-windows-msvc` (so that build scripts do not
+   count). It is slower. Whoever plays it gets `profile/play-<process>.profraw` in Darner's folder, written once a minute and at the end
+   (`system/training.rs`).
+2. `llvm-profdata merge` makes one `.profdata` of those files (`rustup component add llvm-tools`), and `-Cprofile-use=<file>` builds with it.
+
+What was counted fits the source it was counted with. A function that changed since is built as without it; after larger changes somebody plays again.

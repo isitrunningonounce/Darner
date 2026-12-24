@@ -42,6 +42,8 @@ const STOOD_STILL: [usize; 2] = [0x221_5C35, 0x221_5DA9];
 
 /// Ours has its say when the game ends without being asked.
 pub(super) fn install() {
+    #[cfg(darner_profile_train)]
+    super::training::begin();
     darner_loader::before_a_crash_ends_it(crashed);
 }
 
@@ -142,6 +144,8 @@ fn last_things() {
     if !saves::settle(SAVES) {
         tracing::warn!("saves: not everything handed in is on disk yet, and the game ends");
     }
+    #[cfg(darner_profile_train)]
+    super::training::write();
     if let Some(stop) = STOPS.get() {
         stop();
     }

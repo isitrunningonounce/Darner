@@ -251,6 +251,11 @@ fn usual() {
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(darner_profile_train)");
+    println!("cargo:rerun-if-env-changed=DARNER_PROFILE_TRAIN");
+    if std::env::var("DARNER_PROFILE_TRAIN").as_deref() == Ok("1") {
+        println!("cargo:rustc-cfg=darner_profile_train");
+    }
     println!("cargo:rerun-if-changed=build.rs");
     build_pictures::write();
     forwarder();

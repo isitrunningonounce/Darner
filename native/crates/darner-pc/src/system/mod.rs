@@ -25,6 +25,8 @@ mod streams;
 mod tasks;
 mod threads;
 mod title;
+#[cfg(darner_profile_train)]
+mod training;
 pub(crate) mod trim;
 mod user;
 pub(crate) mod window;
