@@ -1,7 +1,7 @@
 //! What the console's compiler spells out and the host has in one: a whole division, and the larger of two numbers in place of a check
 //! whether their sum wrapped. The ready pack of Hustler has both so.
 
-use super::{Attr, Bin, Cast, Module, Op, V, pred};
+use super::{Attr, Bin, Cast, Effect, Module, Op, V, pred};
 
 /// A number as `sign * x + k` (mod 2^32); no `x` for a constant.
 type Linear = (Option<V>, bool, u32);
@@ -306,6 +306,18 @@ impl Module {
         let (off, other) = if wrapped { (t, f) } else { (f, t) };
         let &Op::Bin(Bin::Add, p, q) = self.lean_op_of(sum)? else { return None };
         (other == sum && (off == p || off == q) && (part == p || part == q)).then_some((off, sum))
+    }
+
+    /// Whether all the program does to the world is to write its outputs: no discard, store, atomic or barrier.
+    pub(crate) fn lean_writes_outputs_alone(&self) -> bool {
+        let (effects, reached) = (self.lean_effects(), self.lean_reached());
+        (0..self.blocks.len()).filter(|&b| reached[b]).flat_map(|b| &self.blocks[b].body).all(|&i| match &self.insts[i as usize].op {
+            Op::Store(..) | Op::AtomicRmw(..) | Op::CmpXchg(..) => false,
+            Op::Call(f, _) => {
+                self.lean_class(&effects, i) != Effect::Writes || self.funcs[*f as usize].name.starts_with("dx.op.storeOutput")
+            }
+            _ => true,
+        })
     }
 
     /// The instructions of every block, joins left out.

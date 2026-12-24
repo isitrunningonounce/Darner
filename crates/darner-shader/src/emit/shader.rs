@@ -1036,6 +1036,15 @@ impl Shader {
             if super::lean() {
                 self.fold_mesh();
             }
+            // Nothing but its colours comes of the program, so the tests before it leave what tests after it would: said to the host for
+            // every such program of the pack, as the ready pack does. (Coverage, depth, the two bounded depths, stencil.)
+            if super::lean()
+                && self.pixel
+                && !self.outputs.iter().any(|o| matches!(o.kind, 14 | 17 | 18 | 19 | 20))
+                && self.m.lean_writes_outputs_alone()
+            {
+                self.flags |= flags::EARLY_DEPTH;
+            }
             let used = self.m.usage();
             // (A skip is a wave operation the lowering knew nothing of.)
             if used.wave_ops {

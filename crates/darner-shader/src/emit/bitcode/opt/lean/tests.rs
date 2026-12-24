@@ -317,6 +317,30 @@ fn a_check_whether_a_sum_wrapped_is_the_larger_of_two() {
     }
 }
 
+#[test]
+fn a_pixel_program_that_kills_or_stores_does_more_than_its_outputs() {
+    let make = |more: &dyn Fn(&mut Shader, usize)| {
+        let mut s = Shader::new(true);
+        let b = s.entry;
+        let (void, z, x) = (s.t.void, s.m.i32(0), s.m.f32(0));
+        let col = s.m.i8(0);
+        more(&mut s, b);
+        s.op(b, "storeOutput.f32", Attr::NoUnwind, void, 5, &[z, z, col, x]);
+        s.m.terminate(b, Term::Ret);
+        s.m.lean_writes_outputs_alone()
+    };
+    assert!(make(&|_, _| ()));
+    assert!(!make(&|s, b| {
+        let (void, yes) = (s.t.void, s.m.bool(true));
+        s.op(b, "discard", Attr::NoUnwind, void, 82, &[yes]);
+    }));
+    assert!(!make(&|s, b| {
+        let (uav, z, u, mask, align) = (s.root_uav_handle(0), s.m.i32(0), s.m.undef(s.t.i32), s.m.i8(1), s.m.i32(4));
+        let void = s.t.void;
+        s.op(b, "rawBufferStore.i32", Attr::NoUnwind, void, 140, &[uav, z, u, z, u, u, u, mask, align]);
+    }));
+}
+
 /// The pack's decode of normalized codes (`lower.rs`, `format_load`): the ends exact, all between at most one ulp from the nearest float,
 /// and every code of 8 bits itself again when it is truncated back.
 #[test]
