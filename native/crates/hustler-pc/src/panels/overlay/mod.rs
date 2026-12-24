@@ -2,7 +2,7 @@
 //! nothing). The look is that of Darner's `overlay/` (GPL-3.0-or-later).
 //!
 //! All of it happens on the panels' thread, twice a second while it is open ([`EVERY`]). A panel that says the same as before is not painted again, and
-//! so not copied for the card either. What this renderer does not know has no line: when the card itself was idle, what a frame copied, how warm it is.
+//! so not copied for the card either. What this renderer does not know has no line: when the card itself was idle, what a frame copied.
 //! In the place of Darner's bar of a frame's phases is what [`render::slow`] notes: how long whatever of ours can hold a frame up took, for each
 //! frame. That is the sum of all threads, so it is no part of the frame's own time.
 mod draw;
@@ -10,6 +10,7 @@ mod look;
 mod small;
 mod specs;
 mod stats;
+mod temps;
 
 pub(super) fn pc() -> String {
     specs::line()
@@ -132,6 +133,7 @@ struct Facts {
     card: Option<[[u64; 2]; 2]>,
     kept: Kept,
     memory: Option<Memory>,
+    warm: Option<(String, temps::Heat)>,
     specs: Vec<String>,
     graphs: [Vec<f32>; GRAPHS],
     /// What the panel itself costs a frame (microseconds).
@@ -190,6 +192,19 @@ impl Facts {
             }
             rows.extend(n.card.map(|busy| small("GPU", format!("{busy:.0}%"), theme::MUTED)));
             parts.push(rows);
+        }
+        if let Some((value, heat)) = self.warm.clone().filter(|_| look.has(Part::Warm)) {
+            let colour = match heat {
+                temps::Heat::Waiting => theme::MUTED,
+                temps::Heat::Normal => theme::TEXT,
+                temps::Heat::Hot => theme::AMBER,
+            };
+            let row = metric("GPU TEMP", value, colour);
+            // (With the card's other lines, if they are there.)
+            match parts.last_mut().filter(|_| look.has(Part::Gpu)) {
+                Some(rows) => rows.push(row),
+                None => parts.push(vec![row]),
+            }
         }
         if look.has(Part::Memory) {
             let mut rows = Vec::new();
@@ -298,7 +313,7 @@ impl Overlay {
     pub(super) fn pane(&mut self, numbers: &Figures, all: bool, picture: [u32; 2], now: Instant) -> Option<Arc<Pane>> {
         let (began, look) = (Instant::now(), look::now());
         let says = if all {
-            Says::All(self.facts(numbers, picture, now).stats(&look))
+            Says::All(self.facts(numbers, picture, now, &look).stats(&look))
         } else {
             let slow = numbers.slow.filter(|_| numbers.last.len() >= ENOUGH).map(|s| s[0]);
             Says::Little(Said::of(numbers.frame, slow, None, look.detail))
@@ -319,7 +334,7 @@ impl Overlay {
         }
     }
 
-    fn facts(&mut self, numbers: &Figures, size: [u32; 2], now: Instant) -> Facts {
+    fn facts(&mut self, numbers: &Figures, size: [u32; 2], now: Instant, look: &Look) -> Facts {
         let (card, memory, counted) = (render::figures::memory(), Memory::now(), render::figures::counted());
         // (Another picture or size of the panel comes in between, and is no new sample.)
         if self.sampled.is_none_or(|at| now.saturating_duration_since(at) >= EVERY * 9 / 10) {
@@ -354,6 +369,7 @@ impl Overlay {
             card,
             kept: render::figures::kept(),
             memory,
+            warm: if look.has(Part::Warm) { temps::row(temps::gpu()) } else { None },
             specs: specs::lines(memory.map_or(0, |m| m.all)),
             graphs: self.graphs.each_ref().map(|g| g.iter().copied().collect()),
             cost: self.cost,

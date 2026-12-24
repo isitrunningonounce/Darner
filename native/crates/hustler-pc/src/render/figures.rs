@@ -86,6 +86,13 @@ pub(crate) fn card_name() -> Option<String> {
     Some(String::from_utf16_lossy(said.Description.split(|&c| c == 0).next()?))
 }
 
+/// The card's maker, its number and its board's.
+pub(crate) fn card_ids() -> Option<(u32, u32, u32)> {
+    // SAFETY: a plain question.
+    let said = unsafe { adapter()?.GetDesc1() }.ok()?;
+    Some((said.VendorId, said.DeviceId, said.SubSysId))
+}
+
 /// [`hooks::kept`] and [`hooks::drawn`] of a renderer.
 impl super::recorder::Renderer {
     pub(super) fn drawn(&self) -> [u64; 3] {

@@ -7,9 +7,6 @@ use hustler_input::{mnk, pads, ways};
 use crate::panels::overlay;
 use crate::rows::{self, Does};
 
-/// Lines of the panel that it does not have.
-const NOT_SHOWN: &[(&str, &str)] = &[("stats_gpu_temp", "The panel does not ask the card how warm it is.")];
-
 /// Rows that are lines of `bindings.ini`, read when the program begins.
 pub(crate) fn of_the_mouse(row: &str) -> bool {
     matches!(row, "native_mouse" | "menu_mouse")
@@ -21,7 +18,7 @@ fn of_the_ways(row: &str) -> bool {
 }
 
 fn of_the_panel(row: &str) -> bool {
-    matches!(row, "panel_corner" | "panel_opacity" | "panel_color" | "panel_small_detail") || row.starts_with("stats_") && why(row).is_none()
+    matches!(row, "panel_corner" | "panel_opacity" | "panel_color" | "panel_small_detail") || row.starts_with("stats_")
 }
 
 fn of_the_rows(row: &str) -> bool {
@@ -36,8 +33,7 @@ pub(crate) fn is(row: &str) -> bool {
 pub(crate) fn why(row: &str) -> Option<&'static str> {
     match rows::about(row).map(|r| r.does) {
         Some(Does::Always(why) | Does::Nothing(why)) => Some(why),
-        Some(Does::Now(_)) => None,
-        None => NOT_SHOWN.iter().find(|(of, _)| *of == row).map(|(_, why)| *why),
+        Some(Does::Now(_)) | None => None,
     }
 }
 
@@ -102,6 +98,6 @@ mod tests {
             assert!(mine.iter().all(|v| values.contains(v)), "{}: {mine:?}, there {values:?}", o.key);
             assert_eq!(mine[0], values[0], "{}: what it is by itself", o.key);
         }
-        assert!(is("stats_fps") && !is("stats_gpu_temp") && why("relay").is_some() && !is("relay"));
+        assert!(is("stats_fps") && is("stats_gpu_temp") && why("relay").is_some() && !is("relay"));
     }
 }

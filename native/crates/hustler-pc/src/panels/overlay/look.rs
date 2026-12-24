@@ -5,7 +5,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use super::super::page::Colour;
 
 /// The parts of the whole panel that can be left out, by their variables and the menu's names; whether they are there if nothing is said.
-const PARTS: [(&str, &str, bool); 9] = [
+const PARTS: [(&str, &str, bool); 10] = [
     ("LARP_PANEL_FPS", "stats_fps", true),
     ("LARP_PANEL_GAME", "stats_game", true),
     ("LARP_PANEL_PICTURE", "stats_picture", true),
@@ -15,6 +15,7 @@ const PARTS: [(&str, &str, bool); 9] = [
     ("LARP_PANEL_SPECS", "stats_specs", true),
     ("LARP_PANEL_GRAPHS", "stats_graphs", true),
     ("LARP_PANEL_COST", "stats_cost", false),
+    ("LARP_PANEL_GPU_TEMP", "stats_gpu_temp", false),
 ];
 
 /// One of them, by its place in [`PARTS`].
@@ -29,6 +30,7 @@ pub(super) enum Part {
     Specs,
     Graphs,
     Cost,
+    Warm,
 }
 
 /// The rest: variables and names.

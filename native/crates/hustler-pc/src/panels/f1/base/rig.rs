@@ -1091,7 +1091,7 @@ fn hags_enabled(caps: u32) -> bool {
 
 /// Whether we run under Wine (ntdll exports `wine_get_version`).
 #[cfg(windows)]
-fn on_wine() -> bool {
+pub(crate) fn on_wine() -> bool {
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
     // SAFETY: plain lookups in ntdll, always loaded.
     unsafe {
