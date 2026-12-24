@@ -248,6 +248,7 @@ fn watched() {
                         r.SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
                     }
                     r.SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+                    tracing::info!("PC renderer: Windows writes down what the card does, for a crash of it (DARNER_D3D12_DRED)");
                 }),
                 Err(e) => tracing::warn!(error = %e, "PC renderer: there is no record of what the card does (DARNER_D3D12_DRED)"),
             }
