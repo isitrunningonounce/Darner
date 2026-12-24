@@ -319,6 +319,32 @@ pub fn own() -> Option<Own> {
     unsafe { read(base) }
 }
 
+/// Shows this process's program as large as the original (`size`), as a start without this program does. Mods know the build by that number and the date
+/// beside it, both in the headers in memory, and do nothing in a program of another size: ours is larger by the sections behind the original's.
+/// ([`own`] reads what stands in those sections: before this.)
+pub fn shows_the_originals_size(size: u32) -> bool {
+    // SAFETY: the handle of the process's program, mapped for as long as the process lives.
+    unsafe { shows_size(windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()) as usize, size) }
+}
+
+/// # Safety
+/// `base` is an image Windows has mapped.
+unsafe fn shows_size(base: usize, size: u32) -> bool {
+    use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
+    // SAFETY: the first page of an image holds its headers; it is made writable for the write, and then what it was.
+    unsafe {
+        let Some(opt) = layout::optional_header_offset(std::slice::from_raw_parts(base as *const u8, 0x1000)) else { return false };
+        let (at, mut was) = ((base + opt + 56) as *mut u32, 0);
+        if VirtualProtect(at.cast(), 4, PAGE_READWRITE, &mut was) == 0 {
+            return false;
+        }
+        at.write_unaligned(size);
+        let mut ignored = 0;
+        VirtualProtect(at.cast(), 4, was, &mut ignored);
+        true
+    }
+}
+
 /// # Safety
 /// `base` is an image Windows has mapped.
 unsafe fn read(base: usize) -> Option<Own> {
@@ -478,6 +504,18 @@ mod tests {
                 assert!((base..base + 0x1000_0000).contains(&folder), "not moved with the image: {folder:#x} of {base:#x}");
                 assert_eq!(std::ffi::CStr::from_ptr(folder as *const _).to_str().unwrap(), D3D12_FOLDER);
                 assert_eq!((export(c"NvOptimusEnablement") as *const u32).read(), 1);
+            }
+            // Mods know the build by the size and the date in the headers in memory. What stands behind the original's end is found all the same.
+            // SAFETY: Windows has just mapped it.
+            unsafe {
+                let head = || std::slice::from_raw_parts(base as *const u8, 0x1000);
+                let size = || read_u32(head(), layout::optional_header_offset(head()).unwrap() + 56);
+                assert_ne!(size(), Some(info.size_of_image));
+                assert!(shows_size(base, info.size_of_image));
+                assert_eq!(size(), Some(info.size_of_image));
+                assert_eq!(read_u32(head(), layout::file_header_offset(head()).unwrap() + 4), Some(info.timestamp));
+                let version = GetProcAddress(module, c"D3D12SDKVersion".as_ptr().cast()).map(|f| f as usize).expect("still exported");
+                assert_eq!((version as *const u32).read(), D3D12_VERSION);
             }
             for export in info.exports.iter().filter(|e| e.rva.is_some()) {
                 let name = std::ffi::CString::new(export.name.clone().unwrap()).unwrap();

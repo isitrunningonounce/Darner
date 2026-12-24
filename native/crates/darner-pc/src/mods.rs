@@ -199,7 +199,8 @@ fn load_winmm(program: &Path) {
 pub fn load_mods() {
     let program = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_owned()));
     let folder = |variable: &str| std::env::var_os(variable).filter(|value| !value.is_empty()).map(PathBuf::from);
-    let _name = host_name::apply();
+    let darners = program.as_deref().and_then(darners).map(Path::to_owned);
+    let _name = host_name::apply(darners.as_deref());
     if let Some(program) = &program {
         load_winmm(program);
     }
@@ -210,6 +211,12 @@ pub fn load_mods() {
     let dirs = dirs_of(folder("DARNER_MODS_DIR"), program.as_deref(), folder("LOCALAPPDATA").as_deref());
     let there: Vec<String> = dirs.iter().filter(|dir| dir.is_dir()).map(|dir| dir.display().to_string()).collect();
     tracing::info!("mods: folders read: {}", if there.is_empty() { "none is there".to_owned() } else { there.join(", ") });
+    // (Files a mod names without a folder are beside `darner.exe` too, where a start without this program looks for them. Nothing of ours is named so.)
+    if let Some(darners) = darners.filter(|_| !there.is_empty())
+        && let Err(e) = std::env::set_current_dir(&darners)
+    {
+        tracing::warn!("mods: {} cannot be the current folder: {e}", darners.display());
+    }
     let folders: Vec<Vec<PathBuf>> = dirs
         .iter()
         .filter_map(|dir| std::fs::read_dir(dir).ok())

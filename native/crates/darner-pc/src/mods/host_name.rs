@@ -11,7 +11,12 @@
 //! proxy and `mods\`, that entry's `FullDllName` and `BaseDllName` carry the
 //! configured file name, in the same folder; afterwards they are put back,
 //! so later uses of the program's path see the real one.
-//! Unset (the default), nothing changes.
+//! Unset (the default), the name stays.
+//!
+//! The folder is `darner.exe`'s in any case: this program lies in `native`
+//! below it, and a mod that keeps something beside its host has it there.
+
+use std::path::Path;
 
 /// The configured file name, if it is a usable one.
 pub(super) fn configured() -> Option<String> {
@@ -60,7 +65,7 @@ pub(super) fn with_file_name(full: &[u16], name: &str) -> Vec<u16> {
 use imp::rename_main_module;
 
 #[cfg(not(windows))]
-fn rename_main_module(_name: &str) -> Option<()> {
+fn rename_main_module(_folder: Option<&Path>, _name: &str) -> Option<()> {
     None
 }
 
@@ -71,21 +76,28 @@ pub(super) struct Guard {
     _renamed: Option<imp::Renamed>,
 }
 
-/// Shows the main module as `DARNER_HOST_NAME` when that is set and usable.
+/// Shows the main module as `DARNER_HOST_NAME` when that is set and usable,
+/// and in `darners`, the folder of `darner.exe`, if it lies elsewhere.
 ///
 /// (A proxy reads its host's name once, when it loads.)
-pub(super) fn apply() -> Guard {
-    let Some(name) = configured() else {
+pub(super) fn apply(darners: Option<&Path>) -> Guard {
+    let own = std::env::current_exe().ok();
+    let folder = darners.filter(|&folder| own.as_deref().and_then(Path::parent) != Some(folder));
+    let named = configured();
+    let own_name = || Some(own.as_deref()?.file_name()?.to_str()?.to_owned());
+    let Some(name) = named.clone().or_else(|| folder.and_then(|_| own_name())) else {
         return Guard {
             #[cfg(windows)]
             _renamed: None,
         };
     };
-    let renamed = rename_main_module(&name);
-    if renamed.is_some() {
+    let renamed = rename_main_module(folder, &name);
+    if renamed.is_some() && named.is_none() {
+        tracing::info!("mods: they see this program in darner.exe's folder while they load");
+    } else if renamed.is_some() {
         tracing::info!(name = %name, "main module shown under DARNER_HOST_NAME until the mods are loaded");
     } else {
-        tracing::warn!(name = %name, "DARNER_HOST_NAME: main module entry not found, name unchanged");
+        tracing::warn!(name = %name, "mods: main module entry not found, its name and folder stay as they are");
     }
     Guard {
         #[cfg(windows)]
@@ -95,6 +107,9 @@ pub(super) fn apply() -> Guard {
 
 #[cfg(windows)]
 mod imp {
+    use std::os::windows::ffi::OsStrExt as _;
+    use std::path::Path;
+
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 
     /// `UNICODE_STRING`.
@@ -206,9 +221,9 @@ mod imp {
         base: UnicodeString,
     }
 
-    /// Shows the main module as `name` (same folder). `None` when its loader
-    /// entry is not found.
-    pub fn rename_main_module(name: &str) -> Option<Renamed> {
+    /// Shows the main module as `name` in `folder` (`None`: in its own).
+    /// `None` when its loader entry is not found.
+    pub fn rename_main_module(folder: Option<&Path>, name: &str) -> Option<Renamed> {
         let _lock = LoaderLock::take()?;
         // SAFETY: the loader lock is held; the entry's strings are its own
         // UNICODE_STRINGs. The new buffers are leaked, so a reader that kept
@@ -224,7 +239,11 @@ mod imp {
             } else {
                 std::slice::from_raw_parts(full.buffer, usize::from(full.length / 2))
             };
-            full_at.write(leaked(super::with_file_name(old, name)));
+            let shown = match folder {
+                Some(folder) => folder.join(name).as_os_str().encode_wide().collect(),
+                None => super::with_file_name(old, name),
+            };
+            full_at.write(leaked(shown));
             base_at.write(leaked(name.encode_utf16().collect()));
             Some(Renamed { entry, full, base })
         }
@@ -292,8 +311,14 @@ mod tests {
         let before = module_file_name();
         let folder = &before[..before.rfind('\\').map_or(0, |i| i + 1)];
         {
-            let _renamed = rename_main_module("darner-host-test.exe").expect("main module entry");
+            let _renamed = rename_main_module(None, "darner-host-test.exe").expect("main module entry");
             assert_eq!(module_file_name(), format!("{folder}darner-host-test.exe"));
+        }
+        {
+            // In the folder of `darner.exe`, one up.
+            let _renamed = apply(Some(Path::new(r"C:\Games\Darner")));
+            let name = &before[folder.len()..];
+            assert_eq!(module_file_name(), format!(r"C:\Games\Darner\{name}"));
         }
         assert_eq!(module_file_name(), before);
     }
