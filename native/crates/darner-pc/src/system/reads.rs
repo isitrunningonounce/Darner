@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use darner_formats::bcpack::{self, Tables};
 use windows_sys::Win32::System::Threading::{
-    GetCurrentThread, INFINITE, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL, WaitOnAddress, WakeByAddressAll,
+    GetCurrentThread, INFINITE, SetThreadPriority, THREAD_PRIORITY, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL, WaitOnAddress, WakeByAddressAll,
 };
 
 use super::files::File;
@@ -138,7 +138,7 @@ impl Lanes {
         self.next_from(URGENT)
     }
 
-    /// The next one for a helper, if so many wait that it is wanted. (What plays next is never left to one: its thread may stand back.)
+    /// The next one for a helper, if so many wait that it is wanted. (What plays next is never left to one: it may stand back while it unpacks.)
     fn next_for_help(&mut self, from: usize) -> Option<Underway> {
         (self.waiting() >= from).then(|| self.next_from(SOON)).flatten()
     }
@@ -230,26 +230,19 @@ struct Room {
     packed: Vec<u8>,
     other: Vec<u8>,
     unpacker: Option<darner_deflate::Decompressor>,
-    /// Its thread is a helper: it unpacks behind the game's own threads.
-    helps: bool,
+    /// How high its thread stands while it unpacks; `None`: it is not one of ours, and stays as it is.
+    unpacks_at: Option<THREAD_PRIORITY>,
 }
 
-/// While it is there this thread stands behind those of the game. (Only for work that holds no lock: whoever waited for that would stand back too.)
-struct Behind;
+/// How high our threads stand but while they unpack. Where the processor is full the game's threads have all of it that they want (on few threads
+/// they are above normal, `threads.rs`), and one that waited for the drive does not get back to work: a read took 1 to 1.7 ms instead of 0.1 in a
+/// player's log. So ours stand beside them for reading, which is mostly waiting, and for what others wait for. Unpacking is work, and is done
+/// behind them, the helpers' behind everybody's.
+const READS_AT: THREAD_PRIORITY = THREAD_PRIORITY_ABOVE_NORMAL;
 
-impl Behind {
-    fn now() -> Behind {
-        // SAFETY: this thread's own priority.
-        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
-        Behind
-    }
-}
-
-impl Drop for Behind {
-    fn drop(&mut self) {
-        // SAFETY: as above.
-        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL) };
-    }
+fn stand(at: THREAD_PRIORITY) {
+    // SAFETY: this thread's own priority.
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), at) };
 }
 
 impl Room {
@@ -329,7 +322,8 @@ impl Reads {
 
     /// What each thread does. `helps`: only when many reads wait.
     fn work(&self, helps: bool) {
-        let mut room = Room { helps, ..Room::default() };
+        stand(READS_AT);
+        let mut room = Room { unpacks_at: Some(if helps { THREAD_PRIORITY_BELOW_NORMAL } else { THREAD_PRIORITY_NORMAL }), ..Room::default() };
         loop {
             let next = {
                 let mut lanes = lock(&self.lanes);
@@ -407,7 +401,7 @@ impl Reads {
             self.have(read, out)?;
             return Ok(stored);
         }
-        let Room { packed, other, unpacker, helps } = room;
+        let Room { packed, other, unpacker, unpacks_at } = room;
         let key = match (read.packing, read.from, &self.store) {
             (Packing::Blocks(format), Source::File(file, at), Some(store)) => {
                 let key = Key::new(file, at, read.stored, read.bytes, format);
@@ -432,7 +426,9 @@ impl Reads {
             }
         };
         let began = Instant::now();
-        let behind = helps.then(Behind::now);
+        if let Some(at) = *unpacks_at {
+            stand(at);
+        }
         let n = match read.packing {
             Packing::Blocks(format) => {
                 let tables = self.tables.as_ref().ok_or("there are no tables for it")?;
@@ -445,7 +441,9 @@ impl Reads {
                 unpacker.as_mut().ok_or("no memory to unpack it")?.zlib(packed, out).map_err(|e| format!("a packed stream: {e:?}"))
             }
         };
-        drop(behind);
+        if unpacks_at.is_some() {
+            stand(READS_AT);
+        }
         let n = n?;
         self.counts.unpacking.fetch_add(began.elapsed().as_micros() as u64, Relaxed);
         if let Some((store, key, file)) = key {
