@@ -163,6 +163,7 @@ fn set_up() -> Result<Option<usize>, String> {
         pipelines: at.made("pipelines")?,
     };
     if let Some(threads) = render::only_compiles() {
+        system::somebody_waits();
         render::card()?;
         return render::compile_everything(&places, threads).map(|()| None);
     }

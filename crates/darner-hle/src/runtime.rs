@@ -221,6 +221,18 @@ pub fn use_console_timers() {
     ahead_of_other_programs(std::env::var_os("DARNER_PROCESS_PRIORITY").as_deref());
 }
 
+/// For long work without a window that the player waits for: Windows may
+/// otherwise keep it on a processor's slow cores. The timers stay as they are.
+pub fn keep_full_speed() {
+    use windows_sys::Win32::System::Threading::PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    if std::env::var_os("DARNER_EFFICIENCY_MODE").is_some_and(|v| v == "1") {
+        return;
+    }
+    if let Err(error) = set_power_throttling(PROCESS_POWER_THROTTLING_EXECUTION_SPEED) {
+        tracing::warn!(%error, "ProcessPowerThrottling opt-out failed");
+    }
+}
+
 /// Whether the process opts out of execution-speed throttling (EcoQoS): it
 /// does, unless efficiency mode is asked for (`DARNER_EFFICIENCY_MODE=1`),
 /// which leaves execution speed under the system's control.
@@ -234,31 +246,33 @@ fn runs_above_normal(value: Option<&std::ffi::OsStr>) -> bool {
     !value.is_some_and(|v| v == "normal" || v == "0")
 }
 
-fn set_console_power_throttling(efficiency: bool) -> std::io::Result<()> {
-    use windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER;
+/// Opts this process out of the kinds of throttling in `mask`.
+fn set_power_throttling(mask: u32) -> std::io::Result<()> {
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-        PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
+        GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_STATE,
         ProcessPowerThrottling, SetProcessInformation,
     };
+    let keep = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: mask,
+        StateMask: 0,
+    };
+    // SAFETY: plain settings for this process; `keep` outlives the call.
+    let ok = unsafe {
+        SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, (&raw const keep).cast(), size_of_val(&keep) as u32)
+    };
+    if ok == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+}
+
+fn set_console_power_throttling(efficiency: bool) -> std::io::Result<()> {
+    use windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER;
+    use windows_sys::Win32::System::Threading::{PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION};
 
     let execution = if execution_speed_opt_out(efficiency) { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 };
-    let set = |mask| {
-        let keep = PROCESS_POWER_THROTTLING_STATE {
-            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-            ControlMask: mask,
-            StateMask: 0,
-        };
-        // SAFETY: plain settings for this process; `keep` outlives the call.
-        let ok = unsafe {
-            SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, (&raw const keep).cast(), size_of_val(&keep) as u32)
-        };
-        if ok == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
-    };
-    match set(PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION | execution) {
+    match set_power_throttling(PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION | execution) {
         // Windows 10 rejects the timer-resolution bit used on Windows 11.
         Err(error) if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => {
-            if efficiency { Ok(()) } else { set(execution) }
+            if efficiency { Ok(()) } else { set_power_throttling(execution) }
         }
         result => result,
     }

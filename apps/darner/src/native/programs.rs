@@ -12,6 +12,7 @@ use super::making::Task;
 const MISSING: &str = "render.pack.missing.txt";
 
 pub(super) fn make(task: &Task) -> Result<()> {
+    darner_hle::runtime::keep_full_speed();
     let card = task.card.parse().map_err(|()| anyhow!("no kind of card to make programs for: `{}`", task.card))?;
     // (One thread is left to the window, and to whatever else the player does meanwhile.)
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(1).max(1);

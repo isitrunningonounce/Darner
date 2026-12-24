@@ -27,6 +27,21 @@ pub(super) fn imports() -> Vec<Ours> {
     ]
 }
 
+/// Windows does not save power on this process in that way.
+fn never(what: u32) -> bool {
+    let state = PROCESS_POWER_THROTTLING_STATE { Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask: what, StateMask: 0 };
+    let bytes = size_of_val(&state) as u32;
+    // SAFETY: a plain setting of this process, which outlives the call.
+    unsafe { SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, (&raw const state).cast(), bytes) != 0 }
+}
+
+/// For a process without a window that somebody waits for: Windows may otherwise keep it on a processor's slow cores. One that works behind
+/// everything else (idle priority) is left as it is. Whether it was asked for.
+pub(crate) fn somebody_waits() -> bool {
+    // SAFETY: a plain question about this process.
+    unsafe { GetPriorityClass(GetCurrentProcess()) != IDLE_PRIORITY_CLASS && never(PROCESS_POWER_THROTTLING_EXECUTION_SPEED) }
+}
+
 /// What the process asks of Windows for as long as the game runs. On its first thread, before there is a window.
 pub(super) fn process() {
     // SAFETY: plain settings of this process and this thread.
@@ -36,9 +51,7 @@ pub(super) fn process() {
         // The engine paces itself with waits of a few milliseconds, which take up to sixteen unless one asks. And it is not slowed down when its
         // window is behind another. (Each by itself: older versions of Windows know only the first.)
         for what in [PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION] {
-            let never = PROCESS_POWER_THROTTLING_STATE { Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask: what, StateMask: 0 };
-            let bytes = size_of_val(&never) as u32;
-            SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, (&raw const never).cast(), bytes);
+            never(what);
         }
         timeBeginPeriod(1);
     }
@@ -216,5 +229,20 @@ mod tests {
             assert!(GetThreadGroupAffinity(GetCurrentThread(), &mut now) != 0);
             assert!(before.Mask == now.Mask && now.Mask.count_ones() > 1);
         }
+    }
+
+    #[test]
+    fn a_process_somebody_waits_for_is_not_slowed_down() {
+        // SAFETY: a plain question about this process.
+        let behind_everything = unsafe { GetPriorityClass(GetCurrentProcess()) } == IDLE_PRIORITY_CLASS;
+        // (The tests may run at that priority themselves: then nothing is asked for.)
+        assert_eq!(somebody_waits(), !behind_everything);
+        assert!(never(PROCESS_POWER_THROTTLING_EXECUTION_SPEED));
+        let mut state = PROCESS_POWER_THROTTLING_STATE { Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask: 0, StateMask: 0 };
+        let bytes = size_of_val(&state) as u32;
+        // SAFETY: a plain question about this process.
+        let said = unsafe { GetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, (&raw mut state).cast(), bytes) };
+        assert!(said != 0 && state.ControlMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED != 0);
+        assert_eq!(state.StateMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED, 0);
     }
 }
