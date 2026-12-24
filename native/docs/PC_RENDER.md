@@ -450,7 +450,8 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
     is compiled beside the game, a few after each run.
   * The window stays until the game's own is in front: otherwise Windows gives the foreground to another program, and the game begins behind that one.
   * `DARNER_PC_RENDER_COMPILE=<threads>` (1: all of the processor's but two) starts a process that only does this and ends, by hand as well.
-    `DARNER_PC_RENDER_PREPARE=0`: the start does not look.
+    `DARNER_PC_RENDER_PREPARE=0`: the start does not look. `later: <why>` is darner.exe's: it looked just before, so this start and those the menu
+    makes after it do not, and the log says why; Preload shaders and Clear shaders do not heed it.
 
   `render.pipelines` is made on the player's PC at a start (`darner pipeline-list <out>` by hand): from the list `darner.exe` carries and those the runs
   here wrote. The one it carries is handed in when it is built (`DARNER_NATIVE_LIST`) and has the hashes of the programs and the states the engine draws

@@ -46,7 +46,8 @@ use crate::system::{gone, roomy};
 
 /// So many threads do it (1: all of the processor's but two), and then the process ends.
 const COMPILES: &str = "DARNER_PC_RENDER_COMPILE";
-/// `0`: the start does not look whether something is missing.
+/// `0`: the start does not look whether something is missing. `later: <why>`: nor does it, for darner.exe did just before; the starts after it that
+/// the menu makes have that too, but for one that is to look ([`begins_again`]).
 const LOOKS: &str = "DARNER_PC_RENDER_PREPARE";
 /// For the process that compiles: handles of the sheet and of the game's process.
 const SHARED: &str = "HUSTLER_SHARED";
@@ -138,10 +139,26 @@ pub(crate) fn begins_again(places: &Places) {
     // SAFETY: the start's thread; nobody of ours reads the environment beside it yet.
     unsafe { std::env::remove_var(ANEW) };
     let (Some(folder), what @ ("look" | "clear")) = (folder(places), what.trim()) else { return };
+    if std::env::var(LOOKS).is_ok_and(|v| not_now(&v).is_some()) {
+        // SAFETY: as above.
+        unsafe { std::env::remove_var(LOOKS) };
+    }
+    // (What darner.exe wrote down of it beside this program: if the player waits for nothing now, its next start has to look, too.)
+    if let Some(note) = std::env::current_exe().ok().and_then(|own| Some(own.parent()?.join(DONE))) {
+        let _ = std::fs::remove_file(note);
+    }
     match gone_from(&folder, what == "clear") {
         Ok(n) => tracing::info!("PC renderer: the player wants the pipelines looked at again ({what}): {n} files are gone from {}", folder.display()),
         Err(why) => tracing::warn!("PC renderer: {}: {why}; what is kept stays", folder.display()),
     }
+}
+
+/// `apps/darner`'s note that everything is made (its `native/prepare.rs` has the same name).
+const DONE: &str = "prepared.txt";
+
+/// Why darner.exe, which has just looked, wants no other look in this start.
+fn not_now(asked: &str) -> Option<&str> {
+    asked.trim().strip_prefix("later:").map(str::trim)
 }
 
 /// Removes what says that nothing is missing, and with `all` what was compiled, the names of what is finished and of what the driver crashes on. The lists
@@ -304,7 +321,13 @@ pub(super) fn before_play(device: &ID3D12Device, places: &Places) {
     let Some(folder) = folder(places) else { return };
     // (Why there is no card to name is said where what is kept is opened.)
     let Ok(head) = compiled::card(device) else { return };
-    if std::env::var(LOOKS).is_ok_and(|v| v.trim() == "0") {
+    let asked = std::env::var(LOOKS).unwrap_or_default();
+    if asked.trim() == "0" {
+        tracing::info!("PC renderer: whether pipelines are missing is not looked at before play ({LOOKS}=0)");
+        return;
+    }
+    if let Some(why) = not_now(&asked) {
+        tracing::info!("PC renderer: pipelines that are missing are not made before play: {why}");
         return;
     }
     let Ok(program) = std::env::current_exe() else { return };

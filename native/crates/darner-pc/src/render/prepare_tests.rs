@@ -453,3 +453,27 @@ fn a_new_beginning_takes_away_only_what_can_be_compiled_again() {
     assert_eq!(there(), ["created.bin", "drawn.bin", "places.bin", "ready-notes.txt"]);
     std::fs::remove_dir_all(&at).unwrap();
 }
+
+/// A start the menu asks for to have pipelines made does so, though darner.exe wanted no look in the start before; any other start heeds that, and
+/// what the player says themself always counts.
+#[test]
+fn a_new_beginning_is_not_kept_from_looking() {
+    const AT: &str = "HUSTLER_TEST_AGAIN";
+    let Some(at) = std::env::var_os(AT).map(PathBuf::from) else {
+        for (anew, asked, stays) in [("clear", "later: no room", false), ("look", "later: ", false), ("", "later: no room", true), ("clear", "0", true)] {
+            let at = std::env::temp_dir().join(format!("larp-look-{}", std::process::id()));
+            std::fs::create_dir_all(at.join("pc")).unwrap();
+            let mut other = Command::new(std::env::current_exe().unwrap());
+            other.args(["--exact", "render::prepare::tests::a_new_beginning_is_not_kept_from_looking"]).env(AT, &at).env(LOOKS, asked).env("STAYS", if stays { asked } else { "" });
+            if anew.is_empty() { other.env_remove(ANEW) } else { other.env(ANEW, anew) };
+            let said = other.output().unwrap();
+            assert!(said.status.success(), "{anew} {asked}: {}", String::from_utf8_lossy(&said.stdout));
+            std::fs::remove_dir_all(&at).unwrap();
+        }
+        return;
+    };
+    begins_again(&Places { programs: at.join("render.pack"), pipelines: at });
+    assert_eq!(std::env::var(LOOKS).unwrap_or_default(), std::env::var("STAYS").unwrap());
+    assert!(std::env::var(ANEW).is_err());
+    assert_eq!((not_now("later: 5 GB are free"), not_now("0"), not_now("")), (Some("5 GB are free"), None, None));
+}

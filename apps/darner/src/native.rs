@@ -182,7 +182,7 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
         Ok(())
     };
     // What is not compiled before play: whether it is made behind the game.
-    let mut later = None;
+    let (mut later, mut skipped) = (None, String::new());
     if !runs(&program) && !job.is_done() {
         // (Before a first session only what needs no list is made.)
         let first = !job.has_list();
@@ -192,6 +192,7 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
         }
         if let Some(why) = job.no_room() {
             println!("native         pipelines are not made before play: {why}");
+            skipped = why;
         } else {
             let mut other = job.command("native-prepare")?;
             around(&mut other)?;
@@ -200,8 +201,12 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
                 Outcome::Finished(ended) => {
                     let why = preload_ui::why().unwrap_or_else(|| ended.map_or_else(|e| e.to_string(), |ended| ended.to_string()));
                     println!("native         not every pipeline was made before play: {why}");
+                    skipped = format!("not all were made: {why}");
                 }
-                Outcome::PlayNow => later = Some(true),
+                Outcome::PlayNow => {
+                    later = Some(true);
+                    skipped = "the player did not want to wait".to_owned();
+                }
                 Outcome::Quit => return Ok(Start::Over),
             }
         }
@@ -209,8 +214,9 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
     let mut run = Command::new(&program);
     around(&mut run)?;
     if later.is_some() && std::env::var_os("DARNER_PC_RENDER_PREPARE").is_none() {
-        // (It would open the same window once more.)
-        run.env("DARNER_PC_RENDER_PREPARE", "0");
+        // (It would open the same window once more. The game's log says why, and a start the menu asks for to have them made does not heed it.)
+        let why = if skipped.is_empty() { "what needs no list was made" } else { &skipped };
+        run.env("DARNER_PC_RENDER_PREPARE", format!("later: {}", why.replace('\0', " ")));
     }
     let its = named("native");
     if let Some(its) = &its {
