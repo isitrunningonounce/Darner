@@ -16,7 +16,7 @@ pub use controller::{bind_pad, keep_macro};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use darner_core::patience::Patience;
 use darner_game::hooks::SettingsManager;
@@ -504,6 +504,9 @@ fn take(key: &str, pick: Option<usize>) -> Result<(PathBuf, &'static Setting), S
     tell(o);
     if def.target.in_block() && !matches!(def.when, When::Start(_)) {
         s.changed.push(def.key);
+        if matches!(def.when, When::Reset) {
+            *PICKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        }
         CHANGED.store(true, Release);
     }
     Ok((s.path.clone(), def))
@@ -712,6 +715,19 @@ static ASKED: AtomicUsize = AtomicUsize::new(0);
 /// So much memory of the card's may be in pictures the engine gave up for the change before when it hears of the next: a change may have it make
 /// all of them anew, and there is not room for many sets of them.
 const GIVEN_UP: u64 = 512 << 20;
+/// When the player last chose something for which the engine makes its pictures anew ([`When::Reset`]).
+static PICKED: Mutex<Option<Instant>> = Mutex::new(None);
+/// The frame in which such a choice last went to the engine.
+static TAKEN: AtomicU64 = AtomicU64::new(0);
+/// Who goes through the values of such an option in a menu means the one he stops at. (A pad's or key's repeat takes a tenth of a second for each.)
+const SETTLED: Duration = Duration::from_millis(400);
+/// So many frames of the engine's come between two such changes: those with the pictures of the first are through by then, and what it gave up is gone.
+const APART: u64 = 12;
+
+/// Whether the engine may hear of a choice made so long ago, when it heard of the one before so many frames ago.
+fn settled(picked: Option<Duration>, frames: u64) -> bool {
+    picked.is_none_or(|ago| ago >= SETTLED && frames >= APART)
+}
 /// What the option for how far things are drawn changes ([`at_distance`]).
 const BY_DISTANCE: [&str; 3] = ["object_detail_distance", "grass_lod", "small_cull_threshold"];
 
@@ -740,6 +756,10 @@ unsafe fn changing(s: &mut State, block: Block) -> String {
 extern "system" fn asked(manager: usize) -> u64 {
     if CHANGED.load(Acquire)
         && crate::render::pictures_given_up() < GIVEN_UP
+        && settled(
+            PICKED.lock().unwrap_or_else(|e| e.into_inner()).map(|at| at.elapsed()),
+            crate::render::frames::now().saturating_sub(TAKEN.load(Relaxed)),
+        )
         && let Some(m) = engine::places().ok().and_then(|places| places.settings.as_ref())
     {
         // SAFETY: the engine's keeper of its settings, on the thread that looks after them.
@@ -765,6 +785,9 @@ unsafe fn hand_over(manager: usize, m: &SettingsManager) {
         let mut guard = state();
         let Some(s) = guard.as_mut() else { return };
         CHANGED.store(false, Relaxed);
+        if PICKED.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() {
+            TAKEN.store(crate::render::frames::now(), Relaxed);
+        }
         // SAFETY: as many bytes on both sides; the copy is ours alone.
         unsafe {
             std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE);
@@ -1056,6 +1079,17 @@ mod tests {
         turn(&mut s);
         assert_eq!((get("object_detail_distance"), get("small_cull_threshold")), (1.0, 1.0));
         assert!(s.changed.is_empty());
+    }
+
+    #[test]
+    fn the_engine_makes_its_pictures_anew_for_the_value_the_player_stops_at() {
+        let ms = |n| Some(Duration::from_millis(n));
+        // What needs no new pictures goes at once, whatever was before.
+        assert!(settled(None, 0));
+        // The next value comes soon after; or the frames of the change before are still on their way.
+        assert!(!settled(ms(100), 1000) && !settled(ms(5000), 3));
+        assert!(settled(ms(400), APART));
+        assert!(matches!(setting("global_illumination_quality").when, When::Reset));
     }
 
     #[test]
