@@ -187,13 +187,17 @@ fn kind(p: &Pipeline) -> Option<(bool, bool, Vec<i32>, i32)> {
 const WORLD: [&[i32]; 3] = [&[29, 28, 28, 28, 34, 28], &[29, 28, 28, 28, 28, 28], &[29, 28, 34]];
 const WORLD_DEPTH: i32 = 20;
 
-fn of_the_world((_, pixel, targets, depth): &(bool, bool, Vec<i32>, i32)) -> bool {
-    *pixel && *depth == WORLD_DEPTH && WORLD.contains(&&**targets)
+/// What else fades over that depth: a mesh program or not, a pixel program or not, the targets. (12-24: 22 of the 308 pipelines one PC ever drew with
+/// the quad mask, each compiled in the middle of play, for up to 0.8 s. The game's list has 3,797 of these kinds.)
+const FADES: [(bool, bool, &[i32]); 4] = [(true, true, &[10]), (true, true, &[41, 61, 61]), (true, false, &[]), (false, true, &[3])];
+
+fn of_the_world((mesh, pixel, targets, depth): &(bool, bool, Vec<i32>, i32)) -> bool {
+    *depth == WORLD_DEPTH && (*pixel && WORLD.contains(&&**targets) || FADES.contains(&(*mesh, *pixel, &**targets)))
 }
 
 /// The pipelines of `all` and `drawn`, those that the game will most likely want first, each with a number for that: what was drawn with (0), what is
 /// made of programs something was drawn with, what has one of them, the rest; then, with the quad mask, all of a kind that something was drawn with so,
-/// and of the world's ([`WORLD`]).
+/// and of the world's ([`WORLD`], [`FADES`]).
 pub(super) fn in_order(all: Vec<Pipeline>, drawn: Vec<Wanted>) -> Vec<(u8, Wanted)> {
     let programs = |p: &Pipeline| [p.compute, p.mesh, p.vertex, p.pixel].into_iter().flatten().collect::<Vec<u64>>();
     let seen: HashSet<u64> = drawn.iter().flat_map(|(p, _)| programs(p)).collect();
@@ -505,5 +509,26 @@ pub(super) mod tests {
         g.targets.RTFormats[..3].iter_mut().zip(WORLD[2]).for_each(|(to, f)| to.0 = *f);
         g.depth_format.0 = WORLD_DEPTH;
         assert_eq!(hashes(in_order(vec![of(&pair(1, 2)), world], Vec::new())), [(1, 2, false), (5, 6, false), (5, 6, true)]);
+        // And what else fades, but only of its own kind: with a mesh program where it is one that does.
+        for (mesh, pixel, targets) in FADES {
+            let mut p = of(&pair(7, 8));
+            if mesh {
+                p.mesh = p.vertex.take();
+            }
+            if !pixel {
+                p.pixel = None;
+            }
+            let g = p.graphics.as_mut().unwrap();
+            g.targets.NumRenderTargets = targets.len() as u32;
+            g.targets.RTFormats.iter_mut().zip(targets).for_each(|(to, f)| to.0 = *f);
+            g.depth_format.0 = WORLD_DEPTH;
+            let quads = |p: Pipeline| in_order(vec![p], Vec::new()).iter().filter(|(_, (_, quad))| *quad).count();
+            assert_eq!(quads(p.clone()), 1, "{targets:?}");
+            (p.mesh, p.vertex) = (p.vertex, p.mesh);
+            assert_eq!(quads(p.clone()), 0, "{targets:?}");
+            (p.mesh, p.vertex) = (p.vertex, p.mesh);
+            p.graphics.as_mut().unwrap().depth_format.0 = 0;
+            assert_eq!(quads(p), 0, "{targets:?}");
+        }
     }
 }
