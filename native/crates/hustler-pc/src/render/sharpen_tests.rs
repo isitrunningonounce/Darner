@@ -1,4 +1,4 @@
-//! The two programs on the card: a step gets steeper, a plain picture stays as it is.
+//! AMD's two programs on the card: a step gets steeper, a plain picture stays as it is.
 use windows::Win32::Graphics::Dxgi::Common::*;
 
 use super::super::testgpu::{Gpu, committed};
@@ -25,12 +25,12 @@ fn a_step_gets_steeper_and_a_plain_picture_stays() {
     gpu.write_buffer(&upload, 0, &bytes);
     let [from, to] = [(); 2].map(|_| texture(&gpu.device, SIZE, DXGI_FORMAT_R16G16B16A16_FLOAT).unwrap());
     gpu.copy_rows(&from, &upload, DXGI_FORMAT_R16G16B16A16_FLOAT, SIZE, PITCH, true);
-    for (n, code) in PROGRAMS.iter().enumerate() {
+    for (n, code) in PROGRAMS.iter().take(4).enumerate() {
         let mut pass = Pass::new(&gpu.device, code, 3, 1, 1).unwrap();
         gpu.run(|l| {
             turn(l, &from, Is::Home, Is::Read);
             turn(l, &to, Is::Home, Is::Written);
-            let constants = [first(n >= 2, 1.0).to_bits(), SIZE[0], SIZE[1]];
+            let constants = constants(if n >= 2 { Kind::Cas } else { Kind::Rcas }, 1.0, SIZE, n % 2 == 1);
             pass.run(&gpu.device, l, &constants, &[Some((&from, DXGI_FORMAT_R16G16B16A16_FLOAT))], &[(&to, DXGI_FORMAT_R16G16B16A16_FLOAT)], SIZE.map(|s| s.div_ceil(8)));
             turn(l, &from, Is::Read, Is::Home);
             turn(l, &to, Is::Written, Is::Home);
@@ -51,5 +51,8 @@ fn a_step_gets_steeper_and_a_plain_picture_stays() {
 
 #[test]
 fn a_strength_is_what_each_program_takes_for_it() {
-    assert_eq!([first(false, 0.5), first(true, 0.5), first(true, 0.0)], [0.5, -0.1, 0.0]);
+    let first = |kind, strength| f32::from_bits(constants(kind, strength, SIZE, false)[0]);
+    assert_eq!([first(Kind::Rcas, 0.5), first(Kind::Cas, 0.5), first(Kind::Cas, 0.0)], [0.5, -0.1, 0.0]);
+    let nis = of_nis(0.5, SIZE, false);
+    assert_eq!((f32::from_bits(nis[8]), &nis[18..]), (0.4, &[0, 0, 32, 16, 0, 0, 31, 15, 0, 0][..]));
 }

@@ -111,7 +111,8 @@ pub(super) struct Pass {
 unsafe impl Send for Pass {}
 
 impl Pass {
-    /// A program with `constants` words at `b0`, so many textures it reads from `t0` on and writes from `u0` on.
+    /// A program with `constants` words at `b0`, so many textures it reads from `t0` on and writes from `u0` on; at `s0` it finds one that
+    /// goes from texel to texel evenly and stops at the edges.
     pub(super) fn new(device: &ID3D12Device, code: &[u8], constants: u32, reads: u32, writes: u32) -> Result<Pass, String> {
         let range = |kind, count, at| D3D12_DESCRIPTOR_RANGE1 {
             RangeType: kind,
@@ -133,10 +134,20 @@ impl Pass {
                 ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
             },
         ];
+        let sampler = D3D12_STATIC_SAMPLER_DESC {
+            Filter: D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+            AddressU: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            AddressV: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            AddressW: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            ComparisonFunc: D3D12_COMPARISON_FUNC_NEVER,
+            MaxLOD: f32::MAX,
+            ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+            ..Default::default()
+        };
         let desc = D3D12_VERSIONED_ROOT_SIGNATURE_DESC {
             Version: D3D_ROOT_SIGNATURE_VERSION_1_1,
             Anonymous: D3D12_VERSIONED_ROOT_SIGNATURE_DESC_0 {
-                Desc_1_1: D3D12_ROOT_SIGNATURE_DESC1 { NumParameters: 2, pParameters: parameters.as_ptr(), ..Default::default() },
+                Desc_1_1: D3D12_ROOT_SIGNATURE_DESC1 { NumParameters: 2, pParameters: parameters.as_ptr(), NumStaticSamplers: 1, pStaticSamplers: &sampler, ..Default::default() },
             },
         };
         // SAFETY: descriptions that live for the calls, a program of ours.

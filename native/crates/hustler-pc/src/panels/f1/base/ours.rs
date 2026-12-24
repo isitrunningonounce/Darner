@@ -102,7 +102,6 @@ mod tests {
             let Some(of) = larp_game::settings::SETTINGS.iter().find(|s| s.key == name(row.key)) else { continue };
             let missing: Vec<_> = row.values.iter().map(|v| v.0).filter(|v| choice(row.key, v, of).is_none()).collect();
             let known: &[&str] = match row.key {
-                "sharpener" => &["nis"],
                 "hw_rt_host" => &["inplace"],
                 _ => &[],
             };
