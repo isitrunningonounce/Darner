@@ -12,6 +12,10 @@
 //!
 //! The place, the stack's layout and the way back in are those of Vodka 0.8.1's guard for one such
 //! call (`parachute_guard.rs`, GPL-3.0-or-later); the reading of the next steps is our own.
+//!
+//! An entry read from a list that is not there (`+0x3de39f1`) ended the game too, before the world
+//! was loaded (one player). For a number past a list's end the interpreter answers 0 there and goes
+//! on; a list that is not there is answered like one with nothing in it.
 
 use crate::crash::read_memory;
 use windows_sys::Win32::Foundation::EXCEPTION_ACCESS_VIOLATION;
@@ -22,6 +26,10 @@ use windows_sys::Win32::System::Threading::GetCurrentProcess;
 const READ: (usize, [u8; 9]) = (0x3de_5cea, [0x49, 0x8b, 0x3f, 0x48, 0x89, 0xf9, 0xc5, 0xf8, 0x77]);
 /// Where the interpreter goes on after a call: `lea r12, [the steps' table] ; jmp`.
 const GO_ON: (usize, [u8; 12]) = (0x3de_5e47, [0x4c, 0x8d, 0x25, 0xb2, 0xda, 0x76, 0x02, 0xe9, 0xd2, 0x37, 0, 0]);
+/// `cmp edx, [rax + 8] ; jae ; imul edx, [rax + 16]`: a list's length read, for an entry of it.
+const LIST: (usize, [u8; 9]) = (0x3de_39f1, [0x3b, 0x50, 0x08, 0x73, 0x11, 0x0f, 0xaf, 0x50, 0x10]);
+/// Where the interpreter goes on after an entry: `add qword ptr [r13], -8 ; jmp`.
+const AFTER_LIST: (usize, [u8; 10]) = (0x3de_82f7, [0x49, 0x83, 0x45, 0, 0xf8, 0xe9, 0x24, 0x13, 0, 0]);
 /// The most arguments a call may have here (the count is a byte of the step).
 const MOST_ARGS: u64 = 255;
 
@@ -57,10 +65,14 @@ fn off(value: Option<&std::ffi::OsStr>) -> bool {
 
 /// Answers such a call and lets the thread go on: whether it did.
 pub(crate) fn recover(record: &EXCEPTION_RECORD, ctx: &mut CONTEXT) -> bool {
-    if record.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || ctx.R15 != 0 {
+    if record.ExceptionCode != EXCEPTION_ACCESS_VIOLATION {
         return false;
     }
-    let Some(base) = (ctx.Rip as usize).checked_sub(READ.0) else { return false };
+    let list = ctx.Rax == 0 && (ctx.Rip as usize) & 0xffff == LIST.0 & 0xffff;
+    if !list && ctx.R15 != 0 {
+        return false;
+    }
+    let Some(base) = (ctx.Rip as usize).checked_sub(if list { LIST.0 } else { READ.0 }) else { return false };
     // (an image begins on 64 KiB: most other faults end here, before the module is looked up)
     if !base.is_multiple_of(0x1_0000) {
         return false;
@@ -71,7 +83,7 @@ pub(crate) fn recover(record: &EXCEPTION_RECORD, ctx: &mut CONTEXT) -> bool {
     if off(std::env::var_os("DARNER_SCRIPT_NULL").as_deref()) {
         return false;
     }
-    recover_at(base, record, ctx)
+    if list { recover_list(base, record, ctx) } else { recover_at(base, record, ctx) }
 }
 
 fn recover_at(base: usize, record: &EXCEPTION_RECORD, ctx: &mut CONTEXT) -> bool {
@@ -107,6 +119,36 @@ fn recover_at(base: usize, record: &EXCEPTION_RECORD, ctx: &mut CONTEXT) -> bool
     if !seen.contains(&(script, at)) {
         seen.push((script, at));
         tracing::warn!("script {script:#010x}: method {method} of type {kind:#x} called at {at:#x} on an object that is gone, answered 0 (DARNER_SCRIPT_NULL)");
+    }
+    true
+}
+
+/// Answers 0 for an entry of a list that is not there, in the entry's place on the script's stack, as
+/// the interpreter does for a number past a list's end. Whether it did.
+fn recover_list(base: usize, record: &EXCEPTION_RECORD, ctx: &mut CONTEXT) -> bool {
+    if record.NumberParameters != 2
+        || record.ExceptionInformation[..2] != [0, 8]
+        || ctx.Rax != 0
+        || base.checked_add(LIST.0) != Some(ctx.Rip as usize)
+        || read(base + LIST.0) != Some(LIST.1)
+        || read(base + AFTER_LIST.0) != Some(AFTER_LIST.1)
+    {
+        return false;
+    }
+    // The stack's top, two places above the list, which lies there as the 0 it is: so the answer is already in its place.
+    let place = ctx.Rcx as usize;
+    if word(ctx.R13 as usize, 0) != place.checked_add(16) || word(place, 0) != Some(0) {
+        return false;
+    }
+    let program = word(ctx.Rsp as usize, 0x50);
+    let script = program.and_then(|p| read(p.checked_add(0x10)?)).map_or(0, u32::from_le_bytes);
+    let at = program.and_then(|p| (ctx.Rsi as usize).checked_sub(word(p, 0xe8)?)).unwrap_or(0);
+    ctx.Rip = (base + AFTER_LIST.0) as u64;
+    static SEEN: std::sync::Mutex<Vec<(u32, usize)>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if !seen.contains(&(script, at)) {
+        seen.push((script, at));
+        tracing::warn!("script {script:#010x}: entry {} read at {at:#x} of a list that is not there, answered 0 (DARNER_SCRIPT_NULL)", ctx.Rdx as u32);
     }
     true
 }
@@ -221,5 +263,50 @@ mod tests {
         assert_eq!(top(), full - 4 * 8);
         assert_eq!((ctx.Rip as usize, ctx.Rbp as usize, ctx.Rsi as usize), (base + GO_ON.0, vm.as_ptr() as usize, pc));
         assert_eq!(stack, [123, 0, 7, 8, 9, 10]);
+    }
+
+    #[test]
+    fn an_entry_of_a_list_that_is_not_there_is_0() {
+        let gap = AFTER_LIST.0 - LIST.0;
+        let mut image = vec![0u8; gap + AFTER_LIST.1.len()];
+        image[..LIST.1.len()].copy_from_slice(&LIST.1);
+        image[gap..].copy_from_slice(&AFTER_LIST.1);
+        let base = image.as_ptr() as usize - LIST.0;
+        let mut stack = [7usize, 0, 3, 9];
+        let top = [stack.as_ptr().wrapping_add(3) as usize];
+        let mut program = [0usize; 30];
+        program[2] = 0x1234_5678;
+        let mut rsp = [0usize; 12];
+        rsp[0x50 / 8] = program.as_ptr() as usize;
+        // SAFETY: plain numbers, pointers and byte arrays.
+        let (mut ctx, mut record): (CONTEXT, EXCEPTION_RECORD) = unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
+        ctx.Rip = (base + LIST.0) as u64;
+        ctx.Rsp = rsp.as_ptr() as u64;
+        ctx.R13 = top.as_ptr() as u64;
+        ctx.Rcx = stack.as_ptr().wrapping_add(1) as u64;
+        ctx.Rdx = 3;
+        record.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
+        record.NumberParameters = 2;
+
+        // Another place than a missing list's length, a list that is there, and other steps: left.
+        assert!(!recover_list(base, &record, &mut ctx));
+        record.ExceptionInformation[1] = 8;
+        ctx.Rax = 8;
+        assert!(!recover_list(base, &record, &mut ctx));
+        ctx.Rax = 0;
+        stack[1] = 1;
+        std::hint::black_box(&mut stack);
+        assert!(!recover_list(base, &record, &mut ctx));
+        stack[1] = 0;
+        std::hint::black_box(&mut stack);
+        image[gap] ^= 1;
+        std::hint::black_box(&mut image);
+        assert!(!recover_list(base, &record, &mut ctx));
+        image[gap] ^= 1;
+        std::hint::black_box(&mut image);
+        assert_eq!(ctx.Rip as usize, base + LIST.0);
+
+        assert!(recover_list(base, &record, &mut ctx));
+        assert_eq!((ctx.Rip as usize, stack), (base + AFTER_LIST.0, [7, 0, 3, 9]));
     }
 }
