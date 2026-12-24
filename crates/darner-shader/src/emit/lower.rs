@@ -9887,7 +9887,25 @@ impl<'a> Lower<'a> {
             // exact (AMD gave some codes one ulp off), and titles truncate
             // `x * (2^n - 1)` back to the code (a material index in a vertex
             // colour's alpha). (an earlier fork da82e444, by cool_fox 9a6c829d6.)
+            // The pack's programs multiply by the reciprocal, as the ready pack's do: the ends are exact, any code between is one ulp off
+            // at most. Truncated back, every code of 8 bits is itself; 512 of the 65536 of 16 bits come out one lower.
             let x = match numeric {
+                Numeric::Unorm if super::lean() && w <= 16 => {
+                    let f = self.s.m.cast(c, Cast::UiToFp, field, f32t);
+                    let part = self.s.m.f32((1.0 / ((1u32 << w) - 1) as f32).to_bits());
+                    let q = self.s.m.bin(c, Bin::Mul, f, part);
+                    float(self, q)
+                }
+                Numeric::Snorm if super::lean() && (2..=17).contains(&w) => {
+                    let s = signed(self);
+                    let f = self.s.m.cast(c, Cast::SiToFp, s, f32t);
+                    let part = self.s.m.f32((1.0 / ((1u32 << (w - 1)) - 1) as f32).to_bits());
+                    let q = self.s.m.bin(c, Bin::Mul, f, part);
+                    // (The lowest code lies below -1.0.)
+                    let least = self.s.m.f32((-1.0f32).to_bits());
+                    let q = self.binary(35, q, least);
+                    float(self, q)
+                }
                 Numeric::Unorm => {
                     let top = (1u64 << w) - 1;
                     let q = if w <= 16 {
