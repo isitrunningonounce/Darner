@@ -49,6 +49,9 @@ const CHUNKS: usize = 16;
 const CHUNKS_KEPT: usize = 2;
 /// Bytes of rows the card gets in one go.
 const AT_ONCE: u64 = 64 << 20;
+/// So many lists are on their way at most; what comes meanwhile goes into the next one together. (Some drivers are through with no more than about 200
+/// lists a second, however little is in them: with one for each texture thousands wait there, and textures come many seconds late.)
+const FLYING: usize = 3;
 /// Where the card wants a level's rows to begin.
 const PLACEMENT: u64 = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT as u64;
 const PITCH: u32 = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
@@ -932,7 +935,10 @@ pub(super) struct Worker {
 impl Worker {
     /// Sends what is to be sent, and gives `done` every job the card is through with, in their order. Whether it tidied up.
     pub(super) fn turn(&mut self, card: &Card, done: &mut dyn FnMut(Done)) -> bool {
-        loop {
+        // (What the card is through with makes room for more. A card that is gone says it is through with everything.)
+        // SAFETY: a plain query.
+        self.land(card, unsafe { card.fence.GetCompletedValue() }, done);
+        while self.flights.len() < FLYING {
             let jobs = card.next();
             if jobs.is_empty() {
                 break;
@@ -1171,6 +1177,47 @@ mod tests {
         // (Four of the older ones were asked for the two levels they do not have.)
         assert_eq!((gpu.complaints(), card.counts.failed.load(Relaxed)), (Vec::new(), 4 * 2), "{:?}", lock(&card.failures));
         println!("{:?}", card.budget());
+    }
+
+    /// While the card is behind, what comes waits for the next list and goes in it together; the order stays, and nothing is lost.
+    #[test]
+    fn a_card_that_is_behind_gets_few_lists_with_much_in_them() {
+        let Some(gpu) = Gpu::get() else { return };
+        let card = Card::new(&gpu.device).expect("a card");
+        let mut worker = Worker::default();
+        // SAFETY: a plain creation.
+        let gate: ID3D12Fence = unsafe { gpu.device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.expect("a fence");
+        // SAFETY: our queue and fence.
+        unsafe { card.queue.Wait(&gate, 1) }.expect("a wait");
+        let k = described(3, 60, 36, 1, 1, 28);
+        let l = tiles::layout(&k).expect("a layout");
+        let (tiled, painted) = painted(&l, 9);
+        let read = Read { bytes: &tiled, offset: 0, image: &l, shift: 0 };
+        let mut textures = Vec::new();
+        let mut order = Vec::new();
+        let mut take = |d: Done| {
+            if let Done::Filled(j) = d {
+                order.push(j.handle);
+            }
+        };
+        for n in 0..200 {
+            let t = Tex::new(&card, &k, &l, 0);
+            let upload = card.lay(&t, &read, &read.pieces((0, l.desc.mips)).0).expect("room").0;
+            card.send(Job { handle: n, into: t.clone(), uploads: vec![upload], kept: None, since: Instant::now() });
+            worker.turn(&card, &mut take);
+            textures.push(t);
+        }
+        assert_eq!((worker.flights.len(), lock(&card.jobs).len()), (FLYING, 200 - FLYING));
+        // SAFETY: our fence.
+        unsafe { gate.Signal(1) }.expect("a signal");
+        while !worker.idle(&card) {
+            worker.wait(&card);
+            worker.turn(&card, &mut take);
+        }
+        assert_eq!(order, (0..200).collect::<Vec<u64>>());
+        assert_eq!(card.counts.lists.load(Relaxed), FLYING as u64 + 1, "the rest goes in one");
+        assert!(textures.iter().all(|t| card.read(t, &l, 0).as_ref() == Some(&painted[&(0, 0)])));
+        assert_eq!((gpu.complaints(), card.counts.failed.load(Relaxed)), (Vec::new(), 0));
     }
 
     /// With no room left on the card textures go beside it, and come back when there is room; they are the same everywhere.
