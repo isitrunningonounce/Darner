@@ -239,6 +239,11 @@ pub fn answer_start_screen(on: bool) {
     frame::answer_start_screen(on);
 }
 
+/// This run plays by itself, and its start screen is answered whoever has the pad.
+pub fn runs_itself() {
+    frame::runs_itself();
+}
+
 /// The game stands still: its pause menu or its map is open.
 pub fn paused() -> bool {
     // SAFETY: the program this library was installed in.

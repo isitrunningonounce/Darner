@@ -80,6 +80,18 @@ pub(crate) fn answer_start_screen(on: bool) {
     ANSWERS_START.store(on, Relaxed);
 }
 
+/// A run that plays by itself: the game gets nothing of the player's, but it has to get past the start screen.
+static RUNS_ITSELF: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn runs_itself() {
+    RUNS_ITSELF.store(true, Relaxed);
+}
+
+/// Whether the start screen is answered: for a run that plays by itself always, for the player if they want it so and nothing of ours has the pad (`out`).
+fn is_answered(itself: bool, wanted: bool, out: bool) -> bool {
+    itself || wanted && !out
+}
+
 /// Whether A is pressed for the player, so long after the first frame: for the end of every two seconds, so that it was up before.
 fn answers(on: bool, since: Duration, world: bool) -> bool {
     const EVERY: u128 = 2000;
@@ -238,7 +250,8 @@ pub(crate) fn next() -> Keys {
     if let Some(told) = crate::aim::told() {
         (told.stick)(pad.right_x, pad.right_y, crate::vehicle::seat() != crate::vehicle::Seat::None);
     }
-    if !out && answers(ANSWERS_START.load(Relaxed), reader.began.elapsed(), world) {
+    let answered = is_answered(RUNS_ITSELF.load(Relaxed), ANSWERS_START.load(Relaxed), out);
+    if answers(answered, reader.began.elapsed(), world) {
         pad.buttons |= A;
     }
 
@@ -331,6 +344,9 @@ mod tests {
         let at = |ms, world| answers(true, Duration::from_millis(ms), world);
         assert_eq!([0, 1799, 1800, 1999, 2000, 3900].map(|ms| at(ms, false)), [false, false, true, true, false, true]);
         assert!(!at(1900, true) && !answers(false, Duration::from_millis(1900), false));
+        // (A panel of ours has the pad; the benchmark keeps everything from the game the whole time.)
+        assert!(is_answered(false, true, false) && !is_answered(false, true, true) && !is_answered(false, false, false));
+        assert!(is_answered(true, false, true) && is_answered(true, false, false));
     }
 
     #[test]

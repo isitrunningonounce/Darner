@@ -632,7 +632,11 @@ fn quits(end: Option<&str>) -> bool {
 pub fn install(base: usize, info: &darner_pe::ImageInfo, fallback: &Path) {
     let bench = fallback.parent().and_then(bench::asked);
     let (file, steps, bench) = match bench {
-        Some(Ok(bench)) => (PathBuf::from("the benchmark"), Ok(bench.steps()), Some(bench)),
+        Some(Ok(bench)) => {
+            // (F1's keeps the player's keys and pads from the game all along, [`crate::panels`].)
+            darner_input::runs_itself();
+            (PathBuf::from("the benchmark"), Ok(bench.steps()), Some(bench))
+        }
         Some(Err(why)) => {
             tracing::error!("scene: no benchmark: {why}");
             return;
