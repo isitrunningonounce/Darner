@@ -140,15 +140,20 @@ impl Can {
 }
 
 /// What else could be tried for a card that lacks only what NVIDIA's driver may have.
-fn advice(lacks: &[&str], vendor: u32) -> &'static str {
+/// `asked`: that driver was asked already and has none, which it also says with Resizable BAR on (on PCs with Windows 10).
+fn advice(lacks: &[&str], vendor: u32, asked: bool) -> &'static str {
     const NVIDIA: u32 = 0x10de;
-    let asked = std::env::var("DARNER_CVV").is_ok_and(|v| v == "1");
-    if lacks == [IN_PLACE] && vendor == NVIDIA && !asked { "; if it is on, F1 > Memory > NVAPI CPU-Visible VRAM gets it from NVIDIA's driver" } else { "" }
+    match (lacks == [IN_PLACE] && vendor == NVIDIA, asked) {
+        (false, _) => "",
+        (_, false) => "; if it is on, F1 > Memory > NVAPI CPU-Visible VRAM gets it from NVIDIA's driver",
+        (_, true) => "; NVIDIA's driver gives none of it here either: if it is on, only Windows 11 24H2 or later has it for this PC",
+    }
 }
 
 /// The first card that can do all of it, in the order the native program looks at them.
 fn find() -> Result<String, String> {
     let mut refused = Vec::new();
+    let asked = std::env::var("DARNER_CVV").is_ok_and(|v| v == "1");
     // SAFETY: plain creations and queries.
     unsafe {
         let factory: IDXGIFactory6 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).map_err(|e| format!("Windows lists no graphics cards: {e}"))?;
@@ -171,7 +176,7 @@ fn find() -> Result<String, String> {
                 let version: Vec<_> = (0..4).rev().map(|i| (driver >> (16 * i) & 0xffff).to_string()).collect();
                 return Ok(format!("{name}, driver {}{KIND}{}", version.join("."), kind_of(said.VendorId, &device)));
             }
-            refused.push(format!("{name} lacks {}{}", lacks.join(", "), advice(&lacks, said.VendorId)));
+            refused.push(format!("{name} lacks {}{}", lacks.join(", "), advice(&lacks, said.VendorId, asked)));
         }
     }
     Err(if refused.is_empty() { "this PC has no graphics card".into() } else { refused.join("; ") })
@@ -192,8 +197,12 @@ mod tests {
 
     #[test]
     fn only_a_card_of_nvidias_that_lacks_nothing_else_is_told_of_its_driver() {
-        assert!(!advice(&[IN_PLACE], 0x10de).is_empty());
-        assert_eq!([advice(&[IN_PLACE], 0x1002), advice(&["mesh shaders", IN_PLACE], 0x10de), advice(&["mesh shaders"], 0x10de)], [""; 3]);
+        assert!(advice(&[IN_PLACE], 0x10de, false).contains("F1 > Memory"));
+        assert!(advice(&[IN_PLACE], 0x10de, true).contains("Windows 11 24H2"));
+        for asked in [false, true] {
+            let said = |lacks: &[&str], vendor| advice(lacks, vendor, asked);
+            assert_eq!([said(&[IN_PLACE], 0x1002), said(&["mesh shaders", IN_PLACE], 0x10de), said(&["mesh shaders"], 0x10de)], [""; 3]);
+        }
     }
 
     #[test]
