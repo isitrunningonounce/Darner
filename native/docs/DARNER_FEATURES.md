@@ -30,7 +30,7 @@ tests pass, not that it was seen in the game. What other branches bring is named
 | Vibration (strengths, switches), key press strength, L2/R2 strength, Xbox impulse triggers | there | added here; no pad was connected, not seen in the game yet |
 | Trainer, with time and weather | nat-mods | `trainer.rs`, `trainer/`, `scripthook.rs`; `scene/natives.rs` here calls script natives already |
 | Co-op and multiplayer | nat-coop | `darner-coop`, `darner-mp` |
-| Update notice | missing | `update_check.rs`; a start through the native program does not reach it |
+| Update notice | there | added here; asks only in a program built with a release's name (`HUSTLER_BUILD_ID`) |
 | Log zip from inside the game | nat-size | `darner zip-logs` takes the native log too |
 | Ultrawide | nat-size | `mods.rs` says so itself |
 | Settings export and import | missing | |

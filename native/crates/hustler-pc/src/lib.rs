@@ -41,3 +41,4 @@ pub mod title;
 // (Its rows are for the menu to call.)
 #[allow(dead_code)]
 pub(crate) mod trainer;
+mod update_check;
