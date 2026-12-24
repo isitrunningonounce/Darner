@@ -29,6 +29,7 @@ mod energy;
 mod glass;
 mod motion;
 mod objects;
+mod water;
 
 static ASKED: AtomicBool = AtomicBool::new(false);
 static THERE: AtomicBool = AtomicBool::new(false);
@@ -310,9 +311,13 @@ struct Told {
     cameras: VecDeque<Camera>,
     mirrored: VecDeque<Mirrored>,
     glass: Option<glass::Glass>,
+    water: Option<water::Water>,
+    /// Whose the rays of water are.
+    whose_water: Option<(u64, Weak<Tex>)>,
 }
 
-static TOLD: Mutex<Told> = Mutex::new(Told { surfaces: VecDeque::new(), cameras: VecDeque::new(), mirrored: VecDeque::new(), glass: None });
+static TOLD: Mutex<Told> =
+    Mutex::new(Told { surfaces: VecDeque::new(), cameras: VecDeque::new(), mirrored: VecDeque::new(), glass: None, water: None, whose_water: None });
 
 fn keep<T>(all: &mut VecDeque<T>, one: T) {
     if all.len() >= 32 {
@@ -362,6 +367,7 @@ impl Recorder {
             self.rays_begin(pipe);
             self.tell_of_glass(pipe);
             self.tell_of_hits(pipe);
+            self.tell_of_water(pipe);
         }
         let draw = pipe == Pipe::Graphics;
         let [compute, vertex, pixel] = self.hashes();
@@ -433,6 +439,7 @@ pub(super) struct Found {
     mirrored: Option<[Arc<Tex>; 2]>,
     /// What stands before the surfaces.
     glass: Option<glass::Pane>,
+    water: Option<water::Sea>,
     depth: Arc<Tex>,
     vectors: Arc<Tex>,
     /// The camera is the one that moved this picture as it is, and not one of a frame beside it.
@@ -444,7 +451,7 @@ pub(super) struct Found {
 impl Found {
     /// All that is read of the engine's.
     pub(super) fn textures(&self) -> impl Iterator<Item = &Arc<Tex>> {
-        self.surfaces.iter().chain(self.mirrored.iter().flatten()).chain(self.glass.iter().flat_map(glass::Pane::textures))
+        self.surfaces.iter().chain(self.mirrored.iter().flatten()).chain(self.glass.iter().flat_map(glass::Pane::textures)).chain(self.water.iter().flat_map(water::Sea::textures))
     }
 }
 
@@ -490,8 +497,9 @@ fn look(told: &Told, w: &Wanted, now: u64, used: bool) -> Result<Found, String> 
     }
     // (Neither costs the picture: it is made as if there was none.)
     let glass = if mirrored.is_some() { glass::look(told, w.render, now).unwrap_or_else(|why| lacks("glass", &why)) } else { None };
+    let water = if mirrored.is_some() { water::look(told, w.render, now).unwrap_or_else(|why| lacks("water", &why)) } else { None };
     let exact = view.moved(w.jitter, w.render);
-    Ok(Found { view, surfaces: textures, mirrored, glass, depth: w.depth.clone(), vectors: w.vectors.clone(), exact, hits: 0 })
+    Ok(Found { view, surfaces: textures, mirrored, glass, water, depth: w.depth.clone(), vectors: w.vectors.clone(), exact, hits: 0 })
 }
 
 /// One of the guides beyond the surfaces is not to be had: said once for each.
@@ -639,6 +647,13 @@ pub(super) fn guides(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, f
     let writes = [0, 1, 2, 3].map(|i| (&guides[i], FORMATS[i]));
     guides.iter().for_each(|g| turn(list, g, Is::Home, Is::Written));
     pass.run(device, list, &words(render, &found.view, far.is_some()), &reads, &writes, render.map(|s| s.div_ceil(8)));
+    if let Some(sea) = &found.water {
+        guides.iter().for_each(|g| turn(list, g, Is::Written, Is::Written));
+        match water::record(device, list, sea, &found.view, (&found.depth.resource, DXGI_FORMAT(depth as i32)), guides, render) {
+            Ok(()) => has("water"),
+            Err(why) => _ = lacks::<()>("water", &why),
+        }
+    }
     let mut behind_glass = None;
     if let (Some(pane), Some(reflector)) = (&found.glass, &all.reflector) {
         // (They are read again where glass stands.)

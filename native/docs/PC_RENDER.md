@@ -871,6 +871,11 @@ What the model gets besides, each found by a program of the engine's and each by
   cameras. DLSS gets that in place of the distance. Only with a camera that fits the picture exactly, and a picture of Ray Reconstruction right before.
 * **How mirrored things move by themselves** (`rr/objects.rs`, `rr_objects.hlsl`): the ray's hit names an instance of the scene it was traced in; where that
   instance stood in the scene before is added to the above. The last four scenes are kept for it, on the card.
+* **Water** (`rr/water.rs`, `rr_water.hlsl`): the same guides as for glass, for its surface. Glass before water goes over it. The log: `knows of water`.
+
+Not here, though Classic has it: the smudges of glass, how many rays a point gets by how far away or rough it is, a longer cycle of samples, and unfiltered
+light on water. Classic changes the engine's own programs for those as it translates them; here they run as they are, and each would need a program of ours in
+place of the engine's.
 
 ## Frame Warp
 
@@ -895,5 +900,5 @@ first one, and with the figures how many there were and how it stands. Nobody ha
 * Frame generation by FSR or XeSS: cards without DLSS's have none.
 * Frame generation through Streamline has not been seen in the game yet.
 * HDR and Reflex are there, but only their parts are tested: nobody has yet seen the game run with them.
-* What Darner tells Ray Reconstruction besides: water, colours before what is seen through.
+* What Darner tells Ray Reconstruction besides: smudges of glass, colours before what is seen through.
 * HDR on a screen that has it: only the shader is tested, and the engine is told that there is none.

@@ -399,3 +399,47 @@ fn mirrored_things_move_as_they_do_behind_the_mirror() {
     assert!(near(alone[1], 0.0), "{alone:?}");
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
+
+#[test]
+fn water_has_guides_of_its_own() {
+    let Some(gpu) = Gpu::get() else { return };
+    let all = Textures::new(&gpu.device).unwrap();
+    let (surface, deep) = (made(&all, 0x100, SIZE, 28, 5), made(&all, 0x200, SIZE, 41, 5));
+    let (far, whose, depth) = (made(&all, 0x300, SIZE, 34, 5), made(&all, 0x400, SIZE, 42, 5), made(&all, 0x500, SIZE, 20, 2));
+    let view = View::of(&constants(0.0, [0.0; 2], 0.1)).unwrap();
+    let weak = |t: &Arc<Tex>| Arc::downgrade(t);
+    let mut told = Told::default();
+    assert!(water::look(&told, SIZE, 100).is_ok_and(|s| s.is_none()));
+    told.water = Some(water::Water { frame: 100, textures: [weak(&surface), weak(&deep), weak(&far)], rougher: 0.1 });
+    assert!(water::look(&told, SIZE, 100 + FRESH + 1).is_ok_and(|s| s.is_none()));
+    assert!(water::look(&told, [64, 32], 100).is_err_and(|why| why.contains("the picture is [64, 32]")));
+    // (Whose the rays are is told by another dispatch, and it goes without.)
+    assert!(water::look(&told, SIZE, 100).unwrap().unwrap().whose.is_none());
+    told.whose_water = Some((100, weak(&whose)));
+    let sea = water::look(&told, SIZE, 100).unwrap().unwrap();
+    assert_eq!(sea.textures().count(), 4);
+
+    // Columns: none, water under the surface, water whose ray went 10, one that left the scene, one the engine left out beside that.
+    let at = |x: u32| if x < 20 { x as usize / 4 } else { 0 };
+    fill(&gpu, &surface, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |x, _| if at(x) == 0 { 0 } else { 8 << 24 | 0x800 << 12 | 0x800 });
+    fill(&gpu, &deep, DXGI_FORMAT_R32_FLOAT, 4, |x, _| [0f32, 0.005, 0.02, 0.02, 0.02][at(x)].to_bits());
+    fill(&gpu, &depth, DXGI_FORMAT_R32_TYPELESS, 4, |_, _| 0.01f32.to_bits());
+    fill(&gpu, &far, DXGI_FORMAT_R16G16_FLOAT, 4, |x, _| [0, 0x4900, 0x4900, 0xbc00, 0x4900][at(x)]);
+    fill(&gpu, &whose, DXGI_FORMAT_R32_UINT, 4, |x, _| if at(x) == 4 { 0xa000_0000 } else { 0x8000_0000 });
+    let guides = plain_guides(&gpu);
+    gpu.run(|l| {
+        guides.iter().for_each(|g| turn(l, g, Is::Home, Is::Written));
+        water::record(&gpu.device, l, &sea, &view, (&depth.resource, DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS), &guides, SIZE).unwrap();
+        guides.iter().for_each(|g| turn(l, g, Is::Written, Is::Home));
+    });
+    let [colours, mirrors, faces] = [0, 1, 2].map(|i| numbers(&gpu, &guides[i], FORMATS[i], 8));
+    let hits = numbers(&gpu, &guides[3], FORMATS[3], 2);
+    for x in [1, 5] {
+        assert_eq!((mirrors(x, 5), faces(x, 5), hits(x, 5)), (vec![0.0, 0.0, 0.0, 1.0], vec![1.0, 0.0, 0.0, 1.0], vec![0.0]));
+    }
+    let (f, m) = (faces(9, 5), mirrors(9, 5)[0]);
+    assert!(f[0].abs() < 2e-3 && f[1].abs() < 2e-3 && f[2] > 0.99 && (f[3] - 8.0 / 63.0 - 0.1).abs() < 1e-3, "{f:?}");
+    assert!(m > 0.005 && m < 0.1 && colours(9, 5) == [1.0; 4], "{m}");
+    assert_eq!([hits(9, 5)[0], hits(13, 5)[0], hits(16, 5)[0]], [10.0, 65504.0, 65504.0]);
+    assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
+}
