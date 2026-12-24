@@ -37,6 +37,16 @@ fn png(path: &Path, output: [u32; 2], pane: &crate::panels::Pane) {
     std::fs::write(path, file).unwrap();
 }
 
+#[test]
+fn the_pacing_row_shows_what_the_variable_makes_the_program_do() {
+    let row = &extra::STARTS[extra::start("fg_backend").unwrap()];
+    let shows = |variable, kept| row.values[extra::shown_of(row, variable, kept)].0;
+    assert_eq!(["ngx", "darner", "sl", "Streamline"].map(|v| shows(Some(v), 0)), ["darner", "darner", "streamline", "streamline"]);
+    // Whatever else is said there leaves it to the program, also over what is kept.
+    assert_eq!(["auto", "x"].map(|v| shows(Some(v), 2)), ["auto", "auto"]);
+    assert_eq!([0, 1, 2].map(|kept| shows(None, kept)), ["auto", "darner", "streamline"]);
+}
+
 /// (The menu and its settings are there once in a program, so all of it is one test.)
 #[test]
 fn the_menu_opens_changes_what_it_shows_and_closes() {
