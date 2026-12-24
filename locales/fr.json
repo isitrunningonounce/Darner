@@ -863,6 +863,8 @@
         "look.start.thin.label": "Listes fines",
         "look.start.vehicle_auto_center.about": "La caméra revient derrière le véhicule après un mouvement de souris.",
         "look.start.vehicle_auto_center.label": "Recentrer la caméra en conduisant",
+        "look.start.view_notice.about": "Le texte en bas de l'écran qui indique la vue lors du passage entre première et troisième personne (F7 ou un bouton de la manette). MASQUÉ : la vue change sans message. Effet immédiat.",
+        "look.start.view_notice.label": "Message de changement de vue",
         "look.start.vignette.about": "Désactivé : le vignettage de l'image est retiré. Les shaders sont retraduits, une fois.",
         "look.start.vignette.label": "Vignettage",
         "look.start.waiting": "Pas encore dans cette version : la partie du rendu de Darner qu'il pilote n'est pas dans la nouvelle base. Grisé ; non modifiable.",

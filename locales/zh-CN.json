@@ -863,6 +863,8 @@
         "look.start.thin.label": "精简列表",
         "look.start.vehicle_auto_center.about": "鼠标移动镜头后，镜头会回到车辆后方。",
         "look.start.vehicle_auto_center.label": "驾驶视角自动回正",
+        "look.start.view_notice.about": "在第一人称和第三人称之间切换（F7 或手柄按键）时，屏幕底部显示当前视角的文字。隐藏：切换视角时不显示文字。立即生效。",
+        "look.start.view_notice.label": "视角切换提示",
         "look.start.vignette.about": "关闭：去掉画面的暗角。着色器会重新翻译一次。",
         "look.start.vignette.label": "暗角",
         "look.start.waiting": "此版本尚未包含：它所控制的 Darner 渲染器部分不在新的基础版本中。显示为灰色，无法更改。",

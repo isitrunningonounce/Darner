@@ -509,11 +509,25 @@ fn take(key: &str, pick: Option<usize>) -> Result<(PathBuf, &'static Setting), S
     Ok((s.path.clone(), def))
 }
 
+/// Whether words over the picture name the view when it changes.
+static SAYS_THE_VIEW: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn say_the_view(on: bool) {
+    SAYS_THE_VIEW.store(on, Release);
+}
+
+/// The words for the view that is on now, if the player wants them.
+pub(crate) fn words_for_the_view(first: bool) -> Option<&'static str> {
+    SAYS_THE_VIEW.load(Acquire).then_some(if first { "First person" } else { "Third person" })
+}
+
 /// The player looks through the eyes of the person played, or does not any more; the file keeps it.
 pub fn change_first_person() {
     let on = !engine::first_person::on();
     engine::first_person::set(on);
-    crate::panels::brief(if on { "First person" } else { "Third person" });
+    if let Some(words) = words_for_the_view(on) {
+        crate::panels::brief(words);
+    }
     let path = state().as_mut().and_then(|s| {
         let o = s.opts.iter_mut().find(|o| o.def.target == Target::FirstPerson)?;
         o.pick = choice(o.def, if on { "on" } else { "off" }).flatten();

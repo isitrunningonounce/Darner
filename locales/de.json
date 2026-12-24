@@ -863,6 +863,8 @@
         "look.start.thin.label": "Dünne Listen",
         "look.start.vehicle_auto_center.about": "Die Kamera dreht nach Mausbewegung zurück hinter das Fahrzeug.",
         "look.start.vehicle_auto_center.label": "Kamera beim Fahren automatisch zentrieren",
+        "look.start.view_notice.about": "Der Text unten im Bild, der beim Wechsel zwischen Ego- und Verfolgerperspektive (F7 oder eine Controller-Taste) die neue Ansicht nennt. AUSGEBLENDET: Die Ansicht wechselt ohne Hinweis. Wirkt sofort.",
+        "look.start.view_notice.label": "Hinweis beim Ansichtswechsel",
         "look.start.vignette.about": "Aus: die Vignette des Bildes entfällt. Shader werden einmal neu übersetzt.",
         "look.start.vignette.label": "Vignette",
         "look.start.waiting": "Noch nicht in diesem Build: Der Teil von Darners Renderer, den es steuert, fehlt in der neuen Basis. Abgeblendet; nicht änderbar.",

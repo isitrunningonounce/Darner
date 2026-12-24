@@ -861,6 +861,8 @@
         "look.start.thin.label": "Listas finas",
         "look.start.vehicle_auto_center.about": "La cámara vuelve detrás del vehículo después de moverla con el ratón.",
         "look.start.vehicle_auto_center.label": "Autocentrar la cámara al conducir",
+        "look.start.view_notice.about": "El texto en la parte inferior de la pantalla que indica la vista al cambiar entre primera y tercera persona (F7 o un botón del mando). OCULTO: la vista cambia sin aviso. Se aplica al instante.",
+        "look.start.view_notice.label": "Aviso al cambiar de vista",
         "look.start.vignette.about": "Desactivado: se quita la viñeta de la imagen. Los sombreadores se traducen de nuevo, una vez.",
         "look.start.vignette.label": "Viñeta",
         "look.start.waiting": "Aún no en esta versión: la parte del renderizador de Darner que controla no está en la nueva base. Se muestra atenuado; no se puede cambiar.",

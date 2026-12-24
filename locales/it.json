@@ -860,6 +860,8 @@
         "look.start.thin.label": "Liste sottili",
         "look.start.vehicle_auto_center.about": "La telecamera torna dietro al veicolo dopo che il mouse l'ha spostata.",
         "look.start.vehicle_auto_center.label": "Centra automaticamente la telecamera in guida",
+        "look.start.view_notice.about": "Il testo in basso sullo schermo che indica la visuale quando si passa tra prima e terza persona (F7 o un pulsante del controller). NASCOSTO: la visuale cambia senza avviso. Ha effetto subito.",
+        "look.start.view_notice.label": "Avviso al cambio di visuale",
         "look.start.vignette.about": "Off: la vignettatura dell'immagine è tolta. Gli shader vengono tradotti di nuovo, una volta.",
         "look.start.vignette.label": "Vignettatura",
         "look.start.waiting": "Non ancora in questa build: la parte del renderer di Darner che comanda non c'è nella nuova base. Mostrato in grigio; non modificabile.",

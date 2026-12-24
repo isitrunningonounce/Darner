@@ -859,6 +859,8 @@
         "look.start.thin.label": "Cienkie listy",
         "look.start.vehicle_auto_center.about": "Kamera wraca za pojazd po obróceniu jej myszą.",
         "look.start.vehicle_auto_center.label": "Automatyczne centrowanie kamery w pojeździe",
+        "look.start.view_notice.about": "Napis u dołu ekranu, który podaje widok po przełączeniu między pierwszą a trzecią osobą (F7 lub przycisk kontrolera). UKRYTE: widok zmienia się bez napisu. Działa od razu.",
+        "look.start.view_notice.label": "Komunikat o zmianie widoku",
         "look.start.vignette.about": "Wył.: winieta obrazu zostaje pominięta. Shadery są tłumaczone ponownie, raz.",
         "look.start.vignette.label": "Winietowanie",
         "look.start.waiting": "Jeszcze nie w tej wersji: część renderera Darnera, którą steruje, nie istnieje w nowej bazie. Wyszarzone; nie można zmienić.",

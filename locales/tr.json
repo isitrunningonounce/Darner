@@ -860,6 +860,8 @@
         "look.start.thin.label": "İnce listeler",
         "look.start.vehicle_auto_center.about": "Fareyle hareket ettirildikten sonra kamera aracın arkasına döner.",
         "look.start.vehicle_auto_center.label": "Sürerken kamerayı otomatik ortala",
+        "look.start.view_notice.about": "Birinci ve üçüncü şahıs arasında geçişte (F7 veya bir kontrolcü düğmesi) ekranın altında yeni görünümü bildiren yazı. GİZLİ: görünüm yazı çıkmadan değişir. Hemen uygulanır.",
+        "look.start.view_notice.label": "Görünüm değişikliği bildirimi",
         "look.start.vignette.about": "Kapalı: görüntünün vinyeti çıkarılır. Gölgelendiriciler bir kez yeniden çevrilir.",
         "look.start.vignette.label": "Vinyet",
         "look.start.waiting": "Bu sürümde henüz yok: yönettiği Darner işleyici parçası yeni tabanda bulunmuyor. Soluk gösterilir; değiştirilemez.",
