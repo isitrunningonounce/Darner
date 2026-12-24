@@ -589,7 +589,9 @@ pub(crate) struct Recorder {
     /// Runs of views put together in this list, with their raw views' shifts: by run and the tables' stamps.
     runs: Map<(usize, [u64; 4]), (u32, u32)>,
     /// The runs of views copied in a frame, by the slots they were copied from: most draws with other tables show the same ones.
-    copies: Map<Box<[u32]>, u32>,
+    /// Short runs (at most four views) keep their key inline; longer ones box it.
+    copies: Map<(u8, [u32; 4]), u32>,
+    copies_long: Map<Box<[u32]>, u32>,
     /// How often textures went from under the views so far ([`Views::let_go_of`]): copies from before that may show one.
     went: u64,
     /// The frame in which the piece and the block of the ring were taken.
@@ -660,6 +662,7 @@ impl Recorder {
             program: None,
             runs: Map::default(),
             copies: Map::default(),
+            copies_long: Map::default(),
             went: 0,
             frame: 0,
             beside: Map::default(),
@@ -790,9 +793,11 @@ impl Recorder {
         if self.frame != frame {
             (self.frame, self.piece.1, self.ring.1) = (frame, PIECE, BLOCK);
             self.copies.clear();
+            self.copies_long.clear();
         }
         if std::mem::replace(&mut self.went, r.views.went()) != self.went {
             self.copies.clear();
+            self.copies_long.clear();
         }
         self.tables.iter_mut().flatten().for_each(|t| t.dirty = true);
         self.tracker.enter();
@@ -2171,21 +2176,31 @@ impl Recorder {
                 self.runs.insert(key, (from[0], shifts));
                 return (from[0], shifts);
             }
-            if let Some(&first) = self.copies.get(&*from) {
+            let short = (from.len() <= 4).then(|| {
+                let mut words = [0u32; 4];
+                words[..from.len()].copy_from_slice(&from);
+                (from.len() as u8, words)
+            });
+            let known = match short {
+                Some(k) => self.copies.get(&k).copied(),
+                None => self.copies_long.get(&*from).copied(),
+            };
+            if let Some(first) = known {
                 self.tally.runs_again += 1;
                 self.runs.insert(key, (first, shifts));
                 return (first, shifts);
             }
             let first = self.ring_slots(run.count);
-            // Views that follow each other there too are copied in one go.
-            let mut at = 0;
-            while at < from.len() {
-                let same = (1..from.len() - at).take_while(|&k| from[at + k] == from[at] + k as u32).count() + 1;
-                r.views.copy(first + at as u32, from[at], same as u32);
-                at += same;
-            }
+            r.views.copy_run(first, &from);
             self.tally.runs += 1;
-            self.copies.insert((&*from).into(), first);
+            match short {
+                Some(k) => {
+                    self.copies.insert(k, first);
+                }
+                None => {
+                    self.copies_long.insert((&*from).into(), first);
+                }
+            }
             self.runs.insert(key, (first, shifts));
             (first, shifts)
         }
