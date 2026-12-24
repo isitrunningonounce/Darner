@@ -143,8 +143,20 @@ Counted in the disassembly of 60 programs of each kind, chosen at random, ready 
   where no test of a float's class reads the product. It was off by default. Version 2 has it on for NVIDIA (`emit::set_lean`);
 * the bound of a raw read's address, four instructions for each of some 95 reads: from version 2 on the reads of one view share it, with two each
   (`share_address_bounds`: the same address as long as a view begins less than 2 GiB early, which the short addresses here see to);
-* views looked up in the heap (37 handles against 19) with the reads of the tables' words before them. Not changed yet.
+* views looked up in the heap (37 handles against 19) with the reads of the tables' words before them. They stand in the root signature now, as above;
+  the binding data names the same places as the ready pack's in 99.9 of 100 pixel programs, all vertex and mesh programs and 98.7 of 100 compute
+  programs. For NVIDIA the slots looked up have no bound, which the ready pack has not either (none in 800 of its programs).
+
+After that, 200 programs of each kind chosen at random; the pack of the step before had the clean-up stage and the views in the heap:
+
+| | instructions: ready, before, now | heap handles: ready, before, now |
+|---|---|---|
+| g-buffer pixel | 3,490 / 3,836 / 3,517 | 18.9 / 37.9 / 17.3 |
+| other pixel | 2,016 / 2,245 / 2,041 | 9.0 / 25.2 / 8.7 |
+| vertex | 1,205 / 1,340 / 1,306 | 9.2 / 10.2 / 8.9 |
+| mesh | 1,550 / 1,861 / 1,781 | 12.0 / 15.8 / 12.0 |
+| compute | 7,591 / 8,650 / 8,095 | 23.6 / 69.5 / 20.2 |
 
 Not measured: what each is worth on the card, and whether the first shows as bright or black dots (an infinity read from memory is not seen).
 
-Not known without a run of the game: whether the picture is right, and what looking views up in the heap costs the card.
+Not known without a run of the game: whether the picture is right, and what the views in the root signature are worth on the card.
