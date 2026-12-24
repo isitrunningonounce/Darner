@@ -305,10 +305,15 @@ fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Copies the saves and the settings of the data folder `data` to where the benchmark plays, and gives the root of that data folder.
-fn copy(data: &Path) -> Result<PathBuf, String> {
-    let root = data.parent().ok_or("the data folder is in no other")?.join(FOLDER);
-    let to = root.join(data.file_name().ok_or("the data folder has no name")?);
+/// Where the copy of `data` is, the folder all of the player's profiles share.
+fn place(data: &Path) -> Option<PathBuf> {
+    Some(data.parent()?.join(FOLDER).join(data.file_name()?))
+}
+
+/// Copies the saves of the profile in `own` and the settings in `data` to where the benchmark plays, and gives the root of that data folder.
+fn copy(own: &Path, data: &Path) -> Result<PathBuf, String> {
+    let to = place(data).ok_or("the data folder is in no other")?;
+    let root = to.parent().ok_or("the data folder is in no other")?.to_owned();
     let said = |e: std::io::Error| format!("{}: {e}", to.display());
     let mark = to.join(COPY);
     if to.exists() && !mark.is_file() {
@@ -321,7 +326,7 @@ fn copy(data: &Path) -> Result<PathBuf, String> {
         std::fs::remove_dir_all(old).map_err(said)?;
     }
     let _ = std::fs::remove_file(to.join(RESULTS));
-    copy_folder(&data.join("saves"), &to.join("saves")).map_err(said)?;
+    copy_folder(&own.join("saves"), &to.join("saves")).map_err(said)?;
     if data.join("settings.ini").is_file() {
         std::fs::copy(data.join("settings.ini"), to.join("settings.ini")).map_err(said)?;
     }
@@ -330,18 +335,57 @@ fn copy(data: &Path) -> Result<PathBuf, String> {
 
 /// Makes the copy the benchmark plays in, and says with which variables the game has to be started for it. It ends by itself. The player's own data
 /// is only read.
-pub fn ready(goal: usize) -> Result<Vec<(&'static str, OsString)>, String> {
+pub fn ready(goal: usize) -> Result<Vec<(&'static str, String)>, String> {
     if goal >= GOALS.len() {
         return Err("there is no such goal".into());
     }
-    let root = copy(DATA.get().ok_or("the game has no data folder yet")?)?;
-    Ok(vec![("LARP_DATA_DIR", root.into()), ("LARP_BENCHMARK", goal.to_string().into()), ("LARP_SCENE_END", "quit".into())])
+    let own = DATA.get().ok_or("the game has no data folder yet")?;
+    let root = copy(own, &shared().ok_or("the game has no data folder yet")?)?;
+    let text = |path: OsString| path.into_string().map_err(|path| format!("{} has letters that cannot be handed on", path.display()));
+    let back = text(std::env::var_os("LARP_DATA_DIR").unwrap_or_default())?;
+    Ok(vec![("LARP_DATA_DIR", text(root.into())?), (BACK, back), (RUN, goal.to_string()), ("LARP_SCENE_END", "quit".into())])
+}
+
+const RUN: &str = "LARP_BENCHMARK";
+/// The player's `LARP_DATA_DIR`, for the way back; empty: there was none.
+const BACK: &str = "LARP_BENCHMARK_BACK";
+/// The results of a run the player ended.
+pub(crate) const CANCELLED: &str = "# cancelled\n";
+
+fn shared() -> Option<PathBuf> {
+    crate::player::profiles::data_folder().or_else(|| DATA.get().cloned())
+}
+
+/// The copy that [`ready`] made.
+pub(crate) fn copied() -> Option<PathBuf> {
+    place(&shared()?).filter(|to| to.join(COPY).is_file())
+}
+
+/// Whether this run is the benchmark's, begun by [`ready`].
+pub(crate) fn runs() -> bool {
+    static RUNS: OnceLock<bool> = OnceLock::new();
+    *RUNS.get_or_init(|| std::env::var_os(RUN).is_some_and(|goal| !goal.is_empty()) && std::env::var_os(BACK).is_some())
+}
+
+/// The run is over: the player's game begins again.
+pub(super) fn goes_back() {
+    let back = std::env::var(BACK).ok().filter(|root| !root.is_empty()).map(|root| ("LARP_DATA_DIR", root));
+    crate::system::again(back.into_iter().collect(), ["LARP_DATA_DIR", BACK, RUN, "LARP_SCENE_END"].map(String::from).to_vec());
+}
+
+/// The player ends the run.
+pub(crate) fn cancel() {
+    if let Some(data) = DATA.get() {
+        if let Err(e) = std::fs::write(data.join(RESULTS), CANCELLED) {
+            tracing::warn!("benchmark: {e}");
+        }
+    }
+    goes_back();
 }
 
 /// What the last run found: a text whose lines with a `#` tell of it, and whose others are lines of `settings.ini`.
 pub fn results() -> Option<String> {
-    let data = DATA.get()?;
-    std::fs::read_to_string(data.parent()?.join(FOLDER).join(data.file_name()?).join(RESULTS)).ok()
+    std::fs::read_to_string(place(&shared()?)?.join(RESULTS)).ok()
 }
 
 #[cfg(test)]

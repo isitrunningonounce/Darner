@@ -253,6 +253,8 @@ fn begin_anew(why: &str, with: impl FnOnce(&mut std::process::Command) + Send + 
     end_then(why, move || {
         let begun = std::env::current_exe().and_then(|exe| {
             let mut new = std::process::Command::new(exe);
+            // (What the menu's rows set is read from its file again; left there, it would count as the player's own.)
+            crate::panels::set_by_rows().into_iter().for_each(|name| _ = new.env_remove(name));
             with(&mut new);
             waits_for_us(&mut new);
             new.spawn()

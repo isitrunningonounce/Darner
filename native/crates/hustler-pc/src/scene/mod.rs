@@ -587,6 +587,10 @@ fn tick(frame: u32, ped_exists: bool, world: &dyn World) {
         scene.may_end()
     };
     if may_end && QUIT.swap(false, Ordering::Relaxed) {
+        if bench::runs() {
+            tracing::info!("scene: the benchmark is over, and the player's game begins again");
+            return bench::goes_back();
+        }
         tracing::info!("scene: the title ends (LARP_SCENE_END=quit)");
         crate::system::end("the scene has ended");
     }

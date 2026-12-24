@@ -1,12 +1,220 @@
-//! F1's benchmark, which flies through the city and picks settings: it needs parts of Darner this program does not have yet.
-use super::State;
-use super::look::studio::Choices;
+//! F1's benchmark: the plan page's run, and what came of it. `crate::scene::bench` measures, in a game begun anew with a copy of the player's saves
+//! and settings; that game begins the player's again, where the result goes into a settings slot and onto the results page. Darner's job
+//! (`base/optimise.rs`) says how a result is judged, named and shown.
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::Duration;
 
-pub(super) fn begin(_: &mut State, _: usize, _: bool, _: &Choices, _: Option<usize>) -> Result<(), String> {
-    Err(super::base::ready::LATER.into())
+use super::State;
+use super::base::core::i18n;
+use super::base::game::settings::SETTINGS;
+use super::base::optimise::{self, DLSS5_KEY, Job, Measure, Outcome, Trial};
+use super::look::studio::{self, Choices};
+use super::{file, menu, share};
+use crate::scene::bench;
+
+fn tr(key: &'static str) -> &'static str {
+    i18n::text(key)
 }
 
-/// (No run is under way.)
-pub(super) fn tick(_: &mut State, _: &[u8], _: u32) -> bool {
+fn fmt(key: &'static str, args: &[&dyn std::fmt::Display]) -> String {
+    i18n::format(key, args)
+}
+
+/// What the player asked for, until its result is taken.
+fn job_file(s: &State) -> PathBuf {
+    s.path.with_file_name("benchmark-job.ini")
+}
+
+/// Starts the run: the game begins anew for it. `replace`: the slot the result may take when all six are full.
+pub(super) fn begin(s: &mut State, goal: usize, series_s: bool, c: &Choices, replace: Option<usize>) -> Result<(), String> {
+    if !crate::system::saves_settle(Duration::from_secs(5)) {
+        return Err("The game is still saving. Try again in a moment.".into());
+    }
+    let mut job = studio::bench_job(s, goal, series_s, c, super::base::profiles::MAIN);
+    job.replace = replace;
+    let with = bench::ready(goal)?;
+    let copy = bench::copied().ok_or("the game has no data folder yet")?;
+    // The copy's files get what every measure has; the player's stay as they are.
+    let said = |e: std::io::Error| format!("{}: {e}", copy.display());
+    let settings = copy.join("settings.ini");
+    let mut ini = file::File::parse(&super::read_text(&settings).unwrap_or_default());
+    let mut own = super::read_text(&super::menu_path(&s.path)).unwrap_or_default();
+    for (key, value) in job.settings_for(&job.picks_of(&Trial::Base)) {
+        if let Some(row) = key.strip_prefix('+') {
+            own = optimise::with_menu_value(&own, row, &value);
+            continue;
+        }
+        let key = if key == DLSS5_KEY { "neural_rendering" } else { &key };
+        if let Some(def) = SETTINGS.iter().find(|def| def.key == key) {
+            ini.set(def.key, &value, def.page);
+        }
+    }
+    if !menu::console_fixed() {
+        own = optimise::with_menu_value(&own, "console", if series_s { "series-s" } else { "series-x" });
+    }
+    super::save(&settings, &ini.text()).map_err(said)?;
+    super::save(&super::menu_path(&settings), &own).map_err(said)?;
+    match std::fs::copy(optimise::dlss5_file(&s.path.with_file_name("")), copy.join("dlss5.ini")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(said(e)),
+        _ => {}
+    }
+    super::save(&job_file(s), &job.render()).map_err(|e| e.to_string())?;
+    tracing::info!("settings       menu: benchmark {}", job.name());
+    s.menu.note = Some(tr("bench.run.restarting").to_owned());
+    crate::system::again(with, Vec::new());
+    Ok(())
+}
+
+/// In the run itself: F1 or Esc ends it, and the player's keys and pads do nothing else. In the player's game: takes a result that waits, once.
+/// Whether the title and the menu get nothing of this poll.
+pub(super) fn tick(s: &mut State, fresh_keys: &[u8], _: u32) -> bool {
+    static BEGUN: AtomicBool = AtomicBool::new(false);
+    let first = !BEGUN.swap(true, Relaxed);
+    if bench::runs() {
+        const ESC: u8 = 0x1b;
+        const F1: u8 = 0x70;
+        if first {
+            crate::panels::notice("Benchmark", tr("bench.run.loading").to_owned());
+        }
+        if fresh_keys.iter().any(|key| [ESC, F1].contains(key)) {
+            bench::cancel();
+        }
+        return true;
+    }
+    if first {
+        take(s);
+    }
     false
+}
+
+/// A line's measure: `<fps> fps, 99 of 100 frames within <ms> ms, the longest <ms> ms`.
+fn measure(text: &str) -> Option<Measure> {
+    let (fps, rest) = text.split_once(" fps, 99 of 100 frames within ")?;
+    let (p99, worst) = rest.split_once(" ms, the longest ")?;
+    Some(Measure { fps: fps.trim().parse().ok()?, p99: p99.parse().ok()?, worst: worst.trim().strip_suffix(" ms")?.parse().ok()?, frames: 0 })
+}
+
+/// Puts what the run measured into its job.
+fn record(job: &mut Job, text: &str) {
+    let pairs = |line: &str| -> Vec<(String, String)> { line.split(", ").filter_map(|p| p.split_once(" = ")).map(|(k, v)| (k.trim().to_owned(), v.trim().to_owned())).collect() };
+    let picked: Vec<_> = text.lines().filter(|line| !line.starts_with('#')).flat_map(pairs).collect();
+    let mut check = None;
+    for (name, m) in text.lines().filter_map(|line| line.strip_prefix("# ")?.rsplit_once(": ")).filter_map(|(name, m)| Some((name, measure(m)?))) {
+        match name {
+            "picked" => check = Some(m),
+            "the best picture" => job.done.push((Trial::Base, Outcome::Measured(m))),
+            _ => {
+                let of = pairs(name);
+                let at = job.steps.iter().enumerate().find_map(|(i, step)| Some((i, step.values.iter().position(|v| v.settings == of)?)));
+                if let Some((i, v)) = at {
+                    job.done.push((Trial::Step(i, v), Outcome::Measured(m)));
+                }
+            }
+        }
+    }
+    if let Some(m) = check {
+        let picks = job.steps.iter().map(|step| step.values.iter().position(|v| v.settings.iter().all(|pair| picked.contains(pair))).unwrap_or(0)).collect();
+        job.done.push((Trial::Check(picks), Outcome::Measured(m)));
+    }
+}
+
+/// The result that waits: judged, saved to a slot and shown.
+fn take(s: &mut State) {
+    let path = job_file(s);
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    // (Once: whatever comes of it.)
+    if let Err(e) = std::fs::remove_file(&path) {
+        tracing::warn!("settings       menu: {}: {e}", path.display());
+    }
+    let Some(mut job) = Job::parse(&text) else { return };
+    let found = bench::results();
+    if found.as_deref() == Some(bench::CANCELLED) {
+        return say(s, tr("bench.run.cancelled").to_owned());
+    }
+    record(&mut job, found.as_deref().unwrap_or_default());
+    let name = job.name();
+    let Some((picks, m)) = job.winner() else {
+        let note = match job.best_measure() {
+            Some(m) if optimise::is_stable(job.goal) => {
+                fmt("bench.results.stable_fail", &[&format!("{:.1}", m.fps), &format!("{:.1}", m.p99), &format!("{:.1}", m.worst), &optimise::stable_fps(job.goal)])
+            }
+            _ => fmt("bench.results.no_result", &[&name]),
+        };
+        return say(s, note);
+    };
+    let summary = fmt("bench.results.fps", &[&format!("{:.1}", m.fps), &format!("{:.0}", m.p99)]);
+    let names: [Option<String>; 6] = std::array::from_fn(|i| menu::value(s, &format!("profile_name_{i}")));
+    let used: [bool; 6] = std::array::from_fn(|i| studio::slot(s, i).is_file());
+    let replaced = optimise::pick_slot(&names, &used, &name).is_none().then(|| job.replace.and_then(|r| names[r].clone())).flatten();
+    let profile = profile(s, &job, &picks);
+    let (slot, note, saved_as) = match optimise::slot_for(&names, &used, &name, job.replace) {
+        Some(n) => match studio::write(s, studio::slot(s, n), &profile) {
+            Ok(()) => {
+                menu::set_value(s, &format!("profile_name_{n}"), Some(&name));
+                let note = match &replaced {
+                    Some(old) => fmt("bench.results.replaced", &[&name, &(n + 1), old, &summary]),
+                    None => fmt("bench.results.saved", &[&name, &(n + 1), &summary]),
+                };
+                (Some(n), note, fmt("bench.results.slot", &[&(n + 1), &name]))
+            }
+            Err(e) => (None, fmt("bench.results.not_saved", &[&name, &summary, &e]), fmt("bench.results.not_saved_short", &[&e])),
+        },
+        None => (None, fmt("bench.results.full", &[&name, &summary]), tr("bench.results.full_short").to_owned()),
+    };
+    let rows = results_text(&job, &picks, &m, slot, &saved_as);
+    say(s, note.clone());
+    studio::show_results(s, &rows);
+    s.menu.note = Some(note);
+}
+
+fn say(s: &mut State, note: String) {
+    tracing::info!("settings       menu: benchmark: {note}");
+    crate::panels::notice("Benchmark", note.clone());
+    studio::set_result(s, &note);
+}
+
+/// The player's settings with the run's picks and the goal's own on top. What was fixed for measuring only stays as the player has it.
+fn profile(s: &State, job: &Job, picks: &[usize]) -> String {
+    let steps = |key: &str| job.steps.iter().any(|step| step.values.iter().any(|v| v.settings.iter().any(|pair| pair.0 == key)));
+    let chosen = job.settings_for(picks).into_iter().filter(|(key, _)| steps(key) || key.starts_with(['+', '~']));
+    let console = (!menu::console_fixed()).then(|| ("+console".to_owned(), if job.series_s { "series-s" } else { "series-x" }.to_owned()));
+    let mut entries = share::snapshot(s);
+    for (key, value) in chosen.chain(job.keep.iter().cloned()).chain(console) {
+        let (section, key) = match key.strip_prefix('+') {
+            Some(row) => (share::MENU_SECTION, row),
+            None if key == DLSS5_KEY => (share::SETTINGS_SECTION, "neural_rendering"),
+            None => (share::SETTINGS_SECTION, key.as_str()),
+        };
+        match entries.iter_mut().find(|e| e.section == section && e.key == key) {
+            Some(e) => e.value = value,
+            None => entries.push(share::Entry { section, key: key.to_owned(), value }),
+        }
+    }
+    share::render(&entries)
+}
+
+/// The results page's rows (`label<TAB>value` lines; a first `#slot N` line names the slot saved to), as Darner has them.
+fn results_text(job: &Job, picks: &[usize], m: &Measure, slot: Option<usize>, saved_as: &str) -> String {
+    let mut rows = Vec::new();
+    if let Some(n) = slot {
+        rows.push(format!("#slot {n}"));
+    }
+    let numbers = fmt("bench.results.numbers", &[&format!("{:.1}", m.fps), &format!("{:.1}", m.p99), &format!("{:.1}", m.worst)]);
+    rows.push(format!("{}\t{}", tr("bench.results.goal"), job.name()));
+    rows.push(format!("{}\t{saved_as}", tr("bench.results.saved_as")));
+    rows.push(format!("{}\t{numbers}", tr("bench.results.measured")));
+    if let Some(b) = job.base() {
+        rows.push(format!("{}\t{}", tr("bench.results.baseline"), fmt("bench.results.baseline_value", &[&format!("{:.1}", b.fps)])));
+    }
+    for (i, (step, &p)) in job.steps.iter().zip(picks).enumerate() {
+        let value = &step.values[p].label;
+        let text = match job.ratio(i, p) {
+            _ if p == 0 => fmt("bench.results.best", &[value]),
+            Some((f, ..)) => fmt("bench.results.gain", &[value, &format!("{:+.0}%", (f - 1.0) * 100.0)]),
+            None => value.clone(),
+        };
+        rows.push(format!("{}\t{text}", step.label));
+    }
+    rows.join("\n") + "\n"
 }

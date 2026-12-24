@@ -64,8 +64,8 @@ const VERSION: u32 = 1;
 const MAX_BYTES: u64 = 1 << 20;
 
 const HEADER: &str = "darner-settings";
-const SETTINGS_SECTION: &str = "settings";
-const MENU_SECTION: &str = "menu";
+pub(super) const SETTINGS_SECTION: &str = "settings";
+pub(super) const MENU_SECTION: &str = "menu";
 const CONTROLS_SECTION: &str = "controls";
 const CONTROLLER_SECTION: &str = bindings::SECTION;
 

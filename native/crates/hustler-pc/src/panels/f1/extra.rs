@@ -937,6 +937,12 @@ pub fn set_by_controller(var: &'static str) {
     SET_BY_CONTROLLER.lock().unwrap_or_else(|e| e.into_inner()).push(var);
 }
 
+/// All variables that come from the menu's rows, not from the player.
+pub(crate) fn set_by_rows() -> Vec<&'static str> {
+    let of = |all: &Mutex<Vec<&'static str>>| all.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    [of(&SET_BY_MENU), of(&SET_BY_CONTROLLER)].concat()
+}
+
 /// Whether `var` was set from the menu (its file at the start, or a row since),
 /// not by the user.
 pub fn by_menu(var: &str) -> bool {

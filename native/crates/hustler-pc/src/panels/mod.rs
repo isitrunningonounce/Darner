@@ -5,6 +5,7 @@
 pub(crate) mod awards;
 mod awards_glyphs;
 mod f1;
+pub(crate) use f1::set_by_rows;
 mod figures;
 mod limits;
 mod load;

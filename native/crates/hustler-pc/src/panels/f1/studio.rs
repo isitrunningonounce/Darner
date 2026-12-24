@@ -351,31 +351,6 @@ fn opt_step(s: &State, key: &str, weight: f32, values: &[&str]) -> Option<crate:
         values,
     })
 }
-/// A step over a row of the menu's own file taken at a start: none when the environment or
-/// the command line fixes it, or the row is locked in this build.
-fn start_step(key: &str, weight: f32, values: &[&str]) -> Option<crate::panels::f1::base::optimise::Step> {
-    let i = extra::start(key)?;
-    if extra::fixed(i) || crate::panels::f1::lighting::locked(key) {
-        return None;
-    }
-    let row = &extra::STARTS[i];
-    let values: Vec<crate::panels::f1::base::optimise::Candidate> = values
-        .iter()
-        .filter_map(|v| {
-            let (token, name) = row.values.iter().find(|(x, _)| x == v)?;
-            Some(crate::panels::f1::base::optimise::Candidate {
-                label: extra::name(name).to_owned(),
-                settings: vec![(format!("+{key}"), (*token).to_owned())],
-            })
-        })
-        .collect();
-    (values.len() >= 2).then(|| crate::panels::f1::base::optimise::Step {
-        key: key.to_owned(),
-        label: t(&format!("look.start.{key}.label")).to_owned(),
-        weight,
-        values,
-    })
-}
 /// What the player chose on the plan page besides the goal and the console profile, each
 /// `None` where the run leaves it as it is (not choosable here). These are never tuned: every
 /// flight runs with them and the saved profile keeps them.
@@ -425,12 +400,10 @@ fn rays_now(s: &State) -> bool {
     }
 }
 /// The benchmark's steps for `goal`, those measured without a restart first: upscaler mode
-/// (not for Native), texture detail, draw distance, crowd and traffic; then, with ray tracing
-/// on (`rays`, the player's choice, never tuned), distant ray-traced shadows (a restart per
-/// value). Each step's values go from the best picture down; the weight is what a step down
+/// (not for Native), texture detail, draw distance, crowd and traffic: what `scene::bench`
+/// measures. Each step's values go from the best picture down; the weight is what a step down
 /// costs the picture in the pick.
-pub(in crate::panels::f1) fn bench_steps(s: &State, goal: usize, c: &Choices) -> Vec<crate::panels::f1::base::optimise::Step> {
-    let rays = c.rays;
+pub(in crate::panels::f1) fn bench_steps(s: &State, goal: usize) -> Vec<crate::panels::f1::base::optimise::Step> {
     let mut steps = Vec::new();
     if goal != 4 {
         let modes: &[&str] = if goal == 3 {
@@ -455,9 +428,6 @@ pub(in crate::panels::f1) fn bench_steps(s: &State, goal: usize, c: &Choices) ->
             steps.push(people);
         }
         (people, cars) => steps.extend(people.or(cars)),
-    }
-    if rays != Some(false) && (rays.is_some() || rays_now(s)) {
-        steps.extend(start_step("distant_rt_shadows", 0.5, &["1", "0"]));
     }
     steps
 }
@@ -555,8 +525,10 @@ pub(in crate::panels::f1) fn bench_job(
         back_to,
         bench_fixed(s, goal, &c),
         bench_keep(s, goal, &c),
-        bench_steps(s, goal, &c),
+        bench_steps(s, goal),
     );
+    // Three places, each with six seconds to settle and ten measured.
+    job.live_secs = 50.0;
     job.restart_began = Some(0);
     job
 }
