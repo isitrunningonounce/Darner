@@ -278,7 +278,8 @@ fn helpers_ok(base: usize) -> bool {
 
 /// Every place this module uses has the bytes 1.0.2.1 has.
 fn layout_ok(base: usize, size: usize) -> bool {
-    size == SIZE
+    // (The Windows program is the console's with sections behind it, so it is larger.)
+    size >= SIZE
         && code(base + TEXT, TEXT_CODE)
         && helpers_ok(base)
         && code(base + RESET_LEAF, RESET_LEAF_CODE)
