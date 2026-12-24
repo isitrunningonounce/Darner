@@ -439,14 +439,14 @@ mod tests {
         let data = root.join("0000ABCD");
         std::fs::create_dir_all(data.join("saves/a")).unwrap();
         std::fs::write(data.join("saves/a/0"), "one").unwrap();
-        let to = copy(&data).unwrap().join("0000ABCD");
+        let to = copy(&data, &data).unwrap().join("0000ABCD");
         assert_eq!(std::fs::read_to_string(to.join("saves/a/0")).unwrap(), "one");
         // What the run left in the copy is gone the next time, and the player's own is as it was.
         std::fs::write(to.join("saves/a/1"), "two").unwrap();
-        copy(&data).unwrap();
+        copy(&data, &data).unwrap();
         assert!(!to.join("saves/a/1").exists() && data.join("saves/a/0").is_file());
         std::fs::remove_file(to.join(COPY)).unwrap();
-        assert!(copy(&data).is_err());
+        assert!(copy(&data, &data).is_err());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
