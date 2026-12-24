@@ -368,6 +368,12 @@ pub(crate) struct Counts {
     changed: AtomicU64,
 }
 
+/// The decoded outcome of [`Views::raw_view`]: a draw's own buffer view, or one the old path describes.
+pub(crate) enum RawView {
+    Buffer(BufferView),
+    Other,
+}
+
 /// See the module.
 pub(crate) struct Views {
     device: ID3D12Device,
@@ -1157,6 +1163,51 @@ impl Views {
         };
         let v = decode::buffer(&words, false, self.space.title_address(memory)).ok()?;
         (v.form == Form::Raw).then(|| (v.address + u64::from(v.shift), v.bytes() - u64::from(v.shift)))
+    }
+
+    /// What a record at `record` is, for a draw's own buffer view to be decoded once for both its short address and its
+    /// descriptor.
+    ///
+    /// # Safety
+    /// As [`Self::record`].
+    pub(crate) unsafe fn raw_view(&self, record: u64) -> RawView {
+        // SAFETY: the caller's.
+        let Some(says) = (unsafe { self.read(record) }) else { return RawView::Other };
+        let (words, memory, unordered) = match says {
+            Says::Shader { resource, desc } => match resource.what() {
+                Some(What::Buffer { address, bytes }) => (desc.unwrap_or_else(|| whole_buffer(bytes, false)), address, false),
+                _ => return RawView::Other,
+            },
+            Says::Unordered { resource, desc } => match resource.what() {
+                Some(What::Buffer { address, bytes }) => (desc.unwrap_or_else(|| whole_buffer(bytes, true)), address, true),
+                _ => return RawView::Other,
+            },
+            Says::Placed { unordered, resource, desc } if resource[0] == D3D12_RESOURCE_DIMENSION_BUFFER.0 as u32 => {
+                let address = self.space.title_address(u64::from(desc[10]) | u64::from(desc[11]) << 32);
+                (desc[..10].try_into().expect("ten"), address, unordered)
+            }
+            _ => return RawView::Other,
+        };
+        // (The old path translated Shader memory once more in `raw_bytes`: leave those to it.)
+        if self.space.title_address(memory) != memory {
+            return RawView::Other;
+        }
+        match decode::buffer(&words, unordered, memory) {
+            Ok(v) => RawView::Buffer(v),
+            Err(_) => RawView::Other,
+        }
+    }
+
+    /// Writes a decoded buffer view into a slot of the ring with the backing check a transient view needs.
+    pub(crate) fn buffer_ring(&self, slot: u32, v: &BufferView) {
+        self.counts.buffers.fetch_add(1, Relaxed);
+        let len = v.own_bytes();
+        if !self.space.backed(v.address, len) {
+            if let Err(why) = self.space.show(v.address, len, Wants::Always("a draw's view")) {
+                self.why(&format!("memory that cannot be shown: {}", why.split(" at ").next().unwrap_or(&why)));
+            }
+        }
+        self.buffer(slot, v);
     }
 
     /// The bytes a view shows, whatever its kind and format: their address and number. None of a texture.
