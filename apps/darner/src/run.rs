@@ -317,6 +317,8 @@ pub fn run(
     // `DARNER_RECORD_GUARD=0` (on by default; F1 > Advanced): the title's record
     // sets kept from passing their 16-bit capacity (`record_guard`).
     crate::record_guard::install(&hash, image.base());
+    // The frame's list of visible objects kept within its room (`instance_list`).
+    crate::instance_list::install(&hash, image.base());
     // F1 > Screen effects: aim and speed vignette, lens flare, weather (`crate::picture`).
     // SAFETY: the mapped title image; no title thread runs yet.
     #[cfg(windows)]
