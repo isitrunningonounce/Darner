@@ -55,8 +55,13 @@ struct Choice {
     part: u32,
 }
 
-/// How much is drawn if nothing is said.
+/// How much is drawn if nothing is said. (F1 names it in `Target::layer_default`.)
 const PART: f32 = 2.0 / 3.0;
+
+pub(crate) fn part_unsaid() -> f64 {
+    f64::from(PART)
+}
+
 const NOTHING: u32 = u32::MAX;
 /// The number of the choice in the settings.
 static ASKED: AtomicU32 = AtomicU32::new(NOTHING);

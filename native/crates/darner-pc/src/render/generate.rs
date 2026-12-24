@@ -129,7 +129,9 @@ pub(super) fn refused(is: bool) {
 static NOT_IN_CUTSCENES: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn rest_in_cutscenes(on: bool) {
-    NOT_IN_CUTSCENES.store(on, Relaxed);
+    if NOT_IN_CUTSCENES.swap(on, Relaxed) != on {
+        tracing::info!("frame generation: {} while a cutscene plays", if on { "rests" } else { "goes on" });
+    }
 }
 
 /// What it does now, for the menu.

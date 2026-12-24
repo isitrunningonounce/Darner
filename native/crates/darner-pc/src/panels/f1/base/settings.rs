@@ -91,7 +91,7 @@ impl Target {
         match self {
             Target::Field { .. } | Target::OutputSize { .. } => None,
             Target::Upscaler => Some("DLSS where the card has it, else FSR"),
-            Target::UpscalerScale => Some("performance"),
+            Target::UpscalerScale => Some("quality"),
             Target::Sharpening => Some("off"),
             Target::Exposure => Some("0.0 EV"),
             Target::HudPlacement => Some("centered"),
@@ -840,3 +840,14 @@ pub static SETTINGS: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::ne
     }
     all
 });
+
+#[cfg(test)]
+mod unsaid {
+    /// F1 has a table of its own beside the program's.
+    #[test]
+    fn what_the_upscaler_draws_unasked_is_what_f1_names() {
+        let row = super::SETTINGS.iter().find(|s| s.key == "upscaler_mode").unwrap();
+        let named = row.target.layer_default().and_then(|name| row.choices.iter().find(|c| c.text == name)).unwrap();
+        assert!((named.value - crate::render::upscaler::part_unsaid()).abs() < 1e-6);
+    }
+}

@@ -68,6 +68,15 @@ fn a_picture_larger_than_the_window_has_both_sizes() {
 }
 
 #[test]
+fn generated_pictures_have_a_line_while_there_are_any() {
+    let mut facts = facts();
+    let line = |facts: &Facts| values(&facts.stats(&Look::default()).rows).iter().find(|(label, _)| *label == "WITH FRAME GEN").map(|(_, v)| (*v).to_owned());
+    assert_eq!(line(&facts), None);
+    facts.numbers.shown = Some(118);
+    assert_eq!(line(&facts), Some("118 FPS".into()));
+}
+
+#[test]
 fn only_what_is_known_has_a_line() {
     let look = Look::default();
     let all = facts().stats(&look);
