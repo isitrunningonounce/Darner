@@ -13,16 +13,16 @@ use std::ffi::c_void;
 use std::sync::OnceLock;
 
 /// A colour (sRGB, 0 to 255 each).
-pub(super) type Rgb = (u8, u8, u8);
+pub(in crate::panels) type Rgb = (u8, u8, u8);
 
 /// The faces: the rows and numbers that line up.
-pub(super) const MONO: &str = "Consolas";
+pub(in crate::panels) const MONO: &str = "Consolas";
 const CJK: &str = "Microsoft YaHei UI";
 /// The settings menu's face (Windows' own; GDI falls back to another where it is missing).
-pub(super) const UI: &str = "Bahnschrift";
+pub(in crate::panels) const UI: &str = "Bahnschrift";
 
 /// The colours of every box.
-pub(super) mod theme {
+pub(in crate::panels) mod theme {
     use super::Rgb;
     /// The box's background, its border, and the line between its parts.
     pub const BG: Rgb = (17, 13, 28);
@@ -53,43 +53,43 @@ pub(super) mod theme {
 
 /// The scale of every box in percent for a picture `height` lines high: 100 at about 920
 /// lines, never under 95 nor over 275. `over` (`LARP_UI_PCT`, 50 or more) replaces it.
-pub(super) fn scale_for(height: u32, over: Option<u32>) -> u32 {
+pub(in crate::panels) fn scale_for(height: u32, over: Option<u32>) -> u32 {
     over.filter(|&pct| pct >= 50).map_or_else(|| (height * 117 / 1080).clamp(95, 275), |pct| pct.min(400))
 }
 
 /// [`scale_for`] with `LARP_UI_PCT` as it was at the start.
-pub(super) fn ui_scale(height: u32) -> u32 {
+pub(in crate::panels) fn ui_scale(height: u32) -> u32 {
     static OVER: OnceLock<Option<u32>> = OnceLock::new();
     scale_for(height, *OVER.get_or_init(|| std::env::var("LARP_UI_PCT").ok().and_then(|v| v.trim().parse().ok())))
 }
 
 /// `base` pixels (at 100%) at `pct` percent.
-pub(super) const fn s(base: u32, pct: u32) -> u32 {
+pub(in crate::panels) const fn s(base: u32, pct: u32) -> u32 {
     (base * pct + 50) / 100
 }
 
 /// The height of a text of `base` pixels (at 100%) at `pct` percent: never under the
 /// smallest that still reads.
-pub(super) const fn text_px(base: u32, pct: u32) -> u32 {
+pub(in crate::panels) const fn text_px(base: u32, pct: u32) -> u32 {
     let px = s(base, pct);
     if px < SMALLEST { SMALLEST } else { px }
 }
 
 /// The scale a box's measures are taken at for `pct` percent. Under [`LEAST_LAYOUT`] the
 /// text is not made smaller with the scale (it would not read), so its room is not either.
-pub(super) const fn layout_scale(pct: u32) -> u32 {
+pub(in crate::panels) const fn layout_scale(pct: u32) -> u32 {
     if pct < LEAST_LAYOUT { LEAST_LAYOUT } else { pct }
 }
 
 const LEAST_LAYOUT: u32 = 73;
 
 /// How thick a border or a dividing line is at `pct` percent.
-pub(super) const fn border(pct: u32) -> u32 {
+pub(in crate::panels) const fn border(pct: u32) -> u32 {
     if pct < 200 { 1 } else { pct / 100 }
 }
 
 /// How far a text's shadow lies from it at `pct` percent.
-pub(super) const fn shadow(pct: u32) -> i32 {
+pub(in crate::panels) const fn shadow(pct: u32) -> i32 {
     if pct < 220 { 1 } else { (pct / 110) as i32 }
 }
 
@@ -258,18 +258,18 @@ fn colorref((r, g, b): Rgb) -> u32 {
 
 /// A text as it is drawn: its face, its height in pixels, and whether it is bold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct Face {
-    pub(super) name: &'static str,
-    pub(super) px: u32,
-    pub(super) bold: bool,
+pub(in crate::panels) struct Face {
+    pub(in crate::panels) name: &'static str,
+    pub(in crate::panels) px: u32,
+    pub(in crate::panels) bold: bool,
 }
 
 impl Face {
-    pub(super) const fn mono(px: u32, bold: bool) -> Face {
+    pub(in crate::panels) const fn mono(px: u32, bold: bool) -> Face {
         Face { name: MONO, px, bold }
     }
 
-    pub(super) const fn ui(px: u32, bold: bool) -> Face {
+    pub(in crate::panels) const fn ui(px: u32, bold: bool) -> Face {
         Face { name: UI, px, bold }
     }
 
@@ -299,7 +299,7 @@ fn with_text_utf16<R>(text: &str, use_text: impl FnOnce(&[u16]) -> R) -> R {
 }
 
 /// `a` running into `b` by `t` (0 to 1).
-pub(super) fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+pub(in crate::panels) fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     let m = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t.clamp(0.0, 1.0)).round() as u8;
     (m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
 }
@@ -319,19 +319,19 @@ fn over(px: &mut [u8], colour: Rgb, alpha: f32) {
 
 /// A picture in memory that GDI draws into: 32 bits a pixel (blue, green, red, unused), the
 /// top row first.
-pub(super) struct Canvas {
+pub(in crate::panels) struct Canvas {
     hdc: *mut c_void,
     bitmap: *mut c_void,
     old_bitmap: *mut c_void,
     bits: *mut u8,
     /// The fonts made for this picture, each once ([`Canvas::with_face`]).
     fonts: Vec<(Face, *mut c_void)>,
-    pub(super) width: u32,
-    pub(super) height: u32,
+    pub(in crate::panels) width: u32,
+    pub(in crate::panels) height: u32,
 }
 
 impl Canvas {
-    pub(super) fn new(width: u32, height: u32) -> Option<Canvas> {
+    pub(in crate::panels) fn new(width: u32, height: u32) -> Option<Canvas> {
         if width == 0 || height == 0 {
             return None;
         }
@@ -387,7 +387,7 @@ impl Canvas {
         }
     }
 
-    pub(super) fn clear(&mut self, (r, g, b): Rgb) {
+    pub(in crate::panels) fn clear(&mut self, (r, g, b): Rgb) {
         let px = [b, g, r, 0xFF];
         for chunk in self.pixels_mut().chunks_exact_mut(4) {
             chunk.copy_from_slice(&px);
@@ -395,7 +395,7 @@ impl Canvas {
     }
 
     /// Fills the pixels from `(x0, y0)` to before `(x1, y1)`, as far as they lie in the picture.
-    pub(super) fn fill_rect(&mut self, x0: u32, y0: u32, x1: u32, y1: u32, (r, g, b): Rgb) {
+    pub(in crate::panels) fn fill_rect(&mut self, x0: u32, y0: u32, x1: u32, y1: u32, (r, g, b): Rgb) {
         let (x0, x1) = (x0.min(self.width), x1.min(self.width));
         let (y0, y1) = (y0.min(self.height), y1.min(self.height));
         if x0 >= x1 || y0 >= y1 {
@@ -413,7 +413,7 @@ impl Canvas {
     }
 
     /// A border `thickness` wide round the picture's first `height` rows.
-    pub(super) fn stroke_border(&mut self, thickness: u32, height: u32, col: Rgb) {
+    pub(in crate::panels) fn stroke_border(&mut self, thickness: u32, height: u32, col: Rgb) {
         let t = thickness.max(1);
         let (w, h) = (self.width, height.min(self.height));
         self.fill_rect(0, 0, w, t, col);
@@ -424,7 +424,7 @@ impl Canvas {
 
     /// A bar `bar_h` high along the top of the first `width` columns, `left`'s colour
     /// running into `right`'s.
-    pub(super) fn top_gradient_bar(&mut self, width: u32, bar_h: u32, left: Rgb, right: Rgb) {
+    pub(in crate::panels) fn top_gradient_bar(&mut self, width: u32, bar_h: u32, left: Rgb, right: Rgb) {
         let w = width.min(self.width);
         let span = w.saturating_sub(1).max(1) as f32;
         let mix = |a: u8, b: u8, t: f32| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
@@ -438,7 +438,7 @@ impl Canvas {
     /// they are covered), in a colour that runs from `left` to `right` across them and over
     /// what is there by `alpha_left` to `alpha_right`.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn shade(&mut self, (x0, y0, x1, y1): (f32, f32, f32, f32), left: Rgb, right: Rgb, alpha_left: f32, alpha_right: f32) {
+    pub(in crate::panels) fn shade(&mut self, (x0, y0, x1, y1): (f32, f32, f32, f32), left: Rgb, right: Rgb, alpha_left: f32, alpha_right: f32) {
         let (w, h) = (self.width as i32, self.height as i32);
         let span = (x1 - x0).max(1.0);
         let from = (x0.floor() as i32).max(0);
@@ -479,7 +479,7 @@ impl Canvas {
     /// that runs from `left` to `right` across it (or only its outline, `line` wide), over
     /// what is there by `alpha`. In pixels.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn round_rect(&mut self, (x0, y0, x1, y1): (f32, f32, f32, f32), radius: f32, left: Rgb, right: Rgb, alpha: f32, line: Option<f32>) {
+    pub(in crate::panels) fn round_rect(&mut self, (x0, y0, x1, y1): (f32, f32, f32, f32), radius: f32, left: Rgb, right: Rgb, alpha: f32, line: Option<f32>) {
         let (w, h) = (self.width as i32, self.height as i32);
         let r = radius.min((x1 - x0) / 2.0).min((y1 - y0) / 2.0).max(0.0);
         let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
@@ -508,7 +508,7 @@ impl Canvas {
     }
 
     /// How wide and how high `text` is in `face`, in pixels.
-    pub(super) fn text_size(&mut self, text: &str, face: Face) -> (i32, i32) {
+    pub(in crate::panels) fn text_size(&mut self, text: &str, face: Face) -> (i32, i32) {
         let utf16: Vec<u16> = if text.is_empty() { "Hg".encode_utf16().collect() } else { text.encode_utf16().collect() };
         // Measured in the face it is drawn in (Chinese text: a Chinese face).
         let size = self.with_face(face.for_text(text), |hdc| {
@@ -522,7 +522,7 @@ impl Canvas {
 
     /// Draws `text` with its middle at height `mid`, its left edge (or, with `from_right`, its
     /// right edge) at `x`, without a shadow. How wide it is.
-    pub(super) fn text_mid(&mut self, x: i32, mid: i32, text: &str, face: Face, color: Rgb, from_right: bool) -> i32 {
+    pub(in crate::panels) fn text_mid(&mut self, x: i32, mid: i32, text: &str, face: Face, color: Rgb, from_right: bool) -> i32 {
         let (w, h) = self.text_size(text, face);
         let left = if from_right { x - w } else { x };
         self.text_from(left, mid - h / 2, text, face, color, 0, false);
@@ -581,7 +581,7 @@ impl Canvas {
     }
 
     /// How wide `text` is in `face`, in pixels.
-    pub(super) fn text_width(&mut self, text: &str, face: Face) -> i32 {
+    pub(in crate::panels) fn text_width(&mut self, text: &str, face: Face) -> i32 {
         if text.is_empty() {
             return 0;
         }
@@ -594,7 +594,7 @@ impl Canvas {
     }
 
     /// As much of `text` from its start as is at most `room` pixels wide in `face`.
-    pub(super) fn fitted<'a>(&mut self, text: &'a str, face: Face, room: i32) -> &'a str {
+    pub(in crate::panels) fn fitted<'a>(&mut self, text: &'a str, face: Face, room: i32) -> &'a str {
         if text.is_empty() || room <= 0 {
             return "";
         }
@@ -627,12 +627,12 @@ impl Canvas {
 
     /// Draws `text` with its upper left corner at `(x, y)`, over a shadow `shadow` pixels
     /// down and to the right (0: none).
-    pub(super) fn text(&mut self, x: i32, y: i32, text: &str, face: Face, color: Rgb, shadow: i32) {
+    pub(in crate::panels) fn text(&mut self, x: i32, y: i32, text: &str, face: Face, color: Rgb, shadow: i32) {
         self.text_from(x, y, text, face, color, shadow, false);
     }
 
     /// [`Canvas::text`], its upper right corner at `(right, y)`.
-    pub(super) fn text_right(&mut self, right: i32, y: i32, text: &str, face: Face, color: Rgb, shadow: i32) {
+    pub(in crate::panels) fn text_right(&mut self, right: i32, y: i32, text: &str, face: Face, color: Rgb, shadow: i32) {
         self.text_from(right, y, text, face, color, shadow, true);
     }
 
@@ -664,7 +664,7 @@ impl Canvas {
 
     /// The colour of the pixel at `(x, y)`.
     #[cfg(test)]
-    pub(super) fn pixel(&self, x: u32, y: u32) -> Rgb {
+    pub(in crate::panels) fn pixel(&self, x: u32, y: u32) -> Rgb {
         let at = (y as usize * self.width as usize + x as usize) * 4;
         let px = &self.pixels()[at..at + 4];
         (px[2], px[1], px[0])
@@ -675,7 +675,7 @@ impl Canvas {
     /// A square straight-alpha BGRA picture `side` pixels a side, scaled into
     /// `(x0, y0)`..`(x0 + size, y0 + size)` with corners rounded by `radius`; greyed and
     /// dimmed when `dim`.
-    pub(super) fn image(&mut self, bgra: &[u8], side: u32, (x0, y0, size): (f32, f32, f32), radius: f32, dim: bool) {
+    pub(in crate::panels) fn image(&mut self, bgra: &[u8], side: u32, (x0, y0, size): (f32, f32, f32), radius: f32, dim: bool) {
         if side == 0 || bgra.len() < (side * side * 4) as usize || size < 1.0 {
             return;
         }
@@ -726,7 +726,7 @@ impl Canvas {
     }
 
     /// Fills the whole canvas from `bgr` (3 bytes a pixel, the canvas's size).
-    pub(super) fn fill_bgr(&mut self, bgr: &[u8]) {
+    pub(in crate::panels) fn fill_bgr(&mut self, bgr: &[u8]) {
         let n = (self.width * self.height) as usize;
         if bgr.len() != n * 3 {
             return;
@@ -737,7 +737,7 @@ impl Canvas {
         }
     }
 
-    pub(super) fn rgba(&self, ground: Rgb, ground_alpha: u8) -> Vec<[u8; 4]> {
+    pub(in crate::panels) fn rgba(&self, ground: Rgb, ground_alpha: u8) -> Vec<[u8; 4]> {
         self.pixels()
             .chunks_exact(4)
             .map(|s| {
@@ -766,7 +766,7 @@ impl Drop for Canvas {
 /// Seven rows of five dots, the leftmost the highest bit.
 #[rustfmt::skip]
 #[allow(unreachable_patterns, clippy::match_overlapping_arm)]
-pub(super) const fn glyph(c: u8) -> [u8; 7] {
+pub(in crate::panels) const fn glyph(c: u8) -> [u8; 7] {
     match c {
         b'0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
         b'1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],

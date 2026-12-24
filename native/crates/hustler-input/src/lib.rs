@@ -87,6 +87,32 @@ pub struct Host {
     pub ask: fn(Asked),
     /// Shows for a moment what a key just did. From any thread; it must not wait.
     pub tell: fn(&str),
+    /// Asked once a frame, before the game has any of it: whether something is pressed that confirms in its menus, and whether that or any key
+    /// is held down.
+    pub first_look: fn(bool, bool) -> Look,
+}
+
+/// Whose a frame's input is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    Games,
+    /// The game gets nothing.
+    Ours,
+    /// The game gets a press of Menu as well.
+    Menu,
+}
+
+fn first_look(confirms: bool, held: bool) -> Look {
+    HOST.get().map_or(Look::Games, |host| (host.first_look)(confirms, held))
+}
+
+/// Whether the player used a pad last, and if so whether it is a PlayStation's.
+pub fn last_pad_used() -> Option<bool> {
+    match pad::last_input() {
+        Some(pad::LastInput::PlayStationPad) => Some(true),
+        Some(pad::LastInput::Pad) => Some(false),
+        _ => None,
+    }
 }
 
 static HOST: OnceLock<Host> = OnceLock::new();

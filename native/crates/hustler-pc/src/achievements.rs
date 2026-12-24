@@ -15,6 +15,10 @@ use larp_loader::callhook::{Regs, hook_entry};
 
 use crate::panels;
 
+pub(crate) mod page;
+pub(crate) mod pause;
+mod pictures;
+
 /// `(which, its place in the table, flags)`: the place holds the achievement's number and its percent. Eight registers are saved first.
 const COUNTED: usize = 0x220_C530;
 const ENTRY: [u8; 12] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53];
@@ -179,6 +183,15 @@ pub(crate) struct Shown {
 static ON: OnceLock<Sender<(u32, u32)>> = OnceLock::new();
 static NOW: Mutex<Option<Progress>> = Mutex::new(None);
 
+/// Whether they are kept in this run.
+fn kept() -> bool {
+    ON.get().is_some()
+}
+
+fn progress() -> Progress {
+    NOW.lock().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default()
+}
+
 /// All of them as they are; none if they are not kept.
 pub(crate) fn shown() -> Vec<Shown> {
     let now = NOW.lock().unwrap_or_else(PoisonError::into_inner);
@@ -226,6 +239,7 @@ fn heard(file: &Path, number: u32, percent: u32) {
         tracing::warn!("achievements: not kept in {}: {e}", file.display());
     }
     drop(now);
+    panels::page_changed();
     if got {
         let name = text(&format!("achievements.{number:02}.name"));
         let line = text("achievements.unlocked.line").replace("{0}", &name).replace("{1}", &WORTH[number as usize - 1].to_string());

@@ -1,5 +1,5 @@
 //! The menu as pixels: how Darner paints it ([`dmenu`], [`dfont`]), where it lies on the picture, and what is to be painted now.
-mod dfont;
+pub(in crate::panels) mod dfont;
 pub(crate) mod dmenu;
 
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::*};

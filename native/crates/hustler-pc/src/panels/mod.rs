@@ -2,6 +2,8 @@
 //!
 //! A thread of its own has them. The settings are Darner's menu ([`f1`]). The thread hears the keys from the window, reads the pads, does what the
 //! player wants, and paints a panel anew when something on it has changed. The renderer asks with every picture what lies over it: a look at one number as long as nothing does.
+pub(crate) mod awards;
+mod awards_glyphs;
 mod f1;
 mod figures;
 mod limits;
@@ -25,6 +27,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::{render, rows, screenshot, settings};
+use crate::achievements::page::{self as awards_page, Go};
 use figures::Figures;
 use load::Load;
 use notice::Notices;
@@ -61,6 +64,8 @@ enum Event {
     Menu,
     /// The window is no longer in front: no key is held any more as far as it hears.
     Away,
+    /// The achievements' page is to be looked at again.
+    Page,
 }
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -97,9 +102,29 @@ pub fn install() {
     }
 }
 
-/// The menu is open: pads, keys and the mouse are its own.
+/// The menu or the achievements' page is open: pads, keys and the mouse are its own.
 pub fn open() -> bool {
-    OPEN.load(Relaxed)
+    OPEN.load(Relaxed) || awards_page::is_open()
+}
+
+/// Whether there is anybody to paint panels and to close them again.
+pub(crate) fn there_are_any() -> bool {
+    THREAD.get().is_some()
+}
+
+/// Opens the menu.
+pub(crate) fn open_menu() {
+    if there_are_any() {
+        // (The thread opens it, as for the pad's combination.)
+        if !OPEN.load(Relaxed) {
+            tell(Event::Menu);
+        }
+    }
+}
+
+/// The achievements' page was opened, or shows something else.
+pub(crate) fn page_changed() {
+    tell(Event::Page);
 }
 
 fn more_figures() {
@@ -282,6 +307,21 @@ fn wanted_of_pad(now: &pad::PadState) -> u32 {
     buttons | far(now.left_y, f1::DOWN, f1::UP) | far(now.left_x, f1::LEFT, f1::RIGHT)
 }
 
+/// What a wish for the menu means on the achievements' page.
+fn there(what: u32) -> Option<Go> {
+    let of = [
+        (f1::UP, Go::Up),
+        (f1::DOWN, Go::Down),
+        (f1::LEFT, Go::PageBefore),
+        (f1::RIGHT, Go::PageAfter),
+        (f1::CONFIRM, Go::Pin),
+        (f1::BACK, Go::Back),
+        (f1::PREV_PAGE, Go::TabBefore),
+        (f1::NEXT_PAGE, Go::TabAfter),
+    ];
+    of.into_iter().find(|&(bit, _)| what & bit != 0).map(|(_, go)| go)
+}
+
 /// What the thread has.
 #[derive(Default)]
 struct Panels {
@@ -290,6 +330,12 @@ struct Panels {
     pad: u32,
     /// What the menu was when it was painted last ([`f1::overlay::changed`]).
     menu: u64,
+    /// The achievements' page as it was painted last.
+    awards: Option<awards::HubView>,
+    /// What the pad held there.
+    held: u32,
+    /// When a direction that is held on a pad counts again on that page.
+    again: Option<Instant>,
     /// The figures: how much of them is painted, and when they are painted anew.
     figures: u8,
     load: Option<Load>,
@@ -298,8 +344,8 @@ struct Panels {
     notices: Notices,
     /// What limits the frames is painted.
     limits: bool,
-    /// The panels as they were painted last: the menu, the figures, a notice, what limits the frames.
-    painted: [Option<Arc<Pane>>; 4],
+    /// The panels as they were painted last: the menu, the figures, a notice, what limits the frames or the achievements' page.
+    painted: [Option<Arc<Pane>>; 5],
     /// The size of the picture they were painted for.
     picture: [u32; 2],
     failed: bool,
@@ -333,6 +379,11 @@ impl Panels {
         let another = std::mem::replace(&mut self.picture, picture) != picture;
         let figures = FIGURES.load(Relaxed);
         let asked = matches!(event, Some(Event::Menu));
+        let of_page = matches!(event, Some(Event::Page));
+        let event_key = match event {
+            Some(Event::Key { vk, down: true }) => Some((vk, self.keys.contains(&vk))),
+            _ => None,
+        };
         match event {
             Some(Event::Key { vk, down }) => {
                 self.keys.retain(|&held| held != vk);
@@ -346,12 +397,20 @@ impl Panels {
         let limits = rows::limits();
         let another_kind = figures != self.figures || limits != self.limits;
         let figures_due = (figures > 0 || limits) && (another || another_kind || self.next.is_none_or(|next| now >= next));
-        self.ask_menu(asked);
+        if awards_page::is_open() && !OPEN.load(Relaxed) {
+            self.ask_awards(event_key, now);
+        } else {
+            self.ask_menu(asked);
+        }
+        // (Its pictures come later than the page.)
+        let awards = awards_page::shown();
+        let awards_changed = awards != self.awards || (awards.is_some() && (another || of_page));
+        self.awards = awards;
         let menu = f1::overlay::changed();
         let menu_changed = std::mem::replace(&mut self.menu, menu) != menu || another && open();
         // (Without a picture nobody would see it: it waits.)
         let notice_changed = picture[0] != 0 && (self.notices.turn(now) || another);
-        if !menu_changed && !figures_due && !notice_changed && !another_kind {
+        if !menu_changed && !awards_changed && !figures_due && !notice_changed && !another_kind {
             return;
         }
         (self.figures, self.limits) = (figures, limits);
@@ -362,6 +421,9 @@ impl Panels {
             let began = Instant::now();
             self.painted[0] = f1::overlay::painted((picture[0], picture[1])).map(Arc::new);
             tracing::debug!("panels: the menu is painted in {:.1} ms", began.elapsed().as_secs_f32() * 1000.0);
+        }
+        if awards_changed {
+            self.painted[4] = self.awards.as_ref().and_then(|view| awards::paint(view, picture)).map(Arc::new);
         }
         if notice_changed {
             self.painted[2] = self.notices.page().and_then(|page| self.paint(&page, 1.0, Place::Below));
@@ -410,6 +472,35 @@ impl Panels {
             f1::from_pad(self.keys.is_empty());
         }
         OPEN.store(f1::input_with_state(held, pads.buttons, &self.keys), Relaxed);
+    }
+
+    /// The keys and pads on the achievements' page. `key`: one that went down, and whether it was down already.
+    fn ask_awards(&mut self, key: Option<(u8, bool)>, now: Instant) {
+        const AROUND: u32 = f1::UP | f1::DOWN | f1::LEFT | f1::RIGHT;
+        if let Some((vk, again)) = key
+            && let Some(what) = there(if vk == 0x08 { f1::BACK } else { wanted(&[vk]) })
+            && (!again || wanted(&[vk]) & AROUND != 0)
+        {
+            awards_page::go(what, false);
+        }
+        let pads = hustler_input::pads_now();
+        let held = wanted_of_pad(&pads);
+        // (What was held while the page opened was meant for the game.)
+        let before = if self.awards.is_none() { held } else { self.held };
+        self.held = held;
+        self.pad = pads.buttons;
+        let mut what = held & !before;
+        if what & AROUND != 0 {
+            self.again = Some(now + Duration::from_millis(350));
+        } else if held & AROUND == 0 {
+            self.again = None;
+        } else if self.again.is_some_and(|at| now >= at) {
+            self.again = Some(now + Duration::from_millis(90));
+            what |= held & AROUND;
+        }
+        if let Some(what) = there(what) {
+            awards_page::go(what, true);
+        }
     }
 
     /// A panel for the picture as it is; `scale`: of the usual size of its text.

@@ -11,10 +11,10 @@ use crate::joined::{AutoHid, MotorTarget, any_pressed, joined_input, select_host
 use crate::keys::{self, Kept, Keys};
 use crate::chord_gate::Gate;
 use crate::hotkeys::{Hotkeys, OURS};
-use crate::pad::{A, LastInput, PADS, PadState, fallback, note_input, with_keys};
+use crate::pad::{A, LastInput, MENU, PADS, PadState, fallback, note_input, with_keys};
 use crate::pad_bindings::Router;
 use crate::script::Scripted;
-use crate::{Asked, flight, menumouse, mnk, pads, playstation, rumble, strength};
+use crate::{Asked, Look, flight, menumouse, mnk, pads, playstation, rumble, strength};
 
 /// The game's window is in front. Until a frame has looked it counts as if it were.
 static FOCUSED: AtomicBool = AtomicBool::new(true);
@@ -259,12 +259,23 @@ pub(crate) fn next() -> Keys {
     let held = keys::frame(passed, if reader.every_press { keys::ALL } else { keys::LAST });
     let typed = mnk::sample(window.filter(|_| !out), keys::was_unfocused(), held, passed.buttons());
     reader.every_press = typed.as_ref().is_some_and(|typed| typed.retain_taps);
-    let keyboard = held.without(keys::MOUSE);
-    let typed = match typed {
+    let mut keyboard = held.without(keys::MOUSE);
+    let mut typed = match typed {
         Some(typed) => typed.pad,
         None if reader.pad_used => PadState::REST,
         None => fallback(keyboard),
     };
+    match crate::first_look((pad.buttons | typed.buttons) & A != 0, all.buttons & A != 0 || !down.is_empty()) {
+        Look::Games => {}
+        Look::Ours => {
+            // (What is held now is the game's again only once it was let go.)
+            (pad, typed, keyboard) = (reader.game_pad(true, all), PadState::REST, reader.keys.pass(true, down));
+            reader.out = true;
+            keys::forget_all();
+            THE_GAMES.store(false, Relaxed);
+        }
+        Look::Menu => pad.buttons |= MENU,
+    }
     if !pad.pressed() && (!keyboard.is_empty() || typed.pressed()) {
         note_input(LastInput::KeyboardMouse);
     }

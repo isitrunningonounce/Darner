@@ -1,4 +1,6 @@
 //! The texts of the F1 menu: Darner's own in every language it has (`locales/*.json`), as a table in the program.
+mod build_pictures;
+
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
@@ -209,6 +211,8 @@ impl<'a> Parser<'a> {
 }
 
 fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    build_pictures::write();
     let dir = Path::new("../../../locales");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut files: Vec<_> = std::fs::read_dir(dir)
