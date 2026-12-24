@@ -2117,6 +2117,10 @@ fn click_inner(s: &mut State, hit: dmenu::Hit) {
         dmenu::Hit::Answer(yes) => act_on(s, if yes { CONFIRM } else { BACK }),
         dmenu::Hit::Key(k) => text_key(s, k),
         dmenu::Hit::Tab(tab) => {
+            // The tab that is open already: up from its page.
+            if s.menu.look.tab == tab && let Some(name) = tabs(s).get(tab).map(|t| t.name) {
+                page_up(s, tab, name);
+            }
             s.menu.look.tab = tab;
             s.menu.look.choosing = None;
             s.menu.note = None;
@@ -2245,6 +2249,26 @@ fn client_to_output((cx, cy): (i32, i32), (cw, ch): (i32, i32), (width, height):
     Some((x.min(width - 1), y.min(height - 1)))
 }
 
+/// From a page of the Online or Trainer tab to the one it was opened from; whether `tab` (called `name`) shows such a page.
+fn page_up(s: &mut State, tab: usize, name: &str) -> bool {
+    let row = if name == ONLINE && let Some(up) = online::parent(online::page()) {
+        online::set_page(up);
+        0
+    } else if name == TRAINER && let Some(k) = super::trainer::page() {
+        // (On its card.)
+        super::trainer::set_page(None);
+        k
+    } else {
+        return false;
+    };
+    if s.menu.look.row.len() <= tab {
+        s.menu.look.row.resize(tab + 1, 0);
+    }
+    s.menu.look.row[tab] = row;
+    s.menu.look.top = None;
+    true
+}
+
 /// The new look's share of a press: `act`, the actions pressed or repeating.
 pub(super) fn act_on(s: &mut State, act: u32) {
     if studio::active(s){studio::act(s,act);return}
@@ -2343,6 +2367,11 @@ pub(super) fn act_on(s: &mut State, act: u32) {
         return;
     }
     if s.menu.look.bar.is_some() {
+        // With the focus on the bar too, back leaves such a page before it closes the settings.
+        if act & BACK != 0 && s.menu.look.open.is_none() && page_up(s, tab, tabs[tab].name) {
+            s.menu.look.bar = None;
+            return;
+        }
         bar_act(s, act, armed, list.len(), n);
         settle_footer(s);
         return;
@@ -2373,23 +2402,8 @@ pub(super) fn act_on(s: &mut State, act: u32) {
     } else {
         0
     };
-    // Back on an Online page: to the page it was opened from.
-    if act & BACK != 0
-        && tabs[tab].name == ONLINE
-        && let Some(up) = online::parent(online::page())
-    {
-        online::set_page(up);
-        s.menu.look.row[tab] = 0;
-        s.menu.look.top = None;
-        return;
-    }
-    // Back on a trainer section's page: to the cards, on its card.
-    if act & BACK != 0
-        && tabs[tab].name == TRAINER
-        && let Some(k) = super::trainer::page()
-    {
-        super::trainer::set_page(None);
-        s.menu.look.row[tab] = k;
+    // Back on an Online page or a trainer section's: to the page it was opened from.
+    if act & BACK != 0 && page_up(s, tab, tabs[tab].name) {
         return;
     }
     if at >= cards || act & (PREV_PAGE | NEXT_PAGE) != 0 {
@@ -4864,6 +4878,7 @@ mod tests {
 
     #[test]
     fn the_trainer_tab_is_cards_and_a_page_per_section() {
+        let _one = super::super::STATE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let was = super::super::trainer::page();
         let n = crate::trainer::Section::ALL.len();
         super::super::trainer::set_page(None);
@@ -4926,6 +4941,29 @@ mod tests {
         assert_eq!(capture_step(0, 0, &[0xA0], &[]), Asked::Nothing);
         // A key held from before is no press.
         assert_eq!(capture_step(0, 0, &[0x48], &[0x48]), Asked::Nothing);
+    }
+
+    /// Back from a section's page with the focus on the bar closed the settings, which opened on that page again; and the tab
+    /// itself, clicked, did nothing.
+    #[test]
+    fn a_trainer_page_is_left_from_the_bar_and_by_its_tab() {
+        let _one = super::super::STATE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let was = super::super::trainer::page();
+        let mut s = state();
+        let tab = tabs(&s).iter().position(|t| t.name == TRAINER).expect("the Trainer tab");
+        s.menu.look.tab = tab;
+        super::super::trainer::set_page(Some(2));
+        s.menu.look.bar = Some(BarSpot::Save);
+        act_on(&mut s, BACK);
+        assert_eq!((super::super::trainer::page(), s.menu.look.bar, s.menu.look.row[tab]), (None, None, 2), "on its card");
+        super::super::trainer::set_page(Some(1));
+        click(&mut s, dmenu::Hit::Tab(tab));
+        assert_eq!((super::super::trainer::page(), s.menu.look.tab), (None, tab));
+        super::super::trainer::set_page(Some(1));
+        s.menu.look.tab = 0;
+        click(&mut s, dmenu::Hit::Tab(tab));
+        assert_eq!((super::super::trainer::page(), s.menu.look.tab), (Some(1), tab), "from another tab: where it was");
+        super::super::trainer::set_page(was);
     }
 
     #[test]
