@@ -635,6 +635,12 @@ fn quits(end: Option<&str>) -> bool {
     end == Some("quit")
 }
 
+/// Who is asked whether the player has the controls. (F1's benchmark keeps every key and pad from the game: whoever touches one, or the mouse,
+/// has not taken over.)
+fn hand(benchmark: bool, player: fn() -> Option<Duration>) -> fn() -> Option<Duration> {
+    if benchmark { || None } else { player }
+}
+
 /// With `DARNER_SCENE=<file>`, puts the scene's hook in the title image at
 /// `base` (of the build with this BLAKE3 hash) and starts the scene; says on
 /// the log why not if it cannot (the build is not the one the addresses are
@@ -698,7 +704,7 @@ fn begin(base: usize, info: &darner_pe::ImageInfo, fallback: &Path) -> Result<()
         shots.display(),
         if quits(end) { "the title ends" } else { "the run goes on" }
     );
-    let mut scene = Scene::new(steps, &shots, Box::new(Screen), process_ms, darner_input::untouched_for);
+    let mut scene = Scene::new(steps, &shots, Box::new(Screen), process_ms, hand(bench::runs(), darner_input::untouched_for));
     scene.bench = bench;
     *SCENE.lock().unwrap_or_else(|e| e.into_inner()) = Some(scene);
     Ok(())
@@ -1135,6 +1141,20 @@ mod tests {
         assert_eq!(shots_folder(None, os("logs/run.log"), &temp), Path::new("logs"));
         assert_eq!(shots_folder(None, os("run.log"), &temp), temp.join("scenes"), "a bare file name has no folder");
         assert_eq!(shots_folder(None, None, &temp), temp.join("scenes"));
+    }
+
+    #[test]
+    fn nobody_takes_the_controls_from_a_benchmark() {
+        let (mut scene, _) = scene("wait 5\nclock 7:00", 1, false);
+        let world = Fake::default();
+        scene.touched = hand(true, touched);
+        let end = (0..1_000).find_map(|frame| {
+            NOW_MS.with(|c| c.set(c.get() + 100));
+            TOUCH_MS.with(|c| c.set(Some(now())));
+            scene.tick(frame, true, &world)
+        });
+        // It goes back to the player's game at once, not a minute after the last touch.
+        assert!(end == Some(End::Done) && scene.may_end());
     }
 
     #[test]
