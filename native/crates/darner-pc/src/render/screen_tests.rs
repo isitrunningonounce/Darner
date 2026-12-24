@@ -300,6 +300,11 @@ fn the_radar_has_a_size_and_a_place_of_its_own() {
     assert_eq!((at(&shot, 14, 21), at(&shot, 4, 21), at(&shot, 50, 2), at(&shot, 60, 2)), (RADAR, 0xff00_0000, REST, 0xff00_0000));
     let shot = look(&wide, [64, 24], || Wanted { at_edge: true, ..PLAIN });
     assert_eq!((at(&shot, 14, 21), at(&shot, 4, 21), at(&shot, 50, 2)), (0xff00_0000, RADAR, REST));
+    // In a car it is wider, x 1..15, y 27..35, and all of it goes along.
+    let wider = texture(&gpu, &textures, 0x400, PLANE, 28, |x, y| if (1..15).contains(&x) && (27..35).contains(&y) { RADAR } else { 0 });
+    pass.wanted = || Wanted { scale: 0.5, ..PLAIN };
+    let shot = drawn(&gpu, &mut pass, PLANE, DXGI_FORMAT_R8G8B8A8_UNORM, 0.0, &under, false, Some(&wider));
+    assert_eq!((at(&shot, 6, 33), at(&shot, 8, 33), at(&shot, 13, 33), at(&shot, 14, 27), at(&shot, 2, 27)), (RADAR, 0xff00_0000, 0xff00_0000, 0xff00_0000, 0xff00_0000));
     let said = gpu.complaints();
     assert!(said.is_empty(), "{}", said.join(" | "));
 }

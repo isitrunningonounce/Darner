@@ -53,7 +53,8 @@ float4 brought(float4 c, float white) {
 }
 
 // The radar and what belongs to it lie in this corner of the interface: left of the one, below the other.
-static const float2 CORNER = float2(0.2, 0.76);
+// It is widest in a car: a player's picture has its map end at 0.233, and the signs on its frame at 0.242 and from 0.752 down.
+static const float2 CORNER = float2(0.25, 0.74);
 
 bool in_corner(float2 p) {
     return p.x >= 0.0 && p.x < CORNER.x && p.y > CORNER.y;
