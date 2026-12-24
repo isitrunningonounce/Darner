@@ -27,11 +27,38 @@ pub struct KnownBuild {
     pub blake3: &'static str,
     /// Checked offsets for the button prompt hook.
     pub key_prompts: prompts::HookOffsets,
-    /// Spatial reflection and shadow denoisers replaced by DLSS Ray Reconstruction.
-    pub denoiser_filters: &'static [CodePatch],
+    /// What switches the reflections' own filters, which DLSS Ray Reconstruction replaces (0: off).
+    pub denoiser_filters: &'static [KeptValue],
     /// Temporal reflection and GI history, disabled only by DARNER_TITLE_DENOISERS=0.
     pub denoiser_histories: &'static [CodePatch],
+    /// What else DLSS Ray Reconstruction wants of the reflections: none of screen space, nothing of earlier frames. Each is one instruction inside eight
+    /// bytes on their own size, so it can be written while the title runs.
+    pub raw_reflections: &'static [CodePatch],
+    /// And a ray for each pixel: numbers of its presets, for the whole run.
+    pub full_reflections: &'static [CodePatch],
 }
+
+/// A value of the title's that we decide, with all its places that write it, and those that read it for that. Its frames only read it.
+#[derive(Debug, Clone, Copy)]
+pub struct KeptValue {
+    pub name: &'static str,
+    /// Where it lies, and how many bytes it has (1 or 4).
+    pub rva: usize,
+    pub bytes: usize,
+    pub places: &'static [Place],
+}
+
+/// An instruction that names its memory by the way from its own end: four bytes from `address` on.
+#[derive(Debug, Clone, Copy)]
+pub struct Place {
+    pub rva: usize,
+    pub expect: &'static [u8],
+    pub address: usize,
+}
+
+/// Three numbers of a reflections preset: one ray for four pixels, and one for each.
+const HALF_GRID: &[u8] = &[1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+const FULL_GRID: &[u8] = &[0; 12];
 
 /// Builds for which we have checked denoiser offsets.
 pub const KNOWN_BUILDS: &[KnownBuild] = &[KnownBuild {
@@ -45,17 +72,22 @@ pub const KNOWN_BUILDS: &[KnownBuild] = &[KnownBuild {
         class_lookup_entry: &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x60],
     },
     denoiser_filters: &[
-        CodePatch {
-            name: "reflections: spatial filter off",
-            rva: 0x15e_b674,
-            expect: &[0x0f, 0x97, 0x05, 0xdd, 0x28, 0x56, 0x05],
-            write: &[0xc6, 0x05, 0xdd, 0x28, 0x56, 0x05, 0x00],
+        KeptValue {
+            name: "reflections: spatial filter",
+            rva: 0x6b4_df58,
+            bytes: 1,
+            places: &[
+                // cmp byte [it], 0 (its value stands where the settings do not name one); seta byte [it]
+                Place { rva: 0x15e_b647, expect: &[0x80, 0x3d, 0x0a, 0x29, 0x56, 0x05, 0x00], address: 2 },
+                Place { rva: 0x15e_b674, expect: &[0x0f, 0x97, 0x05, 0xdd, 0x28, 0x56, 0x05], address: 3 },
+            ],
         },
-        CodePatch {
-            name: "reflections: blur count 0",
-            rva: 0x1ee_d726,
-            expect: &[0x8b, 0x8d, 0x38, 0x01, 0x00, 0x00],
-            write: &[0x31, 0xc9, 0x0f, 0x1f, 0x40, 0x00],
+        KeptValue {
+            name: "reflections: blur count",
+            rva: 0x6b4_e030,
+            bytes: 4,
+            // mov [it], ecx
+            places: &[Place { rva: 0x1ee_d73e, expect: &[0x89, 0x0d, 0xec, 0x08, 0xc6, 0x04], address: 2 }],
         },
     ],
     denoiser_histories: &[
@@ -84,6 +116,26 @@ pub const KNOWN_BUILDS: &[KnownBuild] = &[KnownBuild {
             write: &[0x0f, 0x1f, 0x00],
         },
     ],
+    raw_reflections: &[
+        CodePatch {
+            name: "reflections: nothing of earlier frames",
+            rva: 0x22_af09,
+            expect: &[0x0f, 0x84, 0x03, 0x01, 0x00, 0x00],
+            write: &[0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00],
+        },
+        CodePatch {
+            name: "reflections: none of screen space",
+            rva: 0x359_2879,
+            expect: &[0x0f, 0x93, 0xc0],
+            // xor rax, rax: one instruction, as what it replaces is (the engine sets its flags anew right behind).
+            write: &[0x48, 0x31, 0xc0],
+        },
+    ],
+    full_reflections: &[
+        CodePatch { name: "reflections: a ray for each pixel", rva: 0x6b4_d780, expect: HALF_GRID, write: FULL_GRID },
+        CodePatch { name: "reflections: a ray for each pixel (second)", rva: 0x6b4_d880, expect: HALF_GRID, write: FULL_GRID },
+        CodePatch { name: "reflections: a ray for each pixel (third)", rva: 0x6b4_d980, expect: HALF_GRID, write: FULL_GRID },
+    ],
 }];
 
 /// Looks up a build by the BLAKE3 hash of its executable.
@@ -100,9 +152,24 @@ mod tests {
     #[test]
     fn denoiser_patches_match_lengths() {
         for build in KNOWN_BUILDS {
-            for patch in build.denoiser_filters.iter().chain(build.denoiser_histories) {
+            for patch in build.denoiser_histories.iter().chain(build.raw_reflections).chain(build.full_reflections) {
                 assert!(!patch.write.is_empty(), "{}", patch.name);
                 assert_eq!(patch.expect.len(), patch.write.len(), "{}", patch.name);
+            }
+        }
+    }
+
+    #[test]
+    fn what_changes_during_play_can() {
+        for build in KNOWN_BUILDS {
+            for patch in build.raw_reflections {
+                assert!(patch.rva % 8 + patch.expect.len() <= 8, "{}", patch.name);
+            }
+            // Each place names the value it is listed for.
+            for (value, p) in build.denoiser_filters.iter().flat_map(|v| v.places.iter().map(move |p| (v, p))) {
+                let way = i32::from_le_bytes(p.expect[p.address..p.address + 4].try_into().unwrap());
+                assert_eq!((p.rva + p.expect.len()).wrapping_add_signed(way as isize), value.rva, "{} at {:#x}", value.name, p.rva);
+                assert!(value.rva.is_multiple_of(value.bytes), "{}", value.name);
             }
         }
     }

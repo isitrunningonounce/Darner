@@ -398,6 +398,7 @@ impl Renderer {
     /// The engine ended a frame. What is given back by the number of frames goes on if it counts ([`super::ends`]).
     pub(crate) fn frame(&self) {
         super::card::look();
+        rr::frame();
         if !self.ends.frame(Instant::now(), |when| self.lists.through(when)) {
             return;
         }
@@ -1069,6 +1070,31 @@ impl Recorder {
         }
     }
 
+    /// The bytes such an entry shows, whatever its kind: the title's address, and how many.
+    ///
+    /// # Safety
+    /// As [`Self::says`].
+    pub(super) unsafe fn bytes_said(&mut self, pipe: Pipe, slot: u8, entry: u32) -> Option<(u64, u64)> {
+        // SAFETY: the caller's.
+        unsafe {
+            let i = pipe.roots(self.ctx)?.table_at(slot)?;
+            let record = self.cell(usize::from(pipe != Pipe::Graphics), i, entry).record;
+            if record == 0 { None } else { self.r.views.bytes_shown(record) }
+        }
+    }
+
+    /// The structure for rays such an entry names (the card's address).
+    ///
+    /// # Safety
+    /// As [`Self::says`].
+    pub(super) unsafe fn structure_said(&mut self, pipe: Pipe, slot: u8, entry: u32) -> Option<u64> {
+        // SAFETY: the caller's.
+        unsafe {
+            let i = pipe.roots(self.ctx)?.table_at(slot)?;
+            self.structure_named(usize::from(pipe != Pipe::Graphics), i, entry)
+        }
+    }
+
     /// The programs of the last draw or dispatch: compute, vertex, pixel.
     pub(super) fn hashes(&self) -> [Option<u64>; 3] {
         self.program.as_ref().map_or([None; 3], |(_, p)| p.hashes())
@@ -1155,6 +1181,10 @@ impl Recorder {
             }
             if let Some(role) = role {
                 self.follow(&list, pipe, &made.plan, role);
+            }
+            if rr::on() {
+                self.even_out(pipe);
+                self.own_rays(pipe);
             }
         }
     }

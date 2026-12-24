@@ -316,6 +316,37 @@ pub unsafe fn patch(target: usize, old: &[u8], new: &[u8]) -> Result<(), DetourE
     Ok(())
 }
 
+/// The same for one instruction inside eight bytes on their own size, which
+/// are written at once: threads may run it meanwhile, and run the old one
+/// or the new one.
+///
+/// # Safety
+/// As [`patch`], but that the title may run. Nobody else writes into those
+/// eight bytes.
+pub unsafe fn swap(target: usize, old: &[u8], new: &[u8]) -> Result<(), DetourError> {
+    let (at, first) = (target & !7, target % 8);
+    if old.is_empty() || new.len() != old.len() || first + old.len() > 8 {
+        return Err(DetourError::Length(new.len()));
+    }
+    // SAFETY: mapped code, by contract, which stays executable throughout.
+    unsafe {
+        let whole = &*(at as *const std::sync::atomic::AtomicU64);
+        let mut bytes = whole.load(std::sync::atomic::Ordering::Acquire).to_le_bytes();
+        if bytes[first..first + old.len()] != *old {
+            return Err(DetourError::OtherCode(target));
+        }
+        bytes[first..first + new.len()].copy_from_slice(new);
+        let mut before = 0u32;
+        if VirtualProtect(at as *const _, 8, PAGE_EXECUTE_READWRITE, &mut before) == 0 {
+            return Err(DetourError::Protect(target));
+        }
+        whole.store(u64::from_le_bytes(bytes), std::sync::atomic::Ordering::Release);
+        VirtualProtect(at as *const _, 8, before, &mut before);
+        FlushInstructionCache(GetCurrentProcess(), at as *const _, 8);
+    }
+    Ok(())
+}
+
 /// Puts `stub` (position-independent code that ends in `ret` and leaves
 /// every register the title's code at `target` still needs) in a page of
 /// ours near `target` and writes a call to it over the instructions `old`
@@ -365,4 +396,49 @@ pub unsafe fn call_stub(target: usize, old: &[u8], stub: &[u8]) -> Result<(), De
     new[1..5].copy_from_slice(&to.to_le_bytes());
     // SAFETY: as this function's contract.
     unsafe { patch(target, old, &new) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One instruction is changed over and over while another thread runs it: it answers as the old one or the new one.
+    #[test]
+    fn an_instruction_is_swapped_while_it_runs() {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, VirtualAlloc};
+        // nop; mov eax, 5; ret
+        let code = [0x90, 0xB8, 5, 0, 0, 0, 0xC3];
+        // SAFETY: a page of our own, which stays.
+        let page = unsafe { VirtualAlloc(std::ptr::null(), 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE) } as usize;
+        assert_ne!(page, 0);
+        // SAFETY: it has room for them.
+        unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), page as *mut u8, code.len()) };
+        // SAFETY: the function just written.
+        let run: extern "system" fn() -> u32 = unsafe { std::mem::transmute(page) };
+        let (five, seven) = ([0xB8, 5, 0, 0, 0], [0xB8, 7, 0, 0, 0]);
+        let done = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            let runs = s.spawn(|| {
+                while !done.load(Relaxed) {
+                    assert!(matches!(run(), 5 | 7));
+                }
+            });
+            for _ in 0..500 {
+                // SAFETY: one whole instruction, within eight bytes.
+                unsafe {
+                    swap(page + 1, &five, &seven).unwrap();
+                    swap(page + 1, &seven, &five).unwrap();
+                }
+            }
+            done.store(true, Relaxed);
+            runs.join().unwrap();
+        });
+        assert_eq!(run(), 5);
+        // SAFETY: neither writes: other bytes, and out of the eight.
+        unsafe {
+            assert!(matches!(swap(page + 1, &seven, &five), Err(DetourError::OtherCode(_))));
+            assert!(matches!(swap(page + 4, &five, &seven), Err(DetourError::Length(_))));
+        }
+    }
 }

@@ -257,6 +257,8 @@ struct Asked {
     /// The one that takes the noise out of rays too ([`super::rr`]), and how many pictures in a row it made.
     rays: Option<Feature>,
     steady: u32,
+    /// The camera of the picture right before this one, if that was one with the rays.
+    before: Option<rr::View>,
     /// AMD's, if that is who does it ([`super::fsr`]).
     fsr: Option<fsr::Context>,
     refused: Option<([u32; 2], [u32; 2], u32)>,
@@ -648,7 +650,9 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
         done = (|| {
             if let Some(found) = &found {
                 let made = (|| {
-                    let guides = rr::guides(&renderer.device, list, found, render)?;
+                    let scale = [0x170, 0x174].map(|at| if number(at) == 0.0 { 1.0 } else { number(at) });
+                    let before = asked.before.take().filter(|_| !reset && asked.last == Some(true));
+                    let (guides, motion) = rr::guides(&renderer.device, list, found, render, &rr::Before { view: before.as_ref(), scale })?;
                     if asked.rays.is_none() {
                         asked.rays = Some(feature(ngx, asked.flags, list.as_raw(), most, output, auto_exposure, true)?);
                     }
@@ -657,6 +661,11 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                     let names = [c"DLSS.Input.DiffuseAlbedo", c"DLSS.Input.SpecularAlbedo", c"GBuffer.Normals", c"DLSSD.SpecularHitDistance"];
                     names.iter().zip(&guides).for_each(|(name, guide)| map.resource(name, guide.as_raw()));
                     map.resource(c"GBuffer.Roughness", std::ptr::null_mut());
+                    // (It takes how far the rays went, or how what they show moves.)
+                    map.resource(c"GBuffer.SpecularMvec", motion.as_ref().map_or(std::ptr::null_mut(), |m| m.as_raw()));
+                    if motion.is_some() {
+                        map.resource(c"DLSSD.SpecularHitDistance", std::ptr::null_mut());
+                    }
                     let (of_world, projection) = (found.view.of_world(), found.view.projection);
                     map.pointer(c"WorldToViewMatrix", of_world.as_ptr().cast());
                     map.pointer(c"ViewToClipMatrix", projection.as_ptr().cast());
@@ -666,6 +675,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                     Ok(()) => {
                         rr::made();
                         asked.last = Some(true);
+                        asked.before = found.exact.then_some(found.view);
                         asked.steady += 1;
                         // (It has done all of them for a while: the other gives its memory back.)
                         if asked.steady == 300 {

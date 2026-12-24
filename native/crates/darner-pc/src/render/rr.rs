@@ -19,11 +19,19 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 
 use super::engine::Pipe;
 use super::layouts::Bound;
-use super::passes::{Is, Pass, plain, texture, turn};
+use super::passes::{Is, Pass, Seen, plain, texture, turn};
 use super::recorder::{Recorder, Renderer};
 use super::records::Says;
 use super::textures::Tex;
 use crate::title::get;
+
+mod energy;
+mod filters;
+mod glass;
+mod motion;
+mod objects;
+mod own;
+mod water;
 
 static ASKED: AtomicBool = AtomicBool::new(false);
 static THERE: AtomicBool = AtomicBool::new(false);
@@ -34,6 +42,7 @@ pub(crate) fn ask(on: bool) {
     if ASKED.swap(on, Relaxed) != on {
         // (How it went the last time it was on says nothing of this time.)
         *held(&LAST) = None;
+        filters::used();
     }
 }
 
@@ -75,35 +84,11 @@ pub(super) fn on() -> bool {
     ASKED.load(Relaxed) && THERE.load(Relaxed) && !GIVEN_UP.load(Relaxed)
 }
 
-/// Has the engine leave its own filters for mirrored light off, which would smooth away what the model is to see. Only at the start.
-///
-/// # Safety
-/// The program of this build is mapped at `base` and nothing of it runs yet.
-pub(super) unsafe fn filters_off(base: usize) {
-    FILTERS.store(STAY, Relaxed);
-    let Some(build) = darner_game::identify(crate::title::BUILD) else { return };
-    let mut all = true;
-    for p in build.denoiser_filters {
-        // SAFETY: by contract; the bytes are compared.
-        match unsafe { darner_loader::patch(base + p.rva, p.expect, p.write) } {
-            Ok(()) => tracing::info!("Ray Reconstruction: the engine's {}", p.name),
-            Err(e) => {
-                all = false;
-                tracing::warn!("Ray Reconstruction: the engine's filter stays ({} at +{:#x}): {e}", p.name, p.rva);
-            }
-        }
-    }
-    if all {
-        FILTERS.store(OFF, Relaxed);
-    }
-}
+pub(super) use filters::{frame, off as filters_off};
+use filters::{BACK, OFF, STAY};
 
 // ---- What it does now ----------------------------------------------------------------------------------------------------------------------
 
-/// The engine's own filters for mirrored light in this run: nobody has touched them, they are off, or they could not be turned off.
-static FILTERS: AtomicU8 = AtomicU8::new(0);
-const OFF: u8 = 1;
-const STAY: u8 = 2;
 /// Why the library does not have it.
 static NOT_THERE: Mutex<Option<String>> = Mutex::new(None);
 /// How the last picture went that it was to make: made, or why not. Nothing: there was none since the player asked.
@@ -151,7 +136,8 @@ impl State {
         match k.last {
             Some(Err(why)) if k.given_up => State::Not(format!("given up until the next start: {why}")),
             _ if k.given_up => State::Not("given up until the next start".into()),
-            Some(Ok(())) if k.filters == OFF => State::Makes,
+            // (They go off again with the next frame.)
+            Some(Ok(())) if matches!(k.filters, OFF | BACK) => State::Makes,
             Some(Ok(())) => State::Filtered { next: k.filters != STAY },
             // (What it lacks then is missing because of that.)
             _ if !k.rays => State::Not("ray tracing is off".into()),
@@ -173,14 +159,24 @@ pub(crate) fn state() -> State {
         dlss: super::upscaler::is_dlss(),
         there: there(),
         rays: super::hooks::rays(),
-        filters: FILTERS.load(Relaxed),
+        filters: filters::now(),
         last: held(&LAST).clone(),
     })
 }
 
 /// The same in words, for the menu.
 pub(crate) fn status() -> String {
-    said(&state())
+    let state = state();
+    said(&state) + behind(&state, filters::now())
+}
+
+/// What the player has to know besides, once the engine's filters were off in this run.
+fn behind(state: &State, filters: u8) -> &'static str {
+    match state {
+        State::Off | State::Not(_) if filters == BACK => ". The game's own filters are back; for its reflections as they were, restart with it off",
+        State::Off | State::Not(_) if filters == OFF => ". The game's own filters come back in some seconds",
+        _ => "",
+    }
 }
 
 fn said(state: &State) -> String {
@@ -288,9 +284,14 @@ struct Told {
     surfaces: VecDeque<Surfaces>,
     cameras: VecDeque<Camera>,
     mirrored: VecDeque<Mirrored>,
+    glass: Option<glass::Glass>,
+    water: Option<water::Water>,
+    /// Whose the rays of water are.
+    whose_water: Option<(u64, Weak<Tex>)>,
 }
 
-static TOLD: Mutex<Told> = Mutex::new(Told { surfaces: VecDeque::new(), cameras: VecDeque::new(), mirrored: VecDeque::new() });
+static TOLD: Mutex<Told> =
+    Mutex::new(Told { surfaces: VecDeque::new(), cameras: VecDeque::new(), mirrored: VecDeque::new(), glass: None, water: None, whose_water: None });
 
 fn keep<T>(all: &mut VecDeque<T>, one: T) {
     if all.len() >= 32 {
@@ -335,6 +336,13 @@ impl Recorder {
     /// # Safety
     /// As [`Recorder::draw`], right behind it.
     pub(super) unsafe fn tell_of_rays(&mut self, pipe: Pipe) {
+        // SAFETY: the caller's.
+        unsafe {
+            self.rays_begin(pipe);
+            self.tell_of_glass(pipe);
+            self.tell_of_hits(pipe);
+            self.tell_of_water(pipe);
+        }
         let draw = pipe == Pipe::Graphics;
         let [compute, vertex, pixel] = self.hashes();
         // Where the camera's constants are, and where the rays' two textures are.
@@ -403,13 +411,23 @@ pub(super) struct Found {
     pub(super) view: View,
     surfaces: [Arc<Tex>; 3],
     mirrored: Option<[Arc<Tex>; 2]>,
+    /// What stands before the surfaces.
+    glass: Option<glass::Pane>,
+    water: Option<water::Sea>,
     depth: Arc<Tex>,
+    vectors: Arc<Tex>,
+    /// The camera is the one that moved this picture as it is, and not one of a frame beside it.
+    pub(super) exact: bool,
+    /// Where on the card what the mirrored rays hit is (0: nobody knows).
+    hits: u64,
+    /// The engine's rays are one for each pixel, and their words say what became of each ([`filters::raw`]).
+    raw: bool,
 }
 
 impl Found {
     /// All that is read of the engine's.
     pub(super) fn textures(&self) -> impl Iterator<Item = &Arc<Tex>> {
-        self.surfaces.iter().chain(self.mirrored.iter().flatten())
+        self.surfaces.iter().chain(self.mirrored.iter().flatten()).chain(self.glass.iter().flat_map(glass::Pane::textures)).chain(self.water.iter().flat_map(water::Sea::textures))
     }
 }
 
@@ -453,7 +471,32 @@ fn look(told: &Told, w: &Wanted, now: u64, used: bool) -> Result<Found, String> 
     } else if !used || WITHOUT.fetch_add(1, Relaxed) >= PATIENCE {
         return Err("how far mirrored light went is not found".into());
     }
-    Ok(Found { view, surfaces: textures, mirrored, depth: w.depth.clone() })
+    // (Neither costs the picture: it is made as if there was none.)
+    let glass = if mirrored.is_some() { glass::look(told, w.render, now).unwrap_or_else(|why| lacks("glass", &why)) } else { None };
+    let water = if mirrored.is_some() { water::look(told, w.render, now).unwrap_or_else(|why| lacks("water", &why)) } else { None };
+    let exact = view.moved(w.jitter, w.render);
+    Ok(Found { view, surfaces: textures, mirrored, glass, water, depth: w.depth.clone(), vectors: w.vectors.clone(), exact, hits: 0, raw: false })
+}
+
+/// One of the guides beyond the surfaces is not to be had: said once for each.
+fn lacks<T>(what: &'static str, why: &str) -> Option<T> {
+    static SAID: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+    let mut said = held(&SAID);
+    if !said.contains(&what) {
+        said.push(what);
+        tracing::warn!("Ray Reconstruction: goes without the guides of {what}: {why}");
+    }
+    None
+}
+
+/// The first picture that has one of them.
+fn has(what: &'static str) {
+    static SAID: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+    let mut said = held(&SAID);
+    if !said.contains(&what) {
+        said.push(what);
+        tracing::info!("Ray Reconstruction: knows of {what}");
+    }
 }
 
 static USED: AtomicU64 = AtomicU64::new(0);
@@ -461,7 +504,13 @@ static FAILED: AtomicU32 = AtomicU32::new(0);
 
 /// What there is for a picture; `None`: not enough, which the log says.
 pub(super) fn find(r: &Renderer, wanted: &Wanted) -> Option<Found> {
-    let found = look(&held(&TOLD), wanted, r.space.frames(), USED.load(Relaxed) != 0);
+    let mut found = look(&held(&TOLD), wanted, r.space.frames(), USED.load(Relaxed) != 0);
+    if let Ok(Found { mirrored: Some([_, whose]), hits, .. }) = &mut found {
+        *hits = objects::hits(r, whose, wanted.render).unwrap_or(0);
+    }
+    if let Ok(found) = &mut found {
+        found.raw = filters::raw();
+    }
     found.inspect_err(|why| without(why)).ok()
 }
 
@@ -478,6 +527,7 @@ fn without(why: &str) {
 /// It made a picture.
 pub(super) fn made() {
     *held(&LAST) = Some(Ok(()));
+    filters::used();
     FAILED.store(0, Relaxed);
     if USED.fetch_add(1, Relaxed) == 0 {
         tracing::info!("Ray Reconstruction: makes the pictures now");
@@ -505,8 +555,12 @@ pub(super) type Guides = [ID3D12Resource; 4];
 struct Made {
     pass: Option<Pass>,
     guides: Option<([u32; 2], Guides)>,
+    /// The depth the mirrored rays began at, as large as the guides.
+    reflector: Option<ID3D12Resource>,
+    /// How what is mirrored moves, as large.
+    motion: Option<ID3D12Resource>,
     /// Those that lists on their way may still use.
-    left: Vec<(Instant, Guides)>,
+    left: Vec<(Instant, Vec<ID3D12Resource>)>,
 }
 
 // SAFETY: D3D12's objects are free-threaded.
@@ -515,25 +569,35 @@ unsafe impl Send for Made {}
 static MADE: Mutex<Option<Made>> = Mutex::new(None);
 
 /// What the program is told: the size, which way it looks at a surface without a camera, and the camera.
-fn words(render: [u32; 2], view: &View, mirrored: bool) -> [u32; WORDS] {
+fn words(render: [u32; 2], view: &View, mirrored: bool, raw: bool) -> [u32; WORDS] {
     let mut w = [0; WORDS];
     w[..4].copy_from_slice(&[render[0], render[1], 0.5f32.to_bits(), 1]);
     for (row, axis) in view.back.iter().take(3).enumerate() {
         w[4 + 4 * row..7 + 4 * row].copy_from_slice(&[axis[0], axis[1], axis[2]].map(f32::to_bits));
     }
     let p = &view.projection;
-    (w[7], w[11], w[15]) = (p[0][0].to_bits(), p[1][1].to_bits(), mirrored.into());
+    (w[7], w[11], w[15]) = (p[0][0].to_bits(), p[1][1].to_bits(), u32::from(mirrored) | u32::from(mirrored && raw) << 1);
     (w[16], w[17]) = (p[3][2].to_bits(), p[2][2].to_bits());
     w
 }
 
-/// Records what makes the guides of what was found, whose textures are at home. The guides are too, before and after.
-pub(super) fn guides(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, found: &Found, render: [u32; 2]) -> Result<Guides, String> {
+/// The picture before the one that is made, for what moved since.
+pub(super) struct Before<'a> {
+    /// Its camera, if it was right before this one and made the same way.
+    pub(super) view: Option<&'a View>,
+    /// What DLSS multiplies the engine's movement by to have pixels.
+    pub(super) scale: [f32; 2],
+}
+
+/// Records what makes the guides of what was found, whose textures are at home. The guides are too, before and after. With them: how what is
+/// mirrored moves, if that is to be had.
+pub(super) fn guides(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, found: &Found, render: [u32; 2], before: &Before) -> Result<(Guides, Option<ID3D12Resource>), String> {
     let mut all = held(&MADE);
     let all = all.get_or_insert_default();
     all.left.retain(|(since, _)| since.elapsed() < Duration::from_secs(5));
     if all.guides.as_ref().is_some_and(|g| g.0 != render) {
-        all.left.extend(all.guides.take().map(|g| (Instant::now(), g.1)));
+        let old = all.guides.take().into_iter().flat_map(|g| g.1).chain(all.reflector.take()).chain(all.motion.take()).collect();
+        all.left.push((Instant::now(), old));
     }
     if all.guides.is_none() {
         let [a, b, c, d] = FORMATS.map(|f| texture(device, render, f));
@@ -541,6 +605,9 @@ pub(super) fn guides(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, f
     }
     if all.pass.is_none() {
         all.pass = Some(Pass::new(device, PROGRAM, WORDS as u32, 7, 4)?);
+    }
+    if found.glass.is_some() && all.reflector.is_none() {
+        all.reflector = Some(texture(device, render, glass::DEPTH)?);
     }
     let (Some(pass), Some((_, guides))) = (&mut all.pass, &all.guides) else { return Err("no guides".into()) };
     let seen = |t: &'_ Arc<Tex>, format: u32| t.view_format(format, false, 0).map(|f| DXGI_FORMAT(f as i32)).unwrap_or_else(|| plain(DXGI_FORMAT(t.format as i32)));
@@ -559,9 +626,55 @@ pub(super) fn guides(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, f
     ];
     let writes = [0, 1, 2, 3].map(|i| (&guides[i], FORMATS[i]));
     guides.iter().for_each(|g| turn(list, g, Is::Home, Is::Written));
-    pass.run(device, list, &words(render, &found.view, far.is_some()), &reads, &writes, render.map(|s| s.div_ceil(8)));
+    pass.run(device, list, &words(render, &found.view, far.is_some(), found.raw), &reads, &writes, render.map(|s| s.div_ceil(8)));
+    if let Some(sea) = &found.water {
+        guides.iter().for_each(|g| turn(list, g, Is::Written, Is::Written));
+        match water::record(device, list, sea, &found.view, (&found.depth.resource, DXGI_FORMAT(depth as i32)), guides, render) {
+            Ok(()) => has("water"),
+            Err(why) => _ = lacks::<()>("water", &why),
+        }
+    }
+    let mut behind_glass = None;
+    if let (Some(pane), Some(reflector)) = (&found.glass, &all.reflector) {
+        // (They are read again where glass stands.)
+        guides.iter().for_each(|g| turn(list, g, Is::Written, Is::Written));
+        turn(list, reflector, Is::Home, Is::Written);
+        let depth = (&found.depth.resource, DXGI_FORMAT(depth as i32));
+        match glass::record(device, list, pane, &found.view, depth, guides, reflector, render) {
+            Ok(()) => {
+                has("glass");
+                behind_glass = Some(reflector.clone());
+            }
+            Err(why) => _ = lacks::<()>("glass", &why),
+        }
+        turn(list, reflector, Is::Written, Is::Home);
+    }
     guides.iter().for_each(|g| turn(list, g, Is::Written, Is::Home));
-    Ok(guides.clone())
+    let guides = guides.clone();
+    let motion = if far.is_some() && found.exact { moves(device, list, found, render, before, &guides, behind_glass.as_ref(), all).unwrap_or_else(|why| lacks("how mirrored things move", &why)) } else { None };
+    Ok((guides, motion))
+}
+
+/// The last of them, behind the others.
+#[allow(clippy::too_many_arguments)]
+fn moves(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, found: &Found, render: [u32; 2], before: &Before, guides: &Guides, reflector: Option<&ID3D12Resource>, all: &mut Made) -> Result<Option<ID3D12Resource>, String> {
+    if all.motion.is_none() {
+        all.motion = Some(texture(device, render, motion::FORMAT)?);
+    }
+    let Some(to) = all.motion.clone() else { return Ok(None) };
+    let as_it_is = |t: &Tex| t.view_format(0, false, 0).map(|f| DXGI_FORMAT(f as i32)).ok_or("a texture cannot be read");
+    let depth = (&found.depth.resource, as_it_is(&found.depth)?);
+    let reflector = reflector.map_or(depth, |r| (r, glass::DEPTH));
+    let from = motion::From { reflector, depth, vectors: (&found.vectors.resource, as_it_is(&found.vectors)?), guides, hits: found.hits };
+    turn(list, &to, Is::Home, Is::Written);
+    let done = motion::record(device, list, &from, &found.view, before.view, before.scale, &to, render);
+    turn(list, &to, Is::Written, Is::Home);
+    done?;
+    has("how mirrored light moves");
+    if found.hits != 0 && before.view.is_some() {
+        has("how mirrored things move by themselves");
+    }
+    Ok(Some(to))
 }
 
 #[cfg(test)]

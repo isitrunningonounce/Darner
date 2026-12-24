@@ -13,6 +13,7 @@ cbuffer Constants : register(b0) {
     float3 up;
     float scale_y;
     float3 back;
+    // 1: how far mirrored light went is known. 2: with a ray for each pixel, whose words say what became of it (`sent`).
     uint hit;
     float depth_scale;
     float depth_bias;
@@ -62,6 +63,12 @@ float3 EnvBRDFApprox2(float3 SpecularColor, float alpha, float NoV) {
     float scale = dot(mul(M3, X.xy), Y.xy) * rcp(dot(mul(M4, X.xzw), Y.xyw));
     bias *= saturate(SpecularColor.g * 50);
     return mad(SpecularColor, max(0, scale), max(0, bias));
+}
+
+// Whether a ray of this picture went from here. Bit 29: the engine left it out for its budget. With a ray for each pixel bit 31 says that there
+// was one, and all bits that there was none.
+bool sent(uint word) {
+    return (word & 0x20000000) == 0 && ((hit & 2u) == 0 || (word & 0x80000000) != 0);
 }
 
 groupshared uint tile_need_halo;
@@ -119,14 +126,19 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 id : SV_D
                 z = depth_scale / (depth_in[id.xy] + depth_bias);
                 if (full && isfinite(z) && z > 0.0) {
                     uint packed_owner = owner_in[id.xy];
-                    bool traced = (packed_owner & 0x20000000) == 0;
-                    if (traced) {
+                    bool left_out = (hit & 2u) != 0 && packed_owner != 0xffffffff && (packed_owner & 0xa0000000) == 0xa0000000;
+                    if (sent(packed_owner)) {
                         float distance = hit_in[id.xy].x;
-                        if (isfinite(distance) && distance > 0.0 && distance < 65504.0 && any(normal_texel.rgb)) {
+                        if ((hit & 2u) != 0 && distance < 0.0) {
+                            // (It left the scene.)
+                            hit_distance = 65504.0;
+                        } else if (isfinite(distance) && distance > 0.0 && distance < 65504.0 && any(normal_texel.rgb)) {
                             hit_distance = distance;
                         } else {
                             need_halo = true;
                         }
+                    } else if (left_out) {
+                        need_halo = true;
                     }
                 }
             }
@@ -151,10 +163,10 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 id : SV_D
             float3 sn = 0.0;
             if (at.x >= 0 && at.y >= 0 && at.x < int(width) && at.y < int(height)) {
                 uint po = owner_in[at];
-                bool tr = (po & 0x20000000) == 0;
-                if (tr) {
+                if (sent(po)) {
                     float d = hit_in[at].x;
-                    if (isfinite(d) && d > 0.0 && d < 65504.0) {
+                    bool gone = (hit & 2u) != 0 && d < 0.0;
+                    if (gone || (isfinite(d) && d > 0.0 && d < 65504.0)) {
                         float oz = depth_scale / (depth_in[at] + depth_bias);
                         if (isfinite(oz) && oz > 0.0) {
                             float4 nt = normals_in[at];
@@ -162,7 +174,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 id : SV_D
                                 float3 on = oct24(nt.gba);
                                 float ol = dot(on, on);
                                 if (ol > 1e-12) {
-                                    sh = d;
+                                    sh = gone ? 65504.0 : d;
                                     sz = oz;
                                     sn = on * rsqrt(ol);
                                 }

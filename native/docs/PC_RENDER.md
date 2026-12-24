@@ -853,9 +853,38 @@ Ray Reconstruction wants `nvngx_dlssd.dll` beside `nvngx_dlss.dll`. Older fetche
 library has none and no folder has the file, the log and F1 say that it is missing. It needs the surfaces' colours, normals and roughness, how far mirrored light
 went, and the camera; all of those are the engine's, found by the formats of its targets and by a few of its programs. What is not found is said once
 (`Ray Reconstruction: a picture without it`), and DLSS makes that picture alone. It can be switched while the game runs, but the engine's own two
-filters of mirrored light are only left off if it is on at the start; without it their work is then missing until the next start.
+filters of mirrored light can only be left off if it is on at the start. With them goes what else keeps
+the model from seeing the rays themselves (`raw_reflections` in `darner-game`): light of earlier frames, rays of screen space, and one ray for four points. The
+engine's own budget still says how many of the points get a ray, but its passes for reflections work on four times as many, and up to four times the rays
+are traced where the budget allows it. The last of the engine's four presets has that grid by itself. What it costs is not measured.
+Once Ray Reconstruction is off, given up, DLSS is not the upscaler, or it made no picture for 300 frames, the filters and all of that are back from the next
+frame on (`rr/filters.rs`; the log: `the engine's own filters of reflections are back`), but for the finer grid, which stays until the game ends: F1 says so.
 What it does now stands beside its row in F1, with the reason if it does nothing (`rr::state`), and short behind the upscaler's name in F3: `+ RR`,
 `+ RR (RESTART)` (switched on during play, so the engine's filters run too), `NO RR`.
+
+What the model gets besides, each found by a program of the engine's and each by itself: what one of them lacks is said once, and the picture is made without it.
+
+* **As much mirrored light as there is** (`rr/energy.rs`, `rr_energy.hlsl`): the engine presses bright samples together before it takes their mean. Its resolve
+  without its filters writes them as they are, and their plain mean is brighter than the engine's picture. So right behind it each traced point's own sample is
+  scaled by its weight in that mean. Only with the engine's filters off. The log: `mirrored light is as bright as the engine makes it`, or `may be too bright`
+  and why.
+* **Each point's own ray in glass and water** (`rr/own.rs`, `rr_own.hlsl`): the engine's resolves of those take bits of the ray's word for which of four points
+  it went from. With a ray for each point they are 0, and three of four points get a neighbour's sample, so that what a window mirrors is blurred before the
+  model sees it. Right behind them each point with a ray gets its own sample. Only with the engine's filters off. The log: `glass and water mirror by each
+  point's own ray`, or `stays blurred` and why.
+* **Glass** (`rr/glass.rs`, `rr_glass.hlsl`): where the engine lays glass over the picture, the guides say how the glass mirrors, how it is turned, how rough it
+  is and how far its mirrored light went, in place of what lies behind it. The log: `knows of glass`.
+* **How far mirrored light went** (`guides.hlsl`): with a ray for each pixel, one that left the scene counts as far away, and a point the engine left out for its
+  budget takes the distance of a neighbour on the same surface. Without that both would move as the mirror itself does, and be smeared as the camera turns.
+* **How mirrored light moves** (`rr/motion.rs`, `rr_motion.hlsl`): where the mirrored thing was in the picture before, from how far the light went and both
+  cameras. DLSS gets that in place of the distance. Only with a camera that fits the picture exactly, and a picture of Ray Reconstruction right before.
+* **How mirrored things move by themselves** (`rr/objects.rs`, `rr_objects.hlsl`): the ray's hit names an instance of the scene it was traced in; where that
+  instance stood in the scene before is added to the above. The last four scenes are kept for it, on the card.
+* **Water** (`rr/water.rs`, `rr_water.hlsl`): the same guides as for glass, for its surface. Glass before water goes over it. The log: `knows of water`.
+
+Not here, though Classic has it: the smudges of glass, how many rays a point gets by how far away or rough it is, and a longer cycle of samples.
+Classic changes the engine's own programs for those as it translates them; here they run as they are, and each would need a program of ours in place of the
+engine's.
 
 ## Frame Warp
 
@@ -880,5 +909,5 @@ first one, and with the figures how many there were and how it stands. Nobody ha
 * Frame generation by FSR or XeSS: cards without DLSS's have none.
 * Frame generation through Streamline has not been seen in the game yet.
 * HDR and Reflex are there, but only their parts are tested: nobody has yet seen the game run with them.
-* What Darner tells Ray Reconstruction besides: water, glass, how mirrored things move, colours before what is seen through.
+* What Darner tells Ray Reconstruction besides: smudges of glass, colours before what is seen through.
 * HDR on a screen that has it: only the shader is tested, and the engine is told that there is none.
