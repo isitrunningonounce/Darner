@@ -446,13 +446,15 @@ thread_local! {
 /// the host those counts; any other, and every one with `0`, the declared maxima
 /// ([`meshexact`]). The console draws the program's counts alone, so the picture is the same.
 /// Part of the translation: the shader cache keys on it ([`crate::SWITCHES`]).
+/// Not in the pack's programs ([`lean`]): with the maxima, said at the start, they can run in groups of one host wave
+/// (`bitcode::opt::lean`, `lean_fold_mesh`), which counts known halfway through rule out.
 pub(crate) fn mesh_exact() -> bool {
     #[cfg(test)]
     if let Some(on) = TEST_MESH_EXACT.get() {
         return on;
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| on_by_default(std::env::var("DARNER_MESH_EXACT").ok().as_deref()))
+    !lean() && *ON.get_or_init(|| on_by_default(std::env::var("DARNER_MESH_EXACT").ok().as_deref()))
 }
 
 /// `DARNER_SHADER_NONUNIFORM_HELPER` (#1118): whether a pixel program's heap handle whose

@@ -966,6 +966,16 @@ impl Shader {
         self.op(block, "discard", Attr::NoUnwind, self.t.void, 82, &[kill]);
     }
 
+    /// A mesh program of up to 128 threads and triangles as one of 32 threads, for a host of 32-lane waves, where it can be
+    /// (`bitcode::opt::lean`, `lean_fold_mesh`).
+    fn fold_mesh(&mut self) {
+        let (Some(mesh), Some([threads @ (64 | 96 | 128), 1, 1])) = (self.mesh, self.threads) else { return };
+        let alone = mesh.topology == 2 && self.lds_dwords == 0 && self.lds.is_none() && self.wave_size.is_none_or(|w| w == 32);
+        if super::lower::host_uses_wave32() && alone && self.m.lean_fold_mesh(threads / 32, self.t.i32) {
+            self.threads = Some([32, 1, 1]);
+        }
+    }
+
     /// The finished container.
     pub fn finish(mut self) -> Vec<u8> {
         if self.read_alone {
@@ -1020,6 +1030,9 @@ impl Shader {
             if super::lean() && passes & super::bitcode::opt::NARROW != 0 {
                 self.m.drop_idle_wraps();
                 self.m.share_address_bounds();
+            }
+            if super::lean() {
+                self.fold_mesh();
             }
             let used = self.m.usage();
             // (A skip is a wave operation the lowering knew nothing of.)

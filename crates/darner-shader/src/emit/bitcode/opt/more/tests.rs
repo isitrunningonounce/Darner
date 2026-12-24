@@ -71,7 +71,7 @@ fn calls_reached(m: &Module, name: &str) -> usize {
 
 /// Runs `m` on `inputs`: the stores it makes, in order (and how it ended). Reads a value
 /// before its definition ran: a panic.
-fn run(m: &Module, inputs: &[u32]) -> Vec<(String, Vec<u64>)> {
+pub(in super::super) fn run(m: &Module, inputs: &[u32]) -> Vec<(String, Vec<u64>)> {
     let mut vals: Vec<Option<u64>> = vec![None; m.insts.len()];
     let mut memory = [0u64; 16];
     let mut trace = Vec::new();
@@ -188,7 +188,15 @@ fn run(m: &Module, inputs: &[u32]) -> Vec<(String, Vec<u64>)> {
                     let name = m.funcs[*f as usize].name.as_str();
                     match name {
                         "dx.op.loadInput.i32" => u64::from(inputs[(a[0] ^ a[1]) as usize % inputs.len()]),
-                        "dx.op.binary.i32" => a[0].min(a[1]),
+                        // (with a code: what a pass made; without: the generator's own)
+                        "dx.op.binary.i32" => match a[..] {
+                            [37, x, y] => signed(32, x).max(signed(32, y)) as u64 & mask(32),
+                            [38, x, y] => signed(32, x).min(signed(32, y)) as u64 & mask(32),
+                            [39, x, y] => x.max(y),
+                            [40, x, y] => x.min(y),
+                            [x, y] => x.min(y),
+                            _ => panic!("a binary call {a:?}"),
+                        },
                         "dx.op.cbufferLoadLegacy.i32" => {
                             u64::from(inputs[a[0] as usize % inputs.len()].rotate_left(a[1] as u32 & 31))
                         }
@@ -446,7 +454,7 @@ impl Gen {
     }
 }
 
-fn random_program(seed: u64) -> Module {
+pub(in super::super) fn random_program(seed: u64) -> Module {
     let mut k = kit();
     let i32t = k.m.int(32);
     let fty = k.m.func_ty(i32t, vec![i32t, i32t]);

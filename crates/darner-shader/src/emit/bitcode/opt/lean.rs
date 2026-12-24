@@ -66,6 +66,9 @@ use crate::emit::shader::{
 };
 
 mod guarded;
+mod mesh;
+#[cfg(test)]
+mod tests;
 
 const PROMOTED_SRV_BASE: u8 = 128;
 
