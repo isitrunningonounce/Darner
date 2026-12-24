@@ -18,6 +18,7 @@ mod hooks;
 mod host_name;
 mod hud_virtual;
 mod inspect;
+mod instance_list;
 mod mips;
 mod mods;
 mod offline_store;

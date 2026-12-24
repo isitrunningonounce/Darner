@@ -1316,6 +1316,48 @@ pub struct RecordRoom {
     pub none: usize,
 }
 
+/// The title's list of the objects a frame sees (`darner-pc`
+/// `engine/instance_list.rs`): a fixed array of 32-byte records with the
+/// pointer to the next free one right behind the last, and the array of the
+/// batches they came in, with its count right behind it. The setup at
+/// `+0x80D5C3` writes both capacities (47,500 and 5,500) into the scan's
+/// settings, but neither function here reads them.
+#[derive(Debug, Clone, Copy)]
+pub struct InstanceList {
+    /// `(object) -> record`: adds one record (`lock xadd [next], 20h`). Its
+    /// two callers drop the result.
+    pub add: Function,
+    /// `(job, batch)`: adds what one visibility job found, up to 320 records
+    /// that lie at `batch + 10h`, their count (u32) at `batch + 4`. The job's
+    /// first word is the scan's settings.
+    pub add_batch: Function,
+    /// In the scan's settings: the address of the next-record pointer of the
+    /// list the batch goes to.
+    pub scan_next_at: usize,
+    /// Offsets in the image of the records and of the next-record pointer.
+    pub records: usize,
+    pub next: usize,
+    /// Offsets in the image of the batches (16 bytes each: address, count)
+    /// and of their u32 count.
+    pub batches: usize,
+    pub batches_used: usize,
+}
+
+impl InstanceList {
+    /// One record's size in bytes.
+    pub const RECORD: usize = 32;
+
+    /// How many records the list has room for.
+    pub const fn most_records(&self) -> usize {
+        (self.next - self.records) / Self::RECORD
+    }
+
+    /// How many batches it has room for.
+    pub const fn most_batches(&self) -> usize {
+        (self.batches_used - self.batches) / 16
+    }
+}
+
 /// The hooks of one build.
 #[derive(Debug, Clone, Copy)]
 pub struct Hooks {
@@ -1415,6 +1457,8 @@ pub struct Hooks {
     pub record_set_guard: Option<RecordSetGuard>,
     /// Where the pool of 48-byte records gets more room.
     pub record_room: Option<RecordRoom>,
+    /// The guard of the list of visible objects (`darner-pc` `engine/instance_list.rs`).
+    pub instance_list: Option<InstanceList>,
     pub weather: Option<Weather>,
     /// 12-20. The transient page allocator aligns down from the pool's
     /// base and gets a new page when one fills. The frame heaps align
@@ -2252,6 +2296,17 @@ const HOOKS: &[Hooks] = &[Hooks {
         taken: Function { rva: 0x4F3_FC06, entry: &[0x89, 0x06, 0x48, 0x89, 0xF8], rip_relative: &[] },
         none: 0x6BA_7C30,
     }),
+    instance_list: Some(InstanceList {
+        // push rsi, rdi, rbx; mov eax, 20h.
+        add: Function { rva: 0x25E_6310, entry: &[0x56, 0x57, 0x53, 0xB8, 0x20, 0x00, 0x00, 0x00], rip_relative: &[] },
+        // push rsi, rdi, rbx; sub rsp, 20h.
+        add_batch: Function { rva: 0x4F2_AAD0, entry: &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20], rip_relative: &[] },
+        scan_next_at: 0x2_8578,
+        records: 0x940_BFF0,
+        next: 0x957_F170,
+        batches: 0x93F_6820,
+        batches_used: 0x940_BFE0,
+    }),
     // ja +326h becomes nops (fast mouse turns keep full motion vectors).
     turn_limit: Some(Load { rva: 0x87_52D4, old: &[0x0F, 0x87, 0x26, 0x03, 0, 0], new: &[0x90; 6] }),
     weather: Some(Weather {
@@ -2675,6 +2730,18 @@ mod tests {
         assert_eq!(r.kill.bytes[0xE], 0x75);
         assert_eq!(r.kill.rva + 0x10 + r.kill.bytes[0xF] as usize, r.kill_release.rva);
         assert!(r.pusher.rip_relative.is_empty() && (5..=19).contains(&r.pusher.entry.len()));
+    }
+
+    /// The room of the list of visible objects, from its places, is what the
+    /// title's setup writes into the scan's settings.
+    #[test]
+    fn the_instance_list_has_the_titles_capacities() {
+        let l = hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
+            .and_then(|h| h.instance_list)
+            .expect("the build's entry");
+        assert_eq!((l.most_records(), l.most_batches()), (0xB98C, 0x157C));
+        assert_eq!((l.next - l.records) % InstanceList::RECORD, 0);
+        assert_eq!((l.next % 8, l.batches_used % 4), (0, 0));
     }
 
     /// The turn limit is one `ja rel32` made nops of the same length: the way

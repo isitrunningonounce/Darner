@@ -12,6 +12,7 @@ pub mod crowds;
 pub mod cutscene_bars;
 pub mod effects;
 pub mod first_person;
+mod instance_list;
 pub(crate) mod jobs;
 pub(crate) mod order;
 pub mod rain;
@@ -92,9 +93,10 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         weathers::install(base)?;
     }
     cutscene_bars::install(base);
-    // (Two ends of the game Darner's players met, kept from happening.)
+    // (Ends of the game players met, kept from happening.)
     record_guard::install(crate::title::BUILD, base);
     record_room::install(crate::title::BUILD, base);
+    instance_list::install(crate::title::BUILD, base);
     // (These two only if they are asked for: `DARNER_WEATHER_FIX=1`, `DARNER_RAIN_FIX=1` or the setting.)
     weather::install(base);
     rain::install(base, weather::installed());

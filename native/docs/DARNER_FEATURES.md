@@ -15,6 +15,7 @@ tests pass, not that it was seen in the game. What other branches bring is named
 | Sound: other endpoint, mix unlock | there | `darner-sound` |
 | Range allocator race, turn limit | there | `engine/ranges.rs`, `small.rs` |
 | Record set guard, record pool room, script call on a gone object | there | added here |
+| List of visible objects kept within its room | there | added here; not seen in the game yet |
 | Achievements: kept, notice, list in the menu | there | added here; not seen in the game yet |
 | Achievements: pictures, page, pins, pause menu entries | there | added here; not seen in the game yet |
 | Screenshot key (F12 or controls.ini's) | there | added here; not seen in the game yet. The menu's folder choice: `screenshot::set_folder`, for nat-menu's row; the pad's button is nat-keys' |
