@@ -134,24 +134,26 @@ impl Lanes {
         self.waiting[lane].extend(reads);
     }
 
+    #[cfg(test)]
     fn next(&mut self) -> Option<Underway> {
-        self.next_from(URGENT)
+        self.take().map(|(_, next)| next)
     }
 
-    /// The next one for a helper, if so many wait that it is wanted. (What plays next is never left to one: it may stand back while it unpacks.)
-    fn next_for_help(&mut self, from: usize) -> Option<Underway> {
-        (self.waiting() >= from).then(|| self.next_from(SOON)).flatten()
+    /// The next one for a helper and how urgent it is, if so many wait that it is wanted. (Urgent ones too: the engine marks nearly all of its reads
+    /// so. While they were left out, no helper did a read in any of 38 play logs, with up to 1979 waiting and the longest wait 5.8 s.)
+    fn next_for_help(&mut self, from: usize) -> Option<(usize, Underway)> {
+        (self.waiting() >= from).then(|| self.take()).flatten()
     }
 
     fn waiting(&self) -> usize {
         self.waiting.iter().map(VecDeque::len).sum()
     }
 
-    fn next_from(&mut self, first: usize) -> Option<Underway> {
-        let lane = (first..3).filter(|&lane| !self.waiting[lane].is_empty()).min_by_key(|&lane| self.paid[lane])?;
+    fn take(&mut self) -> Option<(usize, Underway)> {
+        let lane = (0..3).filter(|&lane| !self.waiting[lane].is_empty()).min_by_key(|&lane| self.paid[lane])?;
         let next = self.waiting[lane].pop_front()?;
         self.paid[lane] += next.cost() * Self::PRICE[lane];
-        Some(next)
+        Some((lane, next))
     }
 }
 
@@ -237,7 +239,7 @@ struct Room {
 /// How high our threads stand but while they unpack. Where the processor is full the game's threads have all of it that they want (on few threads
 /// they are above normal, `threads.rs`), and one that waited for the drive does not get back to work: a read took 1 to 1.7 ms instead of 0.1 in a
 /// player's log. So ours stand beside them for reading, which is mostly waiting, and for what others wait for. Unpacking is work, and is done
-/// behind them, the helpers' behind everybody's.
+/// behind them, the helpers' behind everybody's unless the read is urgent.
 const READS_AT: THREAD_PRIORITY = THREAD_PRIORITY_ABOVE_NORMAL;
 
 fn stand(at: THREAD_PRIORITY) {
@@ -323,12 +325,12 @@ impl Reads {
     /// What each thread does. `helps`: only when many reads wait.
     fn work(&self, helps: bool) {
         stand(READS_AT);
-        let mut room = Room { unpacks_at: Some(if helps { THREAD_PRIORITY_BELOW_NORMAL } else { THREAD_PRIORITY_NORMAL }), ..Room::default() };
+        let mut room = Room { unpacks_at: Some(THREAD_PRIORITY_NORMAL), ..Room::default() };
         loop {
-            let next = {
+            let (lane, next) = {
                 let mut lanes = lock(&self.lanes);
                 loop {
-                    let next = if helps { lanes.next_for_help(self.help_from) } else { lanes.next() };
+                    let next = if helps { lanes.next_for_help(self.help_from) } else { lanes.take() };
                     if let Some(next) = next {
                         break next;
                     }
@@ -338,6 +340,8 @@ impl Reads {
             };
             self.counts.waited.fetch_max(next.since.elapsed().as_micros() as u64, Relaxed);
             self.counts.helped.fetch_add(u64::from(helps), Relaxed);
+            // (What plays next does not stand behind the game's threads, whoever does it.)
+            room.unpacks_at = Some(if helps && lane != URGENT { THREAD_PRIORITY_BELOW_NORMAL } else { THREAD_PRIORITY_NORMAL });
             self.finish(next, &mut room);
         }
     }

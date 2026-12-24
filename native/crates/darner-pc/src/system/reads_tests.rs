@@ -39,7 +39,7 @@ fn every_kind_gets_its_share() {
     assert!(first.iter().filter(|&&lane| lane == URGENT).count() >= 10 && first.contains(&SOMETIME) || first.iter().all(|&lane| lane == URGENT), "{first:?}");
 }
 
-/// The helpers come when many reads wait, and never for what plays next.
+/// The helpers come when many reads wait, for what plays next as well, and are told how urgent it is.
 #[test]
 fn helpers_come_when_many_wait() {
     let mut lanes = Lanes::default();
@@ -55,7 +55,8 @@ fn helpers_come_when_many_wait() {
     assert!(lanes.next_for_help(12).is_some() && lanes.next_for_help(12).is_some() && lanes.next_for_help(12).is_none());
     while lanes.next().is_some() {}
     add(&mut lanes, URGENT, 40);
-    assert!(lanes.next_for_help(12).is_none() && lanes.waiting() == 40);
+    assert!((0..29).all(|_| lanes.next_for_help(12).is_some_and(|(lane, _)| lane == URGENT)));
+    assert!(lanes.next_for_help(12).is_none() && lanes.waiting() == 11);
 }
 
 #[test]
