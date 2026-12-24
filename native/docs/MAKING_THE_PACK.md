@@ -154,7 +154,7 @@ After that, 200 programs of each kind chosen at random; the pack of the step bef
 | g-buffer pixel | 3,490 / 3,836 / 3,517 | 18.9 / 37.9 / 17.3 |
 | other pixel | 2,016 / 2,245 / 2,041 | 9.0 / 25.2 / 8.7 |
 | vertex | 1,205 / 1,340 / 1,306 | 9.2 / 10.2 / 8.9 |
-| mesh | 1,550 / 1,861 / 1,781 | 12.0 / 15.8 / 12.0 |
+| mesh, now also in groups of 32 threads | 1,550 / 1,861 / 1,774 | 12.0 / 15.8 / 12.0 |
 | compute | 7,591 / 8,650 / 8,095 | 23.6 / 69.5 / 20.2 |
 
 Not measured: what each is worth on the card, and whether the first shows as bright or black dots (an infinity read from memory is not seen).
