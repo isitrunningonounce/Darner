@@ -232,7 +232,7 @@ unsafe fn pad_haptics_group(base: usize) -> Option<usize> {
 /// In front of the mixer's per-group output step.
 unsafe extern "system" fn output_step(group: usize) -> usize {
     let feedback = crate::Feedback::current();
-    if feedback.enabled() && ACTIVE.load(Ordering::Relaxed) && crate::frame::focused() {
+    if feedback.enabled() && ACTIVE.load(Ordering::Relaxed) {
         let base = IMAGE.load(Ordering::Relaxed);
         // SAFETY: the title's group, on its mixer thread, after the frame's mix and effects.
         unsafe {

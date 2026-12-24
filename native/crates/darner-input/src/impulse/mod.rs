@@ -191,13 +191,13 @@ fn output() {
     DRIVING.store(false, Ordering::Release);
 }
 
-/// The motors now. The triggers rest while another window is in front, and with the game's own strength at zero, as the grips do.
+/// The motors now. The triggers rest while something of ours has the pad, and with the game's own strength at zero, as the grips do.
 fn levels(now: u64) -> GamepadVibration {
     let (low, high, lt, rt) = if test_mode() {
         test_levels(now)
     } else {
         let (low, high) = GRIP.lock().unwrap_or_else(PoisonError::into_inner).speeds();
-        let heard = frame::is_the_games() && Feedback::current().enabled() && now.saturating_sub(VEHICLE_AT.load(Ordering::Relaxed)) < STALE_MS;
+        let heard = frame::pads_are_the_games() && Feedback::current().enabled() && now.saturating_sub(VEHICLE_AT.load(Ordering::Relaxed)) < STALE_MS;
         let (lt, rt) = if heard { (load(&VEHICLE_LT), load(&VEHICLE_RT)) } else { (0.0, 0.0) };
         (f32::from(low) / 65535.0, f32::from(high) / 65535.0, lt, rt)
     };

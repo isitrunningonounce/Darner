@@ -20,6 +20,8 @@ use crate::{Asked, Look, flight, menumouse, mnk, pads, playstation, pointer, rum
 static FOCUSED: AtomicBool = AtomicBool::new(true);
 /// ... and nothing of ours has the input.
 static THE_GAMES: AtomicBool = AtomicBool::new(false);
+/// Nothing of ours has the pads. They are the game's behind another program's window too, as in Classic; keys and mouse are not.
+static PADS_THE_GAMES: AtomicBool = AtomicBool::new(false);
 /// When the player last did something in the game's window: milliseconds by [`clock`] and one (0: nothing yet).
 static TOUCHED: AtomicU64 = AtomicU64::new(0);
 
@@ -48,16 +50,26 @@ pub(crate) fn is_the_games() -> bool {
     THE_GAMES.load(Relaxed)
 }
 
+/// Whether the pads are the game's in this frame, whichever window is in front.
+pub(crate) fn pads_are_the_games() -> bool {
+    PADS_THE_GAMES.load(Relaxed)
+}
+
 fn clock() -> u64 {
     static BEGAN: OnceLock<Instant> = OnceLock::new();
     BEGAN.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
-/// The player did something just now; it counts if the game's window is in front, for the game or for a panel of ours.
+/// The player did something with the keys or the mouse just now; it counts if the game's window is in front, for the game or for a panel of ours.
 pub(crate) fn touched() {
     if focused() {
-        TOUCHED.store(clock() + 1, Relaxed);
+        touched_a_pad();
     }
+}
+
+/// The same with a pad, which counts behind other windows too.
+fn touched_a_pad() {
+    TOUCHED.store(clock() + 1, Relaxed);
 }
 
 pub(crate) fn untouched_for() -> Option<Duration> {
@@ -65,11 +77,11 @@ pub(crate) fn untouched_for() -> Option<Duration> {
     (at != 0).then(|| Duration::from_millis((clock() + 1).saturating_sub(at)))
 }
 
-/// Something is pressed now: a key or a button of the mouse in the game's window, or an Xbox pad. Then it was touched.
+/// Something is pressed now: a key or a button of the mouse in the game's window, or an Xbox pad wherever. Then it was touched.
 pub(crate) fn stirs() -> bool {
-    let stirs = keys::window().is_some() && (!keys::down().is_empty() || crate::xinput::pressed());
+    let stirs = keys::window().is_some() && !keys::down().is_empty() || !pads::left_out() && crate::xinput::pressed();
     if stirs {
-        touched();
+        touched_a_pad();
     }
     stirs
 }
@@ -170,13 +182,13 @@ impl Reader {
     }
 
     /// The pads' part of a frame, after the Xbox pads were read; `read` reads the PlayStation pads.
-    fn pads(&mut self, mode: playstation::Mode, focused: bool, now: u64, read: impl FnOnce(&mut Vec<(u64, PadState)>)) -> Pads {
+    fn pads(&mut self, mode: playstation::Mode, wanted: bool, now: u64, read: impl FnOnce(&mut Vec<(u64, PadState)>)) -> Pads {
         self.auto.sample(mode, &self.pads, now, &mut self.reports, read);
         let mut pads = self.pads;
-        if focused {
+        if wanted {
             self.auto.motor_targets(mode, &pads, &self.reports, &mut self.motors);
         } else {
-            // Everything is let go, and no motor turns, until the player is back.
+            // The player wants no pads: everything is let go, and no motor turns.
             pads.fill(None);
             self.reports.clear();
             self.motors.clear();
@@ -227,6 +239,7 @@ pub(crate) fn next() -> Keys {
     let (out, (made, world)) = (crate::held_out(), crate::progress());
     FOCUSED.store(focused, Relaxed);
     THE_GAMES.store(focused && !out, Relaxed);
+    PADS_THE_GAMES.store(!out, Relaxed);
 
     let mut guard = lock(&READER);
     let reader = guard.get_or_insert_with(|| Reader::new(None));
@@ -235,7 +248,7 @@ pub(crate) fn next() -> Keys {
     }
     reader.pads = pads::read(&mut reader.xbox);
     let now = reader.began.elapsed().as_micros() as u64;
-    let Pads { all, used } = reader.pads(playstation::mode(), focused && !pads::left_out(), now, playstation::pads_into);
+    let Pads { all, used } = reader.pads(playstation::mode(), !pads::left_out(), now, playstation::pads_into);
     rumble::route(&reader.motors);
     let (all, asked) = reader.asks(out, all, Instant::now());
     *lock(&PADS_NOW) = all;
@@ -258,7 +271,7 @@ pub(crate) fn next() -> Keys {
     let down = if focused { keys::down() } else { Keys::default() };
     // (Fingers only: the script's presses are not in `used`, and those a scene makes come as messages of the window's.)
     if used.is_some() || !down.is_empty() {
-        touched();
+        touched_a_pad();
     }
     pointer::frame(window, out, reader.out, used.is_some());
     let passed = reader.keys.pass(out, flight::keys(out, down));
@@ -287,6 +300,7 @@ pub(crate) fn next() -> Keys {
             reader.out = true;
             keys::forget_all();
             THE_GAMES.store(false, Relaxed);
+            PADS_THE_GAMES.store(false, Relaxed);
         }
         Look::Menu => pad.buttons |= MENU,
     }
@@ -302,6 +316,7 @@ pub(crate) fn next() -> Keys {
 /// The frame could not be read: nothing is pressed in it.
 pub(crate) fn nothing() -> Keys {
     THE_GAMES.store(false, Relaxed);
+    PADS_THE_GAMES.store(false, Relaxed);
     lock(&SHOWN).next(PadState::REST);
     Keys::default()
 }
@@ -336,7 +351,10 @@ mod tests {
         FOCUSED.store(false, Relaxed);
         touched();
         let later = untouched_for().expect("a touch");
+        touched_a_pad();
+        let with_a_pad = untouched_for().expect("a touch");
         FOCUSED.store(true, Relaxed);
+        assert!(with_a_pad < later, "a pad counts behind another window: {with_a_pad:?}, {later:?}");
         assert!(at_once < Duration::from_secs(5) && later >= at_once + Duration::from_millis(25), "{at_once:?}, {later:?}");
     }
 
@@ -381,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn without_the_focus_everything_is_let_go_and_no_motor_turns() {
+    fn without_pads_everything_is_let_go_and_no_motor_turns() {
         for mode in [Mode::Auto, Mode::Native, Mode::Both, Mode::Off] {
             let mut reader = Reader::new(None);
             let frame = |reader: &mut Reader, focused, now| {

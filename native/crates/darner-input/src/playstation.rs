@@ -369,10 +369,9 @@ fn side_intensity(row: TriggerRow) -> Intensity {
 }
 
 /// The effects to send: the title's own (from the hook), scaled by
-/// [`set_trigger_strength`]. None while another program's window is in front.
+/// [`set_trigger_strength`]. Behind another program's window too, as the pad is read there.
 pub(super) fn triggers() -> Triggers {
     if RELEASING.load(std::sync::atomic::Ordering::Acquire)
-        || !crate::frame::focused()
         || !crate::Feedback::current().enabled()
         || !enabled()
     {
