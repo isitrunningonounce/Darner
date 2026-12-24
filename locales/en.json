@@ -737,7 +737,7 @@
         "look.start.lmb_melee.label": "Unarmed left click",
         "look.start.lmb_melee.about": "On foot and unarmed, B or X replaces the normal left-click trigger. X + RT sends both. Requires game build 1.0.2.1.",
         "look.start.map_key_speed.label": "Map key speed",
-        "look.start.mfg_unlocker.about": "Enables the built-in multi-frame generation unlocker (2x to 6x on RTX 40/50) and loads an external mfg\\ DLL if present (RTX 30/20, needs NVIDIA Streamline's files in the streamline folder).",
+        "look.start.mfg_unlocker.about": "Enables the built-in multi-frame generation unlocker (2x to 6x on RTX 40/50) and loads an external DLL from the mfg folder if present (RTX 30/20). That DLL is only used while frame generation goes through Streamline and Streamline's files are in the streamline folder.",
         "look.start.mfg_unlocker.label": "MFG UNLOCKER (MOD, RTX 20/30/40)",
         "look.start.aniso.about": "Keeps textures sharp when seen at a steep angle (roads, decals, floors). Off keeps the title's own filtering; 2x to 16x set the least strength used. Costs a little GPU time at 16x. Takes effect at once for the samplers made from then on.",
         "look.start.aniso.label": "Anisotropic filtering",

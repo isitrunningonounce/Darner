@@ -197,8 +197,7 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
     let around = |run: &mut Command| -> Result<()> {
         run.current_dir(folder)
             .env("DARNER_GAME_DIR", game.parent().context("the game's folder")?)
-            .env("DARNER_DATA_DIR", &config.data_dir)
-            .env("DARNER_CACHE_DIR", &config.cache_dir);
+            .envs(folders([&config.data_dir, &config.cache_dir], darner_core::folders::outside));
         let models = beside.join("dlss");
         if std::env::var_os("DARNER_DLSS_PATH").is_none() && models.is_dir() {
             run.env("DARNER_DLSS_PATH", models);
@@ -264,6 +263,21 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
         }
     }
     Ok(Start::Over)
+}
+
+/// The player's data and the cache as the game's program is told them. Where nobody set them in Windows (`outside`), they are marked as our own: a
+/// restart as the classic game inherits them, and would otherwise keep to them after another Darner folder was picked in the menu, whose files it had
+/// just copied. What was saved in that run would then be missing from the next start.
+fn folders(now: [&Path; 2], outside: impl Fn(&str) -> bool) -> Vec<(&'static str, std::ffi::OsString)> {
+    use darner_core::folders::{CACHE, DATA, PICKED_CACHE, PICKED_DATA};
+    let mut all = Vec::new();
+    for (path, name, ours) in [(now[0], DATA, PICKED_DATA), (now[1], CACHE, PICKED_CACHE)] {
+        all.push((name, path.into()));
+        if !outside(name) {
+            all.push((ours, "1".into()));
+        }
+    }
+    all
 }
 
 /// Waits until the game has begun. `Err`: it ended before.
@@ -408,6 +422,14 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn folders_nobody_set_in_windows_are_marked_as_our_own() {
+        let now = [Path::new("D"), Path::new("C")];
+        let names = |all: Vec<(&'static str, std::ffi::OsString)>| all.into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+        assert_eq!(names(folders(now, |_| false)), ["DARNER_DATA_DIR", "DARNER_DATA_DIR_PICKED", "DARNER_CACHE_DIR", "DARNER_CACHE_DIR_PICKED"]);
+        assert_eq!(names(folders(now, |name| name == "DARNER_DATA_DIR")), ["DARNER_DATA_DIR", "DARNER_CACHE_DIR", "DARNER_CACHE_DIR_PICKED"]);
     }
 
     #[test]
