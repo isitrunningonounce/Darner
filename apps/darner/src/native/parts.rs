@@ -62,6 +62,26 @@ fn put_runtime(to: &Path, ours: Option<(Vec<u8>, Option<Vec<u8>>)>) -> Result<()
     }
 }
 
+/// Microsoft's C++ runtime, which the game's program asks Windows for by name.
+const CPP: [&str; 3] = ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"];
+
+/// Where Windows (`system`) lacks a file of that runtime, the copy that came with the game (`game`: its folder) goes beside the game's program.
+/// Those put there.
+pub(super) fn cpp_runtime(folder: &Path, game: &Path, system: &Path) -> Result<Vec<&'static str>> {
+    let mut put = Vec::new();
+    for name in CPP {
+        let to = folder.join(name);
+        if system.join(name).is_file() || to.is_file() {
+            continue;
+        }
+        let bytes = std::fs::read(game.join(name))
+            .with_context(|| format!("neither Windows nor the game's folder has {name}; Microsoft's Visual C++ Redistributable (x64) brings it"))?;
+        super::put(&to, &bytes).with_context(|| format!("writing {}", to.display()))?;
+        put.push(name);
+    }
+    Ok(put)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::tests::Scratch;
@@ -102,6 +122,19 @@ mod tests {
         if crate::agility::carried().unwrap().is_some() {
             runtime(&at.0, &at.0.join("nowhere")).unwrap();
         }
+    }
+
+    #[test]
+    fn the_games_own_c_runtime_fills_in_for_windows() {
+        let at = Scratch::new("cpp");
+        let [folder, game, system] = ["native", "game", "system"].map(|name| at.0.join(name));
+        [&folder, &game, &system].iter().for_each(|dir| std::fs::create_dir_all(dir).unwrap());
+        std::fs::write(system.join(CPP[0]), b"windows").unwrap();
+        assert!(cpp_runtime(&folder, &game, &system).is_err());
+        CPP.iter().for_each(|name| std::fs::write(game.join(name), b"game").unwrap());
+        assert_eq!(cpp_runtime(&folder, &game, &system).unwrap(), CPP[1..]);
+        assert!(!folder.join(CPP[0]).exists());
+        assert!(cpp_runtime(&folder, &game, &system).unwrap().is_empty());
     }
 
     #[test]

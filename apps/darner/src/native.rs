@@ -144,6 +144,11 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
             println!("native         wrote {} to {}", written.join(", "), folder.display());
         }
         parts::runtime(folder, beside)?;
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("System32");
+        let put = parts::cpp_runtime(folder, game.parent().context("the game's folder")?, &system)?;
+        if !put.is_empty() {
+            println!("native         Windows lacks {}: the game's own go beside its program", put.join(", "));
+        }
         // NVIDIA's and AMD's files this start would use and lacks: asked for before the long work, as before a classic start.
         crate::sdk_offer::at_start(game);
         // (The player may keep Darner's pipelines elsewhere than in the cache.)
