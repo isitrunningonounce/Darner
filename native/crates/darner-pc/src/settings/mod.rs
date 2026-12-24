@@ -64,6 +64,8 @@ struct State {
     output: Option<(u32, u32)>,
     /// What of the engine's own the player changed, and the engine has not heard of.
     changed: Vec<&'static str>,
+    /// Last `object_detail_distance` written into a settings block, restored if world LOD init resets it to `1.0`.
+    applied_lod: Option<f32>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -272,7 +274,7 @@ pub fn load(path: PathBuf) {
     let [now, later] = [now, later].map(|some| some.into_iter().filter_map(|o| Some((o.def.key, o.text(o.value()?)))).collect::<Vec<_>>());
     crate::session::settings(&path, &now, &later, opts.len());
     opts.iter().for_each(tell);
-    *state() = Some(State { path, unread, turned_off, opts, output: None, changed: Vec::new() });
+    *state() = Some(State { path, unread, turned_off, opts, output: None, changed: Vec::new(), applied_lod: None });
 }
 
 /// What the player should know of the file.
@@ -675,6 +677,9 @@ unsafe fn applying(s: &mut State, block: Block) -> Option<String> {
                 block.takes(o.def.target, v);
                 ours.push(format!("{} = {} (it had {})", o.def.key, o.text(v), o.text(was)));
             }
+            if o.def.key == "object_detail_distance" {
+                s.applied_lod = Some(now.unwrap_or(was) as f32);
+            }
         }
         // The size of the picture is settled once: the engine makes its pictures once.
         if let Some(o) = s.opts.iter().find(|o| o.def.at_launch()) {
@@ -712,6 +717,40 @@ unsafe fn interface(block: Block, output: (u32, u32)) {
 
 static BASE: OnceLock<usize> = OnceLock::new();
 static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static LOD_INIT: AtomicUsize = AtomicUsize::new(0);
+static WORLD_LOD: AtomicUsize = AtomicUsize::new(0);
+static CHECK_DRAW: AtomicBool = AtomicBool::new(false);
+
+/// Restores `world` from `1.0` back to the last applied `object_detail_distance` when owned by saved/live settings.
+fn restore_world_lod(s: &State, world: &mut f32) -> Option<f32> {
+    let owned = s.opts.iter().any(|o| matches!(o.def.key, "draw_distance" | "object_detail_distance") && o.value().is_some());
+    let lod = s.applied_lod?;
+    if owned && *world == 1.0 && lod != 1.0 && lod > 0.0 && lod <= 4.0 {
+        *world = lod;
+        Some(lod)
+    } else {
+        None
+    }
+}
+
+/// Hooks the title's world LOD initializer (`0x1DF5040`) so a saved `draw_distance` / `object_detail_distance`
+/// is not silently reset to `1.0` when the world finishes initializing.
+extern "system" fn lod_init() {
+    // SAFETY: the checked initializer takes no arguments.
+    let original: extern "system" fn() = unsafe { std::mem::transmute(LOD_INIT.load(Acquire)) };
+    original();
+    let at = WORLD_LOD.load(Acquire);
+    if at != 0 {
+        let restored = state().as_ref().and_then(|s| {
+            // SAFETY: hash-checked aligned float owned by this initializer on the startup thread.
+            unsafe { restore_world_lod(s, &mut *(at as *mut f32)) }
+        });
+        if let Some(v) = restored {
+            tracing::info!("settings: restored object_detail_distance = {v} after world LOD initialization");
+        }
+        CHECK_DRAW.store(true, Release);
+    }
+}
 
 extern "system" fn apply(manager: usize, block: *mut u8, flag: u32) -> u64 {
     let told = state().as_mut().map(|s| {
@@ -774,6 +813,9 @@ unsafe fn changing(s: &mut State, block: Block) -> String {
         let v = o.value().or_else(|| at_distance(key, own, scale?)).unwrap_or(own);
         // SAFETY: by contract.
         unsafe { block.takes(o.def.target, v) };
+        if key == "object_detail_distance" {
+            s.applied_lod = Some(v as f32);
+        }
         given.push(format!("{key} = {}", o.text(v)));
     }
     given.join(", ")
@@ -782,6 +824,18 @@ unsafe fn changing(s: &mut State, block: Block) -> String {
 /// The engine asks once a frame whether its settings want something done. What the player changed meanwhile goes to it then, the way its own menus
 /// would change it: a copy of what is current with the new values in it, given to its function for that. It makes them current when it is time.
 extern "system" fn asked(manager: usize) -> u64 {
+    if CHECK_DRAW.swap(false, AcqRel) {
+        let at = WORLD_LOD.load(Acquire);
+        if at != 0 {
+            let restored = state().as_ref().and_then(|s| {
+                // SAFETY: hash-checked world LOD float in the loaded title image.
+                unsafe { restore_world_lod(s, &mut *(at as *mut f32)) }
+            });
+            if let Some(v) = restored {
+                tracing::info!("settings: restored object_detail_distance = {v} on frame check");
+            }
+        }
+    }
     if CHANGED.load(Acquire)
         && crate::render::pictures_given_up() < GIVEN_UP
         && settled(
@@ -855,6 +909,10 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
             if let Some(why) = why {
                 tracing::warn!("settings: {why}: it is {w}x{h}");
             }
+        }
+        WORLD_LOD.store(base + manager.world_lod, Release);
+        if let Err(e) = darner_loader::detour(base + manager.lod_init.rva, manager.lod_init.entry, manager.lod_init.rip_relative, lod_init as *const () as usize, &LOD_INIT) {
+            tracing::warn!("settings: world LOD initialization hook unavailable at +{:#x}: {e}", manager.lod_init.rva);
         }
         let ours = [(f, apply as *const () as usize, &ORIGINAL), (&manager.needs_update, asked as *const () as usize, &ASKED)];
         for (f, ours, original) in ours {
@@ -1033,7 +1091,7 @@ mod tests {
                 b.put(0x638, Kind::Bool, 0.0);
             };
             fill();
-            let mut s = State { path: PathBuf::new(), unread: None, turned_off: None, opts: opts("frame_rate = 60\ngrass_lod = default\n"), output: None, changed: Vec::new() };
+            let mut s = State { path: PathBuf::new(), unread: None, turned_off: None, opts: opts("frame_rate = 60\ngrass_lod = default\n"), output: None, changed: Vec::new(), applied_lod: None };
             opt(&mut s.opts, "draw_distance").env = Some(0.5);
             let said = applying(&mut s, b).unwrap();
             assert!(said.contains("frame_rate = 60 (it had 30)") && said.contains("the picture is 1920x1080"), "{said}");
@@ -1051,7 +1109,7 @@ mod tests {
             near(b.get(lod.0, lod.1), 0.5);
             assert_eq!(b.get(height_at, Kind::U32), 1080.0);
             // As large as the interface's picture: it needs none.
-            let mut s = State { path: PathBuf::new(), unread: None, turned_off: None, opts: opts(""), output: None, changed: Vec::new() };
+            let mut s = State { path: PathBuf::new(), unread: None, turned_off: None, opts: opts(""), output: None, changed: Vec::new(), applied_lod: None };
             b.put(width_at, Kind::U32, 3840.0);
             b.put(height_at, Kind::U32, 2160.0);
             assert!(applying(&mut s, b).unwrap().ends_with("the picture is 3840x2160"));
@@ -1081,7 +1139,7 @@ mod tests {
         put("frame_rate", 30.0);
         put("object_detail_distance", 1.0);
         put("small_cull_threshold", 1.0);
-        let mut s = State { path: PathBuf::new(), unread: None, turned_off: None, opts: opts("frame_rate = 60\n"), output: Some((2560, 1440)), changed: Vec::new() };
+        let mut s = State { path: PathBuf::new(), unread: None, turned_off: None, opts: opts("frame_rate = 60\n"), output: Some((2560, 1440)), changed: Vec::new(), applied_lod: None };
         // SAFETY: as above.
         let turn = |s: &mut State| unsafe { changing(s, block) };
         // (What the engine had by itself is known from its first settings.)
@@ -1175,5 +1233,54 @@ mod tests {
         assert!(choose("no such thing", None).is_err());
         assert!(in_vain(Target::HudPlacement, (2560, 1440)) && !in_vain(Target::HudPlacement, (3440, 1440)));
         assert!(in_vain(Target::HudScale, (3840, 2160)) && !in_vain(Target::HudScale, (2560, 1440)));
+    }
+
+    #[test]
+    fn world_lod_restores_saved_draw_distance_and_tracks_live_edits() {
+        let mut raw = vec![0u128; BLOCK_SIZE.div_ceil(16)];
+        let block = Block(raw.as_mut_ptr().cast());
+        let lod_target = setting("object_detail_distance").target;
+        // SAFETY: `raw` is a full-sized aligned settings block.
+        unsafe { block.takes(lod_target, 1.0) };
+
+        // 1. Default draw_distance leaves world_lod untouched.
+        let mut s_def = State { path: PathBuf::new(), unread: None, turned_off: None, opts: opts("draw_distance = default\n"), output: None, changed: Vec::new(), applied_lod: None };
+        // SAFETY: as above.
+        unsafe { applying(&mut s_def, block) };
+        let mut world = 1.0f32;
+        assert_eq!(restore_world_lod(&s_def, &mut world), None);
+        assert_eq!(world, 1.0);
+
+        // 2. Saved draw_distance = 60% restores world_lod when reset to 1.0 by world LOD init.
+        // SAFETY: as above.
+        unsafe { block.takes(lod_target, 1.0) };
+        let mut s = State { path: PathBuf::new(), unread: None, turned_off: None, opts: opts("draw_distance = 60%\n"), output: None, changed: Vec::new(), applied_lod: None };
+        // SAFETY: as above.
+        unsafe { applying(&mut s, block) };
+        assert_eq!(s.applied_lod, Some(0.6));
+        world = 1.0;
+        assert_eq!(restore_world_lod(&s, &mut world), Some(0.6));
+        assert_eq!(world, 0.6);
+        // Second call when already restored (not 1.0) is a no-op.
+        assert_eq!(restore_world_lod(&s, &mut world), None);
+
+        // 3. Sequence: live F1 edit to 80% updates applied_lod; releasing to default stops overriding.
+        let pick_80 = choice(setting("draw_distance"), "80%").unwrap();
+        opt(&mut s.opts, "draw_distance").pick = pick_80;
+        s.changed.push("draw_distance");
+        // SAFETY: as above.
+        unsafe { changing(&mut s, block) };
+        assert_eq!(s.applied_lod, Some(0.8));
+        world = 1.0;
+        assert_eq!(restore_world_lod(&s, &mut world), Some(0.8));
+        assert_eq!(world, 0.8);
+
+        opt(&mut s.opts, "draw_distance").pick = None;
+        s.changed.push("draw_distance");
+        // SAFETY: as above.
+        unsafe { changing(&mut s, block) };
+        world = 1.0;
+        assert_eq!(restore_world_lod(&s, &mut world), None);
+        assert_eq!(world, 1.0);
     }
 }
