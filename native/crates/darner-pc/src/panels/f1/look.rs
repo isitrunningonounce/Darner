@@ -1191,7 +1191,9 @@ fn tabs(s: &State) -> Vec<Tab> {
                         "picture_preset"|"graphics_preset"|"aspect_ratio"|"ray_tracing"|"ray_reconstruction"|"sharpener"|"shadow_lift"
                         // The menu's own layout: never only in Expert, or a column with its
                         // switch out of reach leaves no way back (anth_iv, 12-17).
-                        |"menu_layout"|"menu_graphs"),
+                        |"menu_layout"|"menu_graphs"
+                        // Which way the title starts: the way back from one that does not work here.
+                        |"engine"),
                     Item::Neural(_)=>true,
                     Item::Heap=>false,
                     _=>true,
