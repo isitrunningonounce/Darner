@@ -131,6 +131,11 @@ pub(super) fn is_dlss() -> bool {
     taken.unwrap_or_else(asked).who == Who::Dlss
 }
 
+/// The engine makes its picture as large as the screen by itself. (Not before it has asked.)
+pub(super) fn is_own() -> bool {
+    (*held(&TAKEN)).is_some_and(|taken| taken.who == Who::Own)
+}
+
 /// Which one in the place of the engine's own it has, and the size it draws in for a picture so large (none: its own, or nobody has asked yet).
 pub(super) fn draws_for([width, height]: [u32; 2]) -> Option<(&'static str, [u32; 2])> {
     let Choice { who, part } = (*held(&TAKEN)).filter(|taken| taken.who != Who::Own)?;

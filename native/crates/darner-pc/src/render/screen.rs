@@ -402,7 +402,7 @@ impl State {
     fn has_front(&mut self) -> Result<(), String> {
         let through = self.chain.as_ref().is_some_and(|c| c.through) || self.chain.is_none() && streamline::live();
         // (Not for every film without generated pictures.)
-        let wanted = !through && generate::wanted().is_ok_and(|each| each > 0 || self.front.is_some() && generate::asked().0 > 0);
+        let wanted = !through && generate::wanted().is_ok_and(|each| each > 0 || self.front.is_some() && generate::stands().0 > 0);
         if wanted == self.front.is_some() {
             return Ok(());
         }

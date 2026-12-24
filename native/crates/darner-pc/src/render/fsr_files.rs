@@ -4,12 +4,12 @@
 //! where it puts this program; and the folder `darner get-fsr` fills, once every file of that is there. The first with what it takes is it.
 use std::path::{Path, PathBuf};
 
-use super::{LIBRARY, UPSCALER};
+use super::{LIBRARY, UPSCALER, generated::PART};
 
 /// What it takes to make a picture larger.
 const USED: [&str; 2] = [LIBRARY, UPSCALER];
 /// What `darner get-fsr` fetches: only with all of them did it come to its end.
-const FETCHED: [&str; 3] = [LIBRARY, UPSCALER, "amd_fidelityfx_framegeneration_dx12.dll"];
+const FETCHED: [&str; 3] = [LIBRARY, UPSCALER, PART];
 
 /// A folder to look in, what it is, and the files it has to have.
 pub(super) struct Place {

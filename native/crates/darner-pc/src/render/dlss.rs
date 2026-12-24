@@ -203,7 +203,7 @@ pub(super) fn prepare(device: &ID3D12Device, models: &[std::path::PathBuf]) -> R
     }
     rr::offered(rr::answer(rays, models.iter().any(|m| m.join(super::nvidia_files::RAYS).is_file())));
     let _ = NGX.set(ngx);
-    super::generate::offered(generates);
+    super::generate::offered(super::generate::Generator::Dlss, generates);
     Ok(path)
 }
 

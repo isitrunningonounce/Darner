@@ -819,7 +819,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `system/ending.rs` | the end when the card is lost, with what is known of it (`crash.rs`) |
 | `engine/textures.rs` | the engine's streaming of textures, which names them by handles (`handles.rs`) |
 | `streamline.rs` | the same pictures by NVIDIA's Streamline; its functions' shapes are Darner's own file (`crates/darner-gpu/src/slfg/abi.rs`) |
-| `generate.rs`, `dlssg.rs`, `screen_generated.rs` | `frame_generation`: pictures between the engine's frames, by DLSS (`nvngx_dlssg.dll` in the folder `dlss` beside the program, or where `DARNER_DLSS_PATH` says) |
+| `generate.rs`, `dlssg.rs`, `fsr_generated.rs`, `screen_generated.rs` | `frame_generation`: pictures between the engine's frames, by DLSS or FSR ("Generated pictures") |
 | `frames.rs` | which frame it is, how long one takes at least, what the log says about them |
 | `pictures.rs` | pictures of the window for whoever asks |
 | `libraries.rs` | what the game asks of the console's graphics libraries: the device, sizes of structures, the few that have a meaning here |
@@ -889,6 +889,31 @@ Not here, though Classic has it: the smudges of glass, how many rays a point get
 Classic changes the engine's own programs for those as it translates them; here they run as they are, and each would need a program of ours in place of the
 engine's.
 
+## Generated pictures
+
+`frame_generation` (`DARNER_FRAME_GENERATION`) says how many there are to each of the engine's frames, `frame_generator` (`DARNER_FRAME_GENERATOR`) who makes
+them. Both count while the game runs.
+
+| | `dlss` | `fsr` |
+|---|---|---|
+| Made by | `nvngx_dlssg.dll`, looked for where DLSS's libraries are (`dlssg.rs`) | `amd_fidelityfx_framegeneration_dx12.dll` beside AMD's other two, in the folder those are taken from (`fsr_generated.rs`) |
+| Cards | those the driver offers it for | those AMD's library has a version for: the log's line `FSR: ready` names them |
+| To a frame | as many as the driver says, at most 3 | 1 |
+
+Not set, it is DLSS where that is offered, else FSR where its library is there. If one fails eight times in a row it is given up until the next start, with
+the reason in the log; the other goes on only if none was named. A size a library refuses to begin with is not tried again, and the menu says so.
+
+* Depth, movements and camera are gathered where the engine calls DLSS or FSR to make its picture as large as the screen; it does not matter which of the two. With
+  `upscaler = off` the engine calls neither, so there is nothing to make pictures of: none are made, and the menu says why.
+* The interface is laid over each picture afterwards and does not go through a generator. At 3840x2160 the engine draws it into the picture: there it does.
+* The window shows them at even steps by a thread of ours, for both alike, unless Streamline makes DLSS's (`streamline.rs`). AMD's own swap chain and its pacing are not used.
+* With `frame_generator = fsr` at the start Streamline is not begun: the window would be its own. Changed to that while Streamline runs, it counts from the next start.
+* On a screen in HDR FSR is told that the picture is in PQ, up to 10000 nits.
+* Frame Warp stands aside while FSR makes them.
+
+Tested for FSR: what the library is given, and, where `DARNER_FSR_PATH` names a folder with it, that AMD's library puts a square that moves in the middle of its way, and
+(`HUSTLER_DLSSG=fsr`) that a window nobody sees gets its pictures between ours. That was on an NVIDIA card, not in HDR. Nobody has yet seen the game run with it.
+
 ## Frame Warp
 
 `warp.rs`, for `frame_warp = on` (`DARNER_FRAME_WARP=1`), on cards that have DLSS. Right before a picture is shown it is turned to where the camera looks by
@@ -901,7 +926,7 @@ then. The player's own `nvngx_latewarp.dll`, version 310, does it; it is looked 
 * `warp_edges.hlsl` lays 96 mirrored pixels around the picture, so that the strip a turn brings into view shows something.
 * The interface and the panels are laid over it afterwards and stay where they are. At 3840x2160 the engine draws its interface into the picture: there it turns too.
 * With DLSS frame generation the engine's picture is turned before the others are made from it, only about the eye, and `warp_field.hlsl` writes for DLSS where
-  everything went. If DLSS refuses that, pictures of that size are not turned any more.
+  everything went. If DLSS refuses that, pictures of that size are not turned any more. With FSR's nothing is turned.
 
 `DARNER_FRAME_WARP_...`, for trying: `WITH_FG=0` (not with generated pictures), `FG_FIELD=0` (DLSS is not told), `EDGE_PAD=<0 to 256>`, `ORBIT` and `PITCH` (the
 camera behind a person moves as it turns), `INPUT_DELAY_MS`, `TRACE=1` (every turn in the log). The log says `Frame Warp: turns the pictures now` at the
@@ -909,7 +934,7 @@ first one, and with the figures how many there were and how it stands. Nobody ha
 
 ## Not done yet
 
-* Frame generation by FSR or XeSS: cards without DLSS's have none.
+* Frame generation by XeSS. By FSR it is there, but nobody has yet seen the game run with it.
 * Frame generation through Streamline has not been seen in the game yet.
 * HDR and Reflex are there, but only their parts are tested: nobody has yet seen the game run with them.
 * What Darner tells Ray Reconstruction besides: smudges of glass, colours before what is seen through.

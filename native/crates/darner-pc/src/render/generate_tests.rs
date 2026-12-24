@@ -82,12 +82,36 @@ fn too_many_frames_that_wait_leave_the_oldest_out_and_the_last_is_shown_when_it_
 
 #[test]
 fn what_is_asked_for_is_what_the_card_offers_at_the_most() {
-    assert_eq!(allowed((3, Generator::Dlss), &Ok(1)), Ok(1));
-    assert_eq!(allowed((2, Generator::Dlss), &Ok(3)), Ok(2));
-    let none = Err("an old card".to_owned());
-    assert_eq!(allowed((0, Generator::Dlss), &none), Ok(0));
-    assert_eq!(allowed((1, Generator::Dlss), &none), none);
-    assert!(allowed((1, Generator::Later("FSR")), &Ok(3)).is_err());
+    let none = |why: &str| Err::<u32, _>(why.to_owned());
+    assert_eq!(allowed(3, Generator::Dlss, 1, &[Ok(1), Ok(1)]), Ok(1));
+    assert_eq!(allowed(2, Generator::Dlss, 0, &[Ok(3), none("no library")]), Ok(2));
+    assert_eq!(allowed(3, Generator::Fsr, 2, &[Ok(3), Ok(1)]), Ok(1));
+    let neither = [none("an old card"), none("no library")];
+    assert_eq!(allowed(0, Generator::Dlss, 1, &neither), Ok(0));
+    assert_eq!(allowed(1, Generator::Dlss, 1, &neither), none("DLSS: an old card"));
+    assert_eq!(allowed(1, Generator::Fsr, 2, &neither), none("FSR: no library"));
+    assert_eq!(allowed(1, Generator::Dlss, 0, &neither), none("DLSS: an old card; FSR: no library"));
+    assert!(allowed(1, Generator::Later("XeSS"), 3, &[Ok(3), Ok(1)]).is_err());
+}
+
+#[test]
+fn whoever_can_does_it_unless_one_is_named() {
+    let who = |number| [[true, true], [true, false], [false, true], [false, false]].map(|can| chosen(number, can));
+    use Generator::{Dlss, Fsr};
+    assert_eq!(who(0), [Dlss, Dlss, Fsr, Dlss]);
+    assert_eq!((who(1), who(2)), ([Dlss; 4], [Fsr; 4]));
+    assert_eq!(who(3), [Generator::Later("XeSS"); 4]);
+}
+
+#[test]
+fn the_menu_says_what_is_made_or_why_not() {
+    let said = |asked, who, wanted, refused| told(&(asked, who, wanted), refused);
+    assert_eq!(said(0, Generator::Fsr, Ok(0), false), "Frame generation is off");
+    assert_eq!(said(1, Generator::Fsr, Ok(1), false), "Frame generation: 2x by FSR");
+    assert_eq!(said(3, Generator::Fsr, Ok(1), false), "Frame generation: 2x by FSR, the most it makes here");
+    assert_eq!(said(1, Generator::Dlss, Ok(0), false), "Frame generation rests while a cutscene plays");
+    assert!(said(1, Generator::Fsr, Ok(1), true).starts_with("No frame generation: FSR refuses"));
+    assert_eq!(said(1, Generator::Fsr, Err("FSR: no library".into()), true), "No frame generation: FSR: no library");
 }
 
 const SAID: Said =

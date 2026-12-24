@@ -6,7 +6,7 @@ The last column is the plan from before the menu was merged. Which rows are dim 
 
 Without Expert, tabs are joined: Picture (with Screen effects, Lighting, Shadows, Frame generation, Memory), Display (with Stats panel), Advanced (with Tools), and rows for experts are hidden; the search finds all.
 
-Rows in this list by state (QUICK counts twice): nat-ext 2, nat-f3 16, nat-fg 6, nat-hud 5, nat-keys 15, nat-menu 45, nat-nr 9, nothing to do 2, nobody 95, works 141.
+Rows in this list by state (QUICK counts twice): nat-ext 2, nat-f3 16, nat-hud 5, nat-keys 15, nat-menu 45, nat-nr 9, nothing to do 4, nobody 95, works 145.
 
 ## Quick
 
@@ -21,7 +21,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Frame rate cap | `frame_rate` | works |
 | Upscaler | `upscaler` | works |
 | DLSS/FSR4 | `upscaler_mode` | works |
-| Frame generation | `frame_generation` | nat-fg |
+| Frame generation | `frame_generation` | works |
 | Ray tracing | menu `ray_tracing` | works |
 | NVIDIA Reflex | `reflex` | works |
 
@@ -302,12 +302,12 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| Frame generation | `frame_generation` | nat-fg |
-| FRAME GEN TYPE | `frame_generator` | nat-fg |
-| Frame generation pacing | menu `fg_backend` | works from the next start on (`begin::rows`): `DARNER_FG_BACKEND`, `render/streamline.rs` |
+| Frame generation | `frame_generation` | works: DLSS up to 4x, FSR 2x |
+| FRAME GEN TYPE | `frame_generator` | works: `dlss` and `fsr`; `xess` makes none, and the row says so |
+| Frame generation pacing | menu `fg_backend` | works from the next start on (`begin::rows`): `DARNER_FG_BACKEND`, `render/streamline.rs`; with `fsr` always our own |
 | FSR 4 INT8 MODEL | menu `fsr4_int8` | works |
-| Frame gen paused in cutscenes | menu `cutscene_gate` | nat-fg (to be asked) |
-| FRAME GEN PAUSED IN MOVIES | menu `movie_gate` | nat-fg (to be asked) |
+| Frame gen paused in cutscenes | menu `cutscene_gate` | works |
+| FRAME GEN PAUSED IN MOVIES | menu `movie_gate` | nothing to do: always so |
 
 ### Compatibility mods
 

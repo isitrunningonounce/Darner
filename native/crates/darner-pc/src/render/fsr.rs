@@ -13,8 +13,12 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::Interface;
 
+use super::generate::{self, Generator};
+
 #[path = "fsr_files.rs"]
 mod files;
+#[path = "fsr_generated.rs"]
+pub(super) mod generated;
 
 const LIBRARY: &str = "amd_fidelityfx_loader_dx12.dll";
 const UPSCALER: &str = "amd_fidelityfx_upscaler_dx12.dll";
@@ -177,6 +181,7 @@ struct Library {
     destroy: unsafe extern "C" fn(*mut *mut c_void, *const c_void) -> u32,
     query: unsafe extern "C" fn(*mut *mut c_void, *mut Header) -> u32,
     dispatch: unsafe extern "C" fn(*mut *mut c_void, *const Header) -> u32,
+    configure: unsafe extern "C" fn(*mut *mut c_void, *const Header) -> u32,
 }
 
 static FSR: OnceLock<Library> = OnceLock::new();
@@ -186,8 +191,8 @@ pub(super) fn there() -> bool {
     FSR.get().is_some()
 }
 
-/// Loads the library of `folder` and asks it what it has for this card.
-fn prepare(device: &ID3D12Device, folder: &Path) -> Result<String, String> {
+/// Loads the library of `folder`: what it can be called by, and its file.
+fn load(folder: &Path) -> Result<(Library, PathBuf), String> {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
     let path = std::path::absolute(folder.join(LIBRARY)).map_err(|e| e.to_string())?;
     let name: Vec<u16> = std::os::windows::ffi::OsStrExt::encode_wide(path.as_os_str()).chain([0]).collect();
@@ -207,14 +212,24 @@ fn prepare(device: &ID3D12Device, folder: &Path) -> Result<String, String> {
             destroy: std::mem::transmute::<usize, unsafe extern "C" fn(*mut *mut c_void, *const c_void) -> u32>(export(c"ffxDestroyContext")?),
             query: std::mem::transmute::<usize, unsafe extern "C" fn(*mut *mut c_void, *mut Header) -> u32>(export(c"ffxQuery")?),
             dispatch: std::mem::transmute::<usize, unsafe extern "C" fn(*mut *mut c_void, *const Header) -> u32>(export(c"ffxDispatch")?),
+            configure: std::mem::transmute::<usize, unsafe extern "C" fn(*mut *mut c_void, *const Header) -> u32>(export(c"ffxConfigure")?),
         }
     };
-    let versions = versions(&fsr, device);
+    Ok((fsr, path))
+}
+
+/// Loads the library of `folder` and asks it what it has for this card.
+fn prepare(device: &ID3D12Device, folder: &Path) -> Result<String, String> {
+    let (fsr, path) = load(folder)?;
+    let versions = versions(&fsr, device, CREATE);
     if versions.is_empty() {
         return Err(format!("{} has no upscaler for this card (is {UPSCALER} beside it?)", path.display()));
     }
+    let generators = self::versions(&fsr, device, generated::CREATE);
     let _ = FSR.set(fsr);
-    Ok(format!("{}; versions: {}", path.display(), versions.join(", ")))
+    let none = || format!("AMD's library has none for this card (is {} beside {LIBRARY}?)", generated::PART);
+    generate::offered(Generator::Fsr, if generators.is_empty() { Err(none()) } else { Ok(generated::MOST) });
+    Ok(format!("{}; versions: {}; of frame generation: {}", path.display(), versions.join(", "), if generators.is_empty() { "none".into() } else { generators.join(", ") }))
 }
 
 fn text(name: *const i8) -> String {
@@ -225,10 +240,10 @@ fn text(name: *const i8) -> String {
     unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned()
 }
 
-/// The upscalers it has for this card, the newest first.
-fn versions(fsr: &Library, device: &ID3D12Device) -> Vec<String> {
+/// What it has for this card of the kind that `of` makes, the newest first.
+fn versions(fsr: &Library, device: &ID3D12Device, of: u64) -> Vec<String> {
     let mut count = 0u64;
-    let mut ask = Versions { header: alone(VERSIONS), of: CREATE, device: device.as_raw(), count: &mut count, ids: std::ptr::null_mut(), names: std::ptr::null_mut() };
+    let mut ask = Versions { header: alone(VERSIONS), of, device: device.as_raw(), count: &mut count, ids: std::ptr::null_mut(), names: std::ptr::null_mut() };
     // SAFETY: a question without a context, and a place for the number.
     if unsafe { (fsr.query)(std::ptr::null_mut(), &mut ask.header) } != 0 || count == 0 {
         return Vec::new();

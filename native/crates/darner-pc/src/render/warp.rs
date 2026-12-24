@@ -580,6 +580,13 @@ impl Warp {
         Some(field)
     }
 
+    /// Another generator than DLSS makes the pictures: nothing would tell it of a turn, so there is none.
+    pub(super) fn stands_aside(&self) {
+        if wanted() {
+            note(Now::Aside);
+        }
+    }
+
     /// DLSS made nothing of a picture of this size with a field.
     pub(super) fn refuses(&mut self, size: [u32; 2]) {
         self.refused = Some(size);

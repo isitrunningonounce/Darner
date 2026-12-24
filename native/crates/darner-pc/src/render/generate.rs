@@ -4,7 +4,9 @@
 //! the screen and may write again before that is shown, so they are copied there ([`copied`]); its camera, read at the same place ([`camera`]); and
 //! the picture itself, at the present (`screen_generated.rs`). The engine records the next frame while this one is still to be shown: what was
 //! gathered waits until the list it belongs to goes to the card ([`ran`]), which the thread that shows frames does. From Darner's `dlssfg.rs`
-//! (GPL-3.0-or-later). The one generator that is here yet is NVIDIA's, by way of us ([`super::dlssg`]) or of Streamline ([`super::streamline`]).
+//! (GPL-3.0-or-later). There are two generators: NVIDIA's, by way of us ([`super::dlssg`]) or of Streamline ([`super::streamline`]), and AMD's
+//! ([`super::fsr::generated`]). Ours and AMD's take what is gathered here, whoever made the engine's picture as large as the screen, as long as that was
+//! one of ours and not the engine's own.
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -31,16 +33,42 @@ fn held<T>(lock: &'static Mutex<T>) -> MutexGuard<'static, T> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Generator {
     Dlss,
+    Fsr,
     /// Another one the settings know and that is not here yet.
     Later(&'static str),
 }
 
+impl Generator {
+    /// Its place among those that are here.
+    fn place(self) -> Option<usize> {
+        match self {
+            Generator::Dlss => Some(0),
+            Generator::Fsr => Some(1),
+            Generator::Later(_) => None,
+        }
+    }
+}
+
+impl std::fmt::Display for Generator {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Generator::Dlss => "DLSS",
+            Generator::Fsr => "FSR",
+            Generator::Later(name) => name,
+        })
+    }
+}
+
 static ASKED: AtomicU32 = AtomicU32::new(0);
-/// As the settings have it: 0 or 1 DLSS, 2 FSR, 3 XeSS.
+/// As the settings have it: 1 DLSS, 2 FSR, 3 XeSS, else whichever there is ([`chosen`]).
 static WHO: AtomicU32 = AtomicU32::new(0);
-/// How many DLSS makes at the most on this card, or why none.
-static OFFERED: OnceLock<Result<u32, String>> = OnceLock::new();
-static GAVE_UP: OnceLock<String> = OnceLock::new();
+/// How many each makes at the most on this card, or why none.
+static OFFERED: [OnceLock<Result<u32, String>>; 2] = [const { OnceLock::new() }; 2];
+static GAVE_UP: [OnceLock<String>; 2] = [const { OnceLock::new() }; 2];
+/// Why there is none by one that was never heard of.
+const UNHEARD: [&str; 2] = ["DLSS is not to be had here", "AMD's library is not to be had here (`darner get-fsr` fetches it)"];
+/// The library refuses pictures like the ones there are now.
+static REFUSED: AtomicBool = AtomicBool::new(false);
 
 /// So many pictures to each of the engine's frames from its next present on (0: none).
 pub fn ask(count: u32) {
@@ -51,27 +79,50 @@ pub fn ask_generator(who: Option<u32>) {
     WHO.store(who.unwrap_or(0), Relaxed);
 }
 
-fn generator() -> Generator {
-    match WHO.load(Relaxed) {
-        2 => Generator::Later("FSR"),
+/// Whom the settings' number means: if they leave it open, DLSS where it makes any, else FSR where that does.
+fn chosen(who: u32, can: [bool; 2]) -> Generator {
+    match who {
+        1 => Generator::Dlss,
+        2 => Generator::Fsr,
         3 => Generator::Later("XeSS"),
+        _ if !can[0] && can[1] => Generator::Fsr,
         _ => Generator::Dlss,
     }
 }
 
-/// What the driver says of DLSS's.
-pub(super) fn offered(most: Result<u32, String>) {
-    match &most {
-        Ok(most) => tracing::info!("frame generation: DLSS makes up to {most} pictures to a frame here"),
-        Err(why) => tracing::info!("frame generation: none by DLSS here: {why}"),
-    }
-    let _ = OFFERED.set(most);
+/// How many each makes at the most, or why none.
+fn answers() -> [Result<u32, String>; 2] {
+    std::array::from_fn(|i| match GAVE_UP[i].get() {
+        Some(why) => Err(why.clone()),
+        None => {
+            let offered = OFFERED[i].get().cloned().unwrap_or_else(|| Err(UNHEARD[i].into()));
+            if i == 0 { offered.map(super::mfg::most) } else { offered }
+        }
+    })
 }
 
-/// It failed too often.
-pub(super) fn give_up(why: String) {
-    tracing::warn!("frame generation: given up until the next start: {why}");
-    let _ = GAVE_UP.set(why);
+/// What its library says of this card.
+pub(super) fn offered(who: Generator, most: Result<u32, String>) {
+    match &most {
+        Ok(most) => tracing::info!("frame generation: {who} makes up to {most} to a frame here"),
+        Err(why) => tracing::info!("frame generation: none by {who} here: {why}"),
+    }
+    if let Some(i) = who.place() {
+        let _ = OFFERED[i].set(most);
+    }
+}
+
+/// It failed too often. (If the player left it open who does it, the other one goes on where it can.)
+pub(super) fn give_up(who: Generator, why: String) {
+    tracing::warn!("frame generation: {who}'s is given up until the next start: {why}");
+    if let Some(i) = who.place() {
+        let _ = GAVE_UP[i].set(why);
+    }
+}
+
+/// Whether the library refuses to begin with pictures like the ones there are now.
+pub(super) fn refused(is: bool) {
+    REFUSED.store(is, Relaxed);
 }
 
 /// None are made while a cutscene plays, if the player wants that.
@@ -88,32 +139,42 @@ pub(crate) fn status() -> String {
     {
         return does;
     }
-    match (asked(), wanted()) {
-        ((0, _), _) => "Frame generation is off".into(),
-        (_, Ok(0)) => "Frame generation rests while a cutscene plays".into(),
-        ((asked, _), Ok(made)) if made < asked => format!("Frame generation: {}x, the most this card does here", made + 1),
-        (_, Ok(made)) => format!("Frame generation: {}x", made + 1),
-        (_, Err(why)) => format!("No frame generation: {why}"),
+    told(&stands(), REFUSED.load(Relaxed))
+}
+
+fn told((asked, who, wanted): &(u32, Generator, Result<u32, String>), refused: bool) -> String {
+    match wanted {
+        _ if *asked == 0 => "Frame generation is off".into(),
+        Err(why) => format!("No frame generation: {why}"),
+        Ok(0) => "Frame generation rests while a cutscene plays".into(),
+        Ok(_) if refused => format!("No frame generation: {who} refuses pictures of this size (the log says how)"),
+        Ok(made) if made < asked => format!("Frame generation: {}x by {who}, the most it makes here", made + 1),
+        Ok(made) => format!("Frame generation: {}x by {who}", made + 1),
     }
 }
 
-/// What the player asks for.
-pub(super) fn asked() -> (u32, Generator) {
-    (ASKED.load(Relaxed), generator())
+/// How many the player asks for, who is to make them, and how many are made to each frame, or why none.
+pub(super) fn stands() -> (u32, Generator, Result<u32, String>) {
+    let (count, number, answers) = (ASKED.load(Relaxed), WHO.load(Relaxed), answers());
+    let streamline = super::streamline::live();
+    let who = chosen(number, [answers[0].is_ok() || streamline, answers[1].is_ok()]);
+    let each = if who == Generator::Dlss { forced(count) } else { count };
+    let wanted = match allowed(each, who, number, &answers) {
+        // (The window is Streamline's until the game ends.)
+        Ok(1..) if streamline && who != Generator::Dlss => Err(format!("{who}'s counts from the next start on")),
+        Ok(1..) if super::upscaler::is_own() => Err(OWN.into()),
+        Ok(1..) if NOT_IN_CUTSCENES.load(Relaxed) && crate::trainer::cutscene_plays() => Ok(0),
+        wanted => wanted,
+    };
+    (count, who, wanted)
 }
+
+/// Why there is none while the engine makes its picture as large as the screen itself.
+const OWN: &str = "it needs DLSS or FSR as the upscaler: the game's own does not say what is needed of a frame";
 
 /// How many are made to each frame, or why none.
 pub(super) fn wanted() -> Result<u32, String> {
-    if let Some(why) = GAVE_UP.get() {
-        return Err(why.clone());
-    }
-    if ASKED.load(Relaxed) > 0 && NOT_IN_CUTSCENES.load(Relaxed) && crate::trainer::cutscene_plays() {
-        return Ok(0);
-    }
-    let nobody = Err("DLSS does not make the engine's picture as large as the screen, and what is needed of a frame comes from there".to_owned());
-    let offered = OFFERED.get().unwrap_or(&nobody).clone().map(super::mfg::most);
-    let (count, who) = asked();
-    allowed((forced(count), who), &offered)
+    stands().2
 }
 
 /// ("Force 3x": what is 2x becomes 3x where the card makes so many.)
@@ -123,16 +184,24 @@ fn forced(count: u32) -> u32 {
 
 /// How many Streamline is to make to each frame, where it is the one who does ([`super::streamline`]).
 pub(super) fn asked_of_streamline() -> u32 {
-    let (count, who) = asked();
+    let count = ASKED.load(Relaxed);
     let rests = count > 0 && NOT_IN_CUTSCENES.load(Relaxed) && crate::trainer::cutscene_plays();
-    if who != Generator::Dlss || rests || GAVE_UP.get().is_some() { 0 } else { forced(count) }
+    // (Whether DLSS's own library is there besides does not count: Streamline has its own.)
+    let who = chosen(WHO.load(Relaxed), [true, false]);
+    if who != Generator::Dlss || rests || GAVE_UP[0].get().is_some() { 0 } else { forced(count) }
 }
 
-fn allowed((count, who): (u32, Generator), offered: &Result<u32, String>) -> Result<u32, String> {
-    match who {
-        _ if count == 0 => Ok(0),
-        Generator::Dlss => offered.clone().map(|most| count.min(most)),
-        Generator::Later(name) => Err(format!("{name}'s is not in this program yet")),
+/// `number`: whom the settings name.
+fn allowed(count: u32, who: Generator, number: u32, answers: &[Result<u32, String>; 2]) -> Result<u32, String> {
+    if count == 0 {
+        return Ok(0);
+    }
+    let Some(i) = who.place() else { return Err(format!("{who}'s is not in this program yet")) };
+    match (&answers[i], answers) {
+        (Ok(most), _) => Ok(count.min(*most)),
+        // (Nobody was named, and neither can.)
+        (_, [Err(dlss), Err(fsr)]) if !(1..=2).contains(&number) => Err(format!("DLSS: {dlss}; FSR: {fsr}")),
+        (Err(why), _) => Err(format!("{who}: {why}")),
     }
 }
 
@@ -408,7 +477,7 @@ pub(super) fn copied(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &T
     let copies = match copy(list, depth, vectors) {
         Ok(copies) => copies,
         Err(why) => {
-            give_up(why);
+            give_up(stands().1, why);
             return None;
         }
     };

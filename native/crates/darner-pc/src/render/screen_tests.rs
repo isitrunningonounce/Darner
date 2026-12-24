@@ -496,18 +496,24 @@ fn an_interface_for_an_ordinary_screen_is_brought_to_a_bright_one() {
 }
 
 /// The driver's own library makes pictures between ours and the window shows them all, in turn. Only with `HUSTLER_DLSSG=1` (the library stays for the
-/// whole process), on a card that has it; `HUSTLER_DLSSG=neural`: of what neural rendering makes of ours.
+/// whole process), on a card that has it; `HUSTLER_DLSSG=neural`: of what neural rendering makes of ours; `HUSTLER_DLSSG=fsr`: by AMD's library, from
+/// the folder `DARNER_FSR_PATH` names.
 #[test]
-fn dlss_makes_pictures_between_those_of_a_window() {
-    use super::super::{dlss, generate, neural, nvidia_files};
+fn a_library_makes_pictures_between_those_of_a_window() {
+    use super::super::{dlss, fsr, generate, neural, nvidia_files};
     let how = std::env::var("HUSTLER_DLSSG").unwrap_or_default();
-    let neural_too = how == "neural";
-    if how != "1" && !neural_too {
+    let (neural_too, amds) = (how == "neural", how == "fsr");
+    if how != "1" && !neural_too && !amds {
         return;
     }
     const SIZE: [u32; 2] = [1280, 720];
     let gpu = Gpu::get().unwrap();
-    println!("{:?}", dlss::prepare(&gpu.device, &nvidia_files::folders()));
+    if amds {
+        fsr::install(&gpu.device);
+        generate::ask_generator(Some(2));
+    } else {
+        println!("{:?}", dlss::prepare(&gpu.device, &nvidia_files::folders()));
+    }
     neural::ask(neural_too);
     generate::ask(std::env::var("HUSTLER_DLSSG_EACH").ok().and_then(|n| n.parse().ok()).unwrap_or(1));
     let each = generate::wanted().unwrap();
@@ -550,6 +556,7 @@ fn dlss_makes_pictures_between_those_of_a_window() {
         assert_eq!(neural::tests::state(), ("it works on the picture as shown".to_owned(), 30));
         neural::ask(false);
     }
+    println!("{}", generate::status());
     // Off: all of it goes, and frames are shown as they are.
     generate::ask(0);
     show(&planes);

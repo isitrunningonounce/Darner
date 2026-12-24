@@ -57,10 +57,14 @@ unsafe extern "C" fn dispatch(_: *mut *mut c_void, desc: *const Header) -> u32 {
     0
 }
 
+unsafe extern "C" fn configure(_: *mut *mut c_void, _: *const Header) -> u32 {
+    unreachable!("nothing is configured for an upscaler")
+}
+
 #[test]
 fn the_engine_s_calls_go_on_with_our_device_list_and_textures() {
     let Some(gpu) = Gpu::get() else { return };
-    assert!(FSR.set(Library { create, destroy, query, dispatch }).is_ok());
+    assert!(FSR.set(Library { create, destroy, query, dispatch, configure }).is_ok());
     // (The console's device is of a kind nobody here knows, and there is a version behind it.)
     let mut version = Version { header: alone(VERSION), version: 0x40_1000 };
     let mut console = Backend { header: Header { kind: 0x99, next: &mut version.header }, device: std::ptr::null_mut() };
