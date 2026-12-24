@@ -33,6 +33,9 @@ mod halves;
 /// `v_perm_b32` and `v_movrels_b32` lowering, a child module likewise.
 #[path = "lower/perm.rs"]
 mod perm;
+/// What the root signature binds of a program's tables itself, a child module likewise.
+#[path = "lower/tables.rs"]
+pub(super) mod tables;
 #[path = "lower/reflection_color.rs"]
 pub(super) mod reflection_color;
 #[path = "lower/glass_smudge.rs"]
@@ -85,6 +88,8 @@ pub(crate) struct Lowered {
     pub constant_reads: Vec<(u8, u32, u32, u32)>,
     /// See [`super::HostShader::rooted`].
     pub rooted: Vec<(u8, u32)>,
+    /// See [`super::HostShader::tables`].
+    pub tables: super::Tables,
     /// See [`super::HostShader::slot_views`].
     pub slot_views: Vec<(u8, u32)>,
     /// See [`super::HostShader::lds_meetings`].
@@ -695,6 +700,10 @@ struct Lower<'a> {
     /// The tables' constant views (root parameter, entry) read through a root constant buffer,
     /// the one at position k at register `ROOTED_CBV + k` ([`super::HostShader::rooted`]).
     rooted: Vec<(u8, u32)>,
+    /// With [`with_tables`]: the registers of what else the root signature binds of the tables.
+    registers: Option<tables::Registers>,
+    /// Shifts of raw views that are 12 at most whatever the host says ([`Self::shifted`]).
+    small_shifts: HashSet<V>,
     /// Table entries (root parameter, entry) whose word the code takes as
     /// a view's slot alone, as lowered so far: a handle that does not take
     /// a list's word either way ([`Self::listed`]) was made of it; every
@@ -2586,6 +2595,31 @@ pub fn with_rooted<R>(rooted: bool, f: impl FnOnce() -> R) -> R {
     out
 }
 
+thread_local! {
+    /// See [`with_tables`]: how many words fewer than its stage's a program may take, where it is asked for.
+    static TABLES: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f` with the views, raw buffers and samplers a program names at fixed places bound by the root signature itself
+/// ([`super::HostShader::tables`]), as far as it has room, or with none: for a host that binds them so. Only where constants are bound so
+/// too ([`with_rooted`]).
+pub fn with_tables<R>(on: bool, f: impl FnOnce() -> R) -> R {
+    with_table_words(on.then_some(0), f)
+}
+
+/// [`with_tables`], with `less` words of the root signature fewer than the program's stage may take.
+pub(super) fn with_table_words<R>(less: Option<u32>, f: impl FnOnce() -> R) -> R {
+    let before = TABLES.replace(less);
+    let out = f();
+    TABLES.set(before);
+    out
+}
+
+/// Whether this thread's translations are asked to bind views so ([`with_tables`]).
+pub(super) fn tabling() -> bool {
+    TABLES.get().is_some()
+}
+
 /// Whether this thread's translations bind constant views as root constant buffers.
 pub(super) fn rooting() -> bool {
     ROOTED.get()
@@ -3416,7 +3450,9 @@ impl<'a> Lower<'a> {
             half_views: Default::default(),
             half_accesses: 0,
             constant_reads: BTreeMap::new(),
-            rooted: Self::rooted_views(x, fixed),
+            rooted: if tabling() { Vec::new() } else { Self::rooted_views(x, fixed) },
+            registers: None,
+            small_shifts: HashSet::new(),
             slot_entries: Default::default(),
             halves_only: Default::default(),
             samplers: Vec::new(),
@@ -4105,6 +4141,9 @@ impl<'a> Lower<'a> {
         super::shader::HEAP_HANDLES.with(|h| h.borrow_mut().clear());
         let p = self.x.p;
         self.halves_only = self.places_read_as_halves();
+        if let Some(less) = TABLES.get().filter(|_| rooting()) {
+            self.plan_tables(less);
+        }
         let order = crate::ir::reverse_postorder(&p.blocks);
         for (n, &b) in order.iter().enumerate() {
             self.rpo[b] = n;
@@ -4255,6 +4294,7 @@ impl<'a> Lower<'a> {
         let root_cbvs = self.s.root_cbvs.iter().map(|r| r.0).collect();
         let root_srvs = self.s.root_srvs.iter().map(|r| r.0).collect();
         let root_uavs = self.s.root_uavs.iter().map(|r| r.0).collect();
+        let tables = self.tables();
         let cmp_samplers = self.s.cmp_samplers;
         let wave_size = self.s.wave_size;
         #[cfg(all(test, windows))]
@@ -4281,6 +4321,7 @@ impl<'a> Lower<'a> {
             half_accesses: self.half_accesses,
             lds_meetings: self.lds_counts,
             constant_reads: self.constant_reads.iter().map(|(&(slot, dword), &(end, computed))| (slot, dword, end, computed)).collect(),
+            tables,
             rooted: self.rooted,
             slot_views: std::mem::take(&mut self.slot_entries).into_iter().collect(),
             dxil,
@@ -10182,6 +10223,9 @@ impl<'a> Lower<'a> {
         sampler: bool,
         props: (u32, u32),
     ) -> Result<V, Why> {
+        if let Some(h) = self.register_handle(src, sampler, props) {
+            return Ok(h);
+        }
         match src {
             Source::Loaded { load, first } => {
                 if props.0 == 13
@@ -10400,7 +10444,7 @@ impl<'a> Lower<'a> {
         }
         if props != (11, 0) {
             self.note_slot(src);
-            return index;
+            return if self.through_tables(src, false) { self.listed_slot(index) } else { index };
         }
         if self.through_tables(src, false) { self.in_heap(index).1 } else { index }
     }
@@ -10462,6 +10506,15 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// The heap slot in a table list's word `entry` that names one, in the current block.
+    fn listed_slot(&mut self, entry: V) -> V {
+        if self.registers.is_none() {
+            return entry;
+        }
+        let slot = self.s.m.i32(super::shader::LISTED_SLOT);
+        self.s.m.bin(self.cur, Bin::And, entry, slot)
+    }
+
     /// A table list's word `entry` read either way, in the current block:
     /// whether its top bit says the bytes lie in the heap view
     /// ([`super::shader::CONSTANTS_IN_HEAP`],
@@ -10476,7 +10529,8 @@ impl<'a> Lower<'a> {
         let flag = self.s.m.bin(c, Bin::LShr, entry, top);
         let in_heap = self.s.m.cmp(c, pred::NE, flag, zero);
         let heap_view = self.s.m.i32(super::shader::heap_view_slot());
-        let slot = self.s.m.select(c, in_heap, heap_view, entry);
+        let named = self.listed_slot(entry);
+        let slot = self.s.m.select(c, in_heap, heap_view, named);
         // (The shift drops the flag: offsets are below 2^32 bytes.)
         let four = self.s.m.i32(4);
         let offset = self.s.m.bin(c, Bin::Shl, entry, four);
@@ -10912,6 +10966,9 @@ impl<'a> Lower<'a> {
     /// for root views (their bias is [`Self::root_bias`]) and constant
     /// descriptors.
     fn view_shift(&mut self, src: &Source) -> Result<Option<V>, Why> {
+        if let Some(shift) = self.register_shift(src) {
+            return Ok(Some(shift));
+        }
         let index = match src {
             Source::Built { .. } | Source::Constant(_) => return Ok(None),
             Source::Loaded { load, first } => {
@@ -10943,8 +11000,15 @@ impl<'a> Lower<'a> {
         if !self.through_tables(src, false) {
             return self.shift_at(index);
         }
-        let (in_heap, _, offset) = self.in_heap(index);
-        let shift = known.unwrap_or_else(|| self.shift_at(index));
+        let (in_heap, slot, offset) = self.in_heap(index);
+        let shift = if self.registers.is_some() && self.through_tables(src, true) {
+            let (by, mask) = (self.s.m.i32(super::shader::LISTED_SHIFT - 2), self.s.m.i32(12));
+            let moved = self.s.m.bin(self.cur, Bin::LShr, index, by);
+            self.s.m.bin(self.cur, Bin::And, moved, mask)
+        } else {
+            let slot = if self.registers.is_some() { slot } else { index };
+            known.unwrap_or_else(|| self.shift_at(slot))
+        };
         self.s.m.select(self.cur, in_heap, offset, shift)
     }
 
@@ -10983,6 +11047,10 @@ impl<'a> Lower<'a> {
     fn shifted(&mut self, off: V, shift: V) -> V {
         let c = self.cur;
         let biased = self.s.m.bin(c, Bin::Add, off, shift);
+        // (Nothing to wrap: 12 bytes more than an offset in the first half.)
+        if self.small_shifts.contains(&shift) && matches!(off, V::Const(_)) && self.s.m.int_value(off).is_some_and(|v| v >= 0) {
+            return biased;
+        }
         let wrapped = self.s.m.cmp(c, pred::IULT, biased, shift);
         self.s.m.select(c, wrapped, off, biased)
     }

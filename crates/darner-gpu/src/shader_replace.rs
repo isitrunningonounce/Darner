@@ -1430,7 +1430,7 @@ pub fn without_translation(hash: &str, stage: &str, native: &NativeProgram) -> O
         half_accesses: 0,
         lds_meetings: [0; 2],
         constant_reads: Vec::new(),
-        slot_views: Vec::new(), rooted: Vec::new(),
+        slot_views: Vec::new(), rooted: Vec::new(), tables: Default::default(),
     };
     for p in &native.layout {
         match p.root {
@@ -1826,6 +1826,7 @@ mod rooted_tests {
             constant_reads: Vec::new(),
             slot_views: Vec::new(),
             rooted: rooted.to_vec(),
+            tables: Default::default(),
         }
     }
 

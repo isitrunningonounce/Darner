@@ -96,6 +96,7 @@
 //!   shaders and draws triangle lists with the title's own vertex counts.
 //!   It binds nothing.
 
+mod abi;
 mod alike;
 mod bitcode;
 /// Typed buffer accesses run on the host GPU (normalized codes, d16 data).
@@ -127,7 +128,7 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use postfx::{Strips, postfx_asked, postfx_key, postfx_strip_flags, postfx_strips_for, with_postfx_strips};
 pub use sampler::StaticSampler;
-pub use lower::{with_rooted, 
+pub use lower::{with_rooted, with_tables,
     host_amd, host_float_bits, host_nvidia, host_ray_queries, host_uses_wave32, set_host_amd, set_host_max_wave,
     set_host_nvidia, set_host_ray_queries,
 };
@@ -135,9 +136,9 @@ pub use lower::reflection_color::raw_reflection_for;
 pub use rect::rect_list_gs;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, GLASS_SMUDGE_FULL_BIT, GLASS_SMUDGE_SLOT_MASK, MEMORY_FAULTS,
-    MEMORY_PAGES, ROOTED_CBV, WHOLE_LIST, LIST_LEAD, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS, SLOT_STRIDES,
+    MEMORY_PAGES, ROOTED_CBV, TABLED_SRV, WHOLE_LIST, LIST_LEAD, LISTED_SHIFT, LISTED_SLOT, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS, SLOT_STRIDES,
     SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GLASS_SMUDGE_UAV, USER_GROUP_BASE, USER_MEMORY_BASE,
-USER_QUAD_MASK, USER_REFLECTION_FRAME, USER_REFLECTION_RESOLVE, USER_POSTFX_STRIPS, USER_ZERO,
+USER_QUAD_MASK, USER_REFLECTION_FRAME, USER_REFLECTION_RESOLVE, USER_POSTFX_STRIPS, USER_RAW_SHIFTS, USER_ZERO,
     USER_VIEW_ADDRESS, USER_VIEW_BIAS, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit, view_title_limit,
 };
 pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
@@ -706,6 +707,37 @@ pub struct HostShader {
     /// [`ROOT_CBV_SPACE`] ([`rooted_constants`]). The host binds the bytes the table's list
     /// names there; for the entry [`WHOLE_LIST`] the list itself.
     pub rooted: Vec<(u8, u32)>,
+    /// What else of the tables the host binds itself. Nothing unless asked for ([`with_tables`]).
+    pub tables: Tables,
+}
+
+/// What a program reads through registers the host's root signature serves, of what it names at places its code fixes: views and raw
+/// buffers of the title's tables, samplers of its sampler heap. A row of `views`, `samplers` and `unordered` is a register of space 2, the
+/// table's root parameter, the entry there, and the kind; rows are in the order of their registers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tables {
+    /// Raw buffer views bound by their address, `t<`[`TABLED_SRV`]` + k>` in [`ROOT_CBV_SPACE`]: the register, the root parameter, the
+    /// entry, the end of the bytes read. The register is among [`HostShader::root_srvs`] too.
+    pub raw: Vec<(u8, u8, u32, u32)>,
+    /// `t<n>`: the kind is the view's shape in DXIL (2 a 2D texture, 10 a typed buffer, 11 a raw one), and bit 7 for unsigned integers.
+    pub views: Vec<(u8, u8, u32, u8)>,
+    /// The last so many of `views` are one descriptor table together (0 or at least two); each other is a table of its own.
+    pub shared: u8,
+    /// `s<n>`: of the title's sampler heap (255 for the root parameter), the first sampler and how many follow each other.
+    pub samplers: Vec<(u8, u8, u32, u8)>,
+    /// `u<n>`, all in one descriptor table; the kinds as of `views`.
+    pub unordered: Vec<(u8, u8, u32, u8)>,
+    /// The raw ones of `views`: where the shifts of `unordered` go on ([`USER_RAW_SHIFTS`]).
+    pub unordered_shift_base: u8,
+    /// The words of the tables' lists hold the views' shifts beside their slots ([`LISTED_SLOT`]).
+    pub packed: bool,
+}
+
+impl Tables {
+    /// Whether any register is bound so.
+    pub fn binds(&self) -> bool {
+        !(self.raw.is_empty() && self.views.is_empty() && self.samplers.is_empty() && self.unordered.is_empty())
+    }
 }
 
 /// The entry of [`HostShader::slot_views`] that stands for every entry of
@@ -717,6 +749,19 @@ impl HostShader {
     pub fn root_dwords(&self) -> u32 {
         let views = self.root_cbvs.len() + self.root_srvs.len() + self.root_uavs.len();
         self.user_data_dwords() + 2 * views as u32
+    }
+
+    /// The words of the root signature the program takes on a host that binds [`Tables`]: as [`Self::root_dwords`], but the tables'
+    /// lists and every descriptor table are one word. (The other views the host shares among all programs still count as root views, though
+    /// a host may have them in the lists' table: so a program with them leaves the room it always did.)
+    pub fn table_words(&self) -> u32 {
+        let t = &self.tables;
+        let constants = self.root_cbvs.iter().filter(|&&b| b < ROOTED_CBV).count() + self.rooted.len();
+        let lists = self.root_srvs.contains(&SLOT_TABLES);
+        let views = self.root_srvs.len() - usize::from(lists) + self.root_uavs.len();
+        let alone = t.views.len() - usize::from(t.shared);
+        let tables = alone + usize::from(t.shared != 0) + t.samplers.len() + usize::from(!t.unordered.is_empty());
+        self.user_data_dwords() + 2 * (constants + views) as u32 + u32::from(lists) + tables as u32
     }
 
     /// Size of the user-data buffer the shader declares, in dwords (a
@@ -814,6 +859,7 @@ pub fn quad_mask_ps(first: &[u8]) -> Result<HostShader, ShaderError> {
         constant_reads: Vec::new(),
         slot_views: Vec::new(),
         rooted: Vec::new(),
+        tables: Tables::default(),
         lds_meetings: [0; 2],
     })
 }
@@ -955,7 +1001,23 @@ pub fn emit(
     };
     // (the sun's tile classifiers keep their lists: bound so, their tiles went dark in Vodka)
     let rooted = lower::rooting() && !by_hash::reads_lists(by_hash::hash(c));
-    let unrooted = emitted;
+    if rooted && lower::tabling() {
+        // The room is an estimate: once more with less where the program takes more than its stage may have. One that then still does, or
+        // does not translate so, is made without.
+        let mut less = 0;
+        for _ in 0..2 {
+            let Ok(shader) = lower::with_table_words(Some(less), &emitted) else { break };
+            // (Nothing to give back: the title's own parameters take that much.)
+            if shader.rooted.is_empty() && !shader.tables.binds() {
+                return Ok(shader);
+            }
+            match shader.table_words().checked_sub(lower::tables::most_words(native.stage)) {
+                None | Some(0) if shader.root_uavs.len() + shader.tables.unordered.len() <= 8 => return Ok(shader),
+                over => less += over.unwrap_or(0) + 2,
+            }
+        }
+    }
+    let unrooted = || lower::with_tables(false, &emitted);
     let emitted = || lower::with_rooted(rooted, unrooted);
     match emitted() {
         // Constant views as root constant buffers that leave no room for the rest of the
@@ -1581,6 +1643,7 @@ fn emit_program(
         constant_reads: l.constant_reads,
         slot_views: l.slot_views,
         rooted: l.rooted,
+        tables: l.tables,
     };
     Ok((shader, wave_size))
 }

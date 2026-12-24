@@ -151,6 +151,12 @@ fn guarded<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     })
 }
 
+/// Runs `f` with what a program names at fixed places of its tables in the root signature, or with all of it behind the tables' lists: the
+/// renderer serves both.
+fn bound<R>(rooted: bool, f: impl FnOnce() -> R) -> R {
+    emit::with_rooted(rooted, || emit::with_tables(rooted, f))
+}
+
 /// The program of `container` as the renderer wants it, a pixel program also with the quad mask. A mesh program that hands on more than a
 /// PC's may hands on the position alone; [`joined`] makes its others. ([`set_card`] first.)
 pub fn program(hash: u64, container: &[u8]) -> Vec<Result<Made, Missing>> {
@@ -160,7 +166,7 @@ pub fn program(hash: u64, container: &[u8]) -> Vec<Result<Made, Missing>> {
     };
     let translated = |quad: bool, rooted: bool| {
         let made = || if quad { emit::translate_quad_masked(container) } else { emit::translate(container) };
-        guarded(|| emit::with_rooted(rooted, made).map_err(|e| e.to_string()))
+        guarded(|| bound(rooted, made).map_err(|e| e.to_string()))
     };
     let whole = |stage| -> Result<Made, Missing> {
         let made = || -> Result<Made, String> {
@@ -223,7 +229,7 @@ impl Half<'_> {
             let usual = self.of.binds.iter().find(|b| b.0 == self.stage).ok_or("its usual form is missing")?;
             let native = guarded(|| native(container))?;
             let translate = || if self.stage == Stage::Quad { emit::translate_quad_masked(container) } else { emit::translate(container) };
-            let host = handed::with(self.reads.to_vec(), || guarded(|| emit::with_rooted(true, translate).map_err(|e| e.to_string())))?;
+            let host = handed::with(self.reads.to_vec(), || guarded(|| bound(true, translate).map_err(|e| e.to_string())))?;
             if bindings::written(&host, &native, &[])? != usual.1 {
                 return Err("it binds something else than the usual form".to_owned());
             }

@@ -140,6 +140,7 @@ impl Ours {
             constant_reads: Vec::new(),
             slot_views: Vec::new(),
             rooted: Vec::new(),
+            tables: Default::default(),
         };
         for p in &native.layout {
             match p.root {

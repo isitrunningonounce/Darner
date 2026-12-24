@@ -1,6 +1,6 @@
 //! What a program reads, written as the renderer reads it (`hustler-pc`, `render/bindings.rs`: tag `VSH5`).
 use darner_shader::emit::sites::{RTAS_VIEWS, SLOT_RTAS, USER_RTAS};
-use darner_shader::emit::{EVERY_ENTRY, HostShader, ROOTED_CBV, SLOT_FAULTS, USER_GROUP_BASE, USER_QUAD_MASK, USER_VIEW_ADDRESS, WHOLE_LIST};
+use darner_shader::emit::{EVERY_ENTRY, HostShader, ROOTED_CBV, SLOT_FAULTS, USER_GROUP_BASE, USER_QUAD_MASK, USER_RAW_SHIFTS, USER_VIEW_ADDRESS, WHOLE_LIST};
 use darner_shader::{HwStage, NativeProgram, ResourceType, RootType};
 
 /// Words of a view's record in a table.
@@ -8,6 +8,8 @@ const RECORD: u32 = 8;
 const FROM_US: u32 = 6;
 /// The renderer's word of nought.
 const ZERO: u32 = FROM_US + 0x10a;
+/// The renderer's word of how early the raw views begin that a program's own registers show.
+const RAW_SHIFTS: u32 = FROM_US + 0x10b;
 
 /// A structure for rays a program traces: `t<248 + k>`, at an entry of a table. `places`: it looks up the triangles it hits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +70,7 @@ pub fn written(s: &HostShader, native: &NativeProgram, structures: &[Structure])
                 }
                 (ZERO, 0)
             }
+            RootType::Other(USER_RAW_SHIFTS) => (RAW_SHIFTS, 0),
             RootType::Other(n @ (USER_GROUP_BASE | USER_QUAD_MASK)) => (FROM_US + n, 0),
             RootType::Other(n) if n == USER_VIEW_ADDRESS || n == USER_VIEW_ADDRESS + 1 => (FROM_US + n, u.dword),
             // How far a root view begins early: nought, the renderer binds the very address. Darner's reflections, glass and screen effects:
@@ -130,13 +133,19 @@ pub fn written(s: &HostShader, native: &NativeProgram, structures: &[Structure])
     out.rows(&s.constant_reads.iter().map(|&(slot, word, end, more)| [u32::from(slot), word, end, more]).collect::<Vec<_>>());
     out.rows(&slot_views);
     out.rows(&rooted);
-    out.rows(&structures.iter().map(|t| [u32::from(SLOT_RTAS + t.k), u32::from(t.slot), t.entry, u32::from(t.places)]).collect::<Vec<_>>());
-    out.rows::<4>(&[]);
-    out.word(0);
-    out.rows::<4>(&[]);
-    out.rows::<4>(&[]);
-    out.word(0);
-    out.word(0);
+    // (Raw buffers bound by their address, and the structures.)
+    let mut addressed: Vec<[u32; 4]> = s.tables.raw.iter().map(|&(t, slot, entry, end)| [u32::from(t), u32::from(slot), entry, end]).collect();
+    addressed.extend(structures.iter().map(|t| [u32::from(SLOT_RTAS + t.k), u32::from(t.slot), t.entry, u32::from(t.places)]));
+    out.rows(&addressed);
+    let four = |rows: &[(u8, u8, u32, u8)]| -> Vec<[u32; 4]> {
+        rows.iter().map(|&(register, slot, entry, kind)| [u32::from(register), u32::from(slot), entry, u32::from(kind)]).collect()
+    };
+    out.rows(&four(&s.tables.views));
+    out.word(u32::from(s.tables.shared));
+    out.rows(&four(&s.tables.samplers));
+    out.rows(&four(&s.tables.unordered));
+    out.word(u32::from(s.tables.packed));
+    out.word(u32::from(s.tables.unordered_shift_base));
     // (A digest with the key of the tool that made the first pack, which nobody checks.)
     out.0.extend([0; 32]);
     Ok(out.0)
