@@ -15,7 +15,7 @@ use larp_game::hooks::Hooks;
 /// Who does it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Who {
-    /// The engine's own; [`crate::scale`] says how large it draws then.
+    /// The engine's own; [`crate::scale`] has it draw as large as is wished.
     Own,
     Dlss,
     Fsr,
@@ -86,8 +86,7 @@ fn meant(which: u32, there: impl Fn(Who) -> bool) -> Who {
 
 fn asked() -> Choice {
     let who = meant(ASKED.load(Relaxed), Who::there);
-    // (What is drawn for the engine's own is not ours to say: another part is no other choice then.)
-    Choice { who, part: if who == Who::Own { 0 } else { ASKED_PART.load(Relaxed) } }
+    Choice { who, part: if who == Who::Own { crate::scale::wished() } else { ASKED_PART.load(Relaxed) } }
 }
 
 /// How much of the output's width is drawn if it goes as the player wishes; none: the engine's own upscaler has the say.
@@ -98,10 +97,7 @@ pub(super) fn part() -> Option<f32> {
 
 impl std::fmt::Display for Choice {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        match self.who {
-            Who::Own => write!(f, "{}", self.who.name()),
-            who => write!(f, "{}, the engine draws {:.3} of the output's width and height", who.name(), f32::from_bits(self.part)),
-        }
+        write!(f, "{}, the engine draws {:.3} of the output's width and height", self.who.name(), f32::from_bits(self.part))
     }
 }
 
@@ -111,6 +107,12 @@ fn held<T>(lock: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
 
 fn taken() -> Choice {
     *held(&TAKEN).get_or_insert_with(asked)
+}
+
+/// How much of the output's width and height the engine draws for its own upscaler, as the bits of a number.
+pub(crate) fn own_part() -> u32 {
+    let taken = taken();
+    if taken.who == Who::Own { taken.part } else { crate::scale::wished() }
 }
 
 /// Who does it now.
@@ -247,9 +249,6 @@ pub unsafe fn install(base: usize, hooks: &'static Hooks, kept: bool) -> Result<
     if asked().who == Who::Dlss && super::rr::on() {
         // SAFETY: by contract.
         unsafe { super::rr::filters_off(base) };
-    }
-    if !any() {
-        return Ok(());
     }
     // (Without this a choice counts at the next start.)
     // SAFETY: by contract; the bytes are compared.

@@ -3,10 +3,13 @@
 //! The title draws at two thirds of the output's width and height and leaves the rest to an upscaler of its own: a number in the code that
 //! sets that upscaler up. A console that shows 3840x2160 draws 2560x1440 that way; a PC that shows 2560x1440 gets 1706x960. With
 //! `LARP_PC_SCALE=1` it draws every pixel of the output, and its upscaler is left with what it does besides, the smoothing of edges. The
-//! title makes its targets for the number it finds, so it is changed before the title runs and nothing runs for it afterwards.
+//! title makes its targets for the number it finds, so it is changed before the title runs.
 //!
-//! The settings have the same as `scaling_mode`, in parts the engine has names for. Neither set, nothing is changed.
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+//! The settings have the same as `scaling_mode`, in parts the engine has names for. Neither set, nothing is changed. Changed while the game runs, it
+//! counts from the title's next reset, which [`crate::render::upscaler`] asks for: there the title's upscaler is asked how large to draw ([`size`]).
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::*};
+
+use larp_game::hooks::Function;
 
 /// The upscaler's settings: `mov dword ptr [rcx + 0x90], 0.6667`, in the image of the one build the crate knows.
 const SETTING: usize = 0x28F_1E78;
@@ -44,15 +47,57 @@ pub(crate) fn part(text: &str) -> Option<f32> {
     (LEAST..=1.0).contains(&part).then_some(part)
 }
 
+/// What it is while the settings say nothing, and what the variable says whatever they say (nought: nothing). Both are known from the start on.
+static OTHERWISE: AtomicU32 = AtomicU32::new(TWO_THIRDS.to_bits());
+static FIXED: AtomicU32 = AtomicU32::new(0);
+
+/// How large the title is to draw under its own upscaler, as the bits of a number.
+pub(crate) fn wished() -> u32 {
+    [&FIXED, &SET].map(|n| n.load(Relaxed)).into_iter().find(|&bits| bits != 0).unwrap_or_else(|| OTHERWISE.load(Relaxed))
+}
+
+/// The title's upscaler is asked how large to draw: `(upscaler, *width, *height, output's width, output's height)`. It takes the number at its 0x90.
+const SIZES: Function = Function { rva: 0x7E_9440, entry: &[0xC5, 0xFA, 0x10, 0x81, 0x90, 0x00, 0x00, 0x00], rip_relative: &[] };
+/// `(upscaler) -> f32`: the least the title draws. The larger of that and the number is at its 0x94 ([`SETTING`]'s function puts it there).
+const LEAST_DRAWN: usize = 0x1FB_4300;
+static SIZE: AtomicUsize = AtomicUsize::new(0);
+static LEAST_AT: AtomicUsize = AtomicUsize::new(0);
+
+extern "system" fn size(upscaler: usize, width: *mut i32, height: *mut i32, of_width: i32, of_height: i32) -> i32 {
+    let scale = f32::from_bits(crate::render::upscaler::own_part());
+    let [is, most] = [0x90, 0x94].map(|at| (upscaler + at) as *mut f32);
+    // SAFETY: the title's upscaler, whose own functions write these two so, on the thread that asks it; the functions are the title's, called as it does.
+    unsafe {
+        if is.read() != scale {
+            let least: extern "system" fn(usize) -> f32 = std::mem::transmute(LEAST_AT.load(Acquire));
+            is.write(scale);
+            most.write(least(upscaler).max(scale));
+            tracing::info!("the title draws its world at {scale:.3} of the output's width and height from now on");
+        }
+        let title: extern "system" fn(usize, *mut i32, *mut i32, i32, i32) -> i32 = std::mem::transmute(SIZE.load(Acquire));
+        title(upscaler, width, height, of_width, of_height)
+    }
+}
+
 /// Changes the scale, if one is asked for: by the variable, else by the settings.
 ///
 /// # Safety
 /// The image at `base` is the build this crate is for, mapped, and none of its code runs yet.
 pub unsafe fn install(base: usize) -> Result<(), String> {
-    let set = || Some(f32::from_bits(SET.load(Relaxed))).filter(|&scale| scale > 0.0);
+    if let Some(scale) = asked(std::env::var("LARP_PC_SCALE").ok().as_deref())? {
+        FIXED.store(scale.to_bits(), Relaxed);
+    }
     // (In a picture of a size that is not the title's own, Darner has it draw every pixel.)
-    let other = || crate::settings::output().filter(|&(w, h)| !larp_game::settings::title_lists(w, h)).map(|_| 1.0);
-    let Some(scale) = asked(std::env::var("LARP_PC_SCALE").ok().as_deref())?.or_else(set).or_else(other) else { return Ok(()) };
+    if crate::settings::output().is_some_and(|(w, h)| !larp_game::settings::title_lists(w, h)) {
+        OTHERWISE.store(1f32.to_bits(), Relaxed);
+    }
+    LEAST_AT.store(base + LEAST_DRAWN, Release);
+    // SAFETY: the caller's; the bytes are compared first.
+    unsafe { larp_loader::detour(base + SIZES.rva, SIZES.entry, SIZES.rip_relative, size as *const () as usize, &SIZE) }.map_err(|e| format!("the title's scale: {e}"))?;
+    let scale = f32::from_bits(wished());
+    if scale == TWO_THIRDS {
+        return Ok(());
+    }
     // SAFETY: the caller's; the bytes are compared first.
     unsafe { larp_loader::patch(base + SETTING, &sets(TWO_THIRDS), &sets(scale)) }.map_err(|e| format!("the title's scale: {e}"))?;
     tracing::info!("the title draws its world at {scale} of the output's width and height (its own: {TWO_THIRDS})");
@@ -72,6 +117,19 @@ mod tests {
         for wrong in ["1.5", "0", "0.1", "-1", "NaN", "inf", "full"] {
             assert!(asked(Some(wrong)).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn the_settings_count_while_the_game_runs() {
+        assert_eq!(f32::from_bits(wished()), TWO_THIRDS);
+        set(part("1/1"));
+        assert_eq!(f32::from_bits(wished()), 1.0);
+        set(part("3/4"));
+        assert_eq!(f32::from_bits(wished()), 0.75);
+        // The title's own again; and its "2/3" is the very same number.
+        set(None);
+        assert_eq!(f32::from_bits(wished()), TWO_THIRDS);
+        assert_eq!(part("2/3"), Some(TWO_THIRDS));
     }
 
     #[test]
