@@ -25,6 +25,8 @@ use super::records::Says;
 use super::textures::Tex;
 use crate::title::get;
 
+mod energy;
+
 static ASKED: AtomicBool = AtomicBool::new(false);
 static THERE: AtomicBool = AtomicBool::new(false);
 static GIVEN_UP: AtomicBool = AtomicBool::new(false);
@@ -108,7 +110,11 @@ pub(super) unsafe fn filters_off(base: usize) {
     if raw {
         tracing::info!("Ray Reconstruction: the engine's reflections: a ray for each pixel as far as its budget goes, none of screen space, nothing of earlier frames");
     }
+    RAW.store(raw, Relaxed);
 }
+
+/// The engine's reflections are the raw ones of this frame, of a ray for each pixel.
+static RAW: AtomicBool = AtomicBool::new(false);
 
 // ---- What it does now ----------------------------------------------------------------------------------------------------------------------
 
@@ -347,6 +353,8 @@ impl Recorder {
     /// # Safety
     /// As [`Recorder::draw`], right behind it.
     pub(super) unsafe fn tell_of_rays(&mut self, pipe: Pipe) {
+        // SAFETY: the caller's.
+        unsafe { self.rays_begin(pipe) };
         let draw = pipe == Pipe::Graphics;
         let [compute, vertex, pixel] = self.hashes();
         // Where the camera's constants are, and where the rays' two textures are.

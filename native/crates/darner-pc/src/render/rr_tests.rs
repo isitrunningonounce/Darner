@@ -161,3 +161,62 @@ fn what_was_told_becomes_the_guides_of_the_picture_it_fits() {
     assert_eq!([hits(20, 10)[0], hits(21, 10)[0], hits(26, 10)[0], hits(3, 10)[0]], [10.0, 10.0, 0.0, 0.0]);
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
+
+/// Grey light as the engine's samples have it (11, 11 and 10 bits), and the brightness of what it writes (9, 9, 9 and 5 bits).
+fn grey(power: u32) -> u32 {
+    let e = 15 + power;
+    e << 6 | e << 17 | e << 27
+}
+
+fn bright(word: u32) -> f32 {
+    (word & 511) as f32 * 2f32.powi((word >> 27) as i32 - 24)
+}
+
+#[test]
+fn mirrored_light_is_as_bright_as_the_engine_makes_it() {
+    let Some(gpu) = Gpu::get() else { return };
+    let all = Textures::new(&gpu.device).unwrap();
+    let (samples, exposure) = (made(&all, 0x100, SIZE, 26, 5), made(&all, 0x200, SIZE, 41, 5));
+    let [rays, lit] = [0x300usize, 0x400].map(|o| made(&all, o, SIZE, 42, 5));
+    let material = made(&all, 0x500, SIZE, 28, 5);
+    fill(&gpu, &exposure, DXGI_FORMAT_R32_FLOAT, 4, |_, _| 1f32.to_bits());
+    // (All face up and are as rough: 0, 0, 1 is the middle of both numbers.)
+    fill(&gpu, &material, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |_, _| 0x4000_0000 | 0x800 << 12 | 0x800);
+    // One without a ray in the first column, one the engine left out in the second.
+    fill(&gpu, &rays, DXGI_FORMAT_R32_UINT, 4, |x, _| [u32::MAX, 0xa000_0001].get(x as usize).copied().unwrap_or(0x8000_0001));
+    let scales = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_NONE);
+    gpu.write_buffer(&scales, 0, &[2f32.to_le_bytes(), 0.5f32.to_le_bytes()].concat());
+    // SAFETY: a plain question.
+    let at = unsafe { scales.GetGPUVirtualAddress() };
+    let run = |light: &dyn Fn(u32, u32) -> u32, scales: u64| {
+        fill(&gpu, &samples, DXGI_FORMAT_R11G11B10_FLOAT, 4, light);
+        fill(&gpu, &lit, DXGI_FORMAT_R32_UINT, 4, |_, _| 7);
+        let own = if scales == 0 { [2f32.to_bits(), 0.5f32.to_bits(), 1] } else { [0; 3] };
+        let words = [1f32.to_bits(), 1f32.to_bits(), 4f32.to_bits(), 0x1688, own[0], own[1], own[2]];
+        let l = energy::Lit { samples: &samples, rays: &rays, material: (&material, 28), exposure: &exposure, lit: &lit, scales, words };
+        gpu.run(|list| energy::record(&gpu.device, list, &l).unwrap());
+        let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, (PITCH * SIZE[1]).into(), D3D12_RESOURCE_FLAG_NONE);
+        gpu.copy_rows(&lit.resource, &buffer, DXGI_FORMAT_R32_UINT, SIZE, PITCH, false);
+        let rows = gpu.read_buffer(&buffer, 0, (PITCH * SIZE[1]).into());
+        move |x: u32, y: u32| {
+            let at = (y * PITCH + 4 * x) as usize;
+            u32::from_le_bytes(rows[at..at + 4].try_into().unwrap())
+        }
+    };
+    for from in [at, 0] {
+        // What is as bright everywhere stays so; what no ray of this picture is behind is the engine's.
+        let even = run(&|_, _| grey(2), from);
+        for y in 0..SIZE[1] {
+            assert_eq!([even(0, y), even(1, y)], [7, 7]);
+            assert!((2..SIZE[0]).all(|x| (bright(even(x, y)) - 4.0).abs() < 0.05), "row {y}: {}", bright(even(9, y)));
+        }
+        // One bright point in sixteen: the mean is far below the plain one, and above the dark ones'.
+        let spots = run(&|x, y| if x % 4 == 0 && y % 4 == 0 { grey(6) } else { grey(0) }, from);
+        let points: Vec<f32> = (0..SIZE[1]).flat_map(|y| (2..SIZE[0]).map(move |x| (x, y))).map(|(x, y)| bright(spots(x, y))).collect();
+        let mean = points.iter().sum::<f32>() / points.len() as f32;
+        let plain = (0..SIZE[1]).flat_map(|y| (2..SIZE[0]).map(move |x| (x, y))).map(|(x, y)| if x % 4 == 0 && y % 4 == 0 { 64.0 } else { 1.0 }).sum::<f32>() / points.len() as f32;
+        assert!(mean > 1.0 && mean < 0.6 * plain, "{mean} of {plain}");
+        assert!(bright(spots(8, 8)) < 32.0 && bright(spots(8, 8)) > bright(spots(9, 9)), "{} beside {}", bright(spots(8, 8)), bright(spots(9, 9)));
+    }
+    assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
+}

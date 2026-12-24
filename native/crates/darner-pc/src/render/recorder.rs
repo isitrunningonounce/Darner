@@ -1069,6 +1069,19 @@ impl Recorder {
         }
     }
 
+    /// The bytes such an entry shows, whatever its kind: the title's address, and how many.
+    ///
+    /// # Safety
+    /// As [`Self::says`].
+    pub(super) unsafe fn bytes_said(&mut self, pipe: Pipe, slot: u8, entry: u32) -> Option<(u64, u64)> {
+        // SAFETY: the caller's.
+        unsafe {
+            let i = pipe.roots(self.ctx)?.table_at(slot)?;
+            let record = self.cell(usize::from(pipe != Pipe::Graphics), i, entry).record;
+            if record == 0 { None } else { self.r.views.bytes_shown(record) }
+        }
+    }
+
     /// The programs of the last draw or dispatch: compute, vertex, pixel.
     pub(super) fn hashes(&self) -> [Option<u64>; 3] {
         self.program.as_ref().map_or([None; 3], |(_, p)| p.hashes())
@@ -1155,6 +1168,9 @@ impl Recorder {
             }
             if let Some(role) = role {
                 self.follow(&list, pipe, &made.plan, role);
+            }
+            if rr::on() {
+                self.even_out(pipe);
             }
         }
     }

@@ -859,6 +859,13 @@ are traced where the budget allows it. The last of the engine's four presets has
 What it does now stands beside its row in F1, with the reason if it does nothing (`rr::state`), and short behind the upscaler's name in F3: `+ RR`,
 `+ RR (RESTART)` (switched on during play, so the engine's filters run too), `NO RR`.
 
+What the model gets besides, each found by a program of the engine's and each by itself: what one of them lacks is said once, and the picture is made without it.
+
+* **As much mirrored light as there is** (`rr/energy.rs`, `rr_energy.hlsl`): the engine presses bright samples together before it takes their mean. Its resolve
+  without its filters writes them as they are, and their plain mean is brighter than the engine's picture. So right behind it each traced point's own sample is
+  scaled by its weight in that mean. Only with the engine's filters off. The log: `mirrored light is as bright as the engine makes it`, or `may be too bright`
+  and why.
+
 ## Frame Warp
 
 `warp.rs`, for `frame_warp = on` (`DARNER_FRAME_WARP=1`), on cards that have DLSS. Right before a picture is shown it is turned to where the camera looks by
