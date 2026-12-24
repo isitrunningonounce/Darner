@@ -311,9 +311,16 @@ pub(crate) struct Module {
     /// Every lane that runs takes part in wave operations: not a pixel program, whose helper
     /// lanes do not ([`opt::VALUES`]).
     no_helper_lanes: bool,
+    /// Blocks of a pixel program whose quads run together, as the lowering knows ([`opt::lean`]).
+    whole_quad: std::collections::HashSet<usize>,
 }
 
 impl Module {
+    /// Block `b` of a pixel program runs for whole quads.
+    pub fn mark_whole_quad(&mut self, b: usize) {
+        self.whole_quad.insert(b);
+    }
+
     /// Says that the program has no helper lanes (every stage but the pixel's).
     pub fn set_no_helper_lanes(&mut self, none: bool) {
         self.no_helper_lanes = none;

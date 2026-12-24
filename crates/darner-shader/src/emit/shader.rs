@@ -888,9 +888,7 @@ impl Shader {
                 .filter(|(_, o)| super::bitcode::strict_kind(u32::from(o.kind)))
                 .map(|(id, _)| id as u32);
             self.m.set_strict_outputs(strict.collect());
-            if super::lean() {
-                self.m.simplify_legacy_muls();
-            } else if super::class_cone() {
+            if !super::lean() && super::class_cone() {
                 self.m.relax_products();
             }
         }
@@ -903,14 +901,17 @@ impl Shader {
             let wave32 = self.threads.is_some() && self.mesh.is_none() && self.wave_size == Some(32);
             self.m.set_no_helper_lanes(!self.pixel);
             self.m.optimise_for(passes, wave32, super::host_amd());
-            // (Again: values merged and casts folded show more of the products.)
-            if super::lean() && super::fast_fp() && self.m.simplify_legacy_muls() {
-                self.m.optimise_for(passes, wave32, super::host_amd());
+            if super::lean() {
+                self.m.optimise_lean(u32::MAX, self.threads.is_some() && self.mesh.is_none());
             }
             if super::lean() && passes & super::bitcode::opt::NARROW != 0 {
                 self.m.share_address_bounds();
             }
             let used = self.m.usage();
+            // (A skip is a wave operation the lowering knew nothing of.)
+            if used.wave_ops {
+                self.flags |= flags::WAVE_OPS;
+            }
             for (flag, used) in [
                 (flags::WAVE_OPS, used.wave_ops),
                 (flags::INT64, used.int64),
