@@ -32,6 +32,7 @@ pub mod pad;
 pub mod pads;
 pub mod pad_bindings;
 mod playstation;
+mod pointer;
 #[cfg(test)]
 mod program_tests;
 mod prompts;
@@ -208,6 +209,9 @@ pub fn window_message(window: isize, message: u32, wparam: usize, lparam: isize)
     survived(&ONCE, "a message of the window's was not understood", || {
         ways::window_message(message, wparam);
         keys::window_message(message, wparam, lparam);
+        if pointer::window_message(message, lparam) {
+            return Some(1);
+        }
         mnk::window_message(window as _, message, wparam, lparam)
     })?
 }

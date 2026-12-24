@@ -14,7 +14,7 @@ use crate::hotkeys::{Hotkeys, OURS};
 use crate::pad::{A, LastInput, MENU, PADS, PadState, fallback, note_input, with_keys};
 use crate::pad_bindings::Router;
 use crate::script::Scripted;
-use crate::{Asked, Look, flight, menumouse, mnk, pads, playstation, rumble, strength};
+use crate::{Asked, Look, flight, menumouse, mnk, pads, playstation, pointer, rumble, strength};
 
 /// The game's window is in front. Until a frame has looked it counts as if it were.
 static FOCUSED: AtomicBool = AtomicBool::new(true);
@@ -260,6 +260,7 @@ pub(crate) fn next() -> Keys {
     if used.is_some() || !down.is_empty() {
         touched();
     }
+    pointer::frame(window, out, reader.out, used.is_some());
     let passed = reader.keys.pass(out, flight::keys(out, down));
     if out || reader.out {
         // What was pressed for something of ours, the key that closed it among them.
