@@ -25,6 +25,13 @@ the entire `target/shader-replace/` tree, including the subdirectory and the bin
 Both layouts keep the layer's fixed-size slot shift and stride arrays. Their bounds are independent of
 the descriptor heap layout.
 
+## Views at registers, for the native renderer's pack
+
+`<hash>.<stage>.tabled` beside a source says that it can also be compiled with `DARNER_PACK_TABLES`: its views, constants and raw
+buffers are then at registers the root signature serves, in place of the descriptor heap. The file lists those registers as the
+translator chooses them for the program; `crates/darner-pack` compiles this form too, takes it for NVIDIA's cards and refuses it where the
+translation has something else at one of them. Darner's own renderer compiles the source without it.
+
 ## The one rule: you replace the code, not the interface
 
 The translation of the program still runs, and the host builds its root signature, fills its user data and

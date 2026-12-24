@@ -138,8 +138,10 @@ cbuffer UserData : register(b0, space0) { uint4 ud[3]; };   // ud[1].z the side 
 cbuffer UserData : register(b0, space0) { uint4 ud[2]; };
 #endif
 
+#ifndef DARNER_PACK_TABLES
 ByteAddressBuffer table_lists : register(t252, space1);
 ByteAddressBuffer view_shifts : register(t253, space1);
+#endif
 
 SamplerState samp_a : register(s0, space0);              // 0x92, 0x00c00000, 0x14000000, 0
 SamplerState samp_b : register(s1, space0);              // 0x92, 0x00c00000, 0x14500000, 0
@@ -152,6 +154,166 @@ static const uint MAX_BYTE = 2147483584u;
 static const uint MAX_ELEMENT = 134217727u;
 
 // ---- views ----
+#ifdef DARNER_PACK_TABLES
+// The native renderer's pack: the views, constants and raw buffers at the registers the programs' `.tabled` files name, bound by the root
+// signature. AT(<the full grid's>, <the tiled program's>) where the two have different ones.
+#ifdef WATER_LAMP_TILES
+#define AT(grid, tiled) tiled
+#define BEGINS_EARLY ud[2].y
+Buffer<float4> V_TILES : register(t26, space2);
+#else
+#define AT(grid, tiled) grid
+#define BEGINS_EARLY ud[1].w
+#endif
+#define V_A_8a0_TYPE Texture2D<uint4>
+Buffer<float4> V_A_c0 : register(t6, space2);
+Buffer<float4> V_A_2c0 : register(t5, space2);
+Buffer<float4> V_A_2e0 : register(t16, space2);
+Texture2D<float4> V_A_3e0 : register(t17, space2);
+Texture2D<float4> V_A_440 : register(t18, space2);
+Texture2D<float4> V_A_4a0 : register(t19, space2);
+Texture2DArray<float4> V_A_4e0 : register(t8, space2);
+Texture2D<float4> V_A_5a0 : register(t9, space2);
+Texture2D<float4> V_A_660 : register(t20, space2);
+Texture2D<float4> V_A_680 : register(t10, space2);
+Texture2D<float4> V_A_700 : register(t21, space2);
+Texture2DArray<float4> V_A_780 : register(t15, space2);
+Texture3D<float4> V_A_800 : register(t11, space2);
+Texture1D<float4> V_A_880 : register(t22, space2);
+Texture2D<uint4> V_A_8a0 : register(t23, space2);
+Texture2D<float4> V_A_8c0 : register(t12, space2);
+Texture2D<float4> V_A_8e0 : register(t7, space2);
+Texture2D<float4> V_A_900 : register(t24, space2);
+Texture2D<float4> V_A_920 : register(t25, space2);
+Texture2D<float4> V_B_60 : register(AT(t26, t27), space2);
+Texture2D<float4> V_B_80 : register(AT(t27, t28), space2);
+Texture2D<float4> V_B_a0 : register(t13, space2);
+Texture2D<float4> V_B_c0 : register(AT(t28, t29), space2);
+Texture2D<float4> V_B_e0 : register(AT(t29, t30), space2);
+Texture2D<float4> V_B_100 : register(AT(t33, t31), space2);
+Texture2D<float4> V_B_120 : register(AT(t30, t32), space2);
+Texture2D<float4> V_B_140 : register(t14, space2);
+Texture2D<float4> V_B_160 : register(AT(t34, t33), space2);
+Texture2D<float4> V_B_180 : register(AT(t31, t34), space2);
+Texture2D<float4> V_B_1a0 : register(AT(t32, t35), space2);
+RWTexture2D<float4> V_B_1c0 : register(AT(u4, u2), space2);
+RWTexture3D<float4> V_B_1e0 : register(u0, space2);
+RWTexture3D<float4> V_B_200 : register(u1, space2);
+RWTexture2D<float4> V_B_220 : register(u5, space2);
+RWTexture2D<float4> V_B_240 : register(AT(u2, u3), space2);
+RWTexture2D<float4> V_B_260 : register(AT(u3, u4), space2);
+
+// (The names of the views the code below takes; what is read goes by the name, not by the value.)
+typedef uint Cbv;
+typedef uint Raw;
+static const uint cA_980 = 0u;
+static const uint cA_9a0 = 0u;
+static const uint cA_9c0 = 0u;
+static const uint cA_9e0 = 0u;
+static const uint cB_280 = 0u;
+static const uint cB_2a0 = 0u;
+static const uint cB_2c0 = 0u;
+static const uint cB_2e0 = 0u;
+static const uint rA_0 = 0u;
+static const uint rA_20 = 0u;
+static const uint rA_80 = 0u;
+static const uint rA_120 = 0u;
+static const uint rA_180 = 0u;
+static const uint rA_1e0 = 0u;
+static const uint rA_200 = 0u;
+static const uint rA_220 = 0u;
+static const uint rA_240 = 0u;
+static const uint rB_0 = 0u;
+static const uint rB_40 = 0u;
+
+// The constants. Where the row is computed (B+0x280), one past those the program has reads 0, as past the end of a view.
+cbuffer Rows_cA_980 : register(b130, space1) { uint4 rows_cA_980[173]; };
+cbuffer Rows_cA_9a0 : register(b133, space1) { uint4 rows_cA_9a0[26]; };
+cbuffer Rows_cA_9c0 : register(b134, space1) { uint4 rows_cA_9c0[2]; };
+cbuffer Rows_cA_9e0 : register(b135, space1) { uint4 rows_cA_9e0[15]; };
+cbuffer Rows_cB_280 : register(b128, space1) { uint4 rows_cB_280[36]; };
+cbuffer Rows_cB_2a0 : register(b129, space1) { uint4 rows_cB_2a0[14]; };
+cbuffer Rows_cB_2c0 : register(b131, space1) { uint4 rows_cB_2c0[25]; };
+cbuffer Rows_cB_2e0 : register(b132, space1) { uint4 rows_cB_2e0[15]; };
+uint cbv_b2c0(uint off) { return rows_cB_2c0[off >> 4u][(off >> 2u) & 3u]; }
+uint cbv_a980(uint off) { return rows_cA_980[off >> 4u][(off >> 2u) & 3u]; }
+uint cbv_b2a0(uint off) { return rows_cB_2a0[off >> 4u][(off >> 2u) & 3u]; }
+uint cbv_a9c0(uint off) { return rows_cA_9c0[off >> 4u][(off >> 2u) & 3u]; }
+uint cbv_a9a0(uint off) { return rows_cA_9a0[off >> 4u][(off >> 2u) & 3u]; }
+uint cbv_b2e0(uint off) { return rows_cB_2e0[off >> 4u][(off >> 2u) & 3u]; }
+uint cbv_a9e0(uint off) { return rows_cA_9e0[off >> 4u][(off >> 2u) & 3u]; }
+uint cbv_b280(uint off) { uint row = off >> 4u; return row < 36u ? rows_cB_280[min(row, 35u)][(off >> 2u) & 3u] : 0u; }
+uint cbv_frame(uint off) { return rows_cB_2c0[off >> 4u][(off >> 2u) & 3u]; }
+#define cbv_u(view, off) cbv_##view(off)
+#define cbv_f(view, off) asfloat(cbv_##view(off))
+
+// The raw buffers. A view may begin up to 12 bytes early: two bits each in a dword of the user data.
+uint begins_early(uint k) { return ((BEGINS_EARLY >> (2u * k)) & 3u) << 2u; }
+uint raw_at(uint off, uint shift) { uint a = off + shift; return (min(a < shift ? off : a, MAX_BYTE) >> 2u) << 2u; }
+ByteAddressBuffer bytes_rA_0 : register(t1, space2);
+ByteAddressBuffer bytes_rA_20 : register(t4, space2);
+ByteAddressBuffer bytes_rA_80 : register(t2, space2);
+ByteAddressBuffer bytes_rA_120 : register(t131, space1);
+ByteAddressBuffer bytes_rA_180 : register(t128, space1);
+ByteAddressBuffer bytes_rA_1e0 : register(t129, space1);
+ByteAddressBuffer bytes_rA_200 : register(t0, space2);
+ByteAddressBuffer bytes_rA_220 : register(t133, space1);
+ByteAddressBuffer bytes_rA_240 : register(t3, space2);
+ByteAddressBuffer bytes_rB_0 : register(t132, space1);
+ByteAddressBuffer bytes_rB_40 : register(t130, space1);
+uint raw_b40(uint off) { return bytes_rB_40.Load(raw_at(off, begins_early(2u))); }
+uint raw_a180(uint off) { return bytes_rA_180.Load(raw_at(off, begins_early(0u))); }
+uint raw_a1e0(uint off) { return bytes_rA_1e0.Load(raw_at(off, begins_early(1u))); }
+uint raw_a220(uint off) { return bytes_rA_220.Load(raw_at(off, begins_early(5u))); }
+uint raw_b0(uint off) { return bytes_rB_0.Load(raw_at(off, begins_early(4u))); }
+uint raw_a20(uint off) { return bytes_rA_20.Load(raw_at(off, begins_early(11u))); }
+uint raw_a200(uint off) { return bytes_rA_200.Load(raw_at(off, begins_early(15u))); }
+uint raw_a0(uint off) { return bytes_rA_0.Load(raw_at(off, begins_early(14u))); }
+uint raw_a80(uint off) { return bytes_rA_80.Load(raw_at(off, begins_early(13u))); }
+uint raw_a240(uint off) { return bytes_rA_240.Load(raw_at(off, begins_early(12u))); }
+uint raw_a120(uint off) { return bytes_rA_120.Load(raw_at(off, begins_early(3u))); }
+#define raw_u(view, off) raw_##view(off)
+#define raw_f(view, off) asfloat(raw_##view(off))
+void views_init() {}
+#else
+#define V_TILES ResourceDescriptorHeap[min(entry(ud[1].y, 0x40u), NULL_SLOT)]
+#define V_A_8a0_TYPE Texture2D<float4>
+#define V_A_c0 ResourceDescriptorHeap[sA_c0]
+#define V_A_2c0 ResourceDescriptorHeap[sA_2c0]
+#define V_A_2e0 ResourceDescriptorHeap[sA_2e0]
+#define V_A_3e0 ResourceDescriptorHeap[sA_3e0]
+#define V_A_440 ResourceDescriptorHeap[sA_440]
+#define V_A_4a0 ResourceDescriptorHeap[sA_4a0]
+#define V_A_4e0 ResourceDescriptorHeap[sA_4e0]
+#define V_A_5a0 ResourceDescriptorHeap[sA_5a0]
+#define V_A_660 ResourceDescriptorHeap[sA_660]
+#define V_A_680 ResourceDescriptorHeap[sA_680]
+#define V_A_700 ResourceDescriptorHeap[sA_700]
+#define V_A_780 ResourceDescriptorHeap[sA_780]
+#define V_A_800 ResourceDescriptorHeap[sA_800]
+#define V_A_880 ResourceDescriptorHeap[sA_880]
+#define V_A_8a0 ResourceDescriptorHeap[sA_8a0]
+#define V_A_8c0 ResourceDescriptorHeap[sA_8c0]
+#define V_A_8e0 ResourceDescriptorHeap[sA_8e0]
+#define V_A_900 ResourceDescriptorHeap[sA_900]
+#define V_A_920 ResourceDescriptorHeap[sA_920]
+#define V_B_60 ResourceDescriptorHeap[sB_60]
+#define V_B_80 ResourceDescriptorHeap[sB_80]
+#define V_B_a0 ResourceDescriptorHeap[sB_a0]
+#define V_B_c0 ResourceDescriptorHeap[sB_c0]
+#define V_B_e0 ResourceDescriptorHeap[sB_e0]
+#define V_B_100 ResourceDescriptorHeap[sB_100]
+#define V_B_120 ResourceDescriptorHeap[sB_120]
+#define V_B_140 ResourceDescriptorHeap[sB_140]
+#define V_B_160 ResourceDescriptorHeap[sB_160]
+#define V_B_180 ResourceDescriptorHeap[sB_180]
+#define V_B_1a0 ResourceDescriptorHeap[sB_1a0]
+#define V_B_1c0 ResourceDescriptorHeap[sB_1c0]
+#define V_B_1e0 ResourceDescriptorHeap[sB_1e0]
+#define V_B_200 ResourceDescriptorHeap[sB_200]
+#define V_B_220 ResourceDescriptorHeap[sB_220]
+#define V_B_240 ResourceDescriptorHeap[sB_240]
+#define V_B_260 ResourceDescriptorHeap[sB_260]
 uint entry(uint table, uint b) { return table_lists.Load(((table + b) >> 5u) << 2u); }   // below 2^29: no bound
 uint tbl_a(uint b) { return entry(ud[1].x, b); }   // table 0 (user-data dword 4, s[4:5])
 #ifdef WATER_LAMP_TILES
@@ -196,6 +358,8 @@ uint raw_u(Raw r, uint off)
     return b.Load((min(a < r.shift ? off : a, MAX_BYTE) >> 2u) << 2u);
 }
 float raw_f(Raw r, uint off) { return asfloat(raw_u(r, off)); }
+
+#endif
 
 uint heap_index(uint w) { return min((w << 5u) >> 5u, TITLE_LIMIT); }   // s_load_dwordx8 s[6:7] + (w << 5)
 
@@ -251,6 +415,7 @@ uint udiv_c(uint n, uint d)
     return q;
 }
 
+#ifndef DARNER_PACK_TABLES
 // The views, each read from its table once at the start: the tables' lists do not change within a
 // dispatch. A slot keeps its bound min(word, 999999).
 static Raw rA_0;
@@ -366,6 +531,7 @@ void views_init()
     sB_240 = min(tbl_b(0x240u), NULL_SLOT);
     sB_260 = min(tbl_b(0x260u), NULL_SLOT);
 }
+#endif
 
 // ---- group memory ----
 // g_lds: the console's LDS dwords 0 (the greatest key) and 1 (the least key).
@@ -510,8 +676,8 @@ Setup setup(uint lx, uint ly, uint3 gid)
     P float fy0 = float(k.py) + 0.5f;
     k.u = fx0 * cbv_f(b2c0, 0x18u);                               // 0xac v_mul_f32
     k.v = fy0 * cbv_f(b2c0, 0x1cu);                               // 0xb0
-    Texture2D<float4> t160 = ResourceDescriptorHeap[sB_160];
-    Texture2D<float4> t100 = ResourceDescriptorHeap[sB_100];
+    Texture2D<float4> t160 = V_B_160;
+    Texture2D<float4> t100 = V_B_100;
     float4 g160 = t160.GatherRed(samp_a, float2(k.u, k.v));      // 0xc0
     float4 g100 = t100.GatherRed(samp_a, float2(k.u, k.v));      // 0xc8
     P float m18 = fmax_c(fmax_c(fmax_c(g160.x, g160.y), g160.z), g160.w);   // 0x194, 0x1b0
@@ -541,7 +707,7 @@ Setup setup(uint lx, uint ly, uint3 gid)
     P float d20 = 0.0f;                                           // 0x2d0, 0x2f4
     uint marks = 1u;                                              // 0x330
     if (front) {                                                  // 0x27c
-        Texture2D<float4> tc0 = ResourceDescriptorHeap[sB_c0];
+        Texture2D<float4> tc0 = V_B_c0;
         float w = tc0.SampleLevel(samp_a, float2(ou, ov), 0.0f).w;        // 0x2c8
         marks = (uint(lmul(asfloat(0x437f0000u), w)) >> 7u) & 1u;           // 0x2d8-0x2e4
     } else if (0.0f != m18) {                                     // 0x2fc
@@ -554,9 +720,9 @@ Setup setup(uint lx, uint ly, uint3 gid)
 
     // 0x338-0x560: the distances, the ray, the dither.
     float4 b28 = float4(raw_f(b40, 0x28u), raw_f(b40, 0x2cu), raw_f(b40, 0x30u), raw_f(b40, 0x34u));
-    Texture2D<float4> te0 = ResourceDescriptorHeap[sB_e0];
-    Texture2D<float4> t60 = ResourceDescriptorHeap[sB_60];
-    Texture2DArray<float4> noise = ResourceDescriptorHeap[sA_780];
+    Texture2D<float4> te0 = V_B_e0;
+    Texture2D<float4> t60 = V_B_60;
+    Texture2DArray<float4> noise = V_A_780;
     float s25e = te0.SampleLevel(samp_a, float2(k.u, k.v), 0.0f).y;               // 0x37c
     float b8 = raw_f(b40, 0x8u), bc = raw_f(b40, 0xcu);
     P float k1 = bc + 1.0f;                                       // 0x384
@@ -617,10 +783,10 @@ Setup setup(uint lx, uint ly, uint3 gid)
     k.surf = front ? p0z : cbv_f(b2c0, 0xd8u);
     P float ws;
     if (front) {                                                  // 0x868
-        Texture2D<float4> t1a0 = ResourceDescriptorHeap[sB_1a0];
+        Texture2D<float4> t1a0 = V_B_1a0;
         ws = t1a0.SampleLevel(samp_a, float2(ou, ov), 0.0f).y;    // 0x8b4
     } else {
-        Texture2D<float4> t80 = ResourceDescriptorHeap[sB_80];
+        Texture2D<float4> t80 = V_B_80;
         ws = t80.SampleLevel(samp_a, float2(ou, ov), 0.0f).x;     // 0x90c
     }
     uint m = uint(lmul(asfloat(0x437f0000u), ws));                // 0x920, 0x92c
@@ -665,7 +831,7 @@ Setup setup(uint lx, uint ly, uint3 gid)
     k.d37 = d37;
     P float omg4 = lmul(omg2, omg2);                              // 0xa8c
     cs = mad(k.sun_dir.z, vz, cs) * 2.0f;                         // 0xaa8 mul:2
-    Texture1D<float4> t880 = ResourceDescriptorHeap[sA_880];
+    Texture1D<float4> t880 = V_A_880;
     float3 sunc = t880.SampleLevel(samp_b, fogt, 0.0f).xyz;       // 0xa94
     P float sunk = mad(-omg4, g98, asfloat(0x3f7ae148u));         // 0xab0
     bool bit3_clear = (s53 & 8u) == 0u;                           // 0xa88, 0xac4
@@ -763,10 +929,10 @@ Setup setup(uint lx, uint ly, uint3 gid)
             P float bx = lmul(ox - c10, r18);                     // 0xe80, 0xea0
             P float ey = mad(c1c, -0.5f, oy);                     // 0xea8
             P float ex = mad(c18, -0.5f, ox);                     // 0xebc
-            Texture2D<float4> t440 = ResourceDescriptorHeap[sA_440];
-            Texture2D<float4> t660 = ResourceDescriptorHeap[sA_660];
-            Texture2D<float4> t3e0 = ResourceDescriptorHeap[sA_3e0];
-            Texture2D<float4> t900 = ResourceDescriptorHeap[sA_900];
+            Texture2D<float4> t440 = V_A_440;
+            Texture2D<float4> t660 = V_A_660;
+            Texture2D<float4> t3e0 = V_A_3e0;
+            Texture2D<float4> t900 = V_A_900;
             float4 x440 = t440.SampleLevel(samp_b, float2(ax, ay), 0.0f);   // 0xeb0
             float4 x660 = t660.SampleLevel(samp_b, float2(bx, by), 0.0f);   // 0xec4
             float4 x3e0 = t3e0.SampleLevel(samp_b, float2(ax, ay), 0.0f);   // 0xed0
@@ -816,7 +982,7 @@ Setup setup(uint lx, uint ly, uint3 gid)
         P float tx = sat(mad(k.p0.x, c190.x, c190.z));            // 0x10a0
         P float ty = sat(mad(k.p0.y, c190.y, c190.w));            // 0x10a8
         P float sk = lmul(asfloat(0x40bf4000u), c180.x);          // 0x10c4
-        Texture2D<float4> t920 = ResourceDescriptorHeap[sA_920];
+        Texture2D<float4> t920 = V_A_920;
         float sz = t920.SampleLevel(samp_a, float2(tx, ty), 0.0f).z;    // 0x10d0
         P float rx3 = rcp_c(ea.x);                                // 0x10dc
         P float wt = sat(1.0f - c180.y);                          // 0x10e0
@@ -843,7 +1009,7 @@ Setup setup(uint lx, uint ly, uint3 gid)
     P float cy = lmul(asfloat(0x3dcccccdu), cab8.z);              // 0x11ac
     P float wk = 0.5f;                                            // 0x11b8
     if (wy == sy0 && wx == sx0) {                                 // 0x11a0-0x11c0
-        Texture2D<float4> t700 = ResourceDescriptorHeap[sA_700];
+        Texture2D<float4> t700 = V_A_700;
         P float ex2 = mad(wx, 2.0f, -1.0f);                       // 0x11e8
         float3 w3 = t700.SampleLevel(samp_b, float2(wx, wy), 0.0f).xyz;   // 0x11f4
         P float ey2 = mad(wy, 2.0f, -1.0f);                       // 0x1200
@@ -899,7 +1065,7 @@ Setup setup(uint lx, uint ly, uint3 gid)
     uy4 = lmul(asfloat(0x3c5a740eu), uy4);                        // 0x1384
     q49 = exp2(q49);                                              // 0x138c
     q53c = lmul(1.5f, q53c);                                      // 0x1390
-    Texture2D<float4> t4a0 = ResourceDescriptorHeap[sA_4a0];
+    Texture2D<float4> t4a0 = V_A_4a0;
     float swy = t4a0.SampleLevel(samp_e, float2(ux4, uy4), 0.0f).y;   // 0x1398
     q53 = rcp_c(q53);                                             // 0x13a4
     P float q53d = lmul(0.25f, k.g750);                           // 0x13a8
@@ -1010,7 +1176,7 @@ Setup setup(uint lx, uint ly, uint3 gid)
             uint iy = (uint(int(lmul(b48, k.v))) << 7u) & 0x3f80u;            // 0x16ec-0x1714
             uint ix = uint(int(lmul(b44, k.u))) & 0x7fu;
             uint iz = (raw_u(a1e0, 0x5f0u) << 14u) & 0xc000u;     // 0x16d8-0x16f8
-            Buffer<float4> t2e0 = ResourceDescriptorHeap[sA_2e0];
+            Buffer<float4> t2e0 = V_A_2e0;
             uint wq = asuint(t2e0.Load(int(ix | iz | iy)).x);   // 0x172c
             float4 cd0 = float4(cbv_f(b2e0, 0xd0u), cbv_f(b2e0, 0xd4u), cbv_f(b2e0, 0xd8u), 0.0f);
             float4 ce0 = float4(cbv_f(b2e0, 0xe0u), cbv_f(b2e0, 0xe4u), cbv_f(b2e0, 0xe8u), 0.0f);
@@ -1055,7 +1221,7 @@ Setup setup(uint lx, uint ly, uint3 gid)
         dz_ = lmul(dz_, rz_);                                     // 0x1874
         float4 e6e0 = float4(raw_f(a1e0, 0x6e0u), raw_f(a1e0, 0x6e4u), raw_f(a1e0, 0x6e8u), 0.0f);
         float4 e6ec = float4(raw_f(a1e0, 0x6ecu), raw_f(a1e0, 0x6f0u), raw_f(a1e0, 0x6f4u), 0.0f);
-        Texture2D<float4> t8c0 = ResourceDescriptorHeap[sA_8c0];
+        Texture2D<float4> t8c0 = V_A_8c0;
         const float K1 = asfloat(0x3fa0902eu), K2 = asfloat(0x3f8f5c29u), K3 = asfloat(0x3fb3d4aeu), K4 = asfloat(0x3fc96915u);
         const float K5 = asfloat(0x3fe1946au), K6 = asfloat(0x3ffca639u), K7 = asfloat(0x400d7bceu);
         P float sx = lmul(e6e0.x, dx_);                           // 0x1890
@@ -1140,7 +1306,7 @@ Setup setup(uint lx, uint ly, uint3 gid)
         uint sh = 1u & ~(s24 >> 2u);                              // 0x1c4c, 0x1c50
         uint mx = uint(lmul(b44, k.u)) >> sh;                     // 0x1c64-0x1c74
         uint my = uint(lmul(b48, k.v)) >> sh;
-        Texture2D<float4> t8a0 = ResourceDescriptorHeap[sA_8a0];
+        V_A_8a0_TYPE t8a0 = V_A_8a0;
         P float b = lmul(asfloat(0x3b808081u), ubyte(asuint(t8a0.Load(int3(mx, my, 0)).x), 0u));   // 0x1c7c-0x1c90
         lim = lmul(b, b);                                         // 0x1c98
     }
@@ -2020,8 +2186,8 @@ void store_slices(int lo, int top, float3 sumS, float3 sumT, float count, uint f
     P float3 aT = float3(lmul(sumT.x, r), lmul(sumT.y, r), lmul(sumT.z, r));
     aS = select(isfinite(aS), aS, 0.0f);
     aT = select(isfinite(aT), aT, 1.0f);
-    RWTexture3D<float4> v1e0 = ResourceDescriptorHeap[sB_1e0];
-    RWTexture3D<float4> v200 = ResourceDescriptorHeap[sB_200];
+    RWTexture3D<float4> v1e0 = V_B_1e0;
+    RWTexture3D<float4> v200 = V_B_200;
     for (;;) {
         v1e0[uint3(fx, fy, uint(z))] = float4(aS, 0.0f);
         v200[uint3(fx, fy, uint(z))] = float4(aT, 0.0f);
@@ -2163,7 +2329,7 @@ void run_copy(bool inc, uint lx, uint ly)
             e97 = sat(fmin_c(e97, e98) * 4.0f);                   // 0x2124
             P float v96 = 0.0f, v98 = 0.0f;
             if (0.0f < e97) {
-                Texture2D<float4> t140 = ResourceDescriptorHeap[sB_140];
+                Texture2D<float4> t140 = V_B_140;
                 P float k98 = lmul(asfloat(0x404c0000u), e97);    // 0x2168
                 float2 mm = t140.SampleLevel(samp_d, float2(qx, qy), 0.0f).xy;   // 0x2174
                 v96 = lmul(mm.x, e97);
@@ -2233,7 +2399,7 @@ void run_copy(bool inc, uint lx, uint ly)
                 float3 cs3 = 0.0f;
                 P float cf = 1.0f;
                 if (abs(ux) <= 1.0f && abs(uy) <= 1.0f) {
-                    Texture2D<float4> t680 = ResourceDescriptorHeap[sA_680];
+                    Texture2D<float4> t680 = V_A_680;
                     cs3 = t680.SampleLevel(samp_b, float2(cu, cv), 1.0f).xyz;    // 0x23a8
                     cf = fmax_c(abs(ux), abs(uy));
                     cf = cf + asfloat(0xbf666666u);
@@ -2316,7 +2482,7 @@ void run_copy(bool inc, uint lx, uint ly)
                     P float bias = w93 < f01 ? f005 : 0.0f;
                     float bw = cbv_f(b280, (((uint(ci) + 9u) * 16u) + 8u) & 0xfffffffcu);   // 0x27d4 idxen, offset 8
                     zz = mad(-bias, bw, zz);
-                    Texture2D<float4> ta0 = ResourceDescriptorHeap[sB_a0];
+                    Texture2D<float4> ta0 = V_B_a0;
                     shv = ta0.SampleCmpLevelZero(samp_f, float2(xx, vv), zz);        // 0x27f8
                 }
                 P float om = K.lim - shv;                         // 0x2810
@@ -2368,7 +2534,7 @@ void run_copy(bool inc, uint lx, uint ly)
                     P float u101 = mad(K.c760y, cy2, K.j70);
                     flv = log2(flv);
                     flv = fmax_c(flv, l2);
-                    Texture2D<float4> t8e0 = ResourceDescriptorHeap[sA_8e0];
+                    Texture2D<float4> t8e0 = V_A_8e0;
                     float3 ca = t8e0.SampleLevel(samp_e, float2(u102, u101), flv).xyz;   // 0x2968
                     float3 cb = t8e0.SampleLevel(samp_e, float2(u105, u104), flv).xyz;   // 0x2974
                     P float w104 = sat(mad(K.wave_k, c106, 1.0f));
@@ -2435,7 +2601,7 @@ void run_copy(bool inc, uint lx, uint ly)
                 w = log2(w);
                 w = lmul(a400, w);
                 w = fmax_c(0.0f, w);
-                Texture3D<float4> t800 = ResourceDescriptorHeap[sA_800];
+                Texture3D<float4> t800 = V_A_800;
                 float3 s3 = t800.SampleLevel(samp_b, float3(K.u, K.v, w), 0.0f).xyz;  // 0x2b10
                 P float r = lmul(asfloat(0x3f62dfcfu), s3.x);
                 P float g = lmul(asfloat(0x3f62dfcfu), s3.y);
@@ -2464,7 +2630,7 @@ void run_copy(bool inc, uint lx, uint ly)
                 eg = exp2(eg);
                 P float tu = mad(a7cc.z, K.posx, a7cc.x);         // 0x2be8
                 P float tv = mad(a7cc.z, K.posy, a7cc.y);         // 0x2bf0
-                Texture2DArray<float4> t4e0 = ResourceDescriptorHeap[sA_4e0];
+                Texture2DArray<float4> t4e0 = V_A_4e0;
                 float3 s3 = t4e0.SampleLevel(samp_b, float3(tu, tv, 0.0f), 0.0f).xyz;   // 0x2c0c
                 P float sb_ = lmul(ws, s3.z);
                 P float sg = lmul(ws, s3.y);
@@ -2478,7 +2644,7 @@ void run_copy(bool inc, uint lx, uint ly)
             }
 
             // 0x2c44-0x2e50: the cluster of the sample, for samples within the clusters' range.
-            Buffer<float4> tc0 = ResourceDescriptorHeap[sA_c0];
+            Buffer<float4> tc0 = V_A_c0;
             P float ib = lmul(asfloat(0x3ea2f983u), ab);
             P float ir = lmul(asfloat(0x3ea2f983u), ar);
             P float ig = lmul(asfloat(0x3ea2f983u), ag);
@@ -2499,7 +2665,7 @@ void run_copy(bool inc, uint lx, uint ly)
                 uint qy = udiv_c(uint(lmul(b48, K.v)), d518);    // 0x2d3c-0x2dec
                 uint qx = udiv_c(uint(lmul(b44, K.u)), d518);    // 0x2d30-0x2db0
                 uint y105 = d514 * qy;                            // 0x2e04
-                Texture2D<float4> t5a0 = ResourceDescriptorHeap[sA_5a0];
+                Texture2D<float4> t5a0 = V_A_5a0;
                 float zf = t5a0.Load(int3(qx, qy, 0)).y;          // 0x2df0
                 uint x106 = (d514 * qx) * d510;                   // 0x2dfc, 0x2e14
                 P float zr = med3(zf, b34, maxd);
@@ -2519,7 +2685,7 @@ void run_copy(bool inc, uint lx, uint ly)
         uint w0 = 0u;
         bool lw = false;
         if (inr) {
-            Buffer<float4> t2c0 = ResourceDescriptorHeap[sA_2c0];
+            Buffer<float4> t2c0 = V_A_2c0;
             w0 = asuint(t2c0.Load(int(min(c13, MAX_ELEMENT))).x);     // 0x2f68
             lw = minw <= maxw && w0 != 0u;                        // 0x2f4c-0x2f7c
         }
@@ -2534,7 +2700,7 @@ void run_copy(bool inc, uint lx, uint ly)
             for (;;) {                                            // the words, 0x3008-0x4984
                 uint my = 0u;
                 if ((w0 & (1u << (w & 31u))) != 0u) {
-                    Buffer<float4> t2c0 = ResourceDescriptorHeap[sA_2c0];
+                    Buffer<float4> t2c0 = V_A_2c0;
                     my = asuint(t2c0.Load(int(min(w + c13 + 1u, MAX_ELEMENT))).x);   // 0x3040
                 }
                 uint s79 = w << 5u;
@@ -2620,7 +2786,7 @@ void run_copy(bool inc, uint lx, uint ly)
     Raw a120 = rA_120;
     float a120_0 = raw_f(a120, 0x0u), a120_4 = raw_f(a120, 0x4u);
     if (go) {
-        Texture2D<float4> t120 = ResourceDescriptorHeap[sB_120];
+        Texture2D<float4> t120 = V_B_120;
         float3 far = t120.SampleLevel(samp_c, float2(K.u, K.v), 0.0f).xyz;    // 0x5368
         S.x = mad(a120_0, far.x, S.x);
         S.y = mad(a120_0, far.y, S.y);
@@ -2629,7 +2795,7 @@ void run_copy(bool inc, uint lx, uint ly)
     {
         Sums sg = group_sums(go, S, T);
         if (chosen) {
-            Texture2D<float4> t180 = ResourceDescriptorHeap[sB_180];
+            Texture2D<float4> t180 = V_B_180;
             float tile = t180.Load(int3(K.px >> 3u, K.py >> 3u, 0)).x;     // 0x5690
             store_slices(slice_of(K.dist), min(slice_of(tile) + 1, 67), sg.s, sg.t, sg.n, K.fx, K.fy);
         }
@@ -2637,10 +2803,10 @@ void run_copy(bool inc, uint lx, uint ly)
 
     // 0x57c8-0x5874: the outputs.
     if (inc) {
-        RWTexture2D<float4> o260 = ResourceDescriptorHeap[sB_260];
-        RWTexture2D<float4> o240 = ResourceDescriptorHeap[sB_240];
-        RWTexture2D<float4> o1c0 = ResourceDescriptorHeap[sB_1c0];
-        RWTexture2D<float4> o220 = ResourceDescriptorHeap[sB_220];
+        RWTexture2D<float4> o260 = V_B_260;
+        RWTexture2D<float4> o240 = V_B_240;
+        RWTexture2D<float4> o1c0 = V_B_1c0;
+        RWTexture2D<float4> o220 = V_B_220;
         bool none = 0.0f == fmax_c(K.o19, K.o20);                 // 0x57f4, 0x5808
         float3 s_out = float3(lmul(a120_4, S.x), lmul(a120_4, S.y), lmul(a120_4, S.z));
         s_out = select(isfinite(s_out), s_out, float3(0.0f, 0.0f, 0.0f));
@@ -2673,7 +2839,7 @@ void main(uint3 gid : SV_GroupID, uint idx : SV_GroupIndex)
     // Tiled 0x18-0x8c: the group's block, from the list read backwards. An entry is the block's first pixel, x in
     // the low 16 bits and y in the high ones, both multiples of 8 as the list's writer makes them.
     Cbv frame = cB_2c0;
-    Buffer<float4> tiles = ResourceDescriptorHeap[min(entry(ud[1].y, 0x40u), NULL_SLOT)];
+    Buffer<float4> tiles = V_TILES;
     uint slot = cbv_u(frame, 0xbcu) - 1u - (gid.x + ud[2].x);
     uint origin = asuint(tiles.Load(int(min(slot, MAX_ELEMENT))).x);
     K = setup(lx, ly, uint3((origin & 0xffffu) >> 3u, origin >> 19u, 0u));
@@ -2682,9 +2848,9 @@ void main(uint3 gid : SV_GroupID, uint idx : SV_GroupIndex)
     bool live = K.px < uint(cbv_f(frame, 0x10u)) && K.py < uint(cbv_f(frame, 0x14u));
     bool selected = live && K.front == (ud[1].z == 0u);
     if (selected && K.dry) {                                      // tiled: the depth target is cleared too
-        RWTexture2D<float4> o260 = ResourceDescriptorHeap[sB_260];
-        RWTexture2D<float4> o240 = ResourceDescriptorHeap[sB_240];
-        RWTexture2D<float4> o1c0 = ResourceDescriptorHeap[sB_1c0];
+        RWTexture2D<float4> o260 = V_B_260;
+        RWTexture2D<float4> o240 = V_B_240;
+        RWTexture2D<float4> o1c0 = V_B_1c0;
         uint2 p = uint2(K.px, K.py);
         o260[p] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         o240[p] = float4(1.0f, 1.0f, 1.0f, 0.0f);
@@ -2700,15 +2866,15 @@ void main(uint3 gid : SV_GroupID, uint idx : SV_GroupIndex)
     K = setup(lx, ly, gid);
     bool copy1 = false, copy2 = false;
     if (live) {
-        Texture2D<float4> t160 = ResourceDescriptorHeap[sB_160];
-        Texture2D<float4> t100 = ResourceDescriptorHeap[sB_100];
+        Texture2D<float4> t160 = V_B_160;
+        Texture2D<float4> t100 = V_B_100;
         float4 g160 = t160.GatherRed(samp_a, float2(K.u, K.v));   // 0xc0
         float4 g100 = t100.GatherRed(samp_a, float2(K.u, K.v));   // 0xc8
         bool dry160 = g160.x == 0.0f && g160.y == 0.0f && g160.z == 0.0f && g160.w == 0.0f;   // 0xd4-0x100
         bool dry100 = g100.x == 0.0f && g100.y == 0.0f && g100.z == 0.0f && g100.w == 0.0f;   // 0x10c-0x134
         if (dry160 && dry100) {
-            RWTexture2D<float4> o260 = ResourceDescriptorHeap[sB_260];
-            RWTexture2D<float4> o240 = ResourceDescriptorHeap[sB_240];
+            RWTexture2D<float4> o260 = V_B_260;
+            RWTexture2D<float4> o240 = V_B_240;
             o260[uint2(px, py)] = float4(0.0f, 0.0f, 0.0f, 0.0f);   // 0x178
             o240[uint2(px, py)] = float4(1.0f, 1.0f, 1.0f, 0.0f);   // 0x180
         }

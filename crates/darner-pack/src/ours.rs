@@ -28,8 +28,8 @@ pub(crate) struct Ours {
 /// Programs of which the ready pack has the plain translation, its views in the root signature, where our replacement opens each view through
 /// the heap: on NVIDIA's cards the pack takes the translation as well. (Those that trace rays: the translator puts
 /// the queries in the place of the walks itself.) Not here: what the ready pack has by hand
-/// too, and the two programs of the shadow atlas, whose layout five more of ours share.
-const TRANSLATED: [u64; 26] = [
+/// too; the two programs of the shadow atlas, whose layout five more of ours share; and the water's two with guards against broken values.
+const TRANSLATED: [u64; 24] = [
     0x07fb_4c72_3c42_41ed,
     0x0873_f80d_d84a_3c5c, // rays
     0x0908_c3a8_5098_c08c,
@@ -40,8 +40,6 @@ const TRANSLATED: [u64; 26] = [
     0x34fb_51b8_a031_2e82,
     0x3592_426e_3e91_42d8, // rays
     0x36f0_4a4e_d0ad_1d9b, // rays
-    0x6871_d6e4_b3ac_9a10,
-    0x6f22_5b64_1c5b_0708,
     0x7c14_19b5_888b_6d38,
     0x7c64_9c42_2f62_08e4,
     0x926c_46ba_b3b8_6bd6,
