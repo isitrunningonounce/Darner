@@ -244,8 +244,8 @@ mod tests {
     fn the_newest_are_kept_and_other_files_left_alone() {
         let dir = std::env::temp_dir().join(format!("darner-play-log-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for day in 10..25 {
-            std::fs::write(dir.join(format!("{PREFIX}202612{day}-000000-1.log")), "x").unwrap();
+        for day in 1..=30 {
+            std::fs::write(dir.join(format!("{PREFIX}202612{day:02}-000000-1.log")), "x").unwrap();
         }
         std::fs::write(dir.join("darner-preload-20261201-000000-1.log"), "kept").unwrap();
         let new = new_log(&dir).unwrap();
@@ -253,7 +253,7 @@ mod tests {
         let left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(left.iter().filter(|n| n.starts_with(PREFIX)).count(), KEEP - 1);
         assert!(left.contains(&format!("{PREFIX}20261224-000000-1.log")));
-        assert!(!left.contains(&format!("{PREFIX}20261215-000000-1.log")));
+        assert!(!left.contains(&format!("{PREFIX}20261207-000000-1.log")));
         assert!(left.contains(&"darner-preload-20261201-000000-1.log".to_owned()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
