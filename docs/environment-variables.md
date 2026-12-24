@@ -540,6 +540,7 @@ Each row is read from the code named in its description; most are for investigat
 | `DARNER_RECORD_FLASH` | `1` | unset (off) | Ring mode: reads the ring back and saves it when a flash shows in the presented picture. |
 | `DARNER_RECORD_TOGGLE_GB` | GiB (at least `1`) | `40` | The most one F8 recording session may write. |
 | `DARNER_RELAUNCHED_FROM` | handle | unset | Set by the layer in the environment of a relaunched `darner`: an inherited handle of the process it replaces, which the new one waits for. Not for players. |
+| `DARNER_PROGRAM` | file | unset | Set by `darner.exe` for the native program: its own file, whatever a player named it, for a restart as the classic game. Not for players. |
 | `DARNER_RESTARTED_FROM` | handle | unset | Set by the layer for a restart from its own menu, like `DARNER_RELAUNCHED_FROM` (the process it replaces, which the new one waits for), under its own name so the preload does not read it as the title relaunching itself. Not for players. |
 | `DARNER_PROFILE` | a profile's id | unset (the startup picker asks when there is more than one) | The profile to play as; set by the layer for a restart from F1 so it plays on as the same profile. |
 | `DARNER_PROFILE_AUDIO` | `0` | on | The startup profile picker's sounds; `0` keeps it silent. |

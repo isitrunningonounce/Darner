@@ -216,6 +216,10 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
     if let Some(its) = &its {
         run.env("DARNER_LOG_FILE", its);
     }
+    // (For a restart as the classic game, whatever name the player gave this file.)
+    if let Ok(own) = std::env::current_exe() {
+        run.env("DARNER_PROGRAM", own);
+    }
     // (Not our pipes: they end with this process.)
     run.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let running = run.spawn().with_context(|| format!("starting {}", program.display()))?;
