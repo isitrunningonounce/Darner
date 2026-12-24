@@ -231,3 +231,78 @@ fn the_games_own_files_can_be_read() {
     println!("{files} files, blocks by kind {blocks:?}, {} MiB", bytes >> 20);
     assert!(files > 100 && blocks[8] > 1000 && blocks[1] > 100 && blocks[7] > 10);
 }
+
+/// What a mod's own `NtReadFile` found: how many reads, and how many of them had not ended when Windows answered.
+static SEEN: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+static WINDOWS_OWN: AtomicU64 = AtomicU64::new(0);
+/// Reads of this many bytes are the test's.
+const ODD: u32 = 40_961;
+
+type NtRead = unsafe extern "system" fn(HANDLE, HANDLE, usize, usize, *mut [usize; 2], *mut u8, u32, *const i64, *const u32) -> i32;
+
+/// As mods do it: changes what was read, if it is there.
+unsafe extern "system" fn mods_own(
+    file: HANDLE, event: HANDLE, apc: usize, with: usize, status: *mut [usize; 2], out: *mut u8, bytes: u32, at: *const i64, key: *const u32,
+) -> i32 {
+    // SAFETY: Windows' function, called as it was to be; `out` has what it says was read.
+    unsafe {
+        let own: NtRead = std::mem::transmute(WINDOWS_OWN.load(Relaxed) as usize);
+        let answer = own(file, event, apc, with, status, out, bytes, at, key);
+        if bytes == ODD {
+            SEEN[0].fetch_add(1, Relaxed);
+            if answer == 0 {
+                out.write(!out.read());
+            } else {
+                SEEN[1].fetch_add(1, Relaxed);
+            }
+        }
+        answer
+    }
+}
+
+#[test]
+fn a_mod_that_changes_what_is_read_sees_every_read_end() {
+    use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
+    let folder = Folder::new("mods-reads");
+    let all = bytes(ODD as usize * 64, 77);
+    let path = folder.0.join("a.bin");
+    std::fs::write(&path, &all).unwrap();
+    let there: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let file = File::open_for(&there, "g:\\a.bin", true).unwrap();
+    let slot = crate::mods::file_reads::slot().expect("kernelbase.dll reads by NtReadFile");
+    let put = |to: usize| {
+        let mut was = 0;
+        // SAFETY: one word of a library's import table, which no thread sees half written.
+        unsafe {
+            assert_ne!(VirtualProtect(slot.cast(), 8, PAGE_READWRITE, &mut was), 0);
+            let old = (*slot.cast::<AtomicU64>()).swap(to as u64, Relaxed);
+            VirtualProtect(slot.cast(), 8, was, &mut was);
+            old as usize
+        }
+    };
+    // SAFETY: a plain read of that word.
+    WINDOWS_OWN.store(unsafe { slot.read() } as u64, Relaxed);
+    let own = put(mods_own as *const () as usize);
+    let right = std::thread::scope(|threads| {
+        let readers: Vec<_> = (0..8usize)
+            .map(|lane| {
+                let (file, all) = (&file, &all);
+                threads.spawn(move || {
+                    (lane..64).step_by(8).all(|i| {
+                        let (at, mut out) = (i * ODD as usize, vec![0; ODD as usize]);
+                        file.read(at as u64, &mut out).unwrap();
+                        out[0] == !all[at] && out[1..] == all[at + 1..at + ODD as usize]
+                    })
+                })
+            })
+            .collect();
+        readers.into_iter().all(|reader| reader.join().unwrap())
+    });
+    put(own);
+    assert!(right, "changed, each at its own place");
+    assert_eq!([SEEN[0].load(Relaxed), SEEN[1].load(Relaxed)], [64, 0]);
+    // Behind the end there is nothing, and a read over the end says so.
+    assert_eq!(file.some(all.len() as u64, &mut [0; 8]).unwrap(), 0);
+    assert_eq!(file.read(all.len() as u64 - 4, &mut [0; 8]).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+    assert!((1..=8).contains(&file.at_once.as_ref().unwrap().lock().unwrap().len()));
+}

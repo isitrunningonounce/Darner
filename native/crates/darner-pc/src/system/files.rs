@@ -8,7 +8,7 @@ use std::ffi::{CStr, c_char, c_void};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
@@ -76,6 +76,9 @@ fn drives() -> &'static [Drive] {
 pub(super) struct File {
     /// (Another one after [`Self::anew`].)
     handle: AtomicPtr<c_void>,
+    /// If a mod changes what is read ([`crate::mods::file_reads`]): handles whose reads end before Windows answers, those nobody reads with just now.
+    /// (With one such handle Windows makes one read wait for the other, so there are as many as there were reads at once.)
+    at_once: Option<Mutex<Vec<Handle>>>,
     /// Where it is, for Windows; it ends with a nought.
     path: Box<[u16]>,
     /// As the engine spells it, in small letters.
@@ -99,6 +102,17 @@ impl Drop for File {
     }
 }
 
+/// A handle of our own.
+struct Handle(HANDLE);
+// SAFETY: Windows' handle, which any thread may use.
+unsafe impl Send for Handle {}
+impl Drop for Handle {
+    fn drop(&mut self) {
+        // SAFETY: its own.
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
 /// What a read of this thread's waits for.
 struct Landed(HANDLE);
 impl Drop for Landed {
@@ -115,8 +129,13 @@ thread_local! {
 impl File {
     /// `path` ends with a nought.
     pub(super) fn open(path: &[u16], name: &str) -> io::Result<File> {
-        let handle = Self::opened(path)?;
-        let mut file = File { handle: AtomicPtr::new(handle), path: path.into(), name: name.to_lowercase().into(), bytes: 0, time: 0 };
+        Self::open_for(path, name, crate::mods::file_reads::changed())
+    }
+
+    fn open_for(path: &[u16], name: &str, at_once: bool) -> io::Result<File> {
+        let handle = Self::opened(path, FILE_FLAG_OVERLAPPED)?;
+        let at_once = at_once.then(Mutex::default);
+        let mut file = File { handle: AtomicPtr::new(handle), at_once, path: path.into(), name: name.to_lowercase().into(), bytes: 0, time: 0 };
         // SAFETY: a structure of numbers.
         let mut about: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
         // SAFETY: the file's handle, and room for the answer.
@@ -129,12 +148,12 @@ impl File {
         Ok(file)
     }
 
-    fn opened(path: &[u16]) -> io::Result<HANDLE> {
+    fn opened(path: &[u16], how: u32) -> io::Result<HANDLE> {
         assert_eq!(path.last(), Some(&0));
         let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
         // SAFETY: a path with its end.
         let handle = unsafe {
-            CreateFileW(path.as_ptr(), GENERIC_READ, share, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED, std::ptr::null_mut())
+            CreateFileW(path.as_ptr(), GENERIC_READ, share, std::ptr::null(), OPEN_EXISTING, how, std::ptr::null_mut())
         };
         if handle == INVALID_HANDLE_VALUE { Err(io::Error::last_os_error()) } else { Ok(handle) }
     }
@@ -145,6 +164,9 @@ impl File {
         match File::open(&self.path, &self.name) {
             Ok(same) if (same.bytes, same.time) == (self.bytes, self.time) => {
                 self.handle.store(same.handle.swap(INVALID_HANDLE_VALUE, Relaxed), Relaxed);
+                if let Some(handles) = &self.at_once {
+                    handles.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                }
                 tracing::info!("files: {} is opened anew", self.name);
             }
             Ok(_) => tracing::warn!("files: {} is another file by now", self.name),
@@ -180,6 +202,23 @@ impl File {
     fn some(&self, at: u64, out: &mut [u8]) -> io::Result<usize> {
         /// (Windows counts them with 32 bits.)
         const MOST: usize = 1 << 30;
+        if let Some(handles) = &self.at_once {
+            let free = || handles.lock().unwrap_or_else(|e| e.into_inner());
+            let one = free().pop();
+            let one = one.map_or_else(|| Self::opened(&self.path, 0).map(Handle), Ok)?;
+            // SAFETY: a structure of numbers and nothing.
+            let mut place: OVERLAPPED = unsafe { std::mem::zeroed() };
+            place.Anonymous.Anonymous.Offset = at as u32;
+            place.Anonymous.Anonymous.OffsetHigh = (at >> 32) as u32;
+            let mut n = 0;
+            // SAFETY: a handle nobody else has now, of a file that was not opened for overlapped reads: the read has ended when Windows answers.
+            if unsafe { ReadFile(one.0, out.as_mut_ptr(), out.len().min(MOST) as u32, &mut n, &mut place) } != 0 {
+                free().push(one);
+                return Ok(n as usize);
+            }
+            let why = io::Error::last_os_error();
+            return if why.raw_os_error() == Some(ERROR_HANDLE_EOF as i32) { Ok(0) } else { Err(why) };
+        }
         let handle = self.handle.load(Relaxed);
         LANDED.with(|landed| {
             // SAFETY: a structure of numbers and nothing.

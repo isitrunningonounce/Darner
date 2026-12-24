@@ -161,7 +161,7 @@ pub unsafe fn install(hash: &str, base: usize, game: Game) -> Result<(), String>
     let own = program::own().ok_or("this is not the game's own PC program")?;
     BASE.store(base, Relaxed);
     let asked = streamed::Asked { target: game.stream_budget.or_else(|| small_card(crate::render::limit::of(crate::render::card_memory()))), awaited: reads::into };
-    let store = game.unpacked.as_ref().and_then(|(folder, bytes)| {
+    let store = game.unpacked.as_ref().filter(|_| !crate::mods::file_reads::changed()).and_then(|(folder, bytes)| {
         let store = store::Store::open(folder, *bytes);
         store.inspect_err(|why| tracing::warn!("files: textures are unpacked each time, for {} cannot be used: {why}", folder.display())).ok()
     });

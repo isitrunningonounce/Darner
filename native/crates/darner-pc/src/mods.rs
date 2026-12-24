@@ -16,6 +16,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
+pub(crate) mod file_reads;
 mod host_name;
 
 /// Plugin hosts that load the `.asi` files beside them themselves.
@@ -242,6 +243,7 @@ pub fn load_mods() {
             tracing::info!(mod_name = %name, path = %asi.display(), host = %host.display(), "mod left to its plugin host");
         }
     });
+    file_reads::look();
 }
 
 #[cfg(test)]
