@@ -19,6 +19,14 @@ fn the_row_says_who() {
 }
 
 #[test]
+fn the_log_says_why_there_are_no_pictures() {
+    assert_eq!(off_for(0, false, true), "none are wanted now");
+    assert_eq!(off_for(1, true, true), "another window is in front");
+    assert!(off_for(1, false, false).starts_with("the frame has nothing pictures are made of"));
+    assert_eq!(off_for(1, false, true), "the frame's camera is not known");
+}
+
+#[test]
 fn by_itself_it_is_streamline_on_cards_that_have_it() {
     let ada = Start { card: Arch::Ada, ..PLAIN };
     for start in [PLAIN, ada] {

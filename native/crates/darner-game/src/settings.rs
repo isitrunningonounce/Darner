@@ -178,7 +178,8 @@ impl Target {
             Target::FrameWarpReach => Some("1.9°"),
             Target::NvapiCvv => Some("off"),
             Target::FrameGeneration => Some("off"),
-            Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
+            // (No other generator is in this program.)
+            Target::FrameGenerator => Some("dlss"),
             Target::TextureDetail => Some("full"),
             Target::FirstPerson => Some("off"),
             Target::FirstPersonFov => Some("game"),

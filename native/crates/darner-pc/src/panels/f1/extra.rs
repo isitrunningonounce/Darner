@@ -854,7 +854,7 @@ pub(super) fn shown(s: &State, i: usize) -> usize {
 /// one) and the row's `kept` value: the value is first read the way the
 /// feature reads it ([`token_of`]); one that means no choice the row offers
 /// leaves the kept one.
-fn shown_of(o: &Start, value: Option<&str>, kept: usize) -> usize {
+pub(super) fn shown_of(o: &Start, value: Option<&str>, kept: usize) -> usize {
     value
         .and_then(|value| token_of(o, value))
         .and_then(|token| o.values.iter().position(|(v, _)| *v == token))
@@ -895,9 +895,10 @@ fn token_of(o: &Start, value: &str) -> Option<String> {
         },
         // The variable's words (`crate::panels::f1::base::gpu::slfg`) as the row's.
         "DARNER_FG_BACKEND" => match v.to_ascii_lowercase().as_str() {
-            "ngx" => Some("darner".to_owned()),
+            "ngx" | "darner" => Some("darner".to_owned()),
             "streamline" | "sl" => Some("streamline".to_owned()),
-            _ => None,
+            // (Any other word leaves it to the program, as `render::streamline` reads it.)
+            _ => Some("auto".to_owned()),
         },
         "DARNER_ADAPTER" => adapter_token(crate::panels::f1::base::gpu::adapter::cards(), v, crate::panels::f1::base::gpu::adapter::active_name()),
         "DARNER_SUPERSAMPLING" => {

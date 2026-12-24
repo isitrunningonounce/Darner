@@ -37,6 +37,27 @@ fn png(path: &Path, output: [u32; 2], pane: &crate::panels::Pane) {
     std::fs::write(path, file).unwrap();
 }
 
+#[test]
+fn the_pacing_row_shows_what_the_variable_makes_the_program_do() {
+    let row = &extra::STARTS[extra::start("fg_backend").unwrap()];
+    let shows = |variable, kept| row.values[extra::shown_of(row, variable, kept)].0;
+    assert_eq!(["ngx", "darner", "sl", "Streamline"].map(|v| shows(Some(v), 0)), ["darner", "darner", "streamline", "streamline"]);
+    // Whatever else is said there leaves it to the program, also over what is kept.
+    assert_eq!(["auto", "x"].map(|v| shows(Some(v), 2)), ["auto", "auto"]);
+    assert_eq!([0, 1, 2].map(|kept| shows(None, kept)), ["auto", "darner", "streamline"]);
+}
+
+/// Nothing chosen is DLSS here, and nothing else.
+#[test]
+fn the_frame_generator_by_itself_is_named() {
+    i18n::initialize(Some("en"));
+    let opt = |key| Opt { def: SETTINGS.iter().find(|def| def.key == key).unwrap(), wanted: None, running: None, title: None, env: None, ready: true };
+    let text = opt("frame_generator").display_text(None).to_lowercase();
+    assert!(text.contains("dlss") && !text.contains("fsr"), "{text}");
+    assert!(opt("upscaler").display_text(None).to_lowercase().contains("fsr"));
+    assert_eq!(opt("frame_generation").def.target.layer_default(), Some("off"));
+}
+
 /// (The menu and its settings are there once in a program, so all of it is one test.)
 #[test]
 fn the_menu_opens_changes_what_it_shows_and_closes() {

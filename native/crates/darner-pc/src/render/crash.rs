@@ -9,7 +9,7 @@ use std::fmt::Write;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use windows::Win32::Graphics::Direct3D12::*;
-use windows::core::Interface;
+use windows::core::{Interface, PCSTR, PCWSTR};
 
 use super::recorder::Open;
 
@@ -108,7 +108,7 @@ fn fault(device: &ID3D12Device) -> String {
     }
 }
 
-/// What the runtime kept of our lists the card did not finish.
+/// What the runtime kept of the lists the card did not finish: of ours by our names, of any other (the window's, Streamline's, a library's) what it is called.
 fn lists_of(device: &ID3D12Device) -> String {
     let mut text = String::new();
     let Ok(kept) = device.cast::<ID3D12DeviceRemovedExtendedData>() else { return text };
@@ -120,15 +120,34 @@ fn lists_of(device: &ID3D12Device) -> String {
         while let Some(n) = node.as_ref() {
             node = n.pNext;
             let done = n.pLastBreadcrumbValue.as_ref().map_or(0, |&d| d as usize);
-            let Some(names) = n.pCommandList.as_ref().and_then(|l| lists.get(&(l.as_raw() as usize))) else { continue };
             if done == 0 || done >= n.BreadcrumbCount as usize || n.pCommandHistory.is_null() {
                 continue;
             }
             let history = std::slice::from_raw_parts(n.pCommandHistory, n.BreadcrumbCount as usize);
-            let _ = write!(text, "; a list of the PC renderer stopped at command {done} of {}: {}", history.len(), at(history, names, done));
+            let names = n.pCommandList.as_ref().and_then(|l| lists.get(&(l.as_raw() as usize)));
+            let called = |wide: PCWSTR, narrow: *const u8| match () {
+                () if !wide.is_null() => wide.to_string().unwrap_or_default(),
+                () if !narrow.is_null() => PCSTR(narrow).to_string().unwrap_or_default(),
+                () => String::new(),
+            };
+            let _ = match names {
+                Some(names) => write!(text, "; a list of the PC renderer stopped at command {done} of {}: {}", history.len(), at(history, names, done)),
+                None => {
+                    let [list, queue] = [called(n.pCommandListDebugNameW, n.pCommandListDebugNameA), called(n.pCommandQueueDebugNameW, n.pCommandQueueDebugNameA)];
+                    write!(text, "; {}", other(&list, &queue, history, done))
+                }
+            };
         }
     }
     text
+}
+
+/// A list without names of ours that stopped at command `done`: whose it is, and the kinds of the commands around that one.
+fn other(list: &str, queue: &str, history: &[D3D12_AUTO_BREADCRUMB_OP], done: usize) -> String {
+    let called = |name: &str| if name.is_empty() { "without a name".to_owned() } else { format!("\"{name}\"") };
+    let (from, to) = (done.saturating_sub(4), (done + 4).min(history.len()));
+    let around: Vec<_> = (from..to).map(|i| format!("{}{}", history[i].0, if i == done { " HERE" } else { "" })).collect();
+    format!("another list ({}, on the queue {}) stopped at command {done} of {}; the ops there: {}", called(list), called(queue), history.len(), around.join(", "))
 }
 
 /// The work between the barriers around command `done`, which may all have been under way: nothing there waits for another.
@@ -151,6 +170,15 @@ fn at(history: &[D3D12_AUTO_BREADCRUMB_OP], names: &[String], done: usize) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_that_is_not_the_renderers_is_told_too() {
+        const D: D3D12_AUTO_BREADCRUMB_OP = D3D12_AUTO_BREADCRUMB_OP_DISPATCH;
+        const B: D3D12_AUTO_BREADCRUMB_OP = D3D12_AUTO_BREADCRUMB_OP_BARRIER;
+        let says = other("theirs", "", &[B, D, B], 1);
+        assert!(says.contains("(\"theirs\", on the queue without a name) stopped at command 1 of 3"), "{says}");
+        assert!(says.ends_with(&format!("{}, {} HERE, {}", B.0, D.0, B.0)), "{says}");
+    }
 
     #[test]
     fn the_name_of_the_command_the_card_was_at_is_found() {
