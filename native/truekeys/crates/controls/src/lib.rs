@@ -1238,6 +1238,8 @@ mod game {
                                 }
                                 let mark: unsafe extern "system" fn(usize) = core::mem::transmute(base + 0x01BA_5250);
                                 mark(base + 0x0AB7_7B90);
+                                // (Darner: its listeners are filed by the sources it had.)
+                                k.relisten = relisten(base);
                                 what = alloc::format!("rebound to {} (native)", config::key_name(key));
                             }
                         }
@@ -1451,8 +1453,7 @@ mod game {
                     crate::srclookup::set_paused(k.lists_pad);
                     changed = true;
                     // The game's listeners are filed by source: it files them again.
-                    ((base_now + LISTENERS_STALE) as *mut u8).write(1);
-                    k.relisten = RELISTEN_FRAMES;
+                    k.relisten = relisten(base_now);
                     let l = alloc::format!(
                         "DEVICE {} binding lists hold their {}",
                         k.own_lists.len(),
@@ -1679,6 +1680,10 @@ mod game {
                 if changed {
                     let mark: unsafe extern "system" fn(usize) = core::mem::transmute(base_now + MARK_ROUTING_DIRTY);
                     mark(base_now + MAPPER);
+                    // Darner: the game files its listeners again here too, not only where the device in use changes. A control scheme picked in
+                    // the game's menu has it make all mappings anew, with a controller's sources; they get their keys again above, and a menu's
+                    // prompt filed before that stayed behind as it went (a crash at 0x1406F9B34).
+                    k.relisten = relisten(base_now);
                     let l = alloc::format!(
                         "KEYBIND {fresh} actions bound to keys, {again} bound again after the game rebuilt them; routing marked for rebuild"
                     );
@@ -1872,6 +1877,23 @@ mod game {
     /// Frames the byte is set for after a change of sources, at most.
     const RELISTEN_FRAMES: u8 = 30;
 
+    /// Whether the registry of input listeners reads that byte where the supported build does.
+    /// SAFETY: the game image is mapped at `base`.
+    unsafe fn listeners_known(base: usize) -> bool {
+        core::slice::from_raw_parts((base + LISTENERS_STALE_READ.0) as *const u8, 7) == LISTENERS_STALE_READ.1
+    }
+
+    /// The binding lists changed their sources: the game files its input listeners again, now and for as many frames as this says
+    /// ([`Controls::relisten`]), at most until the routing is rebuilt.
+    /// SAFETY: the game image is mapped at `base`, on the game's own thread.
+    unsafe fn relisten(base: usize) -> u8 {
+        if !listeners_known(base) {
+            return 0;
+        }
+        ((base + LISTENERS_STALE) as *mut u8).write(1);
+        RELISTEN_FRAMES
+    }
+
     /// The per-frame step: keys, state, actions, mouse.
     fn tick(k: &mut Controls) {
         let base = host::hooks::game_base();
@@ -1965,7 +1987,7 @@ mod game {
         let auto_ok = k.installed.pad
             && k.installed.input
             && auto
-            && unsafe { core::slice::from_raw_parts((base + LISTENERS_STALE_READ.0) as *const u8, 7) } == LISTENERS_STALE_READ.1;
+            && unsafe { listeners_known(base) };
         if auto && !auto_ok && !k.auto_warned {
             k.auto_warned = true;
             k.log.line("DEVICE host_pad = auto needs the pad hooks, the input update hook and the supported build's listener registry, which are not all there: the host's pad is ignored");
