@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 /// All that was begun before the last so many frames has to be through. (What goes back by the number of frames waits for some more than these.)
-const BEHIND: usize = 3;
+pub(super) const BEHIND: usize = 3;
 /// After so long, and so many frames of the engine's, they count all the same: there is a list that does not end, and memory runs out.
 const LONGEST: Duration = Duration::from_secs(10);
 const MANY: u64 = 100;
