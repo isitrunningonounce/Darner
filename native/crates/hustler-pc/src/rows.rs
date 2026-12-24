@@ -46,6 +46,7 @@ pub static ROWS: &[Row] = &[
     now("skip_title_asserts", "LARP_SKIP_TITLE_ASSERTS", &["0", "1"]),
     now("what_limits_fps", "LARP_WHAT_LIMITS_FPS", &["0", "1"]),
     now("advisor", "LARP_ADVISOR", &["1", "0"]),
+    now("fps_line", "LARP_FPS_LINE", &["1", "0"]),
     always("rebar", "The game writes straight into the card's memory. The renderer needs that and has no other way."),
     always("wc_no_back", "Only the few pictures the game itself reads are copied back."),
     always("inplace_view", "The card reads the game's memory where it is; nothing is copied for it first."),
@@ -72,6 +73,8 @@ const _: () = assert!(ROWS.len() <= AT.len());
 /// Whether the start's advice is wanted, and what limits the frames is shown.
 static ADVICE: AtomicBool = AtomicBool::new(true);
 static LIMITS: AtomicBool = AtomicBool::new(false);
+/// Whether the frame rate is there while no panel says it.
+static FPS_LINE: AtomicBool = AtomicBool::new(true);
 
 /// What the driver's profile had for the game's programs at this start, in MiB; nought: no answer.
 pub(crate) static SHADER_HEAP: AtomicU32 = AtomicU32::new(0);
@@ -122,6 +125,10 @@ pub fn set(key: &str, value: &str) -> bool {
             crate::panels::changed();
         }
         "advisor" => ADVICE.store(on, Relaxed),
+        "fps_line" => {
+            FPS_LINE.store(on, Relaxed);
+            crate::panels::changed();
+        }
         _ => return false,
     }
     tracing::info!("the menu's {key} is {}", if value.is_empty() { "as Windows has it" } else { value });
@@ -134,6 +141,15 @@ pub(crate) fn advice() -> bool {
 
 pub(crate) fn limits() -> bool {
     LIMITS.load(Relaxed)
+}
+
+pub(crate) fn fps_line() -> bool {
+    FPS_LINE.load(Relaxed)
+}
+
+/// F4: shows or hides the frame rate, until the next start.
+pub(crate) fn turn_fps_line() {
+    set("fps_line", if fps_line() { "0" } else { "1" });
 }
 
 /// F2: shows or hides what limits the frames.

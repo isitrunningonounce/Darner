@@ -6,6 +6,7 @@
 //! In the place of Darner's bar of a frame's phases is what [`render::slow`] notes: how long whatever of ours can hold a frame up took, for each
 //! frame. That is the sum of all threads, so it is no part of the frame's own time.
 mod draw;
+pub(super) mod line;
 mod look;
 mod small;
 mod specs;

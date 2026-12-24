@@ -98,7 +98,7 @@ pub fn install() {
         _ => 2,
     };
     FIGURES.store(figures, Relaxed);
-    if figures > 0 || rows::limits() {
+    if figures > 0 || rows::limits() || rows::fps_line() {
         tell(Event::Changed);
     }
 }
@@ -179,6 +179,7 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
     const F1: usize = 0x70;
     const F2: usize = 0x71;
     const F3: usize = 0x72;
+    const F4: usize = 0x73;
     const F9: usize = 0x78;
     const F10: usize = 0x79;
     const STILL_DOWN: isize = 1 << 30;
@@ -193,6 +194,13 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
         WM_KEYDOWN | WM_SYSKEYDOWN if ours && wparam == F2 => {
             if !again {
                 rows::turn_limits();
+            }
+            true
+        }
+        // (With Alt it closes the window, which is Windows' affair.)
+        WM_KEYDOWN if ours && wparam == F4 => {
+            if !again {
+                rows::turn_fps_line();
             }
             true
         }
@@ -219,6 +227,10 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
             if !again {
                 key(true);
             }
+            true
+        }
+        WM_KEYUP if wparam == F4 => {
+            key(false);
             true
         }
         WM_KEYUP | WM_SYSKEYUP if open() || matches!(wparam, F1 | F2 | F3 | F9 | F10) => {
@@ -359,8 +371,10 @@ struct Panels {
     notices: Notices,
     /// What limits the frames is painted.
     limits: bool,
-    /// The panels as they were painted last: the menu, the figures, a notice, what limits the frames or the achievements' page.
-    painted: [Option<Arc<Pane>>; 5],
+    /// The frame rate is, while there are no figures.
+    rate: Option<overlay::line::Line>,
+    /// The panels as they were painted last: the menu, the figures, a notice, what limits the frames, the achievements' page or the frame rate.
+    painted: [Option<Arc<Pane>>; 6],
     /// The size of the picture they were painted for.
     picture: [u32; 2],
     failed: bool,
@@ -410,8 +424,9 @@ impl Panels {
             _ => {}
         }
         let limits = rows::limits();
-        let another_kind = figures != self.figures || limits != self.limits;
-        let figures_due = (figures > 0 || limits) && (another || another_kind || self.next.is_none_or(|next| now >= next));
+        let rate = figures == 0 && rows::fps_line();
+        let another_kind = figures != self.figures || limits != self.limits || rate != self.rate.is_some();
+        let figures_due = (figures > 0 || limits || rate) && (another || another_kind || self.next.is_none_or(|next| now >= next));
         if awards_page::is_open() && !OPEN.load(Relaxed) {
             self.ask_awards(event_key, now);
         } else {
@@ -429,6 +444,9 @@ impl Panels {
             return;
         }
         (self.figures, self.limits) = (figures, limits);
+        if rate != self.rate.is_some() {
+            (self.rate, self.painted[5]) = (rate.then(Default::default), None);
+        }
         if picture[0] == 0 {
             return;
         }
@@ -449,16 +467,21 @@ impl Panels {
         if !limits {
             self.painted[3] = None;
         }
-        if figures == 0 && !limits {
-            (self.next, self.load) = (None, None);
+        if figures != 2 && !limits {
+            self.load = None;
+        }
+        if figures == 0 && !limits && !rate {
+            self.next = None;
         } else if figures_due {
             self.next = Some(now + Self::FIGURES);
             let all = figures == 2;
-            let load = self.load.get_or_insert_with(Load::default);
             let mut numbers = Figures::of_frames(&render::frames::last_minute());
             numbers.shown = render::frames::with_generated();
             if all || limits {
-                load.fill(&mut numbers, now);
+                self.load.get_or_insert_with(Load::default).fill(&mut numbers, now);
+            }
+            if let Some(line) = &mut self.rate {
+                self.painted[5] = line.pane(numbers.frame, numbers.shown, picture);
             }
             let [place, other] = if settings::panel_left() { [Place::Left, Place::Right] } else { [Place::Right, Place::Left] };
             if figures > 0 {

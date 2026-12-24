@@ -20,7 +20,6 @@ const ALWAYS: &[(&str, &str)] = &[
     ("mfg_unlocker", "DLSS makes as many pictures as it offers for your card. No unlocker is part of this version."),
     ("force_mfg_rtx40", "DLSS makes as many pictures as it offers for your card. No unlocker is part of this version."),
     ("chroma_scrub", "This version's estimate of the light has no such step."),
-    ("fps_line", "There is no line of its own: the small F3 panel shows the frame rate."),
     ("rain_range", "Always on: the fix is part of this version."),
 ];
 
