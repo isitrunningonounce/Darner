@@ -2564,6 +2564,11 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             }
             Some(&Item::TrainerFold(k)) => {
                 if act & CONFIRM != 0 {
+                    if k == super::trainer::BOUND && super::trainer::fold_items(k).is_empty() {
+                        // Nothing to show there yet: how an option gets one.
+                        s.menu.note = Some(t("trainer.hotkey.how").to_owned());
+                        return;
+                    }
                     super::trainer::set_page(Some(k));
                     s.menu.look.row[tab] = 0;
                 }

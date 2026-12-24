@@ -17,6 +17,11 @@ static PAGE: AtomicU32 = AtomicU32::new(u32::MAX);
 /// The page open: none while the cards show.
 pub(super) fn page() -> Option<usize> {
     let k = PAGE.load(Ordering::Relaxed) as usize;
+    if k == BOUND && fold_items(k).is_empty() {
+        // Its last hotkey is gone: a page without rows would take the whole tab along.
+        set_page(None);
+        return None;
+    }
     (k <= BOUND).then_some(k)
 }
 

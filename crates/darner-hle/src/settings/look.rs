@@ -2503,6 +2503,11 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             }
             Some(&Item::TrainerFold(k)) => {
                 if act & CONFIRM != 0 {
+                    if k == super::trainer::BOUND && super::trainer::fold_items(k).is_empty() {
+                        // Nothing to show there yet: how an option gets one.
+                        s.menu.note = Some(t("trainer.hotkey.how").to_owned());
+                        return;
+                    }
                     super::trainer::set_page(Some(k));
                     s.menu.look.row[tab] = 0;
                 }
@@ -4866,6 +4871,8 @@ mod tests {
         assert_eq!(cards[..=n], (0..=n).map(Item::TrainerFold).collect::<Vec<_>>()[..], "a card per section, then Bound hotkeys");
         assert_eq!(cards[n + 1], Item::TrainerTempt, "Don't tempt me under the cards");
         assert_eq!(trainer_cards(), n + 1);
+        super::super::trainer::set_page(Some(n));
+        assert_eq!(trainer_rows(), cards, "without a hotkey there is no page of them, and the tab keeps its cards");
         super::super::trainer::set_page(Some(0));
         let player = super::super::trainer::sections()[0].1.clone();
         assert_eq!(trainer_rows(), player.iter().map(|&i| Item::Trainer(i)).collect::<Vec<_>>());

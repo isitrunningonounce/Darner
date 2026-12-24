@@ -18,6 +18,11 @@ static PAGE: AtomicU32 = AtomicU32::new(u32::MAX);
 /// The page open: none while the cards show.
 pub(crate) fn page() -> Option<usize> {
     let k = PAGE.load(Ordering::Relaxed) as usize;
+    if k == BOUND && fold_items(k).is_empty() {
+        // Its last hotkey is gone: a page without rows would take the whole tab along.
+        set_page(None);
+        return None;
+    }
     (k <= BOUND).then_some(k)
 }
 
@@ -437,5 +442,20 @@ mod tests {
         for k in ["noclip", "fly", "free_camera", "freeze_vehicle", "invisible", "hide_hud"] {
             assert!(!KEPT_AT_START.contains(&k), "{k} must start off");
         }
+    }
+
+    /// Without a hotkey the page of those that have one is none: the tab shows its cards, and stays.
+    #[test]
+    fn no_hotkeys_no_page_of_them() {
+        assert!(fold_items(BOUND).is_empty(), "a test bound one");
+        set_page(Some(BOUND));
+        assert_eq!(page(), None);
+        let noclip = trainer::action_index("noclip").expect("noclip");
+        trainer::set_key(noclip, u16::from(b'N'));
+        assert_eq!(page(), None, "it does not open by itself later");
+        set_page(Some(BOUND));
+        assert_eq!(page(), Some(BOUND));
+        trainer::set_key(noclip, 0);
+        assert_eq!(page(), None, "its last hotkey went while it was open");
     }
 }
