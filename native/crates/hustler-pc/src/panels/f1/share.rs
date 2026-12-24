@@ -524,7 +524,7 @@ pub(super) fn apply(s: &mut State, mut plan: Plan) -> Outcome {
         }
     }
     let controller = std::mem::take(&mut plan.controller);
-    if !controller.is_empty() {
+    if !controller.is_empty() && super::file_again(s) {
         for (key, value) in &controller {
             s.file.set_in(key, value, bindings::SECTION);
         }

@@ -545,7 +545,7 @@ fn pad_action_index(i: usize) -> usize {
 /// Button `i` bound to `bindings::ACTIONS[to]`: at once, and kept in `settings.ini`.
 fn set_pad_binding(s: &mut State, i: usize, to: usize) {
     let Some(&action) = bindings::ACTIONS.get(to) else { return };
-    if bindings::binding(i) == action {
+    if bindings::binding(i) == action || !super::file_again(s) {
         return;
     }
     bindings::set_binding(i, action);
@@ -614,18 +614,24 @@ fn stop_capture(s: &mut State, note: String) {
 }
 
 /// Option `i`'s pad combinations all unbound (in force and in the file).
-fn clear_pad_hotkeys(s: &mut State, i: usize) {
+fn clear_pad_hotkeys(s: &mut State, i: usize) -> bool {
+    if !super::file_again(s) {
+        return false;
+    }
     for c in bindings::combos_of(trainer_action(i)) {
         bindings::set(c, Action::Title);
         s.file.set_in(&c.key(), "default", bindings::SECTION);
     }
+    true
 }
 
 /// `h` given to option `i` (its old one of the same kind let go), and saved: the note.
 fn bind_hotkey(s: &mut State, i: usize, h: Hotkey) -> String {
     match h {
         Hotkey::Pad(c) => {
-            clear_pad_hotkeys(s, i);
+            if !clear_pad_hotkeys(s, i) {
+                return s.menu.note.clone().unwrap_or_default();
+            }
             let action = trainer_action(i);
             bindings::set(c, action);
             s.file.set_in(&c.key(), &action.text(), bindings::SECTION);
@@ -711,8 +717,8 @@ pub(super) fn capture_poll(s: &mut State, held: u32, raw_vks: &[u8], now: std::t
             Some(true)
         }
         Asked::Clear => {
-            clear_pad_hotkeys(s, i);
-            let note = match super::save(&s.path, &s.file.text()).map_err(|e| e.to_string()).and_then(|()| super::trainer::bind_key(&s.path, i, 0)) {
+            let written = clear_pad_hotkeys(s, i).then(|| super::save(&s.path, &s.file.text()).map_err(|e| e.to_string()));
+            let note = match written.unwrap_or_else(|| Err(s.menu.note.clone().unwrap_or_default())).and_then(|()| super::trainer::bind_key(&s.path, i, 0)) {
                 Ok(()) => crate::panels::f1::base::core::i18n::format("trainer.hotkey.cleared", &[&super::trainer::label(i)]),
                 Err(e) => e,
             };

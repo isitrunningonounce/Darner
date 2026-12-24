@@ -249,6 +249,21 @@ fn menu_value(settings: &Path, key: &str) -> Option<String> {
 const LAYER_KEYS: &[&str] = &["pipeline_cache_dir", "keep_graphics_pipelines"];
 
 /// Writes a file's text, through a new one put in its place.
+/// The settings' file as it is now, before the menu puts lines of its own into it: `crate::settings` writes it too. `false`: it could not be read, and
+/// must not be written over.
+fn file_again(s: &mut State) -> bool {
+    match read_text(&s.path) {
+        Ok(text) => s.file = file::File::parse(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            tracing::warn!("menu: {} cannot be read, so nothing is written into it: {e}", s.path.display());
+            s.menu.note = Some(i18n::format("look.padbind.not_saved", &[&e]));
+            return false;
+        }
+    }
+    true
+}
+
 fn save(path: &Path, text: &str) -> std::io::Result<()> {
     let new = path.with_extension("ini.new");
     std::fs::write(&new, text)?;
