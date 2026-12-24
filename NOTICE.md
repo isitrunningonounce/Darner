@@ -87,7 +87,7 @@ Darner is free software under the **GNU General Public License, version 3 or lat
 
 ## Protocol references
 
-- **DualSense haptics over Bluetooth** (`gameinput/playstation.rs`, `bt_haptics_report`): the
+- **DualSense haptics over Bluetooth** (`gameinput/playstation.rs`, and `playstation.rs` of the native `darner-input`, `bt_haptics_report`): the
   output report layout follows SAxense by Sdore (https://apps.sdore.me/SAxense, MPL-2.0). No
   code was copied; the report is written from its description.
 - **NVIDIA Reflex Frame Warp** (`darner_gpu::dlss::framewarp`): the runtime's NGX feature
