@@ -34,10 +34,28 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (word == 0xffffffffu || (word & filled) != 0u) {
         return;
     }
-    float3 colour = samples[id.xy].rgb;
-    // (What is no number, or far brighter than anything mirrored, would be smeared over the picture: Darner's limit.)
-    if (!all(isfinite(colour)) || any(colour >= 48.0)) {
-        colour = 0.0;
+    // One point far brighter than those around it would be smeared over the picture: it gets as bright as they are, or 48 (Darner's limit).
+    // A sunlit cloud is brighter than that in all of them, and stays. (It was black here.)
+    float around = 0.0;
+    float count = 0.0;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            int2 at = int2(id.xy) + int2(dx, dy);
+            if ((dx == 0 && dy == 0) || any(at < 0) || at.x >= int(width) || at.y >= int(height)) {
+                continue;
+            }
+            uint near = rays[at];
+            float3 c = samples[at].rgb;
+            if (near == 0xffffffffu || (near & filled) != 0u || !all(isfinite(c))) {
+                continue;
+            }
+            around += min(max(c.r, max(c.g, c.b)), 1024.0);
+            count += 1.0;
+        }
     }
-    lit[id.xy] = packed(colour);
+    float limit = max(48.0, count > 0.0 ? around / count : 0.0);
+    float3 colour = samples[id.xy].rgb;
+    colour = select(isnan(colour), 0.0, clamp(colour, 0.0, 65408.0));
+    float top = max(colour.r, max(colour.g, colour.b));
+    lit[id.xy] = packed(top > limit ? colour * (limit / top) : colour);
 }

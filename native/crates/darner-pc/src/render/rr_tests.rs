@@ -272,9 +272,46 @@ fn glass_and_water_mirror_by_each_points_own_ray() {
             match (x, second) {
                 (0, _) => assert_eq!(word, 7),
                 (1, Some(kept)) => assert_eq!(word, kept),
-                (5, _) => assert_eq!(bright(word), 0.0),
+                // (Its limit, not black.)
+                (5, _) => assert_eq!(bright(word), 48.0),
                 _ => assert_eq!(bright(word), 2f32.powi(((x + y) % 4) as i32), "{x} {y}"),
             }
+        }
+    }
+    assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
+}
+
+/// What a sunlit cloud mirrors is far brighter than what stands before it, and it is not black.
+#[test]
+fn a_bright_cloud_is_mirrored_and_not_black() {
+    let Some(gpu) = Gpu::get() else { return };
+    let all = Textures::new(&gpu.device).unwrap();
+    let samples = made(&all, 0x100, SIZE, 26, 5);
+    let [rays, lit] = [0x200usize, 0x300].map(|o| made(&all, o, SIZE, 42, 5));
+    // A cloud of 256 from the 16th column on, so bright in one point that the format has no number for it; what is no number; an endless one alone.
+    let (endless, none) = (grey(16), grey(16) | 1);
+    fill(&gpu, &samples, DXGI_FORMAT_R11G11B10_FLOAT, 4, |x, y| match (x, y) {
+        (20, 8) | (4, 4) => endless,
+        (8, 8) => none,
+        (16.., _) => grey(8),
+        _ => grey(1),
+    });
+    fill(&gpu, &rays, DXGI_FORMAT_R32_UINT, 4, |_, _| 0x8000_0001);
+    fill(&gpu, &lit, DXGI_FORMAT_R32_UINT, 4, |_, _| 7);
+    gpu.run(|list| own::record(&gpu.device, list, &samples, &rays, &lit, 0).unwrap());
+    let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, (PITCH * SIZE[1]).into(), D3D12_RESOURCE_FLAG_NONE);
+    gpu.copy_rows(&lit.resource, &buffer, DXGI_FORMAT_R32_UINT, SIZE, PITCH, false);
+    let rows = gpu.read_buffer(&buffer, 0, (PITCH * SIZE[1]).into());
+    let at = |x: u32, y: u32| bright(u32::from_le_bytes(rows[(y * PITCH + 4 * x) as usize..][..4].try_into().unwrap()));
+    for (x, y) in (0..SIZE[1]).flat_map(|y| (0..SIZE[0]).map(move |x| (x, y))) {
+        let light = at(x, y);
+        match (x, y) {
+            (20, 8) => assert_eq!(light, 256.0, "as bright as the cloud around it"),
+            (4, 4) => assert_eq!(light, 48.0),
+            (8, 8) => assert_eq!(light, 0.0),
+            (16, _) => assert!(light > 100.0 && light <= 256.0, "{x} {y}: {light}"),
+            (17.., _) => assert_eq!(light, 256.0, "{x} {y}"),
+            _ => assert_eq!(light, 2.0, "{x} {y}"),
         }
     }
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
