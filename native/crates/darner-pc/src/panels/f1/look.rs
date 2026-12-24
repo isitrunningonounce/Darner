@@ -3164,7 +3164,8 @@ fn view(s: &State) -> View {
                 }
                 Item::Start(i) => {
                     let o = &super::extra::STARTS[i];
-                    let at = super::extra::shown(s, i);
+                    let here = super::base::ready::has_here(o.key).and_then(|v| o.values.iter().position(|(value, _)| *value == v));
+                    let at = here.unwrap_or_else(|| super::extra::shown(s, i));
                     let fixed = super::extra::fixed(i);
                     let values: Vec<String> = o.values.iter().map(|v| super::picture::value_name(o.key, v.0, v.1)).collect();
                     let off_on = o.values.len() == 2 && o.values.iter().all(|v| v.1.starts_with("menu.choice.o"));
@@ -3478,6 +3479,9 @@ fn view(s: &State) -> View {
                 if !streamline && crate::panels::f1::base::gpu::mfg::external_loaded() && o.values[at].0 == "darner" {
                     notes.push(t("look.fg_backend.unlocker").to_owned());
                 }
+            }
+            if matches!(o.key, "mfg_unlocker" | "force_mfg_rtx40") {
+                notes.push(crate::render::mfg::status().to_owned());
             }
             if o.key == "ray_reconstruction" {
                 notes.push(format!("\t{}", crate::render::rr::status()));

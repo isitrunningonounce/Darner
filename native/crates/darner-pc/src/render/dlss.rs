@@ -192,6 +192,10 @@ pub(super) fn prepare(device: &ID3D12Device, models: &[std::path::PathBuf]) -> R
     let why = map.get(slot::GET_I32, c"SuperSampling.FeatureInitResult");
     let rays = [c"SuperSamplingDenoising.Available", c"SuperSamplingDenoising.NeedsUpdatedDriver", c"SuperSamplingDenoising.FeatureInitResult"].map(|n| map.get(slot::GET_I32, n));
     let generates = super::dlssg::able(map);
+    super::mfg::card_is(device);
+    if generates.is_ok() {
+        super::mfg::try_unlock_loaded_providers();
+    }
     // SAFETY: what it made for us.
     unsafe { (ngx.destroy)(can) };
     if there != Some(1) {

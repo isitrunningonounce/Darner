@@ -36,6 +36,7 @@ pub(crate) mod dlss;
 pub(crate) mod neural;
 mod neural_direct;
 mod dlssg;
+pub(crate) mod mfg;
 mod nvidia_files;
 mod device;
 pub mod formats;

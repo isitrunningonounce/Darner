@@ -26,6 +26,8 @@ const ROWS: &[(&str, &str, &[(&str, &str)])] = &[
     ("ds_haptics", "DARNER_DS_HAPTICS", &[]),
     ("haptics_gain", "DARNER_HAPTICS_GAIN_DB", &[]),
     ("map_key_speed", "DARNER_KEY_STICK_MENU", &[]),
+    ("mfg_unlocker", "DARNER_MFG_UNLOCKER", &[]),
+    ("force_mfg_rtx40", "DARNER_FORCE_MFG_RTX40", &[]),
 ];
 
 /// What the row "Controls" asks of the parts that read pads and keys.

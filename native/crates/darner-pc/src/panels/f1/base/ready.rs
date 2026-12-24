@@ -15,13 +15,20 @@ const WORKS: &[&str] =
 
 /// Rows whose question this program does not have: what it always does.
 const ALWAYS: &[(&str, &str)] = &[
-    ("fg_backend", "The game's own window shows the generated pictures, at even times. NVIDIA's Streamline is not in this version."),
+    ("fg_backend", "Darner's own is what runs here, whatever was chosen before: this version does not need NVIDIA's Streamline. The choice counts in the classic game only."),
     ("movie_gate", "Always on: no pictures are generated for a film."),
-    ("mfg_unlocker", "DLSS makes as many pictures as it offers for your card. No unlocker is part of this version."),
-    ("force_mfg_rtx40", "DLSS makes as many pictures as it offers for your card. No unlocker is part of this version."),
     ("chroma_scrub", "Not needed: the specks are in light of the game's own that the light estimate drops here."),
     ("rain_range", "Always on: the fix is part of this version."),
 ];
+
+/// The value such a row has here, whatever the menu's file keeps for the classic game: it is shown in place of that one.
+pub(in crate::panels::f1) fn has_here(row: &str) -> Option<&'static str> {
+    match row {
+        "fg_backend" => Some("darner"),
+        "movie_gate" | "rain_range" => Some("1"),
+        _ => None,
+    }
+}
 
 /// Why an option of the settings cannot be changed.
 fn of_option(key: &str) -> &'static str {

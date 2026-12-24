@@ -79,9 +79,12 @@ impl Feature {
         ] {
             map.u32(name, value);
         }
+        super::mfg::try_unlock_loaded_providers();
         let mut handle = std::ptr::null_mut();
         // SAFETY: an open list of ours, the parameters just filled, a place for the answer.
         let said = unsafe { (ngx.create)(list.as_raw(), FEATURE, params, &mut handle) };
+        // (The library may have come only now.)
+        super::mfg::try_unlock_loaded_providers();
         if !well(said) || handle.is_null() {
             // SAFETY: made just now.
             unsafe { (ngx.destroy)(params) };

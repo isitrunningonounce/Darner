@@ -106,7 +106,11 @@ pub(super) fn wanted() -> Result<u32, String> {
         return Ok(0);
     }
     let nobody = Err("DLSS does not make the engine's picture as large as the screen, and what is needed of a frame comes from there".to_owned());
-    allowed(asked(), OFFERED.get().unwrap_or(&nobody))
+    let offered = OFFERED.get().unwrap_or(&nobody).clone().map(super::mfg::most);
+    let (count, who) = asked();
+    // ("Force 3x": what is 2x becomes 3x where the card makes so many.)
+    let count = if count == 1 && super::mfg::forced() { 2 } else { count };
+    allowed((count, who), &offered)
 }
 
 fn allowed((count, who): (u32, Generator), offered: &Result<u32, String>) -> Result<u32, String> {
