@@ -859,6 +859,8 @@
         "look.start.thin.label": "Odlehčené seznamy příkazů (Thin)",
         "look.start.vehicle_auto_center.about": "Po posunu myší se kamera vrátí za vozidlo.",
         "look.start.vehicle_auto_center.label": "VRACET KAMERU ZA VOZIDLO",
+        "look.start.view_notice.about": "Nápis dole na obrazovce, který při přepnutí mezi pohledem první a třetí osoby (F7 nebo tlačítko ovladače) řekne, který pohled je zapnutý. SKRYTO: pohled se přepne bez nápisu. Změní se hned.",
+        "look.start.view_notice.label": "OZNÁMENÍ O ZMĚNĚ POHLEDU",
         "look.start.vignette.about": "Vypnuto: vynechá vinětaci obrazu. Shadery se jednorázově znovu přeloží.",
         "look.start.vignette.label": "Vinětace",
         "look.start.waiting": "Část vykreslování Darneru, kterou tato volba řídí, zatím v novém základu chybí. Volba je zobrazená šedě a nelze ji změnit.",

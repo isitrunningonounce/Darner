@@ -900,6 +900,8 @@
         "look.start.thin.label": "Thin lists",
         "look.start.vehicle_auto_center.about": "The camera turns back behind the vehicle after the mouse moves it.",
         "look.start.vehicle_auto_center.label": "VEHICLE AUTO-CENTER",
+        "look.start.view_notice.about": "The words at the bottom of the screen that name the view when it changes between first and third person (F7 or a controller button). HIDDEN: the view changes without them. Changes at once.",
+        "look.start.view_notice.label": "VIEW CHANGE NOTICE",
         "look.start.vignette.about": "Off: the picture's vignette is left out. Shaders are translated again, once.",
         "look.start.vignette.label": "Vignette",
         "look.start.waiting": "Not in this build yet: the part of Darner's renderer it drives is not in the new base. Shown dimmed; it cannot be changed.",

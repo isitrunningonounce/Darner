@@ -90,6 +90,22 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     for (page, row, why) in look::dim_rows(state().as_ref().unwrap()) {
         println!("dim: {page} / {row}: {why}");
     }
+    // The words for a changed view: there by themselves, gone at once and at the next start if the player wants none, and there again.
+    let words = || [true, false].map(crate::settings::words_for_the_view);
+    let notice = extra::start("view_notice").unwrap();
+    assert!(base::ready::not_ready(state().as_ref().unwrap(), look::Item::Start(notice)).is_none());
+    let menus = || std::fs::read_to_string(folder.join("menu_style.ini")).unwrap();
+    base::begin::rows(&file);
+    assert_eq!(words(), [Some("First person"), Some("Third person")]);
+    extra::set(state().as_mut().unwrap(), notice, 1);
+    assert!(words() == [None; 2] && menus().contains("view_notice = 0"), "{}", menus());
+    crate::settings::say_the_view(true);
+    base::begin::rows(&file);
+    assert_eq!(words(), [None; 2]);
+    extra::set(state().as_mut().unwrap(), notice, 0);
+    assert!(words()[0].is_some());
+    base::begin::rows(&file);
+    assert!(words()[0].is_some());
     // The language of its texts is chosen in it, and kept.
     let language = option("language");
     let german = SETTINGS[language].choices.iter().position(|c| c.text == "de");

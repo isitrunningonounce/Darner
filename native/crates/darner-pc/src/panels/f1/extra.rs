@@ -476,6 +476,8 @@ pub(super) const STARTS: &[Start] = &[
     // (`darner run` sets their variables: `apps/darner/src/display_rows.rs`).
     Start { key: "fsr4_int8", store: Store::Menu, values: OFF_ON, first: Some("DARNER_FSR4_INT8") },
     Start { key: "movie_gate", store: Store::Menu, values: OFF_ON, first: Some("DARNER_MOVIE_GATE") },
+    // The words over the picture when the view changes (`crate::settings::change_first_person`).
+    Start { key: "view_notice", store: Store::Menu, values: SHOWN_HIDDEN, first: None },
     Start { key: "cutscene_gate", store: Store::Menu, values: OFF_ON, first: Some("DARNER_CUTSCENE_GATE") },
     Start { key: "force_mfg_rtx40", store: Store::Menu, values: OFF_ON, first: Some("DARNER_FORCE_MFG_RTX40") },
     Start { key: "what_limits_fps", store: Store::Menu, values: OFF_ON, first: Some("DARNER_ADVISOR") },
@@ -976,6 +978,7 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     "pause_bars",
     "cutscene_bars",
     "cutscene_gate",
+    "view_notice",
     "pace",
     "screenshot_folder",
     "pause_idle",
@@ -1164,6 +1167,10 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
     if o.key == "cutscene_bars" {
         // (The part keeps nothing but what is drawn now; the menu's file is read at the start.)
         crate::engine::cutscene_bars::show(value == "1");
+        return;
+    }
+    if o.key == "view_notice" {
+        crate::settings::say_the_view(value == "1");
         return;
     }
     if o.key == "cutscene_gate" {

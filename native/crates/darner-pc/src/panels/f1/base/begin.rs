@@ -75,6 +75,7 @@ pub(crate) fn rows(settings: &Path) {
     }
     super::at_once::begins(&kept);
     super::engine::choose(kept.get("engine").map_or("native", String::as_str));
+    crate::settings::say_the_view(kept.get("view_notice").is_none_or(|v| v != "0"));
     crate::render::generate::rest_in_cutscenes(kept.get("cutscene_gate").is_some_and(|v| v == "1"));
 }
 
