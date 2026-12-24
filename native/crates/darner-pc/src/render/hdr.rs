@@ -109,16 +109,17 @@ fn range(screen: &DXGI_OUTPUT_DESC1) -> Result<[f32; 3], String> {
     if screen.ColorSpace != DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 {
         return Err(format!("HDR is not on in Windows for the screen the window is on (its colours are of kind {})", screen.ColorSpace.0));
     }
-    let most = nits(std::env::var("DARNER_HDR_MAX_NITS").ok().as_deref(), 200.0, 10_000.0);
-    Ok(usable([screen.MinLuminance, screen.MaxLuminance, screen.MaxFullFrameLuminance], most))
+    let said = |name: &str, least, most| nits(std::env::var(name).ok().as_deref(), least, most);
+    let wish = [said("DARNER_HDR_MIN_NITS", 0.0001, 10.0), said("DARNER_HDR_MAX_NITS", 200.0, 10_000.0)];
+    Ok(usable([screen.MinLuminance, screen.MaxLuminance, screen.MaxFullFrameLuminance], wish))
 }
 
-/// Some screens leave these out, or say what cannot be: 0.001 and 1000 nits stand for that. `wish`: the brightest, as the player has it.
-fn usable([least, most, whole]: [f32; 3], wish: Option<f32>) -> [f32; 3] {
+/// Some screens leave these out, or say what cannot be: 0.001 and 1000 nits stand for that. `wish`: the darkest and the brightest, as the player has them.
+fn usable([least, most, whole]: [f32; 3], wish: [Option<f32>; 2]) -> [f32; 3] {
     let bright = |v: f32| (v.is_finite() && v > 100.0).then_some(v.min(10_000.0));
     let its = bright(most).unwrap_or(1000.0);
-    let most = wish.unwrap_or(its);
-    let least = if least.is_finite() && least > 0.0 { least.min(1.0) } else { 0.001 };
+    let most = wish[1].unwrap_or(its);
+    let least = wish[0].unwrap_or(if least.is_finite() && least > 0.0 { least.min(1.0) } else { 0.001 });
     [least, most, bright(whole).unwrap_or(its).min(most)]
 }
 
@@ -188,11 +189,12 @@ mod tests {
 
     #[test]
     fn a_screen_that_says_nothing_usable_gets_usual_values() {
-        assert_eq!(usable([0.0; 3], None), [0.001, 1000.0, 1000.0]);
-        assert_eq!(usable([0.01, 800.0, 400.0], None), [0.01, 800.0, 400.0]);
-        assert_eq!(usable([0.01, 800.0, 0.0], None), [0.01, 800.0, 800.0]);
-        assert_eq!(usable([f32::NAN, f32::INFINITY, 50.0], None), [0.001, 1000.0, 1000.0]);
-        assert_eq!(usable([0.01, 800.0, 700.0], Some(600.0)), [0.01, 600.0, 600.0]);
+        assert_eq!(usable([0.0; 3], [None; 2]), [0.001, 1000.0, 1000.0]);
+        assert_eq!(usable([0.01, 800.0, 400.0], [None; 2]), [0.01, 800.0, 400.0]);
+        assert_eq!(usable([0.01, 800.0, 0.0], [None; 2]), [0.01, 800.0, 800.0]);
+        assert_eq!(usable([f32::NAN, f32::INFINITY, 50.0], [None; 2]), [0.001, 1000.0, 1000.0]);
+        assert_eq!(usable([0.01, 800.0, 700.0], [None, Some(600.0)]), [0.01, 600.0, 600.0]);
+        assert_eq!(usable([0.01, 800.0, 700.0], [Some(0.0005), None]), [0.0005, 800.0, 700.0]);
     }
 
     #[test]

@@ -8,6 +8,8 @@
 //! The library changes the picture's and the place's states by barriers of the older kind. Between those and ours a texture has to be at home, or
 //! Direct3D's debug layer complains: so all of them are given to it, and taken back, by the older kind here ([`old`]). From Darner's `fsrfg.rs`
 //! (GPL-3.0-or-later).
+use std::sync::LazyLock;
+
 use super::super::dlssg::For;
 use super::super::generate::{Inputs, Said, View};
 use super::*;
@@ -175,6 +177,48 @@ impl Drop for Generation {
     }
 }
 
+/// Where on the picture new ones are made: left, top, width, height. All of it, or between the rows `DARNER_FG_RECT` names
+/// (`<top>,<bottom>`, each in pixels or `%` of the height), for a picture with bars.
+fn part(size: [u32; 2]) -> [i32; 4] {
+    static BETWEEN: LazyLock<Option<[Edge; 2]>> = LazyLock::new(|| {
+        let said = std::env::var("DARNER_FG_RECT").ok()?;
+        between(&said).unwrap_or_else(|| {
+            tracing::warn!("frame generation: DARNER_FG_RECT is not <top>,<bottom>: \"{said}\"; it takes the whole picture");
+            None
+        })
+    });
+    rows(*BETWEEN, size)
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Edge {
+    Row(u32),
+    Percent(f32),
+}
+
+/// None: it says nothing that is known; `Some(None)`: the whole picture.
+fn between(said: &str) -> Option<Option<[Edge; 2]>> {
+    let edge = |text: &str| match text.trim().strip_suffix('%') {
+        Some(n) => n.trim().parse().ok().filter(|n| (0.0..=100.0).contains(n)).map(Edge::Percent),
+        None => text.trim().parse().ok().map(Edge::Row),
+    };
+    let said = said.trim();
+    if said.is_empty() || said == "0" || said.eq_ignore_ascii_case("off") {
+        return Some(None);
+    }
+    let (top, bottom) = said.split_once(',')?;
+    Some(Some([edge(top)?, edge(bottom)?]))
+}
+
+fn rows(between: Option<[Edge; 2]>, [wide, high]: [u32; 2]) -> [i32; 4] {
+    let row = |edge| match edge {
+        Edge::Row(n) => high.min(n),
+        Edge::Percent(n) => (n / 100.0 * high as f32).round() as u32,
+    };
+    let [top, bottom] = between.map(|edges| edges.map(row)).filter(|[top, bottom]| top < bottom).unwrap_or([0, high]);
+    [0, top as i32, wide as i32, (bottom - top) as i32]
+}
+
 /// What one frame's picture is made of.
 pub(in super::super) struct Work<'a> {
     pub(in super::super) swap_chain: *mut c_void,
@@ -244,7 +288,7 @@ impl Generation {
     unsafe fn calls(&self, list: &ID3D12GraphicsCommandList7, work: &Work) -> Result<(), String> {
         let (said, copies) = (&work.inputs.said, &work.inputs.copies);
         let frame = self.next.fetch_add(1, Relaxed);
-        let part = [0, 0, self.size[0] as i32, self.size[1] as i32];
+        let part = part(self.size);
         let mut context = self.context as *mut c_void;
         let well = |what: &str, said: u32| if said == 0 { Ok(()) } else { Err(format!("FSR refuses {what} ({said})")) };
         let configure = Configure {

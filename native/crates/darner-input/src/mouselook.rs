@@ -158,7 +158,42 @@ static STICK_DELTA: AtomicPair = AtomicPair::new();
 /// and counts it took: a second camera blending in during the same engine tick
 /// (or within 1.5 ms) gets the same counts.
 static LAST_LOOK_US: AtomicU64 = AtomicU64::new(0);
-static LATCH: std::sync::Mutex<(usize, u64, u32, i32, i32)> = std::sync::Mutex::new((0, 0, 0, 0, 0));
+static LATCH: std::sync::Mutex<(usize, u64, u32, [f32; 2])> = std::sync::Mutex::new(NOTHING);
+const NOTHING: (usize, u64, u32, [f32; 2]) = (0, 0, 0, [0.0; 2]);
+/// Counts taken and not handed out yet ([`smoothed`]).
+static PENDING: std::sync::Mutex<[f32; 2]> = std::sync::Mutex::new([0.0; 2]);
+/// `DARNER_MOUSE_CAMERA_SMOOTH_MS` (0 to 50; 0, off, by itself): over so long a turn is spread, for a mouse that tells of itself less often
+/// than the game draws. Nothing is lost.
+static SMOOTH_MS: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| number("DARNER_MOUSE_CAMERA_SMOOTH_MS").map_or(0.0, |n| n.clamp(0.0, 50.0)));
+/// `DARNER_ADS_SENS` (0.1 to 2; 1 by itself): how fast the mouse turns the camera while a weapon is aimed on foot, by how fast it does otherwise.
+static AIMED: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| number("DARNER_ADS_SENS").map_or(1.0, |n| n.clamp(0.1, 2.0)));
+/// A weapon is aimed on foot now.
+static AIMING: AtomicBool = AtomicBool::new(false);
+
+fn number(name: &str) -> Option<f32> {
+    std::env::var(name).ok()?.trim().parse().ok().filter(|n: &f32| n.is_finite())
+}
+
+/// `weapon`: is there one in the player's hands? Asked only if it counts.
+pub(crate) fn set_aiming(on: bool, weapon: impl FnOnce() -> bool) {
+    AIMING.store(on && *AIMED != 1.0 && weapon(), Ordering::Relaxed);
+}
+
+/// The share of what is `pending` and has come now to hand out `elapsed` µs after the last.
+fn smoothed(pending: &mut [f32; 2], came: [i32; 2], elapsed: u64, over_ms: f32) -> [f32; 2] {
+    let share = if over_ms > 0.0 { 1.0 - (-(elapsed as f32) / (over_ms * 1000.0)).exp() } else { 1.0 };
+    let mut out = [0.0; 2];
+    for ((pending, came), out) in pending.iter_mut().zip(came).zip(&mut out) {
+        *pending += came as f32;
+        *out = *pending * share;
+        *pending -= *out;
+        // (The last hundredth of a count.)
+        if pending.abs() < 0.01 {
+            *pending = 0.0;
+        }
+    }
+    out
+}
 /// The window raw input was registered for (fallback path when dedicated raw thread is off).
 static RAW_WINDOW: AtomicUsize = AtomicUsize::new(0);
 /// True while the dedicated `HWND_MESSAGE` raw-input thread has registered mouse
@@ -299,7 +334,7 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
         return;
     }
 
-    let sens = f32::from_bits(SENS_BITS.load(Ordering::Relaxed));
+    let sens = f32::from_bits(SENS_BITS.load(Ordering::Relaxed)) * if AIMING.load(Ordering::Relaxed) { *AIMED } else { 1.0 };
     // SAFETY: these are the two look scales in the live LookInputBlock.
     let zoom = |at: usize| {
         let z = unsafe { (block as *const u8).add(at).cast::<f32>().read_unaligned() };
@@ -307,11 +342,11 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
     };
     let (sx, sy) = (zoom(0x30), zoom(0x34));
     let inv_y = INVERT_Y.load(Ordering::Relaxed);
-    let (dx, dy) = take_delta(block as usize, now_ms);
+    let [dx, dy] = take_delta(block as usize, now_ms);
     if let Some(told) = crate::aim::told() {
         (told.taken)([sens * sx, if inv_y { sens } else { -sens } * sy]);
     }
-    if dx == 0 && dy == 0 {
+    if dx == 0.0 && dy == 0.0 {
         return;
     }
     let _ = std::panic::catch_unwind(|| {
@@ -319,8 +354,8 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
         unsafe {
             // RAGE axes: mouse right turns clockwise (heading down), mouse
             // up (dy < 0) raises the pitch.
-            let dh = -(dx as f32) * sens * sx;
-            let dp = if inv_y { dy as f32 } else { -(dy as f32) } * sens * sy;
+            let dh = -dx * sens * sx;
+            let dp = if inv_y { dy } else { -dy } * sens * sy;
             let heading = (block as *mut u8).cast::<f32>();
             let pitch = (block as *mut u8).add(0x04).cast::<f32>();
             let (h, p) = (heading.read_unaligned(), pitch.read_unaligned());
@@ -385,7 +420,7 @@ impl TickLock {
 }
 
 /// The counts for one run of the look on `block`.
-fn take_delta(block: usize, engine_ms: u32) -> (i32, i32) {
+fn take_delta(block: usize, engine_ms: u32) -> [f32; 2] {
     let now = now_us();
     let last = LAST_LOOK_US.swap(now, Ordering::Relaxed);
     if !CAPTURED.load(Ordering::Relaxed)
@@ -394,19 +429,21 @@ fn take_delta(block: usize, engine_ms: u32) -> (i32, i32) {
         || radial_wheel_active()
     {
         discard_raw();
-        return (0, 0);
+        return [0.0; 2];
     }
     let mut latch = LATCH.lock().unwrap_or_else(|e| e.into_inner());
-    let (last_block, last_us, last_ms, last_dx, last_dy) = *latch;
+    let (last_block, last_us, last_ms, last_turn) = *latch;
     if share_latched(last_block, block, last_us, now, last_ms, engine_ms) {
-        return (last_dx, last_dy);
+        return last_turn;
     }
     let Some((dx, dy)) = RAW_DELTA.take(last, now) else {
-        *latch = (0, 0, 0, 0, 0);
-        return (0, 0);
+        *latch = NOTHING;
+        *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = [0.0; 2];
+        return [0.0; 2];
     };
-    *latch = (block, now, engine_ms, dx, dy);
-    (dx, dy)
+    let turn = smoothed(&mut PENDING.lock().unwrap_or_else(|e| e.into_inner()), [dx, dy], now.saturating_sub(last), *SMOOTH_MS);
+    *latch = (block, now, engine_ms, turn);
+    turn
 }
 
 /// Temporarily yields 1:1 mouse camera look to the analog right stick
@@ -447,7 +484,8 @@ pub(crate) fn camera_locked_for_minigame() -> bool {
 
 fn discard_raw() {
     let mut latch = LATCH.lock().unwrap_or_else(|e| e.into_inner());
-    *latch = (0, 0, 0, 0, 0);
+    *latch = NOTHING;
+    *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = [0.0; 2];
     RAW_DELTA.clear();
     drop(latch);
     if let Some(told) = crate::aim::told() {
@@ -1885,6 +1923,17 @@ mod tests {
             assert_eq!(motion.take(now, now + 1), Some((0, 0)));
             last = now;
         }
+    }
+
+    #[test]
+    fn a_spread_turn_is_whole_in_the_end_and_without_that_there_at_once() {
+        let mut pending = [0.0; 2];
+        assert_eq!(super::smoothed(&mut pending, [16, -3], 7_000, 0.0), [16.0, -3.0]);
+        assert_eq!(pending, [0.0; 2]);
+        let first = super::smoothed(&mut pending, [16, 0], 7_000, 8.0)[0];
+        assert!(first > 0.0 && first < 16.0, "{first}");
+        let all = first + (0..40).map(|_| super::smoothed(&mut pending, [0, 0], 7_000, 8.0)[0]).sum::<f32>();
+        assert!((all - 16.0).abs() < 0.02 && pending == [0.0; 2], "{all}");
     }
 
     #[test]

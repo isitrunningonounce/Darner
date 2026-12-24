@@ -2691,8 +2691,10 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
         context == StickContext::Radio,
     );
     let positional_stick = pos_mode != 0;
-    crate::mouselook::set_stick_routed(native_eligible && positional_stick);
-    let native = native_eligible && !positional_stick;
+    let mouse_flies = native_eligible && !positional_stick && !phone_up && actual_seat == Seat::AircraftPilot && *FLIGHT_MOUSE;
+    crate::mouselook::set_stick_routed(native_eligible && (positional_stick || mouse_flies));
+    crate::mouselook::set_aiming(aiming && in_world && !phone_up && actual_seat == Seat::None, || !crate::vehicle::unarmed());
+    let native = native_eligible && !positional_stick && !mouse_flies;
     let elapsed = m.last.map_or(Duration::from_millis(8), |last| now.duration_since(last));
     if native {
         m.velocity = [0.0; 2];
@@ -2701,6 +2703,13 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
         m.pos_mode = 0;
         m.centered = false;
         m.last = Some(now);
+    } else if mouse_flies {
+        (m.pos_stick, m.pos_mode, m.centered) = ([0.0; 2], 0, false);
+        if elapsed >= Duration::from_millis(8) {
+            let [dx, dy] = crate::mouselook::take_stick_delta();
+            m.update_look([dx, if b.aim.invert_y { -dy } else { dy }], now, elapsed, b.sensitivity);
+            m.last = Some(now);
+        }
     } else if positional_stick {
         if m.pos_mode != pos_mode {
             m.pos_stick = [0.0; 2];
@@ -2801,11 +2810,14 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
         ui,
         ui_pad,
         sprint_buttons,
-        if drags_left { [0.0; 2] } else { m.stick },
+        if drags_left || mouse_flies { [0.0; 2] } else { m.stick },
         gameplay_controls,
     );
     if drags_left {
         [pad.left_x, pad.left_y] = m.stick;
+    }
+    if mouse_flies {
+        [pad.left_x, pad.left_y] = with_keys(m.stick, [pad.left_x, pad.left_y]);
     }
     pad = took.over(pad);
     pad.buttons |= phone_pad.buttons | radio_buttons;
@@ -2814,6 +2826,15 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
         slowed_in_menus(&mut pad, key_stick_menu());
     }
     Some(m.triggers.finish(pad, on_foot && !unlocked))
+}
+
+/// `DARNER_FLIGHT_MOUSE=1`: in the pilot's seat the mouse tilts the aircraft (the left stick) and leaves the camera alone.
+static FLIGHT_MOUSE: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("DARNER_FLIGHT_MOUSE").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes")));
+
+/// Of the mouse and the keys on the same stick the one that pushes harder counts, each way by itself.
+fn with_keys(mouse: [f32; 2], keys: [f32; 2]) -> [f32; 2] {
+    [0, 1].map(|i| if mouse[i].abs() > keys[i].abs() { mouse[i] } else { keys[i] })
 }
 
 /// A frame has Shift, Ctrl and Alt by side only (`0xA0`..=`0xA5`).

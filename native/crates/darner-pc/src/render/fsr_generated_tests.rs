@@ -96,6 +96,16 @@ fn a_context_is_marked_with_what_its_pictures_are_like() {
 }
 
 #[test]
+fn a_picture_with_bars_is_made_between_them() {
+    let of = |said| between(said).map(|edges| rows(edges, [1920, 1080]));
+    let whole = Some([0, 0, 1920, 1080]);
+    assert_eq!(["", " OFF ", "0", "0,1080", "900,140"].map(of), [whole; 5]);
+    assert_eq!(of("140,940"), Some([0, 140, 1920, 800]));
+    assert_eq!(of("12.5%, 87.5%"), Some([0, 135, 1920, 810]));
+    assert_eq!(["auto", "1,x", "10%,200%"].map(of), [None; 3]);
+}
+
+#[test]
 fn a_frame_is_three_calls_of_one_number_and_a_refusal_says_which() {
     let Some(gpu) = Gpu::get() else { return };
     let library: &'static Library = Box::leak(Box::new(Library { create, destroy, query, dispatch, configure }));

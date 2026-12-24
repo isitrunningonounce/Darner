@@ -629,7 +629,8 @@ size the engine does not have gets into its list of sizes (`engine/shapes.rs`).
 `render/hdr.rs`. The engine asks once, as it starts, whether its picture goes out in high dynamic range. With the setting `hdr` (`DARNER_HDR`; off by
 itself) and HDR on in Windows for the screen the window is on, it is told so, with the screen's darkest and brightest. Then the window's buffers are
 HDR10 (ten bits a colour, PQ, BT.2020) until the program ends. Otherwise nothing changes, and the log says why. Windows' own switch is never touched.
-`DARNER_HDR_PAPER_WHITE` (80 to 500 nits, 150 by itself) is how bright the interface's white is, `DARNER_HDR_MAX_NITS` stands for the screen's brightest.
+`DARNER_HDR_PAPER_WHITE` (80 to 500 nits, 150 by itself) is how bright the interface's white is, `DARNER_HDR_MAX_NITS` stands for the screen's brightest,
+`DARNER_HDR_MIN_NITS` (0.0001 to 10) for its darkest.
 
 ### Reflex
 
@@ -910,6 +911,7 @@ the reason in the log; the other goes on only if none was named. A size a librar
 * The window shows them at even steps by a thread of ours, for both alike, unless Streamline makes DLSS's (`streamline.rs`). AMD's own swap chain and its pacing are not used.
 * With `frame_generator = fsr` at the start Streamline is not begun: the window would be its own. Changed to that while Streamline runs, it counts from the next start.
 * On a screen in HDR FSR is told that the picture is in PQ, up to 10000 nits.
+* `DARNER_FG_RECT=<top>,<bottom>` (pixels, or `%` of the height) has FSR make only what is between those rows, for a picture with bars.
 * Frame Warp stands aside while FSR makes them.
 
 Tested for FSR: what the library is given, and, where `DARNER_FSR_PATH` names a folder with it, that AMD's library puts a square that moves in the middle of its way, and
