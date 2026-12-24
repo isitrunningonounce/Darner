@@ -112,6 +112,8 @@ services! {
     0x55E_2510 S50 title::when_lost;
     0x55E_25C0 R40 title::no_longer;
 
+    0x55D_E988 R30 crate::screenshot::of_the_game;
+
     0x55D_F210 S40 saves::open_async;
     0x55D_F2B0 R30 saves::opened;
     0x55D_F32C B30 saves::close_store;

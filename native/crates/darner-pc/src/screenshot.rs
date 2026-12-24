@@ -1,4 +1,4 @@
-//! The key for a screenshot: the window's picture as a PNG file, where Darner puts its own. (Folder, names and key are Darner's: `darner-hle`
+//! The key for a screenshot, and the game's own camera for photos: the window's picture as a PNG file, where Darner puts its own. (Folder, names and key are Darner's: `darner-hle`
 //! `modules/display.rs`, GPL-3.0-or-later.)
 //!
 //! `DARNER_SCREENSHOT_DIR`: `darner` (its folder `screenshots`), `pictures`, `captures`, or a folder; without it the setting `screenshot_folder` says it.
@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use windows::Win32::Foundation::{E_FAIL, S_OK};
+use windows::core::HRESULT;
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 
 use crate::panels;
@@ -55,36 +57,74 @@ pub(crate) fn is_key(vk: usize) -> bool {
 
 /// Takes one of what is shown now, and says so when it is there. Nobody waits for it.
 pub(crate) fn take() {
+    begin();
+}
+
+/// The same; the path it will have, or none if there is one under way or it cannot be.
+fn begin() -> Option<PathBuf> {
     if UNDER_WAY.swap(true, Relaxed) {
-        return;
+        return None;
     }
-    let work = || {
-        match taken() {
-            Ok(path) => panels::notice("Screenshot", path.file_name().unwrap_or_default().to_string_lossy()),
-            Err(why) => {
-                tracing::warn!("screenshot: {why}");
-                panels::notice("Screenshot", format!("not taken: {why}"));
-            }
-        }
+    let failed = |why: String| {
+        tracing::warn!("screenshot: {why}");
+        panels::notice("Screenshot", format!("not taken: {why}"));
         UNDER_WAY.store(false, Relaxed);
     };
-    if let Err(e) = std::thread::Builder::new().name("pc-screenshot".into()).spawn(work) {
-        tracing::warn!("screenshot: {e}");
-        UNDER_WAY.store(false, Relaxed);
+    let path = place().map_err(failed).ok()?;
+    let work = {
+        let path = path.clone();
+        move || match taken(&path) {
+            Ok(()) => {
+                panels::notice("Screenshot", path.file_name().unwrap_or_default().to_string_lossy());
+                UNDER_WAY.store(false, Relaxed);
+            }
+            Err(why) => failed(why),
+        }
+    };
+    std::thread::Builder::new().name("pc-screenshot".into()).spawn(work).map_err(|e| failed(e.to_string())).ok()?;
+    Some(path)
+}
+
+/// What the game's camera for photos gets back: a name for the picture, and in which formats there is one (1: as a plain screen shows it).
+#[repr(C)]
+pub(crate) struct Shot {
+    name: [u8; 250],
+    formats: u16,
+}
+
+impl Shot {
+    fn of(path: &Path) -> Shot {
+        let mut shot = Shot { name: [0; 250], formats: 1 };
+        // (The last byte stays nought: the name ends there.)
+        shot.name[..249].iter_mut().zip(path.file_name().unwrap_or_default().to_string_lossy().bytes()).for_each(|(to, from)| *to = from);
+        shot
     }
 }
 
-fn taken() -> Result<PathBuf, String> {
+/// The game takes a photo: the picture goes where the key's go. (`XAppCaptureTakeScreenshot`, as Darner's `modules/display.rs` answers it.)
+pub(crate) extern "system" fn of_the_game(_user: usize, shot: *mut Shot) -> HRESULT {
+    let Some(path) = begin() else { return E_FAIL };
+    if !shot.is_null() {
+        // SAFETY: the game's room for it, by the function's contract.
+        unsafe { shot.write_unaligned(Shot::of(&path)) };
+    }
+    S_OK
+}
+
+fn place() -> Result<PathBuf, String> {
     let folder = folder().ok_or("there is no folder for it")?;
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    let path = name(&folder, &time()).ok_or("every name for it is taken")?;
-    pictures::want(&path);
+    name(&folder, &time()).ok_or_else(|| "every name for it is taken".into())
+}
+
+fn taken(path: &Path) -> Result<(), String> {
+    pictures::want(path);
     let every = Duration::from_millis(20);
     for _ in 0..WAITS.as_millis() / every.as_millis() {
-        if let Some(done) = pictures::there(&path) {
+        if let Some(done) = pictures::there(path) {
             done?;
             tracing::info!("screenshot: {}", path.display());
-            return Ok(path);
+            return Ok(());
         }
         std::thread::sleep(every);
     }
@@ -103,6 +143,15 @@ mod tests {
         assert_eq!(of(Some("captures")), Path::new("U").join("Videos").join("Captures"));
         assert_eq!(of(Some(r"D:\Shots")), Path::new(r"D:\Shots"));
         assert_eq!(folder_for(None, Some("U".into()), None), None);
+    }
+
+    #[test]
+    fn the_game_gets_a_name_that_ends() {
+        assert_eq!((size_of::<Shot>(), std::mem::offset_of!(Shot, formats)), (252, 250));
+        let shot = Shot::of(&Path::new("H").join("Darner_1.png"));
+        assert_eq!((&shot.name[..13], shot.formats), (&b"Darner_1.png\0"[..], 1));
+        let long = Shot::of(Path::new(&"x".repeat(400)));
+        assert_eq!((long.name[248], long.name[249]), (b'x', 0));
     }
 
     #[test]
