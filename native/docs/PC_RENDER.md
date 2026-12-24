@@ -554,7 +554,8 @@ passes of ours follow right behind them in the same list; with rays on none of t
 | measures light at places (a phone's screen has its light from there) | no less than three times the light around | |
 | makes a mirror's mask, then draws the sky into the mirror's view | the light around on the colours of what the mirror shows | `mirror_light` (1) |
 
-The settings count from the next frame on (`LARP_LIGHT_ESTIMATE` and so on). Water keeps the sky it reflects. The log says once for each program
+The settings count from the next frame on; their variables are `LARP_AMBIENT`, `LARP_PROBE_NEUTRAL`, `LARP_AMBIENT_AIR`, `LARP_AMBIENT_SPECULAR` and
+`LARP_MIRROR_AMBIENT`, with any number. Water keeps the sky it reflects. The log says once for each program
 `light estimate: follows the engine's program that Resolves, 2560x1440, at 0.8`; if something is not where it is looked for, the reason is among those
 of the line of counts and the engine's light stays.
 

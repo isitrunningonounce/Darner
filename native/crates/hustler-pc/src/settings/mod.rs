@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use larp_core::patience::Patience;
 use larp_game::hooks::SettingsManager;
-use larp_game::settings::{BLOCK_SIZE, Kind, Ours, SETTINGS, ScreenEffect, Setting, Target, When, anothers_key, anothers_value, size, size_of};
+use larp_game::settings::{BLOCK_SIZE, Kind, Light, Ours, SETTINGS, ScreenEffect, Setting, Target, When, anothers_key, anothers_value, size, size_of};
 
 use crate::engine;
 
@@ -107,6 +107,9 @@ fn meant(of: &Setting, text: &str) -> Option<f64> {
         Target::Ours(Ours::Pace) if text.parse::<u32>().is_ok() => text.parse().ok().filter(|n| (0.0..=64.0).contains(n)),
         Target::Ours(Ours::PreloadWorkers) if text.parse::<u32>().is_ok() => text.parse().ok().filter(|n| (0.0..=64.0).contains(n)),
         Target::Ours(Ours::PauseIdle) if text.parse::<u32>().is_ok() => text.parse().ok(),
+        Target::Light(Light::Estimate | Light::Neutral | Light::Reflections | Light::Air | Light::Mirror) if text.parse::<f64>().is_ok() => {
+            text.parse().ok().filter(|n| (0.0..=16.0).contains(n))
+        }
         Target::Ours(Ours::SpeakerVolume) => part(text, 0.0, 8.0),
         Target::Exposure if word != "off" => text.parse().ok().filter(|v| (-2.0..=2.0).contains(v)),
         Target::HudScale => part(text, 0.5, 1.5),

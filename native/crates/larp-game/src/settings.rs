@@ -1107,7 +1107,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Light(Light::Estimate),
         choices: &[c("0.8", 0.8), c("1", 1.0), c("0.5", 0.5), c("off", 0.0)],
         when: When::Now,
-        env: Some("LARP_LIGHT_ESTIMATE"),
+        env: Some("LARP_AMBIENT"),
     },
     Setting {
         key: "neutral_probe",
@@ -1117,7 +1117,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Light(Light::Neutral),
         choices: &[c("off", 0.0), c("on", 0.3)],
         when: When::Now,
-        env: Some("LARP_NEUTRAL_PROBE"),
+        env: Some("LARP_PROBE_NEUTRAL"),
     },
     Setting {
         key: "reflection_estimate",
@@ -1127,7 +1127,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Light(Light::Reflections),
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
-        env: Some("LARP_REFLECTION_ESTIMATE"),
+        env: Some("LARP_AMBIENT_SPECULAR"),
     },
     Setting {
         key: "fog_cap",
@@ -1137,7 +1137,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Light(Light::Air),
         choices: &[c("1", 1.0), c("0.5", 0.5), c("0.6", 0.6), c("0.75", 0.75), c("1.5", 1.5), c("2", 2.0), c("no cap", 0.0)],
         when: When::Now,
-        env: Some("LARP_FOG_CAP"),
+        env: Some("LARP_AMBIENT_AIR"),
     },
     Setting {
         key: "mirror_light",
@@ -1147,7 +1147,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Light(Light::Mirror),
         choices: &[c("1", 1.0), c("off", 0.0), c("2", 2.0), c("4", 4.0)],
         when: When::Now,
-        env: Some("LARP_MIRROR_LIGHT"),
+        env: Some("LARP_MIRROR_AMBIENT"),
     },
     Setting {
         key: "mip_bias",
