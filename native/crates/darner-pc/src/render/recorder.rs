@@ -512,6 +512,8 @@ struct Set {
     signature: usize,
     system: bool,
     values: [u64; 64],
+    /// Parameters of `values` that were set for this signature.
+    valid: u64,
     /// The root constants: at which parameter and how many ([`NONE`]: none yet), and the words. (A stage has one block of them, and there are two at most.)
     blocks: [(u32, u32); 2],
     words: [[u32; 64]; 2],
@@ -519,15 +521,14 @@ struct Set {
 
 impl Default for Set {
     fn default() -> Self {
-        Set { signature: 0, system: false, values: [u64::MAX; 64], blocks: [(NONE, 0); 2], words: [[0; 64]; 2] }
+        Set { signature: 0, system: false, values: [0; 64], valid: 0, blocks: [(NONE, 0); 2], words: [[0; 64]; 2] }
     }
 }
 
 impl Set {
     /// Another root signature is set: nothing of its arguments is.
     fn anew(&mut self, signature: usize) {
-        (self.signature, self.system, self.blocks) = (signature, false, [(NONE, 0); 2]);
-        self.values.fill(u64::MAX);
+        (self.signature, self.system, self.valid, self.blocks) = (signature, false, 0, [(NONE, 0); 2]);
     }
 
     /// The constants at a parameter are to be these. Whether they are already.
@@ -1711,11 +1712,13 @@ impl Recorder {
 
     #[inline]
     fn set(&mut self, list: &ID3D12GraphicsCommandList7, n: usize, param: u32, kind: Kind, value: u64) {
-        let was = &mut self.sets[n].values[param as usize];
-        if *was == value {
+        let bit = 1u64 << param;
+        let set = &mut self.sets[n];
+        if set.valid & bit != 0 && set.values[param as usize] == value {
             return;
         }
-        *was = value;
+        set.valid |= bit;
+        set.values[param as usize] = value;
         let handle = D3D12_GPU_DESCRIPTOR_HANDLE { ptr: value };
         // SAFETY: a parameter of the root signature in place, of this kind (the plan is made with it), and a value for it.
         unsafe {
@@ -2186,6 +2189,9 @@ impl Recorder {
                     }
                 }
                 WordsAt::View { param } => {
+                    if self.sets[n].has(param, words) {
+                        return;
+                    }
                     let (at, to) = self.room(256, 256);
                     std::ptr::copy_nonoverlapping(words.as_ptr(), to, words.len());
                     self.set(list, n, param, Kind::Constants, r.views.tables.va + at);
