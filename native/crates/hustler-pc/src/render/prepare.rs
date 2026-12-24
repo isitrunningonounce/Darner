@@ -9,6 +9,8 @@
 //! more, from the same place: half of what is compiled Windows keeps for the program's path alone ([`driver`]), and says nowhere for what, so that is written
 //! down here ([`Finished`]). The two processes share a [`Sheet`].
 //!
+//! A first start has no list of what the engine creates. Then what a program alone makes is compiled ([`alone`]): that is known from the pack.
+//!
 //! Whether something is missing takes two seconds to find out. So once nothing is, that is written down with all it depends on ([`Ready`]).
 use std::cmp::Reverse;
 use std::collections::{HashSet, VecDeque};
@@ -31,7 +33,7 @@ use windows::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, OpenProcess
 
 use super::ahead::{Wanted, in_order};
 use super::compiled::{self, NAMELESS, Name};
-use super::desc::Pipeline;
+use super::desc::{Pipeline, Stage};
 use super::driver::Place;
 use super::finished::Finished;
 use super::pack::Pack;
@@ -496,11 +498,12 @@ pub fn compile_everything(places: &Places, threads: usize) -> Result<(), String>
     let finished = finished(device, folder(places).as_deref());
     let pack = Pack::open(&places.programs)?.with_others(std::env::var_os("LARP_PC_RENDER_SWAP").map(Into::into));
     pack.read_ahead();
-    let pipelines = Pipelines::with(device, Arc::new(pack), 0, Some(compiled))?.finishing(finished);
+    let pack = Arc::new(pack);
+    let pipelines = Pipelines::with(device, pack.clone(), 0, Some(compiled))?.finishing(finished);
     if let Some(over) = trial::asked(&pipelines, &drawn, &known(places), threads) {
         return over;
     }
-    work(pipelines, &known(places), drawn, threads, ByGame::handed())
+    work(pipelines, &pack, &known(places), drawn, threads, ByGame::handed())
 }
 
 /// What Windows has finished of what is kept in `folder`, for this program.
@@ -516,8 +519,8 @@ fn finished(device: &ID3D12Device, folder: Option<&Path>) -> Option<Finished> {
     opened.inspect_err(|why| tracing::warn!(why, "PC renderer: what is finished cannot be written down")).ok()
 }
 
-fn work(pipelines: Pipelines, lists: &[PathBuf], drawn: Vec<Wanted>, threads: usize, game: Option<ByGame>) -> Result<(), String> {
-    let (said, whole) = all(&pipelines, lists, drawn, threads, &|far| game.as_ref().is_none_or(|g| g.goes_on(far)))?;
+fn work(pipelines: Pipelines, pack: &Pack, lists: &[PathBuf], drawn: Vec<Wanted>, threads: usize, game: Option<ByGame>) -> Result<(), String> {
+    let (said, whole) = all(&pipelines, pack, lists, drawn, threads, &|far| game.as_ref().is_none_or(|g| g.goes_on(far)))?;
     // (While they are open.)
     let files = driver::files();
     // Behind this all of it is on disk.
@@ -534,8 +537,15 @@ fn work(pipelines: Pipelines, lists: &[PathBuf], drawn: Vec<Wanted>, threads: us
 
 /// Compiles every pipeline the engine is known to create (`lists`: [`created`]; one that is not there is passed over) that is not kept on disk yet.
 /// It can be broken off at any time: what is written stays. `look` gets how far it is, again and again, and says whether to go on. What came of it, in
-/// words, and whether it came to its end.
-fn all(pipelines: &Pipelines, lists: &[PathBuf], drawn: Vec<Wanted>, threads: usize, look: &dyn Fn(Far) -> bool) -> Result<(String, bool), String> {
+/// words, and whether nothing is missing now. (Without a list nobody knows that: [`alone`].)
+fn all(
+    pipelines: &Pipelines,
+    pack: &Pack,
+    lists: &[PathBuf],
+    drawn: Vec<Wanted>,
+    threads: usize,
+    look: &dyn Fn(Far) -> bool,
+) -> Result<(String, bool), String> {
     let mut listed = Vec::new();
     for list in lists.iter().filter(|l| l.exists()) {
         match created::pipelines(list) {
@@ -544,8 +554,10 @@ fn all(pipelines: &Pipelines, lists: &[PathBuf], drawn: Vec<Wanted>, threads: us
         }
     }
     // (A first start with nobody's list: the engine shows them while it runs, and [`super::met`] writes them down.)
-    if listed.is_empty() {
-        return Ok((format!("no list of the engine's pipelines is there yet: {lists:?}"), false));
+    let has_list = !listed.is_empty();
+    if !has_list {
+        listed = alone(pack);
+        tracing::info!("PC renderer: no list of the engine's pipelines is there yet: the {} of compute programs are compiled, which need none", listed.len());
     }
     let wanted = in_order(listed, drawn);
     let (failed, missing) = (Mutex::new(Vec::<String>::new()), Mutex::new(Vec::<(usize, Missing)>::new()));
@@ -603,7 +615,14 @@ fn all(pipelines: &Pipelines, lists: &[PathBuf], drawn: Vec<Wanted>, threads: us
     if pipelines.not_kept() >= LOST {
         tracing::warn!("PC renderer: what is compiled cannot be written: is the disk full?");
     }
-    Ok((said(at), whole))
+    Ok((said(at), whole && has_list))
+}
+
+/// The pipelines that are a program of the pack and nothing else: those of compute. (What draws has a state besides, which only the engine says.) The
+/// engine creates one of each, and of what a first session has compiled they are most of the work (`docs/PC_RENDER.md`).
+fn alone(pack: &Pack) -> Vec<Pipeline> {
+    let of = |hash| Pipeline { compute: Some(hash), mesh: None, vertex: None, pixel: None, graphics: None };
+    pack.programs().filter(|(_, stage)| *stage == Stage::Compute).map(|(hash, _)| of(hash)).collect()
 }
 
 /// The order to compile `missing` in (places in `wanted`: [`in_order`]), each with what it costs.

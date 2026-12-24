@@ -1,8 +1,9 @@
 use super::*;
 use crate::render::compiled::Compiled;
 use crate::render::compiled::tests::folder as test_folder;
-use crate::render::desc::Stage;
-use crate::render::pack::{name, tests::real};
+use crate::render::bindings::tests::{COMPUTE, Data, PIXEL};
+use crate::render::pack::{name, tests::{pack as pack_of, real}};
+use crate::render::pipelines::tests::compiled as program;
 use crate::render::testgpu::Gpu;
 
 /// The other process of [`another_process_compiles_what_is_missing`]: its folder.
@@ -150,6 +151,39 @@ fn what_is_wanted_most_goes_first_and_the_same_programs_not_at_once() {
     assert_eq!(in_turn(&wanted, &some, &work), [(6, 60), (5, 11), (7, AGAIN)]);
 }
 
+/// A first start: nobody has a list. What a program alone makes is compiled, under the name it has when the engine creates it, and nobody is told that
+/// nothing is missing.
+#[test]
+fn without_a_list_the_compute_programs_are_compiled() {
+    let Some(gpu) = Gpu::get() else { return };
+    let source = |n: u32| format!("[numthreads({n}, 1, 1)] void main() {{}}");
+    let (Some(one), Some(two)) = (program("cs_6_0", &source(1)), program("cs_6_0", &source(2))) else { return };
+    let compute = || Data::of(COMPUTE).written();
+    let pack = Arc::new(pack_of("alone", &[(7, 3, 0, compute(), one), (8, 3, 0, compute(), two), (7, 2, 0, Data::of(PIXEL).written(), b"draws".to_vec())]));
+    let of: Vec<_> = alone(&pack).iter().map(|p| (p.compute, p.mesh, p.vertex, p.pixel, p.graphics.is_none())).collect();
+    assert_eq!(of, [7, 8].map(|h| (Some(h), None, None, None, true)));
+    let folder = test_folder("alone");
+    let kept = Compiled::open(&folder, compiled::card(&gpu.device).unwrap()).unwrap();
+    let pipelines = Pipelines::with(&gpu.device, pack.clone(), 0, Some(kept)).unwrap();
+    let run = |lists: &[PathBuf]| {
+        let last = std::cell::Cell::new(Far::default());
+        let (_, whole) = all(&pipelines, &pack, lists, Vec::new(), 2, &|far| (last.set(far), true).1).unwrap();
+        (last.get().missing, last.get().made, whole)
+    };
+    let no_list = [folder.join("not there")];
+    assert_eq!(run(&no_list), (2, 2, false));
+    assert_eq!(run(&no_list), (0, 0, false), "the next start has nothing left to do and still no list");
+    // The engine's own words for one of them: that is the same pipeline, and with a list everything can be there.
+    let mut words = vec![1, 5];
+    words.extend(7u64.to_le_bytes());
+    words.push(0);
+    let list = folder.join("some.pipelines");
+    std::fs::write(&list, [&created::TAG[..], &(words.len() as u32).to_le_bytes(), &words].concat()).unwrap();
+    assert_eq!(run(&[list]), (0, 0, true));
+    drop(pipelines);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 /// Some pipelines of the engine's own list, as a list of its own.
 fn some_of(list: &Path, every: usize, most: usize, to: &Path) -> usize {
     let have = std::fs::read(list).unwrap();
@@ -178,9 +212,10 @@ fn another_process_compiles_what_is_missing() {
     let open = |folder: &Path| Compiled::open(folder, compiled::card(&gpu.device).unwrap());
     if let Some(folder) = std::env::var_os(OTHER).map(PathBuf::from) {
         let (kept, list) = work_in(&folder);
-        let pipelines = Pipelines::with(&gpu.device, Arc::new(Pack::open(&pack).unwrap()), 0, Some(open(&kept).unwrap())).unwrap();
+        let pack = Arc::new(Pack::open(&pack).unwrap());
+        let pipelines = Pipelines::with(&gpu.device, pack.clone(), 0, Some(open(&kept).unwrap())).unwrap();
         let pipelines = pipelines.finishing(finished(&gpu.device, Some(&kept)));
-        let ended = work(pipelines, &[list], Vec::new(), 4, ByGame::handed());
+        let ended = work(pipelines, &pack, &[list], Vec::new(), 4, ByGame::handed());
         gone(if ended.is_ok() { 0 } else { 5 });
     }
     if !pack.is_file() || !engine.is_file() {

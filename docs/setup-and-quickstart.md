@@ -48,7 +48,7 @@ darner takes the high-performance card first. To pick another card, use **F1 > P
 
 ### Step 4: Shader preparation
 - **A new `darner.exe`'s first start** preloads the shaders that earlier runs used, in a **Preparing shaders** window, before the game starts. It can take a long time, depending mostly on the processor. **Play now** starts the game with what is built so far, **Quit** stops; what is done is kept and the next preload goes on from there.
-- **Your very first run** has no list of shaders yet, so the game makes them as it plays and the first minutes can stutter. The next start of a new build preloads them.
+- **Your very first run** has no list of shaders yet. The native game builds the largest part before play, which takes some minutes; the rest is made as it plays, so the first minutes can stutter. The next start of a new build preloads them.
 - **F1 > Shaders** has **Preload shaders** (restart and preload everything) and **Clear shader cache**.
 
 After the logos, the game's idle screen can look like a plain grey screen waiting for a **Start** press. That is expected, not a hang: press **Enter** (keyboard) or **Start** / **A** (controller).

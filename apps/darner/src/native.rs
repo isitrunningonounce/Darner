@@ -184,17 +184,19 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
     // What is not compiled before play: whether it is made behind the game.
     let mut later = None;
     if !runs(&program) && !job.is_done() {
-        later = Some(false);
-        if !job.has_list() {
-            later = Some(true);
-            println!("native         no list of the game's pipelines yet: this first session may stutter; what it needs is made when the game is closed");
-        } else if let Some(why) = job.no_room() {
+        // (Before a first session only what needs no list is made.)
+        let first = !job.has_list();
+        later = Some(first);
+        if first {
+            println!("native         no list of the game's pipelines yet: those of compute are made before play, the rest when the game is closed; this first session may stutter");
+        }
+        if let Some(why) = job.no_room() {
             println!("native         pipelines are not made before play: {why}");
         } else {
             let mut other = job.command("native-prepare")?;
             around(&mut other)?;
             match preload_ui::show(other, &PREPARING) {
-                Outcome::Finished(Ok(ended)) if ended.success() => later = None,
+                Outcome::Finished(Ok(ended)) if ended.success() => later = first.then_some(true),
                 Outcome::Finished(ended) => {
                     let why = preload_ui::why().unwrap_or_else(|| ended.map_or_else(|e| e.to_string(), |ended| ended.to_string()));
                     println!("native         not every pipeline was made before play: {why}");

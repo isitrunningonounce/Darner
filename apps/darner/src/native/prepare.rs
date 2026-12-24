@@ -5,7 +5,7 @@
 //! it for the window. Whoever ends that, ends the compiling: what is made is kept, and the next time goes on there.
 //!
 //! **Behind the game and not beside it**: the files of what is kept have one writer, so a game that runs beside the compiling would keep nothing. After
-//! "Play now", and after a first session that had no list of pipelines yet, `darner native-later` therefore waits until the game is closed, goes on at idle priority without a window, and gives way to the next
+//! "Play now", and after a first session that had no list of pipelines yet (before that one only what needs no list is made), `darner native-later` therefore waits until the game is closed, goes on at idle priority without a window, and gives way to the next
 //! start ([`stop_later`]).
 
 use std::fs::{File, OpenOptions};
@@ -117,17 +117,21 @@ impl Job {
         Some(format!("that takes {} on the disk of {}, and {} are free", super::gigabytes(ROOM), self.cache.display(), super::gigabytes(free)))
     }
 
-    /// `darner native-prepare`.
+    /// `darner native-prepare`. Without a list of pipelines it has done its work when what needs none is made (`native/`'s `prepare.rs`); that is not
+    /// everything, so nothing is written down of it.
     pub(super) fn before_play(&self) -> Result<i32> {
+        let (first, last) = (!self.has_list(), std::cell::Cell::new(Far::default()));
         let whole = self.compile(0, &|far| {
+            last.set(far);
             let Far { missing, made, work, done, .. } = far;
             println!("{}", step_line(1, 1, "preload.step.build", (done.into(), work.into()), (missing > 0).then_some((made.into(), missing.into()))));
             true
         })?;
-        if whole {
+        let over = whole || first && last.get().all_made();
+        if over {
             println!("{STEPS_DONE}");
         }
-        Ok(if whole { 0 } else { NOT_ALL })
+        Ok(if over { 0 } else { NOT_ALL })
     }
 
     /// `darner native-later`.
@@ -208,6 +212,13 @@ struct Far {
     made: u32,
     work: u32,
     done: u32,
+}
+
+impl Far {
+    /// It has looked, and all it found missing is done.
+    fn all_made(self) -> bool {
+        self.looked > 0 && self.made == self.missing
+    }
 }
 
 /// The page as `native/`'s `render/prepare.rs` has it: both have to be the same.
@@ -377,6 +388,14 @@ mod tests {
         }
         assert_ne!(how, "fails");
         sheet.whole.store(1, Ordering::Release);
+    }
+
+    #[test]
+    fn a_start_without_a_list_is_through_when_all_it_found_is_made() {
+        let far = |looked, missing, made| Far { looked, missing, made, ..Far::default() };
+        assert!(far(9, 9, 9).all_made() && far(9, 0, 0).all_made());
+        // Broken off, or ended before it had looked.
+        assert!(!far(9, 9, 8).all_made() && !far(0, 0, 0).all_made());
     }
 
     #[test]
