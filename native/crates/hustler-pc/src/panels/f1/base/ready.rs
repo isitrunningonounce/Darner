@@ -6,7 +6,7 @@ pub(crate) const LATER: &str = "Not in this version yet.";
 pub(crate) const NO_VALUE: &str = "This version does not have that value yet.";
 
 use super::super::look::Item;
-use super::super::{State, extra, lighting, online};
+use super::super::{State, extra, lighting};
 
 /// Rows of the menu's own file that do what they say here: the menu's own, the figures of F9, and the mouse's.
 const WORKS: &[&str] =
@@ -41,7 +41,8 @@ pub(in crate::panels::f1) fn not_ready(s: &State, item: Item) -> Option<&'static
         Item::Opt(_) => true,
         Item::Start(i) if !start(extra::STARTS[i].key) => return Some(why(extra::STARTS[i].key)),
         Item::Start(_) | Item::Neural(_) => true,
-        Item::Online(row) => return online::not_ready(row),
+        // (What it needs that is not there is said by the row when it is chosen.)
+        Item::Online(_) => true,
         Item::Bind(control) => super::mouse::there_is(super::mouse::CONTROLS[control].key),
         Item::Restart(which) => matches!(which, "look.restart" | "look.save_restart"),
         Item::See | Item::Text | Item::Console | Item::KeyboardDriving | Item::Profile | Item::ResetControls | Item::ResetAll => true,
