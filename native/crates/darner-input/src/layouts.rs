@@ -99,6 +99,9 @@ const MADE_OF: &[(&str, &[Names])] = &[
 /// The lines that take one key.
 const ONE_KEY: &[&str] = &["Handbrake", "RightStickMouse", "Horn", "Headlights", "AircraftGear", "AircraftYawLeft", "AircraftYawRight"];
 
+/// Keys that press the pad's cross in Darner's layouts without a row that says so.
+const UNSAID: &[(&str, &str)] = &[("DpadUp", "1"), ("DpadDown", "2"), ("DpadLeft", "3"), ("DpadRight", "4")];
+
 /// Darner's file, as `controls_ini` reads one.
 type Said = HashMap<String, String>;
 
@@ -130,6 +133,13 @@ fn composed(said: &Said, rows: Rows) -> Vec<(&'static str, String)> {
             }
         }
         all.push((line, on));
+    }
+    // (One the player has given to anything else stays with that.)
+    for &(line, name) in UNSAID {
+        let taken = said.values().filter_map(|value| keys(value)).flatten().chain(all.iter().flat_map(|(_, on)| on.iter().copied())).any(|has| key(has) == key(name));
+        if !taken && let Some((_, on)) = all.iter_mut().find(|(has, _)| *has == line) {
+            on.push(name);
+        }
     }
     let on = |line: &str| all.iter().find(|(name, _)| *name == line).map(|(_, on)| on.clone()).unwrap_or_default();
     let is_on = |lines: &[&str], name: &str| lines.iter().flat_map(|line| on(line)).any(|has| key(has) == key(name));
@@ -279,7 +289,7 @@ mod tests {
     #[test]
     fn the_modern_layout() {
         let is = |line| of(Layout::Modern, line);
-        assert_eq!(["B", "DpadRight", "Menu", "RS", "Walk", "Horn", "QuickThrow"].map(is), ["R, Backspace", "E, Right", "Esc, P, M", "C", "none", "N", "G"]);
+        assert_eq!(["B", "DpadRight", "Menu", "RS", "Walk", "Horn", "QuickThrow"].map(is), ["R, Backspace", "E, Right, 4", "Esc, P, M", "C", "none", "N", "G"]);
     }
 
     #[test]

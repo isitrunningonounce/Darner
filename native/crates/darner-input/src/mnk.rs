@@ -199,8 +199,9 @@ fn wheel_scroll(hwnd: HWND, delta: i32) {
     if !crate::held_out() && unsafe { wm::GetForegroundWindow() } == hwnd {
         let delta = if crate::ways::on("wheel_invert") { -delta } else { delta };
         wheel().scroll(delta);
-        // (On the phone it goes through a list, and changes no weapon.)
-        if crate::mouselook::phone() == Phone::Away {
+        // (On the phone and in the radio's menu it goes through a list, and changes no weapon.)
+        let radio = crate::native_actions::right_stick_context(crate::vehicle::seat) == StickContext::Radio;
+        if !radio && crate::mouselook::phone() == Phone::Away {
             crate::native_actions::note_wheel(delta);
         }
     }
@@ -2525,6 +2526,12 @@ fn on_phone(phone: Phone, held: impl Fn(u8) -> bool) -> PadState {
     pad
 }
 
+/// The wheel in the radio's menu goes to the station before or after, as it does in Darner.
+fn on_radio(held: impl Fn(u8) -> bool) -> u32 {
+    let press = |vk, bit| if held(vk) { bit } else { 0 };
+    press(WHEEL_UP, LEFT) | press(WHEEL_DOWN, RIGHT)
+}
+
 fn positional_mode(wheel: bool, manual: bool, locked: bool, radio: bool) -> u8 {
     if wheel && !radio {
         1
@@ -2642,6 +2649,9 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
     let true_cinematic = crate::vehicle::is_true_cinematic_camera_active();
     let actual_seat = if in_world { crate::vehicle::seat() } else { Seat::None };
     let context = crate::native_actions::right_stick_context(|| actual_seat);
+    let radio = in_world && !unlocked && !phone_up && context == StickContext::Radio;
+    let radio_buttons = if radio { on_radio(held) } else { 0 };
+    let held = |vk: u8| !(radio && matches!(vk, WHEEL_UP | WHEEL_DOWN)) && held(vk);
     // Keys of the game's own actions are nobody else's where these exist. (Under the phone they are the pad's.)
     let took = crate::actions::poll(held, actual_seat, in_world && !phone_up, radial_wheel);
     let (all, keys) = (held, keys.without(took.claimed));
@@ -2779,7 +2789,7 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
         [pad.left_x, pad.left_y] = m.stick;
     }
     pad = took.over(pad);
-    pad.buttons |= phone_pad.buttons;
+    pad.buttons |= phone_pad.buttons | radio_buttons;
     pad.right_trigger = pad.right_trigger.max(phone_pad.right_trigger);
     if ui != UiMode::None || crate::mouselook::menu_or_paused().is_some() {
         slowed_in_menus(&mut pad, key_stick_menu());
@@ -3092,6 +3102,21 @@ mod tests {
         assert_eq!(all.map(|vk| phones(Phone::Up, vk)), [true, true, false, true, true]);
         assert_eq!(all.map(|vk| phones(Phone::Camera, vk)), [false, true, false, true, true]);
         assert_eq!(all.map(|vk| phones(Phone::Away, vk)), [false; 5]);
+    }
+
+    #[test]
+    fn the_wheel_goes_through_the_radios_stations() {
+        assert_eq!([WHEEL_UP, WHEEL_DOWN, 1].map(|vk| on_radio(|key| key == vk)), [LEFT, RIGHT, 0]);
+    }
+
+    #[test]
+    fn the_number_keys_nobody_named_are_the_cross() {
+        let rows = |said: &[(&str, &str)]| crate::layouts::rows(&said.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect());
+        let of = |rows: &[(&str, String)], line| rows.iter().find(|r| r.0 == line).map(|r| r.1.clone()).unwrap_or_default();
+        let cross = |said: &[(&str, &str)]| { let rows = rows(said); ["DpadUp", "DpadDown", "DpadLeft", "DpadRight"].map(|line| of(&rows, line)) };
+        let up_to_3 = [("profile", "custom"), ("dpad_up", "Up"), ("interact", "none"), ("phone", "2")];
+        assert_eq!(cross(&up_to_3), ["Up, 1", "Down", "Left, 3", "Right, 4"], "2 is another row's");
+        assert!(rows(&[("profile", "darner")]).is_empty(), "Darner's own layout has none");
     }
 
     #[test]
