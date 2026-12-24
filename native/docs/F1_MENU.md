@@ -333,7 +333,7 @@ What the two do in Darner (`crates/darner-gpu/src/mfg.rs`, `slfg.rs`, `apps/darn
 | Row | Setting key | Native program |
 | --- | --- | --- |
 | WHAT LIMITS FPS (F2) | menu `what_limits_fps` | works (`rows::set`, at once): `LARP_WHAT_LIMITS_FPS`, F2, `panels/limits.rs` |
-| FPS AT THE TOP (F4) | menu `fps_line` | nat-f3 draws it; the row is nat-menu's |
+| FPS AT THE TOP (F4) | menu `fps_line` | works |
 | FPS AND STATS POSITION | menu `panel_corner` | works for the F9 panel (`panel_side`, two corners); nat-f3 for F3 |
 | Start-up advice | menu `advisor` | works (`rows::set`, next start): `LARP_ADVISOR=0` for none. Memory below its rated speed, and the driver's small room for shaders |
 
@@ -410,7 +410,7 @@ What the two do in Darner (`crates/darner-gpu/src/mfg.rs`, `slfg.rs`, `apps/darn
 | CONSOLE AND BUILD | menu `stats_game` | nat-f3 draws it; the row is nat-menu's |
 | RESOLUTION, DLSS, RAYS | menu `stats_picture` | nat-f3 draws it; the row is nat-menu's |
 | GPU TIME AND DRAWS | menu `stats_gpu` | nat-f3 draws it; the row is nat-menu's |
-| GPU TEMPERATURE | menu `stats_gpu_temp` | nat-f3 draws it; the row is nat-menu's |
+| GPU TEMPERATURE | menu `stats_gpu_temp` | works, NVIDIA cards only (as in Darner) |
 | GAME RAM AND VRAM | menu `stats_memory` | nat-f3 draws it; the row is nat-menu's |
 | CPU USE AND FREE RAM | menu `stats_cpu` | nat-f3 draws it; the row is nat-menu's |
 | PC SPECS (CPU, RAM, GPU) | menu `stats_specs` | nat-f3 draws it; the row is nat-menu's |

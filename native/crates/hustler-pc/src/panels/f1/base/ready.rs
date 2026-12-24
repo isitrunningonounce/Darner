@@ -19,7 +19,7 @@ const ALWAYS: &[(&str, &str)] = &[
     ("movie_gate", "Always on: no pictures are generated for a film."),
     ("mfg_unlocker", "DLSS makes as many pictures as it offers for your card. No unlocker is part of this version."),
     ("force_mfg_rtx40", "DLSS makes as many pictures as it offers for your card. No unlocker is part of this version."),
-    ("chroma_scrub", "This version's estimate of the light has no such step."),
+    ("chroma_scrub", "Not needed: the specks are in light of the game's own that the light estimate drops here."),
     ("rain_range", "Always on: the fix is part of this version."),
 ];
 
