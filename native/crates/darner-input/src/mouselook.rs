@@ -45,6 +45,10 @@ const HUD_STD_STATE_VFN: usize = 0x04df_8430;
 const HUD_QUICK_SELECT: u32 = 0x2c79_0e9c;
 const HUD_PAUSE_MENU: u32 = 0x01c4_6ad2;
 const HUD_SHOP_MENU: u32 = 0x4ce0_2008;
+const HUD_CELLPHONE: u32 = 0xc44a_10d7;
+const HUD_PHONE: u32 = 0x515f_8e76;
+/// The phone's camera, while which the other two go. (Its name is not known.)
+const HUD_PHONE_CAMERA: u32 = 0x85f4_84de;
 
 /// Radians per mouse count at a zoom scale of 1 (Darner's default).
 const DEFAULT_SENS: f32 = 0.0015;
@@ -942,6 +946,35 @@ pub(crate) unsafe fn paused(base: usize) -> bool {
         map_active()
             || [UI_FRONTEND_ACTIVE, USER_PAUSE, MENU_PAUSE, SYS_PAUSE].iter().any(|&flag| byte(flag) != 0)
             || hud_table(base).is_some_and(|(entries, count)| hud_comp_visible(base, entries, count, HUD_PAUSE_MENU))
+    }
+}
+
+/// The phone in the player's hand. The world goes on behind it, and its screens read the pad. (From Darner's `mousehook.rs`.)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Phone {
+    #[default]
+    Away,
+    Up,
+    /// Its camera, whose shutter is the pad's RT.
+    Camera,
+}
+
+pub(crate) fn phone() -> Phone {
+    let base = BASE.load(Ordering::Acquire);
+    if base == 0 {
+        return Phone::Away;
+    }
+    // SAFETY: `BASE` is the title's image.
+    unsafe {
+        let Some((entries, count)) = hud_table(base) else { return Phone::Away };
+        let shows = |hash| hud_comp_visible(base, entries, count, hash);
+        if shows(HUD_PHONE_CAMERA) {
+            Phone::Camera
+        } else if shows(HUD_CELLPHONE) || shows(HUD_PHONE) {
+            Phone::Up
+        } else {
+            Phone::Away
+        }
     }
 }
 

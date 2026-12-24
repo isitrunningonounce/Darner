@@ -22,6 +22,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
 use crate::keys::{self, Keys};
 use crate::menumouse::UiMode;
+use crate::mouselook::Phone;
 use crate::native_actions::{PadLayout, StickContext};
 use crate::pad::{
     A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER, RIGHT_STICK, UP, VIEW, X, Y,
@@ -198,7 +199,10 @@ fn wheel_scroll(hwnd: HWND, delta: i32) {
     if !crate::held_out() && unsafe { wm::GetForegroundWindow() } == hwnd {
         let delta = if crate::ways::on("wheel_invert") { -delta } else { delta };
         wheel().scroll(delta);
-        crate::native_actions::note_wheel(delta);
+        // (On the phone it goes through a list, and changes no weapon.)
+        if crate::mouselook::phone() == Phone::Away {
+            crate::native_actions::note_wheel(delta);
+        }
     }
 }
 
@@ -209,6 +213,7 @@ pub(crate) fn mouse_button_held(vk: u8) -> bool {
     is_mouse_button(vk)
         && crate::mouselook::ui_mode() == UiMode::None
         && ignored_buttons() & (1 << vk) == 0
+        && !phones(crate::mouselook::phone(), vk)
         && keys::held().has(vk)
 }
 
@@ -2497,6 +2502,29 @@ fn slowed_in_menus(pad: &mut PadState, times: f32) {
     }
 }
 
+/// Whether the phone has this button of the mouse, or a turn of its wheel, for itself.
+fn phones(phone: Phone, vk: u8) -> bool {
+    match vk {
+        1 => phone == Phone::Up,
+        2 | WHEEL_UP | WHEEL_DOWN => phone != Phone::Away,
+        _ => false,
+    }
+}
+
+/// What the mouse presses on the phone: the left button selects, the right one goes back, the wheel goes through a list. In its camera the left one is
+/// the shutter. (From Darner's `gameinput/mouse.rs`.)
+fn on_phone(phone: Phone, held: impl Fn(u8) -> bool) -> PadState {
+    let press = |vk, bit| if held(vk) { bit } else { 0 };
+    let mut pad = PadState::default();
+    match phone {
+        Phone::Away => return pad,
+        Phone::Up => pad.buttons = press(1, A),
+        Phone::Camera => pad.right_trigger = f32::from(u8::from(held(1))),
+    }
+    pad.buttons |= press(2, B) | press(WHEEL_UP, UP) | press(WHEEL_DOWN, DOWN);
+    pad
+}
+
 fn positional_mode(wheel: bool, manual: bool, locked: bool, radio: bool) -> u8 {
     if wheel && !radio {
         1
@@ -2562,6 +2590,14 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
         keys::forget(keys::MOUSE);
         keys = keys.without(keys::MOUSE);
     }
+    // The phone comes, goes or becomes its camera: a button still held was for what was there before.
+    let phone = if ui == UiMode::None { crate::mouselook::phone() } else { Phone::Away };
+    if PHONE_WAS.swap(phone as u8, Relaxed) != phone as u8 {
+        SWALLOWED.fetch_or(physical, Relaxed);
+        *wheel() = Wheel::default();
+        crate::native_actions::clear_wheel();
+        tracing::debug!(?phone, "input: the phone");
+    }
     // A focus click let go where the window missed its button-up.
     FOCUS_CLICK.fetch_and(physical, Relaxed);
     SWALLOWED.fetch_and(physical, Relaxed);
@@ -2585,6 +2621,10 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
     let free = !crate::ways::on("mouse_capture");
     let unlocked = USER_UNLOCKED.load(Relaxed) || free;
     let held = |vk: u8| !(free && (is_mouse_button(vk) || matches!(vk, WHEEL_UP | WHEEL_DOWN))) && held(vk);
+    // The phone's screens read the pad: what the mouse does there is told apart first, and no other row sees it.
+    let phone_pad = if unlocked { PadState::default() } else { on_phone(phone, held) };
+    let phone_up = phone != Phone::Away;
+    let held = |vk: u8| !phones(phone, vk) && held(vk);
     let [drags_left, drags_right] = if ui == UiMode::None && !unlocked { crate::actions::drags(held) } else { [false; 2] };
     let rs_mouse_held = ui == UiMode::None && (drags_left || drags_right || manual_stick_held(b, unlocked, held));
 
@@ -2602,8 +2642,8 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
     let true_cinematic = crate::vehicle::is_true_cinematic_camera_active();
     let actual_seat = if in_world { crate::vehicle::seat() } else { Seat::None };
     let context = crate::native_actions::right_stick_context(|| actual_seat);
-    // Keys of the game's own actions are nobody else's where these exist.
-    let took = crate::actions::poll(held, actual_seat, in_world, radial_wheel);
+    // Keys of the game's own actions are nobody else's where these exist. (Under the phone they are the pad's.)
+    let took = crate::actions::poll(held, actual_seat, in_world && !phone_up, radial_wheel);
     let (all, keys) = (held, keys.without(took.claimed));
     let held = |vk: u8| {
         !took.claimed.has(vk) && if is_mouse_button(vk) || matches!(vk, WHEEL_UP | WHEEL_DOWN) { all(vk) } else { key_held(keys, vk) }
@@ -2678,10 +2718,10 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
     let driving = matches!(seat, Seat::Driver | Seat::BoatDriver);
     let cinematic = driving && any_cinematic;
     let (sprint_buttons, sprint_tap_release) =
-        lock_sprint().sample(b, held, ui == UiMode::None && !driving && seat != Seat::AircraftPilot, now);
+        lock_sprint().sample(b, held, ui == UiMode::None && !phone_up && !driving && seat != Seat::AircraftPilot, now);
 
     let quick_nav = b.buttons.iter().any(|&(vk, bit)| bit == DOWN && vk != 0 && held(vk));
-    let gameplay = in_world && !radial_wheel && !quick_nav
+    let gameplay = in_world && !radial_wheel && !quick_nav && !phone_up
         && (actual_seat == Seat::None || rs_mouse_held) && crate::vehicle::in_world();
     let foot_gameplay = gameplay && actual_seat == Seat::None;
     let mode = TriggerMode::select(
@@ -2711,7 +2751,7 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
         foot_caps(selected)
     } else if route_driving {
         gameplay_controls.layout = selected;
-        driving_caps(b, seat, gameplay_controls.layout)
+        if phone_up { Default::default() } else { driving_caps(b, seat, gameplay_controls.layout) }
     } else if in_world && seat == Seat::AircraftPilot && !quick_nav && !radial_wheel {
         b.flight.caps
     } else {
@@ -2727,7 +2767,8 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
         keys,
         seat,
         cinematic,
-        radial_wheel,
+        // (The phone asks the same of the keys as a wheel does: literal buttons, while gas, brake and steering stay.)
+        radial_wheel || phone_up,
         ui,
         ui_pad,
         sprint_buttons,
@@ -2738,6 +2779,8 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
         [pad.left_x, pad.left_y] = m.stick;
     }
     pad = took.over(pad);
+    pad.buttons |= phone_pad.buttons;
+    pad.right_trigger = pad.right_trigger.max(phone_pad.right_trigger);
     if ui != UiMode::None || crate::mouselook::menu_or_paused().is_some() {
         slowed_in_menus(&mut pad, key_stick_menu());
     }
@@ -2855,6 +2898,8 @@ fn lock_sprint() -> MutexGuard<'static, Sprint> {
 
 /// The mouse was the menus' in the last frame.
 static UI_WAS_ON: AtomicBool = AtomicBool::new(false);
+/// The [`Phone`] of the frame before.
+static PHONE_WAS: AtomicU8 = AtomicU8::new(Phone::Away as u8);
 /// Mouse buttons held since a menu let the mouse go: ignored until let go.
 static SWALLOWED: AtomicU32 = AtomicU32::new(0);
 /// Mask the activating button before focus changes. A frame can see it down
@@ -3030,6 +3075,46 @@ mod tests {
             let (b, wrong) = understood(&text, true).unwrap();
             assert_eq!((wrong, b.auto_pad_layout), (Vec::new(), layout == Layout::Usual), "{layout:?}");
             assert_eq!(b.same_keys(&decode_bindings(DEFAULT_BINDINGS_INI).b), layout == Layout::Usual, "{layout:?}");
+        }
+    }
+
+    #[test]
+    fn on_the_phone_the_mouse_selects_goes_back_and_scrolls() {
+        let does = |phone, vk: u8| {
+            let pad = on_phone(phone, |key| key == vk);
+            (pad.buttons, pad.right_trigger > 0.0)
+        };
+        let all = [1, 2, 3, WHEEL_UP, WHEEL_DOWN];
+        assert_eq!(all.map(|vk| does(Phone::Up, vk)), [(A, false), (B, false), (0, false), (UP, false), (DOWN, false)]);
+        assert_eq!(all.map(|vk| does(Phone::Camera, vk)), [(0, true), (B, false), (0, false), (UP, false), (DOWN, false)]);
+        assert_eq!(all.map(|vk| does(Phone::Away, vk)), [(0, false); 5]);
+        // What it takes no row sees; the shutter's button keeps its row.
+        assert_eq!(all.map(|vk| phones(Phone::Up, vk)), [true, true, false, true, true]);
+        assert_eq!(all.map(|vk| phones(Phone::Camera, vk)), [false, true, false, true, true]);
+        assert_eq!(all.map(|vk| phones(Phone::Away, vk)), [false; 5]);
+    }
+
+    #[test]
+    fn under_the_phone_a_car_still_drives_and_the_keys_are_the_pads() {
+        let b = parse("MoveUp = W\nMoveDown = S\nMoveLeft = A\nA = Space\nB = Ctrl\nHandbrake = Space\n").unwrap();
+        let pad = |vk: u8, phone| {
+            let keys = Keys::default();
+            eval_pad(&b, |key| key == vk, keys, Seat::Driver, false, phone, UiMode::None, PadState::default(), 0, [0.0; 2], GameplayControls::default())
+        };
+        assert_eq!([pad(b'W', true).right_trigger > 0.0, pad(b'S', true).left_trigger > 0.0, pad(b'A', true).left_x < 0.0], [true; 3]);
+        assert_eq!([pad(0x11, true).buttons, pad(0x20, true).buttons], [B, A], "back and select");
+        assert_eq!(pad(0x11, false).buttons, 0, "it leans without the phone");
+    }
+
+    #[test]
+    fn the_number_keys_of_an_old_layout_are_taken_over() {
+        let said = [("dpad_up", "1"), ("dpad_left", "3")].map(|(a, b)| (a.to_owned(), b.to_owned())).into_iter().collect();
+        for profile in ["darner", "custom", "classic"] {
+            let mut said: std::collections::HashMap<_, _> = std::collections::HashMap::clone(&said);
+            said.insert("profile".into(), profile.into());
+            let rows = crate::layouts::rows(&said);
+            let of = |line| rows.iter().find(|r| r.0 == line).map(|r| r.1.as_str());
+            assert_eq!((of("DpadUp"), of("DpadLeft")), (Some("1"), Some("3")), "{profile}");
         }
     }
 
