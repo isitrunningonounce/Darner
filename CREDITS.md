@@ -6,6 +6,8 @@ takes code or findings from, with their licences, are named in [NOTICE.md](NOTIC
 
 The fps increase of the native version is credited to mitto#8477. That version is built on Hustler by CoinTosser (named in NOTICE.md).
 
+The idea to build Darner with profile-guided optimization (PGO) came from StayPRO#4404.
+
 How NVIDIA's Frame Warp runtime is called was learned from chasmlol's open-source work (named in NOTICE.md).
 
 The graphics-heap twin, the 256-byte constant buffers and the conditional flag stores come from a contributor's performance fork (2026-12-02).
