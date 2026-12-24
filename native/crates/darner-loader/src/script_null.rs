@@ -35,7 +35,7 @@ const AFTER_LIST: (usize, [u8; 10]) = (0x3de_82f7, [0x49, 0x83, 0x45, 0, 0xf8, 0
 /// The most arguments a call may have here (the count is a byte of the step).
 const MOST_ARGS: u64 = 255;
 
-fn read<const N: usize>(at: usize) -> Option<[u8; N]> {
+pub(crate) fn read<const N: usize>(at: usize) -> Option<[u8; N]> {
     let mut b = [0; N];
     diagnostic_read(at, &mut b).then_some(b)
 }
@@ -65,12 +65,16 @@ fn off(value: Option<&std::ffi::OsStr>) -> bool {
     value.is_some_and(|v| v == "0")
 }
 
+pub(crate) fn turned_off() -> bool {
+    off(std::env::var_os("DARNER_SCRIPT_NULL").as_deref())
+}
+
 /// Where the title is mapped; nought: such a call is left to crash.
 static TITLE: AtomicUsize = AtomicUsize::new(0);
 
 /// Has such calls answered in the title mapped at `base`, the build these places are of; whether it does.
 pub fn answer_gone_objects(base: usize) -> bool {
-    let on = !off(std::env::var_os("DARNER_SCRIPT_NULL").as_deref()) && read(base + READ.0) == Some(READ.1) && read(base + GO_ON.0) == Some(GO_ON.1);
+    let on = !turned_off() && read(base + READ.0) == Some(READ.1) && read(base + GO_ON.0) == Some(GO_ON.1);
     TITLE.store(if on { base } else { 0 }, Relaxed);
     on
 }
