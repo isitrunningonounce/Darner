@@ -16,6 +16,9 @@ pub(super) mod place {
     /// Where the engine copies the bytes of a file's structure into memory of its own, to bring them up to date from then on.
     pub(crate) const BYTES_COPIED: usize = 0x4EE_17BD;
     pub(crate) const BYTES_COPIED_CALL: [u8; 5] = [0xE8, 0x9E, 0xED, 0x05, 0x01];
+    /// Where the engine asks for memory it cannot do without: it stops itself when there is none.
+    pub(crate) const INSISTED: usize = 0x56A_BF96;
+    pub(crate) const INSISTED_CALL: [u8; 5] = [0xE8, 0x95, 0x92, 0x9C, 0xFA];
 }
 
 slots! { O_MEMORY O_MEMORY_BACK O_FILE O_GONE O_STRETCH }
@@ -52,6 +55,17 @@ extern "system" fn memory(bytes: u64, of_heap: u8) -> u64 {
     s.r.why("no memory behind a structure");
     original!(O_MEMORY_BACK, fn(u64) -> (), at);
     0
+}
+
+/// The same where the engine stops itself if there is none. With ray tracing off a structure takes nothing, which is no answer there: it gets the least
+/// there is, and nothing is built in it.
+extern "system" fn insisted(bytes: u64, of_heap: u8) -> u64 {
+    let Some(s) = STATE.get() else { return 0 };
+    memory(at_least(bytes, s.r.rays.on(), s.r.rays.least), of_heap)
+}
+
+fn at_least(bytes: u64, on: bool, least: u64) -> u64 {
+    if bytes == 0 && !on { least } else { bytes }
 }
 
 /// It is given back.
@@ -228,7 +242,7 @@ pub(super) fn hooks() -> Vec<Hook> {
     }
 }
 
-/// What is changed besides whole functions: the import, and the one copy.
+/// What is changed besides whole functions: the import, the one copy, and the one request for memory.
 ///
 /// # Safety
 /// As [`super::install`].
@@ -237,6 +251,8 @@ pub(super) unsafe fn install(base: usize) -> Result<(), String> {
     unsafe {
         let was: [u8; 8] = get(base + place::SIZES);
         darner_loader::patch(base + place::SIZES, &was, &(sizes as *const () as usize).to_le_bytes()).map_err(|e| format!("the import of a structure's sizes: {e}"))?;
+        darner_loader::call_site(base + place::INSISTED, &place::INSISTED_CALL, insisted as *const () as usize)
+            .map_err(|e| format!("the memory the engine insists on: {e}"))?;
         darner_loader::call_site(base + place::BYTES_COPIED, &place::BYTES_COPIED_CALL, bytes_copied as *const () as usize)
             .map_err(|e| format!("the copy of a file's structure: {e}"))
     }
@@ -244,3 +260,13 @@ pub(super) unsafe fn install(base: usize) -> Result<(), String> {
 
 /// (An engine's description of a structure is the API's.)
 const _: () = assert!(size_of::<Inputs>() == 24);
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn memory_the_engine_insists_on_is_never_nothing_with_ray_tracing_off() {
+        assert_eq!(super::at_least(0, false, 512), 512);
+        assert_eq!(super::at_least(0x1000, false, 512), 0x1000);
+        assert_eq!([0, 0x1000].map(|bytes| super::at_least(bytes, true, 512)), [0, 0x1000]);
+    }
+}

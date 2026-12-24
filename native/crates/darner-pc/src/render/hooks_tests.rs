@@ -185,6 +185,10 @@ const TRANSIENT_HALF: usize = 0x75A_4824;
 /// A function with the copy of a file's structure in it: `sub rsp, 40`, the call, `add rsp, 40`, `ret`.
 const COPIES: usize = 0x4EE_17BD - 4;
 const COPIES_CODE: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x9E, 0xED, 0x05, 0x01, 0x48, 0x83, 0xC4, 0x28, 0xC3];
+/// The engine's own function for memory it cannot do without, which stops it (`int3`) when there is none.
+const INSISTS: usize = 0x56A_BF90;
+const INSISTS_CODE: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0xB2, 0x01, 0xE8, 0x95, 0x92, 0x9C, 0xFA, 0x48, 0x85, 0xC0, 0x74, 0x05, 0x48, 0x83, 0xC4, 0x28, 0xC3, 0xCC, 0xEB, 0xF8];
 
 /// The engine's allocator for buffers: what it was asked for last, and what it gives.
 const MEMORY: usize = 0x247_4690;
@@ -269,7 +273,7 @@ fn the_engines_calls_reach_the_recorder_and_its_own_functions_as_they_should() {
     assert_eq!(functions.len(), 84);
     // (The engine's allocator is only called: it goes on to the test's.)
     let there = [&[0x48, 0xB8][..], &(memory as *const () as usize).to_le_bytes(), &[0xFF, 0xE0]].concat();
-    let all = [functions, vec![(MEMORY, &*there.leak(), false), (COPIES, COPIES_CODE, false), (HEAPS_TURN, HEAPS_TURN_CODE, true), (HEAPS_TURNED_TOO, HEAPS_TURNED_TOO_CODE, false), (HEAPS_TURNED, HEAPS_TURNED_CODE, false), (DESCRIBE_DRAW, HEAPS_TURN_CODE, true), (DESCRIBES, DESCRIBES_CODE, false)]].concat();
+    let all = [functions, vec![(MEMORY, &*there.leak(), false), (COPIES, COPIES_CODE, false), (INSISTS, INSISTS_CODE, false), (HEAPS_TURN, HEAPS_TURN_CODE, true), (HEAPS_TURNED_TOO, HEAPS_TURNED_TOO_CODE, false), (HEAPS_TURNED, HEAPS_TURNED_CODE, false), (DESCRIBE_DRAW, HEAPS_TURN_CODE, true), (DESCRIBES, DESCRIBES_CODE, false)]].concat();
     let all = [all, on256::places().into_iter().map(|(place, was)| (place, was, false)).collect()].concat();
     let base = image(&all, &[0xA94_3AA8, 0xA94_37B0, 0x75E_7408, FRAMES, SIZES, LISTS_GONE, TRANSIENT, MATERIALS, FRAME_HEAPS, COUNTED, COUNT, VIEW_POOL]);
     BASE.store(base, Relaxed);
@@ -540,6 +544,11 @@ fn structures(d: &mut Desk, base: usize, b: usize) {
     // From the heap for everything: ours, and the engine's own function does not hear of it.
     let at = take(1000, 1);
     assert!(rays.holds(at) && rays.at(at).is_some_and(|(len, built)| len == 1000 && built.is_none()));
+    back(at);
+    assert_eq!((rays.at(at).is_none(), calls().len()), (true, 0));
+    // So is what the engine insists on.
+    let at = at_place!(INSISTS, fn(u64) -> u64)(1000);
+    assert!(rays.at(at).is_some_and(|(len, built)| len == 1000 && built.is_none()));
     back(at);
     assert_eq!((rays.at(at).is_none(), calls().len()), (true, 0));
     // Somebody else's goes on. A piece of the engine's stretch that is not in ours is given back to it.
