@@ -10,7 +10,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
 use darner_formats::bcpack::{self, Tables};
-use windows_sys::Win32::System::Threading::{INFINITE, WaitOnAddress, WakeByAddressAll};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentThread, INFINITE, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL, WaitOnAddress, WakeByAddressAll,
+};
 
 use super::files::File;
 use super::store::{Key, Store};
@@ -133,7 +135,20 @@ impl Lanes {
     }
 
     fn next(&mut self) -> Option<Underway> {
-        let lane = (0..3).filter(|&lane| !self.waiting[lane].is_empty()).min_by_key(|&lane| self.paid[lane])?;
+        self.next_from(URGENT)
+    }
+
+    /// The next one for a helper, if so many wait that it is wanted. (What plays next is never left to one: its thread may stand back.)
+    fn next_for_help(&mut self, from: usize) -> Option<Underway> {
+        (self.waiting() >= from).then(|| self.next_from(SOON)).flatten()
+    }
+
+    fn waiting(&self) -> usize {
+        self.waiting.iter().map(VecDeque::len).sum()
+    }
+
+    fn next_from(&mut self, first: usize) -> Option<Underway> {
+        let lane = (first..3).filter(|&lane| !self.waiting[lane].is_empty()).min_by_key(|&lane| self.paid[lane])?;
         let next = self.waiting[lane].pop_front()?;
         self.paid[lane] += next.cost() * Self::PRICE[lane];
         Some(next)
@@ -180,6 +195,8 @@ struct Counts {
     stored: AtomicU64,
     bytes: AtomicU64,
     kept: AtomicU64,
+    /// By the helpers.
+    helped: AtomicU64,
     reading: AtomicU64,
     unpacking: AtomicU64,
     /// The longest a read has waited for its turn, in microseconds.
@@ -191,6 +208,9 @@ struct Counts {
 struct Reads {
     lanes: Mutex<Lanes>,
     more: Condvar,
+    /// Tells the helpers that at least `help_from` reads wait.
+    help: Condvar,
+    help_from: usize,
     places: Mutex<Places>,
     numbers: AtomicU64,
     store: Option<Store>,
@@ -210,6 +230,26 @@ struct Room {
     packed: Vec<u8>,
     other: Vec<u8>,
     unpacker: Option<darner_deflate::Decompressor>,
+    /// Its thread is a helper: it unpacks behind the game's own threads.
+    helps: bool,
+}
+
+/// While it is there this thread stands behind those of the game. (Only for work that holds no lock: whoever waited for that would stand back too.)
+struct Behind;
+
+impl Behind {
+    fn now() -> Behind {
+        // SAFETY: this thread's own priority.
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+        Behind
+    }
+}
+
+impl Drop for Behind {
+    fn drop(&mut self) {
+        // SAFETY: as above.
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL) };
+    }
 }
 
 impl Room {
@@ -247,11 +287,14 @@ fn part(buffer: &mut Vec<u8>, bytes: usize) -> &mut [u8] {
 }
 
 impl Reads {
-    fn new(store: Option<Store>) -> Reads {
+    /// With `threads` threads and as many helpers.
+    fn new(threads: usize, store: Option<Store>) -> Reads {
         let tables = Tables::builtin().inspect_err(|why| tracing::error!("files: no packed texture can be read: {why:?}")).ok();
         Reads {
             lanes: Mutex::default(),
             more: Condvar::new(),
+            help: Condvar::new(),
+            help_from: threads * 4,
             places: Mutex::default(),
             numbers: AtomicU64::new(1),
             store,
@@ -273,24 +316,34 @@ impl Reads {
             }
         }
         let n = reads.len();
-        lock(&self.lanes).add(lane, reads.into_iter());
+        let waiting = {
+            let mut lanes = lock(&self.lanes);
+            lanes.add(lane, reads.into_iter());
+            lanes.waiting()
+        };
         if n == 1 { self.more.notify_one() } else { self.more.notify_all() }
+        if waiting >= self.help_from {
+            self.help.notify_all();
+        }
     }
 
-    /// What each thread does.
-    fn work(&self) {
-        let mut room = Room::default();
+    /// What each thread does. `helps`: only when many reads wait.
+    fn work(&self, helps: bool) {
+        let mut room = Room { helps, ..Room::default() };
         loop {
             let next = {
                 let mut lanes = lock(&self.lanes);
                 loop {
-                    if let Some(next) = lanes.next() {
+                    let next = if helps { lanes.next_for_help(self.help_from) } else { lanes.next() };
+                    if let Some(next) = next {
                         break next;
                     }
-                    lanes = self.more.wait(lanes).unwrap_or_else(|e| e.into_inner());
+                    let wakes = if helps { &self.help } else { &self.more };
+                    lanes = wakes.wait(lanes).unwrap_or_else(|e| e.into_inner());
                 }
             };
             self.counts.waited.fetch_max(next.since.elapsed().as_micros() as u64, Relaxed);
+            self.counts.helped.fetch_add(u64::from(helps), Relaxed);
             self.finish(next, &mut room);
         }
     }
@@ -354,7 +407,7 @@ impl Reads {
             self.have(read, out)?;
             return Ok(stored);
         }
-        let Room { packed, other, unpacker } = room;
+        let Room { packed, other, unpacker, helps } = room;
         let key = match (read.packing, read.from, &self.store) {
             (Packing::Blocks(format), Source::File(file, at), Some(store)) => {
                 let key = Key::new(file, at, read.stored, read.bytes, format);
@@ -379,6 +432,7 @@ impl Reads {
             }
         };
         let began = Instant::now();
+        let behind = helps.then(Behind::now);
         let n = match read.packing {
             Packing::Blocks(format) => {
                 let tables = self.tables.as_ref().ok_or("there are no tables for it")?;
@@ -390,7 +444,9 @@ impl Reads {
                 }
                 unpacker.as_mut().ok_or("no memory to unpack it")?.zlib(packed, out).map_err(|e| format!("a packed stream: {e:?}"))
             }
-        }?;
+        };
+        drop(behind);
+        let n = n?;
         self.counts.unpacking.fetch_add(began.elapsed().as_micros() as u64, Relaxed);
         if let Some((store, key, file)) = key {
             store.keep(key, &file.name, &out[..n]);
@@ -465,13 +521,14 @@ pub(super) fn line() -> String {
     let Some(reads) = READS.get() else { return "files: none yet".into() };
     let take = |count: &AtomicU64| count.swap(0, Relaxed);
     let (counts, mb) = (&reads.counts, |bytes: u64| bytes as f64 / (1 << 20) as f64);
-    let waiting: usize = lock(&reads.lanes).waiting.iter().map(VecDeque::len).sum();
+    let waiting = lock(&reads.lanes).waiting();
     format!(
-        "files: {} reads, {:.1} MiB to {:.1} MiB, {} textures as they were kept; {} ms reading, {} ms unpacking, {} ms the longest wait, {waiting} waiting, {} tried again, {} failed; {}",
+        "files: {} reads, {:.1} MiB to {:.1} MiB, {} textures as they were kept, {} by helpers; {} ms reading, {} ms unpacking, {} ms the longest wait, {waiting} waiting, {} tried again, {} failed; {}",
         take(&counts.reads),
         mb(take(&counts.stored)),
         mb(take(&counts.bytes)),
         take(&counts.kept),
+        take(&counts.helped),
         take(&counts.reading) / 1000,
         take(&counts.unpacking) / 1000,
         take(&counts.waited) / 1000,
@@ -481,15 +538,17 @@ pub(super) fn line() -> String {
     )
 }
 
-/// Starts the threads.
+/// Starts the threads, and as many helpers. Most of a read's time goes by waiting for the drive, so on a processor with few threads all of ours can
+/// wait at once while hundreds of reads do (a player's log, 6 cores: 3 threads busy nearly all the time, the longest wait 1.5 s).
 pub(super) fn install(threads: usize, store: Option<Store>) -> Result<(), String> {
-    if READS.set(Reads::new(store)).is_err() {
+    let threads = threads.max(1);
+    if READS.set(Reads::new(threads, store)).is_err() {
         return Err("the threads that read are there already".into());
     }
-    for i in 0..threads.max(1) {
+    for i in 0..threads * 2 {
         std::thread::Builder::new()
             .name(format!("pc-reads-{i}"))
-            .spawn(|| reads().work())
+            .spawn(move || reads().work(i >= threads))
             .map_err(|e| format!("a thread that reads files: {e}"))?;
     }
     if reads().store.is_some() {

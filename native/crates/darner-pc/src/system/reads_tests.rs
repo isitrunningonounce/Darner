@@ -39,6 +39,25 @@ fn every_kind_gets_its_share() {
     assert!(first.iter().filter(|&&lane| lane == URGENT).count() >= 10 && first.contains(&SOMETIME) || first.iter().all(|&lane| lane == URGENT), "{first:?}");
 }
 
+/// The helpers come when many reads wait, and never for what plays next.
+#[test]
+fn helpers_come_when_many_wait() {
+    let mut lanes = Lanes::default();
+    let mut there = [0; 64];
+    let left = Arc::new(Left::default());
+    let mut add = |lanes: &mut Lanes, lane: usize, n: usize| {
+        let read = read_from(Source::Memory(lane + 1), 64, Packing::None, &mut there);
+        lanes.add(lane, (0..n).map(|_| Underway::new(read, left.clone())));
+    };
+    add(&mut lanes, SOON, 11);
+    assert!(lanes.next_for_help(12).is_none() && lanes.waiting() == 11);
+    add(&mut lanes, SOMETIME, 2);
+    assert!(lanes.next_for_help(12).is_some() && lanes.next_for_help(12).is_some() && lanes.next_for_help(12).is_none());
+    while lanes.next().is_some() {}
+    add(&mut lanes, URGENT, 40);
+    assert!(lanes.next_for_help(12).is_none() && lanes.waiting() == 40);
+}
+
 #[test]
 fn it_knows_what_is_being_read_into() {
     let mut places = Places::default();
