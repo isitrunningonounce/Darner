@@ -19,13 +19,14 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 
 use super::engine::Pipe;
 use super::layouts::Bound;
-use super::passes::{Is, Pass, plain, texture, turn};
+use super::passes::{Is, Pass, Seen, plain, texture, turn};
 use super::recorder::{Recorder, Renderer};
 use super::records::Says;
 use super::textures::Tex;
 use crate::title::get;
 
 mod energy;
+mod glass;
 
 static ASKED: AtomicBool = AtomicBool::new(false);
 static THERE: AtomicBool = AtomicBool::new(false);
@@ -306,9 +307,10 @@ struct Told {
     surfaces: VecDeque<Surfaces>,
     cameras: VecDeque<Camera>,
     mirrored: VecDeque<Mirrored>,
+    glass: Option<glass::Glass>,
 }
 
-static TOLD: Mutex<Told> = Mutex::new(Told { surfaces: VecDeque::new(), cameras: VecDeque::new(), mirrored: VecDeque::new() });
+static TOLD: Mutex<Told> = Mutex::new(Told { surfaces: VecDeque::new(), cameras: VecDeque::new(), mirrored: VecDeque::new(), glass: None });
 
 fn keep<T>(all: &mut VecDeque<T>, one: T) {
     if all.len() >= 32 {
@@ -354,7 +356,10 @@ impl Recorder {
     /// As [`Recorder::draw`], right behind it.
     pub(super) unsafe fn tell_of_rays(&mut self, pipe: Pipe) {
         // SAFETY: the caller's.
-        unsafe { self.rays_begin(pipe) };
+        unsafe {
+            self.rays_begin(pipe);
+            self.tell_of_glass(pipe);
+        }
         let draw = pipe == Pipe::Graphics;
         let [compute, vertex, pixel] = self.hashes();
         // Where the camera's constants are, and where the rays' two textures are.
@@ -423,13 +428,15 @@ pub(super) struct Found {
     pub(super) view: View,
     surfaces: [Arc<Tex>; 3],
     mirrored: Option<[Arc<Tex>; 2]>,
+    /// What stands before the surfaces.
+    glass: Option<glass::Pane>,
     depth: Arc<Tex>,
 }
 
 impl Found {
     /// All that is read of the engine's.
     pub(super) fn textures(&self) -> impl Iterator<Item = &Arc<Tex>> {
-        self.surfaces.iter().chain(self.mirrored.iter().flatten())
+        self.surfaces.iter().chain(self.mirrored.iter().flatten()).chain(self.glass.iter().flat_map(glass::Pane::textures))
     }
 }
 
@@ -473,7 +480,30 @@ fn look(told: &Told, w: &Wanted, now: u64, used: bool) -> Result<Found, String> 
     } else if !used || WITHOUT.fetch_add(1, Relaxed) >= PATIENCE {
         return Err("how far mirrored light went is not found".into());
     }
-    Ok(Found { view, surfaces: textures, mirrored, depth: w.depth.clone() })
+    // (Neither costs the picture: it is made as if there was none.)
+    let glass = if mirrored.is_some() { glass::look(told, w.render, now).unwrap_or_else(|why| lacks("glass", &why)) } else { None };
+    Ok(Found { view, surfaces: textures, mirrored, glass, depth: w.depth.clone() })
+}
+
+/// One of the guides beyond the surfaces is not to be had: said once for each.
+fn lacks<T>(what: &'static str, why: &str) -> Option<T> {
+    static SAID: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+    let mut said = held(&SAID);
+    if !said.contains(&what) {
+        said.push(what);
+        tracing::warn!("Ray Reconstruction: goes without the guides of {what}: {why}");
+    }
+    None
+}
+
+/// The first picture that has one of them.
+fn has(what: &'static str) {
+    static SAID: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+    let mut said = held(&SAID);
+    if !said.contains(&what) {
+        said.push(what);
+        tracing::info!("Ray Reconstruction: knows of {what}");
+    }
 }
 
 static USED: AtomicU64 = AtomicU64::new(0);
@@ -525,8 +555,10 @@ pub(super) type Guides = [ID3D12Resource; 4];
 struct Made {
     pass: Option<Pass>,
     guides: Option<([u32; 2], Guides)>,
+    /// The depth the mirrored rays began at, as large as the guides.
+    reflector: Option<ID3D12Resource>,
     /// Those that lists on their way may still use.
-    left: Vec<(Instant, Guides)>,
+    left: Vec<(Instant, Vec<ID3D12Resource>)>,
 }
 
 // SAFETY: D3D12's objects are free-threaded.
@@ -553,7 +585,8 @@ pub(super) fn guides(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, f
     let all = all.get_or_insert_default();
     all.left.retain(|(since, _)| since.elapsed() < Duration::from_secs(5));
     if all.guides.as_ref().is_some_and(|g| g.0 != render) {
-        all.left.extend(all.guides.take().map(|g| (Instant::now(), g.1)));
+        let old = all.guides.take().into_iter().flat_map(|g| g.1).chain(all.reflector.take()).collect();
+        all.left.push((Instant::now(), old));
     }
     if all.guides.is_none() {
         let [a, b, c, d] = FORMATS.map(|f| texture(device, render, f));
@@ -561,6 +594,9 @@ pub(super) fn guides(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, f
     }
     if all.pass.is_none() {
         all.pass = Some(Pass::new(device, PROGRAM, WORDS as u32, 7, 4)?);
+    }
+    if found.glass.is_some() && all.reflector.is_none() {
+        all.reflector = Some(texture(device, render, glass::DEPTH)?);
     }
     let (Some(pass), Some((_, guides))) = (&mut all.pass, &all.guides) else { return Err("no guides".into()) };
     let seen = |t: &'_ Arc<Tex>, format: u32| t.view_format(format, false, 0).map(|f| DXGI_FORMAT(f as i32)).unwrap_or_else(|| plain(DXGI_FORMAT(t.format as i32)));
@@ -580,6 +616,17 @@ pub(super) fn guides(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, f
     let writes = [0, 1, 2, 3].map(|i| (&guides[i], FORMATS[i]));
     guides.iter().for_each(|g| turn(list, g, Is::Home, Is::Written));
     pass.run(device, list, &words(render, &found.view, far.is_some()), &reads, &writes, render.map(|s| s.div_ceil(8)));
+    if let (Some(pane), Some(reflector)) = (&found.glass, &all.reflector) {
+        // (They are read again where glass stands.)
+        guides.iter().for_each(|g| turn(list, g, Is::Written, Is::Written));
+        turn(list, reflector, Is::Home, Is::Written);
+        let depth = (&found.depth.resource, DXGI_FORMAT(depth as i32));
+        match glass::record(device, list, pane, &found.view, depth, guides, reflector, render) {
+            Ok(()) => has("glass"),
+            Err(why) => _ = lacks::<()>("glass", &why),
+        }
+        turn(list, reflector, Is::Written, Is::Home);
+    }
     guides.iter().for_each(|g| turn(list, g, Is::Written, Is::Home));
     Ok(guides.clone())
 }

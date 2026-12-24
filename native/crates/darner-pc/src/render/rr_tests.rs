@@ -220,3 +220,99 @@ fn mirrored_light_is_as_bright_as_the_engine_makes_it() {
     }
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
+
+/// A texture of the guides, as numbers.
+fn numbers(gpu: &Gpu, t: &ID3D12Resource, format: DXGI_FORMAT, bytes: u32) -> impl Fn(u32, u32) -> Vec<f32> + use<> {
+    let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, (PITCH * SIZE[1]).into(), D3D12_RESOURCE_FLAG_NONE);
+    gpu.copy_rows(t, &buffer, format, SIZE, PITCH, false);
+    let rows = gpu.read_buffer(&buffer, 0, (PITCH * SIZE[1]).into());
+    move |x, y| {
+        let at = (y * PITCH + x * bytes) as usize;
+        rows[at..at + bytes as usize].chunks_exact(2).map(|b| half(u16::from_le_bytes([b[0], b[1]]))).collect()
+    }
+}
+
+/// A texture of four or eight bytes a point.
+fn fill_wide(gpu: &Gpu, tex: &ID3D12Resource, format: DXGI_FORMAT, texel: impl Fn(u32, u32) -> Vec<u8>) {
+    let mut rows = vec![0u8; (PITCH * SIZE[1]) as usize];
+    for (x, y) in (0..SIZE[1]).flat_map(|y| (0..SIZE[0]).map(move |x| (x, y))) {
+        let point = texel(x, y);
+        let at = y as usize * PITCH as usize + x as usize * point.len();
+        rows[at..at + point.len()].copy_from_slice(&point);
+    }
+    let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, rows.len() as u64, D3D12_RESOURCE_FLAG_NONE);
+    gpu.write_buffer(&buffer, 0, &rows);
+    gpu.copy_rows(tex, &buffer, format, SIZE, PITCH, true);
+}
+
+fn halves(v: [u16; 4]) -> Vec<u8> {
+    v.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// The guides before anything stands before the surfaces: colours of 1, nothing mirrored, facing right, as rough as can be, no ray.
+fn plain_guides(gpu: &Gpu) -> Guides {
+    let guides = FORMATS.map(|f| texture(&gpu.device, SIZE, f).unwrap());
+    for (guide, v) in guides.iter().zip([[0x3c00; 4], [0, 0, 0, 0x3c00], [0x3c00, 0, 0, 0x3c00]]) {
+        fill_wide(gpu, guide, FORMATS[0], |_, _| halves(v));
+    }
+    fill_wide(gpu, &guides[3], FORMATS[3], |_, _| vec![0; 2]);
+    guides
+}
+
+#[test]
+fn glass_has_guides_of_its_own() {
+    let Some(gpu) = Gpu::get() else { return };
+    let all = Textures::new(&gpu.device).unwrap();
+    let (layer, far) = (made(&all, 0x100, SIZE, 17, 5), made(&all, 0x200, SIZE, 34, 5));
+    let (whose, depth) = (made(&all, 0x300, SIZE, 42, 5), made(&all, 0x400, SIZE, 20, 2));
+    let view = View::of(&constants(0.0, [0.0; 2], 0.1)).unwrap();
+
+    // What was told counts for a while, for a picture of its size, and in the formats it has.
+    let mut told = Told::default();
+    let weak = |t: &Arc<Tex>| Arc::downgrade(t);
+    assert!(glass::look(&told, SIZE, 100).is_ok_and(|p| p.is_none()));
+    told.glass = Some(glass::Glass { frame: 100, layer: weak(&layer), far: weak(&far), whose: Some(weak(&whose)) });
+    assert!(glass::look(&told, SIZE, 100 + FRESH + 1).is_ok_and(|p| p.is_none()));
+    assert!(glass::look(&told, [64, 32], 100).is_err_and(|why| why.contains("the picture is [64, 32]")));
+    told.glass.as_mut().unwrap().layer = weak(&whose);
+    assert!(glass::look(&told, SIZE, 100).is_err_and(|why| why.contains("formats")));
+    told.glass.as_mut().unwrap().layer = weak(&layer);
+    let pane = glass::look(&told, SIZE, 100).unwrap().unwrap();
+    assert_eq!(pane.textures().count(), 3);
+
+    // Columns: no glass, glass behind the surface, glass whose ray went 10, one that left the scene, one the engine left out beside that.
+    let at = |x: u32| [0u32, 1, 2, 3, 4].get(x as usize / 4).copied().unwrap_or(0);
+    fill_wide(&gpu, &layer.resource, DXGI_FORMAT_R32G32_UINT, |x, _| {
+        let pane = 0x0800_0000 | 0x800 << 12 | 0x800;
+        let (first, near) = [(0u32, 0f32), (pane, 0.005), (pane, 0.02), (pane, 0.02), (pane, 0.02)][at(x) as usize];
+        [first.to_le_bytes(), near.to_le_bytes()].concat()
+    });
+    fill(&gpu, &depth, DXGI_FORMAT_R32_TYPELESS, 4, |_, _| 0.01f32.to_bits());
+    fill(&gpu, &far, DXGI_FORMAT_R16G16_FLOAT, 4, |x, _| [0, 0x4900, 0x4900, 0xbc00, 0x4900][at(x) as usize]);
+    fill(&gpu, &whose, DXGI_FORMAT_R32_UINT, 4, |x, _| if at(x) == 4 { 0xa000_0000 } else { 0x8000_0000 });
+    let guides = plain_guides(&gpu);
+    let reflector = texture(&gpu.device, SIZE, glass::DEPTH).unwrap();
+    gpu.run(|l| {
+        guides.iter().chain([&reflector]).for_each(|g| turn(l, g, Is::Home, Is::Written));
+        glass::record(&gpu.device, l, &pane, &view, (&depth.resource, DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS), &guides, &reflector, SIZE).unwrap();
+        guides.iter().chain([&reflector]).for_each(|g| turn(l, g, Is::Written, Is::Home));
+    });
+    let [colours, mirrors, faces] = [0, 1, 2].map(|i| numbers(&gpu, &guides[i], FORMATS[i], 8));
+    let hits = numbers(&gpu, &guides[3], FORMATS[3], 2);
+    // No glass, or behind the surface: all as it was.
+    for x in [1, 5] {
+        assert_eq!((colours(x, 5), mirrors(x, 5), faces(x, 5), hits(x, 5)), (vec![1.0; 4], vec![0.0, 0.0, 0.0, 1.0], vec![1.0, 0.0, 0.0, 1.0], vec![0.0]));
+    }
+    let f = faces(9, 5);
+    assert!(f[0].abs() < 2e-3 && f[1].abs() < 2e-3 && f[2] > 0.99 && (f[3] - 8.0 / 31.0).abs() < 1e-3, "{f:?}");
+    let (m, c) = (mirrors(9, 5)[0], colours(9, 5)[0]);
+    assert!(m > 0.01 && m < 0.2 && c > 0.3 && c < 0.8, "{m} {c}");
+    // Far away; and what the engine left out takes its neighbour's.
+    assert_eq!([hits(9, 5)[0], hits(13, 5)[0], hits(16, 5)[0]], [10.0, 65504.0, 65504.0]);
+    let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, (PITCH * SIZE[1]).into(), D3D12_RESOURCE_FLAG_NONE);
+    gpu.copy_rows(&reflector, &buffer, glass::DEPTH, SIZE, PITCH, false);
+    let rows = gpu.read_buffer(&buffer, 0, PITCH.into());
+    let near = |x: usize| f32::from_le_bytes(rows[4 * x..4 * x + 4].try_into().unwrap());
+    assert_eq!([near(1), near(5), near(9)], [0.01, 0.01, 0.02]);
+    assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
+}

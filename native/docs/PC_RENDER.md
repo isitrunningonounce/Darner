@@ -865,6 +865,8 @@ What the model gets besides, each found by a program of the engine's and each by
   without its filters writes them as they are, and their plain mean is brighter than the engine's picture. So right behind it each traced point's own sample is
   scaled by its weight in that mean. Only with the engine's filters off. The log: `mirrored light is as bright as the engine makes it`, or `may be too bright`
   and why.
+* **Glass** (`rr/glass.rs`, `rr_glass.hlsl`): where the engine lays glass over the picture, the guides say how the glass mirrors, how it is turned, how rough it
+  is and how far its mirrored light went, in place of what lies behind it. The log: `knows of glass`.
 
 ## Frame Warp
 
@@ -889,5 +891,5 @@ first one, and with the figures how many there were and how it stands. Nobody ha
 * Frame generation by FSR or XeSS: cards without DLSS's have none.
 * Frame generation through Streamline has not been seen in the game yet.
 * HDR and Reflex are there, but only their parts are tested: nobody has yet seen the game run with them.
-* What Darner tells Ray Reconstruction besides: water, glass, how mirrored things move, colours before what is seen through.
+* What Darner tells Ray Reconstruction besides: water, how mirrored things move, colours before what is seen through.
 * HDR on a screen that has it: only the shader is tested, and the engine is told that there is none.
