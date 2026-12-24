@@ -1,0 +1,20 @@
+[package]
+name = "darner-pack"
+description = "Makes render.pack: the game's programs as PC programs, from the player's own files (native/docs/MAKING_THE_PACK.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "make-pack"
+path = "src/main.rs"
+
+[dependencies]
+blake3.workspace = true
+darner-archive.workspace = true
+darner-shader.workspace = true
+
+[lints]
+workspace = true

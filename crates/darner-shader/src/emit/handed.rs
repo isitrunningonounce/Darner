@@ -14,20 +14,20 @@ use crate::ShaderError;
 /// The rows a program may hand on.
 const ROWS: usize = 32;
 
-/// A value a pixel program reads, and how many of its components, from the first to the last it reads.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Read {
+/// A value between two programs, and how many components it has; or how many are read, counted from the first to the last of those.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Value {
     name: String,
     index: u32,
     cols: u8,
 }
 
 thread_local! {
-    static READ: RefCell<Option<Vec<Read>>> = const { RefCell::new(None) };
+    static READ: RefCell<Option<Vec<Value>>> = const { RefCell::new(None) };
 }
 
 /// The values of its own (not the hardware's) that a translated pixel program (its PC container) reads.
-pub fn read(code: &[u8]) -> Result<Vec<Read>, ShaderError> {
+pub fn read(code: &[u8]) -> Result<Vec<Value>, ShaderError> {
     use crate::dxbc::u32_at;
     let c = Container::parse(code)?;
     let Some(part) = c.part(FourCC::ISG1) else { return Ok(Vec::new()) };
@@ -37,15 +37,25 @@ pub fn read(code: &[u8]) -> Result<Vec<Read>, ShaderError> {
         // (Behind the columns of the row the value has: those of them that are read.)
         let read = part.data.get(first + 32 * i + 25).ok_or(ShaderError::Malformed("truncated"))? >> e.col;
         if read != 0 {
-            out.push(Read { name: e.name.to_ascii_lowercase(), index: e.index, cols: 8 - read.leading_zeros() as u8 });
+            out.push(Value { name: e.name.to_ascii_lowercase(), index: e.index, cols: 8 - read.leading_zeros() as u8 });
         }
     }
     Ok(out)
 }
 
+/// The values of its own the console's program in `container` hands on (`outputs`) or takes, sorted.
+pub fn declared(container: &[u8], outputs: bool) -> Result<Vec<Value>, ShaderError> {
+    let c = Container::parse(container)?;
+    let part = c.part(if outputs { FourCC::OSG1 } else { FourCC::ISG1 });
+    let all = part.map_or_else(|| Ok(Vec::new()), |p| signature(p.data))?;
+    let mut out: Vec<_> = all.into_iter().filter(|e| e.kind == 0).map(|e| Value { name: e.name.to_ascii_lowercase(), index: e.index, cols: e.cols }).collect();
+    out.sort();
+    Ok(out)
+}
+
 /// Runs `f` with this thread's mesh programs handing on, and its pixel programs taking, only what stands in `read` and what the hardware
 /// takes or makes.
-pub fn with<T>(read: Vec<Read>, f: impl FnOnce() -> T) -> T {
+pub fn with<T>(read: Vec<Value>, f: impl FnOnce() -> T) -> T {
     let before = READ.replace(Some(read));
     let out = f();
     READ.set(before);
@@ -67,18 +77,18 @@ pub fn too_much(container: &[u8]) -> Result<bool, ShaderError> {
 
 /// What the mesh program of `container` hands on for a pixel program that reads `read`: the place of each value in its signature, and how many
 /// components. Pixel programs for which it is the same can share a form.
-pub fn columns(container: &[u8], read: &[Read]) -> Result<Vec<(u32, u8)>, ShaderError> {
+pub fn columns(container: &[u8], read: &[Value]) -> Result<Vec<(u32, u8)>, ShaderError> {
     let c = Container::parse(container)?;
     let outputs = c.part(FourCC::OSG1).map_or_else(|| Ok(Vec::new()), |p| signature(p.data))?;
     Ok(outputs.iter().zip(0..).filter_map(|(e, i)| find(e, read).map(|r| (i, r.cols))).collect())
 }
 
-fn find<'r>(e: &SigElement, read: &'r [Read]) -> Option<&'r Read> {
+fn find<'r>(e: &SigElement, read: &'r [Value]) -> Option<&'r Value> {
     read.iter().find(|r| e.kind == 0 && r.index == e.index && r.name.eq_ignore_ascii_case(&e.name))
 }
 
 /// `elements` with only what is read of them, and where each went.
-fn cut(elements: &[SigElement], read: &[Read]) -> (Vec<SigElement>, Places) {
+fn cut(elements: &[SigElement], read: &[Value]) -> (Vec<SigElement>, Places) {
     let (mut out, mut places) = (Vec::new(), Vec::new());
     for e in elements {
         let mut kept = e.clone();

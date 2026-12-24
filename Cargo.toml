@@ -24,6 +24,7 @@ darner-coop = { path = "crates/darner-coop" }
 darner-pipeline = { path = "crates/darner-pipeline" }
 darner-game = { path = "crates/darner-game" }
 darner-archive = { path = "crates/darner-archive" }
+darner-pack = { path = "crates/darner-pack" }
 darner-tracy = { path = "crates/darner-tracy" }
 
 # External crates

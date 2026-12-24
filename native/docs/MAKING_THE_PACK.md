@@ -1,0 +1,124 @@
+# Making `render.pack` on the player's PC
+
+`render.pack` holds the finished PC programs, `render.pipelines` the engine's pipelines. Both hold content of the game, so nobody is given them:
+each PC makes its own from the game files its owner has. This is about the pack; what was measured is marked so, on the ready pair of 2026-12-23.
+
+## `render.pack`
+
+Little endian. `HUSTLER2`, number of programs (u32), nought (u32). For each program 56 bytes, by rising (hash, stage, form):
+
+| at | what |
+|---|---|
+| 0 | hash, u64 |
+| 8 | stage, u8: 0 pixel with the quad mask, 1 vertex, 2 pixel, 3 compute, 4 mesh |
+| 9 | form, u8 |
+| 10 | nought, u16 |
+| 12 | length of the code, u32 |
+| 16 | place in the file, u64: binding data, then the code directly behind it |
+| 24 | 24 bytes that mark what it was made from; the reader does not look at them |
+| 48 | length of the binding data, u32 |
+| 52 | nought, u32 |
+
+* **Hash**: the first 8 bytes, read big endian, of the BLAKE3 of the whole console container as the engine passes it (`created::hash`). Darner's
+  `created-shaders.bin` and the names in `shaders/replace` use the same one. So a container out of `shaders.rpf` must be the same bytes, header
+  and all, as the one the engine hands over.
+* **Form**: 0 the program as it is, 2 one half of a joined pair (below): its code alone, without binding data; what it binds stands with form 0. 1, 16, 32, 48, 64 and 128 are in the ready file too (144 programs); the
+  reader skips them, so they need not be made.
+* **Code**: a DXIL container, shader model 6.6, with its digest set.
+
+Measured, form 0: 1,172 vertex, 6,701 mesh, 8,546 pixel, 8,548 with the quad mask, 2,682 compute. Form 2: 66 mesh, 69 pixel, 69 with the quad mask.
+
+## `render.pipelines`
+
+`VICPSOS1`, then records behind their length: the format of Darner's `created-pipelines.bin` (`created.rs` has it in full). Measured: 99,168
+pipelines, which name 19,104 programs; 3 of those are not in the ready pack.
+
+## The binding data
+
+`VSH5`, written out in `bindings.rs`. It is a later form of the entry of Darner's own shader cache (`VSH2`, `darner-gpu/src/shader_cache.rs`):
+the same lists in the same order and the same numbers for the sources. The tool that made the pack descends from Darner's converter. What it has more:
+constants (`b128..`, `rooted` with Darner), raw buffers (`t128..`), views and samplers in descriptor tables of space 2, the number of views that share
+a table, two words behind, and a keyed digest of 32 bytes. The reader does not check the digest: we write noughts.
+
+## The contract of a program
+
+| register | what | Darner's converter |
+|---|---|---|
+| `b0, space0` | up to 64 words | the same |
+| `s<n>, space0` | static samplers | the same |
+| `b`, `t`, `u<root parameter>, space1` | the engine's root views | the same |
+| `b128.., space1` | constants at an entry of a table | the same, by `with_rooted`; its `WHOLE_LIST` entry has no counterpart here |
+| `t128.., space1` | raw buffers at an entry of a table | not made; read through the heap |
+| `t`, `u`, `s, space2` | views and samplers in tables | not made; read through the heap |
+| `t248..251, space1` | structures for rays | the same |
+| `u248..251`, `u254, space1` | places in the pool, and the pool | the same |
+| `t252`, `t253`, `t255, space1` | the tables' words, shifts, strides | the same |
+| view heap | slots 0 .. 606,781 the engine's, 606,782 nothing, 606,783 the arena, raw | the same, with both limits set to fit |
+
+A table's word is a slot, or with bit 31 a short address divided by 16: the same in both. Flag 0 (shifts from `t253`) is what Darner's programs want.
+
+So Darner's programs fit the renderer as they are. They look views up in the heap where the ready ones have them in root tables: that is right by the
+contract, but may cost the card time. It is not measured.
+
+What `bindings.rs` of `crates/darner-pack` bridges:
+
+1. **Words with the same number and another meaning.** `0x10b` is the raw views' shifts here and the reflections' frame with Darner. How far a root view
+   begins early (`0x103`) is nought here: the renderer binds the very address. `0x105..0x108` (which structure) becomes the structure's row. Darner's own
+   effects (`0x10b..0x10f`: reflections, glass, screen effects) are nought, which is the game's own way.
+2. **`EVERY_ENTRY`**: Darner's hand-written programs take all entries of a table as slots. The reader wants them named: they are those the game's
+   program says it uses.
+3. **Counters at `u252`**: only for Darner's log. The lines that count are left out when our HLSL is compiled for the pack.
+4. **Memory by address (`t254`, `u253`)**: not served here. Only the translations of ray programs ask for it, and for all 52 of those there is one of
+   ours, which binds what its code declares and nothing else.
+5. **Which signature elements share a row**: the validator wants those of one register in the order of the elements, and one interpolation mode for all.
+   95 and 6 programs of Darner's converter had it otherwise.
+
+## Joined pairs
+
+A mesh program of the PC hands on 32 rows and 32 KB at most. Fifty of the game's hand on more. Their form 0 hands on the position alone. For the pixel
+programs behind them both halves are made with what the pixel program reads: a value nobody reads is left out, any other goes as far as its last
+component that is read (`darner-shader`, `emit/handed.rs`).
+
+* **Which belong together** needs no list of pipelines: the pixel program declares the very values its mesh program hands on. Measured: that finds
+  all 85 pairs the 99,168 pipelines have, with 69 pixel programs and 116 forms where the pipelines need 66. So a first start makes the whole pack.
+* **Their keys**: the ready pack's stand in a list (`joined.rs`). What they are a digest of could not be made out, so a pack made here numbers its
+  forms: key `n` of a mesh program is its hash xor the first eight bytes, little endian, of the BLAKE3 of `n` as a word, from 0 on without a gap.
+  The renderer looks for both.
+
+## Programs written by hand
+
+Measured: 68 programs of the ready pack were compiled from HLSL (they alone have no `STAT` part): 65 compute, 3 pixel. For all 65 compute programs
+the source is ours, in `shaders/replace`. The 3 pixel programs (`64ea0f3428db6a24`, `43e24028d4a1faef`, `43fc2af1f70920f1`) have no source here: ours have to
+come from the converter. `shaders/replace` has 28 more, which the ready pack has converted. All 93 are programs of the ready pack.
+Our HLSL has no content of the game in it, so its compiled form may be handed out with the port; the player's PC needs no HLSL compiler.
+
+## How it is made
+
+`crates/darner-pack`, called by the first start (`apps/darner/src/native/programs.rs`) or by itself:
+`make-pack <the game's folder> <render.pack> [--check] [--against <a pack>]`.
+
+1. Every container out of the game's files (`darner-archive`).
+2. Each through `darner-shader` with the renderer's heap (`set_view_heap_limit(999_999)`, `set_view_title_limit(606_782)`), constants at root views, no
+   lists behind root views; a pixel program once more with the quad mask. Where `shaders/replace` has the program, our compiled code with the bindings of
+   the translation.
+3. Written as `VSH5`; then the joined pairs.
+4. A program that fails is written down with its reason (`render.pack.missing.txt`) and left out; the rest goes on. Only a fault of the disk ends it.
+
+What is made stays in the step's folder with a row for each program and a digest, so a stopped start goes on behind the last whole program.
+The converter makes different programs for NVIDIA, AMD and others and for the most lanes of a wave, so a pack is for one kind of card
+(`nvidia-32`), and is made again when another is put in.
+
+## What was measured (2026-12-23, for `nvidia-32`)
+
+From the game's files alone: 25,985 different containers, of which 25,728 are programs the renderer can have.
+
+* Every one of the ready pack's 27,649 usual programs is there, and as many again that no pipeline seen so far uses: 37,795 in all, with 315 halves
+  of pairs. 1.28 GB. The Windows SDK's validator takes every one.
+* 257 containers are not made. None of them is in the ready pack or in a pipeline of the list: most are of stages the renderer does not have or hold no
+  program; some are ray programs that read the game's memory by address and of which there is no version of ours.
+* The renderer's reader reads all of them, every register they declare is in their root signatures, and nothing is in those that no program declares.
+  All 99,168 pipelines of the list get a signature (`HUSTLER_TEST_PACK`, `HUSTLER_TEST_LIST` and the ignored tests of `hustler-pc`).
+* Windows' software device makes the pipelines of all 2,454 sets with a vertex program. It refuses 1,310 of 2,682 compute programs, and as many (1,311)
+  of the ready pack: it has no waves of 32 and traces no rays.
+
+Not known without a run of the game: whether the picture is right, and what looking views up in the heap costs the card.

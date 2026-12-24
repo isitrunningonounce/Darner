@@ -246,6 +246,7 @@ dependencies = [
  "darner-gpu",
  "darner-hle",
  "darner-loader",
+ "darner-pack",
  "darner-pe",
  "darner-shader",
  "darner-tracy",
@@ -378,6 +379,15 @@ name = "darner-mp-relay"
 version = "0.1.0"
 dependencies = [
  "darner-mp",
+]
+
+[[package]]
+name = "darner-pack"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "darner-archive",
+ "darner-shader",
 ]
 
 [[package]]
