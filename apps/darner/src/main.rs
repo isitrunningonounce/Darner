@@ -429,7 +429,12 @@ fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
         match native::start(std::path::Path::new(&args[2]), play_log.as_ref().and_then(|log| log.as_deref().ok())) {
             native::Start::Over => return Ok(()),
             native::Start::Classic(None) => {}
-            native::Start::Classic(Some(why)) => println!("native         not used: {why}; the game starts the classic way"),
+            native::Start::Classic(Some(why)) => {
+                println!("native         not used: {why}; the game starts the classic way");
+                if let Some(lines) = native::not_used(&why) {
+                    darner_gpu::start_notice::add(&lines);
+                }
+            }
         }
     }
     darner_tracy::thread_name("darner-main");

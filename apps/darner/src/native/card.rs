@@ -14,7 +14,7 @@ use windows::core::Interface;
 
 const CAN: &str = "card: ";
 const CANNOT: &str = "no card: ";
-const IN_PLACE: &str = "Resizable BAR (is it on in the BIOS?)";
+pub(super) const IN_PLACE: &str = "Resizable BAR (is it on in the BIOS?)";
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// The card the native program would take, with its driver's version. `Err`: there is none, and what each lacks. `cvv`:

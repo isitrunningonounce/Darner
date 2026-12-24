@@ -1349,6 +1349,14 @@ pub(crate) fn settings_file(exe: &Path) -> Option<std::path::PathBuf> {
     Some(storage.with_file_name("settings.ini"))
 }
 
+/// No output size chosen: the monitor's, where it is smaller than the title's 3840x2160. As a classic start does it, for one of the native program,
+/// which reads the same file.
+#[cfg(windows)]
+pub(crate) fn fit_native_to_monitor(settings: &Path) {
+    let small = darner_hle::settings::chosen_console(settings).unwrap_or_else(|| matches!(console_by_card(), Console::SeriesS));
+    darner_hle::settings::fit_resolution_to_monitor(settings, small, monitor_size());
+}
+
 /// Apply the title settings used by the preload before selecting a device or
 /// computing the translator fingerprint. The pipeline workers inherit them.
 /// F1 > Picture > Supersampling (`DARNER_SUPERSAMPLING`) for this run, from the

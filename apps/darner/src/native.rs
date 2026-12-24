@@ -80,7 +80,7 @@ pub(crate) fn start(game: &Path, log: Option<&Path>) -> Start {
     let settings = crate::run::settings_file(game);
     let kept = |key: &str| settings.as_deref().and_then(|s| darner_hle::settings::menu_value(s, key));
     if !is_native(std::env::var("DARNER_ENGINE").ok().as_deref(), kept("engine").as_deref()) {
-        return Start::Classic(Some("the settings say classic".into()));
+        return Start::Classic(Some(CHOSEN.into()));
     }
     // (What is shown before the game is there speaks the menu's language too.)
     darner_core::i18n::initialize(kept("language").as_deref());
@@ -95,6 +95,18 @@ pub(crate) fn start(game: &Path, log: Option<&Path>) -> Start {
         }
         Err(why) => Start::Classic(Some(format!("{why:#}"))),
     }
+}
+
+/// Why there is no native start where the player wants none.
+const CHOSEN: &str = "the settings say classic";
+
+/// What the start's notice says of a classic start nobody asked for (52 columns of its letters at the most).
+pub(crate) fn not_used(why: &str) -> Option<[&'static str; 2]> {
+    if why == CHOSEN {
+        return None;
+    }
+    let because = if why.contains(&format!(" lacks {}", card::IN_PLACE)) { "It needs Resizable BAR: see your BIOS and driver." } else { "The log says why, in its first lines." };
+    Some(["Classic is running: native could not start.", because])
 }
 
 /// The environment goes first, then what the menu keeps; native is the default.
@@ -169,6 +181,12 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
         if !made.status.success() {
             bail!("the game's Windows program was not made: {}", String::from_utf8_lossy(&made.stderr).trim());
         }
+    }
+    // (A game that runs already has read its settings, and may write them.)
+    if !runs(&program)
+        && let Some(settings) = crate::run::settings_file(game)
+    {
+        crate::run::fit_native_to_monitor(&settings);
     }
     let around = |run: &mut Command| -> Result<()> {
         run.current_dir(folder)
@@ -383,6 +401,19 @@ mod tests {
     impl Drop for Scratch {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_classic_start_nobody_asked_for_says_why() {
+        assert_eq!(not_used(CHOSEN), None);
+        let lines = [not_used(&format!("no card does it: X lacks {}", card::IN_PLACE)).unwrap(), not_used("the disk is full").unwrap()];
+        // (A card that lacks more would not be helped by it.)
+        assert_eq!(not_used(&format!("no card: X lacks mesh shaders, {}", card::IN_PLACE)).unwrap(), lines[1]);
+        assert_ne!(lines[0], lines[1]);
+        let drawn = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ./%-><*:_=()+,!? ";
+        for line in lines.concat() {
+            assert!(line.len() <= 52 && line.to_ascii_uppercase().chars().all(|c| drawn.contains(c)), "{line}");
         }
     }
 

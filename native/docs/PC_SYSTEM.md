@@ -40,6 +40,8 @@ the program's own or `DARNER_GAME_DIR`.
 
 `src/start.rs`, from Windows' first call to the engine's own beginning, about two seconds, all of it on the program's first thread:
 
+Before it, `darner.exe` writes the monitor's size into the settings of a player who never chose one, if it is smaller than the game's own 3840x2160 (once, as before a classic start).
+
 1. A game that begins anew waits for the one before it to be gone.
 2. The program says which original it was made from. Another build ends here.
 3. Folders: the game's, the player's (`<data>/7952987A/`: `saves`, `storage`, `temp`, `settings.ini`, `crashes.log`), and what can be made again
