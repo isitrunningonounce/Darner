@@ -15,7 +15,6 @@ pub(crate) mod zip;
 
 pub(crate) mod bindings;
 pub(crate) mod folders;
-pub(crate) mod i18n;
 pub(crate) mod live;
 pub(crate) mod mouse;
 pub(crate) mod ours;
@@ -29,7 +28,8 @@ pub(crate) mod game {
 }
 
 pub(crate) mod core {
-    pub(crate) use super::{folders, i18n, live, supersample};
+    pub(crate) use super::{folders, live, supersample};
+    pub(crate) use larp_core::i18n;
 
     pub(crate) mod console {
         /// (No window of text belongs to this program, so there is nobody to ask there.)

@@ -90,6 +90,14 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     for (page, row, why) in look::dim_rows(state().as_ref().unwrap()) {
         println!("dim: {page} / {row}: {why}");
     }
+    // The language of its texts is chosen in it, and kept.
+    let language = option("language");
+    let german = SETTINGS[language].choices.iter().position(|c| c.text == "de");
+    menu::change(state().as_mut().unwrap(), language, german);
+    assert_eq!(i18n::language(), "de");
+    assert!(std::fs::read_to_string(folder.join("menu_style.ini")).unwrap().contains("language = de"));
+    let english = SETTINGS[language].choices.iter().position(|c| c.text == "en");
+    menu::change(state().as_mut().unwrap(), language, english);
     // The trainer's rows are the trainer's.
     let trainer = crate::trainer::action_index("invincible_vehicle").unwrap();
     assert!(base::ready::not_ready(state().as_ref().unwrap(), look::Item::Trainer(trainer)).is_none());

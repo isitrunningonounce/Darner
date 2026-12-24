@@ -148,7 +148,15 @@ pub(crate) fn load(path: PathBuf) {
 /// The options as they are in `crate::settings` now. (Other keys change some of them too.)
 fn renew(s: &mut State) {
     let all = settings::shown();
+    let language = menu::value(s, "language");
     for o in &mut s.opts {
+        if o.def.target == Target::Language {
+            // (The menu's own, in the menu's file.)
+            o.ready = true;
+            o.wanted = language.as_deref().and_then(|tag| parse(o.def, tag)).flatten();
+            o.running = o.wanted;
+            continue;
+        }
         let Some(is) = all.iter().find(|is| is.def.key == o.def.key) else {
             o.ready = false;
             continue;
@@ -170,6 +178,14 @@ fn choose(s: &mut State, o: usize, to: Pick, keep: bool) {
         return;
     }
     let key = opt.def.key;
+    if opt.def.target == Target::Language {
+        let tag = to.map(|i| opt.def.choices[i].text);
+        i18n::set_language(tag);
+        if keep {
+            menu::set_value(s, key, tag);
+        }
+        return renew(s);
+    }
     let went = if keep { settings::choose(key, to) } else { settings::try_out(key, to.map_or("default", |i| opt.def.choices[i].text)) };
     if let Err(why) = went {
         tracing::warn!("menu: {key}: {why}");
