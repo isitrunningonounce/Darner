@@ -2060,6 +2060,32 @@ mod tests {
         unsafe { gpu.device.GetDeviceRemovedReason() }.expect("the card is there");
     }
 
+    #[test]
+    fn a_clear_of_a_written_typed_view_leaves_what_lies_behind_it() {
+        let Some(gpu) = Gpu::get() else { return };
+        let space = Arc::new(Space::new(&gpu.device).expect("space"));
+        let textures = Arc::new(Textures::new(&gpu.device).expect("textures"));
+        let tables = Arc::new(Mapped::new(&gpu.device, WORDS + 65536).expect("tables"));
+        let v = Views::new(&gpu.device, space.clone(), textures, tables, Files::new(&gpu.device).expect("the books")).expect("views");
+        let address = (9u64 << 30) + 0x1_0000;
+        space.hold(address, 65536).expect("held");
+        let (window, at) = space.place_of_any(address).expect("a window");
+        gpu.write_buffer(window, at, &[0xaa; 8192]);
+        // 256 numbers of format 42, to be written.
+        v.described_buffer(70, &[42, 1, 0, 0, 256, 0, 0, 0, 0, 0], true, address, &NOTHING, false);
+        gpu.run(|l| {
+            // SAFETY: our own heaps and the view just written, over a buffer that is there.
+            unsafe {
+                l.SetDescriptorHeaps(&v.heaps());
+                l.ClearUnorderedAccessViewUint(v.card(70), v.plain.at(70), window, &[0; 4], &[]);
+            }
+        });
+        let read = gpu.read_buffer(window, at, 8192);
+        assert_eq!(read.iter().position(|&byte| byte != 0), Some(1024));
+        assert!(read[1024..].iter().all(|&byte| byte == 0xaa));
+        assert_eq!(gpu.complaints(), Vec::<String>::new());
+    }
+
     /// A slot whose texture the engine streams shows what there is of it, then what comes, and nothing when the engine has given it up. The card
     /// reads the texels through the slot.
     #[test]
