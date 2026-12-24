@@ -105,6 +105,13 @@ fn game(at: &Folders) -> Result<Game, String> {
     let small = variable("LARP_CONSOLE").is_some_and(|which| which.trim().eq_ignore_ascii_case("series-s"));
     // The add-ons the player has, as they name them.
     let owned = variable("LARP_OWNED").or_else(|| variable("LARP_XSTORE_LOCAL_DURABLE_IDS")).unwrap_or_default();
+    // (Or all of them, or some more, by the menu's row and Darner's variable.)
+    let console = variable("LARP_DLC_OWNED").unwrap_or_default();
+    let console = match console.trim().to_ascii_lowercase().as_str() {
+        "0" | "off" | "false" | "no" => String::new(),
+        "1" | "on" | "true" | "yes" | "all" => system::EVERY_ADD_ON.to_owned(),
+        _ => console,
+    };
     // Textures are kept as they are once unpacked, up to so many bytes.
     let gigabytes = variable("LARP_DSTORAGE_CACHE_GB").and_then(|text| text.trim().parse::<u64>().ok()).unwrap_or(20);
     Ok(Game {
@@ -116,7 +123,7 @@ fn game(at: &Folders) -> Result<Game, String> {
         storage: at.kept("storage")?,
         storage_bytes: title::STORAGE_BYTES,
         model: if small { "Xbox Series S" } else { "Xbox Series X" },
-        owned: owned.split(',').map(|id| id.trim().to_owned()).filter(|id| !id.is_empty()).collect(),
+        owned: format!("{owned},{console}").split(|c: char| c == ',' || c.is_whitespace()).map(|id| id.trim().to_owned()).filter(|id| !id.is_empty()).collect(),
         copies: at.made("images")?,
         answers: hustler_input::imports().into_iter().chain(hustler_sound::imports()).collect(),
         messages: |window, message, wparam, lparam| hustler_input::window_message(window as isize, message, wparam, lparam),
@@ -126,8 +133,19 @@ fn game(at: &Folders) -> Result<Game, String> {
     })
 }
 
+/// `nv-profile --mb <MiB>`: the menu's row for the driver's store of programs starts the program so, as administrator.
+fn asks_for_room(mut arguments: impl Iterator<Item = String>) -> Option<u32> {
+    let asked = arguments.next()? == "nv-profile" && arguments.next()? == "--mb";
+    arguments.next().filter(|_| asked)?.parse().ok().filter(|mib| [1024, 2048].contains(mib))
+}
+
 /// Where the game begins; nothing: this process is not for playing.
 fn set_up() -> Result<Option<usize>, String> {
+    if let Some(mib) = asks_for_room(std::env::args().skip(1)) {
+        render::keep_room(mib)?;
+        tracing::info!("the driver keeps {mib} MiB for this program's programs from the next start on");
+        return Ok(None);
+    }
     system::after_the_one_before();
     system::process();
     let own = system::program::own().ok_or("this is not the game's PC program (`hustler pc-program` makes it)")?;

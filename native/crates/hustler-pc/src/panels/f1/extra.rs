@@ -1411,32 +1411,9 @@ fn restart_full(switch: Option<&str>, forget: Option<&str>, profile: Option<&str
 
 // ------------------------------------------------------------ shader heap
 
-/// NVIDIA's shader heap for darner.exe as read at the start: none if it
-/// could not be read (no NVIDIA driver), else the profile's size in MiB
-/// (none: the driver's default, 512).
-static HEAP: Mutex<Option<Option<u32>>> = Mutex::new(None);
-
-/// The shader heap as `darner run` read it at the start; said in the log, as
-/// device-removed reports need it (the driver's 512 MiB default is a known
-/// cause of 0x887A0005, #2925).
-pub fn shader_heap_is(read: Option<Option<u32>>) {
-    if let Some(line) = heap_line(read) {
-        tracing::info!("nvidia         {line}");
-    }
-    *HEAP.lock().unwrap_or_else(|e| e.into_inner()) = read;
-}
-
-/// The log's line for the heap read at the start (`None`: no NVIDIA driver,
-/// nothing to say).
-fn heap_line(read: Option<Option<u32>>) -> Option<String> {
-    Some(match read? {
-        None => "shader heap: 512 MiB, the driver's default".to_owned(),
-        Some(mb) => format!("shader heap: {mb} MiB, from the driver profile"),
-    })
-}
-
+/// As the driver's profile had it at the start (MiB); none without NVIDIA's driver.
 pub(super) fn heap() -> Option<Option<u32>> {
-    *HEAP.lock().unwrap_or_else(|e| e.into_inner())
+    crate::rows::shader_heap().map(Some)
 }
 
 /// The sizes `darner nv-profile` sets.
@@ -1465,13 +1442,8 @@ unsafe extern "system" {
 /// for darner.exe and the title's executable. True if it was started.
 pub(super) fn set_heap(mb: u32) -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
-    let mut params = format!("nv-profile --mb {mb}");
-    // `darner run <title exe> ...`: the title's executable by its name.
-    if let Some(title) = std::env::args().nth(2).as_deref().and_then(|a| std::path::Path::new(a).file_name().map(|n| n.to_string_lossy().into_owned()))
-        && title.to_ascii_lowercase().ends_with(".exe")
-    {
-        params.push_str(&format!(" --exe \"{title}\""));
-    }
+    // (The profile is this program's own, by its name.)
+    let params = format!("nv-profile --mb {mb}");
     let wide = |t: &str| t.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let (verb, file, params) = (wide("runas"), wide(&exe.to_string_lossy()), wide(&params));
     // SAFETY: zero-ended strings that live through the call; no window.

@@ -60,6 +60,8 @@ pub(in crate::panels::f1) fn not_ready(s: &State, item: Item) -> Option<&'static
         Item::KeybindPresets | Item::Folder(_) | Item::Mnk | Item::PadMap | Item::PadFind | Item::PadBind(_) => true,
         Item::Restart(_) | Item::ExportSave | Item::ImportSave | Item::AddPlayer | Item::SwitchPlayer | Item::ZipLogs => true,
         Item::See | Item::Text | Item::Console | Item::KeyboardDriving | Item::Profile | Item::ResetControls | Item::ResetAll => true,
+        Item::Heap if extra::heap().is_none() => return Some("Only the driver of NVIDIA's cards has this."),
+        Item::Heap | Item::AutoDetect => true,
         Item::Close | Item::SaveQuit | Item::SaveNow | Item::TrainerFold(_) | Item::TrainerTempt => true,
         // (Why it cannot act on this program, if it cannot, is the trainer's own note.)
         Item::Trainer(_) | Item::TrainerVehicle(_) => true,

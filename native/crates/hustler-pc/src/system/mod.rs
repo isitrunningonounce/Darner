@@ -48,6 +48,9 @@ pub(crate) use skip::skip_films;
 pub(crate) use threads::hold_render_threads;
 pub use window::Messages;
 
+/// In [`Game::owned`]: whatever the game asks about.
+pub const EVERY_ADD_ON: &str = "*";
+
 /// The game as the system knows it.
 pub struct Game {
     pub id: u32,
@@ -62,7 +65,7 @@ pub struct Game {
     pub storage_bytes: u64,
     /// The machine it takes this one for.
     pub model: &'static str,
-    /// The add-ons the player owns, by the store's names.
+    /// The add-ons the player owns, by the store's names, or [`EVERY_ADD_ON`].
     pub owned: Vec<String>,
     /// Where copies of the libraries go that come with the game.
     pub copies: PathBuf,

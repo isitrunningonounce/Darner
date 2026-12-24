@@ -153,8 +153,8 @@ pub(super) fn busy() -> Option<f32> {
     (answer == 0 && states.parts[0][0] & 1 != 0).then_some(states.parts[0][1] as f32)
 }
 
-/// Sees to it that this program's profile has [`ENOUGH`]. The value there was, and the one there is now.
-fn set() -> Result<(u32, u32), Refused> {
+/// Sees to it that this program's profile has [`ENOUGH`], or `exactly` that. The value there was, and the one there is now.
+fn set(exactly: Option<u32>) -> Result<(u32, u32), Refused> {
     let path = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut whole = path.to_str().and_then(text).ok_or("the program's path is too long for the driver")?;
     let name = path.file_name().and_then(|n| n.to_str()).and_then(text).ok_or("the program's name is too long for the driver")?;
@@ -165,7 +165,7 @@ fn set() -> Result<(u32, u32), Refused> {
         let close: unsafe extern "C" fn(Handle) -> i32 = driver.get(0xdad9_cff8)?;
         let mut all: Handle = std::ptr::null_mut();
         good(open(&mut all), "NvAPI_DRS_CreateSession")?;
-        let done = in_session(&driver, all, &mut whole, name);
+        let done = in_session(&driver, all, &mut whole, name, exactly);
         close(all);
         done
     }
@@ -173,7 +173,7 @@ fn set() -> Result<(u32, u32), Refused> {
 
 /// # Safety
 /// `all` is an open session.
-unsafe fn in_session(driver: &Driver, all: Handle, whole: &mut Text, name: Text) -> Result<(u32, u32), Refused> {
+unsafe fn in_session(driver: &Driver, all: Handle, whole: &mut Text, name: Text, exactly: Option<u32>) -> Result<(u32, u32), Refused> {
     // SAFETY: as in `set`.
     unsafe {
         let load: unsafe extern "C" fn(Handle) -> i32 = driver.get(0x375d_bd6b)?;
@@ -212,7 +212,7 @@ unsafe fn in_session(driver: &Driver, all: Handle, whole: &mut Text, name: Text)
                 setting.value[0]
             }
         };
-        let now = before.max(ENOUGH);
+        let now = exactly.unwrap_or_else(|| before.max(ENOUGH));
         if now != before {
             let mut setting = empty::<Setting>();
             (setting.id, setting.value[0]) = (SETTING, now);
@@ -225,13 +225,18 @@ unsafe fn in_session(driver: &Driver, all: Handle, whole: &mut Text, name: Text)
     }
 }
 
+/// So much from the next start on, as the player asks.
+pub(super) fn keep_room(mib: u32) -> Result<(), String> {
+    set(Some(mib << 20)).map(|_| ()).map_err(|Refused(why, _)| why)
+}
+
 /// Before the device is made: the setting is there from here on. If it cannot be, the game runs all the same, and the log says what to do. (Test
 /// programs leave the driver's settings alone.)
 pub(super) fn ask_for_room() {
     if cfg!(test) {
         return;
     }
-    let there = set();
+    let there = set(None);
     if let Ok((before, _)) = &there {
         crate::session::room_for_programs(*before);
     }

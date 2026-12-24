@@ -303,6 +303,14 @@ fn swap_slot(at: usize, old: usize, new: usize) -> bool {
     }
 }
 
+/// The program was another one where the entries go, as a mod's changes would make it.
+static CHANGED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the entries are missing because of that. (The menu says so.)
+pub(crate) fn changed_by_another() -> bool {
+    CHANGED.load(O)
+}
+
 /// Puts ours in place; without it the game's menu stays as it is.
 ///
 /// # Safety
@@ -312,6 +320,7 @@ pub(crate) unsafe fn install(base: usize) {
         return tracing::info!("pause menu entries: none (LARP_PAUSE_ENTRIES=0)");
     }
     if !layout_ok(base, crate::scripthook::image_size(base)) {
+        CHANGED.store(true, O);
         return tracing::warn!("pause menu entries: none: the program is another one here, as a mod's changes would make it");
     }
     BASE.store(base, O);

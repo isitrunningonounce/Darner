@@ -197,6 +197,11 @@ pub(crate) fn card_name() -> Option<String> {
     figures::card_name()
 }
 
+/// NVIDIA's driver keeps so many MiB for this program's programs, from the next start on.
+pub(crate) fn keep_room(mib: u32) -> Result<(), String> {
+    driver_profile::keep_room(mib)
+}
+
 /// How busy the card is, in percent, by its driver's word and by the time of our own lists ([`work`]).
 pub(crate) fn card_busy() -> Option<f32> {
     work::busier(driver_profile::busy(), work::share())

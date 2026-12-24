@@ -351,11 +351,7 @@ pub(crate) mod achievements {
         true
     }
 
-    pub(crate) mod pause {
-        pub(crate) fn changed_by_another() -> bool {
-            false
-        }
-    }
+    pub(crate) use crate::achievements::pause;
 }
 
 pub(crate) mod awake {

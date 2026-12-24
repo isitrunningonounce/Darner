@@ -11,6 +11,8 @@ const ROWS: &[(&str, &str, &[(&str, &str)])] = &[
     ("aniso", "LARP_ANISO", &[]),
     ("tearing", "LARP_NO_TEARING", &[("0", "1"), ("1", "0")]),
     ("achievements", "LARP_ACHIEVEMENTS", &[]),
+    ("pause_entries", "LARP_PAUSE_ENTRIES", &[]),
+    ("dlc_owned", "LARP_DLC_OWNED", &[]),
     ("record_guard", "LARP_RECORD_GUARD", &[]),
     ("recording_threads", "LARP_SUBRENDER_WORKERS", &[("title", "5")]),
     ("stream_budget", "LARP_STREAM_BUDGET_MB", &[]),

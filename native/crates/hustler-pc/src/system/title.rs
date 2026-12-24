@@ -264,7 +264,7 @@ pub(super) extern "system" fn store(_player: usize, out: *mut usize) -> HRESULT 
 
 pub(super) extern "system" fn licence_async(_store: usize, product: *const c_char, block: *mut Block) -> HRESULT {
     let Some(product) = text(product) else { return E_INVALIDARG };
-    let owned = game().owned.iter().any(|owned| owned.eq_ignore_ascii_case(&product));
+    let owned = game().owned.iter().any(|owned| owned == super::EVERY_ADD_ON || owned.eq_ignore_ascii_case(&product));
     tracing::info!("the game asks whether {product} is owned: {owned}");
     answered(block, Ok(Outcome::of(if owned { OWNED } else { NOT_OWNED })))
 }
