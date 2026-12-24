@@ -29,6 +29,7 @@ mod card;
 pub(crate) mod clock;
 pub(crate) mod compiled;
 mod crash;
+pub(crate) use crash::after_loss as watch_the_card;
 pub(crate) mod cvv;
 mod driver;
 mod driver_profile;

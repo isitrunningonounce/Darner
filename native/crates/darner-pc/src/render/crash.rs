@@ -1,11 +1,13 @@
 //! What is known of a card that stopped answering: why, and with `DARNER_D3D12_DRED=1` the address it could not read, what lies there, and what
-//! it was at. (`DARNER_D3D12_DRED=faults`: the address alone, which costs next to nothing.)
+//! it was at. (`DARNER_D3D12_DRED=faults`: the address alone, which costs next to nothing. `0`: nothing of it.) Without that variable the record is
+//! on in the few starts after the card was lost (`settings::watch_next_starts`): a card that stops often stops again, and the log then says where.
 //!
 //! The runtime then keeps the kinds of the commands of each list and how many of them the card has finished, but not whose they are. So each
 //! piece of our work has a marker in front of it, and what the markers stand for is kept here: the n-th marker in what the runtime kept of a
 //! list is the n-th name of ours.
 use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -33,9 +35,30 @@ pub(crate) fn watched() -> bool {
     kept()[0]
 }
 
+/// Whether somebody asked for the record: what is slow is only done then.
+pub(crate) fn asked() -> bool {
+    on() && !AFTER_LOSS.load(Relaxed)
+}
+
+/// The card was lost lately. (Before there is a device; what the variable says counts for more.)
+pub(crate) fn after_loss() {
+    AFTER_LOSS.store(std::env::var_os("DARNER_D3D12_DRED").is_none(), Relaxed);
+}
+
+static AFTER_LOSS: AtomicBool = AtomicBool::new(false);
+
 fn kept() -> [bool; 2] {
     static KEPT: OnceLock<[bool; 2]> = OnceLock::new();
-    *KEPT.get_or_init(|| std::env::var_os("DARNER_D3D12_DRED").map_or([false; 2], |what| [true, what != "faults"]))
+    *KEPT.get_or_init(|| wanted(std::env::var_os("DARNER_D3D12_DRED").as_deref().and_then(|v| v.to_str()), AFTER_LOSS.load(Relaxed)))
+}
+
+/// Whether the addresses and the commands are kept.
+fn wanted(said: Option<&str>, after_loss: bool) -> [bool; 2] {
+    match said {
+        None => [after_loss; 2],
+        Some("0") => [false; 2],
+        Some(what) => [true, what != "faults"],
+    }
 }
 
 /// What follows in the list is this.
@@ -69,6 +92,7 @@ pub(crate) fn told(device: &ID3D12Device) -> String {
     // SAFETY: a plain query.
     if let Err(why) = unsafe { device.GetDeviceRemovedReason() } {
         let _ = write!(text, "; the card's device is gone: {why}");
+        crate::settings::watch_next_starts();
     }
     if watched() {
         text += &fault(device);
@@ -170,6 +194,12 @@ fn at(history: &[D3D12_AUTO_BREADCRUMB_OP], names: &[String], done: usize) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_record_is_on_when_asked_for_and_after_a_loss() {
+        assert_eq!([wanted(None, false), wanted(None, true)], [[false; 2], [true; 2]]);
+        assert_eq!([wanted(Some("0"), true), wanted(Some("faults"), true), wanted(Some("1"), false)], [[false; 2], [true, false], [true; 2]]);
+    }
 
     #[test]
     fn a_list_that_is_not_the_renderers_is_told_too() {

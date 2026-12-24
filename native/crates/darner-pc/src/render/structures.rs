@@ -291,7 +291,7 @@ impl Recorder {
             places.push([numbers_at, corners_at]);
         }
 
-        if top && crash::on() {
+        if top && crash::asked() {
             // SAFETY: the caller's.
             unsafe { self.look_at(job) };
         }

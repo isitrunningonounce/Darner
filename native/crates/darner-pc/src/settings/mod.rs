@@ -263,6 +263,10 @@ pub fn load(path: PathBuf) {
     darner_input::pad_bindings::load(file.entries().map(|e| (e.key, e.value)));
     let mut opts = options(&path, &file);
     let turned_off = without_what_lost_the_card(&path, &mut opts);
+    if watched_start(&path) {
+        crate::render::watch_the_card();
+        tracing::info!("the card was lost lately: this start writes down what it is at, which costs a little speed (DARNER_D3D12_DRED=0: not)");
+    }
     let set = opts.iter().filter(|o| o.value().is_some());
     let (later, now): (Vec<_>, Vec<_>) = set.partition(|o| idle(o.def));
     let [now, later] = [now, later].map(|some| some.into_iter().filter_map(|o| Some((o.def.key, o.text(o.value()?)))).collect::<Vec<_>>());
@@ -291,6 +295,30 @@ pub(crate) fn off_after_loss(key: &str) {
         Ok(()) => tracing::warn!("settings: the card was lost with {key} on: the next start turns it off"),
         Err(e) => tracing::warn!("settings: the card was lost with {key} on, which the next start does not know: {e}"),
     }
+}
+
+/// Beside the settings: how many starts are still to write down what the card is at.
+fn watch(path: &Path) -> PathBuf {
+    path.with_file_name("watch-the-card.txt")
+}
+
+/// The card's device is gone: the next starts write down what it is at. (The program ends now.)
+pub(crate) fn watch_next_starts() {
+    /// A card that is lost once in a while is not lost in the very next start.
+    const STARTS: &str = "3";
+    let Some(path) = STATE.try_lock().ok().and_then(|s| s.as_ref().map(|s| watch(&s.path))) else { return };
+    if let Err(e) = std::fs::write(&path, STARTS) {
+        tracing::warn!("settings: the next starts do not know that the card was lost: {e}");
+    }
+}
+
+/// Whether this start is one of those, and one less is to come.
+fn watched_start(path: &Path) -> bool {
+    let path = watch(path);
+    let Some(left) = std::fs::read_to_string(&path).ok().and_then(|text| text.trim().parse::<u32>().ok()) else { return false };
+    let kept = if left > 1 { std::fs::write(&path, (left - 1).to_string()) } else { std::fs::remove_file(&path) };
+    // (If the count can't go down, no start is one: it would never end.)
+    left > 0 && kept.is_ok()
 }
 
 /// Turns off what the last run lost the card with, in the file too: which, and what to say of it.
@@ -1100,6 +1128,20 @@ mod tests {
         }
         // Each choice's word is the letter of its number.
         assert!(["dlss_preset", "rr_preset"].iter().flat_map(|k| of(k).choices.iter().map(move |c| (k, c))).all(|(k, c)| meant(of(k), c.text) == Some(c.value)));
+    }
+
+    #[test]
+    fn the_starts_after_a_lost_card_are_watched_and_then_no_more() {
+        let at = std::env::temp_dir().join(format!("hustler-watch-{}", std::process::id()));
+        std::fs::create_dir_all(&at).unwrap();
+        let path = at.join("settings.ini");
+        assert!(!watched_start(&path));
+        std::fs::write(watch(&path), "3").unwrap();
+        assert_eq!([(); 5].map(|_| watched_start(&path)), [true, true, true, false, false]);
+        assert!(!watch(&path).exists());
+        std::fs::write(watch(&path), "what").unwrap();
+        assert!(!watched_start(&path));
+        std::fs::remove_dir_all(&at).unwrap();
     }
 
     #[test]
