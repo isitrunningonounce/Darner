@@ -119,6 +119,90 @@ impl Module {
         }
     }
 
+    /// The reads of one raw view share the bound of their addresses. A read at `off` of a view that begins `shift` bytes early is
+    /// `UMin(off + shift < shift ? off : off + shift, L)` (`lower.rs` `shifted`, `shader.rs` `op`): four instructions each. With
+    /// `s = UMin(shift, L)` it is `UMin(off, L - s) + s` for every `off` and `shift`, and `s` and `L - s` are made once, behind
+    /// `shift`. (Where `off <= L - s`, the sum neither wraps nor passes `L`, or `s` is `L` and `off` 0. Where it is more, the sum
+    /// passes `L`, or wraps and `off` itself passes it: both give `L`.) Last, as other passes know an address by its clamp. (After
+    /// Vodka's `share_view_shift_bounds`, which asks for a small `shift`.)
+    pub(crate) fn share_address_bounds(&mut self) {
+        const LIMIT: u64 = 0x7fff_ffc0;
+        let mut reads: FxHashMap<u32, Vec<(u32, V)>> = FxHashMap::default();
+        for b in &self.blocks {
+            for &i in &b.body {
+                let Some((x, LIMIT)) = self.umin_limit(&self.insts[i as usize].op) else { continue };
+                let Some(&Op::Select(wrapped, off, sum)) = self.op_of(x) else { continue };
+                let Some(&Op::Cmp(pred::IULT, checked, V::Inst(shift))) = self.op_of(wrapped) else { continue };
+                let Some(&Op::Bin(Bin::Add, p, q)) = self.op_of(sum) else { continue };
+                let by = V::Inst(shift);
+                if checked == sum && ((p, q) == (off, by) || (q, p) == (off, by)) {
+                    reads.entry(shift).or_default().push((i, off));
+                }
+            }
+        }
+        // (One read alone has as many instructions either way.)
+        reads.retain(|_, r| r.len() > 1);
+        if reads.is_empty() {
+            return;
+        }
+        let limit = self.i32(LIMIT as u32);
+        let i32t = self.int(32);
+        let mut bounded: FxHashMap<u32, (V, V)> = FxHashMap::default();
+        for b in 0..self.blocks.len() {
+            let mut at = 0;
+            let phis = self.blocks[b].phis.clone();
+            for shift in phis {
+                if reads.contains_key(&shift) {
+                    bounded.insert(shift, self.bound_shift(b, &mut at, shift, limit, i32t));
+                }
+            }
+            while let Some(&i) = self.blocks[b].body.get(at) {
+                at += 1;
+                if reads.contains_key(&i) {
+                    bounded.insert(i, self.bound_shift(b, &mut at, i, limit, i32t));
+                }
+            }
+        }
+        let of_read: FxHashMap<u32, (V, V, V)> = reads
+            .iter()
+            .filter_map(|(shift, r)| bounded.get(shift).map(|&(s, room)| r.iter().map(move |&(i, off)| (i, (off, s, room)))))
+            .flatten()
+            .collect();
+        for b in 0..self.blocks.len() {
+            let mut at = 0;
+            while let Some(&i) = self.blocks[b].body.get(at) {
+                if let Some(&(off, s, room)) = of_read.get(&i) {
+                    let within = self.emit_dx_op(b, "binary.i32", Attr::ReadNone, i32t, 40, &[off, room]);
+                    self.place_last(b, &mut at);
+                    self.insts[i as usize].op = Op::Bin(Bin::Add, within, s);
+                }
+                at += 1;
+            }
+        }
+        // (what checked each sum is read by nothing now)
+        let effects = self.effects();
+        self.drop_dead_insts(&effects);
+        self.drop_unused_functions();
+    }
+
+    /// `UMin(shift, limit)` and `limit` less that, at place `at` of block `b`.
+    fn bound_shift(&mut self, b: usize, at: &mut usize, shift: u32, limit: V, i32t: Ty) -> (V, V) {
+        let s = self.emit_dx_op(b, "binary.i32", Attr::ReadNone, i32t, 40, &[V::Inst(shift), limit]);
+        self.place_last(b, at);
+        let room = self.bin(b, Bin::Sub, limit, s);
+        self.place_last(b, at);
+        (s, room)
+    }
+
+    /// Moves the last instruction of block `b` to place `at`, which is behind it then.
+    fn place_last(&mut self, b: usize, at: &mut usize) {
+        let body = &mut self.blocks[b].body;
+        if let Some(last) = body.pop() {
+            body.insert(*at, last);
+            *at += 1;
+        }
+    }
+
     // ---- shared helpers ----
 
     fn op_of(&self, v: V) -> Option<&Op> {

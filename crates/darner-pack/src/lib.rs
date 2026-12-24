@@ -130,6 +130,8 @@ pub fn set_card(card: Card) {
     emit::set_host_nvidia(card.nvidia);
     emit::set_host_amd(card.amd);
     emit::set_host_max_wave(card.lanes);
+    // (Compared with a ready pack's on this kind of card alone.)
+    emit::set_lean(card.nvidia);
     // (The renderer starts on no card without them.)
     emit::set_host_ray_queries(true);
 }

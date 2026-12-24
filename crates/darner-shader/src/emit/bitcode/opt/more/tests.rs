@@ -2127,6 +2127,46 @@ fn a_clamp_that_never_acts_goes() {
     }
 }
 
+/// Reads of one view at several places: the shift's bound is made once, and nothing but it, a clamp and a sum is left of each. And the
+/// form is the same number for every place and shift.
+#[test]
+fn reads_of_a_view_share_the_bound_of_its_shift() {
+    const LIMIT: u32 = 0x7fff_ffc0;
+    let edges = [0, 4, 12, 16, LIMIT - 16, LIMIT - 4, LIMIT, LIMIT + 4, 0x7fff_fff0, 0x8000_0000, 0x8000_0040, u32::MAX - 12, u32::MAX];
+    for off in edges {
+        for shift in edges {
+            let sum = off.wrapping_add(shift);
+            let was = if sum < shift { off } else { sum }.min(LIMIT);
+            let s = shift.min(LIMIT);
+            assert_eq!(off.min(LIMIT - s).wrapping_add(s), was, "{off:#x} {shift:#x}");
+        }
+    }
+    for reads in [1usize, 5] {
+        let mut k = kit();
+        let (umin, limit, zero) = (k.m.i32(40), k.m.i32(LIMIT), k.m.i32(0));
+        let shift = k.m.call(k.b, k.reads, vec![zero, zero]);
+        for n in 0..reads as u32 {
+            let place = k.m.i32(n);
+            let off = k.m.call(k.b, k.reads, vec![place, zero]);
+            let sum = k.m.bin(k.b, Bin::Add, off, shift);
+            let wrapped = k.m.cmp(k.b, pred::IULT, sum, shift);
+            let to = k.m.select(k.b, wrapped, off, sum);
+            let at = k.m.call(k.b, k.pure, vec![umin, to, limit]);
+            k.m.call(k.b, k.writes, vec![at, zero]);
+        }
+        k.m.terminate(k.b, Term::Ret);
+        k.m.share_address_bounds();
+        let count = |f: fn(&Op) -> bool| k.m.blocks[k.b].body.iter().filter(|&&i| f(&k.m.insts[i as usize].op)).count();
+        let selects = count(|o| matches!(o, Op::Select(..)));
+        let shared = usize::from(reads > 1);
+        assert_eq!(selects, if shared == 1 { 0 } else { 1 });
+        assert_eq!(count(|o| matches!(o, Op::Bin(Bin::Sub, ..))), shared);
+        assert_eq!(count(|o| matches!(o, Op::Bin(Bin::Add, ..))), reads);
+        assert_eq!(calls(&k.m, k.b, "dx.op.binary.i32"), reads + shared);
+        assert_eq!(calls(&k.m, k.b, "dx.op.bufferStore.i32"), reads);
+    }
+}
+
 /// `(i * 36 + 8) << 4`, plus 20: the second dword of its row, whose first byte is the shift plus
 /// 16. A record of 12 bytes stands anywhere in a row, so nothing is known of it.
 #[test]

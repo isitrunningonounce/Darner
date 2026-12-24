@@ -309,9 +309,28 @@ pub(crate) fn fast_fp() -> bool {
 /// (`bitcode/fastfp.rs` `relax_products`). Off: infinities read from memory are not seen, a
 /// NaN spreads through the title's filters as black or bright dots, and the gain (0.1 to 0.3 ms
 /// a frame, a guess) is not measured. A trial switch: it goes once it is. In [`crate::SWITCHES`].
+/// Unset, it is on for [`lean`] programs.
 pub(crate) fn class_cone() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    fast_fp() && *ON.get_or_init(|| std::env::var("DARNER_CLASS_CONE").is_ok_and(|v| v.trim() == "1"))
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let asked = *ASKED.get_or_init(|| match std::env::var("DARNER_CLASS_CONE").ok()?.trim() {
+        "0" => Some(false),
+        "1" => Some(true),
+        _ => None,
+    });
+    fast_fp() && asked.unwrap_or_else(lean)
+}
+
+static LEAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// For the programs of the native renderer's pack, in this process: [`class_cone`] unless the environment says otherwise, and the
+/// bounds of a raw view's reads shared (`bitcode::opt::more`, `share_address_bounds`). The programs of Darner's own renderer stay as
+/// they are, and so do the translations players keep.
+pub fn set_lean(on: bool) {
+    LEAN.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn lean() -> bool {
+    LEAN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// `DARNER_CBUF_DWORD` (on; `0` off, [`on_by_default`]): a dword read at a computed address of a

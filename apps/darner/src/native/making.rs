@@ -45,7 +45,7 @@ pub(super) struct Step {
 
 /// The files the native program cannot do without, in the order they are made.
 pub(super) const STEPS: [Step; 1] = [
-    Step { file: "render.pack", tag: b"HUSTLER2", version: 1, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
+    Step { file: "render.pack", tag: b"HUSTLER2", version: 2, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
 ];
 
 /// The list of the engine's pipelines, which the program can do without.
