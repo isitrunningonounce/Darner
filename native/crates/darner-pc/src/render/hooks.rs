@@ -993,7 +993,7 @@ impl State {
             tracing::info!("PC renderer: {}", self.stock.line());
             tracing::info!("PC renderer: {}", self.turns.line());
         }
-        for line in [crate::system::line(), crate::system::others(), crate::engine::order::line(), super::reflex::line(), super::warp::line()].into_iter().flatten().chain(crate::engine::jobs::lines()) {
+        for line in [crate::system::line(), crate::system::others(), crate::engine::order::line(), super::reflex::line(), super::warp::line(), super::streamline::line()].into_iter().flatten().chain(crate::engine::jobs::lines()) {
             tracing::info!("{line}");
         }
         if let Some(clock) = clock::running() {

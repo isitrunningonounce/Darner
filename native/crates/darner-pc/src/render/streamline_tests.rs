@@ -1,0 +1,141 @@
+//! Who makes the generated pictures, what Streamline is told of a frame, and when it is left alone.
+use super::generate::tests::{SAID_LARGE, view_at};
+use super::*;
+
+/// For a test whose window nobody sees.
+pub(super) static IN_FRONT: AtomicBool = AtomicBool::new(false);
+
+pub(in super::super) fn in_front() {
+    IN_FRONT.store(true, Relaxed);
+}
+
+const PLAIN: Start = Start { wish: Wish::Auto, nvidia: true, card: Arch::Blackwell, unlocker: false, others: false, wine: false, generates: true, upscaled: true, warp: false, unfinished: false };
+
+#[test]
+fn the_row_says_who() {
+    assert_eq!([None, Some(""), Some("auto"), Some("x")].map(wish), [Wish::Auto; 4]);
+    assert_eq!([Some("ngx"), Some(" NGX\r"), Some("darner")].map(wish), [Wish::Own; 3]);
+    assert_eq!([Some("streamline"), Some("SL")].map(wish), [Wish::Streamline; 2]);
+}
+
+#[test]
+fn by_itself_it_is_streamline_on_cards_that_have_it() {
+    let ada = Start { card: Arch::Ada, ..PLAIN };
+    for start in [PLAIN, ada] {
+        assert_eq!(stays_out(&start), None, "{start:?}");
+    }
+    let older = Start { card: Arch::AmpereTuring, ..PLAIN };
+    assert_eq!(stays_out(&Start { unlocker: true, others: true, ..older }), None);
+    // Nothing of it is loaded for any of these.
+    for start in [
+        Start { nvidia: false, card: Arch::Other, ..PLAIN },
+        Start { card: Arch::Other, ..PLAIN },
+        older,
+        Start { unlocker: true, ..older },
+        Start { others: true, ..older },
+        Start { unlocker: true, ..ada },
+        Start { wine: true, ..PLAIN },
+        Start { warp: true, ..PLAIN },
+        Start { unfinished: true, ..PLAIN },
+        Start { generates: false, ..PLAIN },
+        Start { upscaled: false, ..PLAIN },
+        Start { wish: Wish::Own, ..PLAIN },
+    ] {
+        assert!(stays_out(&start).is_some(), "{start:?}");
+    }
+}
+
+#[test]
+fn chosen_by_name_it_is_tried_wherever_it_could_be() {
+    let named = Start { wish: Wish::Streamline, ..PLAIN };
+    for start in [
+        named,
+        Start { card: Arch::Ada, unlocker: true, ..named },
+        Start { card: Arch::AmpereTuring, ..named },
+        Start { warp: true, wine: true, unfinished: true, ..named },
+    ] {
+        assert_eq!(stays_out(&start), None, "{start:?}");
+    }
+    assert!(stays_out(&Start { nvidia: false, ..named }).is_some());
+    assert!(stays_out(&Start { generates: false, ..named }).is_some());
+    assert!(stays_out(&Start { upscaled: false, ..named }).is_some());
+}
+
+#[test]
+fn all_of_its_files_have_to_be_there_and_signed() {
+    let root = std::env::temp_dir().join(format!("darner-streamline-{}", std::process::id()));
+    let (own, models) = (root.join("streamline"), root.join("dlss"));
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::create_dir_all(&models).unwrap();
+    let put = |folder: &Path, file: &str| std::fs::write(folder.join(file), b"x").unwrap();
+    let all = [own.clone(), models.clone()];
+    assert!(files(&all, |_| true).unwrap_err().contains(INTERPOSER));
+    put(&own, INTERPOSER);
+    PLUGINS[..3].iter().for_each(|f| put(&own, f));
+    assert!(files(&all, |_| true).unwrap_err().contains("sl.pcl.dll"));
+    put(&own, "sl.pcl.dll");
+    assert!(files(&all, |_| true).unwrap_err().contains(MODEL));
+    put(&models, MODEL);
+    assert_eq!(files(&all, |_| true), Ok(own.clone()));
+    assert!(files(&all, |f| !f.ends_with("sl.reflex.dll")).unwrap_err().contains("sl.reflex.dll"));
+    // Windows does not take these for signed.
+    assert!(files(&all, nvidia_files::signed).unwrap_err().contains("not signed"));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn two_starts_that_ended_early_are_enough() {
+    assert_eq!(Tries::read("1 2\n"), Tries { starts: 1, pictures: 2 });
+    assert_eq!([Tries::read(""), Tries::read("x")], [Tries::default(); 2]);
+    assert!(!Tries { starts: 1, pictures: 1 }.too_many());
+    assert!(Tries { starts: 2, pictures: 0 }.too_many() && Tries { starts: 0, pictures: 2 }.too_many());
+}
+
+#[test]
+fn a_frames_constants_are_those_of_our_own_way() {
+    let (now, before) = (view_at(1.0), view_at(0.5));
+    let said = Said { jitter: [0.25, -0.5], vectors_scale: [-1280.0, 720.0], vectors_size: [1280, 720], inverted: true, vectors_jittered: true, reset: false, ..SAID_LARGE };
+    let c = constants(&said, &now, Some(&before));
+    assert_eq!((c.jitter_offset, c.mvec_scale), ([0.25, -0.5], [-1.0, 1.0]));
+    assert_eq!((c.clip_to_prev_clip, c.prev_clip_to_clip), (single(&now.to(&before)), single(&before.to(&now))));
+    assert_ne!(c.clip_to_prev_clip, single(&now.to(&now)));
+    assert_eq!((c.camera_view_to_clip, c.camera_pos, c.camera_near, c.camera_far), (single(&now.to_clip), now.axes()[3], now.near, now.far));
+    assert_eq!((c.depth_inverted, c.camera_motion_included, c.motion_vectors_jittered, c.reset), (abi::TRUE, abi::TRUE, abi::TRUE, abi::FALSE));
+    // Nought is no scale, as for NGX.
+    assert_eq!(constants(&Said { vectors_scale: [0.0; 2], ..said }, &now, None).mvec_scale, [1.0 / 1280.0, 1.0 / 720.0]);
+    // Nothing before it, or the engine says so.
+    assert_eq!(constants(&said, &now, None).reset, abi::TRUE);
+    assert_eq!(constants(&Said { reset: true, ..said }, &now, Some(&before)).reset, abi::TRUE);
+}
+
+#[test]
+fn a_frames_tags_name_their_parts_and_clear_what_is_gone() {
+    let mut resources = [16usize, 32, 48].map(|p| abi::Resource::texture(p as *mut c_void, HOME));
+    let sizes = [[1280, 720], [1280, 720], [2560, 1440]];
+    let of = |all: &[abi::ResourceTag]| all.iter().map(|t| (t.kind, t.extent.width, t.resource.is_null(), t.lifecycle)).collect::<Vec<_>>();
+    let until = abi::VALID_UNTIL_PRESENT;
+    let two = [(abi::BUFFER_DEPTH, 1280, false, until), (abi::BUFFER_MOTION_VECTORS, 1280, false, until)];
+    assert_eq!(of(&tags(&mut resources, sizes, false, false)), two);
+    assert_eq!(of(&tags(&mut resources, sizes, true, false))[2], (abi::BUFFER_HUDLESS_COLOR, 2560, false, until));
+    assert_eq!(of(&tags(&mut resources, sizes, false, true))[2], (abi::BUFFER_HUDLESS_COLOR, 2560, true, until));
+    assert_eq!(HOME, D3D12_RESOURCE_STATE_COMMON.0 as u32);
+}
+
+#[test]
+fn another_window_in_front_holds_it_and_two_presents_bring_it_back() {
+    let mut focus = Focus::default();
+    assert!(!focus.holds(true));
+    assert!(focus.holds(false));
+    assert!(focus.holds(true));
+    assert!(focus.holds(false) && focus.holds(true));
+    assert!(!focus.holds(true) && !focus.holds(true));
+}
+
+#[test]
+fn without_it_nothing_is_wanted_of_it_and_nothing_changes() {
+    assert!(!live() && !has_reflex() && !needs_reflex() && !on() && !is_over());
+    assert_eq!((wants(), after_present(), does(), line()), (0, 0, None, None));
+    // It cannot be left alone before it is there.
+    retire("a test");
+    assert!(!is_over());
+}

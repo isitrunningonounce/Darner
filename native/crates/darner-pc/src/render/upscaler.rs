@@ -73,6 +73,11 @@ pub(crate) fn ask_part(part: Option<f64>) {
     ASKED_PART.store((part.unwrap_or(f64::from(PART)).clamp(0.2, 1.0) as f32).to_bits(), Relaxed);
 }
 
+/// Whether the player wants one of ours, as far as is known before there is a card: whether it is to be had shows later.
+pub(super) fn may_be_ours() -> bool {
+    matches!(ASKED.load(Relaxed), NOTHING | 1 | 2)
+}
+
 /// Who that number means: one that is not to be had leaves the engine's own.
 fn meant(which: u32, there: impl Fn(Who) -> bool) -> Who {
     let one = match which {

@@ -4,7 +4,7 @@
 //! the screen and may write again before that is shown, so they are copied there ([`copied`]); its camera, read at the same place ([`camera`]); and
 //! the picture itself, at the present (`screen_generated.rs`). The engine records the next frame while this one is still to be shown: what was
 //! gathered waits until the list it belongs to goes to the card ([`ran`]), which the thread that shows frames does. From Darner's `dlssfg.rs`
-//! (GPL-3.0-or-later). The one generator that is here yet is NVIDIA's ([`super::dlssg`]).
+//! (GPL-3.0-or-later). The one generator that is here yet is NVIDIA's, by way of us ([`super::dlssg`]) or of Streamline ([`super::streamline`]).
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -83,6 +83,11 @@ pub(crate) fn rest_in_cutscenes(on: bool) {
 
 /// What it does now, for the menu.
 pub(crate) fn status() -> String {
+    if asked_of_streamline() > 0
+        && let Some(does) = super::streamline::does()
+    {
+        return does;
+    }
     match (asked(), wanted()) {
         ((0, _), _) => "Frame generation is off".into(),
         (_, Ok(0)) => "Frame generation rests while a cutscene plays".into(),
@@ -108,9 +113,19 @@ pub(super) fn wanted() -> Result<u32, String> {
     let nobody = Err("DLSS does not make the engine's picture as large as the screen, and what is needed of a frame comes from there".to_owned());
     let offered = OFFERED.get().unwrap_or(&nobody).clone().map(super::mfg::most);
     let (count, who) = asked();
-    // ("Force 3x": what is 2x becomes 3x where the card makes so many.)
-    let count = if count == 1 && super::mfg::forced() { 2 } else { count };
-    allowed((count, who), &offered)
+    allowed((forced(count), who), &offered)
+}
+
+/// ("Force 3x": what is 2x becomes 3x where the card makes so many.)
+fn forced(count: u32) -> u32 {
+    if count == 1 && super::mfg::forced() { 2 } else { count }
+}
+
+/// How many Streamline is to make to each frame, where it is the one who does ([`super::streamline`]).
+pub(super) fn asked_of_streamline() -> u32 {
+    let (count, who) = asked();
+    let rests = count > 0 && NOT_IN_CUTSCENES.load(Relaxed) && crate::trainer::cutscene_plays();
+    if who != Generator::Dlss || rests || GAVE_UP.get().is_some() { 0 } else { forced(count) }
 }
 
 fn allowed((count, who): (u32, Generator), offered: &Result<u32, String>) -> Result<u32, String> {
@@ -387,7 +402,7 @@ pub(super) fn copy(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &Tex
 /// The upscaler's work is in `list`, which is open: the frame's depth and movements are copied behind it. Nothing, if nobody wants them.
 /// [`recorded`] has to follow.
 pub(super) fn copied(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &Tex, said: Said) -> Option<Inputs> {
-    if !matches!(wanted(), Ok(1..)) && !super::warp::wanted() {
+    if !matches!(wanted(), Ok(1..)) && super::streamline::wants() == 0 && !super::warp::wanted() {
         return None;
     }
     let copies = match copy(list, depth, vectors) {

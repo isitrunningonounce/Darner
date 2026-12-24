@@ -14,6 +14,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 mod host_name;
 
@@ -126,6 +127,47 @@ fn darners(program: &Path) -> Option<&Path> {
     if program.file_name().is_some_and(|name| name.eq_ignore_ascii_case(NATIVE)) { program.parent() } else { Some(program) }
 }
 
+/// The folder `darner.exe` is in.
+pub(crate) fn darners_folder() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    darners(exe.parent()?).map(Path::to_owned)
+}
+
+/// Where another maker's MFG Unlocker for the RTX 20 and 30 is looked for: `named` (`DARNER_MFG_UNLOCKER_DLL`) alone if that is set; else the folders `mfg`
+/// and `mfg-unlocker` in Darner's own folder `home`, beside `darner.exe` (`program`) and above it, and `winmm.dll` beside it. (Darner's `mods.rs`.)
+fn unlocker_places(named: Option<PathBuf>, home: Option<&Path>, program: Option<&Path>) -> Vec<PathBuf> {
+    if let Some(named) = named {
+        return vec![named];
+    }
+    let folders = [home, program, program.and_then(Path::parent)].into_iter().flatten().flat_map(|f| [f.join("mfg"), f.join("mfg-unlocker")]);
+    folders.flat_map(|f| [f.join("winmm.dll"), f.join("MFGUnlocker.dll")]).chain(program.map(|p| p.join("winmm.dll"))).collect()
+}
+
+/// That library, if the player has it.
+pub(crate) fn unlocker() -> Option<PathBuf> {
+    let of = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let home = of("DARNER_HOME").or_else(|| Some(of("LOCALAPPDATA")?.join("darner")));
+    unlocker_places(of("DARNER_MFG_UNLOCKER_DLL"), home.as_deref(), darners_folder().as_deref()).into_iter().find(|file| file.is_file())
+}
+
+static UNLOCKER: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn unlocker_loaded() -> bool {
+    UNLOCKER.load(Relaxed)
+}
+
+/// Loads it. It has to be there before Streamline, and without Streamline it lets no frame generation through.
+pub(crate) fn load_unlocker(dll: &Path) {
+    match load_library(dll) {
+        Ok(()) => {
+            UNLOCKER.store(true, Relaxed);
+            tracing::info!(path = %dll.display(), "mods: the MFG Unlocker is loaded");
+            tracing::warn!("mods: on an RTX 20 or 30 DLSS's upscaler often fails beside it (0xBAD00004); frame generation by Streamline does not need that one");
+        }
+        Err(code) => tracing::warn!(path = %dll.display(), error = code, "mods: the MFG Unlocker did not load"),
+    }
+}
+
 /// The folders mods are read from, in order, each once: `named` (`DARNER_MODS_DIR`); those Darner reads (`mods` in the folder above `darner.exe`'s,
 /// beside it, and in `%LOCALAPPDATA%\darner`); and `mods` beside this program, whose folder is `program`.
 fn dirs_of(named: Option<PathBuf>, program: Option<&Path>, local: Option<&Path>) -> Vec<PathBuf> {
@@ -197,7 +239,7 @@ pub fn load_mods() {
 
 #[cfg(test)]
 mod tests {
-    use super::{ModEvent, dirs_of, load_folders};
+    use super::{ModEvent, dirs_of, load_folders, unlocker_places};
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -209,6 +251,16 @@ mod tests {
         let beside = dirs_of(Some("mine".into()), Some(Path::new("root/bin")), Some(local));
         assert_eq!(beside, ["mine", "root/mods", "root/bin/mods", "L/darner/mods"].map(PathBuf::from));
         assert!(dirs_of(None, None, None).is_empty());
+    }
+
+    #[test]
+    fn the_unlocker_is_where_darner_looks_for_it() {
+        let all = unlocker_places(None, Some(Path::new("H")), Some(Path::new("root/bin")));
+        let first = ["H/mfg/winmm.dll", "H/mfg/MFGUnlocker.dll", "H/mfg-unlocker/winmm.dll", "H/mfg-unlocker/MFGUnlocker.dll", "root/bin/mfg/winmm.dll"];
+        assert_eq!(all[..5], first.map(PathBuf::from));
+        assert!(all.contains(&PathBuf::from("root/mfg-unlocker/winmm.dll")));
+        assert_eq!(all.last(), Some(&PathBuf::from("root/bin/winmm.dll")));
+        assert_eq!(unlocker_places(Some("mine.dll".into()), Some(Path::new("H")), None), [PathBuf::from("mine.dll")]);
     }
 
     fn run(folders: Vec<Vec<&str>>, fail: &[&str]) -> Vec<ModEvent> {

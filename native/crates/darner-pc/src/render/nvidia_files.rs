@@ -51,7 +51,7 @@ fn in_order(all: Vec<PathBuf>, signed: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
 }
 
 /// Whether Windows finds the file signed by somebody it trusts, and unchanged since.
-fn signed(file: &Path) -> bool {
+pub(super) fn signed(file: &Path) -> bool {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Security::WinTrust::*;
     let path: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();

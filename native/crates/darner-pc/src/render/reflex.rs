@@ -21,6 +21,7 @@ use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLA
 use windows::core::Interface;
 
 use super::driver_profile::{Driver, NVIDIA};
+use super::streamline;
 
 const SET_SLEEP_MODE: u32 = 0xac1c_a9e0;
 const SLEEP: u32 = 0x852c_d1d2;
@@ -82,6 +83,15 @@ const NOTHING: u8 = u8::MAX;
 
 /// Looked for when the mode is first to be on.
 static API: OnceLock<Result<Api, String>> = OnceLock::new();
+/// Who holds the threads and is told of the frames: the driver itself, or Streamline in front of it.
+#[derive(Clone, Copy)]
+enum Way {
+    Driver(&'static Api),
+    Streamline,
+}
+
+/// The mode was given by way of Streamline.
+static BY_STREAMLINE: AtomicBool = AtomicBool::new(false);
 static WANTED: AtomicU8 = AtomicU8::new(ON);
 static GIVEN: AtomicU8 = AtomicU8::new(NOTHING);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -106,12 +116,25 @@ fn mode(value: Option<f64>) -> u8 {
     }
 }
 
-fn api() -> Option<&'static Api> {
-    let wanted = WANTED.load(Relaxed);
+/// Streamline is left alone: the driver is told the mode by us from here on.
+pub(super) fn anew() {
+    GIVEN.store(NOTHING, Release);
+}
+
+/// What Streamline generates needs the mode on, whatever the setting says; the setting counts again once nothing is wanted of it.
+fn meant(wanted: u8, needed: bool) -> u8 {
+    if needed { wanted.max(ON) } else { wanted }
+}
+
+fn api() -> Option<Way> {
+    let wanted = meant(WANTED.load(Relaxed), streamline::needs_reflex());
     if GIVEN.load(Acquire) != wanted {
         give(wanted);
     }
-    if ACTIVE.load(Relaxed) { API.get()?.as_ref().ok() } else { None }
+    if !ACTIVE.load(Relaxed) {
+        return None;
+    }
+    if BY_STREAMLINE.load(Relaxed) { Some(Way::Streamline) } else { Some(Way::Driver(API.get()?.as_ref().ok()?)) }
 }
 
 #[cold]
@@ -122,8 +145,19 @@ fn give(wanted: u8) {
         return;
     }
     let on = wanted != OFF;
-    let api = if on { Some(API.get_or_init(load)) } else { API.get() };
+    let through = streamline::has_reflex();
+    let api = match through {
+        true => None,
+        false if on => Some(API.get_or_init(load)),
+        false => API.get(),
+    };
     let active = match api {
+        None if through => {
+            let answer = streamline::reflex_set(wanted.into());
+            let raised = if wanted > WANTED.load(Relaxed) { " (its generated pictures need it, so it is on although the setting says off)" } else { "" };
+            tracing::info!("Reflex by Streamline: low latency mode {}{raised}, answer {answer}", ["off", "on", "on, with boost"][usize::from(wanted.min(BOOST))]);
+            on && answer == 0
+        }
         None => false,
         Some(Err(why)) => {
             if on {
@@ -158,6 +192,7 @@ fn give(wanted: u8) {
         FRAME.store(0, Relaxed);
         *submitting() = Submitting::new();
     }
+    BY_STREAMLINE.store(through, Relaxed);
     ACTIVE.store(active, Relaxed);
     GIVEN.store(wanted, Release);
 }
@@ -250,24 +285,35 @@ fn submitting() -> MutexGuard<'static, Submitting> {
 /// Since the last line: sleeps, their microseconds, the longest; presents with a tick's number, and with one of their own; calls refused.
 static COUNTS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
-fn mark(api: &Api, frame: u64, kind: Kind) {
-    let mut marker = Marker { version: version::<Marker>(), frame, kind: kind as u32, rest: [0; 8] };
-    // SAFETY: the renderer's device, and a structure of the version it names.
-    let answer = unsafe { (api.marker)(api.device as *mut c_void, &mut marker) };
+fn mark(way: Way, frame: u64, kind: Kind) {
+    let answer = match way {
+        Way::Streamline => streamline::mark(frame, kind as u32),
+        Way::Driver(api) => {
+            let mut marker = Marker { version: version::<Marker>(), frame, kind: kind as u32, rest: [0; 8] };
+            // SAFETY: the renderer's device, and a structure of the version it names.
+            unsafe { (api.marker)(api.device as *mut c_void, &mut marker) }
+        }
+    };
     COUNTS[5].fetch_add((answer != 0).into(), Relaxed);
 }
 
 fn tick_begins() {
     let Some(api) = api() else { return };
     let began = Instant::now();
-    // SAFETY: the renderer's device.
-    let answer = unsafe { (api.sleep)(api.device as *mut c_void) };
+    let (answer, frame) = match api {
+        // (Its sleep is told which frame it is for.)
+        Way::Streamline => {
+            let frame = number();
+            (streamline::reflex_sleep(frame), frame)
+        }
+        // SAFETY: the renderer's device.
+        Way::Driver(api) => (unsafe { (api.sleep)(api.device as *mut c_void) }, number()),
+    };
     let slept = began.elapsed().as_micros() as u64;
     COUNTS[0].fetch_add(1, Relaxed);
     COUNTS[1].fetch_add(slept, Relaxed);
     COUNTS[2].fetch_max(slept, Relaxed);
     COUNTS[5].fetch_add((answer != 0).into(), Relaxed);
-    let frame = number();
     TICK.store(frame, Relaxed);
     mark(api, frame, Kind::SimulationStart);
 }
@@ -379,6 +425,12 @@ mod tests {
     #[test]
     fn the_setting_has_three_values_and_is_on_by_itself() {
         assert_eq!([None, Some(0.0), Some(1.0), Some(2.0)].map(mode), [ON, OFF, ON, BOOST]);
+    }
+
+    #[test]
+    fn generated_pictures_of_streamlines_need_the_mode_and_leave_boost() {
+        assert_eq!([OFF, ON, BOOST].map(|m| meant(m, true)), [ON, ON, BOOST]);
+        assert_eq!([OFF, ON, BOOST].map(|m| meant(m, false)), [OFF, ON, BOOST]);
     }
 
     #[test]

@@ -28,6 +28,7 @@ const ROWS: &[(&str, &str, &[(&str, &str)])] = &[
     ("map_key_speed", "DARNER_KEY_STICK_MENU", &[]),
     ("mfg_unlocker", "DARNER_MFG_UNLOCKER", &[]),
     ("force_mfg_rtx40", "DARNER_FORCE_MFG_RTX40", &[]),
+    ("fg_backend", "DARNER_FG_BACKEND", &[("auto", ""), ("ngx", ""), ("darner", "ngx")]),
 ];
 
 /// What the row "Controls" asks of the parts that read pads and keys.
@@ -87,6 +88,8 @@ mod tests {
             assert!(super::super::super::extra::start(row).is_some(), "{row}");
         }
         let of = |row: &str, value| said(ROWS.iter().position(|r| r.0 == row).unwrap(), value);
+        // (`ngx` in the file is from builds whose automatic was called so.)
+        assert_eq!(["auto", "ngx", "darner", "streamline"].map(|v| of("fg_backend", v)), ["", "", "ngx", "streamline"]);
         assert_eq!((of("tearing", "0"), of("recording_threads", "title"), of("stream_budget", "3000")), ("1".into(), "5".into(), "3000".into()));
     }
 }

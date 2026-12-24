@@ -174,6 +174,7 @@ fn set_up() -> Result<Option<usize>, String> {
     tracing::info!("the PC: {}", panels::pc());
     at.own = player::begins(&at.data, &at.game);
     render::begins_again(&places);
+    render::streamline::remembers_in(&places.pipelines);
     // (Others' changes go into the program as it is, before ours.)
     mods::load_mods();
     let image = darner_loader::own_program(own.info, at.game.join(title::PROGRAM)).map_err(said)?;

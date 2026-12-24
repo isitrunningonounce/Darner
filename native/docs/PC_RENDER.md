@@ -634,6 +634,30 @@ lower left corner of the interface's picture (a fifth of its width, a quarter of
 A menu may have something in that corner, so this is done only while the engine draws into the texture its radar has for itself. On a picture wider than
 the interface, that lies in the middle in its own shape. At 3840x2160 the interface has no picture of its own, and neither option does anything.
 
+### Frame generation through Streamline
+
+`render/streamline.rs`. DLSS's pictures come from our own path (`dlssg.rs`, shown by a thread of ours: `screen_generated.rs`) or from NVIDIA's Streamline, which
+makes them and sees to their times at the window's present. F1's row "Frame generation pacing" (`fg_backend`, `DARNER_FG_BACKEND`) says which, from the next
+start on. It is settled once, before the card is opened, because Streamline has to be there by then; never do both make pictures.
+
+* Automatic: Streamline on an RTX 40 or 50, if DLSS frame generation is on and the upscaler is not off at the start, and `sl.interposer.dll`, `sl.common.dll`,
+  `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll` and `nvngx_dlssg.dll` are there, Streamline's five signed. They are looked for where `DARNER_STREAMLINE_DIR`
+  says or in `streamline` beside `darner.exe`, then where DLSS's libraries are (`nvidia_files.rs`). Else ours. Ours too with the RTX 40's unlocker on (Streamline
+  stays at 2x with it), with Frame Warp on, and under Wine.
+* `streamline`: tried on any NVIDIA card. `darner`: ours, and nothing of Streamline is loaded.
+* An RTX 20 or 30 has it only with the row "MFG Unlocker" on and that mod's own file (`mods.rs`), which is loaded before Streamline.
+* Turned on in F1 after a start without it, frame generation is ours until the next start.
+
+The queue for graphics is then the one behind Streamline's, and the window has four buffers, made by its factory. Before each present it is told the frame's
+constants (camera, jitter, scale of the movements) and given depth, movements and the picture without interface and panels, if there are any over it. Reflex and its
+markers go through it, and Reflex is on while it generates, whatever the setting says. It rests while another window is in front, in menus, films and loads.
+
+What fails at the start leaves all of it to ours. A failed present, buffers that are refused, or 60 frames one after the other that should have had pictures and
+got none, do so while the game runs: the window's buffers are made anew without it. A start that does not come to its 60th present, or to 60 frames with
+pictures, is counted in `streamline-tries.txt` beside the pipelines; after two of them automatic is ours until `streamline` is chosen by name and goes well.
+Frame Warp stands aside while it generates. If there is black beside the picture in the window, it gives up as above: it takes depth and movements to fill
+the window. The log says `Streamline:` for all of this, and has a line with the other figures.
+
 ### Neural rendering
 
 `render/neural.rs`, the options `neural_rendering` and `neural_rendering_scale` (off unless chosen, changed while the game runs). NVIDIA's model works on
@@ -773,6 +797,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `system/files.rs`, `reads.rs` | reads into textures (`landing`, `landed`) |
 | `system/ending.rs` | the end when the card is lost, with what is known of it (`crash.rs`) |
 | `engine/textures.rs` | the engine's streaming of textures, which names them by handles (`handles.rs`) |
+| `streamline.rs` | the same pictures by NVIDIA's Streamline; its functions' shapes are Darner's own file (`crates/darner-gpu/src/slfg/abi.rs`) |
 | `generate.rs`, `dlssg.rs`, `screen_generated.rs` | `frame_generation`: pictures between the engine's frames, by DLSS (`nvngx_dlssg.dll` in the folder `dlss` beside the program, or where `DARNER_DLSS_PATH` says) |
 | `frames.rs` | which frame it is, how long one takes at least, what the log says about them |
 | `pictures.rs` | pictures of the window for whoever asks |
@@ -832,6 +857,7 @@ first one, and with the figures how many there were and how it stands. Nobody ha
 ## Not done yet
 
 * Frame generation by FSR or XeSS: cards without DLSS's have none.
+* Frame generation through Streamline has not been seen in the game yet.
 * HDR and Reflex are there, but only their parts are tested: nobody has yet seen the game run with them.
 * What Darner tells Ray Reconstruction besides: water, glass, how mirrored things move, colours before what is seen through.
 * HDR on a screen that has it: only the shader is tested, and the engine is told that there is none.

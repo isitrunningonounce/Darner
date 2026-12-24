@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{Interface, PCSTR};
 
-use super::{crash, cvv, driver_profile, sampler_places};
+use super::{crash, cvv, driver_profile, sampler_places, streamline};
 use crate::d3d::err;
 
 /// What this renderer cannot do without, as far as a device says it can.
@@ -315,6 +315,8 @@ pub(super) fn make() -> Result<(), String> {
         if said.VendorId == driver_profile::NVIDIA {
             driver_profile::ask_for_room();
         }
+        // (It has to be there before the device.)
+        streamline::before_device(&said, &name);
         let device = match device_of(&card) {
             Ok(device) => device,
             Err(why) => {
@@ -336,9 +338,12 @@ pub(super) fn make() -> Result<(), String> {
         let samplers = sampler_places::take(&device)?;
         // SAFETY: plain creations and queries.
         let (graphics, driver) = unsafe {
-            let graphics: ID3D12CommandQueue = device
-                .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })
-                .map_err(err("the queue for graphics"))?;
+            let graphics: ID3D12CommandQueue = match streamline::device_made(&device) {
+                Some(queue) => queue,
+                None => device
+                    .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })
+                    .map_err(err("the queue for graphics"))?,
+            };
             (graphics, card.CheckInterfaceSupport(&IDXGIDevice::IID).unwrap_or(0) as u64)
         };
         let version: Vec<_> = (0..4).rev().map(|i| (driver >> (16 * i) & 0xffff).to_string()).collect();

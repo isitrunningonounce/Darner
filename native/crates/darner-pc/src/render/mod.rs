@@ -105,6 +105,7 @@ pub(crate) mod slow;
 pub(crate) mod space;
 mod start;
 mod stock;
+pub(crate) mod streamline;
 pub(crate) mod submit;
 pub(crate) mod targets;
 pub(crate) mod textures;

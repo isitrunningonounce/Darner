@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 /// NVIDIA GPU architecture class used for MFG unlocker policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Arch {
+pub(super) enum Arch {
     Blackwell,
     Ada,
     AmpereTuring,
@@ -71,7 +71,7 @@ pub(super) fn forced() -> bool {
     parse_enabled(std::env::var("DARNER_FORCE_MFG_RTX40").ok().as_deref())
 }
 
-fn classify_adapter_description(description: &str) -> Arch {
+pub(super) fn classify_adapter_description(description: &str) -> Arch {
     let upper = description.to_ascii_uppercase();
     let has_ada = upper
         .split(|c: char| !c.is_ascii_alphanumeric())
@@ -615,13 +615,17 @@ fn most_with(native: u32, patched: Option<u32>) -> u32 {
 
 /// What became of it, for the menu's row.
 pub(crate) fn status() -> &'static str {
+    if arch() == Arch::AmpereTuring && crate::mods::unlocker_loaded() {
+        return "On: the mod for the RTX 20 and 30 is loaded. DLSS's upscaler may refuse to start beside it.";
+    }
     status_with(arch(), enabled(), GATE_PATCHED.load(Ordering::Acquire), GATE_MISSING.load(Ordering::Acquire) || GATE_REJECTED.load(Ordering::Acquire))
 }
 
 fn status_with(arch: Arch, enabled: bool, patched: bool, refused: bool) -> &'static str {
     match arch {
         Arch::Blackwell => "Not needed on this card: it makes several pictures to a frame by itself.",
-        Arch::AmpereTuring => "Does nothing here on an RTX 20 or 30: the mod for those cards works only when the title starts as Classic.",
+        Arch::AmpereTuring if !enabled => "Off now. It counts from the next start on.",
+        Arch::AmpereTuring => "Does nothing yet: on an RTX 20 or 30 it needs that mod's own file (winmm.dll or MFGUnlocker.dll in a folder mfg), Streamline's files, and frame generation on at the start.",
         Arch::Other => "Does nothing on this card: it is for the RTX 40.",
         Arch::Ada if !enabled => "Off now. It counts from the next start on.",
         Arch::Ada if patched => "On: this card may make more than one picture to a frame.",
@@ -881,6 +885,7 @@ mod tests {
 
     #[test]
     fn the_row_says_what_became_of_it() {
+        assert!(status_with(Arch::AmpereTuring, false, false, false).starts_with("Off"));
         assert!([Arch::AmpereTuring, Arch::Other].iter().all(|&arch| status_with(arch, true, false, false).starts_with("Does nothing")));
         assert!(status_with(Arch::Ada, false, false, false).starts_with("Off"));
         assert!(status_with(Arch::Ada, true, false, true).contains("2x is the most"));

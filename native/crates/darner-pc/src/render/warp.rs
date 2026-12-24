@@ -127,7 +127,12 @@ fn known(version: Option<[u16; 4]>) -> Result<(), String> {
     }
 }
 
-/// Why the library cannot be used, if it cannot. Looked at once, when DLSS is ready.
+/// Whether the player wants it and its library is there, as far as is known before there is a card.
+pub(super) fn meant() -> bool {
+    ASKED.load(Relaxed) && library().is_ok()
+}
+
+/// Why the library cannot be used, if it cannot. Looked at once: when DLSS is ready, or by [`meant`].
 fn library() -> Result<(), String> {
     static FOUND: OnceLock<Result<(), String>> = OnceLock::new();
     FOUND
@@ -485,6 +490,14 @@ pub(super) struct Warp {
 unsafe impl Send for Made {}
 
 impl Warp {
+    /// Somebody else makes pictures between the engine's, who is not told of a turned one.
+    pub(super) fn aside(&mut self) {
+        (self.made, self.shown) = (None, None);
+        if wanted() {
+            note(Now::Aside);
+        }
+    }
+
     /// The picture the engine shows, turned: another one that is shown in its place, at home. None: it is shown as it is. `keeps` stays until the list has
     /// run.
     pub(super) fn shows(&mut self, device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, picture: Picture, keeps: &mut Keeps) -> Option<ID3D12Resource> {

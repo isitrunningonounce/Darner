@@ -3481,6 +3481,7 @@ fn view(s: &State) -> View {
                 if !streamline && crate::panels::f1::base::gpu::mfg::external_loaded() && o.values[at].0 == "darner" {
                     notes.push(t("look.fg_backend.unlocker").to_owned());
                 }
+                notes.push(crate::render::streamline::status());
             }
             if matches!(o.key, "mfg_unlocker" | "force_mfg_rtx40") {
                 notes.push(crate::render::mfg::status().to_owned());

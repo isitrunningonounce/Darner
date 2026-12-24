@@ -304,7 +304,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | --- | --- | --- |
 | Frame generation | `frame_generation` | nat-fg |
 | FRAME GEN TYPE | `frame_generator` | nat-fg |
-| Frame generation pacing | menu `fg_backend` | nat-fg (to be asked) |
+| Frame generation pacing | menu `fg_backend` | works from the next start on (`begin::rows`): `DARNER_FG_BACKEND`, `render/streamline.rs` |
 | FSR 4 INT8 MODEL | menu `fsr4_int8` | works |
 | Frame gen paused in cutscenes | menu `cutscene_gate` | nat-fg (to be asked) |
 | FRAME GEN PAUSED IN MOVIES | menu `movie_gate` | nat-fg (to be asked) |
@@ -316,7 +316,8 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | MFG UNLOCKER (MOD, RTX 20/30) | menu `mfg_unlocker` | left open, see below |
 | FORCE 3X ON RTX 40 (MOD) | menu `force_mfg_rtx40` | left open, see below |
 
-What the two do in Darner (`crates/darner-gpu/src/mfg.rs`, `slfg.rs`, `apps/darner/src/mods.rs`, `display_rows.rs`). Nothing of it is in the native program.
+What the two do in Darner (`crates/darner-gpu/src/mfg.rs`, `slfg.rs`, `apps/darner/src/mods.rs`, `display_rows.rs`). In the native program: `render/mfg.rs` for the RTX 40,
+and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only where `render/streamline.rs` goes on to load Streamline.
 
 * **MFG UNLOCKER** (`DARNER_MFG_UNLOCKER=1`). On RTX 50 nothing is changed. On RTX 40 it changes two bytes, in memory only, of NVIDIA's frame generation
   library once that is loaded (`nvngx_dlssg*.dll`, or the newer copy the driver fetched, a `.bin`): the check that allows more than one generated frame

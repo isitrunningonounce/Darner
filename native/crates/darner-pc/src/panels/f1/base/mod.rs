@@ -108,15 +108,11 @@ pub(crate) mod gpu {
     }
 
     pub(crate) mod slfg {
-        pub(crate) fn live() -> bool {
-            true
-        }
+        pub(crate) use crate::render::streamline::live;
     }
 
     pub(crate) mod mfg {
-        pub(crate) fn external_loaded() -> bool {
-            false
-        }
+        pub(crate) use crate::mods::unlocker_loaded as external_loaded;
     }
 
     pub(crate) mod sharpen {

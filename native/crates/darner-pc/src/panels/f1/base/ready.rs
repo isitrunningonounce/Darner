@@ -15,7 +15,6 @@ const WORKS: &[&str] =
 
 /// Rows whose question this program does not have: what it always does.
 const ALWAYS: &[(&str, &str)] = &[
-    ("fg_backend", "Darner's own is what runs here, whatever was chosen before: this version does not need NVIDIA's Streamline. The choice counts in the classic game only."),
     ("movie_gate", "Always on: no pictures are generated for a film."),
     ("chroma_scrub", "Not needed: the specks are in light of the game's own that the light estimate drops here."),
     ("rain_range", "Always on: the fix is part of this version."),
@@ -24,7 +23,6 @@ const ALWAYS: &[(&str, &str)] = &[
 /// The value such a row has here, whatever the menu's file keeps for the classic game: it is shown in place of that one.
 pub(in crate::panels::f1) fn has_here(row: &str) -> Option<&'static str> {
     match row {
-        "fg_backend" => Some("darner"),
         "movie_gate" | "rain_range" => Some("1"),
         _ => None,
     }

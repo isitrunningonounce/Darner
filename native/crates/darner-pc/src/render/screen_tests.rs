@@ -249,7 +249,7 @@ fn drawn_on(gpu: &Gpu, pass: &mut Pass, canvas: Canvas, format: DXGI_FORMAT, whi
             white,
         };
         gpu.run(|l| {
-            pass.draw(&gpu.device, l, 0, view, canvas, [under.title.width as u32, under.title.height], format, &laid).unwrap();
+            pass.draw(&gpu.device, l, 0, view, canvas, [under.title.width as u32, under.title.height], format, &laid, true).unwrap();
             barrier(l, &target, Use::Target, Use::CopiedFrom);
             read = Some(read_back(&gpu.device, l, &target).unwrap());
         });
@@ -452,7 +452,7 @@ fn an_interface_for_an_ordinary_screen_is_brought_to_a_bright_one() {
             // (They outlive the call.)
             let lent = |t: &Tex| std::mem::transmute::<&ID3D12Resource, &'static ID3D12Resource>(&t.resource);
             let laid = Laid { under: part(lent(under), under.format, bright), over: over.map(|o| part(lent(o), o.format, false)), white };
-            pass.draw(&gpu.device, l, 0, view, Canvas::of(SIZE, None), SIZE, FORMAT, &laid).unwrap();
+            pass.draw(&gpu.device, l, 0, view, Canvas::of(SIZE, None), SIZE, FORMAT, &laid, true).unwrap();
             barrier(l, &target, Use::Target, Use::CopiedFrom);
             read = Some(read_back(&gpu.device, l, &target).unwrap());
         });
@@ -556,4 +556,76 @@ fn dlss_makes_pictures_between_those_of_a_window() {
     assert_eq!(lock(&screen.0).generated.made(), 28 * u64::from(each));
     let said = gpu.complaints();
     assert!(said.is_empty(), "{}", said.join(" | "));
+}
+
+/// Streamline itself, on a window nobody sees: it makes pictures at our presents, stops and begins again, takes buffers of another size, and once it is
+/// left alone the same window shows pictures without it, and our own generator goes on. It stays for the whole process, so this runs by itself:
+/// `DARNER_STREAMLINE_DIR` and `DARNER_DLSS_PATH` name the folder with its files, on a card with DLSS frame generation.
+#[test]
+#[ignore = "loads NVIDIA's Streamline into the process: by name, alone"]
+fn streamline_makes_pictures_and_leaves_the_window_to_ours() {
+    use super::super::{dlss, nvidia_files};
+    darner_core::logging::init();
+    // SAFETY: plain questions.
+    let card = unsafe { CreateDXGIFactory1::<IDXGIFactory1>().unwrap().EnumAdapters1(0).unwrap().GetDesc1().unwrap() };
+    let name = String::from_utf16_lossy(&card.Description).trim_end_matches('\0').to_owned();
+    generate::ask(1);
+    streamline::tests::in_front();
+    streamline::before_device(&card, &name);
+    println!("{name}: {}", streamline::status());
+    let mut gpu = Gpu::get().unwrap();
+    gpu.queue = streamline::device_made(&gpu.device).expect("Streamline's queue");
+    // (As at a start: our own NGX comes after its.)
+    println!("{:?}", dlss::prepare(&gpu.device, &nvidia_files::folders()));
+    let textures = Arc::new(Textures::new(&gpu.device).unwrap());
+    let screen = Screen::new(&gpu.device, gpu.queue.clone(), textures.clone(), Box::new(Never), hidden, |_| Vec::new()).unwrap();
+    let make = |object: usize, size: [u32; 2], format, flags| textures.of(object, &[3, 0, 0, 0, size[0], 0, size[1], 1 | 1 << 16, format, 1, 0, 0, flags, 0]).unwrap();
+    let (scene, over, large) = (0x100usize, 0x200usize, 0x500usize);
+    let _held = [make(scene, [1280, 720], 24, 5), make(over, [1280, 720], 28, 5), make(large, [1920, 1080], 24, 5)];
+    let (depth, vectors) = (make(0x300, [1280, 720], 40, 2), make(0x400, [1280, 720], 34, 5));
+    let mut n = 0u64;
+    // How many of so many presents generated.
+    let mut goes = |of: &usize, times: u32, world: bool| {
+        (0..times).filter(|_| {
+            if world {
+                let mut inputs = None;
+                gpu.run(|l| inputs = generate::copied(l, &depth, &vectors, generate::tests::SAID_LARGE));
+                if let Some(mut inputs) = inputs {
+                    inputs.view = Some(generate::tests::view_at(n as f32 * 0.1));
+                    generate::recorded(1 << 40 | n, inputs);
+                    generate::ran(1 << 40 | n);
+                }
+            }
+            n += 1;
+            let planes = [plane(of, 0), plane(&over, 0)];
+            // SAFETY: pictures of the test's, there for the call.
+            unsafe { screen.show(2, planes.as_ptr()) };
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            streamline::on()
+        })
+        .count()
+    };
+    let world = goes(&scene, 70, true);
+    println!("in the world: {world} of 70; {:?}; {:?}", streamline::line(), streamline::does());
+    let menu = goes(&scene, 5, false);
+    generate::ask(0);
+    let off = goes(&scene, 5, true);
+    generate::ask(1);
+    let larger = goes(&large, 20, true);
+    println!("menu {menu}, off {off}, larger {larger}; {:?}", streamline::line());
+    let state = || {
+        let s = lock(&screen.0);
+        (s.chain.as_ref().map(|c| (c.through, c.buffers)), s.generated.made(), s.whys.clone())
+    };
+    let through = state();
+    streamline::retire("the test says so");
+    let after = goes(&scene, 20, true);
+    let own = state();
+    println!("through {through:?}, after it {after}, ours {own:?}, our own way: {:?}", generate::wanted());
+    let said = gpu.complaints();
+    assert_eq!((through.0, menu, off, after), (Some((true, streamline::BUFFERS)), 0, 0, 0));
+    assert!(world >= 60 && larger >= 15, "{world} {larger}");
+    assert_eq!(own.0, Some((false, BUFFERS)));
+    assert!(own.1 > 0 || generate::wanted().is_err(), "ours makes them");
+    assert!(own.2.is_empty() && said.is_empty(), "{:?} {}", own.2, said.join(" | "));
 }

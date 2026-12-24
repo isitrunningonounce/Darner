@@ -25,7 +25,7 @@ use super::laid::Wanted;
 use super::slow::{self, On};
 use super::submit::lock;
 use super::textures::{Tex, Textures};
-use super::{frames, hdr, pictures, reflex, refresh, warp};
+use super::{frames, generate, hdr, pictures, reflex, refresh, streamline, warp};
 use crate::d3d::err;
 use crate::panels::Pane;
 use crate::system::{self, window};
@@ -90,6 +90,9 @@ struct State {
     air: Air,
     chain: Option<Chain>,
     generated: Generated,
+    /// The picture without what lies over it, for Streamline, and whether that wanted anything of the frame before.
+    plain: Option<Plain>,
+    gathered: bool,
     /// How large the window is inside.
     inside: Option<[u32; 2]>,
     warp: warp::Warp,
@@ -123,6 +126,8 @@ impl Screen {
             air: Air::new(device)?,
             chain: None,
             generated: Generated::default(),
+            plain: None,
+            gathered: false,
             inside: None,
             warp: warp::Warp::default(),
             lost: false,
@@ -222,6 +227,11 @@ impl State {
         let canvas = Canvas::of(meant, self.inside);
         let picture_is = size;
         let size = canvas.size;
+        if self.chain.as_ref().is_some_and(|c| c.through) && streamline::is_over() {
+            // (A window has one set of buffers at a time: these go first.)
+            self.air.settle(&self.queue)?;
+            (self.chain, self.plain) = (None, None);
+        }
         let window = match &self.chain {
             Some(chain) => chain.window,
             None => {
@@ -242,16 +252,33 @@ impl State {
         if (chain.size, chain.format) != (size, shown) {
             self.air.settle(&self.queue)?;
             window::shows(meant);
-            chain.change(&self.device, size, shown)?;
+            if chain.through {
+                streamline::off();
+            }
+            if let Err(why) = chain.change(&self.device, size, shown) {
+                if chain.through {
+                    streamline::retire(why.clone());
+                }
+                return Err(why);
+            }
         }
+        // (Streamline makes them at the present, or we do, never both.)
+        let through = chain.through;
         let panes = (self.over)(size);
         let engines = Engines { picture: &picture, bright: planes[under].colours == BRIGHT, over: over.as_ref(), size: picture_is, canvas, format, panes: &panes };
-        if self.generates(&engines, self.shots.wants(frame))? {
+        if !through && self.generates(&engines, self.shots.wants(frame))? {
             self.shown += 1;
             self.covered += u64::from(over.is_some());
             frames::shown();
             return Ok(());
         }
+        let gathers = through && self.gathers();
+        let inputs = if gathers { generate::take() } else { None };
+        let whole = canvas == Canvas { size: picture_is, at: [0; 2], picture: picture_is };
+        // (Apart from it, if there is something apart.)
+        let apart = inputs.is_some() && whole && (over.is_some() || !panes.is_empty());
+        // (A frame is not to be lost for it.)
+        let plain = apart.then(|| self.plain(size, shown).map_err(streamline::retire).ok()).flatten();
         let chain = self.chain.as_ref().ok_or("there is no window")?;
         let n = self.air.open(&self.device)?;
         let flight = &mut self.air.all[n];
@@ -271,18 +298,29 @@ impl State {
                 None => super::neural::over(&self.device, &list, &picture.resource, bright.then_some(chain.white), &mut flight.keeps),
             };
             let (texture, format_of_it) = worked.as_ref().map_or((&picture.resource, format), |(t, f)| (t, *f));
-            let turned = if self.generated.on() {
+            let turned = if gathers {
+                self.warp.aside();
+                None
+            } else if self.generated.on() {
                 None
             } else {
                 self.warp.shows(&self.device, &list, warp::Picture { texture, size: picture_is, format: format_of_it }, &mut flight.keeps)
             };
+            let under = || Part { texture: turned.as_ref().unwrap_or(texture), format: format_of_it, bright };
+            if let Some((plain, view)) = &plain {
+                let laid = Laid { under: under(), over: None, white: chain.white };
+                target(&list, plain, true);
+                self.pass.draw(&self.device, &list, n as u32, *view, canvas, picture_is, shown, &laid, false)?;
+                target(&list, plain, false);
+                flight.keeps.push(Box::new(plain.clone()));
+            }
             barrier(&list, buffer, Use::Shown, Use::Target);
             let laid = Laid {
-                under: Part { texture: turned.as_ref().unwrap_or(texture), format: format_of_it, bright },
+                under: under(),
                 over: over.as_ref().map(|(t, f, bright)| Part { texture: &t.resource, format: *f, bright: *bright }),
                 white: chain.white,
             };
-            self.pass.draw(&self.device, &list, n as u32, *view, canvas, picture_is, shown, &laid)?;
+            self.pass.draw(&self.device, &list, n as u32, *view, canvas, picture_is, shown, &laid, true)?;
             for pane in &panes {
                 let sheet = Sheet::of(&mut self.sheets, &self.device, pane, self.air.fence.GetCompletedValue());
                 let laid = sheet.and_then(|at| self.pass.lay(&self.device, &list, shown, pane, at, chain.white));
@@ -313,14 +351,72 @@ impl State {
             self.shots.take(frame, shot);
         }
         let marked = reflex::present_begin();
-        let done = chain.present(self.generated.on());
+        if through {
+            let plain = plain.as_ref().map(|p| &p.0);
+            streamline::before_present(&streamline::Shows { frame: marked, size, inputs: inputs.as_ref(), plain, whole });
+        }
+        // (Who sees to the times of generated pictures wants no wait here.)
+        let done = chain.present(if through { streamline::on() } else { self.generated.on() });
         reflex::present_end(marked);
+        if through && let Err(why) = &done {
+            streamline::retire(why.clone());
+        }
         done?;
+        let between = if through { streamline::after_present() } else { 0 };
+        (0..between).for_each(|_| frames::given(true));
         frames::given(false);
         self.shown += 1;
         frames::shown();
         Ok(())
     }
+}
+
+/// A picture of the window's size and format, and the view it is drawn into by.
+struct Plain {
+    texture: ID3D12Resource,
+    views: ID3D12DescriptorHeap,
+    of: ([u32; 2], DXGI_FORMAT),
+}
+
+impl State {
+    /// Whether pictures are wanted of Streamline now. What was gathered for them goes when they are not.
+    fn gathers(&mut self) -> bool {
+        generate::sweep();
+        let wants = streamline::wants() > 0;
+        if std::mem::replace(&mut self.gathered, wants) && !wants {
+            self.plain = None;
+            generate::let_go();
+        }
+        wants
+    }
+
+    /// The texture for what the window would show without the interface and the panels, at home.
+    fn plain(&mut self, size: [u32; 2], format: DXGI_FORMAT) -> Result<(ID3D12Resource, D3D12_CPU_DESCRIPTOR_HANDLE), String> {
+        if self.plain.as_ref().is_none_or(|p| p.of != (size, format)) {
+            let texture = generate::texture(&self.device, &generate::plain(size, format, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET))?;
+            let desc = D3D12_DESCRIPTOR_HEAP_DESC { Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV, NumDescriptors: 1, ..Default::default() };
+            // SAFETY: a plain creation, and a view of a live texture in a heap with room for it.
+            let views: ID3D12DescriptorHeap = unsafe {
+                let views: ID3D12DescriptorHeap = self.device.CreateDescriptorHeap(&desc).map_err(err("a view of a picture of ours"))?;
+                self.device.CreateRenderTargetView(&texture, None, views.GetCPUDescriptorHandleForHeapStart());
+                views
+            };
+            self.plain = Some(Plain { texture, views, of: (size, format) });
+        }
+        let plain = self.plain.as_ref().ok_or("no picture of ours")?;
+        // SAFETY: a plain question.
+        Ok((plain.texture.clone(), unsafe { plain.views.GetCPUDescriptorHandleForHeapStart() }))
+    }
+}
+
+/// Our own picture is drawn into, or at home again.
+///
+/// # Safety
+/// As [`barrier`].
+unsafe fn target(list: &ID3D12GraphicsCommandList7, picture: &ID3D12Resource, begins: bool) {
+    let home = (D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_COMMON, D3D12_BARRIER_LAYOUT_COMMON);
+    // SAFETY: the caller's.
+    unsafe { if begins { turn(list, picture, home, Use::Target.api()) } else { turn(list, picture, Use::Target.api(), home) } };
 }
 
 impl Drop for State {
@@ -351,7 +447,15 @@ impl Use {
 /// # Safety
 /// An open list; `buffer` lives until it has run.
 unsafe fn barrier(list: &ID3D12GraphicsCommandList7, buffer: &ID3D12Resource, from: Use, to: Use) {
-    let ((sync, access, layout), (next, wants, then)) = (from.api(), to.api());
+    // SAFETY: the caller's.
+    unsafe { turn(list, buffer, from.api(), to.api()) };
+}
+
+type How = (D3D12_BARRIER_SYNC, D3D12_BARRIER_ACCESS, D3D12_BARRIER_LAYOUT);
+
+/// # Safety
+/// As [`barrier`].
+unsafe fn turn(list: &ID3D12GraphicsCommandList7, buffer: &ID3D12Resource, (sync, access, layout): How, (next, wants, then): How) {
     let one = [D3D12_TEXTURE_BARRIER {
         SyncBefore: sync,
         SyncAfter: next,
@@ -610,14 +714,42 @@ struct Chain {
     targets: Vec<(ID3D12Resource, D3D12_CPU_DESCRIPTOR_HANDLE)>,
     /// As [`Laid::white`].
     white: f32,
+    buffers: u32,
+    /// They are Streamline's, which generates at their present ([`streamline`]).
+    through: bool,
 }
 
 impl Chain {
     fn new(device: &ID3D12Device, queue: &ID3D12CommandQueue, window: usize, size: [u32; 2], format: DXGI_FORMAT) -> Result<Chain, String> {
+        // SAFETY: a plain creation.
+        let factory: IDXGIFactory5 = unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)) }.map_err(err("a window's buffers"))?;
+        let by_streamline = |rests| streamline::makes_buffers(&factory, rests).map(|by| by.and_then(|(front, queue)| Chain::made(device, &factory, (&front, &queue, streamline::BUFFERS), window, size, format)));
+        match by_streamline(false) {
+            Some(Ok(chain)) => {
+                streamline::buffers_made();
+                return Ok(Chain { through: true, ..chain });
+            }
+            Some(Err(why)) => streamline::retire(why),
+            None => {}
+        }
+        let own = factory.cast().map_err(err("a window's buffers"))?;
+        let plain = Chain::made(device, &factory, (&own, queue, BUFFERS), window, size, format);
+        if plain.is_err()
+            && let Some(Ok(chain)) = by_streamline(true)
+        {
+            // (What it had of the window did not go: its buffers show pictures all the same, and it makes none.)
+            tracing::warn!("PC renderer: the window's buffers stay Streamline's, which does nothing with them");
+            return Ok(chain);
+        }
+        plain
+    }
+
+    /// `by`: whose factory and queue make them, and how many.
+    fn made(device: &ID3D12Device, factory: &IDXGIFactory5, by: (&IDXGIFactory2, &ID3D12CommandQueue, u32), window: usize, size: [u32; 2], format: DXGI_FORMAT) -> Result<Chain, String> {
+        let (front, queue, buffers) = by;
         let hwnd = HWND(window as *mut _);
         // SAFETY: plain creations for a window of this process.
         let mut chain = unsafe {
-            let factory: IDXGIFactory5 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).map_err(err("a window's buffers"))?;
             let mut can = BOOL(0);
             let asked = factory.CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, (&raw mut can).cast(), size_of::<BOOL>() as u32);
             let tears = asked.is_ok() && can.as_bool() && !on("DARNER_NO_TEARING");
@@ -627,20 +759,20 @@ impl Chain {
                 Format: format,
                 SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: BUFFERS,
+                BufferCount: buffers,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 Flags: flags(tears).0 as u32,
                 ..Default::default()
             };
-            let swap = factory.CreateSwapChainForHwnd(queue, hwnd, &desc, None, None).map_err(err("a window's buffers"))?;
+            let swap = front.CreateSwapChainForHwnd(queue, hwnd, &desc, None, None).map_err(err("a window's buffers"))?;
             // (Alt+Enter is the window's own affair: what DXGI makes of it shows nothing of a chain like this.)
             if let Err(e) = factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER) {
                 tracing::warn!("PC renderer: DXGI still handles Alt+Enter: {e}");
             }
-            let desc = D3D12_DESCRIPTOR_HEAP_DESC { Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV, NumDescriptors: BUFFERS, ..Default::default() };
+            let desc = D3D12_DESCRIPTOR_HEAP_DESC { Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV, NumDescriptors: buffers, ..Default::default() };
             let views = device.CreateDescriptorHeap(&desc).map_err(err("views of a window's buffers"))?;
             let swap = swap.cast::<IDXGISwapChain3>().map_err(err("a window's buffers"))?;
-            Chain { swap, window, size, format, tears, views, targets: Vec::new(), white: 0.0 }
+            Chain { swap, window, size, format, tears, views, targets: Vec::new(), white: 0.0, buffers, through: false }
         };
         chain.take(device)?;
         tracing::info!(
@@ -659,7 +791,7 @@ impl Chain {
         unsafe {
             let first = self.views.GetCPUDescriptorHandleForHeapStart().ptr;
             let step = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV) as usize;
-            for i in 0..BUFFERS {
+            for i in 0..self.buffers {
                 let buffer: ID3D12Resource = self.swap.GetBuffer(i).map_err(err("a window's buffer"))?;
                 let view = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: first + step * i as usize };
                 let desc = D3D12_RENDER_TARGET_VIEW_DESC { Format: self.format, ViewDimension: D3D12_RTV_DIMENSION_TEXTURE2D, ..Default::default() };
@@ -675,7 +807,7 @@ impl Chain {
     fn change(&mut self, device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> Result<(), String> {
         self.targets.clear();
         // SAFETY: nobody has a buffer any more.
-        unsafe { self.swap.ResizeBuffers(BUFFERS, size[0], size[1], format, flags(self.tears)) }.map_err(err("a window's buffers in another size"))?;
+        unsafe { self.swap.ResizeBuffers(self.buffers, size[0], size[1], format, flags(self.tears)) }.map_err(err("a window's buffers in another size"))?;
         (self.size, self.format) = (size, format);
         self.take(device)?;
         tracing::info!("PC renderer: the window shows {}x{} of format {} now", size[0], size[1], format.0);
@@ -858,7 +990,8 @@ impl Pass {
         Ok(())
     }
 
-    /// Draws it, a picture of the size `picture`, into `target`, a buffer as `canvas` says and of `format`. `n`: the list's place.
+    /// Draws it, a picture of the size `picture`, into `target`, a buffer as `canvas` says and of `format`. `n`: the list's place. `shown`: the window shows
+    /// this one (what is only for Streamline says nothing of where the interface is).
     ///
     /// # Safety
     /// An open list; the pictures lie as the renderer leaves them (`layouts.rs`), and live until it has run.
@@ -873,6 +1006,7 @@ impl Pass {
         picture: [u32; 2],
         format: DXGI_FORMAT,
         laid: &Laid,
+        shown: bool,
     ) -> Result<(), String> {
         const COVERED: u32 = 1;
         const UNDER_IS_PLAIN: u32 = 2;
@@ -909,7 +1043,9 @@ impl Pass {
                 [desc.Width as u32, desc.Height]
             });
             let places = wanted.places(size, own);
-            darner_input::interface_at(canvas.interface(places[0]));
+            if shown {
+                darner_input::interface_at(canvas.interface(places[0]));
+            }
             let [fit, radar, edge] = places.map(f32::to_bits);
             let [left, top] = canvas.at.map(|n| (n as f32).to_bits());
             // (Only beside an interface there is something to make black.)

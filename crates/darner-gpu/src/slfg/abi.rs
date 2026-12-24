@@ -6,6 +6,9 @@
 //! binary is part of this repository; the library is loaded at run time
 //! (`super::load`). The offsets the SDK asserts in `sl.api/sl.cpp` are asserted
 //! again in the tests below.
+//!
+//! The native program has this same file (`native/crates/darner-pc/src/render/streamline.rs`): it
+//! may use nothing but the standard library.
 #![allow(dead_code)]
 
 use std::ffi::{c_char, c_void};
