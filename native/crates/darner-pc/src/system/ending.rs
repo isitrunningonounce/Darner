@@ -115,6 +115,7 @@ fn end_then(why: &str, then: impl FnOnce() + Send + 'static) {
         return;
     }
     tracing::info!("the game ends: {why}");
+    crate::render::streamline::ended_in_good_order();
     // (Not on the thread that asks: the engine may wait for that one while it puts itself aside.)
     let end = move || {
         let routines = lock(&ROUTINES).clone();

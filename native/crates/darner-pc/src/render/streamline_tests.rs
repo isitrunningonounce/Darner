@@ -84,11 +84,22 @@ fn all_of_its_files_have_to_be_there_and_signed() {
 }
 
 #[test]
-fn two_starts_that_ended_early_are_enough() {
+fn an_end_at_its_first_pictures_or_two_before_them_are_enough() {
     assert_eq!(Tries::read("1 2\n"), Tries { starts: 1, pictures: 2 });
     assert_eq!([Tries::read(""), Tries::read("x")], [Tries::default(); 2]);
-    assert!(!Tries { starts: 1, pictures: 1 }.too_many());
-    assert!(Tries { starts: 2, pictures: 0 }.too_many() && Tries { starts: 0, pictures: 2 }.too_many());
+    assert!(!Tries { starts: 1, pictures: 0 }.too_many());
+    assert!(Tries { starts: 2, pictures: 0 }.too_many() && Tries { starts: 0, pictures: 1 }.too_many());
+    // The player's own end is none, and what is on disk says so.
+    let folder = std::env::temp_dir().join(format!("darner-streamline-tries-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    remembers_in(&folder);
+    let kept = || Tries::read(&std::fs::read_to_string(folder.join("streamline-tries.txt")).unwrap());
+    tries(|t| (t.starts, t.pictures) = (1, 1));
+    assert!(kept().too_many());
+    ended_in_good_order();
+    assert_eq!(kept(), Tries::default());
+    *held(&TRIES) = None;
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[test]

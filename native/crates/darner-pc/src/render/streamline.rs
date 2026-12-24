@@ -95,7 +95,7 @@ fn stays_out(s: &Start) -> Option<&'static str> {
         (auto && s.card == Arch::Other, "this card is not known to have DLSS frame generation"),
         (auto && s.card == Arch::Ada && s.unlocker, "more than 2x on an RTX 40 does not work through Streamline"),
         (auto && s.warp, "Frame Warp is on, which does not work with Streamline here"),
-        (auto && s.unfinished, "the last starts with Streamline ended early. Choose Streamline by name to try it again"),
+        (auto && s.unfinished, "the last start with Streamline ended early. Choose Streamline by name to try it again"),
     ]
     .into_iter()
     .find_map(|(is, why)| is.then_some(why))
@@ -127,8 +127,10 @@ fn folders() -> Vec<PathBuf> {
 
 // ---- Starts that ended early --------------------------------------------------------------------------------------------------------------
 
-/// So many one after the other, and "auto" does without.
+/// So many starts one after the other that did not come to [`ENOUGH`] presents, and "auto" does without.
 const EARLY: u32 = 2;
+/// The same for its first generated pictures. (Once is enough: whoever comes to them has waited for the world to load, and would again.)
+const EARLY_PICTURES: u32 = 1;
 
 /// Counted on disk before a step and struck out after it went well, so that a step the process does not survive is known the next time.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -146,7 +148,7 @@ impl Tries {
     }
 
     fn too_many(self) -> bool {
-        self.starts.max(self.pictures) >= EARLY
+        self.starts >= EARLY || self.pictures >= EARLY_PICTURES
     }
 }
 
@@ -157,6 +159,11 @@ pub(crate) fn remembers_in(folder: &Path) {
     let file = folder.join("streamline-tries.txt");
     let tries = std::fs::read_to_string(&file).map(|text| Tries::read(&text)).unwrap_or_default();
     *held(&TRIES) = Some((file, tries));
+}
+
+/// The player ends the game: however soon that is, nothing went wrong.
+pub(crate) fn ended_in_good_order() {
+    tries(|t| *t = Tries::default());
 }
 
 fn tries(change: impl FnOnce(&mut Tries)) {
