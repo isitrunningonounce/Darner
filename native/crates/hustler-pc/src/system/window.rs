@@ -232,6 +232,7 @@ extern "system" fn create(
         *lock(&SCREEN) = its_screen(window);
         WINDOW.store(window as isize, Release);
         super::comfort::dress(window);
+        super::iconed(window);
         tracing::info!("window: {w}x{h} at {},{} for pictures of {width}x{height}; {}", at.left, at.top, if whole { "it covers its screen" } else { "an ordinary one" });
     }
     window

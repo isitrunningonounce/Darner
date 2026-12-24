@@ -249,6 +249,7 @@ fn make() -> Option<HWND> {
         let at = [(r.left + r.right - size[0]) / 2, (r.top + r.bottom - size[1]) / 2];
         SetWindowPos(window, null_mut(), at[0], at[1], 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         WINDOW.store(window as isize, Release);
+        crate::system::iconed(window);
         show(window);
         ShowWindow(window, SW_SHOW);
         SetForegroundWindow(window);

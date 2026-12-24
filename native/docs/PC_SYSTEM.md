@@ -274,6 +274,7 @@ window is open or somebody holds its title or an edge. So none of the ways to su
 thread that it goes on.
 
 Its title bar is as dark as Windows' own, or as `dark_title` says; the screen stays on while the game runs unless `keep_awake` is off (`system/comfort.rs`).
+Its icon is made from the pictures in the game's folder (`system/icon.rs`).
 
 Before the game's window there may be a small one, while graphics programs are compiled (PC_RENDER.md, "Pipelines before play"). It stays until the game's
 is in front.
