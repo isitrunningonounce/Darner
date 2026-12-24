@@ -70,6 +70,32 @@ pub(crate) fn storage_for(storage: PathBuf) -> Result<(PathBuf, Option<PathBuf>)
     Ok((storage, Some(data)))
 }
 
+/// The same before a native start, whose program takes the player from `DARNER_PROFILE` and asks nobody itself. `false`: the player closed the
+/// choice and does not want to play. (A classic start after a native one that failed does not ask again.)
+#[cfg(windows)]
+pub(crate) fn before_native(data: &std::path::Path) -> bool {
+    let all = profiles::load(data);
+    if !asks(&all, std::env::var("DARNER_PROFILE").ok().as_deref()) {
+        return true;
+    }
+    // (The screen goes when somebody is chosen: nothing of this process draws over it.)
+    let _screen = LaunchGuard;
+    let Some(profile) = window::launch(data, all) else {
+        println!("profile        none chosen: quitting");
+        return false;
+    };
+    println!("profile        {} ({})", profile.name, profile.id);
+    // SAFETY: the start's own thread, before the game's program is started with this environment.
+    unsafe { std::env::set_var("DARNER_PROFILE", &profile.id) };
+    true
+}
+
+/// Whether the player is asked: there is a choice, and nobody made it (`asked`: `DARNER_PROFILE`).
+fn asks(all: &[Profile], asked: Option<&str>) -> bool {
+    let known = |id: &str| id == profiles::BENCHMARK || all.iter().any(|p| p.id == id);
+    all.len() > 1 && !asked.is_some_and(|id| known(id.trim()))
+}
+
 /// `darner profiles <data>`: the choice alone, for trying the screen.
 pub(crate) fn preview(data: &std::path::Path) -> Result<()> {
     match window::pick(data, profiles::load(data)) {
@@ -1518,6 +1544,16 @@ mod tests {
             },
             data,
         )
+    }
+
+    #[test]
+    fn a_native_start_asks_who_plays_unless_that_is_known() {
+        let (s, data) = state(&["a", "b"]);
+        for (asked, asks_who) in [(None, true), (Some(""), true), (Some("p7"), true), (Some("p2"), false), (Some(" main "), false), (Some("benchmark"), false)] {
+            assert_eq!(asks(&s.profiles, asked), asks_who, "{asked:?}");
+        }
+        assert!(!asks(&s.profiles[..1], None), "nobody to choose from");
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]
