@@ -13,6 +13,9 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::Interface;
 
+#[path = "fsr_files.rs"]
+mod files;
+
 const LIBRARY: &str = "amd_fidelityfx_loader_dx12.dll";
 const UPSCALER: &str = "amd_fidelityfx_upscaler_dx12.dll";
 
@@ -42,6 +45,14 @@ fn with_own(home: &Path, amd: &Path) -> Result<PathBuf, String> {
             let name = entry.file_name();
             if entry.file_type()?.is_file() && !name.to_string_lossy().eq_ignore_ascii_case(UPSCALER) {
                 copy(&entry.path(), &made.join(name))?;
+            }
+        }
+        // (From another of AMD's folders, and of another version it may be.)
+        for entry in std::fs::read_dir(&made)? {
+            let name = entry?.file_name();
+            let text = name.to_string_lossy().to_ascii_lowercase();
+            if text.starts_with("amd_fidelityfx_") && text.ends_with(".dll") && text != UPSCALER && !amd.join(&name).is_file() {
+                std::fs::remove_file(made.join(&name))?;
             }
         }
         copy(&theirs, &made.join(UPSCALER))
@@ -231,18 +242,22 @@ fn versions(fsr: &Library, device: &ID3D12Device) -> Vec<String> {
     names.into_iter().map(text).collect()
 }
 
-/// Gets FSR ready if there is a folder with it: the one `DARNER_FSR_PATH` names, or `fsr` beside the program.
+/// Gets FSR ready if there is a folder with it ([`files`]).
 pub(super) fn install(device: &ID3D12Device) {
-    let named: Option<PathBuf> = std::env::var_os("DARNER_FSR_PATH").filter(|p| !p.is_empty()).map(PathBuf::from);
-    let beside = || std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("fsr")));
-    // (A folder somebody names is taken as it is.)
-    let own = OWN.load(Relaxed) && named.is_none();
-    let Some(mut folder) = named.or_else(beside).filter(|f| f.join(LIBRARY).is_file()) else {
-        tracing::info!("FSR: not to be had: there is no {LIBRARY} in the folder fsr beside the program, or in DARNER_FSR_PATH");
-        return;
+    let home = files::home();
+    let mut folder = match files::first(&files::places(home.as_deref())) {
+        Ok((folder, passed)) => {
+            if !passed.is_empty() {
+                tracing::info!("FSR: from {}; not from {passed}", folder.display());
+            }
+            folder
+        }
+        Err(looked) => {
+            tracing::info!("FSR: not to be had. Looked in {looked}. `darner get-fsr` fetches AMD's files");
+            return;
+        }
     };
-    if own {
-        let home = std::env::var_os("LOCALAPPDATA").filter(|p| !p.is_empty()).map(|p| PathBuf::from(p).join("darner"));
+    if OWN.load(Relaxed) {
         match home.ok_or("there is no folder for it".to_owned()).and_then(|home| with_own(&home, &folder)) {
             Ok(made) => {
                 tracing::info!("FSR: with the player's own upscaler (FSR 4 INT8 model), in {}", made.display());

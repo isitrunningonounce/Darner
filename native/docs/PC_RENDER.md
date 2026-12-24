@@ -787,13 +787,15 @@ list of ours where they stand.
 | `ray_reconstruction` | `DARNER_RR` | DLSS takes the noise out of traced light too (`rr.rs`): `off` if not set |
 | `rr_preset` | `DARNER_RR_PRESET` | the model for that, a letter: the library's own choice if not set |
 | `dlss_preset` | `DARNER_DLSS_PRESET` | DLSS's model, a letter: M if not set, and K at the full size |
-| `fsr4_int8` | `DARNER_FSR4_INT8` | from the next start: FSR with the player's `amd_fidelityfx_upscaler_dx12.dll` in `%LOCALAPPDATA%\darner\fsr4-int8`, in a copy of AMD's folder; not with `DARNER_FSR_PATH` |
+| `fsr4_int8` | `DARNER_FSR4_INT8` | from the next start: FSR with the player's `amd_fidelityfx_upscaler_dx12.dll` in `fsr4-int8` in the Darner folder (`DARNER_HOME`, else `%LOCALAPPDATA%\darner`), in a copy of AMD's folder, whichever of those below that is |
 | `upscaler_sharpening` | `DARNER_SHARPENING` | how much the picture is sharpened after it (`sharpen.rs`), 0 to 1: 0.2 if not set. Nothing with the engine's own |
 | `upscaler_sharpener` | `DARNER_SHARPENER` | with what after DLSS: `rcas` or `cas` |
 
 The first two count while the game runs: once a choice has stood for 1.2 s and the world is there, the engine is asked for its frame reset, which makes its
-targets anew; the log says `upscaler: from now on ...` when it did. `DARNER_DLSS_PATH`, or the folder `dlss` beside the program, has `nvngx_dlss.dll`. `DARNER_FSR_PATH`, or the folder `fsr`, has AMD's `amd_fidelityfx_loader_dx12.dll` and
-`amd_fidelityfx_upscaler_dx12.dll` (`fsr.rs`). AMD's library records with the older kind of barriers, so what it reads leaves home for
+targets anew; the log says `upscaler: from now on ...` when it did. `DARNER_DLSS_PATH`, or the folder `dlss` beside the program, has `nvngx_dlss.dll`. AMD's `amd_fidelityfx_loader_dx12.dll` and
+`amd_fidelityfx_upscaler_dx12.dll` are taken from the first folder with both (`fsr_files.rs`): the one `DARNER_FSR_PATH` names, `fsr` beside the program, `fsr` beside
+`darner.exe` (one folder above `native`), and what `darner get-fsr` fetches, `amd-fidelityfx` in the Darner folder, once all three of its files are there. The log names
+the folders it passed by, or, where there is none, all it looked in. AMD's library records with the older kind of barriers, so what it reads leaves home for
 `SHADER_RESOURCE` and what it writes for `UNORDERED_ACCESS`, and all of it is at home again behind it. FSR sharpens by itself, with the same strength.
 
 Ray Reconstruction wants `nvngx_dlssd.dll` beside `nvngx_dlss.dll`. It needs the surfaces' colours, normals and roughness, how far mirrored light

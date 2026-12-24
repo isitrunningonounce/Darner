@@ -791,7 +791,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "fsr4_int8",
         page: Page::Picture,
         label: "FSR 4 INT8 model",
-        about: "FSR with your own amd_fidelityfx_upscaler_dx12.dll from %LOCALAPPDATA%\\darner\\fsr4-int8 in the place of AMD's.",
+        about: "FSR with your own amd_fidelityfx_upscaler_dx12.dll from the folder fsr4-int8 in the Darner folder (%LOCALAPPDATA%\\darner, if you have not moved it) in the place of AMD's.",
         target: Target::Fsr4Int8,
         choices: SWITCH,
         when: When::Start("AMD's library is loaded once, before the game begins"),

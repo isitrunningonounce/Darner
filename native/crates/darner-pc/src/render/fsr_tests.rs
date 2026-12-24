@@ -110,5 +110,17 @@ fn the_player_s_upscaler_takes_the_place_of_amd_s_in_a_copy() {
         assert_eq!([LIBRARY, UPSCALER].map(|n| std::fs::read_to_string(made.join(n)).unwrap()), ["loader", theirs]);
     }
     assert_eq!(std::fs::read_to_string(amd.join(UPSCALER)).unwrap(), "amd's");
+    // From another folder of AMD's: nothing of the first one's stays. And from the copy itself, which stays as it is.
+    let (other, made) = (root.join("other"), home.join("amd-fidelityfx-int8"));
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join(LIBRARY), "another").unwrap();
+    std::fs::write(amd.join("amd_fidelityfx_more_dx12.dll"), "more").unwrap();
+    with_own(&home, &amd).unwrap();
+    assert!(made.join("amd_fidelityfx_more_dx12.dll").is_file());
+    for from in [&other, &made] {
+        assert_eq!(with_own(&home, from).unwrap(), made);
+        assert_eq!([LIBRARY, UPSCALER].map(|n| std::fs::read_to_string(made.join(n)).unwrap()), ["another", "own 2"]);
+        assert!(!made.join("amd_fidelityfx_more_dx12.dll").exists());
+    }
     std::fs::remove_dir_all(&root).unwrap();
 }
