@@ -1,6 +1,8 @@
 //! What is known without the model, and our passes around it on the card.
 use super::super::testgpu::{Gpu, committed};
 use super::*;
+use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::Graphics::Dxgi::IDXGISwapChain3;
 
 const SIZE: [u32; 2] = [64, 32];
 
@@ -204,23 +206,104 @@ fn darner_s_file_holds_for_a_while() {
     let vectors = written(&gpu.device, work, DXGI_FORMAT_R16G16_FLOAT).unwrap();
     let said = Said { render: work, vectors_size: work, vectors_scale: [1.0; 2], jitter: [0.0; 2], reset: true, planes: [0.1, 1000.0], fov: 1.0, inverted: true, vectors_jittered: false };
     let mut inputs = Inputs { copies: Arc::new(Copies { depth, vectors, of: Default::default() }), said };
+    let mut shown = std::env::var_os("HUSTLER_NR_WINDOW").map(|_| Shown::new(&gpu, work));
     let begun = Instant::now();
     let mut n = 0;
     while begun.elapsed().as_secs() < seconds {
         let mut done = Err(String::new());
-        // SAFETY: an open list; all live until it has run.
-        gpu.run(|l| unsafe {
+        let mut record = |l: &ID3D12GraphicsCommandList7| unsafe {
             turn(l, &[&out], Lie::Home, Lie::Written);
             done = feature.evaluate(l, &pictures[n % pictures.len()], &out, work, &inputs, n == 0);
             turn(l, &[&out], Lie::Written, Lie::Home);
-        });
+        };
+        match &mut shown {
+            Some(shown) => shown.picture(&gpu, &out, record),
+            // (An open list; all live until it has run.)
+            None => gpu.run(&mut record),
+        }
         done.unwrap_or_else(|e| panic!("picture {n}, after {:?}: {e}", begun.elapsed()));
         // SAFETY: a plain question.
         unsafe { gpu.device.GetDeviceRemovedReason() }.unwrap_or_else(|e| panic!("the device is lost at picture {n}, after {:?}: {e}", begun.elapsed()));
         inputs.said.reset = false;
         n += 1;
     }
+    if let Some(shown) = &mut shown {
+        shown.end();
+    }
     let (before, after) = (read(&gpu, &pictures[(n - 1) % pictures.len()], work), read(&gpu, &out, work));
     println!("{n} pictures in {:?}; the last is changed by up to {} of 255", begun.elapsed(), apart(&before, &after, 8));
     assert!(after.iter().any(|&t| t & 0xff_ffff != 0), "the picture is black");
+}
+
+/// A window that shows each picture, with three on their way at once, as the game's has them.
+struct Shown {
+    swap: IDXGISwapChain3,
+    fence: ID3D12Fence,
+    frames: Vec<(ID3D12CommandAllocator, ID3D12GraphicsCommandList7, u64)>,
+    n: u64,
+}
+
+impl Shown {
+    fn new(gpu: &Gpu, [width, height]: [u32; 2]) -> Shown {
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE};
+        use windows::Win32::Graphics::Dxgi::*;
+        // SAFETY: plain creations, for a window of ours.
+        unsafe {
+            let class = windows::core::w!("STATIC");
+            let window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, class, class, WS_POPUP | WS_VISIBLE, 40, 40, 640, 360, None, None, None, None).expect("a window");
+            let factory: IDXGIFactory5 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).expect("DXGI");
+            let desc = DXGI_SWAP_CHAIN_DESC1 {
+                Width: width,
+                Height: height,
+                Format: PROXY,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                BufferCount: 3,
+                SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                Flags: DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING.0 as u32,
+                ..Default::default()
+            };
+            let swap = factory.CreateSwapChainForHwnd(&gpu.queue, window, &desc, None, None).expect("its buffers").cast().expect("its buffers");
+            let frame = |_| {
+                let of: ID3D12CommandAllocator = gpu.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).expect("an allocator");
+                let list: ID3D12GraphicsCommandList7 = gpu.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &of, None).expect("a list");
+                list.Close().expect("a list closes");
+                (of, list, 0)
+            };
+            Shown { swap, fence: gpu.device.CreateFence(0, D3D12_FENCE_FLAG_NONE).expect("a fence"), frames: (0..3).map(frame).collect(), n: 0 }
+        }
+    }
+
+    fn picture(&mut self, gpu: &Gpu, out: &ID3D12Resource, record: impl FnOnce(&ID3D12GraphicsCommandList7)) {
+        use windows::Win32::Graphics::Dxgi::DXGI_PRESENT_ALLOW_TEARING;
+        let at = (self.n % 3) as usize;
+        self.n += 1;
+        let (of, list, last) = &mut self.frames[at];
+        // SAFETY: the list has run before it is written anew; the window's buffer goes back to how a present wants it.
+        unsafe {
+            self.fence.SetEventOnCompletion(*last, Default::default()).expect("a wait");
+            of.Reset().expect("the allocator");
+            list.Reset(&*of, None).expect("the list");
+            record(list);
+            let buffer: ID3D12Resource = self.swap.GetBuffer(self.swap.GetCurrentBackBufferIndex()).expect("a buffer");
+            let change = |before, after| {
+                let change = D3D12_RESOURCE_TRANSITION_BARRIER { pResource: std::mem::transmute_copy(&buffer), Subresource: 0, StateBefore: before, StateAfter: after };
+                list.ResourceBarrier(&[D3D12_RESOURCE_BARRIER { Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION, Anonymous: D3D12_RESOURCE_BARRIER_0 { Transition: std::mem::ManuallyDrop::new(change) }, ..Default::default() }]);
+            };
+            change(D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
+            let whole = |r: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION { pResource: std::mem::transmute_copy(r), Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 } };
+            list.CopyTextureRegion(&whole(&buffer), 0, 0, 0, &whole(out), None);
+            change(D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT);
+            list.Close().expect("the list closes");
+            gpu.queue.ExecuteCommandLists(&[Some(list.cast().expect("a list"))]);
+            self.swap.Present(0, DXGI_PRESENT_ALLOW_TEARING).ok().expect("a present");
+            gpu.queue.Signal(&self.fence, self.n).expect("a signal");
+            *last = self.n;
+        }
+    }
+
+    fn end(&mut self) {
+        // SAFETY: a plain wait.
+        unsafe { self.fence.SetEventOnCompletion(self.n, Default::default()) }.expect("a wait");
+    }
 }
