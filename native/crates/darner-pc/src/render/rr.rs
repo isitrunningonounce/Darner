@@ -96,6 +96,18 @@ pub(super) unsafe fn filters_off(base: usize) {
     if all {
         FILTERS.store(OFF, Relaxed);
     }
+    // (What builds on them wants them all, as in Classic.)
+    let mut raw = all;
+    for p in build.raw_reflections {
+        // SAFETY: as above.
+        if let Err(e) = unsafe { darner_loader::patch(base + p.rva, p.expect, p.write) } {
+            raw = false;
+            tracing::warn!("Ray Reconstruction: the engine's stays ({} at +{:#x}): {e}", p.name, p.rva);
+        }
+    }
+    if raw {
+        tracing::info!("Ray Reconstruction: the engine's reflections: a ray for each pixel as far as its budget goes, none of screen space, nothing of earlier frames");
+    }
 }
 
 // ---- What it does now ----------------------------------------------------------------------------------------------------------------------

@@ -31,7 +31,13 @@ pub struct KnownBuild {
     pub denoiser_filters: &'static [CodePatch],
     /// Temporal reflection and GI history, disabled only by DARNER_TITLE_DENOISERS=0.
     pub denoiser_histories: &'static [CodePatch],
+    /// What else DLSS Ray Reconstruction wants of the reflections: a ray for each pixel, none of screen space, nothing of earlier frames.
+    pub raw_reflections: &'static [CodePatch],
 }
+
+/// Three numbers of a reflections preset: one ray for four pixels, and one for each.
+const HALF_GRID: &[u8] = &[1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+const FULL_GRID: &[u8] = &[0; 12];
 
 /// Builds for which we have checked denoiser offsets.
 pub const KNOWN_BUILDS: &[KnownBuild] = &[KnownBuild {
@@ -84,6 +90,23 @@ pub const KNOWN_BUILDS: &[KnownBuild] = &[KnownBuild {
             write: &[0x0f, 0x1f, 0x00],
         },
     ],
+    raw_reflections: &[
+        CodePatch {
+            name: "reflections: nothing of earlier frames",
+            rva: 0x22_af09,
+            expect: &[0x0f, 0x84, 0x03, 0x01, 0x00, 0x00],
+            write: &[0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00],
+        },
+        CodePatch { name: "reflections: a ray for each pixel", rva: 0x6b4_d780, expect: HALF_GRID, write: FULL_GRID },
+        CodePatch { name: "reflections: a ray for each pixel (second)", rva: 0x6b4_d880, expect: HALF_GRID, write: FULL_GRID },
+        CodePatch { name: "reflections: a ray for each pixel (third)", rva: 0x6b4_d980, expect: HALF_GRID, write: FULL_GRID },
+        CodePatch {
+            name: "reflections: none of screen space",
+            rva: 0x359_2879,
+            expect: &[0x0f, 0x93, 0xc0],
+            write: &[0xb0, 0x00, 0x90],
+        },
+    ],
 }];
 
 /// Looks up a build by the BLAKE3 hash of its executable.
@@ -100,7 +123,7 @@ mod tests {
     #[test]
     fn denoiser_patches_match_lengths() {
         for build in KNOWN_BUILDS {
-            for patch in build.denoiser_filters.iter().chain(build.denoiser_histories) {
+            for patch in build.denoiser_filters.iter().chain(build.denoiser_histories).chain(build.raw_reflections) {
                 assert!(!patch.write.is_empty(), "{}", patch.name);
                 assert_eq!(patch.expect.len(), patch.write.len(), "{}", patch.name);
             }
