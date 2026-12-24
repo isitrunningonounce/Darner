@@ -29,6 +29,7 @@ use super::Pane;
 use super::figures::Figures;
 use super::page::Colour;
 use crate::render::figures::{Counted, Kept, Made};
+use crate::render::rr::State;
 use crate::render::slow::{KINDS, On};
 use crate::{render, settings};
 use draw::theme;
@@ -145,6 +146,18 @@ fn gigabytes(bytes: u64) -> f64 {
     bytes as f64 / f64::from(1 << 30)
 }
 
+/// What stands behind the upscaler's name of Ray Reconstruction, and whether something of it is missing. (The menu says why.)
+fn reconstruction(state: &State) -> (&'static str, bool) {
+    match state {
+        State::Off => ("", false),
+        State::Waits => (" + RR WAITS", false),
+        State::Makes => (" + RR", false),
+        State::Filtered { next: true } => (" + RR (RESTART)", true),
+        State::Filtered { next: false } => (" + RR (FILTERED)", true),
+        State::Not(_) => (", NO RR", true),
+    }
+}
+
 impl Facts {
     fn stats(&self, look: &Look) -> Stats {
         let n = &self.numbers;
@@ -174,9 +187,10 @@ impl Facts {
             let mut rows = Vec::new();
             rows.extend(self.made.upscaler.map(|(_, drawn)| metric("SCENE", size(drawn), theme::TEXT)));
             rows.push(metric("OUTPUT", size(self.size) + if self.made.hdr { "  HDR" } else { "" }, theme::TEXT));
+            let (rays, missing) = reconstruction(&self.made.reconstruction);
             rows.push(match self.made.upscaler {
-                Some((name, _)) => metric("UPSCALER", name.to_uppercase(), theme::CYAN),
-                None => metric("UPSCALER", "TITLE'S OWN".into(), theme::MUTED),
+                Some((name, _)) => metric("UPSCALER", name.to_uppercase() + rays, if missing { theme::AMBER } else { theme::CYAN }),
+                None => metric("UPSCALER", "TITLE'S OWN".to_owned() + rays, if missing { theme::AMBER } else { theme::MUTED }),
             });
             rows.push(metric("REFLEX", ["OFF", "ON", "ON + BOOST"][usize::from(self.made.reflex.min(2))].into(), on(self.made.reflex > 0)));
             rows.push(if self.made.rays { strong("RAY TRACING", "HARDWARE (DXR)".into(), theme::PINK) } else { metric("RAY TRACING", "OFF".into(), theme::MUTED) });

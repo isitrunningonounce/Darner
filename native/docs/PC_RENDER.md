@@ -798,10 +798,13 @@ targets anew; the log says `upscaler: from now on ...` when it did. `DARNER_DLSS
 the folders it passed by, or, where there is none, all it looked in. AMD's library records with the older kind of barriers, so what it reads leaves home for
 `SHADER_RESOURCE` and what it writes for `UNORDERED_ACCESS`, and all of it is at home again behind it. FSR sharpens by itself, with the same strength.
 
-Ray Reconstruction wants `nvngx_dlssd.dll` beside `nvngx_dlss.dll`. It needs the surfaces' colours, normals and roughness, how far mirrored light
+Ray Reconstruction wants `nvngx_dlssd.dll` beside `nvngx_dlss.dll`. Older fetches of `darner get-dlss` lack it; the driver may have models of its own instead. If the
+library has none and no folder has the file, the log and F1 say that it is missing. It needs the surfaces' colours, normals and roughness, how far mirrored light
 went, and the camera; all of those are the engine's, found by the formats of its targets and by a few of its programs. What is not found is said once
 (`Ray Reconstruction: a picture without it`), and DLSS makes that picture alone. It can be switched while the game runs, but the engine's own two
 filters of mirrored light are only left off if it is on at the start; without it their work is then missing until the next start.
+What it does now stands beside its row in F1, with the reason if it does nothing (`rr::state`), and short behind the upscaler's name in F3: `+ RR`,
+`+ RR (RESTART)` (switched on during play, so the engine's filters run too), `NO RR`.
 
 ## Frame Warp
 

@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use windows::Win32::Graphics::Dxgi::*;
 
 use super::slow::{self, KINDS};
-use super::{card, frames, handles, hdr, hooks, reflex, upscaler};
+use super::{card, frames, handles, hdr, hooks, reflex, rr, upscaler};
 
 /// Counted since the start.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -33,11 +33,12 @@ pub(crate) struct Made {
     /// 0: off, 1: on, 2: with the card at its highest clock.
     pub(crate) reflex: u8,
     pub(crate) rays: bool,
+    pub(crate) reconstruction: rr::State,
 }
 
 /// For a picture of this size.
 pub(crate) fn made(size: [u32; 2]) -> Made {
-    Made { upscaler: upscaler::draws_for(size), hdr: hdr::on(), reflex: reflex::now(), rays: hooks::rays() }
+    Made { upscaler: upscaler::draws_for(size), hdr: hdr::on(), reflex: reflex::now(), rays: hooks::rays(), reconstruction: rr::state() }
 }
 
 /// Bytes of the card's memory by what they are for.

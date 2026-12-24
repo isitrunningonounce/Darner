@@ -10,7 +10,7 @@
 //! Recorders tell of those ([`targets`], [`Recorder::tell_of_rays`]); [`find`] takes what fits the picture that is to be made. Something missing
 //! is said once, and DLSS makes the picture without it. From Darner's `dlss/rr.rs`, `rr/hit.rs`, `rr/convert.rs` (GPL-3.0-or-later).
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
@@ -31,7 +31,10 @@ static GIVEN_UP: AtomicBool = AtomicBool::new(false);
 
 /// The player wants it, or not any more.
 pub(crate) fn ask(on: bool) {
-    ASKED.store(on, Relaxed);
+    if ASKED.swap(on, Relaxed) != on {
+        // (How it went the last time it was on says nothing of this time.)
+        *held(&LAST) = None;
+    }
 }
 
 static MODEL: AtomicU32 = AtomicU32::new(0);
@@ -45,14 +48,25 @@ pub(super) fn model() -> u32 {
     MODEL.load(Relaxed)
 }
 
-/// Whether the library has it for this card (`why`: what it says otherwise).
-pub(super) fn offered(there: bool, why: &str) {
-    THERE.store(there, Relaxed);
-    if there {
-        tracing::info!("Ray Reconstruction: to be had");
-    } else {
-        tracing::info!("Ray Reconstruction: not to be had ({why})");
+/// Whether it is to be had, or why not, by what the library says: that it has it, that it wants another driver, and how it began. `file`: some folder
+/// has its file; without one the library may still have it, from the driver, so that only counts where it has not.
+pub(super) fn answer([there, driver, began]: [Option<u32>; 3], file: bool) -> Result<(), String> {
+    match (there, driver) {
+        (Some(1), _) => Ok(()),
+        (_, Some(1)) => Err("it needs a newer driver".into()),
+        _ if !file => Err(format!("{} is missing: `darner get-dlss` fetches it", super::nvidia_files::RAYS)),
+        _ => Err(format!("another driver wanted: {driver:?}, the library's answer: {began:x?}")),
     }
+}
+
+/// Whether the library has it for this card, or why not.
+pub(super) fn offered(there: Result<(), String>) {
+    match &there {
+        Ok(()) => tracing::info!("Ray Reconstruction: to be had"),
+        Err(why) => tracing::info!("Ray Reconstruction: not to be had ({why})"),
+    }
+    THERE.store(there.is_ok(), Relaxed);
+    *held(&NOT_THERE) = there.err();
 }
 
 /// Whether it is to make the pictures.
@@ -66,13 +80,117 @@ pub(super) fn on() -> bool {
 /// # Safety
 /// The program of this build is mapped at `base` and nothing of it runs yet.
 pub(super) unsafe fn filters_off(base: usize) {
+    FILTERS.store(STAY, Relaxed);
     let Some(build) = darner_game::identify(crate::title::BUILD) else { return };
+    let mut all = true;
     for p in build.denoiser_filters {
         // SAFETY: by contract; the bytes are compared.
         match unsafe { darner_loader::patch(base + p.rva, p.expect, p.write) } {
             Ok(()) => tracing::info!("Ray Reconstruction: the engine's {}", p.name),
-            Err(e) => tracing::warn!("Ray Reconstruction: the engine's filter stays ({} at +{:#x}): {e}", p.name, p.rva),
+            Err(e) => {
+                all = false;
+                tracing::warn!("Ray Reconstruction: the engine's filter stays ({} at +{:#x}): {e}", p.name, p.rva);
+            }
         }
+    }
+    if all {
+        FILTERS.store(OFF, Relaxed);
+    }
+}
+
+// ---- What it does now ----------------------------------------------------------------------------------------------------------------------
+
+/// The engine's own filters for mirrored light in this run: nobody has touched them, they are off, or they could not be turned off.
+static FILTERS: AtomicU8 = AtomicU8::new(0);
+const OFF: u8 = 1;
+const STAY: u8 = 2;
+/// Why the library does not have it.
+static NOT_THERE: Mutex<Option<String>> = Mutex::new(None);
+/// How the last picture went that it was to make: made, or why not. Nothing: there was none since the player asked.
+static LAST: Mutex<Option<Result<(), String>>> = Mutex::new(None);
+
+/// What it does now.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) enum State {
+    #[default]
+    Off,
+    /// It is to make the next picture.
+    Waits,
+    Makes,
+    /// It makes the pictures of what the engine's own filters have smoothed. `next`: they are off from the next start on.
+    Filtered { next: bool },
+    /// It does not, and why.
+    Not(String),
+}
+
+/// All that [`State`] comes from.
+struct Known {
+    asked: bool,
+    given_up: bool,
+    /// DLSS makes the engine's picture as large as the screen.
+    dlss: bool,
+    /// The library has it, or why not.
+    there: Result<(), String>,
+    /// Ray tracing is on.
+    rays: bool,
+    filters: u8,
+    last: Option<Result<(), String>>,
+}
+
+impl State {
+    fn of(k: Known) -> State {
+        if !k.asked {
+            return State::Off;
+        }
+        if !k.dlss {
+            return State::Not("DLSS is not the upscaler".into());
+        }
+        if let Err(why) = k.there {
+            return State::Not(why);
+        }
+        match k.last {
+            Some(Err(why)) if k.given_up => State::Not(format!("given up until the next start: {why}")),
+            _ if k.given_up => State::Not("given up until the next start".into()),
+            Some(Ok(())) if k.filters == OFF => State::Makes,
+            Some(Ok(())) => State::Filtered { next: k.filters != STAY },
+            // (What it lacks then is missing because of that.)
+            _ if !k.rays => State::Not("ray tracing is off".into()),
+            Some(Err(why)) => State::Not(why),
+            None => State::Waits,
+        }
+    }
+}
+
+/// Whether the library has it, or why not.
+pub(super) fn there() -> Result<(), String> {
+    if THERE.load(Relaxed) { Ok(()) } else { Err(held(&NOT_THERE).clone().unwrap_or_else(|| "DLSS is not there".into())) }
+}
+
+pub(crate) fn state() -> State {
+    State::of(Known {
+        asked: ASKED.load(Relaxed),
+        given_up: GIVEN_UP.load(Relaxed),
+        dlss: super::upscaler::is_dlss(),
+        there: there(),
+        rays: super::hooks::rays(),
+        filters: FILTERS.load(Relaxed),
+        last: held(&LAST).clone(),
+    })
+}
+
+/// The same in words, for the menu.
+pub(crate) fn status() -> String {
+    said(&state())
+}
+
+fn said(state: &State) -> String {
+    match state {
+        State::Off => "Ray Reconstruction is off".into(),
+        State::Waits => "Ray Reconstruction: on, waits for the next picture".into(),
+        State::Makes => "Ray Reconstruction: makes the pictures now".into(),
+        State::Filtered { next: true } => "Ray Reconstruction: on, complete from the next start: until then the game's own filters run too".into(),
+        State::Filtered { next: false } => "Ray Reconstruction: on, but the game's own filters could not be turned off".into(),
+        State::Not(why) => format!("No Ray Reconstruction: {why}"),
     }
 }
 
@@ -348,6 +466,7 @@ pub(super) fn find(r: &Renderer, wanted: &Wanted) -> Option<Found> {
 }
 
 fn without(why: &str) {
+    *held(&LAST) = Some(Err(why.to_owned()));
     static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let mut said = held(&SAID);
     if said.len() < 20 && !said.iter().any(|s| s == why) {
@@ -358,6 +477,7 @@ fn without(why: &str) {
 
 /// It made a picture.
 pub(super) fn made() {
+    *held(&LAST) = Some(Ok(()));
     FAILED.store(0, Relaxed);
     if USED.fetch_add(1, Relaxed) == 0 {
         tracing::info!("Ray Reconstruction: makes the pictures now");

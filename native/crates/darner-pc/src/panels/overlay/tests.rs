@@ -14,7 +14,7 @@ fn facts() -> Facts {
         size: [2560, 1440],
         model: "Xbox Series X",
         build: "v2026.12.23.01",
-        made: Made { upscaler: Some(("DLSS", [1704, 960])), hdr: true, reflex: 1, rays: true },
+        made: Made { upscaler: Some(("DLSS", [1704, 960])), hdr: true, reflex: 1, rays: true, reconstruction: State::Off },
         each: Some(Each { draws: 5312.0, late: 0.0, held }),
         pipelines: 8421,
         card: Some([[gb(8.6), gb(11.0)], [gb(0.7), gb(15.6)]]),
@@ -34,6 +34,28 @@ fn values(rows: &[Row]) -> Vec<(&str, &str)> {
 #[test]
 fn f3_shows_all_or_nothing() {
     assert_eq!([0, 1, 2].map(shown_or_not), [2, 0, 0]);
+}
+
+#[test]
+fn the_upscaler_s_line_says_what_ray_reconstruction_does() {
+    let mut facts = facts();
+    let mut line = |state, upscaler| {
+        (facts.made.reconstruction, facts.made.upscaler) = (state, upscaler);
+        let rows = facts.stats(&Look::default()).rows;
+        rows.iter().find_map(|r| if let Row::Metric { label: "UPSCALER", value, colour, .. } = r { Some((value.clone(), *colour == theme::AMBER)) } else { None }).unwrap()
+    };
+    let dlss = Some(("DLSS", [1704, 960]));
+    for (state, want) in [
+        (State::Off, ("DLSS", false)),
+        (State::Waits, ("DLSS + RR WAITS", false)),
+        (State::Makes, ("DLSS + RR", false)),
+        (State::Filtered { next: true }, ("DLSS + RR (RESTART)", true)),
+        (State::Filtered { next: false }, ("DLSS + RR (FILTERED)", true)),
+        (State::Not("ray tracing is off".into()), ("DLSS, NO RR", true)),
+    ] {
+        assert_eq!(line(state, dlss), (want.0.to_owned(), want.1));
+    }
+    assert_eq!(line(State::Not("DLSS is not the upscaler".into()), None), ("TITLE'S OWN, NO RR".to_owned(), true));
 }
 
 #[test]

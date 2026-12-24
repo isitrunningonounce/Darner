@@ -3460,6 +3460,9 @@ fn view(s: &State) -> View {
                     notes.push(t("look.fg_backend.unlocker").to_owned());
                 }
             }
+            if o.key == "ray_reconstruction" {
+                notes.push(format!("\t{}", crate::render::rr::status()));
+            }
             if o.key == "native_mouse" && !mouse::live_enabled() {
                 notes.push(t("look.native_mouse.needs_mnk").to_owned());
             }

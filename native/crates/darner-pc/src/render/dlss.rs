@@ -197,7 +197,7 @@ pub(super) fn prepare(device: &ID3D12Device, models: &[std::path::PathBuf]) -> R
     if there != Some(1) {
         return Err(format!("this card or driver has none ({why:x?})"));
     }
-    rr::offered(rays[0] == Some(1), &format!("another driver wanted: {:?}, the library's answer: {:x?}", rays[1], rays[2]));
+    rr::offered(rr::answer(rays, models.iter().any(|m| m.join(super::nvidia_files::RAYS).is_file())));
     let _ = NGX.set(ngx);
     super::generate::offered(generates);
     Ok(path)
@@ -711,6 +711,16 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the library says with the models of one folder, `DARNER_TEST_MODELS`. (It begins once in a program, so this is one for by hand.)
+    #[test]
+    #[ignore = "asks NVIDIA's library about a folder"]
+    fn what_the_library_has_with_a_folder() {
+        let folder = std::path::PathBuf::from(std::env::var_os("DARNER_TEST_MODELS").expect("DARNER_TEST_MODELS names a folder"));
+        let gpu = super::super::testgpu::Gpu::get().expect("a card");
+        println!("{folder:?}: {:?}", prepare(&gpu.device, &[folder.clone()]));
+        println!("{:?}", rr::there());
+    }
 
     #[test]
     fn places_within_a_pixel_are_as_many_as_the_guide_says() {

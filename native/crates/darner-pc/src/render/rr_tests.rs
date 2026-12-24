@@ -44,6 +44,37 @@ fn a_camera_is_known_by_its_constants() {
     assert_eq!(View::of(&[0; VIEW]), None);
 }
 
+#[test]
+fn it_says_what_it_does_and_why_it_does_nothing() {
+    let good = || Known { asked: true, given_up: false, dlss: true, there: Ok(()), rays: true, filters: OFF, last: Some(Ok(())) };
+    let not = |why: &str| Some(Err(why.to_owned()));
+    let gone = "the engine's camera is not found";
+    let refused = [Some(0), Some(0), Some(0xbad0_0004)];
+    // (The library may have it without a file in our folders: then nothing is said of the file. To have it is not to run.)
+    let has = [Some(1), Some(0), Some(1)];
+    assert_eq!([answer(has, false), answer(has, true)], [Ok(()), Ok(())]);
+    for (known, want) in [
+        (Known { asked: false, ..good() }, "Ray Reconstruction is off"),
+        (good(), "Ray Reconstruction: makes the pictures now"),
+        (Known { last: None, ..good() }, "Ray Reconstruction: on, waits for the next picture"),
+        (Known { there: answer(has, false), last: None, ..good() }, "Ray Reconstruction: on, waits for the next picture"),
+        // (Switched on during play; and where the engine's code was not what was expected.)
+        (Known { filters: 0, ..good() }, "Ray Reconstruction: on, complete from the next start: until then the game's own filters run too"),
+        (Known { filters: STAY, ..good() }, "Ray Reconstruction: on, but the game's own filters could not be turned off"),
+        (Known { dlss: false, ..good() }, "No Ray Reconstruction: DLSS is not the upscaler"),
+        (Known { there: answer(refused, false), last: None, ..good() }, "No Ray Reconstruction: nvngx_dlssd.dll is missing: `darner get-dlss` fetches it"),
+        (Known { there: answer([Some(0), Some(1), None], false), last: None, ..good() }, "No Ray Reconstruction: it needs a newer driver"),
+        (Known { there: answer(refused, true), last: None, ..good() }, "No Ray Reconstruction: another driver wanted: Some(0), the library's answer: Some(bad00004)"),
+        (Known { last: not(gone), ..good() }, "No Ray Reconstruction: the engine's camera is not found"),
+        (Known { rays: false, last: not(gone), ..good() }, "No Ray Reconstruction: ray tracing is off"),
+        (Known { given_up: true, last: not("the library refuses a picture (0x1)"), ..good() }, "No Ray Reconstruction: given up until the next start: the library refuses a picture (0x1)"),
+        // (It was switched off and on again since.)
+        (Known { given_up: true, last: None, ..good() }, "No Ray Reconstruction: given up until the next start"),
+    ] {
+        assert_eq!(said(&State::of(known)), want);
+    }
+}
+
 /// Textures as the engine has them; `flags`: a target, depth, written by shaders.
 fn made(all: &Textures, object: usize, [width, height]: [u32; 2], format: u32, flags: u32) -> Arc<Tex> {
     all.of(object, &[3, 0, 0, 0, width, 0, height, 1 | 1 << 16, format, 1, 0, 0, flags, 0]).unwrap()

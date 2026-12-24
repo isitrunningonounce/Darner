@@ -120,6 +120,12 @@ pub(crate) fn who() -> Who {
     taken().who
 }
 
+/// Whether that is DLSS; before the engine asks: whether it would be.
+pub(super) fn is_dlss() -> bool {
+    let taken = *held(&TAKEN);
+    taken.unwrap_or_else(asked).who == Who::Dlss
+}
+
 /// Which one in the place of the engine's own it has, and the size it draws in for a picture so large (none: its own, or nobody has asked yet).
 pub(super) fn draws_for([width, height]: [u32; 2]) -> Option<(&'static str, [u32; 2])> {
     let Choice { who, part } = (*held(&TAKEN)).filter(|taken| taken.who != Who::Own)?;
