@@ -65,6 +65,7 @@ use crate::emit::shader::{
     SLOT_TABLES, USER_DATA_SPACE,
 };
 
+mod forms;
 mod guarded;
 mod mesh;
 #[cfg(test)]

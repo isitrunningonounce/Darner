@@ -28,15 +28,15 @@ fn the_bits_are_the_extra_passes_and_none_is_in_the_default() {
 }
 
 /// `main` with one block and a function of each kind of effect.
-struct Kit {
-    m: Module,
-    b: usize,
+pub(in super::super) struct Kit {
+    pub m: Module,
+    pub b: usize,
     pure: V,
     reads: V,
-    writes: V,
+    pub writes: V,
 }
 
-fn kit() -> Kit {
+pub(in super::super) fn kit() -> Kit {
     let mut m = Module::default();
     let i32t = m.int(32);
     let void = m.void();
@@ -121,7 +121,10 @@ pub(in super::super) fn run(m: &Module, inputs: &[u32]) -> Vec<(String, Vec<u64>
                                 Bin::Shl => x << y,
                                 Bin::LShr => x >> y,
                                 Bin::AShr => (signed(bits, x) >> y) as u64,
-                                _ => panic!("no divisions here"),
+                                // (by 0: all ones, as D3D has it)
+                                Bin::UDiv => x.checked_div(y).unwrap_or(u64::MAX),
+                                Bin::URem => x.checked_rem(y).unwrap_or(u64::MAX),
+                                Bin::SDiv => panic!("no division with sign here"),
                             };
                             r & mask(bits)
                         }
@@ -130,6 +133,7 @@ pub(in super::super) fn run(m: &Module, inputs: &[u32]) -> Vec<(String, Vec<u64>
                             let r = match op {
                                 Bin::Add => x + y,
                                 Bin::Sub => x - y,
+                                Bin::SDiv => x / y,
                                 _ => x * y,
                             };
                             u64::from(r.to_bits())
@@ -180,6 +184,8 @@ pub(in super::super) fn run(m: &Module, inputs: &[u32]) -> Vec<(String, Vec<u64>
                         (Cast::Bitcast, _, _) | (Cast::ZExt, _, _) => x,
                         (Cast::SExt, Some(f), Some(t)) => signed(f, x) as u64 & mask(t),
                         (Cast::Trunc, _, Some(t)) => x & mask(t),
+                        (Cast::UiToFp, _, None) => u64::from((x as u32 as f32).to_bits()),
+                        (Cast::FpToUi, None, Some(32)) => u64::from(float(x) as u32),
                         _ => panic!("a cast the generator does not make"),
                     }
                 }

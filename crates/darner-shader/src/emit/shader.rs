@@ -1026,6 +1026,7 @@ impl Shader {
             self.m.optimise_for(passes, wave32, super::host_amd());
             if super::lean() {
                 self.m.optimise_lean(u32::MAX, self.threads.is_some() && self.mesh.is_none());
+                self.m.lean_divide();
             }
             if super::lean() && passes & super::bitcode::opt::NARROW != 0 {
                 self.m.drop_idle_wraps();
