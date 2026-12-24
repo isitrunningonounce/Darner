@@ -11282,8 +11282,10 @@ impl<'a> Lower<'a> {
                 let f = self.s.m.extract(c, r, 0);
                 self.as_int(f)
             }
+            // (With [`super::lean`] as in the ready pack: the number is the title's own, and is not bounded there.)
             RootType::ResourceHeap => match super::shader::view_title_limit() {
                 0 => index,
+                _ if super::lean() => index,
                 limit => {
                     // (`dx.op.binary` UMin, as `Shader::heap_handle` clamps)
                     let end = self.s.m.i32(limit);

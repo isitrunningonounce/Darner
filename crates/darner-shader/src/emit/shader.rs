@@ -875,12 +875,15 @@ impl Shader {
         // a view index past the host heap (`set_view_heap_limit`) reads its null slot instead
         let limit = VIEW_LIMIT.load(std::sync::atomic::Ordering::Relaxed);
         // (as `dx.op.binary` UMin: a compare and select emitted here made the bitcode invalid)
-        let index = if !sampler && limit != 0 {
+        // (With [`super::lean`] as in the ready pack: the slots in the tables' lists are the host's own, and are not bounded there.)
+        let index = if !sampler && (limit == 0 || super::lean()) {
+            index
+        } else if !sampler {
             let null = self.m.i32(limit);
             let i32t = self.t.i32;
             let v = self.op(block, "binary.i32", Attr::ReadNone, i32t, 40, &[index, null]);
             v
-        } else if sampler {
+        } else {
             // A sampler heap has at most 2,048 samplers on any host: an
             // index past that (a number read from memory the host has not
             // got yet) stays inside the largest heap there is.
@@ -890,8 +893,6 @@ impl Shader {
             let i32t = self.t.i32;
             let v = self.op(block, "binary.i32", Attr::ReadNone, i32t, 40, &[index, last]);
             v
-        } else {
-            index
         };
         self.flags |= if sampler {
             flags::SAMPLER_HEAP
