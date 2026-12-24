@@ -274,6 +274,29 @@ pub(super) const STARTS: &[Start] = &[
         ],
         first: Some("DARNER_HAPTICS_GAIN_DB"),
     },
+    Start {
+        key: "ds_speaker",
+        store: Store::Menu,
+        values: &[("both", "look.speaker.both"), ("pad", "look.speaker.pad"), ("0", "look.speaker.main")],
+        first: Some("DARNER_DS_SPEAKER"),
+    },
+    Start {
+        key: "ds_speaker_volume",
+        store: Store::Menu,
+        values: &[
+            ("100", "100%"),
+            ("90", "90%"),
+            ("80", "80%"),
+            ("70", "70%"),
+            ("60", "60%"),
+            ("50", "50%"),
+            ("40", "40%"),
+            ("30", "30%"),
+            ("20", "20%"),
+            ("10", "10%"),
+        ],
+        first: Some("DARNER_DS_SPEAKER_VOLUME"),
+    },
     Start { key: "mfg_unlocker", store: Store::Menu, values: OFF_ON, first: Some("DARNER_MFG_UNLOCKER") },
     // Automatic (nothing kept): `crate::panels::f1::base::gpu::slfg` picks, Streamline on Windows when its files
     // are complete, else Darner's own path. Darner's path is kept as `darner`, not as the
@@ -1218,6 +1241,11 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
         // At once, as in Darner.
         crate::panels::f1::base::modules::gameinput::set_key_stick_menu(value);
         tracing::info!("settings       menu: map_key_speed -> {}", name(o.values[to].1));
+        return;
+    }
+    if matches!(o.key, "ds_speaker" | "ds_speaker_volume") {
+        crate::panels::f1::base::modules::gameinput::set_dualsense_speaker(o.key == "ds_speaker_volume", value);
+        tracing::info!("settings       menu: {} -> {}", o.key, name(o.values[to].1));
         return;
     }
     if o.key == "haptics_gain" {

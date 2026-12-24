@@ -16,7 +16,8 @@
 //! that group's two channels into a ring; a thread of ours plays the ring on
 //! channels 3 and 4 (the actuators) of the controller's 4-channel USB audio
 //! endpoint, "Speakers (DualSense Wireless Controller)", through WASAPI in
-//! shared mode. Channels 1 and 2 (the pad's speaker) stay silent. When the
+//! shared mode. Channel 2, the pad's speaker, has the phone and the police
+//! radio ([`speaker`]); channel 1 stays silent. When the
 //! group has nothing to play the title skips it, and the endpoint plays
 //! silence.
 //!
@@ -30,7 +31,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 
-use crate::playstation;
+use crate::{playstation, speaker};
 
 /// The mixer's per-group output step (title offset) and its first 17 bytes
 /// (`push rsi; push rdi; push rbx; sub rsp, 0xa0; mov rsi, [rcx+0x7b0]`, all
@@ -42,18 +43,18 @@ const OUTPUT_PROLOGUE: [u8; 17] = [
 ];
 /// The mix group manager (a pointer, title offset) and the `PadHaptics`
 /// group's index (u16, a field of the audio engine object at 0x14aa31d00).
-const MANAGER: usize = 0xa92_4088;
+pub(super) const MANAGER: usize = 0xa92_4088;
 const PAD_HAPTICS_ID: usize = 0xaa3_6944;
 /// In the manager: group count (u32) and the groups (pointer).
-const GROUP_COUNT: usize = 0x14;
-const GROUPS: usize = 0x18;
-const GROUP_SIZE: usize = 0x820;
+pub(super) const GROUP_COUNT: usize = 0x14;
+pub(super) const GROUPS: usize = 0x18;
+pub(super) const GROUP_SIZE: usize = 0x820;
 /// In a group: channel buffer pointers, channel count.
-const GROUP_BUFFERS: usize = 0x670;
-const GROUP_CHANNELS: usize = 0x7d0;
+pub(super) const GROUP_BUFFERS: usize = 0x670;
+pub(super) const GROUP_CHANNELS: usize = 0x7d0;
 
 /// Samples per channel in a mixer frame.
-const FRAME: usize = 256;
+pub(super) const FRAME: usize = 256;
 /// The mixer's and the controller's rate.
 const RATE: u32 = 48_000;
 /// Ring capacity in stereo frames (~85 ms); older audio is dropped beyond it.
@@ -68,6 +69,8 @@ static HOOKED: AtomicBool = AtomicBool::new(false);
 static PLAYER_STARTED: AtomicBool = AtomicBool::new(false);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static STOPPING: AtomicBool = AtomicBool::new(false);
+/// The game's haptic sounds are not wanted; the hook and the player are there for the pad's speaker.
+static SPEAKER_ALONE: AtomicBool = AtomicBool::new(false);
 /// Linear gain, as f32 bits.
 static GAIN: AtomicU32 = AtomicU32::new(0);
 
@@ -241,6 +244,16 @@ unsafe extern "system" fn output_step(group: usize) -> usize {
             }
         }
     }
+    if speaker::armed() {
+        // SAFETY: as above, before any other group reads this one.
+        unsafe {
+            if speaker::is_pad(group) {
+                speaker::take(group);
+            } else if let Some(bus) = speaker::bus(IMAGE.load(Ordering::Relaxed), group) {
+                speaker::take_bus(group, bus);
+            }
+        }
+    }
     let original = TRAMPOLINE.load(Ordering::Relaxed);
     // SAFETY: our trampoline executes the displaced prologue and jumps back.
     unsafe { std::mem::transmute::<usize, unsafe extern "system" fn(usize) -> usize>(original)(group) }
@@ -324,7 +337,7 @@ fn start_player() {
         return;
     }
     *lock() = Some(Ring::new(RING));
-    ACTIVE.store(true, Ordering::Release);
+    ACTIVE.store(!SPEAKER_ALONE.load(Ordering::Acquire), Ordering::Release);
     if let Err(e) = std::thread::Builder::new()
         .name("input: haptics".into())
         .spawn(player::run)
@@ -434,13 +447,14 @@ fn hook_disabled_by(
 /// connects later; `DARNER_DS_HAPTICS=0` disables it).
 ///
 /// # Safety
-/// `base` is where the title's image is mapped, and nothing of it runs yet.
-pub(super) unsafe fn install(base: usize) {
+/// `base` is where the title's image of `size` bytes is mapped, and nothing of it runs yet.
+pub(super) unsafe fn install(base: usize, size: usize) {
     let setting = parse_haptics_setting(std::env::var("DARNER_DS_HAPTICS").ok().as_deref());
     match hook_disabled_by(setting, playstation::mode) {
+        Some(HookDisabledBy::Haptics) if playstation::mode() == playstation::Mode::Off => return,
         Some(HookDisabledBy::Haptics) => {
             tracing::debug!("haptics: disabled by DARNER_DS_HAPTICS=0");
-            return;
+            SPEAKER_ALONE.store(true, Ordering::Release);
         }
         Some(HookDisabledBy::DualSense) => {
             tracing::debug!("haptics: skipped because DARNER_DUALSENSE=0");
@@ -457,6 +471,10 @@ pub(super) unsafe fn install(base: usize) {
         tracing::warn!(%error, "haptics: none, the mixer's output step is not as expected");
         return;
     }
+    // SAFETY: the caller's. Every place is compared before any is changed.
+    if let Err(error) = unsafe { speaker::install(base, size) } {
+        tracing::warn!(%error, "controller speaker: none; its sounds stay on the main output");
+    }
     HOOKED.store(true, Ordering::Release);
     if setting == HapticsSetting::ForceOn || playstation::present() {
         start_player();
@@ -467,10 +485,58 @@ pub(super) unsafe fn install(base: usize) {
     }
 }
 
+/// The speaker's way to the pad: a sound starts once this much of it is
+/// there (the mixer comes in bursts of [`FRAME`]), or its first part has
+/// waited as long, and ends after [`Voice::QUIET`] with nothing from it.
+#[derive(Default)]
+struct Voice {
+    playing: bool,
+    waiting: Option<std::time::Instant>,
+    quiet: usize,
+}
+
+impl Voice {
+    const START: usize = 768;
+    const WAIT: std::time::Duration = std::time::Duration::from_millis(16);
+    /// 50 ms.
+    const QUIET: usize = 2400;
+
+    /// Whether to take its frames now, with `queued` of them waiting.
+    fn ready(&mut self, queued: usize) -> bool {
+        if self.playing {
+            return true;
+        }
+        if queued == 0 {
+            self.waiting = None;
+            return false;
+        }
+        let since = *self.waiting.get_or_insert_with(std::time::Instant::now);
+        if queued < Self::START && since.elapsed() < Self::WAIT {
+            return false;
+        }
+        *self = Self { playing: true, ..Self::default() };
+        true
+    }
+
+    /// After `n` frames went out, `real` of them its own.
+    fn played(&mut self, n: usize, real: usize) {
+        self.quiet = if real > 0 { 0 } else { self.quiet + n };
+        self.playing = self.quiet < Self::QUIET;
+    }
+}
+
+/// The speaker's oldest frames to drop when `queued` and the endpoint's
+/// `padding` pass 60 ms (the mixer's clock is ahead of the pad's).
+fn excess(queued: usize, padding: u32) -> usize {
+    let total = queued + padding as usize;
+    if total > 2880 { (total - Voice::START).min(queued) } else { 0 }
+}
+
 /// Plays the ring on the controller's audio endpoint.
 mod player {
-    use super::{BACKLOG, GAIN, RATE, STOPPING, interleave, lock};
-    use crate::Feedback;
+    use super::{BACKLOG, GAIN, RATE, STOPPING, Voice, excess, interleave, lock};
+    use crate::endpoint::{Container, container};
+    use crate::{Feedback, speaker};
     use std::sync::atomic::Ordering;
     use std::time::Duration;
 
@@ -495,6 +561,9 @@ mod player {
     /// Buffer asked of WASAPI and how full we keep it (100 ns units / frames).
     const BUFFER_HNS: i64 = 400_000;
     const TARGET_FRAMES: u32 = RATE / 1000 * 25;
+    /// While the speaker plays, the endpoint is kept above this (3 ms) with silence, by so much more.
+    const LOW: u32 = 144;
+    const TOP_UP: u32 = 96;
     /// `WAVE_FORMAT_IEEE_FLOAT` and `WAVE_FORMAT_EXTENSIBLE`.
     const FLOAT_TAG: u16 = 3;
     const EXTENSIBLE_TAG: u16 = 0xfffe;
@@ -515,7 +584,9 @@ mod player {
                 Ok(Some((device, name))) => {
                     announced = false;
                     // SAFETY: as above.
-                    if let Err(e) = unsafe { play(&device, &name) }
+                    let played = unsafe { play(&device, &name, container(&device)) };
+                    speaker::route(None);
+                    if let Err(e) = played
                         && !STOPPING.load(Ordering::Acquire)
                     {
                         tracing::warn!(error = %e, "haptics: playback stopped; looking for the controller again");
@@ -524,6 +595,7 @@ mod player {
                 Ok(None) if crate::playstation::bluetooth_haptics_pad().is_some() => {
                     announced = false;
                     super::bluetooth::play();
+                    speaker::route(None);
                 }
                 Ok(None) if !announced => {
                     tracing::warn!(
@@ -617,7 +689,7 @@ mod player {
         }
     }
 
-    unsafe fn play(device: &IMMDevice, name: &str) -> windows::core::Result<()> {
+    unsafe fn play(device: &IMMDevice, name: &str, container: Option<Container>) -> windows::core::Result<()> {
         // SAFETY: COM calls with parameters built here; the render buffer is
         // written only between `GetBuffer` and `ReleaseBuffer`.
         unsafe {
@@ -661,59 +733,89 @@ mod player {
             let size = client.GetBufferSize()?;
             let render: IAudioRenderClient = client.GetService()?;
             client.Start()?;
+            let mut runs = true;
             let mut applied = Feedback::default();
+            let mut voice = Voice::default();
             tracing::info!(
                 name,
                 channels,
                 rate,
                 bits,
                 buffer = size,
-                "haptics: playing on the controller's channels 3 and 4"
+                speaker = container.is_some(),
+                "haptics: playing on the controller's channels 3 and 4, its speaker on channel 2"
             );
             let target = TARGET_FRAMES.min(size);
             let mut frames = vec![[0f32; 2]; size as usize];
+            let mut spoken = vec![0f32; size as usize];
             let mut mixed = vec![0f32; size as usize * channels];
             while !STOPPING.load(Ordering::Acquire) {
                 std::thread::sleep(Duration::from_millis(3));
                 if STOPPING.load(Ordering::Acquire) {
                     break;
                 }
+                // Each time: the pad's reader, or the title's group, may come after its output.
+                speaker::route(container.and_then(speaker::usb_owner));
+                speaker::tell_first_sounds();
                 // Reset the dedicated controller stream to discard samples
                 // already submitted to WASAPI, including a fast mute/unmute.
+                // The speaker is not the vibration's: it plays on while that is off.
                 let now = Feedback::current();
-                if now != applied {
-                    if applied.enabled() {
+                let wanted = now.enabled() || speaker::armed();
+                if now != applied || wanted != runs {
+                    if runs {
                         client.Stop()?;
                         client.Reset()?;
                     }
-                    if now.enabled() {
+                    if wanted {
                         client.Start()?;
                     }
-                    applied = now;
+                    (applied, runs) = (now, wanted);
                 }
-                if !applied.enabled() {
+                if !runs {
                     continue;
                 }
                 let padding = client.GetCurrentPadding()?;
+                let voiced = if voice.ready(speaker::queued()) {
+                    speaker::drop_oldest(excess(speaker::queued(), padding));
+                    speaker::queued()
+                } else {
+                    0
+                };
                 if padding >= target {
                     continue;
                 }
-                let want = (target - padding) as usize;
-                let got = {
+                let room = (target - padding) as usize;
+                let (want, got) = {
                     let mut guard = lock();
                     let Some(ring) = guard.as_mut() else {
                         return Ok(());
                     };
                     ring.trim(BACKLOG);
-                    ring.pop_into(&mut frames[..want])
+                    // Both together, as far as both are there; between a word and the next
+                    // a little silence, so that the endpoint does not run dry.
+                    let want = match speaker::together(ring.len, voiced).min(room) {
+                        0 if voice.playing && padding < LOW => ((LOW + TOP_UP - padding) as usize).min(room),
+                        n => n,
+                    };
+                    (want, ring.pop_into(&mut frames[..want]))
+                };
+                frames[got..want].fill([0.0; 2]);
+                let said = if voice.playing && want > 0 {
+                    let said = speaker::drain_into(&mut spoken[..want]);
+                    voice.played(want, said);
+                    said
+                } else {
+                    0
                 };
                 // Nothing to play: let the endpoint run dry (it plays silence)
                 // rather than add latency ahead of the next haptic sound.
-                if got > 0 && applied.allows() {
-                    let data = render.GetBuffer(got as u32)?;
-                    let gain = f32::from_bits(GAIN.load(Ordering::Relaxed)) * crate::vibration::haptics_scale();
-                    let out = &mut mixed[..got * channels];
-                    interleave(&frames[..got], gain, channels, out);
+                if want > 0 {
+                    let data = render.GetBuffer(want as u32)?;
+                    let gain = if applied.allows() { f32::from_bits(GAIN.load(Ordering::Relaxed)) * crate::vibration::haptics_scale() } else { 0.0 };
+                    let out = &mut mixed[..want * channels];
+                    interleave(&frames[..want], gain, channels, out);
+                    speaker::interleave(&spoken[..said], channels, out);
                     if float {
                         std::ptr::copy_nonoverlapping(out.as_ptr(), data.cast::<f32>(), out.len());
                     } else {
@@ -722,7 +824,7 @@ mod player {
                             *d = (s * 32767.0) as i16;
                         }
                     }
-                    render.ReleaseBuffer(got as u32, 0)?;
+                    render.ReleaseBuffer(want as u32, 0)?;
                 }
             }
             let _ = client.Stop();
@@ -738,10 +840,11 @@ mod player {
 /// samples unsigned (offset 128) in place of signed.
 mod bluetooth {
     use super::{BACKLOG, GAIN, STOPPING, lock};
-    use crate::Feedback;
     use crate::playstation::{
-        BT_HAPTICS_PCM, bluetooth_haptics_pad, bt_haptics_report, close_writer, open_writer, write_report,
+        BT_HAPTICS_PCM, BT_OPUS, bluetooth_haptics_pad, bt_haptics_report, bt_speaker_report, close_writer, open_writer, write_report,
     };
+    use crate::{Feedback, speaker};
+    use std::sync::Mutex;
     use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
@@ -767,7 +870,57 @@ mod bluetooth {
         out
     }
 
-    /// Sends the haptics to the DualSense over Bluetooth until it goes away, a write
+    /// An Opus frame's samples. The pad plays one with each report's worth of haptics
+    /// ([`BLOCK`] mixer frames), so each holds that many of ours.
+    const OPUS_FRAME: usize = 480;
+    const BLOCK: usize = FRAMES * DOWN;
+    /// The speaker's buffer in the pad: the usual one, a deeper one for a link that
+    /// stalls, and after that no speaker there.
+    const BUFFERS: [u8; 2] = [0x3C, 0x50];
+    /// Reports with silence after the last sound (2 s), so that a pause in speech does
+    /// not change the kind of report.
+    const TAIL: u32 = 95;
+    /// So many late or failed reports within ten seconds, and the link has a step less.
+    const MOST_TROUBLE: u32 = 6;
+
+    /// The speaker's encoder.
+    pub(super) struct Encoder(opus_pure::OpusEncoder);
+
+    impl Encoder {
+        pub(super) fn new() -> Option<Self> {
+            let mut encoder = opus_pure::OpusEncoder::new(48_000, 2, opus_pure::Application::RestrictedLowDelay).ok()?;
+            encoder.bitrate_bps = (BT_OPUS * 8 * 100) as i32;
+            encoder.rate_control = opus_pure::RateControl::Cbr;
+            encoder.complexity = 5;
+            Some(Self(encoder))
+        }
+
+        /// [`BLOCK`] samples as a frame, squeezed between neighbours.
+        pub(super) fn encode(&mut self, samples: &[f32]) -> Option<[u8; BT_OPUS]> {
+            let mut pcm = [0.0f32; OPUS_FRAME * 2];
+            for (i, both) in pcm.chunks_exact_mut(2).enumerate() {
+                let (whole, part) = (i * BLOCK / OPUS_FRAME, (i * BLOCK % OPUS_FRAME) as f32 / OPUS_FRAME as f32);
+                let (a, b) = (samples[whole], samples[(whole + 1).min(BLOCK - 1)]);
+                both.fill(a + (b - a) * part);
+            }
+            let mut out = [0; BT_OPUS];
+            matches!(self.0.encode(&pcm, OPUS_FRAME, &mut out), Ok(BT_OPUS)).then_some(out)
+        }
+    }
+
+    /// How far down [`BUFFERS`] a connection is.
+    static STEP: Mutex<(Option<u64>, usize)> = Mutex::new((None, 0));
+
+    fn step(id: u64, down: bool) -> usize {
+        let mut step = STEP.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if step.0 != Some(id) {
+            *step = (Some(id), 0);
+        }
+        step.1 += usize::from(down);
+        step.1
+    }
+
+    /// Sends the haptics and the speaker's sounds to the DualSense over Bluetooth until it goes away, a write
     /// fails or haptics stop.
     pub(super) fn play() {
         let Some((id, path)) = bluetooth_haptics_pad() else { return };
@@ -778,11 +931,32 @@ mod bluetooth {
         };
         let unsigned = std::env::var("DARNER_BT_HAPTICS_FORMAT").is_ok_and(|v| v.trim().eq_ignore_ascii_case("u8"));
         tracing::info!(format = if unsigned { "u8" } else { "s8" }, "haptics: playing on the DualSense over Bluetooth (3 kHz in its output reports)");
-        let mut frames = vec![[0f32; 2]; FRAMES * DOWN];
+        let mut frames = vec![[0f32; 2]; 2 * BLOCK];
+        let mut spoken = [0f32; 2 * BLOCK];
+        let mut encoder = Encoder::new();
+        // Reports left with the speaker in them, and since when a sound waits.
+        let (mut heard, mut since) = (0u32, None::<Instant>);
+        let (mut trouble, mut window) = (0u32, Instant::now());
         let mut counter = 0u8;
         let mut next = Instant::now();
         let mut sent = 0u64;
         while !STOPPING.load(Ordering::Acquire) && bluetooth_haptics_pad().is_some_and(|(open, _)| open == id) {
+            let buffer = BUFFERS.get(step(id, false)).copied().filter(|_| encoder.is_some());
+            speaker::route(buffer.map(|_| id));
+            speaker::tell_first_sounds();
+            let queued = speaker::queued();
+            if heard == 0 {
+                // It begins with enough there for its first report, or once no more comes.
+                let waits = |at: Instant| at.elapsed() >= Duration::from_millis(32);
+                if queued == 0 || speaker::silent(1e-4) {
+                    speaker::drop_oldest(queued);
+                    since = None;
+                } else if queued >= 2 * BLOCK + 256 || waits(*since.get_or_insert_with(Instant::now)) {
+                    (heard, since) = (TAIL, None);
+                }
+            }
+            let voice = buffer.filter(|_| heard > 0);
+            let blocks = if voice.is_some() { 2 } else { 1 };
             frames.iter_mut().for_each(|f| *f = [0.0; 2]);
             // (The game's own slider at nought: the pad gets silence, and what waited is not played later.)
             if !Feedback::current().enabled() {
@@ -792,26 +966,59 @@ mod bluetooth {
             // silence and they wait for the next (no hole inside a stretch of audio).
             if let Some(ring) = lock().as_mut() {
                 ring.trim(BACKLOG);
-                if ring.len >= frames.len() {
-                    ring.pop_into(&mut frames);
+                for block in frames.chunks_exact_mut(BLOCK).take(blocks) {
+                    if ring.len >= BLOCK {
+                        ring.pop_into(block);
+                    }
                 }
             }
             // VIBRATION (F1): the grips' strength, none with Game rumble off.
             let gain = f32::from_bits(GAIN.load(Ordering::Relaxed)) * crate::vibration::haptics_scale();
-            let report = bt_haptics_report(counter, &samples(&frames, gain, unsigned));
-            if !write_report(writer, &report) {
+            let felt = |n: usize| samples(&frames[n * BLOCK..(n + 1) * BLOCK], gain, unsigned);
+            let went = if let Some(buffer) = voice {
+                // More than a little ahead of the pad: the oldest go.
+                if queued > 2 * BLOCK + 1536 {
+                    speaker::drop_oldest(queued - 2 * BLOCK - 256);
+                }
+                speaker::drain_into(&mut spoken);
+                heard = if spoken.iter().any(|s| s.abs() > 1e-4) { TAIL } else { heard - 1 };
+                let encoded = encoder.as_mut().and_then(|e| Some([e.encode(&spoken[..BLOCK])?, e.encode(&spoken[BLOCK..])?]));
+                let Some(opus) = encoded else {
+                    tracing::warn!("controller speaker: a sound could not be packed for Bluetooth; it stays on the main output");
+                    encoder = None;
+                    heard = 0;
+                    continue;
+                };
+                write_report(writer, &bt_speaker_report(counter, &[felt(0), felt(1)], &opus, buffer))
+            } else {
+                write_report(writer, &bt_haptics_report(counter, &felt(0)))
+            };
+            if !went && voice.is_none() {
                 tracing::warn!(sent, "haptics: a report to the DualSense over Bluetooth did not go out; looking for the controller again");
                 break;
             }
             sent += 1;
             counter = counter.wrapping_add(1);
-            next += PERIOD;
+            next += PERIOD * blocks as u32;
             let now = Instant::now();
+            let mut late = false;
             if next > now {
                 std::thread::sleep(next - now);
             } else if now - next > Duration::from_millis(100) {
                 // Far behind (the machine was busy): start the clock again.
                 next = now;
+                late = true;
+            }
+            if voice.is_some() {
+                trouble += u32::from(late || !went);
+                if trouble >= MOST_TROUBLE {
+                    let step = step(id, true);
+                    tracing::info!(speaker = step < BUFFERS.len(), "controller speaker: this Bluetooth link struggles with it; a step down");
+                    (trouble, heard) = (0, 0);
+                }
+            }
+            if window.elapsed() >= Duration::from_secs(10) {
+                (trouble, window) = (0, Instant::now());
             }
         }
         close_writer(writer);
@@ -833,6 +1040,43 @@ mod tests {
         let u = super::bluetooth::samples(&frames, 1.0, true);
         assert_eq!(u[..4], [192, 1, 255, 128]);
         assert_eq!(u[4], 128);
+    }
+
+    #[test]
+    fn a_voice_comes_back_out_of_its_bluetooth_frames() {
+        const BLOCK: usize = 512;
+        let tone = |n: usize| (n as f32 * 1000.0 * std::f32::consts::TAU / 48_000.0).sin() * 0.5;
+        let mut encoder = super::bluetooth::Encoder::new().unwrap();
+        let mut decoder = opus_pure::OpusDecoder::new(48_000, 2).unwrap();
+        let mut out = Vec::new();
+        for block in 0..50 {
+            let samples: Vec<f32> = (0..BLOCK).map(|i| tone(block * BLOCK + i)).collect();
+            let mut pcm = vec![0f32; 960];
+            assert_eq!(decoder.decode(&encoder.encode(&samples).unwrap(), 480, &mut pcm).unwrap(), 480);
+            out.extend(pcm.chunks_exact(2).map(|f| f[1]));
+        }
+        // 512 of ours in the time of 480: 1 kHz is 1066.7 Hz there. Past the start.
+        let settled = &out[4800..];
+        let (mut s, mut c) = (0f64, 0f64);
+        for (i, &x) in settled.iter().enumerate() {
+            let a = i as f64 * (16_000.0 / 15.0) * std::f64::consts::TAU / 48_000.0;
+            (s, c) = (s + f64::from(x) * a.sin(), c + f64::from(x) * a.cos());
+        }
+        let level = 2.0 * s.hypot(c) / settled.len() as f64;
+        assert!((0.47..0.53).contains(&level), "{level}");
+    }
+
+    #[test]
+    fn the_speaker_starts_with_enough_and_ends_after_silence() {
+        let mut voice = Voice::default();
+        assert!(!voice.ready(0) && !voice.ready(256) && voice.ready(768));
+        voice.played(1000, 0);
+        voice.played(1000, 5);
+        voice.played(2399, 0);
+        assert!(voice.playing);
+        voice.played(1, 0);
+        assert!(!voice.playing);
+        assert_eq!((excess(2000, 880), excess(2001, 880), excess(3000, 0)), (0, 2001, 2232));
     }
 
     #[test]

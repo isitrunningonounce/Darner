@@ -490,6 +490,8 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 | DualSense light bar | menu `ds_lightbar` | nat-menu (the native program reads `DARNER_DS_LIGHTBAR` at its start; the row has to hand it over) |
 | DUALSENSE HAPTICS | menu `ds_haptics` | nat-menu (the native program reads `DARNER_DS_HAPTICS` at its start; the row has to hand it over) |
 | DualSense haptics gain | menu `haptics_gain` | nat-menu (the native program reads `DARNER_HAPTICS_GAIN_DB` at its start; the row has to hand it over) |
+| CONTROLLER SPEAKER | menu `ds_speaker` | works at once (`darner-input/src/speaker.rs`; `DARNER_DS_SPEAKER`: `both`, `pad`, `0`) |
+| Controller speaker volume | menu `ds_speaker_volume` | works at once (`DARNER_DS_SPEAKER_VOLUME`: 10 to 100) |
 | Other controllers | menu `generic_pads` | nobody |
 | Map controller buttons | controls.ini | nobody |
 | Stadia controller | menu `hid_pads` | nobody |

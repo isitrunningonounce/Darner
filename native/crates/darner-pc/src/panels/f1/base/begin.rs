@@ -26,6 +26,8 @@ const ROWS: &[(&str, &str, &[(&str, &str)])] = &[
     ("ds_lightbar", "DARNER_DS_LIGHTBAR", &[]),
     ("ds_haptics", "DARNER_DS_HAPTICS", &[]),
     ("haptics_gain", "DARNER_HAPTICS_GAIN_DB", &[]),
+    ("ds_speaker", "DARNER_DS_SPEAKER", &[]),
+    ("ds_speaker_volume", "DARNER_DS_SPEAKER_VOLUME", &[]),
     ("map_key_speed", "DARNER_KEY_STICK_MENU", &[]),
     ("mfg_unlocker", "DARNER_MFG_UNLOCKER", &[]),
     ("force_mfg_rtx40", "DARNER_FORCE_MFG_RTX40", &[]),

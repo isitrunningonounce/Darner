@@ -17,7 +17,9 @@ mod feedback;
 pub mod flight;
 mod frame;
 mod generic;
+mod endpoint;
 mod haptics;
+mod speaker;
 pub mod hotkeys;
 pub mod impulse;
 mod joined;
@@ -58,6 +60,7 @@ use feedback::Feedback;
 // For a panel that shows and changes the settings in `bindings.ini`, as the rest of [`mnk`]'s public half is.
 pub use controls_ini::{keep as keep_in_controls_ini, kept as kept_in_controls_ini, screenshot_keys, screenshot_keys_changed, take_over};
 pub use haptics::set_gain_db as set_haptics_gain_db;
+pub use speaker::{set_speaker, set_speaker_volume};
 pub use playstation::{TriggerRow, set_lightbar, set_trigger_strength};
 pub use vehicle::{AutoCenterMode, auto_center_hook_active};
 
@@ -195,7 +198,7 @@ pub unsafe fn install(base: usize, host: Host) -> Result<(), String> {
             prompts::install(&image);
         }
         playstation::install_hook(base, image.info().size_of_image as usize);
-        haptics::install(base);
+        haptics::install(base, image.info().size_of_image as usize);
         mouselook::install_asked(base);
         if !truekeys::on() {
             linearlook::install(base, image.info().size_of_image as usize);

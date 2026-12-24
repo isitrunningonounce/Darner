@@ -268,6 +268,14 @@ pub(crate) mod modules {
             darner_input::set_haptics_gain_db(db);
         }
 
+        pub(crate) fn set_dualsense_speaker(volume: bool, word: &str) {
+            if volume {
+                darner_input::set_speaker_volume(word);
+            } else {
+                darner_input::set_speaker(word);
+            }
+        }
+
         pub(crate) fn set_dualsense_trigger_intensity(word: &str) {
             darner_input::set_trigger_strength(darner_input::TriggerRow::Both, word);
         }

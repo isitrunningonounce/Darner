@@ -35,7 +35,7 @@ const REPLACED: [(usize, usize); 10] = [
 ];
 
 /// What the rest of this crate changes in the program, and how many bytes at most.
-const CHANGED_TOO: [(usize, usize, &str); 14] = [
+const CHANGED_TOO: [(usize, usize, &str); 19] = [
     (0x7C_5EE1, 5, "the camera's turn back to the middle in a vehicle"),
     (0xD1_AB6A, 5, "the notch in a PlayStation pad's trigger in vehicles"),
     (0xE4_E3D0, 8, "the camera by the mouse"),
@@ -47,6 +47,11 @@ const CHANGED_TOO: [(usize, usize, &str); 14] = [
     (0x232_2EC3, 5, "the map's zoom"),
     (0x232_3392, 5, "the map's cursor"),
     (0x232_3DF0, 7, "the map's beginning of its input"),
+    (0x1AA_9BB0, 6, "the lines somebody speaks, for a call"),
+    (0x1D2_DD9D, 5, "the sound group of a PlayStation pad's speaker"),
+    (0x4DE_69CF, 5, "the sounds for that speaker, without one"),
+    (0x4DE_6AB3, 5, "the group a sound goes to"),
+    (0x4DE_6BC0, 6, "a sound's way to that speaker"),
     (0x4E5_9960, 17, "a PlayStation pad's haptics"),
     (0x619_4E18, 8, "a PlayStation pad's motors"),
     (0x65F_1CF0, 8, "a PlayStation pad's triggers and light"),
@@ -226,7 +231,7 @@ fn everything_finds_its_place_in_the_program() {
         unsafe {
             engine::install(base).unwrap();
             playstation::install_hook(base, size);
-            haptics::install(base);
+            haptics::install(base, size);
             mouselook::install_asked(base);
             vehicle::install(base);
             native_actions::install(base);
@@ -291,7 +296,7 @@ fn truekeys_finds_its_places_in_the_program() {
         unsafe {
             engine::install(base).unwrap();
             playstation::install_hook(base, size);
-            haptics::install(base);
+            haptics::install(base, size);
             mouselook::install_asked(base);
             vehicle::install(base);
             native_actions::install(base);

@@ -11,6 +11,8 @@ publish.workspace = true
 darner-core.workspace = true
 darner-game.workspace = true
 darner-loader.workspace = true
+# The encoder for the DualSense's speaker over Bluetooth.
+opus-pure.workspace = true
 tracing.workspace = true
 truekeys-controls.workspace = true
 truekeys-runtime.workspace = true
@@ -28,6 +30,7 @@ windows = { workspace = true, features = [
 windows-sys = { workspace = true, features = [
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Devices_Properties",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Security",

@@ -385,6 +385,8 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                     "+ds_lightbar",
                     "+ds_haptics",
                     "+haptics_gain",
+                    "+ds_speaker",
+                    "+ds_speaker_volume",
                     "+generic_pads",
                     "*pad_map",
                     "+hid_pads",
@@ -3448,6 +3450,8 @@ fn view(s: &State) -> View {
                     | "ds_trigger_strength_right"
                     | "ds_lightbar"
                     | "haptics_gain"
+                    | "ds_speaker"
+                    | "ds_speaker_volume"
                     | "fps_line"
                     | "what_limits_fps"
                     | "map_key_speed"

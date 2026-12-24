@@ -80,6 +80,8 @@ Set variables in PowerShell before running `darner.exe`, for example `$env:DARNE
 | `DARNER_DS_HAPTICS` | `0`/`off`, `1`/`on` | auto (starts when a PS pad is connected, including late-connected pads) | Routes the title's `PadHaptics` mixer submix to channels 3–4 (the actuators) of the 4-channel USB DualSense audio endpoint via WASAPI (build 1.0.2.1). Channels 1–2 are zeroed, so the DualSense built-in speaker stays silent. Also toggleable in F1 > Controls > Controller. |
 | `DARNER_BT_HAPTICS_FORMAT` | `u8` | unset (`s8`) | The sample format of the DualSense haptics sent over Bluetooth (3 kHz in its output reports): signed 8-bit by default, `u8` for unsigned. For testing a pad whose Bluetooth haptics sound wrong. |
 | `DARNER_HAPTICS_GAIN_DB` | float dB, `-24` to `+24` | `8.0` | Gain in dB applied to the `PadHaptics` USB actuator stream; a value outside the range is clamped to it. Also adjustable live (`0` to `+14 dB`) in F1 > Controls > Controller. |
+| `DARNER_DS_SPEAKER` | `both`, `pad`, `0` | `both` | Native program: where phone calls, the GPS and the police radio play with a DualSense: its own speaker and the main output, the controller alone, or the main output alone. Also in F1 > Controls > Controller, at once. |
+| `DARNER_DS_SPEAKER_VOLUME` | `10` to `100` | `100` | Native program: how loud the DualSense's own speaker is. Also in F1, at once. |
 | `DARNER_HAPTICS_LOG` | `0`, `1` | `0` | Logs `PadHaptics` mixer frame rates, drops, and peak levels every 5 seconds. |
 | `DARNER_PAD_EFFECTS_LOG` | `0`, `1` | `0` | Logs PS5 R2 vehicle throttle notch state transitions. |
 

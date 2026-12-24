@@ -91,6 +91,10 @@ Darner is free software under the **GNU General Public License, version 3 or lat
 - **DualSense haptics over Bluetooth** (`gameinput/playstation.rs`, and `playstation.rs` of the native `darner-input`, `bt_haptics_report`): the
   output report layout follows SAxense by Sdore (https://apps.sdore.me/SAxense, MPL-2.0). No
   code was copied; the report is written from its description.
+- **DualSense speaker** (native `darner-input`: `speaker.rs`, `endpoint.rs`, `haptics.rs`, `playstation.rs`): ported from
+  VODKA 0.9.2 (GPL-3.0-or-later), whose controller speaker comes from Chris346logo/dualsense-ps5-parity 1.3
+  (GPL-3.0-or-later), with its integration and Bluetooth by twinsticks. The Bluetooth report with sound follows
+  vingt-2/dualsense-companion (MIT); the haptics report was first worked out by egormanga/SAxense.
 - **NVIDIA Reflex Frame Warp** (`darner_gpu::dlss::framewarp`): the runtime's NGX feature
   number, its parameter names and the order of its two cameras follow reflex2-framewarp-reshade
   by chasmlol (`github.com/chasmlol/reflex2-framewarp-reshade`, MIT, Copyright (c) 2026
