@@ -7,6 +7,11 @@ Darner is free software under the **GNU General Public License, version 3 or lat
 - **The original base:** the `larp` source by CNF, commit `1c2a608` (GPL-3.0-or-later).
 - **The new base (branch `base-next`):** LarpCity, `github.com/larpcity/larp`, branch `main` at commit `0fb659f67` (GPL-3.0-or-later), which was built on the original base. Darner renamed it (crates, program, folders and `DARNER_*` switches) and carries its own changes on top.
 - **The water transmission safeguards** (`shaders/replace/water_transmission.hlsli`: non-finite sums skipped, slice writes guarded, in the full grid the extrema vote limited to marching lanes): by GCSC666 (Water Test W1), taking selected numerical safeguards by GIMZZY from funk-larp v1.5.2 (`github.com/funkyraptorzz/funk-larp`, GPL-3.0-or-later).
+- **The game as a Windows program of its own (`native/`):** **Hustler** by CoinTosser, `git.gtahub.st/skodar/CoinTosser` (GPL-3.0-or-later): the
+  program made from the player's own copy of the game, the renderer that records Direct3D 12 itself, and the `larp-*` parts below it, which come from
+  larp by CNF and LarpCity (GPL-3.0-or-later). Darner put its own menu, displays, settings and features on it, changed its renderer and system parts,
+  and builds it under Darner's names. One of the effect switches in `native/crates/larp-game/src/hooks.rs` is of ZiZc3's VI-Patch
+  (`github.com/ZiZc3/VI-Patch`), by way of VIda.
 - **Earlier Darner:** the Darner `main` line on git.gtahub.st/TrustNo1/Darner (GPL-3.0-or-later). Its features are ported onto the new base as listed in [CARRY.md](CARRY.md).
 - **Earlier forks named by commit in code comments:**
   - VIctory by Marvisak and contributors, `github.com/Marvisak/VIctory` (GPL-3.0-or-later), and these forks of it:

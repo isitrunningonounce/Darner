@@ -82,6 +82,8 @@ pub(crate) fn start(game: &Path, log: Option<&Path>) -> Start {
     if !is_native(std::env::var("DARNER_ENGINE").ok().as_deref(), kept("engine").as_deref()) {
         return Start::Classic(Some("the settings say classic".into()));
     }
+    // (What is shown before the game is there speaks the menu's language too.)
+    darner_core::i18n::initialize(kept("language").as_deref());
     let threads = threads(std::env::var("DARNER_PRELOAD_JOBS").ok().or_else(|| kept("preload_workers")).as_deref());
     let cvv = cvv(std::env::var("DARNER_CVV").ok().as_deref(), settings.as_deref().and_then(|s| darner_hle::settings::layer_value(s, "nvapi_cvv")).as_deref());
     match native(game, &beside, &folder, log, threads, cvv) {
@@ -142,6 +144,8 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
             println!("native         wrote {} to {}", written.join(", "), folder.display());
         }
         parts::runtime(folder, beside)?;
+        // NVIDIA's and AMD's files this start would use and lacks: asked for before the long work, as before a classic start.
+        crate::sdk_offer::at_start(game);
         // (The player may keep Darner's pipelines elsewhere than in the cache.)
         let mut from = crate::pipeline_list::lists_in(&config.cache_dir.join("pipelines"));
         from.extend(crate::preload::start::list_of(game).filter(|darners| !from.contains(darners)));
