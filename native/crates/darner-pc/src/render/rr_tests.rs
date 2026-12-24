@@ -244,6 +244,42 @@ fn mirrored_light_is_as_bright_as_the_engine_makes_it() {
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
 
+#[test]
+fn glass_and_water_mirror_by_each_points_own_ray() {
+    let Some(gpu) = Gpu::get() else { return };
+    let all = Textures::new(&gpu.device).unwrap();
+    let samples = made(&all, 0x100, SIZE, 26, 5);
+    let [rays, lit] = [0x200usize, 0x300].map(|o| made(&all, o, SIZE, 42, 5));
+    let coarse = made(&all, 0x400, SIZE.map(|s| s / 2), 42, 5);
+    assert!(own::fits(&samples, &rays, &lit).is_ok());
+    assert!(own::fits(&samples, &coarse, &lit).is_err_and(|why| why.contains("the engine writes [32, 16]")));
+    assert!(own::fits(&samples, &samples, &lit).is_err_and(|why| why.contains("formats")));
+    assert_eq!(own::after(Some(0x4031_c6c0_5fa7_ec48)), None);
+
+    // Every point another light than its neighbours; one too bright to be true. In the first column no ray, in the second one left out.
+    fill(&gpu, &samples, DXGI_FORMAT_R11G11B10_FLOAT, 4, |x, y| if x == 5 { grey(6) } else { grey((x + y) % 4) });
+    fill(&gpu, &rays, DXGI_FORMAT_R32_UINT, 4, |x, _| [u32::MAX, 0xa000_0001].get(x as usize).copied().unwrap_or(0x8000_0001));
+    for (resolve, second) in [(0x1069_ceb5_74bc_92ca, None), (0x441c_0b39_40dd_fa2d, Some(7))] {
+        fill(&gpu, &lit, DXGI_FORMAT_R32_UINT, 4, |_, _| 7);
+        let filled = own::after(Some(resolve)).unwrap();
+        gpu.run(|list| own::record(&gpu.device, list, &samples, &rays, &lit, filled).unwrap());
+        let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, (PITCH * SIZE[1]).into(), D3D12_RESOURCE_FLAG_NONE);
+        gpu.copy_rows(&lit.resource, &buffer, DXGI_FORMAT_R32_UINT, SIZE, PITCH, false);
+        let rows = gpu.read_buffer(&buffer, 0, (PITCH * SIZE[1]).into());
+        for (x, y) in (0..SIZE[1]).flat_map(|y| (0..SIZE[0]).map(move |x| (x, y))) {
+            let at = (y * PITCH + 4 * x) as usize;
+            let word = u32::from_le_bytes(rows[at..at + 4].try_into().unwrap());
+            match (x, second) {
+                (0, _) => assert_eq!(word, 7),
+                (1, Some(kept)) => assert_eq!(word, kept),
+                (5, _) => assert_eq!(bright(word), 0.0),
+                _ => assert_eq!(bright(word), 2f32.powi(((x + y) % 4) as i32), "{x} {y}"),
+            }
+        }
+    }
+    assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
+}
+
 /// A texture of the guides, as numbers.
 fn numbers(gpu: &Gpu, t: &ID3D12Resource, format: DXGI_FORMAT, bytes: u32) -> impl Fn(u32, u32) -> Vec<f32> + use<> {
     let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, (PITCH * SIZE[1]).into(), D3D12_RESOURCE_FLAG_NONE);

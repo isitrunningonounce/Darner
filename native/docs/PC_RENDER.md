@@ -867,17 +867,23 @@ What the model gets besides, each found by a program of the engine's and each by
   without its filters writes them as they are, and their plain mean is brighter than the engine's picture. So right behind it each traced point's own sample is
   scaled by its weight in that mean. Only with the engine's filters off. The log: `mirrored light is as bright as the engine makes it`, or `may be too bright`
   and why.
+* **Each point's own ray in glass and water** (`rr/own.rs`, `rr_own.hlsl`): the engine's resolves of those take bits of the ray's word for which of four points
+  it went from. With a ray for each point they are 0, and three of four points get a neighbour's sample, so that what a window mirrors is blurred before the
+  model sees it. Right behind them each point with a ray gets its own sample. Only with the engine's filters off. The log: `glass and water mirror by each
+  point's own ray`, or `stays blurred` and why.
 * **Glass** (`rr/glass.rs`, `rr_glass.hlsl`): where the engine lays glass over the picture, the guides say how the glass mirrors, how it is turned, how rough it
   is and how far its mirrored light went, in place of what lies behind it. The log: `knows of glass`.
+* **How far mirrored light went** (`guides.hlsl`): with a ray for each pixel, one that left the scene counts as far away, and a point the engine left out for its
+  budget takes the distance of a neighbour on the same surface. Without that both would move as the mirror itself does, and be smeared as the camera turns.
 * **How mirrored light moves** (`rr/motion.rs`, `rr_motion.hlsl`): where the mirrored thing was in the picture before, from how far the light went and both
   cameras. DLSS gets that in place of the distance. Only with a camera that fits the picture exactly, and a picture of Ray Reconstruction right before.
 * **How mirrored things move by themselves** (`rr/objects.rs`, `rr_objects.hlsl`): the ray's hit names an instance of the scene it was traced in; where that
   instance stood in the scene before is added to the above. The last four scenes are kept for it, on the card.
 * **Water** (`rr/water.rs`, `rr_water.hlsl`): the same guides as for glass, for its surface. Glass before water goes over it. The log: `knows of water`.
 
-Not here, though Classic has it: the smudges of glass, how many rays a point gets by how far away or rough it is, a longer cycle of samples, and unfiltered
-light on water. Classic changes the engine's own programs for those as it translates them; here they run as they are, and each would need a program of ours in
-place of the engine's.
+Not here, though Classic has it: the smudges of glass, how many rays a point gets by how far away or rough it is, and a longer cycle of samples.
+Classic changes the engine's own programs for those as it translates them; here they run as they are, and each would need a program of ours in place of the
+engine's.
 
 ## Frame Warp
 

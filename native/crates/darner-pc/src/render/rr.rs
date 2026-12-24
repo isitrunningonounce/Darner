@@ -30,6 +30,7 @@ mod filters;
 mod glass;
 mod motion;
 mod objects;
+mod own;
 mod water;
 
 static ASKED: AtomicBool = AtomicBool::new(false);
