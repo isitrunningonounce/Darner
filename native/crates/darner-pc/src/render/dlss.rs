@@ -666,6 +666,9 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                     if motion.is_some() {
                         map.resource(c"DLSSD.SpecularHitDistance", std::ptr::null_mut());
                     }
+                    // (Nothing in a picture without people: the one before must not stay.)
+                    let skin = rr::skin(render, renderer.space.frames());
+                    map.resource(c"DLSSD.ScreenSpaceSubsurfaceScatteringGuide", skin.as_ref().map_or(std::ptr::null_mut(), |s| s.as_raw()));
                     let (of_world, projection) = (found.view.of_world(), found.view.projection);
                     map.pointer(c"WorldToViewMatrix", of_world.as_ptr().cast());
                     map.pointer(c"ViewToClipMatrix", projection.as_ptr().cast());

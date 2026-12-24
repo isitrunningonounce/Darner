@@ -357,6 +357,8 @@ extern "system" fn before(first: usize, which: u32, second: usize, third: u64) {
         // SAFETY: a call of the engine's with a context this thread has.
         unsafe { r.barriers() };
         if p.goes == Goes::Ends {
+            // SAFETY: as above, in front of the engine's own list still.
+            unsafe { r.skin_is_over() };
             r.segment();
         }
     });

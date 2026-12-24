@@ -494,3 +494,36 @@ fn water_has_guides_of_its_own() {
     assert_eq!([hits(9, 5)[0], hits(13, 5)[0], hits(16, 5)[0]], [10.0, 65504.0, 65504.0]);
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
+
+#[test]
+fn the_light_under_skin_is_what_its_draws_added() {
+    let _one = held(&MEASURES);
+    let Some(gpu) = Gpu::get() else { return };
+    let all = Textures::new(&gpu.device).unwrap();
+    let picture = made(&all, 0x100, SIZE, 26, 5);
+    let half = |rows: &[u8], x: u32, y: u32| {
+        let at = (y * PITCH + 2 * x) as usize;
+        u16::from_le_bytes(rows[at..at + 2].try_into().unwrap())
+    };
+    let run = |behind: bool| {
+        let mut guide = None;
+        gpu.run(|list| guide = Some(skin::record(&gpu.device, list, &picture, behind).unwrap()));
+        let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, (PITCH * SIZE[1]).into(), D3D12_RESOURCE_FLAG_NONE);
+        gpu.copy_rows(guide.as_ref().unwrap(), &buffer, skin::FORMAT, SIZE, PITCH, false);
+        gpu.read_buffer(&buffer, 0, (PITCH * SIZE[1]).into())
+    };
+    fill(&gpu, &picture, DXGI_FORMAT_R11G11B10_FLOAT, 4, |_, _| grey(0));
+    let before = run(false);
+    // (Half floats: 0x3c00 is one.)
+    assert_eq!([half(&before, 0, 0), half(&before, 31, 15)], [0x3c00; 2]);
+    // Four columns are twice as bright behind the draws; the others are as they were.
+    fill(&gpu, &picture, DXGI_FORMAT_R11G11B10_FLOAT, 4, |x, _| grey(u32::from(x < 4)));
+    let added = run(true);
+    for y in 0..SIZE[1] {
+        assert!((0..4).all(|x| half(&added, x, y) == 0x3c00), "row {y}: {:#x}", half(&added, 0, y));
+        assert!((4..SIZE[0]).all(|x| half(&added, x, y) == 0), "row {y}");
+    }
+    assert!(skin::guide(SIZE, 5).is_none(), "nobody told of a frame");
+    assert!(scatters(Some(0xe070_816c_3b88_9df0)) && !scatters(Some(1)) && !scatters(None));
+    assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
+}

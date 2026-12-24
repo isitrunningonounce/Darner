@@ -881,6 +881,9 @@ What the model gets besides, each found by a program of the engine's and each by
 * **How mirrored things move by themselves** (`rr/objects.rs`, `rr_objects.hlsl`): the ray's hit names an instance of the scene it was traced in; where that
   instance stood in the scene before is added to the above. The last four scenes are kept for it, on the card.
 * **Water** (`rr/water.rs`, `rr_water.hlsl`): the same guides as for glass, for its surface. Glass before water goes over it. The log: `knows of water`.
+* **Light under skin** (`rr/skin.rs`, `rr_skin.hlsl`): the engine lays its scattering over the lit picture in draws of their own. How bright the picture is
+  is measured before the first and behind the last of them, and the difference goes to DLSS. `DARNER_RR_SSS_GUIDE=0` leaves it out. The log: `knows of skin`.
+  Nobody has yet seen the game run with it.
 
 Not here, though Classic has it: the smudges of glass, how many rays a point gets by how far away or rough it is, and a longer cycle of samples.
 Classic changes the engine's own programs for those as it translates them; here they run as they are, and each would need a program of ours in place of the

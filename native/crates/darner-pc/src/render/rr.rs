@@ -31,7 +31,18 @@ mod glass;
 mod motion;
 mod objects;
 mod own;
+mod skin;
 mod water;
+
+/// Whether a draw with this program for its pixels lays the light under skin over the picture.
+pub(super) fn scatters(pixel: Option<u64>) -> bool {
+    skin::scatters(pixel)
+}
+
+pub(super) use skin::guide as skin;
+/// One test at a time has the picture that is measured.
+#[cfg(test)]
+pub(super) static MEASURES: Mutex<()> = Mutex::new(());
 
 static ASKED: AtomicBool = AtomicBool::new(false);
 static THERE: AtomicBool = AtomicBool::new(false);

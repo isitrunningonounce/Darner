@@ -9,7 +9,7 @@ tests pass, not that it was seen in the game. What other branches bring is named
 | Mods folder (.dll, .asi) | there | reads `mods` beside the native program; Darner's own `mods` folder: nat-mods |
 | Mouse and keyboard, mouse camera, map, menus, driving | there | `darner-input` |
 | Keys from bindings.ini, changed live | there | taken over once from Darner's controls.ini, by its layout (`darner-input/src/{controls_ini,layouts}.rs`) |
-| DualSense, DualShock 4: triggers, light bar, haptics, touchpad | there | `playstation.rs`, `touchpad.rs` |
+| DualSense, DualShock 4: triggers, light bar, haptics (USB; Bluetooth not tried on a pad yet), touchpad | there | `playstation.rs`, `touchpad.rs` |
 | First person, field of view, crowds, screen effects | there | `engine/` |
 | Rain and weather fixes | there | the weather fix only with `DARNER_WEATHER_FIX=1` |
 | Sound: other endpoint, mix unlock | there | `darner-sound` |
