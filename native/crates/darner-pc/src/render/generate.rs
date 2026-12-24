@@ -20,8 +20,8 @@ use windows::core::Interface;
 use super::textures::Tex;
 use crate::d3d::err;
 
-/// The most there are to each of the engine's frames.
-pub(super) const MOST: u32 = 3;
+/// The most there are to each of the engine's frames (6x, the most NVIDIA's library makes on any card; what it says of this one counts).
+pub(super) const MOST: u32 = 5;
 
 fn held<T>(lock: &'static Mutex<T>) -> MutexGuard<'static, T> {
     lock.lock().unwrap_or_else(|e| e.into_inner())

@@ -880,7 +880,7 @@ mod tests {
     fn a_card_makes_more_only_once_its_check_is_stepped_over() {
         assert_eq!([(1, None), (3, None), (0, None)].map(|(native, patched)| most_with(native, patched)), [1, 3, 1]);
         // (More than the settings offer is no use.)
-        assert_eq!([(1, Some(3)), (1, Some(5))].map(|(native, patched)| most_with(native, patched)), [3, super::super::generate::MOST]);
+        assert_eq!([(1, Some(3)), (1, Some(5))].map(|(native, patched)| most_with(native, patched)), [3, 5]);
     }
 
     #[test]
