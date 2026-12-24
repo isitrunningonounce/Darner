@@ -375,18 +375,14 @@ fn stamp() -> String {
 
 /// EXPORT SAVE: the game's save into a new zip in `Saves`.
 pub(super) fn export_save(s: &mut State) {
-    let (Some(data), Some(share)) = (crate::panels::f1::base::save_share::data(), crate::panels::f1::base::save_share::share()) else {
-        say(s, t("look.save_folders_unknown"));
-        return;
-    };
-    let name = format!("save {}", stamp());
-    match crate::panels::f1::base::save_share::export(&data, &share, &name) {
+    match crate::player::export_save() {
         Ok(to) => {
+            let name = to.file_stem().unwrap_or_default().to_string_lossy();
             tracing::info!("settings       menu: save exported to {}", to.display());
             say(s, crate::panels::f1::base::core::i18n::format("look.export_save.done", &[&name]));
         }
         Err(e) => {
-            tracing::info!("settings       menu: save not exported to {} ({e})", share.display());
+            tracing::info!("settings       menu: save not exported ({e})");
             say(s, t(if e.kind() == std::io::ErrorKind::NotFound { "look.export_save.no_save" } else { "look.export_save.failed" }));
         }
     }
@@ -466,49 +462,42 @@ pub(super) fn add_player(s: &mut State) {
 /// SWITCH PROFILE was pressed once: the next press restarts.
 static SWITCH_ARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// SWITCH PROFILE: starts the game again at the choice of who plays (two presses, as the
+/// SWITCH PROFILE: starts the game again as the profile of this name, or as the next one (two presses, as the
 /// restart: progress since the last game save is lost).
-pub(super) fn switch_player(s: &mut State) {
+pub(super) fn switch_player(s: &mut State, name: Option<&str>) {
     use std::sync::atomic::Ordering;
-    let count = profiles_data().map_or(1, |data| crate::panels::f1::base::profiles::load(&data).len());
-    if count < 2 {
+    let all = crate::player::all_profiles();
+    let playing = crate::panels::f1::base::profiles::active().and_then(|now| all.iter().position(|p| p.id == now.id)).unwrap_or(0);
+    let mut others = (1..all.len()).map(|i| &all[(playing + i) % all.len()]);
+    let Some(next) = others.find(|p| name.is_none_or(|name| p.name == name)) else {
         SWITCH_ARMED.store(false, Ordering::Relaxed);
         say(s, t("look.switch_player.one"));
         return;
-    }
+    };
     if !SWITCH_ARMED.swap(true, Ordering::Relaxed) {
         let who = crate::panels::f1::base::profiles::active().map(|p| p.name).unwrap_or_default();
         say(s, t("look.switch_player.again").replace("{name}", &who));
         return;
     }
     SWITCH_ARMED.store(false, Ordering::Relaxed);
-    if !super::extra::restart_to_profiles() {
+    if !super::extra::restart_as_profile(&next.id) {
         say(s, t("look.switch_player.failed"));
     }
 }
 
 static ZIP_DONE: Mutex<Option<&'static str>> = Mutex::new(None);
 
-/// ZIP LOGS FOR A BUG REPORT: this build's `darner zip-logs`, in a process of its own (no
-/// window) so the game keeps drawing; the zip is shown in File Explorer.
+/// ZIP LOGS FOR A BUG REPORT, on a thread of its own so the game keeps drawing; the zip is shown in File Explorer.
 pub(super) fn zip_logs(s: &mut State) {
-    let Ok(exe) = std::env::current_exe() else {
-        say(s, t("look.zip_logs.failed"));
-        return;
-    };
     let started = std::thread::Builder::new().name("darner-log-zip".to_owned()).spawn(move || {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let out = std::process::Command::new(exe).arg("zip-logs").creation_flags(CREATE_NO_WINDOW).output();
-        let zip = out.as_ref().ok().filter(|o| o.status.success()).and_then(|o| zipped_path(&String::from_utf8_lossy(&o.stdout)));
-        let note = match &zip {
-            Some(zip) => {
+        let note = match &crate::player::zip_logs() {
+            Ok(zip) => {
                 tracing::info!("settings       menu: logs zipped for a report: {}", zip.display());
                 show_in_explorer(zip);
                 "look.zip_logs.done"
             }
-            None => {
-                tracing::info!("settings       menu: logs not zipped ({:?})", out.as_ref().map(|o| String::from_utf8_lossy(&o.stderr).trim().to_owned()));
+            Err(e) => {
+                tracing::info!("settings       menu: logs not zipped ({e})");
                 "look.zip_logs.failed"
             }
         };
@@ -523,11 +512,6 @@ pub(super) fn zip_logs(s: &mut State) {
         }
     });
     say(s, t(if started.is_ok() { "look.zip_logs.zipping" } else { "look.zip_logs.failed" }));
-}
-
-/// The zip's path in what `darner zip-logs` printed ("Logs zipped (12 KB): <path>").
-fn zipped_path(out: &str) -> Option<PathBuf> {
-    out.lines().find_map(|l| l.strip_prefix("Logs zipped (")).and_then(|rest| rest.split_once("): ")).map(|(_, p)| PathBuf::from(p.trim()))
 }
 
 /// A note the zip thread left, for the next showing.

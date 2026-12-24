@@ -14,7 +14,7 @@ use crate::system;
 use profiles::Profile;
 
 /// Which profile plays.
-const PROFILE: &str = "LARP_PROFILE";
+pub(crate) const PROFILE: &str = "LARP_PROFILE";
 
 /// What came of a wish.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,7 +31,9 @@ static SHARED: OnceLock<PathBuf> = OnceLock::new();
 /// are. `data`: the player's folder, `game`: the one with the game's files.
 pub(crate) fn begins(data: &Path, game: &Path) -> PathBuf {
     let _ = SHARED.set(data.to_owned());
-    let all = profiles::load(data);
+    let mut all = profiles::load(data);
+    let listed = all.len();
+    all.push(profiles::benchmark());
     let wanted = std::env::var(PROFILE).ok().map(|id| id.trim().to_owned()).filter(|id| !id.is_empty());
     let found = wanted.as_ref().and_then(|id| all.iter().find(|p| p.id == *id));
     if let (Some(id), None) = (&wanted, found) {
@@ -39,8 +41,8 @@ pub(crate) fn begins(data: &Path, game: &Path) -> PathBuf {
     }
     let plays = found.unwrap_or(&all[0]).clone();
     let own = profiles::folder(data, &plays.id);
-    if all.len() > 1 {
-        tracing::info!("profile {} of {} plays ({}), with its saves in {}", plays.id, all.len(), plays.name, own.display());
+    if listed > 1 || plays.id != profiles::MAIN {
+        tracing::info!("profile {} of {} plays ({}), with its saves in {}", plays.id, listed, plays.name, own.display());
     }
     profiles::set_active(data, plays);
     if let Some(said) = save_share::start(&own, game) {
@@ -66,7 +68,7 @@ pub fn switch_profile(id: &str) -> Result<(), String> {
     if !all_profiles().iter().any(|p| p.id == id) {
         return Err(format!("there is no profile {id}"));
     }
-    system::again(vec![(PROFILE, id.to_owned())]);
+    system::again(vec![(PROFILE, id.to_owned())], Vec::new());
     Ok(())
 }
 
@@ -155,12 +157,12 @@ pub fn save_and_quit() {
 
 /// The same, and it begins again with the profile that plays now.
 pub fn restart() {
-    system::again(Vec::new());
+    system::again(Vec::new(), Vec::new());
 }
 
 /// Begins again, and looks before play whether every pipeline is there for this card and its driver; those that are not are compiled.
 pub fn preload_and_restart() {
-    system::again(vec![(crate::render::ANEW, "look".to_owned())]);
+    system::again(vec![(crate::render::ANEW, "look".to_owned())], Vec::new());
 }
 
 /// Begins again without the pipelines compiled for this card, which are then all compiled anew. (The programs and lists they are made of stay.)
@@ -168,7 +170,7 @@ pub fn clear_shaders_and_restart(sure: bool) -> Done {
     if !sure {
         return Done::AsksFirst("Every shader is compiled again before the game starts. That takes many minutes.");
     }
-    system::again(vec![(crate::render::ANEW, "clear".to_owned())]);
+    system::again(vec![(crate::render::ANEW, "clear".to_owned())], Vec::new());
     Done::Yes
 }
 

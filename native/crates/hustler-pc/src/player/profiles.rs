@@ -15,6 +15,13 @@ use std::sync::Mutex;
 
 /// The first profile's id: the data folder itself.
 pub const MAIN: &str = "main";
+/// Whoever plays the menu's benchmark (`panels/f1/base/optimise.rs`): a folder like any other profile's, in no list. Only `LARP_PROFILE` names it.
+pub const BENCHMARK: &str = "benchmark";
+
+pub fn benchmark() -> Profile {
+    Profile { id: BENCHMARK.to_owned(), colour: 0, name: "Benchmark".to_owned() }
+}
+
 /// Names are cut to this many characters.
 pub const NAME_CHARS: usize = 16;
 /// Colours the picker has; a new profile takes the next.

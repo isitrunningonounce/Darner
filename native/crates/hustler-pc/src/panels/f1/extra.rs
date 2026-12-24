@@ -1333,31 +1333,23 @@ pub(super) fn restart() -> bool {
 
 /// F1's PRELOAD SHADERS (Darner's Tools action): keeps the list of the
 /// title's pipelines, ends this run and starts darner again with
-/// `LARP_PRELOAD=1` for that start alone, which preloads every shader
-/// before the title (`darner preload`, the app's `preload/start.rs`). False if
+/// [`crate::render::ANEW`] for that start alone, which looks for every shader
+/// before the title. False if
 /// the new run could not be started.
 pub fn restart_to_preload() -> bool {
-    restart_then(Some("LARP_PRELOAD"))
+    restart_then(Some("look"))
 }
 
 /// F1's CLEAR SHADER CACHE (Darner's Tools action): ends this run and starts
-/// darner again with `LARP_CLEAR_SHADERS=1` for that start alone, which
-/// deletes the shaders and pipelines made so far before the title
-/// (`darner clear-shaders`). False if the new run could not be started.
+/// darner again with [`crate::render::ANEW`] for that start alone, which
+/// deletes the pipelines made so far before the title. False if the new run could not be started.
 pub fn restart_to_clear_shaders() -> bool {
-    restart_then(Some("LARP_CLEAR_SHADERS"))
+    restart_then(Some("clear"))
 }
 
-/// [`restart`], with `switch` set to `1` for the new start. With a switch
+/// [`restart`], with `switch` as [`crate::render::ANEW`] for the new start. With a switch
 /// the list of the title's pipelines and the blobs still queued are written
 /// first, so that the new start's preload has every pipeline of this run.
-/// F1's SWITCH PROFILE: ends this run and starts darner again without the profile this run
-/// plays as (`LARP_PROFILE`), so that the start asks who plays (`crate::panels::f1::base::profiles`). False
-/// if the new run could not be started.
-pub fn restart_to_profiles() -> bool {
-    restart_with(None, Some("LARP_PROFILE"))
-}
-
 fn restart_then(switch: Option<&str>) -> bool {
     restart_with(switch, None)
 }
@@ -1395,7 +1387,7 @@ fn restart_full(switch: Option<&str>, forget: Option<&str>, profile: Option<&str
         cmd.env("LARP_PROFILE", profile);
     }
     if let Some(switch) = switch {
-        cmd.env(switch, "1");
+        cmd.env(crate::render::ANEW, switch);
         crate::panels::f1::base::gpu::pipeline::save_pipeline_cache();
     }
     // The new process waits for this one to be gone, and this one ends without running exit
@@ -1404,7 +1396,7 @@ fn restart_full(switch: Option<&str>, forget: Option<&str>, profile: Option<&str
     crate::panels::f1::base::modules::lifecycle::wait_for_us(&mut cmd);
     match cmd.spawn() {
         Ok(_) => {
-            tracing::info!("settings       menu: restarting{}", switch.map(|s| format!(" with {s}=1")).unwrap_or_default());
+            tracing::info!("settings       menu: restarting{}", switch.map(|s| format!(" (shaders: {s})")).unwrap_or_default());
             crate::panels::f1::base::modules::gameinput::shutdown();
             crate::panels::f1::base::gpu::flush_frame_csv_on_exit();
             crate::panels::f1::base::modules::lifecycle::end_for_restart()

@@ -7,12 +7,10 @@
 pub(crate) mod at_once;
 pub(crate) mod begin;
 pub(crate) mod optimise;
-pub(crate) mod profiles;
 pub(crate) mod ready;
 pub(crate) mod rig;
-pub(crate) mod save_share;
+pub(crate) use crate::player::{profiles, save_share};
 pub(crate) use crate::trainer;
-pub(crate) mod zip;
 
 pub(crate) mod bindings;
 pub(crate) mod engine;

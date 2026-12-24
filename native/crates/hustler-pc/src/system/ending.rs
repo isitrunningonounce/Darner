@@ -238,10 +238,14 @@ pub(super) fn anew(_program: &str, arguments: &str) {
     });
 }
 
-/// The player wants the game to begin again, as it was started, but with these variables.
-pub(crate) fn again(with: Vec<(&'static str, String)>) {
+/// The player wants the game to begin again, as it was started, but with these variables and without those.
+pub(crate) fn again(with: Vec<(&'static str, String)>, without: Vec<String>) {
     begin_anew("the player has it begin again", move |new| {
-        new.args(std::env::args_os().skip(1)).envs(with);
+        new.args(std::env::args_os().skip(1));
+        without.iter().for_each(|name| {
+            new.env_remove(name);
+        });
+        new.envs(with);
     });
 }
 

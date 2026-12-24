@@ -610,18 +610,18 @@ Needs `darner-coop`, `darner-mp` in the native program. Settings: `online\menyoo
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| Profile: the profiles, add a profile, switch | profiles in the data folder | `player::{all_profiles, add_profile, switch_profile}`; the row is nat-menu's |
+| Profile: the profiles, add a profile, switch | profiles in the data folder | works; a restart with the other profile |
 | Settings: import, export | `share.rs` | nat-menu |
 | Settings: import and export controls | `share.rs` | nat-menu |
 | Settings: auto-detect run again, with its list and UNDO | `rig` | nat-menu (needs the card and processor facts of `rig`) |
 | Settings: reset all to play defaults | all rows | nat-menu |
-| Save data: import a save (list), export the save | data folder | `player::{saves_to_import, import_save, export_save}`; the row is nat-menu's |
-| Shaders: preload and restart | `look.preload` | `player::preload_and_restart`; the row is nat-menu's |
-| Shaders: clear and restart | `look.clear_shaders` | `player::clear_shaders_and_restart`; the row is nat-menu's |
-| Zip logs for a bug report | `darner zip-logs` | `player::zip_logs`; the row is nat-menu's |
+| Save data: import a save (list), export the save | data folder | works (`src/player/`) |
+| Shaders: preload and restart | `look.preload` | works: looks for what is missing at the next start |
+| Shaders: clear and restart | `look.clear_shaders` | works: compiled pipelines only |
+| Zip logs for a bug report | `darner zip-logs` | works |
 | Close |  | nat-menu |
 | Save changes |  | nat-menu |
-| Save and restart, save and close the game |  | `player::{restart, save_and_quit}`; the row is nat-menu's |
+| Save and restart, save and close the game |  | works |
 
 ## Tools (T; More actions)
 

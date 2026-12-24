@@ -1561,7 +1561,7 @@ pub const SETTINGS: &[Setting] = &[
         Ours::PreloadWorkers,
         &[c("auto", 0.0), c("1", 1.0), c("2", 2.0), c("4", 4.0), c("6", 6.0), c("8", 8.0), c("12", 12.0), c("16", 16.0), c("24", 24.0), c("32", 32.0)],
         When::Start("shaders are compiled before the title starts"),
-        Some("LARP_PRELOAD_WORKERS"),
+        Some("LARP_PRELOAD_JOBS"),
     ),
 ];
 

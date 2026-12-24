@@ -1638,9 +1638,8 @@ fn open_menu(s: &mut State, spot: BarSpot) {
 fn pick(s: &mut State, entry: Option<Entry>, armed: bool) {
     match entry {
         Some(Entry::Profile { playing: true, .. }) => s.menu.look.open = None,
-        // Another profile: the old SWITCH PROFILE as it was, a restart to the choice of who
-        // plays (Darner has no switch while the game runs).
-        Some(Entry::Profile { .. }) => super::tools::switch_player(s),
+        // Another profile: a restart with it.
+        Some(Entry::Profile { name, .. }) => super::tools::switch_player(s, Some(&name)),
         Some(Entry::Run(item)) => {
             if !matches!(item, Item::Restart(_)) || armed {
                 s.menu.look.open = None;
@@ -1684,7 +1683,7 @@ fn run_action(s: &mut State, item: Item, armed: bool) {
         Item::AutoDetect => super::tools::run_auto(s),
         Item::ZipLogs => super::tools::zip_logs(s),
         Item::AddPlayer => super::tools::add_player(s),
-        Item::SwitchPlayer => super::tools::switch_player(s),
+        Item::SwitchPlayer => super::tools::switch_player(s, None),
         Item::Close => menu::close(s),
         Item::SaveQuit => super::tools::save_and_quit(s),
         Item::SaveNow => super::tools::save_now(s),

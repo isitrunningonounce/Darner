@@ -58,7 +58,7 @@ pub(in crate::panels::f1) fn not_ready(s: &State, item: Item) -> Option<&'static
         Item::Online(_) => true,
         Item::Bind(control) => super::mouse::there_is(super::mouse::CONTROLS[control].key),
         Item::KeybindPresets | Item::Folder(_) | Item::Mnk | Item::PadMap | Item::PadFind | Item::PadBind(_) => true,
-        Item::Restart(which) => matches!(which, "look.restart" | "look.save_restart"),
+        Item::Restart(_) | Item::ExportSave | Item::ImportSave | Item::AddPlayer | Item::SwitchPlayer | Item::ZipLogs => true,
         Item::See | Item::Text | Item::Console | Item::KeyboardDriving | Item::Profile | Item::ResetControls | Item::ResetAll => true,
         Item::Close | Item::SaveQuit | Item::SaveNow | Item::TrainerFold(_) | Item::TrainerTempt => true,
         // (Why it cannot act on this program, if it cannot, is the trainer's own note.)
