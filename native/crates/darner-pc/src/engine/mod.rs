@@ -20,6 +20,7 @@ mod rain_range;
 mod ranges;
 mod record_guard;
 mod record_room;
+mod reflection_tiles;
 pub mod shapes;
 mod small;
 mod tables;
@@ -90,6 +91,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         view_angle::install(base)?;
         crowds::install(base, hooks)?;
         rain_range::install(base, hooks)?;
+        reflection_tiles::install(base, hooks)?;
         weathers::install(base)?;
     }
     cutscene_bars::install(base);
