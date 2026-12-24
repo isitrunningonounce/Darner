@@ -123,6 +123,18 @@ fn set_menu_open(open: bool) {
     MENU_OPEN.store(open, Ordering::Relaxed);
 }
 
+/// Whether a card with so many bytes of its own is too small for what the larger console shows: one of 8 GB or less. (As in Darner's
+/// `darner_gpu::smallcard`. 0: nobody knows.)
+fn small_card(memory: u64) -> bool {
+    const MOST: u64 = (8 * 1024 + 512) << 20;
+    (1..=MOST).contains(&memory)
+}
+
+/// The console a start without a word from outside is: the player's choice, else the smaller one on a small card; nothing: the larger one.
+fn console_of(kept: Option<String>, memory: u64) -> Option<String> {
+    kept.or_else(|| small_card(memory).then(|| "series-s".to_owned()))
+}
+
 /// The menu for the settings in `path` (`settings.ini`), once those are read.
 pub(crate) fn load(path: PathBuf) {
     i18n::initialize(menu_value(&path, "language").as_deref());
@@ -132,10 +144,17 @@ pub(crate) fn load(path: PathBuf) {
     // The console it is counts from the start on.
     let outside = std::env::var_os("DARNER_CONSOLE").is_some_and(|which| !which.is_empty()) && !by_menu("DARNER_CONSOLE");
     CONSOLE_FROM_COMMAND_LINE.store(outside, Ordering::Relaxed);
-    if let (false, Some(console)) = (outside, menu_value(&path, "console")) {
-        // SAFETY: Windows has a lock of its own for these.
-        unsafe { std::env::set_var("DARNER_CONSOLE", console) };
-        set_by_menu("DARNER_CONSOLE");
+    if !outside {
+        let kept = menu_value(&path, "console");
+        let memory = if kept.is_none() { crate::render::card_memory_to_be() } else { 0 };
+        if kept.is_none() && small_card(memory) {
+            tracing::info!("console: Series S: the card has {} MiB, 8 GB or less (F1 > Picture > Console chooses another)", memory >> 20);
+        }
+        if let Some(console) = console_of(kept, memory) {
+            // SAFETY: Windows has a lock of its own for these.
+            unsafe { std::env::set_var("DARNER_CONSOLE", console) };
+            set_by_menu("DARNER_CONSOLE");
+        }
     }
     let text = read_text(&path).unwrap_or_default();
     let opts = SETTINGS.iter().map(|def| Opt { def, wanted: None, running: None, title: None, env: None, ready: false }).collect();

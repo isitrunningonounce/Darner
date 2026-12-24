@@ -223,6 +223,11 @@ fn in_turn() -> Result<Vec<(IDXGIAdapter1, DXGI_ADAPTER_DESC1)>, String> {
     Ok(all)
 }
 
+/// The memory of the card that will draw, before it is made (0: nobody says).
+pub(super) fn memory_of_the_first() -> u64 {
+    in_turn().ok().and_then(|all| all.first().map(|(_, said)| said.DedicatedVideoMemory as u64)).unwrap_or(0)
+}
+
 /// What is to watch over the device has to be there before it: the debug layer (`DARNER_D3D12_DEBUG`) and the record of what the card was at when
 /// it stopped (`DARNER_D3D12_DRED`, [`crash`]). Both cost speed.
 fn watched() {

@@ -39,7 +39,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Row | Setting key | Native program |
 | --- | --- | --- |
 | Resolution | `resolution` | works |
-| Console | `console` | nat-menu (the native program reads `DARNER_CONSOLE` at its start; the row has to hand it over) |
+| Console | `console` | works, from the next start (`DARNER_CONSOLE`). With no choice made a card of 8 GB or less is a Series S, any other a Series X |
 | Aspect ratio | menu `aspect_ratio` | works, from the next start: 2304x1440, 3440x1440, 5120x1440 or 1920x1440 in place of 2560x1440 (`engine/shapes.rs`) |
 | Supersampling | menu `supersampling` | works, from the next start: 3840x2160 (2560x1440 on Series S) brought down to the Resolution, or nothing, as in Darner (`settings/shape.rs`) |
 | Stretch to the window | menu `stretch` | works |

@@ -111,3 +111,16 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     assert!(!crate::panels::open());
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+#[test]
+fn a_small_card_starts_as_the_smaller_console_unless_the_player_chose() {
+    let of = |kept: Option<&str>, mib: u64| console_of(kept.map(str::to_owned), mib << 20);
+    // (8 GB as Windows says it, a little less, and 6.)
+    for small in [8192, 7957, 6144] {
+        assert_eq!(of(None, small).as_deref(), Some("series-s"));
+        assert_eq!(of(Some("series-x"), small).as_deref(), Some("series-x"));
+    }
+    assert_eq!(of(None, 10240), None);
+    assert_eq!(of(None, 0), None);
+    assert_eq!(of(Some("series-s"), 24576).as_deref(), Some("series-s"));
+}

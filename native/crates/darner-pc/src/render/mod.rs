@@ -183,6 +183,11 @@ pub(crate) fn card_memory() -> u64 {
     card::get().map_or(0, |card| card.memory)
 }
 
+/// The same before the renderer has its card: of the one it will take.
+pub(crate) fn card_memory_to_be() -> u64 {
+    card::memory_of_the_first()
+}
+
 /// The graphics cards of this PC by name, the fastest first.
 pub(crate) fn card_names() -> Vec<String> {
     card::names()
