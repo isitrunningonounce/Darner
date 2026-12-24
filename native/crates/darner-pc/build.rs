@@ -236,10 +236,25 @@ fn forwarder() {
     assert!(status.success(), "forward/nvngx.rs did not compile");
 }
 
+/// `DARNER_NATIVE_USUAL=<file>`: the names of what runs usually draw with (`render/usual.rs`, whose tests make the file). Without it there are none.
+fn usual() {
+    println!("cargo:rerun-if-env-changed=DARNER_NATIVE_USUAL");
+    let names = match std::env::var_os("DARNER_NATIVE_USUAL").filter(|file| !file.is_empty()) {
+        Some(file) => {
+            println!("cargo:rerun-if-changed={}", Path::new(&file).display());
+            std::fs::read(&file).unwrap_or_else(|e| panic!("DARNER_NATIVE_USUAL: {}: {e}", Path::new(&file).display()))
+        }
+        None => Vec::new(),
+    };
+    assert!(names.len().is_multiple_of(16), "DARNER_NATIVE_USUAL is no list of names");
+    std::fs::write(Path::new(&std::env::var_os("OUT_DIR").unwrap()).join("usual.bin"), names).expect("writing usual.bin");
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     build_pictures::write();
     forwarder();
+    usual();
     let dir = Path::new("../../../locales");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut files: Vec<_> = std::fs::read_dir(dir)

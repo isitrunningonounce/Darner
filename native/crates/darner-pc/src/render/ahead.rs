@@ -216,20 +216,20 @@ pub(super) fn in_order(all: Vec<Pipeline>, drawn: Vec<Wanted>) -> Vec<(u8, Wante
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::render::compiled::tests::folder;
     use crate::render::pipelines::{KEPT, Pipelines, STAYS};
     use std::time::{Duration, Instant};
 
     /// A compute pipeline's description, as the engine's are written down; and one of a vertex and a pixel program.
-    fn compute(hash: u64) -> Vec<u8> {
+    pub(in crate::render) fn compute(hash: u64) -> Vec<u8> {
         let mut words = vec![1, 5];
         words.extend(hash.to_le_bytes());
         words.push(0);
         words
     }
-    fn pair(vertex: u64, pixel: u64) -> Vec<u8> {
+    pub(in crate::render) fn pair(vertex: u64, pixel: u64) -> Vec<u8> {
         let mut words = vec![2, 0];
         words.extend(vertex.to_le_bytes());
         words.push(1);
@@ -237,7 +237,12 @@ mod tests {
         words.push(1);
         words
     }
-    fn of(words: &[u8]) -> Pipeline {
+    /// What a file of [`Drawn`] says was drawn with, as it was met.
+    pub(in crate::render) fn drew(file: &[u8]) -> Vec<Wanted> {
+        Said::of(file).met.into_iter().map(|(of, _)| of).collect()
+    }
+
+    pub(in crate::render) fn of(words: &[u8]) -> Pipeline {
         created::pipeline(words).expect("a description")
     }
     fn hashes(all: &[Wanted]) -> Vec<(u64, u64, bool)> {
@@ -319,6 +324,23 @@ mod tests {
         drop(pipelines);
         let after = memory(&gpu.device);
         println!("gone: {:.0} MiB of ordinary memory, {:.0} on the card", after.0 - before.0, after.1 - before.1);
+    }
+
+    /// How many of the pipelines a list met last (`HUSTLER_TEST_LAST`) others had (`HUSTLER_TEST_DRAWN`: files, with `;` between them).
+    #[test]
+    #[ignore = "needs lists of what runs drew with"]
+    fn what_other_runs_drew_with_has_what_the_next_one_wants() {
+        let files = std::env::var("HUSTLER_TEST_DRAWN").expect("lists");
+        let last: usize = std::env::var("HUSTLER_TEST_LAST").expect("a number").parse().expect("a number");
+        let read = |path: &str| Said::of(&std::fs::read(path).expect("a list")).met.into_iter().map(|((p, quad), _)| name_of(&p, quad)).collect::<Vec<_>>();
+        let lists: Vec<(&str, Vec<Name>)> = files.split(';').map(|f| (f, read(f))).collect();
+        for (i, (file, names)) in lists.iter().enumerate() {
+            let others: HashSet<Name> = lists.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, l)| l.1.iter().copied()).collect();
+            let late = &names[names.len().saturating_sub(last)..];
+            let had = late.iter().filter(|n| others.contains(n)).count();
+            println!("{file}: {} in all; of the last {} the others, {} together, have {had}", names.len(), late.len(), others.len());
+        }
+        println!("all together: {}", lists.iter().flat_map(|l| l.1.iter()).collect::<HashSet<_>>().len());
     }
 
     /// How well [`in_order`] knows beforehand what a run will draw with: of all that was ever met (`HUSTLER_TEST_KEPT`: the folder of a run) it is told

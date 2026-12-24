@@ -97,6 +97,18 @@ impl Programs {
         before.iter().take(self.pipelines.most() * 3 / 4).for_each(|(of, quad)| drop(self.pipelines.prepare(of, *quad)));
     }
 
+    /// Makes what runs usually draw with ([`super::usual`]), as far as the room of [`Self::ahead`] goes, behind the `before` of this PC's own runs.
+    /// How many that are.
+    pub(crate) fn usual(&self, lists: &[std::path::PathBuf], before: &[Wanted]) -> usize {
+        let room = (self.pipelines.most() * 3 / 4).saturating_sub(before.len());
+        let mut all = super::usual::wanted(lists, before);
+        // (One that is not on disk would be compiled beside the game. That is for the step before play.)
+        all.retain(|(of, quad)| self.pipelines.missing(of, *quad) == Ok(super::pipelines::Missing::Nothing));
+        all.truncate(room);
+        all.iter().for_each(|(of, quad)| drop(self.pipelines.prepare(of, *quad)));
+        all.len()
+    }
+
     /// Has the driver compile what is in this PC's own list ([`super::met`]) and not kept yet: some pipelines more after each run. How many that were.
     pub(crate) fn keep(&self, list: &Path) -> usize {
         let all = created::pipelines(list).unwrap_or_default();

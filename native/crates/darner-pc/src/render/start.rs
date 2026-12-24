@@ -194,9 +194,13 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
         thread("pc-alive".into(), Box::new(turns))?;
     }
     {
-        let (r, own) = (r.clone(), prepare::own_list(places));
+        let (r, own, lists) = (r.clone(), prepare::own_list(places), known(places));
         let ahead = move || {
             r.programs.ahead(&before);
+            let began = Instant::now();
+            let usual = r.programs.usual(&lists, &before);
+            let took = began.elapsed().as_secs_f64() * 1000.0;
+            tracing::info!("PC renderer: made ahead: of {} pipelines this PC drew with, and {usual} more that runs usually draw with ({took:.0} ms)", before.len());
             match driver::wake(&device) {
                 Ok(took) => tracing::info!("PC renderer: the driver's compiler is awake after {:.0} ms", took.as_secs_f64() * 1000.0),
                 Err(why) => tracing::warn!(why, "PC renderer: the driver's compiler was not woken"),

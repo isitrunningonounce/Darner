@@ -111,6 +111,7 @@ pub(crate) mod textures;
 pub mod upscaler;
 mod tokens;
 mod trial;
+mod usual;
 mod turns;
 pub(crate) mod views;
 pub(crate) mod warp;
