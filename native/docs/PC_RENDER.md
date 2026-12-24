@@ -533,7 +533,9 @@ functions of both kinds of contexts), `shaders/rays.hlsl`.
 * **Lists of instances are cleaned** all the same, as a guard: a card's builder may never come back from an instance whose address is no structure.
   The build takes a copy of the list, in which `instances` of `rays.hlsl` has struck out (address 0) every instance whose structure is not a
   built one of ours or that lies nowhere. The list of places tells: `all ones` is "no structure here", one less is "a structure without
-  corners". It is marked when a structure is given back. With the crash record on (`DARNER_D3D12_DRED=1`) each such instance is counted with its reason:
+  corners". It is marked when the memory of a structure that was given back goes, six frames later: the engine gives one back a frame or two after
+  its last use, and the card may not have built that frame's list yet. (Until 12-24 it was marked at once: what the structure belonged to could be
+  missing from that frame's reflections.) With the crash record on (`DARNER_D3D12_DRED=1`) each such instance is counted with its reason:
   there should be none.
 * **Addresses as numbers.** The 13 programs that trace also read their structure's address (they compare it to tell what a hit is in). The word
   comes out of the same view (`Source::Address`).

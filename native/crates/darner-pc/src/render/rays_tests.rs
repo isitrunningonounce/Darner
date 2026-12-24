@@ -70,8 +70,30 @@ fn what_is_kept_beside_a_structure_follows_it() {
     assert_eq!((place(b), r.beside(b), r.beside(a), r.at(b)), (more, Some(more.into()), None, Some((4096, Some(Built { small: true, ..is })))));
     // Built, with nothing kept: the list says so, for those who only ask whether there is a structure. Given back, it says there is none.
     assert_eq!((r.built(b, is, 0, false), place(b)), (NOWHERE, UNKEPT));
+    // (Not before the card is through with the frames that name it.)
     r.given_back(b, "");
+    for _ in 1..super::super::field::FRAMES {
+        r.frame();
+        assert_eq!(place(b), UNKEPT, "a list of instances on its way still finds it");
+    }
+    r.frame();
     assert_eq!(place(b), NOWHERE);
+    // Pieces of the engine's stretch are dealt out again when it likes. One built at the same place meanwhile stays; one that lies over another
+    // ends it at once.
+    let stretch = r.take_stretch(1 << 20).unwrap();
+    assert!(r.piece(stretch, 1024));
+    r.built(stretch, is, 0, false);
+    r.given_back(stretch, "");
+    assert!(r.piece(stretch, 1024));
+    assert_eq!(place(stretch), UNKEPT);
+    r.built(stretch, is, 0, false);
+    (0..=super::super::field::FRAMES).for_each(|_| r.frame());
+    assert_eq!(place(stretch), UNKEPT, "the new one's");
+    r.piece(stretch + 1024, 1024);
+    r.built(stretch + 1024, is, 0, false);
+    r.given_back(stretch + 1024, "");
+    assert!(r.piece(stretch + 1536, 1024));
+    assert_eq!((place(stretch), place(stretch + 1024)), (UNKEPT, NOWHERE));
     assert_eq!(r.built(0x1230_0000, is, 100, false), NOWHERE, "memory of somebody else");
 }
 

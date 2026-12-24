@@ -317,6 +317,8 @@ pub(crate) struct Rays {
     places: Mapped,
     /// By their places. Each belongs to whoever took it, until it is given back.
     taken: Mutex<HashMap<u64, Taken>>,
+    /// Given back, but still a structure for the card: since which frame, where, and its bytes. (Locked after `taken`, never before it.)
+    fading: Mutex<Vec<(u64, u64, u64)>>,
     /// The stretch the engine deals out by itself.
     dealt: Mutex<Vec<(u64, u64)>>,
     pub(super) signature: ID3D12RootSignature,
@@ -461,6 +463,7 @@ impl Rays {
             pool,
             places,
             taken: Mutex::default(),
+            fading: Mutex::default(),
             dealt: Mutex::default(),
             signature,
             programs,
@@ -487,6 +490,10 @@ impl Rays {
 
     fn taken(&self) -> MutexGuard<'_, HashMap<u64, Taken>> {
         self.taken.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn fading(&self) -> MutexGuard<'_, Vec<(u64, u64, u64)>> {
+        self.fading.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The card's address of the pool, and what programs that look instances up in it want to know of the structures' memory.
@@ -566,6 +573,14 @@ impl Rays {
         }
         self.counts.taken.fetch_add(1, Relaxed);
         self.notes("dealt out", at, bytes);
+        // (What lay there and began elsewhere is overwritten soon. One that begins at the same place gets a new entry when it is built.)
+        self.fading().retain(|&(_, from, len)| {
+            let over = from != at && from < at + bytes && at < from + len;
+            if over {
+                self.places.put((from / ALIGN) as u32, NOWHERE);
+            }
+            !over
+        });
         let before = self.taken().insert(at, Taken { len: bytes, dealt: true, ..Default::default() });
         // (One that began there and that nobody told us the end of.)
         if let Some(t) = before {
@@ -617,8 +632,13 @@ impl Rays {
 
     fn leaves(&self, at: u64, t: &Taken, now: u64) {
         self.counts.given_back.fetch_add(1, Relaxed);
-        // (From here on no structure of instances is built with it.)
-        self.places.put((at / ALIGN) as u32, NOWHERE);
+        // The list of places keeps it until its memory goes ([`Rays::frame`]): the card reads that list when it builds, and may be two frames behind.
+        // The engine gives a structure back a frame or two after its last use. (Until 12-24 it was struck out at once, and what it belonged to was
+        // missing from reflections for a frame.)
+        let mut fading = self.fading();
+        fading.retain(|f| f.1 != at);
+        fading.push((now, at, t.len));
+        drop(fading);
         if let Some((place, bytes)) = t.beside {
             self.pool.leave(place, bytes, now);
         }
@@ -697,6 +717,17 @@ impl Rays {
 
     pub(super) fn frame(&self) {
         let now = self.frame.fetch_add(1, Relaxed) + 1;
+        // (Before the memory is anybody's again. Where something was built since, the entry is that one's.)
+        {
+            let taken = self.taken();
+            self.fading().retain(|&(since, at, _)| {
+                let stays = since + super::field::FRAMES > now;
+                if !stays && taken.get(&at).is_none_or(|t| t.built.is_none()) {
+                    self.places.put((at / ALIGN) as u32, NOWHERE);
+                }
+                stays
+            });
+        }
         self.structures.frame(now);
         self.pool.frame(now);
         self.old.lock().unwrap_or_else(|e| e.into_inner()).retain(|(since, _)| since + super::field::FRAMES > now);
