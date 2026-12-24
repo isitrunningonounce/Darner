@@ -754,7 +754,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
   The word `rays` among the hashes keeps all that rays can hit: each list of instances (`-top-<address>.bin`, 64 bytes an instance), every
   structure's line (`-structures.txt`), what became of each since the start (`-past.txt`), the corners of every triangle (`-corners.bin`) and
   where each structure's are (`-places.bin`).
-* `DARNER_D3D12_DRED=1`: when the card is lost, the host's failure line says which command of which of our lists it was at, by name (`crash.rs`:
+* `DARNER_D3D12_DRED=1`: when the card is lost, the host's failure line says which command of which of our lists it was at, by name, and what other list (the window's, Streamline's) it stopped in (`crash.rs`:
   a marker in front of every draw, dispatch and build), and the address it could not read, if it kept one, with what lies there and what went
   lately. (Windows' system log has the driver's own record beside it, source `nvlddmkm`: the same `ESR` address in two losses is the same
   instruction.) With it the lists of instances are also gone through on the processor, slowly, and the first bad instance of each kind is
