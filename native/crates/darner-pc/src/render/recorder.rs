@@ -483,6 +483,16 @@ struct Cell {
 
 const EMPTY: Cell = Cell { record: 0, slot: NULL, short: 0, va: 0, known: true };
 
+/// Which table words a cached entry of a table holds: the plan and stage whose special entries it was built for, the
+/// title's slot and whether raw views carry their shift. (Of a table without such entries plan, stage and slot are 0.)
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct WordsKey {
+    packed: bool,
+    plan: usize,
+    stage: u32,
+    slot: u8,
+}
+
 /// One of the engine's tables as it is bound now.
 #[derive(Default)]
 struct Table {
@@ -495,8 +505,8 @@ struct Table {
     cells: Vec<Cell>,
     /// A number no other content has (0: there is no table).
     stamp: u64,
-    /// Words written for it: whether with raw views' shifts, for whose special entries (a plan's address; 0: nobody's), and where.
-    words: Vec<(bool, usize, u64)>,
+    /// Words written for it: for whose special entries, and where.
+    words: Vec<(WordsKey, u64)>,
 }
 
 impl Table {
@@ -620,6 +630,8 @@ pub(crate) struct Recorder {
     pub(super) skin: Option<Arc<Tex>>,
     /// A draw's own buffer view decoded by [`Self::look_up`], for [`Self::slot_of`] to write without decoding the record again.
     last_view: Option<(u64, BufferView)>,
+    /// Words gathered for a table before they are copied into the tables' buffer.
+    word_scratch: Vec<u32>,
 }
 
 /// Reads a `T` of the context.
@@ -687,6 +699,7 @@ impl Recorder {
             bench: None,
             skin: None,
             last_view: None,
+            word_scratch: Vec::new(),
         })
     }
 
@@ -1707,9 +1720,9 @@ impl Recorder {
             let value = self.r.views.card(SYSTEM).ptr;
             self.set(list, n, param, Kind::Views, value);
         }
-        for stage in &plan.stages {
+        for (stage_no, stage) in plan.stages.iter().enumerate() {
             // SAFETY: the caller's.
-            unsafe { self.stage(list, pipe, n, &roots, plan, stage, quad) };
+            unsafe { self.stage(list, pipe, n, &roots, plan, stage_no as u32, stage, quad) };
         }
         true
     }
@@ -2012,7 +2025,8 @@ impl Recorder {
     ///
     /// Most programs take a word with a short address as well as a slot's number. `plan` names the entries it takes as a number only, and
     /// `halves` those it wants shown another way: a table with such an entry gets words of its own.
-    unsafe fn words(&mut self, n: usize, i: usize, title_slot: u8, packed: bool, plan: &Plan, halves: &[(u8, u32)]) -> u64 {
+    #[expect(clippy::too_many_arguments, reason = "all of it is the call's")]
+    unsafe fn words(&mut self, n: usize, i: usize, title_slot: u8, packed: bool, plan: &Plan, stage_no: u32, halves: &[(u8, u32)]) -> u64 {
         let r = self.shared();
         let of_table = |all: &[(u8, u32)]| -> (usize, usize) {
             let from = all.partition_point(|&(s, _)| s < title_slot);
@@ -2036,8 +2050,10 @@ impl Recorder {
         if run != NONE && !special {
             return Views::table(run, packed);
         }
-        let whose = if special { std::ptr::from_ref(plan) as usize ^ halves.as_ptr() as usize } else { 0 };
-        if let Some(&(.., at)) = self.tables[n][i].words.iter().find(|w| w.0 == packed && w.1 == whose) {
+        // (Words without special entries are the same for every program: they are made once a table.)
+        let (of_plan, stage, slot) = if special { (std::ptr::from_ref(plan) as usize, stage_no, title_slot) } else { (0, 0, 0) };
+        let key = WordsKey { packed, plan: of_plan, stage, slot };
+        if let Some(&(_, at)) = self.tables[n][i].words.iter().find(|w| w.0 == key) {
             return at;
         }
         // SAFETY: the caller's.
@@ -2051,49 +2067,68 @@ impl Recorder {
                 self.tables[n][i].cells.len() as u32
             };
             // (Looked up first: a view made on the way takes room of the ring, not of the words.)
-            /// Nearly all tables are shorter: their words take no memory of the heap's.
-            const SHORT: usize = 64;
-            let (mut few, mut many);
-            let words: &mut [u32] = if count as usize <= SHORT {
-                few = [0; SHORT];
-                &mut few[..count as usize]
-            } else {
-                many = vec![0; count as usize];
-                &mut many
-            };
-            for (e, to) in (0..count).zip(words.iter_mut()) {
-                let c = self.cell(n, i, e);
-                let word = if halves.binary_search(&(title_slot, e)).is_ok() {
-                    let twin = self.ring_slots(1);
-                    if c.record != 0 && r.views.twin(twin, c.record) { r.views.slot_word(twin, packed) } else { r.views.slot_word(self.slot_of(n, i, e), packed) }
-                } else if numbers.binary_search(&(title_slot, e)).is_ok() {
-                    let copy = if c.va % 256 != 0 { self.beside(n, i, e) } else { None };
-                    if let Some((va, size)) = copy {
-                        let slot = self.ring_slots(1);
-                        r.views.copied(slot, va, size);
-                        slot
+            let mut words = std::mem::take(&mut self.word_scratch);
+            words.clear();
+            if words.capacity() < count as usize {
+                words.reserve(count as usize);
+            }
+            if halves.is_empty() && numbers.is_empty() {
+                for e in 0..count {
+                    let c = self.cell(n, i, e);
+                    let word = if c.short != 0 {
+                        c.short
                     } else {
-                        r.views.slot_word(self.slot_of(n, i, e), packed)
+                        let slot = self.slot_of(n, i, e);
+                        r.views.word(slot, packed)
+                    };
+                    words.push(word);
+                }
+            } else {
+                // Both lists are sorted: one cursor each replaces a binary search for every entry.
+                let (mut ni, mut hi) = (0usize, 0usize);
+                for e in 0..count {
+                    while ni < numbers.len() && numbers[ni].1 < e {
+                        ni += 1;
                     }
-                } else if c.short != 0 {
-                    c.short
-                } else {
-                    let slot = self.slot_of(n, i, e);
-                    r.views.word(slot, packed)
-                };
-                *to = word;
+                    while hi < halves.len() && halves[hi].1 < e {
+                        hi += 1;
+                    }
+                    let c = self.cell(n, i, e);
+                    let half = hi < halves.len() && halves[hi].1 == e;
+                    let number = ni < numbers.len() && numbers[ni].1 == e;
+                    let word = if half {
+                        let twin = self.ring_slots(1);
+                        if c.record != 0 && r.views.twin(twin, c.record) { r.views.slot_word(twin, packed) } else { r.views.slot_word(self.slot_of(n, i, e), packed) }
+                    } else if number {
+                        let copy = if c.va % 256 != 0 { self.beside(n, i, e) } else { None };
+                        if let Some((va, size)) = copy {
+                            let slot = self.ring_slots(1);
+                            r.views.copied(slot, va, size);
+                            slot
+                        } else {
+                            r.views.slot_word(self.slot_of(n, i, e), packed)
+                        }
+                    } else if c.short != 0 {
+                        c.short
+                    } else {
+                        let slot = self.slot_of(n, i, e);
+                        r.views.word(slot, packed)
+                    };
+                    words.push(word);
+                }
             }
             let (at, to) = self.room(u64::from(count.max(1)) * 4, 16);
             std::ptr::copy_nonoverlapping(words.as_ptr(), to, words.len());
+            self.word_scratch = words;
             self.tally.table_words += u64::from(count);
-            self.tables[n][i].words.push((packed, whose, at));
+            self.tables[n][i].words.push((key, at));
             at
         }
     }
 
     /// Sets what one program of a pipeline wants.
     #[expect(clippy::too_many_arguments, reason = "all of it is the draw's")]
-    unsafe fn stage(&mut self, list: &ID3D12GraphicsCommandList7, pipe: Pipe, n: usize, roots: &Roots, plan: &Plan, stage: &StagePlan, quad: u32) {
+    unsafe fn stage(&mut self, list: &ID3D12GraphicsCommandList7, pipe: Pipe, n: usize, roots: &Roots, plan: &Plan, stage_no: u32, stage: &StagePlan, quad: u32) {
         let r = self.shared();
         let nothing = r.nothing.va;
         let (_, constants, shader, unordered) = pipe.values();
@@ -2173,7 +2208,7 @@ impl Recorder {
                 let word = match from {
                     Source::Constant { dword, .. } => ctx!(self, constants + 4 * dword as usize),
                     Source::Table { slot, packed } => match roots.table_at(slot) {
-                        Some(i) => (self.words(n, i, slot, packed, plan, &stage.halves) * 8) as u32,
+                        Some(i) => (self.words(n, i, slot, packed, plan, stage_no, &stage.halves) * 8) as u32,
                         None => {
                             r.why("a program wants a table the engine's layout does not have");
                             0
