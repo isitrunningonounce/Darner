@@ -223,8 +223,9 @@ pub(crate) fn waits_for_us(new: &mut std::process::Command) {
         DuplicateHandle(own, own, own, &mut this, 0, 1, DUPLICATE_SAME_ACCESS) != 0
     };
     if handed {
-        // (The second is Darner's name for it.)
-        new.env(AFTER, (this as usize).to_string()).env("LARP_RESTARTED_FROM", (this as usize).to_string());
+        // (Darner has another name for it, and would hand ours on to a process that has no such handle.)
+        let own = std::env::current_exe().is_ok_and(|own| own == std::path::Path::new(new.get_program()));
+        new.env_remove(AFTER).env(if own { AFTER } else { "LARP_RESTARTED_FROM" }, (this as usize).to_string());
     }
 }
 

@@ -5,7 +5,7 @@ use larp_game::settings::Setting;
 use crate::settings::{self, Shown};
 
 /// Rows by Darner's name for them, and the setting where it has another one here.
-const NAMES: &[(&str, &str)] = &[("sharpener", "upscaler_sharpener"), ("screen_gradient", "dark_edges"), ("panel_corner", "panel_side")];
+const NAMES: &[(&str, &str)] = &[("sharpener", "upscaler_sharpener"), ("screen_gradient", "dark_edges")];
 
 fn name(row: &str) -> &str {
     NAMES.iter().find(|(of, _)| *of == row).map_or(row, |(_, name)| name)
@@ -13,8 +13,8 @@ fn name(row: &str) -> &str {
 
 /// Whether some row of the menu's start options is this setting.
 pub(crate) fn has_row(setting: &str) -> bool {
-    // (The first row of the card for DLSS 5 is this one.)
-    setting == "neural_rendering" || NAMES.iter().any(|(_, name)| *name == setting) || super::super::extra::STARTS.iter().any(|o| o.key == setting)
+    // (The first row of the card for DLSS 5 is the one, and the panel's corner has the side in it.)
+    matches!(setting, "neural_rendering" | "panel_side") || NAMES.iter().any(|(_, name)| *name == setting) || super::super::extra::STARTS.iter().any(|o| o.key == setting)
 }
 
 fn shown(row: &str) -> Option<Shown> {
@@ -24,8 +24,6 @@ fn shown(row: &str) -> Option<Shown> {
 
 /// Values of rows that the settings have by another word.
 const WORDS: &[(&str, &str, &str)] = &[
-    ("panel_corner", "top-left", "left"),
-    ("panel_corner", "top-right", "right"),
     ("weather", "classic", "varied"),
     ("leave_out", "", "run"),
     ("mip_bias", "", "off"),
@@ -104,7 +102,6 @@ mod tests {
             let Some(of) = larp_game::settings::SETTINGS.iter().find(|s| s.key == name(row.key)) else { continue };
             let missing: Vec<_> = row.values.iter().map(|v| v.0).filter(|v| choice(row.key, v, of).is_none()).collect();
             let known: &[&str] = match row.key {
-                "panel_corner" => &["bottom-left", "bottom-right"],
                 "sharpener" => &["nis"],
                 "hw_rt_host" => &["inplace"],
                 _ => &[],

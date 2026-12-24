@@ -10,7 +10,8 @@ use super::super::{State, extra, lighting};
 
 /// Rows of the menu's own file that do what they say here: the menu's own, the figures of F9, and the mouse's.
 const WORKS: &[&str] =
-    &["perf_overlay", "panel_shown", "menu_layout", "menu_graphs", "picture_preset", "graphics_preset", "sensitivity", "invert_y", "vehicle_auto_center", "cutscene_gate", "cutscene_bars", "engine", "preload_workers"];
+    &["perf_overlay", "panel_shown", "menu_layout", "menu_graphs", "picture_preset", "graphics_preset", "sensitivity", "invert_y", "vehicle_auto_center", "cutscene_gate", "cutscene_bars", "lt_strength", "rt_strength",
+      "strength_step", "trigger_vibration_strength", "engine", "preload_workers"];
 
 /// Rows whose question this program does not have: what it always does.
 const ALWAYS: &[(&str, &str)] = &[
@@ -30,7 +31,7 @@ fn of_option(key: &str) -> &'static str {
 /// Why a row of the menu's own file cannot be changed.
 fn why(row: &str) -> &'static str {
     let always = ALWAYS.iter().find(|(of, _)| *of == row).map(|(_, why)| *why);
-    always.or_else(|| lighting::locked(row).then(|| lighting::locked_note(row).map(extra::name)).flatten()).unwrap_or(LATER)
+    always.or_else(|| super::at_once::why(row)).or_else(|| lighting::locked(row).then(|| lighting::locked_note(row).map(extra::name)).flatten()).unwrap_or(LATER)
 }
 
 /// Why a row does nothing in this program yet; none for one that works. The menu shows such a row dim, with this in place of its help, and changes
@@ -44,6 +45,7 @@ pub(in crate::panels::f1) fn not_ready(s: &State, item: Item) -> Option<&'static
         // (What it needs that is not there is said by the row when it is chosen.)
         Item::Online(_) => true,
         Item::Bind(control) => super::mouse::there_is(super::mouse::CONTROLS[control].key),
+        Item::Mnk | Item::PadMap | Item::PadFind | Item::PadBind(_) => true,
         Item::Restart(which) => matches!(which, "look.restart" | "look.save_restart"),
         Item::See | Item::Text | Item::Console | Item::KeyboardDriving | Item::Profile | Item::ResetControls | Item::ResetAll => true,
         Item::Close | Item::SaveQuit | Item::SaveNow | Item::TrainerFold(_) | Item::TrainerTempt => true,
@@ -56,5 +58,5 @@ pub(in crate::panels::f1) fn not_ready(s: &State, item: Item) -> Option<&'static
 
 /// The same for a row of the menu's own file.
 pub(in crate::panels::f1) fn start(row: &str) -> bool {
-    !lighting::locked(row) && (WORKS.contains(&row) || super::begin::has(row) || super::ours::is(row))
+    !lighting::locked(row) && (WORKS.contains(&row) || row.starts_with("vibration_") || super::at_once::is(row) || super::begin::has(row) || super::ours::is(row))
 }

@@ -1,7 +1,7 @@
 //! How hard the keys and mouse buttons bound to the triggers press them, in percent: Darner's setting, in its words. (Its `gameinput/strength.rs`,
 //! GPL-3.0-or-later.) A pad's own triggers are left as they are. Read from Darner's `controls.ini` at the start; who changes one writes it down.
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
@@ -154,7 +154,7 @@ pub fn set(key: &str, percent: f32) {
 /// The step keys, as the player's file names them: both triggers up and down, LT, RT.
 const STEP_KEYS: [&str; 6] =
     ["trigger_strength_up", "trigger_strength_down", "lt_strength_up", "lt_strength_down", "rt_strength_up", "rt_strength_down"];
-static BOUND: OnceLock<[Vec<u8>; 6]> = OnceLock::new();
+static BOUND: Mutex<[Vec<u8>; 6]> = Mutex::new([const { Vec::new() }; 6]);
 static STEPPED: OnceLock<fn(f32, f32)> = OnceLock::new();
 
 /// Whom to tell of a step: LT's and RT's strengths, once they are kept. (Not on the frame's thread.)
@@ -162,14 +162,18 @@ pub fn on_step(tell: fn(f32, f32)) {
     let _ = STEPPED.set(tell);
 }
 
-pub(crate) fn bind(get: impl Fn(&str) -> Option<String>) {
+/// The step keys from now on: what `get` has for each of their names.
+pub fn bind(get: impl Fn(&str) -> Option<String>) {
     let keys = |name: &str| get(name).map_or_else(Vec::new, |keys| keys.split(',').filter_map(crate::mnk::key).collect());
-    let _ = BOUND.set(STEP_KEYS.map(keys));
+    *BOUND.lock().unwrap_or_else(PoisonError::into_inner) = STEP_KEYS.map(keys);
 }
 
 /// Once a frame that is the game's.
 pub(crate) fn frame() {
-    let Some(bound) = BOUND.get().filter(|bound| bound.iter().any(|keys| !keys.is_empty())) else { return };
+    let bound = BOUND.lock().unwrap_or_else(PoisonError::into_inner);
+    if bound.iter().all(Vec::is_empty) {
+        return;
+    }
     // SAFETY: a plain query.
     let held = |i: usize| bound[i].iter().any(|&vk| unsafe { GetAsyncKeyState(vk.into()) } < 0);
     let Some((lt, rt)) = poll([(held(0), held(1)), (held(2), held(3)), (held(4), held(5))]) else { return };

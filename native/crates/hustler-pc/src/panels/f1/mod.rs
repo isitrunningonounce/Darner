@@ -126,6 +126,7 @@ fn set_menu_open(open: bool) {
 pub(crate) fn load(path: PathBuf) {
     i18n::initialize(menu_value(&path, "language").as_deref());
     neural::load(&path);
+    crate::trainer::rows::pad_hotkeys(look::has_pad_hotkey);
     base::begin::rows(&path);
     // The console it is counts from the start on.
     let outside = std::env::var_os("LARP_CONSOLE").is_some_and(|which| !which.is_empty()) && !by_menu("LARP_CONSOLE");

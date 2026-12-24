@@ -4,6 +4,7 @@
 //! names lead to the parts of this program that do the same; where there is none yet, the answer is what is true without it, and [`ready`] has
 //! the row say that it does nothing yet. As a part comes into this program, its stand-in here goes.
 #![allow(dead_code, reason = "a stand-in has the whole of what it stands for, and rows that are not ready yet use none of it")]
+pub(crate) mod at_once;
 pub(crate) mod begin;
 pub(crate) mod optimise;
 pub(crate) mod profiles;
@@ -20,9 +21,7 @@ pub(crate) mod live;
 pub(crate) mod mouse;
 pub(crate) mod ours;
 pub(crate) mod settings;
-pub(crate) mod strength;
 pub(crate) mod supersample;
-pub(crate) mod vibration;
 
 pub(crate) mod game {
     pub(crate) use super::settings;
@@ -222,30 +221,32 @@ pub(crate) mod gpu {
 
 pub(crate) mod modules {
     pub(crate) mod gameinput {
-        pub(crate) use super::super::{bindings, mouse, strength, vibration};
+        pub(crate) use super::super::{bindings, mouse};
+        pub(crate) use hustler_input::{pads, strength, vibration};
 
         pub(crate) fn extra_pad_buttons() -> u32 {
             0
         }
 
         pub(crate) fn generic_held() -> Vec<u16> {
-            Vec::new()
+            pads::numbers_down().unwrap_or_default()
         }
 
+        /// (Whether there is one is all that is asked.)
         pub(crate) fn generic_count() -> usize {
-            0
+            pads::numbers_down().map_or(0, |_| 1)
         }
 
         pub(crate) fn generic_has_hat() -> bool {
-            false
+            pads::has_hat()
         }
 
         pub(crate) fn generic_mapped() -> Option<String> {
-            None
+            pads::button_map()
         }
 
-        pub(crate) fn generic_text_of(_: &[u16; 20]) -> String {
-            String::new()
+        pub(crate) fn generic_text_of(numbers: &[u16; 20]) -> String {
+            pads::button_map_of(numbers)
         }
 
         /// The game shows PlayStation's buttons.
@@ -257,7 +258,9 @@ pub(crate) mod modules {
             false
         }
 
-        pub(crate) fn set_dualsense_lightbar(_: Option<&str>) {}
+        pub(crate) fn set_dualsense_lightbar(colour: Option<&str>) {
+            hustler_input::set_lightbar(colour.unwrap_or("dynamic"));
+        }
 
         pub(crate) fn set_dualsense_haptics(_: &str) -> bool {
             false
@@ -271,13 +274,22 @@ pub(crate) mod modules {
             false
         }
 
-        pub(crate) fn set_dualsense_haptics_gain_db(_: f32) {}
+        pub(crate) fn set_dualsense_haptics_gain_db(db: f32) {
+            hustler_input::set_haptics_gain_db(db);
+        }
 
-        pub(crate) fn set_dualsense_trigger_intensity(_: &str) {}
+        pub(crate) fn set_dualsense_trigger_intensity(word: &str) {
+            hustler_input::set_trigger_strength(hustler_input::TriggerRow::Both, word);
+        }
 
-        pub(crate) fn set_dualsense_trigger_side_intensity(_: bool, _: &str) {}
+        pub(crate) fn set_dualsense_trigger_side_intensity(right: bool, word: &str) {
+            use hustler_input::TriggerRow::{L2, R2};
+            hustler_input::set_trigger_strength(if right { R2 } else { L2 }, word);
+        }
 
-        pub(crate) fn set_key_stick_menu(_: &str) {}
+        pub(crate) fn set_key_stick_menu(said: &str) {
+            hustler_input::mnk::set_key_stick_menu(said);
+        }
 
         pub(crate) fn shutdown() {}
     }

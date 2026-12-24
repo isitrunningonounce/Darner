@@ -32,6 +32,11 @@ pub(crate) fn all() -> HashMap<String, String> {
     file().map_or_else(HashMap::new, |(_, text)| lines(&text))
 }
 
+/// One line of Darner's file, by its name in small letters.
+pub fn kept(name: &str) -> Option<String> {
+    all().remove(name)
+}
+
 /// Puts these lines into Darner's file, where they are now or at its end; every other line stays as it is.
 pub fn keep(these: &[(&str, &str)]) -> Result<PathBuf, String> {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -111,10 +116,17 @@ pub(crate) fn first_bindings(usual: &str) -> String {
     text
 }
 
-/// The keys for a screenshot: Darner's, F12 without a line. (Read once.)
-pub fn screenshot_keys() -> &'static [u8] {
-    static KEYS: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-    KEYS.get_or_init(|| screenshot_in(&file().map(|(_, text)| text).unwrap_or_default()))
+static SCREENSHOT: std::sync::Mutex<Option<Vec<u8>>> = std::sync::Mutex::new(None);
+
+/// The keys for a screenshot: Darner's, F12 without a line. (Read once, and after [`screenshot_keys_changed`].)
+pub fn screenshot_keys() -> Vec<u8> {
+    let mut keys = SCREENSHOT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    keys.get_or_insert_with(|| screenshot_in(&file().map(|(_, text)| text).unwrap_or_default())).clone()
+}
+
+/// The line for them in Darner's file is another.
+pub fn screenshot_keys_changed() {
+    *SCREENSHOT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 fn screenshot_in(darner: &str) -> Vec<u8> {

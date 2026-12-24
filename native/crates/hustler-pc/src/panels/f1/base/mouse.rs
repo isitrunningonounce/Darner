@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicI32, Ordering::*};
 use std::sync::{Mutex, PoisonError};
 
-use hustler_input::mnk;
+use hustler_input::layouts::{self, Layout};
+use hustler_input::{mnk, pads, strength, vibration};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ControlsMode {
@@ -887,6 +888,7 @@ const LINES: &[(&str, &[&str])] = &[
     ("RightStickMouse", &["right_stick_mouse"]),
     ("Horn", &["horn"]),
     ("Headlights", &["headlights"]),
+    ("Walk", &["walk"]),
     ("Sprint", &["sprint_on_foot"]),
     ("QuickThrow", &["quick_throw"]),
     ("SwitchShoulder", &["switch_shoulder"]),
@@ -899,6 +901,10 @@ const LINES: &[(&str, &[&str])] = &[
     ("AircraftPitchBack", &["flight_pitch_up"]),
 ];
 
+/// Rows that are lines of Darner's own file here too.
+const DARNERS: &[&str] =
+    &["screenshot", "trigger_strength_up", "trigger_strength_down", "lt_strength_up", "lt_strength_down", "rt_strength_up", "rt_strength_down"];
+
 /// The lines that take one key only.
 const ONE_KEY: &[&str] =
     &["Horn", "Handbrake", "AircraftYawLeft", "AircraftYawRight", "AircraftGear", "Headlights", "QuickThrow", "SwitchShoulder", "Dive", "VehicleAim", "RightStickMouse"];
@@ -909,7 +915,18 @@ fn line_of(row: &str) -> Option<(&'static str, &'static [&'static str])> {
 
 /// Whether anything here does what row `row` says.
 pub(crate) fn there_is(row: &str) -> bool {
-    line_of(row).is_some()
+    line_of(row).is_some() || DARNERS.contains(&row)
+}
+
+/// A line of Darner's own file, from now on.
+fn keep(row: &str, value: &str) -> Result<PathBuf, String> {
+    let path = hustler_input::keep_in_controls_ini(&[(row, value)])?;
+    if row == "screenshot" {
+        hustler_input::screenshot_keys_changed();
+    } else if DARNERS.contains(&row) {
+        hustler_input::strength::bind(hustler_input::kept_in_controls_ini);
+    }
+    Ok(path)
 }
 
 /// The keys in a text of them, as names.
@@ -939,6 +956,9 @@ fn usual(row: &str) -> &'static str {
 
 /// The keys of a row: its part of its line.
 fn keys_of(row: &str) -> Vec<String> {
+    if DARNERS.contains(&row) {
+        return hustler_input::kept_in_controls_ini(row).map_or_else(|| names(usual(row)), |said| names(&said));
+    }
     let Some((line, rows)) = line_of(row) else { return Vec::new() };
     let all = keys_of_line(line);
     let &[first, second] = rows else { return all };
@@ -948,6 +968,9 @@ fn keys_of(row: &str) -> Vec<String> {
 
 /// Writes the keys of a row into its line; the other row on that line keeps its own.
 fn write(row: &str, keys: &[String]) -> Result<PathBuf, String> {
+    if DARNERS.contains(&row) {
+        return keep(row, &joined(keys));
+    }
     let (line, rows) = line_of(row).ok_or_else(|| format!("nothing here does `{row}` yet"))?;
     let mut all = keys.to_vec();
     if ONE_KEY.contains(&line) {
@@ -1012,13 +1035,13 @@ pub(crate) fn rows_sharing_key(row: &str, vk: u8) -> Vec<&'static str> {
     CONTROLS.iter().filter(|m| m.key != row && keys_of(m.key).contains(&key)).map(|m| m.label).collect()
 }
 
-/// (The engine's side has one layout, and what the player made of it.)
 pub(crate) fn profile() -> Profile {
-    let as_usual = |(line, _): &(&str, _)| {
-        let usual = mnk::CONTROLS.iter().find(|m| m.key == *line).map(|m| m.default_text).unwrap_or_default();
-        keys_of_line(line) == names(usual)
-    };
-    if LINES.iter().all(as_usual) { Profile::Darner } else { Profile::Custom }
+    match layouts::layout() {
+        Layout::Usual => Profile::Darner,
+        Layout::Classic => Profile::Classic,
+        Layout::Modern => Profile::Modern,
+        Layout::Custom => Profile::Custom,
+    }
 }
 
 pub(crate) fn supports_binding(_: Profile, _: &str) -> bool {
@@ -1026,18 +1049,14 @@ pub(crate) fn supports_binding(_: Profile, _: &str) -> bool {
 }
 
 pub(crate) fn set_profile(to: Profile) -> Result<PathBuf, String> {
-    match to {
-        Profile::Darner => {
-            SECOND.lock().unwrap_or_else(PoisonError::into_inner).clear();
-            for (line, _) in LINES {
-                let usual = mnk::CONTROLS.iter().find(|m| m.key == *line).map_or("none", |m| m.default_text);
-                mnk::set_binding_text(line, usual)?;
-            }
-            path()
-        }
-        Profile::Custom => path(),
-        Profile::Modern | Profile::Classic => Err(format!("the layout {} is not in this program yet", to.label())),
-    }
+    let to = match to {
+        Profile::Darner => Layout::Usual,
+        Profile::Classic => Layout::Classic,
+        Profile::Modern => Layout::Modern,
+        Profile::Custom => return path(),
+    };
+    SECOND.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    layouts::set_layout(to)
 }
 
 /// A layout and what differs from it, as a preset has them.
@@ -1096,13 +1115,22 @@ pub(crate) fn controls_mode() -> ControlsMode {
     }
 }
 
-/// Mouse and keyboard play the game.
+/// What the player chose for the next start; 2: nothing.
+static WANTED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+
+/// Mouse and keyboard play the game, or will from the next start on.
 pub(crate) fn live_enabled() -> bool {
-    mnk::enabled()
+    match WANTED.load(Relaxed) {
+        2 => mnk::enabled(),
+        wanted => wanted == 1,
+    }
 }
 
-pub(crate) fn set_live_enabled(_: bool) -> Result<PathBuf, String> {
-    Err(super::ready::LATER.into())
+/// (The program reads it when it begins.)
+pub(crate) fn set_live_enabled(on: bool) -> Result<PathBuf, String> {
+    let path = keep("enabled", if on { "1" } else { "0" })?;
+    WANTED.store(on.into(), Relaxed);
+    Ok(path)
 }
 
 /// What Darner calls 1 is this many radians for a count of the mouse.
@@ -1142,6 +1170,34 @@ pub(crate) fn set_vehicle_auto_center_mode(mode: AutoCenterMode) -> Result<PathB
     mnk::set_vehicle_auto_center_mode(mode)
 }
 
+/// The numbers of an unknown pad's buttons; none: its maker's layout.
+pub(crate) fn set_pad_buttons(map: Option<&str>) -> Result<PathBuf, String> {
+    pads::set_button_map(map);
+    keep("pad_buttons", map.unwrap_or("none"))
+}
+
+/// How hard keys press the triggers, or how far a step key changes that.
+pub(crate) fn set_strength_option(key: &str, percent: f32) -> Result<PathBuf, String> {
+    strength::set(key, percent);
+    let now = match key {
+        strength::LT_KEY => strength::lt(),
+        strength::RT_KEY => strength::rt(),
+        _ => strength::step(),
+    };
+    keep(key, &strength::text(now))
+}
+
+pub(crate) fn set_vibration_option(key: &str, value: &str) -> Result<PathBuf, String> {
+    if let Some(source) = vibration::source_of(key) {
+        let on = vibration::parse_switch(value).ok_or_else(|| format!("{key} = {value}"))?;
+        vibration::set_on(source, on);
+        return keep(key, if on { "1" } else { "0" });
+    }
+    let percent = vibration::parse(value).ok_or_else(|| format!("{key} = {value}"))?;
+    vibration::set_strength(key, percent);
+    keep(key, &vibration::text(percent))
+}
+
 // ---- What nothing here does yet: as it is without it, and no change ------------------------------------------------------------------------
 
 pub(crate) fn wheel_invert() -> bool {
@@ -1168,17 +1224,6 @@ pub(crate) fn set_lmb_melee(_: LmbMelee) -> Result<PathBuf, String> {
     Err(super::ready::LATER.into())
 }
 
-pub(crate) fn set_pad_buttons(_: Option<&str>) -> Result<PathBuf, String> {
-    Err(super::ready::LATER.into())
-}
-
-pub(crate) fn set_strength_option(_: &str, _: f32) -> Result<PathBuf, String> {
-    Err(super::ready::LATER.into())
-}
-
-pub(crate) fn set_vibration_option(_: &str, _: &str) -> Result<PathBuf, String> {
-    Err(super::ready::LATER.into())
-}
 
 pub(crate) fn controls_changed() {}
 

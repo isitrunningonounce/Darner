@@ -208,11 +208,16 @@ fn clear_effects() {
 /// Optional DualSense lightbar override via `LARP_DS_LIGHTBAR`
 /// (`#RRGGBB`, `RRGGBB`, `red`, `amber`, `magenta`, `white`).
 pub(super) fn configured_lightbar() -> Option<[u8; 3]> {
-    static LIGHTBAR: std::sync::LazyLock<Option<[u8; 3]>> = std::sync::LazyLock::new(|| {
-        let raw = std::env::var("LARP_DS_LIGHTBAR").ok()?;
-        parse_lightbar_color(&raw)
-    });
-    *LIGHTBAR
+    *LIGHTBAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+static LIGHTBAR: std::sync::LazyLock<std::sync::Mutex<Option<[u8; 3]>>> = std::sync::LazyLock::new(|| {
+    std::sync::Mutex::new(std::env::var("LARP_DS_LIGHTBAR").ok().and_then(|raw| parse_lightbar_color(&raw)))
+});
+
+/// The light bar's colour from now on, in the words of `LARP_DS_LIGHTBAR`; any other word (`dynamic`): the game's own.
+pub fn set_lightbar(word: &str) {
+    *LIGHTBAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = parse_lightbar_color(word);
 }
 
 fn parse_lightbar_color(raw: &str) -> Option<[u8; 3]> {

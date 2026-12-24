@@ -140,6 +140,9 @@ pub(crate) fn asked(what: Asked) {
         Asked::Figures => more_figures(),
         Asked::FirstPerson => settings::change_first_person(),
         Asked::Screenshot => screenshot::take(),
+        Asked::Trainer(name) if crate::trainer::action_index(name).is_some() => {
+            crate::trainer::action_index(name).into_iter().for_each(|i| notice::brief(&crate::trainer::rows::run(i)));
+        }
         Asked::Menu | Asked::Trainer(_) => tracing::warn!("panels: {what:?} was asked for, which is not here"),
     }
 }

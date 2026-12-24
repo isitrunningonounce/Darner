@@ -1,0 +1,81 @@
+//! Rows of the menu's own file that another part of this program answers at once: [`crate::rows`]' ("Memory" and "Advanced"), how the F3 panel looks,
+//! and which pads are read. The menu's file keeps them, and they are said again when the program begins ([`begins`]).
+use std::collections::BTreeMap;
+
+use hustler_input::pads;
+
+use crate::panels::overlay;
+use crate::rows::{self, Does};
+
+/// Lines of the panel that it does not have.
+const NOT_SHOWN: &[(&str, &str)] = &[("stats_gpu_temp", "The panel does not ask the card how warm it is.")];
+
+fn of_the_panel(row: &str) -> bool {
+    matches!(row, "panel_corner" | "panel_opacity" | "panel_color" | "panel_small_detail") || row.starts_with("stats_") && why(row).is_none()
+}
+
+fn of_the_rows(row: &str) -> bool {
+    rows::about(row).is_some_and(|r| matches!(r.does, Does::Now(_)))
+}
+
+pub(crate) fn is(row: &str) -> bool {
+    of_the_rows(row) || of_the_panel(row) || matches!(row, "generic_pads" | "hid_pads")
+}
+
+/// Why such a row cannot be changed.
+pub(crate) fn why(row: &str) -> Option<&'static str> {
+    match rows::about(row).map(|r| r.does) {
+        Some(Does::Always(why) | Does::Nothing(why)) => Some(why),
+        Some(Does::Now(_)) => None,
+        None => NOT_SHOWN.iter().find(|(of, _)| *of == row).map(|(_, why)| *why),
+    }
+}
+
+/// The variable that says it at the start and comes before the menu's file.
+pub(crate) fn variable(row: &str) -> Option<&'static str> {
+    rows::about(row).and_then(|r| r.var)
+}
+
+/// The value it has, where a key changes it too.
+pub(crate) fn now(row: &str) -> Option<&'static str> {
+    rows::is(row)
+}
+
+/// It has this value from now on. `false`: it is another's row.
+pub(crate) fn set(row: &str, value: &str) -> bool {
+    match row {
+        "generic_pads" => pads::set_generic(value != "0"),
+        "hid_pads" => pads::set_stadia(value != "0"),
+        _ if of_the_rows(row) => return rows::set(row, value),
+        _ if of_the_panel(row) => return overlay::set(row, value),
+        _ => return false,
+    }
+    true
+}
+
+/// When the program begins: what the menu's file keeps, unless a variable says otherwise.
+pub(crate) fn begins(kept: &BTreeMap<String, String>) {
+    for o in super::super::extra::STARTS.iter().filter(|o| is(o.key)) {
+        let said = variable(o.key).or(o.first).is_some_and(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()));
+        if let Some(value) = kept.get(o.key).filter(|_| !said) {
+            set(o.key, value);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::extra::STARTS;
+    use super::*;
+
+    #[test]
+    fn every_value_of_such_a_row_is_one_of_its_part() {
+        for o in STARTS {
+            let Some(Does::Now(values)) = rows::about(o.key).map(|r| r.does) else { continue };
+            let mine: Vec<_> = o.values.iter().map(|v| v.0).collect();
+            assert!(mine.iter().all(|v| values.contains(v)), "{}: {mine:?}, there {values:?}", o.key);
+            assert_eq!(mine[0], values[0], "{}: what it is by itself", o.key);
+        }
+        assert!(is("stats_fps") && !is("stats_gpu_temp") && why("relay").is_some() && !is("relay"));
+    }
+}

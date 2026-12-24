@@ -736,6 +736,10 @@ pub(super) fn current(s: &State, i: usize) -> usize {
     if let Some(now) = ours::now(o.key, o.values) {
         return now;
     }
+    if let Some(now) = super::base::at_once::now(o.key) {
+        // (A key changes one of them too.)
+        return o.values.iter().position(|(v, _)| *v == now).unwrap_or(0);
+    }
     if o.key == "ray_tracing" && menu::value(s, o.key).is_none() {
         // Kept nothing: the card's default is what runs (off on AMD RX 6000 and on
         // 8 GB cards), so the row shows that and not "hardware".
@@ -816,7 +820,7 @@ pub(super) fn fixed(i: usize) -> bool {
         // These environment values supply defaults. The controls file wins.
         return false;
     }
-    match STARTS[i].first {
+    match super::base::at_once::variable(STARTS[i].key).or(STARTS[i].first) {
         Some(first) if first.starts_with("--") => std::env::args().any(|a| a == first || a.starts_with(&format!("{first}="))),
         // Set by the user, or because of the Controls choice (a DualSense picked
         // fixes its pads and prompts), not from the menu's own row.
@@ -941,12 +945,8 @@ pub fn by_menu(var: &str) -> bool {
 /// Rows whose feature reads its variable again when F1 sets it
 /// (`crate::panels::f1::base::core::live`): they change at once ([`set_live_row`]).
 pub(super) const LIVE_ROWS: &[&str] = &[
-    "controls",
     "menu_layout",
     "menu_graphs",
-    "prompts",
-    "dualsense",
-    "ds_triggers",
     "mouse_capture",
     "menu_mouse",
     "bindings_only",
@@ -957,8 +957,6 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     "native_mouse",
     "english_keyboard",
     "game_keyboard",
-    "generic_pads",
-    "hid_pads",
     // Display and info, audio, Memory: read per frame, per present or per poll.
     "stretch",
     "pause_bars",
@@ -971,14 +969,12 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     "keep_awake",
     "dark_title",
     "dsp_gain",
-    "texture_no_wait",
-    "ram_trim",
 ];
 
 /// Whether row `key` changes at once (see [`LIVE_ROWS`]); the trigger row only
 /// once its hooks are in.
 pub(super) fn live_row(key: &str) -> bool {
-    LIVE_ROWS.contains(&key) && (key != "ds_triggers" || crate::panels::f1::base::modules::gameinput::dualsense_triggers_live())
+    LIVE_ROWS.contains(&key) || super::base::at_once::is(key)
 }
 
 /// The variable's value for row `o` at its value `to`, as `darner run` sets it
@@ -1058,6 +1054,11 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
         tracing::info!("settings       menu: panel_shown -> {}", name(o.values[to].1));
         return;
     }
+    if o.key == "controls" && value == "mnk" {
+        // (Pads cannot be left out here: whoever has none in hand notices nothing.)
+        s.menu.note = Some(super::base::ready::NO_VALUE.to_owned());
+        return;
+    }
     if let Some(went) = ours::set(o.key, value) {
         if let Err(why) = went {
             tracing::warn!("menu: {}: {why}", o.key);
@@ -1094,6 +1095,10 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
             }
             return;
         }
+    }
+    if super::base::at_once::set(o.key, value) {
+        tracing::info!("settings       menu: {} -> {}", o.key, name(o.values[to].1));
+        return;
     }
     if super::lighting::set_live(o.key, value) {
         tracing::info!("settings       menu: {} -> {}", o.key, name(o.values[to].1));

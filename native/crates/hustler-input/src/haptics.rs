@@ -186,6 +186,13 @@ fn linear_gain(db: f32) -> Option<f32> {
     db.is_finite().then(|| 10f32.powf(db.clamp(*GAIN_DB_RANGE.start(), *GAIN_DB_RANGE.end()) / 20.0))
 }
 
+/// How much louder the actuators are from now on than the game's own mix, in dB.
+pub fn set_gain_db(db: f32) {
+    if let Some(gain) = linear_gain(db) {
+        GAIN.store(gain.to_bits(), Ordering::Relaxed);
+    }
+}
+
 /// The start gain from `LARP_HAPTICS_GAIN_DB`'s text: [`DEFAULT_GAIN_DB`]
 /// when it is unset or not a number, and clamped, so a
 /// value such as `40` cannot turn every effect into a clipped full-strength

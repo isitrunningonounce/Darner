@@ -514,8 +514,26 @@ fn pad_action_name(a: Action) -> String {
             let name = bindings::BUTTONS.iter().position(|b| b.bit == bit).map(pad_button_name).unwrap_or_default();
             crate::panels::f1::base::core::i18n::format("look.padbind.action.pad", &[&name])
         }
-        Action::Trainer(k) => crate::panels::f1::base::core::i18n::format("look.padbind.action.trainer", &[&super::trainer::label(k)]),
+        Action::Trainer(k) => {
+            let name = trainer_option(k).map_or_else(|| k.to_owned(), super::trainer::label);
+            crate::panels::f1::base::core::i18n::format("look.padbind.action.trainer", &[&name])
+        }
     }
+}
+
+/// Which of the trainer's options has that name.
+fn trainer_option(key: &str) -> Option<usize> {
+    crate::panels::f1::base::trainer::action_index(key)
+}
+
+/// The action that runs option `i`.
+fn trainer_action(i: usize) -> Action {
+    Action::Trainer(crate::panels::f1::base::trainer::ACTIONS[i].key)
+}
+
+/// Whether a pad's button, or some held together, run option `i`.
+pub(super) fn has_pad_hotkey(i: usize) -> bool {
+    !bindings::combos_of(trainer_action(i)).is_empty()
 }
 
 /// The index in `bindings::ACTIONS` of what button `i` is bound to.
@@ -545,7 +563,7 @@ fn set_pad_binding(s: &mut State, i: usize, to: usize) {
 
 /// Option `i`'s hotkeys as its row shows them: its pad combinations, then its key.
 fn hotkey_shown(i: usize, playstation: bool) -> String {
-    let pad = bindings::combos_of(Action::Trainer(i)).into_iter().map(|c| c.shown(playstation));
+    let pad = bindings::combos_of(trainer_action(i)).into_iter().map(|c| c.shown(playstation));
     let key = Some(crate::panels::f1::base::trainer::key(i)).filter(|&k| k != 0).map(|k| super::trainer::key_name(k).to_uppercase());
     pad.chain(key).collect::<Vec<_>>().join("  /  ")
 }
@@ -570,8 +588,8 @@ fn hotkey_owner(h: Hotkey, i: usize) -> Result<Option<String>, String> {
             }
             Ok(match bindings::bound_at(c) {
                 Action::Title => None,
-                Action::Trainer(j) if j == i => None,
-                Action::Trainer(j) => Some(super::trainer::label(j)),
+                Action::Trainer(k) if trainer_option(k) == Some(i) => None,
+                Action::Trainer(k) => trainer_option(k).map(super::trainer::label),
                 other => Some(pad_action_name(other)),
             })
         }
@@ -597,8 +615,8 @@ fn stop_capture(s: &mut State, note: String) {
 
 /// Option `i`'s pad combinations all unbound (in force and in the file).
 fn clear_pad_hotkeys(s: &mut State, i: usize) {
-    for c in bindings::combos_of(Action::Trainer(i)) {
-        bindings::set_combo(c, Action::Title);
+    for c in bindings::combos_of(trainer_action(i)) {
+        bindings::set(c, Action::Title);
         s.file.set_in(&c.key(), "default", bindings::SECTION);
     }
 }
@@ -608,8 +626,8 @@ fn bind_hotkey(s: &mut State, i: usize, h: Hotkey) -> String {
     match h {
         Hotkey::Pad(c) => {
             clear_pad_hotkeys(s, i);
-            let action = Action::Trainer(i);
-            bindings::set_combo(c, action);
+            let action = trainer_action(i);
+            bindings::set(c, action);
             s.file.set_in(&c.key(), &action.text(), bindings::SECTION);
             if let Err(e) = super::save(&s.path, &s.file.text()) {
                 return crate::panels::f1::base::core::i18n::format("look.padbind.not_saved", &[&e]);
@@ -955,7 +973,7 @@ fn set_profile(s: &mut State, to: usize) {
 fn mnk_fixed() -> Option<&'static str> {
     if mouse::controls_mode() != mouse::ControlsMode::Auto {
         Some("LARP_CONTROLS")
-    } else if std::env::var_os("LARP_MNK").is_some_and(|v| !v.is_empty()) {
+    } else if std::env::var_os("LARP_MNK").is_some_and(|v| !v.is_empty()) && !super::by_menu("LARP_MNK") {
         Some("LARP_MNK")
     } else {
         None
@@ -3255,7 +3273,7 @@ fn view(s: &State) -> View {
         ),
         Some(Item::Mnk) => {
             let on = mouse::live_enabled();
-            let mut notes = vec![t("look.mnk.now").to_owned()];
+            let mut notes = vec![t("look.console.next").to_owned()];
             if let Some(var) = mnk_fixed() {
                 notes.push(crate::panels::f1::base::core::i18n::format("look.start.fixed_by", &[&var]));
             }
