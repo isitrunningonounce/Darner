@@ -4,6 +4,7 @@
 //! player wants, and paints a panel anew when something on it has changed. The renderer asks with every picture what lies over it: a look at one number as long as nothing does.
 pub(crate) mod awards;
 mod awards_glyphs;
+pub(crate) mod building;
 mod f1;
 pub(crate) use f1::set_by_rows;
 mod figures;

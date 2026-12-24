@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use base::core::i18n;
+pub(super) use base::core::i18n;
 use base::game::settings::{SETTINGS, Setting, Target, When, size_of};
 use crate::settings;
 

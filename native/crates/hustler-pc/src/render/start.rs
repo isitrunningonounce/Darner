@@ -1,7 +1,8 @@
 //! Puts the renderer together and in the engine's place (`docs/PC_RENDER.md`, "Switches").
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
 
@@ -29,6 +30,7 @@ use super::space::Space;
 use super::submit::Submission;
 use super::textures::Textures;
 use super::views::{Views, Writer};
+use crate::panels::building;
 use crate::system::window;
 
 /// The buffer of the tables' words: one for every persistent view, twice, and what draws of [`super::space`]'s frames in flight need besides.
@@ -177,6 +179,21 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
         thread("pc-pipelines".into(), Box::new(turns))?;
     }
     {
+        let r = r.clone();
+        let build = blake3::Hash::from_hex(crate::title::BUILD).ok();
+        // SAFETY: the engine's own time of its last frame, eight bytes at an address of eight's multiple, there as long as the program is. It is only
+        // ever stored to and compared.
+        let beats = build.and_then(|build| larp_loader::watchdog_heartbeat(base, &build)).map(|at| unsafe { &*(at as *const AtomicU64) });
+        let turns = move || {
+            let mut since = None;
+            building::turns(&mut || {
+                since = beats.and_then(|beats| alive(beats, r.programs.waiting(), since));
+                r.programs.waits()
+            })
+        };
+        thread("pc-alive".into(), Box::new(turns))?;
+    }
+    {
         let (r, own) = (r.clone(), prepare::own_list(places));
         let ahead = move || {
             r.programs.ahead(&before);
@@ -196,4 +213,33 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     unsafe { hooks::install(base, r, lists, screen, made) }.map_err(|e| format!("PC renderer: {e}"))?;
     tracing::info!("PC renderer: it is in the engine's place");
     Ok(())
+}
+
+/// The engine ends itself when none of its frames got anywhere for 30 seconds. A draw waits for its pipeline, and where a world is entered for the
+/// first time on a PC that has none of them yet, one frame waits for hundreds, half a minute and more. So the engine is told that it gets on for as long
+/// as pipelines are being made; when none is, a frame that stands still ends it as before. Returns since when they are made without a pause.
+fn alive(beats: &AtomicU64, waiting: u64, since: Option<Instant>) -> Option<Instant> {
+    if waiting == 0 {
+        if let Some(began) = since.filter(|s| s.elapsed() >= Duration::from_secs(10)) {
+            tracing::info!("PC renderer: pipelines were being made for {:.0} s without a pause; they are there now", began.elapsed().as_secs_f64());
+        }
+        return None;
+    }
+    beats.fetch_add(1, Ordering::Relaxed);
+    since.or_else(|| Some(Instant::now()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_engine_is_told_that_it_gets_on_only_while_pipelines_are_made() {
+        let beats = AtomicU64::new(7);
+        assert_eq!((alive(&beats, 0, None), beats.load(Ordering::Relaxed)), (None, 7));
+        let since = alive(&beats, 3, None);
+        assert_eq!((since.is_some(), beats.load(Ordering::Relaxed)), (true, 8));
+        assert_eq!((alive(&beats, 1, since), beats.load(Ordering::Relaxed)), (since, 9));
+        assert_eq!((alive(&beats, 0, since), beats.load(Ordering::Relaxed)), (None, 9));
+    }
 }
