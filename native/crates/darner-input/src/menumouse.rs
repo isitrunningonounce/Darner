@@ -99,6 +99,49 @@ pub fn take_drag() -> Option<DragStep> {
     lock(&DRAG).take()
 }
 
+/// The map is open: as Darner's own hook on it sees it, or TrueKeys', whichever is in.
+pub(super) fn map_open() -> bool {
+    crate::mouselook::map_active() || crate::truekeys::map_open()
+}
+
+/// How many pixels the touchpad's width is, where the map cannot be asked what lies under a point.
+const TOUCHPAD_PX: f32 = 1280.0;
+
+/// One finger on a PlayStation pad's touchpad moves the map: by so much of the screen since the last report.
+pub(super) fn touchpad_drag([x, y]: [f32; 2]) {
+    if !x.is_finite() || !y.is_finite() || (x == 0.0 && y == 0.0) {
+        return;
+    }
+    if crate::truekeys::map_open() {
+        return crate::truekeys::pad::map_drag(x, y);
+    }
+    pads_cursor();
+    add_touchpad_drag(&mut lock(&DRAG), x, y);
+}
+
+/// Two fingers zoom it, about its middle: `delta` as a wheel's (120 a notch, positive: in).
+pub(super) fn touchpad_zoom(delta: i32) {
+    if crate::truekeys::map_open() {
+        return crate::truekeys::pad::map_zoom(delta as f32 / 120.0);
+    }
+    pads_cursor();
+    ZOOM_WHEEL.fetch_add(delta, Ordering::AcqRel);
+}
+
+/// The map's cursor is a pad's again, in the middle, and not where the mouse was last.
+fn pads_cursor() {
+    set_map_cursor_active(false);
+    CURSOR_X.store(0.5_f32.to_bits(), Ordering::Relaxed);
+    CURSOR_Y.store(0.5_f32.to_bits(), Ordering::Relaxed);
+}
+
+fn add_touchpad_drag(drag: &mut Option<DragStep>, x: f32, y: f32) {
+    let step = drag.get_or_insert(DragStep { prev_norm: [0.5; 2], cur_norm: [0.5; 2], dx_px: 0, dy_px: 0 });
+    step.cur_norm = [(step.cur_norm[0] + x).clamp(0.05, 0.95), (step.cur_norm[1] + y).clamp(0.15, 0.95)];
+    step.dx_px = step.dx_px.saturating_add((x * TOUCHPAD_PX).round() as i32);
+    step.dy_px = step.dy_px.saturating_add((y * TOUCHPAD_PX).round() as i32);
+}
+
 fn clear_map_inputs() {
     ZOOM_WHEEL.store(0, Ordering::Relaxed);
     *lock(&DRAG) = None;
@@ -534,6 +577,19 @@ mod tests {
         for other in [wm::WM_LBUTTONUP, wm::WM_RBUTTONUP, wm::WM_MBUTTONUP, wm::WM_XBUTTONUP, wm::WM_MOUSEMOVE] {
             assert!(!ignored_while_held_out(other));
         }
+    }
+
+    #[test]
+    fn the_touchpads_reports_add_up_to_one_drag_from_the_middle() {
+        let mut drag = None;
+        add_touchpad_drag(&mut drag, 0.1, -0.05);
+        add_touchpad_drag(&mut drag, 0.15, -0.05);
+        let step = drag.unwrap();
+        assert_eq!(step.prev_norm, [0.5, 0.5]);
+        assert!((step.cur_norm[0] - 0.75).abs() < 1e-5 && (step.cur_norm[1] - 0.4).abs() < 1e-5);
+        assert_eq!((step.dx_px, step.dy_px), (320, -128));
+        add_touchpad_drag(&mut drag, 5.0, -5.0);
+        assert_eq!(drag.unwrap().cur_norm, [0.95, 0.15]);
     }
 
     #[test]

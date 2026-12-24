@@ -214,6 +214,24 @@ pub fn drag_cursor(dx: f32, dy: f32) {
     DRAG_ON.store(1, Ordering::Release);
 }
 
+/// Drags the map from the middle of the screen, without the mouse's cursor (a pad's touchpad): what
+/// is not taken yet adds up.
+pub fn touch_drag(dx: f32, dy: f32) {
+    if !dx.is_finite() || !dy.is_finite() {
+        return;
+    }
+    reset_cursor();
+    if DRAG_ON.load(Ordering::Acquire) == 0 {
+        for slot in [&DRAG_FROM_X, &DRAG_FROM_Y, &DRAG_TO_X, &DRAG_TO_Y] {
+            slot.store(0.5f32.to_bits(), Ordering::Relaxed);
+        }
+    }
+    let to = |slot: &AtomicU32, d: f32, least: f32| slot.store((f32::from_bits(slot.load(Ordering::Relaxed)) + d).clamp(least, 0.95).to_bits(), Ordering::Relaxed);
+    to(&DRAG_TO_X, dx, 0.05);
+    to(&DRAG_TO_Y, dy, 0.15);
+    DRAG_ON.store(1, Ordering::Release);
+}
+
 /// The mouse's cursor on the map to (`x`, `y`) (share of the screen), as a move or a drag.
 pub fn cursor_to(x: f32, y: f32, drag: bool) {
     let (cx, cy) = (f32::from_bits(CURSOR_X.load(Ordering::Acquire)), f32::from_bits(CURSOR_Y.load(Ordering::Acquire)));

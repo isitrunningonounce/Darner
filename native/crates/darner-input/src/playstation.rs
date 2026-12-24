@@ -1653,10 +1653,16 @@ mod host {
                             touchpad_mode,
                             &packets,
                             click_held,
-                            crate::mouselook::map_active(),
+                            crate::menumouse::map_open(),
                             crate::held_out(),
                             now,
                         );
+                        if out.map_pan != [0.0, 0.0] {
+                            crate::menumouse::touchpad_drag(out.map_pan);
+                        }
+                        if out.map_zoom != 0 {
+                            crate::menumouse::touchpad_zoom(out.map_zoom);
+                        }
                         if out.click_as_menu {
                             apply_split_click(&mut state, create_held && crate::hotkeys::create_is_select());
                         }

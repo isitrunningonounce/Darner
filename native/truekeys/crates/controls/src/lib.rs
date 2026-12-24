@@ -113,6 +113,22 @@ pub mod darner_pad {
         let _ = host::os::post_message_w(window, crate::confine::WM_APP_SYNC_CURSOR, 0, 0);
     }
 
+    /// The map is open and drawn.
+    pub fn map_open() -> bool {
+        crate::worldmap::open(host::sys::now_ms(), 300)
+    }
+
+    /// A finger on a pad's touchpad moves the map by a share of the screen (+x right, +y down).
+    pub fn map_drag(x: f32, y: f32) {
+        crate::worldmap::touch_drag(x, y);
+    }
+
+    /// Two fingers zoom it about its middle, by a wheel's notches (+ in).
+    pub fn map_zoom(notches: f32) {
+        crate::worldmap::reset_cursor();
+        crate::worldmap::zoom(notches);
+    }
+
     /// The buttons (by the game's numbers), then both triggers.
     ///
     /// # Safety

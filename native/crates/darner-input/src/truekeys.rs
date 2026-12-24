@@ -94,6 +94,11 @@ pub(crate) fn takes_pads() -> bool {
 
 pub(crate) use truekeys_controls::darner_pad as pad;
 
+/// The map is open, as TrueKeys sees it: with TrueKeys on, its hook on the map is the one that is in.
+pub(crate) fn map_open() -> bool {
+    BEGAN.load(Relaxed) && pad::map_open()
+}
+
 /// `text` with `value` for a name of its section `[mouse]`.
 fn with(text: &str, name: &str, value: &str) -> String {
     let head = |line: &str| line.trim().starts_with('[');
