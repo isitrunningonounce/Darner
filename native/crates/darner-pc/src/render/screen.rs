@@ -8,6 +8,7 @@
 //! Over both lie the panels of ours that are open ([`crate::panels`]): the draw reads their texels from ordinary memory, as they were painted.
 //!
 //! The window is the engine's own ([`crate::system`] makes it); [`frames`] counts what it shows, and [`pictures`] of it are for whoever asks.
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::mem::ManuallyDrop;
 use std::sync::{Arc, Mutex};
@@ -228,7 +229,7 @@ impl State {
         // (While it is put away, a window has no size: it keeps the one it had.)
         self.inside = window::inside().or(self.inside);
         let meant = canvas::meant_for(size);
-        let canvas = Canvas::of(meant, self.inside);
+        let canvas = Canvas::of(canvas::on_screen(meant, window::screens_size()), self.inside);
         let picture_is = size;
         let size = canvas.size;
         if self.chain.as_ref().is_some_and(|c| c.through) && streamline::is_over() {
@@ -280,7 +281,7 @@ impl State {
         self.catch_up()?;
         let gathers = through && self.gathers();
         let inputs = if gathers { generate::take() } else { None };
-        let whole = canvas == Canvas { size: picture_is, at: [0; 2], picture: picture_is };
+        let whole = canvas.is_filled();
         // (Apart from it, if there is something apart.)
         let apart = inputs.is_some() && whole && (over.is_some() || !panes.is_empty());
         // (A frame is not to be lost for it.)
@@ -792,6 +793,10 @@ struct Chain {
     buffers: u32,
     /// They are Streamline's, which generates at their present ([`streamline`]).
     through: bool,
+    /// Presents so far; what the last answered; how Windows brought them to the screen.
+    presents: Cell<u64>,
+    answered: Cell<i32>,
+    brought: Cell<i32>,
 }
 
 impl Chain {
@@ -847,14 +852,15 @@ impl Chain {
             let desc = D3D12_DESCRIPTOR_HEAP_DESC { Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV, NumDescriptors: buffers, ..Default::default() };
             let views = device.CreateDescriptorHeap(&desc).map_err(err("views of a window's buffers"))?;
             let swap = swap.cast::<IDXGISwapChain3>().map_err(err("a window's buffers"))?;
-            Chain { swap, window, size, format, tears, views, targets: Vec::new(), white: 0.0, buffers, through: false }
+            Chain { swap, window, size, format, tears, views, targets: Vec::new(), white: 0.0, buffers, through: false, presents: Cell::new(0), answered: Cell::new(0), brought: Cell::new(-1) }
         };
         chain.take(device)?;
         tracing::info!(
-            "PC renderer: the window shows {}x{} of format {}{}",
+            "PC renderer: the window shows {}x{} of format {}, {buffers} buffers, on a screen of {:?}{}",
             size[0],
             size[1],
             format.0,
+            window::screens_size().unwrap_or_default(),
             if chain.past_refresh() { ", not held by the screen's refresh" } else { "" }
         );
         Ok(chain)
@@ -904,7 +910,39 @@ impl Chain {
             (n, _) => (n, DXGI_PRESENT(0)),
         };
         // SAFETY: the window's own buffers, which nothing draws into now but what was sent.
-        unsafe { self.swap.Present(interval, how) }.ok().map_err(err("a present"))
+        let answer = unsafe { self.swap.Present(interval, how) };
+        // (Some answers are no failures and yet say that nothing was seen.)
+        if answer.is_ok() && self.answered.replace(answer.0) != answer.0 {
+            tracing::info!("PC renderer: a present answers {:#010x} now (0: shown; 0x087a0001: nobody sees the window)", answer.0);
+        }
+        self.says_how(interval, how);
+        answer.ok().map_err(err("a present"))
+    }
+
+    /// Says in the log how Windows brings the pictures to the screen, when that changes.
+    fn says_how(&self, interval: u32, how: DXGI_PRESENT) {
+        /// It is asked with every so many presents.
+        const ASKS: u64 = 64;
+        let n = self.presents.get() + 1;
+        self.presents.set(n);
+        if self.through || !n.is_multiple_of(ASKS) {
+            return;
+        }
+        let mut now = DXGI_FRAME_STATISTICS_MEDIA::default();
+        // SAFETY: a plain question about the window's own buffers. (Without an answer nothing is said.)
+        if unsafe { self.swap.cast::<IDXGISwapChainMedia>().and_then(|media| media.GetFrameStatisticsMedia(&mut now)) }.is_err() {
+            return;
+        }
+        let mode = now.CompositionMode;
+        if self.brought.replace(mode.0) != mode.0 {
+            let by = match mode {
+                DXGI_FRAME_PRESENTATION_MODE_COMPOSED => "the desktop composes them",
+                DXGI_FRAME_PRESENTATION_MODE_OVERLAY => "the display's own hardware lays them on the screen",
+                DXGI_FRAME_PRESENTATION_MODE_NONE => "neither the desktop nor an overlay",
+                _ => "Windows could not compose them",
+            };
+            tracing::info!("PC renderer: how the window's pictures get to the screen: {by} ({}); {}x{}, interval {interval}, flags {:#x}", mode.0, self.size[0], self.size[1], how.0);
+        }
     }
 }
 

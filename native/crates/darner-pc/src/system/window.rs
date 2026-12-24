@@ -10,7 +10,7 @@ use std::sync::{Mutex, OnceLock};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromRect, MonitorFromWindow,
+    DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW, GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MONITORINFOEXW, MonitorFromRect, MonitorFromWindow,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_F10};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -167,6 +167,39 @@ fn cover(window: HWND, more: SET_WINDOW_POS_FLAGS) {
     move_to(window, &RECT { left, top, right, bottom }, more);
 }
 
+/// Says in the log which screen the window is on and how that runs, if it is not as was said last.
+fn says_screen(window: HWND) {
+    static SAID: Mutex<String> = Mutex::new(String::new());
+    // SAFETY: plain questions; the answers go into structures that say their size.
+    let (known, mode, at, screens) = unsafe {
+        let mut info: MONITORINFOEXW = std::mem::zeroed();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        let known = GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), (&raw mut info).cast()) != 0;
+        let mut mode: DEVMODEW = std::mem::zeroed();
+        mode.dmSize = size_of::<DEVMODEW>() as u16;
+        let known = known && EnumDisplaySettingsW(info.szDevice.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode) != 0;
+        let mut at = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        GetWindowRect(window, &mut at);
+        (known.then_some(info), mode, at, GetSystemMetrics(SM_CMONITORS))
+    };
+    let Some(info) = known else { return };
+    /// (Windows' own name for it.)
+    const MAIN: u32 = 1;
+    let name = String::from_utf16_lossy(&info.szDevice).trim_end_matches('\0').to_owned();
+    let ([w, h], r) = (size(&at), info.monitorInfo.rcMonitor);
+    let line = format!(
+        "window: {w}x{h} at {},{} on the screen {name}{}: {}x{} at {},{}, {} Hz, {} bits; screens: {screens}",
+        at.left, at.top,
+        if info.monitorInfo.dwFlags & MAIN != 0 { " (the main one)" } else { "" },
+        mode.dmPelsWidth, mode.dmPelsHeight, r.left, r.top, mode.dmDisplayFrequency, mode.dmBitsPerPel
+    );
+    let mut said = lock(&SAID);
+    if *said != line {
+        tracing::info!("{line}");
+        *said = line;
+    }
+}
+
 /// (Nothing can be done about where it stands then: Windows brings it back as it was.)
 fn is_small(window: HWND) -> bool {
     // SAFETY: a plain question.
@@ -200,6 +233,7 @@ fn change(window: HWND, whole: bool) {
         move_to(window, &before.unwrap_or_else(|| ordinary_place(window)), SWP_FRAMECHANGED);
     }
     tracing::info!("window: {}", if whole { "it covers its screen" } else { "an ordinary one" });
+    says_screen(window);
 }
 
 // ---- What the engine calls ---------------------------------------------------------------------------------------------------------------
@@ -234,6 +268,7 @@ extern "system" fn create(
         super::comfort::dress(window);
         super::iconed(window);
         tracing::info!("window: {w}x{h} at {},{} for pictures of {width}x{height}; {}", at.left, at.top, if whole { "it covers its screen" } else { "an ordinary one" });
+        says_screen(window);
     }
     window
 }
@@ -332,7 +367,11 @@ fn looked_at(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Opti
         WM_ERASEBKGND => return Some(1),
         // (Windows' own colours may be others now.)
         WM_SETTINGCHANGE => super::comfort::dress(window),
-        WM_DISPLAYCHANGE | WM_DPICHANGED if whole && !is_small(window) => cover(window, SWP_NOACTIVATE),
+        WM_DISPLAYCHANGE | WM_DPICHANGED if whole && !is_small(window) => {
+            cover(window, SWP_NOACTIVATE);
+            says_screen(window);
+        }
+        WM_DISPLAYCHANGE if !is_small(window) => says_screen(window),
         // SAFETY: Windows sends the place it proposes along.
         WM_DPICHANGED if !whole && lparam != 0 => move_to(window, unsafe { &*(lparam as *const RECT) }, SWP_NOACTIVATE),
         // Somebody moved it to another screen; or it comes back, and its screen is as large as that no longer.
@@ -340,13 +379,17 @@ fn looked_at(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Opti
             let before = *lock(&SCREEN);
             if its_screen(window) != before {
                 cover(window, SWP_NOACTIVATE);
+                says_screen(window);
             }
         }
         // Windows holds this thread for as long as somebody moves an ordinary window or pulls at its edge. Meanwhile it says that it goes on.
         // SAFETY: plain calls for the game's window, on its own thread.
         WM_ENTERSIZEMOVE => _ = unsafe { SetTimer(window, HELD, 1000, None) },
-        // SAFETY: as above.
-        WM_EXITSIZEMOVE => _ = unsafe { KillTimer(window, HELD) },
+        WM_EXITSIZEMOVE => {
+            // SAFETY: as above.
+            unsafe { KillTimer(window, HELD) };
+            says_screen(window);
+        }
         WM_TIMER if wparam == HELD => {
             GOES_ON.get().inspect(|says| says());
             return Some(0);
@@ -381,11 +424,15 @@ pub(crate) fn shows([width, height]: [u32; 2]) {
     PICTURE.store(u64::from(width) << 32 | u64::from(height), Release);
 }
 
+/// How large the screen is it is on.
+pub(crate) fn screens_size() -> Option<[u32; 2]> {
+    let size = size(&screen(ours()?, MONITOR_DEFAULTTONEAREST).1).map(|n| n.max(0) as u32);
+    (!size.contains(&0)).then_some(size)
+}
+
 /// Whether pictures of this size are larger than its screen. (Windows then has to make them smaller itself.)
 pub(crate) fn larger_than_screen([width, height]: [u32; 2]) -> bool {
-    let Some(window) = ours() else { return false };
-    let [w, h] = size(&screen(window, MONITOR_DEFAULTTONEAREST).1).map(|n| n.max(0) as u32);
-    w > 0 && h > 0 && (width > w || height > h)
+    screens_size().is_some_and(|[w, h]| width > w || height > h)
 }
 
 #[cfg(test)]

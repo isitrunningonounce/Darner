@@ -36,6 +36,18 @@ pub(crate) fn meant_for(picture: [u32; 2]) -> [u32; 2] {
     if packed != 0 && same_shape && smaller[0] < picture[0] { smaller } else { picture }
 }
 
+/// `picture`, or with its shape as large as fits on a screen of the size `screen` if it is larger. The window's buffers are never larger than the
+/// screen then, and nobody but us makes a picture smaller: Windows may leave that to the display's own hardware.
+pub(super) fn on_screen(picture: [u32; 2], screen: Option<[u32; 2]>) -> [u32; 2] {
+    let Some(screen) = screen.filter(|n| !n.contains(&0)) else { return picture };
+    let ([w, h], [across, down]) = (picture.map(u64::from), screen.map(u64::from));
+    if w <= across && h <= down {
+        return picture;
+    }
+    let fits = if w * down > h * across { [across, h * across / w] } else { [w * down / h, down] };
+    fits.map(|n| n.max(1) as u32)
+}
+
 /// # Safety
 /// The program of this build is mapped at `base`, for good.
 pub(crate) unsafe fn install(base: usize) {
@@ -88,6 +100,11 @@ impl Canvas {
         Canvas { size: size.map(|n| n as u32), at: [(size[0] - w) as u32 / 2, (size[1] - h) as u32 / 2], picture }
     }
 
+    /// Nothing is beside the picture.
+    pub(super) fn is_filled(&self) -> bool {
+        self.at == [0; 2] && self.picture == self.size
+    }
+
     /// Where an interface that takes `fit` of the picture's width (in the middle) lies in the window: left, top, width, height, of 1.
     pub(super) fn interface(&self, fit: f32) -> [f32; 4] {
         let [w, h] = self.size.map(|n| n as f32);
@@ -99,6 +116,22 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_windows_buffers_are_never_larger_than_its_screen() {
+        let of = |picture, screen: [u32; 2]| {
+            let c = Canvas::made(on_screen(picture, Some(screen)), Some(screen));
+            assert!(c.size[0] <= screen[0] && c.size[1] <= screen[1], "{picture:?} on {screen:?}: {c:?}");
+            (c.size, c.picture, c.is_filled())
+        };
+        assert_eq!(of([3840, 2160], [2560, 1440]), ([2560, 1440], [2560, 1440], true));
+        assert_eq!(of([5160, 2160], [2560, 1440]), ([2560, 1440], [2560, 1071], false));
+        assert_eq!(of([3840, 2160], [3440, 1440]), ([3440, 1440], [2560, 1440], false));
+        assert_eq!(of([2560, 1440], [2560, 1440]), ([2560, 1440], [2560, 1440], true));
+        // One that fits stays as it is, and so does every one while no screen is known.
+        assert_eq!(of([1920, 1080], [2560, 1440]), ([1920, 1080], [1920, 1080], true));
+        assert_eq!((on_screen([3840, 2160], None), on_screen([3840, 2160], Some([0, 0]))), ([3840, 2160], [3840, 2160]));
+    }
 
     #[test]
     fn a_window_of_another_shape_has_black_beside_the_picture() {
