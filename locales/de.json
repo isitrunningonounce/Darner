@@ -705,7 +705,7 @@
         "look.start.lmb_melee.about": "Zu Fuß und ohne Waffe ersetzt B oder X den normalen Linksklick-Trigger. X + RT sendet beides. Erfordert Spielversion 1.0.2.1.",
         "look.start.map_key_speed.label": "Kartentasten-Tempo",
         "look.start.mfg_unlocker.about": "Lädt den Multi-Frame-Generation-Unlocker (winmm.dll im Ordner mfg), für Karten ohne DLSS-Multi-Frame-Generierung. Benötigt die Dateien von NVIDIA Streamline (sl.interposer.dll und ihre Plugins) im Ordner streamline.",
-        "look.start.mfg_unlocker.label": "MFG UNLOCKER (MOD, RTX 20/30)",
+        "look.start.mfg_unlocker.label": "MFG UNLOCKER (MOD, RTX 20/30/40)",
         "look.start.aniso.about": "Hält Texturen bei steilem Blickwinkel scharf (Straßen, Aufkleber, Böden). Aus lässt die Filterung des Titels; 2x bis 16x setzen die geringste Stärke. Kostet bei 16x etwas GPU-Zeit. Wirkt sofort für die danach erstellten Sampler.",
         "look.start.aniso.label": "Anisotrope Filterung",
         "look.start.mip_bias.about": "Welche Texturstufe die Sampler des Titels lesen: unter 0 schärfer (und mehr Flimmern), über 0 weicher. Auto (DLSS) folgt NVIDIAs Rat für die Renderskala, Auto weich der Hälfte davon; Aus lässt den des Titels. Wirkt sofort für die danach erstellten Sampler.",

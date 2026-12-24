@@ -705,7 +705,7 @@
         "look.start.lmb_melee.about": "步行且未持武器时，B 或 X 替代鼠标左键原来的扳机输入。X + RT 同时发送两种输入。需要游戏版本 1.0.2.1。",
         "look.start.map_key_speed.label": "地图按键移动速度",
         "look.start.mfg_unlocker.about": "加载多帧生成解锁器（mfg 文件夹中的 winmm.dll），用于不支持 DLSS 多帧生成的显卡。需要在 streamline 文件夹中放入 NVIDIA Streamline 的文件（sl.interposer.dll 及其插件）。",
-        "look.start.mfg_unlocker.label": "MFG 解锁模组（RTX 20/30）",
+        "look.start.mfg_unlocker.label": "MFG 解锁模组（RTX 20/30/40）",
         "look.start.aniso.about": "在倾斜角度观看时保持纹理清晰（道路、贴纸、地面）。关闭则保留游戏自身的过滤；2x 到 16x 设定最低强度。16x 时会多占用少量 GPU。对之后创建的采样器立即生效。",
         "look.start.aniso.label": "各向异性过滤",
         "look.start.mip_bias.about": "游戏采样器读取的纹理级别：低于 0 更锐利（闪烁也更多），高于 0 更柔和。自动（DLSS）按 NVIDIA 对渲染比例的建议，自动柔和取其一半；关闭则保留游戏自己的。对之后创建的采样器立即生效。",

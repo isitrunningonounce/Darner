@@ -200,6 +200,13 @@ fn should_use_builtin_unlocker(has_dll: bool, explicit_dll: bool, arch: darner_h
     !has_dll && !explicit_dll && arch != darner_hle::mfg::Arch::AmpereTuring
 }
 
+/// Whether the built-in unlocker takes the frame generation to Darner's own path: on an RTX 40,
+/// where Streamline keeps to the one frame the card said ([`darner_hle::slfg::prefer_own`]). Not
+/// where the user named a backend.
+fn builtin_takes_own_path(arch: darner_hle::mfg::Arch, backend_named: bool) -> bool {
+    arch == darner_hle::mfg::Arch::Ada && !backend_named
+}
+
 /// Loads MFG Unlocker before D3D12 / Streamline initialization when
 /// requested, and picks the frame generation backend it works with
 /// ([`fg_choice`]).
@@ -212,14 +219,18 @@ pub fn load_mfg() {
     let dll = searched.iter().find(|p| p.is_file()).cloned();
     let beside_proxy = (!explicit_dll).then(|| WINMM_PROXY.get().cloned()).flatten();
     let arch = darner_hle::mfg::arch();
+    let backend_named = std::env::var_os("DARNER_FG_BACKEND").is_some_and(|v| !v.to_string_lossy().trim().is_empty());
     if should_use_builtin_unlocker(dll.is_some() || beside_proxy.is_some(), explicit_dll, arch) {
         tracing::info!(
             ?arch,
             "DARNER_MFG_UNLOCKER=1: built-in native MFG unlocker active (no external mfg\\winmm.dll needed on RTX 40/50)"
         );
+        if builtin_takes_own_path(arch, backend_named) {
+            darner_hle::slfg::prefer_own();
+            tracing::info!("frame generation: darner's own path picked for the built-in MFG unlocker (DARNER_FG_BACKEND is not set)");
+        }
         return;
     }
-    let backend_named = std::env::var_os("DARNER_FG_BACKEND").is_some_and(|v| !v.to_string_lossy().trim().is_empty());
     let streamline = darner_hle::slfg::find_runtime();
     let has_proxy = dll.is_some() || beside_proxy.is_some();
     let choice = fg_choice(true, backend_named, streamline.is_ok(), has_proxy);

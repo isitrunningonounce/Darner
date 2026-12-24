@@ -704,7 +704,7 @@
         "look.start.lmb_melee.about": "步行且未持武器時，B 或 X 取代滑鼠左鍵原本的扳機輸入。X + RT 會同時送出兩種輸入。需要遊戲版本 1.0.2.1。",
         "look.start.map_key_speed.label": "地圖按鍵移動速度",
         "look.start.mfg_unlocker.about": "載入多影格生成解鎖器（mfg 資料夾中的 winmm.dll），用於不支援 DLSS 多影格生成的顯示卡。需要在 streamline 資料夾中放入 NVIDIA Streamline 的檔案（sl.interposer.dll 及其外掛）。",
-        "look.start.mfg_unlocker.label": "MFG UNLOCKER（模組，RTX 20/30）",
+        "look.start.mfg_unlocker.label": "MFG UNLOCKER（模組，RTX 20/30/40）",
         "look.start.aniso.about": "在傾斜角度觀看時保持紋理清晰（道路、貼紙、地面）。關閉則保留遊戲自身的過濾；2x 到 16x 設定最低強度。16x 時會多占用少量 GPU。對之後建立的取樣器立即生效。",
         "look.start.aniso.label": "各向異性過濾",
         "look.start.mip_bias.about": "遊戲取樣器讀取的紋理層級：低於 0 更銳利（閃爍也更多），高於 0 更柔和。自動（DLSS）依 NVIDIA 對算繪比例的建議，自動柔和取其一半；關閉則保留遊戲自己的。對之後建立的取樣器立即生效。",

@@ -105,7 +105,19 @@ pub fn streamline_asked_now() -> bool {
 /// Unset, Streamline on Windows; under Wine (Proton) Darner's own NGX path stays the default,
 /// as Streamline there is untried.
 fn wants_streamline(value: Option<&std::ffi::OsStr>, preferred: bool) -> bool {
-    (value.is_none() && !crate::host::on_wine()) || asks_streamline(value) || preferred
+    (value.is_none() && !crate::host::on_wine() && !OWN_PREFERRED.load(Acquire)) || asks_streamline(value) || preferred
+}
+
+/// [`prefer_own`] was called.
+static OWN_PREFERRED: AtomicBool = AtomicBool::new(false);
+
+/// Picks Darner's own path where `DARNER_FG_BACKEND` names none: `darner run` does for the built-in
+/// MFG unlocker on an RTX 40. That lifts the check `nvngx_dlssg.dll` makes of each evaluation's
+/// `DLSSG.MultiFrameCount`; Streamline has a limit of its own, of what the card said before, and
+/// refuses more than one generated frame ("invalid state") whatever the unlocker did. Call
+/// before the host device is made.
+pub fn prefer_own() {
+    OWN_PREFERRED.store(true, Release);
 }
 
 /// `DARNER_FG_BACKEND` names Streamline (`streamline` or `sl`), as

@@ -621,11 +621,11 @@ pub(crate) fn status() -> &'static str {
 fn status_with(arch: Arch, enabled: bool, patched: bool, refused: bool) -> &'static str {
     match arch {
         Arch::Blackwell => "Not needed on this card: it makes several pictures to a frame by itself.",
-        Arch::AmpereTuring => "Does nothing on this card: it is for the RTX 40. DLSS makes no pictures on an RTX 20 or 30.",
+        Arch::AmpereTuring => "Does nothing here on an RTX 20 or 30: the mod for those cards works only when the title starts as Classic.",
         Arch::Other => "Does nothing on this card: it is for the RTX 40.",
         Arch::Ada if !enabled => "Off now. It counts from the next start on.",
         Arch::Ada if patched => "On: this card may make more than one picture to a frame.",
-        Arch::Ada if refused => "On, but this nvngx_dlssg.dll is not one it knows, so 2x is the most. The log says more.",
+        Arch::Ada if refused => "On, but the nvngx_dlssg.dll in use is too old or unknown to it, so 2x is the most. `darner get-dlss` fetches a newer one.",
         Arch::Ada => "On. It acts when frame generation begins.",
     }
 }

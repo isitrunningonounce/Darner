@@ -701,7 +701,7 @@
         "look.start.lmb_melee.about": "A pé e sem arma, B ou X substitui o gatilho do clique esquerdo. X + RT envia ambos. Requer a versão 1.0.2.1 do jogo.",
         "look.start.map_key_speed.label": "Velocidade das teclas no mapa",
         "look.start.mfg_unlocker.about": "Carrega o desbloqueador de geração de múltiplos quadros (winmm.dll na pasta mfg), para placas sem a geração de múltiplos quadros do DLSS. Requer os arquivos do NVIDIA Streamline (sl.interposer.dll e seus plugins) na pasta streamline.",
-        "look.start.mfg_unlocker.label": "MFG UNLOCKER (MOD, RTX 20/30)",
+        "look.start.mfg_unlocker.label": "MFG UNLOCKER (MOD, RTX 20/30/40)",
         "look.start.aniso.about": "Mantém as texturas nítidas vistas em ângulo acentuado (ruas, adesivos, pisos). Desligado mantém a filtragem do jogo; de 2x a 16x define a força mínima. Custa um pouco de GPU em 16x. Vale na hora para os samplers criados a partir daí.",
         "look.start.aniso.label": "Filtragem anisotrópica",
         "look.start.mip_bias.about": "Qual nível de textura os amostradores do título leem: abaixo de 0 mais nítido (e mais cintilação), acima de 0 mais suave. Auto (DLSS) segue o conselho da NVIDIA para a escala de renderização, Auto suave a metade; Desligado mantém o do título. Vale na hora para os amostradores criados depois.",

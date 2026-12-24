@@ -11,6 +11,16 @@ use std::process::Command;
 use darner_gpu::pipeline::preload as pipelines;
 
 #[test]
+fn the_built_in_unlocker_takes_an_rtx_40_to_darners_own_path_unless_a_backend_is_named() {
+    use super::builtin_takes_own_path;
+    use darner_hle::mfg::Arch;
+    assert!(builtin_takes_own_path(Arch::Ada, false));
+    assert!(!builtin_takes_own_path(Arch::Ada, true));
+    // (An RTX 50 makes several by itself, through Streamline too.)
+    assert!(!builtin_takes_own_path(Arch::Blackwell, false));
+}
+
+#[test]
 #[ignore = "requires native Windows, NVIDIA and an external MFG Unlocker/Streamline runtime"]
 fn mfg_preload_matches_gameplay_cache_identity() {
     let root = std::env::temp_dir().join(format!("darner-mfg-identity-{}", std::process::id()));
