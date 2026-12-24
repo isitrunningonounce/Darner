@@ -2128,13 +2128,13 @@ fn a_clamp_that_never_acts_goes() {
 }
 
 /// Reads of one view at several places: the shift's bound is made once, and nothing but it, a clamp and a sum is left of each. And the
-/// form is the same number for every place and shift.
+/// form is the same number for every place and every shift below 2 GiB.
 #[test]
 fn reads_of_a_view_share_the_bound_of_its_shift() {
     const LIMIT: u32 = 0x7fff_ffc0;
     let edges = [0, 4, 12, 16, LIMIT - 16, LIMIT - 4, LIMIT, LIMIT + 4, 0x7fff_fff0, 0x8000_0000, 0x8000_0040, u32::MAX - 12, u32::MAX];
     for off in edges {
-        for shift in edges {
+        for shift in edges.into_iter().filter(|&s| s < 1 << 31) {
             let sum = off.wrapping_add(shift);
             let was = if sum < shift { off } else { sum }.min(LIMIT);
             let s = shift.min(LIMIT);

@@ -323,7 +323,8 @@ pub(crate) fn class_cone() -> bool {
 static LEAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// For the programs of the native renderer's pack, in this process: [`class_cone`] unless the environment says otherwise, and the
-/// bounds of a raw view's reads shared (`bitcode::opt::more`, `share_address_bounds`). The programs of Darner's own renderer stay as
+/// bounds of a raw view's reads shared (`bitcode::opt::more`, `share_address_bounds`): for a host whose raw views begin less than 2 GiB
+/// early, short addresses in a table's word among them (the native renderer's end at 2 GiB). The programs of Darner's own renderer stay as
 /// they are, and so do the translations players keep.
 pub fn set_lean(on: bool) {
     LEAN.store(on, std::sync::atomic::Ordering::Relaxed);

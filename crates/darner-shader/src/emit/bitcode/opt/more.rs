@@ -121,10 +121,10 @@ impl Module {
 
     /// The reads of one raw view share the bound of their addresses. A read at `off` of a view that begins `shift` bytes early is
     /// `UMin(off + shift < shift ? off : off + shift, L)` (`lower.rs` `shifted`, `shader.rs` `op`): four instructions each. With
-    /// `s = UMin(shift, L)` it is `UMin(off, L - s) + s` for every `off` and `shift`, and `s` and `L - s` are made once, behind
-    /// `shift`. (Where `off <= L - s`, the sum neither wraps nor passes `L`, or `s` is `L` and `off` 0. Where it is more, the sum
-    /// passes `L`, or wraps and `off` itself passes it: both give `L`.) Last, as other passes know an address by its clamp. (After
-    /// Vodka's `share_view_shift_bounds`, which asks for a small `shift`.)
+    /// `s = UMin(shift, L)` it is `UMin(off, L - s) + s` for every `off` and every `shift` below 2 GiB, and `s` and `L - s` are made
+    /// once, behind `shift`. (A sum of such a `shift` wraps only where `off` is past `L` itself.) The host sees to that `shift`
+    /// (`emit::set_lean`); with a larger one a small `off` would give `L`. Last, as other passes know an address by its clamp. (After
+    /// Vodka's `share_view_shift_bounds`, which asks the program for proof of a small `shift`.)
     pub(crate) fn share_address_bounds(&mut self) {
         const LIMIT: u64 = 0x7fff_ffc0;
         let mut reads: FxHashMap<u32, Vec<(u32, V)>> = FxHashMap::default();

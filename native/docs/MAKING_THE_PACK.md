@@ -130,7 +130,7 @@ Counted in the disassembly of 60 programs of each kind, chosen at random, ready 
 * the console's rule that 0 times anything is 0, as two compares, an `or` and a select: 198 products against 0.3. `DARNER_CLASS_CONE` takes it off
   where no test of a float's class reads the product. It was off by default. Version 2 has it on for NVIDIA (`emit::set_lean`);
 * the bound of a raw read's address, four instructions for each of some 95 reads: from version 2 on the reads of one view share it, with two each
-  (`share_address_bounds`, the same address for every input);
+  (`share_address_bounds`: the same address as long as a view begins less than 2 GiB early, which the short addresses here see to);
 * views looked up in the heap (37 handles against 19) with the reads of the tables' words before them. Not changed yet.
 
 Not measured: what each is worth on the card, and whether the first shows as bright or black dots (an infinity read from memory is not seen).
