@@ -66,16 +66,16 @@ pub(super) fn begin(s: &mut State, goal: usize, series_s: bool, c: &Choices, rep
     Ok(())
 }
 
-/// In the run itself: F1 or Esc ends it, and the player's keys and pads do nothing else. In the player's game: takes a result that waits, once.
+/// In the run itself: F1 or Esc ends it, or a pad's way to open the menu or go back, and the player's keys and pads do nothing else. In the player's game: takes a result that waits, once.
 /// Whether the title and the menu get nothing of this poll.
-pub(super) fn tick(s: &mut State, fresh_keys: &[u8], _: u32) -> bool {
+pub(super) fn tick(s: &mut State, fresh_keys: &[u8], fresh_actions: u32) -> bool {
     static BEGUN: AtomicBool = AtomicBool::new(false);
     let first = !BEGUN.swap(true, Relaxed);
     if bench::runs() {
         if first {
             crate::panels::notice("Benchmark", tr("bench.run.loading").to_owned());
         }
-        if ends_it(fresh_keys) {
+        if ends_it(fresh_keys, fresh_actions) {
             bench::cancel();
         }
         return true;
@@ -86,11 +86,11 @@ pub(super) fn tick(s: &mut State, fresh_keys: &[u8], _: u32) -> bool {
     false
 }
 
-/// Whether the player wants the run to end: keys that were not held before.
-fn ends_it(keys: &[u8]) -> bool {
+/// Whether the player wants the run to end: keys and actions of the menu's that were not held before.
+fn ends_it(keys: &[u8], actions: u32) -> bool {
     const ESC: u8 = 0x1b;
     const F1: u8 = 0x70;
-    keys.iter().any(|key| [ESC, F1].contains(key))
+    keys.iter().any(|key| [ESC, F1].contains(key)) || actions & (menu::TOGGLE | menu::BACK) != 0
 }
 
 /// What the player is told of a run that did not get to its end.
@@ -236,6 +236,12 @@ fn results_text(job: &Job, picks: &[usize], m: &Measure, slot: Option<usize>, sa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_and_pads_end_the_run() {
+        assert!(ends_it(&[0x1b], 0) && ends_it(&[0x41, 0x70], 0) && ends_it(&[], menu::TOGGLE) && ends_it(&[], menu::BACK));
+        assert!(!ends_it(&[], 0) && !ends_it(&[0x41], menu::UP));
+    }
 
     #[test]
     fn the_player_hears_why_a_run_ended() {
