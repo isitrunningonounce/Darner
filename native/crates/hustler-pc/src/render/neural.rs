@@ -463,7 +463,9 @@ fn darner_s(file: &Path) -> bool {
 /// It, wherever it is found.
 fn darners() -> Option<PathBuf> {
     let program = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from));
-    folders().into_iter().map(|folder| folder.join(LIBRARY)).find(|f| darner_s(f)).or_else(|| beside(&program?))
+    // (`darner.exe`, which the player starts, lies in the game's folder; this program in one of its own there.)
+    let game = std::env::var_os("LARP_GAME_DIR").map(PathBuf::from);
+    folders().into_iter().map(|folder| folder.join(LIBRARY)).find(|f| darner_s(f)).or_else(|| [game, program].into_iter().flatten().find_map(|at| beside(&at)))
 }
 
 /// Why the library made nothing, as NGX and the folders have it; `said`: its answer.
@@ -493,7 +495,7 @@ fn reason(said: &str, file: bool, other: Option<PathBuf>, old: Option<[u32; 2]>,
         (Some([major, minor]), ..) if major != 0 => format!("it needs NVIDIA's driver {major}.{minor:02} or a newer one ({said})"),
         (Some(_), ..) => format!("it needs a newer driver of NVIDIA's ({said})"),
         (None, false, Some(other)) => {
-            format!("NVIDIA's own {LIBRARY} is not in the dlss folder or beside the program; {} is Darner's, which NGX refuses and which needs Streamline to present the frames; that is not in this program yet ({said})", other.display())
+            format!("NVIDIA's own {LIBRARY} is not in the dlss folder or beside the program; {} is Darner's, which NGX refuses ({said})", other.display())
         }
         (None, false, None) => format!("{LIBRARY} is not in the dlss folder or beside the program ({said})"),
         (None, true, _) if none => format!("this card or driver does not take it, or not this {LIBRARY} ({said})"),

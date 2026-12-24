@@ -630,9 +630,9 @@ where `LARP_DLSS_PATH` says, in `dlss` beside the program, beside the program, a
 With frame generation on, it comes first: the pictures between are made of its answer (`screen_generated.rs`), and both use one copy of depth and movements.
 If the card's device is lost after the model has worked, the next start turns the option off and says so in the log and the settings' menu.
 If file, card or driver will not do, the log has one line that says which, and the picture stays as it is.
-The file of the same name that Darner's releases come with is refused by NGX. `LARP_DLSS5_DIRECT=1` calls it past NGX (`render/neural_direct.rs`), as
-Darner does; the calls go through `hustler_nvngx.dll`, which the program has in it and writes beside that file. It is off because Darner found it to hold
-only where Streamline presents the frames, and this program has no Streamline yet.
+The file of the same name that Darner's releases come with is refused by NGX, so it is called past NGX (`render/neural_direct.rs`), as Darner does. It is
+looked for in the folders above, then in the game's folder beside `darner.exe` and in `dlss5-compat` there. The calls go through `hustler_nvngx.dll`, which
+the program has in it and writes beside itself. `LARP_DLSS5_DIRECT=0` leaves that file out.
 
 ### Panels
 

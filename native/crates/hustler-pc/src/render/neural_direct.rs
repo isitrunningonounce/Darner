@@ -1,10 +1,11 @@
 //! The library of Darner's releases for neural rendering, called past NGX, which refuses it: nobody signed it. From Darner's `dlss/neural.rs`
 //! (GPL-3.0-or-later).
 //!
-//! Only with `LARP_DLSS5_DIRECT=1`: Darner found that this holds only where Streamline presents the frames, which this program does not have; without
-//! it the card's device may be lost. (Then the next start has neural rendering off, `neural::lost`.) The file is the player's, is never changed, and
-//! counts only if it is exactly the one Darner knows. It answers only a caller of a certain name, so the calls go through a small library of ours
-//! (`forward/nvngx.rs`), which is in the program and is written beside it.
+//! Asked where NGX has nothing that works; `LARP_DLSS5_DIRECT=0` leaves it out. In Darner's own renderer the card's device was lost with it within half
+//! a minute unless Streamline presented the frames. Here, on an RTX 5070, it worked on 10,847 pictures of 2560x1440 in 75 s without that
+//! (`neural_tests.rs`). If the device is lost all the same, the next start has neural rendering off (`neural::lost`). The file is the player's, is never
+//! changed, and counts only if it is exactly the one Darner knows. It answers only a caller of a certain name, so the calls go through a small library of
+//! ours (`forward/nvngx.rs`), which is in the program and is written beside it.
 use std::ffi::{CStr, c_void};
 use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -79,7 +80,8 @@ fn load(device: &ID3D12Device, file: &Path) -> Result<Direct, String> {
         return Err(say("it is not the file Darner knows"));
     }
     drop(bytes);
-    let ours = file.with_file_name("hustler_nvngx.dll");
+    // (Beside this program: the player's folder with the file stays as it is.)
+    let ours = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("hustler_nvngx.dll");
     if std::fs::read(&ours).ok().as_deref() != Some(FORWARDER) {
         std::fs::write(&ours, FORWARDER).map_err(|e| format!("{} is not written: {e}", ours.display()))?;
     }
@@ -103,7 +105,7 @@ fn load(device: &ID3D12Device, file: &Path) -> Result<Direct, String> {
     if !well(said) {
         return Err(say(&format!("it does not begin ({said:#x})")));
     }
-    tracing::warn!("neural rendering: {} is called past NGX (LARP_DLSS5_DIRECT=1): without Streamline the card's device may be lost", file.display());
+    tracing::info!("neural rendering: {} is called past NGX", file.display());
     Ok(direct)
 }
 

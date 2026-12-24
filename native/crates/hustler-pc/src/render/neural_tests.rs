@@ -60,28 +60,33 @@ fn only_the_file_of_the_right_size_counts_as_darner_s() {
     std::fs::remove_dir(&at).unwrap();
 }
 
+/// The bytes from a row to the next in a buffer.
+fn pitch(width: u32) -> u32 {
+    (4 * width).next_multiple_of(256)
+}
+
 fn read(gpu: &Gpu, from: &ID3D12Resource, [width, height]: [u32; 2]) -> Vec<u32> {
-    let to = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, u64::from(256 * height), D3D12_RESOURCE_FLAG_NONE);
+    let to = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, u64::from(pitch(width) * height), D3D12_RESOURCE_FLAG_NONE);
     // SAFETY: a copy of all of it into a buffer with room, run before either goes.
     unsafe {
         let place = |r: &ID3D12Resource, kind, what| D3D12_TEXTURE_COPY_LOCATION { pResource: std::mem::transmute_copy(r), Type: kind, Anonymous: what };
         let format = from.GetDesc().Format;
-        let rows = D3D12_PLACED_SUBRESOURCE_FOOTPRINT { Offset: 0, Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: width, Height: height, Depth: 1, RowPitch: 256 } };
+        let rows = D3D12_PLACED_SUBRESOURCE_FOOTPRINT { Offset: 0, Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: width, Height: height, Depth: 1, RowPitch: pitch(width) } };
         let of = place(from, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 });
         let into = place(&to, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: rows });
         gpu.run(|l| l.CopyTextureRegion(&into, 0, 0, 0, &of, None));
     }
-    let bytes = gpu.read_buffer(&to, 0, u64::from(256 * height));
-    bytes.chunks_exact(256).flat_map(|row| row[..4 * width as usize].chunks_exact(4)).map(|t| u32::from_le_bytes(t.try_into().unwrap())).collect()
+    let bytes = gpu.read_buffer(&to, 0, u64::from(pitch(width) * height));
+    bytes.chunks_exact(pitch(width) as usize).flat_map(|row| row[..4 * width as usize].chunks_exact(4)).map(|t| u32::from_le_bytes(t.try_into().unwrap())).collect()
 }
 
 fn filled(gpu: &Gpu, size @ [width, height]: [u32; 2], format: DXGI_FORMAT, texel: impl Fn(u32, u32) -> u32) -> ID3D12Resource {
     let made = written(&gpu.device, size, format).unwrap();
-    let from = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, u64::from(256 * height), D3D12_RESOURCE_FLAG_NONE);
-    let mut bytes = vec![0u8; 256 * height as usize];
+    let from = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, u64::from(pitch(width) * height), D3D12_RESOURCE_FLAG_NONE);
+    let mut bytes = vec![0u8; pitch(width) as usize * height as usize];
     for y in 0..height {
         for x in 0..width {
-            let at = (256 * y + 4 * x) as usize;
+            let at = (pitch(width) * y + 4 * x) as usize;
             bytes[at..at + 4].copy_from_slice(&texel(x, y).to_le_bytes());
         }
     }
@@ -89,7 +94,7 @@ fn filled(gpu: &Gpu, size @ [width, height]: [u32; 2], format: DXGI_FORMAT, texe
     // SAFETY: as in `read`.
     unsafe {
         let place = |r: &ID3D12Resource, kind, what| D3D12_TEXTURE_COPY_LOCATION { pResource: std::mem::transmute_copy(r), Type: kind, Anonymous: what };
-        let rows = D3D12_PLACED_SUBRESOURCE_FOOTPRINT { Offset: 0, Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: width, Height: height, Depth: 1, RowPitch: 256 } };
+        let rows = D3D12_PLACED_SUBRESOURCE_FOOTPRINT { Offset: 0, Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: width, Height: height, Depth: 1, RowPitch: pitch(width) } };
         let into = place(&made, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 });
         let of = place(&from, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: rows });
         gpu.run(|l| l.CopyTextureRegion(&into, 0, 0, 0, &of, None));
