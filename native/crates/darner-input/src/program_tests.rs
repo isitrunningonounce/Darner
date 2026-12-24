@@ -248,6 +248,24 @@ fn everything_finds_its_place_in_the_program() {
     assert!(unsafe { engine::install(base) }.unwrap_err().contains("other code"));
 }
 
+/// With a pad alone the camera is only watched, so that Frame Warp knows when the player looks. Nothing else of the mouse's is there.
+#[test]
+#[ignore = "needs the game's program"]
+fn a_pad_alone_has_the_camera_watched() {
+    if !alone(concat!(module_path!(), "::a_pad_alone_has_the_camera_watched"), &[("DARNER_MNK", &"0")]) {
+        return;
+    }
+    let program = Program::read();
+    let (base, _) = map(&program);
+    let warnings = Warnings::default();
+    // SAFETY: the program is mapped at `base`, and none of it runs.
+    tracing::subscriber::with_default(warnings.clone(), || unsafe { mouselook::install_asked(base) });
+    assert_eq!(*warnings.0.lock().unwrap(), [""; 0]);
+    assert!(!mouselook::installed());
+    let places = changed(&program, base);
+    assert!(!places.is_empty() && places.iter().all(|&(begin, end)| (0xE4_E3D0..=0xE4_E3D8).contains(&begin) && end <= 0xE4_E3D8), "{places:x?}");
+}
+
 /// TrueKeys finds every place it changes as the game has it, after the rest of this crate has changed its own, and none is another's of ours.
 #[test]
 #[ignore = "needs the game's program"]

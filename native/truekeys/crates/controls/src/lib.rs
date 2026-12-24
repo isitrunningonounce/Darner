@@ -97,6 +97,10 @@ mod numpad_tests {
 #[cfg(not(test))]
 pub use game::*;
 
+/// Whom to tell what turns the camera.
+#[cfg(not(test))]
+pub use host::darner as darner_camera;
+
 /// What Darner's own function for the pads calls in the place of the game's writers.
 #[cfg(not(test))]
 pub mod darner_pad {

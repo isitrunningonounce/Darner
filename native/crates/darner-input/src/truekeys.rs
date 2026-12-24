@@ -66,6 +66,29 @@ fn begin(game: &Path) -> std::io::Result<()> {
 
 static BEGAN: AtomicBool = AtomicBool::new(false);
 
+/// What turns the camera while TrueKeys plays, for [`crate::aim`].
+static CAMERA: truekeys_controls::darner_camera::Camera = truekeys_controls::darner_camera::Camera {
+    looked: |block, now_ms| {
+        // SAFETY: TrueKeys gives the block the game's look just filled.
+        unsafe { crate::mouselook::looked(block as u64, now_ms) };
+    },
+    counts: |right, down| {
+        if let Some(told) = crate::aim::told() {
+            (told.counts)(right, down);
+        }
+    },
+    taken: |radians| {
+        if let Some(told) = crate::aim::told() {
+            (told.taken)(radians);
+        }
+    },
+    dropped: || {
+        if let Some(told) = crate::aim::told() {
+            (told.dropped)();
+        }
+    },
+};
+
 /// Puts TrueKeys into the game, if it is to play. (Its controls begin with the game's first picture of the interface, on the game's thread.)
 ///
 /// # Safety
@@ -78,6 +101,8 @@ pub(crate) unsafe fn install(base: usize, game: &Path) {
         tracing::warn!("keyboard and mouse: truekeys.ini could not be made ({e}); TrueKeys plays with its usual keys");
     }
     let Some(folder) = folder() else { return };
+    crate::mouselook::watched_elsewhere(base);
+    truekeys_controls::darner_camera::tell_of_camera(&CAMERA);
     let folder = folder.as_os_str().encode_wide().chain([u16::from(b'\\')]).collect();
     // SAFETY: the caller's promise.
     let began = unsafe { truekeys_runtime::truekeys_start(base, folder, crate::held_out, |line| tracing::info!("TrueKeys: {}", line.trim_end())) };

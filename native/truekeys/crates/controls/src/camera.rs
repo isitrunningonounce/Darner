@@ -341,6 +341,11 @@ pub fn on_raw_input(lparam: isize) {
 /// Mouse movement, in counts.
 pub fn add_counts(dx: i32, dy: i32) {
     RAW_DELTA.add(dx, dy);
+    if NATIVE_ON.load(Ordering::Relaxed) {
+        if let Some(told) = host::darner::camera() {
+            (told.counts)(dx, dy);
+        }
+    }
     if dx != 0 || dy != 0 {
         MOVED.fetch_add(dx.unsigned_abs().saturating_add(dy.unsigned_abs()), Ordering::Relaxed);
         note_mouse_move();
@@ -555,12 +560,28 @@ unsafe extern "system" fn look_pull(block: usize, flag: usize) -> u64 {
             }
         }
     }
+    let engine_ms = core::ptr::read_volatile((base + ENGINE_TIME_MS) as *const u32);
+    let told = host::darner::camera();
+    if let Some(told) = told {
+        (told.looked)(block, engine_ms);
+    }
     // Off (menus, the weapon wheel's pointer): the mod's step has the mouse.
     if !NATIVE_ON.load(Ordering::Relaxed) {
+        if let Some(told) = told {
+            (told.dropped)();
+        }
         return r;
     }
+    let scale = f32::from_bits(NATIVE_SCALE.load(Ordering::Relaxed));
+    let b = block as *mut u8;
+    let zoom = |o: usize| {
+        let z = b.add(o).cast::<f32>().read_unaligned();
+        if z.is_finite() && (0.02..=2.0).contains(&z) { z } else { 1.0 }
+    };
+    let ydir = if NATIVE_INVERT.load(Ordering::Relaxed) { 1.0 } else { -1.0 };
+    // Radians a count: right, and up for a mouse moved down.
+    let (right, up) = (scale * zoom(0x30), ydir * scale * zoom(0x34) * f32::from_bits(NATIVE_Y_FACTOR.load(Ordering::Relaxed)));
     let now = host::sys::now_us();
-    let engine_ms = core::ptr::read_volatile((base + ENGINE_TIME_MS) as *const u32);
     let last_us = LATCH_US.load(Ordering::Relaxed);
     let last_block = LATCH_BLOCK.load(Ordering::Relaxed);
     let last_ms = LATCH_ENGINE_MS.load(Ordering::Relaxed);
@@ -571,7 +592,11 @@ unsafe extern "system" fn look_pull(block: usize, flag: usize) -> u64 {
         // Counts gathered while no camera asked (a pause, a cutscene) are dropped, not turned
         // into a jump.
         let (dx, dy) = take();
-        let (dx, dy) = if dt > 250_000 { (0, 0) } else { (dx, dy) };
+        let late = dt > 250_000;
+        if let Some(told) = told {
+            if late { (told.dropped)() } else { (told.taken)([right, up]) }
+        }
+        let (dx, dy) = if late { (0, 0) } else { (dx, dy) };
         LATCH_BLOCK.store(block, Ordering::Relaxed);
         LATCH_US.store(now, Ordering::Relaxed);
         LATCH_ENGINE_MS.store(engine_ms, Ordering::Relaxed);
@@ -583,15 +608,7 @@ unsafe extern "system" fn look_pull(block: usize, flag: usize) -> u64 {
     if dx == 0 && dy == 0 {
         return r;
     }
-    let scale = f32::from_bits(NATIVE_SCALE.load(Ordering::Relaxed));
-    let b = block as *mut u8;
-    let zoom = |o: usize| {
-        let z = b.add(o).cast::<f32>().read_unaligned();
-        if z.is_finite() && (0.02..=2.0).contains(&z) { z } else { 1.0 }
-    };
-    let ydir = if NATIVE_INVERT.load(Ordering::Relaxed) { 1.0 } else { -1.0 };
-    let dh = -(dx as f32) * scale * zoom(0x30);
-    let dp = ydir * dy as f32 * scale * zoom(0x34) * f32::from_bits(NATIVE_Y_FACTOR.load(Ordering::Relaxed));
+    let (dh, dp) = (-(dx as f32) * right, dy as f32 * up);
     for (o, d) in [(0usize, dh), (4, dp)] {
         let p = b.add(o).cast::<f32>();
         let cur = p.read_unaligned();

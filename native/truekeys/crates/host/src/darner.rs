@@ -2,7 +2,7 @@
 //! mouse and the keys are left alone while a panel of that program is open; and what it writes goes into that program's log as well.
 
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
 use crate::lock::Lock;
 
@@ -19,6 +19,29 @@ pub fn set(folder: Vec<u16>, held_out: fn() -> bool, says: fn(&str)) {
 
 pub(crate) fn folder() -> Option<Vec<u16>> {
     FOLDER.lock().clone()
+}
+
+/// Whom to tell what turns the camera (Darner's Frame Warp foretells from it where the player will look).
+pub struct Camera {
+    /// The game's look ran on this input block, at this time of the engine's (milliseconds).
+    pub looked: fn(usize, u32),
+    /// The mouse moved by so many counts (right, down) while they are the camera's.
+    pub counts: fn(i32, i32),
+    /// The camera took all of them so far; by so many radians (right, up) one turns it now.
+    pub taken: fn([f32; 2]),
+    /// Those it did not take are lost.
+    pub dropped: fn(),
+}
+
+static CAMERA: AtomicPtr<Camera> = AtomicPtr::new(core::ptr::null_mut());
+
+pub fn tell_of_camera(to: &'static Camera) {
+    CAMERA.store(core::ptr::from_ref(to).cast_mut(), Ordering::Release);
+}
+
+pub fn camera() -> Option<&'static Camera> {
+    // SAFETY: null, or what [`tell_of_camera`] was given, which stays and is never changed.
+    unsafe { CAMERA.load(Ordering::Acquire).as_ref() }
 }
 
 /// A panel of the program has the mouse and the keys.

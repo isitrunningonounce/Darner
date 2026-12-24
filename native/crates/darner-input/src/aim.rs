@@ -23,7 +23,7 @@ pub fn tell(told: Told) {
 
 /// Whether the player looks through the camera now: the game asked for it lately, and neither a wheel nor a panel of ours has the input.
 pub fn looks() -> bool {
-    !crate::held_out() && crate::mouselook::looks_now() && !crate::mouselook::radial_wheel_active()
+    !crate::held_out() && crate::mouselook::looks_now() && !crate::mouselook::wheel_shows()
 }
 
 pub(crate) fn told() -> Option<&'static Told> {
