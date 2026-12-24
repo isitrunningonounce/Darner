@@ -110,6 +110,10 @@ toast: `Benchmark 5/14 • Texture detail: 1 level down • about 15 min left`. 
 returns to your profile. If the run is cut off by a crash or by closing the game, the next start
 puts your settings back as well.
 
+In the native version the benchmark plays in a copy of your saves. If the world is not there within five
+minutes, or a step of the run hangs for as long, the run ends by itself, the game returns to your
+profile and a note says why.
+
 If the route cannot start, that flight counts as failed and the run goes on. This happens when
 the character never holds the route's first point, mostly because the game runs at a few FPS at
 those settings, for example native 4K over the card's memory. The baseline gets one more try. If

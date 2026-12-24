@@ -1882,6 +1882,7 @@
         "bench.run.restarting": "Benchmark • Redémarrage dans le profil Benchmark",
         "bench.run.restarting_back": "Le jeu redémarre maintenant dans votre profil. C'est normal, ce n'est pas un plantage.",
         "bench.run.settle": "Benchmark • En attente de la fin des shaders",
+        "bench.run.stopped": "Benchmark arrêté : {0}. Vos sauvegardes et réglages sont inchangés.",
         "bench.run.warming": "échauffement",
         "bench.run.world": "Benchmark • Monde chargé, le personnage se lève",
         "bench.step.density": "Foule et circulation",

@@ -8,6 +8,8 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::time::{Duration, Instant};
 
 use super::go::{Height, Stop};
 use super::Step;
@@ -349,8 +351,96 @@ pub fn ready(goal: usize) -> Result<Vec<(&'static str, String)>, String> {
 const RUN: &str = "DARNER_BENCHMARK";
 /// The player's `DARNER_DATA_DIR`, for the way back; empty: there was none.
 const BACK: &str = "DARNER_BENCHMARK_BACK";
-/// The results of a run the player ended.
-pub(crate) const CANCELLED: &str = "# cancelled\n";
+/// The results of a run that did not get to its end: the player ended it, the world never came, or whatever else it was.
+const CANCELLED: &str = "# cancelled\n";
+const NO_WORLD: &str = "# no world\n";
+const STOPPED: &str = "# stopped: ";
+
+/// Why a run has no results.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Cut {
+    Cancelled,
+    NoWorld,
+    Stopped(String),
+}
+
+/// What the results say of a run that did not get to its end.
+pub(crate) fn cut(results: &str) -> Option<Cut> {
+    match results {
+        CANCELLED => Some(Cut::Cancelled),
+        NO_WORLD => Some(Cut::NoWorld),
+        _ => results.strip_prefix(STOPPED).map(|why| Cut::Stopped(why.trim().to_owned())),
+    }
+}
+
+/// How long the world may take, and any one step of the run. (No wait of its steps is longer than two minutes: [`Bench::steps`].)
+const STUCK: Duration = Duration::from_secs(300);
+
+/// How many steps the run has begun; nought until the world is there.
+static BEGUN: AtomicUsize = AtomicUsize::new(0);
+
+pub(super) fn has_begun(steps: usize) {
+    BEGUN.store(steps, Relaxed);
+}
+
+/// Looks whether the run goes on.
+struct Watch {
+    steps: usize,
+    since: Instant,
+}
+
+impl Watch {
+    /// The results of a run that has begun no other step for too long.
+    fn look(&mut self, steps: usize, now: Instant) -> Option<String> {
+        if steps != self.steps {
+            *self = Watch { steps, since: now };
+        }
+        if now.saturating_duration_since(self.since) < STUCK {
+            return None;
+        }
+        Some(if steps == 0 { NO_WORLD.into() } else { format!("{STOPPED}step {steps} did not end within {} minutes\n", STUCK.as_secs() / 60) })
+    }
+}
+
+/// Ends a run that hangs. From a thread of its own: before the world is there no script of the game's runs, and the scene hears of nothing.
+pub(super) fn watch() {
+    let look = || {
+        let mut watch = Watch { steps: 0, since: Instant::now() };
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            if let Some(why) = watch.look(BEGUN.load(Relaxed), Instant::now()) {
+                return end(&why);
+            }
+        }
+    };
+    if let Err(e) = std::thread::Builder::new().name("pc-benchmark".into()).spawn(look) {
+        tracing::warn!("benchmark: nobody ends it if it hangs: {e}");
+    }
+}
+
+/// Writes down how a run ended, in its copy only. What is there already stays: it was over before.
+fn conclude(data: &Path, text: &str) -> std::io::Result<()> {
+    let file = data.join(RESULTS);
+    if !data.join(COPY).is_file() || file.is_file() {
+        return Ok(());
+    }
+    std::fs::write(file, text)
+}
+
+fn end(results: &str) {
+    tracing::warn!("benchmark: it ends early: {}", results.trim());
+    if let Some(data) = DATA.get()
+        && let Err(e) = conclude(data, results)
+    {
+        tracing::warn!("benchmark: {e}");
+    }
+    goes_back();
+}
+
+/// The run cannot go on.
+pub(super) fn stopped(why: &str) {
+    end(&format!("{STOPPED}{why}\n"));
+}
 
 fn shared() -> Option<PathBuf> {
     crate::player::profiles::data_folder().or_else(|| DATA.get().cloned())
@@ -375,12 +465,7 @@ pub(super) fn goes_back() {
 
 /// The player ends the run.
 pub(crate) fn cancel() {
-    if let Some(data) = DATA.get() {
-        if let Err(e) = std::fs::write(data.join(RESULTS), CANCELLED) {
-            tracing::warn!("benchmark: {e}");
-        }
-    }
-    goes_back();
+    end(CANCELLED);
 }
 
 /// What the last run found: a text whose lines with a `#` tell of it, and whose others are lines of `settings.ini`.
@@ -431,6 +516,39 @@ mod tests {
         assert!(Bench::new(0, PathBuf::new(), |_| true).decide().is_err(), "nothing was measured");
         // What cannot be changed here is left out.
         assert_eq!(Bench::new(0, PathBuf::new(), |key| key == "draw_distance").times.len(), 3);
+    }
+
+    #[test]
+    fn a_run_that_hangs_is_ended_and_says_why() {
+        let began = Instant::now();
+        let at = |s| began + Duration::from_secs(s);
+        let mut watch = Watch { steps: 0, since: began };
+        assert_eq!(watch.look(0, at(299)), None);
+        assert_eq!(cut(&watch.look(0, at(300)).unwrap()), Some(Cut::NoWorld));
+        // Each step that begins has the whole time again.
+        assert_eq!((watch.look(1, at(300)), watch.look(1, at(599)), watch.look(2, at(599)), watch.look(2, at(898))), (None, None, None, None));
+        assert_eq!(cut(&watch.look(2, at(899)).unwrap()), Some(Cut::Stopped("step 2 did not end within 5 minutes".into())));
+        // No step has by itself more than that.
+        for step in bench(0, |_| 30.0).steps() {
+            if let Step::Ready(ms) | Step::Wait(ms) | Step::Measure(_, ms) = step {
+                assert!(ms * 2 < STUCK.as_millis());
+            }
+        }
+    }
+
+    #[test]
+    fn the_end_is_written_once_and_only_into_a_copy() {
+        let data = std::env::temp_dir().join(format!("hustler-bench-end-{}", std::process::id()));
+        std::fs::create_dir_all(&data).unwrap();
+        conclude(&data, CANCELLED).unwrap();
+        assert!(!data.join(RESULTS).exists(), "a folder of the player's");
+        std::fs::write(data.join(COPY), "").unwrap();
+        conclude(&data, NO_WORLD).unwrap();
+        // (Esc while the game goes back already.)
+        conclude(&data, CANCELLED).unwrap();
+        let said = std::fs::read_to_string(data.join(RESULTS)).unwrap();
+        assert_eq!((cut(&said), cut(CANCELLED), cut("# Stable 30: reached\n# picked: ...\n")), (Some(Cut::NoWorld), Some(Cut::Cancelled), None));
+        std::fs::remove_dir_all(&data).unwrap();
     }
 
     #[test]

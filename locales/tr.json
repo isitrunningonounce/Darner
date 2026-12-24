@@ -1879,6 +1879,7 @@
         "bench.run.restarting": "Benchmark • Benchmark profiline yeniden başlatılıyor",
         "bench.run.restarting_back": "Oyun şimdi profiline yeniden başlıyor. Bu normaldir, çökme değildir.",
         "bench.run.settle": "Benchmark • Gölgelendiricilerin bitmesi bekleniyor",
+        "bench.run.stopped": "Benchmark durdu: {0}. Kayıtların ve ayarların değişmedi.",
         "bench.run.warming": "ısınma",
         "bench.run.world": "Benchmark • Dünya yüklendi, karakter ayağa kalkıyor",
         "bench.step.density": "Kalabalık ve trafik",

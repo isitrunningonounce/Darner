@@ -1879,6 +1879,7 @@
         "bench.run.restarting": "Benchmark • Restarting into the Benchmark profile",
         "bench.run.restarting_back": "The game now restarts into your profile. This is normal, not a crash.",
         "bench.run.settle": "Benchmark • Waiting for shaders to settle",
+        "bench.run.stopped": "Benchmark stopped: {0}. Your saves and settings are unchanged.",
         "bench.run.warming": "warming up",
         "bench.run.world": "Benchmark • World loaded, standing up",
         "bench.step.density": "Crowd and traffic",
