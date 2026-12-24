@@ -516,8 +516,11 @@ fn reads(name: &str, flags: u32, code: Vec<u8>) -> bool {
     let mut lines: Vec<&str> = list.lines().collect();
     // (First the lists in the order they ran in: each dispatch had one to itself.)
     let ran = lines.remove(0).strip_prefix("RAN ").unwrap();
+    // (What tests beside this one did meanwhile is in it as well.)
+    lines.retain(|l| l.contains(&format!("dispatch at {:#x}", HIGH + 0x2000)) || l.contains(&format!("dispatch at {:#x}", HIGH + 0x200c)));
     assert_eq!(lines.len(), 2, "{list}");
-    assert_eq!(ran, lines.iter().map(|l| l.split('.').next().unwrap()).collect::<Vec<_>>().join(" "));
+    let ours: Vec<&str> = lines.iter().map(|l| l.split('.').next().unwrap()).collect();
+    assert_eq!(ran.split(' ').filter(|n| ours.contains(n)).collect::<Vec<_>>(), ours);
     let bytes = d.r.bytes_at(HIGH + 0x2000, 24);
     assert!(bytes.starts_with("     0: 00000000 00000001 00000001 00000001 | 0.000000e0 1.4") && bytes.lines().count() == 2, "{bytes}");
     for (line, end) in lines.iter().zip([format!("dispatch at {:#x}", HIGH + 0x2000), format!("dispatch at {:#x}", HIGH + 0x200c)]) {
