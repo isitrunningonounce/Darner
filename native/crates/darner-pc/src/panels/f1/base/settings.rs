@@ -377,8 +377,11 @@ const DARNERS: &[Setting] = &[
         choices: &[
             c("3840x2160", size(3840, 2160)),
             c("5120x1440", size(5120, 1440)),
+            c("3840x1600", size(3840, 1600)),
             c("3440x1440", size(3440, 1440)),
+            c("2560x1600", size(2560, 1600)),
             c("2560x1440", size(2560, 1440)),
+            c("1920x1200", size(1920, 1200)),
             c("1920x1080", size(1920, 1080)),
             c("1664x936", size(1664, 936)),
             c("1280x720", size(1280, 720)),
@@ -843,6 +846,15 @@ pub static SETTINGS: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::ne
 
 #[cfg(test)]
 mod unsaid {
+    #[test]
+    fn the_engine_s_part_takes_every_size_f1_offers() {
+        let row = super::SETTINGS.iter().find(|s| s.key == "resolution").unwrap();
+        for c in row.choices {
+            let (w, h) = c.text.split_once('x').unwrap();
+            assert_eq!(darner_game::settings::output_choice(c.text), Some((w.parse().unwrap(), h.parse().unwrap())));
+        }
+    }
+
     /// F1 has a table of its own beside the program's.
     #[test]
     fn what_the_upscaler_draws_unasked_is_what_f1_names() {

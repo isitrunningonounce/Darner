@@ -52,6 +52,8 @@ mod tests {
         assert_eq!([(2560, 1440), (1664, 936), (1280, 720)].map(|(w, h)| bytes(w, h)), [Some(0x05E0_0000), Some(0x04E0_0000), Some(0x0480_0000)]);
         // Outputs of another shape: as large as in Darner, where they run.
         assert_eq!([(3440, 1440), (5120, 1440)].map(|(w, h)| bytes(w, h)), [Some(106 << 20), Some(124 << 20)]);
+        // 30 by 13 squares and the interface's 30 by 17, each twice, 64 KiB each.
+        assert_eq!(bytes(3840, 1600), Some(114 << 20));
         assert_eq!((bytes(0, 1440), bytes(2560, 0)), (None, None));
     }
 }
