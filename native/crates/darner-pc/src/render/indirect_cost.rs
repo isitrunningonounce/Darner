@@ -84,3 +84,49 @@ fn what_calls_with_nothing_to_do_cost() {
     let said = gpu.complaints();
     println!("{} complaints{}", said.len(), said.first().map_or(String::new(), |s| format!(": {s}")));
 }
+
+/// Direct3D promises 65535 groups in x; the title asks for up to 259200 at once (its gather of light at 3840x2160). What the card makes of that.
+#[test]
+#[ignore = "a measurement"]
+fn how_many_groups_of_a_large_call_run() {
+    let Some(gpu) = Gpu::get() else { return };
+    let d = &gpu.device;
+    let Some(code) = compiled(
+        "cs_6_6",
+        "RWStructuredBuffer<uint> o : register(u0); [numthreads(1, 1, 1)] void main(uint3 g : SV_GroupID) { uint was; InterlockedAdd(o[0], 1, was); InterlockedMax(o[1], g.x, was); \
+         InterlockedAdd(o[2 + (g.x >> 16)], 1, was); }",
+    ) else {
+        return;
+    };
+    let root = signature(d);
+    // SAFETY: plain creations and lists of our own, run to their end.
+    unsafe {
+        let mut desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+            pRootSignature: std::mem::ManuallyDrop::new(Some(root.clone())),
+            CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
+            ..Default::default()
+        };
+        let state: ID3D12PipelineState = d.CreateComputePipelineState(&desc).unwrap();
+        std::mem::ManuallyDrop::drop(&mut desc.pRootSignature);
+        let argument = D3D12_INDIRECT_ARGUMENT_DESC { Type: D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH, ..Default::default() };
+        let desc = D3D12_COMMAND_SIGNATURE_DESC { ByteStride: 12, NumArgumentDescs: 1, pArgumentDescs: &argument, NodeMask: 0 };
+        let mut calls: Option<ID3D12CommandSignature> = None;
+        d.CreateCommandSignature(&desc, None, &mut calls).unwrap();
+        let calls = calls.unwrap();
+        for n in [65_535u32, 65_536, 65_537, 115_200, 131_072, 259_200] {
+            let written = committed(d, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+            let numbers = committed(d, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_NONE);
+            gpu.write_buffer(&written, 0, &[0; 256]);
+            gpu.write_buffer(&numbers, 0, &[n, 1, 1].iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>());
+            gpu.run(|l| {
+                l.SetComputeRootSignature(&root);
+                l.SetPipelineState(&state);
+                l.SetComputeRootUnorderedAccessView(0, written.GetGPUVirtualAddress());
+                l.ExecuteIndirect(&calls, 1, &numbers, 0, None, 0);
+            });
+            let got: Vec<u32> = gpu.read_buffer(&written, 0, 32).chunks(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+            println!("  asked for {n}: {} ran, the last {}, by 65536: {:?}", got[0], got[1], &got[2..6]);
+        }
+    }
+    println!("{:?}", gpu.complaints());
+}
