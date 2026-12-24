@@ -746,6 +746,16 @@ fn tags(resources: &mut [abi::Resource; 3], [render, vectors, size]: Sizes, plai
     all
 }
 
+/// Why no pictures are made for a frame that has none, for the log.
+fn off_for(wanted: u32, rests: bool, made_of: bool) -> &'static str {
+    match () {
+        () if wanted == 0 => "none are wanted now",
+        () if rests => "another window is in front",
+        () if !made_of => "the frame has nothing pictures are made of: a menu, a film or a load",
+        () => "the frame's camera is not known",
+    }
+}
+
 /// The window's next picture is drawn: what it is made of is said, and generating goes on or off as is wished. On the thread that presents.
 pub(super) fn before_present(shows: &Shows) {
     if !live() {
@@ -763,7 +773,7 @@ pub(super) fn before_present(shows: &Shows) {
     // (A menu, a film, a load: there is nothing to make pictures of, and nothing is wrong.)
     let of = shows.inputs.filter(|_| wanted > 0 && !rests).and_then(|i| i.view.map(|view| (i, view)));
     let Some((inputs, view)) = of else {
-        let _ = s.switch(f, 0, shows.size);
+        let _ = s.switch(f, 0, shows.size, off_for(wanted, rests, shows.inputs.is_some()));
         return;
     };
     let sizes = [inputs.said.render, inputs.said.vectors_size, shows.size];
@@ -801,7 +811,7 @@ pub(super) fn before_present(shows: &Shows) {
         Ok(())
     })();
     let wanted = if said.is_ok() { wanted } else { 0 };
-    let switched = s.switch(f, wanted, shows.size);
+    let switched = s.switch(f, wanted, shows.size, said.as_ref().err().map_or("", String::as_str));
     if s.on {
         s.earlier = Some((view, sizes));
     }
@@ -844,7 +854,8 @@ impl State {
     }
 
     /// From the next present on it makes `count` to each frame. While pictures are wanted and there only are none to be made, it keeps its memory.
-    fn switch(&mut self, f: &Functions, count: u32, size: [u32; 2]) -> Result<(), String> {
+    /// `why`: what the log says of its going off.
+    fn switch(&mut self, f: &Functions, count: u32, size: [u32; 2], why: &str) -> Result<(), String> {
         if count > 0 && self.most == 0 {
             let mut said = abi::DlssgState::default();
             // SAFETY: a structure to fill.
@@ -876,7 +887,7 @@ impl State {
         if !fine(code) {
             return well(code, "slDLSSGSetOptions");
         }
-        tracing::info!("Streamline: frame generation {} ({})", if made > 0 { format!("on, {}x", made + 1) } else { "off".into() }, abi::result_name(code));
+        tracing::info!("Streamline: frame generation {} ({})", if made > 0 { format!("on, {}x", made + 1) } else { format!("off, {why}") }, abi::result_name(code));
         (self.on, self.generated) = (made > 0, made);
         self.retained |= made > 0;
         Ok(())
