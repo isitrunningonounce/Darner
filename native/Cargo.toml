@@ -4,6 +4,8 @@ resolver = "3"
 members = [
     "apps/game",
     "crates/darner-*",
+    # TrueKeys (truekeys/README.md): the keyboard and mouse.
+    "truekeys/crates/*",
     "crates/darner-core",
     "crates/darner-deflate",
     "crates/darner-formats",
@@ -45,6 +47,9 @@ darner-deflate = { path = "crates/darner-deflate" }
 # BCPack, AVX2 with scalar fallback (MIT OR Apache-2.0). Verify cache parity before updating.
 fast-bcpack = "=0.2.0"
 darner-opus = { path = "crates/darner-opus" }
+# TrueKeys, by FiveNine (GPL-3.0-only).
+truekeys-controls = { path = "truekeys/crates/controls" }
+truekeys-runtime = { path = "truekeys/crates/runtime" }
 
 # Darner's own, from the workspace this one lies in: the multiplayer (Menyoo DX12's engine, MIT).
 darner-coop = { path = "../crates/darner-coop" }

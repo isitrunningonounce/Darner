@@ -31,9 +31,11 @@ pub(crate) struct Shown {
     pub(crate) pad: PadState,
     /// The buttons of the pad's last state that was another one than this.
     pub(crate) before: u32,
+    /// Those of its buttons that this program presses for the player: no hand on a pad.
+    pub(crate) ours: u32,
 }
 
-static SHOWN: Mutex<Shown> = Mutex::new(Shown { pad: PadState::REST, before: 0 });
+static SHOWN: Mutex<Shown> = Mutex::new(Shown { pad: PadState::REST, before: 0, ours: 0 });
 /// What all pads together read, also while something of ours has the input, after the player's bindings of their buttons.
 static PADS_NOW: Mutex<PadState> = Mutex::new(PadState::REST);
 
@@ -122,7 +124,7 @@ pub(crate) fn pads_now() -> PadState {
 impl Shown {
     fn next(&mut self, pad: PadState) {
         if pad != self.pad {
-            *self = Self { pad, before: self.pad.buttons };
+            *self = Self { pad, before: self.pad.buttons, ours: self.ours };
         }
     }
 }
@@ -264,7 +266,9 @@ pub(crate) fn next() -> Keys {
         (told.stick)(pad.right_x, pad.right_y, crate::vehicle::seat() != crate::vehicle::Seat::None);
     }
     let answered = is_answered(RUNS_ITSELF.load(Relaxed), ANSWERS_START.load(Relaxed), out);
+    let mut ours = 0;
     if answers(answered, reader.began.elapsed(), world) {
+        ours |= A;
         pad.buttons |= A;
     }
 
@@ -274,6 +278,11 @@ pub(crate) fn next() -> Keys {
         touched_a_pad();
     }
     pointer::frame(window, out, reader.out, used.is_some());
+    if out != reader.out
+        && let Some(window) = window.filter(|_| crate::truekeys::takes_pads())
+    {
+        crate::truekeys::pad::panel_changed(window.cast());
+    }
     let passed = reader.keys.pass(out, flight::keys(out, down));
     if out || reader.out {
         // What was pressed for something of ours, the key that closed it among them.
@@ -289,7 +298,8 @@ pub(crate) fn next() -> Keys {
     let mut keyboard = held.without(keys::MOUSE);
     let mut typed = match typed {
         Some(typed) => typed.pad,
-        None if reader.pad_used => PadState::REST,
+        // (TrueKeys has the keys from the engine's table.)
+        None if reader.pad_used || crate::truekeys::on() => PadState::REST,
         None => fallback(keyboard),
     };
     match crate::first_look((pad.buttons | typed.buttons) & A != 0, all.buttons & A != 0 || !down.is_empty()) {
@@ -297,17 +307,25 @@ pub(crate) fn next() -> Keys {
         Look::Ours => {
             // (What is held now is the game's again only once it was let go.)
             (pad, typed, keyboard) = (reader.game_pad(true, all), PadState::REST, reader.keys.pass(true, down));
+            ours = 0;
             reader.out = true;
             keys::forget_all();
             THE_GAMES.store(false, Relaxed);
             PADS_THE_GAMES.store(false, Relaxed);
         }
-        Look::Menu => pad.buttons |= MENU,
+        Look::Menu => {
+            ours |= MENU;
+            pad.buttons |= MENU;
+        }
     }
     if !pad.pressed() && (!keyboard.is_empty() || typed.pressed()) {
         note_input(LastInput::KeyboardMouse);
     }
-    lock(&SHOWN).next(with_keys(pad, &typed));
+    {
+        let mut shown = lock(&SHOWN);
+        shown.next(with_keys(pad, &typed));
+        shown.ours = ours;
+    }
     drop(guard);
     asked.into_iter().for_each(crate::ask);
     keyboard
@@ -317,7 +335,9 @@ pub(crate) fn next() -> Keys {
 pub(crate) fn nothing() -> Keys {
     THE_GAMES.store(false, Relaxed);
     PADS_THE_GAMES.store(false, Relaxed);
-    lock(&SHOWN).next(PadState::REST);
+    let mut shown = lock(&SHOWN);
+    shown.next(PadState::REST);
+    shown.ours = 0;
     Keys::default()
 }
 
@@ -468,7 +488,7 @@ mod tests {
 
     #[test]
     fn the_state_before_is_the_last_that_was_another() {
-        let mut shown = Shown { pad: PadState::REST, before: 0 };
+        let mut shown = Shown { pad: PadState::REST, before: 0, ours: 0 };
         let with = |buttons, left_x| PadState { buttons, left_x, ..PadState::REST };
         shown.next(with(A, 0.0));
         shown.next(with(A, 0.0));

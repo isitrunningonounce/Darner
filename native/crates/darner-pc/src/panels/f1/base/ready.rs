@@ -8,6 +8,27 @@ pub(crate) const NO_VALUE: &str = "This version does not have that value yet.";
 use super::super::look::Item;
 use super::super::{State, extra, lighting};
 
+/// What the rows of Darner's own controls say while TrueKeys has the keyboard and the mouse.
+const TRUEKEYS: &str = "This is for Darner's own controls. TrueKeys has the keyboard and mouse now: its keys and options are in truekeys.ini.";
+
+/// Such a row.
+fn of_darners_controls(item: Item) -> bool {
+    match item {
+        Item::Bind(_) | Item::KeybindPresets | Item::KeyboardDriving | Item::Profile => true,
+        Item::Start(i) => matches!(
+            extra::STARTS[i].key,
+            "prompts" | "mouse_capture" | "native_mouse" | "lmb_melee" | "menu_mouse" | "wheel_invert" | "mouse_linear_look" | "wheel_sensitivity"
+                | "map_drag_invert" | "map_drag_sensitivity" | "map_key_speed" | "wheel_hold" | "bindings_only" | "lt_strength" | "rt_strength" | "strength_step"
+        ),
+        _ => false,
+    }
+}
+
+/// Whether the menu leaves the row out unless somebody looks for it: with TrueKeys, those of Darner's own controls.
+pub(in crate::panels::f1) fn left_out(item: Item) -> bool {
+    darner_input::truekeys::on() && of_darners_controls(item)
+}
+
 /// Rows of the menu's own file that do what they say here: the menu's own, the figures of F9, and the mouse's.
 const WORKS: &[&str] =
     &["perf_overlay", "panel_shown", "menu_layout", "menu_graphs", "picture_preset", "graphics_preset", "sensitivity", "invert_y", "vehicle_auto_center", "cutscene_gate", "cutscene_bars", "lt_strength", "rt_strength",
@@ -46,6 +67,9 @@ fn why(row: &str) -> &'static str {
 /// Why a row does nothing in this program yet; none for one that works. The menu shows such a row dim, with this in place of its help, and changes
 /// nothing.
 pub(in crate::panels::f1) fn not_ready(s: &State, item: Item) -> Option<&'static str> {
+    if left_out(item) {
+        return Some(TRUEKEYS);
+    }
     let ready = match item {
         Item::Opt(o) if !s.opts[o].ready => return Some(of_option(s.opts[o].def.key)),
         Item::Opt(_) => true,

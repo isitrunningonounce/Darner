@@ -1064,6 +1064,8 @@
         "preload.start.resume_shaders": "Una precarga anterior se detuvo con {0} shaders por traducir; se sigue desde ahí.",
         "preload.start.spawn_failed": "No se pudo iniciar la precarga ({0}); se inicia el juego.",
         "preload.start.stopped": "La precarga se detuvo ({0}) tras {1} min; se inicia el juego. Lo creado se conserva.",
+        "look.start.pc_controls.label": "Controles de teclado y ratón",
+        "look.start.pc_controls.about": "TrueKeys: cada tecla hace la acción que el propio juego tiene para ella, y las indicaciones muestran tus teclas. Sus teclas y opciones están en truekeys.ini; un cambio guardado se aplica en un segundo. Darner: los controles propios de Darner, con las teclas de esta página. Desde el próximo inicio.",
         "look.start.engine.label": "Iniciar el juego como",
         "look.start.engine.about": "Nativo: un programa de Windows creado con tus archivos del juego, más rápido. Clásico: Darner ejecuta el programa de la consola, como antes. Desde el próximo inicio.",
         "look.start.engine.native": "Nativo",

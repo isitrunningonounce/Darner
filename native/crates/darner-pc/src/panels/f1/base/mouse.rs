@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicI32, Ordering::*};
 use std::sync::{Mutex, PoisonError};
 
 use darner_input::layouts::{self, Layout};
-use darner_input::{mnk, pads, strength, vibration};
+use darner_input::{mnk, pads, strength, truekeys, vibration};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ControlsMode {
@@ -1083,19 +1083,21 @@ fn take_over(binds: &[(&'static str, String)]) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn import_controls(c: &ControlsImport) -> Result<PathBuf, String> {
-    if let Some(to) = c.profile {
+    // (The keys of a shared file are for Darner's own controls; TrueKeys has its own file for them.)
+    let own = !truekeys::on();
+    if let Some(to) = c.profile.filter(|_| own) {
         set_profile(to)?;
     }
     if let Some(to) = c.sensitivity {
-        set_sensitivity(to)?;
+        set_sensitivity(to * shared_as())?;
     }
     if let Some(on) = c.invert_y {
-        mnk::set_invert_y(on)?;
+        set_invert_y(on)?;
     }
     if let Some(mode) = c.vehicle_auto_center {
-        mnk::set_vehicle_auto_center_mode(mode)?;
+        set_vehicle_auto_center_mode(mode)?;
     }
-    if let Some(on) = c.keyboard_driving {
+    if let Some(on) = c.keyboard_driving.filter(|_| own) {
         mnk::set_keyboard_driving(on)?;
     }
     if let Some(on) = c.enabled {
@@ -1104,10 +1106,16 @@ pub(crate) fn import_controls(c: &ControlsImport) -> Result<PathBuf, String> {
     for (key, value) in &c.vibration {
         set_vibration_option(key, value)?;
     }
+    if !own {
+        return truekeys::file().ok_or_else(|| "there is no truekeys.ini".into());
+    }
     take_over(&c.binds)
 }
 
 pub(crate) fn reset_defaults() -> Result<PathBuf, String> {
+    if truekeys::on() {
+        return truekeys::reset();
+    }
     SECOND.lock().unwrap_or_else(PoisonError::into_inner).clear();
     mnk::reset_defaults()
 }
@@ -1134,7 +1142,7 @@ static WANTED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2)
 /// Mouse and keyboard play the game, or will from the next start on.
 pub(crate) fn live_enabled() -> bool {
     match WANTED.load(Relaxed) {
-        2 => mnk::enabled(),
+        2 => mnk::enabled() || truekeys::on(),
         wanted => wanted == 1,
     }
 }
@@ -1152,18 +1160,39 @@ pub(crate) const MIN_SENS: f32 = 0.05;
 pub(crate) const MAX_SENS: f32 = 10.0;
 
 pub(crate) fn look_sensitivity() -> f32 {
+    if truekeys::on() {
+        return truekeys::mouse("sensitivity").and_then(|text| text.parse().ok()).unwrap_or(1.0);
+    }
     mnk::aim_sensitivity() / USUAL_AIM
 }
 
+/// A shared file has the sensitivity as Darner's own controls count it: this times it turns the camera as far with the controls that play now.
+fn shared_as() -> f32 {
+    if truekeys::on() { USUAL_AIM / truekeys::RADIANS } else { 1.0 }
+}
+
+pub(crate) fn shared_sensitivity() -> f32 {
+    (look_sensitivity() / shared_as()).clamp(MIN_SENS, MAX_SENS)
+}
+
 pub(crate) fn set_sensitivity(times: f32) -> Result<PathBuf, String> {
+    if truekeys::on() {
+        return truekeys::set_mouse("sensitivity", &format!("{:.2}", times.clamp(MIN_SENS, MAX_SENS)));
+    }
     mnk::set_aim_sensitivity(times.clamp(MIN_SENS, MAX_SENS) * USUAL_AIM)
 }
 
 pub(crate) fn look_invert_y() -> bool {
+    if truekeys::on() {
+        return truekeys::mouse("invert_y").is_some_and(|text| matches!(text.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"));
+    }
     mnk::invert_y()
 }
 
 pub(crate) fn set_invert_y(on: bool) -> Result<PathBuf, String> {
+    if truekeys::on() {
+        return truekeys::set_mouse("invert_y", if on { "true" } else { "false" });
+    }
     mnk::set_invert_y(on)
 }
 
@@ -1176,10 +1205,16 @@ pub(crate) fn set_keyboard_driving(on: bool) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn vehicle_auto_center_mode() -> AutoCenterMode {
+    if truekeys::on() {
+        return truekeys::mouse("vehicle_auto_center").and_then(|text| AutoCenterMode::parse(&text)).unwrap_or(AutoCenterMode::Off);
+    }
     mnk::vehicle_auto_center_mode()
 }
 
 pub(crate) fn set_vehicle_auto_center_mode(mode: AutoCenterMode) -> Result<PathBuf, String> {
+    if truekeys::on() {
+        return truekeys::set_mouse("vehicle_auto_center", mode.as_str());
+    }
     mnk::set_vehicle_auto_center_mode(mode)
 }
 

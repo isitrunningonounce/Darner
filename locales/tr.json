@@ -1063,6 +1063,8 @@
         "preload.start.resume_shaders": "Önceki bir ön yükleme çevrilecek {0} gölgelendirici kalmışken durdu; oradan devam ediliyor.",
         "preload.start.spawn_failed": "Ön yükleme başlatılamadı ({0}); oyun başlıyor.",
         "preload.start.stopped": "Ön yükleme {1} dk sonra durdu ({0}); oyun başlıyor. Oluşturulanlar korunur.",
+        "look.start.pc_controls.label": "Klavye ve fare kontrolleri",
+        "look.start.pc_controls.about": "TrueKeys: her tuş, oyunun kendisinde onun için olan eylemi yapar ve ipuçları tuşlarınızı gösterir. Tuşları ve seçenekleri truekeys.ini dosyasındadır; kaydedilen değişiklik bir saniye içinde geçerli olur. Darner: bu sayfadaki tuşlarla Darner'ın kendi kontrolleri. Sonraki başlatmadan itibaren.",
         "look.start.engine.label": "Oyunu şöyle başlat",
         "look.start.engine.about": "Yerel: kendi oyun dosyalarından yapılan bir Windows programı, daha hızlı. Klasik: Darner eskisi gibi konsol programını çalıştırır. Sonraki başlatmadan itibaren.",
         "look.start.engine.native": "Yerel",

@@ -6,6 +6,12 @@
 
 Turn on **Mouse & keyboard** in **F1 → Controls** or use a KBM launcher. Fresh configurations start with the **Darner** layout. Existing `controls.ini` files keep their layout.
 
+### Native: TrueKeys
+
+Started as Native (the default), the keyboard and mouse are played with **TrueKeys** by FiveNine: each key does the game's own action for what you are doing, prompts show your keys, and the mouse turns the camera directly. The keys and options are in `%LOCALAPPDATA%\darner\truekeys.ini`; a saved change counts within a second, only lines under `[native]` need a new start. A `truekeys.ini` beside the game is taken over the first time. Mouse sensitivity, up and down swapped and the camera in vehicles are also in **F1 → Controls**.
+
+**F1 → Controls → Keyboard and mouse controls** set to **Darner** brings back Darner's own controls with the key bindings page, from the next start. What follows is about those, and about Classic.
+
 ### Capturing & Releasing the Mouse
 - In `auto`, an active physical controller takes priority. Keyboard/mouse mapping returns after the last active pad has been idle for 300 ms, or immediately when it disconnects. `mnk` keeps the configured bindings available regardless of past controller input.
 - While captured, a sampled short button/trigger press remains available to the next current pad reading for up to 100 ms. This does not change key bindings, extend mouse movement or generate repeated presses.

@@ -1062,6 +1062,8 @@
         "preload.start.resume_shaders": "Wcześniejsze wczytywanie zatrzymało się z {0} shaderami do przetłumaczenia; dalej od tego miejsca.",
         "preload.start.spawn_failed": "Nie udało się uruchomić wczytywania ({0}); gra startuje.",
         "preload.start.stopped": "Wczytywanie zatrzymało się ({0}) po {1} min; gra startuje. To, co utworzyło, zostaje.",
+        "look.start.pc_controls.label": "Sterowanie klawiaturą i myszą",
+        "look.start.pc_controls.about": "TrueKeys: każdy klawisz wykonuje akcję, którą ma dla niego sama gra, a podpowiedzi pokazują twoje klawisze. Klawisze i opcje są w truekeys.ini; zapisana zmiana działa w ciągu sekundy. Darner: własne sterowanie Darnera z klawiszami z tej strony. Od następnego uruchomienia.",
         "look.start.engine.label": "Uruchamiaj grę jako",
         "look.start.engine.about": "Natywnie: program Windows utworzony z twoich plików gry, szybszy. Klasycznie: Darner uruchamia program konsoli jak dotąd. Od następnego uruchomienia.",
         "look.start.engine.native": "Natywnie",

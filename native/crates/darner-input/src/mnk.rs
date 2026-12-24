@@ -816,7 +816,7 @@ pub(crate) fn save_atomic(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// The first file. One that is there after all (it could not be seen for a moment) stays as it is, and that is an error.
-fn save_first(path: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn save_first(path: &Path, text: &str) -> std::io::Result<()> {
     folder_of(path)?;
     let mut file = std::fs::File::create_new(path)?;
     file.write_all(text.as_bytes())?;
@@ -831,9 +831,9 @@ fn folder_of(path: &Path) -> std::io::Result<()> {
 }
 
 /// Keeps what stands in the file beside it, under a name nothing has yet. Nothing is kept if it says no more than a new one.
-fn keep_old(path: &Path) -> std::io::Result<()> {
+pub(crate) fn keep_old(path: &Path, usual: &str) -> std::io::Result<()> {
     let old = match text_of(path) {
-        Ok(text) if text != DEFAULT_BINDINGS_INI => text,
+        Ok(text) if text != usual => text,
         Ok(_) => return Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
@@ -1286,6 +1286,21 @@ fn controller_prompts(b: &Bindings) -> PromptMode {
     }
 }
 
+/// The player wants neither keyboard nor mouse: said by the variable, or in their file.
+pub(crate) fn turned_off() -> bool {
+    let variable = std::env::var("DARNER_MNK").ok().and_then(|v| flag(&v));
+    let (path, exists) = configured_path();
+    let file = || exists.then(|| text_of(&path).ok()).flatten().and_then(|text| understood(&text, false).ok());
+    variable.map_or_else(|| file().is_some_and(|(b, _)| !b.enabled), |on| !on)
+}
+
+/// How the camera turned by the mouse with a player's `bindings.ini`, if they have one: radians for a count, and whether up and down are swapped.
+pub(crate) fn look_before() -> Option<(f32, bool)> {
+    let (path, exists) = configured_path();
+    let (b, _) = exists.then(|| text_of(&path).ok()).flatten().and_then(|text| understood(&text, false).ok())?;
+    Some((b.aim.sensitivity.unwrap_or(DEFAULT_AIM_SENSITIVITY), b.aim.invert_y))
+}
+
 fn store() -> Option<&'static LiveStore> {
     static STORE: OnceLock<Option<LiveStore>> = OnceLock::new();
     STORE
@@ -1296,6 +1311,10 @@ fn store() -> Option<&'static LiveStore> {
                 == Some(false)
             {
                 tracing::info!("mouse and keyboard: off (DARNER_MNK=0)");
+                return None;
+            }
+            if crate::truekeys::on() {
+                tracing::info!("mouse and keyboard: TrueKeys has them, and Darner's own controls are off");
                 return None;
             }
             let (mut path, exists) = configured_path();
@@ -1916,7 +1935,7 @@ pub(crate) fn with_lines<'a>(text: &str, lines: impl IntoIterator<Item = (&'a st
 /// Many lines at once. What the file said before stays beside it.
 pub(crate) fn rewrite(edit: impl FnOnce(&str) -> String) -> Result<PathBuf, String> {
     let live = store().ok_or("bindings.ini not active")?;
-    keep_old(&live.path).map_err(|e| format!("what bindings.ini says now cannot be kept: {e}"))?;
+    keep_old(&live.path, DEFAULT_BINDINGS_INI).map_err(|e| format!("what bindings.ini says now cannot be kept: {e}"))?;
     save_edit(|text| Ok(edit(text)))
 }
 
@@ -1928,7 +1947,7 @@ pub(crate) fn has_the_keys_of(text: &str) -> bool {
 /// Everything as in the beginning. What the file said before stays beside it.
 pub fn reset_defaults() -> Result<PathBuf, String> {
     let live = store().ok_or("bindings.ini not active")?;
-    keep_old(&live.path).map_err(|e| format!("what bindings.ini says now cannot be kept: {e}"))?;
+    keep_old(&live.path, DEFAULT_BINDINGS_INI).map_err(|e| format!("what bindings.ini says now cannot be kept: {e}"))?;
     change(|_, _, _| Ok(DEFAULT_BINDINGS_INI.to_owned()))
 }
 
@@ -3211,11 +3230,11 @@ mod tests {
             assert_eq!(text_of(&path).unwrap(), says);
         }
         // What is there goes beside it, each under a name of its own; one that says nothing new does not.
-        keep_old(&path).unwrap();
+        keep_old(&path, DEFAULT_BINDINGS_INI).unwrap();
         save_atomic(&path, "MoveUp = S\n").unwrap();
-        keep_old(&path).unwrap();
+        keep_old(&path, DEFAULT_BINDINGS_INI).unwrap();
         save_atomic(&path, DEFAULT_BINDINGS_INI).unwrap();
-        keep_old(&path).unwrap();
+        keep_old(&path, DEFAULT_BINDINGS_INI).unwrap();
         let mut names: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
         assert_eq!(names, ["bindings.ini", "bindings.ini.old", "bindings.ini.old2"]);

@@ -1066,6 +1066,8 @@
         "preload.start.resume_shaders": "上一次预加载在剩余 {0} 个待转换着色器时停止；从那里继续。",
         "preload.start.spawn_failed": "无法开始预加载（{0}）；正在启动游戏。",
         "preload.start.stopped": "预加载在 {1} 分钟后停止（{0}）；正在启动游戏。已生成的部分会保留。",
+        "look.start.pc_controls.label": "键盘和鼠标操作",
+        "look.start.pc_controls.about": "TrueKeys：每个按键直接执行游戏自带的动作，提示会显示你的按键。按键和选项在 truekeys.ini 中，保存后一秒内生效。Darner：Darner 自己的操作方式，使用本页的按键绑定。下次启动生效。",
         "look.start.engine.label": "游戏启动方式",
         "look.start.engine.about": "原生：用你自己的游戏文件生成的 Windows 程序，更快。经典：由 Darner 运行主机程序，与以前相同。下次启动生效。",
         "look.start.engine.native": "原生",

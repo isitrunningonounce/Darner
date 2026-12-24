@@ -134,9 +134,9 @@ fn what_is_replaced_is_there_and_nothing_else_comes_to_the_library() {
     assert!(matches!(import.entries[0].symbol, ImportSymbol::Ordinal(1)));
 }
 
-/// Collects what is said as a warning or worse.
+/// Collects what is said as a warning or worse, and what TrueKeys says.
 #[derive(Clone, Default)]
-struct Warnings(Arc<Mutex<Vec<String>>>);
+struct Warnings(Arc<Mutex<Vec<String>>>, Arc<Mutex<Vec<String>>>);
 
 struct Text(String);
 
@@ -161,6 +161,8 @@ impl tracing::Subscriber for Warnings {
         println!("{}: {}", event.metadata().level(), text.0);
         if *event.metadata().level() <= tracing::Level::WARN {
             self.0.lock().unwrap().push(text.0);
+        } else if text.0.contains("TrueKeys: ") {
+            self.1.lock().unwrap().push(text.0);
         }
     }
     fn enter(&self, _: &span::Id) {}
@@ -244,6 +246,56 @@ fn everything_finds_its_place_in_the_program() {
     // A second time nothing is as expected, so nothing is changed.
     // SAFETY: as above.
     assert!(unsafe { engine::install(base) }.unwrap_err().contains("other code"));
+}
+
+/// TrueKeys finds every place it changes as the game has it, after the rest of this crate has changed its own, and none is another's of ours.
+#[test]
+#[ignore = "needs the game's program"]
+fn truekeys_finds_its_places_in_the_program() {
+    let home = std::env::temp_dir().join(format!("hustler-truekeys-{}", std::process::id()));
+    let ini = home.join("bindings.ini");
+    let this = concat!(module_path!(), "::truekeys_finds_its_places_in_the_program");
+    if !alone(this, &[("DARNER_MNK", &"1"), ("DARNER_MNK_BINDINGS", &ini), ("DARNER_HOME", &home), ("DARNER_PC_CONTROLS", &"truekeys")]) {
+        std::fs::remove_file(home.join("truekeys.ini")).unwrap();
+        std::fs::remove_file(home.join("truekeys-status.txt")).unwrap();
+        std::fs::remove_dir(home).unwrap();
+        return;
+    }
+    let program = Program::read();
+    let (base, size) = map(&program);
+    // (Its headers too: TrueKeys looks up in them how large the game is and where its functions end.)
+    // SAFETY: the first page of the room.
+    unsafe { (base as *mut u8).copy_from_nonoverlapping(program.file.as_ptr(), 0x1000) };
+    let said = Warnings::default();
+    let mut before = Vec::new();
+    tracing::subscriber::with_default(said.clone(), || {
+        // SAFETY: the program is mapped at `base`, and none of it runs.
+        unsafe {
+            engine::install(base).unwrap();
+            playstation::install_hook(base, size);
+            haptics::install(base);
+            mouselook::install_asked(base);
+            vehicle::install(base);
+            native_actions::install(base);
+            before = changed(&program, base);
+            assert!(!truekeys::takes_pads());
+            truekeys::install(base, &std::env::temp_dir().join("no game here"));
+        }
+        assert!(truekeys_controls::runtime::start());
+    });
+    assert!(!mnk::enabled() && truekeys::on() && truekeys::takes_pads());
+    assert_eq!(*said.0.lock().unwrap(), [""; 0]);
+    let said = said.1.lock().unwrap();
+    let bad = ["NOT ", "OFF", "not hooked", "left alone", "missing", "WARNING", "DIFFERENT", "is not", "could not"];
+    let trouble: Vec<_> = said.iter().filter(|line| bad.iter().any(|bad| line.contains(bad))).collect();
+    assert!(trouble.is_empty(), "{trouble:#?}");
+    assert!(said.iter().any(|line| line.contains("HOOKS action values on, pressed bit on, pad on, input update on")));
+    let after = changed(&program, base);
+    for (begin, end) in &after {
+        println!("+{begin:x}..+{end:x}{}", if before.contains(&(*begin, *end)) { " (ours)" } else { "" });
+    }
+    assert!(before.iter().all(|place| after.contains(place)), "one of ours is changed again");
+    assert!(after.len() > before.len() + 50, "{} places", after.len() - before.len());
 }
 
 /// What the engine's functions below need of the rest of the engine.

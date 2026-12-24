@@ -435,6 +435,7 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 | --- | --- | --- |
 | Input mode | menu `controls` | nat-menu (the native program reads `DARNER_MNK` at its start; the row has to hand it over) |
 | Mouse and keyboard | controls.ini `enabled` | nat-keys |
+| Keyboard and mouse controls | menu `pc_controls` | works, from the next start: TrueKeys (`native/truekeys`) or Darner's own. With TrueKeys the rows of Darner's own controls (key bindings, map, wheel, trigger strength of keys, prompts) are left out of the page, and a search finds them dim; sensitivity, up and down swapped, and the camera in vehicles change `truekeys.ini` |
 | Keyboard in the game | menu `game_keyboard` | nat-keys (to be asked) |
 | Mouse capture | menu `mouse_capture` | nat-keys (to be asked) |
 | English keyboard | menu `english_keyboard` | nat-keys (to be asked) |

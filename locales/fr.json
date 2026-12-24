@@ -1066,6 +1066,8 @@
         "preload.start.resume_shaders": "Un préchargement précédent s'est arrêté avec {0} shaders encore à traduire ; il reprend là.",
         "preload.start.spawn_failed": "Le préchargement n'a pas pu démarrer ({0}) ; le jeu démarre.",
         "preload.start.stopped": "Le préchargement s'est arrêté ({0}) après {1} min ; le jeu démarre. Ce qui a été créé est conservé.",
+        "look.start.pc_controls.label": "Commandes clavier et souris",
+        "look.start.pc_controls.about": "TrueKeys : chaque touche déclenche l'action prévue par le jeu lui-même, et les indications affichent vos touches. Ses touches et options sont dans truekeys.ini ; une modification enregistrée s'applique en une seconde. Darner : les commandes propres à Darner, avec les touches de cette page. Dès le prochain lancement.",
         "look.start.engine.label": "Lancer le jeu en",
         "look.start.engine.about": "Natif : un programme Windows créé à partir de vos fichiers du jeu, plus rapide. Classique : Darner exécute le programme de la console, comme avant. Dès le prochain lancement.",
         "look.start.engine.native": "Natif",

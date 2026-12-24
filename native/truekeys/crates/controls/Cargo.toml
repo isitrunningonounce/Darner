@@ -1,0 +1,13 @@
+[package]
+name = "truekeys-controls"
+description = "Keyboard & mouse controls: each key sends the game's own control actions, per player state."
+version = "0.6.2"
+edition = "2021"
+license = "GPL-3.0-only"
+publish.workspace = true
+
+[lib]
+name = "truekeys_controls"
+
+[dependencies]
+truekeys-host = { path = "../host" }

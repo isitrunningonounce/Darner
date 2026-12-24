@@ -1062,6 +1062,8 @@
         "preload.start.resume_shaders": "Předchozí předkompilace se přerušila. Počet shaderů zbývajících k překladu: {0}.",
         "preload.start.spawn_failed": "Předkompilaci se nepodařilo spustit ({0}). Spouštím hru.",
         "preload.start.stopped": "Předkompilace se zastavila ({0}) po {1} min. Hotové výsledky zůstávají uložené. Spouštím hru.",
+        "look.start.pc_controls.label": "Ovládání klávesnicí a myší",
+        "look.start.pc_controls.about": "TrueKeys: každá klávesa dělá akci, kterou pro ni má sama hra, a nápovědy ukazují vaše klávesy. Klávesy a volby jsou v truekeys.ini; uložená změna platí do sekundy. Darner: vlastní ovládání Darneru s klávesami na této stránce. Od příštího spuštění.",
         "look.start.engine.label": "Spustit hru jako",
         "look.start.engine.about": "Nativní: program pro Windows vytvořený z vašich souborů hry, rychlejší. Klasicky: Darner spustí konzolový program jako dříve. Od příštího spuštění.",
         "look.start.engine.native": "Nativní",

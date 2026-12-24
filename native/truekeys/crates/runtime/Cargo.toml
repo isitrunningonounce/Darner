@@ -1,0 +1,18 @@
+[package]
+name = "truekeys-runtime"
+description = "The keyboard & mouse plug-in's runtime, linked into Darner."
+version = "0.6.2"
+edition = "2021"
+license = "GPL-3.0-only"
+publish.workspace = true
+
+[lib]
+name = "truekeys_runtime"
+
+[features]
+# Test builds only: every hook through a jump stub (truekeys-host force-stubs).
+force-stubs = ["truekeys-host/force-stubs"]
+
+[dependencies]
+truekeys-host = { path = "../host" }
+truekeys-controls = { path = "../controls" }

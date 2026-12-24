@@ -129,7 +129,7 @@ pub(super) fn snapshot(s: &State) -> Vec<Entry> {
     let profile = mouse::profile();
     out.push(entry(CONTROLS_SECTION, "profile", profile.as_str()));
     out.push(entry(CONTROLS_SECTION, "enabled", if mouse::live_enabled() { "1" } else { "0" }));
-    out.push(entry(CONTROLS_SECTION, "sensitivity", format!("{:.2}", mouse::look_sensitivity())));
+    out.push(entry(CONTROLS_SECTION, "sensitivity", format!("{:.2}", mouse::shared_sensitivity())));
     out.push(entry(CONTROLS_SECTION, "invert_y", if mouse::look_invert_y() { "1" } else { "0" }));
     out.push(entry(CONTROLS_SECTION, "wheel_invert", if mouse::wheel_invert() { "1" } else { "0" }));
     out.push(entry(CONTROLS_SECTION, "lmb_melee", mouse::lmb_melee().ini_value()));

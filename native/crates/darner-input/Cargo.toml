@@ -12,6 +12,8 @@ darner-core.workspace = true
 darner-game.workspace = true
 darner-loader.workspace = true
 tracing.workspace = true
+truekeys-controls.workspace = true
+truekeys-runtime.workspace = true
 # The sound device of a DualSense (`haptics.rs`), and the motors in an Xbox pad's triggers (`impulse`).
 windows = { workspace = true, features = [
     "Foundation_Collections",

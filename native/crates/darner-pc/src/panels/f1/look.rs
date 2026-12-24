@@ -364,7 +364,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             // SPEED; the pads' with OTHER CONTROLLERS and STADIA CONTROLLER; and
             // KEY BINDINGS' list (`fill_bindings`).
             (SHARE_CONTROLS, &[]),
-            ("look.section.input", &["+controls", "*mnk", "+game_keyboard", "+mouse_capture", "+english_keyboard"]),
+            ("look.section.input", &["+controls", "*mnk", "+pc_controls", "+game_keyboard", "+mouse_capture", "+english_keyboard"]),
             (
                 "look.section.mouse",
                 &["+sensitivity", "+native_mouse", "+invert_y", "+lmb_melee", "+menu_mouse", "+wheel_invert",
@@ -1124,6 +1124,10 @@ fn tabs(s: &State) -> Vec<Tab> {
             _ => (s.menu.look.pad, false),
         };
         if let Some(controls) = tabs.iter_mut().find(|t| t.name == "look.tab.controls") {
+            for sec in &mut controls.sections {
+                sec.items.retain(|&item| !super::base::ready::left_out(item));
+            }
+            controls.sections.retain(|sec| !sec.items.is_empty() || sec.title == SHARE_CONTROLS);
             controls.sections.retain(|sec| {
                 let keys = matches!(sec.title, BINDINGS | "look.section.mouse" | "look.section.key_strength" | "look.section.binding_options");
                 let pad = matches!(sec.title, PAD_BINDINGS | "look.section.pad" | "look.section.vibration");
@@ -3482,6 +3486,11 @@ fn view(s: &State) -> View {
                     notes.push(t("look.fg_backend.unlocker").to_owned());
                 }
                 notes.push(crate::render::streamline::status());
+            }
+            if o.key == "pc_controls"
+                && let Some(file) = darner_input::truekeys::file()
+            {
+                notes.push(file.display().to_string());
             }
             if matches!(o.key, "mfg_unlocker" | "force_mfg_rtx40") {
                 notes.push(crate::render::mfg::status().to_owned());

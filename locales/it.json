@@ -1063,6 +1063,8 @@
         "preload.start.resume_shaders": "Un precaricamento precedente si è fermato con {0} shader ancora da tradurre; riprende da lì.",
         "preload.start.spawn_failed": "Impossibile avviare il precaricamento ({0}); avvio del gioco.",
         "preload.start.stopped": "Il precaricamento si è fermato ({0}) dopo {1} min; avvio del gioco. Ciò che ha creato resta.",
+        "look.start.pc_controls.label": "Comandi tastiera e mouse",
+        "look.start.pc_controls.about": "TrueKeys: ogni tasto esegue l'azione prevista dal gioco stesso, e i suggerimenti mostrano i tuoi tasti. Tasti e opzioni sono in truekeys.ini; una modifica salvata vale entro un secondo. Darner: i comandi propri di Darner, con i tasti di questa pagina. Dal prossimo avvio.",
         "look.start.engine.label": "Avvia il gioco come",
         "look.start.engine.about": "Nativo: un programma Windows creato dai tuoi file di gioco, più veloce. Classico: Darner esegue il programma della console, come prima. Dal prossimo avvio.",
         "look.start.engine.native": "Nativo",

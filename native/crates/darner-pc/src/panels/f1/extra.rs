@@ -448,6 +448,13 @@ pub(super) const STARTS: &[Start] = &[
         values: &[("native", "look.start.engine.native"), ("classic", "look.start.engine.classic")],
         first: Some("DARNER_ENGINE"),
     },
+    // Whose controls the keyboard and the mouse have at the next start.
+    Start {
+        key: "pc_controls",
+        store: Store::Menu,
+        values: &[("truekeys", "TrueKeys"), ("darner", "Darner")],
+        first: Some("DARNER_PC_CONTROLS"),
+    },
     Start { key: "preload_workers", store: Store::Menu, values: PRELOAD_WORKERS, first: Some("DARNER_PRELOAD_JOBS") },
     // Darner's F1 Lighting rows and its ray tracing rows (`super::lighting`).
     Start { key: "light_estimate", store: Store::Menu, values: super::lighting::LIGHT_ESTIMATE, first: Some("DARNER_AMBIENT") },

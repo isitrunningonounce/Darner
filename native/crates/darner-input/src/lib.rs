@@ -43,6 +43,7 @@ mod sdl;
 mod stadia;
 pub mod strength;
 mod touchpad;
+pub mod truekeys;
 mod vehicle;
 pub mod vibration;
 pub mod ways;
@@ -81,6 +82,8 @@ pub enum Asked {
 pub struct Host {
     /// The game's program as it is mapped: the pictures of the prompts are changed through it.
     pub image: LoadedImage,
+    /// Where the game's files are: a player's `truekeys.ini` can lie there.
+    pub game: std::path::PathBuf,
     /// The number of the frame being made: a script of inputs can wait for one.
     pub frame: fn() -> u64,
     /// The world has been drawn: such a script leaves out what was meant for the menus before it.
@@ -166,7 +169,7 @@ fn progress() -> (u64, bool) {
 /// # Safety
 /// `base` is where the program of this build is mapped, and nothing of it runs yet.
 pub unsafe fn install(base: usize, host: Host) -> Result<(), String> {
-    let image = host.image.clone();
+    let (image, game) = (host.image.clone(), host.game.clone());
     if image.base() != base {
         return Err(format!("the program is mapped at {:#x}, not at {base:#x}", image.base()));
     }
@@ -186,11 +189,17 @@ pub unsafe fn install(base: usize, host: Host) -> Result<(), String> {
     rumble::start();
     // SAFETY: the caller's promise; each compares the program's code before it changes any.
     unsafe {
-        prompts::install(&image);
+        // (TrueKeys draws the keys and a pad's buttons itself, and has its own camera.)
+        truekeys::install(base, &game);
+        if !truekeys::on() {
+            prompts::install(&image);
+        }
         playstation::install_hook(base, image.info().size_of_image as usize);
         haptics::install(base);
         mouselook::install_asked(base);
-        linearlook::install(base, image.info().size_of_image as usize);
+        if !truekeys::on() {
+            linearlook::install(base, image.info().size_of_image as usize);
+        }
         vehicle::install(base);
         native_actions::install(base);
     }
@@ -212,8 +221,20 @@ pub fn window_message(window: isize, message: u32, wparam: usize, lparam: isize)
         if pointer::window_message(message, lparam) {
             return Some(1);
         }
+        if truekeys::on() {
+            truekeys_message(message);
+        }
         mnk::window_message(window as _, message, wparam, lparam)
     })?
+}
+
+/// The mouse's buttons and wheel are the player's hand as a key is. (TrueKeys takes them from Windows itself, so nothing else here sees them.)
+fn truekeys_message(message: u32) {
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+    let used = matches!(message, wm::WM_LBUTTONDOWN | wm::WM_RBUTTONDOWN | wm::WM_MBUTTONDOWN | wm::WM_XBUTTONDOWN | wm::WM_MOUSEWHEEL);
+    if used && !held_out() {
+        pad::note_input(pad::LastInput::KeyboardMouse);
+    }
 }
 
 /// What all pads together read in this frame, also while [`Host::held_out`] keeps them from the game: for a panel of ours, since nobody else
@@ -297,6 +318,8 @@ pub(crate) fn alone(test: &str, variables: &[(&str, &dyn AsRef<std::ffi::OsStr>)
     let (_, name) = test.split_once("::").unwrap();
     let mut child = std::process::Command::new(std::env::current_exe().unwrap());
     child.args(["--exact", name, "--nocapture", "--include-ignored"]).env(ALONE, test);
+    // (Darner's own controls, unless the test is about TrueKeys.)
+    child.env("DARNER_PC_CONTROLS", "darner");
     for (variable, value) in variables {
         child.env(variable, value);
     }
