@@ -15,6 +15,7 @@ darner-hle.workspace = true
 darner-shader = { workspace = true, features = ["host"] }
 darner-game.workspace = true
 darner-archive.workspace = true
+darner-pack.workspace = true
 # Only for the diagnostics build's counting allocator (`main.rs` `HEAP`).
 darner-gpu.workspace = true
 mimalloc.workspace = true

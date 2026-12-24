@@ -18,6 +18,7 @@ mod card;
 mod making;
 mod parts;
 mod prepare;
+mod programs;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -118,6 +119,8 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
         bail!("this is another version of the game than the native program is for (its BLAKE3 is {build})");
     }
     let card = card::ask()?;
+    // (Its programs are made for one kind of card, and again when another is put in.)
+    let made_for = format!("{build} {}", card::kind(&card));
     let config = darner_core::Config::load()?;
     let named = |what: &str| log.map(|log| log.with_file_name(format!("{}-{what}.log", log.file_stem().unwrap_or_default().to_string_lossy())));
     let job = prepare::Job { program: program.clone(), threads, log: named("native-pipelines"), card, cache: config.cache_dir.clone() };
@@ -131,7 +134,7 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
         let mut from = crate::pipeline_list::lists_in(&config.cache_dir.join("pipelines"));
         from.extend(crate::preload::start::list_of(game).filter(|darners| !from.contains(darners)));
         list(folder, game, &from);
-        match make(game, folder, &build, &job)? {
+        match make(game, folder, &made_for, &job)? {
             Next::On => {}
             Next::Skip => return Ok(Start::Classic(Some("the files were not made to the end; the next start goes on there".into()))),
             Next::Quit => return Ok(Start::Over),

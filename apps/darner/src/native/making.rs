@@ -15,10 +15,11 @@ use anyhow::{Context, Result, bail};
 use crate::preload_ui::{STEPS_DONE, step_line};
 
 /// What a step is given.
-#[allow(dead_code, reason = "read by the steps to come")]
 pub(super) struct Task<'a> {
     /// The game's executable, in its folder. Its files are only read.
     pub(super) game: &'a Path,
+    /// The kind of its card ([`super::card::kind`]).
+    pub(super) card: &'a str,
     /// The folder with what the steps before this one made.
     pub(super) made: &'a Path,
     /// This step's own folder, kept until the file is whole.
@@ -44,7 +45,7 @@ pub(super) struct Step {
 
 /// The files the native program cannot do without, in the order they are made.
 pub(super) const STEPS: [Step; 1] = [
-    Step { file: "render.pack", tag: b"HUSTLER2", version: 1, label: "native.step.programs", room: 3 << 30, make: None },
+    Step { file: "render.pack", tag: b"HUSTLER2", version: 1, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
 ];
 
 /// The list of the engine's pipelines, which the program can do without.
@@ -98,7 +99,8 @@ impl Step {
     }
 }
 
-/// The steps whose files are missing, or were made from another version of the game or by another version of the step.
+/// The steps whose files are missing, or were made from another version of the game or by another version of the step. `build`, here and below: the
+/// BLAKE3 of the game's executable, and behind a space the kind of card.
 pub(super) fn missing<'a>(folder: &Path, build: &str, steps: &'a [Step]) -> Vec<&'a Step> {
     steps.iter().filter(|step| !step.is_there(folder, build)).collect()
 }
@@ -147,7 +149,7 @@ fn one(game: &Path, folder: &Path, build: &str, step: &Step, tell: &dyn Fn(u64, 
     let (work, to) = (step.work(folder, build), folder.join(step.file));
     let out = folder.join(format!("{}.part", step.file));
     std::fs::create_dir_all(&work).with_context(|| format!("making {}", work.display()))?;
-    make(&Task { game, made: folder, work: &work, out: &out, tell })?;
+    make(&Task { game, card: build.split_once(' ').map_or("", |b| b.1), made: folder, work: &work, out: &out, tell })?;
     let bytes = step.whole(&out).context("what was made is not such a file")?;
     // (On the disk before it has its name; and the old note goes first: a file without one counts as whole, which it is.)
     std::fs::File::options().write(true).open(&out)?.sync_all()?;

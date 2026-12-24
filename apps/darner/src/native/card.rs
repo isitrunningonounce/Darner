@@ -40,6 +40,22 @@ pub(super) fn ask() -> Result<String> {
     read(&said).unwrap_or_else(|| bail!("the graphics card could not be asked ({ended})"))
 }
 
+/// What the answer ends with: the kind of card its programs are made for (`darner_pack::Card`).
+const KIND: &str = ", programs for ";
+
+/// The kind of card in what [`ask`] says.
+pub(super) fn kind(card: &str) -> &str {
+    card.rsplit_once(KIND).map_or("", |c| c.1)
+}
+
+/// The kind of a card, by its maker's number and the most lanes of a wave it runs, as Darner tells its converter.
+fn kind_of(maker: u32, device: &ID3D12Device) -> darner_pack::Card {
+    let mut waves = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();
+    // SAFETY: a structure of the size the query writes. Where the device does not know it, it stays at nought.
+    let known = unsafe { device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, (&raw mut waves).cast(), size_of_val(&waves) as u32) }.is_ok();
+    darner_pack::Card { nvidia: maker == 0x10de, amd: maker == 0x1002, lanes: if known { waves.WaveLaneCountMax } else { 32 } }
+}
+
 fn read(said: &str) -> Option<Result<String>> {
     said.lines().find_map(|line| {
         let can = line.strip_prefix(CAN).map(|card| Ok(card.trim().to_owned()));
@@ -132,7 +148,7 @@ fn find() -> Result<String, String> {
             if lacks.is_empty() {
                 let driver = card.CheckInterfaceSupport(&IDXGIDevice::IID).unwrap_or(0) as u64;
                 let version: Vec<_> = (0..4).rev().map(|i| (driver >> (16 * i) & 0xffff).to_string()).collect();
-                return Ok(format!("{name}, driver {}", version.join(".")));
+                return Ok(format!("{name}, driver {}{KIND}{}", version.join("."), kind_of(said.VendorId, &device)));
             }
             refused.push(format!("{name} lacks {}", lacks.join(", ")));
         }
@@ -158,6 +174,7 @@ mod tests {
         assert_eq!(read("D3D12 runtime: x\ncard: Card 1, driver 32.0\r\n").unwrap().unwrap(), "Card 1, driver 32.0");
         assert_eq!(read("no card: Card 1 lacks mesh shaders\n").unwrap().unwrap_err().to_string(), "Card 1 lacks mesh shaders");
         assert!(read("").is_none());
+        assert_eq!((kind("Card 1, driver 32.0, programs for amd-64"), kind("Card 1")), ("amd-64", ""));
         // (Whatever this PC has: an answer, not a crash.)
         assert!(read(&look()).is_some());
     }
