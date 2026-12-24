@@ -925,6 +925,38 @@ mod gpu {
                 v.validate(&mut copy).expect("DXIL validation failed");
             }
         }
+        // With the tables' views in the root signature no slot comes from memory. A buffer read at an offset the code does not know is in a
+        // descriptor table, which bounds it; one read at fixed places alone is bound by its address. Without that, nothing is bound so.
+        let mut native = native;
+        for raw in [false, true] {
+            if raw {
+                let first = s_buffer_load_at(0x0A, 16, 12, 0).map(u32::to_le_bytes).concat();
+                let at = native.code.windows(8).position(|w| w == first).expect("the read at s0");
+                native.code[at..at + 8].copy_from_slice(&s_buffer_load_at(0x0A, 16, 12, 125).map(u32::to_le_bytes).concat());
+            }
+            let (native, p) = (&native, &ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build"));
+            let st = structure::structure(p).expect("structure");
+            let res = resource::track(p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+            let io = io::raise(p, native).expect("io::raise");
+            for tabled in [true, false] {
+                let made = || super::super::emit(&c, native, p, &st, &io, &res);
+                let shader = lower::with_rooted(tabled, || lower::with_tables(tabled, made)).expect("emit");
+                assert_eq!(shader.tables.binds(), tabled);
+                if tabled {
+                    let by_address: Vec<_> = shader.tables.raw.iter().map(|r| (r.0, r.1, r.2)).collect();
+                    let in_tables: Vec<_> = shader.tables.views.iter().map(|v| (v.1, v.2, v.3)).collect();
+                    assert_eq!(by_address, if raw { vec![(super::super::TABLED_SRV, 1, 1)] } else { Vec::new() });
+                    assert_eq!(in_tables, if raw { Vec::new() } else { vec![(1, 1, 11)] });
+                    assert_eq!(shader.tables.unordered.iter().map(|u| (u.1, u.2)).collect::<Vec<_>>(), [(1, 0)]);
+                    assert!(shader.slot_views.is_empty() && !shader.tables.packed);
+                    assert!(!shader.root_srvs.contains(&super::super::SLOT_TABLES) && !shader.root_srvs.contains(&super::super::SLOT_SHIFTS));
+                }
+                if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
+                    let mut copy = shader.dxil.clone();
+                    v.validate(&mut copy).expect("DXIL validation failed");
+                }
+            }
+        }
     }
 
     /// `DARNER_SMEM_VEC`: multi-dword `s_buffer_load_dwordx8` on an SRV emits 2 vectorized

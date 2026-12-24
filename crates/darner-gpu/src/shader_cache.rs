@@ -593,6 +593,8 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
         constant_reads,
         slot_views,
         rooted,
+        // (Not asked for here.)
+        tables: Default::default(),
     })
 }
 
