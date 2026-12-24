@@ -4,64 +4,80 @@ fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
 
-/// A pace after some frames of `every` milliseconds, and when the last of them was.
-fn steady(every: u64) -> (Pace, Instant) {
+/// Frames of `each` pictures that the card is through with every `every` ms, seen by one who asks at each time it is told and every tenth of a ms else.
+fn shown(each: u32, made: &[Duration]) -> Vec<(u64, One, f64)> {
     let start = Instant::now();
     let mut pace = Pace::default();
-    (0..=20).for_each(|i| pace.frame(start + ms(i * every)));
-    (pace, start + ms(20 * every))
+    let (mut all, mut planned) = (Vec::new(), 0);
+    for tick in 0..20_000u32 {
+        let now = start + Duration::from_micros(100) * tick;
+        // (The engine hands a frame over two before the card has made it.)
+        while planned < made.len() && (planned < 2 || start + made[planned - 2] <= now) {
+            pace.plan(planned as u64, each, planned as u64 + 1);
+            planned += 1;
+        }
+        let done = made.iter().filter(|&&at| start + at <= now).count() as u64;
+        while let Next::Show(of, one) = pace.next(done, now) {
+            all.push((of, one, (now - start).as_secs_f64() * 1000.0));
+        }
+    }
+    assert!(matches!(pace.next(u64::MAX, start + ms(5000)), Next::Nothing));
+    all
 }
 
 #[test]
 fn a_frame_s_pictures_come_at_even_steps_and_its_own_last() {
-    for each in 1..=3 {
-        let (mut pace, now) = steady(24);
-        pace.plan(now, each, 7);
-        assert!(!pace.begins(6, now + ms(1)), "the first is not made yet");
-        assert!(pace.begins(7, now + ms(2)));
-        let step = ms(24) / (each + 1);
-        for k in 1..=each {
-            let at = now + ms(2) + step * k;
-            assert_eq!(pace.next(), Some(at));
-            assert_eq!(pace.due(at - Duration::from_micros(1)), None);
-            assert_eq!(pace.due(at), Some(if k == each { One::Real } else { One::Generated(k as usize) }));
-        }
-        assert!(pace.next().is_none() && !pace.over());
+    for each in 0..=3 {
+        let all = shown(each, &(1..=30).map(|n| ms(24 * n)).collect::<Vec<_>>());
+        let want: Vec<_> = (0..30).flat_map(|n| (0..each).map(move |k| (n, One::Generated(k as usize))).chain([(n, One::Real)])).collect();
+        let late: Vec<_> = all.iter().skip(8).map(|&(of, one, _)| (of, one)).collect();
+        assert_eq!(late, want[want.len() - late.len()..], "{each}");
+        let step = 24.0 / f64::from(each + 1);
+        // (The first frames are before anybody knows how long one takes.)
+        let far = all.windows(2).skip(8).map(|w| (w[1].2 - w[0].2 - step).abs()).fold(0.0, f64::max);
+        assert!(far < 0.5, "{each}: {far}");
     }
 }
 
 #[test]
-fn a_card_that_is_late_does_not_put_the_engine_s_own_behind_the_next_frame() {
-    for each in 1..=3 {
-        let (mut pace, now) = steady(30);
-        pace.plan(now, each, 7);
-        assert!(pace.begins(0, now + ms(29)));
-        let last = pace.waiting.back().unwrap();
-        assert!(last.1 == One::Real && last.0 < now + ms(30), "{each}");
-    }
+fn frames_that_come_unevenly_are_shown_more_evenly_and_never_out_of_turn() {
+    // Three milliseconds early and late in turn.
+    let made: Vec<_> = (1..=40u64).map(|n| ms(26 * n + if n % 2 == 0 { 3 } else { 0 })).collect();
+    let all = shown(2, &made);
+    assert!(all.is_sorted_by_key(|a| (a.0, a.1 == One::Real)));
+    assert_eq!(all.iter().filter(|a| a.1 == One::Real).count(), 40, "each of the engine's own");
+    let gaps: Vec<_> = all.windows(2).skip(12).map(|w| w[1].2 - w[0].2).collect();
+    assert!(gaps.iter().all(|&gap| gap > 26.0 / 6.0), "{gaps:?}");
 }
 
 #[test]
 fn late_pictures_are_left_out_but_never_the_engine_s_own() {
-    let (mut pace, now) = steady(24);
-    pace.plan(now, 3, 1);
-    assert!(pace.begins(1, now));
-    assert_eq!(pace.due(now + ms(13)), Some(One::Generated(2)));
-    assert_eq!(pace.due(now + ms(13)), None);
-    assert!(pace.over(), "the next frame comes before it was shown");
-    pace.plan(now, 3, 1);
-    assert!(pace.begins(1, now));
-    assert_eq!(pace.due(now + ms(90)), Some(One::Real));
-    assert_eq!((pace.due(now + ms(90)), pace.over()), (None, false));
+    let start = Instant::now();
+    let mut pace = Pace::default();
+    // The card takes 24 ms a frame.
+    for n in 1..=10 {
+        pace.plan(n, 0, n);
+        assert_eq!(pace.next(n, start + ms(24 * n)), Next::Show(n, One::Real));
+    }
+    let now = start + ms(264);
+    pace.plan(11, 3, 11);
+    assert_eq!(pace.next(10, now), Next::Card);
+    assert_eq!(pace.next(11, now), Next::Show(11, One::Generated(0)));
+    assert_eq!(pace.next(11, now + ms(5)), Next::At(now + ms(6)));
+    assert_eq!(pace.next(11, now + ms(13)), Next::Show(11, One::Generated(2)));
+    // The next one is there and waits: no more of this one's.
+    pace.plan(12, 3, 12);
+    assert_eq!(pace.next(12, now + ms(14)), Next::At(now + ms(18)));
+    assert_eq!(pace.next(12, now + ms(22)), Next::Show(11, One::Real));
 }
 
 #[test]
-fn one_hitch_hardly_changes_the_steps() {
-    let (mut pace, now) = steady(20);
-    pace.frame(now + ms(5000));
-    assert!(pace.every <= ms(90));
-    (1..=8).for_each(|i| pace.frame(now + ms(5000 + 20 * i)));
-    assert!(pace.every < ms(21) && pace.every >= ms(20));
+fn too_many_frames_that_wait_leave_the_oldest_out_and_the_last_is_shown_when_it_is_over() {
+    let mut pace = Pace::default();
+    (1..=5).for_each(|n| pace.plan(n, 1, n));
+    assert_eq!((pace.waiting().copied().collect::<Vec<_>>(), pace.makes()), (vec![3, 4, 5], true));
+    assert_eq!((pace.over(), pace.over()), (Some(5), None));
+    assert!(matches!(pace.next(9, Instant::now()), Next::Nothing));
 }
 
 #[test]

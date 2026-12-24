@@ -37,7 +37,7 @@ use generated::{Engines, Generated};
 
 /// Buffers of the window: one is on the screen, one waits for it, one is drawn into.
 const BUFFERS: u32 = 3;
-/// Presents the card may not be through with. The next one waits.
+/// Lists of a present the card may not be through with. The next one waits.
 const IN_THE_AIR: usize = 8;
 const CORNER: &[u8] = include_bytes!("../../shaders/screen_corner.dxil");
 const TEXEL: &[u8] = include_bytes!("../../shaders/screen_texel.dxil");
@@ -88,6 +88,8 @@ struct State {
     sheets: Vec<Sheet>,
     pass: Pass,
     air: Air,
+    /// While we make pictures: what the window shows goes to the card by a queue of its own ([`Front`]).
+    front: Option<Front>,
     chain: Option<Chain>,
     generated: Generated,
     /// The picture without what lies over it, for Streamline, and whether that wanted anything of the frame before.
@@ -124,6 +126,7 @@ impl Screen {
             sheets: Vec::new(),
             pass: Pass::new(device)?,
             air: Air::new(device)?,
+            front: None,
             chain: None,
             generated: Generated::default(),
             plain: None,
@@ -230,15 +233,16 @@ impl State {
         let size = canvas.size;
         if self.chain.as_ref().is_some_and(|c| c.through) && streamline::is_over() {
             // (A window has one set of buffers at a time: these go first.)
-            self.air.settle(&self.queue)?;
+            self.settle()?;
             (self.chain, self.plain) = (None, None);
         }
+        self.has_front()?;
         let window = match &self.chain {
             Some(chain) => chain.window,
             None => {
                 let window = (self.window)(meant).ok_or("there is no window")?;
                 window::shows(meant);
-                self.chain = Some(Chain::new(&self.device, &self.queue, window, size, shown)?);
+                self.chain = Some(Chain::new(&self.device, self.front.as_ref().map_or(&self.queue, |f| &f.queue), window, size, shown)?);
                 window
             }
         };
@@ -248,10 +252,10 @@ impl State {
             return Ok(());
         }
         self.generated.worked = None;
-        self.catch_up()?;
-        let chain = self.chain.as_mut().ok_or("there is no window")?;
-        if (chain.size, chain.format) != (size, shown) {
-            self.air.settle(&self.queue)?;
+        if self.chain.as_ref().is_some_and(|c| (c.size, c.format) != (size, shown)) {
+            self.catch_up()?;
+            self.settle()?;
+            let chain = self.chain.as_mut().ok_or("there is no window")?;
             window::shows(meant);
             if chain.through {
                 streamline::off();
@@ -264,7 +268,7 @@ impl State {
             }
         }
         // (Streamline makes them at the present, or we do, never both.)
-        let through = chain.through;
+        let through = self.chain.as_ref().is_some_and(|c| c.through);
         let panes = (self.over)(size);
         let engines = Engines { picture: &picture, bright: planes[under].colours == BRIGHT, over: over.as_ref(), size: picture_is, canvas, format, panes: &panes };
         if !through && self.generates(&engines, self.shots.wants(frame))? {
@@ -273,6 +277,7 @@ impl State {
             frames::shown();
             return Ok(());
         }
+        self.catch_up()?;
         let gathers = through && self.gathers();
         let inputs = if gathers { generate::take() } else { None };
         let whole = canvas == Canvas { size: picture_is, at: [0; 2], picture: picture_is };
@@ -281,8 +286,17 @@ impl State {
         // (A frame is not to be lost for it.)
         let plain = apart.then(|| self.plain(size, shown).map_err(streamline::retire).ok()).flatten();
         let chain = self.chain.as_ref().ok_or("there is no window")?;
-        let n = self.air.open(&self.device)?;
-        let flight = &mut self.air.all[n];
+        // (By the window's own queue, if there is one: behind what the engine drew until now, and before what it draws next, maybe into the same pictures.)
+        if let Some(front) = &self.front {
+            let n = self.air.mark(&self.queue)?;
+            self.air.before(&front.queue, n)?;
+        }
+        let (air, queue) = match &mut self.front {
+            Some(front) => (&mut front.air, &front.queue),
+            None => (&mut self.air, &self.queue),
+        };
+        let n = air.open(&self.device)?;
+        let flight = &mut air.all[n];
         let list = flight.list.clone();
         // SAFETY: a plain query.
         let turn = unsafe { chain.swap.GetCurrentBackBufferIndex() } as usize;
@@ -323,7 +337,7 @@ impl State {
             };
             self.pass.draw(&self.device, &list, n as u32, *view, canvas, picture_is, shown, &laid, true)?;
             for pane in &panes {
-                let sheet = Sheet::of(&mut self.sheets, &self.device, pane, self.air.fence.GetCompletedValue());
+                let sheet = Sheet::of(&mut self.sheets, &self.device, pane, air.fence.GetCompletedValue());
                 let laid = sheet.and_then(|at| self.pass.lay(&self.device, &list, shown, pane, at, chain.white));
                 // (The picture is shown without it, then.)
                 if let Err(why) = laid {
@@ -344,12 +358,15 @@ impl State {
         flight.pictures.push(picture);
         self.covered += u64::from(over.is_some());
         flight.pictures.extend(over.map(|(t, ..)| t));
-        self.air.fly(n, &self.queue)?;
-        self.sheets.iter_mut().filter(|s| s.until == u64::MAX).for_each(|s| s.until = self.air.n);
+        air.fly(n, queue)?;
+        self.sheets.iter_mut().filter(|s| s.until == u64::MAX).for_each(|s| s.until = air.n);
         if let Some((bytes, footprint)) = read {
-            self.air.settle(&self.queue)?;
+            air.settle(queue)?;
             let shot = Shot { size, format: shown, pitch: footprint.RowPitch as usize, rows: mapped(&bytes)?, white: chain.white };
             self.shots.take(frame, shot);
+        }
+        if let Some(front) = &self.front {
+            front.air.before(&self.queue, front.air.n)?;
         }
         let marked = reflex::present_begin();
         if through {
@@ -368,6 +385,32 @@ impl State {
         frames::given(false);
         self.shown += 1;
         frames::shown();
+        Ok(())
+    }
+}
+
+impl State {
+    /// Until the card is through with all of ours.
+    fn settle(&mut self) -> Result<(), String> {
+        self.air.settle(&self.queue)?;
+        self.front.as_mut().map_or(Ok(()), |front| front.air.settle(&front.queue))
+    }
+
+    /// The window has a queue of its own for as long as we make pictures. Its buffers belong to one queue, so they are made anew when that changes.
+    fn has_front(&mut self) -> Result<(), String> {
+        let through = self.chain.as_ref().is_some_and(|c| c.through) || self.chain.is_none() && streamline::live();
+        // (Not for every film without generated pictures.)
+        let wanted = !through && generate::wanted().is_ok_and(|each| each > 0 || self.front.is_some() && generate::asked().0 > 0);
+        if wanted == self.front.is_some() {
+            return Ok(());
+        }
+        self.catch_up()?;
+        self.settle()?;
+        self.chain = None;
+        // (Numbers of the other queue's.)
+        self.sheets.iter_mut().for_each(|s| s.until = 0);
+        self.generated.anew();
+        self.front = if wanted { Some(Front::new(&self.device)?) } else { None };
         Ok(())
     }
 }
@@ -423,7 +466,7 @@ unsafe fn target(list: &ID3D12GraphicsCommandList7, picture: &ID3D12Resource, be
 impl Drop for State {
     fn drop(&mut self) {
         // (Nothing goes while the card has it. Of a device that is gone nobody has anything.)
-        let _ = self.air.settle(&self.queue);
+        let _ = self.settle();
     }
 }
 
@@ -620,6 +663,22 @@ struct Flight {
     keeps: Vec<Box<dyn std::any::Any + Send>>,
 }
 
+/// The window's own queue, and its lists. On the engine's a picture whose time has come would wait for all the engine has drawn since: with a card that has
+/// all it can do that is a frame or two, and the pictures between two frames would come out right behind one another. This one goes first.
+struct Front {
+    queue: ID3D12CommandQueue,
+    air: Air,
+}
+
+impl Front {
+    fn new(device: &ID3D12Device) -> Result<Front, String> {
+        let desc = D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, Priority: D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0, ..Default::default() };
+        // SAFETY: a plain creation.
+        let queue = unsafe { device.CreateCommandQueue(&desc) }.map_err(err("a queue for the window"))?;
+        Ok(Front { queue, air: Air::new(device)? })
+    }
+}
+
 /// The present's lists.
 struct Air {
     fence: ID3D12Fence,
@@ -632,6 +691,15 @@ impl Air {
         // SAFETY: a plain creation.
         let fence = unsafe { device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.map_err(err("a fence for the present"))?;
         Ok(Air { fence, n: 0, all: Vec::new() })
+    }
+
+    /// What `queue` is given from now on runs once the card has come to `n`, whose signal is on its way. (0: nothing was ever sent.)
+    fn before(&self, queue: &ID3D12CommandQueue, n: u64) -> Result<(), String> {
+        if n == 0 {
+            return Ok(());
+        }
+        // SAFETY: a fence of ours.
+        unsafe { queue.Wait(&self.fence, n) }.map_err(err("a present"))
     }
 
     /// Until the card has come to `n`.
@@ -647,10 +715,16 @@ impl Air {
 
     /// Until the card is through with all, the last present as well: it comes after its list, and has the window's buffer until it is done.
     fn settle(&mut self, queue: &ID3D12CommandQueue) -> Result<(), String> {
+        let n = self.mark(queue)?;
+        self.wait(n)
+    }
+
+    /// A signal behind all the queue was given: its number.
+    fn mark(&mut self, queue: &ID3D12CommandQueue) -> Result<u64, String> {
         self.n += 1;
         // SAFETY: a fence of ours.
         unsafe { queue.Signal(&self.fence, self.n) }.map_err(err("a present"))?;
-        self.wait(self.n)
+        Ok(self.n)
     }
 
     /// An open list: its place.

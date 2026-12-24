@@ -502,69 +502,113 @@ pub(super) enum One {
     Real,
 }
 
-/// The pictures of a frame that wait for their time. The first generated one is shown at once; the others and the engine's own follow at even steps.
-#[derive(Default)]
-pub(super) struct Pace {
-    waiting: VecDeque<(Instant, One)>,
-    last: Option<Instant>,
-    /// How long a frame takes lately.
-    every: Duration,
-    /// Until the card has made the first one the steps do not begin: the present's signal, and when it was sent.
-    first: Option<(u64, Instant)>,
+/// What [`Pace::next`] says.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Next<T> {
+    /// No frame waits.
+    Nothing,
+    /// The card is not through with the next frame.
+    Card,
+    /// Nothing before this.
+    At(Instant),
+    /// This one of that frame's, now.
+    Show(T, One),
 }
 
-impl Pace {
-    /// The engine shows a frame.
-    pub(super) fn frame(&mut self, now: Instant) {
-        if let Some(last) = self.last.replace(now) {
-            // (Neither a hitch nor two frames at once say how long the next takes.)
-            let took = now.saturating_duration_since(last).clamp(Duration::from_millis(4), Duration::from_millis(160));
-            self.every = if self.every.is_zero() { took } else { (self.every + took) / 2 };
+/// A frame whose pictures wait for their time.
+struct Turn<T> {
+    of: T,
+    each: u32,
+    /// The card's signal behind the list that makes them, and when it was seen.
+    made: u64,
+    ready: Option<Instant>,
+    /// When the first is shown, and how far apart they are.
+    from: Option<(Instant, Duration)>,
+    next: u32,
+}
+
+/// The frames whose pictures wait for their time. The steps begin when the card has made them, not when the engine shows the frame: with all it can do it is
+/// frames behind, and what was sent to it at even steps would come out all at once.
+pub(super) struct Pace<T> {
+    turns: VecDeque<Turn<T>>,
+    /// When the card was through with the last frame, and how long one takes it lately.
+    last: Option<Instant>,
+    every: Duration,
+    /// Where the steps of the last frame end.
+    free: Option<Instant>,
+}
+
+impl<T> Default for Pace<T> {
+    fn default() -> Self {
+        Pace { turns: VecDeque::new(), last: None, every: Duration::ZERO, free: None }
+    }
+}
+
+impl<T: Clone> Pace<T> {
+    /// The most frames that wait. (The engine is two ahead of the card, and one is being shown.)
+    pub(super) const MOST: usize = 3;
+
+    /// A frame with `each` pictures and its own; the card has made them at signal `made`. Where too many wait, the oldest is left out.
+    pub(super) fn plan(&mut self, of: T, each: u32, made: u64) {
+        self.turns.push_back(Turn { of, each, made, ready: None, from: None, next: 0 });
+        while self.turns.len() > Self::MOST {
+            self.turns.pop_front();
         }
     }
 
-    /// The first of `each` pictures is on its way with signal `n`; the others wait.
-    pub(super) fn plan(&mut self, now: Instant, each: u32, n: u64) {
-        let step = self.every / (each + 1);
-        self.waiting = (1..each).map(|k| (now + step * k, One::Generated(k as usize))).chain([(now + step * each, One::Real)]).collect();
-        self.first = Some((n, now));
+    pub(super) fn waiting(&self) -> impl Iterator<Item = &T> {
+        self.turns.iter().map(|turn| &turn.of)
     }
 
-    /// The card has come to `done`: as soon as the first is made, or it is late, the others are put off by so long. False: it has to be asked again.
-    pub(super) fn begins(&mut self, done: u64, now: Instant) -> bool {
-        let Some((n, since)) = self.first else { return true };
-        // (The engine's own stays ahead of its next frame.)
-        let step = self.every / (self.waiting.len() as u32 + 1);
-        let most = step.saturating_sub((step / 4).min(Duration::from_millis(1)));
-        let took = now.saturating_duration_since(since);
-        if done < n && took < most {
-            return false;
-        }
-        self.waiting.iter_mut().for_each(|(at, _)| *at += took.min(most));
-        self.first = None;
-        true
+    /// Whether the card still makes something of what waits.
+    pub(super) fn makes(&self) -> bool {
+        self.turns.iter().any(|turn| turn.ready.is_none())
     }
 
-    pub(super) fn next(&self) -> Option<Instant> {
-        self.waiting.front().map(|&(at, _)| at)
-    }
-
-    /// The one whose time has come. Generated ones that the next has overtaken are left out, the engine's own never.
-    pub(super) fn due(&mut self, now: Instant) -> Option<One> {
-        while let Some(&(at, one)) = self.waiting.front().filter(|&&(at, _)| at <= now) {
-            debug_assert!(at <= now);
-            self.waiting.pop_front();
-            if one == One::Real || self.next().is_none_or(|next| next > now) {
-                return Some(one);
+    /// The card has come to `done`.
+    pub(super) fn next(&mut self, done: u64, now: Instant) -> Next<T> {
+        for turn in self.turns.iter_mut().filter(|turn| turn.ready.is_none() && turn.made <= done) {
+            turn.ready = Some(now);
+            if let Some(last) = self.last.replace(now) {
+                // (Neither a hitch nor two frames at once say how long the next takes.)
+                let took = now.saturating_duration_since(last).clamp(Duration::from_millis(4), Duration::from_millis(160));
+                self.every = if self.every.is_zero() { took } else { (self.every * 3 + took) / 4 };
             }
         }
-        None
+        let behind = self.turns.get(1).and_then(|turn| turn.ready);
+        let Some(turn) = self.turns.front_mut() else { return Next::Nothing };
+        let Some(ready) = turn.ready else { return Next::Card };
+        let (from, step) = *turn.from.get_or_insert_with(|| {
+            let step = self.every / (turn.each + 1);
+            // (Where the last frame's steps end, if that is no more than half a step from now: frames do not come as evenly as they are shown.)
+            let from = self.free.map_or(ready, |free| free.clamp(ready, ready + step / 2));
+            (from.max(now), step)
+        });
+        let at = from + step * turn.next;
+        // (The frame behind it has waited for a step already: the engine's own is shown, and that one follows.)
+        let late = behind.is_some_and(|ready| ready + step < now);
+        if at > now && !late {
+            return Next::At(at);
+        }
+        // Generated ones that the next has overtaken are left out, the engine's own never.
+        while turn.next < turn.each && (late || from + step * (turn.next + 1) <= now) {
+            turn.next += 1;
+        }
+        let (of, one) = (turn.of.clone(), if turn.next < turn.each { One::Generated(turn.next as usize) } else { One::Real });
+        turn.next += 1;
+        if one == One::Real {
+            self.free = Some(from + step * (turn.each + 1));
+            self.turns.pop_front();
+        }
+        Next::Show(of, one)
     }
 
-    /// The next frame is here, or the window changes: whether the engine's own picture was still to be shown.
-    pub(super) fn over(&mut self) -> bool {
-        self.first = None;
-        std::mem::take(&mut self.waiting).iter().any(|&(_, one)| one == One::Real)
+    /// Something else is shown now: the last frame that waits, whose own picture was not shown yet.
+    pub(super) fn over(&mut self) -> Option<T> {
+        let last = self.turns.pop_back().map(|turn| turn.of);
+        (self.last, self.free) = (None, None);
+        self.turns.clear();
+        last
     }
 }
 

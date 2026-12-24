@@ -558,6 +558,96 @@ fn dlss_makes_pictures_between_those_of_a_window() {
     assert!(said.is_empty(), "{}", said.join(" | "));
 }
 
+/// A card that has all it can do, with the processor two frames ahead of it as the engine is: the pictures between two frames come in even steps all the
+/// same. `HUSTLER_DLSSG_EACH`: so many to a frame; `HUSTLER_DLSSG_LOAD`: milliseconds of the card's to a frame.
+#[test]
+#[ignore = "keeps the card busy for some seconds, on one with DLSS frame generation: by name, alone"]
+fn generated_pictures_come_evenly_on_a_busy_card() {
+    use super::super::{dlss, nvidia_files};
+    let number = |name: &str, or: u32| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(or);
+    let (each, load) = (number("HUSTLER_DLSSG_EACH", 2), f64::from(number("HUSTLER_DLSSG_LOAD", 26)));
+    const AHEAD: usize = 2;
+    const LISTS: usize = AHEAD + 2;
+    let gpu = Gpu::get().unwrap();
+    println!("{:?}", dlss::prepare(&gpu.device, &nvidia_files::folders()));
+    generate::ask(each);
+    let textures = Arc::new(Textures::new(&gpu.device).unwrap());
+    let screen = Screen::new(&gpu.device, gpu.queue.clone(), textures.clone(), Box::new(Never), hidden, |_| Vec::new()).unwrap();
+    let make = |object: usize, size: [u32; 2], format, flags| textures.of(object, &[3, 0, 0, 0, size[0], 0, size[1], 1 | 1 << 16, format, 1, 0, 0, flags, 0]).unwrap();
+    let (scene, over) = (0x100usize, 0x200usize);
+    let _held = [make(scene, [1920, 1080], 28, 5), make(over, [1920, 1080], 28, 5)];
+    let (depth, vectors) = (make(0x300, [1280, 720], 40, 2), make(0x400, [1280, 720], 34, 5));
+    // The work: copies in the card's own memory, as many as take so long.
+    const BYTES: u64 = 64 << 20;
+    let [from, to] = [0; 2].map(|_| committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, BYTES, D3D12_RESOURCE_FLAG_NONE));
+    let works = |l: &ID3D12GraphicsCommandList7, times: u32| {
+        // SAFETY: copies inside both buffers, which live longer than the card has them.
+        (0..times).for_each(|_| unsafe { l.CopyBufferRegion(&to, 0, &from, 0, BYTES) });
+    };
+    let mut takes = 0.0;
+    for _ in 0..3 {
+        let began = Instant::now();
+        gpu.run(|l| works(l, 100));
+        takes = began.elapsed().as_secs_f64() * 10.0;
+    }
+    let times = (load / takes).round().max(1.0) as u32;
+    // SAFETY: plain creations.
+    let (fence, lists): (ID3D12Fence, Vec<(ID3D12CommandAllocator, ID3D12GraphicsCommandList7)>) = unsafe {
+        let list = |_| {
+            let a: ID3D12CommandAllocator = gpu.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).unwrap();
+            let l: ID3D12GraphicsCommandList = gpu.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &a, None).unwrap();
+            l.Close().unwrap();
+            (a, l.cast().unwrap())
+        };
+        (gpu.device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap(), (0..LISTS).map(list).collect())
+    };
+    let began = Instant::now();
+    const FRAMES: u64 = 200;
+    for n in 0..FRAMES {
+        // SAFETY: lists of ours, begun again once the card is through with them.
+        let inputs = unsafe {
+            if n >= AHEAD as u64 {
+                fence.SetEventOnCompletion(n + 1 - AHEAD as u64, Default::default()).unwrap();
+            }
+            let (a, l) = &lists[n as usize % LISTS];
+            a.Reset().unwrap();
+            l.Reset(a, None).unwrap();
+            works(l, times);
+            let inputs = generate::copied(l, &depth, &vectors, generate::tests::SAID_LARGE);
+            l.Close().unwrap();
+            gpu.queue.ExecuteCommandLists(&[Some(l.cast().unwrap())]);
+            gpu.queue.Signal(&fence, n + 1).unwrap();
+            inputs
+        };
+        if let Some(mut inputs) = inputs {
+            inputs.view = Some(generate::tests::view_at(n as f32 * 0.1));
+            generate::recorded(1 << 40 | n, inputs);
+            generate::ran(1 << 40 | n);
+        }
+        let planes = [plane(&scene, 0), plane(&over, 0)];
+        // SAFETY: pictures of the test's, there for the call.
+        unsafe { screen.show(2, planes.as_ptr()) };
+    }
+    let took = began.elapsed().as_secs_f64() * 1000.0 / FRAMES as f64;
+    // (The card may still be at the last of the lists, which go away with this function.)
+    // SAFETY: a fence of ours. (Without an event the call itself waits.)
+    unsafe { fence.SetEventOnCompletion(FRAMES, Default::default()) }.unwrap();
+    let s = lock(&screen.0);
+    let mut gaps = s.generated.gaps();
+    let mean = gaps.iter().sum::<f64>() / gaps.len() as f64;
+    let close = gaps.iter().filter(|&&gap| gap < mean / 2.0).count() * 100 / gaps.len();
+    gaps.sort_by(f64::total_cmp);
+    let at = |part: usize| gaps[(gaps.len() - 1) * part / 100];
+    println!(
+        "{}x, {times} copies of {takes:.3} ms, a frame every {took:.1} ms: {} pictures {mean:.1} ms apart, 10 % after less than {:.1}, half after {:.1}, 10 % after more than {:.1}, {close} of 100 too close; {} made; {:?}",
+        each + 1, gaps.len(), at(10), at(50), at(90), s.generated.made(), s.whys
+    );
+    let said = gpu.complaints();
+    assert!(s.whys.is_empty() && said.is_empty(), "{}", said.join(" | "));
+    // (Half of them, when they went to the card behind the engine's lists.)
+    assert!(close <= 10 && gaps.len() as f64 > 0.8 * s.generated.made() as f64, "{close} of 100");
+}
+
 /// Streamline itself, on a window nobody sees: it makes pictures at our presents, stops and begins again, takes buffers of another size, and once it is
 /// left alone the same window shows pictures without it, and our own generator goes on. It stays for the whole process, so this runs by itself:
 /// `DARNER_STREAMLINE_DIR` and `DARNER_DLSS_PATH` name the folder with its files, on a card with DLSS frame generation.

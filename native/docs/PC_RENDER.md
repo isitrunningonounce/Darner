@@ -641,6 +641,18 @@ lower left corner of the interface's picture (a fifth of its width, a quarter of
 A menu may have something in that corner, so this is done only while the engine draws into the texture its radar has for itself. On a picture wider than
 the interface, that lies in the middle in its own shape. At 3840x2160 the interface has no picture of its own, and neither option does anything.
 
+### When generated pictures are shown
+
+`screen.rs` (`Front`), `screen_generated.rs`, `Pace` in `generate.rs`. While we make the pictures ourselves, the window's buffers belong to a queue of their
+own with a high priority. On the engine's queue a picture whose time has come would wait for all the engine has sent since, and with a card that has all it
+can do, that is a frame or two. A thread of ours shows a frame's pictures at even steps from when the card has made them; the steps are as long as the
+card takes for a frame lately. Up to three frames wait, each with textures of its own. What is not generated (a menu, a film) goes by the same queue, behind
+the engine's drawing and before what it draws next. Without generated pictures, and with Streamline, there is no such queue. The buffers are made anew when
+that changes, but not for a cutscene.
+
+The test `generated_pictures_come_evenly_on_a_busy_card` measures it: with 26 ms of work a frame and the processor two frames ahead, half of the pictures
+came right behind the one before when all went by one queue, and none do now. (Copies are its work, not the game's own drawing.)
+
 ### Frame generation through Streamline
 
 `render/streamline.rs`. DLSS's pictures come from our own path (`dlssg.rs`, shown by a thread of ours: `screen_generated.rs`) or from NVIDIA's Streamline, which

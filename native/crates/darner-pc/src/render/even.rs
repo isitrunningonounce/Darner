@@ -95,6 +95,12 @@ impl Even {
         }
     }
 
+    /// How far apart they came, in milliseconds.
+    #[cfg(test)]
+    pub(super) fn gaps(&self) -> &[f64] {
+        &self.gaps
+    }
+
     /// The next picture does not follow the last one (none were made in between).
     pub(super) fn anew(&mut self) {
         self.waiting.clear();
