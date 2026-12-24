@@ -147,6 +147,7 @@ pub const ALL: u32 = MODULE | FIRST;
 pub const DEFAULT: u32 = ALL & !MORE & !LICM & !GUARDS;
 
 mod guards;
+mod lean;
 mod more;
 
 /// `DARNER_LICM_CBUF`: which loop-invariant reads leave loops from blocks that run

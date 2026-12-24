@@ -40,7 +40,7 @@ impl Module {
     }
 
     /// The value of an f32 constant; `None` for anything else.
-    fn f32_const(&self, v: V) -> Option<f32> {
+    pub(super) fn f32_const(&self, v: V) -> Option<f32> {
         match v {
             V::Const(i) => match self.consts[i as usize].1 {
                 super::Const::Float(bits) if matches!(self.types[self.consts[i as usize].0.0 as usize], TypeDef::Float) => {
