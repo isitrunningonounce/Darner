@@ -1064,11 +1064,6 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
         tracing::info!("settings       menu: panel_shown -> {}", name(o.values[to].1));
         return;
     }
-    if o.key == "controls" && value == "mnk" {
-        // (Pads cannot be left out here: whoever has none in hand notices nothing.)
-        s.menu.note = Some(super::base::ready::NO_VALUE.to_owned());
-        return;
-    }
     if let Some(went) = ours::set(o.key, value) {
         if let Err(why) = went {
             tracing::warn!("menu: {}: {why}", o.key);

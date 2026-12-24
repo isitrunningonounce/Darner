@@ -2,6 +2,8 @@
 
 Made from Darner's source (`settings/look.rs`, `extra.rs`, `menu.rs`, `neural.rs`, `studio.rs`, `tools.rs`, `keybinds.rs`, `online.rs`, `trainer.rs`) and the native program at f31793634, 2026-12-23. "works": the native program's settings or bindings.ini do it today, by its code, not by a run. "nat-xx": that branch adds it; "(to be asked)": it fits there, but nothing there shows it yet. "nobody": no branch has it.
 
+The last column is the plan from before the menu was merged. Which rows are dim now, and what they say, is in `crates/hustler-pc/src/panels/f1/base/ready.rs` (`not_ready`).
+
 Without Expert, tabs are joined: Picture (with Screen effects, Lighting, Shadows, Frame generation, Memory), Display (with Stats panel), Advanced (with Tools), and rows for experts are hidden; the search finds all.
 
 Rows in this list by state (QUICK counts twice): nat-ext 2, nat-f3 16, nat-fg 6, nat-hud 5, nat-keys 15, nat-menu 45, nat-nr 9, nothing to do 2, nobody 95, works 141.

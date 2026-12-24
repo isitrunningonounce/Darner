@@ -13,20 +13,13 @@ const WORKS: &[&str] =
     &["perf_overlay", "panel_shown", "menu_layout", "menu_graphs", "picture_preset", "graphics_preset", "sensitivity", "invert_y", "vehicle_auto_center", "cutscene_gate", "cutscene_bars", "lt_strength", "rt_strength",
       "strength_step", "trigger_vibration_strength", "engine", "preload_workers"];
 
-const NO_ESTIMATE: &str = "This belongs to Darner's estimate of the light without ray tracing, which is not in this version.";
-
 /// Rows whose question this program does not have: what it always does.
 const ALWAYS: &[(&str, &str)] = &[
     ("fg_backend", "The game's own window shows the generated pictures, at even times. NVIDIA's Streamline is not in this version."),
     ("movie_gate", "Always on: no pictures are generated for a film."),
     ("mfg_unlocker", "DLSS makes as many pictures as it offers for your card. No unlocker is part of this version."),
     ("force_mfg_rtx40", "DLSS makes as many pictures as it offers for your card. No unlocker is part of this version."),
-    ("light_estimate", NO_ESTIMATE),
-    ("neutral_probe", NO_ESTIMATE),
-    ("reflection_estimate", NO_ESTIMATE),
-    ("fog_cap", NO_ESTIMATE),
-    ("chroma_scrub", NO_ESTIMATE),
-    ("mirror_light", NO_ESTIMATE),
+    ("chroma_scrub", "This version's estimate of the light has no such step."),
     ("fps_line", "There is no line of its own: the small F3 panel shows the frame rate."),
     ("rain_range", "Always on: the fix is part of this version."),
 ];

@@ -112,6 +112,12 @@ fn fill(places: &mut [Option<PadState>; PADS], others: Vec<PadState>) {
     }
 }
 
+/// Whether the player wants the keyboard and the mouse only (`LARP_NO_PADS=1`, the menu's Controls): no pad has a say then.
+pub(crate) fn left_out() -> bool {
+    static OUT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("LARP_NO_PADS").is_ok_and(|on| on.trim() == "1"));
+    *OUT
+}
+
 /// What the pads read now, by their places; `xbox` is what the Xbox pads read before. For the game's thread: nothing here waits for a pad.
 pub(crate) fn read(xbox: &mut [Option<PadState>; PADS]) -> [Option<PadState>; PADS] {
     if sdl::active() {

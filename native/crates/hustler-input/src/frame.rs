@@ -223,7 +223,7 @@ pub(crate) fn next() -> Keys {
     }
     reader.pads = pads::read(&mut reader.xbox);
     let now = reader.began.elapsed().as_micros() as u64;
-    let Pads { all, used } = reader.pads(playstation::mode(), focused, now, playstation::pads_into);
+    let Pads { all, used } = reader.pads(playstation::mode(), focused && !pads::left_out(), now, playstation::pads_into);
     rumble::route(&reader.motors);
     let (all, asked) = reader.asks(out, all, Instant::now());
     *lock(&PADS_NOW) = all;

@@ -30,7 +30,7 @@ const ROWS: &[(&str, &str, &[(&str, &str)])] = &[
 
 /// What the row "Controls" asks of the parts that read pads and keys.
 const CONTROLS: &[(&str, &[(&str, &str)])] =
-    &[("pad", &[("LARP_MNK", "0")]), ("dualsense", &[("LARP_MNK", "0"), ("LARP_DUALSENSE", "1"), ("LARP_PROMPTS", "playstation")])];
+    &[("mnk", &[("LARP_MNK", "1"), ("LARP_NO_PADS", "1")]), ("pad", &[("LARP_MNK", "0")]), ("dualsense", &[("LARP_MNK", "0"), ("LARP_DUALSENSE", "1"), ("LARP_PROMPTS", "playstation")])];
 
 pub(crate) fn has(row: &str) -> bool {
     row == "controls" || ROWS.iter().any(|r| r.0 == row)
@@ -65,7 +65,8 @@ pub(crate) fn rows(settings: &Path) {
     for (variable, value) in controls.map_or(&[][..], |(_, all)| all) {
         give(variable, value, "controls is kept");
     }
-    if hustler_input::kept_in_controls_ini("enabled").is_some_and(|on| matches!(on.trim(), "0" | "off" | "false")) {
+    // (Without pads they stay on, or nothing would be left to play with.)
+    if controls.is_none_or(|(of, _)| *of != "mnk") && hustler_input::kept_in_controls_ini("enabled").is_some_and(|on| matches!(on.trim(), "0" | "off" | "false")) {
         give("LARP_MNK", "0", "mouse and keyboard are off");
     }
     super::at_once::begins(&kept);
