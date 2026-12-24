@@ -217,7 +217,11 @@ impl File {
                 return Ok(n as usize);
             }
             let why = io::Error::last_os_error();
-            return if why.raw_os_error() == Some(ERROR_HANDLE_EOF as i32) { Ok(0) } else { Err(why) };
+            if why.raw_os_error() == Some(ERROR_HANDLE_EOF as i32) {
+                free().push(one);
+                return Ok(0);
+            }
+            return Err(why);
         }
         let handle = self.handle.load(Relaxed);
         LANDED.with(|landed| {
