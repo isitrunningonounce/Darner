@@ -310,7 +310,8 @@ nought at `+0x2215C35` or `+0x2215DA9`). Of such a crash the log says where ever
 ## Threads
 
 `system/threads.rs`. The engine lays its threads out for fourteen processors of the console. Here Windows says where they run; only their importance is
-passed on, a little lower where there are few processors. What the engine's arithmetic counts on is kept on every thread: numbers next to nothing are
+passed on, a little lower where there are few processors, and never below "below normal": what asks for "idle", as the thread that loads the streamed
+world does, would wait for seconds behind other programs and the driver's compiler (`DARNER_TITLE_PRIORITIES=0`: as it asks). What the engine's arithmetic counts on is kept on every thread: numbers next to nothing are
 nothing. The process asks for waits as short as a millisecond, for its own pixels, and for full speed behind other windows. With `record_side` the
 engine's threads that record and send the drawing are as important as those of its jobs.
 
