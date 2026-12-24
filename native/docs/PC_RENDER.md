@@ -890,8 +890,10 @@ What the model gets besides, each found by a program of the engine's and each by
   Nobody has yet seen the game run with it.
 
 Not here, though Classic has it: the smudges of glass, how many rays a point gets by how far away or rough it is, and a longer cycle of samples.
-Classic changes the engine's own programs for those as it translates them; here they run as they are, and each would need a program of ours in place of the
-engine's.
+Classic changes the engine's own programs for those as it translates them with Ray Reconstruction on. The pack is made without that, once for every player. For
+the smudges the same converter would do it here too: with `DARNER_RR=1` 151 pixel programs come out otherwise (all pass the validator), and three replacements
+of ours do not fit any more. So it takes a second, small pack for Ray Reconstruction, or every player's pack made anew; and the renderer would have to give
+those programs a place to write to, which is nought now, and hand it to DLSS.
 
 ## Generated pictures
 
@@ -902,7 +904,7 @@ them. Both count while the game runs.
 |---|---|---|
 | Made by | `nvngx_dlssg.dll`, looked for where DLSS's libraries are (`dlssg.rs`) | `amd_fidelityfx_framegeneration_dx12.dll` beside AMD's other two, in the folder those are taken from (`fsr_generated.rs`) |
 | Cards | those the driver offers it for | those AMD's library has a version for: the log's line `FSR: ready` names them |
-| To a frame | as many as the driver says, at most 3 | 1 |
+| To a frame | as many as the driver says, at most 5 | 1 |
 
 Not set, it is DLSS where that is offered, else FSR where its library is there. If one fails eight times in a row it is given up until the next start, with
 the reason in the log; the other goes on only if none was named. A size a library refuses to begin with is not tried again, and the menu says so.
