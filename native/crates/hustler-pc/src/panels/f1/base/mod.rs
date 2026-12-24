@@ -14,6 +14,7 @@ pub(crate) use crate::trainer;
 pub(crate) mod zip;
 
 pub(crate) mod bindings;
+pub(crate) mod engine;
 pub(crate) mod folders;
 pub(crate) mod live;
 pub(crate) mod mouse;
@@ -300,7 +301,7 @@ pub(crate) mod modules {
     }
 
     pub(crate) mod lifecycle {
-        pub(crate) fn wait_for_us(_: &mut std::process::Command) {}
+        pub(crate) use crate::system::ending::waits_for_us as wait_for_us;
 
         pub(crate) fn end_for_restart() -> bool {
             crate::system::ending::end("the menu starts the game again");

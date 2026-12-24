@@ -441,6 +441,13 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "audio_heap_lock", store: Store::Menu, values: OFF_ON, first: Some("LARP_AUDIO_HEAP_LOCK") },
     // Darner's PRECOMPILE WORKERS (Tools): the workers of the next shader preload
     // (`darner preload`, `LARP_PRELOAD_JOBS`); auto is each step's own default.
+    // Which program the game is at the next start: this one, or the console's in Darner. `darner` reads it before anything else.
+    Start {
+        key: "engine",
+        store: Store::Menu,
+        values: &[("native", "look.start.engine.native"), ("classic", "look.start.engine.classic")],
+        first: Some("LARP_ENGINE"),
+    },
     Start { key: "preload_workers", store: Store::Menu, values: PRELOAD_WORKERS, first: Some("LARP_PRELOAD_JOBS") },
     // Darner's F1 Lighting rows and its ray tracing rows (`super::lighting`).
     Start { key: "light_estimate", store: Store::Menu, values: super::lighting::LIGHT_ESTIMATE, first: Some("LARP_AMBIENT") },
@@ -1146,6 +1153,9 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
         crate::render::generate::rest_in_cutscenes(value == "1");
         return;
     }
+    if o.key == "engine" {
+        super::base::engine::choose(value);
+    }
     if live_row(o.key) {
         set_live_row(s, o, to);
         tracing::info!("settings       menu: {} -> {}", o.key, name(o.values[to].1));
@@ -1358,7 +1368,8 @@ fn restart_with(switch: Option<&str>, forget: Option<&str>) -> bool {
 
 /// [`restart_with`], and with `profile` the new start plays as that profile.
 fn restart_full(switch: Option<&str>, forget: Option<&str>, profile: Option<&str>) -> bool {
-    let Ok(exe) = std::env::current_exe() else { return false };
+    let Ok(own) = std::env::current_exe() else { return false };
+    let exe = super::base::engine::program(own);
     let mut cmd = std::process::Command::new(exe);
     cmd.args(std::env::args_os().skip(1));
     if let Some(forget) = forget {

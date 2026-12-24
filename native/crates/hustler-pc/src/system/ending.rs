@@ -214,6 +214,20 @@ extern "system" fn said(line: *const c_char) {
 /// For the new process: a handle of the one before it, which has to be gone first.
 const AFTER: &str = "HUSTLER_AFTER";
 
+/// `new` begins once this process is gone: the two must not have the same files.
+pub(crate) fn waits_for_us(new: &mut std::process::Command) {
+    let mut this: HANDLE = std::ptr::null_mut();
+    // SAFETY: a handle of this process that the new one inherits.
+    let handed = unsafe {
+        let own = GetCurrentProcess();
+        DuplicateHandle(own, own, own, &mut this, 0, 1, DUPLICATE_SAME_ACCESS) != 0
+    };
+    if handed {
+        // (The second is Darner's name for it.)
+        new.env(AFTER, (this as usize).to_string()).env("LARP_RESTARTED_FROM", (this as usize).to_string());
+    }
+}
+
 /// The game ends and begins anew with other arguments. (The program is the one that runs, whatever the console's name for it.)
 pub(super) fn anew(_program: &str, arguments: &str) {
     use std::os::windows::process::CommandExt;
@@ -232,18 +246,10 @@ pub(crate) fn again(with: Vec<(&'static str, String)>) {
 
 fn begin_anew(why: &str, with: impl FnOnce(&mut std::process::Command) + Send + 'static) {
     end_then(why, move || {
-        let mut this: HANDLE = std::ptr::null_mut();
-        // SAFETY: a handle of this process that the new one inherits.
-        let handed = unsafe {
-            let own = GetCurrentProcess();
-            DuplicateHandle(own, own, own, &mut this, 0, 1, DUPLICATE_SAME_ACCESS) != 0
-        };
         let begun = std::env::current_exe().and_then(|exe| {
             let mut new = std::process::Command::new(exe);
             with(&mut new);
-            if handed {
-                new.env(AFTER, (this as usize).to_string());
-            }
+            waits_for_us(&mut new);
             new.spawn()
         });
         if let Err(e) = begun {

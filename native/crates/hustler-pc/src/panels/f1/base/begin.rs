@@ -37,6 +37,7 @@ pub(crate) fn rows(settings: &Path) {
         unsafe { std::env::set_var(variable, value) };
         super::super::set_by_menu(variable);
     }
+    super::engine::choose(kept.get("engine").map_or("native", String::as_str));
     crate::render::generate::rest_in_cutscenes(kept.get("cutscene_gate").is_some_and(|v| v == "1"));
 }
 
