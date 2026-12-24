@@ -1247,6 +1247,12 @@ fn t_section(title: &'static str) -> &'static str {
     t(title)
 }
 
+/// Which page is shown.
+#[cfg(test)]
+pub(super) fn page_now(s: &State) -> usize {
+    s.menu.look.tab
+}
+
 /// Every row that does nothing here: its page, its name and why.
 #[cfg(test)]
 pub(super) fn dim_rows(s: &State) -> Vec<(String, String, &'static str)> {

@@ -956,8 +956,8 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     "stretch",
     "pause_bars",
     "cutscene_bars",
+    "cutscene_gate",
     "pace",
-    "hdr_paper_white",
     "screenshot_folder",
     "pause_idle",
     "skip_start",
@@ -1135,6 +1135,11 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
         // At once, as PANEL SHOWN and F9 do, and kept for the next start.
         crate::panels::f1::base::gpu::overlay::perf::set_size(crate::panels::f1::base::gpu::overlay::perf::Size::of(to as u32));
         tracing::info!("settings       menu: perf_overlay -> {}", name(o.values[to].1));
+        return;
+    }
+    if o.key == "cutscene_bars" {
+        // (The part keeps nothing but what is drawn now; the menu's file is read at the start.)
+        crate::engine::cutscene_bars::show(value == "1");
         return;
     }
     if o.key == "cutscene_gate" {

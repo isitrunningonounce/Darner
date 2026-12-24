@@ -64,6 +64,18 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
         press(NEXT_PAGE);
     }
 
+    // A key that goes down and up at once counts once, however long nobody looks.
+    let mut panels = crate::panels::Panels::default();
+    let mut key = |vk, down| panels.turn(Some(crate::panels::Event::Key { vk, down }), std::time::Instant::now());
+    let page = || look::page_now(state().as_ref().unwrap());
+    let before = page();
+    key(0x22, true);
+    key(0x22, false);
+    assert_eq!(page(), before + 1);
+    key(0x21, true);
+    key(0x21, false);
+    assert_eq!(page(), before);
+
     // What is chosen in it is in the settings, and in their file.
     let option = |key: &str| state().as_ref().unwrap().opts.iter().position(|o| o.def.key == key).unwrap();
     let kept = || std::fs::read_to_string(&file).unwrap();
@@ -78,10 +90,16 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     for (page, row, why) in look::dim_rows(state().as_ref().unwrap()) {
         println!("dim: {page} / {row}: {why}");
     }
-    // A row nothing answers says so and stays as it is.
-    let trainer = look::Item::Trainer(0);
-    assert!(base::ready::not_ready(state().as_ref().unwrap(), trainer).is_some());
+    // The trainer's rows are the trainer's.
+    let trainer = crate::trainer::action_index("invincible_vehicle").unwrap();
+    assert!(base::ready::not_ready(state().as_ref().unwrap(), look::Item::Trainer(trainer)).is_none());
+    trainer::set(&file, trainer, true);
+    assert!(crate::trainer::is_on(trainer));
+    trainer::set(&file, trainer, false);
 
     assert!(!press(TOGGLE) && !menu_open() && overlay::painted((output[0], output[1])).is_none());
+    // (That the menu is closed is known to the window too.)
+    key(0x21, false);
+    assert!(!crate::panels::open());
     std::fs::remove_dir_all(&folder).unwrap();
 }

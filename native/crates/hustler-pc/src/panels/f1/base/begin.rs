@@ -6,6 +6,8 @@ use std::path::Path;
 const ROWS: &[(&str, &str, &[(&str, &str)])] = &[
     ("hdr_paper_white", "LARP_HDR_PAPER_WHITE", &[]),
     ("hdr_max_nits", "LARP_HDR_MAX_NITS", &[]),
+    ("perf_overlay", "LARP_PERF_OVERLAY", &[]),
+    ("cutscene_bars", "LARP_CUTSCENE_BARS", &[]),
     ("tearing", "LARP_NO_TEARING", &[("0", "1"), ("1", "0")]),
     ("achievements", "LARP_ACHIEVEMENTS", &[]),
     ("record_guard", "LARP_RECORD_GUARD", &[]),

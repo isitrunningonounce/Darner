@@ -10,9 +10,7 @@ pub(crate) mod profiles;
 pub(crate) mod ready;
 pub(crate) mod rig;
 pub(crate) mod save_share;
-pub(crate) mod trainer;
-pub(crate) mod vehicles;
-pub(crate) mod weapons;
+pub(crate) use crate::trainer;
 pub(crate) mod zip;
 
 pub(crate) mod bindings;
