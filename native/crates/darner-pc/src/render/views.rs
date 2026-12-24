@@ -1464,6 +1464,44 @@ impl Views {
         unsafe { self.device.CopyDescriptorsSimple(count, self.seen.at(to), self.plain.at(from), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) };
     }
 
+    /// Copies the views at `from` into a run of the ring beginning at `to`, batching fragmented source ranges.
+    pub(crate) fn copy_run(&self, to: u32, from: &[u32]) {
+        if from.is_empty() {
+            return;
+        }
+        if from.len() == 1 || from.windows(2).all(|w| w[1] == w[0] + 1) {
+            self.copy(to, from[0], from.len() as u32);
+            return;
+        }
+        let mut at = 0;
+        while at < from.len() {
+            let mut dst = [D3D12_CPU_DESCRIPTOR_HANDLE { ptr: 0 }; 16];
+            let mut src = [D3D12_CPU_DESCRIPTOR_HANDLE { ptr: 0 }; 16];
+            let mut sizes = [0u32; 16];
+            let mut n = 0;
+            while at < from.len() && n < 16 {
+                let same = (1..from.len() - at).take_while(|&k| from[at + k] == from[at] + k as u32).count() + 1;
+                dst[n] = self.seen.at(to + at as u32);
+                src[n] = self.plain.at(from[at]);
+                sizes[n] = same as u32;
+                n += 1;
+                at += same;
+            }
+            // SAFETY: slots of our own heaps, the source the plain one; the arrays live for the call.
+            unsafe {
+                self.device.CopyDescriptors(
+                    n as u32,
+                    dst.as_ptr(),
+                    Some(sizes.as_ptr()),
+                    n as u32,
+                    src.as_ptr(),
+                    Some(sizes.as_ptr()),
+                    D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                );
+            }
+        }
+    }
+
     pub(crate) fn frame(&self) {
         let now = self.frame.fetch_add(1, Relaxed) + 1;
         self.places.frame();

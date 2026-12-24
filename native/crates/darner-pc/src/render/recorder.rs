@@ -2262,13 +2262,7 @@ impl Recorder {
                 return (first, shifts);
             }
             let first = self.ring_slots(run.count);
-            // Views that follow each other there too are copied in one go.
-            let mut at = 0;
-            while at < from.len() {
-                let same = (1..from.len() - at).take_while(|&k| from[at + k] == from[at] + k as u32).count() + 1;
-                r.views.copy(first + at as u32, from[at], same as u32);
-                at += same;
-            }
+            r.views.copy_run(first, &from);
             self.tally.runs += 1;
             self.copies.insert(from, first);
             self.runs.insert(key, (first, shifts));
