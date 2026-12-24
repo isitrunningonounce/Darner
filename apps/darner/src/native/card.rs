@@ -65,8 +65,19 @@ fn read(said: &str) -> Option<Result<String>> {
     })
 }
 
+/// Takes Windows' own `winmm.dll` before anybody asks for one by its name. A driver does while it is asked here, and lets go of it again: another
+/// program's beside `darner.exe` (an unlocker of frame generation) would be taken for it, and go while a thread of its own still runs in it. This
+/// process has no use for that one; the game's gets it as before.
+fn windows_own_winmm() {
+    use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+    let name: Vec<u16> = "winmm.dll".encode_utf16().chain([0]).collect();
+    // SAFETY: a name that ends in nought; one of Windows' own libraries, which stays until the process ends.
+    unsafe { LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}
+
 /// The answer, as the line [`ask`] reads.
 pub(super) fn look() -> String {
+    windows_own_winmm();
     match find() {
         Ok(card) => format!("{CAN}{card}"),
         Err(why) => format!("{CANNOT}{why}"),

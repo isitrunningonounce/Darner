@@ -168,6 +168,10 @@ extern "system" fn not_here(_provider: usize, _interface: usize, out: *mut usize
     E_NOTIMPL
 }
 
+/// Those the game does without: where one of them begins otherwise (another program's hook was there first), it stays as it is. Its own way to the
+/// console's service finds nothing, which the game takes as "not here".
+const SPARED: [usize; 1] = [0x55D_E988];
+
 /// Before any code of the game's runs. An error stops the start: a part of them ours and a part not is no state to run in.
 ///
 /// # Safety
@@ -177,7 +181,15 @@ pub(super) unsafe fn install(base: usize, of: Game) -> Result<(), String> {
     let services = services();
     for Service { rva, entry, ours } in &services {
         // SAFETY: a function of the build's, whose beginning is compared first; ours has its signature, and nothing of the game runs yet.
-        unsafe { darner_loader::replace(base + rva, entry, *ours) }.map_err(|e| format!("the service at +{rva:x}: {e}"))?;
+        if let Err(e) = unsafe { darner_loader::replace(base + rva, entry, *ours) } {
+            // SAFETY: the same function's beginning, in mapped code.
+            let is = unsafe { std::slice::from_raw_parts((base + rva) as *const u8, 16) };
+            let why = format!("the service at +{rva:x}: {e} (it begins {is:02x?})");
+            if !SPARED.contains(rva) {
+                return Err(why);
+            }
+            tracing::warn!("{why}; the game goes without it: its own photos are not kept");
+        }
     }
     BASE.store(base, Relaxed);
     let Game { id, saves, storage, .. } = game();
@@ -195,6 +207,7 @@ mod tests {
         let places: BTreeSet<usize> = services.iter().map(|service| service.rva).collect();
         assert_eq!(places.len(), services.len());
         assert!(services.iter().all(|service| service.entry.len() >= 5 && service.ours != 0));
+        assert!(SPARED.iter().all(|rva| places.contains(rva)));
     }
 
     /// `HUSTLER_TEST_PROGRAM=<the game's exe>`: each begins as the table says, and is a function's beginning.
