@@ -1879,6 +1879,7 @@
         "bench.run.restarting": "基準測試 • 正在重新啟動到 Benchmark 設定檔",
         "bench.run.restarting_back": "遊戲現在會重新啟動回到你的設定檔。這是正常的，不是當機。",
         "bench.run.settle": "基準測試 • 正在等待著色器完成",
+        "bench.run.stopped": "基準測試已停止：{0}。你的存檔和設定沒有改變。",
         "bench.run.warming": "熱身中",
         "bench.run.world": "基準測試 • 世界已載入，角色正在起身",
         "bench.step.density": "行人與交通",

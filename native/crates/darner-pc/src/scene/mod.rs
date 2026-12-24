@@ -362,6 +362,11 @@ impl Scene {
         Scene { steps, next: 0, doing: Doing::World(0), ready: 0, shots, pictures, ms, hold: Hold::default(), went: false, place: None, clock: None, strayed: false, returns: false, touched, theirs: false, bench: None }
     }
 
+    /// How many steps have begun; nought before the world is there.
+    fn begun(&self) -> usize {
+        if matches!(self.doing, Doing::World(_)) { 0 } else { self.next }
+    }
+
     /// The scene is over, and nobody plays.
     fn may_end(&self) -> bool {
         matches!(self.doing, Doing::Done) && (self.touched)().is_none_or(|ago| ago >= STAYS)
@@ -581,9 +586,15 @@ fn tick(frame: u32, ped_exists: bool, world: &dyn World) {
         let Some(scene) = scene.as_mut() else { return };
         match scene.tick(frame, ped_exists, world) {
             Some(End::Done) => tracing::info!("scene: finished"),
-            Some(End::Lost(why)) => tracing::error!("scene: lost: {why}"),
+            Some(End::Lost(why)) => {
+                tracing::error!("scene: lost: {why}");
+                if bench::runs() {
+                    return bench::stopped(&why);
+                }
+            }
             None => {}
         }
+        bench::has_begun(scene.begun());
         scene.may_end()
     };
     if may_end && QUIT.swap(false, Ordering::Relaxed) {
@@ -630,6 +641,18 @@ fn quits(end: Option<&str>) -> bool {
 /// for, the file is not a scene). Without it nothing at all is done. Call
 /// before the title runs.
 pub fn install(base: usize, info: &darner_pe::ImageInfo, fallback: &Path) {
+    let begun = begin(base, info, fallback);
+    // (F1's benchmark is started for nothing else: without its scene the game would stand there, with the player's keys kept from it.)
+    match begun {
+        Ok(()) if bench::runs() => bench::watch(),
+        Ok(()) => {}
+        Err(why) if bench::runs() => bench::stopped(&why),
+        Err(_) => {}
+    }
+}
+
+/// An error: the log has it, and there is no scene.
+fn begin(base: usize, info: &darner_pe::ImageInfo, fallback: &Path) -> Result<(), String> {
     let bench = fallback.parent().and_then(bench::asked);
     let (file, steps, bench) = match bench {
         Some(Ok(bench)) => {
@@ -639,11 +662,11 @@ pub fn install(base: usize, info: &darner_pe::ImageInfo, fallback: &Path) {
         }
         Some(Err(why)) => {
             tracing::error!("scene: no benchmark: {why}");
-            return;
+            return Err(why);
         }
         None => {
             let Some(file) = std::env::var_os("DARNER_SCENE").filter(|v| !v.is_empty()).map(PathBuf::from) else {
-                return;
+                return Ok(());
             };
             let steps = read(&file);
             (file, steps, None)
@@ -653,13 +676,13 @@ pub fn install(base: usize, info: &darner_pe::ImageInfo, fallback: &Path) {
         Ok(steps) => steps,
         Err(why) => {
             tracing::error!("scene: not run: {}: {why}", file.display());
-            return;
+            return Err(why);
         }
     };
     let camera = || if steps.iter().any(|s| matches!(s, Step::Camera(Some(_)))) { camera::install(base, info.size_of_image as usize) } else { Ok(()) };
     if let Err(why) = natives::install(crate::title::BUILD, base, info).and_then(|()| camera()) {
         tracing::error!("scene: refused, not run: {why}");
-        return;
+        return Err(why);
     }
     let shots = shots_folder(std::env::var_os("DARNER_SCENE_SHOTS"), std::env::var_os("DARNER_LOG_FILE"), fallback);
     if let Err(why) = std::fs::create_dir_all(&shots) {
@@ -678,6 +701,7 @@ pub fn install(base: usize, info: &darner_pe::ImageInfo, fallback: &Path) {
     let mut scene = Scene::new(steps, &shots, Box::new(Screen), process_ms, darner_input::untouched_for);
     scene.bench = bench;
     *SCENE.lock().unwrap_or_else(|e| e.into_inner()) = Some(scene);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -849,6 +873,7 @@ mod tests {
         for frame in 0..up - 2 {
             assert_eq!(scene.tick(frame, true, &world), None);
         }
+        assert_eq!(scene.begun(), 0, "no step before the world");
         // The ped going away restarts its readiness, not the scene.
         assert_eq!(scene.tick(0, false, &world), None);
         for frame in 0..READY_TICKS - 1 {
@@ -856,6 +881,7 @@ mod tests {
         }
         assert!(world.did.borrow().is_empty());
         assert_eq!(scene.tick(0, true, &world), Some(End::Done));
+        assert_eq!(scene.begun(), 1);
         assert_eq!(*world.did.borrow(), ["clock 7:0"]);
     }
 

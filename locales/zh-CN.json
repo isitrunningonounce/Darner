@@ -1880,6 +1880,7 @@
         "bench.run.restarting": "基准测试 • 正在重启到 Benchmark 配置",
         "bench.run.restarting_back": "游戏现在会重启回到你的配置。这是正常的，不是崩溃。",
         "bench.run.settle": "基准测试 • 正在等待着色器完成",
+        "bench.run.stopped": "基准测试已停止：{0}。你的存档和设置没有改变。",
         "bench.run.warming": "热身中",
         "bench.run.world": "基准测试 • 世界已加载，角色正在起身",
         "bench.step.density": "行人与交通",

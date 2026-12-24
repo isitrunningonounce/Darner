@@ -72,12 +72,10 @@ pub(super) fn tick(s: &mut State, fresh_keys: &[u8], _: u32) -> bool {
     static BEGUN: AtomicBool = AtomicBool::new(false);
     let first = !BEGUN.swap(true, Relaxed);
     if bench::runs() {
-        const ESC: u8 = 0x1b;
-        const F1: u8 = 0x70;
         if first {
             crate::panels::notice("Benchmark", tr("bench.run.loading").to_owned());
         }
-        if fresh_keys.iter().any(|key| [ESC, F1].contains(key)) {
+        if ends_it(fresh_keys) {
             bench::cancel();
         }
         return true;
@@ -86,6 +84,22 @@ pub(super) fn tick(s: &mut State, fresh_keys: &[u8], _: u32) -> bool {
         take(s);
     }
     false
+}
+
+/// Whether the player wants the run to end: keys that were not held before.
+fn ends_it(keys: &[u8]) -> bool {
+    const ESC: u8 = 0x1b;
+    const F1: u8 = 0x70;
+    keys.iter().any(|key| [ESC, F1].contains(key))
+}
+
+/// What the player is told of a run that did not get to its end.
+fn told(cut: &bench::Cut) -> String {
+    match cut {
+        bench::Cut::Cancelled => tr("bench.run.cancelled").to_owned(),
+        bench::Cut::NoWorld => tr("bench.run.no_world").to_owned(),
+        bench::Cut::Stopped(why) => fmt("bench.run.stopped", &[why]),
+    }
 }
 
 /// A line's measure: `<fps> fps, 99 of 100 frames within <ms> ms, the longest <ms> ms`.
@@ -129,8 +143,8 @@ fn take(s: &mut State) {
     }
     let Some(mut job) = Job::parse(&text) else { return };
     let found = bench::results();
-    if found.as_deref() == Some(bench::CANCELLED) {
-        return say(s, tr("bench.run.cancelled").to_owned());
+    if let Some(cut) = found.as_deref().and_then(bench::cut) {
+        return say(s, told(&cut));
     }
     record(&mut job, found.as_deref().unwrap_or_default());
     let name = job.name();
@@ -217,4 +231,16 @@ fn results_text(job: &Job, picks: &[usize], m: &Measure, slot: Option<usize>, sa
         rows.push(format!("{}\t{text}", step.label));
     }
     rows.join("\n") + "\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_player_hears_why_a_run_ended() {
+        let said = told(&bench::Cut::Stopped("go stop1: never started".into()));
+        assert!(said.contains("go stop1: never started"), "{said}");
+        assert_ne!(told(&bench::Cut::NoWorld), told(&bench::Cut::Cancelled));
+    }
 }

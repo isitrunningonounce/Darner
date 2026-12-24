@@ -1880,6 +1880,7 @@
         "bench.run.restarting": "Benchmark • Neustart ins Benchmark-Profil",
         "bench.run.restarting_back": "Das Spiel startet jetzt in dein Profil neu. Das ist normal, kein Absturz.",
         "bench.run.settle": "Benchmark • Warten, bis die Shader fertig sind",
+        "bench.run.stopped": "Benchmark gestoppt: {0}. Deine Spielstände und Einstellungen sind unverändert.",
         "bench.run.warming": "Aufwärmen",
         "bench.run.world": "Benchmark • Welt geladen, Figur steht auf",
         "bench.step.density": "Passanten und Verkehr",

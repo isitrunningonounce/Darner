@@ -1876,6 +1876,7 @@
         "bench.run.restarting": "Benchmark • Restart do profilu Benchmark",
         "bench.run.restarting_back": "Hra se teď restartuje do tvého profilu. To je normální, není to pád.",
         "bench.run.settle": "Benchmark • Čeká se na dokončení shaderů",
+        "bench.run.stopped": "Benchmark zastaven: {0}. Tvoje uložené pozice a nastavení zůstaly beze změny.",
         "bench.run.warming": "zahřívání",
         "bench.run.world": "Benchmark • Svět načten, postava vstává",
         "bench.step.density": "Chodci a doprava",
