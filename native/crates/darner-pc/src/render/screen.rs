@@ -143,11 +143,12 @@ impl Screen {
     /// # Safety
     /// So many of them are at `first`, as the engine describes them. What draws them was given to the queue.
     pub(crate) unsafe fn show(&self, count: u32, first: *const Plane) {
+        // (From before the lock on: the thread that shows generated pictures may have it.)
+        let began = Instant::now();
         let mut s = lock(&self.0);
         if s.lost || count == 0 || first.is_null() {
             return;
         }
-        let began = Instant::now();
         // SAFETY: the caller's.
         let done = s.show(unsafe { std::slice::from_raw_parts(first, count as usize) });
         s.has_pacer(&self.0);
