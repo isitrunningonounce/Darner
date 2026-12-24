@@ -50,6 +50,7 @@ pub(crate) mod rr;
 pub mod values;
 pub(crate) mod decode;
 mod ends;
+mod even;
 pub(crate) mod engine;
 mod fast;
 mod field;

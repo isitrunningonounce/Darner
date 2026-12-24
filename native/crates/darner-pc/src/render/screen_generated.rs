@@ -7,6 +7,7 @@ use std::sync::{Condvar, Weak};
 use std::time::Duration;
 
 use super::super::dlssg::{Feature, For, Work};
+use super::super::even::Even;
 use super::super::generate::{self, Generator, Lie, One, View};
 use super::super::warp;
 use super::*;
@@ -51,6 +52,8 @@ pub(super) struct Generated {
     wake: Arc<Condvar>,
     paced: bool,
     made: u64,
+    /// The times of what is shown; none inside: they are not to be had.
+    even: Option<Option<Even>>,
     /// The picture as neural rendering made it, of a frame that came to nothing here afterwards: it is shown as it is, and that works on it once.
     pub(super) worked: Option<(ID3D12Resource, DXGI_FORMAT)>,
 }
@@ -189,6 +192,9 @@ impl State {
         self.generated.pace.frame(now);
         // (Whatever ends this early leaves the next frame without one before it.)
         let earlier = self.generated.earlier.take();
+        if earlier.is_none() && let Some(Some(even)) = &mut self.generated.even {
+            even.anew();
+        }
         let Some((inputs, view)) = generate::take().filter(|_| !plain).and_then(|i| i.view.map(|view| (i, view))) else { return Ok(false) };
         let made_for = For { size: of.size, format: of.format, render: inputs.said.render };
         if self.generated.refused == Some(made_for) {
@@ -323,6 +329,12 @@ impl State {
                 }
             }
             barrier(&list, buffer, Use::Target, Use::Shown);
+        }
+        // SAFETY: a plain query.
+        let (until, done) = (self.air.n + 1, unsafe { self.air.fence.GetCompletedValue() });
+        let even = self.generated.even.get_or_insert_with(|| Even::new(&self.device, &self.queue).inspect_err(|e| tracing::warn!("frame generation: no times of its pictures: {e}")).ok());
+        if let Some(even) = even {
+            even.mark(&list, until, done);
         }
         self.air.all[n].keeps.push(Box::new(pictures.clone()));
         self.air.fly(n, &self.queue)?;
