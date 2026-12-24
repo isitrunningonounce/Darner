@@ -246,6 +246,43 @@ unsafe extern "system" fn output_step(group: usize) -> usize {
     unsafe { std::mem::transmute::<usize, unsafe extern "system" fn(usize) -> usize>(original)(group) }
 }
 
+/// What came of the game's haptic sounds, for the log: a pad says nothing of what it plays, and it plays none while its motors turn.
+#[derive(Default)]
+struct Heard {
+    frames: u32,
+    /// Those with anything to feel, and those of them that came while a motor was to turn.
+    felt: u32,
+    under_motors: u32,
+    peak: f32,
+}
+
+impl Heard {
+    /// So many of the mixer's frames to a line: two minutes.
+    const LINE: u32 = 120 * RATE / FRAME as u32;
+
+    /// What to say, when it is time.
+    fn note(&mut self, left: &[f32], right: &[f32], motors: impl FnOnce() -> bool) -> Option<String> {
+        let peak = left.iter().chain(right).fold(0.0f32, |most, v| most.max(v.abs()));
+        self.frames += 1;
+        if peak > 0.001 {
+            self.felt += 1;
+            self.under_motors += u32::from(motors());
+            self.peak = self.peak.max(peak);
+        }
+        if self.frames < Self::LINE && !(self.felt == 1 && peak > 0.001) {
+            return None;
+        }
+        let said = format!(
+            "haptics: of {} frames of the game's haptic sound {} had something to feel (loudest {:.3}), {} of those while the motors turned, which silences it",
+            self.frames, self.felt, self.peak, self.under_motors
+        );
+        if self.frames >= Self::LINE {
+            *self = Self::default();
+        }
+        Some(said)
+    }
+}
+
 /// Copies the group's frame into the ring.
 ///
 /// # Safety
@@ -269,6 +306,12 @@ unsafe fn take(group: usize, feedback: crate::Feedback) {
             && feedback.allows()
         {
             ring.push(left, right);
+        }
+        static HEARD: Mutex<Option<Heard>> = Mutex::new(None);
+        let mut heard = HEARD.lock().unwrap_or_else(|e| e.into_inner());
+        let turning = || crate::rumble::wanted_speeds() != (0, 0);
+        if let Some(said) = heard.get_or_insert_default().note(left, right, turning) {
+            tracing::info!("{said}");
         }
     }
 }
@@ -827,6 +870,16 @@ mod tests {
         assert_eq!(resumed.motors(10, 20).speeds(), (10, 20));
         playstation::keep(resumed, active);
         assert_eq!(playstation::triggers(), active);
+    }
+
+    #[test]
+    fn the_log_says_once_that_there_is_something_to_feel_and_then_every_two_minutes() {
+        let (mut heard, quiet, loud) = (super::Heard::default(), [0.0f32; 4], [0.0, -0.5, 0.25, 0.0]);
+        assert_eq!(heard.note(&quiet, &quiet, || true), None);
+        assert!(heard.note(&quiet, &loud, || true).unwrap().contains("of 2 frames of the game's haptic sound 1 had something to feel (loudest 0.500), 1 of those"));
+        assert_eq!(heard.note(&loud, &loud, || false), None);
+        let lines: Vec<_> = (0..super::Heard::LINE).filter_map(|_| heard.note(&quiet, &quiet, || true)).collect();
+        assert!(lines.len() == 1 && lines[0].contains(" 2 had something") && lines[0].contains(" 1 of those"), "{lines:?}");
     }
 
     #[test]
