@@ -44,7 +44,8 @@ use super::space::{Space, Wants};
 use super::targets::Targets;
 use super::textures::{Shape, Tex, Textures};
 use super::work;
-use super::views::{BLOCK, Blocks, Mapped, NULL, SYSTEM, TITLE, Views, WORDS, short_word};
+use super::decode::BufferView;
+use super::views::{BLOCK, Blocks, Mapped, NULL, RawView, SYSTEM, TITLE, Views, WORDS, short_word};
 use crate::d3d::err;
 use crate::title::get;
 
@@ -603,6 +604,8 @@ pub(crate) struct Recorder {
     ring: (u64, u32),
     /// What builds of structures work in.
     bench: Option<structures::Bench>,
+    /// A draw's own buffer view decoded by [`Self::look_up`], for [`Self::slot_of`] to write without decoding the record again.
+    last_view: Option<(u64, BufferView)>,
 }
 
 /// Reads a `T` of the context.
@@ -667,6 +670,7 @@ impl Recorder {
             piece: (0, PIECE),
             ring: (0, BLOCK),
             bench: None,
+            last_view: None,
         })
     }
 
@@ -1781,7 +1785,15 @@ impl Recorder {
         let bytes = match constants {
             Some((address, size)) => Some((address, u64::from(size))),
             // SAFETY: as above.
-            None => unsafe { r.views.raw_bytes(record) },
+            None => match unsafe { r.views.raw_view(record) } {
+                RawView::Buffer(v) => {
+                    let raw = (v.form == super::decode::Form::Raw && !v.unordered)
+                        .then(|| (v.address + u64::from(v.shift), v.bytes() - u64::from(v.shift)));
+                    self.last_view = Some((record, v));
+                    raw
+                }
+                RawView::Other => unsafe { r.views.raw_bytes(record) },
+            },
         };
         match bytes {
             Some((address, len)) => {
@@ -1812,6 +1824,7 @@ impl Recorder {
 
     /// The slot with the view of an entry, made now if it is a draw's own.
     unsafe fn slot_of(&mut self, n: usize, i: usize, entry: u32) -> u32 {
+        self.last_view = None;
         // SAFETY: the caller's.
         let c = unsafe { self.cell(n, i, entry) };
         if c.slot != NONE {
@@ -1826,7 +1839,13 @@ impl Recorder {
                     self.r.views.copied(slot, va, size);
                 }
                 None => {
-                    self.r.views.transient(slot, c.record);
+                    if let Some((record, v)) = self.last_view.take()
+                        && record == c.record
+                    {
+                        self.r.views.buffer_ring(slot, &v);
+                    } else {
+                        self.r.views.transient(slot, c.record);
+                    }
                 }
             }
         }
