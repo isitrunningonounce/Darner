@@ -350,6 +350,7 @@ impl Submission {
                     if let Some(clock) = clock::running() {
                         clock.landed(card.kind, *pair, marks);
                     }
+                    super::work::landed(card.kind, *pair);
                     self.give_back(*pair);
                 }
                 for &(address, value) in &l.notes {

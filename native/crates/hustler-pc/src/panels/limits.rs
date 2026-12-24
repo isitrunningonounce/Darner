@@ -30,6 +30,8 @@ impl Also {
 fn causes(f: &Figures, also: &Also) -> Vec<(String, &'static str)> {
     /// The card counts as busy all the time from here on (percent).
     const BUSY: f32 = 93.0;
+    /// From here on a frame is hardly longer than the card's work in it.
+    const NEARLY: f32 = 80.0;
     let mut all = Vec::new();
     let Some(frame) = f.frame.filter(|&ms| ms > 0.0) else { return all };
     if let Some(left) = also.promise.filter(|&left| left < 2 << 30) {
@@ -42,6 +44,9 @@ fn causes(f: &Figures, also: &Also) -> Vec<(String, &'static str)> {
     match (most, f.card) {
         (Some(most), _) => all.push((format!("The limit of {most} frames a second"), "Set a higher limit")),
         (None, Some(busy)) if busy >= BUSY => all.push((format!("The graphics card, busy {busy:.0}%"), "A lower render size or upscaler mode, or less ray tracing")),
+        (None, Some(busy)) if busy >= NEARLY => {
+            all.push((format!("The graphics card and the processor: the card is busy {busy:.0}%"), "A lower render size helps a little, frame generation more"));
+        }
         (None, Some(busy)) if f.waiting == 0 => {
             all.push((format!("The processor: the card is busy only {busy:.0}%"), "Frame generation, or fewer programs beside the game; a lower render size will not help"));
         }
@@ -92,6 +97,7 @@ mod tests {
         let f = Figures { frame: Some(20.0), card: Some(98.0), ..Figures::default() };
         assert!(first(&f, &Also::default()).starts_with("The graphics card"));
         assert!(first(&Figures { card: Some(60.0), ..f.clone() }, &Also::default()).starts_with("The processor"));
+        assert!(first(&Figures { card: Some(88.0), ..f.clone() }, &Also::default()).starts_with("The graphics card and the processor"));
         assert!(first(&f, &Also { most: Some(50), ..Also::default() }).starts_with("The limit of 50"));
         assert!(first(&f, &Also { most: Some(60), ..Also::default() }).starts_with("The graphics card"));
         assert!(first(&f, &Also { promise: Some(1 << 30), ..Also::default() }).starts_with("Windows has only 1.0 GB"));

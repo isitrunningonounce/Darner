@@ -43,6 +43,7 @@ use super::slow;
 use super::space::{Space, Wants};
 use super::targets::Targets;
 use super::textures::{Shape, Tex, Textures};
+use super::work;
 use super::views::{BLOCK, Blocks, Mapped, NULL, SYSTEM, TITLE, Views, WORDS, short_word};
 use crate::d3d::err;
 use crate::title::get;
@@ -765,6 +766,7 @@ impl Recorder {
                 open.name = self.number;
                 // SAFETY: a fresh list of ours; heaps that live as long as we do.
                 unsafe { open.list.SetDescriptorHeaps(&r.views.heaps()) };
+                work::begins(&open);
                 self.open = Some(open);
             }
             Err(why) => {
@@ -821,6 +823,7 @@ impl Recorder {
             if let Some(clock) = clock::running() {
                 clock.close(&mut open);
             }
+            work::ends(&open);
             // SAFETY: a list of ours, recorded on this thread.
             if let Err(e) = unsafe { open.list.Close() } {
                 r.why(&format!("a list that does not close: {e}"));

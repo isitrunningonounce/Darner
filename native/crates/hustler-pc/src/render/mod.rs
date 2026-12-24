@@ -111,6 +111,7 @@ mod trial;
 mod turns;
 pub(crate) mod views;
 pub(crate) mod warp;
+mod work;
 #[cfg(test)]
 pub(crate) mod testgpu;
 #[cfg(test)]
@@ -196,9 +197,9 @@ pub(crate) fn card_name() -> Option<String> {
     figures::card_name()
 }
 
-/// How busy the card is, in percent, if its driver says so.
+/// How busy the card is, in percent, by its driver's word and by the time of our own lists ([`work`]).
 pub(crate) fn card_busy() -> Option<f32> {
-    driver_profile::busy()
+    work::busier(driver_profile::busy(), work::share())
 }
 
 /// Where so many bytes of the game's files go that somebody wants at this address.

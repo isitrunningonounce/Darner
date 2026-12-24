@@ -948,6 +948,7 @@ extern "system" fn frame_ends() -> u64 {
         if let Some(clock) = clock::running() {
             clock.frame();
         }
+        super::work::frame();
         s.forgotten();
         if s.frame_end.says() {
             let began = std::time::Instant::now();
