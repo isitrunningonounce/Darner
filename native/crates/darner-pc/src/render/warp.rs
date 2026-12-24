@@ -426,7 +426,7 @@ struct Made {
 #[derive(Clone)]
 pub(super) struct Field {
     pub(super) texture: ID3D12Resource,
-    size: [u32; 2],
+    pub(super) size: [u32; 2],
 }
 
 const EDGES: &[u8] = include_bytes!("../../shaders/warp_edges.dxil");
@@ -470,6 +470,9 @@ pub(super) struct Picture<'a> {
 /// What a list needs until it has run.
 pub(super) type Keeps = Vec<Box<dyn Any + Send>>;
 
+/// So many fields go round between Frame Warp and Streamline.
+const GIVEN: usize = 3;
+
 /// The present's.
 #[derive(Default)]
 pub(super) struct Warp {
@@ -477,6 +480,8 @@ pub(super) struct Warp {
     fields: Option<Pass>,
     made: Option<Arc<Made>>,
     field: Option<Field>,
+    /// The fields of the last presents, which Streamline reads in its own time.
+    given: std::collections::VecDeque<Field>,
     /// The picture that is shown instead of the engine's.
     shown: Option<(ID3D12Resource, [u32; 2], DXGI_FORMAT)>,
     /// With mirrored edges it failed; it goes on without.
@@ -511,6 +516,12 @@ impl Warp {
             return None;
         };
         let to = foretold(&view, inputs.consumed, inputs.said.reset, false)?;
+        let texture = self.another(device, picture, keeps)?;
+        self.turned(device, list, picture, &inputs, &view, &to, &texture, keeps).then_some(texture)
+    }
+
+    /// Ours that is shown in `picture`'s place.
+    fn another(&mut self, device: &ID3D12Device, picture: Picture, keeps: &mut Keeps) -> Option<ID3D12Resource> {
         let shown = match self.shown.take().filter(|s| (s.1, s.2) == (picture.size, picture.format)) {
             Some(shown) => shown,
             None => match generate::texture(device, &generate::plain(picture.size, picture.format, D3D12_RESOURCE_FLAG_NONE)) {
@@ -524,7 +535,43 @@ impl Warp {
         let texture = shown.0.clone();
         keeps.push(Box::new(texture.clone()));
         self.shown = Some(shown);
-        self.turned(device, list, picture, &inputs, &view, &to, &texture, keeps).then_some(texture)
+        Some(texture)
+    }
+
+    /// The same for a picture Streamline makes others of, about the eye: with what Streamline has to be told of the turn. `window`: the size of its buffers,
+    /// which the picture has to fill.
+    pub(super) fn before_streamline(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList7,
+        picture: Picture,
+        inputs: Option<&Inputs>,
+        window: [u32; 2],
+        keeps: &mut Keeps,
+    ) -> Option<(ID3D12Resource, Field)> {
+        if !wanted() || !tuning().generated || !tuning().field || picture.size != window {
+            self.aside();
+            return None;
+        }
+        let Some((inputs, view)) = inputs.and_then(|i| i.view.as_ref().map(|view| (i, view))) else {
+            pose().missed_present();
+            note(Now::NoFrame);
+            return None;
+        };
+        let to = foretold(view, inputs.consumed, inputs.said.reset, true)?;
+        let texture = self.another(device, picture, keeps)?;
+        // (Not into one that Streamline may still read.)
+        self.field = if self.given.len() >= GIVEN { self.given.pop_front() } else { None };
+        let field = match self.said(device, list, picture.size, view, &to) {
+            Ok(field) => field,
+            Err(why) => {
+                give_up(&why);
+                return None;
+            }
+        };
+        keeps.push(Box::new(field.clone()));
+        self.given.push_back(field.clone());
+        self.turned(device, list, picture, inputs, view, &to, &texture, keeps).then_some((texture, field))
     }
 
     /// The picture generated ones are to be made of, ours, turned in its place: what DLSS has to be told of it, if anything.

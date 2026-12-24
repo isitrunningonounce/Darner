@@ -129,14 +129,17 @@ fn a_frames_constants_are_those_of_our_own_way() {
 
 #[test]
 fn a_frames_tags_name_their_parts_and_clear_what_is_gone() {
-    let mut resources = [16usize, 32, 48].map(|p| abi::Resource::texture(p as *mut c_void, HOME));
+    let mut resources = [16usize, 32, 48, 64].map(|p| abi::Resource::texture(p as *mut c_void, HOME));
     let sizes = [[1280, 720], [1280, 720], [2560, 1440]];
     let of = |all: &[abi::ResourceTag]| all.iter().map(|t| (t.kind, t.extent.width, t.resource.is_null(), t.lifecycle)).collect::<Vec<_>>();
     let until = abi::VALID_UNTIL_PRESENT;
     let two = [(abi::BUFFER_DEPTH, 1280, false, until), (abi::BUFFER_MOTION_VECTORS, 1280, false, until)];
-    assert_eq!(of(&tags(&mut resources, sizes, false, false)), two);
-    assert_eq!(of(&tags(&mut resources, sizes, true, false))[2], (abi::BUFFER_HUDLESS_COLOR, 2560, false, until));
-    assert_eq!(of(&tags(&mut resources, sizes, false, true))[2], (abi::BUFFER_HUDLESS_COLOR, 2560, true, until));
+    assert_eq!(of(&tags(&mut resources, sizes, (false, None), (false, false))), two);
+    assert_eq!(of(&tags(&mut resources, sizes, (true, None), (false, false)))[2], (abi::BUFFER_HUDLESS_COLOR, 2560, false, until));
+    assert_eq!(of(&tags(&mut resources, sizes, (false, None), (true, false)))[2], (abi::BUFFER_HUDLESS_COLOR, 2560, true, until));
+    let field = abi::BUFFER_BIDIRECTIONAL_DISTORTION_FIELD;
+    assert_eq!(of(&tags(&mut resources, sizes, (false, Some([1280, 720])), (false, false)))[2], (field, 1280, false, until));
+    assert_eq!(of(&tags(&mut resources, sizes, (true, None), (true, true)))[3], (field, 2560, true, until));
     assert_eq!(HOME, D3D12_RESOURCE_STATE_COMMON.0 as u32);
 }
 

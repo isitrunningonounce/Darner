@@ -94,7 +94,7 @@ fn stays_out(s: &Start) -> Option<&'static str> {
         (auto && without, "DLSS frame generation needs an RTX 40 or 50"),
         (auto && s.card == Arch::Other, "this card is not known to have DLSS frame generation"),
         (auto && s.card == Arch::Ada && s.unlocker, "more than 2x on an RTX 40 does not work through Streamline"),
-        (auto && s.warp, "Frame Warp is on, which does not work with Streamline here"),
+        (auto && s.warp, "Frame Warp is on, which goes with Streamline only where that is chosen by name"),
         (auto && s.unfinished, "the last start with Streamline ended early. Choose Streamline by name to try it again"),
     ]
     .into_iter()
@@ -646,7 +646,7 @@ fn in_foreground() -> bool {
 }
 
 /// What was tagged for a present.
-type Tagged = (Arc<Copies>, Option<ID3D12Resource>);
+type Tagged = (Arc<Copies>, Option<ID3D12Resource>, Option<super::warp::Field>);
 /// The sizes of the drawn picture, of the movements and of the window's buffers.
 type Sizes = [[u32; 2]; 3];
 
@@ -661,6 +661,8 @@ struct State {
     /// The frame before, if it was generated from.
     earlier: Option<(View, Sizes)>,
     plain_tagged: bool,
+    /// The last frame that was tagged was a turned one.
+    field_tagged: bool,
     kept: Vec<Tagged>,
     /// Frames one after the other that should have had pictures.
     troubles: u32,
@@ -678,6 +680,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     retained: false,
     earlier: None,
     plain_tagged: false,
+    field_tagged: false,
     kept: Vec::new(),
     troubles: 0,
     presents: 0,
@@ -694,6 +697,8 @@ pub(super) struct Shows<'a> {
     pub(super) inputs: Option<&'a Inputs>,
     /// What the window's buffer has without the interface and the panels, if anything lies over it.
     pub(super) plain: Option<&'a ID3D12Resource>,
+    /// How Frame Warp turned the picture, if it did.
+    pub(super) field: Option<&'a super::warp::Field>,
     /// The picture takes up the whole buffer.
     pub(super) whole: bool,
 }
@@ -734,14 +739,18 @@ fn constants(said: &Said, view: &View, earlier: Option<&View>) -> abi::Constants
     }
 }
 
-/// The tags of a frame: `resources` are its depth, its movements and the picture without the interface (null: none; it is named at all if the frame
-/// before had one, so that that one does not stay).
-fn tags(resources: &mut [abi::Resource; 3], [render, vectors, size]: Sizes, plain: bool, plain_before: bool) -> Vec<abi::ResourceTag> {
+/// The tags of a frame: `resources` are its depth, its movements, the picture without the interface and the field of Frame Warp's turn. `now` has the last
+/// two (the field with its size); one there is none of is named at all if the frame `before` had one, so that that one does not stay.
+fn tags(resources: &mut [abi::Resource; 4], [render, vectors, size]: Sizes, now: (bool, Option<[u32; 2]>), before: (bool, bool)) -> Vec<abi::ResourceTag> {
     let tag = |resource: *mut abi::Resource, kind, size| abi::ResourceTag::new(resource, kind, abi::VALID_UNTIL_PRESENT, abi::Extent::sized(size));
-    let [depth, movements, picture] = resources;
+    let [depth, movements, picture, field] = resources;
     let mut all = vec![tag(depth, abi::BUFFER_DEPTH, render), tag(movements, abi::BUFFER_MOTION_VECTORS, vectors)];
-    if plain || plain_before {
-        all.push(tag(if plain { picture } else { std::ptr::null_mut() }, abi::BUFFER_HUDLESS_COLOR, size));
+    if now.0 || before.0 {
+        all.push(tag(if now.0 { picture } else { std::ptr::null_mut() }, abi::BUFFER_HUDLESS_COLOR, size));
+    }
+    if now.1.is_some() || before.1 {
+        let field = if now.1.is_some() { field } else { std::ptr::null_mut() };
+        all.push(tag(field, abi::BUFFER_BIDIRECTIONAL_DISTORTION_FIELD, now.1.unwrap_or(size)));
     }
     all
 }
@@ -777,7 +786,7 @@ pub(super) fn before_present(shows: &Shows) {
         return;
     };
     let sizes = [inputs.said.render, inputs.said.vectors_size, shows.size];
-    s.kept.push((inputs.copies.clone(), shows.plain.cloned()));
+    s.kept.push((inputs.copies.clone(), shows.plain.cloned(), shows.field.cloned()));
     let over = s.kept.len().saturating_sub(KEPT);
     s.kept.drain(..over);
     let said = (|| {
@@ -794,11 +803,17 @@ pub(super) fn before_present(shows: &Shows) {
         // SAFETY: the frame's number, and a description that lives for the call.
         well(unsafe { (sl.set_constants)(&constants, token, &viewport) }, "slSetConstants")?;
         let picture = shows.plain.map_or(std::ptr::null_mut(), |p| p.as_raw());
-        let mut resources = [inputs.copies.depth.as_raw(), inputs.copies.vectors.as_raw(), picture].map(|r| abi::Resource::texture(r, HOME));
-        let tags = tags(&mut resources, sizes, shows.plain.is_some(), s.plain_tagged);
+        let turned = shows.field.map_or(std::ptr::null_mut(), |f| f.texture.as_raw());
+        let mut resources = [inputs.copies.depth.as_raw(), inputs.copies.vectors.as_raw(), picture, turned].map(|r| abi::Resource::texture(r, HOME));
+        let tags = tags(&mut resources, sizes, (shows.plain.is_some(), shows.field.map(|f| f.size)), (s.plain_tagged, s.field_tagged));
         // SAFETY: textures of ours, at home, kept for some presents; what writes them went to the card before.
         well(unsafe { (sl.set_tag_for_frame)(token, &viewport, tags.as_ptr(), tags.len() as u32, std::ptr::null_mut()) }, "slSetTagForFrame")?;
         s.plain_tagged = shows.plain.is_some();
+        s.field_tagged = shows.field.is_some();
+        if s.field_tagged {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| tracing::info!("Streamline: the first picture Frame Warp turned is tagged"));
+        }
         if s.with == 0 {
             tracing::info!(
                 "Streamline: the first frame is tagged: drawn {:?}, movements {:?}, window {:?}, interface {}; jitter {:?}, scale {:?}, near {}, far {}, angle {}, inverted {}",

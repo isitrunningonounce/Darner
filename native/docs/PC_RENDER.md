@@ -679,7 +679,7 @@ markers go through it, and Reflex is on while it generates, whatever the setting
 What fails at the start leaves all of it to ours. A failed present, buffers that are refused, or 60 frames one after the other that should have had pictures and
 got none, do so while the game runs: the window's buffers are made anew without it. A start that does not come to its 60th present, or to 60 frames with
 pictures, is counted in `streamline-tries.txt` beside the pipelines; after two before its first pictures, or one at them, automatic is ours until `streamline` is chosen by name and goes well (the player's own end is none).
-Frame Warp stands aside while it generates. If there is black beside the picture in the window, it gives up as above: it takes depth and movements to fill
+Frame Warp turns the picture first and names its field (a tag as well) where Streamline was chosen by name; with automatic, Frame Warp has ours. If there is black beside the picture in the window, it gives up as above: it takes depth and movements to fill
 the window. The log says `Streamline:` for all of this, and has a line with the other figures.
 
 ### Neural rendering
@@ -924,6 +924,8 @@ Tested for FSR: what the library is given, and, where `DARNER_FSR_PATH` names a 
 `warp.rs`, for `frame_warp = on` (`DARNER_FRAME_WARP=1`), on cards that have DLSS. Right before a picture is shown it is turned to where the camera looks by
 then. The player's own `nvngx_latewarp.dll`, version 310, does it; it is looked for where DLSS's libraries are.
 
+* Whether the player looks through the camera is known from the game's own look function, whoever turns it: `mouselook.rs` watches it, or TrueKeys tells. While
+  nobody looks nothing is turned.
 * What the mouse and the right stick said after the engine read its camera comes from `darner-input`'s `aim.rs`; `warp/foretell.rs` makes an angle of it. By
   how much a count of the mouse turns the camera is checked against the camera itself, and until that is known nothing is turned.
 * `frame_warp_reach` (`DARNER_FRAME_WARP_MAX_DEG`) is the most a picture is turned, 1.9 degrees if not set: from 2 on NVIDIA's library works another way, which can
@@ -931,7 +933,7 @@ then. The player's own `nvngx_latewarp.dll`, version 310, does it; it is looked 
 * `warp_edges.hlsl` lays 96 mirrored pixels around the picture, so that the strip a turn brings into view shows something.
 * The interface and the panels are laid over it afterwards and stay where they are. At 3840x2160 the engine draws its interface into the picture: there it turns too.
 * With DLSS frame generation the engine's picture is turned before the others are made from it, only about the eye, and `warp_field.hlsl` writes for DLSS where
-  everything went. If DLSS refuses that, pictures of that size are not turned any more. With FSR's nothing is turned.
+  everything went. If DLSS refuses that, pictures of that size are not turned any more. Streamline is told the same. With FSR's nothing is turned.
 
 `DARNER_FRAME_WARP_...`, for trying: `WITH_FG=0` (not with generated pictures), `FG_FIELD=0` (DLSS is not told), `EDGE_PAD=<0 to 256>`, `ORBIT` and `PITCH` (the
 camera behind a person moves as it turns), `INPUT_DELAY_MS`, `TRACE=1` (every turn in the log). The log says `Frame Warp: turns the pictures now` at the

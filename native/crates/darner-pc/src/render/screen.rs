@@ -303,6 +303,7 @@ impl State {
         // SAFETY: a plain query.
         let turn = unsafe { chain.swap.GetCurrentBackBufferIndex() } as usize;
         let (buffer, view) = &chain.targets[turn];
+        let mut field = None;
         // SAFETY: an open list of ours; the buffer, the pictures (kept with the list) and the panels' sheets live until it has run.
         let read = unsafe {
             let bright = planes[under].colours == BRIGHT;
@@ -316,8 +317,12 @@ impl State {
             };
             let (texture, format_of_it) = worked.as_ref().map_or((&picture.resource, format), |(t, f)| (t, *f));
             let turned = if gathers {
-                self.warp.aside();
-                None
+                let of = warp::Picture { texture, size: picture_is, format: format_of_it };
+                let turned = self.warp.before_streamline(&self.device, &list, of, inputs.as_ref(), size, &mut flight.keeps);
+                turned.map(|(texture, said)| {
+                    field = Some(said);
+                    texture
+                })
             } else if self.generated.on() {
                 None
             } else {
@@ -373,7 +378,7 @@ impl State {
         let marked = reflex::present_begin();
         if through {
             let plain = plain.as_ref().map(|p| &p.0);
-            streamline::before_present(&streamline::Shows { frame: marked, size, inputs: inputs.as_ref(), plain, whole });
+            streamline::before_present(&streamline::Shows { frame: marked, size, inputs: inputs.as_ref(), plain, field: field.as_ref(), whole });
         }
         // (Who sees to the times of generated pictures wants no wait here.)
         let done = chain.present(if through { streamline::on() } else { self.generated.on() });
