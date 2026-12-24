@@ -27,6 +27,8 @@ use crate::title::get;
 
 mod energy;
 mod glass;
+mod motion;
+mod objects;
 
 static ASKED: AtomicBool = AtomicBool::new(false);
 static THERE: AtomicBool = AtomicBool::new(false);
@@ -359,6 +361,7 @@ impl Recorder {
         unsafe {
             self.rays_begin(pipe);
             self.tell_of_glass(pipe);
+            self.tell_of_hits(pipe);
         }
         let draw = pipe == Pipe::Graphics;
         let [compute, vertex, pixel] = self.hashes();
@@ -431,6 +434,11 @@ pub(super) struct Found {
     /// What stands before the surfaces.
     glass: Option<glass::Pane>,
     depth: Arc<Tex>,
+    vectors: Arc<Tex>,
+    /// The camera is the one that moved this picture as it is, and not one of a frame beside it.
+    pub(super) exact: bool,
+    /// Where on the card what the mirrored rays hit is (0: nobody knows).
+    hits: u64,
 }
 
 impl Found {
@@ -482,7 +490,8 @@ fn look(told: &Told, w: &Wanted, now: u64, used: bool) -> Result<Found, String> 
     }
     // (Neither costs the picture: it is made as if there was none.)
     let glass = if mirrored.is_some() { glass::look(told, w.render, now).unwrap_or_else(|why| lacks("glass", &why)) } else { None };
-    Ok(Found { view, surfaces: textures, mirrored, glass, depth: w.depth.clone() })
+    let exact = view.moved(w.jitter, w.render);
+    Ok(Found { view, surfaces: textures, mirrored, glass, depth: w.depth.clone(), vectors: w.vectors.clone(), exact, hits: 0 })
 }
 
 /// One of the guides beyond the surfaces is not to be had: said once for each.
@@ -511,7 +520,10 @@ static FAILED: AtomicU32 = AtomicU32::new(0);
 
 /// What there is for a picture; `None`: not enough, which the log says.
 pub(super) fn find(r: &Renderer, wanted: &Wanted) -> Option<Found> {
-    let found = look(&held(&TOLD), wanted, r.space.frames(), USED.load(Relaxed) != 0);
+    let mut found = look(&held(&TOLD), wanted, r.space.frames(), USED.load(Relaxed) != 0);
+    if let Ok(Found { mirrored: Some([_, whose]), hits, .. }) = &mut found {
+        *hits = objects::hits(r, whose, wanted.render).unwrap_or(0);
+    }
     found.inspect_err(|why| without(why)).ok()
 }
 
@@ -557,6 +569,8 @@ struct Made {
     guides: Option<([u32; 2], Guides)>,
     /// The depth the mirrored rays began at, as large as the guides.
     reflector: Option<ID3D12Resource>,
+    /// How what is mirrored moves, as large.
+    motion: Option<ID3D12Resource>,
     /// Those that lists on their way may still use.
     left: Vec<(Instant, Vec<ID3D12Resource>)>,
 }
@@ -579,13 +593,22 @@ fn words(render: [u32; 2], view: &View, mirrored: bool) -> [u32; WORDS] {
     w
 }
 
-/// Records what makes the guides of what was found, whose textures are at home. The guides are too, before and after.
-pub(super) fn guides(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, found: &Found, render: [u32; 2]) -> Result<Guides, String> {
+/// The picture before the one that is made, for what moved since.
+pub(super) struct Before<'a> {
+    /// Its camera, if it was right before this one and made the same way.
+    pub(super) view: Option<&'a View>,
+    /// What DLSS multiplies the engine's movement by to have pixels.
+    pub(super) scale: [f32; 2],
+}
+
+/// Records what makes the guides of what was found, whose textures are at home. The guides are too, before and after. With them: how what is
+/// mirrored moves, if that is to be had.
+pub(super) fn guides(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, found: &Found, render: [u32; 2], before: &Before) -> Result<(Guides, Option<ID3D12Resource>), String> {
     let mut all = held(&MADE);
     let all = all.get_or_insert_default();
     all.left.retain(|(since, _)| since.elapsed() < Duration::from_secs(5));
     if all.guides.as_ref().is_some_and(|g| g.0 != render) {
-        let old = all.guides.take().into_iter().flat_map(|g| g.1).chain(all.reflector.take()).collect();
+        let old = all.guides.take().into_iter().flat_map(|g| g.1).chain(all.reflector.take()).chain(all.motion.take()).collect();
         all.left.push((Instant::now(), old));
     }
     if all.guides.is_none() {
@@ -616,19 +639,47 @@ pub(super) fn guides(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, f
     let writes = [0, 1, 2, 3].map(|i| (&guides[i], FORMATS[i]));
     guides.iter().for_each(|g| turn(list, g, Is::Home, Is::Written));
     pass.run(device, list, &words(render, &found.view, far.is_some()), &reads, &writes, render.map(|s| s.div_ceil(8)));
+    let mut behind_glass = None;
     if let (Some(pane), Some(reflector)) = (&found.glass, &all.reflector) {
         // (They are read again where glass stands.)
         guides.iter().for_each(|g| turn(list, g, Is::Written, Is::Written));
         turn(list, reflector, Is::Home, Is::Written);
         let depth = (&found.depth.resource, DXGI_FORMAT(depth as i32));
         match glass::record(device, list, pane, &found.view, depth, guides, reflector, render) {
-            Ok(()) => has("glass"),
+            Ok(()) => {
+                has("glass");
+                behind_glass = Some(reflector.clone());
+            }
             Err(why) => _ = lacks::<()>("glass", &why),
         }
         turn(list, reflector, Is::Written, Is::Home);
     }
     guides.iter().for_each(|g| turn(list, g, Is::Written, Is::Home));
-    Ok(guides.clone())
+    let guides = guides.clone();
+    let motion = if far.is_some() && found.exact { moves(device, list, found, render, before, &guides, behind_glass.as_ref(), all).unwrap_or_else(|why| lacks("how mirrored things move", &why)) } else { None };
+    Ok((guides, motion))
+}
+
+/// The last of them, behind the others.
+#[allow(clippy::too_many_arguments)]
+fn moves(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, found: &Found, render: [u32; 2], before: &Before, guides: &Guides, reflector: Option<&ID3D12Resource>, all: &mut Made) -> Result<Option<ID3D12Resource>, String> {
+    if all.motion.is_none() {
+        all.motion = Some(texture(device, render, motion::FORMAT)?);
+    }
+    let Some(to) = all.motion.clone() else { return Ok(None) };
+    let as_it_is = |t: &Tex| t.view_format(0, false, 0).map(|f| DXGI_FORMAT(f as i32)).ok_or("a texture cannot be read");
+    let depth = (&found.depth.resource, as_it_is(&found.depth)?);
+    let reflector = reflector.map_or(depth, |r| (r, glass::DEPTH));
+    let from = motion::From { reflector, depth, vectors: (&found.vectors.resource, as_it_is(&found.vectors)?), guides, hits: found.hits };
+    turn(list, &to, Is::Home, Is::Written);
+    let done = motion::record(device, list, &from, &found.view, before.view, before.scale, &to, render);
+    turn(list, &to, Is::Written, Is::Home);
+    done?;
+    has("how mirrored light moves");
+    if found.hits != 0 && before.view.is_some() {
+        has("how mirrored things move by themselves");
+    }
+    Ok(Some(to))
 }
 
 #[cfg(test)]

@@ -100,7 +100,8 @@ const RUNS: u32 = 64;
 pub(super) struct Pass {
     signature: ID3D12RootSignature,
     pipeline: ID3D12PipelineState,
-    heap: ID3D12DescriptorHeap,
+    /// Nothing for one without textures.
+    heap: Option<ID3D12DescriptorHeap>,
     step: u32,
     reads: u32,
     writes: u32,
@@ -141,6 +142,9 @@ impl Pass {
                 ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
             },
         ];
+        if reads + writes == 0 {
+            parameters.pop();
+        }
         for (kind, count) in [D3D12_ROOT_PARAMETER_TYPE_SRV, D3D12_ROOT_PARAMETER_TYPE_UAV].into_iter().zip(buffers) {
             parameters.extend((0..count).map(|at| D3D12_ROOT_PARAMETER1 {
                 ParameterType: kind,
@@ -189,7 +193,7 @@ impl Pass {
             Ok(Pass {
                 signature,
                 pipeline: pipeline.map_err(err("a program of ours"))?,
-                heap: device.CreateDescriptorHeap(&heap).map_err(err("the views for a program of ours"))?,
+                heap: if reads + writes == 0 { None } else { Some(device.CreateDescriptorHeap(&heap).map_err(err("the views for a program of ours"))?) },
                 step: device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV),
                 reads,
                 writes,
@@ -211,9 +215,10 @@ impl Pass {
         assert!(reads.len() == self.reads as usize && writes.len() == self.writes as usize && buffers.len() as u32 == self.buffers.iter().sum::<u32>());
         let first = self.next * (self.reads + self.writes);
         self.next = (self.next + 1) % RUNS;
-        // SAFETY: views inside our heap of textures that are there; an open list of ours.
+        // SAFETY: views inside our heap of textures that are there; an open list.
         unsafe {
-            let at = |n: usize| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: self.heap.GetCPUDescriptorHandleForHeapStart().ptr + (first as usize + n) * self.step as usize };
+            let start = self.heap.as_ref().map_or(0, |h| h.GetCPUDescriptorHandleForHeapStart().ptr);
+            let at = |n: usize| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: start + (first as usize + n) * self.step as usize };
             for (n, read) in reads.iter().enumerate() {
                 let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
                     Format: read.map_or(DXGI_FORMAT_R32_FLOAT, |r| r.1),
@@ -227,17 +232,22 @@ impl Pass {
                 let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC { Format: write.1, ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D, ..Default::default() };
                 device.CreateUnorderedAccessView(write.0, None::<&ID3D12Resource>, Some(&desc), at(reads.len() + n));
             }
-            list.SetDescriptorHeaps(&[Some(self.heap.clone())]);
+            if self.heap.is_some() {
+                list.SetDescriptorHeaps(std::slice::from_ref(&self.heap));
+            }
             list.SetComputeRootSignature(&self.signature);
             list.SetPipelineState(&self.pipeline);
             list.SetComputeRoot32BitConstants(0, constants.len() as u32, constants.as_ptr().cast(), 0);
-            let table = self.heap.GetGPUDescriptorHandleForHeapStart().ptr + u64::from(first) * u64::from(self.step);
-            list.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: table });
-            for (n, &at) in buffers.iter().enumerate() {
-                if (n as u32) < self.buffers[0] {
-                    list.SetComputeRootShaderResourceView(2 + n as u32, at);
+            if let Some(heap) = &self.heap {
+                let table = heap.GetGPUDescriptorHandleForHeapStart().ptr + u64::from(first) * u64::from(self.step);
+                list.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: table });
+            }
+            for (n, &at) in (0..).zip(buffers) {
+                let parameter = 1 + u32::from(self.heap.is_some()) + n;
+                if n < self.buffers[0] {
+                    list.SetComputeRootShaderResourceView(parameter, at);
                 } else {
-                    list.SetComputeRootUnorderedAccessView(2 + n as u32, at);
+                    list.SetComputeRootUnorderedAccessView(parameter, at);
                 }
             }
             list.Dispatch(groups[0], groups[1], 1);

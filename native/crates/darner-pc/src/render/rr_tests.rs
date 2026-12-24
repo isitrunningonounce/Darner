@@ -5,6 +5,8 @@ use super::*;
 
 const PITCH: u32 = 256;
 const SIZE: [u32; 2] = [32, 16];
+/// One test at a time has the lists of things that move.
+static ONE: Mutex<()> = Mutex::new(());
 
 /// A camera's constants: turned about the vertical axis, moved by parts of a pixel.
 fn constants(angle: f32, jitter: [f32; 2], near: f32) -> [u8; VIEW] {
@@ -138,7 +140,13 @@ fn what_was_told_becomes_the_guides_of_the_picture_it_fits() {
     fill(&gpu, &whose, DXGI_FORMAT_R32_UINT, 4, |x, _| if x < 8 { 0x2000_0000 } else { 0 });
     fill(&gpu, &depth, DXGI_FORMAT_R32_TYPELESS, 4, |_, _| 0.01f32.to_bits());
     let mut guides = None;
-    gpu.run(|l| guides = Some(super::guides(&gpu.device, l, &found, SIZE).unwrap()));
+    let _one = held(&ONE);
+    let mut motion = None;
+    gpu.run(|l| {
+        let (made, moves) = super::guides(&gpu.device, l, &found, SIZE, &Before { view: None, scale: [1.0; 2] }).unwrap();
+        (guides, motion) = (Some(made), moves);
+    });
+    assert!(found.exact && motion.is_some());
     let read = |t: &ID3D12Resource, format: DXGI_FORMAT, bytes: u32| {
         let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, (PITCH * SIZE[1]).into(), D3D12_RESOURCE_FLAG_NONE);
         gpu.copy_rows(t, &buffer, format, SIZE, PITCH, false);
@@ -314,5 +322,80 @@ fn glass_has_guides_of_its_own() {
     let rows = gpu.read_buffer(&buffer, 0, PITCH.into());
     let near = |x: usize| f32::from_le_bytes(rows[4 * x..4 * x + 4].try_into().unwrap());
     assert_eq!([near(1), near(5), near(9)], [0.01, 0.01, 0.02]);
+    assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
+}
+
+#[test]
+fn a_point_is_found_in_the_picture_before() {
+    let view = |eye: [f32; 3], angle: f32| View { eye, ..View::of(&constants(angle, [0.0; 2], 0.1)).unwrap() };
+    let (now, before) = (view([10.0, 0.0, 0.0], 0.0), view([12.0, 1.0, 0.0], 0.7));
+    let seen = |v: &View, p: [f32; 3]| -> [f32; 4] {
+        let m = v.of_world();
+        let at: [f32; 4] = std::array::from_fn(|c| (0..3).map(|r| p[r] * m[r][c]).sum::<f32>() + m[3][c]);
+        std::array::from_fn(|c| (0..4).map(|r| at[r] * v.projection[r][c]).sum())
+    };
+    let (here, there) = (seen(&now, [13.0, 1.0, -4.0]), seen(&before, [13.0, 1.0, -4.0]));
+    let m = motion::to_before(&now, &before);
+    let moved: [f32; 4] = std::array::from_fn(|c| (0..4).map(|r| here[r] * m[r][c]).sum());
+    assert!(moved.iter().zip(there).all(|(a, b)| (a - b).abs() < 1e-3), "{moved:?} and {there:?}");
+}
+
+#[test]
+fn mirrored_things_move_as_they_do_behind_the_mirror() {
+    let Some(gpu) = Gpu::get() else { return };
+    let _one = held(&ONE);
+    // A mirror 10 away, right across, that shows what is 10 before it; its first columns are rough. The eye went 1 to the right.
+    let guides = plain_guides(&gpu);
+    fill_wide(&gpu, &guides[2], FORMATS[2], |x, _| halves([0, 0, 0x3c00, if x < 8 { 0x3b00 } else { 0 }]));
+    fill_wide(&gpu, &guides[3], FORMATS[3], |_, _| 0x4900u16.to_le_bytes().to_vec());
+    let depth = texture(&gpu.device, SIZE, DXGI_FORMAT_R32_FLOAT).unwrap();
+    fill_wide(&gpu, &depth, DXGI_FORMAT_R32_FLOAT, |_, _| 0.01f32.to_le_bytes().to_vec());
+    let vectors = texture(&gpu.device, SIZE, DXGI_FORMAT_R16G16_FLOAT).unwrap();
+    fill_wide(&gpu, &vectors, DXGI_FORMAT_R16G16_FLOAT, |_, _| [0x4200u16, 0].iter().flat_map(|v| v.to_le_bytes()).collect());
+    let now = View::of(&constants(0.0, [0.0; 2], 0.1)).unwrap();
+    let before = View { eye: [now.eye[0] - 1.0, now.eye[1], now.eye[2]], ..now };
+
+    // Every ray hit the second of two things, which went half as far as the eye. (Places are counted from the eye, and it was the first before.)
+    let list = |things: [(f32, u32); 2]| {
+        let words = things.iter().flat_map(|&(x, of)| [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0].map(f32::to_bits).into_iter().chain([0, 0, of, 1]));
+        let bytes: Vec<u8> = words.flat_map(u32::to_le_bytes).collect();
+        let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_NONE);
+        gpu.write_buffer(&buffer, 0, &bytes);
+        buffer
+    };
+    let (first, second) = (list([(2.5, 0x500), (50.0, 0x600)]), list([(51.0, 0x600), (2.0, 0x500)]));
+    let hits = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, u64::from(SIZE[0] * SIZE[1] * 12), D3D12_RESOURCE_FLAG_NONE);
+    let hit: Vec<u8> = (0..SIZE[0] * SIZE[1]).flat_map(|_| [0u32, 1 << 17, 0x8000_0000]).flat_map(u32::to_le_bytes).collect();
+    gpu.write_buffer(&hits, 0, &hit);
+    // SAFETY: plain questions.
+    let [first_at, second_at, hits_at] = [&first, &second, &hits].map(|b| unsafe { b.GetGPUVirtualAddress() });
+
+    let to = texture(&gpu.device, SIZE, motion::FORMAT).unwrap();
+    let made = |before: Option<&View>, hits: u64| {
+        gpu.run(|l| {
+            objects::take(&gpu.device, l, first_at, 2).unwrap();
+            objects::pair(&gpu.device, l, now.eye, None).unwrap();
+        });
+        gpu.run(|l| {
+            objects::take(&gpu.device, l, second_at, 2).unwrap();
+            let seen = (&depth, DXGI_FORMAT_R32_FLOAT);
+            let from = motion::From { reflector: seen, depth: seen, vectors: (&vectors, DXGI_FORMAT_R16G16_FLOAT), guides: &guides, hits };
+            turn(l, &to, Is::Home, Is::Written);
+            motion::record(&gpu.device, l, &from, &now, before, [1.0; 2], &to, SIZE).unwrap();
+            turn(l, &to, Is::Written, Is::Home);
+        });
+        let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, (PITCH * SIZE[1]).into(), D3D12_RESOURCE_FLAG_NONE);
+        gpu.copy_rows(&to, &buffer, motion::FORMAT, SIZE, PITCH, false);
+        let rows = gpu.read_buffer(&buffer, 0, (PITCH * SIZE[1]).into());
+        [2usize, 16].map(|x| [0, 4].map(|c| f32::from_le_bytes(rows[8 * PITCH as usize + 8 * x + c..][..4].try_into().unwrap())))
+    };
+    let near = |a: [f32; 2], x: f32| (a[0] - x).abs() < 0.01 && a[1].abs() < 0.01;
+    // 1 to the side at 20 away, of 32 points at a width of 1.5; the engine's 3 where it is rough.
+    let still = made(Some(&before), 0);
+    assert!(near(still[0], 3.0) && near(still[1], 1.2), "{still:?}");
+    let moving = made(Some(&before), hits_at);
+    assert!(near(moving[0], 3.0) && near(moving[1], 0.6), "{moving:?}");
+    let alone = made(None, hits_at);
+    assert!(near(alone[1], 0.0), "{alone:?}");
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }

@@ -1082,6 +1082,18 @@ impl Recorder {
         }
     }
 
+    /// The structure for rays such an entry names (the card's address).
+    ///
+    /// # Safety
+    /// As [`Self::says`].
+    pub(super) unsafe fn structure_said(&mut self, pipe: Pipe, slot: u8, entry: u32) -> Option<u64> {
+        // SAFETY: the caller's.
+        unsafe {
+            let i = pipe.roots(self.ctx)?.table_at(slot)?;
+            self.structure_named(usize::from(pipe != Pipe::Graphics), i, entry)
+        }
+    }
+
     /// The programs of the last draw or dispatch: compute, vertex, pixel.
     pub(super) fn hashes(&self) -> [Option<u64>; 3] {
         self.program.as_ref().map_or([None; 3], |(_, p)| p.hashes())
