@@ -1091,6 +1091,12 @@ pub(crate) fn import_controls(c: &ControlsImport) -> Result<PathBuf, String> {
     if let Some(on) = c.keyboard_driving {
         mnk::set_keyboard_driving(on)?;
     }
+    if let Some(on) = c.enabled {
+        set_live_enabled(on)?;
+    }
+    for (key, value) in &c.vibration {
+        set_vibration_option(key, value)?;
+    }
     take_over(&c.binds)
 }
 

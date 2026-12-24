@@ -1747,6 +1747,23 @@ pub fn set_stick_sensitivity(sens: f32) -> Result<PathBuf, String> {
     mutate_key("Sensitivity", &[], &format!("{clamped:.3}"))
 }
 
+/// The mouse turns the camera itself, and has the game's menus and map: as they are set for the next start.
+pub fn native_aim() -> bool {
+    load_bindings().is_none_or(|b| b.aim.native)
+}
+
+pub fn set_native_aim(on: bool) -> Result<PathBuf, String> {
+    mutate_key("NativeAim", &[], if on { "1" } else { "0" })
+}
+
+pub fn menu_mouse() -> bool {
+    load_bindings().is_none_or(|b| b.aim.menus)
+}
+
+pub fn set_menu_mouse(on: bool) -> Result<PathBuf, String> {
+    mutate_key("MenuMouse", &[], if on { "1" } else { "0" })
+}
+
 pub fn invert_y() -> bool {
     load_bindings().is_some_and(|b| b.aim.invert_y)
 }

@@ -2,13 +2,18 @@
 //! and which pads are read. The menu's file keeps them, and they are said again when the program begins ([`begins`]).
 use std::collections::BTreeMap;
 
-use hustler_input::pads;
+use hustler_input::{mnk, pads};
 
 use crate::panels::overlay;
 use crate::rows::{self, Does};
 
 /// Lines of the panel that it does not have.
 const NOT_SHOWN: &[(&str, &str)] = &[("stats_gpu_temp", "The panel does not ask the card how warm it is.")];
+
+/// Rows that are lines of `bindings.ini`, read when the program begins.
+pub(crate) fn of_the_mouse(row: &str) -> bool {
+    matches!(row, "native_mouse" | "menu_mouse")
+}
 
 fn of_the_panel(row: &str) -> bool {
     matches!(row, "panel_corner" | "panel_opacity" | "panel_color" | "panel_small_detail") || row.starts_with("stats_") && why(row).is_none()
@@ -19,7 +24,7 @@ fn of_the_rows(row: &str) -> bool {
 }
 
 pub(crate) fn is(row: &str) -> bool {
-    of_the_rows(row) || of_the_panel(row) || matches!(row, "generic_pads" | "hid_pads")
+    of_the_rows(row) || of_the_panel(row) || of_the_mouse(row) || matches!(row, "generic_pads" | "hid_pads")
 }
 
 /// Why such a row cannot be changed.
@@ -38,7 +43,12 @@ pub(crate) fn variable(row: &str) -> Option<&'static str> {
 
 /// The value it has, where a key changes it too.
 pub(crate) fn now(row: &str) -> Option<&'static str> {
-    rows::is(row)
+    let said = |on| Some(if on { "1" } else { "0" });
+    match row {
+        "native_mouse" => said(mnk::native_aim()),
+        "menu_mouse" => said(mnk::menu_mouse()),
+        _ => rows::is(row),
+    }
 }
 
 /// It has this value from now on. `false`: it is another's row.
@@ -46,6 +56,12 @@ pub(crate) fn set(row: &str, value: &str) -> bool {
     match row {
         "generic_pads" => pads::set_generic(value != "0"),
         "hid_pads" => pads::set_stadia(value != "0"),
+        _ if of_the_mouse(row) => {
+            let on = value != "0";
+            if let Err(why) = if row == "native_mouse" { mnk::set_native_aim(on) } else { mnk::set_menu_mouse(on) } {
+                tracing::warn!("menu: {row}: {why}");
+            }
+        }
         _ if of_the_rows(row) => return rows::set(row, value),
         _ if of_the_panel(row) => return overlay::set(row, value),
         _ => return false,
@@ -55,7 +71,7 @@ pub(crate) fn set(row: &str, value: &str) -> bool {
 
 /// When the program begins: what the menu's file keeps, unless a variable says otherwise.
 pub(crate) fn begins(kept: &BTreeMap<String, String>) {
-    for o in super::super::extra::STARTS.iter().filter(|o| is(o.key)) {
+    for o in super::super::extra::STARTS.iter().filter(|o| is(o.key) && !of_the_mouse(o.key)) {
         let said = variable(o.key).or(o.first).is_some_and(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()));
         if let Some(value) = kept.get(o.key).filter(|_| !said) {
             set(o.key, value);

@@ -84,13 +84,23 @@ pub(super) fn folder_at(cache: bool, choices: &[(String, String)]) -> usize {
 
 /// Whether a variable set in Windows fixes the row.
 pub(super) fn folder_fixed(cache: bool) -> bool {
-    crate::panels::f1::base::core::folders::outside(folder_var(cache))
+    use crate::panels::f1::base::core::folders::{CACHE_IN_HOME, MOVE_CACHE_FROM, home, outside, read, value};
+    // (Darner names the cache to this program always: only one that is none of its own was set by somebody else.)
+    let same = |a: &str, b: &str| a.trim_end_matches('\\').eq_ignore_ascii_case(b.trim_end_matches('\\'));
+    let darners = || {
+        let now = folder_in_use(true);
+        let usual = home().is_some_and(|h| same(&h.join(CACHE_IN_HOME).display().to_string(), &now));
+        usual || same(&folder_picked(true), &now) || value(&read(), MOVE_CACHE_FROM).is_some_and(|from| same(from, &now))
+    };
+    outside(folder_var(cache)) && !(cache && darners())
 }
 
 /// The folders this run uses: the Darner folder and the shader cache.
 fn folders_in_use() -> (PathBuf, Option<PathBuf>) {
     let home = crate::panels::f1::base::core::folders::home().unwrap_or_default();
-    (home, None)
+    let cache = std::env::var_os(crate::panels::f1::base::core::folders::CACHE).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let cache = cache.unwrap_or_else(|| home.join(crate::panels::f1::base::core::folders::CACHE_IN_HOME));
+    (home, Some(cache))
 }
 
 /// The folder in use for a row, for its help.

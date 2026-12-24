@@ -974,7 +974,10 @@ pub(super) const LIVE_ROWS: &[&str] = &[
 /// Whether row `key` changes at once (see [`LIVE_ROWS`]); the trigger row only
 /// once its hooks are in.
 pub(super) fn live_row(key: &str) -> bool {
-    LIVE_ROWS.contains(&key) || super::base::at_once::is(key)
+    if super::base::at_once::is(key) {
+        return !super::base::at_once::of_the_mouse(key);
+    }
+    LIVE_ROWS.contains(&key)
 }
 
 /// The variable's value for row `o` at its value `to`, as `darner run` sets it
