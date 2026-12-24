@@ -47,6 +47,17 @@ fn the_pacing_row_shows_what_the_variable_makes_the_program_do() {
     assert_eq!([0, 1, 2].map(|kept| shows(None, kept)), ["auto", "darner", "streamline"]);
 }
 
+/// Nothing chosen is DLSS here, and nothing else.
+#[test]
+fn the_frame_generator_by_itself_is_named() {
+    i18n::initialize(Some("en"));
+    let opt = |key| Opt { def: SETTINGS.iter().find(|def| def.key == key).unwrap(), wanted: None, running: None, title: None, env: None, ready: true };
+    let text = opt("frame_generator").display_text(None).to_lowercase();
+    assert!(text.contains("dlss") && !text.contains("fsr"), "{text}");
+    assert!(opt("upscaler").display_text(None).to_lowercase().contains("fsr"));
+    assert_eq!(opt("frame_generation").def.target.layer_default(), Some("off"));
+}
+
 /// (The menu and its settings are there once in a program, so all of it is one test.)
 #[test]
 fn the_menu_opens_changes_what_it_shows_and_closes() {

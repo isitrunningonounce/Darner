@@ -3232,7 +3232,7 @@ fn view(s: &State) -> View {
                             let values: Vec<String> = values.into_iter().enumerate().map(|(j, v)| with_size(s, opt, j.checked_sub(1), v)).collect();
                             let value = if !s.menu.look.expert && opt.wanted.is_none() {
                                 let name=match opt.def.key {
-                                    "upscaler"|"frame_generator"=>"Automatic".to_owned(),
+                                    "upscaler"=>"Automatic".to_owned(),
                                     _ if opt.def.target.layer_default()==Some("off")=>"Off (Default)".into(),
                                     _ if opt.def.target.layer_default()==Some("on")=>"On (Default)".into(),
                                     _ if opt.def.target.layer_default().is_none()=>"Game Default".into(),
