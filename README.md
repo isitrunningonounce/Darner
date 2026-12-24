@@ -6,7 +6,6 @@ Darner runs an Xbox Series title natively on Windows from files you supply: the 
 
 > **Branch `base-next`:** Darner on its new base. It is being set up and has no release yet. Releases and support for players stay on `main` until it switches. See [CARRY.md](CARRY.md) for the features still to bring over and [PARITY.md](PARITY.md) for the checks before the switch.
 
-- Repository: https://git.gtahub.st/TrustNo1/Darner
 - Help and bug reports: the Darner Fluxer server and the repository's issues (attach `darner zip-logs`).
 
 ## Documentation
