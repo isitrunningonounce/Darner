@@ -752,8 +752,6 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `DARNER_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |
 | `DARNER_PC_RENDER_TIMES=1`, `=2` | the card's clock |
 | `DARNER_PC_RENDER_TIMES_NAMED=<n>` | how many kinds of work it names (36, and 14 kinds of draws) |
-| `DARNER_PC_RENDER_ONE_LAYOUT=1` | a trial: colour textures that shaders write keep one layout for reading, copying and writing; not with async compute |
-| `DARNER_PC_RENDER_LEAN_LISTS=1` | a trial: a list for graphics begins without a barrier for everything, as the one before it ended with one |
 | `DARNER_PC_RENDER_TOP_BUILD=1` | a trial: structures of instances are built as the engine asks (fast to build), not to be traced fast |
 | `DARNER_PC_RENDER_CACHED_CHECK=1` | looks for what the engine wrote into memory it shares with the card and never said it is done with (slow) |
 | `DARNER_PC_RENDER_LOOK=<hash>+<hash>+rays` | with a `shot`: what these programs were given, word by word, what they wrote, and all that rays can hit |
