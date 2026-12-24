@@ -2127,6 +2127,29 @@ fn a_clamp_that_never_acts_goes() {
     }
 }
 
+/// The check of a sum that cannot wrap goes, and the clamp of it; one that can wrap keeps both.
+#[test]
+fn a_sum_that_cannot_wrap_is_not_checked() {
+    for (mask, stays) in [(12u32, 0), (u32::MAX - 1520, 0), (u32::MAX - 1519, 1), (u32::MAX, 1)] {
+        let mut k = kit();
+        let (umin, limit, zero, m, off) = (k.m.i32(40), k.m.i32(0x7fff_ffc0), k.m.i32(0), k.m.i32(mask), k.m.i32(1520));
+        let shift = k.m.call(k.b, k.reads, vec![zero, zero]);
+        let shift = k.m.bin(k.b, Bin::And, shift, m);
+        let sum = k.m.bin(k.b, Bin::Add, off, shift);
+        let wrapped = k.m.cmp(k.b, pred::IULT, sum, shift);
+        let to = k.m.select(k.b, wrapped, off, sum);
+        let at = k.m.call(k.b, k.pure, vec![umin, to, limit]);
+        k.m.call(k.b, k.writes, vec![at, zero]);
+        k.m.terminate(k.b, Term::Ret);
+        k.m.drop_idle_wraps();
+        let count = |f: fn(&Op) -> bool| k.m.blocks[k.b].body.iter().filter(|&&i| f(&k.m.insts[i as usize].op)).count();
+        assert_eq!(count(|o| matches!(o, Op::Select(..))), stays, "{mask:#x}");
+        assert_eq!(count(|o| matches!(o, Op::Cmp(..))), stays, "{mask:#x}");
+        assert_eq!(calls(&k.m, k.b, "dx.op.binary.i32"), usize::from(mask != 12), "{mask:#x}");
+        assert_eq!(calls(&k.m, k.b, "dx.op.bufferStore.i32"), 1);
+    }
+}
+
 /// Reads of one view at several places: the shift's bound is made once, and nothing but it, a clamp and a sum is left of each. And the
 /// form is the same number for every place and every shift below 2 GiB.
 #[test]

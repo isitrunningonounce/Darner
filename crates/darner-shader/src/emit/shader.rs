@@ -1017,6 +1017,7 @@ impl Shader {
                 self.m.optimise_lean(u32::MAX, self.threads.is_some() && self.mesh.is_none());
             }
             if super::lean() && passes & super::bitcode::opt::NARROW != 0 {
+                self.m.drop_idle_wraps();
                 self.m.share_address_bounds();
             }
             let used = self.m.usage();

@@ -119,6 +119,34 @@ impl Module {
         }
     }
 
+    /// Takes off the check of each sum that cannot pass 2^32 anyway: `off + shift < shift ? off : off + shift` (`lower.rs` `shifted`) is
+    /// the sum where the bounds of both say so, as for a place the code fixes and a shift of 12 bytes at most. Then the clamps idle by it.
+    pub(crate) fn drop_idle_wraps(&mut self) {
+        let mut repl = vec![None; self.insts.len()];
+        for &i in self.blocks.iter().flat_map(|b| &b.body) {
+            let Op::Select(wrapped, off, sum) = self.insts[i as usize].op else { continue };
+            let Some(&Op::Cmp(pred::IULT, checked, by)) = self.op_of(wrapped) else { continue };
+            let Some(&Op::Bin(Bin::Add, p, q)) = self.op_of(sum) else { continue };
+            if checked == sum
+                && ((p, q) == (off, by) || (q, p) == (off, by))
+                && self.int_bits(self.insts[i as usize].ty) == Some(32)
+                && self.upper_bound(off, 8) + self.upper_bound(by, 8) <= u64::from(u32::MAX)
+            {
+                repl[i as usize] = Some(sum);
+            }
+        }
+        if repl.iter().all(Option::is_none) {
+            return;
+        }
+        for b in &mut self.blocks {
+            b.body.retain(|&i| repl[i as usize].is_none());
+        }
+        self.rewrite_values(&repl);
+        let effects = self.effects();
+        self.drop_dead_insts(&effects);
+        self.drop_idle_clamps();
+    }
+
     /// The reads of one raw view share the bound of their addresses. A read at `off` of a view that begins `shift` bytes early is
     /// `UMin(off + shift < shift ? off : off + shift, L)` (`lower.rs` `shifted`, `shader.rs` `op`): four instructions each. With
     /// `s = UMin(shift, L)` it is `UMin(off, L - s) + s` for every `off` and every `shift` below 2 GiB, and `s` and `L - s` are made
