@@ -1,10 +1,14 @@
-//! `darner pipeline-list <out>`: the native port's `render.pipelines`, made on the player's PC. Nobody is given one: it holds content of the game.
+//! `darner pipeline-list <out>`: the native port's `render.pipelines`, made on the player's PC from the list `darner.exe` carries, where it was built
+//! with one (`DARNER_NATIVE_LIST`), and from what the engine created here.
 //!
 //! The list only says what to compile before play (`native/docs/PC_RENDER.md`, "Pipelines before play"); without it the port compiles at first use.
 //! It comes from what the engine was seen to create on this PC: the lists Darner (`created-pipelines.bin`) and the port (`pc\created.bin`) write
 //! while the game runs. All are of one format: `VICPSOS1`, then each pipeline behind its length (u32): the number of its programs (u8), for each the
 //! stage (u8) and the hash (u64), a byte that says how it was described, then the parts of the description by type (u32) and length (u32).
 //! The same pipeline is not always the same bytes there (padding, and how much of it was taken down), so each is brought into one form first.
+//!
+//! The list to carry is made with `--carry` ([`to_carry`]): that one form alone, so no byte of it is what happened to lie in somebody's memory. It has the
+//! hashes of the game's programs and the states the engine draws with, and nothing of the programs themselves.
 //!
 //! One run knows the shadow maps' pipelines of its own shadow quality alone: the engine sets the slope and the clamp of their depth bias to four
 //! values, one for each cascade, times 1024 / the map's size. Those values and the sizes are read from the player's own copy of the game
@@ -145,7 +149,11 @@ fn layout_is_whole(data: &[u8]) -> Option<()> {
 /// The pipelines of a list, and how many of it cannot be read. (The last one may have been cut short with the run that wrote it.)
 fn read(path: &Path) -> Result<(Vec<Record>, usize)> {
     let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    let Some(rest) = data.strip_prefix(TAG) else { bail!("{} is no list of pipelines", path.display()) };
+    parse(&data).with_context(|| path.display().to_string())
+}
+
+fn parse(data: &[u8]) -> Result<(Vec<Record>, usize)> {
+    let Some(rest) = data.strip_prefix(TAG) else { bail!("no list of pipelines") };
     let (mut r, mut all, mut refused) = (Reader(rest), Vec::new(), 0);
     while let Some(words) = r.word().and_then(|len| r.take(len as usize)) {
         match Record::read(words) {
@@ -236,12 +244,13 @@ pub(crate) struct Made {
     pub(crate) refused: usize,
 }
 
-/// Makes `out` from the lists `from` (those that are there) and the player's copy of the game. `None`: no run has been seen yet, and nothing is
-/// written: the game has to have been started once, into its world.
-pub(crate) fn make(from: &[PathBuf], game: Option<&Path>, out: &Path) -> Result<Option<Made>> {
+/// Makes `out` from the lists `from` (those that are there), the one that was `given` along, and the player's copy of the game. `None`: there is no
+/// list at all, and nothing is written: the game has to have been started once, into its world.
+pub(crate) fn make(from: &[PathBuf], given: Option<&[u8]>, game: Option<&Path>, out: &Path) -> Result<Option<Made>> {
     let (mut all, mut have, mut refused) = (Vec::new(), HashSet::new(), 0);
-    for list in from.iter().filter(|list| list.is_file()) {
-        let (some, not) = read(list)?;
+    let lists = from.iter().filter(|list| list.is_file()).map(|list| read(list));
+    for list in lists.chain(given.map(|given| parse(given).context("the list this darner.exe carries"))) {
+        let (some, not) = list?;
         refused += not;
         all.extend(some.into_iter().filter(|record| have.insert(record.clone())));
     }
@@ -258,6 +267,44 @@ pub(crate) fn make(from: &[PathBuf], game: Option<&Path>, out: &Path) -> Result<
     all.extend(new);
     write(&all, out)?;
     Ok(Some(Made { pipelines: all.len(), shadows, without_shadows, refused }))
+}
+
+/// Makes the list for a `darner.exe` to carry (`DARNER_NATIVE_LIST`): each pipeline of `from` once, in the one form and in the order of its bytes. Shadow
+/// maps of other sizes are left to the player's copy of the game. How many there are. An entry that cannot be read is an error here, and what was
+/// written is read again: it has to be the same pipelines.
+pub(crate) fn to_carry(from: &[PathBuf], out: &Path) -> Result<usize> {
+    let mut all = Vec::new();
+    for list in from {
+        let (some, refused) = read(list)?;
+        if refused > 0 {
+            bail!("{refused} entries of {} cannot be read", list.display());
+        }
+        all.extend(some);
+    }
+    let of: HashSet<Record> = all.iter().cloned().collect();
+    all.sort_unstable_by(|a, b| a.bytes.cmp(&b.bytes));
+    all.dedup();
+    write(&all, out)?;
+    let data = std::fs::read(out).with_context(|| format!("reading {}", out.display()))?;
+    let back = clean(&data).with_context(|| out.display().to_string())?;
+    if back.len() != of.len() || !back.iter().all(|record| of.contains(record)) {
+        bail!("{} does not have the pipelines it was made from", out.display());
+    }
+    Ok(back.len())
+}
+
+/// The pipelines of a list to carry; an error if a byte of it is anything but the one form, or one stands there twice.
+fn clean(data: &[u8]) -> Result<Vec<Record>> {
+    let (all, refused) = parse(data)?;
+    let mut bytes = TAG.to_vec();
+    for record in &all {
+        bytes.extend((record.bytes.len() as u32).to_le_bytes());
+        bytes.extend(&record.bytes);
+    }
+    if refused > 0 || bytes != data || !all.is_sorted_by(|a, b| a.bytes < b.bytes) {
+        bail!("it is not as `darner pipeline-list --carry` makes it");
+    }
+    Ok(all)
 }
 
 /// (Through another name, so a file that is there is whole.)
@@ -310,10 +357,15 @@ pub(crate) fn lists_in(pipelines: &Path) -> Vec<PathBuf> {
     vec![pipelines.join("created-pipelines.bin"), pipelines.join("pc").join("created.bin")]
 }
 
-pub(crate) fn run(out: &Path, from: Vec<PathBuf>, game: Option<PathBuf>, against: Option<&Path>) -> Result<()> {
+pub(crate) fn run(out: &Path, from: Vec<PathBuf>, game: Option<PathBuf>, against: Option<&Path>, carry: bool) -> Result<()> {
+    if carry {
+        println!("{}: {} pipelines, to be carried", out.display(), to_carry(&from, out)?);
+        return Ok(());
+    }
     let from = if from.is_empty() { lists_in(&crate::run::pipelines_for(None)?) } else { from };
     let game = game.or_else(crate::bare_start::game);
-    let Some(made) = make(&from, game.as_deref(), out)? else {
+    let given = crate::native::given_list()?;
+    let Some(made) = make(&from, given.as_deref(), game.as_deref(), out)? else {
         bail!("no list of this PC's pipelines yet ({from:?}): the game has to have been started once, into its world");
     };
     println!("{}: {} pipelines, {} of them for shadow maps of sizes no run used", out.display(), made.pipelines, made.shadows);
@@ -403,20 +455,50 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("darner-pipeline-list-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let [a, b, out] = ["a.bin", "b.bin", "render.pipelines"].map(|name| folder.join(name));
-        assert!(make(&[a.clone()], None, &out).unwrap().is_none() && !out.exists());
+        assert!(make(&[a.clone()], None, None, &out).unwrap().is_none() && !out.exists());
         // The first ends in the middle of its last entry.
         let mut first = list(&[words(1, [0, 0], 0, 0), words(2, [0, 0], 0, 0)]);
         first.pop();
         std::fs::write(&a, first).unwrap();
         std::fs::write(&b, list(&[words(1, [0, 0], 9, 4), words(3, [0, 0], 0, 0), vec![0]])).unwrap();
-        let made = make(&[a.clone(), folder.join("none"), b], None, &out).unwrap().unwrap();
+        let made = make(&[a.clone(), folder.join("none"), b], None, None, &out).unwrap().unwrap();
         assert_eq!((made.pipelines, made.shadows, made.refused), (2, 0, 1));
         assert!(made.without_shadows.is_some());
         let ready: Vec<_> = [words(1, [0, 0], 0, 0), words(3, [1, 1], 0, 0), words(4, [0, 0], 0, 0)].iter().map(|w| Record::read(w).unwrap()).collect();
         assert_eq!(compare(&read(&out).unwrap().0, &ready), Compared { matching: 1, differing: 1, missing: 1, more: 1 });
+        // One that was given along is enough, and what both have is there once.
+        let given = list(&[words(3, [0, 0], 0, 0), words(4, [0, 0], 0, 0)]);
+        assert_eq!(make(&[], Some(&given), None, &out).unwrap().unwrap().pipelines, 2);
+        assert_eq!(make(&[a.clone(), folder.join("b.bin")], Some(&given), None, &out).unwrap().unwrap().pipelines, 3);
         std::fs::write(&a, b"something else").unwrap();
-        assert!(make(&[a], None, &out).is_err());
+        assert!(make(&[a], None, None, &out).is_err());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_list_to_carry_has_nothing_but_the_pipelines() {
+        let folder = std::env::temp_dir().join(format!("darner-list-to-carry-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let [a, out] = ["a.bin", "carried.pipelines"].map(|name| folder.join(name));
+        std::fs::write(&a, list(&[words(3, [0, 0], 0xAB, 4), words(1, [5, 6], 0xAB, 0), words(3, [0, 0], 0xCD, 0)])).unwrap();
+        assert_eq!(to_carry(std::slice::from_ref(&a), &out).unwrap(), 2);
+        let made = std::fs::read(&out).unwrap();
+        assert!(made == list(&[words(1, [5, 6], 0, 0), words(3, [0, 0], 0, 0)]));
+        // Padding with something in it, another order and one twice are not such a list.
+        for other in [[words(1, [5, 6], 1, 0), words(3, [0, 0], 0, 0)], [words(3, [0, 0], 0, 0), words(1, [5, 6], 0, 0)], [words(1, [5, 6], 0, 0), words(1, [5, 6], 0, 0)]] {
+            assert!(clean(&list(&other)).is_err());
+        }
+        // What cannot be read is no small matter here.
+        std::fs::write(&a, list(&[vec![0]])).unwrap();
+        assert!(to_carry(&[a], &out).is_err());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_list_this_build_carries_is_clean() {
+        if let Some(given) = crate::native::given_list().unwrap() {
+            assert!(!clean(&given).unwrap().is_empty());
+        }
     }
 
     /// The whole command, by `DARNER_LIST_FROM`, `DARNER_LIST_OUT`, `DARNER_LIST_AGAINST` and `DARNER_GAME_DIR`.
@@ -425,6 +507,6 @@ mod tests {
     fn a_real_list_is_made() {
         let path = |name: &str| std::env::var_os(name).map(PathBuf::from);
         let out = path("DARNER_LIST_OUT").expect("where to write it");
-        run(&out, path("DARNER_LIST_FROM").into_iter().collect(), crate::bare_start::game(), path("DARNER_LIST_AGAINST").as_deref()).unwrap();
+        run(&out, path("DARNER_LIST_FROM").into_iter().collect(), crate::bare_start::game(), path("DARNER_LIST_AGAINST").as_deref(), false).unwrap();
     }
 }

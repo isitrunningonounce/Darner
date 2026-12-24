@@ -1,5 +1,5 @@
 //! What the native program needs of the game, made once on the player's PC: `render.pack`, the engine's programs converted
-//! (`native/docs/PC_RENDER.md`); and where Darner has one, `render.pipelines`, the list of the engine's pipelines ([`list`]).
+//! (`native/docs/PC_RENDER.md`); and `render.pipelines`, the list of the engine's pipelines, where anybody has one ([`list`]).
 //!
 //! **Who makes one fills in its [`Step`]**: `make` gets a [`Task`], reads the game's files, writes the whole file to `task.out`, and says through
 //! `task.tell` how far it is. It may be ended at any moment (the window's buttons end the process). What it writes to `task.work` stays there for the
@@ -52,17 +52,29 @@ pub(super) const STEPS: [Step; 1] = [
 /// The list of the engine's pipelines, which the program can do without.
 pub(super) const LIST: &str = "render.pipelines";
 
-/// Makes the list out of those of earlier runs here, `from` ([`crate::pipeline_list`]): what is made, in words. Again when they have grown by a good
-/// part since; one that was put there by hand (it has no note) stays. `None`: nothing new, or no run has been seen yet.
-pub(super) fn list(folder: &Path, game: &Path, from: &[PathBuf]) -> Result<Option<String>> {
+/// Makes the list out of those of earlier runs here, `from`, and the one `darner.exe` carries, `given` ([`crate::pipeline_list`]): what is made, in words.
+/// Again when the first have grown by a good part since, or the other is another one; one that was put there by hand (it has no note) stays. `None`:
+/// nothing new, or there is no list.
+pub(super) fn list(folder: &Path, game: &Path, from: &[PathBuf], given: Option<&super::parts::Part>) -> Result<Option<String>> {
     let (to, note) = (folder.join(LIST), folder.join(format!("{LIST}.from")));
     let bytes: u64 = from.iter().filter_map(|list| std::fs::metadata(list).ok()).map(|m| m.len()).sum();
-    let before = std::fs::read_to_string(&note).ok().and_then(|n| n.trim().parse::<u64>().ok());
-    if to.is_file() && before.is_none_or(|before| bytes <= before + super::prepare::LITTLE) {
+    let given_is = given.map_or("", |given| given.hash());
+    let before = std::fs::read_to_string(&note).ok().and_then(|n| {
+        let (bytes, given) = n.trim().split_once(' ').unwrap_or((n.trim(), ""));
+        Some((bytes.parse::<u64>().ok()?, given.to_owned()))
+    });
+    if to.is_file() && before.is_none_or(|(before, given)| given == given_is && bytes <= before + super::prepare::LITTLE) {
         return Ok(None);
     }
-    let Some(made) = crate::pipeline_list::make(from, Some(game), &to)? else { return Ok(None) };
-    super::put(&note, bytes.to_string().as_bytes())?;
+    let given = given.map(|given| given.bytes()).transpose()?;
+    let made = crate::pipeline_list::make(from, given.as_deref(), Some(game), &to).or_else(|why| {
+        // (One of a run's that is no list any more does not cost the player the other.)
+        let Some(given) = &given else { return Err(why) };
+        println!("native         the lists of earlier runs are left out: {why:#}");
+        crate::pipeline_list::make(&[], Some(given), Some(game), &to)
+    });
+    let Some(made) = made? else { return Ok(None) };
+    super::put(&note, format!("{bytes} {given_is}").trim_end().as_bytes())?;
     let without = made.without_shadows.map_or(String::new(), |why| format!("; none for other shadow map sizes: {why}"));
     Ok(Some(format!("{} pipelines, {} of them for shadow maps of sizes no run used, {} entries unreadable{without}", made.pipelines, made.shadows, made.refused)))
 }
@@ -265,7 +277,7 @@ mod tests {
             let records = (0..many).flat_map(|hash| [&[11, 0, 0, 0, 1, 5][..], &hash.to_le_bytes(), &[0]].concat());
             std::fs::write(&own, b"VICPSOS1".iter().copied().chain(records).collect::<Vec<u8>>()).unwrap();
         };
-        let list = || list(&at.0, &game, std::slice::from_ref(&own));
+        let list = || list(&at.0, &game, std::slice::from_ref(&own), None);
         assert!(list().unwrap().is_none() && !at.0.join(LIST).exists());
         write(2);
         assert!(list().unwrap().unwrap().starts_with("2 pipelines"));
@@ -278,6 +290,29 @@ mod tests {
         write(200_000);
         assert!(list().unwrap().is_none());
         assert!(STEPS.iter().all(|step| step.file != LIST));
+    }
+
+    #[test]
+    fn the_list_this_program_carries_is_there_at_the_first_start() {
+        let at = Scratch::new("given");
+        let (own, game) = (at.0.join("created.bin"), at.0.join("game.exe"));
+        let of = |hashes: std::ops::Range<u64>| {
+            let records = hashes.flat_map(|hash| [&[11, 0, 0, 0, 1, 5][..], &hash.to_le_bytes(), &[0]].concat());
+            b"VICPSOS1".iter().copied().chain(records).collect::<Vec<u8>>()
+        };
+        let [one, two] = [of(0..5), of(0..7)].map(|list| super::super::parts::tests::part("render.pipelines", &list));
+        let list = |given| list(&at.0, &game, std::slice::from_ref(&own), Some(given)).unwrap();
+        assert!(list(&one).unwrap().starts_with("5 pipelines") && list(&one).is_none());
+        // What a run met besides is joined with it, once that is worth it or the next program carries another list.
+        std::fs::write(&own, of(6..9)).unwrap();
+        assert!(list(&one).is_none());
+        assert!(list(&two).unwrap().starts_with("9 pipelines") && list(&two).is_none());
+        // A list of a run's that is none costs nobody the one that is carried.
+        std::fs::write(&own, b"something else").unwrap();
+        assert!(list(&one).unwrap().starts_with("5 pipelines"));
+        // The note of a start before there was one to carry: a number alone.
+        std::fs::write(at.0.join(format!("{LIST}.from")), "14").unwrap();
+        assert!(list(&one).unwrap().starts_with("5 pipelines"));
     }
 
     #[test]

@@ -237,6 +237,9 @@ enum Command {
         /// A ready list: say how many of its entries match, differ and are missing.
         #[arg(long)]
         against: Option<PathBuf>,
+        /// Make the list a build carries (`DARNER_NATIVE_LIST`) from those named with `--from`, and nothing else.
+        #[arg(long, requires = "from")]
+        carry: bool,
     },
     /// Bundle the latest logs and settings into a ZIP. Review it for personal information before sharing.
     ZipLogs,
@@ -550,7 +553,7 @@ fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
         Command::ShaderPrints { store, out, against, kept, jobs } => {
             shader_prints::run(&store, &out, against.as_deref(), kept, jobs.map(std::num::NonZeroUsize::get))
         }
-        Command::PipelineList { out, from, game, against } => pipeline_list::run(&out, from, game, against.as_deref()),
+        Command::PipelineList { out, from, game, against, carry } => pipeline_list::run(&out, from, game, against.as_deref(), carry),
         Command::TitleShaders { game, against, missing, jobs } => {
             title_shaders::run(game, &against, missing, jobs.map(std::num::NonZeroUsize::get))
         }

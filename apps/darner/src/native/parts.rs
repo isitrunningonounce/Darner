@@ -1,4 +1,5 @@
-//! The port's own parts, carried in `darner.exe` (`build.rs`, `DARNER_NATIVE_DIR`) and written to `native\` beside it; and the Direct3D runtime there.
+//! The port's own parts, carried in `darner.exe` (`build.rs`, `DARNER_NATIVE_DIR`) and written to `native\` beside it; the list of the engine's pipelines
+//! it carries ([`GIVEN`], `DARNER_NATIVE_LIST`); and the Direct3D runtime there.
 
 use std::path::Path;
 
@@ -12,6 +13,21 @@ pub(super) struct Part {
 }
 
 include!(concat!(env!("OUT_DIR"), "/bundled_native.rs"));
+
+impl Part {
+    pub(super) fn hash(&self) -> &'static str {
+        self.hash
+    }
+
+    /// The file, unpacked.
+    pub(super) fn bytes(&self) -> Result<Vec<u8>> {
+        let bytes = crate::packed::inflate(self.packed).with_context(|| format!("unpacking {}", self.name))?;
+        if blake3::hash(&bytes).to_hex().as_str() != self.hash {
+            bail!("{} is damaged in this darner.exe", self.name);
+        }
+        Ok(bytes)
+    }
+}
 
 /// The program that makes the game's.
 pub(super) const MAKER: &str = "darner-native.exe";
@@ -29,11 +45,7 @@ pub(super) fn write(folder: &Path, parts: &[Part]) -> Result<Vec<&'static str>> 
         if std::fs::read(&to).is_ok_and(|have| blake3::hash(&have).to_hex().as_str() == part.hash) {
             continue;
         }
-        let bytes = crate::packed::inflate(part.packed).with_context(|| format!("unpacking {}", part.name))?;
-        if blake3::hash(&bytes).to_hex().as_str() != part.hash {
-            bail!("{} is damaged in this darner.exe", part.name);
-        }
-        super::put(&to, &bytes).with_context(|| format!("writing {}", to.display()))?;
+        super::put(&to, &part.bytes()?).with_context(|| format!("writing {}", to.display()))?;
         written.push(part.name);
     }
     if let Some(missing) = [LIBRARY, MAKER].into_iter().find(|name| !folder.join(name).is_file()) {
@@ -83,11 +95,11 @@ pub(super) fn cpp_runtime(folder: &Path, game: &Path, system: &Path) -> Result<V
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::tests::Scratch;
     use super::*;
 
-    fn part(name: &'static str, bytes: &[u8]) -> Part {
+    pub(in super::super) fn part(name: &'static str, bytes: &[u8]) -> Part {
         use std::io::Write;
         let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
         z.write_all(bytes).unwrap();

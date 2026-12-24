@@ -430,7 +430,7 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   * How far it is goes by what is left to do and not by how many: a pipeline whose two programs the driver has just had takes it 3 ms, the first of a pair
     220 on average and one of the large programs of compute 15 seconds. The driver's time goes with the length of a program's code
     (`Pipelines::work`: so many milliseconds for each KiB, by kind), and what is expected this way was within 5 % of what it took.
-  * A first start has no list. Then the pipelines of compute are compiled, for each is a program of the pack and nothing else (`alone`): 2,682, the very
+  * Where there is no list at all (a build of `darner.exe` without one, below), the pipelines of compute are compiled, for each is a program of the pack and nothing else (`alone`): 2,682, the very
     ones the engine creates. By `Pipelines::work` that is 2,909 s of a thread, 860 of them take more than a second each and have 83 % of it; on 14 threads
     some three and a half minutes. In a first session up to the world (12-23) they were 85 % of what was drawn with. What draws has a state besides its
     programs, which only the engine says: that is still compiled when it is first drawn with. Such a step never says that nothing is missing.
@@ -440,8 +440,11 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   * `LARP_PC_RENDER_COMPILE=<threads>` (1: all of the processor's but two) starts a process that only does this and ends, by hand as well.
     `LARP_PC_RENDER_PREPARE=0`: the start does not look.
 
-  Nobody is given `render.pipelines`: it holds content of the game. `darner pipeline-list <out>` makes it on the player's PC from the lists its runs wrote,
-  so the game has to have been in its world once; until then only the pipelines of compute are compiled before play. A run lists the shadow maps' pipelines of one map size alone. The
+  `render.pipelines` is made on the player's PC at a start (`darner pipeline-list <out>` by hand): from the list `darner.exe` carries and those the runs
+  here wrote. The one it carries is handed in when it is built (`DARNER_NATIVE_LIST`) and has the hashes of the programs and the states the engine draws
+  with, no program. `darner pipeline-list <out> --carry --from <list>` makes it: each pipeline once, sorted, all padding nought. It has 99,168, and all of
+  the 83,498 that the engine created in a run here (12-24). In a build without it the game has to have been in its world once; until then only the
+  pipelines of compute are compiled before play. A run lists the shadow maps' pipelines of one map size alone. The
   engine multiplies the clamp and slope of their depth bias, four values each, by 1024 / the size, and the command makes the other sizes' pipelines with
   the values and sizes it reads from the player's `game_scarlett_master.exe` (one known build). Measured on 12-23: one run's list of 83,506 became one with
   98,506 of the ready file's 99,168 (`--against <list>` counts them), and 5,000 for maps of 4096 that the ready file does not have.

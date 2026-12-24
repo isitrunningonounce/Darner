@@ -549,6 +549,7 @@ Each row is read from the code named in its description; most are for investigat
 | `DARNER_XBOX_PREVIEW` | any | unset | Tests only: the profile picker's animation test draws Xbox button glyphs instead of PlayStation ones. |
 | `DARNER_D3D12_DIR` | a folder | unset | Build time: a folder with `D3D12Core.dll` (and its SDK layers) to bundle in `darner.exe`. Without it none are carried. |
 | `DARNER_NATIVE_DIR` | a folder | unset | Build time: a folder with `darner_native.dll` and `darner-native.exe` (built from `native/`) to carry in `darner.exe`, which writes them to `native\` beside itself. Without it none are carried. |
+| `DARNER_NATIVE_LIST` | a file | unset | Build time: the list of the engine's pipelines (`darner pipeline-list <file> --carry --from <list>`) to carry in `darner.exe`, so a first start can make them all before play. Without it none is carried. |
 | `DARNER_EMBED_DLSS_DIR` | a folder | unset | Build time: the folder the DLSS models (and the achievement icons, unless `DARNER_EMBED_ACH_ICONS_DIR`) are taken from for embedding. |
 | `DARNER_EMBED_DLSS5` | `1` | unset | Build time: embed the DLSS 5 compatibility runtime (276 MB) in the executable. Releases hand it out beside `darner.exe` instead. |
 | `DARNER_EMBED_LATEWARP` | a file path | unset | Build time: the Frame Warp runtime to embed, written out beside the program with the other models. |

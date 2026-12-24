@@ -360,3 +360,17 @@ fn a_listed_pipeline_is_read_as_the_engine_described_it() {
     part(&mut record, 77, &[]);
     assert!(pipeline(&record).err().unwrap().contains("type 77"));
 }
+
+/// Whether two lists come to the same pipelines for the renderer, by the names under which it keeps what the driver made of them: `HUSTLER_TEST_LISTS=<all>;<some>`,
+/// where the first has to have every pipeline of the second.
+#[test]
+#[ignore = "needs two lists"]
+fn one_list_has_all_of_another() {
+    let lists = std::env::var("HUSTLER_TEST_LISTS").expect("HUSTLER_TEST_LISTS");
+    let (all, some) = lists.split_once(';').expect("two files");
+    let names = |path: &str| pipelines(Path::new(path)).unwrap().iter().map(|p| super::ahead::name_of(p, false)).collect::<std::collections::HashSet<_>>();
+    let (all, some) = (names(all), names(some));
+    let without = some.difference(&all).count();
+    println!("{} and {}: {without} of the second are not in the first", all.len(), some.len());
+    assert_eq!(without, 0);
+}

@@ -9,7 +9,7 @@
 //! more, from the same place: half of what is compiled Windows keeps for the program's path alone ([`driver`]), and says nowhere for what, so that is written
 //! down here ([`Finished`]). The two processes share a [`Sheet`].
 //!
-//! A first start has no list of what the engine creates. Then what a program alone makes is compiled ([`alone`]): that is known from the pack.
+//! Where there is no list of what the engine creates, what a program alone makes is compiled ([`alone`]): that is known from the pack.
 //!
 //! Whether something is missing takes two seconds to find out. So once nothing is, that is written down with all it depends on ([`Ready`]).
 use std::cmp::Reverse;

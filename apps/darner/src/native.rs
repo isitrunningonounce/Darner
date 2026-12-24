@@ -5,9 +5,9 @@
 //!
 //! - `darner_native.dll`, `darner-native.exe` and Microsoft's `D3D12\D3D12Core.dll` are carried and written there ([`parts`]);
 //! - `render.pack` is made there once from the game's files ([`making`]);
-//! - `render.pipelines`, the list of the engine's pipelines, is no part of the game's files: it comes from the game having run. Who has played with
-//!   Darner has one ([`making::list`]). For everybody else the native program writes down what the engine creates, and what is on that list is made
-//!   once the first session is over ([`prepare`]); that session may stutter;
+//! - `render.pipelines`, the list of the engine's pipelines, is no part of the game's files: only the game having run says it. `darner.exe` carries one,
+//!   and it is joined with what the engine created here ([`making::list`]), so a first start has everything made before play ([`prepare`]). A build
+//!   without that list does without: before play only what needs none is made, and the rest once the first session is over;
 //! - `darner.exe`, the game's program, is made by `darner-native.exe` at every start that finds another version of it;
 //! - what this card's driver makes of the pipelines goes into the cache folder before the first play ([`prepare`]).
 //!
@@ -264,12 +264,18 @@ enum Next {
     Quit,
 }
 
-/// Has the list of pipelines made from those of earlier runs. (That it cannot be is no reason for anything: the program does without.)
+/// The list of pipelines this program carries, if it was built with one.
+pub(crate) fn given_list() -> Result<Option<Vec<u8>>> {
+    parts::GIVEN.as_ref().map(|given| given.bytes()).transpose()
+}
+
+/// Has the list of pipelines made from the one this program carries and those of earlier runs. (That it cannot be is no reason for anything: the program
+/// does without.)
 fn list(folder: &Path, game: &Path, from: &[PathBuf]) {
-    match making::list(folder, game, from) {
+    match making::list(folder, game, from, parts::GIVEN.as_ref()) {
         Ok(None) => {}
-        Ok(Some(what)) => println!("native         made {} from earlier runs: {what}", making::LIST),
-        Err(why) => println!("native         no list of pipelines from earlier runs: {why:#}"),
+        Ok(Some(what)) => println!("native         made {}: {what}", making::LIST),
+        Err(why) => println!("native         no list of pipelines: {why:#}"),
     }
 }
 

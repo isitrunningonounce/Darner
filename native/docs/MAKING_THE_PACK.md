@@ -1,7 +1,7 @@
 # Making `render.pack` on the player's PC
 
-`render.pack` holds the finished PC programs, `render.pipelines` the engine's pipelines. Both hold content of the game, so nobody is given them:
-each PC makes its own from the game files its owner has. This is about the pack; what was measured is marked so, on the ready pair of 2026-12-23.
+`render.pack` holds the finished PC programs, which are content of the game, so nobody is given it: each PC makes its own from the game files its owner
+has. `render.pipelines` holds the engine's pipelines: the programs' hashes and the states they draw with. `darner.exe` carries one. This is about the pack; what was measured is marked so, on the ready pair of 2026-12-23.
 
 ## `render.pack`
 

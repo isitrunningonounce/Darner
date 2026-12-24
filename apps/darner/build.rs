@@ -577,8 +577,10 @@ fn bundle_d3d12() {
 
 /// `DARNER_NATIVE_DIR=<folder>`: `darner_native.dll` and `darner-native.exe`, built from `native/`, go into the program with their BLAKE3; a start writes
 /// them to `native\` beside itself (`src/native/parts.rs`). Without the variable none are carried; with it, one that is missing fails the build.
+/// `DARNER_NATIVE_LIST=<file>`, the same for the list of the engine's pipelines that `darner pipeline-list --carry` made.
 fn bundle_native() {
     println!("cargo:rerun-if-env-changed=DARNER_NATIVE_DIR");
+    println!("cargo:rerun-if-env-changed=DARNER_NATIVE_LIST");
     let mut text = String::from("pub static PARTS: &[Part] = &[\n");
     if let Some(dir) = std::env::var_os("DARNER_NATIVE_DIR").filter(|d| !d.is_empty()).map(PathBuf::from) {
         for name in ["darner_native.dll", "darner-native.exe"] {
@@ -590,6 +592,17 @@ fn bundle_native() {
         }
     }
     text.push_str("];\n");
+    text.push_str("pub static GIVEN: Option<Part> = ");
+    match std::env::var_os("DARNER_NATIVE_LIST").filter(|file| !file.is_empty()).map(PathBuf::from) {
+        Some(file) => {
+            println!("cargo:rerun-if-changed={}", file.display());
+            let bytes = std::fs::read(&file).unwrap_or_else(|e| panic!("DARNER_NATIVE_LIST: {}: {e}", file.display()));
+            assert!(bytes.starts_with(b"VICPSOS1"), "DARNER_NATIVE_LIST: {} is no list of pipelines", file.display());
+            let packed = pack(&file, "render.pipelines.z");
+            text.push_str(&format!("Some(Part {{ name: \"render.pipelines\", hash: \"{}\", packed: include_bytes!({:?}) }});\n", blake3::hash(&bytes), packed));
+        }
+        None => text.push_str("None;\n"),
+    }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR")).join("bundled_native.rs");
     std::fs::write(&out, text).expect("writing bundled_native.rs");
 }
