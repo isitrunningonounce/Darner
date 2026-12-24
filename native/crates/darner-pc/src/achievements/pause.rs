@@ -1109,11 +1109,18 @@ struct First {
     resume: Option<Resume>,
 }
 
+impl First {
+    /// Whether a press that confirms begins with this frame. Every frame counts, the ones without a press too: else a run would have one press only.
+    fn is_new(&mut self, confirms: bool) -> bool {
+        !std::mem::replace(&mut self.confirmed, confirms) && confirms
+    }
+}
+
 /// A frame's input before the game has it ([`darner_input::Host::first_look`]): a press that confirms one of our entries is ours.
 pub(crate) fn first_look(confirms: bool, held: bool) -> Look {
     static FIRST: Mutex<First> = Mutex::new(First { confirmed: false, resume: None });
     let mut first = FIRST.lock().unwrap_or_else(PoisonError::into_inner);
-    let new = confirms && !std::mem::replace(&mut first.confirmed, confirms);
+    let new = first.is_new(confirms);
     if let Some(step) = first.resume {
         let (look, next) = step.step(held, Instant::now());
         first.resume = next;
@@ -1140,6 +1147,13 @@ fn entries_on(value: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_press_that_confirms_is_looked_at_once() {
+        let mut first = First { confirmed: false, resume: None };
+        let frames = [false, true, true, false, false, true, false, true, true];
+        assert_eq!(frames.map(|confirms| first.is_new(confirms)), [false, true, false, false, false, true, false, true, false]);
+    }
 
     #[test]
     fn the_pause_menu_entries_are_on_unless_switched_off() {
