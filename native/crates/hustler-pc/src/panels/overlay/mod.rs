@@ -11,6 +11,10 @@ mod small;
 mod specs;
 mod stats;
 
+pub(super) fn pc() -> String {
+    specs::line()
+}
+
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};

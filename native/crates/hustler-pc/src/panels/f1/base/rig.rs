@@ -1047,7 +1047,7 @@ fn memory() -> (u64, u64, u64) {
 
 /// The Windows build (`CurrentBuildNumber`), for [`upload_heaps`].
 #[cfg(windows)]
-fn windows_build() -> Option<u32> {
+pub(crate) fn windows_build() -> Option<u32> {
     use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let (key, value) = (wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"), wide("CurrentBuildNumber"));

@@ -170,6 +170,7 @@ fn set_up() -> Result<Option<usize>, String> {
         tracing::warn!("the game runs already, with what is in {}: it is in front now", at.data.display());
         return Ok(None);
     }
+    tracing::info!("the PC: {}", panels::pc());
     at.own = player::begins(&at.data, &at.game);
     render::begins_again(&places);
     // (Others' changes go into the program as it is, before ours.)

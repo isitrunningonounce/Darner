@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 /// The start of the play logs' names (old Darner's name, so zips and
 /// players' habits find them where they did).
 const PREFIX: &str = "darner-play-";
-/// How many play logs are kept.
-const KEEP: usize = 10;
+/// How many play logs are kept. (A native start writes two, and one more for each restart from its menu.)
+const KEEP: usize = 24;
 
 /// Starts the play log: the file's path, or why there is none, for the start's lines.
 /// Under `<home>\logs`, else in a `logs` folder beside the exe.

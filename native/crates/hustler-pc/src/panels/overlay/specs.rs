@@ -26,6 +26,13 @@ fn fixed() -> &'static Fixed {
     })
 }
 
+/// The processor and the memory in a line, for the log.
+pub(super) fn line() -> String {
+    let fixed = fixed();
+    let memory = fixed.memory.map_or(String::new(), |(fast, sticks)| format!(" ({sticks} sticks, {fast} MT/s)"));
+    format!("{}, {} threads, {} MHz{memory}", fixed.processor, fixed.threads, fixed.megahertz)
+}
+
 /// A processor's name without the words that every one has.
 fn processor(name: &str) -> String {
     let mut name = name.to_ascii_uppercase();

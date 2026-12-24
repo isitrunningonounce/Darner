@@ -103,6 +103,17 @@ pub fn install() {
     }
 }
 
+/// What this PC is, in a line for the log.
+pub(crate) fn pc() -> String {
+    let mut memory = windows_sys::Win32::System::SystemInformation::MEMORYSTATUSEX { dwLength: 64, ..Default::default() };
+    // SAFETY: a structure of the size it says.
+    unsafe { windows_sys::Win32::System::SystemInformation::GlobalMemoryStatusEx(&mut memory) };
+    let gib = |bytes: u64| bytes as f64 / f64::from(1 << 30);
+    let windows = f1::base::rig::windows_build().map_or("?".into(), |build| build.to_string());
+    let (all, free, kept) = (gib(memory.ullTotalPhys), gib(memory.ullAvailPhys), gib(memory.ullTotalPageFile));
+    format!("{}; {all:.1} GiB of memory, {free:.1} free, {kept:.1} with the page file; Windows build {windows}", overlay::pc())
+}
+
 /// The menu or the achievements' page is open: pads, keys and the mouse are its own.
 pub fn open() -> bool {
     OPEN.load(Relaxed) || awards_page::is_open()

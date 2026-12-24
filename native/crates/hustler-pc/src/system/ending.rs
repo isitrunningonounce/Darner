@@ -214,6 +214,13 @@ extern "system" fn said(line: *const c_char) {
 /// For the new process: a handle of the one before it, which has to be gone first.
 const AFTER: &str = "HUSTLER_AFTER";
 
+/// The first name after this one's that no log has: `x.log`, `x-again2.log`, `x-again3.log`.
+fn next_log(log: &std::path::Path) -> Option<std::path::PathBuf> {
+    let stem = log.file_stem()?.to_str()?;
+    let first = stem.rsplit_once("-again").filter(|(_, n)| n.parse::<u32>().is_ok()).map_or(stem, |(first, _)| first);
+    (2..1000).map(|n| log.with_file_name(format!("{first}-again{n}.log"))).find(|next| !next.exists())
+}
+
 /// `new` begins once this process is gone: the two must not have the same files.
 pub(crate) fn waits_for_us(new: &mut std::process::Command) {
     let mut this: HANDLE = std::ptr::null_mut();
@@ -222,6 +229,10 @@ pub(crate) fn waits_for_us(new: &mut std::process::Command) {
         let own = GetCurrentProcess();
         DuplicateHandle(own, own, own, &mut this, 0, 1, DUPLICATE_SAME_ACCESS) != 0
     };
+    // (Its log would be written over this one's, which may be the one that matters.)
+    if let Some(log) = std::env::var_os("LARP_LOG_FILE").and_then(|log| next_log(std::path::Path::new(&log))) {
+        new.env("LARP_LOG_FILE", log);
+    }
     if handed {
         // (Darner has another name for it, and would hand ours on to a process that has no such handle.)
         let own = std::env::current_exe().is_ok_and(|own| own == std::path::Path::new(new.get_program()));
