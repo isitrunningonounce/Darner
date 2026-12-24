@@ -48,17 +48,29 @@ a table, two words behind, and a keyed digest of 32 bytes. The reader does not c
 | `s<n>, space0` | static samplers | the same |
 | `b`, `t`, `u<root parameter>, space1` | the engine's root views | the same |
 | `b128.., space1` | constants at an entry of a table | the same, by `with_rooted`; its `WHOLE_LIST` entry has no counterpart here |
-| `t128.., space1` | raw buffers at an entry of a table | not made; read through the heap |
-| `t`, `u`, `s, space2` | views and samplers in tables | not made; read through the heap |
+| `t128.., space1` | raw buffers at an entry of a table | the same, by `with_tables` |
+| `t`, `u`, `s, space2` | views and samplers in tables | the same, by `with_tables` |
 | `t248..251, space1` | structures for rays | the same |
 | `u248..251`, `u254, space1` | places in the pool, and the pool | the same |
 | `t252`, `t253`, `t255, space1` | the tables' words, shifts, strides | the same |
 | view heap | slots 0 .. 606,781 the engine's, 606,782 nothing, 606,783 the arena, raw | the same, with both limits set to fit |
 
-A table's word is a slot, or with bit 31 a short address divided by 16: the same in both. Flag 0 (shifts from `t253`) is what Darner's programs want.
+A table's word is a slot, or with bit 31 a short address divided by 16: the same in both. With the flag at 1
+the word also holds the view's shift, in bits 28 and 29, and nobody reads `t253` for it: Darner's programs ask for that where they read such words. Our
+programs written by hand have flag 0.
 
-So Darner's programs fit the renderer as they are. They look views up in the heap where the ready ones have them in root tables: that is right by the
-contract, but may cost the card time. It is not measured.
+## What stands in the root signature
+
+After the planner of Hustler by CoinTosser (`darner-shader`, `emit/abi.rs`; what may be bound so is in `emit/lower/tables.rs`):
+
+* **Who may**: a view, raw buffer, sampler or constant at a fixed place of a table, or of the sampler heap, that the program uses in one way only.
+* **Who first**: the most uses for each root word. A use counts eight times as much for each loop around it, and by its kind and stage.
+* **How much**: 64 root words for a compute program, 36 for a pixel program, 28 for a vertex or mesh program.
+* **As what**: a raw buffer read only at offsets the code fixes is bound by its address (`t128..`); one read elsewhere is in a table, whose view bounds
+  it. Views for which no table of their own is left share one. Samplers come last.
+* **The rest** is looked up in the heap, as before.
+
+Darner's own renderer does not ask for any of this.
 
 What `bindings.rs` of `crates/darner-pack` bridges:
 
