@@ -26,6 +26,7 @@ use super::textures::Tex;
 use crate::title::get;
 
 mod energy;
+mod filters;
 mod glass;
 mod motion;
 mod objects;
@@ -40,6 +41,7 @@ pub(crate) fn ask(on: bool) {
     if ASKED.swap(on, Relaxed) != on {
         // (How it went the last time it was on says nothing of this time.)
         *held(&LAST) = None;
+        filters::used();
     }
 }
 
@@ -81,51 +83,11 @@ pub(super) fn on() -> bool {
     ASKED.load(Relaxed) && THERE.load(Relaxed) && !GIVEN_UP.load(Relaxed)
 }
 
-/// Has the engine leave its own filters for mirrored light off, which would smooth away what the model is to see. Only at the start.
-///
-/// # Safety
-/// The program of this build is mapped at `base` and nothing of it runs yet.
-pub(super) unsafe fn filters_off(base: usize) {
-    FILTERS.store(STAY, Relaxed);
-    let Some(build) = darner_game::identify(crate::title::BUILD) else { return };
-    let mut all = true;
-    for p in build.denoiser_filters {
-        // SAFETY: by contract; the bytes are compared.
-        match unsafe { darner_loader::patch(base + p.rva, p.expect, p.write) } {
-            Ok(()) => tracing::info!("Ray Reconstruction: the engine's {}", p.name),
-            Err(e) => {
-                all = false;
-                tracing::warn!("Ray Reconstruction: the engine's filter stays ({} at +{:#x}): {e}", p.name, p.rva);
-            }
-        }
-    }
-    if all {
-        FILTERS.store(OFF, Relaxed);
-    }
-    // (What builds on them wants them all, as in Classic.)
-    let mut raw = all;
-    for p in build.raw_reflections {
-        // SAFETY: as above.
-        if let Err(e) = unsafe { darner_loader::patch(base + p.rva, p.expect, p.write) } {
-            raw = false;
-            tracing::warn!("Ray Reconstruction: the engine's stays ({} at +{:#x}): {e}", p.name, p.rva);
-        }
-    }
-    if raw {
-        tracing::info!("Ray Reconstruction: the engine's reflections: a ray for each pixel as far as its budget goes, none of screen space, nothing of earlier frames");
-    }
-    RAW.store(raw, Relaxed);
-}
-
-/// The engine's reflections are the raw ones of this frame, of a ray for each pixel.
-static RAW: AtomicBool = AtomicBool::new(false);
+pub(super) use filters::{frame, off as filters_off};
+use filters::{BACK, OFF, STAY};
 
 // ---- What it does now ----------------------------------------------------------------------------------------------------------------------
 
-/// The engine's own filters for mirrored light in this run: nobody has touched them, they are off, or they could not be turned off.
-static FILTERS: AtomicU8 = AtomicU8::new(0);
-const OFF: u8 = 1;
-const STAY: u8 = 2;
 /// Why the library does not have it.
 static NOT_THERE: Mutex<Option<String>> = Mutex::new(None);
 /// How the last picture went that it was to make: made, or why not. Nothing: there was none since the player asked.
@@ -173,7 +135,8 @@ impl State {
         match k.last {
             Some(Err(why)) if k.given_up => State::Not(format!("given up until the next start: {why}")),
             _ if k.given_up => State::Not("given up until the next start".into()),
-            Some(Ok(())) if k.filters == OFF => State::Makes,
+            // (They go off again with the next frame.)
+            Some(Ok(())) if matches!(k.filters, OFF | BACK) => State::Makes,
             Some(Ok(())) => State::Filtered { next: k.filters != STAY },
             // (What it lacks then is missing because of that.)
             _ if !k.rays => State::Not("ray tracing is off".into()),
@@ -195,14 +158,24 @@ pub(crate) fn state() -> State {
         dlss: super::upscaler::is_dlss(),
         there: there(),
         rays: super::hooks::rays(),
-        filters: FILTERS.load(Relaxed),
+        filters: filters::now(),
         last: held(&LAST).clone(),
     })
 }
 
 /// The same in words, for the menu.
 pub(crate) fn status() -> String {
-    said(&state())
+    let state = state();
+    said(&state) + behind(&state, filters::now())
+}
+
+/// What the player has to know besides, once the engine's filters were off in this run.
+fn behind(state: &State, filters: u8) -> &'static str {
+    match state {
+        State::Off | State::Not(_) if filters == BACK => ". The game's own filters are back; for its reflections as they were, restart with it off",
+        State::Off | State::Not(_) if filters == OFF => ". The game's own filters come back in some seconds",
+        _ => "",
+    }
 }
 
 fn said(state: &State) -> String {
@@ -548,6 +521,7 @@ fn without(why: &str) {
 /// It made a picture.
 pub(super) fn made() {
     *held(&LAST) = Some(Ok(()));
+    filters::used();
     FAILED.store(0, Relaxed);
     if USED.fetch_add(1, Relaxed) == 0 {
         tracing::info!("Ray Reconstruction: makes the pictures now");

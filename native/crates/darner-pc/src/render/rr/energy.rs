@@ -87,7 +87,7 @@ impl Recorder {
     /// # Safety
     /// As [`Recorder::dispatch`], right behind it, with nothing more to come into its list: that ends here.
     pub(in crate::render) unsafe fn even_out(&mut self, pipe: Pipe) {
-        if self.hashes()[0] != Some(RESOLVED) || !RAW.load(Relaxed) {
+        if self.hashes()[0] != Some(RESOLVED) || !filters::raw() {
             return;
         }
         static SAID: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];

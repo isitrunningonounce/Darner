@@ -852,10 +852,12 @@ Ray Reconstruction wants `nvngx_dlssd.dll` beside `nvngx_dlss.dll`. Older fetche
 library has none and no folder has the file, the log and F1 say that it is missing. It needs the surfaces' colours, normals and roughness, how far mirrored light
 went, and the camera; all of those are the engine's, found by the formats of its targets and by a few of its programs. What is not found is said once
 (`Ray Reconstruction: a picture without it`), and DLSS makes that picture alone. It can be switched while the game runs, but the engine's own two
-filters of mirrored light are only left off if it is on at the start; without it their work is then missing until the next start. With them goes what else keeps
+filters of mirrored light can only be left off if it is on at the start. With them goes what else keeps
 the model from seeing the rays themselves (`raw_reflections` in `darner-game`): light of earlier frames, rays of screen space, and one ray for four points. The
 engine's own budget still says how many of the points get a ray, but its passes for reflections work on four times as many, and up to four times the rays
 are traced where the budget allows it. The last of the engine's four presets has that grid by itself. What it costs is not measured.
+Once Ray Reconstruction is off, given up, DLSS is not the upscaler, or it made no picture for 300 frames, the filters and all of that are back from the next
+frame on (`rr/filters.rs`; the log: `the engine's own filters of reflections are back`), but for the finer grid, which stays until the game ends: F1 says so.
 What it does now stands beside its row in F1, with the reason if it does nothing (`rr::state`), and short behind the upscaler's name in F3: `+ RR`,
 `+ RR (RESTART)` (switched on during play, so the engine's filters run too), `NO RR`.
 
