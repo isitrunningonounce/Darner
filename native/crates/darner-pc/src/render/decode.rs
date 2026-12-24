@@ -13,7 +13,8 @@ const TEXELS: u64 = 1 << 27;
 /// t255: the view's texels are whole numbers, with a sign.
 const INTEGER: u32 = 1 << 31;
 const SIGNED: u32 = 1 << 30;
-/// Bytes a typed view shows past its last element, as on the console (whose buffers end on whole pages; the sky's tile lists read there).
+/// Bytes a read typed view shows past its last element, as on the console (whose buffers end on whole pages; the sky's tile lists read there). A
+/// written one has none: a program may write up to its view's end, and what lies behind the buffer may be another's.
 const SLACK: u64 = 4096;
 
 /// Bytes of a texel, for the formats buffers are read in (0: none of them).
@@ -143,11 +144,12 @@ pub(crate) struct BufferView {
 }
 
 impl BufferView {
-    /// The bytes of them that are the title's view (a typed one shows some more).
+    /// The bytes of them that are the title's view (a read typed one shows some more).
     pub(crate) fn own_bytes(&self) -> u64 {
         match self.form {
             Form::Raw => self.bytes(),
-            Form::Typed { texel, .. } => self.bytes().saturating_sub(SLACK / u64::from(texel) * u64::from(texel)).max(u64::from(texel)),
+            Form::Typed { texel, .. } if !self.unordered => self.bytes().saturating_sub(SLACK / u64::from(texel) * u64::from(texel)).max(u64::from(texel)),
+            Form::Typed { .. } => self.bytes(),
         }
     }
     /// The bytes the card may read or write through it.
@@ -225,7 +227,7 @@ pub(crate) fn buffer(words: &[u32; 10], unordered: bool, memory: u64) -> Result<
         unordered,
         form: Form::Typed { format, texel },
         address: start,
-        count: (count + SLACK / u64::from(texel)).min(TEXELS) as u32,
+        count: (count + if unordered { 0 } else { SLACK / u64::from(texel) }).min(TEXELS) as u32,
         shift: 0,
         stride: texel | number_kind(format),
     })
@@ -341,6 +343,17 @@ mod tests {
         // Typeless texels of 32-bit channels are read as decimals (the bits are the same).
         assert_eq!(buffer(&srv(1, 0, 1, 0, 0), false, 0x1000).unwrap().form, Form::Typed { format: 2, texel: 16 });
         assert_eq!(buffer(&srv(71, 0, 1, 0, 0), false, 0x1000), Err(Why::Format));
+    }
+
+    #[test]
+    fn a_written_typed_view_ends_with_its_last_element() {
+        // The game's clear writes zero wherever the view lets it, and its settings begin 0xbc8 bytes behind this buffer.
+        let v = buffer(&uav(42, 0, 0x3e0e, 0, 0), true, 0x1_61f0_f700).unwrap();
+        assert_eq!((v.count, v.own_bytes(), v.address + v.bytes()), (0x3e0e, 0xf838, 0x1_61f1_ef38));
+        assert!(v.address + v.bytes() <= 0x1_61f1_fb00);
+        // Read, it shows the bytes past its end too.
+        let v = buffer(&srv(42, 0, 0x3e0e, 0, 0), false, 0x1_61f0_f700).unwrap();
+        assert_eq!((v.count, v.own_bytes()), (0x3e0e + 1024, 0xf838));
     }
 
     #[test]
