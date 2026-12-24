@@ -210,9 +210,36 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// `forward/nvngx.rs` as a library in `OUT_DIR`, which `render/neural_direct.rs` has in it. (As in Darner's build.)
+fn forwarder() {
+    println!("cargo:rerun-if-changed=forward/nvngx.rs");
+    let var = |name: &str| std::env::var_os(name).expect("cargo sets it");
+    // (A cross build names its linker to cargo, which hands it on.)
+    let linker = std::env::var_os("RUSTC_LINKER").map(|path| {
+        let mut arg = std::ffi::OsString::from("linker=");
+        arg.push(path);
+        ["-C".into(), arg]
+    });
+    let status = std::process::Command::new(var("RUSTC"))
+        .args(["--crate-type", "cdylib", "--crate-name", "hustler_nvngx", "--edition", "2021"])
+        .args(["-C", "opt-level=2", "-C", "panic=abort", "-C", "strip=symbols", "-C", "target-feature=+crt-static"])
+        // (A debug record would name this machine's folders in the program.)
+        .args(["-C", "link-arg=/DEBUG:NONE"])
+        .arg("--target")
+        .arg(var("TARGET"))
+        .arg("-o")
+        .arg(Path::new(&var("OUT_DIR")).join("hustler_nvngx.dll"))
+        .arg("forward/nvngx.rs")
+        .args(linker.into_iter().flatten())
+        .status()
+        .expect("rustc runs");
+    assert!(status.success(), "forward/nvngx.rs did not compile");
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     build_pictures::write();
+    forwarder();
     let dir = Path::new("../../../locales");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut files: Vec<_> = std::fs::read_dir(dir)

@@ -154,8 +154,10 @@ fn the_library_works_on_a_picture() {
     println!("NGX: {folders:?}, {:?}", super::super::dlss::prepare(&gpu.device, &folders));
     let &(ngx, able) = CORE.get().expect("the driver's part");
     let size = [1280, 720];
+    // (Darner's file, past NGX: its whole path.)
+    let direct = std::env::var_os("HUSTLER_NR_DIRECT").map(|file| neural_direct::get(&gpu.device, Some(file.into())).expect("the library itself"));
     let mut feature = Err(String::new());
-    gpu.run(|l| feature = Feature::new(ngx, l, size));
+    gpu.run(|l| feature = Feature::new(ngx, direct, l, size));
     let feature = feature.map_err(|said| why_not(able, ngx, &said)).expect("the model");
     let [picture, out] = [(); 2].map(|()| written(&gpu.device, size, PROXY).unwrap());
     let depth = written(&gpu.device, size, DXGI_FORMAT_R32_FLOAT).unwrap();
@@ -170,4 +172,50 @@ fn the_library_works_on_a_picture() {
         turn(l, &[&out], Lie::Written, Lie::Home);
     });
     done.expect("a picture");
+}
+
+/// Darner's file called past NGX, picture after picture for `HUSTLER_NR_SECONDS` (120): without Streamline Darner's own renderer lost the card's device
+/// with it within half a minute. `HUSTLER_NR_DIRECT`: the file.
+#[test]
+#[ignore = "needs a card that has it, Darner's file, and minutes of the card"]
+fn darner_s_file_holds_for_a_while() {
+    let gpu = Gpu::get().expect("a card");
+    println!("NGX: {:?}", super::super::dlss::prepare(&gpu.device, &folders()));
+    let &(ngx, _) = CORE.get().expect("the driver's part");
+    let file = std::env::var_os("HUSTLER_NR_DIRECT").expect("the file");
+    let direct = neural_direct::get(&gpu.device, Some(file.into())).expect("the library itself");
+    let of = |name: &str, or: u64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+    let (size, work, seconds) = ([2560u32, 1440], of("HUSTLER_NR_WORK", 1440) as u32, of("HUSTLER_NR_SECONDS", 120));
+    let work = [work * 16 / 9, work];
+    let mut feature = Err(String::new());
+    gpu.run(|l| feature = Feature::new(ngx, Some(direct), l, work));
+    let feature = feature.expect("the model");
+    println!("made at {work:?} for {size:?}");
+    let pictures: Vec<_> = (0..6u32)
+        .map(|n| filled(&gpu, work, PROXY, |x, y| ((x + 24 * n) * 5 & 255) | ((y * 3 + 11 * n) & 255) << 8 | (((x + 24 * n) / 64 + y / 64) % 2 * 200) << 16 | 0xff00_0000))
+        .collect();
+    let out = written(&gpu.device, work, PROXY).unwrap();
+    let depth = written(&gpu.device, work, DXGI_FORMAT_R32_FLOAT).unwrap();
+    let vectors = written(&gpu.device, work, DXGI_FORMAT_R16G16_FLOAT).unwrap();
+    let said = Said { render: work, vectors_size: work, vectors_scale: [1.0; 2], jitter: [0.0; 2], reset: true, planes: [0.1, 1000.0], fov: 1.0, inverted: true, vectors_jittered: false };
+    let mut inputs = Inputs { copies: Arc::new(Copies { depth, vectors, of: Default::default() }), said };
+    let begun = Instant::now();
+    let mut n = 0;
+    while begun.elapsed().as_secs() < seconds {
+        let mut done = Err(String::new());
+        // SAFETY: an open list; all live until it has run.
+        gpu.run(|l| unsafe {
+            turn(l, &[&out], Lie::Home, Lie::Written);
+            done = feature.evaluate(l, &pictures[n % pictures.len()], &out, work, &inputs, n == 0);
+            turn(l, &[&out], Lie::Written, Lie::Home);
+        });
+        done.unwrap_or_else(|e| panic!("picture {n}, after {:?}: {e}", begun.elapsed()));
+        // SAFETY: a plain question.
+        unsafe { gpu.device.GetDeviceRemovedReason() }.unwrap_or_else(|e| panic!("the device is lost at picture {n}, after {:?}: {e}", begun.elapsed()));
+        inputs.said.reset = false;
+        n += 1;
+    }
+    let (before, after) = (read(&gpu, &pictures[(n - 1) % pictures.len()], work), read(&gpu, &out, work));
+    println!("{n} pictures in {:?}; the last is changed by up to {} of 255", begun.elapsed(), apart(&before, &after, 8));
+    assert!(after.iter().any(|&t| t & 0xff_ffff != 0), "the picture is black");
 }

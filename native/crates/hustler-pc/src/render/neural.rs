@@ -7,8 +7,8 @@
 //! smaller one of eight bits, and its change is laid on the picture (`shaders/neural.hlsl`).
 //!
 //! It is called through the driver's part of NGX ([`super::dlss`]), which looks for `nvngx_dlssnr.dll` in the folders it was given at the start and
-//! has the say whether file, card and driver will do. Nothing of it is in this program. From Darner's `dlss/neural.rs` (GPL-3.0-or-later). Darner
-//! can also call the file of its releases past NGX; that is not here ([`beside`] tells the player so).
+//! has the say whether file, card and driver will do. Nothing of it is in this program. From Darner's `dlss/neural.rs` (GPL-3.0-or-later). The file
+//! of Darner's releases NGX refuses; [`super::neural_direct`] can call it past NGX, if asked to.
 use std::any::Any;
 use std::ffi::{CStr, c_void};
 use std::path::{Path, PathBuf};
@@ -24,6 +24,7 @@ use windows::core::Interface;
 use super::decode::typeless;
 use super::dlss::{GetParams, Map, Ngx, ONE, held, slot, well};
 use super::generate::{self, Copies, Lie, Said, plain, texture, turn};
+use super::neural_direct::{self, Direct};
 use super::nvidia_files::{NEURAL as LIBRARY, folders};
 use super::textures::Tex;
 use crate::d3d::err;
@@ -335,6 +336,8 @@ macro_rules! names {
 /// Made by the library for one picture; let go of once no list that names it is on its way (each keeps a share).
 struct Feature {
     ngx: Ngx,
+    /// The library itself, where it is called past NGX.
+    direct: Option<&'static Direct>,
     handle: usize,
     params: usize,
 }
@@ -344,14 +347,17 @@ impl Drop for Feature {
         let _one = held(&ONE);
         // SAFETY: made by the library for us; every list that used it has run.
         unsafe {
-            (self.ngx.release)(self.handle as *mut c_void);
+            match self.direct {
+                Some(direct) => direct.release(self.handle as *mut c_void),
+                None => _ = (self.ngx.release)(self.handle as *mut c_void),
+            }
             (self.ngx.destroy)(self.params as *mut c_void);
         }
     }
 }
 
 impl Feature {
-    fn new(ngx: Ngx, list: &ID3D12GraphicsCommandList7, [width, height]: [u32; 2]) -> Result<Feature, String> {
+    fn new(ngx: Ngx, direct: Option<&'static Direct>, list: &ID3D12GraphicsCommandList7, [width, height]: [u32; 2]) -> Result<Feature, String> {
         let _one = held(&ONE);
         let mut params = std::ptr::null_mut();
         // SAFETY: a place for the answer.
@@ -374,13 +380,18 @@ impl Feature {
         map.f32(c"DLSSNR.ScalingRatio", 1.0);
         let mut handle = std::ptr::null_mut();
         // SAFETY: an open list of ours, the parameters just filled, a place for the answer.
-        let said = unsafe { (ngx.create)(list.as_raw(), FEATURE, params, &mut handle) };
+        let said = unsafe {
+            match direct {
+                Some(direct) => direct.create(list.as_raw(), FEATURE, params, &mut handle),
+                None => (ngx.create)(list.as_raw(), FEATURE, params, &mut handle),
+            }
+        };
         if !well(said) || handle.is_null() {
             // SAFETY: made just now.
             unsafe { (ngx.destroy)(params) };
             return Err(format!("{said:#x}"));
         }
-        Ok(Feature { ngx, handle: handle as usize, params: params as usize })
+        Ok(Feature { ngx, direct, handle: handle as usize, params: params as usize })
     }
 
     /// The model works on `color`, of `size`, into `out`.
@@ -429,19 +440,30 @@ impl Feature {
             map.u32(name, value);
         }
         // SAFETY: the caller's.
-        let said = unsafe { (self.ngx.evaluate)(list.as_raw(), self.handle as *const c_void, map.0, std::ptr::null()) };
+        let said = unsafe {
+            match self.direct {
+                Some(direct) => direct.evaluate(list.as_raw(), self.handle as *const c_void, map.0),
+                None => (self.ngx.evaluate)(list.as_raw(), self.handle as *const c_void, map.0, std::ptr::null()),
+            }
+        };
         if well(said) { Ok(()) } else { Err(format!("the library refuses a picture ({said:#x})")) }
     }
 }
 
 /// The file Darner's releases come with, where Darner looks for it. It has the library's name but another size than NVIDIA's own, and Darner calls
-/// it past NGX, which held only where Streamline presents the frames: this program has no Streamline.
+/// it past NGX.
 fn beside(program: &Path) -> Option<PathBuf> {
     [program.join(LIBRARY), program.join("dlss5-compat").join(LIBRARY)].into_iter().find(|p| darner_s(p))
 }
 
 fn darner_s(file: &Path) -> bool {
-    std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.len() == 276_162_560)
+    std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.len() == neural_direct::SIZE)
+}
+
+/// It, wherever it is found.
+fn darners() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from));
+    folders().into_iter().map(|folder| folder.join(LIBRARY)).find(|f| darner_s(f)).or_else(|| beside(&program?))
 }
 
 /// Why the library made nothing, as NGX and the folders have it; `said`: its answer.
@@ -462,11 +484,8 @@ fn why_not(able: GetParams, ngx: Ngx, said: &str) -> String {
             }
         }
     }
-    let program = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from));
-    let (others, own): (Vec<_>, Vec<_>) = folders().into_iter().map(|folder| folder.join(LIBRARY)).filter(|f| f.is_file()).partition(|f| darner_s(f));
-    let file = !own.is_empty();
-    let other = others.into_iter().next().or_else(|| program.and_then(|at| beside(&at)));
-    reason(said, file, other, old, there == Some(0))
+    let file = folders().into_iter().map(|folder| folder.join(LIBRARY)).any(|f| f.is_file() && !darner_s(&f));
+    reason(said, file, darners(), old, there == Some(0))
 }
 
 fn reason(said: &str, file: bool, other: Option<PathBuf>, old: Option<[u32; 2]>, none: bool) -> String {
@@ -474,7 +493,7 @@ fn reason(said: &str, file: bool, other: Option<PathBuf>, old: Option<[u32; 2]>,
         (Some([major, minor]), ..) if major != 0 => format!("it needs NVIDIA's driver {major}.{minor:02} or a newer one ({said})"),
         (Some(_), ..) => format!("it needs a newer driver of NVIDIA's ({said})"),
         (None, false, Some(other)) => {
-            format!("NVIDIA's own {LIBRARY} is not in the dlss folder or beside the program; {} is the one that only Darner can call, with Streamline ({said})", other.display())
+            format!("NVIDIA's own {LIBRARY} is not in the dlss folder or beside the program; {} is Darner's, which NGX refuses and which needs Streamline to present the frames; that is not in this program yet ({said})", other.display())
         }
         (None, false, None) => format!("{LIBRARY} is not in the dlss folder or beside the program ({said})"),
         (None, true, _) if none => format!("this card or driver does not take it, or not this {LIBRARY} ({said})"),
@@ -584,7 +603,13 @@ impl Session {
             None
         };
         let out = written(device, key.size, seen)?;
-        let feature = Feature::new(ngx, list, key.work).map_err(|said| why_not(able, ngx, &said))?;
+        let feature = Feature::new(ngx, None, list, key.work).or_else(|said| {
+            if !neural_direct::wanted() {
+                return Err(why_not(able, ngx, &said));
+            }
+            let direct = neural_direct::get(device, darners()).and_then(|direct| Feature::new(ngx, Some(direct), list, key.work));
+            direct.map_err(|why| format!("{}; past NGX: {why}", why_not(able, ngx, &said)))
+        })?;
         WORKED.store(true, Relaxed);
         let made = Arc::new(Made { key, feature, between, out });
         self.made = Some(made.clone());

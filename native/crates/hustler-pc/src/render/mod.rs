@@ -34,6 +34,7 @@ pub(crate) mod created;
 pub mod desc;
 pub(crate) mod dlss;
 pub(crate) mod neural;
+mod neural_direct;
 mod dlssg;
 mod nvidia_files;
 mod device;
