@@ -694,8 +694,9 @@ pub const SETTINGS: &[Setting] = &[
         // every apply.
         target: field(0x660, Kind::U32),
         // (Hustler, 12-12: up to 240 in the menu too, for frame generation's headroom; the launch's
-        // DARNER_FRAME_RATE already took any value. Added after the console's four, which keep their places.)
-        choices: &[c("20", 20.0), c("30", 30.0), c("40", 40.0), c("60", 60.0), c("120", 120.0), c("144", 144.0), c("240", 240.0), c("unlimited", 1000.0)],
+        // DARNER_FRAME_RATE already took any value. Added after the console's four, which keep their places. 116, 138, 158 and 224 are a
+        // little under what a monitor of 120, 144, 165 and 240 Hz shows: one that follows the frames (G-Sync, FreeSync) tears above its own rate.)
+        choices: &[c("20", 20.0), c("30", 30.0), c("40", 40.0), c("60", 60.0), c("116", 116.0), c("120", 120.0), c("138", 138.0), c("144", 144.0), c("158", 158.0), c("165", 165.0), c("224", 224.0), c("240", 240.0), c("unlimited", 1000.0)],
         when: When::Now,
         env: Some("DARNER_FRAME_RATE"),
     },
