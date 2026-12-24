@@ -37,10 +37,12 @@ still unlock and show their notice either way.
 
 The page covers the whole screen:
 
-- Filter tabs at the top: **All**, **Unlocked**, **Locked** and **Pinned**.
-- A list on the left, eight a page.
+- Filter tabs at the top: **All**, **Unlocked**, **Locked**, **Pinned** and
+  **Rare** (fewer than 10% of players have it).
+- A list on the left, eight a page. Under each one's gamerscore stands the share
+  of players who have it, rare ones in pink.
 - The selected achievement on the right: its name, what to do, its gamerscore,
-  and the unlock date or the percent reached.
+  the share of players who have it, and the unlock date or the percent reached.
 - Under it: overall progress, your gamerscore and how many are unlocked.
 
 | Action | Controller | Keyboard |
@@ -48,8 +50,13 @@ The page covers the whole screen:
 | Move | D-pad or left stick | Up / Down |
 | Page | D-pad left / right | Left / Right |
 | Filter tab | LB / RB | Q / E |
+| Order: the title's, rarest first, most common first | X (Square) | Space |
 | Pin or unpin | A | Enter |
 | Back to the pause menu | B | Esc or Backspace |
+
+The shares are fixed numbers in `crates/darner-hle/src/achievements/rarity.rs`: the
+mean of two public figures, for Xbox and PS5, read on 2026-12-18. Nothing is looked
+up online, so they drift with time.
 
 While the page is open, the title gets no input. Pins are kept in
 `%LOCALAPPDATA%\darner\Achievements\pinned-achievements.txt`.

@@ -3,8 +3,9 @@
 //!
 //! While it shows, the title gets no input ([`input`] says so to the input
 //! path): up and down move (pad, arrows), left and right a page, LB and RB
-//! (Q and E) the filter tab (All, Unlocked, Locked, Pinned), A or Enter pins
-//! or unpins the selected one, B, Esc or Backspace closes it back to the
+//! (Q and E) the filter tab (All, Unlocked, Locked, Pinned, Rare), X or Space
+//! the order (the title's, the rarest first, the most common first), A or Enter
+//! pins or unpins the selected one, B, Esc or Backspace closes it back to the
 //! title's pause menu. Pins are kept beside the progress, in
 //! `pinned-achievements.txt`. Ported in part (credited in NOTICE.md).
 
@@ -13,12 +14,14 @@ use std::time::{Duration, Instant};
 
 use darner_gpu::overlay::hub::{HubDetail, HubRow, HubView, Prompts};
 
+use super::rarity::{self, Order};
 use super::{COUNT, LIST, Progress};
 
 /// Rows a page.
 pub const ROWS: usize = 8;
 /// The filter tabs.
-const TABS: [&str; 4] = ["achievements.hub.all", "achievements.hub.unlocked", "achievements.hub.locked", "achievements.hub.pinned"];
+const TABS: [&str; 5] =
+    ["achievements.hub.all", "achievements.hub.unlocked", "achievements.hub.locked", "achievements.hub.pinned", "achievements.hub.rare"];
 
 /// The navigation the input path hands over, as held now.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -31,13 +34,14 @@ pub struct Nav {
     pub next_tab: bool,
     pub select: bool,
     pub back: bool,
+    pub sort: bool,
     /// A pad was used last (prompts show pad buttons).
     pub pad: bool,
 }
 
 impl Nav {
     fn bits(self) -> u16 {
-        [self.up, self.down, self.left, self.right, self.prev_tab, self.next_tab, self.select, self.back]
+        [self.up, self.down, self.left, self.right, self.prev_tab, self.next_tab, self.select, self.back, self.sort]
             .iter()
             .enumerate()
             .fold(0, |b, (i, &on)| b | (u16::from(on) << i))
@@ -48,6 +52,7 @@ impl Nav {
 struct Hub {
     open: bool,
     tab: usize,
+    order: Order,
     /// The selected one's place in the tab's list.
     at: usize,
     pins: Vec<usize>,
@@ -65,6 +70,7 @@ struct Hub {
 static HUB: Mutex<Hub> = Mutex::new(Hub {
     open: false,
     tab: 0,
+    order: Order::Title,
     at: 0,
     pins: Vec::new(),
     pins_read: false,
@@ -99,16 +105,19 @@ fn pins_text(pins: &[usize]) -> String {
     pins.iter().map(|i| format!("{}\n", i + 1)).collect()
 }
 
-/// The achievements a tab lists, in the title's order.
-fn listed(tab: usize, p: &Progress, pins: &[usize]) -> Vec<usize> {
-    (0..COUNT)
+/// The achievements a tab lists, in the order asked for.
+fn listed(tab: usize, order: Order, p: &Progress, pins: &[usize]) -> Vec<usize> {
+    let mut list: Vec<usize> = (0..COUNT)
         .filter(|&i| match tab {
             1 => p.items[i].unlocked(),
             2 => !p.items[i].unlocked(),
             3 => pins.contains(&i),
+            4 => rarity::rare(i),
             _ => true,
         })
-        .collect()
+        .collect();
+    order.sort(&mut list);
+    list
 }
 
 /// Opens the hub (the pause menu's Achievements entry).
@@ -187,7 +196,7 @@ pub fn input(nav: Nav) -> bool {
         h.pad = nav.pad;
     }
     let p = super::snapshot();
-    let n = listed(h.tab, &p, &h.pins).len();
+    let n = listed(h.tab, h.order, &p, &h.pins).len();
     if fresh & (1 << 7) != 0 {
         close(&mut h);
         return true;
@@ -198,6 +207,10 @@ pub fn input(nav: Nav) -> bool {
     }
     if fresh & (1 << 5) != 0 {
         h.tab = (h.tab + 1) % TABS.len();
+        h.at = 0;
+    }
+    if fresh & (1 << 8) != 0 {
+        h.order = h.order.next();
         h.at = 0;
     }
     if step(1 << 0) {
@@ -213,7 +226,7 @@ pub fn input(nav: Nav) -> bool {
         h.at = (h.at + ROWS).min(n - 1);
     }
     if fresh & (1 << 6) != 0 {
-        let list = listed(h.tab, &p, &h.pins);
+        let list = listed(h.tab, h.order, &p, &h.pins);
         if let Some(&id) = list.get(h.at) {
             match h.pins.iter().position(|&x| x == id) {
                 Some(at) => {
@@ -255,7 +268,7 @@ fn refresh(h: &mut Hub) {
 }
 
 fn view(h: &mut Hub, p: &Progress) -> HubView {
-    let list = listed(h.tab, p, &h.pins);
+    let list = listed(h.tab, h.order, p, &h.pins);
     h.at = h.at.min(list.len().saturating_sub(1));
     let (page, selected) = (h.at / ROWS, h.at % ROWS);
     let pages = list.len().div_ceil(ROWS).max(1);
@@ -264,7 +277,15 @@ fn view(h: &mut Hub, p: &Progress) -> HubView {
         .iter()
         .skip(page * ROWS)
         .take(ROWS)
-        .map(|&i| HubRow { index: i, name: name(i), points: LIST[i].0, unlocked: p.items[i].unlocked(), pinned: h.pins.contains(&i) })
+        .map(|&i| HubRow {
+            index: i,
+            name: name(i),
+            points: LIST[i].0,
+            share: rarity::share(i),
+            rare: rarity::rare(i),
+            unlocked: p.items[i].unlocked(),
+            pinned: h.pins.contains(&i),
+        })
         .collect();
     let detail = list.get(h.at).map(|&i| {
         let e = p.items[i];
@@ -286,16 +307,18 @@ fn view(h: &mut Hub, p: &Progress) -> HubView {
             status: t(if e.unlocked() { "achievements.hub.unlocked_one" } else { "achievements.hub.locked_one" }).to_owned(),
             unlocked: e.unlocked(),
             points: LIST[i].0,
+            share: darner_core::i18n::format("achievements.hub.share", &[&rarity::share(i)]),
             note,
         }
     });
     let (n, score) = p.unlocked();
     let pinned = list.get(h.at).is_some_and(|i| h.pins.contains(i));
+    let count = darner_core::i18n::format("achievements.hub.count", &[&list.len()]);
     HubView {
         title: t("achievements.title").to_owned(),
         tabs: TABS.iter().map(|k| t(k).to_owned()).collect(),
         tab: h.tab,
-        count_left: darner_core::i18n::format("achievements.hub.count", &[&list.len()]),
+        count_left: h.order.key().map_or_else(|| count.clone(), |k| format!("{count} · {}", t(k))),
         count_right: darner_core::i18n::format("achievements.hub.count_unlocked", &[&n]),
         rows,
         selected,
@@ -310,6 +333,7 @@ fn view(h: &mut Hub, p: &Progress) -> HubView {
         score_label: t("achievements.hub.gamerscore").to_owned(),
         earned: format!("{n} / {COUNT}"),
         earned_label: t("achievements.hub.unlocked").to_owned(),
+        sort: t("achievements.hub.sort").to_owned(),
         primary: list.get(h.at).map(|_| t(if pinned { "achievements.hub.unpin" } else { "achievements.hub.pin" }).to_owned()),
         back: t("achievements.hub.back").to_owned(),
         prompts: if h.pad { pad_prompts() } else { Prompts::Keys },
@@ -383,10 +407,40 @@ mod tests {
         let mut p = Progress::default();
         p.apply(2, 100, 10);
         p.apply(4, 100, 10);
-        assert_eq!(listed(0, &p, &[]).len(), COUNT);
-        assert_eq!(listed(1, &p, &[]), vec![1, 3]);
-        assert_eq!(listed(2, &p, &[]).len(), COUNT - 2);
-        assert_eq!(listed(3, &p, &[7, 0]), vec![0, 7]);
+        let title = Order::Title;
+        assert_eq!(listed(0, title, &p, &[]).len(), COUNT);
+        assert_eq!(listed(1, title, &p, &[]), vec![1, 3]);
+        assert_eq!(listed(2, title, &p, &[]).len(), COUNT - 2);
+        assert_eq!(listed(3, title, &p, &[7, 0]), vec![0, 7]);
+        assert_eq!(listed(1, Order::Rarest, &p, &[]), vec![3, 1]);
+    }
+
+    #[test]
+    fn the_rare_tab_lists_what_fewer_than_one_in_ten_have() {
+        let rare = listed(4, Order::Rarest, &Progress::default(), &[]);
+        assert_eq!((rare.len(), rare[0]), (21, 12), "all of the game done is the rarest");
+        assert!(rare.iter().all(|&i| rarity::SHARE[i] < 1_000));
+    }
+
+    #[test]
+    fn the_view_names_the_order_and_shows_the_shares() {
+        let mut h = Hub { order: Order::Rarest, ..Hub::default() };
+        let v = view(&mut h, &Progress::default());
+        assert!(v.count_left.ends_with(t("achievements.hub.rarest")), "{}", v.count_left);
+        assert_eq!((v.rows[0].index, v.rows[0].share.as_str(), v.rows[0].rare), (12, "0.6%", true));
+        assert!(v.detail.is_some_and(|d| d.index == 12 && d.share.contains("0.6%")));
+        let mut h = Hub::default();
+        assert_eq!(view(&mut h, &Progress::default()).rows[0].index, 0, "the title's order is what it opens with");
+    }
+
+    #[test]
+    fn every_button_has_a_bit_of_its_own() {
+        let nav = |f: fn(&mut Nav)| {
+            let mut n = Nav::default();
+            f(&mut n);
+            n.bits()
+        };
+        assert_eq!([nav(|n| n.select = true), nav(|n| n.back = true), nav(|n| n.sort = true)], [1 << 6, 1 << 7, 1 << 8]);
     }
 
     #[test]

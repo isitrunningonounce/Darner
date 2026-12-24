@@ -18,6 +18,9 @@ use crate::panels;
 pub(crate) mod page;
 pub(crate) mod pause;
 mod pictures;
+/// (The classic version's own file: one place for the numbers.)
+#[path = "../../../../crates/darner-hle/src/achievements/rarity.rs"]
+mod rarity;
 
 /// `(which, its place in the table, flags)`: the place holds the achievement's number and its percent. Eight registers are saved first.
 const COUNTED: usize = 0x220_C530;
@@ -316,6 +319,9 @@ mod tests {
             }
             for key in ["achievements.unlocked", "achievements.unlocked.line", "achievements.title", "achievements.hub.unlocked_one", "achievements.secret"] {
                 assert!(text_in(all, key).is_some(), "{tag}: {key}");
+            }
+            for key in ["rare", "share", "sort", "rarest", "common"] {
+                assert!(text_in(all, &format!("achievements.hub.{key}")).is_some(), "{tag}: {key}");
             }
         }
         assert!(std::ptr::eq(language("pt-BR"), TEXTS[7].1) && std::ptr::eq(language("xx"), TEXTS[0].1));
