@@ -71,11 +71,11 @@ The first start picks the console, resolution, upscaler mode, frame generation a
 |---|---|
 | under 6 GB | Series S, 1920x1080, DLSS Ultra performance, textures 2 levels down |
 | 8 GB | Series S, 1920x1080, DLSS Performance, textures 1 level down |
-| 10-12 GB | Series S, 1920x1080, DLSS Quality, textures 1 level down |
+| 10-12 GB | Series X, 2560x1440 (1920x1080 on a monitor of fewer lines), DLSS Quality; RTX 20 / 30 cards: textures 1 level down |
 | 16-20 GB | Series X, 2560x1440, DLSS Quality |
 | 24 GB and more | Series X, native (DLAA); 3840x2160 only on a 4K monitor, else 2560x1440 |
 
-With 16 GB of RAM or less, or a laptop card, it stays at the 8 GB row; RTX 20 / 30 cards stay at most at the 10-12 GB row. A card without DLSS (AMD, Intel, GTX) plays Series S, 1920x1080, upscaled from 1280x720. Series X on a 12 GB card is your choice in **F1 > Picture > Console**.
+With 16 GB of RAM or less, or a laptop card, it stays at the 8 GB row; RTX 20 / 30 cards stay at most at the 10-12 GB row. A card without DLSS (AMD, Intel, GTX) plays Series S, 1920x1080, upscaled from 1280x720.
 
 ### Picture rows worth knowing
 - **Resolution** (output size): 1280x720 up to 3840x2160, plus 3440x1440 and 5120x1440. Takes effect at the next start.

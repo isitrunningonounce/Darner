@@ -22,7 +22,7 @@
 //! |---|---|---|---|
 //! | 0 | under 5.5 GB | ULTRA PERFORMANCE rows at 640x360, DLSS Ultra Performance | player reports (4-6 GB laptops, 9-20 fps) |
 //! | 1 | 5.5 to 9 GB | LOW (Series S, 960x540, DLSS Performance) | **measured**: an RTX 2070 SUPER 8 GB, ReBAR off; player reports agree (10-22 fps) |
-//! | 2 | 9 to 14 GB | MEDIUM (Series S, 1280x720, DLSS Quality) | player reports: Series X crashed at boot on a 12 GB card and hung near budget on another |
+//! | 2 | 9 to 14 GB | RTX: Series X at the monitor's size, 2560x1440 at the most, DLSS Quality; others: MEDIUM (Series S) | what a start without picks is on more than 8 GB; player reports |
 //! | 3 | 14 to 20 GB | play-rig's picks: Series X, 2560x1440 native, DLSS Quality | play-rig (one RTX 4080 16 GB, two runs) and player reports |
 //! | 4 | 20 GB and more | MAX rows, 4K only on a 4K monitor | a guess (four player reports) |
 //!
@@ -492,7 +492,8 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
         _ => {}
     }
 
-    let base = tier.base_preset();
+    // (A start without picks is a Series X on more than 8 GB: a pick is no step down from that where DLSS is to be had.)
+    let base = if tier == Tier::T2 && rtx.is_some() { "high" } else { tier.base_preset() };
     let base_rows = settings::preset_rows(base).unwrap_or(&[]);
     let mut rows: Vec<(&'static str, &'static str)> = base_rows.to_vec();
     let set =
@@ -518,9 +519,12 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
                 "tier 0: Series S at 640x360 with DLSS Ultra Performance and low textures, what 4-6 GB laptops ended on at 9-20 fps ({PLAYERS})"
             ));
         }
-        Tier::T2 => reasons.push(format!(
-            "tier 2: Series S. Series X (F1 CONSOLE) is an opt-in here: it crashed at boot on a 4070 SUPER 12 GB and hung at 10.4 of 10.8 GB on a 5070 12 GB ({PLAYERS})"
-        )),
+        Tier::T2 if rtx.is_some() => {
+            reasons.push("tier 2: Series X with DLSS Quality".to_owned());
+            if rtx.is_some_and(|(series, _)| series >= 40) {
+                set(&mut rows, "DARNER_TEXTURE_QUALITY", "");
+            }
+        }
         Tier::T3 => {
             set(&mut rows, DLSS, "quality");
             reasons.push("tier 3: DLSS Quality, as play-rig picks".to_owned());
@@ -528,7 +532,7 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
         _ => {}
     }
     let height = hw.monitor.map(|m| m.height).filter(|h| *h > 0);
-    if tier >= Tier::T3 {
+    if tier >= Tier::T3 || (tier == Tier::T2 && rtx.is_some()) {
         // 4K only where the monitor shows it (or is unknown); else what it has the lines for.
         let res = match height {
             Some(h) if h < 1440 => "1080to1440",
@@ -769,7 +773,7 @@ pub const ROWS: [&str; 5] = [CONSOLE_ROW, RESOLUTION_ROW, MODE_ROW, FRAMEGEN_ROW
 /// build's default), PRESETS and the lighting rows (not in this build).
 ///
 /// - console: as picked;
-/// - output size: Series S 1920x1080 (Darner's Series S picture), Series X 2560x1440, or
+/// - output size: Series S 1920x1080 (Darner's Series S picture), Series X 2560x1440, 1920x1080 on a monitor of fewer lines, or
 ///   3840x2160 where Darner picks its 4K picture;
 /// - upscaler mode: Darner's DLSS mode (DLAA is native; DLSS off, the cards without DLSS, plays
 ///   1280x720 of 1920x1080, which is quality); the upscaler itself stays this build's default
@@ -782,6 +786,8 @@ pub fn base_picks(rec: &Recommendation) -> Vec<(&'static str, &'static str)> {
     let resolution = match (console, rec.get(X_RES)) {
         ("series-s", _) => "1920x1080",
         (_, Some("4k")) => "3840x2160",
+        // (A monitor of fewer lines than 1440: no larger picture than it shows.)
+        (_, Some("1080to1440")) => "1920x1080",
         _ => "2560x1440",
     };
     let mode = match rec.get(DLSS) {
