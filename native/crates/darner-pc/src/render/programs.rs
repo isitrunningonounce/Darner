@@ -103,7 +103,7 @@ impl Programs {
         let room = (self.pipelines.most() * 3 / 4).saturating_sub(before.len());
         let mut all = super::usual::wanted(lists, before);
         // (One that is not on disk would be compiled beside the game. That is for the step before play.)
-        all.retain(|(of, quad)| self.pipelines.missing(of, *quad) == Ok(super::pipelines::Missing::Nothing));
+        all.retain(|(of, quad)| self.pipelines.missing(of, *quad).is_ok_and(|(what, _)| what == super::pipelines::Missing::Nothing));
         all.truncate(room);
         all.iter().for_each(|(of, quad)| drop(self.pipelines.prepare(of, *quad)));
         all.len()
@@ -189,6 +189,8 @@ impl Programs {
         self.counts.waited_us.fetch_add(began.elapsed().as_micros() as u64, Relaxed);
         slow::spent(On::Programs, began.elapsed());
         if !there {
+            // (Whoever asks only once would else never hear why.)
+            made.failed().inspect(|why| self.say(why));
             self.counts.late.fetch_add(1, Relaxed);
         }
         there.then_some(made)

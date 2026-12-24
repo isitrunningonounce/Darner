@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct3D12::*;
 
 use super::ahead::{Drawn, Wanted};
+use super::broken::Broken;
 use super::card;
 use super::compiled::{self, Compiled};
 use super::device::{self, Device, Parts};
@@ -84,6 +85,13 @@ pub(super) fn kept(device: &ID3D12Device, queue: &ID3D12CommandQueue, folder: Op
     }
 }
 
+/// The pipelines this driver's compiler crashes on, as far as that is known. The log names them.
+pub(super) fn broken(device: &ID3D12Device, folder: Option<&Path>) -> Option<Broken> {
+    let broken = Broken::open(folder?, &compiled::card(device).ok()?);
+    broken.say();
+    Some(broken)
+}
+
 /// Replaces the engine's graphics functions. On an error the title must not be started: it would draw with half of each.
 ///
 /// # Safety
@@ -96,7 +104,7 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     let (compiled, drawn, before) = kept(&device, graphics, folder.as_deref());
     let pack = Arc::new(Pack::open(&places.programs)?.with_others(std::env::var_os("DARNER_PC_RENDER_SWAP").map(Into::into)));
     let most = std::env::var("DARNER_PC_RENDER_PIPELINES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or_else(kept_here);
-    let pipelines = Pipelines::with(&device, pack.clone(), PIPELINE_THREADS, compiled)?.at_most(most);
+    let pipelines = Pipelines::with(&device, pack.clone(), PIPELINE_THREADS, compiled)?.at_most(most).without(broken(&device, folder.as_deref()));
     let space = Arc::new(Space::new(&device)?);
     let textures = Arc::new(Textures::new(&device)?);
     let tables = Arc::new(space.near(TABLES)?);

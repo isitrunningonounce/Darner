@@ -167,7 +167,7 @@ fn without_a_list_the_compute_programs_are_compiled() {
     let pipelines = Pipelines::with(&gpu.device, pack.clone(), 0, Some(kept)).unwrap();
     let run = |lists: &[PathBuf]| {
         let last = std::cell::Cell::new(Far::default());
-        let (_, whole) = all(&pipelines, &pack, lists, Vec::new(), 2, &|far| (last.set(far), true).1).unwrap();
+        let (_, whole) = all(&pipelines, &pack, lists, Vec::new(), 2, None, &HashMap::new(), &|far| (last.set(far), true).1).unwrap();
         (last.get().missing, last.get().made, whole)
     };
     let no_list = [folder.join("not there")];
@@ -278,6 +278,91 @@ fn another_process_compiles_what_is_missing() {
     let _ = std::fs::remove_dir_all(&folder);
 }
 
+/// A driver whose compiler crashes on two pipelines, and once on a third: all others are made, the two are on the list, and the next start does not
+/// come near them. (Programs of our own: the game's are not needed.)
+#[test]
+fn a_pipeline_the_driver_crashes_on_does_not_stop_the_others() {
+    use crate::render::broken::tests::{CRASHES, ONCE, crash_on_purpose};
+    const OF: &str = "HUSTLER_TEST_CRASHING";
+    const ALL: u64 = 12;
+    let Some(gpu) = Gpu::get() else { return };
+    let open = |folder: &Path| Compiled::open(folder, compiled::card(&gpu.device).unwrap()).unwrap();
+    let files = |folder: &Path| (folder.join("kept"), folder.join("some.pack"), folder.join("some.pipelines"), folder.join("starts"));
+    if let Some(folder) = std::env::var_os(OF).map(PathBuf::from) {
+        let (kept, pack, list, starts) = files(&folder);
+        let before = std::fs::read(&starts).unwrap_or_default();
+        std::fs::write(&starts, [&before[..], b"x"].concat()).unwrap();
+        darner_core::logging::init();
+        crash_on_purpose(&"the start");
+        let pack = Arc::new(Pack::open(&pack).unwrap());
+        let pipelines = Pipelines::with(&gpu.device, pack.clone(), 0, Some(open(&kept))).unwrap();
+        let pipelines = pipelines.finishing(finished(&gpu.device, Some(&kept))).without(known_broken(&gpu.device, Some(&kept)));
+        let ended = work(pipelines, &pack, &[list], Vec::new(), 4, ByGame::handed());
+        gone(if ended.is_ok() { 0 } else { 5 });
+    }
+    let folder = test_folder("crashing");
+    std::fs::create_dir_all(folder.join("kept")).unwrap();
+    let (kept, pack, list, starts) = files(&folder);
+    let mut programs = Vec::new();
+    for hash in 1..=ALL {
+        let Some(code) = program("cs_6_0", &format!("[numthreads({hash}, 1, 1)] void main() {{}}")) else { return };
+        programs.push((hash, 3, 0, Data::of(COMPUTE).written(), code));
+    }
+    std::fs::write(&pack, crate::render::pack::tests::written(&programs)).unwrap();
+    let words = |hash: u64| [&[1, 5][..], &hash.to_le_bytes(), &[0]].concat();
+    let records = (1..=ALL).flat_map(|hash| [&(words(hash).len() as u32).to_le_bytes()[..], &words(hash)].concat());
+    std::fs::write(&list, created::TAG.iter().copied().chain(records).collect::<Vec<u8>>()).unwrap();
+    // (From a place of its own, always the same: Windows' file of finished code belongs to the path, and the tests beside this one use it, too.)
+    let program = folder.with_file_name("crashing.exe");
+    std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+    let start = |crashes: &str| {
+        let mut other = Command::new(&program);
+        other.args(["--exact", "render::prepare::tests::a_pipeline_the_driver_crashes_on_does_not_stop_the_others", "--test-threads=1"]);
+        other.env(OF, &folder).env(CRASHES, crashes).env(ONCE, folder.join("crashed")).stdout(std::process::Stdio::null());
+        let _ = std::fs::remove_file(&starts);
+        let mut all = Vec::new();
+        let came = by_another(other, &mut |far| (all.push(far), true).1).map(|(whole, _)| whole);
+        (came, *all.last().unwrap(), std::fs::read(&starts).unwrap().len(), all.is_sorted_by_key(|far| far.done))
+    };
+    let named = || {
+        let text = std::fs::read_to_string(kept.join(broken::FILE)).unwrap_or_default();
+        let mut all: Vec<String> = text.lines().skip(1).map(|line| line.split_once(' ').unwrap().1.to_owned()).collect();
+        all.sort();
+        all
+    };
+    const CRASHING: &str = "0000000000000003,0000000000000008,0000000000000005?";
+    let (came, far, count, forward) = start(CRASHING);
+    println!("{came:?}, {far:?}, {count} starts");
+    assert_eq!(came, Ok(true));
+    assert!(forward && far.made == far.missing && far.done == far.work, "{far:?}");
+    assert_eq!(named(), ["compute 0000000000000003", "compute 0000000000000008"]);
+    assert_eq!(open(&kept).len() as u64, ALL - 2);
+    // Each of the two crashed twice, among others or alone; the third once at the most by itself.
+    assert!((4..=6).contains(&count), "{count} starts");
+    // The next start leaves them alone and has nothing left to do.
+    let (came, far, count, _) = start(CRASHING);
+    assert_eq!((came, far.looked as u64, far.missing, count), (Ok(true), ALL, 0, 1));
+    // In play their draws have nothing to wait for, and the reason has the name; the others come from disk.
+    {
+        let pack = Arc::new(Pack::open(&pack).unwrap());
+        let pipelines = Pipelines::with(&gpu.device, pack, 2, Some(open(&kept))).unwrap().without(known_broken(&gpu.device, Some(&kept)));
+        let of = |hash| Pipeline { compute: Some(hash), mesh: None, vertex: None, pixel: None, graphics: None };
+        let made = [3, 4, 5].map(|hash| pipelines.get(&of(hash), false));
+        let there = made.each_ref().map(|made| made.wait(Duration::from_secs(20)).is_some());
+        assert_eq!((there, pipelines.stats().from_disk), ([false, true, true], 2));
+        let why = made[0].failed().unwrap();
+        println!("{why}");
+        assert!(why.starts_with("compute 0000000000000003: this driver's compiler crashes on it"), "{why}");
+        assert_eq!(pipelines.keep(&of(3), false), Ok(false));
+    }
+    // Where it crashes whatever it does, it ends after a few tries, and no pipeline is blamed.
+    let (came, _, count, _) = start("the start");
+    assert!(came.is_err_and(|why| why.contains("ended with")) && count == Runs::IDLE as usize, "{count} starts");
+    assert_eq!(named().len(), 2);
+    let _ = std::fs::remove_file(&program);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 /// What it costs to have the engine's pipelines compiled: one line for each of some of them, in the file `HUSTLER_TEST_COSTS`. For the order they are
 /// compiled in, and for saying how long it takes. It tells nothing in a program the driver already keeps something for: start it under a new name.
 /// `HUSTLER_TEST_HOW`: `random` (so many as `HUSTLER_TEST_COUNT`), or `same` (some of each pixel program's, one after another).
@@ -359,12 +444,12 @@ fn a_new_beginning_takes_away_only_what_can_be_compiled_again() {
         all.sort();
         all
     };
-    for name in ["pipelines.bin", "pipelines.list", "ready-1.bin", "finished-2.bin", "created.bin", "drawn.bin", "places.bin", "ready-notes.txt"] {
+    for name in ["pipelines.bin", "pipelines.list", "broken.txt", "ready-1.bin", "finished-2.bin", "created.bin", "drawn.bin", "places.bin", "ready-notes.txt"] {
         std::fs::write(at.join(name), "x").unwrap();
     }
     assert_eq!(gone_from(&at, false).unwrap(), 1);
-    assert_eq!(there().len(), 7);
-    assert_eq!(gone_from(&at, true).unwrap(), 3);
+    assert_eq!(there().len(), 8);
+    assert_eq!(gone_from(&at, true).unwrap(), 4);
     assert_eq!(there(), ["created.bin", "drawn.bin", "places.bin", "ready-notes.txt"]);
     std::fs::remove_dir_all(&at).unwrap();
 }
