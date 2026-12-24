@@ -228,7 +228,7 @@ impl State {
         // (While it is put away, a window has no size: it keeps the one it had.)
         self.inside = window::inside().or(self.inside);
         let meant = canvas::meant_for(size);
-        let canvas = Canvas::of(meant, self.inside);
+        let canvas = Canvas::of(canvas::on_screen(meant, window::screens_size()), self.inside);
         let picture_is = size;
         let size = canvas.size;
         if self.chain.as_ref().is_some_and(|c| c.through) && streamline::is_over() {
@@ -280,7 +280,7 @@ impl State {
         self.catch_up()?;
         let gathers = through && self.gathers();
         let inputs = if gathers { generate::take() } else { None };
-        let whole = canvas == Canvas { size: picture_is, at: [0; 2], picture: picture_is };
+        let whole = canvas.is_filled();
         // (Apart from it, if there is something apart.)
         let apart = inputs.is_some() && whole && (over.is_some() || !panes.is_empty());
         // (A frame is not to be lost for it.)

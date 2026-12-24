@@ -381,11 +381,15 @@ pub(crate) fn shows([width, height]: [u32; 2]) {
     PICTURE.store(u64::from(width) << 32 | u64::from(height), Release);
 }
 
+/// How large the screen is it is on.
+pub(crate) fn screens_size() -> Option<[u32; 2]> {
+    let size = size(&screen(ours()?, MONITOR_DEFAULTTONEAREST).1).map(|n| n.max(0) as u32);
+    (!size.contains(&0)).then_some(size)
+}
+
 /// Whether pictures of this size are larger than its screen. (Windows then has to make them smaller itself.)
 pub(crate) fn larger_than_screen([width, height]: [u32; 2]) -> bool {
-    let Some(window) = ours() else { return false };
-    let [w, h] = size(&screen(window, MONITOR_DEFAULTTONEAREST).1).map(|n| n.max(0) as u32);
-    w > 0 && h > 0 && (width > w || height > h)
+    screens_size().is_some_and(|[w, h]| width > w || height > h)
 }
 
 #[cfg(test)]
