@@ -321,7 +321,7 @@ pub fn own() -> Option<Own> {
 
 /// Shows this process's program as large as the original (`size`), as a start without this program does. Mods know the build by that number and the date
 /// beside it, both in the headers in memory, and do nothing in a program of another size: ours is larger by the sections behind the original's.
-/// ([`own`] reads what stands in those sections: before this.)
+/// ([`own`] knows it all the same.)
 pub fn shows_the_originals_size(size: u32) -> bool {
     // SAFETY: the handle of the process's program, mapped for as long as the process lives.
     unsafe { shows_size(windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()) as usize, size) }
@@ -355,7 +355,6 @@ unsafe fn read(base: usize) -> Option<Own> {
     let word = |at| read_u32(head, at);
     let long = |at| Some(u64::from(word(at)?) | u64::from(word(at + 4)?) << 32);
     let table = opt + usize::from(half(file + 16)?);
-    let image = Mapped { base, size: word(opt + 56)? };
     let sections: Option<Vec<SectionInfo>> = (0..usize::from(half(file + 2)?))
         .map(|i| {
             let row = table + i * SECTION;
@@ -371,6 +370,9 @@ unsafe fn read(base: usize) -> Option<Own> {
         })
         .collect();
     let mut sections = sections?;
+    // (As far as its sections reach, whatever size it shows by now: `shows_the_originals_size`.)
+    let end = sections.iter().try_fold(0u32, |end, s| Some(end.max(s.rva.checked_add(s.virtual_size)?)))?;
+    let image = Mapped { base, size: end };
     let data = sections.iter().find(|s| s.name.as_bytes() == &DATA[..7])?;
     let kept: Kept = image.word(data.rva)?;
     if kept.magic != MAGIC || kept.sections as usize + 2 != sections.len() {
@@ -511,8 +513,13 @@ mod tests {
                 let head = || std::slice::from_raw_parts(base as *const u8, 0x1000);
                 let size = || read_u32(head(), layout::optional_header_offset(head()).unwrap() + 56);
                 assert_ne!(size(), Some(info.size_of_image));
+                let before = read(base).expect("one of ours");
                 assert!(shows_size(base, info.size_of_image));
                 assert_eq!(size(), Some(info.size_of_image));
+                // (The system's part of the start asks again, after the mods.)
+                let after = read(base).expect("still one of ours");
+                assert_eq!((after.hash, after.name, after.info.imports.len()), (before.hash, before.name, before.info.imports.len()));
+                assert_eq!((after.info.size_of_image, after.info.entry_rva), (before.info.size_of_image, before.info.entry_rva));
                 assert_eq!(read_u32(head(), layout::file_header_offset(head()).unwrap() + 4), Some(info.timestamp));
                 let version = GetProcAddress(module, c"D3D12SDKVersion".as_ptr().cast()).map(|f| f as usize).expect("still exported");
                 assert_eq!((version as *const u32).read(), D3D12_VERSION);
