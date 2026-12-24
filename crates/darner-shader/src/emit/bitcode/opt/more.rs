@@ -292,7 +292,7 @@ impl Module {
     }
 
     /// A call of `dx.op.<suffix>` (declared on first use) in `block`.
-    fn emit_dx_op(&mut self, block: usize, suffix: &str, attr: Attr, ret: Ty, opcode: u32, args: &[V]) -> V {
+    pub(super) fn emit_dx_op(&mut self, block: usize, suffix: &str, attr: Attr, ret: Ty, opcode: u32, args: &[V]) -> V {
         let i32t = self.int(32);
         let mut params = Vec::with_capacity(args.len() + 1);
         params.push(i32t);

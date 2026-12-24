@@ -301,6 +301,22 @@ fn a_division_by_a_constant_is_one_only_where_it_is_exact() {
     }
 }
 
+#[test]
+fn a_check_whether_a_sum_wrapped_is_the_larger_of_two() {
+    let make = |m: &mut Module, b: usize, off: V, by: V| {
+        let sum = m.bin(b, Bin::Add, off, by);
+        let wrapped = m.cmp(b, pred::IULT, sum, by);
+        vec![m.select(b, wrapped, off, sum)]
+    };
+    let mut m = with_two(make);
+    m.lean_wraps_as_max();
+    assert_eq!(count(&m, |op| matches!(op, Op::Cmp(..) | Op::Select(..))), 0);
+    let was = with_two(make);
+    for (off, by) in NUMBERS.into_iter().chain([0]).flat_map(|a| NUMBERS.map(|d| (a, d))) {
+        assert_eq!(run(&m, &[off, by]), run(&was, &[off, by]), "{off} and {by}");
+    }
+}
+
 /// The pack's decode of normalized codes (`lower.rs`, `format_load`): the ends exact, all between at most one ulp from the nearest float,
 /// and every code of 8 bits itself again when it is truncated back.
 #[test]

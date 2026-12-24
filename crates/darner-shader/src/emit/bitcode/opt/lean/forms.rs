@@ -1,6 +1,7 @@
-//! What the console's compiler spells out and the host has in one: a whole division, as in the ready pack of Hustler.
+//! What the console's compiler spells out and the host has in one: a whole division, and the larger of two numbers in place of a check
+//! whether their sum wrapped. The ready pack of Hustler has both so.
 
-use super::{Bin, Cast, Module, Op, V, pred};
+use super::{Attr, Bin, Cast, Module, Op, V, pred};
 
 /// A number as `sign * x + k` (mod 2^32); no `x` for a constant.
 type Linear = (Option<V>, bool, u32);
@@ -263,6 +264,48 @@ impl Module {
             }
         }
         (Some(v), true, 0)
+    }
+
+    /// `off + by < by ? off : off + by` as `UMax(off, off + by)`: a sum that wraps is below both of its parts, one that does not is below
+    /// neither. For the reads of a raw view whose address keeps its own check (`lower.rs` `shifted`); last, as the passes that take the
+    /// check off or share it know it by the select.
+    pub(crate) fn lean_wraps_as_max(&mut self) {
+        let mut any = false;
+        for b in 0..self.blocks.len() {
+            for at in 0..self.blocks[b].body.len() {
+                let i = self.blocks[b].body[at];
+                let Some((off, sum)) = self.lean_wrap_check(i) else { continue };
+                let i32t = self.int(32);
+                // (Made at the block's end, and its call put where the select was.)
+                let V::Inst(made) = self.emit_dx_op(b, "binary.i32", Attr::ReadNone, i32t, 39, &[off, sum]) else { continue };
+                self.blocks[b].body.pop();
+                self.insts[i as usize].op = self.insts[made as usize].op.clone();
+                any = true;
+            }
+        }
+        if any {
+            self.lean_drop_dead();
+        }
+    }
+
+    /// `(off, sum)` where instruction `i` takes `off` if `sum = off + by` wrapped and `sum` if not.
+    fn lean_wrap_check(&self, i: u32) -> Option<(V, V)> {
+        let inst = &self.insts[i as usize];
+        let Op::Select(c, t, f) = inst.op else { return None };
+        if self.lean_int_bits(inst.ty) != Some(32) {
+            return None;
+        }
+        let &Op::Cmp(p, x, y) = self.lean_op_of(c)? else { return None };
+        let (sum, part, wrapped) = match p {
+            pred::IULT => (x, y, true),
+            pred::IUGT => (y, x, true),
+            pred::IUGE => (x, y, false),
+            pred::IULE => (y, x, false),
+            _ => return None,
+        };
+        let (off, other) = if wrapped { (t, f) } else { (f, t) };
+        let &Op::Bin(Bin::Add, p, q) = self.lean_op_of(sum)? else { return None };
+        (other == sum && (off == p || off == q) && (part == p || part == q)).then_some((off, sum))
     }
 
     /// The instructions of every block, joins left out.

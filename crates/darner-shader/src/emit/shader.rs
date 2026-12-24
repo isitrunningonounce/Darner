@@ -1031,6 +1031,7 @@ impl Shader {
             if super::lean() && passes & super::bitcode::opt::NARROW != 0 {
                 self.m.drop_idle_wraps();
                 self.m.share_address_bounds();
+                self.m.lean_wraps_as_max();
             }
             if super::lean() {
                 self.fold_mesh();
