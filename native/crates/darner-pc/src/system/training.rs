@@ -9,6 +9,7 @@ use std::time::Duration;
 unsafe extern "C" {
     fn __llvm_profile_set_filename(name: *const c_char);
     fn __llvm_profile_write_file() -> i32;
+    fn __llvm_profile_reset_counters();
 }
 
 const EVERY: Duration = Duration::from_secs(60);
@@ -37,13 +38,17 @@ pub(super) fn begin() {
     });
 }
 
-/// All since the start, over what was written before.
+/// All since it was last written, which LLVM adds to what the file has.
 pub(super) fn write() {
     let on = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     if *on {
         // SAFETY: as above; one at a time.
         match unsafe { __llvm_profile_write_file() } {
-            0 => tracing::info!("training: written"),
+            0 => {
+                // SAFETY: as above. (What other threads count meanwhile may be lost: a few of very many.)
+                unsafe { __llvm_profile_reset_counters() };
+                tracing::info!("training: written");
+            }
             error => tracing::error!("training: could not be written ({error})"),
         }
     }
