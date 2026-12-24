@@ -411,6 +411,9 @@ pub(crate) struct Views {
     frame: AtomicU64,
     /// [`Views::let_go_of`].
     went: AtomicU64,
+    /// Counts changes of what a slot shows or waits for, and of which slot a place names: a cached run of views is good only
+    /// while none of these happened.
+    epoch: AtomicU64,
     pub(crate) blocks: Blocks,
     copies: Mutex<Copies>,
     /// The card's address of their memory, and the short one.
@@ -465,6 +468,7 @@ impl Views {
             old: Mutex::new(VecDeque::new()),
             frame: AtomicU64::new(0),
             went: AtomicU64::new(0),
+            epoch: AtomicU64::new(0),
             blocks: Blocks::new(u64::from((SLOTS - 1 - RING) / BLOCK)),
             copies_at: (copies.va, copies.short),
             copies: Mutex::new(Copies {
@@ -573,6 +577,9 @@ impl Views {
     /// What programs and the recorder are told of the slot beside its view: the card's address of its bytes, the word with their short
     /// address, and its entries in the shift and stride lists.
     fn says(&self, slot: u32, va: u64, short: u32, shift: u32, stride: u32) {
+        if slot < TITLE {
+            self.epoch.fetch_add(1, Relaxed);
+        }
         self.shifts.put(slot, shift);
         self.strides.put(slot, stride);
         let at = slot as usize;
@@ -962,6 +969,7 @@ impl Views {
     pub(crate) fn let_go_of(&self, these: &HashSet<u32>) {
         // Copies of views that were made for a draw may show them too.
         self.went.fetch_add(1, Relaxed);
+        self.epoch.fetch_add(1, Relaxed);
         let is = |k: &Keep| matches!(k, Keep::Ours(t) if these.contains(&t.id));
         let shard = |slot: u32| self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
         let slots: Vec<u32> = (0..SHARDS as u32).flat_map(|n| shard(n).iter().filter(|(_, k)| is(k)).map(|(&slot, _)| slot).collect::<Vec<_>>()).collect();
@@ -1276,6 +1284,18 @@ impl Views {
         self.went.load(Relaxed)
     }
 
+    /// Changes whenever a slot's view, its waits, or which slot a place names changes.
+    #[inline]
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch.load(Acquire)
+    }
+
+    /// Changes whenever which slot a place names changes.
+    #[inline]
+    pub(crate) fn place_moves(&self) -> u64 {
+        self.places.moved()
+    }
+
     /// The number of the frame.
     pub(crate) fn now(&self) -> u64 {
         self.frame.load(Relaxed)
@@ -1429,6 +1449,7 @@ impl Views {
 
     /// Something came to the slot: whether it waits for more.
     fn waits_for(&self, slot: u32, coming: bool) {
+        self.epoch.fetch_add(1, Relaxed);
         let waits = &self.waits[slot as usize];
         let w = waits.load(Relaxed);
         let came = (w / CAME + 1) % COUNTED * CAME;
@@ -1490,6 +1511,7 @@ impl Views {
         c.bringing_most.fetch_max(took, Relaxed);
         slow::spent(On::Textures, began.elapsed());
         if !came {
+            self.epoch.fetch_add(1, Relaxed);
             let w = waits.fetch_and(!WORTH, Release);
             if n < 12 {
                 tracing::info!("PC renderer: slot {slot} ({w:#x}) was waited for in vain: {}", self.files.said_of(slot));
@@ -1676,6 +1698,7 @@ impl Shows for Views {
     fn awaited(&self, slot: u32, turn: u32, now: &dyn Fn() -> bool) {
         let _making = self.places.making(slot);
         if self.there(slot, turn) && now() {
+            self.epoch.fetch_add(1, Relaxed);
             self.waits[slot as usize].fetch_or(COMING | WORTH | WRITTEN, Release);
         }
     }
