@@ -450,8 +450,17 @@ fn framegen_lines() -> Vec<String> {
         lines.push(gpu);
     }
     let (n, name, _, _) = super::perf::generation();
-    lines.push(if n > 1 { format!("FRAME GEN: {name} {n}X") } else { "FRAME GEN: ASKED FOR, NOT RUNNING (SEE THE LOG)".to_owned() });
+    lines.push(framegen_line(n, name, crate::world::world_since().is_some()));
     lines
+}
+
+/// Its state in a line, `n` pictures shown to each of the title's. It begins with the world, so before that it is not broken but still to come.
+fn framegen_line(n: u32, name: &str, world: bool) -> String {
+    match (n > 1, world) {
+        (true, _) => format!("FRAME GEN: {name} {n}X"),
+        (false, false) => "FRAME GEN: STARTS ONCE YOU ARE IN THE GAME".to_owned(),
+        (false, true) => "FRAME GEN: ASKED FOR, NOT RUNNING (SEE THE LOG)".to_owned(),
+    }
 }
 
 /// The boxes' state, on the presenting thread.
@@ -706,6 +715,14 @@ pub(super) fn at(place: super::Place, (w, h): (u32, u32), (width, height): (u32,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_generation_is_not_called_broken_before_the_world() {
+        assert_eq!(framegen_line(2, "DLSS", false), "FRAME GEN: DLSS 2X");
+        let (before, after) = (framegen_line(1, "", false), framegen_line(1, "", true));
+        assert!(before.contains("STARTS") && after.contains("NOT RUNNING"));
+        assert!(before.len() <= NOTICE_COLUMNS && after.len() <= NOTICE_COLUMNS);
+    }
 
     #[test]
     fn the_fps_line_says_the_shown_frames_with_frame_generation() {
