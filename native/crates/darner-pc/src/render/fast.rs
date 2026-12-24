@@ -56,9 +56,61 @@ impl Hasher for Sum {
     }
 }
 
+/// Rows of numbers and one number for each: a map by such rows that takes no memory of the heap's for a row, as they come and go every frame.
+#[derive(Default)]
+pub(crate) struct Rows {
+    /// Where each row begins in `all`, how long it is, and its number, by its sum.
+    places: Map<u64, (u32, u32, u32)>,
+    all: Vec<u32>,
+}
+
+impl Rows {
+    pub(crate) fn clear(&mut self) {
+        self.places.clear();
+        self.all.clear();
+    }
+
+    pub(crate) fn get(&self, row: &[u32]) -> Option<u32> {
+        let &(from, long, number) = self.places.get(&Self::sum(row))?;
+        // (Two rows of one sum: the later one is known.)
+        (self.all[from as usize..][..long as usize] == *row).then_some(number)
+    }
+
+    pub(crate) fn insert(&mut self, row: &[u32], number: u32) {
+        self.places.insert(Self::sum(row), (self.all.len() as u32, row.len() as u32, number));
+        self.all.extend_from_slice(row);
+    }
+
+    fn sum(row: &[u32]) -> u64 {
+        let mut sum = Sum::default();
+        sum.add(row.len() as u64);
+        let (pairs, last) = row.as_chunks::<2>();
+        pairs.iter().for_each(|&[a, b]| sum.add(u64::from(a) | u64::from(b) << 32));
+        last.iter().for_each(|&a| sum.add(a.into()));
+        sum.finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_has_the_number_it_was_given_last() {
+        let mut rows = Rows::default();
+        let row = |i: u32| (0..i % 9).map(|k| i * 7 + k).chain([i]).collect::<Vec<_>>();
+        (0..5000).for_each(|i| rows.insert(&row(i), i));
+        assert!((0..5000).all(|i| rows.get(&row(i)) == Some(i)));
+        assert_eq!([rows.get(&[]), rows.get(&[5000]), rows.get(&[1, 0])], [None; 3]);
+        rows.insert(&row(17), 3);
+        assert_eq!(rows.get(&row(17)), Some(3));
+        // (A row of the same sum that is another one is not taken for it.)
+        let place = rows.places[&Rows::sum(&row(18))];
+        rows.places.insert(Rows::sum(&[1, 2, 3]), place);
+        assert_eq!(rows.get(&[1, 2, 3]), None);
+        rows.clear();
+        assert_eq!(rows.get(&row(17)), None);
+    }
     use std::hash::{BuildHasher, Hash};
 
     fn sum(key: impl Hash) -> u64 {

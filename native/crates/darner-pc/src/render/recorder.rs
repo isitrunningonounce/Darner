@@ -26,7 +26,7 @@ use windows::core::Interface;
 
 use super::ends::Ends;
 use super::engine::{self, Engine, Pipe, Roots, at, block};
-use super::fast::Map;
+use super::fast::{Map, Rows};
 use super::kept::Kept;
 use super::clock;
 use super::crash;
@@ -93,22 +93,23 @@ impl Inbox {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).extend(said);
         self.1.store(true, Release);
     }
-    fn take(&self) -> Vec<Said> {
-        if self.1.swap(false, Acquire) { std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner())) } else { Vec::new() }
+    fn take(&self, said: &mut Vec<Said>) {
+        if self.1.swap(false, Acquire) {
+            said.append(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()));
+        }
     }
 }
 
-/// The barriers that wait in the engine's block at `b`; they are taken out of it.
+/// The barriers that wait in the engine's block at `b`: they are taken out of it and come behind what is in `said`.
 ///
 /// # Safety
 /// `b` is a block of a context of the engine's, on the thread that records into it.
-pub(crate) unsafe fn waiting(b: usize) -> Vec<Said> {
+pub(crate) unsafe fn waiting(b: usize, said: &mut Vec<Said>) {
     // SAFETY: the caller's; groups and records as the engine wrote them ([`block`]).
     unsafe {
         let groups = get::<u32>(b + block::GROUP_COUNT);
-        let mut said = Vec::new();
         if groups == 0 {
-            return said;
+            return;
         }
         for g in 0..groups as usize {
             let group = b + block::GROUPS + 16 * g;
@@ -124,7 +125,6 @@ pub(crate) unsafe fn waiting(b: usize) -> Vec<Said> {
         }
         ((b + block::GROUP_COUNT) as *mut [u64; 2]).write([0; 2]);
         ((b + block::GROUP_ROOM) as *mut u64).write(0);
-        said
     }
 }
 
@@ -498,6 +498,15 @@ struct Table {
     words: Vec<(bool, usize, u64)>,
 }
 
+impl Table {
+    /// There is no table here. (Its memory stays for the next one: layouts with a table and without one take turns all the time.)
+    fn none(&mut self) {
+        self.cells.clear();
+        self.words.clear();
+        *self = Table { dirty: true, run: NONE, cells: std::mem::take(&mut self.cells), words: std::mem::take(&mut self.words), ..Default::default() };
+    }
+}
+
 /// What one kind of root arguments is set to in the list.
 struct Set {
     signature: usize,
@@ -568,6 +577,8 @@ pub(crate) struct Recorder {
     number: u64,
     calls: u32,
     inbox: Arc<Inbox>,
+    /// Room for what [`Self::barriers`] reads: empty between its calls.
+    said: Vec<Said>,
     /// Something was recorded that is worth running.
     worked: bool,
     pub(crate) tracker: Tracker,
@@ -589,7 +600,7 @@ pub(crate) struct Recorder {
     /// Runs of views put together in this list, with their raw views' shifts: by run and the tables' stamps.
     runs: Map<(usize, [u64; 4]), (u32, u32)>,
     /// The runs of views copied in a frame, by the slots they were copied from: most draws with other tables show the same ones.
-    copies: Map<Box<[u32]>, u32>,
+    copies: Rows,
     /// How often textures went from under the views so far ([`Views::let_go_of`]): copies from before that may show one.
     went: u64,
     /// The frame in which the piece and the block of the ring were taken.
@@ -645,6 +656,7 @@ impl Recorder {
             number: 0,
             calls: 0,
             inbox,
+            said: Vec::new(),
             worked: false,
             tracker: Tracker::default(),
             tally: Tally::default(),
@@ -659,7 +671,7 @@ impl Recorder {
             object: 0,
             program: None,
             runs: Map::default(),
-            copies: Map::default(),
+            copies: Rows::default(),
             went: 0,
             frame: 0,
             beside: Map::default(),
@@ -933,16 +945,18 @@ impl Recorder {
     /// See [`Self::begin`].
     pub(crate) unsafe fn barriers(&mut self) {
         // (What was written down came before any barrier that waits now.)
-        let mut said = self.inbox.take();
+        let mut said = std::mem::take(&mut self.said);
+        self.inbox.take(&mut said);
         // SAFETY: the caller's.
-        said.extend(unsafe { waiting(self.block) });
-        for s in said {
+        unsafe { waiting(self.block, &mut said) };
+        for s in said.drain(..) {
             match s {
                 Said::First { object, range, written } => self.first_use(object, range, written),
                 Said::Texture { layouts, object, sub } => self.texture_barrier(layouts, object, sub),
                 Said::Memory => self.tracker.memory(),
             }
         }
+        self.said = said;
     }
 
     /// One texture barrier of the engine's: its layouts before and after, the texture, the part.
@@ -1690,7 +1704,7 @@ impl Recorder {
     /// Brings table `i` of a pipe up to date: a ready one of the engine's, or the entries of what is bound to the engine's slots now.
     unsafe fn table(&mut self, pipe: Pipe, n: usize, i: usize, roots: &Roots) {
         let Some(layout) = roots.layout(i) else {
-            self.tables[n][i] = Table { dirty: true, run: NONE, ..Default::default() };
+            self.tables[n][i].none();
             return;
         };
         let ready: u64 = ctx!(self, pipe.values().0 + 8 * i);
@@ -1959,8 +1973,17 @@ impl Recorder {
                 self.tables[n][i].cells.len() as u32
             };
             // (Looked up first: a view made on the way takes room of the ring, not of the words.)
-            let mut words = Vec::with_capacity(count as usize);
-            for e in 0..count {
+            /// Nearly all tables are shorter: their words take no memory of the heap's.
+            const SHORT: usize = 64;
+            let (mut few, mut many);
+            let words: &mut [u32] = if count as usize <= SHORT {
+                few = [0; SHORT];
+                &mut few[..count as usize]
+            } else {
+                many = vec![0; count as usize];
+                &mut many
+            };
+            for (e, to) in (0..count).zip(words.iter_mut()) {
                 let c = self.cell(n, i, e);
                 let word = if halves.binary_search(&(title_slot, e)).is_ok() {
                     let twin = self.ring_slots(1);
@@ -1980,7 +2003,7 @@ impl Recorder {
                     let slot = self.slot_of(n, i, e);
                     r.views.word(slot, packed)
                 };
-                words.push(word);
+                *to = word;
             }
             let (at, to) = self.room(u64::from(count.max(1)) * 4, 16);
             std::ptr::copy_nonoverlapping(words.as_ptr(), to, words.len());
@@ -2171,7 +2194,7 @@ impl Recorder {
                 self.runs.insert(key, (from[0], shifts));
                 return (from[0], shifts);
             }
-            if let Some(&first) = self.copies.get(&*from) {
+            if let Some(first) = self.copies.get(from) {
                 self.tally.runs_again += 1;
                 self.runs.insert(key, (first, shifts));
                 return (first, shifts);
@@ -2185,7 +2208,7 @@ impl Recorder {
                 at += same;
             }
             self.tally.runs += 1;
-            self.copies.insert((&*from).into(), first);
+            self.copies.insert(from, first);
             self.runs.insert(key, (first, shifts));
             (first, shifts)
         }

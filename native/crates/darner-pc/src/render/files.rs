@@ -603,9 +603,13 @@ fn with_copy<R>(address: u64, bytes: usize, look: impl FnOnce(Option<(u64, &[u8]
     /// So much is kept for the next one.
     const KEEP: usize = 8 << 20;
     COPY.with_borrow_mut(|copy| {
-        copy.resize(bytes, 0);
-        let done = copied(address, copy);
-        let r = look(done.then(|| (sum(copy), &copy[..])));
+        // (It only ever grows: what is there is written over, and to make it nought for each texture was 100 MB a second.)
+        if copy.len() < bytes {
+            copy.resize(bytes, 0);
+        }
+        let here = &mut copy[..bytes];
+        let done = copied(address, here);
+        let r = look(done.then(|| (sum(here), &*here)));
         if copy.capacity() > KEEP {
             *copy = Vec::new();
         }

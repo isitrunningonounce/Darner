@@ -1458,7 +1458,7 @@ impl Views {
     /// Copies views into a row of the ring that programs see.
     #[inline]
     pub(crate) fn copy(&self, to: u32, from: u32, count: u32) {
-        // SAFETY: slots of our own heaps, the source the plain one.
+        // SAFETY: slots of our own heaps, the source the plain one. (A call for each view of a run is as fast as one for them all: `how_long_runs_of_views_take`.)
         unsafe { self.device.CopyDescriptorsSimple(count, self.seen.at(to), self.plain.at(from), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) };
     }
 
@@ -1718,6 +1718,43 @@ fn whole_buffer(bytes: u64, unordered: bool) -> [u32; 10] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a run of 20 views from all over costs, asked for one by one and at once. (`--ignored --nocapture`)
+    #[test]
+    #[ignore = "a measurement"]
+    fn how_long_runs_of_views_take() {
+        let Some(gpu) = crate::render::testgpu::Gpu::get() else { return };
+        let heap = |flags| {
+            let desc = D3D12_DESCRIPTOR_HEAP_DESC { Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, NumDescriptors: 400_000, Flags: flags, NodeMask: 0 };
+            // SAFETY: a plain creation.
+            unsafe { gpu.device.CreateDescriptorHeap::<ID3D12DescriptorHeap>(&desc) }.unwrap()
+        };
+        let (plain, seen) = (heap(D3D12_DESCRIPTOR_HEAP_FLAG_NONE), heap(D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE));
+        // SAFETY: slots of the two heaps, each made before it is copied.
+        unsafe {
+            let step = gpu.device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) as usize;
+            let [from, to] = [&plain, &seen].map(|h| h.GetCPUDescriptorHandleForHeapStart().ptr);
+            let at = |start: usize, slot: usize| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: start + slot * step };
+            let none = D3D12_CONSTANT_BUFFER_VIEW_DESC::default();
+            (0..400_000).for_each(|i| gpu.device.CreateConstantBufferView(Some(&none), at(from, i)));
+            const RUNS: usize = 10_000;
+            let slot = |run: usize, i: usize| (run * 7919 + i * 104_729) % 400_000;
+            for _ in 0..4 {
+                let began = std::time::Instant::now();
+                for run in 0..RUNS {
+                    (0..20).for_each(|i| gpu.device.CopyDescriptorsSimple(1, at(to, run * 20 + i), at(from, slot(run, i)), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV));
+                }
+                let single = began.elapsed();
+                let began = std::time::Instant::now();
+                for run in 0..RUNS {
+                    let starts: [_; 20] = std::array::from_fn(|i| at(from, slot(run, i)));
+                    let sizes = [1; 20];
+                    gpu.device.CopyDescriptors(1, &at(to, run * 20), Some(&20), 20, starts.as_ptr(), Some(sizes.as_ptr()), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                }
+                eprintln!("a run of 20: {:.2} us one by one, {:.2} us at once", single.as_secs_f64() * 1e6 / RUNS as f64, began.elapsed().as_secs_f64() * 1e6 / RUNS as f64);
+            }
+        }
+    }
     use crate::render::testgpu::Gpu;
 
     const NOTHING: Says = Says::Constant { address: 0, size: 0 };

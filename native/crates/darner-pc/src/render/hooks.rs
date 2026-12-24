@@ -288,8 +288,9 @@ fn barriers(b: usize, back: usize) {
     if unsafe { get::<u32>(b + block::GROUP_COUNT) } == 0 {
         return;
     }
+    let mut said = Vec::new();
     // SAFETY: as above.
-    let said: Vec<Said> = unsafe { waiting(b) };
+    unsafe { waiting(b, &mut said) };
     if let Some(c) = STATE.get().and_then(|s| s.context(b - back)) {
         c.inbox.put(said);
     }
