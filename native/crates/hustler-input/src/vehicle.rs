@@ -565,6 +565,33 @@ unsafe fn ped_comp(base: usize, ped_handle: u32, comp_id: usize) -> Option<u64> 
     }
 }
 
+/// The local player has nothing in the hands. (From Darner's `vehicle.rs`.)
+pub(crate) fn unarmed() -> bool {
+    const WEAPONS: usize = 0x4b;
+    const HELD: u64 = 0x1714;
+    const NOTHING: u32 = 0xa271_9263;
+    let base = BASE.load(Ordering::Acquire);
+    if base == 0 || !in_play(base) {
+        return false;
+    }
+    // SAFETY: globals of build 1.0.2.1, and every pointer is looked at before it is followed; the weapon lies within the component's size.
+    unsafe {
+        let player = ((base + LOCAL_PLAYER) as *const u64).read_unaligned();
+        if !ptr_ok(player) || ((player + 0x30) as *const u8).read() != ENTITY_TYPE_PED {
+            return false;
+        }
+        let handle = ((player + 0x9c) as *const u32).read_unaligned();
+        if handle & 0x003e_0000 != 0x0006_0000 {
+            return false;
+        }
+        let stride = ((base + PED_COMP_STRIDE) as *const u32).read_unaligned() as usize;
+        let map = ((base + PED_COMP_MAP) as *const u64).read_unaligned();
+        let pools = ((base + PED_COMP_POOLS) as *const u64).read_unaligned();
+        ecs_slot_with_size((handle & INVALID_HANDLE_IDX) as usize, stride, map, pools, WEAPONS)
+            .is_some_and(|(at, size)| size >= HELD + 4 && ((at + HELD) as *const u32).read_unaligned() == NOTHING)
+    }
+}
+
 unsafe fn ped_from_pool_ref(base: usize, ped_ref: u32) -> Option<u64> {
     let idx = ped_ref & INVALID_HANDLE_IDX;
     if idx == INVALID_HANDLE_IDX {

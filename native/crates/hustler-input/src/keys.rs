@@ -231,7 +231,10 @@ pub(crate) fn down() -> Keys {
 pub(crate) fn frame(down: Keys, keep: Keep) -> Keys {
     // SAFETY: a plain query. After `down` was read, so that no press in it is younger than this.
     let now = unsafe { GetTickCount() };
-    let held = latch().frame(down, now, keep);
+    let mut held = latch().frame(down, now, keep);
+    if !crate::ways::on("game_keyboard") {
+        held = held.and(MOUSE);
+    }
     for (word, bits) in HELD.iter().zip(held.0) {
         word.store(bits, Relaxed);
     }

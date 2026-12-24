@@ -8,6 +8,7 @@ const ROWS: &[(&str, &str, &[(&str, &str)])] = &[
     ("hdr_max_nits", "LARP_HDR_MAX_NITS", &[]),
     ("perf_overlay", "LARP_PERF_OVERLAY", &[]),
     ("cutscene_bars", "LARP_CUTSCENE_BARS", &[]),
+    ("aniso", "LARP_ANISO", &[]),
     ("tearing", "LARP_NO_TEARING", &[("0", "1"), ("1", "0")]),
     ("achievements", "LARP_ACHIEVEMENTS", &[]),
     ("record_guard", "LARP_RECORD_GUARD", &[]),

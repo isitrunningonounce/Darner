@@ -196,6 +196,7 @@ fn wheel() -> MutexGuard<'static, Wheel> {
 fn wheel_scroll(hwnd: HWND, delta: i32) {
     // SAFETY: a plain Win32 query.
     if !crate::held_out() && unsafe { wm::GetForegroundWindow() } == hwnd {
+        let delta = if crate::ways::on("wheel_invert") { -delta } else { delta };
         wheel().scroll(delta);
         crate::native_actions::note_wheel(delta);
     }
@@ -1961,7 +1962,7 @@ impl TriggerMode {
     fn trim(self, b: &Bindings, held: impl Fn(u8) -> bool) -> [Option<i8>; 2] {
         let ctrl_shortcut = held(0x11)
             && !(matches!(b.right_stick_mouse, 0x11 | 0xA2 | 0xA3) && held(b.right_stick_mouse));
-        if self == Self::Off || ctrl_shortcut || held(0x09) || held(0x0D) {
+        if self == Self::Off || crate::ways::on("bindings_only") || ctrl_shortcut || held(0x09) || held(0x0D) {
             return [None; 2];
         }
         let down = |vk| vk != 0 && held(vk);
@@ -2580,8 +2581,12 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
     // Hold `RightStickMouse` (default Alt) under `NativeAim = 1` to temporarily
     // pause 1:1 camera look and steer the 360-degree Right Stick with the mouse
     // (carjacking, lockpicking, fishing; ignores Alt+Enter / Alt+Tab).
-    let unlocked = USER_UNLOCKED.load(Relaxed);
-    let rs_mouse_held = ui == UiMode::None && manual_stick_held(b, unlocked, held);
+    // (So it is, too, for a player who does not want it captured, whose buttons and wheel then are not the game's either.)
+    let free = !crate::ways::on("mouse_capture");
+    let unlocked = USER_UNLOCKED.load(Relaxed) || free;
+    let held = |vk: u8| !(free && (is_mouse_button(vk) || matches!(vk, WHEEL_UP | WHEEL_DOWN))) && held(vk);
+    let [drags_left, drags_right] = if ui == UiMode::None && !unlocked { crate::actions::drags(held) } else { [false; 2] };
+    let rs_mouse_held = ui == UiMode::None && (drags_left || drags_right || manual_stick_held(b, unlocked, held));
 
     // The title's look takes the mouse 1:1 in the world; on its menus (or when
     // unlocked with F6) the cursor is free. On the weapon wheel (`Tab`), while
@@ -2597,6 +2602,12 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
     let true_cinematic = crate::vehicle::is_true_cinematic_camera_active();
     let actual_seat = if in_world { crate::vehicle::seat() } else { Seat::None };
     let context = crate::native_actions::right_stick_context(|| actual_seat);
+    // Keys of the game's own actions are nobody else's where these exist.
+    let took = crate::actions::poll(held, actual_seat, in_world, radial_wheel);
+    let (all, keys) = (held, keys.without(took.claimed));
+    let held = |vk: u8| {
+        !took.claimed.has(vk) && if is_mouse_button(vk) || matches!(vk, WHEEL_UP | WHEEL_DOWN) { all(vk) } else { key_held(keys, vk) }
+    };
     let aiming = b.axes[0].iter().copied().any(&held);
     let camera_locked = in_world && !unlocked && !radial_wheel
         && (context == StickContext::Minigame
@@ -2641,7 +2652,9 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
         } else {
             [0, 0]
         };
-        m.update_positional_stick(delta, b.sensitivity);
+        // (The row says how far one count of the mouse goes, which 0.06 of a sensitivity is.)
+        let of_wheels = crate::ways::wheel_sensitivity().filter(|_| pos_mode == 1).map(|per_count| per_count / 0.06);
+        m.update_positional_stick(delta, of_wheels.unwrap_or(b.sensitivity));
     } else if unlocked || (crate::mouselook::installed() && !crate::mouselook::captured()) {
         // A menu or F6 unlock: the cursor is the title's and the player's, not the look's.
         *m = Mouse { window: hwnd as usize, routing: std::mem::take(&mut m.routing), ..Default::default() };
@@ -2718,9 +2731,13 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
         ui,
         ui_pad,
         sprint_buttons,
-        m.stick,
+        if drags_left { [0.0; 2] } else { m.stick },
         gameplay_controls,
     );
+    if drags_left {
+        [pad.left_x, pad.left_y] = m.stick;
+    }
+    pad = took.over(pad);
     if ui != UiMode::None || crate::mouselook::menu_or_paused().is_some() {
         slowed_in_menus(&mut pad, key_stick_menu());
     }
@@ -2729,7 +2746,7 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
 
 /// A frame has Shift, Ctrl and Alt by side only (`0xA0`..=`0xA5`).
 /// Each generic modifier (`0x10`..=`0x12`) matches either physical key.
-fn key_sides(vk: u8) -> [u8; 2] {
+pub(crate) fn key_sides(vk: u8) -> [u8; 2] {
     match vk {
         0x10 => [0xA0, 0xA1],
         0x11 => [0xA2, 0xA3],

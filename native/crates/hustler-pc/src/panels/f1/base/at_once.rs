@@ -2,7 +2,7 @@
 //! and which pads are read. The menu's file keeps them, and they are said again when the program begins ([`begins`]).
 use std::collections::BTreeMap;
 
-use hustler_input::{mnk, pads};
+use hustler_input::{mnk, pads, ways};
 
 use crate::panels::overlay;
 use crate::rows::{self, Does};
@@ -15,6 +15,11 @@ pub(crate) fn of_the_mouse(row: &str) -> bool {
     matches!(row, "native_mouse" | "menu_mouse")
 }
 
+/// Rows of [`ways`] that the menu's file keeps, not `controls.ini`.
+fn of_the_ways(row: &str) -> bool {
+    ways::is(row) && !matches!(row, "wheel_invert" | "mouse_linear_look" | "lmb_melee")
+}
+
 fn of_the_panel(row: &str) -> bool {
     matches!(row, "panel_corner" | "panel_opacity" | "panel_color" | "panel_small_detail") || row.starts_with("stats_") && why(row).is_none()
 }
@@ -24,7 +29,7 @@ fn of_the_rows(row: &str) -> bool {
 }
 
 pub(crate) fn is(row: &str) -> bool {
-    of_the_rows(row) || of_the_panel(row) || of_the_mouse(row) || matches!(row, "generic_pads" | "hid_pads")
+    of_the_rows(row) || of_the_panel(row) || of_the_mouse(row) || ways::is(row) || matches!(row, "generic_pads" | "hid_pads")
 }
 
 /// Why such a row cannot be changed.
@@ -62,6 +67,7 @@ pub(crate) fn set(row: &str, value: &str) -> bool {
                 tracing::warn!("menu: {row}: {why}");
             }
         }
+        _ if of_the_ways(row) => return ways::say(row, value),
         _ if of_the_rows(row) => return rows::set(row, value),
         _ if of_the_panel(row) => return overlay::set(row, value),
         _ => return false,
@@ -72,7 +78,11 @@ pub(crate) fn set(row: &str, value: &str) -> bool {
 /// When the program begins: what the menu's file keeps, unless a variable says otherwise.
 pub(crate) fn begins(kept: &BTreeMap<String, String>) {
     for o in super::super::extra::STARTS.iter().filter(|o| is(o.key) && !of_the_mouse(o.key)) {
-        let said = variable(o.key).or(o.first).is_some_and(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()));
+        let outside = variable(o.key).or(o.first).and_then(|name| std::env::var(name).ok()).filter(|v| !v.is_empty());
+        let said = outside.is_some();
+        if let Some(value) = outside.filter(|_| ways::is(o.key)) {
+            ways::say(o.key, &value);
+        }
         if let Some(value) = kept.get(o.key).filter(|_| !said) {
             set(o.key, value);
         }

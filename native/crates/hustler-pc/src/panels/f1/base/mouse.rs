@@ -909,13 +909,18 @@ const DARNERS: &[&str] =
 const ONE_KEY: &[&str] =
     &["Horn", "Handbrake", "AircraftYawLeft", "AircraftYawRight", "AircraftGear", "Headlights", "QuickThrow", "SwitchShoulder", "Dive", "VehicleAim", "RightStickMouse"];
 
+/// Rows that are lines of Darner's own file: those, and the keys of the game's own actions.
+fn is_darners(row: &str) -> bool {
+    DARNERS.contains(&row) || hustler_input::actions::is(row)
+}
+
 fn line_of(row: &str) -> Option<(&'static str, &'static [&'static str])> {
     LINES.iter().copied().find(|(_, rows)| rows.contains(&row))
 }
 
 /// Whether anything here does what row `row` says.
 pub(crate) fn there_is(row: &str) -> bool {
-    line_of(row).is_some() || DARNERS.contains(&row)
+    line_of(row).is_some() || is_darners(row)
 }
 
 /// A line of Darner's own file, from now on.
@@ -923,6 +928,8 @@ fn keep(row: &str, value: &str) -> Result<PathBuf, String> {
     let path = hustler_input::keep_in_controls_ini(&[(row, value)])?;
     if row == "screenshot" {
         hustler_input::screenshot_keys_changed();
+    } else if hustler_input::actions::is(row) {
+        hustler_input::actions::bind(hustler_input::kept_in_controls_ini);
     } else if DARNERS.contains(&row) {
         hustler_input::strength::bind(hustler_input::kept_in_controls_ini);
     }
@@ -956,7 +963,7 @@ fn usual(row: &str) -> &'static str {
 
 /// The keys of a row: its part of its line.
 fn keys_of(row: &str) -> Vec<String> {
-    if DARNERS.contains(&row) {
+    if is_darners(row) {
         return hustler_input::kept_in_controls_ini(row).map_or_else(|| names(usual(row)), |said| names(&said));
     }
     let Some((line, rows)) = line_of(row) else { return Vec::new() };
@@ -968,7 +975,7 @@ fn keys_of(row: &str) -> Vec<String> {
 
 /// Writes the keys of a row into its line; the other row on that line keeps its own.
 fn write(row: &str, keys: &[String]) -> Result<PathBuf, String> {
-    if DARNERS.contains(&row) {
+    if is_darners(row) {
         return keep(row, &joined(keys));
     }
     let (line, rows) = line_of(row).ok_or_else(|| format!("nothing here does `{row}` yet"))?;
@@ -1204,32 +1211,43 @@ pub(crate) fn set_vibration_option(key: &str, value: &str) -> Result<PathBuf, St
     keep(key, &vibration::text(percent))
 }
 
-// ---- What nothing here does yet: as it is without it, and no change ------------------------------------------------------------------------
+// ---- What the wheel, a stick moved by the mouse, and a left click do ----------------------------------------------------------------------------
 
-pub(crate) fn wheel_invert() -> bool {
-    false
+/// One of [`hustler_input::ways`] that `controls.ini` has.
+fn set_way(row: &str, value: &str) -> Result<PathBuf, String> {
+    hustler_input::ways::say(row, value);
+    keep(row, value)
 }
 
-pub(crate) fn set_wheel_invert(_: bool) -> Result<PathBuf, String> {
-    Err(super::ready::LATER.into())
+pub(crate) fn wheel_invert() -> bool {
+    hustler_input::ways::on("wheel_invert")
+}
+
+pub(crate) fn set_wheel_invert(on: bool) -> Result<PathBuf, String> {
+    set_way("wheel_invert", if on { "1" } else { "0" })
 }
 
 pub(crate) fn linear_look() -> bool {
-    true
+    hustler_input::ways::on("mouse_linear_look")
 }
 
-pub(crate) fn set_linear_look(_: bool) -> Result<PathBuf, String> {
-    Err(super::ready::LATER.into())
+pub(crate) fn set_linear_look(on: bool) -> Result<PathBuf, String> {
+    set_way("mouse_linear_look", if on { "1" } else { "0" })
 }
 
 pub(crate) fn lmb_melee() -> LmbMelee {
-    LmbMelee::Off
+    use hustler_input::ways::Melee;
+    match hustler_input::ways::melee() {
+        Melee::Off => LmbMelee::Off,
+        Melee::B => LmbMelee::B,
+        Melee::X => LmbMelee::X,
+        Melee::XAndTrigger => LmbMelee::XAndTrigger,
+    }
 }
 
-pub(crate) fn set_lmb_melee(_: LmbMelee) -> Result<PathBuf, String> {
-    Err(super::ready::LATER.into())
+pub(crate) fn set_lmb_melee(to: LmbMelee) -> Result<PathBuf, String> {
+    set_way("lmb_melee", to.ini_value())
 }
-
 
 pub(crate) fn controls_changed() {}
 

@@ -127,10 +127,6 @@ pub(crate) mod gpu {
         pub(crate) fn set(_: &str) {}
     }
 
-    pub(crate) mod aniso {
-        pub(crate) fn set(_: &str) {}
-    }
-
     pub(crate) mod planes {
         pub(crate) fn set_shadow_lift(_: &str) {}
     }

@@ -1352,7 +1352,7 @@ unsafe fn drag_world_delta(base: usize, cam: u64, step: mm::DragStep) -> Option<
         if to_world(viewport, &pa.0, plane, &mut wa.0) == 0 || to_world(viewport, &pb.0, plane, &mut wb.0) == 0 {
             return None;
         }
-        let k = MAP_DRAG_SENS / 2.5;
+        let k = crate::ways::map_drag() / 2.5;
         let (dx, dy) = ((wa.0[0] - wb.0[0]) * k, (wa.0[1] - wb.0[1]) * k);
         (dx.is_finite() && dy.is_finite() && (dx != 0.0 || dy != 0.0) && dx.hypot(dy) <= 8_000.0).then_some([dx, dy])
     }
@@ -1363,7 +1363,7 @@ fn drag_pixels_delta(dx: i32, dy: i32, heading_deg: f32, zoom: f32) -> [f32; 2] 
     let (u, v) = (-(dx as f32), dy as f32);
     let zoom = if zoom.is_finite() && zoom > 0.05 { zoom } else { 1.0 };
     let (s, c) = if heading_deg.is_finite() { heading_deg.to_radians().sin_cos() } else { (0.0, 1.0) };
-    let k = MAP_DRAG_SENS / zoom;
+    let k = crate::ways::map_drag() / zoom;
     [(u * c + v * s) * k, (v * c - u * s) * k]
 }
 

@@ -8,6 +8,7 @@
 //!
 //! No reading waits: whatever can take time (a pad that has gone, motors, looking for new pads) is a thread's of its own.
 
+pub mod actions;
 pub mod aim;
 mod chord_gate;
 mod controls_ini;
@@ -22,6 +23,7 @@ pub mod impulse;
 mod joined;
 mod keys;
 pub mod layouts;
+mod linearlook;
 mod menumouse;
 pub mod mnk;
 mod mouselook;
@@ -42,6 +44,7 @@ pub mod strength;
 mod touchpad;
 mod vehicle;
 pub mod vibration;
+pub mod ways;
 mod xinput;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -91,6 +94,10 @@ pub struct Host {
     /// Asked once a frame, before the game has any of it: whether something is pressed that confirms in its menus, and whether that or any key
     /// is held down.
     pub first_look: fn(bool, bool) -> Look,
+    /// Whether the game's own controls can be held, and holds these (hashes of their names) from now on. Said again every frame; no list for a moment is an
+    /// empty one.
+    pub controls_ready: fn() -> bool,
+    pub hold: fn(&[u32]),
 }
 
 /// Whose a frame's input is.
@@ -117,6 +124,16 @@ pub fn last_pad_used() -> Option<bool> {
 }
 
 static HOST: OnceLock<Host> = OnceLock::new();
+
+fn controls_ready() -> bool {
+    HOST.get().is_some_and(|host| (host.controls_ready)())
+}
+
+fn hold(controls: &[u32]) {
+    if let Some(host) = HOST.get() {
+        (host.hold)(controls);
+    }
+}
 
 fn held_out() -> bool {
     HOST.get().is_some_and(|host| (host.held_out)())
@@ -161,6 +178,8 @@ pub unsafe fn install(base: usize, host: Host) -> Result<(), String> {
     vibration::sync(|key| darners.get(key).cloned());
     strength::sync(|key| darners.get(key).cloned());
     strength::bind(|key| darners.get(key).cloned());
+    ways::sync(|key| darners.get(key).cloned());
+    actions::bind(|key| darners.get(key).cloned());
     pads::start(darners.get("pad_buttons").map(String::as_str));
     impulse::start();
     rumble::start();
@@ -170,6 +189,7 @@ pub unsafe fn install(base: usize, host: Host) -> Result<(), String> {
         playstation::install_hook(base, image.info().size_of_image as usize);
         haptics::install(base);
         mouselook::install_asked(base);
+        linearlook::install(base, image.info().size_of_image as usize);
         vehicle::install(base);
         native_actions::install(base);
     }
@@ -186,6 +206,7 @@ fn survived<T>(once: &'static Once, what: &str, work: impl FnOnce() -> T) -> Opt
 pub fn window_message(window: isize, message: u32, wparam: usize, lparam: isize) -> Option<isize> {
     static ONCE: Once = Once::new();
     survived(&ONCE, "a message of the window's was not understood", || {
+        ways::window_message(message, wparam);
         keys::window_message(message, wparam, lparam);
         mnk::window_message(window as _, message, wparam, lparam)
     })?
