@@ -419,6 +419,8 @@ pub(super) struct Found {
     pub(super) exact: bool,
     /// Where on the card what the mirrored rays hit is (0: nobody knows).
     hits: u64,
+    /// The engine's rays are one for each pixel, and their words say what became of each ([`filters::raw`]).
+    raw: bool,
 }
 
 impl Found {
@@ -472,7 +474,7 @@ fn look(told: &Told, w: &Wanted, now: u64, used: bool) -> Result<Found, String> 
     let glass = if mirrored.is_some() { glass::look(told, w.render, now).unwrap_or_else(|why| lacks("glass", &why)) } else { None };
     let water = if mirrored.is_some() { water::look(told, w.render, now).unwrap_or_else(|why| lacks("water", &why)) } else { None };
     let exact = view.moved(w.jitter, w.render);
-    Ok(Found { view, surfaces: textures, mirrored, glass, water, depth: w.depth.clone(), vectors: w.vectors.clone(), exact, hits: 0 })
+    Ok(Found { view, surfaces: textures, mirrored, glass, water, depth: w.depth.clone(), vectors: w.vectors.clone(), exact, hits: 0, raw: false })
 }
 
 /// One of the guides beyond the surfaces is not to be had: said once for each.
@@ -504,6 +506,9 @@ pub(super) fn find(r: &Renderer, wanted: &Wanted) -> Option<Found> {
     let mut found = look(&held(&TOLD), wanted, r.space.frames(), USED.load(Relaxed) != 0);
     if let Ok(Found { mirrored: Some([_, whose]), hits, .. }) = &mut found {
         *hits = objects::hits(r, whose, wanted.render).unwrap_or(0);
+    }
+    if let Ok(found) = &mut found {
+        found.raw = filters::raw();
     }
     found.inspect_err(|why| without(why)).ok()
 }
@@ -563,14 +568,14 @@ unsafe impl Send for Made {}
 static MADE: Mutex<Option<Made>> = Mutex::new(None);
 
 /// What the program is told: the size, which way it looks at a surface without a camera, and the camera.
-fn words(render: [u32; 2], view: &View, mirrored: bool) -> [u32; WORDS] {
+fn words(render: [u32; 2], view: &View, mirrored: bool, raw: bool) -> [u32; WORDS] {
     let mut w = [0; WORDS];
     w[..4].copy_from_slice(&[render[0], render[1], 0.5f32.to_bits(), 1]);
     for (row, axis) in view.back.iter().take(3).enumerate() {
         w[4 + 4 * row..7 + 4 * row].copy_from_slice(&[axis[0], axis[1], axis[2]].map(f32::to_bits));
     }
     let p = &view.projection;
-    (w[7], w[11], w[15]) = (p[0][0].to_bits(), p[1][1].to_bits(), mirrored.into());
+    (w[7], w[11], w[15]) = (p[0][0].to_bits(), p[1][1].to_bits(), u32::from(mirrored) | u32::from(mirrored && raw) << 1);
     (w[16], w[17]) = (p[3][2].to_bits(), p[2][2].to_bits());
     w
 }
@@ -620,7 +625,7 @@ pub(super) fn guides(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, f
     ];
     let writes = [0, 1, 2, 3].map(|i| (&guides[i], FORMATS[i]));
     guides.iter().for_each(|g| turn(list, g, Is::Home, Is::Written));
-    pass.run(device, list, &words(render, &found.view, far.is_some()), &reads, &writes, render.map(|s| s.div_ceil(8)));
+    pass.run(device, list, &words(render, &found.view, far.is_some(), found.raw), &reads, &writes, render.map(|s| s.div_ceil(8)));
     if let Some(sea) = &found.water {
         guides.iter().for_each(|g| turn(list, g, Is::Written, Is::Written));
         match water::record(device, list, sea, &found.view, (&found.depth.resource, DXGI_FORMAT(depth as i32)), guides, render) {

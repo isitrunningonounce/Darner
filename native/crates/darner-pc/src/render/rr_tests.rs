@@ -167,6 +167,21 @@ fn what_was_told_becomes_the_guides_of_the_picture_it_fits() {
     assert!(m[0] > 0.0 && m[0] < 1.0 && m[0] == m[1] && m[1] == m[2], "{m:?}");
     // The hit itself, what lies beside it, and what nobody traced.
     assert_eq!([hits(20, 10)[0], hits(21, 10)[0], hits(26, 10)[0], hits(3, 10)[0]], [10.0, 10.0, 0.0, 0.0]);
+
+    // A ray for each pixel. Columns: one that went 10, one the engine left out beside it, none, one that left the scene, left out beside that.
+    let at = |x: u32| x as usize / 4;
+    fill(&gpu, &far, DXGI_FORMAT_R16G16_FLOAT, 4, |x, _| [0x4900, 0, 0, 0xbc00, 0].get(at(x)).copied().unwrap_or(0));
+    fill(&gpu, &whose, DXGI_FORMAT_R32_UINT, 4, |x, _| [0x8000_0000, 0xa000_0000, u32::MAX, 0x8000_0000, 0xa000_0000].get(at(x)).copied().unwrap_or(u32::MAX));
+    let hits_of = |raw: bool| {
+        let found = Found { raw, ..look(&told, &wanted, 100, false).unwrap() };
+        let mut made = None;
+        gpu.run(|l| made = Some(super::guides(&gpu.device, l, &found, SIZE, &Before { view: None, scale: [1.0; 2] }).unwrap().0));
+        let hits = read(&made.unwrap()[3], FORMATS[3], 2);
+        [1, 4, 9, 13, 16].map(|x| hits(x, 5)[0])
+    };
+    assert_eq!(hits_of(true), [10.0, 10.0, 0.0, 65504.0, 65504.0]);
+    // (Without: nothing for those left out, nor for what is far away.)
+    assert_eq!(hits_of(false), [10.0, 0.0, 0.0, 0.0, 0.0]);
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
 
