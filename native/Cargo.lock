@@ -80,6 +80,72 @@ dependencies = [
 ]
 
 [[package]]
+name = "darner-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "thiserror",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "darner-deflate"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "darner-formats"
+version = "0.1.0"
+dependencies = [
+ "fast-bcpack",
+]
+
+[[package]]
+name = "darner-game"
+version = "0.1.0"
+dependencies = [
+ "darner-core",
+ "darner-formats",
+ "darner-loader",
+ "memchr",
+ "thiserror",
+ "tracing",
+ "windows-sys",
+ "zlib-rs",
+]
+
+[[package]]
+name = "darner-input"
+version = "0.1.0"
+dependencies = [
+ "darner-core",
+ "darner-game",
+ "darner-loader",
+ "darner-pe",
+ "tracing",
+ "windows",
+ "windows-sys",
+]
+
+[[package]]
+name = "darner-loader"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "darner-core",
+ "darner-pe",
+ "darner-tracy",
+ "iced-x86",
+ "thiserror",
+ "tracing",
+ "windows-sys",
+]
+
+[[package]]
 name = "darner-mp"
 version = "0.1.0"
 
@@ -88,6 +154,74 @@ name = "darner-mp-relay"
 version = "0.1.0"
 dependencies = [
  "darner-mp",
+]
+
+[[package]]
+name = "darner-native"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "darner-pc",
+ "mimalloc",
+]
+
+[[package]]
+name = "darner-opus"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "darner-pc"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "darner-coop",
+ "darner-core",
+ "darner-deflate",
+ "darner-formats",
+ "darner-game",
+ "darner-input",
+ "darner-loader",
+ "darner-mp",
+ "darner-pe",
+ "darner-sound",
+ "memchr",
+ "tracing",
+ "windows",
+ "windows-sys",
+ "zlib-rs",
+]
+
+[[package]]
+name = "darner-pe"
+version = "0.1.0"
+dependencies = [
+ "object",
+ "thiserror",
+]
+
+[[package]]
+name = "darner-sound"
+version = "0.1.0"
+dependencies = [
+ "darner-formats",
+ "darner-loader",
+ "darner-opus",
+ "darner-pe",
+ "tracing",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
+name = "darner-tracy"
+version = "0.1.0"
+dependencies = [
+ "tracy-client",
+ "tracy-client-sys",
+ "windows-sys",
 ]
 
 [[package]]
@@ -118,146 +252,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "hustler-game"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "hustler-pc",
- "mimalloc",
-]
-
-[[package]]
-name = "hustler-input"
-version = "0.1.0"
-dependencies = [
- "larp-core",
- "larp-game",
- "larp-loader",
- "larp-pe",
- "tracing",
- "windows",
- "windows-sys",
-]
-
-[[package]]
-name = "hustler-pc"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "darner-coop",
- "darner-mp",
- "hustler-input",
- "hustler-sound",
- "larp-core",
- "larp-deflate",
- "larp-formats",
- "larp-game",
- "larp-loader",
- "larp-pe",
- "memchr",
- "tracing",
- "windows",
- "windows-sys",
- "zlib-rs",
-]
-
-[[package]]
-name = "hustler-sound"
-version = "0.1.0"
-dependencies = [
- "larp-formats",
- "larp-loader",
- "larp-opus",
- "larp-pe",
- "tracing",
- "windows",
- "windows-core",
-]
-
-[[package]]
 name = "iced-x86"
 version = "1.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c23ad4d19dca41180e835ef6fbd2c1ee655777eca086ad80dd517e0513322879"
 dependencies = [
  "lazy_static",
-]
-
-[[package]]
-name = "larp-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "thiserror",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "larp-deflate"
-version = "0.1.0"
-dependencies = [
- "cc",
-]
-
-[[package]]
-name = "larp-formats"
-version = "0.1.0"
-dependencies = [
- "fast-bcpack",
-]
-
-[[package]]
-name = "larp-game"
-version = "0.1.0"
-dependencies = [
- "larp-core",
- "larp-formats",
- "larp-loader",
- "memchr",
- "thiserror",
- "tracing",
- "windows-sys",
- "zlib-rs",
-]
-
-[[package]]
-name = "larp-loader"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "iced-x86",
- "larp-core",
- "larp-pe",
- "larp-tracy",
- "thiserror",
- "tracing",
- "windows-sys",
-]
-
-[[package]]
-name = "larp-opus"
-version = "0.1.0"
-dependencies = [
- "cc",
-]
-
-[[package]]
-name = "larp-pe"
-version = "0.1.0"
-dependencies = [
- "object",
- "thiserror",
-]
-
-[[package]]
-name = "larp-tracy"
-version = "0.1.0"
-dependencies = [
- "tracy-client",
- "tracy-client-sys",
- "windows-sys",
 ]
 
 [[package]]

@@ -1,7 +1,7 @@
 # The PC renderer
 
 The game's own renderer decides what to draw; on the console it wrote packets for the console's graphics chip. Here the engine's functions that wrote
-those packets are ours, and they make ordinary Direct3D 12 calls on Windows: `crates/hustler-pc/src/render`. The device the engine asks for everything,
+those packets are ours, and they make ordinary Direct3D 12 calls on Windows: `crates/darner-pc/src/render`. The device the engine asks for everything,
 its queues, lists and fences, the loading of the game's textures and the picture on the screen are ours as well. Nothing stands between the engine and
 Direct3D, and nothing is translated while the game runs: its shaders were rebuilt once, as PC programs, and lie finished in a pack.
 
@@ -43,12 +43,12 @@ these, never by nought.
 (DXR 1.1), enhanced barriers, and memory of the card's that the processor writes in place (resizable BAR). The first card that has all of it, in
 Windows' order for games, is the one; if there is none, the game does not start and the message says what each card lacks.
 
-Where Windows or the driver has no such heaps, NVIDIA's driver may still make them through NVAPI (`cvv.rs`, setting `nvapi_cvv = on`, `LARP_CVV=1`; from the
+Where Windows or the driver has no such heaps, NVIDIA's driver may still make them through NVAPI (`cvv.rs`, setting `nvapi_cvv = on`, `DARNER_CVV=1`; from the
 next start). It is asked only if the setting is on, and is good enough if it shows the processor more than 256 MiB, which is what a card without resizable
 BAR shows. Those heaps then are what the renderer's memory for the processor is placed in.
 
-The device and the queue for graphics are made here, before anything asks for one, with the debug layer (`LARP_D3D12_DEBUG=1`) or the record of
-what the card is at (`LARP_D3D12_DRED=1`) in front of it if they are wanted.
+The device and the queue for graphics are made here, before anything asks for one, with the debug layer (`DARNER_D3D12_DEBUG=1`) or the record of
+what the card is at (`DARNER_D3D12_DRED=1`) in front of it if they are wanted.
 
 ## The device
 
@@ -79,7 +79,7 @@ engine lets go of its object (`Hears::gone`), and no thread has to look for thos
 `pace.rs`. The engine tells its device how long a frame is to be and waits for events: the beginning of a frame, which it only looks at, and the
 turn of the picture, for which it does wait before each present. One clock stands for both. It ticks once in the length of a frame, counted from
 its start, so being late once does not add up; an event happens once a tick; and what has happened since the last wait is not waited for again. The
-engine's settings end at 60 a second: what is as short as that is as short as the player's frame rate (`LARP_FRAME_RATE`) says.
+engine's settings end at 60 a second: what is as short as that is as short as the player's frame rate (`DARNER_FRAME_RATE`) says.
 
 `refresh.rs` counts by the screen instead: `sync_interval` has every present wait for so many of its refreshes, and `pace` keeps each frame of the world
 for the same number of them. `idle.rs`: with `pause_idle`, a game that is paused and untouched for that long makes five frames a second until somebody
@@ -103,7 +103,7 @@ six frames after the last one went (frames that count, see below). It is card me
   of a frame at 2560x1440 (lists of culled things, cables).
   The engine forgets one thing: `+0x35A3B80` says a draw's block is done and then writes the draw's record of 92 bytes behind it. The function that puts
   the draw into a batch says so again; the record of a draw that goes into none stays in the caches, from where it reaches the console's memory by itself,
-  for the caches are small. We say it at the call (`draw_described`). `LARP_PC_RENDER_CACHED_CHECK=1` finds such things: it keeps what was said, and
+  for the caches are small. We say it at the call (`draw_described`). `DARNER_PC_RENDER_CACHED_CHECK=1` finds such things: it keeps what was said, and
   at each turn of the frame heaps looks whether what was written by the turn before has been said since, by whom how much, and now and then
   at all of the memory. What is left there are the links between the free pieces of the transforms' pools, which are the processor's own.
 * **The frame heaps' turn does not overtake the copying** (`turns.rs`). With each frame the engine counts on (`+0x302810`), starts that job, and soon
@@ -113,7 +113,7 @@ six frames after the last one went (frames that count, see below). It is card me
   or three frames before had left: arms without skin for single frames, and in the strand hair's programs numbers of descriptors that are none, which
   lost the device (an MMU fault, always at the same instruction). So what is to be copied is written down at the count, a job takes the oldest frame
   that is left, the counts reach the card's queue in their order, and a turn that would use a heap again before it was copied waits for that or does
-  it. `LARP_PC_RENDER_LATE_FRAMES=<ms>` has every job come so much later, to see that it does no harm.
+  it. `DARNER_PC_RENDER_LATE_FRAMES=<ms>` has every job come so much later, to see that it does no harm.
 * **The newest bytes win.** Of two that write a line back from a cache none can put old bytes over new ones; of two that copy, one can. The job copies the
   lasting data whole while threads go on with it, so it looks behind every 64 KiB whether somebody said meanwhile that a piece there is done, and
   copies those again.
@@ -136,7 +136,7 @@ six frames after the last one went (frames that count, see below). It is card me
   (`Views::settle`), and when a buffer takes the place the views written before are written again (`Views::moved`).
 * Until 12-23 the whole piece stayed shown for good: after a few changes of the lighting's settings its work buffers lay behind the bus, or partly nowhere,
   and the picture was blurred, dark, and took up to five times as long. The log's `space:` line counts what is named and which buffers lie with
-  others; `LARP_PC_RENDER_SPACE=1` writes down each (`vtest\named_memory.py` reads that).
+  others; `DARNER_PC_RENDER_SPACE=1` writes down each (`vtest\named_memory.py` reads that).
 * **Memory goes back.** Granules are dealt out of heaps of 4 MiB, the first heaps first; one that nothing was in for 300 frames or five seconds
   goes back to the card (all but twelve), and at once when the card's memory is short. Places in the windows still show a heap's tiles after their buffers went, so before a heap goes those are pointed at
   nothing: they read as noughts, and no stray read finds memory that is somebody else's or nobody's. The field that structures for rays lie in
@@ -268,7 +268,7 @@ Such a texture is written by nobody once it can be seen. It lies in the layout C
 loaded, once, and lets go of it; on the console the bytes are there by then. A tile copied from nothing stays empty (a patch of the sea was
 missing at the beach, in two visits of ten). So a slot says that something is coming (`Views::is_coming`), and a draw or dispatch that is about to
 read it waits (`Views::bring`), up to 50 ms, for one that is on its way; never for one that is not there at all.
-`LARP_PC_RENDER_LATE_FILES=<ms>` makes all of them late, to see what depends on it.
+`DARNER_PC_RENDER_LATE_FILES=<ms>` makes all of them late, to see what depends on it.
 
 Whole textures nobody shows any more are kept by their name in the files and their first level, for as long as Windows says the card has room (1 GB is left
 to everybody else), the oldest go first. When the engine wants one again nothing is read.
@@ -288,10 +288,10 @@ an object there, when it closes a lock it wrote through, when its film player ha
 ## A limit for the card's memory
 
 By itself the renderer goes by what Windows gives the game of the card's memory, and keeps a part of that free (`SHORT`, `RESERVE`). `limit.rs` takes
-less than that as the whole: `LARP_CARD_BUDGET_MB`, or the menu's "Video memory limit" while the game runs. Everything that asks how much there is goes
+less than that as the whole: `DARNER_CARD_BUDGET_MB`, or the menu's "Video memory limit" while the game runs. Everything that asks how much there is goes
 by it: whether a card counts as a small one (at the start only), when textures of the files are taken away, the figures, the log.
 
-`LARP_RRB=1` (the menu's "Reverse ReBAR") is for a card that is too small for the textures of the files: when there is no more room, further heaps for
+`DARNER_RRB=1` (the menu's "Reverse ReBAR") is for a card that is too small for the textures of the files: when there is no more room, further heaps for
 them are made in the PC's memory, where the card reads them over the bus, instead of taking textures away. Only these textures go there: the card
 only samples them, and they are far more than anything else. As soon as there is room on the card for a heap, and 512 MiB beside it, one of those outside
 gives its textures back and they come again into the card. 2 GiB of the PC's memory stay free. The log's line of the files' textures ends with
@@ -353,7 +353,7 @@ sides such a change costs the card 2.6 us, with the use named 0.5 us, whatever e
 ## The recorder
 
 `recorder.rs`: one for each context of the engine. It opens a list at the first command, compares the context with what the list has, and sets
-what differs. A draw waits for a pipeline that is not made yet, up to five seconds (`LARP_PC_RENDER_WAIT=0` leaves it out instead): the engine draws
+what differs. A draw waits for a pipeline that is not made yet, up to five seconds (`DARNER_PC_RENDER_WAIT=0` leaves it out instead): the engine draws
 many things once and keeps the result, and a draw that is left out is missing for good. What cannot be drawn is counted by reason, and the first of
 each reason is logged.
 
@@ -366,7 +366,7 @@ each quad of pixels is drawn by the program's own form for it (stage `Quad`).
 ## Pipelines before play
 
 The engine creates every pipeline it has while it starts, some 84,000, and never says which it will draw with; it draws with a few thousand. The first
-compile of a pipeline takes the driver 100 to 400 ms, and with `LARP_PC_RENDER_WAIT` a draw stands still that long: the first visit to a place
+compile of a pipeline takes the driver 100 to 400 ms, and with `DARNER_PC_RENDER_WAIT` a draw stands still that long: the first visit to a place
 stuttered for half a minute. So, as other games of the PC do it, everything is compiled before play and kept:
 
 * **`compiled.rs`: what the driver made** (its "cached blob") is kept in `pipelines/pc/` of the cache folder: `pipelines.bin` with the blobs one
@@ -407,7 +407,7 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   file anew in the order they say.)
 * **Not all stay.** The driver has 0.3 to 0.5 MB of ordinary memory for a state, none of the card's. The engine's 84,000 are out of the question, and all
   that was ever drawn with grows with every hour of play. So 4,096 stay at the most, 8,192 on a PC with 32 GB and 16,384 on one with more
-  (`LARP_PC_RENDER_PIPELINES=<n>`): once a second
+  (`DARNER_PC_RENDER_PIPELINES=<n>`): once a second
   (`Pipelines::turn`, the thread `pc-pipelines`) those nobody wanted for longest go, but none that a draw wanted within the last minute. When a
   draw wants one again it is made from disk, in two thousandths of a second. The driver does not give the memory back to Windows, but takes it for the
   next ones: 4,454 pipelines made one after the other took 1.1 GB when 1,000 could stay, and all of them together 2.0 (`ahead.rs` has the test that
@@ -437,8 +437,8 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   * With less than a minute of one thread's work missing there is no window, unless it takes longer than six seconds. What this PC's own list has (below)
     is compiled beside the game, a few after each run.
   * The window stays until the game's own is in front: otherwise Windows gives the foreground to another program, and the game begins behind that one.
-  * `LARP_PC_RENDER_COMPILE=<threads>` (1: all of the processor's but two) starts a process that only does this and ends, by hand as well.
-    `LARP_PC_RENDER_PREPARE=0`: the start does not look.
+  * `DARNER_PC_RENDER_COMPILE=<threads>` (1: all of the processor's but two) starts a process that only does this and ends, by hand as well.
+    `DARNER_PC_RENDER_PREPARE=0`: the start does not look.
 
   `render.pipelines` is made on the player's PC at a start (`darner pipeline-list <out>` by hand): from the list `darner.exe` carries and those the runs
   here wrote. The one it carries is handed in when it is built (`DARNER_NATIVE_LIST`) and has the hashes of the programs and the states the engine draws
@@ -470,9 +470,9 @@ middle of play and had 3.6 GB less memory from then on; and it is of no use to u
 * the process that compiles says at its end which files these are, and the game deletes them before the driver has opened them there;
 * at every start the driver gets a small program to compile that it cannot know (`driver::wake`), so what it loads and opens, it does then.
 
-`LARP_PC_RENDER_KEEP=0` does without all of this.
+`DARNER_PC_RENDER_KEEP=0` does without all of this.
 
-**What a start costs can be tried** (`trial.rs`): with `LARP_PC_RENDER_TRY=<folder>` the process of `LARP_PC_RENDER_COMPILE` makes pipelines as a run does
+**What a start costs can be tried** (`trial.rs`): with `DARNER_PC_RENDER_TRY=<folder>` the process of `DARNER_PC_RENDER_COMPILE` makes pipelines as a run does
 instead, and writes how long each took into `trial.csv` there, and what it could keep of them into `trial.kept`. `_MOST=<n>`: so many of those drawn with
 (1,000); `_PART=<from>-<to>`: of the step's whole order, on all threads; `_FROM=<trial.kept>`: with the blobs of another trial (an empty file: with none);
 `_LIBRARY=write` or a file: with a library of Direct3D's; `_WAITS=0`: ends without waiting for the driver's own threads. It says nothing true about a first
@@ -518,13 +518,13 @@ functions of both kinds of contexts), `shaders/rays.hlsl`.
 * **Lists of instances are cleaned** all the same, as a guard: a card's builder may never come back from an instance whose address is no structure.
   The build takes a copy of the list, in which `instances` of `rays.hlsl` has struck out (address 0) every instance whose structure is not a
   built one of ours or that lies nowhere. The list of places tells: `all ones` is "no structure here", one less is "a structure without
-  corners". It is marked when a structure is given back. With the crash record on (`LARP_D3D12_DRED=1`) each such instance is counted with its reason:
+  corners". It is marked when a structure is given back. With the crash record on (`DARNER_D3D12_DRED=1`) each such instance is counted with its reason:
   there should be none.
 * **Addresses as numbers.** The 13 programs that trace also read their structure's address (they compare it to tell what a hit is in). The word
   comes out of the same view (`Source::Address`).
 
 A program names a structure by a view in a table; it is bound as a root view (`t248` and on). `rt_pack.py` of the notes puts these rows into the
-binding data. The setting `ray_tracing` = off (`LARP_RAY_TRACING`; `LARP_PC_RENDER_RAYS=0` does the same) builds nothing: every structure is an empty one,
+binding data. The setting `ray_tracing` = off (`DARNER_RAY_TRACING`; `DARNER_PC_RENDER_RAYS=0` does the same) builds nothing: every structure is an empty one,
 and the engine is told that one of geometry takes no memory, so it keeps none for them. It counts from the start of the program.
 
 **Programs written by hand take a table's word as a view's number** wherever they do not read constants with it. The binding data has to
@@ -535,7 +535,7 @@ Which entries those are is read out of the compiled program (`table_reads.py` be
 an entry counts as "a number only" when nothing asks for its top bit. All 64 programs of the game that trace rays are written by hand or converted and in the pack since render-4.pack, with them
 the six that do not convert at all (their data comes from their `.interface` files), so no program of the game is missing.
 
-What to look at when rays go wrong: `LARP_PC_RENDER_LOOK=rays` with a `shot` keeps all structures of the frame, each one's life (`-past.txt`), the lists of
+What to look at when rays go wrong: `DARNER_PC_RENDER_LOOK=rays` with a `shot` keeps all structures of the frame, each one's life (`-past.txt`), the lists of
 instances and the corners.
 
 ## Light the player leaves out
@@ -561,8 +561,8 @@ passes of ours follow right behind them in the same list; with rays on none of t
 | measures light at places (a phone's screen has its light from there) | no less than three times the light around | |
 | makes a mirror's mask, then draws the sky into the mirror's view | the light around on the colours of what the mirror shows | `mirror_light` (1) |
 
-The settings count from the next frame on; their variables are `LARP_AMBIENT`, `LARP_PROBE_NEUTRAL`, `LARP_AMBIENT_AIR`, `LARP_AMBIENT_SPECULAR` and
-`LARP_MIRROR_AMBIENT`, with any number. Water keeps the sky it reflects. The log says once for each program
+The settings count from the next frame on; their variables are `DARNER_AMBIENT`, `DARNER_PROBE_NEUTRAL`, `DARNER_AMBIENT_AIR`, `DARNER_AMBIENT_SPECULAR` and
+`DARNER_MIRROR_AMBIENT`, with any number. Water keeps the sky it reflects. The log says once for each program
 `light estimate: follows the engine's program that Resolves, 2560x1440, at 0.8`; if something is not where it is looked for, the reason is among those
 of the line of counts and the engine's light stays.
 
@@ -610,16 +610,16 @@ size the engine does not have gets into its list of sizes (`engine/shapes.rs`).
 
 ### HDR
 
-`render/hdr.rs`. The engine asks once, as it starts, whether its picture goes out in high dynamic range. With the setting `hdr` (`LARP_HDR`; off by
+`render/hdr.rs`. The engine asks once, as it starts, whether its picture goes out in high dynamic range. With the setting `hdr` (`DARNER_HDR`; off by
 itself) and HDR on in Windows for the screen the window is on, it is told so, with the screen's darkest and brightest. Then the window's buffers are
 HDR10 (ten bits a colour, PQ, BT.2020) until the program ends. Otherwise nothing changes, and the log says why. Windows' own switch is never touched.
-`LARP_HDR_PAPER_WHITE` (80 to 500 nits, 150 by itself) is how bright the interface's white is, `LARP_HDR_MAX_NITS` stands for the screen's brightest.
+`DARNER_HDR_PAPER_WHITE` (80 to 500 nits, 150 by itself) is how bright the interface's white is, `DARNER_HDR_MAX_NITS` stands for the screen's brightest.
 
 ### Reflex
 
 `render/reflex.rs`. On an NVIDIA card the driver may hold the engine's thread before each tick of the game until the card can take the frame the tick
 makes, and it is told where a frame's simulation, its lists and its present begin and end. The frame's number goes from the tick over the turn of the
-frame heaps and the thread that draws to the one that feeds the card. The setting `reflex` (off, on, boost; `LARP_REFLEX`) counts at once. The log says
+frame heaps and the thread that draws to the one that feeds the card. The setting `reflex` (off, on, boost; `DARNER_REFLEX`) counts at once. The log says
 how often and how long the driver slept, and how many presents had a tick's number.
 What the player wants of the finished picture stands in `laid.rs`, and the same draw does it. `exposure` multiplies the light of the engine's picture, on a
 screen in HDR in nits, on another one with a gamma of 2.2; the interface and the panels stay as they are. `hud_scale` and `hud_placement` are for the radar: the
@@ -633,13 +633,13 @@ the interface, that lies in the middle in its own shape. At 3840x2160 the interf
 the engine's picture before the interface and the panels are laid over it; its answer lies in a texture of ours, which the present draws in the picture's
 place. It needs the frame's depth and movements: they are copied where the engine calls its upscaler (`neural::copied`, `neural::recorded`), so there is
 nothing for it while the engine's own upscaler makes the picture. NVIDIA's `nvngx_dlssnr.dll` is the player's: it is looked for (`render/nvidia_files.rs`)
-where `LARP_DLSS_PATH` says, in `dlss` beside the program, beside the program, and in the folder `darner get-dlss` fills; a signed one goes first.
+where `DARNER_DLSS_PATH` says, in `dlss` beside the program, beside the program, and in the folder `darner get-dlss` fills; a signed one goes first.
 With frame generation on, it comes first: the pictures between are made of its answer (`screen_generated.rs`), and both use one copy of depth and movements.
 If the card's device is lost after the model has worked, the next start turns the option off and says so in the log and the settings' menu.
 If file, card or driver will not do, the log has one line that says which, and the picture stays as it is.
 The file of the same name that Darner's releases come with is refused by NGX, so it is called past NGX (`render/neural_direct.rs`), as Darner does. It is
-looked for in the folders above, then in the game's folder beside `darner.exe` and in `dlss5-compat` there. The calls go through `hustler_nvngx.dll`, which
-the program has in it and writes beside itself. `LARP_DLSS5_DIRECT=0` leaves that file out.
+looked for in the folders above, then in the game's folder beside `darner.exe` and in `dlss5-compat` there. The calls go through `darner_nvngx.dll`, which
+the program has in it and writes beside itself. `DARNER_DLSS5_DIRECT=0` leaves that file out.
 
 ### Panels
 
@@ -652,9 +652,9 @@ something on it changes, the figures twice a second at most. While none is open,
 The figures look as Darner's do (`panels/overlay/`). They come from the frames' times, from `render/figures.rs` (what the renderer counts, the card's
 memory by what it is for, what the picture is made with) and from Windows. The bar "HELD UP" is what `render/slow.rs` notes, for each frame and all threads
 together, so it is no part of the frame's time as Darner's bar of phases is. Not shown, since nothing here knows it: the milliseconds the card was busy,
-what a frame copied, the card's temperature. `LARP_PANEL_CORNER` (`top-left`, `top-right`, `bottom-left`, `bottom-right`; else `panel_side`),
-`LARP_PANEL_OPACITY` and `LARP_PANEL_COLOR` (the one line's shade), `LARP_PANEL_SMALL_DETAIL=0` (only how fast), `LARP_PANEL_SEE` (percent one sees through
-the whole one's ground), `LARP_UI_PCT` (its scale), and `LARP_PANEL_<part>=0` for `FPS`, `GAME`, `PICTURE`, `GPU`, `MEMORY`, `CPU`, `SPECS`, `GRAPHS`
+what a frame copied, the card's temperature. `DARNER_PANEL_CORNER` (`top-left`, `top-right`, `bottom-left`, `bottom-right`; else `panel_side`),
+`DARNER_PANEL_OPACITY` and `DARNER_PANEL_COLOR` (the one line's shade), `DARNER_PANEL_SMALL_DETAIL=0` (only how fast), `DARNER_PANEL_SEE` (percent one sees through
+the whole one's ground), `DARNER_UI_PCT` (its scale), and `DARNER_PANEL_<part>=0` for `FPS`, `GAME`, `PICTURE`, `GPU`, `MEMORY`, `CPU`, `SPECS`, `GRAPHS`
 (`COST=1`: what the panel costs) are Darner's options; `overlay::set` changes them while the game runs, by the names in Darner's menu.
 
 The keys come from the window (`panels::message`, before the input side sees them), pads are read by the thread while the menu is open, and the game
@@ -673,10 +673,10 @@ was of each kind. All threads count together, so it can be more than the frame t
 
 A frame of the world over 50 ms has a line at once, `long frame <n>`: the longest wait of each kind and how many there were, what is left unexplained
 when the usual time and the longest of all are taken away, the card's memory against its budget, and how much the driver's own threads work (they compile
-again what it learnt: `LARP_PC_RENDER_LEARN=0`). `compiling programs`: a pipeline that was not on disk; `programs from disk that stood still`: Windows'
+again what it learnt: `DARNER_PC_RENDER_LEARN=0`). `compiling programs`: a pipeline that was not on disk; `programs from disk that stood still`: Windows'
 lock; `lines for the log`: the many lines every 300 frames.
 
-If next to nothing is there, the engine itself was slow. `LARP_PC_RENDER_LOOKS=1` shows with what (`render/looks.rs`): a thread waits for the next picture,
+If next to nothing is there, the engine itself was slow. `DARNER_PC_RENDER_LOOKS=1` shows with what (`render/looks.rs`): a thread waits for the next picture,
 and when that is late it looks at the stacks of all threads, every eight milliseconds until the picture is there. Each is stopped for some microseconds
 then; in usual frames nobody is, but for one look every three seconds to compare with. The log has the stacks by numbers.
 
@@ -690,20 +690,20 @@ may make the same one at once; the first in stays), and each of the engine's sha
 
 ## Looking at it
 
-* Every `LARP_PC_RENDER_EVERY` frames (300) each part writes a line of counts. What was refused, and why, is in the first and the last line.
+* Every `DARNER_PC_RENDER_EVERY` frames (300) each part writes a line of counts. What was refused, and why, is in the first and the last line.
 * F2, F9 and the menu say how busy the card is: the driver's word, or how much of a usual frame the graphics queue worked on our lists (`work.rs`),
   whichever is more. A pause makes the driver's far too little. Lists have that clock only while one of these is open.
-* `LARP_PC_RENDER_TIMES=1`: the card's own time for each program, target and kind of work (`clock.rs`); `=2` names more.
+* `DARNER_PC_RENDER_TIMES=1`: the card's own time for each program, target and kind of work (`clock.rs`); `=2` names more.
 * `shot` also writes `<shot>-list.txt`: each draw and dispatch with its programs and what was bound, the order the lists ran in (`RAN`) and what was
   left out (`LEFT OUT`). `t2.5=` is entry 5 of the table in slot 2; `n2.5=` one a program takes by its number alone.
-* `LARP_PC_RENDER_LOOK=<hash>+<hash>` with a `shot`: `<shot>-look.txt` says from where in the engine such a program was called (`called from`), and has
+* `DARNER_PC_RENDER_LOOK=<hash>+<hash>` with a `shot`: `<shot>-look.txt` says from where in the engine such a program was called (`called from`), and has
   the buffers it read, word by word; `<shot>-tex<n>.bin` is each
   of our textures it named, whole: `HTEX`, then width, height, depth, format, bytes of a row and rows as words, then the rows.
   Its buffers are there as they were right behind the call, in `<shot>-<program>-<entry>.buf`.
   The word `rays` among the hashes keeps all that rays can hit: each list of instances (`-top-<address>.bin`, 64 bytes an instance), every
   structure's line (`-structures.txt`), what became of each since the start (`-past.txt`), the corners of every triangle (`-corners.bin`) and
   where each structure's are (`-places.bin`).
-* `LARP_D3D12_DRED=1`: when the card is lost, the host's failure line says which command of which of our lists it was at, by name (`crash.rs`:
+* `DARNER_D3D12_DRED=1`: when the card is lost, the host's failure line says which command of which of our lists it was at, by name (`crash.rs`:
   a marker in front of every draw, dispatch and build), and the address it could not read, if it kept one, with what lies there and what went
   lately. (Windows' system log has the driver's own record beside it, source `nvlddmkm`: the same `ESR` address in two losses is the same
   instruction.) With it the lists of instances are also gone through on the processor, slowly, and the first bad instance of each kind is
@@ -725,39 +725,39 @@ may make the same one at once; the first in stays), and each of the engine's sha
 
 | switch | |
 |---|---|
-| `LARP_PC_RENDER_PACK=<file>` | the finished programs, with the list of the engine's pipelines beside them (`.pipelines`); without it `render.pack` beside the program |
-| `LARP_PC_RENDER_COMPILE=<threads>` | compiles every pipeline that is not kept yet, and ends; the title does not run |
-| `LARP_PC_RENDER_PREPARE=0` | the start does not look whether pipelines are missing, and compiles none before play |
-| `LARP_PC_RENDER_KEEP=0` | compiled pipelines are neither kept nor used from disk |
-| `LARP_PC_RENDER_PIPELINES=<n>` | so many pipeline states stay at the most, whatever memory the PC has (few of them: a test of taking away and making again) |
-| `LARP_CARD_BUDGET_MB=<n>` | the game takes no more of the card's memory than this (4096, 6144, 8192, 10240, 12288) |
-| `LARP_RRB=1` | textures of the files that the card has no room for lie in the PC's memory |
-| `LARP_PIPELINE_RELEASE=0` | no pipeline state is taken away while the game runs, however many there are |
-| `LARP_WHAT_LIMITS_FPS=1` | the panel that says what limits the frames (F2) is there from the start |
-| `LARP_PC_RENDER_LEARN=0` | tells the driver every second that what it learnt about the programs is of no use any more, so that it compiles none again beside the game (`driver.rs`) |
-| `LARP_PC_SCALE=<0.2 to 1>` | how much of the output's width and height the title draws itself under its own upscaler (`scale.rs`). Its own is two thirds: 1706x960 for 2560x1440. 1 draws every pixel |
-| `LARP_PC_RENDER_GPU_UPLOAD=0` | Windows is taken not to have heaps of the card's that the processor writes, to try those of NVIDIA's driver (`LARP_CVV=1`) |
-| `LARP_VSYNC=1` | every present waits for the screen's refresh (as `sync_interval`) |
-| `LARP_NO_TEARING=1` | presents are left to the desktop, which shows them with the refresh |
-| `LARP_PERF_OVERLAY=simple`, `=full` | the figures (F3, F9) are there from the start |
-| `LARP_ANISO=<0 to 16>`, `LARP_ANISO_ALL=1` | samples for surfaces seen at a slant (16); also for samplers that only mix two levels |
-| `LARP_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
-| `LARP_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |
-| `LARP_PC_RENDER_TIMES=1`, `=2` | the card's clock |
-| `LARP_PC_RENDER_TIMES_NAMED=<n>` | how many kinds of work it names (36, and 14 kinds of draws) |
-| `LARP_PC_RENDER_ONE_LAYOUT=1` | a trial: colour textures that shaders write keep one layout for reading, copying and writing; not with async compute |
-| `LARP_PC_RENDER_LEAN_LISTS=1` | a trial: a list for graphics begins without a barrier for everything, as the one before it ended with one |
-| `LARP_PC_RENDER_TOP_BUILD=1` | a trial: structures of instances are built as the engine asks (fast to build), not to be traced fast |
-| `LARP_PC_RENDER_CACHED_CHECK=1` | looks for what the engine wrote into memory it shares with the card and never said it is done with (slow) |
-| `LARP_PC_RENDER_LOOK=<hash>+<hash>+rays` | with a `shot`: what these programs were given, word by word, what they wrote, and all that rays can hit |
-| `LARP_D3D12_DEBUG=1` | the debug layer of Direct3D (very slow) |
-| `LARP_D3D12_DRED=1` | when the card is lost: which command of which list it was at, by name; every instance of a ray list is looked at (slow) |
-| `LARP_PC_RENDER_SWAP=<folder>` | `<hash>.<stage>.dxil` in it run in the place of the pack's |
-| `LARP_PC_RENDER_EVERY=<frames>` | how often the counts are logged |
-| `LARP_PC_RENDER_LATE_FILES=<ms>` | every texture of the files comes so much later (to find work that does not wait for one) |
-| `LARP_PC_RENDER_LATE_FRAMES=<ms>` | the data of every frame is copied so much later (to find work that does not wait for it) |
-| `LARP_PC_RENDER_LOOKS=1` | while a long frame goes on, the log gets the stacks of all threads ("Long frames") |
-| `LARP_PC_RENDER_WATCH=<width>x<height>x<format>` | logs every call, in every frame, that writes a texture of this size and format of the card's |
+| `DARNER_PC_RENDER_PACK=<file>` | the finished programs, with the list of the engine's pipelines beside them (`.pipelines`); without it `render.pack` beside the program |
+| `DARNER_PC_RENDER_COMPILE=<threads>` | compiles every pipeline that is not kept yet, and ends; the title does not run |
+| `DARNER_PC_RENDER_PREPARE=0` | the start does not look whether pipelines are missing, and compiles none before play |
+| `DARNER_PC_RENDER_KEEP=0` | compiled pipelines are neither kept nor used from disk |
+| `DARNER_PC_RENDER_PIPELINES=<n>` | so many pipeline states stay at the most, whatever memory the PC has (few of them: a test of taking away and making again) |
+| `DARNER_CARD_BUDGET_MB=<n>` | the game takes no more of the card's memory than this (4096, 6144, 8192, 10240, 12288) |
+| `DARNER_RRB=1` | textures of the files that the card has no room for lie in the PC's memory |
+| `DARNER_PIPELINE_RELEASE=0` | no pipeline state is taken away while the game runs, however many there are |
+| `DARNER_WHAT_LIMITS_FPS=1` | the panel that says what limits the frames (F2) is there from the start |
+| `DARNER_PC_RENDER_LEARN=0` | tells the driver every second that what it learnt about the programs is of no use any more, so that it compiles none again beside the game (`driver.rs`) |
+| `DARNER_PC_SCALE=<0.2 to 1>` | how much of the output's width and height the title draws itself under its own upscaler (`scale.rs`). Its own is two thirds: 1706x960 for 2560x1440. 1 draws every pixel |
+| `DARNER_PC_RENDER_GPU_UPLOAD=0` | Windows is taken not to have heaps of the card's that the processor writes, to try those of NVIDIA's driver (`DARNER_CVV=1`) |
+| `DARNER_VSYNC=1` | every present waits for the screen's refresh (as `sync_interval`) |
+| `DARNER_NO_TEARING=1` | presents are left to the desktop, which shows them with the refresh |
+| `DARNER_PERF_OVERLAY=simple`, `=full` | the figures (F3, F9) are there from the start |
+| `DARNER_ANISO=<0 to 16>`, `DARNER_ANISO_ALL=1` | samples for surfaces seen at a slant (16); also for samplers that only mix two levels |
+| `DARNER_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
+| `DARNER_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |
+| `DARNER_PC_RENDER_TIMES=1`, `=2` | the card's clock |
+| `DARNER_PC_RENDER_TIMES_NAMED=<n>` | how many kinds of work it names (36, and 14 kinds of draws) |
+| `DARNER_PC_RENDER_ONE_LAYOUT=1` | a trial: colour textures that shaders write keep one layout for reading, copying and writing; not with async compute |
+| `DARNER_PC_RENDER_LEAN_LISTS=1` | a trial: a list for graphics begins without a barrier for everything, as the one before it ended with one |
+| `DARNER_PC_RENDER_TOP_BUILD=1` | a trial: structures of instances are built as the engine asks (fast to build), not to be traced fast |
+| `DARNER_PC_RENDER_CACHED_CHECK=1` | looks for what the engine wrote into memory it shares with the card and never said it is done with (slow) |
+| `DARNER_PC_RENDER_LOOK=<hash>+<hash>+rays` | with a `shot`: what these programs were given, word by word, what they wrote, and all that rays can hit |
+| `DARNER_D3D12_DEBUG=1` | the debug layer of Direct3D (very slow) |
+| `DARNER_D3D12_DRED=1` | when the card is lost: which command of which list it was at, by name; every instance of a ray list is looked at (slow) |
+| `DARNER_PC_RENDER_SWAP=<folder>` | `<hash>.<stage>.dxil` in it run in the place of the pack's |
+| `DARNER_PC_RENDER_EVERY=<frames>` | how often the counts are logged |
+| `DARNER_PC_RENDER_LATE_FILES=<ms>` | every texture of the files comes so much later (to find work that does not wait for one) |
+| `DARNER_PC_RENDER_LATE_FRAMES=<ms>` | the data of every frame is copied so much later (to find work that does not wait for it) |
+| `DARNER_PC_RENDER_LOOKS=1` | while a long frame goes on, the log gets the stacks of all threads ("Long frames") |
+| `DARNER_PC_RENDER_WATCH=<width>x<height>x<format>` | logs every call, in every frame, that writes a texture of this size and format of the card's |
 
 ## Its neighbours
 
@@ -768,7 +768,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `system/files.rs`, `reads.rs` | reads into textures (`landing`, `landed`) |
 | `system/ending.rs` | the end when the card is lost, with what is known of it (`crash.rs`) |
 | `engine/textures.rs` | the engine's streaming of textures, which names them by handles (`handles.rs`) |
-| `generate.rs`, `dlssg.rs`, `screen_generated.rs` | `frame_generation`: pictures between the engine's frames, by DLSS (`nvngx_dlssg.dll` in the folder `dlss` beside the program, or where `LARP_DLSS_PATH` says) |
+| `generate.rs`, `dlssg.rs`, `screen_generated.rs` | `frame_generation`: pictures between the engine's frames, by DLSS (`nvngx_dlssg.dll` in the folder `dlss` beside the program, or where `DARNER_DLSS_PATH` says) |
 | `frames.rs` | which frame it is, how long one takes at least, what the log says about them |
 | `pictures.rs` | pictures of the window for whoever asks |
 | `libraries.rs` | what the game asks of the console's graphics libraries: the device, sizes of structures, the few that have a meaning here |
@@ -782,17 +782,17 @@ list of ours where they stand.
 
 | Setting | Environment | What it does |
 |---|---|---|
-| `upscaler` | `LARP_UPSCALER` | `dlss`, `fsr`, or `off` for the engine's own (then `LARP_PC_SCALE` says how large it draws). Not set: DLSS where the card has it, else FSR where its library is there, else the engine's own. `LARP_UPSCALER=off` loads nothing of NVIDIA's or AMD's at all |
-| `upscaler_mode` | `LARP_UPSCALER_SCALE` | how much of the output's width and height is drawn: `quality` (two thirds) if not set |
-| `ray_reconstruction` | `LARP_RR` | DLSS takes the noise out of traced light too (`rr.rs`): `off` if not set |
-| `rr_preset` | `LARP_RR_PRESET` | the model for that, a letter: the library's own choice if not set |
-| `dlss_preset` | `LARP_DLSS_PRESET` | DLSS's model, a letter: M if not set, and K at the full size |
-| `fsr4_int8` | `LARP_FSR4_INT8` | from the next start: FSR with the player's `amd_fidelityfx_upscaler_dx12.dll` in `%LOCALAPPDATA%\darner\fsr4-int8`, in a copy of AMD's folder; not with `LARP_FSR_PATH` |
-| `upscaler_sharpening` | `LARP_SHARPENING` | how much the picture is sharpened after it (`sharpen.rs`), 0 to 1: 0.2 if not set. Nothing with the engine's own |
-| `upscaler_sharpener` | `LARP_SHARPENER` | with what after DLSS: `rcas` or `cas` |
+| `upscaler` | `DARNER_UPSCALER` | `dlss`, `fsr`, or `off` for the engine's own (then `DARNER_PC_SCALE` says how large it draws). Not set: DLSS where the card has it, else FSR where its library is there, else the engine's own. `DARNER_UPSCALER=off` loads nothing of NVIDIA's or AMD's at all |
+| `upscaler_mode` | `DARNER_UPSCALER_SCALE` | how much of the output's width and height is drawn: `quality` (two thirds) if not set |
+| `ray_reconstruction` | `DARNER_RR` | DLSS takes the noise out of traced light too (`rr.rs`): `off` if not set |
+| `rr_preset` | `DARNER_RR_PRESET` | the model for that, a letter: the library's own choice if not set |
+| `dlss_preset` | `DARNER_DLSS_PRESET` | DLSS's model, a letter: M if not set, and K at the full size |
+| `fsr4_int8` | `DARNER_FSR4_INT8` | from the next start: FSR with the player's `amd_fidelityfx_upscaler_dx12.dll` in `%LOCALAPPDATA%\darner\fsr4-int8`, in a copy of AMD's folder; not with `DARNER_FSR_PATH` |
+| `upscaler_sharpening` | `DARNER_SHARPENING` | how much the picture is sharpened after it (`sharpen.rs`), 0 to 1: 0.2 if not set. Nothing with the engine's own |
+| `upscaler_sharpener` | `DARNER_SHARPENER` | with what after DLSS: `rcas` or `cas` |
 
 The first two count while the game runs: once a choice has stood for 1.2 s and the world is there, the engine is asked for its frame reset, which makes its
-targets anew; the log says `upscaler: from now on ...` when it did. `LARP_DLSS_PATH`, or the folder `dlss` beside the program, has `nvngx_dlss.dll`. `LARP_FSR_PATH`, or the folder `fsr`, has AMD's `amd_fidelityfx_loader_dx12.dll` and
+targets anew; the log says `upscaler: from now on ...` when it did. `DARNER_DLSS_PATH`, or the folder `dlss` beside the program, has `nvngx_dlss.dll`. `DARNER_FSR_PATH`, or the folder `fsr`, has AMD's `amd_fidelityfx_loader_dx12.dll` and
 `amd_fidelityfx_upscaler_dx12.dll` (`fsr.rs`). AMD's library records with the older kind of barriers, so what it reads leaves home for
 `SHADER_RESOURCE` and what it writes for `UNORDERED_ACCESS`, and all of it is at home again behind it. FSR sharpens by itself, with the same strength.
 
@@ -803,19 +803,19 @@ filters of mirrored light are only left off if it is on at the start; without it
 
 ## Frame Warp
 
-`warp.rs`, for `frame_warp = on` (`LARP_FRAME_WARP=1`), on cards that have DLSS. Right before a picture is shown it is turned to where the camera looks by
+`warp.rs`, for `frame_warp = on` (`DARNER_FRAME_WARP=1`), on cards that have DLSS. Right before a picture is shown it is turned to where the camera looks by
 then. The player's own `nvngx_latewarp.dll`, version 310, does it; it is looked for where DLSS's libraries are.
 
-* What the mouse and the right stick said after the engine read its camera comes from `hustler-input`'s `aim.rs`; `warp/foretell.rs` makes an angle of it. By
+* What the mouse and the right stick said after the engine read its camera comes from `darner-input`'s `aim.rs`; `warp/foretell.rs` makes an angle of it. By
   how much a count of the mouse turns the camera is checked against the camera itself, and until that is known nothing is turned.
-* `frame_warp_reach` (`LARP_FRAME_WARP_MAX_DEG`) is the most a picture is turned, 1.9 degrees if not set: from 2 on NVIDIA's library works another way, which can
+* `frame_warp_reach` (`DARNER_FRAME_WARP_MAX_DEG`) is the most a picture is turned, 1.9 degrees if not set: from 2 on NVIDIA's library works another way, which can
   leave holes.
 * `warp_edges.hlsl` lays 96 mirrored pixels around the picture, so that the strip a turn brings into view shows something.
 * The interface and the panels are laid over it afterwards and stay where they are. At 3840x2160 the engine draws its interface into the picture: there it turns too.
 * With DLSS frame generation the engine's picture is turned before the others are made from it, only about the eye, and `warp_field.hlsl` writes for DLSS where
   everything went. If DLSS refuses that, pictures of that size are not turned any more.
 
-`LARP_FRAME_WARP_...`, for trying: `WITH_FG=0` (not with generated pictures), `FG_FIELD=0` (DLSS is not told), `EDGE_PAD=<0 to 256>`, `ORBIT` and `PITCH` (the
+`DARNER_FRAME_WARP_...`, for trying: `WITH_FG=0` (not with generated pictures), `FG_FIELD=0` (DLSS is not told), `EDGE_PAD=<0 to 256>`, `ORBIT` and `PITCH` (the
 camera behind a person moves as it turns), `INPUT_DELAY_MS`, `TRACE=1` (every turn in the log). The log says `Frame Warp: turns the pictures now` at the
 first one, and with the figures how many there were and how it stands. Nobody has yet seen the game run with it.
 

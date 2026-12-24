@@ -1,0 +1,451 @@
+//! Stadia controllers over HID (Bluetooth or USB), which are no Xbox pads to Windows. Read by their declared usages through Windows' HID parser,
+//! so that both ways read the same: sticks X/Y and Z/Rz, the d-pad as a hat switch, the triggers as the simulation page's brake and accelerator,
+//! the buttons numbered as Android's. They do not rumble here. Only where SDL does not read the pads ([`crate::sdl`]). (Darner's
+//! `gameinput/stadia.rs`, GPL-3.0-or-later.)
+//!
+//! `DARNER_PAD_LOG=1` says every change of the buttons with the raw usages held.
+
+use std::sync::{Mutex, Once};
+use std::time::Duration;
+
+use windows_sys::Win32::Devices::HumanInterfaceDevice::{
+    HID_USAGE_GENERIC_HATSWITCH, HID_USAGE_GENERIC_RX, HID_USAGE_GENERIC_RY,
+    HID_USAGE_GENERIC_RZ, HID_USAGE_GENERIC_X, HID_USAGE_GENERIC_Y, HID_USAGE_GENERIC_Z,
+    HID_USAGE_PAGE_BUTTON, HID_USAGE_PAGE_GENERIC, HIDD_ATTRIBUTES, HIDP_CAPS, HIDP_STATUS_SUCCESS,
+    HidD_FreePreparsedData, HidD_GetAttributes, HidD_GetPreparsedData, HidD_GetProductString,
+    HidP_GetCaps, HidP_GetUsageValue, HidP_GetUsages, HidP_Input,
+};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadFile,
+};
+
+use crate::pads;
+use crate::playstation::hid_paths;
+use crate::pad::{
+    A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER,
+    RIGHT_STICK, UP, VIEW, X, Y,
+};
+
+/// Google's vendor id and the Stadia controller's product id.
+const GOOGLE: u16 = 0x18d1;
+const STADIA: u16 = 0x9400;
+
+/// The simulation controls page and its accelerator and brake usages (the
+/// right and left triggers of a standard Bluetooth gamepad).
+const PAGE_SIMULATION: u16 = 0x02;
+const USAGE_ACCELERATOR: u16 = 0xc4;
+const USAGE_BRAKE: u16 = 0xc5;
+
+const GENERIC_READ: u32 = 0x8000_0000;
+
+static READING: Mutex<Option<PadState>> = Mutex::new(None);
+static START: Once = Once::new();
+
+/// Whether a vendor and product id are the Stadia controller's.
+pub(crate) fn is_stadia_ids(vendor: u16, product: u16) -> bool {
+    vendor == GOOGLE && product == STADIA
+}
+
+/// The pad's newest state, starting the reader on first use.
+pub(crate) fn latest() -> Option<PadState> {
+    if !pads::stadia() {
+        return None;
+    }
+    START.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("stadia".into())
+            .spawn(reader);
+    });
+    *READING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// An open pad: its input handle, the HID parser's description of it (freed
+/// on drop) and the input report length.
+struct Pad {
+    handle: HANDLE,
+    preparsed: isize,
+    input_len: usize,
+}
+
+impl Drop for Pad {
+    fn drop(&mut self) {
+        // SAFETY: both came from the HID API for this handle.
+        unsafe {
+            HidD_FreePreparsedData(self.preparsed);
+            CloseHandle(self.handle);
+        }
+    }
+}
+
+fn reader() {
+    loop {
+        if pads::stadia()
+            && let Some(pad) = open_pad()
+        {
+            read_reports(&pad, None);
+        }
+        *READING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        // A pad that is off, asleep or out of range is looked for again.
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// Reads until the pad goes away (or `until` passes). A report that does
+/// not parse is ignored.
+fn read_reports(pad: &Pad, until: Option<std::time::Instant>) {
+    let mut buf = vec![0u8; pad.input_len.max(64)];
+    let log = std::env::var_os("DARNER_PAD_LOG").is_some_and(|v| v != "0");
+    let mut last: Option<PadState> = None;
+    let mut last_usages: Vec<u16> = Vec::new();
+    loop {
+        // F1 turned STADIA CONTROLLER off: the pad is let go at its next report.
+        if until.is_some_and(|t| std::time::Instant::now() > t) || (until.is_none() && !pads::stadia()) {
+            return;
+        }
+        let mut read = 0u32;
+        // SAFETY: a live handle and a buffer of its report length.
+        let ok = unsafe {
+            ReadFile(
+                pad.handle,
+                buf.as_mut_ptr().cast(),
+                buf.len() as u32,
+                &mut read,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 || read == 0 {
+            return;
+        }
+        let report = &buf[..read as usize];
+        let usages = usage_buttons(pad.preparsed, report);
+        let reading = parse(pad.preparsed, report, &usages);
+        if (log || until.is_some()) && usages != last_usages {
+            let raw: Vec<String> = report.iter().map(|b| format!("{b:02x}")).collect();
+            let text = format!(
+                "Stadia report: usages {usages:?} -> buttons {:#x}; left {:.2},{:.2} right {:.2},{:.2} triggers {:.2},{:.2}; raw {}",
+                reading.buttons,
+                reading.left_x,
+                reading.left_y,
+                reading.right_x,
+                reading.right_y,
+                reading.left_trigger,
+                reading.right_trigger,
+                raw.join(" ")
+            );
+            if until.is_some() {
+                println!("{text}");
+            } else {
+                tracing::info!("{text}");
+            }
+        }
+        last_usages = usages;
+        if last == Some(reading) {
+            continue;
+        }
+        last = Some(reading);
+        *READING.lock().unwrap_or_else(|e| e.into_inner()) = Some(reading);
+    }
+}
+
+/// Whether a HID device is a Stadia controller: by its ids, or by its name
+/// (a Bluetooth pairing may report other ids).
+fn is_stadia(handle: HANDLE, attributes: &HIDD_ATTRIBUTES) -> bool {
+    if is_stadia_ids(attributes.VendorID, attributes.ProductID) {
+        return true;
+    }
+    let mut name = [0u16; 128];
+    // SAFETY: a live HID handle and a buffer of the size given (in bytes).
+    let ok =
+        unsafe { HidD_GetProductString(handle, name.as_mut_ptr().cast(), (name.len() * 2) as u32) };
+    if !ok {
+        return false;
+    }
+    let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+    String::from_utf16_lossy(&name[..len])
+        .to_ascii_lowercase()
+        .contains("stadia")
+}
+
+/// Opens the first Stadia controller and keeps its HID description.
+fn open_pad() -> Option<Pad> {
+    for path in hid_paths() {
+        let mut wide = path.clone();
+        wide.push(0);
+        // SAFETY: a NUL-terminated path from SetupAPI, opened for reading only.
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            continue;
+        }
+        // SAFETY: a plain Windows struct for which all zeroes is valid.
+        let mut attributes: HIDD_ATTRIBUTES = unsafe { std::mem::zeroed() };
+        attributes.Size = std::mem::size_of::<HIDD_ATTRIBUTES>() as u32;
+        // SAFETY: a live HID handle and room for the attributes.
+        let known = unsafe { HidD_GetAttributes(handle, &mut attributes) };
+        if known && is_stadia(handle, &attributes) {
+            let mut preparsed: isize = 0;
+            // SAFETY: a live HID handle and room for the pointer.
+            if !unsafe { HidD_GetPreparsedData(handle, &mut preparsed) } {
+                // SAFETY: the handle came from CreateFileW above.
+                unsafe { CloseHandle(handle) };
+                continue;
+            }
+            // SAFETY: a plain Windows struct for which all zeroes is valid.
+            let mut caps: HIDP_CAPS = unsafe { std::mem::zeroed() };
+            // SAFETY: the preparations are ours until freed.
+            let status = unsafe { HidP_GetCaps(preparsed, &mut caps) };
+            // A collection that is not a gamepad's (the controller's other
+            // interfaces) is passed by.
+            const GAMEPAD: u16 = 0x05;
+            const JOYSTICK: u16 = 0x04;
+            if status != HIDP_STATUS_SUCCESS
+                || caps.UsagePage != HID_USAGE_PAGE_GENERIC
+                || !matches!(caps.Usage, GAMEPAD | JOYSTICK)
+            {
+                // SAFETY: both came from the HID API for this handle.
+                unsafe {
+                    HidD_FreePreparsedData(preparsed);
+                    CloseHandle(handle);
+                }
+                continue;
+            }
+            let input_len = usize::from(caps.InputReportByteLength).max(1);
+            tracing::info!(
+                vendor = format_args!("{:#06x}", attributes.VendorID),
+                product = format_args!("{:#06x}", attributes.ProductID),
+                report = input_len,
+                "Stadia controller connected over HID"
+            );
+            return Some(Pad {
+                handle,
+                preparsed,
+                input_len,
+            });
+        }
+        // SAFETY: the handle came from CreateFileW above and was not kept.
+        unsafe { CloseHandle(handle) };
+    }
+    None
+}
+
+/// A declared usage's value in `report`, if the descriptor has it.
+fn usage_value(preparsed: isize, report: &[u8], page: u16, usage: u16) -> Option<u32> {
+    let mut value = 0u32;
+    // SAFETY: the report and the parser's description are live.
+    let status = unsafe {
+        HidP_GetUsageValue(
+            HidP_Input,
+            page,
+            0,
+            usage,
+            &mut value,
+            preparsed,
+            report.as_ptr(),
+            report.len() as u32,
+        )
+    };
+    (status == HIDP_STATUS_SUCCESS).then_some(value)
+}
+
+/// The buttons held in `report`, as HID usage numbers.
+fn usage_buttons(preparsed: isize, report: &[u8]) -> Vec<u16> {
+    let mut usages = [0u16; 32];
+    let mut len = usages.len() as u32;
+    // SAFETY: the report and the parser's description are live; the API only
+    // reads the report.
+    let status = unsafe {
+        HidP_GetUsages(
+            HidP_Input,
+            HID_USAGE_PAGE_BUTTON,
+            0,
+            usages.as_mut_ptr(),
+            &mut len,
+            preparsed,
+            report.as_ptr() as *mut u8,
+            report.len() as u32,
+        )
+    };
+    if status == HIDP_STATUS_SUCCESS {
+        usages[..len as usize].to_vec()
+    } else {
+        Vec::new()
+    }
+}
+
+/// The pad state from the report's declared fields.
+fn parse(preparsed: isize, report: &[u8], usages: &[u16]) -> PadState {
+    let generic = |usage| usage_value(preparsed, report, HID_USAGE_PAGE_GENERIC, usage);
+    let axis = |usage| generic(usage).unwrap_or(128);
+    // Triggers: the simulation page's, else the generic Rx/Ry some
+    // firmwares use.
+    let trigger = |simulation: u16, generic_usage: u16| {
+        usage_value(preparsed, report, PAGE_SIMULATION, simulation)
+            .or_else(|| generic(generic_usage))
+            .unwrap_or(0)
+    };
+    state(
+        [
+            axis(HID_USAGE_GENERIC_X),
+            axis(HID_USAGE_GENERIC_Y),
+            axis(HID_USAGE_GENERIC_Z),
+            axis(HID_USAGE_GENERIC_RZ),
+        ],
+        [
+            trigger(USAGE_BRAKE, HID_USAGE_GENERIC_RX),
+            trigger(USAGE_ACCELERATOR, HID_USAGE_GENERIC_RY),
+        ],
+        generic(HID_USAGE_GENERIC_HATSWITCH).unwrap_or(15),
+        usages,
+    )
+}
+
+/// Turns the declared fields into the title's pad state. Buttons by the
+/// Android gamepad numbering (module comment); A, B, X and Y as printed on
+/// the Stadia controller, which has the Xbox layout.
+fn state(sticks: [u32; 4], triggers: [u32; 2], hat: u32, usages: &[u16]) -> PadState {
+    let centered = |v: u32| ((f32::from(v.min(255) as u8) - 127.5) / 127.5).clamp(-1.0, 1.0);
+    let mut buttons = 0u32;
+    for usage in usages {
+        buttons |= match usage {
+            1 => A,
+            2 => B,
+            4 => X,
+            5 => Y,
+            7 => LEFT_SHOULDER,
+            8 => RIGHT_SHOULDER,
+            11 => VIEW, // options (the three dots)
+            12 => MENU, // menu (the three lines)
+            13 => MENU, // the Stadia button
+            14 => LEFT_STICK,
+            15 => RIGHT_STICK,
+            _ => 0,
+        };
+    }
+    // 0 is up and the directions run clockwise; anything else is released
+    // (8 or 15, as a descriptor's null state).
+    buttons |= match hat {
+        0 => UP,
+        1 => UP | RIGHT,
+        2 => RIGHT,
+        3 => DOWN | RIGHT,
+        4 => DOWN,
+        5 => DOWN | LEFT,
+        6 => LEFT,
+        7 => UP | LEFT,
+        _ => 0,
+    };
+    PadState {
+        buttons,
+        left_trigger: f32::from(triggers[0].min(255) as u8) / 255.0,
+        right_trigger: f32::from(triggers[1].min(255) as u8) / 255.0,
+        left_x: centered(sticks[0]),
+        // The pad's Y axes grow downwards; the title's sticks grow upwards.
+        left_y: -centered(sticks[1]),
+        right_x: centered(sticks[2]),
+        right_y: -centered(sticks[3]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CENTER: [u32; 4] = [128, 128, 128, 128];
+    const RELEASED: u32 = 15;
+
+    fn pad(usages: &[u16], hat: u32) -> PadState {
+        state(CENTER, [0, 0], hat, usages)
+    }
+
+    #[test]
+    fn face_buttons_map_as_printed() {
+        assert_eq!(pad(&[1], RELEASED).buttons, A);
+        assert_eq!(pad(&[2], RELEASED).buttons, B);
+        assert_eq!(pad(&[4], RELEASED).buttons, X);
+        assert_eq!(pad(&[5], RELEASED).buttons, Y);
+    }
+
+    #[test]
+    fn shoulders_system_and_stick_clicks_map() {
+        assert_eq!(
+            pad(&[7, 8, 11, 12, 14, 15], RELEASED).buttons,
+            LEFT_SHOULDER | RIGHT_SHOULDER | VIEW | MENU | LEFT_STICK | RIGHT_STICK
+        );
+        // Unknown usages (assistant, capture) press nothing.
+        assert_eq!(pad(&[3, 6, 9, 10, 16, 17], RELEASED).buttons, 0);
+    }
+
+    #[test]
+    fn hat_directions_run_clockwise_from_up_and_null_is_released() {
+        let dirs = [
+            UP,
+            UP | RIGHT,
+            RIGHT,
+            DOWN | RIGHT,
+            DOWN,
+            DOWN | LEFT,
+            LEFT,
+            UP | LEFT,
+        ];
+        for (hat, want) in dirs.into_iter().enumerate() {
+            assert_eq!(pad(&[], hat as u32).buttons, want, "hat {hat}");
+        }
+        assert_eq!(pad(&[], 8).buttons, 0);
+        assert_eq!(pad(&[], 15).buttons, 0);
+    }
+
+    #[test]
+    fn sticks_are_centered_signed_and_up_positive() {
+        let r = state(CENTER, [0, 0], RELEASED, &[]);
+        assert!(r.left_x.abs() < 0.01 && r.left_y.abs() < 0.01);
+        assert!(r.right_x.abs() < 0.01 && r.right_y.abs() < 0.01);
+        // Full right and full up (HID 0 is up) on the left stick; left and down on the right.
+        let r = state([255, 0, 0, 255], [0, 0], RELEASED, &[]);
+        assert_eq!((r.left_x, r.left_y), (1.0, 1.0));
+        assert_eq!((r.right_x, r.right_y), (-1.0, -1.0));
+    }
+
+    #[test]
+    fn triggers_run_zero_to_one() {
+        let r = state(CENTER, [255, 0], RELEASED, &[]);
+        assert_eq!((r.left_trigger, r.right_trigger), (1.0, 0.0));
+        let r = state(CENTER, [0, 300], RELEASED, &[]);
+        assert_eq!(r.right_trigger, 1.0);
+    }
+
+    /// Not part of the suite: opens the Stadia controller and prints, for 30
+    /// seconds, every change of the buttons held with the raw usages and the
+    /// report's bytes. Press each button once to check the table above.
+    /// `cargo test -p darner-input --lib stadia -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn shows_what_the_stadia_controller_reports() {
+        let paths = hid_paths();
+        println!("hid interfaces: {}", paths.len());
+        match open_pad() {
+            Some(pad) => {
+                println!(
+                    "opened a Stadia controller: report length {}; press its buttons",
+                    pad.input_len
+                );
+                read_reports(
+                    &pad,
+                    Some(std::time::Instant::now() + Duration::from_secs(30)),
+                );
+            }
+            None => {
+                println!("no Stadia controller found: is it on, in Bluetooth mode and connected?")
+            }
+        }
+    }
+}

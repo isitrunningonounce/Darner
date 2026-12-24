@@ -129,7 +129,7 @@ From the game's files alone: 25,985 different containers, of which 25,728 are pr
 * 257 containers are not made. None of them is in the ready pack or in a pipeline of the list: most are of stages the renderer does not have or hold no
   program; some are ray programs that read the game's memory by address and of which there is no version of ours.
 * The renderer's reader reads all of them, every register they declare is in their root signatures, and nothing is in those that no program declares.
-  All 99,168 pipelines of the list get a signature (`HUSTLER_TEST_PACK`, `HUSTLER_TEST_LIST` and the ignored tests of `hustler-pc`).
+  All 99,168 pipelines of the list get a signature (`HUSTLER_TEST_PACK`, `HUSTLER_TEST_LIST` and the ignored tests of `darner-pc`).
 * Windows' software device makes the pipelines of all 2,454 sets with a vertex program. It refuses 1,310 of 2,682 compute programs, and as many (1,311)
   of the ready pack: it has no waves of 32 and traces no rays.
 

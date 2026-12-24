@@ -1,0 +1,554 @@
+//! Generated pictures between the engine's frames: how many are wanted and by whom, what of a frame they are made of, and when each is shown.
+//!
+//! A generator needs three things of each frame: its depth and how its points moved, which the engine names when it has its picture made as large as
+//! the screen and may write again before that is shown, so they are copied there ([`copied`]); its camera, read at the same place ([`camera`]); and
+//! the picture itself, at the present (`screen_generated.rs`). The engine records the next frame while this one is still to be shown: what was
+//! gathered waits until the list it belongs to goes to the card ([`ran`]), which the thread that shows frames does. From Darner's `dlssfg.rs`
+//! (GPL-3.0-or-later). The one generator that is here yet is NVIDIA's ([`super::dlssg`]).
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+
+use darner_game::hooks::{Hooks, Viewports};
+use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::core::Interface;
+
+use super::textures::Tex;
+use crate::d3d::err;
+
+/// The most there are to each of the engine's frames.
+pub(super) const MOST: u32 = 3;
+
+fn held<T>(lock: &'static Mutex<T>) -> MutexGuard<'static, T> {
+    lock.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+// ---- What is wanted -----------------------------------------------------------------------------------------------------------------------
+
+/// Who makes the pictures.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Generator {
+    Dlss,
+    /// Another one the settings know and that is not here yet.
+    Later(&'static str),
+}
+
+static ASKED: AtomicU32 = AtomicU32::new(0);
+/// As the settings have it: 0 or 1 DLSS, 2 FSR, 3 XeSS.
+static WHO: AtomicU32 = AtomicU32::new(0);
+/// How many DLSS makes at the most on this card, or why none.
+static OFFERED: OnceLock<Result<u32, String>> = OnceLock::new();
+static GAVE_UP: OnceLock<String> = OnceLock::new();
+
+/// So many pictures to each of the engine's frames from its next present on (0: none).
+pub fn ask(count: u32) {
+    ASKED.store(count.min(MOST), Relaxed);
+}
+
+pub fn ask_generator(who: Option<u32>) {
+    WHO.store(who.unwrap_or(0), Relaxed);
+}
+
+fn generator() -> Generator {
+    match WHO.load(Relaxed) {
+        2 => Generator::Later("FSR"),
+        3 => Generator::Later("XeSS"),
+        _ => Generator::Dlss,
+    }
+}
+
+/// What the driver says of DLSS's.
+pub(super) fn offered(most: Result<u32, String>) {
+    match &most {
+        Ok(most) => tracing::info!("frame generation: DLSS makes up to {most} pictures to a frame here"),
+        Err(why) => tracing::info!("frame generation: none by DLSS here: {why}"),
+    }
+    let _ = OFFERED.set(most);
+}
+
+/// It failed too often.
+pub(super) fn give_up(why: String) {
+    tracing::warn!("frame generation: given up until the next start: {why}");
+    let _ = GAVE_UP.set(why);
+}
+
+/// None are made while a cutscene plays, if the player wants that.
+static NOT_IN_CUTSCENES: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn rest_in_cutscenes(on: bool) {
+    NOT_IN_CUTSCENES.store(on, Relaxed);
+}
+
+/// What it does now, for the menu.
+pub(crate) fn status() -> String {
+    match (asked(), wanted()) {
+        ((0, _), _) => "Frame generation is off".into(),
+        (_, Ok(0)) => "Frame generation rests while a cutscene plays".into(),
+        ((asked, _), Ok(made)) if made < asked => format!("Frame generation: {}x, the most this card does here", made + 1),
+        (_, Ok(made)) => format!("Frame generation: {}x", made + 1),
+        (_, Err(why)) => format!("No frame generation: {why}"),
+    }
+}
+
+/// What the player asks for.
+pub(super) fn asked() -> (u32, Generator) {
+    (ASKED.load(Relaxed), generator())
+}
+
+/// How many are made to each frame, or why none.
+pub(super) fn wanted() -> Result<u32, String> {
+    if let Some(why) = GAVE_UP.get() {
+        return Err(why.clone());
+    }
+    if ASKED.load(Relaxed) > 0 && NOT_IN_CUTSCENES.load(Relaxed) && crate::trainer::cutscene_plays() {
+        return Ok(0);
+    }
+    let nobody = Err("DLSS does not make the engine's picture as large as the screen, and what is needed of a frame comes from there".to_owned());
+    allowed(asked(), OFFERED.get().unwrap_or(&nobody))
+}
+
+fn allowed((count, who): (u32, Generator), offered: &Result<u32, String>) -> Result<u32, String> {
+    match who {
+        _ if count == 0 => Ok(0),
+        Generator::Dlss => offered.clone().map(|most| count.min(most)),
+        Generator::Later(name) => Err(format!("{name}'s is not in this program yet")),
+    }
+}
+
+// ---- The camera ---------------------------------------------------------------------------------------------------------------------------
+
+/// The engine's camera: its matrix (rows right, up, back and place), how near and far it sees, the angle from top to bottom in degrees, and width by
+/// height.
+#[derive(Clone, Copy, Debug)]
+struct Camera {
+    matrix: [[f32; 4]; 4],
+    near: f32,
+    far: f32,
+    degrees: f32,
+    aspect: f32,
+}
+
+static VIEWPORTS: OnceLock<(Viewports, usize)> = OnceLock::new();
+
+/// Where the camera is found in this build, whose program is at `base`.
+pub(super) fn camera_is(base: usize, hooks: &Hooks) {
+    if let Some(viewports) = hooks.viewports {
+        let _ = VIEWPORTS.set((viewports, base));
+    }
+}
+
+/// The camera of the frame this thread of the engine's records: the one its upscaler's description is made of, picked as the engine picks it.
+fn camera() -> Option<Camera> {
+    let (v, base) = VIEWPORTS.get()?;
+    let block = crate::engine::thread_block();
+    if block == 0 {
+        return None;
+    }
+    // SAFETY: a thread of the engine's with its block; globals of the program, and a record within their table.
+    unsafe {
+        let flags = ((block + v.thread_flags) as *const u32).read_unaligned();
+        let index = ((base + v.index[usize::from(flags & v.thread_mask != 0)]) as *const i32).read_volatile();
+        if !(0..16).contains(&index) {
+            return None;
+        }
+        let record = base + v.table + index as usize * v.record;
+        let matrix = ((record + v.camera) as *const [[f32; 4]; 4]).read_volatile();
+        let [near, far, degrees, aspect] = ((record + v.perspective) as *const [f32; 4]).read_volatile();
+        Some(Camera { matrix, near, far, degrees, aspect })
+    }
+}
+
+pub(super) type M4 = [[f64; 4]; 4];
+
+fn mul(a: &M4, b: &M4) -> M4 {
+    std::array::from_fn(|i| std::array::from_fn(|j| (0..4).map(|k| a[i][k] * b[k][j]).sum()))
+}
+
+pub(super) fn single(m: &M4) -> [[f32; 4]; 4] {
+    m.map(|row| row.map(|v| v as f32))
+}
+
+/// A camera as generators want it. Vectors are rows, and a matrix stands to their right.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct View {
+    pub(super) to_world: M4,
+    pub(super) from_world: M4,
+    /// To where it is on the screen (without the picture's movement by parts of a pixel), and back.
+    pub(super) to_clip: M4,
+    pub(super) from_clip: M4,
+    pub(super) near: f32,
+    pub(super) far: f32,
+    /// Radians.
+    pub(super) fov: f32,
+    pub(super) aspect: f32,
+}
+
+impl View {
+    /// None: that is not the camera the upscaler's description (`planes`, `fov` in radians) was made of.
+    fn of(camera: &Camera, planes: [f32; 2], fov: f32, inverted: bool) -> Option<View> {
+        let [right, up, back, at] = camera.matrix.map(|row| [0, 1, 2].map(|i| f64::from(row[i])));
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let unit = |a| (dot(a, a) - 1.0).abs() < 0.02;
+        let square = |a, b| dot(a, b).abs() < 0.02;
+        let axes = unit(right) && unit(up) && unit(back) && square(right, up) && square(up, back) && square(back, right);
+        if !axes || !at.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let ordered = |a: f32, b: f32| (f64::from(a.min(b)), f64::from(a.max(b)));
+        let ((near, far), (least, most)) = (ordered(camera.near, camera.far), ordered(planes[0], planes[1]));
+        let (angle, aspect) = (f64::from(camera.degrees).to_radians(), f64::from(camera.aspect));
+        let sane = near > 0.0 && far > near && far.is_finite() && angle > 0.01 && angle < 3.1 && aspect > 0.1 && aspect < 10.0;
+        let close = |a: f64, b: f64| (a - b).abs() <= 1e-3 * a.abs().max(b.abs());
+        if !(sane && close(near, least) && close(far, most) && close(angle, f64::from(fov))) {
+            return None;
+        }
+        let row = |a: [f64; 3], w| [a[0], a[1], a[2], w];
+        let to_world = [row(right, 0.0), row(up, 0.0), row(back, 0.0), row(at, 1.0)];
+        let column = |i: usize| [right[i], up[i], back[i], 0.0];
+        let from_world = [column(0), column(1), column(2), [-dot(at, right), -dot(at, up), -dot(at, back), 1.0]];
+        // It looks down its third axis the other way.
+        let (sx, sy) = (1.0 / ((angle / 2.0).tan() * aspect), 1.0 / (angle / 2.0).tan());
+        let (a, b) = if inverted { (near / (far - near), near * far / (far - near)) } else { (far / (near - far), near * far / (near - far)) };
+        let to_clip = [[sx, 0.0, 0.0, 0.0], [0.0, sy, 0.0, 0.0], [0.0, 0.0, a, -1.0], [0.0, 0.0, b, 0.0]];
+        let from_clip = [[1.0 / sx, 0.0, 0.0, 0.0], [0.0, 1.0 / sy, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0 / b], [0.0, 0.0, -1.0, a / b]];
+        Some(View { to_world, from_world, to_clip, from_clip, near: near as f32, far: far as f32, fov: angle as f32, aspect: aspect as f32 })
+    }
+
+    /// From this one's screen to `other`'s.
+    pub(super) fn to(&self, other: &View) -> M4 {
+        mul(&mul(&mul(&self.from_clip, &self.to_world), &other.from_world), &other.to_clip)
+    }
+
+    /// Right, up, forward, and where it is.
+    pub(super) fn axes(&self) -> [[f32; 3]; 4] {
+        let row = |i: usize, sign: f64| [0, 1, 2].map(|j| (self.to_world[i][j] * sign) as f32);
+        [row(0, 1.0), row(1, 1.0), row(2, -1.0), row(3, 1.0)]
+    }
+}
+
+// ---- What a frame gives --------------------------------------------------------------------------------------------------------------------
+
+/// What the engine says to its upscaler of a frame.
+#[derive(Clone, Copy)]
+pub(super) struct Said {
+    pub(super) render: [u32; 2],
+    /// The part of the movements' texture that is used.
+    pub(super) vectors_size: [u32; 2],
+    pub(super) vectors_scale: [f32; 2],
+    /// In pixels as drawn.
+    pub(super) jitter: [f32; 2],
+    pub(super) reset: bool,
+    pub(super) planes: [f32; 2],
+    /// Radians.
+    pub(super) fov: f32,
+    pub(super) inverted: bool,
+    pub(super) vectors_jittered: bool,
+}
+
+/// Ours of a frame's depth and movements. Whoever names them in a list keeps them until it has run.
+pub(super) struct Copies {
+    pub(super) depth: ID3D12Resource,
+    pub(super) vectors: ID3D12Resource,
+    pub(super) of: [(u64, u32, i32); 2],
+}
+
+#[cfg(test)]
+impl Copies {
+    pub(super) fn for_tests(depth: ID3D12Resource, vectors: ID3D12Resource) -> Copies {
+        Copies { depth, vectors, of: Default::default() }
+    }
+}
+
+pub(super) struct Inputs {
+    pub(super) copies: Arc<Copies>,
+    pub(super) said: Said,
+    pub(super) view: Option<View>,
+    /// What the engine had taken of the mouse and the stick when its camera was read, for [`super::warp`].
+    pub(super) consumed: super::warp::ConsumedInput,
+}
+
+static COPIES: Mutex<Option<Arc<Copies>>> = Mutex::new(None);
+/// Copies nobody makes any more, which lists on their way may still use.
+static LEFT: Mutex<Vec<(Instant, Arc<Copies>)>> = Mutex::new(Vec::new());
+
+/// How a texture lies, for a list of ours. All rest [`Lie::Home`].
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Lie {
+    Home,
+    CopiedInto,
+    Read,
+    Written,
+}
+
+impl Lie {
+    fn api(self) -> (D3D12_BARRIER_SYNC, D3D12_BARRIER_ACCESS, D3D12_BARRIER_LAYOUT) {
+        match self {
+            Lie::Home => (D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_COMMON, D3D12_BARRIER_LAYOUT_COMMON),
+            Lie::CopiedInto => (D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST, D3D12_BARRIER_LAYOUT_COPY_DEST),
+            Lie::Read => (D3D12_BARRIER_SYNC_COMPUTE_SHADING, D3D12_BARRIER_ACCESS_SHADER_RESOURCE, D3D12_BARRIER_LAYOUT_SHADER_RESOURCE),
+            Lie::Written => (D3D12_BARRIER_SYNC_COMPUTE_SHADING, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS, D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS),
+        }
+    }
+}
+
+/// # Safety
+/// An open list; the textures lie as `from` says and live until it has run.
+pub(super) unsafe fn turn(list: &ID3D12GraphicsCommandList7, textures: &[&ID3D12Resource], from: Lie, to: Lie) {
+    let ((sync, access, layout), (next, wants, then)) = (from.api(), to.api());
+    let one = |texture: &&ID3D12Resource| D3D12_TEXTURE_BARRIER {
+        SyncBefore: sync,
+        SyncAfter: next,
+        AccessBefore: access,
+        AccessAfter: wants,
+        LayoutBefore: layout,
+        LayoutAfter: then,
+        // SAFETY: a borrowed pointer the barrier never releases.
+        pResource: unsafe { std::mem::transmute_copy(*texture) },
+        Subresources: D3D12_BARRIER_SUBRESOURCE_RANGE { IndexOrFirstMipLevel: u32::MAX, ..Default::default() },
+        Flags: D3D12_TEXTURE_BARRIER_FLAG_NONE,
+    };
+    let all: Vec<_> = textures.iter().map(one).collect();
+    if all.is_empty() {
+        return;
+    }
+    let group = D3D12_BARRIER_GROUP { Type: D3D12_BARRIER_TYPE_TEXTURE, NumBarriers: all.len() as u32, Anonymous: D3D12_BARRIER_GROUP_0 { pTextureBarriers: all.as_ptr() } };
+    // SAFETY: the caller's.
+    unsafe { list.Barrier(&[group]) };
+}
+
+/// A texture of ours, at home.
+pub(super) fn texture(device: &ID3D12Device, desc: &D3D12_RESOURCE_DESC1) -> Result<ID3D12Resource, String> {
+    let device: ID3D12Device10 = device.cast().map_err(err("a device that knows layouts"))?;
+    let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+    let mut made = None;
+    // SAFETY: a plain creation; the descriptions live for the call.
+    unsafe { device.CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, desc, D3D12_BARRIER_LAYOUT_COMMON, None, None, None, &mut made) }
+        .map_err(err("a texture of ours"))?;
+    made.ok_or_else(|| "no texture".into())
+}
+
+/// What a picture of ours is like.
+pub(super) fn plain([width, height]: [u32; 2], format: DXGI_FORMAT, flags: D3D12_RESOURCE_FLAGS) -> D3D12_RESOURCE_DESC1 {
+    D3D12_RESOURCE_DESC1 {
+        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        Width: width.into(),
+        Height: height,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        Format: format,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Flags: flags,
+        ..Default::default()
+    }
+}
+
+fn copies(device: &ID3D12Device, depth: &ID3D12Resource, vectors: &ID3D12Resource) -> Result<Arc<Copies>, String> {
+    // SAFETY: plain questions about live textures.
+    let descs = [depth, vectors].map(|t| unsafe { t.GetDesc() });
+    let of = descs.map(|d| (d.Width, d.Height, d.Format.0));
+    let mut now = held(&COPIES);
+    if let Some(copies) = now.as_ref().filter(|c| c.of == of) {
+        return Ok(copies.clone());
+    }
+    let like = |d: &D3D12_RESOURCE_DESC| D3D12_RESOURCE_DESC1 {
+        DepthOrArraySize: d.DepthOrArraySize,
+        MipLevels: d.MipLevels,
+        ..plain([d.Width as u32, d.Height], d.Format, d.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
+    };
+    let made = Arc::new(Copies { depth: texture(device, &like(&descs[0]))?, vectors: texture(device, &like(&descs[1]))?, of });
+    tracing::info!("copies of a frame's depth and movement (width, height, format): {of:?}");
+    held(&LEFT).extend(now.replace(made.clone()).map(|old| (Instant::now(), old)));
+    Ok(made)
+}
+
+/// Copies the frame's depth and movements behind what is in `list`, which is open.
+pub(super) fn copy(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &Tex) -> Result<Arc<Copies>, String> {
+    let mut device: Option<ID3D12Device> = None;
+    // SAFETY: a plain question.
+    unsafe { depth.resource.GetDevice(&mut device) }.map_err(err("the card of a texture"))?;
+    let copies = copies(&device.ok_or("a texture without a card")?, &depth.resource, &vectors.resource)?;
+    let ours = [&copies.depth, &copies.vectors];
+    // SAFETY: an open list; the engine's two textures are at home, where copies read them, and kept with it; ours are kept long enough ([`LEFT`]).
+    unsafe {
+        turn(list, &ours, Lie::Home, Lie::CopiedInto);
+        list.CopyResource(&copies.depth, &depth.resource);
+        list.CopyResource(&copies.vectors, &vectors.resource);
+        turn(list, &ours, Lie::CopiedInto, Lie::Home);
+    }
+    Ok(copies)
+}
+
+/// The upscaler's work is in `list`, which is open: the frame's depth and movements are copied behind it. Nothing, if nobody wants them.
+/// [`recorded`] has to follow.
+pub(super) fn copied(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &Tex, said: Said) -> Option<Inputs> {
+    if !matches!(wanted(), Ok(1..)) && !super::warp::wanted() {
+        return None;
+    }
+    let copies = match copy(list, depth, vectors) {
+        Ok(copies) => copies,
+        Err(why) => {
+            give_up(why);
+            return None;
+        }
+    };
+    let camera = camera();
+    let view = camera.as_ref().and_then(|c| View::of(c, said.planes, said.fov, said.inverted));
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if view.is_none() && !SAID.swap(true, Relaxed) {
+        tracing::warn!("frame generation: a frame without: the camera is not the one of the upscaler: {camera:?}, planes {:?}, angle {}", said.planes, said.fov);
+    }
+    let consumed = super::warp::seen(view.filter(|_| !said.reset));
+    Some(Inputs { copies, said, view, consumed })
+}
+
+/// What was gathered, on its way to a present.
+struct Way {
+    /// By the number of the list it was recorded in.
+    pending: Vec<(u64, Inputs)>,
+    /// Its list went to the card, and no present took it yet.
+    ran: Option<Inputs>,
+}
+
+static WAY: Mutex<Way> = Mutex::new(Way { pending: Vec::new(), ran: None });
+static ANY: AtomicBool = AtomicBool::new(false);
+
+impl Way {
+    fn recorded(&mut self, list: u64, inputs: Inputs) {
+        // (Lists that never go to the card leave theirs here.)
+        if self.pending.len() >= 8 {
+            self.pending.remove(0);
+        }
+        self.pending.push((list, inputs));
+    }
+
+    fn ran(&mut self, list: u64) {
+        let Some(i) = self.pending.iter().position(|&(of, _)| of == list) else { return };
+        let mut inputs = self.pending.remove(i).1;
+        // (Nobody showed the one before: that the picture has nothing before it still counts.)
+        inputs.said.reset |= self.ran.as_ref().is_some_and(|before| before.said.reset);
+        self.ran = Some(inputs);
+    }
+}
+
+/// They were recorded in the list of this number.
+pub(super) fn recorded(list: u64, inputs: Inputs) {
+    held(&WAY).recorded(list, inputs);
+    ANY.store(true, Release);
+}
+
+/// The list of this number goes to the card.
+#[inline]
+pub(super) fn ran(list: u64) {
+    if ANY.load(Acquire) {
+        let mut way = held(&WAY);
+        way.ran(list);
+        ANY.store(!way.pending.is_empty(), Release);
+    }
+}
+
+/// What the frame that is shown now is made of; none: nothing was made as large as the screen for it (a menu, a film, a load).
+pub(super) fn take() -> Option<Inputs> {
+    held(&WAY).ran.take()
+}
+
+/// Copies left long ago go. (Once a frame.)
+pub(super) fn sweep() {
+    held(&LEFT).retain(|(since, _)| since.elapsed() < Duration::from_secs(5));
+}
+
+/// Nobody wants any more pictures.
+pub(super) fn let_go() {
+    let mut way = held(&WAY);
+    way.pending.clear();
+    way.ran = None;
+    drop(way);
+    copies_go();
+}
+
+/// Nobody wants the copies; who still does has them made anew.
+pub(super) fn copies_go() {
+    let last = held(&COPIES).take();
+    held(&LEFT).extend(last.map(|old| (Instant::now(), old)));
+}
+
+// ---- When each is shown --------------------------------------------------------------------------------------------------------------------
+
+/// One of a frame's pictures.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum One {
+    Generated(usize),
+    /// The engine's own.
+    Real,
+}
+
+/// The pictures of a frame that wait for their time. The first generated one is shown at once; the others and the engine's own follow at even steps.
+#[derive(Default)]
+pub(super) struct Pace {
+    waiting: VecDeque<(Instant, One)>,
+    last: Option<Instant>,
+    /// How long a frame takes lately.
+    every: Duration,
+    /// Until the card has made the first one the steps do not begin: the present's signal, and when it was sent.
+    first: Option<(u64, Instant)>,
+}
+
+impl Pace {
+    /// The engine shows a frame.
+    pub(super) fn frame(&mut self, now: Instant) {
+        if let Some(last) = self.last.replace(now) {
+            // (Neither a hitch nor two frames at once say how long the next takes.)
+            let took = now.saturating_duration_since(last).clamp(Duration::from_millis(4), Duration::from_millis(160));
+            self.every = if self.every.is_zero() { took } else { (self.every + took) / 2 };
+        }
+    }
+
+    /// The first of `each` pictures is on its way with signal `n`; the others wait.
+    pub(super) fn plan(&mut self, now: Instant, each: u32, n: u64) {
+        let step = self.every / (each + 1);
+        self.waiting = (1..each).map(|k| (now + step * k, One::Generated(k as usize))).chain([(now + step * each, One::Real)]).collect();
+        self.first = Some((n, now));
+    }
+
+    /// The card has come to `done`: as soon as the first is made, or it is late, the others are put off by so long. False: it has to be asked again.
+    pub(super) fn begins(&mut self, done: u64, now: Instant) -> bool {
+        let Some((n, since)) = self.first else { return true };
+        // (The engine's own stays ahead of its next frame.)
+        let step = self.every / (self.waiting.len() as u32 + 1);
+        let most = step.saturating_sub((step / 4).min(Duration::from_millis(1)));
+        let took = now.saturating_duration_since(since);
+        if done < n && took < most {
+            return false;
+        }
+        self.waiting.iter_mut().for_each(|(at, _)| *at += took.min(most));
+        self.first = None;
+        true
+    }
+
+    pub(super) fn next(&self) -> Option<Instant> {
+        self.waiting.front().map(|&(at, _)| at)
+    }
+
+    /// The one whose time has come. Generated ones that the next has overtaken are left out, the engine's own never.
+    pub(super) fn due(&mut self, now: Instant) -> Option<One> {
+        while let Some(&(at, one)) = self.waiting.front().filter(|&&(at, _)| at <= now) {
+            debug_assert!(at <= now);
+            self.waiting.pop_front();
+            if one == One::Real || self.next().is_none_or(|next| next > now) {
+                return Some(one);
+            }
+        }
+        None
+    }
+
+    /// The next frame is here, or the window changes: whether the engine's own picture was still to be shown.
+    pub(super) fn over(&mut self) -> bool {
+        self.first = None;
+        std::mem::take(&mut self.waiting).iter().any(|&(_, one)| one == One::Real)
+    }
+}
+
+#[cfg(test)]
+#[path = "generate_tests.rs"]
+pub(super) mod tests;

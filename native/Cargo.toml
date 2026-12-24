@@ -1,26 +1,26 @@
 [workspace]
 resolver = "3"
-# The game on a PC: `apps/game` is the library its program begins in, `crates/hustler-*` are ours, `crates/larp-*` the neutral parts below them.
+# The game on a PC: `apps/game` is the library its program begins in, `crates/darner-*` its parts.
 members = [
     "apps/game",
-    "crates/hustler-*",
-    "crates/larp-core",
-    "crates/larp-deflate",
-    "crates/larp-formats",
-    "crates/larp-game",
-    "crates/larp-loader",
-    "crates/larp-opus",
-    "crates/larp-pe",
-    "crates/larp-tracy",
+    "crates/darner-*",
+    "crates/darner-core",
+    "crates/darner-deflate",
+    "crates/darner-formats",
+    "crates/darner-game",
+    "crates/darner-loader",
+    "crates/darner-opus",
+    "crates/darner-pe",
+    "crates/darner-tracy",
 ]
 # What ran this game before by standing in for a console. Nothing of it is compiled any more.
 exclude = [
-    "apps/larp",
-    "crates/larp-gpu",
-    "crates/larp-hle",
-    "crates/larp-pipeline",
-    "crates/larp-shader",
-    "crates/larp-ultrawide",
+    "apps/darner",
+    "crates/darner-gpu",
+    "crates/darner-hle",
+    "crates/darner-pipeline",
+    "crates/darner-shader",
+    "crates/darner-ultrawide",
 ]
 
 [workspace.package]
@@ -32,19 +32,19 @@ publish = false
 
 [workspace.dependencies]
 # Internal crates
-hustler-input = { path = "crates/hustler-input" }
-hustler-pc = { path = "crates/hustler-pc" }
-hustler-sound = { path = "crates/hustler-sound" }
-larp-core = { path = "crates/larp-core" }
-larp-pe = { path = "crates/larp-pe" }
-larp-loader = { path = "crates/larp-loader" }
-larp-formats = { path = "crates/larp-formats" }
-larp-game = { path = "crates/larp-game" }
-larp-tracy = { path = "crates/larp-tracy" }
-larp-deflate = { path = "crates/larp-deflate" }
+darner-input = { path = "crates/darner-input" }
+darner-pc = { path = "crates/darner-pc" }
+darner-sound = { path = "crates/darner-sound" }
+darner-core = { path = "crates/darner-core" }
+darner-pe = { path = "crates/darner-pe" }
+darner-loader = { path = "crates/darner-loader" }
+darner-formats = { path = "crates/darner-formats" }
+darner-game = { path = "crates/darner-game" }
+darner-tracy = { path = "crates/darner-tracy" }
+darner-deflate = { path = "crates/darner-deflate" }
 # BCPack, AVX2 with scalar fallback (MIT OR Apache-2.0). Verify cache parity before updating.
 fast-bcpack = "=0.2.0"
-larp-opus = { path = "crates/larp-opus" }
+darner-opus = { path = "crates/darner-opus" }
 
 # Darner's own, from the workspace this one lies in: the multiplayer (Menyoo DX12's engine, MIT).
 darner-coop = { path = "../crates/darner-coop" }
@@ -96,7 +96,7 @@ opt-level = 2
 
 [profile.release]
 debug = "line-tables-only"
-# Whole-program Fat LTO across crates (`larp-hle` <-> `larp-gpu` hot path).
+# Whole-program Fat LTO across crates (`darner-hle` <-> `darner-gpu` hot path).
 lto = "fat"
 
 # The development build: release code generation plus the `diagnostics`

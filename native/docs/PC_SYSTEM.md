@@ -2,22 +2,22 @@
 
 The renderer (`docs/PC_RENDER.md`) replaced what the game asks of the graphics card. This is about everything else it asked of the console:
 how it is started, memory, files, saves, the player, work in the background, sound, input. It is a PC program: Windows starts the
-game's own exe, what Windows has is asked of Windows, and what only a console has is code of ours (`crates/hustler-pc/src/system/`,
-`crates/hustler-input`, `crates/hustler-sound`). Nothing of the layer that ran the game before is compiled any more.
+game's own exe, what Windows has is asked of Windows, and what only a console has is code of ours (`crates/darner-pc/src/system/`,
+`crates/darner-input`, `crates/darner-sound`). Nothing of the layer that ran the game before is compiled any more.
 
 Nothing here translates calls. A console function that has a meaning on a PC is replaced by a PC function that does it; one that has none
 goes away where the game calls it.
 
 ## The program
 
-`hustler pc-program <the game's exe> <out> [<the version's name>]` (`system/program.rs`) writes a copy of the exe with two sections added at its end.
+`darner-native pc-program <the game's exe> <out> [<the version's name>]` (`system/program.rs`) writes a copy of the exe with two sections added at its end.
 No byte of the game's code moves.
 
 - `.pcdata`: what our library needs of the original (its hash, its headers' values), what this version is called, a new import table, exports. The name
   is there so that no two versions have the same file: what is new in one is in our library, and launchers tell programs apart by their files.
 - `.pctext`: one jump, to our beginning.
 
-The new import table begins with our library (`hustler_game.dll`, function `hustler_start`) and goes on with every function of the original's
+The new import table begins with our library (`darner_native.dll`, function `darner_start`) and goes on with every function of the original's
 that this Windows has: 437 of 587, asked of Windows when the program is made. Their addresses go straight into the game's own slots, before
 any code of the game's runs. That matters: Windows calls the program's thread callbacks for every new thread, ours included, and they call
 plain functions of the C library.
@@ -33,8 +33,8 @@ Windows starts it; our library sets everything up on the program's first thread 
 game's program, so its thread-local storage, its exception tables and its handle are the real ones: 53,246 rewritten reads of the thread's
 storage, which mapping the exe like a library needed, are gone.
 
-The program needs beside it: `hustler_game.dll` (`apps/game`) and `render.pack` with its list `render.pipelines` (PC_RENDER.md). The game's folder is
-the program's own or `LARP_GAME_DIR`.
+The program needs beside it: `darner_native.dll` (`apps/game`) and `render.pack` with its list `render.pipelines` (PC_RENDER.md). The game's folder is
+the program's own or `DARNER_GAME_DIR`.
 
 ## The start
 
@@ -47,14 +47,14 @@ the program's own or `LARP_GAME_DIR`.
    (The process that only compiles pipelines goes no further than this: PC_RENDER.md, "Pipelines before play".)
 4. Nobody else plays with the same saves (`system/alone.rs`): two would write over each other's. A file in the player's folder is held open that nobody can
    open meanwhile. If another game has it, that one's window comes to the front and this one ends; if it is just about to end, it is waited for.
-5. Mods (`src/mods.rs`): others change the program as it is, before us. The `mods` folders are those `darner.exe` reads (above it, beside it, in `%LOCALAPPDATA%`), then the one beside this program; a `winmm.dll` proxy beside `darner.exe` comes first. `LARP_NO_MODS=1`: no folder is read.
+5. Mods (`src/mods.rs`): others change the program as it is, before us. The `mods` folders are those `darner.exe` reads (above it, beside it, in `%LOCALAPPDATA%`), then the one beside this program; a `winmm.dll` proxy beside `darner.exe` comes first. `DARNER_NO_MODS=1`: no folder is read.
 6. The settings, for the next steps ask for them.
 7. The engine's recording threads: that step aims the engine's instructions at larger arrays, so it comes before everything that copies instructions.
 8. The card and its device; the size the game draws in; the sound; the changes in the engine; the settings' hook; the renderer.
 9. The system: its services, memory, files, and the last free places of what the program asks others for. One that nobody fills ends the start by name.
 10. Input; it leaves the game alone while our menu is open, and never else: whoever watches a test can take over at any time.
 
-Whatever goes wrong is said in the log, and in a window if there is nobody to read one. What tests ask for (`LARP_SCENE`, `LARP_PC_CENSUS`) comes in
+Whatever goes wrong is said in the log, and in a window if there is nobody to read one. What tests ask for (`DARNER_SCENE`, `DARNER_PC_CENSUS`) comes in
 between and does nothing otherwise.
 
 ## Settings
@@ -104,11 +104,11 @@ given one change at a time: while a former one still waits, the next one does to
 
 ## The trainer
 
-`src/trainer/` is Darner's: what F1's Trainer tab does (`rows.rs` is what the menu shows and calls), by the engine's own script functions, called after its script update (`src/scripthook.rs`). Each function is checked by the hash its handler names before the start; one that does not match is never called, and without the player's all are off. `trainer.ini` beside `settings.ini` keeps the switches, the keys and "Don't tempt me". Time, weather, wind, rain, waves and the sea's level are among its rows. Bound keys and noclip's steering are taken out of the frame's input before the game sees it (`hustler-input`'s `flight.rs`).
+`src/trainer/` is Darner's: what F1's Trainer tab does (`rows.rs` is what the menu shows and calls), by the engine's own script functions, called after its script update (`src/scripthook.rs`). Each function is checked by the hash its handler names before the start; one that does not match is never called, and without the player's all are off. `trainer.ini` beside `settings.ini` keeps the switches, the keys and "Don't tempt me". Time, weather, wind, rain, waves and the sea's level are among its rows. Bound keys and noclip's steering are taken out of the frame's input before the game sees it (`darner-input`'s `flight.rs`).
 
 ## The census
 
-`LARP_PC_CENSUS=<file>` (`system/census.rs`) counts every call through every import slot and every request for a service, with who asked, a line
+`DARNER_PC_CENSUS=<file>` (`system/census.rs`) counts every call through every import slot and every request for a service, with who asked, a line
 each ten seconds. Of a tour through the city (seven minutes):
 
 | | |
@@ -181,7 +181,7 @@ would want one. **Their number must stay 0009000000000001: the saves are filed u
 ### The game and its machine
 
 `system/title.rs`. The game's number; the names of the machine (the game picks its settings by them); the screen's high range; the folder for other
-files, a real path; no network; the game as a package that is there whole; the add-ons the player says they own (`LARP_OWNED`), and no
+files, a real path; no network; the game as a package that is there whole; the add-ons the player says they own (`DARNER_OWNED`), and no
 others.
 
 ## Memory
@@ -230,11 +230,11 @@ for every category.
 ## Memory goes back
 
 `system/trim.rs`, from Darner's RAM trim. When the PC has less than a tenth of its memory free (3 to 8 GB), what the graphics driver has mapped of its
-files with programs leaves the game's working set, 4 MiB at a time. `LARP_RAM_TRIM`: `driver-cache` (this), `soft` (other files that are only read as
+files with programs leaves the game's working set, 4 MiB at a time. `DARNER_RAM_TRIM`: `driver-cache` (this), `soft` (other files that are only read as
 well, and also when the game has two fifths of the PC's memory, 6 to 20 GB), `whole` (everything at once, at most every 30 s), `off`. Nothing goes while a
 pipeline is wanted or the driver's threads work, nor for 60 s after that (10 s for other files when memory is short). The log says "memory went back".
 
-`LARP_AUDIO_HEAP_LOCK=1` holds the block with the sounds' waves in memory (`hustler-sound/src/memory.rs`).
+`DARNER_AUDIO_HEAP_LOCK=1` holds the block with the sounds' waves in memory (`darner-sound/src/memory.rs`).
 
 ## Files
 
@@ -261,7 +261,7 @@ never asked for.
 Unpacking a texture takes longer than reading it. `<cache>/dstorage/data.bin` and `index.bin` keep them as they are once unpacked, by file (name, size,
 time), place and format; both files begin with a sum over the unpacking code, and another sum empties them. The layout is that of the versions
 before, so their folders are still good. Data goes first and the entry behind it, each with a sum: a run that ends in the middle costs at most what it
-was writing. At most 20 GB (`LARP_DSTORAGE_CACHE_GB`; 0 = none).
+was writing. At most 20 GB (`DARNER_DSTORAGE_CACHE_GB`; 0 = none).
 
 ## The window
 
@@ -282,7 +282,7 @@ is in front.
 ## The player's things
 
 `src/player/`, for the menu's rows. **Profiles**: `profiles.txt` in the player's folder lists them; the first has its saves where they always were, each
-other one in `profiles/<id>`. `LARP_PROFILE` names the one that plays. Settings are everybody's. **Saves to share**: a zip in `Saves` beside the game's
+other one in `profiles/<id>`. `DARNER_PROFILE` names the one that plays. Settings are everybody's. **Saves to share**: a zip in `Saves` beside the game's
 program, or one put there; it waits in `import-pending` and is put in place at the next start, before the game asks for saves. What it replaces is zipped
 first, nothing that is there is written over, and if a step fails everything is as it was. The game's own settings are in no such zip. **Logs**: the
 logs, `settings.ini`, `crashes.log` and `bindings.ini` in a new zip in Darner's `logs`, without the player's name in paths.
@@ -301,7 +301,7 @@ them away; it is kept and never called.
 
 A crash is written down first; then the same is done as far as it goes, by a thread of its own that is waited for four seconds: whoever crashed may hold
 what the others need. When the game has made no progress for half a minute, a thread of the engine's ends it by a crash on purpose (it writes to address
-nought at `+0x2215C35` or `+0x2215DA9`). Of such a crash the log says where every thread is (`larp_loader::dump_stacks`).
+nought at `+0x2215C35` or `+0x2215DA9`). Of such a crash the log says where every thread is (`darner_loader::dump_stacks`).
 
 ## Threads
 
@@ -327,13 +327,13 @@ error; names are answered only as far as this computer knows them by itself.
   port changes, and their bytes are those of this build's file (compared 2026-12-23).
 - Its files are in `online\` beside `settings.ini` (`menyooConfig.ini`), the same as Darner's.
 - `online::menu` has the rows of F1's Online tab with Darner's names: `rows`, `label`, `value`, `switch`, `about`, `run`, `field`, `commit`, `page`,
-  `parent`; each takes `online::settings()`. The words are Darner's own (`larp_core::i18n`, twelve languages).
+  `parent`; each takes `online::settings()`. The words are Darner's own (`darner_core::i18n`, twelve languages).
 - In the log: "script update: hooked" at the start, "online: Menyoo DX12's multiplayer attached" with the first session.
 
 ## Layouts of textures
 
 `system/layouts.rs`. The textures in the game's files, and those its processor writes, lie in the order they were made in. The engine asks a library
-for that order: which one, how large, where each level begins. That is arithmetic about the game's data (`larp_formats::texture`), answered in the form
+for that order: which one, how large, where each level begins. That is arithmetic about the game's data (`darner_formats::texture`), answered in the form
 the engine reads. The card's own textures have nothing to do with it.
 
 It goes both ways: the game lays rows into a texture (`laid_out`), and takes a level out of one (`taken_out`). It does that when the card has worked out
@@ -349,7 +349,7 @@ asks for from Windows, its memory from the engine's heap, and its threads from u
 
 ## Input
 
-`crates/hustler-input`. Ten functions of the engine's, one level above the console's library, are ours: they give it one pad, which all pads, keys and
+`crates/darner-input`. Ten functions of the engine's, one level above the console's library, are ours: they give it one pad, which all pads, keys and
 the mouse are together, and the keyboard, all read once as a frame begins. Pads come through XInput, Sony's directly (triggers, light bar, touch pad,
 feel). A report to one of those that did not go out is sent again: it may be the one that stops the motors. Keys and mouse follow `bindings.ini`; where
 the game can take them as they are (the camera, menus, the map, driving), it gets them so.
@@ -360,7 +360,7 @@ disk. "All as it was in the beginning" keeps what was there as `bindings.ini.old
 
 ## Sound
 
-`crates/hustler-sound`. The engine mixes on the processor and plays through Windows by itself. Three things it had left to hardware are ours, on three
+`crates/darner-sound`. The engine mixes on the processor and plays through Windows by itself. Three things it had left to hardware are ours, on three
 threads at the mixer's importance: its waves (XMA2), its streams (Opus), its reverb. The mixer never waits for a decoder; when a voice is about to fall
 silent it decodes a frame itself. Every ten seconds the log says how many voices began, and how often something was late.
 
@@ -378,11 +378,11 @@ once which was called:
 
 ## Memory written after it was given back
 
-`LARP_PC_HEAP_CHECK=1` (`system/heap_check.rs`) sets a trap for a mistake that shows only much later, elsewhere: blocks the game gives back to its main
+`DARNER_PC_HEAP_CHECK=1` (`system/heap_check.rs`) sets a trap for a mistake that shows only much later, elsewhere: blocks the game gives back to its main
 heap are filled with a pattern and kept for a while. One that is not as it was filled when its time is over was written to by somebody who had no
 business there any more; the log says what was written, when, and who had given the block back. It costs some speed.
 
-`LARP_PC_HEAP_CHECK=2` (`system/heap_watch.rs`) is the other trap, one that changes nothing of what the game does: it writes down who took each small
+`DARNER_PC_HEAP_CHECK=2` (`system/heap_watch.rs`) is the other trap, one that changes nothing of what the game does: it writes down who took each small
 block of the heaps and who gave it back, and looks at a block whenever it changes hands. A free block's first word says where the next free one is; a
 single write into a block that was given back therefore breaks the list, and what crashes is whoever comes two blocks later. The watch tells a block
 that was written to after it had been given back, one that is given back twice and one that is handed out twice, each with everybody who had to do with
@@ -396,15 +396,15 @@ and with this trap whose the memory is.
 When a session has ended, the player's launcher goes through its log and shows which version ran, as which console, how fast it was, where it was held up
 and whether the card was lost. It looks for the words of the programs it was made for, so some lines are there for it (`src/session.rs`): the console,
 the folder of the saves, the sum of the program's file, the settings and the driver's room for programs at the start, each without a time in front; and
-every five seconds how long frames took, how many draws they had and how much of the card's memory is in use, under the name `larp_gpu::host`. Their words
+every five seconds how long frames took, how many draws they had and how much of the card's memory is in use, under the name `darner_gpu::host`. Their words
 have to stay as they are. Everything else in the log says it in its own.
 
 ## Checks
 
 | | |
 |---|---|
-| Unit tests | All: `cargo test --release --locked -p hustler-pc --lib -- --test-threads=1` (some measure time or the processor's work, and fail now and then beside others or on a busy PC). Parts: `cargo test -p hustler-pc --lib system::`, `settings::`, `engine::`, `start::`; `cargo test -p hustler-input -p hustler-sound` |
-| Input's places against the exe | `HUSTLER_TEST_PROGRAM=<exe>`, `cargo test -p hustler-input program_tests -- --ignored` |
+| Unit tests | All: `cargo test --release --locked -p darner-pc --lib -- --test-threads=1` (some measure time or the processor's work, and fail now and then beside others or on a busy PC). Parts: `cargo test -p darner-pc --lib system::`, `settings::`, `engine::`, `start::`; `cargo test -p darner-input -p darner-sound` |
+| Input's places against the exe | `HUSTLER_TEST_PROGRAM=<exe>`, `cargo test -p darner-input program_tests -- --ignored` |
 | The table against the exe | `HUSTLER_TEST_PROGRAM=<exe>`, `--ignored the_table_is_the_programs` |
 | The trainer's places against the exe | the same, `--ignored every_place_is_the_programs` |
 | The program made from the exe | the same, `--ignored the_games_exe_becomes` |
@@ -413,5 +413,5 @@ have to stay as they are. Everything else in the log says it in its own.
 | Descriptors against the engine's own function | the same, `--ignored the_engine_reads_a_word` |
 | Every file of the game's | `HUSTLER_TEST_GAME=<its folder>`, `--ignored the_games_own_files` |
 | Textures kept by earlier versions | also `HUSTLER_TEST_UNPACKED=<cache>/dstorage`, `--ignored earlier_versions_kept` |
-| What is in the program | `cargo tree -p hustler-game`: no `larp-gpu`, `larp-hle`, `larp-shader` |
-| In the game | `build_own.sh <branch> <tag>`, `render_run.ps1 -Own -More 'LARP_PC_HEAP_CHECK=1'`, on a copy of the saves |
+| What is in the program | `cargo tree -p darner-native`: no `darner-gpu`, `darner-hle`, `darner-shader` |
+| In the game | `build_own.sh <branch> <tag>`, `render_run.ps1 -Own -More 'DARNER_PC_HEAP_CHECK=1'`, on a copy of the saves |

@@ -2,7 +2,7 @@
 
 Made from Darner's source (`settings/look.rs`, `extra.rs`, `menu.rs`, `neural.rs`, `studio.rs`, `tools.rs`, `keybinds.rs`, `online.rs`, `trainer.rs`) and the native program at f31793634, 2026-12-23. "works": the native program's settings or bindings.ini do it today, by its code, not by a run. "nat-xx": that branch adds it; "(to be asked)": it fits there, but nothing there shows it yet. "nobody": no branch has it.
 
-The last column is the plan from before the menu was merged. Which rows are dim now, and what they say, is in `crates/hustler-pc/src/panels/f1/base/ready.rs` (`not_ready`).
+The last column is the plan from before the menu was merged. Which rows are dim now, and what they say, is in `crates/darner-pc/src/panels/f1/base/ready.rs` (`not_ready`).
 
 Without Expert, tabs are joined: Picture (with Screen effects, Lighting, Shadows, Frame generation, Memory), Display (with Stats panel), Advanced (with Tools), and rows for experts are hidden; the search finds all.
 
@@ -39,7 +39,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Row | Setting key | Native program |
 | --- | --- | --- |
 | Resolution | `resolution` | works |
-| Console | `console` | nat-menu (the native program reads `LARP_CONSOLE` at its start; the row has to hand it over) |
+| Console | `console` | nat-menu (the native program reads `DARNER_CONSOLE` at its start; the row has to hand it over) |
 | Aspect ratio | menu `aspect_ratio` | works, from the next start: 2304x1440, 3440x1440, 5120x1440 or 1920x1440 in place of 2560x1440 (`engine/shapes.rs`) |
 | Supersampling | menu `supersampling` | works, from the next start: 3840x2160 (2560x1440 on Series S) brought down to the Resolution, or nothing, as in Darner (`settings/shape.rs`) |
 | Stretch to the window | menu `stretch` | works |
@@ -67,7 +67,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Row | Setting key | Native program |
 | --- | --- | --- |
 | Texture LOD bias | menu `mip_bias` | works |
-| Anisotropic filtering | menu `aniso` | nat-menu (the native program reads `LARP_ANISO` at its start; the row has to hand it over) |
+| Anisotropic filtering | menu `aniso` | nat-menu (the native program reads `DARNER_ANISO` at its start; the row has to hand it over) |
 | Temporal anti-aliasing | `taa` | works |
 | Draw distance | `draw_distance` | works |
 
@@ -230,11 +230,11 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| Video memory limit | menu `card_budget` | works (`rows::set`, at once): `LARP_CARD_BUDGET_MB`, `render/limit.rs`. Without a value: what Windows gives |
-| Streaming budget | menu `stream_budget` | nat-menu (the native program reads `LARP_STREAM_BUDGET_MB` at its start; the row has to hand it over) |
+| Video memory limit | menu `card_budget` | works (`rows::set`, at once): `DARNER_CARD_BUDGET_MB`, `render/limit.rs`. Without a value: what Windows gives |
+| Streaming budget | menu `stream_budget` | nat-menu (the native program reads `DARNER_STREAM_BUDGET_MB` at its start; the row has to hand it over) |
 | NVIDIA shader heap | NVIDIA driver profile | can be read (`rows::shader_heap`); every start asks the driver for 1 GiB if it is less (`render/driver_profile.rs`). A row that writes it is open |
 | REBAR MEMORY | menu `rebar` | always so, nothing to change: the renderer writes into the card's memory directly and has no other way |
-| REVERSE REBAR | menu `rrb` | works (`rows::set`, at once): `LARP_RRB`. Textures of the files the card has no room for lie in the PC's memory |
+| REVERSE REBAR | menu `rrb` | works (`rows::set`, at once): `DARNER_RRB`. Textures of the files the card has no room for lie in the PC's memory |
 | NVAPI CPU-Visible VRAM (CVV) | `nvapi_cvv` | nobody |
 | NVIDIA shader heap | NVIDIA driver profile | nobody |
 | REBAR MEMORY | menu `rebar` | nobody |
@@ -261,9 +261,9 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| RAM trim | menu `ram_trim` | works (`rows::set`, at once): `LARP_RAM_TRIM`, `system/trim.rs` |
-| Free idle pipelines | menu `pipeline_release` | works (`rows::set`, at once): `LARP_PIPELINE_RELEASE`; off: none are taken away |
-| Keep audio in RAM | menu `audio_heap_lock` | works (`rows::set`, at once): `LARP_AUDIO_HEAP_LOCK`, `hustler-sound` |
+| RAM trim | menu `ram_trim` | works (`rows::set`, at once): `DARNER_RAM_TRIM`, `system/trim.rs` |
+| Free idle pipelines | menu `pipeline_release` | works (`rows::set`, at once): `DARNER_PIPELINE_RELEASE`; off: none are taken away |
+| Keep audio in RAM | menu `audio_heap_lock` | works (`rows::set`, at once): `DARNER_AUDIO_HEAP_LOCK`, `darner-sound` |
 
 ### The game's own options of unknown effect (tag UNTESTED)
 
@@ -332,10 +332,10 @@ What the two do in Darner (`crates/darner-gpu/src/mfg.rs`, `slfg.rs`, `apps/darn
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| WHAT LIMITS FPS (F2) | menu `what_limits_fps` | works (`rows::set`, at once): `LARP_WHAT_LIMITS_FPS`, F2, `panels/limits.rs` |
+| WHAT LIMITS FPS (F2) | menu `what_limits_fps` | works (`rows::set`, at once): `DARNER_WHAT_LIMITS_FPS`, F2, `panels/limits.rs` |
 | FPS AT THE TOP (F4) | menu `fps_line` | works |
 | FPS AND STATS POSITION | menu `panel_corner` | works for the F9 panel (`panel_side`, two corners); nat-f3 for F3 |
-| Start-up advice | menu `advisor` | works (`rows::set`, next start): `LARP_ADVISOR=0` for none. Memory below its rated speed, and the driver's small room for shaders |
+| Start-up advice | menu `advisor` | works (`rows::set`, next start): `DARNER_ADVISOR=0` for none. Memory below its rated speed, and the driver's small room for shaders |
 
 ### HUD
 
@@ -356,10 +356,10 @@ What the two do in Darner (`crates/darner-gpu/src/mfg.rs`, `slfg.rs`, `apps/darn
 | --- | --- | --- |
 | FULLSCREEN (NO BORDER) | menu `display_mode` | works |
 | HDR (TURN ON WINDOWS HDR) | menu `hdr` | works |
-| HDR PAPER WHITE | menu `hdr_paper_white` | nat-menu (the native program reads `LARP_HDR_PAPER_WHITE` at its start; the row has to hand it over) |
-| HDR PEAK BRIGHTNESS | menu `hdr_max_nits` | nat-menu (the native program reads `LARP_HDR_MAX_NITS` at its start; the row has to hand it over) |
+| HDR PAPER WHITE | menu `hdr_paper_white` | nat-menu (the native program reads `DARNER_HDR_PAPER_WHITE` at its start; the row has to hand it over) |
+| HDR PEAK BRIGHTNESS | menu `hdr_max_nits` | nat-menu (the native program reads `DARNER_HDR_MAX_NITS` at its start; the row has to hand it over) |
 | Sync interval | `sync_interval` | works |
-| TEARING (NO VSYNC) | menu `tearing` | nat-menu (the native program reads `LARP_NO_TEARING` at its start; the row has to hand it over) |
+| TEARING (NO VSYNC) | menu `tearing` | nat-menu (the native program reads `DARNER_NO_TEARING` at its start; the row has to hand it over) |
 | FRAME PACING | menu `pace` | works |
 
 ### Start
@@ -404,7 +404,7 @@ What the two do in Darner (`crates/darner-gpu/src/mfg.rs`, `slfg.rs`, `apps/darn
 | Row | Setting key | Native program |
 | --- | --- | --- |
 | Panel shown | menu `panel_shown` | nat-f3 draws it; the row is nat-menu's |
-| Performance panel at start (F9) | menu `perf_overlay` | nat-menu (the native program reads `LARP_PERF_OVERLAY` at its start; the row has to hand it over) |
+| Performance panel at start (F9) | menu `perf_overlay` | nat-menu (the native program reads `DARNER_PERF_OVERLAY` at its start; the row has to hand it over) |
 | SEE-THROUGH | menu `stats_see` | nat-f3 draws it; the row is nat-menu's |
 | FPS AND FRAME TIME | menu `stats_fps` | nat-f3 draws it; the row is nat-menu's |
 | CONSOLE AND BUILD | menu `stats_game` | nat-f3 draws it; the row is nat-menu's |
@@ -432,7 +432,7 @@ What the two do in Darner (`crates/darner-gpu/src/mfg.rs`, `slfg.rs`, `apps/darn
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| Input mode | menu `controls` | nat-menu (the native program reads `LARP_MNK` at its start; the row has to hand it over) |
+| Input mode | menu `controls` | nat-menu (the native program reads `DARNER_MNK` at its start; the row has to hand it over) |
 | Mouse and keyboard | controls.ini `enabled` | nat-keys |
 | Keyboard in the game | menu `game_keyboard` | nat-keys (to be asked) |
 | Mouse capture | menu `mouse_capture` | nat-keys (to be asked) |
@@ -479,14 +479,14 @@ What the two do in Darner (`crates/darner-gpu/src/mfg.rs`, `slfg.rs`, `apps/darn
 | Row | Setting key | Native program |
 | --- | --- | --- |
 | BUTTON PROMPTS | menu `prompts` | works (bindings.ini, next start) |
-| PlayStation pads | menu `dualsense` | nat-menu (the native program reads `LARP_DUALSENSE` at its start; the row has to hand it over) |
-| ADAPTIVE TRIGGERS | menu `ds_triggers` | nat-menu (the native program reads `LARP_DS_TRIGGERS` at its start; the row has to hand it over) |
-| TRIGGER STRENGTH | menu `ds_trigger_strength` | nat-menu (the native program reads `LARP_DS_TRIGGER_STRENGTH` at its start; the row has to hand it over) |
+| PlayStation pads | menu `dualsense` | nat-menu (the native program reads `DARNER_DUALSENSE` at its start; the row has to hand it over) |
+| ADAPTIVE TRIGGERS | menu `ds_triggers` | nat-menu (the native program reads `DARNER_DS_TRIGGERS` at its start; the row has to hand it over) |
+| TRIGGER STRENGTH | menu `ds_trigger_strength` | nat-menu (the native program reads `DARNER_DS_TRIGGER_STRENGTH` at its start; the row has to hand it over) |
 | L2 TRIGGER STRENGTH | menu `ds_trigger_strength_left` | nobody |
 | R2 TRIGGER STRENGTH | menu `ds_trigger_strength_right` | nobody |
-| DualSense light bar | menu `ds_lightbar` | nat-menu (the native program reads `LARP_DS_LIGHTBAR` at its start; the row has to hand it over) |
-| DUALSENSE HAPTICS | menu `ds_haptics` | nat-menu (the native program reads `LARP_DS_HAPTICS` at its start; the row has to hand it over) |
-| DualSense haptics gain | menu `haptics_gain` | nat-menu (the native program reads `LARP_HAPTICS_GAIN_DB` at its start; the row has to hand it over) |
+| DualSense light bar | menu `ds_lightbar` | nat-menu (the native program reads `DARNER_DS_LIGHTBAR` at its start; the row has to hand it over) |
+| DUALSENSE HAPTICS | menu `ds_haptics` | nat-menu (the native program reads `DARNER_DS_HAPTICS` at its start; the row has to hand it over) |
+| DualSense haptics gain | menu `haptics_gain` | nat-menu (the native program reads `DARNER_HAPTICS_GAIN_DB` at its start; the row has to hand it over) |
 | Other controllers | menu `generic_pads` | nobody |
 | Map controller buttons | controls.ini | nobody |
 | Stadia controller | menu `hid_pads` | nobody |
@@ -528,8 +528,8 @@ What the two do in Darner (`crates/darner-gpu/src/mfg.rs`, `slfg.rs`, `apps/darn
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| Darner folder | `DARNER_HOME` | nat-menu (the native program reads `LARP_DATA_DIR` at its start; the row has to hand it over) |
-| Shader cache folder | `DARNER_CACHE_DIR` | nat-menu (the native program reads `LARP_CACHE_DIR` at its start; the row has to hand it over) |
+| Darner folder | `DARNER_HOME` | nat-menu (the native program reads `DARNER_DATA_DIR` at its start; the row has to hand it over) |
+| Shader cache folder | `DARNER_CACHE_DIR` | nat-menu (the native program reads `DARNER_CACHE_DIR` at its start; the row has to hand it over) |
 
 ### Shaders
 
@@ -543,7 +543,7 @@ What the two do in Darner (`crates/darner-gpu/src/mfg.rs`, `slfg.rs`, `apps/darn
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| Console add-ons owned | menu `dlc_owned` | nat-menu (the native program reads `LARP_OWNED` at its start; the row has to hand it over) |
+| Console add-ons owned | menu `dlc_owned` | nat-menu (the native program reads `DARNER_OWNED` at its start; the row has to hand it over) |
 
 ### Renderer
 
@@ -560,16 +560,16 @@ What the two do in Darner (`crates/darner-gpu/src/mfg.rs`, `slfg.rs`, `apps/darn
 | Thin lists | menu `thin` | always so, nothing to change: there is only the list the engine records |
 | Join parts | menu `join_parts` | nothing to change: lists are not cut into parts |
 | ASYNC SUBMIT (FRAME GEN WITHOUT THIN) | menu `async_submit` | always so, nothing to change: the engine's own thread hands the lists over |
-| Recording threads | menu `recording_threads` | nat-menu (the native program reads `LARP_SUBRENDER_WORKERS` at its start; the row has to hand it over) |
+| Recording threads | menu `recording_threads` | nat-menu (the native program reads `DARNER_SUBRENDER_WORKERS` at its start; the row has to hand it over) |
 | Narrow bake waits | menu `bake_flush_narrow` | always so, nothing to change: such work waits for its own textures only |
 
 ### Fixes of the game's code
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| Rain fog fix | menu `rain_range` | nat-menu (the native program reads `LARP_RAIN_FIX` at its start; the row has to hand it over) |
-| Record set guard | menu `record_guard` | nat-menu (the native program reads `LARP_RECORD_GUARD` at its start; the row has to hand it over) |
-| Step over game checks | menu `skip_title_asserts` | works (`rows::set`, at once): `LARP_SKIP_TITLE_ASSERTS`, `larp-loader/src/crash.rs` |
+| Rain fog fix | menu `rain_range` | nat-menu (the native program reads `DARNER_RAIN_FIX` at its start; the row has to hand it over) |
+| Record set guard | menu `record_guard` | nat-menu (the native program reads `DARNER_RECORD_GUARD` at its start; the row has to hand it over) |
+| Step over game checks | menu `skip_title_asserts` | works (`rows::set`, at once): `DARNER_SKIP_TITLE_ASSERTS`, `darner-loader/src/crash.rs` |
 
 ## Trainer
 

@@ -26,14 +26,14 @@
 # before a minute without a touch. The log says so: a picture from then shows their view. The title's idle camera is sent away.
 #
 # Run with (an exact build 1.0.2.1 only; any other build logs why the scene was not run and plays as usual):
-#   set LARP_SCENE=WORK\ref\hustler\docs\scenes\test-spot.txt
-#   set LARP_SCENE_END=quit        (or stay, the default: the run goes on after the last step)
-#   set LARP_SCENE_SHOTS=<folder>  (default: the folder of LARP_LOG_FILE, else a scenes folder beside the title's temp folder)
+#   set DARNER_SCENE=WORK\ref\hustler\docs\scenes\test-spot.txt
+#   set DARNER_SCENE_END=quit        (or stay, the default: the run goes on after the last step)
+#   set DARNER_SCENE_SHOTS=<folder>  (default: the folder of DARNER_LOG_FILE, else a scenes folder beside the title's temp folder)
 # The log's "scene:" lines say each step, and the player's place at the end of the run.
 #
 # The test spot. These are PengVIn's downtown coordinates (the first stop of its tour), NOT yet the street the
 # test route reaches: read that street off a run's "scene: the player ends at x=.. y=.. z=.." line (run once with
-# only the `go` line, or with LARP_SCENE_END=stay after the route) and replace the three numbers.
+# only the `go` line, or with DARNER_SCENE_END=stay after the route) and replace the three numbers.
 go testspot -652.87 -182.82 2.39 -
 clock 12:00
 weather am_sunny
