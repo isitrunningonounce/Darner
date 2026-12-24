@@ -225,6 +225,7 @@ impl State {
         // (More than one over the picture never comes.)
         let over = planes.iter().enumerate().find(|&(i, _)| i != under && !crate::trainer::interface_hidden()).map(|(_, p)| texture(p).map(|(t, f)| (t, f, p.colours == BRIGHT))).transpose()?;
         let size = [picture.title.width as u32, picture.title.height];
+        super::figures::shows(size);
         let shown = hdr::buffers(format);
         // (While it is put away, a window has no size: it keeps the one it had.)
         self.inside = window::inside().or(self.inside);

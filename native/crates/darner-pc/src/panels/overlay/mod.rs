@@ -186,7 +186,10 @@ impl Facts {
             let on = |on: bool| if on { theme::MINT } else { theme::MUTED };
             let mut rows = Vec::new();
             rows.extend(self.made.upscaler.map(|(_, drawn)| metric("SCENE", size(drawn), theme::TEXT)));
-            rows.push(metric("OUTPUT", size(self.size) + if self.made.hdr { "  HDR" } else { "" }, theme::TEXT));
+            rows.push(metric("OUTPUT", size(self.made.output) + if self.made.hdr { "  HDR" } else { "" }, theme::TEXT));
+            if self.made.output != self.size {
+                rows.push(metric("WINDOW", size(self.size), theme::MUTED));
+            }
             let (rays, missing) = reconstruction(&self.made.reconstruction);
             rows.push(match self.made.upscaler {
                 Some((name, _)) => metric("UPSCALER", name.to_uppercase() + rays, if missing { theme::AMBER } else { theme::CYAN }),

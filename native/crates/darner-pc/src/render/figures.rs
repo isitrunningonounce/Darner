@@ -27,6 +27,8 @@ pub(crate) fn counted() -> Counted {
 /// What the picture is made with.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Made {
+    /// How large the engine's picture is, whatever the window's size.
+    pub(crate) output: [u32; 2],
     /// The upscaler in the place of the engine's own and the size the engine draws in for it.
     pub(crate) upscaler: Option<(&'static str, [u32; 2])>,
     pub(crate) hdr: bool,
@@ -36,9 +38,22 @@ pub(crate) struct Made {
     pub(crate) reconstruction: rr::State,
 }
 
-/// For a picture of this size.
-pub(crate) fn made(size: [u32; 2]) -> Made {
-    Made { upscaler: upscaler::draws_for(size), hdr: hdr::on(), reflex: reflex::now(), rays: hooks::rays(), reconstruction: rr::state() }
+/// The size of the engine's picture shown last (0: none yet).
+static OUTPUT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The engine's picture that is about to be shown is so large.
+pub(super) fn shows([width, height]: [u32; 2]) {
+    OUTPUT.store(u64::from(width) << 32 | u64::from(height), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Of the engine's picture; `window`: how large it is shown, which counts for it until there is one. (A picture of 2560x1440 on a screen of 1920x1080 is
+/// made at its own size and brought down.)
+pub(crate) fn made(window: [u32; 2]) -> Made {
+    let output = match OUTPUT.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => window,
+        size => [(size >> 32) as u32, size as u32],
+    };
+    Made { output, upscaler: upscaler::draws_for(output), hdr: hdr::on(), reflex: reflex::now(), rays: hooks::rays(), reconstruction: rr::state() }
 }
 
 /// Bytes of the card's memory by what they are for.

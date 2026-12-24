@@ -14,7 +14,7 @@ fn facts() -> Facts {
         size: [2560, 1440],
         model: "Xbox Series X",
         build: "v2026.12.23.01",
-        made: Made { upscaler: Some(("DLSS", [1704, 960])), hdr: true, reflex: 1, rays: true, reconstruction: State::Off },
+        made: Made { output: [2560, 1440], upscaler: Some(("DLSS", [1704, 960])), hdr: true, reflex: 1, rays: true, reconstruction: State::Off },
         each: Some(Each { draws: 5312.0, late: 0.0, held }),
         pipelines: 8421,
         card: Some([[gb(8.6), gb(11.0)], [gb(0.7), gb(15.6)]]),
@@ -56,6 +56,15 @@ fn the_upscaler_s_line_says_what_ray_reconstruction_does() {
         assert_eq!(line(state, dlss), (want.0.to_owned(), want.1));
     }
     assert_eq!(line(State::Not("DLSS is not the upscaler".into()), None), ("TITLE'S OWN, NO RR".to_owned(), true));
+}
+
+#[test]
+fn a_picture_larger_than_the_window_has_both_sizes() {
+    let mut facts = facts();
+    let line = |facts: &Facts, of: &str| values(&facts.stats(&Look::default()).rows).iter().find(|(label, _)| *label == of).map(|(_, v)| (*v).to_owned());
+    assert_eq!(line(&facts, "WINDOW"), None);
+    facts.size = [1920, 1080];
+    assert_eq!([line(&facts, "OUTPUT"), line(&facts, "WINDOW")], [Some("2560X1440  HDR".into()), Some("1920X1080".into())]);
 }
 
 #[test]
