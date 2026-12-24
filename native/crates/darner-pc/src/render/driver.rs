@@ -29,12 +29,14 @@ const WAKE: &[u8] = include_bytes!("../../shaders/wake.dxil");
 /// Where such files are, below the user's `AppData\Local`.
 const FOLDERS: [&str; 5] = [r"NVIDIA\DXCache\", r"D3DSCache\", r"AMD\DxCache\", r"AMD\DxcCache\", r"Intel\ShaderCache\"];
 
-/// Windows lets a program switch those copies off where the PC is set up for developers. What came of it, for the log.
-pub(super) fn without_its_own(device: &ID3D12Device) -> &'static str {
+/// Where the PC is set up for developers a program can switch Windows' copy and the driver's own off, and v2026.12.23.01 did. Then nothing keeps the finished
+/// code: 12 runs of three PCs took 33 to 72 ms for a pipeline from disk, 8 where Windows had refused it 2 to 6. So they are switched on, in case that lasts;
+/// where the PC is not set up so, they are on anyway. What came of it, for the log.
+pub(super) fn with_its_own(device: &ID3D12Device) -> &'static str {
     let kinds = D3D12_SHADER_CACHE_KIND_FLAG_IMPLICIT_D3D_CACHE_FOR_DRIVER | D3D12_SHADER_CACHE_KIND_FLAG_IMPLICIT_DRIVER_MANAGED;
     // SAFETY: a plain call.
-    match device.cast::<ID3D12Device9>().and_then(|d| unsafe { d.ShaderCacheControl(kinds, D3D12_SHADER_CACHE_CONTROL_FLAG_DISABLE) }) {
-        Ok(()) => "is off",
+    match device.cast::<ID3D12Device9>().and_then(|d| unsafe { d.ShaderCacheControl(kinds, D3D12_SHADER_CACHE_CONTROL_FLAG_ENABLE) }) {
+        Ok(()) => "is switched on",
         Err(_) => "stays on",
     }
 }

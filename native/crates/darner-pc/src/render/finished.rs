@@ -13,7 +13,11 @@ use std::sync::{Mutex, PoisonError};
 use super::compiled::{HEAD, Name};
 use super::driver::Place;
 
-const TAG: &[u8; 8] = b"HPCDONE1";
+const TAG: &[u8; 8] = b"HPCDONE2";
+/// Before, names were also written down where Windows had been told to keep nothing ([`super::driver::with_its_own`]).
+const BEFORE: &[u8; 8] = b"HPCDONE1";
+/// So those only count if Windows' file has at least so many bytes for each. (111,000 took 12,800 each.)
+const LEAST: u64 = 4096;
 const EACH: usize = size_of::<Name>();
 
 /// See the module.
@@ -25,10 +29,20 @@ pub(super) struct Finished {
 impl Finished {
     /// `folder`: where the first halves are kept, `head`: what theirs begin with ([`super::compiled::card`]).
     pub(super) fn open(folder: &Path, head: &[u8; HEAD], place: &Place) -> std::io::Result<Finished> {
-        let begins = [&TAG[..], head, &place.made.to_le_bytes()].concat();
+        let [begins, before] = [TAG, BEFORE].map(|tag| [&tag[..], head, &place.made.to_le_bytes()].concat());
         let mut file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(folder.join(format!("finished-{}.bin", place.name)))?;
         let (mut have, mut known) = (Vec::new(), HashSet::new());
         file.read_to_end(&mut have)?;
+        if let Some(names) = have.strip_prefix(&before[..]) {
+            let n = (names.len() / EACH) as u64;
+            if place.bytes >= n * LEAST {
+                file.seek(SeekFrom::Start(0))?;
+                file.write_all(TAG)?;
+                have[..TAG.len()].copy_from_slice(TAG);
+            } else {
+                tracing::info!("PC renderer: Windows has {} KiB for {n} pipelines that were to be finished: they are finished once more", place.bytes >> 10);
+            }
+        }
         if let Some(names) = have.strip_prefix(&begins[..]) {
             known.extend(names.as_chunks::<EACH>().0.iter().map(|name| Name::from_le_bytes(*name)));
             // (The last one may have been cut short.)
@@ -60,6 +74,31 @@ impl Finished {
 mod tests {
     use super::*;
     use crate::render::compiled::tests::folder;
+
+    #[test]
+    fn names_from_before_count_only_if_windows_has_something_of_them() {
+        let at = folder("finished-before");
+        std::fs::create_dir_all(&at).unwrap();
+        let file = at.join("finished-5b2c.bin");
+        let open = |bytes| Finished::open(&at, &[1; HEAD], &Place { name: "5b2c".into(), made: 100, bytes }).unwrap();
+        let before = || {
+            let names: Vec<u8> = [7 as Name, 8].iter().flat_map(|name| name.to_le_bytes()).collect();
+            std::fs::write(&file, [&BEFORE[..], &[1; HEAD], &100u64.to_le_bytes(), &names].concat()).unwrap();
+        };
+        before();
+        assert!(open(2 * LEAST).has(7));
+        // (Asked once: from now on they count, however long the file is.)
+        let again = open(0);
+        assert!(again.has(7) && again.has(8));
+        again.add(9);
+        drop(again);
+        assert!(open(0).has(9));
+        before();
+        assert!(!open(2 * LEAST - 1).has(7));
+        open(0).add(8);
+        assert!(open(0).has(8) && !open(0).has(7));
+        let _ = std::fs::remove_dir_all(&at);
+    }
 
     #[test]
     fn what_is_finished_is_known_the_next_time_for_the_same_driver_and_place() {

@@ -72,8 +72,8 @@ pub(super) fn kept(device: &ID3D12Device, queue: &ID3D12CommandQueue, folder: Op
     let compiled = compiled::card(device).and_then(|head| Compiled::open(folder, head));
     let compiled = compiled.and_then(|all| sampler_places::hold(device, queue, folder).map(|()| all)).map_err(say).ok();
     if compiled.is_some() {
-        let off = driver::without_its_own(device);
-        tracing::info!(off, "PC renderer: compiled pipelines are kept in {}; the driver's own cache", folder.display());
+        let own = driver::with_its_own(device);
+        tracing::info!("PC renderer: compiled pipelines are kept in {}; what Windows and the driver keep of them {own}", folder.display());
     }
     match Drawn::open(folder) {
         Ok((drawn, before)) => (compiled, Some(drawn), before),

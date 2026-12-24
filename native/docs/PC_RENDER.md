@@ -462,8 +462,10 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   Making only what is likely to be drawn with is no way out: of 368 pipelines that a drive through the city met for the first time, 120 stood among the
   first 16,000 of that order and 139 among the first 64,000.
 
-The driver keeps something of its own besides, in files that belong to the path of the program, too (`NVIDIA\DXCache`). It can be told not to
-(`ShaderCacheControl`) only where Windows is set up for developers; the start's line says which (`driver.rs`). It opens its file at the first pipeline it has
+The driver keeps something of its own besides, in files that belong to the path of the program, too (`NVIDIA\DXCache`). Where Windows is
+set up for developers a program can switch that off (`ShaderCacheControl`), but with it goes Windows' half, by which a pipeline from disk is fast: v2026.12.23.01
+did so, and each took 33 to 72 ms there. So both are switched on (`driver.rs`), and names that version wrote down as finished count only if Windows' file is
+large enough for them (`finished.rs`). The driver opens its file at the first pipeline it has
 to compile itself, and reads it whole. With one of 4 GB, which is what compiling everything once left, the game stood still for 2.3 seconds in the
 middle of play and had 3.6 GB less memory from then on; and it is of no use to us, as the table says. Hence:
 
