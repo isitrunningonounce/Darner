@@ -135,7 +135,7 @@ pub(in super::super) fn marks(said: &Said, format: DXGI_FORMAT, bright: bool) ->
 ///
 /// # Safety
 /// An open list; the textures are in `from`, and live until it has run.
-unsafe fn old(list: &ID3D12GraphicsCommandList7, textures: &[&ID3D12Resource], from: D3D12_RESOURCE_STATES, to: D3D12_RESOURCE_STATES) {
+pub(super) unsafe fn old(list: &ID3D12GraphicsCommandList7, textures: &[&ID3D12Resource], from: D3D12_RESOURCE_STATES, to: D3D12_RESOURCE_STATES) {
     let one = |texture: &&ID3D12Resource| D3D12_RESOURCE_BARRIER {
         Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
         Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,

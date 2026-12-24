@@ -299,7 +299,10 @@ unsafe extern "C" fn message(kind: u32, text: *const u16) {
 }
 
 /// A context of the library's.
-pub(super) struct Context(*mut c_void);
+pub(super) struct Context {
+    library: &'static Library,
+    made: *mut c_void,
+}
 
 // SAFETY: the library's name for something, used by one thread at a time (whoever holds the engine's contexts).
 unsafe impl Send for Context {}
@@ -307,10 +310,8 @@ unsafe impl Send for Context {}
 impl Drop for Context {
     /// (Only when the card is through with all it recorded.)
     fn drop(&mut self) {
-        if let Some(fsr) = FSR.get() {
-            // SAFETY: made by the library, and nobody uses it any more.
-            unsafe { (fsr.destroy)(&mut self.0, std::ptr::null()) };
-        }
+        // SAFETY: made by the library, and nobody uses it any more.
+        unsafe { (self.library.destroy)(&mut self.made, std::ptr::null()) };
     }
 }
 
@@ -320,7 +321,13 @@ impl Context {
     /// # Safety
     /// `desc` is the engine's description of an upscaler, with its chain.
     pub(super) unsafe fn new(device: &ID3D12Device, desc: *const u8) -> Result<Context, String> {
-        let fsr = FSR.get().ok_or("it is not there")?;
+        // SAFETY: by contract.
+        unsafe { Context::of(FSR.get().ok_or("it is not there")?, device, desc) }
+    }
+
+    /// # Safety
+    /// As [`Self::new`].
+    unsafe fn of(library: &'static Library, device: &ID3D12Device, desc: *const u8) -> Result<Context, String> {
         // SAFETY: by contract.
         let engine = unsafe { desc.cast::<Create>().read_unaligned() };
         // (The headers its descriptions are from: in the chain, beside the console's device.)
@@ -346,14 +353,14 @@ impl Context {
         let mut create = Create { header: Header { kind: CREATE, next: &mut backend.header }, message: Some(message), ..engine };
         let mut made = std::ptr::null_mut();
         // SAFETY: a chain of our descriptions, there for the call.
-        let said = unsafe { (fsr.create)(&mut made, &mut create.header, std::ptr::null()) };
+        let said = unsafe { (library.create)(&mut made, &mut create.header, std::ptr::null()) };
         if said != 0 || made.is_null() {
             return Err(format!("{:?} to {:?} is refused ({said})", engine.most, engine.output));
         }
-        let mut context = Context(made);
+        let mut context = Context { library, made };
         let mut provider = Provider { header: alone(PROVIDER), id: 0, name: std::ptr::null() };
         // SAFETY: the context just made, and a place for the answer.
-        let named = unsafe { (fsr.query)(&mut context.0, &mut provider.header) } == 0;
+        let named = unsafe { (library.query)(&mut context.made, &mut provider.header) } == 0;
         tracing::info!("FSR: made for at most {:?} to {:?}, marks {:#x}: {}", engine.most, engine.output, engine.flags, text(if named { provider.name } else { std::ptr::null() }));
         Ok(context)
     }
@@ -375,7 +382,7 @@ impl Context {
         unsafe { std::ptr::copy_nonoverlapping(desc, copy.as_mut_ptr().cast(), 8 * words) };
         copy[1] = 0;
         // SAFETY: a context of the library's, a question it knows.
-        Some(unsafe { (FSR.get()?.query)(&mut self.0, copy.as_mut_ptr().cast()) })
+        Some(unsafe { (self.library.query)(&mut self.made, copy.as_mut_ptr().cast()) })
     }
 
     /// Records a picture. The textures, in the order the description has them, are at [`super::passes::Is::Read`], the last at
@@ -384,7 +391,6 @@ impl Context {
     /// # Safety
     /// `desc` is the engine's description of a picture; `list` is open and ours, and what is named stays until the card is through with it.
     pub(super) unsafe fn record(&mut self, list: &ID3D12GraphicsCommandList7, desc: *const u8, textures: [Option<&ID3D12Resource>; OUT + 1], sharpness: f32) -> Result<(), String> {
-        let fsr = FSR.get().ok_or("it is not there")?;
         // SAFETY: by contract.
         let mut picture = unsafe { desc.cast::<Picture>().read_unaligned() };
         picture.header.next = std::ptr::null_mut();
@@ -394,7 +400,7 @@ impl Context {
         }
         (picture.sharpen, picture.sharpness) = (u8::from(sharpness > 0.0), sharpness);
         // SAFETY: by contract.
-        match unsafe { (fsr.dispatch)(&mut self.0, &picture.header) } {
+        match unsafe { (self.library.dispatch)(&mut self.made, &picture.header) } {
             0 => Ok(()),
             said => Err(format!("the library refuses a picture ({said})")),
         }
