@@ -336,7 +336,7 @@ impl Overlay {
             Says::All(self.facts(numbers, picture, now, &look).stats(&look))
         } else {
             let slow = numbers.slow.filter(|_| numbers.last.len() >= ENOUGH).map(|s| s[0]);
-            Says::Little(Said::of(numbers.frame, slow, None, look.detail))
+            Says::Little(Said::of(numbers.frame, slow, numbers.shown, look.detail))
         };
         let pane = self.painted(says, look, picture, settings::panel_scale(), !settings::panel_left());
         if let (true, Some(ms)) = (all, numbers.frame) {
