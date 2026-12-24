@@ -93,8 +93,10 @@ impl Inbox {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).extend(said);
         self.1.store(true, Release);
     }
-    fn take(&self) -> Vec<Said> {
-        if self.1.swap(false, Acquire) { std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner())) } else { Vec::new() }
+    fn take_into(&self, out: &mut Vec<Said>) {
+        if self.1.swap(false, Acquire) {
+            out.append(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()));
+        }
     }
 }
 
@@ -103,12 +105,22 @@ impl Inbox {
 /// # Safety
 /// `b` is a block of a context of the engine's, on the thread that records into it.
 pub(crate) unsafe fn waiting(b: usize) -> Vec<Said> {
+    let mut said = Vec::new();
+    // SAFETY: the caller's.
+    unsafe { waiting_into(b, &mut said) };
+    said
+}
+
+/// The same into a list that may already have room.
+///
+/// # Safety
+/// As [`waiting`].
+pub(crate) unsafe fn waiting_into(b: usize, said: &mut Vec<Said>) {
     // SAFETY: the caller's; groups and records as the engine wrote them ([`block`]).
     unsafe {
         let groups = get::<u32>(b + block::GROUP_COUNT);
-        let mut said = Vec::new();
         if groups == 0 {
-            return said;
+            return;
         }
         for g in 0..groups as usize {
             let group = b + block::GROUPS + 16 * g;
@@ -124,7 +136,6 @@ pub(crate) unsafe fn waiting(b: usize) -> Vec<Said> {
         }
         ((b + block::GROUP_COUNT) as *mut [u64; 2]).write([0; 2]);
         ((b + block::GROUP_ROOM) as *mut u64).write(0);
-        said
     }
 }
 
@@ -603,6 +614,8 @@ pub(crate) struct Recorder {
     ring: (u64, u32),
     /// What builds of structures work in.
     bench: Option<structures::Bench>,
+    /// Barriers gathered for one call before they are dealt with.
+    said: Vec<Said>,
 }
 
 /// Reads a `T` of the context.
@@ -667,6 +680,7 @@ impl Recorder {
             piece: (0, PIECE),
             ring: (0, BLOCK),
             bench: None,
+            said: Vec::new(),
         })
     }
 
@@ -933,16 +947,19 @@ impl Recorder {
     /// See [`Self::begin`].
     pub(crate) unsafe fn barriers(&mut self) {
         // (What was written down came before any barrier that waits now.)
-        let mut said = self.inbox.take();
+        let mut said = std::mem::take(&mut self.said);
+        said.clear();
+        self.inbox.take_into(&mut said);
         // SAFETY: the caller's.
-        said.extend(unsafe { waiting(self.block) });
-        for s in said {
-            match s {
+        unsafe { waiting_into(self.block, &mut said) };
+        for s in &said {
+            match *s {
                 Said::First { object, range, written } => self.first_use(object, range, written),
                 Said::Texture { layouts, object, sub } => self.texture_barrier(layouts, object, sub),
                 Said::Memory => self.tracker.memory(),
             }
         }
+        self.said = said;
     }
 
     /// One texture barrier of the engine's: its layouts before and after, the texture, the part.

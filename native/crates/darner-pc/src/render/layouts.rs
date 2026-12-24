@@ -229,32 +229,29 @@ fn barrier(resource: usize, from: Layout, to: Layout, range: Option<Range>) -> D
 
 /// One call's barriers: everything written so far is seen (`memory`), and these layouts change.
 fn put(list: &ID3D12GraphicsCommandList7, memory: bool, textures: &[D3D12_TEXTURE_BARRIER]) -> bool {
+    if !memory && textures.is_empty() {
+        return false;
+    }
     let all = D3D12_GLOBAL_BARRIER {
         SyncBefore: D3D12_BARRIER_SYNC_ALL,
         SyncAfter: D3D12_BARRIER_SYNC_ALL,
         AccessBefore: D3D12_BARRIER_ACCESS_COMMON,
         AccessAfter: D3D12_BARRIER_ACCESS_COMMON,
     };
-    let mut groups = Vec::with_capacity(2);
-    if memory {
-        groups.push(D3D12_BARRIER_GROUP {
-            Type: D3D12_BARRIER_TYPE_GLOBAL,
-            NumBarriers: 1,
-            Anonymous: D3D12_BARRIER_GROUP_0 { pGlobalBarriers: &all },
-        });
+    let group = |kind, n, anonymous| D3D12_BARRIER_GROUP { Type: kind, NumBarriers: n, Anonymous: anonymous };
+    let global = group(D3D12_BARRIER_TYPE_GLOBAL, 1, D3D12_BARRIER_GROUP_0 { pGlobalBarriers: &all });
+    let texture = group(D3D12_BARRIER_TYPE_TEXTURE, textures.len() as u32, D3D12_BARRIER_GROUP_0 { pTextureBarriers: textures.as_ptr() });
+    let groups = [global, texture];
+    // SAFETY: the arrays live for the call, the textures in the tracker's states.
+    unsafe {
+        match (memory, !textures.is_empty()) {
+            (true, true) => list.Barrier(&groups),
+            (true, false) => list.Barrier(&groups[..1]),
+            (false, true) => list.Barrier(&groups[1..]),
+            (false, false) => unreachable!(),
+        }
     }
-    if !textures.is_empty() {
-        groups.push(D3D12_BARRIER_GROUP {
-            Type: D3D12_BARRIER_TYPE_TEXTURE,
-            NumBarriers: textures.len() as u32,
-            Anonymous: D3D12_BARRIER_GROUP_0 { pTextureBarriers: textures.as_ptr() },
-        });
-    }
-    if !groups.is_empty() {
-        // SAFETY: the arrays live for the call, the textures in the tracker's states.
-        unsafe { list.Barrier(&groups) };
-    }
-    !groups.is_empty()
+    true
 }
 
 /// Copies the parts of a texture whose twins take over, or give back.
@@ -323,6 +320,9 @@ pub(crate) struct Tracker {
     pending: Pending,
     /// What was written before must be seen by what comes.
     memory: bool,
+    /// Scratch lists of barriers, kept between emits.
+    before: Vec<D3D12_TEXTURE_BARRIER>,
+    after: Vec<D3D12_TEXTURE_BARRIER>,
     pub(crate) counts: Counts,
 }
 
@@ -484,7 +484,9 @@ impl Tracker {
 
     /// Nothing recorded in the list is worth running: it is as if it had not begun (nothing was sent, everything is at home).
     pub(crate) fn forget(&mut self) {
-        self.pending = Pending::default();
+        self.pending.changes.clear();
+        self.pending.before.clear();
+        self.pending.batch = 0;
         self.memory = false;
     }
 
@@ -507,16 +509,25 @@ impl Tracker {
 
     /// Puts the barriers that wait into the list.
     pub(crate) fn emit(&mut self, list: &ID3D12GraphicsCommandList7) {
-        if self.pending.changes.is_empty() && !self.memory {
+        if self.pending.changes.is_empty() {
+            if self.memory {
+                self.counts.emitted += u64::from(put(list, true, &[]));
+                self.memory = false;
+                self.pending.before.clear();
+                self.pending.batch = 0;
+            }
             return;
         }
         let changes = std::mem::take(&mut self.pending.changes);
         let mut starts = std::mem::take(&mut self.pending.before);
         starts.push(self.pending.batch);
+        let mut before = std::mem::take(&mut self.before);
+        let mut after = std::mem::take(&mut self.after);
         for (n, &from) in starts.iter().enumerate() {
             let of = &changes[from..starts.get(n + 1).copied().unwrap_or(changes.len())];
             // What hands texels to twins or back has the copy between two barriers: both sides at home, then where they go.
-            let (mut before, mut after) = (Vec::with_capacity(of.len()), Vec::new());
+            before.clear();
+            after.clear();
             for c in of {
                 if !c.hands_over() {
                     before.push(barrier(c.resource, c.from, c.to, c.range));
@@ -545,6 +556,8 @@ impl Tracker {
                 self.counts.emitted += u64::from(put(list, true, &after));
             }
         }
+        self.before = before;
+        self.after = after;
         self.counts.textures += changes.len() as u64;
         self.memory = false;
         self.pending.batch = 0;
