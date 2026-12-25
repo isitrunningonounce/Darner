@@ -1883,6 +1883,23 @@ mod tests {
 
     /// The heaps, the views every signature has, and buffer views of every kind, with the debug layer's agreement.
     #[test]
+    fn a_texture_record_is_definitely_no_raw_bytes() {
+        use crate::render::resources::tests::plain;
+        let Some(gpu) = Gpu::get() else { return };
+        let space = Arc::new(Space::new(&gpu.device).expect("space"));
+        let textures = Arc::new(Textures::new(&gpu.device).expect("textures"));
+        let tables = Arc::new(Mapped::new(&gpu.device, WORDS + 65536).expect("tables"));
+        let v = Views::new(&gpu.device, space, textures, tables, Files::new(&gpu.device).expect("the books")).expect("views");
+        let depth = [3, 0, 0, 0, 64, 0, 64, 1 | 1 << 16, 20, 1, 0, 0, 2, 0];
+        let words = [22, 4, 0x1688, 0, 0, 1, 0, 0, 0, 0];
+        let object = plain(depth, 0x5000_0000);
+        let record = records::of_object(false, Name::of(object), Some(&words), 60).expect("room");
+        let at = record.as_ptr() as u64;
+        // SAFETY: a record of the test's.
+        assert!(matches!(unsafe { v.raw_view(at) }, RawView::None));
+    }
+
+    #[test]
     fn the_heap_holds_views_the_card_accepts() {
         let Some(gpu) = Gpu::get() else { return };
         let space = Arc::new(Space::new(&gpu.device).expect("space"));
