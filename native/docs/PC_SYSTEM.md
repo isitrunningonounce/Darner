@@ -277,6 +277,9 @@ was writing. At most 20 GB (`DARNER_DSTORAGE_CACHE_GB`; 0 = none).
 screen it is on, or an ordinary one with an edge; Alt+Enter changes that, and it follows to another screen, or to another size of its own, also if that
 changed while it was minimised. A wish to close it ends the game. Keys and the mouse go to the input side first.
 
+The player's input method (Chinese, Japanese, Korean) is off in it while the game has the keys: with it every letter comes as "in the making" and not as its
+key. It is on while a box of the menu takes text (F1's search, a row that needs words), and what it has finished goes there.
+
 Another thread of the engine's ends the game when the first one has not come by for half a minute. Windows holds that thread for as long as a menu of the
 window is open or somebody holds its title or an edge. So none of the ways to such a menu opens one, and while the window is moved a timer says for the
 thread that it goes on.

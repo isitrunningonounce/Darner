@@ -1286,6 +1286,20 @@ pub(super) fn page_now(s: &State) -> usize {
     s.menu.look.tab
 }
 
+/// What is in the search box, if it is open.
+#[cfg(test)]
+pub(super) fn searched(s: &State) -> Option<String> {
+    s.menu.look.search.clone()
+}
+
+/// The names of the rows the search has found.
+#[cfg(test)]
+pub(super) fn found(s: &State) -> Vec<String> {
+    let all = tabs(s);
+    let results = all.iter().find(|tab| tab.name == SEARCH);
+    results.iter().flat_map(|tab| &tab.sections).flat_map(|section| &section.items).map(|&item| label_of(s, item)).collect()
+}
+
 /// Every row that does nothing here: its page, its name and why.
 #[cfg(test)]
 pub(super) fn dim_rows(s: &State) -> Vec<(String, String, &'static str)> {
@@ -1373,18 +1387,50 @@ pub(super) fn search_input(s: &mut State, pressed: &[u8]) -> bool {
                 None => continue,
             },
         };
-        if words.chars().count() < 32 {
-            words.push(typed);
-            changed = true;
-        }
+        changed |= into_search(&mut words, typed);
     }
     if changed {
-        s.menu.look.search = Some(words);
-        let results = tabs(s).len() - 1;
-        s.menu.look.tab = results;
-        s.menu.look.row.resize(results + 1, 0);
-        s.menu.look.row[results] = 0;
-        s.menu.look.top = None;
+        search_for(s, words);
+    }
+    changed
+}
+
+/// One more letter for the search box, if there is room.
+fn into_search(words: &mut String, letter: char) -> bool {
+    let room = words.chars().count() < 32;
+    if room {
+        words.push(letter);
+    }
+    room
+}
+
+/// The search box has these words now: its first result is picked.
+fn search_for(s: &mut State, words: String) {
+    s.menu.look.search = Some(words);
+    let results = tabs(s).len() - 1;
+    s.menu.look.tab = results;
+    s.menu.look.row.resize(results + 1, 0);
+    s.menu.look.row[results] = 0;
+    s.menu.look.top = None;
+}
+
+/// Words the player's input method (Chinese, Japanese, Korean) has finished: they go into
+/// the text box or the search box, whichever is open. Whether the menu is to be painted again.
+pub(super) fn typed(s: &mut State, text: &str) -> bool {
+    if let Some(tb) = s.menu.look.typing.as_mut() {
+        return text.chars().fold(false, |any, c| tb.push(c) | any);
+    }
+    if s.menu.look.choosing.is_some() || s.menu.look.ask_reset || s.menu.look.ask_tempt || super::tools::list_open() {
+        return false;
+    }
+    let Some(mut words) = s.menu.look.search.clone() else { return false };
+    let mut changed = false;
+    for c in text.chars().filter(|c| !c.is_control()).flat_map(char::to_lowercase) {
+        // (An input method's space is as wide as its letters.)
+        changed |= into_search(&mut words, if c.is_whitespace() { ' ' } else { c });
+    }
+    if changed {
+        search_for(s, words);
     }
     changed
 }

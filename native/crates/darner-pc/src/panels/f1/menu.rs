@@ -38,6 +38,21 @@ pub fn from_pad(pad: bool) {
     }
 }
 
+/// Whether a box in the menu takes text: the search, or a row that needs words.
+pub fn takes_text() -> bool {
+    state().as_ref().is_some_and(|s| s.menu.open && (super::look::searching(s) || super::look::text_open(s)))
+}
+
+/// Words the player's input method has finished, for that box.
+pub fn typed(text: &str) {
+    if let Some(s) = state().as_mut()
+        && s.menu.open
+        && super::look::typed(s, text)
+    {
+        show(s);
+    }
+}
+
 const DIRECTIONS: u32 = UP | DOWN | LEFT | RIGHT;
 /// A direction held repeats after this, then this often.
 const REPEAT_AFTER: Duration = Duration::from_millis(350);

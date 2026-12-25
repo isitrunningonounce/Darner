@@ -35,7 +35,7 @@ use crate::settings;
 
 pub use extra::{by_menu, set_by_menu};
 pub(crate) use extra::set_by_rows;
-pub(crate) use menu::{BACK, CONFIRM, DOWN, LEFT, NEXT_PAGE, PREV_PAGE, RESET, RESET_ALL, RIGHT, TOGGLE, UP, from_pad, input_with_state};
+pub(crate) use menu::{BACK, CONFIRM, DOWN, LEFT, NEXT_PAGE, PREV_PAGE, RESET, RESET_ALL, RIGHT, TOGGLE, UP, from_pad, input_with_state, takes_text, typed};
 
 /// An option's value: one of its choices, or none, which is what it is by itself.
 type Pick = Option<usize>;

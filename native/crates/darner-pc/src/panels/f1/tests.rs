@@ -58,6 +58,52 @@ fn the_frame_generator_by_itself_is_named() {
     assert_eq!(opt("frame_generation").def.target.layer_default(), Some("off"));
 }
 
+/// (Part of the test below: the menu is open.)
+fn words_of_an_input_method_reach_the_search(panels: &mut crate::panels::Panels) {
+    use crate::panels::Event;
+    let option = |key: &str| state().as_ref().unwrap().opts.iter().position(|o| o.def.key == key).unwrap();
+    let language = option("language");
+    let speak = |tag| {
+        let choice = SETTINGS[language].choices.iter().position(|c| c.text == tag);
+        menu::change(state().as_mut().unwrap(), language, choice);
+        assert_eq!(i18n::language(), tag);
+    };
+    let mut hears = |event| panels.turn(Some(event), std::time::Instant::now());
+    let words = |text: &str| Event::Text(text.into());
+    let box_has = || look::searched(state().as_ref().unwrap());
+    let found = || look::found(state().as_ref().unwrap());
+
+    speak("zh-CN");
+    let name = menu::setting_label(&SETTINGS[option("crowd_density")]).to_owned();
+    assert!(!name.is_ascii(), "{name}");
+    // Nobody asked for words: the window's input method stays away, and what comes all the same goes nowhere.
+    hears(words(&name));
+    assert_eq!((box_has(), takes_text()), (None, false));
+    hears(Event::Key { vk: 0xBF, down: true });
+    hears(Event::Key { vk: 0xBF, down: false });
+    assert_eq!((box_has().as_deref(), takes_text()), (Some(""), true));
+    // Word by word, as they are finished; a wide space is a space.
+    let (first, rest) = name.split_at(name.chars().next().unwrap().len_utf8());
+    hears(words(first));
+    assert!(found().contains(&name), "{:?}", found());
+    hears(words(rest));
+    hears(words("\u{3000}"));
+    assert_eq!(box_has(), Some(format!("{} ", name.to_lowercase())));
+    assert!(found().contains(&name) && found().len() < 6, "{:?}", found());
+    // What was typed before the method was done with it comes as plain letters, and finds the English names.
+    for _ in 0..32 {
+        hears(Event::Key { vk: 0x08, down: true });
+        hears(Event::Key { vk: 0x08, down: false });
+    }
+    assert_eq!(box_has().as_deref(), Some(""));
+    hears(words("Crowd"));
+    assert!(box_has().as_deref() == Some("crowd") && found().contains(&name), "{:?}", found());
+    hears(Event::Key { vk: 0x1B, down: true });
+    hears(Event::Key { vk: 0x1B, down: false });
+    assert!(box_has().is_none() && !takes_text() && menu_open());
+    speak("en");
+}
+
 /// (The menu and its settings are there once in a program, so all of it is one test.)
 #[test]
 fn the_menu_opens_changes_what_it_shows_and_closes() {
@@ -87,6 +133,7 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
 
     // A key that goes down and up at once counts once, however long nobody looks.
     let mut panels = crate::panels::Panels::default();
+    words_of_an_input_method_reach_the_search(&mut panels);
     let mut key = |vk, down| panels.turn(Some(crate::panels::Event::Key { vk, down }), std::time::Instant::now());
     let page = || look::page_now(state().as_ref().unwrap());
     let before = page();
