@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# The bench kit drives the program from outside (src/bench_remote): never in one for players.
+bench-remote = ["darner-input/bench-remote"]
+
 [dependencies]
 blake3.workspace = true
 darner-coop.workspace = true

@@ -131,6 +131,23 @@ pub(crate) fn read(xbox: &mut [Option<PadState>; PADS]) -> [Option<PadState>; PA
     places
 }
 
+/// Lays the pads of a tool outside over those of the PC, in every frame.
+#[cfg(feature = "bench-remote")]
+pub type FromOutside = fn(&mut [Option<PadState>; PADS]);
+#[cfg(feature = "bench-remote")]
+static FROM_OUTSIDE: std::sync::OnceLock<FromOutside> = std::sync::OnceLock::new();
+
+/// The bench kit has the input from now on: its pads count, and the keyboard and the mouse do not.
+#[cfg(feature = "bench-remote")]
+pub fn from_outside(over: FromOutside) {
+    let _ = FROM_OUTSIDE.set(over);
+}
+
+#[cfg(feature = "bench-remote")]
+pub(crate) fn outside() -> Option<FromOutside> {
+    FROM_OUTSIDE.get().copied()
+}
+
 /// Turns the motors of the pad in a place. This can take a while.
 pub(crate) fn rumble(place: usize, motors: Motors) {
     if impulse::grip(place, motors) {

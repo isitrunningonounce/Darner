@@ -215,6 +215,8 @@ fn set_up() -> Result<Option<usize>, String> {
         // (Only with `DARNER_SCENE`: a test's.)
         scene::install(base, image.info(), &game.temporary);
         system::install(title::BUILD, base, game)?;
+        #[cfg(feature = "bench-remote")]
+        crate::bench_remote::begins(base, image.info().size_of_image as usize);
         darner_input::install(base, host)?;
         achievements::tell_of_steps();
         scripthook::install(title::BUILD, base);
