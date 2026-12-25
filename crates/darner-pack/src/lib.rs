@@ -185,9 +185,30 @@ fn guarded<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
 }
 
 /// Runs `f` with what a program names at fixed places of its tables in the root signature, or with all of it behind the tables' lists: the
-/// renderer serves both.
+/// renderer serves both. In either, lanes that take turns in a loop ask their own half of the console's wave alone (`emit::with_own_turns`).
 fn bound<R>(rooted: bool, f: impl FnOnce() -> R) -> R {
-    emit::with_rooted(rooted, || emit::with_tables(rooted, f))
+    emit::with_own_turns(|| emit::with_rooted(rooted, || emit::with_tables(rooted, f)))
+}
+
+/// Programs whose reads of group memory stay inside it in the lanes without work too (`emit::with_idle_lds_reads`), beside those the converter
+/// has such a rule for itself. All in which such a lane's address is what its register last held (a float's bits, or a row of the picture): what a
+/// card does at such a read is its own affair. Among them is the shadow mask builder with the hair looked up in the picture, for whole tiles
+/// (0x2889) and for those with hair alone (0x888a). The engine takes these two in place of the usual ones, which have the rule, with some of the
+/// shadow settings raised; a card stopped for good in the second.
+const IDLE_READS: [u64; 26] = [
+    0x070a_5e1b_3f1b_d670, 0x0ffd_3b91_1e35_e7d0, 0x105a_79da_d3c5_dfbf, 0x1127_6d0c_8bbe_180a, 0x1e39_de85_388c_6540, 0x24a8_3bd1_f400_880f,
+    0x2889_c213_28c6_9e58, 0x2da4_beb3_8650_9b77, 0x38a6_5783_327c_30b6, 0x3931_481a_3e2f_f49f, 0x3b4f_6eb5_edb7_9848, 0x3c9d_23fa_83d6_3d43,
+    0x3eed_5349_5087_63fb, 0x4031_c6c0_5fa7_ec48, 0x407d_9e8a_4dae_72e5, 0x5787_51e8_c166_1b17, 0x5c62_24a6_bc3a_4066, 0x6b1e_c09d_ad51_d662,
+    0x7031_554d_409c_394f, 0x888a_f37a_584a_cf98, 0x926c_46ba_b3b8_6bd6, 0x95ef_e597_345a_9e17, 0x98fe_f92f_7a6d_825e, 0x9b0e_0aa2_2013_6c9b,
+    0xb208_a056_b297_b48d, 0xc41e_e784_53b1_eed8,
+];
+
+/// The program with a group's wait in a loop its lanes leave one after the other (`emit::with_own_turns`): the projected decals' tiles.
+const TURNS: u64 = 0x1f1f_bd86_759b_3da2;
+
+/// Whether the converter makes program `hash` otherwise than for the pack of the version before, beside the [`changed`] ones.
+fn anew(hash: u64) -> bool {
+    hash == TURNS || IDLE_READS.contains(&hash)
 }
 
 /// Whether program `hash` has a raw form: for Ray Reconstruction, which wants every ray of a frame as it is, the reflections' rays get numbers of
@@ -218,7 +239,7 @@ fn form(hash: u64, container: &[u8], raw: bool, behind_mesh: bool) -> Vec<Result
     };
     let translated = |quad: bool, rooted: bool| {
         let made = || if quad { emit::translate_quad_masked(container) } else { emit::translate(container) };
-        let bound = || emit::with_unknown_rows(behind_mesh, || bound(rooted, made));
+        let bound = || emit::with_idle_lds_reads(IDLE_READS.contains(&hash), || emit::with_unknown_rows(behind_mesh, || bound(rooted, made)));
         guarded(|| if raw && emit::has_raw_rays(hash) { emit::with_raw_rays(bound) } else { bound() }.map_err(|e| e.to_string()))
     };
     let whole = |stage| -> Result<Made, Missing> {
@@ -254,7 +275,8 @@ fn form(hash: u64, container: &[u8], raw: bool, behind_mesh: bool) -> Vec<Result
 fn plain(hash: u64, container: &[u8], usual: &Made) -> Result<Made, Missing> {
     let made = || {
         let native = guarded(|| native(container))?;
-        let host = guarded(|| emit::without_lean(|| bound(true, || emit::translate(container))).map_err(|e| e.to_string()))?;
+        let translate = || emit::with_idle_lds_reads(IDLE_READS.contains(&hash), || emit::translate(container));
+        let host = guarded(|| emit::without_lean(|| bound(true, translate)).map_err(|e| e.to_string()))?;
         if bindings::written(&host, &native, &[])? != usual.bindings {
             return Err("its plain form binds something else".to_owned());
         }
@@ -524,7 +546,7 @@ impl Before {
     /// Program `hash` as it stands there, if it is whole and would come out the same. `behind`: it is one that has [`changed`].
     fn has(&self, hash: u64, behind: bool) -> Option<Vec<Made>> {
         // (Ours are only copied: always as this version has them.)
-        let there = whole_of(|stage| self.list.get(&(hash, stage)).copied()).filter(|_| !ours::has(hash))?;
+        let there = whole_of(|stage| self.list.get(&(hash, stage)).copied()).filter(|_| !ours::has(hash) && !anew(hash))?;
         there.into_iter().map(|(stage, entry)| self.one(hash, stage, entry).filter(|m| !(behind && changed(m)))).collect()
     }
 
@@ -901,6 +923,8 @@ mod tests {
             bound(6, Stage::Vertex, false, b"damaged"),
             Made { bindings: b"another form".to_vec(), ..one(7, Stage::Mesh, b"unreadable") },
             bound(0x002e_93a6_cc2a_a355, Stage::Compute, false, b"ours, as it was"),
+            bound(TURNS, Stage::Compute, false, b"with a wait in its loop"),
+            bound(IDLE_READS[0], Stage::Compute, false, b"with a read outside its memory"),
         ];
         all.iter().for_each(|m| pack.put(m.hash, m).unwrap());
         pack.finish(&old).unwrap();
@@ -910,11 +934,11 @@ mod tests {
         std::fs::write(&old, bytes).unwrap();
         let taken = |behind| {
             let before = Before::open(&old).unwrap();
-            [1, 2, 3, 4, 5, 6, 7, 0x002e_93a6_cc2a_a355].map(|hash| before.has(hash, behind && matches!(hash, 2..=4 | 7)).map_or(0, |made| made.len()))
+            [1, 2, 3, 4, 5, 6, 7, 0x002e_93a6_cc2a_a355, TURNS, IDLE_READS[0]].map(|hash| before.has(hash, behind && matches!(hash, 2..=4 | 7)).map_or(0, |made| made.len()))
         };
-        assert_eq!(taken(true), [1, 0, 2, 0, 1, 0, 0, 0]);
+        assert_eq!(taken(true), [1, 0, 2, 0, 1, 0, 0, 0, 0, 0]);
         // Of another card's, or behind no mesh program: as they were.
-        assert_eq!(taken(false), [1, 2, 2, 0, 1, 0, 1, 0]);
+        assert_eq!(taken(false), [1, 2, 2, 0, 1, 0, 1, 0, 0, 0]);
         // Into the new pack, as they stood there; what is not there is made (here: of no container).
         let (next, out) = (at.0.join("next"), at.0.join("new.pack"));
         std::fs::create_dir_all(&next).unwrap();

@@ -69,7 +69,7 @@ fn the_tiles_come_from_the_list() {
     for line in [
         "cbuffer UserData : register(b0, space0) { uint4 ud[3]; };",
         "uint tbl_b(uint b) { return entry(ud[1].y, b < 0x40u ? b : b + 0x20u); }",
-        "Buffer<float4> tiles = ResourceDescriptorHeap[min(entry(ud[1].y, 0x40u), NULL_SLOT)];",
+        "Buffer<float4> tiles = V_TILES;",
         "uint slot = cbv_u(frame, 0xbcu) - 1u - (gid.x + ud[2].x);",
         "K = setup(lx, ly, uint3((origin & 0xffffu) >> 3u, origin >> 19u, 0u));",
         "bool selected = live && K.front == (ud[1].z == 0u);",

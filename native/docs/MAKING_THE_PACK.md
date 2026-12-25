@@ -131,6 +131,20 @@ stand behind a mesh program. Those are found as the joined pairs are: by the val
 Measured on the list of 104,000 pipelines: the rule finds the pixel program of every one of its 35,580 mesh pipelines that has one. With the change in every
 program that draws, 77,753 pipelines would have been the driver's to make again; so it is 19,520.
 
+**A wait in a loop (version 4 too).** A group of 64 is one wave on the console and two of 32 here; the halves tell each other what they need through
+group memory, with a wait of the whole group. Such a wait must not stand in a loop that lanes leave one after the other: those that left wait at the
+next one behind the loop, and each half reads what the other put down for something else. `1f1fbd86759b3da2`, which looks for the tiles projected
+decals lie in, had it in the loops that take one vertex buffer a round: where two meshes met in a tile, the tile lost its decals (squares of 8 x 8
+pixels without blood or stains). `own_turns` in the converter finds these loops, and each half asks its own lanes; no other program of the game has
+one. Nothing of it applies to Classic, which runs that program by hand.
+
+**Reads outside a group's memory (version 4 too).** The console leaves a part of a program out when no lane has work there. Here the lanes without
+work walk through it with the others, for they have to come to the waits behind it, and at a read of group memory their address is whatever their
+register last held. What they read is thrown away, but where they read it is outside the group's memory, and what a card does then is not laid down
+anywhere. The converter's own list (`by_hash/idle_lds_reads.rs`) sends such lanes to the first word instead; `IDLE_READS` in `darner-pack` has the 26
+programs that were missing there. One of them, the hair's shadows with "Ray-traced local shadows" raised, is where a card stopped for good. That this
+read was the cause has not been shown.
+
 **What a new version costs.** `make` takes the pack of the version before (`--before`), and only what has changed is converted; NVIDIA's cards alone have
 version 4, so no other player's pack is made again.
 

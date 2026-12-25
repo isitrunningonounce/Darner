@@ -1789,6 +1789,140 @@ mod gpu {
         }
     }
 
+    /// A read of group memory for one thread alone, with no skip around it, so that every lane comes to it: where the caller asks for it, the lanes
+    /// without work read at an address of their own no more, and only there.
+    #[test]
+    fn lanes_without_work_read_inside_the_groups_memory_where_asked() {
+        let mut body = vec![0x1A << 25 | 5 << 17 | (128 + 7), 0x1A << 25 | 6 << 17 | (128 + 2), vop1(0x001, 7, 128)];
+        body.extend(own_write(0));
+        body.extend([v_cmp_eq_v0(3), s_and_saveexec_vcc64(20), READ_ANOTHERS[0], READ_ANOTHERS[1], USE_READ, s_or_exec64(20)]);
+        body.extend(MASK_AS_A_NUMBER);
+        let build = || {
+            let was = lower::TEST_HOST_WAVE32.replace(Some(true));
+            let shader = build_cs_full(&body, false, [64, 1, 1], true, false, 16, None, |_| {});
+            lower::TEST_HOST_WAVE32.set(was);
+            shader.dxil
+        };
+        let usual = build();
+        assert!(lower::with_idle_lds_reads(false, &build) == usual);
+        assert!(lower::with_idle_lds_reads(true, &build) != usual);
+        assert!(build() == usual, "it stayed on");
+    }
+
+    /// The group barriers added for the exchanges of `body` in a group that is one console wave64, on a host of 32-lane waves; `turns`: with
+    /// `lower::with_own_turns`. Behind `body` a mask is read as a number: without such a read the halves have nothing to say to each other, and no
+    /// program is cut in two that way.
+    fn exchanges(body: &[u32], turns: bool) -> u32 {
+        let mut body = body.to_vec();
+        body.extend(MASK_AS_A_NUMBER);
+        let build = || build_cs_full(&body, false, [64, 1, 1], true, false, 0, None, |_| {});
+        let was = lower::TEST_HOST_WAVE32.replace(Some(true));
+        lower::TEST_MEETINGS.set(0);
+        if turns { lower::with_own_turns(build) } else { build() };
+        lower::TEST_HOST_WAVE32.set(was);
+        lower::TEST_MEETINGS.get()
+    }
+
+    /// The lanes whose `v4` is their `v5`, both words of the mask in one, in `v0`.
+    const MASK_AS_A_NUMBER: [u32; 4] = [
+        0x7C00_0000 | 0xC2 << 17 | 5 << 9 | (256 + 4), // v_cmp_eq_u32 vcc, v4, v5
+        sop2(0x0F, 24, VCC_LO, EXEC_LO),               // s_and_b64 s[24:25], vcc, exec
+        sop2(0x0E, 24, 24, 25),                        // s_and_b32 s24, s24, s25
+        vop1(0x001, 0, sgpr(24)),                      // v_mov_b32 v0, s24
+    ];
+
+    /// A loop whose lanes take turns by the value in `v5` (the thread's id, its lowest bit alone): the first lane's is compared with `v<with>`,
+    /// and the lanes that hold it add it to `v4` and leave. `at_once`: compared by an instruction that sets EXEC itself, as the game's compiler
+    /// has it where nothing else decides who leaves.
+    fn turns_by_v5(with: u32, at_once: bool) -> Vec<u32> {
+        if at_once {
+            return vec![
+                vop2(0x1B, 5, 129, 0),                            // v_and_b32 v5, 1, v0
+                vop1(0x001, 6, vgpr(0)),                          // v_mov_b32 v6, v0
+                0xBE80_0000 | 26 << 16 | 0x04 << 8 | EXEC_LO,     // s_mov_b64 s[26:27], exec
+                0xBE80_0000 | 28 << 16 | 0x04 << 8 | EXEC_LO,     // s_mov_b64 s[28:29], exec
+                vop1(V_READFIRSTLANE_B32, 22, vgpr(5)),           // the loop: v_readfirstlane_b32 s22, v5
+                0x7C00_0000 | 0xD2 << 17 | with << 9 | 22,        // v_cmpx_eq_u32 s22, v<with>
+                vop2(V_ADD_NC_U32, 4, 22, 4),                     // v_add_nc_u32 v4, s22, v4
+                0xBE80_0000 | 28 << 16 | 0x3A << 8 | 28,          // s_andn2_wrexec_b64 s[28:29], s[28:29]
+                0xBF80_0000 | 9 << 16 | (-5i32 as u32 & 0xFFFF),  // s_cbranch_execnz the loop
+                0xBE80_0000 | EXEC_LO << 16 | 0x04 << 8 | 26,     // s_mov_b64 exec, s[26:27]
+                vop1(0x001, 0, vgpr(4)),                          // v_mov_b32 v0, v4
+            ];
+        }
+        vec![
+            vop2(0x1B, 5, 129, 0),                                    // v_and_b32 v5, 1, v0
+            vop1(0x001, 6, vgpr(0)),                                  // v_mov_b32 v6, v0
+            0xBE80_0000 | 26 << 16 | 0x04 << 8 | EXEC_LO,             // s_mov_b64 s[26:27], exec
+            vop1(V_READFIRSTLANE_B32, 22, vgpr(5)),                   // the loop: v_readfirstlane_b32 s22, v5
+            0x7C00_0000 | 0xC2 << 17 | with << 9 | 22,                // v_cmp_eq_u32 vcc, s22, v<with>
+            s_and_saveexec_vcc64(20),                                 // s_and_saveexec_b64 s[20:21], vcc
+            vop2(V_ADD_NC_U32, 4, 22, 4),                             // v_add_nc_u32 v4, s22, v4
+            sop2(0x13, EXEC_LO, EXEC_LO, 20),                         // s_xor_b64 exec, exec, s[20:21]
+            0xBF80_0000 | 9 << 16 | (-6i32 as u32 & 0xFFFF),          // s_cbranch_execnz the loop
+            0xBE80_0000 | EXEC_LO << 16 | 0x04 << 8 | 26,             // s_mov_b64 exec, s[26:27]
+            vop1(0x001, 0, vgpr(4)),                                  // v_mov_b32 v0, v4
+        ]
+    }
+
+    /// Lanes leave such a loop one after the other, so no meeting of the group may stand in it: with two values in the group, those that left
+    /// would wait at another barrier than those still in it. Each half takes the first lane of its own; the exchange stays where the comparison is
+    /// not with the lane's own value, and without `with_own_turns` every program is as it was.
+    #[test]
+    fn lanes_that_take_turns_in_a_loop_ask_their_own_half() {
+        for at_once in [false, true] {
+            let body = |with| turns_by_v5(with, at_once);
+            let without = body(5)[..3].iter().chain(&body(5)[9..]).copied().collect::<Vec<_>>();
+            let straight = exchanges(&without, true);
+            let loops = exchanges(&body(5), false);
+            assert!(loops > straight, "{loops} with the loop, {straight} without it (at once: {at_once})");
+            assert_eq!(exchanges(&body(5), true), straight, "at once: {at_once}");
+            assert_eq!(exchanges(&body(6), true), exchanges(&body(6), false), "at once: {at_once}");
+            assert!(exchanges(&body(6), true) > straight, "at once: {at_once}");
+        }
+    }
+
+    /// 64 threads in the loop of [`turns_by_v5`], whose first 32 hold the values 0 and 1 and whose others 2 and 3, on the card where its waves can
+    /// have 32 lanes: which lanes of the console's wave came out of it with their own value, both words of the mask in one. That mask is
+    /// exchanged between the halves behind the loop.
+    fn came_out_right(turns: bool, at_once: bool) -> Option<u32> {
+        let mut body = turns_by_v5(5, at_once);
+        body[0] = vop2(0x16, 5, 132, 0); // v_lshrrev_b32 v5, 4, v0
+        body.pop();
+        body.extend(MASK_AS_A_NUMBER);
+        let build = || build_cs_full(&body, false, [64, 1, 1], true, false, 0, None, |_| {});
+        let was = lower::TEST_HOST_WAVE32.replace(Some(true));
+        let shader = if turns { lower::with_own_turns(build) } else { build() };
+        lower::TEST_HOST_WAVE32.set(was);
+        let _one = super::super::host::GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let host = device(false).map_err(|e| eprintln!("no SM 6.6 card ({e}); skipped")).ok()?;
+        let mut lanes = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();
+        // SAFETY: a live device and the structure this feature fills.
+        unsafe { host.device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, (&raw mut lanes).cast(), size_of_val(&lanes) as u32) }.expect("options");
+        if !(lanes.WaveLaneCountMin..=lanes.WaveLaneCountMax).contains(&32) {
+            eprintln!("no waves of 32 lanes; skipped");
+            return None;
+        }
+        // (`v4` begins as the last of them.)
+        Some(run(&host, &shader, &[[0; 4]], None).expect("a run")[0])
+    }
+
+    #[test]
+    fn halves_that_go_round_a_different_number_of_times_agree_behind_the_loop() {
+        for at_once in [false, true] {
+            assert!(matches!(came_out_right(true, at_once), None | Some(u32::MAX)), "at once: {at_once}");
+        }
+    }
+
+    /// What it was like, for whoever wants to see it: the group's waits in the loop are undefined then, so nothing is promised.
+    #[test]
+    #[ignore = "shows what a card makes of the undefined form"]
+    fn halves_that_meet_in_such_a_loop_read_each_others_leftovers() {
+        for at_once in [false, true] {
+            eprintln!("lanes that came out right: {:#010x?} (at once: {at_once})", came_out_right(false, at_once));
+        }
+    }
+
     /// [`per_lane_skip`]: the descriptor phi joins the skip's edge and the region's. On the
     /// console the region's scalar load runs once for the wave; the lowering asks for the skip
     /// to be the wave's, the retry takes that one branch wave-wide, and the joined descriptor

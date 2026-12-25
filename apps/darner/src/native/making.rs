@@ -51,7 +51,8 @@ pub(super) struct Step {
 /// The files the native program cannot do without, in the order they are made.
 pub(super) const STEPS: [Step; 1] = [
     // (3: shorter programs, and on NVIDIA's cards views bound by the root signature in the programs that opened the heap for each. 4, there: a
-    // table's constants at rows the driver does not know, in the pixel programs behind mesh programs; every other is taken from 3's file.)
+    // table's constants at rows the driver does not know, in the pixel programs behind mesh programs, and twenty-seven compute programs, one for
+    // the squares without stains, the others for reads outside a group's memory; every other is taken from 3's file.)
     Step { file: "render.pack", tag: b"HUSTLER2", version: 3, nvidia: 4, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
 ];
 
