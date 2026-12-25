@@ -396,6 +396,8 @@ pub(crate) fn helper() -> Option<i32> {
     let came = match (&*what, &given[..]) {
         ("native-card", []) => {
             crate::agility::choose();
+            // (As the native program does before its device, or a card would be sent away here that has them there.)
+            crate::agility::ask_for_upload_heaps();
             println!("{}", card::look());
             Ok(0)
         }

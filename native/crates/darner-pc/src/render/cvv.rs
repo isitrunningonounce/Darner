@@ -5,6 +5,8 @@
 //! (`NvAPI_D3D12_QueryCpuVisibleVidmem`). It is asked if the player says so (`nvapi_cvv = on`), and only where Windows has none: without either there
 //! is no renderer. With Resizable BAR off a card shows up to 256 MiB, which is not enough. From Darner's `nvapi.rs` (GPL-3.0-or-later).
 //!
+//! Before 24H2 Windows can have them too, where its developer mode is on, if it is asked before the first device ([`ask_windows`]).
+//!
 //! `DARNER_PC_RENDER_GPU_UPLOAD=0` does as if Windows had none, to try this on a card that has both.
 use std::ffi::c_void;
 use std::sync::OnceLock;
@@ -42,6 +44,34 @@ static MAKES: OnceLock<CreateHeap> = OnceLock::new();
 /// What the setting says. Before the card is chosen.
 pub(crate) fn ask(on: bool) {
     ASKED.store(on, Relaxed);
+}
+
+/// The first build of Windows that has such heaps without being asked: 11 24H2.
+const WITHOUT_ASKING: u32 = 26100;
+/// `D3D12GPUUploadHeapsOnUnsupportedOS`, of the runtimes from 1.615 on.
+const ON_OLDER_WINDOWS: GUID = GUID::from_u128(0x45dc51f3_767f_4588_b206_0baa2b16fbae);
+
+/// Whether Windows has to be asked for them. (Wine's Direct3D has nothing to ask.)
+fn has_to_be_asked(build: Option<u32>, wine: bool) -> bool {
+    !wine && build.is_some_and(|b| b < WITHOUT_ASKING)
+}
+
+/// Asks a Windows older than 11 24H2 for such heaps, once, before the first device. It gives them if its developer mode is on, and refuses
+/// otherwise, which changes nothing. As Darner's own renderer does (`apps/darner`'s `agility.rs`, after SergeAx's PR #859).
+pub(super) fn ask_windows() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let build = crate::panels::windows_build();
+        if !has_to_be_asked(build, crate::panels::on_wine()) {
+            return;
+        }
+        let build = build.unwrap_or(0);
+        // SAFETY: one feature, which takes no settings, before any device.
+        match unsafe { D3D12EnableExperimentalFeatures(1, &ON_OLDER_WINDOWS, None, None) } {
+            Ok(()) => tracing::info!("PC renderer: Windows (build {build}) is asked for memory of the card the processor writes in place"),
+            Err(e) => tracing::info!("PC renderer: Windows (build {build}) gives no memory of the card the processor writes in place: its developer mode is off ({:#010x})", e.code().0),
+        }
+    });
 }
 
 /// What Windows says of such heaps on this card.
@@ -154,6 +184,13 @@ pub(super) fn heap(device: &ID3D12Device, desc: &D3D12_HEAP_DESC) -> Result<ID3D
 mod tests {
     use super::super::testgpu::Gpu;
     use super::*;
+
+    #[test]
+    fn only_a_windows_before_24h2_has_to_be_asked() {
+        for (build, wine, ask) in [(Some(19045), false, true), (Some(22631), false, true), (Some(26099), false, true), (Some(26100), false, false), (Some(26300), false, false), (Some(19045), true, false), (None, false, false)] {
+            assert_eq!(has_to_be_asked(build, wine), ask, "{build:?} {wine}");
+        }
+    }
 
     #[test]
     fn as_much_as_without_resizable_bar_is_too_little() {

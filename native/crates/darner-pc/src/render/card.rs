@@ -310,6 +310,7 @@ fn device_of(card: &IDXGIAdapter1) -> Result<ID3D12Device, String> {
 /// Makes the device of the first card that can do all it takes. An error says what each card lacks. Call once.
 pub(super) fn make() -> Result<(), String> {
     watched();
+    cvv::ask_windows();
     let mut refused = Vec::new();
     for (card, said) in in_turn()? {
         let name = name_of(&said);

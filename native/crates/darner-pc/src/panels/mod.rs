@@ -7,7 +7,7 @@ mod awards_glyphs;
 pub(crate) mod building;
 mod f1;
 pub(crate) use f1::set_by_rows;
-pub(crate) use f1::base::rig::on_wine;
+pub(crate) use f1::base::rig::{on_wine, windows_build};
 mod figures;
 mod limits;
 mod load;
