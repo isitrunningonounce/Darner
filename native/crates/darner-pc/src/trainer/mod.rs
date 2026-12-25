@@ -1314,6 +1314,12 @@ fn cutscene_can_be_asked() -> bool {
     }
 }
 
+/// Whether a cutscene plays, asked only while the title can answer. Every question about it goes through here: asked while the world loads
+/// it ends the game.
+pub(super) fn cutscene_now() -> bool {
+    cutscene_can_be_asked() && truthy(call(N::IsCutscenePlaying, &[]))
+}
+
 /// The look, on the script thread, as `call` needs.
 fn cutscene_poll() {
     if !CUTSCENES_WATCHED.load(Ordering::Relaxed) {
@@ -1330,7 +1336,7 @@ fn cutscene_poll() {
     }
     // (Before the world is there the title's function reads through a pointer it does not have yet, and the game ends.)
     let there = crate::render::frames::world_drawn() && call(N::PlayerPedId, &[]).is_some_and(|p| [p[0], p[1]] != [0, 0]);
-    CUTSCENE.store(there && cutscene_can_be_asked() && truthy(call(N::IsCutscenePlaying, &[])), Ordering::Relaxed);
+    CUTSCENE.store(there && cutscene_now(), Ordering::Relaxed);
 }
 
 /// Game controls held by keys (`gameinput::mouse::actions`): the input poll's

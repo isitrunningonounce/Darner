@@ -1276,6 +1276,12 @@ fn cutscene_can_be_asked() -> bool {
     }
 }
 
+/// Whether a cutscene plays, asked only while the title can answer. Every question about it goes through here: asked while the world loads
+/// it ends the game.
+pub(super) fn cutscene_now() -> bool {
+    cutscene_can_be_asked() && truthy(call(N::IsCutscenePlaying, &[]))
+}
+
 /// `DARNER_CUTSCENE_GATE`: tells frame generation whether a cutscene plays, four
 /// times a second (on the script thread, as `call` needs).
 fn cutscene_poll() {
@@ -1293,7 +1299,7 @@ fn cutscene_poll() {
     }
     // (Before the player is there the title's function reads through a pointer it does not have yet, and the game ends.)
     let there = call(N::PlayerPedId, &[]).is_some_and(|p| [p[0], p[1]] != [0, 0]);
-    let playing = there && cutscene_can_be_asked() && call(N::IsCutscenePlaying, &[]).is_some_and(|r| r[0] & 0xff != 0);
+    let playing = there && cutscene_now();
     darner_gpu::moviegate::set_cutscene(playing);
 }
 

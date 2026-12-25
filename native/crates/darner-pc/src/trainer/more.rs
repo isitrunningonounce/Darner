@@ -430,7 +430,7 @@ fn strength(s: &mut State, c: &Ctx) {
 
 /// Skip cutscenes: the skip input held while a cutscene plays (2 s of every 2.5).
 fn skip_cutscene(s: &mut State, now: Instant) {
-    if !yes(N::IsCutscenePlaying, &[]) {
+    if !super::cutscene_now() {
         s.cutscene_since = None;
         return;
     }
@@ -786,7 +786,7 @@ fn switch_character(c: &Ctx) -> &'static str {
     if yes(N::IsPlayerSwitchInProgress, &[]) || yes(N::CharacterIsSwitching, &[]) {
         return "trainer.done.switching";
     }
-    if yes(N::IsCutscenePlaying, &[]) || yes(N::IsScreenFadedOut, &[]) || MISSION_GPS_SLOTS.iter().any(|&s| yes(N::HasRouteInGpsSlot, &[s])) {
+    if super::cutscene_now() || yes(N::IsScreenFadedOut, &[]) || MISSION_GPS_SLOTS.iter().any(|&s| yes(N::HasRouteInGpsSlot, &[s])) {
         return "trainer.done.not_now";
     }
     if c.veh.is_some() {
