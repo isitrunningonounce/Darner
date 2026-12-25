@@ -30,6 +30,7 @@ use super::fast::Map;
 use super::files_card::{Card, Done, Job, Made, Tex, Upload, Worker};
 use super::files_tiles::{self as tiles, Key, Read, Rows};
 use super::handles::{self, Content, CpuImage, HANDLE, Kind, Loaded, Range};
+use super::promise;
 
 /// Whether the engine has a handle where it had an address.
 pub(crate) use super::handles::is_handle;
@@ -1185,7 +1186,7 @@ impl Files {
         }
     }
 
-    /// Textures nobody shows go when the card has no room for them.
+    /// Textures nobody shows go when the card has no room for them, or Windows hardly any memory left to promise: what lies on the card counts there too.
     fn trim(&self) {
         let budget = self.card.budget();
         let (_, spare) = self.card.memory();
@@ -1197,6 +1198,7 @@ impl Files {
             let others = used.saturating_sub(spare + kept);
             budget.saturating_sub(RESERVE).saturating_sub(others).saturating_sub(beside)
         });
+        let most = most.min(promise::may_stay(kept, spare));
         let gone = books.store.trim(most);
         self.counts.trimmed.fetch_add(gone, Relaxed);
     }

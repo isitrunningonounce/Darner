@@ -94,6 +94,7 @@ pub(crate) mod places;
 mod prepare;
 pub(crate) mod refresh;
 pub(crate) mod programs;
+pub(crate) mod promise;
 pub(crate) mod rays;
 pub(crate) mod read_back;
 pub(crate) mod recorder;

@@ -78,7 +78,7 @@ pub(crate) fn room_for_programs(bytes: u32) {
 /// Some seconds of play: how long each of their frames took (milliseconds), how long all of them, how many draws they had; and of the card's memory
 /// what is in use, how much there is, and what lies beside it (bytes).
 pub(crate) fn figures(times: &mut [f32], all: Duration, draws: u64, memory: Option<[u64; 3]>) {
-    for line in rate(times, all, draws).into_iter().flatten().chain(memory.map(in_use)) {
+    for line in rate(times, all, draws).into_iter().flatten().chain(memory.map(in_use)).chain(crate::render::promise::line()) {
         tracing::info!(target: NAME, "{line}");
     }
 }

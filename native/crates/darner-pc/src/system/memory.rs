@@ -7,9 +7,9 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Mutex, OnceLock, PoisonError, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::S_OK;
+use windows::Win32::Foundation::{ERROR_COMMITMENT_LIMIT, GetLastError, S_OK};
 use windows::Win32::System::Memory::{
     MEM_ADDRESS_REQUIREMENTS, MEM_COMMIT, MEM_DECOMMIT, MEM_EXTENDED_PARAMETER, MEM_RESERVE,
     MemExtendedParameterAddressRequirements, PAGE_NOACCESS, PAGE_READWRITE, VIRTUAL_ALLOCATION_TYPE, VirtualAlloc, VirtualAlloc2, VirtualFree,
@@ -18,6 +18,7 @@ use windows::core::HRESULT;
 
 use super::imports::Ours;
 use super::pieces;
+use crate::render::promise;
 use crate::render::slow::{self, On};
 
 pub(super) const PAGE: usize = 64 << 10;
@@ -50,16 +51,53 @@ pub(super) fn range(bytes: usize, align: usize, memory: bool) -> Option<usize> {
     addresses(bytes, align, if memory { MEM_RESERVE | MEM_COMMIT } else { MEM_RESERVE })
 }
 
-/// Memory behind whole pages of a range; what is there stays as it is.
+/// Memory behind whole pages of a range; what is there stays as it is. If Windows has none left, it is asked again for a while: it makes the page file
+/// larger meanwhile, and textures that are only kept on the card go ([`promise`]).
 pub(super) fn commit(at: usize, bytes: usize) -> bool {
     let began = Instant::now();
     // SAFETY: pages of a range of ours ([`range`]).
-    let done = !unsafe { VirtualAlloc(Some(at as *const c_void), bytes, MEM_COMMIT, PAGE_READWRITE) }.is_null();
+    let done = again(|| !unsafe { VirtualAlloc(Some(at as *const c_void), bytes, MEM_COMMIT, PAGE_READWRITE) }.is_null(), || {
+        // SAFETY: the thread's own last error.
+        unsafe { GetLastError() == ERROR_COMMITMENT_LIMIT }
+    });
     if !done {
         tracing::error!("memory: Windows gave none for {bytes:#x} bytes at {at:#x}: {}", windows::core::Error::from_thread());
     }
     slow::spent(On::Memory, began.elapsed());
     done
+}
+
+/// Does what `gets` memory again and again while there is `none` left, for [`PATIENCE`] at the most. Where that was in vain, nobody waits like that for
+/// some seconds: the game would stand still.
+fn again(mut gets: impl FnMut() -> bool, none: impl Fn() -> bool) -> bool {
+    const PATIENCE: Duration = Duration::from_secs(2);
+    const PAUSE: Duration = Duration::from_millis(50);
+    const REST: Duration = Duration::from_secs(20);
+    static VAIN: Mutex<Option<Instant>> = Mutex::new(None);
+    if gets() {
+        return true;
+    }
+    if !none() {
+        return false;
+    }
+    promise::refused();
+    if VAIN.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|last| last.elapsed() < REST) {
+        return false;
+    }
+    let began = Instant::now();
+    while began.elapsed() < PATIENCE {
+        std::thread::sleep(PAUSE);
+        if gets() {
+            tracing::warn!("memory: Windows had none left for {} ms", began.elapsed().as_millis());
+            return true;
+        }
+        if !none() {
+            return false;
+        }
+    }
+    *VAIN.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    // (What follows says why, by the last error.)
+    gets()
 }
 
 /// Gives it back, and what was in it is gone.
@@ -416,6 +454,30 @@ mod tests {
         // SAFETY: asks about an address, into a place of ours.
         unsafe { VirtualQuery(Some(at as *const c_void), &mut what, size_of_val(&what)) };
         what.State == MEM_COMMIT && what.Protect == PAGE_READWRITE
+    }
+
+    #[test]
+    fn memory_is_asked_for_again_while_windows_has_none() {
+        let mut asked = 0;
+        let mut at_the = |n: u32| {
+            asked += 1;
+            asked >= n
+        };
+        assert!(again(|| at_the(4), || true), "it came the fourth time");
+        assert_eq!(asked, 4);
+        // Refused for another reason: at once, and once.
+        let mut asked = 0;
+        let mut never = || {
+            asked += 1;
+            false
+        };
+        assert!(!again(&mut never, || false));
+        // In vain: for a while the first time, and not at all right after that.
+        let began = Instant::now();
+        assert!(!again(&mut never, || true) && began.elapsed() >= Duration::from_secs(2));
+        let began = Instant::now();
+        assert!(!again(&mut never, || true) && began.elapsed() < Duration::from_secs(1));
+        assert!(asked > 3);
     }
 
     #[test]
