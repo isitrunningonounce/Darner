@@ -1394,6 +1394,10 @@ pub(super) fn search_input(s: &mut State, pressed: &[u8]) -> bool {
 /// they open as soon as the Ray tracing row is set OFF.
 fn waiting(s: &State, i: usize) -> Option<&'static str> {
     let key = super::extra::STARTS[i].key;
+    if key == "aspect_ratio" {
+        let size = opt_of(s, "resolution").and_then(value_of).map(crate::panels::f1::base::game::settings::size_of);
+        return shape_note(size, super::menu::series_s(s), super::extra::current(s, i));
+    }
     if super::base::ready::start(key) {
         return None;
     }
@@ -1407,6 +1411,25 @@ fn waiting(s: &State, i: usize) -> Option<&'static str> {
     super::extra::not_in_build(key)
         .or_else(|| super::lighting::locked_note(key))
         .or_else(|| super::lighting::rays_note(s, key))
+}
+
+/// The note of the Aspect ratio row where it does nothing: the start gives another shape to a chosen 2560x1440 only, and not
+/// with the smaller console's settings (`crate::settings`). A row that has another shape stays open, to be put back.
+fn shape_note(chosen: Option<(u32, u32)>, small: bool, at: usize) -> Option<&'static str> {
+    (at == 0 && (small || chosen != Some((2560, 1440)))).then_some(if small {
+        "Works with the Series X settings only (Console)."
+    } else {
+        "Works with Resolution 2560x1440 only. At any other Resolution, that one is the shape: leave this on 16:9."
+    })
+}
+
+#[test]
+fn another_shape_is_offered_where_the_start_makes_one() {
+    assert_eq!(shape_note(Some((2560, 1440)), false, 0), None);
+    assert!(shape_note(Some((3840, 1600)), false, 0).is_some());
+    assert!(shape_note(None, false, 0).is_some());
+    assert!(shape_note(Some((2560, 1440)), true, 0).is_some());
+    assert_eq!(shape_note(Some((3840, 1600)), false, 2), None, "a shape kept from before can be put back");
 }
 
 /// Darner's Tools rows by their `LAYOUT` keys.
