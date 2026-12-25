@@ -124,7 +124,7 @@ fn snapshot(s: &State) -> Snapshot {
         }
     }
     for (i, o) in extra::STARTS.iter().enumerate() {
-        if o.store == extra::Store::Menu && !extra::fixed(i) && o.key != "graphics_preset" {
+        if o.store == extra::Store::Menu && !extra::fixed(i) {
             out.push((Item::Start(i), extra::current(s, i)));
         }
     }

@@ -673,15 +673,6 @@ pub(super) const STARTS: &[Start] = &[
         values: &[("game", "look.start.weather.game"), ("rain", "look.start.weather.rain"), ("classic", "look.start.weather.varied")],
         first: Some("DARNER_WEATHER"),
     },
-    Start {
-        key: "graphics_preset",
-        store: Store::Menu,
-        values: &[
-            ("performance", "menu.choice.performance"),
-            ("restore", "look.preset.performance.restore"),
-        ],
-        first: None,
-    },
     // Darner's F1 > Advanced (for tests), in its order; `super::advanced` says
     // which work in this build and which wait for their feature (dimmed).
     // The add-ons the player owns on their console (`xstore`): off by default.
@@ -770,9 +761,6 @@ pub fn start_rows() -> Vec<StartRow> {
 
 /// The index of a start option's value as kept (0, the default, when not kept).
 pub(super) fn current(s: &State, i: usize) -> usize {
-    if STARTS[i].key == "graphics_preset" {
-        return usize::from(performance_backup_available(s));
-    }
     let o = &STARTS[i];
     if o.key == "panel_shown" {
         // (What shows now: F9 changes it too.)
@@ -1306,93 +1294,6 @@ pub(super) fn alt_enter_switched(s: &mut State, borderless: bool) {
     }
     menu::set_value(s, o.key, (to != 0).then_some(o.values[to].0));
     tracing::info!("settings       Alt+Enter: display_mode -> {} (kept for the next start)", name(o.values[to].1));
-}
-
-const PERFORMANCE_SETTINGS: &[(&str, &str)] = &[
-    ("upscaler_mode", "ultra performance"),
-    ("texture_detail", "2 levels down"),
-];
-const PERFORMANCE_BACKUP_MARKER: &str = "performance_preset_backup";
-
-fn performance_backup_key(key: &str) -> String {
-    format!("{PERFORMANCE_BACKUP_MARKER}_{key}")
-}
-
-pub(super) fn performance_backup_available(s: &State) -> bool {
-    menu::value(s, PERFORMANCE_BACKUP_MARKER).as_deref() == Some("1")
-}
-
-/// Apply only the two graphics options with a documented, direct performance
-/// trade-off. Save their previous values in menu_style.ini for later restore.
-pub(super) fn apply_performance_preset(s: &mut State) {
-    let had_backup = performance_backup_available(s);
-    let targets: Vec<(usize, &str, super::Pick)> = PERFORMANCE_SETTINGS
-        .iter()
-        .filter_map(|&(key, value)| {
-            let index = s.opts.iter().position(|o| o.def.key == key)?;
-            let opt = &s.opts[index];
-            if opt.env.is_some() {
-                return None;
-            }
-            Some((index, key, super::parse(opt.def, value)?))
-        })
-        .collect();
-
-    if targets.is_empty() {
-        s.menu.note = Some(crate::panels::f1::base::core::i18n::text("look.preset.performance.fixed").to_owned());
-        return;
-    }
-
-    if !had_backup {
-        for &(index, key, _) in &targets {
-            let opt = &s.opts[index];
-            let previous = opt.wanted.map_or_else(
-                || "default".to_owned(),
-                |i| opt.def.choices[i].text.to_owned(),
-            );
-            menu::set_value(s, &performance_backup_key(key), Some(&previous));
-        }
-        menu::set_value(s, PERFORMANCE_BACKUP_MARKER, Some("1"));
-    }
-
-    for (index, _, value) in targets {
-        menu::change(s, index, value);
-    }
-    s.menu.note = Some(crate::panels::f1::base::core::i18n::text("look.preset.performance.applied").to_owned());
-}
-
-/// Restore the exact values captured before the first preset application.
-pub(super) fn restore_performance_preset(s: &mut State) {
-    if !performance_backup_available(s) {
-        s.menu.note = Some(crate::panels::f1::base::core::i18n::text("look.preset.performance.no_backup").to_owned());
-        return;
-    }
-
-    let previous: Vec<(usize, super::Pick)> = PERFORMANCE_SETTINGS
-        .iter()
-        .filter_map(|&(key, _)| {
-            let value = menu::value(s, &performance_backup_key(key))?;
-            let index = s.opts.iter().position(|o| o.def.key == key)?;
-            Some((index, super::parse(s.opts[index].def, &value)?))
-        })
-        .collect();
-
-    for (index, value) in previous {
-        menu::change(s, index, value);
-    }
-    for &(key, _) in PERFORMANCE_SETTINGS {
-        menu::set_value(s, &performance_backup_key(key), None);
-    }
-    menu::set_value(s, PERFORMANCE_BACKUP_MARKER, None);
-    s.menu.note = Some(crate::panels::f1::base::core::i18n::text("look.preset.performance.restored").to_owned());
-}
-
-pub(super) fn toggle_performance_preset(s: &mut State) {
-    if performance_backup_available(s) {
-        restore_performance_preset(s);
-    } else {
-        apply_performance_preset(s);
-    }
 }
 
 // ---------------------------------------------------------------- restart

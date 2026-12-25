@@ -247,13 +247,12 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     // generation, display and info, stats panel, controls, tools.
     (
         "look.tab.picture",
-        // Darner's Picture rows in Darner's order (`super::picture`): PRESETS (the
-        // base's reversible performance preset beside it), RESOLUTION, CONSOLE, ASPECT
+        // Darner's Picture rows in Darner's order (`super::picture`): PRESETS, RESOLUTION, CONSOLE, ASPECT
         // RATIO, DLSS, FRAME RATE CAP, REFLEX, GPU, DLSS MODEL, SHARPEN AMOUNT,
         // SHARPENER, TEXTURE LOD BIAS; the base's own beside the Darner row
         // nearest them.
         &[
-            ("look.section.presets", &["+picture_preset", "+graphics_preset"]),
+            ("look.section.presets", &["+picture_preset"]),
             (
                 "look.section.output",
                 &["resolution", "*console", "+aspect_ratio", "+supersampling", "+stretch", "+pause_bars", "+cutscene_bars", "upscaler", "upscaler_mode", "scaling_mode", "frame_rate", "reflex", "frame_warp", "frame_warp_reach", "+adapter"],
@@ -1195,7 +1194,7 @@ fn tabs(s: &State) -> Vec<Tab> {
                         "upscaler_sharpening"|"texture_detail"|"motion_blur"|"exposure"|"color_temperature"|"gamma"|"reflection_quality"|"scaling_mode")
                         && !unused(s,&s.opts[o]),
                     Item::Start(n)=>matches!(super::extra::STARTS[n].key,
-                        "picture_preset"|"graphics_preset"|"aspect_ratio"|"ray_tracing"|"ray_reconstruction"|"sharpener"|"shadow_lift"
+                        "picture_preset"|"aspect_ratio"|"ray_tracing"|"ray_reconstruction"|"sharpener"|"shadow_lift"
                         // The menu's own layout: never only in Expert, or a column with its
                         // switch out of reach leaves no way back (anth_iv, 12-17).
                         |"menu_layout"|"menu_graphs"
@@ -2718,15 +2717,6 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                     }
                 }
             }
-            Some(&Item::Start(i)) if super::extra::STARTS[i].key == "graphics_preset" => {
-                if act & CONFIRM != 0 {
-                    super::extra::toggle_performance_preset(s);
-                } else if act & RIGHT != 0 {
-                    super::extra::apply_performance_preset(s);
-                } else if act & (RESET | LEFT) != 0 {
-                    super::extra::restore_performance_preset(s);
-                }
-            }
             Some(&Item::Start(i)) if super::picture::is_preset(i) => {
                 if act & RESET != 0 {
                     super::picture::reset_preset(s);
@@ -3516,7 +3506,6 @@ fn view(s: &State) -> View {
             let mut notes = if super::picture::live(o.key) || matches!(
                 o.key,
                 "display_mode"
-                    | "graphics_preset"
                     | "ds_trigger_strength"
                     | "ds_trigger_strength_left"
                     | "ds_trigger_strength_right"

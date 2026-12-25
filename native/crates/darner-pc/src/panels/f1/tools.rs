@@ -337,7 +337,7 @@ pub(super) fn reset_all(s: &mut State) {
         }
     }
     for (i, start) in super::extra::STARTS.iter().enumerate() {
-        if matches!(start.key, "graphics_preset" | "panel_shown") || super::extra::fixed(i) {
+        if start.key == "panel_shown" || super::extra::fixed(i) {
             continue;
         }
         let default = if start.key == "panel_scale" { start.values.iter().position(|(v, _)| *v == "100").unwrap_or(0) } else { 0 };

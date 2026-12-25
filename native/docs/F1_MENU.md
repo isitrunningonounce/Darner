@@ -32,7 +32,6 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Row | Setting key | Native program |
 | --- | --- | --- |
 | Presets | menu `picture_preset` | nat-menu |
-| Performance preset | menu `graphics_preset` | nat-menu |
 
 ### Output
 
