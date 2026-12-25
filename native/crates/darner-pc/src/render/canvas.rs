@@ -19,6 +19,11 @@ pub(crate) fn set_stretch(on: bool) {
     STRETCHES.store(on, Relaxed);
 }
 
+/// The window may have any shape: the picture takes all of it.
+pub(crate) fn stretches() -> bool {
+    STRETCHES.load(Relaxed)
+}
+
 pub(crate) fn set_pause_bars(on: bool) {
     PAUSE_BARS.store(on, Relaxed);
 }

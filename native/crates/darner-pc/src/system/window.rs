@@ -122,6 +122,40 @@ fn place(picture: [i32; 2], work: &RECT, frame: [i32; 2]) -> RECT {
     RECT { left, top, right: left + w, bottom: top + h }
 }
 
+/// The place `to` that somebody pulls the window to by its `edge` (`WMSZ_`), with the inside in the shape of the pictures: black beside them is
+/// for nobody, and Streamline makes no pictures where there is some.
+fn in_shape(to: &RECT, edge: u32, picture: [i32; 2], frame: [i32; 2]) -> RECT {
+    let [w, h] = picture.map(|n| i64::from(n.max(1)));
+    let [across, down] = [size(to)[0] - frame[0], size(to)[1] - frame[1]].map(|n| i64::from(n.max(1)));
+    // (An edge says one of the two; a corner takes the larger one.)
+    let by_width = match edge {
+        WMSZ_LEFT | WMSZ_RIGHT => true,
+        WMSZ_TOP | WMSZ_BOTTOM => false,
+        _ => across * h >= down * w,
+    };
+    let [across, down] = if by_width { [across, (across * h / w).max(1)] } else { [(down * w / h).max(1), down] };
+    let [across, down] = [across as i32 + frame[0], down as i32 + frame[1]];
+    let mut r = *to;
+    match edge {
+        WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT => r.left = r.right - across,
+        _ => r.right = r.left + across,
+    }
+    match edge {
+        WMSZ_TOP | WMSZ_TOPLEFT | WMSZ_TOPRIGHT => r.top = r.bottom - down,
+        _ => r.bottom = r.top + down,
+    }
+    r
+}
+
+/// What the edges and the title of the window take, as it is now.
+fn frame_of(window: HWND) -> Option<[i32; 2]> {
+    let nothing = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    let (mut all, mut inside) = (nothing, nothing);
+    // SAFETY: plain questions about the game's window.
+    let known = unsafe { GetWindowRect(window, &mut all) != 0 && GetClientRect(window, &mut inside) != 0 };
+    known.then(|| [size(&all)[0] - size(&inside)[0], size(&all)[1] - size(&inside)[1]])
+}
+
 /// A screen: all of it, and what the taskbar leaves of it.
 fn screen(of: HWND, otherwise: u32) -> (HMONITOR, RECT, RECT) {
     // SAFETY: plain questions; the answer goes into a structure that says its size.
@@ -382,6 +416,13 @@ fn looked_at(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Opti
                 says_screen(window);
             }
         }
+        WM_SIZING if !whole && lparam != 0 && !crate::render::stretches() && !picture().contains(&0) => {
+            let frame = frame_of(window)?;
+            // SAFETY: Windows sends the place it proposes along, to be changed.
+            let to = unsafe { &mut *(lparam as *mut RECT) };
+            *to = in_shape(to, wparam as u32, picture(), frame);
+            return Some(1);
+        }
         // Windows holds this thread for as long as somebody moves an ordinary window or pulls at its edge. Meanwhile it says that it goes on.
         // SAFETY: plain calls for the game's window, on its own thread.
         WM_ENTERSIZEMOVE => _ = unsafe { SetTimer(window, HELD, 1000, None) },
@@ -454,6 +495,25 @@ mod tests {
         assert_eq!(at(place([1280, 720], &rect(0, 0, 2560, 1400), [16, 40])), [632, 320, 1928, 1080]);
         // As large as the screen: smaller, with its shape kept.
         assert_eq!(at(place([2560, 1440], &rect(100, 0, 2660, 1400), [16, 40])), [163, 0, 2596, 1400]);
+    }
+
+    #[test]
+    fn a_window_pulled_at_an_edge_keeps_the_shape_of_the_picture() {
+        let of = |edge, l, t, r, b| {
+            let r = in_shape(&rect(l, t, r, b), edge, [2560, 1440], [16, 40]);
+            [r.left, r.top, r.right, r.bottom]
+        };
+        // An edge says one length, the other follows; the other sides stay.
+        assert_eq!(of(WMSZ_RIGHT, 100, 100, 1396, 500), [100, 100, 1396, 860]);
+        assert_eq!(of(WMSZ_LEFT, 100, 100, 1396, 500), [100, 100, 1396, 860]);
+        assert_eq!(of(WMSZ_BOTTOM, 100, 100, 500, 860), [100, 100, 1396, 860]);
+        assert_eq!(of(WMSZ_TOP, 100, 100, 500, 860), [100, 100, 1396, 860]);
+        // A corner: the larger one, and the corner across stays.
+        assert_eq!(of(WMSZ_BOTTOMRIGHT, 100, 100, 1396, 500), [100, 100, 1396, 860]);
+        assert_eq!(of(WMSZ_TOPLEFT, 100, 100, 1396, 500), [100, -260, 1396, 500]);
+        // Pulled to nothing.
+        let r = in_shape(&rect(0, 0, 10, 10), WMSZ_BOTTOMRIGHT, [2560, 1440], [16, 40]);
+        assert!(size(&r)[0] > 16 && size(&r)[1] > 40);
     }
 
     #[test]
