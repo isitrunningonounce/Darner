@@ -1201,10 +1201,7 @@ fn tabs(s: &State) -> Vec<Tab> {
             if !matches!(page.name,"look.tab.picture"|"look.tab.advanced"|"DLSS 5") {continue}
             for section in &mut page.sections {
                 section.items.retain(|i|match *i {
-                    Item::Opt(o)=>matches!(s.opts[o].def.key,
-                        "resolution"|"frame_rate"|"frame_generation"|"reflex"|"upscaler"|"upscaler_mode"|
-                        "upscaler_sharpening"|"texture_detail"|"motion_blur"|"exposure"|"color_temperature"|"gamma"|"reflection_quality"|"scaling_mode")
-                        && !unused(s,&s.opts[o]),
+                    Item::Opt(o)=>simple(s.opts[o].def.key,s.opts[o].wanted.is_some())&&!unused(s,&s.opts[o]),
                     Item::Start(n)=>matches!(super::extra::STARTS[n].key,
                         "picture_preset"|"aspect_ratio"|"ray_tracing"|"ray_reconstruction"|"sharpener"|"shadow_lift"
                         // The menu's own layout: never only in Expert, or a column with its
@@ -4005,6 +4002,19 @@ fn output_size(s: &State) -> (u32, u32) {
 /// Whether DLSS or FSR upscales (the default is the layer's DLSS or FSR).
 fn upscaler_on(s: &State) -> bool {
     opt_of(s, "upscaler").and_then(value_of).is_none_or(|v| v != 0.0)
+}
+
+/// Whether the simple view has the option. Who generates frames is only there once the player chose someone: with one that makes none here (XeSS)
+/// the row beside it says so, and this is where to change it.
+pub(super) fn simple(key: &str, chosen: bool) -> bool {
+    match key {
+        "frame_generator" => chosen,
+        _ => matches!(
+            key,
+            "resolution" | "frame_rate" | "frame_generation" | "reflex" | "upscaler" | "upscaler_mode" | "upscaler_sharpening" | "texture_detail"
+                | "motion_blur" | "exposure" | "color_temperature" | "gamma" | "reflection_quality" | "scaling_mode"
+        ),
+    }
 }
 
 /// Whether the option does nothing as the others stand.
