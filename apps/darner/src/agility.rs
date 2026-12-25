@@ -104,7 +104,7 @@ pub fn ask_for_upload_heaps() {
         eprintln!("D3D12 runtime: GPU upload heaps asked for (Windows build {})", build.unwrap_or(0));
     } else {
         eprintln!(
-            "D3D12 runtime: GPU upload heaps not asked for ({hr:#010x}): Windows developer mode is off, or the runtime is older than 1.615"
+            "D3D12 runtime: this Windows has no GPU upload heaps ({hr:#010x}); an NVIDIA card with Resizable BAR on can use NVAPI CPU-Visible VRAM (CVV) in F1 for the same"
         );
     }
 }
