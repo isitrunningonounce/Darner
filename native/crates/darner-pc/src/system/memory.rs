@@ -239,8 +239,10 @@ pub(crate) fn line() -> String {
 
 // ---- The render targets' pool --------------------------------------------------------------------------------------------------------------
 
-/// How many pages the game may lay its render targets over at one time: 2 GiB of them, enough for every size of picture.
-const POOL_PAGES: usize = 0x8000;
+/// How many pages the game may lay its render targets over at one time: 3 GiB of them. The engine stops the game (int3 at +0x2473E88) where it needs
+/// more at once: 2406 MiB for a scene of 3840x2160 with every quality option at its most, so 2 GiB ended each such start. They are numbers and addresses,
+/// no memory.
+const POOL_PAGES: usize = 0xC000;
 /// The table of the pages' numbers, moved to where that many fit.
 static POOL_TABLE: AtomicUsize = AtomicUsize::new(0);
 
@@ -524,6 +526,16 @@ mod tests {
             assert!(is_there(at) && at.is_multiple_of(2 << 20));
             assert_eq!(pieces::around(at).map(|p| (p.from, p.to)), piece.then_some((at, at + 0x30_0000)));
         }
+    }
+
+    #[test]
+    fn the_render_targets_have_room_for_the_largest_scene() {
+        let mut table = vec![0u64; POOL_PAGES];
+        POOL_TABLE.store(table.as_mut_ptr() as usize, Relaxed);
+        let pages = pool() as usize;
+        POOL_TABLE.store(0, Relaxed);
+        assert!(pages == table.len() && pages << 16 > 2406 << 20);
+        assert!(table.iter().zip(1..).all(|(page, number)| *page == number));
     }
 
     #[test]

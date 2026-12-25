@@ -112,6 +112,11 @@ Match the **`+0x...`** offset after `dll` to the table below:
 - **Exact Cause:** Truncated or zero-filled `.rpf` files (often `pack\story000_restofworld\story000_restofworld.rpf` or `levels.rpf` from an interrupted copy/extraction that still shows the expected file size).
 - **Fix:** Re-verify file integrity and re-copy any corrupted `.rpf` files from your original backup.
 
+### `+0x2473e88` — Stops at Every Start at 3840x2160 DLAA With Quality Options on Ultra
+- **Registers:** `rax` = the bytes needed at one time, `rcx` = the bytes there are (`0x80000000` = 2 GiB)
+- **Exact Cause:** The picture's render targets need more room at one time than the game was given: 2406 MiB at 3840x2160 with every quality option at its most. Classic gives 3 GiB since 2026-12-11; Native gave 2 GiB up to v2026.12.24.04.
+- **Fix:** A lower DLSS mode (`quality` instead of `native`), or lower quality options.
+
 ### `+0x4dcbc9d` — Crashes About 15 Seconds After Launch (`Frame: 82`)
 - **Registers:** `rax = 0x17fb0`, `rbx = 0x50`, `rsi = r8 = 0x6c0`
 - **Exact Cause:** The game could not set up your default playback device (it uses Windows spatial audio, `ISpatialAudioClient`, on it) and went on without an audio output. In that mode its audio mix takes the audio stream lock and returns without giving it back (a bug in the game that a console never reaches). The audio thread then waits on that lock forever, nothing empties the effect command buffers the game fills every tick, and the game breaks when one is full.

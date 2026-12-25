@@ -207,7 +207,7 @@ same memory. Here all of it is ordinary memory from Windows, and the renderer la
 | The engine's own heaps | one range each | the same, each one piece for the card |
 | The heap both processors use | one range, mapped piece by piece | a range of our own, given a piece of 16 MiB wherever the engine's allocator hands something out for the first time |
 | The engine's pools of objects | the smaller console: 220 MiB of pages shared by all, put behind whatever part is in use | each has memory of its own, with either console's settings (as on the larger one), and the heaps they are in are as large as there |
-| Render targets | aliased pages | the engine's pool with a table of our own; the pictures themselves are the renderer's |
+| Render targets | aliased pages | the engine's pool with a table of our own, 3 GiB of pages that are only numbers (the engine stops where a frame needs more: 2406 MiB at 3840x2160 with every option at its most); the pictures themselves are the renderer's |
 | The frames' data | written combined | the first 120 MiB on the card, the rest ordinary memory with a copy (PC_RENDER.md) |
 | Streamed resources | a pool of 64 KiB pages, mapped twice | `streamed.rs` |
 | `XMemAlloc` and its like | the console's library | the engine's own heap; what it wants below that, whole pages of 64 KiB, are pieces |
