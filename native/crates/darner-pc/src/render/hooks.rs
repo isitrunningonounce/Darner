@@ -11,9 +11,9 @@
 use std::cell::{Cell, UnsafeCell};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::buffers::Buffers;
 use super::clock;
@@ -499,7 +499,7 @@ macro_rules! slots {
     ($($slot:ident)*) => { $(static $slot: AtomicUsize = AtomicUsize::new(0);)* };
 }
 slots! { O_TAKE O_ASYNC_TAKE O_FIRST_USE O_VIEW O_ARENA O_MATERIAL O_CREATE O_UNLOCK O_RELEASE O_FRAME_END }
-slots! { O_TABLE_VIEW O_TABLE_UNORDERED O_TABLE_CONSTANTS O_TABLE_BYTES O_FRAMES_LAID_OUT O_FRAMES_SHARED_OUT O_PAGE }
+slots! { O_TABLE_VIEW O_TABLE_UNORDERED O_TABLE_CONSTANTS O_TABLE_BYTES O_FRAMES_LAID_OUT O_FRAMES_SHARED_OUT O_PAGE O_HEAP_ROOM }
 slots! { O_VERTICES_DENTED O_VERTICES_EDITED O_VERTICES_MIXED }
 
 /// The engine is about to take a list from its pool.
@@ -670,7 +670,45 @@ extern "system" fn frames_shared_out(sizes: *mut [u32; 8], a: u64, b: i32) -> u6
             unsafe { (*sizes)[7] += (MORE >> 10) as u32 };
         }
     });
-    original!(O_FRAMES_SHARED_OUT, fn(*mut [u32; 8], u64, i32) -> u64, sizes, a, b)
+    let answer = original!(O_FRAMES_SHARED_OUT, fn(*mut [u32; 8], u64, i32) -> u64, sizes, a, b);
+    HEAPS_LAID.store(true, Release);
+    answer
+}
+
+/// The frame heaps have their sizes and their memory ([`frames_shared_out`]).
+static HEAPS_LAID: AtomicBool = AtomicBool::new(false);
+/// The engine gives them that within three seconds of its start. (Its first thread does, and does not wait for the one that draws.)
+const LAID_WITHIN: Duration = Duration::from_secs(15);
+
+/// Whether that came true within `most`, and how long it took.
+pub(super) fn comes_true(what: &AtomicBool, most: Duration) -> (bool, Duration) {
+    let from = Instant::now();
+    loop {
+        let (is, gone) = (what.load(Acquire), from.elapsed());
+        if is || gone >= most {
+            return (is, gone);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Room in a frame heap is asked for. At the start the thread that draws may do so for the loading screen before the first thread has given the
+/// heaps their sizes: nothing keeps it from that. A heap without a size has no room, and one that runs over stops the game (`int3` at `+0x31F50`).
+/// So it waits here, where nothing else is left to it.
+extern "system" fn heap_room(bytes: u64, align: u64, heap: u64) -> u64 {
+    if !HEAPS_LAID.load(Acquire)
+        && let Some(s) = STATE.get()
+    {
+        let word = s.base + rva::FRAME_HEAPS + 8 * (heap as u32 as usize).min(5);
+        // SAFETY: a variable of the engine's that its threads change. (Who lays them out may ask for room himself, once the sizes are there.)
+        if unsafe { AtomicU64::from_ptr(word as *mut u64) }.load(Acquire) >> 32 == 0 {
+            match comes_true(&HEAPS_LAID, LAID_WITHIN) {
+                (true, time) => tracing::info!("PC renderer: the game drew before its frame heaps were laid out, and waited {time:?} for them"),
+                (false, time) => tracing::error!("PC renderer: the game draws, and its frame heaps are not laid out after {time:?}: it stops"),
+            }
+        }
+    }
+    original!(O_HEAP_ROOM, fn(u64, u64, u64) -> u64, bytes, align, heap)
 }
 
 /// A context takes a page of the frames' memory, and waits for it if the card still reads from the oldest one.
@@ -1070,6 +1108,8 @@ mod entry {
     pub(super) const AWAIT: &[u8] = &[0x48, 0x83, 0xEC, 0x48, 0x45, 0x89, 0xC1, 0x4C, 0x8D, 0x44, 0x24, 0x28];
     /// `rax` is the record's distance from the pool's first.
     pub(super) const GIVE_BACK: &[u8] = &[0x48, 0x89, 0xC8, 0x48, 0x2B, 0x05, 0x5E, 0x6F, 0x63, 0x02];
+    /// The second argument goes into `eax`.
+    pub(super) const HEAP_ROOM: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0x89, 0xD0];
     /// `dl` is compared with nothing.
     pub(super) const WHICH_HEAP: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0x84, 0xD2];
     /// `eax` is four times the argument.
@@ -1144,6 +1184,7 @@ fn hooks() -> Vec<Hook> {
         0x247_AC20 RSI_RDI_RBX_20 arena O_ARENA;
         0x4E4_B670 WRITE_BACK written_back;
         0xCC_8170 R15_R14_R13 frames_shared_out O_FRAMES_SHARED_OUT;
+        0x4E3_19C0 HEAP_ROOM heap_room O_HEAP_ROOM;
         0x49B0 R15_R14_RSI page O_PAGE;
         0x249_0DA0 ROOM room;
         0x249_2130 ROOM_ASYNC async_room;

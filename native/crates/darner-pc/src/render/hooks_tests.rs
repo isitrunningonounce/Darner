@@ -70,8 +70,8 @@ fn undone(entry: &[u8], place: usize) -> Vec<u8> {
             }
             // mov r9, rcx: nobody misses it. (Its fourth argument is none.) test r8, r8.
             [0x49, 0x89, 0xC9, ..] | [0x4D, 0x85, 0xC0, ..] => i += 3,
-            // test dl, dl
-            [0x84, 0xD2, ..] => i += 2,
+            // test dl, dl; mov eax, edx.
+            [0x84, 0xD2, ..] | [0x89, 0xD0, ..] => i += 2,
             // lea rax, [r8 + 56]
             [0x49, 0x8D, 0x40, 0x38, ..] => i += 4,
             // mov r8, rcx; mov rcx, [rcx + 16]
@@ -196,6 +196,8 @@ const MEMORY: usize = 0x247_4690;
 const FRAMES_WANTED: usize = 0xA94_3918;
 const FRAMES_LAID_OUT: usize = 0x5C5_FF00;
 const FRAMES_SHARED_OUT: usize = 0xCC_8170;
+/// Room in one of the frame heaps.
+const HEAP_ROOM: usize = 0x4E3_19C0;
 /// Room for a material's constants, and the variables of their pool. A page of the frames' memory.
 const MATERIAL_ROOM: usize = 0xF_9F00;
 const MATERIALS: usize = 0x760_E158;
@@ -231,6 +233,14 @@ extern "system" fn call_back(ctx: usize, _: u64, texture: usize) {
     put(b + block::GROUP_COUNT, 1u32);
     at_place!(FLUSH, fn(usize))(b);
     at_place!(DRAW, fn(usize, u32, u32, u32))(ctx, 3, 1, 0);
+}
+
+#[test]
+fn what_never_comes_true_is_waited_for_no_longer_than_that() {
+    use std::{sync::atomic::AtomicBool, time::Duration};
+    let (is, time) = hooks::comes_true(&AtomicBool::new(false), Duration::from_millis(20));
+    assert!(!is && time >= Duration::from_millis(20));
+    assert!(hooks::comes_true(&AtomicBool::new(true), Duration::ZERO).0);
 }
 
 #[test]
@@ -270,7 +280,7 @@ fn the_engines_calls_reach_the_recorder_and_its_own_functions_as_they_should() {
 
     // With one function that is another than it should be nothing is put in.
     let functions = hooks::places();
-    assert_eq!(functions.len(), 84);
+    assert_eq!(functions.len(), 85);
     // (The engine's allocator is only called: it goes on to the test's.)
     let there = [&[0x48, 0xB8][..], &(memory as *const () as usize).to_le_bytes(), &[0xFF, 0xE0]].concat();
     let all = [functions, vec![(MEMORY, &*there.leak(), false), (COPIES, COPIES_CODE, false), (INSISTS, INSISTS_CODE, false), (HEAPS_TURN, HEAPS_TURN_CODE, true), (HEAPS_TURNED_TOO, HEAPS_TURNED_TOO_CODE, false), (HEAPS_TURNED, HEAPS_TURNED_CODE, false), (DESCRIBE_DRAW, HEAPS_TURN_CODE, true), (DESCRIBES, DESCRIBES_CODE, false)]].concat();
@@ -405,6 +415,24 @@ fn the_engines_calls_reach_the_recorder_and_its_own_functions_as_they_should() {
     // The frames' data is laid out larger than the engine's settings say, and what is more goes to the materials' constants.
     let shares = d.m.of([1u32, 2, 3, 4, 5, 6, 7, 18 << 10, 9]);
     let share = at_place!(FRAMES_SHARED_OUT, fn(usize, u64, i32) -> u64);
+    // Who wants room in a frame heap that has no size yet waits until they are shared out. In one that has a size there is room at once.
+    let room = at_place!(HEAP_ROOM, fn(u64, u64, u64) -> u64);
+    put(base + FRAME_HEAPS + 8, 0x7700_0000_0000u64);
+    put(base + FRAME_HEAPS + 16, 0u64);
+    assert_eq!((room(0x7fc, 4, 1), calls().len()), (0x101, 1));
+    let from = std::time::Instant::now();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            assert_eq!(share(shares, 5, 6), 0x101);
+        });
+        assert_eq!(room(0x7fc, 4, 2), 0x101);
+    });
+    assert!(from.elapsed() >= std::time::Duration::from_millis(40));
+    let was = calls();
+    assert_eq!(was.iter().map(|c| (c.0, c.1[..3].to_vec())).collect::<Vec<_>>(), [(FRAMES_SHARED_OUT, vec![shares as u64, 5, 6]), (HEAP_ROOM, vec![0x7fc, 4, 2])]);
+    // (From then on nobody waits, whatever the word says.)
+    assert_eq!((room(8, 4, 2), calls().len()), (0x101, 1));
     assert_eq!(share(shares, 5, 6), 0x101);
     // SAFETY: the test's own numbers.
     assert_eq!(unsafe { get::<[u32; 9]>(shares) }, [1, 2, 3, 4, 5, 6, 7, 18 << 10, 9], "nothing was made larger yet");

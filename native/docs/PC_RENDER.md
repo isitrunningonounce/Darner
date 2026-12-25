@@ -9,7 +9,7 @@ The rest of the system is in `docs/PC_SYSTEM.md`.
 
 ## The engine's functions
 
-`hooks.rs` has the table, with `hooks_rays.rs` for ray tracing: 84 functions. A place is compared with what this build of the game has there before the first one is changed; one
+`hooks.rs` has the table, with `hooks_rays.rs` for ray tracing: 85 functions. A place is compared with what this build of the game has there before the first one is changed; one
 difference and nothing is changed, and the start stops with an error.
 
 * **Ours**: draws (five kinds), dispatches (graphics and compute contexts), clears, copies, queries, barriers, structures for rays and their memory.
@@ -215,6 +215,8 @@ of the engine's says so. **Whatever has a fixed size and holds constants has to 
   one. A street takes 65 a frame. The log says how long threads waited.
 * **The frame heaps** (draw records, transforms, lists of instances) stop the game when they run over; they hold no constants. The log has the
   most a frame used of each.
+  At the start the thread that draws may ask for room before the first thread has given them a size (nothing of the engine's keeps it from that, and
+  two players' games stopped there a second after they began): it waits until they have one, 15 seconds at the most (`heap_room`).
 * **Memory for lists**: one object for a page, see Submission.
 
 ## Textures
