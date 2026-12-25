@@ -89,56 +89,37 @@ fn reckoned(picture: &[usize]) -> [BTreeSet<u32>; 2] {
     sorted
 }
 
-/// Runs `code`, each raw view beginning `early` words before what it is of: the tiles it says have one key, and more.
-fn run(gpu: &Gpu, code: &[u8], picture: &[usize], early: [u32; 6]) -> [BTreeSet<u32>; 2] {
-    let buffer = |words: &[u32]| {
-        let b = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, words.len() as u64 * 4, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        gpu.write_buffer(&b, 0, &words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>());
-        b
+pub(super) fn texture(device: &ID3D12Device, format: DXGI_FORMAT, size: [u32; 2], flags: D3D12_RESOURCE_FLAGS) -> ID3D12Resource {
+    let desc = D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        Width: size[0].into(),
+        Height: size[1],
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        Format: format,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Flags: flags,
+        ..Default::default()
     };
-    let [lists_at, instances_at, objects_at, tiles_at, a_at, b_at] = early.map(|e| e as usize);
-    let (mut lists, mut instances, mut objects) = (vec![0; 64], vec![0; 200], vec![0; 64]);
-    for (i, o) in OBJECTS.iter().enumerate() {
-        instances[instances_at + i * 12 + 8] = 0xabcd_0000 | o.number;
-        objects[objects_at + i * 3 + 2] = o.fields[0] << 8 | o.fields[1] << 21 | 0x8000_0001;
-        lists[lists_at + o.number as usize * 2] = o.decals;
-    }
-    let mut root = vec![0u32; 16384];
-    root[..6].copy_from_slice(&[SIZE[0], SIZE[1], TILES[0], TILES[1], FIELDS[0], FIELDS[1]]);
-    let [lists, instances, objects, root] = [lists, instances, objects, root].map(|w| buffer(&w));
-    let tiles = buffer(&vec![NOTHING; PLACES + 4]);
-    let [a, b] = [buffer(&[0; 16]), buffer(&[0; 16])];
-    let shifts = [(28, early[0]), (26, early[1]), (24, early[2]), (22, early[3]), (20, early[4]), (18, early[5])].iter().fold(0, |all, (at, e)| all | e << at);
-    // (A view's words early are the two bits above the two that a byte offset of words has.)
-    let user = [0u32, 0, 0, 0, 0, 0, shifts << 2, 0];
+    let at_home = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+    let mut made: Option<ID3D12Resource> = None;
+    // SAFETY: a plain creation.
+    unsafe { device.CreateCommittedResource(&at_home, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut made) }.unwrap();
+    made.unwrap()
+}
 
-    let mut pixels = vec![0u32; (TILES[0] * 8 * TILES[1] * 8 * 4) as usize];
-    for (i, &o) in picture.iter().enumerate() {
-        let (tile, i) = ((i / 64) as u32, (i % 64) as u32);
-        let at = ((tile / TILES[0] * 8 + i / 8) * TILES[0] * 8 + tile % TILES[0] * 8 + i % 8) as usize * 4;
-        // (The instance above, the object below, counted from one.)
-        pixels[at + 1] = if o == BARE { 0 } else { (o as u32) << 16 | (o as u32 + 1) };
-    }
+/// Runs what `records` dispatches of a program that binds as a pack's do: the user data, the root's constants, and what it reads and writes, each a
+/// raw buffer or a texture, from register 0 on.
+pub(super) fn launch(
+    gpu: &Gpu,
+    code: &[u8],
+    user: [u32; 8],
+    root: &ID3D12Resource,
+    [read, written]: [&[&ID3D12Resource]; 2],
+    records: impl FnOnce(&ID3D12GraphicsCommandList7),
+) {
     // SAFETY: plain creations and a list that runs to its end before what it uses goes; the descriptions outlive the calls.
     unsafe {
-        let mut seen: Option<ID3D12Resource> = None;
-        let desc = D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-            Width: u64::from(TILES[0] * 8),
-            Height: TILES[1] * 8,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            Format: DXGI_FORMAT_R32G32B32A32_UINT,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-            ..Default::default()
-        };
-        let at_home = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
-        gpu.device.CreateCommittedResource(&at_home, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut seen).unwrap();
-        let seen = seen.unwrap();
-        let pitch = TILES[0] * 8 * 16;
-        assert_eq!(pitch % 256, 0);
-        gpu.copy_rows(&seen, &buffer(&pixels), desc.Format, [TILES[0] * 8, TILES[1] * 8], pitch, true);
-
         let heap: ID3D12DescriptorHeap = gpu
             .device
             .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC { Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, NumDescriptors: 8, Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, NodeMask: 0 })
@@ -146,26 +127,26 @@ fn run(gpu: &Gpu, code: &[u8], picture: &[usize], early: [u32; 6]) -> [BTreeSet<
         let step = gpu.device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) as usize;
         let place = |i: usize| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: heap.GetCPUDescriptorHandleForHeapStart().ptr + i * step };
         let words = |b: &ID3D12Resource| (b.GetDesc().Width / 4) as u32;
-        for (i, b) in [&lists, &instances].into_iter().enumerate() {
+        let raw = |b: &ID3D12Resource| b.GetDesc().Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
+        for (i, b) in read.iter().enumerate() {
             let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
                 Format: DXGI_FORMAT_R32_TYPELESS,
                 ViewDimension: D3D12_SRV_DIMENSION_BUFFER,
                 Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
                 Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Buffer: D3D12_BUFFER_SRV { NumElements: words(b), Flags: D3D12_BUFFER_SRV_FLAG_RAW, ..Default::default() } },
             };
-            gpu.device.CreateShaderResourceView(b, Some(&desc), place(i));
+            gpu.device.CreateShaderResourceView(*b, raw(b).then_some(&raw const desc), place(i));
         }
-        gpu.device.CreateShaderResourceView(&seen, None, place(2));
-        for (i, b) in [&objects, &tiles, &a, &b].into_iter().enumerate() {
+        for (i, b) in written.iter().enumerate() {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
                 Format: DXGI_FORMAT_R32_TYPELESS,
                 ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
                 Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Buffer: D3D12_BUFFER_UAV { NumElements: words(b), Flags: D3D12_BUFFER_UAV_FLAG_RAW, ..Default::default() } },
             };
-            gpu.device.CreateUnorderedAccessView(b, None, Some(&desc), place(3 + i));
+            gpu.device.CreateUnorderedAccessView(*b, None, raw(b).then_some(&raw const desc), place(read.len() + i));
         }
 
-        let ranges = [(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0), (D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 4, 3)].map(|(kind, count, at)| D3D12_DESCRIPTOR_RANGE {
+        let ranges = [(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, read.len() as u32, 0), (D3D12_DESCRIPTOR_RANGE_TYPE_UAV, written.len() as u32, read.len() as u32)].map(|(kind, count, at)| D3D12_DESCRIPTOR_RANGE {
             RangeType: kind,
             NumDescriptors: count,
             BaseShaderRegister: 0,
@@ -209,9 +190,50 @@ fn run(gpu: &Gpu, code: &[u8], picture: &[usize], early: [u32; 6]) -> [BTreeSet<
             l.SetComputeRoot32BitConstants(0, 8, user.as_ptr().cast(), 0);
             l.SetComputeRootConstantBufferView(1, root.GetGPUVirtualAddress());
             l.SetComputeRootDescriptorTable(2, heap.GetGPUDescriptorHandleForHeapStart());
-            l.Dispatch(TILES[0], TILES[1], 1);
+            records(l);
         });
     }
+}
+
+/// Runs `code`, each raw view beginning `early` words before what it is of: the tiles it says have one key, and more.
+fn run(gpu: &Gpu, code: &[u8], picture: &[usize], early: [u32; 6]) -> [BTreeSet<u32>; 2] {
+    let buffer = |words: &[u32]| {
+        let b = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, words.len() as u64 * 4, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        gpu.write_buffer(&b, 0, &words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>());
+        b
+    };
+    let [lists_at, instances_at, objects_at, tiles_at, a_at, b_at] = early.map(|e| e as usize);
+    let (mut lists, mut instances, mut objects) = (vec![0; 64], vec![0; 200], vec![0; 64]);
+    for (i, o) in OBJECTS.iter().enumerate() {
+        instances[instances_at + i * 12 + 8] = 0xabcd_0000 | o.number;
+        objects[objects_at + i * 3 + 2] = o.fields[0] << 8 | o.fields[1] << 21 | 0x8000_0001;
+        lists[lists_at + o.number as usize * 2] = o.decals;
+    }
+    let mut root = vec![0u32; 16384];
+    root[..6].copy_from_slice(&[SIZE[0], SIZE[1], TILES[0], TILES[1], FIELDS[0], FIELDS[1]]);
+    let [lists, instances, objects, root] = [lists, instances, objects, root].map(|w| buffer(&w));
+    let tiles = buffer(&vec![NOTHING; PLACES + 4]);
+    let [a, b] = [buffer(&[0; 16]), buffer(&[0; 16])];
+    let shifts = [(28, early[0]), (26, early[1]), (24, early[2]), (22, early[3]), (20, early[4]), (18, early[5])].iter().fold(0, |all, (at, e)| all | e << at);
+    // (A view's words early are the two bits above the two that a byte offset of words has.)
+    let user = [0u32, 0, 0, 0, 0, 0, shifts << 2, 0];
+
+    let mut pixels = vec![0u32; (TILES[0] * 8 * TILES[1] * 8 * 4) as usize];
+    for (i, &o) in picture.iter().enumerate() {
+        let (tile, i) = ((i / 64) as u32, (i % 64) as u32);
+        let at = ((tile / TILES[0] * 8 + i / 8) * TILES[0] * 8 + tile % TILES[0] * 8 + i % 8) as usize * 4;
+        // (The instance above, the object below, counted from one.)
+        pixels[at + 1] = if o == BARE { 0 } else { (o as u32) << 16 | (o as u32 + 1) };
+    }
+    let size = [TILES[0] * 8, TILES[1] * 8];
+    let seen = texture(&gpu.device, DXGI_FORMAT_R32G32B32A32_UINT, size, D3D12_RESOURCE_FLAG_NONE);
+    let pitch = size[0] * 16;
+    assert_eq!(pitch % 256, 0);
+    gpu.copy_rows(&seen, &buffer(&pixels), DXGI_FORMAT_R32G32B32A32_UINT, size, pitch, true);
+    launch(gpu, code, user, &root, [&[&lists, &instances, &seen], &[&objects, &tiles, &a, &b]], |l| {
+        // SAFETY: a list that is being recorded.
+        unsafe { l.Dispatch(TILES[0], TILES[1], 1) };
+    });
     let read = |b: &ID3D12Resource, at: usize, n: usize| gpu.read_buffer(b, at as u64 * 4, n as u64 * 4).as_chunks::<4>().0.iter().map(|w| u32::from_le_bytes(*w)).collect::<Vec<_>>();
     let counts = [a_at, a_at + 8].map(|at| read(&a, at, 1)[0] as usize);
     assert_eq!(counts, [b_at, b_at + 8].map(|at| read(&b, at, 1)[0] as usize), "both counts of groups");

@@ -63,6 +63,8 @@ pub(super) fn of(hash: u64, stage: Stage, code: &[u8]) -> Option<&'static [u8]> 
 }
 
 #[cfg(test)]
+mod skin;
+#[cfg(test)]
 mod tiles;
 
 #[cfg(test)]
