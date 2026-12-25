@@ -445,6 +445,12 @@ pub(crate) unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i
     }
     if fault.ExceptionCode == EXCEPTION_BREAKPOINT
         // SAFETY: as above.
+        && crate::frame_contexts::recover(fault, unsafe { &mut *(*info).ContextRecord })
+    {
+        return -1; // EXCEPTION_CONTINUE_EXECUTION
+    }
+    if fault.ExceptionCode == EXCEPTION_BREAKPOINT
+        // SAFETY: as above.
         && steps_over(fault.ExceptionAddress as usize, unsafe { &mut *(*info).ContextRecord })
     {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
