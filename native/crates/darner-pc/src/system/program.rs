@@ -319,28 +319,33 @@ pub fn own() -> Option<Own> {
     unsafe { read(base) }
 }
 
-/// Shows this process's program as large as the original (`size`), as a start without this program does. Mods know the build by that number and the date
-/// beside it, both in the headers in memory, and do nothing in a program of another size: ours is larger by the sections behind the original's.
-/// ([`own`] knows it all the same.)
-pub fn shows_the_originals_size(size: u32) -> bool {
+/// Shows this process's program with the size and the number of sections of the original (`info`), as a start without this program does. Mods know the
+/// build by those and the date beside them, in the headers in memory or in Windows' list of modules, and do nothing in another program: ours has two
+/// sections more, behind the original's. ([`own`] knows it all the same.)
+pub fn shows_the_original(info: &ImageInfo) -> bool {
     // SAFETY: the handle of the process's program, mapped for as long as the process lives.
-    unsafe { shows_size(windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()) as usize, size) }
+    let base = unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()) } as usize;
+    // SAFETY: as above.
+    let shown = unsafe { shows(base, info.size_of_image, info.sections.len() as u16) };
+    crate::mods::host_name::list_size(base, info.size_of_image).is_some() && shown
 }
 
 /// # Safety
 /// `base` is an image Windows has mapped.
-unsafe fn shows_size(base: usize, size: u32) -> bool {
+unsafe fn shows(base: usize, size: u32, sections: u16) -> bool {
     use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
-    // SAFETY: the first page of an image holds its headers; it is made writable for the write, and then what it was.
+    // SAFETY: the first page of an image holds its headers; it is made writable for the writes, and then what it was.
     unsafe {
-        let Some(opt) = layout::optional_header_offset(std::slice::from_raw_parts(base as *const u8, 0x1000)) else { return false };
-        let (at, mut was) = ((base + opt + 56) as *mut u32, 0);
-        if VirtualProtect(at.cast(), 4, PAGE_READWRITE, &mut was) == 0 {
+        let head = std::slice::from_raw_parts(base as *const u8, 0x1000);
+        let (Some(file), Some(opt)) = (layout::file_header_offset(head), layout::optional_header_offset(head)) else { return false };
+        let mut was = 0;
+        if VirtualProtect(base as *const _, 0x1000, PAGE_READWRITE, &mut was) == 0 {
             return false;
         }
-        at.write_unaligned(size);
+        ((base + file + 2) as *mut u16).write_unaligned(sections);
+        ((base + opt + 56) as *mut u32).write_unaligned(size);
         let mut ignored = 0;
-        VirtualProtect(at.cast(), 4, was, &mut ignored);
+        VirtualProtect(base as *const _, 0x1000, was, &mut ignored);
         true
     }
 }
@@ -355,7 +360,10 @@ unsafe fn read(base: usize) -> Option<Own> {
     let word = |at| read_u32(head, at);
     let long = |at| Some(u64::from(word(at)?) | u64::from(word(at + 4)?) << 32);
     let table = opt + usize::from(half(file + 16)?);
-    let sections: Option<Vec<SectionInfo>> = (0..usize::from(half(file + 2)?))
+    // (Our two are not counted any more after `shows_the_original`, but their rows stand where they were.)
+    let counted = usize::from(half(file + 2)?);
+    let hidden = head.get(table + counted * SECTION..).is_some_and(|rest| rest.starts_with(DATA));
+    let sections: Option<Vec<SectionInfo>> = (0..counted + if hidden { 2 } else { 0 })
         .map(|i| {
             let row = table + i * SECTION;
             let name = head.get(row..row + 8)?;
@@ -370,7 +378,7 @@ unsafe fn read(base: usize) -> Option<Own> {
         })
         .collect();
     let mut sections = sections?;
-    // (As far as its sections reach, whatever size it shows by now: `shows_the_originals_size`.)
+    // (As far as its sections reach, whatever size it shows by now: `shows_the_original`.)
     let end = sections.iter().try_fold(0u32, |end, s| Some(end.max(s.rva.checked_add(s.virtual_size)?)))?;
     let image = Mapped { base, size: end };
     let data = sections.iter().find(|s| s.name.as_bytes() == &DATA[..7])?;
@@ -485,6 +493,7 @@ mod tests {
 
     fn check(original: &[u8]) {
         let info = ImageInfo::parse(original).unwrap();
+        let mut whole = None;
         mapped(original, |module| {
             let base = module as usize;
             // SAFETY: Windows has just mapped it.
@@ -507,15 +516,25 @@ mod tests {
                 assert_eq!(std::ffi::CStr::from_ptr(folder as *const _).to_str().unwrap(), D3D12_FOLDER);
                 assert_eq!((export(c"NvOptimusEnablement") as *const u32).read(), 1);
             }
-            // Mods know the build by the size and the date in the headers in memory. What stands behind the original's end is found all the same.
+            // Mods know the build by the size, the sections and the date in the headers in memory, or by the size in Windows' list. What stands behind
+            // the original's end is found all the same.
             // SAFETY: Windows has just mapped it.
             unsafe {
                 let head = || std::slice::from_raw_parts(base as *const u8, 0x1000);
                 let size = || read_u32(head(), layout::optional_header_offset(head()).unwrap() + 56);
+                let count = || read_u16(head(), layout::file_header_offset(head()).unwrap() + 2).map(usize::from);
+                let listed = || {
+                    use windows_sys::Win32::System::{ProcessStatus::*, Threading::GetCurrentProcess};
+                    let mut said: MODULEINFO = std::mem::zeroed();
+                    assert_ne!(GetModuleInformation(GetCurrentProcess(), module, &mut said, size_of::<MODULEINFO>() as u32), 0);
+                    said.SizeOfImage
+                };
                 assert_ne!(size(), Some(info.size_of_image));
+                assert_eq!((size(), count()), (Some(listed()), Some(info.sections.len() + 2)));
                 let before = read(base).expect("one of ours");
-                assert!(shows_size(base, info.size_of_image));
-                assert_eq!(size(), Some(info.size_of_image));
+                assert!(shows(base, info.size_of_image, info.sections.len() as u16));
+                whole = crate::mods::host_name::list_size(base, info.size_of_image);
+                assert_eq!((size(), listed(), count()), (Some(info.size_of_image), info.size_of_image, Some(info.sections.len())));
                 // (The system's part of the start asks again, after the mods.)
                 let after = read(base).expect("still one of ours");
                 assert_eq!((after.hash, after.name, after.info.imports.len()), (before.hash, before.name, before.info.imports.len()));
@@ -548,6 +567,8 @@ mod tests {
                     assert!(wanted.contains(&(dll.clone(), symbol.clone(), slot)), "{dll} {symbol} {slot:#x}");
                 }
             }
+            // (It goes away, which the game's program never does: as it came.)
+            crate::mods::host_name::list_size(base, whole.expect("in Windows' list"));
         });
     }
 

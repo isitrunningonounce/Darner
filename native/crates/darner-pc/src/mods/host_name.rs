@@ -63,6 +63,8 @@ pub(super) fn with_file_name(full: &[u16], name: &str) -> Vec<u16> {
 
 #[cfg(windows)]
 use imp::rename_main_module;
+#[cfg(windows)]
+pub(crate) use imp::list_size;
 
 #[cfg(not(windows))]
 fn rename_main_module(_folder: Option<&Path>, _name: &str) -> Option<()> {
@@ -126,6 +128,7 @@ mod imp {
     const PEB_LDR: usize = 0x18;
     const LDR_IN_LOAD_ORDER: usize = 0x10;
     const ENTRY_DLL_BASE: usize = 0x30;
+    const ENTRY_SIZE: usize = 0x40;
     const ENTRY_FULL_NAME: usize = 0x48;
     const ENTRY_BASE_NAME: usize = 0x58;
 
@@ -182,10 +185,15 @@ mod imp {
 
     /// The loader entry of the main module. Called with the loader lock held.
     unsafe fn main_entry() -> Option<*mut u8> {
+        // SAFETY: the PEB is the process' own; the lock is the caller's.
+        unsafe { entry_of(*(peb().add(PEB_IMAGE_BASE) as *const usize)) }
+    }
+
+    /// The loader entry of the module at `base`. Called with the loader lock held.
+    unsafe fn entry_of(base: usize) -> Option<*mut u8> {
         let peb = peb();
         // SAFETY: the PEB is the process' own; its fields are pointers.
         unsafe {
-            let base = *(peb.add(PEB_IMAGE_BASE) as *const usize);
             let ldr = *(peb.add(PEB_LDR) as *const *mut u8);
             if ldr.is_null() {
                 return None;
@@ -200,6 +208,14 @@ mod imp {
             }
         }
         None
+    }
+
+    /// Gives the module at `base` the size `size` in Windows' list of modules, which `GetModuleInformation` and the module snapshots read, and says
+    /// what it had there.
+    pub(crate) fn list_size(base: usize, size: u32) -> Option<u32> {
+        let _lock = LoaderLock::take()?;
+        // SAFETY: the loader lock is held; the field is the entry's own.
+        unsafe { entry_of(base).map(|entry| (entry.add(ENTRY_SIZE) as *mut u32).replace(size)) }
     }
 
     fn leaked(text: Vec<u16>) -> UnicodeString {
