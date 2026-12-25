@@ -21,6 +21,7 @@ A PR that adds, moves or removes a crate, app, tool, top-level doc or `docs/` pa
 ## Code
 
 - `apps/darner/`: the `darner` command and app. Topics: commands, start, preload, F1 rows, profiles, mods, translate, zip-logs, play log, update check, SDK downloads.
+- `crates/darner-archive/`: every shader of the title out of the player's own game files. Topics: shader archive, shader containers.
 - `crates/darner-core/`: shared plumbing. Topics: config, user folders, cache folders, source-tree guard, logging, switches, switch registry, locales loading, supersampling, run info.
 - `crates/darner-coop/`: F1 > Online's multiplayer, Menyoo DX12's co-op engine. Topics: online, co-op, sessions, players, chat.
 - `crates/darner-formats/`: console data formats. Topics: texture layouts, tiling, compressed textures, audio codecs.
@@ -30,6 +31,7 @@ A PR that adds, moves or removes a crate, app, tool, top-level doc or `docs/` pa
 - `crates/darner-loader/`: runs the title's x86-64 image in-process. Topics: loading, relocation, imports, thunks, TLS, threads, title patches, detours, crash handling.
 - `crates/darner-mp/`: the multiplayer wire protocol and sync engine. Topics: online, protocol, synchronisation.
 - `crates/darner-mp-relay/`: the room-code relay and hole-punching server. Topics: online, room codes, relay, NAT.
+- `crates/darner-pack/`: makes the native program's `render.pack` from the player's own game files. Topics: native shaders, pack, making.
 - `crates/darner-pe/`: PE32+ image reading. Topics: PE layout, sections, imports, import libraries.
 - `crates/darner-pipeline/`: offline conversion of game data. Topics: asset conversion, conversion cache.
 - `crates/darner-shader/`: shader translation. Topics: DXBC, DXIL, translator, rules by hash, shader cache key, cache invalidation.
