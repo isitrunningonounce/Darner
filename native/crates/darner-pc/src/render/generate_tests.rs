@@ -105,10 +105,15 @@ fn whoever_can_does_it_unless_one_is_named() {
 
 #[test]
 fn the_menu_says_what_is_made_or_why_not() {
-    let said = |asked, who, wanted, refused| told(&(asked, who, wanted), refused);
+    let said = |asked, who, wanted, refused| told(&(asked, who, wanted), refused, false);
     assert_eq!(said(0, Generator::Fsr, Ok(0), false), "Frame generation is off");
     assert_eq!(said(1, Generator::Fsr, Ok(1), false), "Frame generation: 2x by FSR");
     assert_eq!(said(3, Generator::Fsr, Ok(1), false), "Frame generation: 2x by FSR, the most it makes here");
+    // Where the unlocker would give more of DLSS's, it says so, and only then.
+    let locked = |asked, who, made| told(&(asked, who, Ok(made)), false, true);
+    assert_eq!(locked(2, Generator::Dlss, 1), "Frame generation: 2x by DLSS. For more, turn on the MFG unlocker and restart");
+    assert_eq!(locked(1, Generator::Dlss, 1), "Frame generation: 2x by DLSS");
+    assert_eq!(locked(2, Generator::Fsr, 1), "Frame generation: 2x by FSR, the most it makes here");
     assert_eq!(said(1, Generator::Dlss, Ok(0), false), "Frame generation rests while a cutscene plays");
     assert!(said(1, Generator::Fsr, Ok(1), true).starts_with("No frame generation: FSR refuses"));
     assert_eq!(said(1, Generator::Fsr, Err("FSR: no library".into()), true), "No frame generation: FSR: no library");

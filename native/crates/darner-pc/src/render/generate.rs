@@ -141,15 +141,19 @@ pub(crate) fn status() -> String {
     {
         return does;
     }
-    told(&stands(), REFUSED.load(Relaxed))
+    told(&stands(), REFUSED.load(Relaxed), super::mfg::is_left_off())
 }
 
-fn told((asked, who, wanted): &(u32, Generator, Result<u32, String>), refused: bool) -> String {
+/// `more`: DLSS would make more to a frame on this card with the unlocker, which is off.
+fn told((asked, who, wanted): &(u32, Generator, Result<u32, String>), refused: bool, more: bool) -> String {
     match wanted {
         _ if *asked == 0 => "Frame generation is off".into(),
         Err(why) => format!("No frame generation: {why}"),
         Ok(0) => "Frame generation rests while a cutscene plays".into(),
         Ok(_) if refused => format!("No frame generation: {who} refuses pictures of this size (the log says how)"),
+        Ok(made) if made < asked && more && *who == Generator::Dlss => {
+            format!("Frame generation: {}x by {who}. For more, turn on the MFG unlocker and restart", made + 1)
+        }
         Ok(made) if made < asked => format!("Frame generation: {}x by {who}, the most it makes here", made + 1),
         Ok(made) => format!("Frame generation: {}x by {who}", made + 1),
     }
