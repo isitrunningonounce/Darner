@@ -4,8 +4,11 @@
 //
 // The console runs the group as one wave of 64. The translation compares each pixel with the first of its own wave, so on a
 // card with waves of 32 a tile whose upper four rows are one object and whose lower four are another counted as one: the
-// whole tile then took the first object's decals (squares of 8 x 8 without a stain). Here the 64 keys are compared in group
-// memory, whatever the size of a wave.
+// whole tile then took the first object's decals (squares of 8 x 8 without a stain). Here all 64 leave the lowest and the
+// highest key in group memory, whatever the size of a wave: where these two are the same there is one key.
+//
+// (And no loop over the 64: with a form that had one, the compiler of one driver took minutes and all of the PC's memory
+// before it gave up.)
 //
 // This is the form with its views, constants and raw buffers at the registers the native renderer's packs bind.
 cbuffer UserData : register(b0, space0) { uint4 ud[2]; };
@@ -20,8 +23,8 @@ RWByteAddressBuffer groups_b : register(u3, space2);
 
 static const uint MAX_BYTE = 2147483584u;
 
-groupshared uint key_of[64];
-groupshared uint takes[64];
+groupshared uint lowest;
+groupshared uint highest;
 
 // How many bytes a raw view begins before the console's: two bits each in the user data.
 uint early(uint bit) { return (ud[1].z >> bit) & 12u; }
@@ -29,9 +32,13 @@ uint at(uint off, uint begins) { return min(max(off, off + begins), MAX_BYTE); }
 
 [numthreads(64, 1, 1)]
 void main(uint3 group : SV_GroupID, uint t : SV_GroupIndex) {
+    if (t == 0u) {
+        lowest = 0xffffffffu;
+        highest = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
     uint2 size = root[0].xy;
     uint2 pixel = group.xy * 8u + uint2(t & 7u, t >> 3u);
-    uint key = 0u, valid = 0u;
     if (all(pixel < size)) {
         uint vis = visibility.Load(int3(pixel, 0)).y;
         if (vis != 0u) {
@@ -41,24 +48,18 @@ void main(uint3 group : SV_GroupID, uint t : SV_GroupIndex) {
             uint kind = (flags & field.x) >> (firstbitlow(field.x) & 31u);
             uint more = (flags & field.y) >> (firstbitlow(field.y) & 31u);
             uint decals = list_of.Load(object * 8u + early(28u));
-            key = decals | (kind << 16u) | (more << 24u);
-            valid = (object != 0u && kind < 64u && decals != 0xffffffffu) ? 1u : 0u;
+            uint key = decals | (kind << 16u) | (more << 24u);
+            if (object != 0u && kind < 64u && decals != 0xffffffffu) {
+                InterlockedMin(lowest, key);
+                InterlockedMax(highest, key);
+            }
         }
     }
-    key_of[t] = key;
-    takes[t] = valid;
     GroupMemoryBarrierWithGroupSync();
-    if (t != 0u) return;
+    // (Nobody takes any: both are as they were at first.)
+    if (t != 0u || lowest > highest) return;
 
-    uint first = 64u;
-    bool one = true;
-    for (uint i = 0u; i < 64u; ++i) {
-        if (takes[i] == 0u) continue;
-        if (first == 64u) first = i;
-        else if (key_of[i] != key_of[first]) one = false;
-    }
-    if (first == 64u) return;
-
+    bool one = lowest == highest;
     uint counter = one ? 0u : 32u, slot, unused;
     groups_a.InterlockedAdd(counter + early(20u), 1u, slot);
     groups_b.InterlockedAdd(counter + early(18u), 1u, unused);
