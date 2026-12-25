@@ -730,7 +730,8 @@ What fails at the start leaves all of it to ours. A failed present, buffers that
 got none, do so while the game runs: the window's buffers are made anew without it. A start that does not come to its 60th present, or to 60 frames with
 pictures, is counted in `streamline-tries.txt` beside the pipelines; after two before its first pictures, or one at them, automatic is ours until `streamline` is chosen by name and goes well (the player's own end is none).
 Frame Warp turns the picture first and names its field (a tag as well) where Streamline was chosen by name; with automatic, Frame Warp has ours. If there is black beside the picture in the window, it gives up as above: it takes depth and movements to fill
-the window. The log says `Streamline:` for all of this, and has a line with the other figures.
+the window. The log says `Streamline:` for all of this, and has a line with the other figures. `files of others in the game` (`strangers.rs`) names every
+library that is neither Windows' nor NVIDIA's own as it signed it: overlays, and mods that make the pictures in Streamline's place.
 
 ### Neural rendering
 
