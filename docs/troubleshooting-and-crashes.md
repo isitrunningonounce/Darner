@@ -190,7 +190,7 @@ If your issue isn't solved above, bundle your logs. The zip masks common Windows
    - Your **GPU model + VRAM**, **driver version**, **CPU**, and **RAM** (the log's first lines already have them, see below)
    - Which console you run as (**F1 > Picture > Console**: Series X or Series S)
 
-**What the zip holds:** every `*.log` and `*.txt` in the Darner folder's `logs\` (and in a `logs\` beside or above `darner.exe`, if there is one), `controls.ini`, each title's `crashes.log` and `settings.ini`, and the text files beside the compiled pipelines (`static-samplers.txt`, `quad-pipelines.txt`, `drawn-pipelines.txt`, under `cache/pipelines/` in the zip). Compiled pipelines, saves and Aftermath dumps are not included.
+**What the zip holds:** every `*.log` and `*.txt` in the Darner folder's `logs\` (and in a `logs\` beside or above `darner.exe`, if there is one), `controls.ini`, `truekeys.ini`, each title's `crashes.log`, `settings.ini` and `trainer.ini` (the trainer's switches and keys), and the text files beside the compiled pipelines (`static-samplers.txt`, `quad-pipelines.txt`, `drawn-pipelines.txt`, under `cache/pipelines/` in the zip). Compiled pipelines, saves and Aftermath dumps are not included.
 
 ### What the first lines of `play.log` say
 

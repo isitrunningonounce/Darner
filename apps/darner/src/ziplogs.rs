@@ -536,7 +536,7 @@ fn controls_file(
         .find(|p| p.is_file())
 }
 
-/// The data folders to take each title's `crashes.log` and `settings.ini`
+/// The data folders to take each title's `crashes.log`, `settings.ini` and `trainer.ini`
 /// from, with the folder name they get in the zip: the one darner uses
 /// (`configured`, `darner_core::Config`'s: `DARNER_DATA_DIR`, else the user's
 /// folder) as `data`, and without the variable (`env_set`) the folder beside
@@ -650,6 +650,21 @@ fn add_logs(entries: &mut Vec<(String, Vec<u8>)>, home: Option<&Path>, root: &Pa
     }
 }
 
+/// What each title's folder in `data_dir` has of use: the crashes, and what the player set in F1 and in its trainer (a switch that is on
+/// there can be what a crash comes from).
+fn add_title_files(entries: &mut Vec<(String, Vec<u8>)>, prefix: &str, data_dir: &Path) {
+    let Ok(rd) = fs::read_dir(data_dir) else { return };
+    for sub in rd.flatten().map(|ent| ent.path()).filter(|sub| sub.is_dir()) {
+        let title_id = sub.file_name().unwrap_or_default().to_string_lossy();
+        for fname in ["crashes.log", "settings.ini", "trainer.ini"] {
+            let p = sub.join(fname);
+            if p.is_file() {
+                add_text_file(entries, format!("{prefix}/{title_id}/{fname}"), &p);
+            }
+        }
+    }
+}
+
 pub fn run() -> Result<()> {
     let exe = std::env::current_exe().context("locating darner.exe")?;
     let bin_dir = exe.parent().unwrap_or_else(|| Path::new("."));
@@ -673,25 +688,16 @@ pub fn run() -> Result<()> {
     if let Some(controls) = controls_file(explicit.as_deref(), root, bin_dir, std::env::current_dir().ok().as_deref()) {
         add_file("controls.ini".to_owned(), &controls);
     }
+    // (Native's keys, in the Darner folder.)
+    if let Some(keys) = home.as_deref().map(|home| home.join("truekeys.ini")).filter(|p| p.is_file()) {
+        add_file("truekeys.ini".to_owned(), &keys);
+    }
 
-    // 3. data\*\crashes.log & settings.ini
+    // 3. data\*\crashes.log, settings.ini & trainer.ini
     let configured = darner_core::Config::load().ok().map(|c| c.data_dir);
     let env_set = std::env::var_os("DARNER_DATA_DIR").is_some_and(|v| !v.is_empty());
     for (prefix, data_dir) in data_dirs(configured, env_set, root) {
-        if let Ok(rd) = fs::read_dir(&data_dir) {
-            for ent in rd.flatten() {
-                let sub = ent.path();
-                if sub.is_dir() {
-                    let title_id = sub.file_name().unwrap_or_default().to_string_lossy();
-                    for fname in ["crashes.log", "settings.ini"] {
-                        let p = sub.join(fname);
-                        if p.is_file() {
-                            add_file(format!("{prefix}/{title_id}/{fname}"), &p);
-                        }
-                    }
-                }
-            }
-        }
+        add_title_files(&mut entries, prefix, &data_dir);
     }
 
     // 4. the text files beside the compiled pipelines
@@ -1125,7 +1131,7 @@ mod place_tests {
 
 #[cfg(test)]
 mod contents_tests {
-    use super::{PIPELINE_NOTES, add_logs, add_pipeline_notes, pipeline_dirs};
+    use super::{PIPELINE_NOTES, add_logs, add_pipeline_notes, add_title_files, pipeline_dirs};
 
     #[test]
     fn aliased_log_dirs_only_add_each_log_once() {
@@ -1169,6 +1175,24 @@ mod contents_tests {
         let mut names: Vec<_> = entries.into_iter().map(|(name, _)| name).collect();
         names.sort();
         assert_eq!(names, ["logs/play.log", "logs/stacks.TXT"]);
+    }
+
+    /// What the player set goes in beside the crashes; saves and pictures do not.
+    #[test]
+    fn a_titles_crashes_and_what_was_set_are_taken() {
+        let data = scratch("title");
+        let title = data.join("7952987A");
+        std::fs::create_dir_all(title.join("saves")).unwrap();
+        for name in ["crashes.log", "settings.ini", "trainer.ini", "profile.dat", "saves/SGTA50000"] {
+            std::fs::write(title.join(name), "[switches]\nskip_cutscenes = on\n").unwrap();
+        }
+        let mut entries = Vec::new();
+        add_title_files(&mut entries, "data", &data);
+        add_title_files(&mut entries, "data-beside-darner", &data.join("none"));
+        std::fs::remove_dir_all(&data).unwrap();
+        let names: Vec<_> = entries.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["data/7952987A/crashes.log", "data/7952987A/settings.ini", "data/7952987A/trainer.ini"]);
+        assert_eq!(entries[2].1, b"[switches]\nskip_cutscenes = on\n");
     }
 
     /// The folder in use comes first, and one named twice is looked in once.
