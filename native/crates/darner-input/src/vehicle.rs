@@ -54,6 +54,7 @@ const MODEL_TYPE_VEHICLE: u8 = 5;
 const VEH_MODEL_TYPE_OFF: u64 = 0x1dc;
 const VEH_TYPE_AIRCRAFT_MASK: u32 = 0x62;
 const VEH_TYPE_BOAT_MASK: u32 = 0x0e00;
+const VEH_TYPE_BICYCLE_MASK: u32 = 0x0100;
 
 const PED_COMP_STRIDE: usize = 0x0abb_eecc;
 const PED_COMP_MAP: usize = 0x0abb_eed8;
@@ -684,6 +685,19 @@ pub(crate) unsafe fn drives(base: usize) -> bool {
     }
 }
 
+/// Whether the vehicle the player is in has a gearbox, by its model's type: a car, a quad, a motorbike, and what is not known.
+///
+/// # Safety
+/// `base` is the 1.0.2.1 image; on the game's script thread.
+pub(crate) unsafe fn has_gears(base: usize) -> bool {
+    // SAFETY: the caller's promise; the vehicle is checked there.
+    unsafe { players_vehicle(base).is_none_or(|(vehicle, _)| gears_of(vehicle_model_type(vehicle))) }
+}
+
+fn gears_of(veh_type: Option<u32>) -> bool {
+    veh_type.is_none_or(|t| t > 31 || ((VEH_TYPE_AIRCRAFT_MASK | VEH_TYPE_BOAT_MASK | VEH_TYPE_BICYCLE_MASK) >> t) & 1 == 0)
+}
+
 /// A component of the vehicle `handle` by the vehicles' table (`table`: its stride, map and pools), and its size.
 ///
 /// # Safety
@@ -849,6 +863,9 @@ mod tests {
         }
         assert_eq!(classify_driver_seat(None), Seat::Driver);
         assert_eq!(classify_driver_seat(Some(99)), Seat::Driver);
+        // a car, a quad, a motorbike and the unknown shift; aircraft, a bicycle and boats do not
+        assert!([Some(0), Some(2), Some(7), Some(99), None].into_iter().all(gears_of));
+        assert!([1, 5, 6, 8, 9, 10, 11].into_iter().all(|t| !gears_of(Some(t))));
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //! - right: wheelspin, sliding sideways, a pulse at each upshift (guessed from the speed), the shake of a damaged engine;
 //! - both: a short pulse on impacts and landings.
 //!
-//! A passenger feels the last alone: the triggers are not the pedals then.
+//! A passenger feels the last alone: the triggers are not the pedals then. What has no gearbox (a bicycle, a boat, an aircraft) shifts none.
 //!
 //! The four motors go out through Windows.Gaming.Input every 12 ms while exactly one Xbox pad is there; otherwise the grips stay with whoever
 //! reads the pads ([`crate::pads`]). Bluetooth pads may not show Windows their trigger motors. What the vehicle does is read by the program
@@ -120,6 +120,8 @@ pub fn wants_vehicle() -> bool {
 pub unsafe fn vehicle(base: usize, now: Option<Vehicle>) {
     // SAFETY: the caller's promise.
     let drives = now.is_some() && unsafe { crate::vehicle::drives(base) };
+    // SAFETY: the caller's promise.
+    let shifts = drives && unsafe { crate::vehicle::has_gears(base) };
     let pad = frame::pads_now();
     let (throttle, brake) = pedals(drives, pad.right_trigger, pad.left_trigger);
     let mut model = MODEL.lock().unwrap_or_else(PoisonError::into_inner);
@@ -136,7 +138,7 @@ pub unsafe fn vehicle(base: usize, now: Option<Vehicle>) {
         // SAFETY: the caller's promise.
         slip: if by_wheels() { unsafe { model.1.read(base, throttle, brake, now_ms) } } else { None },
     });
-    let (lt, rt) = model.0.update(&sample, &Config::with_gain(gain()).only(|source| vibration::on(source) && felt(drives, source)));
+    let (lt, rt) = model.0.update(&sample, &Config::with_gain(gain()).only(|source| vibration::on(source) && felt(drives, shifts, source)));
     VEHICLE_LT.store(vibration::vehicle_trigger(lt).to_bits(), Ordering::Relaxed);
     VEHICLE_RT.store(vibration::vehicle_trigger(rt).to_bits(), Ordering::Relaxed);
     VEHICLE_AT.store(now_ms, Ordering::Relaxed);
@@ -147,9 +149,14 @@ fn pedals(drives: bool, right: f32, left: f32) -> (f32, f32) {
     if drives { (right, left) } else { (0.0, 0.0) }
 }
 
-/// Whether who sits there feels `source`: what the driver does with the pedals and the wheel, the driver alone.
-fn felt(drives: bool, source: Source) -> bool {
-    drives || matches!(source, Source::Crashes | Source::Landings)
+/// Whether who sits there feels `source`: what the driver does with the pedals and the wheel, the driver alone, and gears only where there are
+/// some (`shifts`).
+fn felt(drives: bool, shifts: bool, source: Source) -> bool {
+    match source {
+        Source::Crashes | Source::Landings => true,
+        Source::Shifts => drives && shifts,
+        _ => drives,
+    }
 }
 
 /// The one Xbox pad there is: ours in the first place, and the only one of Windows.Gaming.Input's (the same, then).
@@ -404,6 +411,15 @@ fn gear_for_speed(speed: f32) -> u32 {
     }
 }
 
+/// How far below the speed a gear came at it goes again: at a steady speed just there each small sway would be an upshift.
+const STAYS: f32 = 0.85;
+
+/// The gear at `speed` after gear `before`.
+fn next_gear(speed: f32, before: u32) -> u32 {
+    let gear = gear_for_speed(speed);
+    if gear < before { gear_for_speed(speed / STAYS).min(before) } else { gear }
+}
+
 const TAU: f32 = std::f32::consts::TAU;
 
 /// How far `v` is from `onset` to `full`, 0 to 1, eased at both ends.
@@ -482,7 +498,7 @@ impl Engine {
                 c.landing_gain * (self.prev_vertical.abs() / 15.0).clamp(0.2, 1.0),
             );
         }
-        let gear = gear_for_speed(speed);
+        let gear = next_gear(speed, self.prev_gear);
         if gear > self.prev_gear && s.throttle > 0.25 {
             self.shift = Pulse::start(s.now_ms, 120, c.shift_gain * s.throttle);
         }
@@ -619,6 +635,29 @@ mod tests {
         assert!(run(&s).iter().all(|&m| m == (0.0, 0.0)));
     }
 
+    /// How often the right trigger begins to pulse.
+    fn pulses(samples: &[Sample]) -> usize {
+        run(samples).windows(2).filter(|w| w[1].1 > w[0].1 + 0.05).count()
+    }
+
+    /// On the gas at a speed that sways about the one a gear is guessed at: one upshift, not one for every sway. Slowed down well below it, the
+    /// next is felt again.
+    #[test]
+    fn a_speed_that_sways_shifts_up_once() {
+        for at in [5.0f32, 12.0, 22.0, 35.0] {
+            let sways = |from: u64| (0..100).map(move |i| car((from + i) * 16, at + (i as f32 * 0.2 + 3.5).sin() * 0.3, at, 0.0, 0.5, 0.0));
+            assert_eq!(pulses(&sways(0).collect::<Vec<_>>()), 1, "about {at} m/s");
+            let slower = (0..30).map(|i| car((100 + i) * 16, at * (1.0 - 0.2 * (i as f32 / 15.0).min(1.0)), at, 0.0, 0.5, 0.0));
+            assert_eq!(pulses(&sways(0).chain(slower).chain(sways(130)).collect::<Vec<_>>()), 2, "about {at} m/s, slower between");
+        }
+    }
+
+    #[test]
+    fn what_has_no_gearbox_shifts_none() {
+        assert!(felt(true, true, Source::Shifts) && !felt(true, false, Source::Shifts) && !felt(false, true, Source::Shifts));
+        assert!(felt(true, false, Source::Braking) && felt(true, false, Source::Traction) && felt(false, false, Source::Crashes));
+    }
+
     #[test]
     fn light_braking_hums_the_left_trigger_only() {
         let s: Vec<_> = (0..10).map(|i| car(i * 16, 20.0, 20.0, 0.0, 0.0, 0.4)).collect();
@@ -731,7 +770,7 @@ mod tests {
     fn a_passenger_feels_crashes_and_landings_alone() {
         let peak = |drives: bool, samples: &[Sample]| {
             let mut e = Engine::default();
-            let c = Config::with_gain(1.0).only(|s| felt(drives, s));
+            let c = Config::with_gain(1.0).only(|s| felt(drives, true, s));
             samples.iter().fold((0.0f32, 0.0f32), |(l, r), s| {
                 let (throttle, brake) = pedals(drives, s.throttle, s.brake);
                 let (a, b) = e.update(&Sample { throttle, brake, ..*s }, &c);
