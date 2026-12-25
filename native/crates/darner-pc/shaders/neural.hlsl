@@ -25,6 +25,7 @@ cbuffer Params : register(b0) {
     uint g_work_h;
     float g_white;     // HDR10: the nits that are 1.0 (paper white)
     float g_max_ratio; // HDR10: the most a pixel's light is raised
+    float g_colour;    // resolve: how much of the model's change in colour counts, 0 to 1
 };
 
 static Texture2D<float4> g_src = ResourceDescriptorHeap[g_first];         // the engine's picture
@@ -134,6 +135,20 @@ void encode_pass(uint2 tid) {
     g_dst[tid] = float4(linear_to_srgb(sum * 0.25), 1.0);
 }
 
+// `now`'s light in the colours of `was`: what the model changed in colour is left out.
+float3 in_old_colours(float3 was, float3 now) {
+    float light = max(dot(now, LUMA), 0.0);
+    // (By the ratio of the light; near black, where that says little, by the difference.)
+    static const float FLOOR = 0.002;
+    float3 c = max((was + FLOOR) * (light + FLOOR) / (dot(was, LUMA) + FLOOR) - FLOOR, 0.0);
+    float most = max(c.r, max(c.g, c.b));
+    if (g_hdr == 0 && most > 1.0 && light < 1.0) {
+        // More than the screen has of one colour: paler, not darker.
+        c = light + (c - light) * (1.0 - light) / (most - light);
+    }
+    return c;
+}
+
 void resolve_pass(uint2 tid) {
     if (tid.x >= g_src_w || tid.y >= g_src_h) {
         return;
@@ -163,6 +178,9 @@ void resolve_pass(uint2 tid) {
         if (now > most) {
             result *= most / now;
         }
+    }
+    if (g_colour < 1.0) {
+        result = lerp(in_old_colours(before, result), result, g_colour);
     }
     // Colour outside BT.709, which the proxy cannot hold, is kept as it was.
     result += min(original, 0.0);

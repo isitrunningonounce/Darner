@@ -11,6 +11,11 @@ const ROWS: &[(&str, &str, &str)] = &[
         "Turns on NVIDIA's DLSS 5 neural rendering. After the frame has been upscaled, an AI model works on the finished picture and adjusts its tone and fine detail; the rows below set how much. It costs extra GPU time, so expect fewer frames per second. It needs DLSS as the upscaler, or FSR or DittoSR with frame generation on. If NVIDIA's library refuses (card, driver or model too old), the picture stays as it is without it and the status line says why. Experimental. Default: Off.",
     ),
     (
+        "passes",
+        "NR Passes",
+        "How many times DLSS 5 goes over each picture, 1 to 10. Every pass works on the result of the one before, so the effect gets stronger; the settings below count for each pass. Each pass costs about as much of the card's time and memory as the first, so frames per second drop with every step. More than 2 can look overdone: lower NR Intensity then. If the card has no room for all of them, the ones that fit are used. Changing it reloads the model, so expect a short hitch. Default: 1.",
+    ),
+    (
         "preset",
         "NR Preset",
         "Which of NVIDIA's four neural models (0 to 3) does the work. Darner passes the number straight through and has no names for them, so try each in the same spot and keep the one you like. Changing it reloads the model, so expect a short hitch. If the picture looks wrong, go back to 0. Default: 0.",
@@ -29,6 +34,11 @@ const ROWS: &[(&str, &str, &str)] = &[
         "tone",
         "NR Local Tone",
         "How much the model may lighten or darken parts of the picture area by area to balance contrast, for example a face in shadow next to a bright window. Higher gives more even, punchier lighting; lower keeps the game's own lighting. At 0% no local tone changes are made. Default: 100%.",
+    ),
+    (
+        "color",
+        "NR Color Tone",
+        "How much of DLSS 5's own change to the colors you get. 100% is the model's full color look. Lower it if skin, sky or lights turn too warm, too cold or too strong in color. At 0% the game's own colors stay and DLSS 5 only changes light and fine detail. It does not make DLSS 5 cheaper. Below 100% the picture takes one more small step on the card, and going to or from 100% reloads the model, so expect a short hitch. Default: 100%.",
     ),
     (
         "structure",
@@ -63,6 +73,7 @@ pub(super) fn label(k: &str) -> String {
 fn choices(k: &str) -> Vec<String> {
     match k {
         "preset" | "style" => (0..4).map(|i| i.to_string()).collect(),
+        "passes" => (1..=nr::MOST_PASSES).map(|i| i.to_string()).collect(),
         "enabled" | "mask" | "ui" => vec!["Off".into(), "On".into()],
         _ => {
             let mut result = Vec::new();
@@ -85,10 +96,12 @@ fn enabled() -> usize {
 fn get(o: Options, k: &str) -> usize {
     let level = |v: f32| (v * 20.).round() as usize;
     match k {
+        "passes" => o.passes.saturating_sub(1) as usize,
         "preset" => o.preset as usize,
         "style" => o.style as usize,
         "intensity" => level(o.intensity),
         "tone" => level(o.tone),
+        "color" => level(o.color),
         "structure" => level(o.structure),
         "skin" => {
             if o.skin < 0. {
@@ -109,10 +122,12 @@ fn put(o: &mut Options, k: &str, i: usize) -> bool {
     let v = i as f32 / 20.;
     match k {
         "enabled" => {}
+        "passes" => o.passes = i as u32 + 1,
         "preset" => o.preset = i as u32,
         "style" => o.style = i as u32,
         "intensity" => o.intensity = v,
         "tone" => o.tone = v,
+        "color" => o.color = v,
         "structure" => o.structure = v,
         "skin" => o.skin = if i == 0 { -1. } else { (i - 1) as f32 / 20. },
         "mask" => o.mask = i == 1,
@@ -190,7 +205,7 @@ fn every_neural_choice_round_trips() {
         }
     }
     assert_eq!(
-        decode("skin = nan\nintensity = 500%\npreset = 99"),
+        decode("skin = nan\nintensity = 500%\npreset = 99\npasses = 0\npasses = 11"),
         DEFAULTS
     );
 }

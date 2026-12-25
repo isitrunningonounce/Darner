@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Dxgi::IDXGISwapChain3;
 const SIZE: [u32; 2] = [64, 32];
 
 fn key(work: [u32; 2], format: u32, hdr: bool) -> Key {
-    Key { epoch: 0, size: SIZE, work, format, hdr }
+    Key { epoch: 0, size: SIZE, work, format, hdr, passes: 1, laid: false }
 }
 
 /// What the log heard last, and how many pictures it worked on.
@@ -23,6 +23,15 @@ fn the_model_works_at_even_sizes_no_larger_than_the_picture() {
     assert_eq!(worked_at([1920, 1080], 0.5), [960, 540]);
     assert_eq!(worked_at([1921, 1081], 0.75), [1440, 810]);
     assert_eq!(worked_at([1, 1], 0.5), [2, 2]);
+}
+
+#[test]
+fn each_pass_reads_what_the_one_before_gave_and_the_last_gives_the_picture() {
+    for of in 1..=MOST_PASSES as usize {
+        let places: Vec<bool> = (0..of).map(|n| gives_last(n, of)).collect();
+        assert_eq!(places.last(), Some(&true), "{of}");
+        assert!(places.windows(2).all(|two| two[0] != two[1]), "{of}: a pass writes what it reads");
+    }
 }
 
 #[test]
@@ -117,7 +126,8 @@ fn a_model_that_changes_nothing_leaves_the_picture() {
     let bridge = Bridge::new(&gpu.device).expect("our passes");
     let eight = |x: u32, y: u32| (4 * x) | (8 * y) << 8 | (255 - 4 * x) << 16 | 0xff00_0000;
     let ten = |x: u32, y: u32| (12 * x) | (24 * y) << 10 | (700 - 11 * x) << 20 | 3 << 30;
-    for (format, bits, hdr, work) in [(28, 8, false, SIZE), (28, 8, false, [48, 24]), (28, 8, false, [32, 16]), (24, 10, true, SIZE), (24, 10, true, [32, 16])] {
+    let kinds = [(28, 8, false, SIZE), (28, 8, false, [48, 24]), (28, 8, false, [32, 16]), (24, 10, true, SIZE), (24, 10, true, [32, 16])];
+    for ((format, bits, hdr, work), colour) in kinds.into_iter().flat_map(|kind| [1.0, 0.5, 0.0].map(|colour| (kind, colour))) {
         let seen = seen_as(format, hdr).unwrap();
         let (key, white) = (key(work, format, hdr), hdr.then_some(200.0));
         let picture = filled(&gpu, SIZE, seen, |x, y| if bits == 8 { eight(x, y) } else { ten(x, y) });
@@ -125,10 +135,10 @@ fn a_model_that_changes_nothing_leaves_the_picture() {
         // SAFETY: an open list; all live until it has run.
         gpu.run(|l| unsafe {
             encode(&bridge, l, (&picture, seen), &shown, key, white);
-            resolve(&bridge, l, (&picture, seen), [&shown, &shown], &out, key, white);
+            resolve(&bridge, l, (&picture, seen), [&shown, &shown], &out, key, white, colour);
         });
         let (before, after) = (read(&gpu, &picture, SIZE), read(&gpu, &out, SIZE));
-        assert!(apart(&before, &after, bits) <= 1, "format {format}, {work:?}: {} apart", apart(&before, &after, bits));
+        assert!(apart(&before, &after, bits) <= 1, "format {format}, {work:?}, {colour} of the colour: {} apart", apart(&before, &after, bits));
         assert!(read(&gpu, &shown, work).iter().any(|&t| t & 0xff_ffff != 0), "nothing is shown to the model");
     }
     assert_eq!(gpu.complaints(), Vec::<String>::new());
@@ -146,10 +156,39 @@ fn the_model_s_change_is_laid_on_the_picture() {
     // SAFETY: as above.
     gpu.run(|l| unsafe {
         encode(&bridge, l, (&picture, PROXY), &shown, key, None);
-        resolve(&bridge, l, (&picture, PROXY), [&shown, &given], &out, key, None);
+        resolve(&bridge, l, (&picture, PROXY), [&shown, &given], &out, key, None, 1.0);
     });
     let want = vec![0xff40_4040; (SIZE[0] * SIZE[1]) as usize];
     assert!(apart(&read(&gpu, &out, SIZE), &want, 8) <= 1);
+}
+
+/// Of an answer that is brighter and of another colour, only the light is taken where the colours are to stay.
+#[test]
+fn the_picture_keeps_its_colours_if_they_are_to_stay() {
+    let Some(gpu) = Gpu::get() else { return };
+    let bridge = Bridge::new(&gpu.device).expect("our passes");
+    let linear = |t: u32| [0, 8, 16].map(|at| ((t >> at & 255) as f32 / 255.0).powf(2.2));
+    let light = |c: [f32; 3]| c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+    let (was, model) = (0xff40_5060, 0xff30_60b0);
+    let [picture, given] = [was, model].map(|t| filled(&gpu, SIZE, PROXY, |_, _| t));
+    let [shown, out] = [(); 2].map(|()| written(&gpu.device, SIZE, PROXY).unwrap());
+    let laid = |colour| {
+        // SAFETY: as above.
+        gpu.run(|l| unsafe {
+            encode(&bridge, l, (&picture, PROXY), &shown, key(SIZE, 28, false), None);
+            resolve(&bridge, l, (&picture, PROXY), [&shown, &given], &out, key(SIZE, 28, false), None, colour);
+        });
+        read(&gpu, &out, SIZE)[0]
+    };
+    assert!(apart(&[laid(1.0)], &[model], 8) <= 1);
+    let (kept, before, asked) = (linear(laid(0.0)), linear(was), linear(model));
+    assert!((light(kept) / light(asked) - 1.0).abs() < 0.04, "{kept:?} is not as bright as {asked:?}");
+    for i in 0..3 {
+        let (now, then) = (kept[i] / light(kept), before[i] / light(before));
+        assert!((now / then - 1.0).abs() < 0.06, "colour {i}: {now} was {then}");
+    }
+    let half = linear(laid(0.5));
+    assert!(half[0] > kept[0] && half[0] < asked[0], "{half:?}");
 }
 
 /// The library itself, from where a player's would be found.
@@ -179,6 +218,55 @@ fn the_library_works_on_a_picture() {
         turn(l, &[&out], Lie::Written, Lie::Home);
     });
     done.expect("a picture");
+}
+
+/// What more passes take of the card, and that each goes on from the one before. `HUSTLER_NR_DIRECT`: Darner's file; `HUSTLER_NR_PASSES` (10).
+#[test]
+#[ignore = "needs a card and a driver that have it, and the file"]
+fn several_passes_work_on_one_picture() {
+    let gpu = Gpu::get().expect("a card");
+    println!("NGX: {:?}", super::super::dlss::prepare(&gpu.device, &folders()));
+    let &(ngx, able) = CORE.get().expect("the driver's part");
+    let direct = std::env::var_os("HUSTLER_NR_DIRECT").map(|file| neural_direct::get(&gpu.device, Some(file.into())).expect("the library itself"));
+    let most = std::env::var("HUSTLER_NR_PASSES").ok().and_then(|n| n.parse().ok()).unwrap_or(MOST_PASSES as usize);
+    let size = [2560, 1440];
+    let picture = filled(&gpu, size, PROXY, |x, y| (x * 5 & 255) | (y * 3 & 255) << 8 | ((x / 64 + y / 64) % 2 * 200) << 16 | 0xff00_0000);
+    let [last, aside] = [(); 2].map(|()| written(&gpu.device, size, PROXY).unwrap());
+    let depth = written(&gpu.device, size, DXGI_FORMAT_R32_FLOAT).unwrap();
+    let vectors = written(&gpu.device, size, DXGI_FORMAT_R16G16_FLOAT).unwrap();
+    let said = Said { render: size, vectors_size: size, vectors_scale: [1.0; 2], jitter: [0.0; 2], reset: true, planes: [0.1, 1000.0], fov: 1.0, inverted: true, vectors_jittered: false };
+    let inputs = Inputs { copies: Arc::new(Copies { depth, vectors, of: Default::default() }), said };
+    let mut features = Vec::new();
+    let mut before = read(&gpu, &picture, size);
+    for of in 1..=most {
+        let mut feature = Err(String::new());
+        gpu.run(|l| feature = Feature::new(ngx, direct, l, size));
+        match feature {
+            Ok(feature) => features.push(feature),
+            Err(said) => {
+                println!("no pass {of}: {}", why_not(able, ngx, &said));
+                break;
+            }
+        }
+        let mut time = Duration::ZERO;
+        for n in 0..12 {
+            let mut done = Err(String::new());
+            let begun = Instant::now();
+            // SAFETY: an open list; all live until it has run.
+            gpu.run(|l| done = unsafe { passes(&features, l, &picture, [&last, &aside], size, &inputs, n == 0) });
+            done.expect("a picture");
+            if n >= 2 {
+                time += begun.elapsed() / 10;
+            }
+        }
+        let after = read(&gpu, &last, size);
+        println!("{of} passes: {:.1} ms; the last changed the one before by up to {}", time.as_secs_f64() * 1e3, apart(&before, &after, 8));
+        assert!(after.iter().any(|&t| t & 0xff_ffff != 0), "the picture is black");
+        before = after;
+    }
+    assert!(features.len() > 1);
+    // SAFETY: a plain question.
+    unsafe { gpu.device.GetDeviceRemovedReason() }.expect("the device");
 }
 
 /// Darner's file called past NGX, picture after picture for `HUSTLER_NR_SECONDS` (120): without Streamline Darner's own renderer lost the card's device
