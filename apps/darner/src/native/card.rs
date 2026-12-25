@@ -15,7 +15,8 @@ use windows::core::Interface;
 const CAN: &str = "card: ";
 const CANNOT: &str = "no card: ";
 pub(super) const IN_PLACE: &str = "Resizable BAR (is it on in the BIOS?)";
-const PATIENCE: Duration = Duration::from_secs(30);
+/// It takes a second at most, but on a busy PC, or while a virus scanner looks at a new `darner.exe`, it took more than 30.
+const PATIENCE: Duration = Duration::from_secs(120);
 
 /// The card the native program would take, with its driver's version. `Err`: there is none, and what each lacks. `cvv`:
 /// the native program will ask NVIDIA's driver for the memory the processor writes, where Windows has none.
