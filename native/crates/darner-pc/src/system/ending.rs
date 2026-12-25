@@ -226,6 +226,18 @@ fn next_log(log: &std::path::Path) -> Option<std::path::PathBuf> {
     (2..1000).map(|n| log.with_file_name(format!("{first}-again{n}.log"))).find(|next| !next.exists())
 }
 
+/// A name no log has yet, for a process that works for this one beside it: `x-pipelines.log`, `x-pipelines2.log`. (Every process begins its log anew:
+/// with this one's name it would take away what this one has said by then.)
+pub(crate) fn log_beside(what: &str) -> Option<std::path::PathBuf> {
+    free_name(std::path::Path::new(&std::env::var_os("DARNER_LOG_FILE")?), what)
+}
+
+fn free_name(log: &std::path::Path, what: &str) -> Option<std::path::PathBuf> {
+    let stem = log.file_stem()?.to_str()?;
+    let name = |n: u32| if n == 1 { format!("{stem}-{what}.log") } else { format!("{stem}-{what}{n}.log") };
+    (1..100).map(|n| log.with_file_name(name(n))).find(|free| !free.exists())
+}
+
 /// `new` begins once this process is gone: the two must not have the same files.
 pub(crate) fn waits_for_us(new: &mut std::process::Command) {
     let mut this: HANDLE = std::ptr::null_mut();
@@ -308,6 +320,23 @@ mod tests {
         assert!(began.elapsed() < Duration::from_secs(5) && !*mine);
         drop(mine);
         assert!(within(Duration::from_secs(20), || ()));
+    }
+
+    #[test]
+    fn a_process_beside_this_one_has_a_log_of_its_own() {
+        let folder = std::env::temp_dir().join(format!("darner-log-beside-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let log = folder.join("play-native.log");
+        let names: Vec<_> = (0..3)
+            .map(|_| {
+                let free = free_name(&log, "pipelines").unwrap();
+                std::fs::write(&free, "said").unwrap();
+                free.file_name().unwrap().to_str().unwrap().to_owned()
+            })
+            .collect();
+        assert_eq!(names, ["play-native-pipelines.log", "play-native-pipelines2.log", "play-native-pipelines3.log"]);
+        assert_eq!(free_name(std::path::Path::new(""), "pipelines"), None);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

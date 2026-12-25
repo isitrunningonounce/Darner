@@ -43,7 +43,7 @@ use super::pipelines::{Missing, Pipelines};
 use super::start::{Places, broken as known_broken, folder, kept, known};
 use super::{card, created, driver, trial};
 use crate::panels::waiting::{self, Wish};
-use crate::system::{gone, roomy};
+use crate::system::{gone, log_beside, roomy};
 
 /// So many threads do it (1: all of the processor's but two), and then the process ends.
 const COMPILES: &str = "DARNER_PC_RENDER_COMPILE";
@@ -467,7 +467,13 @@ fn by_another(mut other: Command, look: &mut dyn FnMut(Far) -> bool) -> Result<(
     // SAFETY: a handle of this process that says no more than whether it still runs; one started from here on can have it.
     let own = Owned(unsafe { OpenProcess(PROCESS_SYNCHRONIZE, true, std::process::id()) }.map_err(|e| format!("a handle of this process: {e}"))?);
     other.env(SHARED, format!("{},{}", sheet.memory.number(), own.number())).creation_flags(BELOW_NORMAL_PRIORITY_CLASS.0);
-    let mut start = move || other.spawn().map_err(|e| format!("another process: {e}"));
+    let mut start = move || {
+        match log_beside("pipelines") {
+            Some(log) => other.env("DARNER_LOG_FILE", log),
+            None => other.env_remove("DARNER_LOG_FILE"),
+        };
+        other.spawn().map_err(|e| format!("another process: {e}"))
+    };
     let mut other = start()?;
     let ((mut heard, mut last), mut stopped, mut runs, mut hung) = ((Instant::now(), Far::default()), None::<Instant>, Runs::default(), false);
     let ended = loop {
