@@ -2,7 +2,8 @@
 //! player's keys and pads, which the game does not get meanwhile, and paints it. (Darner's `achievements/hub.rs`, GPL-3.0-or-later.)
 //!
 //! Up and down go through a page, left and right to another, LB and RB (Q and E) to another tab, X or Space to another order (the game's,
-//! the rarest first, the most common first), A or Enter pins the chosen one or no longer, B, Esc or Backspace goes back to the pause menu. Pins are kept beside the progress, in Darner's `pinned-achievements.txt`.
+//! the rarest first, the most common first), A or Enter pins the chosen one or no longer, B, Esc or Backspace goes back to the pause menu.
+//! Pins are kept beside the progress, in Darner's `pinned-achievements.txt`.
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -50,8 +51,7 @@ struct Hub {
 const LATE: Duration = Duration::from_millis(200);
 
 static OPEN: AtomicBool = AtomicBool::new(false);
-static HUB: Mutex<Hub> = 
-    Mutex::new(Hub { tab: 0, order: Order::Title, at: 0, pins: None, save_failed: false, pad: false, opened: None });
+static HUB: Mutex<Hub> = Mutex::new(Hub { tab: 0, order: Order::Title, at: 0, pins: None, save_failed: false, pad: false, opened: None });
 
 fn hub() -> MutexGuard<'static, Hub> {
     HUB.lock().unwrap_or_else(PoisonError::into_inner)

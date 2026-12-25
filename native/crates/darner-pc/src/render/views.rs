@@ -1904,7 +1904,6 @@ mod tests {
         assert_eq!(RING_FRAMES, super::super::ends::BEHIND);
     }
 
-    /// The heaps, the views every signature has, and buffer views of every kind, with the debug layer's agreement.
     #[test]
     fn a_texture_record_is_definitely_no_raw_bytes() {
         use crate::render::resources::tests::plain;
@@ -1922,6 +1921,7 @@ mod tests {
         assert!(matches!(unsafe { v.raw_view(at) }, RawView::None));
     }
 
+    /// The heaps, the views every signature has, and buffer views of every kind, with the debug layer's agreement.
     #[test]
     fn the_heap_holds_views_the_card_accepts() {
         let Some(gpu) = Gpu::get() else { return };

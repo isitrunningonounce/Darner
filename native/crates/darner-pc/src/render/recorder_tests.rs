@@ -719,7 +719,7 @@ fn a_plain_table_word_reuses_the_cell_view_and_rejects_a_stale_one() {
     // A view decoded for another record must not be taken for this one.
     let v = match unsafe { d.r.views.raw_view(first) } {
         RawView::Buffer(v) => v,
-        RawView::Other => panic!("the record is a buffer view"),
+        RawView::None | RawView::Other => panic!("the record is a buffer view"),
     };
     d.rec.last_view = Some((first, v));
     let cell = Cell { record: second, slot: NONE, short: 0, va: 0, known: true };
