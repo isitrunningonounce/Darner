@@ -1065,6 +1065,7 @@ mod host {
 
     use crate::endpoint::Container;
     use crate::feedback::Motors;
+    use crate::haptics;
     use crate::speaker::{self, Audio};
     use super::{
         CONNECTED_NOW, DONGLE, PadState, RELEASING, SONY, Sony, Triggers, apply_split_click,
@@ -1737,6 +1738,7 @@ mod host {
         let mut sent_lightbar: Option<[u8; 3]> = None;
         let mut sent_audio = (Audio::Untouched, 0);
         let mut write_failed = false;
+        let mut carrying = false;
         let (mut not_before, mut pause) = (Instant::now(), AGAIN);
         // Clear any leftover adaptive-trigger resistance from a previous
         // session before the title sets new effects.
@@ -1748,7 +1750,14 @@ mod host {
             if event.is_null() {
                 break 'pad "no event";
             }
-            let wanted = request.speeds();
+            let asked = request.speeds();
+            // The pad that plays the haptics has the rumble in them: its motors would silence them.
+            let carried = kind == Sony::DualSense && haptics::carries(id);
+            if carried || carrying {
+                haptics::motors::ask(if carried { asked } else { (0, 0) });
+            }
+            carrying = carried;
+            let wanted = if carried { (0, 0) } else { asked };
             let wanted_triggers = triggers();
             let lightbar = lightbar();
             let need_lightbar = lightbar.is_some() && lightbar != sent_lightbar;
@@ -1902,6 +1911,9 @@ mod host {
                 request = asked;
             }
         };
+        if carrying {
+            haptics::motors::ask((0, 0));
+        }
         if RELEASING.load(Ordering::Acquire) {
             if let Some(pad) = lock().iter_mut().find(|pad| pad.id == id) {
                 pad.releasing = true;

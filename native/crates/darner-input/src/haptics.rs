@@ -28,10 +28,12 @@
 //! around -5 dBFS, so +14 clips the loudest events, and +8 felt right on a
 //! wired pad. `DARNER_HAPTICS_GAIN_DB` overrides it.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 
 use crate::{playstation, speaker};
+
+pub(super) mod motors;
 
 /// The mixer's per-group output step (title offset) and its first 17 bytes
 /// (`push rsi; push rdi; push rbx; sub rsp, 0xa0; mov rsi, [rcx+0x7b0]`, all
@@ -73,6 +75,28 @@ static STOPPING: AtomicBool = AtomicBool::new(false);
 static SPEAKER_ALONE: AtomicBool = AtomicBool::new(false);
 /// Linear gain, as f32 bits.
 static GAIN: AtomicU32 = AtomicU32::new(0);
+/// See [`carries`]: the connection's id and one more, or nought.
+static CARRIER: AtomicU64 = AtomicU64::new(0);
+
+/// Whether the pad of connection `id` plays the haptics now, so that the game's rumble is to be part of them ([`motors::ask`]) and its motors are not
+/// to be told of it, which would silence them.
+pub(super) fn carries(id: u64) -> bool {
+    ACTIVE.load(Ordering::Relaxed) && CARRIER.load(Ordering::Acquire) == id + 1
+}
+
+/// The pad that plays them from now on.
+fn carry(id: Option<u64>) {
+    let now = id.map_or(0, |id| id + 1);
+    if CARRIER.swap(now, Ordering::AcqRel) != now && ACTIVE.load(Ordering::Relaxed) {
+        let how = if id.is_some() { "part of the haptics" } else { "the motors', which silence the haptics" };
+        tracing::info!("haptics: the game's rumble is {how} from now on");
+    }
+}
+
+/// Whether what is played on the pad's sound output is felt at the volume Windows has for it, in dB: from there down the motors keep the rumble.
+fn is_felt(volume: f32) -> bool {
+    volume >= -12.0
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HapticsSetting {
@@ -322,7 +346,7 @@ unsafe fn take(group: usize, feedback: crate::Feedback) {
         }
         static HEARD: Mutex<Option<Heard>> = Mutex::new(None);
         let mut heard = HEARD.lock().unwrap_or_else(|e| e.into_inner());
-        let turning = || crate::rumble::wanted_speeds() != (0, 0);
+        let turning = || CARRIER.load(Ordering::Relaxed) == 0 && crate::rumble::wanted_speeds() != (0, 0);
         if let Some(said) = heard.get_or_insert_default().note(left, right, turning) {
             tracing::info!("{said}");
         }
@@ -534,13 +558,15 @@ fn excess(queued: usize, padding: u32) -> usize {
 
 /// Plays the ring on the controller's audio endpoint.
 mod player {
+    use super::motors::Motors;
     use super::{BACKLOG, GAIN, RATE, STOPPING, Voice, excess, interleave, lock};
     use crate::endpoint::{Container, container};
     use crate::{Feedback, speaker};
     use std::sync::atomic::Ordering;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use windows::Win32::Foundation::PROPERTYKEY;
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{
         AUDCLNT_SHAREMODE_SHARED, DEVICE_STATE_ACTIVE, IAudioClient, IAudioRenderClient, IMMDevice,
         IMMDeviceEnumerator, MMDeviceEnumerator, eRender,
@@ -564,6 +590,9 @@ mod player {
     /// While the speaker plays, the endpoint is kept above this (3 ms) with silence, by so much more.
     const LOW: u32 = 144;
     const TOP_UP: u32 = 96;
+    /// Motors alone keep this much ahead: more than Windows takes at once (10 ms). With haptic sound coming in, that does.
+    const MOTORS: u32 = RATE / 1000 * 15;
+    const COMING: Duration = Duration::from_millis(20);
     /// `WAVE_FORMAT_IEEE_FLOAT` and `WAVE_FORMAT_EXTENSIBLE`.
     const FLOAT_TAG: u16 = 3;
     const EXTENSIBLE_TAG: u16 = 0xfffe;
@@ -585,6 +614,7 @@ mod player {
                     announced = false;
                     // SAFETY: as above.
                     let played = unsafe { play(&device, &name, container(&device)) };
+                    super::carry(None);
                     speaker::route(None);
                     if let Err(e) = played
                         && !STOPPING.load(Ordering::Acquire)
@@ -595,6 +625,7 @@ mod player {
                 Ok(None) if crate::playstation::bluetooth_haptics_pad().is_some() => {
                     announced = false;
                     super::bluetooth::play();
+                    super::carry(None);
                     speaker::route(None);
                 }
                 Ok(None) if !announced => {
@@ -689,6 +720,20 @@ mod player {
         }
     }
 
+    /// The volume Windows has for the actuators' channels of the output, in dB; nothing it says: full.
+    unsafe fn volume(of: Option<&IAudioEndpointVolume>) -> f32 {
+        let read = |of: &IAudioEndpointVolume| {
+            // SAFETY: plain queries of a live interface.
+            unsafe {
+                if of.GetMute()?.as_bool() {
+                    return Ok(f32::NEG_INFINITY);
+                }
+                Ok::<f32, windows::core::Error>(of.GetChannelVolumeLevel(2)?.min(of.GetChannelVolumeLevel(3)?))
+            }
+        };
+        of.and_then(|of| read(of).ok()).unwrap_or(0.0)
+    }
+
     unsafe fn play(device: &IMMDevice, name: &str, container: Option<Container>) -> windows::core::Result<()> {
         // SAFETY: COM calls with parameters built here; the render buffer is
         // written only between `GetBuffer` and `ReleaseBuffer`.
@@ -736,6 +781,10 @@ mod player {
             let mut runs = true;
             let mut applied = Feedback::default();
             let mut voice = Voice::default();
+            let mut motors = Motors::default();
+            let (mut came, mut looked) = (None::<Instant>, Instant::now());
+            let endpoint: Option<IAudioEndpointVolume> = device.Activate(CLSCTX_ALL, None).ok();
+            let mut loud = volume(endpoint.as_ref());
             tracing::info!(
                 name,
                 channels,
@@ -743,6 +792,7 @@ mod player {
                 bits,
                 buffer = size,
                 speaker = container.is_some(),
+                volume_db = loud,
                 "haptics: playing on the controller's channels 3 and 4, its speaker on channel 2"
             );
             let target = TARGET_FRAMES.min(size);
@@ -755,7 +805,17 @@ mod player {
                     break;
                 }
                 // Each time: the pad's reader, or the title's group, may come after its output.
-                speaker::route(container.and_then(speaker::usb_owner));
+                let owner = container.and_then(speaker::usb_owner);
+                speaker::route(owner);
+                if looked.elapsed() > Duration::from_secs(1) {
+                    looked = Instant::now();
+                    let now = volume(endpoint.as_ref());
+                    if super::is_felt(now) != super::is_felt(loud) {
+                        tracing::info!(volume_db = now, "haptics: Windows' volume for the controller's sound output was changed");
+                    }
+                    loud = now;
+                }
+                super::carry(owner.filter(|_| super::is_felt(loud)));
                 speaker::tell_first_sounds();
                 // Reset the dedicated controller stream to discard samples
                 // already submitted to WASAPI, including a fast mute/unmute.
@@ -795,11 +855,15 @@ mod player {
                     // Both together, as far as both are there; between a word and the next
                     // a little silence, so that the endpoint does not run dry.
                     let want = match speaker::together(ring.len, voiced).min(room) {
-                        0 if voice.playing && padding < LOW => ((LOW + TOP_UP - padding) as usize).min(room),
+                        0 if motors.playing() && padding < MOTORS && came.is_none_or(|at| at.elapsed() > COMING) => ((MOTORS - padding) as usize).min(room),
+                        0 if (voice.playing || motors.playing()) && padding < LOW => ((LOW + TOP_UP - padding) as usize).min(room),
                         n => n,
                     };
                     (want, ring.pop_into(&mut frames[..want]))
                 };
+                if got > 0 {
+                    came = Some(Instant::now());
+                }
                 frames[got..want].fill([0.0; 2]);
                 let said = if voice.playing && want > 0 {
                     let said = speaker::drain_into(&mut spoken[..want]);
@@ -814,7 +878,8 @@ mod player {
                     let data = render.GetBuffer(want as u32)?;
                     let gain = if applied.allows() { f32::from_bits(GAIN.load(Ordering::Relaxed)) * crate::vibration::haptics_scale() } else { 0.0 };
                     let out = &mut mixed[..want * channels];
-                    interleave(&frames[..want], gain, channels, out);
+                    motors.mix(&mut frames[..want], gain);
+                    interleave(&frames[..want], 1.0, channels, out);
                     speaker::interleave(&spoken[..said], channels, out);
                     if float {
                         std::ptr::copy_nonoverlapping(out.as_ptr(), data.cast::<f32>(), out.len());
@@ -839,6 +904,7 @@ mod player {
 /// one report each 10.67 ms on a handle of our own. `DARNER_BT_HAPTICS_FORMAT=u8` sends the
 /// samples unsigned (offset 128) in place of signed.
 mod bluetooth {
+    use super::motors::Motors;
     use super::{BACKLOG, GAIN, STOPPING, lock};
     use crate::playstation::{
         BT_HAPTICS_PCM, BT_OPUS, bluetooth_haptics_pad, bt_haptics_report, bt_speaker_report, close_writer, open_writer, write_report,
@@ -934,6 +1000,7 @@ mod bluetooth {
         let mut frames = vec![[0f32; 2]; 2 * BLOCK];
         let mut spoken = [0f32; 2 * BLOCK];
         let mut encoder = Encoder::new();
+        let mut motors = Motors::default();
         // Reports left with the speaker in them, and since when a sound waits.
         let (mut heard, mut since) = (0u32, None::<Instant>);
         let (mut trouble, mut window) = (0u32, Instant::now());
@@ -943,6 +1010,7 @@ mod bluetooth {
         while !STOPPING.load(Ordering::Acquire) && bluetooth_haptics_pad().is_some_and(|(open, _)| open == id) {
             let buffer = BUFFERS.get(step(id, false)).copied().filter(|_| encoder.is_some());
             speaker::route(buffer.map(|_| id));
+            super::carry(Some(id));
             speaker::tell_first_sounds();
             let queued = speaker::queued();
             if heard == 0 {
@@ -974,7 +1042,8 @@ mod bluetooth {
             }
             // VIBRATION (F1): the grips' strength, none with Game rumble off.
             let gain = f32::from_bits(GAIN.load(Ordering::Relaxed)) * crate::vibration::haptics_scale();
-            let felt = |n: usize| samples(&frames[n * BLOCK..(n + 1) * BLOCK], gain, unsigned);
+            motors.mix(&mut frames[..blocks * BLOCK], gain);
+            let felt = |n: usize| samples(&frames[n * BLOCK..(n + 1) * BLOCK], 1.0, unsigned);
             let went = if let Some(buffer) = voice {
                 // More than a little ahead of the pad: the oldest go.
                 if queued > 2 * BLOCK + 1536 {
@@ -1028,6 +1097,24 @@ mod bluetooth {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_rumble_goes_with_the_haptics_of_the_pad_that_plays_them_alone() {
+        if !crate::alone(concat!(module_path!(), "::the_rumble_goes_with_the_haptics_of_the_pad_that_plays_them_alone"), &[]) {
+            return;
+        }
+        ACTIVE.store(true, Ordering::Release);
+        assert!(!carries(0) && !carries(4));
+        carry(Some(0));
+        assert!(carries(0) && !carries(4));
+        // (With the haptics switched off the thread plays for the pad's speaker alone.)
+        ACTIVE.store(false, Ordering::Release);
+        assert!(!carries(0));
+        ACTIVE.store(true, Ordering::Release);
+        carry(None);
+        assert!(!carries(0));
+        assert!(is_felt(0.0) && is_felt(-6.0) && !is_felt(-20.0) && !is_felt(f32::NEG_INFINITY));
+    }
 
     #[test]
     fn bluetooth_samples_average_sixteen_frames_to_eight_bits() {
