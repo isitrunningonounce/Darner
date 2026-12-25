@@ -42,15 +42,22 @@ pub(super) struct Stop {
 
 /// The height of an `air` go with none given.
 const AIR_M: f32 = 200.0;
-/// Ticks the player's height must not change to be taken as settled.
+/// Ticks, and how long, the player's height must stay within `STILL_M` to be
+/// taken as settled. Not ticks alone: without a frame limit the title makes 800
+/// a second while a place loads, and sixty of them are no time at all.
 const STILL_TICKS: u32 = 60;
+const STILL_MS: u128 = 1_000;
+const STILL_M: f32 = 0.05;
+/// Until the ground below is there the engine holds the player where they were
+/// put. No ground in this long and the go ends in the air.
+const HELD_MOST_MS: u128 = 20_000;
 /// How near, in the ground plane, counts as arrived.
 const ARRIVE_M: f32 = 5.0;
 /// The engine's teleport not done in this long loses the go.
 const TELEPORT_WAIT_MS: u128 = 60_000;
 /// A teleport that never began or ended away is asked again this often.
 const TELEPORT_RETRY_TICKS: u32 = 60;
-const FALL_MAX: u32 = 1800;
+const FALL_MOST_MS: u128 = 30_000;
 const FELL_THROUGH: f32 = -100.0;
 /// The player's middle is this far above its feet.
 const MIDDLE: f32 = 1.03;
@@ -141,8 +148,12 @@ struct Teleport {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Fall {
     waited: u32,
-    last: f32,
+    /// The scene's clock when the player was let go.
+    since: u128,
+    /// The height they have been at, and for how many ticks and since when.
+    rests: f32,
     still: u32,
+    still_since: u128,
     from: f32,
 }
 
@@ -278,7 +289,8 @@ impl Go {
                 }
                 Height::Air(h) => {
                     tracing::info!("{} let go after {waited} ticks ({why}) at {}, {}", self.label(), at(p), stamp(frame));
-                    self.phase = Phase::Fall(Fall { waited: 0, last: p[2], still: 0, from: h.unwrap_or(AIR_M) });
+                    let now = (self.ms)();
+                    self.phase = Phase::Fall(Fall { waited: 0, since: now, rests: p[2], still: 0, still_since: now, from: h.unwrap_or(AIR_M) });
                 }
             }
             return None;
@@ -324,26 +336,28 @@ impl Go {
     fn falling(&mut self, was: Fall, frame: u32, world: &dyn World) -> Option<Result<(), String>> {
         let waited = was.waited + 1;
         let p = world.coords(world.player());
-        let still = if (p[2] - was.last).abs() < 0.02 { was.still + 1 } else { 0 };
-        self.phase = Phase::Fall(Fall { waited, last: p[2], still, from: was.from });
-        if still >= STILL_TICKS && p[2] > was.from - 2.0 {
-            tracing::warn!(
-                "{} HELD in the air at {} for {still} ticks (no world under it?); on, {}",
-                self.label(),
-                at(p),
-                stamp(frame)
-            );
+        let now = (self.ms)();
+        let mut fall = Fall { waited, still: was.still + 1, ..was };
+        if (p[2] - was.rests).abs() >= STILL_M {
+            (fall.rests, fall.still, fall.still_since) = (p[2], 0, now);
+        }
+        self.phase = Phase::Fall(fall);
+        let elapsed = now.saturating_sub(fall.since);
+        let still = fall.still >= STILL_TICKS && now.saturating_sub(fall.still_since) >= STILL_MS;
+        let held = p[2] > was.from - 2.0;
+        if still && held && elapsed >= HELD_MOST_MS {
+            tracing::warn!("{} HELD in the air at {} for {elapsed} ms (no world under it?); on, {}", self.label(), at(p), stamp(frame));
             self.phase = Phase::Done;
             return Some(Ok(()));
         }
         if waited.is_multiple_of(30) {
             world.request_collision(p);
         }
-        let ended = if still >= STILL_TICKS {
+        let ended = if still && !held {
             Some(format!("settled after {waited} ticks at {} (feet about z={:.3} if standing)", at(p), p[2] - MIDDLE))
         } else if p[2] < FELL_THROUGH {
             Some(format!("FELL THROUGH: at {} after {waited} ticks", at(p)))
-        } else if waited >= FALL_MAX {
+        } else if elapsed >= FALL_MOST_MS {
             Some(format!("NOT settled after {waited} ticks, at {}", at(p)))
         } else {
             None
@@ -549,7 +563,43 @@ mod tests {
         // The fake leaves the player at the height it was asked for: held in the air.
         let (end, frame) = run(&mut go, &world, 100, 1_000);
         assert_eq!(end, Some(Ok(())));
-        assert!(frame >= STILL_TICKS, "ended at tick {frame}");
+        assert!((200..210).contains(&frame), "ended at tick {frame}, which are 100 ms each");
+    }
+
+    /// A place whose ground is there after eight seconds. Until then the engine holds the player in the air.
+    struct Late(Cell<f32>);
+
+    impl World for Late {
+        fn player(&self) -> Ped {
+            [1, 2]
+        }
+        fn coords(&self, _: Ped) -> [f32; 3] {
+            let falls = now().saturating_sub(8_000) as f32 / 1000.0;
+            let z = (20.942 - 4.905 * falls * falls).max(2.81);
+            self.0.set(z);
+            [100.0, 200.0, z]
+        }
+        fn request_collision(&self, _: [f32; 3]) {}
+        fn max_wanted_level(&self, _: i32) {}
+        fn invincible(&self, _: Ped, _: bool) {}
+        fn collision_loaded(&self) -> bool {
+            now() >= 8_000
+        }
+    }
+
+    #[test]
+    fn a_player_held_until_the_ground_is_there_lands_and_the_place_is_waited_for() {
+        // At 800 frames a second, at 60, at 20: it takes the same time.
+        for ms_per_tick in [1, 16, 50] {
+            TICK_MS.with(|c| c.set(0));
+            let world = Late(Cell::new(0.0));
+            let mut go = Go::new(stop(Height::Air(Some(20.0))), now);
+            let (end, frame) = run(&mut go, &world, ms_per_tick, 60_000);
+            let ms = u128::from(frame) * ms_per_tick;
+            assert_eq!((end, world.0.get()), (Some(Ok(())), 2.81), "at {ms} ms");
+            // The fall takes two seconds; standing still and the load come after it.
+            assert!((8_000 + 1_900 + STILL_MS + LOAD_LEAST_MS..16_500).contains(&ms), "at {ms} ms, {ms_per_tick} a tick");
+        }
     }
 
     #[test]
