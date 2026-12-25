@@ -1306,9 +1306,11 @@ impl Space {
     /// first `named` bytes are the arena's pages, with constants in them. What lies before `read` the processor only writes: that is memory
     /// of the card. The rest it reads too (lists of things placed in the world, for one, some thousands a frame): that is ordinary memory for
     /// the processor and other memory for the card, which gets there what the engine is done with ([`Self::written_back`]).
+    ///
+    /// Windows puts the block anywhere, over the beginning of a window too: then what lies behind that is in both, as with buffers.
     pub(crate) fn arena(&self, address: u64, len: u64, named: u64, read: u64) -> Result<usize, String> {
-        if address % GRANULE != 0 || !Self::holds(address, len) || address / STEP != (address + len - 1) / STEP {
-            return Err(format!("an arena of {len} bytes at {address:#x} does not begin on a granule of one window"));
+        if address % GRANULE != 0 || !Self::holds(address, len) || len == 0 || len > STEP {
+            return Err(format!("an arena of {len} bytes at {address:#x} does not begin on a granule, or has no window"));
         }
         let tiles = len.div_ceil(GRANULE);
         let mut b = self.lock();
@@ -1330,14 +1332,25 @@ impl Space {
         let second = b.heaps.len() as u32;
         b.heaps.extend(copy.map(Tiles::whole));
         let mut runs = Vec::new();
+        let begins_in = address / STEP;
+        let mut over_seam = Runs::default();
         for (heap, tile, count) in [(first, 0, card), (second, card, own)].into_iter().filter(|(.., count)| *count != 0) {
-            runs.push(Run { window: address / STEP, earlier: 0, to: (address % STEP / GRANULE + tile) as u32, heap, from: 0, tiles: count as u32 });
+            runs.push(Run { window: begins_in, earlier: 0, to: (address % STEP / GRANULE + tile) as u32, heap, from: 0, tiles: count as u32 });
             for t in 0..count {
-                b.places.insert(from + tile + t, (heap, t as u32));
-                runs.extend(self.seen_earlier(from + tile + t).map(|(window, earlier, to)| Run { window, earlier, to, heap, from: t as u32, tiles: 1 }));
+                let (g, place) = (from + tile + t, (heap, t as u32));
+                b.places.insert(g, place);
+                if g / PER != begins_in {
+                    over_seam.add(g / PER, 0, (g % PER) as u32, place);
+                }
+                runs.extend(self.seen_earlier(g).map(|(window, earlier, to)| Run { window, earlier, to, heap, from: t as u32, tiles: 1 }));
             }
         }
+        runs.extend(over_seam.0);
         self.map(&mut b, runs)?;
+        for g in (from..to).filter(|g| g / PER != begins_in) {
+            self.set_also_before(g, true);
+            self.counts.over_seams.fetch_add(1, Relaxed);
+        }
         for (tile, g) in (from..to).enumerate() {
             *b.held.entry(g).or_default() += 1;
             self.set_granule(g, cpu + tile * GRANULE as usize);
@@ -1978,6 +1991,50 @@ mod tests {
             assert_eq!(unsafe { (last as *mut u32).write(77); space.written_back(last, 4) }, read == 0);
             let (window, at) = space.place(address + len - 4).expect("a window");
             assert_eq!((gpu.read_buffer(window, at, 4), space.arena.get().map(|b| b.on_card)), (vec![77, 0, 0, 0], Some(read)));
+        }
+        assert_eq!(gpu.complaints(), Vec::<String>::new());
+    }
+
+    /// Where Windows puts the engine's block, it can lie over the beginning of a window: a PC did so at nearly every start, and there was no world.
+    #[test]
+    fn the_arena_may_lie_over_the_border_of_two_windows() {
+        let Some(gpu) = Gpu::get() else { return };
+        const PAGE: u64 = 128 << 10;
+        const BORDER: u64 = 0x2b_0000_0000;
+        let (address, len) = (BORDER - 20 * PAGE - GRANULE, 64 * PAGE);
+        assert!(address / STEP + 1 == (address + len - 1) / STEP && BORDER % STEP == 0);
+        let bytes = bytes_of(5, len as u32);
+        let of = |at: u64, len: u64| &bytes[(at - address) as usize..][..len as usize];
+        // The border among what the processor only writes, and among what it reads too.
+        for read in [50 * PAGE, 10 * PAGE] {
+            let space = Space::new(&gpu.device).expect("the space");
+            let cpu = space.arena(address, len, 40 * PAGE, read).expect("the arena");
+            // SAFETY: the arena's mapping, all of it; and then what the engine says it is done with.
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), cpu as *mut u8, bytes.len());
+                assert!(space.written_back(cpu + read as usize, (len - read) as usize));
+            }
+            let seen = |at: u64, len: u64| {
+                let (window, place) = space.place(at).expect("a window");
+                assert!(space.room(at) >= len);
+                gpu.read_buffer(window, place, len)
+            };
+            assert!(seen(address, len) == bytes, "all of it from the window it begins in");
+            for at in [BORDER - 100, BORDER, BORDER + 70_004, address + len - 5000] {
+                assert!(seen(at, 5000) == of(at, 5000), "{at:#x}");
+                assert!(space.backed(at, 5000) && space.in_arena(at) && space.pointer(at) == Some((cpu + (at - address) as usize) as *mut u8));
+            }
+            assert!(space.place(BORDER - 4).unwrap().0.as_raw() != space.place(BORDER).unwrap().0.as_raw());
+            // Constants there have their short address, on both sides.
+            for at in [address + 256, BORDER - 256, BORDER, BORDER + 512] {
+                let short = space.short(at, 256).expect("a second address");
+                assert!(short < SHORT && seen(short, 256) == of(at, 256), "{at:#x}");
+            }
+            // Texels of twelve bytes over the border.
+            let (window, at, _) = (0..3).filter_map(|n| space.on_twelve(BORDER - 24 + 4 * n, 48)).find(|(w, ..)| w.as_raw() != space.place(address).unwrap().0.as_raw()).expect("another window");
+            let there = gpu.read_buffer(window, at, 48);
+            assert!((0..3).any(|n| there == of(BORDER - 24 + 4 * n, 48)) && at % 12 == 0);
+            assert!(space.arena(address, len, len, len).is_err());
         }
         assert_eq!(gpu.complaints(), Vec::<String>::new());
     }
