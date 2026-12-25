@@ -24,6 +24,7 @@ pub mod bindings;
 mod broken;
 pub(crate) mod buffers;
 mod cached;
+mod carry;
 pub(crate) mod canvas;
 mod card;
 pub(crate) mod clock;

@@ -40,8 +40,9 @@ these, never by nought.
 
 `card.rs`. A console has one graphics chip and its game never asks what that can do. A PC has any card, or several, so this is asked first: shader model
 6.6, a million views (binding tier 3), memory filled in piece by piece (tiled resources tier 2), mesh shaders, ray tracing out of ordinary programs
-(DXR 1.1), enhanced barriers, and memory of the card's that the processor writes in place (resizable BAR). The first card that has all of it, in
-Windows' order for games, is the one; if there is none, the game does not start and the message says what each card lacks.
+(DXR 1.1) and enhanced barriers. The first card that has all of it, in Windows' order for games, is the one; if there is none, the game does not start
+and the message says what each card lacks. Memory of the card's that the processor writes in place (resizable BAR) makes it faster, and is asked for too;
+without it what the processor writes goes to the card by copies ("Memory", "Without Resizable BAR").
 
 Where Windows or the driver has no such heaps, NVIDIA's driver may still make them through NVAPI (`cvv.rs`, setting `nvapi_cvv = on`, `DARNER_CVV=1`; from the
 next start). It is asked only if the setting is on, and is good enough if it shows the processor more than 256 MiB, which is what a card without resizable
@@ -124,6 +125,12 @@ six frames after the last one went (frames that count, see below). It is card me
 * **The newest bytes win.** Of two that write a line back from a cache none can put old bytes over new ones; of two that copy, one can. The job copies the
   lasting data whole while threads go on with it, so it looks behind every 64 KiB whether somebody said meanwhile that a piece there is done, and
   copies those again.
+* **Without Resizable BAR** (`carry.rs`): the memory behind the engine's buffers is the card's alone, and what the engine writes for it is copied there by a
+  queue of our own. Nearly all of it goes through one function (`Space::write`), when the engine says that it is done with a buffer: some 70 writes with
+  10 MiB a frame. Whoever submits lists lets their queue wait for what was written before, and a word the engine's processor says for a queue
+  follows the copies too. What the processor writes all the time (the frames' data, tables of views, constants) lies in ordinary memory that the card
+  reads over the bus. What it reads of a buffer it reads in the engine's own memory, where the copy came from; the log counts writes that came from
+  elsewhere. `DARNER_PC_RENDER_GPU_UPLOAD=0` without `nvapi_cvv` does the same on any card.
 * **The title's own memory is shown to the card only where somebody needs it** (`Space::show`, `Wants`). Some buffers are the processor's and the
   card's at once, without a word when one of them has written; those lie in the title's own memory, which the card reaches over the bus. So do the rows
   of a texture that the processor reads in place (`InPlace`), for as long as the engine has the texture. (Where the card has memory of its own from a
@@ -851,7 +858,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `DARNER_WHAT_LIMITS_FPS=1` | the panel that says what limits the frames (F2) is there from the start |
 | `DARNER_PC_RENDER_LEARN=0` | tells the driver every second that what it learnt about the programs is of no use any more, so that it compiles none again beside the game (`driver.rs`) |
 | `DARNER_PC_SCALE=<0.2 to 1>` | how much of the output's width and height the title draws itself under its own upscaler (`scale.rs`). Its own is two thirds: 1706x960 for 2560x1440. 1 draws every pixel |
-| `DARNER_PC_RENDER_GPU_UPLOAD=0` | Windows is taken not to have heaps of the card's that the processor writes, to try those of NVIDIA's driver (`DARNER_CVV=1`) |
+| `DARNER_PC_RENDER_GPU_UPLOAD=0` | Windows is taken not to have heaps of the card's that the processor writes, to try those of NVIDIA's driver (`DARNER_CVV=1`), or copies in their place |
 | `DARNER_VSYNC=1` | every present waits for the screen's refresh (as `sync_interval`) |
 | `DARNER_NO_TEARING=1` | presents are left to the desktop, which shows them with the refresh |
 | `DARNER_PERF_OVERLAY=simple`, `=full` | the figures (F3, F9) are there from the start |

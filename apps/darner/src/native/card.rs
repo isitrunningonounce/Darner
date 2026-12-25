@@ -14,7 +14,8 @@ use windows::core::Interface;
 
 const CAN: &str = "card: ";
 const CANNOT: &str = "no card: ";
-pub(super) const IN_PLACE: &str = "Resizable BAR (is it on in the BIOS?)";
+/// In the answer, of a card without memory the processor writes in place: the native program copies what the processor writes to it, which is slower.
+const BY_COPIES: &str = ", without Resizable BAR";
 /// It takes a second at most, but on a busy PC, or while a virus scanner looks at a new `darner.exe`, it took more than 30.
 const PATIENCE: Duration = Duration::from_secs(120);
 
@@ -41,6 +42,16 @@ pub(super) fn ask(cvv: bool) -> Result<String> {
     let mut said = String::new();
     other.stdout.take().context("what the card said")?.read_to_string(&mut said)?;
     read(&said).unwrap_or_else(|| bail!("the graphics card could not be asked ({ended})"))
+}
+
+/// What a player can do for a card that [`ask`] says has no Resizable BAR (`None`: it has). `asked`: NVIDIA's driver was asked for it already and has none,
+/// which it also says with Resizable BAR on (on PCs with Windows 10).
+pub(super) fn without_resizable_bar(card: &str, asked: bool) -> Option<&'static str> {
+    card.contains(&format!("{BY_COPIES}{KIND}")).then(|| match (card.contains("NVIDIA"), asked) {
+        (false, _) => "is it on in the BIOS?",
+        (_, false) => "is it on in the BIOS? If it is, F1 > Memory > NVAPI CPU-Visible VRAM gets it from NVIDIA's driver",
+        (_, true) => "is it on in the BIOS? NVIDIA's driver gives none of it here either: if it is on, only Windows 11 24H2 or later has it for this PC",
+    })
 }
 
 /// What the answer ends with: the kind of card its programs are made for (`darner_pack::Card`).
@@ -132,7 +143,6 @@ impl Can {
             (self.mesh >= D3D12_MESH_SHADER_TIER_1.0, "mesh shaders"),
             (self.rays >= D3D12_RAYTRACING_TIER_1_1.0, "ray tracing 1.1"),
             (self.barriers, "enhanced barriers"),
-            (self.in_place, IN_PLACE),
         ]
         .into_iter()
         .filter_map(|(can, what)| (!can).then_some(what))
@@ -140,21 +150,9 @@ impl Can {
     }
 }
 
-/// What else could be tried for a card that lacks only what NVIDIA's driver may have.
-/// `asked`: that driver was asked already and has none, which it also says with Resizable BAR on (on PCs with Windows 10).
-fn advice(lacks: &[&str], vendor: u32, asked: bool) -> &'static str {
-    const NVIDIA: u32 = 0x10de;
-    match (lacks == [IN_PLACE] && vendor == NVIDIA, asked) {
-        (false, _) => "",
-        (_, false) => "; if it is on, F1 > Memory > NVAPI CPU-Visible VRAM gets it from NVIDIA's driver",
-        (_, true) => "; NVIDIA's driver gives none of it here either: if it is on, only Windows 11 24H2 or later has it for this PC",
-    }
-}
-
 /// The first card that can do all of it, in the order the native program looks at them.
 fn find() -> Result<String, String> {
     let mut refused = Vec::new();
-    let asked = std::env::var("DARNER_CVV").is_ok_and(|v| v == "1");
     // SAFETY: plain creations and queries.
     unsafe {
         let factory: IDXGIFactory6 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).map_err(|e| format!("Windows lists no graphics cards: {e}"))?;
@@ -171,13 +169,15 @@ fn find() -> Result<String, String> {
                 refused.push(format!("{name} makes no Direct3D 12 device"));
                 continue;
             };
-            let lacks = Can::of(&device).lacks();
+            let can = Can::of(&device);
+            let lacks = can.lacks();
             if lacks.is_empty() {
                 let driver = card.CheckInterfaceSupport(&IDXGIDevice::IID).unwrap_or(0) as u64;
                 let version: Vec<_> = (0..4).rev().map(|i| (driver >> (16 * i) & 0xffff).to_string()).collect();
-                return Ok(format!("{name}, driver {}{KIND}{}", version.join("."), kind_of(said.VendorId, &device)));
+                let how = if can.in_place { "" } else { BY_COPIES };
+                return Ok(format!("{name}, driver {}{how}{KIND}{}", version.join("."), kind_of(said.VendorId, &device)));
             }
-            refused.push(format!("{name} lacks {}{}", lacks.join(", "), advice(&lacks, said.VendorId, asked)));
+            refused.push(format!("{name} lacks {}", lacks.join(", ")));
         }
     }
     Err(if refused.is_empty() { "this PC has no graphics card".into() } else { refused.join("; ") })
@@ -189,21 +189,25 @@ mod tests {
 
     #[test]
     fn a_card_is_told_all_it_lacks() {
-        assert_eq!(Can::default().lacks().len(), 7);
+        assert_eq!(Can::default().lacks().len(), 6);
         let enough = Can { model: 0x66, binding: 3, tiles: 2, mesh: 10, rays: 11, barriers: true, in_place: true };
         assert!(enough.lacks().is_empty());
         assert_eq!(Can { rays: 10, ..enough }.lacks(), ["ray tracing 1.1"]);
-        assert_eq!(Can { model: 0x65, in_place: false, ..enough }.lacks().len(), 2);
+        assert_eq!(Can { model: 0x65, barriers: false, ..enough }.lacks().len(), 2);
+        assert!(Can { in_place: false, ..enough }.lacks().is_empty(), "what the processor writes goes by copies there");
     }
 
     #[test]
-    fn only_a_card_of_nvidias_that_lacks_nothing_else_is_told_of_its_driver() {
-        assert!(advice(&[IN_PLACE], 0x10de, false).contains("F1 > Memory"));
-        assert!(advice(&[IN_PLACE], 0x10de, true).contains("Windows 11 24H2"));
+    fn only_a_card_of_nvidias_is_told_of_its_driver() {
+        let of = |name: &str, how: &str| format!("{name}, driver 32.0.16.2140{how}{KIND}other-32");
+        let (nvidia, amd) = ("NVIDIA GeForce RTX 1", "AMD Radeon RX 1");
+        assert!(without_resizable_bar(&of(nvidia, BY_COPIES), false).unwrap().contains("F1 > Memory"));
+        assert!(without_resizable_bar(&of(nvidia, BY_COPIES), true).unwrap().contains("Windows 11 24H2"));
         for asked in [false, true] {
-            let said = |lacks: &[&str], vendor| advice(lacks, vendor, asked);
-            assert_eq!([said(&[IN_PLACE], 0x1002), said(&["mesh shaders", IN_PLACE], 0x10de), said(&["mesh shaders"], 0x10de)], [""; 3]);
+            assert_eq!(without_resizable_bar(&of(amd, BY_COPIES), asked), Some("is it on in the BIOS?"));
+            assert_eq!([nvidia, amd].map(|name| without_resizable_bar(&of(name, ""), asked)), [None; 2]);
         }
+        assert_eq!(kind(&of(amd, BY_COPIES)), "other-32");
     }
 
     #[test]

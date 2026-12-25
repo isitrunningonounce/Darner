@@ -125,6 +125,12 @@ impl Gpu {
         self.run(|l| unsafe { l.CopyTextureRegion(to, 0, 0, 0, from, None) });
     }
 
+    /// What the card has at an address of the engine's: also where the processor does not see its memory.
+    pub(crate) fn word_at(&self, space: &super::space::Space, address: u64) -> u32 {
+        let (window, at) = space.place(address).expect("memory of the card's");
+        u32::from_le_bytes(self.read_buffer(window, at, 4).try_into().unwrap())
+    }
+
     pub(crate) fn read_buffer(&self, from: &ID3D12Resource, at: u64, len: u64) -> Vec<u8> {
         let to = committed(&self.device, D3D12_HEAP_TYPE_READBACK, len, D3D12_RESOURCE_FLAG_NONE);
         // SAFETY: a copy inside both buffers; read when it has run.

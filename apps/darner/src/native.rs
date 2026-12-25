@@ -118,8 +118,7 @@ pub(crate) fn not_used(why: &str) -> Option<[&'static str; 2]> {
     if why == CHOSEN {
         return None;
     }
-    let because = if why.contains(&format!(" lacks {}", card::IN_PLACE)) { "It needs Resizable BAR: see your BIOS and driver." } else { "The log says why, in its first lines." };
-    Some(["Classic is running: native could not start.", because])
+    Some(["Classic is running: native could not start.", "The log says why, in its first lines."])
 }
 
 /// The environment goes first, then what the menu keeps; native is the default.
@@ -170,6 +169,9 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
         bail!("this is another version of the game than the native program is for (its BLAKE3 is {build})");
     }
     let card = card::ask(cvv)?;
+    if let Some(why) = card::without_resizable_bar(&card, cvv) {
+        println!("native         no Resizable BAR ({why}): what the processor writes goes to the card by copies, which is slower");
+    }
     // (Its programs are made for one kind of card, and again when another is put in.)
     let made_for = format!("{build} {}", card::kind(&card));
     let config = darner_core::Config::load()?;
@@ -539,12 +541,9 @@ mod tests {
     #[test]
     fn a_classic_start_nobody_asked_for_says_why() {
         assert_eq!(not_used(CHOSEN), None);
-        let lines = [not_used(&format!("no card does it: X lacks {}", card::IN_PLACE)).unwrap(), not_used("the disk is full").unwrap()];
-        // (A card that lacks more would not be helped by it.)
-        assert_eq!(not_used(&format!("no card: X lacks mesh shaders, {}", card::IN_PLACE)).unwrap(), lines[1]);
-        assert_ne!(lines[0], lines[1]);
+        let lines = not_used("the disk is full").unwrap();
         let drawn = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ./%-><*:_=()+,!? ";
-        for line in lines.concat() {
+        for line in lines {
             assert!(line.len() <= 52 && line.to_ascii_uppercase().chars().all(|c| drawn.contains(c)), "{line}");
         }
     }

@@ -331,7 +331,7 @@ impl Submission {
     /// The engine's processor wrote a word that a queue may wait for.
     pub(crate) fn told(&self, address: u64, value: u64) {
         labels::went("told", 0, address, value);
-        self.signals.told(address, value);
+        self.signals.told(address, value, &self.mapper);
     }
 
     /// For a game that stands still: to how many of its signals each queue has come, and whether the card is there. (Nobody is waited for: whoever
@@ -713,9 +713,13 @@ impl Signals {
         }
     }
 
-    fn told(&self, address: u64, value: u64) {
+    /// (What the processor wrote before it says the word may still be on its way to the card: `mapper` has the word follow it.)
+    fn told(&self, address: u64, value: u64, mapper: &Mapper) {
         self.told.fetch_add(1, Relaxed);
         let Some((fence, _)) = self.fence(address, Some(value)) else { return };
+        if mapper.says(&fence, value) {
+            return;
+        }
         // SAFETY: as above.
         let _ = unsafe { fence.Signal(value) };
     }

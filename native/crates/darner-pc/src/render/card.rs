@@ -68,7 +68,6 @@ impl Can {
             (self.mesh >= D3D12_MESH_SHADER_TIER_1.0, "mesh shaders"),
             (self.rays >= D3D12_RAYTRACING_TIER_1_1.0, "ray tracing out of ordinary programs (DXR 1.1)"),
             (self.barriers, "enhanced barriers"),
-            (self.in_place, "memory the processor writes in place (is Resizable BAR on in the computer's firmware?)"),
         ]
         .into_iter()
         .filter(|(can, _)| !can)
@@ -329,9 +328,15 @@ pub(super) fn make() -> Result<(), String> {
         let can = Can::of(&device, said.VendorId);
         let lacks = can.lacks();
         if !lacks.is_empty() {
-            let advice = if can.in_place { "" } else { cvv::advice(said.VendorId) };
-            refused.push(format!("{name} does not have {}{advice}", lacks.join(", ")));
+            refused.push(format!("{name} does not have {}", lacks.join(", ")));
             continue;
+        }
+        if !can.in_place {
+            tracing::warn!(
+                "PC renderer: the processor cannot write {name}'s memory in place (is Resizable BAR on in the computer's firmware?): what it writes goes there \
+                 by copies, and small things are read over the bus, which is slower{}",
+                cvv::advice(said.VendorId)
+            );
         }
         hear(&device);
         // (What the game's heaps are made of is opened from here on, before the game has it.)
@@ -363,10 +368,11 @@ mod tests {
 
     #[test]
     fn a_card_that_is_not_enough_is_told_all_it_lacks() {
-        assert_eq!(Can::default().lacks().len(), 7);
+        assert_eq!(Can::default().lacks().len(), 6);
         let enough = Can { model: 0x66, binding: 3, tiles: 2, mesh: 10, rays: 11, barriers: true, in_place: true };
         assert_eq!(enough.lacks(), Vec::<&str>::new());
-        assert_eq!(Can { rays: 10, in_place: false, ..enough }.lacks().iter().map(|l| &l[..6]).collect::<Vec<_>>(), ["ray tr", "memory"]);
+        assert_eq!(Can { rays: 10, barriers: false, ..enough }.lacks().iter().map(|l| &l[..6]).collect::<Vec<_>>(), ["ray tr", "enhanc"]);
+        assert!(Can { in_place: false, ..enough }.lacks().is_empty(), "what the processor writes goes by copies there");
     }
 
     #[test]

@@ -505,8 +505,7 @@ fn the_engines_calls_reach_the_recorder_and_its_own_functions_as_they_should() {
     put(buffer + 0x18, AT);
     put(AT, 31u32);
     plain(CREATE, buffer, 0);
-    // SAFETY: the card's memory behind the buffer.
-    let on_card = |d: &Desk| unsafe { d.r.space.pointer(AT as u64).unwrap().cast::<u32>().read() };
+    let on_card = |d: &Desk| d.gpu.word_at(&d.r.space, AT as u64);
     assert_eq!(on_card(&d), 31);
     put(AT, 32u32);
     let lock = d.m.take(0x40);

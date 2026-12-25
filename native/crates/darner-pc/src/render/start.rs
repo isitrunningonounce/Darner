@@ -171,7 +171,9 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     {
         let (r, mapper) = (r.clone(), r.space.mapper().clone());
         thread("pc-memory".into(), Box::new(move || r.space.work()))?;
+        let copies = mapper.clone();
         thread("pc-mapping".into(), Box::new(move || mapper.work()))?;
+        thread("pc-copies".into(), Box::new(move || copies.work_copies()))?;
     }
     {
         let (r, lists) = (r.clone(), lists.clone());

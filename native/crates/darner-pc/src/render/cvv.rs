@@ -2,8 +2,8 @@
 //!
 //! Windows offers such heaps (`GPU_UPLOAD`) from Windows 11 24H2 on, and not for every card, however much of the card's memory the processor can
 //! reach. NVIDIA's driver makes them where Windows does not (`NvAPI_D3D12_CreateHeap2`), and says how much there is
-//! (`NvAPI_D3D12_QueryCpuVisibleVidmem`). It is asked if the player says so (`nvapi_cvv = on`), and only where Windows has none: without either there
-//! is no renderer. With Resizable BAR off a card shows up to 256 MiB, which is not enough. From Darner's `nvapi.rs` (GPL-3.0-or-later).
+//! (`NvAPI_D3D12_QueryCpuVisibleVidmem`). It is asked if the player says so (`nvapi_cvv = on`), and only where Windows has none: without either what
+//! the processor writes goes to the card by copies (`carry.rs`). With Resizable BAR off a card shows up to 256 MiB, which is not enough. From Darner's `nvapi.rs` (GPL-3.0-or-later).
 //!
 //! Before 24H2 Windows can have them too, where its developer mode is on, if it is asked before the first device ([`ask_windows`]).
 //!
@@ -33,6 +33,15 @@ struct Params {
 
 const VERSION: u32 = size_of::<Params>() as u32 | 1 << 16;
 const _: () = assert!(VERSION == 0x0001_0008);
+
+/// Ordinary memory, which processor and card both see. (The kind that windows' tiles can be, too.)
+pub(super) const ORDINARY: D3D12_HEAP_PROPERTIES = D3D12_HEAP_PROPERTIES {
+    Type: D3D12_HEAP_TYPE_CUSTOM,
+    CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_WRITE_BACK,
+    MemoryPoolPreference: D3D12_MEMORY_POOL_L0,
+    CreationNodeMask: 0,
+    VisibleNodeMask: 0,
+};
 
 type Query = unsafe extern "C" fn(*mut c_void, *mut u64, *mut u64) -> i32;
 type CreateHeap = unsafe extern "C" fn(*mut c_void, *const D3D12_HEAP_DESC, *const Params, *const GUID, *mut *mut c_void) -> i32;
@@ -123,10 +132,10 @@ pub(super) fn has(device: &ID3D12Device) -> bool {
     MAKES.get().is_some() || by_windows(device)
 }
 
-/// For tests: with `DARNER_PC_RENDER_GPU_UPLOAD=0` all of them try the driver's.
+/// For tests: with `DARNER_PC_RENDER_GPU_UPLOAD=0` all of them try the driver's, with `off` they do without any (copies).
 #[cfg(test)]
 pub(super) fn tried(device: &ID3D12Device) {
-    if !by_windows(device) {
+    if !by_windows(device) && !std::env::var("DARNER_PC_RENDER_GPU_UPLOAD").is_ok_and(|v| v == "off") {
         let _ = seen(device).inspect_err(|why| println!("nothing of the driver's: {why}"));
     }
 }
@@ -158,7 +167,8 @@ fn seen(device: &ID3D12Device) -> Result<u64, String> {
     }
 }
 
-/// A heap for buffers in memory of the card's that the processor writes in place: `desc` is one of Windows' own kind.
+/// A heap for buffers in memory of the card's that the processor writes in place: `desc` is one of Windows' own kind. Where there is none it is ordinary
+/// memory, which the card reads over the bus.
 pub(super) fn heap(device: &ID3D12Device, desc: &D3D12_HEAP_DESC) -> Result<ID3D12Heap, String> {
     if by_windows(device) {
         let mut heap = None;
@@ -166,7 +176,13 @@ pub(super) fn heap(device: &ID3D12Device, desc: &D3D12_HEAP_DESC) -> Result<ID3D
         unsafe { device.CreateHeap(desc, &mut heap) }.map_err(crate::d3d::err("a heap"))?;
         return heap.ok_or_else(|| "no heap".into());
     }
-    let makes = MAKES.get().ok_or("the processor cannot write this card's memory in place (resizable BAR is off)")?;
+    let Some(makes) = MAKES.get() else {
+        let desc = D3D12_HEAP_DESC { Properties: ORDINARY, ..*desc };
+        let mut heap = None;
+        // SAFETY: a plain creation.
+        unsafe { device.CreateHeap(&desc, &mut heap) }.map_err(crate::d3d::err("a heap of ordinary memory"))?;
+        return heap.ok_or_else(|| "no heap of ordinary memory".into());
+    };
     let properties = D3D12_HEAP_PROPERTIES {
         Type: D3D12_HEAP_TYPE_CUSTOM,
         CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE,

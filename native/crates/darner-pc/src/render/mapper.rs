@@ -18,6 +18,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
 use windows::core::Interface;
 
+use super::carry::Carrier;
 use crate::d3d::err;
 use crate::engine::order::above_the_rest;
 
@@ -66,6 +67,8 @@ pub(crate) struct Mapper {
     calls: AtomicU64,
     asked: AtomicU64,
     waits: AtomicU64,
+    /// Who copies what the processor writes for the card, where it cannot write there itself.
+    carrier: Option<Carrier>,
 }
 
 // SAFETY: D3D12 queues and fences are free-threaded.
@@ -95,6 +98,15 @@ fn calls(rows: &[(usize, usize, Row)]) -> Vec<(usize, Vec<Row>)> {
 
 impl Mapper {
     pub(crate) fn new(device: &ID3D12Device) -> Result<Arc<Mapper>, String> {
+        Mapper::made(device, None)
+    }
+
+    /// One that has what the processor writes copied to the card, too ([`Self::carry`]).
+    pub(super) fn with_copies(device: &ID3D12Device) -> Result<Arc<Mapper>, String> {
+        Mapper::made(device, Some(Carrier::new(device)?))
+    }
+
+    fn made(device: &ID3D12Device, carrier: Option<Carrier>) -> Result<Arc<Mapper>, String> {
         // SAFETY: plain creations.
         let (queue, fence) = unsafe {
             let desc = D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_COPY, ..Default::default() };
@@ -112,6 +124,7 @@ impl Mapper {
             calls: AtomicU64::new(0),
             asked: AtomicU64::new(0),
             waits: AtomicU64::new(0),
+            carrier,
         });
         #[cfg(test)]
         tests::ALL.lock().unwrap_or_else(|e| e.into_inner()).push((Interface::as_raw(device) as usize, Arc::downgrade(&made)));
@@ -261,8 +274,42 @@ impl Mapper {
         Ok(n)
     }
 
-    /// Lists sent to `queue` from now on find all memory that was asked for before.
+    /// Lists sent to `queue` from now on find all memory that was asked for before, and in it what the processor wrote.
     pub(crate) fn before(&self, queue: &ID3D12CommandQueue) -> Result<(), String> {
+        if let Some(c) = &self.carrier {
+            c.before(queue, |own| self.mapped(own))?;
+        }
+        self.mapped(queue)
+    }
+
+    /// The bytes at `from` are copied to byte `at` of `to`, which is title address `address`: lists that are submitted from now on find them there.
+    ///
+    /// # Safety
+    /// `from` is readable for `len` bytes, and `to` has memory behind as many from `at` on, or was asked for it.
+    pub(super) unsafe fn carry(&self, to: &ID3D12Resource, at: u64, address: u64, from: *const u8, len: u64) -> Result<(), String> {
+        let c = self.carrier.as_ref().ok_or("nobody copies what the processor writes")?;
+        // SAFETY: the caller's.
+        if unsafe { c.put(to, at, address, from, len) }? {
+            c.send(|own| self.mapped(own))?;
+        }
+        Ok(())
+    }
+
+    /// The engine's processor says a word: `true` if it gets its value from the card, behind what is on its way there.
+    pub(super) fn says(&self, word: &ID3D12Fence, value: u64) -> bool {
+        // (If that fails the device is gone, and the next call says it.)
+        self.carrier.as_ref().is_some_and(|c| c.say(word, value, |own| self.mapped(own)).unwrap_or(false))
+    }
+
+    /// Sends such copies a moment after they were asked for, until the process ends. (At once back where there are none.)
+    pub(crate) fn work_copies(&self) {
+        if let Some(c) = &self.carrier {
+            c.work(|own| self.mapped(own));
+        }
+    }
+
+    /// Lets `queue` wait for the memory alone.
+    fn mapped(&self, queue: &ID3D12CommandQueue) -> Result<(), String> {
         let n = self.hurried()?;
         if self.done() >= n {
             return Ok(());
@@ -276,6 +323,7 @@ impl Mapper {
     pub(crate) fn line(&self) -> String {
         let n = |v: &AtomicU64| v.load(Relaxed);
         format!("mappings: {} rows in {} calls behind {} signals; a queue waited for them {} times", n(&self.asked), n(&self.calls), n(&self.told), n(&self.waits))
+            + &self.carrier.as_ref().map_or(String::new(), |c| format!("; {}", c.line()))
     }
 }
 

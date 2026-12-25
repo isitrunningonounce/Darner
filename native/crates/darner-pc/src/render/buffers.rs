@@ -493,8 +493,7 @@ mod tests {
             let went = went.clone();
             Box::new(move |address, len| went.lock().unwrap().push((address, len)))
         });
-        // SAFETY: the card's memory behind an address the test has backed.
-        let on_card = |at: usize| unsafe { space.pointer(at as u64).expect("memory of the card's").cast::<u32>().read_unaligned() };
+        let on_card = |at: usize| gpu.word_at(&space, at as u64);
         let at = |o: &Box<[u64; 9]>| o.as_ptr() as usize;
 
         // Made with bytes in it, 20 of them rounded up to 32 (vertices).
@@ -524,7 +523,7 @@ mod tests {
         let b = object(new, 64, 4, 0, 2);
         unsafe { buffers.created(at(&b)) };
         put(new, 77u32);
-        assert_eq!((on_card(new), space.pointer(new as u64).unwrap() as usize), (77, new));
+        assert_eq!((on_card(new), space.pointer(new as u64).is_none_or(|p| p as usize == new)), (77, true));
         // Streamed memory was not: a copy when it is made and whenever the engine has filled it, and Windows gets the page back.
         let dents = object(m + 0x8_0000, 16, 4, 1, 2);
         put(m + 0x8_0000, 70u32);
