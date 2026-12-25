@@ -52,7 +52,8 @@ pub(super) struct Step {
 pub(super) const STEPS: [Step; 1] = [
     // (3: shorter programs, and on NVIDIA's cards views bound by the root signature in the programs that opened the heap for each. 4, there: a
     // table's constants at rows the driver does not know, in the pixel programs behind mesh programs, and twenty-seven compute programs, one for
-    // the squares without stains, the others for reads outside a group's memory; every other is taken from 3's file.)
+    // the squares without stains, the others for reads outside a group's memory; every other is taken from 3's file. The programs for AMD's cards changed with the
+    // word for the kind of card, which got a second half: with another word everything is made again, and nothing is taken from the file before.)
     Step { file: "render.pack", tag: b"HUSTLER2", version: 3, nvidia: 4, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
 ];
 
@@ -332,7 +333,7 @@ mod tests {
         let (game, folder) = (at.0.join("game.exe"), at.0.join("native"));
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(&game, b"12345678").unwrap();
-        let [amd, nvidia, wider] = ["amd-64", "nvidia-32", "nvidia-64"].map(|card| format!("{GAME} {card}"));
+        let [amd, nvidia, wider] = ["amd-64-later", "nvidia-32", "nvidia-64"].map(|card| format!("{GAME} {card}"));
         let there = |task: &Task| Ok(std::fs::write(task.out, [&b"HUSTLER2"[..], if task.before.is_some() { b"with" } else { b"without" }].concat())?);
         let (old, new) = ([step(there)], [Step { nvidia: 2, ..step(there) }]);
         let made = || std::fs::read(folder.join("render.pack")).unwrap()[8..].to_vec();
@@ -342,6 +343,9 @@ mod tests {
         assert_eq!((missing(&folder, &nvidia, &new).len(), made()), (1, b"without".to_vec()));
         all(&game, &folder, &nvidia, &new).unwrap();
         assert_eq!((missing(&folder, &nvidia, &new).len(), made()), (0, b"with".to_vec()));
+        // One of AMD's from before there were two kinds of them is made again, with nothing taken from it.
+        all(&game, &folder, &format!("{GAME} amd-64"), &old).unwrap();
+        assert!(missing(&folder, &amd, &old).len() == 1 && old[0].before(&folder, &amd).is_none() && new[0].before(&folder, &amd).is_none());
         // Not out of a damaged one, another card's, or one without a note.
         all(&game, &folder, &nvidia, &old).unwrap();
         assert!(new[0].before(&folder, &nvidia).is_some() && new[0].before(&folder, &wider).is_none());

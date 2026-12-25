@@ -156,6 +156,18 @@ fn hit(what: u32, z: f32, all: u32, x: f32) -> Hit {
 
 #[test]
 fn rays_hit_what_the_engine_described() {
+    rays_hit_what_was_described();
+}
+
+/// The same with the care AMD's driver wants, which changes nothing of what is hit.
+#[test]
+fn rays_hit_what_the_engine_described_on_a_card_of_amds() {
+    use super::super::super::card::{Radeon, TEST_RADEON};
+    TEST_RADEON.set(Some(Radeon::Rdna2));
+    rays_hit_what_was_described();
+}
+
+fn rays_hit_what_was_described() {
     let Some(mut s) = Scene::new() else { return };
     // Nothing is shown, and then something nobody built: rays hit nothing.
     assert_eq!(s.hits(), [MISS; 8]);

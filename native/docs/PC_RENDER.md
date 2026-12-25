@@ -580,6 +580,9 @@ functions of both kinds of contexts), `shaders/rays.hlsl`.
   none: the program has a path for it.
 * **Smaller copies.** A finished size is written into the engine's own buffer for it; nought there means "not yet, ask again". On NVIDIA cards an update
   neither carries the flag for this nor asks for a size: the driver may hang.
+* **AMD's cards** (`Rays::may_be_updated`, `at_once`): a structure of instances is always built anew, never brought up to date, and so is one whose
+  flag for a smaller copy is another than at its build; both can stop the card for good. On RX 6000 cards at most four builds run beside each other, and
+  nothing of ours beside them.
 * **What cannot be built** becomes an empty structure and is counted, so that rays come through.
 * **An entry's address says nothing about which structure it is.** The engine keeps its entries (one a structure) in two pairs of hash tables and
   carries those in use over from one half to the other each frame, so the place an entry stood in belongs to somebody else soon after. What was not

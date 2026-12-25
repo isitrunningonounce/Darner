@@ -21,6 +21,7 @@ use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory4};
 use windows::core::{Interface, w};
 
+use super::card::Radeon;
 use super::fast::Sum;
 use super::field::{ALIGN, Field};
 use super::mapper::Mapper;
@@ -333,6 +334,8 @@ pub(crate) struct Rays {
     on: bool,
     /// Flags a structure is not brought up to date with, though it was built with them.
     not_again: u32,
+    /// One of AMD's cards: see [`Self::may_be_updated`] and [`Self::at_once`].
+    radeon: Option<Radeon>,
     frame: AtomicU64,
     old: Mutex<Vec<(u64, ID3D12Resource)>>,
     /// What became of each structure, if somebody looks at them ([`super::listing::follows_rays`]): when, what, its address, and a number.
@@ -421,11 +424,11 @@ pub(super) fn own_buffer(device: &ID3D12Device, bytes: u64) -> Result<ID3D12Reso
 impl Rays {
     /// `mapper`: who puts memory behind the structures' addresses.
     pub(crate) fn new(device: &ID3D12Device, mapper: &Arc<Mapper>) -> Result<Rays, String> {
-        Rays::on_a_card(device, mapper, super::card::rays_of(device))
+        Rays::on_a_card(device, mapper, super::card::rays_of(device), super::card::radeon())
     }
 
     /// `tier`: how much of ray tracing the card has. Below 1.1 rays hit nothing, below 1.0 nothing is ever built.
-    fn on_a_card(device: &ID3D12Device, mapper: &Arc<Mapper>, tier: i32) -> Result<Rays, String> {
+    fn on_a_card(device: &ID3D12Device, mapper: &Arc<Mapper>, tier: i32, radeon: Option<Radeon>) -> Result<Rays, String> {
         let builds = tier >= D3D12_RAYTRACING_TIER_1_0.0;
         let own: ID3D12Device5 = device.cast().map_err(err("the device's ray tracing"))?;
         // SAFETY: plain creations; programs of ours, whose root signature stands in each of them.
@@ -463,6 +466,7 @@ impl Rays {
             on: tier >= D3D12_RAYTRACING_TIER_1_1.0 && super::light::rays(),
             builds,
             not_again: if of_nvidia(device) { ALLOW_COMPACTION } else { 0 },
+            radeon,
             structures,
             pool,
             places,
@@ -481,6 +485,19 @@ impl Rays {
     /// Structures are built.
     pub(super) fn on(&self) -> bool {
         self.on
+    }
+
+    /// Whether a structure built with the flags `was` may be brought up to date with `now`, by its card. On AMD's a structure of instances is built
+    /// anew instead (the update can stop the card for good), and any other whose smaller copy is wanted now and was not then, or the other way
+    /// round. (From VODKA, GPL-3.0-or-later: VGLALALA and iceboerg00.)
+    pub(super) fn may_be_updated(&self, top: bool, was: u32, now: u32) -> bool {
+        self.radeon.is_none() || !top && (was ^ now) & ALLOW_COMPACTION == 0
+    }
+
+    /// So many builds run beside each other at the most, if there is a limit. RX 6000 cards are lost in long rows of them; there nothing of ours runs
+    /// beside them either. (VODKA's, too.)
+    pub(super) fn at_once(&self) -> Option<usize> {
+        (self.radeon == Some(Radeon::Rdna2)).then_some(4)
     }
 
     /// The flags a structure built with `flags` is brought up to date with.

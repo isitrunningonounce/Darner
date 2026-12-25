@@ -336,6 +336,54 @@ pub fn lean() -> bool {
     LEAN.load(std::sync::atomic::Ordering::Relaxed) && !PLAIN.get()
 }
 
+/// An AMD card programs are made for with the care its driver wants ([`set_radeon`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Radeon {
+    /// The RX 6000 cards.
+    Rdna2,
+    Later,
+}
+
+static RADEON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// For the programs of the native renderer's pack on an AMD card, in this process. Without this care such cards were lost in the first
+/// pictures of the world. All of it is from VODKA (GPL-3.0-or-later), which has it from the makers of its AMD builds:
+///
+/// * a pixel program's place in a heap, where the lanes have one place together, is read from the first of them and bounded after that
+///   (`bitcode::opt::more`, `views_of_the_first_lane`): the driver can else open a place far outside the heap (iceboerg00);
+/// * no lane asks its quad whether to go on past a kill ([`translate_built`]): SousaTrashBin;
+/// * what a group's threads hand each other through memory is coherent for all of them (`shader::Shader::coherent_views`): the console
+///   runs a group on one unit of its card, these cards on two with a cache each;
+/// * one program's places are said to differ between lanes on RX 6000 cards (`shader::Shader::heap_handle`): ka1qux.
+///
+/// The programs of Darner's own renderer stay as they are, and so do the translations players keep.
+pub fn set_radeon(card: Option<Radeon>) {
+    let word = match card {
+        None => 0,
+        Some(Radeon::Rdna2) => 1,
+        Some(Radeon::Later) => 2,
+    };
+    RADEON.store(word, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The card on this thread, over [`set_radeon`] (tests).
+    pub(crate) static TEST_RADEON: std::cell::Cell<Option<Radeon>> = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn radeon() -> Option<Radeon> {
+    #[cfg(test)]
+    if let Some(card) = TEST_RADEON.get() {
+        return Some(card);
+    }
+    match RADEON.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => None,
+        1 => Some(Radeon::Rdna2),
+        _ => Some(Radeon::Later),
+    }
+}
+
 thread_local! {
     /// See [`without_lean`].
     static PLAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -912,13 +960,23 @@ pub fn differs_by_diagnostics(container: &[u8]) -> bool {
 /// [`translate`] of the program built. A pixel program whose killed lanes go on with their
 /// quad ([`structure::live_quad_sources`]) and does not translate so is translated with them
 /// leaving at the kill ([`structure::without_live_quads`]), as before they went on.
+///
+/// On an AMD card ([`set_radeon`]) no lane asks its quad: with that form its driver lost the card seconds into the world. Every lane goes on
+/// past the kill there and is left out where the program writes, so its neighbours keep what they sample with; on RX 6000 cards, where nobody
+/// has tried that, the killed ones leave at the kill, and so do those of one program ([`TEXTURED_EIGHT`]) on the later ones.
 fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Result<HostShader, ShaderError> {
     FELL_BACK.with(|f| f.set(None));
     if native.stage != HwStage::Ps {
         // Whole-quad mode is a pixel program's: no other stage has a kill that goes on.
         return structure::without_live_quads(|| translate_structured(c, native, p));
     }
-    match translate_structured(c, native, p) {
+    let translated = || match radeon() {
+        Some(Radeon::Rdna2) => structure::without_live_quads(|| translate_structured(c, native, p)),
+        Some(Radeon::Later) if by_hash::hash(c) == TEXTURED_EIGHT => structure::without_live_quads(|| translate_structured(c, native, p)),
+        Some(Radeon::Later) => lower::with_kills_going_on(|| translate_structured(c, native, p)),
+        None => translate_structured(c, native, p),
+    };
+    match translated() {
         Err(e) if !structure::live_quad_sources(p).is_empty() => {
             FELL_BACK.with(|f| f.set(Some(e)));
             structure::without_live_quads(|| translate_structured(c, native, p))
@@ -926,6 +984,9 @@ fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Re
         r => r,
     }
 }
+
+/// Lost AMD's later cards with its killed lanes going on, in VODKA.
+const TEXTURED_EIGHT: u64 = 0xc5d4_ff74_b695_d1f2;
 
 thread_local! {
     /// Why the last [`translate_built`] on this thread left its killed lanes leaving at the

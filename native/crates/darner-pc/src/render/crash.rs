@@ -289,11 +289,13 @@ fn lists_of(device: &ID3D12Device) -> String {
     unsafe {
         let Ok(crumbs) = kept.GetAutoBreadcrumbsOutput() else { return text };
         let lists = lists();
+        let mut waiting = 0;
         let mut node = crumbs.pHeadAutoBreadcrumbNode;
         while let Some(n) = node.as_ref() {
             node = n.pNext;
             let done = n.pLastBreadcrumbValue.as_ref().map_or(0, |&d| d as usize);
             if done == 0 || done >= n.BreadcrumbCount as usize || n.pCommandHistory.is_null() {
+                waiting += u32::from(done == 0 && n.BreadcrumbCount != 0);
                 continue;
             }
             let history = std::slice::from_raw_parts(n.pCommandHistory, n.BreadcrumbCount as usize);
@@ -313,6 +315,9 @@ fn lists_of(device: &ID3D12Device) -> String {
                     write!(text, "; {}", other(&list, &queue, history, done))
                 }
             };
+        }
+        if waiting != 0 {
+            let _ = write!(text, "; {waiting} lists with no command done");
         }
     }
     text

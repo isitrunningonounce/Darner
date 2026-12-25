@@ -531,6 +531,24 @@ impl Views {
     pub(crate) fn sampler_card(&self, slot: u32) -> D3D12_GPU_DESCRIPTOR_HANDLE {
         self.samplers.card(slot)
     }
+    /// Where an address the card could not read lies beside the heaps, on a card whose places are addresses (AMD's): a program that opens a
+    /// place outside a heap reads there.
+    pub(crate) fn beside(&self, va: u64) -> Option<String> {
+        let of = |heap: &Heap, count: u32, what: &str| {
+            let (from, step) = (heap.gpu, heap.step as u64);
+            // (The heaps lie in one stretch of 4 GiB, and so does whatever a place of 32 bits comes to.)
+            if from == 0 || from >> 32 == 0 || from >> 32 != va >> 32 || step == 0 {
+                return None;
+            }
+            Some(match va.checked_sub(from) {
+                None => format!("{:#x} bytes before the heap of {what}", from - va),
+                Some(at) if at / step < count.into() => format!("in the heap of {what}, place {}", at / step),
+                Some(at) => format!("behind the end of the heap of {what}, as place {} of {count}", at / step),
+            })
+        };
+        let all: Vec<_> = [of(&self.seen, SLOTS, "views"), of(&self.samplers, SAMPLER_SLOTS, "samplers")].into_iter().flatten().collect();
+        (!all.is_empty()).then(|| all.join("; "))
+    }
     /// A slot of the ring's block.
     #[inline]
     pub(crate) fn ring_slot(block: u64, n: u32) -> u32 {

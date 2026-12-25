@@ -2692,6 +2692,20 @@ pub(super) fn with_table_words<R>(less: Option<u32>, f: impl FnOnce() -> R) -> R
     out
 }
 
+thread_local! {
+    /// See [`with_kills_going_on`].
+    static KILLS_GO_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with every lane of a pixel program going on past its kills ([`Lower::quad_live`] true everywhere): none asks its quad and none leaves
+/// at the kill, and the export discards the killed ones. The others keep their quad partners. (From VODKA, SousaTrashBin's.)
+pub(super) fn with_kills_going_on<R>(f: impl FnOnce() -> R) -> R {
+    let before = KILLS_GO_ON.replace(true);
+    let out = f();
+    KILLS_GO_ON.set(before);
+    out
+}
+
 /// Whether this thread's translations are asked to bind views so ([`with_tables`]).
 pub(super) fn tabling() -> bool {
     TABLES.get().is_some()
@@ -3243,6 +3257,12 @@ impl<'a> Lower<'a> {
         }
         s.ordered_views = super::by_hash::current_lowering().ordered_views;
         let insts = || p.blocks.iter().flat_map(|b| &b.insts);
+        if super::radeon().is_some() && x.native.stage == HwStage::Cs {
+            let memory = |i: &Inst| matches!(i.fields, Fields::Image { .. } | Fields::Buffer { .. });
+            s.coherent_views = insts().any(|i| i.name() == "s_barrier")
+                && insts().any(|i| memory(i) && i.name().contains("load"))
+                && insts().any(|i| memory(i) && (i.name().contains("store") || i.name().contains("atomic")));
+        }
         let mut console_lanes = false;
         // LDS accesses get a group barrier each (a console wave split in two host waves)
         let mut split_lds = false;
@@ -7543,6 +7563,12 @@ impl<'a> Lower<'a> {
         let t = self.s.m.bool(true);
         let at = self.def_block.get(&v).copied();
         if !self.s.pixel || at != Some(self.cur_ir) {
+            return Ok(t);
+        }
+        if KILLS_GO_ON.get() {
+            if self.quad_live_on.insert(v) {
+                LIVE_QUADS.with(|n| n.set([n.get()[0], n.get()[1] + 1]));
+            }
             return Ok(t);
         }
         let whole = self.quad_whole.get_or_insert_with(|| quad_blocks(self.x.st));

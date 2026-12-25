@@ -326,6 +326,10 @@ pub(crate) struct Geometry {
 /// RDNA3 took a page fault and removed the device.
 static VIEW_LIMIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// The program that cuts out the projected decals. On RX 6000 cards its places in the heap are said to differ between the lanes
+/// ([`super::set_radeon`]); on later ones that brings the driver down.
+const DECALS_CUT: u64 = 0x3e28_ebd6_128b_d351;
+
 /// See [`VIEW_LIMIT`]: `null_slot` is the last slot of the host's view heap, kept null.
 pub fn set_view_heap_limit(null_slot: u32) {
     VIEW_LIMIT.store(null_slot, std::sync::atomic::Ordering::Relaxed);
@@ -406,6 +410,8 @@ pub(crate) struct Shader {
     pub flags: u64,
     /// Every UAV heap handle is rasterizer ordered (`by_hash::ORDERED_VIEWS`).
     pub ordered_views: bool,
+    /// Every view the program writes is coherent for the whole card ([`super::set_radeon`]).
+    pub coherent_views: bool,
     /// A compute shader with this thread-group size.
     pub threads: Option<[u32; 3]>,
     /// The wave size a compute shader requires (`WaveSize`).
@@ -501,6 +507,7 @@ impl Shader {
             table_samplers: Vec::new(),
             flags: 0,
             ordered_views: false,
+            coherent_views: false,
             threads: None,
             wave_size: None,
             lds_dwords: 0,
@@ -852,6 +859,8 @@ impl Shader {
     pub fn annotate(&mut self, block: usize, h: V, props0: u32, props1: u32) -> V {
         #[cfg(test)]
         record(|| format!("handle {props0:#x} {props1:#x}"));
+        // (bit 12: written; bit 14: coherent for the whole card)
+        let props0 = if self.coherent_views && props0 & 0x1000 != 0 { props0 | 0x4000 } else { props0 };
         let p = [self.m.i32(props0), self.m.i32(props1)];
         let p = self.m.aggregate(self.t.props, &p);
         self.op(
@@ -874,6 +883,9 @@ impl Shader {
         nonuniform: bool,
         props: (u32, u32),
     ) -> V {
+        // (Asked before the index is one for all lanes: `set_radeon`.)
+        let nonuniform = nonuniform
+            || !matches!(index, V::Const(_)) && super::radeon() == Some(super::Radeon::Rdna2) && super::by_hash::current_hash() == DECALS_CUT;
         // a view index past the host heap (`set_view_heap_limit`) reads its null slot instead
         let limit = VIEW_LIMIT.load(std::sync::atomic::Ordering::Relaxed);
         // (as `dx.op.binary` UMin: a compare and select emitted here made the bitcode invalid)
@@ -1047,6 +1059,10 @@ impl Shader {
             {
                 self.flags |= flags::EARLY_DEPTH;
             }
+            // (Last: the clean-up knows such a read for one of a value all lanes have, and takes it out.)
+            if self.pixel && super::radeon().is_some() {
+                self.m.views_of_the_first_lane(VIEW_LIMIT.load(std::sync::atomic::Ordering::Relaxed));
+            }
             let used = self.m.usage();
             // (A skip is a wave operation the lowering knew nothing of.)
             if used.wave_ops {
@@ -1204,6 +1220,13 @@ impl Shader {
                 let u = self.m.undef(p);
                 let no = self.m.bool(false);
                 let no = self.m.md_value(no);
+                // (No second word of the same where it says no: every program for the other cards stays byte for byte what it was.)
+                let coherent = if self.coherent_views {
+                    let yes = self.m.bool(true);
+                    self.m.md_value(yes)
+                } else {
+                    no
+                };
                 let mut list = Vec::new();
                 for (n, (slot, _)) in self.root_uavs.clone().into_iter().enumerate() {
                     // Id, variable, name, space, lower bound, range size,
@@ -1217,7 +1240,7 @@ impl Shader {
                         Some(i32c(&mut self, u32::from(slot))),
                         Some(i32c(&mut self, 1)),
                         Some(i32c(&mut self, 11)),
-                        Some(no),
+                        Some(coherent),
                         Some(no),
                         Some(no),
                         None,
@@ -1241,7 +1264,7 @@ impl Shader {
                         Some(i32c(&mut self, u32::from(t.register))),
                         Some(i32c(&mut self, 1)),
                         Some(i32c(&mut self, shape)),
-                        Some(no),
+                        Some(coherent),
                         Some(no),
                         Some(no),
                         extra,

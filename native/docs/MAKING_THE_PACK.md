@@ -121,7 +121,22 @@ for Ray Reconstruction (PC_RENDER.md), in a file of the same kind and under the 
 
 What is made stays in the step's folder with a row for each program and a digest, so a stopped start goes on behind the last whole program.
 The converter makes different programs for NVIDIA, AMD and others and for the most lanes of a wave, so a pack is for one kind of card
-(`nvidia-32`), and is made again when another is put in.
+(`nvidia-32`, `amd-64-rdna2`, `amd-64-later`), and is made again when another is put in.
+
+## AMD's cards (`amd-64-rdna2`, `amd-64-later`)
+
+With the packs named `amd-64` RX 6000 cards were lost within the first minutes, at addresses that belong to the heaps for views and hold nothing. AMD's compiler may
+work out the address of a view from the number of a lane that does not run, and does so before the number is bounded. Since there are two words
+for AMD's cards (`emit::set_radeon`, all of it Vodka's, see `NOTICE.md`), which has every pack for one made again:
+
+* a pixel program reads a place that is the same for all its lanes of the first one, and bounds it after that (`views_of_the_first_lane`). It is the
+  last thing done to a program, because the clean-up before it takes such reads away as needless;
+* no lane asks its quad whether it goes on past a kill: on RX 6000 cards killed lanes leave there, on later ones all go on, and what the killed ones
+  write is thrown away;
+* what the threads of a group hand each other through a view behind a barrier is coherent for the whole card;
+* `3e28ebd6128bd351` says of its places that they differ between lanes, on RX 6000 cards.
+
+Which of the two kinds a card is goes by its number (`darner_pack::is_rdna2`). NVIDIA's programs are the same as before, byte for byte.
 
 ## Constants at rows the driver does not know (NVIDIA, version 4)
 

@@ -37,6 +37,7 @@ use windows_sys::Win32::System::WindowsProgramming::QueryThreadCycleTime;
 
 use super::bindings::Bindings;
 use super::broken::Broken;
+use super::card::{self, Radeon};
 use super::compiled::{self, Compiled, NAMELESS, Name};
 use super::desc::{Graphics, Input, Pipeline, Stage, TOPOLOGY_QUADS, TOPOLOGY_RECTANGLES};
 use super::finished::Finished;
@@ -920,6 +921,15 @@ struct Programs {
     pixel: Pixel,
 }
 
+/// The pass that notes where breakable glass is see-through, before it is drawn. On AMD's RX 6000 and 9000 cards it brings the driver down or stops the
+/// card for good; on RX 7000 cards it runs. Car windows may look darker without. (From VODKA, GPL-3.0-or-later: VGLALALA.)
+const GLASS: u64 = 0xcad3_ecfd_cdcf_2a7d;
+
+/// Whether the renderer's card goes without the pixel program `hash`.
+fn left_out(hash: u64, card: Option<Radeon>) -> bool {
+    hash == GLASS && matches!(card, Some(Radeon::Rdna2 | Radeon::Later))
+}
+
 /// By name, for a message.
 impl std::fmt::Display for Programs {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1028,6 +1038,9 @@ impl Recipe {
     fn make(&self, device: &ID3D12Device2, pack: &Pack, compiled: Option<&Compiled>, broken: Option<&Broken>) -> Result<(ID3D12PipelineState, bool), String> {
         let own = Cell::new(false);
         let make = || {
+            if self.is_left_out() {
+                return Err("AMD's driver does not come back from it on this card, so it is left out".into());
+            }
             let (first, pixel, name, is) = self.code(pack, broken)?;
             own.set(is);
             if self.lasting && broken.is_some_and(|b| b.has(name)) {
@@ -1076,6 +1089,11 @@ impl Recipe {
         Ok((first, pixel, name, false))
     }
 
+    /// See [`left_out`].
+    fn is_left_out(&self) -> bool {
+        matches!(&self.programs.pixel, Pixel::Of(p) if left_out(p.hash, card::radeon()))
+    }
+
     /// Whether it would be that other form now.
     fn is_own(&self, pack: &Pack, broken: Option<&Broken>) -> bool {
         self.code(pack, broken).is_ok_and(|(.., own)| own)
@@ -1085,6 +1103,7 @@ impl Recipe {
     fn missing(&self, name: Name, compiled: &Compiled, finished: Option<&Finished>, broken: Option<&Broken>) -> Missing {
         match (compiled.has(name), finished.is_none_or(|f| f.has(name))) {
             _ if !self.lasting => Missing::Nothing,
+            _ if self.is_left_out() => Missing::Never,
             _ if broken.is_some_and(|b| b.has(name)) => Missing::Never,
             (true, true) => Missing::Nothing,
             (true, false) => Missing::Rest,
@@ -1388,6 +1407,13 @@ pub(crate) mod tests {
         let mut a = D3D12_RT_FORMAT_ARRAY { NumRenderTargets: formats.len() as u32, ..Default::default() };
         a.RTFormats[..formats.len()].copy_from_slice(formats);
         a
+    }
+
+    #[test]
+    fn some_of_amds_cards_go_without_the_pass_for_glass() {
+        let of = |card| left_out(GLASS, card);
+        assert_eq!([Some(Radeon::Rdna2), Some(Radeon::Later), Some(Radeon::Rdna3), None].map(of), [true, true, false, false]);
+        assert!(!left_out(GLASS + 1, Some(Radeon::Rdna2)));
     }
 
     #[test]

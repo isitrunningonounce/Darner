@@ -40,6 +40,45 @@ unsafe fn asked<T: Default>(device: &ID3D12Device, group: D3D12_FEATURE) -> T {
     if known { said } else { T::default() }
 }
 
+/// AMD's cards by their kind: what their driver is spared goes by that ([`radeon`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Radeon {
+    /// The RX 6000 cards, and those inside a processor of that time.
+    Rdna2,
+    /// The RX 7000 cards for sure.
+    Rdna3,
+    /// Every other.
+    Later,
+}
+
+impl Radeon {
+    /// By a card's maker and number. (`darner_pack`'s `is_rdna2` has the same numbers.)
+    fn of(vendor: u32, device: u32) -> Option<Radeon> {
+        (vendor == 0x1002).then_some(match device {
+            0x744c | 0x747e | 0x73f0 | 0x7480 | 0x7483 | 0x7499 | 0x749f => Radeon::Rdna3,
+            0x73a0..=0x73ff | 0x7420..=0x743f | 0x163f | 0x1435 | 0x1681 | 0x164e | 0x13c0 | 0x1506 => Radeon::Rdna2,
+            _ => Radeon::Later,
+        })
+    }
+}
+
+static RADEON: OnceLock<Option<Radeon>> = OnceLock::new();
+
+#[cfg(test)]
+thread_local! {
+    /// What [`radeon`] says on this thread (tests).
+    pub(super) static TEST_RADEON: std::cell::Cell<Option<Radeon>> = const { std::cell::Cell::new(None) };
+}
+
+/// Which of AMD's cards the renderer's is, if it is one. (Nobody's until there is one.)
+pub(super) fn radeon() -> Option<Radeon> {
+    #[cfg(test)]
+    if let Some(kind) = TEST_RADEON.get() {
+        return Some(kind);
+    }
+    RADEON.get().copied().flatten()
+}
+
 impl Can {
     fn of(device: &ID3D12Device, vendor: u32) -> Can {
         // (This one says how much of what it is asked for there is.)
@@ -367,6 +406,9 @@ pub(super) fn make() -> Result<(), String> {
         let version: Vec<_> = (0..4).rev().map(|i| (driver >> (16 * i) & 0xffff).to_string()).collect();
         tracing::info!("PC renderer: the card: {name}, {} MiB, driver {}; {can:x?}", said.DedicatedVideoMemory >> 20, version.join("."));
         renewed::drawn_with(said.VendorId, crate::panels::on_wine());
+        if let Some(kind) = *RADEON.get_or_init(|| Radeon::of(said.VendorId, said.DeviceId)) {
+            tracing::info!("PC renderer: one of AMD's cards ({kind:?}, {:#06x}): made for with the care its driver wants", said.DeviceId);
+        }
         let _ = CARD.set(Card { device, graphics, memory: said.DedicatedVideoMemory as u64, _samplers: samplers });
         return Ok(());
     }
@@ -393,6 +435,15 @@ mod tests {
         assert_eq!(of(&[("large", 16), ("in the processor", 0), ("small", 8), ("large", 16)]), [0, 2]);
         assert_eq!(of(&[("in the processor", 0)]), [0]);
         assert!(of(&[]).is_empty());
+    }
+
+    #[test]
+    fn amds_cards_are_told_apart() {
+        let of = |device| Radeon::of(0x1002, device);
+        assert_eq!([0x73df, 0x73ff, 0x73ef].map(of), [Some(Radeon::Rdna2); 3]);
+        assert_eq!([0x744c, 0x73f0].map(of), [Some(Radeon::Rdna3); 2]);
+        assert_eq!([0x7550, 0x7590, 0x15bf].map(of), [Some(Radeon::Later); 3]);
+        assert_eq!(Radeon::of(0x10de, 0x73df), None);
     }
 
     #[test]

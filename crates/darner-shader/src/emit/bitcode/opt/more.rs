@@ -222,6 +222,60 @@ impl Module {
         (s, room)
     }
 
+    /// Every place of a pixel program in a heap that all its lanes have together, and that is not fixed in the code, is read from the first of them,
+    /// and bounded after that: a view's by `last_view` (nought: not at all), a sampler's by the last a heap can have. AMD's driver can else open a
+    /// place far outside the heap, and the card is lost (`emit::set_radeon`).
+    pub(crate) fn views_of_the_first_lane(&mut self, last_view: u32) {
+        const LAST_SAMPLER: u32 = 2047;
+        let i32t = self.int(32);
+        let mut any = false;
+        for b in 0..self.blocks.len() {
+            let mut read: Vec<(V, u32, V)> = Vec::new();
+            let mut at = 0;
+            while let Some(&i) = self.blocks[b].body.get(at) {
+                if let Some((index, sampler)) = self.common_place(i) {
+                    let last = if sampler { LAST_SAMPLER } else { last_view };
+                    // (Bounded already: by the least of both, and the first lane's comes before that.)
+                    let (from, last) = match self.op_of(index).and_then(|op| self.umin_limit(op)) {
+                        Some((from, limit)) => (from, if last == 0 { limit as u32 } else { last.min(limit as u32) }),
+                        None => (index, last),
+                    };
+                    let there = read.iter().find(|r| (r.0, r.1) == (from, last)).map(|r| r.2);
+                    let place = there.unwrap_or_else(|| {
+                        let mut place = self.emit_dx_op(b, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[from]);
+                        self.place_last(b, &mut at);
+                        if last != 0 {
+                            let last = self.i32(last);
+                            place = self.emit_dx_op(b, "binary.i32", Attr::ReadNone, i32t, 40, &[place, last]);
+                            self.place_last(b, &mut at);
+                        }
+                        read.push((from, last, place));
+                        place
+                    });
+                    if let Op::Call(_, args) = &mut self.insts[i as usize].op {
+                        args[1] = place;
+                    }
+                    any = true;
+                }
+                at += 1;
+            }
+        }
+        if any {
+            let effects = self.effects();
+            self.drop_dead_insts(&effects);
+            self.drop_unused_functions();
+        }
+    }
+
+    /// The place an instruction opens in a heap, if all lanes have it together and the code does not fix it; and whether it is a sampler's.
+    fn common_place(&self, i: u32) -> Option<(V, bool)> {
+        let Op::Call(f, args) = &self.insts[i as usize].op else { return None };
+        let &[_, index, sampler, differs] = &args[..] else { return None };
+        let says = |v: V| self.int_value(v).is_some_and(|v| v != 0);
+        let ours = self.funcs[*f as usize].name == "dx.op.createHandleFromHeap" && matches!(index, V::Inst(_)) && !says(differs);
+        ours.then(|| (index, says(sampler)))
+    }
+
     /// Moves the last instruction of block `b` to place `at`, which is behind it then.
     fn place_last(&mut self, b: usize, at: &mut usize) {
         let body = &mut self.blocks[b].body;

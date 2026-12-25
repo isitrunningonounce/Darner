@@ -2284,3 +2284,45 @@ fn a_loop_counter_is_alike_though_lanes_skip_or_leave() {
     // two ways back to the top with counts of their own: neither is alike (nor when each leaves)
     assert_eq!(reads_left_of_a_light_loop("again").0, 1);
 }
+
+/// A pixel program that opens places in the heaps the ways the lowering does, and what the pass for AMD's cards leaves of them: how many are read
+/// of the first lane, and the bounds behind those.
+fn first_lanes(pixel: bool, differs: bool) -> (usize, Vec<u64>) {
+    let mut s = Shader::new(pixel);
+    if !pixel {
+        s.threads = Some([64, 1, 1]);
+    }
+    let b = s.entry;
+    let (i32t, void, res_ret) = (s.t.i32, s.t.void, s.t.res_ret);
+    let (undef, m1) = (s.m.undef(i32t), s.m.i8(1));
+    let (k0, k4) = (s.m.i32(0), s.m.i32(4));
+    let (table, out) = (s.root_srv_handle(0), s.root_uav_handle(1));
+    let read = |s: &mut Shader, view: V, at: V| {
+        let r = s.op(b, "rawBufferLoad.i32", Attr::ReadOnly, res_ret, 139, &[view, at, undef, m1, k4]);
+        s.m.extract(b, r, 0)
+    };
+    let slot = read(&mut s, table, k0);
+    // (one place twice, the second time by a tighter bound; and one the code fixes)
+    let other = s.m.i32(600_000);
+    let tight = s.op(b, "binary.i32", Attr::ReadNone, i32t, 40, &[slot, other]);
+    for index in [slot, slot, tight, k4] {
+        let view = s.heap_handle(b, index, false, differs, (11, 0));
+        let got = read(&mut s, view, k0);
+        s.op(b, "rawBufferStore.i32", Attr::NoUnwind, void, 140, &[out, k0, undef, got, undef, undef, undef, m1, k4]);
+    }
+    s.m.terminate(b, Term::Ret);
+    s.m.views_of_the_first_lane(999_999);
+    let bounds = s.m.blocks[b].body.iter().filter_map(|&i| s.m.umin_limit(&s.m.insts[i as usize].op)).filter(|&(of, _)| {
+        matches!(s.m.op_of(of), Some(Op::Call(f, _)) if s.m.funcs[*f as usize].name == "dx.op.waveReadLaneFirst.i32")
+    });
+    let bounds: Vec<u64> = bounds.map(|b| b.1).collect();
+    let firsts = s.m.blocks[b].body.iter().filter(|&&i| matches!(&s.m.insts[i as usize].op, Op::Call(f, _) if s.m.funcs[*f as usize].name == "dx.op.waveReadLaneFirst.i32"));
+    (firsts.count(), bounds)
+}
+
+#[test]
+fn places_in_a_heap_are_read_of_the_first_lane_and_bounded_behind_that() {
+    assert_eq!(first_lanes(true, false), (2, vec![999_999, 600_000]));
+    // Places that differ between the lanes stay each lane's own.
+    assert_eq!(first_lanes(true, true), (0, vec![]));
+}

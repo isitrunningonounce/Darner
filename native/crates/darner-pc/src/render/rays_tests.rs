@@ -265,7 +265,7 @@ fn small_corners_come_out_where_they_were() {
 fn a_card_without_rays_has_room_for_what_nobody_builds() {
     let Some(gpu) = Gpu::get() else { return };
     for tier in [0, D3D12_RAYTRACING_TIER_1_0.0] {
-        let r = Rays::on_a_card(&gpu.device, &crate::render::mapper::Mapper::new(&gpu.device).unwrap(), tier).expect("the books of it");
+        let r = Rays::on_a_card(&gpu.device, &crate::render::mapper::Mapper::new(&gpu.device).unwrap(), tier, None).expect("the books of it");
         assert!(!r.on(), "tier {tier}");
         assert!(r.nothing % ALIGN == 0 && r.least > 0 && r.nothing != 0);
         let at = r.take(1000).unwrap();

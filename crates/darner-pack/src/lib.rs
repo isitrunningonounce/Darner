@@ -35,6 +35,8 @@ const ROOM: u64 = 1 << 16;
 pub struct Card {
     pub nvidia: bool,
     pub amd: bool,
+    /// AMD's cards of the RX 6000 kind ([`is_rdna2`]), whose driver wants other care than the later ones' (`emit::set_radeon`).
+    pub rdna2: bool,
     /// The most lanes of a wave.
     pub lanes: u32,
     /// It traces rays out of ordinary programs (DXR 1.1). Else no program for it does: every ray hits nothing.
@@ -43,12 +45,21 @@ pub struct Card {
 
 /// The end of the word for a card without rays.
 const NO_RAYS: &str = "-without-rays";
+/// What stands behind the lanes of AMD's, by [`Card::rdna2`]. (Programs made before there were two kinds had nothing there: they are made again.)
+const RDNA2: &str = "-rdna2";
+const LATER: &str = "-later";
+
+/// Whether AMD's card with this number is of the RX 6000 kind, those inside a processor among them. (0x73f0 lies between them and is a later one.)
+pub fn is_rdna2(device: u32) -> bool {
+    device != 0x73f0 && matches!(device, 0x73a0..=0x73ff | 0x7420..=0x743f | 0x163f | 0x1435 | 0x1681 | 0x164e | 0x13c0 | 0x1506)
+}
 
 impl std::fmt::Display for Card {
-    /// One word, for the name of a file: `nvidia-32`.
+    /// One word, for the name of a file: `nvidia-32`, `amd-64-rdna2`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let maker = if self.nvidia { "nvidia" } else if self.amd { "amd" } else { "other" };
-        write!(f, "{maker}-{}{}", self.lanes, if self.rays { "" } else { NO_RAYS })
+        let kind = if !self.amd { "" } else if self.rdna2 { RDNA2 } else { LATER };
+        write!(f, "{maker}-{}{kind}{}", self.lanes, if self.rays { "" } else { NO_RAYS })
     }
 }
 
@@ -57,9 +68,14 @@ impl std::str::FromStr for Card {
 
     fn from_str(word: &str) -> Result<Self, ()> {
         let (word, rays) = word.strip_suffix(NO_RAYS).map_or((word, true), |word| (word, false));
+        let (word, rdna2) = word.strip_suffix(RDNA2).map_or((word, false), |word| (word, true));
+        let (word, later) = word.strip_suffix(LATER).map_or((word, false), |word| (word, true));
         let (maker, lanes) = word.split_once('-').ok_or(())?;
+        if (maker == "amd") != (rdna2 || later) || rdna2 && later {
+            return Err(());
+        }
         let lanes = lanes.parse().map_err(|_| ())?;
-        matches!(maker, "nvidia" | "amd" | "other").then_some(Self { nvidia: maker == "nvidia", amd: maker == "amd", lanes, rays }).ok_or(())
+        matches!(maker, "nvidia" | "amd" | "other").then_some(Self { nvidia: maker == "nvidia", amd: maker == "amd", rdna2, lanes, rays }).ok_or(())
     }
 }
 
@@ -168,6 +184,7 @@ pub fn set_card(card: Card) {
     emit::set_no_root_lists();
     emit::set_host_nvidia(card.nvidia);
     emit::set_host_amd(card.amd);
+    emit::set_radeon(card.amd.then_some(if card.rdna2 { emit::Radeon::Rdna2 } else { emit::Radeon::Later }));
     emit::set_host_max_wave(card.lanes);
     // (Compared with a ready pack's on this kind of card alone.)
     emit::set_lean(card.nvidia);
@@ -801,17 +818,28 @@ fn make_of<C: AsRef<[u8]> + Sync>(
 mod tests {
     use super::*;
 
-    const CARD: Card = Card { nvidia: true, amd: false, lanes: 32, rays: true };
+    const CARD: Card = Card { nvidia: true, amd: false, rdna2: false, lanes: 32, rays: true };
+    const AMDS: Card = Card { nvidia: false, amd: true, lanes: 64, ..CARD };
 
     #[test]
     fn a_kind_of_card_is_one_word() {
-        for card in [CARD, Card { nvidia: false, amd: true, lanes: 64, ..CARD }, Card { nvidia: false, lanes: 16, ..CARD }, Card { rays: false, ..CARD }] {
+        let all = [CARD, AMDS, Card { rdna2: true, ..AMDS }, Card { nvidia: false, lanes: 16, ..CARD }];
+        for card in all.into_iter().chain(all.map(|card| Card { rays: false, ..card })) {
             assert_eq!(card.to_string().parse(), Ok(card));
         }
         // (The name of the files that are there already.)
         assert_eq!((CARD.to_string(), Card { rays: false, ..CARD }.to_string()), ("nvidia-32".into(), "nvidia-32-without-rays".into()));
         assert_eq!("".parse::<Card>(), Err(()));
-        assert_eq!("matrox-32".parse::<Card>(), Err(()));
+        for no in ["matrox-32", "amd-64", "nvidia-32-rdna2", "amd-64-later-rdna2"] {
+            assert_eq!(no.parse::<Card>(), Err(()), "{no}");
+        }
+        assert_eq!(Card { rdna2: true, rays: false, ..AMDS }.to_string(), "amd-64-rdna2-without-rays");
+    }
+
+    #[test]
+    fn the_cards_of_the_older_kind_are_known() {
+        // (RX 6750 XT, 6600, 6650 XT, 6500; then RX 7900 XTX, 7600M XT, 9070 XT, 9060 XT.)
+        assert_eq!([0x73df, 0x73ff, 0x73ef, 0x743f, 0x744c, 0x73f0, 0x7550, 0x7590].map(is_rdna2), [true, true, true, true, false, false, false, false]);
     }
 
     struct Folder(PathBuf);
@@ -876,7 +904,7 @@ mod tests {
         std::fs::write(&path, bytes).unwrap();
         assert_eq!(Pack::open(&at.0, CARD).unwrap().list.len(), 1);
         // Another kind of card begins anew.
-        assert!(Pack::open(&at.0, Card { nvidia: false, amd: true, lanes: 64, ..CARD }).unwrap().list.is_empty());
+        assert!(Pack::open(&at.0, AMDS).unwrap().list.is_empty());
     }
 
     #[test]
