@@ -109,6 +109,8 @@ trigger_strength_down = PAGEDOWN
 
 **Minigames that want a half-pressed trigger** (the safe drill, for one) cannot be passed with a full press: set the trigger the minigame uses to about 50-60% (or bind **Trigger strength up/down** and step it there during the minigame), then put it back to 100% afterwards.
 
+With mouse and keyboard and Darner's own controls, Native does this by itself: at the drill a held mouse button pulls its trigger slowly (about 1.25 s from nothing to full) and lets go of it slowly. Everything else that asks for both triggers, such as exercises and meditating, takes a click as a full press at once.
+
 ### Vibration (`F1 → Controls → Vibration`)
 Every row applies at once and is kept in `controls.ini`; the defaults (100%, all on) leave vibration as before.
 
