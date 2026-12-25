@@ -210,6 +210,48 @@ fn presents_go_round_with_few_lists_and_let_go_of_what_they_showed() {
     assert!(said.is_empty(), "{}", said.join(" | "));
 }
 
+/// An overlay, say, that keeps the window's buffers when they go: other ones are to be seen all the same.
+#[test]
+fn a_window_whose_old_buffers_somebody_holds_shows_new_ones() {
+    // (The same one each time it is asked for, as the game's is.)
+    fn the_window(size: [u32; 2]) -> Option<usize> {
+        static ONE: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+        *ONE.get_or_init(|| hidden(size))
+    }
+    let Some(gpu) = Gpu::get() else { return };
+    let textures = Arc::new(Textures::new(&gpu.device).unwrap());
+    let screen = Screen::new(&gpu.device, gpu.queue.clone(), textures.clone(), Box::new(Never), the_window, |_| Vec::new()).unwrap();
+    let scene = 0x100usize;
+    let _held = texture(&gpu, &textures, scene, [64, 32], 28, |x, y| 0xff00_0000 | x | y << 8);
+    // SAFETY: a picture of the test's, there for the calls.
+    let show = || (0..5).for_each(|_| unsafe { screen.show(1, &plane(&scene, 0)) });
+    let anew = || {
+        let mut s = lock(&screen.0);
+        s.settle().unwrap();
+        s.let_go();
+    };
+    let state = || {
+        let s = lock(&screen.0);
+        (s.chain.as_ref().map(|c| (c._lies.is_some(), c.size, c.presents.get())), s.whys.clone())
+    };
+    show();
+    assert_eq!(state(), (Some((false, [64, 32], 5)), Default::default()));
+    let somebody = lock(&screen.0).chain.as_ref().unwrap().swap.clone();
+    anew();
+    show();
+    assert_eq!(state(), (Some((true, [64, 32], 5)), Default::default()), "they lie on it");
+    // Once more, and when the others are gone it has its own again.
+    anew();
+    show();
+    assert_eq!(state(), (Some((true, [64, 32], 5)), Default::default()));
+    drop(somebody);
+    anew();
+    show();
+    assert_eq!(state(), (Some((false, [64, 32], 5)), Default::default()));
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
+}
+
 /// The present's draw into a target of the test's own, which is read back.
 fn drawn(gpu: &Gpu, pass: &mut Pass, size: [u32; 2], format: DXGI_FORMAT, white: f32, under: &Tex, bright: bool, over: Option<&Tex>) -> Shot {
     drawn_on(gpu, pass, Canvas::of(size, None), format, white, under, bright, over)
