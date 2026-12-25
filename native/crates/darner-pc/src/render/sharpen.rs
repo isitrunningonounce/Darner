@@ -11,7 +11,7 @@ use super::passes::{Is, Pass, plain, texture, turn};
 use super::textures::Tex;
 
 /// How strong if nothing is said.
-const USUAL: f32 = 0.2;
+pub(crate) const USUAL: f32 = 0.2;
 static STRENGTH: AtomicU32 = AtomicU32::new(USUAL.to_bits());
 static KIND: AtomicU32 = AtomicU32::new(Kind::Rcas as u32);
 
