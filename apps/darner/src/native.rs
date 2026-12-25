@@ -85,7 +85,7 @@ pub(crate) fn start(game: &Path, log: Option<&Path>) -> Start {
     }
     // (What is shown before the game is there speaks the menu's language too.)
     darner_core::i18n::initialize(kept("language").as_deref());
-    let threads = threads(std::env::var("DARNER_PRELOAD_JOBS").ok().or_else(|| kept("preload_workers")).as_deref());
+    let threads = threads(std::env::var("DARNER_PRELOAD_JOBS").ok().or_else(|| workers(settings.as_deref())).as_deref());
     let cvv = cvv(std::env::var("DARNER_CVV").ok().as_deref(), settings.as_deref().and_then(|s| darner_hle::settings::layer_value(s, "nvapi_cvv")).as_deref());
     match native(game, &beside, &folder, log, threads, cvv) {
         Ok(start) => start,
@@ -124,6 +124,13 @@ fn is_native(asked: Option<&str>, kept: Option<&str>) -> bool {
         _ => None,
     };
     chosen(asked).or_else(|| chosen(kept)).unwrap_or(true)
+}
+
+/// The preload's workers as they are kept: by the native program's menu in the settings, and where it has nothing, by a classic one in the menu's file.
+fn workers(settings: Option<&Path>) -> Option<String> {
+    let (settings, key) = (settings?, "preload_workers");
+    let chosen = darner_hle::settings::layer_value(settings, key).filter(|n| !n.trim().eq_ignore_ascii_case("default"));
+    chosen.or_else(|| darner_hle::settings::menu_value(settings, key))
 }
 
 /// The preload's workers as the program that compiles takes them, for which 1 is all of the processor's threads but two.
@@ -522,6 +529,19 @@ mod tests {
         assert!(wants("rr_raw = on\n", &[("DARNER_RR", "1")]) && !wants("ray_reconstruction = on\nrr_raw = on\n", &[("DARNER_RR_RAW", "0")]));
         std::fs::write(settings.with_file_name("menu_style.ini"), "ray_reconstruction = 1\nrr_raw = 1\n").unwrap();
         assert!(!wants("", &[]) && !wants_raw(None, |_| None));
+    }
+
+    #[test]
+    fn the_workers_are_those_of_the_native_menu_before_a_classic_one() {
+        let at = Scratch::new("workers");
+        let settings = at.0.join("settings.ini");
+        let kept = |text: &str| {
+            std::fs::write(&settings, text).unwrap();
+            workers(Some(&settings))
+        };
+        assert_eq!((kept("preload_workers = 4\n").as_deref(), kept("preload_workers = default\n"), workers(None)), (Some("4"), None, None));
+        std::fs::write(settings.with_file_name("menu_style.ini"), "preload_workers = 8\n").unwrap();
+        assert_eq!(["preload_workers = 4\n", "preload_workers = auto\n", "preload_workers = default\n", ""].map(|text| threads(kept(text).as_deref())), [4, 1, 8, 8]);
     }
 
     #[test]
