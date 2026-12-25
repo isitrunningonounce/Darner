@@ -867,7 +867,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `DARNER_VSYNC=1` | every present waits for the screen's refresh (as `sync_interval`) |
 | `DARNER_NO_TEARING=1` | presents are left to the desktop, which shows them with the refresh |
 | `DARNER_PERF_OVERLAY=simple`, `=full` | the figures (F3, F9) are there from the start |
-| `DARNER_ANISO=<0 to 16>`, `DARNER_ANISO_ALL=1` | samples for surfaces seen at a slant (16); also for samplers that only mix two levels |
+| `DARNER_ANISO=<0 to 16>`, `DARNER_ANISO_ALL=0` | samples for surfaces seen at a slant (16); only where the engine's sampler asks for several itself |
 | `DARNER_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
 | `DARNER_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |
 | `DARNER_PC_RENDER_TIMES=1`, `=2` | the card's clock |

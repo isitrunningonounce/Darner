@@ -46,13 +46,14 @@ impl Samplers {
     }
 }
 
-/// `DARNER_ANISO`: 16 texels unless it says otherwise (0: as the engine wants it, which is one). `DARNER_ANISO_ALL=1`: the others, too.
+/// `DARNER_ANISO`: 16 texels unless it says otherwise (0: as the engine wants it, which is one). `DARNER_ANISO_ALL=0`: only for the samplers that ask for
+/// several themselves. (The engine has the writing on trucks and the like read by others: seen from the side it was a smear with 16 texels, too.)
 fn finer() -> (u32, bool) {
     static SAID: OnceLock<(u32, bool)> = OnceLock::new();
     *SAID.get_or_init(|| {
         let var = |name| std::env::var(name).ok();
         let texels = var("DARNER_ANISO").and_then(|v| v.trim().parse::<u32>().ok()).map_or(16, |n| n.min(16));
-        (texels, var("DARNER_ANISO_ALL").is_some_and(|v| v.trim() == "1"))
+        (texels, var("DARNER_ANISO_ALL").is_none_or(|v| v.trim() != "0"))
     })
 }
 
