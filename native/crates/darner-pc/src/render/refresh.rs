@@ -165,13 +165,35 @@ impl Paced {
     }
 }
 
+/// Whether the frames are the world's, by how much is drawn for them.
+struct World {
+    is: bool,
+    /// Frames in a row that say otherwise.
+    other: u32,
+}
+
+impl World {
+    /// Menus and the pictures while the game loads have fewer draws.
+    const DRAWS: u64 = 200;
+    /// (With the map open a frame has about as many: taken one by one, some were paced and their neighbours not, and the rate jumped.)
+    const LASTS: u32 = 30;
+
+    fn frame(&mut self, draws: u64) -> bool {
+        self.other = if (draws >= Self::DRAWS) == self.is { 0 } else { self.other + 1 };
+        if self.other >= Self::LASTS {
+            (self.is, self.other) = (!self.is, 0);
+        }
+        self.is
+    }
+}
+
 /// Before a present; `drawn`: all draws so far. Whether the present is to be one that cannot tear.
 pub(super) fn wait(chain: &IDXGISwapChain3, drawn: u64) -> bool {
     static NOW: Mutex<Option<Paced>> = Mutex::new(None);
     static DRAWN: AtomicU64 = AtomicU64::new(0);
-    /// (Menus and the pictures while the game loads have fewer draws.)
-    const WORLD: u64 = 200;
-    let world = drawn.saturating_sub(DRAWN.swap(drawn, Relaxed)) >= WORLD;
+    static WORLD: Mutex<World> = Mutex::new(World { is: false, other: 0 });
+    let draws = drawn.saturating_sub(DRAWN.swap(drawn, Relaxed));
+    let world = WORLD.lock().unwrap_or_else(PoisonError::into_inner).frame(draws);
     let wish = PACE.load(Relaxed);
     let mut now = NOW.lock().unwrap_or_else(PoisonError::into_inner);
     if wish == 0 {
@@ -209,6 +231,19 @@ mod tests {
         assert_eq!((c.hold, c.again), (4096, 4096));
         // A few late frames are no lasting lateness.
         assert_eq!(frames(&mut c, 192, 19), None);
+    }
+
+    #[test]
+    fn frames_about_as_full_as_a_menu_do_not_turn_the_pace_on_and_off() {
+        let mut w = World { is: false, other: 0 };
+        let mut go = |n: u32, draws: &[u64]| (0..n).map(|i| w.frame(draws[i as usize % draws.len()])).collect::<Vec<_>>();
+        assert!(go(29, &[4000]).iter().all(|is| !is) && go(1, &[4000])[0]);
+        // The map: some have a few more draws than the least of the world's, some fewer.
+        assert!(go(998, &[190, 210, 150, 180, 199, 200]).iter().all(|is| *is));
+        // A menu that stays: from its thirtieth frame on.
+        assert!(go(29, &[60]).iter().all(|is| *is));
+        assert!(go(100, &[60]).iter().all(|is| !is));
+        assert!(go(1000, &[190, 210]).iter().all(|is| !is));
     }
 
     #[test]
