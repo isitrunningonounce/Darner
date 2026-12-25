@@ -373,6 +373,7 @@ const READS: &str = "
         o.Store(60, raw_alone.Load((w[1].x >> 2 * (15 - 3) & 3) * 4 + 4));
         o.Store(64, raw_among.Load((w[1].x >> 2 * (15 - 5) & 3) * 4 + 4));
         o.Store(68, asuint(third[1].x));
+        o.Store(72, raw(entry(w[0].y, 8), 0));
     }";
 
 /// Persistent views of the tests: bytes with their shift, numbers, constants.
@@ -442,8 +443,23 @@ fn reads(name: &str, flags: u32, code: Vec<u8>) -> bool {
     d.write(HIGH + 0x500, &[0, 0, 0, 210, 211]);
     d.write(HIGH + 0x1000, &[200, 201]);
     d.write(HIGH + 0x1100, &[220, 221, 222]);
+    // A view of a draw's own buffer, with no short address (its memory is shown in place): its cell decodes it, and the
+    // table's word must use that decoding rather than decode the record again.
+    crate::system::pieces::open_with(&d.gpu.device).expect("pieces of memory");
+    let piece = crate::system::pieces::new(1 << 20, 0).expect("a piece of memory") as u64;
+    let transient_at = piece + 0x100;
+    // SAFETY: the piece is ours and is large enough.
+    unsafe { std::ptr::copy_nonoverlapping([111u32, 222, 333].as_ptr().cast::<u8>(), transient_at as *mut u8, 12) };
+    d.r.space.show(transient_at, 12, Wants::Always("a test's own view")).expect("shown");
+    assert!(d.r.space.is_shown(transient_at));
+    assert!(d.r.space.short(transient_at, 12).is_none(), "the view should need a slot of the ring");
+    let own_record = d.m.of(
+        super::super::records::of_object(false, Name::of(api::buffer(transient_at, 12)), None, super::super::records::NOWHERE)
+            .expect("a record of the view"),
+    );
+    d.bind(0, 8, own_record);
     // The first table is put together for the draw, the second is a run of persistent records from number 20 on.
-    let a = d.layout(8, &[(3, 1), (4, 3), (5, 2), (6, 7)], &[], &[(1, 0), (2, 4), (9, 5), (11, 6)]);
+    let a = d.layout(9, &[(3, 1), (4, 3), (5, 2), (6, 7), (8, 8)], &[], &[(1, 0), (2, 4), (9, 5), (11, 6)]);
     let b = d.layout(3, &[(3, 0), (3, 1), (3, 2)], &[], &[]);
     let program = d.m.take(0x130);
     [0xffu8, 0xff, TABLE_A, TABLE_B].iter().enumerate().for_each(|(i, s)| put(program + 0x108 + i, *s));
@@ -469,10 +485,12 @@ fn reads(name: &str, flags: u32, code: Vec<u8>) -> bool {
     d.set(unordered, RESULTS);
 
     // SAFETY: the context is as the engine leaves it before a dispatch, and this is its thread.
+    let transient_before = d.r.views.transient_count();
     unsafe { d.rec.dispatch([1, 1, 1], None) };
     // (Nothing is bound to the slot of entry 6, and the engine has no null for it here: zero.)
-    let mut want = [1234, 12, 72, 52, 200, 211, 222, 80, 42, 9.25f32.to_bits(), 0.5f32.to_bits(), 10.5f32.to_bits(), 80, 0, 1, 71, 81, 9.25f32.to_bits()];
+    let mut want = [1234, 12, 72, 52, 200, 211, 222, 80, 42, 9.25f32.to_bits(), 0.5f32.to_bits(), 10.5f32.to_bits(), 80, 0, 1, 71, 81, 9.25f32.to_bits(), 111];
     assert_eq!(d.results(want.len()), want);
+    assert_eq!(d.r.views.transient_count(), transient_before, "a cell's decoded view is reused by the table's word");
     assert_eq!((d.ran.lock().unwrap().tokens.len(), d.count(|c| &c.lists), d.count(|c| &c.dispatches)), (1, 1, 1));
 
     // The same again: nothing is put together anew but what a new list has to have.
@@ -593,6 +611,47 @@ fn reads(name: &str, flags: u32, code: Vec<u8>) -> bool {
     d.r.frame();
     d.quiet();
     true
+}
+
+#[test]
+fn a_plain_table_word_reuses_the_cell_view_and_rejects_a_stale_one() {
+    let Some(code) = compiled("cs_6_6", "RWByteAddressBuffer o : register(u4, space1); [numthreads(1,1,1)] void main() { o.Store(0, 0); }") else { return };
+    let data = Data::of(COMPUTE).written();
+    let object = Object { programs: vec![(5, 0xc0de)], parts: vec![] };
+    let Some(mut d) = Desk::new("words", &[(0xc0de, 3, 0, data, code)], &[object]) else { return };
+    crate::system::pieces::open_with(&d.gpu.device).expect("pieces of memory");
+    let piece = crate::system::pieces::new(1 << 20, 0).expect("a piece of memory") as u64;
+    let shown = |d: &mut Desk, at: u64, bytes: [u32; 3]| {
+        // SAFETY: the piece is ours and is large enough.
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr().cast::<u8>(), at as *mut u8, 12) };
+        d.r.space.show(at, 12, Wants::Always("a test's own view")).expect("shown");
+        assert!(d.r.space.short(at, 12).is_none(), "no short address");
+        d.m.of(
+            super::super::records::of_object(false, Name::of(api::buffer(at, 12)), None, super::super::records::NOWHERE)
+                .expect("a record of the view"),
+        )
+    };
+    let first = shown(&mut d, piece + 0x100, [111, 222, 333]) as u64;
+    let second = shown(&mut d, piece + 0x200, [444, 555, 666]) as u64;
+    // A table put together for the draw, with no numbered or halved entries: `words` takes its plain loop.
+    d.rec.tables[1][0] = Table { run: NONE, cells: vec![Cell { record: first, known: false, ..EMPTY }], stamp: 1, ..Default::default() };
+    let plan = Plan { slot_entries: Vec::new(), system: None, stages: Vec::new(), dwords: 0 };
+    let before = d.r.views.transient_count();
+    // SAFETY: the table and plan are ours, and the recorder records on this thread.
+    let _at = unsafe { d.rec.words(1, 0, 0, false, &plan, 0, &[]) };
+    assert_ne!(d.rec.tables[1][0].cells[0].slot, NONE);
+    assert_eq!(d.r.views.transient_count(), before, "the cell's decoded view is reused by the plain table word");
+    // A view decoded for another record must not be taken for this one.
+    let v = match unsafe { d.r.views.raw_view(first) } {
+        RawView::Buffer(v) => v,
+        RawView::Other => panic!("the record is a buffer view"),
+    };
+    d.rec.last_view = Some((first, v));
+    let cell = Cell { record: second, slot: NONE, short: 0, va: 0, known: true };
+    // SAFETY: this cell's record is valid and the recorder records on this thread.
+    let slot = unsafe { d.rec.slot_of_cell(1, 0, 0, cell) };
+    assert_ne!(slot, NONE);
+    assert_eq!(d.r.views.transient_count(), before + 1, "a stale view is not reused");
 }
 
 const PLACES: &str = "
