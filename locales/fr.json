@@ -1275,6 +1275,8 @@
         "setting.shadow_soft_shadows.label": "Ombres douces",
         "setting.sharpen_intensity.about": "Seconde intensité de netteté dans la section avancée ; aucun lecteur trouvé.",
         "setting.sharpen_intensity.label": "Netteté (avancé)",
+        "setting.sharper_textures.about": "Charge les textures pour la taille de votre écran et non pour l’image plus petite dont part DLSS ou FSR, et ne les retient plus au-delà d’environ 100 km/h. Utile si les textures sont floues avec un mode bas de l’upscaler ou sur les routes à grande vitesse. Demande plus de mémoire vidéo : laissez désactivé si la vôtre est presque pleine. S’applique aussitôt et s’enregistre sans redémarrer.",
+        "setting.sharper_textures.label": "Textures plus nettes",
         "setting.small_cull_threshold.about": "Taille sous laquelle les petits objets ne sont pas dessinés.",
         "setting.small_cull_threshold.label": "Seuil petits objets",
         "setting.ssro_sample_count.about": "Échantillons pour la réflexion et l'occlusion en espace écran.",

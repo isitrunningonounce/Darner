@@ -1271,6 +1271,8 @@
         "setting.shadow_soft_shadows.label": "Sombras suaves",
         "setting.sharpen_intensity.about": "Uma segunda intensidade de nitidez, da parte avançada; não foi encontrado nenhum código que leia esse valor.",
         "setting.sharpen_intensity.label": "Intensidade de nitidez (av.)",
+        "setting.sharper_textures.about": "Carrega as texturas para o tamanho da sua tela, e não para a imagem menor de que o DLSS ou o FSR parte, e não as segura mais acima de cerca de 100 km/h. Ajuda quando as texturas ficam borradas em um modo baixo do upscaler ou nas estradas ao dirigir rápido. Usa mais memória de vídeo: deixe desligado se a sua estiver quase cheia. Aplica na hora e salva sem reiniciar.",
+        "setting.sharper_textures.label": "Texturas mais nítidas",
         "setting.small_cull_threshold.about": "Tamanho abaixo do qual objetos pequenos não são desenhados.",
         "setting.small_cull_threshold.label": "Descarte de objetos pequenos",
         "setting.ssro_sample_count.about": "Amostras do reflexo e da oclusão em espaço de tela.",

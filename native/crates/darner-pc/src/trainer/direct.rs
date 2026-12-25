@@ -614,6 +614,7 @@ mod tests {
         assert!(UNCHECKED.iter().all(|u| code_at(u.fault, u.code) && code_at(u.reject, u.reject_code)));
         assert!(super::super::WIND_VECTOR_CODE.iter().all(|&(rva, code)| code_at(rva, code)));
         assert!(crate::engine::cutscene_bars::is_in(&image));
+        assert!(crate::engine::finer::is_in(&image));
     }
 
     #[test]

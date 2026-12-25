@@ -1271,6 +1271,8 @@
         "setting.shadow_soft_shadows.label": "Měkké stíny",
         "setting.sharpen_intensity.about": "Druhé nastavení síly doostření v pokročilých volbách. Nepodařilo se zjistit, zda ho hra používá.",
         "setting.sharpen_intensity.label": "Síla doostření (pokročilé)",
+        "setting.sharper_textures.about": "Načítá textury podle velikosti obrazovky, ne podle menšího obrazu, ze kterého vychází DLSS nebo FSR, a nad zhruba 100 km/h už je nezdržuje. Pomáhá, když jsou textury rozmazané při nízkém režimu upscaleru nebo na silnicích při rychlé jízdě. Zabere víc videopaměti: nech vypnuté, pokud je téměř plná. Projeví se hned a uloží se bez restartu.",
+        "setting.sharper_textures.label": "Ostřejší textury",
         "setting.small_cull_threshold.about": "Mezní velikost, pod kterou se malé objekty nevykreslují.",
         "setting.small_cull_threshold.label": "Práh vykreslování malých objektů",
         "setting.ssro_sample_count.about": "Počet vzorků pro odrazy a okluzi počítané v prostoru obrazovky.",

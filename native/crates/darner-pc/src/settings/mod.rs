@@ -364,6 +364,7 @@ fn tell(o: &Opt) {
         Target::FrameGeneration => crate::render::generate::ask(value.unwrap_or(0.0) as u32),
         Target::FrameGenerator => crate::render::generate::ask_generator(value.map(|v| v as u32)),
         Target::UnderScreen => crate::render::frames::keep_under_screen(value == Some(1.0)),
+        Target::SharperTextures => engine::finer::want(value == Some(1.0)),
         Target::TextureDetail => engine::leave_out_levels(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => engine::first_person::set(value == Some(1.0)),
         Target::FirstPersonFov => engine::view_angle::set(value.map(|v| v as f32).filter(|&v| v > 0.0)),
@@ -834,6 +835,7 @@ unsafe fn changing(s: &mut State, block: Block) -> String {
 /// The engine asks once a frame whether its settings want something done. What the player changed meanwhile goes to it then, the way its own menus
 /// would change it: a copy of what is current with the new values in it, given to its function for that. It makes them current when it is time.
 extern "system" fn asked(manager: usize) -> u64 {
+    engine::finer::frame();
     if CHECK_DRAW.swap(false, AcqRel) {
         let at = WORLD_LOD.load(Acquire);
         if at != 0 {

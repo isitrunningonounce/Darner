@@ -52,6 +52,8 @@ pub enum Target {
     FrameGenerator,
     /// Fewer of the title's frames where the finished ones, generated ones too, would be more than the screen shows: 0 off, 1 on.
     UnderScreen,
+    /// Textures loaded for the screen's size and at every speed: 0 as the engine does it, 1 so.
+    SharperTextures,
     /// The levels below the title's choice every streamed texture is asked
     /// for (`crate::panels::f1::base::gpu::cardmem` `ask_texture_drop`): 0 to 2.
     TextureDetail,
@@ -105,7 +107,7 @@ impl Target {
             Target::FrameGeneration => Some("off"),
             // (No other generator is in this program.)
             Target::FrameGenerator => Some("dlss"),
-            Target::UnderScreen => Some("off"),
+            Target::UnderScreen | Target::SharperTextures => Some("off"),
             Target::TextureDetail => Some("full"),
             Target::NvapiCvv => Some("off"),
             Target::FrameWarp => Some("off"),
@@ -133,6 +135,7 @@ impl Target {
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::UnderScreen
+            | Target::SharperTextures
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FrameWarp
@@ -611,6 +614,16 @@ const DARNERS: &[Setting] = &[
         env: Some("DARNER_FRAME_WARP_MAX_DEG"),
     },
     Setting {
+        key: "sharper_textures",
+        page: Page::Picture,
+        label: "Sharper textures",
+        about: "Loads textures for the size of the screen, not of the smaller picture an upscaler starts from, and no longer holds them back at high speed. Takes more memory on the card.",
+        target: Target::SharperTextures,
+        choices: SWITCH,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
         key: "texture_detail",
         page: Page::Picture,
         label: "Texture detail",
@@ -902,10 +915,10 @@ mod unsaid {
         }
     }
 
-    /// What F1 names of the finished picture's light and rate is what the program takes, with the same value.
+    /// What F1 names of the picture's light, rate and textures is what the program takes, with the same value.
     #[test]
     fn the_picture_s_light_has_the_same_steps_in_both_tables() {
-        for key in ["exposure", "color_temperature", "stay_under_screen"] {
+        for key in ["exposure", "color_temperature", "stay_under_screen", "sharper_textures"] {
             let row = super::SETTINGS.iter().find(|s| s.key == key).unwrap();
             let program = darner_game::settings::SETTINGS.iter().find(|s| s.key == key).unwrap();
             for c in row.choices {

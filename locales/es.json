@@ -1273,6 +1273,8 @@
         "setting.shadow_soft_shadows.label": "Sombras suaves",
         "setting.sharpen_intensity.about": "Una segunda fuerza de nitidez, de la parte avanzada; no se encontró quién la lee.",
         "setting.sharpen_intensity.label": "Fuerza de nitidez (avanz.)",
+        "setting.sharper_textures.about": "Carga las texturas para el tamaño de tu pantalla en lugar de la imagen más pequeña de la que parte DLSS o FSR, y ya no las retiene por encima de unos 100 km/h. Ayuda si las texturas se ven borrosas con un modo bajo del escalador o en las carreteras al conducir rápido. Usa más memoria de vídeo: déjalo desactivado si la tuya está casi llena. Se aplica al momento y se guarda sin reiniciar.",
+        "setting.sharper_textures.label": "Texturas más nítidas",
         "setting.small_cull_threshold.about": "Tamaño bajo el que no se dibujan objetos pequeños.",
         "setting.small_cull_threshold.label": "Descarte de objetos pequeños",
         "setting.ssro_sample_count.about": "Muestras de reflejos y oclusión en espacio de pantalla.",

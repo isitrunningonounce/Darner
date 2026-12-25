@@ -1272,6 +1272,8 @@
         "setting.shadow_soft_shadows.label": "Yumuşak gölgeler",
         "setting.sharpen_intensity.about": "Gelişmiş kısımdaki ikinci keskinleştirme gücü; okuyucu bulunamadı.",
         "setting.sharpen_intensity.label": "Keskinleştirme (gel.)",
+        "setting.sharper_textures.about": "Dokuları DLSS veya FSR'nin başladığı küçük görüntüye göre değil, ekranının boyutuna göre yükler ve yaklaşık 100 km/sa üzerinde artık bekletmez. Düşük bir yükseltici modunda veya hızlı sürerken yollarda dokular bulanıksa yardımcı olur. Daha fazla video belleği kullanır: seninki neredeyse doluysa kapalı bırak. Hemen uygulanır ve yeniden başlatmadan kaydedilir.",
+        "setting.sharper_textures.label": "Daha net dokular",
         "setting.small_cull_threshold.about": "Altında kalan küçük nesnelerin çizilmeyeceği boyut.",
         "setting.small_cull_threshold.label": "Küçük nesne eleme",
         "setting.ssro_sample_count.about": "Ekran alanı yansıma ve oklüzyon örnek sayısı.",

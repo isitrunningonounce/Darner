@@ -304,7 +304,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             // Darner's Memory rows: its texture quality is the base's texture
             // detail (one row); the rest from `extra::STARTS`.
             ("look.section.copies", &["+wc_no_back", "+inplace_view", "+soft_views", "+texture_no_wait"]),
-            ("look.section.texture_memory", &["texture_detail", "+texture_pass_budget"]),
+            ("look.section.texture_memory", &["texture_detail", "sharper_textures", "+texture_pass_budget"]),
             ("look.section.ram", &["+ram_trim", "+pipeline_release", "+audio_heap_lock"]),
         ],
     ),
@@ -3752,7 +3752,7 @@ fn view(s: &State) -> View {
         if let Item::Opt(o)=item {
             let impact=match s.opts[o].def.key {
                 "resolution"|"upscaler_mode"|"scaling_mode"|"reflection_quality"=>Some("High"),
-                "texture_detail"|"motion_blur"|"frame_generation"=>Some("Medium"),
+                "texture_detail"|"sharper_textures"|"motion_blur"|"frame_generation"=>Some("Medium"),
                 "exposure"|"color_temperature"|"gamma"|"upscaler_sharpening"=>Some("Low"),
                 _=>None,
             };

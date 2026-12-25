@@ -80,6 +80,8 @@ pub enum Target {
     FrameGenerator,
     /// Fewer of the title's frames where the finished ones, generated ones too, would be more than the screen shows: 0 off, 1 on.
     UnderScreen,
+    /// Textures loaded for the screen's size and at every speed: 0 as the engine does it, 1 so.
+    SharperTextures,
     /// The levels below the title's choice every streamed texture is asked
     /// for (`darner_gpu::cardmem` `ask_texture_drop`): 0 to 2.
     TextureDetail,
@@ -188,7 +190,7 @@ impl Target {
             Target::FrameGeneration => Some("off"),
             // (No other generator is in this program.)
             Target::FrameGenerator => Some("dlss"),
-            Target::UnderScreen => Some("off"),
+            Target::UnderScreen | Target::SharperTextures => Some("off"),
             Target::TextureDetail => Some("full"),
             Target::FirstPerson => Some("off"),
             Target::FirstPersonFov => Some("game"),
@@ -232,6 +234,7 @@ impl Target {
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::UnderScreen
+            | Target::SharperTextures
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::FirstPersonFov
@@ -984,6 +987,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Start("the card's memory is taken once, at the start"),
         env: Some("DARNER_CVV"),
+    },
+    Setting {
+        key: "sharper_textures",
+        page: Page::Picture,
+        label: "Sharper textures",
+        about: "Loads textures for the size of the screen, not of the smaller picture an upscaler starts from, and no longer holds them back at high speed. Takes more memory on the card.",
+        target: Target::SharperTextures,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Now,
+        env: None,
     },
     Setting {
         key: "texture_detail",

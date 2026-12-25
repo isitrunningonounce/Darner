@@ -1295,6 +1295,8 @@
         "setting.shadow_soft_shadows.label": "Soft shadows",
         "setting.sharpen_intensity.about": "A second sharpening strength, of the advanced part; no reader of it was found.",
         "setting.sharpen_intensity.label": "Sharpening strength (adv.)",
+        "setting.sharper_textures.about": "Loads textures for the size of your screen instead of the smaller picture DLSS or FSR starts from, and no longer holds them back above about 100 km/h (62 mph). Helps when textures are blurry in a low upscaler mode or on roads while you drive fast. Takes more video memory: leave it off if yours is nearly full. Applies live and saves without restarting.",
+        "setting.sharper_textures.label": "Sharper textures",
         "setting.small_cull_threshold.about": "Size under which small objects are not drawn.",
         "setting.small_cull_threshold.label": "Small object cull size",
         "setting.ssro_sample_count.about": "Samples of the screen-space reflection and occlusion.",

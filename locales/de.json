@@ -1275,6 +1275,8 @@
         "setting.shadow_soft_shadows.label": "Weiche Schatten",
         "setting.sharpen_intensity.about": "Eine zweite Schärfungsstärke im erweiterten Teil; kein Leser gefunden.",
         "setting.sharpen_intensity.label": "Schärfe (Erweitert)",
+        "setting.sharper_textures.about": "Lädt Texturen für die Größe deines Bildschirms statt für das kleinere Bild, von dem DLSS oder FSR ausgeht, und hält sie über etwa 100 km/h nicht mehr zurück. Hilft, wenn Texturen in einem niedrigen Upscaler-Modus oder auf Straßen bei schneller Fahrt unscharf sind. Braucht mehr Videospeicher: Lass es aus, wenn deiner fast voll ist. Wirkt sofort und wird ohne Neustart gespeichert.",
+        "setting.sharper_textures.label": "Schärfere Texturen",
         "setting.small_cull_threshold.about": "Größe, unter der kleine Objekte ausgeblendet werden.",
         "setting.small_cull_threshold.label": "Kleinteil-Culling",
         "setting.ssro_sample_count.about": "Samples für Bildschirmraum-Reflexion und -Verdeckung.",

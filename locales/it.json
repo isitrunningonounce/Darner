@@ -1222,6 +1222,8 @@
         "setting.local_shadow_quality.label": "Qualità delle ombre locali",
         "setting.object_detail_distance.about": "Scala di distanza del dettaglio degli oggetti.",
         "setting.object_detail_distance.label": "Distanza del dettaglio degli oggetti",
+        "setting.sharper_textures.about": "Carica le texture per le dimensioni dello schermo invece che per l'immagine più piccola da cui parte DLSS o FSR, e non le trattiene più oltre circa 100 km/h. Aiuta se le texture sono sfocate con una modalità bassa dell'upscaler o sulle strade quando guidi veloce. Usa più memoria video: lascialo disattivato se la tua è quasi piena. Si applica subito e si salva senza riavviare.",
+        "setting.sharper_textures.label": "Texture più nitide",
         "setting.texture_level_bias.about": "Scostamento del livello delle texture aggiunto a mano (sotto 0 più nitido, sopra 0 più sfocato).",
         "setting.texture_level_bias.label": "Scostamento livello texture",
         "setting.map_msaa.about": "Multisampling della mappa.",

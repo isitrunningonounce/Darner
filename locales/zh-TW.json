@@ -1274,6 +1274,8 @@
         "setting.shadow_soft_shadows.label": "柔陰影",
         "setting.sharpen_intensity.about": "進階設定中的第二銳化強度，未發現讀取方。",
         "setting.sharpen_intensity.label": "銳化強度 (進階)",
+        "setting.sharper_textures.about": "依螢幕大小載入紋理，而不是依 DLSS 或 FSR 所用的較小畫面載入，並且在時速約 100 公里以上時不再限制紋理細節。適合在較低的超解析度模式下或高速行駛時路面紋理模糊的情況。會占用更多顯示記憶體：顯示記憶體快滿時請保持關閉。立即生效，無需重新啟動即可儲存。",
+        "setting.sharper_textures.label": "更清晰的紋理",
         "setting.small_cull_threshold.about": "小於此尺寸的小物件將不會被繪製。",
         "setting.small_cull_threshold.label": "小物件剔除閾值",
         "setting.ssro_sample_count.about": "螢幕空間反射與遮蔽的取樣數。",

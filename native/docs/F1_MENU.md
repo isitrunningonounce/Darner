@@ -257,6 +257,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Row | Setting key | Native program |
 | --- | --- | --- |
 | Texture quality | `texture_detail` | works |
+| Sharper textures | `sharper_textures` | works; not in Classic |
 | Texture pass budget | menu `texture_pass_budget` | nothing to change: there is no pass over the textures once a frame; a thread of their own brings them |
 
 ### PC memory (RAM)

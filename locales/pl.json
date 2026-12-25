@@ -1271,6 +1271,8 @@
         "setting.shadow_soft_shadows.label": "Miękkie cienie",
         "setting.sharpen_intensity.about": "Druga siła wyostrzania, z części zaawansowanej; nie znaleziono miejsca, w którym jest odczytywana.",
         "setting.sharpen_intensity.label": "Siła wyostrzania (zaaw.)",
+        "setting.sharper_textures.about": "Wczytuje tekstury dla rozmiaru ekranu, a nie dla mniejszego obrazu, od którego zaczyna DLSS lub FSR, i nie wstrzymuje ich już powyżej około 100 km/h. Pomaga, gdy tekstury są rozmyte w niskim trybie upscalera albo na drogach podczas szybkiej jazdy. Zajmuje więcej pamięci wideo: zostaw wyłączone, jeśli twoja jest prawie pełna. Działa od razu i zapisuje się bez ponownego uruchamiania.",
+        "setting.sharper_textures.label": "Ostrzejsze tekstury",
         "setting.small_cull_threshold.about": "Rozmiar, poniżej którego małe obiekty nie są rysowane.",
         "setting.small_cull_threshold.label": "Próg pomijania małych obiektów",
         "setting.ssro_sample_count.about": "Liczba próbek odbić i okluzji w przestrzeni ekranu.",
