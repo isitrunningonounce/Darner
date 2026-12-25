@@ -165,7 +165,7 @@ Enhanced `darner.exe` includes **native HID support** over **both USB and Blueto
    - **USB Audio Haptics (`PadHaptics`)** (`DARNER_DS_HAPTICS=1`, default auto): streams the title's `PadHaptics` submix to channels 3–4 (the actuators) of the 4-channel USB DualSense audio endpoint when connected over USB. Channels 1–2 are zeroed, so the **DualSense built-in speaker stays silent**.
    - **In the native version** the haptics play over USB and Bluetooth, and the phone, calls, the GPS and the police radio come from the controller's own speaker, as on a PlayStation 5.
    - **Capacitive Touchpad** (`DARNER_DS_TOUCHPAD`, default `auto`/`on`, USB and Bluetooth): on the world map (build `1.0.2.1`), **1-finger drag** pans the map and **2-finger pinch** zooms smoothly around the center reticle; during gameplay, deliberate **4-direction 1-finger swipes** emit D-pad taps (up/down/left/right) with deadzone and duration filtering to ignore accidental thumb brushes. Set `DARNER_DS_TOUCHPAD=map` for map pan/pinch only, `split` to also split right-half clicks to `Menu` (left half stays `View`), or `0`/`off` to disable capacitive gestures (physical click stays `View`).
-   - **With `SDL3.dll`** (in the release package beside `darner.exe`): Darner's own reader still reads the DualSense and DualShock 4, with their trigger effects, light bar and haptics; SDL leaves them out (`host pads: 054C:... left out (read by Darner's own PlayStation reader)` in `play.log`) and reads the other pads. With `DARNER_DUALSENSE=0` SDL reads them too, without those.
+   - **With `SDL3.dll`** beside `darner.exe` (section 3): Darner's own reader still reads the DualSense and DualShock 4, with their trigger effects, light bar and haptics; SDL leaves them out (`host pads: 054C:... left out (read by Darner's own PlayStation reader)` in `play.log`) and reads the other pads. With `DARNER_DUALSENSE=0` SDL reads them too, without those.
 5. **Optional Customization** (live in **`F1 → Controls → Controller`**, or by setting the variable in PowerShell before launching `darner.exe`; with a FULL.zip install, set it in `Darner\bin\launch.ps1`):
    - **DualSense trigger intensity** (`DARNER_DS_TRIGGER_STRENGTH`): scale adaptive trigger strength live between `Strong` (default), `Medium`, `Weak`, or `Off`
    - **DualSense light bar** (`DARNER_DS_LIGHTBAR`): switch live between `Dynamic (game)`, `Off`, `Blue`, `Red`, `Amber`, `Magenta`, `White` (or set any `#RRGGBB` hex color in env)
@@ -197,9 +197,9 @@ Without extra files, `darner.exe` reads pads through **XInput**, which only sees
 
 Without SDL3, Darner's own generic reader picks up many such pads, but with no rumble and only the buttons it knows. With `SDL3.dll` the same pad gets rumble and, where SDL knows them, its extra back buttons: a player's 8BitDo Ultimate 2C got both over Bluetooth, and over its 2.4 GHz dongle when started in D-input mode (hold B while powering on). Pads in X-input mode have rumble without SDL3 but no extra buttons, since XInput has no place for them.
 
-The release package has `SDL3.dll` beside `darner.exe`. PlayStation pads (DualSense, DualShock 4) stay with Darner's own reader, triggers and light bar included (see section 2).
+PlayStation pads (DualSense, DualShock 4) stay with Darner's own reader, triggers and light bar included (see section 2).
 
-`darner.exe` can read those through **SDL3**'s gamepad API. It loads `SDL3.dll` at startup if the file is there; the package does not ship it.
+`darner.exe` can read those through **SDL3**'s gamepad API. It loads `SDL3.dll` at startup if the file is there; releases are `darner.exe` alone, so you add it yourself.
 
 1. Download the official Windows build from the [SDL releases](https://github.com/libsdl-org/SDL/releases): `SDL3-<version>-win32-x64.zip` (darner is built against SDL 3.4's headers; take a 3.4.x or newer release).
 2. Extract **`SDL3.dll`** only into the same folder as `darner.exe`. To keep it somewhere else, set `$env:DARNER_SDL_PATH` to that folder in PowerShell before launching (or in `Darner\bin\launch.ps1` for FULL.zip installs).
