@@ -727,7 +727,7 @@
         "look.start.cutscene_gate.about": "开：过场动画播放时暂停帧生成，结束后恢复，使过场声音和节奏保持正常。游戏过程中仍使用帧生成。请用它代替“影片中暂停帧生成”，后者在世界中几乎一直暂停。需要游戏版本 1.0.2.1。重启后生效。默认：关。",
         "look.start.cutscene_gate.label": "过场动画中暂停帧生成",
         "look.start.movie_gate.about": "开启后，在播放影片时暂停帧生成。 游戏在开放场景中几乎每帧都处理影片， 开启此项可能让帧生成一直处于暂停状态。",
-        "look.start.movie_gate.label": "过场中暂停帧生成",
+        "look.start.movie_gate.label": "影片中暂停帧生成",
         "look.start.narrow_barriers.about": "在 Darner 中：GPU 工作之间的等待只覆盖实际使用的部分。需要 Darner 在显卡上就地完成的复制。",
         "look.start.narrow_barriers.label": "窄 GPU 屏障",
         "look.start.native_mouse.about": "键鼠操作时：开启后鼠标 1:1 转动镜头。关闭后经由模拟摇杆。",

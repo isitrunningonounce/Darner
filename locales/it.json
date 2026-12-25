@@ -724,7 +724,7 @@
         "look.start.cutscene_gate.about": "Attivo: la generazione di frame si mette in pausa durante un filmato e riprende alla fine, così audio e tempi restano corretti. Il gioco mantiene la generazione di frame. Usalo al posto di «Gen. frame in pausa nei video», che resta in pausa quasi sempre nel mondo. Richiede la versione 1.0.2.1 del gioco. Ha effetto dopo il riavvio. Predefinito: Disattivato.",
         "look.start.cutscene_gate.label": "Gen. frame in pausa nei filmati",
         "look.start.movie_gate.about": "ON: LA GENERAZIONE DI FOTOGRAMMI SI FERMA MENTRE IL GIOCO RIPRODUCE UN FILMATO. NEL MONDO IL GIOCO LAVORA SU UN FILMATO QUASI A OGNI FOTOGRAMMA, QUINDI ON PUÒ LASCIARLA SPENTA TUTTO IL TEMPO.",
-        "look.start.movie_gate.label": "GENERAZIONE FOTOGRAMMI IN PAUSA NEI FILMATI",
+        "look.start.movie_gate.label": "GENERAZIONE FOTOGRAMMI IN PAUSA NEI VIDEO",
         "look.start.narrow_barriers.about": "In Darner: le attese tra i lavori della GPU coprono solo ciò che si usa. Richiede le copie sul posto nella scheda di Darner.",
         "look.start.narrow_barriers.label": "Barriere GPU strette",
         "look.start.native_mouse.about": "Con mouse e tastiera. Attivo: il mouse ruota la telecamera 1:1. Disattivo: tramite una levetta simulata.",
