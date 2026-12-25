@@ -760,7 +760,7 @@
         "look.start.record_side.about": "RUNS THE GAME'S RENDER AND RECORDING THREADS AT THE HIGHEST PRIORITY. CAN RAISE FPS ON SOME PCS, BUT IN BUSY SCENES IT CAN TAKE PROCESSOR TIME FROM THE SOUND AND MAKE IT CRACKLE. DEFAULT OFF. APPLIES AFTER A RESTART.",
         "look.start.perf_overlay.about": "啟動時效能面板的大小。遊戲中按 F9 在小、中、大和關閉之間切換。",
         "look.start.perf_overlay.label": "啟動時的效能面板 (F9)",
-        "look.start.picture_preset.about": "一次設定解析度、主機、DLSS、光線追蹤和光照：從超級效能（幀數最多）到最高畫質（畫面最好）。左右選擇，Enter 套用，空白鍵返回。之後手動改過的列會變為自訂；由變數固定的列保持不變。",
+        "look.start.picture_preset.about": "一次設定解析度、主機、DLSS、光線追蹤和光照：從超級效能（幀數最多）到最高畫質（畫面最好）。「高」及以下的預設會關閉光線追蹤：室內會顯得平淡，地面沒有反射。顯示卡效能足夠時，可在之後手動開啟。左右選擇，Enter 套用，空白鍵返回。之後手動改過的列會變為自訂；由變數固定的列保持不變。",
         "look.start.picture_preset.ask": "按 Enter 套用此預設。",
         "look.start.picture_preset.custom": "自訂",
         "look.start.picture_preset.done": "預設已套用：其設定的列在下次啟動時生效。",

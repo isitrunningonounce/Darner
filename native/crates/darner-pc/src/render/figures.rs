@@ -59,8 +59,10 @@ pub(crate) fn made(window: [u32; 2]) -> Made {
 /// Bytes of the card's memory by what they are for.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Kept {
-    /// Textures of the game's files, and what is free in the heaps they lie in.
+    /// Textures of the game's files that something has; those nothing has any more, which make room for whatever needs it; and what is free in the
+    /// heaps they lie in.
     pub(crate) files: u64,
+    pub(crate) later: u64,
     pub(crate) free: u64,
     /// Textures the engine makes itself, most of them to draw into.
     pub(crate) drawn: u64,
@@ -69,9 +71,10 @@ pub(crate) struct Kept {
 }
 
 pub(crate) fn kept() -> Kept {
-    let (all, free) = handles::files().map_or((0, 0), |files| files.memory());
+    let ((all, free), later) = handles::files().map_or(((0, 0), 0), |files| (files.memory(), files.kept_for_later()));
+    let later = later.min(all - free);
     let [drawn, buffers] = hooks::kept().unwrap_or_default();
-    Kept { files: all - free, free, drawn, buffers }
+    Kept { files: all - free - later, later, free, drawn, buffers }
 }
 
 fn adapter() -> Option<&'static IDXGIAdapter3> {

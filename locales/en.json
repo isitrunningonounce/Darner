@@ -794,7 +794,7 @@
         "look.start.record_side.about": "RUNS THE GAME'S RENDER AND RECORDING THREADS AT THE HIGHEST PRIORITY. CAN RAISE FPS ON SOME PCS, BUT IN BUSY SCENES IT CAN TAKE PROCESSOR TIME FROM THE SOUND AND MAKE IT CRACKLE. DEFAULT OFF. APPLIES AFTER A RESTART.",
         "look.start.perf_overlay.about": "The size the performance panel shows at from the start. F9 goes through small, medium, large and off while playing.",
         "look.start.perf_overlay.label": "Performance panel at start (F9)",
-        "look.start.picture_preset.about": "Sets resolution, console, DLSS, ray tracing and light at once: Ultra performance (most frames) up to Max (best look). Left and right pick one, Enter applies it, Space goes back. A row changed afterwards makes it Custom; rows a variable fixes are left as they are.",
+        "look.start.picture_preset.about": "Sets resolution, console, DLSS, ray tracing and light at once: Ultra performance (most frames) up to Max (best look). Up to High, ray tracing is off: rooms look flat and floors do not reflect. Turn it on afterwards if your card can take it. Left and right pick one, Enter applies it, Space goes back. A row changed afterwards makes it Custom; rows a variable fixes are left as they are.",
         "look.start.picture_preset.ask": "Press Enter to apply this preset.",
         "look.start.picture_preset.custom": "Custom",
         "look.start.picture_preset.done": "Preset applied: the rows it sets take effect at the next start.",

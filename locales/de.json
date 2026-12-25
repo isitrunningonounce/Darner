@@ -761,7 +761,7 @@
         "look.start.record_side.about": "RUNS THE GAME'S RENDER AND RECORDING THREADS AT THE HIGHEST PRIORITY. CAN RAISE FPS ON SOME PCS, BUT IN BUSY SCENES IT CAN TAKE PROCESSOR TIME FROM THE SOUND AND MAKE IT CRACKLE. DEFAULT OFF. APPLIES AFTER A RESTART.",
         "look.start.perf_overlay.about": "Die Größe der Leistungsanzeige ab dem Start. F9 wechselt im Spiel zwischen klein, mittel, groß und aus.",
         "look.start.perf_overlay.label": "Leistungsanzeige beim Start (F9)",
-        "look.start.picture_preset.about": "Setzt Auflösung, Konsole, DLSS, Raytracing und Licht auf einmal: Ultra-Leistung (meiste Bilder) bis Max (bestes Bild). Links und rechts wählen, Enter wendet an, Leertaste geht zurück. Eine danach geänderte Zeile macht daraus Eigene; von einer Variablen festgelegte Zeilen bleiben, wie sie sind.",
+        "look.start.picture_preset.about": "Setzt Auflösung, Konsole, DLSS, Raytracing und Licht auf einmal: Ultra-Leistung (meiste Bilder) bis Max (bestes Bild). Bis einschließlich Hoch ist Raytracing aus: Räume wirken flach und Böden spiegeln nicht. Schalte es danach ein, wenn deine Karte es schafft. Links und rechts wählen, Enter wendet an, Leertaste geht zurück. Eine danach geänderte Zeile macht daraus Eigene; von einer Variablen festgelegte Zeilen bleiben, wie sie sind.",
         "look.start.picture_preset.ask": "Enter drücken, um diese Voreinstellung anzuwenden.",
         "look.start.picture_preset.custom": "Eigene",
         "look.start.picture_preset.done": "Voreinstellung angewendet: ihre Zeilen gelten ab dem nächsten Start.",

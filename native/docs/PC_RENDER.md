@@ -309,6 +309,9 @@ only samples them, and they are far more than anything else. As soon as there is
 gives its textures back and they come again into the card. 2 GiB of the PC's memory stay free. The log's line of the files' textures ends with
 "N MiB of heaps beside the card". What it costs in frames is not measured.
 
+F3 names what nobody shows any more and only stays while there is room "KEPT FOR LATER", beside the files' textures. It fills a large card up to 1 GiB below what
+Windows gives, and goes first when anything needs the room; so it does not count where F3 decides whether to write the card's memory in red.
+
 ## Views
 
 `views.rs`. The engine names a view by its number in one heap of its own; slot `n` of the card's heap is view `n`, written when the engine writes

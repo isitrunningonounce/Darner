@@ -758,7 +758,7 @@
         "look.start.record_side.about": "RUNS THE GAME'S RENDER AND RECORDING THREADS AT THE HIGHEST PRIORITY. CAN RAISE FPS ON SOME PCS, BUT IN BUSY SCENES IT CAN TAKE PROCESSOR TIME FROM THE SOUND AND MAKE IT CRACKLE. DEFAULT OFF. APPLIES AFTER A RESTART.",
         "look.start.perf_overlay.about": "Performans panelinin başlangıçtaki boyutu. F9 oyun sırasında küçük, orta, büyük ve kapalı arasında geçer.",
         "look.start.perf_overlay.label": "Başlangıçta performans paneli (F9)",
-        "look.start.picture_preset.about": "Çözünürlük, konsol, DLSS, ışın izleme ve ışığı birlikte ayarlar: Ultra performanstan (en çok kare) Maks.'a (en iyi görüntü). Sol ve sağ seçer, Enter uygular, Boşluk geri alır. Sonra değiştirilen bir satır onu Özel yapar; bir değişkenin sabitlediği satırlar olduğu gibi kalır.",
+        "look.start.picture_preset.about": "Çözünürlük, konsol, DLSS, ışın izleme ve ışığı birlikte ayarlar: Ultra performanstan (en çok kare) Maks.'a (en iyi görüntü). Yüksek dahil ona kadar ışın izleme kapalıdır: iç mekânlar düz görünür, zeminler yansıtmaz. Kartın kaldırıyorsa sonra aç. Sol ve sağ seçer, Enter uygular, Boşluk geri alır. Sonra değiştirilen bir satır onu Özel yapar; bir değişkenin sabitlediği satırlar olduğu gibi kalır.",
         "look.start.picture_preset.ask": "Bu ön ayarı uygulamak için Enter'a basın.",
         "look.start.picture_preset.custom": "Özel",
         "look.start.picture_preset.done": "Ön ayar uygulandı: satırları bir sonraki başlatmada geçerli olur.",

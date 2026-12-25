@@ -761,7 +761,7 @@
         "look.start.record_side.about": "RUNS THE GAME'S RENDER AND RECORDING THREADS AT THE HIGHEST PRIORITY. CAN RAISE FPS ON SOME PCS, BUT IN BUSY SCENES IT CAN TAKE PROCESSOR TIME FROM THE SOUND AND MAKE IT CRACKLE. DEFAULT OFF. APPLIES AFTER A RESTART.",
         "look.start.perf_overlay.about": "启动时性能面板的大小。游戏中按 F9 在小、中、大和关闭之间切换。",
         "look.start.perf_overlay.label": "启动时的性能面板 (F9)",
-        "look.start.picture_preset.about": "一次设置分辨率、主机、DLSS、光线追踪和光照：从超级性能（帧数最多）到最高画质（画面最好）。左右选择，Enter 应用，空格返回。之后手动改过的行会变为自定义；由变量固定的行保持不变。",
+        "look.start.picture_preset.about": "一次设置分辨率、主机、DLSS、光线追踪和光照：从超级性能（帧数最多）到最高画质（画面最好）。“高”及以下的预设会关闭光线追踪：室内会显得平淡，地面没有反射。显卡性能足够时，可在之后手动开启。左右选择，Enter 应用，空格返回。之后手动改过的行会变为自定义；由变量固定的行保持不变。",
         "look.start.picture_preset.ask": "按 Enter 应用此预设。",
         "look.start.picture_preset.custom": "自定义",
         "look.start.picture_preset.done": "预设已应用：其设置的行在下次启动时生效。",

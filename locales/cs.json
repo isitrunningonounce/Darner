@@ -757,7 +757,7 @@
         "look.start.record_side.about": "RUNS THE GAME'S RENDER AND RECORDING THREADS AT THE HIGHEST PRIORITY. CAN RAISE FPS ON SOME PCS, BUT IN BUSY SCENES IT CAN TAKE PROCESSOR TIME FROM THE SOUND AND MAKE IT CRACKLE. DEFAULT OFF. APPLIES AFTER A RESTART.",
         "look.start.perf_overlay.about": "Velikost panelu výkonu při spuštění. Klávesou F9 při hraní přepnete malý, střední či velký panel nebo ho vypnete.",
         "look.start.perf_overlay.label": "Panel výkonu při spuštění (F9)",
-        "look.start.picture_preset.about": "Mění profil konzole, rozlišení, DLSS, ray tracing a osvětlení. Šipkami vyberte předvolbu od Maximálního výkonu po Nejvyšší kvalitu. Enter ji použije, mezerník zruší výběr. Ruční úprava některé volby přepne předvolbu na Vlastní. Proměnné prostředí mají přednost.",
+        "look.start.picture_preset.about": "Mění profil konzole, rozlišení, DLSS, ray tracing a osvětlení. Šipkami vyberte předvolbu od Maximálního výkonu po Nejvyšší kvalitu. Až po Vysokou je ray tracing vypnutý: místnosti vypadají ploše a podlahy nezrcadlí. Pokud to karta zvládne, zapni ho potom. Enter ji použije, mezerník zruší výběr. Ruční úprava některé volby přepne předvolbu na Vlastní. Proměnné prostředí mají přednost.",
         "look.start.picture_preset.ask": "Stisknutím klávesy Enter použijete tuto předvolbu.",
         "look.start.picture_preset.custom": "Vlastní",
         "look.start.picture_preset.done": "Předvolba byla použita. Změny se projeví při příštím spuštění.",

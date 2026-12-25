@@ -757,7 +757,7 @@
         "look.start.record_side.about": "RUNS THE GAME'S RENDER AND RECORDING THREADS AT THE HIGHEST PRIORITY. CAN RAISE FPS ON SOME PCS, BUT IN BUSY SCENES IT CAN TAKE PROCESSOR TIME FROM THE SOUND AND MAKE IT CRACKLE. DEFAULT OFF. APPLIES AFTER A RESTART.",
         "look.start.perf_overlay.about": "O tamanho do painel de desempenho desde o início. F9 alterna entre pequeno, médio, grande e desligado durante o jogo.",
         "look.start.perf_overlay.label": "Painel de desempenho ao iniciar (F9)",
-        "look.start.picture_preset.about": "Define de uma vez resolução, console, DLSS, ray tracing e luz: de Ultra desempenho (mais quadros) a Máx. (melhor imagem). Esquerda e direita escolhem, Enter aplica, Espaço volta. Uma linha alterada depois a torna Personalizada; linhas fixadas por uma variável ficam como estão.",
+        "look.start.picture_preset.about": "Define de uma vez resolução, console, DLSS, ray tracing e luz: de Ultra desempenho (mais quadros) a Máx. (melhor imagem). Até Alta, inclusive, o ray tracing fica desligado: os interiores parecem sem profundidade e o chão não reflete. Ligue depois se a sua placa aguentar. Esquerda e direita escolhem, Enter aplica, Espaço volta. Uma linha alterada depois a torna Personalizada; linhas fixadas por uma variável ficam como estão.",
         "look.start.picture_preset.ask": "Pressione Enter para aplicar esta predefinição.",
         "look.start.picture_preset.custom": "Personalizada",
         "look.start.picture_preset.done": "Predefinição aplicada: suas linhas valem a partir da próxima inicialização.",

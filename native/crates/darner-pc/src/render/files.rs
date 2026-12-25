@@ -634,6 +634,11 @@ impl Files {
         self.card.memory()
     }
 
+    /// Of that, textures nobody has any more, which stay while there is room ([`Files::trim`]).
+    pub(super) fn kept_for_later(&self) -> u64 {
+        self.books().store.kept_bytes
+    }
+
     pub(crate) fn new(device: &ID3D12Device) -> Result<Arc<Files>, String> {
         Ok(Arc::new(Files {
             card: Card::new(device)?,
