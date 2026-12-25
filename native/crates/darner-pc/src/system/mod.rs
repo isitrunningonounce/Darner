@@ -1,5 +1,6 @@
 //! The game's side of the system: what it asked of the console, asked of Windows (docs/PC_SYSTEM.md).
 mod absent;
+mod aim;
 mod alone;
 pub mod census;
 pub(crate) mod comfort;
@@ -162,7 +163,12 @@ pub unsafe fn install(hash: &str, base: usize, game: Game) -> Result<(), String>
     }
     let own = program::own().ok_or("this is not the game's own PC program")?;
     BASE.store(base, Relaxed);
-    let asked = streamed::Asked { target: game.stream_budget.or_else(|| small_card(crate::render::limit::of(crate::render::card_memory()))), awaited: reads::into };
+    let asked = streamed::Asked {
+        target: game.stream_budget.or_else(|| small_card(crate::render::limit::of(crate::render::card_memory()))),
+        // (What the player says, counts.)
+        follows: game.stream_budget.is_none(),
+        awaited: reads::into,
+    };
     let store = game.unpacked.as_ref().filter(|_| !crate::mods::file_reads::changed()).and_then(|(folder, bytes)| {
         let store = store::Store::open(folder, *bytes);
         store.inspect_err(|why| tracing::warn!("files: textures are unpacked each time, for {} cannot be used: {why}", folder.display())).ok()
@@ -197,9 +203,14 @@ fn reading_threads() -> usize {
     std::thread::available_parallelism().map_or(4, |n| n.get() / 4).clamp(2, 6)
 }
 
-/// How much of the world the game should aim for with a card of so many bytes: for one with less than 10 GiB, a third of them.
+/// How much of the world the game should aim for at first with a card of so many bytes: for one with less than 10 GiB, a third of them.
 fn small_card(bytes: u64) -> Option<u64> {
     (bytes != 0 && bytes < 10 << 30).then_some(bytes / 3)
+}
+
+/// The engine begins a frame: once a second what it aims to have follows the room on the card, if that has little memory.
+pub(crate) fn frame() {
+    streamed::follow();
 }
 
 /// How the game's memory stands, for the log; nothing if it is not ours.

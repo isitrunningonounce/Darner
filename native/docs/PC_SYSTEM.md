@@ -233,7 +233,14 @@ what was in it, for it is often asked for again.
 - When nothing is left the engine asks again next frame. After 16 refusals in a row we wait up to a millisecond for something to come back.
 
 How much the engine aims for (its *budget*) is the console's. A card with less than 10 GiB, or a figure of the player's, lowers it by the same ratio
-for every category.
+for every category. The ten categories together are 1446 MiB on the smaller console (of a pool of 3977), 1029 of them for textures. Of those the engine
+keeps 200 back, and while the textures are over the rest it makes them smaller, down to half in both directions. With a third of an 8 GiB card that was
+490 MiB instead of 829, and roads and signs were blurry there with a gigabyte of the card free.
+
+So a third of the card is only where it begins (`system/aim.rs`). Once a second, while the card has 128 MiB left before it is near its limit (a tenth of
+it, 512 MiB at the least; textures that only stay for later count as room) and the PC has 2 GiB of memory left, a category that is at its budget gets a
+sixteenth of the way to the console's. When the card is over that line all of them give back twice as much, down to where they began. A figure of the
+player's stays as it is. The log's line about streamed memory says what the textures have of their budget and how large the engine makes them.
 
 ## Memory goes back
 

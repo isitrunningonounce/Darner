@@ -243,10 +243,13 @@ fn runs_of_slots() {
 }
 
 #[test]
-fn budgets_shrink_with_the_target() {
-    let mb = |n: u64| n << 20;
-    assert_eq!(lowered(mb(1000), mb(2500), mb(5000)), mb(500));
-    assert_eq!(lowered(mb(1), mb(1), mb(3)), 0x5_0000);
+fn the_log_says_what_there_is_of_textures_and_who_is_over_the_budget() {
+    let mut used = [0; KINDS];
+    let mut shares = [100 << 20; KINDS];
+    (used[TEXTURES], shares[TEXTURES]) = (490 << 20, 691 << 20);
+    assert_eq!(kinds_line(used, shares, 0.75), "textures have 490 of 691 MiB and 75 % of their size");
+    used[4] = 120 << 20;
+    assert_eq!(kinds_line(used, shares, 1.0), "textures have 490 of 691 MiB and 100 % of their size, over their budget: kind 4 has 120 of 100 MiB");
 }
 
 /// Lists of all kinds come and go in any order: nobody has what somebody else has, and in the end nothing is in use.

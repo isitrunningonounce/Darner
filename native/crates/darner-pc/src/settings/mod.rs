@@ -836,6 +836,7 @@ unsafe fn changing(s: &mut State, block: Block) -> String {
 /// would change it: a copy of what is current with the new values in it, given to its function for that. It makes them current when it is time.
 extern "system" fn asked(manager: usize) -> u64 {
     engine::finer::frame();
+    crate::system::frame();
     if CHECK_DRAW.swap(false, AcqRel) {
         let at = WORLD_LOD.load(Acquire);
         if at != 0 {
