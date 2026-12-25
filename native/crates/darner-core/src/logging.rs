@@ -5,7 +5,8 @@
 //! and above whatever the filter asks for; a build with the `diagnostics`
 //! feature can log every level and by default logs the layer's own debug
 //! lines too. Set `DARNER_LOG_FILE` to an absolute path to mirror the same
-//! events to a plain-text file, replacing the previous run's log.
+//! events to a plain-text file, replacing the previous run's log. If that
+//! file cannot be made, `logs\native.log` beside the program takes its place.
 //!
 //! # Levels
 //!
@@ -42,7 +43,7 @@
 //!   past 200 characters.
 
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
@@ -73,8 +74,26 @@ pub fn init() {
         .ok()
         .and_then(|v| EnvFilter::try_new(v).ok())
         .unwrap_or_else(|| EnvFilter::new(DEFAULT));
-    let path = std::env::var_os("DARNER_LOG_FILE");
-    let _ = subscriber(filter, path.as_deref().map(Path::new)).try_init();
+    let wanted = std::env::var_os("DARNER_LOG_FILE").filter(|path| !path.is_empty()).map(PathBuf::from);
+    let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(BESIDE)));
+    let (path, why) = place(wanted, beside);
+    let _ = subscriber(filter, path.as_deref()).try_init();
+    if let Some(why) = why {
+        tracing::warn!("the log: it could not be made where it was wanted: {why}");
+    }
+}
+
+/// The log's place beside the program, for when the one asked for cannot be had. (Without a log nobody learns why the game did not start: Darner, which
+/// starts it, gives its other output to nobody. One name, so that no more than one lies there. Darner looks for it: `native.rs`, `LOG_BESIDE`.)
+const BESIDE: &str = "logs/native.log";
+
+/// Where the log goes, and why it is not where it was wanted.
+fn place(wanted: Option<PathBuf>, beside: Option<PathBuf>) -> (Option<PathBuf>, Option<String>) {
+    let Some(wanted) = wanted else { return (None, None) };
+    let Err(why) = open_log(&wanted) else { return (Some(wanted), None) };
+    let made = |path: &PathBuf| path.parent().is_some_and(|folder| std::fs::create_dir_all(folder).is_ok()) && open_log(path).is_ok();
+    let why = format!("{}: {why:#}", wanted.display());
+    (Some(beside.filter(made).unwrap_or(wanted)), Some(why))
 }
 
 fn open_log(path: &Path) -> anyhow::Result<File> {
@@ -130,6 +149,21 @@ mod tests {
         assert!(!log.contains("previous run"));
         assert!(!log.contains("filtered out"));
         assert!(!log.contains('\x1b'));
+    }
+
+    #[test]
+    fn a_log_that_cannot_be_made_lies_beside_the_program() {
+        let dir = Scratch::new("log-beside");
+        let (good, bad) = (dir.0.join("play.log"), dir.0.join("not there").join("play.log"));
+        let beside = dir.0.join("logs").join("native.log");
+        assert_eq!(place(Some(good.clone()), Some(beside.clone())), (Some(good), None));
+        assert!(!beside.exists());
+        let (path, why) = place(Some(bad.clone()), Some(beside.clone()));
+        assert_eq!(path.as_deref(), Some(&*beside));
+        assert!(why.unwrap().starts_with(&bad.display().to_string()) && beside.is_file());
+        // Neither: as without the second place.
+        assert_eq!(place(Some(bad.clone()), Some(dir.0.clone())).0, Some(bad));
+        assert_eq!(place(None, Some(beside)), (None, None));
     }
 
     #[test]

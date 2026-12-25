@@ -169,13 +169,17 @@ impl Job {
         }
         other.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW | priority);
         let of = format!("{} {}", name(&self.card, self.folder()), self.lists().sum::<u64>());
+        // (What an earlier one left there is not this one's.)
+        let _ = std::fs::remove_file(self.folder().join(super::LOG_BESIDE));
         let (crashes, came) = with_sheet(other, look);
         if crashes > 0 {
             for line in broken(&std::fs::read_to_string(self.cache.join(BROKEN)).unwrap_or_default()) {
                 println!("{line}");
             }
         }
-        let whole = came?;
+        // (Its exit code says little: the reason is in its log.)
+        let why = || super::cannot(&super::said(self.log.as_deref(), self.folder())?.1);
+        let whole = came.map_err(|e| why().map_or(e, |why| anyhow::anyhow!("the program that makes the pipelines cannot start: {why}")))?;
         if whole {
             super::put(&self.folder().join(DONE), of.as_bytes())?;
         }

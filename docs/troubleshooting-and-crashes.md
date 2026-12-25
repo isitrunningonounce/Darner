@@ -3,7 +3,9 @@
 Use this guide to diagnose any startup error, exit code, or mid-game crash using the play log and `crashes.log`.
 
 Both are in the Darner folder: `%LOCALAPPDATA%\darner`, unless you picked another one in **F1 > Tools > Darner folder**.
-- Play logs: `logs\darner-play-<date>-<time>-<pid>.log` (the ten newest are kept). This page calls the newest one `play.log`.
+- Play logs: `logs\darner-play-<date>-<time>-<pid>.log` (the 24 newest are kept). This page calls the newest one `play.log`.
+- Native's own log is beside it, `...-native.log`. If Native could not write there, it is `native\logs\native.log` in the game folder. If
+  `play.log` says that Native left no log, something else ended it before it began, a security program for example, or lets it write nowhere.
 - Crash log: `data\7952987A\crashes.log`. The title's settings are beside it in `settings.ini`.
 
 ---

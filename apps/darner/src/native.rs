@@ -38,6 +38,8 @@ const PROGRAM: &str = "darner.exe";
 /// What the program's log says once all of ours is in place, and how long a start may take to get there.
 const BEGINS: &str = "everything is in place; the game begins";
 const START: Duration = Duration::from_secs(90);
+/// Where the program's log is, in its folder, if it could not be made where we want it (`native/crates/darner-core/src/logging.rs`).
+const LOG_BESIDE: &str = "logs/native.log";
 /// Behind it, or without a log, the program is watched for so long.
 const WATCHED: Duration = Duration::from_secs(10);
 
@@ -295,9 +297,11 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
     }
     // (Not our pipes: they end with this process.)
     run.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // (What an earlier one left there is not this one's.)
+    let _ = std::fs::remove_file(folder.join(LOG_BESIDE));
     let running = run.spawn().with_context(|| format!("starting {}", program.display()))?;
     println!("native         {}", program.display());
-    watch(running, its.as_deref())?;
+    watch(running, its.as_deref(), folder)?;
     if later == Some(true) {
         let mut other = job.command("native-later")?;
         around(&mut other)?;
@@ -325,7 +329,7 @@ fn folders(now: [&Path; 2], outside: impl Fn(&str) -> bool) -> Vec<(&'static str
 }
 
 /// Waits until the game has begun. `Err`: it ended before.
-fn watch(mut game: std::process::Child, log: Option<&Path>) -> Result<()> {
+fn watch(mut game: std::process::Child, log: Option<&Path>, folder: &Path) -> Result<()> {
     let started = Instant::now();
     let mut begun = log.is_none().then_some(started);
     while begun.map_or(started.elapsed() < START, |begun| begun.elapsed() < WATCHED) {
@@ -333,15 +337,29 @@ fn watch(mut game: std::process::Child, log: Option<&Path>) -> Result<()> {
             if ended.success() {
                 return Ok(());
             }
-            let why = log.and_then(|log| cannot(&std::fs::read_to_string(log).ok()?)).unwrap_or_else(|| ended.to_string());
-            bail!("the game ended while starting: {why}{}", log.map_or_else(String::new, |log| format!(" (its log: {})", log.display())));
+            let said = said(log, folder);
+            let why = said.as_ref().and_then(|(_, text)| cannot(text)).unwrap_or_else(|| ended.to_string());
+            let its = match said {
+                Some((at, _)) => format!(" (its log: {})", at.display()),
+                None if log.is_some() => " (it left no log: something ended it before it began, or lets it write nowhere)".to_owned(),
+                None => String::new(),
+            };
+            bail!("the game ended while starting: {why}{its}");
         }
-        if begun.is_none() && log.is_some_and(|log| std::fs::read_to_string(log).is_ok_and(|text| text.contains(BEGINS))) {
+        if begun.is_none() && said(log, folder).is_some_and(|(_, text)| text.contains(BEGINS)) {
             begun = Some(Instant::now());
         }
         std::thread::sleep(Duration::from_millis(200));
     }
     Ok(())
+}
+
+/// What the program has said so far, and where: in the log it was given, else in the one beside it.
+fn said(log: Option<&Path>, folder: &Path) -> Option<(PathBuf, String)> {
+    [log?.to_owned(), folder.join(LOG_BESIDE)].into_iter().find_map(|at| {
+        let text = std::fs::read(&at).ok().filter(|text| !text.is_empty())?;
+        Some((at, String::from_utf8_lossy(&text).into_owned()))
+    })
 }
 
 /// Why the program's log says that the game cannot start.
@@ -597,9 +615,17 @@ mod tests {
         let log = at.0.join("game.log");
         std::fs::write(&log, "INFO one\nERROR darner_pc::start: the game cannot start: there is no card\nINFO gone\n").unwrap();
         let ends = |code: &str| Command::new("cmd").args(["/c", "exit", code]).spawn().unwrap();
-        let why = watch(ends("1"), Some(&log)).unwrap_err().to_string();
+        let why = watch(ends("1"), Some(&log), &at.0).unwrap_err().to_string();
         assert!(why.starts_with("the game ended while starting: there is no card (its log: "), "{why}");
-        watch(ends("0"), Some(&log)).unwrap();
-        assert!(watch(ends("3"), None).unwrap_err().to_string().contains('3'));
+        watch(ends("0"), Some(&log), &at.0).unwrap();
+        assert!(watch(ends("3"), None, &at.0).unwrap_err().to_string().contains('3'));
+        // Without that log: the one beside the program, or that there is none.
+        let none = at.0.join("none.log");
+        let why = watch(ends("1"), Some(&none), &at.0).unwrap_err().to_string();
+        assert!(why.contains("it left no log"), "{why}");
+        std::fs::create_dir_all(at.0.join("logs")).unwrap();
+        std::fs::write(at.0.join(LOG_BESIDE), "WARN one\nERROR darner_pc::start: the game cannot start: the disk is full\n").unwrap();
+        let why = watch(ends("1"), Some(&none), &at.0).unwrap_err().to_string();
+        assert!(why.starts_with("the game ended while starting: the disk is full (its log: ") && why.contains("native.log"), "{why}");
     }
 }

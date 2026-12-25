@@ -606,7 +606,9 @@ fn log_dirs(home: Option<&Path>, root: &Path, bin_dir: &Path) -> Vec<(PathBuf, &
     let candidates = home
         .map(|h| (h.join("logs"), "logs"))
         .into_iter()
-        .chain([(root.join("logs"), "logs-beside-darner"), (bin_dir.join("logs"), "bin/logs")]);
+        .chain([(root.join("logs"), "logs-beside-darner"), (bin_dir.join("logs"), "bin/logs")])
+        // (The native program's, where it could write its log nowhere else.)
+        .chain([(bin_dir.join("native").join("logs"), "native/logs")]);
     for (dir, prefix) in candidates {
         // Resolve aliases without changing which path or ZIP prefix wins.
         let key = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
@@ -736,14 +738,17 @@ mod log_dir_tests {
                 (home.join("logs"), "logs"),
                 (PathBuf::from(r"C:\Games\logs"), "logs-beside-darner"),
                 (PathBuf::from(r"C:\Games\GTA\logs"), "bin/logs"),
+                (PathBuf::from(r"C:\Games\GTA\native\logs"), "native/logs"),
             ]
         );
         // A package whose root is the Darner folder: its logs once, as `logs`.
         let dirs = log_dirs(Some(home), home, &home.join("bin"));
-        assert_eq!(dirs, [(home.join("logs"), "logs"), (home.join("bin").join("logs"), "bin/logs")]);
+        let native = home.join("bin").join("native").join("logs");
+        assert_eq!(dirs, [(home.join("logs"), "logs"), (home.join("bin").join("logs"), "bin/logs"), (native, "native/logs")]);
         // No Darner folder known: the package's as before.
         let dirs = log_dirs(None, Path::new(r"C:\D"), Path::new(r"C:\D\bin"));
-        assert_eq!(dirs, [(PathBuf::from(r"C:\D\logs"), "logs"), (PathBuf::from(r"C:\D\bin\logs"), "bin/logs")]);
+        let native = PathBuf::from(r"C:\D\bin\native\logs");
+        assert_eq!(dirs, [(PathBuf::from(r"C:\D\logs"), "logs"), (PathBuf::from(r"C:\D\bin\logs"), "bin/logs"), (native, "native/logs")]);
     }
 }
 
