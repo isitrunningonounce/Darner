@@ -141,10 +141,10 @@ fn cvv(asked: Option<&str>, kept: Option<&str>) -> bool {
 }
 
 /// A switch as the native program reads it: the environment, then what is kept; off if neither says anything.
-fn is_on(asked: Option<&str>, kept: Option<&str>) -> bool {
+pub(crate) fn is_on(asked: Option<&str>, kept: Option<&str>) -> bool {
     let chosen = |text: Option<&str>| match text?.trim().to_ascii_lowercase().as_str() {
-        "on" | "1" => Some(true),
-        "off" | "0" => Some(false),
+        "on" | "1" | "true" | "yes" => Some(true),
+        "off" | "0" | "false" | "no" => Some(false),
         _ => None,
     };
     chosen(asked).or_else(|| chosen(kept)).unwrap_or(false)
@@ -180,7 +180,7 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
             println!("native         Windows lacks {}: the game's own go beside its program", put.join(", "));
         }
         // NVIDIA's and AMD's files this start would use and lacks: asked for before the long work, as before a classic start.
-        crate::sdk_offer::at_start(game);
+        crate::sdk_offer::at_start(game, true);
         // (The player may keep Darner's pipelines elsewhere than in the cache.)
         let mut from = crate::pipeline_list::lists_in(&config.cache_dir.join("pipelines"));
         from.extend(crate::preload::start::list_of(game).filter(|darners| !from.contains(darners)));
@@ -190,10 +190,7 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
             Next::Skip => return Ok(Start::Classic(Some("the files were not made to the end; the next start goes on there".into()))),
             Next::Quit => return Ok(Start::Over),
         }
-        let kept = |key: &str| crate::run::settings_file(game).as_deref().and_then(|s| darner_hle::settings::menu_value(s, key));
-        if ["ray_reconstruction", "rr_raw"].iter().zip(["DARNER_RR", "DARNER_RR_RAW"]).all(|(key, var)| is_on(std::env::var(var).ok().as_deref(), kept(key).as_deref()))
-            && making::wants_raw(folder, &made_for)
-        {
+        if wants_raw(crate::run::settings_file(game).as_deref(), |var| std::env::var(var).ok()) && making::wants_raw(folder, &made_for) {
             // (The game goes without them.)
             raw(game, folder, &made_for).unwrap_or_else(|why| {
                 println!("native         no raw reflections: {why:#}");
@@ -370,6 +367,13 @@ fn make(game: &Path, folder: &Path, build: &str, job: &prepare::Job) -> Result<N
     })
 }
 
+/// Whether the native program will take the raw forms of the programs behind the reflections: Ray Reconstruction and raw reflections are both on, by the
+/// environment or in the settings. (Its menu keeps them there. The file of the menu has what a classic start goes by.)
+fn wants_raw(settings: Option<&Path>, asked: impl Fn(&str) -> Option<String>) -> bool {
+    let kept = |key: &str| settings.and_then(|s| darner_hle::settings::layer_value(s, key));
+    [("ray_reconstruction", "DARNER_RR"), ("rr_raw", "DARNER_RR_RAW")].iter().all(|(key, var)| is_on(asked(var).as_deref(), kept(key).as_deref()))
+}
+
 /// Has the raw forms of the programs behind the reflections made, in a process of its own: what the converter is told of the card counts for all of a
 /// process, and a classic start may follow in this one. (Some seconds, without a window.)
 fn raw(game: &Path, folder: &Path, build: &str) -> Result<()> {
@@ -501,6 +505,23 @@ mod tests {
         assert!(!cvv(None, None) && !cvv(None, Some("off")) && !cvv(None, Some("default")));
         assert!(cvv(None, Some("on")) && cvv(Some("1"), Some("off")) && cvv(Some("what"), Some("On")));
         assert!(!cvv(Some("0"), Some("on")));
+    }
+
+    /// Where the native program's menu keeps them, and not where a classic start does.
+    #[test]
+    fn raw_reflections_are_wanted_as_the_native_menu_keeps_them() {
+        let at = Scratch::new("wants-raw");
+        let settings = at.0.join("settings.ini");
+        let wants = |text: &str, set: &'static [(&str, &str)]| {
+            std::fs::write(&settings, text).unwrap();
+            wants_raw(Some(&settings), |var| set.iter().find(|(name, _)| *name == var).map(|(_, value)| (*value).to_owned()))
+        };
+        assert!(wants("[picture]\nray_reconstruction = on\nrr_raw = on\n", &[]));
+        assert!(!wants("ray_reconstruction = on\nrr_raw = off\n", &[]) && !wants("ray_reconstruction = off\nrr_raw = on\n", &[]));
+        assert!(!wants("ray_reconstruction = default\nrr_raw = on\n", &[]) && !wants("rr_raw = on\n", &[]));
+        assert!(wants("rr_raw = on\n", &[("DARNER_RR", "1")]) && !wants("ray_reconstruction = on\nrr_raw = on\n", &[("DARNER_RR_RAW", "0")]));
+        std::fs::write(settings.with_file_name("menu_style.ini"), "ray_reconstruction = 1\nrr_raw = 1\n").unwrap();
+        assert!(!wants("", &[]) && !wants_raw(None, |_| None));
     }
 
     #[test]

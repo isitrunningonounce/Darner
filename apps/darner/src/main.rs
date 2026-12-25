@@ -542,7 +542,7 @@ fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
                 if let Err(error) = embedded_dlss::install() {
                     eprintln!("Embedded NVIDIA runtime setup failed: {error}");
                 }
-                sdk_offer::at_start(&exe);
+                sdk_offer::at_start(&exe, false);
             }
             // The start options chosen in the settings menu, where the
             // environment and the command line leave them.

@@ -439,8 +439,8 @@ fn option(settings: Option<&Path>, var: &str, key: &str) -> Option<String> {
 
 /// At a start of the game, before the title (and before the menu's choices are read, so that
 /// what they prepare from AMD's folder sees a fetch of this start): offers the files of NVIDIA
-/// and AMD that the start would use and that are not found.
-pub(crate) fn at_start(exe: &Path) {
+/// and AMD that the start would use and that are not found. `native`: a start of the native program.
+pub(crate) fn at_start(exe: &Path, native: bool) {
     let settings = crate::run::settings_file(exe);
     let settings = settings.as_deref();
     let upscaler = upscaler_pick(option(settings, "DARNER_UPSCALER", "upscaler").as_deref());
@@ -461,8 +461,13 @@ pub(crate) fn at_start(exe: &Path) {
         let model = darner_gpu::dlss::model_folder().map(PathBuf::from);
         let streamline_found = !plan.streamline || darner_gpu::slfg::find_runtime().is_ok();
         // Ray Reconstruction asked (`DARNER_RR=1` or F1's row): its own model too.
-        let rr = std::env::var_os("DARNER_RR").is_some_and(|v| v == "1")
-            || settings.and_then(|s| darner_hle::settings::menu_value(s, "ray_reconstruction")).is_some_and(|v| v.trim() == "1");
+        let rr = if native {
+            // (The native program's menu keeps its row in the settings file.)
+            crate::native::is_on(option(settings, "DARNER_RR", "ray_reconstruction").as_deref(), None)
+        } else {
+            std::env::var_os("DARNER_RR").is_some_and(|v| v == "1")
+                || settings.and_then(|s| darner_hle::settings::menu_value(s, "ray_reconstruction")).is_some_and(|v| v.trim() == "1")
+        };
         if nvidia_missing(model.as_deref(), plan.dlssg, streamline_found, rr) {
             offer(Kind::Nvidia, plan.dlss_picked, None);
         }
