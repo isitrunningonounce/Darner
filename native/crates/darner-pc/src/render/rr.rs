@@ -65,7 +65,9 @@ static RAW_THERE: AtomicBool = AtomicBool::new(false);
 
 /// The player wants raw reflections, or not.
 pub(crate) fn ask_raw(on: bool) {
-    RAW.store(on, Relaxed);
+    if RAW.swap(on, Relaxed) != on {
+        tracing::info!("Ray Reconstruction: raw reflections are {}", if on { "wanted" } else { "off" });
+    }
 }
 
 pub(super) fn raw_is_there(there: bool) {

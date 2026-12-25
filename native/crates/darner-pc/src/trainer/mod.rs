@@ -504,6 +504,19 @@ pub fn ready() -> bool {
     READY.load(Ordering::Acquire)
 }
 
+/// The keys of the options whose bits are set.
+fn names_of(on: u128) -> Vec<&'static str> {
+    ACTIONS.iter().enumerate().filter(|&(i, _)| on >> i & 1 == 1).map(|(_, a)| a.key).collect()
+}
+
+#[test]
+fn the_log_names_the_switches_that_are_on() {
+    let bit = |key: &str| 1u128 << action_index(key).unwrap();
+    assert_eq!(names_of(0), Vec::<&str>::new());
+    assert_eq!(names_of(bit("skip_cutscenes")), ["skip_cutscenes"]);
+    assert_eq!(names_of(bit("skip_cutscenes") | bit("invincible")).len(), 2);
+}
+
 /// Hooks the title's script update and checks the trainer's script functions.
 ///
 /// # Safety
@@ -530,6 +543,10 @@ pub unsafe fn install(base: usize) {
     }
     READY.store(true, Ordering::Release);
     tracing::info!(functions = COUNT, missing, "trainer: on");
+    let kept = names_of(ON.load());
+    if !kept.is_empty() {
+        tracing::info!("trainer: on from the start: {}", kept.join(", "));
+    }
 }
 
 /// Whether switch `i` is on.
