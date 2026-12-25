@@ -392,6 +392,18 @@ fn a_texture_in_the_titles_memory_follows_what_the_title_writes() {
     let said = b.said();
     assert!(said.contains(&(5, 1, Some((0, u32::MAX)), false)) && said.iter().any(|s| s.0 == 6 && !s.3), "{said:?}");
     assert!(!Arc::ptr_eq(&first, &b.texture(handle).expect("another")));
+    assert_eq!(f.counts.plain.load(Relaxed), 2, "nobody had begun to read the first of the two");
+    // And once more while it is read already: that one comes behind it.
+    memory.copy_from_slice(&files[1].tiled);
+    b.port.memory_written(at);
+    let load = lock(&f.loads.0).pop_front().expect("one on its way");
+    f.lay(&load);
+    memory.copy_from_slice(&files[2].tiled);
+    b.port.memory_written(at);
+    f.settle();
+    b.holds(handle, &files[2], 0);
+    assert_eq!(f.counts.plain.load(Relaxed), 4);
+    b.said();
     // The same bytes again are no new texture, but whoever waits is told.
     let made = b.texture(handle).expect("the last");
     b.port.memory_written(at);
