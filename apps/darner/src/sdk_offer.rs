@@ -449,14 +449,14 @@ fn option(settings: Option<&Path>, var: &str, key: &str) -> Option<String> {
 
 /// At a start of the game, before the title (and before the menu's choices are read, so that
 /// what they prepare from AMD's folder sees a fetch of this start): offers the files of NVIDIA
-/// and AMD that the start would use and that are not found. `native`: a start of the native program.
-pub(crate) fn at_start(exe: &Path, native: bool) {
-    let settings = crate::run::settings_file(exe);
+/// and AMD that the start would use and that are not found.
+pub(crate) fn at_start(exe: &Path) {
+    let settings = crate::title::settings_file(exe);
     let settings = settings.as_deref();
     let upscaler = upscaler_pick(option(settings, "DARNER_UPSCALER", "upscaler").as_deref());
     let generation = generation_on(option(settings, "DARNER_FRAME_GENERATION", "frame_generation").as_deref());
     let generator = generator_pick(option(settings, "DARNER_FRAME_GENERATOR", "frame_generator").as_deref());
-    // F1's pacing row is in the menu's own file (`run::menu_choices` reads it after this).
+    // F1's pacing row is in the menu's own file.
     let backend = std::env::var("DARNER_FG_BACKEND")
         .ok()
         .or_else(|| settings.and_then(|s| darner_hle::settings::menu_value(s, "fg_backend")));
@@ -471,13 +471,7 @@ pub(crate) fn at_start(exe: &Path, native: bool) {
         let model = darner_gpu::dlss::model_folder().map(PathBuf::from);
         let streamline_found = !plan.streamline || darner_gpu::slfg::find_runtime().is_ok();
         // Ray Reconstruction asked (`DARNER_RR=1` or F1's row): its own model too.
-        let rr = if native {
-            // (The native program's menu keeps its row in the settings file.)
-            crate::native::is_on(option(settings, "DARNER_RR", "ray_reconstruction").as_deref(), None)
-        } else {
-            std::env::var_os("DARNER_RR").is_some_and(|v| v == "1")
-                || settings.and_then(|s| darner_hle::settings::menu_value(s, "ray_reconstruction")).is_some_and(|v| v.trim() == "1")
-        };
+        let rr = crate::native::is_on(option(settings, "DARNER_RR", "ray_reconstruction").as_deref(), None);
         if nvidia_missing(model.as_deref(), plan.dlssg, streamline_found, rr) {
             offer(Kind::Nvidia, plan.dlss_picked, None);
         }

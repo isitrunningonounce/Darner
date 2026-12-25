@@ -561,13 +561,6 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "audio_heap_lock", store: Store::Menu, values: OFF_ON, first: Some("DARNER_AUDIO_HEAP_LOCK") },
     // Darner's PRECOMPILE WORKERS (Tools): the workers of the next shader preload
     // (`darner preload`, `DARNER_PRELOAD_JOBS`); auto is each step's own default.
-    // Which program the game is at the next start: this one, or the console's in Darner. `darner` reads it before anything else.
-    Start {
-        key: "engine",
-        store: Store::Menu,
-        values: &[("native", "look.start.engine.native"), ("classic", "look.start.engine.classic")],
-        first: Some("DARNER_ENGINE"),
-    },
     // Whose controls the keyboard and the mouse have at the next start.
     Start {
         key: "pc_controls",
@@ -1304,9 +1297,6 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
         crate::render::generate::rest_in_cutscenes(value == "1");
         return;
     }
-    if o.key == "engine" {
-        super::base::engine::choose(value);
-    }
     if o.key == "fg_backend" && value == "streamline" {
         crate::render::streamline::picked();
     }
@@ -1401,8 +1391,7 @@ fn restart_with(switch: Option<&str>, forget: Option<&str>) -> bool {
 
 /// [`restart_with`], and with `profile` the new start plays as that profile.
 fn restart_full(switch: Option<&str>, forget: Option<&str>, profile: Option<&str>) -> bool {
-    let Ok(own) = std::env::current_exe() else { return false };
-    let exe = super::base::engine::program(own);
+    let Ok(exe) = std::env::current_exe() else { return false };
     let mut cmd = std::process::Command::new(exe);
     cmd.args(std::env::args_os().skip(1));
     if let Some(forget) = forget {

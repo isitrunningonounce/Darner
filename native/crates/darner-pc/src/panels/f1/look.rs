@@ -425,7 +425,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         &[
             ("look.section.menu", &["*see", "*text", "+menu_layout", "+menu_graphs"]),
             ("look.section.folders", &["*home_folder", "*cache_folder", "*zip_logs"]),
-            ("look.section.shaders", &["+preload_workers", "+engine"]),
+            ("look.section.shaders", &["+preload_workers"]),
         ],
     ),
     // Darner's last tab (`super::advanced`), its rows in Darner's order.
@@ -1206,9 +1206,7 @@ fn tabs(s: &State) -> Vec<Tab> {
                         "picture_preset"|"aspect_ratio"|"ray_tracing"|"ray_reconstruction"|"sharpener"|"shadow_lift"
                         // The menu's own layout: never only in Expert, or a column with its
                         // switch out of reach leaves no way back (anth_iv, 12-17).
-                        |"menu_layout"|"menu_graphs"
-                        // Which way the title starts: the way back from one that does not work here.
-                        |"engine"),
+                        |"menu_layout"|"menu_graphs"),
                     Item::Neural(_)=>true,
                     Item::Heap=>false,
                     _=>true,

@@ -3,52 +3,26 @@
 //! Every command reads the user's own files and writes only to stdout or to
 //! the user's cache directory (outside the repository).
 
-mod advisor;
 mod agility;
 mod bare_start;
-mod bundled_shaders;
 mod packed;
-mod census;
-mod copyback;
-mod display_rows;
 mod header;
-mod heap_offer;
-mod heap_events;
-mod hooks;
-mod host_name;
-mod hud_virtual;
 mod inspect;
-mod instance_list;
-mod mips;
-mod mods;
-mod offline_store;
+mod left_over;
 #[cfg(windows)]
 mod native;
-mod native_1440p;
 #[cfg(windows)]
 mod nvprofile;
-mod picture;
 mod play_log;
-mod pieces;
 mod pipeline_list;
-mod preload;
-mod preload_gate;
 #[cfg(windows)]
 mod preload_ui;
 mod profile_pick;
-mod preload_resume;
-mod preload_scope;
-mod rain;
-mod record_guard;
-mod record_room;
-mod run;
 mod sdk_offer;
 mod shader;
 mod shader_prints;
-mod subrender;
+mod title;
 mod title_shaders;
-mod translate;
-mod update_check;
 mod ziplogs;
 
 use std::path::PathBuf;
@@ -89,7 +63,7 @@ static HEAP: darner_gpu::Counting<mimalloc::MiMalloc> = darner_gpu::Counting(mim
 #[command(
     name = "darner",
     version,
-    about = "Run an Xbox Series title natively on Windows"
+    about = "Make a Windows program from an Xbox Series title and start it"
 )]
 struct Cli {
     /// Display language (e.g. en, cs, de, fr, es, pl, pt-BR, ru, tr, zh-CN, zh-TW, auto).
@@ -111,18 +85,6 @@ enum Command {
         #[arg(long)]
         exports: bool,
     },
-    /// Aggregate the imports of every PE image under the given paths and
-    /// show which ones our runtime covers. Defaults to the game directory
-    /// (`DARNER_GAME_DIR`).
-    Census {
-        paths: Vec<PathBuf>,
-        /// Do not count host pass-through as covered.
-        #[arg(long)]
-        strict: bool,
-        /// List every missing `dll!function`, most used first.
-        #[arg(long)]
-        missing: bool,
-    },
     /// List the `dll!export` pairs an import library describes.
     LibExports {
         lib: PathBuf,
@@ -141,54 +103,26 @@ enum Command {
         #[arg(long)]
         disasm: bool,
     },
-    /// Run every shader found (containers, SGD5 files) through the
-    /// translator and report what it cannot handle yet.
-    Translate {
-        paths: Vec<PathBuf>,
-        /// Check emitted DXIL with dxil.dll's validator (`DARNER_DXIL`,
-        /// else the newest Windows SDK's).
-        #[arg(long)]
-        validate: bool,
-        /// Also create a host D3D12 pipeline for each emitted shader.
-        #[arg(long)]
-        pipelines: bool,
-        /// Print one line per program and outcome.
-        #[arg(long)]
-        list: bool,
-        /// Worker threads (default: every logical core).
-        #[arg(long)]
-        jobs: Option<std::num::NonZeroUsize>,
-    },
-    /// Prepare, map and bind a title executable; with --execute, run it.
+    /// Start the game: the Windows program made from the game's own files.
     Run {
         exe: PathBuf,
-        /// What unimplemented imports do when called.
-        #[arg(long, value_enum, default_value_t = Unimplemented::Trap)]
-        unimplemented: Unimplemented,
-        /// Disable host pass-through (everything must be implemented by us).
-        #[arg(long)]
-        strict: bool,
-        /// Actually start the title. Without it, stop after binding.
-        #[arg(long)]
+        /// (As before; the game starts with and without it.)
+        #[arg(long, hide = true)]
         execute: bool,
         /// The console model the title sees (device type, memory). Without
         /// it, the one chosen in the settings menu, else Series X.
         #[arg(long, value_enum)]
         console: Option<Console>,
-        /// The title's budget for streamed memory (texture levels and
-        /// geometry) in MB, in place of the one it sets for the console it
-        /// sees: for a card with less memory than that console. Lower
-        /// only; the title drops levels to fit.
-        #[arg(long, value_name = "MB", value_parser = parse_budget_mb)]
-        stream_budget: Option<u64>,
-        /// The budget of the card's memory the layer goes by, in MB, in
-        /// place of the system's where it is lower: for a card other
-        /// programs share, or to run as a smaller card.
-        #[arg(long, value_name = "MB", value_parser = parse_budget_mb)]
-        card_budget: Option<u64>,
-        /// Arguments for the title, after `--` (it reads the whole command
-        /// line; a title that relaunches itself passes some).
-        #[arg(last = true)]
+        // (What earlier versions took, for the shortcuts that still give it.)
+        #[arg(long, hide = true)]
+        unimplemented: Option<String>,
+        #[arg(long, hide = true)]
+        strict: bool,
+        #[arg(long, hide = true)]
+        stream_budget: Option<String>,
+        #[arg(long, hide = true)]
+        card_budget: Option<String>,
+        #[arg(last = true, hide = true)]
         title_args: Vec<String>,
     },
     /// Show the paths the environment gives (`DARNER_GAME_DIR`,
@@ -248,35 +182,7 @@ enum Command {
     /// without starting a game: prints the profile chosen. For trying the screen.
     #[command(hide = true)]
     Profiles { data: PathBuf },
-    /// Preload shaders: translate every shader earlier runs listed and build their pipelines
-    /// ahead of the game, so it loads them instead of making them while it is played.
-    Preload {
-        /// The title's executable (use its pipeline folder and preload settings). Without it,
-        /// `DARNER_PIPELINE_CACHE_DIR`, else the cache's `pipelines`.
-        exe: Option<PathBuf>,
-        /// Worker threads and processes (default: each step's own; `DARNER_PRELOAD_JOBS`).
-        #[arg(long)]
-        jobs: Option<std::num::NonZeroUsize>,
-        /// Only the pipelines earlier runs drew with, and every compute pipeline.
-        #[arg(long, conflicts_with = "all")]
-        used: bool,
-        /// Every listed pipeline.
-        #[arg(long)]
-        all: bool,
-        /// Write the mark of a finished preload whatever the scope (the start's own preload).
-        #[arg(long, hide = true)]
-        record: bool,
-        /// Made while the game that started it is played: ends with it.
-        #[arg(long, hide = true)]
-        beside: bool,
-        /// A child process: the list's numbers of the pipelines it makes.
-        #[arg(long, hide = true, requires = "dir", conflicts_with_all = ["exe", "used", "all", "record"])]
-        these: Option<String>,
-        /// A child process: the pipelines' folder.
-        #[arg(long, hide = true, requires = "these")]
-        dir: Option<PathBuf>,
-    },
-    /// Delete the shaders and pipelines made so far (the next start makes them again).
+    /// Delete the shaders and pipelines that earlier versions of Darner made and this one does not use.
     ClearShaders {
         /// The title's executable (its settings may name the pipelines' folder).
         exe: Option<PathBuf>,
@@ -305,13 +211,7 @@ enum Command {
     },
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-enum Unimplemented {
-    Trap,
-    Zero,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 enum Console {
     SeriesX,
     SeriesS,
@@ -328,23 +228,6 @@ impl Console {
     }
 }
 
-const MAX_BUDGET_MB: u64 = 1_048_576;
-
-fn parse_budget_mb(value: &str) -> Result<u64, String> {
-    let mb = value
-        .parse::<u64>()
-        .map_err(|_| format!("budget must be a positive integer in MB (1..={MAX_BUDGET_MB})"))?;
-    if (1..=MAX_BUDGET_MB).contains(&mb) {
-        Ok(mb)
-    } else {
-        Err(format!(
-            "budget must be a positive integer in MB (1..={MAX_BUDGET_MB})"
-        ))
-    }
-}
-
-// Windows termination may bypass LLVM's normal exit handler. Dump once
-// during training. The normal release does not link the profiler.
 #[cfg(darner_profile_train)]
 fn training_snapshot() -> Result<()> {
     unsafe extern "C" {
@@ -382,17 +265,21 @@ fn main() -> Result<()> {
     } else {
         given
     };
-    let result = start(args, bare);
-    if bare && let Err(e) = &result {
-        bare_start::say_and_hold(&format!("{e:?}"));
+    let result = start(args);
+    if let Err(e) = &result
+        && (bare || e.is::<NotStarted>())
+    {
+        bare_start::say_and_hold(&format!("{e:#}"));
+        // (The play log gets what is said a moment after the console.)
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::process::exit(1);
     }
     result
 }
 
 /// Whether `given` (the program's name first) is a start with nothing to do but play: nothing
 /// after the name, or only the old builds' `--preload` (kept in Steam shortcuts' launch
-/// options, it otherwise stopped the start with "unexpected argument"; the game makes its
-/// pipelines as it goes, and `preload` is the command that makes them first).
+/// options, it otherwise stopped the start with "unexpected argument").
 fn starts_bare(given: &[std::ffi::OsString]) -> bool {
     match given {
         [_] => true,
@@ -402,206 +289,71 @@ fn starts_bare(given: &[std::ffi::OsString]) -> bool {
 }
 
 /// What a command line plays.
-#[cfg(any(windows, test))]
-struct Played<'a> {
-    game: &'a std::path::Path,
-    /// Nothing is asked for that only the classic way has.
-    in_both: bool,
+#[derive(Debug, PartialEq)]
+struct Played {
+    game: PathBuf,
     console: Option<Console>,
+    /// What it says that this version has no use for: what earlier ones took for the console's program.
+    unknown: Vec<&'static str>,
 }
 
-/// The game that the command line `args` plays (`run <game> --execute`, what a double click becomes, and what shortcuts and scripts give). The native
-/// program is told which console it is (`--console`, as the scripts in `docs/launchers` give it); any other option is one of the classic way, which
-/// it does not know.
-#[cfg(any(windows, test))]
-fn plays(args: &[std::ffi::OsString]) -> Option<Played<'_>> {
-    let is = |a: &std::ffi::OsString, text: &str| a == text;
-    let bare = |game: &std::ffi::OsString| !game.to_string_lossy().starts_with('-');
-    match args {
-        [_, run, a, b] if is(run, "run") && is(b, "--execute") && bare(a) => Some(Played { game: a.as_ref(), in_both: true, console: None }),
-        [_, run, a, b] if is(run, "run") && is(a, "--execute") && bare(b) => Some(Played { game: b.as_ref(), in_both: true, console: None }),
-        _ => {
-            let Cli { lang, command } = Cli::try_parse_from(args).ok()?;
-            let Command::Run { exe, unimplemented, strict, execute: true, console, stream_budget, card_budget, title_args } = command else { return None };
-            let game = args.iter().skip(1).find(|a| **a == *exe.as_os_str())?;
-            let classic = lang.is_some() || !matches!(unimplemented, Unimplemented::Trap) || strict || stream_budget.is_some() || card_budget.is_some() || !title_args.is_empty();
-            Some(Played { game: game.as_ref(), in_both: !classic, console })
-        }
+impl Command {
+    /// The game this command plays (`run <game>`, what a double click becomes, and what shortcuts and scripts give).
+    fn plays(&self) -> Option<Played> {
+        let Command::Run { exe, console, unimplemented, strict, stream_budget, card_budget, title_args, execute: _ } = self else { return None };
+        let given = [
+            (unimplemented.is_some(), "--unimplemented"),
+            (*strict, "--strict"),
+            (stream_budget.is_some(), "--stream-budget"),
+            (card_budget.is_some(), "--card-budget"),
+            (!title_args.is_empty(), "arguments for the game"),
+        ];
+        Some(Played { game: exe.clone(), console: *console, unknown: given.into_iter().filter_map(|(given, name)| given.then_some(name)).collect() })
     }
 }
 
 /// The program's work for the command line `args` (the program's name first).
-fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
+fn start(args: Vec<std::ffi::OsString>) -> Result<()> {
     // The folders picked in F1 (Tools) into the environment, and their files moved the first
     // start after a pick (`darner_core::folders`), before anything reads them or starts a thread.
     // Not for help, nor for F1's log zip, which runs beside the game and must move nothing.
     let asks_help = args.iter().skip(1).any(|a| matches!(a.to_str(), Some("-h" | "--help" | "-V" | "--version" | "help" | "zip-logs")));
     // SAFETY: no other thread yet.
     let folder_lines = if asks_help { Vec::new() } else { unsafe { darner_core::folders::apply() } };
+    let cli = Cli::parse_from(args);
+    let played = cli.command.plays();
     // A game run's console output also goes to logs\darner-play-*.log (SAFETY: no other thread yet).
-    // Every way a game run is asked for: `run` first, or after options (`darner --lang de run ...`).
-    let is_run = args.get(1).is_some_and(|a| a == "run")
-        || Cli::try_parse_from(args.iter()).is_ok_and(|cli| matches!(cli.command, Command::Run { .. }));
-    let play_log = if is_run { Some(unsafe { play_log::start() }) } else { None };
-    agility::choose();
-    // Before any device: GPU upload heaps on Windows before 11 24H2 (#1169).
-    #[cfg(windows)]
-    if !asks_help {
-        agility::ask_for_upload_heaps();
+    let play_log = played.is_some().then(|| unsafe { play_log::start() });
+    if let Some(lang) = &cli.lang {
+        // SAFETY: as above. (The game's program reads it there.)
+        unsafe { std::env::set_var(darner_core::i18n::LANGUAGE, lang) };
     }
-    // The compiled replacement shaders this exe carries, written out outside
-    // the build tree (SAFETY: still no other thread).
-    let bundled = if asks_help { None } else { unsafe { bundled_shaders::ensure() } };
     darner_core::logging::init();
     match &play_log {
         Some(Ok(log)) => println!("log            {}", log.display()),
         Some(Err(why)) => println!("log            no play log: {why}"),
         None => {}
     }
-    if let Some(line) = bundled {
-        println!("shaders        {line}");
-    }
     for line in &folder_lines {
         println!("folders        {line}");
     }
-    #[cfg(windows)]
-    if let Some(Played { game, in_both: false, .. }) = plays(&args)
-        && native::is_wanted(game)
-    {
-        println!("native         not used: started with options that only the classic way has; the game starts the classic way");
-        darner_gpu::start_notice::add(&["Classic is running: native could not start.", "The log says why, in its first lines."]);
-    }
-    #[cfg(windows)]
-    if let Some(Played { game, in_both: true, console }) = plays(&args) {
-        match native::start(game, console, play_log.as_ref().and_then(|log| log.as_deref().ok())) {
-            native::Start::Over => return Ok(()),
-            native::Start::Classic(None) => {}
-            native::Start::Classic(Some(why)) => {
-                println!("native         not used: {why}; the game starts the classic way");
-                if let Some(lines) = native::not_used(&why) {
-                    darner_gpu::start_notice::add(&lines);
-                }
-            }
-        }
-    }
-    darner_tracy::thread_name("darner-main");
-    darner_tracy::wait_for_profiler();
-    let cli = Cli::parse_from(args);
-    #[cfg(darner_profile_train)]
-    if is_run {
-        std::thread::Builder::new().name("darner-profile".into()).spawn(|| {
-            std::thread::sleep(std::time::Duration::from_secs(180));
-            match training_snapshot() {
-                Ok(()) => println!("Darner training profile saved"),
-                Err(e) => eprintln!("Darner profile error {e}"),
-            }
-        })?;
-    }
     darner_core::i18n::initialize(cli.lang.as_deref());
+    if let Some(played) = played {
+        return play(&played, play_log.and_then(Result::ok).as_deref());
+    }
     match cli.command {
+        Command::Run { .. } => unreachable!("it plays"),
         Command::Inspect {
             file,
             imports,
             exports,
         } => inspect::run(&file, imports, exports),
-        Command::Census {
-            paths,
-            strict,
-            missing,
-        } => census::run(paths, strict, missing),
         Command::LibExports { lib, list } => inspect::lib_exports(&lib, list),
         Command::ShaderInfo {
             paths,
             verbose,
             disasm,
         } => shader::run(paths, verbose || disasm, disasm),
-        Command::Translate {
-            paths,
-            validate,
-            pipelines,
-            list,
-            jobs,
-        } => {
-            // `DARNER_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped
-            // there, with the end of the title's slots that follows from it.
-            if let Some(n) = view_limit_from_env(std::env::var("DARNER_VIEW_LIMIT").ok().as_deref()) {
-                darner_hle::translate_as_host(n);
-            }
-            translate::run(paths, validate, pipelines, list, jobs.map(std::num::NonZeroUsize::get))
-        }
-        Command::Run {
-            exe,
-            unimplemented,
-            strict,
-            execute,
-            console,
-            stream_budget,
-            card_budget,
-            title_args,
-        } => {
-            // The log's first lines: which darner this is and what it runs on.
-            header::print(&run_options(unimplemented, strict, execute, console, stream_budget, card_budget, title_args.len()));
-            // Save the real executable path, then apply the mod alias before
-            // querying the driver. Loading `nvapi64.dll` can pull in a
-            // `winmm.dll` proxy beside darner.exe as its own dependency.
-            // A proxy or mod reads the process' name once, in its
-            // `DllMain`, so `DARNER_HOST_NAME` (see `host_name::apply`) has to
-            // be in place by then, or a patch gated on that name stays off.
-            #[cfg(windows)]
-            let own = nvprofile::own_path();
-            let host = execute.then(host_name::apply);
-            #[cfg(windows)]
-            let read = nvprofile::startup_heap(own);
-            #[cfg(not(windows))]
-            let read: Option<(Option<u32>, bool)> = None;
-            darner_hle::settings::shader_heap_is(read.map(|(mb, _)| mb));
-            // NVIDIA's shader heap at the driver's 512 MiB: offered once, raised as administrator.
-            if execute {
-                heap_offer::at_start(read.map(|(mb, _)| mb));
-            }
-            // NVIDIA's and AMD's files this start would use and lacks, offered once (Darner's
-            // start), before the menu's choices prepare anything from their folders.
-            if execute {
-
-                #[cfg(windows)]
-                if let Err(error) = embedded_dlss::install() {
-                    eprintln!("Embedded NVIDIA runtime setup failed: {error}");
-                }
-                sdk_offer::at_start(&exe, false);
-            }
-            // The start options chosen in the settings menu, where the
-            // environment and the command line leave them.
-            let (stream_budget, card_budget) = run::menu_choices(&exe, stream_budget, card_budget);
-            // A newer release out? Asked in the background (the menu's switches are set now).
-            if execute {
-                update_check::start();
-            }
-            // Load graphics hooks before the preloader can probe the adapter or choose
-            // a cache identity. Its separate coordinator and workers initialize them too.
-            if let Some(host) = host {
-                advisor::check(read.and_then(|(mb, same_profile)| same_profile.then_some(mb)));
-                mods::load_graphics(host);
-            }
-            // Darner's preloader, before the title (the menu's settings are in the environment
-            // now, and the preload's process inherits them).
-            if execute {
-                preload::start::before_run(&exe);
-            }
-            if execute {
-                mods::load_all(host_name::apply());
-            }
-            run::run(
-                &exe,
-                unimplemented,
-                strict,
-                execute,
-                console,
-                stream_budget,
-                card_budget,
-                &title_args,
-                bare && play_log.is_some(),
-            )
-        }
         Command::Config => show_config(),
         Command::ShaderPrints { store, out, against, kept, jobs } => {
             shader_prints::run(&store, &out, against.as_deref(), kept, jobs.map(std::num::NonZeroUsize::get))
@@ -612,11 +364,7 @@ fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
         }
         Command::ZipLogs => ziplogs::run(),
         Command::Profiles { data } => profile_pick::preview(&data),
-        Command::Preload { exe, jobs, used, all, record, beside, these, dir } => match these {
-            Some(these) => preload::child_process(&preload::child_dir(dir)?, &these),
-            None => preload::run(exe.as_deref(), jobs.map(std::num::NonZeroUsize::get), used, all, record, beside),
-        },
-        Command::ClearShaders { exe } => preload::start::clear_shaders(exe.as_deref()),
+        Command::ClearShaders { exe } => left_over::clear_shaders(exe.as_deref()),
         Command::GetDlss => sdk_offer::get_dlss(),
         Command::GetFsr => sdk_offer::get_fsr(),
         #[cfg(windows)]
@@ -633,39 +381,48 @@ fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
     }
 }
 
+/// Starts the game. `Err`: it did not, in words for the player, with where the log is.
+fn play(played: &Played, log: Option<&std::path::Path>) -> Result<()> {
+    // The log's first lines: which darner this is and what it runs on.
+    header::print(&run_options(played));
+    #[cfg(windows)]
+    let came = {
+        if let Err(error) = embedded_dlss::install() {
+            eprintln!("Embedded NVIDIA runtime setup failed: {error}");
+        }
+        native::start(&played.game, played.console, log)
+    };
+    #[cfg(not(windows))]
+    let came: Result<()> = Err(anyhow::anyhow!("the game is a Windows program: start darner.exe through Wine or Proton"));
+    came.map_err(|why| NotStarted(not_started(&format!("{why:#}"), log)).into())
+}
+
+/// The game did not start: what the player is told, in a window that stays until it is read, however the start was asked for.
+#[derive(Debug)]
+struct NotStarted(String);
+
+impl std::fmt::Display for NotStarted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NotStarted {}
+
+/// Its words.
+fn not_started(why: &str, log: Option<&std::path::Path>) -> String {
+    let mut text = darner_core::i18n::format("start.cannot", &[&why]);
+    if let Some(log) = log {
+        text += "\n";
+        text += &darner_core::i18n::format("start.cannot_log", &[&log.display()]);
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{describe_game_dir, parse_budget_mb, Cli};
+    use super::{describe_game_dir, Cli};
     use clap::Parser;
-
-    #[test]
-    fn budget_parser_accepts_positive_values_without_shift_overflow() {
-        assert_eq!(parse_budget_mb("1").unwrap(), 1);
-        assert_eq!(parse_budget_mb("1048576").unwrap(), 1_048_576);
-        assert!(parse_budget_mb("0").is_err());
-        assert!(parse_budget_mb("1048577").is_err());
-        assert!(parse_budget_mb("18446744073709551615").is_err());
-    }
-
-    #[test]
-    fn run_budgets_reject_zero_and_values_above_one_tib() {
-        for option in ["--stream-budget", "--card-budget"] {
-            for value in ["0", "1048577"] {
-                let parsed = Cli::try_parse_from(["darner", "run", "game.exe", option, value]);
-                assert!(parsed.is_err(), "{option} {value} should be rejected");
-            }
-        }
-        assert!(Cli::try_parse_from([
-            "darner",
-            "run",
-            "game.exe",
-            "--stream-budget",
-            "1048576",
-            "--card-budget",
-            "1"
-        ])
-        .is_ok());
-    }
 
     #[cfg(windows)]
     #[test]
@@ -692,40 +449,14 @@ mod tests {
     }
 }
 
-/// `darner run`'s options in words, for the log's `launch` line: the ones
-/// given, without the title's path or its arguments' text.
-fn run_options(
-    unimplemented: Unimplemented,
-    strict: bool,
-    execute: bool,
-    console: Option<Console>,
-    stream_budget: Option<u64>,
-    card_budget: Option<u64>,
-    title_args: usize,
-) -> String {
-    let mut options = Vec::new();
-    match console {
-        Some(Console::SeriesX) => options.push("--console series-x".to_owned()),
-        Some(Console::SeriesS) => options.push("--console series-s".to_owned()),
-        None => options.push("no --console (the settings menu's choice, else Series X)".to_owned()),
-    }
-    if execute {
-        options.push("--execute".to_owned());
-    }
-    if strict {
-        options.push("--strict".to_owned());
-    }
-    if matches!(unimplemented, Unimplemented::Zero) {
-        options.push("--unimplemented zero".to_owned());
-    }
-    if let Some(mb) = stream_budget {
-        options.push(format!("--stream-budget {mb}"));
-    }
-    if let Some(mb) = card_budget {
-        options.push(format!("--card-budget {mb}"));
-    }
-    if title_args > 0 {
-        options.push(format!("{title_args} arguments for the title"));
+/// `darner run`'s options in words, for the log's `launch` line, without the title's path.
+fn run_options(played: &Played) -> String {
+    let mut options = vec![match played.console {
+        Some(console) => format!("--console {}", console.name()),
+        None => "no --console (the settings menu's choice, else Series X)".to_owned(),
+    }];
+    if !played.unknown.is_empty() {
+        options.push(format!("(no use for {} any more)", played.unknown.join(", ")));
     }
     options.join(" ")
 }
@@ -733,14 +464,9 @@ fn run_options(
 #[cfg(test)]
 #[test]
 fn run_options_are_said_without_the_titles_path() {
-    assert_eq!(
-        run_options(Unimplemented::Trap, false, true, Some(Console::SeriesS), None, Some(6144), 0),
-        "--console series-s --execute --card-budget 6144"
-    );
-    assert_eq!(
-        run_options(Unimplemented::Zero, true, false, None, Some(2500), None, 2),
-        "no --console (the settings menu's choice, else Series X) --strict --unimplemented zero --stream-budget 2500 2 arguments for the title"
-    );
+    let of = |console, unknown| run_options(&Played { game: "game.exe".into(), console, unknown });
+    assert_eq!(of(Some(Console::SeriesS), vec![]), "--console series-s");
+    assert_eq!(of(None, vec!["--strict", "--card-budget"]), "no --console (the settings menu's choice, else Series X) (no use for --strict, --card-budget any more)");
 }
 
 fn describe_game_dir(path: Option<&std::path::Path>) -> String {
@@ -772,58 +498,42 @@ fn show_config() -> Result<()> {
 #[cfg(test)]
 #[test]
 fn a_shortcut_with_the_game_s_path_plays_as_a_double_click_does() {
-    let of = |a: &[&str]| {
-        let args: Vec<std::ffi::OsString> = a.iter().map(std::ffi::OsString::from).collect();
-        plays(&args).map(|p| (p.game.to_string_lossy().into_owned(), p.in_both, p.console.map(Console::name)))
-    };
-    let game = |in_both| Some((r"D:\Games\game.exe".to_owned(), in_both, None));
-    let on = |console| Some((r"D:\Games\game.exe".to_owned(), true, Some(console)));
+    let of = |a: &[&str]| Cli::try_parse_from(a).ok()?.command.plays();
+    let on = |console, unknown| Some(Played { game: r"D:\Games\game.exe".into(), console, unknown });
     // (What `bare_start::play_args` makes of a double click, too.)
-    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe", "--execute"]), game(true));
-    assert_eq!(of(&["darner", "run", "--execute", r"D:\Games\game.exe"]), game(true));
-    // The scripts that say which console it is play the same way.
-    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe", "--console", "series-s", "--execute"]), on("series-s"));
-    assert_eq!(of(&["darner", "run", "--execute", "--console=series-x", r"D:\Games\game.exe"]), on("series-x"));
-    // What only the classic way has.
-    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe", "--execute", "--strict"]), game(false));
-    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe", "--execute", "--card-budget", "6144"]), game(false));
-    assert_eq!(of(&["darner", "--lang", "de", "run", r"D:\Games\game.exe", "--execute"]), game(false));
-    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe", "--execute", "--", "-x"]), game(false));
+    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe", "--execute"]), on(None, vec![]));
+    assert_eq!(of(&["darner", "run", "--execute", r"D:\Games\game.exe"]), on(None, vec![]));
+    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe"]), on(None, vec![]));
+    // The scripts that say which console it is, and a language.
+    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe", "--console", "series-s", "--execute"]), on(Some(Console::SeriesS), vec![]));
+    assert_eq!(of(&["darner", "run", "--execute", "--console=series-x", r"D:\Games\game.exe"]), on(Some(Console::SeriesX), vec![]));
+    assert_eq!(of(&["darner", "--lang", "de", "run", r"D:\Games\game.exe", "--execute"]), on(None, vec![]));
+    // What earlier versions took stops nobody's shortcut.
+    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe", "--execute", "--strict", "--unimplemented", "zero"]), on(None, vec!["--unimplemented", "--strict"]));
+    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe", "--stream-budget", "9", "--card-budget", "6144"]), on(None, vec!["--stream-budget", "--card-budget"]));
+    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe", "--execute", "--", "-x"]), on(None, vec!["arguments for the game"]));
     // These do not play.
-    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe"]), None);
-    assert_eq!(of(&["darner", "preload", "game.exe"]), None);
+    assert_eq!(of(&["darner", "clear-shaders", "game.exe"]), None);
     assert_eq!(of(&["darner", "run", "--execute", "--help"]), None);
     assert_eq!(of(&["darner"]), None);
 }
 
 #[cfg(test)]
 #[test]
-fn preload_takes_a_scope_and_hides_its_child_arguments() {
-    assert!(Cli::try_parse_from(["darner", "preload"]).is_ok());
+fn a_double_click_and_an_old_steam_shortcut_play() {
     let os = |a: &[&str]| a.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
     assert!(starts_bare(&os(&["darner"])), "a double click");
     assert!(starts_bare(&os(&["darner", "--preload"])), "an old Steam shortcut");
-    assert!(!starts_bare(&os(&["darner", "preload"])), "the command");
+    assert!(!starts_bare(&os(&["darner", "config"])), "a command");
     assert!(!starts_bare(&os(&["darner", "--preload", "x"])));
-    assert!(Cli::try_parse_from(["darner", "preload", "game.exe", "--all", "--jobs", "4"]).is_ok());
-    assert!(Cli::try_parse_from(["darner", "preload", "--used", "--all"]).is_err());
-    assert!(Cli::try_parse_from(["darner", "preload", "--jobs", "0"]).is_err());
-    assert!(Cli::try_parse_from(["darner", "preload", "--dir", "d", "--these", "1,2"]).is_ok());
-    // A child needs both, and is no whole preload.
-    assert!(Cli::try_parse_from(["darner", "preload", "--these", "1,2"]).is_err());
-    assert!(Cli::try_parse_from(["darner", "preload", "--dir", "d"]).is_err());
-    assert!(Cli::try_parse_from(["darner", "preload", "game.exe", "--dir", "d", "--these", "1"]).is_err());
-    assert!(Cli::try_parse_from(["darner", "clear-shaders"]).is_ok());
-    assert!(Cli::try_parse_from(["darner", "clear-shaders", "game.exe"]).is_ok());
 }
 
 #[cfg(test)]
 #[test]
-fn translate_requires_a_positive_worker_count() {
-    let zero = Cli::try_parse_from(["darner", "translate", "--jobs", "0"]);
-    assert_eq!(zero.err().unwrap().kind(), clap::error::ErrorKind::ValueValidation);
-    assert!(Cli::try_parse_from(["darner", "translate", "--jobs", "1"]).is_ok());
-    assert!(Cli::try_parse_from(["darner", "translate"]).is_ok());
+fn a_game_that_does_not_start_says_why_and_where_the_log_is() {
+    let text = not_started("this card lacks mesh shaders", Some(std::path::Path::new("logs/play.log")));
+    assert!(text.contains("this card lacks mesh shaders") && text.contains("logs/play.log") && text.lines().count() == 2, "{text}");
+    assert_eq!(not_started("x", None).lines().count(), 1);
 }
 
 /// Paths given on the command line, or the game directory (`DARNER_GAME_DIR`).
@@ -849,28 +559,4 @@ fn scans_report_a_missing_root_even_when_another_exists() {
     assert!(default_paths(vec![file.clone()]).is_ok());
     let err = default_paths(vec![file, missing.clone()]).unwrap_err();
     assert!(err.to_string().contains(&*missing.to_string_lossy()));
-}
-
-/// Parses the diagnostic null-slot override. Trim shell-added whitespace, as other DARNER switches do.
-fn view_limit_from_env(value: Option<&str>) -> Option<u32> {
-    value.and_then(|value| value.trim().parse().ok())
-}
-
-#[cfg(test)]
-mod view_limit_tests {
-    use super::view_limit_from_env;
-
-    #[test]
-    fn view_limit_accepts_shell_whitespace() {
-        assert_eq!(view_limit_from_env(Some(" 1024 ")), Some(1024));
-        assert_eq!(view_limit_from_env(Some("1024 ")), Some(1024));
-        assert_eq!(view_limit_from_env(Some("\t1024\n")), Some(1024));
-    }
-
-    #[test]
-    fn view_limit_ignores_missing_or_invalid_values() {
-        for value in [None, Some(""), Some("   "), Some("abc"), Some("4294967296")] {
-            assert_eq!(view_limit_from_env(value), None, "{value:?}");
-        }
-    }
 }

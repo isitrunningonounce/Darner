@@ -15,6 +15,11 @@ path = "src/main.rs"
 blake3.workspace = true
 darner-archive.workspace = true
 darner-shader.workspace = true
+# Our own programs are kept deflated (`build.rs`).
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+
+[build-dependencies]
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 
 [lints]
 workspace = true

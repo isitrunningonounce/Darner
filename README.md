@@ -1,6 +1,6 @@
 # Darner
 
-Darner runs an Xbox Series title natively on Windows from files you supply: the title's own x86-64 code runs on the PC, and the console's system and graphics are provided by Darner.
+Darner makes a Windows program from an Xbox Series title, on your PC, from files you supply: the title's own x86-64 code and shaders become PC ones, and what the console's system did is done by Windows and Darner.
 
 **This repository contains no game files, code or assets.** You need your own copy of the game. Darner is not affiliated with or endorsed by the game's developer or publisher.
 
@@ -37,11 +37,10 @@ cargo build --release -p darner
 
 ### Running a source build in place
 
-`cargo build --release -p darner` makes `target\release\darner.exe` and compiles the replacement shaders into `target\shader-replace\`, which `target\release\darner.exe` finds on its own. The other runtime files are redistributable SDK files that are not in this repository. Releases are a single `darner.exe` (there is no package with a `bin\` folder): the release exe carries the D3D12 runtime and writes it to `D3D12\` beside itself on its first start, and offers NVIDIA's and AMD's files (`darner get-dlss`, `darner get-fsr`) when they are missing. The easiest way to give a source build all of them is to run a release `darner.exe` once in a folder, then put the source build's `darner.exe` in that folder. To run `target\release\darner.exe` where it was built, give it each piece:
+`cargo build --release -p darner` makes `target\release\darner.exe`. The other runtime files are redistributable SDK files that are not in this repository. Releases are a single `darner.exe` (there is no package with a `bin\` folder): the release exe carries the D3D12 runtime and writes it to `D3D12\` beside itself on its first start, and offers NVIDIA's and AMD's files (`darner get-dlss`, `darner get-fsr`) when they are missing. The easiest way to give a source build all of them is to run a release `darner.exe` once in a folder, then put the source build's `darner.exe` in that folder. To run `target\release\darner.exe` where it was built, give it each piece:
 
 | Runtime piece | Where `darner.exe` looks | For `target\release\darner.exe` |
 |---|---|---|
-| Replacement shaders | `DARNER_SHADER_REPLACE`, else in a build tree its `target\shader-replace`, else the set the exe carries (a `shader-replace\` folder beside a release `darner.exe` is not used) | Nothing to do: `target\release\darner.exe` finds `target\shader-replace` on its own (#1897). With a custom `CARGO_TARGET_DIR`, set `DARNER_SHADER_REPLACE` to that folder's `shader-replace`. Do not point it at `shaders\replace\`: those are the HLSL sources, and every file there is refused. |
 | Agility SDK (D3D12 runtime) | `D3D12\D3D12Core.dll` beside `darner.exe` | Copy the `D3D12\` folder a release `darner.exe` wrote beside itself to `target\release\D3D12\`, or take `D3D12Core.dll` and `d3d12SDKLayers.dll` from `build\native\bin\x64\` of the NuGet package [`Microsoft.Direct3D.D3D12` 1.620.2](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2) (the version `apps/darner/src/agility.rs` asks for). Without it, darner runs on Windows' own D3D12 runtime, logs `D3D12 runtime: asking Windows for SDK version ... (no D3D12\D3D12Core.dll beside darner.exe)`, byte-offset buffer views are off, and DLSS 5 is refused (F1 says the D3D12 folder is missing). |
 | DLSS | `DARNER_DLSS_PATH`, else `dlss\` beside `darner.exe` | Run `darner get-dlss` (it fetches NVIDIA's files), or copy a `dlss\` folder you already have to `target\release\dlss\`, or set `DARNER_DLSS_PATH` to it. For `DARNER_RR=1` (Ray Reconstruction), keep `nvngx_dlssd.dll` in the same folder (`darner get-dlss` fetches it); note that `DARNER_RR=1` disables the title's reflection denoisers at startup, so any frame that falls back to DLSS Super Resolution has undenoised reflections. |
 | FSR | `DARNER_FSR_PATH`, else `fsr\` beside `darner.exe` | Run `darner get-fsr` (it fetches AMD's files), or copy an `fsr\` folder you already have to `target\release\fsr\`, or set `DARNER_FSR_PATH` to it. With neither, FSR is unavailable. |

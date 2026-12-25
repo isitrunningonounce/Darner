@@ -415,7 +415,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         &[
             ("look.section.menu", &["*see", "*text", "+menu_layout", "+menu_graphs"]),
             ("look.section.folders", &["*home_folder", "*cache_folder", "*zip_logs"]),
-            ("look.section.shaders", &["+preload_workers", "+engine"]),
+            ("look.section.shaders", &["+preload_workers"]),
         ],
     ),
     // Darner's last tab (`super::advanced`), its rows in Darner's order.
@@ -1166,9 +1166,7 @@ fn tabs(s: &State) -> Vec<Tab> {
                         "picture_preset"|"graphics_preset"|"aspect_ratio"|"ray_tracing"|"ray_reconstruction"|"sharpener"|"shadow_lift"
                         // The menu's own layout: never only in Expert, or a column with its
                         // switch out of reach leaves no way back (anth_iv, 12-17).
-                        |"menu_layout"|"menu_graphs"
-                        // Which way the title starts: the way back from one that does not work here.
-                        |"engine"),
+                        |"menu_layout"|"menu_graphs"),
                     Item::Neural(_)=>true,
                     Item::Heap=>false,
                     _=>true,
@@ -4721,17 +4719,6 @@ mod tests {
         act_on(&mut s, BACK);
         assert_eq!(view(&s).shortcut, Some(dmenu::Hit::Bar(BarSpot::SaveMore)));
         assert!(!s.menu.look.footer_menu);
-    }
-
-    /// The way back to the console's program is on a page without Expert mode and without a search.
-    #[test]
-    fn how_the_title_starts_is_shown_without_expert() {
-        let mut s = state();
-        s.menu.look.expert = false;
-        let shown = tabs(&s).iter().filter(|t| t.name == "look.tab.advanced").flat_map(rows).any(
-            |i| matches!(i, Item::Start(n) if super::super::extra::STARTS[n].key == "engine"),
-        );
-        assert!(shown);
     }
 
     #[test]

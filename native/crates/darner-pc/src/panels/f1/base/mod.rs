@@ -13,7 +13,6 @@ pub(crate) use crate::player::{profiles, save_share};
 pub(crate) use crate::trainer;
 
 pub(crate) mod bindings;
-pub(crate) mod engine;
 pub(crate) mod folders;
 pub(crate) mod live;
 pub(crate) mod mouse;

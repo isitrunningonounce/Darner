@@ -1,61 +1,44 @@
-//! The window shown while a start preloads the shaders (`preload::start`): what step it is
-//! at, how far, about how long it still takes, and two buttons: play now (the preload stops,
-//! what it made is kept, and the next preload goes on from there) or quit (nothing starts).
-//! A box, "Start the game when the preload is done", is checked by default (the window closes
-//! when the preload ends and the game starts, as before); unchecked, the window stays at 100 %
-//! saying "Done" until Play now or Quit. The choice is kept for this run only, as the presets are.
+//! The window shown while a start makes what the game needs (`native::making`, `native::prepare`): what step it is at, how far, about how long it
+//! still takes, and its buttons: play now, where the game can begin with what is made (the work stops, what it made is kept, and the rest goes on
+//! later), and quit (nothing starts; the next start goes on from there).
+//! A box, "Start the game when the preload is done", is checked by default (the window closes when the work ends and the game starts); unchecked, the
+//! window stays at 100 % saying "Done" until Play now or Quit. The choice is kept for this run only.
 //!
-//! The work is `darner preload <exe> <scope> --record` in a process of its own, as before;
-//! this reads the lines it prints (they still go to the console too, when there is one) and
-//! shows them as a bar. The preload has two steps (`preload.rs`): the shaders translated into
-//! the shader cache, then the pipelines made in processes of their own.
+//! The work is a process of its own (`darner native-...`); this reads the [`step_line`]s it prints (they still go to the console too, when there is
+//! one) and shows them as a bar.
 //!
-//! The window says what the preload is doing as well as how far: the time in the step, and a
-//! note when the count of pipelines has stood still for a minute (a large pipeline, not a
-//! hang: the preload's own watchdog ends a process that says nothing for three). The
-//! preload's lines, printed and logged, are also written to
-//! `<Darner folder>\logs\darner-preload-<time>-<pid>.log`, which a player can attach to a report.
+//! The window says what is done as well as how far: the time in the step, and a note when the count of pipelines has stood still for a minute (a large
+//! pipeline, not a hang). The lines, printed and logged, are also written to `<Darner folder>\logs\darner-preload-<time>-<pid>.log`, which a player can
+//! attach to a report.
 //!
-//! Drawn by hand with GDI in the colours, face and shapes of the F10 settings menu (`dmenu.rs`),
-//! so it needs no manifest and no common
-//! controls. It follows Windows' light or dark app theme, as the game window's title bar does
-//! (`darner_hle::modules::theme`): chosen when it opens, changed live when the system changes it.
-//! The F10 menu has only the dark look; the light one keeps the two accents.
+//! Drawn by hand with GDI in the colours, face and shapes of the settings menu, so it needs no manifest and no common controls. It follows Windows'
+//! light or dark app theme (`theme`): chosen when it opens, changed live when the system changes it.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use darner_core::i18n::{format as tr_format, text as tr};
-
-use crate::preload_gate::{self, Control};
 
 /// What the window says of the work it shows, and which of its controls that work has.
 pub(crate) struct Look {
     pub(crate) title: &'static str,
     pub(crate) about: &'static str,
-    /// The button that stops the work and starts the game, and the line that explains it.
-    pub(crate) play: &'static str,
-    pub(crate) play_about: &'static str,
+    /// The button that stops the work and starts the game, where the game can begin without the rest.
+    pub(crate) play: Option<&'static str>,
+    /// What becomes of what is made when the work is stopped.
+    pub(crate) kept: &'static str,
     /// The box "Start the game when the preload is done".
     pub(crate) check: bool,
-    /// The load presets and the pause.
-    pub(crate) controls: bool,
 }
 
-/// The preload's.
-static PRELOAD: Look = Look {
-    title: "preload.title",
-    about: "preload.description",
-    play: "preload.play_now",
-    play_about: "preload.play_now_description",
-    check: true,
-    controls: true,
-};
-static LOOK: Mutex<&'static Look> = Mutex::new(&PRELOAD);
+/// The game's pipelines.
+pub(crate) static PREPARING: Look =
+    Look { title: "preload.title", about: "preload.description", play: Some("preload.play_now"), kept: "native.prepare.play_about", check: true };
+static LOOK: Mutex<&'static Look> = Mutex::new(&PREPARING);
 
 fn look() -> &'static Look {
     *lock(&LOOK)
@@ -70,17 +53,6 @@ pub(crate) enum Outcome {
     /// The window was closed or "Quit" pressed: nothing is started.
     Quit,
 }
-
-/// The steps of a preload, as the window names them.
-const STEPS: [&str; 2] = ["preload.step.translate", "preload.step.build"];
-
-/// What the preload prints, `preload.rs`: before step 1, its progress, its end, and step 2's.
-const SCOPE_LINE: &str = "Pipelines to preload: ";
-const TRANSLATING: &str = "translating shaders: ";
-const TRANSLATED: &str = " shaders translated in ";
-const LISTED: &str = " pipelines listed, ";
-const MAKING: &str = "making pipelines: ";
-const DONE_LINE: &str = "preload done in ";
 
 /// What the preload is doing, from the last line that said.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -104,7 +76,7 @@ const PACE_SHARE: u64 = 20;
 
 #[derive(Clone)]
 struct Progress {
-    /// 0 before the first line, then 1 or 2 ([`STEPS`]).
+    /// 0 before the first line.
     step: usize,
     done: u64,
     total: u64,
@@ -116,13 +88,13 @@ struct Progress {
     /// When the count last changed.
     changed: Option<Instant>,
     activity: Activity,
-    /// The preload's last line (`preload done in`) was seen.
+    /// The work's last line ([`STEPS_DONE`]) was seen.
     finished: bool,
-    /// Other work than the preload's says its own steps ([`step_line`]).
+    /// What the step is, as the work says it ([`step_line`]).
     named: Option<Named>,
 }
 
-/// A step of other work than the preload's: of how many, what it is called, and what is counted where that is not what the bar goes by.
+/// A step: of how many, what it is called, and what is counted where that is not what the bar goes by.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Named {
     steps: usize,
@@ -138,19 +110,12 @@ impl Progress {
 static PROGRESS: Mutex<Progress> = Mutex::new(Progress::NEW);
 /// The log file of this preload, for the window.
 static LOG_PATH: Mutex<String> = Mutex::new(String::new());
-/// `DARNER_PRELOAD_RESUME`: what the last preload left (the window says so), empty when nothing.
-static RESUME: Mutex<String> = Mutex::new(String::new());
 /// The preload's process ended by itself.
 static ENDED: AtomicBool = AtomicBool::new(false);
 /// 0: nothing chosen; 1: play now; 2: quit.
 static CHOICE: AtomicU8 = AtomicU8::new(0);
-/// The button under the pointer: 0 none, 1 play now, 2 quit, 3 to 6 the presets, 7 pause.
+/// The button under the pointer: 0 none, 1 play now, 2 quit, 8 the box.
 static HOVER: AtomicU8 = AtomicU8::new(0);
-/// The preload's controls (off with `DARNER_PRELOAD_CONTROLS=0`): the pipe to its stdin, the load
-/// asked for in percent, and whether it is paused. Only the window changes them.
-static CONTROL: Mutex<Option<ChildStdin>> = Mutex::new(None);
-static LOAD: AtomicUsize = AtomicUsize::new(100);
-static PAUSED: AtomicBool = AtomicBool::new(false);
 /// The window's box "Start the game when the preload is done". Checked is what a start did
 /// before the box existed (the window closed when the preload ended and the game started), so
 /// that is the default; the choice is kept for this run only, as the presets are.
@@ -185,44 +150,8 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Tells the preload (one line on its stdin). A preload that is gone is not an error here.
-fn send(control: Control) {
-    if let Some(pipe) = lock(&CONTROL).as_mut() {
-        let _ = writeln!(pipe, "{}", control.line()).and_then(|()| pipe.flush());
-    }
-}
-
-/// A preset button or the pause button was pressed.
-fn control(what: Control) {
-    match what {
-        Control::Limit(p) => LOAD.store(p, Ordering::Relaxed),
-        Control::Pause => PAUSED.store(true, Ordering::Relaxed),
-        Control::Go => PAUSED.store(false, Ordering::Relaxed),
-    }
-    send(what);
-}
-
 fn progress() -> Progress {
     lock(&PROGRESS).clone()
-}
-
-/// `<done> of <total>` at the start of `text`.
-fn count_of(text: &str) -> Option<(u64, u64)> {
-    let (done, rest) = text.split_once(" of ")?;
-    let total: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    Some((done.trim().parse().ok()?, total.parse().ok()?))
-}
-
-/// The number right before `word` in `line`.
-fn number_before(line: &str, word: &str) -> Option<u64> {
-    let before = &line[..line.find(word)?];
-    let digits: String = before.trim_end().chars().rev().take_while(char::is_ascii_digit).collect();
-    digits.chars().rev().collect::<String>().parse().ok()
-}
-
-/// The number `line` starts with.
-fn leading_number(line: &str) -> Option<u64> {
-    line.split(' ').next()?.parse().ok()
 }
 
 /// The preload is at `step` with `done` of `total`.
@@ -232,7 +161,6 @@ fn at(step: usize, done: u64, total: u64, p: &mut Progress) {
         p.pace = [None; 2];
         p.step_since = Some(now);
         p.changed = Some(now);
-        p.activity = if step == 2 { Activity::Building } else { Activity::None };
     }
     if done > 0 {
         match p.pace {
@@ -247,7 +175,7 @@ fn at(step: usize, done: u64, total: u64, p: &mut Progress) {
     (p.step, p.done, p.total) = (step, done, total);
 }
 
-/// The steps other work than the preload's may name.
+/// The steps the work may name.
 const LABELS: [&str; 2] = ["native.step.programs", "preload.step.build"];
 const STEP: &str = "step ";
 /// Its last line, and the one that says why it stopped.
@@ -260,7 +188,7 @@ pub(crate) fn why() -> Option<String> {
     lock(&WHY).clone()
 }
 
-/// The line that says how far other work than the preload's is: step `step` of `steps`, called `label` (one of [`LABELS`]), `done` of `total` by
+/// The line that says how far the work is: step `step` of `steps`, called `label` (one of [`LABELS`]), `done` of `total` by
 /// what it costs, and the pipelines made of those there are, where it makes some.
 pub(crate) fn step_line(step: usize, steps: usize, label: &str, (done, total): (u64, u64), pipelines: Option<(u64, u64)>) -> String {
     let counted = pipelines.map_or(String::new(), |(made, of)| format!(" {made} {of}"));
@@ -282,8 +210,7 @@ fn read_step(text: &str, p: &mut Progress) -> Option<()> {
     Some(())
 }
 
-/// What a line the preload printed says of its progress (`preload.rs` `run`, `Progress::line`
-/// and `make_pipelines`); any other line changes nothing.
+/// What a line of the work says of its progress; any other line changes nothing.
 fn note(line: &str, p: &mut Progress) {
     let line = line.trim_end();
     if let Some(step) = line.strip_prefix(STEP) {
@@ -292,40 +219,7 @@ fn note(line: &str, p: &mut Progress) {
         *lock(&WHY) = Some(why.to_owned());
     } else if line == STEPS_DONE {
         p.finished = true;
-    } else if line.starts_with(SCOPE_LINE) {
-        // Step 1 begins; its total comes with its first count.
-        if p.step == 0 {
-            at(1, 0, 0, p);
-        }
-    } else if let Some((done, total)) = line.strip_prefix(TRANSLATING).and_then(count_of) {
-        at(1, done, total, p);
-    } else if line.contains(TRANSLATED) {
-        // The end of step 1: `<total> shaders translated in <s> s (<n> do not translate)`.
-        let total = leading_number(line).unwrap_or(p.total);
-        at(1, total, total, p);
-    } else if line.contains(LISTED) {
-        // `... ; <n> to make, <jobs> processes`: step 2 and its total.
-        at(2, 0, number_before(line, " to make").unwrap_or(0), p);
-    } else if let Some((done, total)) = line.strip_prefix(MAKING).and_then(count_of) {
-        at(2, done, total, p);
-    } else if line.starts_with(DONE_LINE) {
-        p.finished = true;
     }
-}
-
-/// Where the preload stands now, as the record `DARNER_PRELOAD_RESUME` keeps (`preload_resume`).
-pub(crate) fn partial() -> crate::preload_resume::Partial {
-    let p = progress();
-    crate::preload_resume::Partial { step: p.step as u8, done: p.done, total: p.total, finished: p.finished }
-}
-
-/// What the window says of an earlier preload that stopped: "resuming: 63,000 pipelines were left".
-pub(crate) fn set_resume(left: Option<crate::preload_resume::Left>) {
-    let text = match left {
-        Some(l) => tr_format(if l.files { "preload.resume_shaders" } else { "preload.resume_pipelines" }, &[&grouped(l.count)]),
-        None => tr("preload.resume").to_owned(),
-    };
-    *lock(&RESUME) = text;
 }
 
 /// `n` with a comma every three digits.
@@ -378,34 +272,24 @@ fn activity_line(p: &Progress, now: Instant) -> Option<String> {
 /// The lines of the window for `p`: the step with the time in it, the count under the bar,
 /// and what it is doing.
 fn lines(p: &Progress, now: Instant) -> (String, String, String) {
-    if p.finished && p.named.is_some() {
+    if p.finished {
         return (tr("preload.done").to_owned(), "100 %".to_owned(), String::new());
     }
-    if p.finished {
-        // Made: the step line says so, and nothing is going on any more.
-        let count = if p.total > 0 { tr_format("preload.progress.count", &[&grouped(p.total), &grouped(p.total), &tr(if p.step == 1 { "preload.progress.shaders" } else { "preload.progress.pipelines" }), &100]) } else { String::new() };
-        return (tr("preload.done").to_owned(), count, String::new());
-    }
     let activity = activity_line(p, now).unwrap_or_default();
-    if p.step == 0 {
+    let Some(named) = p.named else {
         return (tr("preload.progress.starting").to_owned(), tr("preload.progress.reading_cache").to_owned(), activity);
-    }
-    let (steps, label) = p.named.map_or_else(|| (STEPS.len(), STEPS[p.step - 1]), |n| (n.steps, n.label));
-    let mut step = tr_format("preload.progress.step", &[&p.step, &steps, &tr(label)]);
+    };
+    let mut step = tr_format("preload.progress.step", &[&p.step, &named.steps, &tr(named.label)]);
     if let Some(began) = p.step_since {
         step = tr_format("preload.progress.step_time", &[&step, &clock(now.duration_since(began).as_secs())]);
     }
     if p.total == 0 {
         return (step, tr("preload.progress.counting").to_owned(), activity);
     }
-    let what = if p.step == 1 { "preload.progress.shaders" } else { "preload.progress.pipelines" };
     let part = p.done.min(p.total) * 100 / p.total;
-    let mut count = match p.named {
-        None => tr_format("preload.progress.count", &[&grouped(p.done), &grouped(p.total), &tr(what), &part]),
-        Some(Named { pipelines: Some((made, of)), .. }) => {
-            tr_format("preload.progress.count", &[&grouped(made), &grouped(of), &tr("preload.progress.pipelines"), &part])
-        }
-        Some(_) => format!("{part} %"),
+    let mut count = match named.pipelines {
+        Some((made, of)) => tr_format("preload.progress.count", &[&grouped(made), &grouped(of), &tr("preload.progress.pipelines"), &part]),
+        None => format!("{part} %"),
     };
     if let Some(left) = time_left(p, now) {
         count.push_str("  ");
@@ -472,15 +356,8 @@ fn read_lines(from: impl std::io::Read, file: Option<&Mutex<std::fs::File>>, mut
     }
 }
 
-/// Runs `darner preload <exe> <scope> --record` with `program` and shows its window until it
-/// ends or the player chooses. Without a window (none could be made) it runs to its end.
-pub(crate) fn run(program: &Path, exe: &Path, scope: &str) -> Outcome {
-    let mut command = Command::new(program);
-    command.arg("preload").arg(exe).arg(scope).arg("--record");
-    show(command, &PRELOAD)
-}
-
-/// The same for any process that prints the preload's lines or [`step_line`]s.
+/// Runs a process that prints [`step_line`]s and shows its window until it ends or the player chooses. Without a window (none could be made) it runs to
+/// its end.
 pub(crate) fn show(mut command: Command, look: &'static Look) -> Outcome {
     *lock(&LOOK) = look;
     *lock(&WHY) = None;
@@ -489,13 +366,9 @@ pub(crate) fn show(mut command: Command, look: &'static Look) -> Outcome {
     CHOICE.store(0, Ordering::Relaxed);
     HOVER.store(0, Ordering::Relaxed);
     START_WHEN_DONE.store(true, Ordering::Relaxed);
-    let controls = look.controls && preload_gate::enabled();
-    LOAD.store(preload_gate::start_percent(), Ordering::Relaxed);
-    PAUSED.store(false, Ordering::Relaxed);
     let log = log_path();
     *lock(&LOG_PATH) = log.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
-    // The window's buttons write their lines here; without the controls the preload reads nothing.
-    command.stdin(if controls { Stdio::piped() } else { Stdio::null() });
+    command.stdin(Stdio::null());
     {
         use std::os::windows::process::CommandExt;
         use windows_sys::Win32::System::Console::GetConsoleWindow;
@@ -516,7 +389,6 @@ pub(crate) fn show(mut command: Command, look: &'static Look) -> Outcome {
         Ok(child) => child,
         Err(e) => return Outcome::Finished(Err(e)),
     };
-    *lock(&CONTROL) = child.stdin.take();
     let file = log
         .as_ref()
         .and_then(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).ok())
@@ -552,7 +424,6 @@ pub(crate) fn show(mut command: Command, look: &'static Look) -> Outcome {
             .stderr(Stdio::null())
             .status();
     }
-    *lock(&CONTROL) = None;
     let status = child.wait();
     if let Some(reader) = reader {
         let _ = reader.join();
@@ -571,8 +442,7 @@ pub(crate) fn show(mut command: Command, look: &'static Look) -> Outcome {
 }
 
 mod window {
-    use super::{CHOICE, ENDED, HOVER, LOAD, Ordering, PAUSED, Progress, START_WHEN_DONE, control, lines, look, preload_gate, progress, stays_open};
-    use crate::preload_gate::Control;
+    use super::{CHOICE, ENDED, HOVER, Ordering, Progress, START_WHEN_DONE, lines, look, progress, stays_open};
     use std::time::Instant;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, SIZE as SIZE_T, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
@@ -623,16 +493,14 @@ mod window {
         }
     }
 
-    /// Play now's and Quit's places (96 dpi; left, top, right, bottom), each as wide as its label
-    /// and [`PAD`] either side, right-aligned. Lowered by the controls' height when they show.
-    fn buttons() -> ([i32; 4], [i32; 4]) {
+    /// Play now's (where there is one) and Quit's places (96 dpi; left, top, right, bottom), each as wide as its label and [`PAD`] either side,
+    /// right-aligned.
+    fn buttons() -> (Option<[i32; 4]>, [i32; 4]) {
         let wide_of = |key: &str| label_width(&super::tr(key).to_uppercase(), BIG, true, 1) + 2 * PAD;
-        let play_w = wide_of(look().play);
-        let quit_w = wide_of("preload.quit");
         let right = SIZE.0 - MARGIN;
-        let play = [right - play_w, ROW[0] + extra(), right, ROW[1] + extra()];
-        let quit = [play[0] - GAP - quit_w, play[1], play[0] - GAP, play[3]];
-        (play, quit)
+        let play = look().play.map(|label| [right - wide_of(label), ROW[0], right, ROW[1]]);
+        let right = play.map_or(right, |play| play[0] - GAP);
+        (play, [right - wide_of("preload.quit"), ROW[0], right, ROW[1]])
     }
 
     /// The "start the game when the preload is done" box and the row it can be clicked in (up to
@@ -642,22 +510,6 @@ mod window {
         let mid = (quit[1] + quit[3]) / 2;
         let boxed = [MARGIN, mid - BOX / 2, MARGIN + BOX, mid + BOX / 2];
         (boxed, [MARGIN, quit[1], quit[0] - GAP, quit[3]])
-    }
-    /// With the controls (off with `DARNER_PRELOAD_CONTROLS=0`) the window is this much taller: a line
-    /// with the load and a row of buttons above Play now and Quit.
-    const CONTROLS_HEIGHT: i32 = 52;
-    /// The load presets in percent, left to right (the last is "no limit").
-    const PRESETS: [usize; 4] = [10, 50, 80, 100];
-    /// The pause button, at the right of the preset row.
-    const PAUSE: [i32; 4] = [SIZE.0 - MARGIN - 120, 246, SIZE.0 - MARGIN, 270];
-    /// Preset `i`'s button.
-    fn preset(i: usize) -> [i32; 4] {
-        let left = MARGIN + 64 * i as i32;
-        [left, 246, left + 56, 270]
-    }
-    /// What is added to the window's height and to the two buttons' place.
-    fn extra() -> i32 {
-        if look().controls && preload_gate::enabled() { CONTROLS_HEIGHT } else { 0 }
     }
     const DT_LEFT: u32 = 0x0;
     const DT_CENTER: u32 = 0x1;
@@ -783,36 +635,18 @@ mod window {
         RECT { left: scaled(at[0]), top: scaled(at[1]), right: scaled(at[2]), bottom: scaled(at[3]) }
     }
 
-    /// The button at a point of the client area (pixels): 1 play now, 2 quit, 3 to 6 the load
-    /// presets, 7 pause or resume, 8 the "start the game when done" box, 0 none.
+    /// The button at a point of the client area (pixels): 1 play now, 2 quit, 8 the "start the game when done" box, 0 none.
     fn button_at(x: i32, y: i32) -> u8 {
         let inside = |r: RECT| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
         let (play, quit) = buttons();
-        if inside(rect(play)) {
+        if play.is_some_and(|play| inside(rect(play))) {
             1
         } else if inside(rect(quit)) {
             2
         } else if look().check && inside(rect(check_places().1)) {
             8
-        } else if extra() > 0 {
-            if let Some(i) = (0..PRESETS.len()).find(|&i| inside(rect(preset(i)))) {
-                3 + i as u8
-            } else if inside(rect(PAUSE)) {
-                7
-            } else {
-                0
-            }
         } else {
             0
-        }
-    }
-
-    /// A load preset or the pause button was pressed.
-    fn pressed_control(button: u8) {
-        match button {
-            3..=6 => control(Control::Limit(PRESETS[button as usize - 3])),
-            _ if PAUSED.load(Ordering::Relaxed) => control(Control::Go),
-            _ => control(Control::Pause),
         }
     }
 
@@ -961,11 +795,8 @@ mod window {
     pub(super) struct View {
         pub(super) progress: Progress,
         pub(super) log: String,
-        pub(super) resume: String,
         /// The button under the pointer ([`button_at`]).
         pub(super) hover: u8,
-        pub(super) load: usize,
-        pub(super) paused: bool,
         pub(super) start_when_done: bool,
         pub(super) now: Instant,
     }
@@ -975,10 +806,7 @@ mod window {
             View {
                 progress: progress(),
                 log: super::lock(&super::LOG_PATH).clone(),
-                resume: super::lock(&super::RESUME).clone(),
                 hover: HOVER.load(Ordering::Relaxed),
-                load: LOAD.load(Ordering::Relaxed),
-                paused: PAUSED.load(Ordering::Relaxed),
                 start_when_done: START_WHEN_DONE.load(Ordering::Relaxed),
                 now: Instant::now(),
             }
@@ -989,10 +817,7 @@ mod window {
     /// `dc` is a device context the size of the client area.
     pub(super) unsafe fn paint(dc: HDC, client: &RECT, v: &View) {
         let p = &v.progress;
-        let (mut step, count, activity) = lines(p, v.now);
-        if !v.resume.is_empty() {
-            step = format!("{step}  -  {}", v.resume);
-        }
+        let (step, count, activity) = lines(p, v.now);
         let hover = v.hover;
         // SAFETY: `dc` is valid and the size of `client` (the function's contract), so drawing at `client`'s
         // coordinates stays inside it. The frame brush is made and deleted here; `client` and every RECT passed on
@@ -1028,33 +853,18 @@ mod window {
             text(dc, &count, [MARGIN, 116, right, 138], 15, false, theme().text, DT_LEFT, 0);
             text(dc, &activity, [MARGIN, 140, right, 160], 13, false, theme().amber, DT_LEFT, 0);
             text(dc, super::tr(look().about), [MARGIN, 172, right, 192], 13, false, theme().muted, DT_LEFT, 0);
-            text(dc, super::tr(look().play_about), [MARGIN, 192, right, 212], 13, false, theme().muted, DT_LEFT, 0);
+            text(dc, super::tr(look().kept), [MARGIN, 192, right, 212], 13, false, theme().muted, DT_LEFT, 0);
             if look().check {
                 check(dc, v.start_when_done, hover == 8);
             }
             if !v.log.is_empty() {
                 let shown = super::tr_format("preload.log", &[&v.log]);
-                text(dc, &shown, [MARGIN, 276 + extra(), right, 296 + extra()], 11, false, theme().muted, DT_LEFT | DT_PATH_ELLIPSIS, 0);
-            }
-            if extra() > 0 {
-                let (load, paused) = (v.load, v.paused);
-                let now = if paused {
-                    super::tr_format("preload.load_paused", &[&load])
-                } else if load >= 100 {
-                    super::tr("preload.load_max").to_string()
-                } else {
-                    super::tr_format("preload.load_now", &[&load])
-                };
-                text(dc, &now, [MARGIN, 218, right, 240], 13, false, theme().label, DT_LEFT, 0);
-                for (i, p) in PRESETS.iter().enumerate() {
-                    let label = if *p >= 100 { super::tr("preload.load_max_button").to_string() } else { format!("{p} %") };
-                    pill(dc, preset(i), &label, load == *p, hover as usize == 3 + i, theme().label, 12);
-                }
-                let label = super::tr(if paused { "preload.resume_button" } else { "preload.pause" });
-                pill(dc, PAUSE, label, paused, hover == 7, theme().label, 12);
+                text(dc, &shown, [MARGIN, 276, right, 296], 11, false, theme().muted, DT_LEFT | DT_PATH_ELLIPSIS, 0);
             }
             let (play, quit) = buttons();
-            pill(dc, play, super::tr(look().play), true, hover == 1, theme().on_accent, BIG);
+            if let (Some(at), Some(label)) = (play, look().play) {
+                pill(dc, at, super::tr(label), true, hover == 1, theme().on_accent, BIG);
+            }
             pill(dc, quit, super::tr("preload.quit"), false, hover == 2, theme().text, BIG);
         }
     }
@@ -1111,10 +921,6 @@ mod window {
                         // The box: the window stays.
                         START_WHEN_DONE.fetch_xor(true, Ordering::Relaxed);
                         InvalidateRect(hwnd, std::ptr::null(), 0);
-                    } else if pressed >= 3 {
-                        // A load preset or pause: the window stays.
-                        pressed_control(pressed);
-                        InvalidateRect(hwnd, std::ptr::null(), 0);
                     } else if pressed != 0 {
                         CHOICE.store(pressed, Ordering::Relaxed);
                         DestroyWindow(hwnd);
@@ -1166,7 +972,7 @@ mod window {
             };
             RegisterClassExW(&wc);
             let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-            let mut r = RECT { left: 0, top: 0, right: scaled(SIZE.0), bottom: scaled(SIZE.1 + extra()) };
+            let mut r = RECT { left: 0, top: 0, right: scaled(SIZE.0), bottom: scaled(SIZE.1) };
             AdjustWindowRect(&mut r, style, 0);
             let (w, h) = (r.right - r.left, r.bottom - r.top);
             let (x, y) = ((GetSystemMetrics(SM_CXSCREEN) - w) / 2, (GetSystemMetrics(SM_CYSCREEN) - h) / 2);
@@ -1282,13 +1088,6 @@ mod tests {
         assert_eq!(resolve(2, true), Resolved::Quit);
     }
 
-    #[test]
-    fn a_finished_preload_says_done_at_100_percent() {
-        let now = Instant::now();
-        let p = Progress { step: 2, done: 62500, total: 62500, finished: true, activity: Activity::Building, ..Progress::NEW };
-        assert_eq!(lines(&p, now), ("Done".into(), "62,500 of 62,500 pipelines  (100 %)".into(), String::new()));
-    }
-
     fn after(lines_in: &[&str]) -> Progress {
         let mut p = Progress::NEW;
         for line in lines_in {
@@ -1313,96 +1112,34 @@ mod tests {
         assert_eq!(lines(&p, now), ("Done".into(), "100 %".into(), String::new()));
     }
 
-    /// The lines as `preload.rs` prints them (`run`, `Progress::line`, `make_pipelines`).
-    const SCOPE: &str = "Pipelines to preload: every listed pipeline (--all)";
-    const LISTED_LINE: &str = "83559 pipelines listed, 83559 to preload (12 without a stored shader); \
-         21000 made before (0123456789abcdef), 40 the same as another, 3 bad; 62500 to make, 10 processes";
-
-    #[test]
-    fn the_preloads_lines_are_read_as_steps_and_counts() {
-        // the explanation and anything before the scope line: still starting
-        let p = after(&["", "Preloading on 8 threads at a time (DARNER_PRELOAD_JOBS / --jobs)."]);
-        assert_eq!((p.step, p.done, p.total), (0, 0, 0));
-        // step 1 begins with the scope line, its total with its first count
-        let p = after(&[SCOPE]);
-        assert_eq!((p.step, p.done, p.total), (1, 0, 0));
-        let p = after(&[SCOPE, "translating shaders: 812 of 2410, 17 s"]);
-        assert_eq!((p.step, p.done, p.total), (1, 812, 2410));
-        // its end line fills the bar, also when no count came
-        let p = after(&[SCOPE, "translating shaders: 812 of 2410, 17 s", "2410 shaders translated in 40 s (3 do not translate)"]);
-        assert_eq!((p.step, p.done, p.total), (1, 2410, 2410));
-        let p = after(&[SCOPE, "0 shaders translated in 0 s (0 do not translate)"]);
-        assert_eq!((p.step, p.done, p.total), (1, 0, 0));
-        // step 2: its total from the listed line, then the counts
-        let p = after(&[SCOPE, "2410 shaders translated in 40 s (3 do not translate)", LISTED_LINE]);
-        assert_eq!((p.step, p.done, p.total, p.activity), (2, 0, 62500, Activity::Building));
-        let p = after(&[SCOPE, LISTED_LINE, "making pipelines: 3000 of 62500, 95 s"]);
-        assert_eq!((p.step, p.done, p.total), (2, 3000, 62500));
-        // other lines change nothing
-        let p = after(&[
-            LISTED_LINE,
-            "making pipelines: 3000 of 62500, 95 s",
-            "pipeline 12 0123456789abcdef0123456789abcdef: exit code: 0xc0000005",
-            "a process to make pipelines ended before it began one (exit code: 1); again in 2 s",
-            "40 pipelines were not made (their processes ended early); making them again, round 2 of 5",
-            "every pipeline to make answered after 2 rounds",
-            "62500 made in 900 s (5 have no host pipeline, 1 ended their process); ms each: median 1.0, p90 2.0, p99 9.0, most 900, sum 90 s",
-            "DARNER_PRELOAD_SCHEDULE: 3 early and 4 other pipelines of known time go first, longest first",
-            "2026-12-09T10:00:00.000000Z  INFO darner: making 3 of 9",
-        ]);
-        assert_eq!((p.step, p.done, p.total, p.finished), (2, 3000, 62500, false));
-        // the last line
-        let p = after(&[LISTED_LINE, "making pipelines: 62500 of 62500, 900 s", "preload done in 15.3 min"]);
-        assert!(p.finished);
-        // a line ending in \r (a console on Windows) reads the same
-        let p = after(&["making pipelines: 7 of 9, 3 s\r"]);
-        assert_eq!((p.step, p.done, p.total), (2, 7, 9));
-    }
-
-    #[test]
-    fn the_preloads_real_progress_line_is_parsed() {
-        // The line `preload.rs` `Progress::line` prints, for its two steps' names.
-        for (what, step) in [("translating shaders", 1), ("making pipelines", 2)] {
-            let p = after(&[&crate::preload::progress_text(what, 41, 977, 12.4)]);
-            assert_eq!((p.step, p.done, p.total), (step, 41, 977));
-        }
-    }
-
-    #[test]
-    fn the_record_says_where_the_preload_stood() {
-        *lock(&PROGRESS) = after(&[LISTED_LINE, "making pipelines: 3000 of 62500, 95 s"]);
-        let p = partial();
-        assert_eq!((p.step, p.done, p.total, p.finished), (2, 3000, 62500, false));
-        assert_eq!(p.decide(), crate::preload_resume::Resume::Open(Some(crate::preload_resume::Left { count: 59500, files: false })));
-        *lock(&PROGRESS) = Progress::NEW;
-    }
-
     #[test]
     fn the_window_says_how_far_and_how_long() {
         assert_eq!(grouped(83559), "83,559");
         assert_eq!(grouped(999), "999");
         assert_eq!(grouped(1000000), "1,000,000");
         let now = Instant::now();
+        // (All of those there are, counted one by one.)
+        let made = |made: u64, of: u64| Some(Named { steps: 1, label: "preload.step.build", pipelines: Some((made, of)) });
         let p = Progress::NEW;
         assert_eq!(lines(&p, now).0, "Getting started");
         let from = |secs, was| [now.checked_sub(Duration::from_secs(secs)).map(|when| (when, was)), None];
         // Only what was done since the pace began counts, not what the cache had.
-        let p = Progress { step: 2, done: 21000, total: 84000, pace: from(100, 17500), ..Progress::NEW };
+        let p = Progress { step: 1, named: made(21000, 84000), done: 21000, total: 84000, pace: from(100, 17500), ..Progress::NEW };
         let (step, count, _) = lines(&p, now);
-        assert_eq!(step, "Step 2 of 2: Building pipelines");
+        assert_eq!(step, "Step 1 of 1: Building pipelines");
         assert_eq!(count, "21,000 of 84,000 pipelines  (25 %)  about 30 min left");
-        let p = Progress { step: 1, done: 812, total: 2410, ..Progress::NEW };
-        assert_eq!(lines(&p, now), ("Step 1 of 2: Translating shaders".into(), "812 of 2,410 shaders  (33 %)".into(), String::new()));
+        let p = Progress { named: made(0, 0).map(|n| Named { pipelines: None, ..n }), step: 1, done: 812, total: 2410, ..Progress::NEW };
+        assert_eq!(lines(&p, now), ("Step 1 of 1: Building pipelines".into(), "33 %".into(), String::new()));
         // too early to say
-        let p = Progress { step: 2, done: 100, total: 84000, pace: from(2, 1), ..Progress::NEW };
+        let p = Progress { step: 1, named: made(100, 84000), done: 100, total: 84000, pace: from(2, 1), ..Progress::NEW };
         assert_eq!(lines(&p, now).1, "100 of 84,000 pipelines  (0 %)");
         // the slow ones at the start say nothing about the rest
-        let p = Progress { step: 2, done: 1056, total: 88945, pace: from(100, 1), ..Progress::NEW };
+        let p = Progress { step: 1, named: made(1056, 88945), done: 1056, total: 88945, pace: from(100, 1), ..Progress::NEW };
         assert_eq!(lines(&p, now).1, "1,056 of 88,945 pipelines  (1 %)");
         // nothing new since the pace began
-        let p = Progress { step: 2, done: 21000, total: 84000, pace: from(90, 21000), ..Progress::NEW };
+        let p = Progress { step: 1, named: made(21000, 84000), done: 21000, total: 84000, pace: from(90, 21000), ..Progress::NEW };
         assert_eq!(lines(&p, now).1, "21,000 of 84,000 pipelines  (25 %)");
-        let p = Progress { step: 1, ..Progress::NEW };
+        let p = Progress { step: 1, named: made(0, 0), ..Progress::NEW };
         assert_eq!(lines(&p, now).1, "Counting");
     }
 
@@ -1413,9 +1150,10 @@ mod tests {
         assert_eq!(clock(3729), "1:02:09");
         let now = Instant::now();
         let ago = |s: u64| now.checked_sub(Duration::from_secs(s));
-        let p = Progress { step: 2, total: 822, step_since: ago(125), changed: ago(30), activity: Activity::Building, ..Progress::NEW };
+        let named = Some(Named { steps: 1, label: "preload.step.build", pipelines: Some((0, 822)) });
+        let p = Progress { step: 1, named, total: 822, step_since: ago(125), changed: ago(30), activity: Activity::Building, ..Progress::NEW };
         let (step, count, activity) = lines(&p, now);
-        assert_eq!(step, "Step 2 of 2: Building pipelines  (2:05 in this step)");
+        assert_eq!(step, "Step 1 of 1: Building pipelines  (2:05 in this step)");
         assert_eq!(count, "0 of 822 pipelines  (0 %)");
         assert_eq!(activity, "Making pipelines. A slow one can take seconds.");
         let p = Progress { changed: ago(90), ..p };
@@ -1478,7 +1216,8 @@ mod demo {
         let Some(secs) = std::env::var("DARNER_PRELOAD_DEMO").ok().and_then(|v| v.parse::<u64>().ok()) else { return };
         ENDED.store(false, Ordering::Relaxed);
         *lock(&PROGRESS) = Progress {
-            step: 2,
+            step: 1,
+            named: Some(Named { steps: 1, label: "preload.step.build", pipelines: None }),
             done: 21000,
             total: 83559,
             pace: [Instant::now().checked_sub(Duration::from_secs(640)).map(|when| (when, 0)), None],

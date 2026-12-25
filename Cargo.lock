@@ -251,7 +251,6 @@ dependencies = [
  "darner-shader",
  "darner-tracy",
  "flate2",
- "iced-x86",
  "memchr",
  "mimalloc",
  "rustls",
@@ -388,6 +387,7 @@ dependencies = [
  "blake3",
  "darner-archive",
  "darner-shader",
+ "flate2",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 //! Whether a card of this PC can draw what the native program asks of it, before anything is made for it: the same questions as the program's own
-//! (`native/`'s `render/card.rs`), asked in a process of its own (`darner native-card`), so that the classic start has no device of ours in it and a
-//! driver that fails here ends nobody else.
+//! (`native/`'s `render/card.rs`), asked in a process of its own (`darner native-card`), so that a driver that fails here ends
+//! nobody else.
 
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -21,7 +21,31 @@ const PATIENCE: Duration = Duration::from_secs(120);
 
 /// The card the native program would take, with its driver's version. `Err`: there is none, and what each lacks. `cvv`:
 /// the native program will ask NVIDIA's driver for the memory the processor writes, where Windows has none.
+///
+/// Once more where it could not be asked: the driver's first answer after an update or a new card has failed where the second one came.
 pub(super) fn ask(cvv: bool) -> Result<String> {
+    once(cvv).and_then(|said| said).or_else(|why| match why.is::<Lacks>() {
+        true => Err(why),
+        false => {
+            println!("native         {why:#}; it is asked once more");
+            once(cvv)?
+        }
+    })
+}
+
+/// What the program needs and no card of this PC has.
+#[derive(Debug)]
+struct Lacks(String);
+
+impl std::fmt::Display for Lacks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Lacks {}
+
+fn once(cvv: bool) -> Result<Result<String>> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let mut other = Command::new(std::env::current_exe()?);
@@ -41,7 +65,7 @@ pub(super) fn ask(cvv: bool) -> Result<String> {
     };
     let mut said = String::new();
     other.stdout.take().context("what the card said")?.read_to_string(&mut said)?;
-    read(&said).unwrap_or_else(|| bail!("the graphics card could not be asked ({ended})"))
+    read(&said).with_context(|| format!("the graphics card could not be asked ({ended})"))
 }
 
 /// What a player can do for a card that [`ask`] says has no Resizable BAR (`None`: it has). `asked`: NVIDIA's driver was asked for it already and has none,
@@ -74,7 +98,7 @@ fn kind_of(maker: u32, number: u32, device: &ID3D12Device, rays: bool) -> darner
 fn read(said: &str) -> Option<Result<String>> {
     said.lines().find_map(|line| {
         let can = line.strip_prefix(CAN).map(|card| Ok(card.trim().to_owned()));
-        can.or_else(|| line.strip_prefix(CANNOT).map(|why| Err(anyhow::anyhow!("{}", why.trim()))))
+        can.or_else(|| line.strip_prefix(CANNOT).map(|why| Err(Lacks(why.trim().to_owned()).into())))
     })
 }
 

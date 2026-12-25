@@ -114,7 +114,7 @@ Match the **`+0x...`** offset after `dll` to the table below:
 
 ### `+0x2473e88` — Stops at Every Start at 3840x2160 DLAA With Quality Options on Ultra
 - **Registers:** `rax` = the bytes needed at one time, `rcx` = the bytes there are (`0x80000000` = 2 GiB)
-- **Exact Cause:** The picture's render targets need more room at one time than the game was given: 2406 MiB at 3840x2160 with every quality option at its most. Classic gives 3 GiB since 2026-12-11; Native gave 2 GiB up to v2026.12.24.04.
+- **Exact Cause:** The picture's render targets need more room at one time than the game was given: 2406 MiB at 3840x2160 with every quality option at its most. Up to v2026.12.24.04 that was 2 GiB.
 - **Fix:** A lower DLSS mode (`quality` instead of `native`), or lower quality options.
 
 ### `+0x4dcbc9d` — Crashes About 15 Seconds After Launch (`Frame: 82`)
@@ -151,9 +151,8 @@ Match the **`+0x...`** offset after `dll` to the table below:
 - **Windows Defender Flagging `darner.exe`:**
   - False positive: `darner.exe` is an unsigned Rust compatibility layer that maps and patches an Xbox PE executable in memory, which triggers generic heuristic detections. Full GPL-3.0 source is in this repository if you prefer to audit and run `cargo build --release -p darner` yourself.
 - **GTX 10-Series (Pascal, e.g., GTX 1080 Ti) / Older GPUs Without DXR or Mesh Shaders:**
-  - The game heavily uses DirectX 12 Ultimate features (Shader Model 6.6, hardware ray tracing / DXR, tiled resources). Cards without mesh shaders (GTX 10-series, RX 5000 / RDNA 1, Vega, many integrated GPUs) are not supported. A card that has them but no ray tracing 1.1 (GTX 16-series) runs the native version with ray tracing off.
-  - A card without mesh shaders (SM 6.6) or `SV_Barycentrics` stops at the start: `play.log` shows `host device: unsupported GPU: it does not support ...`, and darner exits with code 78. Reinstalling the game or clearing its texture cache cannot add these D3D12 features.
-  - In Classic, darner also stops with code 78 on a card with no DXR at all (tier 0.0, e.g. GTX 1650) (`host device: unsupported GPU: it reports no DirectX ray tracing`). `DARNER_ALLOW_NO_RT=1` starts the title anyway, without host ray tracing; it is expected to stall or crash once 3D gameplay begins. A tier 1.0 card (e.g. GTX 1660) runs with a `host device: DXR tier 1.0` warning: host ray tracing stays off, so indirectly lit places are dark. Under Wine/Proton the tier comes from vkd3d-proton: make sure `VKD3D_CONFIG` has no `nodxr`.
+  - The game heavily uses DirectX 12 Ultimate features (Shader Model 6.6, hardware ray tracing / DXR, tiled resources). Cards without mesh shaders (GTX 10-series, RX 5000 / RDNA 1, Vega, many integrated GPUs) are not supported. A card that has them but no ray tracing 1.1 (GTX 16-series) runs the game with ray tracing off.
+  - On a card that lacks what the game needs the start ends with a window that says what is missing. Reinstalling the game or clearing its texture cache cannot add these D3D12 features. Under Wine/Proton what a card has comes from vkd3d-proton: make sure `VKD3D_CONFIG` has no `nodxr`.
 - **Linux / Proton (`vkd3d-proton`):**
   - **Setup:** see [linux-proton.md](linux-proton.md) (Steam, Proton Experimental, `darner.exe` in the game folder). Releases ship `darner.exe` alone, with no Linux zip or `linux/` scripts.
   - **Proton 11.0-3 on NVIDIA** stops with a box and exit code 79: use Proton Experimental.

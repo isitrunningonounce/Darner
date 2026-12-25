@@ -11,7 +11,7 @@ Playing on Linux through Steam / Proton? See [Linux / Proton](linux-proton.md); 
 1. **Your unpacked game folder** with `game_scarlett_master.exe`, the `.rpf` archives (`appdata0.rpf`, `common.rpf`, `levels.rpf`, ...) and `data\ttdb\graphics\ttdb_graphics.ttpf` (`34,411,776` bytes).
 2. **`darner.exe`**. Releases ship this one file and nothing else: no zip, no `.cmd` or `.ps1` files, no `shader-replace\` folder (the replacement shaders are inside the exe). See [Releases](releases.md) for where to get it.
 3. The [Visual C++ 2015-2022 x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). Without it `darner.exe` does not start.
-4. A graphics card with mesh shaders and Shader Model 6.6 (NVIDIA GTX 16 or RTX, AMD RX 6000 or newer, Intel Arc). With DirectX ray tracing tier 1.1 (RTX, RX 6000 and newer, Arc) the game has its ray-traced light; the native version also runs without it, with ray tracing off. Classic needs ray tracing; see [Troubleshooting](troubleshooting-and-crashes.md).
+4. A graphics card with mesh shaders and Shader Model 6.6 (NVIDIA GTX 16 or RTX, AMD RX 6000 or newer, Intel Arc). With DirectX ray tracing tier 1.1 (RTX, RX 6000 and newer, Arc) the game has its ray-traced light; without it the game runs with ray tracing off.
 
 ---
 

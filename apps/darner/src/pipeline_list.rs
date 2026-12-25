@@ -362,7 +362,7 @@ pub(crate) fn run(out: &Path, from: Vec<PathBuf>, game: Option<PathBuf>, against
         println!("{}: {} pipelines, to be carried", out.display(), to_carry(&from, out)?);
         return Ok(());
     }
-    let from = if from.is_empty() { lists_in(&crate::run::pipelines_for(None)?) } else { from };
+    let from = if from.is_empty() { lists_in(&crate::title::pipelines_for(None)?) } else { from };
     let game = game.or_else(crate::bare_start::game);
     let given = crate::native::given_list()?;
     let Some(made) = make(&from, given.as_deref(), game.as_deref(), out)? else {

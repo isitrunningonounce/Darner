@@ -1,5 +1,5 @@
 //! The game as a Windows program of its own (`native/`, from Hustler by CoinTosser, GPL-3.0-or-later): a start without arguments makes that program
-//! from the player's own copy of the game and starts it instead of loading the console's.
+//! from the player's own copy of the game and starts it.
 //!
 //! All of it lies in the folder `native` beside `darner.exe`, and a player is given `darner.exe` alone:
 //!
@@ -12,8 +12,7 @@
 //! - `darner.exe`, the game's program, is made by `darner-native.exe` at every start that finds another version of it;
 //! - what this card's driver makes of the pipelines goes into the cache folder before the first play ([`prepare`]).
 //!
-//! Where any of this cannot be, the start is the classic one, with the reason in a line. F1 > Tools > "Start the game as" (`engine` in the menu's file)
-//! or `DARNER_ENGINE` chooses.
+//! Where any of this cannot be, the game does not start, and the player is told why.
 
 mod card;
 mod label;
@@ -28,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
-use crate::preload_ui::{self, Look, Outcome};
+use crate::preload_ui::{self, Look, Outcome, PREPARING};
 
 /// The build of the game `native/` is for: the BLAKE3 of its executable (`native/`'s `title::BUILD`).
 const BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
@@ -44,94 +43,49 @@ const LOG_BESIDE: &str = "logs/native.log";
 /// Behind it, or without a log, the program is watched for so long.
 const WATCHED: Duration = Duration::from_secs(10);
 
-/// What became of the start.
-pub(crate) enum Start {
-    /// There is nothing left to do: the game runs, or the player does not want it to.
-    Over,
-    /// The classic start goes on; with why, where the native one was to be expected.
-    Classic(Option<String>),
-}
-
 const MAKING: Look = Look {
     title: "native.make.title",
     about: "native.make.about",
-    play: "native.make.play",
-    play_about: "native.make.play_about",
+    // (Nothing begins without them.)
+    play: None,
+    kept: "native.make.kept",
     check: false,
-    controls: false,
 };
 static MAKING_KNOWN: Look = MAKING;
 /// The same where no list of pipelines is there yet.
 static MAKING_FIRST: Look = Look { about: "native.make.first", ..MAKING };
-static PREPARING: Look = Look {
-    title: "preload.title",
-    about: "preload.description",
-    play: "preload.play_now",
-    play_about: "native.prepare.play_about",
-    check: true,
-    controls: false,
-};
-
 /// Starts the game's Windows program. `console`: which one the command line says it is, before the menu's choice. `log`: this start's; the program's own
 /// lies beside it.
-pub(crate) fn start(game: &Path, console: Option<crate::Console>, log: Option<&Path>) -> Start {
-    let Some(beside) = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_owned())) else { return Start::Classic(None) };
+pub(crate) fn start(game: &Path, console: Option<crate::Console>, log: Option<&Path>) -> Result<()> {
+    let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_owned())).context("this program's folder")?;
     let folder = beside.join("native");
     if parts::PARTS.is_empty() && !folder.is_dir() {
-        return Start::Classic(None);
+        bail!("this build of darner.exe was made without the game's Windows program");
     }
     // (It runs in that folder, where the way to the game from here leads elsewhere.)
     let game = &std::path::absolute(game).unwrap_or_else(|_| game.to_owned());
-    // (Also before a classic start: what goes on behind the last game would take the card and the processor from this one.)
+    // (What goes on behind the last game would take the card and the processor from this one.)
     prepare::stop_later(&folder);
-    let settings = crate::run::settings_file(game);
+    let settings = crate::title::settings_file(game);
     let kept = |key: &str| settings.as_deref().and_then(|s| darner_hle::settings::menu_value(s, key));
-    if !is_native(std::env::var("DARNER_ENGINE").ok().as_deref(), kept("engine").as_deref()) {
-        return Start::Classic(Some(CHOSEN.into()));
-    }
     // (What is shown before the game is there speaks the menu's language too.)
     darner_core::i18n::initialize(kept("language").as_deref());
+    if std::env::var("DARNER_ENGINE").ok().or_else(|| kept("engine")).is_some_and(|engine| engine.trim().eq_ignore_ascii_case("classic")) {
+        println!("native         the settings ask for Classic, which this version no longer has");
+    }
     let threads = threads(std::env::var("DARNER_PRELOAD_JOBS").ok().or_else(|| workers(settings.as_deref())).as_deref());
     let cvv = cvv(std::env::var("DARNER_CVV").ok().as_deref(), settings.as_deref().and_then(|s| darner_hle::settings::layer_value(s, "nvapi_cvv")).as_deref());
     match native(game, console, &beside, &folder, log, threads, cvv) {
-        Ok(start) => start,
         // (Two games would write over each other's saves.)
         Err(why) if runs(&folder.join(PROGRAM)) => {
             println!("native         the game is running already ({why:#})");
-            Start::Over
+            Ok(())
         }
-        Err(why) => Start::Classic(Some(format!("{why:#}"))),
+        came => came,
     }
 }
 
-/// Whether the player has native chosen, or nothing (for a start that cannot be one, [`start`] looks for itself).
-pub(crate) fn is_wanted(game: &Path) -> bool {
-    let kept = crate::run::settings_file(game).as_deref().and_then(|s| darner_hle::settings::menu_value(s, "engine"));
-    is_native(std::env::var("DARNER_ENGINE").ok().as_deref(), kept.as_deref())
-}
-
-/// Why there is no native start where the player wants none.
-const CHOSEN: &str = "the settings say classic";
-
-/// What the start's notice says of a classic start nobody asked for (52 columns of its letters at the most).
-pub(crate) fn not_used(why: &str) -> Option<[&'static str; 2]> {
-    if why == CHOSEN {
-        return None;
-    }
-    Some(["Classic is running: native could not start.", "The log says why, in its first lines."])
-}
-
-/// The environment goes first, then what the menu keeps; native is the default.
-fn is_native(asked: Option<&str>, kept: Option<&str>) -> bool {
-    let chosen = |text: Option<&str>| match text?.trim().to_ascii_lowercase().as_str() {
-        "native" => Some(true),
-        "classic" => Some(false),
-        _ => None,
-    };
-    chosen(asked).or_else(|| chosen(kept)).unwrap_or(true)
-}
-
-/// The preload's workers as they are kept: by the native program's menu in the settings, and where it has nothing, by a classic one in the menu's file.
+/// The preload's workers as they are kept: by the menu in the settings, and where it has nothing, by an earlier version's in the menu's file.
 fn workers(settings: Option<&Path>) -> Option<String> {
     let (settings, key) = (settings?, "preload_workers");
     let chosen = darner_hle::settings::layer_value(settings, key).filter(|n| !n.trim().eq_ignore_ascii_case("default"));
@@ -162,7 +116,7 @@ pub(crate) fn is_on(asked: Option<&str>, kept: Option<&str>) -> bool {
     chosen(asked).or_else(|| chosen(kept)).unwrap_or(false)
 }
 
-fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &Path, log: Option<&Path>, threads: usize, cvv: bool) -> Result<Start> {
+fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &Path, log: Option<&Path>, threads: usize, cvv: bool) -> Result<()> {
     let program = folder.join(PROGRAM);
     let build = blake3::hash(&std::fs::read(game).with_context(|| format!("reading {}", game.display()))?).to_hex();
     if build.as_str() != BUILD {
@@ -179,10 +133,10 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
     let job = prepare::Job { program: program.clone(), threads, log: named("native-pipelines"), card, cache: config.cache_dir.clone() };
     if !runs(&program) {
         // (Before the long work, so that nobody has to wait for the question.)
-        if let Some(data) = crate::run::settings_file(game).as_deref().and_then(Path::parent)
-            && !crate::profile_pick::before_native(data)
+        if let Some(data) = crate::title::settings_file(game).as_deref().and_then(Path::parent)
+            && !crate::profile_pick::before_play(data)
         {
-            return Ok(Start::Over);
+            return Ok(());
         }
         let written = parts::write(folder, parts::PARTS)?;
         if !written.is_empty() {
@@ -194,16 +148,16 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
         if !put.is_empty() {
             println!("native         Windows lacks {}: the game's own go beside its program", put.join(", "));
         }
-        // NVIDIA's and AMD's files this start would use and lacks: asked for before the long work, as before a classic start.
-        crate::sdk_offer::at_start(game, true);
+        // NVIDIA's and AMD's files this start would use and lacks: asked for before the long work.
+        crate::sdk_offer::at_start(game);
         // (The player may keep Darner's pipelines elsewhere than in the cache.)
         let mut from = crate::pipeline_list::lists_in(&config.cache_dir.join("pipelines"));
-        from.extend(crate::preload::start::list_of(game).filter(|darners| !from.contains(darners)));
+        from.extend(crate::left_over::list_of(game).filter(|darners| !from.contains(darners)));
         list(folder, game, &from);
-        if let Some(other) = make(game, folder, &made_for, &job)?.instead() {
-            return Ok(other);
+        if !make(game, folder, &made_for, &job)? {
+            return Ok(());
         }
-        if wants_raw(crate::run::settings_file(game).as_deref(), |var| std::env::var(var).ok()) && making::wants_raw(folder, &made_for) {
+        if wants_raw(crate::title::settings_file(game).as_deref(), |var| std::env::var(var).ok()) && making::wants_raw(folder, &made_for) {
             // (The game goes without them.)
             raw(game, folder, &made_for).unwrap_or_else(|why| {
                 println!("native         no raw reflections: {why:#}");
@@ -223,9 +177,9 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
     }
     // (A game that runs already has read its settings, and may write them.)
     if !runs(&program)
-        && let Some(settings) = crate::run::settings_file(game)
+        && let Some(settings) = crate::title::settings_file(game)
     {
-        crate::run::fit_native_to_monitor(&settings, console);
+        crate::title::fit_to_monitor(&settings, console);
     }
     let around = |run: &mut Command| -> Result<()> {
         run.current_dir(folder)
@@ -272,15 +226,15 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
                     skipped = "the player did not want to wait".to_owned();
                     break;
                 }
-                Outcome::Quit => return Ok(Start::Over),
+                Outcome::Quit => return Ok(()),
             }
         }
         if !again || making::missing(folder, &made_for, &making::STEPS).is_empty() {
             break;
         }
         println!("native         the file of the game's programs came to harm on the disk since it was made");
-        if let Some(other) = make(game, folder, &made_for, &job)?.instead() {
-            return Ok(other);
+        if !make(game, folder, &made_for, &job)? {
+            return Ok(());
         }
     }
     let mut run = Command::new(&program);
@@ -293,10 +247,6 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
     let its = named("native");
     if let Some(its) = &its {
         run.env("DARNER_LOG_FILE", its);
-    }
-    // (For a restart as the classic game, whatever name the player gave this file.)
-    if let Ok(own) = std::env::current_exe() {
-        run.env("DARNER_PROGRAM", own);
     }
     // (Not our pipes: they end with this process.)
     run.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -313,12 +263,12 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
             Err(e) => println!("native         the pipelines are left to the next start: {e}"),
         }
     }
-    Ok(Start::Over)
+    Ok(())
 }
 
 /// The player's data and the cache as the game's program is told them. Where nobody set them in Windows (`outside`), they are marked as our own: a
-/// restart as the classic game inherits them, and would otherwise keep to them after another Darner folder was picked in the menu, whose files it had
-/// just copied. What was saved in that run would then be missing from the next start.
+/// program of ours that the game starts inherits them, and would otherwise keep to them after another Darner folder was picked in the menu, whose files
+/// it had just copied. What was saved in that run would then be missing from the next start.
 fn folders(now: [&Path; 2], outside: impl Fn(&str) -> bool) -> Vec<(&'static str, std::ffi::OsString)> {
     use darner_core::folders::{CACHE, DATA, PICKED_CACHE, PICKED_DATA};
     let mut all = Vec::new();
@@ -374,24 +324,6 @@ fn cannot(log: &str) -> Option<String> {
     log.lines().rev().find_map(why)
 }
 
-/// Whether to go on with the native start.
-enum Next {
-    On,
-    Skip,
-    Quit,
-}
-
-impl Next {
-    /// What this start is where it does not go on.
-    fn instead(self) -> Option<Start> {
-        match self {
-            Next::On => None,
-            Next::Skip => Some(Start::Classic(Some("the files were not made to the end; the next start goes on there".into()))),
-            Next::Quit => Some(Start::Over),
-        }
-    }
-}
-
 /// The list of pipelines this program carries, if it was built with one.
 pub(crate) fn given_list() -> Result<Option<Vec<u8>>> {
     parts::GIVEN.as_ref().map(|given| given.bytes()).transpose()
@@ -407,35 +339,35 @@ fn list(folder: &Path, game: &Path, from: &[PathBuf]) {
     }
 }
 
-/// Has the files made that are missing or of another version, in a process of its own, with the window.
-fn make(game: &Path, folder: &Path, build: &str, job: &prepare::Job) -> Result<Next> {
+/// Has the files made that are missing or of another version, in a process of its own, with the window. Whether they are there now: the player may have
+/// ended it, and the next start goes on there.
+fn make(game: &Path, folder: &Path, build: &str, job: &prepare::Job) -> Result<bool> {
     let missing = making::missing(folder, build, &making::STEPS);
     if missing.is_empty() {
-        return Ok(Next::On);
+        return Ok(true);
     }
     making::can(folder, build, &missing)?;
     println!("native         made from the game's files now: {}", missing.iter().map(|step| step.file).collect::<Vec<_>>().join(", "));
     let mut other = Command::new(std::env::current_exe()?);
     other.arg("native-make").args([game, folder]).arg(build);
     Ok(match preload_ui::show(other, if job.has_list() { &MAKING_KNOWN } else { &MAKING_FIRST }) {
-        Outcome::Finished(Ok(ended)) if ended.success() => Next::On,
+        Outcome::Finished(Ok(ended)) if ended.success() => true,
         Outcome::Finished(ended) => {
             bail!("the files were not made: {}", preload_ui::why().unwrap_or_else(|| ended.map_or_else(|e| e.to_string(), |ended| ended.to_string())))
         }
-        Outcome::PlayNow => Next::Skip,
-        Outcome::Quit => Next::Quit,
+        Outcome::PlayNow | Outcome::Quit => false,
     })
 }
 
 /// Whether the native program will take the raw forms of the programs behind the reflections: Ray Reconstruction and raw reflections are both on, by the
-/// environment or in the settings. (Its menu keeps them there. The file of the menu has what a classic start goes by.)
+/// environment or in the settings. (Its menu keeps them there.)
 fn wants_raw(settings: Option<&Path>, asked: impl Fn(&str) -> Option<String>) -> bool {
     let kept = |key: &str| settings.and_then(|s| darner_hle::settings::layer_value(s, key));
     [("ray_reconstruction", "DARNER_RR"), ("rr_raw", "DARNER_RR_RAW")].iter().all(|(key, var)| is_on(asked(var).as_deref(), kept(key).as_deref()))
 }
 
 /// Has the raw forms of the programs behind the reflections made, in a process of its own: what the converter is told of the card counts for all of a
-/// process, and a classic start may follow in this one. (Some seconds, without a window.)
+/// process. (Some seconds, without a window.)
 fn raw(game: &Path, folder: &Path, build: &str) -> Result<()> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -539,32 +471,13 @@ mod tests {
     }
 
     #[test]
-    fn a_classic_start_nobody_asked_for_says_why() {
-        assert_eq!(not_used(CHOSEN), None);
-        let lines = not_used("the disk is full").unwrap();
-        let drawn = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ./%-><*:_=()+,!? ";
-        for line in lines {
-            assert!(line.len() <= 52 && line.to_ascii_uppercase().chars().all(|c| drawn.contains(c)), "{line}");
-        }
-    }
-
-    #[test]
-    fn the_environment_goes_before_the_menu_and_native_is_the_default() {
-        assert!(is_native(None, None));
-        assert!(!is_native(None, Some("classic")));
-        assert!(is_native(Some("native"), Some("classic")));
-        assert!(!is_native(Some(" Classic "), Some("native")));
-        assert!(!is_native(Some("what"), Some("classic")));
-    }
-
-    #[test]
     fn the_driver_is_asked_for_memory_only_if_the_player_says_so() {
         assert!(!cvv(None, None) && !cvv(None, Some("off")) && !cvv(None, Some("default")));
         assert!(cvv(None, Some("on")) && cvv(Some("1"), Some("off")) && cvv(Some("what"), Some("On")));
         assert!(!cvv(Some("0"), Some("on")));
     }
 
-    /// Where the native program's menu keeps them, and not where a classic start does.
+    /// Where the menu keeps them, and not where earlier versions did.
     #[test]
     fn raw_reflections_are_wanted_as_the_native_menu_keeps_them() {
         let at = Scratch::new("wants-raw");
@@ -582,7 +495,7 @@ mod tests {
     }
 
     #[test]
-    fn the_workers_are_those_of_the_native_menu_before_a_classic_one() {
+    fn the_workers_are_those_of_the_menu_before_an_earlier_versions() {
         let at = Scratch::new("workers");
         let settings = at.0.join("settings.ini");
         let kept = |text: &str| {

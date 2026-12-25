@@ -1,6 +1,6 @@
 [package]
 name = "darner"
-description = "Command-line front end: inspect, census, convert, run."
+description = "Makes a Windows program from the title's own files and starts it; and looks into those files."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -21,7 +21,6 @@ darner-gpu.workspace = true
 mimalloc.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
-iced-x86.workspace = true
 memchr.workspace = true
 clap.workspace = true
 walkdir.workspace = true
@@ -36,7 +35,7 @@ tempfile = "3"
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 zip = { version = "4.6", default-features = false, features = ["deflate"] }
-# The carried shaders and D3D12 runtime are kept deflated in the program (`packed`);
+# The D3D12 runtime and the game's Windows program are kept deflated in the program (`packed`);
 # the backend `zip` already uses.
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 
