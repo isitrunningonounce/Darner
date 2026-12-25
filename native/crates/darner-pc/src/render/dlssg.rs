@@ -13,6 +13,15 @@ use super::generate::{Inputs, MOST, View, single};
 
 /// `NVSDK_NGX_Feature_FrameGeneration`.
 const FEATURE: i32 = 11;
+/// `NVSDK_NGX_Result_FAIL_FeatureNotSupported`: not about these pictures, but about any.
+const NOT_HERE: u32 = 0xbad0_0001;
+/// How a refusal begins that no other picture would change.
+const NEVER: &str = "this card or its driver has none";
+
+/// Whether `why`, from [`Feature::new`], holds for every picture. (The driver's part may have said before that there is one: [`able`].)
+pub(super) fn never(why: &str) -> bool {
+    why.starts_with(NEVER)
+}
 
 /// What the driver's part says of it: how many pictures to a frame at the most, or why none.
 pub(super) fn able(can: Map) -> Result<u32, String> {
@@ -88,11 +97,23 @@ impl Feature {
         if !well(said) || handle.is_null() {
             // SAFETY: made just now.
             unsafe { (ngx.destroy)(params) };
-            return Err(format!("{of:?} is refused ({said:#x})"));
+            return Err(refusal(of, said));
         }
         tracing::info!("frame generation: DLSS's is made for {of:?}");
         Ok(Feature { handle: handle as usize, params: params as usize, of })
     }
+}
+
+fn refusal(of: For, said: u32) -> String {
+    if said == NOT_HERE { format!("{NEVER} ({said:#x})") } else { format!("{of:?} is refused ({said:#x})") }
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_want_of_it_on_the_card_holds_for_every_picture() {
+    let of = For { size: [1280, 720], format: DXGI_FORMAT(28), render: [856, 480] };
+    assert!(never(&refusal(of, 0xbad0_0001)));
+    assert!(!never(&refusal(of, 0xbad0_0005)) && !never("no parameters (0xbad00001)"));
 }
 
 /// What one frame's pictures are made of.

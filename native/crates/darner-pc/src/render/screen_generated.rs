@@ -338,7 +338,10 @@ impl State {
                 self.warp.refuses(of.size);
             }
             g.failures += 1;
-            if g.failures == ENOUGH {
+            if by == Generator::Dlss && dlssg::never(&why) {
+                // (Where the player left it open who does it, AMD's goes on from the next frame.)
+                generate::give_up(by, why.clone());
+            } else if g.failures == ENOUGH {
                 let help = if by == Generator::Dlss { " (a newer nvngx_dlssg.dll in the folder dlss beside the program may help)" } else { "" };
                 generate::give_up(by, format!("{ENOUGH} failures one after the other, the last: {why}{help}"));
             }
