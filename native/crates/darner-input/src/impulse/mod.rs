@@ -6,6 +6,8 @@
 //! - right: wheelspin, sliding sideways, a pulse at each upshift (guessed from the speed), the shake of a damaged engine;
 //! - both: a short pulse on impacts and landings.
 //!
+//! A passenger feels the last alone: the triggers are not the pedals then.
+//!
 //! The four motors go out through Windows.Gaming.Input every 12 ms while exactly one Xbox pad is there; otherwise the grips stay with whoever
 //! reads the pads ([`crate::pads`]). Bluetooth pads may not show Windows their trigger motors. What the vehicle does is read by the program
 //! around us, on the game's script thread ([`vehicle`]).
@@ -116,8 +118,10 @@ pub fn wants_vehicle() -> bool {
 /// # Safety
 /// On the game's script thread, after its update; `base` is where the program of our build is mapped.
 pub unsafe fn vehicle(base: usize, now: Option<Vehicle>) {
+    // SAFETY: the caller's promise.
+    let drives = now.is_some() && unsafe { crate::vehicle::drives(base) };
     let pad = frame::pads_now();
-    let (throttle, brake) = (pad.right_trigger, pad.left_trigger);
+    let (throttle, brake) = pedals(drives, pad.right_trigger, pad.left_trigger);
     let mut model = MODEL.lock().unwrap_or_else(PoisonError::into_inner);
     let now_ms = now_ms();
     let sample = now.map_or_else(Sample::default, |v| Sample {
@@ -132,10 +136,20 @@ pub unsafe fn vehicle(base: usize, now: Option<Vehicle>) {
         // SAFETY: the caller's promise.
         slip: if by_wheels() { unsafe { model.1.read(base, throttle, brake, now_ms) } } else { None },
     });
-    let (lt, rt) = model.0.update(&sample, &Config::with_gain(gain()).only(vibration::on));
+    let (lt, rt) = model.0.update(&sample, &Config::with_gain(gain()).only(|source| vibration::on(source) && felt(drives, source)));
     VEHICLE_LT.store(vibration::vehicle_trigger(lt).to_bits(), Ordering::Relaxed);
     VEHICLE_RT.store(vibration::vehicle_trigger(rt).to_bits(), Ordering::Relaxed);
     VEHICLE_AT.store(now_ms, Ordering::Relaxed);
+}
+
+/// The gas and the brake the triggers are.
+fn pedals(drives: bool, right: f32, left: f32) -> (f32, f32) {
+    if drives { (right, left) } else { (0.0, 0.0) }
+}
+
+/// Whether who sits there feels `source`: what the driver does with the pedals and the wheel, the driver alone.
+fn felt(drives: bool, source: Source) -> bool {
+    drives || matches!(source, Source::Crashes | Source::Landings)
 }
 
 /// The one Xbox pad there is: ours in the first place, and the only one of Windows.Gaming.Input's (the same, then).
@@ -709,6 +723,36 @@ mod tests {
                     assert_eq!(peak_without(Some(other), samples), on, "{other:?} off changes {source:?}");
                 }
             }
+        }
+    }
+
+    /// In a taxi the triggers do something else than drive, and the car brakes and slides by itself.
+    #[test]
+    fn a_passenger_feels_crashes_and_landings_alone() {
+        let peak = |drives: bool, samples: &[Sample]| {
+            let mut e = Engine::default();
+            let c = Config::with_gain(1.0).only(|s| felt(drives, s));
+            samples.iter().fold((0.0f32, 0.0f32), |(l, r), s| {
+                let (throttle, brake) = pedals(drives, s.throttle, s.brake);
+                let (a, b) = e.update(&Sample { throttle, brake, ..*s }, &c);
+                (l.max(a), r.max(b))
+            })
+        };
+        let slows: Vec<_> = (0..40).map(|i| car(i * 16, 30.0 - i as f32 * 0.5, 30.0 - i as f32 * 0.5, 0.0, 0.0, 1.0)).collect();
+        let locks: Vec<_> =
+            slows.iter().map(|s| Sample { slip: Some(wheels::Slip { brake: 1.0, side: 0.8, ..Default::default() }), ..*s }).collect();
+        let slides: Vec<_> = (0..10).map(|i| car(i * 16, 15.0, 10.0, 8.0, 1.0, 0.0)).collect();
+        let broken: Vec<_> = (0..30).map(|i| Sample { engine_health: 0.1, ..car(i * 16, 10.0, 10.0, 0.0, 1.0, 0.0) }).collect();
+        for samples in [&slows, &locks, &slides, &broken] {
+            assert_ne!(peak(true, samples), (0.0, 0.0));
+            assert_eq!(peak(false, samples), (0.0, 0.0));
+        }
+        let mut crash: Vec<_> = (0..5).map(|i| car(i * 16, 25.0, 25.0, 0.0, 0.0, 1.0)).collect();
+        crash.push(car(80, 5.0, 5.0, 0.0, 0.0, 1.0));
+        let mut landing: Vec<_> = (0..5).map(|i| car_in_air(i * 16, 20.0, -12.0)).collect();
+        landing.push(car(80, 20.0, 20.0, 0.0, 0.0, 1.0));
+        for samples in [&crash, &landing] {
+            assert!(peak(false, samples).0 > 0.2 && peak(false, samples).1 > 0.2);
         }
     }
 

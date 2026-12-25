@@ -671,6 +671,19 @@ pub(crate) unsafe fn players_vehicle(base: usize) -> Option<(u64, u32)> {
     }
 }
 
+/// Whether the player drives the vehicle they are in with the triggers: not as a passenger, and not in a wheelchair, where they aim and shoot.
+///
+/// # Safety
+/// `base` is the 1.0.2.1 image; on the game's script thread.
+pub(crate) unsafe fn drives(base: usize) -> bool {
+    // SAFETY: the caller's promise; `players_vehicle` checked the vehicle, and the player before it.
+    unsafe {
+        let Some((vehicle, _)) = players_vehicle(base) else { return false };
+        let player = ((base + LOCAL_PLAYER) as *const u64).read_unaligned();
+        is_driver_of(base, vehicle, player) && !is_wheelchair_veh(base, vehicle)
+    }
+}
+
 /// A component of the vehicle `handle` by the vehicles' table (`table`: its stride, map and pools), and its size.
 ///
 /// # Safety

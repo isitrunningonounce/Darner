@@ -123,6 +123,8 @@ Every row applies at once and is kept in `controls.ini`; the defaults (100%, all
   - **Crashes**: a pulse on both triggers when the vehicle suddenly loses speed.
   - **Landings**: a pulse on both triggers when the vehicle lands after a jump.
 
+  In Native a passenger (in a taxi, say) feels only crashes and landings.
+
 The game's own rumble cannot be split by situation: it reaches Darner only as motor levels, with nothing saying what caused them. `DARNER_IMPULSE_TRIGGERS=0` still turns the impulse triggers off entirely.
 
 ```ini
