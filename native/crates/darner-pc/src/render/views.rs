@@ -890,11 +890,13 @@ impl Views {
                 self.counts.same.fetch_add(1, Relaxed);
                 if anew {
                     self.tell(place);
+                    // (As long as nobody else makes the place a view: that one's texture would be let go here. Its own slot stays as it is until
+                    // then, for lists that read it still: what it showed is kept for them.)
+                    self.turn(place, None);
                     drop(making);
-                    // (Its own slot shows nothing any more: neither to those that borrowed that.)
+                    // (It shows nothing new any more: neither to those that borrowed that.)
                     // SAFETY: the caller's.
                     unsafe { self.give_views(place, 0, record) };
-                    self.turn(place, None);
                 }
                 return;
             }
