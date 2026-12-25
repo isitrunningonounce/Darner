@@ -14,8 +14,8 @@ pub(super) const NVIDIA: u32 = 0x10de;
 
 const SETTING: u32 = 0x001a_bc0f;
 const ENOUGH: u32 = 1 << 30;
-/// The profile a program without one gets.
-const PROFILE: &str = "Hustler";
+/// The profile a program without one gets: the one `darner nv-profile` makes too (`apps/darner/src/nvprofile.rs`), whose `--remove` takes it away.
+const PROFILE: &str = "Darner (shader heap)";
 
 /// Answers of the driver's that mean something here.
 const NO_SUCH_SETTING: i32 = -160;
