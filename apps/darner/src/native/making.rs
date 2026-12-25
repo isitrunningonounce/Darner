@@ -49,6 +49,25 @@ pub(super) const STEPS: [Step; 1] = [
     Step { file: "render.pack", tag: b"HUSTLER2", version: 3, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
 ];
 
+/// The raw forms of the programs behind the reflections, for players who want those (`rr_raw`): the program does without. The other pack stays as it
+/// is, so nobody waits for that again.
+const RAW: [Step; 1] = [Step { file: "render.raw.pack", tag: b"HUSTLER2", version: 1, label: "native.step.programs", room: 64 << 20, make: Some(super::programs::make_raw) }];
+
+/// Whether the raw forms are still to be made.
+pub(super) fn wants_raw(folder: &Path, build: &str) -> bool {
+    !missing(folder, build, &RAW).is_empty()
+}
+
+/// Those there are for something else.
+pub(super) fn forget_raw(folder: &Path) {
+    let _ = std::fs::remove_file(folder.join(RAW[0].file));
+}
+
+/// Makes them.
+pub(super) fn raw(game: &Path, folder: &Path, build: &str) -> Result<()> {
+    all(game, folder, build, &RAW)
+}
+
 /// The list of the engine's pipelines, which the program can do without.
 pub(super) const LIST: &str = "render.pipelines";
 
@@ -234,6 +253,23 @@ mod tests {
         assert!(missing(&folder, GAME, &steps).is_empty());
         assert!(!folder.join("making").exists() && !folder.join("render.pack.part").exists());
         assert_eq!(std::fs::read(&game).unwrap(), b"the game's own bytes");
+    }
+
+    /// Whoever turns raw reflections on waits for those alone: the note beside the other pack still fits.
+    #[test]
+    fn the_raw_forms_are_made_beside_a_pack_that_stays() {
+        let at = Scratch::new("raw");
+        let folder = at.0.join("native");
+        std::fs::create_dir_all(&folder).unwrap();
+        for step in &STEPS {
+            std::fs::write(folder.join(step.file), b"HUSTLER2").unwrap();
+            std::fs::write(step.note(&folder), step.from(GAME, 8)).unwrap();
+        }
+        assert!(missing(&folder, GAME, &STEPS).is_empty() && wants_raw(&folder, GAME));
+        std::fs::write(folder.join(RAW[0].file), b"HUSTLER2").unwrap();
+        std::fs::write(RAW[0].note(&folder), RAW[0].from(GAME, 8)).unwrap();
+        assert!(!wants_raw(&folder, GAME) && wants_raw(&folder, OTHER));
+        assert!(missing(&folder, GAME, &STEPS).is_empty());
     }
 
     #[test]

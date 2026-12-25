@@ -1,5 +1,5 @@
-//! `make-pack <the game's folder, or a created-shaders.bin> <render.pack> [--check] [--against <a ready pack>] [--threads n] [--amd | --other]`: makes the pack from
-//! the game's files or collected containers. `--check` has each program looked at by Microsoft's validator (of the Windows SDK), `--against` says what a
+//! `make-pack <the game's folder, or a created-shaders.bin> <render.pack> [--check] [--against <a ready pack>] [--threads n] [--amd | --other] [--raw]`: makes the pack from
+//! the game's files or collected containers. `--raw` makes the raw forms alone, for Ray Reconstruction (`render.raw.pack`). `--check` has each program looked at by Microsoft's validator (of the Windows SDK), `--against` says what a
 //! ready pack has and ours has not (it is only looked at for its list).
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
 use darner_shader::emit::validator::Validator;
-use darner_pack::{Card, hash, make, of_game};
+use darner_pack::{Card, has_raw, hash, make, make_raw, of_game, of_game_raw};
 
 /// The containers of Darner's file: `VICPSHD1`, then each behind its length.
 fn collected(data: &[u8]) -> Result<Vec<&[u8]>, String> {
@@ -45,11 +45,13 @@ fn validator() -> Option<PathBuf> {
 
 fn run() -> Result<(), String> {
     let (mut files, mut check, mut against, mut threads) = (Vec::new(), false, None, std::thread::available_parallelism().map_or(4, |n| n.get()));
+    let mut raw = false;
     let mut card = Card { nvidia: true, amd: false, lanes: 32 };
     let mut arguments = std::env::args().skip(1);
     while let Some(a) = arguments.next() {
         match a.as_str() {
             "--check" => check = true,
+            "--raw" => raw = true,
             "--against" => against = arguments.next(),
             "--threads" => threads = arguments.next().and_then(|n| n.parse().ok()).ok_or("--threads wants a number")?,
             "--amd" => card = Card { nvidia: false, amd: true, lanes: 64 },
@@ -57,12 +59,12 @@ fn run() -> Result<(), String> {
             _ => files.push(a),
         }
     }
-    let [from, to] = &files[..] else { return Err("make-pack <created-shaders.bin> <render.pack> [--check] [--against <pack>] [--threads n] [--amd | --other]".to_owned()) };
+    let [from, to] = &files[..] else { return Err("make-pack <created-shaders.bin> <render.pack> [--check] [--against <pack>] [--threads n] [--amd | --other] [--raw]".to_owned()) };
     let of = |e: std::io::Error| format!("{from}: {e}");
     let containers = if std::path::Path::new(from).is_dir() {
-        of_game(from.as_ref(), threads).map_err(of)?
+        if raw { of_game_raw(from.as_ref(), threads) } else { of_game(from.as_ref(), threads) }.map_err(of)?
     } else {
-        collected(&std::fs::read(from).map_err(of)?)?.into_iter().map(|c| (hash(c), c.to_vec())).collect()
+        collected(&std::fs::read(from).map_err(of)?)?.into_iter().map(|c| (hash(c), c.to_vec())).filter(|c| !raw || has_raw(c.0)).collect()
     };
     // (One each: a validator takes one program at a time.)
     let validators: Vec<Mutex<Validator>> = if check { (0..threads).map(|_| Validator::load(validator().as_deref()).map(Mutex::new)).collect::<Result<_, _>>()? } else { Vec::new() };
@@ -73,7 +75,7 @@ fn run() -> Result<(), String> {
     let (out, work) = (std::path::Path::new(to), std::path::PathBuf::from(format!("{to}.work")));
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let said = std::cell::Cell::new(0);
-    let went = make(
+    let went = if raw { make_raw } else { make }(
         &containers,
         card,
         &work,
