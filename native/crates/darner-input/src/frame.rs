@@ -200,6 +200,11 @@ impl Reader {
         if let Some(script) = &self.script {
             pads[0] = Some(script.over(pads[0].unwrap_or_default()));
         }
+        // (As the script's: no player's hand, and without the focus.)
+        #[cfg(feature = "bench-remote")]
+        if let Some(over) = pads::outside() {
+            over(&mut pads);
+        }
         let hid = self.reports.first().map(|&(_, pad)| pad);
         let used = select_host_pads(mode, &mut pads, active, hid);
         Pads { all: joined_input(mode, &pads, hid), used }
@@ -237,6 +242,9 @@ pub(crate) fn begin(script: Option<Scripted>) {
 /// Reads everything for the frame that begins. The answer is the keyboard's keys.
 pub(crate) fn next() -> Keys {
     let window = keys::window();
+    // (A click or a key of whoever sits at the PC meanwhile is none of the test's.)
+    #[cfg(feature = "bench-remote")]
+    let window = window.filter(|_| pads::outside().is_none());
     let focused = window.is_some();
     let (out, (made, world)) = (crate::held_out(), crate::progress());
     FOCUSED.store(focused, Relaxed);

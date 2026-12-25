@@ -18,6 +18,10 @@ doctest = false
 name = "darner-native"
 path = "src/main.rs"
 
+[features]
+# For the bench kit (tools/bench-kit) only.
+bench-remote = ["darner-pc/bench-remote"]
+
 [dependencies]
 blake3.workspace = true
 darner-pc.workspace = true

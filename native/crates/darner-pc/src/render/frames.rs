@@ -181,11 +181,17 @@ pub(super) fn usual() -> Duration {
 pub(super) fn shown() {
     static RATE: Mutex<Option<Rate>> = Mutex::new(None);
     let (now, drawn) = (Instant::now(), DRAWN.load(Relaxed));
+    #[cfg(feature = "bench-remote")]
+    let gone;
     let (past, slow, felt) = {
         let mut rate = RATE.lock().unwrap_or_else(PoisonError::into_inner);
         let rate = rate.get_or_insert_with(|| Rate::from(now, Duration::ZERO, drawn));
         let (took, usual) = (now.saturating_duration_since(rate.last), SHOWN.usual());
         SHOWN.one(took);
+        #[cfg(feature = "bench-remote")]
+        {
+            gone = took;
+        }
         if world_drawn() {
             crate::engine::jobs::frame(took);
         }
@@ -194,6 +200,8 @@ pub(super) fn shown() {
         let slow = if past.is_some() { rate.slow.told() } else { Vec::new() };
         (past, slow, felt)
     };
+    #[cfg(feature = "bench-remote")]
+    crate::bench_remote::shown(so_far(), gone, drawn, super::card::memory);
     if let Some(line) = felt {
         let memory = super::card::memory().map_or(String::new(), |memory| format!("; {}", super::card::memory_line(memory)));
         tracing::info!("{line}{memory}; the driver's own threads worked {:.1} ms a second lately", super::driver::lately());

@@ -43,7 +43,7 @@ A PR that adds, moves or removes a crate, app, tool, top-level doc or `docs/` pa
 
 - `tools/agent-kit/`: an opt-in Claude Code plugin for the ROADMAP loop. Topics: agents, roadmap, contributor tooling.
 - `tools/audio-tests/`: audio tests that run away from Windows. Topics: audio, codecs, tests.
-- `tools/bench-kit/`: inputs for repeatable benchmarks. Topics: benchmark save, routes.
+- `tools/bench-kit/`: the bench kit, one repeatable camera flight on native or Classic. Topics: benchmark, A/B, benchmark save, routes.
 - `tools/descriptor_locks.rs`: descriptor lock benchmark. Topics: lock contention, descriptors.
 - `tools/frame-report/`: compares frame timing windows from a log. Topics: frame times, percentiles, compare runs.
 - `tools/measure/`: turns a measured scene run into a report. Topics: measurement, PresentMon, redacted report.
