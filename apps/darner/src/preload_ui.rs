@@ -467,7 +467,7 @@ fn read_lines(from: impl std::io::Read, file: Option<&Mutex<std::fs::File>>, mut
     for line in BufReader::new(from).lines().map_while(Result::ok) {
         echo(&line);
         if let Some(file) = file {
-            let _ = writeln!(lock(file), "{line}");
+            let _ = writeln!(darner_core::masked::Masked::new(&mut *lock(file)), "{line}");
         }
     }
 }

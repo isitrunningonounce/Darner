@@ -76,7 +76,7 @@ pub fn register_play_log(file: Arc<Mutex<File>>) {
 pub fn keep_startup_failure(message: &str) {
     if let Some(file) = PLAY_LOG.get() {
         let mut file = file.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = writeln!(file, "ERROR {message}");
+        let _ = writeln!(crate::masked::Masked::new(&mut *file), "ERROR {message}");
         let _ = file.flush();
     }
 }

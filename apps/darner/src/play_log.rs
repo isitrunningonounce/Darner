@@ -131,6 +131,7 @@ unsafe fn tee(file: std::fs::File) -> bool {
             let mut buf = vec![0u8; 1 << 16];
             // Bytes of a UTF-8 sequence cut at a read's end, for the console.
             let mut held: Vec<u8> = Vec::new();
+            let mut mask = darner_core::masked::Mask::new();
             loop {
                 let n = match pipe.read(&mut buf) {
                     Ok(0) | Err(_) => break,
@@ -139,7 +140,7 @@ unsafe fn tee(file: std::fs::File) -> bool {
                 let chunk = &buf[..n];
                 {
                     let mut file = copy_to.lock().unwrap_or_else(|e| e.into_inner());
-                    let _ = file.write_all(&plain(chunk));
+                    let _ = file.write_all(&mask.next(&plain(chunk)));
                     let _ = file.flush();
                 }
                 if is_console {
@@ -167,6 +168,7 @@ unsafe fn tee(file: std::fs::File) -> bool {
                     let _ = out.write_all(chunk);
                 }
             }
+            let _ = copy_to.lock().unwrap_or_else(|e| e.into_inner()).write_all(&mask.rest());
         });
         if started.is_err() {
             return false;

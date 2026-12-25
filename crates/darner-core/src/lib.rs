@@ -14,6 +14,7 @@ pub mod folders;
 pub mod i18n;
 pub mod live;
 pub mod logging;
+pub mod masked;
 pub mod pad;
 pub mod policy;
 pub mod runinfo;
