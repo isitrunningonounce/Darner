@@ -21,6 +21,9 @@ pub struct HubRow {
     pub index: usize,
     pub name: String,
     pub points: u32,
+    /// The share of players who have it ("35.4%"), and whether that makes it rare.
+    pub share: String,
+    pub rare: bool,
     pub unlocked: bool,
     pub pinned: bool,
 }
@@ -36,6 +39,8 @@ pub struct HubDetail {
     pub status: String,
     pub unlocked: bool,
     pub points: u32,
+    /// "35.4% of players".
+    pub share: String,
     /// The unlock date, or the percent reached while locked (may be empty).
     pub note: String,
 }
@@ -46,7 +51,7 @@ pub struct HubView {
     pub title: String,
     pub tabs: Vec<String>,
     pub tab: usize,
-    /// "54 achievements" and "12 unlocked", over the list.
+    /// "54 achievements" (and the order, when it is not the title's) and "12 unlocked", over the list.
     pub count_left: String,
     pub count_right: String,
     /// The rows of the page shown, and which of them is selected.
@@ -66,7 +71,8 @@ pub struct HubView {
     pub score_label: String,
     pub earned: String,
     pub earned_label: String,
-    /// The footer: the primary action's caption (pin/unpin) and Back's.
+    /// The footer: the captions of the order, of the primary action (pin/unpin) and of Back.
+    pub sort: String,
     pub primary: Option<String>,
     pub back: String,
     /// Pad prompts (LB, RB, A, B) as Xbox or PlayStation buttons, or keys (Q, E, Enter, Esc).
@@ -84,13 +90,14 @@ pub enum Prompts {
     PlayStation,
 }
 
-/// The four prompts the page uses.
+/// The prompts the page uses; the first four have pictures.
 #[derive(Clone, Copy)]
 enum Button {
     Prev,
     Next,
     Select,
     Back,
+    Sort,
 }
 
 impl Prompts {
@@ -100,10 +107,11 @@ impl Prompts {
             Button::Next => "E",
             Button::Select => "Enter",
             Button::Back => "Esc",
+            Button::Sort => "Space",
         }
     }
 
-    /// The button's picture, straight-alpha BGRA `glyphs::SIDE` square; none for keys.
+    /// The button's picture, straight-alpha BGRA `glyphs::SIDE` square; none for keys and for Sort's.
     fn glyph(self, b: Button) -> Option<&'static [u8]> {
         static DECODED: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
         let all = DECODED.get_or_init(|| {
@@ -113,6 +121,7 @@ impl Prompts {
                 .collect()
         });
         let set = match self {
+            _ if matches!(b, Button::Sort) => return None,
             Prompts::Keys => return None,
             Prompts::Xbox => 0,
             Prompts::PlayStation => 4,
@@ -314,10 +323,29 @@ impl Paint {
             self.c.image(bgra, glyphs::SIDE, (x0, y0, x1 - x0), 0.0, false);
             return pad;
         }
+        if prompts != Prompts::Keys {
+            self.left_button(prompts, x, mid, pad);
+            return pad;
+        }
         let key = prompts.key(b);
         let w = if key.chars().count() > 2 { 48.0 } else { 31.0 };
         self.badge(x, mid - key_h / 2.0, w, key_h, key);
         w
+    }
+
+    /// The left of a pad's four buttons (X, or the square), drawn to match the pictures of the others.
+    fn left_button(&mut self, prompts: Prompts, x: f32, mid: f32, side: f32) {
+        let white = (0xFF, 0xFF, 0xFF);
+        self.rect(x, mid - side / 2.0, side, side, side / 2.0, white, 1.0);
+        if prompts == Prompts::Xbox {
+            return self.text("X", x, mid - side / 2.0, side, side, side * 0.72, (0, 0, 0), true, Align::Centre);
+        }
+        let (edge, line) = (side * 0.46, side * 0.09);
+        let at = |inset: f32| (x + (side - edge) / 2.0 + inset, mid - edge / 2.0 + inset, edge - 2.0 * inset);
+        for (inset, col) in [(0.0, (0, 0, 0)), (line, white)] {
+            let (x, y, w) = at(inset);
+            self.rect(x, y, w, w, 0.0, col, 1.0);
+        }
     }
 
     /// A key cap with its name.
@@ -418,7 +446,9 @@ pub fn paint(v: &HubView, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
             p.rect(663.0, y + 33.0, 12.0, 12.0, 6.0, muted, 1.0);
         }
         p.text(if row.unlocked { "✓" } else { "•" }, 695.0, y, 30.0, 78.0, 22.0, if row.unlocked { if selected { (0x72, 0x51, 0x74) } else { ACCENT } } else { muted }, true, Align::Centre);
-        p.text(&format!("{} G", row.points), 733.0, y, 56.0, 78.0, 20.0, muted, false, Align::Right);
+        p.text(&format!("{} G", row.points), 733.0, y + 9.0, 56.0, 32.0, 20.0, muted, false, Align::Right);
+        let share = if row.rare && !selected { ACCENT } else { muted };
+        p.text(&row.share, 733.0, y + 41.0, 56.0, 26.0, 17.0, share, row.rare, Align::Right);
     }
     if v.pages > 1 {
         p.rect(823.0, 221.0, 4.0, 670.0, 2.0, (0xFF, 0xE6, 0xFF), 0.12);
@@ -443,7 +473,7 @@ pub fn paint(v: &HubView, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
         }
         p.text(&d.name.to_uppercase(), 909.0, 486.0, 950.0, 60.0, 36.0, (0xFF, 0xF1, 0xFD), true, Align::Centre);
         p.wrapped(&d.description, 915.0, 548.0, 938.0, 31.0, 2, 23.0, (0xE0, 0xCE, 0xE4));
-        let status = format!("{} {}    {} G", if d.unlocked { "✓" } else { "•" }, d.status, d.points);
+        let status = format!("{} {}    {} G    {}", if d.unlocked { "✓" } else { "•" }, d.status, d.points, d.share);
         p.text(&status, 909.0, 622.0, 950.0, 40.0, 22.0, if d.unlocked { ACCENT } else { MUTED }, true, Align::Centre);
         p.text(&d.note, 909.0, 662.0, 950.0, 38.0, 17.0, MUTED, false, Align::Centre);
     }
@@ -478,6 +508,7 @@ pub fn paint(v: &HubView, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     if let Some(primary) = &v.primary {
         item(&mut p, primary, Button::Select);
     }
+    item(&mut p, &v.sort, Button::Sort);
     Some((p.c.width, p.c.height, p.c.rgba(CORNERS[2], 0xFF)))
 }
 
@@ -525,14 +556,15 @@ mod tests {
             assert!(Prompts::Xbox.glyph(b).is_some() && Prompts::PlayStation.glyph(b).is_some());
             assert!(Prompts::Keys.glyph(b).is_none());
         }
+        assert!([Prompts::Keys, Prompts::Xbox, Prompts::PlayStation].iter().all(|p| p.glyph(Button::Sort).is_none()), "drawn, not another button's picture");
         assert_ne!(Prompts::Xbox.glyph(Button::Select), Prompts::PlayStation.glyph(Button::Select));
     }
 
     #[test]
-    fn four_tabs_fit_before_the_next_badge() {
-        let b = super::tab_boxes(4);
-        assert_eq!(b.len(), 4);
-        assert!(b[3].0 + b[3].1 < 900.0);
+    fn five_tabs_fit_left_of_the_chosen_ones_picture() {
+        let b = super::tab_boxes(5);
+        assert_eq!(b.len(), 5);
+        assert!(b[4].0 + b[4].1 + 12.0 + super::TAB_PAD < 1254.0);
     }
 }
 

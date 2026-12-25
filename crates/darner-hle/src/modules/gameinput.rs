@@ -761,7 +761,7 @@ mod start_press {
 
 /// The achievements hub's navigation from the pads and keys held now
 /// (`crate::achievements::hub`): the d-pad, left stick or arrows move, LB/RB or
-/// Q/E change tab, A or Enter pins, B, Esc or Backspace go back.
+/// Q/E change tab, X or Space the order, A or Enter pins, B, Esc or Backspace go back.
 fn hub_nav(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> crate::achievements::hub::Nav {
     use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     static PAD_LAST: AtomicBool = AtomicBool::new(false);
@@ -782,6 +782,7 @@ fn hub_nav(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> crate::achieve
         next_tab: b & RIGHT_SHOULDER != 0 || key(0x45),
         select: b & A != 0 || key(0x0D),
         back: b & B != 0 || key(0x1B) || key(0x08),
+        sort: b & X != 0 || key(0x20),
         pad: PAD_LAST.load(Relaxed),
     }
 }

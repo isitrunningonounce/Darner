@@ -361,6 +361,7 @@ fn there(what: u32) -> Option<Go> {
         (f1::BACK, Go::Back),
         (f1::PREV_PAGE, Go::TabBefore),
         (f1::NEXT_PAGE, Go::TabAfter),
+        (f1::RESET, Go::Order),
     ];
     of.into_iter().find(|&(bit, _)| what & bit != 0).map(|(_, go)| go)
 }

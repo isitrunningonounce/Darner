@@ -20,6 +20,7 @@ pub mod icons;
 mod parse;
 #[cfg(windows)]
 pub mod pause;
+pub mod rarity;
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -371,6 +372,7 @@ mod tests {
             let json: serde_json::Value = serde_json::from_str(&text).expect("json");
             let messages = &json["messages"];
             let mut keys = vec!["achievements.unlocked".to_owned(), "achievements.unlocked.line".to_owned()];
+            keys.extend(["rare", "share", "sort", "rarest", "common"].map(|k| format!("achievements.hub.{k}")));
             for i in 0..COUNT {
                 keys.push(name_key(i));
                 keys.push(desc_key(i));
