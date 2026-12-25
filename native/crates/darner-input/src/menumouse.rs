@@ -107,8 +107,19 @@ pub(super) fn map_open() -> bool {
 /// How many pixels the touchpad's width is, where the map cannot be asked what lies under a point.
 const TOUCHPAD_PX: f32 = 1280.0;
 
-/// One finger on a PlayStation pad's touchpad moves the map: by so much of the screen since the last report.
-pub(super) fn touchpad_drag([x, y]: [f32; 2]) {
+/// A PlayStation pad's touchpad on the open map: `pan` of its width and height, `zoom` as a wheel's.
+pub(super) fn touch_map(pan: [f32; 2], zoom: i32) {
+    use crate::options::{ControllerOption::TouchInvert, chosen};
+    // A drag pulls the map along; the view goes with the finger the other way.
+    let way = if chosen(TouchInvert) == Some(1.0) { 1.0 } else { -1.0 };
+    touchpad_drag(pan.map(|v| v * way));
+    if zoom != 0 {
+        touchpad_zoom(zoom);
+    }
+}
+
+/// One finger moves the map: by so much of the screen since the last report.
+fn touchpad_drag([x, y]: [f32; 2]) {
     if !x.is_finite() || !y.is_finite() || (x == 0.0 && y == 0.0) {
         return;
     }
@@ -120,7 +131,7 @@ pub(super) fn touchpad_drag([x, y]: [f32; 2]) {
 }
 
 /// Two fingers zoom it, about its middle: `delta` as a wheel's (120 a notch, positive: in).
-pub(super) fn touchpad_zoom(delta: i32) {
+fn touchpad_zoom(delta: i32) {
     if crate::truekeys::map_open() {
         return crate::truekeys::pad::map_zoom(delta as f32 / 120.0);
     }

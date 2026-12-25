@@ -248,41 +248,12 @@ pub(crate) mod modules {
             false
         }
 
-        pub(crate) fn set_dualsense_lightbar(colour: Option<&str>) {
-            darner_input::set_lightbar(colour.unwrap_or("dynamic"));
-        }
-
-        pub(crate) fn set_dualsense_haptics(_: &str) -> bool {
-            false
-        }
-
-        pub(crate) fn dualsense_triggers_live() -> bool {
-            false
+        pub(crate) fn set_dualsense_haptics(word: &str) -> bool {
+            darner_input::dualsense::set_haptics(word)
         }
 
         pub(crate) fn dualsense_haptics_live() -> bool {
-            false
-        }
-
-        pub(crate) fn set_dualsense_haptics_gain_db(db: f32) {
-            darner_input::set_haptics_gain_db(db);
-        }
-
-        pub(crate) fn set_dualsense_speaker(volume: bool, word: &str) {
-            if volume {
-                darner_input::set_speaker_volume(word);
-            } else {
-                darner_input::set_speaker(word);
-            }
-        }
-
-        pub(crate) fn set_dualsense_trigger_intensity(word: &str) {
-            darner_input::set_trigger_strength(darner_input::TriggerRow::Both, word);
-        }
-
-        pub(crate) fn set_dualsense_trigger_side_intensity(right: bool, word: &str) {
-            use darner_input::TriggerRow::{L2, R2};
-            darner_input::set_trigger_strength(if right { R2 } else { L2 }, word);
+            darner_input::dualsense::haptics_change_at_once()
         }
 
         pub(crate) fn set_key_stick_menu(said: &str) {

@@ -35,7 +35,7 @@ const REPLACED: [(usize, usize); 10] = [
 ];
 
 /// What the rest of this crate changes in the program, and how many bytes at most.
-const CHANGED_TOO: [(usize, usize, &str); 24] = [
+const CHANGED_TOO: [(usize, usize, &str); 23] = [
     (0x7C_5EE1, 5, "the camera's turn back to the middle in a vehicle"),
     (0xD1_AB6A, 5, "the notch in a PlayStation pad's trigger in vehicles"),
     (0xE4_E3D0, 8, "the camera by the mouse"),
@@ -57,8 +57,7 @@ const CHANGED_TOO: [(usize, usize, &str); 24] = [
     (0x43A_2BA0, 16, "a rumble's two motors"),
     (0x112_D920, 12, "a shake's two motors"),
     (0x223_4860, 12, "the rumble of sounds"),
-    (0x83_CA10, 5, "the haptics of a vehicle's engine"),
-    (0x619_4E18, 8, "a PlayStation pad's motors"),
+    (0x83_CA10, 7, "the haptics of a vehicle's engine"),
     (0x65F_1CF0, 8, "a PlayStation pad's triggers and light"),
 ];
 
@@ -330,7 +329,8 @@ fn truekeys_finds_its_places_in_the_program() {
 #[test]
 #[ignore = "needs the game's program"]
 fn a_rumble_is_a_playstation_5s_while_the_haptics_play_and_else_the_programs() {
-    use crate::haptics::ps5::{FACTOR, FIND, SUBMIT};
+    use crate::engine_haptics::FIND;
+    use crate::ps5_rumble::{FACTOR, SUBMIT};
     static ASKED: Mutex<Vec<[i32; 5]>> = Mutex::new(Vec::new());
     extern "system" fn submit(_: usize, heavy_for: i32, heavy: i32, light_for: i32, light: i32, delay: i32) -> usize {
         ASKED.lock().unwrap().push([heavy_for, heavy, light_for, light, delay]);
@@ -346,7 +346,10 @@ fn a_rumble_is_a_playstation_5s_while_the_haptics_play_and_else_the_programs() {
     let program = Program::read();
     let (base, size) = map(&program);
     // SAFETY: the program is mapped at `base`, and only this thread runs any of it.
-    unsafe { haptics::install(base, size) };
+    unsafe {
+        playstation::install_hook(base, size);
+        haptics::install(base, size);
+    }
     for (rva, ours) in [(SUBMIT, submit as *const () as usize), (FIND, find as *const () as usize)] {
         let mut code = [0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0]; // mov rax, ours; jmp rax
         code[2..10].copy_from_slice(&ours.to_le_bytes());
@@ -382,6 +385,7 @@ fn a_rumble_is_a_playstation_5s_while_the_haptics_play_and_else_the_programs() {
     let own = [0, 1, 2, 3, 4, 5, 6].map(|kind| vehicle(kind));
     assert_eq!(own, [0, 0x4E02_24C1, 0xE585_9C7D, 0x27F0_C939, 0, 0xFCD1_A8E2, 0]);
 
+    crate::ps5_rumble::set_active(true);
     haptics::plays_for_test(true);
     for (strength, wanted) in [(0.0, (0.0, 0.0)), (0.01, (0.0, 0.475)), (0.5, (0.5375, 0.0)), (0.95, (0.95375, 1.0)), (3.0, (1.0, 1.0)), (-1.0, (0.0, 0.0))] {
         assert!(close(split(strength), wanted), "{strength}: {:?}", split(strength));
@@ -391,6 +395,7 @@ fn a_rumble_is_a_playstation_5s_while_the_haptics_play_and_else_the_programs() {
     assert_eq!([0, 1, 2, 3, 4, 5, 6].map(|kind| vehicle(kind)), [0, 0xB021_20B1, 0x95E6_2057, own[3], 0, 0x8097_C4C8, 0]);
 
     // Another pad in the player's hands has the program's own again.
+    pad::note_other_pad(true);
     pad::note_input(pad::LastInput::Pad);
     assert!(close(split(0.5), (0.6, 0.502)) && vehicle(1) == own[1]);
     pad::note_input(pad::LastInput::PlayStationPad);

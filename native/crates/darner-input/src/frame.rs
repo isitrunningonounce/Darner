@@ -257,6 +257,7 @@ pub(crate) fn next() -> Keys {
         script.advance(Instant::now(), made, world);
     }
     reader.pads = pads::read(&mut reader.xbox);
+    crate::pad::note_other_pad(reader.pads.iter().any(Option::is_some));
     let now = reader.began.elapsed().as_micros() as u64;
     let Pads { all, used } = reader.pads(playstation::mode(), !pads::left_out(), now, playstation::pads_into);
     rumble::route(&reader.motors);
@@ -335,6 +336,8 @@ pub(crate) fn next() -> Keys {
         shown.ours = ours;
     }
     drop(guard);
+    // (The PlayStation pads' own threads want to know where the player sits, and whom they play.)
+    crate::seat::sample(|| !out && crate::vehicle::plays());
     asked.into_iter().for_each(crate::ask);
     keyboard
 }

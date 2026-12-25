@@ -2,7 +2,7 @@
 //! and which pads are read. The menu's file keeps them, and they are said again when the program begins ([`begins`]).
 use std::collections::BTreeMap;
 
-use darner_input::{mnk, pads, ways};
+use darner_input::{dualsense, mnk, pads, ways};
 
 use crate::panels::overlay;
 use crate::rows::{self, Does};
@@ -26,7 +26,7 @@ fn of_the_rows(row: &str) -> bool {
 }
 
 pub(crate) fn is(row: &str) -> bool {
-    of_the_rows(row) || of_the_panel(row) || of_the_mouse(row) || ways::is(row) || matches!(row, "generic_pads" | "hid_pads")
+    of_the_rows(row) || of_the_panel(row) || of_the_mouse(row) || ways::is(row) || dualsense::is(row) || matches!(row, "generic_pads" | "hid_pads")
 }
 
 /// Why such a row cannot be changed.
@@ -64,6 +64,7 @@ pub(crate) fn set(row: &str, value: &str) -> bool {
             }
         }
         _ if of_the_ways(row) => return ways::say(row, value),
+        _ if dualsense::is(row) => return dualsense::say(row, value),
         _ if of_the_rows(row) => return rows::set(row, value),
         _ if of_the_panel(row) => return overlay::set(row, value),
         _ => return false,
@@ -98,6 +99,10 @@ mod tests {
             assert!(mine.iter().all(|v| values.contains(v)), "{}: {mine:?}, there {values:?}", o.key);
             assert_eq!(mine[0], values[0], "{}: what it is by itself", o.key);
         }
+        for o in STARTS.iter().filter(|o| dualsense::is(o.key)) {
+            assert!(o.values.iter().all(|v| dualsense::knows(o.key, v.0)), "{}", o.key);
+        }
+        assert!(STARTS.iter().filter(|o| dualsense::is(o.key)).count() == dualsense::rows().count());
         assert!(is("stats_fps") && is("stats_gpu_temp") && why("relay").is_some() && !is("relay"));
     }
 }

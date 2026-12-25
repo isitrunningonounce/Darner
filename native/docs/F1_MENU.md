@@ -486,18 +486,40 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 | --- | --- | --- |
 | BUTTON PROMPTS | menu `prompts` | works (bindings.ini, next start) |
 | PlayStation pads | menu `dualsense` | nat-menu (the native program reads `DARNER_DUALSENSE` at its start; the row has to hand it over) |
-| ADAPTIVE TRIGGERS | menu `ds_triggers` | nat-menu (the native program reads `DARNER_DS_TRIGGERS` at its start; the row has to hand it over) |
-| TRIGGER STRENGTH | menu `ds_trigger_strength` | nat-menu (the native program reads `DARNER_DS_TRIGGER_STRENGTH` at its start; the row has to hand it over) |
-| L2 TRIGGER STRENGTH | menu `ds_trigger_strength_left` | nobody |
-| R2 TRIGGER STRENGTH | menu `ds_trigger_strength_right` | nobody |
-| DualSense light bar | menu `ds_lightbar` | nat-menu (the native program reads `DARNER_DS_LIGHTBAR` at its start; the row has to hand it over) |
-| DUALSENSE HAPTICS | menu `ds_haptics` | nat-menu (the native program reads `DARNER_DS_HAPTICS` at its start; the row has to hand it over) |
-| DualSense haptics gain | menu `haptics_gain` | nat-menu (the native program reads `DARNER_HAPTICS_GAIN_DB` at its start; the row has to hand it over) |
-| CONTROLLER SPEAKER | menu `ds_speaker` | works at once (`darner-input/src/speaker.rs`; `DARNER_DS_SPEAKER`: `both`, `pad`, `0`) |
-| Controller speaker volume | menu `ds_speaker_volume` | works at once (`DARNER_DS_SPEAKER_VOLUME`: 10 to 100) |
+| Controller connection | menu `ds_link` | works at once (`darner-input/src/dualsense.rs`) |
 | Other controllers | menu `generic_pads` | nobody |
 | Map controller buttons | controls.ini | nobody |
 | Stadia controller | menu `hid_pads` | nobody |
+
+### DualSense
+
+| Row | Setting key | Native program |
+| --- | --- | --- |
+| Adaptive triggers | menu `ds_triggers` | works (`DARNER_DS_TRIGGERS`, handed over at the start) |
+| DualSense haptics | menu `ds_haptics` | works at once while the mixer hook is in place, else at the next start |
+| Haptics boost | menu `ds_haptics_boost` | works at once (`darner-input/src/dualsense.rs`) |
+| Trigger strength | menu `ds_trigger_strength` | works at once (`darner-input/src/dualsense.rs`) |
+| Aim, shoot, brake and gas trigger | menu `ds_aim_trigger` `ds_shoot_trigger` `ds_brake_trigger` `ds_gas_trigger` | works at once (`darner-input/src/dualsense.rs`) |
+| Steady trigger resistance | menu `ds_stiffness` | works at once (`darner-input/src/dualsense.rs`) |
+| Controller speaker | menu `ds_speaker` | works at once (`darner-input/src/dualsense.rs`) |
+| Controller speaker volume | menu `ds_speaker_volume` | works at once (`darner-input/src/dualsense.rs`) |
+| Phone and GPS on the controller | menu `ds_phone` | works at once (`darner-input/src/dualsense.rs`) |
+| Police radio on the controller | menu `ds_police_radio` | works at once (`darner-input/src/dualsense.rs`) |
+| Mute button | menu `ds_mute_button` | works at once (`darner-input/src/dualsense.rs`) |
+| DualSense light bar | menu `ds_lightbar` | works at once (`darner-input/src/dualsense.rs`) |
+| Light bar: first and second character | menu `ds_lightbar_first` `ds_lightbar_second` | works at once (`darner-input/src/dualsense.rs`) |
+| Police lights on the light bar | menu `ds_police_lights` | works at once (`darner-input/src/dualsense.rs`) |
+| Wanted stars on the player lights | menu `ds_wanted_stars` | works at once (`darner-input/src/dualsense.rs`) |
+
+### Touchpad
+
+| Row | Setting key | Native program |
+| --- | --- | --- |
+| Touchpad | menu `ds_touchpad` | works at once (`darner-input/src/dualsense.rs`) |
+| Touchpad sensitivity | menu `ds_touch_speed` | works at once (`darner-input/src/dualsense.rs`) |
+| Invert the map on the touchpad | menu `ds_touch_invert` | works at once (`darner-input/src/dualsense.rs`) |
+| Swipe up, down, left, right | menu `ds_swipe_up` `ds_swipe_down` `ds_swipe_left` `ds_swipe_right` | works at once (`darner-input/src/dualsense.rs`) |
+| Swipe and hold | menu `ds_swipe_up_hold` `ds_swipe_down_hold` `ds_swipe_left_hold` `ds_swipe_right_hold` | works at once (`darner-input/src/dualsense.rs`) |
 
 ### Vibration
 

@@ -1,7 +1,7 @@
 //! A gamepad's state as this crate keeps it, however it was made: an Xbox pad, a PlayStation pad, or keys and mouse. How several of them become the
 //! one pad the game sees, and which kind of device the player used last.
 
-use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 
 use crate::keys::Keys;
 
@@ -158,6 +158,10 @@ pub(crate) enum LastInput {
 
 /// [`LastInput`] encoded as a u8; 0 until any input is seen.
 static LAST_INPUT: AtomicU8 = AtomicU8::new(0);
+/// The same of the pads alone: a keyboard or a mouse used after one does not change it.
+static LAST_PAD: AtomicU8 = AtomicU8::new(0);
+/// A pad that is not read by [`crate::playstation`] is connected.
+static OTHER_PAD: AtomicBool = AtomicBool::new(false);
 
 impl LastInput {
     const fn code(self) -> u8 {
@@ -180,9 +184,56 @@ impl LastInput {
 
 pub(crate) fn note_input(input: LastInput) {
     LAST_INPUT.store(input.code(), Relaxed);
+    if input != LastInput::KeyboardMouse {
+        LAST_PAD.store(input.code(), Relaxed);
+    }
+}
+
+/// Whether a pad other than a PlayStation's is there. Said every frame.
+pub(crate) fn note_other_pad(there: bool) {
+    OTHER_PAD.store(there, Relaxed);
+}
+
+/// Whether a PlayStation pad is not the one in use: the keyboard and mouse are, or another pad that is still there. It then neither shakes nor
+/// stiffens its triggers, and its speaker is silent.
+pub(crate) fn playstation_aside() -> bool {
+    playstation_aside_of(last_input(), OTHER_PAD.load(Relaxed))
+}
+
+fn playstation_aside_of(last: Option<LastInput>, other: bool) -> bool {
+    match last {
+        Some(LastInput::KeyboardMouse) => true,
+        Some(LastInput::Pad) => other,
+        Some(LastInput::PlayStationPad) | None => false,
+    }
+}
+
+/// Whether another pad, still connected, is the pad used last, also while the keyboard and mouse are used after it. The PlayStation's ways with
+/// the game's rumble (`ps5_rumble`, `engine_haptics`) are off then: the other pad gets the game's own.
+pub(crate) fn other_pad_in_use() -> bool {
+    other_pad_in_use_of(LastInput::from_code(LAST_PAD.load(Relaxed)), OTHER_PAD.load(Relaxed))
+}
+
+fn other_pad_in_use_of(last: Option<LastInput>, other: bool) -> bool {
+    last == Some(LastInput::Pad) && other
 }
 
 /// The kind of device the player used last; `None` until any input is seen.
 pub(crate) fn last_input() -> Option<LastInput> {
     LastInput::from_code(LAST_INPUT.load(Relaxed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_playstation_pad_steps_aside_for_the_keyboard_and_for_another_pad_in_use() {
+        assert!(playstation_aside_of(Some(LastInput::KeyboardMouse), false) && playstation_aside_of(Some(LastInput::Pad), true));
+        // The other pad gone: the PlayStation pad is all there is.
+        assert!(!playstation_aside_of(Some(LastInput::Pad), false) && !playstation_aside_of(Some(LastInput::PlayStationPad), true));
+        assert!(!playstation_aside_of(None, true));
+        assert!(other_pad_in_use_of(Some(LastInput::Pad), true) && !other_pad_in_use_of(Some(LastInput::Pad), false));
+        assert!(!other_pad_in_use_of(Some(LastInput::PlayStationPad), true) && !other_pad_in_use_of(None, true));
+    }
 }

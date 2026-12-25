@@ -1,15 +1,16 @@
-//! The motors' part of a DualSense's vibration, for while its haptics play. It has no motors: it makes the classic rumble on its actuators, and only
-//! while the sound of the haptics is off, so that each rumble of the game (hits, shots, the scripts' shakes) silenced them. So the pad that plays
-//! the haptics is not told of the motors; what they would do is played as part of the sound ([`super::felt`]). (From VODKA's
-//! `gameinput/haptics/rumble.rs`, GPL-3.0-or-later.)
+//! The motors' part of a DualSense's vibration. It has no motors: it makes
+//! classic rumble on the actuators, and only while the audio haptics are off
+//! ("haptics select" in its reports; vingt-2/dualsense-companion). With them
+//! on, a report's motor bytes are not felt, on the cable or over Bluetooth.
+//! So while the haptics play, the title's motor effects (hits, shots, the
+//! scripts' pad shakes) are played here as part of them.
 
-use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use super::RATE;
-use super::felt::pole;
+use super::{RATE, pole};
 
-/// The left, heavy motor's wave and the right, light one's: both low enough to be felt and not heard.
+/// The left, heavy motor's wave and the right, light one's: both low enough
+/// to be felt and not heard.
 const HZ: [f64; 2] = [62.0, 150.0];
 /// The levels follow over this long, so that no effect begins with a click.
 const FOLLOW_S: f64 = 0.004;
@@ -19,29 +20,33 @@ const STILL: f32 = 1e-3;
 /// The speeds asked for: the left in the upper half, the right in the lower.
 static ASKED: AtomicU32 = AtomicU32::new(0);
 
-/// The motors' speeds from now on.
-pub(crate) fn ask((left, right): (u16, u16)) {
+/// The motors' speeds from now on, before the strength setting.
+pub(in super::super) fn ask((left, right): (u16, u16)) {
     ASKED.store(u32::from(left) << 16 | u32::from(right), Ordering::Relaxed);
 }
 
-/// What was asked for last.
-pub(super) fn asked() -> [u16; 2] {
-    let asked = ASKED.load(Ordering::Relaxed);
-    [(asked >> 16) as u16, asked as u16]
+/// Whether a motor is to run now.
+pub(super) fn on() -> bool {
+    ASKED.load(Ordering::Relaxed) != 0
 }
 
 #[derive(Default)]
-pub(super) struct Motors {
+pub(super) struct Rumble {
     level: [f32; 2],
     phase: [f64; 2],
 }
 
-impl Motors {
+impl Rumble {
     /// The motors' next sample on the left and the right.
-    pub(super) fn next(&mut self, asked: [u16; 2]) -> [f32; 2] {
-        static FOLLOW: LazyLock<f32> = LazyLock::new(|| pole(FOLLOW_S) as f32);
+    pub(super) fn next(&mut self) -> [f32; 2] {
+        let asked = ASKED.load(Ordering::Relaxed);
+        self.at([(asked >> 16) as u16, asked as u16])
+    }
+
+    fn at(&mut self, asked: [u16; 2]) -> [f32; 2] {
+        static FOLLOW: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| pole(FOLLOW_S) as f32);
         std::array::from_fn(|i| {
-            let to = f32::from(asked[i]) / f32::from(u16::MAX);
+            let to = f32::from(asked[i]) / 65535.0;
             self.level[i] += (to - self.level[i]) * *FOLLOW;
             if to == 0.0 && self.level[i] < STILL {
                 (self.level[i], self.phase[i]) = (0.0, 0.0);
@@ -52,9 +57,9 @@ impl Motors {
         })
     }
 
-    /// Whether one turns still, or is about to.
+    /// Whether it still plays, or is about to.
     pub(super) fn playing(&self) -> bool {
-        asked() != [0, 0] || self.level != [0.0; 2]
+        on() || self.level != [0.0; 2]
     }
 }
 
@@ -63,11 +68,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_motor_turns_on_its_side_at_its_speed_without_a_click() {
-        let mut motors = Motors::default();
+    fn a_motor_runs_on_its_side_at_its_speed_without_a_click() {
+        let mut rumble = Rumble::default();
         let (mut last, mut most) = ([0f32; 2], [0f32; 2]);
         for i in 0..48_000 {
-            let now = motors.next(if i < 24_000 { [65535, 0] } else { [0, 32768] });
+            let now = rumble.at(if i < 24_000 { [65535, 0] } else { [0, 32768] });
             // The steepest step of the light motor's own wave.
             let steepest = (std::f64::consts::TAU * HZ[1] / f64::from(RATE)) as f32 + 0.006;
             assert!((0..2).all(|s| (now[s] - last[s]).abs() < steepest), "{i}: {last:?} {now:?}");
@@ -82,8 +87,8 @@ mod tests {
         }
         assert!((most[0] - 1.0).abs() < 0.01 && (most[1] - 0.5).abs() < 0.01, "{most:?}");
         for _ in 0..4800 {
-            motors.next([0, 0]);
+            rumble.at([0, 0]);
         }
-        assert_eq!(motors.level, [0.0; 2]);
+        assert_eq!(rumble.level, [0.0; 2]);
     }
 }

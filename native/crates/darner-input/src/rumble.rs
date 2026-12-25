@@ -99,6 +99,7 @@ pub(crate) fn stop() {
 }
 
 /// What the motors are to do now: the low one, and the high one.
+#[cfg(test)]
 pub(crate) fn wanted_speeds() -> (u16, u16) {
     wanted().motors.speeds()
 }

@@ -1002,7 +1002,7 @@ pub(crate) fn wheel_shows() -> bool {
 }
 
 /// `base`: the title's image, or nought.
-fn wheel_at(base: usize) -> bool {
+pub(crate) fn wheel_at(base: usize) -> bool {
     if base == 0 || map_active() {
         return false;
     }
@@ -1079,10 +1079,19 @@ pub fn menu_or_paused() -> Option<&'static str> {
     if base == 0 {
         return None;
     }
-    if map_active() {
+    // SAFETY: `BASE` is the title's image.
+    unsafe { screen_shown(base) }
+}
+
+/// The screen of the title's that is there in place of the world, if any; its map also when TrueKeys has it.
+///
+/// # Safety
+/// `base` is the mapped title image.
+pub(crate) unsafe fn screen_shown(base: usize) -> Option<&'static str> {
+    if crate::menumouse::map_open() {
         return Some("map");
     }
-    // SAFETY: `BASE` is the title's image.
+    // SAFETY: the caller's promise.
     unsafe {
         let byte = |rva: usize| *((base + rva) as *const u8);
         if byte(UI_FRONTEND_ACTIVE) != 0 {

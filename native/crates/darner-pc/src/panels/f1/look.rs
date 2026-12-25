@@ -378,18 +378,25 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                 &[
                     "+prompts",
                     "+dualsense",
-                    "+ds_triggers",
-                    "+ds_trigger_strength",
-                    "+ds_trigger_strength_left",
-                    "+ds_trigger_strength_right",
-                    "+ds_lightbar",
-                    "+ds_haptics",
-                    "+haptics_gain",
-                    "+ds_speaker",
-                    "+ds_speaker_volume",
+                    "+ds_link",
                     "+generic_pads",
                     "*pad_map",
                     "+hid_pads",
+                ],
+            ),
+            (
+                "look.section.dualsense",
+                &[
+                    "+ds_haptics", "+ds_haptics_boost", "+ds_triggers", "+ds_trigger_strength", "+ds_aim_trigger", "+ds_shoot_trigger", "+ds_brake_trigger",
+                    "+ds_gas_trigger", "+ds_stiffness", "+ds_speaker", "+ds_speaker_volume", "+ds_phone", "+ds_police_radio", "+ds_mute_button", "+ds_lightbar",
+                    "+ds_lightbar_first", "+ds_lightbar_second", "+ds_police_lights", "+ds_wanted_stars",
+                ],
+            ),
+            (
+                "look.section.touchpad",
+                &[
+                    "+ds_touchpad", "+ds_touch_speed", "+ds_touch_invert", "+ds_swipe_up", "+ds_swipe_down", "+ds_swipe_left", "+ds_swipe_right",
+                    "+ds_swipe_up_hold", "+ds_swipe_down_hold", "+ds_swipe_left_hold", "+ds_swipe_right_hold",
                 ],
             ),
             (
@@ -1186,6 +1193,11 @@ fn tabs(s: &State) -> Vec<Tab> {
     // Search keeps the full catalog. Outside search, keep specialized controls in Expert.
     if !s.menu.look.expert && s.menu.look.search.is_none() {
         for page in &mut tabs {
+            if page.name == "look.tab.controls" {
+                for section in &mut page.sections {
+                    section.items.retain(|i| !matches!(*i, Item::Start(n) if super::extra::FINE.contains(&super::extra::STARTS[n].key)));
+                }
+            }
             if !matches!(page.name,"look.tab.picture"|"look.tab.advanced"|"DLSS 5") {continue}
             for section in &mut page.sections {
                 section.items.retain(|i|match *i {
@@ -1313,7 +1325,7 @@ pub(super) fn dim_rows(s: &State) -> Vec<(String, String, &'static str)> {
 fn label_of(s: &State, item: Item) -> String {
     match item {
         Item::Opt(o) => menu::setting_label(s.opts[o].def).to_owned(),
-        Item::Start(i) => t(&format!("look.start.{}.label", super::extra::STARTS[i].key)).to_owned(),
+        Item::Start(i) => super::extra::words(super::extra::STARTS[i].key, "label").to_owned(),
         Item::Bind(i) => t(&format!("look.bind.{}", mouse::CONTROLS[i].key)).to_owned(),
         Item::Text => t("look.text.label").to_owned(),
         Item::Neural(k) => neural::label(k),
@@ -3506,13 +3518,6 @@ fn view(s: &State) -> View {
             let mut notes = if super::picture::live(o.key) || matches!(
                 o.key,
                 "display_mode"
-                    | "ds_trigger_strength"
-                    | "ds_trigger_strength_left"
-                    | "ds_trigger_strength_right"
-                    | "ds_lightbar"
-                    | "haptics_gain"
-                    | "ds_speaker"
-                    | "ds_speaker_volume"
                     | "fps_line"
                     | "what_limits_fps"
                     | "map_key_speed"
@@ -3528,6 +3533,7 @@ fn view(s: &State) -> View {
                 || super::lighting::locked(o.key)
                 || (o.key == "ds_haptics" && crate::panels::f1::base::modules::gameinput::dualsense_haptics_live())
                 || super::extra::live_row(o.key)
+                || darner_input::dualsense::is(o.key)
             {
                 Vec::new()
             } else {
@@ -3579,8 +3585,8 @@ fn view(s: &State) -> View {
                 notes = vec![t(note).to_owned()];
             }
             (
-                t(&format!("look.start.{}.label", o.key)).to_owned(),
-                t(&format!("look.start.{}.about", o.key)).to_owned(),
+                super::extra::words(o.key, "label").to_owned(),
+                super::extra::words(o.key, "about").to_owned(),
                 o.values.iter().enumerate().map(|(j, v)| (super::picture::value_name(o.key, v.0, v.1), j == at)).collect(),
                 notes,
             )

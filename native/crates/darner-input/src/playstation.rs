@@ -4,8 +4,9 @@
 //! Input, DS4Windows) XInput never lists them. Reports can be USB or
 //! Bluetooth. A scan thread looks for new pads every [`SCAN`]; each pad has a
 //! reader thread that keeps its latest state until the pad goes away, and
-//! sends the pad the motor speeds the title last asked for. How the pads read
-//! here go together with XInput's is [`crate::joined`]'s.
+//! sends the pad the motor speeds the title last asked for. Auto samples
+//! HID beside host pads. New HID button and trigger presses wait up to
+//! two polls for a host translation. Sticks and a lone HID pad stay live.
 //!
 //! Unset, `DARNER_DS_TRIGGERS` defaults to on when a PlayStation controller is
 //! detected (forwarding the title's PS5 adaptive-trigger effects, light bar, R2
@@ -16,15 +17,14 @@
 //! FrancescoGelosoEterea/VIscosity, commit d8db7a0 (`gameinput/hid.rs`, by
 //! marquezini), GPL-3.0 like this crate. Its report layouts are the ones
 //! Linux's `hid-playstation` and `hid-sony` drivers read and write. This
-//! reader opens Sony's pads only.
+//! reader opens Sony's pads only; other HID pads are [`super::generic`]'s.
 
-use crate::ps5_trigger::Intensity;
-use crate::speaker::{self, Audio};
-use crate::pad::{
+use super::hotkeys::{CREATE, GUIDE, MISC, PADDLE_L1, PADDLE_L2, PADDLE_R1, PADDLE_R2, TOUCHPAD, create_is_select};
+use super::options::ControllerOption;
+use super::pad::{
     A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER,
     RIGHT_STICK, UP, VIEW, X, Y,
 };
-use crate::hotkeys::{CREATE, GUIDE, MISC, PADDLE_L1, PADDLE_L2, PADDLE_R1, PADDLE_R2, TOUCHPAD, create_is_select};
 
 const SONY: u16 = 0x054C;
 /// The DualShock 4 wireless adapter: a USB device that sends the USB
@@ -152,10 +152,30 @@ fn trigger_setting() -> TriggerSetting {
     *SETTING
 }
 
+/// Trimmed boolean flag parser (`1`/`on`/`true`/`yes`).
+pub(super) fn parse_flag(raw: Option<&str>) -> bool {
+    raw.map(str::trim).is_some_and(|v| {
+        v == "1"
+            || v.eq_ignore_ascii_case("on")
+            || v.eq_ignore_ascii_case("true")
+            || v.eq_ignore_ascii_case("yes")
+    })
+}
+
+pub(super) fn env_flag(name: &str) -> bool {
+    parse_flag(std::env::var(name).ok().as_deref())
+}
+
 /// Whether a PlayStation pad is currently connected (initialized from
 /// [`present`] at startup and updated dynamically by the HID scan/reader
 /// threads when pads connect or disconnect after launch).
 static CONNECTED_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a PlayStation pad is connected, as last seen (no scan).
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn connected_now() -> bool {
+    CONNECTED_NOW.load(std::sync::atomic::Ordering::Acquire)
+}
 
 /// Set when the process is exiting so every open pad sends a trigger release
 /// (`0x05`) and motor stop `(0, 0)` before termination.
@@ -169,13 +189,16 @@ pub(super) fn hooks_enabled() -> bool {
     match trigger_setting() {
         TriggerSetting::Off => false,
         TriggerSetting::ForceOn | TriggerSetting::Test | TriggerSetting::Demo => true,
-        TriggerSetting::Auto => mode() != Mode::Off,
+        TriggerSetting::Auto => {
+            {
+                mode() != Mode::Off
+            }
+        }
     }
 }
 
 /// `DARNER_DS_TRIGGERS=0`: disable adaptive triggers, title light bar, R2 notch and PS5 rumble curve.
-/// `DARNER_DS_TRIGGERS=1`: forward the title's DualSense effects & trigger rumble (default when a PlayStation controller is
-/// connected, including pads connected after launch).
+/// `DARNER_DS_TRIGGERS=1`: forward the title's DualSense effects & trigger rumble (default when a PlayStation controller is connected, including pads connected after launch).
 /// `DARNER_DS_TRIGGERS=2`: fixed strong feedback test on both triggers.
 /// `DARNER_DS_TRIGGERS=3`: the title's PlayStation preset demo (left = brake curve, right = rifle break).
 pub(super) fn enabled() -> bool {
@@ -183,14 +206,18 @@ pub(super) fn enabled() -> bool {
     match trigger_setting() {
         TriggerSetting::Off => false,
         TriggerSetting::ForceOn | TriggerSetting::Test | TriggerSetting::Demo => true,
-        TriggerSetting::Auto => mode() != Mode::Off && CONNECTED_NOW.load(Ordering::Acquire),
+        TriggerSetting::Auto => {
+            {
+                mode() != Mode::Off && CONNECTED_NOW.load(Ordering::Acquire)
+            }
+        }
     }
 }
 
-fn sync_active_hooks() {
+pub(super) fn sync_active_hooks() {
     let active = enabled();
     darner_loader::vehicle_notch::set_active(active);
-    darner_loader::ps5_rumble::set_active(active);
+    super::ps5_rumble::set_active(active);
 }
 
 pub(super) fn clear_triggers() {
@@ -201,24 +228,16 @@ pub(super) fn clear_triggers() {
 
 fn clear_effects() {
     clear_triggers();
-    *TITLE_LIGHTBAR
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    set_title_lightbar(TitleBar::Never);
 }
 
-/// Optional DualSense lightbar override via `DARNER_DS_LIGHTBAR`
-/// (`#RRGGBB`, `RRGGBB`, `red`, `amber`, `magenta`, `white`).
+/// Any colour (`#RRGGBB`, `RRGGBB`) by `DARNER_DS_LIGHTBAR`. Its words are the menu's (`dualsense`).
 pub(super) fn configured_lightbar() -> Option<[u8; 3]> {
-    *LIGHTBAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-static LIGHTBAR: std::sync::LazyLock<std::sync::Mutex<Option<[u8; 3]>>> = std::sync::LazyLock::new(|| {
-    std::sync::Mutex::new(std::env::var("DARNER_DS_LIGHTBAR").ok().and_then(|raw| parse_lightbar_color(&raw)))
-});
-
-/// The light bar's colour from now on, in the words of `DARNER_DS_LIGHTBAR`; any other word (`dynamic`): the game's own.
-pub fn set_lightbar(word: &str) {
-    *LIGHTBAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = parse_lightbar_color(word);
+    static LIGHTBAR: std::sync::LazyLock<Option<[u8; 3]>> = std::sync::LazyLock::new(|| {
+        let raw = std::env::var("DARNER_DS_LIGHTBAR").ok().filter(|raw| !crate::dualsense::knows("ds_lightbar", raw))?;
+        parse_lightbar_color(&raw)
+    });
+    *LIGHTBAR
 }
 
 fn parse_lightbar_color(raw: &str) -> Option<[u8; 3]> {
@@ -242,7 +261,9 @@ fn parse_lightbar_color(raw: &str) -> Option<[u8; 3]> {
         return Some(title_presets::LIGHTBAR_WHITE);
     }
     let hex = s.strip_prefix('#').unwrap_or(s);
-    if hex.len() != 6 {
+    // Validate before slicing by byte. A channel must not split a UTF-8
+    // character or accept a leading sign through from_str_radix.
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
@@ -327,54 +348,19 @@ fn lock_triggers(slot: &'static std::sync::Mutex<Triggers>) -> Triggers {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Whose strength one of the menu's rows sets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TriggerRow {
-    Both,
-    L2,
-    R2,
+/// Trigger Strength; a PlayStation 5's unless chosen.
+pub(super) fn trigger_intensity() -> super::ps5_trigger::Intensity {
+    super::options::chosen(ControllerOption::TriggerStrength)
+        .map_or(super::ps5_trigger::Intensity::STRONG, |level| super::ps5_trigger::Intensity::from_level(level.round() as u8))
 }
 
-/// The strengths as they are now, by [`TriggerRow`]: an [`Intensity`] and one, or nought for "as both".
-static STRENGTHS: std::sync::LazyLock<[std::sync::atomic::AtomicU8; 3]> = std::sync::LazyLock::new(|| {
-    let word = |name, words: &[&'static str]| strength_of(darner_core::switch::word(name, words));
-    const SIDE: &[&str] = &["same", "strong", "medium", "weak", "off"];
-    [
-        word("DARNER_DS_TRIGGER_STRENGTH", &SIDE[1..]).max(1),
-        word("DARNER_DS_TRIGGER_STRENGTH_LEFT", SIDE),
-        word("DARNER_DS_TRIGGER_STRENGTH_RIGHT", SIDE),
-    ]
-    .map(std::sync::atomic::AtomicU8::new)
-});
-
-fn strength_of(word: Option<&str>) -> u8 {
-    word.filter(|word| !word.eq_ignore_ascii_case("same")).map_or(0, |word| Intensity::parse(Some(word)) as u8 + 1)
-}
-
-/// How strong a DualSense's trigger effects are from now on: `strong`, `medium`, `weak`, `off`, and `same` (as both) for one of them. At the
-/// start `DARNER_DS_TRIGGER_STRENGTH`, `_LEFT` (L2) and `_RIGHT` (R2) say so.
-pub fn set_trigger_strength(row: TriggerRow, word: &str) {
-    let strength = strength_of(Some(word));
-    let strength = if row == TriggerRow::Both { strength.max(1) } else { strength };
-    STRENGTHS[row as usize].store(strength, std::sync::atomic::Ordering::Relaxed);
-}
-
-fn side_intensity(row: TriggerRow) -> Intensity {
-    let [both, own] = [TriggerRow::Both, row].map(|row| STRENGTHS[row as usize].load(std::sync::atomic::Ordering::Relaxed));
-    match if own == 0 { both } else { own } {
-        2 => Intensity::Medium,
-        3 => Intensity::Weak,
-        4 => Intensity::Off,
-        _ => Intensity::Strong,
-    }
-}
-
-/// The effects to send: the title's own (from the hook), scaled by
-/// [`set_trigger_strength`]. Behind another program's window too, as the pad is read there.
+/// The effects to send: the title's own (from the hook), scaled by the
+/// player's strengths, and the stiffness where it has none.
 pub(super) fn triggers() -> Triggers {
     if RELEASING.load(std::sync::atomic::Ordering::Acquire)
-        || !crate::Feedback::current().enabled()
+        || !super::Feedback::current().enabled()
         || !enabled()
+        || super::pad::playstation_aside()
     {
         return Triggers::default();
     }
@@ -385,11 +371,98 @@ pub(super) fn triggers() -> Triggers {
         TriggerSetting::Demo => return title_demo_effect(),
         _ => {}
     }
-    let raw = lock_triggers(&HOOKED);
-    Triggers {
-        left: crate::ps5_trigger::scale_encoded(raw.left, side_intensity(TriggerRow::L2)),
-        right: crate::ps5_trigger::scale_encoded(raw.right, side_intensity(TriggerRow::R2)),
+    let intensity = trigger_intensity();
+    let (left, right) = side_intensities(intensity);
+    let stiffness = stiffness_level();
+    if left == super::ps5_trigger::Intensity::OFF && right == super::ps5_trigger::Intensity::OFF && stiffness == 0 {
+        return Triggers::default();
     }
+    let raw = lock_triggers(&HOOKED);
+    let scaled = Triggers {
+        left: super::ps5_trigger::scale_encoded(raw.left, left),
+        right: super::ps5_trigger::scale_encoded(raw.right, right),
+    };
+    if stiffness == 0 || !stiffness_allowed() {
+        return scaled;
+    }
+    with_stiffness(raw, scaled, stiffness)
+}
+
+/// Each trigger's strength: Trigger Strength (`main`) unless the trigger's
+/// own is chosen for where the player is. The seat is read only when one of
+/// the four is chosen, so with none chosen this is as before.
+fn side_intensities(main: super::ps5_trigger::Intensity) -> (super::ps5_trigger::Intensity, super::ps5_trigger::Intensity) {
+    let own = [
+        ControllerOption::AimTrigger,
+        ControllerOption::ShootTrigger,
+        ControllerOption::BrakeTrigger,
+        ControllerOption::GasTrigger,
+    ]
+    .map(|option| super::options::chosen(option).map(|level| super::ps5_trigger::Intensity::from_level(level.round() as u8)));
+    if own.iter().all(Option::is_none) {
+        return (main, main);
+    }
+    pick_sides(trigger_place(), main, own)
+}
+
+/// L2's and R2's strength at `place`, from the four own ones (Aim, Shoot,
+/// Brake, Gas) where chosen; `main` where not, and anywhere unsure.
+fn pick_sides(
+    place: crate::vehicle::TriggerPlace,
+    main: super::ps5_trigger::Intensity,
+    [aim, shoot, brake, gas]: [Option<super::ps5_trigger::Intensity>; 4],
+) -> (super::ps5_trigger::Intensity, super::ps5_trigger::Intensity) {
+    use crate::vehicle::TriggerPlace;
+    match place {
+        TriggerPlace::OnFoot => (aim.unwrap_or(main), shoot.unwrap_or(main)),
+        TriggerPlace::Driving => (brake.unwrap_or(main), gas.unwrap_or(main)),
+        TriggerPlace::Unsure => (main, main),
+    }
+}
+
+#[cfg(not(test))]
+fn trigger_place() -> crate::vehicle::TriggerPlace {
+    super::seat::now().place
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_PLACE: std::cell::Cell<crate::vehicle::TriggerPlace> = const { std::cell::Cell::new(crate::vehicle::TriggerPlace::Unsure) };
+    static TEST_STIFFNESS_ALLOWED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn trigger_place() -> crate::vehicle::TriggerPlace {
+    TEST_PLACE.get()
+}
+
+/// Always On Stiffness: 1 to 10, 0 off.
+fn stiffness_level() -> u8 {
+    super::options::chosen(ControllerOption::AlwaysOnStiffness).map_or(0, |level| level.round().clamp(0.0, 10.0) as u8)
+}
+
+/// Only while the player plays: no menu, pause, map or loading, F1 closed,
+/// and the title's window in front.
+#[cfg(not(test))]
+fn stiffness_allowed() -> bool {
+    super::seat::now().gameplay && !crate::held_out() && crate::keys::window().is_some()
+}
+
+#[cfg(test)]
+fn stiffness_allowed() -> bool {
+    TEST_STIFFNESS_ALLOWED.get()
+}
+
+/// The stiffness on each trigger the title sets nothing on (no effect, or
+/// its release). Over the title's resistance, the stronger of the two in
+/// each zone; its weapon and vibration effects replace it whole.
+fn with_stiffness(raw: Triggers, scaled: Triggers, level: u8) -> Triggers {
+    let free = |effect: Trigger| effect[0] == 0 || effect[0] == 0x05;
+    let stiff = super::ps5_trigger::stiffness(level);
+    let one = |raw: Trigger, scaled: Trigger| {
+        if free(raw) { stiff } else { super::ps5_trigger::stiffer(scaled, stiff) }
+    };
+    Triggers { left: one(raw.left, scaled.left), right: one(raw.right, scaled.right) }
 }
 
 /// Resolves the hardware report triggers from the previous sent state and the
@@ -411,6 +484,86 @@ pub(super) fn resolve_trigger_transition(sent: Triggers, wanted: Triggers) -> Tr
     }
 }
 
+/// What one output report tells a pad.
+#[derive(Clone, Copy, PartialEq)]
+struct Output {
+    motors: (u16, u16),
+    triggers: Triggers,
+    lightbar: Option<[u8; 3]>,
+    audio: PadAudio,
+    /// The player lights: `None` while they are the normal ones.
+    player: Option<u8>,
+}
+
+/// What a reader knows of what its pad was told. A report that does not go out
+/// may still have arrived, or in part, so the pad is then taken to have begun
+/// what the report was to begin, and not to have ended what it was to end; and
+/// it is told again until it takes one.
+struct Told {
+    pad: Output,
+    /// The last report, whether or not it went out.
+    tried: Output,
+    /// When that one failed, and how many have since one went out.
+    failed: Option<std::time::Instant>,
+    fails: u32,
+    /// Whether the pad has confirmed that its speaker is on: by the last
+    /// whole report. One that failed to turn it on changes nothing of that;
+    /// one that failed to turn it off may have.
+    speaker_on: bool,
+}
+
+impl Told {
+    /// The wait before the same is told again, doubled with each failure up to
+    /// 32 times: a write to a pad that does not take it holds up its input.
+    const AGAIN: std::time::Duration = std::time::Duration::from_millis(200);
+
+    fn new(pad: Output) -> Told {
+        Told { pad, tried: pad, failed: None, fails: 0, speaker_on: false }
+    }
+
+    /// Whether `next` is to be sent.
+    fn due(&self, next: &Output, now: std::time::Instant) -> bool {
+        let wait = Self::AGAIN * (1 << self.fails.saturating_sub(1).min(5));
+        *next != self.tried || self.failed.is_some_and(|at| now.saturating_duration_since(at) >= wait)
+    }
+
+    /// The report that tells `next`.
+    fn report(&self, pad: Sony, bluetooth: bool, len: usize, next: &Output) -> Vec<u8> {
+        let triggers = resolve_trigger_transition(self.pad.triggers, next.triggers);
+        let mut report =
+            rumble_report_with_lightbar(pad, bluetooth, len, next.motors.0, next.motors.1, triggers, next.lightbar);
+        set_audio(pad, bluetooth, &mut report, next.audio);
+        if let Some(lights) = player_lights_in_report(next.player, self.pad.player, next.lightbar.is_some()) {
+            set_player_lights(pad, bluetooth, &mut report, lights);
+        }
+        report
+    }
+
+    /// The report for `next` went out whole, or not.
+    fn sent(&mut self, next: Output, went: bool, now: std::time::Instant) {
+        self.tried = next;
+        self.failed = (!went).then_some(now);
+        self.fails = if went { 0 } else { self.fails.saturating_add(1) };
+        let on = next.audio.speaker == super::speaker::Audio::Speaker;
+        self.speaker_on = on && (went || self.speaker_on);
+        if went {
+            self.pad = next;
+            return;
+        }
+        let trigger = |before: Trigger, next: Trigger| if matches!(next[0], 0 | 0x05) { before } else { next };
+        self.pad = Output {
+            motors: next.motors,
+            triggers: Triggers {
+                left: trigger(self.pad.triggers.left, next.triggers.left),
+                right: trigger(self.pad.triggers.right, next.triggers.right),
+            },
+            lightbar: next.lightbar.or(self.pad.lightbar),
+            audio: next.audio.unconfirmed(self.pad.audio),
+            player: next.player.or(self.pad.player),
+        };
+    }
+}
+
 /// Where the title's `pad` class apply lives in the 1.0.2.1 image, and the
 /// vtable slot that holds it (also the base vtable's slot 22).
 const APPLY_RVA: usize = 0xc16250;
@@ -418,53 +571,172 @@ const APPLY_SLOT_RVA: usize = 0x65f1cf0;
 /// Upper bound on the mapped image, for validating pointers the title passes.
 const IMAGE_MAX: usize = 0xb06c200;
 
-/// The light bar colour the title's own effects asked for last (target 4 of
-/// its effect objects: type 1 sets the colour from the bytes at +0x10, type 2
-/// puts the default back), as the PS5 build shows it (police lights and the
-/// like). From lobomfz/VIctory-xmem#273 (`pad_effects.rs`). `None`: the pad's
-/// own colour, or `DARNER_DS_LIGHTBAR`'s.
-static TITLE_LIGHTBAR: std::sync::Mutex<Option<[u8; 3]>> = std::sync::Mutex::new(None);
+/// What the title last asked of the light bar (target 4 of its effect objects:
+/// type 1 sets the colour from the bytes at +0x10, type 2 puts the default
+/// back): its police lights. From lobomfz/VIctory-xmem#273 (`pad_effects.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TitleBar {
+    /// Nothing, since a pad connected: the bar keeps the pad's own light.
+    Never,
+    Lit([u8; 3]),
+    Reset,
+}
 
-/// The light bar to show: `DARNER_DS_LIGHTBAR`'s, else the title's live PS5
-/// light bar colour.
-pub(super) fn lightbar() -> Option<[u8; 3]> {
-    configured_lightbar().or_else(|| {
-        *TITLE_LIGHTBAR
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+static TITLE_LIGHTBAR: std::sync::Mutex<TitleBar> = std::sync::Mutex::new(TitleBar::Never);
+
+fn title_lightbar() -> TitleBar {
+    *TITLE_LIGHTBAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Nobody's colour from now on: the pad's own again, where the title has said nothing.
+pub(super) fn let_lightbar_go() {
+    let mut title = TITLE_LIGHTBAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *title == TitleBar::Never {
+        *title = TitleBar::Reset;
+    }
+}
+
+/// The F1 menu's Light Bar Color, or the player's character's where chosen.
+fn chosen_lightbar() -> Option<[u8; 3]> {
+    chosen_for(character_colour()).or_else(|| colour_of(ControllerOption::LightBarColor))
+}
+
+/// The character's own colour option, where one is chosen.
+#[cfg(not(test))]
+fn character_colour() -> Option<ControllerOption> {
+    use crate::vehicle::Character;
+    let option = |who| match who {
+        Character::First => ControllerOption::FirstLightBar,
+        Character::Second => ControllerOption::SecondLightBar,
+    };
+    super::seat::now().character.map(option)
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_CHARACTER: std::cell::Cell<Option<ControllerOption>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn character_colour() -> Option<ControllerOption> {
+    TEST_CHARACTER.get()
+}
+
+fn chosen_for(option: Option<ControllerOption>) -> Option<[u8; 3]> {
+    colour_of(option?)
+}
+
+fn colour_of(option: ControllerOption) -> Option<[u8; 3]> {
+    Some(match super::options::chosen(option)?.round() as u8 {
+        1 => [0x00, 0x00, 0xFF],
+        2 => title_presets::LIGHTBAR_RED,
+        3 => title_presets::LIGHTBAR_AMBER,
+        4 => title_presets::LIGHTBAR_MAGENTA,
+        5 => [0x00, 0xFF, 0x00],
+        6 => [0x80, 0x00, 0xFF],
+        7 => title_presets::LIGHTBAR_WHITE,
+        _ => return None,
     })
 }
 
-/// The colour the PS5 build puts back with a type 2 effect on the light bar.
-const LIGHTBAR_DEFAULT: [u8; 3] = [0, 0, 0x40];
+/// The title's police lights, or none of them.
+fn set_title_lightbar(bar: TitleBar) {
+    let before = std::mem::replace(
+        &mut *TITLE_LIGHTBAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        bar,
+    );
+    let lit = |bar| matches!(bar, TitleBar::Lit(_));
+    if lit(before) != lit(bar) {
+        tracing::info!(on = lit(bar), "light bar: the title's police lights");
+    }
+}
+
+/// F1's colour under the title's police lights, then the launcher's or
+/// `DARNER_DS_LIGHTBAR`'s, then the title's own. `None` leaves the pad's light
+/// as it is: with the title's effects turned off nobody asked for a dark bar.
+fn pick_bar(title: TitleBar, effects: bool, chosen: Option<[u8; 3]>, configured: Option<[u8; 3]>) -> Option<[u8; 3]> {
+    let title = if effects { title } else { TitleBar::Never };
+    if let Some(chosen) = chosen {
+        return Some(if let TitleBar::Lit(rgb) = title { rgb } else { chosen });
+    }
+    configured.or(match title {
+        TitleBar::Lit(rgb) => Some(rgb),
+        TitleBar::Reset => Some(LIGHTBAR_DEFAULT),
+        TitleBar::Never => None,
+    })
+}
+
+/// The light bar to show: dark where the player wants it so, else [`pick_bar`]'s.
+pub(super) fn lightbar() -> Option<[u8; 3]> {
+    if super::options::chosen(ControllerOption::LightBarColor) == Some(0.0) {
+        return Some([0; 3]);
+    }
+    pick_bar(title_lightbar(), super::options::on(ControllerOption::LightBar), chosen_lightbar(), configured_lightbar())
+}
+
+/// The first player's colour, the console's own: put back on the way out.
+pub(super) const LIGHTBAR_DEFAULT: [u8; 3] = [0, 0, 0x40];
 
 /// Points the title's pad apply at [`apply_hook`], which forwards the effects
 /// it builds and then runs the original, and installs the PS5 R2 vehicle notch
-/// and rumble curve (ported from larpcity/larp #1525/#1380/#1672). Placed unless `DARNER_DS_TRIGGERS=0` (or `DARNER_DUALSENSE=0`
+/// and rumble curve. Placed unless `DARNER_DS_TRIGGERS=0` (or `DARNER_DUALSENSE=0`
 /// in auto mode), and only when the slot still holds the expected function.
 /// Hooks activate automatically when a PlayStation pad is present at startup or
 /// connects later, leaving Xbox controllers untouched while none is connected.
 ///
 /// # Safety
-/// `base` is where the title's image of `size` bytes is mapped, and none of its code runs yet.
+/// The title image of `size` bytes is mapped at `base`, and none of its code runs yet.
 pub(super) unsafe fn install_hook(base: usize, size: usize) {
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
 
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
+    if INSTALLED.swap(true, Ordering::AcqRel) {
+        return;
+    }
     CONNECTED_NOW.store(present(), Ordering::Release);
     if !hooks_enabled() {
         tracing::debug!("adaptive triggers: disabled (DARNER_DS_TRIGGERS=0 or DARNER_DUALSENSE=0)");
         return;
     }
     let active = enabled();
-    let original = base + APPLY_RVA;
-    let ours = apply_hook as *const () as usize;
-    ORIGINAL.store(original, Ordering::Release);
-    // SAFETY: the slot is in the mapped image's read-only data; the original is known before it is replaced.
-    let placed = unsafe { darner_loader::patch(base + APPLY_SLOT_RVA, &original.to_le_bytes(), &ours.to_le_bytes()) };
-    if let Err(error) = placed {
-        tracing::warn!(%error, "adaptive triggers: none, the pad apply slot is not as expected");
+    if APPLY_SLOT_RVA + std::mem::size_of::<usize>() > size {
         return;
     }
+    let slot = (base + APPLY_SLOT_RVA) as *mut usize;
+    let original = base + APPLY_RVA;
+    // SAFETY: the slot is in the mapped image's read-only data.
+    if unsafe { std::ptr::read_volatile(slot) } != original {
+        tracing::debug!("adaptive triggers: the pad apply slot is not this build's");
+        return;
+    }
+    let mut old = 0;
+    // SAFETY: the slot is inside the mapped image.
+    if unsafe {
+        VirtualProtect(
+            slot.cast(),
+            std::mem::size_of::<usize>(),
+            PAGE_READWRITE,
+            &mut old,
+        )
+    } == 0
+    {
+        tracing::warn!("adaptive triggers: could not make the pad apply slot writable");
+        return;
+    }
+    // SAFETY: writable now, and the original is called before it is replaced.
+    unsafe { std::ptr::write_volatile(slot, apply_hook as *const () as usize) };
+    // SAFETY: restore the page's protection.
+    unsafe {
+        VirtualProtect(
+            slot.cast(),
+            std::mem::size_of::<usize>(),
+            old,
+            &mut old,
+        )
+    };
+    IMAGE.store(base, Ordering::Release);
+    ORIGINAL.store(original, Ordering::Release);
     if active {
         tracing::info!("adaptive triggers: forwarding the title's DualSense effects");
     } else {
@@ -472,15 +744,21 @@ pub(super) unsafe fn install_hook(base: usize, size: usize) {
             "adaptive triggers: hooks ready in standby (will activate automatically when a PlayStation pad connects; DARNER_DS_TRIGGERS=0 disables)"
         );
     }
+    let log = env_flag("DARNER_PAD_EFFECTS_LOG");
     // SAFETY: `base` is the mapped title image (`size` bytes) and title
     // code is not running yet.
     unsafe {
-        darner_loader::vehicle_notch::install(base, size, false, active);
-        darner_loader::ps5_rumble::install(base, size, active);
+        darner_loader::vehicle_notch::install(base, size, log, active);
+        super::ps5_rumble::set_active(active);
+        match super::ps5_rumble::install(base, size) {
+            Ok(()) => tracing::info!("PS5 rumble: the motors get the PS5 build's levels while a PlayStation pad is connected"),
+            Err(why) => tracing::warn!("PS5 rumble: not placed: {why}"),
+        }
     }
 }
 
 static ORIGINAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static IMAGE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 unsafe extern "system" fn apply_hook(
     pad: *mut std::ffi::c_void,
@@ -488,28 +766,45 @@ unsafe extern "system" fn apply_hook(
 ) -> u8 {
     use std::sync::atomic::Ordering;
     darner_loader::vehicle_notch::set_pad(pad as usize);
+    let feedback = super::Feedback::current();
     let original = ORIGINAL.load(Ordering::Acquire);
     if original == 0 {
         return 0;
     }
     // SAFETY: the slot held this function until [`install_hook`] replaced it.
-    let apply: unsafe extern "system" fn(*mut std::ffi::c_void, *const std::ffi::c_void) -> u8 =
+    let original: unsafe extern "system" fn(*mut std::ffi::c_void, *const std::ffi::c_void) -> u8 =
         unsafe { std::mem::transmute(original) };
     // SAFETY: forwarded from the title's call.
-    let result = unsafe { apply(pad, list) };
-    if enabled()
-        && !RELEASING.load(Ordering::Acquire)
-    {
-        let base = original - APPLY_RVA;
+    let result = unsafe { original(pad, list) };
+    if enabled() && !RELEASING.load(Ordering::Acquire) {
         // SAFETY: the list is the title's, and `capture` checks every pointer.
-        unsafe { capture(base, list) };
+        unsafe { capture(IMAGE.load(Ordering::Acquire), list, feedback) };
     }
     result
 }
 
+/// Logs each effect kind and target the first time the title sends it.
+fn note_target(ty: i32, target: u32) {
+    static SEEN: std::sync::Mutex<Vec<(i32, u32)>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if seen.len() < 64 && !seen.contains(&(ty, target)) {
+        seen.push((ty, target));
+        tracing::info!(kind = ty, target, "adaptive triggers: first effect of this kind for this target (0/1 motors, 2 L2, 3 R2, 4 light bar)");
+    }
+}
+
+/// An effect of the title's for the light bar.
+fn title_lightbar_effect(ty: i32, values: &[u8; 16]) {
+    match ty {
+        1 => set_title_lightbar(TitleBar::Lit([values[0], values[1], values[2]])),
+        2 => set_title_lightbar(TitleBar::Reset),
+        _ => {}
+    }
+}
+
 /// Reads the effect objects the title built and keeps the last one of each
 /// trigger. The list is `{ pointer, count }` at `list`.
-unsafe fn capture(base: usize, list: *const std::ffi::c_void) {
+unsafe fn capture(base: usize, list: *const std::ffi::c_void, feedback: super::Feedback) {
     // The title sends an effect when it changes, not every frame: a trigger
     // keeps its effect until the title sends another or releases it.
     if list.is_null() {
@@ -525,7 +820,6 @@ unsafe fn capture(base: usize, list: *const std::ffi::c_void) {
     let in_image = |address: usize, size: usize| {
         address >= base && address.saturating_add(size) <= base.saturating_add(IMAGE_MAX)
     };
-    let feedback = crate::Feedback::current();
     let mut found = lock_triggers(&HOOKED);
     for index in 0..count as usize {
         // SAFETY: checked pointer array.
@@ -552,19 +846,11 @@ unsafe fn capture(base: usize, list: *const std::ffi::c_void) {
         // SAFETY: the object has its target at +8 and its values from +0x10.
         let target = unsafe { std::ptr::read_unaligned((object as *const u8).add(8).cast::<u32>()) };
         let values = unsafe { std::ptr::read_unaligned((object as *const u8).add(0x10).cast::<[u8; 16]>()) };
+        note_target(ty, target);
         // Targets: 0 and 1 the rumble motors (they reach the pad as rumble
         // already), 2 L2, 3 R2, 4 the light bar (lobomfz/VIctory-xmem#273).
         if target == 4 {
-            let colour = match ty {
-                1 => Some([values[0], values[1], values[2]]),
-                2 => Some(LIGHTBAR_DEFAULT),
-                _ => None,
-            };
-            if let Some(colour) = colour {
-                *TITLE_LIGHTBAR
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(colour);
-            }
+            title_lightbar_effect(ty, &values);
             continue;
         }
         let slot = match target {
@@ -572,19 +858,22 @@ unsafe fn capture(base: usize, list: *const std::ffi::c_void) {
             3 => &mut found.right,
             _ => continue,
         };
-        let Some(effect) = crate::ps5_trigger::decode(ty, &values) else {
+        let Some(effect) = super::ps5_trigger::decode(ty, &values) else {
             continue;
         };
         // A release is no effect: the pad loop sends the pad its release.
-        let bytes = crate::ps5_trigger::encode(effect);
+        // One the PS5's pad library would refuse leaves the trigger as it was.
+        let Some(bytes) = super::ps5_trigger::encode(effect) else {
+            continue;
+        };
         *slot = if bytes[0] == 0x05 { [0; 11] } else { bytes };
     }
+    // Always process lightbar events above, even with feedback muted.
     keep(feedback, found);
 }
 
-/// These are the triggers' effects from now on, unless the player muted
-/// them since they were asked for at the strength `feedback`.
-pub(super) fn keep(feedback: crate::Feedback, effects: Triggers) {
+/// What the triggers are to do from now on, unless the player has turned the feedback off since `feedback`.
+pub(super) fn keep(feedback: super::Feedback, effects: Triggers) {
     let mut hooked = HOOKED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -638,7 +927,7 @@ fn extra_buttons(pad: Sony, report_id: u8, bluetooth: bool, byte: u8) -> u32 {
 }
 
 /// Offsets of `(sticks, triggers, buttons)` inside a Sony HID input report.
-fn report_offsets(pad: Sony, report_id: u8, bluetooth: bool) -> Option<(usize, usize, usize)> {
+pub(super) fn report_offsets(pad: Sony, report_id: u8, bluetooth: bool) -> Option<(usize, usize, usize)> {
     match (pad, report_id, bluetooth) {
         (Sony::DualSense, 0x01, false) => Some((1, 5, 8)),
         (Sony::DualSense, 0x31, true) => Some((2, 6, 9)),
@@ -664,6 +953,29 @@ fn raw_clicks(pad: Sony, report: &[u8], bluetooth: bool) -> (bool, bool) {
     (bytes[1] & 0x10 != 0, bytes[2] & 0x02 != 0)
 }
 
+/// Whether the mute button is held, from one input report; `None` from one that
+/// does not say, or from a pad without the button.
+fn mute_held(pad: Sony, report: &[u8], bluetooth: bool) -> Option<bool> {
+    let at = match (pad, report.first()?, bluetooth) {
+        (Sony::DualSense, 0x01, false) => 10,
+        (Sony::DualSense, 0x31, true) => 11,
+        _ => return None,
+    };
+    report.get(at).map(|buttons| buttons & 0x04 != 0)
+}
+
+/// Whether headphones are in the pad's jack, from one input report (the
+/// second status byte's bit 0, as Linux's `hid-playstation` reads it); `None`
+/// from a report that does not say.
+pub(super) fn headphones(pad: Sony, report: &[u8], bluetooth: bool) -> Option<bool> {
+    let at = match (pad, report.first()?, bluetooth) {
+        (Sony::DualSense, 0x01, false) => 54,
+        (Sony::DualSense, 0x31, true) => 55,
+        _ => return None,
+    };
+    report.get(at).map(|status| status & 1 != 0)
+}
+
 /// Applies a split-click right-half override (`VIEW` -> `MENU`) while keeping
 /// `VIEW` set if Create/Share is held simultaneously and gives it too.
 fn apply_split_click(state: &mut PadState, create_held: bool) {
@@ -671,6 +983,17 @@ fn apply_split_click(state: &mut PadState, create_held: bool) {
         state.buttons &= !VIEW;
     }
     state.buttons |= MENU;
+}
+
+/// A stick byte (0 to 255, the hardware's centre 128) as -1 to 1 with the
+/// centre exactly 0: 128 steps below it, 127 above. Centred on 127.5
+/// instead, a stick at rest read +1/255 on every axis. Not a calibration
+/// and no dead zone: the ends still reach -1 and 1, and the gameplay
+/// response (`super::sticks`) is unchanged. Adapted from recompdev/tequila
+/// v0.3.0 (49973e7, GPL-3.0).
+fn stick_axis(v: u8) -> f32 {
+    let from_centre = f32::from(v) - 128.0;
+    (from_centre / if v < 128 { 128.0 } else { 127.0 }).clamp(-1.0, 1.0)
 }
 
 /// The pad in one input report, `None` for a report of another kind.
@@ -690,7 +1013,7 @@ pub(super) fn parse(pad: Sony, report: &[u8], bluetooth: bool) -> Option<PadStat
     }
     let bytes = &report[buttons..buttons + 3];
     // 0 to 255 with 128 centred; down is positive on the pad, up here.
-    let axis = |v: u8| ((f32::from(v) - 127.5) / 127.5).clamp(-1.0, 1.0);
+    let axis = stick_axis;
     let mut pressed = BUTTONS.iter().filter(|&&(byte, mask, _)| bytes[byte] & mask != 0).fold(hat(bytes[0]), |all, &(_, _, bit)| all | bit);
     if pressed & CREATE != 0 && create_is_select() {
         pressed |= VIEW;
@@ -739,12 +1062,12 @@ fn serial_mac(serial: &str) -> Option<[u8; 6]> {
 /// The DualShock 4 adapter's report while no pad is paired with it: bit 2
 /// of byte 31 of its 64-byte USB report, which a pad (wired or through the
 /// adapter) leaves clear (as Linux's `hid-sony` reads it).
-fn dongle_empty(report: &[u8]) -> bool {
+pub(super) fn dongle_empty(report: &[u8]) -> bool {
     report.len() >= 64 && report[0] == 0x01 && report[31] & 0x04 != 0
 }
 
 /// CRC-32 (IEEE) as Sony's Bluetooth output reports carry it.
-fn crc32(parts: &[&[u8]]) -> u32 {
+pub(super) fn crc32(parts: &[&[u8]]) -> u32 {
     let mut crc = !0u32;
     for byte in parts.iter().flat_map(|p| p.iter()) {
         crc ^= u32::from(*byte);
@@ -753,67 +1076,6 @@ fn crc32(parts: &[&[u8]]) -> u32 {
         }
     }
     !crc
-}
-
-/// Bytes of a DualSense Bluetooth haptics report (`0x32`): the ID, 137 bytes of packets and
-/// the CRC.
-pub(super) const BT_HAPTICS_LEN: usize = 142;
-/// Audio bytes in one: 32 stereo frames of 8-bit samples at 3 kHz (10.67 ms).
-pub(super) const BT_HAPTICS_PCM: usize = 64;
-
-/// The DualSense's Bluetooth haptics report, which carries the actuators' audio where
-/// a wired pad has its USB audio endpoint: ID `0x32`, a tag byte, then two packets
-/// (each a header byte with the packet id in its low six bits and bit 7 set when a
-/// length follows, then the length): `0x11` of 7 bytes (`FE 00 00 00 00 FF n`, `n` a
-/// counter that goes up each report) and `0x12` of 64 bytes, the samples, stereo
-/// interleaved; the rest zero; the CRC-32 Sony's Bluetooth output reports carry (over
-/// `0xA2` and bytes 0..138) in the last four, little-endian. Layout after a public
-/// proof of concept (see the licence notices).
-pub(super) fn bt_haptics_report(counter: u8, pcm: &[u8; BT_HAPTICS_PCM]) -> [u8; BT_HAPTICS_LEN] {
-    let mut r = [0u8; BT_HAPTICS_LEN];
-    r[0] = 0x32;
-    r[2] = 0x80 | 0x11;
-    r[3] = 7;
-    r[4..11].copy_from_slice(&[0xFE, 0, 0, 0, 0, 0xFF, counter]);
-    r[11] = 0x80 | 0x12;
-    r[12] = BT_HAPTICS_PCM as u8;
-    r[13..13 + BT_HAPTICS_PCM].copy_from_slice(pcm);
-    let crc = crc32(&[&[0xA2], &r[..BT_HAPTICS_LEN - 4]]);
-    r[BT_HAPTICS_LEN - 4..].copy_from_slice(&crc.to_le_bytes());
-    r
-}
-
-/// Bytes of an Opus frame for the DualSense's speaker over Bluetooth.
-pub(super) const BT_OPUS: usize = 200;
-/// Bytes of the report that has them.
-const BT_SPEAKER_LEN: usize = 547;
-
-/// The DualSense's Bluetooth report `0x39`: two blocks of haptics and two Opus frames for
-/// the speaker (bit 6 of a packet's id: two of the length given). `buffer`: how much of
-/// the speaker's sound the pad keeps ahead. Layout and settings as VODKA has them after
-/// vingt-2/dualsense-companion (see the licence notices).
-pub(super) fn bt_speaker_report(counter: u8, blocks: &[[u8; BT_HAPTICS_PCM]; 2], opus: &[[u8; BT_OPUS]; 2], buffer: u8) -> Vec<u8> {
-    let mut r = vec![0x39, counter << 4, 0x80 | 0x11, 6, 0x7E, 0x51, 0x1F, 0x62, buffer, counter.wrapping_mul(2)];
-    r.extend_from_slice(&[0xC0 | 0x15, BT_OPUS as u8]);
-    r.extend_from_slice(opus.as_flattened());
-    r.extend_from_slice(&[0xC0 | 0x12, BT_HAPTICS_PCM as u8]);
-    r.extend_from_slice(blocks.as_flattened());
-    r.resize(BT_SPEAKER_LEN - 4, 0);
-    let crc = crc32(&[&[0xA2], &r]);
-    r.extend_from_slice(&crc.to_le_bytes());
-    r
-}
-
-/// Whether headphones are in the DualSense's jack, from one input report (the
-/// second status byte's bit 0, as Linux's `hid-playstation` reads it); `None`
-/// from a report that does not say.
-fn headphones(pad: Sony, report: &[u8], bluetooth: bool) -> Option<bool> {
-    let at = match (pad, report.first()?, bluetooth) {
-        (Sony::DualSense, 0x01, false) => 54,
-        (Sony::DualSense, 0x31, true) => 55,
-        _ => return None,
-    };
-    report.get(at).map(|status| status & 1 != 0)
 }
 
 /// The output report that sets the motors (`low` the left, heavy one;
@@ -844,23 +1106,13 @@ pub(super) fn rumble_report_with_lightbar(
     triggers: Triggers,
     lightbar: Option<[u8; 3]>,
 ) -> Vec<u8> {
-    let motors = (low, high);
-    rumble_report_with_audio(pad, bluetooth, length, motors, triggers, lightbar, (Audio::Untouched, 0))
-}
-
-/// The same with what it says of a DualSense's own sound: its speaker on, at a volume, or
-/// back to how the pad has it.
-fn rumble_report_with_audio(
-    pad: Sony,
-    bluetooth: bool,
-    length: usize,
-    (low, high): (u16, u16),
-    triggers: Triggers,
-    lightbar: Option<[u8; 3]>,
-    (audio, volume): (Audio, u8),
-) -> Vec<u8> {
-    let (low, high) = ((low >> 8) as u8, (high >> 8) as u8);
-    let min_usb = if pad == Sony::DualSense && (lightbar.is_some() || audio != Audio::Untouched) {
+    let motor = |level: u16| match pad {
+        // As the PS5 build hands them to `scePadSetVibration`.
+        Sony::DualSense => ((u32::from(level) * 0xff01) >> 24) as u8,
+        Sony::DualShock4 => (level >> 8) as u8,
+    };
+    let (low, high) = (motor(low), motor(high));
+    let min_usb = if pad == Sony::DualSense && lightbar.is_some() {
         48
     } else {
         32
@@ -888,13 +1140,9 @@ fn rumble_report_with_audio(
             3
         }
     };
-    // DualSense: with a motor to turn, rumble emulation (0x01) and the sound
-    // of the haptics off (0x02), as the pad does one or the other; with both
-    // at rest neither bit, which stops the motors and gives the actuators
-    // back to the sound (SDL's `SDL_hidapi_ps5.c`). Plus the triggers that
-    // carry an effect. DualShock 4: motors, plus RGB light bar when set.
+    // DualSense: compatible vibration and haptics select, plus the triggers
+    // that carry an effect. DualShock 4: motors, plus RGB light bar when set.
     r[common] = match pad {
-        Sony::DualSense if (low, high) == (0, 0) => 0x00,
         Sony::DualSense => 0x03,
         Sony::DualShock4 => 0x01,
     };
@@ -906,6 +1154,10 @@ fn rumble_report_with_audio(
     r[motors + 1] = low;
     match pad {
         Sony::DualSense => {
+            // Motor power reduction (common + 36) at none: the PS5's "Strong".
+            if r.len() > common + 36 {
+                r[common + 1] |= 0x40;
+            }
             if triggers.right[0] != 0 {
                 r[common] |= 0x04;
                 r[common + 10..common + 21].copy_from_slice(&triggers.right);
@@ -924,8 +1176,10 @@ fn rumble_report_with_audio(
                 r[common + 44] = red;
                 r[common + 45] = green;
                 r[common + 46] = blue;
+                // The first player's LED alone, as the PS5 lights it.
+                r[common + 1] |= 0x10;
+                r[common + 43] = 0x04;
             }
-            speaker::set_report(&mut r[common..], audio, volume);
         }
         Sony::DualShock4 => {
             if let Some([red, green, blue]) = lightbar
@@ -956,24 +1210,199 @@ pub(super) fn release_report(
     bluetooth: bool,
     length: usize,
     reset_lightbar: bool,
-    audio: Audio,
 ) -> Vec<u8> {
-    rumble_report_with_audio(
+    rumble_report_with_lightbar(
         pad,
         bluetooth,
         length,
-        (0, 0),
+        0,
+        0,
         Triggers {
             left: effect_off(),
             right: effect_off(),
         },
         reset_lightbar.then_some(LIGHTBAR_DEFAULT),
-        (audio, 0),
     )
 }
 
-pub(super) use host::{bluetooth_haptics_pad, close_writer, open_writer, pads_into, rumble, stop_rumble, write_report};
-pub(super) use host::hid_paths;
+/// What a DualSense's audio needs of its reports.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PadAudio {
+    speaker: super::speaker::Audio,
+    /// The speaker's volume, part of the report only while it plays.
+    volume: u8,
+    /// The haptics play on the actuators: a report must not switch them off.
+    haptics: bool,
+    /// The mute button's light; `None` leaves it alone.
+    mute_light: Option<bool>,
+}
+
+impl PadAudio {
+    /// With the speaker's volume as chosen. While the speaker does not play a
+    /// change of it is no change of the report.
+    fn new(speaker: super::speaker::Audio, haptics: bool, mute_light: Option<bool>) -> Self {
+        let volume = match speaker {
+            super::speaker::Audio::Speaker => super::speaker::volume(),
+            _ => super::speaker::SPEAKER_VOLUME,
+        };
+        Self { speaker, volume, haptics, mute_light }
+    }
+
+    /// The pad's, `before` being what it was, after a report of this that may
+    /// not have arrived: the speaker is given back and the light put out
+    /// until a report that does so goes out.
+    fn unconfirmed(self, before: Self) -> Self {
+        use super::speaker::Audio;
+        Self {
+            speaker: if self.speaker == Audio::Speaker { Audio::Speaker } else { before.speaker },
+            mute_light: if before.mute_light == Some(true) { before.mute_light } else { self.mute_light },
+            ..self
+        }
+    }
+}
+
+/// Puts `audio` into a DualSense's `report`; any other pad's stays as it is.
+fn set_audio(pad: Sony, bluetooth: bool, report: &mut [u8], audio: PadAudio) {
+    if pad != Sony::DualSense {
+        return;
+    }
+    let shared = if bluetooth { 3 } else { 1 };
+    let e = &mut report[shared..];
+    super::speaker::set_report(e, audio.speaker, audio.volume);
+    if audio.haptics {
+        // "Haptics select" clear: set, the pad plays the motor bytes and
+        // stops the audio haptics, which carry the motors (haptics::rumble).
+        e[0] &= !0x02;
+    }
+    if audio.speaker == super::speaker::Audio::Speaker && e.len() > 37 {
+        // The speaker's preamp, and the bit without which the pad turns its
+        // speaker down: the same over both, or the cable is quieter.
+        e[1] |= 0x80;
+        e[7] |= 0x08;
+        e[37] = 0x02;
+    }
+    if let Some(lit) = audio.mute_light {
+        // Linux's DS_OUTPUT_VALID_FLAG1_MIC_MUTE_LED_CONTROL_ENABLE.
+        e[1] |= 0x01;
+        e[8] = u8::from(lit);
+    }
+    if bluetooth {
+        let crc = crc32(&[&[0xA2], &report[..74]]);
+        report[74..78].copy_from_slice(&crc.to_le_bytes());
+    }
+}
+
+/// The motors' speeds for `pad` with F1's Vibration Strength at `strength`,
+/// which is a DualSense's. Which connection it is on makes no difference.
+fn motor_speeds(pad: Sony, speeds: (u16, u16), strength: f32) -> (u16, u16) {
+    if pad == Sony::DualSense { super::haptics::usb::motors(speeds, strength) } else { speeds }
+}
+
+/// What a DualSense on the cable is told again while the haptics play: the
+/// motors as they are (`low`, `high`) and "Disable audio haptics" (0x02)
+/// clear, which another program may have set. Nothing else has its flag in it,
+/// so the triggers, the lights and the speaker stay as they are.
+fn audio_haptics_report(length: usize, (low, high): (u16, u16)) -> Vec<u8> {
+    let mut report = rumble_report_with_lightbar(Sony::DualSense, false, length, low, high, Triggers::default(), None);
+    report[1] &= !0x02;
+    report
+}
+
+/// The wanted stars on a DualSense's five player lights (F1's Wanted Stars
+/// on Player Lights). The light bar is left alone.
+pub(super) mod player_lights {
+    use std::time::Duration;
+
+    /// The center light alone: what a report with a light bar colour lights.
+    pub const NORMAL_WITH_LIGHTBAR: u8 = 0x04;
+    /// No light: a pad that was never sent a light bar colour.
+    pub const NORMAL_WITHOUT_LIGHTBAR: u8 = 0x00;
+    /// Not known what the pad shows: the first report sets it either way.
+    pub const UNKNOWN: u8 = 0xFF;
+    const ALL: u8 = 0x1F;
+    const BLINK: Duration = Duration::from_millis(500);
+
+    /// One to five stars as the PS5 lights players one to five, symmetric
+    /// (Linux's `player_ids` in hid-playstation.c the same): the middle, the
+    /// two inner, the middle and both outer, all but the middle, all five.
+    const STARS: [u8; 5] = [0x04, 0x0A, 0x15, 0x1B, ALL];
+
+    /// What `stars` show, `since` a moment that stays the same: none lit for no
+    /// stars (so one star, the middle light, is not taken for the normal
+    /// lights), [`STARS`] for one to five, all five blinking at six.
+    pub fn pattern(stars: u8, since: Duration) -> u8 {
+        match stars {
+            0 => 0,
+            1..=5 => STARS[usize::from(stars) - 1],
+            _ => if (since.as_millis() / BLINK.as_millis()) % 2 == 0 { ALL } else { 0 },
+        }
+    }
+
+    /// The lights as they would be without the stars.
+    pub fn normal(lightbar_sent: bool) -> u8 {
+        if lightbar_sent { NORMAL_WITH_LIGHTBAR } else { NORMAL_WITHOUT_LIGHTBAR }
+    }
+}
+
+/// The player lights a report should set, `None` for the normal ones.
+fn wanted_player_lights(since: std::time::Duration) -> Option<u8> {
+    if super::options::chosen(ControllerOption::WantedStars) != Some(1.0) {
+        return None;
+    }
+    Some(player_lights::pattern(super::seat::now().stars?, since))
+}
+
+/// What a report sets the player lights to: the stars while they show; the
+/// normal lights while this reader has set them (`sent`), so they go back;
+/// else nothing, and the pad keeps what it has.
+fn player_lights_in_report(wanted: Option<u8>, sent: Option<u8>, lightbar_sent: bool) -> Option<u8> {
+    wanted.or_else(|| sent.map(|_| player_lights::normal(lightbar_sent)))
+}
+
+/// Puts the player lights `lights` into a DualSense's `report`, after any other
+/// change to it; any other pad's stays as it is.
+fn set_player_lights(pad: Sony, bluetooth: bool, report: &mut [u8], lights: u8) {
+    let shared = if bluetooth { 3 } else { 1 };
+    if pad != Sony::DualSense || report.len() <= shared + 43 || (bluetooth && report.len() < 78) {
+        return;
+    }
+    // Linux's DS_OUTPUT_VALID_FLAG1_PLAYER_INDICATOR_CONTROL_ENABLE.
+    report[shared + 1] |= 0x10;
+    report[shared + 43] = lights & 0x1F;
+    if bluetooth {
+        let crc = crc32(&[&[0xA2], &report[..74]]);
+        report[74..78].copy_from_slice(&crc.to_le_bytes());
+    }
+}
+
+/// Which connection a DualSense that has both is used over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Link {
+    /// The cable while it is in, and Bluetooth otherwise.
+    Auto,
+    /// Bluetooth, also while the cable charges it.
+    Bluetooth,
+    /// The cable; over Bluetooth plain rumble and triggers only.
+    Usb,
+}
+
+impl Link {
+    /// By a choice of the setting's.
+    fn of(value: f32) -> Link {
+        match value {
+            0.0 => Link::Auto,
+            1.0 => Link::Bluetooth,
+            _ => Link::Usb,
+        }
+    }
+}
+
+/// The player's choice, else what is there.
+pub(super) fn link() -> Link {
+    super::options::chosen(ControllerOption::Connection).map_or(Link::Auto, Link::of)
+}
+
+pub(super) use host::{bluetooth_radio, hid_paths, media_out, media_pad, on_cable, pads_into, rumble, stop_rumble};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -1006,7 +1435,9 @@ fn parse_dualsense_mode(raw: Option<&str>) -> Mode {
 /// `DARNER_DUALSENSE`, named before the DualShock 4 was read and kept for
 /// both: 0 disables HID, 1 combines it with host pads, native prefers
 /// reporting HID pads exclusively. Auto allows HID beside idle host pads
-/// and defers to nearby host button and trigger changes.
+/// and defers to nearby host button and trigger changes. Auto and Both skip
+/// HID when SDL reports a PlayStation pad. Native keeps SDL as a fallback
+/// until a HID pad reports.
 pub(super) fn mode() -> Mode {
     static MODE: std::sync::LazyLock<Mode> = std::sync::LazyLock::new(|| {
         parse_dualsense_mode(std::env::var("DARNER_DUALSENSE").ok().as_deref())
@@ -1016,15 +1447,28 @@ pub(super) fn mode() -> Mode {
 
 /// Whether a PlayStation pad (DualSense, DualSense Edge or DualShock 4) is
 /// connected, read from the HID device paths alone, without opening one:
-/// the prompts begin as PlayStation's when it is (unless `DARNER_PROMPTS=xbox`).
+/// the runner draws PlayStation prompts at the start when it is (unless
+/// `DARNER_PROMPTS=xbox`).
 /// None with `DARNER_DUALSENSE=0`, which reads no PlayStation pad.
 pub(super) fn present() -> bool {
     mode() != Mode::Off && hid_paths().iter().any(|path| in_path(&String::from_utf16_lossy(path)).is_some())
 }
 
+/// The same for a DualSense or DualSense Edge: the pads with haptics and a
+/// speaker.
+pub(super) fn dualsense_present() -> bool {
+    mode() != Mode::Off && hid_paths().iter().any(|path| in_path(&String::from_utf16_lossy(path)) == Some(Sony::DualSense))
+}
+
 /// The PlayStation pad a HID device path names by its vendor and product
 /// id: `vid_054c&pid_0ce6` on USB, `vid&0002054c_pid&0ce6` on Bluetooth.
 pub(super) fn in_path(path: &str) -> Option<Sony> {
+    let (vendor, product) = ids_in(path)?;
+    Sony::of(vendor, product)
+}
+
+/// The vendor and product id in such a path.
+fn ids_in(path: &str) -> Option<(u16, u16)> {
     let path = path.to_ascii_lowercase();
     let hex = |key: &str| -> Option<u16> {
         let at = path.find(key)? + key.len();
@@ -1032,7 +1476,37 @@ pub(super) fn in_path(path: &str) -> Option<Sony> {
     };
     let vendor = hex("vid_").or_else(|| hex("vid&0002"))?;
     let product = hex("pid_").or_else(|| hex("pid&"))?;
-    Sony::of(vendor, product)
+    Some((vendor, product))
+}
+
+/// In Both mode retain HID slot assignments unless claimed by XInput.
+#[cfg(test)]
+fn slots(
+    mut xinput: [Option<PadState>; super::pad::PADS],
+    assigned: &mut [Option<u64>; super::pad::PADS],
+    hid: impl FnOnce() -> Vec<(u64, PadState)>,
+) -> [Option<PadState>; super::pad::PADS] {
+    let pads = hid();
+    for (slot, owner) in xinput.iter_mut().zip(assigned.iter_mut()) {
+        if slot.is_none()
+            && let Some((_, state)) = pads.iter().find(|(id, _)| Some(*id) == *owner)
+        {
+            *slot = Some(*state);
+        } else {
+            *owner = None;
+        }
+    }
+    for (id, state) in pads {
+        if assigned.contains(&Some(id)) {
+            continue;
+        }
+        let Some(slot) = xinput.iter().position(Option::is_none) else {
+            break;
+        };
+        xinput[slot] = Some(state);
+        assigned[slot] = Some(id);
+    }
+    xinput
 }
 
 mod host {
@@ -1042,9 +1516,12 @@ mod host {
 
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
         DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, SP_DEVICE_INTERFACE_DATA,
-        SP_DEVICE_INTERFACE_DETAIL_DATA_W, SetupDiDestroyDeviceInfoList,
-        SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
+        SP_DEVICE_INTERFACE_DETAIL_DATA_W, SP_DEVINFO_DATA, SetupDiCreateDeviceInfoList,
+        SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiEnumDeviceInterfaces,
+        SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW, SetupDiGetDevicePropertyW,
+        SetupDiOpenDeviceInterfaceW,
     };
+    use windows_sys::Win32::Devices::Properties::{DEVPKEY_Device_ContainerId, DEVPROP_TYPE_GUID};
     use windows_sys::Win32::Devices::HumanInterfaceDevice::{
         HIDD_ATTRIBUTES, HIDP_CAPS, HIDP_STATUS_SUCCESS, HidD_FreePreparsedData,
         HidD_GetAttributes, HidD_GetFeature, HidD_GetHidGuid, HidD_GetPreparsedData,
@@ -1063,16 +1540,13 @@ mod host {
     };
     use windows_sys::Win32::System::Threading::CreateEventW;
 
-    use crate::endpoint::Container;
-    use crate::feedback::Motors;
-    use crate::haptics;
-    use crate::speaker::{self, Audio};
+    use super::super::endpoint::Container;
+    use super::super::{Motors, haptics, speaker};
     use super::{
-        CONNECTED_NOW, DONGLE, PadState, RELEASING, SONY, Sony, Triggers, apply_split_click,
+        CONNECTED_NOW, DONGLE, PadState, RELEASING, Sony, Triggers, apply_split_click,
         clear_effects, dongle_empty, effect_off, enabled, lightbar, mac, parse, raw_clicks,
-        headphones, release_report, resolve_trigger_transition, rumble_report_with_audio,
-        rumble_report_with_lightbar, serial_mac,
-        sync_active_hooks, triggers,
+        release_report, rumble_report_with_lightbar, serial_mac,
+        Output, PadAudio, Told, set_audio, sync_active_hooks, triggers,
     };
 
     /// How often to look for newly connected pads.
@@ -1088,9 +1562,9 @@ mod host {
     /// gives up on it and reads on.
     const WRITE_MS: u32 = 100;
 
-    /// One that did not go out is sent again after this, and each time after twice as long, up to a second: it may be the one that stops the motors.
-    /// (Nothing is read while it is being sent.)
-    const AGAIN: Duration = Duration::from_millis(100);
+    /// How often a DualSense on the cable is told that its haptics are on:
+    /// nothing says when another program turned them off.
+    const REMIND: Duration = Duration::from_secs(1);
 
     struct Pad {
         /// This connection's: a pad that reconnects gets a new one.
@@ -1098,16 +1572,15 @@ mod host {
         /// The open HID handle (`HANDLE` as `usize`); valid while listed in [`PADS`].
         handle: usize,
         path: Vec<u16>,
-        kind: Sony,
-        bluetooth: bool,
-        /// The physical device it is, which its sound output is a part of too.
-        container: Option<Container>,
         /// The pad's Bluetooth address, the same over USB and Bluetooth:
         /// one pad seen through both is opened once.
         mac: Option<[u8; 6]>,
+        bluetooth: bool,
+        /// On a cable: the physical device it is, where Windows says.
+        container: Option<Container>,
         /// `None` until the first report, and while the pad is silent.
         state: Option<PadState>,
-        /// Active virtual D-pad button pulse emitted by a touchpad swipe, merged
+        /// The buttons a touchpad swipe presses or holds (`touchpad::press`), merged
         /// on poll until its expiration so it never sticks if HID reports pause.
         touch_pulse: Option<(u32, Instant)>,
         /// The motor speeds (low, high) the title asked for last; the
@@ -1132,117 +1605,6 @@ mod host {
     /// and a log line each time) while that pad stays open.
     static TWINS: Mutex<Vec<(Vec<u16>, [u8; 6])>> = Mutex::new(Vec::new());
 
-    /// The DualSense open over Bluetooth that haptics go to (its id and path): its
-    /// actuators take their audio in output reports there, not through an audio endpoint.
-    static BT_HAPTICS: Mutex<Option<(u64, Vec<u16>)>> = Mutex::new(None);
-
-    /// The DualSense over Bluetooth haptics can be sent to, if one is open: its id (which
-    /// changes when it reconnects) and HID path.
-    pub(crate) fn bluetooth_haptics_pad() -> Option<(u64, Vec<u16>)> {
-        BT_HAPTICS.lock().unwrap_or_else(PoisonError::into_inner).clone()
-    }
-
-    /// The pad whose speaker plays, and over the cable the device it is: the one DualSense
-    /// on a cable, as its sound output plays before anything over Bluetooth; with two of
-    /// them, or one whose device is not known, none.
-    fn speaker_of(pads: &[Pad]) -> Option<(u64, Option<Container>)> {
-        let ours = |bluetooth: bool| pads.iter().filter(move |pad| pad.kind == Sony::DualSense && pad.bluetooth == bluetooth);
-        match ours(false).count() {
-            0 => ours(true).last().map(|pad| (pad.id, None)),
-            1 => ours(false).next().and_then(|pad| Some((pad.id, Some(pad.container?)))),
-            _ => None,
-        }
-    }
-
-    /// Tells the speaker which pad is its, before the pads' lock is let go.
-    fn note_speaker(pads: &[Pad]) {
-        let now = speaker_of(pads);
-        speaker::own(now.map(|(id, _)| id), now.and_then(|(_, wired)| wired));
-    }
-
-    /// The physical device that the one at the interface `path` is a part of,
-    /// where Windows says.
-    fn container_of(path: &[u16]) -> Option<Container> {
-        use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
-            SP_DEVINFO_DATA, SetupDiCreateDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetDevicePropertyW, SetupDiOpenDeviceInterfaceW,
-        };
-        use windows_sys::Win32::Devices::Properties::{DEVPKEY_Device_ContainerId, DEVPROP_TYPE_GUID};
-        let path: Vec<u16> = path.iter().copied().chain([0]).collect();
-        let mut id = windows::core::GUID::zeroed();
-        let mut kind = 0;
-        // SAFETY: a terminated path, and queries into structures of ours of the
-        // sizes given; the list is destroyed before returning.
-        let told = unsafe {
-            let set = SetupDiCreateDeviceInfoList(std::ptr::null(), std::ptr::null_mut());
-            if set == INVALID_HANDLE_VALUE as isize {
-                return None;
-            }
-            let mut interface =
-                SP_DEVICE_INTERFACE_DATA { cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32, ..std::mem::zeroed() };
-            let mut device = SP_DEVINFO_DATA { cbSize: size_of::<SP_DEVINFO_DATA>() as u32, ..std::mem::zeroed() };
-            // The list is empty until the interface's device is put in it.
-            let told = SetupDiOpenDeviceInterfaceW(set, path.as_ptr(), 0, &mut interface) != 0
-                && SetupDiEnumDeviceInfo(set, 0, &mut device) != 0
-                && SetupDiGetDevicePropertyW(
-                    set,
-                    &device,
-                    &DEVPKEY_Device_ContainerId,
-                    &mut kind,
-                    (&raw mut id).cast(),
-                    size_of_val(&id) as u32,
-                    std::ptr::null_mut(),
-                    0,
-                ) != 0;
-            SetupDiDestroyDeviceInfoList(set);
-            told
-        };
-        if told && kind == DEVPROP_TYPE_GUID { Container::new(id.to_u128()) } else { None }
-    }
-
-    /// A second handle on the pad at `path` for writing, with its own event, so its
-    /// writes do not wait on the reader's (`close_writer` closes both).
-    pub(crate) fn open_writer(path: &[u16]) -> Option<(usize, usize)> {
-        let mut name = path.to_vec();
-        name.push(0);
-        // SAFETY: a terminated path; no security attributes or template.
-        let handle = unsafe {
-            CreateFileW(
-                name.as_ptr(),
-                GENERIC_WRITE,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
-                std::ptr::null(),
-                OPEN_EXISTING,
-                FILE_FLAG_OVERLAPPED,
-                std::ptr::null_mut(),
-            )
-        };
-        if handle == INVALID_HANDLE_VALUE {
-            return None;
-        }
-        // SAFETY: an unnamed auto-reset event.
-        let event = unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) };
-        if event.is_null() {
-            // SAFETY: opened above.
-            unsafe { CloseHandle(handle) };
-            return None;
-        }
-        Some((handle as usize, event as usize))
-    }
-
-    /// One report through a handle from [`open_writer`]; `false` when it did not go out.
-    pub(crate) fn write_report(writer: (usize, usize), report: &[u8]) -> bool {
-        write(writer.0 as HANDLE, writer.1 as HANDLE, report)
-    }
-
-    /// Closes a handle from [`open_writer`].
-    pub(crate) fn close_writer(writer: (usize, usize)) {
-        // SAFETY: both were made by `open_writer` and are closed once.
-        unsafe {
-            CloseHandle(writer.0 as HANDLE);
-            CloseHandle(writer.1 as HANDLE);
-        }
-    }
-
     fn fill_states_at(pads: &[Pad], now: Instant, out: &mut Vec<(u64, PadState)>) {
         out.clear();
         out.extend(pads.iter().filter_map(|pad| {
@@ -1250,7 +1612,7 @@ mod host {
             if let Some((buttons, expires)) = pad.touch_pulse
                 && now < expires
             {
-                state.buttons |= buttons;
+                super::super::touchpad::press(&mut state, buttons);
             }
             Some((pad.id, state))
         }));
@@ -1265,15 +1627,12 @@ mod host {
     /// the first call starts looking for them.
     pub(in super::super) fn pads_into(out: &mut Vec<(u64, PadState)>) {
         static STARTED: LazyLock<()> = LazyLock::new(|| {
-            let looking = std::thread::Builder::new().name("input: PlayStation pads".into()).spawn(|| {
+            std::thread::spawn(|| {
                 while !RELEASING.load(Ordering::Acquire) {
                     scan();
                     std::thread::sleep(SCAN);
                 }
             });
-            if let Err(error) = looking {
-                tracing::warn!(%error, "PlayStation pads: not looked for");
-            }
         });
         LazyLock::force(&STARTED);
         let pads = lock();
@@ -1290,7 +1649,7 @@ mod host {
     }
 
     /// Stops rumble motors and releases DualSense adaptive triggers (`0x05`) on
-    /// every open PlayStation pad before the process exits. Safe
+    /// every open PlayStation pad before the process exits (#718, #875). Safe
     /// and idempotent when called repeatedly or before the PlayStation HID
     /// backend was ever initialized (does not start the scan thread). Cancels
     /// pending HID reads so each reader writes its release report immediately,
@@ -1336,11 +1695,10 @@ mod host {
     /// waiting [`stop_rumble`] call, and deactivates PS5-only hooks when no
     /// PlayStation pad remains connected.
     pub(super) fn on_pad_disconnected(id: u64) {
-        BT_HAPTICS.lock().unwrap_or_else(PoisonError::into_inner).take_if(|(open, _)| *open == id);
         let any_open = {
             let mut pads = lock();
             pads.retain(|pad| pad.id != id);
-            note_speaker(&pads);
+            note_media_pad(&pads);
             let any = !pads.is_empty();
             CONNECTED_NOW.store(any, Ordering::Release);
             RELEASED.notify_all();
@@ -1348,6 +1706,8 @@ mod host {
         };
         if !any_open {
             sync_active_hooks();
+            // Or the police lights would be on still for the next pad.
+            super::set_title_lightbar(super::TitleBar::Never);
             if !enabled() {
                 clear_effects();
             }
@@ -1356,19 +1716,27 @@ mod host {
 
     #[cfg(test)]
     pub(super) fn insert_test_pad(id: u64, releasing: bool) {
-        lock().push(Pad {
+        insert_test_pad_at(id, releasing, "", None);
+    }
+
+    /// One at the device path `path`, of the device `container`.
+    #[cfg(test)]
+    pub(super) fn insert_test_pad_at(id: u64, releasing: bool, path: &str, container: Option<Container>) {
+        let mut pads = lock();
+        pads.push(Pad {
             id,
             handle: 0,
-            path: Vec::new(),
-            kind: Sony::DualSense,
-            bluetooth: false,
-            container: None,
+            path: path.encode_utf16().collect(),
             mac: None,
+            bluetooth: over_bluetooth(path),
+            container,
             state: None,
             touch_pulse: None,
-            rumble: crate::Feedback::current().motors(0x8000, 0x4000),
+            rumble: super::super::Feedback::current().motors(0x8000, 0x4000),
             releasing,
         });
+        note_media_pad(&pads);
+        drop(pads);
         CONNECTED_NOW.store(true, Ordering::Release);
         sync_active_hooks();
     }
@@ -1384,10 +1752,9 @@ mod host {
             id,
             handle: 0,
             path: Vec::new(),
-            kind: Sony::DualSense,
+            mac: None,
             bluetooth: false,
             container: None,
-            mac: None,
             state,
             touch_pulse,
             rumble: Motors::default(),
@@ -1518,7 +1885,7 @@ mod host {
     }
 
     /// Writes one output report, waiting at most [`WRITE_MS`] for it;
-    /// `false` when it did not go out (the reader then notices a pad that
+    /// `false` when it did not go out whole (the reader then notices a pad that
     /// went away on its own).
     fn write(handle: HANDLE, event: HANDLE, report: &[u8]) -> bool {
         // SAFETY: plain data; only the event is set.
@@ -1542,7 +1909,7 @@ mod host {
         }
         // SAFETY: the write started above.
         if unsafe { GetOverlappedResultEx(handle, &overlapped, &mut put, WRITE_MS, 0) } != 0 {
-            return true;
+            return put as usize >= report.len();
         }
         // SAFETY: cancel the write and wait for it to end, so nothing reads
         // the report once we return.
@@ -1553,12 +1920,270 @@ mod host {
         false
     }
 
+    /// The Bluetooth HID service in a device path.
+    fn over_bluetooth(path: &str) -> bool {
+        path.to_ascii_lowercase().contains("{00001124-")
+    }
+
+    /// The open pad that is the one at address `mac`, over either transport.
+    fn twin_of(pads: &[Pad], mac: Option<[u8; 6]>) -> Option<usize> {
+        pads.iter().position(|pad| mac.is_some() && pad.mac == mac)
+    }
+
+    /// Whether a new connection of the pad `open` replaces it: USB does
+    /// Bluetooth, or the other way when Bluetooth was asked for.
+    fn takes_over(open: &Pad, bluetooth: bool, link: super::Link) -> bool {
+        open.bluetooth != bluetooth && bluetooth == (link == super::Link::Bluetooth)
+    }
+
+    /// The pad in `pads` whose haptics and speaker go over Bluetooth: none
+    /// while a DualSense is on USB, unless Bluetooth was asked for.
+    fn media_pad_of(pads: &[Pad], link: super::Link) -> Option<u64> {
+        let wired = pads.iter().filter(|pad| is_dualsense(pad)).any(|pad| !pad.bluetooth);
+        if link == super::Link::Usb || wired && link == super::Link::Auto {
+            return None;
+        }
+        pads.iter().filter(|pad| is_dualsense(pad)).find(|pad| pad.bluetooth).map(|pad| pad.id)
+    }
+
+    fn is_dualsense(pad: &Pad) -> bool {
+        super::in_path(&String::from_utf16_lossy(&pad.path)) == Some(Sony::DualSense)
+    }
+
+    /// The pad in `pads` whose speaker is used, and the device it is when that
+    /// is over the cable: the one whose haptics go over Bluetooth, else the
+    /// one on a cable. With two on cables nothing says which of them the player
+    /// holds, so it is neither; nor is it one whose device is not known, as its
+    /// sound output is not either.
+    fn speaker_pad_of(pads: &[Pad], link: super::Link) -> Option<(u64, Option<Container>)> {
+        if let Some(id) = media_pad_of(pads, link) {
+            return Some((id, None));
+        }
+        let mut wired = pads.iter().filter(|pad| is_dualsense(pad) && !pad.bluetooth);
+        let pad = wired.next().filter(|_| wired.next().is_none())?;
+        Some((pad.id, Some(pad.container?)))
+    }
+
+    /// The devices that the DualSenses on cables are. One whose device is not
+    /// known has no sound output that is known as its.
+    fn cabled_of(pads: &[Pad]) -> Vec<Container> {
+        pads.iter().filter(|pad| is_dualsense(pad) && !pad.bluetooth).filter_map(|pad| pad.container).collect()
+    }
+
+    /// Whether the sound output of the device `output` is that of a DualSense
+    /// open on a cable now.
+    pub(in super::super) fn on_cable(output: Container) -> bool {
+        CABLED.lock().unwrap_or_else(PoisonError::into_inner).contains(&output)
+    }
+
+    static CABLED: Mutex<Vec<Container>> = Mutex::new(Vec::new());
+
+    /// Notes who of the pads open now has the haptics and the speaker, and
+    /// tells both when it changed: at once, before the pads' lock is let go.
+    fn note_media_pad(pads: &[Pad]) {
+        static TOLD: Mutex<(Option<(u64, Option<Container>)>, bool)> = Mutex::new((None, false));
+        let link = super::link();
+        MEDIA_PAD.store(media_pad_of(pads, link).map_or(0, |id| id + 1), Ordering::Release);
+        *CABLED.lock().unwrap_or_else(PoisonError::into_inner) = cabled_of(pads);
+        let now = (speaker_pad_of(pads, link), pads.iter().any(is_dualsense));
+        let mut told = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
+        if told.0 != now.0 {
+            speaker::own(now.0.map(|(id, _)| id), now.0.and_then(|(_, wired)| wired));
+        }
+        if told.1 != now.1 {
+            haptics::dualsense_open(now.1);
+        }
+        *told = now;
+    }
+
+    /// One more than its connection id; 0 for none.
+    static MEDIA_PAD: AtomicU64 = AtomicU64::new(0);
+
+    pub(in super::super) fn media_pad() -> Option<u64> {
+        MEDIA_PAD.load(Ordering::Acquire).checked_sub(1)
+    }
+
+    /// A pad opened a second time, to write its haptics and speaker reports
+    /// beside its reader.
+    pub(in super::super) struct MediaOut {
+        handle: HANDLE,
+        event: HANDLE,
+        length: usize,
+    }
+
+    impl MediaOut {
+        /// The bytes of its longest output report.
+        pub(in super::super) fn length(&self) -> usize {
+            self.length
+        }
+
+        /// Sends `report`, as long as Windows wants every one of the pad's.
+        pub(in super::super) fn write(&self, report: &[u8]) -> bool {
+            let mut whole = report.to_vec();
+            whole.resize(self.length.max(report.len()), 0);
+            write(self.handle, self.event, &whole)
+        }
+    }
+
+    impl Drop for MediaOut {
+        fn drop(&mut self) {
+            // SAFETY: ours, and no write is under way.
+            unsafe {
+                CloseHandle(self.event);
+                CloseHandle(self.handle);
+            }
+        }
+    }
+
+    /// One more than the connection id of the last pad that was sent haptics
+    /// and speaker reports over Bluetooth.
+    static STREAMED: AtomicU64 = AtomicU64::new(0);
+
+    /// Ends the Bluetooth connection of the pad at `mac` (as its pairing
+    /// information has it, last byte first).
+    ///
+    /// The cable does not end it, and a DualSense that was being sent its
+    /// haptics and speaker over Bluetooth goes on waiting for them there: what
+    /// the USB endpoint is given is not played until that connection is gone.
+    fn hang_up(mac: [u8; 6]) -> bool {
+        const DISCONNECT_DEVICE: u32 = 0x41_000c;
+        let mut address = [0u8; 8];
+        address[..6].copy_from_slice(&mac);
+        device_paths(BTHPORT).into_iter().any(|mut path| {
+            path.push(0);
+            // SAFETY: a terminated path; no security attributes or template.
+            let handle = unsafe {
+                CreateFileW(
+                    path.as_ptr(),
+                    GENERIC_READ | GENERIC_WRITE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    std::ptr::null(),
+                    OPEN_EXISTING,
+                    0,
+                    std::ptr::null_mut(),
+                )
+            };
+            if handle == INVALID_HANDLE_VALUE {
+                return false;
+            }
+            let mut got = 0;
+            // SAFETY: an open device and the eight bytes it reads; closed
+            // after its last use.
+            unsafe {
+                let ok = windows_sys::Win32::System::IO::DeviceIoControl(
+                    handle,
+                    DISCONNECT_DEVICE,
+                    address.as_ptr().cast(),
+                    address.len() as u32,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut got,
+                    std::ptr::null_mut(),
+                );
+                CloseHandle(handle);
+                ok != 0
+            }
+        })
+    }
+
+    /// Opens the pad `id` for its haptics and speaker.
+    pub(in super::super) fn media_out(id: u64) -> Option<MediaOut> {
+        let path = lock().iter().find(|pad| pad.id == id)?.path.clone();
+        let (handle, reports, ..) = open(&path)?;
+        // SAFETY: an unnamed manual-reset event; no security attributes.
+        let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        if event.is_null() {
+            // SAFETY: just opened.
+            unsafe { CloseHandle(handle) };
+            return None;
+        }
+        STREAMED.store(id + 1, Ordering::Release);
+        Some(MediaOut { handle, event, length: reports.output })
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn usb_takes_over_from_bluetooth_unless_bluetooth_is_asked_for() {
+        use super::Link;
+        let pad = |mac, bluetooth| Pad {
+            id: 0,
+            handle: 0,
+            path: Vec::new(),
+            mac,
+            bluetooth,
+            container: (!bluetooth).then(|| Container::new(1)).flatten(),
+            state: None,
+            touch_pulse: None,
+            rumble: Motors::default(),
+            releasing: false,
+        };
+        let (ours, other) = (Some([1; 6]), Some([2; 6]));
+        let pads = [pad(None, true), pad(other, true), pad(ours, true)];
+        assert_eq!(twin_of(&pads, ours), Some(2));
+        assert_eq!(twin_of(&pads, Some([3; 6])), None);
+        // Pads without an address are never taken for one another.
+        assert_eq!(twin_of(&pads, None), None);
+        assert!(takes_over(&pad(ours, true), false, Link::Auto));
+        assert!(!takes_over(&pad(ours, true), true, Link::Auto));
+        assert!(!takes_over(&pad(ours, false), true, Link::Auto));
+        assert!(!takes_over(&pad(ours, false), false, Link::Auto));
+        // Asked for, Bluetooth takes over from the cable instead.
+        assert!(takes_over(&pad(ours, false), true, Link::Bluetooth));
+        assert!(!takes_over(&pad(ours, true), false, Link::Bluetooth));
+        assert!(!takes_over(&pad(ours, true), true, Link::Bluetooth));
+        // The paths of the machine it failed on, as Windows listed them.
+        let mut paths = [
+            r"\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&0ce6#c",
+            r"\\?\hid#vid_054c&pid_0ce6&mi_03#a",
+        ];
+        paths.sort_by_key(|path| over_bluetooth(path));
+        assert!(paths[0].contains("mi_03"));
+        // Who plays over Bluetooth.
+        let on = |id, bluetooth| Pad {
+            id,
+            path: paths[usize::from(bluetooth)].encode_utf16().collect(),
+            ..pad(ours, bluetooth)
+        };
+        assert_eq!(media_pad_of(&[on(3, true)], Link::Auto), Some(3));
+        assert_eq!(media_pad_of(&[on(3, true)], Link::Usb), None);
+        assert_eq!(media_pad_of(&[on(3, true), on(4, false)], Link::Auto), None);
+        assert_eq!(media_pad_of(&[on(4, false), on(3, true)], Link::Bluetooth), Some(3));
+        assert_eq!(media_pad_of(&[on(4, false)], Link::Bluetooth), None);
+        // Whose speaker it is: over the cable only the one that is on one.
+        let wired = Container::new(1);
+        assert_eq!(speaker_pad_of(&[on(3, true)], Link::Auto), Some((3, None)));
+        assert_eq!(speaker_pad_of(&[on(3, true), on(4, false)], Link::Auto), Some((4, wired)));
+        assert_eq!(speaker_pad_of(&[on(3, true), on(4, false)], Link::Bluetooth), Some((3, None)));
+        assert_eq!(speaker_pad_of(&[on(4, false)], Link::Bluetooth), Some((4, wired)));
+        assert_eq!(speaker_pad_of(&[on(3, true)], Link::Usb), None);
+        assert_eq!(speaker_pad_of(&[on(4, false), on(5, false)], Link::Auto), None);
+        // Windows does not say what device it is: no output is known as its.
+        let unknown = |id| Pad { container: None, ..on(id, false) };
+        assert_eq!(speaker_pad_of(&[unknown(4)], Link::Auto), None);
+        let path = |id, path: &str| Pad { path: path.encode_utf16().collect(), ..on(id, false) };
+        let (edge, dualshock) = (path(6, r"\\?\hid#vid_054c&pid_0df2&mi_03#b"), path(7, r"\\?\hid#vid_054c&pid_09cc&mi_03#d"));
+        assert_eq!(speaker_pad_of(&[dualshock, edge], Link::Auto), Some((6, wired)));
+        let dualshock = path(7, r"\\?\hid#vid_054c&pid_09cc&mi_03#d");
+        assert_eq!(speaker_pad_of(std::slice::from_ref(&dualshock), Link::Auto), None);
+        // Whose outputs the haptics may be played on: the DualSenses' that are
+        // on a cable now and known, and nobody's for one that is not known.
+        assert_eq!(cabled_of(&[]), []);
+        assert_eq!(cabled_of(&[on(3, true), dualshock]), []);
+        assert_eq!(cabled_of(&[on(3, true), on(4, false)]), [wired.unwrap()]);
+        assert_eq!(cabled_of(&[unknown(4)]), []);
+        assert_eq!(cabled_of(&[unknown(4), on(5, false)]), [wired.unwrap()]);
+    }
+
     /// Opens the pads not open yet, each with a reader thread.
     fn scan() {
         if RELEASING.load(Ordering::Acquire) {
             return;
         }
-        let paths = hid_paths();
+        let mut paths = hid_paths();
+        // USB first (or Bluetooth, asked for): a pad there over both is read
+        // and written over that one.
+        let first = super::link() == super::Link::Bluetooth;
+        paths.sort_by_key(|path| over_bluetooth(&String::from_utf16_lossy(path)) != first);
         {
             let pads = lock();
             // A twin whose pad went away is opened again: over USB, say,
@@ -1589,16 +2214,17 @@ mod host {
             {
                 continue;
             }
-            let Some((handle, mut reports, pad, dongle)) = open(&path) else {
+            let Some((handle, mut reports, pad, product)) = open(&path) else {
                 continue;
             };
             // The Bluetooth HID service in the path; reports longer than USB's
             // 64 bytes are Bluetooth's too.
-            let bluetooth = lower.contains("{00001124-") || reports.input.len() > 64;
-            let link = Link {
+            let bluetooth = over_bluetooth(&lower) || reports.input.len() > 64;
+            let link = Connection {
                 pad,
-                dongle,
+                dongle: product == DONGLE,
                 bluetooth,
+                took_over: false,
             };
             let name = pad.name();
             // A paired pad that is switched off can still be listed over
@@ -1611,31 +2237,47 @@ mod host {
                 continue;
             }
             let mac = address(handle, pad, bluetooth, &mut reports.feature);
+            let container = if bluetooth { None } else { container_of(&path) };
             static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-            let container = container_of(&path);
             let raw = handle as usize;
+            // The cable replaced a connection that was playing over Bluetooth.
+            let mut left_streaming = false;
+            let mut took_over = false;
             let id = {
                 let mut pads = lock();
                 if RELEASING.load(Ordering::Acquire) {
                     None
                 } else {
-                    let twin = mac.is_some() && pads.iter().any(|pad| pad.mac == mac);
-                    (!twin).then(|| {
+                    let twin = twin_of(&pads, mac);
+                    // The cable came after Bluetooth: USB takes over, from the
+                    // state the pad had so that the title sees no gap. Its
+                    // reader ends once it finds itself unlisted.
+                    let before = twin.filter(|&at| takes_over(&pads[at], bluetooth, super::link())).map(|at| {
+                        // SAFETY: the handle stays open while the pad is listed,
+                        // and the lock is held.
+                        unsafe { CancelIoEx(pads[at].handle as HANDLE, std::ptr::null()) };
+                        pads.remove(at)
+                    });
+                    if let Some(before) = &before {
+                        took_over = true;
+                        left_streaming = !bluetooth && STREAMED.load(Ordering::Acquire) == before.id + 1;
+                        tracing::info!(pad = name, bluetooth, "PlayStation pad: taken over by its other connection");
+                    }
+                    (twin.is_none() || before.is_some()).then(|| {
                         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
                         pads.push(Pad {
                             id,
                             handle: raw,
                             path: path.clone(),
-                            kind: pad,
+                            mac,
                             bluetooth,
                             container,
-                            mac,
-                            state: None,
+                            state: before.as_ref().and_then(|pad| pad.state),
                             touch_pulse: None,
-                            rumble: Motors::default(),
+                            rumble: before.map_or_else(Motors::default, |pad| pad.rumble),
                             releasing: false,
                         });
-                        note_speaker(&pads);
+                        note_media_pad(&pads);
                         id
                     })
                 }
@@ -1655,20 +2297,31 @@ mod host {
                 continue;
             };
             tracing::info!(path = %lower, pad = name, bluetooth, "PlayStation pad connected");
-            if bluetooth && pad == Sony::DualSense {
-                *BT_HAPTICS.lock().unwrap_or_else(PoisonError::into_inner) = Some((id, path.clone()));
+            if pad == Sony::DualSense && !bluetooth && container.is_none() {
+                tracing::warn!("PlayStation pad: Windows does not say which sound output is this controller's; it gets plain rumble instead of haptics, its speaker stays off, and headphones in it are not noticed");
+            }
+            // Before its reader: what that sends the pad first (the speaker's
+            // path) is for the connection that stays.
+            if let Some(mac) = mac.filter(|_| left_streaming) {
+                let ended = hang_up(mac);
+                tracing::info!(ended, "PlayStation pad: its Bluetooth connection ended, so that it plays over the cable (Controller connection: Bluetooth keeps it, and only charges)");
+                if ended {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
             }
             let was_connected = CONNECTED_NOW.swap(true, Ordering::AcqRel);
             sync_active_hooks();
-            crate::haptics::on_playstation_connected();
+            if pad == Sony::DualSense {
+                haptics::on_dualsense_connected();
+            }
             if !was_connected && enabled() {
                 tracing::info!(
                     "PlayStation pad active: DualSense adaptive triggers, light bar, R2 notch, and PS5 rumble curve enabled"
                 );
             }
             if let Err(error) = std::thread::Builder::new()
-                .name("input: PlayStation pad".into())
-                .spawn(move || read(raw as HANDLE, id, link, reports))
+                .name("PlayStation pad reader".into())
+                .spawn(move || read(raw as HANDLE, id, Connection { took_over, ..link }, reports))
             {
                 on_pad_disconnected(id);
                 // SAFETY: just opened, and no reader has it.
@@ -1687,22 +2340,26 @@ mod host {
 
     /// What a reader needs to know about its pad.
     #[derive(Clone, Copy)]
-    struct Link {
+    struct Connection {
         pad: Sony,
         /// The DualShock 4 adapter, which reports while no pad is paired.
         dongle: bool,
         bluetooth: bool,
+        /// The same pad was read over its other connection until now, whose
+        /// reader leaves what it told the pad to this one.
+        took_over: bool,
     }
 
     /// Reads reports until the pad goes away, then forgets it. Between
     /// reports it sends the pad the motor speeds the title asked for, when
     /// they changed: here rather than on the title's thread, which a write
     /// to a pad that went quiet would hold up.
-    fn read(handle: HANDLE, id: u64, link: Link, mut reports: Reports) {
-        let Link {
+    fn read(handle: HANDLE, id: u64, link: Connection, mut reports: Reports) {
+        let Connection {
             pad: kind,
             dongle,
             bluetooth,
+            took_over,
         } = link;
         // Sets the state (and optional touchpad pulse update), returning the
         // motor speeds the title wants.
@@ -1715,8 +2372,7 @@ mod host {
                 pad.rumble
             })
         };
-        let touchpad_mode = crate::touchpad::mode();
-        let mut touchpad = crate::touchpad::TouchpadTracker::new();
+        let mut touchpad = super::super::touchpad::TouchpadTracker::new();
         // SAFETY: unnamed manual-reset events; no security attributes.
         let (event, wrote) = unsafe {
             (
@@ -1724,26 +2380,43 @@ mod host {
                 CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()),
             )
         };
-        // The speeds and effects the pad was sent last (a new connection's
-        // motors are still) and the ones the title wants.
-        let mut sent = (0, 0);
         let mut request = Motors::default();
-        // A pad keeps the last trigger effect it was sent (a run that ended,
-        // or crashed, with one set leaves it stiff); as if one were set, so
-        // the first report releases both triggers.
-        let mut sent_triggers = Triggers {
-            left: [0xFF; 11],
-            right: [0xFF; 11],
-        };
-        let mut sent_lightbar: Option<[u8; 3]> = None;
-        let mut sent_audio = (Audio::Untouched, 0);
+        // The player lights this reader set: `None` while they are the normal
+        // ones. A pad that connects with the stars chosen is set either way,
+        // so nothing an earlier run left stays.
+        let stars_since = Instant::now();
+        let player = (kind == Sony::DualSense
+            && super::super::options::chosen(super::ControllerOption::WantedStars) == Some(1.0))
+        .then_some(super::player_lights::UNKNOWN);
+        let speaker_left = if took_over && kind == Sony::DualSense { speaker::Audio::Speaker } else { speaker::Audio::Untouched };
+        let mut told = Told::new(Output {
+            // A new connection's motors are still.
+            motors: (0, 0),
+            // A pad keeps the last trigger effect it was sent (a run that
+            // ended, or crashed, with one set leaves it stiff); as if one were
+            // set, so the first report releases both triggers.
+            triggers: Triggers { left: [0xFF; 11], right: [0xFF; 11] },
+            lightbar: None,
+            // As if the mute light were lit: a run that crashed may have left
+            // it. The same for the speaker, by the pad's other connection.
+            audio: PadAudio::new(speaker_left, false, speaker::mute_button().then_some(true)),
+            player,
+        });
+        // Held as it connects is no press.
+        let mut mute_was_held = true;
         let mut write_failed = false;
+        // Whether the haptics carry this pad's motors.
         let mut carrying = false;
-        let (mut not_before, mut pause) = (Instant::now(), AGAIN);
+        let mut written = Instant::now();
         // Clear any leftover adaptive-trigger resistance from a previous
-        // session before the title sets new effects.
-        release_adaptive_triggers(handle, wrote, kind, bluetooth, reports.output);
+        // session before the title sets new effects (#1285).
+        let nothing = PadAudio::new(speaker::Audio::Untouched, false, None);
+        release_adaptive_triggers(handle, wrote, kind, bluetooth, reports.output, nothing);
+        let listed = || lock().iter().any(|pad| pad.id == id);
         let why = 'pad: loop {
+            if !listed() {
+                break 'pad "now read over its other connection";
+            }
             if RELEASING.load(Ordering::Acquire) {
                 break 'pad "exiting";
             }
@@ -1751,47 +2424,60 @@ mod host {
                 break 'pad "no event";
             }
             let asked = request.speeds();
-            // The pad that plays the haptics has the rumble in them: its motors would silence them.
-            let carried = kind == Sony::DualSense && haptics::carries(id);
+            // While this pad plays the haptics its motor bytes are not felt:
+            // the haptics carry the motors.
+            let carried = kind == Sony::DualSense
+                && haptics::playing()
+                && if bluetooth { media_pad() == Some(id) } else { media_pad().is_none() };
             if carried || carrying {
-                haptics::motors::ask(if carried { asked } else { (0, 0) });
+                haptics::rumble::ask(if carried { haptics::usb::before_strength(asked) } else { (0, 0) });
             }
             carrying = carried;
-            let wanted = if carried { (0, 0) } else { asked };
-            let wanted_triggers = triggers();
-            let lightbar = lightbar();
-            let need_lightbar = lightbar.is_some() && lightbar != sent_lightbar;
-            // (The volume counts only while the speaker plays.)
-            let audio = match speaker::audio(id, sent_audio.0, false) {
-                _ if kind != Sony::DualSense => (Audio::Untouched, 0),
-                Audio::Speaker => (Audio::Speaker, speaker::volume()),
-                other => (other, 0),
+            // Haptics Boost, the same over USB and Bluetooth.
+            let wanted = if carried { (0, 0) } else { super::motor_speeds(kind, asked, haptics::usb::boost()) };
+            let usb_haptics = carried && !bluetooth;
+            let player = if kind != Sony::DualSense {
+                None
+            } else {
+                super::wanted_player_lights(stars_since.elapsed())
             };
-            if (wanted != sent || wanted_triggers != sent_triggers || need_lightbar || audio != sent_audio)
+            let muted = speaker::muted() && speaker::owned_by(id);
+            let next = Output {
+                motors: wanted,
+                triggers: triggers(),
+                // A colour nothing sets any more does not stay.
+                lightbar: lightbar().or(told.pad.lightbar.and(Some(super::LIGHTBAR_DEFAULT))),
+                audio: PadAudio::new(
+                    speaker::audio(id, told.pad.audio.speaker, false),
+                    carried,
+                    speaker::mute_light(told.pad.audio.mute_light, muted),
+                ),
+                player,
+            };
+            if told.due(&next, Instant::now()) && reports.output > 0 && !wrote.is_null() {
+                let went = write(handle, wrote, &told.report(kind, bluetooth, reports.output, &next));
+                written = Instant::now();
+                told.sent(next, went, written);
+                if !went && !write_failed && !RELEASING.load(Ordering::Acquire) {
+                    write_failed = true;
+                    tracing::info!(
+                        pad = kind.name(),
+                        bluetooth,
+                        "a PlayStation pad output report did not go out; it is sent again until one does"
+                    );
+                }
+            } else if usb_haptics
+                && written.elapsed() >= REMIND
+                && super::super::Feedback::current().enabled()
                 && reports.output > 0
                 && !wrote.is_null()
-                && Instant::now() >= not_before
             {
-                let outgoing_triggers = resolve_trigger_transition(sent_triggers, wanted_triggers);
-                let report =
-                    rumble_report_with_audio(kind, bluetooth, reports.output, wanted, outgoing_triggers, lightbar, audio);
-                if write(handle, wrote, &report) {
-                    (sent, sent_triggers, sent_lightbar, sent_audio) = (wanted, wanted_triggers, lightbar, audio);
-                    pause = AGAIN;
-                } else {
-                    not_before = Instant::now() + pause;
-                    pause = (pause * 2).min(Duration::from_secs(1));
-                    if !write_failed && !RELEASING.load(Ordering::Acquire) {
-                        write_failed = true;
-                        tracing::info!(
-                            pad = kind.name(),
-                            bluetooth,
-                            "a PlayStation pad rumble report did not go out"
-                        );
-                    }
-                }
+                write(handle, wrote, &super::audio_haptics_report(reports.output, told.tried.motors));
+                written = Instant::now();
             }
-            speaker::path_set(id, sent_audio.0 == Audio::Speaker);
+            // Each turn, not only with a report: another pad may have had the
+            // speaker in between.
+            speaker::path_set(id, told.speaker_on);
             if RELEASING.load(Ordering::Acquire) {
                 break 'pad "exiting";
             }
@@ -1859,8 +2545,15 @@ mod host {
                 }
             }
             let report = &reports.input[..got as usize];
-            if let Some(plugged) = headphones(kind, report, bluetooth) {
+            let touchpad_mode = super::super::touchpad::mode();
+            if let Some(plugged) = super::headphones(kind, report, bluetooth) {
                 speaker::headphones(id, plugged);
+            }
+            if let Some(held) = super::mute_held(kind, report, bluetooth) {
+                if held && !mute_was_held && speaker::available() && speaker::owned_by(id) {
+                    speaker::mute_pressed();
+                }
+                mute_was_held = held;
             }
             // The adapter without a pad: nothing held, and no pad listed.
             let mut pulse_update: Option<Option<(u32, Instant)>> = None;
@@ -1870,35 +2563,38 @@ mod host {
                 Some(None)
             } else {
                 parse(kind, report, bluetooth).map(|mut state| {
-                    if touchpad_mode != crate::touchpad::TouchpadMode::Off {
-                        let packets =
-                            crate::touchpad::parse_report(kind, report, bluetooth);
-                        let (create_held, click_held) = raw_clicks(kind, report, bluetooth);
-                        let now = Instant::now();
-                        let out = touchpad.update(
+                    let gestures = touchpad_mode != super::super::touchpad::TouchpadMode::Off;
+                    let packets = if gestures {
+                        super::super::touchpad::parse_report(kind, report, bluetooth)
+                    } else {
+                        Default::default()
+                    };
+                    let (create_held, click_held) = raw_clicks(kind, report, bluetooth);
+                    let now = Instant::now();
+                    if gestures {
+                        let out = touchpad.update_with(
                             touchpad_mode,
                             &packets,
                             click_held,
                             crate::menumouse::map_open(),
-                            crate::held_out(),
+                            false, // Darner: no F1 settings overlay
                             now,
+                            || !crate::held_out() && super::super::seat::now().gameplay,
                         );
-                        if out.map_pan != [0.0, 0.0] {
-                            crate::menumouse::touchpad_drag(out.map_pan);
-                        }
-                        if out.map_zoom != 0 {
-                            crate::menumouse::touchpad_zoom(out.map_zoom);
-                        }
                         if out.click_as_menu {
-                            apply_split_click(&mut state, create_held && crate::hotkeys::create_is_select());
+                            apply_split_click(&mut state, create_held && super::create_is_select());
                         }
+                        crate::menumouse::touch_map(out.map_pan, out.map_zoom);
                         if out.clear_pulse {
                             pulse_update = Some(None);
+                        }
+                        if out.held_buttons != 0 {
+                            pulse_update = Some(Some((out.held_buttons, now + super::super::touchpad::HOLD_DURATION)));
                         }
                         if out.pulse_buttons != 0 {
                             pulse_update = Some(Some((
                                 out.pulse_buttons,
-                                now + crate::touchpad::PULSE_DURATION,
+                                now + super::super::touchpad::PULSE_DURATION,
                             )));
                         }
                     }
@@ -1911,17 +2607,26 @@ mod host {
                 request = asked;
             }
         };
-        if carrying {
-            haptics::motors::ask((0, 0));
-        }
+        let parting = PadAudio::new(
+            speaker::audio(id, told.pad.audio.speaker, true),
+            false,
+            speaker::mute_light(told.pad.audio.mute_light, false),
+        );
         if RELEASING.load(Ordering::Acquire) {
             if let Some(pad) = lock().iter_mut().find(|pad| pad.id == id) {
                 pad.releasing = true;
             }
             if reports.output > 0 && !wrote.is_null() {
-                let report =
-                    release_report(kind, bluetooth, reports.output, sent_lightbar.is_some(), speaker::audio(id, sent_audio.0, true));
-                let _ = write(handle, wrote, &report);
+                let mut report =
+                    release_report(kind, bluetooth, reports.output, told.pad.lightbar.is_some());
+                set_audio(kind, bluetooth, &mut report, parting);
+                // The game closes: the normal lights.
+                if let Some(lights) = super::player_lights_in_report(None, told.pad.player, told.pad.lightbar.is_some()) {
+                    super::set_player_lights(kind, bluetooth, &mut report, lights);
+                }
+                // Once more if it did not go out: nothing else ends the
+                // speaker, the motors and the triggers after this.
+                let _ = write(handle, wrote, &report) || write(handle, wrote, &report);
             }
         }
         tracing::info!(
@@ -1930,9 +2635,16 @@ mod host {
             bluetooth,
             "PlayStation pad disconnected"
         );
+        if carrying {
+            haptics::rumble::ask((0, 0));
+        }
         // Release adaptive triggers before closing the HID handle so resistance
-        // does not stick until the pad is power-cycled.
-        release_adaptive_triggers(handle, wrote, kind, bluetooth, reports.output);
+        // does not stick until the pad is power-cycled (#1285).
+        // The speaker's path and the mute light with them.
+        // Not when USB took over: its reader has set them since.
+        if listed() {
+            release_adaptive_triggers(handle, wrote, kind, bluetooth, reports.output, parting);
+        }
         on_pad_disconnected(id);
         // SAFETY: ours, and nothing uses them any more.
         unsafe {
@@ -1945,7 +2657,8 @@ mod host {
         }
     }
 
-    /// Writes DualSense `effect_off` (mode `0x05`) on both triggers. No-op for
+    /// Writes DualSense `effect_off` (mode `0x05`) on both triggers, and
+    /// `audio`. No-op for
     /// DualShock 4 or when output reports / write event are unavailable.
     fn release_adaptive_triggers(
         handle: HANDLE,
@@ -1953,6 +2666,7 @@ mod host {
         kind: Sony,
         bluetooth: bool,
         output_len: usize,
+        audio: PadAudio,
     ) {
         if kind != Sony::DualSense || output_len == 0 || wrote.is_null() {
             return;
@@ -1961,7 +2675,8 @@ mod host {
             left: effect_off(),
             right: effect_off(),
         };
-        let report = rumble_report_with_lightbar(kind, bluetooth, output_len, 0, 0, off, None);
+        let mut report = rumble_report_with_lightbar(kind, bluetooth, output_len, 0, 0, off, None);
+        set_audio(kind, bluetooth, &mut report, audio);
         if !write(handle, wrote, &report) {
             tracing::debug!(
                 pad = kind.name(),
@@ -1972,9 +2687,9 @@ mod host {
     }
 
     /// The pad at `path` opened for reading and writing, which pad it is and
-    /// whether it is the DualShock 4 adapter; `None` when it is something
+    /// its product id; `None` when it is something
     /// else or cannot be opened.
-    fn open(path: &[u16]) -> Option<(HANDLE, Reports, Sony, bool)> {
+    fn open(path: &[u16]) -> Option<(HANDLE, Reports, Sony, u16)> {
         let mut name = path.to_vec();
         name.push(0);
         // SAFETY: a terminated path; no security attributes or template.
@@ -2003,22 +2718,115 @@ mod host {
         if let Some(pad) = ours
             && let Some(reports) = Reports::for_device(handle)
         {
-            let dongle = attributes.VendorID == SONY && attributes.ProductID == DONGLE;
-            return Some((handle, reports, pad, dongle));
+            return Some((handle, reports, pad, attributes.ProductID));
         }
         // SAFETY: just opened.
         unsafe { CloseHandle(handle) };
         None
     }
 
-    /// The device paths of the HID devices present, without terminators.
+    /// The device paths of the HID devices present, without terminators
+    /// (also [`super::super::generic`]'s scan).
     pub(in super::super) fn hid_paths() -> Vec<Vec<u16>> {
+        // SAFETY: a plain query.
+        let guid = unsafe {
+            let mut guid = std::mem::zeroed();
+            HidD_GetHidGuid(&mut guid);
+            guid
+        };
+        device_paths(guid)
+    }
+
+    /// `GUID_BTHPORT_DEVICE_INTERFACE`.
+    const BTHPORT: windows_sys::core::GUID =
+        windows_sys::core::GUID::from_u128(0x0850302a_b344_4fda_9be9_90576b8d46f0);
+
+    /// The Bluetooth adapter in use: its device path, and what its driver says
+    /// of it (`IOCTL_BTH_GET_LOCAL_INFO`'s `BTH_LOCAL_RADIO_INFO`).
+    pub(in super::super) fn bluetooth_radio() -> Option<(String, Vec<u8>)> {
+        const GET_LOCAL_INFO: u32 = 0x41_0000;
+        device_paths(BTHPORT).into_iter().find_map(|mut path| {
+            let name = String::from_utf16_lossy(&path);
+            path.push(0);
+            // SAFETY: a terminated path; no security attributes or template.
+            let handle = unsafe {
+                CreateFileW(
+                    path.as_ptr(),
+                    GENERIC_READ,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    std::ptr::null(),
+                    OPEN_EXISTING,
+                    0,
+                    std::ptr::null_mut(),
+                )
+            };
+            if handle == INVALID_HANDLE_VALUE {
+                return None;
+            }
+            let mut info = vec![0u8; 512];
+            let mut got = 0;
+            // SAFETY: an open device and a buffer as long as we say; closed
+            // after its last use.
+            let ok = unsafe {
+                let ok = windows_sys::Win32::System::IO::DeviceIoControl(
+                    handle,
+                    GET_LOCAL_INFO,
+                    std::ptr::null(),
+                    0,
+                    info.as_mut_ptr().cast(),
+                    info.len() as u32,
+                    &mut got,
+                    std::ptr::null_mut(),
+                );
+                CloseHandle(handle);
+                ok
+            };
+            info.truncate(if ok != 0 { got as usize } else { 0 });
+            Some((name, info))
+        })
+    }
+
+    /// The physical device that the one at the interface `path` is a part of,
+    /// where Windows says.
+    fn container_of(path: &[u16]) -> Option<Container> {
+        let path: Vec<u16> = path.iter().copied().chain([0]).collect();
+        let mut id = windows::core::GUID::zeroed();
+        let mut kind = 0;
+        // SAFETY: a terminated path, and queries into structures of ours of the
+        // sizes given; the list is destroyed before returning.
+        let told = unsafe {
+            let set = SetupDiCreateDeviceInfoList(std::ptr::null(), std::ptr::null_mut());
+            if set == INVALID_HANDLE_VALUE as isize {
+                return None;
+            }
+            let mut interface =
+                SP_DEVICE_INTERFACE_DATA { cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32, ..std::mem::zeroed() };
+            let mut device = SP_DEVINFO_DATA { cbSize: size_of::<SP_DEVINFO_DATA>() as u32, ..std::mem::zeroed() };
+            // The list is empty until the interface's device is put in it.
+            let told = SetupDiOpenDeviceInterfaceW(set, path.as_ptr(), 0, &mut interface) != 0
+                && SetupDiEnumDeviceInfo(set, 0, &mut device) != 0
+                && SetupDiGetDevicePropertyW(
+                    set,
+                    &device,
+                    &DEVPKEY_Device_ContainerId,
+                    &mut kind,
+                    (&raw mut id).cast(),
+                    size_of_val(&id) as u32,
+                    std::ptr::null_mut(),
+                    0,
+                ) != 0;
+            SetupDiDestroyDeviceInfoList(set);
+            told
+        };
+        if told && kind == DEVPROP_TYPE_GUID { Container::new(id.to_u128()) } else { None }
+    }
+
+    /// The device paths of the devices present with the interface `guid`.
+    fn device_paths(guid: windows_sys::core::GUID) -> Vec<Vec<u16>> {
         let mut paths = Vec::new();
         // SAFETY: plain queries into buffers we own; the list is destroyed
         // before returning.
         unsafe {
-            let mut guid = std::mem::zeroed();
-            HidD_GetHidGuid(&mut guid);
             let set = SetupDiGetClassDevsW(
                 &guid,
                 std::ptr::null(),
@@ -2087,10 +2895,7 @@ mod tests {
     fn a_playstation_pad_is_found_by_its_device_path() {
         use super::{Sony, in_path};
         let usb = r"\\?\HID#VID_054C&PID_0CE6&MI_03#8&1a2b3c&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
-        let bluetooth = concat!(
-            r"\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&0ce6",
-            "#9&2b3c4d&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}",
-        );
+        let bluetooth = r"\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&0ce6#9&2b3c4d&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
         let edge = r"\\?\HID#VID_054C&PID_0DF2#7&aa&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
         let ds4 = r"\\?\HID#VID_054C&PID_09CC#7&bb&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
         let xbox = r"\\?\HID#VID_045E&PID_0B13&IG_00#7&cc&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
@@ -2108,6 +2913,61 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn automatic_input_prefers_the_remapper_in_any_slot_and_falls_back_to_hid() {
+        let physical = PadState {
+            buttons: A,
+            ..PadState::default()
+        };
+        let remapped = PadState {
+            buttons: Y,
+            ..PadState::default()
+        };
+        let mut auto = super::super::joined::AutoHid::default();
+        let none = [None; super::super::pad::PADS];
+        let xinput = [None, None, Some(remapped), None];
+        let mut read = |host, id| {
+            let mut reports = Vec::new();
+            auto.sample(Mode::Auto, &host, 0, &mut reports, |out| out.push((id, physical)));
+            super::super::joined::joined_input(Mode::Auto, &host, Some(reports[0].1))
+        };
+        assert_eq!(read(none, 1), physical);
+        for _ in 0..4 {
+            assert_eq!(read(xinput, 2), remapped);
+        }
+        assert_eq!(read(none, 2), physical);
+    }
+
+    #[test]
+    fn a_surviving_hid_pad_keeps_its_slot_through_disconnect_and_reconnect() {
+        let a = PadState {
+            buttons: A,
+            ..PadState::default()
+        };
+        let b = PadState {
+            buttons: B,
+            ..PadState::default()
+        };
+        let x = PadState {
+            buttons: X,
+            ..PadState::default()
+        };
+        let xinput = [None, Some(x), None, None];
+        let mut assigned = [None; super::super::pad::PADS];
+        assert_eq!(
+            slots(xinput, &mut assigned, || vec![(7, a), (8, b)]),
+            [Some(a), Some(x), Some(b), None]
+        );
+        assert_eq!(
+            slots(xinput, &mut assigned, || vec![(8, b)]),
+            [None, Some(x), Some(b), None]
+        );
+        assert_eq!(
+            slots(xinput, &mut assigned, || vec![(8, b), (9, a)]),
+            [Some(a), Some(x), Some(b), None]
+        );
+    }
 
     #[test]
     fn the_pairing_report_holds_the_address() {
@@ -2134,7 +2994,7 @@ mod tests {
             (pad.left_x, pad.left_y, pad.left_trigger),
             (-1.0, -1.0, 1.0)
         );
-        assert!(pad.right_x.abs() < 0.01 && pad.right_y.abs() < 0.01);
+        assert_eq!((pad.right_x, pad.right_y), (0.0, 0.0));
     }
 
     #[test]
@@ -2167,8 +3027,69 @@ mod tests {
         assert!((pad.left_trigger - 0.5).abs() < 0.01);
     }
 
+    #[test]
+    fn a_centred_stick_reads_exactly_zero_and_the_ends_reach_one() {
+        assert_eq!(stick_axis(128), 0.0);
+        assert_eq!((stick_axis(0), stick_axis(255)), (-1.0, 1.0));
+        assert_eq!((stick_axis(64), stick_axis(192)), (-0.5, 64.0 / 127.0));
+        assert_eq!((stick_axis(127), stick_axis(129)), (-1.0 / 128.0, 1.0 / 127.0));
+        // Every byte: inside the range, the exact step from the centre on
+        // its side, strictly rising, and of the sign of its side.
+        for v in 0..=255u8 {
+            let a = stick_axis(v);
+            assert!((-1.0..=1.0).contains(&a), "{v}");
+            let expected = (f32::from(v) - 128.0) / if v < 128 { 128.0 } else { 127.0 };
+            assert_eq!(a, expected, "{v}");
+            assert_eq!(a < 0.0, v < 128, "{v}");
+            assert_eq!(a > 0.0, v > 128, "{v}");
+            if v < 255 {
+                assert!(a < stick_axis(v + 1), "{v}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_stick_byte_reads_the_same_on_both_sticks_and_transports() {
+        // Y is inverted (down on the pad is positive); X is not. Each
+        // report form carries the sticks at its own offset.
+        for v in 0..=255u8 {
+            let a = stick_axis(v);
+            let mut usb = vec![0u8; 64];
+            usb[0] = 0x01;
+            usb[1..5].copy_from_slice(&[v, v, v, v]);
+            let mut bt_full = vec![0u8; 78];
+            bt_full[0] = 0x31;
+            bt_full[2..6].copy_from_slice(&[v, v, v, v]);
+            let mut bt_short = vec![0u8; 10];
+            bt_short[0] = 0x01;
+            bt_short[1..5].copy_from_slice(&[v, v, v, v]);
+            let mut ds4_bt = vec![0u8; 547];
+            ds4_bt[0] = 0x11;
+            ds4_bt[3..7].copy_from_slice(&[v, v, v, v]);
+            let pads = [
+                parse(Sony::DualSense, &usb, false),
+                parse(Sony::DualSense, &bt_full, true),
+                parse(Sony::DualSense, &bt_short, true),
+                parse(Sony::DualShock4, &usb, false),
+                parse(Sony::DualShock4, &bt_short, true),
+                parse(Sony::DualShock4, &ds4_bt, true),
+            ];
+            for pad in pads {
+                let pad = pad.unwrap();
+                assert_eq!((pad.left_x, pad.right_x), (a, a), "{v}");
+                assert_eq!((pad.left_y, pad.right_y), (-a, -a), "{v}");
+            }
+        }
+        // Both sticks independently: left at rest, right at its ends.
+        let mut usb = vec![0u8; 64];
+        usb[0] = 0x01;
+        usb[1..5].copy_from_slice(&[128, 128, 0, 255]);
+        let pad = parse(Sony::DualSense, &usb, false).unwrap();
+        assert_eq!((pad.left_x, pad.left_y, pad.right_x, pad.right_y), (0.0, 0.0, -1.0, -1.0));
+    }
+
     // Ported from VIscosity's hid.rs tests (commit d8db7a0), adapted to
-    // this reader: sticks centre at 127.5 here, so 128 reads as nearly 0.
+    // this reader: sticks centre at 128 here, which reads as exactly 0.
 
     /// A DualSense USB report: sticks, triggers, counter, three button
     /// bytes, the rest zero.
@@ -2182,7 +3103,7 @@ mod tests {
     }
 
     fn at_rest(v: f32) -> bool {
-        v.abs() < 0.01
+        v == 0.0
     }
 
     #[test]
@@ -2288,64 +3209,6 @@ mod tests {
     }
 
     #[test]
-    fn the_bluetooth_haptics_report_carries_the_samples_and_the_crc() {
-        let pcm: [u8; BT_HAPTICS_PCM] = std::array::from_fn(|i| i as u8);
-        let r = bt_haptics_report(5, &pcm);
-        assert_eq!(r.len(), 142);
-        assert_eq!(r[..13], [0x32, 0, 0x91, 7, 0xFE, 0, 0, 0, 0, 0xFF, 5, 0x92, 64]);
-        assert_eq!(r[13..77], pcm);
-        assert!(r[77..138].iter().all(|&b| b == 0));
-        // The CRC's seed is the register after 0xA2, as the proof of concept writes it.
-        let mut reg = !0xEADA_2D49u32;
-        for &b in &r[..138] {
-            reg ^= u32::from(b);
-            for _ in 0..8 {
-                reg = (reg >> 1) ^ (0xEDB8_8320 & (reg & 1).wrapping_neg());
-            }
-        }
-        assert_eq!(r[138..], (!reg).to_le_bytes());
-    }
-
-    #[test]
-    fn the_bluetooth_speaker_report_is_as_the_console_sends_it() {
-        let r = bt_speaker_report(0x81, &[[1; BT_HAPTICS_PCM], [2; BT_HAPTICS_PCM]], &[[3; BT_OPUS], [4; BT_OPUS]], 0x3C);
-        assert_eq!(r.len(), 547);
-        assert_eq!(r[..12], [0x39, 0x10, 0x91, 6, 0x7E, 0x51, 0x1F, 0x62, 0x3C, 0x02, 0xD5, 200]);
-        assert_eq!((r[12], r[212], r[412], r[413]), (3, 4, 0xD2, 64));
-        assert_eq!((r[414], r[478], r[541], r[542]), (1, 2, 2, 0));
-        assert_eq!(crc32(&[&[0xA2], &r[..543]]).to_le_bytes(), r[543..]);
-    }
-
-    #[test]
-    fn a_dualsense_says_whether_headphones_are_in_it() {
-        let mut usb = [0u8; 64];
-        usb[0] = 0x01;
-        assert_eq!(headphones(Sony::DualSense, &usb, false), Some(false));
-        usb[54] = 0x03;
-        assert_eq!(headphones(Sony::DualSense, &usb, false), Some(true));
-        assert_eq!(headphones(Sony::DualShock4, &usb, false), None);
-        let mut bluetooth = [0u8; 78];
-        bluetooth[0] = 0x31;
-        bluetooth[55] = 0x01;
-        assert_eq!(headphones(Sony::DualSense, &bluetooth, true), Some(true));
-        assert_eq!(headphones(Sony::DualSense, &[0x01; 10], true), None);
-    }
-
-    #[test]
-    fn the_speaker_is_in_the_report_beside_the_motors_and_given_back() {
-        let of = |bluetooth, length, audio| {
-            rumble_report_with_audio(Sony::DualSense, bluetooth, length, (0x8000, 0), Triggers::default(), None, audio)
-        };
-        for (bluetooth, length, at) in [(false, 48, 1), (true, 547, 3)] {
-            let on = of(bluetooth, length, (Audio::Speaker, 80));
-            assert_eq!((on[at], on[at + 5], on[at + 7]), (0x03 | 0xA0, 80, 0x30));
-            let back = of(bluetooth, length, (Audio::Restored, 0));
-            assert_eq!((back[at], back[at + 5], back[at + 7]), (0x03 | 0x80, 0, 0));
-            assert_eq!(of(bluetooth, length, (Audio::Untouched, 0))[at], 0x03);
-        }
-    }
-
-    #[test]
     fn the_crc_is_ieee_crc_32() {
         assert_eq!(crc32(&[b"1234", b"56789"]), 0xCBF4_3926);
     }
@@ -2354,7 +3217,7 @@ mod tests {
     fn rumble_reports_put_the_motors_where_sony_reads_them() {
         let r = rumble_report(Sony::DualSense, false, 48, 0xFF00, 0x8000, Triggers::default());
         assert_eq!(r.len(), 48);
-        assert_eq!(&r[..5], &[0x02, 0x03, 0x00, 0x80, 0xFF]);
+        assert_eq!(&r[..5], &[0x02, 0x03, 0x40, 0x7F, 0xFE]);
         let r = rumble_report(Sony::DualShock4, false, 32, 0x1000, 0x2000, Triggers::default());
         assert_eq!(r.len(), 32);
         assert_eq!(&r[..6], &[0x05, 0x01, 0x00, 0x00, 0x20, 0x10]);
@@ -2370,19 +3233,103 @@ mod tests {
             }
         }
         let r = rumble_report(Sony::DualSense, true, 547, 0xFFFF, 0, Triggers::default());
-        assert_eq!(&r[..7], &[0x31, 0x00, 0x10, 0x03, 0x00, 0x00, 0xFF]);
+        assert_eq!(&r[..7], &[0x31, 0x00, 0x10, 0x03, 0x40, 0x00, 0xFF]);
         let r = rumble_report(Sony::DualShock4, true, 547, 0xFFFF, 0, Triggers::default());
         assert_eq!(&r[..8], &[0x11, 0xC0, 0x00, 0x01, 0x00, 0x00, 0x00, 0xFF]);
     }
 
     #[test]
-    fn a_dualsense_plays_the_sound_of_its_haptics_whenever_its_motors_rest() {
-        let triggers = Triggers { right: effect_off(), left: [0; 11] };
-        for (bluetooth, length, flags) in [(false, 48, 1), (true, 547, 3)] {
-            let of = |low, high, triggers| rumble_report(Sony::DualSense, bluetooth, length, low, high, triggers)[flags];
-            // It turns, a trigger changes meanwhile, it stops, a trigger changes again. (Less than one step of the pad's is no turning.)
-            let said = [of(0x8000, 0, Triggers::default()), of(0, 0x4000, triggers), of(0, 0, Triggers::default()), of(0, 0, triggers), of(0xFF, 0xFF, triggers)];
-            assert_eq!(said, [0x03, 0x03 | 0x04, 0x00, 0x04, 0x04], "Bluetooth: {bluetooth}");
+    fn a_new_speaker_volume_is_sent_over_both_connections() {
+        use super::super::{options, speaker::Audio};
+        use super::super::options::ControllerOption;
+        let sent = super::PadAudio::new(Audio::Speaker, false, None);
+        assert_eq!(sent.volume, 0x64);
+        let silent = super::PadAudio::new(Audio::Untouched, false, None);
+        options::set(ControllerOption::SpeakerVolume, Some(80.0));
+        let next = super::PadAudio::new(Audio::Speaker, false, None);
+        // No report for it while the speaker does not play.
+        let still = super::PadAudio::new(Audio::Untouched, false, None) == silent;
+        options::set(ControllerOption::SpeakerVolume, None);
+        assert!(next != sent && still);
+        for (bluetooth, length, shared) in [(false, 48, 1), (true, 547, 3)] {
+            let mut report = rumble_report(Sony::DualSense, bluetooth, length, 0, 0, Triggers::default());
+            super::set_audio(Sony::DualSense, bluetooth, &mut report, next);
+            assert_eq!((report[shared] & 0x20, report[shared + 5]), (0x20, 80));
+            if bluetooth {
+                assert_eq!(report[74..78], crc32(&[&[0xA2], &report[..74]]).to_le_bytes());
+            }
+        }
+    }
+
+    #[test]
+    fn the_motors_follow_the_strength_alike_over_usb_and_bluetooth() {
+        let off = Triggers::default();
+        let sent = |pad, bluetooth, (low, high)| {
+            let report = rumble_report(pad, bluetooth, if bluetooth { 547 } else { 48 }, low, high, off);
+            let at = if bluetooth { 5 } else { 3 };
+            (report[at], report[at + 1])
+        };
+        let speeds = (0x3000, 0xC000);
+        let mut before = (0, 0);
+        for step in 1..=10 {
+            let now = super::motor_speeds(Sony::DualSense, speeds, step as f32 * 0.25);
+            let usb = sent(Sony::DualSense, false, now);
+            assert_eq!(usb, sent(Sony::DualSense, true, now), "step {step}");
+            assert!(usb.0 > before.0 && usb.1 > before.1, "step {step}: {before:?} {usb:?}");
+            before = usb;
+            if step == 4 {
+                assert_eq!(now, speeds, "as without the setting");
+            }
+            assert_eq!(super::motor_speeds(Sony::DualSense, (0, 0), step as f32 * 0.25), (0, 0));
+            assert_eq!(super::motor_speeds(Sony::DualShock4, speeds, step as f32 * 0.25), speeds);
+        }
+    }
+
+    #[test]
+    fn the_haptics_reminder_sets_nothing_but_them() {
+        use super::super::speaker::Audio;
+        let report = super::audio_haptics_report(48, (0xFFFF, 0x8000));
+        // The motors, "Disable audio haptics" clear, the motors' power: no
+        // trigger, volume, path, light bar, player light or mute light flag.
+        assert_eq!((report.len(), report[0], report[1], report[2]), (48, 0x02, 0x01, 0x40));
+        assert_eq!((report[3], report[4]), (127, 255));
+        assert!(report[5..].iter().all(|&b| b == 0));
+        // What a change of the motors sends then, but for the speaker's part.
+        let mut plain = rumble_report(Sony::DualSense, false, 48, 0xFFFF, 0x8000, Triggers::default());
+        super::set_audio(Sony::DualSense, false, &mut plain, super::PadAudio { speaker: Audio::Untouched, volume: 0x64, haptics: true, mute_light: None });
+        assert_eq!(report, plain);
+    }
+
+    #[test]
+    fn only_a_dualsense_report_carries_its_audio() {
+        use super::super::speaker::Audio;
+        let on = super::PadAudio { speaker: Audio::Speaker, volume: 0x64, haptics: true, mute_light: None };
+        let off = Triggers::default();
+        let mut usb = rumble_report(Sony::DualSense, false, 48, 0xFFFF, 0x8000, off);
+        super::set_audio(Sony::DualSense, false, &mut usb, on);
+        // Report id, then the shared part: flags (audio haptics left on),
+        // volume at 5, path at 7.
+        assert_eq!((usb[0], usb[1], usb[6], usb[8]), (0x02, 0x01 | 0xa0, 0x64, 0x38));
+        assert_eq!((usb[2], usb[38]), (0xC0, 0x02));
+        // The PS5's motor bytes, at full power.
+        assert_eq!((usb[3], usb[4], usb[2] & 0x40, usb[37]), (127, 255, 0x40, 0));
+        // The same shared part over Bluetooth, the preamp beside it, and the
+        // CRC over what is sent.
+        let mut report = rumble_report(Sony::DualSense, true, 547, 0xFFFF, 0x8000, off);
+        super::set_audio(Sony::DualSense, true, &mut report, on);
+        assert_eq!((report[0], report[3], report[8], report[10]), (0x31, 0xa1, 0x64, 0x38));
+        assert_eq!((report[4], report[40], report.len()), (0xC0, 0x02, 547));
+        assert_eq!(report[74..78], crc32(&[&[0xA2], &report[..74]]).to_le_bytes());
+        // Nothing playing: as it was.
+        let plain = rumble_report(Sony::DualSense, true, 547, 1, 1, off);
+        let mut report = plain.clone();
+        super::set_audio(Sony::DualSense, true, &mut report, super::PadAudio { speaker: Audio::Untouched, volume: 0x64, haptics: false, mute_light: None });
+        assert_eq!(report, plain);
+        for bluetooth in [false, true] {
+            let plain = rumble_report(Sony::DualShock4, bluetooth, 78, 1, 1, off);
+            let mut report = plain.clone();
+            super::set_audio(Sony::DualShock4, bluetooth, &mut report, on);
+            assert_eq!(report, plain);
         }
     }
 
@@ -2393,14 +3340,14 @@ mod tests {
             left: [0x03, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
         };
         let r = rumble_report(Sony::DualSense, false, 48, 0, 0, triggers);
-        assert_eq!(r[1], 0x04 | 0x08);
+        assert_eq!(r[1], 0x03 | 0x04 | 0x08);
         assert_eq!(&r[11..22], &triggers.right);
         assert_eq!(&r[22..33], &triggers.left);
 
         // Bluetooth moves the shared part three bytes in, so the effects do
         // too.
         let r = rumble_report(Sony::DualSense, true, 547, 0, 0, triggers);
-        assert_eq!(r[3], 0x04 | 0x08);
+        assert_eq!(r[3], 0x03 | 0x04 | 0x08);
         assert_eq!(&r[13..24], &triggers.right);
         assert_eq!(&r[24..35], &triggers.left);
 
@@ -2408,6 +3355,265 @@ mod tests {
         let r = rumble_report(Sony::DualShock4, false, 32, 0, 0, triggers);
         assert_eq!(r[1], 0x01);
         assert!(r[2..].iter().all(|&b| b == 0));
+    }
+
+    /// A pad that was told nothing yet and is to do nothing.
+    fn idle() -> Output {
+        Output {
+            motors: (0, 0),
+            triggers: Triggers::default(),
+            lightbar: None,
+            audio: PadAudio::new(speaker::Audio::Untouched, false, None),
+            player: None,
+        }
+    }
+
+    use super::super::speaker;
+
+    const LEFT_AT: usize = 22;
+    const RIGHT_AT: usize = 11;
+
+    /// The report sent for `next`, which goes out or not, `ms` after `start`;
+    /// `None` when none is due.
+    fn tell(told: &mut Told, next: Output, went: bool, start: std::time::Instant, ms: u64) -> Option<Vec<u8>> {
+        let now = start + std::time::Duration::from_millis(ms);
+        told.due(&next, now).then(|| {
+            let report = told.report(Sony::DualSense, false, 48, &next);
+            told.sent(next, went, now);
+            report
+        })
+    }
+
+    #[test]
+    fn a_failed_release_is_sent_again_until_it_goes_out() {
+        let start = std::time::Instant::now();
+        let active = Triggers { left: [0x21; 11], right: [0x26; 11] };
+        for side in [LEFT_AT, RIGHT_AT] {
+            let mut told = Told::new(Output { triggers: active, ..idle() });
+            let mut wanted = active;
+            if side == LEFT_AT { wanted.left = [0; 11] } else { wanted.right = [0; 11] }
+            let next = Output { triggers: wanted, ..idle() };
+            let mut tell = |went, ms| tell(&mut told, next, went, start, ms);
+            for (went, ms) in [(false, 0), (false, 200), (true, 600)] {
+                let report = tell(went, ms).unwrap();
+                assert_eq!(report[side..side + 11], effect_off());
+                let (other, effect) = if side == LEFT_AT { (RIGHT_AT, active.right) } else { (LEFT_AT, active.left) };
+                assert_eq!(report[other..other + 11], effect, "the other trigger keeps its effect");
+                // Not with every input report in between.
+                assert!(went || tell(false, ms + 199).is_none());
+            }
+            // It went out: that was all.
+            assert!(tell(true, 10_000).is_none());
+        }
+    }
+
+    #[test]
+    fn a_new_trigger_effect_wins_over_a_failed_release_and_one_that_may_have_begun_ends() {
+        let start = std::time::Instant::now();
+        let active = Triggers { left: [0x21; 11], right: [0x26; 11] };
+        let mut told = Told::new(Output { triggers: active, ..idle() });
+        assert!(tell(&mut told, idle(), false, start, 0).is_some());
+        // At once, being another.
+        let report = tell(&mut told, Output { triggers: active, ..idle() }, true, start, 1).unwrap();
+        assert_eq!((&report[LEFT_AT..LEFT_AT + 11], &report[RIGHT_AT..RIGHT_AT + 11]), (&active.left[..], &active.right[..]));
+        // Off, and an effect whose report failed: it may be set.
+        assert!(tell(&mut told, idle(), true, start, 2).is_some());
+        assert!(tell(&mut told, Output { triggers: active, ..idle() }, false, start, 3).is_some());
+        let report = tell(&mut told, idle(), true, start, 4).unwrap();
+        assert_eq!((&report[LEFT_AT..LEFT_AT + 11], &report[RIGHT_AT..RIGHT_AT + 11]), (&effect_off()[..], &effect_off()[..]));
+        // An explicit off is nothing to release.
+        let off = Output { triggers: Triggers { left: effect_off(), right: effect_off() }, ..idle() };
+        assert!(tell(&mut told, off, true, start, 5).is_some());
+        assert!(tell(&mut told, off, true, start, 10_000).is_none());
+    }
+
+    /// Its input goes on: a failed write takes up to 100 ms.
+    #[test]
+    fn a_pad_that_takes_nothing_is_told_ever_less_often() {
+        let start = std::time::Instant::now();
+        let mut told = Told::new(idle());
+        let on = Output { motors: (0x8000, 0x8000), ..idle() };
+        let tries: Vec<u64> = (0..30_000).step_by(100).filter(|&ms| tell(&mut told, on, false, start, ms).is_some()).collect();
+        assert_eq!(tries, [0, 200, 600, 1400, 3000, 6200, 12_600, 19_000, 25_400]);
+        // A change is told at once, and the count begins again with the first
+        // that goes out.
+        assert!(tell(&mut told, idle(), true, start, 25_401).is_some());
+        assert!(tell(&mut told, on, false, start, 25_402).is_some());
+        assert!(tell(&mut told, on, true, start, 25_602).is_some());
+    }
+
+    #[test]
+    fn a_failed_stop_of_the_motors_is_sent_again() {
+        let start = std::time::Instant::now();
+        let mut told = Told::new(idle());
+        assert!(tell(&mut told, idle(), true, start, 0).is_none());
+        let report = tell(&mut told, Output { motors: (0x8000, 0x4000), ..idle() }, true, start, 1).unwrap();
+        assert!(report[3] > 0 && report[4] > report[3]);
+        for (went, ms) in [(false, 2), (false, 202), (true, 602)] {
+            assert_eq!(tell(&mut told, idle(), went, start, ms).unwrap()[3..5], [0, 0]);
+        }
+        assert!(tell(&mut told, idle(), true, start, 10_000).is_none());
+        // The light bar, the mute light and the player lights go back too.
+        let lit = Output {
+            lightbar: Some([1, 2, 3]),
+            audio: PadAudio::new(speaker::Audio::Untouched, false, Some(true)),
+            player: Some(0x0A),
+            ..idle()
+        };
+        assert!(tell(&mut told, lit, false, start, 10_001).is_some());
+        assert_eq!(told.pad.lightbar, Some([1, 2, 3]));
+        assert_eq!(speaker::mute_light(told.pad.audio.mute_light, false), Some(false));
+        let dark = Output { audio: PadAudio::new(speaker::Audio::Untouched, false, Some(false)), ..idle() };
+        for went in [false, true] {
+            let report = told.report(Sony::DualSense, false, 48, &dark);
+            told.sent(dark, went, start);
+            assert_eq!((report[2] & 0x11, report[9], report[44]), (0x11, 0, player_lights::normal(false)));
+        }
+        assert_eq!((told.pad.player, told.pad.audio.mute_light), (None, Some(false)));
+    }
+
+    /// The speaker's path through reports that fail: what the pad is sent, and
+    /// whether the title's main output is left out.
+    #[test]
+    fn a_failed_report_never_leaves_the_speaker_on_nor_the_sounds_nowhere() {
+        const ID: u64 = 80;
+        let _routing = speaker::ROUTING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        speaker::test(true);
+        let device = super::super::endpoint::Container::new(1);
+        speaker::own(Some(ID), device);
+        speaker::headphones(ID, false);
+        let start = std::time::Instant::now();
+        let mut told = Told::new(idle());
+        // One turn of the player and of the reader: the report's enable bits
+        // and path, if one is sent, and whether the sounds are the pad's.
+        let turn = |told: &mut Told, went: bool, ms: u64| {
+            speaker::route(Some(ID));
+            let audio = PadAudio::new(speaker::audio(ID, told.pad.audio.speaker, false), false, None);
+            let report = tell(told, Output { audio, ..idle() }, went, start, ms);
+            speaker::path_set(ID, told.speaker_on);
+            (report.map(|r| (r[1] & 0xA0, r[8] & 0x30)), speaker::routed())
+        };
+        const ON: Option<(u8, u8)> = Some((0xA0, 0x30));
+        const BACK: Option<(u8, u8)> = Some((0x80, 0));
+        // The first does not go out: the main output has the sounds, and an
+        // unchanged one that does gives them to the pad.
+        assert_eq!(turn(&mut told, false, 0), (ON, false));
+        assert_eq!(turn(&mut told, false, 100), (None, false));
+        assert_eq!(turn(&mut told, true, 200), (ON, true));
+        assert_eq!(turn(&mut told, true, 201), (None, true));
+        // Headphones: off at once, and told until the pad took it.
+        speaker::headphones(ID, true);
+        assert!(!speaker::routed());
+        assert_eq!(turn(&mut told, false, 300), (BACK, false));
+        assert_eq!(turn(&mut told, false, 400), (None, false));
+        assert_eq!(turn(&mut told, false, 500), (BACK, false));
+        // The game closes meanwhile: the speaker is still to be given back.
+        assert_eq!(speaker::audio(ID, told.pad.audio.speaker, true), speaker::Audio::Restored);
+        assert_eq!(turn(&mut told, true, 900), (BACK, false));
+        assert!(matches!(turn(&mut told, true, 901), (Some((0, 0)), false)));
+        assert_eq!(turn(&mut told, true, 10_000), (None, false));
+        assert_eq!(speaker::audio(ID, told.pad.audio.speaker, true), speaker::Audio::Untouched);
+        // Out again, and in while the report that turns it on fails: it may
+        // have arrived.
+        speaker::headphones(ID, false);
+        assert_eq!(turn(&mut told, false, 10_001), (ON, false));
+        speaker::headphones(ID, true);
+        assert_eq!(turn(&mut told, true, 10_002), (BACK, false));
+        // Another pad has the speaker: this one gives it back, and takes it
+        // again from the start.
+        speaker::headphones(ID, false);
+        assert_eq!(turn(&mut told, true, 10_003), (ON, true));
+        speaker::own(None, None);
+        assert!(!speaker::routed() && !speaker::armed());
+        // Back before this reader's next turn: the pad still has it on.
+        speaker::own(Some(ID), device);
+        speaker::headphones(ID, false);
+        assert_eq!(turn(&mut told, true, 10_005), (None, true));
+        speaker::own(None, None);
+        assert_eq!(turn(&mut told, false, 10_006), (BACK, false));
+        assert_eq!(turn(&mut told, true, 10_206), (BACK, false));
+        speaker::route(None);
+        speaker::test(false);
+    }
+
+    /// Pads coming and going as the scan and the readers see them, with the
+    /// sound output still open: nothing of the hooks stays on without a
+    /// DualSense.
+    #[test]
+    fn the_audio_hooks_follow_the_pads_that_are_open() {
+        const USB: &str = r"\\?\hid#vid_054c&pid_0ce6&mi_03#a";
+        const DUALSHOCK: &str = r"\\?\hid#vid_054c&pid_09cc&mi_03#b";
+        let _guard = STATE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _routing = speaker::ROUTING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        speaker::test(true);
+        let [first, second, third] = [1, 2, 3].map(|id| super::super::endpoint::Container::new(id).unwrap());
+        // The player's turn on an output that Windows lists: whether the
+        // haptics may be played on it, whose speaker it is, and the hooks.
+        let turn = |output| {
+            let owner = speaker::usb_owner(output);
+            speaker::route(owner);
+            (on_cable(output), owner, speaker::armed())
+        };
+        const NOBODYS: (bool, Option<u64>, bool) = (false, None, false);
+        // No pad; a DualShock 4 alone.
+        assert_eq!(turn(first), NOBODYS);
+        host::insert_test_pad_at(9201, true, DUALSHOCK, Some(third));
+        assert_eq!((turn(first), turn(third)), (NOBODYS, NOBODYS));
+        host::insert_test_pad_at(9202, true, USB, Some(first));
+        assert_eq!(turn(first), (true, Some(9202), true));
+        // A second on a cable: no telling which the player holds.
+        host::insert_test_pad_at(9203, true, &USB.replace("#a", "#c"), Some(second));
+        assert!(!speaker::armed(), "at once");
+        assert_eq!([first, second].map(turn), [(true, None, false); 2]);
+        // The first goes, and Windows keeps its output: the second, of the
+        // same model, plays on its own alone, and only its own hears of its jack.
+        host::on_pad_disconnected(9202);
+        speaker::headphones(9203, true);
+        assert_eq!([first, second].map(speaker::usb_headphones), [None, Some(true)]);
+        assert_eq!(turn(second), (true, Some(9203), true));
+        assert_eq!(turn(first), NOBODYS);
+        assert_eq!(turn(second), (true, Some(9203), true));
+        host::on_pad_disconnected(9203);
+        assert!(!speaker::armed(), "at once");
+        assert_eq!([first, second].map(turn), [NOBODYS; 2]);
+        // Connected again; then one Windows says nothing of: no output is
+        // known as its.
+        host::insert_test_pad_at(9204, true, USB, Some(first));
+        assert_eq!(turn(first), (true, Some(9204), true));
+        // Outputs left by others are listed first, one of them without a
+        // device: the haptics go to the pad's own, and to none without it.
+        let pick = |outputs: &[Option<super::super::endpoint::Container>]| {
+            let candidates = outputs.iter().filter_map(|&output| super::super::haptics::playable(output)).map(|output| (output, String::new()));
+            super::super::haptics::select_endpoint(candidates, |_, _| Ok::<_, String>(4)).map(|(output, _)| output)
+        };
+        assert_eq!(pick(&[None, Some(second), Some(first)]), Some(first));
+        assert_eq!(pick(&[None, Some(second)]), None);
+        host::on_pad_disconnected(9204);
+        assert_eq!(pick(&[None, Some(second), Some(first)]), None);
+        host::insert_test_pad_at(9205, true, USB, None);
+        assert_eq!(turn(first), NOBODYS);
+        assert_eq!(pick(&[None, Some(first)]), None);
+        host::on_pad_disconnected(9205);
+        host::on_pad_disconnected(9201);
+        assert_eq!(turn(first), NOBODYS);
+        speaker::test(false);
+    }
+
+    #[test]
+    fn trigger_levels_use_the_vibration_form_and_release_cleanly() {
+        let eff = zone_effect(0x26, 7, 80);
+        assert_eq!(eff[0], 0x26);
+        assert_eq!(&eff[1..3], &[0xFF, 0x03]);
+        assert_eq!(&eff[3..7], &[0xFF, 0xFF, 0xFF, 0x3F]);
+        assert_eq!(eff[9], 80);
+
+        let active = Triggers {
+            left: eff,
+            right: [0u8; 11],
+        };
+        let released = resolve_trigger_transition(active, Triggers::default());
+        assert_eq!(released.left, effect_off());
+        assert_eq!(released.right, [0u8; 11]);
     }
 
     #[test]
@@ -2486,7 +3692,7 @@ mod tests {
         assert_eq!(&bt[74..78], &crc.to_le_bytes());
 
         // Exit release with reset_lightbar = true restores default PlayStation blue.
-        let reset_usb = release_report(Sony::DualShock4, false, 32, true, Audio::Untouched);
+        let reset_usb = release_report(Sony::DualShock4, false, 32, true);
         assert_eq!(reset_usb[1], 0x03);
         assert_eq!((reset_usb[4], reset_usb[5]), (0, 0));
         assert_eq!(&reset_usb[6..9], &LIGHTBAR_DEFAULT);
@@ -2530,21 +3736,93 @@ mod tests {
         assert_eq!(parse_dualsense_mode(Some(" Native ")), Mode::Native);
         assert_eq!(parse_dualsense_mode(Some("oops")), Mode::Auto);
 
+        assert!(parse_flag(Some("1")));
+        assert!(parse_flag(Some("1 ")));
+        assert!(parse_flag(Some(" true ")));
+        assert!(!parse_flag(Some("0 ")));
+        assert!(!parse_flag(None));
+
+    }
+
+    #[test]
+    fn wanted_stars_light_that_many_player_lights_and_six_blinks() {
+        use std::time::Duration;
+        let at = |stars| player_lights::pattern(stars, Duration::ZERO);
+        // The PS5's player patterns, the same on the left and the right.
+        assert_eq!([at(1), at(2), at(3), at(4), at(5)], [0x04, 0x0A, 0x15, 0x1B, 0x1F]);
+        for stars in 1..=5u8 {
+            assert_eq!(at(stars).count_ones(), u32::from(stars));
+            assert_eq!(at(stars).reverse_bits() >> 3, at(stars), "{stars} is symmetric");
+        }
+        // No stars: none lit, so one star (the middle) is not the normal light.
+        assert_eq!(at(0), 0);
+        assert_eq!(at(1), player_lights::NORMAL_WITH_LIGHTBAR);
+        let six = |ms| player_lights::pattern(6, Duration::from_millis(ms));
+        assert_eq!((six(0), six(499), six(500), six(999), six(1000)), (0x1F, 0x1F, 0, 0, 0x1F));
+        assert_eq!(player_lights::normal(true), 0x04);
+        assert_eq!(player_lights::normal(false), 0);
+    }
+
+    #[test]
+    fn the_normal_player_lights_come_back_once_and_are_otherwise_left_alone() {
+        use player_lights::UNKNOWN;
+        // Off from the start, no stars: reports are as before.
+        assert_eq!(player_lights_in_report(None, None, true), None);
+        // On as the pad connects (or reconnects): set either way.
+        assert_eq!(player_lights_in_report(None, Some(UNKNOWN), true), Some(0x04));
+        assert_eq!(player_lights_in_report(Some(0x0A), Some(UNKNOWN), true), Some(0x0A));
+        // No stars with the setting on: none lit, in every report.
+        assert_eq!(player_lights_in_report(Some(0), Some(0x04), true), Some(0));
+        // Stars show in every report, light bar or not.
+        assert_eq!(player_lights_in_report(Some(0x15), Some(0x15), false), Some(0x15));
+        // The setting turned off, the stars not readable, or the game closing:
+        // the normal light again.
+        assert_eq!(player_lights_in_report(None, Some(0x15), true), Some(0x04));
+        assert_eq!(player_lights_in_report(None, Some(0), true), Some(0x04));
+        assert_eq!(player_lights_in_report(None, Some(0x15), false), Some(0x00));
+    }
+
+    #[test]
+    fn player_lights_go_into_dualsense_reports_over_usb_and_bluetooth() {
+        let off = Triggers::default();
+        let mut usb = rumble_report_with_lightbar(Sony::DualSense, false, 48, 0, 0, off, Some([1, 2, 3]));
+        assert_eq!(usb[1 + 43], 0x04);
+        set_player_lights(Sony::DualSense, false, &mut usb, 0x15);
+        assert_eq!((usb[1 + 1] & 0x10, usb[1 + 43]), (0x10, 0x15));
+        set_player_lights(Sony::DualSense, false, &mut usb, 0);
+        assert_eq!((usb[1 + 1] & 0x10, usb[1 + 43]), (0x10, 0), "none lit is sent too");
+        assert_eq!(&usb[1 + 44..1 + 47], &[1, 2, 3], "the light bar stays");
+
+        let mut bt = rumble_report_with_lightbar(Sony::DualSense, true, 547, 0, 0, off, None);
+        set_player_lights(Sony::DualSense, true, &mut bt, 0x1F);
+        assert_eq!((bt[3 + 1] & 0x10, bt[3 + 43]), (0x10, 0x1F));
+        let crc = crc32(&[&[0xA2], &bt[..74]]);
+        assert_eq!(bt[74..78], crc.to_le_bytes());
+        assert_eq!(bt.len(), 547);
+
+        // The DualShock 4 has none, and a short report is left alone.
+        let ds4 = rumble_report_with_lightbar(Sony::DualShock4, false, 32, 0, 0, off, Some([1, 2, 3]));
+        let mut changed = ds4.clone();
+        set_player_lights(Sony::DualShock4, false, &mut changed, 0x1F);
+        assert_eq!(changed, ds4);
+        let mut short = vec![0x02; 32];
+        set_player_lights(Sony::DualSense, false, &mut short, 0x1F);
+        assert_eq!(short, vec![0x02; 32]);
     }
 
     #[test]
     fn exit_release_report_releases_both_triggers_and_stops_motors() {
-        let usb = release_report(Sony::DualSense, false, 48, false, Audio::Untouched);
+        let usb = release_report(Sony::DualSense, false, 48, false);
         assert_eq!(usb[0], 0x02);
-        assert_eq!(usb[1], 0x04 | 0x08);
+        assert_eq!(usb[1], 0x03 | 0x04 | 0x08);
         assert_eq!(usb[2] & 0x04, 0); // lightbar untouched
         assert_eq!((usb[3], usb[4]), (0, 0)); // motors off
         assert_eq!(&usb[11..22], &effect_off()); // R2 off (0x05)
         assert_eq!(&usb[22..33], &effect_off()); // L2 off (0x05)
 
-        let bt = release_report(Sony::DualSense, true, 547, true, Audio::Untouched);
+        let bt = release_report(Sony::DualSense, true, 547, true);
         assert_eq!(bt[0], 0x31);
-        assert_eq!(bt[3], 0x04 | 0x08);
+        assert_eq!(bt[3], 0x03 | 0x04 | 0x08);
         assert_eq!(bt[4] & 0x04, 0x04); // lightbar reset requested
         assert_eq!((bt[5], bt[6]), (0, 0));
         assert_eq!(&bt[13..24], &effect_off());
@@ -2553,7 +3831,7 @@ mod tests {
         let crc = crc32(&[&[0xA2], &bt[..74]]);
         assert_eq!(&bt[74..78], &crc.to_le_bytes());
 
-        let ds4 = release_report(Sony::DualShock4, false, 32, false, Audio::Untouched);
+        let ds4 = release_report(Sony::DualShock4, false, 32, false);
         assert_eq!(&ds4[..6], &[0x05, 0x01, 0x00, 0x00, 0x00, 0x00]);
     }
 
@@ -2570,7 +3848,7 @@ mod tests {
     #[ignore = "needs a pad: cargo test -p darner-input connected_playstation_triggers -- --ignored --nocapture"]
     fn connected_playstation_triggers() {
         use std::time::{Duration, Instant};
-        // The setting is read once, and nothing else has asked yet.
+        // `test_mode` is read once, and nothing else has asked yet.
         // SAFETY: this test runs by itself; no other thread reads the environment.
         unsafe { std::env::set_var("DARNER_DS_TRIGGERS", "2") };
         let found = Instant::now();
@@ -2583,13 +3861,14 @@ mod tests {
 
     #[test]
     fn zero_strength_vibration_releases_trigger_off() {
-        // Mode 0x26 with strength 0 must emit effect_off (0x05), not an
+        // #875: mode 0x26 with strength 0 must emit effect_off (0x05), not an
         // all-zones-enabled payload with force=0 (which DualSense latches stiff).
-        let zero_vib = crate::ps5_trigger::encode(crate::ps5_trigger::Trigger::Vibration {
+        let zero_vib = super::super::ps5_trigger::encode(super::super::ps5_trigger::Trigger::Vibration {
             position: 0,
             amplitude: 0,
             frequency: 40,
-        });
+        })
+        .unwrap();
         assert_eq!(zero_vib, effect_off());
         let active = Triggers {
             left: [0; 11],
@@ -2605,8 +3884,415 @@ mod tests {
         assert_eq!(parse_lightbar_color(" OFF "), Some([0, 0, 0]));
         assert_eq!(parse_lightbar_color("blue"), Some(LIGHTBAR_DEFAULT));
         assert_eq!(parse_lightbar_color("#FF0080"), Some([0xFF, 0x00, 0x80]));
+        assert_eq!(parse_lightbar_color(" 0afF01 "), Some([0x0A, 0xFF, 0x01]));
         assert_eq!(parse_lightbar_color("red "), Some(title_presets::LIGHTBAR_RED));
         assert_eq!(parse_lightbar_color("invalid"), None);
+    }
+
+    #[test]
+    fn the_mute_button_is_read_from_a_dualsenses_full_reports() {
+        let mut usb = [0u8; 64];
+        usb[0] = 0x01;
+        usb[10] = 0xFB;
+        assert_eq!(mute_held(Sony::DualSense, &usb, false), Some(false));
+        usb[10] = 0x04;
+        assert_eq!(mute_held(Sony::DualSense, &usb, false), Some(true));
+        let mut bluetooth = [0u8; 78];
+        bluetooth[0] = 0x31;
+        assert_eq!(mute_held(Sony::DualSense, &bluetooth, true), Some(false));
+        bluetooth[11] = 0x04;
+        assert_eq!(mute_held(Sony::DualSense, &bluetooth, true), Some(true));
+        // The short report over Bluetooth, and a DualShock 4's counter there.
+        assert_eq!(mute_held(Sony::DualSense, &[0x01, 0, 0, 0, 0, 0, 0, 0x04, 0, 0], true), None);
+        assert_eq!(mute_held(Sony::DualShock4, &usb, false), None);
+    }
+
+    #[test]
+    fn the_mute_light_is_sent_over_both_connections() {
+        use super::super::speaker::Audio;
+        for (bluetooth, length, shared) in [(false, 48, 1), (true, 547, 3)] {
+            for (light, sent) in [(Some(true), (1, 1)), (Some(false), (1, 0)), (None, (0, 0))] {
+                let mut report = rumble_report(Sony::DualSense, bluetooth, length, 0, 0, Triggers::default());
+                super::set_audio(Sony::DualSense, bluetooth, &mut report, super::PadAudio::new(Audio::Untouched, false, light));
+                assert_eq!((report[shared + 1] & 1, report[shared + 8]), sent);
+                if bluetooth {
+                    assert_eq!(report[74..78], crc32(&[&[0xA2], &report[..74]]).to_le_bytes());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn headphones_are_read_from_full_reports_only() {
+        let mut usb = [0u8; 64];
+        usb[0] = 0x01;
+        assert_eq!(headphones(Sony::DualSense, &usb, false), Some(false));
+        usb[54] = 0x03;
+        assert_eq!(headphones(Sony::DualSense, &usb, false), Some(true));
+        assert_eq!(headphones(Sony::DualSense, &usb[..10], true), None);
+        assert_eq!(headphones(Sony::DualShock4, &usb, false), None);
+        let mut bluetooth = [0u8; 78];
+        bluetooth[0] = 0x31;
+        bluetooth[55] = 0x01;
+        assert_eq!(headphones(Sony::DualSense, &bluetooth, true), Some(true));
+    }
+
+    #[test]
+    fn lightbar_color_parser_rejects_malformed_hex() {
+        // Six bytes can split a character at either channel boundary.
+        for raw in [
+            "a\u{20ac}bc", "#ab\u{20ac}d", "\u{e9}\u{e9}\u{e9}", "#+f+f+f", "ff00+1",
+            "#ff00zz", "", "#", "abcde", "abcdef0", "##123456",
+        ] {
+            assert_eq!(parse_lightbar_color(raw), None, "{raw:?}");
+        }
+    }
+
+    static STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn a_dark_bar_stays_dark_and_a_colour_let_go_gives_it_back() {
+        use super::super::options;
+        let _guard = STATE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                options::set(ControllerOption::LightBarColor, None);
+                set_title_lightbar(TitleBar::Never);
+            }
+        }
+        let _reset = Reset;
+        // Dark also while the police have their lights on it.
+        assert!(crate::dualsense::say("ds_lightbar", "off"));
+        assert_eq!(lightbar(), Some([0, 0, 0]));
+        set_title_lightbar(TitleBar::Lit(title_presets::LIGHTBAR_RED));
+        assert_eq!(lightbar(), Some([0, 0, 0]));
+        assert!(crate::dualsense::say("ds_lightbar", "dynamic"));
+        assert_eq!(lightbar(), Some(title_presets::LIGHTBAR_RED));
+        // Where the title has said nothing the pad gets its own light again.
+        set_title_lightbar(TitleBar::Never);
+        assert!(crate::dualsense::say("ds_lightbar", "magenta"));
+        assert_eq!(lightbar(), Some(title_presets::LIGHTBAR_MAGENTA));
+        assert!(crate::dualsense::say("ds_lightbar", "dynamic"));
+        assert_eq!(lightbar(), Some(LIGHTBAR_DEFAULT));
+    }
+
+    #[test]
+    fn each_character_has_its_colour_and_the_police_still_win() {
+        use super::super::options;
+        let _guard = STATE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                for o in [ControllerOption::LightBarColor, ControllerOption::FirstLightBar, ControllerOption::SecondLightBar, ControllerOption::LightBar] {
+                    options::set(o, None);
+                }
+                TEST_CHARACTER.set(None);
+                set_title_lightbar(TitleBar::Never);
+            }
+        }
+        let _reset = Reset;
+        let (red, green, white) = (Some(title_presets::LIGHTBAR_RED), Some([0, 0xFF, 0]), Some(title_presets::LIGHTBAR_WHITE));
+        options::set(ControllerOption::LightBarColor, Some(5.0));
+        options::set(ControllerOption::FirstLightBar, Some(2.0));
+        // Nobody known, or somebody with nothing of their own: Light Bar Color.
+        assert_eq!(lightbar(), green);
+        TEST_CHARACTER.set(Some(ControllerOption::SecondLightBar));
+        assert_eq!(lightbar(), green);
+        TEST_CHARACTER.set(Some(ControllerOption::FirstLightBar));
+        assert_eq!(lightbar(), red);
+        options::set(ControllerOption::SecondLightBar, Some(7.0));
+        TEST_CHARACTER.set(Some(ControllerOption::SecondLightBar));
+        assert_eq!(lightbar(), white);
+        // Also without a Light Bar Color.
+        options::set(ControllerOption::LightBarColor, None);
+        assert_eq!(lightbar(), white);
+        // The police lights come first, then the colour is back.
+        let mut values = [0u8; 16];
+        values[..3].copy_from_slice(&[0, 0, 0xFF]);
+        title_lightbar_effect(1, &values);
+        assert_eq!(lightbar(), Some([0, 0, 0xFF]));
+        title_lightbar_effect(2, &[0; 16]);
+        assert_eq!(lightbar(), white);
+        // Nonsense is no colour.
+        options::set(ControllerOption::SecondLightBar, Some(99.0));
+        assert_eq!(lightbar(), Some(LIGHTBAR_DEFAULT), "the title's own, after its police lights");
+        set_title_lightbar(TitleBar::Never);
+        assert_eq!(lightbar(), None);
+    }
+
+    #[test]
+    fn the_light_bar_is_the_pads_own_until_the_title_or_the_player_sets_one() {
+        let (red, green, white) = ([0xFF, 0, 0], [0, 0xFF, 0], [0xFF; 3]);
+        use TitleBar::*;
+        for (title, effects, chosen, configured, wanted) in [
+            (Never, true, None, None, None),
+            (Lit(red), true, None, None, Some(red)),
+            (Reset, true, None, None, Some(LIGHTBAR_DEFAULT)),
+            // The title's effects off: the pad's own light, not a dark bar.
+            (Lit(red), false, None, None, None),
+            (Reset, false, None, None, None),
+            // The menu's colour, under the police lights alone.
+            (Never, true, Some(green), Some(white), Some(green)),
+            (Lit(red), true, Some(green), Some(white), Some(red)),
+            (Reset, true, Some(green), Some(white), Some(green)),
+            (Lit(red), false, Some(green), Some(white), Some(green)),
+            // The launcher's or the variable's is always shown.
+            (Never, true, None, Some(white), Some(white)),
+            (Lit(red), true, None, Some(white), Some(white)),
+            (Reset, false, None, Some(white), Some(white)),
+        ] {
+            assert_eq!(pick_bar(title, effects, chosen, configured), wanted, "{title:?} {effects} {chosen:?} {configured:?}");
+        }
+    }
+
+    #[test]
+    fn police_lights_win_over_the_chosen_colour_until_the_title_puts_it_back() {
+        use super::super::options;
+        let _guard = STATE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                options::set(ControllerOption::LightBarColor, None);
+                options::set(ControllerOption::LightBar, None);
+                set_title_lightbar(TitleBar::Never);
+            }
+        }
+        let _reset = Reset;
+        let police = |rgb: [u8; 3]| {
+            let mut values = [0u8; 16];
+            values[..3].copy_from_slice(&rgb);
+            title_lightbar_effect(1, &values);
+        };
+        let (red, blue) = ([0xFF, 0, 0], [0, 0, 0xFF]);
+
+        assert_eq!(lightbar(), None);
+        let colours = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0].map(|choice| {
+            options::set(ControllerOption::LightBarColor, Some(choice));
+            lightbar().unwrap()
+        });
+        assert!((1..7).all(|i| !colours[..i].contains(&colours[i]) && colours[i] != [0; 3]));
+        options::set(ControllerOption::LightBarColor, Some(5.0));
+        let green = Some([0, 0xFF, 0]);
+        assert_eq!(lightbar(), green);
+        // The dark between two flashes is the police's too, however long.
+        for rgb in [red, [0; 3], blue, blue] {
+            police(rgb);
+            assert_eq!(lightbar(), Some(rgb));
+        }
+        title_lightbar_effect(6, &[7; 16]);
+        assert_eq!(lightbar(), Some(blue));
+        title_lightbar_effect(2, &[0; 16]);
+        assert_eq!(lightbar(), green);
+        // Light Bar Effect off: the colour alone.
+        police(red);
+        options::set(ControllerOption::LightBar, Some(0.0));
+        assert_eq!(lightbar(), green);
+        options::set(ControllerOption::LightBar, None);
+        // A choice taken back leaves the title its lights.
+        options::set(ControllerOption::LightBarColor, None);
+        assert_eq!(lightbar(), Some(red));
+        // Reset, in the middle of a chase.
+        options::set(ControllerOption::LightBarColor, Some(5.0));
+        clear_effects();
+        assert_eq!(lightbar(), green);
+        // And the last pad going away; not one of two.
+        {
+            host::insert_test_pad(9101, true);
+            host::insert_test_pad(9102, true);
+            police(red);
+            host::on_pad_disconnected(9101);
+            assert_eq!(lightbar(), Some(red));
+            host::on_pad_disconnected(9102);
+            assert_eq!(lightbar(), green);
+        }
+    }
+
+    #[test]
+    fn live_trigger_intensity_scales_and_releases_active_effects() {
+        use std::sync::atomic::Ordering;
+
+        let _guard = STATE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                RELEASING.store(false, Ordering::Release);
+                CONNECTED_NOW.store(false, Ordering::Release);
+                sync_active_hooks();
+                clear_effects();
+            }
+        }
+        let _reset = Reset;
+
+        CONNECTED_NOW.store(true, Ordering::Release);
+        let weapon = super::super::ps5_trigger::encode(super::super::ps5_trigger::Trigger::Weapon {
+            start: 2,
+            end: 6,
+            strength: 8,
+        })
+        .unwrap();
+        *HOOKED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Triggers {
+            left: [0; 11],
+            right: weapon,
+        };
+
+        let say = |word| assert!(crate::dualsense::say("ds_trigger_strength", word), "{word}");
+        let mut forces = Vec::new();
+        for word in ["strong", "medium", "weak", "off", "10", "5", "1", "0", "default"] {
+            say(word);
+            forces.push((triggers().right[0], triggers().right[3]));
+        }
+        assert_eq!(forces, [(0x25, 7), (0x25, 4), (0x25, 2), (0, 0), (0x25, 7), (0x25, 3), (0x25, 0), (0, 0), (0x25, 7)]);
+        say("off");
+        assert_eq!(triggers(), Triggers::default());
+        assert_eq!(
+            resolve_trigger_transition(Triggers { left: [0; 11], right: weapon }, triggers()).right,
+            effect_off()
+        );
+        // Back again it is at once what it was.
+        say("default");
+        assert_eq!(triggers().right, weapon);
+    }
+
+    #[test]
+    fn each_trigger_takes_its_own_strength_where_the_player_is_and_trigger_strengths_when_unsure() {
+        use super::super::ps5_trigger::Intensity;
+        use crate::vehicle::TriggerPlace::{Driving, OnFoot, Unsure};
+        let l = Intensity::from_level;
+        let own = [Some(l(1)), Some(l(2)), Some(l(3)), Some(l(4))];
+        let main = l(7);
+        assert_eq!(pick_sides(OnFoot, main, own), (l(1), l(2)));
+        assert_eq!(pick_sides(Driving, main, own), (l(3), l(4)));
+        assert_eq!(pick_sides(Unsure, main, own), (main, main));
+        // "Match trigger strength" where not chosen, off as one of the levels.
+        let some = [None, Some(Intensity::OFF), None, Some(l(10))];
+        assert_eq!(pick_sides(OnFoot, main, some), (main, Intensity::OFF));
+        assert_eq!(pick_sides(Driving, main, some), (main, l(10)));
+        assert_eq!(pick_sides(Driving, main, [None; 4]), (main, main));
+    }
+
+    #[test]
+    fn own_strengths_and_stiffness_change_at_once_and_never_stay_stiff() {
+        use super::super::options;
+        use super::super::ps5_trigger::{Trigger, encode, stiffness};
+        use crate::vehicle::TriggerPlace;
+        use std::sync::atomic::Ordering;
+
+        let _guard = STATE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        const OWN: [ControllerOption; 6] = [
+            ControllerOption::AimTrigger,
+            ControllerOption::ShootTrigger,
+            ControllerOption::BrakeTrigger,
+            ControllerOption::GasTrigger,
+            ControllerOption::AlwaysOnStiffness,
+            ControllerOption::TriggerStrength,
+        ];
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                for option in OWN {
+                    super::super::options::set(option, None);
+                }
+                TEST_PLACE.set(TriggerPlace::Unsure);
+                TEST_STIFFNESS_ALLOWED.set(false);
+                RELEASING.store(false, Ordering::Release);
+                CONNECTED_NOW.store(false, Ordering::Release);
+                sync_active_hooks();
+                clear_effects();
+            }
+        }
+        let _reset = Reset;
+        CONNECTED_NOW.store(true, Ordering::Release);
+        let weapon = encode(Trigger::Weapon { start: 2, end: 6, strength: 8 }).unwrap();
+        let brake = encode(Trigger::Feedback { position: 2, strength: 6 }).unwrap();
+        let set_title = |left, right| {
+            *HOOKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Triggers { left, right };
+        };
+
+        // The defaults: exactly as Trigger Strength alone, wherever the player is.
+        set_title(brake, weapon);
+        let before = triggers();
+        assert_eq!(before, Triggers { left: brake, right: weapon });
+        for place in [TriggerPlace::OnFoot, TriggerPlace::Driving, TriggerPlace::Unsure] {
+            TEST_PLACE.set(place);
+            TEST_STIFFNESS_ALLOWED.set(true);
+            assert_eq!(triggers(), before, "{place:?}");
+        }
+        options::set(ControllerOption::TriggerStrength, Some(3.0));
+        let weak = triggers();
+        assert_ne!(weak, before);
+
+        // Shoot at 10 on foot: R2 full, L2 as Trigger Strength (3). In the car
+        // Gas is not chosen: both as Trigger Strength. Out of a car again: back.
+        options::set(ControllerOption::ShootTrigger, Some(10.0));
+        TEST_PLACE.set(TriggerPlace::OnFoot);
+        assert_eq!(triggers(), Triggers { left: weak.left, right: weapon });
+        TEST_PLACE.set(TriggerPlace::Driving);
+        assert_eq!(triggers(), weak);
+        options::set(ControllerOption::BrakeTrigger, Some(0.0));
+        let driving = triggers();
+        assert_eq!(driving, Triggers { left: [0; 11], right: weak.right });
+        // The brake turned off lets go of L2 (0x05), it does not stay stiff.
+        assert_eq!(resolve_trigger_transition(weak, driving).left, effect_off());
+        TEST_PLACE.set(TriggerPlace::OnFoot);
+        assert_eq!(triggers(), Triggers { left: weak.left, right: weapon });
+        TEST_PLACE.set(TriggerPlace::Unsure);
+        assert_eq!(triggers(), weak);
+        for option in OWN {
+            options::set(option, None);
+        }
+
+        // Stiffness: only where the title sets nothing (or let go), only while allowed.
+        options::set(ControllerOption::AlwaysOnStiffness, Some(4.0));
+        set_title([0; 11], weapon);
+        TEST_STIFFNESS_ALLOWED.set(true);
+        assert_eq!(triggers(), Triggers { left: stiffness(4), right: weapon });
+        set_title(effect_off(), [0; 11]);
+        let stiff = triggers();
+        assert_eq!(stiff, Triggers { left: stiffness(4), right: stiffness(4) });
+        // The title's effect takes over, then it goes back.
+        set_title(brake, [0; 11]);
+        // A resistance of the game's: the stronger of the two in each zone.
+        assert_eq!(triggers(), Triggers { left: super::super::ps5_trigger::stiffer(brake, stiffness(4)), right: stiffness(4) });
+        set_title(weapon, [0; 11]);
+        assert_eq!(triggers(), Triggers { left: weapon, right: stiffness(4) });
+        set_title([0; 11], [0; 11]);
+        assert_eq!(triggers(), stiff);
+        // Not allowed (menu, map, F1, no focus): let go at once.
+        TEST_STIFFNESS_ALLOWED.set(false);
+        assert_eq!(triggers(), Triggers::default());
+        assert_eq!(resolve_trigger_transition(stiff, triggers()), Triggers { left: effect_off(), right: effect_off() });
+        TEST_STIFFNESS_ALLOWED.set(true);
+        assert_eq!(triggers(), stiff);
+        // Changed and turned off at once.
+        options::set(ControllerOption::AlwaysOnStiffness, Some(9.0));
+        assert_eq!(triggers().left, stiffness(9));
+        options::set(ControllerOption::AlwaysOnStiffness, None);
+        assert_eq!(triggers(), Triggers::default());
+        // With Trigger Strength off, the stiffness still holds where the title sets nothing.
+        options::set(ControllerOption::TriggerStrength, Some(0.0));
+        options::set(ControllerOption::AlwaysOnStiffness, Some(1.0));
+        set_title([0; 11], weapon);
+        assert_eq!(triggers(), Triggers { left: stiffness(1), right: [0; 11] });
+        // Disconnected, or the game closing: nothing at all.
+        CONNECTED_NOW.store(false, Ordering::Release);
+        assert_eq!(triggers(), Triggers::default());
+        CONNECTED_NOW.store(true, Ordering::Release);
+        RELEASING.store(true, Ordering::Release);
+        assert_eq!(triggers(), Triggers::default());
     }
 
     #[test]
@@ -2614,30 +4300,42 @@ mod tests {
         use std::sync::atomic::Ordering;
         use std::time::{Duration, Instant};
 
-        let this = concat!(module_path!(), "::shutdown_is_idempotent_uninitialized_and_through_disconnect_with_active_trigger");
-        if !crate::alone(this, &[]) {
-            return;
+        let _guard = STATE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                RELEASING.store(false, Ordering::Release);
+                CONNECTED_NOW.store(false, Ordering::Release);
+                sync_active_hooks();
+                clear_effects();
+                super::super::haptics::reset_for_test();
+            }
         }
+        let _reset = Reset;
 
         // 1. Repeated shutdown when the PS5 backend was never initialized:
         //    idempotent, returns false, and never spawns the haptics thread.
         crate::shut_down();
         crate::shut_down();
         assert!(!stop_rumble());
-        assert!(!crate::haptics::player_started_for_test());
+        assert!(!super::super::haptics::player_started_for_test());
         assert_eq!(triggers(), Triggers::default());
 
         // Reset releasing flag for the active-trigger disconnect & shutdown scenarios.
         RELEASING.store(false, Ordering::Release);
-        crate::haptics::reset_for_test();
+        super::super::haptics::reset_for_test();
 
         // 2. Pad connects (partial init: state = None) while an adaptive trigger
         //    and dynamic lightbar are active, then disconnects mid-effect.
-        let weapon = crate::ps5_trigger::encode(crate::ps5_trigger::Trigger::Weapon {
+        let weapon = super::super::ps5_trigger::encode(super::super::ps5_trigger::Trigger::Weapon {
             start: 2,
             end: 6,
             strength: 8,
-        });
+        })
+        .unwrap();
         let active = Triggers {
             left: [0; 11],
             right: weapon,
@@ -2646,10 +4344,7 @@ mod tests {
         *HOOKED
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = active;
-        *TITLE_LIGHTBAR
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some(title_presets::LIGHTBAR_RED);
+        set_title_lightbar(TitleBar::Lit(title_presets::LIGHTBAR_RED));
         assert_eq!(triggers(), active);
         assert_eq!(lightbar(), Some(title_presets::LIGHTBAR_RED));
 
@@ -2670,14 +4365,14 @@ mod tests {
         //    (e.g. host_gpu_failed + PadReleaseGuard unwinding simultaneously):
         //    first shutdown wakes promptly on disconnect, second is a no-op.
         RELEASING.store(false, Ordering::Release);
-        crate::haptics::reset_for_test();
+        super::super::haptics::reset_for_test();
         host::insert_test_pad(9002, true);
         *HOOKED
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = active;
         let disconnector = std::thread::spawn(|| {
             std::thread::sleep(Duration::from_millis(15));
-            let rel = release_report(Sony::DualSense, false, 48, true, Audio::Untouched);
+            let rel = release_report(Sony::DualSense, false, 48, true);
             assert_eq!(&rel[11..22], &effect_off());
             assert_eq!(&rel[22..33], &effect_off());
             host::on_pad_disconnected(9002);
@@ -2708,11 +4403,11 @@ mod tests {
         let ids: Vec<u64> = pads().iter().map(|&(id, _)| id).collect();
         eprintln!("PlayStation pads: {ids:?}");
         for &id in &ids {
-            rumble(id, crate::Feedback::current().motors(0xFFFF, 0x8000));
+            rumble(id, super::super::Feedback::current().motors(0xFFFF, 0x8000));
         }
         std::thread::sleep(Duration::from_secs(1));
         for &id in &ids {
-            rumble(id, crate::feedback::Motors::default());
+            rumble(id, super::super::Motors::default());
         }
         let seconds = std::env::var("DARNER_PAD_SECONDS")
             .ok()
@@ -2740,23 +4435,4 @@ mod tests {
             std::thread::sleep(Duration::from_millis(8));
         }
     }
-}
-
-#[test]
-fn one_trigger_has_its_own_strength_or_that_of_both() {
-    use TriggerRow::*;
-    // (Other tests ask for the strength too.)
-    if !crate::alone(concat!(module_path!(), "::one_trigger_has_its_own_strength_or_that_of_both"), &[]) {
-        return;
-    }
-    let now = || [L2, R2].map(side_intensity);
-    set_trigger_strength(Both, "weak");
-    set_trigger_strength(L2, "same");
-    set_trigger_strength(R2, "off");
-    assert_eq!(now(), [Intensity::Weak, Intensity::Off]);
-    set_trigger_strength(Both, "strong");
-    set_trigger_strength(R2, "medium");
-    assert_eq!(now(), [Intensity::Strong, Intensity::Medium]);
-    set_trigger_strength(R2, "same");
-    assert_eq!(now(), [Intensity::Strong; 2]);
 }

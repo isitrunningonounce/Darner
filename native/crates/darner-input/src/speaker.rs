@@ -1,9 +1,7 @@
-//! The DualSense's speaker, played as the console version plays it: the
-//! phone, calls, the GPS and the police radio. Ported from VODKA's
-//! (`gameinput/speaker.rs`), which has it from Chris346logo/dualsense-ps5-parity
-//! 1.3 (`dualsense/speaker.rs`), both GPL-3.0-or-later, onto this crate's
-//! PadHaptics player ([`haptics`](super::haptics)) and HID reports
-//! ([`playstation`](super::playstation)).
+//! The DualSense's speaker, played as the console version plays it. Ported
+//! from Chris346logo/dualsense-ps5-parity 1.3 (`dualsense/speaker.rs`,
+//! GPL-3.0-or-later) onto the PadHaptics player (`haptics`) and HID
+//! reports (`playstation`).
 //!
 //! The title's output selector 6 is for sounds on the controller: a mix group
 //! `Pad`, mono, made and registered just before `PadHaptics`. Its send is one
@@ -40,17 +38,14 @@
 //! frame, its sends). While anything of this is not known, and with the
 //! speaker off, not playing or not there, selector 6 goes to the main output
 //! alone, so a call is never lost.
-//!
-//! `DARNER_DS_SPEAKER` (F1's row, at once): `both` (the default), `pad` for the
-//! controller alone as on the console, `0` for the main output alone.
-//! `DARNER_DS_SPEAKER_VOLUME`: its volume, 10 to 100.
 
 use std::collections::VecDeque;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use super::endpoint::Container;
-use super::pad::{LastInput, last_input};
+use super::lock;
+use super::options::{self, ControllerOption};
 use super::haptics::{FRAME, GROUP_BUFFERS, GROUP_CHANNELS, GROUP_COUNT, GROUP_SIZE, GROUPS, MANAGER};
 
 /// The call to `PadHaptics`' maker in the audio set-up.
@@ -142,64 +137,9 @@ const FROM_HANDSET: u8 = 4;
 /// The group's samples from the mixer to the player.
 static RING: Mutex<VecDeque<f32>> = Mutex::new(VecDeque::new());
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Where the sounds go: the main output alone, the controller alone, both.
-const MAIN: u8 = 0;
-const PAD: u8 = 1;
-const BOTH: u8 = 2;
-
-fn place(word: &str) -> u8 {
-    match word.trim().to_ascii_lowercase().as_str() {
-        "0" | "off" | "false" | "no" => MAIN,
-        "pad" | "controller" => PAD,
-        _ => BOTH,
-    }
-}
-
-static PLACE: LazyLock<AtomicU8> =
-    LazyLock::new(|| AtomicU8::new(place(&std::env::var("DARNER_DS_SPEAKER").unwrap_or_default())));
-
-/// Where the phone and the police radio are heard, from now on: `both`, `pad` or `0`.
-pub fn set_speaker(word: &str) {
-    PLACE.store(place(word), Ordering::Relaxed);
-}
-
-fn chosen() -> bool {
-    PLACE.load(Ordering::Relaxed) != MAIN
-}
-
-/// The sounds on the main output as well.
+/// The sounds on the main output as well, where the player chose that.
 fn both() -> bool {
-    PLACE.load(Ordering::Relaxed) == BOTH
-}
-
-/// The report's volume for 10 to 100 percent.
-fn volume_of(word: &str) -> u8 {
-    let percent = word.trim().parse::<f32>().ok().filter(|v| v.is_finite()).unwrap_or(100.0).clamp(10.0, 100.0);
-    let steps = f32::from(SPEAKER_VOLUME - QUIETEST);
-    QUIETEST + ((percent - 10.0) / 90.0 * steps).round() as u8
-}
-
-static VOLUME: LazyLock<AtomicU8> =
-    LazyLock::new(|| AtomicU8::new(volume_of(&std::env::var("DARNER_DS_SPEAKER_VOLUME").unwrap_or_default())));
-
-/// How loud the speaker is from now on, 10 to 100.
-pub fn set_speaker_volume(word: &str) {
-    VOLUME.store(volume_of(word), Ordering::Relaxed);
-}
-
-/// The speaker's volume in the report.
-pub(super) fn volume() -> u8 {
-    VOLUME.load(Ordering::Relaxed)
-}
-
-/// The player has the keyboard and mouse or another pad in hand: nobody holds
-/// the speaker.
-fn aside() -> bool {
-    matches!(last_input(), Some(LastInput::KeyboardMouse | LastInput::Pad))
+    options::chosen(ControllerOption::Speaker) == Some(2.0)
 }
 
 /// The connection whose speaker plays, and what its own reader has said of it.
@@ -232,7 +172,7 @@ impl Owner {
         let on = self.asked && self.path;
         MAIN_TOO.store(u32::from(!pad_only(both(), self.path)), Ordering::Release);
         // Its sounds that already go to `Pad` still end there.
-        PHONE_ROUTED.store(u32::from(on), Ordering::Release);
+        PHONE_ROUTED.store(u32::from(on && options::on(ControllerOption::PhoneSpeaker)), Ordering::Release);
         let was = ROUTED.swap(u32::from(on), Ordering::AcqRel) != 0;
         if was != on {
             for ring in [&RING, &SCANNER, &HANDSET] {
@@ -259,11 +199,23 @@ pub(super) fn own(id: Option<u64>, wired: Option<Container>) {
     ARMED.store(0, Ordering::Release);
 }
 
+/// Whether the speaker is that of connection `id`.
+pub(super) fn owned_by(id: u64) -> bool {
+    lock(&OWNER).id == Some(id)
+}
+
 /// The connection whose USB sound output is the one of the device `container`:
 /// none for an output that Windows still lists for another pad.
 pub(super) fn usb_owner(container: Container) -> Option<u64> {
     let owner = lock(&OWNER);
     owner.id.filter(|_| owner.wired == Some(container))
+}
+
+/// Whether headphones are in the jack of that one, once it has said.
+#[cfg(test)]
+pub(super) fn usb_headphones(container: Container) -> Option<bool> {
+    let owner = lock(&OWNER);
+    owner.jack.filter(|_| owner.wired == Some(container))
 }
 
 /// The reader of connection `id`: whether the pad's speaker is on, as far as
@@ -536,16 +488,16 @@ pub(super) fn armed() -> bool {
 /// USB or Bluetooth audio the player has open, `None` for none that is known.
 /// Called by the player with every turn while it plays, and once when it stops.
 pub(super) fn route(stream: Option<u64>) {
-    let aside = aside();
+    let aside = super::pad::playstation_aside();
     if stream.is_some() {
         tell_group();
     }
     let mut owner = lock(&OWNER);
-    let armed = stream.is_some() && stream == owner.id && available() && chosen();
+    let armed = stream.is_some() && stream == owner.id && available() && options::on(ControllerOption::Speaker);
     // Headphones: the PS5 then leaves the speaker off, and the sounds stay on
     // the main output. So they do until the pad has said there are none, and
     // while the keyboard and mouse or another pad is in use.
-    owner.asked = armed && owner.jack == Some(false) && !aside;
+    owner.asked = armed && owner.jack == Some(false) && !muted() && !aside;
     if armed && !self::armed() {
         // Nothing made ready before counts as a call.
         phone::reset();
@@ -577,6 +529,39 @@ pub(super) fn headphones(id: u64, plugged: bool) {
     if plugged || before.is_some() {
         tracing::info!(plugged, "controller speaker: headphones in the controller (its speaker is off while they are)");
     }
+}
+
+/// Whether the mute button turned the speaker off. Never at the start.
+static MUTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the mute button mutes the speaker: only once chosen.
+pub(super) fn mute_button() -> bool {
+    options::chosen(ControllerOption::MuteButton) == Some(1.0) && options::on(ControllerOption::Speaker)
+}
+
+/// Whether the speaker is muted: its sounds are on the normal output, as with
+/// the speaker turned off.
+pub(super) fn muted() -> bool {
+    mute_button() && MUTED.load(Ordering::Relaxed)
+}
+
+/// The mute button went down.
+pub(super) fn mute_pressed() {
+    if mute_button() {
+        let muted = !MUTED.fetch_xor(true, Ordering::Relaxed);
+        tracing::info!(muted, "controller speaker: mute button");
+    }
+}
+
+/// The button mutes nothing any more: not muted when it next does.
+pub(super) fn unmute() {
+    MUTED.store(false, Ordering::Relaxed);
+}
+
+/// The mute button's light in the report, after `before`: lit while `muted`,
+/// put out once after that, and otherwise not touched.
+pub(super) fn mute_light(before: Option<bool>, muted: bool) -> Option<bool> {
+    if muted { Some(true) } else { (before == Some(true)).then_some(false) }
 }
 
 /// Whether the speaker is playing.
@@ -611,6 +596,15 @@ pub(super) fn audio(id: u64, before: Audio, ending: bool) -> Audio {
     } else {
         Audio::Untouched
     }
+}
+
+/// The speaker's volume in the report: the F1 menu's, else the PS5's.
+pub(super) fn volume() -> u8 {
+    volume_of(options::chosen(ControllerOption::SpeakerVolume))
+}
+
+fn volume_of(chosen: Option<f32>) -> u8 {
+    chosen.map_or(SPEAKER_VOLUME, |v| (v.round() as u8).clamp(QUIETEST, SPEAKER_VOLUME))
 }
 
 /// The report's audio fields for `audio`, in `e`: the part of the output
@@ -653,18 +647,20 @@ const HANDSET_STORE: usize = 0x5cb_2f18;
 const HANDSET_STORE_BYTES: [u8; 7] = [0x66, 0x89, 0x05, 0x1f, 0x3a, 0xd8, 0x04];
 /// The routing's selector for a voice from the phone.
 const HANDSET_SELECTOR: u32 = 0x5a;
-/// The eight buses for processed speech (which
-/// send to the police radio).
+/// Other buses, only named in the log: the eight for processed speech (which
+/// send to the police radio) and public announcements.
 const SPEECH_IDS: usize = 0xaa3_4696;
+const ANNOUNCEMENTS_ID: usize = 0xaa3_6940;
 static BUSES_READY: AtomicBool = AtomicBool::new(false);
 
-/// A bus the pad's speaker plays.
+/// A bus the pad's speaker plays, or one the log names.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(super) enum Bus {
     RadioDirect,
     Radio,
     Handset,
     Speech(u8),
+    Announcements,
 }
 
 /// The group index stored at `rva`; `None` until the title makes the group.
@@ -698,6 +694,8 @@ pub(super) unsafe fn bus(base: usize, group: usize) -> Option<Bus> {
             Some(Bus::RadioDirect)
         } else if is(HANDSET_ID) {
             Some(Bus::Handset)
+        } else if is(ANNOUNCEMENTS_ID) {
+            Some(Bus::Announcements)
         } else {
             (0..8u8).find(|&n| is(SPEECH_IDS + 2 * usize::from(n))).map(Bus::Speech)
         }
@@ -774,12 +772,13 @@ pub(super) unsafe fn take_bus(group: usize, which: Bus) {
     }
     let phone = || PHONE_ROUTED.load(Ordering::Relaxed) != 0;
     let wanted = match which {
-        Bus::RadioDirect | Bus::Radio => true,
+        Bus::RadioDirect | Bus::Radio => options::on(ControllerOption::CopScanner),
         Bus::Handset => phone(),
         // A line over the phone: its bus holds the one at the other end, and
         // is silent while the player's character speaks, whom the title plays
         // in the world.
         Bus::Speech(n) => phone() && phone::on_slot(n),
+        Bus::Announcements => false,
     };
     if !wanted {
         return;
@@ -812,10 +811,20 @@ pub(super) unsafe fn take_bus(group: usize, which: Bus) {
             heard(FROM_HANDSET, samples);
             push(&HANDSET, samples, if which == Bus::Handset { 2.0 } else { 1.5 });
         }
+        Bus::Announcements => return,
     }
     if !both {
         samples.fill(0.0);
     }
+}
+
+/// `DARNER_DS_SPEAKER_GAIN_DB`: the speaker's level on top of the title's.
+fn extra_gain() -> f32 {
+    static GAIN: OnceLock<f32> = OnceLock::new();
+    *GAIN.get_or_init(|| {
+        let db = std::env::var("DARNER_DS_SPEAKER_GAIN_DB").ok().and_then(|v| v.trim().parse::<f32>().ok());
+        10f32.powf(db.filter(|db| db.is_finite()).unwrap_or(0.0).clamp(-24.0, 24.0) / 20.0)
+    })
 }
 
 /// Adds a mixer frame to `ring`; silence into an empty ring is left out, and
@@ -833,6 +842,7 @@ fn push(ring: &Mutex<VecDeque<f32>>, samples: &[f32], gain: f32) {
     if ring.is_empty() {
         ring.resize(waiting.min(BACKLOG - FRAME), 0.0);
     }
+    let gain = gain * extra_gain();
     ring.extend(samples.iter().map(|&s| if s.is_finite() { s * gain } else { 0.0 }));
     let over = ring.len().saturating_sub(BACKLOG);
     ring.drain(..over);
@@ -853,19 +863,34 @@ impl Limiter {
         Limiter { level: 1.0 }
     }
 
-    fn hold(&mut self, samples: &mut [f32]) {
+    /// How many samples were over.
+    fn hold(&mut self, samples: &mut [f32]) -> u32 {
+        let mut over = 0;
         for s in samples {
             let peak = s.abs();
             self.level += (1.0 - self.level) * Self::RELEASE;
             if peak * self.level > Self::MOST {
                 self.level = Self::MOST / peak;
             }
+            over += u32::from(peak > 1.0);
             *s *= self.level;
         }
+        over
     }
 }
 
 static LIMITER: Mutex<Limiter> = Mutex::new(Limiter::new());
+/// Samples over full scale before the limiter, and the times a stream gave
+/// less than asked while another went on, since [`trouble`] was last asked.
+static OVER: AtomicU32 = AtomicU32::new(0);
+static GAPS: AtomicU32 = AtomicU32::new(0);
+
+/// Samples that were over full scale, and gaps in one of the streams, since
+/// the last time: for the log.
+pub(super) fn trouble() -> (u32, u32) {
+    (OVER.swap(0, Ordering::Relaxed), GAPS.swap(0, Ordering::Relaxed))
+}
+
 /// Copies `Pad`'s frame (channel 1) into its ring, while routed.
 ///
 /// # Safety
@@ -892,13 +917,14 @@ pub(super) unsafe fn take(group: usize) {
 /// Fills `out` with the oldest samples of every stream, mixed, as far as
 /// there are: how many.
 pub(super) fn drain_into(out: &mut [f32]) -> usize {
-    let most = mix([&mut lock(&RING), &mut lock(&SCANNER), &mut lock(&HANDSET)], out);
-    lock(&LIMITER).hold(&mut out[..most]);
+    let (most, gaps) = mix([&mut lock(&RING), &mut lock(&SCANNER), &mut lock(&HANDSET)], out);
+    GAPS.fetch_add(gaps, Ordering::Relaxed);
+    OVER.fetch_add(lock(&LIMITER).hold(&mut out[..most]), Ordering::Relaxed);
     most
 }
 
-/// Adds up the rings' oldest samples: the most that one of them gave.
-fn mix<const N: usize>(rings: [&mut VecDeque<f32>; N], out: &mut [f32]) -> usize {
+/// The most that a stream gave, and how many gave some but less than that.
+fn mix<const N: usize>(rings: [&mut VecDeque<f32>; N], out: &mut [f32]) -> (usize, u32) {
     out.fill(0.0);
     let mut given = [0; N];
     for (ring, given) in rings.into_iter().zip(&mut given) {
@@ -907,7 +933,8 @@ fn mix<const N: usize>(rings: [&mut VecDeque<f32>; N], out: &mut [f32]) -> usize
             *slot += s;
         }
     }
-    given.into_iter().max().unwrap_or(0)
+    let most = given.into_iter().max().unwrap_or(0);
+    (most, given.into_iter().filter(|&n| n > 0 && n < most).count() as u32)
 }
 
 /// Samples waiting.
@@ -1194,6 +1221,7 @@ mod lines {
     const LINE_PLAY_ENTRY: [u8; 6] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x55];
 
     static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+
     /// # Safety
     /// The caller's of [`super::install`].
     pub(super) unsafe fn install(base: usize, size: usize) {
@@ -1278,10 +1306,14 @@ mod lines {
         }
         let route = read::<4>(params + 96).map_or(0, u32::from_le_bytes);
         let about = pointer(line + 48);
-        made_ready(&super::phone::PHONE, sound, route, || text(pointer(about + 8)));
+        let _by_phone = made_ready(&super::phone::PHONE, sound, route, || text(pointer(about + 8)));
+        // Only the log has an end: the lines are followed for as long as the
+        // game runs.
         result
     }
+
 }
+
 
 #[cfg(test)]
 mod tests {
@@ -1305,7 +1337,6 @@ mod tests {
 
         fn new(jack: Option<bool>, path: bool) -> Pad {
             let pad = Pad(lock(&ROUTING));
-            set_speaker("pad");
             test(true);
             own(Some(Self::ID), Some(Self::device()));
             if let Some(jack) = jack {
@@ -1320,7 +1351,6 @@ mod tests {
         fn drop(&mut self) {
             route(None);
             own(None, None);
-            set_speaker("");
             test(false);
         }
     }
@@ -1383,10 +1413,14 @@ mod tests {
     }
 
     #[test]
-    fn the_words_of_the_rows() {
-        assert_eq!(["", "both", "PAD ", "controller", "0", "off"].map(place), [BOTH, BOTH, PAD, PAD, MAIN, MAIN]);
-        assert_eq!(["", "100", "10", "0", "-3", "1e9", "nan"].map(volume_of), [100, 100, 64, 64, 64, 100, 100]);
-        assert_eq!(volume_of("50"), 80);
+    fn the_volume_is_the_consoles_unless_chosen_and_never_silent_or_louder() {
+        assert_eq!(volume_of(None), 0x64);
+        for (chosen, level) in [(64.0, 64), (80.0, 80), (100.0, 0x64)] {
+            assert_eq!(volume_of(Some(chosen)), level);
+        }
+        for (out, kept) in [(-1.0, QUIETEST), (0.0, QUIETEST), (255.0, 0x64), (1e9, 0x64)] {
+            assert_eq!(volume_of(Some(out)), kept);
+        }
     }
 
     #[test]
@@ -1426,6 +1460,44 @@ mod tests {
         assert!(told(0x1234, "FLOW_X_VM_1") && told(0x1234, "X_CALL_Y_1"));
         assert!(!told(0x8_002a, "X_ALARM_START_1") && !told(0x8_44d9, "X_RECORDING_1"));
         assert!(!told(u32::MAX, "X_CALL_Y_1"));
+    }
+
+    #[test]
+    fn the_mute_button_mutes_only_once_chosen_and_starts_unmuted() {
+        let choose = |option, value| options::set(option, value);
+        mute_pressed();
+        assert!(!muted());
+        choose(ControllerOption::MuteButton, Some(1.0));
+        assert!(!muted());
+        mute_pressed();
+        assert!(muted());
+        // Nothing to mute while the speaker is off.
+        choose(ControllerOption::Speaker, Some(0.0));
+        assert!(!muted());
+        choose(ControllerOption::Speaker, None);
+        // Another option, or the same choice again, leaves it muted.
+        choose(ControllerOption::SpeakerVolume, None);
+        choose(ControllerOption::MuteButton, Some(1.0));
+        assert!(muted());
+        mute_pressed();
+        assert!(!muted());
+        // Turned off while muted: unmuted, also when turned on again.
+        mute_pressed();
+        choose(ControllerOption::MuteButton, None);
+        assert!(!muted());
+        choose(ControllerOption::MuteButton, Some(1.0));
+        assert!(!muted());
+        choose(ControllerOption::MuteButton, None);
+    }
+
+    #[test]
+    fn the_mute_light_is_put_out_once() {
+        let mut light = None;
+        let told = [false, true, true, false, false].map(|muted| {
+            light = mute_light(light, muted);
+            light
+        });
+        assert_eq!(told, [None, Some(true), Some(true), Some(false), None]);
     }
 
     /// A call right after people in the street who said few of the lines they
@@ -1516,7 +1588,7 @@ mod tests {
         let mut call = VecDeque::from(vec![0.5, 0.9, 0.1]);
         let mut radio = VecDeque::from(vec![0.25, 0.9]);
         let mut out = [9.0; 4];
-        assert_eq!(mix([&mut call, &mut radio], &mut out), 3);
+        assert_eq!(mix([&mut call, &mut radio], &mut out), (3, 1));
         assert_eq!(out, [0.75, 1.8, 0.1, 0.0]);
         assert!(call.is_empty() && radio.is_empty());
     }
@@ -1525,10 +1597,10 @@ mod tests {
     fn a_loud_mix_is_turned_down_without_flat_peaks() {
         let wave = |level: f32| -> Vec<f32> { (0..9600).map(|i| (i as f32 * 0.05).sin() * level).collect() };
         let mut quiet = wave(0.9);
-        Limiter::new().hold(&mut quiet);
+        assert_eq!(Limiter::new().hold(&mut quiet), 0);
         assert_eq!(quiet, wave(0.9));
         let mut loud = wave(2.5);
-        Limiter::new().hold(&mut loud);
+        assert!(Limiter::new().hold(&mut loud) > 0);
         assert!(loud.iter().all(|s| s.abs() <= 0.9701));
         // Once it has settled it is the same wave, only lower.
         let (was, now) = (&wave(2.5)[4800..], &loud[4800..]);
@@ -1566,6 +1638,36 @@ mod tests {
     }
 
     #[test]
+    fn the_phone_and_the_radio_are_switched_apart() {
+        let _pad = Pad::new(Some(false), true);
+        let mut samples = vec![0.25f32; FRAME];
+        let mut bus = vec![0u8; GROUP_SIZE];
+        let at = bus.as_mut_ptr() as usize;
+        // SAFETY: inside our own buffers.
+        unsafe {
+            ((at + GROUP_CHANNELS) as *mut u32).write_unaligned(1);
+            ((at + GROUP_BUFFERS) as *mut usize).write_unaligned(samples.as_mut_ptr() as usize);
+        }
+        for (phone, radio) in [(None, None), (Some(0.0), None), (None, Some(0.0)), (Some(0.0), Some(0.0)), (Some(1.0), Some(1.0))] {
+            options::set(ControllerOption::PhoneSpeaker, phone);
+            options::set(ControllerOption::CopScanner, radio);
+            route(Some(Pad::ID));
+            assert!(routed(), "the speaker itself stays on");
+            for (which, on) in [(Bus::Handset, phone != Some(0.0)), (Bus::Radio, radio != Some(0.0))] {
+                samples.fill(0.25);
+                // SAFETY: as above.
+                unsafe { take_bus(at, which) };
+                assert!(samples.iter().all(|&s| s == if on { 0.0 } else { 0.25 }), "{which:?} {phone:?} {radio:?}");
+            }
+        }
+        options::set(ControllerOption::PhoneSpeaker, None);
+        options::set(ControllerOption::CopScanner, None);
+        route(None);
+        assert_eq!(hooks(), [0; 3]);
+        assert_eq!(queued(), 0);
+    }
+
+    #[test]
     fn the_main_output_is_left_out_only_once_the_pad_plays() {
         assert!(pad_only(false, true));
         assert!(!pad_only(false, false));
@@ -1600,19 +1702,19 @@ mod tests {
     fn the_hooks_are_armed_while_a_pad_streams_and_the_speaker_is_on() {
         let _pad = Pad::new(Some(false), true);
         for (stream, choice, wanted) in [
-            (Some(Pad::ID), "pad", true),
-            (None, "pad", false),
-            (Some(Pad::ID), "", true),
-            (Some(Pad::ID), "both", true),
-            (Some(Pad::ID), "0", false),
+            (Some(Pad::ID), None, true),
+            (None, None, false),
+            (Some(Pad::ID), Some(1.0), true),
+            (Some(Pad::ID), Some(2.0), true),
+            (Some(Pad::ID), Some(0.0), false),
             // The sound output of another pad.
-            (Some(Pad::ID + 1), "pad", false),
+            (Some(Pad::ID + 1), None, false),
         ] {
-            set_speaker(choice);
+            options::set(ControllerOption::Speaker, choice);
             route(stream);
             assert_eq!(hooks(), [u32::from(wanted); 3], "{stream:?} {choice:?}");
         }
-        set_speaker("pad");
+        options::set(ControllerOption::Speaker, None);
         // Headphones: nothing moves, at once and not with the player's next
         // turn.
         route(Some(Pad::ID));
@@ -1657,10 +1759,10 @@ mod tests {
         // The player's next turns, its output not ended yet.
         route(Some(Pad::ID));
         assert_eq!(hooks(), [0; 3]);
-        assert_eq!(usb_owner(Pad::device()), None);
+        assert_eq!((usb_owner(Pad::device()), usb_headphones(Pad::device())), (None, None));
         // Again, as another connection: nothing of the first is kept.
         own(Some(Pad::ID + 1), Some(Pad::device()));
-        assert_eq!(usb_owner(Pad::device()), Some(Pad::ID + 1));
+        assert_eq!((usb_owner(Pad::device()), usb_headphones(Pad::device())), (Some(Pad::ID + 1), None));
         route(Some(Pad::ID + 1));
         assert_eq!(hooks(), [1, 0, 0]);
         headphones(Pad::ID + 1, false);
@@ -1680,6 +1782,7 @@ mod tests {
         path_set(other, false);
         route(Some(Pad::ID));
         assert_eq!(hooks(), [1; 3]);
+        assert_eq!(usb_headphones(Pad::device()), Some(false));
         assert_eq!(audio(other, Audio::Speaker, false), Audio::Restored);
         // Bluetooth takes over: the cable's reader has no say in it, and the
         // USB output is nobody's.
@@ -1688,7 +1791,7 @@ mod tests {
         headphones(Pad::ID, false);
         route(Some(other));
         assert_eq!(hooks(), [1, 0, 0]);
-        assert_eq!(usb_owner(Pad::device()), None);
+        assert_eq!((usb_owner(Pad::device()), usb_headphones(Pad::device())), (None, None));
         assert_eq!(audio(Pad::ID, Audio::Speaker, false), Audio::Restored);
     }
 
@@ -1703,6 +1806,7 @@ mod tests {
         own(Some(second), Some(there));
         headphones(second, true);
         assert_eq!([stale, there].map(usb_owner), [None, Some(second)]);
+        assert_eq!([stale, there].map(usb_headphones), [None, Some(true)]);
         headphones(second, false);
         path_set(second, true);
         route(usb_owner(stale));
@@ -1775,12 +1879,12 @@ mod tests {
     #[test]
     fn both_is_the_menus_choice_and_keeps_the_main_output() {
         let _pad = Pad::new(Some(false), true);
-        for (choice, main_too) in [("pad", 0), ("both", 1)] {
-            set_speaker(choice);
+        for (choice, main_too) in [(Some(1.0), 0), (Some(2.0), 1)] {
+            options::set(ControllerOption::Speaker, choice);
             route(None);
             assert_eq!(MAIN_TOO.load(Ordering::Relaxed), main_too);
         }
-        set_speaker("pad");
+        options::set(ControllerOption::Speaker, None);
         path_set(Pad::ID, false);
         assert_eq!(MAIN_TOO.load(Ordering::Relaxed), 1);
     }

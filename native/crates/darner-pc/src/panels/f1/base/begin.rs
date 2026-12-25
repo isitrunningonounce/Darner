@@ -1,5 +1,6 @@
 //! Rows of the menu's own file that a part of this program reads when it begins, from the variable that is its switch: the menu's file says it unless
 //! somebody has said it outside. They count from the next start on.
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The rows, the variables, and what the variable gets for a value of the row where that is another text.
@@ -20,14 +21,7 @@ const ROWS: &[(&str, &str, &[(&str, &str)])] = &[
     ("pc_controls", "DARNER_PC_CONTROLS", &[]),
     ("dualsense", "DARNER_DUALSENSE", &[]),
     ("ds_triggers", "DARNER_DS_TRIGGERS", &[]),
-    ("ds_trigger_strength", "DARNER_DS_TRIGGER_STRENGTH", &[]),
-    ("ds_trigger_strength_left", "DARNER_DS_TRIGGER_STRENGTH_LEFT", &[]),
-    ("ds_trigger_strength_right", "DARNER_DS_TRIGGER_STRENGTH_RIGHT", &[]),
-    ("ds_lightbar", "DARNER_DS_LIGHTBAR", &[]),
     ("ds_haptics", "DARNER_DS_HAPTICS", &[]),
-    ("haptics_gain", "DARNER_HAPTICS_GAIN_DB", &[]),
-    ("ds_speaker", "DARNER_DS_SPEAKER", &[]),
-    ("ds_speaker_volume", "DARNER_DS_SPEAKER_VOLUME", &[]),
     ("map_key_speed", "DARNER_KEY_STICK_MENU", &[]),
     ("mfg_unlocker", "DARNER_MFG_UNLOCKER", &[]),
     ("force_mfg_rtx40", "DARNER_FORCE_MFG_RTX40", &[]),
@@ -59,9 +53,46 @@ fn give(variable: &'static str, value: &str, why: &str) {
     super::super::set_by_menu(variable);
 }
 
+/// What the menu's file kept of a DualSense's triggers before they had numbers, and a strength for each trigger in each place, said the way it is said
+/// now. The file is written once.
+fn with_todays_names(settings: &Path, mut kept: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    if !today(&mut kept) {
+        return kept;
+    }
+    let text: String = kept.iter().map(|(k, x)| format!("{k} = {x}\n")).collect();
+    if let Err(why) = super::super::save(&super::super::menu_path(settings), &text) {
+        tracing::info!("menu: its file could not be written: {why}");
+    }
+    kept
+}
+
+/// Whether something of it was said in the old way.
+fn today(kept: &mut BTreeMap<String, String>) -> bool {
+    let number = |word: &str| match word {
+        "strong" => Some("10"),
+        "medium" => Some("7"),
+        "weak" => Some("3"),
+        "off" => Some("off"),
+        _ => None,
+    };
+    let mut old = false;
+    if let Some(level) = kept.get("ds_trigger_strength").filter(|word| *word != "off").and_then(|word| number(word)) {
+        kept.insert("ds_trigger_strength".into(), level.into());
+        old = true;
+    }
+    for (was, are) in [("ds_trigger_strength_left", ["ds_aim_trigger", "ds_brake_trigger"]), ("ds_trigger_strength_right", ["ds_shoot_trigger", "ds_gas_trigger"])] {
+        let Some(word) = kept.remove(was) else { continue };
+        old = true;
+        for (row, level) in are.into_iter().filter_map(|row| Some((row, number(&word)?))) {
+            kept.entry(row.into()).or_insert_with(|| level.into());
+        }
+    }
+    old
+}
+
 /// Before those parts begin: the rows as the menu's file has them.
 pub(crate) fn rows(settings: &Path) {
-    let kept = super::super::menu_values(settings);
+    let kept = with_todays_names(settings, super::super::menu_values(settings));
     for (i, &(row, variable, _)) in ROWS.iter().enumerate() {
         if let Some(value) = kept.get(row) {
             give(variable, &said(i, value), &format!("{row} is kept"));
@@ -84,6 +115,15 @@ pub(crate) fn rows(settings: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_kept_of_the_triggers_is_said_the_new_way_once() {
+        let of = |lines: &[(&str, &str)]| lines.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect::<BTreeMap<_, _>>();
+        let mut kept = of(&[("ds_trigger_strength", "medium"), ("ds_trigger_strength_left", "weak"), ("ds_trigger_strength_right", "off"), ("ds_gas_trigger", "4"), ("engine", "native")]);
+        assert!(today(&mut kept));
+        assert_eq!(kept, of(&[("ds_trigger_strength", "7"), ("ds_aim_trigger", "3"), ("ds_brake_trigger", "3"), ("ds_shoot_trigger", "off"), ("ds_gas_trigger", "4"), ("engine", "native")]));
+        assert!(!today(&mut kept) && !today(&mut of(&[("ds_trigger_strength", "off")])) && !today(&mut of(&[])));
+    }
 
     #[test]
     fn rows_are_there_and_say_what_the_parts_read() {

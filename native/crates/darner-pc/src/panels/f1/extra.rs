@@ -50,6 +50,104 @@ pub const PRELOAD_WORKERS: &[(&str, &str)] = &[
 ];
 const ON_OFF: &[(&str, &str)] = &[("1", "menu.choice.on"), ("0", "menu.choice.off")];
 
+/// How strong a DualSense's triggers are: 10 as on a PlayStation 5, 20 all the controller has.
+const TRIGGER_STRENGTHS: &[(&str, &str)] = &[
+    ("10", "10"), ("off", "menu.choice.off"), ("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("5", "5"), ("6", "6"), ("7", "7"), ("8", "8"), ("9", "9"),
+    ("11", "11"), ("12", "12"), ("13", "13"), ("14", "14"), ("15", "15"), ("16", "16"), ("17", "17"), ("18", "18"), ("19", "19"), ("20", "20"),
+];
+
+/// The same for one trigger in one place.
+const OWN_TRIGGER_STRENGTHS: &[(&str, &str)] = &[
+    ("same", "look.intensity.follows"), ("off", "menu.choice.off"), ("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("5", "5"), ("6", "6"), ("7", "7"),
+    ("8", "8"), ("9", "9"), ("10", "10"), ("11", "11"), ("12", "12"), ("13", "13"), ("14", "14"), ("15", "15"), ("16", "16"), ("17", "17"), ("18", "18"),
+    ("19", "19"), ("20", "20"),
+];
+
+/// The light bar's colour while one of the two people is played.
+const OWN_LIGHTBARS: &[(&str, &str)] = &[
+    ("same", "look.lightbar.follows"),
+    ("blue", "look.lightbar.blue"),
+    ("red", "look.lightbar.red"),
+    ("amber", "look.lightbar.amber"),
+    ("magenta", "look.lightbar.magenta"),
+    ("green", "look.lightbar.green"),
+    ("purple", "look.lightbar.purple"),
+    ("white", "look.lightbar.white"),
+];
+
+/// What a swipe on the touchpad can press.
+const SWIPES: [(&str, &str); 17] = [
+    ("off", "menu.choice.off"),
+    ("up", "look.padbind.button.up"),
+    ("down", "look.padbind.button.down"),
+    ("left", "look.padbind.button.left"),
+    ("right", "look.padbind.button.right"),
+    ("cross", "look.padbind.button.a"),
+    ("circle", "look.padbind.button.b"),
+    ("square", "look.padbind.button.x"),
+    ("triangle", "look.padbind.button.y"),
+    ("l1", "look.padbind.button.lb"),
+    ("r1", "look.padbind.button.rb"),
+    ("l2", "look.padbind.button.lt"),
+    ("r2", "look.padbind.button.rt"),
+    ("l3", "look.padbind.button.ls"),
+    ("r3", "look.padbind.button.rs"),
+    ("options", "look.padbind.button.menu"),
+    ("touchpad", "look.padbind.button.touchpad"),
+];
+
+/// [`SWIPES`], what this one presses by itself first.
+const fn swipes(by_itself: &str) -> [(&'static str, &'static str); 17] {
+    let mut out = SWIPES;
+    let mut at = 0;
+    while !same(SWIPES[at].0, by_itself) {
+        at += 1;
+    }
+    out[0] = SWIPES[at];
+    let mut i = 0;
+    while i < at {
+        out[i + 1] = SWIPES[i];
+        i += 1;
+    }
+    out
+}
+
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// A row's text (`what`: "label" or "about"). Some rows share one, and where Darner's classic way has a row that means another thing here, there is a
+/// text for here.
+pub(super) fn words(row: &str, what: &str) -> &'static str {
+    let of = match (row, what) {
+        ("ds_aim_trigger" | "ds_shoot_trigger" | "ds_brake_trigger" | "ds_gas_trigger", "about") => "ds_own_trigger",
+        ("ds_lightbar_first" | "ds_lightbar_second", "about") => "ds_lightbar_own",
+        ("ds_swipe_up" | "ds_swipe_down" | "ds_swipe_left" | "ds_swipe_right", "about") => "ds_swipe",
+        ("ds_swipe_up_hold" | "ds_swipe_down_hold" | "ds_swipe_left_hold" | "ds_swipe_right_hold", "about") => "ds_swipe_hold",
+        _ => row,
+    };
+    let there = |end: &str| crate::panels::f1::base::core::i18n::lookup(&format!("look.start.{of}.{what}{end}"));
+    there(".native").or_else(|| there("")).unwrap_or("?")
+}
+
+/// Rows that only Expert shows, or the page of the controls would be a long one for everybody.
+pub(super) const FINE: &[&str] = &[
+    "ds_aim_trigger", "ds_shoot_trigger", "ds_brake_trigger", "ds_gas_trigger", "ds_stiffness", "ds_lightbar_first", "ds_lightbar_second", "ds_phone",
+    "ds_police_radio", "ds_touch_speed", "ds_touch_invert", "ds_swipe_up", "ds_swipe_down", "ds_swipe_left", "ds_swipe_right", "ds_swipe_up_hold",
+    "ds_swipe_down_hold", "ds_swipe_left_hold", "ds_swipe_right_hold",
+];
+
 /// A part of the stats panel: shown (the default) or hidden.
 const SHOWN_HIDDEN: &[(&str, &str)] = &[("1", "look.value.shown"), ("0", "look.value.hidden")];
 /// Darner's stages of a renderer switch (F1 > Advanced): 2 first, its default.
@@ -205,41 +303,13 @@ pub(super) const STARTS: &[Start] = &[
         values: &[("auto", "menu.choice.auto"), ("1", "menu.choice.on"), ("0", "menu.choice.off")],
         first: Some("DARNER_DS_TRIGGERS"),
     },
-    Start {
-        key: "ds_trigger_strength",
-        store: Store::Menu,
-        values: &[
-            ("strong", "look.intensity.strong"),
-            ("medium", "look.intensity.medium"),
-            ("weak", "look.intensity.weak"),
-            ("off", "menu.choice.off"),
-        ],
-        first: Some("DARNER_DS_TRIGGER_STRENGTH"),
-    },
-    Start {
-        key: "ds_trigger_strength_left",
-        store: Store::Menu,
-        values: &[
-            ("same", "look.intensity.same"),
-            ("strong", "look.intensity.strong"),
-            ("medium", "look.intensity.medium"),
-            ("weak", "look.intensity.weak"),
-            ("off", "menu.choice.off"),
-        ],
-        first: Some("DARNER_DS_TRIGGER_STRENGTH_LEFT"),
-    },
-    Start {
-        key: "ds_trigger_strength_right",
-        store: Store::Menu,
-        values: &[
-            ("same", "look.intensity.same"),
-            ("strong", "look.intensity.strong"),
-            ("medium", "look.intensity.medium"),
-            ("weak", "look.intensity.weak"),
-            ("off", "menu.choice.off"),
-        ],
-        first: Some("DARNER_DS_TRIGGER_STRENGTH_RIGHT"),
-    },
+    Start { key: "ds_link", store: Store::Menu, values: &[("auto", "menu.choice.auto"), ("bluetooth", "Bluetooth"), ("usb", "USB")], first: Some("DARNER_DS_LINK") },
+    Start { key: "ds_trigger_strength", store: Store::Menu, values: TRIGGER_STRENGTHS, first: Some("DARNER_DS_TRIGGER_STRENGTH") },
+    Start { key: "ds_aim_trigger", store: Store::Menu, values: OWN_TRIGGER_STRENGTHS, first: None },
+    Start { key: "ds_shoot_trigger", store: Store::Menu, values: OWN_TRIGGER_STRENGTHS, first: None },
+    Start { key: "ds_brake_trigger", store: Store::Menu, values: OWN_TRIGGER_STRENGTHS, first: None },
+    Start { key: "ds_gas_trigger", store: Store::Menu, values: OWN_TRIGGER_STRENGTHS, first: None },
+    Start { key: "ds_stiffness", store: Store::Menu, values: &[("off", "menu.choice.off"), ("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("5", "5"), ("6", "6"), ("7", "7"), ("8", "8"), ("9", "9"), ("10", "10")], first: None },
     Start {
         key: "ds_lightbar",
         store: Store::Menu,
@@ -250,10 +320,16 @@ pub(super) const STARTS: &[Start] = &[
             ("red", "look.lightbar.red"),
             ("amber", "look.lightbar.amber"),
             ("magenta", "look.lightbar.magenta"),
+            ("green", "look.lightbar.green"),
+            ("purple", "look.lightbar.purple"),
             ("white", "look.lightbar.white"),
         ],
         first: Some("DARNER_DS_LIGHTBAR"),
     },
+    Start { key: "ds_lightbar_first", store: Store::Menu, values: OWN_LIGHTBARS, first: None },
+    Start { key: "ds_lightbar_second", store: Store::Menu, values: OWN_LIGHTBARS, first: None },
+    Start { key: "ds_police_lights", store: Store::Menu, values: ON_OFF, first: None },
+    Start { key: "ds_wanted_stars", store: Store::Menu, values: OFF_ON, first: None },
     Start {
         key: "ds_haptics",
         store: Store::Menu,
@@ -261,24 +337,21 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("DARNER_DS_HAPTICS"),
     },
     Start {
-        key: "haptics_gain",
+        key: "ds_haptics_boost",
         store: Store::Menu,
-        // (What is kept is what the row kept before: 8 is the haptics as a PlayStation 5 has them.)
         values: &[
-            ("8", "0 dB"),
-            ("0", "-8 dB"),
-            ("4", "-4 dB"),
-            ("6", "-2 dB"),
-            ("10", "+2 dB"),
-            ("12", "+4 dB"),
-            ("14", "+6 dB"),
+            ("off", "menu.choice.off"),
+            ("low", "menu.choice.low"),
+            ("medium", "menu.choice.medium"),
+            ("high", "menu.choice.high"),
+            ("max", "look.intensity.max"),
         ],
-        first: Some("DARNER_HAPTICS_GAIN_DB"),
+        first: None,
     },
     Start {
         key: "ds_speaker",
         store: Store::Menu,
-        values: &[("both", "look.speaker.both"), ("pad", "look.speaker.pad"), ("0", "look.speaker.main")],
+        values: &[("pad", "look.speaker.pad"), ("both", "look.speaker.both"), ("0", "look.speaker.main")],
         first: Some("DARNER_DS_SPEAKER"),
     },
     Start {
@@ -298,6 +371,20 @@ pub(super) const STARTS: &[Start] = &[
         ],
         first: Some("DARNER_DS_SPEAKER_VOLUME"),
     },
+    Start { key: "ds_phone", store: Store::Menu, values: ON_OFF, first: None },
+    Start { key: "ds_police_radio", store: Store::Menu, values: ON_OFF, first: None },
+    Start { key: "ds_mute_button", store: Store::Menu, values: OFF_ON, first: None },
+    Start { key: "ds_touchpad", store: Store::Menu, values: &[("1", "look.touchpad.both"), ("map", "look.touchpad.map"), ("swipes", "look.touchpad.swipes"), ("0", "menu.choice.off")], first: Some("DARNER_DS_TOUCHPAD") },
+    Start { key: "ds_touch_speed", store: Store::Menu, values: &[("5", "5"), ("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("6", "6"), ("7", "7"), ("8", "8"), ("9", "9"), ("10", "10")], first: None },
+    Start { key: "ds_touch_invert", store: Store::Menu, values: OFF_ON, first: None },
+    Start { key: "ds_swipe_up", store: Store::Menu, values: &swipes("up"), first: None },
+    Start { key: "ds_swipe_down", store: Store::Menu, values: &swipes("down"), first: None },
+    Start { key: "ds_swipe_left", store: Store::Menu, values: &swipes("left"), first: None },
+    Start { key: "ds_swipe_right", store: Store::Menu, values: &swipes("right"), first: None },
+    Start { key: "ds_swipe_up_hold", store: Store::Menu, values: &swipes("off"), first: None },
+    Start { key: "ds_swipe_down_hold", store: Store::Menu, values: &swipes("off"), first: None },
+    Start { key: "ds_swipe_left_hold", store: Store::Menu, values: &swipes("off"), first: None },
+    Start { key: "ds_swipe_right_hold", store: Store::Menu, values: &swipes("off"), first: None },
     Start { key: "mfg_unlocker", store: Store::Menu, values: OFF_ON, first: Some("DARNER_MFG_UNLOCKER") },
     // Automatic (nothing kept): `crate::panels::f1::base::gpu::slfg` picks, Streamline on Windows when its files
     // are complete, else Darner's own path. Darner's path is kept as `darner`, not as the
@@ -1225,25 +1312,6 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
         tracing::info!("settings       menu: {} -> {}", o.key, name(o.values[to].1));
         return;
     }
-    if o.key == "ds_trigger_strength" {
-        crate::panels::f1::base::modules::gameinput::set_dualsense_trigger_intensity(value);
-        tracing::info!("settings       menu: ds_trigger_strength -> {}", name(o.values[to].1));
-        return;
-    }
-    if let Some(right) = match o.key {
-        "ds_trigger_strength_left" => Some(false),
-        "ds_trigger_strength_right" => Some(true),
-        _ => None,
-    } {
-        crate::panels::f1::base::modules::gameinput::set_dualsense_trigger_side_intensity(right, value);
-        tracing::info!("settings       menu: {} -> {}", o.key, name(o.values[to].1));
-        return;
-    }
-    if o.key == "ds_lightbar" {
-        crate::panels::f1::base::modules::gameinput::set_dualsense_lightbar((value != "dynamic").then_some(value));
-        tracing::info!("settings       menu: ds_lightbar -> {}", name(o.values[to].1));
-        return;
-    }
     if o.key == "ds_haptics" {
         let now = crate::panels::f1::base::modules::gameinput::set_dualsense_haptics(value);
         tracing::info!(
@@ -1257,18 +1325,6 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
         // At once, as in Darner.
         crate::panels::f1::base::modules::gameinput::set_key_stick_menu(value);
         tracing::info!("settings       menu: map_key_speed -> {}", name(o.values[to].1));
-        return;
-    }
-    if matches!(o.key, "ds_speaker" | "ds_speaker_volume") {
-        crate::panels::f1::base::modules::gameinput::set_dualsense_speaker(o.key == "ds_speaker_volume", value);
-        tracing::info!("settings       menu: {} -> {}", o.key, name(o.values[to].1));
-        return;
-    }
-    if o.key == "haptics_gain" {
-        if let Ok(db) = value.parse::<f32>() {
-            crate::panels::f1::base::modules::gameinput::set_dualsense_haptics_gain_db(db);
-        }
-        tracing::info!("settings       menu: haptics_gain -> {}", name(o.values[to].1));
         return;
     }
     tracing::info!("settings       menu: {} at the next start -> {}", o.key, name(o.values[to].1));
