@@ -46,6 +46,9 @@ Only NVIDIA is tested here. Darner checks at start that the card has mesh shader
 `SV_Barycentrics`, and stops (the log says which is missing) when it has not. Under Proton these come from the Vulkan driver
 through vkd3d-proton:
 - **AMD (RADV, Mesa):** RDNA2 and newer (RX 6000 and up) have mesh shaders. RDNA1 (RX 5000) has none (#630).
+  Faces could be deformed there (jaws hanging open), most likely because the program that works out their animation reads
+  old values between its steps. On AMD cards under Wine and Proton, Native runs a program of ours in its place; everybody else, and
+  Classic, keeps the one they had. It is tested on other cards only, and not yet seen to help on such a PC.
   No report on the current release yet; one is welcome.
 - **Steam Deck:** RDNA2, so the check should pass; untested (memory and speed are another question).
 - **Intel Arc:** reports were from an older release (#980, #1029).

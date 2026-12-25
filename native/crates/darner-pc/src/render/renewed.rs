@@ -13,9 +13,17 @@
 //! * their two filters: the sum of nine values, where their mean was meant, does not fit the atlas's byte;
 //! * the masks of materials: the surface's specular colour by the game's own curve.
 //!
+//! And one that a single kind of PC runs ([`ROUNDS_ON_RADV`]): the program that works out animation graphs in rounds. On AMD cards under
+//! vkd3d-proton RADV can read old values between two rounds, which deforms faces; ours keeps the first 4096 words in group memory. Nobody
+//! has seen the fault on another PC, and the pack's stays there. Its source is beside it in `shaders/programs`.
+//!
 //! They are made with `dxc -T cs_6_6 -E main -HV 2021 -O3 -Qstrip_reflect -Qstrip_debug -DDARNER_VIEW_HEAP_SIZE=1000000u -I shaders/replace`
 //! from `shaders/replace/<hash>.compute.hlsl`, those with `.tabled` with `-DDARNER_PACK_TABLES` too, as `crates/darner-pack/build.rs` makes them.
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
 use super::desc::Stage;
+
+const AMD: u32 = 0x1002;
 
 /// Compute programs by hash, each in the forms a pack may have it in.
 static RENEWED: [(u64, &[&[u8]]); 9] = [
@@ -29,6 +37,24 @@ static RENEWED: [(u64, &[&[u8]]); 9] = [
     (0xc078_2359_1d4c_66c0, &[include_bytes!("../../shaders/programs/c07823591d4c66c0.tabled.dxil"), include_bytes!("../../shaders/programs/c07823591d4c66c0.dxil")]),
     (0xf0c9_1b4d_2578_f5bf, &[include_bytes!("../../shaders/programs/f0c91b4d2578f5bf.tabled.dxil"), include_bytes!("../../shaders/programs/f0c91b4d2578f5bf.dxil")]),
 ];
+
+/// For AMD cards under Wine alone. (Of the size of a wave it asks nothing: it goes by the group's own numbers, and has no operation on waves.)
+static ROUNDS_ON_RADV: (u64, &[&[u8]]) = (0x0aa7_9340_9479_4dbf, &[include_bytes!("../../shaders/programs/0aa7934094794dbf.dxil")]);
+
+/// The renderer's card is AMD's, and this is Wine.
+static RADV: AtomicBool = AtomicBool::new(false);
+
+/// Says what the renderer draws with: the maker of its card, and whether this is Wine. Before the first program is asked for.
+pub(super) fn drawn_with(vendor: u32, wine: bool) {
+    RADV.store(is_radv(vendor, wine), Relaxed);
+    if is_radv(vendor, wine) {
+        tracing::info!("PC renderer: an AMD card under Wine: the animation graphs' program is our own");
+    }
+}
+
+fn is_radv(vendor: u32, wine: bool) -> bool {
+    vendor == AMD && wine
+}
 
 /// Kind, space, first and last register of everything a program declares to bind (the `PSV0` part of its container), in order.
 fn declared(code: &[u8]) -> Option<Vec<[u32; 4]>> {
@@ -54,14 +80,20 @@ fn declared(code: &[u8]) -> Option<Vec<[u32; 4]>> {
 
 /// The newer code for program `hash`, of which a pack has `code`.
 pub(super) fn of(hash: u64, stage: Stage, code: &[u8]) -> Option<&'static [u8]> {
+    on(RADV.load(Relaxed), hash, stage, code)
+}
+
+fn on(radv: bool, hash: u64, stage: Stage, code: &[u8]) -> Option<&'static [u8]> {
     if stage != Stage::Compute {
         return None;
     }
-    let forms = RENEWED.iter().find(|r| r.0 == hash)?.1;
+    let forms = RENEWED.iter().chain(radv.then_some(&ROUNDS_ON_RADV)).find(|r| r.0 == hash)?.1;
     let there = declared(code)?;
     forms.iter().copied().find(|new| declared(new).as_ref() == Some(&there))
 }
 
+#[cfg(test)]
+mod rounds;
 #[cfg(test)]
 mod skin;
 #[cfg(test)]
@@ -82,6 +114,28 @@ mod tests {
             }
             assert!(of(hash, Stage::Pixel, forms[0]).is_none());
         }
+    }
+
+    #[test]
+    fn the_graphs_program_is_ours_on_an_amd_card_under_wine_alone() {
+        let (hash, forms) = ROUNDS_ON_RADV;
+        for (vendor, wine, ours) in [(AMD, true, true), (AMD, false, false), (0x10de, true, false), (0x10de, false, false), (0x8086, true, false), (0, true, false)] {
+            assert_eq!(is_radv(vendor, wine), ours, "{vendor:#x} {wine}");
+            let new = on(is_radv(vendor, wine), hash, Stage::Compute, forms[0]);
+            assert_eq!(new.map(<[u8]>::as_ptr), ours.then_some(forms[0].as_ptr()), "{vendor:#x} {wine}");
+            // The others do not ask for the card.
+            assert!(RENEWED.iter().all(|(hash, forms)| on(is_radv(vendor, wine), *hash, Stage::Compute, forms[0]).is_some()));
+        }
+        // Nobody has said which card it is (and none of these tests does): the pack's.
+        assert!(of(hash, Stage::Compute, forms[0]).is_none());
+        // Not where the pack's binds anything else, and not in another stage.
+        assert!(on(true, hash, Stage::Compute, RENEWED[0].1[0]).is_none() && on(true, hash, Stage::Pixel, forms[0]).is_none());
+    }
+
+    /// What the converter's own binds in a pack for any card: the words, the constants of its table at a register, the tables' lists.
+    #[test]
+    fn the_graphs_program_binds_what_the_packs_does() {
+        assert_eq!(declared(ROUNDS_ON_RADV.1[0]).unwrap(), [[2, 0, 0, 0], [2, 1, 128, 128], [4, 1, 252, 252]]);
     }
 
     #[test]
