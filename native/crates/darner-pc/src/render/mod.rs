@@ -118,6 +118,7 @@ pub mod upscaler;
 mod tokens;
 mod trial;
 mod usual;
+mod tick;
 mod turns;
 pub(crate) mod views;
 pub(crate) mod warp;

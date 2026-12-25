@@ -380,7 +380,7 @@ extern "system" fn ticking(state: usize) -> usize {
     // SAFETY: what the detour left there: the engine's function, with this signature.
     let original: extern "system" fn(usize) -> usize = unsafe { std::mem::transmute(TICKING.load(Acquire)) };
     tick_begins();
-    let done = original(state);
+    let done = super::tick::timed(|| original(state));
     tick_ends();
     done
 }
