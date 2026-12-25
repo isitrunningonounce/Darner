@@ -194,6 +194,11 @@ pub(crate) fn pictures_given_up() -> u64 {
     hooks::pictures_given_up()
 }
 
+/// How far the card has come with what it was given, for a game that stands still.
+pub(crate) fn how_far() -> String {
+    hooks::how_far().unwrap_or_else(|| "the card has been given nothing".into())
+}
+
 /// How many bytes of memory the card has (0: there is no card yet).
 pub(crate) fn card_memory() -> u64 {
     card::get().map_or(0, |card| card.memory)

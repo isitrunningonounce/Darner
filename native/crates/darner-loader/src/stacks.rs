@@ -1,9 +1,8 @@
-//! Where every thread is: `DARNER_STACKS=<seconds>[,<seconds>...]` prints
+//! Where every thread is: `DARNER_STACKS=<seconds>[,<seconds>...]` logs
 //! each thread's unwound stack as `module+rva` that many seconds after
 //! [`dump_stacks_on_schedule`], to find what a title waits on.
 
 use std::ffi::c_void;
-use std::io::Write;
 
 use windows_sys::Wdk::System::Threading::{
     NtQueryInformationThread, ThreadBasicInformation, ThreadQuerySetWin32StartAddress,
@@ -22,7 +21,7 @@ use windows_sys::Win32::System::Threading::{
 
 use crate::crash::{MAX_FRAMES, locate, unwind_into, within_limits};
 
-/// Reads `DARNER_STACKS` and, if set, starts a thread that prints every
+/// Reads `DARNER_STACKS` and, if set, starts a thread that logs every
 /// thread's stack at each listed time (seconds from now).
 pub fn dump_stacks_on_schedule() {
     let Ok(list) = std::env::var("DARNER_STACKS") else {
@@ -189,25 +188,37 @@ fn ids_of_others() -> Vec<u32> {
     ids
 }
 
-/// Prints every other thread's stack to stderr.
+/// Logs where every other thread is. (To the log and not to stderr: whoever
+/// starts the program may give that to nobody.)
 pub fn dump_stacks() {
+    where_all_are(|line| tracing::warn!("{line}"));
+}
+
+/// A line to each stack: who has it, and its places, the innermost first.
+fn where_all_are(mut says: impl FnMut(String)) {
     let threads = Thread::others();
-    let mut stderr = std::io::stderr();
-    let _ = writeln!(stderr, "darner: stacks of {} threads", threads.len());
+    // (All of them are looked at before anything is said of one: a name of a
+    // module takes the loader's lock, which one of those that stand still may
+    // have, and until then nothing here waits for it.)
+    let mut all: Vec<(Vec<u64>, Vec<(u32, String, usize)>)> = Vec::new();
     let mut frames = Vec::new();
-    for thread in threads {
+    for thread in &threads {
         thread.stack(&mut frames);
-        let (priority, base) = thread.basic().map_or((0, 0), |b| (b.priority, b.base_priority));
-        let _ = writeln!(
-            stderr,
-            "  thread {} \"{}\" start {} priority {priority} (base {base})",
-            thread.id,
-            thread.name(),
-            locate(start_of(thread.handle))
-        );
-        for (i, &pc) in frames.iter().enumerate() {
-            let _ = writeln!(stderr, "    #{i:<2} {}", locate(pc as usize));
+        if frames.is_empty() {
+            continue;
         }
+        let who = (thread.id, thread.name(), start_of(thread.handle));
+        match all.iter_mut().find(|(stack, _)| *stack == frames) {
+            Some((_, those)) => those.push(who),
+            None => all.push((frames.clone(), vec![who])),
+        }
+    }
+    says(format!("stacks: {} threads in {} places", threads.len(), all.len()));
+    for (stack, those) in all {
+        let who = |(id, name, start): &(u32, String, usize)| if name.is_empty() { format!("{id} from {}", locate(*start)) } else { format!("{id} {name:?}") };
+        let who: Vec<String> = those.iter().map(who).collect();
+        let places: Vec<String> = stack.iter().map(|&pc| locate(pc as usize)).collect();
+        says(format!("  {}: {}", who.join(", "), places.join(" < ")));
     }
 }
 
@@ -253,6 +264,42 @@ mod tests {
         AT.store(unsafe { GetCurrentThreadId() }, SeqCst);
         go_on.recv().unwrap();
         AT.fetch_add(1, SeqCst)
+    }
+
+    /// Those that wait at the same place share a line.
+    #[test]
+    fn a_line_says_who_is_where() {
+        let there = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let (go_on, waits) = (std::sync::Arc::new(std::sync::Barrier::new(3)), std::sync::Arc::new(AtomicU32::new(0)));
+        let one = |name: &str| {
+            let (there, go_on, waits) = (there.clone(), go_on.clone(), waits.clone());
+            let work = move || {
+                there.wait();
+                waits.fetch_add(1, SeqCst);
+                go_on.wait();
+            };
+            std::thread::Builder::new().name(name.into()).spawn(work).unwrap()
+        };
+        let all = [one("a first that waits"), one("a second that waits")];
+        there.wait();
+        let mut lines = Vec::new();
+        // (They may still be on their way into the wait.)
+        for _ in 0..1000 {
+            lines.clear();
+            where_all_are(|line| lines.push(line));
+            if lines.iter().any(|l| l.contains("\"a first that waits\"") && l.contains("\"a second that waits\"")) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(waits.load(SeqCst), 2);
+        go_on.wait();
+        all.into_iter().for_each(|t| t.join().unwrap());
+        assert!(lines[0].starts_with("stacks: ") && lines[0].contains(" threads in "), "{}", lines[0]);
+        let both = lines.iter().find(|l| l.contains("\"a first that waits\"")).expect("it is in one of them");
+        let (who, places) = both.split_once("\": ").expect("who, then the places");
+        assert!(who.contains("a second that waits") || who.contains("a first that waits"), "{both}");
+        assert!(both.contains("\"a second that waits\"") && places.contains(" < ") && places.starts_with("ntdll.dll+0x"), "{both}");
     }
 
     #[test]

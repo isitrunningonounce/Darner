@@ -102,6 +102,27 @@ fn lists_the_card_is_through_with_are_begun_anew_ahead() {
     b.quiet();
 }
 
+/// For a game that stands still: also while somebody has a queue, and nobody is waited for.
+#[test]
+fn how_far_the_card_has_come_can_be_said() {
+    let Some(b) = Bench::new() else { return };
+    let done = Arc::new(Word::default());
+    b.s.go(0, vec![b.copy(false, 0, 1)]);
+    b.s.signal(0, &done, 1);
+    b.until("the batch", || done.now() == 1);
+    assert_eq!(b.s.how_far(), "the card is there, and its queues have come to signal 1 of 1; 0 of 0; 0 of 0; 0 of 0; 0 of 0");
+    // The second of them waits for a word that nobody writes.
+    let never = AtomicU64::new(0);
+    b.s.go(1, vec![Order::Wait { address: never.as_ptr() as u64, value: 1 }, b.copy(true, 0, 1)]);
+    b.s.signal(1, &done, 2);
+    let held = lock(&b.s.cards[2].going);
+    assert_eq!(b.s.how_far(), "the card is there, and its queues have come to signal 1 of 1; 0 of 1; 0, and somebody is just handing it work; 0 of 0; 0 of 0");
+    drop(held);
+    b.s.told(never.as_ptr() as u64, 1);
+    b.until("the dispatches' batch", || done.now() == 2);
+    b.quiet();
+}
+
 #[test]
 fn queues_wait_for_each_others_words_whichever_comes_first() {
     let Some(b) = Bench::new() else { return };

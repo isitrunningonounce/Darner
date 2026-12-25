@@ -334,6 +334,23 @@ impl Submission {
         self.signals.told(address, value);
     }
 
+    /// For a game that stands still: to how many of its signals each queue has come, and whether the card is there. (Nobody is waited for: whoever
+    /// stands still may have a lock of ours.)
+    pub(crate) fn how_far(&self) -> String {
+        let queue = |card: &Card| {
+            // SAFETY: a plain query.
+            let done = unsafe { card.done.GetCompletedValue() };
+            match card.going.try_lock() {
+                Ok(g) => format!("{done} of {}", g.signalled),
+                Err(_) => format!("{done}, and somebody is just handing it work"),
+            }
+        };
+        let far: Vec<String> = self.cards.iter().map(queue).collect();
+        // SAFETY: a plain query.
+        let there = unsafe { self.device.GetDeviceRemovedReason() }.map_or_else(|why| format!("is gone: {why}"), |()| "is there".into());
+        format!("the card {there}, and its queues have come to signal {}", far.join("; "))
+    }
+
     /// Does what waited for the card, as far as it has come. How far that is.
     pub(crate) fn land(&self) -> [u64; QUEUES] {
         // SAFETY: plain queries. (A device that is gone says all ones: nothing of it matters any more.)

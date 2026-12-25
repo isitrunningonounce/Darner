@@ -103,6 +103,11 @@ pub(super) fn pictures_given_up() -> u64 {
     STATE.get().map_or(0, |s| s.r.textures.given_up())
 }
 
+/// See [`Submission::how_far`].
+pub(super) fn how_far() -> Option<String> {
+    STATE.get().map(|s| s.lists.how_far())
+}
+
 /// Draws, those left out until their pipeline is there, and pipelines made ([`super::figures`]).
 pub(super) fn drawn() -> Option<[u64; 3]> {
     STATE.get().map(|s| s.r.drawn())

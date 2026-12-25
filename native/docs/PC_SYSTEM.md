@@ -333,7 +333,8 @@ them away; it is kept and never called.
 
 A crash is written down first; then the same is done as far as it goes, by a thread of its own that is waited for four seconds: whoever crashed may hold
 what the others need. When the game has made no progress for half a minute, a thread of the engine's ends it by a crash on purpose (it writes to address
-nought at `+0x2215C35` or `+0x2215DA9`). Of such a crash the log says where every thread is (`darner_loader::dump_stacks`).
+nought at `+0x23CF683`, or without that routine at `+0x2215C35` or `+0x2215DA9`). Of such a crash the log says how far the card has come with what each
+queue was given, and where every thread is, a line to each stack (`darner_loader::dump_stacks`).
 
 ## Threads
 

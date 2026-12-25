@@ -37,8 +37,9 @@ pub(super) fn imports() -> Vec<Ours> {
     ]
 }
 
-/// Where the engine writes to address nought on purpose, to end itself: when it has made no progress for half a minute ([`super::window`]).
-const STOOD_STILL: [usize; 2] = [0x221_5C35, 0x221_5DA9];
+/// Where the engine writes to address nought on purpose, to end itself: when it has made no progress for half a minute ([`super::window`]). The first
+/// is a routine that the thread with the clock calls before it would do so itself, at the other two. (It has always been the first.)
+const STOOD_STILL: [usize; 3] = [0x23C_F683, 0x221_5C35, 0x221_5DA9];
 
 /// Ours has its say when the game ends without being asked.
 pub(super) fn install() {
@@ -51,10 +52,16 @@ pub(super) fn install() {
 fn crashed(at: usize) {
     // (The thread that ends the game only looks at the clock. What the others wait for is what one wants to know.)
     if STOOD_STILL.contains(&at.wrapping_sub(super::base())) {
-        tracing::error!("the game has stood still for half a minute and ends itself; this is where its threads are:");
-        darner_loader::dump_stacks();
+        within(Duration::from_secs(4), stood_still);
+        darner_core::logging::written();
     }
     within(Duration::from_secs(4), last_things);
+}
+
+/// Who waits for whom, and whether it is the card.
+fn stood_still() {
+    tracing::error!("the game has stood still for half a minute and ends itself; {}; this is where its threads are:", crate::render::how_far());
+    darner_loader::dump_stacks();
 }
 
 /// Has a thread of its own do it, and waits so long for that at the most: whoever crashed may hold what it needs. Whether it was done.
@@ -320,6 +327,19 @@ mod tests {
         assert!(began.elapsed() < Duration::from_secs(5) && !*mine);
         drop(mine);
         assert!(within(Duration::from_secs(20), || ()));
+    }
+
+    /// A crash has the address of the code that wrote, not of who called that.
+    #[test]
+    #[ignore = "needs the game's program (HUSTLER_TEST_PROGRAM)"]
+    fn the_game_ends_itself_where_it_is_looked_for() {
+        const WRITES_TO_NOUGHT: [u8; 7] = [0xC7, 0x04, 0x25, 0, 0, 0, 0];
+        let file = std::fs::read(std::env::var("HUSTLER_TEST_PROGRAM").unwrap()).unwrap();
+        let info = darner_pe::ImageInfo::parse(&file).unwrap();
+        for place in STOOD_STILL {
+            let at = info.rva_to_file_offset(place as u32).unwrap() as usize;
+            assert_eq!(file[at..at + 7], WRITES_TO_NOUGHT, "+{place:#x}");
+        }
     }
 
     #[test]
