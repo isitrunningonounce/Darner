@@ -10,6 +10,7 @@ use windows::core::Interface;
 
 use super::dlss::{Map, NGX, ONE, Params, held, slot, well};
 use super::generate::{Inputs, MOST, View, single};
+use super::mfg::{Arch, arch};
 
 /// `NVSDK_NGX_Feature_FrameGeneration`.
 const FEATURE: i32 = 11;
@@ -31,10 +32,19 @@ pub(super) fn able(can: Map) -> Result<u32, String> {
         return Err(format!("the driver is too old for it (at least {least:?})"));
     }
     if number(c"FrameGeneration.Available") != Some(1) {
-        let why = number(c"FrameGeneration.FeatureInitResult");
-        return Err(format!("this card, driver or Windows has none, or nvngx_dlssg.dll is missing ({why:x?})"));
+        let without = arch() == Arch::AmpereTuring && !crate::mods::unlocker_loaded();
+        return Err(none(without, number(c"FrameGeneration.FeatureInitResult")));
     }
     Ok(can.get(slot::GET_U32, c"DLSSG.MultiFrameCountMax").unwrap_or(1).clamp(1, MOST))
+}
+
+/// `without`: the card is of a series NVIDIA makes it for only from the next one on. (The driver says the same of that as of a file that is missing,
+/// and a player with a whole one looked for what was broken.)
+fn none(without: bool, why: Option<u32>) -> String {
+    if without {
+        return "it needs an RTX 40 or 50, and nothing is missing here. FSR's frame generation runs on this card".into();
+    }
+    format!("this card, driver or Windows has none, or nvngx_dlssg.dll is missing ({why:x?})")
 }
 
 /// What a feature is made for.
@@ -114,6 +124,15 @@ fn only_a_want_of_it_on_the_card_holds_for_every_picture() {
     let of = For { size: [1280, 720], format: DXGI_FORMAT(28), render: [856, 480] };
     assert!(never(&refusal(of, 0xbad0_0001)));
     assert!(!never(&refusal(of, 0xbad0_0005)) && !never("no parameters (0xbad00001)"));
+}
+
+#[cfg(test)]
+#[test]
+fn a_card_without_it_is_told_so_and_not_of_a_missing_file() {
+    let older = none(true, Some(0xbad0_0001));
+    assert!(older.contains("RTX 40") && older.contains("FSR") && !older.contains("dll"), "{older}");
+    let other = none(false, Some(0xbad0_0001));
+    assert!(other.contains("nvngx_dlssg.dll") && other.contains("bad00001"), "{other}");
 }
 
 /// What one frame's pictures are made of.

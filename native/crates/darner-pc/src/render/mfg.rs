@@ -105,7 +105,7 @@ pub(super) fn card_is(device: &windows::Win32::Graphics::Direct3D12::ID3D12Devic
     ARCH.store(kind.to_u8(), Ordering::Release);
 }
 
-fn arch() -> Arch {
+pub(super) fn arch() -> Arch {
     Arch::from_u8(ARCH.load(Ordering::Acquire)).unwrap_or(Arch::Other)
 }
 

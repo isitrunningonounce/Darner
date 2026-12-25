@@ -191,8 +191,9 @@ pub(super) fn prepare(device: &ID3D12Device, models: &[std::path::PathBuf]) -> R
     let there = map.get(slot::GET_I32, c"SuperSampling.Available");
     let why = map.get(slot::GET_I32, c"SuperSampling.FeatureInitResult");
     let rays = [c"SuperSamplingDenoising.Available", c"SuperSamplingDenoising.NeedsUpdatedDriver", c"SuperSamplingDenoising.FeatureInitResult"].map(|n| map.get(slot::GET_I32, n));
-    let generates = super::dlssg::able(map);
+    // (Which card it is has a say in what is told of frame generation.)
     super::mfg::card_is(device);
+    let generates = super::dlssg::able(map);
     if generates.is_ok() {
         super::mfg::try_unlock_loaded_providers();
     }
