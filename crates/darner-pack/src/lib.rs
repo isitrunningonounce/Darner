@@ -189,6 +189,19 @@ pub fn raw_program(hash: u64, container: &[u8]) -> Vec<Result<Made, Missing>> {
     form(hash, container, true)
 }
 
+fn put_own(
+    own: &ours::Ours,
+    tabled: impl FnOnce() -> Result<HostShader, String>,
+    heap: impl FnOnce() -> Result<HostShader, String>,
+) -> Result<(HostShader, Vec<bindings::Structure>), String> {
+    if own.has_registers()
+        && let Ok(host) = tabled().and_then(|host| own.put_into_registers(host))
+    {
+        return Ok((host, Vec::new()));
+    }
+    own.put_into(heap()?)
+}
+
 fn form(hash: u64, container: &[u8], raw: bool) -> Vec<Result<Made, Missing>> {
     let native = match guarded(|| native(container)) {
         Ok(native) => native,
@@ -208,10 +221,12 @@ fn form(hash: u64, container: &[u8], raw: bool) -> Vec<Result<Made, Missing>> {
             let own = ours::of(hash, native.stage).filter(|_| stage != Stage::Quad);
             let of_raw = own.filter(|_| raw).map(|own| own.raw().ok_or("ours has no raw form")).transpose()?;
             match of_raw.as_ref().or(own) {
-                Some(own) if own.has_registers() => finish(own.put_into_registers(translated(false, true)?)?, &[], true),
                 Some(own) => {
-                    let host = translated(false, false).or_else(|why| own.interface(&native).map_err(|e| format!("{why}; {e}")))?;
-                    let (host, structures) = own.put_into(host)?;
+                    let (host, structures) = put_own(
+                        own,
+                        || translated(false, true),
+                        || translated(false, false).or_else(|why| own.interface(&native).map_err(|e| format!("{why}; {e}"))),
+                    )?;
                     finish(host, &structures, true)
                 }
                 None if stage == Stage::Mesh && too_much(container)? => finish(handed::with(Vec::new(), || translated(false, true))?, &[], false),
@@ -730,5 +745,34 @@ mod tests {
     #[test]
     fn our_own_programs_are_whole() {
         assert!(ours::all(), "one of ours cannot be read");
+    }
+
+    #[test]
+    fn a_tabled_mismatch_falls_back_to_the_heap_form() {
+        set_card(CARD);
+        let own = ours::of(0xf0c9_1b4d_2578_f5bf, HwStage::Cs).expect("material masks replacement");
+        assert!(own.has_registers());
+        let empty = || HostShader {
+            stage: HwStage::Cs,
+            dxil: Vec::new(),
+            user_data: Vec::new(),
+            samplers: Vec::new(),
+            static_samplers: Vec::new(),
+            root_cbvs: Vec::new(),
+            root_srvs: vec![emit::SLOT_TABLES, emit::SLOT_SHIFTS],
+            root_uavs: Vec::new(),
+            root_indexed_views: Vec::new(),
+            half_views: Vec::new(),
+            half_accesses: 0,
+            lds_meetings: [0; 2],
+            constant_reads: Vec::new(),
+            slot_views: Vec::new(),
+            rooted: Vec::new(),
+            tables: Default::default(),
+        };
+        // The tabled translation lacks the expected `unordered` entries, so `put_into_registers` fails;
+        // `put_own` must fall back to the heap-indexed form instead of dropping the shader.
+        let (host, structures) = put_own(own, || Ok(empty()), || Ok(empty())).expect("falls back to heap-indexed form");
+        assert!(structures.is_empty() && !host.dxil.is_empty());
     }
 }
