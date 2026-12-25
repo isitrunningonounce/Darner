@@ -587,6 +587,18 @@ fn host_pad_seen() {
     HOST_PAD_SEEN.store(1, Ordering::Relaxed);
 }
 
+/// The host itself presses a pad's button for the player (Darner answers the start screen): the
+/// actions have to be on their controller buttons for it, whether the window is in front or not.
+static HOST_PRESSES: AtomicU32 = AtomicU32::new(0);
+
+pub fn host_presses() {
+    HOST_PRESSES.store(1, Ordering::Relaxed);
+}
+
+pub fn take_host_presses() -> bool {
+    HOST_PRESSES.swap(0, Ordering::Relaxed) != 0
+}
+
 pub fn take_host_pad_seen() -> bool {
     HOST_PAD_SEEN.swap(0, Ordering::Relaxed) != 0
 }

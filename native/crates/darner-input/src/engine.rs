@@ -249,6 +249,10 @@ unsafe extern "system" fn update_pad(pad: Object) {
         if there {
             let shown = frame::shown();
             let read = shown.pad;
+            if through && shown.ours & pad::A != 0 {
+                // (The start screen's. The first press only brings the buttons back, the next one two seconds later is heard.)
+                truekeys::pad::pressed_for_the_player();
+            }
             for (number, button) in BUTTONS {
                 // (What this program presses for the player goes to the engine whatever TrueKeys makes of the pads.)
                 if through && shown.ours & button == 0 {

@@ -133,6 +133,12 @@ pub mod darner_pad {
         crate::worldmap::zoom(notches);
     }
 
+    /// The program presses a button for the player, and writes it itself: from the next step on the controller is the device in use, until a
+    /// key or the mouse is. (While the keys are, no action is on a controller's button, and the press would do nothing.)
+    pub fn pressed_for_the_player() {
+        hooks::host_presses();
+    }
+
     /// The buttons (by the game's numbers), then both triggers.
     ///
     /// # Safety
@@ -1983,6 +1989,7 @@ mod game {
         // mod's own presses. Only where this step runs after the game's input update: the binding
         // lists then change between two updates, never inside one.
         let pad_seen = hooks::take_host_pad_seen();
+        let host_presses = hooks::take_host_presses();
         let moved = camera::take_moved();
         let spare = |c: usize| (0x7C..=0x87).contains(&c);
         let keys_down = wheel != 0
@@ -1999,7 +2006,7 @@ mod game {
             k.log.line("DEVICE host_pad = auto needs the pad hooks, the input update hook and the supported build's listener registry, which are not all there: the host's pad is ignored");
         }
         let switched = if auto && auto_ok {
-            k.device.step(now, keys_down, moved, pad_seen && focus.is_some())
+            k.device.step(now, keys_down, moved, pad_seen && focus.is_some() || host_presses)
         } else {
             k.device.reset()
         };
