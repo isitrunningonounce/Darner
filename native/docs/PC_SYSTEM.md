@@ -245,9 +245,11 @@ The engine has one object for that (its "device" for the game's files) and calls
 never asked for.
 
 - **Paths** all go through one function of the engine's. The game knows two drives: `g:` is its folder, `t:` the folder for what it needs for a while.
-- **Files** stay open once opened. They are opened for overlapped reads, so any number of threads read one at once, each at its own place. A mod
-  that changes what is read (`mods/file_reads.rs`) can only do so to a read that has ended when Windows answers: with one there each read has a handle
-  of its own, not opened for overlapped reads, and the unpacked textures below are neither kept nor used.
+- **Files** stay open once opened. Any number of threads read one at once, each at its own place and with a handle of its own that is not opened for
+  overlapped reads: the reading thread itself waits for the drive. Windows leaves an overlapped read of bytes it has not got in memory to a few threads
+  of its own, and those get no turn while the game keeps the processor busy: a read took 1.1 ms then instead of 0.2 (i5-12400F, NVMe). Every read has
+  ended when Windows answers, so a mod can change what was read (`mods/file_reads.rs`); with one there the unpacked textures below are neither kept
+  nor used.
 - **A packed file** (`RDS5`) is a table and blocks. A word of the table says where a block lies, how it is packed, and which bytes of the
   whole it has: not at all, as zlib, or as a texture packed the console's own way, by format. A packed block can only be had whole, and
   the engine never asks for less.

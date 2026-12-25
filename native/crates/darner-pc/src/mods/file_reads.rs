@@ -1,9 +1,8 @@
 //! Whether a mod has a hand in what is read from files.
 //!
 //! Such a mod puts a function of its own where `kernelbase.dll` keeps the address of `NtReadFile`, through which every `ReadFile` goes, and
-//! changes what was read before it returns. It can do that only to a read that has ended by then: a file opened for overlapped reads mostly
-//! answers that it will end later. So with one there, the game's files are read otherwise (`system/files.rs`), and textures kept from a start
-//! without it, or with it, are left alone (`system/mod.rs`).
+//! changes what was read before it returns. It can do that only to a read that has ended by then, as all of ours have (`system/files.rs`). With one
+//! there, textures kept from a start without it, or with it, are left alone (`system/mod.rs`).
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -26,7 +25,7 @@ pub(super) fn look() {
     };
     CHANGED.store(changed, Relaxed);
     if changed {
-        tracing::info!("mods: one of them changes what is read from files: each read ends before it goes on, and no unpacked textures are kept or taken from before");
+        tracing::info!("mods: one of them changes what is read from files: no unpacked textures are kept or taken from before");
     }
 }
 
