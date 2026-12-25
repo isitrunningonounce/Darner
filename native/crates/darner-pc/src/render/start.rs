@@ -92,6 +92,12 @@ pub(super) fn broken(device: &ID3D12Device, folder: Option<&Path>) -> Option<Bro
     Some(broken)
 }
 
+/// The driver would fill the PC over one pipeline: the game begins again without it. (If it could not be put on the list, that would happen again and
+/// again: then the game only ends.)
+fn without_it(is_listed: bool) {
+    if is_listed { crate::system::again(Vec::new(), Vec::new()) } else { crate::system::end("a pipeline the driver finds no end with, which could not be put on the list") }
+}
+
 /// Replaces the engine's graphics functions. On an error the title must not be started: it would draw with half of each.
 ///
 /// # Safety
@@ -105,7 +111,7 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     let pack = Arc::new(Pack::open(&places.programs)?.with_others(std::env::var_os("DARNER_PC_RENDER_SWAP").map(Into::into)).with_raw(&places.programs.with_file_name("render.raw.pack")));
     super::rr::raw_is_there(pack.any_raw());
     let most = std::env::var("DARNER_PC_RENDER_PIPELINES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or_else(kept_here);
-    let pipelines = Pipelines::with(&device, pack.clone(), PIPELINE_THREADS, compiled)?.at_most(most).without(broken(&device, folder.as_deref()));
+    let pipelines = Pipelines::with(&device, pack.clone(), PIPELINE_THREADS, compiled)?.at_most(most).without(broken(&device, folder.as_deref())).guarded(without_it);
     let space = Arc::new(Space::new(&device)?);
     let textures = Arc::new(Textures::new(&device)?);
     let tables = Arc::new(space.near(TABLES)?);

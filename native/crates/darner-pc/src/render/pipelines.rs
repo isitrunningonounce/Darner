@@ -472,6 +472,13 @@ impl Pipelines {
         self
     }
 
+    /// For play: one the driver is never done with does not take all of the PC's memory ([`super::filling`]). `ends` ends the game; it hears whether
+    /// the next start will leave that one out. Behind [`Self::without`].
+    pub(super) fn guarded(self, ends: fn(bool)) -> Self {
+        super::filling::guard(Arc::downgrade(&self.shared), |shared| shared.broken.get(), ends);
+        self
+    }
+
     /// The list of [`Self::without`].
     pub(super) fn broken(&self) -> Option<&Broken> {
         self.shared.broken.get()
@@ -1100,6 +1107,7 @@ impl Recipe {
 
     fn compile(&self, device: &ID3D12Device2, first: &[u8], pixel: Option<&[u8]>, compiled: &Compiled, broken: Option<&Broken>, name: Name) -> Result<ID3D12PipelineState, String> {
         let began = Instant::now();
+        let _now = broken.map(|broken| broken.compiling(name, &self.programs));
         let state = self.make_of(device, first, pixel, None).inspect_err(|why| {
             // SAFETY: a plain query. (A device that is gone refuses everything.)
             if let Some(broken) = broken.filter(|_| began.elapsed() > too_long() && unsafe { device.GetDeviceRemovedReason() }.is_ok()) {

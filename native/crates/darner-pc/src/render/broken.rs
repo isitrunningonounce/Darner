@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use super::compiled::{HEAD, Name};
 
@@ -30,6 +31,20 @@ pub(crate) struct Broken {
     title: String,
     /// By name, with the programs, for people.
     all: Mutex<HashMap<Name, String>>,
+    /// What the driver compiles now, the one it began with first in front.
+    now: Mutex<Vec<(Name, String, Instant)>>,
+}
+
+/// The driver compiles a pipeline for as long as this is there.
+pub(super) struct Compiling<'a>(&'a Broken, Name);
+
+impl Drop for Compiling<'_> {
+    fn drop(&mut self) {
+        let mut now = self.0.now();
+        if let Some(at) = now.iter().position(|one| one.0 == self.1) {
+            now.remove(at);
+        }
+    }
 }
 
 impl Broken {
@@ -45,26 +60,42 @@ impl Broken {
             let _ = std::fs::remove_file(&path);
             HashMap::new()
         };
-        Broken { path, title, all: Mutex::new(all) }
+        Broken { path, title, all: Mutex::new(all), now: Mutex::default() }
     }
 
     fn all(&self) -> MutexGuard<'_, HashMap<Name, String>> {
         self.all.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn now(&self) -> MutexGuard<'_, Vec<(Name, String, Instant)>> {
+        self.now.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn compiling(&self, name: Name, of: &dyn Display) -> Compiling<'_> {
+        self.now().push((name, of.to_string(), Instant::now()));
+        Compiling(self, name)
+    }
+
+    /// What the driver has been at for the longest time, and how long.
+    pub(super) fn longest(&self) -> Option<(Name, String, Duration)> {
+        self.now().first().map(|(name, of, since)| (*name, of.clone(), since.elapsed()))
+    }
+
     pub(super) fn has(&self, name: Name) -> bool {
         self.all().contains_key(&name)
     }
 
-    /// The pipeline is on the list from now on. (Written whole, beside the old one: there are few.)
-    pub(super) fn add(&self, name: Name, of: &str) {
+    /// The pipeline is on the list from now on. (Written whole, beside the old one: there are few.) Whether the next start knows that, too.
+    pub(super) fn add(&self, name: Name, of: &str) -> bool {
         let mut all = self.all();
         all.insert(name, of.to_owned());
         let text = sorted(&all).into_iter().fold(format!("{}\n", self.title), |text, line| text + &line + "\n");
         let beside = self.path.with_extension("new");
-        if let Err(why) = std::fs::write(&beside, text).and_then(|()| std::fs::rename(&beside, &self.path)) {
+        let written = std::fs::write(&beside, text).and_then(|()| std::fs::rename(&beside, &self.path));
+        if let Err(why) = &written {
             tracing::warn!("PC renderer: {}: {why}; the next start tries that pipeline again", self.path.display());
         }
+        written.is_ok()
     }
 
     /// Names them in the log, if there are any.
@@ -208,6 +239,25 @@ pub(super) mod tests {
                 std::ptr::without_provenance_mut::<u32>(8).write_volatile(1);
             }
         }
+    }
+
+    #[test]
+    fn what_the_driver_is_at_for_longest_is_known() {
+        let at = folder("compiling");
+        let list = Broken::open(&at, &[1; HEAD]);
+        assert!(list.longest().is_none());
+        let first = list.compiling(5, &"compute 5");
+        std::thread::sleep(Duration::from_millis(20));
+        let second = list.compiling(6, &"compute 6");
+        let (name, of, since) = list.longest().unwrap();
+        assert!((name, &*of) == (5, "compute 5") && since >= Duration::from_millis(20));
+        drop(first);
+        assert!(list.longest().is_some_and(|(name, _, since)| name == 6 && since < Duration::from_secs(5)));
+        drop(second);
+        assert!(list.longest().is_none());
+        // Where nothing can be written, the next start would not know.
+        assert!(!list.add(5, "compute 5"));
+        let _ = std::fs::remove_dir_all(&at);
     }
 
     #[test]
