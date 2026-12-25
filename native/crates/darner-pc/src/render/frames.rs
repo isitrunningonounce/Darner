@@ -19,7 +19,7 @@ static MOST: AtomicU32 = AtomicU32::new(0);
 static BEGUN: AtomicU64 = AtomicU64::new(0);
 static IN_THE_WORLD: AtomicBool = AtomicBool::new(false);
 
-/// At most so many frames a second from here on; none: as many as the engine likes.
+/// At most so many frames a second from here on, as the engine's settings have it; none: as many as the engine likes.
 pub fn limit(most: Option<u32>) {
     MOST.store(most.unwrap_or(0), Relaxed);
 }

@@ -20,14 +20,12 @@ const AWAKE: Duration = Duration::from_micros(1500);
 const LONG: Duration = Duration::from_millis(40);
 const LOOK: Duration = Duration::from_millis(8);
 
-/// How long a frame is when the engine asks for `asked` and the player wants at most `cap` of them a second. The engine's own settings end at 60,
-/// so what is as short as that is as short as the player likes; what it wants longer (a film of 30 pictures a second) stays so.
+/// How long a frame is when the engine asks for `asked` and is to make at most `cap` of them a second: what the limit in its settings says, if that
+/// is known. What it asks for does not follow that limit: it is whole refreshes of a screen of 60, and the engine asks before it takes over new
+/// settings, so for the limit it had before (30 stayed 30 when the player chose 60, and 30 after "unlimited" was not held). For anything else, a
+/// film say, it never asked for another length in the logs of 1,488 starts.
 fn length(asked: Duration, cap: Option<u32>) -> Duration {
-    match cap.filter(|&c| c > 0).map(|c| Duration::from_secs(1) / c) {
-        Some(least) if asked > SIXTIETH => asked.max(least),
-        Some(least) => least,
-        None => asked,
-    }
+    cap.filter(|&c| c > 0).map_or(asked, |c| Duration::from_secs(1) / c)
 }
 
 struct Clock {
@@ -64,7 +62,7 @@ impl Clock {
 /// See the module.
 pub(super) struct Pace {
     clock: Mutex<Clock>,
-    /// The most frames a second the player wants.
+    /// The most frames a second there are to be.
     cap: fn() -> Option<u32>,
     /// Is told that a frame begins, with the length it should have, and says its number.
     begins: fn(Duration) -> u64,
@@ -167,8 +165,9 @@ mod tests {
         assert_eq!([None, Some(0), Some(60), Some(240), Some(40), Some(30)].map(|cap| of(16_667, cap)), [16_667, 16_667, 16_666, 4_166, 25_000, 33_333]);
         // Shorter than its shortest is no shorter than the player's.
         assert_eq!((of(8_333, None), of(8_333, Some(60))), (8_333, 16_666));
-        // What it wants longer stays; a player who wants fewer gets fewer.
-        assert_eq!([None, Some(240), Some(20)].map(|cap| of(33_333, cap)), [33_333, 33_333, 50_000]);
+        // It asks for what the limit before says: 30 and then 60, 40 or none; 20 and then 30; none and then 30.
+        assert_eq!([None, Some(60), Some(40), Some(1000), Some(20)].map(|cap| of(33_333, cap)), [33_333, 16_666, 25_000, 1_000, 50_000]);
+        assert_eq!((of(50_000, Some(30)), of(16_667, Some(30))), (33_333, 33_333));
     }
 
     #[test]

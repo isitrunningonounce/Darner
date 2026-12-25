@@ -352,8 +352,6 @@ fn without_what_lost_the_card(path: &Path, opts: &mut [Opt]) -> Option<(&'static
 fn tell(o: &Opt) {
     let value = o.value();
     match o.def.target {
-        // (The engine counts its time by the field; how long a frame really takes is the renderer's.)
-        Target::Field { .. } if o.def.key == "frame_rate" => crate::render::frames::limit(value.map(|v| v.round() as u32)),
         Target::DisplayMode => crate::system::window::covers(value != Some(0.0)),
         Target::HudPlacement => crate::render::laid::set_radar_at_edge(value == Some(1.0)),
         Target::HudScale => crate::render::laid::set_radar_scale(value.unwrap_or(1.0) as f32),
@@ -705,6 +703,16 @@ unsafe fn applying(s: &mut State, block: Block) -> Option<String> {
     first.then(|| ours.join(", "))
 }
 
+/// The most frames a second in these settings.
+///
+/// # Safety
+/// As for [`applying`].
+unsafe fn rate(block: Block) -> Option<u32> {
+    let def = SETTINGS.iter().find(|def| def.key == "frame_rate")?;
+    // SAFETY: by contract.
+    unsafe { block.has(def.target) }.map(|v| v as u32)
+}
+
 /// The engine can draw its interface into a picture of its own over the other one. It is to have one of 3840x2160 unless the picture is as large
 /// itself: the memory for both is measured for that ([`engine::budget`]).
 ///
@@ -767,7 +775,10 @@ extern "system" fn apply(manager: usize, block: *mut u8, flag: u32) -> u64 {
     let told = state().as_mut().map(|s| {
         let given = s.opts.iter().any(|o| o.def.at_launch() && o.value().is_some());
         // SAFETY: the engine's settings, which it is about to copy.
-        let said = unsafe { applying(s, Block(block)) };
+        let (said, rate) = unsafe { (applying(s, Block(block)), rate(Block(block))) };
+        // (How long a frame takes is the renderer's. The engine counts its time by this field from now on, and not from when the player chose: before
+        // the world is there that can be long ago, and with more frames than the field says its time would run too fast.)
+        crate::render::frames::limit(rate);
         (said, s.output.filter(|_| !given))
     });
     if let Some((Some(said), output)) = told {
@@ -1128,6 +1139,7 @@ mod tests {
             assert!(said.contains("frame_rate = 60 (it had 30)") && said.contains("the picture is 1920x1080"), "{said}");
             let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-5, "{a} {b}");
             near(b.get(rate.0, rate.1), 60.0);
+            assert_eq!(super::rate(b), Some(60));
             near(b.get(lod.0, lod.1), 0.5);
             near(b.get(grass.0, grass.1), 0.25);
             near(b.get(small.0, small.1), 1.25);
@@ -1186,6 +1198,9 @@ mod tests {
         };
         pick(&mut s, "frame_rate", "default");
         assert_eq!((turn(&mut s).as_str(), get("frame_rate")), ("frame_rate = 30", 30.0));
+        // (Nothing chosen is a limit too: the engine's own.)
+        // SAFETY: as above.
+        assert_eq!(unsafe { rate(block) }, Some(30));
         // How far things are drawn is three fields, except what the player has set by itself.
         pick(&mut s, "draw_distance", "50%");
         pick(&mut s, "small_cull_threshold", "4");

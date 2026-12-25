@@ -67,7 +67,7 @@ names (former ones are read and written again under those), and what only Darner
 Whoever has it open just then is waited for, up to three seconds; if it cannot be read at the start, the panel says so.
 
 Most options are fields of the engine's own settings, for which the console's version has no menu. They go into every block of settings the engine is
-about to make current, the first one included. Some are ours: `frame_rate` also sets how long a frame takes (`render/frames.rs`), `display_mode` the
+about to make current, the first one included. Some are ours: `frame_rate`, the engine's own too, also sets how long a frame takes from then on (`render/frames.rs`), `display_mode` the
 window, `texture_detail`, `sharper_textures`, `first_person` (F7), the people and cars in the streets, `reflex`, `hdr` (from the next start), frame generation, and the four effects of the screen that the engine has no setting
 for. The log names those that are set and that this program has nothing for yet.
 

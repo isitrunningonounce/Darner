@@ -79,7 +79,8 @@ engine lets go of its object (`Hears::gone`), and no thread has to look for thos
 `pace.rs`. The engine tells its device how long a frame is to be and waits for events: the beginning of a frame, which it only looks at, and the
 turn of the picture, for which it does wait before each present. One clock stands for both. It ticks once in the length of a frame, counted from
 its start, so being late once does not add up; an event happens once a tick; and what has happened since the last wait is not waited for again. The
-engine's settings end at 60 a second: what is as short as that is as short as the player's frame rate (`DARNER_FRAME_RATE`) says.
+length is what the limit in the engine's settings says (`frame_rate`, `DARNER_FRAME_RATE`), from the moment they become current, and not what the engine
+asks for: that is whole refreshes of a screen of 60, and for the limit before the last change, because it asks before it takes over new settings.
 
 `stay_under_screen` (`frames.rs`) lowers that rate where the finished frames, generated ones too, would be more than the window's screen shows: a little
 under its rate (116 for 120 Hz, 138 for 144), divided by how many pictures there are to each of the engine's frames now, and never under 30. The screen's
