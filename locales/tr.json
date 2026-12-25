@@ -1435,6 +1435,7 @@
         "play.fsr.missing": "AMD'nin FSR dosyaları yok: FSR ölçekleme ve kare oluşturma kapalı kalır (`darner get-fsr` bunları indirir).",
         "play.fsr.skipped": "İndirilmedi. `darner get-fsr` bunu daha sonra yapar.",
         "play.fsr.ready": "AMD'nin dosyaları {0} içinde; darner bundan sonra bunları kullanır.",
+        "play.fetch.by_hand": "Dosyalar oraya elle de konabilir, örneğin başka bir bilgisayardan kopyalanarak: {0}, şu klasöre: {1}. darner bir sonraki başlatmada onları bulur.",
         "look.tab.trainer": "Trainer",
         "trainer.section.player": "Player",
         "trainer.section.police": "Police",

@@ -1458,6 +1458,7 @@
         "play.fsr.missing": "AMD's FSR files are not here: FSR upscaling and frame generation stay off (`darner get-fsr` fetches them).",
         "play.fsr.skipped": "Not downloaded. `darner get-fsr` does it later.",
         "play.fsr.ready": "AMD's files are in {0}; darner uses them from now on.",
+        "play.fetch.by_hand": "They can also be put there by hand, copied from another PC for example: {0} into {1}. darner finds them at its next start.",
         "look.tab.trainer": "Trainer",
         "online.tab": "Online",
         "online.section": "Play together",

@@ -1438,6 +1438,7 @@
         "play.fsr.missing": "AMDs FSR-Dateien sind nicht da: FSR-Hochskalierung und Frame Generation bleiben aus (`darner get-fsr` lädt sie).",
         "play.fsr.skipped": "Nicht heruntergeladen. `darner get-fsr` holt das später nach.",
         "play.fsr.ready": "AMDs Dateien liegen in {0}; darner nutzt sie ab jetzt.",
+        "play.fetch.by_hand": "Man kann sie auch von Hand dorthin legen, zum Beispiel von einem anderen PC kopiert: {0} nach {1}. darner findet sie beim nächsten Start.",
         "look.tab.trainer": "Trainer",
         "trainer.section.player": "Player",
         "trainer.section.police": "Police",

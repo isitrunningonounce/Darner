@@ -1438,6 +1438,7 @@
         "play.fsr.missing": "Les fichiers FSR d'AMD ne sont pas là : la mise à l'échelle FSR et la génération d'images restent désactivées (`darner get-fsr` les télécharge).",
         "play.fsr.skipped": "Non téléchargé. `darner get-fsr` le fera plus tard.",
         "play.fsr.ready": "Les fichiers d'AMD sont dans {0} ; darner les utilise désormais.",
+        "play.fetch.by_hand": "On peut aussi les y mettre à la main, copiés d'un autre PC par exemple : {0} dans {1}. darner les trouve au prochain démarrage.",
         "look.tab.trainer": "Trainer",
         "trainer.section.player": "Player",
         "trainer.section.police": "Police",

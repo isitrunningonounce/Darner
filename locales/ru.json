@@ -1432,6 +1432,7 @@
     "play.fsr.missing": "Файлов AMD FSR нет: масштабирование FSR и генерация кадров остаются выключенными (`darner get-fsr` скачивает их).",
     "play.fsr.skipped": "Не скачано. `darner get-fsr` сделает это позже.",
     "play.fsr.ready": "Файлы AMD лежат в {0}; darner использует их с этого момента.",
+    "play.fetch.by_hand": "Их можно положить туда и вручную, например скопировав с другого ПК: {0} в {1}. darner найдёт их при следующем запуске.",
         "look.tab.trainer": "Trainer",
         "trainer.section.player": "Player",
         "trainer.section.police": "Police",

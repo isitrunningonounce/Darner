@@ -256,9 +256,18 @@ fn get(kind: Kind) -> Result<()> {
     let home = darner_core::folders::home().context("no %LOCALAPPDATA% (or DARNER_HOME) to keep the files in")?;
     let to = kind.folder(&home);
     let _ = std::fs::remove_file(to.join(DECLINED));
-    let bin = fetch(kind, &to)?;
+    let bin = fetch(kind, &to).inspect_err(|_| println!("{}", by_hand(kind, &to)))?;
     say_ready(kind, &bin);
     Ok(())
+}
+
+/// What a player can do whose PC does not reach the server the files come from (some countries' networks do not).
+fn by_hand(kind: Kind, to: &Path) -> String {
+    let (files, folder) = match kind {
+        Kind::Nvidia => (&fetched::NVIDIA_FILES[..], fetched::nvidia_bin(to)),
+        Kind::Amd => (&fetched::AMD_FILES[..], to.to_path_buf()),
+    };
+    tr_format("play.fetch.by_hand", &[&files.join(", "), &folder.display()])
 }
 
 fn say_ready(kind: Kind, bin: &Path) {
@@ -420,9 +429,10 @@ fn offer(kind: Kind, picked: bool, card: Option<&str>) {
             }
         }
         Err(e) => {
-            println!("{e:#}");
+            let text = format!("{e:#}\n{}", by_hand(kind, &to));
+            println!("{text}");
             if ask == AskIn::Box {
-                box_says(&format!("{e:#}"), true);
+                box_says(&text, true);
             }
         }
     }
@@ -499,6 +509,20 @@ mod tests {
         assert_eq!(box_answer(0), None);
         assert_eq!(box_answer(IDNO), Some(false));
         assert_eq!(box_answer(IDYES), Some(true));
+    }
+
+    #[test]
+    fn files_put_by_hand_where_the_text_says_are_found() {
+        darner_core::i18n::initialize(None);
+        let to = std::env::temp_dir().join(format!("darner_by_hand_{}", std::process::id()));
+        for (kind, files, folder) in [(Kind::Nvidia, &fetched::NVIDIA_FILES[..], fetched::nvidia_bin(&to)), (Kind::Amd, &fetched::AMD_FILES[..], to.clone())] {
+            let text = by_hand(kind, &to);
+            assert!(files.iter().all(|f| text.contains(f)) && text.contains(&folder.display().to_string()), "{text}");
+            std::fs::create_dir_all(&folder).unwrap();
+            files.iter().for_each(|f| std::fs::write(folder.join(f), b"").unwrap());
+            assert!(match kind { Kind::Nvidia => fetched::fetched_nvidia(&folder), Kind::Amd => fetched::fetched_amd(&folder) });
+        }
+        let _ = std::fs::remove_dir_all(&to);
     }
 
     #[test]

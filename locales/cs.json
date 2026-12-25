@@ -1434,6 +1434,7 @@
         "play.fsr.missing": "Soubory AMD pro FSR chybí. Škálování a generování snímků pomocí FSR zůstanou vypnuté. Soubory stáhnete příkazem `darner get-fsr`.",
         "play.fsr.skipped": "Soubory se nestáhly. Později je můžete stáhnout příkazem `darner get-fsr`.",
         "play.fsr.ready": "Soubory AMD jsou v {0}. Darner je odteď bude používat.",
+        "play.fetch.by_hand": "Lze je tam vložit i ručně, například zkopírované z jiného počítače: {0} do {1}. darner je najde při příštím spuštění.",
         "look.tab.trainer": "Trainer",
         "trainer.section.player": "Player",
         "trainer.section.police": "Police",

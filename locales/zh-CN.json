@@ -1438,6 +1438,7 @@
         "play.fsr.missing": "未找到 AMD FSR 文件，FSR 超分辨率和帧生成保持关闭。可用 `darner get-fsr` 下载。",
         "play.fsr.skipped": "已跳过下载。可稍后运行 `darner get-fsr`。",
         "play.fsr.ready": "AMD 文件位于 {0}，darner 从现在起使用它们。",
+        "play.fetch.by_hand": "也可以手动放入，例如从另一台电脑复制：将 {0} 放到 {1}。darner 会在下次启动时找到它们。",
         "look.tab.trainer": "修改器",
         "trainer.section.player": "玩家",
         "trainer.section.police": "警察",

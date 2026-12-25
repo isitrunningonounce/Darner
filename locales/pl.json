@@ -1434,6 +1434,7 @@
         "play.fsr.missing": "Brak plików FSR od AMD: skalowanie FSR i generowanie klatek pozostają wyłączone (`darner get-fsr` je pobiera).",
         "play.fsr.skipped": "Nie pobrano. `darner get-fsr` zrobi to później.",
         "play.fsr.ready": "Pliki AMD są w {0}; darner używa ich od teraz.",
+        "play.fetch.by_hand": "Można je też umieścić tam ręcznie, na przykład skopiowane z innego komputera: {0} do {1}. darner znajdzie je przy następnym uruchomieniu.",
         "look.tab.trainer": "Trainer",
         "trainer.section.player": "Player",
         "trainer.section.police": "Police",

@@ -1436,6 +1436,7 @@
         "play.fsr.missing": "No están los archivos FSR de AMD: el escalado FSR y la generación de fotogramas quedan desactivados (`darner get-fsr` los descarga).",
         "play.fsr.skipped": "No descargado. `darner get-fsr` lo hace más tarde.",
         "play.fsr.ready": "Los archivos de AMD están en {0}; darner los usa a partir de ahora.",
+        "play.fetch.by_hand": "También se pueden poner a mano, por ejemplo copiados de otro PC: {0} en {1}. darner los encuentra en el próximo inicio.",
         "look.tab.trainer": "Trainer",
         "trainer.section.player": "Player",
         "trainer.section.police": "Police",
