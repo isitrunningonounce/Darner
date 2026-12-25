@@ -242,6 +242,13 @@ fn crashes(at: &Folders, base: usize) {
     // (A mission's script that calls on something already gone.)
     let on = darner_loader::answer_gone_objects(base);
     tracing::info!("a script's call on an object that is gone is {}", if on { "answered (DARNER_SCRIPT_NULL=0: not)" } else { "left to crash" });
+    // (A mission's script that lets go of what it never had, and a search that finds no model.)
+    let on = darner_loader::guard_scripts(base);
+    tracing::info!("a script's clean-up and a search without their data are {}", if on { "answered (DARNER_SCRIPT_NULL=0: not)" } else { "left to crash" });
+    // (A frame so long that its jobs find the ones before still at work.)
+    if !darner_loader::wait_for_contexts(base) {
+        tracing::warn!("jobs that find no context free are left to crash: another program");
+    }
     // An end the C library brings about (a library's own check that failed, an exception nobody took) passes every handler of crashes by.
     extern "C" fn aborted(_: i32) {
         let mut callers = [std::ptr::null_mut(); 40];

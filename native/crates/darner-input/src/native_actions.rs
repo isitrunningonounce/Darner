@@ -517,6 +517,8 @@ struct EngineState {
     /// Cached control indices populated once controls exist.
     controls_ptr: u64,
     layout_seat: Option<Seat>,
+    /// The game's control table (how many, where) the layouts below are of; it outlives a frame without one.
+    layout_table: Option<(usize, u64)>,
     logged_layouts: [Option<PadLayout>; 3],
     minigame_ctls: Vec<u16>,
     camera_look_ctls: Vec<u16>,
@@ -694,7 +696,8 @@ unsafe extern "C" fn input_update(_regs: *mut Regs) {
     let _ = std::panic::catch_unwind(|| {
         let cfg = mnk::native_action_settings().unwrap_or_default();
         let frame = FRAME_COUNT.fetch_add(1, Ordering::Relaxed);
-        let in_world = crate::vehicle::in_world() && crate::mouselook::menu_or_paused().is_none();
+        let world = crate::vehicle::in_world();
+        let in_world = world && crate::mouselook::menu_or_paused().is_none();
         let seat = if in_world { crate::vehicle::seat() } else { Seat::None };
         let on_foot = in_world && seat == Seat::None;
         let layout_seat = (on_foot || (crate::vehicle::keyboard_driving()
@@ -718,7 +721,9 @@ unsafe extern "C" fn input_update(_regs: *mut Regs) {
             let unlock: extern "win64" fn(usize) = std::mem::transmute(base + UNLOCK_FN);
             lock(base + SYSTEM_LOCK);
             let mut st = engine_state();
-            let changed = update_control_indices(base as u64, &mut st, layout_seat);
+            let header = controls_header(base as u64);
+            st.observe_layout_table(world, header);
+            let changed = update_control_indices(header, &mut st, layout_seat);
             let scan = scan_minigame_active(base as u64, &st.minigame_ctls, &st.camera_look_ctls);
             let (context, matched_ctl) = scan.stick;
             let triggers = on_foot && scan.trigger_pair;
@@ -742,21 +747,22 @@ unsafe extern "C" fn input_update(_regs: *mut Regs) {
                 );
             }
             let patch_native = cfg.enabled && subscribed;
-            if changed {
+            if changed && layout_seat.is_none() {
                 LAYOUT.store(0, Ordering::Release);
             }
             if (due_scan || changed) && (layout_seat.is_some() || patch_native) {
-                if let Some((count, cptr)) = controls_header(base as u64) {
+                if let Some((count, cptr)) = header {
                     let candidates = collect_target_mappings(base as u64, count, cptr, &st);
                     if let Some(seat) = layout_seat {
-                        let layout = read_layout(base as u64, count, cptr, &st, &candidates);
-                        let packed = PadLayout::tag(seat) | layout.0;
-                        LAYOUT.store(packed, Ordering::Release);
                         let slot = match seat {
                             Seat::Driver => 1,
                             Seat::BoatDriver => 2,
                             _ => 0,
                         };
+                        let before = st.logged_layouts[slot].unwrap_or_default();
+                        let layout = read_layout(base as u64, count, cptr, &st, &candidates, before);
+                        let packed = PadLayout::tag(seat) | layout.0;
+                        LAYOUT.store(packed, Ordering::Release);
                         if st.logged_layouts[slot] != Some(layout) {
                             st.logged_layouts[slot] = Some(layout);
                             tracing::info!(
@@ -769,6 +775,9 @@ unsafe extern "C" fn input_update(_regs: *mut Regs) {
                     if patch_native {
                         bind_actions(base, &mut st, count, cptr, &candidates);
                     }
+                } else if layout_seat == Some(Seat::None) {
+                    // Nor can anything be read without a table.
+                    LAYOUT.store(PadLayout::tag(Seat::None) | st.logged_layouts[0].unwrap_or_default().0, Ordering::Release);
                 } else {
                     LAYOUT.store(0, Ordering::Release);
                 }
@@ -857,10 +866,21 @@ unsafe fn control_enabled(cptr: u64, count: usize, ctl: u16) -> bool {
     (flags & CONTROL_ENABLED_BIT) != 0
 }
 
+impl EngineState {
+    /// Another table, or no world, ends what is known of the layouts.
+    fn observe_layout_table(&mut self, world: bool, header: Option<(usize, u64)>) {
+        let table = if world { header.or(self.layout_table) } else { None };
+        if self.layout_table != table || !world {
+            self.layout_table = table;
+            self.logged_layouts = [None; 3];
+        }
+    }
+}
+
 /// Slot and layout membership is constant while the control table and context
 /// stay the same. Only mapping activation needs to be polled after that.
-unsafe fn update_control_indices(base: u64, st: &mut EngineState, seat: Option<Seat>) -> bool {
-    let (count, cptr) = unsafe { controls_header(base) }.unwrap_or_default();
+unsafe fn update_control_indices(header: Option<(usize, u64)>, st: &mut EngineState, seat: Option<Seat>) -> bool {
+    let (count, cptr) = header.unwrap_or_default();
     if st.controls_ptr == cptr && st.wanted.len() == count && st.layout_seat == seat {
         return false;
     }
@@ -957,7 +977,15 @@ impl LayoutMasks {
         masks[usize::from(target.source)] |= mask;
     }
 
+    #[cfg(test)]
     fn resolve(&self, seat: Option<Seat>) -> PadLayout {
+        self.resolve_from(seat, PadLayout::default())
+    }
+
+    /// The layout these say, `before` the last one of this seat. The game turns the mappings of sprint, jump and crouch off and on while it shows
+    /// what can be done here. On foot, an action nothing is known of now keeps its button, and all do if there is not one button for each: with the
+    /// usual layout until the next look, keys did something else for a moment. (By tckqt, after troyhayes: VODKA #5050 and #39, GPL-3.0-or-later.)
+    fn resolve_from(&self, seat: Option<Seat>, before: PadLayout) -> PadLayout {
         let foot = seat == Some(Seat::None);
         // Standard moves sprint A -> LS, crouch LS -> B and jump X -> A.
         // X is the only remaining destination for reload, even if the scene
@@ -973,7 +1001,9 @@ impl LayoutMasks {
             } else if let Some(to) = choose_pad_source(mask, from as u8) {
                 layout.set(from as u8, to);
             } else if foot && mask != 0 {
-                return PadLayout::default();
+                return before;
+            } else if foot {
+                layout.set(from as u8, before.source(from as u8));
             }
         }
         // Include literal sources too. A permutation of all 16 inputs is
@@ -981,7 +1011,7 @@ impl LayoutMasks {
         if foot {
             let destinations = (0..16).fold(0u16, |bits, from| bits | (1 << layout.source(from)));
             if destinations != u16::MAX {
-                return PadLayout::default();
+                return before;
             }
         }
         layout
@@ -989,7 +1019,7 @@ impl LayoutMasks {
 }
 
 /// Read only. The game's save and physical controller mappings stay intact.
-unsafe fn read_layout(base: u64, count: usize, cptr: u64, st: &EngineState, candidates: &[u64]) -> PadLayout {
+unsafe fn read_layout(base: u64, count: usize, cptr: u64, st: &EngineState, candidates: &[u64], before: PadLayout) -> PadLayout {
     let mut masks = LayoutMasks::default();
     for &mapping in candidates {
         let ctl = unsafe { ((mapping + 0x18) as *const u16).read_unaligned() };
@@ -999,7 +1029,7 @@ unsafe fn read_layout(base: u64, count: usize, cptr: u64, st: &EngineState, cand
             masks.include(target, mask);
         }
     }
-    masks.resolve(st.layout_seat)
+    masks.resolve_from(st.layout_seat, before)
 }
 
 struct MinigameScan {
@@ -1868,7 +1898,7 @@ mod tests {
         }
         let scan = |controls: &[[u8; CONTROL_SIZE]; 4], mappings: &[[u64; 9]; 4]| {
             let candidates = mappings.each_ref().map(|mapping| mapping.as_ptr() as u64);
-            unsafe { read_layout(base, controls.len(), controls.as_ptr() as u64, &st, &candidates) }
+            unsafe { read_layout(base, controls.len(), controls.as_ptr() as u64, &st, &candidates, PadLayout::default()) }
         };
         let standard = PadLayout::with_routes(&[(6, 10), (10, 5), (7, 6), (5, 7)]);
         assert_eq!(scan(&controls, &mappings), standard, "active chord");
@@ -1929,6 +1959,45 @@ mod tests {
             let mut actual = std::array::from_fn::<_, 16, _>(|from| layout.source(from as u8));
             actual.sort_unstable();
             assert_eq!(actual, std::array::from_fn(|i| i as u8));
+        }
+    }
+
+    #[test]
+    fn what_a_look_cannot_read_keeps_its_button_on_foot() {
+        let foot = Some(Seat::None);
+        let masks = |of: &[(usize, u16)]| {
+            let mut m = LayoutMasks::default();
+            for &(from, mask) in of {
+                m.common[from] = mask;
+            }
+            m
+        };
+        let standard = masks(&[(6, 1 << 10), (10, 1 << 5), (7, 1 << 6), (5, 1 << 7)]).resolve(foot);
+        assert_eq!([6, 10, 7, 5].map(|from| standard.source(from)), [10, 5, 6, 7]);
+        // Nothing, one action, one on several buttons, and half of a change.
+        for part in [&[][..], &[(7, 1 << 6)], &[(6, 1 << 10)], &[(6, 1 << 4 | 1 << 10)], &[(7, 1 << 7), (10, 1 << 5)]] {
+            assert_eq!(masks(part).resolve_from(foot, standard), standard, "{part:?}");
+        }
+        // One that says all is taken at once, and vehicles have only what is read.
+        let usual = masks(&[(6, 1 << 6), (10, 1 << 10), (7, 1 << 7), (5, 1 << 5)]);
+        assert_eq!(usual.resolve_from(foot, standard), PadLayout::default());
+        assert_eq!(masks(&[]).resolve_from(Some(Seat::Driver), standard), PadLayout::default());
+    }
+
+    #[test]
+    fn a_layout_is_forgotten_with_its_table_or_the_world_and_not_before() {
+        let layout = Some(PadLayout(0x10));
+        let known = || EngineState { layout_table: Some((5, 0x1000)), logged_layouts: [layout; 3], ..Default::default() };
+        for (world, header, kept) in [
+            (true, Some((5, 0x1000)), true),
+            (true, None, true),
+            (true, Some((4, 0x1000)), false),
+            (true, Some((5, 0x2000)), false),
+            (false, Some((5, 0x1000)), false),
+        ] {
+            let mut st = known();
+            st.observe_layout_table(world, header);
+            assert_eq!(st.logged_layouts[0], layout.filter(|_| kept), "{world} {header:?}");
         }
     }
 

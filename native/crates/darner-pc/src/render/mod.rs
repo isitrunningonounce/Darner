@@ -100,6 +100,7 @@ pub(crate) mod recorder;
 mod rectangles;
 pub(crate) mod reflex;
 pub(crate) mod records;
+pub(crate) mod renewed;
 pub(crate) mod resources;
 mod sampler_places;
 pub(crate) mod samplers;

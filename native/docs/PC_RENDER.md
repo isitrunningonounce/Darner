@@ -234,7 +234,13 @@ The game's code reads a few textures the card draws (the exposure, what lies und
 (word 11 of the description is `0x100`), one level and one slice; 68 at the beach. At the end of a frame in which the card wrote one, its rows
 are copied to where the title expects them, over the bus into its own memory (`Tex::in_place`, `Recorder::rows_in_place`): 9 MB and 0.38 ms a frame. Items
 of the engine's that read a level of any other texture are copied into a block of the title's when the engine asks (`copy_item`). The title reads
-either a frame or more later, without a fence.
+either a frame or more later, without a fence. The phone's photo is read by its item's pitch (`read_back.rs`, `photo_rows`): the engine took its rows to
+lie as close as their pixels, which slants a photo whose rows do not end on 256 bytes.
+
+### Programs newer than the player's pack
+
+A pack is made once by each player. Where a fix in `shaders/replace` leaves a compute program's bindings as they were, its new code is also in the
+program (`shaders/programs`, `render/renewed.rs`) and takes the place of the pack's; the pipelines of just those programs are made anew.
 
 ## The files' textures
 

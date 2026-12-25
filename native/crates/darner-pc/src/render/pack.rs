@@ -43,6 +43,8 @@ const JOINED: u8 = 2;
 struct Map {
     at: *const u8,
     len: usize,
+    /// Part of this program, not a file.
+    ours: bool,
 }
 // SAFETY: a read-only view of a file, unmapped by the last owner.
 unsafe impl Send for Map {}
@@ -70,7 +72,11 @@ impl Map {
             }
             view.Value
         };
-        Ok(Self { at: at.cast::<u8>(), len: len as usize })
+        Ok(Self { at: at.cast::<u8>(), len: len as usize, ours: false })
+    }
+
+    fn ours(code: &'static [u8]) -> Self {
+        Self { at: code.as_ptr(), len: code.len(), ours: true }
     }
 
     fn bytes(&self) -> &[u8] {
@@ -81,6 +87,9 @@ impl Map {
 
 impl Drop for Map {
     fn drop(&mut self) {
+        if self.ours {
+            return;
+        }
         // SAFETY: the view made in `of`, unmapped once.
         unsafe {
             let _ = UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: self.at.cast_mut().cast() });
@@ -192,7 +201,14 @@ impl Pack {
             if read.stage == of { Ok(Arc::new(read)) } else { Err(format!("its binding data is that of a {} program", name(read.stage))) }
         });
         let bindings = bindings.clone().map_err(|e| format!("{} program {hash:016x}: {e}", name(stage)))?;
-        Ok(Program { code: self.other(hash, stage).unwrap_or_else(|| self.code(entry)), bindings })
+        let code = self.other(hash, stage).unwrap_or_else(|| {
+            let code = self.code(entry);
+            match super::renewed::of(hash, stage, &code) {
+                Some(newer) => Code { map: Arc::new(Map::ours(newer)), at: 0, len: newer.len() },
+                None => code,
+            }
+        });
+        Ok(Program { code, bindings })
     }
 
     /// The code of a joined program: of `stage` `Mesh` under a key of [`super::joined`], of `Pixel` or `Quad` under the program's hash.
