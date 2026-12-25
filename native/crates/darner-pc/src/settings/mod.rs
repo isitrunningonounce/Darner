@@ -277,6 +277,13 @@ pub fn load(path: PathBuf) {
     *state() = Some(State { path, unread, turned_off, opts, output: None, changed: Vec::new(), applied_lod: None });
 }
 
+/// For the process that only compiles, before it opens the card: tells of the one option without which the card may not do there though it does in the
+/// game. Writes nothing.
+pub fn of_the_card(path: &Path) {
+    let text = read(path).ok().flatten().unwrap_or_default();
+    options(path, &file::File::parse(&text)).iter().filter(|o| matches!(o.def.target, Target::NvapiCvv)).for_each(tell);
+}
+
 /// What the player should know of the file.
 pub(crate) fn trouble() -> Option<String> {
     let guard = state();
@@ -995,6 +1002,24 @@ mod tests {
         for (key, text, want) in all {
             assert_eq!(meant(setting(key), text), want, "{key}={text}");
         }
+    }
+
+    /// Else a card that has such memory by NVIDIA's driver alone is refused where the pipelines are made, and every one is made in the game.
+    #[test]
+    fn who_only_compiles_hears_of_the_cards_memory_and_writes_nothing() {
+        let folder = std::env::temp_dir().join(format!("hustler-compiles-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("settings.ini");
+        for (text, on) in [("[picture]\nnvapi_cvv = on\n", true), ("nvapi_cvv = off\n", false), ("nvapi_cvv = on\n", true), ("frame_rate = 60\n", false)] {
+            std::fs::write(&path, text).unwrap();
+            of_the_card(&path);
+            assert_eq!(crate::render::cvv::asked(), on, "{text}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+        std::fs::remove_file(&path).unwrap();
+        of_the_card(&path);
+        assert!(!path.exists() && !crate::render::cvv::asked());
+        std::fs::remove_dir(&folder).unwrap();
     }
 
     #[test]

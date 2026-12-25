@@ -41,6 +41,11 @@ static ASKED: AtomicBool = AtomicBool::new(false);
 /// How heaps are made, once a card gets them this way.
 static MAKES: OnceLock<CreateHeap> = OnceLock::new();
 
+#[cfg(test)]
+pub(crate) fn asked() -> bool {
+    ASKED.load(Relaxed)
+}
+
 /// What the setting says. Before the card is chosen.
 pub(crate) fn ask(on: bool) {
     ASKED.store(on, Relaxed);
