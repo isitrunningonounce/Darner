@@ -621,8 +621,9 @@ pub(crate) struct Recorder {
     /// The engine's pipeline record of the last draw, and the program of the API object in use.
     object: usize,
     program: Option<(usize, Arc<Program>)>,
-    /// Runs of views put together in this list, with their raw views' shifts: by run and the tables' stamps.
-    runs: Map<(usize, [u64; 4]), (u32, u32)>,
+    /// Runs of views put together in this list, with their raw views' shifts: by run, the tables' stamps and the root slots
+    /// bound to them (the same tables can be bound to other root slots between draws of one list).
+    runs: Map<(usize, [u64; 4], u64), (u32, u32)>,
     /// The runs of views copied in a frame, by the slots they were copied from: most draws with other tables show the same ones.
     copies: Rows,
     /// How often textures went from under the views so far ([`Views::let_go_of`]): copies from before that may show one.
@@ -2300,7 +2301,10 @@ impl Recorder {
                 };
             }
             let stamps = [0, 1, 2, 3].map(|i| self.tables[n][i].stamp);
-            let key = (std::ptr::from_ref(run) as usize, stamps);
+            let slots = roots.tables.iter().enumerate().fold(0u64, |all, (i, &(layout, slot))| {
+                all | (if layout == 0 { 0xff } else { slot } as u64) << (8 * i)
+            });
+            let key = (std::ptr::from_ref(run) as usize, stamps, slots);
             if let Some(&known) = self.runs.get(&key) {
                 self.tally.runs_kept += 1;
                 return known;
