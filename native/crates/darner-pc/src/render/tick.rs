@@ -5,7 +5,7 @@
 //! cores of two kinds a thread that Windows leaves on the slow ones works, and still takes twice as long, so that is counted too.
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::System::SystemInformation::{GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessorNumberEx, GetCurrentThread, GetCurrentThreadId};
@@ -71,6 +71,8 @@ static BETWEEN: Sum = Sum::new();
 /// Ticks that began on one of the processor's slow cores.
 static SLOW: AtomicU64 = AtomicU64::new(0);
 static ENDED: Mutex<Option<At>> = Mutex::new(None);
+/// The last ones: when they ended, their microseconds, those of them the thread ran.
+static LAST: Mutex<[Option<(Instant, u64, u64)>; 8]> = Mutex::new([None; 8]);
 
 /// The slow cores of a processor that has two kinds, by their numbers in Windows' first group; none if all are of one kind.
 fn slow_cores() -> u64 {
@@ -123,9 +125,21 @@ pub(super) fn timed<T>(tick: impl FnOnce() -> T) -> T {
     }
     let done = tick();
     let ends = At::now();
-    TICKS.add(ends.since(&begins));
+    let (all, ran) = ends.since(&begins);
+    TICKS.add((all, ran));
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    last.rotate_right(1);
+    last[0] = Some((ends.when, all, ran));
+    drop(last);
     *ENDED.lock().unwrap_or_else(PoisonError::into_inner) = Some(ends);
     done
+}
+
+/// The longest of the last ticks that ended no longer ago than this, for a long frame's line.
+pub(super) fn longest(within: Duration) -> Option<String> {
+    let last = *LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    let (_, all, ran) = last.into_iter().flatten().filter(|(ended, ..)| ended.elapsed() <= within).max_by_key(|t| t.1)?;
+    Some(format!("the engine's thread took {:.1} ms for a tick, {:.1} of them at work", all as f64 / 1000.0, ran as f64 / 1000.0))
 }
 
 /// What was counted since the last line; none if there was no tick.
@@ -143,7 +157,6 @@ pub(super) fn line() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn a_thread_that_works_and_one_that_waits_are_told_apart() {
@@ -185,6 +198,18 @@ mod tests {
         assert_eq!(slow(&[]), 0);
         let all = cores();
         assert!(!all.is_empty() && all.len() <= 64 && slow_cores().count_ones() < all.len() as u32, "{all:?}");
+    }
+
+    /// (Ticks of other tests may be among the last eight: none of them takes so long.)
+    #[test]
+    fn the_longest_of_the_last_ticks_is_told_of() {
+        timed(|| std::thread::sleep(Duration::from_millis(130)));
+        timed(|| ());
+        let line = longest(Duration::from_secs(5)).unwrap();
+        let ms: f64 = line.split_once("took ").and_then(|l| l.1.split_once(' ')).unwrap().0.parse().unwrap();
+        assert!(ms >= 125.0 && line.ends_with(" of them at work"), "{line}");
+        std::thread::sleep(Duration::from_millis(20));
+        assert_ne!(longest(Duration::from_millis(5)), Some(line), "too long ago");
     }
 
     #[test]
