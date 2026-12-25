@@ -37,7 +37,7 @@ use super::plan::{Plan, Run, Source, StagePlan, WordsAt};
 use super::programs::{Program, Programs};
 use super::rays::Rays;
 use super::rr;
-use super::records::Says;
+use super::records::{Says, Words};
 use super::resources::{self, Name, What};
 use super::slow;
 use super::space::{Space, Wants};
@@ -1868,25 +1868,35 @@ impl Recorder {
         }
         // Made for this draw. Constants stand whole in their record.
         // SAFETY: the caller's: 32 bytes the engine wrote.
-        let constants = unsafe { Views::constants_at(record) };
+        let words = unsafe { get::<Words>(record as usize) };
+        let constants = super::records::constants_of(&words);
         let bytes = match constants {
             Some((address, size)) => Some((address, u64::from(size))),
-            // SAFETY: as above.
-            None => match unsafe { r.views.raw_view(record) } {
+            None => match r.views.raw_view_of(&words) {
                 RawView::Buffer(v) => {
                     let raw = (v.form == super::decode::Form::Raw && !v.unordered)
                         .then(|| (v.address + u64::from(v.shift), v.bytes() - u64::from(v.shift)));
                     self.last_view = Some((record, v));
                     raw
                 }
-                RawView::Other => unsafe { r.views.raw_bytes(record) },
+                RawView::Other => {
+                    // SAFETY: the caller's: a record the engine wrote.
+                    unsafe { r.views.raw_bytes(record) }
+                }
+                RawView::None => None,
             },
         };
         match bytes {
             Some((address, len)) => {
                 let address = r.space.title_address(address);
-                self.reach("a view of bytes", address, len);
-                let short = if address % 16 == 0 { r.space.short(address, len).map_or(0, short_word) } else { 0 };
+                let (short, va) = match r.space.known_bytes(address, len) {
+                    Some((va, short)) => (if short != 0 { short_word(short) } else { 0 }, va),
+                    None => {
+                        self.reach("a view of bytes", address, len);
+                        let short = if address % 16 == 0 { r.space.short(address, len).map_or(0, short_word) } else { 0 };
+                        (short, r.space.va(address))
+                    }
+                };
                 if short == 0 && constants.is_some() {
                     // SAFETY: bytes the card would read.
                     if let Some((va, short)) = unsafe { self.copy_constants(address, len as u32) } {
@@ -1894,7 +1904,7 @@ impl Recorder {
                     }
                     r.why_of("constants of a draw the programs cannot name", || format!("{len} bytes at {address:#x}"));
                 }
-                Cell { record, slot: NONE, short, va: r.space.va(address), known: true }
+                Cell { record, slot: NONE, short, va, known: true }
             }
             None => Cell { record, slot: NONE, short: 0, va: 0, known: true },
         }
