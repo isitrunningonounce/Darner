@@ -826,6 +826,8 @@
         "look.start.ray_reconstruction.label": "Ray Reconstruction (DLSS)",
         "look.start.rr_preset.about": "Ray Reconstruction'ın kullandığı model: otomatik (NVIDIA seçer) ya da transformer ön ayarları D veya E. Yalnızca Ray Reconstruction açıkken. Bir sonraki başlatmada etkili olur.",
         "look.start.rr_preset.label": "Ray Reconstruction ön ayarı",
+        "look.start.rr_raw.about": "Açık: Ray Reconstruction bir karenin her yansıma ışınını yumuşatılmadan, her birini kendi rastgele sayılarıyla ve bozuk değerler içermeyen bir görüntüyle alır. FPS düşürür. Yalnızca Ray Reconstruction açıkken ve yerel sürümde. Varsayılan kapalı. Bir sonraki başlatmada etkili olur; o başlatma bir kez birkaç saniye uzun sürer.",
+        "look.start.rr_raw.label": "Ham yansımalar (Beer RR)",
         "look.start.dlc_owned.label": "Konsolda sahip olunan eklentiler",
         "look.start.soft_views.about": "Açık: oyunun iki kez eşlediği bellek, oyunu kesmelerde donduran Windows görünümleri olarak değil, kopya olarak tutulur.",
         "look.start.soft_views.label": "Yumuşak görünümler (kesmelerde donma yok)",

@@ -60,7 +60,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     uint3 b = (uint3)round(saturate(water.rgb) * 255.0);
     uint p = b.x | (b.y << 8) | (b.z << 16);
-    float2 e = float2((float)((p >> 12) & 0xfff), (float)(p & 0xfff)) / 2047.5 - 1.0;
+    // (x in the lower 12 bits, as the dispatch that begins the rays of water reads it.)
+    float2 e = float2((float)(p & 0xfff), (float)((p >> 12) & 0xfff)) / 2047.5 - 1.0;
     float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
     float t = saturate(-n.z);
     n.x -= n.x >= 0.0 ? t : -t;
@@ -80,6 +81,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     int2 step = (hw == width && hh == height) ? int2(1, 1) : int2(2, 2);
     int2 center = (hw == width && hh == height) ? int2(id.xy) : int2(id.xy >> 1);
     float distance = water_hit_in[center].x;
+    // (What is no distance is looked for beside it, as where there was no ray.)
+    if (!isfinite(distance)) {
+        distance = 0.0;
+    }
     bool center_traced = has_owner != 0u
         ? (water_owner_in[center] != 0xffffffffu && (water_owner_in[center] & 0x20000000u) == 0u)
         : (distance != 0.0);

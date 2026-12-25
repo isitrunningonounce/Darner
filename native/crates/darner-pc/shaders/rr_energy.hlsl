@@ -109,7 +109,9 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
         && isfinite(in_scale) && in_scale > 0.0
         && isfinite(out_scale) && out_scale > 0.0
         && isfinite(s1_const) && s1_const >= 0.0
-        && isfinite(s2_const) && s2_const > 0.0;
+        && isfinite(s2_const) && s2_const > 0.0
+        // (Each may be a number and their product none, which every point would then be.)
+        && isfinite(in_scale * out_scale) && isfinite(s1_const * in_scale * exp_v) && isfinite(s2_const * in_scale * exp_v);
     float s1 = valid_params ? max(s1_const * in_scale * exp_v, 0.0) : 0.0;
     float s2 = valid_params ? max(s2_const * in_scale * exp_v, 0.0) : 0.0;
     float out_mul = valid_params ? (in_scale * out_scale) : 1.0;

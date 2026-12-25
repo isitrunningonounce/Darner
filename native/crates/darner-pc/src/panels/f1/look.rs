@@ -261,7 +261,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.upscaler", &["+dlss_preset", "upscaler_sharpening", "+sharpener"]),
             ("look.section.detail", &["+mip_bias", "+aniso", "taa", "draw_distance"]),
             ("look.section.world", &["crowd_density", "traffic_density"]),
-            ("look.section.ray_tracing", &["+ray_tracing", "+ray_reconstruction", "+rr_preset", "reflection_quality", "+hw_rt_host", "+hw_rt_positions", "+hw_rt_compact"]),
+            ("look.section.ray_tracing", &["+ray_tracing", "+ray_reconstruction", "+rr_preset", "+rr_raw", "reflection_quality", "+hw_rt_host", "+hw_rt_positions", "+hw_rt_compact"]),
         ],
     ),
     (
@@ -3503,6 +3503,9 @@ fn view(s: &State) -> View {
             }
             if o.key == "ray_reconstruction" {
                 notes.push(format!("\t{}", crate::render::rr::status()));
+            }
+            if o.key == "rr_raw" {
+                notes.push(format!("\t{}", crate::render::rr::raw_status()));
             }
             if o.key == "native_mouse" && !mouse::live_enabled() {
                 notes.push(t("look.native_mouse.needs_mnk").to_owned());

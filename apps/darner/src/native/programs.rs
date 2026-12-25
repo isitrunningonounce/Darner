@@ -30,3 +30,18 @@ pub(super) fn make(task: &Task) -> Result<()> {
     let _ = std::fs::write(task.made.join(MISSING), text);
     Ok(())
 }
+
+/// The step that makes `render.raw.pack`: the raw forms of the few programs that have one ([`darner_pack::has_raw`]).
+pub(super) fn make_raw(task: &Task) -> Result<()> {
+    let card = task.card.parse().map_err(|()| anyhow!("no kind of card to make programs for: `{}`", task.card))?;
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(1).max(1);
+    let containers = darner_pack::of_game_raw(task.game.parent().context("the game's folder")?, threads).context("reading the game's shaders")?;
+    let went = darner_pack::make_raw(&containers, card, task.work, task.out, threads, &|_| Ok(()), task.tell).map_err(|why| anyhow!(why))?;
+    for m in &went.missing {
+        println!("native         no raw form of {:016x}: {}", m.hash, m.why);
+    }
+    let made: usize = went.made.iter().sum();
+    ensure!(made > 0, "none of the {} programs with a raw form could be converted", containers.len());
+    println!("native         {made} programs for raw reflections made for {card}");
+    Ok(())
+}

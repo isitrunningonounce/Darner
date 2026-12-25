@@ -829,6 +829,8 @@
         "look.start.ray_reconstruction.label": "光线重建 (DLSS)",
         "look.start.rr_preset.about": "光线重建使用的模型：自动（由 NVIDIA 选择），或 Transformer 预设 D、E。仅在开启光线重建时有效。下次启动时生效。",
         "look.start.rr_preset.label": "光线重建预设",
+        "look.start.rr_raw.about": "开启：光线重建会获得每帧所有未经平滑的反射光线，每条光线使用各自的随机数，并获得不含错误数值的画面。会降低帧率。仅在开启光线重建时有效，且仅限原生版本。默认关闭。下次启动时生效，该次启动会多花几秒钟。",
+        "look.start.rr_raw.label": "原始反射 (Beer RR)",
         "look.start.dlc_owned.label": "已拥有的主机追加内容",
         "look.start.soft_views.about": "开：游戏映射两次的内存以副本保存，而不是以 Windows 视图保存（后者曾在切镜头时让游戏卡死）。",
         "look.start.soft_views.label": "软视图（切镜头不卡死）",

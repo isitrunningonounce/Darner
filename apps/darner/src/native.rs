@@ -5,6 +5,7 @@
 //!
 //! - `darner_native.dll`, `darner-native.exe` and Microsoft's `D3D12\D3D12Core.dll` are carried and written there ([`parts`]);
 //! - `render.pack` is made there once from the game's files ([`making`]);
+//! - `render.raw.pack` is made there for players who want raw reflections (`rr_raw`), beside the other, which stays as it is ([`raw`]);
 //! - `render.pipelines`, the list of the engine's pipelines, is no part of the game's files: only the game having run says it. `darner.exe` carries one,
 //!   and it is joined with what the engine created here ([`making::list`]), so a first start has everything made before play ([`prepare`]). A build
 //!   without that list does without: before play only what needs none is made, and the rest once the first session is over;
@@ -130,6 +131,11 @@ fn threads(asked: Option<&str>) -> usize {
 /// Whether the native program will ask NVIDIA's driver for memory of the card the processor writes (`nvapi_cvv`): as it reads its environment, then the
 /// settings.
 fn cvv(asked: Option<&str>, kept: Option<&str>) -> bool {
+    is_on(asked, kept)
+}
+
+/// A switch as the native program reads it: the environment, then what is kept; off if neither says anything.
+fn is_on(asked: Option<&str>, kept: Option<&str>) -> bool {
     let chosen = |text: Option<&str>| match text?.trim().to_ascii_lowercase().as_str() {
         "on" | "1" => Some(true),
         "off" | "0" => Some(false),
@@ -177,6 +183,17 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
             Next::On => {}
             Next::Skip => return Ok(Start::Classic(Some("the files were not made to the end; the next start goes on there".into()))),
             Next::Quit => return Ok(Start::Over),
+        }
+        let kept = |key: &str| crate::run::settings_file(game).as_deref().and_then(|s| darner_hle::settings::menu_value(s, key));
+        if ["ray_reconstruction", "rr_raw"].iter().zip(["DARNER_RR", "DARNER_RR_RAW"]).all(|(key, var)| is_on(std::env::var(var).ok().as_deref(), kept(key).as_deref()))
+            && making::wants_raw(folder, &made_for)
+        {
+            // (The game goes without them.)
+            raw(game, folder, &made_for).unwrap_or_else(|why| {
+                println!("native         no raw reflections: {why:#}");
+                // (One for another card or game would be taken for them.)
+                making::forget_raw(folder);
+            });
         }
         let made = Command::new(folder.join(parts::MAKER))
             .arg("pc-program")
@@ -347,6 +364,22 @@ fn make(game: &Path, folder: &Path, build: &str, job: &prepare::Job) -> Result<N
     })
 }
 
+/// Has the raw forms of the programs behind the reflections made, in a process of its own: what the converter is told of the card counts for all of a
+/// process, and a classic start may follow in this one. (Some seconds, without a window.)
+fn raw(game: &Path, folder: &Path, build: &str) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    println!("native         made from the game's files now: the programs for raw reflections");
+    let mut other = Command::new(std::env::current_exe()?);
+    let ended = other.arg("native-raw").args([game, folder]).arg(build).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).output()?;
+    let said = String::from_utf8_lossy(&ended.stdout);
+    said.lines().filter(|line| line.starts_with("native ")).for_each(|line| println!("{line}"));
+    if !ended.status.success() {
+        bail!("{}", said.lines().find_map(|line| line.strip_prefix(preload_ui::FAILED)).unwrap_or("its process ended early"));
+    }
+    Ok(())
+}
+
 /// Whether the program is running: Windows lets nobody write a file that is.
 fn runs(program: &Path) -> bool {
     const SHARING_VIOLATION: i32 = 32;
@@ -367,6 +400,7 @@ pub(crate) fn helper() -> Option<i32> {
             Ok(0)
         }
         ("native-make", [game, folder, build]) => making::all(game, folder, &build.to_string_lossy(), &making::STEPS).map(|()| 0),
+        ("native-raw", [game, folder, build]) => making::raw(game, folder, &build.to_string_lossy()).map(|()| 0),
         ("native-prepare", job) => prepare::Job::read(job).and_then(|job| job.before_play()),
         ("native-later", job) => prepare::Job::read(job).and_then(|job| job.behind_the_game()),
         _ => return None,

@@ -862,6 +862,8 @@
         "look.start.ray_reconstruction.label": "Ray Reconstruction (DLSS)",
         "look.start.rr_preset.about": "The model Ray Reconstruction uses: auto (NVIDIA picks; recommended), or the transformer presets D or E. E can leave trails behind moving cars. Only with Ray Reconstruction on. Takes effect at the next start.",
         "look.start.rr_preset.label": "Ray Reconstruction preset",
+        "look.start.rr_raw.about": "On: Ray Reconstruction gets every reflection ray of a frame, unsmoothed, each with random numbers of its own, and a picture without broken values. It costs FPS. Only with Ray Reconstruction on, and only in the native version. Default off. Takes effect at the next start, which takes some seconds longer once.",
+        "look.start.rr_raw.label": "Raw reflections (Beer RR)",
         "look.start.dlc_owned.label": "Console add-ons owned",
         "look.start.soft_views.about": "On: memory the game maps twice is kept as copies, not as Windows views, which froze the game at cuts.",
         "look.start.soft_views.label": "Soft views (no cut freezes)",

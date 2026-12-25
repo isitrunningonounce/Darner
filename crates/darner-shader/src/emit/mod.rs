@@ -132,6 +132,7 @@ pub use lower::{with_rooted, with_tables,
     host_amd, host_float_bits, host_nvidia, host_ray_queries, host_uses_wave32, set_host_amd, set_host_max_wave,
     set_host_nvidia, set_host_ray_queries,
 };
+pub use lower::raw_rays::{has_raw_rays, with_raw_rays};
 pub use lower::reflection_color::raw_reflection_for;
 pub use rect::rect_list_gs;
 pub use shader::{

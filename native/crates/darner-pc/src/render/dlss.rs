@@ -550,8 +550,8 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
     let reset = unsafe { field::<u8>(desc, 0x198) } != 0;
     let mut all = held(&CONTEXTS);
     let asked = all.as_mut().and_then(|all| all.get_mut(&name)).ok_or("the engine did not begin with it")?;
-    // (Nought where the engine has no such mask.)
-    let masks = if asked.fsr.is_some() { [0xD8, 0x108].map(|offset| renderer.textures.get(at(offset))) } else { [None, None] };
+    // (Nought where the engine has no such mask. Ray Reconstruction takes the first, for raw reflections.)
+    let masks = if asked.fsr.is_some() || (rr::on() && rr::raw()) { [0xD8, 0x108].map(|offset| renderer.textures.get(at(offset))) } else { [None, None] };
     let auto_exposure = asked.flags & AUTO_EXPOSURE != 0 || exposure.is_none();
     let fits = |f: &Feature, model: u32| f.model == model && f.output == output && render[0] <= f.render[0] && render[1] <= f.render[1] && (f.auto_exposure || !auto_exposure);
     if !asked.feature.as_ref().is_some_and(|f| fits(f, MODEL.load(Relaxed))) {
@@ -620,9 +620,9 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
         }
         let most = [asked.most[0].max(render[0]), asked.most[1].max(render[1])];
         // What both of its kinds are told; the answer of the library.
-        let make = |f: &Feature, fresh: bool| {
+        let make = |f: &Feature, fresh: bool, picture: &ID3D12Resource| {
             let map = Map(f.params as *mut Params);
-            map.resource(c"Color", color.resource.as_raw());
+            map.resource(c"Color", picture.as_raw());
             map.resource(c"Output", between.as_ref().unwrap_or(&out.resource).as_raw());
             map.resource(c"Depth", depth.resource.as_raw());
             map.resource(c"MotionVectors", vectors.resource.as_raw());
@@ -672,7 +672,9 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                     let (of_world, projection) = (found.view.of_world(), found.view.projection);
                     map.pointer(c"WorldToViewMatrix", of_world.as_ptr().cast());
                     map.pointer(c"ViewToClipMatrix", projection.as_ptr().cast());
-                    make(f, asked.last != Some(true))
+                    let clean = if hdr && rr::raw() { rr::light(&renderer.device, list, &color, masks[0].as_deref(), render) } else { None };
+                    map.resource(c"DLSS.Input.Bias.Current.Color.Mask", clean.as_ref().map_or(std::ptr::null_mut(), |c| c[1].as_raw()));
+                    make(f, asked.last != Some(true), clean.as_ref().map_or(&color.resource, |c| &c[0]))
                 })();
                 match made {
                     Ok(()) => {
@@ -699,7 +701,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                     }
                 }
             }
-            let done = make(asked.feature.as_ref().ok_or("it is not made")?, asked.last != Some(false));
+            let done = make(asked.feature.as_ref().ok_or("it is not made")?, asked.last != Some(false), &color.resource);
             asked.last = done.is_ok().then_some(false);
             done
         })();

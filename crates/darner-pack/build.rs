@@ -23,6 +23,19 @@ fn dxc() -> PathBuf {
     dxc_path::on_path(&name, &path, Some(ext.as_str()), Path::is_file).unwrap_or_else(|| name.into())
 }
 
+/// Of the program that says which pixels get a ray of the reflections, for its raw form (from VODKA, whose raw reflections are by Beer; GPL-3.0-or-later):
+/// how likely one is stands against a pattern that moves with the frames, and in the raw form only what is certain gets one.
+const RAW: (&str, &str, &str) = ("f0c91b4d2578f5bf.compute", "return max(t2, t1) > ign;", "return max(t2, t1) >= 1.0f;");
+
+/// The forms a source of ours is compiled in.
+struct Job<'a> {
+    name: String,
+    from: &'a Path,
+    /// Its views at registers.
+    tabled: bool,
+    raw: bool,
+}
+
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
@@ -38,13 +51,16 @@ fn main() {
         .collect();
     sources.sort();
     // Each as it is, and those with a `.tabled` file with their views at registers too.
-    let mut jobs: Vec<(String, &Path, bool)> = sources.iter().map(|(name, from)| (name.clone(), &**from, false)).collect();
-    jobs.extend(sources.iter().filter(|(name, _)| root.join(format!("{name}.tabled")).is_file()).map(|(name, from)| (format!("{name}.tabled"), &**from, true)));
+    let mut jobs: Vec<Job> = sources.iter().map(|(name, from)| Job { name: name.clone(), from, tabled: false, raw: false }).collect();
+    jobs.extend(sources.iter().filter(|(name, _)| root.join(format!("{name}.tabled")).is_file()).map(|(name, from)| Job { name: format!("{name}.tabled"), from, tabled: true, raw: false }));
+    let raw: Vec<Job> = jobs.iter().filter(|j| j.name.starts_with(RAW.0)).map(|j| Job { name: format!("{}.raw", j.name), raw: true, ..*j }).collect();
+    assert!(!raw.is_empty(), "{} is not there for its raw form", RAW.0);
+    jobs.extend(raw);
     let (next, failed) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
     std::thread::scope(|s| {
         for _ in 0..4 {
             s.spawn(|| {
-                while let Some((name, from, tabled)) = jobs.get(next.fetch_add(1, Relaxed)) {
+                while let Some(Job { name, from, tabled, raw }) = jobs.get(next.fetch_add(1, Relaxed)) {
                     let profile = match name.split('.').nth(1).expect("two parts") {
                         "compute" => "cs_6_6",
                         "pixel" => "ps_6_6",
@@ -56,6 +72,12 @@ fn main() {
                     // (What Darner's ray programs count for its log: nobody binds a place for that here.)
                     let text = std::fs::read_to_string(from).expect("a source");
                     let kept: String = text.lines().filter(|l| !l.trim_start().starts_with("rt_counts.") && !l.contains("rt_counts : register(u252")).map(|l| l.to_owned() + "\n").collect();
+                    let kept = if *raw {
+                        assert_eq!(kept.matches(RAW.1).count(), 1, "{name}: the place of its raw form");
+                        kept.replace(RAW.1, RAW.2)
+                    } else {
+                        kept
+                    };
                     let source = out.join(format!("{name}.hlsl"));
                     std::fs::write(&source, kept).expect("a source without its counts");
                     let run = Command::new(&dxc)
@@ -90,8 +112,13 @@ fn main() {
             let at = root.join(format!("{name}.{kind}"));
             if at.is_file() { format!("Some(include_str!({at:?}))") } else { "None".to_owned() }
         };
+        let raw = |form: &str| match name == RAW.0 && out.join(format!("{name}{form}.dxil")).is_file() {
+            true => format!("Some(include_bytes!({:?}))", out.join(format!("{name}{form}.dxil"))),
+            false => "None".to_owned(),
+        };
+        let raw = format!("[{}, {}]", raw(".raw"), raw(".tabled.raw"));
         let code = out.join(format!("{name}.dxil"));
-        list += &format!("Ours {{ hash: 0x{hash}, stage: {stage:?}, code: include_bytes!({code:?}), views: {}, interface: {}, tabled: {tabled}, registers: {} }},\n", text("views"), text("interface"), text("tabled"));
+        list += &format!("Ours {{ hash: 0x{hash}, stage: {stage:?}, code: include_bytes!({code:?}), views: {}, interface: {}, tabled: {tabled}, raw: {raw}, registers: {} }},\n", text("views"), text("interface"), text("tabled"));
     }
     list += "];\n";
     std::fs::write(out.join("ours.rs"), list).expect("the list of our programs");

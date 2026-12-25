@@ -142,6 +142,13 @@ pub struct Pack {
     programs: Vec<Entry>,
     /// See [`Self::with_others`].
     others: Option<PathBuf>,
+    /// See [`Self::with_raw`].
+    raw: Option<Box<Pack>>,
+}
+
+/// What program `hash` is called in its raw form. (Its own inverse.)
+pub(super) fn raw_of(hash: u64) -> u64 {
+    hash ^ 0x7261_775f_7261_7973
 }
 
 impl Pack {
@@ -162,7 +169,32 @@ impl Pack {
     pub fn open(path: &Path) -> Result<Self, String> {
         let map = Map::of(path)?;
         let programs = index(map.bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(Self { map: Arc::new(map), programs, others: None })
+        Ok(Self { map: Arc::new(map), programs, others: None, raw: None })
+    }
+
+    /// With the programs of `file` as the raw forms of its own ([`raw_of`]), if it is there: `darner.exe` makes one for players who want raw
+    /// reflections. Without them it is the same pack.
+    pub(crate) fn with_raw(self, file: &Path) -> Self {
+        if !file.is_file() {
+            return self;
+        }
+        match Self::open(file) {
+            Ok(raw) => Self { raw: Some(Box::new(raw)), ..self },
+            Err(why) => {
+                tracing::warn!("PC renderer: no raw reflections: {why}");
+                self
+            }
+        }
+    }
+
+    /// Whether program `hash` of `stage` has a raw form.
+    pub(super) fn has_raw(&self, hash: u64, stage: Stage) -> bool {
+        self.raw.as_ref().is_some_and(|raw| raw.has(hash, stage))
+    }
+
+    /// Whether any has.
+    pub(crate) fn any_raw(&self) -> bool {
+        self.raw.as_ref().is_some_and(|raw| !raw.programs.is_empty())
     }
 
     /// Programs of a folder run in the place of the pack's, for tests: the code of `<hash>.<stage>.dxil`, with the bindings of the one it
@@ -194,6 +226,9 @@ impl Pack {
 
     /// [`Self::find`] with the reason.
     pub fn program(&self, hash: u64, stage: Stage) -> Result<Program, String> {
+        if let Some(raw) = self.raw.as_ref().filter(|raw| raw.has(raw_of(hash), stage)) {
+            return raw.program(raw_of(hash), stage);
+        }
         let entry = self.entry((hash, stage, USUAL)).ok_or_else(|| format!("no finished {} program {hash:016x} in the pack", name(stage)))?;
         let bindings = entry.read.get_or_init(|| {
             let read = Bindings::read(&self.map.bytes()[entry.at..entry.at + entry.bindings])?;
@@ -281,7 +316,7 @@ fn index(file: &[u8]) -> Result<Vec<Entry>, String> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::super::bindings::tests::{Data, MESH, PIXEL, VERTEX};
+    use super::super::bindings::tests::{COMPUTE, Data, MESH, PIXEL, VERTEX};
     use super::*;
 
     /// The pack of this PC, for the tests that go through all of it (another one: `HUSTLER_TEST_PACK=<file>`).
@@ -369,6 +404,27 @@ pub(crate) mod tests {
         assert_eq!(&pack.find(7, Stage::Pixel).unwrap().code[..], b"the pixel one");
         drop((quad, pack));
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_raw_form_stands_beside_the_usual_one() {
+        const OF: u64 = 0x11;
+        const ALONE: u64 = 0x22;
+        let one = |hash: u64, code: &[u8]| (hash, 3u8, USUAL, Data::of(COMPUTE).written(), code.to_vec());
+        let file = std::env::temp_dir().join(format!("hustler-raw-{}.pack", std::process::id()));
+        std::fs::write(&file, written(&[one(OF, b"raw")])).unwrap();
+        let both = pack("raw", &[one(OF, b"usual"), one(ALONE, b"alone")]).with_raw(&file);
+        let code = |hash| both.program(hash, Stage::Compute).map(|p| p.code.to_vec());
+        assert_eq!([code(OF), code(raw_of(OF)), code(ALONE)], [Ok(b"usual".to_vec()), Ok(b"raw".to_vec()), Ok(b"alone".to_vec())]);
+        assert!(code(raw_of(ALONE)).is_err());
+        assert!(both.any_raw() && both.has_raw(OF, Stage::Compute) && !both.has_raw(ALONE, Stage::Compute) && !both.has_raw(OF, Stage::Pixel));
+        // (What is not there, or no pack, changes nothing.)
+        assert!(!pack("raw-none", &[one(OF, b"usual")]).with_raw(Path::new(r"C:\there is no such pack")).any_raw());
+        // (A mapped file cannot be written.)
+        drop(both);
+        std::fs::write(&file, [1; 64]).unwrap();
+        assert!(!pack("raw-broken", &[one(OF, b"usual")]).with_raw(&file).any_raw());
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

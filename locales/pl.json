@@ -825,6 +825,8 @@
         "look.start.ray_reconstruction.label": "Ray Reconstruction (DLSS)",
         "look.start.rr_preset.about": "Model używany przez Ray Reconstruction: auto (wybiera NVIDIA) albo presety transformer D lub E. Tylko z włączonym Ray Reconstruction. Działa od następnego uruchomienia.",
         "look.start.rr_preset.label": "Preset Ray Reconstruction",
+        "look.start.rr_raw.about": "Wł.: Ray Reconstruction dostaje każdy promień odbicia z klatki bez wygładzania, każdy z własnymi liczbami losowymi, oraz obraz bez błędnych wartości. Kosztuje FPS. Tylko z włączonym Ray Reconstruction i tylko w wersji natywnej. Domyślnie wył. Działa od następnego uruchomienia, które raz potrwa kilka sekund dłużej.",
+        "look.start.rr_raw.label": "Surowe odbicia (Beer RR)",
         "look.start.dlc_owned.label": "Posiadane dodatki z konsoli",
         "look.start.soft_views.about": "Wł.: pamięć, którą gra mapuje dwa razy, jest trzymana jako kopie, a nie widoki Windows, które zamrażały grę przy cięciach.",
         "look.start.soft_views.label": "Miękkie widoki (bez zamrożeń przy cięciach)",

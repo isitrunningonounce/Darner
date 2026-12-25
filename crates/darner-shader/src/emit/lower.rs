@@ -40,6 +40,9 @@ pub(super) mod tables;
 pub(super) mod reflection_color;
 #[path = "lower/glass_smudge.rs"]
 mod glass_smudge;
+/// The raw forms of the programs that begin and leave out rays, a child module likewise.
+#[path = "lower/raw_rays.rs"]
+pub(super) mod raw_rays;
 #[cfg(test)]
 #[path = "fastfp_tests.rs"]
 mod fastfp_tests;
@@ -815,6 +818,10 @@ struct Lower<'a> {
     sample_cycle: Option<super::SampleCycle>,
     ray_numbers: Option<super::RayPass>,
     glass_smudge: Option<glass_smudge::Plan>,
+    /// What of the program gets its raw form ([`raw_rays`]).
+    raw: raw_rays::Raw,
+    /// While it is there, what is written to registers goes here instead ([`raw_rays`]).
+    taken: Option<Vec<V>>,
     /// The console lane (0..63) of this thread, made in the entry block.
     clane: Option<V>,
     /// The first exchange dword of this thread's console wave ([`Self::exchange_pair`]).
@@ -3552,6 +3559,8 @@ impl<'a> Lower<'a> {
             sample_cycle: None,
             ray_numbers: None,
             glass_smudge: None,
+            raw: raw_rays::Raw::of_now(),
+            taken: None,
             gone_slot,
             gone_own: None,
             span: None,
@@ -4286,6 +4295,7 @@ impl<'a> Lower<'a> {
         {
             return Err(unsupported(0, "a join made after the joins were filled"));
         }
+        self.raw.whole()?;
         if LANE_PAIRS.get() {
             self.s.pair_lanes(MEETING_MODE).map_err(|w| unsupported(0, w))?;
         }
@@ -6800,6 +6810,10 @@ impl<'a> Lower<'a> {
 
     /// [`Self::write`] of a dword already placed (SDWA applied).
     fn write_placed(&mut self, inst: &Inst, reg: Reg, x: V, guard: Option<V>) {
+        if let Some(taken) = &mut self.taken {
+            taken.push(x);
+            return;
+        }
         let Some(new) = inst.write(reg) else { return };
         // (the register's old value is the register's, not what the scalars made)
         let free = std::mem::replace(&mut self.free_on, false);
@@ -12186,6 +12200,7 @@ impl<'a> Lower<'a> {
                     }
                     _ => r,
                 };
+                let r = self.raw_number(inst, r)?;
                 float(self, r)
             }
             "v_fma_mix_f32" | "v_fma_mixlo_f16" | "v_fma_mixhi_f16" => {
@@ -14132,6 +14147,7 @@ impl<'a> Lower<'a> {
         } else {
             r
         };
+        let r = self.raw_kept(inst, r)?;
         self.lane_bits_for(inst, r);
         Ok(())
     }

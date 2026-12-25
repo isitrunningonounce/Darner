@@ -61,6 +61,8 @@ pub enum Target {
     DlssPreset,
     /// Ray Reconstruction's (4 D, 5 E); not chosen: the library's own choice.
     RrPreset,
+    /// The raw forms of the programs behind the reflections, for Ray Reconstruction: 0 off, 1 on.
+    RrRaw,
     /// The player's own build of FSR 4's upscaler in the place of AMD's: 0 off, 1 on.
     Fsr4Int8,
     /// DLSS 5 neural rendering on the finished picture
@@ -170,6 +172,7 @@ impl Target {
             Target::RayReconstruction | Target::Fsr4Int8 => Some("off"),
             Target::DlssPreset => Some("m, k at native"),
             Target::RrPreset => Some("auto"),
+            Target::RrRaw => Some("off"),
             Target::NeuralRendering => Some("off"),
             Target::NeuralRenderingScale => Some("100%"),
             Target::Sharpener => Some("rcas"),
@@ -215,6 +218,7 @@ impl Target {
             | Target::RayReconstruction
             | Target::DlssPreset
             | Target::RrPreset
+            | Target::RrRaw
             | Target::Fsr4Int8
             | Target::NeuralRendering
             | Target::NeuralRenderingScale
@@ -779,6 +783,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("d", 4.0), c("e", 5.0)],
         when: When::Now,
         env: Some("DARNER_RR_PRESET"),
+    },
+    Setting {
+        key: "rr_raw",
+        page: Page::Picture,
+        label: "Raw reflections (Beer RR)",
+        about: "Ray Reconstruction gets every reflection ray of a frame as it is, each with random numbers of its own. Costs frames.",
+        target: Target::RrRaw,
+        choices: SWITCH,
+        when: When::Start("its programs are made before the game begins"),
+        env: Some("DARNER_RR_RAW"),
     },
     Setting {
         key: "dlss_preset",

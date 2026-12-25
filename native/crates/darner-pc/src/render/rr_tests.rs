@@ -134,7 +134,7 @@ fn what_was_told_becomes_the_guides_of_the_picture_it_fits() {
 
     // Up (0, 0, 1 is the middle of both numbers; red: how smooth), a sky in the first row, one ray that hit something.
     fill(&gpu, &colour, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |_, y| if y == 0 { 0 } else { 0xff00_00ff });
-    fill(&gpu, &facing, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |_, y| if y == 0 { 0 } else { (0x800 << 12 | 0x800) << 8 | 0x40 });
+    fill(&gpu, &facing, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |_, y| if y == 0 { 0 } else { (0x800 << 12 | if y == 12 { 0xfff } else { 0x800 }) << 8 | 0x40 });
     fill(&gpu, &head_on, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |_, y| if y == 0 { 0 } else { 0xff80_8080 });
     fill(&gpu, &far, DXGI_FORMAT_R16G16_FLOAT, 4, |x, y| if (x, y) == (20, 10) { 0x4900 } else { 0 });
     fill(&gpu, &whose, DXGI_FORMAT_R32_UINT, 4, |x, _| if x < 8 { 0x2000_0000 } else { 0 });
@@ -163,6 +163,8 @@ fn what_was_told_becomes_the_guides_of_the_picture_it_fits() {
     assert!(near(&colours(5, 0), &[0.5, 0.5, 0.5, 1.0]) && near(&mirrors(5, 0), &[0.0, 0.0, 0.0, 1.0]) && near(&faces(5, 0), &[0.0; 4]) && hits(5, 0)[0] > 65000.0);
     assert!(near(&colours(5, 5), &[1.0, 0.0, 0.0, 1.0]), "{:?}", colours(5, 5));
     assert!(near(&faces(5, 5), &[0.0, 0.0, 1.0, 1.0 - 64.0 / 255.0]), "{:?}", faces(5, 5));
+    // (All of the lower number is along x.)
+    assert!(near(&faces(5, 12), &[1.0, 0.0, 0.0, 1.0 - 64.0 / 255.0]), "{:?}", faces(5, 12));
     let m = mirrors(5, 5);
     assert!(m[0] > 0.0 && m[0] < 1.0 && m[0] == m[1] && m[1] == m[2], "{m:?}");
     // The hit itself, what lies beside it, and what nobody traced.
@@ -241,6 +243,10 @@ fn mirrored_light_is_as_bright_as_the_engine_makes_it() {
         assert!(mean > 1.0 && mean < 0.6 * plain, "{mean} of {plain}");
         assert!(bright(spots(8, 8)) < 32.0 && bright(spots(8, 8)) > bright(spots(9, 9)), "{} beside {}", bright(spots(8, 8)), bright(spots(9, 9)));
     }
+    // Scales that are numbers and whose product is none: all of it is the engine's.
+    fill(&gpu, &exposure, DXGI_FORMAT_R32_FLOAT, 4, |_, _| f32::MAX.to_bits());
+    let none = run(&|_, _| grey(2), at);
+    assert!((0..SIZE[1]).all(|y| (0..SIZE[0]).all(|x| none(x, y) == 7)));
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
 
@@ -384,7 +390,8 @@ fn glass_has_guides_of_its_own() {
         [first.to_le_bytes(), near.to_le_bytes()].concat()
     });
     fill(&gpu, &depth, DXGI_FORMAT_R32_TYPELESS, 4, |_, _| 0.01f32.to_bits());
-    fill(&gpu, &far, DXGI_FORMAT_R16G16_FLOAT, 4, |x, _| [0, 0x4900, 0x4900, 0xbc00, 0x4900][at(x) as usize]);
+    // (And what is no number, in the last rows.)
+    fill(&gpu, &far, DXGI_FORMAT_R16G16_FLOAT, 4, |x, y| if y >= 9 { 0x7e00 } else { [0, 0x4900, 0x4900, 0xbc00, 0x4900][at(x) as usize] });
     fill(&gpu, &whose, DXGI_FORMAT_R32_UINT, 4, |x, _| if at(x) == 4 { 0xa000_0000 } else { 0x8000_0000 });
     let guides = plain_guides(&gpu);
     let reflector = texture(&gpu.device, SIZE, glass::DEPTH).unwrap();
@@ -405,6 +412,7 @@ fn glass_has_guides_of_its_own() {
     assert!(m > 0.01 && m < 0.2 && c > 0.3 && c < 0.8, "{m} {c}");
     // Far away; and what the engine left out takes its neighbour's.
     assert_eq!([hits(9, 5)[0], hits(13, 5)[0], hits(16, 5)[0]], [10.0, 65504.0, 65504.0]);
+    assert_eq!(hits(9, 13), [0.0]);
     let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, (PITCH * SIZE[1]).into(), D3D12_RESOURCE_FLAG_NONE);
     gpu.copy_rows(&reflector, &buffer, glass::DEPTH, SIZE, PITCH, false);
     let rows = gpu.read_buffer(&buffer, 0, PITCH.into());
@@ -489,6 +497,58 @@ fn mirrored_things_move_as_they_do_behind_the_mirror() {
 }
 
 #[test]
+fn the_picture_is_cleaned_and_a_lone_spark_is_not_kept() {
+    let Some(gpu) = Gpu::get() else { return };
+    let all = Textures::new(&gpu.device).unwrap();
+    let (picture, mask) = (made(&all, 0x100, SIZE, 10, 5), made(&all, 0x200, SIZE, 61, 5));
+    // A dark picture with a spark at (4, 4), light that is no light at (10, 4) on, and a bright patch from (20, 0) on.
+    const ONE: u16 = 0x3c00;
+    const SPARK: u16 = 0x5000;
+    const NONE: u16 = 0x7e00;
+    const ENDLESS: u16 = 0x7c00;
+    const LESS: u16 = 0xc000;
+    fill_wide(&gpu, &picture.resource, DXGI_FORMAT_R16G16B16A16_FLOAT, |x, y| {
+        let v = match (x, y) {
+            (4, 4) => SPARK,
+            (10, 4) => NONE,
+            (12, 4) => ENDLESS,
+            (14, 4) => LESS,
+            (20.., _) => SPARK,
+            _ => ONE,
+        };
+        halves([v, v, v, 0])
+    });
+    fill(&gpu, &mask, DXGI_FORMAT_R8_UNORM, 1, |x, _| if x == 7 { 255 } else { 0 });
+    let run = |mask: Option<&Tex>| {
+        let mut out = None;
+        gpu.run(|l| out = super::light(&gpu.device, l, &picture, mask, SIZE));
+        let [clean, trust] = out.unwrap();
+        let clean = numbers(&gpu, &clean, light::FORMATS[0], 8);
+        let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, (PITCH * SIZE[1]).into(), D3D12_RESOURCE_FLAG_NONE);
+        gpu.copy_rows(&trust, &buffer, light::FORMATS[1], SIZE, PITCH, false);
+        let rows = gpu.read_buffer(&buffer, 0, (PITCH * SIZE[1]).into());
+        (clean, move |x: u32, y: u32| rows[(y * PITCH + x) as usize])
+    };
+    let (clean, trust) = run(None);
+    assert_eq!([4, 10, 12, 14, 25].map(|x| clean(x, 4)[0]), [32.0, 0.0, 0.0, 0.0, 32.0]);
+    // (All of it, and no more than the most.)
+    assert_eq!(trust(4, 4), 217);
+    assert_eq!([trust(3, 4), trust(10, 4), trust(12, 4), trust(25, 4)], [0; 4]);
+    // The engine's own mask goes before.
+    let (_, trust) = run(Some(&mask));
+    assert_eq!([trust(4, 4), trust(7, 4)], [0, 255]);
+    assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
+}
+
+#[test]
+fn the_menu_says_what_becomes_of_raw_reflections() {
+    assert_eq!(raw_said(false, true, true), "Raw reflections are off");
+    assert_eq!(raw_said(true, true, true), "Raw reflections: on");
+    assert!(raw_said(true, true, false).contains("Ray Reconstruction does not make the pictures"));
+    assert!(raw_said(true, false, true).contains("not there"));
+}
+
+#[test]
 fn water_has_guides_of_its_own() {
     let Some(gpu) = Gpu::get() else { return };
     let all = Textures::new(&gpu.device).unwrap();
@@ -509,10 +569,11 @@ fn water_has_guides_of_its_own() {
 
     // Columns: none, water under the surface, water whose ray went 10, one that left the scene, one the engine left out beside that.
     let at = |x: u32| if x < 20 { x as usize / 4 } else { 0 };
-    fill(&gpu, &surface, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |x, _| if at(x) == 0 { 0 } else { 8 << 24 | 0x800 << 12 | 0x800 });
+    fill(&gpu, &surface, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |x, y| if at(x) == 0 { 0 } else { 8 << 24 | 0x800 << 12 | if y == 12 { 0xfff } else { 0x800 } });
     fill(&gpu, &deep, DXGI_FORMAT_R32_FLOAT, 4, |x, _| [0f32, 0.005, 0.02, 0.02, 0.02][at(x)].to_bits());
     fill(&gpu, &depth, DXGI_FORMAT_R32_TYPELESS, 4, |_, _| 0.01f32.to_bits());
-    fill(&gpu, &far, DXGI_FORMAT_R16G16_FLOAT, 4, |x, _| [0, 0x4900, 0x4900, 0xbc00, 0x4900][at(x)]);
+    // (And what is endless, in the last rows.)
+    fill(&gpu, &far, DXGI_FORMAT_R16G16_FLOAT, 4, |x, y| if y >= 9 { 0x7c00 } else { [0, 0x4900, 0x4900, 0xbc00, 0x4900][at(x)] });
     fill(&gpu, &whose, DXGI_FORMAT_R32_UINT, 4, |x, _| if at(x) == 4 { 0xa000_0000 } else { 0x8000_0000 });
     let guides = plain_guides(&gpu);
     gpu.run(|l| {
@@ -527,8 +588,12 @@ fn water_has_guides_of_its_own() {
     }
     let (f, m) = (faces(9, 5), mirrors(9, 5)[0]);
     assert!(f[0].abs() < 2e-3 && f[1].abs() < 2e-3 && f[2] > 0.99 && (f[3] - 8.0 / 63.0 - 0.1).abs() < 1e-3, "{f:?}");
+    // (All of the lower number is along x.)
+    let f = faces(9, 12);
+    assert!(f[0] > 0.99 && f[1].abs() < 2e-3 && f[2].abs() < 2e-3, "{f:?}");
     assert!(m > 0.005 && m < 0.1 && colours(9, 5) == [1.0; 4], "{m}");
     assert_eq!([hits(9, 5)[0], hits(13, 5)[0], hits(16, 5)[0]], [10.0, 65504.0, 65504.0]);
+    assert_eq!(hits(9, 13), [0.0]);
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
 

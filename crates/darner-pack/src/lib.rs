@@ -107,8 +107,20 @@ pub struct Went {
 
 /// Every different container in the files of the game in folder `game`, with its [`hash`], in one order whichever thread was first.
 pub fn of_game(game: &Path, threads: usize) -> std::io::Result<Vec<(u64, Vec<u8>)>> {
+    of_game_where(game, threads, |_| true)
+}
+
+/// Those of [`of_game`] whose programs have a raw form ([`has_raw`]).
+pub fn of_game_raw(game: &Path, threads: usize) -> std::io::Result<Vec<(u64, Vec<u8>)>> {
+    of_game_where(game, threads, has_raw)
+}
+
+fn of_game_where(game: &Path, threads: usize, wanted: impl Fn(u64) -> bool + Sync) -> std::io::Result<Vec<(u64, Vec<u8>)>> {
     let all = Mutex::new(Vec::new());
     darner_archive::each(&darner_archive::files(game)?, threads, |s| {
+        if !wanted(s.hash) {
+            return;
+        }
         let one = (s.hash, s.container.to_vec());
         all.lock().unwrap_or_else(|e| e.into_inner()).push(one);
     })?;
@@ -157,16 +169,35 @@ fn bound<R>(rooted: bool, f: impl FnOnce() -> R) -> R {
     emit::with_rooted(rooted, || emit::with_tables(rooted, f))
 }
 
+/// Whether program `hash` has a raw form: for Ray Reconstruction, which wants every ray of a frame as it is, the reflections' rays get numbers of
+/// their own for each pixel and frame, and none is left out (`emit::with_raw_rays`; from VODKA, by Beer, GPL-3.0-or-later).
+pub fn has_raw(hash: u64) -> bool {
+    emit::has_raw_rays(hash) || ours::has_raw(hash)
+}
+
 /// The program of `container` as the renderer wants it, a pixel program also with the quad mask. A mesh program that hands on more than a
 /// PC's may hands on the position alone; [`joined`] makes its others. ([`set_card`] first.)
 pub fn program(hash: u64, container: &[u8]) -> Vec<Result<Made, Missing>> {
+    form(hash, container, false)
+}
+
+/// The raw form of a program that has one ([`has_raw`]).
+pub fn raw_program(hash: u64, container: &[u8]) -> Vec<Result<Made, Missing>> {
+    if !has_raw(hash) {
+        return vec![Err(Missing { hash, stage: None, why: "it has no raw form".to_owned() })];
+    }
+    form(hash, container, true)
+}
+
+fn form(hash: u64, container: &[u8], raw: bool) -> Vec<Result<Made, Missing>> {
     let native = match guarded(|| native(container)) {
         Ok(native) => native,
         Err(why) => return vec![Err(Missing { hash, stage: None, why })],
     };
     let translated = |quad: bool, rooted: bool| {
         let made = || if quad { emit::translate_quad_masked(container) } else { emit::translate(container) };
-        guarded(|| bound(rooted, made).map_err(|e| e.to_string()))
+        let bound = || bound(rooted, made);
+        guarded(|| if raw && emit::has_raw_rays(hash) { emit::with_raw_rays(bound) } else { bound() }.map_err(|e| e.to_string()))
     };
     let whole = |stage| -> Result<Made, Missing> {
         let made = || -> Result<Made, String> {
@@ -174,7 +205,9 @@ pub fn program(hash: u64, container: &[u8]) -> Vec<Result<Made, Missing>> {
                 Ok(Made { hash, stage, bindings: bindings::written(&host, &native, structures)?, code: host.dxil, ours, form: USUAL })
             };
             // (With the quad mask it is the translation's: ours leave no pixels out.)
-            match ours::of(hash, native.stage).filter(|_| stage != Stage::Quad) {
+            let own = ours::of(hash, native.stage).filter(|_| stage != Stage::Quad);
+            let of_raw = own.filter(|_| raw).map(|own| own.raw().ok_or("ours has no raw form")).transpose()?;
+            match of_raw.as_ref().or(own) {
                 Some(own) if own.has_registers() => finish(own.put_into_registers(translated(false, true)?)?, &[], true),
                 Some(own) => {
                     let host = translated(false, false).or_else(|why| own.interface(&native).map_err(|e| format!("{why}; {e}")))?;
@@ -493,6 +526,33 @@ pub fn make<C: AsRef<[u8]> + Sync>(
     check: Check<'_>,
     tell: &dyn Fn(u64, u64),
 ) -> Result<Went, String> {
+    make_of(containers, card, work, out, threads, check, tell, program)
+}
+
+/// [`make`] of the raw forms ([`raw_program`]), each under the program's own hash: a pack to stand beside the other.
+pub fn make_raw<C: AsRef<[u8]> + Sync>(
+    containers: &[(u64, C)],
+    card: Card,
+    work: &Path,
+    out: &Path,
+    threads: usize,
+    check: Check<'_>,
+    tell: &dyn Fn(u64, u64),
+) -> Result<Went, String> {
+    make_of(containers, card, work, out, threads, check, tell, raw_program)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make_of<C: AsRef<[u8]> + Sync>(
+    containers: &[(u64, C)],
+    card: Card,
+    work: &Path,
+    out: &Path,
+    threads: usize,
+    check: Check<'_>,
+    tell: &dyn Fn(u64, u64),
+    of_container: fn(u64, &[u8]) -> Vec<Result<Made, Missing>>,
+) -> Result<Went, String> {
     set_card(card);
     let of = |e: std::io::Error| format!("{}: {e}", out.display());
     let mut seen = HashSet::new();
@@ -516,7 +576,7 @@ pub fn make<C: AsRef<[u8]> + Sync>(
             })
         };
         let is_kept = kept.is_some();
-        let made = kept.map_or_else(|| program(hash, container).into_iter().map(|m| checked(m, check)).collect(), |kept| kept.into_iter().map(Ok).collect::<Vec<_>>());
+        let made = kept.map_or_else(|| of_container(hash, container).into_iter().map(|m| checked(m, check)).collect(), |kept| kept.into_iter().map(Ok).collect::<Vec<_>>());
         // (Ours are the whole program and stand in no pair that needs this.)
         let good = || made.iter().filter_map(|m| m.as_ref().ok());
         let first = good().next().filter(|m| !m.ours);
@@ -655,6 +715,15 @@ mod tests {
         assert_eq!(rows.iter().map(|r| (r.0.0, r.0.1)).collect::<Vec<_>>(), [(2, Stage::Quad), (2, Stage::Pixel), (9, Stage::Mesh)]);
         let of = |e: &Entry| bytes[(e.at + u64::from(e.bindings)) as usize..][..e.code as usize].to_vec();
         assert_eq!(rows.iter().map(|r| of(&r.1)).collect::<Vec<_>>(), [&b"two, masked"[..], b"two", b"nine"]);
+    }
+
+    #[test]
+    fn a_program_without_a_raw_form_gets_none() {
+        assert!(raw_program(1, b"no container").iter().all(|m| m.as_ref().is_err_and(|m| m.why == "it has no raw form")));
+        // The four that are translated, and the one of ours, with other code in each of its forms.
+        let all = [0xfd83_93c7_f4e0_e3da, 0x0494_59e0_c78e_0d50, 0x1127_6d0c_8bbe_180a, 0x03e3_e267_83a5_799b, 0xf0c9_1b4d_2578_f5bf];
+        assert!(all.into_iter().all(has_raw) && !has_raw(1));
+        assert!(ours::raw_differs(all[4]));
     }
 
     /// All of ours name structures that can be read, and say what they bind.

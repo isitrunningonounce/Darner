@@ -81,6 +81,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     uint2 grid = uint2(distance_width, distance_height);
     int2 center = int2(min(id.xy * grid / uint2(width, height), grid - 1));
     float distance = distance_in[center].x;
+    // (What is no distance is looked for beside it, as where there was no ray.)
+    if (!isfinite(distance)) {
+        distance = 0.0;
+    }
     bool center_traced = has_owner != 0u
         ? (owner_in[center] != 0xffffffffu && (owner_in[center] & 0xa0000000u) == 0x80000000u)
         : (distance != 0.0);

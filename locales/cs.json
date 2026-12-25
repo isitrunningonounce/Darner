@@ -825,6 +825,8 @@
         "look.start.ray_reconstruction.label": "Ray Reconstruction (DLSS)",
         "look.start.rr_preset.about": "Model, který Ray Reconstruction používá: auto (vybere NVIDIA; doporučeno) nebo předvolby transformeru D či E. E může za jedoucími auty zanechávat stopy. Jen se zapnutým Ray Reconstruction. Projeví se při příštím spuštění.",
         "look.start.rr_preset.label": "Předvolba Ray Reconstruction",
+        "look.start.rr_raw.about": "Zapnuto: Ray Reconstruction dostane každý paprsek odrazu ze snímku bez vyhlazení, každý s vlastními náhodnými čísly, a obraz bez vadných hodnot. Stojí FPS. Jen se zapnutým Ray Reconstruction a jen v nativní verzi. Výchozí stav je vypnuto. Projeví se při příštím spuštění, které jednou potrvá o několik sekund déle.",
+        "look.start.rr_raw.label": "Surové odrazy (Beer RR)",
         "look.start.dlc_owned.label": "Vlastněné doplňky z konzole",
         "look.start.soft_views.about": "Zapnuto: paměť, kterou hra mapuje dvakrát, se uchovává jako kopie. Tím se vyhne mapovaným pohledům Windows, které způsobovaly zamrznutí při přechodu mezi scénami.",
         "look.start.soft_views.label": "Kopie paměti (bez zamrznutí při střihu)",
