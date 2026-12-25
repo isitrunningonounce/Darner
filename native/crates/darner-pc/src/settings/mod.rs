@@ -296,12 +296,13 @@ fn loss(path: &Path) -> PathBuf {
     path.with_file_name("lost-with.txt")
 }
 
-/// The card's device is gone, and this option, which is on, may be why: the next start turns it off. (The program ends now.)
+/// The card's device is gone, and this option, which is on or raised, may be why: the next start turns it off, or has it at its default where it has no
+/// "off". (The program ends now.)
 pub(crate) fn off_after_loss(key: &str) {
     // (Whoever has the settings now may never give them back.)
     let Some(path) = STATE.try_lock().ok().and_then(|s| s.as_ref().map(|s| loss(&s.path))) else { return };
     match std::fs::write(&path, key) {
-        Ok(()) => tracing::warn!("settings: the card was lost with {key} on: the next start turns it off"),
+        Ok(()) => tracing::warn!("settings: the card was lost with {key} on or raised: the next start is without it"),
         Err(e) => tracing::warn!("settings: the card was lost with {key} on, which the next start does not know: {e}"),
     }
 }
@@ -337,11 +338,19 @@ fn without_what_lost_the_card(path: &Path, opts: &mut [Opt]) -> Option<(&'static
         tracing::warn!("settings: {} stays: {e}", loss(path).display());
     }
     let o = opts.iter_mut().find(|o| o.def.key == key.trim() && o.value() != Some(0.0) && o.value().is_some())?;
-    o.pick = choice(o.def, "off")?;
-    let said = format!("{} is off: the graphics card stopped with it on in the last run. You can turn it on again here.", o.def.label);
+    let (to, said) = match choice(o.def, "off") {
+        Some(off) => {
+            o.pick = off;
+            ("off", format!("{} is off: the graphics card stopped with it on in the last run. You can turn it on again here.", o.def.label))
+        }
+        None => {
+            o.pick = None;
+            ("default", format!("{} is back at its default: the graphics card stopped with it raised in the last run. You can raise it again here.", o.def.label))
+        }
+    };
     tracing::warn!("settings: {said}");
-    if let Err(e) = keep(path, o.def, "off") {
-        tracing::warn!("settings: {} = off is not kept: {e}", o.def.key);
+    if let Err(e) = keep(path, o.def, to) {
+        tracing::warn!("settings: {} = {to} is not kept: {e}", o.def.key);
     }
     Some((o.def.key, said))
 }
@@ -1268,6 +1277,19 @@ mod tests {
         keep(&path, SETTINGS.iter().find(|d| d.key == "neural_rendering").unwrap(), "on").unwrap();
         assert_eq!(start(), (None, Some(1.0)));
         assert!(std::fs::read_to_string(&path).unwrap().contains("vignette = on"));
+        // One without an "off" goes back to its default; at its default it stays, and nothing is said.
+        std::fs::write(&path, "rt_local_shadows = ultra\nvignette = on\n").unwrap();
+        let start = || {
+            std::fs::write(loss(&path), "rt_local_shadows").unwrap();
+            let mut opts = options(&path, &file::File::parse(&std::fs::read_to_string(&path).unwrap()));
+            let off = without_what_lost_the_card(&path, &mut opts);
+            (off, opts.iter().find(|o| o.def.key == "rt_local_shadows").unwrap().value())
+        };
+        let (off, value) = start();
+        assert!(off.is_some_and(|(key, said)| key == "rt_local_shadows" && said.contains("back at its default")) && value.is_none());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("rt_local_shadows = default") && text.contains("vignette = on"), "{text}");
+        assert_eq!(start(), (None, None));
         std::fs::remove_dir_all(&at).unwrap();
     }
 

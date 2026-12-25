@@ -190,8 +190,9 @@ fn is_gone(device: &ID3D12Device) -> bool {
 /// Something was not shown. If the card's device is gone, the game ends: it does not come back, and nothing would be seen of what runs on.
 fn ends_if_gone(device: &ID3D12Device, why: &str) {
     if is_gone(device) {
+        let told = super::crash::told(device);
         super::neural::lost();
-        system::lost(&format!("a present: {why}{}", super::crash::told(device)));
+        system::lost(&format!("a present: {why}{told}"));
     }
 }
 

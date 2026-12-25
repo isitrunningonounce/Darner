@@ -216,9 +216,28 @@ pub(crate) fn told(device: &ID3D12Device) -> String {
     let Err(why) = (unsafe { device.GetDeviceRemovedReason() }) else { return known(device) };
     SAID.get_or_init(|| {
         crate::settings::watch_next_starts();
-        format!("; the card's device is gone: {why}{}", known(device))
+        let known = known(device);
+        if let Some(key) = to_blame(&known) {
+            BLAMED.store(true, Relaxed);
+            crate::settings::off_after_loss(key);
+        }
+        format!("; the card's device is gone: {why}{known}")
     })
     .clone()
+}
+
+/// The report named a program that only one option brings.
+static BLAMED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the report itself says which option the card was lost with. (Nobody has to guess then.)
+pub(super) fn blamed() -> bool {
+    BLAMED.load(Relaxed)
+}
+
+/// The option without which the program the card was at does not run, if there is one. (These two trace the shadows of hair in the light of lamps, and
+/// the game takes them only where that option is raised. Cards were lost at the first again and again, at every start for some players.)
+fn to_blame(known: &str) -> Option<&'static str> {
+    ["888af37a584acf98", "2889c21328c69e58"].iter().any(|cs| known.contains(&format!(" of \"cs={cs}\""))).then_some("rt_local_shadows")
 }
 
 /// What the runtime kept, as far as it was to.
@@ -383,6 +402,16 @@ mod tests {
         GONE.store(false, Relaxed);
         lists().remove(&LIST);
         assert_eq!(kept.unwrap(), ["cs=2", "cs=3"]);
+    }
+
+    #[test]
+    fn an_option_is_blamed_only_for_the_program_the_card_was_at() {
+        const M: D3D12_AUTO_BREADCRUMB_OP = D3D12_AUTO_BREADCRUMB_OP_SETMARKER;
+        const D: D3D12_AUTO_BREADCRUMB_OP = D3D12_AUTO_BREADCRUMB_OP_DISPATCH;
+        let names = ["cs=02737aba304c298a", "cs=888af37a584acf98", "cs=47608b6c13152cd1"].map(String::from);
+        let blamed = [1, 3, 5].map(|done| to_blame(&at(&[M, D, M, D, M, D], &names, done)));
+        assert_eq!(blamed, [None, Some("rt_local_shadows"), None]);
+        assert_eq!(to_blame("; no address it could not read"), None);
     }
 
     #[test]
