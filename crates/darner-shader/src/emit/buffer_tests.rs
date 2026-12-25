@@ -811,10 +811,8 @@ mod gpu {
         [0x3D << 26 | (op & 0xFF) << 18 | (dst as u32) << 6 | (base as u32 >> 1), (soffset as u32) << 25]
     }
 
-    /// A constant view read from a fixed place of a table: through a root constant buffer where
-    /// asked (`HostShader::rooted`), else through the table's list; both validate.
-    #[test]
-    fn a_tables_constants_through_a_root_constant_buffer() {
+    /// A program that reads the constant view at entry 1 of a table: four dwords at an offset from s0, and one at a fixed one.
+    fn reads_a_tables_constants() -> NativeProgram {
         let mut words = vec![s_mov_b32(5, 0x80)];
         // s[8:11] = UAV (table entry 0), s[12:15] = the constant view (table entry 1).
         words.extend_from_slice(&s_load_dwordx4(8, 4));
@@ -842,7 +840,7 @@ mod gpu {
             slot: 1,
         };
         let param = |root, sgprs, user_data, slot| RootParam { root, table_offset_dwords: 0, sgprs, base_register: 0, user_data, slot };
-        let native = NativeProgram {
+        NativeProgram {
             stage: HwStage::Cs,
             wave64: false,
             vgprs: 8,
@@ -850,7 +848,43 @@ mod gpu {
             used: vec![table(ResourceType::Uav, 0), table(ResourceType::Cbv, 8)],
             io: StageIo::Cs(ComputeIo { rsrc2: 5 << 1, threads: [1, 1, 1] }),
             code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        }
+    }
+
+    /// Where the host's zero is wanted, no row of a table's constant view that is a root constant buffer is one the driver knows when it compiles
+    /// the program: neither a fixed one nor one at a computed address (`USER_ZERO`). Elsewhere nothing is added.
+    #[test]
+    fn the_rows_of_a_tables_rooted_constants_add_the_host_zero() {
+        let native = reads_a_tables_constants();
+        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+        let st = structure::structure(&p).expect("structure");
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+        let io = io::raise(&p, &native).expect("io::raise");
+        let lowered = |zero: bool, rooted: bool, asked: bool| {
+            lower::TEST_USER_ZERO.set(Some(zero));
+            let parts = lower::Parts { native: &native, p: &p, st: &st, io: &io, res: &res, inputs: Vec::new(), outputs: Vec::new(), prims: Vec::new(), mesh_stride: 0 };
+            let lowered = lower::with_unknown_rows(asked, || lower::with_rooted(rooted, || lower::lower(&parts))).expect("lower");
+            lower::TEST_USER_ZERO.set(None);
+            if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
+                v.validate(&mut lowered.dxil.clone()).expect("DXIL validation failed");
+            }
+            lowered
         };
+        let (with, without) = (lowered(true, true, true), lowered(false, true, true));
+        // The four dwords at s0 each and the one at 20.
+        assert_eq!((with.rooted_rows, without.rooted_rows), (vec![true; 5], vec![false; 5]));
+        let zeros = |l: &[super::super::UserData]| l.iter().filter(|u| u.root == RootType::Other(super::super::USER_ZERO)).count();
+        assert_eq!((zeros(&with.user_data), zeros(&without.user_data)), (1, 0));
+        assert!(lowered(true, false, true).rooted_rows.is_empty());
+        // Nobody asked: as without it.
+        assert_eq!(lowered(true, true, false).rooted_rows, vec![false; 5]);
+    }
+
+    /// A constant view read from a fixed place of a table: through a root constant buffer where
+    /// asked (`HostShader::rooted`), else through the table's list; both validate.
+    #[test]
+    fn a_tables_constants_through_a_root_constant_buffer() {
+        let native = reads_a_tables_constants();
         let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
         let st = structure::structure(&p).expect("structure");
         let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");

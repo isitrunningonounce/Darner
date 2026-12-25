@@ -23,6 +23,8 @@ pub(super) struct Task<'a> {
     pub(super) card: &'a str,
     /// The folder with what the steps before this one made.
     pub(super) made: &'a Path,
+    /// The file as the version before this one made it, of the same game and for the same card: whatever comes out the same can be taken from it.
+    pub(super) before: Option<&'a Path>,
     /// This step's own folder, kept until the file is whole.
     pub(super) work: &'a Path,
     /// The file to write.
@@ -37,6 +39,8 @@ pub(super) struct Step {
     tag: &'static [u8; 8],
     /// Another number, and every player's file is made again.
     version: u32,
+    /// The same for an NVIDIA card's: what changes for those alone costs nobody else a wait.
+    nvidia: u32,
     /// What the window calls it (`preload_ui`'s `LABELS`).
     label: &'static str,
     /// The bytes it takes on the disk at the most, `work` included.
@@ -46,13 +50,14 @@ pub(super) struct Step {
 
 /// The files the native program cannot do without, in the order they are made.
 pub(super) const STEPS: [Step; 1] = [
-    // (3: shorter programs, and on NVIDIA's cards views bound by the root signature in the programs that opened the heap for each.)
-    Step { file: "render.pack", tag: b"HUSTLER2", version: 3, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
+    // (3: shorter programs, and on NVIDIA's cards views bound by the root signature in the programs that opened the heap for each. 4, there: a
+    // table's constants at rows the driver does not know, in the pixel programs behind mesh programs; every other is taken from 3's file.)
+    Step { file: "render.pack", tag: b"HUSTLER2", version: 3, nvidia: 4, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
 ];
 
 /// The raw forms of the programs behind the reflections, for players who want those (`rr_raw`): the program does without. The other pack stays as it
 /// is, so nobody waits for that again.
-const RAW: [Step; 1] = [Step { file: "render.raw.pack", tag: b"HUSTLER2", version: 1, label: "native.step.programs", room: 64 << 20, make: Some(super::programs::make_raw) }];
+const RAW: [Step; 1] = [Step { file: "render.raw.pack", tag: b"HUSTLER2", version: 1, nvidia: 1, label: "native.step.programs", room: 64 << 20, make: Some(super::programs::make_raw) }];
 
 /// Whether the raw forms are still to be made.
 pub(super) fn wants_raw(folder: &Path, build: &str) -> bool {
@@ -103,6 +108,11 @@ pub(super) fn list(folder: &Path, game: &Path, from: &[PathBuf], given: Option<&
 const SPARE: u64 = 1 << 30;
 
 impl Step {
+    /// This step's number for the kind of card `build` names.
+    fn version(&self, build: &str) -> u32 {
+        if build.split_once(' ').is_some_and(|b| b.1.starts_with("nvidia-")) { self.nvidia } else { self.version }
+    }
+
     fn note(&self, folder: &Path) -> PathBuf {
         folder.join(format!("{}.from", self.file))
     }
@@ -114,11 +124,19 @@ impl Step {
 
     /// What the note says of a file of so many bytes.
     fn from(&self, build: &str, bytes: u64) -> String {
-        format!("{build} {} {bytes}", self.version)
+        format!("{build} {} {bytes}", self.version(build))
+    }
+
+    /// The file there is, if it is whole and the version before this one made it for `build`.
+    fn before(&self, folder: &Path, build: &str) -> Option<PathBuf> {
+        let file = folder.join(self.file);
+        let bytes = self.whole(&file).filter(|_| !self.damaged(folder).exists())?;
+        let note = std::fs::read_to_string(self.note(folder)).ok()?;
+        (note.trim() == format!("{build} {} {bytes}", self.version(build).checked_sub(1)?)).then_some(file)
     }
 
     fn work(&self, folder: &Path, build: &str) -> PathBuf {
-        folder.join("making").join(format!("{}-{}-{}", self.file, self.version, build.get(..16).unwrap_or(build)))
+        folder.join("making").join(format!("{}-{}-{}", self.file, self.version(build), build.get(..16).unwrap_or(build)))
     }
 
     /// The length of a file that begins as this one does.
@@ -187,7 +205,8 @@ fn one(game: &Path, folder: &Path, build: &str, step: &Step, tell: &dyn Fn(u64, 
     let (work, to) = (step.work(folder, build), folder.join(step.file));
     let out = folder.join(format!("{}.part", step.file));
     std::fs::create_dir_all(&work).with_context(|| format!("making {}", work.display()))?;
-    make(&Task { game, card: build.split_once(' ').map_or("", |b| b.1), made: folder, work: &work, out: &out, tell })?;
+    let before = step.before(folder, build);
+    make(&Task { game, card: build.split_once(' ').map_or("", |b| b.1), made: folder, before: before.as_deref(), work: &work, out: &out, tell })?;
     let bytes = step.whole(&out).context("what was made is not such a file")?;
     // (On the disk before it has its name; and the old note goes first: a file without one counts as whole, which it is.)
     std::fs::File::options().write(true).open(&out)?.sync_all()?;
@@ -242,7 +261,7 @@ mod tests {
     }
 
     fn step(make: fn(&Task) -> Result<()>) -> Step {
-        Step { file: "render.pack", tag: b"HUSTLER2", version: 1, label: "native.step.programs", room: 1 << 10, make: Some(make) }
+        Step { file: "render.pack", tag: b"HUSTLER2", version: 1, nvidia: 1, label: "native.step.programs", room: 1 << 10, make: Some(make) }
     }
 
     #[test]
@@ -303,6 +322,33 @@ mod tests {
         assert!(missing(&folder, OTHER, &steps).is_empty());
         std::fs::write(folder.join("render.pack"), b"something else").unwrap();
         assert_eq!(missing(&folder, OTHER, &steps).len(), 1);
+    }
+
+    /// A step with another number for NVIDIA's cards alone: the others keep their files, and those owners' is made with the old one at hand.
+    #[test]
+    fn a_change_for_one_kind_of_card_costs_the_others_nothing() {
+        let at = Scratch::new("cards");
+        let (game, folder) = (at.0.join("game.exe"), at.0.join("native"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&game, b"12345678").unwrap();
+        let [amd, nvidia, wider] = ["amd-64", "nvidia-32", "nvidia-64"].map(|card| format!("{GAME} {card}"));
+        let there = |task: &Task| Ok(std::fs::write(task.out, [&b"HUSTLER2"[..], if task.before.is_some() { b"with" } else { b"without" }].concat())?);
+        let (old, new) = ([step(there)], [Step { nvidia: 2, ..step(there) }]);
+        let made = || std::fs::read(folder.join("render.pack")).unwrap()[8..].to_vec();
+        all(&game, &folder, &amd, &old).unwrap();
+        assert!(missing(&folder, &amd, &new).is_empty());
+        all(&game, &folder, &nvidia, &old).unwrap();
+        assert_eq!((missing(&folder, &nvidia, &new).len(), made()), (1, b"without".to_vec()));
+        all(&game, &folder, &nvidia, &new).unwrap();
+        assert_eq!((missing(&folder, &nvidia, &new).len(), made()), (0, b"with".to_vec()));
+        // Not out of a damaged one, another card's, or one without a note.
+        all(&game, &folder, &nvidia, &old).unwrap();
+        assert!(new[0].before(&folder, &nvidia).is_some() && new[0].before(&folder, &wider).is_none());
+        std::fs::write(new[0].damaged(&folder), b"").unwrap();
+        assert!(new[0].before(&folder, &nvidia).is_none());
+        std::fs::remove_file(new[0].damaged(&folder)).unwrap();
+        std::fs::remove_file(new[0].note(&folder)).unwrap();
+        assert!(new[0].before(&folder, &nvidia).is_none());
     }
 
     #[test]

@@ -480,6 +480,9 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
     blobs and the list begins with the same card, driver and build of Direct3D, so with another driver or another program everything is tried again.
     One the driver refuses after more than a minute goes on the list, too: a driver took all of the PC's memory and minutes over a program of ours, at
     every start again. And where it is one of ours that runs in the place of the pack's (`renewed.rs`), the pack's own runs again.
+    Some older NVIDIA drivers refuse the 32 forms of one program at once, on RTX 30 and 40 cards, at every start: the pass that gathers the light of lamps. The pack
+    has those in a second, plain form (MAKING_THE_PACK.md, form 3). When the driver refuses the usual form, that one goes on the list and the plain one is made in
+    its place, in the same start; whoever has a driver that takes the usual form never sees the other.
     So that no PC stands still over such a program even once, the process looks at its own memory ten times a second (`filling.rs`). With 16 GB, or with
     half of the PC's while less than an eighth of that is free (or Windows has less than 2 GB left to give), it ends itself with Windows' error for no memory.
     That counts as a crash: what was in hand is made alone, and what takes as much again alone goes on the list. (4,000 pipelines on 14 threads: 1.2 GB at

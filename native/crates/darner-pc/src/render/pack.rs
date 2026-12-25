@@ -8,10 +8,11 @@
 //! It is mapped, not read: 800 MB of which a place of the game needs a few dozen, and the driver takes the code from where it lies.
 //! A program's binding data is read when it is first asked for and kept.
 //!
-//! Of the forms two are of use here. [`USUAL`] is the program as it is. [`JOINED`] is one half of a pair of a mesh and a pixel program
+//! Of the forms three are of use here. [`USUAL`] is the program as it is. [`JOINED`] is one half of a pair of a mesh and a pixel program
 //! whose values between them would not fit a mesh program's output if the mesh program handed on all it can: there the usual mesh program
 //! hands on its positions alone (what the depth passes want), and the joined one the values the pixel program reads. A joined program
-//! reads the same bindings as its usual form, so the file has none beside it. [`super::joined`] says which are whose.
+//! reads the same bindings as its usual form, so the file has none beside it. [`super::joined`] says which are whose. [`PLAIN`] is the program
+//! once more, made another way, for a driver that refuses its usual form; it, too, reads the same bindings.
 //!
 //! A file can come to harm on a disk with its length, its name and its list as they were: one had nothing but noughts behind two thirds of its
 //! list, and the picture was black. So where a program does not read, or the card refuses it, its digest is looked at, and a word beside the
@@ -43,6 +44,8 @@ const STAGES: [Stage; 5] = [Stage::Quad, Stage::Vertex, Stage::Pixel, Stage::Com
 const USUAL: u8 = 0;
 /// One half of a mesh and pixel pair joined with each other.
 const JOINED: u8 = 2;
+/// A program for a driver that refuses its usual form.
+const PLAIN: u8 = 3;
 
 /// The end of the name of the file beside a pack that came to harm (`apps/darner`'s `making.rs` looks for it).
 const DAMAGED: &str = "damaged";
@@ -277,6 +280,11 @@ impl Pack {
         self.entry((key, stage, JOINED)).map(|e| self.code(e))
     }
 
+    /// The code of program `hash` for a driver that refuses its usual form.
+    pub(super) fn plain(&self, hash: u64, stage: Stage) -> Option<Code> {
+        self.entry((hash, stage, PLAIN)).map(|e| self.code(e))
+    }
+
     /// Whether what lies in the file for `entry`, of which something is wrong, is what was written there; if it is not, the word goes beside
     /// the file.
     fn look(&self, entry: &Entry) {
@@ -349,7 +357,7 @@ fn index(file: &[u8]) -> Result<Vec<Entry>, String> {
         let Some(&stage) = STAGES.get(usize::from(stage)) else {
             return Err(format!("program {hash:016x} of stage number {stage}"));
         };
-        if form == USUAL || form == JOINED {
+        if [USUAL, JOINED, PLAIN].contains(&form) {
             let mark = *file[e + 24..].first_chunk().expect("inside a row");
             out.push(Entry { hash, stage, form, at: at as usize, bindings, code, mark, read: OnceLock::new() });
         }
@@ -417,6 +425,7 @@ pub(crate) mod tests {
                 (7, 2, 0, pixel, b"the pixel one".to_vec()),
                 (7, 2, 1, vec![1], b"another form".to_vec()),
                 (7, 2, 2, vec![], b"joined".to_vec()),
+                (7, 2, 3, vec![], b"plain".to_vec()),
                 (3, 4, 0, Data::of(MESH).written(), b"a mesh".to_vec()),
                 (4, 1, 0, Data::of(PIXEL).written(), b"says pixel".to_vec()),
                 (5, 1, 0, b"VSH5 and nonsense".to_vec(), b"x".to_vec()),
@@ -427,7 +436,8 @@ pub(crate) mod tests {
         assert_eq!(pack.find(7, Stage::Quad).unwrap().bindings.word_count(), 8);
         assert_eq!(&pack.find(3, Stage::Mesh).unwrap().code[..], b"a mesh");
         assert_eq!(&pack.joined(7, Stage::Pixel).unwrap()[..], b"joined");
-        assert!(pack.joined(3, Stage::Mesh).is_none() && pack.find(3, Stage::Vertex).is_none());
+        assert_eq!(&pack.plain(7, Stage::Pixel).unwrap()[..], b"plain");
+        assert!(pack.joined(3, Stage::Mesh).is_none() && pack.plain(3, Stage::Mesh).is_none() && pack.find(3, Stage::Vertex).is_none());
         assert_eq!(pack.program(3, Stage::Vertex).err().unwrap(), "no finished vertex program 0000000000000003 in the pack");
         assert!(pack.program(4, Stage::Vertex).err().unwrap().contains("that of a pixel program"));
         assert!(pack.program(5, Stage::Vertex).err().unwrap().contains("digest"));

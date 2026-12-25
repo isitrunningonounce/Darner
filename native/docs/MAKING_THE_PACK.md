@@ -22,7 +22,7 @@ Little endian. `HUSTLER2`, number of programs (u32), nought (u32). For each prog
 * **Hash**: the first 8 bytes, read big endian, of the BLAKE3 of the whole console container as the engine passes it (`created::hash`). Darner's
   `created-shaders.bin` and the names in `shaders/replace` use the same one. So a container out of `shaders.rpf` must be the same bytes, header
   and all, as the one the engine hands over.
-* **Form**: 0 the program as it is, 2 one half of a joined pair (below): its code alone, without binding data; what it binds stands with form 0. 1, 16, 32, 48, 64 and 128 are in the ready file too (144 programs); the
+* **Form**: 0 the program as it is, 2 one half of a joined pair (below): its code alone, without binding data; what it binds stands with form 0. 3 a plain form of a program that some drivers refuse as it is (below), also its code alone. 1, 16, 32, 48, 64 and 128 are in the ready file too (144 programs); the
   reader skips them, so they need not be made.
 * **Code**: a DXIL container, shader model 6.6, with its digest set.
 
@@ -107,7 +107,7 @@ Our HLSL has no content of the game in it, so its compiled form may be handed ou
 ## How it is made
 
 `crates/darner-pack`, called by the first start (`apps/darner/src/native/programs.rs`) or by itself:
-`make-pack <the game's folder> <render.pack> [--check] [--against <a pack>]`. With `--raw` it makes `render.raw.pack` alone: the raw forms of five programs
+`make-pack <the game's folder> <render.pack> [--check] [--against <a pack>] [--before <a pack>]`. With `--raw` it makes `render.raw.pack` alone: the raw forms of five programs
 for Ray Reconstruction (PC_RENDER.md), in a file of the same kind and under the same hashes.
 
 1. Every container out of the game's files (`darner-archive`).
@@ -120,6 +120,29 @@ for Ray Reconstruction (PC_RENDER.md), in a file of the same kind and under the 
 What is made stays in the step's folder with a row for each program and a digest, so a stopped start goes on behind the last whole program.
 The converter makes different programs for NVIDIA, AMD and others and for the most lanes of a wave, so a pack is for one kind of card
 (`nvidia-32`), and is made again when another is put in.
+
+## Constants at rows the driver does not know (NVIDIA, version 4)
+
+NVIDIA's driver returns stale values for some constants that a pixel program of a mesh-shader pipeline reads from a root constant buffer at a row the
+code names (`darner-shader`, `emit/shader.rs`, `USER_ZERO`): clothes in the colours of others, or changing them several times a second. The words
+of `b0` have been read at the row plus a nought the renderer hands in since long; from version 4 on `b128..` are too, in the pixel programs that may
+stand behind a mesh program. Those are found as the joined pairs are: by the values they take.
+
+Measured on the list of 104,000 pipelines: the rule finds the pixel program of every one of its 35,580 mesh pipelines that has one. With the change in every
+program that draws, 77,753 pipelines would have been the driver's to make again; so it is 19,520.
+
+**What a new version costs.** `make` takes the pack of the version before (`--before`), and only what has changed is converted; NVIDIA's cards alone have
+version 4, so no other player's pack is made again.
+
+## Programs a driver refuses (NVIDIA, version 4)
+
+Some older drivers refuse the 32 forms of the pass that gathers the light of lamps (`REFUSED` in `darner-pack`), on RTX 30 and 40 cards alone: 0x8007000E, which is Windows' word for
+no memory, after a fifth of a second. In 69 starts with such a card and driver whose logs were looked at, 65 had exactly these 32 refused; in the others they were not asked for, as
+far as can be told. RTX 50 cards with the same drivers take them, and so do newer drivers. The same drivers take the programs from Darner's classic way, whose converter does not
+run the clean-up that the pack's programs get (`emit::set_lean`). Which of its steps it is was not found out: no such card was at hand.
+
+So the pack has these programs twice: as they are, and as form 3 without that clean-up (`emit::without_lean`), with the same bindings. The renderer takes the second when the driver
+refuses the first (PC_RENDER.md, "When the driver's compiler crashes").
 
 ## What was measured (2026-12-23, for `nvidia-32`)
 

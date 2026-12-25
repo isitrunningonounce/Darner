@@ -128,7 +128,7 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use postfx::{Strips, postfx_asked, postfx_key, postfx_strip_flags, postfx_strips_for, with_postfx_strips};
 pub use sampler::StaticSampler;
-pub use lower::{with_rooted, with_tables,
+pub use lower::{with_rooted, with_tables, with_unknown_rows,
     host_amd, host_float_bits, host_nvidia, host_ray_queries, host_uses_wave32, set_host_amd, set_host_max_wave,
     set_host_nvidia, set_host_ray_queries,
 };
@@ -333,7 +333,20 @@ pub fn set_lean(on: bool) {
 }
 
 pub fn lean() -> bool {
-    LEAN.load(std::sync::atomic::Ordering::Relaxed)
+    LEAN.load(std::sync::atomic::Ordering::Relaxed) && !PLAIN.get()
+}
+
+thread_local! {
+    /// See [`without_lean`].
+    static PLAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` as if nobody had asked for [`set_lean`], on this thread: the other form of a program that some driver refuses as it is.
+pub fn without_lean<R>(f: impl FnOnce() -> R) -> R {
+    let before = PLAIN.replace(true);
+    let out = f();
+    PLAIN.set(before);
+    out
 }
 
 /// `DARNER_CBUF_DWORD` (on; `0` off, [`on_by_default`]): a dword read at a computed address of a

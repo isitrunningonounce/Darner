@@ -1,4 +1,4 @@
-//! `make-pack <the game's folder, or a created-shaders.bin> <render.pack> [--check] [--against <a ready pack>] [--threads n] [--amd | --other] [--raw]`: makes the pack from
+//! `make-pack <the game's folder, or a created-shaders.bin> <render.pack> [--check] [--against <a ready pack>] [--threads n] [--amd | --other] [--raw] [--before <a pack>]`: makes the pack from
 //! the game's files or collected containers. `--raw` makes the raw forms alone, for Ray Reconstruction (`render.raw.pack`). `--check` has each program looked at by Microsoft's validator (of the Windows SDK), `--against` says what a
 //! ready pack has and ours has not (it is only looked at for its list).
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
 use darner_shader::emit::validator::Validator;
-use darner_pack::{Card, has_raw, hash, make, make_raw, of_game, of_game_raw};
+use darner_pack::{Card, Made, has_raw, hash, make, make_raw, of_game, of_game_raw};
 
 /// The containers of Darner's file: `VICPSHD1`, then each behind its length.
 fn collected(data: &[u8]) -> Result<Vec<&[u8]>, String> {
@@ -45,7 +45,7 @@ fn validator() -> Option<PathBuf> {
 
 fn run() -> Result<(), String> {
     let (mut files, mut check, mut against, mut threads) = (Vec::new(), false, None, std::thread::available_parallelism().map_or(4, |n| n.get()));
-    let mut raw = false;
+    let (mut raw, mut before) = (false, None);
     let mut card = Card { nvidia: true, amd: false, lanes: 32 };
     let mut arguments = std::env::args().skip(1);
     while let Some(a) = arguments.next() {
@@ -53,6 +53,8 @@ fn run() -> Result<(), String> {
             "--check" => check = true,
             "--raw" => raw = true,
             "--against" => against = arguments.next(),
+            // (The pack of the version before, for the same card: what has not changed comes from it.)
+            "--before" => before = arguments.next().map(PathBuf::from),
             "--threads" => threads = arguments.next().and_then(|n| n.parse().ok()).ok_or("--threads wants a number")?,
             "--amd" => card = Card { nvidia: false, amd: true, lanes: 64 },
             "--other" => card = Card { nvidia: false, amd: false, lanes: 32 },
@@ -75,30 +77,28 @@ fn run() -> Result<(), String> {
     let (out, work) = (std::path::Path::new(to), std::path::PathBuf::from(format!("{to}.work")));
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let said = std::cell::Cell::new(0);
-    let went = if raw { make_raw } else { make }(
-        &containers,
-        card,
-        &work,
-        out,
-        threads,
-        &|m| {
-            if check {
-                let v = &validators[turn.fetch_add(1, Relaxed) % validators.len()];
-                // (A copy: the validator writes its own digest into what it is shown.)
-                if let Err(why) = v.lock().unwrap_or_else(|e| e.into_inner()).validate(&mut m.code.clone()) {
-                    refused.lock().unwrap_or_else(|e| e.into_inner()).push((m.hash, m.stage, why));
-                }
+    let looked_at = |m: &Made| {
+        if check {
+            let v = &validators[turn.fetch_add(1, Relaxed) % validators.len()];
+            // (A copy: the validator writes its own digest into what it is shown.)
+            if let Err(why) = v.lock().unwrap_or_else(|e| e.into_inner()).validate(&mut m.code.clone()) {
+                refused.lock().unwrap_or_else(|e| e.into_inner()).push((m.hash, m.stage, why));
             }
-            Ok(())
-        },
-        &|done, all| {
-            if 10 * done / all.max(1) > said.replace(10 * done / all.max(1)) {
-                eprintln!("{done} of {all}, {:.0} s", began.elapsed().as_secs_f64());
-            }
-        },
-    )?;
+        }
+        Ok(())
+    };
+    let tell = |done: u64, all: u64| {
+        if 10 * done / all.max(1) > said.replace(10 * done / all.max(1)) {
+            eprintln!("{done} of {all}, {:.0} s", began.elapsed().as_secs_f64());
+        }
+    };
+    let went = if raw {
+        make_raw(&containers, card, &work, out, threads, &looked_at, &tell)?
+    } else {
+        make(&containers, card, before.as_deref(), &work, out, threads, &looked_at, &tell)?
+    };
     std::fs::remove_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
-    println!("{} containers in {:.0} s: quad {}, vertex {}, pixel {}, compute {}, mesh {} made ({} ours), {} joined, {} kept from before", containers.len(), began.elapsed().as_secs_f64(), went.made[0], went.made[1], went.made[2], went.made[3], went.made[4], went.ours, went.joined, went.kept);
+    println!("{} containers in {:.0} s: quad {}, vertex {}, pixel {}, compute {}, mesh {} made ({} ours), {} joined, {} kept from a stopped start, {} taken from the pack before", containers.len(), began.elapsed().as_secs_f64(), went.made[0], went.made[1], went.made[2], went.made[3], went.made[4], went.ours, went.joined, went.kept, went.taken);
     let mut why: BTreeMap<&str, usize> = BTreeMap::new();
     went.missing.iter().for_each(|m| *why.entry(&m.why).or_default() += 1);
     println!("{} not made", went.missing.len());

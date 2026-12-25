@@ -104,8 +104,8 @@ impl Broken {
         if lines.is_empty() {
             return;
         }
-        tracing::warn!("PC renderer: {} pipelines are not compiled and left out, because this driver's compiler crashes on them ({}):", lines.len(), self.path.display());
-        lines.iter().take(TOLD).for_each(|line| tracing::warn!("PC renderer: left out: {line}"));
+        tracing::warn!("PC renderer: {} pipelines this driver's compiler does not get through with are not compiled ({}); where the program has another form, that runs, and the others are left out:", lines.len(), self.path.display());
+        lines.iter().take(TOLD).for_each(|line| tracing::warn!("PC renderer: not compiled: {line}"));
     }
 }
 

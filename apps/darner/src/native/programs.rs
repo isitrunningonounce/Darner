@@ -18,11 +18,14 @@ pub(super) fn make(task: &Task) -> Result<()> {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(1).max(1);
     let containers = darner_pack::of_game(task.game.parent().context("the game's folder")?, threads).context("reading the game's shaders")?;
     ensure!(!containers.is_empty(), "the game's files hold no shaders that can be read");
-    let went = darner_pack::make(&containers, card, task.work, task.out, threads, &|_| Ok(()), task.tell).map_err(|why| anyhow!(why))?;
+    let went = darner_pack::make(&containers, card, task.before, task.work, task.out, threads, &|_| Ok(()), task.tell).map_err(|why| anyhow!(why))?;
     let made: usize = went.made.iter().sum();
     ensure!(made > 0, "none of the game's {} shaders could be converted, such as {}", containers.len(), went.missing.first().map_or("", |m| &m.why));
     let mut text = format!("{made} programs and {} halves of pairs made for {card}, {} not\n", went.joined, went.missing.len());
     println!("native         {}", text.trim());
+    if went.taken > 0 {
+        println!("native         {} of them as the pack before had them", went.taken);
+    }
     for m in &went.missing {
         let _ = writeln!(text, "{:016x} {:?}: {}", m.hash, m.stage, m.why);
     }

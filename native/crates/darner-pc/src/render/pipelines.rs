@@ -1040,20 +1040,35 @@ impl Recipe {
                 }
                 compiled.refused();
             }
-            self.compile(device, &first, pixel.as_deref(), compiled, broken, name).map(|state| (state, false))
+            let made = self.compile(device, &first, pixel.as_deref(), compiled, broken, name);
+            if made.is_err() && !is {
+                self.refused(device, pack, broken, name);
+            }
+            made.map(|state| (state, false))
         };
-        // (One of ours that has just gone on the list has the pack's own behind it.)
+        // (One that has just gone on the list may have another form of the program behind it.)
         make().or_else(|why| if !own.get() && self.is_own(pack, broken) { make() } else { Err(why) }).map_err(|why: String| self.wrong(pack, &why))
     }
 
-    /// What it is made of, and the name it is kept under. In the place of one of ours ([`super::renewed`]) that this driver cannot compile it is the
-    /// pack's own (then `true`).
+    /// The driver refused pipeline `name`. Where the pack has its program in a plain form too, that is taken from now on: with this card, driver and
+    /// build of Direct3D, for the list is of those.
+    fn refused(&self, device: &ID3D12Device2, pack: &Pack, broken: Option<&Broken>, name: Name) {
+        let of = &self.programs.first;
+        // SAFETY: a plain query. (A device that is gone refuses everything.)
+        if let Some(broken) = broken.filter(|_| pack.plain(of.hash, of.stage).is_some() && unsafe { device.GetDeviceRemovedReason() }.is_ok()) {
+            tracing::warn!("PC renderer: the driver refuses {}, so its plain form is made ({name:032x})", self.programs);
+            broken.add(name, &self.programs.to_string());
+        }
+    }
+
+    /// What it is made of, and the name it is kept under. In the place of one this driver cannot compile it is another form of the program (then
+    /// `true`): of one of ours ([`super::renewed`]) the pack's own, else the plain one, if the pack has it.
     fn code(&self, pack: &Pack, broken: Option<&Broken>) -> Result<(Code, Option<Taken>, Name, bool), String> {
         let (first, pixel) = self.programs.code(pack)?;
         let name = self.name_with(&first, pixel.as_deref());
         if self.lasting && broken.is_some_and(|b| b.has(name)) {
             let of = &self.programs.first;
-            if let Some(own) = pack.own(of.hash, of.stage, &first) {
+            if let Some(own) = pack.own(of.hash, of.stage, &first).or_else(|| pack.plain(of.hash, of.stage)) {
                 let name = self.name_with(&own, pixel.as_deref());
                 return Ok((own, pixel, name, true));
             }
@@ -1061,7 +1076,7 @@ impl Recipe {
         Ok((first, pixel, name, false))
     }
 
-    /// Whether it would be the pack's own now.
+    /// Whether it would be that other form now.
     fn is_own(&self, pack: &Pack, broken: Option<&Broken>) -> bool {
         self.code(pack, broken).is_ok_and(|(.., own)| own)
     }
@@ -1092,7 +1107,11 @@ impl Recipe {
             // (One that waits to be written cannot be read yet: it has only just been compiled.)
             let half = if missing == Missing::Rest { compiled.get(name) } else { None };
             if half.is_none_or(|half| self.make_of(device, &first, pixel.as_deref(), Some(&half)).is_err()) {
-                self.compile(device, &first, pixel.as_deref(), compiled, s.broken.get(), name)?;
+                let made = self.compile(device, &first, pixel.as_deref(), compiled, s.broken.get(), name);
+                if made.is_err() && !is {
+                    self.refused(device, &s.pack, s.broken.get(), name);
+                }
+                made?;
             }
             finished.inspect(|f| f.add(name));
             Ok(true)
@@ -1986,6 +2005,45 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn where_the_driver_refuses_a_program_its_plain_form_runs() {
+        use super::super::compiled::{Compiled, card};
+        const NO_CONSTANTS: &str = "float4 main(uint i : SV_VertexID) : SV_Position { return float4(i & 1, i >> 1, 0.5, 1); }";
+        let (Some(device), Some(usual), Some(plain)) = (device(), compiled("vs_6_0", TRIANGLE), compiled("vs_6_0", NO_CONSTANTS)) else { return };
+        // (The usual form reads constants its bindings say nothing of.)
+        let form = |form, bindings, code: &[u8]| (V_FORGOTTEN, 1, form, bindings, code.to_vec());
+        let pack = Arc::new(pack("plain", &[form(0, Data::of(VERTEX).written(), &usual), form(3, Vec::new(), &plain)]));
+        let at = std::env::temp_dir().join(format!("darner_pc_plain_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&at);
+        std::fs::create_dir_all(&at).unwrap();
+        let head = card(&device).expect("the card");
+        let open = |threads| {
+            let kept = Compiled::open(&at, card(&device).expect("the card")).expect("the files");
+            Pipelines::with(&device, pack.clone(), threads, Some(kept)).unwrap().without(Some(Broken::open(&at, &head)))
+        };
+        let of = described(V_FORGOTTEN, None, depth_alone());
+        // In play: the draw gets its pipeline at the first try.
+        let pipelines = open(1);
+        let made = pipelines.get(&of, false);
+        assert!(made.wait(Duration::from_secs(20)).is_some(), "{:?}", made.failed());
+        let recipe = pipelines.shared.recipe(&of, false).unwrap().1;
+        let (code, .., is) = recipe.code(&pack, pipelines.broken()).unwrap();
+        assert!(*code == *plain && is && pipelines.stats().failed == 0);
+        drop((made, pipelines));
+        // Before play, and from the next start on: the usual one is not asked for again.
+        for list in [true, false] {
+            if !list {
+                let _ = std::fs::remove_dir_all(&at);
+                std::fs::create_dir_all(&at).unwrap();
+            }
+            let pipelines = open(0);
+            assert_eq!(recipe.code(&pack, pipelines.broken()).unwrap().3, list);
+            pipelines.keep(&of, false).unwrap();
+            assert!(recipe.is_own(&pack, pipelines.broken()) && pipelines.missing(&of, false).unwrap().0 != Missing::Never);
+        }
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
     fn no_draw_waits_for_what_the_driver_is_never_done_with() {
         let (Some(device), Some(pack)) = (device(), small_pack("stuck")) else { return };
         let pipelines = Pipelines::new(&device, pack, 0).unwrap();
@@ -2541,6 +2599,30 @@ pub(crate) mod tests {
         make(&device, &pack, &these, &mut went);
         went.print(began);
         assert!(!these.is_empty());
+    }
+
+    /// The programs the pack has in a plain form too, in both forms on the card: the second has to fit what the first one binds.
+    #[test]
+    #[ignore = "needs a pack with plain forms (`HUSTLER_TEST_PACK`)"]
+    fn the_plain_forms_are_made() {
+        let device = chosen_device(false);
+        let pack = Arc::new(Pack::open(&real()).unwrap());
+        let pipelines = Pipelines::new(&device, pack.clone(), 0).unwrap();
+        let mut wrong = Vec::new();
+        let these: Vec<(u64, Stage)> = pack.programs().filter(|&(hash, stage)| pack.plain(hash, stage).is_some()).collect();
+        for &(hash, stage) in &these {
+            assert!(stage == Stage::Compute);
+            let recipe = pipelines.shared.recipe(&Pipeline { compute: Some(hash), mesh: None, vertex: None, pixel: None, graphics: None }, false).unwrap().1;
+            let (usual, plain) = (pack.program(hash, stage).unwrap().code, pack.plain(hash, stage).unwrap());
+            let took = [&usual, &plain].map(|code| {
+                let began = Instant::now();
+                let made = recipe.make_of(&pipelines.shared.device, code, None, None);
+                wrong.extend(made.err().map(|why| format!("{hash:016x}: {why}")));
+                began.elapsed().as_millis()
+            });
+            println!("{hash:016x}: usual {} bytes, {} ms; plain {} bytes, {} ms", usual.len(), took[0], plain.len(), took[1]);
+        }
+        assert!(!these.is_empty() && wrong.is_empty(), "{wrong:?}");
     }
 
     /// (d) All of the game's pipelines, on the software device. `HUSTLER_PART=2/10`: the second tenth; `HUSTLER_QUAD=1`: with the quad

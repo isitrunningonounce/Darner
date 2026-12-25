@@ -526,6 +526,31 @@ impl Module {
         }).collect()
     }
 
+    /// Each `cbufferLoadLegacy` on `handle`, before any clean-up: whether `with` goes into its row.
+    #[cfg(test)]
+    pub(super) fn rows_with(&self, handle: V, with: V) -> Vec<bool> {
+        let goes_in = |row: V| {
+            let mut open = vec![row];
+            while let Some(v) = open.pop() {
+                if v == with {
+                    return true;
+                }
+                if let V::Inst(i) = v
+                    && let Op::Bin(_, a, b) = self.insts[i as usize].op
+                {
+                    open.extend([a, b]);
+                }
+            }
+            false
+        };
+        let reads = self.insts.iter().filter_map(|inst| {
+            let Op::Call(func, args) = &inst.op else { return None };
+            let reads = self.funcs[*func as usize].name.starts_with("dx.op.cbufferLoadLegacy.") && args.get(1) == Some(&handle);
+            reads.then(|| args[2])
+        });
+        reads.map(goes_in).collect()
+    }
+
     /// Gives constant `old` the content of `new` (both stay valid).
     pub fn replace_const(&mut self, old: V, new: V) {
         if let (V::Const(o), V::Const(n)) = (old, new) {

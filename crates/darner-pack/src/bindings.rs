@@ -38,6 +38,24 @@ impl Words {
     }
 }
 
+/// Whether what [`written`] made of a program has constants of a table in the root signature (`b128` and on). None where it cannot be read.
+pub fn roots_constants(written: &[u8]) -> Option<bool> {
+    let mut rest = written.strip_prefix(b"VSH5")?;
+    let mut take = |bytes: usize| {
+        let (one, behind) = rest.split_at_checked(bytes)?;
+        rest = behind;
+        Some(one)
+    };
+    take(4)?;
+    // (An empty list, the user data, the samplers and the static ones, by the bytes of a row.)
+    for row in [1, 16, 16, 40] {
+        let count = u32::from_le_bytes(*take(4)?.first_chunk()?) as usize;
+        take(count.checked_mul(row)?)?;
+    }
+    let count = u32::from_le_bytes(*take(4)?.first_chunk()?) as usize;
+    Some(take(count)?.iter().any(|&b| b >= ROOTED_CBV))
+}
+
 /// The entries of the views in table `slot` the game's program says it uses, without those of constants.
 fn entries(native: &NativeProgram, slot: u8) -> impl Iterator<Item = u32> + '_ {
     let views = native.used.iter().filter(move |u| u.root == RootType::Table && u.slot == slot && matches!(u.kind, ResourceType::Srv | ResourceType::Uav));
