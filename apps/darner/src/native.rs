@@ -76,6 +76,8 @@ pub(crate) fn start(game: &Path, log: Option<&Path>) -> Start {
     if parts::PARTS.is_empty() && !folder.is_dir() {
         return Start::Classic(None);
     }
+    // (It runs in that folder, where the way to the game from here leads elsewhere.)
+    let game = &std::path::absolute(game).unwrap_or_else(|_| game.to_owned());
     // (Also before a classic start: what goes on behind the last game would take the card and the processor from this one.)
     prepare::stop_later(&folder);
     let settings = crate::run::settings_file(game);

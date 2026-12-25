@@ -116,12 +116,30 @@ unsafe fn put(var: &str, marker: &str, value: Option<&Path>) {
     }
 }
 
+/// A folder as a variable names it, from the folder Darner was started in, if it says only the way
+/// from there (a start script's `set LOCALAPPDATA=.`): the native program runs in a folder of its
+/// own, where the same words are another place, with other settings and no saves.
+fn whole(value: &std::ffi::OsStr) -> Option<PathBuf> {
+    // (Quotes that cmd keeps are taken off where the folders are read.)
+    let bare = value.to_str().map_or(value, |s| std::ffi::OsStr::new(s.trim().trim_matches('"').trim()));
+    if bare.is_empty() || Path::new(bare).is_absolute() {
+        return None;
+    }
+    std::path::absolute(bare).ok()
+}
+
 /// At a start, before anything reads the folders: puts F1's picked folders into the environment
 /// and, the first start after a pick, moves the old folders' files. Returns lines to show.
 ///
 /// # Safety
 /// Sets environment variables: call before any other thread is started.
 pub unsafe fn apply() -> Vec<String> {
+    for name in ["LOCALAPPDATA", HOME, CACHE, DATA] {
+        if let Some(whole) = std::env::var_os(name).as_deref().and_then(whole) {
+            // SAFETY: the caller's: no other thread yet.
+            unsafe { std::env::set_var(name, whole) };
+        }
+    }
     let Some(file) = file() else { return Vec::new() };
     let text = fs::read_to_string(&file).unwrap_or_default();
     let lines = parse(&text);
@@ -435,6 +453,17 @@ mod tests {
         assert_eq!(value(&lines, CACHE), Some(""));
         assert_eq!(lines.len(), 2);
         assert_eq!(parse(&text(&lines)), lines);
+    }
+
+    #[test]
+    fn a_folder_said_from_here_is_the_same_place_from_anywhere() {
+        let here = std::env::current_dir().unwrap();
+        let of = |value: &str| whole(std::ffi::OsStr::new(value));
+        assert_eq!(of("."), Some(here.clone()));
+        assert_eq!(of(" \"darner\" "), Some(here.join("darner")));
+        // Whole ones stay as they are, and nothing stays nothing.
+        let all = here.to_str().unwrap();
+        assert_eq!([of(all), of(&format!("\"{all}\"")), of(""), of("  ")], [None, None, None, None]);
     }
 
     #[test]
