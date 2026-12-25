@@ -412,6 +412,8 @@ pub(super) struct Card {
     moves: Mutex<VecDeque<Weak<Tex>>>,
     /// Windows lets us have little more than we have.
     short: AtomicBool,
+    /// Wine/vkd3d-proton: keep empty texture heaps allocated for stretch reuse and skip heap compaction moves.
+    keep_heaps: AtomicBool,
     /// What is left until textures go beside the card ([`limit::left`]), less what was made since that was looked at.
     left: AtomicI64,
     room: Mutex<Room>,
@@ -451,6 +453,7 @@ impl Card {
                 graves: Mutex::default(),
                 moves: Mutex::default(),
                 short: AtomicBool::new(false),
+                keep_heaps: AtomicBool::new(crate::panels::on_wine()),
                 left: AtomicI64::new(i64::MAX),
                 room: Mutex::default(),
                 jobs: Mutex::default(),
@@ -548,6 +551,9 @@ impl Card {
     /// Chooses the emptiest heap of either kind to become empty, if much of the heaps is free and the others have room for what is in it. Then all of
     /// its textures are to move.
     fn choose(&self) {
+        if self.keep_heaps.load(Relaxed) {
+            return;
+        }
         let short = self.short.load(Relaxed);
         let mut moves = Vec::new();
         for (kind, heaps) in lock(&self.heaps).iter_mut().enumerate() {
@@ -1045,14 +1051,16 @@ impl Worker {
     /// Gives back what nobody has used for a while.
     fn tidy(card: &Card) {
         let mut gone = Vec::new();
-        let short = card.short.load(Relaxed);
-        for h in lock(&card.heaps).iter_mut().flatten() {
-            if h.as_ref().is_some_and(|h| h.empty.is_some_and(|e| short || h.closing.is_some() || e.elapsed() >= KEPT)) {
-                card.counts.emptied.fetch_add(u64::from(h.as_ref().is_some_and(|h| h.closing.is_some())), Relaxed);
-                gone.extend(h.take());
+        if !card.keep_heaps.load(Relaxed) {
+            let short = card.short.load(Relaxed);
+            for h in lock(&card.heaps).iter_mut().flatten() {
+                if h.as_ref().is_some_and(|h| h.empty.is_some_and(|e| short || h.closing.is_some() || e.elapsed() >= KEPT)) {
+                    card.counts.emptied.fetch_add(u64::from(h.as_ref().is_some_and(|h| h.closing.is_some())), Relaxed);
+                    gone.extend(h.take());
+                }
             }
+            card.choose();
         }
-        card.choose();
         let chunks = {
             let mut room = lock(&card.room);
             if room.used.is_some_and(|u| u.elapsed() >= KEPT) && room.all.len() > CHUNKS_KEPT {
@@ -1225,6 +1233,7 @@ mod tests {
     fn what_the_card_has_no_room_for_lies_beside_it() {
         let Some(gpu) = Gpu::get() else { return };
         let card = Card::new(&gpu.device).expect("a card");
+        card.keep_heaps.store(false, Relaxed);
         let mut worker = Worker::default();
         let k = described(3, 1024, 1024, 1, 11, 98);
         let l = tiles::layout(&k).expect("a layout");
@@ -1276,6 +1285,7 @@ mod tests {
     fn what_is_left_in_many_heaps_moves_into_few() {
         let Some(gpu) = Gpu::get() else { return };
         let card = Card::new(&gpu.device).expect("a card");
+        card.keep_heaps.store(false, Relaxed);
         let mut worker = Worker::default();
         let kinds = [described(3, 1024, 1024, 1, 11, 98), described(3, 128, 128, 1, 8, 28)];
         let mut all = Vec::new();
@@ -1360,5 +1370,44 @@ mod tests {
             assert!(view(not).is_none(), "{format} as {not}");
         }
         assert_eq!(gpu.complaints(), Vec::<String>::new());
+    }
+
+    /// With `keep_heaps` enabled (Wine/vkd3d-proton), `tidy` neither queues compaction moves nor drops empty heaps,
+    /// while freed texture stretches are still reclaimed and reused in-place.
+    #[test]
+    fn keep_heaps_skips_compaction_and_retains_empty_heaps_for_reuse() {
+        let Some(gpu) = Gpu::get() else { return };
+        let card = Card::new(&gpu.device).expect("a card");
+        card.keep_heaps.store(true, Relaxed);
+        card.short.store(true, Relaxed);
+        let mut worker = Worker::default();
+        let k = described(3, 128, 128, 1, 8, 28);
+        let l = tiles::layout(&k).expect("a layout");
+        let mut all: Vec<Arc<Tex>> = (0..120).map(|_| Tex::new(&card, &k, &l, 0)).collect();
+        for t in &all {
+            assert!(t.there().is_some());
+        }
+        let (before_all, _) = card.memory();
+        assert!(before_all >= 2 * HEAP[0], "expected multiple small heaps, got {}", card.line());
+        // Drop most textures so at least one heap becomes empty or eligible for compaction.
+        all.truncate(10);
+        let mut moved = 0;
+        for _ in 0..4 {
+            worker.tidied = None;
+            worker.turn(&card, &mut |d| moved += usize::from(matches!(d, Done::Moved(_))));
+            worker.wait(&card);
+        }
+        let (after_all, after_free) = card.memory();
+        assert_eq!(moved, 0, "keep_heaps must not compact/move textures: {}", card.line());
+        assert_eq!(card.counts.emptied.load(Relaxed), 0, "keep_heaps must not empty heaps: {}", card.line());
+        assert_eq!(after_all, before_all, "keep_heaps must retain allocated heaps: {}", card.line());
+        assert!(after_free > 0, "freed stretches must return to heap free lists: {}", card.line());
+        // Re-allocating textures reuses existing heap stretches without growing total heap bytes.
+        let reused: Vec<Arc<Tex>> = (0..60).map(|_| Tex::new(&card, &k, &l, 0)).collect();
+        for t in &reused {
+            assert!(t.there().is_some());
+        }
+        assert_eq!(card.memory().0, before_all, "reused allocations should fit in retained heaps: {}", card.line());
+        assert_eq!((gpu.complaints(), card.counts.failed.load(Relaxed)), (Vec::new(), 0));
     }
 }
