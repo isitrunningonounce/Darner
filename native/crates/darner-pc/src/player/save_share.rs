@@ -66,6 +66,55 @@ fn inside_saves(parts: &[&str]) -> Option<PathBuf> {
     Some(to.join(parts[at..].iter().collect::<PathBuf>()))
 }
 
+/// The folders in a folder.
+fn folders(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            found.push(entry.path());
+        }
+    }
+    Ok(found)
+}
+
+/// Whether the game would find a save in this folder of a title.
+fn has_save(title: &Path) -> bool {
+    folders(title).is_ok_and(|all| all.iter().filter_map(|f| f.file_name()?.to_str()).any(|name| is_container(name) && !is_settings(name)))
+}
+
+/// Puts an import's save where the game reads it. Other programs that run the game may have another number for the player, or noughts for the title
+/// (whose id they did not know): the game never looks there, and began anew after such an import.
+fn bring_home(saves: &Path) -> io::Result<()> {
+    let home = saves.join(USER).join(SCID);
+    if has_save(&home) {
+        return Ok(());
+    }
+    let mut found = Vec::new();
+    for user in folders(saves)? {
+        found.extend(folders(&user)?.into_iter().filter(|title| has_save(title)));
+    }
+    let from = match &found[..] {
+        [] => return Ok(()),
+        [one] => one,
+        // (Which of them the player means is not for us to say.)
+        _ => return Err(bad(format!("it has the saves of {} players; leave only one in it", found.len()))),
+    };
+    std::fs::create_dir_all(&home)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let to = home.join(entry.file_name());
+        if !to.exists() {
+            std::fs::rename(entry.path(), to)?;
+        }
+    }
+    // (The other name is somebody's number: not for the log.)
+    tracing::info!("save import: its folders are named as the game's here now");
+    // (Empty now; if not, they do no harm.)
+    let _ = std::fs::remove_dir(from).and_then(|()| std::fs::remove_dir(from.parent().unwrap_or(from)));
+    Ok(())
+}
+
 /// The folders [`start`] found: `<data>\<title id>` and `Saves` in the game's folder.
 static FOLDERS: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
 
@@ -304,6 +353,7 @@ pub fn stage(data: &Path, share: &Path, name: &str) -> io::Result<()> {
             }
         }
     }
+    bring_home(&replacement.join(NEEDED))?;
 
     let pending = data.join(PENDING);
     let previous = scratch.path().join("previous");
@@ -687,6 +737,43 @@ mod tests {
             assert_eq!(read(&data.join(SLOT)), text, "{name}");
             assert!(!data.join("readme.txt").exists() && !data.join("saves").join("readme.txt").exists());
         }
+        for f in [data, share] {
+            let _ = std::fs::remove_dir_all(f);
+        }
+    }
+
+    /// Another program's number for the player, or none for the title: the save is found all the same.
+    #[test]
+    fn a_save_with_another_players_number_or_no_title_goes_where_the_game_reads() {
+        let (data, share) = (folder("number"), folder("share-number"));
+        let container = "Player~333dc56ddffd8ea0/v34/0";
+        let named = |user: &str, title: &str| format!("saves/{user}/{title}/{container}");
+        let nought = "00000000-0000-0000-0000-000000000000";
+        for (n, name) in [named("000900000a1b2c3d", SCID), named(USER, nought), named("2533274790395904", nought)].iter().enumerate() {
+            let text = format!("progress {n}");
+            // As a zip, and as a folder.
+            std::fs::write(share.join("theirs.zip"), zip::write(&[(name.clone(), text.clone().into_bytes())], (0, 0)).unwrap()).unwrap();
+            put(&share.join("theirs").join(name), &text);
+            for from in ["theirs.zip", "theirs"] {
+                put(&data.join(SLOT), "mine");
+                stage(&data, &share, from).unwrap();
+                apply(&data, &share, &format!("t{n} {from}")).unwrap();
+                assert_eq!(read(&data.join(SLOT)), text, "{from}: {name}");
+                assert_eq!(folders(&data.join("saves")).unwrap(), [data.join("saves").join(USER)], "{from}: {name}");
+            }
+            std::fs::remove_dir_all(share.join("theirs")).unwrap();
+        }
+        // Where the game's own is there it counts, and the other stays beside it.
+        put(&share.join("both").join(SLOT), "own");
+        put(&share.join("both").join(named("000900000a1b2c3d", SCID)), "other");
+        stage(&data, &share, "both").unwrap();
+        apply(&data, &share, "both").unwrap();
+        assert_eq!(read(&data.join(SLOT)), "own");
+        // Of two others none is picked, and nothing waits for the next start.
+        put(&share.join("two").join(named("000900000a1b2c3d", SCID)), "one");
+        put(&share.join("two").join(named("000900000a1b2c3e", SCID)), "two");
+        assert!(stage(&data, &share, "two").unwrap_err().to_string().contains("2 players"));
+        assert!(!staged(&data));
         for f in [data, share] {
             let _ = std::fs::remove_dir_all(f);
         }
