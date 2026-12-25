@@ -92,8 +92,6 @@ impl Calls {
     /// # Safety
     /// `item` is one of the engine's, with its texture, and this call's.
     unsafe fn place(&self, item: usize) {
-        /// The rows of an item's own begin on this.
-        const ROWS: usize = 512;
         // SAFETY (all of it): the caller's, at the places the engine has these.
         unsafe {
             let mut format = get::<u8>(item + at::FORMAT);
@@ -172,13 +170,71 @@ extern "system" fn item_placed(item: usize) {
     }
 }
 
+/// The rows of an item's own begin on this.
+const ROWS: usize = 512;
+
+/// The engine's own answer to where a pixel of plain rows lies: twice how far the rows lie apart and how many bytes a slice has, and the rows.
+mod rows {
+    pub const APART: [usize; 2] = [0x8, 0x18];
+    pub const COUNT: usize = 0x20;
+}
+
+/// Where the engine reads the phone's photo for its file and its small picture, it takes the rows to lie as close as their pixels. That is so for
+/// widths whose rows end on 256 bytes; the card's rows always begin on that, and a photo of another width came out slanted. The item says how far
+/// apart they are. (Found by Aintor, RDNA #118, at these three calls: VODKA `apps/larp/src/copyback.rs`, GPL-3.0-or-later.)
+const PHOTO_READERS: [(usize, [u8; 5]); 3] = [
+    (0x249_ABBA, [0xE8, 0x61, 0xF6, 0xAD, 0xFF]),
+    (0x249_C28C, [0xE8, 0x8F, 0xDF, 0xAD, 0xFF]),
+    (0x249_C75B, [0xE8, 0xC0, 0xDA, 0xAD, 0xFF]),
+];
+const CLOSE_ROWS: usize = 0x1F7_A220;
+static CLOSE_ROWS_AT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// In the place of the engine's function at those calls.
+extern "system" fn photo_rows(answer: usize, looks: usize) -> usize {
+    // SAFETY: the engine's function, set before any of the calls leads here, with what it was called with.
+    unsafe {
+        let engines: extern "system" fn(usize, usize) -> usize = std::mem::transmute(CLOSE_ROWS_AT.load(std::sync::atomic::Ordering::Relaxed));
+        let said = engines(answer, looks);
+        as_far_apart(answer, looks - at::LOOKS);
+        said
+    }
+}
+
+/// # Safety
+/// `answer` is the engine's for the item at `item`.
+unsafe fn as_far_apart(answer: usize, item: usize) {
+    // SAFETY (all of it): the caller's.
+    unsafe {
+        let (own, pitch) = (get::<usize>(item + at::OWN), get::<u32>(item + at::PITCH));
+        // (Only rows the card fills. A row of blocks has another meaning of the pitch: no photo is of those.)
+        if own == 0 || get::<usize>(item + at::ROWS) != own.next_multiple_of(ROWS) || matches!(get::<u8>(item + at::FORMAT), 70..=84 | 94..=99 | 121..=124) {
+            return;
+        }
+        let count = get::<u32>(answer + rows::COUNT);
+        if pitch > get::<u32>(answer + rows::APART[0])
+            && let Some(slice) = pitch.checked_mul(count)
+        {
+            for to in rows::APART {
+                put(answer + to, [pitch, slice]);
+            }
+        }
+    }
+}
+
 /// # Safety
 /// `base` is where the game's program is mapped, of the build this is for, and nothing of it runs yet.
 pub(crate) unsafe fn install(base: usize) -> Result<(), String> {
     const ENTRY: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53];
     let _ = CALLS.set(Calls::of(base));
     // SAFETY: the engine's function, compared with how it begins; ours takes what it takes.
-    unsafe { darner_loader::replace(base + 0x97_99E0, ENTRY, item_placed as *const () as usize) }.map_err(|e| format!("the memory of what the processor reads: {e}"))
+    unsafe { darner_loader::replace(base + 0x97_99E0, ENTRY, item_placed as *const () as usize) }.map_err(|e| format!("the memory of what the processor reads: {e}"))?;
+    CLOSE_ROWS_AT.store(base + CLOSE_ROWS, std::sync::atomic::Ordering::Relaxed);
+    for (rva, old) in PHOTO_READERS {
+        // SAFETY: one of the engine's calls, compared, before any of its code runs; ours takes what the function takes.
+        unsafe { darner_loader::call_site(base + rva, &old, photo_rows as *const () as usize) }.map_err(|e| format!("the rows of a photo at {rva:#x}: {e}"))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -291,6 +347,45 @@ mod tests {
         // SAFETY: as above.
         unsafe { CALLS.place(item.as_ptr() as usize) };
         assert_eq!(ROOM.get(), 256 * 16 + 512);
+        ASKED.take();
+    }
+
+    #[test]
+    fn a_photo_is_read_by_the_rows_the_card_wrote() {
+        extern "system" fn size(_: usize) -> u64 {
+            0
+        }
+        for (rva, bytes) in PHOTO_READERS {
+            let to = i32::from_le_bytes(bytes[1..].try_into().unwrap());
+            assert_eq!((rva + 5).wrapping_add_signed(to as isize), CLOSE_ROWS);
+        }
+        let methods = [size as *const () as usize; 8];
+        let layout = [methods.as_ptr() as usize];
+        LAYOUT.set(layout.as_ptr() as usize);
+        // What the engine answers for close rows.
+        let answer = |width: u32, height: u32| {
+            let mut a = [0u32; 10];
+            for i in [2, 6] {
+                (a[i], a[i + 1]) = (4 * width, 4 * width * height);
+            }
+            (a[4], a[8]) = (4, height);
+            a
+        };
+        for (width, object, apart) in [(864, DRAWN, 3584), (960, DRAWN, 3840), (864, 0x1000, 3456)] {
+            let (item, _texture) = item([width, 536], 28, object, 0xABC0_0000, 8192);
+            let i = item.as_ptr() as usize;
+            let mut a = answer(width.into(), 536);
+            let mut expected = a;
+            for i in [2, 6] {
+                (expected[i], expected[i + 1]) = (apart, apart * 536);
+            }
+            // SAFETY: the test's item and answer.
+            unsafe {
+                CALLS.place(i);
+                as_far_apart(a.as_mut_ptr() as usize, i);
+            }
+            assert_eq!(a, expected, "{width} {object:#x}");
+        }
         ASKED.take();
     }
 
