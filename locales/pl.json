@@ -642,7 +642,7 @@
         "look.start.generic_pads.label": "Inne kontrolery",
         "look.start.graphics_preset.about": "Włącza odwracalny profil grafiki: skalowanie w trybie ultra wydajności i tekstury o dwa poziomy niżej. Nie zmienia rozdzielczości, generowania klatek, budżetów pamięci ani innych ustawień. Naciśnij A, aby zastosować profil lub przywrócić poprzednie wartości.",
         "look.start.graphics_preset.label": "Profil wydajności",
-        "look.start.haptics_gain.about": "Wzmocnienie na żywo (w dB) dla haptyki USB PadHaptics w DualSense. Domyślnie +8 dB.",
+        "look.start.haptics_gain.about": "Wzmocnienie na żywo (w dB) dla haptyki USB PadHaptics w DualSense.",
         "look.start.haptics_gain.label": "Wzmocnienie haptyki DualSense",
         "look.start.hdr.about": "Natywny HDR10, gdy HDR w Windows jest włączony.",
         "look.start.hdr.label": "HDR (WŁĄCZ HDR W WINDOWS)",

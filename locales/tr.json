@@ -643,7 +643,7 @@
         "look.start.generic_pads.label": "Diğer kumandalar",
         "look.start.graphics_preset.about": "Geri alınabilir bir grafik profili uygular: Ultra Performance yükseltme ve iki kademe düşük doku ayrıntısı. Çözünürlük, kare oluşturma, bellek bütçeleri ve diğer ayarlar değişmez. Uygulamak veya önceki değerleri geri yüklemek için A tuşuna basın.",
         "look.start.graphics_preset.label": "Performans profili",
-        "look.start.haptics_gain.about": "USB DualSense PadHaptics aktüatörleri için canlı ses kazancı (dB). Varsayılan +8 dB’dir.",
+        "look.start.haptics_gain.about": "USB DualSense PadHaptics aktüatörleri için canlı ses kazancı (dB).",
         "look.start.haptics_gain.label": "DualSense haptics kazancı",
         "look.start.hdr.about": "Windows HDR açıkken yerel HDR10.",
         "look.start.hdr.label": "HDR (WINDOWS HDR'Yİ AÇ)",

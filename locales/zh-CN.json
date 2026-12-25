@@ -646,7 +646,7 @@
         "look.start.generic_pads.label": "其他手柄",
         "look.start.graphics_preset.about": "应用可撤销的图形性能预设：超高性能缩放，并将纹理细节降低两级。不会更改分辨率、帧生成、显存预算或其他设置。按 A 应用预设或恢复之前的数值。",
         "look.start.graphics_preset.label": "性能预设",
-        "look.start.haptics_gain.about": "DualSense USB PadHaptics 致动器的实时增益（dB）。默认 +8 dB。",
+        "look.start.haptics_gain.about": "DualSense USB PadHaptics 致动器的实时增益（dB）。",
         "look.start.haptics_gain.label": "DualSense 触觉增益",
         "look.start.hdr.about": "Windows HDR 开启时使用原生 HDR10。",
         "look.start.hdr.label": "HDR（先在 Windows 开启）",

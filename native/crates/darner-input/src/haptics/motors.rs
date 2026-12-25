@@ -1,12 +1,13 @@
 //! The motors' part of a DualSense's vibration, for while its haptics play. It has no motors: it makes the classic rumble on its actuators, and only
 //! while the sound of the haptics is off, so that each rumble of the game (hits, shots, the scripts' shakes) silenced them. So the pad that plays
-//! the haptics is not told of the motors; what they would do is played here as part of the sound. (From VODKA's `gameinput/haptics/rumble.rs`,
-//! GPL-3.0-or-later.)
+//! the haptics is not told of the motors; what they would do is played as part of the sound ([`super::felt`]). (From VODKA's
+//! `gameinput/haptics/rumble.rs`, GPL-3.0-or-later.)
 
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::RATE;
+use super::felt::pole;
 
 /// The left, heavy motor's wave and the right, light one's: both low enough to be felt and not heard.
 const HZ: [f64; 2] = [62.0, 150.0];
@@ -23,6 +24,12 @@ pub(crate) fn ask((left, right): (u16, u16)) {
     ASKED.store(u32::from(left) << 16 | u32::from(right), Ordering::Relaxed);
 }
 
+/// What was asked for last.
+pub(super) fn asked() -> [u16; 2] {
+    let asked = ASKED.load(Ordering::Relaxed);
+    [(asked >> 16) as u16, asked as u16]
+}
+
 #[derive(Default)]
 pub(super) struct Motors {
     level: [f32; 2],
@@ -30,22 +37,9 @@ pub(super) struct Motors {
 }
 
 impl Motors {
-    /// Makes of the haptic sound what the pad is to play: at its gain, and the motors in it.
-    pub(super) fn mix(&mut self, frames: &mut [[f32; 2]], gain: f32) {
-        let asked = ASKED.load(Ordering::Relaxed);
-        self.mix_at(frames, gain, [(asked >> 16) as u16, asked as u16]);
-    }
-
-    fn mix_at(&mut self, frames: &mut [[f32; 2]], gain: f32, asked: [u16; 2]) {
-        for frame in frames {
-            let motors = self.next(asked);
-            *frame = std::array::from_fn(|side| (frame[side] * gain + motors[side]).clamp(-1.0, 1.0));
-        }
-    }
-
     /// The motors' next sample on the left and the right.
-    fn next(&mut self, asked: [u16; 2]) -> [f32; 2] {
-        static FOLLOW: LazyLock<f32> = LazyLock::new(|| (1.0 - (-1.0 / (FOLLOW_S * f64::from(RATE))).exp()) as f32);
+    pub(super) fn next(&mut self, asked: [u16; 2]) -> [f32; 2] {
+        static FOLLOW: LazyLock<f32> = LazyLock::new(|| pole(FOLLOW_S) as f32);
         std::array::from_fn(|i| {
             let to = f32::from(asked[i]) / f32::from(u16::MAX);
             self.level[i] += (to - self.level[i]) * *FOLLOW;
@@ -60,7 +54,7 @@ impl Motors {
 
     /// Whether one turns still, or is about to.
     pub(super) fn playing(&self) -> bool {
-        ASKED.load(Ordering::Relaxed) != 0 || self.level != [0.0; 2]
+        asked() != [0, 0] || self.level != [0.0; 2]
     }
 }
 
@@ -91,21 +85,5 @@ mod tests {
             motors.next([0, 0]);
         }
         assert_eq!(motors.level, [0.0; 2]);
-    }
-
-    #[test]
-    fn the_haptic_sound_is_felt_beside_a_motor_that_turns() {
-        let sound = |n: usize| (n as f32 * 0.02).sin() * 0.1;
-        let mut frames: Vec<[f32; 2]> = (0..9600).map(|n| [sound(n); 2]).collect();
-        let mut alone = vec![[0.0; 2]; 9600];
-        Motors::default().mix_at(&mut frames, 2.0, [16384, 0]);
-        Motors::default().mix_at(&mut alone, 2.0, [16384, 0]);
-        for (n, (both, motor)) in frames.iter().zip(&alone).enumerate() {
-            assert!((both[0] - motor[0] - 2.0 * sound(n)).abs() < 1e-5 && (both[1] - 2.0 * sound(n)).abs() < 1e-6, "{n}");
-        }
-        // Nothing asked for: the sound alone. More than full: full.
-        let mut frames = [[0.25, -3.0]];
-        Motors::default().mix_at(&mut frames, 2.0, [0, 0]);
-        assert_eq!(frames, [[0.5, -1.0]]);
     }
 }

@@ -679,7 +679,7 @@
         "look.start.generic_pads.label": "Other controllers",
         "look.start.graphics_preset.about": "Applies a reversible graphics preset: ultra-performance upscaling and textures two levels down. It leaves resolution, frame generation, memory budgets and other settings unchanged. Press A to apply or restore the previous values.",
         "look.start.graphics_preset.label": "Performance preset",
-        "look.start.haptics_gain.about": "Live actuator gain (in dB) for USB DualSense PadHaptics. Default is +8 dB.",
+        "look.start.haptics_gain.about": "Live actuator gain (in dB) for USB DualSense PadHaptics.",
         "look.start.haptics_gain.label": "DualSense haptics gain",
         "look.start.hdr.about": "Native HDR10 output when Windows HDR is on.",
         "look.start.hdr.label": "HDR (TURN ON WINDOWS HDR)",

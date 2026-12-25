@@ -642,7 +642,7 @@
         "look.start.generic_pads.label": "Další ovladače",
         "look.start.graphics_preset.about": "Použije vratnou předvolbu grafiky: režim škálování Maximální výkon a textury o dva stupně nižší. Rozlišení, generování snímků, limity paměti a ostatní nastavení zůstanou stejné. Stisknutím A předvolbu použijete nebo obnovíte předchozí hodnoty.",
         "look.start.graphics_preset.label": "Předvolba výkonu",
-        "look.start.haptics_gain.about": "Zesílení vibračních členů PadHaptics (v dB) u ovladače DualSense připojeného přes USB. Mění se za běhu. Výchozí hodnota je +8 dB.",
+        "look.start.haptics_gain.about": "Zesílení vibračních členů PadHaptics (v dB) u ovladače DualSense připojeného přes USB. Mění se za běhu.",
         "look.start.haptics_gain.label": "Zesílení haptiky DualSense",
         "look.start.hdr.about": "Nativní výstup HDR10, pokud je ve Windows zapnuté HDR.",
         "look.start.hdr.label": "HDR (ZAPNĚTE HDR VE WINDOWS)",

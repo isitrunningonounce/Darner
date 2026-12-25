@@ -642,7 +642,7 @@
         "look.start.generic_pads.label": "Outros controles",
         "look.start.graphics_preset.about": "Aplica um perfil gráfico reversível: upscaling Ultra Performance e texturas dois níveis abaixo. Resolução, geração de quadros, limites de memória e outras configurações permanecem inalterados. Pressione A para aplicar ou restaurar os valores anteriores.",
         "look.start.graphics_preset.label": "Perfil de desempenho",
-        "look.start.haptics_gain.about": "Ganho ao vivo (em dB) para a háptica USB PadHaptics do DualSense. Padrão +8 dB.",
+        "look.start.haptics_gain.about": "Ganho ao vivo (em dB) para a háptica USB PadHaptics do DualSense.",
         "look.start.haptics_gain.label": "Ganho háptico DualSense",
         "look.start.hdr.about": "HDR10 nativo quando o HDR do Windows está ligado.",
         "look.start.hdr.label": "HDR (ATIVE O HDR DO WINDOWS)",

@@ -645,7 +645,7 @@
         "look.start.generic_pads.label": "其他手把",
         "look.start.graphics_preset.about": "套用可復原的圖形效能預設：超高效能縮放，並將材質細節降低兩級。不會變更解析度、影格生成、記憶體預算或其他設定。按 A 套用預設或還原先前的數值。",
         "look.start.graphics_preset.label": "效能預設",
-        "look.start.haptics_gain.about": "DualSense USB PadHaptics 致動器的即時增益（dB）。預設 +8 dB。",
+        "look.start.haptics_gain.about": "DualSense USB PadHaptics 致動器的即時增益（dB）。",
         "look.start.haptics_gain.label": "DualSense 觸覺增益",
         "look.start.hdr.about": "Windows HDR 開啟時使用原生 HDR10。",
         "look.start.hdr.label": "HDR（請開啟 Windows HDR）",

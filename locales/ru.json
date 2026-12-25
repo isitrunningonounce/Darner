@@ -640,7 +640,7 @@
     "look.start.generic_pads.label": "Другие контроллеры",
     "look.start.graphics_preset.about": "Применяет обратимый пресет производительности: апскейл ультра-производ. и текстуры на 2 уровня ниже. Разрешение, генерация кадров и память не меняются. Нажмите A для применения или отката.",
     "look.start.graphics_preset.label": "Пресет производительности",
-    "look.start.haptics_gain.about": "Усиление вибромоторов (в дБ) для USB PadHaptics DualSense на лету. По умолчанию: +8 дБ.",
+    "look.start.haptics_gain.about": "Усиление вибромоторов (в дБ) для USB PadHaptics DualSense на лету.",
     "look.start.haptics_gain.label": "Усиление тактильной отдачи DualSense",
     "look.start.hdr.about": "Встроенный HDR10, когда HDR в Windows включён.",
     "look.start.hdr.label": "HDR (ВКЛЮЧИТЕ HDR В WINDOWS)",

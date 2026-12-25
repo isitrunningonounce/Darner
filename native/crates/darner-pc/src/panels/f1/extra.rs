@@ -263,14 +263,15 @@ pub(super) const STARTS: &[Start] = &[
     Start {
         key: "haptics_gain",
         store: Store::Menu,
+        // (What is kept is what the row kept before: 8 is the haptics as a PlayStation 5 has them.)
         values: &[
-            ("8", "+8 dB"),
-            ("0", "0 dB"),
-            ("4", "+4 dB"),
-            ("6", "+6 dB"),
-            ("10", "+10 dB"),
-            ("12", "+12 dB"),
-            ("14", "+14 dB"),
+            ("8", "0 dB"),
+            ("0", "-8 dB"),
+            ("4", "-4 dB"),
+            ("6", "-2 dB"),
+            ("10", "+2 dB"),
+            ("12", "+4 dB"),
+            ("14", "+6 dB"),
         ],
         first: Some("DARNER_HAPTICS_GAIN_DB"),
     },

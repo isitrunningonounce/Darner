@@ -643,7 +643,7 @@
         "look.start.generic_pads.label": "Altri controller",
         "look.start.graphics_preset.about": "Applica un preset grafico reversibile: upscaling in ultra prestazioni e texture due livelli più in basso. Non modifica risoluzione, generazione di frame, budget di memoria e altre impostazioni. Premi A per applicare o ripristinare i valori precedenti.",
         "look.start.graphics_preset.label": "Preset prestazioni",
-        "look.start.haptics_gain.about": "Guadagno subito attivo (in dB) degli attuatori per la vibrazione PadHaptics del DualSense USB. Il valore predefinito è +8 dB.",
+        "look.start.haptics_gain.about": "Guadagno subito attivo (in dB) degli attuatori per la vibrazione PadHaptics del DualSense USB.",
         "look.start.haptics_gain.label": "Guadagno vibrazione DualSense",
         "look.start.hdr.about": "HDR10 nativo quando l'HDR di Windows è attivo.",
         "look.start.hdr.label": "HDR (ATTIVA L'HDR DI WINDOWS)",

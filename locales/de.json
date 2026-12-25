@@ -646,7 +646,7 @@
         "look.start.generic_pads.label": "Andere Controller",
         "look.start.graphics_preset.about": "Wendet ein umkehrbares Grafikprofil an: Upscaling-Modus Ultra Performance und Texturdetails zwei Stufen niedriger. Auflösung, Frame Generation, Speicherbudgets und andere Einstellungen bleiben unverändert. A wendet an oder stellt die vorherigen Werte wieder her.",
         "look.start.graphics_preset.label": "Leistungsprofil",
-        "look.start.haptics_gain.about": "Sofortige Verstärkung (in dB) für USB-DualSense-PadHaptics. Standard ist +8 dB.",
+        "look.start.haptics_gain.about": "Sofortige Verstärkung (in dB) für USB-DualSense-PadHaptics.",
         "look.start.haptics_gain.label": "DualSense-Haptik-Pegel",
         "look.start.hdr.about": "Natives HDR10, wenn HDR in Windows an ist.",
         "look.start.hdr.label": "HDR (WINDOWS-HDR EINSCHALTEN)",
