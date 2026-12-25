@@ -278,11 +278,11 @@ fn another_process_compiles_what_is_missing() {
     let _ = std::fs::remove_dir_all(&folder);
 }
 
-/// A driver whose compiler crashes on two pipelines, and once on a third: all others are made, the two are on the list, and the next start does not
-/// come near them. (Programs of our own: the game's are not needed.)
+/// A driver whose compiler crashes on one pipeline, takes memory without end over another, and crashes once on a third: all others are made, the two are
+/// on the list, and the next start does not come near them. (Programs of our own: the game's are not needed.)
 #[test]
 fn a_pipeline_the_driver_crashes_on_does_not_stop_the_others() {
-    use crate::render::broken::tests::{CRASHES, ONCE, crash_on_purpose};
+    use crate::render::broken::tests::{CRASHES, ONCE, TAKEN, crash_on_purpose};
     const OF: &str = "HUSTLER_TEST_CRASHING";
     const ALL: u64 = 12;
     let Some(gpu) = Gpu::get() else { return };
@@ -294,6 +294,8 @@ fn a_pipeline_the_driver_crashes_on_does_not_stop_the_others() {
         std::fs::write(&starts, [&before[..], b"x"].concat()).unwrap();
         darner_core::logging::init();
         crash_on_purpose(&"the start");
+        let before = Memory::now().unwrap().own;
+        filling::watch(move |now| now.own > before + 6 * TAKEN as u64);
         let pack = Arc::new(Pack::open(&pack).unwrap());
         let pipelines = Pipelines::with(&gpu.device, pack.clone(), 0, Some(open(&kept))).unwrap();
         let pipelines = pipelines.finishing(finished(&gpu.device, Some(&kept))).without(known_broken(&gpu.device, Some(&kept)));
@@ -330,7 +332,7 @@ fn a_pipeline_the_driver_crashes_on_does_not_stop_the_others() {
         all.sort();
         all
     };
-    const CRASHING: &str = "0000000000000003,0000000000000008,0000000000000005?";
+    const CRASHING: &str = "0000000000000003,0000000000000008!,0000000000000005?";
     let (came, far, count, forward) = start(CRASHING);
     println!("{came:?}, {far:?}, {count} starts");
     assert_eq!(came, Ok(true));

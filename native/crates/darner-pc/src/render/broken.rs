@@ -177,15 +177,26 @@ pub(super) mod tests {
     use crate::render::compiled::tests::folder;
 
     /// Programs' hashes with a comma between them: a process with this crashes when it makes a pipeline of one. Behind one with `?` it does so only as
-    /// long as the file [`ONCE`] names is not there, which it makes.
+    /// long as the file [`ONCE`] names is not there, which it makes. Of one with `!` it takes memory instead, until somebody ends it.
     pub(in crate::render) const CRASHES: &str = "HUSTLER_TEST_CRASHES";
     pub(in crate::render) const ONCE: &str = "HUSTLER_TEST_CRASHED";
+    /// So many bytes it takes at a time, ten times a second for four seconds.
+    pub(in crate::render) const TAKEN: usize = 256 << 20;
 
     /// Does as a driver whose compiler crashes on a pipeline called `of`.
     pub(in crate::render) fn crash_on_purpose(of: &dyn Display) {
         use windows::Win32::System::Diagnostics::Debug::{SEM_NOGPFAULTERRORBOX, SetErrorMode};
         let Ok(all) = std::env::var(CRASHES) else { return };
         let of = of.to_string();
+        if all.split(',').any(|hash| hash.strip_suffix('!').is_some_and(|hash| of.contains(hash))) {
+            // (Asked for and not touched.)
+            let mut taken = Vec::new();
+            for _ in 0..40 {
+                taken.push(std::hint::black_box(Vec::<u8>::with_capacity(TAKEN)));
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            return;
+        }
         let first = || std::fs::File::create_new(std::env::var(ONCE).expect("a file")).is_ok();
         let crashes = all.split(',').any(|hash| of.contains(hash.trim_end_matches('?')) && (!hash.ends_with('?') || first()));
         if crashes {

@@ -36,6 +36,7 @@ use super::broken::{self, InHand};
 use super::compiled::{self, NAMELESS, Name};
 use super::desc::{Pipeline, Stage};
 use super::driver::Place;
+use super::filling::{self, Memory};
 use super::finished::Finished;
 use super::pack::Pack;
 use super::pipelines::{Missing, Pipelines};
@@ -581,6 +582,7 @@ impl ByGame {
 
 /// Compiles everything that is missing. This is all such a process does; behind [`super::card`].
 pub fn compile_everything(places: &Places, threads: usize) -> Result<(), String> {
+    filling::watch(Memory::is_too_much);
     let card::Card { device, graphics, .. } = card::get().ok_or("PC renderer: there is no device")?;
     let (compiled, _, drawn) = kept(device, graphics, folder(places).as_deref());
     let compiled = compiled.ok_or("PC renderer: pipelines cannot be kept")?;
@@ -630,7 +632,7 @@ fn work(pipelines: Pipelines, pack: &Pack, lists: &[PathBuf], drawn: Vec<Wanted>
 /// What the process before this one left when it crashed: the pipeline it crashed on alone goes on the list, those it had in hand are to be made alone.
 fn after_a_crash(pipelines: &Pipelines, sheet: &Sheet) -> HashMap<Name, usize> {
     let suspects = sheet.hand.left(&mut |name, of| {
-        tracing::warn!("PC renderer: the driver's compiler crashed on this pipeline again when it was made alone, so it is left out from now on: {name:032x} {of}");
+        tracing::warn!("PC renderer: the driver's compiler crashed on this pipeline again, or took too much memory, when it was made alone, so it is left out from now on: {name:032x} {of}");
         if let Some(broken) = pipelines.broken() {
             broken.add(name, of);
         }
