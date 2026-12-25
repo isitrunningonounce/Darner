@@ -622,10 +622,10 @@ pub fn renamed_key(key: &str) -> Option<&'static str> {
 }
 
 /// Keys other programs that share the file keep there, which this one has nothing for: they stay as they are, and nobody is warned of them.
-/// (`bind_` and `macro_`: buttons of the pad.)
+/// (`language`: that of the menu, which ours keeps in a file of its own. `bind_` and `macro_`: buttons of the pad.)
 pub fn anothers_key(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
-    ["pipeline_cache_dir", "keep_graphics_pipelines"].contains(&key.as_str())
+    ["language", "pipeline_cache_dir", "keep_graphics_pipelines"].contains(&key.as_str())
         || key.starts_with("bind_")
         || key.starts_with("macro_")
 }

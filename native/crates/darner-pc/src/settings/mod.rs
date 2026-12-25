@@ -1069,7 +1069,7 @@ mod tests {
         // The names from before.
         let mut all = opts("lod_scale = 2\ndraw_scale = 50%\n");
         assert_eq!((opt(&mut all, "object_detail_distance").value(), opt(&mut all, "draw_distance").value()), (Some(2.0), Some(0.5)));
-        assert!(!anothers_key("who"));
+        assert!(!anothers_key("who") && anothers_key("language"));
     }
 
     #[test]
