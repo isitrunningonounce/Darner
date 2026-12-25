@@ -428,7 +428,16 @@ pub(super) const STARTS: &[Start] = &[
     Start {
         key: "card_budget",
         store: Store::Menu,
-        values: &[("", "menu.value.default"), ("4096", "4096 MB"), ("6144", "6144 MB"), ("8192", "8192 MB"), ("10240", "10240 MB"), ("12288", "12288 MB")],
+        values: &[
+            ("", "menu.value.default"),
+            ("4096", "4096 MB"),
+            ("6144", "6144 MB"),
+            ("8192", "8192 MB"),
+            ("10240", "10240 MB"),
+            ("12288", "12288 MB"),
+            ("16384", "16384 MB"),
+            ("20480", "20480 MB"),
+        ],
         first: Some("--card-budget"),
     },
     // Darner's F1 > Memory rows (CARRY.md row 2 and the Memory tab). Each

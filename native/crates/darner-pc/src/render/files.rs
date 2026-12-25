@@ -37,8 +37,10 @@ pub(crate) use super::handles::is_handle;
 
 /// Frames after which no list reads a slot any more that belonged to a handle the engine gave up.
 const FRAMES: u64 = 6;
-/// Of the card's memory, what textures nobody shows leave to everybody else.
+/// Of the card's memory, what textures nobody shows leave to everybody else at the least.
 const RESERVE: u64 = 1 << 30;
+/// A card that has more than this leaves a third of what is beyond it, too.
+const PLENTY: u64 = 12 << 30;
 /// The same if Windows does not say how much there is: bytes of such textures.
 const UNTOLD: u64 = 1 << 30;
 /// Bytes of loaded textures that wait for a thread to lay them out. (Past it whoever brings one does it himself.)
@@ -289,6 +291,12 @@ impl Store {
         }
         n
     }
+}
+
+/// What textures nobody shows leave free of the `room` the game has on the card. (One card of 24 GB stood still for half a second every few seconds
+/// once it was filled up to its last gigabyte, and hardly ever while it had more room. Smaller ones did not, and have less to spare.)
+fn reserve(room: u64) -> u64 {
+    RESERVE.max(room.saturating_sub(PLENTY) / 3)
 }
 
 /// The levels a handle is to have next: from `first` on, of which `new` (from, up to) come with reads of their own.
@@ -1201,7 +1209,7 @@ impl Files {
         let kept = books.store.kept_bytes;
         let most = budget.map_or(UNTOLD, |(budget, used)| {
             let others = used.saturating_sub(spare + kept);
-            budget.saturating_sub(RESERVE).saturating_sub(others).saturating_sub(beside)
+            budget.saturating_sub(reserve(budget)).saturating_sub(others).saturating_sub(beside)
         });
         let most = most.min(promise::may_stay(kept, spare));
         let gone = books.store.trim(most);

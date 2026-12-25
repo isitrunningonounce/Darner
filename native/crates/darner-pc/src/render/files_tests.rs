@@ -585,3 +585,14 @@ fn blocks_of_memory_are_used_again() {
     drop(other);
     assert_eq!(lock(&all.0).1, 8192 + 4096);
 }
+
+#[test]
+fn a_large_card_keeps_more_of_itself_free() {
+    const MIB: u64 = 1 << 20;
+    // Cards of 8, 12 and 16 GB: a gigabyte, as ever.
+    for room in [0, 7100, 11_000, 15_200] {
+        assert_eq!(reserve(room * MIB), RESERVE, "{room}");
+    }
+    assert_eq!(reserve(22_300 * MIB) / MIB, 3337);
+    assert_eq!(reserve(30_700 * MIB) / MIB, 6137);
+}
