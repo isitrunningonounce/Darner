@@ -108,12 +108,12 @@ RWTexture2D<float4> specular_out : register(u1);
 RWTexture2D<float4> normals_out : register(u2);
 RWTexture2D<float> hit_out : register(u3);
 
-// Title G-buffer normal: x in the upper and y in the lower 12 bits of g | b << 8 | a << 16,
-// each q / 2047.5 - 1, folded as an octahedron (its lighting reads it so).
+// Title G-buffer normal: x in the lower and y in the upper 12 bits of g | b << 8 | a << 16,
+// each q / 2047.5 - 1, folded as an octahedron (its passes over the G-buffer read it so).
 float3 oct24(float3 gba) {
     uint3 b = (uint3)round(saturate(gba) * 255.0);
     uint p = b.x | (b.y << 8) | (b.z << 16);
-    float2 e = float2((float)((p >> 12) & 0xfff), (float)(p & 0xfff)) / 2047.5 - 1.0;
+    float2 e = float2((float)(p & 0xfff), (float)((p >> 12) & 0xfff)) / 2047.5 - 1.0;
     float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
     float t = saturate(-n.z);
     n.x -= n.x >= 0.0 ? t : -t;
@@ -712,7 +712,7 @@ pub(super) fn reference(kinds: Kinds, normal_texel: [u8; 4], rough_texel: [u8; 4
     let f = |b: u8| f32::from(b) / 255.0;
     let n = if kinds.oct24 {
         let p = u32::from(normal_texel[1]) | u32::from(normal_texel[2]) << 8 | u32::from(normal_texel[3]) << 16;
-        let mut n = [((p >> 12) & 0xfff) as f32 / 2047.5 - 1.0, (p & 0xfff) as f32 / 2047.5 - 1.0, 0.0];
+        let mut n = [(p & 0xfff) as f32 / 2047.5 - 1.0, ((p >> 12) & 0xfff) as f32 / 2047.5 - 1.0, 0.0];
         n[2] = 1.0 - n[0].abs() - n[1].abs();
         let t = (-n[2]).clamp(0.0, 1.0);
         for c in &mut n[..2] {
@@ -760,7 +760,7 @@ fn env_brdf_approx2(specular: [f32; 3], alpha: f32, nov: f32) -> [f32; 3] {
 }
 
 /// Title G-buffer export of a normal, as its deferred pixel shaders do it: the
-/// octahedral encoding of `n` packed as `x << 12 | y` in 24 bits, `q = trunc(v * 2047.5 + 2047.5)`,
+/// octahedral encoding of `n` packed as `y << 12 | x` in 24 bits, `q = trunc(v * 2047.5 + 2047.5)`,
 /// into the green, blue and alpha bytes; red is `gloss`.
 #[cfg(test)]
 pub(super) fn encode_like_the_title(n: [f32; 3], gloss: u8) -> [u8; 4] {
@@ -771,7 +771,7 @@ pub(super) fn encode_like_the_title(n: [f32; 3], gloss: u8) -> [u8; 4] {
         v + if v >= 0.0 { folded } else { -folded }
     };
     let q = |v: f32| (v * 2047.5 + 2047.5) as u32;
-    let p = q(oct(n[0])) << 12 | q(oct(n[1]));
+    let p = q(oct(n[1])) << 12 | q(oct(n[0]));
     [gloss, (p & 0xff) as u8, (p >> 8 & 0xff) as u8, (p >> 16 & 0xff) as u8]
 }
 
@@ -833,6 +833,14 @@ mod tests {
             }
         }
         assert!(worst < 2e-3, "worst component error {worst}");
+        // All of the lower 12 bits, and the middle of the upper ones, is along x.
+        let along_x = 0x800u32 << 12 | 0xfff;
+        let texel = [200, along_x as u8, (along_x >> 8) as u8, (along_x >> 16) as u8];
+        let (decoded, ..) = reference(TITLE, texel, texel, [36, 36, 36, 0]);
+        assert!(decoded[0] > 0.99 && decoded[1].abs() < 2e-3 && decoded[2].abs() < 2e-3, "{decoded:?}");
+        for source in [SOURCE, super::super::water::SOURCE] {
+            assert!(source.contains("float2((float)(p & 0xfff), (float)((p >> 12) & 0xfff))"));
+        }
     }
 
     /// F0 as the title stores it: a dielectric's 0.04 is the 0.14 the pictures showed, and the
