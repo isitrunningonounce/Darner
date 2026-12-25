@@ -411,8 +411,8 @@ pub(crate) struct Views {
     frame: AtomicU64,
     /// [`Views::let_go_of`].
     went: AtomicU64,
-    /// Counts changes of what a slot shows or waits for, and of which slot a place names: a cached run of views is good only
-    /// while none of these happened.
+    /// Counts changes that can alter a cached run's result: a persistent slot's raw shift, or a wait becoming worth waiting.
+    /// (An ordinary view write or a texture arriving changes the descriptor in place, not the slot a run names.)
     epoch: AtomicU64,
     pub(crate) blocks: Blocks,
     copies: Mutex<Copies>,
@@ -577,15 +577,16 @@ impl Views {
     /// What programs and the recorder are told of the slot beside its view: the card's address of its bytes, the word with their short
     /// address, and its entries in the shift and stride lists.
     fn says(&self, slot: u32, va: u64, short: u32, shift: u32, stride: u32) {
-        if slot < TITLE {
+        let at = slot as usize;
+        let next = (shift / 4) as u8;
+        if slot < TITLE && self.shift_of[at].load(Relaxed) != next {
             self.epoch.fetch_add(1, Relaxed);
         }
         self.shifts.put(slot, shift);
         self.strides.put(slot, stride);
-        let at = slot as usize;
         self.va_of[at].store(va, Relaxed);
         self.short_of[at].store(short, Relaxed);
-        self.shift_of[at].store((shift / 4) as u8, Release);
+        self.shift_of[at].store(next, Release);
         if slot < TITLE {
             self.tell(slot);
         }
@@ -969,7 +970,6 @@ impl Views {
     pub(crate) fn let_go_of(&self, these: &HashSet<u32>) {
         // Copies of views that were made for a draw may show them too.
         self.went.fetch_add(1, Relaxed);
-        self.epoch.fetch_add(1, Relaxed);
         let is = |k: &Keep| matches!(k, Keep::Ours(t) if these.contains(&t.id));
         let shard = |slot: u32| self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
         let slots: Vec<u32> = (0..SHARDS as u32).flat_map(|n| shard(n).iter().filter(|(_, k)| is(k)).map(|(&slot, _)| slot).collect::<Vec<_>>()).collect();
@@ -1284,7 +1284,7 @@ impl Views {
         self.went.load(Relaxed)
     }
 
-    /// Changes whenever a slot's view, its waits, or which slot a place names changes.
+    /// Changes when a persistent slot's shift changes or a slot becomes worth waiting for.
     #[inline]
     pub(crate) fn epoch(&self) -> u64 {
         self.epoch.load(Acquire)
@@ -1449,11 +1449,14 @@ impl Views {
 
     /// Something came to the slot: whether it waits for more.
     fn waits_for(&self, slot: u32, coming: bool) {
-        self.epoch.fetch_add(1, Relaxed);
         let waits = &self.waits[slot as usize];
         let w = waits.load(Relaxed);
         let came = (w / CAME + 1) % COUNTED * CAME;
-        waits.store(came | if coming { COMING | WORTH | w & WRITTEN } else { 0 }, Release);
+        let next = came | if coming { COMING | WORTH | w & WRITTEN } else { 0 };
+        if next & WORTH != 0 && w & WORTH == 0 {
+            self.epoch.fetch_add(1, Relaxed);
+        }
+        waits.store(next, Release);
     }
 
     /// A view of a texture the title fills itself, in memory of its own.
@@ -1511,7 +1514,6 @@ impl Views {
         c.bringing_most.fetch_max(took, Relaxed);
         slow::spent(On::Textures, began.elapsed());
         if !came {
-            self.epoch.fetch_add(1, Relaxed);
             let w = waits.fetch_and(!WORTH, Release);
             if n < 12 {
                 tracing::info!("PC renderer: slot {slot} ({w:#x}) was waited for in vain: {}", self.files.said_of(slot));
@@ -1698,8 +1700,11 @@ impl Shows for Views {
     fn awaited(&self, slot: u32, turn: u32, now: &dyn Fn() -> bool) {
         let _making = self.places.making(slot);
         if self.there(slot, turn) && now() {
-            self.epoch.fetch_add(1, Relaxed);
-            self.waits[slot as usize].fetch_or(COMING | WORTH | WRITTEN, Release);
+            let waits = &self.waits[slot as usize];
+            if waits.load(Relaxed) & WORTH == 0 {
+                self.epoch.fetch_add(1, Relaxed);
+            }
+            waits.fetch_or(COMING | WORTH | WRITTEN, Release);
         }
     }
 }

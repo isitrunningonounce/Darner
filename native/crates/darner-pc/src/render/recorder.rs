@@ -622,7 +622,7 @@ pub(crate) struct Recorder {
     object: usize,
     program: Option<(usize, Arc<Program>)>,
     /// Runs of views put together in this list, with their raw views' shifts: by run, the tables' stamps, the root slots bound
-    /// to them, and the views' epoch and places' moves (so a changed slot or wait never returns a stale run).
+    /// to them, the views' epoch and places' moves (so a changed root slot, shift, wait or borrowed place never returns a stale run).
     runs: Map<(usize, [u64; 4], u64, u64, u64), (u32, u32)>,
     /// The runs of views copied in a frame, by the slots they were copied from: most draws with other tables show the same ones.
     copies: Rows,
