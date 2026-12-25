@@ -178,7 +178,10 @@ impl Job {
             }
         }
         // (Its exit code says little: the reason is in its log.)
-        let why = || super::cannot(&super::said(self.log.as_deref(), self.folder())?.1);
+        let why = || match super::said(self.log.as_deref(), self.folder()) {
+            Some((_, text)) => super::cannot(&text),
+            None => super::label::says(&self.program),
+        };
         let whole = came.map_err(|e| why().map_or(e, |why| anyhow::anyhow!("the program that makes the pipelines cannot start: {why}")))?;
         if whole {
             super::put(&self.folder().join(DONE), of.as_bytes())?;

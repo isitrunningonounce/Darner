@@ -16,6 +16,7 @@
 //! or `DARNER_ENGINE` chooses.
 
 mod card;
+mod label;
 mod making;
 mod parts;
 mod prepare;
@@ -341,7 +342,10 @@ fn watch(mut game: std::process::Child, log: Option<&Path>, folder: &Path) -> Re
             let why = said.as_ref().and_then(|(_, text)| cannot(text)).unwrap_or_else(|| ended.to_string());
             let its = match said {
                 Some((at, _)) => format!(" (its log: {})", at.display()),
-                None if log.is_some() => " (it left no log: something ended it before it began, or lets it write nowhere)".to_owned(),
+                None if log.is_some() => match label::says(&folder.join(PROGRAM)) {
+                    Some(why) => format!(" ({why})"),
+                    None => " (it left no log: something ended it before it began, or lets it write nowhere)".to_owned(),
+                },
                 None => String::new(),
             };
             bail!("the game ended while starting: {why}{its}");
