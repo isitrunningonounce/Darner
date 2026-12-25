@@ -70,7 +70,7 @@ pub(crate) struct Open {
     /// The kinds of its work, while the card's time is taken ([`clock`]).
     pub(crate) marks: Vec<u64>,
     /// What its markers stand for, while the runtime keeps its commands ([`crash`]).
-    pub(crate) crumbs: Vec<String>,
+    pub(crate) crumbs: Vec<crash::Crumb>,
 }
 
 /// What the engine says of textures' states and of memory.
@@ -1307,6 +1307,12 @@ impl Recorder {
             r.why("arguments of the card's outside the space");
             return false;
         };
+        if crash::on()
+            && let Some(open) = &mut self.open
+        {
+            // SAFETY: the list being recorded and a live buffer.
+            unsafe { crash::sized(open, kind, &buffer, at) };
+        }
         // SAFETY: a live buffer, a signature of ours; the caller's list.
         unsafe { list.ExecuteIndirect(&r.signatures[kind], 1, buffer, at, None, 0) };
         self.tally.indirect += 1;

@@ -5,12 +5,16 @@
 //! The runtime then keeps the kinds of the commands of each list and how many of them the card has finished, but not whose they are. So each
 //! piece of our work has a marker in front of it, and what the markers stand for is kept here: the n-th marker in what the runtime kept of a
 //! list is the n-th name of ours.
+//!
+//! How much an indirect draw is of stands in the card's memory, and goes with it. The engine's records hold all ones where nothing was written yet, and
+//! a card may be at such a draw for ever. So just before it the card copies the numbers into memory of this process, which stays ([`sized`]).
 use std::collections::BTreeMap;
 use std::fmt::Write;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
 use windows::core::{Interface, PCSTR, PCWSTR};
 
 use super::recorder::Open;
@@ -18,10 +22,17 @@ use super::recorder::Open;
 /// So many names are told of a list that stopped, from the last one before the commands the card was at.
 const NAMES: usize = 40;
 
-/// The names of the markers of each list, by the list's address, from when it was recorded last.
-static LISTS: Mutex<BTreeMap<usize, Vec<String>>> = Mutex::new(BTreeMap::new());
+/// What a marker stands for.
+pub(crate) struct Crumb {
+    name: String,
+    /// Where its numbers are among the [`Sizes`], and which command signature they are of.
+    size: Option<(u32, usize)>,
+}
 
-fn lists() -> MutexGuard<'static, BTreeMap<usize, Vec<String>>> {
+/// The markers of each list, by the list's address, from when it was recorded last.
+static LISTS: Mutex<BTreeMap<usize, Vec<Crumb>>> = Mutex::new(BTreeMap::new());
+
+fn lists() -> MutexGuard<'static, BTreeMap<usize, Vec<Crumb>>> {
     LISTS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -67,7 +78,105 @@ pub(super) fn mark(open: &mut Open, name: String) {
     const TEXT: [u16; 2] = [b'.' as u16, 0];
     // SAFETY: a list that is being recorded; the text is copied.
     unsafe { open.list.SetMarker(0, Some(TEXT.as_ptr().cast()), 4) };
-    open.crumbs.push(name);
+    open.crumbs.push(Crumb { name, size: None });
+}
+
+/// The numbers of the indirect draws and dispatches of the last frames.
+struct Sizes {
+    at: *mut [u32; WORDS],
+    buffer: ID3D12Resource,
+    next: AtomicU32,
+}
+// SAFETY: memory that is never given back; a word at a time is read and written, by us and by the card.
+unsafe impl Send for Sizes {}
+// SAFETY: as above.
+unsafe impl Sync for Sizes {}
+
+const WORDS: usize = 8;
+/// Some frames' worth.
+const SIZES: u32 = 1 << 16;
+/// What stands there until the card has written.
+const UNWRITTEN: u32 = 0xa5a5_a5a5;
+
+impl Sizes {
+    fn new(device: &ID3D12Device) -> windows::core::Result<Self> {
+        let bytes = SIZES as usize * size_of::<[u32; WORDS]>();
+        // SAFETY: memory of our own, whole granules of it, that stays; a heap over all of it and a buffer over all of the heap.
+        unsafe {
+            let at = VirtualAlloc(None, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+            let heap: ID3D12Heap = device.cast::<ID3D12Device3>()?.OpenExistingHeapFromAddress(at)?;
+            let desc = D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+                Width: bytes as u64,
+                Height: 1,
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+                Flags: D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER,
+                ..Default::default()
+            };
+            let mut buffer: Option<ID3D12Resource> = None;
+            device.CreatePlacedResource(&heap, 0, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut buffer)?;
+            Ok(Self { at: at.cast(), buffer: buffer.expect("made"), next: AtomicU32::new(0) })
+        }
+    }
+
+    /// Has the card write down the numbers at `offset` of `from`, for a command of the kind `kind`: where.
+    ///
+    /// # Safety
+    /// `list` is being recorded, and `from` lives until it has run.
+    unsafe fn take(&self, list: &ID3D12GraphicsCommandList7, kind: usize, from: &ID3D12Resource, offset: u64) -> u32 {
+        let n = self.next.fetch_add(1, Relaxed) % SIZES;
+        // SAFETY: a place inside our memory; the caller's list and buffer.
+        unsafe {
+            self.at.add(n as usize).cast::<u32>().write_volatile(UNWRITTEN);
+            list.CopyBufferRegion(&self.buffer, u64::from(n) * size_of::<[u32; WORDS]>() as u64, from, offset, [16, 20, 12, 12][kind]);
+        }
+        n
+    }
+
+    fn says(&self, (n, kind): (u32, usize)) -> String {
+        // SAFETY: a place inside our memory.
+        let w = unsafe { self.at.add(n as usize).read_volatile() };
+        match kind {
+            _ if w[0] == UNWRITTEN => "of a size the card had not read yet".to_owned(),
+            0 | 1 => format!("of {} x {}", w[0], w[1]),
+            _ => format!("of {} x {} x {} groups", w[0], w[1], w[2]),
+        }
+    }
+}
+
+fn sizes(list: Option<&ID3D12GraphicsCommandList7>) -> Option<&'static Sizes> {
+    static ALL: OnceLock<Option<Sizes>> = OnceLock::new();
+    let Some(list) = list else { return ALL.get()?.as_ref() };
+    let new = || {
+        let mut device: Option<ID3D12Device> = None;
+        // SAFETY: a plain query.
+        unsafe { list.GetDevice(&mut device) }.ok()?;
+        Sizes::new(&device?).inspect_err(|why| tracing::warn!("PC renderer: the sizes of the card's draws are not kept: {why}")).ok()
+    };
+    ALL.get_or_init(new).as_ref()
+}
+
+/// The command of the last marker takes its numbers from the card's memory, there.
+///
+/// # Safety
+/// As [`Sizes::take`].
+pub(super) unsafe fn sized(open: &mut Open, kind: usize, from: &ID3D12Resource, offset: u64) {
+    if let (Some(crumb), Some(sizes)) = (open.crumbs.last_mut(), sizes(Some(&open.list))) {
+        // SAFETY: the caller's.
+        crumb.size = Some((unsafe { sizes.take(&open.list, kind, from, offset) }, kind));
+    }
+}
+
+impl Crumb {
+    fn says(&self) -> String {
+        match self.size.zip(sizes(None)) {
+            Some((size, all)) => format!("{} {}", self.name, all.says(size)),
+            None => self.name.clone(),
+        }
+    }
 }
 
 /// The list is about to run.
@@ -155,7 +264,10 @@ fn lists_of(device: &ID3D12Device) -> String {
                 () => String::new(),
             };
             let _ = match names {
-                Some(names) => write!(text, "; a list of the PC renderer stopped at command {done} of {}: {}", history.len(), at(history, names, done)),
+                Some(crumbs) => {
+                    let names: Vec<String> = crumbs.iter().map(Crumb::says).collect();
+                    write!(text, "; a list of the PC renderer stopped at command {done} of {}: {}", history.len(), at(history, &names, done))
+                }
                 None => {
                     let [list, queue] = [called(n.pCommandListDebugNameW, n.pCommandListDebugNameA), called(n.pCommandQueueDebugNameW, n.pCommandQueueDebugNameA)];
                     write!(text, "; {}", other(&list, &queue, history, done))
@@ -199,6 +311,42 @@ mod tests {
     fn the_record_is_on_when_asked_for_and_after_a_loss() {
         assert_eq!([wanted(None, false), wanted(None, true)], [[false; 2], [true; 2]]);
         assert_eq!([wanted(Some("0"), true), wanted(Some("faults"), true), wanted(Some("1"), false)], [[false; 2], [true, false], [true; 2]]);
+    }
+
+    #[test]
+    fn the_size_of_a_draw_is_kept_from_the_cards_memory() {
+        let Some(gpu) = super::super::testgpu::Gpu::get() else { return };
+        let from = super::super::testgpu::committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_NONE);
+        let words: Vec<u8> = [7u32, 300, 2, 0, 0, 0, u32::MAX, u32::MAX, u32::MAX].iter().flat_map(|w| w.to_le_bytes()).collect();
+        gpu.write_buffer(&from, 0, &words);
+        let all = Sizes::new(&gpu.device).unwrap();
+        let mut at = Vec::new();
+        // SAFETY: a list of the test's own, run to its end.
+        gpu.run(|l| at = [(1, 4), (3, 24), (2, 0)].map(|(kind, offset)| (unsafe { all.take(l, kind, &from, offset) }, kind)).to_vec());
+        assert_eq!([all.says(at[0]), all.says(at[1]), all.says(at[2])], ["of 300 x 2", "of 4294967295 x 4294967295 x 4294967295 groups", "of 7 x 300 x 2 groups"]);
+        // One whose list never ran.
+        // SAFETY: as above.
+        unsafe { all.at.add(9).cast::<u32>().write_volatile(UNWRITTEN) };
+        assert_eq!(all.says((9, 3)), "of a size the card had not read yet");
+        assert!(gpu.complaints().is_empty());
+    }
+
+    #[test]
+    #[ignore = "a measurement"]
+    fn what_keeping_the_sizes_of_a_frame_costs() {
+        let Some(gpu) = super::super::testgpu::Gpu::get() else { return };
+        let from = super::super::testgpu::committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, 1 << 20, D3D12_RESOURCE_FLAG_NONE);
+        let all = Sizes::new(&gpu.device).unwrap();
+        let nothing = (0..5).map(|_| time(&gpu, &|_| {})).min().unwrap();
+        // SAFETY: a list of the test's own, run to its end.
+        let taken = (0..5).map(|_| time(&gpu, &|l| (0..10_000).for_each(|i| unsafe { all.take(l, 3, &from, i * 20); }))).min().unwrap();
+        println!("  10000 of them: {:.2} ms to record and run", (taken - nothing).as_secs_f64() * 1000.0);
+    }
+
+    fn time(gpu: &super::super::testgpu::Gpu, records: &dyn Fn(&ID3D12GraphicsCommandList7)) -> std::time::Duration {
+        let began = std::time::Instant::now();
+        gpu.run(|l| records(l));
+        began.elapsed()
     }
 
     #[test]
