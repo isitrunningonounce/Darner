@@ -304,6 +304,22 @@ pub fn system_paused(base: usize) -> bool {
     r8(base + SYSTEM_PAUSE) == 1
 }
 
+/// A screen of the game's own is up (the saved games, for one), and the dialogs' manager, with how many are open at its 0x14: the same places as in
+/// `darner-input`'s `mouselook`.
+const FULL_SCREEN: usize = 0x0984_8C01;
+const DIALOGS: usize = 0x09E2_4DF8;
+
+/// Whether one of the game's screens or a dialog of its has the keys though the player's pad is the usual one. (Not the game's pause flags: photo mode
+/// may set those, and it is played with the keys on foot.)
+pub fn screen_or_dialog(base: usize) -> bool {
+    screen_flags(base) != [false; 2]
+}
+
+pub fn screen_flags(base: usize) -> [bool; 2] {
+    let dialogs = r64(base + DIALOGS);
+    [r8(base + FULL_SCREEN) != 0, ptr(dialogs) && r32(dialogs + 0x14) != 0]
+}
+
 // Food, drinks and workout weights share a picker. Its list flags and the
 // number of rows are item data and can change as new items come into view.
 pub fn item_picker_open(base: usize) -> bool {

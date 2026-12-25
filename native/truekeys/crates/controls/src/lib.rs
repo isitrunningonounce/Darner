@@ -622,6 +622,8 @@ mod game {
         pool_watch_ms: u64,
         wheel_next: u64,
         last: BTreeMap<usize, f32>,
+        /// A screen of the game's own, and a dialog of its, over the game.
+        screen: [bool; 2],
         state: &'static str,
         kind: u8,
         installed: hooks::Installed,
@@ -2039,7 +2041,12 @@ mod game {
         // State.
         // SAFETY: the supported image is mapped at `base`; plain reads of the game's player data.
         let (own_pad, in_vehicle, driver, kind) = unsafe { play_state(base) };
-        let state = state_name(&k.cfg, own_pad, in_vehicle, driver, kind);
+        let screen = crate::menu::screen_flags(base);
+        let state = state_name(&k.cfg, own_pad && screen == [false; 2], in_vehicle, driver, kind);
+        if own_pad && screen != k.screen {
+            k.log.line(&alloc::format!("SCREEN over the game: its own {}, a dialog {}", screen[0], screen[1]));
+        }
+        k.screen = screen;
         // The trigger pressure note, once per load into the world.
         // SAFETY: as above.
         let world = unsafe { !((base + LOCAL_PLAYER) as *const *const u8).read().is_null() };
@@ -3990,6 +3997,7 @@ mod game {
                 pool_watch_ms: 0,
                 wheel_next: 0,
                 last: BTreeMap::new(),
+                screen: [false; 2],
                 state: "",
                 kind: 0,
                 installed,
@@ -4206,6 +4214,11 @@ mod game {
         pub fn layer_on(name: &str) -> bool {
             let h = name_hash(name);
             LAYERS.iter().any(|s| s.load(Ordering::Relaxed) == h)
+        }
+
+        /// Whether a screen of the game's own or a dialog has the keys ([`crate::menu::screen_or_dialog`]).
+        pub fn screen_or_dialog(base: usize) -> bool {
+            crate::menu::screen_or_dialog(base)
         }
 
         /// Whether the game read the pool cue's aim within about two seconds. Its prompts are built

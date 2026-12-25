@@ -181,7 +181,7 @@ unsafe fn player_state(base: usize, cfg: &Config) -> &'static str {
         return "menu";
     }
     let gameplay_pad: unsafe extern "system" fn(*const u8, u8) -> *const u8 = core::mem::transmute(base + GAMEPLAY_PAD_OF_PED);
-    if gameplay_pad(player, 1) as usize != base + PAD_ONE {
+    if gameplay_pad(player, 1) as usize != base + PAD_ONE || truekeys_controls::runtime::screen_or_dialog(base) {
         return "menu";
     }
     let vehicle_of: unsafe extern "system" fn(u32) -> *const u8 = core::mem::transmute(base + VEHICLE_OF_PED);
