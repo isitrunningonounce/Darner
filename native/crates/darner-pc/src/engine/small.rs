@@ -1,7 +1,7 @@
 //! The small changes: one function, one jump, one number each.
-use std::sync::atomic::{AtomicU32, Ordering::*};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::*};
 
-use darner_game::hooks::Hooks;
+use darner_game::hooks::{Function, Hooks};
 use darner_game::settings::ScreenEffect;
 
 /// So many levels coarser than the engine asks for are the textures of the files.
@@ -71,12 +71,72 @@ unsafe fn reflections(base: usize) -> Result<(), String> {
 /// The limit is 32, which is what every quality has but the finest, with 8. So once the finest had been chosen the second grid stayed at 8 for good,
 /// sixteen times as many probes as rays go out for: shade was dark and dotted, and frames took half as long again. The limit is a number in the code now.
 /// (No console lets anybody choose while the game runs.)
+///
+/// And a ray names its probe with 16 bits (the programs that trace and shade take a ray's word apart as `probe | ray << 16`). At the finest quality,
+/// which neither console has, there is a probe for every 8 pixels: 57,600 of them at 2560x1440, the largest picture a console draws, but 76,960 at
+/// 2960x1664 and 129,600 at 3840x2160. The rays of all past 65,536 went to the first ones again, and the lower part of the picture had no light but
+/// that of lamps: from row 1417 of 1664, from row 1092 of 2160. So there they are 16 pixels apart ([`probes::apart`]): the size of the tiles the
+/// engine looks for a probe's place in, and at 3840x2160 as many to the picture as at 1920x1080.
 mod probes {
+    use super::*;
+
     pub(super) const LIMIT_READ: usize = 0x01EE_803F;
     // mov r15d, [rip + ..]
     pub(super) const HAS: [u8; 7] = [0x44, 0x8B, 0x3D, 0x42, 0x5C, 0xC6, 0x04];
     // mov r15d, 32; nop
     pub(super) const GETS: [u8; 7] = [0x41, 0xBF, 32, 0, 0, 0, 0x90];
+
+    /// The engine's function that makes the probes' buffers for a picture's size and a quality. It takes one pointer and answers nothing.
+    pub(super) const SETUP: Function = Function { rva: 0x01EE_7BC0, entry: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55], rip_relative: &[] };
+    /// What it asks for the picture's two sides, with the same pointer.
+    const SIDES: [usize; 2] = [0x007B_4DC0, 0x007B_4D80];
+    /// The finest quality's own numbers: how many pixels apart the probes are, and how many lie at one place, one behind the other.
+    pub(super) const HOW_FAR: usize = reflections::FINEST;
+    pub(super) const OWN: [u32; 2] = [8, 1];
+    /// So many can be told apart.
+    const MOST: u64 = 1 << 16;
+
+    pub(super) static ENGINES: AtomicUsize = AtomicUsize::new(0);
+    static BASE: AtomicUsize = AtomicUsize::new(0);
+
+    /// How far apart they are in a picture with these sides: what the quality asks for, or the next of the engine's distances with which a ray can
+    /// name every one.
+    pub(super) fn apart([own, deep]: [u32; 2], sides: [u32; 2]) -> u32 {
+        let all = |by: u32| sides.iter().map(|side| u64::from(side.div_ceil(by))).product::<u64>() * u64::from(deep);
+        [own, 16, 32].into_iter().find(|&by| by >= own && all(by) <= MOST).unwrap_or(32)
+    }
+
+    extern "system" fn made(reset: usize) {
+        let base = BASE.load(Acquire);
+        // SAFETY: the engine's functions with the pointer it gave, as it calls them itself first thing; its own number, on a page it writes to, which
+        // only the function below reads.
+        let (sides, far) = unsafe {
+            let side = |at: usize| std::mem::transmute::<usize, extern "system" fn(usize) -> u32>(base + at)(reset);
+            (SIDES.map(side), &*((base + HOW_FAR) as *const AtomicU32))
+        };
+        let by = apart(OWN, sides);
+        if far.swap(by, Relaxed) != by {
+            tracing::info!("the engine: at the finest quality the light's probes are {by} pixels apart now, for a picture of {} by {}", sides[0], sides[1]);
+        }
+        // SAFETY: the function whose place this took, with its own argument.
+        unsafe { std::mem::transmute::<usize, extern "system" fn(usize)>(ENGINES.load(Acquire))(reset) }
+    }
+
+    /// # Safety
+    /// See [`super::super::install`].
+    pub(super) unsafe fn install(base: usize) -> Result<(), String> {
+        const WHAT: &str = "how far apart the light's probes are";
+        // SAFETY: the engine's code and its own table, which nobody runs or reads yet.
+        unsafe {
+            super::super::change(base, LIMIT_READ, &HAS, &GETS, WHAT)?;
+            let there = ((base + HOW_FAR) as *const [u32; 2]).read_unaligned();
+            if there != OWN {
+                return Err(format!("the engine: {WHAT} at +{HOW_FAR:#x} is another: {there:?}"));
+            }
+            BASE.store(base, Release);
+            super::super::before(base, &SETUP, made as *const () as usize, &ENGINES, WHAT)
+        }
+    }
 }
 
 /// # Safety
@@ -92,7 +152,7 @@ pub(super) unsafe fn install(base: usize, hooks: &'static Hooks) -> Result<(), S
         // turn. (Found by SASKOMANDO: SAS CNF LARP LAUNCHER 1.4.2, GPL-3.0.)
         super::change(base, turn.rva, turn.old, turn.new, "the camera's turn")?;
         reflections(base)?;
-        super::change(base, probes::LIMIT_READ, &probes::HAS, &probes::GETS, "how far apart the light's probes are")?;
+        probes::install(base)?;
     }
     if !crate::settings::screen_effect_kept(ScreenEffect::AimVignette) {
         // The dark edges when the player aims or moves fast: both jumps around them are always taken. (Found by TrustNo1 and ZiZc3: Darner, GPL-3.0.)
@@ -124,6 +184,28 @@ mod tests {
         leave_out_levels(1);
         assert_eq!(levels(1.0), [2, 2, 1, 0, 0, 0]);
         leave_out_levels(0);
+    }
+
+    #[test]
+    fn a_ray_can_name_every_probe() {
+        let finest = |w, h| probes::apart(probes::OWN, [w, h]);
+        for (w, h, by) in [
+            (1280, 720, 8),
+            (1920, 1080, 8),
+            (2560, 1440, 8),
+            (2048, 2048, 8),
+            (2048, 2049, 16),
+            (2960, 1664, 16),
+            (3440, 1440, 16),
+            (3840, 2160, 16),
+            (5120, 2160, 16),
+            (7680, 4320, 32),
+        ] {
+            assert_eq!(finest(w, h), by, "{w} by {h}");
+            assert!(w.div_ceil(by) * h.div_ceil(by) <= 65536);
+        }
+        // What the other qualities ask for stays.
+        assert_eq!([[3840, 2160], [7680, 4320]].map(|sides| probes::apart([32, 4], sides)), [32; 2]);
     }
 
     #[test]
