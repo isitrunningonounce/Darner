@@ -80,6 +80,8 @@ pub const BUFFER_EXPOSURE: u32 = 13;
 pub const BUFFER_UI_COLOR_AND_ALPHA: u32 = 23;
 pub const BUFFER_BIAS_CURRENT_COLOR_HINT: u32 = 29;
 pub const BUFFER_BIDIRECTIONAL_DISTORTION_FIELD: u32 = 50;
+/// The window's own buffer. Its tag needs no texture: it says which part of the buffer pictures are generated of.
+pub const BUFFER_BACKBUFFER: u32 = 53;
 
 // `sl::ResourceType` (a char).
 pub const RESOURCE_TEX2D: u8 = 0;
@@ -233,7 +235,12 @@ pub struct Extent {
 impl Extent {
     /// The top left `size` of a resource.
     pub const fn sized(size: [u32; 2]) -> Self {
-        Extent { top: 0, left: 0, width: size[0], height: size[1] }
+        Self::part([0; 2], size)
+    }
+
+    /// `size` of a resource from its place `at` on (from the left, from the top).
+    pub const fn part(at: [u32; 2], size: [u32; 2]) -> Self {
+        Extent { top: at[1], left: at[0], width: size[0], height: size[1] }
     }
 }
 

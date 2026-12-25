@@ -290,9 +290,8 @@ impl State {
         self.catch_up()?;
         let gathers = through && self.gathers();
         let inputs = if gathers { generate::take() } else { None };
-        let whole = canvas.is_filled();
         // (Apart from it, if there is something apart.)
-        let apart = inputs.is_some() && whole && (over.is_some() || !panes.is_empty());
+        let apart = inputs.is_some() && (over.is_some() || !panes.is_empty());
         // (A frame is not to be lost for it.)
         let plain = apart.then(|| self.plain(size, shown).map_err(streamline::retire).ok()).flatten();
         let chain = self.chain.as_ref().ok_or("there is no window")?;
@@ -386,7 +385,7 @@ impl State {
         let marked = reflex::present_begin();
         if through {
             let plain = plain.as_ref().map(|p| &p.0);
-            streamline::before_present(&streamline::Shows { frame: marked, size, inputs: inputs.as_ref(), plain, field: field.as_ref(), whole });
+            streamline::before_present(&streamline::Shows { frame: marked, size, inputs: inputs.as_ref(), plain, field: field.as_ref(), canvas });
         }
         // (Who sees to the times of generated pictures wants no wait here.)
         let done = chain.present(if through { streamline::on() } else { self.generated.on() });

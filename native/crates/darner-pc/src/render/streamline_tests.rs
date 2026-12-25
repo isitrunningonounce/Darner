@@ -133,14 +133,33 @@ fn a_frames_tags_name_their_parts_and_clear_what_is_gone() {
     let sizes = [[1280, 720], [1280, 720], [2560, 1440]];
     let of = |all: &[abi::ResourceTag]| all.iter().map(|t| (t.kind, t.extent.width, t.resource.is_null(), t.lifecycle)).collect::<Vec<_>>();
     let until = abi::VALID_UNTIL_PRESENT;
+    let whole = abi::Extent::sized([2560, 1440]);
+    let (none, plain) = (Had::default(), Had { plain: true, ..Had::default() });
+    let mut tags = |now, before| tags(&mut resources, sizes, whole, now, before);
     let two = [(abi::BUFFER_DEPTH, 1280, false, until), (abi::BUFFER_MOTION_VECTORS, 1280, false, until)];
-    assert_eq!(of(&tags(&mut resources, sizes, (false, None), (false, false))), two);
-    assert_eq!(of(&tags(&mut resources, sizes, (true, None), (false, false)))[2], (abi::BUFFER_HUDLESS_COLOR, 2560, false, until));
-    assert_eq!(of(&tags(&mut resources, sizes, (false, None), (true, false)))[2], (abi::BUFFER_HUDLESS_COLOR, 2560, true, until));
+    assert_eq!(of(&tags(none, none)), two);
+    assert_eq!(of(&tags(plain, none))[2], (abi::BUFFER_HUDLESS_COLOR, 2560, false, until));
+    assert_eq!(of(&tags(none, plain))[2], (abi::BUFFER_HUDLESS_COLOR, 2560, true, until));
     let field = abi::BUFFER_BIDIRECTIONAL_DISTORTION_FIELD;
-    assert_eq!(of(&tags(&mut resources, sizes, (false, Some([1280, 720])), (false, false)))[2], (field, 1280, false, until));
-    assert_eq!(of(&tags(&mut resources, sizes, (true, None), (true, true)))[3], (field, 2560, true, until));
+    let turned = Had { field: Some([1280, 720]), ..none };
+    assert_eq!(of(&tags(turned, none))[2], (field, 1280, false, until));
+    assert_eq!(of(&tags(plain, Had { plain: true, ..turned }))[3], (field, 2560, true, until));
     assert_eq!(HOME, D3D12_RESOURCE_STATE_COMMON.0 as u32);
+}
+
+#[test]
+fn black_beside_the_picture_is_named_and_what_comes_after_it() {
+    let mut resources = [16usize, 32, 48, 64].map(|p| abi::Resource::texture(p as *mut c_void, HOME));
+    let sizes = [[1280, 720], [1280, 720], [2560, 1600]];
+    let (part, whole) = (abi::Extent::part([0, 80], [2560, 1440]), abi::Extent::sized([2560, 1600]));
+    assert_eq!((part.left, part.top, part.width, part.height), (0, 80, 2560, 1440));
+    let (none, bars) = (Had::default(), Had { plain: true, field: None, bars: true });
+    let mut of = |shown, now, before| tags(&mut resources, sizes, shown, now, before).iter().skip(2).map(|t| (t.kind, t.extent, t.resource.is_null())).collect::<Vec<_>>();
+    // The picture without the interface lies in its texture as in the window.
+    assert_eq!(of(part, bars, none), [(abi::BUFFER_HUDLESS_COLOR, part, false), (abi::BUFFER_BACKBUFFER, part, true)]);
+    // A window it fills again: all of the buffer, once.
+    assert_eq!(of(whole, none, bars), [(abi::BUFFER_HUDLESS_COLOR, whole, true), (abi::BUFFER_BACKBUFFER, whole, true)]);
+    assert!(of(whole, none, none).is_empty());
 }
 
 #[test]

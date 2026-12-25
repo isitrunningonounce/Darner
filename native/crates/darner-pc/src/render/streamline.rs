@@ -650,6 +650,17 @@ type Tagged = (Arc<Copies>, Option<ID3D12Resource>, Option<super::warp::Field>);
 /// The sizes of the drawn picture, of the movements and of the window's buffers.
 type Sizes = [[u32; 2]; 3];
 
+/// What there was of a frame beside depth and movements.
+#[derive(Clone, Copy, Default)]
+struct Had {
+    /// The picture without the interface.
+    plain: bool,
+    /// The field of Frame Warp's turn, with its size.
+    field: Option<[u32; 2]>,
+    /// Black beside the picture in the window.
+    bars: bool,
+}
+
 struct State {
     focus: Focus,
     on: bool,
@@ -660,9 +671,8 @@ struct State {
     retained: bool,
     /// The frame before, if it was generated from.
     earlier: Option<(View, Sizes)>,
-    plain_tagged: bool,
-    /// The last frame that was tagged was a turned one.
-    field_tagged: bool,
+    /// The last frame that was tagged.
+    had: Had,
     kept: Vec<Tagged>,
     /// Frames one after the other that should have had pictures.
     troubles: u32,
@@ -679,8 +689,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     most: 0,
     retained: false,
     earlier: None,
-    plain_tagged: false,
-    field_tagged: false,
+    had: Had { plain: false, field: None, bars: false },
     kept: Vec::new(),
     troubles: 0,
     presents: 0,
@@ -699,8 +708,8 @@ pub(super) struct Shows<'a> {
     pub(super) plain: Option<&'a ID3D12Resource>,
     /// How Frame Warp turned the picture, if it did.
     pub(super) field: Option<&'a super::warp::Field>,
-    /// The picture takes up the whole buffer.
-    pub(super) whole: bool,
+    /// Where the picture lies in the buffer, and in `plain`.
+    pub(super) canvas: super::canvas::Canvas,
 }
 
 /// What Streamline is told of a frame. `earlier`: the camera of the one before.
@@ -739,18 +748,23 @@ fn constants(said: &Said, view: &View, earlier: Option<&View>) -> abi::Constants
     }
 }
 
-/// The tags of a frame: `resources` are its depth, its movements, the picture without the interface and the field of Frame Warp's turn. `now` has the last
-/// two (the field with its size); one there is none of is named at all if the frame `before` had one, so that that one does not stay.
-fn tags(resources: &mut [abi::Resource; 4], [render, vectors, size]: Sizes, now: (bool, Option<[u32; 2]>), before: (bool, bool)) -> Vec<abi::ResourceTag> {
-    let tag = |resource: *mut abi::Resource, kind, size| abi::ResourceTag::new(resource, kind, abi::VALID_UNTIL_PRESENT, abi::Extent::sized(size));
+/// The tags of a frame: `resources` are its depth, its movements, the picture without the interface and the field of Frame Warp's turn. Of the last two
+/// one there is none of `now` is named only if the frame `before` had one, so that that one does not stay. `shown`: where the picture lies in the window's
+/// buffer and in the one without the interface. With black beside it the buffer has a tag too, which says so: pictures are generated of that part alone,
+/// and what lies beside it is copied as it is. (Once more without the black, for the same reason: with all of the buffer.)
+fn tags(resources: &mut [abi::Resource; 4], [render, vectors, _]: Sizes, shown: abi::Extent, now: Had, before: Had) -> Vec<abi::ResourceTag> {
+    let tag = |resource: *mut abi::Resource, kind, part| abi::ResourceTag::new(resource, kind, abi::VALID_UNTIL_PRESENT, part);
     let [depth, movements, picture, field] = resources;
-    let mut all = vec![tag(depth, abi::BUFFER_DEPTH, render), tag(movements, abi::BUFFER_MOTION_VECTORS, vectors)];
-    if now.0 || before.0 {
-        all.push(tag(if now.0 { picture } else { std::ptr::null_mut() }, abi::BUFFER_HUDLESS_COLOR, size));
+    let mut all = vec![tag(depth, abi::BUFFER_DEPTH, abi::Extent::sized(render)), tag(movements, abi::BUFFER_MOTION_VECTORS, abi::Extent::sized(vectors))];
+    if now.plain || before.plain {
+        all.push(tag(if now.plain { picture } else { std::ptr::null_mut() }, abi::BUFFER_HUDLESS_COLOR, shown));
     }
-    if now.1.is_some() || before.1 {
-        let field = if now.1.is_some() { field } else { std::ptr::null_mut() };
-        all.push(tag(field, abi::BUFFER_BIDIRECTIONAL_DISTORTION_FIELD, now.1.unwrap_or(size)));
+    if now.field.is_some() || before.field.is_some() {
+        let field = if now.field.is_some() { field } else { std::ptr::null_mut() };
+        all.push(tag(field, abi::BUFFER_BIDIRECTIONAL_DISTORTION_FIELD, now.field.map_or(shown, abi::Extent::sized)));
+    }
+    if now.bars || before.bars {
+        all.push(tag(std::ptr::null_mut(), abi::BUFFER_BACKBUFFER, shown));
     }
     all
 }
@@ -793,8 +807,10 @@ pub(super) fn before_present(shows: &Shows) {
         if shows.frame == 0 {
             return Err("Reflex is not on, and it needs that".to_owned());
         }
-        if !shows.whole {
-            return Err("there is black beside the picture in the window".to_owned());
+        let now = Had { plain: shows.plain.is_some(), field: shows.field.map(|f| f.size), bars: !shows.canvas.is_filled() };
+        // (Its field is for a picture that fills the window. Our own way turns this one too.)
+        if now.bars && super::warp::wanted() {
+            return Err("Frame Warp is on, and there is black beside the picture in the window".to_owned());
         }
         let (sl, token) = token(shows.frame)?;
         let viewport = abi::ViewportHandle::new(0);
@@ -805,19 +821,19 @@ pub(super) fn before_present(shows: &Shows) {
         let picture = shows.plain.map_or(std::ptr::null_mut(), |p| p.as_raw());
         let turned = shows.field.map_or(std::ptr::null_mut(), |f| f.texture.as_raw());
         let mut resources = [inputs.copies.depth.as_raw(), inputs.copies.vectors.as_raw(), picture, turned].map(|r| abi::Resource::texture(r, HOME));
-        let tags = tags(&mut resources, sizes, (shows.plain.is_some(), shows.field.map(|f| f.size)), (s.plain_tagged, s.field_tagged));
+        let shown = abi::Extent::part(shows.canvas.at, shows.canvas.picture);
+        let tags = tags(&mut resources, sizes, shown, now, s.had);
         // SAFETY: textures of ours, at home, kept for some presents; what writes them went to the card before.
         well(unsafe { (sl.set_tag_for_frame)(token, &viewport, tags.as_ptr(), tags.len() as u32, std::ptr::null_mut()) }, "slSetTagForFrame")?;
-        s.plain_tagged = shows.plain.is_some();
-        s.field_tagged = shows.field.is_some();
-        if s.field_tagged {
+        s.had = now;
+        if now.field.is_some() {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| tracing::info!("Streamline: the first picture Frame Warp turned is tagged"));
         }
         if s.with == 0 {
             tracing::info!(
-                "Streamline: the first frame is tagged: drawn {:?}, movements {:?}, window {:?}, interface {}; jitter {:?}, scale {:?}, near {}, far {}, angle {}, inverted {}",
-                sizes[0], sizes[1], sizes[2],
+                "Streamline: the first frame is tagged: drawn {:?}, movements {:?}, window {:?}, the picture {:?} at {:?} of it, interface {}; jitter {:?}, scale {:?}, near {}, far {}, angle {}, inverted {}",
+                sizes[0], sizes[1], sizes[2], shows.canvas.picture, shows.canvas.at,
                 if shows.plain.is_some() { "apart" } else { "none or in the picture" },
                 constants.jitter_offset, constants.mvec_scale, constants.camera_near, constants.camera_far, constants.camera_fov, inputs.said.inverted
             );

@@ -745,6 +745,14 @@ fn streamline_makes_pictures_and_leaves_the_window_to_ours() {
     generate::ask(1);
     let larger = goes(&large, 20, true);
     println!("menu {menu}, off {off}, larger {larger}; {:?}", streamline::line());
+    // A window of another shape: black above and below the picture, then beside it, then none.
+    let mut barred = [[1280, 800], [1600, 720], [1280, 720]].map(|inside| {
+        lock(&screen.0).inside = Some(inside);
+        let on = goes(&scene, 80, true);
+        println!("in a window of {inside:?}: {on} of 80; {:?}; {}", streamline::line(), streamline::status());
+        on
+    });
+    barred.sort_unstable();
     let state = || {
         let s = lock(&screen.0);
         (s.chain.as_ref().map(|c| (c.through, c.buffers)), s.generated.made(), s.whys.clone())
@@ -756,7 +764,7 @@ fn streamline_makes_pictures_and_leaves_the_window_to_ours() {
     println!("through {through:?}, after it {after}, ours {own:?}, our own way: {:?}", generate::wanted());
     let said = gpu.complaints();
     assert_eq!((through.0, menu, off, after), (Some((true, streamline::BUFFERS)), 0, 0, 0));
-    assert!(world >= 60 && larger >= 15, "{world} {larger}");
+    assert!(world >= 60 && larger >= 15 && barred[0] >= 70, "{world} {larger} {barred:?}");
     assert_eq!(own.0, Some((false, BUFFERS)));
     assert!(own.1 > 0 || generate::wanted().is_err(), "ours makes them");
     assert!(own.2.is_empty() && said.is_empty(), "{:?} {}", own.2, said.join(" | "));

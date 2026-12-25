@@ -729,8 +729,10 @@ markers go through it, and Reflex is on while it generates, whatever the setting
 What fails at the start leaves all of it to ours. A failed present, buffers that are refused, or 60 frames one after the other that should have had pictures and
 got none, do so while the game runs: the window's buffers are made anew without it. A start that does not come to its 60th present, or to 60 frames with
 pictures, is counted in `streamline-tries.txt` beside the pipelines; after two before its first pictures, or one at them, automatic is ours until `streamline` is chosen by name and goes well (the player's own end is none).
-Frame Warp turns the picture first and names its field (a tag as well) where Streamline was chosen by name; with automatic, Frame Warp has ours. If there is black beside the picture in the window, it gives up as above: it takes depth and movements to fill
-the window. The log says `Streamline:` for all of this, and has a line with the other figures. `files of others in the game` (`strangers.rs`) names every
+Frame Warp turns the picture first and names its field (a tag as well) where Streamline was chosen by name; with automatic, Frame Warp has ours. With black beside the picture in the window (1440 lines on
+a screen of 1600) the window's buffer has a tag of its own that names the picture's part: pictures are made of that part, and the rest is copied as it is. With
+Frame Warp on as well it gives up as above, because the field is for a picture that fills the window. The log says `Streamline:` for all of this, and has a line
+with the other figures. `files of others in the game` (`strangers.rs`) names every
 library that is neither Windows' nor NVIDIA's own as it signed it: overlays, and mods that make the pictures in Streamline's place.
 
 ### Neural rendering
