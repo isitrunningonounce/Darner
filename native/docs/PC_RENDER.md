@@ -360,8 +360,9 @@ sides such a change costs the card 2.6 us, with the use named 0.5 us, whatever e
 
 `recorder.rs`: one for each context of the engine. It opens a list at the first command, compares the context with what the list has, and sets
 what differs. A draw waits for a pipeline that is not made yet, up to five seconds (`DARNER_PC_RENDER_WAIT=0` leaves it out instead): the engine draws
-many things once and keeps the result, and a draw that is left out is missing for good. What cannot be drawn is counted by reason, and the first of
-each reason is logged.
+many things once and keeps the result, and a draw that is left out is missing for good. Where the driver has been at one pipeline for more than half a
+minute, no draw waits for that one any more: it may never be done with it, and every frame would wait its five seconds. What cannot be drawn is counted
+by reason, and the first of each reason is logged.
 
 The recorders of the engine's threads share no counts: each has its own and hands them in when a list ends. Adding to a shared one from eight threads
 at each draw cost a third of the frame.
@@ -443,6 +444,8 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
     one at a time. A pipeline it crashes on alone, too, goes on a list, `broken.txt` beside the blobs, with its name and programs, and the log says so. What is on the list
     is not compiled, here or in play: what draws or computes with it is left out, as with one the driver refuses. The names are those of the
     blobs and the list begins with the same card, driver and build of Direct3D, so with another driver or another program everything is tried again.
+    One the driver refuses after more than a minute goes on the list, too: a driver took all of the PC's memory and minutes over a program of ours, at
+    every start again. And where it is one of ours that runs in the place of the pack's (`renewed.rs`), the pack's own runs again.
     After 30 crashes, or three in a row that brought nothing, it is over, and the next start goes on there. Only an end by an error of
     Windows' (0xc...) is a crash; one that was ended from outside is none.
   * How far it is goes by what is left to do and not by how many: a pipeline whose two programs the driver has just had takes it 3 ms, the first of a pair

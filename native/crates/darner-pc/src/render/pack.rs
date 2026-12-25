@@ -249,6 +249,12 @@ impl Pack {
         Ok(Program { code, bindings })
     }
 
+    /// The pack's own code of program `hash`, where `ours` is the newer one that runs in its place.
+    pub(super) fn own(&self, hash: u64, stage: Stage, ours: &[u8]) -> Option<Code> {
+        let code = self.code(self.entry((hash, stage, USUAL))?);
+        (super::renewed::of(hash, stage, &code)? == ours && *code != *ours).then_some(code)
+    }
+
     /// The code of a joined program: of `stage` `Mesh` under a key of [`super::joined`], of `Pixel` or `Quad` under the program's hash.
     /// What it reads stands with the usual form.
     pub fn joined(&self, key: u64, stage: Stage) -> Option<Code> {

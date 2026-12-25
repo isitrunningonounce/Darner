@@ -210,6 +210,11 @@ impl Programs {
         }
         // (It may only have been asked for ahead of its time, or its state went because nobody wanted it for long: now it is wanted.)
         let _ = self.pipelines.get(&p.of, quad);
+        if let Some(of) = made.stuck() {
+            self.counts.late.fetch_add(1, Relaxed);
+            self.say(&format!("{of}: the driver has been compiling it for more than half a minute; what it draws is left out until it is there"));
+            return None;
+        }
         let began = Instant::now();
         self.counts.standing.fetch_add(1, Relaxed);
         let there = !self.wait.is_zero() && made.wait(self.wait).is_some();
