@@ -45,7 +45,7 @@ pub fn log_crashes_to(file: std::path::PathBuf) {
             darner_core::logging::written();
             print(info);
             append_to_log(&format!(
-                "larp: panic on thread {:?}: {info}\n{}",
+                "darner: panic on thread {:?}: {info}\n{}",
                 std::thread::current().name().unwrap_or("?"),
                 title_output()
             ));
@@ -727,7 +727,7 @@ unsafe fn report_in(what: &str, info: *const EXCEPTION_POINTERS, file: Option<&s
     let mut stderr = std::io::stderr();
     let mut line = |l: String| report_line(&mut stderr, &mut text, &l);
     line(format!(
-        "larp: {what} {:#010x} at {}{detail}",
+        "darner: {what} {:#010x} at {}{detail}",
         code as u32,
         locate(at)
     ));
@@ -1319,14 +1319,14 @@ mod report_tests {
     #[test]
     fn title_output_quotes_every_line_of_each_message() {
         let messages = [
-            "loading\r\nlarp: unimplemented import quoted.dll!f called\n\nnext",
+            "loading\r\ndarner: unimplemented import quoted.dll!f called\n\nnext",
             "unix time 19, process 42\rfinished\r\n",
         ];
         assert_eq!(
             format_title_output(messages.into_iter()),
             concat!(
                 "  title said: loading\n",
-                "  title said: larp: unimplemented import quoted.dll!f called\n",
+                "  title said: darner: unimplemented import quoted.dll!f called\n",
                 "  title said: \n",
                 "  title said: next\n",
                 "  title said: unix time 19, process 42\n",
@@ -1356,7 +1356,7 @@ mod report_tests {
             report_in("first-chance exception", &info, None, false, |_| Vec::new());
         }
         let first = first.into_inner();
-        assert!(first.starts_with("unix time ") && first.contains(&format!(", process {}\nlarp: unhandled exception 0xc0000005 at 0x0 (read 0x248: ", std::process::id())), "{first}");
+        assert!(first.starts_with("unix time ") && first.contains(&format!(", process {}\ndarner: unhandled exception 0xc0000005 at 0x0 (read 0x248: ", std::process::id())), "{first}");
         assert!(first.contains(" r14 0xabcd ") && first.ends_with('\n') && !first.contains("  #0"), "{first}");
         let all = std::fs::read_to_string(&file).unwrap();
         assert!(all.starts_with(&first) && all[first.len()..].starts_with("  #0  0x10\n  #1  0x20\n"), "{all}");
@@ -1389,9 +1389,9 @@ mod report_tests {
         assert!(broken.write_all(b"probe").is_err());
 
         let mut text = String::new();
-        report_line(&mut broken, &mut text, "larp: unhandled exception");
+        report_line(&mut broken, &mut text, "darner: unhandled exception");
         report_line(&mut broken, &mut text, "  #0  module+0x10");
-        assert_eq!(text, "larp: unhandled exception\n  #0  module+0x10\n");
+        assert_eq!(text, "darner: unhandled exception\n  #0  module+0x10\n");
     }
 
     /// A module image as an MSVC throw describes it: `ThrowInfo` at +0x100,

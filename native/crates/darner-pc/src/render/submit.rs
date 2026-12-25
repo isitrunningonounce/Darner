@@ -337,7 +337,10 @@ impl Submission {
     /// Does what waited for the card, as far as it has come. How far that is.
     pub(crate) fn land(&self) -> [u64; QUEUES] {
         // SAFETY: plain queries. (A device that is gone says all ones: nothing of it matters any more.)
-        let done = std::array::from_fn(|which| unsafe { self.cards[which].done.GetCompletedValue() });
+        let done: [u64; QUEUES] = std::array::from_fn(|which| unsafe { self.cards[which].done.GetCompletedValue() });
+        if done.contains(&u64::MAX) {
+            super::crash::stops();
+        }
         // (Behind that: a batch that is through finds the words it wrote in memory before its own is.)
         self.signals.look();
         for (card, &done) in self.cards.iter().zip(&done) {

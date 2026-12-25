@@ -188,7 +188,7 @@ extern "system" fn given_up() -> ! {
 pub(crate) fn lost(what: &str) -> ! {
     const REMOVED: u32 = 0x887A_0005;
     tracing::error!("{}: {what}", crate::session::LOST);
-    darner_loader::log_crash(&format!("larp: host GPU failure: {what}"));
+    darner_loader::log_crash(&format!("darner: host GPU failure: {what}"));
     last_things();
     gone(REMOVED)
 }

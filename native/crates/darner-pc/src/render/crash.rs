@@ -182,7 +182,21 @@ impl Crumb {
 /// The list is about to run.
 pub(super) fn sent(open: &mut Open) {
     if on() {
-        lists().insert(open.list.as_raw() as usize, std::mem::take(&mut open.crumbs));
+        keep(open.list.as_raw() as usize, std::mem::take(&mut open.crumbs));
+    }
+}
+
+/// The device is gone: the names stay as they are. (All its lists count as done then, and are recorded anew while the report is still to come.)
+static GONE: AtomicBool = AtomicBool::new(false);
+
+/// Before the first list of a device that is gone is given back.
+pub(super) fn stops() {
+    GONE.store(true, Relaxed);
+}
+
+fn keep(list: usize, crumbs: Vec<Crumb>) {
+    if !GONE.load(Relaxed) {
+        lists().insert(list, crumbs);
     }
 }
 
@@ -195,14 +209,21 @@ pub(crate) fn ask(says: Where) {
     let _ = WHERE.set(says);
 }
 
-/// All that is known of a device that is gone, for the end of a message.
+/// All that is known of a device that is gone, for the end of a message. Whoever asks later (the present that fails) is told the same.
 pub(crate) fn told(device: &ID3D12Device) -> String {
-    let mut text = String::new();
+    static SAID: OnceLock<String> = OnceLock::new();
     // SAFETY: a plain query.
-    if let Err(why) = unsafe { device.GetDeviceRemovedReason() } {
-        let _ = write!(text, "; the card's device is gone: {why}");
+    let Err(why) = (unsafe { device.GetDeviceRemovedReason() }) else { return known(device) };
+    SAID.get_or_init(|| {
         crate::settings::watch_next_starts();
-    }
+        format!("; the card's device is gone: {why}{}", known(device))
+    })
+    .clone()
+}
+
+/// What the runtime kept, as far as it was to.
+fn known(device: &ID3D12Device) -> String {
+    let mut text = String::new();
     if watched() {
         text += &fault(device);
     }
@@ -347,6 +368,21 @@ mod tests {
         let began = std::time::Instant::now();
         gpu.run(|l| records(l));
         began.elapsed()
+    }
+
+    #[test]
+    fn a_list_used_again_after_the_loss_keeps_its_names() {
+        const LIST: usize = 1;
+        let names = || lists().get(&LIST).map(|l| l.iter().map(|c| c.name.clone()).collect::<Vec<_>>());
+        let crumbs = |all: &[&str]| all.iter().map(|&n| Crumb { name: n.to_owned(), size: None }).collect::<Vec<_>>();
+        keep(LIST, crumbs(&["cs=1"]));
+        keep(LIST, crumbs(&["cs=2", "cs=3"]));
+        stops();
+        keep(LIST, Vec::new());
+        let kept = names();
+        GONE.store(false, Relaxed);
+        lists().remove(&LIST);
+        assert_eq!(kept.unwrap(), ["cs=2", "cs=3"]);
     }
 
     #[test]

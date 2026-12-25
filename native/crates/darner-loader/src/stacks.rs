@@ -193,7 +193,7 @@ fn ids_of_others() -> Vec<u32> {
 pub fn dump_stacks() {
     let threads = Thread::others();
     let mut stderr = std::io::stderr();
-    let _ = writeln!(stderr, "larp: stacks of {} threads", threads.len());
+    let _ = writeln!(stderr, "darner: stacks of {} threads", threads.len());
     let mut frames = Vec::new();
     for thread in threads {
         thread.stack(&mut frames);
