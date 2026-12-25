@@ -1134,6 +1134,8 @@
         "setting.async_compute_enabled.label": "Calcul asynchrone",
         "setting.bvh_quality.about": "Qualité des structures de ray tracing.",
         "setting.bvh_quality.label": "Structure ray tracing",
+        "setting.color_temperature.about": "Rend l’image plus froide ou plus chaude, avant l’interface. Sous 0 %, moins de jaune et plus de bleu, au-dessus l’inverse ; les gris gardent leur luminosité. 0 % est le rendu d’origine du titre. S’applique immédiatement et s’enregistre sans redémarrer.",
+        "setting.color_temperature.label": "Température de couleur",
         "setting.crowd_density.about": "Le nombre de personnes qui marchent dans les rues et s'assoient sur les bancs et aux étals, en part de celui du jeu (0 % à 150 %). Moins de monde allège le CPU dans les rues animées. S'applique aussitôt aux personnes qui arrivent ensuite ; celles déjà là restent jusqu'à leur départ. Version du jeu 1.0.2.1 uniquement.",
         "setting.crowd_density.label": "Densité de la foule",
         "setting.damage_models_enabled.about": "Modèles de dégâts des véhicules et objets.",

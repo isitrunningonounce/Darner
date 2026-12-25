@@ -1134,6 +1134,8 @@
         "setting.async_compute_enabled.label": "Asynchrones Compute",
         "setting.bvh_quality.about": "Qualität der Raytracing-Strukturen.",
         "setting.bvh_quality.label": "Raytracing-Struktur",
+        "setting.color_temperature.about": "Macht das Bild vor der Oberfläche kühler oder wärmer. Unter 0 % weniger Gelb und mehr Blau, über 0 % umgekehrt; Grau bleibt gleich hell. 0 % ist das eigene Aussehen des Titels. Wirkt sofort und wird ohne Neustart gespeichert.",
+        "setting.color_temperature.label": "Farbtemperatur",
         "setting.crowd_density.about": "Wie viele Menschen durch die Straßen gehen und an Bänken und Ständen sitzen, als Anteil der Menge des Spiels (0 % bis 150 %). Weniger Menschen entlasten die CPU in belebten Straßen. Gilt sofort für die Menschen, die als Nächstes erscheinen; wer schon da ist, bleibt, bis er geht. Nur Spielversion 1.0.2.1.",
         "setting.crowd_density.label": "Passantendichte",
         "setting.damage_models_enabled.about": "Schadensmodelle von Fahrzeugen und Objekten.",

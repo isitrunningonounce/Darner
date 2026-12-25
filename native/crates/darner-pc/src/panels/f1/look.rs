@@ -282,6 +282,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                 "+light_estimate",
                 "+shadow_lift",
                 "exposure",
+                "color_temperature",
                 "gamma",
                 "+neutral_probe",
                 "+reflection_estimate",
@@ -1191,7 +1192,7 @@ fn tabs(s: &State) -> Vec<Tab> {
                 section.items.retain(|i|match *i {
                     Item::Opt(o)=>matches!(s.opts[o].def.key,
                         "resolution"|"frame_rate"|"frame_generation"|"reflex"|"upscaler"|"upscaler_mode"|
-                        "upscaler_sharpening"|"texture_detail"|"motion_blur"|"exposure"|"gamma"|"reflection_quality"|"scaling_mode")
+                        "upscaler_sharpening"|"texture_detail"|"motion_blur"|"exposure"|"color_temperature"|"gamma"|"reflection_quality"|"scaling_mode")
                         && !unused(s,&s.opts[o]),
                     Item::Start(n)=>matches!(super::extra::STARTS[n].key,
                         "picture_preset"|"graphics_preset"|"aspect_ratio"|"ray_tracing"|"ray_reconstruction"|"sharpener"|"shadow_lift"
@@ -3706,7 +3707,7 @@ fn view(s: &State) -> View {
             let impact=match s.opts[o].def.key {
                 "resolution"|"upscaler_mode"|"scaling_mode"|"reflection_quality"=>Some("High"),
                 "texture_detail"|"motion_blur"|"frame_generation"=>Some("Medium"),
-                "exposure"|"gamma"|"upscaler_sharpening"=>Some("Low"),
+                "exposure"|"color_temperature"|"gamma"|"upscaler_sharpening"=>Some("Low"),
                 _=>None,
             };
             if let Some(cost)=impact {row.push((format!("{cost} cost"),dmenu::Mark::Quiet));}

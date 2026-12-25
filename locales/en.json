@@ -1171,6 +1171,8 @@
         "setting.async_compute_enabled.label": "Asynchronous compute",
         "setting.bvh_quality.about": "Quality of the ray-tracing structures.",
         "setting.bvh_quality.label": "Ray-tracing structure quality",
+        "setting.color_temperature.about": "Makes the picture cooler or warmer, before the interface. Below 0% takes out yellow and adds blue, above 0% the other way round; grays stay as bright. 0% is the title's own look. Applies live and saves without restarting.",
+        "setting.color_temperature.label": "Color temperature",
         "setting.crowd_density.about": "How many people walk the streets and sit at benches and stalls, as a share of the title's own (0% to 150%). Fewer people take load off the CPU in busy streets. Applies at once to the people who come next; those already there stay until they leave. Game build 1.0.2.1 only.",
         "setting.crowd_density.label": "Crowd density",
         "setting.damage_models_enabled.about": "Damage models of vehicles and objects.",

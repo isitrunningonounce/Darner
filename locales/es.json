@@ -1132,6 +1132,8 @@
         "setting.async_compute_enabled.label": "Cómputo asíncrono",
         "setting.bvh_quality.about": "Calidad de las estructuras de trazado de rayos.",
         "setting.bvh_quality.label": "Calidad de estructuras de trazado",
+        "setting.color_temperature.about": "Hace la imagen más fría o más cálida, antes de la interfaz. Por debajo de 0 % quita amarillo y añade azul; por encima, al revés; los grises conservan su brillo. 0 % es el aspecto propio del título. Se aplica al instante y se guarda sin reiniciar.",
+        "setting.color_temperature.label": "Temperatura de color",
         "setting.crowd_density.about": "Cuánta gente camina por las calles y se sienta en bancos y puestos, como parte de la cantidad del juego (0 % a 150 %). Menos gente quita carga a la CPU en calles concurridas. Se aplica al momento a la gente que aparezca después; la que ya está se queda hasta irse. Solo build 1.0.2.1.",
         "setting.crowd_density.label": "Densidad de peatones",
         "setting.damage_models_enabled.about": "Modelos de daños de vehículos y objetos.",

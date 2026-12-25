@@ -358,6 +358,7 @@ fn tell(o: &Opt) {
         Target::HudPlacement => crate::render::laid::set_radar_at_edge(value == Some(1.0)),
         Target::HudScale => crate::render::laid::set_radar_scale(value.unwrap_or(1.0) as f32),
         Target::Exposure => crate::render::laid::set_exposure(value.unwrap_or(0.0) as f32),
+        Target::Warmth => crate::render::laid::set_warmth(value.unwrap_or(0.0) as f32),
         Target::NeuralRendering => crate::render::neural::ask(value == Some(1.0)),
         Target::NeuralRenderingScale => crate::render::neural::ask_part(value.unwrap_or(1.0) as f32),
         Target::FrameGeneration => crate::render::generate::ask(value.unwrap_or(0.0) as u32),

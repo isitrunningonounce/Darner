@@ -172,6 +172,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Light estimate | menu `light_estimate` | works |
 | Gray shadow lift | menu `shadow_lift` | works |
 | Exposure | `exposure` | works |
+| Color temperature | `color_temperature` | works; not in Classic |
 | Gamma | `gamma` | works |
 | Neutral probe light | menu `neutral_probe` | works |
 | Reflection estimate | menu `reflection_estimate` | works |

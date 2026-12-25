@@ -258,7 +258,7 @@ fn drawn_on(gpu: &Gpu, pass: &mut Pass, canvas: Canvas, format: DXGI_FORMAT, whi
     }
 }
 
-const PLAIN: Wanted = Wanted { exposure: 0.0, lift: 0.0, scale: 1.0, at_edge: false, radar: true };
+const PLAIN: Wanted = Wanted { exposure: 0.0, warmth: 0.0, lift: 0.0, scale: 1.0, at_edge: false, radar: true };
 
 /// The radar's corner gets smaller, larger or goes to the edge; the rest of the interface stays where it is.
 #[test]
@@ -379,6 +379,41 @@ fn the_picture_is_brighter_under_the_interface() {
     twice.wanted = || PLAIN;
     let want = drawn(&gpu, &mut twice, SIZE, ten_bits, 200.0, &over, false, None);
     assert!(near(ten(at(&shot, 3, 0)), ten(at(&want, 3, 0)), 1), "{:?} for {:?}", ten(at(&shot, 3, 0)), ten(at(&want, 3, 0)));
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
+}
+
+/// A cooler picture loses its yellow, a warmer one gets some; grey stays as bright, on either kind of screen, and what lies over it as it is.
+#[test]
+fn the_picture_is_cooler_or_warmer_under_the_interface() {
+    let Some(gpu) = Gpu::get() else { return };
+    const SIZE: [u32; 2] = [16, 4];
+    let textures = Textures::new(&gpu.device).unwrap();
+    let under = texture(&gpu, &textures, 0x100, SIZE, 28, |x: u32, _: u32| 0xff00_0000 | (x * 12) * 0x01_0101);
+    let over = texture(&gpu, &textures, 0x200, SIZE, 28, |_, y| if y == 0 { 0xff30_60c0 } else { 0 });
+    let mut pass = Pass::new(&gpu.device).unwrap();
+    for (wanted, warmth) in [((|| Wanted { warmth: -1.0, ..PLAIN }) as fn() -> Wanted, -1.0), (|| Wanted { warmth: 0.5, ..PLAIN }, 0.5)] {
+        pass.wanted = wanted;
+        let shot = drawn(&gpu, &mut pass, SIZE, DXGI_FORMAT_R8G8B8A8_UNORM, 0.0, &under, false, Some(&over));
+        let tint = Wanted { warmth, ..PLAIN }.tint(false).map(f64::from);
+        let weighed = tint[0] * 0.2126 + tint[1] * 0.7152 + tint[2] * 0.0722;
+        assert!((weighed - 1.0).abs() < 1e-5 && (tint[2] > tint[0]) == (warmth < 0.0), "{tint:?}");
+        for x in 0..16 {
+            let light = (f64::from(x * 12) / 255.0).powf(2.2);
+            let want = tint.map(|t| ((light * t).min(1.0).powf(1.0 / 2.2) * 255.0).round() as i32);
+            assert!(near(eight(at(&shot, x, 2)), want, 1), "{x}: {:x} for {want:?}", at(&shot, x, 2));
+            assert_eq!(at(&shot, x, 0), 0xff30_60c0, "the interface");
+        }
+    }
+    // In HDR: white of 100 nits has less red and more blue than before.
+    let white = texture(&gpu, &textures, 0x300, SIZE, 28, |_, _| 0xffff_ffff);
+    let ten_bits = DXGI_FORMAT_R10G10B10A2_UNORM;
+    let mut shown = |wanted: fn() -> Wanted| {
+        pass.wanted = wanted;
+        ten(at(&drawn(&gpu, &mut pass, SIZE, ten_bits, 100.0, &white, false, None), 3, 1))
+    };
+    let [plain, cool] = [shown(|| PLAIN), shown(|| Wanted { warmth: -1.0, ..PLAIN })];
+    assert!(cool[0] < plain[0] - 10 && cool[2] > plain[2] + 10, "{plain:?} {cool:?}");
     let said = gpu.complaints();
     assert!(said.is_empty(), "{}", said.join(" | "));
 }

@@ -41,6 +41,8 @@ pub enum Target {
     Sharpening,
     /// Live exposure brightness offset in EV (`crate::panels::f1::base::gpu::planes`): -2.0 to +2.0.
     Exposure,
+    /// How warm the finished picture is: -1 (blue) to 1 (yellow).
+    Warmth,
     HudPlacement,
     HudScale,
     /// The pictures frame generation makes to each of the title's frames
@@ -94,6 +96,7 @@ impl Target {
             Target::UpscalerScale => Some("quality"),
             Target::Sharpening => Some("0.2"),
             Target::Exposure => Some("0.0 EV"),
+            Target::Warmth => Some("0%"),
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
             Target::Reflex => Some("on"),
@@ -123,6 +126,7 @@ impl Target {
             | Target::HudPlacement
             | Target::HudScale
             | Target::Exposure
+            | Target::Warmth
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -490,6 +494,34 @@ const DARNERS: &[Setting] = &[
         env: Some("DARNER_HUD_SCALE"),
     },
     Setting {
+        key: "color_temperature",
+        page: Page::Picture,
+        label: "Color temperature",
+        about: "Makes the finished picture cooler (below 0: less yellow, more blue) or warmer, not the interface over it.",
+        target: Target::Warmth,
+        choices: &[
+            c("-100%", -1.0),
+            c("-80%", -0.8),
+            c("-60%", -0.6),
+            c("-50%", -0.5),
+            c("-40%", -0.4),
+            c("-30%", -0.3),
+            c("-20%", -0.2),
+            c("-10%", -0.1),
+            c("0%", 0.0),
+            c("+10%", 0.1),
+            c("+20%", 0.2),
+            c("+30%", 0.3),
+            c("+40%", 0.4),
+            c("+50%", 0.5),
+            c("+60%", 0.6),
+            c("+80%", 0.8),
+            c("+100%", 1.0),
+        ],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
         key: "exposure",
         page: Page::Picture,
         label: "Exposure (EV)",
@@ -852,6 +884,19 @@ mod unsaid {
         for c in row.choices {
             let (w, h) = c.text.split_once('x').unwrap();
             assert_eq!(darner_game::settings::output_choice(c.text), Some((w.parse().unwrap(), h.parse().unwrap())));
+        }
+    }
+
+    /// What F1 names of the finished picture's light is what the program takes, with the same value.
+    #[test]
+    fn the_picture_s_light_has_the_same_steps_in_both_tables() {
+        for key in ["exposure", "color_temperature"] {
+            let row = super::SETTINGS.iter().find(|s| s.key == key).unwrap();
+            let program = darner_game::settings::SETTINGS.iter().find(|s| s.key == key).unwrap();
+            for c in row.choices {
+                let pick = crate::settings::named(key, c.text).unwrap().unwrap_or_else(|| panic!("{key} = {}", c.text));
+                assert_eq!(program.choices[pick].value, c.value, "{key} = {}", c.text);
+            }
         }
     }
 

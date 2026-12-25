@@ -18,6 +18,14 @@ pub(crate) fn set_exposure(ev: f32) {
     EXPOSURE.store(if ev.is_finite() { ev.clamp(-2.0, 2.0) } else { 0.0 }.to_bits(), Relaxed);
 }
 
+/// How warm it is, the bits of it.
+static WARMTH: AtomicU32 = AtomicU32::new(0);
+
+/// The picture under the interface is bluer (down to -1) or yellower (up to 1; 0: as the engine made it).
+pub(crate) fn set_warmth(warmth: f32) {
+    WARMTH.store(if warmth.is_finite() { warmth.clamp(-1.0, 1.0) } else { 0.0 }.to_bits(), Relaxed);
+}
+
 /// How large the radar is, of its usual size.
 pub(crate) fn set_radar_scale(scale: f32) {
     RADAR.store(if scale.is_finite() { scale.clamp(0.5, 1.5) } else { 1.0 }.to_bits(), Relaxed);
@@ -55,6 +63,8 @@ pub(crate) fn set_lift(lift: f32) {
 pub(super) struct Wanted {
     /// EV.
     pub(super) exposure: f32,
+    /// -1 to 1.
+    pub(super) warmth: f32,
     pub(super) scale: f32,
     pub(super) at_edge: bool,
     /// There is a radar.
@@ -69,6 +79,7 @@ impl Wanted {
         let drew = DREW_RADAR.load(Relaxed);
         Wanted {
             exposure: f32::from_bits(EXPOSURE.load(Relaxed)),
+            warmth: f32::from_bits(WARMTH.load(Relaxed)),
             scale: f32::from_bits(RADAR.load(Relaxed)),
             at_edge: AT_EDGE.load(Relaxed),
             lift: f32::from_bits(LIFT.load(Relaxed)),
@@ -79,6 +90,20 @@ impl Wanted {
     /// What light is multiplied by; exactly 1: nothing is done to it.
     pub(super) fn times(&self) -> f32 {
         self.exposure.exp2()
+    }
+
+    /// What its red, green and blue are multiplied by for how warm it is, as light; grey stays as bright as it was (BT.709's weights, or BT.2020's
+    /// for a `bright` picture). Exactly 1 each: nothing is done to it.
+    pub(super) fn tint(&self, bright: bool) -> [f32; 3] {
+        if self.warmth == 0.0 {
+            return [1.0; 3];
+        }
+        // At the ends red and blue are a little less than a stop apart.
+        let red = (0.45 * self.warmth).exp2();
+        let of = [red, 1.0, 1.0 / red];
+        let weights = if bright { [0.2627, 0.6780, 0.0593] } else { [0.2126, 0.7152, 0.0722] };
+        let grey: f32 = of.iter().zip(weights).map(|(c, w)| c * w).sum();
+        of.map(|c| c / grey)
     }
 
     /// How an interface of the size `of` lies on a picture of `size`: how much of its width it takes (in the middle), how large the radar is
@@ -99,7 +124,7 @@ mod tests {
 
     #[test]
     fn the_radar_moves_only_if_it_is_there_and_somebody_wants_it() {
-        let w = |scale, at_edge, radar| Wanted { exposure: 0.0, lift: 0.0, scale, at_edge, radar };
+        let w = |scale, at_edge, radar| Wanted { exposure: 0.0, warmth: 0.0, lift: 0.0, scale, at_edge, radar };
         let (own, usual, ultra) = ([3840, 2160], [2560, 1440], [3440, 1440]);
         assert_eq!(w(1.0, false, true).places(usual, own), [1.0, 0.0, 0.0]);
         assert_eq!(w(1.0, true, true).places(usual, own), [1.0, 0.0, 0.0], "the edges are the same");

@@ -1130,6 +1130,8 @@
         "setting.async_compute_enabled.label": "Obliczenia asynchroniczne",
         "setting.bvh_quality.about": "Jakość struktur ray tracingu.",
         "setting.bvh_quality.label": "Struktury ray tracingu",
+        "setting.color_temperature.about": "Ochładza lub ociepla obraz przed interfejsem. Poniżej 0% mniej żółtego i więcej niebieskiego, powyżej 0% odwrotnie; szarości zachowują jasność. 0% to własny wygląd tytułu. Działa od razu i zapisuje się bez restartu.",
+        "setting.color_temperature.label": "Temperatura barwowa",
         "setting.crowd_density.about": "Ile osób chodzi po ulicach i siedzi na ławkach i przy straganach, jako część liczby z gry (od 0% do 150%). Mniej ludzi odciąża procesor na ruchliwych ulicach. Działa od razu dla osób, które pojawią się później; te, które już są, zostają, dopóki nie odejdą. Tylko wersja gry 1.0.2.1.",
         "setting.crowd_density.label": "Gęstość tłumu",
         "setting.damage_models_enabled.about": "Modele zniszczeń pojazdów i obiektów.",

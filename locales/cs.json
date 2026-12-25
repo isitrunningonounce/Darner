@@ -1128,6 +1128,8 @@
         "setting.async_compute_enabled.label": "Asynchronní výpočty",
         "setting.bvh_quality.about": "Kvalita akceleračních struktur pro sledování paprsků.",
         "setting.bvh_quality.label": "Kvalita struktur pro sledování paprsků",
+        "setting.color_temperature.about": "Udělá obraz chladnější nebo teplejší, před vykreslením rozhraní. Pod 0 % ubírá žlutou a přidává modrou, nad 0 % naopak; šedé zůstávají stejně světlé. 0 % je vlastní vzhled titulu. Změna se projeví ihned a uloží se bez restartu.",
+        "setting.color_temperature.label": "Teplota barev",
         "setting.crowd_density.about": "Kolik lidí chodí po ulicích a sedí na lavičkách a u stánků, jako podíl z výchozího množství hry (0 % až 150 %). Méně lidí uleví procesoru v rušných ulicích. Platí ihned pro lidi, kteří přijdou; ti, kdo už tam jsou, zůstanou, dokud neodejdou. Pouze pro sestavení hry 1.0.2.1.",
         "setting.crowd_density.label": "Hustota chodců",
         "setting.damage_models_enabled.about": "Modely poškození vozidel a objektů.",

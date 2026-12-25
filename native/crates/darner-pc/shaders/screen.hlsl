@@ -23,6 +23,9 @@ cbuffer C : register(b0) {
     float beside;
     // How much lighter its dark parts get, on an ordinary screen (from Darner's planes.rs, GPL-3.0-or-later).
     float lift;
+    float unused;
+    // What its red, green and blue are multiplied by besides, for how warm it is (`Wanted::tint`); 1 each: they stay as they are.
+    float3 tint;
 };
 SamplerState stretch : register(s0);
 
@@ -111,8 +114,9 @@ float4 texel(float4 pixel : SV_Position) : SV_Target {
     float4 c = float4(by == 1.0 ? picture.Load(int3(at, 0)).rgb : mean(picture, at, white > 0.0 && !(what & UNDER_IS_PLAIN)), 1.0);
     if (what & UNDER_IS_PLAIN)
         c = brought(c, white);
-    if (times != 1.0)
-        c.rgb = white > 0.0 ? pq(nits_of(c.rgb) * times) : pow(saturate(pow(max(c.rgb, 0.0), 2.2) * times), 1.0 / 2.2);
+    float3 more = times * tint;
+    if (any(more != 1.0))
+        c.rgb = white > 0.0 ? pq(nits_of(c.rgb) * more) : pow(saturate(pow(max(c.rgb, 0.0), 2.2) * more), 1.0 / 2.2);
     if (lift > 0.0 && !(white > 0.0)) {
         float dark = saturate(1.0 - 2.0 * max(c.r, max(c.g, c.b)));
         c.rgb += lift * dark * dark;

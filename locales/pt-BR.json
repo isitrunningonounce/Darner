@@ -1130,6 +1130,8 @@
         "setting.async_compute_enabled.label": "Computação assíncrona",
         "setting.bvh_quality.about": "Qualidade das estruturas de ray tracing.",
         "setting.bvh_quality.label": "Qualidade de estruturas RT",
+        "setting.color_temperature.about": "Deixa a imagem mais fria ou mais quente, antes da interface. Abaixo de 0% tira amarelo e põe azul; acima de 0%, o contrário; os cinzas mantêm o brilho. 0% é o visual próprio do título. Aplica na hora e salva sem reiniciar.",
+        "setting.color_temperature.label": "Temperatura de cor",
         "setting.crowd_density.about": "Quantas pessoas andam pelas ruas e se sentam em bancos e barracas, como parte da quantidade do jogo (0% a 150%). Menos pessoas aliviam a CPU em ruas movimentadas. Vale na hora para as pessoas que aparecerem depois; as que já estão ficam até ir embora. Somente na build 1.0.2.1.",
         "setting.crowd_density.label": "Densidade de pedestres",
         "setting.damage_models_enabled.about": "Modelos de dano de veículos e objetos.",

@@ -1131,6 +1131,8 @@
         "setting.async_compute_enabled.label": "Eşzamansız hesaplama",
         "setting.bvh_quality.about": "Işın izleme yapılarının kalitesi.",
         "setting.bvh_quality.label": "Işın izleme yapısı",
+        "setting.color_temperature.about": "Görüntüyü arayüzden önce daha soğuk veya daha sıcak yapar. %0 altında sarı azalır, mavi artar; %0 üstünde tersi olur; griler aynı parlaklıkta kalır. %0 yapımın kendi görünümüdür. Hemen uygulanır, yeniden başlatmadan kaydedilir.",
+        "setting.color_temperature.label": "Renk sıcaklığı",
         "setting.crowd_density.about": "Sokaklarda yürüyen ve bank ile tezgâhlarda oturan insan sayısı, oyunun kendi sayısının payı olarak (%0 ile %150 arası). Daha az insan, kalabalık sokaklarda işlemcinin yükünü azaltır. Sonra gelen insanlara hemen uygulanır; zaten orada olanlar ayrılana kadar kalır. Yalnızca oyun sürümü 1.0.2.1.",
         "setting.crowd_density.label": "Kalabalık yoğunluğu",
         "setting.damage_models_enabled.about": "Araç ve nesnelerin hasar modelleri.",

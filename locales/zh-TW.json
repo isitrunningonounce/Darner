@@ -1133,6 +1133,8 @@
         "setting.async_compute_enabled.label": "非同步運算",
         "setting.bvh_quality.about": "光線追蹤加速結構的品質。",
         "setting.bvh_quality.label": "光追結構品質",
+        "setting.color_temperature.about": "在介面之前讓畫面更冷或更暖。低於 0% 減少黃色、增加藍色，高於 0% 則相反；灰色亮度不變。0% 為作品自身的畫面。立即生效，無需重新啟動即可儲存。",
+        "setting.color_temperature.label": "色溫",
         "setting.crowd_density.about": "街上行走以及坐在長椅和攤位旁的人數，按遊戲本身數量的比例（0% 到 150%）。人越少，繁忙街道上的 CPU 負擔越輕。立即作用於之後出現的人；已在場的人會留到離開為止。僅限遊戲版本 1.0.2.1。",
         "setting.crowd_density.label": "行人密度",
         "setting.damage_models_enabled.about": "載具與物件的損毀模型。",

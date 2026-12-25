@@ -46,6 +46,8 @@ pub enum Target {
     Sharpening,
     /// How much brighter or darker the finished picture is under the interface, in EV: -2 to 2.
     Exposure,
+    /// How warm the finished picture is under the interface: -1 (blue) to 1 (yellow).
+    Warmth,
     /// Where the radar lies on a picture wider than the interface: 0 in the interface's corner, 1 in the picture's.
     HudPlacement,
     /// How large the radar is: 0.5 to 1.5 of its usual size.
@@ -167,6 +169,7 @@ impl Target {
             Target::UpscalerScale => Some("quality"),
             Target::Sharpening => Some("0.2"),
             Target::Exposure => Some("0.0 EV"),
+            Target::Warmth => Some("0%"),
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
             Target::RayReconstruction | Target::Fsr4Int8 => Some("off"),
@@ -211,6 +214,7 @@ impl Target {
             | Target::Upscaler
             | Target::Sharpening
             | Target::Exposure
+            | Target::Warmth
             | Target::HudPlacement
             | Target::HudScale
             | Target::NvapiCvv
@@ -853,6 +857,34 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("50%", 0.5), c("75%", 0.75), c("100%", 1.0), c("125%", 1.25), c("150%", 1.5)],
         when: When::Now,
         env: Some("DARNER_HUD_SCALE"),
+    },
+    Setting {
+        key: "color_temperature",
+        page: Page::Picture,
+        label: "Color temperature",
+        about: "Makes the finished picture cooler (below 0: less yellow, more blue) or warmer, not the interface over it.",
+        target: Target::Warmth,
+        choices: &[
+            c("-100%", -1.0),
+            c("-80%", -0.8),
+            c("-60%", -0.6),
+            c("-50%", -0.5),
+            c("-40%", -0.4),
+            c("-30%", -0.3),
+            c("-20%", -0.2),
+            c("-10%", -0.1),
+            c("0%", 0.0),
+            c("+10%", 0.1),
+            c("+20%", 0.2),
+            c("+30%", 0.3),
+            c("+40%", 0.4),
+            c("+50%", 0.5),
+            c("+60%", 0.6),
+            c("+80%", 0.8),
+            c("+100%", 1.0),
+        ],
+        when: When::Now,
+        env: None,
     },
     Setting {
         key: "exposure",
