@@ -110,6 +110,11 @@ toast: `Benchmark 5/14 • Texture detail: 1 level down • about 15 min left`. 
 returns to your profile. If the run is cut off by a crash or by closing the game, the next start
 puts your settings back as well.
 
+The native version flies nowhere. It puts the character at three places in the city, one after the
+other, and measures every setting value at each of them while the character stands there. A message
+before each says how far the run is, what it tries and about how long it still takes. A run takes
+about 10 to 15 minutes.
+
 In the native version the benchmark plays in a copy of your saves. If the world is not there within five
 minutes, or a step of the run hangs for as long, the run ends by itself, the game returns to your
 profile and a note says why.

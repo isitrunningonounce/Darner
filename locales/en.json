@@ -1821,6 +1821,7 @@
         "trainer.tempt.ask_title": "Don't tempt me?",
         "trainer.tempt.ask_text": "The Trainer tab goes away and every trainer option and hotkey stops. It stays that way until you set dont_tempt_me = off in trainer.ini yourself.",
         "bench.advisor.run_help": "Run benchmark: shows the plan first (what is tested, on which console profile, about how long). The game then restarts into a separate Benchmark profile with Darner's own save, flies a busy city route once per setting value, picks the settings and saves them as a named settings profile. Your saves and settings are never changed. F1 or Esc cancels.",
+        "bench.advisor.run_help_native": "Run benchmark: shows the plan first (what is tested, on which console profile, about how long). The game then restarts with a copy of your saves, puts the character at three places in the city and measures every setting value there (the plan calls that a flight). The character just stands still: that is right, do not press anything. Messages say how far it is. The picked settings are saved as a named settings profile. Your saves and settings are never changed. F1 or Esc cancels.",
         "bench.err.no_folder": "The settings file is not in the title's data folder: no benchmark.",
         "bench.err.no_restart": "Benchmark not started: the game could not restart.",
         "bench.err.no_route": "The benchmark route is missing from this build.",

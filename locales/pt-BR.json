@@ -1820,6 +1820,7 @@
         "trainer.tempt.ask_title": "Don't tempt me?",
         "trainer.tempt.ask_text": "The Trainer tab goes away and every trainer option and hotkey stops. It stays that way until you set dont_tempt_me = off in trainer.ini yourself.",
         "bench.advisor.run_help": "Executar benchmark: mostra primeiro o plano (o que é testado, com qual perfil de console, quanto tempo aproximadamente). Depois o jogo reinicia em um perfil Benchmark separado com o save próprio do Darner, percorre uma rota movimentada da cidade uma vez por valor de configuração, escolhe as configurações e as salva como um perfil de configurações com nome. Seus saves e configurações nunca são alterados. F1 ou Esc cancela.",
+        "bench.advisor.run_help_native": "Executar benchmark: mostra primeiro o plano (o que é testado, com qual perfil de console, quanto tempo aproximadamente). Depois o jogo reinicia com uma cópia dos seus saves, coloca o personagem em três lugares da cidade e mede ali cada valor de configuração (o plano chama isso de voo). O personagem só fica parado: é assim mesmo, não aperte nada. Mensagens mostram o progresso. As configurações escolhidas são salvas como um perfil de configurações com nome. Seus saves e configurações nunca são alterados. F1 ou Esc cancela.",
         "bench.err.no_folder": "O arquivo de configurações não está na pasta de dados do jogo: sem benchmark.",
         "bench.err.no_restart": "Benchmark não iniciado: o jogo não conseguiu reiniciar.",
         "bench.err.no_route": "A rota do benchmark não existe nesta versão.",

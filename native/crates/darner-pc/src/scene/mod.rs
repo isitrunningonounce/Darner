@@ -71,6 +71,8 @@ enum Step {
     Measure(String, u128),
     /// The benchmark goes on by what it measured. (No word of a scene's file.)
     Decide,
+    /// The benchmark says how far it is. (Neither.)
+    Tell(bench::Told),
     Freeze(bool),
     Empty(bool),
     HidePlayer(bool),
@@ -479,6 +481,7 @@ impl Scene {
                             Ok(more) => self.steps.extend(more),
                             Err(why) => return Some(End::Lost(why)),
                         },
+                        Step::Tell(told) => crate::panels::benchmark_goes_on(&told),
                         Step::Ready(ms) => self.doing = Doing::Ready { until_ms: now + ms, since_ms: None },
                         // (A save that time stands still in does not come to its end, and the title says so in front of everything.)
                         Step::Freeze(true) if world.saving() => {

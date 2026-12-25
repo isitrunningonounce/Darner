@@ -1823,6 +1823,7 @@
         "trainer.tempt.ask_title": "Don't tempt me?",
         "trainer.tempt.ask_text": "The Trainer tab goes away and every trainer option and hotkey stops. It stays that way until you set dont_tempt_me = off in trainer.ini yourself.",
         "bench.advisor.run_help": "執行基準測試：先顯示計畫（測試什麼、使用哪個主機設定檔、大約多久）。接著遊戲會以 Darner 自帶的存檔重新啟動到獨立的 Benchmark 設定檔，每個設定值飛行一次繁忙的城市路線，選出設定並儲存為具名的設定檔。你的存檔與設定不會被更動。F1 或 Esc 取消。",
+        "bench.advisor.run_help_native": "執行基準測試：先顯示計畫（測試什麼、使用哪個主機設定檔、大約多久）。接著遊戲會用你存檔的副本重新啟動，把角色依序放到城市裡的三個地點，在那裡測量每個設定值（計畫中稱為「飛行」）。角色只是站著不動：這是正常的，不要按任何鍵。畫面上的訊息會顯示進度。選出的設定會儲存為具名的設定檔。你的存檔與設定不會被更動。F1 或 Esc 取消。",
         "bench.err.no_folder": "設定檔不在遊戲的資料資料夾中：無法執行基準測試。",
         "bench.err.no_restart": "基準測試未開始：遊戲無法重新啟動。",
         "bench.err.no_route": "此版本缺少基準測試路線。",

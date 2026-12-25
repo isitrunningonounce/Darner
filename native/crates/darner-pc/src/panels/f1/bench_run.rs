@@ -86,6 +86,26 @@ pub(super) fn tick(s: &mut State, fresh_keys: &[u8], fresh_actions: u32) -> bool
     false
 }
 
+/// Shows how far the run is: the player stands in the city for minutes, and nothing else tells that something happens.
+pub(crate) fn goes_on(told: &bench::Told) {
+    crate::panels::notice("Benchmark", says(told));
+}
+
+fn says(told: &bench::Told) -> String {
+    // (Crowd and traffic are one step, as on the plan.)
+    let named = |&(key, value): &(&str, &str)| {
+        let def = SETTINGS.iter().find(|def| def.key == key)?;
+        let label = if key == "crowd_density" { tr("bench.step.density") } else { menu::setting_label(def) };
+        Some(format!("{label}: {}", super::display_choice(def.target, value)))
+    };
+    let what = match told.tries.first().and_then(named) {
+        Some(what) => what,
+        None if told.checks => tr("bench.trial.check").to_owned(),
+        None => tr("bench.trial.base").to_owned(),
+    };
+    fmt("bench.run.progress", &[&told.nth, &told.of, &what, &told.left_ms.div_ceil(60_000).max(1)])
+}
+
 /// Whether the player wants the run to end: keys and actions of the menu's that were not held before.
 fn ends_it(keys: &[u8], actions: u32) -> bool {
     const ESC: u8 = 0x1b;
@@ -241,6 +261,16 @@ mod tests {
     fn keys_and_pads_end_the_run() {
         assert!(ends_it(&[0x1b], 0) && ends_it(&[0x41, 0x70], 0) && ends_it(&[], menu::TOGGLE) && ends_it(&[], menu::BACK));
         assert!(!ends_it(&[], 0) && !ends_it(&[0x41], menu::UP));
+    }
+
+    #[test]
+    fn the_player_reads_what_is_tried_and_how_long_it_takes() {
+        let told = |nth, tries: &[(&'static str, &'static str)], checks, left_ms| says(&bench::Told { nth, of: 33, tries: tries.to_vec(), checks, left_ms });
+        let crowd = [("crowd_density", "65%"), ("traffic_density", "65%")];
+        assert!(told(3, &[("draw_distance", "80%")], false, 61_000).contains("80%"));
+        assert!(told(12, &crowd, false, 60_000).contains(tr("bench.step.density")));
+        assert_eq!(told(1, &[], false, 0), fmt("bench.run.progress", &[&1, &33, &tr("bench.trial.base"), &1]));
+        assert_eq!(told(33, &[], true, 61_000), fmt("bench.run.progress", &[&33, &33, &tr("bench.trial.check"), &2]));
     }
 
     #[test]

@@ -1821,6 +1821,7 @@
         "trainer.tempt.ask_title": "Don't tempt me?",
         "trainer.tempt.ask_text": "The Trainer tab goes away and every trainer option and hotkey stops. It stays that way until you set dont_tempt_me = off in trainer.ini yourself.",
         "bench.advisor.run_help": "Benchmark çalıştır: önce planı gösterir (neyin test edildiği, hangi konsol profiliyle, yaklaşık ne kadar süreceği). Ardından oyun, Darner'ın kendi kaydıyla ayrı bir Benchmark profilinde yeniden başlar, kalabalık bir şehir rotasını her ayar değeri için bir kez uçar, ayarları seçer ve adlandırılmış bir ayar profili olarak kaydeder. Kayıtların ve ayarların asla değişmez. F1 veya Esc iptal eder.",
+        "bench.advisor.run_help_native": "Benchmark çalıştır: önce planı gösterir (neyin test edildiği, hangi konsol profiliyle, yaklaşık ne kadar süreceği). Ardından oyun, kayıtlarının bir kopyasıyla yeniden başlar, karakteri şehirde üç yere koyar ve her ayar değerini orada ölçer (plan buna uçuş der). Karakter yalnızca durur: bu doğru, hiçbir şeye basma. Mesajlar ne kadar ilerlediğini gösterir. Seçilen ayarlar adlandırılmış bir ayar profili olarak kaydedilir. Kayıtların ve ayarların asla değişmez. F1 veya Esc iptal eder.",
         "bench.err.no_folder": "Ayar dosyası oyunun veri klasöründe değil: benchmark yok.",
         "bench.err.no_restart": "Benchmark başlamadı: oyun yeniden başlatılamadı.",
         "bench.err.no_route": "Bu sürümde benchmark rotası yok.",

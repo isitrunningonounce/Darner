@@ -1820,6 +1820,7 @@
         "trainer.tempt.ask_title": "Don't tempt me?",
         "trainer.tempt.ask_text": "The Trainer tab goes away and every trainer option and hotkey stops. It stays that way until you set dont_tempt_me = off in trainer.ini yourself.",
         "bench.advisor.run_help": "Uruchom benchmark: najpierw pokazuje plan (co jest testowane, z jakim profilem konsoli, mniej więcej jak długo). Potem gra uruchamia się ponownie w osobnym profilu Benchmark z własnym zapisem Darnera, przelatuje ruchliwą trasę po mieście raz dla każdej wartości ustawienia, wybiera ustawienia i zapisuje je jako nazwany profil ustawień. Twoje zapisy i ustawienia nigdy się nie zmieniają. F1 lub Esc anuluje.",
+        "bench.advisor.run_help_native": "Uruchom benchmark: najpierw pokazuje plan (co jest testowane, z jakim profilem konsoli, mniej więcej jak długo). Potem gra uruchamia się ponownie z kopią twoich zapisów, ustawia postać w trzech miejscach miasta i mierzy tam każdą wartość ustawienia (plan nazywa to przelotem). Postać tylko stoi: tak ma być, niczego nie naciskaj. Komunikaty pokazują postęp. Wybrane ustawienia są zapisywane jako nazwany profil ustawień. Twoje zapisy i ustawienia nigdy się nie zmieniają. F1 lub Esc anuluje.",
         "bench.err.no_folder": "Plik ustawień nie jest w folderze danych gry: brak benchmarku.",
         "bench.err.no_restart": "Benchmark nie wystartował: gra nie mogła się ponownie uruchomić.",
         "bench.err.no_route": "W tej wersji brakuje trasy benchmarku.",

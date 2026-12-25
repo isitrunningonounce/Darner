@@ -32,6 +32,9 @@ const COPY: &str = "this is a copy.txt";
 const SETTLES: u128 = 6_000;
 const MEASURES: u128 = 10_000;
 const CHECKS: u128 = 20_000;
+/// What a value takes beside that, and a place: until every pipeline is there, and until the world is.
+const BETWEEN: u128 = 2_000;
+const TRAVELS: u128 = 10_000;
 
 type Value = &'static [(&'static str, &'static str)];
 
@@ -62,6 +65,20 @@ const OTHERS: [Tuned; 3] = [
         ],
     },
 ];
+
+/// How far a run is, for the player to read.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Told {
+    /// The measure that comes now, from one on, and how many there are.
+    pub(crate) nth: usize,
+    pub(crate) of: usize,
+    /// The values it tries in the place of the first ones; none: those.
+    pub(crate) tries: Vec<(&'static str, &'static str)>,
+    /// What was picked is checked.
+    pub(crate) checks: bool,
+    /// How long all of it still takes, about.
+    pub(crate) left_ms: u128,
+}
 
 /// What the frames of one value were like: how many a second, and in milliseconds the slowest hundredth's fastest and the slowest.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -152,6 +169,16 @@ impl Bench {
         Step::Go(Stop { name: format!("stop{}", at + 1), x, y, z: Height::Air(Some(20.0)), heading: Some(heading) })
     }
 
+    /// What the player reads before the `done + 1`st measure. `which`: what it tries; none: what was picked.
+    fn told(&self, done: usize, which: Option<(usize, usize)>) -> Step {
+        let (values, stops) = (self.times.len() * STOPS.len(), STOPS.len());
+        let (each, check) = (BETWEEN + SETTLES + MEASURES, TRAVELS + SETTLES + CHECKS);
+        let places = if which.is_some() { stops - 1 - done / self.times.len() } else { 0 };
+        let left_ms = (values.saturating_sub(done)) as u128 * each + places as u128 * TRAVELS + (values + stops - done.max(values)) as u128 * check;
+        let tries = which.filter(|&which| which != (0, 0)).map_or(Vec::new(), |(i, v)| self.tuned[i].values[v].to_vec());
+        Step::Tell(Told { nth: done + 1, of: values + stops, tries, checks: which.is_none(), left_ms })
+    }
+
     /// The steps up to where it is decided.
     pub(super) fn steps(&self) -> Vec<Step> {
         let mut steps = vec![Step::Clock(12, 0), Step::Weather("am_sunny".into())];
@@ -159,6 +186,7 @@ impl Bench {
         for at in 0..STOPS.len() {
             steps.extend([Self::go(at), Step::Ready(120_000)]);
             for (i, &(which, _)) in self.times.iter().enumerate() {
+                steps.push(self.told(at * self.times.len() + i, Some(which)));
                 steps.extend(self.sets(&self.with(which)));
                 steps.extend([Step::Ready(30_000), Step::Wait(SETTLES), Step::Measure(i.to_string(), MEASURES)]);
             }
@@ -249,7 +277,8 @@ impl Bench {
         let picks = self.choose();
         let mut steps: Vec<_> = self.sets(&picks).collect();
         for at in 0..STOPS.len() {
-            steps.extend([Self::go(at), Step::Ready(60_000), Step::Wait(SETTLES), Step::Measure("check".into(), CHECKS)]);
+            let told = self.told(STOPS.len() * self.times.len() + at, None);
+            steps.extend([told, Self::go(at), Step::Ready(60_000), Step::Wait(SETTLES), Step::Measure("check".into(), CHECKS)]);
         }
         steps.push(Step::Decide);
         self.picks = Some(picks);
@@ -514,6 +543,13 @@ mod tests {
         assert_eq!(checks.iter().filter(|s| matches!(s, Step::Measure(name, _) if name == "check")).count(), STOPS.len());
         assert!(b.decide().is_err(), "nothing was checked");
         assert!(Bench::new(0, PathBuf::new(), |_| true).decide().is_err(), "nothing was measured");
+        // The player hears before each what is tried and how far it is.
+        let told = |steps: Vec<Step>| steps.into_iter().filter_map(|s| if let Step::Tell(told) = s { Some(told) } else { None }).collect::<Vec<_>>();
+        let all = [told(b.steps()), told(checks)].concat();
+        assert_eq!(all.iter().map(|t| (t.nth, t.of)).collect::<Vec<_>>(), (1..=33).map(|n| (n, 33)).collect::<Vec<_>>());
+        assert!(all.windows(2).all(|two| two[0].left_ms > two[1].left_ms) && all[0].left_ms < 15 * 60_000 && all[32].left_ms == TRAVELS + SETTLES + CHECKS);
+        assert_eq!((all[0].tries.len(), all[10].tries.len(), &all[9].tries[..], all[11].tries[0]), (0, 0, OTHERS[2].values[2], ("upscaler_mode", "balanced")));
+        assert!(all.iter().all(|t| t.checks == (t.nth > 30)) && all[30..].iter().all(|t| t.tries.is_empty()));
         // What cannot be changed here is left out.
         assert_eq!(Bench::new(0, PathBuf::new(), |key| key == "draw_distance").times.len(), 3);
     }

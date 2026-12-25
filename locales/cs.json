@@ -1820,6 +1820,7 @@
         "trainer.tempt.ask_title": "Don't tempt me?",
         "trainer.tempt.ask_text": "The Trainer tab goes away and every trainer option and hotkey stops. It stays that way until you set dont_tempt_me = off in trainer.ini yourself.",
         "bench.advisor.run_help": "Spustit benchmark: nejprve ukáže plán (co se testuje, s jakým profilem konzole, zhruba jak dlouho). Pak se hra restartuje do samostatného profilu Benchmark s vlastní uloženou pozicí Darneru, proletí rušnou trasu městem jednou pro každou hodnotu nastavení, vybere nastavení a uloží je jako pojmenovaný profil nastavení. Tvoje uložené pozice a nastavení se nikdy nemění. F1 nebo Esc ruší.",
+        "bench.advisor.run_help_native": "Spustit benchmark: nejprve ukáže plán (co se testuje, s jakým profilem konzole, zhruba jak dlouho). Pak se hra restartuje s kopií tvých uložených pozic, postaví postavu na tři místa ve městě a změří tam každou hodnotu nastavení (plán tomu říká let). Postava přitom jen stojí: tak je to správně, nic nemačkej. Zprávy ukazují, jak je to daleko. Vybraná nastavení se uloží jako pojmenovaný profil nastavení. Tvoje uložené pozice a nastavení se nikdy nemění. F1 nebo Esc ruší.",
         "bench.err.no_folder": "Soubor nastavení není ve složce dat hry: žádný benchmark.",
         "bench.err.no_restart": "Benchmark nespuštěn: hru se nepodařilo restartovat.",
         "bench.err.no_route": "V tomto sestavení chybí trasa benchmarku.",

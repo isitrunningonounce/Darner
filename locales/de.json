@@ -1824,6 +1824,7 @@
         "trainer.tempt.ask_title": "Don't tempt me?",
         "trainer.tempt.ask_text": "The Trainer tab goes away and every trainer option and hotkey stops. It stays that way until you set dont_tempt_me = off in trainer.ini yourself.",
         "bench.advisor.run_help": "Benchmark starten: zeigt zuerst den Plan (was getestet wird, mit welchem Konsolenprofil, etwa wie lange). Danach startet das Spiel in einem eigenen Benchmark-Profil mit Darners eigenem Spielstand neu, fliegt eine belebte Stadtroute einmal pro Einstellungswert, wählt die Einstellungen und speichert sie als benanntes Einstellungsprofil. Deine Spielstände und Einstellungen bleiben unverändert. F1 oder Esc bricht ab.",
+        "bench.advisor.run_help_native": "Benchmark starten: zeigt zuerst den Plan (was getestet wird, mit welchem Konsolenprofil, etwa wie lange). Danach startet das Spiel mit einer Kopie deiner Spielstände neu, stellt die Figur an drei Orte in der Stadt und misst dort jeden Einstellungswert (im Plan heißt das Flug). Die Figur steht dabei nur da: Das ist richtig so, drücke nichts. Meldungen zeigen, wie weit es ist. Die gewählten Einstellungen werden als benanntes Einstellungsprofil gespeichert. Deine Spielstände und Einstellungen bleiben unverändert. F1 oder Esc bricht ab.",
         "bench.err.no_folder": "Die Einstellungsdatei liegt nicht im Datenordner des Spiels: kein Benchmark.",
         "bench.err.no_restart": "Benchmark nicht gestartet: Das Spiel konnte nicht neu starten.",
         "bench.err.no_route": "Die Benchmark-Route fehlt in diesem Build.",

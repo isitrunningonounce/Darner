@@ -1232,7 +1232,7 @@ pub(super) fn decorate(s: &State, v: &mut View) {
             "Remove the cap and disable generated frames. Reflex requires compatible hardware.",
             "Caps at 60 real FPS and disables frame generation; the best tier that holds 60 (never a frame under 30) wins."
         ][at % GOALS.len()], if at < GOALS.len() {
-            tr("bench.advisor.run_help")
+            tr("bench.advisor.run_help_native")
         } else if at == 2 * GOALS.len() {
             tr("bench.results.help")
         } else {
