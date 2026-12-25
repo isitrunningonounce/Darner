@@ -144,6 +144,8 @@ pub struct Pack {
     others: Option<PathBuf>,
     /// See [`Self::with_raw`].
     raw: Option<Box<Pack>>,
+    /// It is such a pack of raw forms.
+    is_raw: bool,
 }
 
 /// What program `hash` is called in its raw form. (Its own inverse.)
@@ -169,7 +171,7 @@ impl Pack {
     pub fn open(path: &Path) -> Result<Self, String> {
         let map = Map::of(path)?;
         let programs = index(map.bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(Self { map: Arc::new(map), programs, others: None, raw: None })
+        Ok(Self { map: Arc::new(map), programs, others: None, raw: None, is_raw: false })
     }
 
     /// With the programs of `file` as the raw forms of its own ([`raw_of`]), if it is there: `darner.exe` makes one for players who want raw
@@ -179,7 +181,7 @@ impl Pack {
             return self;
         }
         match Self::open(file) {
-            Ok(raw) => Self { raw: Some(Box::new(raw)), ..self },
+            Ok(raw) => Self { raw: Some(Box::new(Self { is_raw: true, ..raw })), ..self },
             Err(why) => {
                 tracing::warn!("PC renderer: no raw reflections: {why}");
                 self
@@ -238,7 +240,8 @@ impl Pack {
         let bindings = bindings.clone().map_err(|e| format!("{} program {hash:016x}: {e}", name(stage)))?;
         let code = self.other(hash, stage).unwrap_or_else(|| {
             let code = self.code(entry);
-            match super::renewed::of(hash, stage, &code) {
+            // (The newer ones are all of the usual form: in the place of a raw one it would be as if nobody had asked for that.)
+            match super::renewed::of(hash, stage, &code).filter(|_| !self.is_raw) {
                 Some(newer) => Code { map: Arc::new(Map::ours(newer)), at: 0, len: newer.len() },
                 None => code,
             }
@@ -424,6 +427,27 @@ pub(crate) mod tests {
         drop(both);
         std::fs::write(&file, [1; 64]).unwrap();
         assert!(!pack("raw-broken", &[one(OF, b"usual")]).with_raw(&file).any_raw());
+        let _ = std::fs::remove_file(&file);
+    }
+
+    /// The one program of ours that has a raw form is also one of those a newer usual form runs in the place of ([`super::super::renewed`]).
+    #[test]
+    fn a_newer_program_does_not_take_the_place_of_a_raw_form() {
+        const HASH: u64 = 0xf0c9_1b4d_2578_f5bf;
+        const NEWER: &[u8] = include_bytes!("../../shaders/programs/f0c91b4d2578f5bf.tabled.dxil");
+        // (Another program that binds the same.)
+        let other = |mark: u8| {
+            let mut code = NEWER.to_vec();
+            code[4..20].fill(mark);
+            code
+        };
+        let one = |code: Vec<u8>| (HASH, 3u8, USUAL, Data::of(COMPUTE).written(), code);
+        let file = std::env::temp_dir().join(format!("hustler-raw-newer-{}.pack", std::process::id()));
+        std::fs::write(&file, written(&[one(other(2))])).unwrap();
+        let both = pack("raw-newer", &[one(other(1))]).with_raw(&file);
+        let code = |hash| both.program(hash, Stage::Compute).unwrap().code.to_vec();
+        assert!(code(HASH) == NEWER && code(raw_of(HASH)) == other(2));
+        drop(both);
         let _ = std::fs::remove_file(&file);
     }
 

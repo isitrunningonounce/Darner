@@ -72,6 +72,9 @@ pub(crate) fn ask_raw(on: bool) {
 
 pub(super) fn raw_is_there(there: bool) {
     RAW_THERE.store(there, Relaxed);
+    if RAW.load(Relaxed) {
+        tracing::info!("Ray Reconstruction: the raw forms of the programs behind the reflections are {}", if there { "there" } else { "not there: only the picture is cleaned" });
+    }
 }
 
 /// Whether the dispatches behind the reflections take their raw forms: the player wants them, and nothing of the engine's smooths what they make.
