@@ -202,7 +202,7 @@ fn allowed(count: u32, who: Generator, number: u32, answers: &[Result<u32, Strin
     if count == 0 {
         return Ok(0);
     }
-    let Some(i) = who.place() else { return Err(format!("{who}'s is not in this program yet")) };
+    let Some(i) = who.place() else { return Err(format!("{who}'s is not in Native yet. Choose DLSS or FSR")) };
     match (&answers[i], answers) {
         (Ok(most), _) => Ok(count.min(*most)),
         // (Nobody was named, and neither can.)

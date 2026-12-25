@@ -54,6 +54,7 @@ mod tests {
         assert_eq!([(3440, 1440), (5120, 1440)].map(|(w, h)| bytes(w, h)), [Some(106 << 20), Some(124 << 20)]);
         // 30 by 13 squares and the interface's 30 by 17, each twice, 64 KiB each.
         assert_eq!(bytes(3840, 1600), Some(114 << 20));
+        assert_eq!(bytes(2560, 1080), Some(88 << 20));
         assert_eq!((bytes(0, 1440), bytes(2560, 0)), (None, None));
     }
 }

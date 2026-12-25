@@ -663,6 +663,7 @@ pub const SETTINGS: &[Setting] = &[
             c("3440x1440", size(3440, 1440)),
             c("2560x1600", size(2560, 1600)),
             c("2560x1440", size(2560, 1440)),
+            c("2560x1080", size(2560, 1080)),
             c("1920x1200", size(1920, 1200)),
             c("1920x1080", size(1920, 1080)),
             c("1680x1050", size(1680, 1050)),
@@ -1650,7 +1651,7 @@ mod tests {
             assert_eq!(output_choice(&c.text.to_uppercase()), Some((w, h)));
             // Only offer unlisted sizes covered by the hosted patches.
             if !title_lists(w, h) {
-                assert!(w * 10 == h * 16 || [(3440, 1440), (3840, 1600), (5120, 1440)].contains(&(w, h)), "{w}x{h}");
+                assert!(w * 10 == h * 16 || [(2560, 1080), (3440, 1440), (3840, 1600), (5120, 1440)].contains(&(w, h)), "{w}x{h}");
                 assert!((640..=7680).contains(&w) && (360..=4320).contains(&h));
             }
         }
@@ -1659,6 +1660,7 @@ mod tests {
         assert_eq!(ui_plane(3840, 2400), (3878, 2424));
         assert_eq!(ui_plane(5120, 2160), (5171, 2182));
         assert_eq!(ui_plane(3840, 1600), (5184, 2160));
+        assert_eq!(ui_plane(2560, 1080), (5120, 2160));
         assert_eq!(ui_plane(1920, 1080), (3840, 2160));
         assert_eq!(output_choice(" 2560x1600 "), Some((2560, 1600)));
         assert!(!title_lists(2560, 1600));
