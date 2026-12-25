@@ -1352,8 +1352,9 @@ pub(crate) fn settings_file(exe: &Path) -> Option<std::path::PathBuf> {
 /// No output size chosen: the monitor's, where it is smaller than the title's 3840x2160. As a classic start does it, for one of the native program,
 /// which reads the same file.
 #[cfg(windows)]
-pub(crate) fn fit_native_to_monitor(settings: &Path) {
-    let small = darner_hle::settings::chosen_console(settings).unwrap_or_else(|| matches!(console_by_card(), Console::SeriesS));
+pub(crate) fn fit_native_to_monitor(settings: &Path, console: Option<Console>) {
+    let given = console.map(|console| matches!(console, Console::SeriesS));
+    let small = given.or_else(|| darner_hle::settings::chosen_console(settings)).unwrap_or_else(|| matches!(console_by_card(), Console::SeriesS));
     darner_hle::settings::fit_resolution_to_monitor(settings, small, monitor_size());
 }
 

@@ -317,6 +317,17 @@ enum Console {
     SeriesS,
 }
 
+#[cfg(any(windows, test))]
+impl Console {
+    /// As `--console` and `DARNER_CONSOLE` name it.
+    fn name(self) -> &'static str {
+        match self {
+            Console::SeriesX => "series-x",
+            Console::SeriesS => "series-s",
+        }
+    }
+}
+
 const MAX_BUDGET_MB: u64 = 1_048_576;
 
 fn parse_budget_mb(value: &str) -> Result<u64, String> {
@@ -390,18 +401,32 @@ fn starts_bare(given: &[std::ffi::OsString]) -> bool {
     }
 }
 
-/// The game that the command line `args` plays (`run <game> --execute`, what a double click becomes, and what shortcuts and scripts give), and
-/// whether that is all it asks for. Any other option is one of the classic way, which the native program does not know.
+/// What a command line plays.
 #[cfg(any(windows, test))]
-fn plays(args: &[std::ffi::OsString]) -> Option<(&std::path::Path, bool)> {
+struct Played<'a> {
+    game: &'a std::path::Path,
+    /// Nothing is asked for that only the classic way has.
+    in_both: bool,
+    console: Option<Console>,
+}
+
+/// The game that the command line `args` plays (`run <game> --execute`, what a double click becomes, and what shortcuts and scripts give). The native
+/// program is told which console it is (`--console`, as the scripts in `docs/launchers` give it); any other option is one of the classic way, which
+/// it does not know.
+#[cfg(any(windows, test))]
+fn plays(args: &[std::ffi::OsString]) -> Option<Played<'_>> {
     let is = |a: &std::ffi::OsString, text: &str| a == text;
+    let bare = |game: &std::ffi::OsString| !game.to_string_lossy().starts_with('-');
     match args {
-        [_, run, a, b] if is(run, "run") && is(b, "--execute") && !a.to_string_lossy().starts_with('-') => Some((a.as_ref(), true)),
-        [_, run, a, b] if is(run, "run") && is(a, "--execute") && !b.to_string_lossy().starts_with('-') => Some((b.as_ref(), true)),
-        _ => match Cli::try_parse_from(args).ok()?.command {
-            Command::Run { execute: true, .. } => args.iter().skip(1).find(|a| std::path::Path::new(a).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))).map(|a| (a.as_ref(), false)),
-            _ => None,
-        },
+        [_, run, a, b] if is(run, "run") && is(b, "--execute") && bare(a) => Some(Played { game: a.as_ref(), in_both: true, console: None }),
+        [_, run, a, b] if is(run, "run") && is(a, "--execute") && bare(b) => Some(Played { game: b.as_ref(), in_both: true, console: None }),
+        _ => {
+            let Cli { lang, command } = Cli::try_parse_from(args).ok()?;
+            let Command::Run { exe, unimplemented, strict, execute: true, console, stream_budget, card_budget, title_args } = command else { return None };
+            let game = args.iter().skip(1).find(|a| **a == *exe.as_os_str())?;
+            let classic = lang.is_some() || !matches!(unimplemented, Unimplemented::Trap) || strict || stream_budget.is_some() || card_budget.is_some() || !title_args.is_empty();
+            Some(Played { game: game.as_ref(), in_both: !classic, console })
+        }
     }
 }
 
@@ -440,15 +465,15 @@ fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
         println!("folders        {line}");
     }
     #[cfg(windows)]
-    if let Some((game, false)) = plays(&args)
+    if let Some(Played { game, in_both: false, .. }) = plays(&args)
         && native::is_wanted(game)
     {
         println!("native         not used: started with options that only the classic way has; the game starts the classic way");
         darner_gpu::start_notice::add(&["Classic is running: native could not start.", "The log says why, in its first lines."]);
     }
     #[cfg(windows)]
-    if let Some((game, true)) = plays(&args) {
-        match native::start(game, play_log.as_ref().and_then(|log| log.as_deref().ok())) {
+    if let Some(Played { game, in_both: true, console }) = plays(&args) {
+        match native::start(game, console, play_log.as_ref().and_then(|log| log.as_deref().ok())) {
             native::Start::Over => return Ok(()),
             native::Start::Classic(None) => {}
             native::Start::Classic(Some(why)) => {
@@ -749,13 +774,21 @@ fn show_config() -> Result<()> {
 fn a_shortcut_with_the_game_s_path_plays_as_a_double_click_does() {
     let of = |a: &[&str]| {
         let args: Vec<std::ffi::OsString> = a.iter().map(std::ffi::OsString::from).collect();
-        plays(&args).map(|(game, whole)| (game.to_string_lossy().into_owned(), whole))
+        plays(&args).map(|p| (p.game.to_string_lossy().into_owned(), p.in_both, p.console.map(Console::name)))
     };
-    let game = |whole| Some((r"D:\Games\game.exe".to_owned(), whole));
+    let game = |in_both| Some((r"D:\Games\game.exe".to_owned(), in_both, None));
+    let on = |console| Some((r"D:\Games\game.exe".to_owned(), true, Some(console)));
     // (What `bare_start::play_args` makes of a double click, too.)
     assert_eq!(of(&["darner", "run", r"D:\Games\game.exe", "--execute"]), game(true));
     assert_eq!(of(&["darner", "run", "--execute", r"D:\Games\game.exe"]), game(true));
-    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe", "--execute", "--console", "series-s"]), game(false));
+    // The scripts that say which console it is play the same way.
+    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe", "--console", "series-s", "--execute"]), on("series-s"));
+    assert_eq!(of(&["darner", "run", "--execute", "--console=series-x", r"D:\Games\game.exe"]), on("series-x"));
+    // What only the classic way has.
+    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe", "--execute", "--strict"]), game(false));
+    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe", "--execute", "--card-budget", "6144"]), game(false));
+    assert_eq!(of(&["darner", "--lang", "de", "run", r"D:\Games\game.exe", "--execute"]), game(false));
+    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe", "--execute", "--", "-x"]), game(false));
     // These do not play.
     assert_eq!(of(&["darner", "run", r"D:\Games\game.exe"]), None);
     assert_eq!(of(&["darner", "preload", "game.exe"]), None);

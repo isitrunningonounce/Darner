@@ -69,8 +69,9 @@ static PREPARING: Look = Look {
     controls: false,
 };
 
-/// Starts the game's Windows program. `log`: this start's; the program's own lies beside it.
-pub(crate) fn start(game: &Path, log: Option<&Path>) -> Start {
+/// Starts the game's Windows program. `console`: which one the command line says it is, before the menu's choice. `log`: this start's; the program's own
+/// lies beside it.
+pub(crate) fn start(game: &Path, console: Option<crate::Console>, log: Option<&Path>) -> Start {
     let Some(beside) = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_owned())) else { return Start::Classic(None) };
     let folder = beside.join("native");
     if parts::PARTS.is_empty() && !folder.is_dir() {
@@ -89,7 +90,7 @@ pub(crate) fn start(game: &Path, log: Option<&Path>) -> Start {
     darner_core::i18n::initialize(kept("language").as_deref());
     let threads = threads(std::env::var("DARNER_PRELOAD_JOBS").ok().or_else(|| workers(settings.as_deref())).as_deref());
     let cvv = cvv(std::env::var("DARNER_CVV").ok().as_deref(), settings.as_deref().and_then(|s| darner_hle::settings::layer_value(s, "nvapi_cvv")).as_deref());
-    match native(game, &beside, &folder, log, threads, cvv) {
+    match native(game, console, &beside, &folder, log, threads, cvv) {
         Ok(start) => start,
         // (Two games would write over each other's saves.)
         Err(why) if runs(&folder.join(PROGRAM)) => {
@@ -159,7 +160,7 @@ pub(crate) fn is_on(asked: Option<&str>, kept: Option<&str>) -> bool {
     chosen(asked).or_else(|| chosen(kept)).unwrap_or(false)
 }
 
-fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads: usize, cvv: bool) -> Result<Start> {
+fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &Path, log: Option<&Path>, threads: usize, cvv: bool) -> Result<Start> {
     let program = folder.join(PROGRAM);
     let build = blake3::hash(&std::fs::read(game).with_context(|| format!("reading {}", game.display()))?).to_hex();
     if build.as_str() != BUILD {
@@ -219,7 +220,7 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
     if !runs(&program)
         && let Some(settings) = crate::run::settings_file(game)
     {
-        crate::run::fit_native_to_monitor(&settings);
+        crate::run::fit_native_to_monitor(&settings, console);
     }
     let around = |run: &mut Command| -> Result<()> {
         run.current_dir(folder)
@@ -228,6 +229,9 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
         let models = beside.join("dlss");
         if std::env::var_os("DARNER_DLSS_PATH").is_none() && models.is_dir() {
             run.env("DARNER_DLSS_PATH", models);
+        }
+        if let Some(console) = console {
+            run.env("DARNER_CONSOLE", console.name());
         }
         Ok(())
     };
