@@ -830,8 +830,9 @@ pub(super) fn setting_label(def: &crate::panels::f1::base::game::settings::Setti
 }
 
 pub(super) fn setting_about(def: &crate::panels::f1::base::game::settings::Setting) -> &str {
-    let key = format!("setting.{}.about", def.key);
-    crate::panels::f1::base::core::i18n::lookup(&key).unwrap_or(def.about)
+    // (The texts are Darner's for both of its ways to run the game: where the classic one has choices this program lacks, there is one for here.)
+    let of = |end: &str| crate::panels::f1::base::core::i18n::lookup(&format!("setting.{}.about{end}", def.key));
+    of(".native").or_else(|| of("")).unwrap_or(def.about)
 }
 
 

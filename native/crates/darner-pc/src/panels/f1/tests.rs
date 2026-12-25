@@ -49,6 +49,23 @@ fn the_pacing_row_shows_what_the_variable_makes_the_program_do() {
 
 /// Nothing chosen is DLSS here, and nothing else.
 #[test]
+fn who_generates_frames_is_in_the_simple_view_once_it_was_chosen() {
+    use super::look::simple;
+    assert!(simple("frame_generator", true) && !simple("frame_generator", false));
+    assert!(simple("frame_generation", false) && !simple("fsr4_int8", true));
+}
+
+#[test]
+fn the_help_names_only_what_makes_pictures_here() {
+    for key in ["upscaler", "frame_generation", "frame_generator"] {
+        let def = SETTINGS.iter().find(|def| def.key == key).unwrap();
+        for text in [menu::setting_about(def), def.about] {
+            assert!(text.contains("DLSS") && !text.contains("MVFG") && !text.contains("DittoSR"), "{key}: {text}");
+        }
+    }
+}
+
+#[test]
 fn the_frame_generator_by_itself_is_named() {
     i18n::initialize(Some("en"));
     let opt = |key| Opt { def: SETTINGS.iter().find(|def| def.key == key).unwrap(), wanted: None, running: None, title: None, env: None, ready: true };
