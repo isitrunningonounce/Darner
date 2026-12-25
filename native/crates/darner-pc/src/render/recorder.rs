@@ -1927,6 +1927,39 @@ impl Recorder {
         self.last_view = None;
         // SAFETY: the caller's.
         let c = unsafe { self.cell(n, i, entry) };
+        // SAFETY: `c` is the cell of this entry, and `last_view` (if any) is the view `cell` just decoded for it.
+        unsafe { self.slot_of_cell(n, i, entry, c) }
+    }
+
+    /// The slot of an entry whose cell is already looked up. A ready table resolves its place anew, as [`Self::slot_of`] did (its
+    /// persistent place may borrow another's slot); one put together for the draw reuses `c` and the view its lookup decoded.
+    unsafe fn slot_after_cell(&mut self, n: usize, i: usize, entry: u32, c: Cell) -> u32 {
+        let run = self.tables[n][i].run;
+        if run != NONE {
+            let place = run + entry;
+            if place >= TITLE {
+                return NULL;
+            }
+            let slot = self.r.views.of(place);
+            if slot != NONE {
+                return slot;
+            }
+            self.last_view = None;
+            // SAFETY: the caller's.
+            let c = unsafe { self.cell(n, i, entry) };
+            // SAFETY: the cell was just looked up for this entry.
+            return unsafe { self.slot_of_cell(n, i, entry, c) };
+        }
+        if c.slot != NONE {
+            return c.slot;
+        }
+        // SAFETY: the caller's cell and the view its lookup may have decoded.
+        unsafe { self.slot_of_cell(n, i, entry, c) }
+    }
+
+    /// The slot with the view of an entry whose cell is already looked up. `last_view`, when set, is the buffer view that
+    /// lookup just decoded for `c`, so it is used instead of decoding the record a second time.
+    unsafe fn slot_of_cell(&mut self, n: usize, i: usize, entry: u32, c: Cell) -> u32 {
         if c.slot != NONE {
             return c.slot;
         }
@@ -2100,11 +2133,12 @@ impl Recorder {
             }
             if halves.is_empty() && numbers.is_empty() {
                 for e in 0..count {
+                    self.last_view = None;
                     let c = self.cell(n, i, e);
                     let word = if c.short != 0 {
                         c.short
                     } else {
-                        let slot = self.slot_of(n, i, e);
+                        let slot = self.slot_after_cell(n, i, e, c);
                         r.views.word(slot, packed)
                     };
                     words.push(word);
@@ -2119,12 +2153,18 @@ impl Recorder {
                     while hi < halves.len() && halves[hi].1 < e {
                         hi += 1;
                     }
+                    self.last_view = None;
                     let c = self.cell(n, i, e);
                     let half = hi < halves.len() && halves[hi].1 == e;
                     let number = ni < numbers.len() && numbers[ni].1 == e;
                     let word = if half {
                         let twin = self.ring_slots(1);
-                        if c.record != 0 && r.views.twin(twin, c.record) { r.views.slot_word(twin, packed) } else { r.views.slot_word(self.slot_of(n, i, e), packed) }
+                        if c.record != 0 && r.views.twin(twin, c.record) {
+                            r.views.slot_word(twin, packed)
+                        } else {
+                            let slot = self.slot_after_cell(n, i, e, c);
+                            r.views.slot_word(slot, packed)
+                        }
                     } else if number {
                         let copy = if c.va % 256 != 0 { self.beside(n, i, e) } else { None };
                         if let Some((va, size)) = copy {
@@ -2132,12 +2172,13 @@ impl Recorder {
                             r.views.copied(slot, va, size);
                             slot
                         } else {
-                            r.views.slot_word(self.slot_of(n, i, e), packed)
+                            let slot = self.slot_after_cell(n, i, e, c);
+                            r.views.slot_word(slot, packed)
                         }
                     } else if c.short != 0 {
                         c.short
                     } else {
-                        let slot = self.slot_of(n, i, e);
+                        let slot = self.slot_after_cell(n, i, e, c);
                         r.views.word(slot, packed)
                     };
                     words.push(word);

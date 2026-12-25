@@ -1597,6 +1597,11 @@ impl Views {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn transient_count(&self) -> u64 {
+        self.counts.transient.load(Relaxed)
+    }
+
     pub(crate) fn line(&self) -> String {
         let c = &self.counts;
         let mut n: Vec<(String, u64)> = self.nulls.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(k, v)| (k.clone(), *v)).collect();
