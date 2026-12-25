@@ -71,6 +71,8 @@ fn begin() -> Option<PathBuf> {
         UNDER_WAY.store(false, Relaxed);
     };
     let path = place().map_err(failed).ok()?;
+    // (Now, not when the thread has begun: frames go by meanwhile.)
+    pictures::want_next(&path);
     let work = {
         let path = path.clone();
         move || match taken(&path) {
@@ -118,7 +120,6 @@ fn place() -> Result<PathBuf, String> {
 }
 
 fn taken(path: &Path) -> Result<(), String> {
-    pictures::want(path);
     let every = Duration::from_millis(20);
     for _ in 0..WAITS.as_millis() / every.as_millis() {
         if let Some(done) = pictures::there(path) {

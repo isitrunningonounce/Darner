@@ -26,7 +26,17 @@ fn wishes() -> MutexGuard<'static, Vec<Wish>> {
 /// Wants the window's picture as it will be a few frames from now, as the file `path`. Which frame that is. (Asked for the same file again, the wish
 /// before is forgotten.)
 pub fn want(path: &Path) -> u64 {
-    let from = frames::so_far() + LATER;
+    want_from(path, LATER)
+}
+
+/// Wants the picture the window shows next, as Darner's screenshots are. The game's camera for photos asks for what is there now: right behind that it
+/// closes its shutter, and two frames later the picture was black at times (seen where pictures are generated between the frames).
+pub fn want_next(path: &Path) -> u64 {
+    want_from(path, 1)
+}
+
+fn want_from(path: &Path, later: u64) -> u64 {
+    let from = frames::so_far() + later;
     let mut all = wishes();
     all.retain(|w| w.path != path);
     all.push(Wish { path: path.to_owned(), from, taken: false, done: None });
@@ -131,6 +141,12 @@ mod tests {
         let from = want_again(&one);
         give(from, Err("no such format".into()));
         assert_eq!(wait(&one), Err("no such format".into()));
+        // The next one that is shown, and none before it.
+        let next = want_next(&one);
+        assert_eq!(next + LATER - 1, super::want(&two));
+        assert!(!wanted(next - 1) && wanted(next));
+        give(next, Err("this one".into()));
+        assert_eq!((wait(&one), there(&two)), (Err("this one".into()), None));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
