@@ -140,7 +140,7 @@ pub enum Ours {
     PauseIdle,
     /// The title's render and recording threads stand as high as its job threads.
     RecordSide,
-    /// Films before the world: 0 all play, 1 those that play once are left out, 2 the others as well.
+    /// Films before the world: 0 all play, 1 the first of a run is left out, 2 those that begin again as well.
     SkipIntro,
     /// The start screen is answered for the player.
     SkipStart,

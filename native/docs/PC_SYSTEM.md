@@ -374,7 +374,8 @@ swims in a river heard of no current.) The four questions it was never seen to a
 `system/movies.rs`. A library that comes with the game plays them. It is the processor's code alone. It is mapped beside the program and gets what it
 asks for from Windows, its memory from the engine's heap, and its threads from us.
 
-`skip_intro` has those before the world end as they begin (`system/skip.rs`); `skip_start` presses A until the world is there.
+`skip_intro` has the first film of a run, the one before the menu, end as it begins, and with `all` the menu's moving pictures too (`system/skip.rs`). No other: the
+televisions of a saved game open theirs before the world is drawn, and stayed green where those were left out. `skip_start` presses A until the world is there.
 
 ## Input
 
