@@ -2275,6 +2275,25 @@ pub(crate) mod tests {
         assert!(!asked.is_empty() && taken.is_empty());
     }
 
+    /// The raw forms beside a pack bind what the usual ones do, and the card takes them.
+    #[test]
+    #[ignore = "needs the pack, and render.raw.pack beside it"]
+    fn the_card_takes_every_raw_form() {
+        use super::super::pack::raw_of;
+        let device = chosen_device(false);
+        let raw = real().with_file_name("render.raw.pack");
+        let forms: Vec<u64> = Pack::open(&raw).unwrap().programs().map(|(hash, _)| hash).collect();
+        let pack = Arc::new(Pack::open(&real()).unwrap().with_raw(&raw));
+        let pipelines = Pipelines::new(&device, pack.clone(), 2).unwrap();
+        for hash in forms {
+            let [usual, own] = [hash, raw_of(hash)].map(|h| pack.program(h, Stage::Compute).unwrap());
+            assert!(*usual.code != *own.code, "{hash:016x}");
+            let [usual, own] = [hash, raw_of(hash)].map(|h| pipelines.get(&Pipeline { compute: Some(h), mesh: None, vertex: None, pixel: None, graphics: None }, false));
+            assert!(own.wait(Duration::from_secs(60)).is_some(), "{hash:016x}: {:?}", own.failed());
+            assert!(Arc::ptr_eq(&usual.plan, &own.plan), "{hash:016x} binds something else");
+        }
+    }
+
     /// (c) Some of each kind of the game's pipelines, one of each set of targets and blending, and every pair of programs that is joined.
     #[test]
     #[ignore = "needs the pack and the list of the game's pipelines; about a minute of the card"]

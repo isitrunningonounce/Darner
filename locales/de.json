@@ -822,6 +822,8 @@
         "look.start.ray_reconstruction.label": "Ray Reconstruction (DLSS)",
         "look.start.rr_preset.about": "Das Modell für Ray Reconstruction: automatisch (NVIDIA wählt) oder die Transformer-Presets D oder E. Nur mit Ray Reconstruction an. Wirkt beim nächsten Start.",
         "look.start.rr_preset.label": "Ray-Reconstruction-Preset",
+        "look.start.rr_raw.about": "An: Ray Reconstruction bekommt jeden Spiegelungsstrahl eines Bildes ungeglättet, jeden mit eigenen Zufallszahlen, und ein Bild ohne kaputte Werte. Kostet FPS. Nur mit Ray Reconstruction an und nur in der nativen Version. Standard aus. Wirkt beim nächsten Start, der einmal einige Sekunden länger dauert.",
+        "look.start.rr_raw.label": "Rohe Spiegelungen (Beer RR)",
         "look.start.dlc_owned.label": "Konsolen-Add-ons im Besitz",
         "look.start.soft_views.about": "An: Speicher, den das Spiel doppelt einblendet, wird als Kopie gehalten, nicht als Windows-Ansicht, die das Spiel bei Schnitten einfrieren ließ.",
         "look.start.soft_views.label": "Soft Views (kein Einfrieren bei Schnitten)",

@@ -27,6 +27,8 @@ pub(crate) struct Program {
     /// As drawn as a rule, and the form that leaves out pixels of each four ([`super::engine::quad_pixels`]).
     whole: Arc<Made>,
     quad: OnceLock<Arc<Made>>,
+    /// The raw form of a dispatch behind the reflections ([`super::rr::raw`]).
+    raw: Option<Arc<Made>>,
     pub(crate) samples: u32,
     pub(crate) sample_mask: u32,
     /// Which of the passes a player can leave out it is of ([`light::part_of`]).
@@ -38,10 +40,17 @@ pub(crate) struct Program {
 /// The words the engine described an object with.
 pub(crate) type Describe = Box<dyn Fn(usize) -> Option<Arc<[u8]>> + Send + Sync>;
 
+/// The pipeline of a dispatch's raw form ([`super::pack::Pack::with_raw`]).
+fn raw_form(of: &Pipeline) -> Pipeline {
+    Pipeline { compute: of.compute.map(super::pack::raw_of), ..of.clone() }
+}
+
 type Known = (Arc<[u8]>, Option<Arc<Program>>);
 
 pub(crate) struct Programs {
     pub(crate) pipelines: Pipelines,
+    /// Whether a compute program has a raw form.
+    has_raw: Box<dyn Fn(u64) -> bool + Send + Sync>,
     describe: Describe,
     by_object: RwLock<Map<usize, Known>>,
     /// Draws wait this long for a pipeline that is not made yet; then they are left out.
@@ -84,7 +93,12 @@ impl Program {
 
 impl Programs {
     pub(crate) fn new(pipelines: Pipelines, describe: Describe, wait: Duration) -> Programs {
-        Programs { pipelines, describe, by_object: RwLock::default(), wait, drawn: None, counts: Counts::default(), failed: Mutex::default() }
+        Programs { pipelines, has_raw: Box::new(|_| false), describe, by_object: RwLock::default(), wait, drawn: None, counts: Counts::default(), failed: Mutex::default() }
+    }
+
+    /// With the raw forms of `pack`.
+    pub(crate) fn with_raw_of(self, pack: Arc<super::pack::Pack>) -> Programs {
+        Programs { has_raw: Box::new(move |hash| pack.has_raw(hash, super::desc::Stage::Compute)), ..self }
     }
 
     /// Writes down from now on what is drawn with.
@@ -147,10 +161,12 @@ impl Programs {
             Ok(of) => {
                 let whole = self.pipelines.get(&of, false);
                 self.note(&of, false, &words);
+                // (Not noted: the list is of what the engine described.)
+                let raw = of.compute.filter(|&hash| (self.has_raw)(hash)).map(|_| self.pipelines.get(&raw_form(&of), false));
                 let (samples, sample_mask) = of.graphics.as_ref().map_or((1, 1), |g| (g.samples.Count.max(1), g.sample_mask));
                 self.counts.objects.fetch_add(1, Relaxed);
                 let light = light::part_of(&of);
-                Some(Arc::new(Program { light, role: super::recorder::estimate::role_of(&of), of, words: words.clone(), whole, quad: OnceLock::new(), samples, sample_mask }))
+                Some(Arc::new(Program { light, role: super::recorder::estimate::role_of(&of), of, words: words.clone(), whole, quad: OnceLock::new(), raw, samples, sample_mask }))
             }
             Err(why) => {
                 self.counts.unknown.fetch_add(1, Relaxed);
@@ -166,6 +182,18 @@ impl Programs {
     pub(crate) fn ready<'a>(&self, p: &'a Program, quad: bool) -> Option<&'a Arc<Made>> {
         if light::left_out(p.light) {
             return None;
+        }
+        // (Until it is made, and if it never is, the usual one goes on.)
+        if let Some(raw) = p.raw.as_ref().filter(|_| super::rr::raw()) {
+            if self.pipelines.want(raw) {
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| tracing::info!("Ray Reconstruction: the programs behind the reflections run in their raw forms"));
+                return Some(raw);
+            }
+            if raw.failed().is_none() {
+                // (Its state may have gone while nobody wanted it.)
+                let _ = self.pipelines.get(&raw_form(&p.of), false);
+            }
         }
         let with_mask = || {
             self.note(&p.of, true, &p.words);

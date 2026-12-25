@@ -632,6 +632,8 @@ pub(super) const STARTS: &[Start] = &[
         values: &[("", "Auto (F)"), ("d", "D"), ("e", "E")],
         first: Some("DARNER_RR_PRESET"),
     },
+    // Its raw reflections (`DARNER_RR_RAW`): off by default, at the next start.
+    Start { key: "rr_raw", store: Store::Menu, values: OFF_ON, first: Some("DARNER_RR_RAW") },
     Start {
         key: "weather",
         store: Store::Menu,

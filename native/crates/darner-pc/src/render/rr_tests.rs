@@ -497,6 +497,58 @@ fn mirrored_things_move_as_they_do_behind_the_mirror() {
 }
 
 #[test]
+fn the_picture_is_cleaned_and_a_lone_spark_is_not_kept() {
+    let Some(gpu) = Gpu::get() else { return };
+    let all = Textures::new(&gpu.device).unwrap();
+    let (picture, mask) = (made(&all, 0x100, SIZE, 10, 5), made(&all, 0x200, SIZE, 61, 5));
+    // A dark picture with a spark at (4, 4), light that is no light at (10, 4) on, and a bright patch from (20, 0) on.
+    const ONE: u16 = 0x3c00;
+    const SPARK: u16 = 0x5000;
+    const NONE: u16 = 0x7e00;
+    const ENDLESS: u16 = 0x7c00;
+    const LESS: u16 = 0xc000;
+    fill_wide(&gpu, &picture.resource, DXGI_FORMAT_R16G16B16A16_FLOAT, |x, y| {
+        let v = match (x, y) {
+            (4, 4) => SPARK,
+            (10, 4) => NONE,
+            (12, 4) => ENDLESS,
+            (14, 4) => LESS,
+            (20.., _) => SPARK,
+            _ => ONE,
+        };
+        halves([v, v, v, 0])
+    });
+    fill(&gpu, &mask, DXGI_FORMAT_R8_UNORM, 1, |x, _| if x == 7 { 255 } else { 0 });
+    let run = |mask: Option<&Tex>| {
+        let mut out = None;
+        gpu.run(|l| out = super::light(&gpu.device, l, &picture, mask, SIZE));
+        let [clean, trust] = out.unwrap();
+        let clean = numbers(&gpu, &clean, light::FORMATS[0], 8);
+        let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, (PITCH * SIZE[1]).into(), D3D12_RESOURCE_FLAG_NONE);
+        gpu.copy_rows(&trust, &buffer, light::FORMATS[1], SIZE, PITCH, false);
+        let rows = gpu.read_buffer(&buffer, 0, (PITCH * SIZE[1]).into());
+        (clean, move |x: u32, y: u32| rows[(y * PITCH + x) as usize])
+    };
+    let (clean, trust) = run(None);
+    assert_eq!([4, 10, 12, 14, 25].map(|x| clean(x, 4)[0]), [32.0, 0.0, 0.0, 0.0, 32.0]);
+    // (All of it, and no more than the most.)
+    assert_eq!(trust(4, 4), 217);
+    assert_eq!([trust(3, 4), trust(10, 4), trust(12, 4), trust(25, 4)], [0; 4]);
+    // The engine's own mask goes before.
+    let (_, trust) = run(Some(&mask));
+    assert_eq!([trust(4, 4), trust(7, 4)], [0, 255]);
+    assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
+}
+
+#[test]
+fn the_menu_says_what_becomes_of_raw_reflections() {
+    assert_eq!(raw_said(false, true, true), "Raw reflections are off");
+    assert_eq!(raw_said(true, true, true), "Raw reflections: on");
+    assert!(raw_said(true, true, false).contains("Ray Reconstruction does not make the pictures"));
+    assert!(raw_said(true, false, true).contains("not there"));
+}
+
+#[test]
 fn water_has_guides_of_its_own() {
     let Some(gpu) = Gpu::get() else { return };
     let all = Textures::new(&gpu.device).unwrap();

@@ -819,6 +819,8 @@
         "look.start.ray_reconstruction.label": "Ray Reconstruction (DLSS)",
         "look.start.rr_preset.about": "Il modello usato da Ray Reconstruction: automatico (sceglie NVIDIA) o i preset transformer D o E. Solo con Ray Reconstruction attivo. Ha effetto al prossimo avvio.",
         "look.start.rr_preset.label": "Preset di Ray Reconstruction",
+        "look.start.rr_raw.about": "Attivo: Ray Reconstruction riceve ogni raggio di riflesso di un fotogramma senza filtri, ciascuno con numeri casuali propri, e un'immagine senza valori errati. Costa FPS. Solo con Ray Reconstruction attivo e nella versione nativa. Predefinito disattivo. Ha effetto al prossimo avvio, che una volta dura qualche secondo in più.",
+        "look.start.rr_raw.label": "Riflessi grezzi (Beer RR)",
         "look.start.dlc_owned.label": "Contenuti aggiuntivi console posseduti",
         "look.start.soft_views.about": "Attivo: la memoria che il gioco mappa due volte è tenuta come copie, non come viste di Windows, che bloccavano il gioco ai tagli.",
         "look.start.soft_views.label": "Viste morbide (niente blocchi ai tagli)",
