@@ -56,7 +56,11 @@ pub(crate) fn set(of: Light, value: Option<f64>) {
 pub(super) fn rays() -> bool {
     static SAID: OnceLock<bool> = OnceLock::new();
     *SAID.get_or_init(|| {
-        let on = RAYS.load(Relaxed) && std::env::var("DARNER_PC_RENDER_RAYS").map_or(true, |v| v.trim() != "0");
+        let traces = super::card::traces();
+        let on = traces && RAYS.load(Relaxed) && std::env::var("DARNER_PC_RENDER_RAYS").map_or(true, |v| v.trim() != "0");
+        if !traces {
+            tracing::warn!("PC renderer: this card traces no rays out of ordinary programs (DXR 1.1): the game runs with ray tracing off");
+        }
         if !on {
             tracing::info!("PC renderer: ray tracing is off: nothing is built for rays, and they find nothing");
             WITHOUT.fetch_or(GLASS, Relaxed);

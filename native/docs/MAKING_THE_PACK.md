@@ -82,6 +82,8 @@ What `bindings.rs` of `crates/darner-pack` bridges:
 3. **Counters at `u252`**: only for Darner's log. The lines that count are left out when our HLSL is compiled for the pack.
 4. **Memory by address (`t254`, `u253`)**: not served here. Only the translations of ray programs ask for it, and for all 52 of those there is one of
    ours, which binds what its code declares and nothing else.
+   For a card that traces no rays (`nvidia-32-without-rays`) each of ours that traces, 64 of them, is compiled once more with `no_rays.hlsli` in front:
+   every ray misses, no structure is bound, and the rest of what the program does stays.
 5. **Which signature elements share a row**: the validator wants those of one register in the order of the elements, and one interpolation mode for all.
    95 and 6 programs of Darner's converter had it otherwise.
 

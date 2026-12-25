@@ -258,3 +258,23 @@ fn small_corners_come_out_where_they_were() {
     let said = gpu.complaints();
     assert!(said.is_empty(), "{}", said.join(" | "));
 }
+
+/// A card that builds structures but traces from no ordinary program (DXR 1.0), and one with no ray tracing at all: the engine gets memory for the
+/// structures it insists on, nothing is built, and there is an address for "no scene".
+#[test]
+fn a_card_without_rays_has_room_for_what_nobody_builds() {
+    let Some(gpu) = Gpu::get() else { return };
+    for tier in [0, D3D12_RAYTRACING_TIER_1_0.0] {
+        let r = Rays::on_a_card(&gpu.device, &crate::render::mapper::Mapper::new(&gpu.device).unwrap(), tier).expect("the books of it");
+        assert!(!r.on(), "tier {tier}");
+        assert!(r.nothing % ALIGN == 0 && r.least > 0 && r.nothing != 0);
+        let at = r.take(1000).unwrap();
+        assert!(r.holds(at) && at != r.nothing && r.at(at) == Some((1000, None)));
+        let all = [triangles([0, 6], [0, 3], 0, 0x1000, 12)];
+        let sizes = r.sizes(&Inputs::new(BOTTOM, 0, 1, 0), &all);
+        assert!(sizes[0] > 0 && (tier != 0 || sizes == [NOBODY; 3]), "tier {tier}: {sizes:?}");
+        assert!(r.given_back(at, ""));
+    }
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
+}

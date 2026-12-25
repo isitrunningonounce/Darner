@@ -46,7 +46,7 @@ fn validator() -> Option<PathBuf> {
 fn run() -> Result<(), String> {
     let (mut files, mut check, mut against, mut threads) = (Vec::new(), false, None, std::thread::available_parallelism().map_or(4, |n| n.get()));
     let (mut raw, mut before) = (false, None);
-    let mut card = Card { nvidia: true, amd: false, lanes: 32 };
+    let mut card = Card { nvidia: true, amd: false, lanes: 32, rays: true };
     let mut arguments = std::env::args().skip(1);
     while let Some(a) = arguments.next() {
         match a.as_str() {
@@ -56,12 +56,13 @@ fn run() -> Result<(), String> {
             // (The pack of the version before, for the same card: what has not changed comes from it.)
             "--before" => before = arguments.next().map(PathBuf::from),
             "--threads" => threads = arguments.next().and_then(|n| n.parse().ok()).ok_or("--threads wants a number")?,
-            "--amd" => card = Card { nvidia: false, amd: true, lanes: 64 },
-            "--other" => card = Card { nvidia: false, amd: false, lanes: 32 },
+            "--amd" => card = Card { nvidia: false, amd: true, lanes: 64, ..card },
+            "--other" => card = Card { nvidia: false, amd: false, lanes: 32, ..card },
+            "--no-rays" => card.rays = false,
             _ => files.push(a),
         }
     }
-    let [from, to] = &files[..] else { return Err("make-pack <created-shaders.bin> <render.pack> [--check] [--against <pack>] [--threads n] [--amd | --other] [--raw]".to_owned()) };
+    let [from, to] = &files[..] else { return Err("make-pack <created-shaders.bin> <render.pack> [--check] [--against <pack>] [--threads n] [--amd | --other] [--no-rays] [--raw]".to_owned()) };
     let of = |e: std::io::Error| format!("{from}: {e}");
     let containers = if std::path::Path::new(from).is_dir() {
         if raw { of_game_raw(from.as_ref(), threads) } else { of_game(from.as_ref(), threads) }.map_err(of)?

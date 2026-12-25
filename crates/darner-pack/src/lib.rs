@@ -37,13 +37,18 @@ pub struct Card {
     pub amd: bool,
     /// The most lanes of a wave.
     pub lanes: u32,
+    /// It traces rays out of ordinary programs (DXR 1.1). Else no program for it does: every ray hits nothing.
+    pub rays: bool,
 }
+
+/// The end of the word for a card without rays.
+const NO_RAYS: &str = "-without-rays";
 
 impl std::fmt::Display for Card {
     /// One word, for the name of a file: `nvidia-32`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let maker = if self.nvidia { "nvidia" } else if self.amd { "amd" } else { "other" };
-        write!(f, "{maker}-{}", self.lanes)
+        write!(f, "{maker}-{}{}", self.lanes, if self.rays { "" } else { NO_RAYS })
     }
 }
 
@@ -51,9 +56,10 @@ impl std::str::FromStr for Card {
     type Err = ();
 
     fn from_str(word: &str) -> Result<Self, ()> {
+        let (word, rays) = word.strip_suffix(NO_RAYS).map_or((word, true), |word| (word, false));
         let (maker, lanes) = word.split_once('-').ok_or(())?;
         let lanes = lanes.parse().map_err(|_| ())?;
-        matches!(maker, "nvidia" | "amd" | "other").then_some(Self { nvidia: maker == "nvidia", amd: maker == "amd", lanes }).ok_or(())
+        matches!(maker, "nvidia" | "amd" | "other").then_some(Self { nvidia: maker == "nvidia", amd: maker == "amd", lanes, rays }).ok_or(())
     }
 }
 
@@ -165,8 +171,8 @@ pub fn set_card(card: Card) {
     emit::set_host_max_wave(card.lanes);
     // (Compared with a ready pack's on this kind of card alone.)
     emit::set_lean(card.nvidia);
-    // (The renderer starts on no card without them.)
-    emit::set_host_ray_queries(true);
+    // (Without them such a card refuses a program that has one, whatever else that does.)
+    emit::set_host_ray_queries(card.rays);
 }
 
 fn native(container: &[u8]) -> Result<NativeProgram, String> {
@@ -795,13 +801,15 @@ fn make_of<C: AsRef<[u8]> + Sync>(
 mod tests {
     use super::*;
 
-    const CARD: Card = Card { nvidia: true, amd: false, lanes: 32 };
+    const CARD: Card = Card { nvidia: true, amd: false, lanes: 32, rays: true };
 
     #[test]
     fn a_kind_of_card_is_one_word() {
-        for card in [CARD, Card { nvidia: false, amd: true, lanes: 64 }, Card { nvidia: false, amd: false, lanes: 16 }] {
+        for card in [CARD, Card { nvidia: false, amd: true, lanes: 64, ..CARD }, Card { nvidia: false, lanes: 16, ..CARD }, Card { rays: false, ..CARD }] {
             assert_eq!(card.to_string().parse(), Ok(card));
         }
+        // (The name of the files that are there already.)
+        assert_eq!((CARD.to_string(), Card { rays: false, ..CARD }.to_string()), ("nvidia-32".into(), "nvidia-32-without-rays".into()));
         assert_eq!("".parse::<Card>(), Err(()));
         assert_eq!("matrox-32".parse::<Card>(), Err(()));
     }
@@ -868,7 +876,7 @@ mod tests {
         std::fs::write(&path, bytes).unwrap();
         assert_eq!(Pack::open(&at.0, CARD).unwrap().list.len(), 1);
         // Another kind of card begins anew.
-        assert!(Pack::open(&at.0, Card { nvidia: false, amd: true, lanes: 64 }).unwrap().list.is_empty());
+        assert!(Pack::open(&at.0, Card { nvidia: false, amd: true, lanes: 64, ..CARD }).unwrap().list.is_empty());
     }
 
     #[test]
@@ -982,6 +990,13 @@ mod tests {
     #[test]
     fn our_own_programs_are_whole() {
         assert!(ours::all(), "one of ours cannot be read");
+    }
+
+    /// A card without rays refuses a program that traces, whatever else that does: each of ours has a form whose rays all miss.
+    #[test]
+    fn each_of_ours_that_traces_has_a_form_that_does_not() {
+        let (tracing, fit) = ours::tracing();
+        assert!(tracing == 64 && fit, "{tracing} trace");
     }
 
     #[test]

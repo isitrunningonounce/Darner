@@ -39,10 +39,12 @@ these, never by nought.
 ## The card
 
 `card.rs`. A console has one graphics chip and its game never asks what that can do. A PC has any card, or several, so this is asked first: shader model
-6.6, a million views (binding tier 3), memory filled in piece by piece (tiled resources tier 2), mesh shaders, ray tracing out of ordinary programs
-(DXR 1.1) and enhanced barriers. The first card that has all of it, in Windows' order for games, is the one; if there is none, the game does not start
+6.6, a million views (binding tier 3), memory filled in piece by piece (tiled resources tier 2), mesh shaders and
+enhanced barriers. The first card that has all of it, in Windows' order for games, is the one; if there is none, the game does not start
 and the message says what each card lacks. Memory of the card's that the processor writes in place (resizable BAR) makes it faster, and is asked for too;
-without it what the processor writes goes to the card by copies ("Memory", "Without Resizable BAR").
+without it what the processor writes goes to the card by copies ("Memory", "Without Resizable BAR"). Ray tracing out of ordinary programs (DXR 1.1) is asked
+for as well: without it the game runs with ray tracing off ("Light without rays"). `darner.exe` then makes programs in which every ray hits nothing
+(`nvidia-32-without-rays`), as such a card refuses one that traces, whatever else the program does.
 
 Where Windows or the driver has no such heaps, NVIDIA's driver may still make them through NVAPI (`cvv.rs`, setting `nvapi_cvv = on`, `DARNER_CVV=1`; from the
 next start). It is asked only if the setting is on, and is good enough if it shows the processor more than 256 MiB, which is what a card without resizable

@@ -63,11 +63,11 @@ pub(super) fn kind(card: &str) -> &str {
 }
 
 /// The kind of a card, by its maker's number and the most lanes of a wave it runs, as Darner tells its converter.
-fn kind_of(maker: u32, device: &ID3D12Device) -> darner_pack::Card {
+fn kind_of(maker: u32, device: &ID3D12Device, rays: bool) -> darner_pack::Card {
     let mut waves = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();
     // SAFETY: a structure of the size the query writes. Where the device does not know it, it stays at nought.
     let known = unsafe { device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, (&raw mut waves).cast(), size_of_val(&waves) as u32) }.is_ok();
-    darner_pack::Card { nvidia: maker == 0x10de, amd: maker == 0x1002, lanes: if known { waves.WaveLaneCountMax } else { 32 } }
+    darner_pack::Card { nvidia: maker == 0x10de, amd: maker == 0x1002, lanes: if known { waves.WaveLaneCountMax } else { 32 }, rays }
 }
 
 fn read(said: &str) -> Option<Result<String>> {
@@ -135,13 +135,17 @@ impl Can {
         }
     }
 
+    /// It traces rays out of ordinary programs. Else the native program runs with ray tracing off.
+    fn traces(self) -> bool {
+        self.rays >= D3D12_RAYTRACING_TIER_1_1.0
+    }
+
     fn lacks(self) -> Vec<&'static str> {
         [
             (self.model >= D3D_SHADER_MODEL_6_6.0, "shader model 6.6"),
             (self.binding >= D3D12_RESOURCE_BINDING_TIER_3.0, "resource binding tier 3"),
             (self.tiles >= D3D12_TILED_RESOURCES_TIER_2.0, "tiled resources tier 2"),
             (self.mesh >= D3D12_MESH_SHADER_TIER_1.0, "mesh shaders"),
-            (self.rays >= D3D12_RAYTRACING_TIER_1_1.0, "ray tracing 1.1"),
             (self.barriers, "enhanced barriers"),
         ]
         .into_iter()
@@ -175,7 +179,7 @@ fn find() -> Result<String, String> {
                 let driver = card.CheckInterfaceSupport(&IDXGIDevice::IID).unwrap_or(0) as u64;
                 let version: Vec<_> = (0..4).rev().map(|i| (driver >> (16 * i) & 0xffff).to_string()).collect();
                 let how = if can.in_place { "" } else { BY_COPIES };
-                return Ok(format!("{name}, driver {}{how}{KIND}{}", version.join("."), kind_of(said.VendorId, &device)));
+                return Ok(format!("{name}, driver {}{how}{KIND}{}", version.join("."), kind_of(said.VendorId, &device, can.traces())));
             }
             refused.push(format!("{name} lacks {}", lacks.join(", ")));
         }
@@ -189,10 +193,13 @@ mod tests {
 
     #[test]
     fn a_card_is_told_all_it_lacks() {
-        assert_eq!(Can::default().lacks().len(), 6);
+        assert_eq!(Can::default().lacks().len(), 5);
         let enough = Can { model: 0x66, binding: 3, tiles: 2, mesh: 10, rays: 11, barriers: true, in_place: true };
         assert!(enough.lacks().is_empty());
-        assert_eq!(Can { rays: 10, ..enough }.lacks(), ["ray tracing 1.1"]);
+        assert_eq!(Can { mesh: 0, ..enough }.lacks(), ["mesh shaders"]);
+        // (With ray tracing off.)
+        let without = [Can { rays: 10, ..enough }, Can { rays: 0, ..enough }];
+        assert!(enough.traces() && without.iter().all(|c| c.lacks().is_empty() && !c.traces()));
         assert_eq!(Can { model: 0x65, barriers: false, ..enough }.lacks().len(), 2);
         assert!(Can { in_place: false, ..enough }.lacks().is_empty(), "what the processor writes goes by copies there");
     }

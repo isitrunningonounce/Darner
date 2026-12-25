@@ -327,6 +327,8 @@ pub(crate) struct Rays {
     pub(super) nothing: u64,
     /// The bytes a structure without geometry takes.
     pub(super) least: u64,
+    /// The card can build structures at all.
+    builds: bool,
     /// Structures are built (else rays hit nothing: [`super::light::rays`]).
     on: bool,
     /// Flags a structure is not brought up to date with, though it was built with them.
@@ -419,12 +421,12 @@ pub(super) fn own_buffer(device: &ID3D12Device, bytes: u64) -> Result<ID3D12Reso
 impl Rays {
     /// `mapper`: who puts memory behind the structures' addresses.
     pub(crate) fn new(device: &ID3D12Device, mapper: &Arc<Mapper>) -> Result<Rays, String> {
-        let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
-        // SAFETY: a plain query into our own structure.
-        unsafe { device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, (&raw mut options).cast(), size_of_val(&options) as u32) }.map_err(err("options 5"))?;
-        if options.RaytracingTier.0 < D3D12_RAYTRACING_TIER_1_1.0 {
-            return Err("this card traces no rays out of ordinary programs (DXR 1.1), which the game's light needs".into());
-        }
+        Rays::on_a_card(device, mapper, super::card::rays_of(device))
+    }
+
+    /// `tier`: how much of ray tracing the card has. Below 1.1 rays hit nothing, below 1.0 nothing is ever built.
+    fn on_a_card(device: &ID3D12Device, mapper: &Arc<Mapper>, tier: i32) -> Result<Rays, String> {
+        let builds = tier >= D3D12_RAYTRACING_TIER_1_0.0;
         let own: ID3D12Device5 = device.cast().map_err(err("the device's ray tracing"))?;
         // SAFETY: plain creations; programs of ours, whose root signature stands in each of them.
         let (queue, signature, programs) = unsafe {
@@ -444,20 +446,22 @@ impl Rays {
             };
             (queue, signature.clone(), [make(CODE[0])?, make(CODE[1])?, make(CODE[2])?, make(CODE[3])?])
         };
-        let structures = Field::new(device, mapper, SPAN, true)?;
+        let structures = Field::new(device, mapper, SPAN, builds)?;
         let pool = Field::new(device, mapper, POOL, false)?;
         let places = Mapped::new(device, SPAN / ALIGN * 4)?;
         // SAFETY: the whole mapping, which is ours.
         unsafe { std::ptr::write_bytes(places.cpu as *mut u8, 0xff, places.bytes as usize) };
-        let least = ask(&own, &inputs(BOTTOM, FAST_TRACE, 0, 0, &[]))[0];
-        let nothing = empty(device, &own, &queue, &structures, mapper)?;
+        let least = if builds { ask(&own, &inputs(BOTTOM, FAST_TRACE, 0, 0, &[]))[0] } else { NOBODY };
+        // (Without builds an address with memory behind it, which no program looks at.)
+        let nothing = if builds { empty(device, &own, &queue, &structures, mapper)? } else { structures.va + structures.take(NOBODY)? };
         // (The first of the pool is nobody's and stays noughts: where a program is led there, no triangle is found.)
         pool.take(ALIGN)?;
         Ok(Rays {
             device: own,
             nothing,
             least,
-            on: super::light::rays(),
+            on: tier >= D3D12_RAYTRACING_TIER_1_1.0 && super::light::rays(),
+            builds,
             not_again: if of_nvidia(device) { ALLOW_COMPACTION } else { 0 },
             structures,
             pool,
@@ -516,6 +520,9 @@ impl Rays {
     /// How big a structure gets.
     pub(super) fn sizes(&self, of: &Inputs, geometries: &[Geometry]) -> [u64; 3] {
         self.counts.asked.fetch_add(1, Relaxed);
+        if !self.builds {
+            return [NOBODY; 3];
+        }
         // (The builder looks whether an address is there, not where it is.)
         let there = |address: u64| if address != 0 { ALIGN } else { 0 };
         let all: Vec<_> = geometries.iter().map(|g| g.for_card([there(g.transform()), if g.counts().0 != 0 { ALIGN } else { 0 }, ALIGN])).collect();
@@ -799,6 +806,9 @@ fn of_nvidia(device: &ID3D12Device) -> bool {
         CreateDXGIFactory1().and_then(of).is_ok_and(|d| d.VendorId == 0x10DE)
     }
 }
+
+/// What a structure takes on a card that builds none: the engine keeps memory for it, and nobody ever fills or reads it.
+const NOBODY: u64 = 1024;
 
 /// Builds a structure without instances, and waits for it: its address.
 fn empty(device: &ID3D12Device, own: &ID3D12Device5, queue: &ID3D12CommandQueue, structures: &Field, mapper: &Mapper) -> Result<u64, String> {

@@ -56,12 +56,25 @@ fn is_radv(vendor: u32, wine: bool) -> bool {
     vendor == AMD && wine
 }
 
+fn word(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(bytes.get(at..at.checked_add(4)?)?.try_into().ok()?))
+}
+
+/// A part of a program's container.
+fn part<'a>(code: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
+    let parts = word(code, 28)?.min(64) as usize;
+    let part = (0..parts).filter_map(|i| word(code, 32 + 4 * i)).map(|at| at as usize).find(|&at| code.get(at..at + 4) == Some(name))?;
+    code.get(part + 8..part + 8 + word(code, part + 4)? as usize)
+}
+
+/// Whether a program wants a card that traces rays out of it (`D3D_SHADER_REQUIRES_RAYTRACING_TIER_1_1`). A pack for a card without has none.
+fn traces(code: &[u8]) -> bool {
+    part(code, b"SFI0").and_then(|wants| word(wants, 0)).is_some_and(|wants| wants & 0x10_0000 != 0)
+}
+
 /// Kind, space, first and last register of everything a program declares to bind (the `PSV0` part of its container), in order.
 fn declared(code: &[u8]) -> Option<Vec<[u32; 4]>> {
-    let word = |bytes: &[u8], at: usize| Some(u32::from_le_bytes(bytes.get(at..at.checked_add(4)?)?.try_into().ok()?));
-    let parts = word(code, 28)?.min(64) as usize;
-    let part = (0..parts).filter_map(|i| word(code, 32 + 4 * i)).map(|at| at as usize).find(|&at| code.get(at..at + 4) == Some(b"PSV0"))?;
-    let data = code.get(part + 8..part + 8 + word(code, part + 4)? as usize)?;
+    let data = part(code, b"PSV0")?;
     let list = 4 + word(data, 0)? as usize;
     let count = word(data, list)? as usize;
     if count == 0 {
@@ -89,7 +102,7 @@ fn on(radv: bool, hash: u64, stage: Stage, code: &[u8]) -> Option<&'static [u8]>
     }
     let forms = RENEWED.iter().chain(radv.then_some(&ROUNDS_ON_RADV)).find(|r| r.0 == hash)?.1;
     let there = declared(code)?;
-    forms.iter().copied().find(|new| declared(new).as_ref() == Some(&there))
+    forms.iter().copied().find(|new| declared(new).as_ref() == Some(&there) && (traces(code) || !traces(new)))
 }
 
 #[cfg(test)]
@@ -113,6 +126,20 @@ mod tests {
                 assert_eq!(of(hash, Stage::Compute, form).unwrap().as_ptr(), forms[n].as_ptr(), "{hash:016x}");
             }
             assert!(of(hash, Stage::Pixel, forms[0]).is_none());
+        }
+    }
+
+    /// The shadows of local lights trace. In a pack for a card without rays that program does not, and stays, though it may bind the same.
+    #[test]
+    fn a_program_that_traces_takes_no_place_of_one_that_does_not() {
+        let tracing: Vec<_> = RENEWED.iter().filter(|(_, forms)| traces(forms[0])).collect();
+        assert_eq!(tracing.len(), 5);
+        for (hash, forms) in tracing {
+            let mut without = forms[0].to_vec();
+            let wants = part(&without, b"SFI0").unwrap().as_ptr() as usize - without.as_ptr() as usize;
+            without[wants + 2] &= !0x10;
+            assert!(!traces(&without) && declared(&without) == declared(forms[0]));
+            assert!(of(*hash, Stage::Compute, &without).is_none() && of(*hash, Stage::Compute, forms[0]).is_some(), "{hash:016x}");
         }
     }
 

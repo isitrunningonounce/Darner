@@ -34,6 +34,8 @@ struct Job<'a> {
     /// Its views at registers.
     tabled: bool,
     raw: bool,
+    /// Its rays all miss (`no_rays.hlsli`), for a card that refuses a program that traces.
+    no_rays: bool,
 }
 
 fn main() {
@@ -51,8 +53,11 @@ fn main() {
         .collect();
     sources.sort();
     // Each as it is, and those with a `.tabled` file with their views at registers too.
-    let mut jobs: Vec<Job> = sources.iter().map(|(name, from)| Job { name: name.clone(), from, tabled: false, raw: false }).collect();
-    jobs.extend(sources.iter().filter(|(name, _)| root.join(format!("{name}.tabled")).is_file()).map(|(name, from)| Job { name: format!("{name}.tabled"), from, tabled: true, raw: false }));
+    let mut jobs: Vec<Job> = sources.iter().map(|(name, from)| Job { name: name.clone(), from, tabled: false, raw: false, no_rays: false }).collect();
+    jobs.extend(sources.iter().filter(|(name, _)| root.join(format!("{name}.tabled")).is_file()).map(|(name, from)| Job { name: format!("{name}.tabled"), from, tabled: true, raw: false, no_rays: false }));
+    // And those that trace once more without.
+    let traces = |name: &str| root.join(format!("{name}.views")).is_file();
+    jobs.extend(sources.iter().filter(|(name, _)| traces(name)).map(|(name, from)| Job { name: format!("{name}.no-rays"), from, tabled: false, raw: false, no_rays: true }));
     let raw: Vec<Job> = jobs.iter().filter(|j| j.name.starts_with(RAW.0)).map(|j| Job { name: format!("{}.raw", j.name), raw: true, ..*j }).collect();
     assert!(!raw.is_empty(), "{} is not there for its raw form", RAW.0);
     jobs.extend(raw);
@@ -60,7 +65,7 @@ fn main() {
     std::thread::scope(|s| {
         for _ in 0..4 {
             s.spawn(|| {
-                while let Some(Job { name, from, tabled, raw }) = jobs.get(next.fetch_add(1, Relaxed)) {
+                while let Some(Job { name, from, tabled, raw, no_rays }) = jobs.get(next.fetch_add(1, Relaxed)) {
                     let profile = match name.split('.').nth(1).expect("two parts") {
                         "compute" => "cs_6_6",
                         "pixel" => "ps_6_6",
@@ -78,6 +83,7 @@ fn main() {
                     } else {
                         kept
                     };
+                    let kept = if *no_rays { "#include \"no_rays.hlsli\"\n".to_owned() + &kept } else { kept };
                     let source = out.join(format!("{name}.hlsl"));
                     std::fs::write(&source, kept).expect("a source without its counts");
                     let run = Command::new(&dxc)
@@ -117,8 +123,12 @@ fn main() {
             false => "None".to_owned(),
         };
         let raw = format!("[{}, {}]", raw(".raw"), raw(".tabled.raw"));
+        let no_rays = match traces(name) {
+            true => format!("Some(include_bytes!({:?}))", out.join(format!("{name}.no-rays.dxil"))),
+            false => "None".to_owned(),
+        };
         let code = out.join(format!("{name}.dxil"));
-        list += &format!("Ours {{ hash: 0x{hash}, stage: {stage:?}, code: include_bytes!({code:?}), views: {}, interface: {}, tabled: {tabled}, raw: {raw}, registers: {} }},\n", text("views"), text("interface"), text("tabled"));
+        list += &format!("Ours {{ hash: 0x{hash}, stage: {stage:?}, code: include_bytes!({code:?}), views: {}, interface: {}, tabled: {tabled}, raw: {raw}, no_rays: {no_rays}, registers: {} }},\n", text("views"), text("interface"), text("tabled"));
     }
     list += "];\n";
     std::fs::write(out.join("ours.rs"), list).expect("the list of our programs");

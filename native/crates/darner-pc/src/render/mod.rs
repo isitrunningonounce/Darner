@@ -210,6 +210,11 @@ pub(crate) fn card_memory_to_be() -> u64 {
     card::memory_of_the_first()
 }
 
+/// The card runs programs that trace rays (`true` while none is chosen).
+pub(crate) fn card_traces() -> bool {
+    card::traces()
+}
+
 /// The graphics cards of this PC by name, the fastest first.
 pub(crate) fn card_names() -> Vec<String> {
     card::names()
