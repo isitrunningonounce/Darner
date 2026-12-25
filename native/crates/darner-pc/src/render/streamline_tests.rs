@@ -163,6 +163,12 @@ fn black_beside_the_picture_is_named_and_what_comes_after_it() {
 }
 
 #[test]
+fn a_full_card_is_a_warning_and_no_failure() {
+    assert!(fine(abi::RESULT_OK) && fine(abi::RESULT_WARN_OUT_OF_VRAM));
+    assert!(!fine(abi::RESULT_WARN_OUT_OF_VRAM - 1) && !fine(1));
+}
+
+#[test]
 fn another_window_in_front_holds_it_and_two_presents_bring_it_back() {
     let mut focus = Focus::default();
     assert!(!focus.holds(true));

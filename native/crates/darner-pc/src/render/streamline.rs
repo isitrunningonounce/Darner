@@ -311,6 +311,12 @@ fn well(code: i32, what: &str) -> Result<(), String> {
     if code == abi::RESULT_OK { Ok(()) } else { Err(format!("{what}: {} ({code})", abi::result_name(code))) }
 }
 
+/// It did what it was asked for. (That the card's memory is full is a warning, which comes with any answer that is right: Windows gives this program no
+/// more than it has. The pictures are made all the same.)
+fn fine(code: i32) -> bool {
+    matches!(code, abi::RESULT_OK | abi::RESULT_WARN_OUT_OF_VRAM)
+}
+
 fn wide(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     path.as_os_str().encode_wide().chain([0]).collect()
@@ -680,6 +686,8 @@ struct State {
     with: u64,
     shown: u64,
     status: u32,
+    /// It said that the card's memory is full, and the log has it.
+    full: bool,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -696,6 +704,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     with: 0,
     shown: 0,
     status: 0,
+    full: false,
 });
 
 /// A frame that is about to be shown.
@@ -901,7 +910,6 @@ impl State {
         if count == self.generated && !lets_go {
             return Ok(());
         }
-        let fine = |code| matches!(code, abi::RESULT_OK | abi::RESULT_WARN_OUT_OF_VRAM);
         let (mut made, mut code) = (count, self.set(f, count, retain, size));
         if !fine(code) && count > 1 {
             tracing::warn!("Streamline: {}x is refused ({}), 2x is tried", count + 1, abi::result_name(code));
@@ -954,7 +962,12 @@ pub(super) fn after_present() -> u32 {
     // SAFETY: a structure to fill.
     let code = unsafe { (f.get_state)(&abi::ViewportHandle::new(0), &mut said, std::ptr::null()) };
     state.shown += u64::from(said.num_frames_actually_presented);
-    let went = well(code, "slDLSSGGetState").and_then(|()| match said.status {
+    if code == abi::RESULT_WARN_OUT_OF_VRAM && !state.full {
+        state.full = true;
+        tracing::info!("Streamline: it says that the card's memory is full; it goes on");
+    }
+    let answered = if fine(code) { Ok(()) } else { well(code, "slDLSSGGetState") };
+    let went = answered.and_then(|()| match said.status {
         0 => Ok(()),
         // `sl::DLSSGStatus`.
         n => Err(format!("DLSS frame generation says {n:#x} (1: the window is too small, 2: no Reflex, 4: the window's HDR format, 8: the frame's constants, 16: the buffers' order)")),
