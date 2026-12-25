@@ -11,6 +11,8 @@ pub(super) struct Also {
     pub(super) for_screen: bool,
     /// What Windows can still promise: memory and page file.
     pub(super) promise: Option<u64>,
+    /// Milliseconds Reflex holds each frame back, if it is on.
+    pub(super) reflex: Option<f32>,
     /// The memory runs slower than it is made for.
     pub(super) slow_memory: Option<(u16, u16)>,
 }
@@ -24,7 +26,7 @@ impl Also {
             all.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
             (GlobalMemoryStatusEx(&mut all) != 0).then_some(all.ullAvailPageFile)
         };
-        Also { most: crate::render::frames::most(), for_screen: crate::render::frames::screen_holds(), promise, slow_memory: crate::advice::slow_memory() }
+        Also { most: crate::render::frames::most(), for_screen: crate::render::frames::screen_holds(), promise, reflex: crate::render::reflex::holds(), slow_memory: crate::advice::slow_memory() }
     }
 }
 
@@ -34,6 +36,8 @@ fn causes(f: &Figures, also: &Also) -> Vec<(String, &'static str)> {
     const BUSY: f32 = 93.0;
     /// From here on a frame is hardly longer than the card's work in it.
     const NEARLY: f32 = 80.0;
+    /// Held back for so much of a frame, the processor has time left: it is the card that is waited for.
+    const HELD: f32 = 0.25;
     let mut all = Vec::new();
     let Some(frame) = f.frame.filter(|&ms| ms > 0.0) else { return all };
     if let Some(left) = also.promise.filter(|&left| left < 2 << 30) {
@@ -49,6 +53,10 @@ fn causes(f: &Figures, also: &Also) -> Vec<(String, &'static str)> {
         }
         (Some(most), _) => all.push((format!("The limit of {most} frames a second"), "Set a higher limit")),
         (None, Some(busy)) if busy >= BUSY => all.push((format!("The graphics card, busy {busy:.0}%"), "A lower render size or upscaler mode, or less ray tracing")),
+        (None, Some(busy)) if busy >= NEARLY && also.reflex.is_some_and(|ms| ms >= HELD * frame) => {
+            let held = also.reflex.unwrap_or_default();
+            all.push((format!("The graphics card, busy {busy:.0}%: Reflex holds each frame back {held:.0} ms for it"), "A lower render size or upscaler mode, or less ray tracing"));
+        }
         (None, Some(busy)) if busy >= NEARLY => {
             all.push((format!("The graphics card and the processor: the card is busy {busy:.0}%"), "A lower render size helps a little, frame generation more"));
         }
@@ -104,6 +112,9 @@ mod tests {
         assert!(first(&f, &Also::default()).starts_with("The graphics card"));
         assert!(first(&Figures { card: Some(60.0), ..f.clone() }, &Also::default()).starts_with("The processor"));
         assert!(first(&Figures { card: Some(88.0), ..f.clone() }, &Also::default()).starts_with("The graphics card and the processor"));
+        let nearly = Figures { card: Some(88.0), ..f.clone() };
+        assert!(first(&nearly, &Also { reflex: Some(12.0), ..Also::default() }).starts_with("The graphics card, busy 88%: Reflex holds"));
+        assert!(first(&nearly, &Also { reflex: Some(1.0), ..Also::default() }).starts_with("The graphics card and the processor"));
         assert!(first(&f, &Also { most: Some(50), ..Also::default() }).starts_with("The limit of 50"));
         assert!(first(&f, &Also { most: Some(50), for_screen: true, ..Also::default() }).starts_with("The screen's rate: 50"));
         assert!(first(&f, &Also { most: Some(60), ..Also::default() }).starts_with("The graphics card"));

@@ -16,6 +16,7 @@ fn facts() -> Facts {
         build: "v2026.12.23.01",
         made: Made { output: [2560, 1440], upscaler: Some(("DLSS", [1704, 960])), hdr: true, reflex: 1, rays: true, reconstruction: State::Off },
         each: Some(Each { draws: 5312.0, late: 0.0, held }),
+        reflex: Some(37.4),
         pipelines: 8421,
         card: Some([[gb(8.6), gb(11.0)], [gb(0.7), gb(15.6)]]),
         kept: Kept { files: gb(4.1), later: 0, free: gb(0.3), drawn: gb(1.7), buffers: gb(1.9) },
@@ -89,6 +90,7 @@ fn only_what_is_known_has_a_line() {
         ("CONSOLE", "SERIES X"),
         ("DRAWS", "5312"),
         ("WAITS FOR GPU", "5.2 MS"),
+        ("REFLEX WAITS", "37.4 MS"),
         ("VRAM", "8.6/11.0 GB"),
         ("SHADERS", "12 QUEUED"),
     ] {

@@ -310,6 +310,19 @@ fn submitting() -> MutexGuard<'static, Submitting> {
 /// Since the last line: sleeps, their microseconds, the longest; presents with a tick's number, and with one of their own; calls refused.
 static COUNTS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
+/// How long a tick was held back lately, in microseconds: each new one counts for a sixteenth.
+static LATELY: AtomicU64 = AtomicU64::new(0);
+
+fn lately(before: u64, slept: u64) -> u64 {
+    (before * 15 + slept) / 16
+}
+
+/// So many milliseconds each frame waits lately before it begins, while the mode is on. That is where the processor waits for the card then: a
+/// frame that has begun finds the card free. (With a limit of frames a second it waits for that too.)
+pub(crate) fn holds() -> Option<f32> {
+    ACTIVE.load(Relaxed).then(|| LATELY.load(Relaxed) as f32 / 1000.0)
+}
+
 fn mark(way: Way, frame: u64, kind: Kind) {
     let answer = match way {
         Way::Streamline => streamline::mark(frame, kind as u32),
@@ -343,6 +356,7 @@ fn tick_begins() {
     COUNTS[0].fetch_add(1, Relaxed);
     COUNTS[1].fetch_add(slept, Relaxed);
     COUNTS[2].fetch_max(slept, Relaxed);
+    LATELY.store(lately(LATELY.load(Relaxed), slept), Relaxed);
     COUNTS[5].fetch_add((answer != 0).into(), Relaxed);
     TICK.store(frame, Relaxed);
     lead::begins(frame);
@@ -495,6 +509,12 @@ mod tests {
         // Items that never came are dropped, the oldest first.
         (1..=6).for_each(|n| s.post(2000 + n));
         assert_eq!((s.posted.len(), s.begin()), (POSTED, 2003));
+    }
+
+    #[test]
+    fn how_long_a_tick_waits_is_known_after_a_while() {
+        let after = |frames: usize| (0..frames).fold(0, |before, _| lately(before, 37_000));
+        assert!((2_000..3_000).contains(&after(1)) && after(100) > 35_000 && after(1000) <= 37_000);
     }
 
     #[test]

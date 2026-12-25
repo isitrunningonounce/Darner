@@ -130,6 +130,8 @@ struct Facts {
     build: &'static str,
     made: Made,
     each: Option<Each>,
+    /// Milliseconds Reflex holds each frame back, if it is on.
+    reflex: Option<f32>,
     pipelines: u64,
     /// Used and given: of the card's memory, of the PC's that the card reads.
     card: Option<[[u64; 2]; 2]>,
@@ -206,6 +208,10 @@ impl Facts {
             if let Some(each) = &self.each {
                 rows.extend([
                     metric("WAITS FOR GPU", format!("{:.1} MS", each.held[On::Card as usize] / 1000.0), theme::TEXT),
+                ]);
+                // (With Reflex on the wait for the card is there, before a frame begins, and none is left for the line above.)
+                rows.extend(self.reflex.map(|ms| metric("REFLEX WAITS", format!("{ms:.1} MS"), theme::TEXT)));
+                rows.extend([
                     metric("DRAWS", format!("{:.0}", each.draws), theme::TEXT),
                     metric("DROPPED", format!("{:.0}", each.late), if each.late >= 1.0 { theme::CORAL } else { theme::MINT }),
                 ]);
@@ -387,6 +393,7 @@ impl Overlay {
             build: option_env!("DARNER_BUILD_ID").unwrap_or("dev"),
             made: render::figures::made(size),
             each: self.each,
+            reflex: render::reflex::holds(),
             pipelines: counted.pipelines,
             card,
             kept: render::figures::kept(),
