@@ -183,6 +183,11 @@ pub(super) fn wanted() -> Result<u32, String> {
     stands().2
 }
 
+/// So many are made to each frame by now, whoever makes them.
+pub(super) fn to_a_frame() -> u32 {
+    if super::streamline::live() { super::streamline::generated() } else { wanted().unwrap_or(0) }
+}
+
 /// ("Force 3x": what is 2x becomes 3x where the card makes so many.)
 fn forced(count: u32) -> u32 {
     if count == 1 && super::mfg::forced() { 2 } else { count }

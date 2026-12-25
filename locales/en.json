@@ -1303,6 +1303,8 @@
         "setting.start_reason.no_upscaler_or_reset": "neither DLSS nor FSR is there, or no hook of the title's frame reset",
         "setting.start_reason.reset_can_freeze": "a change during play can freeze the PC with this driver",
         "setting.start_reason.resolution": "the title makes its window and back buffers at this size once, at start",
+        "setting.stay_under_screen.about": "Holds the game back so that the finished frames, generated ones included, stay just under what your screen shows in a second. Use it if the picture tears with frame generation on. Never goes below 30 real frames: if that is still too many, lower Frame generation. Applies live and saves without restarting.",
+        "setting.stay_under_screen.label": "Stay under the screen's rate",
         "setting.subsurface_scatter_quality.about": "Quality of subsurface scattering (skin and the like).",
         "setting.subsurface_scatter_quality.label": "Subsurface scattering",
         "setting.sync_interval.about": "Display refreshes a frame; it sets the frame rate only while the frame-rate cap is 0.",

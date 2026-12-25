@@ -269,6 +269,7 @@ fn says_screen(window: HWND) {
         (known.then_some(info), mode, at, GetSystemMetrics(SM_CMONITORS))
     };
     let Some(info) = known else { return };
+    crate::render::frames::screen_shows(mode.dmDisplayFrequency);
     /// (Windows' own name for it.)
     const MAIN: u32 = 1;
     let name = String::from_utf16_lossy(&info.szDevice).trim_end_matches('\0').to_owned();

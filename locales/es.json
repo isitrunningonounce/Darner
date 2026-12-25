@@ -1281,6 +1281,8 @@
         "setting.start_reason.no_upscaler_or_reset": "no hay DLSS ni FSR, o no hay enganche del reinicio de fotograma del juego",
         "setting.start_reason.reset_can_freeze": "un cambio durante la partida puede bloquear el PC con este controlador",
         "setting.start_reason.resolution": "el juego crea su ventana y búferes a este tamaño una vez, al iniciar",
+        "setting.stay_under_screen.about": "Frena el juego para que los fotogramas finales, incluidos los generados, queden justo por debajo de lo que la pantalla muestra por segundo. Úsalo si la imagen se corta con la generación de fotogramas. Nunca baja de 30 fotogramas reales: si aún son demasiados, reduce la generación de fotogramas. Se aplica al momento y se guarda sin reiniciar.",
+        "setting.stay_under_screen.label": "Quedar por debajo de la frecuencia de la pantalla",
         "setting.subsurface_scatter_quality.about": "Calidad de la dispersión subsuperficial (piel y similares).",
         "setting.subsurface_scatter_quality.label": "Dispersión subsuperficial",
         "setting.sync_interval.about": "Refrescos de pantalla por fotograma; fija la tasa solo con el límite de fotogramas en 0.",

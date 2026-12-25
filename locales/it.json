@@ -1284,6 +1284,8 @@
         "setting.start_reason.no_upscaler_or_reset": "non ci sono né DLSS né FSR, oppure manca un hook del reset dei frame del gioco",
         "setting.start_reason.reset_can_freeze": "una modifica durante il gioco può bloccare il PC con questo driver",
         "setting.start_reason.resolution": "il gioco crea la sua finestra e i suoi back buffer a questa dimensione una sola volta, all'avvio",
+        "setting.stay_under_screen.about": "Frena il gioco in modo che i fotogrammi finali, compresi quelli generati, restino appena sotto quelli che lo schermo mostra al secondo. Usalo se l’immagine si spezza con la generazione di frame. Mai sotto 30 fotogrammi reali: se sono ancora troppi, abbassa la generazione di frame. Si applica subito e si salva senza riavviare.",
+        "setting.stay_under_screen.label": "Resta sotto la frequenza dello schermo",
         "setting.subsurface_scatter_quality.about": "Qualità della diffusione sotto la superficie (pelle e simili).",
         "setting.subsurface_scatter_quality.label": "Diffusione sotto la superficie",
         "setting.sync_interval.about": "Aggiornamenti dello schermo per frame; imposta il frame rate solo mentre il limite di frame rate è 0.",

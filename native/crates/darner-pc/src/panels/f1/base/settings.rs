@@ -50,6 +50,8 @@ pub enum Target {
     FrameGeneration,
     /// What generates them (`crate::panels::f1::base::gpu::dlssfg`): 1 DLSS, 2 FSR.
     FrameGenerator,
+    /// Fewer of the title's frames where the finished ones, generated ones too, would be more than the screen shows: 0 off, 1 on.
+    UnderScreen,
     /// The levels below the title's choice every streamed texture is asked
     /// for (`crate::panels::f1::base::gpu::cardmem` `ask_texture_drop`): 0 to 2.
     TextureDetail,
@@ -103,6 +105,7 @@ impl Target {
             Target::FrameGeneration => Some("off"),
             // (No other generator is in this program.)
             Target::FrameGenerator => Some("dlss"),
+            Target::UnderScreen => Some("off"),
             Target::TextureDetail => Some("full"),
             Target::NvapiCvv => Some("off"),
             Target::FrameWarp => Some("off"),
@@ -129,6 +132,7 @@ impl Target {
             | Target::Warmth
             | Target::FrameGeneration
             | Target::FrameGenerator
+            | Target::UnderScreen
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FrameWarp
@@ -567,6 +571,16 @@ const DARNERS: &[Setting] = &[
         env: Some("DARNER_FRAME_GENERATOR"),
     },
     Setting {
+        key: "stay_under_screen",
+        page: Page::Picture,
+        label: "Stay under the screen's rate",
+        about: "Holds the game back so that the finished frames, generated ones too, stay just under what the screen shows. Never under 30 real ones.",
+        target: Target::UnderScreen,
+        choices: SWITCH,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
         key: "reflex",
         page: Page::Picture,
         label: "NVIDIA Reflex",
@@ -888,10 +902,10 @@ mod unsaid {
         }
     }
 
-    /// What F1 names of the finished picture's light is what the program takes, with the same value.
+    /// What F1 names of the finished picture's light and rate is what the program takes, with the same value.
     #[test]
     fn the_picture_s_light_has_the_same_steps_in_both_tables() {
-        for key in ["exposure", "color_temperature"] {
+        for key in ["exposure", "color_temperature", "stay_under_screen"] {
             let row = super::SETTINGS.iter().find(|s| s.key == key).unwrap();
             let program = darner_game::settings::SETTINGS.iter().find(|s| s.key == key).unwrap();
             for c in row.choices {

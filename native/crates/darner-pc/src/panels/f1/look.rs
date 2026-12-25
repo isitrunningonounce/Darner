@@ -311,7 +311,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     (
         "look.tab.frames",
         &[
-            ("look.section.generation", &["frame_generation", "frame_generator", "+fg_backend", "+fsr4_int8", "+cutscene_gate", "+movie_gate"]),
+            ("look.section.generation", &["frame_generation", "frame_generator", "stay_under_screen", "+fg_backend", "+fsr4_int8", "+cutscene_gate", "+movie_gate"]),
             ("look.section.compat", &["+mfg_unlocker", "+force_mfg_rtx40"]),
         ],
     ),

@@ -1283,6 +1283,8 @@
         "setting.start_reason.no_upscaler_or_reset": "weder DLSS noch FSR aktiv, oder kein Hook für den Frame-Reset",
         "setting.start_reason.reset_can_freeze": "eine Änderung während des Spiels kann den PC mit diesem Treiber einfrieren",
         "setting.start_reason.resolution": "der Titel erstellt Fenster und Backbuffer einmalig beim Start in dieser Größe",
+        "setting.stay_under_screen.about": "Bremst das Spiel, damit die fertigen Bilder, auch die erzeugten, knapp unter dem bleiben, was der Bildschirm pro Sekunde zeigt. Hilft, wenn das Bild mit Frame Generation reißt. Nie unter 30 echte Bilder: Ist das immer noch zu viel, stelle Frame Generation niedriger. Wirkt sofort und wird ohne Neustart gespeichert.",
+        "setting.stay_under_screen.label": "Unter der Bildrate des Bildschirms bleiben",
         "setting.subsurface_scatter_quality.about": "Qualität der Subsurface Scattering (Haut usw.).",
         "setting.subsurface_scatter_quality.label": "Subsurface Scattering",
         "setting.sync_interval.about": "Bildschirm-Refreshes pro Frame; wirkt nur bei FPS-Limit 0.",

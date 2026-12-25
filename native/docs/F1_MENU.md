@@ -306,6 +306,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | --- | --- | --- |
 | Frame generation | `frame_generation` | works: DLSS up to 6x where the card makes so many, FSR 2x |
 | FRAME GEN TYPE | `frame_generator` | works: `dlss` and `fsr`; `xess` makes none, and the row says so |
+| Stay under the screen's rate | `stay_under_screen` | works; not in Classic |
 | Frame generation pacing | menu `fg_backend` | works from the next start on (`begin::rows`): `DARNER_FG_BACKEND`, `render/streamline.rs`; with `fsr` always our own |
 | FSR 4 INT8 MODEL | menu `fsr4_int8` | works |
 | Frame gen paused in cutscenes | menu `cutscene_gate` | works |

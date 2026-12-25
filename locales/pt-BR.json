@@ -1279,6 +1279,8 @@
         "setting.start_reason.no_upscaler_or_reset": "não há DLSS nem FSR, ou não há hook de reinício de quadros do jogo",
         "setting.start_reason.reset_can_freeze": "uma mudança durante o jogo pode travar o PC com este driver",
         "setting.start_reason.resolution": "o jogo cria a janela e os back buffers neste tamanho uma vez, na inicialização",
+        "setting.stay_under_screen.about": "Segura o jogo para que os quadros finais, inclusive os gerados, fiquem logo abaixo do que a tela mostra por segundo. Use se a imagem rasgar com a geração de quadros ligada. Nunca fica abaixo de 30 quadros reais: se ainda for demais, diminua a geração de quadros. Aplica na hora e salva sem reiniciar.",
+        "setting.stay_under_screen.label": "Ficar abaixo da taxa da tela",
         "setting.subsurface_scatter_quality.about": "Qualidade do espalhamento subsuperficial (pele e semelhantes).",
         "setting.subsurface_scatter_quality.label": "Espalhamento subsuperficial",
         "setting.sync_interval.about": "Atualizações de tela por quadro; define a taxa de quadros somente enquanto o limite de taxa de quadros é 0.",

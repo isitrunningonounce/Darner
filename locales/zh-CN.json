@@ -1283,6 +1283,8 @@
         "setting.start_reason.no_upscaler_or_reset": "DLSS 和 FSR 均不可用，或未挂钩游戏帧重置",
         "setting.start_reason.reset_can_freeze": "使用此驱动程序时，在游戏过程中更改可能导致电脑死机",
         "setting.start_reason.resolution": "游戏仅在启动时按此尺寸创建窗口与后台缓冲区",
+        "setting.stay_under_screen.about": "限制游戏帧率，使包括生成帧在内的最终帧数略低于屏幕每秒能显示的数量。开启帧生成后画面撕裂时可使用。真实帧数不会低于 30：如果仍然过多，请降低帧生成倍数。立即生效，无需重启即可保存。",
+        "setting.stay_under_screen.label": "保持低于屏幕刷新率",
         "setting.subsurface_scatter_quality.about": "次表面散射品质（皮肤等材质）。",
         "setting.subsurface_scatter_quality.label": "次表面散射",
         "setting.sync_interval.about": "每帧等待屏幕刷新的次数；仅在帧率上限为 0 时生效。",

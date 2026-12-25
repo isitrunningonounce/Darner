@@ -81,6 +81,10 @@ turn of the picture, for which it does wait before each present. One clock stand
 its start, so being late once does not add up; an event happens once a tick; and what has happened since the last wait is not waited for again. The
 engine's settings end at 60 a second: what is as short as that is as short as the player's frame rate (`DARNER_FRAME_RATE`) says.
 
+`stay_under_screen` (`frames.rs`) lowers that rate where the finished frames, generated ones too, would be more than the window's screen shows: a little
+under its rate (116 for 120 Hz, 138 for 144), divided by how many pictures there are to each of the engine's frames now, and never under 30. The screen's
+rate is what Windows says of the one the window is on, asked again when that changes. Off unless the player turns it on.
+
 `refresh.rs` counts by the screen instead: `sync_interval` has every present wait for so many of its refreshes, and `pace` keeps each frame of the world
 for the same number of them. `idle.rs`: with `pause_idle`, a game that is paused and untouched for that long makes five frames a second until somebody
 touches something. That is a longer wait in our own clock; the card's clocks and power are not touched.

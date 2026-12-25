@@ -78,6 +78,8 @@ pub enum Target {
     FrameGeneration,
     /// What generates them (`darner_gpu::dlssfg`): 1 DLSS, 2 FSR.
     FrameGenerator,
+    /// Fewer of the title's frames where the finished ones, generated ones too, would be more than the screen shows: 0 off, 1 on.
+    UnderScreen,
     /// The levels below the title's choice every streamed texture is asked
     /// for (`darner_gpu::cardmem` `ask_texture_drop`): 0 to 2.
     TextureDetail,
@@ -186,6 +188,7 @@ impl Target {
             Target::FrameGeneration => Some("off"),
             // (No other generator is in this program.)
             Target::FrameGenerator => Some("dlss"),
+            Target::UnderScreen => Some("off"),
             Target::TextureDetail => Some("full"),
             Target::FirstPerson => Some("off"),
             Target::FirstPersonFov => Some("game"),
@@ -228,6 +231,7 @@ impl Target {
             | Target::NeuralRenderingScale
             | Target::FrameGeneration
             | Target::FrameGenerator
+            | Target::UnderScreen
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::FirstPersonFov
@@ -930,6 +934,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("dlss", 1.0), c("fsr", 2.0), c("xess", 3.0)],
         when: When::Now,
         env: Some("DARNER_FRAME_GENERATOR"),
+    },
+    Setting {
+        key: "stay_under_screen",
+        page: Page::Picture,
+        label: "Stay under the screen's rate",
+        about: "Holds the game back so that the finished frames, generated ones too, stay just under what the screen shows. Never under 30 real ones.",
+        target: Target::UnderScreen,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Now,
+        env: None,
     },
     Setting {
         key: "reflex",

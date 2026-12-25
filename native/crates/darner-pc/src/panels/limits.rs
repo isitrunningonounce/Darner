@@ -7,6 +7,8 @@ use super::page::*;
 pub(super) struct Also {
     /// So many frames a second are wanted at the most.
     pub(super) most: Option<u32>,
+    /// Because the screen shows no more, and the player wants it so.
+    pub(super) for_screen: bool,
     /// What Windows can still promise: memory and page file.
     pub(super) promise: Option<u64>,
     /// The memory runs slower than it is made for.
@@ -22,7 +24,7 @@ impl Also {
             all.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
             (GlobalMemoryStatusEx(&mut all) != 0).then_some(all.ullAvailPageFile)
         };
-        Also { most: crate::render::frames::most(), promise, slow_memory: crate::advice::slow_memory() }
+        Also { most: crate::render::frames::most(), for_screen: crate::render::frames::screen_holds(), promise, slow_memory: crate::advice::slow_memory() }
     }
 }
 
@@ -42,6 +44,9 @@ fn causes(f: &Figures, also: &Also) -> Vec<(String, &'static str)> {
         all.push((format!("Pipelines are being made ({})", f.waiting), "It passes by itself"));
     }
     match (most, f.card) {
+        (Some(most), _) if also.for_screen => {
+            all.push((format!("The screen's rate: {most} real frames a second"), "A lower frame generation, or \"Stay under the screen's rate\" off"));
+        }
         (Some(most), _) => all.push((format!("The limit of {most} frames a second"), "Set a higher limit")),
         (None, Some(busy)) if busy >= BUSY => all.push((format!("The graphics card, busy {busy:.0}%"), "A lower render size or upscaler mode, or less ray tracing")),
         (None, Some(busy)) if busy >= NEARLY => {
@@ -99,6 +104,7 @@ mod tests {
         assert!(first(&Figures { card: Some(60.0), ..f.clone() }, &Also::default()).starts_with("The processor"));
         assert!(first(&Figures { card: Some(88.0), ..f.clone() }, &Also::default()).starts_with("The graphics card and the processor"));
         assert!(first(&f, &Also { most: Some(50), ..Also::default() }).starts_with("The limit of 50"));
+        assert!(first(&f, &Also { most: Some(50), for_screen: true, ..Also::default() }).starts_with("The screen's rate: 50"));
         assert!(first(&f, &Also { most: Some(60), ..Also::default() }).starts_with("The graphics card"));
         assert!(first(&f, &Also { promise: Some(1 << 30), ..Also::default() }).starts_with("Windows has only 1.0 GB"));
         let full = Figures { waiting: 3, card_memory: Some([98, 100].map(|n| n << 26)), ..f };

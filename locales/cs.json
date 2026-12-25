@@ -1279,6 +1279,8 @@
         "setting.start_reason.no_upscaler_or_reset": "není k dispozici DLSS ani FSR nebo se nepodařilo zachytit reset snímku hry",
         "setting.start_reason.reset_can_freeze": "změna během hry může s tímto ovladačem způsobit zamrznutí PC",
         "setting.start_reason.resolution": "hra vytváří okno a zadní vyrovnávací paměti v tomto rozlišení pouze při spuštění",
+        "setting.stay_under_screen.about": "Přibrzdí hru, aby hotové snímky včetně generovaných zůstaly těsně pod tím, co obrazovka zobrazí za sekundu. Použij, když se obraz při generování snímků trhá. Nikdy neklesne pod 30 skutečných snímků: pokud je to stále moc, sniž generování snímků. Projeví se hned a uloží se bez restartu.",
+        "setting.stay_under_screen.label": "Zůstat pod frekvencí obrazovky",
         "setting.subsurface_scatter_quality.about": "Kvalita podpovrchového rozptylu světla, například v kůži.",
         "setting.subsurface_scatter_quality.label": "Podpovrchový rozptyl světla",
         "setting.sync_interval.about": "Počet obnovení displeje na jeden snímek. Snímkovou frekvenci určuje pouze při nastavení limitu snímkové frekvence na 0.",

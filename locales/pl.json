@@ -1279,6 +1279,8 @@
         "setting.start_reason.no_upscaler_or_reset": "brak DLSS i FSR lub brak hooka resetu klatki gry",
         "setting.start_reason.reset_can_freeze": "zmiana podczas gry może zawiesić komputer z tym sterownikiem",
         "setting.start_reason.resolution": "gra tworzy okno i bufory tylne w tym rozmiarze tylko raz, przy uruchomieniu",
+        "setting.stay_under_screen.about": "Przyhamowuje grę, aby gotowe klatki, także te wygenerowane, były tuż poniżej tego, co ekran pokazuje w sekundę. Użyj, gdy obraz rwie się przy włączonym generowaniu klatek. Nigdy poniżej 30 prawdziwych klatek: jeśli to nadal za dużo, zmniejsz generowanie klatek. Działa od razu i zapisuje się bez ponownego uruchamiania.",
+        "setting.stay_under_screen.label": "Pozostań poniżej odświeżania ekranu",
         "setting.subsurface_scatter_quality.about": "Jakość rozpraszania podpowierzchniowego (skóra i podobne).",
         "setting.subsurface_scatter_quality.label": "Rozpraszanie podpowierzchniowe",
         "setting.sync_interval.about": "Liczba odświeżeń ekranu na klatkę; ustala liczbę klatek tylko wtedy, gdy limit klatek wynosi 0.",

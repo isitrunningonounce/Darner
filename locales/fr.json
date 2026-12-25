@@ -1283,6 +1283,8 @@
         "setting.start_reason.no_upscaler_or_reset": "ni DLSS ni FSR actif, ou aucun hook de réinitialisation d'image",
         "setting.start_reason.reset_can_freeze": "un changement en pleine partie peut bloquer le PC avec ce pilote",
         "setting.start_reason.resolution": "le titre crée sa fenêtre et ses tampons arrière à cette taille une fois au démarrage",
+        "setting.stay_under_screen.about": "Freine le jeu pour que les images finales, y compris celles générées, restent juste sous ce que l’écran affiche par seconde. Utile si l’image se déchire avec la génération d’images. Jamais moins de 30 images réelles : si c’est encore trop, baissez la génération d’images. S’applique aussitôt et s’enregistre sans redémarrer.",
+        "setting.stay_under_screen.label": "Rester sous la fréquence de l’écran",
         "setting.subsurface_scatter_quality.about": "Qualité de la diffusion sous-surfacique (peau, etc.).",
         "setting.subsurface_scatter_quality.label": "Diffusion sous-surf.",
         "setting.sync_interval.about": "Rafraîchissements par image ; n'agit sur les IPS que si la limite est à 0.",

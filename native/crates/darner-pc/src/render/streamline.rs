@@ -921,6 +921,12 @@ pub(super) fn on() -> bool {
     live() && held(&STATE).on
 }
 
+/// How many it is to put between two frames now.
+pub(super) fn generated() -> u32 {
+    let state = held(&STATE);
+    if state.on { state.generated } else { 0 }
+}
+
 /// After the present: so many pictures it put between this frame and the last.
 pub(super) fn after_present() -> u32 {
     let Some(f) = FUNCTIONS.get().filter(|_| live()) else { return 0 };

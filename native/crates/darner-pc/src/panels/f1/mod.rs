@@ -239,6 +239,7 @@ fn display_choice(target: Target, text: &str) -> String {
 /// What stands beside an option of Darner's own: what it does now, where this program can say so.
 fn ours_status(target: Target) -> String {
     match target {
+        Target::UnderScreen => crate::render::frames::screen_status(),
         Target::FrameGeneration | Target::FrameGenerator => crate::render::generate::status(),
         _ => String::new(),
     }
