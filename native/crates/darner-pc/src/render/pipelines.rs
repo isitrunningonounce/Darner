@@ -1545,6 +1545,11 @@ pub(crate) mod tests {
         let long = Duration::from_secs(20);
         let all: Vec<_> = (0..6).map(|n| pipelines.prepare(&with_mask(n), false)).collect();
         assert!(all.iter().all(|m| m.wait(long).is_some()));
+        // (The last is done a moment before it is among those that are there.)
+        let began = Instant::now();
+        while lock(&pipelines.shared.there).len() < all.len() && began.elapsed() < long {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let there = || all.iter().map(|m| u32::from(m.state().is_some())).collect::<Vec<_>>();
         let going = || lock(&pipelines.shared.going).iter().map(|g| g.1.len()).sum::<usize>();
         // SAFETY: nothing here has a state in a list.
