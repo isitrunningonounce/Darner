@@ -122,3 +122,46 @@ fn replacements_keep_the_visibility_in_the_high_bits() {
         assert!(!class_at_6, "{hash} reads the class at bit 6");
     }
 }
+
+fn replacement(name: &str) -> String {
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace").join(name)).unwrap()
+}
+
+/// One lane chooses a tile's entry in the atlas: the others read it from that lane, not from group memory that no
+/// barrier has made theirs. And the tile's flags are written once, by that lane, after both waves of the group read them.
+#[test]
+fn every_lane_of_a_tile_has_the_tiles_entry_and_flags() {
+    for (name, was) in [
+        ("002e93a6cc2aa355", "_79[512u]"),
+        ("dbdbf36298727135", "_77[512u]"),
+        ("0e64f14fae060d04", "_91[_19578]"),
+        ("96ccb14ef981fd85", "_92[_22651]"),
+    ] {
+        let text = replacement(&format!("{name}.compute.hlsl"));
+        assert_eq!(text.matches("uint atlas_entry = shadow_rays_tile_entry(tile_entry, ").count(), 1, "{name}");
+        assert!(!text.contains(was), "{name}");
+    }
+    let text = replacement("07c93bfb77fecebb.compute.hlsl");
+    let writes: Vec<_> = text.lines().filter(|l| l.contains("heap_rwtex2d_float(") && l.contains("] = ")).collect();
+    assert_eq!(writes.len(), 1, "{writes:?}");
+    assert!(writes[0].contains("asfloat(tile_flags)"));
+    assert!(!text.contains("[uint2(_274, _275)] = 0.0f.xxxx"), "the flags are cleared while the other wave reads them");
+}
+
+/// The filters keep the mean of nine values, which fits the byte; their sum does not.
+#[test]
+fn the_filters_of_nine_values_keep_their_mean() {
+    for name in ["b1eb5db361c10621", "c07823591d4c66c0"] {
+        assert_eq!(replacement(&format!("{name}.compute.hlsl")).matches(") * (1.0f / 9.0f);").count(), 1, "{name}");
+    }
+}
+
+/// The masks of materials decode the specular colour as the game does: x^2 (2 - x^2).
+#[test]
+fn material_masks_square_the_specular_before_the_decode() {
+    for name in ["f0c91b4d2578f5bf.compute.hlsl", "f0c91b4d2578f5bf.compute.rooted.hlsl"] {
+        let text = replacement(name);
+        assert_eq!(text.matches("specSq * (2.0f - specSq)").count(), 1, "{name}");
+        assert!(!text.contains("(2.0f - gbSpec"), "{name}");
+    }
+}

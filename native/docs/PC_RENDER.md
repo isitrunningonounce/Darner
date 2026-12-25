@@ -237,6 +237,11 @@ of the engine's that read a level of any other texture are copied into a block o
 either a frame or more later, without a fence. The phone's photo is read by its item's pitch (`read_back.rs`, `photo_rows`): the engine took its rows to
 lie as close as their pixels, which slants a photo whose rows do not end on 256 bytes.
 
+### Programs newer than the player's pack
+
+A pack is made once by each player. Where a fix in `shaders/replace` leaves a compute program's bindings as they were, its new code is also in the
+program (`shaders/programs`, `render/renewed.rs`) and takes the place of the pack's; the pipelines of just those programs are made anew.
+
 ## The files' textures
 
 `files.rs` (the books), `files_card.rs` (memory, textures, the queue that copies), `files_tiles.rs` (how a texture lies in its bytes).

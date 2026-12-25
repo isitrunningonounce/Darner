@@ -26,6 +26,18 @@
 // The names are the decompile's numbers of 07c9's translation, its descriptor-heap
 // arrays put back as ResourceDescriptorHeap (README "Descriptors").
 
+// One group of 32 lanes publishes one atlas entry a tile, and the lane that chose the entry wrote the tile table.
+// Its register is read directly: a groupshared store that no barrier orders need not have reached the other lanes
+// (8x8 blocks of dark or lit pixels). From VODKA (#1601, after hodenbaer #2460; GPL-3.0-or-later).
+uint shadow_rays_tile_entry(uint entry, uint leader)
+{
+    // An earlier return can leave a tile without its writer, and a lane that is not active must not be read. Values
+    // below 256 have the store path skip the atlas.
+    bool live = (WaveActiveBallot(true).x & (1u << leader)) != 0u;
+    uint value = WaveReadLaneAt(entry, live ? leader : WaveGetLaneIndex());
+    return live ? value : 0u;
+}
+
 #include "view_heap_layout.hlsli"
 
 struct BindlessCBV_1_1_1
