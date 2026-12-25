@@ -57,7 +57,8 @@ fn causes(f: &Figures, also: &Also) -> Vec<(String, &'static str)> {
         }
         _ => {}
     }
-    if let Some([has, may]) = f.card_memory.filter(|&[has, may]| may > 0 && has >= may / 100 * 97) {
+    // (What only stays on the card for later goes as soon as anything needs the room.)
+    if let Some([has, may]) = f.card_memory.filter(|&[has, may]| may > 0 && has.saturating_sub(f.card_later) >= may / 100 * 97) {
         let [has, may] = [has, may].map(|n| n as f64 / f64::from(1 << 30));
         all.push((format!("The card's memory is nearly full ({has:.1} of {may:.1} GB)"), "Lower textures, a higher memory limit, or close what else uses the card"));
     }
@@ -110,6 +111,7 @@ mod tests {
         let full = Figures { waiting: 3, card_memory: Some([98, 100].map(|n| n << 26)), ..f };
         let all = causes(&full, &Also::default());
         assert_eq!((all.len(), all[0].0.as_str()), (3, "Pipelines are being made (3)"));
+        assert_eq!(causes(&Figures { card_later: 2 << 26, ..full }, &Also::default()).len(), 2, "two of the hundred only stay for later");
         // (Without a frame nothing is known.)
         assert!(page(&Figures::default(), &Also::default()).text().contains(&"Not known yet"));
     }

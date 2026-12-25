@@ -57,6 +57,8 @@ pub struct Live {
     pub figure: String,
     pub line: String,
     pub memory: Option<f32>,
+    /// What the game needs of it leaves hardly any room.
+    pub memory_full: bool,
     pub memory_line: String,
 }
 
@@ -1618,9 +1620,9 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
                 if fill > bx0 + px(6.0) {
                     c.round_rect((bx0 as f32, by as f32, fill as f32, (by + px(6.0)) as f32), p(3.0), theme::PINK, theme::CYAN, 1.0, None);
                 }
-                let warning=if full>=0.9 {format!("High VRAM • {}",live.memory_line)}else{live.memory_line.clone()};
+                let warning=if live.memory_full {format!("High VRAM • {}",live.memory_line)}else{live.memory_line.clone()};
                 let memory = cut(&mut c, &warning, font(13.0, false), right - left - px(24.0));
-                c.text_mid(left + px(12.0), y0 + px(47.0), &memory, font(13.0, false), if full>=0.9{theme::AMBER}else{theme::MUTED}, false);
+                c.text_mid(left + px(12.0), y0 + px(47.0), &memory, font(13.0, false), if live.memory_full{theme::AMBER}else{theme::MUTED}, false);
             }
             match stack.as_mut() { Some(t) => *t = y1 + px(8.0), None => floor = y0 - px(8.0) }
         }

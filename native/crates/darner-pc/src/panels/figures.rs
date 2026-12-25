@@ -15,6 +15,8 @@ pub(super) struct Figures {
     /// How busy the graphics card is (percent), and its memory: what the game has of it, and what it may have.
     pub(super) card: Option<f32>,
     pub(super) card_memory: Option<[u64; 2]>,
+    /// Bytes of that which only stay for later, and make room for whatever needs it.
+    pub(super) card_later: u64,
     /// How busy the processor is: with the game, with everything.
     pub(super) processor: Option<[f32; 2]>,
     /// Ordinary memory: what the game has, and what is free.

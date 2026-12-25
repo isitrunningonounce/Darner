@@ -3915,6 +3915,12 @@ fn live_line(rates: Option<crate::panels::f1::base::gpu::overlay::display::Rates
     line.join(" · ")
 }
 
+/// Whether what the game needs of the card's memory leaves hardly any room. (`later`: what only stays there for later goes as soon as anything needs
+/// the room. With it a card is nearly always full.)
+fn memory_full(used: u64, budget: u64, later: u64) -> bool {
+    budget > 0 && used.saturating_sub(later) as f64 >= 0.9 * budget as f64
+}
+
 /// What the game runs at now, for the card beside the values.
 fn live_card(chinese: bool) -> Option<dmenu::Live> {
     let (rates, busy, memory) = crate::panels::f1::base::gpu::overlay::perf::live();
@@ -3937,6 +3943,7 @@ fn live_card(chinese: bool) -> Option<dmenu::Live> {
         figure: rates.map_or_else(|| "--".to_owned(), |r| format!("{:.0}", r.fps)),
         line,
         memory: memory.filter(|&(_, budget)| budget > 0).map(|(used, budget)| used as f32 / budget as f32),
+        memory_full: memory.is_some_and(|(used, budget)| memory_full(used, budget, crate::render::figures::kept().later)),
         memory_line,
     })
 }
@@ -4275,4 +4282,15 @@ fn text_box_view(s: &State) -> Option<dmenu::TextBox> {
         at: tb.at,
         hint: t(if s.menu.look.pad { "look.text_box.pad" } else { "look.text_box.keys" }).to_owned(),
     })
+}
+
+#[cfg(test)]
+mod memory_tests {
+    use super::memory_full;
+
+    #[test]
+    fn what_stays_for_later_does_not_fill_the_card() {
+        assert!(memory_full(95, 100, 0) && !memory_full(95, 100, 10) && !memory_full(80, 100, 0));
+        assert!(!memory_full(5, 0, 0) && !memory_full(5, 100, 10));
+    }
 }
