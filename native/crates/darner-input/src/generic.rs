@@ -270,6 +270,25 @@ pub(super) struct Raw {
     desktop: Vec<u16>,
 }
 
+/// The buttons a pad says are held from its first report on, by number. They
+/// press nothing until they were let go once: a pad in a drawer, or one whose
+/// report is not what it describes, would hold a button of the game for good.
+/// (Of a pad that is silent until something changes, that is its first press.)
+#[derive(Default)]
+struct Stuck(Option<Vec<u16>>);
+
+impl Stuck {
+    /// Takes those out of `held` that were never let go. True once, where the
+    /// first report has some.
+    fn leave_out(&mut self, held: &mut Vec<u16>) -> bool {
+        let first = self.0.is_none();
+        let stuck = self.0.get_or_insert_with(|| held.clone());
+        stuck.retain(|n| held.contains(n));
+        held.retain(|n| !stuck.contains(n));
+        first && !stuck.is_empty()
+    }
+}
+
 /// A hat switch's value as the D-pad: its first value up, then clockwise in
 /// eighths (in quarters for a four-way hat); anything outside its range
 /// (the null state of a pad at rest) is the centre.
@@ -433,7 +452,7 @@ mod host {
     use crate::playstation::{Sony, hid_paths};
     use super::{
         AXES, AXIS_NAMES, BUTTON_PAGE, GENERIC_DESKTOP, ID, PAD_USAGES, PEDAL_USAGES,
-        PadState, Range, Raw, SIMULATION, Shape, USAGE_HAT, USAGE_X, flight_usage, layout,
+        PadState, Range, Raw, SIMULATION, Shape, Stuck, USAGE_HAT, USAGE_X, flight_usage, layout,
         off_centre, state,
     };
 
@@ -887,6 +906,7 @@ mod host {
             let mut raw = Raw::default();
             // The axes seen in a report yet, and those not read ([`off_centre`]).
             let (mut seen, mut off) = ([false; AXES], [false; AXES]);
+            let (mut stuck, mut stuck_desktop) = (Stuck::default(), Stuck::default());
             let why = loop {
                 let mut got = 0;
                 // SAFETY: a buffer as long as we say, read into while we wait.
@@ -942,11 +962,17 @@ mod host {
                         raw.pedals[i] = Some(range.value(value));
                     }
                 }
-                if let Some(held) = self.parser.usages(BUTTON_PAGE, report, &mut buttons) {
+                let mut first = false;
+                if let Some(mut held) = self.parser.usages(BUTTON_PAGE, report, &mut buttons) {
+                    first |= stuck.leave_out(&mut held);
                     raw.buttons = held;
                 }
-                if let Some(held) = self.parser.usages(GENERIC_DESKTOP, report, &mut desktop) {
+                if let Some(mut held) = self.parser.usages(GENERIC_DESKTOP, report, &mut desktop) {
+                    first |= stuck_desktop.leave_out(&mut held);
                     raw.desktop = held;
+                }
+                if first {
+                    tracing::warn!("generic pad: a button is held in the first report; it is not read until it was let go once");
                 }
                 let mut read = raw.clone();
                 for (value, off) in read.axes.iter_mut().zip(off) {
@@ -1124,6 +1150,25 @@ mod tests {
         let pad = state(&shape, &raw, &Layout::DIRECTINPUT);
         assert_eq!((pad.right_x, pad.right_y), (1.0, 1.0));
         assert_eq!((pad.left_trigger, pad.right_trigger), (1.0, 0.0));
+    }
+
+    #[test]
+    fn a_button_held_from_the_first_report_on_counts_once_it_was_let_go() {
+        let mut stuck = Stuck::default();
+        let mut after = |mut held: Vec<u16>| {
+            let told = stuck.leave_out(&mut held);
+            (held, told)
+        };
+        assert_eq!(after(vec![1, 5]), (vec![], true));
+        assert_eq!(after(vec![1, 2, 5]), (vec![2], false), "another button of the pad works");
+        assert_eq!(after(vec![5]), (vec![], false));
+        assert_eq!(after(vec![1, 5]), (vec![1], false), "1 was let go, 5 never");
+        // A pad at rest in its first report has nothing left out, ever.
+        let mut rest = Stuck::default();
+        assert!(!rest.leave_out(&mut Vec::new()));
+        let mut held = vec![1];
+        assert!(!rest.leave_out(&mut held));
+        assert_eq!(held, [1]);
     }
 
     #[test]
