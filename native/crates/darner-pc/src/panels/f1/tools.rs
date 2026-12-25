@@ -355,17 +355,27 @@ pub(super) fn reset_all(s: &mut State) {
 }
 
 /// What RESET ALL makes option `key` (its choices' texts `choices`): `None` keeps the
-/// player's value, `Some(None)` is the file's default. The frame-rate cap is kept, and the
+/// player's value, `Some(None)` is the file's default. The frame-rate cap is kept, and so is
+/// `nvapi_cvv`: without it this version cannot start on some PCs. The
 /// upscaler goes off at native size, not to the default's DLSS at performance size and the
 /// title's 30 cap.
 fn reset_pick(key: &str, choices: &[&str]) -> Option<Option<usize>> {
     let named = |text: &str| Some(choices.iter().position(|c| *c == text));
     match key {
-        "frame_rate" => None,
+        "frame_rate" | "nvapi_cvv" => None,
         "upscaler" => named("off"),
         "upscaler_mode" => named("native"),
         _ => Some(None),
     }
+}
+
+#[test]
+fn reset_all_keeps_the_cap_and_what_the_next_start_needs() {
+    assert_eq!(reset_pick("frame_rate", &["30", "60"]), None);
+    assert_eq!(reset_pick("nvapi_cvv", &["off", "on"]), None);
+    assert_eq!(reset_pick("upscaler", &["off", "dlss", "fsr"]), Some(Some(0)));
+    assert_eq!(reset_pick("upscaler_mode", &["quality", "native"]), Some(Some(1)));
+    assert_eq!(reset_pick("resolution", &["1920x1080"]), Some(None));
 }
 
 /// The local time as a file name can hold it: `2026-11-27 23-45-10`.
