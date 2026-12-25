@@ -560,6 +560,32 @@ fn whoever_needs_a_texture_on_its_way_waits_for_it() {
     b.quiet();
 }
 
+/// Many are to go to the card, and one of the last is what a slot stands still for: it is the first to come. The others come as well.
+#[test]
+fn what_is_waited_for_comes_before_the_rest() {
+    let Some(b) = Bench::new() else { return };
+    let file = File::new(described(3, 256, 256, 1, 9, 98), 3);
+    let handles: Vec<u64> = (0..40).map(|_| b.port.hand_out(&file.range(Kind::Whole, 0, None))).collect();
+    for (&handle, slot) in handles.iter().zip(0u32..) {
+        b.read(handle, 0, &file.tiled, true);
+        b.port.issued(handle);
+        assert!(matches!(b.port.view(handle, slot, 1, None), Seen::Coming));
+    }
+    let shown = |slot: u32| lock(&b.slots.said).iter().any(|said| said.0 == slot);
+    std::thread::scope(|s| {
+        let one = s.spawn(|| b.port.wait(Duration::from_secs(5), &For::Slot(33), || shown(33)));
+        let other = s.spawn(|| b.port.now(handles[37], None, Duration::from_secs(5)).is_some());
+        std::thread::sleep(Duration::from_millis(30));
+        b.port.settle();
+        assert!(one.join().expect("he goes on") && other.join().expect("and he"));
+    });
+    let mut said: Vec<u32> = lock(&b.slots.said).iter().map(|s| s.0).collect();
+    said[..2].sort_unstable();
+    assert_eq!(said, [33, 37].into_iter().chain((0..40).filter(|n| ![33, 37].contains(n))).collect::<Vec<_>>());
+    b.holds(handles[33], &file, 0);
+    b.quiet();
+}
+
 #[test]
 fn landed_pieces_are_counted_once() {
     let mut l = Landed::default();

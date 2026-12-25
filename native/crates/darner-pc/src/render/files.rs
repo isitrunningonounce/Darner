@@ -448,6 +448,12 @@ fn record(all: &mut [(u16, Option<Box<Record>>)], handle: u64) -> Option<&mut Re
     if *is == generation { r.as_deref_mut() } else { None }
 }
 
+/// Whose texture somebody stands still for: what a handle, or a slot, is to show.
+pub(crate) enum For {
+    Handle(u64),
+    Slot(u32),
+}
+
 impl Books {
     fn get(&mut self, handle: u64) -> Option<&mut Record> {
         record(&mut self.all, handle)
@@ -1281,17 +1287,43 @@ impl Files {
             enough || r.flying == 0 || r.shown.as_ref().is_some_and(|t| !r.coming(words, t))
         };
         if !ready() {
-            self.wait(limit, ready);
+            self.wait(limit, &For::Handle(handle), ready);
         }
         let tex = self.books().get(handle)?.shown.clone()?;
         shown(&tex, words)
     }
 
-    /// Waits until something is so that textures which arrive make so. Whether it is.
-    pub(crate) fn wait(&self, limit: Duration, mut so: impl FnMut() -> bool) -> bool {
+    /// What somebody stands still for goes before the rest that is not on its way to the card yet.
+    fn first(&self, who: &For) {
+        let mut books = self.books();
+        let mut wanted = |handle: u64| match who {
+            For::Handle(h) => *h == handle,
+            For::Slot(slot) => books.get(handle).is_some_and(|r| r.slots.contains_key(slot)),
+        };
+        {
+            // (Those of a handle keep their order. Which handle's is laid out sooner is nobody's business.)
+            let mut loads = lock(&self.loads.0);
+            if let Some(l) = loads.iter().position(|l| wanted(l.handle)).and_then(|n| loads.remove(n)) {
+                loads.push_front(l);
+            }
+        }
+        self.card.first(wanted);
+    }
+
+    /// Waits until something is so that textures which arrive make so. Whether it is. What is waited for goes first.
+    pub(crate) fn wait(&self, limit: Duration, who: &For, mut so: impl FnMut() -> bool) -> bool {
+        /// It is looked for again so often: its rows may still be being laid out, and one the title writes itself may be wanted twice.
+        const LOOK: Duration = Duration::from_millis(1);
         let end = Instant::now() + limit;
-        let mut done = lock(&self.done.0);
+        let _waits = self.card.waits();
+        let mut looked: Option<Instant> = None;
         loop {
+            // (Without the lock below: whoever brings a texture wants both.)
+            if looked.is_none_or(|l| l.elapsed() >= LOOK) {
+                self.first(who);
+                looked = Some(Instant::now());
+            }
+            let done = lock(&self.done.0);
             if so() {
                 return true;
             }
@@ -1299,7 +1331,7 @@ impl Files {
             if left.is_zero() {
                 return false;
             }
-            done = self.done.1.wait_timeout(done, left).unwrap_or_else(|e| e.into_inner()).0;
+            drop(self.done.1.wait_timeout(done, left.min(LOOK)).unwrap_or_else(|e| e.into_inner()));
         }
     }
 
@@ -1528,7 +1560,7 @@ impl Files {
 
     pub(super) fn level_image(&self, handle: u64, level: u32) -> Option<CpuImage> {
         self.counts.images.fetch_add(1, Relaxed);
-        self.wait(LOOK, || self.books().get(handle).is_none_or(|r| r.flying == 0));
+        self.wait(LOOK, &For::Handle(handle), || self.books().get(handle).is_none_or(|r| r.flying == 0));
         let (tex, layout) = {
             let mut books = self.books();
             // (One with an object may be another by now: the title draws and copies into those.)

@@ -283,6 +283,12 @@ missing at the beach, in two visits of ten). So a slot says that something is co
 read it waits (`Views::bring`), up to 50 ms, for one that is on its way; never for one that is not there at all.
 `DARNER_PC_RENDER_LATE_FILES=<ms>` makes all of them late, to see what depends on it.
 
+What somebody waits for goes before everything that is not on its way to the card yet (`Card::first`), with what it builds on: whatever comes before it
+for the same handle, and whatever fills a texture it takes levels from. A list takes 16 MiB or 256 textures at most, and no textures move together
+while somebody waits. A player's log had a frame of 51 ms with 25.7 of them in one such wait, where 432 textures came at once and others moved. In a
+test like that (`how_long_one_is_waited_for_in_a_burst`) the last of 430 textures was waited for 8 ms, and 15 to 18 while others moved, 25 at the most;
+now 2 and 3.5, 5 at the most. All of them together take no longer.
+
 Whole textures nobody shows any more are kept by their name in the files and their first level, for as long as Windows says the card has room (1 GB is left
 to everybody else, and with more than 12 GB a third of what is beyond them), the oldest go first. When the engine wants one again nothing is read.
 

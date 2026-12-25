@@ -31,7 +31,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use super::cvv;
 use super::decode::{self, BufferView, Form, Why};
 use super::fast::Map;
-use super::files::{self, FileTexture, Files, Seen, Shows};
+use super::files::{self, FileTexture, Files, For, Seen, Shows};
 use super::places::Places;
 use super::records::{self, SHAPES, Says, Shapes, Words};
 use super::resources::{self, Hears, Name, What};
@@ -1482,7 +1482,7 @@ impl Views {
         // (One the title writes itself may be written faster than it is brought. The next to come may have been read before the last write, the one
         // behind it was not: nobody waits for a third.)
         let there = |w: u8| w & COMING == 0 || w & WRITTEN != 0 && (w / CAME + COUNTED - first) % COUNTED >= 2;
-        let came = self.files.wait(BRING, || there(waits.load(Acquire)));
+        let came = self.files.wait(BRING, &For::Slot(slot), || there(waits.load(Acquire)));
         let took = began.elapsed().as_micros() as u64;
         let c = &self.counts;
         let n = if came { &c.brought } else { &c.without }.fetch_add(1, Relaxed);

@@ -33,8 +33,9 @@ const STEP: [u64; 2] = [4 << 10, 64 << 10];
 const HEAP: [u64; 2] = [4 << 20, 32 << 20];
 /// A heap with nothing in it stays so long.
 const KEPT: Duration = Duration::from_secs(5);
-/// Textures that move at a time, and their bytes; the same when the card is short of memory.
-const MOVES: [(usize, u64); 2] = [(48, 8 << 20), (256, 48 << 20)];
+/// Textures that move at a time, and their bytes; the same when the card is short of memory. (The next go as soon as the card is through with those.
+/// What the engine stands still for waits behind them: 256 with 48 MiB at a time were ten milliseconds of it.)
+const MOVES: [(usize, u64); 2] = [(48, 8 << 20), (96, 16 << 20)];
 /// A heap that is not empty after so long is used again, and left alone for a while.
 const STUBBORN: Duration = Duration::from_secs(3);
 const REST: Duration = Duration::from_secs(20);
@@ -47,8 +48,9 @@ const CHUNK: u64 = 16 << 20;
 const CHUNKS: usize = 16;
 /// Buffers for rows that nobody has used for a while go, but for these.
 const CHUNKS_KEPT: usize = 2;
-/// Bytes of rows the card gets in one go.
-const AT_ONCE: u64 = 64 << 20;
+/// Bytes of rows the card gets in one go, and textures.
+const AT_ONCE: u64 = 16 << 20;
+const MANY: usize = 256;
 /// So many lists are on their way at most; what comes meanwhile goes into the next one together. (Some drivers are through with no more than about 200
 /// lists a second, however little is in them: with one for each texture thousands wait there, and textures come many seconds late.)
 const FLYING: usize = 3;
@@ -362,6 +364,19 @@ pub(super) struct Job {
     pub(super) since: Instant,
 }
 
+/// Textures that are to be filled: those somebody stands still for ([`Card::first`]), and the rest, behind them.
+#[derive(Default)]
+struct Jobs {
+    first: VecDeque<Job>,
+    rest: VecDeque<Job>,
+}
+
+impl Jobs {
+    fn none(&self) -> bool {
+        self.first.is_empty() && self.rest.is_empty()
+    }
+}
+
 struct Event(HANDLE);
 // SAFETY: an event's handle, which any thread may use.
 unsafe impl Send for Event {}
@@ -417,7 +432,9 @@ pub(super) struct Card {
     /// What is left until textures go beside the card ([`limit::left`]), less what was made since that was looked at.
     left: AtomicI64,
     room: Mutex<Room>,
-    jobs: Mutex<VecDeque<Job>>,
+    jobs: Mutex<Jobs>,
+    /// How many stand still for a texture just now.
+    waited: AtomicU32,
     /// Set when there is something to do; set when the card has come so far.
     woken: [Event; 2],
     adapter: Option<IDXGIAdapter3>,
@@ -457,6 +474,7 @@ impl Card {
                 left: AtomicI64::new(i64::MAX),
                 room: Mutex::default(),
                 jobs: Mutex::default(),
+            waited: AtomicU32::new(0),
                 woken: [Event::new()?, Event::new()?],
                 adapter,
                 failures: Mutex::default(),
@@ -701,7 +719,7 @@ impl Card {
     /// Whether the card, or the worker, has something of ours to do.
     fn busy(&self) -> bool {
         // SAFETY: a plain query.
-        !lock(&self.jobs).is_empty() || unsafe { self.fence.GetCompletedValue() } < *lock(&self.sent)
+        !lock(&self.jobs).none() || unsafe { self.fence.GetCompletedValue() } < *lock(&self.sent)
     }
 
     /// Lays pieces (level, slice) of a read out for `to`. Also which of them could be.
@@ -747,16 +765,63 @@ impl Card {
 
     /// Asks for a texture to be filled. Those of one handle are done in the order they were asked for.
     pub(super) fn send(&self, job: Job) {
-        lock(&self.jobs).push_back(job);
+        lock(&self.jobs).rest.push_back(job);
+        self.wake();
+    }
+
+    fn wake(&self) {
         // SAFETY: our event.
         let _ = unsafe { SetEvent(self.woken[0].0) };
     }
 
-    /// Jobs for one list.
+    /// Somebody stands still for a texture of one of the handles that `wanted` says: it goes before the rest, with what it builds on (whatever comes
+    /// before it for the same handle, and whatever fills a texture it takes levels from, or is). Whether there is such a one that is not on its way yet.
+    pub(super) fn first(&self, mut wanted: impl FnMut(u64) -> bool) -> bool {
+        let found = {
+            let mut jobs = lock(&self.jobs);
+            let mut goes = vec![false; jobs.rest.len()];
+            let (mut handles, mut textures) = (Vec::new(), Vec::new());
+            for (job, goes) in jobs.rest.iter().zip(&mut goes).rev() {
+                *goes = handles.contains(&job.handle) || textures.contains(&Arc::as_ptr(&job.into)) || wanted(job.handle);
+                if *goes {
+                    handles.push(job.handle);
+                    textures.push(Arc::as_ptr(&job.into));
+                    textures.extend(job.kept.as_ref().map(|(old, _)| Arc::as_ptr(old)));
+                }
+            }
+            if !handles.is_empty() {
+                let all = std::mem::take(&mut jobs.rest);
+                for (job, goes) in all.into_iter().zip(goes) {
+                    if goes { &mut jobs.first } else { &mut jobs.rest }.push_back(job);
+                }
+            }
+            !handles.is_empty() || jobs.first.iter().any(|j| wanted(j.handle))
+        };
+        if found {
+            self.wake();
+        }
+        found
+    }
+
+    /// Somebody begins to stand still for a texture, until what this returns is gone.
+    pub(super) fn waits(&self) -> impl Drop + '_ {
+        struct Waits<'a>(&'a AtomicU32);
+        impl Drop for Waits<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Relaxed);
+            }
+        }
+        self.waited.fetch_add(1, Relaxed);
+        Waits(&self.waited)
+    }
+
+    /// Jobs for one list. (Those somebody stands still for have one of their own: it is short.)
     fn next(&self) -> Vec<Job> {
         let mut jobs = lock(&self.jobs);
+        let Jobs { first, rest } = &mut *jobs;
+        let jobs = if first.is_empty() { rest } else { first };
         let (mut n, mut bytes) = (0, 0);
-        while n < jobs.len() && bytes < AT_ONCE {
+        while n < jobs.len().min(MANY) && bytes < AT_ONCE {
             bytes += jobs[n].uploads.iter().map(|u| u.bytes).sum::<u64>();
             n += 1;
         }
@@ -944,7 +1009,7 @@ impl Worker {
         // (What the card is through with makes room for more. A card that is gone says it is through with everything.)
         // SAFETY: a plain query.
         self.land(card, unsafe { card.fence.GetCompletedValue() }, done);
-        while self.flights.len() < FLYING {
+        while self.flights.len() < FLYING + usize::from(!lock(&card.jobs).first.is_empty()) {
             let jobs = card.next();
             if jobs.is_empty() {
                 break;
@@ -960,7 +1025,8 @@ impl Worker {
                 }
             }
         }
-        if self.flights.len() < 2 {
+        // (What only tidies up does not get in the way of who stands still.)
+        if self.flights.len() < 2 && card.waited.load(Relaxed) == 0 {
             self.moves(card);
         }
         // SAFETY: a plain query. (A card that is gone says it is through with everything.)
@@ -984,7 +1050,7 @@ impl Worker {
     /// Whether the card has nothing to do for us.
     #[cfg(test)]
     pub(super) fn idle(&self, card: &Card) -> bool {
-        self.flights.is_empty() && lock(&card.jobs).is_empty() && lock(&card.moves).is_empty()
+        self.flights.is_empty() && lock(&card.jobs).none() && lock(&card.moves).is_empty()
     }
 
     /// Sends some textures to other places.
@@ -1215,7 +1281,7 @@ mod tests {
             worker.turn(&card, &mut take);
             textures.push(t);
         }
-        assert_eq!((worker.flights.len(), lock(&card.jobs).len()), (FLYING, 200 - FLYING));
+        assert_eq!((worker.flights.len(), lock(&card.jobs).rest.len()), (FLYING, 200 - FLYING));
         // SAFETY: our fence.
         unsafe { gate.Signal(1) }.expect("a signal");
         while !worker.idle(&card) {
@@ -1226,6 +1292,143 @@ mod tests {
         assert_eq!(card.counts.lists.load(Relaxed), FLYING as u64 + 1, "the rest goes in one");
         assert!(textures.iter().all(|t| card.read(t, &l, 0).as_ref() == Some(&painted[&(0, 0)])));
         assert_eq!((gpu.complaints(), card.counts.failed.load(Relaxed)), (Vec::new(), 0));
+    }
+
+    /// One somebody stands still for goes before the rest, behind what it builds on; everything else keeps its order, and shows what it should.
+    #[test]
+    fn who_is_waited_for_goes_first_with_what_he_builds_on() {
+        let Some(gpu) = Gpu::get() else { return };
+        let card = Card::new(&gpu.device).expect("a card");
+        let mut worker = Worker::default();
+        // SAFETY: a plain creation.
+        let gate: ID3D12Fence = unsafe { gpu.device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.expect("a fence");
+        // SAFETY: our queue and fence.
+        unsafe { card.queue.Wait(&gate, 1) }.expect("a wait");
+        let k = described(3, 256, 256, 1, 9, 71);
+        let l = tiles::layout(&k).expect("a layout");
+        let (tiled, painted) = painted(&l, 21);
+        let read = Read { bytes: &tiled, offset: 0, image: &l, shift: 0 };
+        let mut order = Vec::new();
+        let mut take = |d: Done| {
+            if let Done::Filled(j) = d {
+                order.push(j.handle);
+            }
+        };
+        let send = |handle: u64, first: u32, old: Option<&Arc<Tex>>| {
+            let t = Tex::new(&card, &k, &l, first);
+            let end = old.map_or(l.desc.mips, |o| o.held);
+            let upload = card.lay(&t, &read, &read.pieces((first, end)).0).expect("room").0;
+            let kept = old.map(|o| (o.clone(), (end..l.desc.mips).filter_map(|m| Card::common(o, &t, m, 0)).collect()));
+            card.send(Job { handle, into: t.clone(), uploads: vec![upload], kept, since: Instant::now() });
+            t
+        };
+        // So many are on their way already.
+        for n in 0..FLYING as u64 {
+            send(100 + n, 0, None);
+            worker.turn(&card, &mut take);
+        }
+        assert!(!card.first(|h| h == 100), "it is on its way: nothing is to be done");
+        let coarse = send(1, 3, None);
+        send(2, 0, None);
+        // Another handle shows the same texture, and finer ones are made of it for two.
+        card.send(Job { handle: 3, into: coarse.clone(), uploads: Vec::new(), kept: None, since: Instant::now() });
+        send(4, 0, None);
+        let finer = send(3, 1, Some(&coarse));
+        send(5, 0, None);
+        let finest = send(3, 0, Some(&finer));
+        send(6, 0, None);
+        assert!(!card.first(|h| h == 77), "nobody asked for that");
+        assert!(card.first(|h| h == 3) && card.first(|h| h == 3), "found again while it waits");
+        // One more list than usual, and that is theirs.
+        worker.turn(&card, &mut take);
+        assert_eq!((worker.flights.len(), worker.flights.back().map(|f| f.jobs.len()), lock(&card.jobs).rest.len()), (FLYING + 1, Some(4), 4));
+        // SAFETY: our fence.
+        unsafe { gate.Signal(1) }.expect("a signal");
+        while !worker.idle(&card) {
+            worker.wait(&card);
+            worker.turn(&card, &mut take);
+        }
+        let mut want: Vec<u64> = (100..100 + FLYING as u64).collect();
+        want.extend([1, 3, 3, 3, 2, 4, 5, 6]);
+        assert_eq!(order, want);
+        for (t, from) in [(&coarse, 3), (&finer, 1), (&finest, 0)] {
+            assert!((from..l.desc.mips).all(|m| card.read(t, &l, m).as_ref() == Some(&painted[&(m, 0)])), "from level {from}");
+        }
+        // Nothing moves while somebody waits.
+        let waits = card.waits();
+        lock(&card.moves).push_back(Arc::downgrade(&finest));
+        worker.turn(&card, &mut |_| {});
+        assert_eq!(lock(&card.moves).len(), 1);
+        drop(waits);
+        settle(&card, &mut worker);
+        assert_eq!((card.counts.moved.load(Relaxed), card.read(&finest, &l, 0).as_ref()), (1, Some(&painted[&(0, 0)])));
+        assert_eq!((gpu.complaints(), card.counts.failed.load(Relaxed)), (Vec::new(), 0));
+    }
+
+    /// How long somebody stands still for the last texture of a burst, while others move together. (A measurement: `--ignored --nocapture`.)
+    #[test]
+    #[ignore = "a measurement"]
+    fn how_long_one_is_waited_for_in_a_burst() {
+        let Some(gpu) = Gpu::get() else { return };
+        let card = Card::new(&gpu.device).expect("a card");
+        card.keep_heaps.store(false, Relaxed);
+        let mut worker = Worker::default();
+        let kinds = [described(3, 1024, 1024, 1, 11, 98), described(3, 512, 512, 1, 10, 98), described(3, 128, 128, 1, 8, 28)];
+        let laid: Vec<_> = kinds.iter().map(|k| tiles::layout(k).expect("a layout")).collect();
+        let bytes: Vec<_> = laid.iter().map(|l| painted(l, 5).0).collect();
+        let kind = |n: u64| if n % 8 == 0 { 0 } else if n % 2 == 0 { 1 } else { 2 };
+        let make = |n: u64, handle: u64| {
+            let (k, l) = (&kinds[kind(n)], &laid[kind(n)]);
+            let t = Tex::new(&card, k, l, 0);
+            let read = Read { bytes: &bytes[kind(n)], offset: 0, image: l, shift: 0 };
+            let upload = card.lay(&t, &read, &read.pieces((0, l.desc.mips)).0).expect("room").0;
+            (t.clone(), Job { handle, into: t, uploads: vec![upload], kept: None, since: Instant::now() })
+        };
+        for moving in [false, true] {
+            let (mut most, mut all, mut whole) = (Duration::ZERO, Duration::ZERO, Duration::ZERO);
+            const ROUNDS: u32 = 12;
+            for _ in 0..ROUNDS {
+                let mut old: Vec<Arc<Tex>> = Vec::new();
+                for n in 0..if moving { 1200 } else { 0 } {
+                    let (t, job) = make(n, n);
+                    card.send(job);
+                    old.push(t);
+                    if n % 200 == 199 {
+                        settle(&card, &mut worker);
+                    }
+                }
+                let burst: Vec<_> = (0..430).map(|n| make(n, 10_000 + n).1).collect();
+                let mut n = 0;
+                old.retain(|_| {
+                    n += 1;
+                    n % 4 == 0
+                });
+                card.short.store(moving, Relaxed);
+                lock(&card.moves).extend(old.iter().map(Arc::downgrade));
+                let began = Instant::now();
+                burst.into_iter().for_each(|j| card.send(j));
+                let waits = card.waits();
+                assert!(card.first(|h| h == 10_429));
+                let mut came = None;
+                while came.is_none() {
+                    worker.turn(&card, &mut |d| {
+                        if matches!(&d, Done::Filled(j) if j.handle == 10_429) {
+                            came = Some(began.elapsed());
+                        }
+                    });
+                    if came.is_none() {
+                        worker.wait(&card);
+                    }
+                }
+                drop(waits);
+                let came = came.expect("just seen");
+                (most, all) = (most.max(came), all + came);
+                settle(&card, &mut worker);
+                whole += began.elapsed();
+            }
+            let ms = |t: Duration| t.as_secs_f64() * 1000.0;
+            println!("while others move: {moving}: {:.1} ms on the whole, {:.1} at the most; all of it done after {:.1}; {}", ms(all / ROUNDS), ms(most), ms(whole / ROUNDS), card.line());
+        }
     }
 
     /// With no room left on the card textures go beside it, and come back when there is room; they are the same everywhere.
