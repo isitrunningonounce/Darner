@@ -62,6 +62,12 @@ fn the_reason_names_what_the_player_can_do() {
 }
 
 #[test]
+fn a_player_without_darner_s_file_is_told_what_to_do() {
+    assert!(missing(&[]).contains("nvngx_dlssnr.dll of 276162560 bytes belongs beside darner.exe"));
+    assert!(missing(&[(PathBuf::from("G").join(LIBRARY), 0)]).contains("has 0 bytes, Darner's DLSS 5 file has 276162560"));
+}
+
+#[test]
 fn only_the_file_of_the_right_size_counts_as_darner_s() {
     let at = std::env::temp_dir().join(format!("hustler-neural-{}", std::process::id()));
     std::fs::create_dir_all(&at).unwrap();
@@ -201,7 +207,7 @@ fn the_library_works_on_a_picture() {
     let &(ngx, able) = CORE.get().expect("the driver's part");
     let size = [1280, 720];
     // (Darner's file, past NGX: its whole path.)
-    let direct = std::env::var_os("HUSTLER_NR_DIRECT").map(|file| neural_direct::get(&gpu.device, Some(file.into())).expect("the library itself"));
+    let direct = std::env::var_os("HUSTLER_NR_DIRECT").map(|file| neural_direct::get(&gpu.device, Path::new(&file)).expect("the library itself"));
     let mut feature = Err(String::new());
     gpu.run(|l| feature = Feature::new(ngx, direct, l, size));
     let feature = feature.map_err(|said| why_not(able, ngx, &said)).expect("the model");
@@ -227,7 +233,7 @@ fn several_passes_work_on_one_picture() {
     let gpu = Gpu::get().expect("a card");
     println!("NGX: {:?}", super::super::dlss::prepare(&gpu.device, &folders()));
     let &(ngx, able) = CORE.get().expect("the driver's part");
-    let direct = std::env::var_os("HUSTLER_NR_DIRECT").map(|file| neural_direct::get(&gpu.device, Some(file.into())).expect("the library itself"));
+    let direct = std::env::var_os("HUSTLER_NR_DIRECT").map(|file| neural_direct::get(&gpu.device, Path::new(&file)).expect("the library itself"));
     let most = std::env::var("HUSTLER_NR_PASSES").ok().and_then(|n| n.parse().ok()).unwrap_or(MOST_PASSES as usize);
     let size = [2560, 1440];
     let picture = filled(&gpu, size, PROXY, |x, y| (x * 5 & 255) | (y * 3 & 255) << 8 | ((x / 64 + y / 64) % 2 * 200) << 16 | 0xff00_0000);
@@ -278,7 +284,7 @@ fn darner_s_file_holds_for_a_while() {
     println!("NGX: {:?}", super::super::dlss::prepare(&gpu.device, &folders()));
     let &(ngx, _) = CORE.get().expect("the driver's part");
     let file = std::env::var_os("HUSTLER_NR_DIRECT").expect("the file");
-    let direct = neural_direct::get(&gpu.device, Some(file.into())).expect("the library itself");
+    let direct = neural_direct::get(&gpu.device, Path::new(&file)).expect("the library itself");
     let of = |name: &str, or: u64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
     let (size, work, seconds) = ([2560u32, 1440], of("HUSTLER_NR_WORK", 1440) as u32, of("HUSTLER_NR_SECONDS", 120));
     let work = [work * 16 / 9, work];

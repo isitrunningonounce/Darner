@@ -468,12 +468,31 @@ fn darner_s(file: &Path) -> bool {
     std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.len() == neural_direct::SIZE)
 }
 
+/// Where players put it: beside `darner.exe`, which lies in the game's folder, or this program, which has one of its own there.
+fn homes() -> impl Iterator<Item = PathBuf> {
+    let program = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from));
+    [std::env::var_os("DARNER_GAME_DIR").map(PathBuf::from), program].into_iter().flatten()
+}
+
 /// It, wherever it is found.
 fn darners() -> Option<PathBuf> {
-    let program = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from));
-    // (`darner.exe`, which the player starts, lies in the game's folder; this program in one of its own there.)
-    let game = std::env::var_os("DARNER_GAME_DIR").map(PathBuf::from);
-    folders().into_iter().map(|folder| folder.join(LIBRARY)).find(|f| darner_s(f)).or_else(|| [game, program].into_iter().flatten().find_map(|at| beside(&at)))
+    folders().into_iter().map(|folder| folder.join(LIBRARY)).find(|f| darner_s(f)).or_else(|| homes().find_map(|at| beside(&at)))
+}
+
+/// What a player has to do who has no file of Darner's: `there` are those with its name where it would be, and their sizes. (A download that broke off
+/// leaves one of nothing.)
+fn missing(there: &[(PathBuf, u64)]) -> String {
+    let size = neural_direct::SIZE;
+    match there.first() {
+        Some((file, has)) => format!("{} has {has} bytes, Darner's DLSS 5 file has {size}: get it again and put it there", file.display()),
+        None => format!("Darner's DLSS 5 file is missing: {LIBRARY} of {size} bytes belongs beside darner.exe"),
+    }
+}
+
+/// Files that have its name and lie where it would, but are not it.
+fn others() -> Vec<(PathBuf, u64)> {
+    let named = homes().flat_map(|at| [at.join(LIBRARY), at.join("dlss5-compat").join(LIBRARY)]);
+    named.filter_map(|f| std::fs::metadata(&f).ok().filter(|m| m.is_file()).map(|m| (f, m.len()))).collect()
 }
 
 /// Why the library made nothing, as NGX and the folders have it; `said`: its answer.
@@ -624,7 +643,8 @@ impl Session {
             if !neural_direct::wanted() {
                 return Err(why_not(able, ngx, &said));
             }
-            let direct = neural_direct::get(device, darners()).and_then(|direct| Feature::new(ngx, Some(direct), list, key.work));
+            let Some(ours) = darners() else { return Err(format!("{} (NVIDIA's way: {})", missing(&others()), why_not(able, ngx, &said))) };
+            let direct = neural_direct::get(device, &ours).and_then(|direct| Feature::new(ngx, Some(direct), list, key.work));
             direct.map_err(|why| format!("{}; past NGX: {why}", why_not(able, ngx, &said)))
         })?);
         let direct = features[0].direct;

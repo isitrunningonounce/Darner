@@ -8,7 +8,7 @@
 //! ours (`forward/nvngx.rs`), which is in the program and is written beside it.
 use std::ffi::{CStr, c_void};
 use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 
 use windows::Win32::Graphics::Direct3D12::ID3D12Device;
@@ -65,9 +65,9 @@ pub(super) fn wanted() -> bool {
 }
 
 /// Loaded once, from `file`, or why not.
-pub(super) fn get(device: &ID3D12Device, file: Option<PathBuf>) -> Result<&'static Direct, String> {
+pub(super) fn get(device: &ID3D12Device, file: &Path) -> Result<&'static Direct, String> {
     static DIRECT: OnceLock<Result<Direct, String>> = OnceLock::new();
-    DIRECT.get_or_init(|| load(device, &file.ok_or("Darner's file is not there")?)).as_ref().map_err(Clone::clone)
+    DIRECT.get_or_init(|| load(device, file)).as_ref().map_err(Clone::clone)
 }
 
 fn load(device: &ID3D12Device, file: &Path) -> Result<Direct, String> {
