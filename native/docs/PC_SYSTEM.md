@@ -133,6 +133,8 @@ each ten seconds. Of a tour through the city (seven minutes):
 The game reaches the console's services through 161 small functions of its own. Each asked a helper for an object by two identifiers and
 called one of its methods. Eighty-odd are replaced at their first instruction by ours (`system/services.rs` has the table: where, how each
 begins, what stands in its place). So no object of the console's exists any more, and no library is looked for.
+Where another program's hook (a mod's, an overlay's) is at one of them already, ours goes over it, and the log says so. Only the photo service
+is left to whoever was there first.
 
 The helper itself is replaced by one that finds nothing. A function that is not in the table then answers "not implemented" (or no, or nothing),
 which the game handles everywhere, and the log says once who asked:

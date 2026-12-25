@@ -172,6 +172,28 @@ extern "system" fn not_here(_provider: usize, _interface: usize, out: *mut usize
 /// console's service finds nothing, which the game takes as "not here".
 const SPARED: [usize; 1] = [0x55D_E988];
 
+/// Whether a function begins with a jump to somewhere else: another program's hook (a mod's, an overlay's). None of the game's begins so.
+fn hooked(begins: &[u8]) -> bool {
+    matches!(begins, [0xE9, ..] | [0xFF, 0x25, ..] | [0x48, 0xB8, ..])
+}
+
+/// Ours in place of one of them, at `at`. Another program's hook that was there first goes, for ours needs nothing of what was there: then `true`.
+///
+/// # Safety
+/// As for [`install`].
+unsafe fn take(Service { rva, entry, ours }: &Service, at: usize) -> Result<bool, String> {
+    // SAFETY: the function's beginning, in mapped code.
+    let is = unsafe { std::slice::from_raw_parts(at as *const u8, 16) }.to_vec();
+    let theirs = is[..entry.len()] != **entry && hooked(&is) && !SPARED.contains(rva);
+    let begins = if theirs { &is[..entry.len()] } else { entry };
+    // SAFETY: a function of the build's, whose beginning is compared first; ours has its signature, and nothing of the game runs yet.
+    unsafe { darner_loader::replace(at, begins, *ours) }.map_err(|e| format!("the service at +{rva:x}: {e} (it begins {is:02x?})"))?;
+    if theirs {
+        tracing::warn!("the service at +{rva:x}: another program's hook was there first (it began {is:02x?}); ours is in its place");
+    }
+    Ok(theirs)
+}
+
 /// Before any code of the game's runs. An error stops the start: a part of them ours and a part not is no state to run in.
 ///
 /// # Safety
@@ -179,13 +201,10 @@ const SPARED: [usize; 1] = [0x55D_E988];
 pub(super) unsafe fn install(base: usize, of: Game) -> Result<(), String> {
     super::GAME.set(of).map_err(|_| "a second game in one process")?;
     let services = services();
-    for Service { rva, entry, ours } in &services {
-        // SAFETY: a function of the build's, whose beginning is compared first; ours has its signature, and nothing of the game runs yet.
-        if let Err(e) = unsafe { darner_loader::replace(base + rva, entry, *ours) } {
-            // SAFETY: the same function's beginning, in mapped code.
-            let is = unsafe { std::slice::from_raw_parts((base + rva) as *const u8, 16) };
-            let why = format!("the service at +{rva:x}: {e} (it begins {is:02x?})");
-            if !SPARED.contains(rva) {
+    for service in &services {
+        // SAFETY: by this function's contract.
+        if let Err(why) = unsafe { take(service, base + service.rva) } {
+            if !SPARED.contains(&service.rva) {
                 return Err(why);
             }
             tracing::warn!("{why}; the game goes without it: its own photos are not kept");
@@ -221,6 +240,41 @@ mod tests {
             let at = section.file_offset as usize + rva - section.rva as usize;
             assert_eq!(&file[at..at + entry.len()], entry, "+{rva:x}");
             assert!(matches!(file[at - 1], 0xCC | 0xC3), "+{rva:x} is no beginning");
+        }
+    }
+
+    /// A mod's hook, or an overlay's, at one of them does not keep the game from starting. Other code does: that is another build's.
+    #[test]
+    fn a_hook_that_was_there_first_goes() {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc};
+        extern "system" fn seven() -> u32 {
+            7
+        }
+        // SAFETY: a page of our own, which stays.
+        let page = unsafe { VirtualAlloc(std::ptr::null(), 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE) } as usize;
+        assert_ne!(page, 0);
+        let holds = |code: [u8; 16]| {
+            // SAFETY: the page has room for them, and nobody runs it now.
+            unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), page as *mut u8, code.len()) };
+        };
+        // SAFETY: the same page.
+        let is = || unsafe { std::slice::from_raw_parts(page as *const u8, 16) }.to_vec();
+        // SAFETY: no function of the game's, but one of ours that nobody runs meanwhile.
+        let take = |rva| unsafe { super::take(&Service { rva, entry: S70, ours: seven as *const () as usize }, page) };
+        // SAFETY: the function that is there once ours has its place.
+        let run: extern "system" fn() -> u32 = unsafe { std::mem::transmute(page) };
+
+        let hook = [0xE9, 0xFF, 0x18, 0xA0, 0xFA, 0x90, 0x90, 0x90, 0x90, 0x48, 0xC7, 0x40, 0xF0, 0xFE, 0xFF, 0xFF];
+        holds(hook);
+        assert_eq!((take(0x55D_E6FC), run()), (Ok(true), 7));
+        let mut own = hook;
+        own[..S70.len()].copy_from_slice(S70);
+        holds(own);
+        assert_eq!((take(0x55D_E6FC), run()), (Ok(false), 7));
+        for (rva, code) in [(0x55D_E6FC, [0x90; 16]), (SPARED[0], hook)] {
+            holds(code);
+            assert!(take(rva).is_err_and(|why| why.contains("it begins")));
+            assert_eq!(is(), code);
         }
     }
 
