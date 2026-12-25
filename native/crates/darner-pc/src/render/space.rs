@@ -1419,6 +1419,34 @@ impl Space {
         Ok(Mapped { va: unsafe { resource.GetGPUVirtualAddress() }, cpu, resource, bytes: count * GRANULE, short })
     }
 
+    /// The card's address and short address (0: none) of bytes that are already backed for good in memory shown in place or in the arena.
+    /// `None`: use the general backing, short and address lookups.
+    pub(crate) fn known_bytes(&self, address: u64, len: u64) -> Option<(u64, u64)> {
+        if len == 0 {
+            return None;
+        }
+        let end = address.checked_add(len)?;
+        if let Some(s) = self.shown(address) {
+            return (end <= s.to).then(|| (s.va + (address - s.from), 0));
+        }
+        let b = self.arena.get()?;
+        let offset = address.wrapping_sub(b.address);
+        if offset >= b.len || end.wrapping_sub(b.address) > b.len {
+            return None;
+        }
+        let va = self.window_at(address)?.va + address % STEP;
+        if address % 16 != 0 {
+            return Some((va, 0));
+        }
+        if end <= SHORT {
+            return Some((va, address));
+        }
+        if offset < b.named && b.short != 0 {
+            return Some((va, b.short + offset));
+        }
+        None
+    }
+
     /// An address below [`SHORT`] that means the same bytes: the address itself where it is one. `None`: they have none (the title's own
     /// memory shown in place has one address only, and the window over that shows nothing).
     pub(crate) fn short(&self, address: u64, len: u64) -> Option<u64> {
@@ -2120,6 +2148,13 @@ mod tests {
         assert!(gpu.read_buffer(window, at, bytes.len() as u64) == bytes, "the card read something else");
         assert!(space.in_arena(address) && space.in_arena(address + len - 1) && !space.in_arena(address + len) && !space.in_arena(address - 1));
         assert_eq!((space.title_address(cpu as u64 + 8_000_000), space.title_address(cpu as u64 + len)), (address + 8_000_000, cpu as u64 + len));
+        let inside = address + 256;
+        assert_eq!(space.known_bytes(inside, 64), Some((space.va(inside), space.short(inside, 64).expect("a short address"))));
+        assert_eq!(space.known_bytes(inside + 4, 64), Some((space.va(inside + 4), 0)));
+        let beyond = address + 8_000_000;
+        assert_eq!(space.known_bytes(beyond, 64), Some((space.va(beyond), space.short(beyond, 64).expect("a low address"))));
+        assert_eq!(space.known_bytes(SHORT + 4096, 64), None);
+        assert_eq!(space.known_bytes(0, 64), None);
         assert_eq!((space.title_address(address), space.pointer(address + 70_000)), (address, Some((cpu + 70_000) as *mut u8)));
         assert!(space.arena(address, len, len, len).is_err() && space.arena(address + 4, 100, 100, 100).is_err());
         // Over the seam to what the processor reads too: the card sees that part when the engine says so.
@@ -2417,6 +2452,9 @@ mod tests {
         let show = |address, len| space.show(address, len, Wants::Always("a test"));
         assert!(show(runs + (20 << 20) - 8, 100).is_err() && show(runs + (30 << 20), 4).is_err());
         assert!(show(runs + (24 << 20) + 64, 4096).expect("shown"));
+        let shown_at = runs + (24 << 20) + 64;
+        assert_eq!(space.known_bytes(shown_at, 4096), Some((space.va(shown_at), 0)));
+        assert_eq!(space.known_bytes(shown_at, 4096 + GRANULE), None);
         // A buffer with memory of the card in a piece, before the piece is opened: that comes to its place when the buffer has gone.
         let held = piece + 5 * GRANULE;
         space.hold(held, 100).expect("held");

@@ -371,6 +371,9 @@ pub(crate) struct Counts {
 /// The decoded outcome of [`Views::raw_view`]: a draw's own buffer view, or one the old path describes.
 pub(crate) enum RawView {
     Buffer(BufferView),
+    /// Definitely no raw bytes.
+    None,
+    /// Needs the legacy translation in [`Views::raw_bytes`].
     Other,
 }
 
@@ -1192,21 +1195,27 @@ impl Views {
     /// As [`Self::record`].
     pub(crate) unsafe fn raw_view(&self, record: u64) -> RawView {
         // SAFETY: the caller's.
-        let Some(says) = (unsafe { self.read(record) }) else { return RawView::Other };
+        let words = unsafe { get::<Words>(record as usize) };
+        self.raw_view_of(&words)
+    }
+
+    /// The same from the record's words, read once.
+    pub(crate) fn raw_view_of(&self, record: &Words) -> RawView {
+        let Some(says) = records::read(&self.shapes, record) else { return RawView::None };
         let (words, memory, unordered) = match says {
             Says::Shader { resource, desc } => match resource.what() {
                 Some(What::Buffer { address, bytes }) => (desc.unwrap_or_else(|| whole_buffer(bytes, false)), address, false),
-                _ => return RawView::Other,
+                _ => return RawView::None,
             },
             Says::Unordered { resource, desc } => match resource.what() {
                 Some(What::Buffer { address, bytes }) => (desc.unwrap_or_else(|| whole_buffer(bytes, true)), address, true),
-                _ => return RawView::Other,
+                _ => return RawView::None,
             },
             Says::Placed { unordered, resource, desc } if resource[0] == D3D12_RESOURCE_DIMENSION_BUFFER.0 as u32 => {
                 let address = self.space.title_address(u64::from(desc[10]) | u64::from(desc[11]) << 32);
                 (desc[..10].try_into().expect("ten"), address, unordered)
             }
-            _ => return RawView::Other,
+            _ => return RawView::None,
         };
         // (The old path translated Shader memory once more in `raw_bytes`: leave those to it.)
         if self.space.title_address(memory) != memory {
@@ -1214,7 +1223,7 @@ impl Views {
         }
         match decode::buffer(&words, unordered, memory) {
             Ok(v) => RawView::Buffer(v),
-            Err(_) => RawView::Other,
+            Err(_) => RawView::None,
         }
     }
 
@@ -1896,6 +1905,23 @@ mod tests {
     }
 
     /// The heaps, the views every signature has, and buffer views of every kind, with the debug layer's agreement.
+    #[test]
+    fn a_texture_record_is_definitely_no_raw_bytes() {
+        use crate::render::resources::tests::plain;
+        let Some(gpu) = Gpu::get() else { return };
+        let space = Arc::new(Space::new(&gpu.device).expect("space"));
+        let textures = Arc::new(Textures::new(&gpu.device).expect("textures"));
+        let tables = Arc::new(Mapped::new(&gpu.device, WORDS + 65536).expect("tables"));
+        let v = Views::new(&gpu.device, space, textures, tables, Files::new(&gpu.device).expect("the books")).expect("views");
+        let depth = [3, 0, 0, 0, 64, 0, 64, 1 | 1 << 16, 20, 1, 0, 0, 2, 0];
+        let words = [22, 4, 0x1688, 0, 0, 1, 0, 0, 0, 0];
+        let object = plain(depth, 0x5000_0000);
+        let record = records::of_object(false, Name::of(object), Some(&words), 60).expect("room");
+        let at = record.as_ptr() as u64;
+        // SAFETY: a record of the test's.
+        assert!(matches!(unsafe { v.raw_view(at) }, RawView::None));
+    }
+
     #[test]
     fn the_heap_holds_views_the_card_accepts() {
         let Some(gpu) = Gpu::get() else { return };
