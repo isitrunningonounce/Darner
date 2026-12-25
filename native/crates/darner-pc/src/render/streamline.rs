@@ -11,6 +11,7 @@ use std::ffi::{CStr, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::*};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::LUID;
 use windows::Win32::Graphics::Direct3D12::*;
@@ -95,7 +96,8 @@ fn stays_out(s: &Start) -> Option<&'static str> {
         (auto && s.card == Arch::Other, "this card is not known to have DLSS frame generation"),
         (auto && s.card == Arch::Ada && s.unlocker, "more than 2x on an RTX 40 does not work through Streamline"),
         (auto && s.warp, "Frame Warp is on, which goes with Streamline only where that is chosen by name"),
-        (auto && s.unfinished, "the last start with Streamline ended early. Choose Streamline by name to try it again"),
+        // (By name too: it would end the next start at the same place.)
+        (s.unfinished, "the last start with Streamline ended early. Pick Streamline here again to try it once more"),
     ]
     .into_iter()
     .find_map(|(is, why)| is.then_some(why))
@@ -127,7 +129,7 @@ fn folders() -> Vec<PathBuf> {
 
 // ---- Starts that ended early --------------------------------------------------------------------------------------------------------------
 
-/// So many starts one after the other that did not come to [`ENOUGH`] presents, and "auto" does without.
+/// So many starts one after the other that did not come to [`ENOUGH`] presents, and the next one does without.
 const EARLY: u32 = 2;
 /// The same for its first generated pictures. (Once is enough: whoever comes to them has waited for the world to load, and would again.)
 const EARLY_PICTURES: u32 = 1;
@@ -163,6 +165,16 @@ pub(crate) fn remembers_in(folder: &Path) {
 
 /// The player ends the game: however soon that is, nothing went wrong.
 pub(crate) fn ended_in_good_order() {
+    ended(phase() != OUT);
+}
+
+/// `there`: Streamline was in this start. A start without it says nothing of its pictures, and that they ended one before stays known.
+fn ended(there: bool) {
+    tries(|t| *t = if there { Tries::default() } else { Tries { starts: 0, ..*t } });
+}
+
+/// The player picks it anew in the menu: it gets another try.
+pub(crate) fn picked() {
     tries(|t| *t = Tries::default());
 }
 
@@ -259,6 +271,7 @@ pub(super) fn does() -> Option<String> {
         match () {
             () if state.on => format!("Frame generation: {}x, by Streamline", state.generated + 1),
             () if state.focus.held => "Frame generation (Streamline) rests while another window is in front".into(),
+            () if state.calm.waits() => "Frame generation (Streamline) begins when the world has settled".into(),
             () => "Frame generation (Streamline) waits for a frame of the world".into(),
         }
     })
@@ -639,6 +652,52 @@ impl Focus {
     }
 }
 
+/// The world's first seconds are for what a load leaves to do: programs, textures, the upscaler's own start, with frames of up to a second between.
+/// Streamline makes its things at its first picture, on a thread of its own, and a driver that breaks off there takes the game along; nobody misses
+/// generated pictures then. So the first one comes when the world has stood for [`CALM`]. Once in a start: after that it is there.
+#[derive(Default)]
+struct Calm {
+    /// The world's first frame, the last one, and the one since which there was no long one.
+    first: Option<Instant>,
+    last: Option<Instant>,
+    since: Option<Instant>,
+    over: bool,
+}
+
+const CALM: Duration = Duration::from_secs(3);
+/// A frame that breaks the calm (or a menu, a film or another window between two of the world's).
+const LONG: Duration = Duration::from_millis(250);
+/// It begins then, calm or not: some PCs always have long frames.
+const AT_LAST: Duration = Duration::from_secs(15);
+
+impl Calm {
+    /// For each frame of the world that could have pictures: whether they may begin.
+    fn stands(&mut self, now: Instant) -> bool {
+        if self.over {
+            return true;
+        }
+        let first = *self.first.get_or_insert(now);
+        if self.last.is_none_or(|last| now.duration_since(last) >= LONG) {
+            self.since = Some(now);
+        }
+        self.last = Some(now);
+        self.over = self.since.is_some_and(|since| now.duration_since(since) >= CALM) || now.duration_since(first) >= AT_LAST;
+        self.over
+    }
+
+    fn waits(&self) -> bool {
+        self.first.is_some() && !self.over
+    }
+}
+
+/// (A test's window has no load before it.)
+fn at_once() -> bool {
+    #[cfg(test)]
+    return tests::IN_FRONT.load(Relaxed);
+    #[cfg(not(test))]
+    false
+}
+
 fn in_foreground() -> bool {
     #[cfg(test)]
     if tests::IN_FRONT.load(Relaxed) {
@@ -669,6 +728,7 @@ struct Had {
 
 struct State {
     focus: Focus,
+    calm: Calm,
     on: bool,
     generated: u32,
     /// The most it says it makes on this card (nought: not asked yet), or took.
@@ -692,6 +752,7 @@ struct State {
 
 static STATE: Mutex<State> = Mutex::new(State {
     focus: Focus { held: false, returns: false },
+    calm: Calm { first: None, last: None, since: None, over: false },
     on: false,
     generated: 0,
     most: 0,
@@ -808,6 +869,13 @@ pub(super) fn before_present(shows: &Shows) {
         let _ = s.switch(f, 0, shows.size, off_for(wanted, rests, shows.inputs.is_some()));
         return;
     };
+    let waited = s.calm.waits();
+    if !at_once() && !s.calm.stands(Instant::now()) {
+        if !waited {
+            tracing::info!("Streamline: the world is there; its first pictures come when that has stood for {} s without long frames", CALM.as_secs());
+        }
+        return;
+    }
     let sizes = [inputs.said.render, inputs.said.vectors_size, shows.size];
     s.kept.push((inputs.copies.clone(), shows.plain.cloned(), shows.field.cloned()));
     let over = s.kept.len().saturating_sub(KEPT);

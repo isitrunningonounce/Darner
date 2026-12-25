@@ -1307,6 +1307,9 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
     if o.key == "engine" {
         super::base::engine::choose(value);
     }
+    if o.key == "fg_backend" && value == "streamline" {
+        crate::render::streamline::picked();
+    }
     if live_row(o.key) {
         set_live_row(s, o, to);
         tracing::info!("settings       menu: {} -> {}", o.key, name(o.values[to].1));
