@@ -151,6 +151,8 @@ fn paces(screen: Weak<Mutex<State>>, wake: Arc<Condvar>) {
             }
             Next::Show(frame, one) => {
                 if let Err(why) = s.put(&frame, one) {
+                    // (The engine's own thread hands its frames over to this one, and hears of no failure here.)
+                    ends_if_gone(&s.device, &format!("a generated frame: {why}"));
                     note(&mut s.whys, format!("a generated frame: {why}"));
                 }
                 continue;
@@ -333,6 +335,7 @@ impl State {
         generate::refused(g.refused == Some(made_for));
         let frame = Arc::new(Frame { pictures, made: self.air.n, canvas: of.canvas, bright: of.bright, over_bright: of.over.is_some_and(|o| o.2), panes: of.panes.to_vec() });
         if let Err(why) = done {
+            ends_if_gone(&self.device, &format!("a generated frame: {why}"));
             if field.is_some() {
                 // (It may be what DLSS does not take: the next goes without.)
                 self.warp.refuses(of.size);

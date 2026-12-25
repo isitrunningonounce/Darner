@@ -726,3 +726,34 @@ fn streamline_makes_pictures_and_leaves_the_window_to_ours() {
     assert!(own.1 > 0 || generate::wanted().is_err(), "ours makes them");
     assert!(own.2.is_empty() && said.is_empty(), "{:?} {}", own.2, said.join(" | "));
 }
+
+/// Whoever shows pictures ends the game when the card's device is gone, and only then. (In a process of its own, which ends by it, and on Windows' own
+/// software card.)
+#[test]
+fn the_game_ends_when_the_device_is_gone() {
+    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter, IDXGIFactory4};
+    const CHILD: &str = "DARNER_TEST_GONE";
+    if std::env::var_os(CHILD).is_none() {
+        let name = std::thread::current().name().unwrap().to_owned();
+        let ended = std::process::Command::new(std::env::current_exe().unwrap()).args([&name, "--exact", "--nocapture"]).env(CHILD, "1").output().unwrap();
+        let said = String::from_utf8_lossy(&ended.stdout);
+        assert!(said.contains("there: goes on") && !said.contains("gone: goes on"), "{said}");
+        assert_eq!(ended.status.code(), Some(0x887A_0005_u32 as i32), "{said}");
+        return;
+    }
+    let mut device: Option<ID3D12Device> = None;
+    // SAFETY: plain creations.
+    unsafe {
+        let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).unwrap();
+        let soft: IDXGIAdapter = factory.EnumWarpAdapter().unwrap();
+        D3D12CreateDevice(&soft, D3D_FEATURE_LEVEL_12_0, &mut device).unwrap();
+    }
+    let device = device.unwrap();
+    ends_if_gone(&device, "a test's failure");
+    println!("there: goes on");
+    // SAFETY: a device of this process alone, which has no other use for it.
+    unsafe { device.cast::<ID3D12Device5>().unwrap().RemoveDevice() };
+    ends_if_gone(&device, "a test's failure");
+    println!("gone: goes on");
+}
