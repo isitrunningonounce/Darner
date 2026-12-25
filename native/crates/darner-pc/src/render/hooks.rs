@@ -353,7 +353,13 @@ extern "system" fn before(first: usize, which: u32, second: usize, third: u64) {
         noted(p, first, second, third);
     }
     with(first.wrapping_sub(p.back), p.compute, p.name, |r| {
-        r.end();
+        // (2 and 4: the engine's list is closed for another one in the same segment, to sort its work by what it is for, or gets a word written that says
+        // how far the card came. Nobody waits for either, and an end of ours costs a barrier for everything, twice.)
+        if matches!(which, 2 | 4) {
+            r.goes_on(which == 2);
+        } else {
+            r.end();
+        }
         // SAFETY: a call of the engine's with a context this thread has.
         unsafe { r.barriers() };
         if p.goes == Goes::Ends {

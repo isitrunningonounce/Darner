@@ -592,6 +592,8 @@ pub(crate) struct Recorder {
     /// The engine's block of the context's queue.
     block: usize,
     compute_queue: bool,
+    /// The engine's list `open` was begun for is closed, but its segment goes on: so does ours, which runs in front of the next one.
+    loose: bool,
     open: Option<Open>,
     /// The engine's list that has ours run.
     token: usize,
@@ -679,6 +681,7 @@ impl Recorder {
             ctx,
             block: ctx + if compute_queue { engine::COMPUTE_BLOCK } else { engine::GRAPHICS_BLOCK },
             compute_queue,
+            loose: false,
             open: None,
             token: 0,
             number: 0,
@@ -788,7 +791,10 @@ impl Recorder {
         unsafe {
             let token = get::<usize>(list);
             if self.open.is_some() {
-                if token == self.token {
+                if self.loose && token != 0 {
+                    (self.loose, self.token) = (false, token);
+                }
+                if token == self.token || self.loose {
                     return true;
                 }
                 // (The engine closed its list without telling us: a way out we do not know.)
@@ -842,8 +848,15 @@ impl Recorder {
         true
     }
 
+    /// The engine does something with its own list that ours need not end for; `closes`: it begins another one in the same segment. (The lists of a
+    /// segment run one after the other, with nothing of others between.)
+    pub(super) fn goes_on(&mut self, closes: bool) {
+        self.loose |= closes && self.open.is_some();
+    }
+
     /// Our list ends here, if one is open: it runs in front of the engine's list it was begun for.
     pub(crate) fn end(&mut self) {
+        self.loose = false;
         let Some(mut open) = self.open.take() else { return };
         let r = self.shared();
         self.end_queries(&open.list);
