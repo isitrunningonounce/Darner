@@ -243,6 +243,10 @@ fn mirrored_light_is_as_bright_as_the_engine_makes_it() {
         assert!(mean > 1.0 && mean < 0.6 * plain, "{mean} of {plain}");
         assert!(bright(spots(8, 8)) < 32.0 && bright(spots(8, 8)) > bright(spots(9, 9)), "{} beside {}", bright(spots(8, 8)), bright(spots(9, 9)));
     }
+    // Scales that are numbers and whose product is none: all of it is the engine's.
+    fill(&gpu, &exposure, DXGI_FORMAT_R32_FLOAT, 4, |_, _| f32::MAX.to_bits());
+    let none = run(&|_, _| grey(2), at);
+    assert!((0..SIZE[1]).all(|y| (0..SIZE[0]).all(|x| none(x, y) == 7)));
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
 
@@ -386,7 +390,8 @@ fn glass_has_guides_of_its_own() {
         [first.to_le_bytes(), near.to_le_bytes()].concat()
     });
     fill(&gpu, &depth, DXGI_FORMAT_R32_TYPELESS, 4, |_, _| 0.01f32.to_bits());
-    fill(&gpu, &far, DXGI_FORMAT_R16G16_FLOAT, 4, |x, _| [0, 0x4900, 0x4900, 0xbc00, 0x4900][at(x) as usize]);
+    // (And what is no number, in the last rows.)
+    fill(&gpu, &far, DXGI_FORMAT_R16G16_FLOAT, 4, |x, y| if y >= 9 { 0x7e00 } else { [0, 0x4900, 0x4900, 0xbc00, 0x4900][at(x) as usize] });
     fill(&gpu, &whose, DXGI_FORMAT_R32_UINT, 4, |x, _| if at(x) == 4 { 0xa000_0000 } else { 0x8000_0000 });
     let guides = plain_guides(&gpu);
     let reflector = texture(&gpu.device, SIZE, glass::DEPTH).unwrap();
@@ -407,6 +412,7 @@ fn glass_has_guides_of_its_own() {
     assert!(m > 0.01 && m < 0.2 && c > 0.3 && c < 0.8, "{m} {c}");
     // Far away; and what the engine left out takes its neighbour's.
     assert_eq!([hits(9, 5)[0], hits(13, 5)[0], hits(16, 5)[0]], [10.0, 65504.0, 65504.0]);
+    assert_eq!(hits(9, 13), [0.0]);
     let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, (PITCH * SIZE[1]).into(), D3D12_RESOURCE_FLAG_NONE);
     gpu.copy_rows(&reflector, &buffer, glass::DEPTH, SIZE, PITCH, false);
     let rows = gpu.read_buffer(&buffer, 0, PITCH.into());
@@ -514,7 +520,8 @@ fn water_has_guides_of_its_own() {
     fill(&gpu, &surface, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |x, y| if at(x) == 0 { 0 } else { 8 << 24 | 0x800 << 12 | if y == 12 { 0xfff } else { 0x800 } });
     fill(&gpu, &deep, DXGI_FORMAT_R32_FLOAT, 4, |x, _| [0f32, 0.005, 0.02, 0.02, 0.02][at(x)].to_bits());
     fill(&gpu, &depth, DXGI_FORMAT_R32_TYPELESS, 4, |_, _| 0.01f32.to_bits());
-    fill(&gpu, &far, DXGI_FORMAT_R16G16_FLOAT, 4, |x, _| [0, 0x4900, 0x4900, 0xbc00, 0x4900][at(x)]);
+    // (And what is endless, in the last rows.)
+    fill(&gpu, &far, DXGI_FORMAT_R16G16_FLOAT, 4, |x, y| if y >= 9 { 0x7c00 } else { [0, 0x4900, 0x4900, 0xbc00, 0x4900][at(x)] });
     fill(&gpu, &whose, DXGI_FORMAT_R32_UINT, 4, |x, _| if at(x) == 4 { 0xa000_0000 } else { 0x8000_0000 });
     let guides = plain_guides(&gpu);
     gpu.run(|l| {
@@ -534,6 +541,7 @@ fn water_has_guides_of_its_own() {
     assert!(f[0] > 0.99 && f[1].abs() < 2e-3 && f[2].abs() < 2e-3, "{f:?}");
     assert!(m > 0.005 && m < 0.1 && colours(9, 5) == [1.0; 4], "{m}");
     assert_eq!([hits(9, 5)[0], hits(13, 5)[0], hits(16, 5)[0]], [10.0, 65504.0, 65504.0]);
+    assert_eq!(hits(9, 13), [0.0]);
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
 

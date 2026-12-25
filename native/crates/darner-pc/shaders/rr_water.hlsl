@@ -81,6 +81,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     int2 step = (hw == width && hh == height) ? int2(1, 1) : int2(2, 2);
     int2 center = (hw == width && hh == height) ? int2(id.xy) : int2(id.xy >> 1);
     float distance = water_hit_in[center].x;
+    // (What is no distance is looked for beside it, as where there was no ray.)
+    if (!isfinite(distance)) {
+        distance = 0.0;
+    }
     bool center_traced = has_owner != 0u
         ? (water_owner_in[center] != 0xffffffffu && (water_owner_in[center] & 0x20000000u) == 0u)
         : (distance != 0.0);
