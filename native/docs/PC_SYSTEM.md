@@ -45,7 +45,9 @@ Before it, `darner.exe` writes the monitor's size into the settings of a player 
 1. A game that begins anew waits for the one before it to be gone.
 2. The program says which original it was made from. Another build ends here.
 3. Folders: the game's, the player's (`<data>/7952987A/`: `saves`, `storage`, `temp`, `settings.ini`, `crashes.log`), and what can be made again
-   (`<cache>/`: `pipelines`, `dstorage`, `images`). What can be made again leaves the last 4 GiB of its disk alone: they are the saves'.
+   (`<cache>/`: `pipelines`, `dstorage`, `images`). In `crashes.log` a crash is written down in two steps: what and where it is first, then the
+   stack and what the registers point at, so a second fault meanwhile loses only the rest. A process has one filter for crashes nobody handled, and
+   a library that sets its own takes our place: it is taken back whenever the status lines are written, and the log names the library. What can be made again leaves the last 4 GiB of its disk alone: they are the saves'.
    (The process that only compiles pipelines goes no further than this: PC_RENDER.md, "Pipelines before play".)
 4. Nobody else plays with the same saves (`system/alone.rs`): two would write over each other's. A file in the player's folder is held open that nobody can
    open meanwhile. If another game has it, that one's window comes to the front and this one ends; if it is just about to end, it is waited for.

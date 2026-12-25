@@ -64,12 +64,23 @@ pub fn log_crash(text: &str) {
 
 fn append_to_log(text: &str) {
     let Some(file) = LOG.get() else { return };
+    begin_entry(file, text);
+    add_to_file(file, "\n");
+}
+
+/// An entry's time and process, and `text`. Whoever began it ends it with an
+/// empty line.
+fn begin_entry(file: &std::path::Path, text: &str) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
+    add_to_file(file, &format!("unix time {now}, process {}\n{text}", std::process::id()));
+}
+
+fn add_to_file(file: &std::path::Path, text: &str) {
     let opened = std::fs::OpenOptions::new().create(true).append(true).open(file);
     if let Ok(mut f) = opened {
-        let _ = write!(f, "unix time {now}, process {}\n{text}\n", std::process::id());
+        let _ = f.write_all(text.as_bytes());
     }
 }
 
@@ -125,18 +136,28 @@ pub fn before_a_crash_ends_it(last: fn(usize)) {
 /// without loading the title. Do not intercept handled exceptions or emulate
 /// any title instructions during offline shader compilation.
 pub fn report_unhandled_crashes() {
-    unsafe extern "system" fn filter(info: *const EXCEPTION_POINTERS) -> i32 {
-        // SAFETY: the system passes the exception being dispatched.
-        unsafe { report_unhandled(info) };
-        if let Some(last) = LAST.get() {
-            // SAFETY: as above.
-            last(unsafe { (*(*info).ContextRecord).Rip } as usize);
-        }
-        EXCEPTION_CONTINUE_SEARCH
-    }
     // SAFETY: the callback is valid until process exit and continues the
     // system's normal exception handling after reporting.
     unsafe { SetUnhandledExceptionFilter(Some(filter)) };
+}
+
+unsafe extern "system" fn filter(info: *const EXCEPTION_POINTERS) -> i32 {
+    // SAFETY: the system passes the exception being dispatched.
+    unsafe { report_unhandled(info) };
+    if let Some(last) = LAST.get() {
+        // SAFETY: as above.
+        last(unsafe { (*(*info).ContextRecord).Rip } as usize);
+    }
+    EXCEPTION_CONTINUE_SEARCH
+}
+
+/// A process has one such filter, and whoever sets one takes the place of the
+/// one before: a library that catches crashes for itself leaves nothing of
+/// them in our log. Takes the place back, and says whose filter was there.
+pub fn take_back_the_reports() -> Option<String> {
+    // SAFETY: as in `report_unhandled_crashes`.
+    let there = unsafe { SetUnhandledExceptionFilter(Some(filter)) }.map_or(0, |f| f as usize);
+    (there != filter as *const () as usize).then(|| if there == 0 { "nobody".to_owned() } else { locate(there) })
 }
 
 /// Installs the handlers; call once before running title code.
@@ -459,9 +480,16 @@ pub(crate) unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i
     if unsafe { emulate_amd_only(info) } {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
     }
-    if FATAL.contains(&fault.ExceptionCode) {
+    // (The thread that reports one: a fault in the middle of that is the
+    // report's own, which would begin another, and that the next, until the
+    // stack is used up.)
+    static REPORTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    // SAFETY: a plain question.
+    let thread = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
+    if FATAL.contains(&fault.ExceptionCode) && REPORTS.swap(thread, std::sync::atomic::Ordering::Relaxed) != thread {
         // SAFETY: as above.
         unsafe { report("first-chance exception", info, false) };
+        REPORTS.store(0, std::sync::atomic::Ordering::Relaxed);
     }
     EXCEPTION_CONTINUE_SEARCH
 }
@@ -664,6 +692,15 @@ fn report_tls(array: usize, index: u32, mut line: impl FnMut(String)) {
 /// # Safety
 /// See [`report_unhandled`].
 unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
+    // SAFETY: forwarded from the caller.
+    unsafe { report_in(what, info, LOG.get().filter(|_| to_file).map(|file| file.as_path()), to_file, unwind) };
+}
+
+/// [`report`], appended to `file`, with the frames `unwind` finds.
+///
+/// # Safety
+/// `info` comes from the system, for an exception being dispatched.
+unsafe fn report_in(what: &str, info: *const EXCEPTION_POINTERS, file: Option<&std::path::Path>, all: bool, unwind: impl Fn(CONTEXT) -> Vec<u64>) {
     // SAFETY: the system passes valid exception pointers.
     let (record, context) = unsafe { (&*(*info).ExceptionRecord, &*(*info).ContextRecord) };
     let code = record.ExceptionCode;
@@ -716,6 +753,14 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
         context.R14,
         context.R15
     ));
+    // On disk before the stack of a crashed thread is walked and what it
+    // worked on is read: a fault of our own while that is done ends the
+    // process, and this much is known by then.
+    if let Some(file) = file {
+        begin_entry(file, &text);
+        text.clear();
+    }
+    let mut line = |l: String| report_line(&mut stderr, &mut text, &l);
     for (i, pc) in unwind(*context).into_iter().enumerate() {
         line(format!("  #{i:<2} {}", locate(pc as usize)));
     }
@@ -725,14 +770,16 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
         unsafe { std::arch::asm!("mov {}, gs:[0x58]", out(reg) array, options(nostack, readonly, preserves_flags)) };
         report_tls(array, index, &mut line);
     }
-    if to_file {
+    if all {
         for l in memory_around(context) {
             line(l);
         }
         let said = title_output();
         text.push_str(&said);
         let _ = stderr.write_all(said.as_bytes());
-        append_to_log(&text);
+    }
+    if let Some(file) = file {
+        add_to_file(file, &format!("{text}\n"));
     }
 }
 
@@ -1286,6 +1333,53 @@ mod report_tests {
                 "  title said: finished\n",
             )
         );
+    }
+
+    #[test]
+    fn a_crash_is_on_disk_before_its_stack_is_walked() {
+        let file = std::env::temp_dir().join(format!("darner-crash-entry-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        // SAFETY: records of zeros are some.
+        let (mut record, mut context): (windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_RECORD, Aligned16) = unsafe { std::mem::zeroed() };
+        (record.ExceptionCode, record.ExceptionInformation[1], context.0.R14) = (EXCEPTION_ACCESS_VIOLATION, 0x248, 0xabcd);
+        let info = EXCEPTION_POINTERS { ExceptionRecord: &mut record, ContextRecord: &mut context.0 };
+        let first = std::cell::RefCell::new(String::new());
+        let walk = |_: CONTEXT| {
+            *first.borrow_mut() = std::fs::read_to_string(&file).unwrap();
+            vec![0x10, 0x20]
+        };
+        // SAFETY: the pointers above, which outlive the calls.
+        unsafe {
+            report_in("unhandled exception", &info, Some(&file), true, walk);
+            report_in("unhandled exception", &info, Some(&file), true, |_| Vec::new());
+            // What another handler may still take is not written there.
+            report_in("first-chance exception", &info, None, false, |_| Vec::new());
+        }
+        let first = first.into_inner();
+        assert!(first.starts_with("unix time ") && first.contains(&format!(", process {}\nlarp: unhandled exception 0xc0000005 at 0x0 (read 0x248: ", std::process::id())), "{first}");
+        assert!(first.contains(" r14 0xabcd ") && first.ends_with('\n') && !first.contains("  #0"), "{first}");
+        let all = std::fs::read_to_string(&file).unwrap();
+        assert!(all.starts_with(&first) && all[first.len()..].starts_with("  #0  0x10\n  #1  0x20\n"), "{all}");
+        // (An empty line between two of them, as readers of the file expect.)
+        assert_eq!((all.matches("unix time ").count(), all.matches("\n\nunix time ").count(), all.ends_with("\n\n")), (2, 1, true), "{all}");
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn the_place_of_who_reports_crashes_is_taken_back() {
+        unsafe extern "system" fn theirs(_: *const EXCEPTION_POINTERS) -> i32 {
+            EXCEPTION_CONTINUE_SEARCH
+        }
+        // SAFETY: filters that stay valid; the one from before is put back.
+        let before = unsafe { SetUnhandledExceptionFilter(Some(theirs)) };
+        let exe = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+        assert!(take_back_the_reports().is_some_and(|who| who.starts_with(&format!("{exe}+0x"))));
+        assert_eq!(take_back_the_reports(), None);
+        // SAFETY: as above.
+        unsafe { SetUnhandledExceptionFilter(None) };
+        assert_eq!(take_back_the_reports().as_deref(), Some("nobody"));
+        // SAFETY: as above.
+        unsafe { SetUnhandledExceptionFilter(before) };
     }
 
     #[test]

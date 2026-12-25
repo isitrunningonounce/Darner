@@ -1053,6 +1053,10 @@ impl State {
             let who: Vec<_> = c.who().iter().map(|(by, n, bytes)| format!("+{by:#x} {n}x {} KiB", bytes >> 10)).collect();
             tracing::info!("PC renderer: who said it is done with memory since the last line: {}", who.join(", "));
         }
+        // (Libraries of drivers and overlays load long after the start.)
+        if let Some(who) = darner_loader::take_back_the_reports() {
+            tracing::info!("crashes were reported to {who}: they are written to crashes.log again");
+        }
         let panics = self.panics.load(Relaxed);
         tracing::info!("PC renderer: {}; {contexts} contexts, {panics} panics; {}", self.frame_end.line(), r.ends.line());
     }
