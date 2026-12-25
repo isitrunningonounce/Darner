@@ -853,7 +853,7 @@
         "look.start.stats_see.label": "PRZEZROCZYSTOŚĆ",
         "look.start.stats_specs.about": "CPU I JEGO OBECNE TAKTOWANIE, RAM I JEGO SZYBKOŚĆ, GPU I JEGO PAMIĘĆ WIDEO.",
         "look.start.stats_specs.label": "DANE PC (CPU, RAM, GPU)",
-        "look.start.stream_budget.about": "Pamięć, do której gra strumieniuje tekstury i geometrię, zamiast wartości z konsoli: zmniejsz ją dla karty z mniejszą ilością pamięci.",
+        "look.start.stream_budget.about": "Pamięć, do której gra strumieniuje tekstury i geometrię, zamiast wartości z konsoli. Przy 8 GB pamięci karty lub mniej zostaw domyślne albo zmniejsz: wysoka liczba zapełnia kartę.",
         "look.start.stream_budget.label": "Budżet strumieniowania",
         "look.start.stretch.about": "Wypełnia obrazem całe okno zamiast zachowywać proporcje z czarnymi pasami.",
         "look.start.stretch.label": "Rozciągnij do okna",

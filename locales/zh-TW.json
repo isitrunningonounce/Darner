@@ -856,7 +856,7 @@
         "look.start.stats_see.label": "透明度",
         "look.start.stats_specs.about": "CPU 與目前時脈、RAM 與速度、GPU 與顯示記憶體。",
         "look.start.stats_specs.label": "電腦規格（CPU、RAM、GPU）",
-        "look.start.stream_budget.about": "遊戲串流材質與幾何所用的記憶體（取代主機的）：記憶體較小的顯示卡可調低。",
+        "look.start.stream_budget.about": "遊戲串流材質與幾何所用的記憶體（取代主機的）。顯示記憶體為 8 GB 或更少時，請保持「預設」或調低：數值過高會占滿顯示記憶體。",
         "look.start.stream_budget.label": "串流預算",
         "look.start.stretch.about": "用畫面填滿整個視窗，而不是加黑邊保持比例。",
         "look.start.stretch.label": "拉伸至視窗",

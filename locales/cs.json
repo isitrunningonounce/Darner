@@ -853,7 +853,7 @@
         "look.start.stats_see.label": "PRŮHLEDNOST",
         "look.start.stats_specs.about": "CPU A JEHO AKTUÁLNÍ TAKT, RAM A JEJÍ RYCHLOST, GPU A JEJÍ VIDEOPAMĚŤ. PROJEVÍ SE IHNED.",
         "look.start.stats_specs.label": "Hardware počítače",
-        "look.start.stream_budget.about": "Množství paměti pro průběžně načítané textury a geometrii namísto limitu konzole. Pro karty s menší pamětí hodnotu snižte.",
+        "look.start.stream_budget.about": "Množství paměti pro průběžně načítané textury a geometrii namísto limitu konzole. S 8 GB paměti karty nebo méně nechte výchozí, nebo hodnotu snižte: vysoké číslo kartu zaplní.",
         "look.start.stream_budget.label": "Limit paměti pro načítání",
         "look.start.stretch.about": "Roztáhne obraz na celé okno. Při odlišném poměru stran se nepřidají černé pruhy.",
         "look.start.stretch.label": "Roztáhnout na celé okno",

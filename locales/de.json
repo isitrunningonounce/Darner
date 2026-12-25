@@ -857,7 +857,7 @@
         "look.start.stats_see.label": "DURCHSICHTIG",
         "look.start.stats_specs.about": "DIE CPU UND IHR AKTUELLER TAKT, DER RAM UND SEINE GESCHWINDIGKEIT, DIE GPU UND IHR GRAFIKSPEICHER.",
         "look.start.stats_specs.label": "PC-DATEN (CPU, RAM, GPU)",
-        "look.start.stream_budget.about": "Speicher für gestreamte Texturen und Geometrie statt dem der Konsole: für Karten mit weniger Speicher senken.",
+        "look.start.stream_budget.about": "Speicher für gestreamte Texturen und Geometrie statt dem der Konsole. Mit 8 GB Videospeicher oder weniger auf Standard lassen oder senken: Eine hohe Zahl füllt die Karte.",
         "look.start.stream_budget.label": "Streaming-Budget",
         "look.start.stretch.about": "Füllt das ganze Fenster mit dem Bild, statt das Seitenverhältnis mit Balken zu halten.",
         "look.start.stretch.label": "An Fenster strecken",

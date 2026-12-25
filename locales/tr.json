@@ -854,7 +854,7 @@
         "look.start.stats_see.label": "SAYDAMLIK",
         "look.start.stats_specs.about": "CPU VE ŞU ANKİ HIZI, RAM VE HIZI, GPU VE VİDEO BELLEĞİ.",
         "look.start.stats_specs.label": "PC ÖZELLİKLERİ (CPU, RAM, GPU)",
-        "look.start.stream_budget.about": "Oyunun doku ve geometri akıttığı bellek, konsolunki yerine: daha az belleği olan kartlarda düşürün.",
+        "look.start.stream_budget.about": "Oyunun doku ve geometri akıttığı bellek, konsolunki yerine. 8 GB veya daha az görüntü belleğinde varsayılan olarak bırakın ya da düşürün: yüksek bir sayı kartı doldurur.",
         "look.start.stream_budget.label": "Akış bütçesi",
         "look.start.stretch.about": "Oranını şeritlerle korumak yerine tüm pencereyi görüntüyle doldurur.",
         "look.start.stretch.label": "Pencereye uzat",

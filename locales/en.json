@@ -890,7 +890,7 @@
         "look.start.stats_see.label": "SEE-THROUGH",
         "look.start.stats_specs.about": "THE CPU AND ITS CLOCK NOW, THE RAM AND ITS SPEED, THE GPU AND ITS VIDEO MEMORY. CHANGES AT ONCE.",
         "look.start.stats_specs.label": "PC SPECS (CPU, RAM, GPU)",
-        "look.start.stream_budget.about": "Memory the game streams textures and geometry into, in place of the console’s: lower it for a card with less memory.",
+        "look.start.stream_budget.about": "Memory the game streams textures and geometry into, in place of the console’s. With 8 GB of video memory or less, leave it at default or lower it: a high number fills the card.",
         "look.start.stream_budget.label": "Streaming budget",
         "look.start.stretch.about": "Fills the whole window with the picture instead of keeping its shape with bars.",
         "look.start.stretch.label": "Stretch to the window",

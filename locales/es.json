@@ -855,7 +855,7 @@
         "look.start.stats_see.label": "TRANSPARENCIA",
         "look.start.stats_specs.about": "LA CPU Y SU FRECUENCIA ACTUAL, LA RAM Y SU VELOCIDAD, LA GPU Y SU MEMORIA DE VÍDEO.",
         "look.start.stats_specs.label": "DATOS DEL PC (CPU, RAM, GPU)",
-        "look.start.stream_budget.about": "Memoria en la que el juego carga texturas y geometría, en lugar de la de la consola: bájala en tarjetas con menos memoria.",
+        "look.start.stream_budget.about": "Memoria en la que el juego carga texturas y geometría, en lugar de la de la consola. Con 8 GB de memoria de vídeo o menos, déjala en Por defecto o bájala: un número alto llena la tarjeta.",
         "look.start.stream_budget.label": "Presupuesto de streaming",
         "look.start.stretch.about": "Llena toda la ventana con la imagen en lugar de mantener su proporción con bandas.",
         "look.start.stretch.label": "Estirar a la ventana",
