@@ -14,7 +14,7 @@
 use super::desc::Stage;
 
 /// Compute programs by hash, each in the forms a pack may have it in.
-const RENEWED: [(u64, &[&[u8]]); 8] = [
+static RENEWED: [(u64, &[&[u8]]); 8] = [
     (0x002e_93a6_cc2a_a355, &[include_bytes!("../../shaders/programs/002e93a6cc2aa355.dxil")]),
     (0x07c9_3bfb_77fe_cebb, &[include_bytes!("../../shaders/programs/07c93bfb77fecebb.dxil")]),
     (0x0e64_f14f_ae06_0d04, &[include_bytes!("../../shaders/programs/0e64f14fae060d04.dxil")]),
