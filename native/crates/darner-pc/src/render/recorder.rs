@@ -466,6 +466,16 @@ pub(crate) enum Work {
     Indirect { kind: usize, address: u64 },
 }
 
+/// The pixel program that draws the lit windows of buildings far away.
+const FAR_WINDOWS: u64 = 0xa09d_cf11_2c93_45a7;
+
+/// Whether a draw waits for what dispatches wrote although the engine does not say so. One dispatch writes which windows far away are to be seen,
+/// and how many, right before the draw whose arguments and shaders read both; the engine's own barriers do not cover that (windows stay white or
+/// flash at night). Found by BUZZARDGTA, the wait by Obuk0: VODKA 0.9.0 (`larp-gpu`, #4360), GPL-3.0-or-later.
+fn waits_for_windows(pixel: Option<u64>, work: Work) -> bool {
+    pixel == Some(FAR_WINDOWS) && matches!(work, Work::Indirect { .. })
+}
+
 /// Where a table's entry leads.
 #[derive(Clone, Copy, Debug)]
 struct Cell {
@@ -1063,6 +1073,9 @@ impl Recorder {
                 r.counts.left_out.fetch_add(1, Relaxed);
                 self.write_down(Pipe::Graphics, "LEFT OUT (arguments)", None, None, None);
                 return;
+            }
+            if waits_for_windows(self.hashes()[2], work) {
+                self.tracker.memory();
             }
             self.tracker.emit(&list);
             let counted = if listing::on() { listing::count(&list) } else { None };
