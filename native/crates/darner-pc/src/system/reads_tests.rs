@@ -204,6 +204,25 @@ fn a_read_that_fails_ends_too() {
     assert!(out.iter().all(|&byte| byte == 0));
 }
 
+/// The player hears of a damaged archive, once, and by the name it has in the game's folder.
+#[test]
+fn a_damaged_archive_is_told_of_once() {
+    threads();
+    let folder = Folder::new("damaged");
+    let mut all = stream(&bytes(5000, 15));
+    let good = folder.file("good.rpf", &all).file();
+    let mut out = vec![1; 5000];
+    assert!(now(vec![read_from(Source::File(good, 0), all.len(), Packing::Stream, &mut out)]));
+    assert!(tell_of(&good.name), "nobody was told of one that is as it should be");
+    all[2000] ^= 0x40;
+    let (damaged, short) = (folder.file("damaged.rpf", &all).file(), folder.file("short.rpf", &all[..1000]).file());
+    assert!(!now(vec![read_from(Source::File(damaged, 0), all.len(), Packing::Stream, &mut out)]));
+    assert!(!now(vec![read_from(Source::File(short, 0), all.len(), Packing::Stream, &mut out)]));
+    assert!(!tell_of(&damaged.name) && !tell_of(&short.name), "both were told of when they were read");
+    assert!(tell_of("g:\\pack\\a.rpf") && !tell_of("g:\\pack\\a.rpf") && !tell_of("pack\\a.rpf"));
+    assert!(!tell_of("g:\\a.bin"));
+}
+
 /// What cannot be read for a moment is read a moment later.
 #[test]
 fn a_file_that_is_out_of_reach_for_a_moment_is_read_all_the_same() {

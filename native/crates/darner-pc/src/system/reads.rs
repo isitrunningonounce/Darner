@@ -5,6 +5,7 @@
 //! else ([`Lanes`]).
 
 use std::collections::{BTreeMap, VecDeque};
+use std::io::ErrorKind;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
@@ -439,7 +440,7 @@ impl Reads {
         }
         // SAFETY: the place is the engine's for this read, or the renderer's, which has as many bytes; nobody else touches it until it has landed.
         let out = unsafe { std::slice::from_raw_parts_mut(read.to as *mut u8, read.bytes as usize) };
-        let mut why = String::new();
+        let (mut why, mut damaged) = (String::new(), true);
         // (Damaged bytes are read once more.)
         for from in [had.map(|had| Source::Memory(had.as_ptr() as usize)).unwrap_or(read.from), read.from] {
             let done = self.unpacked(&Read { from, ..*read }, out, room);
@@ -453,12 +454,15 @@ impl Reads {
                 }
                 Err(Wrong::Damaged(wrong)) => why = wrong,
                 Err(Wrong::Gone(wrong)) => {
-                    why = wrong;
+                    (why, damaged) = (wrong, false);
                     break;
                 }
             }
         }
         said(read, &why);
+        if let (true, Source::File(file, _)) = (damaged, read.from) {
+            tell_of(&file.name);
+        }
         out.fill(0);
         false
     }
@@ -527,7 +531,10 @@ impl Reads {
         match read.from {
             Source::File(file, at) => {
                 let began = Instant::now();
-                file.read(at, out).map_err(|e| Wrong::Gone(e.to_string()))?;
+                file.read(at, out).map_err(|e| match e.kind() {
+                    ErrorKind::UnexpectedEof => Wrong::Damaged(format!("the file ends before that: {e}")),
+                    _ => Wrong::Gone(e.to_string()),
+                })?;
                 self.counts.reading.fetch_add(began.elapsed().as_micros() as u64, Relaxed);
             }
             // SAFETY: the engine's memory, which has as many bytes until the read has landed, or what `do_it` was given.
@@ -547,6 +554,22 @@ fn said(read: &Read, why: &str) {
         };
         tracing::error!("files: {} bytes of {from} ({:?}, {} unpacked) cannot be read: {why}", read.stored, read.packing, read.bytes);
     }
+}
+
+/// A file of the game's is damaged on the player's drive. The engine may wait for what was in it for good, with a black picture and no word: so the
+/// player is told which one it is, once for each. (Only of the game's archives: what else it reads it can do without, or makes itself.) Whether it was
+/// told now.
+fn tell_of(name: &str) -> bool {
+    static TOLD: Mutex<Vec<Box<str>>> = Mutex::new(Vec::new());
+    let name = name.split_once(":\\").map_or(name, |(_, name)| name);
+    let mut told = lock(&TOLD);
+    if !name.ends_with(".rpf") || told.iter().any(|one| **one == *name) {
+        return false;
+    }
+    told.push(name.into());
+    drop(told);
+    crate::panels::lasting_notice(format!("Damaged game file: {name}"), "The game may hang until an undamaged copy is in its place.");
+    true
 }
 
 fn reads() -> &'static Reads {
