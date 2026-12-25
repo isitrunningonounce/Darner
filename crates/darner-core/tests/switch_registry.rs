@@ -41,9 +41,13 @@ const BUILT: &[&str] = &["DARNER_HUD_SIDE"];
 const BUILT_PATTERNS: &[(&str, &str)] =
     &[("crates/darner-gpu/src/overlay/panels.rs", "format!(\"DARNER_{}\", key.to_ascii_uppercase())")];
 
-/// Documented names that are read nowhere in `crates/` or `apps/` and are meant to be. Empty
-/// today; a name goes here only with its reason (for example "read by a launcher script only").
-const DOCUMENTED_NOT_IN_SOURCE: &[(&str, &str)] = &[];
+/// Documented names that are read nowhere in `crates/` or `apps/` and are meant to be. A name
+/// goes here only with its reason (for example "read by a launcher script only").
+const DOCUMENTED_NOT_IN_SOURCE: &[(&str, &str)] = &[
+    ("DARNER_DS_SPEAKER", "read by the native program alone (`native/crates/darner-input`)"),
+    ("DARNER_DS_SPEAKER_VOLUME", "read by the native program alone (`native/crates/darner-input`)"),
+    ("DARNER_PC_CONTROLS", "read by the native program alone (`native/crates/darner-input`)"),
+];
 
 /// Names the non-test code reads that have no row in the doc yet. **May only shrink.** To remove
 /// a name, write its row in `docs/environment-variables.md` from what its reader does.
