@@ -981,6 +981,7 @@ extern "system" fn frame_ends() -> u64 {
         });
         s.r.frame();
         super::frames::ends(s.r.counts.draws.load(Relaxed));
+        super::lead::ended();
         s.r.views.settle();
         // SAFETY: the engine's image, with its pool, and records it gave back.
         unsafe {
@@ -1040,7 +1041,7 @@ impl State {
             tracing::info!("PC renderer: {}", self.stock.line());
             tracing::info!("PC renderer: {}", self.turns.line());
         }
-        for line in [crate::system::line(), crate::system::others(), crate::engine::order::line(), super::reflex::line(), super::tick::line(), super::warp::line(), super::streamline::line()].into_iter().flatten().chain(crate::engine::jobs::lines()) {
+        for line in [crate::system::line(), crate::system::others(), crate::engine::order::line(), super::reflex::line(), super::lead::line(), super::tick::line(), super::warp::line(), super::streamline::line()].into_iter().flatten().chain(crate::engine::jobs::lines()) {
             tracing::info!("{line}");
         }
         if let Some(clock) = clock::running() {

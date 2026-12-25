@@ -371,6 +371,7 @@ impl State {
     fn turn(&mut self, frame: Arc<Frame>, each: u32) {
         // (Reflex counts the engine's frames: this is where one is handed over.)
         let marked = reflex::present_begin();
+        super::super::lead::whole(marked);
         let made = frame.made;
         self.generated.pace.plan(frame, each, made);
         reflex::present_end(marked);

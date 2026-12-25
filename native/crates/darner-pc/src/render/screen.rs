@@ -394,6 +394,7 @@ impl State {
         if through && let Err(why) = &done {
             streamline::retire(why.clone());
         }
+        super::lead::whole(marked);
         done?;
         let between = if through { streamline::after_present() } else { 0 };
         (0..between).for_each(|_| frames::given(true));
@@ -426,6 +427,7 @@ impl State {
         self.sheets.iter_mut().for_each(|s| s.until = 0);
         self.generated.anew();
         self.front = if wanted { Some(Front::new(&self.device)?) } else { None };
+        reflex::generates(wanted);
         Ok(())
     }
 }
