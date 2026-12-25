@@ -1927,7 +1927,7 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         }
         Item::Start(i) => {
             if super::extra::current(s, i) != to {
-                super::extra::set(s, i, to);
+                super::extra::pick(s, i, to);
                 let o = &super::extra::STARTS[i];
                 super::picture::after_set(o.key, o.values[to].0);
             }
@@ -2703,7 +2703,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 let default = if super::extra::STARTS[i].key == "vehicle_auto_center"
                     && mouse::profile() == mouse::Profile::Darner { 2 } else { 0 };
                 let to = if act & RESET != 0 { default } else if back { (now + n - 1) % n } else { (now + 1) % n };
-                super::extra::set(s, i, to);
+                super::extra::pick(s, i, to);
                 let o = &super::extra::STARTS[i];
                 super::picture::after_set(o.key, o.values[to].0);
             }

@@ -1090,6 +1090,22 @@ pub(super) fn follows_controller(i: usize) -> bool {
     STARTS[i].first.is_some_and(|v| SET_BY_CONTROLLER.lock().unwrap_or_else(|e| e.into_inner()).contains(&v))
 }
 
+/// [`set`] by the player's own hand on the row: what does nothing without another option takes that one with it.
+pub(super) fn pick(s: &mut State, i: usize, to: usize) {
+    set(s, i, to);
+    let turns_on = |i: usize, to: usize| STARTS[i].values[to].0 == "1";
+    if STARTS[i].key == "rr_raw"
+        && turns_on(i, to)
+        && let Some(rr) = start("ray_reconstruction")
+        && !fixed(rr)
+        && !super::lighting::locked("ray_reconstruction")
+        && !turns_on(rr, current(s, rr))
+        && let Some(on) = STARTS[rr].values.iter().position(|v| v.0 == "1")
+    {
+        set(s, rr, on);
+    }
+}
+
 /// A start option set to its value `to` and kept.
 pub(super) fn set(s: &mut State, i: usize, to: usize) {
     let o = &STARTS[i];

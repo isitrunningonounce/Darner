@@ -108,6 +108,17 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     let before = extra::current(state().as_ref().unwrap(), row);
     extra::set(state().as_mut().unwrap(), row, 1 - before);
     assert_eq!(extra::current(state().as_ref().unwrap(), row), 1 - before);
+    // Raw reflections do nothing without Ray Reconstruction, so they take it with them; off, they leave it.
+    let [rr, raw] = ["ray_reconstruction", "rr_raw"].map(|key| extra::start(key).unwrap());
+    let both = || [rr, raw].map(|row| extra::current(state().as_ref().unwrap(), row));
+    assert_eq!(both(), [0, 0]);
+    extra::pick(state().as_mut().unwrap(), raw, 1);
+    assert_eq!(both(), [1, 1]);
+    assert!(kept().contains("ray_reconstruction = on") && kept().contains("rr_raw = on"), "{}", kept());
+    extra::pick(state().as_mut().unwrap(), raw, 0);
+    assert_eq!(both(), [1, 0]);
+    extra::pick(state().as_mut().unwrap(), rr, 0);
+    assert_eq!(both(), [0, 0]);
     for (page, row, why) in look::dim_rows(state().as_ref().unwrap()) {
         println!("dim: {page} / {row}: {why}");
     }
