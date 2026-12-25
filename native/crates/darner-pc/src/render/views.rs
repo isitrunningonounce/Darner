@@ -411,9 +411,6 @@ pub(crate) struct Views {
     frame: AtomicU64,
     /// [`Views::let_go_of`].
     went: AtomicU64,
-    /// Counts changes that can alter a cached run's result: a persistent slot's raw shift, or a wait becoming worth waiting.
-    /// (An ordinary view write or a texture arriving changes the descriptor in place, not the slot a run names.)
-    epoch: AtomicU64,
     pub(crate) blocks: Blocks,
     copies: Mutex<Copies>,
     /// The card's address of their memory, and the short one.
@@ -468,7 +465,6 @@ impl Views {
             old: Mutex::new(VecDeque::new()),
             frame: AtomicU64::new(0),
             went: AtomicU64::new(0),
-            epoch: AtomicU64::new(0),
             blocks: Blocks::new(u64::from((SLOTS - 1 - RING) / BLOCK)),
             copies_at: (copies.va, copies.short),
             copies: Mutex::new(Copies {
@@ -577,16 +573,12 @@ impl Views {
     /// What programs and the recorder are told of the slot beside its view: the card's address of its bytes, the word with their short
     /// address, and its entries in the shift and stride lists.
     fn says(&self, slot: u32, va: u64, short: u32, shift: u32, stride: u32) {
-        let at = slot as usize;
-        let next = (shift / 4) as u8;
-        if slot < TITLE && self.shift_of[at].load(Relaxed) != next {
-            self.epoch.fetch_add(1, Relaxed);
-        }
         self.shifts.put(slot, shift);
         self.strides.put(slot, stride);
+        let at = slot as usize;
         self.va_of[at].store(va, Relaxed);
         self.short_of[at].store(short, Relaxed);
-        self.shift_of[at].store(next, Release);
+        self.shift_of[at].store((shift / 4) as u8, Release);
         if slot < TITLE {
             self.tell(slot);
         }
@@ -1284,18 +1276,6 @@ impl Views {
         self.went.load(Relaxed)
     }
 
-    /// Changes when a persistent slot's shift changes or a slot becomes worth waiting for.
-    #[inline]
-    pub(crate) fn epoch(&self) -> u64 {
-        self.epoch.load(Acquire)
-    }
-
-    /// Changes whenever which slot a place names changes.
-    #[inline]
-    pub(crate) fn place_moves(&self) -> u64 {
-        self.places.moved()
-    }
-
     /// The number of the frame.
     pub(crate) fn now(&self) -> u64 {
         self.frame.load(Relaxed)
@@ -1452,11 +1432,7 @@ impl Views {
         let waits = &self.waits[slot as usize];
         let w = waits.load(Relaxed);
         let came = (w / CAME + 1) % COUNTED * CAME;
-        let next = came | if coming { COMING | WORTH | w & WRITTEN } else { 0 };
-        if next & WORTH != 0 && w & WORTH == 0 {
-            self.epoch.fetch_add(1, Relaxed);
-        }
-        waits.store(next, Release);
+        waits.store(came | if coming { COMING | WORTH | w & WRITTEN } else { 0 }, Release);
     }
 
     /// A view of a texture the title fills itself, in memory of its own.
@@ -1700,11 +1676,7 @@ impl Shows for Views {
     fn awaited(&self, slot: u32, turn: u32, now: &dyn Fn() -> bool) {
         let _making = self.places.making(slot);
         if self.there(slot, turn) && now() {
-            let waits = &self.waits[slot as usize];
-            if waits.load(Relaxed) & WORTH == 0 {
-                self.epoch.fetch_add(1, Relaxed);
-            }
-            waits.fetch_or(COMING | WORTH | WRITTEN, Release);
+            self.waits[slot as usize].fetch_or(COMING | WORTH | WRITTEN, Release);
         }
     }
 }

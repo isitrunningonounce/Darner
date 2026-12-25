@@ -30,8 +30,6 @@ pub(crate) struct Places {
     /// Whoever writes a view of its own for a place that may borrow, or its words, holds its lock. (Taken before the one above.)
     making: Box<[Mutex<()>]>,
     frame: AtomicU32,
-    /// Counts the changes of which slot a place names: a cached run of views must not outlive them.
-    moves: AtomicU64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -47,14 +45,7 @@ impl Places {
             lent: (0..SHARDS).map(|_| Mutex::default()).collect(),
             making: (0..SHARDS).map(|_| Mutex::default()).collect(),
             frame: AtomicU32::new(1),
-            moves: AtomicU64::new(0),
         }
-    }
-
-    /// How many times which slot a place names has changed.
-    #[inline]
-    pub(crate) fn moved(&self) -> u64 {
-        self.moves.load(Relaxed)
     }
 
     /// The slot with the view of `place`.
@@ -94,7 +85,6 @@ impl Places {
             }
             lent.entry(lender).or_default().push(place);
             let before = of.swap(lender + 1, Release);
-            self.moves.fetch_add(1, Relaxed);
             drop(lent);
             self.give_back(place, before);
         }
@@ -119,9 +109,6 @@ impl Places {
     /// `place` names its own slot from now on.
     pub(crate) fn own(&self, place: u32) {
         let before = self.of[place as usize].swap(0, Release);
-        if before != 0 {
-            self.moves.fetch_add(1, Relaxed);
-        }
         self.give_back(place, before);
     }
 
@@ -182,23 +169,6 @@ mod tests {
         p.own(5);
         assert!(p.written(1, 0).is_empty() && p.of(5) == 5);
         assert_eq!(p.borrow(5, 1, 0), None, "it has changed to nothing");
-    }
-
-    #[test]
-    fn moving_a_place_changes_the_generation() {
-        let p = Places::new(16);
-        let _ = p.written(0, 11);
-        let before = p.moved();
-        assert_eq!(p.borrow(5, 0, 11), Some(true));
-        assert_eq!(p.moved(), before + 1);
-        // The same lender again is not a move.
-        assert_eq!(p.borrow(5, 0, 11), Some(false));
-        assert_eq!(p.moved(), before + 1);
-        p.own(5);
-        assert_eq!(p.moved(), before + 2);
-        // Already its own: nothing moved.
-        p.own(5);
-        assert_eq!(p.moved(), before + 2);
     }
 
     /// Lenders that change, and places that copy from them: at the end everybody shows the words he holds.

@@ -595,10 +595,10 @@ fn reads(name: &str, flags: u32, code: Vec<u8>) -> bool {
     true
 }
 
-/// The same list binds root slot 0 to one table and then to another (both layouts keep their places and stamps): a cached run
-/// must not answer with the first table's views.
+/// The same program finds its two tables at each other's slots in the same list, though neither table is another one: what was put together
+/// for the first call must not answer for the second.
 #[test]
-fn a_changed_root_slot_does_not_reuse_a_cached_view_run() {
+fn tables_that_change_places_show_what_they_hold_now() {
     let Some(code) = compiled("cs_6_6", &format!("#define raw plain_raw\n{FINDS}{READS}")) else { return };
     let data = Data {
         stage: COMPUTE,
@@ -618,7 +618,7 @@ fn a_changed_root_slot_does_not_reuse_a_cached_view_run() {
         ..Data::default()
     };
     let object = Object { programs: vec![(5, 0xc0de)], parts: vec![] };
-    let Some(mut d) = Desk::new("root-slot-change", &[(0xc0de, 3, 0, data.written(), code)], &[object]) else { return };
+    let Some(mut d) = Desk::new("tables-change-places", &[(0xc0de, 3, 0, data.written(), code)], &[object]) else { return };
     persistent(&d);
     d.write(HIGH + 0x100, &[0, 70, 71, 72, 73]);
     d.write(HIGH + 0x200, &[0, 0, 80, 81, 82]);
@@ -663,7 +663,7 @@ fn a_changed_root_slot_does_not_reuse_a_cached_view_run() {
     // SAFETY: as above; a fresh list resolves the swapped mapping without any cached run.
     unsafe { d.rec.dispatch([1, 1, 1], None) };
     let fresh_list = d.results(18);
-    assert_eq!(same_list, fresh_list, "a cached run must not survive a root-slot table change");
+    assert_eq!(same_list, fresh_list, "a list goes on with what a new one would show");
     d.rec.segment();
     d.r.frame();
 }

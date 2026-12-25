@@ -221,7 +221,6 @@ counts! {
     /// Tables the engine has made itself, bound anew.
     ready,
     runs,
-    runs_kept,
     /// Those that lie in a row already, and those another draw of the frame had copied.
     runs_in_place,
     runs_again,
@@ -420,7 +419,7 @@ impl Renderer {
         whys.truncate(16);
         format!(
             "recorded: {} draws, {} dispatches ({} of both with arguments of the card's), {} clears ({} of a depth that is only tested: kept), {} copies in {} lists ({} with nothing in them); left out {} ({} of them because the engine has no pipeline for them yet) and {} by \
-             their quad mask; {} tables of {} words, {} ready ones ({} copied); {} runs of views copied, {} kept, {} in place, {} copied before in the frame; {} entries of ready tables written; {} constants copied for a list ({} KiB); pieces: at most {} a frame, {} too \
+             their quad mask; {} tables of {} words, {} ready ones ({} copied); {} runs of views copied, {} in place, {} copied before in the frame; {} entries of ready tables written; {} constants copied for a list ({} KiB); pieces: at most {} a frame, {} too \
              many; {whys:?}",
             n(&c.draws),
             n(&c.dispatches),
@@ -438,7 +437,6 @@ impl Renderer {
             n(&c.ready),
             n(&c.ready_copied),
             n(&c.runs),
-            n(&c.runs_kept),
             n(&c.runs_in_place),
             n(&c.runs_again),
             n(&c.ready_written),
@@ -621,9 +619,6 @@ pub(crate) struct Recorder {
     /// The engine's pipeline record of the last draw, and the program of the API object in use.
     object: usize,
     program: Option<(usize, Arc<Program>)>,
-    /// Runs of views put together in this list, with their raw views' shifts: by run, the tables' stamps, the root slots bound
-    /// to them, the views' epoch and places' moves (so a changed root slot, shift, wait or borrowed place never returns a stale run).
-    runs: Map<(usize, [u64; 4], u64, u64, u64), (u32, u32)>,
     /// The runs of views copied in a frame, by the slots they were copied from: most draws with other tables show the same ones.
     copies: Rows,
     /// How often textures went from under the views so far ([`Views::let_go_of`]): copies from before that may show one.
@@ -702,7 +697,6 @@ impl Recorder {
             bound: Vec::new(),
             object: 0,
             program: None,
-            runs: Map::default(),
             copies: Rows::default(),
             went: 0,
             frame: 0,
@@ -832,7 +826,6 @@ impl Recorder {
         self.vertices.clear();
         self.state = 0;
         self.targets_of = None;
-        self.runs.clear();
         self.beside.clear();
         // What is left of a piece or a block goes with its frame: some frames on it is another recorder's. (Each of the engine's: a copy shows what a
         // view was then.)
@@ -2289,6 +2282,9 @@ impl Recorder {
 
     /// The first of the slots with a run of views: the view's own where it is one, else copies in the ring. And the bits of
     /// [`Source::RawShifts`] that belong to the raw views among them: their descriptors begin on 16 bytes, the program adds the rest.
+    ///
+    /// (What came of a run is not kept by its tables: that answered 15 of 1000 in 326 runs of players, and a place that names another slot, a
+    /// shift that changed or other slots of the same tables all have to be in such a key.)
     unsafe fn run(&mut self, n: usize, roots: &Roots, run: &Run, halves: &[(u8, u32)]) -> (u32, u32) {
         let r = self.shared();
         let shift = |v: &super::plan::TableView, slot: u32| if v.shift_index < 16 { r.views.shift(slot) << (2 * v.shift_index) } else { 0 };
@@ -2305,15 +2301,6 @@ impl Recorder {
                     }
                     None => (NULL, 0),
                 };
-            }
-            let stamps = [0, 1, 2, 3].map(|i| self.tables[n][i].stamp);
-            let slots = roots.tables.iter().enumerate().fold(0u64, |all, (i, &(layout, slot))| {
-                all | (if layout == 0 { 0xff } else { slot } as u64) << (8 * i)
-            });
-            let key = (std::ptr::from_ref(run) as usize, stamps, slots, r.views.epoch(), r.views.place_moves());
-            if let Some(&known) = self.runs.get(&key) {
-                self.tally.runs_kept += 1;
-                return known;
             }
             /// Nearly all runs are shorter: those take no memory of the heap's.
             const SHORT: usize = 64;
@@ -2343,19 +2330,16 @@ impl Recorder {
             }
             if from.windows(2).all(|w| w[1] == w[0] + 1) {
                 self.tally.runs_in_place += 1;
-                self.runs.insert(key, (from[0], shifts));
                 return (from[0], shifts);
             }
             if let Some(first) = self.copies.get(from) {
                 self.tally.runs_again += 1;
-                self.runs.insert(key, (first, shifts));
                 return (first, shifts);
             }
             let first = self.ring_slots(run.count);
             r.views.copy_run(first, &from);
             self.tally.runs += 1;
             self.copies.insert(from, first);
-            self.runs.insert(key, (first, shifts));
             (first, shifts)
         }
     }
