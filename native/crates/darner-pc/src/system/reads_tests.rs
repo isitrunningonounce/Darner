@@ -76,6 +76,91 @@ fn it_knows_what_is_being_read_into() {
     assert!(!any(&places, 0, usize::MAX));
 }
 
+/// With a read go those right behind it in its line and its file, up to so many bytes.
+#[test]
+fn what_lies_behind_a_read_goes_with_it() {
+    let folder = Folder::new("behind");
+    let [a, b] = ["a.bin", "b.bin"].map(|name| folder.file(name, &bytes(100, 1)).file());
+    let mut there = [0; 64];
+    let left = Arc::new(Left::default());
+    let mut lanes = Lanes::default();
+    let mut with = |line: &[(&'static File, u64, usize, Packing)]| {
+        lanes = Lanes::default();
+        let reads: Vec<_> = line.iter().map(|&(file, at, stored, packing)| read_from(Source::File(file, at), stored, packing, &mut there)).collect();
+        lanes.add(URGENT, reads.into_iter().map(|read| Underway::new(read, left.clone())));
+        let (lane, first) = lanes.take().unwrap();
+        let (paid, all) = (lanes.paid[lane], lanes.behind(lane, &first.read));
+        assert_eq!(lanes.paid[lane] - paid, all.iter().map(Underway::cost).sum::<u64>());
+        assert_eq!(all.len() + lanes.waiting() + 1, line.len());
+        all.len()
+    };
+    let (stream, plain) = (Packing::Stream, Packing::None);
+    // (Up to fifteen bytes between two of them belong to nobody.)
+    assert_eq!(with(&[(a, 100, 1000, stream), (a, 1100, 500, plain), (a, 1608, 10, stream), (a, 1618, 9, stream)]), 3);
+    // One that lies elsewhere, before it, in it or in another file ends that, though one behind it would fit again.
+    for (file, at) in [(a, 9000), (a, 0), (a, 1099), (b, 1100)] {
+        assert_eq!(with(&[(a, 100, 1000, stream), (file, at, 100, stream), (a, 1100, 100, stream)]), 0);
+    }
+    // Large ones are read by themselves, and a texture the console's way always is.
+    assert_eq!(with(&(0..20).map(|i| (a, i * 40_000, 40_000, stream)).collect::<Vec<_>>()), 5);
+    assert_eq!(with(&[(a, 0, 300_000, stream), (a, 300_000, 100, stream)]), 0);
+    assert_eq!(with(&[(a, 0, 100, stream), (a, 100, 100, Packing::Blocks(1)), (a, 200, 100, stream)]), 0);
+    assert_eq!(with(&[(a, 0, 100, Packing::Blocks(1)), (a, 100, 100, stream)]), 0);
+    // Where the engine's memory is read there is no drive to spare.
+    let read = read_from(Source::Memory(1), 64, plain, &mut there);
+    lanes = Lanes::default();
+    lanes.add(SOON, (0..3).map(|_| Underway::new(read, left.clone())));
+    assert!(lanes.behind(SOON, &read).is_empty() && lanes.waiting() == 3);
+}
+
+/// Pieces that were read together are as if each had been read by itself, also where one is damaged or the file ends too soon.
+#[test]
+fn pieces_read_together_end_up_in_their_places() {
+    threads();
+    let folder = Folder::new("together");
+    let whole: Vec<Vec<u8>> = (0..6).map(|i| bytes(20_000 + i * 700, i as u32 + 20)).collect();
+    let (mut all, mut places) = (bytes(77, 3), Vec::new());
+    for (i, says) in whole.iter().enumerate() {
+        let (packed, packing) = if i == 2 { (says.clone(), Packing::None) } else { (stream(says), Packing::Stream) };
+        places.push((all.len() as u64, packed.len(), packing));
+        all.extend(packed);
+        all.extend([0xEE; 9]);
+    }
+    all.truncate(all.len() - 9);
+    let ours = Reads::new(1, None);
+    let done = |file: &'static File, count: usize| {
+        let left = Arc::new(Left::default());
+        left.add(count);
+        let mut out: Vec<Vec<u8>> = whole.iter().take(count).map(|says| vec![1; says.len() + 5]).collect();
+        let mut reads = out.iter_mut().zip(&places).map(|(out, &(at, stored, packing))| {
+            let out = if packing == Packing::None { &mut out[..stored] } else { &mut out[..] };
+            Underway::new(read_from(Source::File(file, at), stored, packing, out), left.clone())
+        });
+        let first = reads.next().unwrap();
+        ours.finish_all(first, reads.collect(), &mut Room::default());
+        assert!(left.none());
+        (out, left.failed.load(SeqCst))
+    };
+    let right = |out: &[u8], i: usize| out[..whole[i].len()] == whole[i] && out[whole[i].len()..].iter().all(|&byte| byte == if i == 2 { 1 } else { 0 });
+    let (out, failed) = done(folder.file("good.bin", &all).file(), 6);
+    assert!(failed == 0 && out.iter().enumerate().all(|(i, out)| right(out, i)));
+    assert_eq!((ours.counts.reads.load(Relaxed), ours.counts.together.load(Relaxed)), (6, 5));
+    // The fourth is damaged: it alone is nought.
+    let mut bad = all.clone();
+    bad[places[3].0 as usize + 900] ^= 0x40;
+    let (out, failed) = done(folder.file("bad.bin", &bad).file(), 6);
+    assert!(failed == 1 && out.iter().enumerate().all(|(i, out)| if i == 3 { out.iter().all(|&byte| byte == 0) } else { right(out, i) }));
+    // The file ends within the last one: together they cannot be read, the others can.
+    let (out, failed) = done(folder.file("short.bin", &all[..all.len() - 50]).file(), 6);
+    assert!(failed == 1 && out.iter().enumerate().all(|(i, out)| if i == 5 { out.iter().all(|&byte| byte == 0) } else { right(out, i) }));
+    // As the threads do it, with many in line.
+    let file = folder.file("many.bin", &all).file();
+    let mut out: Vec<Vec<u8>> = (0..600).map(|i| vec![1; whole[i % 6].len()]).collect();
+    let good = now(out.iter_mut().enumerate().map(|(i, out)| read_from(Source::File(file, places[i % 6].0), places[i % 6].1, places[i % 6].2, out)).collect());
+    assert!(good && out.iter().enumerate().all(|(i, out)| *out == whole[i % 6]));
+    assert!(reads().counts.together.load(Relaxed) > 0);
+}
+
 /// Bytes come from files and from memory, packed or not, and what is behind the end of a stream is nought.
 #[test]
 fn reads_end_up_in_their_places() {

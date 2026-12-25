@@ -269,6 +269,10 @@ never asked for.
   (1 : 4 : 16), and whoever has paid least is next. So music does not wait for scenery, and scenery is never forgotten.
   As many helpers join in while four reads or more wait for each of those threads: most of a read's time goes by waiting for the drive, and on a
   processor with few threads all of ours did that while hundreds of reads waited.
+  When more reads wait than there are threads, a thread also takes those that lie right behind its own in the file, up to 256 KB, and has all of them with
+  one read of the drive: the engine asks for most things in pieces of 64 KB unpacked, one behind the other, and a drive that is behind answers so many reads
+  a second, large or small. Eight threads got 412 MB/s from a fast drive piece by piece and 580 with three pieces to a read, two threads 178 and 300. If
+  that read fails or a piece is damaged, each is read by itself. (Not where a mod changes what is read, and not the textures kept unpacked.)
   All of them stand beside the game's threads (above normal) while they read, or a full processor would not let them go on when the drive has answered,
   and behind them while they unpack, the helpers behind everybody unless the read is urgent. Helpers take urgent reads too: the engine marks nearly all of its reads so.
 - **What fails** because the file cannot be read just then (a drive wakes up, a cable was touched, Windows has no memory for the read) is tried again

@@ -174,6 +174,11 @@ impl File {
         }
     }
 
+    /// A mod changes what is read, and may know a read only as the engine asks for it.
+    pub(super) fn each_by_itself(&self) -> bool {
+        self.at_once.is_some()
+    }
+
     /// All of `out`, from the file's byte `at` on. What cannot be read now is tried again for some seconds ([`PAUSES`]).
     pub(super) fn read(&self, mut at: u64, mut out: &mut [u8]) -> io::Result<()> {
         let mut pauses = PAUSES.into_iter();
