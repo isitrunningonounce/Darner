@@ -98,6 +98,12 @@ pub(crate) fn start(game: &Path, log: Option<&Path>) -> Start {
     }
 }
 
+/// Whether the player has native chosen, or nothing (for a start that cannot be one, [`start`] looks for itself).
+pub(crate) fn is_wanted(game: &Path) -> bool {
+    let kept = crate::run::settings_file(game).as_deref().and_then(|s| darner_hle::settings::menu_value(s, "engine"));
+    is_native(std::env::var("DARNER_ENGINE").ok().as_deref(), kept.as_deref())
+}
+
 /// Why there is no native start where the player wants none.
 const CHOSEN: &str = "the settings say classic";
 

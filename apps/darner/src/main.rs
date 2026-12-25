@@ -390,6 +390,21 @@ fn starts_bare(given: &[std::ffi::OsString]) -> bool {
     }
 }
 
+/// The game that the command line `args` plays (`run <game> --execute`, what a double click becomes, and what shortcuts and scripts give), and
+/// whether that is all it asks for. Any other option is one of the classic way, which the native program does not know.
+#[cfg(any(windows, test))]
+fn plays(args: &[std::ffi::OsString]) -> Option<(&std::path::Path, bool)> {
+    let is = |a: &std::ffi::OsString, text: &str| a == text;
+    match args {
+        [_, run, a, b] if is(run, "run") && is(b, "--execute") && !a.to_string_lossy().starts_with('-') => Some((a.as_ref(), true)),
+        [_, run, a, b] if is(run, "run") && is(a, "--execute") && !b.to_string_lossy().starts_with('-') => Some((b.as_ref(), true)),
+        _ => match Cli::try_parse_from(args).ok()?.command {
+            Command::Run { execute: true, .. } => args.iter().skip(1).find(|a| std::path::Path::new(a).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))).map(|a| (a.as_ref(), false)),
+            _ => None,
+        },
+    }
+}
+
 /// The program's work for the command line `args` (the program's name first).
 fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
     // The folders picked in F1 (Tools) into the environment, and their files moved the first
@@ -425,8 +440,15 @@ fn start(args: Vec<std::ffi::OsString>, bare: bool) -> Result<()> {
         println!("folders        {line}");
     }
     #[cfg(windows)]
-    if bare {
-        match native::start(std::path::Path::new(&args[2]), play_log.as_ref().and_then(|log| log.as_deref().ok())) {
+    if let Some((game, false)) = plays(&args)
+        && native::is_wanted(game)
+    {
+        println!("native         not used: started with options that only the classic way has; the game starts the classic way");
+        darner_gpu::start_notice::add(&["Classic is running: native could not start.", "The log says why, in its first lines."]);
+    }
+    #[cfg(windows)]
+    if let Some((game, true)) = plays(&args) {
+        match native::start(game, play_log.as_ref().and_then(|log| log.as_deref().ok())) {
             native::Start::Over => return Ok(()),
             native::Start::Classic(None) => {}
             native::Start::Classic(Some(why)) => {
@@ -720,6 +742,25 @@ fn show_config() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn a_shortcut_with_the_game_s_path_plays_as_a_double_click_does() {
+    let of = |a: &[&str]| {
+        let args: Vec<std::ffi::OsString> = a.iter().map(std::ffi::OsString::from).collect();
+        plays(&args).map(|(game, whole)| (game.to_string_lossy().into_owned(), whole))
+    };
+    let game = |whole| Some((r"D:\Games\game.exe".to_owned(), whole));
+    // (What `bare_start::play_args` makes of a double click, too.)
+    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe", "--execute"]), game(true));
+    assert_eq!(of(&["darner", "run", "--execute", r"D:\Games\game.exe"]), game(true));
+    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe", "--execute", "--console", "series-s"]), game(false));
+    // These do not play.
+    assert_eq!(of(&["darner", "run", r"D:\Games\game.exe"]), None);
+    assert_eq!(of(&["darner", "preload", "game.exe"]), None);
+    assert_eq!(of(&["darner", "run", "--execute", "--help"]), None);
+    assert_eq!(of(&["darner"]), None);
 }
 
 #[cfg(test)]
