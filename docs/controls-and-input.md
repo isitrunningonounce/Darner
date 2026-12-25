@@ -8,7 +8,7 @@ Turn on **Mouse & keyboard** in **F1 → Controls** or use a KBM launcher. Fresh
 
 ### Native: TrueKeys
 
-Started as Native (the default), the keyboard and mouse are played with **TrueKeys** by FiveNine: each key does the game's own action for what you are doing, prompts show your keys, and the mouse turns the camera directly. The keys and options are in `%LOCALAPPDATA%\darner\truekeys.ini`; a saved change counts within a second, only lines under `[native]` need a new start. A `truekeys.ini` beside the game is taken over the first time. Mouse sensitivity, up and down swapped and the camera in vehicles are also in **F1 → Controls**.
+Started as Native (the default), the keyboard and mouse are played with **TrueKeys** by FiveNine: each key does the game's own action for what you are doing, prompts show your keys, and the mouse turns the camera directly. The keys and options are in `%LOCALAPPDATA%\darner\truekeys.ini`; a saved change counts within a second, only lines under `[native]` need a new start. A file made by a version up to v2026.12.24.04 gets one line at the next start, without which its nitro key did nothing. A `truekeys.ini` beside the game is taken over the first time. Mouse sensitivity, up and down swapped and the camera in vehicles are also in **F1 → Controls**.
 
 **F1 → Controls → Keyboard and mouse controls** set to **Darner** brings back Darner's own controls with the key bindings page, from the next start. What follows is about those, and about Classic.
 

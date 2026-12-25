@@ -57,11 +57,65 @@ fn first(beside: Option<String>, before: Option<(f32, bool)>) -> String {
 fn begin(game: &Path) -> std::io::Result<()> {
     let Some(file) = file() else { return Ok(()) };
     if file.exists() {
+        if let Some(text) = boosting(&text_of(&file)?) {
+            tracing::info!(file = %file.display(), "keyboard and mouse: the key for nitro has the horn's action with it now, without which it did nothing");
+            crate::mnk::save_atomic(&file, &text)?;
+        }
         return Ok(());
     }
     let beside = text_of(&game.join(FILE)).ok();
     tracing::info!(file = %file.display(), taken_over = beside.is_some(), "keyboard and mouse: truekeys.ini is made");
     crate::mnk::save_first(&file, &first(beside, crate::mnk::look_before()))
+}
+
+/// A file made before the usual one had it, with the horn's action beside the boost's: alone, as a key of the game's own, the boost does nothing.
+/// `None`: it says something about that itself, or has no such key.
+fn boosting(text: &str) -> Option<String> {
+    const BOOST: &str = "VEH_CAR_BOOST";
+    let mut section = "";
+    let (mut key, mut vehicle) = (None, None);
+    let mut in_vehicle = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if let Some(name) = line.strip_prefix('[') {
+            section = name.split([']', ':']).next().unwrap_or("").trim();
+            if section.eq_ignore_ascii_case("vehicle") {
+                vehicle = Some(n);
+            }
+            continue;
+        }
+        let Some((its, what)) = line.split_once('=') else { continue };
+        let boosts = what.split_whitespace().any(|w| w.eq_ignore_ascii_case(BOOST));
+        if section.eq_ignore_ascii_case("native") {
+            if boosts {
+                key = Some(its.trim());
+            }
+        } else if what.contains(BOOST) {
+            return None;
+        } else if section.eq_ignore_ascii_case("vehicle") {
+            in_vehicle.push(its.trim());
+        }
+    }
+    let (key, at) = (key?, vehicle?);
+    if in_vehicle.iter().any(|k| k.eq_ignore_ascii_case(key)) {
+        return None;
+    }
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let mut new = vec![format!("# Nitro, put in by Darner: the game wants the horn's action with the boost's own. (To have none: {key} = with nothing behind it.)")];
+    new.push(format!("{key} = {BOOST} VEH_HORN"));
+    // (Then prompts for the horn go on showing its own key.)
+    if !in_vehicle.iter().any(|k| k.eq_ignore_ascii_case("G")) && !key.eq_ignore_ascii_case("G") && native_has(text, "G", "VEH_HORN") {
+        new.push("G = VEH_HORN".into());
+    }
+    lines.splice(at + 1..at + 1, new);
+    let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    Some(lines.join(end) + end)
+}
+
+/// Whether a key of the file's section `[native]` has an action.
+fn native_has(text: &str, key: &str, action: &str) -> bool {
+    let within = text.lines().skip_while(|line| !line.trim().eq_ignore_ascii_case("[native]")).skip(1);
+    within.take_while(|line| !line.trim().starts_with('[')).filter_map(|line| named(line, key)).any(|what| what.split_whitespace().any(|w| w == action))
 }
 
 static BEGAN: AtomicBool = AtomicBool::new(false);
@@ -209,6 +263,33 @@ mod tests {
         assert_eq!(value(text, "x"), None);
         assert_eq!(with(text, "x", "3"), "[options]\nx = 1\n[mouse]\nx = 3\n# x = 5\n[groups]\nx = 2\n");
         assert_eq!(value(&with("a = 1", "x", "3"), "x"), Some("3"));
+    }
+
+    #[test]
+    fn a_file_from_before_gets_its_boost() {
+        // The usual one as it was, with a player's own change in it.
+        let before: String = with(USUAL, "sensitivity", "2.50")
+            .lines()
+            .filter(|l| *l != "B = VEH_CAR_BOOST VEH_HORN" && *l != "G = VEH_HORN")
+            .map(|l| format!("{l}\r\n"))
+            .collect::<String>()
+            .replace("H = VEH_HEADLIGHT_NEXT", "G = VEH_HORN\r\nH = VEH_HEADLIGHT_NEXT");
+        assert!(native_has(&before, "G", "VEH_HORN") && !before.contains("VEH_CAR_BOOST VEH_HORN"));
+        let after = boosting(&before).expect("it is put in");
+        let new: Vec<_> = after.lines().filter(|l| !before.lines().any(|b| b == *l)).collect();
+        assert_eq!((new.len(), new[1]), (2, "B = VEH_CAR_BOOST VEH_HORN"), "{new:?}");
+        assert_eq!(after.lines().count(), before.lines().count() + 3);
+        assert_eq!(value(&after, "sensitivity"), Some("2.50"));
+        assert!(after.lines().skip_while(|l| *l != "[vehicle]").nth(2) == Some("B = VEH_CAR_BOOST VEH_HORN") && !after.replace("\r\n", "").contains('\n'));
+        // Once. And who says something about it is left alone, as is who has no such key.
+        assert_eq!((boosting(&after), boosting(USUAL)), (None, None));
+        assert_eq!(boosting("[native]\nN = VEH_CAR_BOOST # nitro\n[vehicle]\nLShift = VEH_CAR_BOOST VEH_HORN\n"), None);
+        assert_eq!(boosting("[native]\nN = VEH_CAR_BOOST\n[vehicle]\nn =\n"), None);
+        assert_eq!(boosting("[native]\nG = VEH_HORN\n[vehicle]\n"), None);
+        assert_eq!(boosting("[native]\nN = VEH_CAR_BOOST\n[foot]\n"), None);
+        // His own key for it.
+        let own = boosting("[native]\nN = PHONE VEH_CAR_BOOST\n[vehicle]\nA = @STEER_LEFT\n").unwrap();
+        assert!(own.starts_with("[native]\nN = PHONE VEH_CAR_BOOST\n[vehicle]\n# Nitro") && own.ends_with("\nN = VEH_CAR_BOOST VEH_HORN\nA = @STEER_LEFT\n"), "{own}");
     }
 
     #[test]

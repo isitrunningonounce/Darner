@@ -539,6 +539,9 @@ mod tests {
         }
         assert_eq!(a("foot", "PROMPT_PAGE_NEXT"), key_code("Q"));
         assert_eq!(a("car", "CONTEXT"), key_code("E"));
+        // (B has the horn's action too, for the boost.)
+        assert_eq!((a("car", "VEH_HORN"), k("car", "LS")), (key_code("G"), key_code("G")));
+        assert_eq!(a("car", "VEH_CAR_BOOST"), key_code("B"));
         assert_eq!(a("foot", "MOVE_UD"), None);
         assert_eq!(a("foot", "NOT_AN_ACTION"), None);
         let caps = [key_code("Space").unwrap(), key_code("W").unwrap()];

@@ -1440,6 +1440,13 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         let on = |a: &str, k: &str| c.keybind.iter().any(|(n, kk)| n == a && *kk == key_code(k).unwrap());
         assert!(on("INTERACT_LOCKON_VEH", "E") && !on("INTERACT_LOCKON_VEH", "Up"));
         assert!(on("VEH_HORN", "G") && !on("VEH_HORN", "E"));
+        // The boost needs the horn's action with it.
+        for state in ["car", "motorbike"] {
+            let t = c.lookup(&c.chain(state, false), key_code("B").unwrap()).expect("B in a vehicle");
+            for action in ["VEH_CAR_BOOST", "VEH_HORN"] {
+                assert!(t.iter().any(|t| matches!(&t.what, What::Action(n, _, v) if n == action && *v == 1.0)), "{state}: {action}");
+            }
+        }
         let e = key_code("E").unwrap();
         for state in ["car", "boat", "passenger"] {
             let t = c.lookup(&c.chain(state, false), e).expect("E in a vehicle");
