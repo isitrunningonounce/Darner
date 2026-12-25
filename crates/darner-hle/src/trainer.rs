@@ -1246,7 +1246,36 @@ fn truthy(r: Option<[u64; 4]>) -> bool {
     r.is_some_and(|r| r[0] & 0xff != 0)
 }
 
-/// Calls `n` if it matched.
+/// Of the script that runs: its number, and what the title keeps of a number.
+const SCRIPT_NUMBER: (usize, &str) = (0x4f6_1f00, "65 48 8B 04 25 58 00 00 00 48 8B 00 48 8B 90 78 14 00 00 31 C0 48 85 D2 75 03 89 01 C3");
+const SCRIPT_OF: (usize, &str) = (0x4f6_1f30, "56 48 83 EC 20 85 C9 75 08 31 C0 48 83 C4 20");
+/// The title's cutscene question, whose beginning asks the two above and reads through what they give without a look.
+const CUTSCENE_ASKED: (usize, &str) =
+    (0x1d7_b380, "41 57 41 56 56 57 55 53 48 83 EC 68 48 83 3D 4C 17 C7 08 00 B0 01 0F 85 3B 5A 00 00 48 8D 74 24 64 48 89 F1 E8 57 6B 1E 03 8B 0E E8 80 6B 1E 03 8B 88 48 02 00 00");
+/// Where it finds a cutscene without them, if there is one.
+const CUTSCENE_THERE: usize = 0xa9e_cae0;
+
+/// Whether the title's cutscene question can be asked now, on the script thread: while the world loads the title keeps nothing of the script
+/// that runs, and the question reads through nought.
+fn cutscene_can_be_asked() -> bool {
+    static FITS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !FITS.get_or_init(|| [SCRIPT_NUMBER, SCRIPT_OF, CUTSCENE_ASKED].iter().all(|&(rva, code)| direct::code_at(rva, code))) {
+        return false;
+    }
+    let base = direct::base();
+    if direct::read::<u64>(base + CUTSCENE_THERE).is_some_and(|there| there != 0) {
+        return true;
+    }
+    // SAFETY: the title's functions, seen above to be these; the thread is the one it asks them on itself.
+    unsafe {
+        let number: extern "win64" fn(*mut u32) = std::mem::transmute(base + SCRIPT_NUMBER.0);
+        let of: extern "win64" fn(u32) -> usize = std::mem::transmute(base + SCRIPT_OF.0);
+        let mut script = 0u32;
+        number(&mut script);
+        of(script) != 0
+    }
+}
+
 /// `DARNER_CUTSCENE_GATE`: tells frame generation whether a cutscene plays, four
 /// times a second (on the script thread, as `call` needs).
 fn cutscene_poll() {
@@ -1264,7 +1293,7 @@ fn cutscene_poll() {
     }
     // (Before the player is there the title's function reads through a pointer it does not have yet, and the game ends.)
     let there = call(N::PlayerPedId, &[]).is_some_and(|p| [p[0], p[1]] != [0, 0]);
-    let playing = there && call(N::IsCutscenePlaying, &[]).is_some_and(|r| r[0] & 0xff != 0);
+    let playing = there && cutscene_can_be_asked() && call(N::IsCutscenePlaying, &[]).is_some_and(|r| r[0] & 0xff != 0);
     darner_gpu::moviegate::set_cutscene(playing);
 }
 
@@ -1307,6 +1336,7 @@ fn held_controls_tick() {
     }
 }
 
+/// Calls `n` if it matched.
 fn call(n: N, args: &[u64]) -> Option<[u64; 4]> {
     if !MATCHED[n as usize].load(Ordering::Relaxed) {
         return None;
