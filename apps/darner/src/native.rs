@@ -366,9 +366,10 @@ fn said(log: Option<&Path>, folder: &Path) -> Option<(PathBuf, String)> {
     })
 }
 
-/// Why the program's log says that the game cannot start.
+/// Why the program's log says that the game cannot start, or where and why it ended.
 fn cannot(log: &str) -> Option<String> {
-    log.lines().rev().find_map(|line| Some(line.split_once("the game cannot start: ")?.1.trim().to_owned()))
+    let why = |line: &str| ["the game cannot start: ", "the game ends here: "].iter().find_map(|mark| Some(line.split_once(mark)?.1.trim().to_owned()));
+    log.lines().rev().find_map(why)
 }
 
 /// Whether to go on with the native start.
@@ -622,6 +623,9 @@ mod tests {
         let why = watch(ends("1"), Some(&log), &at.0).unwrap_err().to_string();
         assert!(why.starts_with("the game ended while starting: there is no card (its log: "), "{why}");
         watch(ends("0"), Some(&log), &at.0).unwrap();
+        std::fs::write(&log, "INFO one\nERROR darner_pc::system::ending: the game ends here: a crash at darner.exe+0x12\nINFO gone\n").unwrap();
+        let why = watch(ends("1"), Some(&log), &at.0).unwrap_err().to_string();
+        assert!(why.starts_with("the game ended while starting: a crash at darner.exe+0x12 (its log: "), "{why}");
         assert!(watch(ends("3"), None, &at.0).unwrap_err().to_string().contains('3'));
         // Without that log: the one beside the program, or that there is none.
         let none = at.0.join("none.log");

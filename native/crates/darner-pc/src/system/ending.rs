@@ -41,6 +41,23 @@ pub(super) fn imports() -> Vec<Ours> {
 /// is a routine that the thread with the clock calls before it would do so itself, at the other two. (It has always been the first.)
 const STOOD_STILL: [usize; 3] = [0x23C_F683, 0x221_5C35, 0x221_5DA9];
 
+/// Where the engine stops the game itself (int3), and why, as far as that is known. The launcher says the same if it was at the start.
+const KNOWN_ENDS: [(usize, &str); 4] = [
+    (0x247_3E88, "the picture needs more room at one time than there is; a lower DLSS mode or lower quality options need less"),
+    (0x3_1F50, "a frame's memory was full"),
+    (0x1CE_6E13, "a file of the game is damaged, or not the original one"),
+    (0x4DA_6315, "what a file of the game holds could not be unpacked; it may be damaged"),
+];
+
+/// What the log says of an end at `at`: why, if that is known, and where. (What was in the registers is in `crashes.log`.)
+fn ends_here(at: usize, base: usize) -> String {
+    let place = at.wrapping_sub(base);
+    match KNOWN_ENDS.iter().find(|stop| stop.0 == place) {
+        Some((_, why)) => format!("the game ends here: {why} (it stops itself at +{place:x})"),
+        None => format!("the game ends here: a crash at {}", darner_loader::locate(at)),
+    }
+}
+
 /// Ours has its say when the game ends without being asked.
 pub(super) fn install() {
     #[cfg(darner_profile_train)]
@@ -53,8 +70,10 @@ fn crashed(at: usize) {
     // (The thread that ends the game only looks at the clock. What the others wait for is what one wants to know.)
     if STOOD_STILL.contains(&at.wrapping_sub(super::base())) {
         within(Duration::from_secs(4), stood_still);
-        darner_core::logging::written();
+    } else {
+        within(Duration::from_secs(4), move || tracing::error!("{}", ends_here(at, super::base())));
     }
+    within(Duration::from_secs(4), darner_core::logging::written);
     within(Duration::from_secs(4), last_things);
 }
 
@@ -340,6 +359,18 @@ mod tests {
             let at = info.rva_to_file_offset(place as u32).unwrap() as usize;
             assert_eq!(file[at..at + 7], WRITES_TO_NOUGHT, "+{place:#x}");
         }
+        for (place, why) in KNOWN_ENDS {
+            assert_eq!(file[info.rva_to_file_offset(place as u32).unwrap() as usize], 0xCC, "+{place:#x}: {why}");
+        }
+    }
+
+    #[test]
+    fn an_end_says_where_and_why() {
+        assert!(ends_here(0x1_4247_3E88, 0x1_4000_0000).ends_with("lower quality options need less (it stops itself at +2473e88)"));
+        // Elsewhere, the library and the place in it.
+        let ours = ends_here as *const () as usize;
+        let said = ends_here(ours, 0x1_4000_0000);
+        assert!(said.starts_with("the game ends here: a crash at ") && said.contains("+0x"), "{said}");
     }
 
     #[test]
