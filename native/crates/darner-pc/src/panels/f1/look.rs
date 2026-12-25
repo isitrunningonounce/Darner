@@ -417,7 +417,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         // every tab ([`entries`]), not here.
         &[
             ("look.section.menu", &["*see", "*text", "+menu_layout", "+menu_graphs"]),
-            ("look.section.folders", &["*home_folder", "*cache_folder"]),
+            ("look.section.folders", &["*home_folder", "*cache_folder", "*zip_logs"]),
             ("look.section.shaders", &["+preload_workers", "+engine"]),
         ],
     ),
@@ -1414,6 +1414,8 @@ fn tools_item(key: &str) -> Option<Item> {
     Some(match key {
         "*home_folder" => Item::Folder(false),
         "*cache_folder" => Item::Folder(true),
+        // (On the bar too, which the simple view has not and the search does not look at.)
+        "*zip_logs" => Item::ZipLogs,
         _ => return None,
     })
 }

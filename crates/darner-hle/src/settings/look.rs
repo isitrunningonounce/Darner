@@ -414,7 +414,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         // every tab ([`entries`]), not here.
         &[
             ("look.section.menu", &["*see", "*text", "+menu_layout", "+menu_graphs"]),
-            ("look.section.folders", &["*home_folder", "*cache_folder"]),
+            ("look.section.folders", &["*home_folder", "*cache_folder", "*zip_logs"]),
             ("look.section.shaders", &["+preload_workers", "+engine"]),
         ],
     ),
@@ -1360,6 +1360,8 @@ fn tools_item(key: &str) -> Option<Item> {
     Some(match key {
         "*home_folder" => Item::Folder(false),
         "*cache_folder" => Item::Folder(true),
+        // (On the bar too, which the simple view has not and the search does not look at.)
+        "*zip_logs" => Item::ZipLogs,
         _ => return None,
     })
 }
@@ -4313,7 +4315,7 @@ mod tests {
     }
 
     /// Each of the fifteen old buttons is still reached from the bar: on a place of its own
-    /// (zip, close, save) or as an entry of a menu, and no action is left in a tab's rows.
+    /// (zip, close, save) or as an entry of a menu, and no action but the logs' zip is left in a tab's rows.
     /// It walks every place of the bar, so a menu added to [`BAR_MENUS`] is covered too.
     #[test]
     fn every_old_button_is_reached_from_the_bar() {
@@ -4363,7 +4365,8 @@ mod tests {
         assert_eq!(rows(&controls)[..2], [Item::ImportControls, Item::ExportControls], "first on the Controls page");
         for tab in tabs(&s) {
             for item in rows(&tab) {
-                assert!(!old.contains(&item), "{item:?} is still a row of {}", tab.name);
+                // (The zip is a row on purpose: the simple view has no place for it on its bar, and the search finds rows only.)
+                assert!(item == Item::ZipLogs || !old.contains(&item), "{item:?} is still a row of {}", tab.name);
             }
         }
         // The Profile menu: every profile, the one playing dotted, then ADD PROFILE.
@@ -4742,6 +4745,13 @@ mod tests {
         let full = tabs(&s);
         assert!(full.iter().any(|p| p.name == "look.tab.effects"));
         assert!(full.iter().flat_map(rows).count()>simple.iter().flat_map(rows).count());
+        // The zip of the logs is asked of everybody with a problem: a row in both views, and found.
+        for view in [&simple, &full] {
+            assert!(view.iter().flat_map(rows).any(|i| i == Item::ZipLogs));
+        }
+        s.menu.look.search = Some("zip logs".into());
+        assert!(tabs(&s).iter().find(|p| p.name == SEARCH).is_some_and(|p| rows(p).contains(&Item::ZipLogs)));
+        s.menu.look.search = None;
         click(&mut s,dmenu::Hit::Expert);
         click(&mut s,dmenu::Hit::Search);
         let visible: Vec<_> = tabs(&s).iter().flat_map(rows).collect();

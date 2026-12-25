@@ -625,7 +625,7 @@ Needs `darner-coop`, `darner-mp` in the native program. Settings: `online\menyoo
 | Save data: import a save (list), export the save | data folder | works (`src/player/`) |
 | Shaders: preload and restart | `look.preload` | works: looks for what is missing at the next start |
 | Shaders: clear and restart | `look.clear_shaders` | works: compiled pipelines only |
-| Zip logs for a bug report | `darner zip-logs` | works |
+| Zip logs for a bug report | `darner zip-logs` | works; on the bar, and a row under Folders in both views |
 | Close |  | nat-menu |
 | Save changes |  | nat-menu |
 | Save and restart, save and close the game |  | works |
