@@ -769,7 +769,7 @@ impl Card {
         self.wake();
     }
 
-    fn wake(&self) {
+    pub(super) fn wake(&self) {
         // SAFETY: our event.
         let _ = unsafe { SetEvent(self.woken[0].0) };
     }

@@ -295,6 +295,10 @@ while somebody waits. A player's log had a frame of 51 ms with 25.7 of them in o
 test like that (`how_long_one_is_waited_for_in_a_burst`) the last of 430 textures was waited for 8 ms, and 15 to 18 while others moved, 25 at the most;
 now 2 and 3.5, 5 at the most. All of them together take no longer.
 
+Those who bring it stand under the engine's threads otherwise (`render/lend.rs`): with every processor busy such a thread may not run for a while, and
+whoever waits stands still for it. So he lends them a rank above the engine's as long as he waits. In players' logs of these versions 569 waits ended
+at the limit of 50 ms, most of them for a map of 128x72 the title writes anew in every frame.
+
 Whole textures nobody shows any more are kept by their name in the files and their first level, for as long as Windows says the card has room (1 GB is left
 to everybody else, and with more than 12 GB a third of what is beyond them), the oldest go first. When the engine wants one again nothing is read.
 

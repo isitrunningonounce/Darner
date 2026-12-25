@@ -30,6 +30,7 @@ use super::fast::Map;
 use super::files_card::{Card, Done, Job, Made, Tex, Upload, Worker};
 use super::files_tiles::{self as tiles, Key, Read, Rows};
 use super::handles::{self, Content, CpuImage, HANDLE, Kind, Loaded, Range};
+use super::lend::Ranks;
 use super::promise;
 
 /// Whether the engine has a handle where it had an address.
@@ -566,6 +567,8 @@ pub(crate) struct Files {
     /// Goes up with every texture the card is through with.
     done: (Mutex<u64>, Condvar),
     loads: (Mutex<VecDeque<Load>>, Condvar),
+    /// The threads that bring textures ([`Files::work`], [`Files::work_loads`]).
+    ranks: Ranks,
     staged: AtomicUsize,
     /// When somebody looked after the textures in the title's memory, and where he stopped.
     round: Mutex<(Instant, usize)>,
@@ -664,6 +667,7 @@ impl Files {
             tell: OnceLock::new(),
             done: Default::default(),
             loads: Default::default(),
+            ranks: Ranks::default(),
             staged: AtomicUsize::new(0),
             round: Mutex::new((Instant::now(), 0)),
             frame: AtomicU64::new(0),
@@ -1127,6 +1131,7 @@ impl Files {
 
     /// Sends textures to the card and shows them when they are there, until the process ends.
     pub(crate) fn work(&self) {
+        self.ranks.join();
         let mut worker = Worker::default();
         loop {
             if worker.turn(&self.card, &mut |d| self.done(d)) {
@@ -1186,6 +1191,7 @@ impl Files {
 
     /// Lays loaded textures and those in the title's memory out, and looks after the latter, until the process ends.
     pub(crate) fn work_loads(&self) {
+        self.ranks.join();
         loop {
             let load = {
                 let mut all = lock(&self.loads.0);
@@ -1310,13 +1316,13 @@ impl Files {
         self.card.first(wanted);
     }
 
-    /// Waits until something is so that textures which arrive make so. Whether it is. What is waited for goes first.
+    /// Waits until something is so that textures which arrive make so. Whether it is. What is waited for goes first, and so do those who bring it.
     pub(crate) fn wait(&self, limit: Duration, who: &For, mut so: impl FnMut() -> bool) -> bool {
         /// It is looked for again so often: its rows may still be being laid out, and one the title writes itself may be wanted twice.
         const LOOK: Duration = Duration::from_millis(1);
         let end = Instant::now() + limit;
         let _waits = self.card.waits();
-        let mut looked: Option<Instant> = None;
+        let (mut looked, mut lent) = (None::<Instant>, None);
         loop {
             // (Without the lock below: whoever brings a texture wants both.)
             if looked.is_none_or(|l| l.elapsed() >= LOOK) {
@@ -1330,6 +1336,9 @@ impl Files {
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return false;
+            }
+            if lent.is_none() {
+                lent = Some(self.ranks.lend());
             }
             drop(self.done.1.wait_timeout(done, left.min(LOOK)).unwrap_or_else(|e| e.into_inner()));
         }

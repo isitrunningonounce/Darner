@@ -586,6 +586,65 @@ fn what_is_waited_for_comes_before_the_rest() {
     b.quiet();
 }
 
+/// A thread as high as the engine's workers has the processor of the one that brings textures and does not let go of it. Whoever waits for one gets it
+/// all the same, and afterwards that thread stands where it did.
+#[test]
+fn whoever_waits_lends_his_rank_to_those_who_bring() {
+    use std::sync::atomic::AtomicI32;
+
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, GetThreadPriority, SetThreadAffinityMask, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST,
+        THREAD_PRIORITY_TIME_CRITICAL,
+    };
+    let Some(b) = Bench::new() else { return };
+    let above = crate::engine::order::above_the_rest();
+    let engines = if above == THREAD_PRIORITY_TIME_CRITICAL { THREAD_PRIORITY_HIGHEST } else { THREAD_PRIORITY_ABOVE_NORMAL };
+    let file = File::new(described(3, 256, 256, 1, 9, 98), 3);
+    let handle = b.port.hand_out(&file.range(Kind::Whole, 0, None));
+    b.port.view(handle, 7, 1, None);
+    let shown = || lock(&b.slots.said).iter().any(|said| said.0 == 7 && said.2.is_some());
+    // SAFETY (all of them): the calling thread's own.
+    let rank = || unsafe { GetThreadPriority(GetCurrentThread()) };
+    let on_one = || unsafe { SetThreadAffinityMask(GetCurrentThread(), 2) };
+    let (stop, brought, after) = (AtomicBool::new(false), AtomicI32::new(i32::MIN), AtomicI32::new(i32::MIN));
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            on_one();
+            b.port.ranks.join();
+            let mut worker = Worker::default();
+            while !stop.load(Relaxed) {
+                worker.turn(&b.port.card, &mut |d| {
+                    brought.store(rank(), Relaxed);
+                    b.port.done(d);
+                });
+                worker.wait(&b.port.card);
+            }
+            after.store(rank(), Relaxed);
+        });
+        s.spawn(|| {
+            on_one();
+            // SAFETY: as above.
+            let _ = unsafe { SetThreadPriority(GetCurrentThread(), engines) };
+            while !stop.load(Relaxed) {
+                std::hint::spin_loop();
+            }
+        });
+        let waits = s.spawn(|| b.port.wait(Duration::from_secs(2), &For::Slot(7), shown));
+        std::thread::sleep(Duration::from_millis(30));
+        let began = Instant::now();
+        b.read(handle, 0, &file.tiled, true);
+        b.port.issued(handle);
+        let came = waits.join();
+        println!("it came after {:.1} ms", began.elapsed().as_secs_f64() * 1000.0);
+        stop.store(true, Relaxed);
+        b.port.card.wake();
+        assert!(came.expect("he goes on"));
+    });
+    assert_eq!((brought.load(Relaxed), after.load(Relaxed)), (above.0, 0));
+    b.holds(handle, &file, 0);
+    b.quiet();
+}
+
 #[test]
 fn landed_pieces_are_counted_once() {
     let mut l = Landed::default();

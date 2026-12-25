@@ -173,11 +173,15 @@ unsafe fn put_first(slots: *mut usize, len: usize, read: usize, chosen: usize) {
     }
 }
 
+/// The rank of a thread that goes before the engine's. (Where there are few processors the driver's own threads need one too, and the engine's stand lower.)
+pub(crate) fn above_the_rest() -> THREAD_PRIORITY {
+    static RANK: OnceLock<THREAD_PRIORITY> = OnceLock::new();
+    *RANK.get_or_init(|| if std::thread::available_parallelism().map_or(1, |n| n.get()) > 12 { THREAD_PRIORITY_TIME_CRITICAL } else { THREAD_PRIORITY_HIGHEST })
+}
+
 /// The calling thread goes before the engine's others from now on. What it was before, if it has to be put back.
 fn raise() -> Option<i32> {
-    static RANK: OnceLock<THREAD_PRIORITY> = OnceLock::new();
-    // (Where there are few processors the driver's own threads need one too.)
-    let rank = *RANK.get_or_init(|| if std::thread::available_parallelism().map_or(1, |n| n.get()) > 12 { THREAD_PRIORITY_TIME_CRITICAL } else { THREAD_PRIORITY_HIGHEST });
+    let rank = above_the_rest();
     // SAFETY: the calling thread's own.
     unsafe {
         let me = GetCurrentThread();
