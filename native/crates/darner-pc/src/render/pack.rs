@@ -1,9 +1,9 @@
 //! `native.pack`: the finished PC programs of the whole game in one file.
 //!
 //! The file, all numbers little endian: `HUSTLER2`, the number of programs (u32), nought (u32); for each program 56 bytes, by rising key:
-//! hash (u64), stage (u8, the order of [`Stage`]), form (u8), nought (u16), length of the code (u32), place in the file (u64), 24 bytes
-//! that mark what it was made from, length of the binding data (u32), nought (u32); then for each its binding data and its code, a DXIL
-//! container.
+//! hash (u64), stage (u8, the order of [`Stage`]), form (u8), nought (u16), length of the code (u32), place in the file (u64), the first 24
+//! bytes of the BLAKE3 of what lies there, length of the binding data (u32), nought (u32); then for each its binding data and its code, a
+//! DXIL container.
 //!
 //! It is mapped, not read: 800 MB of which a place of the game needs a few dozen, and the driver takes the code from where it lies.
 //! A program's binding data is read when it is first asked for and kept.
@@ -12,11 +12,16 @@
 //! whose values between them would not fit a mesh program's output if the mesh program handed on all it can: there the usual mesh program
 //! hands on its positions alone (what the depth passes want), and the joined one the values the pixel program reads. A joined program
 //! reads the same bindings as its usual form, so the file has none beside it. [`super::joined`] says which are whose.
+//!
+//! A file can come to harm on a disk with its length, its name and its list as they were: one had nothing but noughts behind two thirds of its
+//! list, and the picture was black. So where a program does not read, or the card refuses it, its digest is looked at, and a word beside the
+//! file ([`DAMAGED`]) has `darner.exe` make it anew.
 use std::cmp::Ordering;
 use std::fs::File;
 use std::ops::Deref;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -38,6 +43,9 @@ const STAGES: [Stage; 5] = [Stage::Quad, Stage::Vertex, Stage::Pixel, Stage::Com
 const USUAL: u8 = 0;
 /// One half of a mesh and pixel pair joined with each other.
 const JOINED: u8 = 2;
+
+/// The end of the name of the file beside a pack that came to harm (`apps/darner`'s `making.rs` looks for it).
+const DAMAGED: &str = "damaged";
 
 /// The file in memory, for as long as anything of it is in use.
 struct Map {
@@ -104,6 +112,8 @@ struct Entry {
     at: usize,
     bindings: usize,
     code: usize,
+    /// The digest of both.
+    mark: [u8; 24],
     read: OnceLock<Result<Arc<Bindings>, String>>,
 }
 
@@ -146,6 +156,9 @@ pub struct Pack {
     raw: Option<Box<Pack>>,
     /// It is such a pack of raw forms.
     is_raw: bool,
+    file: PathBuf,
+    /// It came to harm, and the word is beside it.
+    damaged: AtomicBool,
 }
 
 /// What program `hash` is called in its raw form. (Its own inverse.)
@@ -171,7 +184,7 @@ impl Pack {
     pub fn open(path: &Path) -> Result<Self, String> {
         let map = Map::of(path)?;
         let programs = index(map.bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(Self { map: Arc::new(map), programs, others: None, raw: None, is_raw: false })
+        Ok(Self { map: Arc::new(map), programs, others: None, raw: None, is_raw: false, file: path.to_owned(), damaged: AtomicBool::new(false) })
     }
 
     /// With the programs of `file` as the raw forms of its own ([`raw_of`]), if it is there: `darner.exe` makes one for players who want raw
@@ -237,6 +250,9 @@ impl Pack {
             let of = if stage == Stage::Quad { Stage::Pixel } else { stage };
             if read.stage == of { Ok(Arc::new(read)) } else { Err(format!("its binding data is that of a {} program", name(read.stage))) }
         });
+        if bindings.is_err() {
+            self.look(entry);
+        }
         let bindings = bindings.clone().map_err(|e| format!("{} program {hash:016x}: {e}", name(stage)))?;
         let code = self.other(hash, stage).unwrap_or_else(|| {
             let code = self.code(entry);
@@ -259,6 +275,28 @@ impl Pack {
     /// What it reads stands with the usual form.
     pub fn joined(&self, key: u64, stage: Stage) -> Option<Code> {
         self.entry((key, stage, JOINED)).map(|e| self.code(e))
+    }
+
+    /// Whether what lies in the file for `entry`, of which something is wrong, is what was written there; if it is not, the word goes beside
+    /// the file.
+    fn look(&self, entry: &Entry) {
+        let there = || blake3::hash(&self.map.bytes()[entry.at..entry.at + entry.bindings + entry.code]);
+        if self.damaged.load(Relaxed) || there().as_bytes()[..24] == entry.mark || self.damaged.swap(true, Relaxed) {
+            return;
+        }
+        let what = format!("{} program {:016x}", name(entry.stage), entry.hash);
+        let beside = PathBuf::from(format!("{}.{DAMAGED}", self.file.display()));
+        match std::fs::write(&beside, &what) {
+            Ok(()) => tracing::warn!("PC renderer: {} came to harm on the disk ({what} is not what was written); the next start makes it anew", self.file.display()),
+            Err(why) => tracing::warn!("PC renderer: {} came to harm on the disk ({what} is not what was written): delete it, and the next start makes it anew ({why})", self.file.display()),
+        }
+    }
+
+    /// The same for a code the card refuses. (One that is not out of the file has nothing to do with it.)
+    pub(super) fn look_at(&self, code: &Code) {
+        for pack in [Some(self), self.raw.as_deref()].into_iter().flatten().filter(|pack| Arc::ptr_eq(&pack.map, &code.map) && !pack.damaged.load(Relaxed)) {
+            pack.programs.iter().filter(|e| e.at + e.bindings == code.at && e.code == code.len).for_each(|e| pack.look(e));
+        }
     }
 
     fn code(&self, entry: &Entry) -> Code {
@@ -312,7 +350,8 @@ fn index(file: &[u8]) -> Result<Vec<Entry>, String> {
             return Err(format!("program {hash:016x} of stage number {stage}"));
         };
         if form == USUAL || form == JOINED {
-            out.push(Entry { hash, stage, form, at: at as usize, bindings, code, read: OnceLock::new() });
+            let mark = *file[e + 24..].first_chunk().expect("inside a row");
+            out.push(Entry { hash, stage, form, at: at as usize, bindings, code, mark, read: OnceLock::new() });
         }
     }
     // (Written in this order; what a search depends on is not taken on trust.)
@@ -344,7 +383,7 @@ pub(crate) mod tests {
             out.extend([*stage, *form, 0, 0]);
             out.extend((code.len() as u32).to_le_bytes());
             out.extend(at.to_le_bytes());
-            out.extend([0xee; 24]);
+            out.extend(&blake3::hash(&[&bindings[..], code].concat()).as_bytes()[..24]);
             out.extend((bindings.len() as u32).to_le_bytes());
             out.extend([0; 4]);
             at += (bindings.len() + code.len()) as u64;
@@ -397,6 +436,55 @@ pub(crate) mod tests {
         assert!(Arc::ptr_eq(&found.bindings, &pack.find(7, Stage::Pixel).unwrap().bindings));
         drop(pack);
         assert_eq!(&found.code[..], b"the pixel one");
+    }
+
+    #[test]
+    fn a_word_goes_beside_a_pack_that_came_to_harm() {
+        let dir = std::env::temp_dir().join(format!("darner_pc_render_damaged_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, word) = (dir.join("render.pack"), dir.join("render.pack.damaged"));
+        let bindings = || Data::of(PIXEL).with_words(3).written();
+        // (The third never read, whole as it is: the fault is in what made it, and another would be the same.)
+        let good = written(&[(1, 2, 0, bindings(), b"one".to_vec()), (2, 2, 0, bindings(), b"two".to_vec()), (3, 2, 0, b"VSH5 and nonsense".to_vec(), b"three".to_vec())]);
+        let at = |hash: u8| HEAD + 3 * ENTRY + usize::from(hash - 1) * (bindings().len() + 3);
+        let opened = |change: &dyn Fn(&mut Vec<u8>)| {
+            let mut bytes = good.clone();
+            change(&mut bytes);
+            std::fs::write(&file, bytes).unwrap();
+            Pack::open(&file).unwrap()
+        };
+        let pack = opened(&|_| {});
+        let codes = [1, 2].map(|hash| pack.find(hash, Stage::Pixel).unwrap().code);
+        codes.iter().for_each(|code| pack.look_at(code));
+        assert!(pack.program(3, Stage::Pixel).is_err() && !word.exists());
+        drop((codes, pack));
+        // The binding data of the second is noughts.
+        let pack = opened(&|bytes| bytes[at(2)..][..bindings().len()].fill(0));
+        assert!(pack.program(1, Stage::Pixel).is_ok() && !word.exists());
+        assert!(pack.program(2, Stage::Pixel).err().unwrap().contains("without its tag"));
+        assert!(std::fs::read_to_string(&word).unwrap().contains("pixel program 0000000000000002"));
+        std::fs::remove_file(&word).unwrap();
+        drop(pack);
+        // Its code is: only the card says so. A code from elsewhere says nothing of this file.
+        let pack = opened(&|bytes| bytes[at(3) - 3..at(3)].fill(0));
+        let of = |hash| pack.find(hash, Stage::Pixel).unwrap().code;
+        pack.look_at(&of(1));
+        pack.look_at(&Code { map: Arc::new(Map::ours(b"two")), ..of(2) });
+        assert!(!word.exists());
+        pack.look_at(&of(2));
+        assert!(word.exists());
+        drop(pack);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "reads all of this PC's pack (`HUSTLER_TEST_PACK=<file>`)"]
+    fn every_program_of_this_pcs_pack_is_as_it_was_written() {
+        let pack = Pack::open(&real()).unwrap();
+        let whole = |e: &&Entry| blake3::hash(&pack.map.bytes()[e.at..e.at + e.bindings + e.code]).as_bytes()[..24] == e.mark;
+        let n = pack.programs.iter().filter(whole).count();
+        println!("{n} of {}", pack.programs.len());
+        assert_eq!(n, pack.programs.len());
     }
 
     #[test]

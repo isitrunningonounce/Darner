@@ -5,6 +5,7 @@
 //! `task.tell` how far it is. It may be ended at any moment (the window's buttons end the process). What it writes to `task.work` stays there for the
 //! next start to go on from; the folder is this step's, version's and game's alone, and goes when the file is whole. Everything else is done here: the
 //! file gets its name only when it is whole, with a note beside it (`<file>.from`) of which game and which version of the step it was made from.
+//! Where the native program finds that a file came to harm on the disk since, it puts `<file>.damaged` beside it, and the file counts as missing.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -106,6 +107,11 @@ impl Step {
         folder.join(format!("{}.from", self.file))
     }
 
+    /// The native program's word that the file came to harm (`render/pack.rs`).
+    fn damaged(&self, folder: &Path) -> PathBuf {
+        folder.join(format!("{}.damaged", self.file))
+    }
+
     /// What the note says of a file of so many bytes.
     fn from(&self, build: &str, bytes: u64) -> String {
         format!("{build} {} {bytes}", self.version)
@@ -126,7 +132,7 @@ impl Step {
 
     /// (One without a note was put there by hand, as before there were notes.)
     fn is_there(&self, folder: &Path, build: &str) -> bool {
-        let Some(bytes) = self.whole(&folder.join(self.file)) else { return false };
+        let Some(bytes) = self.whole(&folder.join(self.file)).filter(|_| !self.damaged(folder).exists()) else { return false };
         std::fs::read_to_string(self.note(folder)).map_or(true, |note| note.trim() == self.from(build, bytes))
     }
 }
@@ -190,6 +196,10 @@ fn one(game: &Path, folder: &Path, build: &str, step: &Step, tell: &dyn Fn(u64, 
         _ => {}
     }
     std::fs::rename(&out, &to).with_context(|| format!("writing {}", to.display()))?;
+    match std::fs::remove_file(step.damaged(folder)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e).context("the word that the file before was damaged"),
+        _ => {}
+    }
     super::put(&step.note(folder), step.from(build, bytes).as_bytes())?;
     let _ = std::fs::remove_dir_all(&work);
     let _ = std::fs::remove_dir(folder.join("making"));
@@ -293,6 +303,23 @@ mod tests {
         assert!(missing(&folder, OTHER, &steps).is_empty());
         std::fs::write(folder.join("render.pack"), b"something else").unwrap();
         assert_eq!(missing(&folder, OTHER, &steps).len(), 1);
+    }
+
+    #[test]
+    fn a_file_that_came_to_harm_is_made_again_once() {
+        let at = Scratch::new("damaged");
+        let (game, folder, steps) = (at.0.join("game.exe"), at.0.join("native"), [step(stand_in)]);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&game, b"12345678").unwrap();
+        all(&game, &folder, GAME, &steps).unwrap();
+        // As long as it was, and it begins as it did: only the native program sees it.
+        std::fs::write(folder.join("render.pack"), b"HUSTLER2\0\0\0\0\0\0\0\0").unwrap();
+        assert!(missing(&folder, GAME, &steps).is_empty());
+        std::fs::write(folder.join("render.pack.damaged"), b"pixel program 0123456789abcdef").unwrap();
+        assert_eq!(missing(&folder, GAME, &steps).len(), 1);
+        all(&game, &folder, GAME, &steps).unwrap();
+        assert!(missing(&folder, GAME, &steps).is_empty() && !folder.join("render.pack.damaged").exists());
+        assert_eq!(std::fs::read(folder.join("render.pack")).unwrap(), b"HUSTLER212345678");
     }
 
     #[test]

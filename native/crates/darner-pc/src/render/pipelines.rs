@@ -707,7 +707,7 @@ impl Shared {
             Pixel::Of(p) => stages.push((p.stage, &p.bindings)),
             Pixel::MaskAlone => stages.push((Stage::Quad, &QUAD_MASK_BINDINGS)),
         }
-        let rootsig::Signature { bytes, plan } = rootsig::build(&stages, inputs).map_err(|e| format!("{programs}: {e}"))?;
+        let rootsig::Signature { bytes, plan } = rootsig::build(&stages, inputs).map_err(|e| self.wrong(&programs, e))?;
         let name = compiled::name(compiled::name(NAMELESS, &key(of, quad)), &bytes);
         let (signature, plan) = self.signature(bytes, plan)?;
         let rectangles = if of.graphics.as_ref().is_some_and(|g| g.topology == TOPOLOGY_RECTANGLES) { Rectangles::GeometryStage } else { Rectangles::No };
@@ -716,6 +716,11 @@ impl Shared {
             tracing::warn!("PC renderer: {programs}: a sampler that is not in the list; such pipelines are compiled anew in every run");
         }
         Ok((plan, Recipe { signature, programs, rectangles, graphics: of.graphics.as_ref().map(|g| self.state_of(g, quad)), name, lasting }))
+    }
+
+    fn wrong(&self, programs: &Programs, why: impl std::fmt::Display) -> String {
+        programs.look(&self.pack);
+        format!("{programs}: {why}")
     }
 
     /// The one object of a root signature, and of a plan over it.
@@ -930,6 +935,18 @@ impl Programs {
         Ok(Self { first: shader(stage, hash)?, pixel })
     }
 
+    /// Has the pack look whether these are what was written in it, for something is wrong with them.
+    fn look(&self, pack: &Pack) {
+        pack.look_at(&self.first.code);
+        if self.first.stage == Stage::Mesh {
+            joined::of(pack, self.first.hash).iter().for_each(|code| pack.look_at(code));
+        }
+        if let Pixel::Of(p) = &self.pixel {
+            pack.look_at(&p.code);
+            pack.joined(p.hash, p.stage).iter().for_each(|code| pack.look_at(code));
+        }
+    }
+
     /// The code of the first program and of the pixel program, in the forms that fit each other. An error says what does not.
     fn code(&self, pack: &Pack) -> Result<(Code, Option<Taken>), String> {
         let first = &self.first;
@@ -1012,7 +1029,7 @@ impl Recipe {
             self.compile(device, &first, pixel.as_deref(), compiled, broken, name).map(|state| (state, false))
         };
         // (One of ours that has just gone on the list has the pack's own behind it.)
-        make().or_else(|why| if !own.get() && self.is_own(pack, broken) { make() } else { Err(why) }).map_err(|why: String| format!("{}: {why}", self.programs))
+        make().or_else(|why| if !own.get() && self.is_own(pack, broken) { make() } else { Err(why) }).map_err(|why: String| self.wrong(pack, &why))
     }
 
     /// What it is made of, and the name it is kept under. In the place of one of ours ([`super::renewed`]) that this driver cannot compile it is the
@@ -1066,7 +1083,12 @@ impl Recipe {
             finished.inspect(|f| f.add(name));
             Ok(true)
         };
-        keep().or_else(|why| if !own.get() && self.is_own(&s.pack, s.broken.get()) { keep() } else { Err(why) }).map_err(|why: String| format!("{}: {why}", self.programs))
+        keep().or_else(|why| if !own.get() && self.is_own(&s.pack, s.broken.get()) { keep() } else { Err(why) }).map_err(|why: String| self.wrong(&s.pack, &why))
+    }
+
+    fn wrong(&self, pack: &Pack, why: &str) -> String {
+        self.programs.look(pack);
+        format!("{}: {why}", self.programs)
     }
 
     fn compile(&self, device: &ID3D12Device2, first: &[u8], pixel: Option<&[u8]>, compiled: &Compiled, broken: Option<&Broken>, name: Name) -> Result<ID3D12PipelineState, String> {

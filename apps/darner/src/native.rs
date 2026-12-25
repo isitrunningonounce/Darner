@@ -192,10 +192,8 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
         let mut from = crate::pipeline_list::lists_in(&config.cache_dir.join("pipelines"));
         from.extend(crate::preload::start::list_of(game).filter(|darners| !from.contains(darners)));
         list(folder, game, &from);
-        match make(game, folder, &made_for, &job)? {
-            Next::On => {}
-            Next::Skip => return Ok(Start::Classic(Some("the files were not made to the end; the next start goes on there".into()))),
-            Next::Quit => return Ok(Start::Over),
+        if let Some(other) = make(game, folder, &made_for, &job)?.instead() {
+            return Ok(other);
         }
         if wants_raw(crate::run::settings_file(game).as_deref(), |var| std::env::var(var).ok()) && making::wants_raw(folder, &made_for) {
             // (The game goes without them.)
@@ -233,7 +231,12 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
     };
     // What is not compiled before play: whether it is made behind the game.
     let (mut later, mut skipped) = (None, String::new());
-    if !runs(&program) && !job.is_done() {
+    // (Twice where the first time finds that the programs came to harm on the disk: they are made again in between.)
+    for again in [true, false] {
+        if runs(&program) || job.is_done() {
+            break;
+        }
+        skipped.clear();
         // (Before a first session only what needs no list is made.)
         let first = !job.has_list();
         later = Some(first);
@@ -256,9 +259,17 @@ fn native(game: &Path, beside: &Path, folder: &Path, log: Option<&Path>, threads
                 Outcome::PlayNow => {
                     later = Some(true);
                     skipped = "the player did not want to wait".to_owned();
+                    break;
                 }
                 Outcome::Quit => return Ok(Start::Over),
             }
+        }
+        if !again || making::missing(folder, &made_for, &making::STEPS).is_empty() {
+            break;
+        }
+        println!("native         the file of the game's programs came to harm on the disk since it was made");
+        if let Some(other) = make(game, folder, &made_for, &job)?.instead() {
+            return Ok(other);
         }
     }
     let mut run = Command::new(&program);
@@ -337,6 +348,17 @@ enum Next {
     On,
     Skip,
     Quit,
+}
+
+impl Next {
+    /// What this start is where it does not go on.
+    fn instead(self) -> Option<Start> {
+        match self {
+            Next::On => None,
+            Next::Skip => Some(Start::Classic(Some("the files were not made to the end; the next start goes on there".into()))),
+            Next::Quit => Some(Start::Over),
+        }
+    }
 }
 
 /// The list of pipelines this program carries, if it was built with one.
