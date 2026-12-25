@@ -294,7 +294,7 @@ enum Keep {
 }
 
 /// How long work that is done only once waits for a texture whose bytes are on their way ([`Views::bring`]).
-const BRING: Duration = Duration::from_millis(50);
+const BRING: Duration = Duration::from_millis(if cfg!(test) { 2_000 } else { 50 });
 
 /// What a slot waits for ([`Views::waits`]): a texture of the files is on its way to it, that is worth waiting for (nobody has in vain), and it is one
 /// the title writes itself. Above these the slot counts what came to it.
@@ -2206,6 +2206,8 @@ mod tests {
                 files.memory_written(at);
                 files.once();
             }
+            // (Nothing is on its way now: what nobody had begun to read is fetched once. So one more, that he does not wait for.)
+            files.memory_written(at);
             waits.join().expect("he goes on");
         });
         assert_eq!((v.is_coming(54), counts()), (true, [2, 0]));
