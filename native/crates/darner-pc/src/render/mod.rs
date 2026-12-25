@@ -114,6 +114,7 @@ mod start;
 mod stock;
 mod strangers;
 pub(crate) mod streamline;
+mod stretch;
 pub(crate) mod submit;
 pub(crate) mod targets;
 pub(crate) mod textures;

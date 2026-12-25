@@ -14,10 +14,11 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::core::Interface;
 
 use super::fsr;
-use super::passes::{Is, turn};
+use super::passes::{Is, plain, turn};
 use super::recorder::Recorder;
 use super::rr;
 use super::sharpen;
+use super::stretch;
 use super::upscaler::{self, Who};
 
 pub(super) type Params = c_void;
@@ -258,6 +259,8 @@ struct Asked {
     /// The one that takes the noise out of rays too ([`super::rr`]), since when it has made every picture, and how many that were.
     rays: Option<Feature>,
     steady: Option<(Instant, u32)>,
+    /// Pictures in a row it could not make.
+    missed: u32,
     /// The camera of the picture right before this one, if that was one with the rays.
     before: Option<rr::View>,
     /// AMD's, if that is who does it ([`super::fsr`]).
@@ -687,6 +690,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                     Ok(()) => {
                         rr::made();
                         asked.last = Some(true);
+                        asked.missed = 0;
                         asked.before = found.exact.then_some(found.view);
                         let (since, pictures) = asked.steady.get_or_insert_with(|| (Instant::now(), 0));
                         *pictures = pictures.saturating_add(1);
@@ -699,6 +703,21 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                 }
             }
             asked.steady = None;
+            let missed = asked.missed;
+            asked.missed = missed.saturating_add(1);
+            // (No DLSS is made for one picture or two: its memory is more than a full card has.)
+            if rr::on() && asked.feature.is_none() && stretch::wanted(missed) {
+                let format = |f: u32| plain(windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(f as i32));
+                let from = (&color.resource, format(color.view_format(0, false, 0).unwrap_or(color.format)));
+                let into = (between.as_ref().unwrap_or(&out.resource), format(out.format));
+                match stretch::record(&renderer.device, list, from, render, into, output, jitter) {
+                    Ok(()) => {
+                        asked.last = None;
+                        return Ok(());
+                    }
+                    Err(why) => once(&why),
+                }
+            }
             if asked.feature.is_none() {
                 match feature(ngx, asked.flags, list.as_raw(), most, output, auto_exposure, false) {
                     Ok(f) => asked.feature = Some(f),

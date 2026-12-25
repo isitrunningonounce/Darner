@@ -570,7 +570,7 @@ fn without(why: &str) {
     static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let mut said = held(&SAID);
     if said.len() < 20 && !said.iter().any(|s| s == why) {
-        tracing::warn!("Ray Reconstruction: a picture without it, made by DLSS alone: {why}");
+        tracing::warn!("Ray Reconstruction: a picture without it: {why}");
         said.push(why.to_owned());
     }
 }
