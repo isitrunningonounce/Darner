@@ -171,6 +171,7 @@ fn a_file_with_a_table_beyond_its_end_is_not_opened() {
 /// Many files at once, by several threads: each one's place gets its file, and who waits is told once.
 #[test]
 fn many_files_are_opened_at_once() {
+    use windows_sys::Win32::System::Threading::CreateEventW;
     let folder = Folder::new("many");
     for i in 0..6 {
         std::fs::write(folder.0.join(format!("{i}.x")), vec![i as u8; 100 + i]).unwrap();
@@ -295,15 +296,16 @@ unsafe extern "system" fn mods_own(
     }
 }
 
+/// Every read has ended when Windows answers: the reading thread has waited itself, none of Windows' own did. A mod can change what was read then.
 #[test]
-fn a_mod_that_changes_what_is_read_sees_every_read_end() {
+fn a_read_ends_before_windows_answers() {
     use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
     let folder = Folder::new("mods-reads");
     let all = bytes(ODD as usize * 64, 77);
     let path = folder.0.join("a.bin");
     std::fs::write(&path, &all).unwrap();
     let there: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    let file = File::open_for(&there, "g:\\a.bin", true).unwrap();
+    let file = File::open(&there, "g:\\a.bin").unwrap();
     let slot = crate::mods::file_reads::slot().expect("kernelbase.dll reads by NtReadFile");
     let put = |to: usize| {
         let mut was = 0;
@@ -339,5 +341,6 @@ fn a_mod_that_changes_what_is_read_sees_every_read_end() {
     // Behind the end there is nothing, and a read over the end says so.
     assert_eq!(file.some(all.len() as u64, &mut [0; 8]).unwrap(), 0);
     assert_eq!(file.read(all.len() as u64 - 4, &mut [0; 8]).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
-    assert!((1..=8).contains(&file.at_once.as_ref().unwrap().lock().unwrap().len()));
+    // As many handles as there were reads at once, and all of them are free again.
+    assert!((1..=8).contains(&file.free.lock().unwrap().len()));
 }
