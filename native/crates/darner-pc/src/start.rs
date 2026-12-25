@@ -250,6 +250,10 @@ fn crashes(at: &Folders, base: usize) {
     if !darner_loader::wait_for_contexts(base) {
         tracing::warn!("jobs that find no context free are left to crash: another program");
     }
+    // (A thread that asks for a frame's memory before another has set its pools up: a few starts in a hundred.)
+    if !darner_loader::wait_for_pools(base) {
+        tracing::warn!("a frame pool asked before it is set up is left to crash: another program");
+    }
     // An end the C library brings about (a library's own check that failed, an exception nobody took) passes every handler of crashes by.
     extern "C" fn aborted(_: i32) {
         let mut callers = [std::ptr::null_mut(); 40];

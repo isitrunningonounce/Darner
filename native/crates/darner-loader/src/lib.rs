@@ -26,6 +26,7 @@ mod console_insn;
 mod crash;
 mod parachute_guard;
 mod frame_contexts;
+mod frame_pools;
 mod script_guard;
 mod script_null;
 mod detour;
@@ -51,6 +52,7 @@ pub use crash::{
 };
 pub use parachute_guard::enable_parachute_guard;
 pub use frame_contexts::wait_for_contexts;
+pub use frame_pools::wait_for_pools;
 pub use script_guard::guard_scripts;
 pub use script_null::answer_gone_objects;
 pub use after::call_after;
