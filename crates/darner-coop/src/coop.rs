@@ -1890,6 +1890,8 @@ struct CoopRuntime {
     pending_punch_targets: Vec<PendingPunchMeta>,
     // `v4.2.0` Dedicated server mode & prefetched handshake frames (prevents dropping welcome RPCs!)
     is_dedicated_server: bool,
+    /// The player was told that this server sets their money.
+    server_set_cash: bool,
     dedicated_player_uid: String,
     prefetched_udp_frames: Vec<(SocketAddr, Vec<u8>)>,
     last_summon_rx_ms: u64,
@@ -2105,6 +2107,7 @@ impl CoopRuntime {
             punch_epoch: 0,
             pending_punch_targets: Vec::new(),
             is_dedicated_server: false,
+            server_set_cash: false,
             dedicated_player_uid: String::new(),
             prefetched_udp_frames: Vec::new(),
             last_summon_rx_ms: 0,
@@ -2374,6 +2377,8 @@ static COOP_AUTO_JOIN_UID: Mutex<String> = Mutex::new(String::new());
 static COOP_SERVER_RPC_RX_COUNT: AtomicU64 = AtomicU64::new(0);
 static COOP_ACCEPT_SUMMONS: AtomicBool = AtomicBool::new(true);
 static COOP_IS_DEDICATED: AtomicBool = AtomicBool::new(false);
+/// That a server's command came from somebody who is none was said.
+static COOP_SERVER_RPC_REFUSED: AtomicBool = AtomicBool::new(false);
 static COOP_DEDICATED_WORLD_SYNC_AUTH: AtomicBool = AtomicBool::new(false);
 static COOP_DEDICATED_IS_ADMIN: AtomicBool = AtomicBool::new(false);
 static COOP_HOST_STORY_SYNC: AtomicBool = AtomicBool::new(false);
@@ -7551,6 +7556,12 @@ pub fn can_local_send_summon_all(mode: u8, local_peer_id: u32, host_peer_id: u32
     mode == COOP_MODE_HOST || (local_peer_id != 0 && local_peer_id == host_peer_id)
 }
 
+/// Whether a packet with a server's command (`EVT_SERVER_*`, `EVT_WORLD_SYNC_AUTHORITY`) is one: only on a
+/// dedicated server, and only from its address.
+fn may_command_as_server(dedicated: bool, server: Option<SocketAddr>, from: SocketAddr) -> bool {
+    dedicated && server.map(canonicalize_socket_addr) == Some(canonicalize_socket_addr(from))
+}
+
 /// Pure `v4.2.6` anti-griefing guard: only accept incoming `EVT_SUMMON_ALL` when `accept_summons`
 /// is enabled, the sender is the active Session Host, the target position is finite & non-origin,
 /// and the 3-second cooldown has elapsed so Summon All can never be spammed or abused.
@@ -12424,6 +12435,7 @@ fn reset_runtime_session_fields(rt: &mut CoopRuntime) {
     rt.direct_banned_ips.clear();
     rt.last_teleport_invite = None;
     rt.is_dedicated_server = false;
+    rt.server_set_cash = false;
     rt.dedicated_player_uid.clear();
     rt.prefetched_udp_frames.clear();
     rt.last_wanted_sync_ms = 0;
@@ -18558,6 +18570,14 @@ pub fn tick_network_and_peers(local: &LocalCoopFrame) -> CoopTickActions {
                 if (!is_server_rpc && evt.peer_id == 0) || evt.peer_id == rt.local_peer_id {
                     continue;
                 }
+                // The sender writes the peer id of a packet. In a lobby of players nobody may set another's
+                // money, move them or change their world; and a host does not pass such a packet on.
+                if is_server_rpc && !may_command_as_server(rt.is_dedicated_server, rt.host_addr, src) {
+                    if !COOP_SERVER_RPC_REFUSED.swap(true, Ordering::Relaxed) {
+                        tracing::warn!("[COOP] a server's command from somebody who is no server is left out");
+                    }
+                    continue;
+                }
                 if is_direct_host_relay {
                     let encoded = evt.encode();
                     for other in &rt.peers {
@@ -19273,6 +19293,15 @@ pub fn tick_network_and_peers(local: &LocalCoopFrame) -> CoopTickActions {
                     CoopEventKind::ServerSetCash { cash, bank } => {
                         if rt.mode == COOP_MODE_CLIENT && evt.peer_id == 0 {
                             COOP_SERVER_RPC_RX_COUNT.fetch_add(1, Ordering::Release);
+                            // (It is the money of the player's story, and the game's next save has it.)
+                            tracing::info!("[COOP] the server sets the player's money: cash {cash}, bank {bank} (below 0: as it is)");
+                            if !rt.server_set_cash {
+                                rt.server_set_cash = true;
+                                actions.toasts.push((
+                                    "Server".to_owned(),
+                                    "This server sets your money. The game's next save keeps it.".to_owned(),
+                                ));
+                            }
                             let _ = crate::hook::enqueue(
                                 crate::hook::MainThreadCmd::ServerSetCash {
                                     cash: *cash,
@@ -29902,6 +29931,44 @@ mod tests {
             "dedicated server CHAT_FLAG_SYSTEM chat replies must appear in chat history"
         );
 
+        let _ = leave_lobby();
+        let _ = drain_pending_despawns();
+        let _ = drain_async_toasts();
+    }
+
+    #[test]
+    fn only_the_dedicated_server_joined_gives_a_servers_commands() {
+        let of = |port| SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
+        assert!(may_command_as_server(true, Some(of(1)), of(1)));
+        let mapped = SocketAddr::V6(SocketAddrV6::new(Ipv4Addr::LOCALHOST.to_ipv6_mapped(), 1, 0, 0));
+        assert!(may_command_as_server(true, Some(of(1)), mapped));
+        // Another player of that server, one in a lobby, and nobody's lobby.
+        assert!(!may_command_as_server(true, Some(of(1)), of(2)));
+        assert!(!may_command_as_server(false, Some(of(1)), of(1)));
+        assert!(!may_command_as_server(true, None, of(1)));
+
+        // In a player's lobby the host itself cannot, whatever it writes into the packet.
+        let _guard = crate::TEST_INPUT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = leave_lobby();
+        let host = UdpSocket::bind("127.0.0.1:0").expect("bind fake host");
+        join_lobby(&host.local_addr().unwrap().to_string(), "Guest").expect("join fake host");
+        let guest = of(COOP_RUNTIME.lock().unwrap().bind_port);
+        let before = server_rpc_rx_count();
+        for kind in [
+            CoopEventKind::ServerSetCash { cash: 0, bank: 0 },
+            CoopEventKind::ServerTeleport { pos: [50.0, 60.0, 12.0] },
+            CoopEventKind::ServerNotify { title: "Server".into(), body: "hello".into() },
+        ] {
+            host.send_to(&CoopEvent { peer_id: 0, kind }.encode(), guest).unwrap();
+        }
+        let frame = LocalCoopFrame { pos: [10.0, 20.0, 5.0], health_pct: 100, ..LocalCoopFrame::default() };
+        for _ in 0..5 {
+            std::thread::sleep(Duration::from_millis(15));
+            let act = tick_network_and_peers(&frame);
+            assert!(!act.toasts.iter().any(|(_, body)| body == "hello"));
+        }
+        assert!(COOP_SERVER_RPC_REFUSED.load(Ordering::Relaxed), "the packets came");
+        assert_eq!(server_rpc_rx_count(), before);
         let _ = leave_lobby();
         let _ = drain_pending_despawns();
         let _ = drain_async_toasts();
