@@ -6,16 +6,20 @@
 //!
 //! To ask the queue takes 20 to 40 microseconds, for one tile or for a hundred, and to be told when it is done as long again. When a street comes into sight
 //! a thousand buffers do, all at once. So what is asked for is only written down ([`Mapper::map`]), and goes to the queue in one go: a moment later, by a
-//! thread that does nothing else ([`Mapper::work`]), or at the latest when lists are submitted.
+//! thread that does nothing else ([`Mapper::work`]). Whoever submits lists does not stand still for that thread: a queue may wait for a value of the fence
+//! that nobody has asked for yet. So it only wakes the thread. (It did it itself before that, or stood behind the thread's calls. 7 of 100 long
+//! frames on players' PCs had more than 5 ms in handing lists over, which was that and the driver's own call.)
 use std::cmp::Reverse;
-use std::sync::atomic::{AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
 use windows::core::Interface;
 
 use crate::d3d::err;
+use crate::engine::order::above_the_rest;
 
 /// Tiles in a row: where they lie in the buffer, which of the heap's they are, and how many.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -25,7 +29,7 @@ pub(super) struct Row {
     pub(super) tiles: u32,
 }
 
-/// So long others may come with the first, before the thread goes to the queue with them.
+/// So long others may come with the first, before the thread goes to the queue with them, unless lists are submitted ([`Pending::wanted`]).
 const GATHER: Duration = Duration::from_micros(200);
 
 /// A row as it was asked for.
@@ -42,6 +46,8 @@ struct Pending {
     value: u64,
     /// The thread that goes to the queue sleeps until somebody wakes it.
     asleep: bool,
+    /// The card waits for them: the thread goes at once.
+    wanted: bool,
 }
 
 /// See the module.
@@ -53,6 +59,8 @@ pub(crate) struct Mapper {
     some: Condvar,
     /// (One batch after the other, and the fence's values go up.)
     telling: Mutex<()>,
+    /// Somebody is in [`Mapper::work`].
+    works: AtomicBool,
     /// The last value the queue was asked for.
     told: AtomicU64,
     calls: AtomicU64,
@@ -96,9 +104,10 @@ impl Mapper {
         let made = Arc::new(Mapper {
             queue,
             fence,
-            pending: Mutex::new(Pending { rows: Vec::new(), value: 1, asleep: false }),
+            pending: Mutex::new(Pending { rows: Vec::new(), value: 1, asleep: false, wanted: false }),
             some: Condvar::new(),
             telling: Mutex::new(()),
+            works: AtomicBool::new(false),
             told: AtomicU64::new(0),
             calls: AtomicU64::new(0),
             asked: AtomicU64::new(0),
@@ -144,6 +153,7 @@ impl Mapper {
                 return Ok(());
             }
             p.value += 1;
+            p.wanted = false;
             (std::mem::take(&mut p.rows), p.value - 1)
         };
         let heap = |a: &Asked| a.heap.as_ref().map_or(0, |h| h.as_raw() as usize);
@@ -187,6 +197,17 @@ impl Mapper {
     /// Goes to the queue with what is asked for, a moment after the first, until the process ends. (Where nobody is in here that happens when lists are
     /// submitted.)
     pub(crate) fn work(&self) {
+        /// (Whoever submits lists does it again if the thread ends after all.)
+        struct Works<'a>(&'a AtomicBool);
+        impl Drop for Works<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Release);
+            }
+        }
+        // SAFETY: this thread. (The card stands still for what it does, and that is short: it goes before the engine's threads, which spin.)
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), above_the_rest()) };
+        self.works.store(true, Release);
+        let _works = Works(&self.works);
         loop {
             let mut p = self.pending();
             while p.rows.is_empty() {
@@ -194,8 +215,7 @@ impl Mapper {
                 p = self.some.wait(p).unwrap_or_else(|e| e.into_inner());
             }
             p.asleep = false;
-            drop(p);
-            std::thread::sleep(GATHER);
+            drop(self.some.wait_timeout_while(p, GATHER, |p| !p.wanted).unwrap_or_else(|e| e.into_inner()));
             if let Err(why) = self.tell() {
                 // (The device is gone. Whoever submits lists says so.)
                 tracing::warn!(why, "PC renderer: no memory is put behind the card's addresses");
@@ -220,15 +240,36 @@ impl Mapper {
         }
     }
 
+    /// The fence's value behind all that was asked for before, which is on its way to the queue.
+    fn hurried(&self) -> Result<u64, String> {
+        if !self.works.load(Acquire) {
+            self.tell()?;
+            return Ok(self.told.load(Acquire));
+        }
+        let mut p = self.pending();
+        if p.rows.is_empty() {
+            return Ok(p.value - 1);
+        }
+        // (Awake it may be in its moment, or on its way with those before.)
+        let first = !std::mem::replace(&mut p.wanted, true);
+        p.asleep = false;
+        let n = p.value;
+        drop(p);
+        if first {
+            self.some.notify_one();
+        }
+        Ok(n)
+    }
+
     /// Lists sent to `queue` from now on find all memory that was asked for before.
     pub(crate) fn before(&self, queue: &ID3D12CommandQueue) -> Result<(), String> {
-        self.tell()?;
-        let n = self.told.load(Acquire);
+        let n = self.hurried()?;
         if self.done() >= n {
             return Ok(());
         }
         self.waits.fetch_add(1, Relaxed);
-        // SAFETY: a queue of the same device; the signal for the value is on ours already.
+        // SAFETY: a queue of the same device; the signal for the value is on ours already, or the thread that puts it there is on its way. (A device that
+        // is gone lets nobody wait.)
         unsafe { queue.Wait(&self.fence, n) }.map_err(err("a wait for mappings"))
     }
 
@@ -323,6 +364,20 @@ pub(super) mod tests {
                 assert!(since.elapsed() < Duration::from_secs(5), "nobody went");
                 std::thread::yield_now();
             }
+        }
+        // While it goes, lists are submitted without standing behind it, and find what they should. (All of it, whether it was told already or not.)
+        assert!(m.works.load(Relaxed));
+        for turn in 0..50u32 {
+            let telling = m.telling.lock().unwrap();
+            m.map(&buffer, Some(&heap), &[row(10, turn % 4, 1)]);
+            let n = m.sent();
+            m.before(&gpu.queue).expect("a wait");
+            assert!(m.sent() == n && m.done() < n, "nobody could go to the queue");
+            drop(telling);
+            gpu.write_buffer(&buffer, 10 * TILE + 200, &[turn as u8 + 1; 4]);
+            assert!(m.done() >= n);
+            m.map(&buffer, Some(&heap), &[row(11, turn % 4, 1)]);
+            assert_eq!(gpu.read_buffer(&buffer, 11 * TILE + 200, 4)[0], turn as u8 + 1);
         }
         println!("{}", m.line());
         let said = gpu.complaints();
