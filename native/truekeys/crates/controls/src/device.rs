@@ -16,6 +16,9 @@ pub const QUIET_MS: u64 = 400;
 /// game back (a bumped desk doesn't).
 pub const WAKE_COUNTS: u32 = 40;
 pub const WAKE_MS: u64 = 300;
+/// (Darner: with the keyboard and mouse in use, fewer counts than this within [`WAKE_MS`] are a mouse that lies still and trembles. Each such count
+/// used to begin the quiet time anew, and a controller's short presses went unheard for as long as it went on.)
+pub const STIR_COUNTS: u32 = 12;
 
 #[derive(Default)]
 pub struct Device {
@@ -23,7 +26,7 @@ pub struct Device {
     pub pad: bool,
     /// When the keyboard or mouse last gave input.
     kbm_at: u64,
-    /// Mouse counts since `wake_from`, while the controller is in use.
+    /// Mouse counts since `wake_from`.
     wake: u32,
     wake_from: u64,
 }
@@ -33,9 +36,7 @@ impl Device {
     /// the mouse moved, `pad` the host wrote pad input. Returns whether the device changed.
     pub fn step(&mut self, now: u64, keys: bool, mouse: u32, pad: bool) -> bool {
         let was = self.pad;
-        let moved = if !self.pad {
-            mouse > 0
-        } else if mouse == 0 {
+        let moved = if mouse == 0 {
             false
         } else {
             if now.saturating_sub(self.wake_from) > WAKE_MS {
@@ -43,12 +44,16 @@ impl Device {
                 self.wake_from = now;
             }
             self.wake = self.wake.saturating_add(mouse);
-            self.wake >= WAKE_COUNTS
+            self.wake >= if self.pad { WAKE_COUNTS } else { STIR_COUNTS }
         };
         if keys || moved {
             self.kbm_at = now;
             self.pad = false;
-        } else if pad && now.saturating_sub(self.kbm_at) >= QUIET_MS {
+            // (What comes after a movement is counted by itself.)
+            self.wake = 0;
+            self.wake_from = now;
+        // (Not in a step in which the mouse gave anything: a host may make a stick of that.)
+        } else if pad && mouse == 0 && now.saturating_sub(self.kbm_at) >= QUIET_MS {
             self.pad = true;
         }
         if self.pad != was {
@@ -122,6 +127,24 @@ mod tests {
         for i in 0..200 {
             assert!(!d.step(10_000 + i * 16, false, 3, true));
         }
+        assert!(!d.pad);
+    }
+
+    #[test]
+    fn a_mouse_that_trembles_where_it_lies_does_not_keep_the_controller_out() {
+        let mut d = Device::default();
+        // The mouse was in use, and lies still but for a count every tenth of a second.
+        assert!(!d.step(10_000, false, 60, false));
+        for i in 1..=5 {
+            assert!(!d.step(10_000 + i * 100, false, 1, false));
+        }
+        // A short press between two of them.
+        assert!(d.step(10_516, false, 0, true));
+        assert!(d.pad);
+        // Moved by a hand it still keeps the controller waiting.
+        let mut d = Device::default();
+        assert!(!d.step(10_000, false, STIR_COUNTS, false));
+        assert!(!d.step(10_016, false, 0, true));
         assert!(!d.pad);
     }
 

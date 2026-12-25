@@ -16,6 +16,9 @@ The sources are TrueKeys' own but for these changes, each marked with "Darner" w
 - The game's function that reads the pads is Darner's (`darner-input`, `engine.rs`), which calls TrueKeys' writers for buttons, triggers and sticks.
 - `hooks.rs`, `lib.rs`: where Darner presses a button for the player (the start screen's A), the controller becomes the device in use, since no
   action is on a controller's button while the keys are.
+- `device.rs`: a mouse that lies still and gives a count now and then no longer keeps a controller waiting.
+- `lib.rs`: which device is in use, where the player is and what hidden mappings were put on goes into Darner's log with `log = off` too (the first
+  160 such lines).
 - Its library of icons is part of the program: `assets/input_icons_truekeys.gfx`, made by
   `python tools/build_icon_library.py --keycaps assets/keycaps --kenney assets/kenney --out <folder>`.
 - The keys F8 and F11, which write files for its development, do nothing, and the status file is written only when `truekeys.ini` was read.

@@ -202,7 +202,14 @@ mod game {
         buf: String,
         t0: u64,
         mode: LogMode,
+        /// (Darner: how many lines of [`TOLD`] its log has had.)
+        told: u32,
     }
+
+    /// (Darner: its log has these lines with `log = off` too, the first [`TOLD_MOST`] of them: which device the player uses, where the player is,
+    /// and what a mapping outside the action table was put on. Without them no log says why a button did nothing.)
+    const TOLD: [&str; 5] = ["DEVICE ", "WORLD ", "STATE ", "DPADMAP ", "RADIOMAP "];
+    const TOLD_MOST: u32 = 160;
 
     #[derive(Clone, Copy, PartialEq)]
     enum LogMode {
@@ -216,7 +223,7 @@ mod game {
 
     impl Log {
         fn open() -> Log {
-            Log { file: None, buf: String::new(), t0: sys::now_ms(), mode: LogMode::Waiting }
+            Log { file: None, buf: String::new(), t0: sys::now_ms(), mode: LogMode::Waiting, told: 0 }
         }
         /// `log = on` / `off` from truekeys.ini (read again on every change, so it can be switched
         /// while the game runs).
@@ -240,6 +247,10 @@ mod game {
             }
         }
         fn line(&mut self, s: &str) {
+            if self.mode != LogMode::Waiting && self.told < TOLD_MOST && TOLD.iter().any(|what| s.starts_with(what)) {
+                self.told += 1;
+                host::darner::says(s);
+            }
             if self.mode == LogMode::Off || (self.mode == LogMode::Waiting && self.buf.len() > LOG_WAIT_MAX) {
                 return;
             }
