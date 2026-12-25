@@ -30,12 +30,13 @@ RWTexture2D<float4> specular_out : register(u1);
 RWTexture2D<float4> normals_out : register(u2);
 RWTexture2D<float> hit_out : register(u3);
 
-// Title G-buffer normal: x in the upper and y in the lower 12 bits of g | b << 8 | a << 16,
-// each q / 2047.5 - 1, folded as an octahedron (its lighting reads it so).
+// Title G-buffer normal: x in the lower and y in the upper 12 bits of g | b << 8 | a << 16,
+// each q / 2047.5 - 1, folded as an octahedron. (The title's pass before its rays and its material masks
+// read it so: the lower number goes with the axis along which its rays have x.)
 float3 oct24(float3 gba) {
     uint3 b = (uint3)round(saturate(gba) * 255.0);
     uint p = b.x | (b.y << 8) | (b.z << 16);
-    float2 e = float2((float)((p >> 12) & 0xfff), (float)(p & 0xfff)) / 2047.5 - 1.0;
+    float2 e = float2((float)(p & 0xfff), (float)((p >> 12) & 0xfff)) / 2047.5 - 1.0;
     float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
     float t = saturate(-n.z);
     n.x -= n.x >= 0.0 ? t : -t;

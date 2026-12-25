@@ -60,7 +60,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     uint3 b = (uint3)round(saturate(water.rgb) * 255.0);
     uint p = b.x | (b.y << 8) | (b.z << 16);
-    float2 e = float2((float)((p >> 12) & 0xfff), (float)(p & 0xfff)) / 2047.5 - 1.0;
+    // (x in the lower 12 bits, as the dispatch that begins the rays of water reads it.)
+    float2 e = float2((float)(p & 0xfff), (float)((p >> 12) & 0xfff)) / 2047.5 - 1.0;
     float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
     float t = saturate(-n.z);
     n.x -= n.x >= 0.0 ? t : -t;

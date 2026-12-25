@@ -134,7 +134,7 @@ fn what_was_told_becomes_the_guides_of_the_picture_it_fits() {
 
     // Up (0, 0, 1 is the middle of both numbers; red: how smooth), a sky in the first row, one ray that hit something.
     fill(&gpu, &colour, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |_, y| if y == 0 { 0 } else { 0xff00_00ff });
-    fill(&gpu, &facing, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |_, y| if y == 0 { 0 } else { (0x800 << 12 | 0x800) << 8 | 0x40 });
+    fill(&gpu, &facing, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |_, y| if y == 0 { 0 } else { (0x800 << 12 | if y == 12 { 0xfff } else { 0x800 }) << 8 | 0x40 });
     fill(&gpu, &head_on, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |_, y| if y == 0 { 0 } else { 0xff80_8080 });
     fill(&gpu, &far, DXGI_FORMAT_R16G16_FLOAT, 4, |x, y| if (x, y) == (20, 10) { 0x4900 } else { 0 });
     fill(&gpu, &whose, DXGI_FORMAT_R32_UINT, 4, |x, _| if x < 8 { 0x2000_0000 } else { 0 });
@@ -163,6 +163,8 @@ fn what_was_told_becomes_the_guides_of_the_picture_it_fits() {
     assert!(near(&colours(5, 0), &[0.5, 0.5, 0.5, 1.0]) && near(&mirrors(5, 0), &[0.0, 0.0, 0.0, 1.0]) && near(&faces(5, 0), &[0.0; 4]) && hits(5, 0)[0] > 65000.0);
     assert!(near(&colours(5, 5), &[1.0, 0.0, 0.0, 1.0]), "{:?}", colours(5, 5));
     assert!(near(&faces(5, 5), &[0.0, 0.0, 1.0, 1.0 - 64.0 / 255.0]), "{:?}", faces(5, 5));
+    // (All of the lower number is along x.)
+    assert!(near(&faces(5, 12), &[1.0, 0.0, 0.0, 1.0 - 64.0 / 255.0]), "{:?}", faces(5, 12));
     let m = mirrors(5, 5);
     assert!(m[0] > 0.0 && m[0] < 1.0 && m[0] == m[1] && m[1] == m[2], "{m:?}");
     // The hit itself, what lies beside it, and what nobody traced.
@@ -509,7 +511,7 @@ fn water_has_guides_of_its_own() {
 
     // Columns: none, water under the surface, water whose ray went 10, one that left the scene, one the engine left out beside that.
     let at = |x: u32| if x < 20 { x as usize / 4 } else { 0 };
-    fill(&gpu, &surface, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |x, _| if at(x) == 0 { 0 } else { 8 << 24 | 0x800 << 12 | 0x800 });
+    fill(&gpu, &surface, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |x, y| if at(x) == 0 { 0 } else { 8 << 24 | 0x800 << 12 | if y == 12 { 0xfff } else { 0x800 } });
     fill(&gpu, &deep, DXGI_FORMAT_R32_FLOAT, 4, |x, _| [0f32, 0.005, 0.02, 0.02, 0.02][at(x)].to_bits());
     fill(&gpu, &depth, DXGI_FORMAT_R32_TYPELESS, 4, |_, _| 0.01f32.to_bits());
     fill(&gpu, &far, DXGI_FORMAT_R16G16_FLOAT, 4, |x, _| [0, 0x4900, 0x4900, 0xbc00, 0x4900][at(x)]);
@@ -527,6 +529,9 @@ fn water_has_guides_of_its_own() {
     }
     let (f, m) = (faces(9, 5), mirrors(9, 5)[0]);
     assert!(f[0].abs() < 2e-3 && f[1].abs() < 2e-3 && f[2] > 0.99 && (f[3] - 8.0 / 63.0 - 0.1).abs() < 1e-3, "{f:?}");
+    // (All of the lower number is along x.)
+    let f = faces(9, 12);
+    assert!(f[0] > 0.99 && f[1].abs() < 2e-3 && f[2].abs() < 2e-3, "{f:?}");
     assert!(m > 0.005 && m < 0.1 && colours(9, 5) == [1.0; 4], "{m}");
     assert_eq!([hits(9, 5)[0], hits(13, 5)[0], hits(16, 5)[0]], [10.0, 65504.0, 65504.0]);
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
