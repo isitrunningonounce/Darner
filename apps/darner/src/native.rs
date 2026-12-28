@@ -79,6 +79,11 @@ pub(crate) fn start(game: &Path, console: Option<crate::Console>, log: Option<&P
     // (What goes on behind the last game would take the card and the processor from this one.)
     prepare::stop_later(&folder);
     let settings = crate::title::settings_file(game);
+    for (name, value) in written(settings.as_deref(), |name| std::env::var_os(name).is_some()) {
+        println!("settings       menu_style.ini: {name}={value}");
+        // SAFETY: Windows itself guards a process' environment, and lets any thread write it.
+        unsafe { std::env::set_var(name, value) };
+    }
     let kept = |key: &str| settings.as_deref().and_then(|s| darner_hle::settings::menu_value(s, key));
     // (What is shown before the game is there speaks the menu's language too.)
     darner_core::i18n::initialize(kept("language").as_deref());
@@ -95,6 +100,13 @@ pub(crate) fn start(game: &Path, console: Option<crate::Console>, log: Option<&P
         }
         came => came,
     }
+}
+
+/// The `DARNER_*` lines a player wrote into the menu's file: as if given at the start, which goes first (`has`: what was).
+fn written(settings: Option<&Path>, has: impl Fn(&str) -> bool) -> Vec<(String, String)> {
+    let mut lines = settings.map(darner_hle::settings::menu_vars).unwrap_or_default();
+    lines.retain(|(name, value)| !has(name) && !value.contains('\0'));
+    lines
 }
 
 /// The preload's workers as they are kept: by the menu in the settings, and where it has nothing, by an earlier version's in the menu's file.
@@ -632,6 +644,17 @@ mod tests {
         assert!(wants("rr_raw = on\n", &[("DARNER_RR", "1")]) && !wants("ray_reconstruction = on\nrr_raw = on\n", &[("DARNER_RR_RAW", "0")]));
         std::fs::write(settings.with_file_name("menu_style.ini"), "ray_reconstruction = 1\nrr_raw = 1\n").unwrap();
         assert!(!wants("", &[]) && !wants_raw(None, |_| None));
+    }
+
+    #[test]
+    fn lines_in_the_menus_file_count_where_the_start_says_nothing() {
+        let at = Scratch::new("written");
+        let settings = at.0.join("settings.ini");
+        std::fs::write(settings.with_file_name("menu_style.ini"), "language = en\nDARNER_SCREENSHOT_DIR = D:\\My folder\nDARNER_CVV = 1\ndarner_x = 2\n").unwrap();
+        let line = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        assert_eq!(written(Some(&settings), |name| name == "DARNER_CVV"), [line("DARNER_SCREENSHOT_DIR", "D:\\My folder")]);
+        assert_eq!(written(Some(&settings), |_| false).len(), 2);
+        assert!(written(None, |_| false).is_empty());
     }
 
     #[test]
