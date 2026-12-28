@@ -211,6 +211,17 @@ fn said(mib: Option<&str>) -> u64 {
     }
 }
 
+/// Whether heaps of textures stay once they are there: under Wine, where a card was lost seconds after some had been emptied, unless
+/// `DARNER_PC_RENDER_KEEP_HEAPS` says otherwise (`0`: they go as in Windows). What stays is lost to the rest of a full card: 1 GiB of 2.2 in the log of a
+/// PC with 8 GB, for twenty minutes.
+fn keeps(said: Option<&str>, wine: bool) -> bool {
+    match said.map(str::trim) {
+        Some("0") => false,
+        Some("1") => true,
+        _ => wine,
+    }
+}
+
 /// How far the textures are with new heaps for those Windows moved out ([`Card::fetch_back`]).
 #[derive(Clone, Copy, Default)]
 enum Back {
@@ -843,7 +854,7 @@ impl Card {
                 graves: Mutex::default(),
                 moves: Mutex::default(),
                 short: AtomicBool::new(false),
-                keep_heaps: AtomicBool::new(crate::panels::on_wine()),
+                keep_heaps: AtomicBool::new(keeps(std::env::var("DARNER_PC_RENDER_KEEP_HEAPS").ok().as_deref(), crate::panels::on_wine())),
                 back: Mutex::default(),
                 left: AtomicI64::new(i64::MAX),
                 given: AtomicU64::new(0),
@@ -2589,6 +2600,12 @@ mod tests {
             assert_eq!(card.read(t, &l, 0).expect("read"), painted[&(0, 0)]);
         }
         assert_eq!((gpu.complaints(), card.counts.failed.load(Relaxed)), (Vec::new(), 0), "{:?}", lock(&card.failures));
+    }
+
+    #[test]
+    fn heaps_stay_under_wine_unless_somebody_says_otherwise() {
+        assert_eq!([None, Some("0"), Some("1"), Some("x")].map(|s| keeps(s, true)), [true, false, true, true]);
+        assert_eq!([None, Some("0"), Some(" 1 "), Some("")].map(|s| keeps(s, false)), [false, false, true, false]);
     }
 
     #[test]
