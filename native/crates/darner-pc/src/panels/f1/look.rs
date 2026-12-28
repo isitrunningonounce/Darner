@@ -332,7 +332,6 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.start", &["+skip_intro", "+skip_start", "+dark_title"]),
             ("look.section.power", &["+keep_awake", "+pause_idle", "+record_side", "+cores", "+fast_sim"]),
             ("look.section.achievements", &["+achievements", "+pause_entries"]),
-            ("look.section.screenshots", &["+screenshot_folder"]),
             ("look.section.sound", &["+quiet_behind", "+dsp_gain"]),
         ],
     ),
@@ -451,6 +450,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         &[
             ("look.section.menu", &["*benchmark", "*see", "*text", "+menu_layout", "+menu_graphs"]),
             ("look.section.folders", &["*home_folder", "*cache_folder", "*zip_logs", "*bug_bundle", "*phone_photos"]),
+            ("look.section.screenshots", &["+screenshot_folder"]),
             ("look.section.shaders", &["+preload_workers"]),
         ],
     ),
