@@ -111,6 +111,11 @@ fn begin(game: &Path) -> std::io::Result<()> {
             tracing::info!(file = %file.display(), "keyboard and mouse: R held chokes whoever is held again (F24)");
         }
         let now = chokes.or(now);
+        let lists = listing(now.as_ref().unwrap_or(&theirs));
+        if lists.is_some() {
+            tracing::info!(file = %file.display(), "keyboard and mouse: the arrows move the rows of the saved games' list opened from the pause menu now");
+        }
+        let now = lists.or(now);
         let back = pressed(now.as_ref().unwrap_or(&theirs)).map(|(text, keys)| {
             let keys = keys.join(", ");
             tracing::info!(file = %file.display(), "keyboard and mouse: other lines press {keys}, which [native] did not have: put back");
@@ -418,6 +423,25 @@ fn choking(text: &str) -> Option<String> {
     }
     let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
     done.iter().all(|d| *d).then(|| lines.join(end) + end)
+}
+
+/// A file made before the usual one had it, with the arrows for the rows of the saved games' list, which counts as on foot or as in the vehicle.
+/// `None`: both sections say something of the arrows already, also with a `#`, or are not there.
+fn listing(text: &str) -> Option<String> {
+    let section = |line: &str| line.trim().strip_prefix('[').map(|name| name.split([']', ':']).next().unwrap_or("").trim().to_ascii_lowercase());
+    let mut lines: Vec<&str> = text.lines().collect();
+    let mut changed = false;
+    for name in ["foot", "vehicle"] {
+        let Some(at) = lines.iter().position(|line| section(line).is_some_and(|its| its == name)) else { continue };
+        let mut its = lines[at + 1..].iter().take_while(|line| section(line).is_none()).map(|line| line.trim_start_matches(['#', ' ', '\t']));
+        if its.any(|line| named(line, "Up").is_some() || named(line, "Down").is_some()) {
+            continue;
+        }
+        lines.splice(at + 1..at + 1, ["# The rows of the saved games' list, put in by Darner.", "Up = FRONTEND_NAV_UP", "Down = FRONTEND_NAV_DOWN"]);
+        changed = true;
+    }
+    let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    changed.then(|| lines.join(end) + end)
 }
 
 /// A file in which a line presses one of the keys no keyboard has (F13 to F24), which are there for the game's own actions, while `[native]` does not say
@@ -765,6 +789,25 @@ mod tests {
         // With the nitro key put in just before.
         let new = answering(&boosting("[native]\nG = VEH_HORN\nB = VEH_CAR_BOOST\n[vehicle]\nA = @STEER_LEFT\n").unwrap()).unwrap();
         assert!(new.contains("\nG = VEH_HORN INTERACT_LOCKON_POS INTERACT_POS\n"), "{new}");
+    }
+
+    #[test]
+    fn a_file_from_before_moves_the_saved_games_with_the_arrows() {
+        let own = with(USUAL, "sensitivity", "2.50");
+        let before: String = own.lines().filter(|line| !line.starts_with("Up = FRONTEND_NAV_UP") && !line.starts_with("Down = FRONTEND_NAV_DOWN")).map(|line| format!("{line}\n")).collect();
+        let after = listing(&before).expect("both");
+        assert_eq!(lines_of(&after), lines_of(&own));
+        for section in ["foot", "vehicle"] {
+            assert_eq!(lines_of(&after)[&(section.to_owned(), "up".to_owned())], "frontend_nav_up\n");
+        }
+        // Once, not in the usual one, and not where the player has the arrows for something, or took them out.
+        assert_eq!((listing(&after), listing(USUAL)), (None, None));
+        assert_eq!(listing("[foot]\r\nup = PHONE\r\n[vehicle]\r\n# Down = FRONTEND_NAV_DOWN\r\n"), None);
+        assert_eq!(listing("[native]\nUp = PHONE\n"), None);
+        assert_eq!(
+            listing("[foot]\r\nUp = PHONE\r\n[vehicle]\r\nQ = PHONE\r\n[car : vehicle]\r\nDown = PHONE\r\n").unwrap(),
+            "[foot]\r\nUp = PHONE\r\n[vehicle]\r\n# The rows of the saved games' list, put in by Darner.\r\nUp = FRONTEND_NAV_UP\r\nDown = FRONTEND_NAV_DOWN\r\nQ = PHONE\r\n[car : vehicle]\r\nDown = PHONE\r\n"
+        );
     }
 
     /// The usual one as it was before what chokes had a key of its own.

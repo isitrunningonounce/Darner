@@ -1433,11 +1433,13 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
                 assert!(!presses, "{state}: {k} presses no other key");
             }
         }
-        // Flying: pitch / roll on the numpad only; the arrows keep their D-pad jobs.
+        // Flying: pitch / roll on the numpad only; the arrows keep their D-pad jobs. (Up and down move the rows of the saved
+        // games' list besides, as W and S do in every state: a menu's action, which steers nothing.)
         for state in ["heli", "plane"] {
             let chain = c.chain(state, false);
-            for k in ["Up", "Down", "Left", "Right"] {
-                assert!(c.lookup(&chain, key_code(k).unwrap()).is_none(), "{state}: {k} doesn't fly");
+            for (k, row) in [("Up", Some("FRONTEND_NAV_UP")), ("Down", Some("FRONTEND_NAV_DOWN")), ("Left", None), ("Right", None)] {
+                let does = c.lookup(&chain, key_code(k).unwrap()).unwrap_or_default();
+                assert!(does.iter().all(|t| matches!(&t.what, What::Action(name, ..) if Some(name.as_str()) == row)), "{state}: {k} doesn't fly");
             }
             assert!(c.lookup(&chain, key_code("Num8").unwrap()).is_some(), "{state}: Num8 pitches");
         }

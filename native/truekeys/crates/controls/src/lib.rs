@@ -679,6 +679,7 @@ mod game {
         last: BTreeMap<usize, f32>,
         /// A screen of the game's own, and a dialog of its, over the game.
         screen: [bool; 2],
+        pauses: [bool; 3],
         state: &'static str,
         kind: u8,
         installed: hooks::Installed,
@@ -2120,6 +2121,13 @@ mod game {
             k.log.line(&alloc::format!("SCREEN over the game: its own {}, a dialog {}", screen[0], screen[1]));
         }
         k.screen = screen;
+        // Which of the pause marks stand while the player still has the pad: the saved games opened from the pause menu set neither mark of
+        // [`crate::menu::screen_flags`], and photo mode pauses as well.
+        let pauses = if own_pad { crate::menu::pause_flags(base) } else { [false; 3] };
+        if pauses != k.pauses {
+            k.log.line(&alloc::format!("PAUSE marks with the player's own pad: user {}, menu {}, system {}", pauses[0], pauses[1], pauses[2]));
+        }
+        k.pauses = pauses;
         // The trigger pressure note, once per load into the world.
         // SAFETY: as above.
         let world = unsafe { !((base + LOCAL_PLAYER) as *const *const u8).read().is_null() };
@@ -4076,6 +4084,7 @@ mod game {
                 wheel_next: 0,
                 last: BTreeMap::new(),
                 screen: [false; 2],
+                pauses: [false; 3],
                 state: "",
                 kind: 0,
                 installed,
