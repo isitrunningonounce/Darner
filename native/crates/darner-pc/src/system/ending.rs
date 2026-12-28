@@ -4,6 +4,7 @@
 //! disk and what the gamepads do has to stop; then the process goes at once, with all of its threads as they are: nothing of theirs is
 //! taken down, for they run until the last moment.
 use std::ffi::{c_char, c_void};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::Duration;
@@ -49,17 +50,67 @@ const KNOWN_ENDS: [(usize, &str); 4] = [
     (0x4DA_6315, "what a file of the game holds could not be unpacked; it may be damaged"),
 ];
 
+/// Those of [`KNOWN_ENDS`] that are about a file of the game.
+const OF_A_FILE: [usize; 2] = [0x1CE_6E13, 0x4DA_6315];
+
+/// The game's large files and how many bytes each has, in the one build this is for.
+const LARGE: [(&str, u64); 22] = [
+    ("anim.rpf", 4_407_626_384),
+    ("appdata0.rpf", 8_880),
+    ("audio.rpf", 28_543_454_672),
+    ("common.rpf", 6_642_192),
+    ("data.rpf", 481_544_304),
+    ("levels.rpf", 76_155_065_056),
+    ("movies.rpf", 8_832_481_776),
+    ("navmeshes.rpf", 6_707_512_496),
+    ("packs.rpf", 4_798_213_264),
+    ("script.rpf", 4_358_960),
+    ("shaders.rpf", 411_695_600),
+    ("textures.rpf", 192_585_024),
+    ("pack/core_bvh4/core_bvh4.rpf", 8_297_921_520),
+    ("pack/core_licenses/core_licenses_data.rpf", 13_536),
+    ("pack/core_restofworld/core_restofworld.rpf", 1_295_760_752),
+    ("pack/core_restofworld001/core_restofworld001.rpf", 791_984),
+    ("pack/shared_minigame000/shared_minigame000.rpf", 810_581_008),
+    ("pack/shared_minigame000_bvh4/shared_minigame000_bvh4.rpf", 61_987_040),
+    ("pack/story000/story000.rpf", 20_022_508_672),
+    ("pack/story000/story000_script.rpf", 78_023_728),
+    ("pack/story000_bvh4/story000_bvh4.rpf", 5_632),
+    ("pack/story000_restofworld/story000_restofworld.rpf", 198_354_992),
+];
+
+/// Where the game's files are.
+static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+
+/// Which of `large` in `folder` are not as long as they should be, in words. Nothing if all are, or if none is there at all: then it is no folder of the
+/// game's. (One of the right length may be damaged all the same.)
+fn unlike(folder: &Path, large: &[(&str, u64)]) -> String {
+    let there: Vec<_> = large.iter().map(|&(name, bytes)| (name, bytes, std::fs::metadata(folder.join(name)).ok().map(|its| its.len()))).collect();
+    if there.iter().all(|(.., its)| its.is_none()) {
+        return String::new();
+    }
+    let said = there.iter().filter(|(_, bytes, its)| *its != Some(*bytes)).map(|(name, bytes, its)| match its {
+        Some(its) => format!("{name} has {its} bytes, not the {bytes} of the original"),
+        None => format!("{name} is not there"),
+    });
+    said.map(|said| format!("; {said}")).collect()
+}
+
 /// What the log says of an end at `at`: why, if that is known, and where.
 fn ends_here(at: usize, base: usize) -> String {
     let place = at.wrapping_sub(base);
     match KNOWN_ENDS.iter().find(|stop| stop.0 == place) {
-        Some((_, why)) => format!("the game ends here: {why} (it stops itself at +{place:x})"),
+        Some((_, why)) => {
+            let files = FOLDER.get().filter(|_| OF_A_FILE.contains(&place)).map_or_else(String::new, |folder| unlike(folder, &LARGE));
+            format!("the game ends here: {why}{files} (it stops itself at +{place:x})")
+        }
         None => format!("the game ends here: a crash at {}", darner_loader::locate(at)),
     }
 }
 
 /// Ours has its say when the game ends without being asked.
-pub(super) fn install() {
+pub(super) fn install(folder: &Path) {
+    let _ = FOLDER.set(folder.to_owned());
     #[cfg(darner_profile_train)]
     super::training::begin();
     darner_loader::before_a_crash_ends_it(crashed);
@@ -384,6 +435,22 @@ mod tests {
         let ours = ends_here as *const () as usize;
         let said = ends_here(ours, 0x1_4000_0000);
         assert!(said.starts_with("the game ends here: a crash at ") && said.contains("+0x"), "{said}");
+    }
+
+    #[test]
+    fn a_file_of_another_length_is_named() {
+        const LARGE: [(&str, u64); 3] = [("a.rpf", 3), ("pack/b/b.rpf", 5), ("c.rpf", 2)];
+        let folder = std::env::temp_dir().join(format!("darner-lengths-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("pack/b")).unwrap();
+        assert_eq!(unlike(&folder, &LARGE), "");
+        std::fs::write(folder.join("a.rpf"), "abc").unwrap();
+        std::fs::write(folder.join("pack/b/b.rpf"), "abcdefg").unwrap();
+        assert_eq!(unlike(&folder, &LARGE), "; pack/b/b.rpf has 7 bytes, not the 5 of the original; c.rpf is not there");
+        std::fs::write(folder.join("pack/b/b.rpf"), "abcde").unwrap();
+        std::fs::write(folder.join("c.rpf"), "ab").unwrap();
+        assert_eq!(unlike(&folder, &LARGE), "");
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(OF_A_FILE.iter().all(|place| KNOWN_ENDS.iter().any(|end| end.0 == *place)));
     }
 
     #[test]

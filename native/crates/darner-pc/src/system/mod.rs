@@ -195,7 +195,7 @@ pub unsafe fn install(hash: &str, base: usize, game: Game) -> Result<(), String>
     let _ = SAYS.set(game.says);
     window::tell(game.messages);
     ending::stops(game.stop);
-    ending::install();
+    ending::install(&game.folder);
     let mut places = imports::places(&own.info, &[ours(base), game.answers.clone()].concat())?;
     places.extend(absent::places(&own.info)?);
     places.extend(movies::places(&own.info, &game.folder, &game.copies, &[memory::imports(base), threads::imports()].concat())?);
