@@ -1308,7 +1308,7 @@
         "setting.first_person_vehicle_fov.about": "Základní vodorovné zorné pole při 16:9, očima postavy na libovolném sedadle vozidla. Výchozí: zorné pole pěšky. Přiblížení funguje dál.",
         "setting.first_person_vehicle_fov.label": "FOV z první osoby ve vozidle",
         "setting.frame_generation.about": "Mezi dva vykreslené snímky hry vloží jeden až pět dopočítaných snímků (2× až 6×). FSR a DittoSR vkládají jeden snímek. Vyžaduje škálování přes DLSS, FSR nebo DittoSR.",
-        "setting.frame_generation.about.native": "Snímky vložené mezi snímky hry: s DLSS jeden až pět na každý (2× až 6×), podle možností karty; FSR i XeSS vkládají jeden (2×). Vyžaduje škálování přes DLSS nebo FSR.",
+        "setting.frame_generation.about.native": "Snímky vložené mezi snímky hry: s DLSS jeden až pět na každý (2× až 6×), podle možností karty; FSR i XeSS vkládají jeden (2×). Vyžaduje škálování přes DLSS nebo FSR. Při 3840x2160 hru po zapnutí restartujte, aby na místě zůstalo i rozhraní.",
         "setting.frame_generation.label": "Generování snímků",
         "setting.frame_generator.about": "Technologie, která vkládá snímky mezi snímky hry: NVIDIA DLSS, AMD FSR, MVFG, vlastní generování Darneru (na každé kartě, až 6×) nebo DittoSR (frame_gen=1 v jeho souboru INI). Každou lze kombinovat s libovolnou technologií škálování.",
         "setting.frame_generator.about.native": "Technologie, která vkládá snímky mezi snímky hry: NVIDIA DLSS (RTX 40 a 50), AMD FSR (2×, na každé kartě) nebo Intel XeSS (2×, na každé kartě; vyžaduje soubory od Intelu).",

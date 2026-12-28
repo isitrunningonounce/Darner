@@ -1314,7 +1314,7 @@
         "setting.first_person_vehicle_fov.about": "Horizontales Grund-Sichtfeld bei 16:9, aus den Augen der Figur auf jedem Sitz eines Fahrzeugs. Standard: das Sichtfeld zu Fuß. Zoomen geht weiterhin.",
         "setting.first_person_vehicle_fov.label": "Sichtfeld Ego im Fahrzeug",
         "setting.frame_generation.about": "Zwischenbilder pro Titelframe: eins bis drei (2x bis 4x; FSR erzeugt eins). Benötigt DLSS oder FSR.",
-        "setting.frame_generation.about.native": "Zwischenbilder pro Frame des Spiels: mit DLSS eins bis fünf (2x bis 6x), so viele die Karte kann; FSR und XeSS erzeugen eins (2x). Benötigt DLSS oder FSR als Upscaler.",
+        "setting.frame_generation.about.native": "Zwischenbilder pro Frame des Spiels: mit DLSS eins bis fünf (2x bis 6x), so viele die Karte kann; FSR und XeSS erzeugen eins (2x). Benötigt DLSS oder FSR als Upscaler. Bei 3840x2160 nach dem Einschalten das Spiel neu starten, damit auch das HUD stillsteht.",
         "setting.frame_generation.label": "Frame-Generierung",
         "setting.frame_generator.about": "Erzeuger für Zwischenbilder: NVIDIA DLSS oder AMD FSR. Beide funktionieren mit jedem Upscaler.",
         "setting.frame_generator.about.native": "Erzeuger der Zwischenbilder: NVIDIA DLSS (RTX 40 und 50), AMD FSR (2x, auf jeder Karte) oder Intel XeSS (2x, auf jeder Karte; braucht Intels Dateien).",

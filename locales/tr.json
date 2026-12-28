@@ -1311,7 +1311,7 @@
         "setting.first_person_vehicle_fov.about": "16:9'da temel yatay görüş alanı, aracın herhangi bir koltuğunda karakterin gözünden. Varsayılan: yayadaki değer. Yakınlaştırma çalışmaya devam eder.",
         "setting.first_person_vehicle_fov.label": "Birinci şahıs FOV (araçta)",
         "setting.frame_generation.about": "Oyun kareleri arasına eklenen kare sayısı: 1 ila 3 (2x–4x; FSR 1 kare üretir). DLSS veya FSR gerekir.",
-        "setting.frame_generation.about.native": "Oyunun kareleri arasına eklenen kareler: DLSS ile her kareye 1 ila 5 (2x–6x), kartın izin verdiği kadar; FSR ve XeSS 1 kare üretir (2x). Ölçekleyici olarak DLSS veya FSR gerekir.",
+        "setting.frame_generation.about.native": "Oyunun kareleri arasına eklenen kareler: DLSS ile her kareye 1 ila 5 (2x–6x), kartın izin verdiği kadar; FSR ve XeSS 1 kare üretir (2x). Ölçekleyici olarak DLSS veya FSR gerekir. 3840x2160 çözünürlükte, arayüzün de sabit kalması için açtıktan sonra oyunu yeniden başlatın.",
         "setting.frame_generation.label": "Kare üretimi",
         "setting.frame_generator.about": "Ara kare üreteci: NVIDIA DLSS veya AMD FSR. Her iki ölçekleyiciyle de çalışır.",
         "setting.frame_generator.about.native": "Ara kareleri üreten teknoloji: NVIDIA DLSS (RTX 40 ve 50), AMD FSR (2x, her kartta) veya Intel XeSS (2x, her kartta; Intel'in dosyaları gerekir).",

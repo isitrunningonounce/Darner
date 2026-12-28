@@ -1314,7 +1314,7 @@
         "setting.first_person_vehicle_fov.about": "16:9 下的基础水平视野，在载具任意座位上以角色视角。默认：与步行相同。缩放仍然可用。",
         "setting.first_person_vehicle_fov.label": "第一人称视野（载具内）",
         "setting.frame_generation.about": "在游戏帧之间生成 1 到 3 帧（2x 到 4x，FSR 固定生成 1 帧）。需开启 DLSS 或 FSR 超分。",
-        "setting.frame_generation.about.native": "在游戏帧之间生成的画面：DLSS 每帧生成 1 到 5 帧（2x 到 6x），取决于显卡；FSR 和 XeSS 生成 1 帧（2x）。需使用 DLSS 或 FSR 超分。",
+        "setting.frame_generation.about.native": "在游戏帧之间生成的画面：DLSS 每帧生成 1 到 5 帧（2x 到 6x），取决于显卡；FSR 和 XeSS 生成 1 帧（2x）。需使用 DLSS 或 FSR 超分。在 3840x2160 下，开启后请重新启动游戏，界面才会同样保持不动。",
         "setting.frame_generation.label": "帧生成",
         "setting.frame_generator.about": "选择生成中间帧的技术：NVIDIA DLSS 帧生成或 AMD FSR。两者可与任意超分搭配。",
         "setting.frame_generator.about.native": "生成中间帧的技术：NVIDIA DLSS（RTX 40 和 50）、AMD FSR（2x，任何显卡）或 Intel XeSS（2x，任何显卡，需要 Intel 的文件）。",

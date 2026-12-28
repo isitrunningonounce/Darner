@@ -987,8 +987,8 @@ red and blue of the same light, one up and one down, so that grey stays as brigh
 lower left corner of the interface's picture (a fifth of its width, a quarter of its height) is laid down larger, smaller or further left than the rest.
 A menu may have something in that corner, so this is done only while the engine draws into the texture its radar has for itself. On a picture wider than
 the interface, that lies in the middle in its own shape. At 3840x2160 the interface has no picture of its own, and neither option does anything, unless Frame Warp
-was on at the start: then it gets one there too, for 64 MiB of the card's memory (`settings::load`), and Frame Warp does not move it. Only Frame Warp decides that. With it off, everything
-else that wants the interface apart from the scene still gets both in one picture at this size: frame generation by FSR and XeSS, DLSS 5, and `DARNER_HDR_PAPER_WHITE`,
+or frame generation was on at the start: then it gets one there too, for 64 MiB of the card's memory (`settings::load`), and neither Frame Warp nor the generated pictures move it. Only those two decide that. With both off, everything
+else that wants the interface apart from the scene still gets both in one picture at this size: DLSS 5, and `DARNER_HDR_PAPER_WHITE`,
 which then does not reach the interface.
 
 On an output wider than 16:9 the interface's picture is as wide as the output (`engine/budget.rs`: 7680x2160 for 5120x1440, 64 MiB more on the card), and
@@ -1350,7 +1350,8 @@ the reason in the log; the other goes on only if none was named. A size a librar
 
 * Depth, movements and camera are gathered where the engine calls DLSS or FSR to make its picture as large as the screen; it does not matter which of the two. With
   `upscaler = off` the engine calls neither, so there is nothing to make pictures of: none are made, and the menu says why.
-* The interface is laid over each picture afterwards and does not go through a generator. At 3840x2160 the engine draws it into the picture: there it does.
+* The interface is laid over each picture afterwards and does not go through a generator. At 3840x2160 the engine draws it into the picture unless frame generation (or Frame Warp) was on at the
+  start; turned on while the game runs, it takes the interface along until the next start, and its row in F1 says that a restart is due.
 * The window shows them at even steps by a thread of ours, for both alike, unless Streamline makes DLSS's (`streamline.rs`). AMD's own swap chain and its pacing are not used.
 * With `frame_generator = fsr` at the start Streamline is not begun: the window would be its own. Changed to that while Streamline runs, it counts from the next start.
 * On a screen in HDR FSR is told that the picture is in PQ, up to 10000 nits.
@@ -1388,7 +1389,7 @@ then. The player's own `nvngx_latewarp.dll`, version 310, does it; it is looked 
 * `frame_warp_reach` (`DARNER_FRAME_WARP_MAX_DEG`) is the most a picture is turned, 1.9 degrees if not set: from 2 on NVIDIA's library works another way, which can
   leave holes.
 * `warp_edges.hlsl` lays 96 mirrored pixels around the picture, so that the strip a turn brings into view shows something.
-* The interface and the panels are laid over it afterwards and stay where they are. At 3840x2160 the engine draws its interface into the picture, unless Frame Warp was on at the
+* The interface and the panels are laid over it afterwards and stay where they are. At 3840x2160 the engine draws its interface into the picture, unless Frame Warp or frame generation was on at the
   start; turned on while the game runs, it turns the interface too until the next start, and its row in F1 says that a restart is due.
 * With DLSS frame generation the engine's picture is turned before the others are made from it, only about the eye, and `warp_field.hlsl` writes for DLSS where
   everything went. If DLSS refuses that, pictures of that size are not turned any more. Streamline is told the same. With FSR's nothing is turned.

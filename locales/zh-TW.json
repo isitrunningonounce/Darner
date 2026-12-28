@@ -1313,7 +1313,7 @@
         "setting.first_person_vehicle_fov.about": "16:9 下的基礎水平視野，在載具任一座位上以角色視角。預設：與步行相同。縮放仍可使用。",
         "setting.first_person_vehicle_fov.label": "第一人稱視野（載具內）",
         "setting.frame_generation.about": "在遊戲幀之間生成 1 到 3 幀（2x 到 4x，FSR 固定生成 1 幀）。需開啟 DLSS 或 FSR 超分。",
-        "setting.frame_generation.about.native": "在遊戲畫格之間生成的畫面：DLSS 每格生成 1 到 5 格（2x 到 6x），視顯示卡而定；FSR 和 XeSS 生成 1 格（2x）。需使用 DLSS 或 FSR 超分。",
+        "setting.frame_generation.about.native": "在遊戲畫格之間生成的畫面：DLSS 每格生成 1 到 5 格（2x 到 6x），視顯示卡而定；FSR 和 XeSS 生成 1 格（2x）。需使用 DLSS 或 FSR 超分。在 3840x2160 下，開啟後請重新啟動遊戲，介面才會同樣保持不動。",
         "setting.frame_generation.label": "幀生成",
         "setting.frame_generator.about": "選擇生成中間幀的技術：NVIDIA DLSS 幀生成或 AMD FSR。兩者可與任意超分搭配。",
         "setting.frame_generator.about.native": "生成中間畫格的技術：NVIDIA DLSS（RTX 40 和 50）、AMD FSR（2x，任何顯示卡）或 Intel XeSS（2x，任何顯示卡，需要 Intel 的檔案）。",

@@ -1310,7 +1310,7 @@
         "setting.first_person_vehicle_fov.about": "Campo de visão (FOV) horizontal em 16:9 na primeira pessoa dentro de veículos. Padrão: igual a pé.",
         "setting.first_person_vehicle_fov.label": "FOV em 1ª pessoa (veículos)",
         "setting.frame_generation.about": "Cria quadros extras entre os quadros reais para aumentar a fluidez (2x a 6x no DLSS; 2x no FSR e no DittoSR). Requer DLSS, FSR ou DittoSR ligado.",
-        "setting.frame_generation.about.native": "Cria quadros extras entre os quadros reais: até 6x no DLSS (conforme a GPU) ou 2x no FSR e XeSS. Requer DLSS ou FSR ligado.",
+        "setting.frame_generation.about.native": "Cria quadros extras entre os quadros reais: até 6x no DLSS (conforme a GPU) ou 2x no FSR e XeSS. Requer DLSS ou FSR ligado. Em 3840x2160, reinicie o jogo depois de ativar para que a interface também fique parada.",
         "setting.frame_generation.label": "Geração de quadros",
         "setting.frame_generator.about": "Escolhe qual tecnologia gera os quadros extras: NVIDIA DLSS ou AMD FSR (ambas funcionam com qualquer upscaler).",
         "setting.frame_generator.about.native": "Escolhe quem gera os quadros extras: NVIDIA DLSS (RTX 40/50), AMD FSR (2x, qualquer GPU) ou Intel XeSS (2x, qualquer GPU; requer arquivos da Intel).",

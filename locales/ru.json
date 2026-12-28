@@ -1308,7 +1308,7 @@
     "setting.first_person_vehicle_fov.about": "Базовое горизонтальное поле зрения при 16:9, глазами персонажа на любом месте в транспорте. По умолчанию: как пешком. Приближение работает как прежде.",
     "setting.first_person_vehicle_fov.label": "Поле зрения от 1-го лица в транспорте",
     "setting.frame_generation.about": "Дополнительные кадры между реальными: от 1 до 5 на каждый кадр (от 2x до 6x; FSR и DittoSR делают 1). Требует DLSS, FSR или DittoSR.",
-    "setting.frame_generation.about.native": "Дополнительные кадры между кадрами игры: с DLSS от 1 до 5 на каждый (от 2x до 6x), сколько позволяет видеокарта; FSR и XeSS делают 1 (2x). Требуется апскейлер DLSS или FSR.",
+    "setting.frame_generation.about.native": "Дополнительные кадры между кадрами игры: с DLSS от 1 до 5 на каждый (от 2x до 6x), сколько позволяет видеокарта; FSR и XeSS делают 1 (2x). Требуется апскейлер DLSS или FSR. При 3840x2160 после включения перезапустите игру, чтобы интерфейс тоже оставался на месте.",
     "setting.frame_generation.label": "Генерация кадров",
     "setting.frame_generator.about": "Чем генерировать кадры: NVIDIA DLSS FG, AMD FSR, MVFG (встроенный, любая карта, до 6x) или DittoSR (frame_gen=1 в ini). Работает с любым апскейлером.",
     "setting.frame_generator.about.native": "Чем генерировать кадры: NVIDIA DLSS (RTX 40 и 50), AMD FSR (2x, на любой карте) или Intel XeSS (2x, на любой карте; нужны файлы Intel).",

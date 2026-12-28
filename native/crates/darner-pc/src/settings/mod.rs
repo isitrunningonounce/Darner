@@ -295,7 +295,7 @@ pub fn load(path: PathBuf) {
     let [now, later] = [now, later].map(|some| some.into_iter().filter_map(|o| Some((o.def.key, o.text(o.value()?)))).collect::<Vec<_>>());
     crate::session::settings(&path, &now, &later, opts.len());
     opts.iter().for_each(tell);
-    let layered = crate::render::warp::meant();
+    let layered = apart(crate::render::warp::meant(), crate::render::generate::meant());
     *state() = Some(State { path, unread, turned_off, opts, output: None, layered, changed: Vec::new(), applied_lod: None });
 }
 
@@ -903,18 +903,30 @@ unsafe fn rate(block: Block) -> Option<u32> {
 /// The output whose picture is as large as the engine's usual interface.
 const INTERFACE: (u32, u32) = (3840, 2160);
 
-/// Whether Frame Warp turns the interface with the scene until the next start, because it was turned on after this one.
-pub(crate) fn warp_waits() -> bool {
-    let at_start = state().as_ref().map(|s| (s.output, s.layered));
-    at_start.is_some_and(|(output, layered)| warp_is_late(output, layered, crate::render::warp::meant()))
+/// Whether the interface must lie apart from the scene at any size: Frame Warp would turn it with the scene, and generated pictures would smear the radar
+/// and the texts along with what moves behind them.
+fn apart(warp: bool, generated: bool) -> bool {
+    warp || generated
 }
 
-fn warp_is_late(output: Option<(u32, u32)>, layered: bool, warp: bool) -> bool {
-    warp && !layered && output == Some(INTERFACE)
+/// Whether the row `key` (Frame Warp or frame generation) takes the interface along with the scene until the next start, because it was turned on after
+/// this one.
+pub(crate) fn interface_waits(key: &str) -> bool {
+    let on = match key {
+        "frame_warp" => crate::render::warp::meant(),
+        "frame_generation" => crate::render::generate::meant(),
+        _ => false,
+    };
+    let at_start = state().as_ref().map(|s| (s.output, s.layered));
+    at_start.is_some_and(|(output, layered)| is_late(output, layered, on))
+}
+
+fn is_late(output: Option<(u32, u32)>, layered: bool, on: bool) -> bool {
+    on && !layered && output == Some(INTERFACE)
 }
 
 /// Keep the interface dimensions in agreement with the back buffer allocation. An output of [`INTERFACE`] has no picture for the interface alone
-/// unless Frame Warp was on at the start (`layered`), which would turn it with the scene.
+/// unless Frame Warp or frame generation was on at the start (`layered`: [`apart`]).
 ///
 /// # Safety
 /// As for [`applying`].
@@ -1441,7 +1453,7 @@ mod tests {
             b.put(height_at, Kind::U32, 2160.0);
             assert!(applying(&mut s, b).unwrap().ends_with("the picture is 3840x2160"));
             assert_eq!(b.get(0x638, Kind::Bool), 0.0);
-            // Unless Frame Warp was on at the start: turned on later it waits for the next, as the engine has made its pictures.
+            // Unless Frame Warp or frame generation was on at the start: turned on later it waits for the next, as the engine has made its pictures.
             opt(&mut s.opts, "frame_warp").pick = Some(1);
             applying(&mut s, b);
             assert_eq!(b.get(0x638, Kind::Bool), 0.0);
@@ -1646,9 +1658,12 @@ mod tests {
         assert!(in_vain(Target::HudScale, (3840, 2160), false) && !in_vain(Target::HudScale, (2560, 1440), false));
         assert!(!in_vain(Target::HudScale, (3840, 2160), true));
         // Turned on after the start, at the one size where that matters.
-        assert!(warp_is_late(Some((3840, 2160)), false, true));
-        assert!(!warp_is_late(Some((3840, 2160)), true, true) && !warp_is_late(Some((3840, 2160)), false, false));
-        assert!(!warp_is_late(Some((2560, 1440)), false, true) && !warp_is_late(None, false, true));
+        assert!(is_late(Some((3840, 2160)), false, true));
+        assert!(!is_late(Some((3840, 2160)), true, true) && !is_late(Some((3840, 2160)), false, false));
+        assert!(!is_late(Some((2560, 1440)), false, true) && !is_late(None, false, true));
+        // Either of the two is enough, and neither leaves it to the engine.
+        assert_eq!([(false, false), (true, false), (false, true), (true, true)].map(|(warp, generated)| apart(warp, generated)), [false, true, true, true]);
+        assert!(!interface_waits("upscaler"));
     }
 
     #[test]

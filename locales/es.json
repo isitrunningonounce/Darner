@@ -1312,7 +1312,7 @@
         "setting.first_person_vehicle_fov.about": "Campo de visión horizontal base a 16:9, desde los ojos del personaje en cualquier asiento de un vehículo. Por defecto: el de a pie. El zoom sigue funcionando.",
         "setting.first_person_vehicle_fov.label": "FOV en primera persona en vehículos",
         "setting.frame_generation.about": "Genera de uno a cinco fotogramas adicionales por cada fotograma del juego (de 2× a 6×). FSR y DittoSR solo generan uno (2×). Requiere DLSS, FSR o DittoSR como escalador.",
-        "setting.frame_generation.about.native": "Fotogramas generados entre los del juego: con DLSS, de uno a cinco por cada uno (de 2× a 6×), según lo que permita la tarjeta; FSR y XeSS generan uno (2×). Requiere DLSS o FSR como escalador.",
+        "setting.frame_generation.about.native": "Fotogramas generados entre los del juego: con DLSS, de uno a cinco por cada uno (de 2× a 6×), según lo que permita la tarjeta; FSR y XeSS generan uno (2×). Requiere DLSS o FSR como escalador. A 3840x2160, reinicia el juego después de activarlo para que la interfaz también se quede quieta.",
         "setting.frame_generation.label": "Generación de fotogramas",
         "setting.frame_generator.about": "Elige DLSS de NVIDIA, FSR de AMD, MVFG de DARNER (hasta 6× en cualquier GPU) o DittoSR (con frame_gen=1 en su archivo .ini). Puedes combinar cualquier generador con cualquier escalador compatible.",
         "setting.frame_generator.about.native": "Qué genera los fotogramas entre los del juego: DLSS de NVIDIA (RTX 40 y 50), FSR de AMD (2×, en cualquier tarjeta) o XeSS de Intel (2×, en cualquier tarjeta; necesita los archivos de Intel).",
