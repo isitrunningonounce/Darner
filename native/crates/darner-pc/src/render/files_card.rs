@@ -1577,6 +1577,11 @@ impl Card {
         jobs.drain(..n).collect()
     }
 
+    /// What the copies' queue says when it is done with something.
+    pub(super) fn fence(&self) -> &ID3D12Fence {
+        &self.fence
+    }
+
     /// Sends a closed list, and says which value the fence has when it is done. `ready`: what it names has its memory when [`Card::resident`] has come so
     /// far, and the queue waits for that.
     fn execute(&self, list: &ID3D12GraphicsCommandList7, ready: u64) -> Result<u64, SubmitError> {

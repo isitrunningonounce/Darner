@@ -62,6 +62,8 @@ pub(crate) struct Mapper {
     telling: Mutex<()>,
     /// Somebody is in [`Mapper::work`].
     works: AtomicBool,
+    /// Whoever submits lists goes to the queue itself, before they do ([`super::wine::queues_in_step`]).
+    pub(super) at_once: AtomicBool,
     /// The last value the queue was asked for.
     told: AtomicU64,
     calls: AtomicU64,
@@ -120,6 +122,7 @@ impl Mapper {
             some: Condvar::new(),
             telling: Mutex::new(()),
             works: AtomicBool::new(false),
+            at_once: AtomicBool::new(super::wine::queues_in_step()),
             told: AtomicU64::new(0),
             calls: AtomicU64::new(0),
             asked: AtomicU64::new(0),
@@ -255,7 +258,7 @@ impl Mapper {
 
     /// The fence's value behind all that was asked for before, which is on its way to the queue.
     fn hurried(&self) -> Result<u64, String> {
-        if !self.works.load(Acquire) {
+        if self.at_once.load(Relaxed) || !self.works.load(Acquire) {
             self.tell()?;
             return Ok(self.told.load(Acquire));
         }
@@ -416,6 +419,15 @@ pub(super) mod tests {
                 std::thread::yield_now();
             }
         }
+        // Where the queues are to be in step the memory is asked for before the lists go out, and not left to the thread.
+        m.at_once.store(true, Relaxed);
+        for turn in 0..20u32 {
+            m.map(&buffer, Some(&heap), &[row(10, turn % 4, 1)]);
+            let n = m.sent();
+            m.before(&gpu.queue).expect("a wait");
+            assert!(m.told.load(Acquire) >= n, "the queue knows of it");
+        }
+        m.at_once.store(false, Relaxed);
         // While it goes, lists are submitted without standing behind it, and find what they should. (All of it, whether it was told already or not.)
         assert!(m.works.load(Relaxed));
         for turn in 0..50u32 {

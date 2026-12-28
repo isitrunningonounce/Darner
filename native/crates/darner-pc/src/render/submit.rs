@@ -179,6 +179,8 @@ struct Card {
     queue: ID3D12CommandQueue,
     kind: usize,
     done: ID3D12Fence,
+    /// How far it has waited for the other queue's copies ([`Submission::behind`]).
+    copies_seen: AtomicU64,
     going: Mutex<Going>,
     landing: Mutex<VecDeque<Landing>>,
 }
@@ -208,6 +210,8 @@ pub(crate) struct Submission {
     device: ID3D12Device1,
     /// Who puts memory behind addresses our lists use: the queues wait for it.
     mapper: Arc<Mapper>,
+    /// The fence of a queue whose copies our lists read.
+    copies: Option<ID3D12Fence>,
     pairs: Mutex<Vec<Pair>>,
     /// Pairs nobody uses, by kind: as the card left them, and begun anew.
     free: [Mutex<Vec<usize>>; 2],
@@ -225,7 +229,7 @@ impl Submission {
         let card = |queue: ID3D12CommandQueue, kind| -> Result<Card, String> {
             // SAFETY: a plain creation.
             let done = unsafe { device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.map_err(err("a fence for our lists"))?;
-            Ok(Card { queue, kind, done, going: Mutex::default(), landing: Mutex::default() })
+            Ok(Card { queue, kind, done, copies_seen: AtomicU64::new(0), going: Mutex::default(), landing: Mutex::default() })
         };
         let compute = || {
             let desc = D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_COMPUTE, ..Default::default() };
@@ -236,6 +240,7 @@ impl Submission {
             cards: [card(graphics, 0)?, compute()?, compute()?, compute()?, compute()?],
             device: device.cast().map_err(err("a device that waits for several fences"))?,
             mapper,
+            copies: None,
             pairs: Mutex::default(),
             free: Default::default(),
             ready: Default::default(),
@@ -243,6 +248,27 @@ impl Submission {
             signals: Signals::new(device)?,
             counts: Counts::default(),
         })
+    }
+
+    /// Lists find what another queue wrote, whose fence this is, once the processor knows it done: a queue waits for the value that is there already, so
+    /// it does not stand still. ([`super::wine::queues_in_step`])
+    pub(crate) fn behind(self, copies: ID3D12Fence) -> Self {
+        Self { copies: Some(copies), ..self }
+    }
+
+    /// `true`: the queue was told to wait for copies that are done.
+    fn sees_copies(&self, card: &Card) -> bool {
+        let Some(copies) = &self.copies else { return false };
+        // SAFETY: a plain query.
+        let done = unsafe { copies.GetCompletedValue() };
+        // (All ones: the device is gone.)
+        if done == u64::MAX || done <= card.copies_seen.load(Relaxed) {
+            return false;
+        }
+        // SAFETY: a fence of the same device, which has the value. (If it fails the device is gone, and the next call says it.)
+        let _ = unsafe { card.queue.Wait(copies, done) };
+        card.copies_seen.store(done, Relaxed);
+        true
     }
 
     /// The card's queue for one of the engine's.
@@ -308,6 +334,7 @@ impl Submission {
         if self.mapper.before(queue).unwrap_or(false) {
             g.behind |= super::work::MEMORY;
         }
+        self.sees_copies(&self.cards[which]);
         let behind = std::mem::take(&mut g.behind);
         if which == 0 {
             super::lead::sent(g.signalled + 1);

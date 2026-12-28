@@ -416,3 +416,20 @@ fn a_thread_follows_the_queues() {
     println!("{:.0} us for a batch there and back", began.elapsed().as_micros() as f64 / 200.0);
     b.quiet();
 }
+
+/// A queue waits once for each value the copies have come to, and never for one that is not there yet.
+#[test]
+fn copies_that_are_done_are_waited_for_once() {
+    let Some(gpu) = Gpu::get() else { return };
+    // SAFETY: a plain creation.
+    let copies: ID3D12Fence = unsafe { gpu.device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.unwrap();
+    let s = || Submission::new(&gpu.device, gpu.queue.clone(), Mapper::new(&gpu.device).unwrap()).unwrap();
+    assert!(!s().sees_copies(&s().cards[0]), "nobody named a queue");
+    let s = s().behind(copies.clone());
+    assert!(!s.sees_copies(&s.cards[0]));
+    // SAFETY: our fence.
+    unsafe { copies.Signal(3) }.unwrap();
+    assert_eq!([0, 0, 1, 1].map(|n: usize| s.sees_copies(&s.cards[n])), [true, false, true, false]);
+    // (The card goes on: what it waited for was there.)
+    gpu.run(|_| {});
+}

@@ -1668,6 +1668,11 @@ impl Files {
         self.done.1.notify_all();
     }
 
+    /// The fence of the queue that copies textures to the card.
+    pub(crate) fn fence(&self) -> &windows::Win32::Graphics::Direct3D12::ID3D12Fence {
+        self.card.fence()
+    }
+
     /// Sends textures to the card and shows them when they are there, until the process ends.
     pub(crate) fn work(&self) {
         self.ranks.join();
