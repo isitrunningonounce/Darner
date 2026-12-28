@@ -380,7 +380,7 @@ fn run(mut other: Command, look: &dyn Fn(Far) -> bool, runs: &mut Runs) -> Resul
         return Err(std::io::Error::last_os_error()).context("a handle of this process");
     }
     other.env(SHARED, format!("{},{}", shared.memory.0 as usize, own.0 as usize));
-    let mut start = move || other.spawn().context("starting the program that makes the pipelines");
+    let mut start = move || other.spawn().context("starting the program that makes the pipelines").map_err(super::stopped);
     let mut other = start()?;
     let (mut last, mut heard, mut stopped, mut hung) = (None, Instant::now(), None::<Instant>, false);
     let ended = loop {

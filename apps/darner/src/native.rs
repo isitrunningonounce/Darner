@@ -182,7 +182,7 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
             return Ok(());
         }
         println!("native         the card is all right; Darner's own files are looked at");
-        let written = parts::write(folder, parts::PARTS)?;
+        let written = parts::write(folder, parts::PARTS).map_err(stopped)?;
         if !written.is_empty() {
             println!("native         wrote {} to {}", written.join(", "), folder.display());
         }
@@ -303,7 +303,7 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
     run.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     // (What an earlier one left there is not this one's.)
     let _ = std::fs::remove_file(folder.join(LOG_BESIDE));
-    let running = run.spawn().with_context(|| format!("starting {}", program.display()))?;
+    let running = run.spawn().with_context(|| format!("starting {}", program.display())).map_err(stopped)?;
     println!("native         {}", program.display());
     watch(running, its.as_deref(), folder)?;
     if later == Some(true) {
@@ -481,6 +481,22 @@ fn unseen(what: &str, game: &Path, folder: &Path, build: &str) -> Result<()> {
     Ok(())
 }
 
+/// Says in plain words what happened when Windows refuses a file of ours because an antivirus program says so. Windows' own words name neither the
+/// file nor who stopped it, and players took them for a fault of the game's files.
+fn stopped(e: anyhow::Error) -> anyhow::Error {
+    // (It is infected; it was, and is deleted.)
+    const VIRUS: [i32; 2] = [225, 226];
+    let by_antivirus = e.chain().filter_map(|e| e.downcast_ref::<std::io::Error>()).any(|e| e.raw_os_error().is_some_and(|n| VIRUS.contains(&n)));
+    if !by_antivirus {
+        return e;
+    }
+    e.context(
+        "Windows Security or another antivirus program stopped a part of Darner that lies in the folder \"native\". The game's own files are all right. \
+         Compare this darner.exe's SHA-256 with the one on Darner's release page: if they are the same, it is Darner's own file and a false alarm. If not, \
+         delete it and take the one from there",
+    )
+}
+
 /// Whether the program is running: Windows lets nobody write a file that is.
 fn runs(program: &Path) -> bool {
     const SHARING_VIOLATION: i32 = 32;
@@ -585,6 +601,17 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_part_an_antivirus_program_stopped_is_named_as_such() {
+        let of = |code| Err::<(), _>(std::io::Error::from_raw_os_error(code)).context("starting it").map_err(stopped).unwrap_err();
+        for code in [225, 226] {
+            let said = format!("{:#}", of(code));
+            assert!(said.contains("antivirus") && said.contains("SHA-256") && said.contains("starting it") && said.contains(&code.to_string()), "{said}");
+        }
+        assert!(!format!("{:#}", of(5)).contains("antivirus"));
+        assert!(!format!("{:#}", stopped(anyhow::anyhow!("there is no card"))).contains("antivirus"));
     }
 
     #[test]
