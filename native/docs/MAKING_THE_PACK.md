@@ -200,6 +200,11 @@ program then discards. That one discard kept the word from 674 programs that not
 depth. Now it does not count (`lean_writes_outputs_alone`). `stops.rs` of `darner-pack` names them, for those who have a pack already. What it gains is
 not measured.
 
+**Eight cells in a loop (version 8 for NVIDIA, 7 for the others).** The program that places the light probes (`39f0e9aeb156a61c`) asks in two places whether
+one of the eight cells about a point is free. The title's compiler wrote that out for every way it can go: 320 of the program's 326 KiB. AMD's compiler
+runs out of registers over it, and the whole program works out of memory: 3 ms a frame on an RX 6600. The converter puts a loop of 77 instructions in
+either place (`by_hash/code.rs`, "Light probes"), with the same answer; a test walks through it for every way the eight can lie and be used.
+
 **What a new version costs.** `make` takes the pack of the version before (`--before`), and only what has changed is converted. Version 4 of the last
 release was for NVIDIA's cards alone; the next one (5 there, 4 elsewhere) changes some sixty programs for everybody.
 
