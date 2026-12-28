@@ -1018,6 +1018,8 @@ programs of 5 ms each, or of `HUSTLER_DLSSG_LONG`. On an NVIDIA card at 6x with 
 | 10 ms | 0.0 to 17.6 ms, a third | 4.7 to 10.0 ms, one in twelve |
 
 The log says it every ten seconds (`even.rs`), and for how many pictures the card was not through when their time came.
+Whether what is seen moves evenly from each picture to the next is another matter: some rows of them are compared now and then (`steps.rs`), and the
+log says how much of the change comes with each. 33, 33, 34 is even at 3x; 50, 1, 49 are two made pictures that are nearly alike.
 
 ### Frame generation through Streamline
 
