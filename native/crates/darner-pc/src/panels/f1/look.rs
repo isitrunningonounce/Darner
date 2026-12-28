@@ -1858,12 +1858,13 @@ fn pick(s: &mut State, entry: Option<Entry>, armed: bool) {
     }
 }
 
-/// The files that what is picked for frame generation needs and that are still to be fetched.
+/// The files that what is picked for upscaling or frame generation needs and that are still to be fetched.
 fn lacks(s: &State) -> Option<Files> {
     let picked = opt_of(s, "frame_generator").and_then(value_of);
-    if picked == Some(2.0) && crate::render::fsr::to_fetch() {
+    let upscales = opt_of(s, "upscaler").and_then(value_of);
+    if (picked == Some(2.0) || upscales == Some(2.0)) && crate::render::fsr::to_fetch() {
         Some(Files::Amd)
-    } else if picked == Some(5.0) && crate::render::xess::to_fetch() {
+    } else if picked == Some(5.0) && crate::render::xess::to_fetch() || upscales == Some(4.0) && crate::render::xess_scaled::to_fetch() {
         Some(Files::Intel)
     } else {
         None
@@ -4215,7 +4216,7 @@ fn output_size(s: &State) -> (u32, u32) {
     }
 }
 
-/// Whether DLSS or FSR upscales (the default is the layer's DLSS or FSR).
+/// Whether DLSS, FSR or XeSS upscales (the default is the layer's DLSS or FSR).
 fn upscaler_on(s: &State) -> bool {
     opt_of(s, "upscaler").and_then(value_of).is_none_or(|v| v != 0.0)
 }

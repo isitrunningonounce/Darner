@@ -43,8 +43,8 @@ pub const AMD_FILES: [&str; 3] = [
     "amd_fidelityfx_framegeneration_dx12.dll",
 ];
 
-/// What `get-intel-xess.ps1` fetches: Intel's frame generation, and its low latency library, which that needs.
-pub const INTEL_FILES: [&str; 2] = ["libxess_fg.dll", "libxell.dll"];
+/// What `get-intel-xess.ps1` fetches: Intel's frame generation, its low latency library, which that needs, and its upscaler.
+pub const INTEL_FILES: [&str; 3] = ["libxess_fg.dll", "libxell.dll", "libxess.dll"];
 
 /// AMD's loader, the file [`crate::ffx`] loads.
 pub const AMD_LOADER: &str = "amd_fidelityfx_loader_dx12.dll";

@@ -14,10 +14,18 @@ const FETCHED: [&str; 3] = [LIBRARY, UPSCALER, PART];
 /// Where Intel's for its frame generation are looked for: the same places, by other names.
 pub(in super::super) fn places_of_intels(home: Option<&Path>) -> Vec<Place> {
     use super::super::xess::{LATENCY, PART};
-    const FILES: [&str; 2] = [PART, LATENCY];
+    intels(home, &[PART, LATENCY])
+}
+
+/// The same for its upscaler, which is a file for itself.
+pub(in super::super) fn places_of_intels_upscaler(home: Option<&Path>) -> Vec<Place> {
+    intels(home, &[super::super::xess_scaled::LIBRARY])
+}
+
+fn intels(home: Option<&Path>, files: &'static [&'static str]) -> Vec<Place> {
     let program = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from));
-    let fetched = Place { what: "what darner get-xess fetches", folder: home.map(|h| h.join("intel-xess")), files: &FILES };
-    beside(Place { what: "DARNER_XESS_PATH", folder: of("DARNER_XESS_PATH"), files: &FILES }, "xess", program.as_deref(), fetched)
+    let fetched = Place { what: "what darner get-xess fetches", folder: home.map(|h| h.join("intel-xess")), files };
+    beside(Place { what: "DARNER_XESS_PATH", folder: of("DARNER_XESS_PATH"), files }, "xess", program.as_deref(), fetched)
 }
 
 /// A folder to look in, what it is, and the files it has to have.

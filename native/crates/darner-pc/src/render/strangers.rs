@@ -52,7 +52,7 @@ fn strangers(loaded: Vec<PathBuf>, windows: &Path, own: &Path, seen: &mut HashSe
         }
         let file = name.rsplit('\\').next().unwrap_or(name);
         let nvidias = file.starts_with("nvngx") || file.starts_with("sl.");
-        let intels = [super::xess::PART, super::xess::LATENCY].contains(&file);
+        let intels = [super::xess::PART, super::xess::LATENCY, super::xess_scaled::LIBRARY].contains(&file);
         match signed(&path) {
             true if nvidias || intels => {}
             true => new.push(path.display().to_string()),

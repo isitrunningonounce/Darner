@@ -147,6 +147,7 @@ pub(crate) mod views;
 pub(crate) mod warp;
 pub(crate) mod wine;
 pub(crate) mod xess;
+pub(crate) mod xess_scaled;
 mod work;
 #[cfg(test)]
 pub(crate) mod testgpu;

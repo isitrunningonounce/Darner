@@ -1,4 +1,4 @@
-# Fetches Intel's XeSS frame generation (libxess_fg.dll) and its low latency library (libxell.dll) from Intel's own
+# Fetches Intel's XeSS: frame generation (libxess_fg.dll), its low latency library (libxell.dll) and the upscaler (libxess.dll), from Intel's own
 # GitHub (the XeSS SDK, intel/xess) into a folder: <To>, by default %LOCALAPPDATA%\darner\intel-xess, where
 # darner.exe looks for them (`darner get-xess`, and the offer at a start, run this with -To). They are Intel's, under
 # Intel's licence (saved beside them: read it); this repository does not carry them, so each person gets them from
@@ -16,9 +16,10 @@ $archive = '88B8A373F30E33F3558A77A93E634F11B8132FC3047EA1A8EDEEAD32B8471990'
 $files = [ordered]@{
     'libxess_fg.dll' = 'EC5E0C65E075570C6EDE72618BB666D0BE0C2E10B2EA9762C0FE8CB8E375AB27'
     'libxell.dll'    = 'D2030DCD694FDA8F2EC7E044B13E6DB8F0B56D4BA9113A5EFAD334E3F3DED8C7'
+    'libxess.dll'    = '251659DD84A3E84DE67C886A4186E01F3ECA49B00641906FE38BB6B807E5D5B7'
 }
 
-Write-Host "Intel XeSS frame generation (XeSS SDK 3.0.2), from github.com/intel/xess:"
+Write-Host "Intel XeSS (XeSS SDK 3.0.2), from github.com/intel/xess:"
 New-Item -ItemType Directory -Force $bin | Out-Null
 $missing = @($files.Keys | Where-Object { $f = Join-Path $bin $_; -not ((Test-Path $f) -and (Get-FileHash $f -Algorithm SHA256).Hash -eq $files[$_]) })
 if ($missing.Count -eq 0) {

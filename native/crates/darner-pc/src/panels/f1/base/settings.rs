@@ -34,7 +34,7 @@ pub enum Target {
     /// 2 on with boost.
     Reflex,
     /// What answers the title's upscaler (`crate::panels::f1::base::gpu::dlss`): 0 the
-    /// title's own, 1 DLSS, 2 FSR.
+    /// title's own, 1 DLSS, 2 FSR, 4 XeSS.
     Upscaler,
     /// The upscaled picture's sharpening (`crate::panels::f1::base::gpu::sharpen`): 0 off
     /// to 1.
@@ -101,7 +101,7 @@ impl Target {
         match self {
             Target::Field { .. } | Target::OutputSize { .. } => None,
             Target::Upscaler => Some("DLSS where the card has it, else FSR"),
-            Target::UpscalerScale => Some("native with DLSS, quality with FSR"),
+            Target::UpscalerScale => Some("native with DLSS, quality with FSR and XeSS"),
             Target::Sharpening => Some("0.2"),
             Target::Exposure => Some("0.0 EV"),
             Target::Warmth => Some("0%"),
@@ -448,9 +448,9 @@ const DARNERS: &[Setting] = &[
         key: "upscaler",
         page: Page::Picture,
         label: "Upscaler",
-        about: "What upscales the picture: NVIDIA DLSS (RTX cards) or AMD FSR (FSR 4 where the card has it, else FSR 3.1). Off: the game's own upscaler, by the render scale.",
+        about: "What upscales the picture: NVIDIA DLSS (RTX cards), AMD FSR (FSR 4 where the card has it, else FSR 3.1) or Intel XeSS (any card). Off: the game's own upscaler, by the render scale.",
         target: Target::Upscaler,
-        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("dittosr", 3.0)],
+        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("dittosr", 3.0), c("xess", 4.0)],
         when: When::Reset,
         env: Some("DARNER_UPSCALER"),
     },

@@ -67,6 +67,7 @@ Darner is free software under the **GNU General Public License, version 3 or lat
   - **The idle upscaler given back under Ray Reconstruction** (`darner_gpu::dlss` `sr_idle.rs`, `DARNER_DLSS_KEEP_SR`): after Vodka 0.8.1's `release_idle`.
   - **A saved draw distance kept when the world starts** (`darner-game` `hooks.rs` `lod_init`, `darner-pc` `settings/mod.rs` `restore_world_lod`): brought to the native version by StayPRO, after Vodka's fix (`95f17e2f`); the place in the engine was found by ToLIManl (VIctory-Hydra).
   - **Heaps of textures that stay under Wine** (`darner-pc` `render/files_card.rs`): by StayPRO, who found that the card was lost there after heaps had been emptied.
+  - **Queues that wait for each other's textures under Wine** (`darner-pc` `render/wine.rs`, `render/submit.rs`, `render/mapper.rs`): that the green flashes come of it was found by StayPRO, whose patch does it in another way.
   - **A place that borrows a view lets its own go while nobody else makes it** (`darner-pc` `render/views.rs`, `entry`): found by StayPRO.
   - **A list goes on where the engine only sorts its work** (`darner-pc` `render/recorder.rs`, `render/hooks.rs`): made and measured by Baphomet's agent, given to Darner as a patch.
   - **A tick waits by our own reckoning while we make pictures** (`darner-pc` `render/lead.rs`, `render/reflex.rs`): made and measured by Baphomet's agent, given to Darner as a patch.
@@ -179,6 +180,8 @@ Darner is free software under the **GNU General Public License, version 3 or lat
   THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
   BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+- **Intel XeSS as the upscaler** (native `darner-pc`: `render/xess_scaled.rs`): what the values of a call mean is from Vodka's
+  `larp-gpu/src/xess.rs` (GPL-3.0-or-later). The code is written anew.
 - **Intel XeSS frame generation** (native `darner-pc`: `render/xess.rs`): the calls into Intel's library and the order they come in are from
   Vodka's `larp-gpu/src/xefg.rs` (GPL-3.0-or-later), which ported them from MrEikka's jaxe (`jaxe-gpu/src/xefg.rs`, GPL-3.0). Intel's
   library itself is not part of this repository; `darner get-xess` fetches it from Intel, under Intel's licence.

@@ -1227,6 +1227,7 @@ was lost, so the log can still name them then.
 | `DARNER_PC_RENDER_LOOKS=1` | while a long frame goes on, the log gets the stacks of all threads ("Long frames") |
 | `DARNER_PC_RENDER_BUFFER_HEAP=4` (or `1`) | the buffers' memory comes in heaps of that many MiB, not 1 (4 under Wine and on cards that are not NVIDIA's). For a card that is slow with many small ones |
 | `DARNER_PC_RENDER_WINE_LIMIT=1` | under Wine, vkd3d-proton keeps its limit for the card's memory the processor writes to (a sixteenth of all); without it Darner adds `no_upload_hvv` to `VKD3D_CONFIG` before the first device (`wine.rs`) |
+| `DARNER_PC_RENDER_WINE_SYNC=0` | under Wine, the card's queues do not wait for each other's memory and textures as Vulkan asks for (`wine.rs`, `queues_in_step`: memory goes behind addresses before the lists that use it, and drawing waits for texture copies that are done); `1`: on Windows too |
 | `DARNER_PC_RENDER_TEXTURE_HEAP=8` (or `16`) | the files' larger textures lie in heaps of that many MiB, not 32 ("The files' textures") |
 | `DARNER_PC_RENDER_WATCH=<width>x<height>x<format>` | logs every call, in every frame, that writes a texture of this size and format of the card's |
 
@@ -1255,8 +1256,8 @@ list of ours where they stand.
 
 | Setting | Environment | What it does |
 |---|---|---|
-| `upscaler` | `DARNER_UPSCALER` | `dlss`, `fsr`, or `off` for the engine's own (then `DARNER_PC_SCALE` says how large it draws). Not set: DLSS where the card has it, else FSR where its library is there, else the engine's own. `DARNER_UPSCALER=off` loads nothing of NVIDIA's or AMD's at all |
-| `upscaler_mode` | `DARNER_UPSCALER_SCALE` | how much of the output's width and height is drawn: if not set `native` (all of it, DLAA) with DLSS and `quality` (two thirds) with FSR |
+| `upscaler` | `DARNER_UPSCALER` | `dlss`, `fsr`, `xess`, or `off` for the engine's own (then `DARNER_PC_SCALE` says how large it draws). Not set: DLSS where the card has it, else FSR where its library is there, else the engine's own. `DARNER_UPSCALER=off` loads nothing of NVIDIA's, AMD's or Intel's at all |
+| `upscaler_mode` | `DARNER_UPSCALER_SCALE` | how much of the output's width and height is drawn: if not set `native` (all of it, DLAA) with DLSS and `quality` (two thirds) with FSR and XeSS |
 | `ray_reconstruction` | `DARNER_RR` | DLSS takes the noise out of traced light too (`rr.rs`): `off` if not set |
 | `rr_preset` | `DARNER_RR_PRESET` | the model for that, a letter: the library's own choice if not set |
 | `rr_raw` | `DARNER_RR_RAW` | from the next start, with that: the four programs behind the reflections in their raw forms (`render.raw.pack`: random numbers of its own for every pixel and frame, no ray left out), and the picture cleaned for the library (`rr/light.rs`): `off` if not set |
@@ -1272,6 +1273,12 @@ targets anew; the log says `upscaler: from now on ...` when it did. `DARNER_DLSS
 the folders it passed by, or, where there is none, all it looked in. AMD's library records with the older kind of barriers, so what it reads leaves home for
 `SHADER_RESOURCE` and what it writes for `UNORDERED_ACCESS`, and all of it is at home again behind it. (With `DARNER_FSR_PATH` and `HUSTLER_D3D_DEBUG=1` a test has AMD's library do that
 under Direct3D's debug layer: no complaint on an NVIDIA card. FSR 4, which wants a card of AMD's, was not tested so.) FSR sharpens by itself, with the same strength.
+
+`upscaler = xess` (`xess_scaled.rs`) has Intel's `libxess.dll` do it, from the first folder with it: the one `DARNER_XESS_PATH` names, `xess` beside the program or
+`darner.exe`, and the one `darner get-xess` fills. It is never taken unasked, and not loaded before it is chosen. A context is made at the first picture for its size and for
+what the engine gives (exposure, a mask); the setting is that whose range holds the size and lies nearest. XeSS takes nothing under a third of the output, so for it sizes are
+rounded up to the engine's steps of 8. Is it refused, DLSS or the engine's own does it until the next start. With `DARNER_XESS_PATH` tests have Intel's library take every size F1
+offers and make a picture larger: on an NVIDIA card a square lies where it was, and is softer with the jitter turned round.
 
 Ray Reconstruction wants `nvngx_dlssd.dll` beside `nvngx_dlss.dll`. Older fetches of `darner get-dlss` lack it; the driver may have models of its own instead. If the
 library has none and no folder has the file, the log and F1 say that it is missing. It needs the surfaces' colours, normals and roughness, how far mirrored light
@@ -1401,7 +1408,7 @@ first one, and with the figures how many there were and how it stands. Nobody ha
 
 ## Not done yet
 
-* XeSS as the upscaler. Its frame generation is there; in the game it has been tried on one NVIDIA card (2x, no HDR), and on none of AMD's or Intel's.
+* XeSS: neither the upscaler nor frame generation on a card of AMD's or Intel's. The upscaler was not tried in the game. Its frame generation: in the game it has been tried on one NVIDIA card (2x, no HDR), and on none of AMD's or Intel's.
 * Frame generation through Streamline has not been seen in the game yet.
 * HDR and Reflex are there, but only their parts are tested: nobody has yet seen the game run with them.
 * What Darner tells Ray Reconstruction besides: smudges of glass, colours before what is seen through.
