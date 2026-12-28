@@ -133,6 +133,16 @@ pub mod darner_pad {
         crate::config::key_code(name).and_then(|code| u8::try_from(code).ok())
     }
 
+    /// The code of a name in the file, F13 to F24 and the wheel included.
+    pub fn key_code(name: &str) -> Option<u16> {
+        crate::config::key_code(name)
+    }
+
+    /// The file's name for a key (`vk0x..`: it has none).
+    pub fn key_name(code: u16) -> alloc::string::String {
+        crate::config::key_name(code)
+    }
+
     /// The map is open and drawn.
     pub fn map_open() -> bool {
         crate::worldmap::open(host::sys::now_ms(), 300)

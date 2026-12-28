@@ -16,6 +16,9 @@ use darner_core::text::read as text_of;
 
 use crate::keys::{Keys, MOUSE};
 
+mod rows;
+pub use rows::there_is;
+
 const FILE: &str = "truekeys.ini";
 /// The file as it is made for a player who has none.
 const USUAL: &str = include_str!("../../../truekeys/config/truekeys.ini");
@@ -60,7 +63,12 @@ fn first(beside: Option<String>, before: Option<(f32, bool)>) -> String {
 fn begin(game: &Path) -> std::io::Result<()> {
     let Some(file) = file() else { return Ok(()) };
     if file.exists() {
-        let theirs = text_of(&file)?;
+        let own = text_of(&file)?;
+        // (What is missing is looked for by the usual names of the keys.)
+        let (theirs, traded) = rows::usual_names(own);
+        if !traded.is_empty() {
+            tracing::info!(file = %file.display(), "keyboard and mouse: keys changed in F1: {}", rows::said(&traded));
+        }
         let boosts = boosting(&theirs);
         if boosts.is_some() {
             tracing::info!(file = %file.display(), "keyboard and mouse: the key for nitro has the horn's action with it now, without which it did nothing");
@@ -109,7 +117,7 @@ fn begin(game: &Path) -> std::io::Result<()> {
             text
         });
         if let Some(text) = back.or(now) {
-            crate::mnk::save_atomic(&file, &text)?;
+            crate::mnk::save_atomic(&file, &rows::own_names(text, &traded))?;
         }
         return Ok(());
     }
@@ -457,8 +465,8 @@ fn native_has(text: &str, key: &str, action: &str) -> bool {
 
 static BEGAN: AtomicBool = AtomicBool::new(false);
 
-/// The keys that confirm in the game's menus, by its file as it was at the start.
-static CONFIRMS: OnceLock<Keys> = OnceLock::new();
+/// The keys that confirm in the game's menus, by its file as it was at the start or after the last change in the menu.
+static CONFIRMS: Mutex<Keys> = Mutex::new(Keys::NONE);
 
 /// Those of a file: the game's own key for it, and what stands for that key in menus.
 fn confirming(text: &str) -> Keys {
@@ -482,7 +490,7 @@ fn confirming(text: &str) -> Keys {
 
 /// Whether one of these keys confirms in the game's menus: TrueKeys presses it there itself, and no pad shows it.
 pub(crate) fn confirms(held: Keys) -> bool {
-    let of = CONFIRMS.get().map_or(Keys::default(), |keys| keys.and(held));
+    let of = CONFIRMS.lock().unwrap_or_else(PoisonError::into_inner).and(held);
     takes_pads() && (!of.without(MOUSE).is_empty() || !of.is_empty() && pad::click_confirms())
 }
 
@@ -526,7 +534,7 @@ pub(crate) unsafe fn install(base: usize, game: &Path) {
         tracing::warn!("keyboard and mouse: truekeys.ini could not be made ({e}); TrueKeys plays with its usual keys");
     }
     let theirs = file().and_then(|file| text_of(&file).ok());
-    let _ = CONFIRMS.set(confirming(theirs.as_deref().unwrap_or(USUAL)));
+    *CONFIRMS.lock().unwrap_or_else(PoisonError::into_inner) = confirming(theirs.as_deref().unwrap_or(USUAL));
     let Some(folder) = folder() else { return };
     crate::mouselook::watched_elsewhere(base);
     truekeys_controls::darner_camera::tell_of_camera(&CAMERA);
@@ -582,24 +590,50 @@ static READ: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
 
 /// A line of the file's section about the mouse, as the menu shows it.
 pub fn mouse(name: &str) -> Option<String> {
+    seen(|text| value(text.unwrap_or(USUAL), name).or_else(|| value(USUAL, name)).map(str::to_owned))
+}
+
+/// What the file says, read twice a second at the most.
+fn seen<T>(what: impl FnOnce(Option<&str>) -> T) -> T {
     // (The menu asks in every frame while it is open.)
     let mut read = READ.lock().unwrap_or_else(PoisonError::into_inner);
     if read.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_millis(500)) {
         *read = Some((Instant::now(), file().and_then(|file| text_of(&file).ok())));
     }
-    let text = read.as_ref().and_then(|(_, text)| text.as_deref());
-    value(text.unwrap_or(USUAL), name).or_else(|| value(USUAL, name)).map(str::to_owned)
+    what(read.as_ref().and_then(|(_, text)| text.as_deref()))
+}
+
+/// The key of a row of the menu's list, as the file names it.
+pub fn key_of(row: &str) -> Option<String> {
+    seen(|text| rows::key_in(text.unwrap_or(USUAL), row)).map(pad::key_name)
+}
+
+/// The key Windows tells of (`vk`) for that row; what it did until now goes to the row's old key. The game has it within a second. Says the key's name.
+pub fn set_key(row: &str, vk: u8) -> Result<(String, PathBuf), String> {
+    let key = rows::taken(vk)?;
+    let file = file().ok_or("there is no folder for truekeys.ini")?;
+    if let Some(text) = rows::changed(&now_in(&file)?, row, key)? {
+        crate::mnk::save_atomic(&file, &text).map_err(|e| format!("{}: {e}", file.display()))?;
+        *CONFIRMS.lock().unwrap_or_else(PoisonError::into_inner) = confirming(&text);
+        *READ.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+    Ok((pad::key_name(key), file))
+}
+
+/// The file's text, or the usual one's where there is none.
+fn now_in(file: &Path) -> Result<String, String> {
+    match text_of(file) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(USUAL.to_owned()),
+        // (It is not written over.)
+        Err(e) => Err(format!("{}: {e}", file.display())),
+    }
 }
 
 /// Changes such a line; the game has it within a second.
 pub fn set_mouse(name: &str, value: &str) -> Result<PathBuf, String> {
     let file = file().ok_or("there is no folder for truekeys.ini")?;
-    let text = match text_of(&file) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => USUAL.to_owned(),
-        // (It is not written over.)
-        Err(e) => return Err(format!("{}: {e}", file.display())),
-    };
+    let text = now_in(&file)?;
     *READ.lock().unwrap_or_else(PoisonError::into_inner) = None;
     crate::mnk::save_atomic(&file, &with(&text, name, value)).map_err(|e| format!("{}: {e}", file.display()))?;
     Ok(file)

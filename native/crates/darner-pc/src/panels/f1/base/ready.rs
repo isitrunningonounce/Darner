@@ -14,7 +14,8 @@ const TRUEKEYS: &str = "This is for Darner's own controls. TrueKeys has the keyb
 /// Such a row. (Not the buttons' pictures: TrueKeys draws a controller's as that row says.)
 fn of_darners_controls(item: Item) -> bool {
     match item {
-        Item::Bind(_) | Item::KeybindPresets | Item::KeyboardDriving | Item::Profile => true,
+        Item::Bind(control) => !darner_input::truekeys::there_is(super::mouse::CONTROLS[control].key),
+        Item::KeybindPresets | Item::KeyboardDriving | Item::Profile => true,
         Item::Start(i) => matches!(
             extra::STARTS[i].key,
             "mouse_capture" | "native_mouse" | "lmb_melee" | "menu_mouse" | "wheel_invert" | "mouse_linear_look" | "wheel_sensitivity"
@@ -77,7 +78,8 @@ pub(in crate::panels::f1) fn not_ready(s: &State, item: Item) -> Option<&'static
         Item::Start(_) | Item::Neural(_) => true,
         // (What it needs that is not there is said by the row when it is chosen.)
         Item::Online(_) => true,
-        Item::Bind(control) => super::mouse::there_is(super::mouse::CONTROLS[control].key),
+        // (With TrueKeys only its own rows come this far: `left_out`.)
+        Item::Bind(control) => darner_input::truekeys::on() || super::mouse::there_is(super::mouse::CONTROLS[control].key),
         Item::KeybindPresets | Item::Folder(_) | Item::Mnk | Item::PadMap | Item::PadFind | Item::PadBind(_) => true,
         Item::Export | Item::Import | Item::ExportControls | Item::ImportControls => true,
         Item::Restart(_) | Item::ExportSave | Item::ImportSave | Item::AddPlayer | Item::SwitchPlayer | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::Benchmark => true,
@@ -103,6 +105,9 @@ mod tests {
     #[test]
     fn the_buttons_pictures_can_be_chosen_with_truekeys_too() {
         let of = |key: &str| of_darners_controls(Item::Start(extra::STARTS.iter().position(|s| s.key == key).expect("a row")));
+        // Its own keys are in the list; what only Darner's controls have is not.
+        let bind = |key: &str| of_darners_controls(Item::Bind(super::super::mouse::CONTROLS.iter().position(|c| c.key == key).expect("a row")));
+        assert!(!bind("reload") && !bind("interact") && bind("walk") && bind("sprint"));
         assert!(!of("prompts") && of("mouse_capture") && of("map_key_speed"));
     }
 }

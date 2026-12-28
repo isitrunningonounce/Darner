@@ -994,7 +994,7 @@ fn write(row: &str, keys: &[String]) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn format_binding(row: &str) -> String {
-    let keys = keys_of(row);
+    let keys = if truekeys::on() { truekeys::key_of(row).filter(|_| truekeys::there_is(row)).into_iter().collect() } else { keys_of(row) };
     if keys.is_empty() { "(unbound)".into() } else { keys.join(", ") }
 }
 
@@ -1009,7 +1009,8 @@ const MOVED: [&str; 4] = ["sprint", "jump", "reload", "crouch"];
 /// The text that names a row. The usual names are those of the game's own layout "Default", where A jumps; with keys that follow the layout, the line `A`
 /// runs on foot in any of them, `X` jumps, `B` fights and reloads and `LS` crouches, so those four have other names then.
 pub(crate) fn name_key(row: &str) -> String {
-    named(row, mnk::auto_pad_layout_enabled() && !truekeys::on())
+    // (With TrueKeys R reloads and hits, as the name for the moved ones says; the others of those are not in its list.)
+    named(row, mnk::auto_pad_layout_enabled() || truekeys::on())
 }
 
 fn named(row: &str, follows: bool) -> String {
@@ -1021,8 +1022,11 @@ pub(crate) fn shares_with(row: &str) -> Option<&'static str> {
     line_of(row).and_then(|(_, rows)| rows.iter().copied().find(|&other| other != row))
 }
 
-/// `vk` in the place of the row's first key.
+/// `vk` in the place of the row's first key. (With TrueKeys the two keys trade places in its file.)
 pub(crate) fn rebind_control(row: &str, vk: u8) -> Result<(String, PathBuf), String> {
+    if truekeys::on() {
+        return truekeys::set_key(row, vk);
+    }
     let (new, mut keys) = (vk_name(normalize_rebind_vk(vk)), keys_of(row));
     if !keys.contains(&new) {
         if keys.is_empty() { keys.push(new) } else { keys[0] = new }
@@ -1050,6 +1054,9 @@ pub(crate) fn clear_control(row: &str) -> Result<PathBuf, String> {
 
 /// The labels of the other rows with that key.
 pub(crate) fn rows_sharing_key(row: &str, vk: u8) -> Vec<&'static str> {
+    if truekeys::on() {
+        return Vec::new();
+    }
     let key = vk_name(normalize_rebind_vk(vk));
     CONTROLS.iter().filter(|m| m.key != row && keys_of(m.key).contains(&key)).map(|m| m.label).collect()
 }

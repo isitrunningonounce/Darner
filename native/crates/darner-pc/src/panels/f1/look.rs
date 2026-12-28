@@ -3021,12 +3021,13 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 set_pad_binding(s, i, to);
             }
             Some(&Item::Bind(i)) => {
-                // Enter replaces the row's first key; Right adds one more.
-                let add = act & RIGHT != 0;
+                // Enter replaces the row's first key; Right adds one more. (A row of TrueKeys has one key.)
+                let own = darner_input::truekeys::on();
+                let add = act & RIGHT != 0 && !own;
                 if act & CONFIRM != 0 || add {
                     if mouse::live_enabled() {
                         menu::start_rebind(s, i, add);
-                        let hint = if add { "look.bind.listening_add" } else { "look.bind.listening" };
+                        let hint = if own { "look.bind.listening_truekeys" } else if add { "look.bind.listening_add" } else { "look.bind.listening" };
                         s.menu.note = Some(t(hint).to_owned());
                     } else {
                         s.menu.note = Some(t("look.bind.needs_mnk").to_owned());
@@ -3640,8 +3641,9 @@ fn view(s: &State) -> View {
             )
         }
         Some(&Item::Bind(i)) => {
-            let mut notes = vec![t("look.bind.saved").to_owned()];
-            if let Some(other) = mouse::shares_with(mouse::CONTROLS[i].key) {
+            let own = darner_input::truekeys::on();
+            let mut notes = vec![t(if own { "look.bind.saved_truekeys" } else { "look.bind.saved" }).to_owned()];
+            if let Some(other) = mouse::shares_with(mouse::CONTROLS[i].key).filter(|_| !own) {
                 notes.insert(0, crate::panels::f1::base::core::i18n::format("look.bind.shared", &[&t(&mouse::name_key(other))]));
             }
             if !mouse::live_enabled() {
@@ -3649,7 +3651,7 @@ fn view(s: &State) -> View {
             }
             (
                 t(&mouse::name_key(mouse::CONTROLS[i].key)).to_owned(),
-                t("look.bind.about").to_owned(),
+                t(if own { "look.bind.about_truekeys" } else { "look.bind.about" }).to_owned(),
                 vec![(binding_shown(i), true)],
                 notes,
             )

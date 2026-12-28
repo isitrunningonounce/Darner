@@ -510,7 +510,7 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
             // Esc cancels, except on the Menu and Pause rows, where it is the key asked for.
             if vk == 0x1B && !matches!(meta.key, "menu" | "pause") {
                 s.menu.note = Some("Rebind cancelled.".to_owned());
-            } else if vk == 0x2E {
+            } else if vk == 0x2E && !darner_input::truekeys::on() {
                 match mouse::clear_control(meta.key) {
                     Ok(path) => {
                         s.menu.note = Some(format!(
@@ -541,6 +541,8 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
                             path.file_name().unwrap_or_default().to_string_lossy()
                         ));
                     }
+                    // (Nothing was changed.)
+                    Err(e) if darner_input::truekeys::on() => s.menu.note = Some(e),
                     Err(e) => {
                         s.menu.note = Some(format!(
                             "Bound {} live, but could not save controls.ini ({e}).",
