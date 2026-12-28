@@ -117,7 +117,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         order::install(base, hooks)?;
         effects::install(base)?;
         first_person::install(base, hooks)?;
-        view_angle::install(base)?;
+        view_angle::install(base);
         crowds::install(base, hooks)?;
         car_detail::install(base, hooks)?;
         rain_range::install(base, hooks)?;
