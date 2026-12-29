@@ -256,6 +256,24 @@ for constants of a frame, the number in its code that said 16 says 256 (`on256.r
 `Space::stamp`). Whatever is left is copied for the list that uses it and counted (`beside`). Copies of constants that the card itself writes would go
 stale; no such constants are copied since they lie on 256 from the start.
 
+### One bottle's material
+
+Beside its solid colour a surface has the colour that light from behind has once it is through (0.158 of the programs that light it, one of the pictures
+the surfaces are drawn into). The program of glass works it out from what the material takes from light and how thick it is, `exp(-taken * thickness)`.
+One model of a beer bottle has nought for both: its glass is brown (50, 20, 0 of 255) and lets all light through, where another model of the same bottle,
+which has these numbers, lets next to none through. So `cfa481f13ee33032` puts the light behind it over the brown without a colour, and the bottle is
+grey. It flickers too: that light is taken from one probe around the point by chance, and only probes that stand on such a thing have any.
+
+With the row on (`glass.rs`, F1 > Lighting > Brown beer bottles, `DARNER_GLASS_COLOR`) a draw of that material gets a copy with what the other model says of
+the light. The material is known by a BLAKE3 of all its 336 bytes, not by the two that are nought: other glass, leaves or paper may well have nought there
+and be meant so. It is looked for where one of four programs draws (`a781046295be83b0`, `15af7ff048633380`, `2cc62cb6a1719300`, `c6e6d280e4dffde1`: all have
+the material at entry 0 of table 2 and work this out alike), and once a list. The solid colour is not in the material but in a texture, so another thing may
+have the very same one. In the copy the glass's own colour therefore counts, four times, and for red, green and blue each by itself: where that colour has a
+quarter or more of one (linear; 137 of 255 as pictures count), all of that one comes through from any side. White and light grey stay clear. A light colour
+that has little of one is tinted: (240, 240, 128) would let (255, 255, 38) through at 60 degrees. The title's own numbers, its programs and the pack stay as
+they are. If an update of the title changes the material, the bottle is grey again and nothing else happens. The light still comes from one probe by chance:
+other thin things flicker as before. Off by default; then no material is read.
+
 ### Sizes
 
 The engine has fixed sizes for what it keeps constants in, measured with 16 bytes from one to the next. With 256 they fill up faster, and nothing
@@ -1194,6 +1212,7 @@ was lost, so the log can still name them then.
 | `DARNER_PIPELINE_RELEASE=0` | no pipeline state is taken away while the game runs, however many there are |
 | `DARNER_FOG_FILTER=0` | the pattern in fog and smoke is left as the engine makes it (`smooth/fog.rs`; on by default) |
 | `DARNER_WATER_FILTER=1` | what water mirrors is gathered from its rays (`smooth/water.rs`) |
+| `DARNER_GLASS_COLOR=1` | the beer bottles whose material lacks what its glass takes from light get those numbers and are brown (`glass.rs`) |
 | `DARNER_WHAT_LIMITS_FPS=1` | the panel that says what limits the frames (F2) is there from the start |
 | `DARNER_PC_RENDER_DRAIN=<programs>[:n]` | mesh draws of these programs (16 digits each, commas between them, or `all`) go one after another, or `n` at once: for a card that hangs in a long run of them (`drain.rs`) |
 | `DARNER_PC_RENDER_FOG_DOTS=1`, `=0` | with the fog and smoke filter on: lone dots in the fog are taken out on every card, or on none. Without it: on cards of the RX 9000 series only |

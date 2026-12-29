@@ -423,6 +423,8 @@
         "look.start.bindings_only.about": "Perfil Darner: ativa apenas os comandos atribuídos por você. Desligado mantém também os atalhos padrão do controle emulado.",
         "look.start.steady_light.about": "Ligado: a luz indireta em lugares escuros é calculada pela média de mais quadros quando a visão está parada, então não pisca. Acompanha uma mudança de luz um pouco depois. Só em placas NVIDIA no Windows. Reduz bastante o FPS. Desligado por padrão. Vale na próxima inicialização.",
         "look.start.steady_light.label": "Luz indireta estável",
+        "look.start.glass_color.about": "Ligado: as garrafas de cerveja marrons que o jogo mostra cinza e que piscam ficam marrons: a luz que atravessa o vidro ganha a cor dele. Outras coisas finas ainda podem piscar. Não custa quase nada. Padrão: Desligado. Vale na hora.",
+        "look.start.glass_color.label": "Garrafas de cerveja marrons",
         "look.start.supersampling.about": "Renderiza o jogo acima da resolução da janela e reduz a imagem com filtro próprio para deixá-la mais nítida e estável (ex.: 1,5x em 1440p ou 2x em 1080p renderiza em 4K). Pesa o mesmo que jogar na resolução maior e exige proporção 16:9. Limite máximo: 4K (ou 1440p no perfil Series S). Funciona com DLSS, DLAA, HDR e geração de quadros (do Darner e do Streamline). F3 mostra os tamanhos. Requer reiniciar.",
         "look.start.supersampling.label": "Supersampling",
         "look.start.wheel_hold.label": "Segurar para abrir rádio ao dirigir",

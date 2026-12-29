@@ -180,6 +180,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | --- | --- | --- |
 | Light estimate | menu `light_estimate` | works |
 | Steady indirect light | menu `steady_light` | works on NVIDIA's cards under Windows, from the next start; off by default (it costs several ms). Off, and elsewhere, the pack's own temporal resolve runs (`PC_RENDER.md`, "Programs newer than the player's pack") |
+| Brown beer bottles | menu `glass_color` | works (`rows::set`, at once): `DARNER_GLASS_COLOR`, `render/glass.rs`; off by default until players have compared both |
 | Gray shadow lift | menu `shadow_lift` | works |
 | Exposure | `exposure` | works |
 | Color temperature | `color_temperature` | works; not in Classic |

@@ -72,6 +72,7 @@ mod finished;
 pub mod generate;
 mod hair;
 mod given_back;
+pub(crate) mod glass;
 mod groups;
 pub(crate) mod files;
 pub(crate) mod host_cache;
