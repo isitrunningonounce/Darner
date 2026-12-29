@@ -513,6 +513,11 @@ pub(crate) fn sun_traced_further() -> bool {
     state().as_ref().and_then(|s| s.opts.iter().find(|o| o.def.key == "rt_directional_shadows")?.value()).is_some_and(|v| v > 0.0)
 }
 
+/// The player wants nothing on the engine's async compute queues (`async_compute_enabled`; without a choice the engine keeps them).
+pub(crate) fn no_async_compute() -> bool {
+    state().as_ref().and_then(|s| s.opts.iter().find(|o| o.def.key == "async_compute_enabled")?.value()) == Some(0.0)
+}
+
 /// Whether one of the engine's effects of the screen stays.
 pub fn screen_effect_kept(effect: ScreenEffect) -> bool {
     wanted(Target::ScreenEffect(effect)) != Some(0.0)

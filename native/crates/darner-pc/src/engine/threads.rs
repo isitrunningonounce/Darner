@@ -260,6 +260,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_switch_for_async_compute_is_written_as_off() {
+        let s = darner_game::hooks::hooks(crate::title::BUILD).and_then(|h| h.subrender).expect("the table");
+        let site = &s.async_compute;
+        // (A stand-in for the piece of the program, where the base puts it.)
+        let mut piece = site.old.to_vec();
+        let base = (piece.as_mut_ptr() as usize).wrapping_sub(site.rva);
+        // SAFETY: this test's own memory.
+        unsafe { async_compute_off(s, base) }.unwrap();
+        let (last, rest) = piece.split_last().unwrap();
+        assert_eq!((*last, rest), (0, &site.old[..site.old.len() - 1]));
+        // Other code stays as it is.
+        // SAFETY: as above.
+        assert!(unsafe { async_compute_off(s, base) }.is_err());
+        assert_eq!(piece[0], site.old[0]);
+    }
+
+    #[test]
     fn clearing_reused_record_preserves_cached_cells() {
         let entry = 0x1234_5680;
         let cells: [&AtomicU64; 6] = std::array::from_fn(|n| {
@@ -882,7 +899,20 @@ pub fn recording_threads(base: usize) {
         return;
     };
     // Eight at most: a recording thread's context takes a bit of a byte.
-    let Some(threads) = asked((BUILT + s.added.len().min(darner_loader::MAX_ADDED)).min(8)) else { return };
+    let Some(threads) = asked((BUILT + s.added.len().min(darner_loader::MAX_ADDED)).min(8)) else {
+        // (The engine's setting of that name does not stop them: with it off, the lists went on coming.)
+        if crate::settings::no_async_compute() {
+            // SAFETY: the table is for this exact image, and no title code has run.
+            match unsafe { async_compute_off(s, base) } {
+                Ok(()) => {
+                    ONE_QUEUE.store(true, Ordering::Relaxed);
+                    tracing::info!("recording threads: the title's own {BUILT}; async compute off, as the settings say");
+                }
+                Err(e) => tracing::warn!("recording threads: {e}; async compute stays on"),
+            }
+        }
+        return;
+    };
     let added = &s.added[..threads - BUILT];
     let Some(tls) = darner_loader::title_tls_index() else {
         tracing::warn!("recording threads: the title's TLS index is not known; the title keeps its {BUILT}");
@@ -927,6 +957,18 @@ pub fn recording_threads(base: usize) {
         }
         Err(e) => tracing::warn!("recording threads: {e}; the title keeps its {BUILT}"),
     }
+}
+
+/// The title's switch for its async compute queues is written as off where it writes it.
+///
+/// # Safety
+/// `s` is the table of the image at `base`, and none of its code runs yet.
+unsafe fn async_compute_off(s: &Subrender, base: usize) -> Result<(), String> {
+    let site = &s.async_compute;
+    let mut new = site.old.to_vec();
+    *new.last_mut().ok_or("async compute's switch: no bytes")? = 0;
+    // SAFETY: by contract; what is there is compared first.
+    unsafe { darner_loader::patch(base + site.rva, site.old, &new) }.map_err(|e| format!("async compute's switch at title+{:#x} not patched: {e}", site.rva))
 }
 
 /// Steps 3 to 5, the count last: with any of them missing the title keeps
@@ -1038,7 +1080,8 @@ fn place(s: &'static Subrender, base: usize, tls: u32, threads: usize) -> Result
         unsafe { super::parallel::install(base, threads) }.map_err(|e| format!("parallel compute: {e}"))?;
         tracing::info!("parallel compute: on, for {threads} recording threads");
     } else {
-        patch("async compute's switch", s.async_compute.rva, s.async_compute.old, &with_last(&s.async_compute, &[0]))?;
+        // SAFETY: as above.
+        unsafe { async_compute_off(s, base) }?;
     }
     patch("the count", s.count.rva, s.count.old, &with_last(&s.count, &(threads as u32).to_le_bytes()))?;
     Ok(s.replay.len())
