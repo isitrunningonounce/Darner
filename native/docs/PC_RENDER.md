@@ -1181,7 +1181,9 @@ was lost, so the log can still name them then.
 
 * Scenes (`docs/scenes/test-spot.txt`): `camera X Y Z PITCH HEADING` takes the picture from a camera of the scene's own, so that two builds or
   this renderer and the old path can be compared texel by texel; `ready S` waits until every pipeline asked for is made. The title's idle camera is
-  kept away while a scene runs (the player takes a step too small to see now and then), and time is not stopped while the title saves.
+  kept away while a scene runs (the player takes a step too small to see now and then), and time is not stopped while the title saves. Without a
+  scene the same step runs for whoever asks for it with `DARNER_IDLE_CAMERA=1` (off by default: the idle camera is the title's own behaviour for an
+  idle player). The keeper holds back while the player is in a menu, a cutscene, without a ped, or while a scene runs.
 * **Pads, keys and mouse always reach the title, in a test too.** Whoever sits there can take over: from the first touch to ten seconds after the
   last the scene lets go of its camera, of time and of the player, and the title does not end before a minute without a touch. The log has `the
   player takes the controls` and `has left the controls`; what is measured or pictured in between is not compared.

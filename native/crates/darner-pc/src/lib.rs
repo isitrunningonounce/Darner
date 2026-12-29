@@ -25,6 +25,7 @@ mod bug_bundle;
 mod bench_remote;
 pub mod d3d;
 pub mod engine;
+mod idle_camera;
 mod impulse;
 pub mod mods;
 pub mod online;

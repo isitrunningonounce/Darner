@@ -14,7 +14,7 @@ use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 
 use crate::system::{self, Game};
-use crate::{achievements, advice, engine, impulse, mods, online, panels, player, render, rows, scale, scene, scripthook, session, settings, title, trainer, update_check};
+use crate::{achievements, advice, engine, idle_camera, impulse, mods, online, panels, player, render, rows, scale, scene, scripthook, session, settings, title, trainer, update_check};
 
 /// Everything of ours is in place when this comes back: with where the thread goes on, at the engine's own entry point. If the game cannot start, the
 /// process ends here and says why.
@@ -230,6 +230,7 @@ fn set_up() -> Result<Option<usize>, String> {
         achievements::tell_of_steps();
         scripthook::install(title::BUILD, base);
         trainer::install(base);
+        idle_camera::install();
         impulse::install();
         #[cfg(feature = "bench-remote")]
         crate::bench_remote::scripts_hooked();

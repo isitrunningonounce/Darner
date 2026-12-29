@@ -296,6 +296,11 @@ pub fn paused() -> bool {
     HOST.get().is_some_and(|host| unsafe { mouselook::paused(host.image.base()) })
 }
 
+/// The title's screen that is there in place of the world, if any: the map, a menu, a modal; `None` in the world (the weapon wheel included).
+pub fn menu_or_paused() -> Option<&'static str> {
+    mouselook::menu_or_paused()
+}
+
 /// Whether somebody presses something this very moment, whatever the frames do. (While they go on, [`untouched_for`] says it.)
 pub fn stirs() -> bool {
     frame::stirs()
