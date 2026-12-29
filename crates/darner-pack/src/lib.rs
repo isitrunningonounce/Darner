@@ -333,9 +333,12 @@ const PANES: u64 = 0x3499_2f2b_65a7_89a5;
 /// Three that come out otherwise since a subnormal constant proves nothing about a sum (`emit/bitcode/opt/lean.rs`): found by comparing whole packs.
 const SUBNORMAL: [u64; 3] = [0x7421_5959_5de9_348f, 0xb732_4d93_c0a2_2cfd, 0xe9cd_8f41_b9ec_3aa5];
 
+/// What brings the light of the screen's probes to the pixels: one with no probe that faces its way is not black any more (`by_hash/code.rs`).
+const PROBES: u64 = 0x4078_fdca_3135_1a73;
+
 /// Whether the converter makes program `hash` otherwise than for the pack of the version before.
 fn anew(hash: u64) -> bool {
-    IDLE_SINCE.contains(&hash) || COUNTS.contains(&hash) || TILES.contains(&hash) || AGREED.contains(&hash) || ROUNDS.contains(&hash) || PLANTS.contains(&hash) || [GRID, FENCED, GLASS, BALANCE, PANES].contains(&hash) || STOPS.binary_search(&hash).is_ok() || PATTERNS.binary_search(&hash).is_ok() || SUBNORMAL.contains(&hash) || emit::has_light_in_order(hash) || emit::has_thirds(hash) || emit::has_wide_lens(hash) || emit::has_told_strands(hash)
+    IDLE_SINCE.contains(&hash) || COUNTS.contains(&hash) || TILES.contains(&hash) || AGREED.contains(&hash) || ROUNDS.contains(&hash) || PLANTS.contains(&hash) || [GRID, FENCED, GLASS, BALANCE, PANES, PROBES].contains(&hash) || STOPS.binary_search(&hash).is_ok() || PATTERNS.binary_search(&hash).is_ok() || SUBNORMAL.contains(&hash) || emit::has_light_in_order(hash) || emit::has_thirds(hash) || emit::has_wide_lens(hash) || emit::has_told_strands(hash)
 }
 
 /// Runs `f` with the rules for program `hash` alone.
@@ -1145,7 +1148,7 @@ mod tests {
 
     #[test]
     fn the_light_of_the_pack_before_is_made_again() {
-        assert!(anew(0x39f0_e9ae_b156_a61c) && anew(0xb538_852f_58c9_9307));
+        assert!(anew(0x39f0_e9ae_b156_a61c) && anew(0xb538_852f_58c9_9307) && anew(PROBES));
         assert!(!anew(0x1171_43a2_78e9_a631) && !anew(0x2dc3_64df_5d32_78b8) && !anew(1));
     }
 

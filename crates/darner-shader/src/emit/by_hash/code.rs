@@ -2434,5 +2434,44 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
             0xBE80_200C, // +0x130 s_setpc_b64 s[12:13]
         ],
     },
+    // The light of the screen's light probes, brought to every pixel (4078fdca31351a73). A pixel takes it from the four probes about it, each by how near it
+    // is, how alike its depth and how alike the way it faces. The first two never come to nothing (at least 0.0001); the third does, from 18 degrees on.
+    // So a pixel whose four probes all stand on something that faces another way has no weight at all, and unless the second search of the program finds
+    // one it is black: panes behind slats lose their light in whole squares of 8 pixels, one for each probe. Here the third is at least 0.0001 too. Where
+    // one probe fits, the others add less than a thousandth; where none does, the sum stays under the 0.01 below which the program prefers its second
+    // search, and is what is left without one. (The room for the comparison is the second wait's and that of an `s_nop`.)
+    Code {
+        len: 3712,
+        fnv: 0x8cb5_dcab_cad6_1f24,
+        from: 0x690,
+        to: 0x700,
+        every_host: true,
+        words: &[
+            0xBF8C_3F70, // +0x00 s_waitcnt vmcnt(0) (the title waits for one texture here and for the other further down)
+            0x5626_090E, // +0x04 v_fmac_f32 v19, v14, v4
+            0x562E_0B0E, // +0x08 v_fmac_f32 v23, v14, v5
+            0x5622_070E, // +0x0c v_fmac_f32 v17, v14, v3
+            0x0E28_2713, // +0x10 v_mul_legacy_f32 v20, v19, v19
+            0x5628_2F17, // +0x14 v_fmac_f32 v20, v23, v23
+            0x5628_2311, // +0x18 v_fmac_f32 v20, v17, v17
+            0x7E28_5D14, // +0x1c v_rsq_f32 v20, v20
+            0x0E26_2913, // +0x20 v_mul_legacy_f32 v19, v19, v20
+            0x0E24_2917, // +0x24 v_mul_legacy_f32 v18, v23, v20
+            0x0E22_2911, // +0x28 v_mul_legacy_f32 v17, v17, v20
+            0x0E26_0913, // +0x2c v_mul_legacy_f32 v19, v19, v4
+            0x5626_0B12, // +0x30 v_fmac_f32 v19, v18, v5
+            0x5626_0711, // +0x34 v_fmac_f32 v19, v17, v3
+            0x0622_26FF, 0xBF73_3333, // +0x38 v_add_f32 v17, -0.95, v19
+            0xD507_8010, 0x0002_22FF, 0x419F_FFFE, // +0x40 v_mul_legacy_f32 v16, 20, v17 clamp
+            0x2020_20FF, 0x38D1_B717, // +0x4c v_max_f32 v16, 0.0001, v16 (ours)
+            0x0E22_210F, // +0x54 v_mul_legacy_f32 v17, v15, v16
+            0x560C_210F, // +0x58 v_fmac_f32 v6, v15, v16
+            0x5604_210F, // +0x5c v_fmac_f32 v2, v15, v16
+            0x560E_1D11, // +0x60 v_fmac_f32 v7, v17, v14
+            0x5610_1B11, // +0x64 v_fmac_f32 v8, v17, v13
+            0x5612_1911, // +0x68 v_fmac_f32 v9, v17, v12
+            0x5614_1711, // +0x6c v_fmac_f32 v10, v17, v11
+        ],
+    },
 ]
 }
