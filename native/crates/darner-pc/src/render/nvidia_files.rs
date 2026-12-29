@@ -12,6 +12,8 @@ pub(super) const NEURAL: &str = "nvngx_dlssnr.dll";
 pub(super) const UPSCALER: &str = "nvngx_dlss.dll";
 /// Ray Reconstruction's. (A fetch from before Darner fetched it lacks it, and still counts.)
 pub(super) const RAYS: &str = "nvngx_dlssd.dll";
+/// Frame Warp's.
+pub(super) const WARP: &str = "nvngx_latewarp.dll";
 /// What `darner get-dlss` fetches: only with all of them did it come to its end.
 const FETCHED: [&str; 8] =
     ["sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll", UPSCALER, "nvngx_dlssg.dll"];
@@ -29,7 +31,7 @@ pub(super) fn folders() -> Vec<PathBuf> {
 fn there(named: Option<PathBuf>, programs: &[PathBuf], home: Option<PathBuf>) -> Vec<PathBuf> {
     let has = |folder: &PathBuf, file: &str| folder.join(file).is_file();
     let dlss = programs.iter().map(|p| p.join("dlss"));
-    let beside = programs.iter().filter(|p| has(p, NEURAL) || has(p, UPSCALER)).cloned();
+    let beside = programs.iter().filter(|p| [NEURAL, UPSCALER, WARP].iter().any(|file| has(p, file))).cloned();
     let fetched = home.map(|h| h.join("nvidia-sdk").join("Streamline").join("bin").join("x64")).filter(|f| FETCHED.iter().all(|file| has(f, file)));
     let mut all: Vec<PathBuf> = Vec::new();
     for folder in named.into_iter().chain(dlss).chain(beside).chain(fetched).filter(|f| f.is_dir()) {
@@ -133,6 +135,16 @@ mod tests {
         assert_eq!(there(Some(named.clone()), &programs, Some(home)), [named, darner.join("dlss"), darner.clone(), fetched]);
         // One folder for both counts once.
         assert_eq!(there(None, &[darner.clone(), darner.clone()], None), [darner.join("dlss"), darner]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn frame_warps_library_counts_beside_darner_without_any_other() {
+        let root = std::env::temp_dir().join(format!("hustler-nvidia-warp-{}", std::process::id()));
+        let (with, without) = (root.join("with"), root.join("without"));
+        put(&with, &["nvngx_latewarp.dll"]);
+        put(&without, &["something.dll"]);
+        assert_eq!(there(None, &[with.clone(), without], None), [with]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
