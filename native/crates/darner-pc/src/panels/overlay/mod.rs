@@ -33,7 +33,7 @@ use crate::render::rr::State;
 use crate::render::slow::{KINDS, On};
 use crate::{render, settings};
 use draw::theme;
-use look::{Look, Part};
+use look::{End, Look, Part};
 #[allow(unused_imports, reason = "for Darner's menu, which has these options")]
 pub(crate) use look::set;
 use small::Said;
@@ -521,7 +521,7 @@ impl Overlay {
     fn painted(&mut self, says: Says, mut look: Look, picture: [u32; 2], scale: f32, right: bool) -> Result<Arc<Pane>, String> {
         let [width, height] = picture;
         let percent = (scale * 100.0).round() as u32;
-        let corner = look.corner.unwrap_or([right, false]);
+        let corner = look.corner.unwrap_or([if right { End::Far } else { End::Near }, End::Near]);
         look.corner = Some(corner);
         if let Some((said, looked, over, large, pane)) = &self.before
             && (said, looked, over, large) == (&says, &look, &picture, &percent)
@@ -540,10 +540,7 @@ impl Overlay {
                 stats::paint(&stats, percent, &ground)?
             }
         };
-        let at = std::array::from_fn(|i| {
-            let free = picture[i].saturating_sub(size[i]);
-            if corner[i] { free.saturating_sub(margin) } else { margin.min(free) }
-        });
+        let at = std::array::from_fn(|i| corner[i].begins(picture[i].saturating_sub(size[i]), margin));
         let pane = Arc::new(Pane { at, size, texels });
         self.before = Some((says, look, picture, percent, pane.clone()));
         Ok(pane)

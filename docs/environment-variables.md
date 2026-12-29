@@ -106,7 +106,7 @@ With the mod **DualSense PS5** (`dualsense-ps5.dll` in the `mods` folder) the na
 | `DARNER_SKIP_START` | `1` | unset (off) | F1 > Display and info > Skip start screen. A is pressed for the player every 2 s (held 200 ms) until the world is first shown, not while F1 is open. |
 | `DARNER_FPS_LINE` | `0` | unset (on) | F1 > Display and info > FPS at the top. The frame-rate line (and the frames shown with frame generation) in the panels' corner, hidden while a performance panel shows. Changes at once in F1. |
 | `DARNER_HUD_SIDE` | `left`, `right`, `bottom-left`, `bottom-right` | `left` | Darner's name for the corner of the FPS line and the stats panels (F1 > Display and info > FPS and stats position, the `panel_corner` row). `DARNER_PANEL_CORNER` wins. |
-| `DARNER_PANEL_CORNER` | `top-left`, `top-right` (or `right`), `bottom-left`, `bottom-right` | `top-left` | F1 row FPS and stats position: the corner of the FPS line and the stats panels. |
+| `DARNER_PANEL_CORNER` | `top-left`, `top-center`, `top-right` (or `right`), `bottom-left`, `bottom-center`, `bottom-right` | `top-left` | F1 row FPS and stats position: where the FPS line and the stats panels lie. |
 | `DARNER_PANEL_SCALE` | percent, `50` to `200` (the menu offers `50` to `150`) | `100` | F1 row Panels size: how large the panels and their letters are. |
 | `DARNER_PANEL_OPACITY` | percent, `0` to `100` | `75` | F1 row Panel background: how solid the background behind the FPS line and the panels is. |
 | `DARNER_PANEL_COLOR` | `darner`, `black`, `plum`, `graphite`, `navy`, `petrol`, `forest`, `wine`, `violet`, `brown`, `midnight` | `darner` (the menu's) | F1 row Panel colour: the background's colour behind the panels. |
@@ -474,7 +474,7 @@ Each is also kept in the menu's own file and handed to the next start, unless th
 | `DARNER_PANEL_COST` | `0`, `1` | `0` (hidden) | `1` adds the panel's cost part: the frame's time bar with a line for each of its parts and the card's memory bar with a line for each pool. |
 | `DARNER_PANEL_SEE` | percent, `0` to `100` | unset (the panel's ground is solid) | How much of the picture shows through the panel's ground (the transparency of the box). |
 | `DARNER_PANEL_SCALE` | percent, `50` to `200` (the menu offers `50` to `150`) | `100` | The panels' size and their letters' size. |
-| `DARNER_PANEL_CORNER` | `top-left`, `top-right`, `bottom-left`, `bottom-right` | `top-left` | The corner the panels sit in; `right` is read as `top-right`. When unset, `DARNER_HUD_SIDE` is read instead. |
+| `DARNER_PANEL_CORNER` | `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center`, `bottom-right` | `top-left` | The corner the panels sit in; `right` is read as `top-right`. When unset, `DARNER_HUD_SIDE` is read instead. |
 | `DARNER_PANEL_OPACITY` | percent, `0` to `100` | `50` | The strength of the shade behind the panels. |
 | `DARNER_PANEL_COLOR` | `black`, `plum`, `graphite`, `navy`, `petrol`, `forest`, `wine`, `violet`, `brown`, `midnight` | `black` | The panels' background colour; any other value reads as `black`. |
 | `DARNER_PANEL_SMALL_DETAIL` | `0`, `1` | `1` (shown) | `0` hides the panel's small-detail part (`Part::SmallDetail` in `overlay/panels.rs`). |

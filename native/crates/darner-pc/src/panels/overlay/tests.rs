@@ -229,6 +229,25 @@ fn it_is_there_before_the_first_frame() {
     assert_eq!(overlay.graphs[0].len(), 2);
 }
 
+#[test]
+fn the_middle_is_a_place_as_the_corners_are() {
+    let mut overlay = Overlay::default();
+    let says = Says::All(facts().stats(&Look::default()));
+    let mut at = |place: &str| {
+        let mut look = Look::default();
+        assert!(look.set("panel_corner", place));
+        let pane = overlay.painted(says.clone(), look, [1920, 1080], 1.0, false).unwrap();
+        (pane.at, pane.size)
+    };
+    let (left, size) = at("top-left");
+    let free = [1920 - size[0], 1080 - size[1]];
+    assert_eq!(at("top-center").0, [free[0] / 2, left[1]]);
+    assert_eq!(at("bottom-center").0, [free[0] / 2, free[1] - left[1]]);
+    assert_eq!(at("top-right").0, [free[0] - left[0], left[1]]);
+    // (Nothing free: it begins where the picture does.)
+    assert_eq!([End::Near, End::Middle, End::Far].map(|e| e.begins(0, 16)), [0; 3]);
+}
+
 /// Every size over a picture, as files to look at: in the folder `pictures` of the folder that was built in.
 #[test]
 fn pictures_of_every_size() {

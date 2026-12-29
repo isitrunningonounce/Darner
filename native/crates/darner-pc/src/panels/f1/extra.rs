@@ -451,8 +451,10 @@ pub(super) const STARTS: &[Start] = &[
         store: Store::Menu,
         values: &[
             ("top-left", "look.corner.top_left"),
+            ("top-center", "look.corner.top_center"),
             ("top-right", "look.corner.top_right"),
             ("bottom-left", "look.corner.bottom_left"),
+            ("bottom-center", "look.corner.bottom_center"),
             ("bottom-right", "look.corner.bottom_right"),
         ],
         first: Some("DARNER_PANEL_CORNER"),
