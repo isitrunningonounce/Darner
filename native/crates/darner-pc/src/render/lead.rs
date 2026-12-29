@@ -21,6 +21,9 @@ const FARTHEST: f64 = 100.0;
 /// rather than that what the player does is seen later still. With the driver's sleep it was 1.6 to 1.8 times, more where the processor has more to do;
 /// a fixed time was too short there, and too long elsewhere.
 const LIMIT: f64 = 1.75;
+/// Under a frame-rate cap, keep up to this much cushion (ms) between tick completion (`built`) and batch 0 submission (`first`) — covering
+/// recording-to-first-batch plus headroom for CPU tick jitter so frames never miss `Pace`'s present deadline.
+const CAP_CUSHION: f64 = 10.0;
 /// The lead gives way to that slowly, by this part of what is too much on average: one long frame is no reason for the next ones to begin late.
 const GIVES: f64 = 0.01;
 /// When the card will be through with a frame is reckoned from those before it, and put right by this part of what it was wrong by. Whole, one long frame
@@ -54,8 +57,10 @@ struct Lead {
     done: Option<Instant>,
     worked: f64,
     stood: f64,
-    /// When the first lists of the frame the card works on were given to it, and how long after its tick's beginning that is on average.
+    /// When the first lists of the frame the card works on were given to it, that of the frame before, whether a frame-rate cap held it, and how long after its tick's beginning that is on average.
     first: Option<Instant>,
+    prev_first: Option<Instant>,
+    capped: bool,
     ready: f64,
     /// How long a frame takes from its tick's beginning until the card is through with it, on average.
     took: f64,
@@ -135,6 +140,8 @@ impl Lead {
             worked: 0.0,
             stood: 0.0,
             first: None,
+            prev_first: None,
+            capped: false,
             ready: 0.0,
             took: 0.0,
             each: 0.0,
@@ -156,39 +163,68 @@ impl Lead {
         }
     }
 
-    fn done(&mut self, n: u64, now: Instant) {
+    fn done(&mut self, n: u64, now: Instant, cap: Duration) {
         while let Some(b) = self.batches.pop_front_if(|b| b.n <= n) {
             let before = self.done.unwrap_or(b.sent);
-            self.first.get_or_insert(b.sent);
-            self.early = self.early.min(ms(before.saturating_duration_since(b.sent)) - ms(b.sent.saturating_duration_since(before)));
+            let is_first = self.first.is_none();
+            if is_first {
+                self.first = Some(b.sent);
+                // Under a frame-rate cap (`Pace` holds the draw thread until `prev_first + cap`), starting ticks earlier cannot cure mid-frame
+                // recording gaps after `Pace` releases; only whether batch 0 met `prev_first + cap` matters.
+                let capped_due = self.prev_first.map(|p| p + cap).filter(|&due| due > before);
+                self.capped = capped_due.is_some();
+                let batch_early = if let Some(due) = capped_due {
+                    let target = EARLY + SPREADS * self.spread;
+                    target + ms(due.saturating_duration_since(b.sent)) - ms(b.sent.saturating_duration_since(due))
+                } else {
+                    ms(before.saturating_duration_since(b.sent)) - ms(b.sent.saturating_duration_since(before))
+                };
+                self.early = self.early.min(batch_early);
+            } else if !self.capped {
+                self.early = self.early.min(ms(before.saturating_duration_since(b.sent)) - ms(b.sent.saturating_duration_since(before)));
+            }
             self.stood += ms(b.sent.saturating_duration_since(before));
             self.worked += ms(now.saturating_duration_since(before.max(b.sent)));
             self.done = Some(now);
             if let Some(frame) = b.ends {
-                self.frame(frame, now);
+                self.frame(frame, now, cap);
             }
         }
     }
 
     /// The last batch given was the last of `frame`.
-    fn whole(&mut self, frame: u64) {
+    fn whole(&mut self, frame: u64, cap: Duration) {
         match (self.batches.back_mut(), self.done) {
             (Some(b), _) => b.ends = Some(frame),
             // (The card can be through with all of a frame before it is handed over: what makes the pictures between frames takes its time on the thread that
             // draws. Not counted, such a frame was one more to wait for: the next tick began a whole frame late, the card stood, and that made the next one.)
-            (None, Some(done)) if self.first.is_some() => self.frame(frame, done),
+            (None, Some(done)) if self.first.is_some() => self.frame(frame, done, cap),
             _ => {}
         }
     }
 
-    fn frame(&mut self, frame: u64, now: Instant) {
+    fn frame(&mut self, frame: u64, now: Instant, cap: Duration) {
         let (worked, stood) = (std::mem::take(&mut self.worked), std::mem::take(&mut self.stood));
         let mut early = std::mem::replace(&mut self.early, f64::MAX);
         let first = self.first.take();
+        let capped = std::mem::take(&mut self.capped);
+        self.prev_first = first;
         // (Those of frames that never came.)
         while self.frames.pop_front_if(|f| f.n < frame).is_some() {}
         if let Some(f) = self.frames.pop_front_if(|f| f.n == frame) {
-            early = f.spare(early);
+            if capped {
+                // Under a frame-rate cap, `Pace` sits between `posting()` and batch 0 submission (`first`), so regulate `first - built` toward
+                // `cushion` from both sides: ticks neither run far ahead of `Pace` nor ride zero headroom where tick jitter misses `Pace`'s deadline.
+                if let (Some(built), Some(first)) = (f.built, first) {
+                    let target = EARLY + SPREADS * self.spread;
+                    let sat = ms(first.saturating_duration_since(built));
+                    let cushion = (0.30 * ms(cap)).clamp(5.0, CAP_CUSHION);
+                    let cap_early = target + (sat - cushion);
+                    early = if early >= target { cap_early } else { early.min(cap_early) };
+                }
+            } else {
+                early = f.spare(early);
+            }
             let took = now.saturating_duration_since(f.began);
             self.took = if self.took == 0.0 { ms(took).min(FARTHEST) } else { self.took + (ms(took).min(FARTHEST) - self.took) * 0.1 };
             if let Some(first) = first {
@@ -204,31 +240,35 @@ impl Lead {
         self.each = if self.each == 0.0 { worked + stood } else { self.each + ((worked + stood).min(FARTHEST) - self.each) * 0.05 };
         self.spread += ((early - self.usual).abs().min(10.0) - self.spread) * 0.05;
         self.usual += (early - self.usual) * 0.1;
+        let period = self.work.max(ms(cap));
         let wrong = EARLY + SPREADS * self.spread - early;
         let step = limited(STEP * wrong.clamp(-self.work, self.work), LIMIT * self.each - self.took, self.ready - self.lead);
         self.lead = (self.lead + step).clamp(0.0, FARTHEST);
-        self.last = Some((frame, self.last.map_or(now, |(_, before)| reckoned(before, now, self.work))));
+        self.last = Some((frame, self.last.map_or(now, |(_, before)| reckoned(before, now, period))));
         for (count, us) in COUNTS.iter().zip([0.001, worked, stood]) {
             count.fetch_add((us * 1000.0) as u64, Relaxed);
         }
     }
 
     /// How long the tick of `frame` is still to wait, at a pace that is even ([`PULL`]).
-    fn even(&self, frame: u64, now: Instant) -> Duration {
-        let left = self.left(frame, now);
+    fn even(&self, frame: u64, now: Instant, cap: Duration) -> Duration {
+        let left = self.left(frame, now, cap);
+        let period = self.work.max(ms(cap));
         let Some(before) = self.frames.back().map(|f| ms(now.saturating_duration_since(f.began))) else { return left };
-        Duration::from_secs_f64(evened(ms(left), self.work - before, self.work) / 1000.0)
+        Duration::from_secs_f64(evened(ms(left), period - before, period) / 1000.0)
     }
 
-    /// How long the tick of `frame` would have to wait for the card alone.
-    fn left(&self, frame: u64, now: Instant) -> Duration {
+    /// How long the tick of `frame` would have to wait for the card alone (and any active frame-rate cap).
+    fn left(&self, frame: u64, now: Instant, cap: Duration) -> Duration {
         let Some((last, at)) = self.last else { return Duration::ZERO };
+        let period = self.work.max(ms(cap));
+        let idle_gap = period - self.work;
         let before = frame.saturating_sub(last + 1).min(4) as f64;
-        if before == 0.0 {
+        if before == 0.0 && idle_gap <= 0.0 {
             return Duration::ZERO;
         }
-        let through = at + Duration::from_secs_f64(before * self.work / 1000.0);
-        through.saturating_duration_since(now).saturating_sub(Duration::from_secs_f64(self.lead / 1000.0))
+        let needed = at + Duration::from_secs_f64((before * period + idle_gap) / 1000.0);
+        needed.saturating_duration_since(now).saturating_sub(Duration::from_secs_f64(self.lead / 1000.0))
     }
 }
 
@@ -239,7 +279,7 @@ pub(super) fn sent(n: u64) {
 
 /// The card is through with signal `n` of the graphics queue.
 pub(super) fn done(n: u64) {
-    lead().done(n, Instant::now());
+    lead().done(n, Instant::now(), super::pace::now());
 }
 
 /// Frame `frame` was given to the card whole.
@@ -247,7 +287,7 @@ pub(super) fn whole(frame: u64) {
     if frame == 0 {
         return;
     }
-    lead().whole(frame);
+    lead().whole(frame, super::pace::now());
 }
 
 /// The mode was switched on or off: what is known is of another time.
@@ -288,9 +328,10 @@ pub(super) fn ended() {
 /// Before the tick of `frame`: sleeps until it may begin.
 pub(super) fn waits(frame: u64) {
     let began = Instant::now();
+    let cap = super::pace::now();
     loop {
         let now = Instant::now();
-        let left = lead().even(frame, now);
+        let left = lead().even(frame, now, cap);
         if left < NEAR || now.duration_since(began) > MOST {
             break;
         }
@@ -367,10 +408,10 @@ mod tests {
             // What the card got through with until this tick is known to it; the wait is worked out anew as more is.
             loop {
                 for &(n, t) in ends.iter().filter(|&&(_, t)| t <= tick) {
-                    l.done(n, at(t));
+                    l.done(n, at(t), Duration::ZERO);
                 }
                 ends.retain(|&(_, t)| t > tick);
-                let left = ms(l.even(frame, at(tick)));
+                let left = ms(l.even(frame, at(tick), Duration::ZERO));
                 if left < 0.3 {
                     break;
                 }
@@ -409,12 +450,12 @@ mod tests {
             let sent = start + frame as u32 * Duration::from_millis(33);
             l.frames.push_back(Frame { n: frame, began: sent - Duration::from_millis(10), built: None, waited: 0.0 });
             l.sent(frame, sent);
-            l.done(frame, sent + Duration::from_millis(20));
-            l.whole(frame);
+            l.done(frame, sent + Duration::from_millis(20), Duration::ZERO);
+            l.whole(frame, Duration::ZERO);
             assert_eq!((l.last.unwrap().0, l.frames.len(), l.work.round(), l.took.round()), (frame, 0, 20.0, 30.0));
         }
         // Nothing was given to the card since: nothing is counted.
-        l.whole(4);
+        l.whole(4, Duration::ZERO);
         assert_eq!(l.last.unwrap().0, 3);
     }
 
@@ -435,11 +476,11 @@ mod tests {
                 for (t, what, n) in to_come.drain(..gone) {
                     match what {
                         0 => l.sent(n, at(t)),
-                        1 => l.done(n, at(t)),
-                        _ => l.whole(n),
+                        1 => l.done(n, at(t), Duration::ZERO),
+                        _ => l.whole(n, Duration::ZERO),
                     }
                 }
-                let left = ms(l.even(frame, at(tick)));
+                let left = ms(l.even(frame, at(tick), Duration::ZERO));
                 if left < 0.3 || tick - began > ms(MOST) {
                     break;
                 }
@@ -477,5 +518,59 @@ mod tests {
         let (even, stopped) = (after_a_stop(0.0), after_a_stop(350.0));
         // (30 ms of the card's each. With frames left uncounted they were 59 and 65 ms apart, and a tick waited for up to 51.)
         assert!([even, stopped].iter().all(|&(each, wait)| each < 32.0 && wait < 25.0), "{even:?} {stopped:?}");
+    }
+
+    #[test]
+    fn capped_frame_rate_keeps_lead_latency_and_pacing_even() {
+        // 18 ms GPU work under a 33.33 ms (30 FPS) cap with jittery tick times (10..15 ms) and a 3 ms mid-frame recording bubble.
+        // Both starting from high uncapped lead (40 ms) and low loading-screen lead (1 ms) must converge to bounded latency AND zero missed cap ticks.
+        for initial_lead in [40.0, 1.0] {
+            let start = Instant::now();
+            let at = |ms: f64| start + Duration::from_secs_f64(ms / 1000.0);
+            let cap = Duration::from_micros(33_333);
+            let mut l = Lead::new(initial_lead);
+            let (mut tick, mut card, mut next_pace, mut prev_draw, mut n, mut ends) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0u64, Vec::<(u64, f64)>::new());
+            let (mut waits_sum, mut waits_n, mut max_interval) = (0.0, 0usize, 0.0f64);
+            for frame in 1..=350u64 {
+                let began = tick;
+                loop {
+                    for &(id, t) in ends.iter().filter(|&&(_, t)| t <= tick) {
+                        l.done(id, at(t), cap);
+                    }
+                    ends.retain(|&(_, t)| t > tick);
+                    let left = ms(l.even(frame, at(tick), cap));
+                    if left < 0.3 || tick - began > ms(MOST) {
+                        break;
+                    }
+                    tick += left.min(2.0);
+                }
+                let jitter = [0.0, 3.2, 0.8, 4.8, 1.5, 2.4, 0.4][(frame % 7) as usize];
+                let built = tick + 10.0 + jitter;
+                // `Pace` gates submission (`first_sent`), with 3 ms of recording before batch 0 and a 3 ms mid-frame bubble before batch 2.
+                let first_sent = (built + 3.0).max(next_pace);
+                if frame > 200 {
+                    waits_sum += tick - began;
+                    waits_n += 1;
+                    max_interval = max_interval.max(first_sent - prev_draw);
+                }
+                prev_draw = first_sent;
+                next_pace = first_sent + 33.333;
+                l.frames.push_back(Frame { n: frame, began: at(tick), built: Some(at(built)), waited: 0.0 });
+                for (off, work) in [(0.0, 6.0), (4.0, 6.0), (15.0, 6.0)] {
+                    n += 1;
+                    let sent = first_sent + off;
+                    l.sent(n, at(sent));
+                    card = card.max(sent) + work;
+                    ends.push((n, card));
+                }
+                l.batches.back_mut().unwrap().ends = Some(frame);
+                tick = built;
+            }
+            let avg_wait = waits_sum / waits_n as f64;
+            assert!(l.lead < 28.0, "init={initial_lead}: lead too high: {:.2} ms", l.lead);
+            assert!(l.took < 46.0, "init={initial_lead}: latency too high: {:.2} ms", l.took);
+            assert!(avg_wait > 15.0, "init={initial_lead}: ticks should sleep under 30 FPS cap, avg_wait={avg_wait:.2} ms");
+            assert!(max_interval <= 33.4, "init={initial_lead}: missed cap pace, max_interval={max_interval:.2} ms");
+        }
     }
 }
