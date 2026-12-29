@@ -39,8 +39,9 @@ pub(super) fn imports() -> Vec<Ours> {
 }
 
 /// Where the engine writes to address nought on purpose, to end itself: when it has made no progress for half a minute ([`super::window`]). The first
-/// is a routine that the thread with the clock calls before it would do so itself, at the other two. (It has always been the first.)
-const STOOD_STILL: [usize; 3] = [0x23C_F683, 0x221_5C35, 0x221_5DA9];
+/// is a routine that the thread with the clock calls before it would do so itself, at the next two. Parts of the engine that take long put routines of
+/// their own in its place: the last four.
+const STOOD_STILL: [usize; 7] = [0x23C_F683, 0x221_5C35, 0x221_5DA9, 0x258_B000, 0x29E_0880, 0x390_E0C0, 0x402_AC70];
 
 /// Where the engine stops the game itself (int3), and why, as far as that is known. The launcher says the same if it was at the start.
 const KNOWN_ENDS: [(usize, &str); 4] = [
@@ -423,6 +424,8 @@ mod tests {
             let at = info.rva_to_file_offset(place as u32).unwrap() as usize;
             assert_eq!(file[at..at + 7], WRITES_TO_NOUGHT, "+{place:#x}");
         }
+        // Nor is there another.
+        assert_eq!(file.windows(7).filter(|w| *w == WRITES_TO_NOUGHT).count(), STOOD_STILL.len());
         for (place, why) in KNOWN_ENDS {
             assert_eq!(file[info.rva_to_file_offset(place as u32).unwrap() as usize], 0xCC, "+{place:#x}: {why}");
         }
