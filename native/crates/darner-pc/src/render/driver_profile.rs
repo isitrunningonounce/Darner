@@ -23,6 +23,10 @@ const ON_DISK_MIB: u32 = 0x00ac_8497;
 /// VSYNCMODE and FRL_FPS).
 const BY_THE_SCREEN: u32 = 0x00a8_79cf;
 const MOST_FRAMES: u32 = 0x1083_5002;
+/// How finely the driver reads textures (NVIDIA's own list: QUALITY_ENHANCEMENTS), and whether it may use Resizable BAR for a program (in no public
+/// list). Another program that changes them for the game's name changes them for this one too: a player's frames came unevenly for that.
+const FILTERING: u32 = 0x00ce_2691;
+const RESIZABLE_BAR: u32 = 0x000f_00ba;
 /// The profile a program without one gets: the one `darner nv-profile` makes too (`apps/darner/src/nvprofile.rs`), whose `--remove` takes it away.
 const PROFILE: &str = "Darner (shader heap)";
 
@@ -286,6 +290,8 @@ unsafe fn in_session(driver: &Driver, all: Handle, whole: &mut Text, name: Text,
         } else {
             tracing::info!("PC renderer: the driver's own hold on the frames: {said}");
         }
+        let others = set_by_others(value(driver, all, profile, FILTERING), value(driver, all, profile, RESIZABLE_BAR));
+        tracing::info!("PC renderer: the driver's other settings for this program: {others}");
         let now = exactly.unwrap_or_else(|| at_least(before, least));
         if now != before {
             let mut setting = empty::<Setting>();
@@ -347,6 +353,25 @@ fn held_back(screen: Option<u32>, most: Option<u32>) -> (String, bool) {
         None | Some(0) => (format!("{how}; no limit of its own"), part),
         Some(most) => (format!("{how}; a limit of its own of {most} frames a second, generated ones too"), true),
     }
+}
+
+/// What the driver was told of textures and Resizable BAR, read and never written.
+fn set_by_others(filtering: Option<u32>, bar: Option<u32>) -> String {
+    let textures = match filtering {
+        None => "nothing set".to_owned(),
+        Some(0xffff_fff6) => "high quality".to_owned(),
+        Some(0) => "quality (the usual)".to_owned(),
+        Some(10) => "PERFORMANCE".to_owned(),
+        Some(20) => "HIGH PERFORMANCE".to_owned(),
+        Some(other) => format!("{other:#x}"),
+    };
+    let bar = match bar {
+        None => "nothing set".to_owned(),
+        Some(0) => "OFF".to_owned(),
+        Some(1) => "on".to_owned(),
+        Some(other) => format!("{other:#x}"),
+    };
+    format!("textures: {textures}; Resizable BAR: {bar}")
 }
 
 /// What the driver's settings say about its files, read and never written. (Without them every start compiles everything again, a hundred milliseconds
@@ -477,6 +502,14 @@ mod tests {
         let (said, less) = held_back(Some(0x4781_4940), Some(58));
         assert!(less && said.contains("vertical sync on") && said.contains("58"), "{said}");
         assert!(!held_back(Some(0x4781_4940), None).1);
+    }
+
+    #[test]
+    fn what_another_program_told_the_driver_is_named() {
+        assert_eq!(set_by_others(None, None), "textures: nothing set; Resizable BAR: nothing set");
+        assert_eq!(set_by_others(Some(10), Some(0)), "textures: PERFORMANCE; Resizable BAR: OFF");
+        assert_eq!(set_by_others(Some(-10i32 as u32), Some(1)), "textures: high quality; Resizable BAR: on");
+        assert!(set_by_others(Some(7), Some(9)).contains("0x7; Resizable BAR: 0x9"));
     }
 
     #[test]
