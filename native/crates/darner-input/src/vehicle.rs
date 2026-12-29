@@ -487,12 +487,12 @@ pub(crate) unsafe fn wanted_stars(base: usize) -> Option<u8> {
     wanted_stars_of(unsafe { wanted_fields(base) })
 }
 
-/// Where the local player sits (`None` on foot, out of play, or unhooked).
+/// Where the local player sits (`None` on foot, out of play, or unhooked), whether or not our own keys drive.
 pub fn seat() -> Seat {
     static LAST: AtomicU8 = AtomicU8::new(0);
     static LAST_WHEELCHAIR: AtomicBool = AtomicBool::new(false);
-    let base = BASE.load(Ordering::Acquire);
-    // SAFETY: `BASE` is set only for the image of build b99f876b.
+    let base = IMAGE.load(Ordering::Acquire);
+    // SAFETY: `IMAGE` is set only for the image of build b99f876b.
     let (seat, veh_type, wheelchair) = unsafe { seat_in(base) }.unwrap_or((Seat::None, None, false));
     let code = seat as u8;
     if LAST.swap(code, Ordering::Relaxed) != code {
@@ -1455,6 +1455,12 @@ mod tests {
             assert_eq!(check(&arena), (false, Ok(true)));
             // What keyboard driving reads stays as it was.
             assert!(unsafe { seat_in(base) }.is_some_and(|(seat, ..)| seat == Seat::Passenger));
+            // Whoever asks hears so whether or not our own keys drive (TrueKeys' do): the gyro is to rest at the brake.
+            assert_eq!(BASE.load(Ordering::Acquire), 0, "our keys are not on");
+            let before = IMAGE.swap(base, Ordering::AcqRel);
+            let told = seat();
+            IMAGE.store(before, Ordering::Release);
+            assert_eq!(told, Seat::Passenger);
             set(comp, at, 0);
             assert!(unsafe { seat_in(base) }.is_some_and(|(seat, ..)| seat == Seat::None));
             set(comp, flag, 0);
