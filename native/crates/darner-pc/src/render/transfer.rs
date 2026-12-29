@@ -257,13 +257,17 @@ impl Recorder {
             }
             self.put(at::WORKED, 1u8);
             self.barriers();
-            let (r, list) = (self.shared(), self.list());
+            let (r, list) = (self.shared(), self.raw_list());
             if let Err(why) = self.bind_targets(&list) {
                 r.why(&format!("a clear: {why}"));
                 return;
             }
             self.mark(clock::CLEARS, || "clears".into());
-            self.tracker.emit(&list);
+            self.emit_barriers();
+            if self.targets.would_wrap() {
+                self.flush_offload();
+                self.targets.room();
+            }
             let value = |view: usize| {
                 let texture = get::<usize>(view + 8);
                 let tracker = get::<usize>(get::<usize>(r.engine.trackers) + 8 * usize::from(get::<u16>(texture + 0x12)) - 8);
@@ -271,7 +275,15 @@ impl Recorder {
             };
             for view in targets {
                 match self.targets.get(&r.textures, view, false) {
-                    Ok((_, t)) => list.ClearRenderTargetView(t.at, &get::<[f32; 4]>(value(view)), None),
+                    Ok((_, t)) => {
+                        let at = t.at;
+                        let color = get::<[f32; 4]>(value(view));
+                        if let Some(s) = &mut self.offload {
+                            s.clear_rtv(at, color);
+                        } else {
+                            list.ClearRenderTargetView(at, &color, None);
+                        }
+                    }
                     Err(why) => r.why(&format!("a clear: {why}")),
                 }
             }
@@ -287,8 +299,15 @@ impl Recorder {
                             r.counts.kept.fetch_add(1, Relaxed);
                         }
                         if what.0 != 0 {
+                            let dsv = t.at;
                             let at = value(of_depth);
-                            list.ClearDepthStencilView(t.at, what, get::<f32>(at), get::<u8>(at + 4), None::<&[RECT]>);
+                            let d = get::<f32>(at);
+                            let st = get::<u8>(at + 4);
+                            if let Some(s) = &mut self.offload {
+                                s.clear_dsv(dsv, what, d, st);
+                            } else {
+                                list.ClearDepthStencilView(dsv, what, d, st, None::<&[RECT]>);
+                            }
                         }
                     }
                     Err(why) => r.why(&format!("a clear: {why}")),
@@ -357,14 +376,18 @@ impl Recorder {
         let (mut to, mut from, mut len) = (r.space.title_address(to), r.space.title_address(from), len);
         self.reach("a copy", to, len);
         self.reach("a copy", from, len);
-        let list = self.list();
-        self.tracker.emit(&list);
+        let list = self.raw_list();
+        self.emit_barriers();
         while len != 0 {
             let place = |a: u64| r.space.place_of_any(a).ok_or_else(|| "bytes outside the title's space".to_owned());
             let ((a, a_at), (b, b_at)) = (place(to)?, place(from)?);
             let run = r.space.run(to, len).min(r.space.run(from, len));
-            // SAFETY: runs inside live buffers.
-            unsafe { list.CopyBufferRegion(a, a_at, b, b_at, run) };
+            if let Some(s) = &mut self.offload {
+                s.copy_buffer_region(a, a_at, b, b_at, run);
+            } else {
+                // SAFETY: runs inside live buffers.
+                unsafe { list.CopyBufferRegion(a, a_at, b, b_at, run) };
+            }
             self.worked = true;
             (to, from, len) = (to + run, from + run, len - run);
         }
@@ -375,7 +398,7 @@ impl Recorder {
 
     /// Rows of a texture of ours into the title's memory at `address`: the card's copy, once the memory is shown to it.
     /// (`shown`: whether it is.)
-    fn rows_to(&self, list: &ID3D12GraphicsCommandList7, t: &Tex, part: u32, rows: Rows, shown: Result<bool, String>) -> Result<(), String> {
+    fn rows_to(&mut self, list: &ID3D12GraphicsCommandList7, t: &Tex, part: u32, rows: Rows, shown: Result<bool, String>) -> Result<(), String> {
         let (r, Rows { address, bytes, footprint }) = (self.shared(), rows);
         match shown {
             Ok(true) => {}
@@ -386,10 +409,15 @@ impl Recorder {
         if at % u64::from(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT) != 0 || r.space.room(address) < bytes {
             return Err(format!("rows for the processor at a place no copy goes to: {:#x}", at % 4096));
         }
-        let to = Spot { resource: buffer.clone(), rows: Some(D3D12_PLACED_SUBRESOURCE_FOOTPRINT { Offset: at, Footprint: footprint }), part: 0 };
-        let from = Spot { resource: t.resource.clone(), rows: None, part };
-        // SAFETY: a texture at home, rows inside a live buffer over the title's memory.
-        unsafe { list.CopyTextureRegion(&to.api(), 0, 0, 0, &from.api(), None) };
+        let placed = D3D12_PLACED_SUBRESOURCE_FOOTPRINT { Offset: at, Footprint: footprint };
+        if let Some(s) = &mut self.offload {
+            s.copy_texture_region(buffer, Some(placed), 0, 0, 0, 0, &t.resource, None, part, None);
+        } else {
+            let to = Spot { resource: buffer.clone(), rows: Some(placed), part: 0 };
+            let from = Spot { resource: t.resource.clone(), rows: None, part };
+            // SAFETY: a texture at home, rows inside a live buffer over the title's memory.
+            unsafe { list.CopyTextureRegion(&to.api(), 0, 0, 0, &from.api(), None) };
+        }
         r.textures.counts.rows.fetch_add(1, Relaxed);
         r.textures.counts.row_bytes.fetch_add(bytes, Relaxed);
         Ok(())
@@ -412,8 +440,8 @@ impl Recorder {
         unsafe { self.barriers() };
         written.iter().for_each(|t| self.tracker.visit(t, Range::whole(t)));
         self.mark(clock::ROWS, || "rows for the title's processor".into());
-        let list = self.list();
-        self.tracker.emit(&list);
+        let list = self.raw_list();
+        self.emit_barriers();
         for t in &written {
             self.put_in_place(&list, t);
             self.tracker.after_visit(t, Range::whole(t));
@@ -447,11 +475,15 @@ impl Recorder {
             };
             let whole = Range::whole(&old);
             self.tracker.visit(&old, whole);
-            let list = self.list();
-            self.tracker.emit(&list);
+            let list = self.raw_list();
+            self.emit_barriers();
             for (to, from) in new.memory().into_iter().zip(old.memory()) {
-                // SAFETY: two textures of one description, both at home; the old one stays for the frames that read it.
-                unsafe { list.CopyResource(to, from) };
+                if let Some(s) = &mut self.offload {
+                    s.copy_resource(to, from);
+                } else {
+                    // SAFETY: two textures of one description, both at home; the old one stays for the frames that read it.
+                    unsafe { list.CopyResource(to, from) };
+                }
             }
             self.tracker.after_visit(&old, whole);
             self.tracker.memory();
@@ -464,7 +496,7 @@ impl Recorder {
     }
 
     /// One of those, in a list that has it at home.
-    pub(super) fn put_in_place(&self, list: &ID3D12GraphicsCommandList7, t: &Arc<Tex>) {
+    pub(super) fn put_in_place(&mut self, list: &ID3D12GraphicsCommandList7, t: &Arc<Tex>) {
         // (One given up since it was written: nobody reads it there.)
         let Some(p) = t.in_place.as_ref().filter(|p| !p.given_up()) else { return };
         let shown = p.show(&self.r.space);
@@ -578,12 +610,16 @@ impl Recorder {
             let (m, mut at) = r.uploads.take(len, 16)?;
             std::ptr::copy_nonoverlapping(get::<*const u8>(from + end::OBJECT), (m.cpu + at as usize) as *mut u8, len as usize);
             self.reach("an update", address, len);
-            let list = self.list();
-            self.tracker.emit(&list);
+            let list = self.raw_list();
+            self.emit_barriers();
             while len != 0 {
                 let (buffer, place) = r.space.place_of_any(address).ok_or("bytes outside the title's space")?;
                 let run = len.min(r.space.room(address));
-                list.CopyBufferRegion(buffer, place, &m.resource, at, run);
+                if let Some(s) = &mut self.offload {
+                    s.copy_buffer_region(buffer, place, &m.resource, at, run);
+                } else {
+                    list.CopyBufferRegion(buffer, place, &m.resource, at, run);
+                }
                 self.worked = true;
                 (address, at, len) = (address + run, at + run, len - run);
             }
@@ -629,7 +665,22 @@ impl Recorder {
             self.fits(&to_side, part[2][0], &from_spot)?;
             let to_spot = self.spot(&to_side, part.map(|p| p[0]))?;
             let list = self.visit(&[(&to_side, part)]);
-            list.CopyTextureRegion(&to_spot.api(), left, top, front, &from_spot.api(), None);
+            if let Some(s) = &mut self.offload {
+                s.copy_texture_region(
+                    &to_spot.resource,
+                    to_spot.rows,
+                    to_spot.part,
+                    left,
+                    top,
+                    front,
+                    &from_spot.resource,
+                    from_spot.rows,
+                    from_spot.part,
+                    None,
+                );
+            } else {
+                list.CopyTextureRegion(&to_spot.api(), left, top, front, &from_spot.api(), None);
+            }
             self.wrote(&to_side);
             self.leave(&[(&to_side, part)]);
             Ok(())
@@ -652,7 +703,12 @@ impl Recorder {
             {
                 let whole = |s: &Side| parts(u32::MAX, s.shape());
                 let sides = [(&to_side, whole(&to_side)), (&from_side, whole(&from_side))];
-                self.visit(&sides).CopyResource(&a.resource, &b.resource);
+                let list = self.visit(&sides);
+                if let Some(s) = &mut self.offload {
+                    s.copy_resource(&a.resource, &b.resource);
+                } else {
+                    list.CopyResource(&a.resource, &b.resource);
+                }
                 self.wrote(&to_side);
                 self.leave(&sides);
                 return Ok(());
@@ -700,8 +756,14 @@ impl Recorder {
                 cut => cut,
             };
             let list = self.visit(&sides);
-            for (a, b) in &spots {
-                list.CopyTextureRegion(&a.api(), x, y, 0, &b.api(), cut.as_ref().map(std::ptr::from_ref));
+            if let Some(s) = &mut self.offload {
+                for (a, b) in &spots {
+                    s.copy_texture_region(&a.resource, a.rows, a.part, x, y, 0, &b.resource, b.rows, b.part, cut);
+                }
+            } else {
+                for (a, b) in &spots {
+                    list.CopyTextureRegion(&a.api(), x, y, 0, &b.api(), cut.as_ref().map(std::ptr::from_ref));
+                }
             }
             self.wrote(&to_side);
             self.leave(&sides);
@@ -720,8 +782,12 @@ impl Recorder {
         let side = Side::Ours(new.clone());
         let sides = [(&side, parts(u32::MAX, side.shape()))];
         let list = self.visit(&sides);
-        // SAFETY: two textures of one shape; whoever gave the file's keeps it until the list has run.
-        unsafe { list.CopyResource(&new.resource, file) };
+        if let Some(s) = &mut self.offload {
+            s.copy_resource(&new.resource, file);
+        } else {
+            // SAFETY: two textures of one shape; whoever gave the file's keeps it until the list has run.
+            unsafe { list.CopyResource(&new.resource, file) };
+        }
         self.wrote(&side);
         self.leave(&sides);
     }
@@ -817,8 +883,8 @@ impl Recorder {
                 self.tracker.visit(t, range(*part));
             }
         }
-        let list = self.list();
-        self.tracker.emit(&list);
+        let list = self.raw_list();
+        self.emit_barriers();
         list
     }
 
@@ -891,7 +957,11 @@ impl Recorder {
             }
             match self.query_heap(q) {
                 Ok((heap, kind)) => {
-                    self.list().BeginQuery(&heap, kind, n);
+                    if let Some(s) = &mut self.offload {
+                        s.begin_query(&heap, kind, n);
+                    } else {
+                        self.raw_list().BeginQuery(&heap, kind, n);
+                    }
                     self.asking.push(Asking { heap, kind, n });
                     self.worked = true;
                 }
@@ -911,11 +981,19 @@ impl Recorder {
                 Ok((heap, kind)) => match self.asking.iter().position(|a| a.n == n && a.heap == heap) {
                     Some(k) => {
                         self.asking.swap_remove(k);
-                        self.list().EndQuery(&heap, kind, n);
+                        if let Some(s) = &mut self.offload {
+                            s.end_query(&heap, kind, n);
+                        } else {
+                            self.raw_list().EndQuery(&heap, kind, n);
+                        }
                     }
                     None if kind == D3D12_QUERY_TYPE_TIMESTAMP => {
                         if self.begin() {
-                            self.list().EndQuery(&heap, kind, n);
+                            if let Some(s) = &mut self.offload {
+                                s.end_query(&heap, kind, n);
+                            } else {
+                                self.raw_list().EndQuery(&heap, kind, n);
+                            }
                             self.worked = true;
                         }
                     }
@@ -952,13 +1030,18 @@ impl Recorder {
             if self.begin() {
                 let r = self.shared();
                 self.barriers();
-                let list = self.list();
-                self.tracker.emit(&list);
+                let list = self.raw_list();
+                self.emit_barriers();
                 self.reach("a clock's result", to, 8);
                 match (r.queries.clock(&r.device), r.space.place_of_any(to)) {
                     (Ok((heap, n)), Some((buffer, at))) => {
-                        list.EndQuery(&heap, D3D12_QUERY_TYPE_TIMESTAMP, n);
-                        list.ResolveQueryData(&heap, D3D12_QUERY_TYPE_TIMESTAMP, n, 1, buffer, at);
+                        if let Some(s) = &mut self.offload {
+                            s.end_query(&heap, D3D12_QUERY_TYPE_TIMESTAMP, n);
+                            s.resolve_query_data(&heap, D3D12_QUERY_TYPE_TIMESTAMP, n, 1, buffer, at);
+                        } else {
+                            list.EndQuery(&heap, D3D12_QUERY_TYPE_TIMESTAMP, n);
+                            list.ResolveQueryData(&heap, D3D12_QUERY_TYPE_TIMESTAMP, n, 1, buffer, at);
+                        }
                         self.tracker.memory();
                         self.worked = true;
                     }
@@ -1019,13 +1102,19 @@ impl Recorder {
                 return r.why("answers to queries without a buffer");
             };
             self.barriers();
-            let list = self.list();
-            self.tracker.emit(&list);
+            let list = self.raw_list();
+            self.emit_barriers();
             for (from, count) in runs {
                 let to = address + 8 * u64::from(from);
                 self.reach("a query's result", to, 8 * u64::from(count));
                 match r.space.place_of_any(to) {
-                    Some((buffer, at)) => list.ResolveQueryData(&heap, kind, from, count, buffer, at),
+                    Some((buffer, at)) => {
+                        if let Some(s) = &mut self.offload {
+                            s.resolve_query_data(&heap, kind, from, count, buffer, at);
+                        } else {
+                            list.ResolveQueryData(&heap, kind, from, count, buffer, at);
+                        }
+                    }
                     None => r.why("answers to queries outside the space"),
                 }
             }

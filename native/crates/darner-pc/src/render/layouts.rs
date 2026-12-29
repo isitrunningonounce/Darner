@@ -290,6 +290,20 @@ fn hand_over(list: &ID3D12GraphicsCommandList7, c: &Change) {
     }
 }
 
+/// Offloaded twin-texture copy via [`super::offload::Sink`].
+fn hand_over_offload(s: &mut super::offload::Sink, c: &Change) {
+    let [mips, slices] = c.of;
+    for i in c.parts().each(mips, slices) {
+        let (plane, of_plane) = (i as u32 / (mips * slices), i as u32 % (mips * slices));
+        let (dst, dst_sub, src, src_sub) = if c.to == Layout::Written {
+            (c.twins[plane as usize], of_plane, c.resource, i as u32)
+        } else {
+            (c.resource, i as u32, c.twins[plane as usize], of_plane)
+        };
+        s.copy_texture_subresource_raw(dst, dst_sub, src, src_sub);
+    }
+}
+
 impl Change {
     /// The texture's own barrier for its part.
     fn barrier(&self, from: Layout, to: Layout) -> D3D12_TEXTURE_BARRIER {
@@ -545,9 +559,25 @@ impl Tracker {
 
     /// Puts the barriers that wait into the list.
     pub(crate) fn emit(&mut self, list: &ID3D12GraphicsCommandList7) {
+        self.emit_offload(list, None);
+    }
+
+    /// Like [`Self::emit`], routing barriers and twin-texture `hand_over` copies through `offload`
+    /// when present (flushing only if the barrier ring cannot fit a batch).
+    pub(crate) fn emit_offload(&mut self, list: &ID3D12GraphicsCommandList7, mut offload: Option<&mut super::offload::Sink>) {
         if self.pending.changes.is_empty() {
             if self.memory {
-                self.counts.emitted += u64::from(put(list, true, &[]));
+                let emitted = if let Some(s) = offload.as_deref_mut() {
+                    if s.barrier(true, &[]) {
+                        true
+                    } else {
+                        s.flush();
+                        put(list, true, &[])
+                    }
+                } else {
+                    put(list, true, &[])
+                };
+                self.counts.emitted += u64::from(emitted);
                 self.memory = false;
                 self.pending.before.clear();
                 self.pending.batch = 0;
@@ -585,11 +615,40 @@ impl Tracker {
                 }
             }
             let hands = of.iter().filter(|c| c.hands_over()).count() as u64;
-            self.counts.emitted += u64::from(put(list, self.memory && n == 0 || hands != 0, &before));
+            let mem = self.memory && n == 0 || hands != 0;
+            let emitted = if mem || !before.is_empty() {
+                if let Some(s) = offload.as_deref_mut() {
+                    if s.barrier(mem, &before) {
+                        true
+                    } else {
+                        s.flush();
+                        put(list, mem, &before)
+                    }
+                } else {
+                    put(list, mem, &before)
+                }
+            } else {
+                false
+            };
+            self.counts.emitted += u64::from(emitted);
             if hands != 0 {
-                of.iter().filter(|c| c.hands_over()).for_each(|c| hand_over(list, c));
+                if let Some(s) = offload.as_deref_mut() {
+                    of.iter().filter(|c| c.hands_over()).for_each(|c| hand_over_offload(s, c));
+                } else {
+                    of.iter().filter(|c| c.hands_over()).for_each(|c| hand_over(list, c));
+                }
                 self.counts.handed += hands;
-                self.counts.emitted += u64::from(put(list, true, &after));
+                let emitted_after = if let Some(s) = offload.as_deref_mut() {
+                    if s.barrier(true, &after) {
+                        true
+                    } else {
+                        s.flush();
+                        put(list, true, &after)
+                    }
+                } else {
+                    put(list, true, &after)
+                };
+                self.counts.emitted += u64::from(emitted_after);
             }
         }
         self.before = before;
