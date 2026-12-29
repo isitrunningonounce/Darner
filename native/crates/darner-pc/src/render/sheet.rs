@@ -441,7 +441,7 @@ impl Sheets {
             }
         };
         // SAFETY: the caller's.
-        if !unsafe { r.aside(&textures, draw) } {
+        if !unsafe { r.aside("sheet", &textures, draw) } {
             return Err("no list for it".into());
         }
         let in_place = textures.iter().map(|t| t.in_place.as_ref().map(|p| p.rows)).collect();

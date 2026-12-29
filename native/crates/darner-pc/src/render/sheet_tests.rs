@@ -72,7 +72,7 @@ fn a_contact_sheet_shows_what_is_in_the_textures() {
     // SAFETY: the context's thread, as below.
     let done = unsafe {
         let mut rec = std::mem::replace(&mut d.rec, Recorder::new(d.r.clone(), d.ctx, false, Arc::default()).unwrap());
-        let done = rec.aside(&textures, |list| textures.iter().zip(&these).for_each(|(t, (.., value))| fill(&d, list, t, *value)));
+        let done = rec.aside("sheet test", &textures, |list| textures.iter().zip(&these).for_each(|(t, (.., value))| fill(&d, list, t, *value)));
         d.rec = rec;
         done
     };
@@ -92,7 +92,7 @@ fn a_contact_sheet_shows_what_is_in_the_textures() {
     unsafe {
         let mut rec = std::mem::replace(&mut d.rec, Recorder::new(d.r.clone(), d.ctx, false, Arc::default()).unwrap());
         let (buffer, at) = d.r.space.place(HIGH + 0x104).expect("memory");
-        assert!(rec.aside(&[], |list| {
+        assert!(rec.aside("sheet keep", &[], |list| {
             crate::render::listing::keep(list, &d.gpu.device, "-kept.bin".into(), buffer, at, 8);
             crate::render::listing::keep(list, &d.gpu.device, "-kept.bin".into(), buffer, at, 4);
         }));

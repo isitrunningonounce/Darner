@@ -157,7 +157,7 @@ impl Recorder {
         let r = self.shared();
         let mut done = Err("there is no list".to_owned());
         // SAFETY: the caller's.
-        unsafe { self.aside(std::slice::from_ref(picture), |list| done = record(&r.device, list, picture, behind, r.space.frames())) };
+        unsafe { self.aside("rr skin", std::slice::from_ref(picture), |list| done = record(&r.device, list, picture, behind, r.space.frames())) };
         if let Err(why) = done {
             self.skin = None;
             lacks::<()>("skin", &why);

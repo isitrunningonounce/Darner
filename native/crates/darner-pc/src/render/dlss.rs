@@ -797,7 +797,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
         }
     };
     // SAFETY: the caller's.
-    unsafe { r.aside(&used, recorded_with_the_bundle) };
+    unsafe { r.aside("upscaler", &used, recorded_with_the_bundle) };
     if let Some(bundled) = bundled {
         let (lists, began) = (renderer.lists.clone(), Instant::now());
         bundled.recorded(r.last(), asked.last == Some(true), Box::new(move || lists.through(began)));

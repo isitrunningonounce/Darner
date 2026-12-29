@@ -929,14 +929,19 @@ impl Recorder {
     ///
     /// # Safety
     /// See [`Self::begin`].
-    pub(crate) unsafe fn aside(&mut self, textures: &[Arc<Tex>], f: impl FnOnce(&ID3D12GraphicsCommandList7)) -> bool {
+    pub(crate) unsafe fn aside(&mut self, name: &'static str, textures: &[Arc<Tex>], f: impl FnOnce(&ID3D12GraphicsCommandList7)) -> bool {
         self.end();
         // SAFETY: the caller's.
         if !unsafe { self.begin() } {
             return false;
         }
         textures.iter().for_each(|t| self.tracker.open(t));
-        self.mark(clock::ASIDE, || "lists of our own".into());
+        self.crumb(|| format!("lists of our own: {name}"));
+        if let Some(clock) = clock::running()
+            && let Some(open) = &mut self.open
+        {
+            clock.mark(open, clock::ASIDE, || "lists of our own".into());
+        }
         let list = self.list();
         self.tracker.emit(&list);
         match &mut self.open {

@@ -150,7 +150,7 @@ impl Recorder {
         let mut done = Err("there is no list".to_owned());
         // SAFETY: the caller's.
         unsafe {
-            self.aside(&[light.clone(), clear.clone(), depth.clone()], |list| {
+            self.aside("smooth fog", &[light.clone(), clear.clone(), depth.clone()], |list| {
                 rays::barrier(list);
                 done = record(&r.device, list, &light, &clear, &depth, lone());
             })

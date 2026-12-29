@@ -148,7 +148,7 @@ impl Recorder {
             let mut done = Err("there is no list".to_owned());
             let all = [samples.clone(), material.clone(), exposure.clone(), rays.clone(), lit.clone()];
             let l = Lit { samples: &samples, rays: &rays, material: (&material, format), exposure: &exposure, lit: &lit, scales: at, words };
-            self.aside(&all, |list| {
+            self.aside("rr energy", &all, |list| {
                 rays::barrier(list);
                 done = record(&r.device, list, &l);
             });

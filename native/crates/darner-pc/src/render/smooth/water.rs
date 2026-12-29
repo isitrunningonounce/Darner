@@ -348,7 +348,7 @@ impl Recorder {
             };
             w.fits()?;
             let mut done = Err("there is no list".to_owned());
-            self.aside(&all, |list| {
+            self.aside("smooth water", &all, |list| {
                 rays::barrier(list);
                 done = record(&r.device, list, &w);
             });
