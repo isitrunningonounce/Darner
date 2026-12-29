@@ -11,9 +11,10 @@
 //! to the next draw/dispatch/barrier.
 //!
 //! Design properties:
-//! - **Strictly single-threaded D3D12 access:** an atomic `owner` state machine (`IDLE`, `QUEUED`,
-//!   `WORKER`, `PRODUCER`) guarantees at most one thread ever invokes methods on a given
-//!   `ID3D12GraphicsCommandList7`.
+//! - **Strictly single-threaded D3D12 access:** an atomic `owner` state machine (`CLOSED`, `IDLE`,
+//!   `QUEUED`, `WORKER`, `PRODUCER`) plus a per-list `generation` counter guarantees at most one
+//!   thread ever invokes methods on a given `ID3D12GraphicsCommandList7` and no yielded worker can
+//!   reclaim a channel after `finish()` or across a `begin()` rebind.
 //! - **Zero wakeup tax on small lists:** lists with fewer than `WAKE_THRESHOLD` commands drain
 //!   inline at `end()`/`flush()` without ever waking a worker.
 //! - **Zero-stall inline fallback:** if the ring fills while no worker has claimed the channel,
@@ -57,6 +58,7 @@ const IDLE: u8 = 0;
 const QUEUED: u8 = 1;
 const WORKER: u8 = 2;
 const PRODUCER: u8 = 3;
+const CLOSED: u8 = 4;
 
 static OFFLOADED_CMDS: AtomicU64 = AtomicU64::new(0);
 static INLINE_CMDS: AtomicU64 = AtomicU64::new(0);
@@ -219,7 +221,10 @@ struct AlignedUsize(AtomicUsize);
 struct Channel {
     owner: AtomicU8,
     closing: AtomicBool,
+    generation: AtomicU64,
     list: UnsafeCell<Option<ID3D12GraphicsCommandList7>>,
+    #[cfg(test)]
+    on_yield: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     head: AlignedUsize,
     tail: AlignedUsize,
     tex_head: AlignedUsize,
@@ -236,7 +241,7 @@ struct Channel {
 }
 
 // SAFETY: `owner` atomic state machine guarantees strictly one thread touches `list` and consumes
-// `[head..tail)` while producer only writes `[tail..head+CAP)` and binds `list` while `owner == IDLE`.
+// `[head..tail)` while producer only writes `[tail..head+CAP)` and binds/resets while `owner == CLOSED`.
 unsafe impl Send for Channel {}
 unsafe impl Sync for Channel {}
 
@@ -249,9 +254,12 @@ impl Channel {
             (0..n).map(|_| UnsafeCell::new(MaybeUninit::uninit())).collect::<Vec<_>>().into_boxed_slice()
         };
         Arc::new(Self {
-            owner: AtomicU8::new(IDLE),
+            owner: AtomicU8::new(CLOSED),
             closing: AtomicBool::new(false),
+            generation: AtomicU64::new(0),
             list: UnsafeCell::new(None),
+            #[cfg(test)]
+            on_yield: Mutex::new(None),
             head: AlignedUsize(AtomicUsize::new(0)),
             tail: AlignedUsize(AtomicUsize::new(0)),
             tex_head: AlignedUsize(AtomicUsize::new(0)),
@@ -272,6 +280,7 @@ impl Channel {
         if self.owner.compare_exchange(QUEUED, WORKER, AcqRel, Relaxed).is_err() {
             return;
         }
+        let my_gen = self.generation.load(Acquire);
         LISTS_OFFLOADED.fetch_add(1, Relaxed);
         let mut total = 0u64;
         loop {
@@ -297,11 +306,22 @@ impl Channel {
                 continue;
             }
             // Yield channel cleanly; double-check after releasing `owner` to prevent missed wakeups.
+            // `finish()` transitions `owner` to `CLOSED` (never `IDLE`), and `begin()` bumps `generation`
+            // before publishing `IDLE`, so a preempted worker can never reclaim an unbound or rebound channel.
             self.owner.store(IDLE, Release);
-            if self.tail.0.load(Acquire) != cur_h && !self.closing.load(Acquire) {
-                if self.owner.compare_exchange(IDLE, WORKER, AcqRel, Relaxed).is_ok() {
+            #[cfg(test)]
+            if let Some(hook) = self.on_yield.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                hook();
+            }
+            if self.generation.load(Acquire) == my_gen
+                && self.tail.0.load(Acquire) != cur_h
+                && !self.closing.load(Acquire)
+                && self.owner.compare_exchange(IDLE, WORKER, AcqRel, Relaxed).is_ok()
+            {
+                if self.generation.load(Acquire) == my_gen {
                     continue;
                 }
+                self.owner.store(IDLE, Release);
             }
             break;
         }
@@ -312,9 +332,12 @@ impl Channel {
 
     /// Execute up to `max_cmds` queued commands. Caller MUST hold `owner` (`WORKER` or `PRODUCER`).
     fn drain_locked(&self, max_cmds: usize) -> usize {
+        let mut h = self.head.0.load(Relaxed);
+        if max_cmds == 0 || h == self.tail.0.load(Acquire) {
+            return 0;
+        }
         // SAFETY: caller exclusively owns `list` via `owner` state machine.
         let list = unsafe { (*self.list.get()).as_ref().expect("offload list bound") };
-        let mut h = self.head.0.load(Relaxed);
         let mut th = self.tex_head.0.load(Relaxed);
         let mut wh = self.word_head.0.load(Relaxed);
         let mut rh = self.rtv_head.0.load(Relaxed);
@@ -641,7 +664,7 @@ impl Sink {
     /// Bind a fresh `ID3D12GraphicsCommandList7` for a newly opened list.
     pub(super) fn begin(&mut self, list: ID3D12GraphicsCommandList7) {
         debug_assert!(!self.active);
-        debug_assert_eq!(self.ch.owner.load(Acquire), IDLE);
+        debug_assert_eq!(self.ch.owner.load(Acquire), CLOSED);
         self.local_tail = 0;
         self.published_tail = 0;
         self.cached_head = 0;
@@ -658,10 +681,12 @@ impl Sink {
         self.ch.vb_head.0.store(0, Relaxed);
         self.ch.copy_tex_head.0.store(0, Relaxed);
         self.ch.closing.store(false, Relaxed);
-        // SAFETY: `owner == IDLE`, no worker is attached.
+        // SAFETY: `owner == CLOSED`, no worker can acquire the channel until we publish `IDLE`.
         unsafe {
             *self.ch.list.get() = Some(list);
         }
+        self.ch.generation.fetch_add(1, Release);
+        self.ch.owner.store(IDLE, Release);
         self.active = true;
     }
 
@@ -753,14 +778,19 @@ impl Sink {
             }
         }
         if unbind {
-            // SAFETY: exclusive `PRODUCER` ownership; no worker can acquire `owner` until we release it.
+            // SAFETY: exclusive `PRODUCER` ownership; leaving `owner = CLOSED` prevents any
+            // preempted worker from reclaiming the channel until the next `begin()`.
             unsafe {
                 *self.ch.list.get() = None;
             }
+            self.ch.closing.store(false, Release);
+            self.cached_head = self.ch.head.0.load(Relaxed);
+            self.ch.owner.store(CLOSED, Release);
+        } else {
+            self.ch.closing.store(false, Release);
+            self.cached_head = self.ch.head.0.load(Relaxed);
+            self.ch.owner.store(IDLE, Release);
         }
-        self.ch.closing.store(false, Release);
-        self.cached_head = self.ch.head.0.load(Relaxed);
-        self.ch.owner.store(IDLE, Release);
     }
 
     #[inline]
@@ -1143,8 +1173,91 @@ impl Drop for Sink {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Barrier;
+
     use super::*;
     use crate::render::testgpu::Gpu;
+
+    /// Deterministic GPU-free test for the yield race between `worker_run()` releasing `owner = IDLE`
+    /// and the producer running `finish()` (or `finish()` + `begin()`).
+    #[test]
+    fn worker_yield_pause_cannot_race_finish_or_rebind() {
+        // Case A: worker pauses right after `owner.store(IDLE)` while producer runs `finish()` (leaves `owner = CLOSED`).
+        {
+            let ch = Channel::new();
+            ch.generation.store(1, Release);
+            ch.head.0.store(10, Relaxed);
+            ch.tail.0.store(10, Relaxed);
+            ch.owner.store(QUEUED, Release);
+
+            let paused = Arc::new(Barrier::new(2));
+            let resume = Arc::new(Barrier::new(2));
+            {
+                let p = paused.clone();
+                let r = resume.clone();
+                *ch.on_yield.lock().unwrap() = Some(Box::new(move || {
+                    p.wait();
+                    r.wait();
+                }));
+            }
+
+            let w_ch = ch.clone();
+            let worker = std::thread::spawn(move || w_ch.worker_run());
+
+            // Wait until worker has stored `IDLE` and is paused right before rechecking `tail`/`closing`.
+            paused.wait();
+
+            // Simulate `finish()`: claim `PRODUCER`, advance `tail` (so `tail != cur_h`), clear `list` & `closing`, store `CLOSED`.
+            assert_eq!(ch.owner.compare_exchange(IDLE, PRODUCER, AcqRel, Acquire), Ok(IDLE));
+            ch.tail.0.store(20, Release);
+            ch.closing.store(false, Release);
+            ch.owner.store(CLOSED, Release);
+
+            resume.wait();
+            worker.join().expect("worker must exit cleanly without reclaiming CLOSED channel");
+            assert_eq!(ch.owner.load(Acquire), CLOSED);
+        }
+
+        // Case B: worker pauses right after `owner.store(IDLE)` while producer runs `finish()` AND `begin()` on a new list
+        // (resetting counters, bumping `generation`, publishing `owner = IDLE`, and queueing new commands so `tail != cur_h`).
+        {
+            let ch = Channel::new();
+            ch.generation.store(1, Release);
+            ch.head.0.store(10, Relaxed);
+            ch.tail.0.store(10, Relaxed);
+            ch.owner.store(QUEUED, Release);
+
+            let paused = Arc::new(Barrier::new(2));
+            let resume = Arc::new(Barrier::new(2));
+            {
+                let p = paused.clone();
+                let r = resume.clone();
+                *ch.on_yield.lock().unwrap() = Some(Box::new(move || {
+                    p.wait();
+                    r.wait();
+                }));
+            }
+
+            let w_ch = ch.clone();
+            let worker = std::thread::spawn(move || w_ch.worker_run());
+
+            paused.wait();
+
+            // Simulate `finish()` -> `CLOSED` -> `begin()` (new generation, `head=0, tail=5`, `list=None` so any stale drain panics!).
+            assert_eq!(ch.owner.compare_exchange(IDLE, PRODUCER, AcqRel, Acquire), Ok(IDLE));
+            ch.owner.store(CLOSED, Release);
+            ch.head.0.store(0, Relaxed);
+            ch.tail.0.store(5, Release);
+            ch.closing.store(false, Relaxed);
+            ch.generation.fetch_add(1, Release);
+            ch.owner.store(IDLE, Release);
+
+            resume.wait();
+            worker.join().expect("stale worker must observe new generation and exit without touching rebound channel");
+            assert_eq!(ch.owner.load(Acquire), IDLE);
+            assert_eq!(ch.head.0.load(Acquire), 0);
+        }
+    }
 
     #[test]
     fn offload_drains_many_commands_and_barriers_on_real_device() {
@@ -1182,14 +1295,19 @@ mod tests {
     }
 
     #[test]
-    fn offload_clears_copies_and_queries_on_real_device() {
+    fn offload_clears_copies_and_queries_match_direct_recording_on_real_device() {
         let Some(gpu) = Gpu::get() else { return };
         pool(2);
-        let alloc: ID3D12CommandAllocator =
-            unsafe { gpu.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT) }.unwrap();
-        let list: ID3D12GraphicsCommandList =
-            unsafe { gpu.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &alloc, None) }.unwrap();
-        let list7: ID3D12GraphicsCommandList7 = list.cast().unwrap();
+
+        let queue: ID3D12CommandQueue = unsafe {
+            gpu.device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+                Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
+                ..Default::default()
+            })
+        }
+        .unwrap();
+        let fence: ID3D12Fence = unsafe { gpu.device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.unwrap();
+        let mut fence_val = 0u64;
 
         let make_buf = |heap_type: D3D12_HEAP_TYPE, size: u64| -> ID3D12Resource {
             let props = D3D12_HEAP_PROPERTIES { Type: heap_type, ..Default::default() };
@@ -1203,10 +1321,10 @@ mod tests {
                 Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
                 ..Default::default()
             };
-            let state = if heap_type == D3D12_HEAP_TYPE_UPLOAD {
-                D3D12_RESOURCE_STATE_GENERIC_READ
-            } else {
-                D3D12_RESOURCE_STATE_COMMON
+            let state = match heap_type {
+                D3D12_HEAP_TYPE_UPLOAD => D3D12_RESOURCE_STATE_GENERIC_READ,
+                D3D12_HEAP_TYPE_READBACK => D3D12_RESOURCE_STATE_COPY_DEST,
+                _ => D3D12_RESOURCE_STATE_COMMON,
             };
             let mut res: Option<ID3D12Resource> = None;
             unsafe {
@@ -1217,8 +1335,66 @@ mod tests {
             res.unwrap()
         };
 
-        let src_buf = make_buf(D3D12_HEAP_TYPE_UPLOAD, 4096);
-        let dst_buf = make_buf(D3D12_HEAP_TYPE_DEFAULT, 4096);
+        let make_rt = || -> (ID3D12Resource, ID3D12DescriptorHeap, D3D12_CPU_DESCRIPTOR_HANDLE) {
+            let mut rt_res: Option<ID3D12Resource> = None;
+            unsafe {
+                gpu.device
+                    .CreateCommittedResource(
+                        &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+                        D3D12_HEAP_FLAG_NONE,
+                        &D3D12_RESOURCE_DESC {
+                            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                            Width: 64,
+                            Height: 64,
+                            DepthOrArraySize: 1,
+                            MipLevels: 1,
+                            Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM,
+                            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                            Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                            ..Default::default()
+                        },
+                        D3D12_RESOURCE_STATE_COMMON,
+                        None,
+                        &mut rt_res,
+                    )
+                    .unwrap();
+            }
+            let rt_res = rt_res.unwrap();
+            let rtv_heap: ID3D12DescriptorHeap = unsafe {
+                gpu.device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                    Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+                    NumDescriptors: 1,
+                    ..Default::default()
+                })
+            }
+            .unwrap();
+            let rtv = unsafe { rtv_heap.GetCPUDescriptorHandleForHeapStart() };
+            unsafe { gpu.device.CreateRenderTargetView(&rt_res, None, rtv) };
+            (rt_res, rtv_heap, rtv)
+        };
+
+        let read_buf = |res: &ID3D12Resource, len: usize| -> Vec<u8> {
+            let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+            let range = D3D12_RANGE { Begin: 0, End: len };
+            unsafe { res.Map(0, Some(&range), Some(&mut ptr)) }.unwrap();
+            let out = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), len) }.to_vec();
+            let empty = D3D12_RANGE { Begin: 0, End: 0 };
+            unsafe { res.Unmap(0, Some(&empty)) };
+            out
+        };
+
+        // Upload buffer with deterministic pattern.
+        let src_buf = make_buf(D3D12_HEAP_TYPE_UPLOAD, 1024);
+        {
+            let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+            unsafe { src_buf.Map(0, None, Some(&mut ptr)) }.unwrap();
+            let slice = unsafe { std::slice::from_raw_parts_mut(ptr.cast::<u8>(), 1024) };
+            for (i, b) in slice.iter_mut().enumerate() {
+                *b = ((i * 37 + 13) & 0xff) as u8;
+            }
+            unsafe { src_buf.Unmap(0, None) };
+        }
+
         let mut qheap: Option<ID3D12QueryHeap> = None;
         unsafe {
             gpu.device
@@ -1230,50 +1406,140 @@ mod tests {
         }
         let qheap = qheap.unwrap();
 
-        let mut rt_res: Option<ID3D12Resource> = None;
-        unsafe {
-            gpu.device
-                .CreateCommittedResource(
-                    &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
-                    D3D12_HEAP_FLAG_NONE,
-                    &D3D12_RESOURCE_DESC {
-                        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-                        Width: 64,
-                        Height: 64,
-                        DepthOrArraySize: 1,
-                        MipLevels: 1,
-                        Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM,
-                        SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                        Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-                        ..Default::default()
-                    },
-                    D3D12_RESOURCE_STATE_RENDER_TARGET,
-                    None,
-                    &mut rt_res,
-                )
-                .unwrap();
-        }
-        let rt_res = rt_res.unwrap();
-        let rtv_heap: ID3D12DescriptorHeap = unsafe {
-            gpu.device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
-                Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
-                NumDescriptors: 1,
-                ..Default::default()
-            })
-        }
-        .unwrap();
-        let rtv = unsafe { rtv_heap.GetCPUDescriptorHandleForHeapStart() };
-        unsafe { gpu.device.CreateRenderTargetView(&rt_res, None, rtv) };
+        let clear_color = [64.0 / 255.0f32, 128.0 / 255.0, 192.0 / 255.0, 1.0];
+        let tex_bytes = 64usize * 64 * 4;
+        let tex_footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+            Offset: 0,
+            Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM,
+                Width: 64,
+                Height: 64,
+                Depth: 1,
+                RowPitch: 256,
+            },
+        };
 
-        let mut sink = Sink::new();
-        sink.begin(list7.clone());
-        for i in 0..300u32 {
-            sink.clear_rtv(rtv, [0.1, 0.2, 0.3, 1.0]);
-            sink.copy_buffer_region(&dst_buf, 0, &src_buf, 0, 256);
-            sink.end_query(&qheap, D3D12_QUERY_TYPE_TIMESTAMP, i & 7);
-            sink.resolve_query_data(&qheap, D3D12_QUERY_TYPE_TIMESTAMP, i & 7, 1, &dst_buf, 512);
-        }
-        sink.finish();
-        unsafe { list7.Close() }.expect("offloaded clears/copies/queries close cleanly");
+        let mut run_case = |use_offload: bool| -> (Vec<u8>, Vec<u8>, u64) {
+            let alloc: ID3D12CommandAllocator =
+                unsafe { gpu.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT) }.unwrap();
+            let list: ID3D12GraphicsCommandList =
+                unsafe { gpu.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &alloc, None) }.unwrap();
+            let list7: ID3D12GraphicsCommandList7 = list.cast().unwrap();
+
+            let dst_buf = make_buf(D3D12_HEAP_TYPE_DEFAULT, 1024);
+            let copy_buf = make_buf(D3D12_HEAP_TYPE_DEFAULT, 1024);
+            let rb_buf = make_buf(D3D12_HEAP_TYPE_READBACK, 1024);
+            let rb_tex = make_buf(D3D12_HEAP_TYPE_READBACK, tex_bytes as u64);
+            let (rt_res, _rtv_heap, rtv) = make_rt();
+
+            let to_rt = D3D12_TEXTURE_BARRIER {
+                SyncBefore: D3D12_BARRIER_SYNC_NONE,
+                SyncAfter: D3D12_BARRIER_SYNC_RENDER_TARGET,
+                AccessBefore: D3D12_BARRIER_ACCESS_NO_ACCESS,
+                AccessAfter: D3D12_BARRIER_ACCESS_RENDER_TARGET,
+                LayoutBefore: D3D12_BARRIER_LAYOUT_COMMON,
+                LayoutAfter: D3D12_BARRIER_LAYOUT_RENDER_TARGET,
+                pResource: std::mem::ManuallyDrop::new(Some(rt_res.clone())),
+                Subresources: D3D12_BARRIER_SUBRESOURCE_RANGE { IndexOrFirstMipLevel: 0, NumMipLevels: 1, FirstArraySlice: 0, NumArraySlices: 1, FirstPlane: 0, NumPlanes: 1 },
+                Flags: D3D12_TEXTURE_BARRIER_FLAG_NONE,
+            };
+            let to_copy = D3D12_TEXTURE_BARRIER {
+                SyncBefore: D3D12_BARRIER_SYNC_RENDER_TARGET,
+                SyncAfter: D3D12_BARRIER_SYNC_COPY,
+                AccessBefore: D3D12_BARRIER_ACCESS_RENDER_TARGET,
+                AccessAfter: D3D12_BARRIER_ACCESS_COPY_SOURCE,
+                LayoutBefore: D3D12_BARRIER_LAYOUT_RENDER_TARGET,
+                LayoutAfter: D3D12_BARRIER_LAYOUT_COPY_SOURCE,
+                pResource: std::mem::ManuallyDrop::new(Some(rt_res.clone())),
+                Subresources: D3D12_BARRIER_SUBRESOURCE_RANGE { IndexOrFirstMipLevel: 0, NumMipLevels: 1, FirstArraySlice: 0, NumArraySlices: 1, FirstPlane: 0, NumPlanes: 1 },
+                Flags: D3D12_TEXTURE_BARRIER_FLAG_NONE,
+            };
+
+            if use_offload {
+                let mut sink = Sink::new();
+                sink.begin(list7.clone());
+                assert!(sink.barrier(false, std::slice::from_ref(&to_rt)));
+                // Exceed WAKE_THRESHOLD so a background worker executes offloaded commands.
+                for i in 0..48u32 {
+                    sink.clear_rtv(rtv, clear_color);
+                    sink.copy_buffer_region(&dst_buf, 128, &src_buf, 64, 256);
+                    sink.end_query(&qheap, D3D12_QUERY_TYPE_TIMESTAMP, i & 7);
+                }
+                assert!(sink.barrier(true, &[]));
+                sink.copy_resource(&copy_buf, &dst_buf);
+                assert!(sink.barrier(true, &[]));
+                sink.resolve_query_data(&qheap, D3D12_QUERY_TYPE_TIMESTAMP, 0, 1, &copy_buf, 512);
+                assert!(sink.barrier(true, std::slice::from_ref(&to_copy)));
+                sink.copy_buffer_region(&rb_buf, 0, &copy_buf, 0, 1024);
+                sink.copy_texture_region(&rb_tex, Some(tex_footprint), 0, 0, 0, 0, &rt_res, None, 0, None);
+                sink.finish();
+            } else {
+                unsafe {
+                    let g_rt = D3D12_BARRIER_GROUP { Type: D3D12_BARRIER_TYPE_TEXTURE, NumBarriers: 1, Anonymous: D3D12_BARRIER_GROUP_0 { pTextureBarriers: &to_rt } };
+                    let g_cp = D3D12_BARRIER_GROUP { Type: D3D12_BARRIER_TYPE_TEXTURE, NumBarriers: 1, Anonymous: D3D12_BARRIER_GROUP_0 { pTextureBarriers: &to_copy } };
+                    let all = D3D12_GLOBAL_BARRIER { SyncBefore: D3D12_BARRIER_SYNC_ALL, SyncAfter: D3D12_BARRIER_SYNC_ALL, AccessBefore: D3D12_BARRIER_ACCESS_COMMON, AccessAfter: D3D12_BARRIER_ACCESS_COMMON };
+                    let g_mem = D3D12_BARRIER_GROUP { Type: D3D12_BARRIER_TYPE_GLOBAL, NumBarriers: 1, Anonymous: D3D12_BARRIER_GROUP_0 { pGlobalBarriers: &all } };
+                    list7.Barrier(&[g_rt]);
+                    for i in 0..48u32 {
+                        list7.ClearRenderTargetView(rtv, &clear_color, None);
+                        list7.CopyBufferRegion(&dst_buf, 128, &src_buf, 64, 256);
+                        list7.EndQuery(&qheap, D3D12_QUERY_TYPE_TIMESTAMP, i & 7);
+                    }
+                    list7.Barrier(&[g_mem]);
+                    list7.CopyResource(&copy_buf, &dst_buf);
+                    list7.Barrier(&[g_mem]);
+                    list7.ResolveQueryData(&qheap, D3D12_QUERY_TYPE_TIMESTAMP, 0, 1, &copy_buf, 512);
+                    list7.Barrier(&[g_mem, g_cp]);
+                    list7.CopyBufferRegion(&rb_buf, 0, &copy_buf, 0, 1024);
+                    let mut dst_loc = D3D12_TEXTURE_COPY_LOCATION {
+                        pResource: std::mem::ManuallyDrop::new(Some(rb_tex.clone())),
+                        Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: tex_footprint },
+                    };
+                    let mut src_loc = D3D12_TEXTURE_COPY_LOCATION {
+                        pResource: std::mem::ManuallyDrop::new(Some(rt_res.clone())),
+                        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+                    };
+                    list7.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
+                    std::mem::ManuallyDrop::drop(&mut dst_loc.pResource);
+                    std::mem::ManuallyDrop::drop(&mut src_loc.pResource);
+                }
+            }
+            // Drop ManuallyDrop refs cleanly.
+            unsafe {
+                std::mem::ManuallyDrop::drop(&mut { to_rt.pResource });
+                std::mem::ManuallyDrop::drop(&mut { to_copy.pResource });
+            }
+
+            unsafe { list7.Close() }.unwrap();
+            let cl: ID3D12CommandList = list7.cast().unwrap();
+            unsafe { queue.ExecuteCommandLists(&[Some(cl)]) };
+            fence_val += 1;
+            unsafe { queue.Signal(&fence, fence_val) }.unwrap();
+            while unsafe { fence.GetCompletedValue() } < fence_val {
+                std::thread::yield_now();
+            }
+
+            let buf_out = read_buf(&rb_buf, 1024);
+            let tex_out = read_buf(&rb_tex, tex_bytes);
+            let ts = u64::from_le_bytes(buf_out[512..520].try_into().unwrap());
+            (buf_out, tex_out, ts)
+        };
+
+        let (direct_buf, direct_tex, direct_ts) = run_case(false);
+        let (offload_buf, offload_tex, offload_ts) = run_case(true);
+
+        // Compare copied buffer slice [128..384] byte-for-byte with direct recording and source pattern.
+        assert_eq!(&offload_buf[128..384], &direct_buf[128..384], "offloaded CopyBufferRegion/CopyResource bytes must match direct recording");
+        let expected: Vec<u8> = (64..320).map(|i| ((i * 37 + 13) & 0xff) as u8).collect();
+        assert_eq!(&offload_buf[128..384], expected.as_slice(), "copied bytes must match upload source pattern");
+
+        // Compare cleared render target readback byte-for-byte across all 64x64 pixels.
+        assert_eq!(offload_tex, direct_tex, "offloaded ClearRenderTargetView + CopyTextureRegion must match direct recording");
+        assert_eq!(&offload_tex[0..4], &[64, 128, 192, 255], "cleared RGBA8 pixel must match [64/255, 128/255, 192/255, 1.0]");
+
+        // Both timestamp queries must resolve to valid non-zero GPU timestamps.
+        assert!(direct_ts > 0 && offload_ts > 0, "resolved timestamps must be non-zero: direct={direct_ts}, offload={offload_ts}");
     }
 }
