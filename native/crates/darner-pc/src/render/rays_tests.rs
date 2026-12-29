@@ -302,3 +302,10 @@ fn a_card_without_rays_has_room_for_what_nobody_builds() {
     let said = gpu.complaints();
     assert!(said.is_empty(), "{}", said.join(" | "));
 }
+
+#[test]
+fn a_trial_builds_anew_what_has_room_for_it() {
+    // (Whether it is on, one of instances, made smaller.)
+    let anew = [(true, false, false), (false, false, false), (true, true, false), (true, false, true)].map(|(on, top, small)| instead_of_update(on, top, small));
+    assert_eq!(anew, [true, false, false, false]);
+}

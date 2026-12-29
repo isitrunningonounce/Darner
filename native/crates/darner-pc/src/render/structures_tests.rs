@@ -276,6 +276,34 @@ fn rays_hit_what_was_described() {
     s.d.quiet();
 }
 
+/// Corners that are no numbers yet when a structure is built, as those of a body nobody has laid out: what an update makes of them once they are is
+/// the card's to say (the API lets it leave them out for good). Built anew they are hit.
+#[test]
+fn a_structure_built_too_early_is_whole_once_it_is_built_anew() {
+    let Some(mut s) = Scene::new() else { return };
+    let plain = HIGH + 0x100;
+    let laid = |z: f32| [corners(0.0, z), corners(2.0, z)].concat().iter().flatten().map(|f| f.to_bits()).collect::<Vec<_>>();
+    let own = s.geometry([0, 6], [0, 6], 0, 0, plain, 12);
+    for (before, what) in [([f32::NAN; 18].map(f32::to_bits), "no numbers"), ([0; 18], "noughts")] {
+        let (a, at) = s.record(ALLOW_UPDATE | 8, &[own], 0);
+        s.d.write(plain, &before);
+        // SAFETY: records of the test's, here and below.
+        unsafe { s.d.rec.build(&[a], &[at], &[0]) };
+        s.top(&[(0.0, 1, at)]);
+        assert_eq!(s.hits()[..2], [MISS; 2], "{what}");
+        s.d.write(plain, &laid(5.0));
+        unsafe { s.d.rec.build(&[a], &[at], &[1]) };
+        s.top(&[(0.0, 1, at)]);
+        let updated = s.hits()[..2].iter().filter(|h| **h != MISS).count();
+        println!("built of {what}, then brought up to date: {updated} of 2 triangles are hit");
+        unsafe { s.d.rec.build(&[a], &[at], &[0]) };
+        s.top(&[(0.0, 1, at)]);
+        assert_eq!(s.hits()[..2], [hit(10000, 5.0, 2, 0.0), hit(10001, 5.0, 2, 2.0)], "{what}");
+    }
+    s.d.rec.segment();
+    s.d.quiet();
+}
+
 /// Where a structure was given back a structure of instances may lie next. An instance that still names the first is left out then, and the others are
 /// hit. (With it the card's builder made a structure in which nothing was hit.)
 #[test]

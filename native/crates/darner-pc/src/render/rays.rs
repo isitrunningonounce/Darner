@@ -88,6 +88,24 @@ fn as_asked() -> bool {
     })
 }
 
+/// `DARNER_PC_RENDER_RAYS_ANEW=1` (a trial): structures of geometry are built anew where the engine has them brought up to date. An update on a PC
+/// brings back no triangle whose corners were no numbers when its structure was built; the console's writes them all.
+pub(super) fn anew() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("DARNER_PC_RENDER_RAYS_ANEW").is_ok_and(|v| v.trim() == "1");
+        if on {
+            tracing::info!("PC renderer: structures for rays are built anew in place of every update");
+        }
+        on
+    })
+}
+
+/// Whether one that is there is built anew then. (Not one that was made smaller: a whole one does not fit into its memory.)
+pub(super) fn instead_of_update(anew: bool, top: bool, small: bool) -> bool {
+    anew && !top && !small
+}
+
 impl Inputs {
     /// A structure rays go through without hitting anything.
     pub(super) fn of_nothing() -> Inputs {
