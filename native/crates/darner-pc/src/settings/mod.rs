@@ -508,6 +508,11 @@ pub(crate) fn wanted(target: Target) -> Option<f64> {
     state().as_ref()?.opts.iter().find(|o| o.def.target == target)?.value()
 }
 
+/// The player has the sun's shadows traced at more than the console's own quality (`rt_directional_shadows`, whose lowest is that).
+pub(crate) fn sun_traced_further() -> bool {
+    state().as_ref().and_then(|s| s.opts.iter().find(|o| o.def.key == "rt_directional_shadows")?.value()).is_some_and(|v| v > 0.0)
+}
+
 /// Whether one of the engine's effects of the screen stays.
 pub fn screen_effect_kept(effect: ScreenEffect) -> bool {
     wanted(Target::ScreenEffect(effect)) != Some(0.0)

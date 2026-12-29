@@ -163,13 +163,14 @@ mod probes {
 
 /// The sun's shadows are drawn in four layers around the camera, which end some 3, 11, 40 and 160 metres from it. The hour and the weather ask for all
 /// four, but the consoles' profiles (both) allow three. Buildings were not drawn into the last one then, and whatever was more than 40 metres away
-/// stood in the sun: the shadow of a tall building ended in a line across the road. Without rays there are all four now. (With rays, which can trace
-/// the sun's shadows instead, the profile's number stays.) Where a mod has changed the place, its change stays.
+/// stood in the sun: the shadow of a tall building ended in a line across the road. There are all four now, with ray tracing as well: at the quality
+/// the console has, the traced ones do not reach past that line. (The fourth took 0.4 to 1.1 ms of an RX 6600.) With `traced`, where the player had the
+/// sun's shadows traced at a higher one as the game started, the profile's number stays. Where a mod has changed the place, its change stays.
 ///
 /// # Safety
 /// See [`super::install`].
-unsafe fn sun_layers(base: usize, profiles: &Load, rays: bool) -> Result<(), String> {
-    if rays {
+unsafe fn sun_layers(base: usize, profiles: &Load, traced: bool) -> Result<(), String> {
+    if traced {
         return Ok(());
     }
     // SAFETY: by contract.
@@ -189,7 +190,7 @@ pub(super) unsafe fn install(base: usize, hooks: &'static Hooks) -> Result<(), S
         // It holds the camera's turn between two frames down to a few degrees, so what it says of where things moved is far too little in a fast
         // turn. (Found by SASKOMANDO: SAS CNF LARP LAUNCHER 1.4.2, GPL-3.0.)
         super::change(base, turn.rva, turn.old, turn.new, "the camera's turn")?;
-        sun_layers(base, layers, crate::render::rays())?;
+        sun_layers(base, layers, crate::render::rays() && crate::settings::sun_traced_further())?;
         reflections(base)?;
         cells(base)?;
         probes::install(base)?;
@@ -249,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn the_suns_shadows_have_all_their_layers_without_rays() {
+    fn the_suns_shadows_have_all_their_layers_unless_they_are_traced_further() {
         // (A stand-in for the program, with the jump a little way in.)
         let jump = Load { rva: 0x20, old: &[0x75, 0x1E], new: &[0xEB, 0x1E] };
         let mut image = vec![0x90u8; 0x100];
@@ -257,7 +258,7 @@ mod tests {
         let (before, base) = (image.clone(), image.as_mut_ptr() as usize);
         // SAFETY: this test's own memory.
         unsafe { sun_layers(base, &jump, true) }.unwrap();
-        assert!(image == before, "with rays the profile's number stays");
+        assert!(image == before, "with the sun's shadows traced further the profile's number stays");
         // SAFETY: as above.
         unsafe { sun_layers(base, &jump, false) }.unwrap();
         assert_eq!(image[0x20..0x22], *jump.new);
