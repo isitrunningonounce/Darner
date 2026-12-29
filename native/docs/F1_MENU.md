@@ -594,8 +594,8 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| Darner folder | `DARNER_HOME` | nat-menu (the native program reads `DARNER_DATA_DIR` at its start; the row has to hand it over) |
-| Shader cache folder | `DARNER_CACHE_DIR` | nat-menu (the native program reads `DARNER_CACHE_DIR` at its start; the row has to hand it over) |
+| Darner folder | `DARNER_HOME` | the list's last line takes a typed folder (`tools.rs`, `typed_folder`); nat-menu (the native program reads `DARNER_DATA_DIR` at its start; the row has to hand it over) |
+| Shader cache folder | `DARNER_CACHE_DIR` | the list's last line takes a typed folder (`tools.rs`, `typed_folder`); nat-menu (the native program reads `DARNER_CACHE_DIR` at its start; the row has to hand it over) |
 
 ### Shaders
 

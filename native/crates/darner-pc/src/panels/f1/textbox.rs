@@ -18,6 +18,8 @@ pub(super) enum Field {
     Online(online::Field),
     /// How screenshots are named.
     ShotName,
+    /// The Darner folder, or (`true`) the shader cache's.
+    Folder(bool),
 }
 
 /// The keys drawn: five lines of ten, then a line of [`SPECIAL`].

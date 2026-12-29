@@ -2111,7 +2111,8 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
         Item::KeyboardDriving => Some((2, usize::from(mouse::keyboard_driving_wanted()))),
         Item::Folder(cache) if !super::tools::folder_fixed(cache) => {
             let choices = super::tools::folder_choices(cache);
-            Some((choices.len(), super::tools::folder_at(cache, &choices)))
+            // (And one more, to type one.)
+            Some((choices.len() + 1, super::tools::folder_at(cache, &choices)))
         }
         Item::Mnk if mnk_fixed().is_none() => Some((2, usize::from(mouse::live_enabled()))),
         Item::Profile => Some((mouse::Profile::ALL.len(), profile_index())),
@@ -2166,8 +2167,9 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         Item::KeyboardDriving => menu::set_keyboard_driving(s, to != 0),
         Item::Folder(cache) => {
             let choices = super::tools::folder_choices(cache);
-            if let Some((value, _)) = choices.get(to) {
-                super::tools::set_folder(s, cache, value);
+            match choices.get(to) {
+                Some((value, _)) => super::tools::set_folder(s, cache, value),
+                None => open_text_box(s, textbox::Field::Folder(cache)),
             }
         }
         Item::Mnk => set_mnk(s, to != 0),
@@ -3268,7 +3270,7 @@ fn view(s: &State) -> View {
                     let value = if fixed { super::tools::folder_in_use(cache) } else { choices[super::tools::folder_at(cache, &choices)].1.clone() };
                     Line::Row {
                         label: t(if cache { "look.cache_folder.label" } else { "look.home_folder.label" }).to_owned(),
-                        values: if fixed { vec![value.clone()] } else { choices.into_iter().map(|c| c.1).collect() },
+                        values: if fixed { vec![value.clone()] } else { choices.into_iter().map(|c| c.1).chain([t("look.folder.type").to_owned()]).collect() },
                         value,
                         control: Control::Choice,
                         dim: fixed,
@@ -3575,7 +3577,7 @@ fn view(s: &State) -> View {
             (
                 t(&format!("{key}.label")).to_owned(),
                 t(&format!("{key}.about")).to_owned(),
-                choices.into_iter().enumerate().map(|(j, c)| (c.1, j == at)).collect(),
+                choices.into_iter().enumerate().map(|(j, c)| (c.1, j == at)).chain([(t("look.folder.type").to_owned(), false)]).collect(),
                 notes,
             )
         }
@@ -4459,6 +4461,7 @@ fn open_text_box(s: &mut State, field: textbox::Field) {
     let (text, max, masked) = match field {
         textbox::Field::Online(field) => online::field(&s.path, field),
         textbox::Field::ShotName => (crate::screenshot::names(), crate::screenshot::LONGEST, false),
+        textbox::Field::Folder(cache) => (super::tools::folder_in_use(cache), super::tools::LONGEST_FOLDER, false),
     };
     s.menu.look.typing = Some(textbox::TextBox::new(field, text, max, masked));
     s.menu.look.choosing = None;
@@ -4471,6 +4474,7 @@ fn close_text_box(s: &mut State, outcome: textbox::Outcome) {
         let n = match tb.field {
             textbox::Field::Online(field) => online::commit(&s.path, field, &text),
             textbox::Field::ShotName => return name_shots(s, &text),
+            textbox::Field::Folder(cache) => return super::tools::type_folder(s, cache, &text),
         };
         s.menu.note = (!n.is_empty()).then_some(n);
     }
@@ -4536,6 +4540,7 @@ fn text_box_view(s: &State) -> Option<dmenu::TextBox> {
         title: match tb.field {
             textbox::Field::Online(field) => t(online::field_title(field)).to_owned(),
             textbox::Field::ShotName => t("look.shot_name.title").to_owned(),
+            textbox::Field::Folder(cache) => t(if cache { "look.cache_folder.label" } else { "look.home_folder.label" }).to_owned(),
         },
         text: tb.shown(),
         keys: (0..textbox::KEYS).map(|k| tb.label(k)).collect(),
