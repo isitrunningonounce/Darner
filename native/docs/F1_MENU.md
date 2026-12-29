@@ -444,6 +444,7 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 | Panels size | menu `panel_scale` | works for the F9 panel; nat-f3 for F3 |
 | Panel background | menu `panel_opacity` | nat-f3 draws it; the row is nat-menu's |
 | Panel colour | menu `panel_color` | nat-f3 draws it; the row is nat-menu's |
+| Panel font | menu `panel_font` | Bahnschrift or Consolas, for the F3 panel and the small one, at once |
 
 ### Small panel
 

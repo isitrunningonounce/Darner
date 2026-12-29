@@ -42,8 +42,8 @@ pub(super) fn scale_for(height: u32) -> u32 {
 pub(super) struct Face(pub(super) u32, pub(super) bool);
 
 impl Face {
-    fn letters(self) -> Letters {
-        Letters::ui(self.0, self.1)
+    fn letters(self, even: bool) -> Letters {
+        if even { Letters::mono(self.0, self.1) } else { Letters::ui(self.0, self.1) }
     }
 }
 
@@ -56,6 +56,8 @@ const fn rgb([r, g, b]: Colour) -> Rgb {
 pub(super) struct Ground {
     pub(super) colours: [Colour; 4],
     pub(super) covers: f32,
+    /// What is written on it has letters all as wide as each other (Consolas), as Darner's display had them at first.
+    pub(super) even: bool,
 }
 
 /// A box that is drawn.
@@ -68,6 +70,7 @@ pub(super) struct Sheet {
     round: f32,
     /// How far a text's shadow lies from it.
     shadow: i32,
+    even: bool,
 }
 
 impl Sheet {
@@ -94,7 +97,7 @@ impl Sheet {
         let line = rgb(theme::BORDER);
         canvas.round_rect((0.0, 0.0, wide, h as f32), round, line, line, 1.0, Some(border(pct) as f32));
         canvas.shade((0.0, 0.0, wide, s(3, scale).max(2) as f32), rgb(theme::PINK), rgb(theme::CYAN), 1.0, 1.0);
-        Ok(Sheet { canvas, size: [w, h], bare, covers: ground.covers.clamp(0.0, 1.0), round, shadow: shadow(pct) })
+        Ok(Sheet { canvas, size: [w, h], bare, covers: ground.covers.clamp(0.0, 1.0), round, shadow: shadow(pct), even: ground.even })
     }
 
     /// From one corner to before the other, as far as it lies in the box.
@@ -114,7 +117,7 @@ impl Sheet {
     }
 
     pub(super) fn width(&mut self, text: &str, face: Face) -> i32 {
-        self.canvas.text_width(text, face.letters())
+        self.canvas.text_width(text, face.letters(self.even))
     }
 
     /// As much of a text from its beginning as fits.
@@ -129,13 +132,13 @@ impl Sheet {
     /// A text with its middle at that height, its left end there or (`from_right`) its right one, over its shadow. How wide it is.
     pub(super) fn text(&mut self, [x, mid]: [i32; 2], text: &str, face: Face, colour: Colour, from_right: bool) -> i32 {
         let by = self.shadow;
-        self.canvas.text_mid(x + by, mid + by, text, face.letters(), rgb(theme::SHADOW), from_right);
-        self.canvas.text_mid(x, mid, text, face.letters(), rgb(colour), from_right)
+        self.canvas.text_mid(x + by, mid + by, text, face.letters(self.even), rgb(theme::SHADOW), from_right);
+        self.canvas.text_mid(x, mid, text, face.letters(self.even), rgb(colour), from_right)
     }
 
     /// The same without a shadow, for what lies on a coloured part.
     pub(super) fn plain(&mut self, [x, mid]: [i32; 2], text: &str, face: Face, colour: Colour, from_right: bool) {
-        self.canvas.text_mid(x, mid, text, face.letters(), rgb(colour), from_right);
+        self.canvas.text_mid(x, mid, text, face.letters(self.even), rgb(colour), from_right);
     }
 
     /// The box as [`super::Pane`] has it: all of it covers but its bare ground, and what lies outside of its round corners is not there.

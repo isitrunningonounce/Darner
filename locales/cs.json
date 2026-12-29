@@ -908,6 +908,8 @@
         "look.start.painted_every.label": "Překreslované textury",
         "look.start.panel_color.about": "Barva pozadí panelů. Projeví se ihned.",
         "look.start.panel_color.label": "Barva panelů",
+        "look.start.panel_font.about": "Písmo panelu F3 a malého panelu. Consolas je písmo, které měl panel původně. Projeví se ihned.",
+        "look.start.panel_font.label": "Písmo panelu",
         "look.start.panel_corner.about": "Vyberte roh obrazovky pro počítadlo FPS a panel statistik. Umístěte je tak, aby nezakrývaly důležité údaje hry, například ukazatel zdraví nebo stav munice.",
         "look.start.panel_corner.label": "Poloha ukazatelů",
         "look.start.panel_opacity.about": "Míra neprůhlednosti pozadí středního a velkého panelu. Projeví se ihned.",

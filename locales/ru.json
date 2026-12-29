@@ -906,6 +906,8 @@
     "look.start.painted_every.label": "Перерисованные текстуры",
     "look.start.panel_color.about": "Цвет фона панелей производительности. Применяется сразу.",
     "look.start.panel_color.label": "Цвет панели",
+    "look.start.panel_font.about": "Шрифт панели F3 и малой панели. Consolas — шрифт, который был у панели сначала. Применяется сразу.",
+    "look.start.panel_font.label": "Шрифт панели",
     "look.start.panel_corner.about": "В КАКОМ УГЛУ НАХОДЯТСЯ СТРОКА FPS И ПАНЕЛЬ СТАТИСТИКИ. ВЫБЕРИТЕ ТОТ, ГДЕ ОНИ НЕ ЗАКРЫВАЮТ ИНФОРМАЦИЮ ИГРЫ, НАПРИМЕР ЗДОРОВЬЕ (ВВЕРХУ СЛЕВА) ИЛИ ДЕНЬГИ И ПАТРОНЫ (ВВЕРХУ СПРАВА).",
     "look.start.panel_corner.label": "ПОЛОЖЕНИЕ FPS И СТАТИСТИКИ",
     "look.start.panel_opacity.about": "Плотность фона за средней и большой панелями. Применяется сразу.",

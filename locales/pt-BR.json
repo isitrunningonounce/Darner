@@ -908,6 +908,8 @@
         "look.start.painted_every.label": "Verificar texturas dinâmicas",
         "look.start.panel_color.about": "Cor de fundo dos painéis de desempenho. Vale na hora.",
         "look.start.panel_color.label": "Cor do painel",
+        "look.start.panel_font.about": "A fonte do painel F3 e do pequeno. Consolas é a fonte que o painel tinha no início. Vale na hora.",
+        "look.start.panel_font.label": "Fonte do painel",
         "look.start.panel_corner.about": "Define em qual canto da tela ficam a barra de FPS e o painel de estatísticas. Escolha um canto que não cubra vida, dinheiro ou munição.",
         "look.start.panel_corner.label": "Posição do FPS e estatísticas",
         "look.start.panel_opacity.about": "Opacidade do fundo atrás dos painéis médio e grande. Vale na hora.",

@@ -912,6 +912,8 @@
         "look.start.painted_every.label": "Neu bemalte Texturen",
         "look.start.panel_color.about": "Die Farbe des Hintergrunds hinter den Anzeigen. Wird sofort angewendet.",
         "look.start.panel_color.label": "Anzeigefarbe",
+        "look.start.panel_font.about": "Die Schrift der F3-Anzeige und der kleinen. Consolas ist die Schrift, die die Anzeige zuerst hatte. Wird sofort angewendet.",
+        "look.start.panel_font.label": "Schrift der Anzeige",
         "look.start.panel_corner.about": "IN WELCHER ECKE DIE FRAMERATE-ZEILE UND DAS STATISTIKFELD SITZEN. WÄHLE EINE, IN DER SIE DIE EIGENEN ANZEIGEN DES SPIELS NICHT VERDECKEN, ETWA GESUNDHEIT (OBEN LINKS) ODER GELD UND MUNITION (OBEN RECHTS).",
         "look.start.panel_corner.label": "POSITION VON FPS UND STATISTIK",
         "look.start.panel_opacity.about": "Wie deckend der Hintergrund hinter der mittleren und der großen Anzeige ist. Wird sofort angewendet.",

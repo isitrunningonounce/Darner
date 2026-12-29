@@ -912,6 +912,8 @@
         "look.start.painted_every.label": "Textures repeintes",
         "look.start.panel_color.about": "La couleur du fond derrière les panneaux. S’applique immédiatement.",
         "look.start.panel_color.label": "Couleur du panneau",
+        "look.start.panel_font.about": "La police du panneau F3 et du petit panneau. Consolas est la police d’origine du panneau. S’applique immédiatement.",
+        "look.start.panel_font.label": "Police du panneau",
         "look.start.panel_corner.about": "DANS QUEL COIN SE TROUVENT LA LIGNE DES FPS ET LE PANNEAU DE STATS. CHOISISSEZ-EN UN OÙ ILS NE CACHENT PAS L'AFFICHAGE DU JEU, COMME LA SANTÉ (EN HAUT À GAUCHE) OU L'ARGENT ET LES MUNITIONS (EN HAUT À DROITE).",
         "look.start.panel_corner.label": "POSITION DES FPS ET STATS",
         "look.start.panel_opacity.about": "L’opacité du fond derrière les panneaux moyen et grand. S’applique immédiatement.",

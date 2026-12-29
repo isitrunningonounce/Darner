@@ -511,6 +511,12 @@ pub(super) const STARTS: &[Start] = &[
         values: &[("darner", "Darner"), ("black", "look.color.black"), ("plum", "look.color.plum"), ("graphite", "look.color.graphite"), ("navy", "look.color.navy"), ("petrol", "look.color.petrol"), ("forest", "look.color.forest"), ("wine", "look.color.wine"), ("violet", "look.color.violet"), ("brown", "look.color.brown"), ("midnight", "look.color.midnight")],
         first: Some("DARNER_PANEL_COLOR"),
     },
+    Start {
+        key: "panel_font",
+        store: Store::Menu,
+        values: &[("bahnschrift", "Bahnschrift"), ("consolas", "Consolas")],
+        first: Some("DARNER_PANEL_FONT"),
+    },
     Start { key: "panel_small_detail", store: Store::Menu, values: ON_OFF, first: Some("DARNER_PANEL_SMALL_DETAIL") },
     Start {
         key: "display_mode",

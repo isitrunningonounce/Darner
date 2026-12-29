@@ -18,7 +18,7 @@ fn of_the_ways(row: &str) -> bool {
 }
 
 fn of_the_panel(row: &str) -> bool {
-    matches!(row, "panel_corner" | "panel_opacity" | "panel_color" | "panel_small_detail") || row.starts_with("stats_")
+    matches!(row, "panel_corner" | "panel_opacity" | "panel_color" | "panel_font" | "panel_small_detail") || row.starts_with("stats_")
 }
 
 fn of_the_rows(row: &str) -> bool {

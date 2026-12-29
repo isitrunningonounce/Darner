@@ -909,6 +909,8 @@
         "look.start.painted_every.label": "Yeniden boyanan dokular",
         "look.start.panel_color.about": "Panellerin arkasındaki arka planın rengi. Hemen uygulanır.",
         "look.start.panel_color.label": "Panel rengi",
+        "look.start.panel_font.about": "F3 panelinin ve küçük panelin yazı tipi. Consolas, panelin ilk yazı tipidir. Hemen uygulanır.",
+        "look.start.panel_font.label": "Panel yazı tipi",
         "look.start.panel_corner.about": "KARE HIZI SATIRININ VE İSTATİSTİK PANELİNİN HANGİ KÖŞEDE DURACAĞI. OYUNUN KENDİ GÖSTERGELERİNİ, ÖRNEĞİN SAĞLIĞI (SOL ÜST) VEYA PARA VE CEPHANEYİ (SAĞ ÜST) KAPATMAYAN BİRİNİ SEÇ.",
         "look.start.panel_corner.label": "FPS VE İSTATİSTİK KONUMU",
         "look.start.panel_opacity.about": "Orta ve büyük panelin arkasındaki arka planın ne kadar opak olduğu. Hemen uygulanır.",

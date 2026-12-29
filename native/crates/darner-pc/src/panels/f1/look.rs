@@ -362,6 +362,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                     "+panel_scale",
                     "+panel_opacity",
                     "+panel_color",
+                    "+panel_font",
                 ],
             ),
             ("look.section.panel_small", &["+panel_small_detail"]),

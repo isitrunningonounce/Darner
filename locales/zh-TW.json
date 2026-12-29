@@ -911,6 +911,8 @@
         "look.start.painted_every.label": "重繪紋理檢查",
         "look.start.panel_color.about": "面板背後的背景顏色。立即生效。",
         "look.start.panel_color.label": "面板顏色",
+        "look.start.panel_font.about": "F3 面板和小面板的字型。Consolas 是面板最初使用的字型。立即生效。",
+        "look.start.panel_font.label": "面板字型",
         "look.start.panel_corner.about": "幀率列與統計面板所在的角落。請選擇不會擋住遊戲本身資訊的位置，例如生命值（左上）或金錢與彈藥（右上）。",
         "look.start.panel_corner.label": "FPS 與統計資訊位置",
         "look.start.panel_opacity.about": "中面板和大面板背景的不透明度。立即生效。",

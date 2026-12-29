@@ -909,6 +909,8 @@
         "look.start.painted_every.label": "Texture ridipinte",
         "look.start.panel_color.about": "Il colore dello sfondo dietro ai pannelli. Applicato subito.",
         "look.start.panel_color.label": "Colore del pannello",
+        "look.start.panel_font.about": "Il carattere del pannello F3 e di quello piccolo. Consolas è il carattere che il pannello aveva all'inizio. Applicato subito.",
+        "look.start.panel_font.label": "Carattere del pannello",
         "look.start.panel_corner.about": "IN QUALE ANGOLO STANNO LA RIGA DEGLI FPS E IL PANNELLO STATISTICHE. SCEGLINE UNO DOVE NON COPRONO LE INFORMAZIONI DEL GIOCO, COME LA SALUTE (IN ALTO A SINISTRA) O SOLDI E MUNIZIONI (IN ALTO A DESTRA).",
         "look.start.panel_corner.label": "POSIZIONE DI FPS E STATISTICHE",
         "look.start.panel_opacity.about": "Quanto è pieno lo sfondo dietro ai pannelli medio e grande. Applicato subito.",

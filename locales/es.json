@@ -910,6 +910,8 @@
         "look.start.painted_every.label": "Texturas repintadas",
         "look.start.panel_color.about": "El color del fondo de los paneles. Se aplica al momento.",
         "look.start.panel_color.label": "Color del panel",
+        "look.start.panel_font.about": "La letra del panel F3 y del pequeño. Consolas es la fuente que tenía el panel al principio. Se aplica al momento.",
+        "look.start.panel_font.label": "Fuente del panel",
         "look.start.panel_corner.about": "EN QUÉ ESQUINA VAN LA LÍNEA DE FPS Y EL PANEL DE ESTADÍSTICAS. ELIGE UNA DONDE NO TAPEN LOS INDICADORES DEL PROPIO JUEGO, COMO LA SALUD (ARRIBA A LA IZQUIERDA) O EL DINERO Y LA MUNICIÓN (ARRIBA A LA DERECHA).",
         "look.start.panel_corner.label": "POSICIÓN DE FPS Y ESTADÍSTICAS",
         "look.start.panel_opacity.about": "Lo opaco que es el fondo de los paneles mediano y grande. Se aplica al momento.",

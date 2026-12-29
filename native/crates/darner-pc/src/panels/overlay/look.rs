@@ -35,10 +35,11 @@ pub(super) enum Part {
 }
 
 /// The rest: variables and names.
-const OTHERS: [(&str, &str); 6] = [
+const OTHERS: [(&str, &str); 7] = [
     ("DARNER_PANEL_CORNER", "panel_corner"),
     ("DARNER_PANEL_OPACITY", "panel_opacity"),
     ("DARNER_PANEL_COLOR", "panel_color"),
+    ("DARNER_PANEL_FONT", "panel_font"),
     ("DARNER_PANEL_SMALL_DETAIL", "panel_small_detail"),
     ("DARNER_PANEL_SEE", "stats_see"),
     ("DARNER_UI_PCT", "ui_pct"),
@@ -88,6 +89,8 @@ pub(super) struct Look {
     pub(super) opacity: f32,
     pub(super) see: Option<f32>,
     colour: usize,
+    /// Consolas, in the place of the menu's letters.
+    even: bool,
     /// The small one says more than how fast it is.
     pub(super) detail: bool,
     /// The scale of the text in percent, in the place of the one for the picture's height.
@@ -97,7 +100,7 @@ pub(super) struct Look {
 
 impl Default for Look {
     fn default() -> Look {
-        Look { corner: None, opacity: 0.75, see: None, colour: 0, detail: true, percent: None, parts: PARTS.map(|p| p.2) }
+        Look { corner: None, opacity: 0.75, see: None, colour: 0, even: false, detail: true, percent: None, parts: PARTS.map(|p| p.2) }
     }
 }
 
@@ -132,6 +135,7 @@ impl Look {
             }
             "panel_opacity" => self.opacity = part().unwrap_or(usual.opacity),
             "panel_color" => self.colour = COLOURS.iter().position(|c| c.0 == value).unwrap_or(0),
+            "panel_font" => self.even = value == "consolas",
             "panel_small_detail" => self.detail = !off,
             "stats_see" => self.see = part(),
             "ui_pct" => self.percent = value.parse().ok().filter(|&n| n >= 50).map(|n: u32| n.min(400)),
@@ -151,7 +155,7 @@ impl Look {
     pub(super) fn ground(&self) -> Ground {
         // (Some are light: words have to be read on them.)
         let dark = |c: u8| if self.colour > 1 { (u16::from(c) * 3 / 5) as u8 } else { c };
-        Ground { colours: COLOURS[self.colour].1.map(|colour| colour.map(dark)), covers: self.opacity }
+        Ground { colours: COLOURS[self.colour].1.map(|colour| colour.map(dark)), covers: self.opacity, even: self.even }
     }
 
     /// That of the whole one.
@@ -174,7 +178,7 @@ pub(super) fn now() -> Look {
     held().get_or_insert_with(from_start).clone()
 }
 
-/// The menu changes one of the options, by Darner's name for it (`panel_corner`, `panel_opacity`, `panel_color`, `panel_small_detail`, `stats_*`): the
+/// The menu changes one of the options, by Darner's name for it (`panel_corner`, `panel_opacity`, `panel_color`, `panel_font`, `panel_small_detail`, `stats_*`): the
 /// panel follows with its next figures. `false`: it is none of these.
 #[allow(dead_code, reason = "for Darner's menu, which has these options")]
 pub(crate) fn set(key: &str, value: &str) -> bool {
@@ -202,6 +206,10 @@ mod tests {
         // Nothing said: both grounds are the menu's, and one sees through both alike.
         assert_eq!((Look::default().ground(), Look::default().ground().colours[0]), (Look::default().whole_ground(), theme::BG));
         assert!(!look.set("vignette", "off"));
+        // The letters are the menu's, until the older ones are asked for: for the whole one and the small one.
+        assert!(!look.ground().even && look.set("panel_font", "consolas"));
+        assert!(look.ground().even && look.whole_ground().even);
+        assert!(look.set("panel_font", "") && !look.ground().even);
         // Each part is where its name says.
         assert_eq!([Part::Fps, Part::Specs, Part::Cost].map(|p| PARTS[p as usize].1), ["stats_fps", "stats_specs", "stats_cost"]);
     }

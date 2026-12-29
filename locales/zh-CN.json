@@ -912,6 +912,8 @@
         "look.start.painted_every.label": "重绘纹理检查",
         "look.start.panel_color.about": "面板背后的背景颜色。立即生效。",
         "look.start.panel_color.label": "面板颜色",
+        "look.start.panel_font.about": "F3 面板和小面板的字体。Consolas 是面板最初使用的字体。立即生效。",
+        "look.start.panel_font.label": "面板字体",
         "look.start.panel_corner.about": "选择帧率栏和统计面板的位置。 可放在四个角中的任意一个， 避免挡住游戏本身的界面。",
         "look.start.panel_corner.label": "帧率和统计面板位置",
         "look.start.panel_opacity.about": "中面板和大面板背景的不透明度。立即生效。",
