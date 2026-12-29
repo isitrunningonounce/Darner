@@ -3345,6 +3345,7 @@ mod tests {
     fn a_new_speaker_volume_is_sent_over_both_connections() {
         use super::super::{options, speaker::Audio};
         use super::super::options::ControllerOption;
+        let _routing = super::super::speaker::ROUTING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let sent = super::PadAudio::new(Audio::Speaker, false, None);
         assert_eq!(sent.volume, 0x64);
         let silent = super::PadAudio::new(Audio::Untouched, false, None);
