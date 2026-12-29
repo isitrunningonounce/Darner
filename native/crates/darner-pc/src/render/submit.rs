@@ -267,6 +267,7 @@ impl Submission {
         }
         // SAFETY: a fence of the same device, which has the value. (If it fails the device is gone, and the next call says it.)
         let _ = unsafe { card.queue.Wait(copies, done) };
+        super::stood::WAITS.on(super::stood::COPIES, copies, done);
         card.copies_seen.store(done, Relaxed);
         true
     }
@@ -743,6 +744,9 @@ impl Signals {
             let _ = queue.Wait(&fence, value);
             fence.GetCompletedValue() >= value
         };
+        if !there {
+            super::stood::WAITS.on(super::stood::ENGINE, &fence, value);
+        }
         // (One that was set once and for all is waited for again and again.)
         if !followed && !there {
             self.strange.fetch_add(1, Relaxed);

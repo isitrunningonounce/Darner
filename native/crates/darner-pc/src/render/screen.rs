@@ -822,6 +822,7 @@ impl Air {
         if n == 0 {
             return Ok(());
         }
+        super::stood::WAITS.on(super::stood::PRESENT, &self.fence, n);
         // SAFETY: a fence of ours.
         unsafe { queue.Wait(&self.fence, n) }.map_err(err("a present"))
     }

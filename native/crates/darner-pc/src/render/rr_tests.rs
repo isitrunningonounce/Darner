@@ -188,7 +188,7 @@ fn what_was_told_becomes_the_guides_of_the_picture_it_fits() {
 }
 
 /// D3D12's device in software: what is only asked of the books needs no card.
-fn software() -> ID3D12Device {
+pub(in crate::render) fn software() -> ID3D12Device {
     use windows::Win32::Graphics::{Direct3D::D3D_FEATURE_LEVEL_12_0, Dxgi::*};
     let mut made: Option<ID3D12Device> = None;
     // SAFETY: plain creations.

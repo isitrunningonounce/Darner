@@ -4,7 +4,7 @@
 //! that, the card has nothing to do, and the player sees the picture stop. Nothing else in the log says so. So a thread that runs anyway looks at how far
 //! the queue is ([`rest`]), and says for how long it stood, what came just before, and what it cost. Nobody waits for anything here: the others leave
 //! numbers behind ([`sent`], [`asked`], [`picture`]).
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
@@ -85,6 +85,59 @@ fn packed(when: u64, what: What, bytes: u64) -> u64 {
 pub(crate) fn asked(what: What, bytes: u64) {
     let n = ASKED_ALL.fetch_add(1, Relaxed);
     ASKED[n as usize % ASKED.len()].store(packed(now(), what, bytes), Relaxed);
+}
+
+/// What a queue of ours was last told to wait for, by whose word: for a game that stands still ([`Waits::open`]).
+pub(super) struct Waits([(&'static str, Mutex<Option<(ID3D12Fence, u64)>>); 6]);
+
+/// The places in [`WAITS`].
+pub(super) const ENGINE: usize = 0;
+pub(super) const COPIES: usize = 1;
+pub(super) const CARRIED: usize = 2;
+pub(super) const MAPPED: usize = 3;
+pub(super) const RESIDENT: usize = 4;
+pub(super) const PRESENT: usize = 5;
+
+pub(super) static WAITS: Waits = Waits::new();
+
+/// A plain query. (A device that is gone says all ones.)
+fn come(fence: &ID3D12Fence) -> u64 {
+    // SAFETY: a fence we hold.
+    unsafe { fence.GetCompletedValue() }
+}
+
+impl Waits {
+    const fn new() -> Waits {
+        const NONE: Mutex<Option<(ID3D12Fence, u64)>> = Mutex::new(None);
+        Waits([
+            ("a word of the engine's", NONE),
+            ("the copies' queue", NONE),
+            ("what the processor wrote", NONE),
+            ("mappings", NONE),
+            ("a heap's memory", NONE),
+            ("a present", NONE),
+        ])
+    }
+
+    /// A queue waits until `fence` has come to `value`. One that is still waited for is not forgotten for a later one.
+    pub(super) fn on(&self, whose: usize, fence: &ID3D12Fence, value: u64) {
+        let mut last = self.0[whose].1.lock().unwrap_or_else(PoisonError::into_inner);
+        if last.as_ref().is_none_or(|(fence, value)| come(fence) >= *value) {
+            *last = Some((fence.clone(), value));
+        }
+    }
+
+    /// Those that have not come. Nobody is waited for: whoever stands still may be in there.
+    pub(super) fn open(&self) -> String {
+        let one = |(name, last): &(&str, Mutex<Option<(ID3D12Fence, u64)>>)| {
+            let Ok(last) = last.try_lock() else { return Some(format!("{name} (just being told)")) };
+            let (fence, value) = last.as_ref()?;
+            let come = come(fence);
+            (come < *value).then(|| format!("{name} ({come} of {value})"))
+        };
+        let all: Vec<String> = self.0.iter().filter_map(one).collect();
+        if all.is_empty() { "nothing of ours".into() } else { all.join(", ") }
+    }
 }
 
 /// Another picture is shown, after so long.
@@ -265,6 +318,29 @@ mod tests {
         // (The files' queue stands, the heaps' memory came.)
         let at = Look { now, done: [done, 7, 3], sent: [sent, 9, 3] };
         watch.look(&at, |value| value * 1000, |until| [(2, 3072), (0, 0), (u32::from(until == 11_000), 0), (0, 0)], pictures, wanted)
+    }
+
+    /// (On the device that needs no card.)
+    #[test]
+    fn what_a_queue_still_waits_for_is_told() {
+        use windows::Win32::Graphics::Direct3D12::D3D12_FENCE_FLAG_NONE;
+        let device = super::super::rr::tests::software();
+        // SAFETY: plain creations and signals of fences of this test.
+        let fence = || unsafe { device.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE) }.unwrap();
+        let signal = |fence: &ID3D12Fence, value| unsafe { fence.Signal(value) }.unwrap();
+        let (word, later, present) = (fence(), fence(), fence());
+        let w = Waits::new();
+        assert_eq!(w.open(), "nothing of ours");
+        w.on(ENGINE, &word, 3);
+        w.on(PRESENT, &present, 7);
+        signal(&present, 7);
+        assert_eq!(w.open(), "a word of the engine's (0 of 3)");
+        w.on(ENGINE, &later, 9);
+        assert_eq!(w.open(), "a word of the engine's (0 of 3)", "the first that did not come is what holds it");
+        signal(&word, 3);
+        assert_eq!(w.open(), "nothing of ours");
+        w.on(ENGINE, &later, 9);
+        assert_eq!(w.open(), "a word of the engine's (0 of 9)");
     }
 
     #[test]

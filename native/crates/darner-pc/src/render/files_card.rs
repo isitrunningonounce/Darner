@@ -1636,6 +1636,7 @@ impl Card {
         if ready > self.came() {
             // SAFETY: our queue and fence, whose value Windows signals.
             unsafe { self.queue.Wait(&self.resident, ready) }.map_err(|e| SubmitError::Before(err("the wait for a heap's memory")(e)))?;
+            super::stood::WAITS.on(super::stood::RESIDENT, &self.resident, ready);
         }
         // SAFETY: a closed list of our own; whoever sends it keeps what it names until the fence has come so far.
         unsafe {

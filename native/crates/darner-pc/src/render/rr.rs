@@ -781,4 +781,4 @@ fn moves(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, found: &Found
 
 #[cfg(test)]
 #[path = "rr_tests.rs"]
-mod tests;
+pub(super) mod tests;

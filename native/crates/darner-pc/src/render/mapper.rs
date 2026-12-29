@@ -325,6 +325,7 @@ impl Mapper {
         // SAFETY: a queue of the same device; the signal for the value is on ours already, or the thread that puts it there is on its way. (A device that
         // is gone lets nobody wait.)
         unsafe { queue.Wait(&self.fence, n) }.map_err(err("a wait for mappings"))?;
+        super::stood::WAITS.on(super::stood::MAPPED, &self.fence, n);
         Ok(true)
     }
 

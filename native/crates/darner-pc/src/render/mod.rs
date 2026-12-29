@@ -220,7 +220,9 @@ pub(crate) use pipelines::being_set;
 
 /// How far the card has come with what it was given, for a game that stands still.
 pub(crate) fn how_far() -> String {
-    hooks::how_far().unwrap_or_else(|| "the card has been given nothing".into())
+    let far = hooks::how_far().unwrap_or_else(|| "the card has been given nothing".into());
+    let front = if streamline::in_foreground() { "in front" } else { "not in front" };
+    format!("{far}; its queues still wait for {}; the game is {front}", stood::WAITS.open())
 }
 
 /// How many bytes of memory the card has (0: there is no card yet).
