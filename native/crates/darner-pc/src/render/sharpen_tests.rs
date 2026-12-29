@@ -102,6 +102,27 @@ fn the_sun_keeps_its_light() {
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
 
+/// A bright sky, in which red gets stronger from pixel to pixel and green weaker: where the two are alike there is no line. (Taken into [0, 1) by the strongest
+/// colour, there was one of a tenth more light: that has a bend there, and so near 1 a little is much light.)
+#[test]
+fn there_is_no_line_where_two_colours_are_alike() {
+    let Some(gpu) = Gpu::get() else { return };
+    // (Of 32 to 64: a half has steps of 1/32 there.)
+    let half = |light: f32| 0x5000 + ((light - 32.0) * 32.0).round() as u16;
+    for (n, kind) in [(1, Kind::Rcas), (3, Kind::Cas)] {
+        for strength in [0.2, 1.0] {
+            let given = |x: u32| half(54.0 + (x as f32 - 16.0) * 0.125);
+            let told = constants(kind, strength, SIZE, true);
+            let at = made(&gpu, PROGRAMS[n], &told, |x, _| [given(x), given(32 - x.min(32)), half(50.0), ONE]);
+            for x in 2..30 {
+                // (Four steps: a quarter of a hundredth.)
+                assert!(at(x, 8).abs_diff(given(x)) <= 4, "{kind:?} at {strength}: {:#x} became {:#x} at {x}", given(x), at(x, 8));
+            }
+        }
+    }
+    assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
+}
+
 #[test]
 fn a_strength_is_what_each_program_takes_for_it() {
     let first = |kind, strength| f32::from_bits(constants(kind, strength, SIZE, false)[0]);
