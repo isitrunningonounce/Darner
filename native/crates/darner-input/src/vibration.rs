@@ -1,18 +1,42 @@
-//! How strongly the pads vibrate, and what makes them vibrate at all: Darner's nine settings, in its words. (Its `gameinput/vibration.rs`,
+//! How strongly the pads vibrate, and what makes them vibrate at all: Darner's vibration settings. (Its `gameinput/vibration.rs`,
 //! GPL-3.0-or-later.)
 //!
 //! The grips' strength counts for every pad's motors and a DualSense's haptics, the triggers' for the motors an Xbox pad has in them
-//! ([`crate::impulse`]). The switches: the game's own rumble with a DualSense's haptics, and one for each case of the vehicle's feedback. All on and
-//! at full without a setting. Read from Darner's `controls.ini` at the start; who changes one writes it down.
+//! ([`crate::impulse`]). The switches: the game's own rumble with a DualSense's haptics, and one for each case of the vehicle's feedback. Gunfire and vehicle event strengths use 50% as the original level; driving feedback defaults to off. Read from Darner's `controls.ini` at the start; who changes one writes it down.
 
 use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
 
 /// Today's strength.
 pub const FULL: f32 = 100.0;
 
-/// The `controls.ini` keys of the two strengths.
+/// The `controls.ini` keys of the strengths.
 pub const STRENGTH_KEY: &str = "vibration_strength";
 pub const TRIGGER_KEY: &str = "trigger_vibration_strength";
+pub const GUNFIRE_STRENGTH_KEY: &str = "vibration_gunfire_strength";
+pub const GUNFIRE_DURATION_KEY: &str = "vibration_gunfire_duration";
+pub const AIM_STRENGTH_KEY: &str = "vibration_aim_strength";
+pub const VEHICLE_STRENGTH_KEY: &str = "vibration_vehicle_strength";
+pub const DRIVING_STRENGTH_KEY: &str = "vibration_driving_strength";
+
+/// Default percentages: 50% preserves the original event strength; the new driving layer is opt-in.
+pub const STRENGTH_DEFAULTS: [(&str, f32); 7] = [
+    (STRENGTH_KEY, FULL),
+    (TRIGGER_KEY, FULL),
+    (GUNFIRE_STRENGTH_KEY, 50.0),
+    (GUNFIRE_DURATION_KEY, 50.0),
+    (AIM_STRENGTH_KEY, 30.0),
+    (VEHICLE_STRENGTH_KEY, 50.0),
+    (DRIVING_STRENGTH_KEY, 0.0),
+];
+
+/// The canonical key for a strength in a shared settings file.
+pub fn strength_key(key: &str) -> Option<&'static str> {
+    STRENGTH_DEFAULTS.iter().find(|(name, _)| *name == key).map(|(name, _)| *name)
+}
+
+pub fn strength_default(key: &str) -> Option<f32> {
+    STRENGTH_DEFAULTS.iter().find(|(name, _)| *name == key).map(|(_, value)| *value)
+}
 
 /// A situation that makes the pads vibrate, with its own switch.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -52,6 +76,46 @@ const ALL_ON: u16 = ((1 << SOURCES.len()) - 1) & !(1 << (Source::Gunfire as u8))
 /// The strengths now, as `f32` bits of a percentage.
 static STRENGTH: AtomicU32 = AtomicU32::new(0x42C8_0000); // 100.0
 static TRIGGER: AtomicU32 = AtomicU32::new(0x42C8_0000);
+static GUNFIRE: AtomicU32 = AtomicU32::new(50.0f32.to_bits());
+static GUNFIRE_DURATION: AtomicU32 = AtomicU32::new(50.0f32.to_bits());
+static AIM: AtomicU32 = AtomicU32::new(30.0f32.to_bits());
+static VEHICLE: AtomicU32 = AtomicU32::new(50.0f32.to_bits());
+static DRIVING: AtomicU32 = AtomicU32::new(0.0f32.to_bits());
+
+fn strength_slot(key: &str) -> Option<&'static AtomicU32> {
+    match key {
+        STRENGTH_KEY => Some(&STRENGTH),
+        TRIGGER_KEY => Some(&TRIGGER),
+        GUNFIRE_STRENGTH_KEY => Some(&GUNFIRE),
+        GUNFIRE_DURATION_KEY => Some(&GUNFIRE_DURATION),
+        AIM_STRENGTH_KEY => Some(&AIM),
+        VEHICLE_STRENGTH_KEY => Some(&VEHICLE),
+        DRIVING_STRENGTH_KEY => Some(&DRIVING),
+        _ => None,
+    }
+}
+
+pub fn strength_value(key: &str) -> Option<f32> {
+    strength_slot(key).map(|at| f32::from_bits(at.load(Ordering::Relaxed)))
+}
+
+pub(crate) fn driving_strength() -> f32 {
+    f32::from_bits(DRIVING.load(Ordering::Relaxed))
+}
+/// 50% is stock timing, 0% is half, 100% is twice the stock timing before cadence limits.
+pub(crate) fn gunfire_duration() -> f64 {
+    let percent = f32::from_bits(GUNFIRE_DURATION.load(Ordering::Relaxed));
+    f64::from(if percent <= 50.0 { 0.5 + percent / 100.0 } else { percent / 50.0 })
+}
+
+pub(crate) fn aim_strength() -> f32 {
+    f32::from_bits(AIM.load(Ordering::Relaxed))
+}
+
+pub(crate) fn aim_trigger(level: f32) -> f32 {
+    scaled(level.clamp(0.0, 1.0), trigger_strength())
+}
+
 /// The switches now, a bit per [`Source`].
 static ON: AtomicU16 = AtomicU16::new(ALL_ON);
 
@@ -101,10 +165,11 @@ pub fn on(source: Source) -> bool {
     ON.load(Ordering::Relaxed) & (1 << source as u8) != 0
 }
 
-/// Sets one strength now (`key` is [`STRENGTH_KEY`] or [`TRIGGER_KEY`]).
+/// Sets one known strength now.
 pub fn set_strength(key: &str, percent: f32) {
-    let at = if key == TRIGGER_KEY { &TRIGGER } else { &STRENGTH };
-    at.store(percent.clamp(0.0, FULL).to_bits(), Ordering::Relaxed);
+    if let Some(at) = strength_slot(key) {
+        at.store(percent.clamp(0.0, FULL).to_bits(), Ordering::Relaxed);
+    }
 }
 
 /// Sets one switch now.
@@ -120,10 +185,15 @@ pub fn set_on(source: Source, on: bool) {
 /// Takes the values of `controls.ini` (`get` reads a key): an absent or bad
 /// one is the default.
 pub(crate) fn sync(get: impl Fn(&str) -> Option<String>) {
-    let (strength, trigger, on) = read(get);
+    let (strength, trigger, on) = read(&get);
     STRENGTH.store(strength.to_bits(), Ordering::Relaxed);
     TRIGGER.store(trigger.to_bits(), Ordering::Relaxed);
     ON.store(on, Ordering::Relaxed);
+    for (key, default) in STRENGTH_DEFAULTS {
+        if key != STRENGTH_KEY && key != TRIGGER_KEY {
+            set_strength(key, get(key).as_deref().and_then(parse).unwrap_or(default));
+        }
+    }
 }
 
 /// The strengths and the switches' bits the file's values (`get`) give.
@@ -167,8 +237,24 @@ pub(crate) fn haptics_scale() -> f32 {
 
 /// A trigger level of the vehicle's feedback (0 to 1) as the trigger motor
 /// gets it.
-pub(crate) fn vehicle_trigger(level: f32) -> f32 {
-    scaled(level, trigger_strength())
+pub(crate) fn vehicle_trigger(level: f32, driving: f32) -> f32 {
+    let percent = f32::from_bits(VEHICLE.load(Ordering::Relaxed));
+    scaled(vehicle_mix(level, percent, driving), trigger_strength())
+}
+
+/// Keep headroom for event feedback above the ordinary pedal feedback.
+fn vehicle_mix(event: f32, percent: f32, driving: f32) -> f32 {
+    let event = (event * (percent / 50.0)).clamp(0.0, 1.0);
+    event + driving.clamp(0.0, 1.0) * (1.0 - event)
+}
+
+pub(crate) fn gunfire_trigger(level: f32) -> f32 {
+    event_trigger(level, f32::from_bits(GUNFIRE.load(Ordering::Relaxed)), trigger_strength())
+}
+
+/// Apply the independent event gain, then respect the master trigger strength and physical ceiling.
+fn event_trigger(level: f32, percent: f32, master: f32) -> f32 {
+    scaled((level * (percent / 50.0)).clamp(0.0, 1.0), master)
 }
 
 #[cfg(test)]
@@ -268,6 +354,63 @@ mod tests {
     }
 
     #[test]
+    fn event_strength_has_original_level_at_fifty_and_saturates_at_full() {
+        assert_eq!(event_trigger(0.4, 0.0, FULL), 0.0);
+        assert_eq!(event_trigger(0.4, 50.0, FULL), 0.4);
+        assert_eq!(event_trigger(0.4, 100.0, FULL), 0.8);
+        assert_eq!(event_trigger(0.8, 100.0, FULL), 1.0);
+        assert_eq!(event_trigger(0.8, 100.0, 50.0), 0.5);
+    }
+
+    #[test]
+    fn driving_layer_leaves_headroom_for_vehicle_events() {
+        assert_eq!(vehicle_mix(0.4, 50.0, 0.0), 0.4);
+        assert_eq!(vehicle_mix(0.0, 50.0, 0.25), 0.25);
+        let combined = vehicle_mix(0.4, 50.0, 0.25);
+        assert!(combined > 0.4 && combined > 0.25 && combined < 1.0);
+        assert_eq!(vehicle_mix(0.9, 100.0, 0.9), 1.0);
+    }
+
+    #[test]
+    fn duration_and_aim_are_independent_of_event_strength() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_for_test();
+        assert_eq!(gunfire_duration(), 1.0);
+        assert_eq!(aim_strength(), 30.0);
+        set_strength(GUNFIRE_STRENGTH_KEY, 100.0);
+        assert_eq!(gunfire_duration(), 1.0);
+        set_strength(GUNFIRE_DURATION_KEY, 0.0);
+        assert_eq!(gunfire_duration(), 0.5);
+        set_strength(GUNFIRE_DURATION_KEY, 100.0);
+        assert_eq!(gunfire_duration(), 2.0);
+        set_strength(AIM_STRENGTH_KEY, 0.0);
+        assert_eq!(aim_strength(), 0.0);
+        reset_for_test();
+    }
+
+    #[test]
+    fn extra_strengths_load_independently_and_reset() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_for_test();
+        assert_eq!(strength_value(GUNFIRE_STRENGTH_KEY), Some(50.0));
+        assert_eq!(strength_value(VEHICLE_STRENGTH_KEY), Some(50.0));
+        assert_eq!(driving_strength(), 0.0);
+        sync(|key| match key {
+            GUNFIRE_STRENGTH_KEY => Some("85".into()),
+            VEHICLE_STRENGTH_KEY => Some("bad".into()),
+            DRIVING_STRENGTH_KEY => Some("35".into()),
+            _ => None,
+        });
+        assert_eq!(strength_value(GUNFIRE_STRENGTH_KEY), Some(85.0));
+        assert_eq!(strength_value(VEHICLE_STRENGTH_KEY), Some(50.0));
+        assert_eq!(driving_strength(), 35.0);
+        set_strength(VEHICLE_STRENGTH_KEY, 100.0);
+        assert_eq!(vehicle_trigger(0.4, 0.0), 0.8);
+        assert_eq!(strength_value(GUNFIRE_STRENGTH_KEY), Some(85.0));
+        reset_for_test();
+    }
+
+    #[test]
     fn live_switches_and_strengths_reach_the_game_and_vehicle_levels() {
         let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         reset_for_test();
@@ -278,12 +421,12 @@ mod tests {
         let got = game_levels([1.0; 4]);
         assert!((got[0] - 0.3).abs() < 1e-6 && (got[3] - 0.6).abs() < 1e-6, "{got:?}");
         assert!((haptics_scale() - 0.3).abs() < 1e-6);
-        assert!((vehicle_trigger(0.5) - 0.3).abs() < 1e-6);
+        assert!((vehicle_trigger(0.5, 0.0) - 0.3).abs() < 1e-6);
         set_on(Source::Game, false);
         assert!(!on(Source::Game) && on(Source::Braking));
         assert_eq!(game_levels([1.0; 4]), [0.0; 4]);
         assert_eq!(haptics_scale(), 0.0);
-        assert!((vehicle_trigger(0.5) - 0.3).abs() < 1e-6, "vehicle feedback is not the game's");
+        assert!((vehicle_trigger(0.5, 0.0) - 0.3).abs() < 1e-6, "vehicle feedback is not the game's");
         set_on(Source::Game, true);
         assert!(on(Source::Game));
         reset_for_test();

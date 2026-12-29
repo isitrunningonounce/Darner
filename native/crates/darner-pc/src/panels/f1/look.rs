@@ -440,6 +440,11 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                     "+vibration_crashes",
                     "+vibration_landings",
                     "+vibration_gunfire",
+                    "+vibration_gunfire_strength",
+                    "+vibration_gunfire_duration",
+                    "+vibration_aim_strength",
+                    "+vibration_vehicle_strength",
+                    "+vibration_driving_strength",
                 ],
             ),
             (PAD_BINDINGS, &[]),
@@ -2208,9 +2213,12 @@ fn set_to(s: &mut State, item: Item, to: usize) {
             }
         }
         Item::Start(i) => {
-            if super::extra::current(s, i) != to {
+            let o = &super::extra::STARTS[i];
+            if super::extra::current(s, i) != to
+                || super::extra::feedback_strength_value(o)
+                    .is_some_and(|now| o.values[to].0.parse::<f32>().ok() != Some(now))
+            {
                 super::extra::pick(s, i, to);
-                let o = &super::extra::STARTS[i];
                 super::picture::after_set(o.key, o.values[to].0);
             }
         }
@@ -3020,7 +3028,10 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 let n = super::extra::STARTS[i].values.len();
                 let now = super::extra::current(s, i);
                 let default = if super::extra::STARTS[i].key == "vehicle_auto_center"
-                    && mouse::profile() == mouse::Profile::Darner { 2 } else { 0 };
+                    && mouse::profile() == mouse::Profile::Darner { 2 }
+                    else if darner_input::vibration::strength_default(super::extra::STARTS[i].key).is_some() {
+                        super::extra::default_of(&super::extra::STARTS[i])
+                    } else { 0 };
                 let to = if act & RESET != 0 { default } else if back { (now + n - 1) % n } else { (now + 1) % n };
                 super::extra::pick(s, i, to);
                 let o = &super::extra::STARTS[i];
@@ -3551,7 +3562,13 @@ fn view(s: &State) -> View {
                     let off_on = o.values.len() == 2 && o.values.iter().all(|v| v.1.starts_with("menu.choice.o"));
                     Line::Row {
                         label: t(&format!("look.start.{}.label", o.key)).to_owned(),
-                        value: if o.key == "sensitivity" { format!("{:.2}", mouse::look_sensitivity()) } else { values[at].clone() },
+                        value: if o.key == "sensitivity" {
+                            format!("{:.2}", mouse::look_sensitivity())
+                        } else if let Some(percent) = super::extra::feedback_strength_value(o) {
+                            format!("{percent:.0}%")
+                        } else {
+                            values[at].clone()
+                        },
                         control: if off_on { Control::Switch(o.values[at].0 == "1") } else { Control::Choice },
                         values,
                         dim: fixed || waiting(s, i).is_some(),

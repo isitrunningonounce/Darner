@@ -14,7 +14,7 @@ static EFFECTS: Mutex<[Option<Trigger>; 2]> = Mutex::new([None; 2]);
 static APPLIED_AT: AtomicU64 = AtomicU64::new(0);
 static SEEN: AtomicBool = AtomicBool::new(false);
 static GRIP: AtomicU64 = AtomicU64::new(0);
-static SHOTS: LazyLock<Mutex<(gunfire::Shots, rumble::Source)>> = LazyLock::new(Default::default);
+static SHOTS: LazyLock<Mutex<(gunfire::Shots, rumble::Source, Option<u32>, bool)>> = LazyLock::new(Default::default);
 
 pub(crate) fn wanted() -> bool {
     super::enabled() && vibration::on(Source::Gunfire)
@@ -61,9 +61,37 @@ pub(crate) struct Kick {
 }
 
 pub(crate) fn kick(now: u64, vehicle: bool, pull_left: f32, pull: f32) -> Kick {
-    if vehicle || !wanted() || !vibration::on(Source::Game) {
+    let weapon = if !vehicle && wanted() && vibration::on(Source::Game) {
+        weapon::held(BASE.load(Ordering::Acquire))
+    } else {
+        None
+    };
+    kick_for_weapon(now, vehicle, pull_left, pull, weapon)
+}
+
+fn aim_level(pull: f32, percent: f32) -> f32 {
+    if pull > 0.18 { 0.32 * (percent / 100.0) * (0.8 + 0.2 * pull.clamp(0.0, 1.0)) } else { 0.0 }
+}
+
+fn kick_for_weapon(now: u64, vehicle: bool, pull_left: f32, pull: f32, held: Option<u32>) -> Kick {
+    let mut state = SHOTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let (shots, source, active, confirmed) = &mut *state;
+    let weapon = held.filter(|hash| weapon::can_fire(*hash));
+    if vehicle || !wanted() || !vibration::on(Source::Game) || weapon.is_none() {
+        if active.take().is_some() {
+            shots.clear_transient();
+            *source = Default::default();
+            *confirmed = false;
+        }
         return Kick::default();
     }
+    if *active != weapon {
+        shots.clear_transient();
+        *source = Default::default();
+        *active = weapon;
+        *confirmed = false;
+    }
+    let weapon = weapon.unwrap_or(0);
     let effects = {
         let held = *EFFECTS.lock().unwrap_or_else(PoisonError::into_inner);
         if now.saturating_sub(APPLIED_AT.load(Ordering::Acquire)) > HOLD_MS {
@@ -102,14 +130,11 @@ pub(crate) fn kick(now: u64, vehicle: bool, pull_left: f32, pull: f32) -> Kick {
         _ => (gunfire::Gun::None, 0, 0),
     };
     let base = BASE.load(Ordering::Acquire);
-    let weapon = if gun == gunfire::Gun::None || base == 0 {
-        0
-    } else {
-        weapon::held(base).unwrap_or(0)
-    };
+    *confirmed |= weapon::known_firearm(weapon) || gun != gunfire::Gun::None;
+    if !*confirmed {
+        return Kick::default();
+    }
     let level = f64::from(f32::from_bits(GRIP.load(Ordering::Relaxed) as u32));
-    let mut state = SHOTS.lock().unwrap_or_else(PoisonError::into_inner);
-    let (shots, source) = &mut *state;
     let fresh = if base == 0 {
         gunfire::Fresh::default()
     } else {
@@ -133,10 +158,11 @@ pub(crate) fn kick(now: u64, vehicle: bool, pull_left: f32, pull: f32) -> Kick {
             click: 0.5,
             auto: 1.0,
             recoil: 1.0,
+            duration: vibration::gunfire_duration(),
         },
     );
     Kick {
-        left: felt(effects[0], pull_left, now) as f32,
+        left: aim_level(pull_left, vibration::aim_strength()),
         right: shot as f32,
     }
 }
@@ -154,6 +180,24 @@ mod tests {
         vibration::reset_for_test();
     }
     #[test]
+    fn aim_is_continuous_for_a_firearm_and_stops_when_released_or_holstered() {
+        let _lock = vibration::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset();
+        vibration::set_on(Source::Gunfire, true);
+        let now = crate::impulse::now_ms();
+        let gun = Some(0x63701876);
+        assert!(kick_for_weapon(now, false, 1.0, 0.0, gun).left > 0.0);
+        assert!(kick_for_weapon(now + 1000, false, 1.0, 0.0, gun).left > 0.0);
+        assert_eq!(kick_for_weapon(now + 1010, false, 0.0, 0.0, gun).left, 0.0);
+        assert_eq!(kick_for_weapon(now + 1020, false, 1.0, 1.0, Some(0xa2719263)), Kick::default());
+        assert_eq!(kick_for_weapon(now + 1030, false, 1.0, 1.0, None), Kick::default());
+        assert_eq!(kick_for_weapon(now + 1040, false, 1.0, 1.0, Some(0x4969611c)), Kick::default());
+        vibration::set_strength(vibration::AIM_STRENGTH_KEY, 0.0);
+        assert_eq!(kick_for_weapon(now + 1050, false, 1.0, 0.0, gun).left, 0.0);
+        reset();
+    }
+
+    #[test]
     fn kick_leaves_out_the_titles_own_vibration_between_automatic_kicks() {
         let _lock = vibration::TEST_LOCK
             .lock()
@@ -170,8 +214,8 @@ mod tests {
                 frequency: 12,
             },
         );
-        assert!(kick(now, false, 0.0, 1.0).right > 0.0);
-        assert_eq!(kick(now + 80, false, 0.0, 1.0).right, 0.0);
+        assert!(kick_for_weapon(now, false, 0.0, 1.0, Some(0x63701876)).right > 0.0);
+        assert_eq!(kick_for_weapon(now + 80, false, 0.0, 1.0, Some(0x63701876)).right, 0.0);
         reset();
     }
     #[test]
@@ -200,7 +244,7 @@ mod tests {
             },
         );
         grip(0.8, 0.8);
-        assert_eq!(kick(now, true, 1.0, 1.0), Kick::default());
+        assert_eq!(kick_for_weapon(now, true, 1.0, 1.0, Some(0x63701876)), Kick::default());
         reset();
     }
 
@@ -222,7 +266,7 @@ mod tests {
             },
         );
         grip(0.75, 0.75);
-        let out = kick(now, false, 0.0, 1.0);
+        let out = kick_for_weapon(now, false, 0.0, 1.0, Some(0x63701876));
         assert!(out.right >= 0.75);
         reset();
     }

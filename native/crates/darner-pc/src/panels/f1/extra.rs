@@ -205,6 +205,41 @@ const VIBRATION_STRENGTHS: &[(&str, &str)] = &[
     ("0", "0%"),
 ];
 
+/// The added trigger feedback options use 10-percentage-point menu steps.
+const VIBRATION_FEEDBACK_STEPS: &[(&str, &str)] = &[
+    ("100", "100%"), ("90", "90%"), ("80", "80%"), ("70", "70%"), ("60", "60%"), ("50", "50%"), ("40", "40%"), ("30", "30%"), ("20", "20%"), ("10", "10%"), ("0", "0%"),
+];
+
+/// Preserve the exact saved percentage if it was set outside the menu.
+pub(super) fn feedback_strength_value(o: &Start) -> Option<f32> {
+    if o.values == VIBRATION_FEEDBACK_STEPS {
+        darner_input::vibration::strength_value(o.key)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn trigger_feedback_menu_uses_ten_percent_steps() {
+    for key in [
+        "vibration_gunfire_strength", "vibration_gunfire_duration", "vibration_aim_strength", "vibration_vehicle_strength", "vibration_driving_strength",
+    ] {
+        let row = STARTS.iter().find(|o| o.key == key).unwrap();
+        assert_eq!(row.values.len(), 11);
+        for (i, (value, label)) in row.values.iter().enumerate() {
+            let expected = 100 - i * 10;
+            assert_eq!(value.parse::<usize>().unwrap(), expected);
+            assert_eq!(*label, format!("{expected}%"));
+        }
+        assert_eq!(row.values[default_of(row)].0.parse::<f32>().unwrap(),
+            darner_input::vibration::strength_default(key).unwrap());
+    }
+    for key in ["vibration_strength", "trigger_vibration_strength"] {
+        assert_eq!(STARTS.iter().find(|o| o.key == key).unwrap().values.len(), 101);
+    }
+}
+
 /// The step keys' steps: 5 % (the default) first.
 const STRENGTH_STEPS: &[(&str, &str)] = &[("5", "5%"), ("1", "1%"), ("2", "2%"), ("10", "10%"), ("20", "20%"), ("25", "25%")];
 
@@ -280,6 +315,11 @@ pub(super) const STARTS: &[Start] = &[
     // switches of what makes the pads vibrate (`gameinput::vibration`).
     Start { key: "vibration_strength", store: Store::Controls, values: VIBRATION_STRENGTHS, first: None },
     Start { key: "trigger_vibration_strength", store: Store::Controls, values: VIBRATION_STRENGTHS, first: None },
+    Start { key: "vibration_gunfire_strength", store: Store::Controls, values: VIBRATION_FEEDBACK_STEPS, first: None },
+    Start { key: "vibration_gunfire_duration", store: Store::Controls, values: VIBRATION_FEEDBACK_STEPS, first: None },
+    Start { key: "vibration_aim_strength", store: Store::Controls, values: VIBRATION_FEEDBACK_STEPS, first: None },
+    Start { key: "vibration_vehicle_strength", store: Store::Controls, values: VIBRATION_FEEDBACK_STEPS, first: None },
+    Start { key: "vibration_driving_strength", store: Store::Controls, values: VIBRATION_FEEDBACK_STEPS, first: None },
     Start { key: "vibration_game", store: Store::Controls, values: ON_OFF, first: None },
     Start { key: "vibration_braking", store: Store::Controls, values: ON_OFF, first: None },
     Start { key: "vibration_traction", store: Store::Controls, values: ON_OFF, first: None },
@@ -1011,9 +1051,27 @@ fn vibration_now(o: &Start, key: &str) -> usize {
     use crate::panels::f1::base::modules::gameinput::vibration;
     let _ = mouse::look_sensitivity(); // reads controls.ini the first time
     match vibration::source_of(key) {
-        Some(source) => usize::from(!vibration::on(source)),
-        None if key == vibration::TRIGGER_KEY => nearest(o, vibration::trigger_strength()),
-        None => nearest(o, vibration::strength()),
+        Some(source) => vibration_switch_index(o.values, vibration::on(source)),
+        None => nearest(o, vibration::strength_value(key).unwrap_or_else(vibration::strength)),
+    }
+}
+
+/// Look up the value rather than assuming that every switch is ordered On, Off.
+fn vibration_switch_index(values: &[(&str, &str)], on: bool) -> usize {
+    let value = if on { "1" } else { "0" };
+    values.iter().position(|(v, _)| *v == value).unwrap_or(0)
+}
+
+#[cfg(test)]
+#[test]
+fn vibration_switch_indices_follow_the_row_order() {
+    for (choices, off, on) in [(OFF_ON, 0, 1), (ON_OFF, 1, 0)] {
+        assert_eq!(vibration_switch_index(choices, false), off);
+        assert_eq!(vibration_switch_index(choices, true), on);
+        let next = (vibration_switch_index(choices, false) + 1) % choices.len();
+        assert_eq!(choices[next].0, "1");
+        let next = (vibration_switch_index(choices, true) + 1) % choices.len();
+        assert_eq!(choices[next].0, "0");
     }
 }
 
@@ -1031,8 +1089,14 @@ fn nearest(o: &Start, now: f32) -> usize {
 
 /// The value an option has when the file has none: the first, but for the panels' size, whose
 /// default (100 %) is in the middle so that smaller sizes come before it.
-fn default_of(o: &Start) -> usize {
-    if o.key == "panel_scale" { o.values.iter().position(|(v, _)| *v == "100").unwrap_or(0) } else { 0 }
+pub(super) fn default_of(o: &Start) -> usize {
+    if let Some(default) = darner_input::vibration::strength_default(o.key) {
+        nearest(o, default)
+    } else if o.key == "panel_scale" {
+        o.values.iter().position(|(v, _)| *v == "100").unwrap_or(0)
+    } else {
+        0
+    }
 }
 
 /// Whether what goes first (the environment, the command line) fixes the option.

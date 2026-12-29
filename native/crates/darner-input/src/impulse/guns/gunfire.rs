@@ -96,6 +96,7 @@ pub struct Gains {
     pub click: f64,
     pub auto: f64,
     pub recoil: f64,
+    pub duration: f64,
 }
 
 #[derive(Debug, Default)]
@@ -104,6 +105,7 @@ pub struct Shots {
     armed: Option<u64>,
     automatic: Option<u64>,
     recoil: Option<u64>,
+    recoil_tail: Option<(u64, f64)>,
     past_break: bool,
     click: Option<(u64, f64)>,
     auto: Option<Auto>,
@@ -195,7 +197,19 @@ fn within(at: Option<u64>, now: u64, ms: u64) -> bool {
     at.is_some_and(|at| now.saturating_sub(at) <= ms)
 }
 
+/// Scale the stock automatic kick without merging neighbouring kicks.
+fn kick_duration(apart: f64, stretch: f64, duration: f64) -> u64 {
+    let stock = (SECOND_KICK_MS * stretch).min((apart * SHARE).max(SECOND_KICK_MS));
+    let ceiling = stock.max(apart * 0.85);
+    (stock * duration).clamp(20.0, ceiling.max(20.0)) as u64
+}
+
 impl Shots {
+    pub(super) fn clear_transient(&mut self) {
+        let guns = std::mem::take(&mut self.guns);
+        *self = Self { guns, ..Self::default() };
+    }
+
     pub fn update(&mut self, i: &Input, g: &Gains) -> (f64, bool) {
         if i.pull > PULLED {
             self.pulled = Some(i.ms);
@@ -219,11 +233,26 @@ impl Shots {
         if started {
             self.recoil = Some(i.ms);
         }
-        let recoil = if self.recoil.is_some() {
+        // At 50% retain the existing grip-following recoil exactly. Shorter settings
+        // cap its per-shot window; longer settings add a short decaying tail.
+        let limit = if g.duration < 1.0 { (FOLLOW_MS as f64 * g.duration.powi(5)) as u64 } else { FOLLOW_MS };
+        let recoil = if self.recoil.is_some_and(|at| i.ms.saturating_sub(at) <= limit) {
             i.grip * g.foot
         } else {
             0.0
         };
+        if automatic || g.duration <= 1.0 || started {
+            self.recoil_tail = None;
+        }
+        if g.duration > 1.0 && recoil > 0.0 && !automatic {
+            self.recoil_tail = Some((i.ms, recoil));
+        }
+        let tail_ms = (60.0 * (g.duration - 1.0).max(0.0)) as u64;
+        let tail = self.recoil_tail.map_or(0.0, |(at, level)| {
+            if tail_ms == 0 || i.ms.saturating_sub(at) >= tail_ms { 0.0 }
+            else { level * (1.0 - i.ms.saturating_sub(at) as f64 / tail_ms as f64) }
+        });
+        let recoil = recoil.max(tail);
         let (kick, kicked) = self.kick(i, g, automatic);
         (recoil.max(kick).max(self.click(i, g)), started || kicked)
     }
@@ -390,8 +419,7 @@ impl Shots {
                 let apart = a.period * shots;
                 let (level, stretch) = drive(a.strength, shots, SECOND_KICK_MS, g.recoil);
                 a.level = g.auto * level;
-                a.length =
-                    (SECOND_KICK_MS * stretch).min((apart * SHARE).max(SECOND_KICK_MS)) as u64;
+                a.length = kick_duration(apart, stretch, g.duration);
             }
         }
         let level = match a.played {
@@ -423,5 +451,36 @@ impl Shots {
             Some((at, firm)) if i.ms.saturating_sub(at) < CLICK_MS => firm * g.click,
             _ => 0.0,
         }
+    }
+}
+
+
+#[cfg(test)]
+mod duration_tests {
+    use super::*;
+
+    #[test]
+    fn automatic_duration_preserves_stock_and_has_a_cadence_limit() {
+        assert_eq!(kick_duration(150.0, 1.0, 1.0), 60);
+        assert_eq!(kick_duration(150.0, 1.0, 0.5), 30);
+        assert_eq!(kick_duration(150.0, 1.0, 2.0), 120);
+        assert!(kick_duration(100.0, 1.8, 2.0) < 100);
+    }
+
+    #[test]
+    fn a_longer_single_shot_has_a_tail_but_stock_does_not() {
+        let mut stock = Shots::default();
+        let mut longer = Shots::default();
+        let mut gains = Gains { foot: 1.0, click: 0.0, auto: 1.0, recoil: 1.0, duration: 1.0 };
+        let input = Input { ms: 100, pull: 0.8, grip: 0.75, gun: Gun::Weapon { start: 2, end: 3, strength: 2 }, ..Input::default() };
+        assert!(stock.update(&input, &gains).0 > 0.0);
+        gains.duration = 2.0;
+        assert!(longer.update(&input, &gains).0 > 0.0);
+        let quiet = Input { ms: 120, grip: 0.0, ..input };
+        assert!(longer.update(&quiet, &gains).0 > 0.0);
+        gains.duration = 1.0;
+        assert_eq!(stock.update(&quiet, &gains).0, 0.0);
+        gains.duration = 2.0;
+        assert_eq!(longer.update(&Input { ms: 200, ..quiet }, &gains).0, 0.0);
     }
 }
