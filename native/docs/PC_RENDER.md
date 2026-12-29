@@ -365,6 +365,10 @@ their slots show the new one from then on, so whoever still reads it finds the s
 of it, it lies on the card again at that frame's end, and it stays there twice as long each time. The log's line of the textures says how many lie beside the
 card, how many went and came back, and how many were written too late: by a list that still had the one before, whose bytes are lost. That was never seen.
 
+That is done only while everything runs on the graphics queue (`engine::threads::one_queue`), so with the added recording threads and async compute off. Where async compute
+runs on a queue of its own, with the title's own five threads (`DARNER_SUBRENDER_WORKERS=5`) or with `DARNER_PARALLEL_COMPUTE=1`, no picture is moved: a list of the graphics queue
+fills the new place, the views show it at once, and what runs on a compute queue would not wait for it. What leaves a full card is Windows' choice alone there.
+
 ### Steady indirect light
 
 One of the renewed programs the player can turn on: `steady_light` (F1 > Lighting, "Steady indirect light", off by default, at the next start; on NVIDIA's cards under Windows alone). It is the temporal
