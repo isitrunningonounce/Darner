@@ -174,6 +174,18 @@ pub(crate) fn is_missing() -> bool {
     !by_streamline && missing(&stands(), REFUSED.load(Relaxed))
 }
 
+/// What ends the reason where a new start is all that is missing.
+const NEXT_START: &str = "'s counts from the next start on";
+
+/// The pictures the player asks for come with the next start.
+pub(crate) fn waits_for_start() -> bool {
+    waits(&stands())
+}
+
+fn waits((asked, _, wanted): &(u32, Generator, Result<u32, String>)) -> bool {
+    *asked > 0 && wanted.as_ref().is_err_and(|why| why.ends_with(NEXT_START))
+}
+
 fn missing((asked, _, wanted): &(u32, Generator, Result<u32, String>), refused: bool) -> bool {
     *asked > 0 && wanted.as_ref().map_or(true, |&made| made > 0 && refused)
 }
@@ -201,8 +213,8 @@ pub(super) fn stands() -> (u32, Generator, Result<u32, String>) {
     let each = if who == Generator::Dlss { forced(count) } else { count };
     let wanted = match allowed(each, who, number, &answers) {
         // (The window is Streamline's until the game ends.)
-        Ok(1..) if streamline && who != Generator::Dlss => Err(format!("{who}'s counts from the next start on")),
         Ok(1..) if super::upscaler::is_own() => Err(OWN.into()),
+        Ok(1..) if streamline && who != Generator::Dlss => Err(format!("{who}{NEXT_START}")),
         Ok(1..) if NOT_IN_CUTSCENES.load(Relaxed) && crate::trainer::cutscene_plays() => Ok(0),
         wanted => wanted,
     };

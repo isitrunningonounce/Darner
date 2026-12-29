@@ -137,6 +137,13 @@ fn the_menu_says_what_is_made_or_why_not() {
         let stands: (u32, Generator, Result<u32, String>) = (asked, Generator::Fsr, wanted);
         assert_eq!(missing(&stands, refused), told(&stands, refused, false).starts_with("No frame generation"), "{stands:?} {refused}");
     }
+    // Where only a new start is missing, the tag says that instead.
+    let next = || Err(format!("{}{NEXT_START}", Generator::Xess));
+    assert_eq!(said(1, Generator::Xess, next(), false), "No frame generation: XeSS's counts from the next start on");
+    for (asked, wanted, is) in [(1, next(), true), (0, next(), false), (1, Err("XeSS: no library".into()), false), (1, Err(OWN.into()), false), (1, Ok(1), false)] {
+        let stands: (u32, Generator, Result<u32, String>) = (asked, Generator::Xess, wanted);
+        assert_eq!(waits(&stands), is, "{stands:?}");
+    }
 }
 
 const SAID: Said =
