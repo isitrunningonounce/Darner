@@ -317,3 +317,24 @@ fn textures_are_made_smaller_from_a_full_card_until_there_is_room() {
     assert!(!shrinks(false, mib(8800, 9147)), "close to it is not over it");
     assert!(!shrinks(true, mib(8600, 9147)) && !shrinks(true, None));
 }
+
+#[test]
+fn impossible_request_with_free_room_is_counted() {
+    let mut p = pool(64 * MB, 64 * MB);
+    let mut small = Asks::new(&[16 * MB], &[]);
+    assert!(p.hand_out(small.list()));
+    // Larger than the 48 MiB that are free.
+    let mut huge = Asks::new(&[52 * MB], &[]);
+    assert!(!p.hand_out(huge.list()));
+    assert!(!p.hand_out(huge.list()));
+    assert_eq!(p.counts.over_budget, 2);
+    assert_eq!(p.counts.impossible_repeats, 2);
+    // A pool that is nearly full refuses as it always did: that is no such request.
+    let mut more = Asks::new(&[32 * MB], &[]);
+    assert!(p.hand_out(more.list()));
+    let mut usual = Asks::new(&[20 * MB], &[]);
+    assert!(!p.hand_out(usual.list()));
+    assert_eq!(p.counts.impossible_repeats, 2);
+    p.give_back(more.list());
+    p.give_back(small.list());
+}
