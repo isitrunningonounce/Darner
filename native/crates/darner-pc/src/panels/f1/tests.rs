@@ -298,6 +298,30 @@ fn the_mouse_reaches_the_lines_of_a_list(output: [u32; 2]) {
     assert_eq!(picked(), None);
 }
 
+fn the_mouse_finds_the_way_back_from_a_trainer_page(output: [u32; 2]) {
+    use overlay::dmenu::{Hit, hit_at};
+    let rows = || look::page_rows(state().as_ref().unwrap());
+    let click = |hit| look::click(state().as_mut().unwrap(), hit);
+    let before = look::page_now(state().as_ref().unwrap());
+    let tab = look::tab_of(state().as_ref().unwrap(), "look.tab.trainer").expect("the trainer's tab");
+    click(Hit::Tab(tab));
+    let cards = rows().0;
+    let back = i18n::text("look.list.back");
+    assert!(!cards.iter().any(|name| name == back), "the cards are the first page");
+    // A section opens on its first option; the way back is over it.
+    look::act_on(state().as_mut().unwrap(), CONFIRM);
+    assert_eq!(trainer::page(), Some(0));
+    let (names, picked) = rows();
+    assert_eq!((names[0].as_str(), picked), (back, 1));
+    // The row is in the picture, under the section's heading, and a click on it leaves the page.
+    let pane = overlay::painted((output[0], output[1])).unwrap();
+    let points = (0..pane.size[1]).step_by(6).flat_map(|y| (0..pane.size[0]).step_by(40).map(move |x| (x, y)));
+    let mut hits = points.map(|(x, y)| (pane.at[0] + x, pane.at[1] + y)).filter_map(hit_at);
+    click(hits.find(|hit| matches!(hit, Hit::Row { row: 1, .. })).expect("the way back is in the picture"));
+    assert_eq!((trainer::page(), rows()), (None, (cards, 0)));
+    click(Hit::Tab(before));
+}
+
 /// (The menu and its settings are there once in a program, so all of it is one test.)
 #[test]
 fn the_menu_opens_changes_what_it_shows_and_closes() {
@@ -334,6 +358,7 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     words_of_an_input_method_reach_the_search(&mut panels);
     the_search_leads_to_the_benchmark(&mut panels);
     the_mouse_reaches_the_lines_of_a_list(output);
+    the_mouse_finds_the_way_back_from_a_trainer_page(output);
     let mut key = |vk, down| panels.turn(Some(crate::panels::Event::Key { vk, down }), std::time::Instant::now());
     let page = || look::page_now(state().as_ref().unwrap());
     let before = page();

@@ -92,7 +92,7 @@ pub(in crate::panels::f1) fn not_ready(s: &State, item: Item) -> Option<&'static
         Item::Heap | Item::AutoDetect => true,
         Item::Close | Item::SaveQuit | Item::SaveNow | Item::TrainerFold(_) | Item::TrainerTempt => true,
         // (Why it cannot act on this program, if it cannot, is the trainer's own note.)
-        Item::Trainer(_) | Item::TrainerVehicle(_) => true,
+        Item::Up | Item::Trainer(_) | Item::TrainerVehicle(_) => true,
     };
     (!ready).then_some(LATER)
 }

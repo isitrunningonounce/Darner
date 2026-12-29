@@ -148,6 +148,8 @@ fn note_recent(item: Item) {
 /// A row of a tab: an option (an index into the state's) or the menu's style.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Item {
+    /// The first row of a page inside a tab: to the page it was opened from. (For the mouse; Esc and the pad's B do the same.)
+    Up,
     Opt(usize),
     Console,
     See,
@@ -516,6 +518,17 @@ fn trainer_rows() -> Vec<Item> {
             .collect(),
         Some(k) => super::trainer::fold_items(k).into_iter().map(Item::Trainer).collect(),
     }
+}
+
+/// The rows of a page inside a tab, the way back before them. The search does not find it.
+fn headed(s: &State, inside: bool, rows: Vec<Item>) -> Vec<Item> {
+    let up = (inside && s.menu.look.search.is_none()).then_some(Item::Up);
+    up.into_iter().chain(rows).collect()
+}
+
+/// The first row of the Online page that is open but the way back.
+fn first_online_row() -> usize {
+    usize::from(online::parent(online::page()).is_some())
 }
 
 /// How many of the Trainer tab's rows are cards (the cards page; none on a section's).
@@ -1150,11 +1163,11 @@ fn tabs(s: &State) -> Vec<Tab> {
     // Don't tempt me: no Trainer tab.
     if !crate::panels::f1::base::trainer::locked() {
         let title = super::trainer::page().map_or(TRAINER_OPTIONS, super::trainer::section_key);
-        tabs.insert(after_controls, Tab { name: TRAINER, sections: vec![Section { title, items: trainer_rows() }] });
+        tabs.insert(after_controls, Tab { name: TRAINER, sections: vec![Section { title, items: headed(s, super::trainer::page().is_some(), trainer_rows()) }] });
     }
     // Online, a tab of its own after the Trainer's (`super::online`).
     let after_trainer = tabs.iter().position(|t| t.name == TRAINER).or_else(|| tabs.iter().position(|t| t.name == "look.tab.controls")).map_or(tabs.len(), |i| i + 1);
-    tabs.insert(after_trainer, Tab { name: ONLINE, sections: vec![Section { title: online::section(online::page()), items: online::rows(&s.path).into_iter().map(Item::Online).collect() }] });
+    tabs.insert(after_trainer, Tab { name: ONLINE, sections: vec![Section { title: online::section(online::page()), items: headed(s, online::parent(online::page()).is_some(), online::rows(&s.path).into_iter().map(Item::Online).collect()) }] });
     fill_bindings(&mut tabs, mouse::profile());
     fill_pad_bindings(&mut tabs);
     // Controls was a mile long: Input mode Controller leaves out the keyboard's and mouse's
@@ -1370,6 +1383,19 @@ pub(super) fn searched(s: &State) -> Option<String> {
     s.menu.look.search.clone()
 }
 
+/// The names of the rows of the page that is shown, and which one is picked.
+#[cfg(test)]
+pub(super) fn page_rows(s: &State) -> (Vec<String>, usize) {
+    let tab = s.menu.look.tab;
+    (rows(&tabs(s)[tab]).into_iter().map(|item| label_of(s, item)).collect(), s.menu.look.row.get(tab).copied().unwrap_or(0))
+}
+
+/// Which tab has this name.
+#[cfg(test)]
+pub(super) fn tab_of(s: &State, name: &str) -> Option<usize> {
+    tabs(s).iter().position(|tab| tab.name == name)
+}
+
 /// The names of the rows the search has found.
 #[cfg(test)]
 pub(super) fn found(s: &State) -> Vec<String> {
@@ -1416,6 +1442,7 @@ fn label_of(s: &State, item: Item) -> String {
         Item::TrainerFold(k) => super::trainer::fold_label(k),
         Item::TrainerVehicle(c) => super::trainer::class_label(c),
         Item::TrainerTempt => t("trainer.tempt.label").to_owned(),
+        Item::Up => t("look.list.back").to_owned(),
         Item::Heap => t("look.heap.label").to_owned(),
         Item::See => t("look.see.label").to_owned(),
         Item::Console => t("look.console.label").to_owned(),
@@ -2229,6 +2256,7 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         | Item::Bind(_)
         | Item::TrainerFold(_)
         | Item::TrainerTempt
+        | Item::Up
         | Item::ResetControls => {}
     }
 }
@@ -2510,7 +2538,7 @@ fn click_inner(s: &mut State, hit: dmenu::Hit) {
             }
             // A trainer section's card, Don't tempt me, a trainer action and a vehicle or a
             // weather (but their back arrow): as Enter.
-            if matches!(list.get(item), Some(Item::TrainerFold(_) | Item::TrainerTempt))
+            if matches!(list.get(item), Some(Item::TrainerFold(_) | Item::TrainerTempt | Item::Up))
                 || (!back && matches!(list.get(item), Some(Item::TrainerVehicle(_))))
                 || matches!(list.get(item), Some(&Item::Trainer(i))
                     if !super::trainer::is_toggle(i) && !(back && crate::panels::f1::base::trainer::is_list(i)))
@@ -2621,7 +2649,7 @@ fn client_to_output((cx, cy): (i32, i32), (cw, ch): (i32, i32), (width, height):
 fn page_up(s: &mut State, tab: usize, name: &str) -> bool {
     let row = if name == ONLINE && let Some(up) = online::parent(online::page()) {
         online::set_page(up);
-        0
+        first_online_row()
     } else if name == TRAINER && let Some(k) = super::trainer::page() {
         // (On its card.)
         super::trainer::set_page(None);
@@ -2916,7 +2944,8 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                         return;
                     }
                     super::trainer::set_page(Some(k));
-                    s.menu.look.row[tab] = 0;
+                    // (On its first option, not on the way back.)
+                    s.menu.look.row[tab] = 1;
                 }
             }
             // Left and right pick a vehicle, Enter spawns it.
@@ -2928,6 +2957,11 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                     let n = all.len().max(1);
                     let to = if act & RESET != 0 { 0 } else if back { (at + n - 1) % n } else { (at + 1) % n };
                     super::trainer::pick_vehicle(c, to);
+                }
+            }
+            Some(Item::Up) => {
+                if act & CONFIRM != 0 {
+                    page_up(s, tab, tabs[tab].name);
                 }
             }
             Some(Item::TrainerTempt) => {
@@ -2945,7 +2979,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                         online::Done::Quiet => {}
                     }
                     if online::page() != page {
-                        s.menu.look.row[tab] = 0;
+                        s.menu.look.row[tab] = first_online_row();
                         s.menu.look.top = None;
                     }
                 }
@@ -3459,6 +3493,7 @@ fn view(s: &State) -> View {
                         pending: false,
                     }
                 }
+                Item::Up => Line::Row { label: t("look.list.back").to_owned(), value: String::new(), values: vec![String::new()], control: Control::Choice, dim: false, pending: false },
                 Item::TrainerTempt => Line::Row {
                     label: t("trainer.tempt.label").to_owned(),
                     value: t("menu.choice.off").to_owned(),
@@ -3755,6 +3790,7 @@ fn view(s: &State) -> View {
             notes.insert(0, t(how).to_owned());
             (super::trainer::class_label(c), t(about).to_owned(), Vec::new(), notes)
         }
+        Some(Item::Up) => (t("look.list.back").to_owned(), String::new(), Vec::new(), Vec::new()),
         Some(Item::TrainerTempt) => (t("trainer.tempt.label").to_owned(), t("trainer.tempt.about").to_owned(), Vec::new(), Vec::new()),
         Some(&Item::Online(r)) => {
             let (about, chat) = online::about(r);
