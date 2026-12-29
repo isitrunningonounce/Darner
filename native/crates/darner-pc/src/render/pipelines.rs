@@ -272,6 +272,13 @@ impl Made {
         true
     }
 
+    /// The pipeline state if it has already been bound once (safe for off-thread `SetPipelineState`).
+    #[inline]
+    pub(super) fn ready_for_offload(&self) -> Option<&ID3D12PipelineState> {
+        let s = self.there()?;
+        s.used.get().is_some().then_some(&s.state)
+    }
+
     /// Does `f`, and meanwhile [`being_set`] knows that this thread sets this one.
     fn while_set(&self, f: impl FnOnce()) {
         BEING_SET.set(self);

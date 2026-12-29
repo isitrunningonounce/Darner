@@ -129,6 +129,12 @@ impl Targets {
         })
     }
 
+    /// Whether [`Self::room`] would wrap either descriptor heap and overwrite earlier slots.
+    #[inline]
+    pub(crate) fn would_wrap(&self) -> bool {
+        self.colour.next + 8 > self.colour.count || self.depth.next + 8 > self.depth.count
+    }
+
     /// Makes sure that the targets of one draw find slots without going round: what was bound before may be written over.
     pub(crate) fn room(&mut self) {
         for (heap, known) in [&mut self.colour, &mut self.depth].into_iter().zip(&mut self.known) {

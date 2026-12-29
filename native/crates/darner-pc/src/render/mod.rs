@@ -120,6 +120,7 @@ pub(crate) mod read_back;
 pub(crate) mod recorder;
 mod rectangles;
 pub(crate) mod reflex;
+pub(crate) mod offload;
 pub(crate) mod records;
 pub(crate) mod renewed;
 pub(crate) mod resources;
