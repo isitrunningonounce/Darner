@@ -233,6 +233,41 @@ fn memory_waits_a_while_for_the_next() {
 }
 
 #[test]
+fn what_came_back_last_goes_last() {
+    let mut kept = Kept::new(8, 2);
+    let mut gone = Vec::new();
+    kept.give(0, 1, |page, pages| gone.push((page, pages)));
+    kept.give(1, 1, |page, pages| gone.push((page, pages)));
+    // The first one is used again and comes back: now the other has waited longer.
+    assert!(kept.take(0, 1));
+    kept.give(0, 1, |page, pages| gone.push((page, pages)));
+    assert!(gone.is_empty());
+    kept.give(2, 1, |page, pages| gone.push((page, pages)));
+    assert_eq!(gone, [(1, 1)]);
+    // Of a block only what has not been used since goes with its turn.
+    let mut kept = Kept::new(8, 4);
+    let mut gone = Vec::new();
+    kept.give(0, 4, |page, pages| gone.push((page, pages)));
+    assert!(kept.take(1, 1));
+    kept.give(1, 1, |page, pages| gone.push((page, pages)));
+    kept.give(4, 3, |page, pages| gone.push((page, pages)));
+    assert_eq!(gone, [(0, 1), (2, 2)]);
+    assert_eq!((kept.pages, kept.has(1)), (4, true));
+}
+
+#[test]
+fn what_is_used_again_and_again_does_not_pile_up() {
+    let mut kept = Kept::new(64, 32);
+    kept.give(40, 1, |_, _| panic!("there is room"));
+    for i in 0..100_000 {
+        kept.give(i % 8, 1, |_, _| panic!("there is room"));
+        assert!(kept.take(i % 8, 1));
+    }
+    assert!(kept.order.len() <= 2 * OVER as usize, "{}", kept.order.len());
+    assert!(kept.pages == 1 && kept.has(40) && kept.order.iter().any(|&(page, ..)| page == 40));
+}
+
+#[test]
 fn runs_of_slots() {
     assert_eq!([0, 0xFFFF, 0b1111_0000_0011_1111, 0x7FFF, 0x5555].map(longest_run), [16, 0, 6, 1, 1]);
     assert_eq!((first_run(0b1011, 1), first_run(0b1011, 2), first_run(0, 16), first_run(1, 16)), (Some(2), Some(4), Some(0), None));
