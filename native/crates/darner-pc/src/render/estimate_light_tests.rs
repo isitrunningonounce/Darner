@@ -638,3 +638,82 @@ fn light_stays_where_it_is_while_the_player_walks() {
     assert!(places > 200 && wander[0] < 0.065 && jumps[0] < 0.03, "dark patches go along with the player");
     assert!(bench.gpu.complaints().is_empty(), "{:?}", bench.gpu.complaints());
 }
+
+/// Outside: the ground, a beam on a pillar thirty metres off, and the sky behind. How far, which way it faces, and its light.
+fn outside(from: V3, way: V3) -> (f32, V3, V3) {
+    let mut best = (1000.0, way.map(|v| -v), [0.6, 0.7, 0.9]);
+    if way[2] < -1e-6 && from[2] / -way[2] < best.0 {
+        best = (from[2] / -way[2], [0.0, 0.0, 1.0], [0.25, 0.24, 0.22]);
+    }
+    for [low, high] in [[[-60.0, 30.0, 8.0], [60.0, 33.0, 10.0]], [[4.0, 30.0, 0.0], [6.0, 33.0, 8.0]]] {
+        let (mut near, mut far, mut side) = (f32::NEG_INFINITY, f32::INFINITY, 0);
+        for i in 0..3 {
+            let over = if way[i].abs() > 1e-6 { way[i] } else { 1e-6 };
+            let ends = [(low[i] - from[i]) / over, (high[i] - from[i]) / over];
+            if ends[0].min(ends[1]) > near {
+                (near, side) = (ends[0].min(ends[1]), i);
+            }
+            far = far.min(ends[0].max(ends[1]));
+        }
+        if near > 1e-3 && near < far && near < best.0 {
+            let mut n = [0.0; 3];
+            n[side] = -way[side].signum();
+            best = (near, n, [0.06, 0.06, 0.07]);
+        }
+    }
+    best
+}
+
+/// The camera stands still, and the picture moves by less than a texel, as every frame does for the upscaler: what a probe finds may not jump because
+/// the edge of a beam before the sky is on one side of a texel's middle in one frame and on the other in the next.
+#[test]
+fn a_beam_before_the_sky_keeps_its_light() {
+    let Some(bench) = Bench::new() else { return };
+    let view = looks([0.0, 0.0, 1.7], 0.0, -8.0);
+    let ([right, up, back], eye) = (view.axes(), view.eye());
+    let halton = |mut i: usize, base: usize| {
+        let (mut f, mut r) = (1.0, 0.0);
+        while i > 0 {
+            f /= base as f32;
+            r += f * (i % base) as f32;
+            i /= base;
+        }
+        r - 0.5
+    };
+    let shaken = |by: [f32; 2]| -> Vec<Point> {
+        let texel = |i: u32| {
+            let ndc = [((i % W) as f32 + 0.5 + by[0]) / W as f32 * 2.0 - 1.0, 1.0 - ((i / W) as f32 + 0.5 + by[1]) / H as f32 * 2.0];
+            let way = unit(std::array::from_fn(|i| ndc[0] * HALF[0] * right[i] + ndc[1] * HALF[1] * up[i] - back[i]));
+            let (t, n, light) = outside(eye, way);
+            Point { p: along(eye, way, t), n, facing: n, way, light, ball: false, z: -t * dot(way, back) }
+        };
+        (0..W * H).map(texel).collect()
+    };
+    let still = shaken([0.0; 2]);
+    // Probes on the beam, the pillar and the ground: always the same rays.
+    let texels: Vec<[u32; 2]> = (0..PROBES[0] * PROBES[1]).map(|i| [(i % PROBES[0]) * 16 + 7, (i / PROBES[0]) * 16 + 7]).filter(|t| still[(t[1] * W + t[0]) as usize].z < 100.0).collect();
+    let run = |shakes: bool| {
+        let mut seen: Vec<Vec<f32>> = vec![Vec::new(); texels.len()];
+        for i in 0..72 {
+            let points = shaken(if shakes { [halton(i % 8 + 1, 2), halton(i % 8 + 1, 3)] } else { [0.0; 2] });
+            bench.frames(&view, &points, 1, true);
+            if i < 40 {
+                continue;
+            }
+            for (k, rays) in bench.answers_at(&view, &still, &texels).chunks_exact(RAYS_EACH as usize).enumerate() {
+                let light = rays.iter().filter(|r| r.2).map(|r| luminance(unpacked(r.3))).sum::<f32>();
+                seen[k].push(light.max(1e-4).ln());
+            }
+        }
+        let mut jumps: Vec<f32> = seen.iter().map(|s| s.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)).collect();
+        jumps.sort_by(f32::total_cmp);
+        [jumps[jumps.len() / 2], jumps[jumps.len() * 95 / 100], jumps[jumps.len() - 1]]
+    };
+    let (calm, shaking) = (run(false), run(true));
+    println!("{} probes, the greatest jump of each from one frame to the next [middle, worst twentieth, worst]: still {calm:.4?}, shaken {shaking:.4?}", texels.len());
+    // A few probes are never quite still, not even where nothing moves (0.05 for the worst twentieth after 200 frames, too): the shaken picture is
+    // measured against the still one. Before the edge was held it was 0.16 in the middle and 1.42 for the worst twentieth.
+    assert!(calm[1] < 0.1, "it jumps in a picture that does not change: {calm:.4?}");
+    assert!(shaking[0] < 0.05 && shaking[1] < calm[1] + 0.05, "a beam before the sky flickers: {shaking:.4?}, still {calm:.4?}");
+    assert!(bench.gpu.complaints().is_empty(), "{:?}", bench.gpu.complaints());
+}
