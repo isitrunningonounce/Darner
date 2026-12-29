@@ -23,10 +23,11 @@
 //! And one the player can turn on (`steady_light`, off by default, at the next start, on NVIDIA's cards under Windows alone; [`ask`]):
 //! * the temporal resolve of the indirect light, with the steady and hold rules that keep it from flickering in the dark while the view rests
 //!   (`shaders/replace/gi_steady.hlsli`, after Beer; GPL-3.0-or-later). Off, the pack's own program runs.
+//! For tests the same program evens out new light in its first frame alone, as in v2026.12.27.01 (`DARNER_LIGHT_EARLY=0`, [`FIRST`]).
 //!
 //! They are made with `dxc -T cs_6_6 -E main -HV 2021 -O3 -Qstrip_reflect -Qstrip_debug -DDARNER_VIEW_HEAP_SIZE=1000000u -I shaders/replace`
 //! from `shaders/replace/<hash>.compute.hlsl`, those with `.tabled` with `-DDARNER_PACK_TABLES` too, as `crates/darner-pack/build.rs` makes them.
-//! The resolve's two have `-DDARNER_STEADY` as well.
+//! The resolve's two have `-DDARNER_STEADY` as well, and those of `.first` `-DDARNER_LIGHT_EARLY=1` in its place.
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::OnceLock;
 
@@ -60,6 +61,21 @@ static RENEWED: [(u64, &[&[u8]]); 10] = [
     (0xc078_2359_1d4c_66c0, &[include_bytes!("../../shaders/programs/c07823591d4c66c0.tabled.dxil"), include_bytes!("../../shaders/programs/c07823591d4c66c0.dxil")]),
     (0xf0c9_1b4d_2578_f5bf, &[include_bytes!("../../shaders/programs/f0c91b4d2578f5bf.tabled.dxil"), include_bytes!("../../shaders/programs/f0c91b4d2578f5bf.dxil")]),
 ];
+
+/// [`RESOLVE`] without the evening out of a light's second to sixth frame: whether that is what somebody sees flicker beside a moving car.
+static FIRST: [&[u8]; 2] =
+    [include_bytes!("../../shaders/programs/34fb51b8a0312e82.first.tabled.dxil"), include_bytes!("../../shaders/programs/34fb51b8a0312e82.first.dxil")];
+
+fn first_alone() -> bool {
+    static ASKED: OnceLock<bool> = OnceLock::new();
+    *ASKED.get_or_init(|| {
+        let asked = std::env::var("DARNER_LIGHT_EARLY").is_ok_and(|v| v.trim() == "0");
+        if asked {
+            tracing::info!("PC renderer: new indirect light is evened out in its first frame alone (DARNER_LIGHT_EARLY=0)");
+        }
+        asked
+    })
+}
 
 /// For AMD cards under Wine alone. (Of the size of a wave it asks nothing: it goes by the group's own numbers, and has no operation on waves.)
 static ROUNDS_ON_RADV: (u64, &[&[u8]]) = (0x0aa7_9340_9479_4dbf, &[include_bytes!("../../shaders/programs/0aa7934094794dbf.dxil")]);
@@ -135,7 +151,17 @@ fn declared(code: &[u8]) -> Option<Vec<[u32; 4]>> {
 
 /// The newer code for program `hash`, of which a pack has `code`.
 pub(super) fn of(hash: u64, stage: Stage, code: &[u8]) -> Option<&'static [u8]> {
-    with(hash, stage, code, STEADY.get() == Some(&true) && HOLDS.load(Relaxed))
+    let steady = STEADY.get() == Some(&true) && HOLDS.load(Relaxed);
+    // (The steady rules have their own way with new light.)
+    if hash == RESOLVE && stage == Stage::Compute && !steady && first_alone() {
+        return first(code);
+    }
+    with(hash, stage, code, steady)
+}
+
+fn first(code: &[u8]) -> Option<&'static [u8]> {
+    let there = declared(code)?;
+    FIRST.into_iter().find(|new| declared(new).as_ref() == Some(&there))
 }
 
 /// [`of`] with the steady rules or without.
@@ -187,6 +213,16 @@ mod tests {
             }
             assert!(of(hash, Stage::Pixel, forms[0]).is_none());
         }
+    }
+
+    #[test]
+    fn the_test_of_new_light_binds_what_the_resolve_does() {
+        let forms = RENEWED.iter().find(|r| r.0 == RESOLVE).unwrap().1;
+        for (form, own) in forms.iter().zip(FIRST) {
+            assert_eq!(first(form).unwrap().as_ptr(), own.as_ptr());
+        }
+        assert!(first(RENEWED[0].1[0]).is_none());
+        assert!(of(RESOLVE, Stage::Compute, forms[0]).is_none(), "nobody asked");
     }
 
     /// The shadows of local lights trace. In a pack for a card without rays that program does not, and stays, though it may bind the same.

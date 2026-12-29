@@ -874,7 +874,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
 #else
             float3 prevComp = select(prevDiff > 1.0f, sqrt(prevDiff), prevDiff);
             float3 curComp  = select(curDiff  > 1.0f, sqrt(curDiff),  curDiff);
-            if (surfaceClass != LEAVES && lightFrames <= EARLY)
+            if (EARLY > 1 && surfaceClass != LEAVES && lightFrames <= EARLY)
             {
                 curComp = light_round(int2(pix), int2(maxCoord), surfaceClass, N, pos, linearZ, rayDir, rayRight, rayDown, cam8.xy, curComp, expCur.x, lightFrames);
             }

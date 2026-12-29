@@ -378,6 +378,22 @@ fn a_light_of_few_frames_is_evened_out() {
     }
 }
 
+/// The test's form (`DARNER_LIGHT_EARLY=0`): the first frame is evened out by nine points, and from the second on the light is as it was found.
+#[test]
+fn the_tests_form_evens_out_the_first_frame_alone() {
+    let Some(gpu) = Gpu::get() else { return };
+    for (frames, least, most) in [(1, 0.25, 0.5), (2, 0.99, 1.01), (3, 0.99, 1.01), (6, 0.99, 1.01), (12, 0.99, 1.01)] {
+        let was = move |_, _| if frames == 1 { Before { away: 100.0, ..BEFORE } } else { Before { light: 0.5, frames: frames - 1, ..BEFORE } };
+        let s = Scene::of(SIZE, |x, y| Now { light: grain(x, y, 0), ..NOW }, was);
+        let said = s.run(&gpu, super::FIRST[0], 1).0;
+        let inside = || (8..56).flat_map(|x| (8..24).map(move |y| [x, y]));
+        let got = roughness(inside().map(|at| s.says(&said, at).0)) * frames as f32 / roughness(inside().map(|[x, y]| grain(x, y, 0)));
+        println!("{frames} frames: {got:.3}");
+        assert_eq!(s.says(&said, [20, 10]).1, frames);
+        assert!((least..=most).contains(&got), "{frames} frames: {got}");
+    }
+}
+
 /// What is thin or small keeps its own light in its first frames, and gives none of it to what is behind or beside it.
 #[test]
 fn what_is_thin_keeps_its_own_light_while_that_is_young() {
