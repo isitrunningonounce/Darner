@@ -186,6 +186,7 @@ impl Field {
             let mut heap: Option<ID3D12Heap> = None;
             // SAFETY: a plain creation.
             unsafe { self.device.CreateHeap(&desc, &mut heap) }.map_err(err("a field's memory"))?;
+            super::stood::asked(super::stood::What::Made, BLOCK);
             let heap = heap.ok_or("no memory for a field")?;
             card::stays(&self.device, &heap, true);
             self.map(n, Some(&heap));

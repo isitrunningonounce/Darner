@@ -663,6 +663,7 @@ impl Textures {
         // SAFETY: as above.
         let mips = unsafe { resource.GetDesc() }.MipLevels.into();
         self.counts.bytes.fetch_add(all, Relaxed);
+        super::stood::asked(super::stood::What::Made, all);
         if stale::goes_last(all, flags) {
             let these: Vec<&ID3D12Resource> = [Some(&resource), twins[0].as_ref(), twins[1].as_ref()].into_iter().flatten().collect();
             stale::count_most(&these);

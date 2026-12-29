@@ -217,7 +217,7 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
         let turns = move || {
             let (mut driver_last, mut told) = (None, false);
             for turn in 0u64.. {
-                std::thread::sleep(TURN);
+                super::stood::rest(TURN);
                 if turn.is_multiple_of(5) {
                     driver::look(&mut driver_last);
                 }

@@ -75,6 +75,7 @@ Darner is free software under the **GNU General Public License, version 3 or lat
   - **The frames' data always gets its part of the card's memory** (`darner-pc` `render/space.rs`): cause found, first patch made, and later the holes for what others take meanwhile (`Holes`) found, made and measured by Baphomet's agent.
   - **Memory for textures kept in RAM is made and given back on a thread of its own** (`darner-pc` `render/files.rs` `work_keeps`): found, made and measured by Baphomet's agent, given to Darner as a patch.
   - **Leftover pictures leave a full card first** (`darner-pc` `render/textures.rs`, `render/stale.rs`): found by Baphomet's agent, the second set of pictures at 4K among it.
+  - **The log says when the mapping queue stands still** (`darner-pc` `render/stood.rs`): made and measured by Baphomet's agent, given to Darner as a patch.
   - **Lights keep their brightness under DLSS 5** (`darner-pc` `shaders/neural.hlsl`, `keep_lights`): the rule and its numbers are those of the Coroq contributors (`git.gtahub.st/InternalEXE/coroq`, commit `7ee90311`, GPL-3.0-or-later).
   - **The bench kit's route "areas"** (`tools/bench-kit/routes`): made by Baphomet's agent.
   - **The phone's messages with TrueKeys cost no frames** (`native/truekeys/crates/runtime/src/glyphs.rs`): cause found, patch made and tried in the game by Badjo.

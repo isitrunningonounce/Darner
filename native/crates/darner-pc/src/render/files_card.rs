@@ -989,6 +989,7 @@ impl Card {
             }
         };
         let took = born.elapsed().as_micros() as u64;
+        super::stood::asked(super::stood::What::Made, size);
         self.counts.heaps.fetch_add(1, Relaxed);
         self.counts.heaps_took.fetch_add(took, Relaxed);
         self.counts.heaps_most.fetch_max(took, Relaxed);
@@ -1003,6 +1004,9 @@ impl Card {
         // SAFETY: a live heap and our fence.
         unsafe { self.device.EnqueueMakeResident(D3D12_RESIDENCY_FLAG_NONE, &its, &self.resident, *asked + 1) }.ok()?;
         *asked += 1;
+        super::stood::sent(super::stood::HEAPS, &self.resident, *asked);
+        // SAFETY: a plain query of a live heap.
+        super::stood::asked(super::stood::What::Comes, unsafe { heap.GetDesc() }.SizeInBytes);
         Some(*asked)
     }
 
@@ -1608,6 +1612,7 @@ impl Card {
             self.queue.Signal(&self.fence, *sent + 1).map_err(|e| SubmitError::Submitted(err("the files' signal")(e)))?;
         }
         *sent += 1;
+        super::stood::sent(super::stood::FILES, &self.fence, *sent);
         self.counts.lists.fetch_add(1, Relaxed);
         Ok(*sent)
     }
@@ -2159,6 +2164,7 @@ impl Worker {
             }
         };
         // (Outside the locks: it takes a while.)
+        gone.iter().for_each(|h| super::stood::asked(super::stood::What::Back, h.bytes));
         drop((gone, chunks));
     }
 

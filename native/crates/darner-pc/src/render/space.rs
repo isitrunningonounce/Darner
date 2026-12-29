@@ -1214,6 +1214,7 @@ impl Space {
             Some(pieces::Piece { from, to, heap: Some(heap) }) => {
                 // (It was opened when it was new, and let go until somebody wants to see it.)
                 let its = heap.cast::<ID3D12Pageable>().map_err(err("a heap that comes and goes"))?;
+                super::stood::asked(super::stood::What::Comes, (to - from) as u64);
                 // SAFETY: a heap over memory that stays.
                 unsafe { device.MakeResident(&[Some(its)]) }.map_err(err("memory of the title's in reach of the card"))?;
                 (from as u64, to as u64, heap, None)
@@ -1518,6 +1519,7 @@ impl Space {
     }
 
     fn let_heaps_go(&self, gone: Vec<Heap>) {
+        gone.iter().for_each(|_| super::stood::asked(super::stood::What::Back, self.dealt));
         self.counts.heaps.fetch_sub(self.dealt * gone.len() as u64, Relaxed);
         self.counts.heaps_gone.fetch_add(gone.len() as u64, Relaxed);
     }
@@ -2030,7 +2032,9 @@ impl Space {
             if properties.MemoryPoolPreference != D3D12_MEMORY_POOL_L0 {
                 card::stays(&self.device, &heap, first);
             }
+            super::stood::asked(super::stood::What::Made, bytes);
             if later {
+                super::stood::asked(super::stood::What::Comes, bytes);
                 self.device.MakeResident(&[Some(heap.cast().map_err(err("a heap that gets its place later"))?)]).map_err(err("a heap's place"))?;
             }
             self.device
