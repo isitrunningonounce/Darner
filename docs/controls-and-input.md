@@ -394,9 +394,11 @@ Darner reads controllers one of two ways, and `play.log` says which (`host pads:
 | **F8** | With mouse and keyboard: vehicle camera auto-center on or off. |
 | **F9** | Cycles the performance panel: small, medium, large, off. In the Darner layout with mouse and keyboard on, F9 captures or releases the mouse instead. |
 
-**F1 > Controls > `F1 to F4 for Darner`** Off leaves F1, F2, F3 and F4 to mods. F10 still opens the menu, and everything those keys do can be switched in it.
+**Your own keys.** The menu, the box that says what limits the frame rate, the stats panel, the FPS line and the performance panel have rows under **F1 > Controls > Key bindings**, like **Screenshot**. Their `controls.ini` lines are `show_menu` (**F1, F10**), `show_limits` (**F2**), `show_stats` (**F3**), `show_fps` (**F4**) and `show_panels` (**F9**); `none` leaves one with no key, except that an empty `show_menu` falls back to F10 so the menu cannot be lost. F10 itself stays with Darner while `F1 to F4 for Darner` is on: when `show_menu` names keys, F10 opens the menu only if it is one of them and `F10 opens this menu` is on; otherwise it does nothing (so Windows does not open the window's own menu).
 
-**F1 > Controls > `F10 opens this menu`** Off, F10 does nothing in Darner, for other programs that use it. F1 opens the menu then. While `F1 to F4 for Darner` is off, F10 opens it all the same. The screenshot key (F12) has a row of its own under Controls.
+**F1 > Controls > `F1 to F4 for Darner`** Off leaves the four physical keys F1, F2, F3 and F4 to mods, whatever they are bound to. F10 still opens the menu, and everything those keys do can be switched in it.
+
+**F1 > Controls > `F10 opens this menu`** Off, F10 does nothing in Darner, for other programs that use it. The menu's own key opens it then. While `F1 to F4 for Darner` is off, F10 opens it all the same.
 
 Esc, F1, F3, F7, F10 and F11 are Darner's own: they cannot be given to a trainer option.
 

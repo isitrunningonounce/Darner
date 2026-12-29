@@ -1533,7 +1533,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "panel_side",
         page: Page::Picture,
-        label: "F9 panel side",
+        label: "Performance panel side",
         about: "Put the F9 performance overlay in the top left (the default) or the top right corner of the screen.",
         target: Target::PanelSide,
         choices: PANEL_SIDES,

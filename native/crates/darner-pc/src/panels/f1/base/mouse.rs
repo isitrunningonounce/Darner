@@ -300,6 +300,41 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
         default_text: "F12",
     },
     ControlMeta {
+        key: "show_menu",
+        aliases: &[],
+        label: "Darner menu",
+        about: "Opens and closes Darner's menu. F1 and F10 by default. If no key is set at all, F10 still opens it so the menu cannot be lost; otherwise F1 to F4 for Darner and F10 opens this menu still apply. Unbound: none.",
+        default_text: "F1, F10",
+    },
+    ControlMeta {
+        key: "show_limits",
+        aliases: &[],
+        label: "What limits FPS box",
+        about: "Shows or hides the box that says what limits the frame rate. F2 by default. Unbound: none.",
+        default_text: "F2",
+    },
+    ControlMeta {
+        key: "show_stats",
+        aliases: &[],
+        label: "Stats panel",
+        about: "Shows or hides the stats panel. F3 by default. Unbound: none.",
+        default_text: "F3",
+    },
+    ControlMeta {
+        key: "show_fps",
+        aliases: &[],
+        label: "FPS line at the top",
+        about: "Shows or hides the FPS line at the top until the next start, as F4 does. F1 > Display and info > FPS at the top sets whether it shows at start. Unbound: none.",
+        default_text: "F4",
+    },
+    ControlMeta {
+        key: "show_panels",
+        aliases: &[],
+        label: "Performance panel",
+        about: "Cycles the performance panel through small, medium, large and off. F9 by default. Unbound: none.",
+        default_text: "F9",
+    },
+    ControlMeta {
         key: "headlights",
         aliases: &[],
         label: "Headlights (in vehicle)",
@@ -896,8 +931,20 @@ const LINES: &[(&str, &[&str])] = &[
 ];
 
 /// Rows that are lines of Darner's own file here too.
-const DARNERS: &[&str] =
-    &["screenshot", "trigger_strength_up", "trigger_strength_down", "lt_strength_up", "lt_strength_down", "rt_strength_up", "rt_strength_down"];
+const DARNERS: &[&str] = &[
+    "screenshot",
+    "show_menu",
+    "show_limits",
+    "show_stats",
+    "show_fps",
+    "show_panels",
+    "trigger_strength_up",
+    "trigger_strength_down",
+    "lt_strength_up",
+    "lt_strength_down",
+    "rt_strength_up",
+    "rt_strength_down",
+];
 
 /// The lines that take one key only.
 const ONE_KEY: &[&str] =
@@ -906,6 +953,12 @@ const ONE_KEY: &[&str] =
 /// Rows that are lines of Darner's own file: those, and the keys of the game's own actions.
 fn is_darners(row: &str) -> bool {
     DARNERS.contains(&row) || darner_input::actions::is(row)
+}
+
+/// Rows the window message handler reads itself: the screenshot and Darner's own keys. They work whatever has the keyboard and
+/// mouse, so TrueKeys does not leave them out.
+pub(crate) fn is_own_hotkey(row: &str) -> bool {
+    row == "screenshot" || darner_input::OwnKey::ALL.iter().any(|own| own.line() == row)
 }
 
 fn line_of(row: &str) -> Option<(&'static str, &'static [&'static str])> {
@@ -922,6 +975,8 @@ fn keep(row: &str, value: &str) -> Result<PathBuf, String> {
     let path = darner_input::keep_in_controls_ini(&[(row, value)])?;
     if row == "screenshot" {
         darner_input::screenshot_keys_changed();
+    } else if darner_input::OwnKey::ALL.iter().any(|own| own.line() == row) {
+        darner_input::own_keys_changed();
     } else if darner_input::actions::is(row) {
         darner_input::actions::bind(darner_input::kept_in_controls_ini);
     } else if DARNERS.contains(&row) {

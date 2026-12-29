@@ -66,7 +66,10 @@ use darner_loader::LoadedImage;
 
 use feedback::{Feedback, Motors};
 // For a panel that shows and changes the settings in `bindings.ini`, as the rest of [`mnk`]'s public half is.
-pub use controls_ini::{keep as keep_in_controls_ini, kept as kept_in_controls_ini, path as controls_ini_path, screenshot_keys, screenshot_keys_changed, take_over};
+pub use controls_ini::{
+    OwnKey, keep as keep_in_controls_ini, kept as kept_in_controls_ini, own_keys, own_keys_changed, path as controls_ini_path, screenshot_keys,
+    screenshot_keys_changed, take_over,
+};
 pub use vehicle::{AutoCenterMode, auto_center_hook_active, player_in_vehicle};
 
 /// The one build of the game that this is made for (BLAKE3).

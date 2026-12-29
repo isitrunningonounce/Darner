@@ -40,6 +40,11 @@ pub(crate) use tools::menu_says;
 pub(crate) use bench_run::goes_on as benchmark_goes_on;
 pub(crate) use menu::{BACK, CONFIRM, DOWN, LEFT, NEXT_PAGE, PREV_PAGE, RESET, RESET_ALL, RIGHT, TOGGLE, UP, from_pad, input_with_state, takes_text, typed};
 
+/// Whether `vk` is a key that types in a text box: space, letters, digits, the number pad's and the punctuation keys.
+pub(crate) fn typing_key(vk: u8) -> bool {
+    textbox::typing_key(vk)
+}
+
 /// An option's value: one of its choices, or none, which is what it is by itself.
 type Pick = Option<usize>;
 

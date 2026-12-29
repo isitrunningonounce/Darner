@@ -14,7 +14,11 @@ const TRUEKEYS: &str = "This is for Darner's own controls. TrueKeys has the keyb
 /// Such a row. (Not the buttons' pictures: TrueKeys draws a controller's as that row says.)
 fn of_darners_controls(item: Item) -> bool {
     match item {
-        Item::Bind(control) => !darner_input::truekeys::there_is(super::mouse::CONTROLS[control].key),
+        // (TrueKeys' own keys are in the list, and those the window hears itself whoever has the keyboard.)
+        Item::Bind(control) => {
+            let key = super::mouse::CONTROLS[control].key;
+            !darner_input::truekeys::there_is(key) && !super::mouse::is_own_hotkey(key)
+        }
         Item::KeybindPresets | Item::KeyboardDriving | Item::Profile => true,
         Item::Start(i) => matches!(
             extra::STARTS[i].key,
@@ -109,5 +113,18 @@ mod tests {
         let bind = |key: &str| of_darners_controls(Item::Bind(super::super::mouse::CONTROLS.iter().position(|c| c.key == key).expect("a row")));
         assert!(!bind("reload") && !bind("interact") && bind("walk") && bind("sprint"));
         assert!(!of("prompts") && of("mouse_capture") && of("map_key_speed"));
+    }
+
+    #[test]
+    fn darners_own_hotkeys_stay_when_truekeys_has_the_keyboard() {
+        let left_out = |key: &str| {
+            let i = super::super::mouse::CONTROLS.iter().position(|m| m.key == key).expect("a row");
+            of_darners_controls(Item::Bind(i))
+        };
+        assert!(left_out("sprint"), "TrueKeys has the game's bindings");
+        assert!(
+            !["screenshot", "show_menu", "show_limits", "show_stats", "show_fps", "show_panels"].iter().any(|row| left_out(row)),
+            "Darner's own hotkeys are read in the window and keep their rows"
+        );
     }
 }
