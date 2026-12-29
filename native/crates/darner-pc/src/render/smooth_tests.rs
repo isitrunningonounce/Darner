@@ -103,7 +103,7 @@ fn lone_dots_in_fog_go_and_a_beam_stays() {
     let [lit, clear, depth] = [(0xb00, 42), (0xc00, 24), (0xd00, 41)].map(|(o, f)| made(&all, o, SIZE, f));
     let beam = |x: u32| (60..63).contains(&x);
     let mut brightest = |[wide, high]: [u32; 2], lone: bool| {
-        let dot = |x: u32, y: u32| (4..4 + wide).contains(&(x % 16)) && (5..5 + high).contains(&(y % 8));
+        let dot = |x: u32, y: u32| (4..4 + wide).contains(&(x % 16)) && (3..3 + high).contains(&(y % 8));
         fill(&gpu, &lit, |x, y| light(if beam(x) { 3.0 } else if dot(x, y) { 8.0 } else { 1.0 }));
         fill(&gpu, &clear, |x, y| if dot(x, y) { 100 } else { 800 });
         fill(&gpu, &depth, |_, _| 50f32.to_bits());
@@ -113,7 +113,7 @@ fn lone_dots_in_fog_go_and_a_beam_stays() {
     let (as_it_is, _) = brightest([2, 2], false);
     assert!(as_it_is.iter().flat_map(|row| &row[..50]).any(|w| red(*w) > 1.5), "the dots show without it");
     let (wanted, _) = brightest([0, 0], false);
-    for dots in [[0, 0], [2, 2], [3, 3], [5, 3], [7, 3]] {
+    for dots in [[0, 0], [2, 2], [3, 3], [5, 3], [7, 3], [8, 4]] {
         let (clean, through) = brightest(dots, true);
         for (x, y) in (3..45).flat_map(|y| (3..93).map(move |x| (x, y))) {
             let (v, of) = (red(clean[y][x]), red(wanted[y][x]));

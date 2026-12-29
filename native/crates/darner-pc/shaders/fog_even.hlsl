@@ -21,10 +21,10 @@ Texture2D<float> depths : register(t2);
 RWTexture2D<uint> light_out : register(u0);
 RWTexture2D<float4> clear_out : register(u1);
 
-// Where the others are that a point is held to. The dots come again every 16 points across and 8 down. Each is 3 by 3, but as wide as 7 while the camera
-// turns, for the frames before are taken along. So 7 across, or 4 down, is past the dot a point lies in and short of the next. Those between the four
-// ways are there for slanting beams.
-static const int2 AROUND[8] = { int2(7, 0), int2(7, 2), int2(7, -2), int2(7, 4), int2(4, 4), int2(0, 4), int2(-4, 4), int2(-7, 4) };
+// Where the others are that a point is held to. The dots come again every 16 points across and 8 down. In players' pictures one is up to 7.5 wide and
+// about 4 high, for the frames before are taken along. Half the way to the next, 8 across or 4 down, is past the widest dot that can be told from what is
+// between the dots. Those between the four ways are there for slanting beams.
+static const int2 AROUND[8] = { int2(8, 0), int2(8, 2), int2(8, -2), int2(8, 4), int2(4, 4), int2(0, 4), int2(-4, 4), int2(-8, 4) };
 
 static const float SHARES[5] = { 0.125, 0.25, 0.25, 0.25, 0.125 };
 // At least this far apart (metres) a point counts as another surface, whatever `strict` says.

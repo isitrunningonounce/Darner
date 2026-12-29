@@ -902,7 +902,7 @@ size or format, a camera that is none) leaves the engine's picture as it is, and
   textures are one entry further in the table.
   On cards of the RX 9000 series one point of each block of 8 by 4 that the engine traces comes out too bright and blue: a grid of dots over the fog,
   the same place of the block on every such card seen. The cause is not known. There the first run holds each point to the least and the most of the
-  sixteen around it that lie past such a dot, as wide as it gets while the camera turns, which takes the dots out and leaves beams. It hides the fault,
+  sixteen around it half the way to the next dots (8 across, 4 down; one is up to 7.5 by about 4, also while the camera stands), which takes the dots out and leaves beams. It hides the fault,
   it does not mend it (`DARNER_PC_RENDER_FOG_DOTS`).
 * **What water mirrors** (`smooth/water.rs`, `water_gather.hlsl`). The engine sends one ray for each four points of water and blends the frames before over
   them (`9a33a94e28209a2f`). Ours takes for each point the rays around it that fit the slope of its own wave, and its own light of the frames before from
