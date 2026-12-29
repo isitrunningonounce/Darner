@@ -1162,6 +1162,10 @@ impl Shader {
             if self.pixel && super::radeon().is_some() {
                 self.m.views_of_the_first_lane(VIEW_LIMIT.load(std::sync::atomic::Ordering::Relaxed));
             }
+            // (After every pass that moves or merges a value, so that the gradients stay where they are made.)
+            if self.pixel && super::by_hash::current_hash() == super::bitcode::opt::more::road::ROAD {
+                self.m.road_normal_gradients();
+            }
             #[cfg(test)]
             TEST_FLAGS.set(self.flags);
             let used = self.m.usage();

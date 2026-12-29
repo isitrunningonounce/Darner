@@ -29,6 +29,7 @@ use super::{
 };
 
 mod lanes;
+pub(crate) mod road;
 mod scan;
 #[cfg(test)]
 pub(super) mod tests;

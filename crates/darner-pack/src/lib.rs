@@ -351,9 +351,12 @@ const SUBNORMAL: [u64; 3] = [0x7421_5959_5de9_348f, 0xb732_4d93_c0a2_2cfd, 0xe9c
 /// What brings the light of the screen's probes to the pixels: one with no probe that faces its way is not black any more (`by_hash/code.rs`).
 const PROBES: u64 = 0x4078_fdca_3135_1a73;
 
+/// The road material, whose layers' normals are read with gradients made above their branches now (`emit/bitcode/opt/more/road.rs`).
+const ROAD: u64 = 0xd4f7_cbbb_f181_e452;
+
 /// Whether the converter makes program `hash` otherwise than for the pack of the version before.
 fn anew(hash: u64) -> bool {
-    IDLE_SINCE.contains(&hash) || COUNTS.contains(&hash) || TILES.contains(&hash) || AGREED.contains(&hash) || ROUNDS.contains(&hash) || PLANTS.contains(&hash) || [GRID, FENCED, GLASS, BALANCE, PANES, PROBES].contains(&hash) || STOPS.binary_search(&hash).is_ok() || PATTERNS.binary_search(&hash).is_ok() || SUBNORMAL.contains(&hash) || emit::has_light_in_order(hash) || emit::has_thirds(hash) || emit::has_wide_lens(hash) || emit::has_told_strands(hash)
+    IDLE_SINCE.contains(&hash) || COUNTS.contains(&hash) || TILES.contains(&hash) || AGREED.contains(&hash) || ROUNDS.contains(&hash) || PLANTS.contains(&hash) || [GRID, FENCED, GLASS, BALANCE, PANES, PROBES, ROAD].contains(&hash) || STOPS.binary_search(&hash).is_ok() || PATTERNS.binary_search(&hash).is_ok() || SUBNORMAL.contains(&hash) || emit::has_light_in_order(hash) || emit::has_thirds(hash) || emit::has_wide_lens(hash) || emit::has_told_strands(hash)
 }
 
 /// Runs `f` with the rules for program `hash` alone.

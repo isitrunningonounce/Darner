@@ -148,7 +148,7 @@ pub const DEFAULT: u32 = ALL & !MORE & !LICM & !GUARDS;
 
 mod guards;
 mod lean;
-mod more;
+pub(crate) mod more;
 
 /// `DARNER_LICM_CBUF`: which loop-invariant reads leave loops from blocks that run
 /// conditionally ([`Module::can_hoist`]): 1 (the default) constant buffer rows at constant
