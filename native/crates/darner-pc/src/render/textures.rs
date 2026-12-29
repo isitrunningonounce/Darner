@@ -11,7 +11,7 @@ use std::sync::atomic::{
     AtomicBool, AtomicU8, AtomicU32, AtomicU64,
     Ordering::{AcqRel, Acquire, Relaxed},
 };
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::Instant;
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -176,6 +176,8 @@ pub(crate) struct Tex {
     back: u32,
     /// Another one has its place.
     left: AtomicBool,
+    /// The engine let it go: it goes [`FRAMES`] later ([`Tex::still`]).
+    let_go: AtomicBool,
 }
 
 // SAFETY: D3D12 resources are free-threaded.
@@ -193,6 +195,12 @@ fn twin_format(format: u32, plane: u32) -> u32 {
 }
 
 impl Tex {
+    /// One that was remembered from a frame before, for a list that is recorded now. `None`: it is gone, or the engine let it go. Such a one is there
+    /// for [`FRAMES`] more, which the lists begun before need; one begun with it now may reach the card after that.
+    pub(super) fn still(of: &Weak<Tex>) -> Option<Arc<Tex>> {
+        of.upgrade().filter(|t| !t.let_go.load(Relaxed))
+    }
+
     /// Something is written into it or copied out of it from here on ([`stale`]).
     #[inline]
     pub(super) fn touch(&self) {
@@ -677,7 +685,7 @@ impl Textures {
                 let _ = unsafe { r.SetName(&name) };
             }
         }
-        Ok(Tex { resource, near: near(flags), id, title: Shape { mips, ..title }, format: used, casts, flags, planes, twins, bytes: all, in_place: None, laid: 0, used: stale::Used::now(), beside, back: 0, left: AtomicBool::new(false) })
+        Ok(Tex { resource, near: near(flags), id, title: Shape { mips, ..title }, format: used, casts, flags, planes, twins, bytes: all, in_place: None, laid: 0, used: stale::Used::now(), beside, back: 0, left: AtomicBool::new(false), let_go: AtomicBool::new(false) })
     }
 
     /// Which are to lie elsewhere from this frame's end on, and their objects: those beside the card that something was done with since they lie there,
@@ -876,6 +884,7 @@ impl Textures {
     }
 
     fn retire(&self, t: Arc<Tex>) {
+        t.let_go.store(true, Relaxed);
         if let Some(p) = &t.in_place {
             // (Nobody reads it there any more, and by the frame's end the memory may be somebody else's.)
             self.wrote.lock().unwrap_or_else(|e| e.into_inner()).retain(|o| o.id != t.id);

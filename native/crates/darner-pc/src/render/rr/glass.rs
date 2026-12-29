@@ -77,7 +77,7 @@ pub(super) fn guides_for(said: Option<&str>) -> bool {
 /// What there is of glass for a picture of this size; an error is of what was told and does not fit.
 pub(super) fn look(told: &Told, render: [u32; 2], now: u64) -> Result<Option<Pane>, String> {
     let Some(g) = told.glass.as_ref().filter(|g| now.abs_diff(g.frame) <= FRESH) else { return Ok(None) };
-    let (Some(layer), Some(far)) = (g.layer.upgrade(), g.far.upgrade()) else { return Ok(None) };
+    let (Some(layer), Some(far)) = (Tex::still(&g.layer), Tex::still(&g.far)) else { return Ok(None) };
     let half = render.map(|s| s.div_ceil(2));
     if size(&layer) != render || ![render, half].contains(&size(&far)) {
         return Err(format!("glass is {:?} with rays of {:?}, the picture is {render:?}", size(&layer), size(&far)));
@@ -85,7 +85,7 @@ pub(super) fn look(told: &Told, render: [u32; 2], now: u64) -> Result<Option<Pan
     if layer.view_format(17, false, 0) != Some(17) || far.view_format(34, false, 0) != Some(34) {
         return Err(format!("glass is of other formats ({} and {})", layer.format, far.format));
     }
-    let whose = g.whose.as_ref().and_then(Weak::upgrade).filter(|w| size(w) == size(&far) && w.view_format(42, false, 0) == Some(42));
+    let whose = g.whose.as_ref().and_then(Tex::still).filter(|w| size(w) == size(&far) && w.view_format(42, false, 0) == Some(42));
     Ok(Some(Pane { layer, far, whose }))
 }
 

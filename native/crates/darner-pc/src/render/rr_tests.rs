@@ -187,6 +187,60 @@ fn what_was_told_becomes_the_guides_of_the_picture_it_fits() {
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
 
+/// D3D12's device in software: what is only asked of the books needs no card.
+fn software() -> ID3D12Device {
+    use windows::Win32::Graphics::{Direct3D::D3D_FEATURE_LEVEL_12_0, Dxgi::*};
+    let mut made: Option<ID3D12Device> = None;
+    // SAFETY: plain creations.
+    unsafe {
+        let all: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).unwrap();
+        D3D12CreateDevice(&all.EnumWarpAdapter::<IDXGIAdapter1>().unwrap(), D3D_FEATURE_LEVEL_12_0, &mut made).unwrap();
+    }
+    made.unwrap()
+}
+
+/// What the engine let go goes a few frames later, whoever was told of it: no list may be begun with it any more, however lately it was told.
+#[test]
+fn what_the_engine_let_go_is_in_no_picture() {
+    let all = Textures::new(&software()).unwrap();
+    let weak = |t: &Arc<Tex>| Arc::downgrade(t);
+    let of = |object, format| made(&all, object, SIZE, format, 5);
+    let [colour, facing, head_on] = [0x100, 0x200, 0x300].map(|o| of(o, 28));
+    let (depth, vectors) = (made(&all, 0x400, SIZE, 20, 2), of(0x500, 34));
+    let (far, whose) = (of(0x600, 34), of(0x700, 42));
+    let (layer, glass_far, glass_whose) = (of(0x800, 17), of(0x900, 34), of(0xa00, 42));
+    let (surface, deep, sea_far, sea_whose) = (of(0xb00, 28), of(0xc00, 41), of(0xd00, 34), of(0xe00, 42));
+    let view = View::of(&constants(0.0, [0.0; 2], 0.1)).unwrap();
+    let mut told = Told::default();
+    told.surfaces.push_back(Surfaces { frame: 100, depth: depth.id, size: SIZE, textures: [weak(&colour), weak(&facing), weak(&head_on)] });
+    told.cameras.push_back(Camera { frame: 100, depth: depth.id, size: SIZE, drawn: true, view });
+    told.mirrored.push_back(Mirrored { frame: 100, depth: depth.id, size: SIZE, textures: [weak(&far), weak(&whose)] });
+    told.glass = Some(glass::Glass { frame: 100, layer: weak(&layer), far: weak(&glass_far), whose: Some(weak(&glass_whose)) });
+    told.water = Some(water::Water { frame: 100, textures: [weak(&surface), weak(&deep), weak(&sea_far)], rougher: 0.0 });
+    told.whose_water = Some((100, weak(&sea_whose)));
+    let wanted = Wanted { render: SIZE, jitter: [0.0; 2], depth: &depth, vectors: &vectors, hdr: true, vectors_at_output: false };
+    let found = || look(&told, &wanted, 101, true);
+    let whole = found().unwrap();
+    assert!(whole.mirrored.is_some() && whole.glass.as_ref().is_some_and(|g| g.whose.is_some()) && whole.water.as_ref().is_some_and(|w| w.whose.is_some()));
+
+    // (Another size at the same object: the one before is let go, and `Arc`s of it are still about, as in the frames until it goes.)
+    let let_go = |object, format| _ = made(&all, object, [64, 64], format, 5);
+    let_go(0xa00, 42);
+    let_go(0xe00, 42);
+    let some = found().unwrap();
+    assert!(some.glass.is_some_and(|g| g.whose.is_none()), "whose the rays of glass were");
+    assert!(some.water.is_some_and(|w| w.whose.is_none()), "whose the rays of water were");
+    let_go(0x800, 17);
+    let_go(0xc00, 41);
+    let some = found().unwrap();
+    assert!(some.glass.is_none(), "the layer of glass");
+    assert!(some.water.is_none(), "how deep water was");
+    let_go(0x600, 34);
+    assert!(found().unwrap().mirrored.is_none(), "how far mirrored light went");
+    let_go(0x200, 28);
+    assert!(found().is_err_and(|why| why.contains("surfaces are gone")));
+}
+
 /// Grey light as the engine's samples have it (11, 11 and 10 bits), and the brightness of what it writes (9, 9, 9 and 5 bits).
 fn grey(power: u32) -> u32 {
     let e = 15 + power;
