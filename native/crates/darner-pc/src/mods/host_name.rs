@@ -324,6 +324,15 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn module_file_name_follows_and_comes_back() {
+        // In a process of its own: other tests ask for this program's path meanwhile.
+        const ALONE: &str = "DARNER_TEST_HOST_NAME_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let test = "mods::host_name::tests::module_file_name_follows_and_comes_back";
+            let ended = std::process::Command::new(std::env::current_exe().unwrap()).args([test, "--exact", "--nocapture"]).env(ALONE, "1").output().unwrap();
+            let said = String::from_utf8_lossy(&ended.stdout);
+            assert!(ended.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&ended.stderr));
+            return;
+        }
         let before = module_file_name();
         let folder = &before[..before.rfind('\\').map_or(0, |i| i + 1)];
         {
