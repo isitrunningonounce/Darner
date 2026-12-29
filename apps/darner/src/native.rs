@@ -182,7 +182,7 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
             return Ok(());
         }
         println!("native         the card is all right; Darner's own files are looked at");
-        let written = parts::write(folder, parts::PARTS).map_err(stopped)?;
+        let written = parts::write(folder, parts::PARTS).map_err(stopped).map_err(not_allowed)?;
         if !written.is_empty() {
             println!("native         wrote {} to {}", written.join(", "), folder.display());
         }
@@ -497,6 +497,18 @@ fn stopped(e: anyhow::Error) -> anyhow::Error {
     )
 }
 
+/// Says what to do where Windows lets nobody write without administrator rights, as below "Program Files".
+fn not_allowed(e: anyhow::Error) -> anyhow::Error {
+    let denied = e.chain().filter_map(|e| e.downcast_ref::<std::io::Error>()).any(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+    if !denied {
+        return e;
+    }
+    e.context(
+        "Windows does not let Darner write to its folder \"native\" beside the game. This is usual when the game lies in \"Program Files\". Move the whole \
+         game folder somewhere else, for example to C:\\Games, and start darner.exe there. Your saves are kept elsewhere and stay",
+    )
+}
+
 /// Whether the program is running: Windows lets nobody write a file that is.
 fn runs(program: &Path) -> bool {
     const SHARING_VIOLATION: i32 = 32;
@@ -612,6 +624,14 @@ mod tests {
         }
         assert!(!format!("{:#}", of(5)).contains("antivirus"));
         assert!(!format!("{:#}", stopped(anyhow::anyhow!("there is no card"))).contains("antivirus"));
+    }
+
+    #[test]
+    fn a_folder_nobody_may_write_to_is_named_as_such() {
+        let of = |code| Err::<(), _>(std::io::Error::from_raw_os_error(code)).context("making it").map_err(not_allowed).unwrap_err();
+        let said = format!("{:#}", of(5));
+        assert!(said.contains("Program Files") && said.contains(r"C:\Games") && said.contains("making it"), "{said}");
+        assert!(!format!("{:#}", of(32)).contains("Program Files"));
     }
 
     #[test]
