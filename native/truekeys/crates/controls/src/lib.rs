@@ -2208,6 +2208,9 @@ mod game {
                 crate::worldmap::zoom(if k.cfg.map_wheel_invert { -notches } else { notches });
             }
             let button = held.contains(&0x01);
+            if focus.is_some() && !button && crate::worldmap::picks_from_list(host::os::async_key_down, k.map_pan_keys) {
+                crate::worldmap::reset_cursor();
+            }
             if button && !k.map_button {
                 k.map_moved = 0;
                 k.map_dragging = false;
