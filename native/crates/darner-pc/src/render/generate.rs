@@ -136,12 +136,18 @@ pub(super) fn refused(is: bool) {
     REFUSED.store(is, Relaxed);
 }
 
-/// None are made while a cutscene plays, if the player wants that.
+/// None are made while a cutscene plays or the camera is the cinematic one, if the player wants that.
 static NOT_IN_CUTSCENES: AtomicBool = AtomicBool::new(false);
+
+/// Such a time is now.
+fn rests_now() -> bool {
+    // (Both are asked: not every cutscene has the bars.)
+    NOT_IN_CUTSCENES.load(Relaxed) && (crate::trainer::cutscene_plays() | crate::engine::cutscene_bars::are_in())
+}
 
 pub(crate) fn rest_in_cutscenes(on: bool) {
     if NOT_IN_CUTSCENES.swap(on, Relaxed) != on {
-        tracing::info!("frame generation: {} while a cutscene plays", if on { "rests" } else { "goes on" });
+        tracing::info!("frame generation: {} in cutscenes and with the cinematic camera", if on { "rests" } else { "goes on" });
     }
 }
 
@@ -215,7 +221,7 @@ pub(super) fn stands() -> (u32, Generator, Result<u32, String>) {
         // (The window is Streamline's until the game ends.)
         Ok(1..) if super::upscaler::is_own() => Err(OWN.into()),
         Ok(1..) if streamline && who != Generator::Dlss => Err(format!("{who}{NEXT_START}")),
-        Ok(1..) if NOT_IN_CUTSCENES.load(Relaxed) && crate::trainer::cutscene_plays() => Ok(0),
+        Ok(1..) if rests_now() => Ok(0),
         wanted => wanted,
     };
     (count, who, wanted)
@@ -242,7 +248,7 @@ fn forced(count: u32) -> u32 {
 /// How many Streamline is to make to each frame, where it is the one who does ([`super::streamline`]).
 pub(super) fn asked_of_streamline() -> u32 {
     let count = ASKED.load(Relaxed);
-    let rests = count > 0 && NOT_IN_CUTSCENES.load(Relaxed) && crate::trainer::cutscene_plays();
+    let rests = count > 0 && rests_now();
     // (Whether DLSS's own library is there besides does not count: Streamline has its own.)
     let who = chosen(WHO.load(Relaxed), [true, false]);
     if who != Generator::Dlss || rests || GAVE_UP[0].get().is_some() { 0 } else { forced(count) }

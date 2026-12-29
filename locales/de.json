@@ -891,7 +891,7 @@
         "look.start.mirror_light.label": "Spiegellicht",
         "look.start.mouse_capture.about": "Ein: mit Maus und Tastatur hält ein Klick die Maus im Spielfenster und blendet den Zeiger beim Spielen aus. Aus: der Zeiger bleibt frei, nur die Tasten spielen.",
         "look.start.mouse_capture.label": "Maus fangen",
-        "look.start.cutscene_gate.about": "An: Frame Generation pausiert während einer Zwischensequenz und kehrt danach zurück, damit Ton und Timing stimmen. Im Spiel bleibt Frame Generation aktiv. Nutze dies statt „Frame Gen in Filmen pausiert“, das in der Welt fast ständig pausiert. Benötigt Spielversion b99f876b. Wirkt nach einem Neustart. Standard: Aus.",
+        "look.start.cutscene_gate.about": "An: Frame Generation pausiert während einer Zwischensequenz und bei der Filmkamera und kehrt danach zurück, damit Ton und Timing stimmen. Im Spiel bleibt Frame Generation aktiv. Nutze dies statt „Frame Gen in Filmen pausiert“, das in der Welt fast ständig pausiert. Benötigt Spielversion b99f876b. Wirkt nach einem Neustart. Standard: Aus.",
         "look.start.cutscene_gate.label": "Frame Gen in Zwischensequenzen pausiert",
         "look.start.movie_gate.about": "AN: FRAME GENERATION PAUSIERT, WÄHREND DAS SPIEL EIN VIDEO ABSPIELT. IN DER WELT ARBEITET DAS SPIEL FAST IN JEDEM FRAME AN EINEM VIDEO, DAHER KANN AN FRAME GENERATION DIE GANZE ZEIT AUSLASSEN.",
         "look.start.movie_gate.label": "FRAME GEN IN VIDEOS PAUSIERT",

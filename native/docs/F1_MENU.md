@@ -324,7 +324,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Stay under the screen's rate | `stay_under_screen` | works; not in Classic |
 | Frame generation pacing | menu `fg_backend` | works from the next start on (`begin::rows`): `DARNER_FG_BACKEND`, `render/streamline.rs`; with `fsr` always our own. Where Windows' GPU scheduling is off, which Streamline needs, this row says so, and the one above if there is no frame generation then |
 | FSR 4 INT8 MODEL | menu `fsr4_int8` | works |
-| Frame gen paused in cutscenes | menu `cutscene_gate` | works |
+| Frame gen paused in cutscenes | menu `cutscene_gate` | works; with the cinematic camera as well (`engine/cutscene_bars.rs`) |
 | FRAME GEN PAUSED IN MOVIES | menu `movie_gate` | nothing to do: always so |
 
 ### Compatibility mods
