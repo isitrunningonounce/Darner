@@ -2637,6 +2637,10 @@
         "menu.choice.left_out": "left out",
         "menu.choice.game": "game",
         "menu.choice.rain": "rain",
-        "menu.choice.varied": "varied"
+        "menu.choice.varied": "varied",
+        "zip_logs.entry": "in the zip: {0}",
+        "zip_logs.none": "No log files found yet.",
+        "zip_logs.done": "Logs zipped ({0} KB): {1}",
+        "zip_logs.review": "Review the ZIP before sharing. File names and other personal information may remain."
     }
 }

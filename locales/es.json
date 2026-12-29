@@ -2638,6 +2638,10 @@
         "menu.choice.left_out": "left out",
         "menu.choice.game": "game",
         "menu.choice.rain": "rain",
-        "menu.choice.varied": "varied"
+        "menu.choice.varied": "varied",
+        "zip_logs.entry": "en el ZIP: {0}",
+        "zip_logs.none": "Aún no hay archivos de registro.",
+        "zip_logs.done": "Registros comprimidos ({0} KB): {1}",
+        "zip_logs.review": "Revisa el ZIP antes de compartirlo. Pueden quedar nombres de archivo y otros datos personales."
     }
 }

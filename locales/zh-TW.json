@@ -2639,6 +2639,10 @@
         "menu.choice.left_out": "left out",
         "menu.choice.game": "game",
         "menu.choice.rain": "rain",
-        "menu.choice.varied": "varied"
+        "menu.choice.varied": "varied",
+        "zip_logs.entry": "壓縮檔內:{0}",
+        "zip_logs.none": "尚未找到記錄檔。",
+        "zip_logs.done": "記錄已打包 ({0} KB): {1}",
+        "zip_logs.review": "分享前請檢查 ZIP。其中可能仍有檔案名稱和其他個人資訊。"
     }
 }

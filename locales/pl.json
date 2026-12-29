@@ -2636,6 +2636,10 @@
         "menu.choice.left_out": "left out",
         "menu.choice.game": "game",
         "menu.choice.rain": "rain",
-        "menu.choice.varied": "varied"
+        "menu.choice.varied": "varied",
+        "zip_logs.entry": "w pliku ZIP: {0}",
+        "zip_logs.none": "Nie ma jeszcze plików dziennika.",
+        "zip_logs.done": "Dzienniki spakowane ({0} KB): {1}",
+        "zip_logs.review": "Przejrzyj plik ZIP przed udostępnieniem. Mogą w nim pozostać nazwy plików i inne dane osobowe."
     }
 }

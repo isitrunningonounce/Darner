@@ -2640,6 +2640,10 @@
         "menu.choice.left_out": "left out",
         "menu.choice.game": "game",
         "menu.choice.rain": "rain",
-        "menu.choice.varied": "varied"
+        "menu.choice.varied": "varied",
+        "zip_logs.entry": "dans le ZIP : {0}",
+        "zip_logs.none": "Aucun fichier journal pour le moment.",
+        "zip_logs.done": "Journaux compressés ({0} KB): {1}",
+        "zip_logs.review": "Vérifiez le ZIP avant de le partager. Des noms de fichiers et d'autres informations personnelles peuvent y rester."
     }
 }

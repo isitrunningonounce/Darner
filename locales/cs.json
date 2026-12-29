@@ -2636,6 +2636,10 @@
         "menu.choice.left_out": "left out",
         "menu.choice.game": "game",
         "menu.choice.rain": "rain",
-        "menu.choice.varied": "varied"
+        "menu.choice.varied": "varied",
+        "zip_logs.entry": "v ZIPu: {0}",
+        "zip_logs.none": "Zatím nebyly nalezeny žádné soubory protokolu.",
+        "zip_logs.done": "Protokoly zabaleny ({0} KB): {1}",
+        "zip_logs.review": "Než ZIP budete sdílet, projděte si ho. Mohou v něm zůstat názvy souborů a další osobní údaje."
     }
 }

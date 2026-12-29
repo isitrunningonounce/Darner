@@ -2634,6 +2634,10 @@
     "menu.choice.left_out": "left out",
     "menu.choice.game": "game",
     "menu.choice.rain": "rain",
-    "menu.choice.varied": "varied"
+    "menu.choice.varied": "varied",
+    "zip_logs.entry": "в архиве: {0}",
+    "zip_logs.none": "Файлов журнала пока нет.",
+    "zip_logs.done": "Журналы упакованы ({0} KB): {1}",
+    "zip_logs.review": "Проверьте ZIP перед отправкой. В нём могли остаться имена файлов и другие личные данные."
     }
 }

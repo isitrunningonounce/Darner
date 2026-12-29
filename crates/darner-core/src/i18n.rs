@@ -338,6 +338,8 @@ mod tests {
                     pair[1].0
                 );
             }
+            // (The menu reads the zip's path behind this.)
+            assert!(locale.message("zip_logs.done").is_some_and(|m| m.ends_with(" ({0} KB): {1}")), "{}", locale.tag);
             assert_eq!(
                 locale.messages.len(),
                 english.messages.len(),

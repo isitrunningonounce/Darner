@@ -2640,6 +2640,10 @@
         "menu.choice.left_out": "省略",
         "menu.choice.game": "游戏默认",
         "menu.choice.rain": "下雨",
-        "menu.choice.varied": "多变"
+        "menu.choice.varied": "多变",
+        "zip_logs.entry": "压缩包内:{0}",
+        "zip_logs.none": "尚未找到日志文件。",
+        "zip_logs.done": "日志已打包 ({0} KB): {1}",
+        "zip_logs.review": "分享前请检查 ZIP。其中可能仍有文件名和其他个人信息。"
     }
 }

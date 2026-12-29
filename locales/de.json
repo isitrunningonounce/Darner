@@ -2640,6 +2640,10 @@
         "menu.choice.left_out": "left out",
         "menu.choice.game": "game",
         "menu.choice.rain": "rain",
-        "menu.choice.varied": "varied"
+        "menu.choice.varied": "varied",
+        "zip_logs.entry": "in der ZIP: {0}",
+        "zip_logs.none": "Noch keine Protokolldateien gefunden.",
+        "zip_logs.done": "Protokolle gepackt ({0} KB): {1}",
+        "zip_logs.review": "Sieh dir die ZIP vor dem Teilen an. Dateinamen und andere persönliche Angaben können noch darin stehen."
     }
 }

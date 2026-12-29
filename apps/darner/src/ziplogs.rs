@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use darner_core::i18n;
 
 // Wine's Windows user can differ from the host account. Match the profile
 // directory itself, including mixed separators and escaped log paths.
@@ -784,16 +785,16 @@ pub fn run() -> Result<()> {
     let zip_path = write_zip_unique(&out_dir, stamp, &entries)?;
 
     for (name, _) in &entries {
-        println!("in the zip: {name}");
+        println!("{}", i18n::format("zip_logs.entry", &[name]));
     }
     if entries.is_empty() {
-        println!("No log files found yet.");
+        println!("{}", i18n::text("zip_logs.none"));
     }
     let kb = fs::metadata(&zip_path)
         .map_or(0, |m| m.len())
         .div_ceil(1024);
-    println!("Logs zipped ({kb} KB): {}", zip_path.display());
-    println!("Review the ZIP before sharing. File names and other personal information may remain.");
+    println!("{}", i18n::format("zip_logs.done", &[&kb, &zip_path.display()]));
+    println!("{}", i18n::text("zip_logs.review"));
     Ok(())
 }
 

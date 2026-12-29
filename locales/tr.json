@@ -2637,6 +2637,10 @@
         "menu.choice.left_out": "devre dışı",
         "menu.choice.game": "oyun",
         "menu.choice.rain": "yağmur",
-        "menu.choice.varied": "çeşitli"
+        "menu.choice.varied": "çeşitli",
+        "zip_logs.entry": "zip içinde: {0}",
+        "zip_logs.none": "Henüz günlük dosyası bulunamadı.",
+        "zip_logs.done": "Günlükler zip'lendi ({0} KB): {1}",
+        "zip_logs.review": "Paylaşmadan önce ZIP dosyasını inceleyin. Dosya adları ve diğer kişisel bilgiler içinde kalmış olabilir."
     }
 }
