@@ -265,6 +265,7 @@ impl Submission {
                     match open.list.cast::<ID3D12CommandList>() {
                         Ok(list) if kind == card.kind => {
                             super::listing::ran(open.name, which);
+                            super::handed::over(open.name);
                             super::neural::ran(open.name);
                             super::generate::ran(open.name);
                             super::bundle::HERE.ran(open.name);
@@ -494,7 +495,7 @@ impl Submission {
     /// A list of ours that will not run.
     fn lost(&self, open: Open, how: &AtomicU64) {
         how.fetch_add(1, Relaxed);
-        self.give_back(open.number);
+        self.waste(open);
     }
 
     /// What the engine's list had in it when it began anew.
@@ -583,6 +584,7 @@ impl Lists for Submission {
     }
 
     fn waste(&self, open: Open) {
+        super::handed::lost(open.name);
         self.give_back(open.number);
     }
 

@@ -81,16 +81,16 @@ fn what_is_kept_beside_a_structure_follows_it() {
     // SAFETY: the mapping of the test's own.
     let place = |at: u64| unsafe { ((r.places.cpu + ((at - r.structures.va) / ALIGN * 4) as usize) as *const u32).read() };
     assert_eq!((place(a), r.beside(a)), (NOWHERE, None));
-    let first = r.built(a, is, 5000, false);
+    let first = r.built(a, is, 5000, None);
     assert!(first != 0 && first != NOWHERE);
     assert_eq!((place(a), r.beside(a)), (first, Some(first.into())));
-    assert_eq!(r.built(a, is, 4900, false), first, "the same place as long as it serves");
-    let more = r.built(a, is, 6000, false);
+    assert_eq!(r.built(a, is, 4900, None), first, "the same place as long as it serves");
+    let more = r.built(a, is, 6000, None);
     assert_ne!(more, first);
     r.made_small(a, b);
     assert_eq!((place(b), r.beside(b), r.beside(a), r.at(b)), (more, Some(more.into()), None, Some((4096, Some(Built { small: true, ..is })))));
     // Built, with nothing kept: the list says so, for those who only ask whether there is a structure. Given back, it says there is none.
-    assert_eq!((r.built(b, is, 0, false), place(b)), (NOWHERE, UNKEPT));
+    assert_eq!((r.built(b, is, 0, None), place(b)), (NOWHERE, UNKEPT));
     // (Not before the card is through with the frames that name it.)
     r.given_back(b, "");
     for _ in 1..super::super::field::FRAMES {
@@ -103,21 +103,21 @@ fn what_is_kept_beside_a_structure_follows_it() {
     // ends it at once.
     let stretch = r.take_stretch(1 << 20).unwrap();
     assert!(r.piece(stretch, 1024));
-    r.built(stretch, is, 0, false);
+    r.built(stretch, is, 0, None);
     r.given_back(stretch, "");
     assert!(r.piece(stretch, 1024));
     assert_eq!(place(stretch), UNKEPT);
-    r.built(stretch, is, 0, false);
+    r.built(stretch, is, 0, None);
     (0..=super::super::field::FRAMES).for_each(|_| r.frame());
     assert_eq!(place(stretch), UNKEPT, "the new one's");
     r.piece(stretch + 1024, 1024);
-    r.built(stretch + 1024, is, 0, false);
+    r.built(stretch + 1024, is, 0, None);
     r.given_back(stretch + 1024, "");
     assert!(r.piece(stretch + 1536, 1024));
     assert_eq!((place(stretch), place(stretch + 1024)), (UNKEPT, NOWHERE));
-    assert_eq!(r.built(0x1230_0000, is, 100, false), NOWHERE, "memory of somebody else");
+    assert_eq!(r.built(0x1230_0000, is, 100, None), NOWHERE, "memory of somebody else");
     // One of instances has something beside it as well, but no instance finds it.
-    let beside = r.built(a, is, 100, true);
+    let beside = r.built(a, is, 100, Some(u64::MAX - 2));
     assert_eq!((place(a), r.beside(a)), (NOWHERE, Some(beside.into())));
 }
 
