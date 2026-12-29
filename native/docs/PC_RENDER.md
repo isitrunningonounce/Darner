@@ -1230,7 +1230,7 @@ was lost, so the log can still name them then.
 | `DARNER_PC_RENDER_KEEP_HEAPS=0` (or `1`) | heaps of the files' textures are emptied and given back under Wine too, as in Windows (`1`: they stay in Windows as well). For a full card on Linux; a card was lost there after it once, so it is for tests |
 | `DARNER_PC_RENDER_BUFFER_HEAP=4` (or `1`) | the buffers' memory comes in heaps of that many MiB, not 1 (4 under Wine and on cards that are not NVIDIA's). For a card that is slow with many small ones |
 | `DARNER_PC_RENDER_WINE_LIMIT=1` | under Wine, vkd3d-proton keeps its limit for the card's memory the processor writes to (a sixteenth of all); without it Darner adds `no_upload_hvv` to `VKD3D_CONFIG` before the first device (`wine.rs`) |
-| `DARNER_PC_RENDER_WINE_SYNC=0` | under Wine, the card's queues do not wait for each other's memory and textures as Vulkan asks for (`wine.rs`, `queues_in_step`: memory goes behind addresses before the lists that use it, and drawing waits for texture copies that are done); `1`: on Windows too |
+| `DARNER_PC_RENDER_WINE_SYNC=0` | under Wine, the card's queues do not wait for each other's memory and textures as Vulkan asks for (`wine.rs`, `queues_in_step`: memory goes behind addresses before the lists that use it, and drawing waits for texture copies that are done), and a texture that came is seen at once, also by lists that are under way (`views.rs`, `later`); `1`: on Windows too |
 | `DARNER_PC_RENDER_TEXTURE_HEAP=8` (or `16`) | the files' larger textures lie in heaps of that many MiB, not 32 ("The files' textures") |
 | `DARNER_PC_RENDER_WATCH=<width>x<height>x<format>` | logs every call, in every frame, that writes a texture of this size and format of the card's |
 

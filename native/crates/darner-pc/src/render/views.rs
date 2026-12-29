@@ -328,6 +328,13 @@ struct Unborn {
     unordered: bool,
 }
 
+/// A view the card's heap does not have yet ([`Views::later`]).
+struct Late {
+    since: u64,
+    /// What the card's heap still shows in its place.
+    was: Option<Keep>,
+}
+
 struct Shown {
     /// Its object, or its address where the view has no object.
     what: u64,
@@ -422,6 +429,13 @@ pub(crate) struct Views {
     /// Which slots wait for a texture of the files ([`COMING`]). Whoever writes one has [`Places::making`] of the slot.
     waits: Box<[AtomicU8]>,
     keeps: Box<[Mutex<HashMap<u32, Keep>>]>,
+    /// A texture that came goes into the heap programs see only once the lists that were under way are through: Vulkan's rules forbid a change under
+    /// them, and on NVIDIA's driver there they read the new view by what its place described before: another texture for one frame, or a fault.
+    /// Runs of views that are copied for a draw have it at once.
+    later: AtomicBool,
+    late: Mutex<Map<u32, Late>>,
+    /// Which slots are among them.
+    is_late: Box<[AtomicBool]>,
     /// What was written over, until no list reads it.
     old: Mutex<VecDeque<(u64, Keep)>>,
     frame: AtomicU64,
@@ -478,6 +492,9 @@ impl Views {
             turns: (0..TITLE).map(|_| AtomicU32::new(0)).collect(),
             waits: (0..TITLE).map(|_| AtomicU8::new(0)).collect(),
             keeps: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
+            later: AtomicBool::new(super::wine::queues_in_step()),
+            late: Mutex::default(),
+            is_late: (0..TITLE).map(|_| AtomicBool::new(false)).collect(),
             old: Mutex::new(VecDeque::new()),
             frame: AtomicU64::new(0),
             went: AtomicU64::new(0),
@@ -844,19 +861,22 @@ impl Views {
     }
 
     fn texture(&self, slot: u32, resource: &ID3D12Resource, words: Option<&[u32; 10]>, unordered: bool) {
-        for h in [&self.plain, &self.seen] {
-            // SAFETY: a view of a live texture (the slot keeps it), in our own heap.
-            unsafe {
-                if unordered {
-                    let d = words.map(as_desc::<D3D12_UNORDERED_ACCESS_VIEW_DESC, 10>);
-                    self.device.CreateUnorderedAccessView(resource, None, d.as_ref().map(std::ptr::from_ref), h.at(slot));
-                } else {
-                    let d = words.map(as_desc::<D3D12_SHADER_RESOURCE_VIEW_DESC, 10>);
-                    self.device.CreateShaderResourceView(resource, d.as_ref().map(std::ptr::from_ref), h.at(slot));
-                }
+        self.write_texture(&self.plain, slot, resource, words, unordered);
+        self.write_texture(&self.seen, slot, resource, words, unordered);
+        self.says(slot, 0, 0, 0, 0);
+    }
+
+    fn write_texture(&self, h: &Heap, slot: u32, resource: &ID3D12Resource, words: Option<&[u32; 10]>, unordered: bool) {
+        // SAFETY: a view of a live texture (the slot keeps it), in our own heap.
+        unsafe {
+            if unordered {
+                let d = words.map(as_desc::<D3D12_UNORDERED_ACCESS_VIEW_DESC, 10>);
+                self.device.CreateUnorderedAccessView(resource, None, d.as_ref().map(std::ptr::from_ref), h.at(slot));
+            } else {
+                let d = words.map(as_desc::<D3D12_SHADER_RESOURCE_VIEW_DESC, 10>);
+                self.device.CreateShaderResourceView(resource, d.as_ref().map(std::ptr::from_ref), h.at(slot));
             }
         }
-        self.says(slot, 0, 0, 0, 0);
     }
 
     /// Writes the title's sampler into its slot.
@@ -1480,12 +1500,13 @@ impl Views {
         if matches!(now, Seen::Here { what: None, .. }) {
             no_view();
         }
-        self.see(slot, now);
+        self.see(slot, now, false);
     }
 
-    /// The slot shows what there is of its texture just now, or waits for it.
-    fn see(&self, slot: u32, now: Seen) {
+    /// The slot shows what there is of its texture just now, or waits for it. `later`: it may take a few frames ([`Self::later`]).
+    fn see(&self, slot: u32, now: Seen, later: bool) {
         match now {
+            Seen::Here { what: Some(t), coming } if later => self.show_later(slot, t, coming),
             Seen::Here { what, coming } => self.show(slot, what, coming),
             // (Until then it shows what it did: as a rule the same texture with fewer levels.)
             Seen::Coming => self.waits_for(slot, true),
@@ -1533,10 +1554,56 @@ impl Views {
         }
     }
 
-    /// Whether the slot waits for a texture of the files that is worth waiting for ([`Self::bring`]).
+    /// The same, but the heap programs see has it only when the lists under way are through.
+    fn show_later(&self, slot: u32, t: FileTexture, coming: bool) {
+        self.write_texture(&self.plain, slot, t.resource(), Some(&t.words), false);
+        let before = self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner()).insert(slot, Keep::File(t));
+        let since = self.frame.load(Relaxed);
+        let between = {
+            let mut late = self.late.lock().unwrap_or_else(|e| e.into_inner());
+            match late.get_mut(&slot) {
+                // (What came between was only ever in the plain heap, and in draws' own copies.)
+                Some(l) => {
+                    l.since = since;
+                    before
+                }
+                None => {
+                    late.insert(slot, Late { since, was: before });
+                    None
+                }
+            }
+        };
+        self.is_late[slot as usize].store(true, Release);
+        self.waits_for(slot, coming);
+        if let Some(k) = between {
+            self.past(k);
+        }
+    }
+
+    /// The heap programs see has what the plain one has. (Whatever was written since is in both: then this changes nothing.)
+    fn show_now(&self, slot: u32) {
+        let _making = self.places.making(slot);
+        let Some(l) = self.late.lock().unwrap_or_else(|e| e.into_inner()).remove(&slot) else { return };
+        self.copy(slot, slot, 1);
+        self.is_late[slot as usize].store(false, Release);
+        if let Some(k) = l.was {
+            self.past(k);
+        }
+    }
+
+    /// Those whose time has come.
+    fn show_late(&self, now: u64) {
+        let due: Vec<u32> = {
+            let late = self.late.lock().unwrap_or_else(|e| e.into_inner());
+            late.iter().filter(|(_, l)| l.since + RING_FRAMES as u64 <= now).map(|(&slot, _)| slot).collect()
+        };
+        due.into_iter().for_each(|slot| self.show_now(slot));
+    }
+
+    /// Whether the slot waits for a texture of the files that is worth waiting for, or for one that is there to be seen ([`Self::bring`]).
     #[inline]
     pub(crate) fn is_coming(&self, slot: u32) -> bool {
-        self.waits.get(slot as usize).is_some_and(|w| w.load(Acquire) & WORTH != 0)
+        self.waits.get(slot as usize).is_some_and(|w| w.load(Acquire) & WORTH != 0 || self.is_late[slot as usize].load(Acquire))
     }
 
     /// The view in `slot` is about to be read by work the engine may do only once: it copies a tile of a map out of a texture it has just loaded, and
@@ -1547,11 +1614,15 @@ impl Views {
         let began = Instant::now();
         let waits = &self.waits[slot as usize];
         let now = waits.load(Acquire);
+        if now & WORTH == 0 {
+            return self.show_now(slot);
+        }
         let (first, limit) = (now / CAME, if now & OFTEN != 0 { BRING_AGAIN } else { BRING });
         // (One the title writes itself may be written faster than it is brought. The next to come may have been read before the last write, the one
         // behind it was not: nobody waits for a third.)
         let there = |w: u8| w & COMING == 0 || w & WRITTEN != 0 && (w / CAME + COUNTED - first) % COUNTED >= 2;
         let came = self.files.wait(limit, &For::Slot(slot), || there(waits.load(Acquire)));
+        self.show_now(slot);
         let took = began.elapsed().as_micros() as u64;
         let c = &self.counts;
         let n = if came { &c.brought } else { &c.without }.fetch_add(1, Relaxed);
@@ -1630,6 +1701,7 @@ impl Views {
 
     pub(crate) fn frame(&self) {
         let now = self.frame.fetch_add(1, Relaxed) + 1;
+        self.show_late(now);
         self.places.frame();
         self.blocks.frame();
         {
@@ -1750,7 +1822,9 @@ impl Shows for Views {
             if matches!(now, Seen::Here { what: None, .. }) {
                 self.why("a view the file's texture does not have, now that it is there");
             }
-            self.see(slot, now);
+            // (One the title writes again and again would never be seen.)
+            let later = self.later.load(Relaxed) && self.waits[slot as usize].load(Acquire) & (WRITTEN | OFTEN) == 0;
+            self.see(slot, now, later);
         }
         self.counts.files_shown.fetch_add(1, Relaxed);
         self.tell_borrowers(slot);
@@ -2339,6 +2413,34 @@ mod tests {
         v.describe(54, &record(at, 1));
         files.settle();
         assert_eq!((often(), reads(54)), (false, row(1)));
+
+        // Under Wine: whoever may read a texture only once has it at once.
+        v.later.store(true, Relaxed);
+        let coarse = brought(3);
+        v.describe(60, &record(coarse, 3));
+        files.settle();
+        assert_eq!((v.is_coming(60), reads(60)), (true, vec![0; 16]));
+        v.bring(60);
+        assert_eq!((v.is_coming(60), reads(60)), (false, row(3)));
+        // A finer one: a draw's own copy shows it, the slot what it did until the lists under way are through, also if that one is given up meanwhile.
+        let fine = brought(0);
+        v.describe(60, &record(fine, 0));
+        files.settle();
+        port.release(coarse);
+        v.copy(Views::ring_slot(0, 1), 60, 1);
+        assert_eq!((reads(60), reads(Views::ring_slot(0, 1))), (row(3), row(0)));
+        (1..RING_FRAMES).for_each(|_| v.frame());
+        assert_eq!((v.is_coming(60), reads(60)), (true, row(3)));
+        v.frame();
+        assert_eq!((v.is_coming(60), reads(60)), (false, row(0)));
+        // Another texture that is there already is seen at once, and stays.
+        let another = brought(2);
+        v.describe(60, &record(another, 2));
+        files.settle();
+        v.describe(60, &record(fine, 1));
+        assert_eq!(reads(60), row(1));
+        (0..=FRAMES).for_each(|_| v.frame());
+        assert_eq!((v.is_coming(60), reads(60), v.late.lock().unwrap().len()), (false, row(1), 0));
         assert_eq!(gpu.complaints(), Vec::<String>::new());
     }
 
