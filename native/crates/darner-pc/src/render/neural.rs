@@ -971,6 +971,7 @@ unsafe fn passes(features: &[Feature], list: &ID3D12GraphicsCommandList7, pictur
         let into = if gives_last(n, features.len()) { last } else { aside };
         // SAFETY: the caller's; each is turned before it is written and back before it is read.
         unsafe {
+            super::crash::step(list);
             turn(list, &[into], Lie::Home, Lie::Written);
             let done = feature.evaluate(list, from, into, size, inputs, reset);
             turn(list, &[into], Lie::Written, Lie::Home);
@@ -978,6 +979,7 @@ unsafe fn passes(features: &[Feature], list: &ID3D12GraphicsCommandList7, pictur
         }
         from = into;
     }
+    super::crash::step(list);
     Ok(())
 }
 
