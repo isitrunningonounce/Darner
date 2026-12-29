@@ -83,6 +83,7 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("emit/bitcode/opt/lean/forms.rs"),
         include_str!("emit/bitcode/opt/lean/guarded.rs"),
         include_str!("emit/bitcode/opt/lean/mesh.rs"),
+        include_str!("emit/bitcode/opt/lean/pack.rs"),
         include_str!("emit/bitcode/opt/more.rs"),
         include_str!("emit/bitcode/opt/more/lanes.rs"),
         include_str!("emit/bitcode/opt/more/scan.rs"),

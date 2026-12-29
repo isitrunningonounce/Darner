@@ -104,7 +104,7 @@ pub struct Made {
     pub code: Vec<u8>,
     /// It is one we wrote.
     pub ours: bool,
-    /// Its form: [`USUAL`], [`JOINED`] or [`PLAIN`].
+    /// Its form: [`USUAL`], [`JOINED`], [`PLAIN`] or [`PACKED`].
     pub form: u8,
 }
 
@@ -115,6 +115,19 @@ pub const JOINED: u8 = 2;
 /// A program of [`REFUSED`] without the pack's own clean-up (`emit::without_lean`), for a driver that refuses its usual form. Its code alone: what
 /// it binds stands with that.
 pub const PLAIN: u8 = 3;
+/// Half of a pair whose two adjacent 4-column `f32` linear attributes hold unpacked `f16` halves and are packed into one `i32` constant attribute
+/// (`darner_shader::emit::handed::with_packed_halves`). Its code alone: what it binds stands with the usual form.
+pub const PACKED: u8 = 4;
+
+/// Isolated 1-to-1 `(mesh, pixel)` pairs checked for half-pair packing on each player's PC from their own game files.
+const PACKED_PAIRS: [(u64, u64); 2] = [
+    (0xdf4b_2c77_98c1_4c90, 0xd9fc_b8a4_425f_c59b),
+    (0xa6a6_702e_5c2a_8ba9, 0x43fc_2af1_f709_20f1),
+];
+
+fn is_packed_pair(hash: u64, stage: Stage) -> bool {
+    PACKED_PAIRS.iter().any(|&(m, p)| (stage == Stage::Mesh && hash == m) || (stage == Stage::Pixel && hash == p))
+}
 
 /// The 32 forms of the pass that gathers the light of lamps. Some older drivers of NVIDIA's refuse all of them on RTX 30 and 40 cards, at every start
 /// (0x8007000E after a fifth of a second; Windows' word for it is memory, of which there is enough). The same drivers take them from Darner's classic
@@ -147,6 +160,8 @@ pub struct Went {
     pub joined: usize,
     /// Plain forms.
     pub plain: usize,
+    /// Half-pair packed forms.
+    pub packed: usize,
     /// Of all, those a start before this one had made.
     pub kept: usize,
     /// Of all, those the pack of the version before had, which come out the same.
@@ -448,6 +463,21 @@ fn plain(hash: u64, container: &[u8], usual: &Made) -> Result<Made, Missing> {
         Ok(Made { hash, stage: usual.stage, bindings: Vec::new(), code: host.dxil, ours: false, form: PLAIN })
     };
     made().map_err(|why| Missing { hash, stage: Some(usual.stage), why })
+}
+
+fn packed(hash: u64, stage: Stage, container: &[u8], usual: &Made, behind_mesh: bool) -> Result<Made, String> {
+    let native = guarded(|| native(container))?;
+    let translate = || by_program(hash, || emit::translate(container));
+    let bound = || emit::with_light_in_order(|| emit::with_unknown_rows(behind_mesh, || bound(true, translate)));
+    let (host, applied) = handed::with_packed_halves_checked(|| guarded(|| bound().map_err(|e| e.to_string())));
+    let host = host?;
+    if !applied {
+        return Err(format!("packed {hash:016x} ({stage:?}): half-pair rule did not apply"));
+    }
+    if bindings::written(&host, &native, &[])? != usual.bindings {
+        return Err(format!("packed {hash:016x} ({stage:?}): its packed form binds something else"));
+    }
+    Ok(Made { hash, stage, bindings: Vec::new(), code: host.dxil, ours: false, form: PACKED })
 }
 
 fn too_much(container: &[u8]) -> Result<bool, String> {
@@ -762,6 +792,7 @@ impl State<'_> {
         self.went.made[m.stage as usize] += usize::from(m.form == USUAL);
         self.went.joined += usize::from(m.form == JOINED);
         self.went.plain += usize::from(m.form == PLAIN);
+        self.went.packed += usize::from(m.form == PACKED);
         self.went.ours += usize::from(m.ours);
         self.went.kept += usize::from(is_kept);
     }
@@ -831,7 +862,7 @@ pub fn make<C: AsRef<[u8]> + Sync>(
     };
     let taken = |hash| before.as_ref().and_then(|before| before.has(hash));
     let refused: &[u64] = if card.nvidia { &REFUSED } else { &[] };
-    make_of(containers, card, &taken, refused, work, out, threads, check, tell, &|hash, container| program(hash, container, behind.contains(&hash)))
+    make_of(containers, card, &taken, refused, Some(&behind), work, out, threads, check, tell, &|hash, container| program(hash, container, behind.contains(&hash)))
 }
 
 /// [`make`] of programs that did not come with the game's own: what a pixel program of these stands behind cannot be told from them alone (a mod
@@ -847,7 +878,7 @@ pub fn make_others<C: AsRef<[u8]> + Sync>(
 ) -> Result<Went, String> {
     let refused: &[u64] = if card.nvidia { &REFUSED } else { &[] };
     let pixel = |container: &[u8]| guarded(|| native(container)).is_ok_and(|native| native.stage == HwStage::Ps);
-    make_of(containers, card, &|_| None, refused, work, out, threads, check, tell, &|hash, container| {
+    make_of(containers, card, &|_| None, refused, None, work, out, threads, check, tell, &|hash, container| {
         program(hash, container, card.nvidia && pixel(container))
     })
 }
@@ -862,7 +893,7 @@ pub fn make_raw<C: AsRef<[u8]> + Sync>(
     check: Check<'_>,
     tell: &dyn Fn(u64, u64),
 ) -> Result<Went, String> {
-    make_of(containers, card, &|_| None, &[], work, out, threads, check, tell, &raw_program)
+    make_of(containers, card, &|_| None, &[], None, work, out, threads, check, tell, &raw_program)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -871,6 +902,7 @@ fn make_of<C: AsRef<[u8]> + Sync>(
     card: Card,
     taken: &(dyn Fn(u64) -> Option<Vec<Made>> + Sync),
     refused: &[u64],
+    behind: Option<&HashSet<u64>>,
     work: &Path,
     out: &Path,
     threads: usize,
@@ -907,6 +939,16 @@ fn make_of<C: AsRef<[u8]> + Sync>(
         // (Ours are the whole program and stand in no pair that needs this.)
         let good = || made.iter().filter_map(|m| m.as_ref().ok());
         let plain = good().next().filter(|m| !m.ours && refused.contains(&hash)).map(|m| checked(plain(hash, container, m), check));
+        let packed = behind.and_then(|set| {
+            let m = good().find(|m| !m.ours && is_packed_pair(hash, m.stage))?;
+            match packed(hash, m.stage, container, m, set.contains(&hash)).and_then(|p| check(&p).map(|()| p)) {
+                Ok(p) => Some(p),
+                Err(why) => {
+                    eprintln!("darner-pack: {why}");
+                    None
+                }
+            }
+        });
         let first = good().next().filter(|m| !m.ours);
         let pixel = first.filter(|m| m.stage == Stage::Pixel);
         let large = first.is_some_and(|m| m.stage == Stage::Mesh) && too_much(container).unwrap_or(false);
@@ -924,6 +966,9 @@ fn make_of<C: AsRef<[u8]> + Sync>(
         state.went.taken += taken_of_it;
         made.into_iter().for_each(|m| state.add(m, is_kept));
         plain.into_iter().for_each(|m| state.add(m, false));
+        if let Some(p) = packed {
+            state.add(Ok(p), false);
+        }
     };
     let mut all = each(containers.len(), threads, &program, &|done| tell(done as u64, total));
 
@@ -957,6 +1002,21 @@ mod tests {
 
     const CARD: Card = Card { nvidia: true, amd: false, rdna2: false, going_on: false, lanes: 32, rays: true };
     const AMDS: Card = Card { nvidia: false, amd: true, lanes: 64, ..CARD };
+
+    #[test]
+    fn packed_pairs_match_only_their_own_stages() {
+        assert_ne!(PACKED, USUAL);
+        assert_ne!(PACKED, JOINED);
+        assert_ne!(PACKED, PLAIN);
+        for &(m, p) in &PACKED_PAIRS {
+            assert!(is_packed_pair(m, Stage::Mesh));
+            assert!(is_packed_pair(p, Stage::Pixel));
+            assert!(!is_packed_pair(m, Stage::Pixel));
+            assert!(!is_packed_pair(p, Stage::Mesh));
+            assert!(!is_packed_pair(p, Stage::Quad));
+        }
+        assert!(!is_packed_pair(0, Stage::Mesh));
+    }
 
     #[test]
     fn a_kind_of_card_is_one_word() {

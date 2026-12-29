@@ -140,6 +140,19 @@ pub(super) fn rays_of(device: &ID3D12Device) -> i32 {
     unsafe { asked::<D3D12_FEATURE_DATA_D3D12_OPTIONS5>(device, D3D12_FEATURE_D3D12_OPTIONS5) }.RaytracingTier.0
 }
 
+static BARYCENTRICS: AtomicBool = AtomicBool::new(false);
+static NVIDIA: AtomicBool = AtomicBool::new(false);
+
+/// Whether the chosen card supports `SV_Barycentrics` (`D3D12_FEATURE_DATA_D3D12_OPTIONS3::BarycentricsSupported`).
+pub(super) fn barycentrics() -> bool {
+    BARYCENTRICS.load(Relaxed)
+}
+
+/// Whether the chosen card is NVIDIA's.
+pub(super) fn nvidia() -> bool {
+    NVIDIA.load(Relaxed)
+}
+
 /// The card runs programs that trace rays. (`true` while there is none.)
 pub(super) fn traces() -> bool {
     static TRACES: OnceLock<bool> = OnceLock::new();
@@ -422,6 +435,8 @@ pub(super) fn make() -> Result<(), String> {
             refused.push(format!("{name} does not have {}", lacks.join(", ")));
             continue;
         }
+        BARYCENTRICS.store(can.barycentrics, Relaxed);
+        NVIDIA.store(said.VendorId == driver_profile::NVIDIA, Relaxed);
         if !can.in_place && !crawl::by_copies() {
             tracing::warn!(
                 "PC renderer: the processor cannot write {name}'s memory in place (is Resizable BAR on in the computer's firmware?): what it writes goes there \
