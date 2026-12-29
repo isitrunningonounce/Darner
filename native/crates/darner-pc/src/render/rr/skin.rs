@@ -13,16 +13,23 @@ const WORDS: usize = 4;
 const LEAST: f32 = 1e-6;
 pub(super) const FORMAT: DXGI_FORMAT = DXGI_FORMAT_R16_FLOAT;
 
-/// The guide, and the frame that recorded both runs last.
+/// How long lists on their way may still use a guide.
+const GONE: Duration = Duration::from_secs(5);
+
+/// The guide of one picture, when it was last written, and the frame that recorded both runs last.
 struct Skin {
+    picture: u32,
     size: [u32; 2],
     guide: ID3D12Resource,
+    used: Instant,
     whole: Option<u64>,
 }
 
 struct Kept {
     pass: Option<Pass>,
-    skin: Option<Skin>,
+    /// One for each picture: with a mirror in view, light under skin is laid over its picture as well as the frame's own, in every frame. They may be of
+    /// one size.
+    skins: Vec<Skin>,
     /// Those that lists on their way may still use.
     left: Vec<(Instant, ID3D12Resource)>,
 }
@@ -30,7 +37,7 @@ struct Kept {
 // SAFETY: D3D12's objects are free-threaded.
 unsafe impl Send for Kept {}
 
-static KEPT: Mutex<Kept> = Mutex::new(Kept { pass: None, skin: None, left: Vec::new() });
+static KEPT: Mutex<Kept> = Mutex::new(Kept { pass: None, skins: Vec::new(), left: Vec::new() });
 
 /// `DARNER_RR_SSS_GUIDE=0` turns it off, as in Classic.
 fn wanted() -> bool {
@@ -43,45 +50,62 @@ pub(super) fn scatters(pixel: Option<u64>) -> bool {
     pixel.is_some_and(|p| SCATTERS.contains(&p))
 }
 
-/// Records one of the two runs; the picture and the guide are at home, before and after.
-pub(super) fn record(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, picture: &Tex, behind: bool) -> Result<ID3D12Resource, String> {
+/// Records one of the two runs in frame `now`; the picture and the guide are at home, before and after.
+pub(super) fn record(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, picture: &Tex, behind: bool, now: u64) -> Result<ID3D12Resource, String> {
     let size = size(picture);
     let format = picture.view_format(0, false, 0).map(|f| plain(DXGI_FORMAT(f as i32))).ok_or("the picture cannot be read")?;
     let mut kept = held(&KEPT);
     let kept = &mut *kept;
-    kept.left.retain(|(since, _)| since.elapsed() < Duration::from_secs(5));
-    if kept.skin.as_ref().is_some_and(|s| s.size != size) {
-        if behind {
-            return Err("the picture changed its size".into());
-        }
-        kept.left.extend(kept.skin.take().map(|s| (Instant::now(), s.guide)));
-    }
-    if kept.skin.is_none() {
+    kept.left.retain(|(since, _)| since.elapsed() < GONE);
+    let unused = kept.skins.extract_if(.., |s| s.picture != picture.id && s.used.elapsed() >= GONE);
+    kept.left.extend(unused.map(|s| (Instant::now(), s.guide)));
+    if !kept.skins.iter().any(|s| s.picture == picture.id) {
         if behind {
             return Err("there is nothing from before".into());
         }
-        kept.skin = Some(Skin { size, guide: texture(device, size, FORMAT)?, whole: None });
+        kept.skins.push(Skin { picture: picture.id, size, guide: texture(device, size, FORMAT)?, used: Instant::now(), whole: None });
     }
     if kept.pass.is_none() {
         kept.pass = Some(Pass::new(device, PROGRAM, WORDS as u32, 1, 1)?);
     }
-    let (Some(pass), Some(skin)) = (&mut kept.pass, &mut kept.skin) else { return Err("no guide".into()) };
+    let (Some(pass), Some(skin)) = (&mut kept.pass, kept.skins.iter_mut().find(|s| s.picture == picture.id)) else { return Err("no guide".into()) };
+    skin.used = Instant::now();
     let words = [size[0], size[1], LEAST.to_bits(), u32::from(behind)];
     clock::part("skin");
     turn(list, &skin.guide, Is::Home, Is::Written);
     pass.run(device, list, &words, &[Some((&picture.resource, format))], &[(&skin.guide, FORMAT)], size.map(|s| s.div_ceil(8)));
     turn(list, &skin.guide, Is::Written, Is::Home);
+    if behind {
+        skin.whole = Some(now);
+    }
     Ok(skin.guide.clone())
 }
 
-/// The guide for a picture of this size at frame `now`, if the engine drew skin for it.
-pub(in crate::render) fn guide(render: [u32; 2], now: u64) -> Option<ID3D12Resource> {
+/// The guide for this picture, of size `render`, at frame `now`, if the engine drew skin for it.
+pub(in crate::render) fn guide(picture: &Tex, render: [u32; 2], now: u64) -> Option<ID3D12Resource> {
     let kept = held(&KEPT);
-    let skin = kept.skin.as_ref().filter(|s| s.size == render)?;
+    // (The upscaler is given the very picture the light was laid over. Should it be given another one, the last of its size counts.)
+    let skin = kept.skins.iter().filter(|s| s.size == render).max_by_key(|s| (s.picture == picture.id, s.used))?;
     // (Lists of a frame are recorded beside each other: this one's may not have been told of yet, and still run before the picture is made.)
     skin.whole.filter(|frame| now.abs_diff(*frame) <= 1)?;
     has("skin");
     Some(skin.guide.clone())
+}
+
+/// As if so much more time had passed since each guide was written, and since each was left.
+#[cfg(test)]
+pub(super) fn rest(long: Duration) {
+    let kept = &mut *held(&KEPT);
+    for time in kept.skins.iter_mut().map(|s| &mut s.used).chain(kept.left.iter_mut().map(|l| &mut l.0)) {
+        *time = time.checked_sub(long).expect("the PC runs longer");
+    }
+}
+
+/// How many guides there are, and how many more that lists may still use.
+#[cfg(test)]
+pub(super) fn count() -> (usize, usize) {
+    let kept = held(&KEPT);
+    (kept.skins.len(), kept.left.len())
 }
 
 impl Recorder {
@@ -133,18 +157,10 @@ impl Recorder {
         let r = self.shared();
         let mut done = Err("there is no list".to_owned());
         // SAFETY: the caller's.
-        unsafe { self.aside(std::slice::from_ref(picture), |list| done = record(&r.device, list, picture, behind)) };
-        match done {
-            Ok(_) if behind => {
-                if let Some(skin) = &mut held(&KEPT).skin {
-                    skin.whole = Some(r.space.frames());
-                }
-            }
-            Ok(_) => {}
-            Err(why) => {
-                self.skin = None;
-                lacks::<()>("skin", &why);
-            }
+        unsafe { self.aside(std::slice::from_ref(picture), |list| done = record(&r.device, list, picture, behind, r.space.frames())) };
+        if let Err(why) = done {
+            self.skin = None;
+            lacks::<()>("skin", &why);
         }
     }
 }

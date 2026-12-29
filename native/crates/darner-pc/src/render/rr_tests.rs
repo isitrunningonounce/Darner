@@ -600,19 +600,86 @@ fn water_has_guides_of_its_own() {
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
 
+/// A mirror's picture need not be as large as the frame's.
+const MIRROR: [u32; 2] = [40, 24];
+
+#[test]
+fn a_mirror_in_view_has_no_guide_made_anew() {
+    let _one = held(&MEASURES);
+    let Some(gpu) = Gpu::get() else { return };
+    let all = Textures::new(&gpu.device).unwrap();
+    let own = made(&all, 0x100, SIZE, 26, 5);
+    // Lists recorded beside each other: all pictures are measured before the draws, and then all of them behind.
+    let frame = |now, pictures: &[&Arc<Tex>]| {
+        let run = |behind| -> Vec<_> {
+            let measure = |picture: &&Arc<Tex>| {
+                let mut guide = None;
+                gpu.run(|list| guide = Some(skin::record(&gpu.device, list, picture, behind, now).unwrap()));
+                guide.unwrap()
+            };
+            pictures.iter().map(measure).collect()
+        };
+        let guides = run(false);
+        assert!(run(true) == guides);
+        guides
+    };
+    // The frame's own is all there is, once others were not written for a while. They go in two steps, as lists may still use them.
+    let long = Duration::from_secs(6);
+    let alone = |now| {
+        skin::rest(long);
+        let guide = frame(now, &[&own]);
+        let left = skin::count();
+        skin::rest(long);
+        assert!(frame(now, &[&own]) == guide);
+        assert_eq!(skin::count(), (1, 0));
+        (guide, left)
+    };
+    let (guide, _) = alone(0);
+
+    // The mirror's picture is of another size than the frame's, or of the same.
+    for size in [MIRROR, SIZE] {
+        let mirror = made(&all, 0x200, size, 26, 5);
+        // It comes into view. There is one more guide, however many frames that goes on.
+        let first = frame(1, &[&mirror, &own]);
+        for now in 2..=10 {
+            assert!(frame(now, &[&mirror, &own]) == first);
+        }
+        assert_eq!(skin::count(), (2, 0));
+        assert!(first[1] == guide[0] && first[1] != first[0]);
+        // Whichever was measured last, each picture gets its own guide, and none in a frame that only measured the other.
+        let of = |picture: &Tex, size, now| skin::guide(picture, size, now);
+        assert!(of(&mirror, size, 10).as_ref() == Some(&first[0]) && of(&own, SIZE, 10).as_ref() == Some(&first[1]));
+        frame(20, &[&mirror]);
+        assert!(of(&mirror, size, 20).is_some() && of(&own, SIZE, 20).is_none());
+
+        // It is out of view, and its guide goes. Nothing is measured behind draws then that nothing was measured before.
+        assert_eq!(alone(21).1, (1, 1));
+        gpu.run(|list| assert!(skin::record(&gpu.device, list, &mirror, true, 21).is_err()));
+    }
+
+    // The frame's size changes every second and never stops: there are those of the last few seconds, and no more.
+    for n in 1..=30 {
+        skin::rest(Duration::from_secs(1));
+        frame(30, &[&made(&all, 0x300, [8 * n, 16], 26, 5)]);
+        let (kept, left) = skin::count();
+        assert!(kept <= 5 && left <= 5, "{kept} and {left} after {n}");
+    }
+    assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
+}
+
 #[test]
 fn the_light_under_skin_is_what_its_draws_added() {
     let _one = held(&MEASURES);
     let Some(gpu) = Gpu::get() else { return };
     let all = Textures::new(&gpu.device).unwrap();
-    let picture = made(&all, 0x100, SIZE, 26, 5);
+    let [picture, mirror, other] = [0x100, 0x200, 0x300].map(|o| made(&all, o, SIZE, 26, 5));
     let half = |rows: &[u8], x: u32, y: u32| {
         let at = (y * PITCH + 2 * x) as usize;
         u16::from_le_bytes(rows[at..at + 2].try_into().unwrap())
     };
     let run = |behind: bool| {
         let mut guide = None;
-        gpu.run(|list| guide = Some(skin::record(&gpu.device, list, &picture, behind).unwrap()));
+        gpu.run(|list| guide = Some(skin::record(&gpu.device, list, &picture, behind, 5).unwrap()));
         let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, (PITCH * SIZE[1]).into(), D3D12_RESOURCE_FLAG_NONE);
         gpu.copy_rows(guide.as_ref().unwrap(), &buffer, skin::FORMAT, SIZE, PITCH, false);
         gpu.read_buffer(&buffer, 0, (PITCH * SIZE[1]).into())
@@ -621,6 +688,10 @@ fn the_light_under_skin_is_what_its_draws_added() {
     let before = run(false);
     // (Half floats: 0x3c00 is one.)
     assert_eq!([half(&before, 0, 0), half(&before, 31, 15)], [0x3c00; 2]);
+    // (A mirror's list may be recorded between the two. Its picture is another one, even if it is of the same size.)
+    for behind in [false, true] {
+        gpu.run(|list| _ = skin::record(&gpu.device, list, &mirror, behind, 5).unwrap());
+    }
     // Four columns are twice as bright behind the draws; the others are as they were.
     fill(&gpu, &picture, DXGI_FORMAT_R11G11B10_FLOAT, 4, |x, _| grey(u32::from(x < 4)));
     let added = run(true);
@@ -628,7 +699,10 @@ fn the_light_under_skin_is_what_its_draws_added() {
         assert!((0..4).all(|x| half(&added, x, y) == 0x3c00), "row {y}: {:#x}", half(&added, 0, y));
         assert!((4..SIZE[0]).all(|x| half(&added, x, y) == 0), "row {y}");
     }
-    assert!(skin::guide(SIZE, 5).is_none(), "nobody told of a frame");
+    // It is there for the frame it was measured in and the next. A picture nobody measured gets the last one of its size.
+    let guide = |p: &Tex, now| skin::guide(p, SIZE, now);
+    assert!(guide(&picture, 6).is_some() && guide(&other, 6) == guide(&picture, 6) && guide(&mirror, 6) != guide(&picture, 6));
+    assert!(guide(&picture, 7).is_none() && skin::guide(&picture, MIRROR, 5).is_none());
     assert!(scatters(Some(0xe070_816c_3b88_9df0)) && !scatters(Some(1)) && !scatters(None));
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
