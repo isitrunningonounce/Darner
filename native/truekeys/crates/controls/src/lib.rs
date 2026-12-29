@@ -2516,6 +2516,7 @@ mod game {
             None
         };
         hooks::learn::set_tracking(hooks::learn::FISHING_READS, k.fishing_active);
+        crate::fishing::LINE_OUT.store(k.fishing_active, core::sync::atomic::Ordering::Relaxed);
         if !k.fishing_active {
             k.fishing_wheel = crate::fishing::FishingWheel::default();
             k.fishing_phase = crate::fishing::FishingPhase::default();
@@ -4337,6 +4338,11 @@ mod game {
         pub fn pool_near() -> bool {
             let seen = crate::hooks::POOL_FRAME.load(Ordering::Relaxed);
             seen != 0 && crate::hooks::learn::frame().wrapping_sub(seen) <= 120
+        }
+
+        /// Whether a fishing line is out: the wheel turns the reel then, not the mouse.
+        pub fn fishing() -> bool {
+            crate::fishing::LINE_OUT.load(Ordering::Relaxed)
         }
 
         /// Starts the controls once (from a game thread, after the game's start-up code ran).
