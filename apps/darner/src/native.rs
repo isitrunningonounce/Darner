@@ -164,6 +164,8 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
     let config = darner_core::Config::load()?;
     let named = |what: &str| log.map(|log| log.with_file_name(format!("{}-{what}.log", log.file_stem().unwrap_or_default().to_string_lossy())));
     let job = prepare::Job { program: program.clone(), threads, log: named("native-pipelines"), card, cache: config.cache_dir.clone() };
+    // (One that a darner.exe in another folder left, as after this one was moved: it writes the same files.)
+    prepare::stop_later(&config.cache_dir);
     // (Closed a moment ago, it is still there for a little. All that is done before play would be left out.)
     let renew = gone(&program, CLOSING)
         || match still::ask(&program, parts::outdated(folder, parts::PARTS)) {

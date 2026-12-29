@@ -28,7 +28,8 @@ use crate::preload_ui::{STEPS_DONE, step_line};
 
 /// Says for which card, driver, runtime and programs everything was made.
 const DONE: &str = "prepared.txt";
-/// Held open by the process that makes the rest behind the game, and the file that asks it to stop.
+/// Held open by the process that makes the rest behind the game, and the file that asks it to stop. Both are in the program's folder and in the
+/// cache, which darner.exe in another folder has too.
 const LOCK: &str = "preparing.lock";
 const STOP: &str = "preparing.stop";
 /// The pipelines this driver's compiler crashes on, in the cache: a line that says for which card and driver, and one for each.
@@ -140,16 +141,25 @@ impl Job {
         Ok(if over { 0 } else { NOT_ALL })
     }
 
+    /// What [`stop_later`] looks for, unless somebody else has one of them.
+    fn locks(&self) -> Option<[File; 2]> {
+        std::fs::create_dir_all(&self.cache).ok()?;
+        Some([held(&self.folder().join(LOCK))?, held(&self.cache.join(LOCK))?])
+    }
+
     /// `darner native-later`.
     pub(super) fn behind_the_game(&self) -> Result<i32> {
         // (Another one waits already.)
-        let Some(_lock) = held(&self.folder().join(LOCK)) else { return Ok(0) };
-        let stop = self.folder().join(STOP);
-        let _ = std::fs::remove_file(&stop);
+        let Some(_locks) = self.locks() else { return Ok(0) };
+        let stops = [self.folder(), &self.cache].map(|at| at.join(STOP));
+        for stop in &stops {
+            let _ = std::fs::remove_file(stop);
+        }
+        let stop = || stops.iter().any(|stop| stop.exists());
         // The game may start itself again: it is closed when nothing has run for a while.
         let mut closed = None::<Instant>;
         while closed.is_none_or(|since| since.elapsed() < Duration::from_secs(10)) {
-            if stop.exists() {
+            if stop() {
                 return Ok(0);
             }
             closed = if super::runs(&self.program) { None } else { closed.or_else(|| Some(Instant::now())) };
@@ -161,7 +171,7 @@ impl Job {
         if !self.has_list() || self.no_room().is_some() {
             return Ok(NOT_ALL);
         }
-        Ok(if self.compile(IDLE_PRIORITY_CLASS, &|_| !stop.exists())? { 0 } else { NOT_ALL })
+        Ok(if self.compile(IDLE_PRIORITY_CLASS, &|_| !stop())? { 0 } else { NOT_ALL })
     }
 
     /// Has everything compiled that is missing; whether nothing is, afterwards, which is written down then.
@@ -580,5 +590,21 @@ mod tests {
         stop_later(&folder);
         other.join().unwrap();
         assert!(held(&folder.join(LOCK)).is_some() && !folder.join(STOP).exists());
+    }
+
+    #[test]
+    fn one_that_works_for_another_folder_is_found_by_the_cache() {
+        let at = Scratch::new("later-moved");
+        let job = |folder: &str| {
+            std::fs::create_dir_all(at.0.join(folder)).unwrap();
+            Job { program: at.0.join(folder).join("darner.exe"), threads: 1, log: None, card: String::new(), cache: at.0.join("cache") }
+        };
+        let (before, moved) = (job("before"), job("moved"));
+        let locks = before.locks().unwrap();
+        // Its own folder says nothing of the other, the cache does.
+        assert!(held(&moved.folder().join(LOCK)).is_some());
+        assert!(moved.locks().is_none());
+        drop(locks);
+        assert!(moved.locks().is_some());
     }
 }
