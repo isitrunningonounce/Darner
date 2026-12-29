@@ -879,6 +879,10 @@ where they go. The camera for this is in the constants of the engine's programs.
 Where that program did not run, or something it reads is not what we know, the light is put over the picture instead, as before. `probe_light` (on) at off
 does that everywhere, to compare the two.
 
+The gathering is the dear part: each of the 160x90 points goes through all cells, and so do up to three other surfaces beside each. Those three
+(`gather_more`) are for the light over the picture alone, so they are only gathered in front of it. The points' own surfaces are always gathered: the air,
+what one sees through, reflections and mirrors read them.
+
 The settings count from the next frame on; their variables are `DARNER_AMBIENT`, `DARNER_PROBE_NEUTRAL`, `DARNER_AMBIENT_AIR`, `DARNER_AMBIENT_SPECULAR` and
 `DARNER_MIRROR_AMBIENT`, with any number. Water keeps the sky it reflects. The log says once for each program
 `light estimate: follows the engine's program that Resolves, 2560x1440, at 0.8`; if a program takes the depth from the heap by its number instead of

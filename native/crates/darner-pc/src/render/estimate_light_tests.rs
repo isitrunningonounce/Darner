@@ -480,6 +480,80 @@ fn nothing_is_dark_when_the_camera_swings() {
     assert!(bench.gpu.complaints().is_empty(), "{:?}", bench.gpu.complaints());
 }
 
+/// The surfaces beside a point's own are gathered for the light over the picture alone. All else that reads the points (reflections, the air, a mirror's
+/// light) finds in every one of them what it found when those surfaces were gathered too, to the bit.
+#[test]
+fn only_what_is_read_is_gathered() {
+    let has = |parts: &[Groups], part: Part| parts.iter().any(|p| p.0 as u32 == part as u32);
+    let groups = [W.div_ceil(8), H.div_ceil(8)];
+    let (over, made, mirrored) = (behind_the_light(groups, false), behind_the_light(groups, true), behind_reflections([W.div_ceil(16), H.div_ceil(16)]));
+    assert!(has(&over, Part::Raise) && has(&over, Part::GatherMore));
+    for parts in [&made[..], &mirrored[..]] {
+        assert!(has(parts, Part::Place), "the next keep reads the depth");
+        assert!(!has(parts, Part::Raise) && !has(parts, Part::GatherMore), "nothing but the light over the picture reads those");
+    }
+
+    let Some(bench) = Bench::new() else { return };
+    let ahead = camera(EYE, 0.0);
+    let (whole, half) = (picture(&ahead, [W, H]), picture(&ahead, [W / 2, H / 2]));
+    bench.frames(&ahead, &whole, 3, true);
+    let given = Given { camera: Some(ahead), ..Given::new([1.0, 0.0], [W, H]) };
+    // (Each point's own surface, and that they are there.)
+    let points = || bench.gpu.read_buffer(&bench.passes.points, 0, (160 * 90 * 3 + 1) * 16);
+    let gone = || bench.gpu.write_buffer(&bench.passes.points, 0, &[0; (160 * 90 * 3 + 1) * 16]);
+    gone();
+    bench.run(FOUND, [DEPTH, NORMAL], given, &over);
+    let all = points();
+    assert!(all.chunks_exact(16).all(|p| p[12..] != [0; 4] || p[..4] != [0; 4]), "each has light");
+    gone();
+    bench.run(FOUND, [DEPTH, NORMAL], given, &made);
+    let now = points();
+    let other = all.chunks_exact(48).zip(now.chunks_exact(48)).filter(|(a, b)| a != b).count();
+    assert!(now == all, "{other} of 14400 points have other light, where the engine has made the light of surfaces");
+
+    // Reflections, the same.
+    let reflect = |parts: &[Groups]| {
+        gone();
+        bench.put(RAY, |i| (oct24(half[i].facing) | 0x8000_0000).into());
+        bench.put(MIRRORED, |_| 0);
+        bench.run(MIRRORED, [DEPTH, RAY], Given { rays: true, ..given }, parts);
+        (bench.got(MIRRORED), points())
+    };
+    let before = reflect(&[(Part::Place, [8, 9], 1), (Part::Gather, [5, 90], 1), (Part::GatherMore, [450, 1], 1), mirrored[mirrored.len() - 1]]);
+    assert!(before.0.iter().any(|c| luminance(*c) > 0.05), "it reflects something");
+    assert!(reflect(&mirrored) == before);
+    assert!(bench.gpu.complaints().is_empty(), "{:?}", bench.gpu.complaints());
+}
+
+/// The player takes the light by probes off, or a frame's probes are not answered: from that frame on the light over the picture is what it is where it
+/// was there all along, though the camera went elsewhere since the surfaces beside the points were last gathered.
+#[test]
+fn the_light_over_the_picture_is_whole_in_the_first_frame() {
+    let groups = [W.div_ceil(8), H.div_ceil(8)];
+    let (there, here) = (camera(EYE, 40.0), camera(EYE, 0.0));
+    let shown = |answered: bool| {
+        let bench = Bench::new()?;
+        bench.frames(&there, &picture(&there, [W, H]), 3, true);
+        let points = picture(&here, [W, H]);
+        bench.put(DEPTH, |i| (NEAR / points[i].z).to_bits().into());
+        bench.put(NORMAL, |i| u64::from(oct24(points[i].facing)) | 0x4000_0000);
+        let given = Given { camera: Some(here), ..Given::new([1.0, 0.0], [W, H]) };
+        bench.put(FOUND, |_| 0);
+        for _ in 0..3 {
+            bench.run(FOUND, [DEPTH, NORMAL], given, &behind_the_light(groups, answered));
+        }
+        assert!(!answered || bench.got(FOUND).iter().all(|c| *c == [0.0; 3]), "nothing is put over the engine's own light");
+        bench.put(FOUND, |_| 0);
+        bench.run(FOUND, [DEPTH, NORMAL], given, &behind_the_light(groups, false));
+        assert!(bench.gpu.complaints().is_empty(), "{:?}", bench.gpu.complaints());
+        Some(bench.got(FOUND))
+    };
+    let (Some(all_along), Some(switched)) = (shown(false), shown(true)) else { return };
+    assert!(all_along.iter().filter(|c| luminance(**c) > 0.01).count() > all_along.len() / 2, "there is light");
+    let other = all_along.iter().zip(&switched).filter(|(a, b)| a != b).count();
+    assert_eq!(other, 0, "texels of {} with other light", all_along.len());
+}
+
 /// The next room has its own light: rays there that go behind the wall between get none of what its near side sends out.
 #[test]
 fn a_wall_does_not_light_the_room_behind_it() {

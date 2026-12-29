@@ -266,6 +266,24 @@ struct Tables {
 
 type Groups = (Part, [u32; 2], u32);
 
+const PLACE: Groups = (Part::Place, [8, 9], 1);
+const GATHER: Groups = (Part::Gather, [5, 90], 1);
+
+/// What follows where the engine resolves its light, over a picture of so many groups. `answered`: it has made that light itself, and nothing is put
+/// over it. Then the surfaces beside a point's own ([`Part::GatherMore`]) have no reader; the air, reflections and mirrors read the points' own.
+fn behind_the_light(groups: [u32; 2], answered: bool) -> Vec<Groups> {
+    let mut parts = vec![PLACE, GATHER];
+    if !answered {
+        parts.extend([(Part::GatherMore, [450, 1], 1), (Part::Raise, groups, 1)]);
+    }
+    parts
+}
+
+/// What follows where reflections find nothing. (They read a point's own surface, and none of those beside it.)
+fn behind_reflections(groups: [u32; 2]) -> [Groups; 3] {
+    [PLACE, GATHER, (Part::Reflect, groups, 1)]
+}
+
 struct Passes {
     signature: ID3D12RootSignature,
     parts: Vec<ID3D12PipelineState>,
@@ -614,7 +632,6 @@ impl Recorder {
     /// # Safety
     /// The dispatch was recorded just now, with [`Recorder::arguments`]; the context's thread.
     pub(super) unsafe fn follow(&mut self, list: &ID3D12GraphicsCommandList7, pipe: Pipe, plan: &Plan, role: Role) {
-        const GATHERED: [(Part, [u32; 2], u32); 3] = [(Part::Place, [8, 9], 1), (Part::Gather, [5, 90], 1), (Part::GatherMore, [450, 1], 1)];
         let wanted = Wanted::now();
         if !wanted.follows(role) || role == Role::Misses && ctx!(self, pipe.values().1, u32) > SEEN_THROUGH {
             return;
@@ -653,8 +670,7 @@ impl Recorder {
                     }
                     // (With their rays answered the engine has made the light itself.)
                     let answered = self.r.estimate.answered.load(Relaxed) == self.r.space.frames();
-                    let parts = [GATHERED[0], GATHERED[1], GATHERED[2], (Part::Raise, groups, 1)];
-                    let parts = &parts[..parts.len() - usize::from(answered)];
+                    let parts = &behind_the_light(groups, answered);
                     let camera = if wanted.probes { self.camera(pipe, &CAMERA) } else { None };
                     if camera.is_none() && wanted.probes {
                         self.r.why("light estimate: no camera where the engine resolves its light");
@@ -675,7 +691,7 @@ impl Recorder {
                     // (Its picture is half the scene's.)
                     let twice = |s: &Seen| s.shows_depth(true) && (0..2).all(|i| s.size()[i].abs_diff(2 * size[i]) <= 1);
                     let rays = if wanted.probes { self.seen(1, &roots, RAYS).filter(|r| r.shows_words() && r.size() == size) } else { None };
-                    let parts = [GATHERED[0], GATHERED[1], GATHERED[2], (Part::Reflect, groups, 1)];
+                    let parts = behind_reflections(groups);
                     // The depth among the program's own textures is that of water and glass, and empty where there are none: for all else it is
                     // the one the light was last resolved by, which is drawn by now.
                     if wanted.probes
