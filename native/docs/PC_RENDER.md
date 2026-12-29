@@ -1211,7 +1211,7 @@ was lost, so the log can still name them then.
 | `DARNER_ANISO=<0 to 16>`, `DARNER_ANISO_ALL=0` | samples for surfaces seen at a slant (16); only where the engine's sampler asks for several itself. The paint of cars with a pattern never takes more than the engine asks for (`samplers.rs`, `DESCRIBED`) |
 | `DARNER_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
 | `DARNER_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |
-| `DARNER_PC_RENDER_HAIR=game` | strands of hair two drawn pixels wide at least and blurred, as the title has them, with DLSS too. Without it: one pixel where DLSS makes the picture, and no blur close by (`render/hair.rs`) |
+| `DARNER_PC_RENDER_HAIR=softer`, `=game` | F1's row "Hair": strands a pixel and a half wide at least with DLSS, or two pixels wide and blurred, as the title has them. Without it (`fine`): one pixel where DLSS makes the picture, and no blur close by (`render/hair.rs`) |
 | `DARNER_PC_RENDER_NEAR=0`, `=1` | targets and depth rest in `COMMON` also with AMD's cards, or in the graphics queue's own layout with any card ("Where targets and depth rest"), to compare |
 | `DARNER_PC_RENDER_TIMES=1`, `=2`, `=0` | the card's clock for all frames, or for none (else a few of every 3,600) |
 | `DARNER_PC_RENDER_TIMES_NAMED=<n>` | how many kinds of work it names (36, and 14 kinds of draws) |

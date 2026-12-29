@@ -71,7 +71,7 @@ pub(crate) mod figures;
 mod filling;
 mod finished;
 pub mod generate;
-mod hair;
+pub(crate) mod hair;
 mod given_back;
 mod groups;
 pub(crate) mod files;

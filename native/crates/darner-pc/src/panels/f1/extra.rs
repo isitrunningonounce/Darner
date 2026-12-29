@@ -832,6 +832,13 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "heat_haze", store: Store::Menu, values: ON_OFF, first: Some("DARNER_NO_HEAT_HAZE") },
     // The pattern in fog and smoke evened out (`crate::render::smooth`): on by default, at once.
     Start { key: "fog_filter", store: Store::Menu, values: ON_OFF, first: Some("DARNER_FOG_FILTER") },
+    // How wide strands of hair are with DLSS (`crate::render::hair`): at once.
+    Start {
+        key: "hair",
+        store: Store::Menu,
+        values: &[("fine", "look.start.hair.fine"), ("softer", "look.start.hair.softer"), ("game", "look.start.hair.game")],
+        first: Some("DARNER_PC_RENDER_HAIR"),
+    },
     // DLSS Ray Reconstruction (`DARNER_RR=1`): off by default, at the next start.
     Start { key: "ray_reconstruction", store: Store::Menu, values: OFF_ON, first: Some("DARNER_RR") },
     // Its model (`DARNER_RR_PRESET`): NGX's own pick by default, shown as F (what it picks on a

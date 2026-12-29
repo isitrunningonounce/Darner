@@ -162,6 +162,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Depth of field | menu `depth_of_field` | works |
 | Heat haze | menu `heat_haze` | works |
 | Fog and smoke filter | menu `fog_filter` | works (`rows::set`, at once): `DARNER_FOG_FILTER`, `render/smooth/fog.rs`, on by default |
+| Hair | menu `hair` | works (`rows::set`, at once): `DARNER_PC_RENDER_HAIR`, `render/hair.rs`, `fine` by default; only with DLSS |
 | Weather | menu `weather` | works |
 
 ### Motion blur
