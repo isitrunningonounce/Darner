@@ -1363,7 +1363,11 @@ mod tests {
         // The names from before.
         let mut all = opts("lod_scale = 2\ndraw_scale = 50%\n");
         assert_eq!((opt(&mut all, "object_detail_distance").value(), opt(&mut all, "draw_distance").value()), (Some(2.0), Some(0.5)));
-        assert!(!anothers_key("who") && anothers_key("language"));
+        assert!(!anothers_key("who") && anothers_key("language") && anothers_key("mfg_unlocker"));
+        // Classic's names for DLSS's models: its `auto` is the default, and the models NVIDIA dropped are nothing here.
+        let model = SETTINGS.iter().find(|s| s.key == "dlss_preset").unwrap();
+        assert_eq!(choice(model, value_today(model.key, "auto")), Some(None));
+        assert!(anothers_value(model.key, "e") && anothers_value(model.key, "F") && !anothers_value(model.key, "k"));
     }
 
     #[test]

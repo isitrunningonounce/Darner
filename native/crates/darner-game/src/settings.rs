@@ -676,10 +676,10 @@ pub fn renamed_key(key: &str) -> Option<&'static str> {
 }
 
 /// Keys other programs that share the file keep there, which this one has nothing for: they stay as they are, and nobody is warned of them.
-/// (`language`: that of the menu, which ours keeps in a file of its own. `bind_` and `macro_`: buttons of the pad.)
+/// (`language`: that of the menu, which ours keeps in a file of its own. `mfg_unlocker`: a row F1 reads for itself. `bind_` and `macro_`: buttons of the pad.)
 pub fn anothers_key(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
-    ["language", "pipeline_cache_dir", "keep_graphics_pipelines"].contains(&key.as_str())
+    ["language", "pipeline_cache_dir", "keep_graphics_pipelines", "mfg_unlocker"].contains(&key.as_str())
         || key.starts_with("bind_")
         || key.starts_with("macro_")
 }
@@ -689,14 +689,20 @@ pub fn anothers_value(key: &str, value: &str) -> bool {
     let of: &[&str] = match key {
         "upscaler" => &["dittosr"],
         "frame_generator" => &["mvfg", "ditto"],
+        "dlss_preset" => &["e", "f"],
         _ => &[],
     };
     of.iter().any(|v| v.eq_ignore_ascii_case(value))
 }
 
 /// What a value of an earlier version is called today: Ray Reconstruction was a choice of the upscaler's, and is a row of its own beside DLSS now.
+/// And the model NVIDIA's library picks was `auto`.
 pub fn value_today<'a>(key: &str, value: &'a str) -> &'a str {
-    if key == "upscaler" && value.eq_ignore_ascii_case("dlss-rr") { "dlss" } else { value }
+    match key {
+        "upscaler" if value.eq_ignore_ascii_case("dlss-rr") => "dlss",
+        "dlss_preset" if value.eq_ignore_ascii_case("auto") => "default",
+        _ => value,
+    }
 }
 
 /// Every option, in the order of the file and the menu. Left out of the
