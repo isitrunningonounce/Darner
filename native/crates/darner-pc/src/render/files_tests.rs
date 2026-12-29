@@ -1030,25 +1030,37 @@ fn what_waits_for_its_snapshot_counts_and_is_let_go() {
 /// The cache gets smaller by whole chunks, those whose rows are the least loss in front, and what somebody has just now stays.
 #[test]
 fn chunks_with_the_least_to_lose_go_first() {
-    let row = |chunk, index, bytes, stays, held| Row {
-        order: (0, u64::from(index)),
-        id: (Name { path: 1, index, first: 0 }, [0u32; 14]),
-        chunk: Some(chunk),
-        bytes,
-        stays,
-        held,
-    };
+    let id = |index| (Name { path: 1, index, first: 0 }, [0u32; 14]);
+    // (Number, chunk, bytes, the second it left the card in.) They stay for 30, and it is second 100.
     let rows = [
-        row(1, 1, 90, 2, false),  // full of rows about to expire
-        row(2, 2, 90, 30, false), // full of new ones
-        row(3, 3, 10, 30, false), // a few new ones
-        row(4, 4, 10, 1, true),   // the card reads it
-        row(5, 5, 10, 1, false),  // and one whose other rows are not in the cache
-        row(1, 6, 5, 2, false),
+        (1, 1, 90, 72),  // full of rows about to expire
+        (2, 2, 90, 100), // full of new ones
+        (3, 3, 10, 100), // a few new ones
+        (4, 4, 10, 71),  // the card reads it
+        (5, 5, 10, 71),  // and one whose other rows are not in the cache
+        (6, 1, 5, 72),
     ];
-    let chunks = [(1, 100, 95), (2, 100, 90), (3, 100, 10), (4, 100, 10), (5, 100, 60)];
-    let order: Vec<(u64, usize)> = chunks_to_clear(&chunks, &rows).into_iter().map(|(id, ids)| (id, ids.len())).collect();
-    assert_eq!(order, [(1, 2), (3, 1), (2, 1)]);
+    let card = [(1, 100, 95), (2, 100, 90), (3, 100, 10), (4, 100, 10), (5, 100, 60), (6, 50, 0)];
+    let mut chunks = Chunks::default();
+    rows.iter().for_each(|&(index, chunk, bytes, tick)| chunks.add(chunk, id(index), bytes, tick));
+    let order = |chunks: &Chunks| {
+        let mut order: Vec<(u64, usize)> = Vec::new();
+        while let Some((chunk, ids)) = chunks.cheapest(&card, 100, 30, |c, _| order.iter().all(|o| o.0 != c), |i| *i == id(4)) {
+            order.push((chunk, ids.len()));
+        }
+        order
+    };
+    assert_eq!(order(&chunks), [(1, 2), (3, 1), (2, 1)]);
+    // What was about to expire has left the card again: it is worth as much as the new ones.
+    for (index, _, bytes, tick) in rows.into_iter().filter(|r| r.1 == 1) {
+        chunks.remove(1, id(index), bytes, tick);
+        chunks.add(1, id(index), bytes, 100);
+    }
+    assert_eq!(order(&chunks), [(3, 1), (2, 1), (1, 2)]);
+    // Only one of the right size.
+    assert!(chunks.cheapest(&card, 100, 30, |_, bytes| bytes == 50, |_| false).is_none());
+    rows.iter().for_each(|&(index, chunk, bytes, tick)| chunks.remove(chunk, id(index), bytes, if chunk == 1 { 100 } else { tick }));
+    assert!(chunks.0.is_empty());
 }
 
 /// Whole chunks go until the limit is met and no more, books and memory agree afterwards, and one that is being read stays until it is not.
@@ -1075,6 +1087,8 @@ fn a_lower_limit_clears_whole_chunks() {
         let rows: u64 = books.store.host.entries.values().map(|e| e.bytes).sum();
         assert_eq!((books.store.host.bytes, books.store.host.lru.len()), (rows, books.store.host.entries.len()));
         assert_eq!(f.card.snapshot_stats().1, rows);
+        let chunks = &books.store.host.chunks.0;
+        assert_eq!((chunks.values().map(|c| c.bytes).sum::<u64>(), chunks.values().map(|c| c.ids.len()).sum::<usize>()), (rows, books.store.host.entries.len()));
     };
     // Four chunks of four, the first of each the newest, and one of its own.
     f.books().store.host.started = Instant::now().checked_sub(Duration::from_secs(20)).expect("a PC that runs for a minute");
