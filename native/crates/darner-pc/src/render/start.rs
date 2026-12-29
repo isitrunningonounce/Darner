@@ -151,7 +151,7 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     let mut lists = Submission::new(&device, graphics.clone(), space.mapper().clone())?;
     if super::wine::queues_in_step() {
         tracing::info!("PC renderer: the card's queues wait for each other's memory and textures (DARNER_PC_RENDER_WINE_SYNC=0: they do not)");
-        lists = lists.behind(views.files.fence().clone());
+        lists = lists.behind(views.files.fence().clone()).showing(views.clone());
     }
     let lists = Arc::new(lists);
     let screen = Arc::new(Screen::new(&device, lists.queue(0).clone(), textures.clone(), Box::new(Asked), |_| window::handle(), crate::panels::over)?);

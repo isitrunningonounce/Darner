@@ -984,6 +984,17 @@ impl Space {
         self.backing.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    #[cfg(not(test))]
+    const fn wide() -> u64 {
+        2 * STEP
+    }
+
+    /// (Windows' device in software makes none so long; what tests put near the beginning of one is in it all the same.)
+    #[cfg(test)]
+    fn wide() -> u64 {
+        if std::env::var("HUSTLER_WARP").is_ok_and(|v| v == "1") { STEP / 2 + (64 << 20) } else { 2 * STEP }
+    }
+
     /// The window of a step, made at its first use (under the backing's lock).
     fn window(&self, at: u64) -> Result<&Window, String> {
         self.window_from(at, 0)
@@ -999,7 +1010,7 @@ impl Space {
         if let Some(w) = cell.get() {
             return Ok(w);
         }
-        let desc = buffer_desc(2 * STEP, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        let desc = buffer_desc(Self::wide(), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
         let mut resource: Option<ID3D12Resource> = None;
         // SAFETY: a plain creation.
         unsafe { self.device.CreateReservedResource(&desc, D3D12_RESOURCE_STATE_COMMON, None, &mut resource) }.map_err(err("a window"))?;

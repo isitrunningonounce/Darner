@@ -2,6 +2,7 @@
 use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_1;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory4};
 use windows::core::Interface;
 
 pub(crate) struct Gpu {
@@ -34,7 +35,7 @@ pub(crate) fn committed(device: &ID3D12Device, heap: D3D12_HEAP_TYPE, bytes: u64
 }
 
 impl Gpu {
-    /// `None` without a card (the test passes by).
+    /// `None` without a card (the test passes by). `HUSTLER_WARP=1`: Windows' own device in software, and nothing goes to the card.
     pub(crate) fn get() -> Option<Gpu> {
         // SAFETY: plain creations.
         unsafe {
@@ -47,9 +48,18 @@ impl Gpu {
                 }
             }
             let mut device: Option<ID3D12Device> = None;
-            D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_1, &mut device).ok()?;
+            let software: Option<IDXGIAdapter1> =
+                std::env::var("HUSTLER_WARP").is_ok_and(|v| v == "1").then(|| CreateDXGIFactory1::<IDXGIFactory4>().unwrap().EnumWarpAdapter().expect("the software device"));
+            match &software {
+                Some(adapter) => D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_1, &mut device),
+                None => D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_1, &mut device),
+            }
+            .inspect_err(|e| assert!(software.is_none(), "the software device: {e} (a test before this one lost it: nothing is tested here)"))
+            .ok()?;
             let device = device?;
-            super::cvv::tried(&device);
+            if software.is_none() {
+                super::cvv::tried(&device);
+            }
             let queue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() }).ok()?;
             Some(Gpu { device, queue })
         }

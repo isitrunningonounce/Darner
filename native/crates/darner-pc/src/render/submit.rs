@@ -32,6 +32,7 @@ use super::mapper::Mapper;
 use super::objects;
 use super::recorder::{Lists, Open};
 use super::slow::{self, On};
+use super::views::Views;
 use crate::d3d::err;
 
 /// The engine's queues: the one for graphics, four for dispatches alone.
@@ -212,6 +213,8 @@ pub(crate) struct Submission {
     mapper: Arc<Mapper>,
     /// The fence of a queue whose copies our lists read.
     copies: Option<ID3D12Fence>,
+    /// Shows textures that came with the lists that go out ([`Views::due`]).
+    views: Option<Arc<Views>>,
     pairs: Mutex<Vec<Pair>>,
     /// Pairs nobody uses, by kind: as the card left them, and begun anew.
     free: [Mutex<Vec<usize>>; 2],
@@ -241,6 +244,7 @@ impl Submission {
             device: device.cast().map_err(err("a device that waits for several fences"))?,
             mapper,
             copies: None,
+            views: None,
             pairs: Mutex::default(),
             free: Default::default(),
             ready: Default::default(),
@@ -254,6 +258,12 @@ impl Submission {
     /// it does not stand still. ([`super::wine::queues_in_step`])
     pub(crate) fn behind(self, copies: ID3D12Fence) -> Self {
         Self { copies: Some(copies), ..self }
+    }
+
+    /// Textures that came are shown by whoever sends lists.
+    pub(crate) fn showing(self, views: Arc<Views>) -> Self {
+        views.shown_with_lists();
+        Self { views: Some(views), ..self }
     }
 
     /// `true`: the queue was told to wait for copies that are done.
@@ -335,7 +345,16 @@ impl Submission {
         if self.mapper.before(queue).unwrap_or(false) {
             g.behind |= super::work::MEMORY;
         }
+        // (First which textures are to be shown, then the wait: their copies are done, so it is for those too.)
+        // SAFETY: a plain query.
+        let due = self.views.as_ref().map(|v| v.due((which == 0).then(|| unsafe { self.cards[0].done.GetCompletedValue() })));
         self.sees_copies(&self.cards[which]);
+        if let (Some(views), Some(due)) = (&self.views, due) {
+            views.show_due(due);
+            if which == 0 {
+                views.went_with(g.signalled + 1);
+            }
+        }
         let behind = std::mem::take(&mut g.behind);
         if which == 0 {
             super::lead::sent(g.signalled + 1);

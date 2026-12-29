@@ -6,8 +6,8 @@
 //! itself as soon as a program asks for `GPU_UPLOAD` heaps, as this one does.
 //!
 //! And whether the queues are told more of each other there ([`queues_in_step`]): Windows' drivers have what one queue wrote in sight of the others once
-//! the processor saw it done, and Vulkan says nothing of that before a queue has waited for it. Textures flashed green (found by StayPRO, whose patch does
-//! more of it).
+//! the processor saw it done, and Vulkan says nothing of that before a queue has waited for it. Nor may a view change under lists that are under way.
+//! Textures flashed green (found by StayPRO, whose way of showing them this is: `Views::due`).
 
 const CONFIG: &str = "VKD3D_CONFIG";
 const NO_LIMIT: &str = "no_upload_hvv";
@@ -35,8 +35,8 @@ pub(crate) unsafe fn tells_vkd3d() {
     }
 }
 
-/// Whether memory goes behind addresses before lists that may use it are handed over, and whoever draws waits on the card for textures that are there by
-/// what the processor knows (it never stands still for one). `DARNER_PC_RENDER_WINE_SYNC`: `0` not under Wine either, `1` on Windows too.
+/// Whether whoever draws waits on the card for textures that are there by what the processor knows (it never stands still for one), and textures are shown
+/// only when lists go out. `DARNER_PC_RENDER_WINE_SYNC`: `0` not under Wine either, `1` on Windows too.
 pub(crate) fn queues_in_step() -> bool {
     in_step(std::env::var("DARNER_PC_RENDER_WINE_SYNC").ok().as_deref(), crate::panels::on_wine())
 }
