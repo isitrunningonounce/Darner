@@ -706,6 +706,8 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "f10_key", store: Store::Menu, values: ON_OFF, first: None },
     // The game is silent while another window is in front (`darner_sound::quiet_behind`).
     Start { key: "quiet_behind", store: Store::Menu, values: OFF_ON, first: None },
+    // Fewer frames while another window is in front (`crate::render::behind`).
+    Start { key: "fps_behind", store: Store::Menu, values: &[("0", "menu.choice.off"), ("60", "60 FPS"), ("30", "30 FPS")], first: None },
     // The small window while the picture waits for shaders (`crate::panels::building`).
     Start { key: "building_notice", store: Store::Menu, values: SHOWN_HIDDEN, first: None },
     Start { key: "cutscene_gate", store: Store::Menu, values: OFF_ON, first: Some("DARNER_CUTSCENE_GATE") },
@@ -1284,6 +1286,7 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     "mod_keys",
     "f10_key",
     "quiet_behind",
+    "fps_behind",
     "building_notice",
     "pace",
     "screenshot_folder",
@@ -1510,6 +1513,10 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
     }
     if o.key == "f10_key" {
         crate::panels::let_f10(value == "1");
+        return;
+    }
+    if o.key == "fps_behind" {
+        crate::render::behind::limit(value.parse().ok());
         return;
     }
     if o.key == "quiet_behind" {

@@ -496,6 +496,12 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     extra::set(state().as_mut().unwrap(), quiet, 1);
     assert!(menus().contains("quiet_behind = 1"), "{}", menus());
     extra::set(state().as_mut().unwrap(), quiet, 0);
+    // And how many frames it makes there.
+    let few = extra::start("fps_behind").unwrap();
+    assert!(base::ready::not_ready(state().as_ref().unwrap(), look::Item::Start(few)).is_none());
+    extra::set(state().as_mut().unwrap(), few, 2);
+    assert!(menus().contains("fps_behind = 30"), "{}", menus());
+    extra::set(state().as_mut().unwrap(), few, 0);
     // And F10 alone.
     let switch = extra::start("f10_key").unwrap();
     let opens = || crate::panels::F10_OPENS.load(std::sync::atomic::Ordering::Relaxed);

@@ -721,6 +721,8 @@ enum Place {
     Right,
 }
 
+pub(crate) use f1::in_front;
+
 #[cfg(test)]
 mod tests {
     #[test]

@@ -334,7 +334,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.language", &["language"]),
             ("look.section.output", &["+display_mode", "+monitor", "+hdr", "+hdr_paper_white", "+hdr_max_nits", "sync_interval", "+tearing", "+pace"]),
             ("look.section.start", &["+skip_intro", "+skip_start", "+dark_title"]),
-            ("look.section.power", &["+keep_awake", "+pause_idle", "+record_side", "+cores", "+fast_sim"]),
+            ("look.section.power", &["+keep_awake", "+fps_behind", "+pause_idle", "+record_side", "+cores", "+fast_sim"]),
             ("look.section.achievements", &["+achievements", "+pause_entries"]),
             ("look.section.sound", &["+quiet_behind", "+dsp_gain"]),
         ],
@@ -2614,7 +2614,7 @@ pub(super) fn quiet_behind(on: bool) {
 }
 
 /// One of our windows in front, if one is.
-fn our_window() -> Option<windows_sys::Win32::Foundation::HWND> {
+pub(super) fn our_window() -> Option<windows_sys::Win32::Foundation::HWND> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     // SAFETY: plain window queries.
     unsafe {

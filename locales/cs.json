@@ -211,6 +211,8 @@
         "look.start.building_notice.label": "Zpráva o shaderech při hře",
         "look.start.ds_gyro.about": "DualSense a DualShock 4: pěšky se kamera při držení L2 otáčí o tolik, o kolik otočíte ovladač. Nad 100 % se otáčí víc. Páčky fungují jako dřív. Ve výchozím stavu vypnuto. Projeví se ihned.",
         "look.start.ds_gyro.label": "Míření gyroskopem (PlayStation)",
+        "look.start.fps_behind.about": "Nejvyšší počet snímků za sekundu, dokud je vpředu jiné okno. Karta pak pracuje méně. Po návratu do hry platí zase obvyklý limit. Změna platí hned. Výchozí: VYP.",
+        "look.start.fps_behind.label": "LIMIT SNÍMKŮ NA POZADÍ",
         "look.start.quiet_behind.about": "ZAP: hra mlčí, dokud je vpředu jiné okno. Hra sama běží dál. VYP: je slyšet pořád. Změna platí hned. Výchozí: VYP.",
         "look.start.quiet_behind.label": "ZTLUMIT NA POZADÍ",
         "look.start.f10_key.about": "ZAP.: F10 otevírá tuto nabídku, stejně jako F1. VYP.: F10 v Darneru nic nedělá, pro programy vedle hry, které ji používají. Pokud jsou F1 až F4 ponechány modům, F10 nabídku přesto otevře. Projeví se hned.",

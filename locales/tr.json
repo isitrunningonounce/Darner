@@ -212,6 +212,8 @@
         "look.start.building_notice.label": "Oyundaki gölgelendirici mesajı",
         "look.start.ds_gyro.about": "DualSense ve DualShock 4: yayayken L2 basılı olduğu sürece kamera, kolu çevirdiğiniz kadar döner. %100 üzerinde daha fazla döner. Çubuklar eskisi gibi çalışır. Varsayılan olarak kapalı. Hemen uygulanır.",
         "look.start.ds_gyro.label": "Jiroskopla nişan alma (PlayStation)",
+        "look.start.fps_behind.about": "Önde başka bir pencere varken saniyedeki en fazla kare sayısı. Ekran kartı daha az çalışır. Oyuna dönünce normal sınır yeniden geçerli olur. Hemen değişir. Varsayılan: KAPALI.",
+        "look.start.fps_behind.label": "ARKA PLANDA KARE SINIRI",
         "look.start.quiet_behind.about": "AÇIK: önde başka bir pencere varken oyunun sesi kesilir. Oyun çalışmaya devam eder. KAPALI: ses hep duyulur. Hemen değişir. Varsayılan: KAPALI.",
         "look.start.quiet_behind.label": "ARKA PLANDA SESSİZ",
         "look.start.f10_key.about": "AÇIK: F10 da F1 gibi bu menüyü açar. KAPALI: F10 Darner'da hiçbir şey yapmaz; oyunun yanında bu tuşu kullanan programlar içindir. F1-F4 modlara bırakıldıysa F10 menüyü yine de açar. Hemen uygulanır.",

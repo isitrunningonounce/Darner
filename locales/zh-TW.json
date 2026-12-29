@@ -214,6 +214,8 @@
         "look.start.building_notice.label": "遊戲中的著色器提示",
         "look.start.ds_gyro.about": "DualSense 和 DualShock 4：步行時按住 L2，手把轉動多少，鏡頭就轉動多少。高於 100% 時轉動幅度更大。搖桿照常使用。預設關閉。立即生效。",
         "look.start.ds_gyro.label": "陀螺儀瞄準（PlayStation）",
+        "look.start.fps_behind.about": "其他視窗在前景時每秒的最高影格數，顯示卡負擔較小。回到遊戲後恢復平時的上限。立即生效。預設關。",
+        "look.start.fps_behind.label": "背景影格率上限",
         "look.start.quiet_behind.about": "開：其他視窗在前景時遊戲靜音，遊戲本身繼續執行。關：一直有聲音。立即生效。預設關。",
         "look.start.quiet_behind.label": "背景靜音",
         "look.start.f10_key.about": "開：F10 與 F1 一樣開啟此選單。關：F10 在 Darner 中不起作用，留給遊戲之外使用它的程式。如果 F1 至 F4 已留給模組，F10 仍會開啟選單。立即生效。",

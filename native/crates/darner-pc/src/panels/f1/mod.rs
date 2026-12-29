@@ -312,5 +312,10 @@ fn save(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::rename(&new, path)
 }
 
+/// Whether one of our windows is in front.
+pub(crate) fn in_front() -> bool {
+    look::our_window().is_some()
+}
+
 #[cfg(test)]
 mod tests;

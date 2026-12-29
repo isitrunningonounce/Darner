@@ -212,6 +212,8 @@
         "look.start.building_notice.label": "Avviso shader durante il gioco",
         "look.start.ds_gyro.about": "DualSense e DualShock 4: a piedi, finché tieni premuto L2, la visuale ruota quanto ruoti il controller. Oltre il 100% ruota di più. Le levette funzionano come prima. Disattivato di default. Effetto immediato.",
         "look.start.ds_gyro.label": "Mira col giroscopio (PlayStation)",
+        "look.start.fps_behind.about": "Massimo di fotogrammi al secondo mentre un'altra finestra è in primo piano. La scheda lavora meno. Tornando al gioco vale di nuovo il limite normale. Cambia subito. Predefinito: NO.",
+        "look.start.fps_behind.label": "LIMITE FPS IN SECONDO PIANO",
         "look.start.quiet_behind.about": "SÌ: il gioco è muto mentre un'altra finestra è in primo piano. Il gioco continua. NO: si sente sempre. Cambia subito. Predefinito: NO.",
         "look.start.quiet_behind.label": "MUTO IN SECONDO PIANO",
         "look.start.f10_key.about": "SÌ: F10 apre questo menu, come F1. NO: F10 non fa nulla in Darner, per i programmi accanto al gioco che la usano. Se F1-F4 sono lasciati alle mod, F10 apre comunque il menu. Effetto immediato.",

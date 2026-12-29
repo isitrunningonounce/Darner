@@ -212,6 +212,8 @@
         "look.start.building_notice.label": "SHADER MESSAGE WHILE PLAYING",
         "look.start.ds_gyro.about": "DualSense and DualShock 4: on foot, while you hold L2, the camera turns as far as you turn the controller. Above 100% it turns further. The sticks work as before. Off by default. Applies at once.",
         "look.start.ds_gyro.label": "Gyro aiming (PlayStation)",
+        "look.start.fps_behind.about": "The most frames per second while another window is in front. The card then works less. Back in the game your usual limit holds again. Changes at once. Default OFF.",
+        "look.start.fps_behind.label": "FRAME LIMIT IN THE BACKGROUND",
         "look.start.quiet_behind.about": "ON: the game is silent while another window is in front. The game itself runs on. OFF: you hear it all the time. Changes at once. Default OFF.",
         "look.start.quiet_behind.label": "MUTE IN THE BACKGROUND",
         "look.start.f10_key.about": "ON: F10 opens this menu, as F1 does. OFF: F10 does nothing in Darner, for programs beside the game that use it. If F1 to F4 are left to mods, F10 opens the menu all the same. Changes at once.",

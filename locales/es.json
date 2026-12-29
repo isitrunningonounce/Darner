@@ -213,6 +213,8 @@
         "look.start.building_notice.label": "Aviso de shaders al jugar",
         "look.start.ds_gyro.about": "DualSense y DualShock 4: a pie, mientras mantienes L2, la cámara gira tanto como giras el mando. Por encima del 100 % gira más. Los sticks funcionan como antes. Desactivado por defecto. Se aplica al momento.",
         "look.start.ds_gyro.label": "Apuntar con giroscopio (PlayStation)",
+        "look.start.fps_behind.about": "Máximo de fotogramas por segundo mientras otra ventana está delante. La gráfica trabaja menos. Al volver al juego vale otra vez el límite normal. Cambia al instante. Por defecto: NO.",
+        "look.start.fps_behind.label": "LÍMITE DE FPS EN SEGUNDO PLANO",
         "look.start.quiet_behind.about": "SÍ: el juego no suena mientras otra ventana está delante. El juego sigue en marcha. NO: se oye siempre. Cambia al instante. Por defecto: NO.",
         "look.start.quiet_behind.label": "SILENCIAR EN SEGUNDO PLANO",
         "look.start.f10_key.about": "SÍ: F10 abre este menú, igual que F1. NO: F10 no hace nada en Darner, para los programas que la usan junto al juego. Si F1 a F4 se dejan a los mods, F10 abre el menú de todos modos. Se aplica al instante.",

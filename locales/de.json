@@ -215,6 +215,8 @@
         "look.start.building_notice.label": "Shader-Meldung beim Spielen",
         "look.start.ds_gyro.about": "DualSense und DualShock 4: Zu Fuß dreht sich die Kamera, solange du L2 hältst, so weit, wie du den Controller drehst. Über 100 % dreht sie weiter. Die Sticks bleiben, wie sie sind. Standard: Aus. Wirkt sofort.",
         "look.start.ds_gyro.label": "Zielen durch Bewegen (PlayStation)",
+        "look.start.fps_behind.about": "So viele Bilder pro Sekunde höchstens, solange ein anderes Fenster vorn ist. Die Karte arbeitet dann weniger. Zurück im Spiel gilt wieder das übliche Limit. Wirkt sofort. Standard: AUS.",
+        "look.start.fps_behind.label": "BILDLIMIT IM HINTERGRUND",
         "look.start.quiet_behind.about": "EIN: Das Spiel ist still, solange ein anderes Fenster vorn ist. Das Spiel selbst läuft weiter. AUS: Man hört es immer. Wirkt sofort. Standard: AUS.",
         "look.start.quiet_behind.label": "IM HINTERGRUND STUMM",
         "look.start.f10_key.about": "AN: F10 öffnet dieses Menü, wie F1. AUS: F10 tut in Darner nichts, für Programme neben dem Spiel, die diese Taste nutzen. Sind F1 bis F4 den Mods überlassen, öffnet F10 das Menü trotzdem. Wirkt sofort.",
