@@ -248,7 +248,7 @@ pub(crate) fn told(device: &ID3D12Device) -> String {
         let options = to_blame(&known);
         if !options.is_empty() {
             BLAMED.store(true, Relaxed);
-            crate::settings::off_after_loss(options);
+            crate::settings::off_after_loss(options, true);
         }
         format!("; the card's device is gone: {why}{known}")
     })

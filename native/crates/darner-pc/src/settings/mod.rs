@@ -319,13 +319,24 @@ fn loss(path: &Path) -> PathBuf {
 }
 
 /// The card's device is gone, and an option that is on or raised may be why: the next start turns it off, or has it at its default where it has no
-/// "off". Each of `rows` names some that go together, and only those of the first row with one that is on or raised count. (The program ends now.)
-pub(crate) fn off_after_loss(rows: &[&str]) {
+/// "off". `named`: the card's own report says so, otherwise it is only a precaution. Each of `rows` names some that go
+/// together, and only those of the first row with one that is on or raised count. (The program ends now.)
+pub(crate) fn off_after_loss(rows: &[&str], named: bool) {
     // (Whoever has the settings now may never give them back.)
     let Some(path) = STATE.try_lock().ok().and_then(|s| s.as_ref().map(|s| loss(&s.path))) else { return };
+    let why = lost_with(rows, named);
     match std::fs::write(&path, rows.join("\n")) {
-        Ok(()) => tracing::warn!("settings: the card was lost at something that only {} can bring: the next start is without what is on or raised of it", rows.join(", or ")),
-        Err(e) => tracing::warn!("settings: the card was lost at something that only {} can bring, which the next start does not know: {e}", rows.join(", or ")),
+        Ok(()) => tracing::warn!("settings: {why}: the next start is without what is on or raised of it"),
+        Err(e) => tracing::warn!("settings: {why}, which the next start does not know: {e}"),
+    }
+}
+
+fn lost_with(rows: &[&str], named: bool) -> String {
+    let rows = rows.join(", or ");
+    if named {
+        format!("the card was lost at something that only {rows} can bring")
+    } else {
+        format!("the card was lost while {rows} was on, and nothing says at what (a precaution, not a cause)")
     }
 }
 
@@ -1598,6 +1609,12 @@ mod tests {
         std::fs::write(watch(&path), "what").unwrap();
         assert!(!watched_start(&path));
         std::fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn a_guess_is_not_told_as_a_finding() {
+        assert!(lost_with(&["a", "b"], true).ends_with("only a, or b can bring"));
+        assert!(lost_with(&["neural_rendering"], false).contains("not a cause"));
     }
 
     #[test]
