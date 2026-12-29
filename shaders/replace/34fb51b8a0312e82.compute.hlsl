@@ -263,6 +263,40 @@ float3 weighted_gather_rgb(float4 w, float4 gR, float4 gG, float4 gB)
 }
 #ifdef DARNER_STEADY
 #include "gi_steady.hlsli"
+
+// Whether something in one place near this pixel moves by itself: its motion vector and the camera's matrices put it apart.
+// Which of the places it is goes by the pixel's own in its group.
+bool mover_near(uint2 pix, float z, float4 screenParams, float4 cam8, float4 cam24, float3 cam40, float2 mvScale)
+{
+    uint ring = pix.y & 3u;
+    float turn = ((float)(pix.x & 7u) + 0.5f * (float)(ring & 1u)) * 0.785398163f;
+    float away = MOVER_AWAY[ring] * max(screenParams.y / 1080.0f, 0.5f);
+    int2 q = int2(pix) + int2(round(float2(cos(turn), sin(turn)) * away));
+    bool moves = false;
+    [branch]
+    if (all(q >= 0) & all(q < int2(screenParams.xy)))
+    {
+        int3  p = int3(q, 0);
+        float d = depthTex.Load(p).x;
+        float qz = cam8.x / ((cam8.y + 1.0f) - d);
+        uint  flags = gbufMatTex.Load(p).y;
+        [branch]
+        if ((d != 0.0f) & (abs(qz - z) < MOVER_NEAR * min(qz, z)) & ((flags & 8u) == 0u) & (steady_class(flags) != 3u))
+        {
+            float2 uv = (float2(q) + 0.5f) * screenParams.zw;
+            float2 ndc = float2(mad(uv.x, 2.0f, -1.0f), mad(uv.y, -2.0f, 1.0f));
+            float3 pos = qz * float3(mad(cam8.z, ndc.x, mad(cam8.w, ndc.y, cam24.x)), mad(cam24.y, ndc.x, mad(cam24.z, ndc.y, cam24.w)),
+                                     mad(cam40.x, ndc.x, mad(cam40.y, ndc.y, cam40.z)));
+            float3 clip = pos.x * asfloat(cbPrevVP_d(26)).xyw + pos.y * asfloat(cbPrevVP_d(27)).xyw + pos.z * asfloat(cbPrevVP_d(28)).xyw +
+                          asfloat(cbPrevVP_d(29)).xyw;
+            float2 was = float2(mad(0.5f, clip.x / clip.z, 0.5f), mad(-0.5f, clip.y / clip.z, 0.5f));
+            float2 view = (was - uv) * screenParams.xy;
+            float2 own = mad(mvScale, mvTex.Load(p).xy, uv - was) * screenParams.xy;
+            moves = dot(own, own) >= max(HOLD_OWN * HOLD_OWN, PAN_OWN * PAN_OWN * dot(view, view));
+        }
+    }
+    return moves;
+}
 #endif
 
 #include "light_nearby.hlsli"
@@ -412,6 +446,8 @@ void main(uint3 dtid : SV_DispatchThreadID)
     bool   glossYoung = true;
     bool   along = false;
     bool   glossFirm = false;
+    // (Here, before the points part ways: a group is one wave.)
+    bool   moverNear = WaveActiveAnyTrue(mover_near(pix, linearZ, screenParams, cam8, cam24, cam40, mvScale));
 #endif
 
     bool reprojInBounds = (enableReproj != 0u) &
@@ -609,6 +645,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
             float  topW = max(max(reprojW.x, reprojW.y), max(reprojW.z, reprojW.w));
             int    holdTop = (int)select(reprojW.w == topW, tapHist.w,
                                   select(reprojW.z == topW, tapHist.z, select(reprojW.x == topW, tapHist.x, tapHist.y)));
+            holdTop = select(moverNear & (surfaceClass != LEAVES), min(holdTop, MOVER_KEEPS), holdTop);
             histCount = select(holdTop + 1 >= HOLD_WHOLE, HOLD_COUNT, holdTop + 1);
 #endif
 

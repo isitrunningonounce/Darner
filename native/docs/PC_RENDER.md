@@ -376,7 +376,9 @@ A pixel without a whole history in a moving view starts from a light within 1.3 
 pixels of a 5 x 5 differ much, their mean is taken for the pixel's own light, but on leaves: beside a lamp each
 pixel's is chance. Leaves have the rules of "Leaves at night" here too; what is not leaves does not take light from nearby, for a road just uncovered by a car
 would take the shade beside it. Off, the pack's own program runs. Two forms of it are kept, as of the others: with its views at registers for NVIDIA's cards, and
-from the lists alone. The history's four bits of length now also hold the hold's run of
+from the lists alone. Ground with something near it that moves by itself keeps three frames, and begins again once that has gone:
+a car's shade is less than what counts as a change, and stayed on the road as a dark trail (found by Lustris).
+The history's four bits of length now also hold the hold's run of
 failing frames; within `shaders/replace` only the resolve itself reads them.
 The glossy light of rough surfaces has rules of its own there: the title takes it for each pixel from one probe by chance and keeps few frames of it, which
 left dots on far ceilings beside lit windows and made them change as a whole while the view moved. The mean of like neighbours stands in where they
