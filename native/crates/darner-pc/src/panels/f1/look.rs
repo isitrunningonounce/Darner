@@ -1576,6 +1576,14 @@ fn fast_simulation_is_next_to_the_cpu_options() {
 }
 
 #[test]
+fn space_resets_a_key_binding_row() {
+    assert_eq!(bind_act(RESET), BindAct::Reset);
+    assert_eq!(bind_act(CONFIRM), BindAct::Rebind);
+    assert_eq!(bind_act(RIGHT), BindAct::Add);
+    assert_eq!(bind_act(LEFT), BindAct::None);
+}
+
+#[test]
 fn another_shape_is_offered_where_the_start_makes_one() {
     assert_eq!(shape_note(Some((2560, 1440)), false, 0), None);
     assert!(shape_note(Some((3840, 1600)), false, 0).is_some());
@@ -1880,6 +1888,27 @@ fn restart_of(key: &'static str, lacks: Option<Files>, failed: fn(Files) -> bool
     match lacks {
         Some(files) if key == "look.save_restart" && !failed(files) => files.restart(),
         _ => key,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BindAct {
+    Reset,
+    Rebind,
+    Add,
+    None,
+}
+
+/// What an action does to a key binding row: Enter replaces, Right adds, Space resets to the default keys.
+fn bind_act(act: u32) -> BindAct {
+    if act & RESET != 0 {
+        BindAct::Reset
+    } else if act & RIGHT != 0 {
+        BindAct::Add
+    } else if act & CONFIRM != 0 {
+        BindAct::Rebind
+    } else {
+        BindAct::None
     }
 }
 
@@ -3035,17 +3064,36 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 set_pad_binding(s, i, to);
             }
             Some(&Item::Bind(i)) => {
-                // Enter replaces the row's first key; Right adds one more. (A row of TrueKeys has one key.)
-                let own = darner_input::truekeys::on();
-                let add = act & RIGHT != 0 && !own;
-                if act & CONFIRM != 0 || add {
-                    if mouse::live_enabled() {
-                        menu::start_rebind(s, i, add);
-                        let hint = if own { "look.bind.listening_truekeys" } else if add { "look.bind.listening_add" } else { "look.bind.listening" };
-                        s.menu.note = Some(t(hint).to_owned());
-                    } else {
-                        s.menu.note = Some(t("look.bind.needs_mnk").to_owned());
+                match bind_act(act) {
+                    BindAct::Reset => {
+                        let meta = mouse::CONTROLS[i.min(mouse::CONTROLS.len().saturating_sub(1))];
+                        match mouse::reset_control(meta.key) {
+                            Ok((name, path)) => {
+                                tracing::info!("controls       reset {} -> {} (written to {})", meta.key, name, path.display());
+                                s.menu.note = Some(format!(
+                                    "Reset {} -> {name} (saved to {}).",
+                                    meta.label,
+                                    path.file_name().unwrap_or_default().to_string_lossy()
+                                ));
+                            }
+                            Err(e) => {
+                                s.menu.note = Some(format!("Reset {} failed: {e}", meta.label));
+                            }
+                        }
                     }
+                    action @ (BindAct::Rebind | BindAct::Add) => {
+                        if mouse::live_enabled() {
+                            // (A row of TrueKeys has one key.)
+                            let own = mouse::of_truekeys(mouse::CONTROLS[i].key);
+                            let add = action == BindAct::Add && !own;
+                            menu::start_rebind(s, i, add);
+                            let hint = if own { "look.bind.listening_truekeys" } else if add { "look.bind.listening_add" } else { "look.bind.listening" };
+                            s.menu.note = Some(t(hint).to_owned());
+                        } else {
+                            s.menu.note = Some(t("look.bind.needs_mnk").to_owned());
+                        }
+                    }
+                    BindAct::None => {}
                 }
             }
             Some(&Item::Opt(o)) => match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
@@ -3660,7 +3708,7 @@ fn view(s: &State) -> View {
             )
         }
         Some(&Item::Bind(i)) => {
-            let own = darner_input::truekeys::on();
+            let own = mouse::of_truekeys(mouse::CONTROLS[i].key);
             let mut notes = vec![t(if own { "look.bind.saved_truekeys" } else { "look.bind.saved" }).to_owned()];
             if let Some(other) = mouse::shares_with(mouse::CONTROLS[i].key).filter(|_| !own) {
                 notes.insert(0, crate::panels::f1::base::core::i18n::format("look.bind.shared", &[&t(&mouse::name_key(other))]));

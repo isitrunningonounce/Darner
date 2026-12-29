@@ -76,7 +76,7 @@
         "look.auto.undone": "Desfeito: suas configurações anteriores voltaram.",
         "look.auto.value": "Executar",
         "look.auto.yours": "sua",
-        "look.bind.about": "Aperte Enter e depois pressione uma tecla ou botão do mouse (a roda do mouse também funciona). Seta direita adiciona uma segunda tecla sem apagar a atual. Esc cancela e Delete limpa. Requer Mouse e teclado ativado.",
+        "look.bind.about": "Aperte Enter e depois pressione uma tecla ou botão do mouse (a roda do mouse também funciona). Seta direita adiciona uma segunda tecla sem apagar a atual. Esc cancela, Backspace ou Delete limpa a atribuição, Espaço restaura o padrão da linha. Requer Mouse e teclado ativado.",
         "look.bind.aim_key": "Mirar — tecla extra (LT)",
         "look.bind.cover": "Cobertura / Próximo item (RB)",
         "look.bind.crouch": "Correr / Buzina (LS)",

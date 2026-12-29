@@ -242,6 +242,11 @@ pub(super) fn rebinding(s: &State) -> Option<usize> {
     s.menu.rebind.map(|rb| rb.control_idx)
 }
 
+/// Keys that clear the row while it listens for a new binding: Delete, and Backspace as the more usual key for it.
+fn clears_binding(vk: u8) -> bool {
+    matches!(vk, 0x08 | 0x2E)
+}
+
 /// Whether the menu is shown (the map's mouse stays out of the way while it is).
 pub fn is_open() -> bool {
     super::menu_open()
@@ -510,7 +515,7 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
             // Esc cancels, except on the Menu and Pause rows, where it is the key asked for.
             if vk == 0x1B && !matches!(meta.key, "menu" | "pause") {
                 s.menu.note = Some("Rebind cancelled.".to_owned());
-            } else if vk == 0x2E && !darner_input::truekeys::on() {
+            } else if clears_binding(vk) && !mouse::of_truekeys(meta.key) {
                 match mouse::clear_control(meta.key) {
                     Ok(path) => {
                         s.menu.note = Some(format!(
@@ -542,7 +547,7 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
                         ));
                     }
                     // (Nothing was changed.)
-                    Err(e) if darner_input::truekeys::on() => s.menu.note = Some(e),
+                    Err(e) if mouse::of_truekeys(meta.key) => s.menu.note = Some(e),
                     Err(e) => {
                         s.menu.note = Some(format!(
                             "Bound {} live, but could not save controls.ini ({e}).",
@@ -862,4 +867,17 @@ pub(super) fn show(s: &State) {
 /// Changes keyboard driving, which counts from the next start on.
 pub(super) fn set_keyboard_driving(s: &mut State, on: bool) {
     s.menu.note = mouse::set_keyboard_driving(on).err().map(|e| e.to_string());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clears_binding;
+
+    #[test]
+    fn backspace_and_delete_clear_a_binding() {
+        assert!(clears_binding(0x08), "Backspace clears");
+        assert!(clears_binding(0x2E), "Delete clears");
+        assert!(!clears_binding(0x0D), "Enter is a key to bind");
+        assert!(!clears_binding(0x25), "an arrow is a key to bind");
+    }
 }

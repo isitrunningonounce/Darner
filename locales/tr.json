@@ -77,7 +77,7 @@
         "look.auto.undone": "Geri alındı: eski ayarların geri geldi.",
         "look.auto.value": "Çalıştır",
         "look.auto.yours": "senin",
-        "look.bind.about": "Enter'dan sonra bir tuşa veya fare düğmesine basın. Fare tekerleğini de çevirebilirsiniz. Sağ, mevcut tuşları koruyarak bir tuş daha ekler. Esc iptal eder, Delete atamayı siler. Fare ve klavye açık olmalıdır.",
+        "look.bind.about": "Enter'dan sonra bir tuşa veya fare düğmesine basın. Fare tekerleğini de çevirebilirsiniz. Sağ, mevcut tuşları koruyarak bir tuş daha ekler. Esc iptal eder, Backspace veya Delete atamayı siler, Boşluk satırı varsayılana döndürür. Fare ve klavye açık olmalıdır.",
         "look.bind.aim_key": "Nişan, yedek (LT)",
         "look.bind.cover": "Siper / Sonraki envanter (RB)",
         "look.bind.crouch": "Koş / Korna (LS)",

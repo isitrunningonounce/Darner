@@ -76,7 +76,7 @@
         "look.auto.undone": "Cofnięto: twoje stare ustawienia wróciły.",
         "look.auto.value": "Uruchom",
         "look.auto.yours": "twoje",
-        "look.bind.about": "Po wciśnięciu Enter naciśnij klawisz lub przycisk myszy. Możesz też poruszyć kółkiem myszy. Prawo dodaje kolejny klawisz i zachowuje obecne. Esc anuluje, a Delete usuwa przypisanie. Wymaga włączonej myszy i klawiatury.",
+        "look.bind.about": "Po wciśnięciu Enter naciśnij klawisz lub przycisk myszy. Możesz też poruszyć kółkiem myszy. Prawo dodaje kolejny klawisz i zachowuje obecne. Esc anuluje, Backspace lub Delete usuwa przypisanie, a Spacja przywraca domyślną wartość wiersza. Wymaga włączonej myszy i klawiatury.",
         "look.bind.aim_key": "Celowanie, zapas (LT)",
         "look.bind.cover": "Osłona / Następny ekwipunek (RB)",
         "look.bind.crouch": "Sprint / Klakson (LS)",

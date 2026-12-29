@@ -80,7 +80,7 @@
         "look.auto.undone": "Rückgängig gemacht: deine alten Einstellungen sind zurück.",
         "look.auto.value": "Ausführen",
         "look.auto.yours": "deins",
-        "look.bind.about": "Nach Enter eine Taste oder Maustaste drücken. Auch das Mausrad kann gedreht werden. Rechts fügt eine weitere Taste hinzu und behält die vorhandenen. Esc bricht ab, Entf löscht die Zuweisung. Maus und Tastatur müssen aktiviert sein.",
+        "look.bind.about": "Nach Enter eine Taste oder Maustaste drücken. Auch das Mausrad kann gedreht werden. Rechts fügt eine weitere Taste hinzu und behält die vorhandenen. Esc bricht ab, Backspace oder Entf löscht die Zuweisung, Leertaste setzt die Zeile auf ihren Standard zurück. Maus und Tastatur müssen aktiviert sein.",
         "look.bind.aim_key": "Zielen, Ersatz (LT)",
         "look.bind.cover": "Deckung / Nächstes Inventar (RB)",
         "look.bind.crouch": "Sprinten / Hupe (LS)",

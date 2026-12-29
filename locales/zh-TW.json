@@ -79,7 +79,7 @@
         "look.auto.undone": "已復原，原本的設定已恢復。",
         "look.auto.value": "執行",
         "look.auto.yours": "你的",
-        "look.bind.about": "按 Enter 後，按下一個鍵或滑鼠按鍵。也可以捲動滑鼠滾輪。按右方向鍵可再新增一個鍵，並保留原有的鍵。Esc 取消，Delete 清除綁定。需要開啟鍵盤滑鼠操作。",
+        "look.bind.about": "按 Enter 後，按下一個鍵或滑鼠按鍵。也可以捲動滑鼠滾輪。按右方向鍵可再新增一個鍵，並保留原有的鍵。Esc 取消，Backspace 或 Delete 清除綁定，空白鍵將該列還原為預設值。需要開啟鍵盤滑鼠操作。",
         "look.bind.aim_key": "瞄準備用鍵 (LT)",
         "look.bind.cover": "掩護 / 下一物品 (RB)",
         "look.bind.crouch": "衝刺 / 喇叭 (LS)",

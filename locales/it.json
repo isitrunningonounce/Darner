@@ -77,7 +77,7 @@
         "look.auto.undone": "Annullato: le tue vecchie impostazioni sono tornate.",
         "look.auto.value": "Esegui",
         "look.auto.yours": "tuo",
-        "look.bind.about": "Dopo Invio, premi un tasto o un pulsante del mouse. Puoi anche girare la rotellina. Destra aggiunge un altro tasto e mantiene quelli presenti. Esc annulla, Canc elimina l’assegnazione. Richiede mouse e tastiera attivi.",
+        "look.bind.about": "Dopo Invio, premi un tasto o un pulsante del mouse. Puoi anche girare la rotellina. Destra aggiunge un altro tasto e mantiene quelli presenti. Esc annulla, Backspace o Canc lascia l’assegnazione senza tasto, Spazio ripristina la riga predefinita. Richiede mouse e tastiera attivi.",
         "look.bind.aim_key": "Mira, riserva (LT)",
         "look.bind.cover": "Copertura / Inventario successivo (RB)",
         "look.bind.crouch": "Scatto / Clacson (LS)",

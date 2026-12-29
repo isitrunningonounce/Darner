@@ -78,7 +78,7 @@
         "look.auto.undone": "Deshecho: tus ajustes anteriores han vuelto.",
         "look.auto.value": "Ejecutar",
         "look.auto.yours": "tuyo",
-        "look.bind.about": "Después de pulsar Enter, pulsa una tecla o un botón del ratón. También puedes girar la rueda. Derecha añade otra tecla y conserva las que ya tiene. Esc cancela y Supr borra la asignación. Requiere ratón y teclado activados.",
+        "look.bind.about": "Después de pulsar Enter, pulsa una tecla o un botón del ratón. También puedes girar la rueda. Derecha añade otra tecla y conserva las que ya tiene. Esc cancela, Retroceso o Supr deja la asignación sin tecla y Espacio restablece la fila a su valor predeterminado. Requiere ratón y teclado activados.",
         "look.bind.aim_key": "Apuntar, alternativa (LT)",
         "look.bind.cover": "Cubrirse / Siguiente inventario (RB)",
         "look.bind.crouch": "Correr / Claxon (LS)",

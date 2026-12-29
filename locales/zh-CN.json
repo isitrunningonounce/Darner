@@ -80,7 +80,7 @@
         "look.auto.undone": "已撤销，原来的设置已恢复。",
         "look.auto.value": "运行",
         "look.auto.yours": "你的",
-        "look.bind.about": "按 Enter 后，按下一个键或鼠标按键。也可以滚动鼠标滚轮。按右键头可再添加一个键，并保留已有的键。Esc 取消，Delete 清除绑定。需要开启键鼠操作。",
+        "look.bind.about": "按 Enter 后，按下一个键或鼠标按键。也可以滚动鼠标滚轮。按右键头可再添加一个键，并保留已有的键。Esc 取消，Backspace 或 Delete 清除绑定，空格键将该行恢复为默认值。需要开启键鼠操作。",
         "look.bind.aim_key": "瞄准备用键 (LT)",
         "look.bind.cover": "掩护 / 下一物品 (RB)",
         "look.bind.crouch": "冲刺 / 喇叭 (LS)",

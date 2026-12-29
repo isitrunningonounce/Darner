@@ -111,6 +111,11 @@ fn begin(game: &Path) -> std::io::Result<()> {
             tracing::info!(file = %file.display(), "keyboard and mouse: R held chokes whoever is held again (F24)");
         }
         let now = chokes.or(now);
+        let ammo = changing_ammo(now.as_ref().unwrap_or(&theirs));
+        if ammo.is_some() {
+            tracing::info!(file = %file.display(), "keyboard and mouse: the left mouse button changes the ammunition in the weapon wheel now");
+        }
+        let now = ammo.or(now);
         let back = pressed(now.as_ref().unwrap_or(&theirs)).map(|(text, keys)| {
             let keys = keys.join(", ");
             tracing::info!(file = %file.display(), "keyboard and mouse: other lines press {keys}, which [native] did not have: put back");
@@ -420,6 +425,34 @@ fn choking(text: &str) -> Option<String> {
     done.iter().all(|d| *d).then(|| lines.join(end) + end)
 }
 
+/// What the left mouse button does in the weapon wheel, before and now. (On the pad it is all one button, and the game knows which of them it takes.)
+const IN_THE_WHEEL: [&str; 2] = [
+    "tap:HUD_QUICK_SELECT_QUICK_USE_RDOWN HUD_QUICK_SELECT_ENTER_MODIFY_MODE",
+    "tap:HUD_QUICK_SELECT_QUICK_USE_RDOWN HUD_QUICK_SELECT_ENTER_MODIFY_MODE tap:HUD_QUICK_SELECT_CHANGE_AMMO",
+];
+
+/// A file made before the usual one changed the ammunition with the left mouse button while a weapon is customised in the wheel: the wheel's own line for
+/// it takes the place of the one in `[native]`, and did not have it. `None`: that line is another, or there already.
+fn changing_ammo(text: &str) -> Option<String> {
+    let (mut section, mut done) = (String::new(), false);
+    let mut lines: Vec<String> = Vec::new();
+    for whole in text.lines() {
+        let line = whole.split('#').next().unwrap_or("").trim();
+        if let Some(name) = line.strip_prefix('[') {
+            section = name.split([']', ':']).next().unwrap_or("").trim().to_ascii_lowercase();
+        }
+        let its = named(line, "Mouse1").is_some_and(|what| what.split_whitespace().eq(IN_THE_WHEEL[0].split_whitespace()));
+        if its && section == "wheel" && !done {
+            done = true;
+            lines.push(format!("Mouse1 = {}", IN_THE_WHEEL[1]));
+        } else {
+            lines.push(whole.to_owned());
+        }
+    }
+    let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    done.then(|| lines.join(end) + end)
+}
+
 /// A file in which a line presses one of the keys no keyboard has (F13 to F24), which are there for the game's own actions, while `[native]` does not say
 /// what that key is: with the usual one's lines for it, and which keys these were. `None`: there is none such, or the player has it another way.
 fn pressed(text: &str) -> Option<(String, Vec<&'static str>)> {
@@ -610,7 +643,10 @@ pub fn key_of(row: &str) -> Option<String> {
 
 /// The key Windows tells of (`vk`) for that row; what it did until now goes to the row's old key. The game has it within a second. Says the key's name.
 pub fn set_key(row: &str, vk: u8) -> Result<(String, PathBuf), String> {
-    let key = rows::taken(vk)?;
+    put(row, rows::taken(vk)?)
+}
+
+fn put(row: &str, key: u16) -> Result<(String, PathBuf), String> {
     let file = file().ok_or("there is no folder for truekeys.ini")?;
     if let Some(text) = rows::changed(&now_in(&file)?, row, key)? {
         crate::mnk::save_atomic(&file, &text).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -618,6 +654,12 @@ pub fn set_key(row: &str, vk: u8) -> Result<(String, PathBuf), String> {
         *READ.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
     Ok((pad::key_name(key), file))
+}
+
+/// The row's usual key again; what that key does now goes to the row's present one. Says the key's name.
+pub fn reset_key(row: &str) -> Result<(String, PathBuf), String> {
+    let key = rows::key_in(USUAL, row).ok_or("TrueKeys has no key for that.")?;
+    put(row, key)
 }
 
 /// The file's text, or the usual one's where there is none.
@@ -772,6 +814,26 @@ mod tests {
         let held = " MELEE_GRAPPLE_ATTACK MELEE_GRAPPLE_ATTACK_HOLD_ON MELEE_GRAPPLE_ATTACK_LIGHT MELEE_GRAPPLE_ATTACK_HEAVY";
         let was = text.replace(&format!("F24 = PARACHUTE_SMOKE{held}"), "F24 = PARACHUTE_SMOKE").replace("MELEE_ATTACK_LIGHT MELEE_ATTACK_HEAVY MELEE_ATTACK_COMBO", &format!("MELEE_ATTACK_LIGHT MELEE_ATTACK_HEAVY MELEE_ATTACK_COMBO{held}"));
         was.replace("R = short:key:F23 short:key:F24 hold:key:F24", "R = short:key:F23").replace("key:F23 key:F24", "key:F23")
+    }
+
+    #[test]
+    fn a_file_from_before_changes_the_ammunition_in_the_wheel() {
+        let bare = |text: &str| text.lines().map(|l| l.split('#').next().unwrap_or("").trim().to_owned()).filter(|l| !l.is_empty()).collect::<Vec<_>>();
+        assert!(USUAL.contains(IN_THE_WHEEL[1]));
+        assert_eq!(changing_ammo(USUAL), None);
+        let before = USUAL.replace(IN_THE_WHEEL[1], IN_THE_WHEEL[0]);
+        assert_eq!(bare(&changing_ammo(&before).expect("the wheel's line")), bare(USUAL));
+        // Not where the player has another line there.
+        assert_eq!(changing_ammo(&before.replace(IN_THE_WHEEL[0], "PHONE")), None);
+    }
+
+    #[test]
+    fn a_row_has_its_usual_key_again() {
+        let usual = rows::key_in(USUAL, "jump_on_foot").expect("a key");
+        let changed = rows::changed(USUAL, "jump_on_foot", 0x74).unwrap().expect("another key");
+        assert_eq!(rows::key_in(&changed, "jump_on_foot"), Some(0x74));
+        let back = rows::changed(&changed, "jump_on_foot", usual).unwrap().expect("the usual one");
+        assert_eq!(rows::key_in(&back, "jump_on_foot"), Some(usual));
     }
 
     #[test]

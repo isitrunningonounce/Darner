@@ -76,7 +76,7 @@
         "look.auto.undone": "Předchozí nastavení bylo obnoveno.",
         "look.auto.value": "Spustit",
         "look.auto.yours": "vlastní",
-        "look.bind.about": "Stiskněte Enter a pak vybranou klávesu nebo tlačítko myši. Lze přiřadit i otočení kolečka. Šipka vpravo přidá další klávesu a stávající ponechá. Esc výběr zruší, Delete odstraní přiřazení. Vyžaduje zapnuté ovládání klávesnicí a myší.",
+        "look.bind.about": "Po stisku Enter stiskněte klávesu nebo tlačítko myši. Můžete také otočit kolečkem. Šipka vpravo přidá další klávesu a stávající ponechá. Esc zruší, Backspace nebo Delete přiřazení odstraní, mezerník řádek vrátí na výchozí hodnotu. Vyžaduje zapnuté ovládání klávesnicí a myší.",
         "look.bind.aim_key": "Náhradní tlačítko míření (LT)",
         "look.bind.cover": "Krytí / další položka inventáře (RB)",
         "look.bind.crouch": "Sprint / klakson (LS)",

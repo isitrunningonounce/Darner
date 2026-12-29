@@ -80,7 +80,7 @@
         "look.auto.undone": "Annulé : tes anciens réglages sont revenus.",
         "look.auto.value": "Lancer",
         "look.auto.yours": "à toi",
-        "look.bind.about": "Après Entrée, appuyez sur une touche ou un bouton de la souris. Vous pouvez aussi tourner la molette. Droite ajoute une autre touche et garde celles déjà affectées. Échap annule et Suppr efface l’affectation. Nécessite la souris et le clavier activés.",
+        "look.bind.about": "Après Entrée, appuyez sur une touche ou un bouton de la souris. Vous pouvez aussi tourner la molette. Droite ajoute une autre touche et garde celles déjà affectées. Échap annule, Retour arrière ou Suppr laisse l’affectation sans touche et Espace rétablit la ligne par défaut. Nécessite la souris et le clavier activés.",
         "look.bind.aim_key": "Visée, secours (LT)",
         "look.bind.cover": "Couverture / Inventaire suivant (RB)",
         "look.bind.crouch": "Sprint / Klaxon (LS)",

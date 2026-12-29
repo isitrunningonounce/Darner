@@ -35,7 +35,7 @@ Started as Native (the default), the keyboard and mouse are played with **TrueKe
 
 - At the wheel, `W` and `S` control throttle and brake, `Shift` and `Ctrl` lean, and `Space` acts as the handbrake. With the radial wheel closed, right and left click send LB and RB. F8 toggles vehicle camera auto-center.
 - While a radial wheel is open, the mouse selects a sector and the scroll wheel steps through items. In game menus, hover selects an item, left and right click confirm and go back, and the wheel navigates up and down. On the world map, drag with the left or middle button to pan and scroll to zoom around the cursor.
-- Under **F1 → Controls → Key bindings**, select a row and press Enter, then press a key or mouse button. In the Darner layout you can also turn the wheel to bind `WheelUp` or `WheelDown`. Delete clears the assignment. With **Use assigned bindings only** off, unclaimed stock keys such as `I`, `J`, `K`, and `L` can still drive the pad.
+- Under **F1 → Controls → Key bindings**, select a row and press Enter, then press a key or mouse button. In the Darner layout you can also turn the wheel to bind `WheelUp` or `WheelDown`. Delete or Backspace clears the assignment. With **Use assigned bindings only** off, unclaimed stock keys such as `I`, `J`, `K`, and `L` can still drive the pad.
 
 ### Controls profiles
 

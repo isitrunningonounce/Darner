@@ -961,6 +961,11 @@ pub(crate) fn is_own_hotkey(row: &str) -> bool {
     row == "screenshot" || darner_input::OwnKey::ALL.iter().any(|own| own.line() == row)
 }
 
+/// Whether TrueKeys' own file has the key of that row. The others, Darner's own hotkeys among them, stay in Darner's files with TrueKeys as well.
+pub(crate) fn of_truekeys(row: &str) -> bool {
+    truekeys::on() && truekeys::there_is(row)
+}
+
 fn line_of(row: &str) -> Option<(&'static str, &'static [&'static str])> {
     LINES.iter().copied().find(|(_, rows)| rows.contains(&row))
 }
@@ -1049,7 +1054,13 @@ fn write(row: &str, keys: &[String]) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn format_binding(row: &str) -> String {
-    let keys = if truekeys::on() { truekeys::key_of(row).filter(|_| truekeys::there_is(row)).into_iter().collect() } else { keys_of(row) };
+    let keys = if of_truekeys(row) {
+        truekeys::key_of(row).into_iter().collect()
+    } else if truekeys::on() && !is_own_hotkey(row) {
+        Vec::new()
+    } else {
+        keys_of(row)
+    };
     if keys.is_empty() { "(unbound)".into() } else { keys.join(", ") }
 }
 
@@ -1079,7 +1090,7 @@ pub(crate) fn shares_with(row: &str) -> Option<&'static str> {
 
 /// `vk` in the place of the row's first key. (With TrueKeys the two keys trade places in its file.)
 pub(crate) fn rebind_control(row: &str, vk: u8) -> Result<(String, PathBuf), String> {
-    if truekeys::on() {
+    if of_truekeys(row) {
         return truekeys::set_key(row, vk);
     }
     let (new, mut keys) = (vk_name(normalize_rebind_vk(vk)), keys_of(row));
@@ -1107,13 +1118,29 @@ pub(crate) fn clear_control(row: &str) -> Result<PathBuf, String> {
     write(row, &[])
 }
 
+/// The keys a row goes back to when Space is pressed on it.
+fn reset_keys(row: &str) -> Vec<String> {
+    names(usual(row))
+}
+
+/// Puts one row back to its default keys, saved like a rebind.
+pub(crate) fn reset_control(row: &str) -> Result<(String, PathBuf), String> {
+    if of_truekeys(row) {
+        return truekeys::reset_key(row);
+    }
+    let keys = reset_keys(row);
+    let path = write(row, &keys)?;
+    Ok((joined(&keys), path))
+}
+
 /// The labels of the other rows with that key.
 pub(crate) fn rows_sharing_key(row: &str, vk: u8) -> Vec<&'static str> {
-    if truekeys::on() {
+    if of_truekeys(row) {
         return Vec::new();
     }
     let key = vk_name(normalize_rebind_vk(vk));
-    CONTROLS.iter().filter(|m| m.key != row && keys_of(m.key).contains(&key)).map(|m| m.label).collect()
+    let counts = |row: &str| !truekeys::on() || is_own_hotkey(row);
+    CONTROLS.iter().filter(|m| m.key != row && counts(m.key) && keys_of(m.key).contains(&key)).map(|m| m.label).collect()
 }
 
 pub(crate) fn profile() -> Profile {
@@ -1462,5 +1489,27 @@ mod tests {
             assert_eq!((shares_with(one), shares_with(other)), (Some(other), Some(one)));
         }
         assert_eq!((shares_with("jump"), shares_with("screenshot")), (None, None));
+    }
+
+    /// A key of Darner's own never went into TrueKeys' file, which has no line for it: the row said it had no key, and none could be given to it.
+    #[test]
+    fn darners_own_hotkeys_are_no_rows_of_truekeys() {
+        let own: Vec<_> = CONTROLS.iter().filter(|m| is_own_hotkey(m.key)).map(|m| m.key).collect();
+        assert!(own.contains(&"show_menu") && own.contains(&"screenshot"), "{own:?}");
+        assert!(own.iter().all(|row| !truekeys::there_is(row)), "{own:?}");
+    }
+
+    #[test]
+    fn a_row_resets_to_its_own_default_keys() {
+        for (row, expected) in [
+            ("show_menu", "F1, F10"),
+            ("show_limits", "F2"),
+            ("show_stats", "F3"),
+            ("show_fps", "F4"),
+            ("show_panels", "F9"),
+            ("screenshot", "F12"),
+        ] {
+            assert_eq!(joined(&reset_keys(row)), expected, "{row}");
+        }
     }
 }
