@@ -77,21 +77,7 @@ fn kick_for_weapon(now: u64, vehicle: bool, pull_left: f32, pull: f32, held: Opt
     let mut state = SHOTS.lock().unwrap_or_else(PoisonError::into_inner);
     let (shots, source, active, confirmed) = &mut *state;
     let weapon = held.filter(|hash| weapon::can_fire(*hash));
-    if vehicle || !wanted() || !vibration::on(Source::Game) || weapon.is_none() {
-        if active.take().is_some() {
-            shots.clear_transient();
-            *source = Default::default();
-            *confirmed = false;
-        }
-        return Kick::default();
-    }
-    if *active != weapon {
-        shots.clear_transient();
-        *source = Default::default();
-        *active = weapon;
-        *confirmed = false;
-    }
-    let weapon = weapon.unwrap_or(0);
+    let heard = !vehicle && wanted() && vibration::on(Source::Game);
     let effects = {
         let held = *EFFECTS.lock().unwrap_or_else(PoisonError::into_inner);
         if now.saturating_sub(APPLIED_AT.load(Ordering::Acquire)) > HOLD_MS {
@@ -100,6 +86,26 @@ fn kick_for_weapon(now: u64, vehicle: bool, pull_left: f32, pull: f32, held: Opt
             held
         }
     };
+    // What the title itself plays on the left trigger, whatever is held.
+    let own = Kick {
+        left: if heard { felt(effects[0], pull_left, now) as f32 } else { 0.0 },
+        right: 0.0,
+    };
+    if !heard || weapon.is_none() {
+        if active.take().is_some() {
+            shots.clear_transient();
+            *source = Default::default();
+            *confirmed = false;
+        }
+        return own;
+    }
+    if *active != weapon {
+        shots.clear_transient();
+        *source = Default::default();
+        *active = weapon;
+        *confirmed = false;
+    }
+    let weapon = weapon.unwrap_or(0);
     let (gun, hertz, amplitude) = match effects[1] {
         Some(Trigger::Weapon {
             start,
@@ -132,7 +138,7 @@ fn kick_for_weapon(now: u64, vehicle: bool, pull_left: f32, pull: f32, held: Opt
     let base = BASE.load(Ordering::Acquire);
     *confirmed |= weapon::known_firearm(weapon) || gun != gunfire::Gun::None;
     if !*confirmed {
-        return Kick::default();
+        return own;
     }
     let level = f64::from(f32::from_bits(GRIP.load(Ordering::Relaxed) as u32));
     let fresh = if base == 0 {
@@ -162,7 +168,7 @@ fn kick_for_weapon(now: u64, vehicle: bool, pull_left: f32, pull: f32, held: Opt
         },
     );
     Kick {
-        left: aim_level(pull_left, vibration::aim_strength()),
+        left: own.left.max(aim_level(pull_left, vibration::aim_strength())),
         right: shot as f32,
     }
 }
@@ -186,6 +192,8 @@ mod tests {
         vibration::set_on(Source::Gunfire, true);
         let now = crate::impulse::now_ms();
         let gun = Some(0x63701876);
+        assert_eq!(kick_for_weapon(now, false, 1.0, 0.0, gun).left, 0.0);
+        vibration::set_strength(vibration::AIM_STRENGTH_KEY, 30.0);
         assert!(kick_for_weapon(now, false, 1.0, 0.0, gun).left > 0.0);
         assert!(kick_for_weapon(now + 1000, false, 1.0, 0.0, gun).left > 0.0);
         assert_eq!(kick_for_weapon(now + 1010, false, 0.0, 0.0, gun).left, 0.0);
@@ -194,6 +202,28 @@ mod tests {
         assert_eq!(kick_for_weapon(now + 1040, false, 1.0, 1.0, Some(0x4969611c)), Kick::default());
         vibration::set_strength(vibration::AIM_STRENGTH_KEY, 0.0);
         assert_eq!(kick_for_weapon(now + 1050, false, 1.0, 0.0, gun).left, 0.0);
+        reset();
+    }
+
+    #[test]
+    fn the_titles_own_left_trigger_stays_whatever_is_held() {
+        let _lock = vibration::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset();
+        vibration::set_on(Source::Gunfire, true);
+        applied();
+        let now = crate::impulse::now_ms();
+        let left = |held| kick_for_weapon(now, false, 1.0, 0.0, held).left;
+        let all = [Some(0x63701876), Some(0xa2719263), Some(0x4969611c), Some(0x1234_5678), None];
+        assert_eq!(all.map(left), [0.0; 5]);
+        heard(false, Trigger::Vibration { position: 0, amplitude: 6, frequency: 40 });
+        assert_eq!(all.map(left), [0.75; 5]);
+        // The aim feedback is laid over it: the stronger of the two counts.
+        vibration::set_strength(vibration::AIM_STRENGTH_KEY, 100.0);
+        assert_eq!(all.map(left), [0.75; 5]);
+        heard(false, Trigger::Vibration { position: 0, amplitude: 1, frequency: 40 });
+        assert_eq!(left(all[0]), 0.32);
+        assert_eq!(left(None), 0.125);
+        assert_eq!(kick_for_weapon(now, true, 1.0, 0.0, all[0]), Kick::default());
         reset();
     }
 

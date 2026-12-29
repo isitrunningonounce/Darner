@@ -18,13 +18,13 @@ pub const AIM_STRENGTH_KEY: &str = "vibration_aim_strength";
 pub const VEHICLE_STRENGTH_KEY: &str = "vibration_vehicle_strength";
 pub const DRIVING_STRENGTH_KEY: &str = "vibration_driving_strength";
 
-/// Default percentages: 50% preserves the original event strength; the new driving layer is opt-in.
+/// Default percentages: 50% preserves the original event strength; the new aim and driving layers are opt-in.
 pub const STRENGTH_DEFAULTS: [(&str, f32); 7] = [
     (STRENGTH_KEY, FULL),
     (TRIGGER_KEY, FULL),
     (GUNFIRE_STRENGTH_KEY, 50.0),
     (GUNFIRE_DURATION_KEY, 50.0),
-    (AIM_STRENGTH_KEY, 30.0),
+    (AIM_STRENGTH_KEY, 0.0),
     (VEHICLE_STRENGTH_KEY, 50.0),
     (DRIVING_STRENGTH_KEY, 0.0),
 ];
@@ -78,7 +78,7 @@ static STRENGTH: AtomicU32 = AtomicU32::new(0x42C8_0000); // 100.0
 static TRIGGER: AtomicU32 = AtomicU32::new(0x42C8_0000);
 static GUNFIRE: AtomicU32 = AtomicU32::new(50.0f32.to_bits());
 static GUNFIRE_DURATION: AtomicU32 = AtomicU32::new(50.0f32.to_bits());
-static AIM: AtomicU32 = AtomicU32::new(30.0f32.to_bits());
+static AIM: AtomicU32 = AtomicU32::new(0.0f32.to_bits());
 static VEHICLE: AtomicU32 = AtomicU32::new(50.0f32.to_bits());
 static DRIVING: AtomicU32 = AtomicU32::new(0.0f32.to_bits());
 
@@ -376,15 +376,15 @@ mod tests {
         let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         reset_for_test();
         assert_eq!(gunfire_duration(), 1.0);
-        assert_eq!(aim_strength(), 30.0);
+        assert_eq!(aim_strength(), 0.0);
         set_strength(GUNFIRE_STRENGTH_KEY, 100.0);
         assert_eq!(gunfire_duration(), 1.0);
         set_strength(GUNFIRE_DURATION_KEY, 0.0);
         assert_eq!(gunfire_duration(), 0.5);
         set_strength(GUNFIRE_DURATION_KEY, 100.0);
         assert_eq!(gunfire_duration(), 2.0);
-        set_strength(AIM_STRENGTH_KEY, 0.0);
-        assert_eq!(aim_strength(), 0.0);
+        set_strength(AIM_STRENGTH_KEY, 40.0);
+        assert_eq!(aim_strength(), 40.0);
         reset_for_test();
     }
 

@@ -258,7 +258,7 @@
         "look.start.vibration_gunfire_duration.label": "Gunfire duration",
         "look.start.vibration_gunfire_duration.about": "Adjust recoil pulse duration independently of strength. 50% is the original timing, 0% is shortest, 100% extends pulses within the firing cadence. Applies at once.",
         "look.start.vibration_aim_strength.label": "Aim feedback strength",
-        "look.start.vibration_aim_strength.about": "Weak sustained LT feedback while aiming on foot with a firearm. No feedback without a firearm or after releasing LT. 0% disables it. Requires Gunfire feedback. Applies at once.",
+        "look.start.vibration_aim_strength.about": "Weak sustained LT feedback while aiming on foot with a firearm, on top of the game's own LT effects. 0% (default): only the game's own. Requires Gunfire feedback. Applies at once.",
         "look.start.vibration_vehicle_strength.label": "Vehicle event strength",
         "look.start.vibration_vehicle_strength.about": "Strength of existing vehicle events such as wheel slip, braking, shifts and impacts. 50% is the original strength; 100% boosts it, within the motor limit. Applies at once.",
         "look.start.vibration_driving_strength.label": "Driving feedback",
